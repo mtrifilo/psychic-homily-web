@@ -27,6 +27,7 @@ import {
   BracketLink,
   SectionHeader,
   StatsList,
+  YearStrip,
 } from '@/components/shared'
 import { EntityCollections } from '@/features/collections'
 import { repairTicketUrl, ticketOffer } from '@/lib/tickets/ticketVendors'
@@ -36,6 +37,8 @@ import { hasRenderableSocialLink, socialLinkHref } from '@/lib/socialLinks'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { FestivalLineup } from './FestivalLineup'
+import { showsDayHeadings } from '../lineupCoverage'
+import { seriesYearEntries } from '../seriesYears'
 import { SimilarFestivals } from './SimilarFestivals'
 import { SeriesHistory } from './SeriesHistory'
 import {
@@ -80,6 +83,7 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
   })
   const { data: seriesData } = useFestivals({
     seriesSlug: festival?.series_slug,
+    enabled: !!festival,
   })
   // Narrow `festival?.series_slug` to a local so the memo body and its dep
   // array reference the same value. Reading `festival.series_slug` inside the
@@ -95,15 +99,10 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
       .map((f) => ({ year: f.edition_year }))
   }, [seriesData, seriesSlug])
 
-  const hasMultipleDays = useMemo(() => {
-    if (!artistsData?.artists) return false
-    const uniqueDays = new Set(
-      artistsData.artists
-        .map(a => a.day_date)
-        .filter(Boolean)
-    )
-    return uniqueDays.size > 1
-  }, [artistsData])
+  const hasDayHeadings = useMemo(
+    () => showsDayHeadings(artistsData?.artists ?? []),
+    [artistsData]
+  )
 
   if (isLoading) {
     return (
@@ -155,6 +154,7 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
   }
 
   const location = formatFestivalLocation(festival)
+  const yearEntries = seriesYearEntries(festival, seriesData?.festivals)
   const dateRange = formatFestivalDateRange(festival.start_date, festival.end_date)
   const artists = artistsData?.artists ?? []
   const venues = venuesData?.venues ?? []
@@ -230,7 +230,7 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
           <EntityHeader
             title={festival.name}
             subtitle={
-              <>
+              <div className="flex flex-wrap items-center gap-x-2">
                 <Badge variant={getFestivalStatusVariant(festival.status)}>
                   {getFestivalStatusLabel(festival.status)}
                 </Badge>
@@ -240,11 +240,11 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
                 </span>
                 {location && (
                   <span className="flex items-center gap-1">
-                    <MapPin className="h-3.5 w-3.5" />
+                    <MapPin className="h-3.5 w-3.5 shrink-0" />
                     {location}
                   </span>
                 )}
-              </>
+              </div>
             }
             actions={
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -290,6 +290,18 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
               </div>
             }
           />
+          {yearEntries.length > 1 && (
+            <YearStrip
+              ariaLabel="Festival years"
+              allYearsLabel="Years"
+              currentYear={festival.edition_year}
+              years={yearEntries}
+              collapseAfter={8}
+              keepEmptyYears
+              scrollAllOnPhone
+              className="mt-3"
+            />
+          )}
           <EntitySaveSuccessBanner visible={saveBanner.isVisible} />
           <AttributionLine entityType="festival" entityId={festival.id} />
           <EntityTagList
@@ -309,7 +321,8 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
         ) : (
           <FestivalLineup
             artists={artists}
-            multiDay={hasMultipleDays}
+            multiDay={hasDayHeadings}
+            lineupOrder={festival.lineup_order}
           />
         )}
 

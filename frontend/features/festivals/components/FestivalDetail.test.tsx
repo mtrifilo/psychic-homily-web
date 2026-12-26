@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import { renderWithProviders } from '@/test/utils'
 import type { FestivalDetail as FestivalDetailType } from '../types'
 
@@ -38,8 +38,20 @@ vi.mock('@/features/auth', () => ({
 
 // Heavy intelligence children get their own coverage; stub here to stay focused.
 vi.mock('./FestivalLineup', () => ({
-  FestivalLineup: ({ artists }: { artists: unknown[] }) => (
-    <div data-testid="festival-lineup">Lineup ({artists.length})</div>
+  FestivalLineup: ({
+    artists,
+    multiDay,
+    lineupOrder,
+  }: {
+    artists: unknown[]
+    multiDay?: boolean
+    lineupOrder?: string
+  }) => (
+    <div
+      data-testid="festival-lineup"
+      data-order={lineupOrder}
+      data-days={multiDay}
+    >Lineup ({artists.length})</div>
   ),
 }))
 vi.mock('./SimilarFestivals', () => ({
@@ -76,7 +88,8 @@ vi.mock('@/features/tags', () => ({
   AddTagDialog: (): null => null,
 }))
 
-vi.mock('@/components/shared', () => ({
+vi.mock('@/components/shared', async () => ({
+  YearStrip: (await import('@/components/shared/YearStrip')).YearStrip,
   EntityDetailContainer: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="entity-detail-container">{children}</div>
   ),
@@ -160,6 +173,7 @@ function makeFestival(
     flyer_url: null,
     status: 'confirmed',
     social: null,
+    lineup_order: 'source',
     artist_count: 12,
     venue_count: 1,
     created_at: '2024-01-01T00:00:00Z',
@@ -236,6 +250,78 @@ describe('FestivalDetail', () => {
     expect(screen.getByText('Confirmed')).toBeInTheDocument()
     expect(screen.getByText('May 9–11, 2025')).toBeInTheDocument()
     expect(screen.getByTestId('festival-lineup')).toHaveTextContent('Lineup (1)')
+    expect(screen.getByTestId('festival-lineup')).toHaveAttribute('data-order', 'source')
+  })
+
+  it.each([
+    [2, 'true'],
+    [3, 'false'],
+  ])('with two acts dated and %i not, day headings are %s', (undated, expected) => {
+    mockUseFestival.mockReturnValue({ data: makeFestival(), isLoading: false, error: null })
+    const days = ['2025-05-09', '2025-05-10', ...Array(undated).fill(null)]
+    mockUseFestivalArtists.mockReturnValue({
+      data: { artists: days.map((day_date, i) => ({ id: i, artist_id: i, day_date })) },
+      isLoading: false,
+    })
+    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    expect(screen.getByTestId('festival-lineup')).toHaveAttribute('data-days', expected)
+  })
+
+  describe('year strip', () => {
+    // The page's own year is 2025, with 12 acts.
+    function renderWithEditions(years: number[]) {
+      mockUseFestival.mockReturnValue({
+        data: makeFestival(),
+        isLoading: false,
+        error: null,
+      })
+      mockUseFestivals.mockReturnValue({
+        data: {
+          festivals: years.map((year) => ({
+            id: year === 2025 ? 1 : year,
+            slug: `form-arcosanti-${year}`,
+            series_slug: 'form-arcosanti',
+            edition_year: year,
+            artist_count: year - 2000,
+          })),
+        },
+      })
+      renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti-2025" />)
+    }
+
+    it('shows no strip when one year is stored', () => {
+      renderWithEditions([2025])
+      expect(screen.queryByTestId('year-strip')).not.toBeInTheDocument()
+    })
+
+    it('links both years of a two-year festival, newest first', () => {
+      renderWithEditions([2024, 2025])
+      const strip = screen.getByRole('navigation', { name: 'Festival years' })
+      const links = within(strip).getAllByRole('link')
+      expect(links.map((a) => a.getAttribute('href'))).toEqual([
+        '/festivals/form-arcosanti-2025',
+        '/festivals/form-arcosanti-2024',
+      ])
+      expect(links[0]).toHaveAccessibleName('2025 (12)')
+      expect(links[0]).toHaveAttribute('aria-current', 'page')
+      expect(links[1]).not.toHaveAttribute('aria-current')
+      expect(within(strip).getByText('Years')).toBeInTheDocument()
+    })
+
+    it('keeps every year past eight as a real link, folded from sm up', () => {
+      const years = Array.from({ length: 15 }, (_, i) => 2026 - i)
+      renderWithEditions(years)
+      const strip = screen.getByRole('navigation', { name: 'Festival years' })
+      const links = within(strip).getAllByRole('link')
+      expect(links.map((a) => a.getAttribute('href'))).toEqual(
+        years.map((year) => `/festivals/form-arcosanti-${year}`)
+      )
+      const folded = links.filter((a) =>
+        a.closest('li')?.classList.contains('sm:hidden')
+      )
+      expect(folded).toHaveLength(7)
+      expect(within(strip).getByRole('button', { name: /older/ })).toBeInTheDocument()
+    })
   })
 
   it('mounts the comment thread only while discussions are switched on', () => {

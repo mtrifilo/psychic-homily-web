@@ -31,13 +31,14 @@ interface UseFestivalsOptions {
   tags?: string[]
   /** Set to 'any' to switch the tag filter to OR semantics. */
   tagMatch?: 'all' | 'any'
+  enabled?: boolean
 }
 
 /**
  * Hook to fetch list of festivals with optional filtering
  */
 export function useFestivals(options: UseFestivalsOptions = {}) {
-  const { status, city, state, year, seriesSlug, tags, tagMatch } = options
+  const { status, city, state, year, seriesSlug, tags, tagMatch, enabled = true } = options
 
   const params = new URLSearchParams()
   if (status) params.set('status', status)
@@ -66,6 +67,7 @@ export function useFestivals(options: UseFestivalsOptions = {}) {
         method: 'GET',
       })
     },
+    enabled,
     staleTime: 5 * 60 * 1000,
     placeholderData: keepPreviousData,
   })

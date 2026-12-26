@@ -60,6 +60,11 @@ describe('useFestivals', () => {
     expect(mockApiRequest).toHaveBeenCalledWith('/festivals', { method: 'GET' })
   })
 
+  it('does not fetch while disabled', () => {
+    renderHook(() => useFestivals({ enabled: false }), { wrapper: createWrapper() })
+    expect(mockApiRequest).not.toHaveBeenCalled()
+  })
+
   it('includes year filter', async () => {
     mockApiRequest.mockResolvedValueOnce({ festivals: [], count: 0 })
 

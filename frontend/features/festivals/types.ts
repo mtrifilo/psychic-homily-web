@@ -99,6 +99,42 @@ export function getBillingTierLabel(tier: string): string {
   return BILLING_TIER_LABELS[displayBillingTier(tier)]
 }
 
+/**
+ * The label of a level a source stated, or null when none did. Pages show only
+ * stated facts, so a visitor never reads "Not stated"; admin forms, where the
+ * value is being chosen, use {@link getBillingTierLabel}.
+ */
+export function getStatedLevelLabel(
+  tier: string | null | undefined
+): string | null {
+  const level = displayBillingTier(tier)
+  return level === 'not_stated' ? null : BILLING_TIER_LABELS[level]
+}
+
+/**
+ * The sentence that says where a lineup's order comes from, or null for an
+ * order this build cannot name: the page then says nothing rather than state
+ * the wrong source. Headliners stand above an A to Z list, not in it, so a
+ * lineup that has any says so.
+ */
+export function getLineupOrderLine(
+  lineupOrder: string | null | undefined,
+  hasHeadliner: boolean
+): string | null {
+  switch (lineupOrder) {
+    case 'source':
+      return 'Listed in poster order.'
+    case 'set_time':
+      return 'Listed by set time.'
+    case 'unknown':
+      return hasHeadliner
+        ? 'Headliners as stated; everyone else A to Z, because the poster order is not known.'
+        : 'Listed A to Z. The poster order is not known.'
+    default:
+      return null
+  }
+}
+
 export interface FestivalSocial {
   instagram?: string | null
   facebook?: string | null
@@ -126,6 +162,8 @@ export interface FestivalDetail {
   flyer_url: string | null
   status: string
   social: FestivalSocial | null
+  /** What the lineup's order means. Read through {@link getLineupOrderLine}. */
+  lineup_order: string
   artist_count: number
   venue_count: number
   created_at: string
@@ -155,12 +193,18 @@ export interface FestivalsListResponse {
 /**
  * One lineup entry: an artist on one day. An artist who played several days has
  * one entry per day, so `artist_id` can repeat; `id` is the entry's own id.
+ *
+ * With `text_only` the act is not an artist (a comedian, a speaker): it has no
+ * page, `artist_id` is null, and `artist_name` is shown without a link.
  */
 export interface FestivalArtist {
   id: number
-  artist_id: number
+  artist_id: number | null
   artist_slug: string
   artist_name: string
+  text_only: boolean
+  /** What the source calls a text-only act, in its own words. */
+  act_kind: string | null
   billing_tier: string
   position: number
   day_date: string | null
@@ -217,7 +261,7 @@ export function formatFestivalLocation(festival: {
   } else if (festival.state) {
     parts.push(festival.state)
   }
-  return parts.length > 0 ? parts.join(' — ') : null
+  return parts.length > 0 ? parts.join(' · ') : null
 }
 
 /**
