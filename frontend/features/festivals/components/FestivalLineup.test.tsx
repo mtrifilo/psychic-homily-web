@@ -193,7 +193,7 @@ describe('FestivalLineup', () => {
     expect(screen.getAllByRole('link')).toHaveLength(300)
   })
 
-  it('splits acts with no stated level by stage once any stage is known', () => {
+  it('splits acts with no stated level by stage once half the acts have a stage', () => {
     render(
       <FestivalLineup
         artists={[
@@ -241,6 +241,24 @@ describe('FestivalLineup', () => {
     expect(screen.getAllByRole('link').map((a) => a.textContent)).toEqual([
       'Zebra', 'Staged', 'Apple',
     ])
+  })
+
+  it('counts stages over the acts under stage headings, not the headliners', () => {
+    // Three of five acts have a stage, but only one of the three listed by stage.
+    const staged = { stage: 'Main stage' }
+    render(
+      <FestivalLineup
+        artists={[
+          makeArtist({ id: 1, billing_tier: 'headliner', ...staged }),
+          makeArtist({ id: 2, billing_tier: 'headliner', ...staged }),
+          makeArtist({ id: 3, ...staged }),
+          makeArtist({ id: 4 }),
+          makeArtist({ id: 5 }),
+        ]}
+      />
+    )
+    expect(screen.queryByText('Main stage')).not.toBeInTheDocument()
+    expect(screen.queryByText('Stage not known')).not.toBeInTheDocument()
   })
 
   it('says headliners stand apart from an A to Z list', () => {

@@ -65,7 +65,8 @@ function groupByTier(artists: FestivalArtist[]): TierGroup[] {
  * Tier groups with each act listed once, under the highest of their tiers.
  * For a lineup shown without days, where an act's second row (another day, or
  * no known day) would read as a repeated name. The row kept takes the act's
- * first known stage and kind, so that a fact stated on another row is not lost.
+ * first known stage and kind, so that a fact stated only on another row still
+ * shows. An act that played two stages is listed under the first.
  */
 function groupArtistsByHighestTier(artists: FestivalArtist[]): TierGroup[] {
   const listed = new Set<ActKey>()
