@@ -221,7 +221,8 @@ async function runOne(run: Affected<Entry>['run'][number], seed: string | Error 
   outcome.exit = timedOut || exit === null ? 1 : exit
   outcome.runs = readRuns(dir, say)
   for (const file of [...outcome.runs.filter(r => r.pass).flatMap(r => r.screenshots), 'facts.json']) {
-    if (!existsSync(join(dir, file))) continue
+    // A facts file no run could be read from is no evidence.
+    if (!outcome.runs.length || !existsSync(join(dir, file))) continue
     const name = `${entry.name.replace(/\./g, '-')}--${file}`
     copyFileSync(join(dir, file), join(outDir, 'publish', name))
     outcome.published.set(file, name)

@@ -7,7 +7,7 @@ import { Redactor } from './redact'
 import { Pacer, poll, runSequence, StepTimeout, withDeadline, type SequenceState } from './runner'
 import { StepListSchema, type Step } from './steps'
 import { resolveTarget } from './targets'
-import { readRenderedText } from './testLocation'
+import { readPageLocation } from './testLocation'
 
 const never = <T>() => new Promise<T>(() => {})
 
@@ -26,7 +26,7 @@ function fakePage(overrides: Record<string, unknown> = {}): Page {
   const page = {
     url: () => url,
     setUrl: (next: string) => (url = next),
-    evaluate: async (fn: unknown) => (fn === readRenderedText ? '' : 0),
+    evaluate: async (fn: unknown) => (fn === readPageLocation ? { text: '', held: null } : 0),
     waitForTimeout: (ms: number) => new Promise(r => setTimeout(r, ms)),
     goBack: async () => null,
     goForward: async () => null,
@@ -180,7 +180,7 @@ describe('runSequence', () => {
       let shots = 0
       let strays = 0
       const page = fakePage({
-        evaluate: async (fn: unknown) => (fn === readRenderedText ? texts[Math.min(reads++, texts.length - 1)] : 0),
+        evaluate: async (fn: unknown) => (fn === readPageLocation ? { text: texts[Math.min(reads++, texts.length - 1)], held: null } : 0),
         screenshot: async ({ path }: { path: string }) => {
           shots++
           writeFileSync(path, 'png')
@@ -196,6 +196,15 @@ describe('runSequence', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('notes another location on a page the steps only pass through', async () => {
+    let strays = 0
+    const texts = ['Showing Sampleton, ZZ (from your location)', 'a venue page']
+    const page = fakePage({ evaluate: async (fn: unknown) => (fn === readPageLocation ? { text: texts.shift() ?? '', held: null } : 0) })
+    const state = { ...stateFor(page), onStrayPlace: () => void strays++ }
+    await runSequence(state, steps([{ action: 'wait', ms: 50 }, { action: 'expect', check: 'url', path: '/start' }]))
+    expect(strays).toBe(1)
   })
 
   it('waits for the pacer before every page load', async () => {

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { BrowserContext, BrowserContextOptions } from '@playwright/test'
+import type { BrowserContext, BrowserContextOptions, Page } from '@playwright/test'
+import { GEO_CACHE_KEY } from '../lib/geo-client'
 
 /**
  * Evidence is published, so no page of the driver may learn where the computer
@@ -15,9 +16,11 @@ import type { BrowserContext, BrowserContextOptions } from '@playwright/test'
  * shows listed there, so the pages that open on the visitor's city have one
  * to show. It is a constant and says nothing about any computer.
  *
- * Should the app gain another source, the page would say so in its "from your
- * location" line; hasStrayPlace reads that line, a run that shows another
- * place takes no screenshot and fails, and nothing of it is published.
+ * Should the app gain another source, isStrayPage is the backstop: it reads
+ * the app's "from your location" lines and the location answer the app holds.
+ * A page that shows another place gets no screenshot, its run fails, and
+ * nothing of it is published. A new source that neither says so nor uses the
+ * held answer would pass, so it must be pinned here when it is added.
  */
 export const TEST_PLACE = { city: 'Tucson', state: 'AZ' } as const
 export const TEST_PLACE_LABEL = `${TEST_PLACE.city}, ${TEST_PLACE.state}`
@@ -43,7 +46,8 @@ export async function pinLocation(context: Pick<BrowserContext, 'route'>): Promi
 }
 
 const LOCATION_PHRASE = /from your location/i
-const TEST_LINE = new RegExp(`Showing ${TEST_PLACE_LABEL} \\(from your location\\)`, 'gi')
+// The two wordings the app has: the city filters' and the venue directory's.
+const TEST_LINE = new RegExp(`Showing ${TEST_PLACE_LABEL} (?:\\(from your location\\)|from your location)`, 'gi')
 
 /**
  * Whether text says the visitor was placed anywhere but the test location. The
@@ -53,13 +57,71 @@ export function hasStrayPlace(text: string): boolean {
   return LOCATION_PHRASE.test(text.replace(/\s+/g, ' ').replace(TEST_LINE, ''))
 }
 
-/** Runs in the page: everything it renders as text. */
-export function readRenderedText(): string {
-  return document.body?.innerText ?? ''
+/** What a page shows and holds about the visitor's place. */
+export interface PageLocation {
+  /** Everything the page renders as text. */
+  text: string
+  /** The location answer the app keeps for the session (GEO_CACHE_KEY), or null. */
+  held: string | null
 }
 
-// Written by session.ts for a run whose page showed another place.
-const STRAY_FLAG = /"strayPlace":\s*true/
+/** Runs in the page, so it may use nothing outside its body. */
+export function readPageLocation(key: string): PageLocation {
+  let held: string | null = null
+  try {
+    held = sessionStorage.getItem(key)
+  } catch {}
+  return { text: document.body?.innerText ?? '', held }
+}
+
+/**
+ * Whether the page is anywhere but the test location. The held answer covers
+ * the surfaces that use the place without saying where it came from ("Near
+ * <city>", "Venues near you", the graph's opening scene).
+ */
+export function isStrayPage({ text, held }: PageLocation): boolean {
+  if (hasStrayPlace(text)) return true
+  if (held === null) return false
+  try {
+    const geo = (JSON.parse(held) as { geo?: { city?: unknown; state?: unknown } | null } | null)?.geo
+    return geo != null && (geo.city !== TEST_PLACE.city || geo.state !== TEST_PLACE.state)
+  } catch {
+    return true
+  }
+}
+
+/** Reads page and says whether it is anywhere but the test location. */
+export async function pageIsStray(page: Pick<Page, 'evaluate'>): Promise<boolean> {
+  return isStrayPage(await page.evaluate(readPageLocation, GEO_CACHE_KEY))
+}
+
+/**
+ * Every string of a facts file that came from a page. A step's description is
+ * what the step's author wrote, and may quote the line it looks for.
+ */
+function* observedStrings(value: unknown): Generator<string> {
+  if (typeof value === 'string') yield value
+  else if (Array.isArray(value)) for (const v of value) yield* observedStrings(v)
+  else if (value && typeof value === 'object') {
+    for (const [key, v] of Object.entries(value)) if (key !== 'description') yield* observedStrings(v)
+  }
+}
+
+function factsProblem(text: string): string | null {
+  let facts: { testLocation?: unknown; runs?: { strayPlace?: unknown }[] }
+  try {
+    facts = JSON.parse(text)
+  } catch {
+    return 'it cannot be read'
+  }
+  // Evidence of a driver without the fixed location may show the real place
+  // in a heading, a link or a picture and never say so in the line.
+  if (facts?.testLocation !== TEST_PLACE_LABEL) return `it was not made at the test location (${TEST_PLACE_LABEL})`
+  if (facts.runs?.some(r => r.strayPlace !== false) || [...observedStrings(facts)].some(hasStrayPlace)) {
+    return `a page named a place other than the test location (${TEST_PLACE_LABEL}) as the visitor's`
+  }
+  return null
+}
 
 /**
  * Why the evidence in dir must not be published, one line per facts file; the
@@ -69,10 +131,8 @@ const STRAY_FLAG = /"strayPlace":\s*true/
 export function publishProblems(dir: string): string[] {
   const files = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('facts.json')) : []
   if (!files.length) return ['no facts file, so nothing says which location its screenshots show']
-  return files
-    .filter(f => {
-      const text = readFileSync(join(dir, f), 'utf8')
-      return STRAY_FLAG.test(text) || hasStrayPlace(text)
-    })
-    .map(f => `${f}: a page named a place other than the test location (${TEST_PLACE_LABEL}) as the visitor's`)
+  return files.flatMap(f => {
+    const problem = factsProblem(readFileSync(join(dir, f), 'utf8'))
+    return problem ? [`${f}: ${problem}`] : []
+  })
 }

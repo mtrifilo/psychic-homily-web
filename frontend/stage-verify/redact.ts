@@ -31,8 +31,9 @@ const ENCODED_ADDRESS_PATTERN = /[A-Za-z0-9._%+-]+(?:@|%40|&#64;|&#x40;|&commat;
 // because it is a JSON object. A truncated token (two segments) is caught too.
 const JWT_PATTERN = /eyJ[A-Za-z0-9_-]{4,}(?:\.[A-Za-z0-9_-]*){1,2}/g
 
-// "abc1::xyz9::k2x7p-1700000000000-0123456789ab": regions, then the request.
-const EDGE_ID_PATTERN = /\b[a-z]{3}\d(?:::[a-z0-9-]+)+/gi
+// "abc1::xyz9::k2x7p-1700000000000-0123456789ab": regions, joined by one colon
+// or two, then the request.
+const EDGE_ID_PATTERN = /\b[a-z]{3}\d(?::[a-z]{3}\d)*(?:::[a-z0-9-]+)+/gi
 
 const SENSITIVE_PARAM = /token|code|secret|key|password|bypass|signature|sig|auth|session|jwt/i
 

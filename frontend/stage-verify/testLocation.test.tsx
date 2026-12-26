@@ -10,7 +10,7 @@ import { main } from './commands'
 import { Redactor } from './redact'
 import { runAll, type SessionOptions } from './session'
 import type { Target } from './targets'
-import { hasStrayPlace, isGeoRequest, publishProblems, TEST_PLACE } from './testLocation'
+import { hasStrayPlace, isGeoRequest, isStrayPage, publishProblems, TEST_PLACE, TEST_PLACE_LABEL } from './testLocation'
 
 const affordanceText = (city: string, state: string) => {
   const { container, unmount } = render(<GeoDefaultAffordance city={{ city, state }} onChange={() => {}} />)
@@ -27,11 +27,29 @@ describe('hasStrayPlace', () => {
     expect(hasStrayPlace(affordanceText('Sampleton', 'ZZ'))).toBe(true)
   })
 
+  it('reads the venue directory\'s wording', () => {
+    expect(hasStrayPlace(`Showing ${TEST_PLACE_LABEL} from your location · change`)).toBe(false)
+    expect(hasStrayPlace('Showing Sampleton, ZZ from your location · change')).toBe(true)
+  })
+
   it('is not satisfied by one good line beside a bad one, or by other wording', () => {
     const good = affordanceText(TEST_PLACE.city, TEST_PLACE.state)
     expect(hasStrayPlace(`${good}\n${affordanceText('Sampleton', 'ZZ')}`)).toBe(true)
     expect(hasStrayPlace('Shows near Sampleton\nFROM YOUR  LOCATION')).toBe(true)
     expect(hasStrayPlace('Upcoming shows in Sampleton, ZZ')).toBe(false)
+  })
+})
+
+describe('isStrayPage', () => {
+  const held = (geo: unknown) => JSON.stringify({ geo })
+
+  it('reads the answer the app holds, for surfaces that name a place without the line', () => {
+    const text = 'Near Sampleton'
+    expect(isStrayPage({ text, held: held({ city: 'Sampleton', state: 'ZZ' }) })).toBe(true)
+    expect(isStrayPage({ text, held: '{"geo": {"ci' })).toBe(true)
+    expect(isStrayPage({ text: '', held: held(TEST_PLACE) })).toBe(false)
+    expect(isStrayPage({ text: '', held: held(null) })).toBe(false)
+    expect(isStrayPage({ text: '', held: null })).toBe(false)
   })
 })
 
@@ -98,7 +116,8 @@ describe('publish-check', () => {
     vi.restoreAllMocks()
     rmSync(dir, { recursive: true, force: true })
   })
-  const facts = (name: string, run: object) => writeFileSync(join(dir, name), JSON.stringify({ runs: [run] }, null, 2))
+  const facts = (name: string, run: object, testLocation: string | undefined = TEST_PLACE_LABEL) =>
+    writeFileSync(join(dir, name), JSON.stringify({ testLocation, runs: [{ strayPlace: false, ...run }] }, null, 2))
 
   it('accepts evidence at the test location', () => {
     facts('facts.json', { strayPlace: false, landmarks: [{ text: affordanceText(TEST_PLACE.city, TEST_PLACE.state) }] })
@@ -113,6 +132,21 @@ describe('publish-check', () => {
     const problems = publishProblems(dir)
     expect(problems.map(p => p.split(':')[0]).sort()).toEqual(['a--facts.json', 'b--facts.json'])
     expect(problems.join()).not.toContain('Sampleton')
+  })
+
+  it('stops on evidence that was not made at the test location, and on a file it cannot read', () => {
+    writeFileSync(join(dir, 'old--facts.json'), JSON.stringify({ runs: [{ landmarks: [{ text: 'Near Sampleton' }] }] }))
+    writeFileSync(join(dir, 'cut--facts.json'), '{"testLocation": "')
+    facts('other--facts.json', {}, 'Sampleton, ZZ')
+    expect(publishProblems(dir)).toHaveLength(3)
+    expect(publishProblems(dir).join()).not.toContain('Sampleton')
+  })
+
+  it('does not count the phrase in what a step was told to look for', () => {
+    facts('facts.json', { steps: [{ description: 'wait for text "from your location"', status: 'pass' }] })
+    expect(publishProblems(dir)).toEqual([])
+    facts('facts.json', { steps: [{ description: 'x', status: 'fail', detail: 'text is "Showing Sampleton, ZZ (from your location)"' }] })
+    expect(publishProblems(dir)).toHaveLength(1)
   })
 
   it('is a command whose exit status says so', async () => {

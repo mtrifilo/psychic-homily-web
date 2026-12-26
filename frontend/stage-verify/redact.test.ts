@@ -102,6 +102,7 @@ describe('Redactor', () => {
   it('scrubs a Vercel request id, which names the edge region near the computer', () => {
     const r = new Redactor()
     expect(r.text('404: NOT_FOUND ID: abc1::xyz9::k2x7p-1700000000000-0123456789ab')).toBe('404: NOT_FOUND ID: <edge id>')
+    expect(r.text('ID: abc1:xyz9::k2x7p-1700000000000-0123456789ab')).toBe('ID: <edge id>')
     expect(r.text('Error::at x; std::string')).toBe('Error::at x; std::string')
   })
 
