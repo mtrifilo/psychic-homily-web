@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import { renderWithProviders } from '@/test/utils'
-import type { FestivalDetail as FestivalDetailType } from '../types'
+import type { FestivalArtist, FestivalDetail as FestivalDetailType } from '../types'
 
 // next/link
 vi.mock('next/link', () => ({
@@ -38,8 +38,26 @@ vi.mock('@/features/auth', () => ({
 
 // Heavy intelligence children get their own coverage; stub here to stay focused.
 vi.mock('./FestivalLineup', () => ({
-  FestivalLineup: ({ artists }: { artists: unknown[] }) => (
-    <div data-testid="festival-lineup">Lineup ({artists.length})</div>
+  FestivalLineup: ({
+    artists,
+    multiDay,
+    lineupOrder,
+    cancelledDays = [],
+    editionCancelled,
+  }: {
+    artists: unknown[]
+    multiDay?: boolean
+    lineupOrder?: string
+    cancelledDays?: { day_date: string }[]
+    editionCancelled?: boolean
+  }) => (
+    <div
+      data-testid="festival-lineup"
+      data-order={lineupOrder}
+      data-days={multiDay}
+      data-cancelled-days={cancelledDays.map((day) => day.day_date).join(' ')}
+      data-edition-cancelled={editionCancelled}
+    >Lineup ({artists.length})</div>
   ),
 }))
 vi.mock('./SimilarFestivals', () => ({
@@ -76,7 +94,8 @@ vi.mock('@/features/tags', () => ({
   AddTagDialog: (): null => null,
 }))
 
-vi.mock('@/components/shared', () => ({
+vi.mock('@/components/shared', async () => ({
+  YearStrip: (await import('@/components/shared/YearStrip')).YearStrip,
   EntityDetailContainer: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="entity-detail-container">{children}</div>
   ),
@@ -160,6 +179,8 @@ function makeFestival(
     flyer_url: null,
     status: 'confirmed',
     social: null,
+    cancelled_source_url: null,
+    lineup_order: 'source',
     artist_count: 12,
     venue_count: 1,
     created_at: '2024-01-01T00:00:00Z',
@@ -236,6 +257,194 @@ describe('FestivalDetail', () => {
     expect(screen.getByText('Confirmed')).toBeInTheDocument()
     expect(screen.getByText('May 9–11, 2025')).toBeInTheDocument()
     expect(screen.getByTestId('festival-lineup')).toHaveTextContent('Lineup (1)')
+    expect(screen.getByTestId('festival-lineup')).toHaveAttribute('data-order', 'source')
+  })
+
+  it.each([
+    [2, 'true'],
+    [3, 'false'],
+  ])('with two acts dated and %i not, day headings are %s', (undated, expected) => {
+    mockUseFestival.mockReturnValue({ data: makeFestival(), isLoading: false, error: null })
+    const days = ['2025-05-09', '2025-05-10', ...Array(undated).fill(null)]
+    mockUseFestivalArtists.mockReturnValue({
+      data: { artists: days.map((day_date, i) => ({ id: i, artist_id: i, day_date })) },
+      isLoading: false,
+    })
+    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    expect(screen.getByTestId('festival-lineup')).toHaveAttribute('data-days', expected)
+  })
+
+  describe('cancellations', () => {
+    const source = 'https://example.com/news'
+    const day = (date: string, source_url = source) => ({ day_date: date, source_url })
+    const stats = () =>
+      within(screen.getByTestId('stats-list'))
+        .getAllByRole('term')
+        .map((term) => `${term.textContent} ${term.nextElementSibling?.textContent}`)
+
+    function renderFestival(
+      festival: Parameters<typeof makeFestival>[0],
+      acts: Partial<FestivalArtist>[] = []
+    ) {
+      mockUseFestival.mockReturnValue({ data: makeFestival(festival), isLoading: false, error: null })
+      mockUseFestivalArtists.mockReturnValue({ data: { artists: acts }, isLoading: false })
+      renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    }
+    const lineup = () => screen.getByTestId('festival-lineup')
+
+    it.each([[undefined], [[]]])('shows no notice with cancelled days %j', (cancelled_days) => {
+      renderFestival({ status: 'completed', cancelled_days })
+      expect(screen.queryByTestId('cancellation-notice')).not.toBeInTheDocument()
+      expect(stats()).toEqual(['Artists 12', 'Venues 1'])
+    })
+
+    it.each([
+      ['completed', ['Artists 12', 'Played 1', 'Venues 1']],
+      ['confirmed', ['Artists 12', 'Venues 1']],
+    ])('names the cancelled days of a %s edition', (status, expected) => {
+      renderFestival(
+        {
+          status,
+          cancelled_days: [day('2025-05-10'), day('2025-05-11')],
+        },
+        [
+          { id: 1, artist_id: 1, day_date: '2025-05-10', cancelled: true },
+          { id: 2, artist_id: 2, day_date: '2025-05-09', cancelled: false },
+        ]
+      )
+      const notice = screen.getByTestId('cancellation-notice')
+      expect(notice).toHaveTextContent(
+        'Two of the three days were cancelledSaturday and Sunday did not take place. ' +
+          'The acts announced for those days are kept below and marked. Source'
+      )
+      expect(within(notice).getByRole('link')).toHaveAttribute('href', source)
+      expect(stats()).toEqual(expected)
+      expect(lineup()).toHaveAttribute('data-cancelled-days', '2025-05-10 2025-05-11')
+      expect(lineup()).toHaveAttribute('data-edition-cancelled', 'false')
+    })
+
+    it('does not say who played while an act may belong to the cancelled day', () => {
+      renderFestival({ status: 'completed', cancelled_days: [day('2025-05-10')] }, [
+        { id: 1, artist_id: 1, day_date: '2025-05-09', cancelled: false },
+        { id: 2, artist_id: 2, day_date: null, cancelled: false },
+      ])
+      expect(stats()).toEqual(['Artists 12', 'Venues 1'])
+    })
+
+    it('says an edition did not take place, how many acts were announced, and who says so', () => {
+      renderFestival(
+        {
+          status: 'cancelled',
+          cancelled_source_url: source,
+          cancelled_days: [day('2025-05-10')],
+          artist_count: 1,
+        },
+        [
+          { id: 1, artist_id: 1, day_date: '2025-05-09' },
+          { id: 2, artist_id: 1, day_date: '2025-05-10' },
+          { id: 3, artist_id: null, artist_name: 'Jane Doe', text_only: true, day_date: null },
+        ]
+      )
+      const notice = screen.getByTestId('cancellation-notice')
+      expect(notice).toHaveTextContent(
+        'This edition did not take placeTwo acts had been announced before it was called off. ' +
+          'They are kept below as announced. Source'
+      )
+      expect(within(notice).getByRole('link')).toHaveAttribute('href', source)
+      expect(stats()).toEqual(['Announced 2', 'Played 0', 'Venues 1'])
+      expect(lineup()).toHaveAttribute('data-edition-cancelled', 'true')
+    })
+
+    it.each([
+      [true, /12 acts had been announced .* kept below as announced\.$/],
+      [false, /^This edition did not take place$/],
+    ])('points to the acts below only if they can appear (loading %s)', (isLoading, text) => {
+      mockUseFestival.mockReturnValue({
+        data: makeFestival({ status: 'cancelled' }), isLoading: false, error: null,
+      })
+      mockUseFestivalArtists.mockReturnValue({ data: undefined, isLoading })
+      renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+      expect(screen.getByTestId('cancellation-notice')).toHaveTextContent(text)
+      expect(stats()).toEqual(['Announced 12', 'Played 0', 'Venues 1'])
+    })
+
+    it('shows no lineup when it could not be read, though a day was cancelled', () => {
+      mockUseFestival.mockReturnValue({
+        data: makeFestival({ status: 'completed', cancelled_days: [day('2025-05-10')] }),
+        isLoading: false,
+        error: null,
+      })
+      mockUseFestivalArtists.mockReturnValue({ data: undefined, isLoading: false })
+      renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+      expect(screen.getByTestId('cancellation-notice')).toBeInTheDocument()
+      expect(screen.queryByTestId('festival-lineup')).not.toBeInTheDocument()
+      expect(stats()).toEqual(['Artists 12', 'Venues 1'])
+    })
+
+    it('shows a cancelled edition stored with no source and no acts', () => {
+      renderFestival({ status: 'cancelled', cancelled_source_url: null })
+      expect(stats()).toEqual(['Played 0', 'Venues 1'])
+      const notice = screen.getByTestId('cancellation-notice')
+      expect(notice).toHaveTextContent(/^This edition did not take place$/)
+      expect(within(notice).queryByRole('link')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('year strip', () => {
+    // The page's own year is 2025, with 12 acts.
+    function renderWithEditions(years: number[]) {
+      mockUseFestival.mockReturnValue({
+        data: makeFestival(),
+        isLoading: false,
+        error: null,
+      })
+      mockUseFestivals.mockReturnValue({
+        data: {
+          festivals: years.map((year) => ({
+            id: year === 2025 ? 1 : year,
+            slug: `form-arcosanti-${year}`,
+            series_slug: 'form-arcosanti',
+            edition_year: year,
+            artist_count: year - 2000,
+          })),
+        },
+      })
+      renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti-2025" />)
+    }
+
+    it('shows no strip when one year is stored', () => {
+      renderWithEditions([2025])
+      expect(screen.queryByTestId('year-strip')).not.toBeInTheDocument()
+    })
+
+    it('links both years of a two-year festival, newest first', () => {
+      renderWithEditions([2024, 2025])
+      const strip = screen.getByRole('navigation', { name: 'Festival years' })
+      const links = within(strip).getAllByRole('link')
+      expect(links.map((a) => a.getAttribute('href'))).toEqual([
+        '/festivals/form-arcosanti-2025',
+        '/festivals/form-arcosanti-2024',
+      ])
+      expect(links[0]).toHaveAccessibleName('2025 (12)')
+      expect(links[0]).toHaveAttribute('aria-current', 'page')
+      expect(links[1]).not.toHaveAttribute('aria-current')
+      expect(within(strip).getByText('Years')).toBeInTheDocument()
+    })
+
+    it('keeps every year past eight as a real link, folded from sm up', () => {
+      const years = Array.from({ length: 15 }, (_, i) => 2026 - i)
+      renderWithEditions(years)
+      const strip = screen.getByRole('navigation', { name: 'Festival years' })
+      const links = within(strip).getAllByRole('link')
+      expect(links.map((a) => a.getAttribute('href'))).toEqual(
+        years.map((year) => `/festivals/form-arcosanti-${year}`)
+      )
+      const folded = links.filter((a) =>
+        a.closest('li')?.classList.contains('sm:hidden')
+      )
+      expect(folded).toHaveLength(7)
+      expect(within(strip).getByRole('button', { name: /older/ })).toBeInTheDocument()
+    })
   })
 
   it('mounts the comment thread only while discussions are switched on', () => {

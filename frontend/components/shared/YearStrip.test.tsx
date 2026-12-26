@@ -9,7 +9,9 @@ const years: YearStripEntry[] = [
   { year: 2024, count: 98, href: '/venues/rebel?year=2024#past-shows' },
 ]
 
-function renderStrip(props: Partial<React.ComponentProps<typeof YearStrip>> = {}) {
+type StripProps = React.ComponentProps<typeof YearStrip>
+
+function renderStrip(props: Partial<StripProps> = {}) {
   return render(
     <YearStrip
       years={years}
@@ -44,6 +46,25 @@ describe('YearStrip', () => {
     renderStrip()
     const link = screen.getByRole('link', { name: '2025 (161)' })
     expect(link).toHaveAttribute('href', '/venues/rebel?year=2025#past-shows')
+  })
+
+  it('strikes a cancelled year, keeps its link and says so instead of a count', () => {
+    renderStrip({
+      years: [years[0], { ...years[1], cancelled: true }],
+      currentYear: 2026,
+    })
+    const link = screen.getByRole('link', { name: '2025 (cancelled)' })
+    expect(link).toHaveAttribute('href', years[1].href)
+    expect(link.querySelector('s')).toHaveTextContent('2025')
+    expect(within(link).getByText('(cancelled)')).toHaveClass('hidden', 'sm:inline')
+    expect(document.querySelectorAll('s')).toHaveLength(1)
+  })
+
+  it('names a cancelled current year at every width, without a strike', () => {
+    renderStrip({ years: [{ ...years[0], cancelled: true }, years[1]], currentYear: 2026 })
+    const link = screen.getByRole('link', { name: '2026 (cancelled)' })
+    expect(link.querySelector('s')).toBeNull()
+    expect(within(link).getByText('(cancelled)')).not.toHaveClass('hidden')
   })
 
   it('leads with an all-years link', () => {
@@ -265,5 +286,61 @@ describe('YearStrip', () => {
   it('forwards custom className onto the nav', () => {
     renderStrip({ className: 'mb-4' })
     expect(screen.getByTestId('year-strip').className).toContain('mb-4')
+  })
+
+  describe('for years that each have their own page', () => {
+    it('leads with plain text when there is no all-years view', () => {
+      render(<YearStrip years={years} allYearsLabel="Years" ariaLabel="Years" />)
+      expect(screen.getByText('Years')).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'Years' })).not.toBeInTheDocument()
+      expect(screen.getAllByRole('link')).toHaveLength(3)
+    })
+
+    it('keeps a year with nothing in it when asked to', () => {
+      renderStrip({
+        keepEmptyYears: true,
+        years: [...years, { year: 2023, count: 0, href: '/festivals/x-2023' }],
+      })
+      const empty = screen.getByRole('link', { name: '2023' })
+      expect(empty).toHaveTextContent(/^2023$/)
+    })
+
+    it('folds the tail only from sm up, and unfolds it', async () => {
+      const user = userEvent.setup()
+      renderStrip({ scrollAllOnPhone: true, collapseAfter: 1 })
+      const tail = screen.getByRole('link', { name: '2024 (98)' }).closest('li')
+      expect(tail).not.toHaveAttribute('hidden')
+      expect(tail).toHaveClass('sm:hidden')
+      await user.click(screen.getByRole('button', { name: /older/ }))
+      expect(tail).not.toHaveClass('sm:hidden')
+    })
+
+    it('opens scrolled so the current year is centred', () => {
+      const rect = vi
+        .spyOn(Element.prototype, 'getBoundingClientRect')
+        .mockImplementation(function (this: Element) {
+          if (this.tagName === 'NAV') return new DOMRect(16, 0, 300, 16)
+          const left = this.textContent?.startsWith('2024') ? 516 : 216
+          return new DOMRect(left, 0, 40, 16)
+        })
+      try {
+        const strip = (currentYear: number) => (
+          <YearStrip
+            years={years}
+            allYearsLabel="Years"
+            ariaLabel="Years"
+            scrollAllOnPhone
+            currentYear={currentYear}
+          />
+        )
+        const { rerender } = render(strip(2024))
+        expect(screen.getByTestId('year-strip').scrollLeft).toBe(370)
+        // The boxes are fixed here, so the second year's offset adds on.
+        rerender(strip(2025))
+        expect(screen.getByTestId('year-strip').scrollLeft).toBe(440)
+      } finally {
+        rect.mockRestore()
+      }
+    })
   })
 })

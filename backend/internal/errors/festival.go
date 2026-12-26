@@ -14,7 +14,7 @@ const (
 	// CodeFestivalArtistNotInLineup indicates the lineup row to update or remove
 	// is not on this festival.
 	CodeFestivalArtistNotInLineup = "FESTIVAL_ARTIST_NOT_IN_LINEUP"
-	// CodeFestivalArtistAlreadyInLineup indicates the artist already has a
+	// CodeFestivalArtistAlreadyInLineup indicates the act already has a
 	// lineup row for that day, or that one of the two rows has no day. It must
 	// surface as 409, not 500.
 	CodeFestivalArtistAlreadyInLineup = "FESTIVAL_ARTIST_ALREADY_IN_LINEUP"
@@ -34,12 +34,25 @@ const (
 	// YYYY-MM-DD calendar date.
 	CodeFestivalInvalidDayDate = "FESTIVAL_INVALID_DAY_DATE"
 	// CodeFestivalArtistDayNotSet indicates a dated lineup row refused because
-	// the artist's existing row has no day. Not a duplicate: nothing the caller
+	// the act's existing row has no day. Not a duplicate: nothing the caller
 	// sent is stored, so it must not read as "already in the lineup".
 	CodeFestivalArtistDayNotSet = "FESTIVAL_ARTIST_DAY_NOT_SET"
+	// CodeFestivalInvalidLineupAct indicates a lineup row that is not exactly one
+	// of an artist and a text-only act.
+	CodeFestivalInvalidLineupAct = "FESTIVAL_INVALID_LINEUP_ACT"
 	// CodeFestivalInvalidLineupOrder indicates a festival lineup_order that is
-	// neither "source" nor "unknown".
+	// not "source", "set_time" or "unknown".
 	CodeFestivalInvalidLineupOrder = "FESTIVAL_INVALID_LINEUP_ORDER"
+	// CodeFestivalInvalidStatus indicates a status outside
+	// catalog.FestivalStatus.
+	CodeFestivalInvalidStatus = "FESTIVAL_INVALID_STATUS"
+	// CodeFestivalInvalidCancellation indicates a cancellation with no usable
+	// source URL, a source on an edition that is not cancelled, or a cancelled
+	// day outside the festival's dates.
+	CodeFestivalInvalidCancellation = "FESTIVAL_INVALID_CANCELLATION"
+	// CodeFestivalDayNotCancelled indicates the day to restore has no cancelled
+	// mark.
+	CodeFestivalDayNotCancelled = "FESTIVAL_DAY_NOT_CANCELLED"
 )
 
 // FestivalError represents a festival-related error with additional context.
@@ -154,10 +167,45 @@ func ErrFestivalInvalidDayDate(day string) *FestivalError {
 	}
 }
 
+// ErrFestivalInvalidLineupAct creates the error for a lineup row that is not
+// exactly one of an artist and a text-only act.
+func ErrFestivalInvalidLineupAct(reason string) *FestivalError {
+	return &FestivalError{
+		Code:    CodeFestivalInvalidLineupAct,
+		Message: "invalid lineup entry: " + reason,
+	}
+}
+
 // ErrFestivalInvalidLineupOrder creates an unknown-lineup-order error.
 func ErrFestivalInvalidLineupOrder(order string) *FestivalError {
 	return &FestivalError{
 		Code:    CodeFestivalInvalidLineupOrder,
-		Message: fmt.Sprintf("invalid lineup_order %q: must be source or unknown", order),
+		Message: fmt.Sprintf("invalid lineup_order %q: must be source, set_time or unknown", order),
+	}
+}
+
+// ErrFestivalInvalidStatus creates an error for an unknown festival status.
+func ErrFestivalInvalidStatus(status string) *FestivalError {
+	return &FestivalError{
+		Code:    CodeFestivalInvalidStatus,
+		Message: fmt.Sprintf("invalid status %q: give announced, confirmed, cancelled or completed", status),
+	}
+}
+
+// ErrFestivalInvalidCancellation creates the error for a cancellation that
+// cannot be recorded.
+func ErrFestivalInvalidCancellation(reason string) *FestivalError {
+	return &FestivalError{
+		Code:    CodeFestivalInvalidCancellation,
+		Message: "invalid cancellation: " + reason,
+	}
+}
+
+// ErrFestivalDayNotCancelled creates the error for restoring a day that is not
+// marked cancelled.
+func ErrFestivalDayNotCancelled(day string) *FestivalError {
+	return &FestivalError{
+		Code:    CodeFestivalDayNotCancelled,
+		Message: fmt.Sprintf("%s is not marked cancelled", day),
 	}
 }

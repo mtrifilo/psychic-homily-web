@@ -329,7 +329,8 @@ func (s *ArtistRelationshipService) festivalCobillConnection(src, tgt uint) (*co
 }
 
 // sharedFestivalEntities resolves the festivals both artists appeared on,
-// newest edition first.
+// newest edition first. A festival where either appearance was cancelled is not
+// shared.
 func (s *ArtistRelationshipService) sharedFestivalEntities(a, b uint) ([]contracts.RelationshipProvenanceEntity, int, error) {
 	type row struct {
 		ID          uint
@@ -342,8 +343,8 @@ func (s *ArtistRelationshipService) sharedFestivalEntities(a, b uint) ([]contrac
 	if err := s.db.Raw(`
 		SELECT f.id, f.slug, f.name, f.edition_year, COUNT(*) OVER () AS total
 		FROM festivals f
-		WHERE f.id IN (SELECT festival_id FROM festival_artists WHERE artist_id = ?)
-			AND f.id IN (SELECT festival_id FROM festival_artists WHERE artist_id = ?)
+		WHERE f.id IN (SELECT festival_id FROM festival_artists_not_cancelled WHERE artist_id = ?)
+			AND f.id IN (SELECT festival_id FROM festival_artists_not_cancelled WHERE artist_id = ?)
 		ORDER BY f.start_date DESC, f.id DESC
 		LIMIT ?
 	`, b, a, contracts.RelationshipProvenanceEntityCap).Scan(&rows).Error; err != nil {

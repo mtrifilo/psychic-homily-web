@@ -99,6 +99,42 @@ export function getBillingTierLabel(tier: string): string {
   return BILLING_TIER_LABELS[displayBillingTier(tier)]
 }
 
+/**
+ * The label of a level a source stated, or null when none did. Pages show only
+ * stated facts, so a visitor never reads "Not stated"; admin forms, where the
+ * value is being chosen, use {@link getBillingTierLabel}.
+ */
+export function getStatedLevelLabel(
+  tier: string | null | undefined
+): string | null {
+  const level = displayBillingTier(tier)
+  return level === 'not_stated' ? null : BILLING_TIER_LABELS[level]
+}
+
+/**
+ * The sentence that says where a lineup's order comes from, or null for an
+ * order this build cannot name: the page then says nothing rather than state
+ * the wrong source. Headliners stand above an A to Z list, not in it, so a
+ * lineup that has any says so.
+ */
+export function getLineupOrderLine(
+  lineupOrder: string | null | undefined,
+  hasHeadliner: boolean
+): string | null {
+  switch (lineupOrder) {
+    case 'source':
+      return 'Listed in poster order.'
+    case 'set_time':
+      return 'Listed by set time.'
+    case 'unknown':
+      return hasHeadliner
+        ? 'Headliners as stated; everyone else A to Z, because the poster order is not known.'
+        : 'Listed A to Z. The poster order is not known.'
+    default:
+      return null
+  }
+}
+
 export interface FestivalSocial {
   instagram?: string | null
   facebook?: string | null
@@ -125,11 +161,30 @@ export interface FestivalDetail {
   ticket_url: string | null
   flyer_url: string | null
   status: string
+  /**
+   * The page that says the edition was cancelled. Set only with status
+   * `cancelled`, and null there when none was recorded.
+   */
+  cancelled_source_url: string | null
+  /**
+   * The cancelled days, first day first, whether or not an act is dated to
+   * them. Missing from a response cached before the API sent it.
+   */
+  cancelled_days?: FestivalCancelledDay[] | null
   social: FestivalSocial | null
+  /** What the lineup's order means. Read through {@link getLineupOrderLine}. */
+  lineup_order: string
+  /** Artists on the lineup, cancelled ones included. */
   artist_count: number
   venue_count: number
   created_at: string
   updated_at: string
+}
+
+export interface FestivalCancelledDay {
+  day_date: string
+  /** The page that says the day was cancelled. */
+  source_url: string
 }
 
 export interface FestivalListItem {
@@ -155,18 +210,31 @@ export interface FestivalsListResponse {
 /**
  * One lineup entry: an artist on one day. An artist who played several days has
  * one entry per day, so `artist_id` can repeat; `id` is the entry's own id.
+ *
+ * With `text_only` the act is not an artist (a comedian, a speaker): it has no
+ * page, `artist_id` is null, and `artist_name` is shown without a link.
  */
 export interface FestivalArtist {
   id: number
-  artist_id: number
+  artist_id: number | null
   artist_slug: string
   artist_name: string
+  text_only: boolean
+  /** What the source calls a text-only act, in its own words. */
+  act_kind: string | null
   billing_tier: string
   position: number
   day_date: string | null
   stage: string | null
   set_time: string | null
   venue_id: number | null
+  /** The act, its day or the whole edition was cancelled. */
+  cancelled: boolean
+  /**
+   * The page that says this act was cancelled. Null does not mean it played:
+   * its day or the edition may have been cancelled, which `cancelled` covers.
+   */
+  cancelled_source_url: string | null
 }
 
 export interface FestivalArtistsResponse {
@@ -217,7 +285,7 @@ export function formatFestivalLocation(festival: {
   } else if (festival.state) {
     parts.push(festival.state)
   }
-  return parts.length > 0 ? parts.join(' — ') : null
+  return parts.length > 0 ? parts.join(' · ') : null
 }
 
 /**
@@ -242,6 +310,16 @@ export function formatFestivalDateRange(startDate: string, endDate: string): str
   }
 
   return `${startMonth} ${startDay} – ${endMonth} ${endDay}, ${year}`
+}
+
+/** A festival day as a heading: "Friday, June 13". */
+export function formatFestivalDay(dateStr: string): string {
+  const date = new Date(dateStr + 'T00:00:00')
+  return date.toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+  })
 }
 
 /** Alias for backward compatibility */
@@ -292,13 +370,18 @@ export interface TrajectoryEntry {
   festival_slug: string
   year: number
   tier: string
+  /** Every day the artist was announced for was cancelled. */
+  cancelled: boolean
 }
 
 export interface ArtistTrajectory {
   artist: ArtistSummary
   appearances: TrajectoryEntry[]
   best_tier: string
+  /** Appearances that were not cancelled. */
   total_appearances: number
+  /** Appearances that were; not in the total. */
+  cancelled_count: number
 }
 
 export interface SeriesEdition {
@@ -307,6 +390,8 @@ export interface SeriesEdition {
   slug: string
   year: number
   artist_count: number
+  /** The edition was cancelled, so it is compared with nothing. */
+  cancelled: boolean
 }
 
 export interface ReturningArtist {
@@ -323,6 +408,12 @@ export interface SeriesNewcomer {
 export interface SeriesComparison {
   series_slug: string
   editions: SeriesEdition[]
+  /**
+   * The year the newcomers, retention and growth are about: the latest whose
+   * edition was not cancelled. Null when there was no earlier one to compare
+   * it with, and those figures then mean nothing.
+   */
+  compared_year: number | null
   returning_artists: ReturningArtist[]
   newcomers: SeriesNewcomer[]
   retention_rate: number

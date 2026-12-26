@@ -181,7 +181,9 @@ type CreateFestivalRequest struct {
 		TicketURL    *string `json:"ticket_url,omitempty" required:"false" doc:"Ticket URL"`
 		FlyerURL     *string `json:"flyer_url,omitempty" required:"false" doc:"Flyer URL"`
 		Status       string  `json:"status,omitempty" required:"false" doc:"Status (announced, confirmed, cancelled, completed)" example:"announced"`
-		LineupOrder  string  `json:"lineup_order,omitempty" required:"false" enum:"source,unknown" doc:"What lineup positions mean: 'source' (the order on the poster or the festival's lineup page) or 'unknown' (no order known; the lineup reads A to Z). Defaults to 'unknown'." example:"source"`
+		LineupOrder  string  `json:"lineup_order,omitempty" required:"false" enum:"source,set_time,unknown" doc:"What lineup positions mean: 'source' (the order on the poster or the festival's lineup page), 'set_time' (the published set times, earliest to latest within each day) or 'unknown' (no order known; the lineup reads A to Z). Defaults to 'unknown'." example:"source"`
+
+		CancelledSourceURL *string `json:"cancelled_source_url,omitempty" required:"false" maxLength:"2048" doc:"The page that says the edition was cancelled (http or https). Required with status 'cancelled', refused with any other."`
 	}
 }
 
@@ -236,6 +238,8 @@ func (h *FestivalHandler) CreateFestivalHandler(ctx context.Context, req *Create
 		FlyerURL:     req.Body.FlyerURL,
 		Status:       req.Body.Status,
 		LineupOrder:  req.Body.LineupOrder,
+
+		CancelledSourceURL: req.Body.CancelledSourceURL,
 	}
 
 	festival, err := h.festivalService.CreateFestival(serviceReq)
@@ -293,8 +297,10 @@ type UpdateFestivalRequest struct {
 		TicketURL    *string `json:"ticket_url,omitempty" required:"false" doc:"Ticket URL"`
 		FlyerURL     *string `json:"flyer_url,omitempty" required:"false" doc:"Flyer URL"`
 		Status       *string `json:"status,omitempty" required:"false" doc:"Status"`
-		LineupOrder  *string `json:"lineup_order,omitempty" required:"false" enum:"source,unknown" doc:"What lineup positions mean: 'source' (the order on the poster or the festival's lineup page) or 'unknown' (no order known; the lineup reads A to Z)"`
+		LineupOrder  *string `json:"lineup_order,omitempty" required:"false" enum:"source,set_time,unknown" doc:"What lineup positions mean: 'source' (the order on the poster or the festival's lineup page), 'set_time' (the published set times, earliest to latest within each day) or 'unknown' (no order known; the lineup reads A to Z)"`
 		Summary      *string `json:"summary,omitempty" required:"false" doc:"Revision summary describing the change"`
+
+		CancelledSourceURL *string `json:"cancelled_source_url,omitempty" required:"false" maxLength:"2048" doc:"The page that says the edition was cancelled (http or https). Required when status changes to 'cancelled', refused with any other status. Changing the status away from 'cancelled' removes the stored source."`
 	}
 }
 
@@ -342,6 +348,8 @@ func (h *FestivalHandler) UpdateFestivalHandler(ctx context.Context, req *Update
 		FlyerURL:     req.Body.FlyerURL,
 		Status:       req.Body.Status,
 		LineupOrder:  req.Body.LineupOrder,
+
+		CancelledSourceURL: req.Body.CancelledSourceURL,
 	}
 
 	festival, err := h.festivalService.UpdateFestival(festivalID, serviceReq)
@@ -463,7 +471,7 @@ type GetFestivalArtistsRequest struct {
 // GetFestivalArtistsResponse represents the response for the festival lineup endpoint
 type GetFestivalArtistsResponse struct {
 	Body struct {
-		Artists []*contracts.FestivalArtistResponse `json:"artists" doc:"Lineup entries: one per artist per day played, so an artist can repeat"`
+		Artists []*contracts.FestivalArtistResponse `json:"artists" doc:"Lineup entries in lineup order: one per act per day played, so an artist can repeat. An entry with text_only true is a non-music act with no artist page. Cancelled entries are listed too, with cancelled true."`
 		Count   int                                 `json:"count" doc:"Number of lineup entries"`
 	}
 }
@@ -500,13 +508,17 @@ func (h *FestivalHandler) GetFestivalArtistsHandler(ctx context.Context, req *Ge
 type AddFestivalArtistHandlerRequest struct {
 	FestivalID string `path:"festival_id" doc:"Festival ID" example:"1"`
 	Body       struct {
-		ArtistID    uint    `json:"artist_id" doc:"Artist ID"`
+		ArtistID    uint    `json:"artist_id,omitempty" required:"false" doc:"Artist ID. Give exactly one of artist_id and act_name."`
+		ActName     string  `json:"act_name,omitempty" required:"false" maxLength:"255" doc:"Name of a text-only act, for a non-music act on the lineup (a comedian, a speaker): listed as text, with no artist page and no link. Creates no artist and matches none. The same name on the same day, whatever its case, is a 409." example:"Jane Doe"`
+		ActKind     string  `json:"act_kind,omitempty" required:"false" maxLength:"255" doc:"What the source calls the text-only act, in the source's words. Omit when it states none. Only with act_name." example:"comedy"`
 		BillingTier string  `json:"billing_tier,omitempty" required:"false" enum:"headliner,not_stated,dj,host" doc:"The level the source states. 'headliner' only for the official poster's top line, the separate top line on the festival's own lineup page, or a source saying 'headlined by'; 'dj' / 'host' when the source names the act as one; otherwise 'not_stated' (the default)." example:"not_stated"`
-		Position    *int    `json:"position,omitempty" required:"false" doc:"Place in the source's order (0-based); see the festival's lineup_order. Omitted: after the current last act when lineup_order is 'source', else 0." example:"0"`
+		Position    *int    `json:"position,omitempty" required:"false" doc:"Place in the order the festival's lineup_order names (0-based). Omitted: 0 when lineup_order is 'unknown'. When it is 'set_time' and the entry has a set_time, its place among the acts of its day, and later entries move down if there is no free position there. Otherwise after the current last act." example:"0"`
 		DayDate     *string `json:"day_date,omitempty" required:"false" doc:"The day this entry is for (YYYY-MM-DD). Omitted: not known. An artist who played several days gets one entry per day; a second entry for the same day is a 409. A dated entry beside one with no day is a 422: set the day on that entry first." example:"2026-03-07"`
 		Stage       *string `json:"stage,omitempty" required:"false" doc:"Stage name" example:"Main Stage"`
 		SetTime     *string `json:"set_time,omitempty" required:"false" doc:"Set time (HH:MM:SS)" example:"21:00:00"`
 		VenueID     *uint   `json:"venue_id,omitempty" required:"false" doc:"Venue ID (for multi-venue festivals)"`
+
+		CancelledSourceURL *string `json:"cancelled_source_url,omitempty" required:"false" maxLength:"2048" doc:"The page that says this act was cancelled (http or https). Only with a cited source, never inferred. The act stays on the lineup, marked. When the whole day was cancelled, mark the day instead."`
 	}
 }
 
@@ -526,18 +538,18 @@ func (h *FestivalHandler) AddFestivalArtistHandler(ctx context.Context, req *Add
 		return nil, huma.Error400BadRequest("Invalid festival ID")
 	}
 
-	if req.Body.ArtistID == 0 {
-		return nil, huma.Error422UnprocessableEntity("Artist ID is required")
-	}
-
 	serviceReq := &contracts.AddFestivalArtistRequest{
 		ArtistID:    req.Body.ArtistID,
+		ActName:     req.Body.ActName,
+		ActKind:     req.Body.ActKind,
 		BillingTier: req.Body.BillingTier,
 		Position:    req.Body.Position,
 		DayDate:     req.Body.DayDate,
 		Stage:       req.Body.Stage,
 		SetTime:     req.Body.SetTime,
 		VenueID:     req.Body.VenueID,
+
+		CancelledSourceURL: req.Body.CancelledSourceURL,
 	}
 
 	artist, err := h.festivalService.AddFestivalArtist(uint(festivalID), serviceReq)
@@ -571,11 +583,13 @@ type UpdateLineupEntryRequest struct {
 	EntryID    string `path:"entry_id" doc:"Lineup entry ID: the id field of GET /festivals/{festival_id}/artists, not the artist ID" example:"1"`
 	Body       struct {
 		BillingTier *string `json:"billing_tier,omitempty" required:"false" enum:"headliner,not_stated,dj,host" doc:"The level the source states (see POST /festivals/{festival_id}/artists)"`
-		Position    *int    `json:"position,omitempty" required:"false" doc:"Place in the source's order (0-based)"`
-		DayDate     *string `json:"day_date,omitempty" required:"false" doc:"Day date (YYYY-MM-DD). 409 when the artist already has an entry for that day, 422 when it is not a date."`
+		Position    *int    `json:"position,omitempty" required:"false" doc:"Place in the order the festival's lineup_order names (0-based)"`
+		DayDate     *string `json:"day_date,omitempty" required:"false" doc:"Day date (YYYY-MM-DD). 409 when the act already has an entry for that day, 422 when it is not a date."`
 		Stage       *string `json:"stage,omitempty" required:"false" doc:"Stage name"`
 		SetTime     *string `json:"set_time,omitempty" required:"false" doc:"Set time (HH:MM:SS)"`
 		VenueID     *uint   `json:"venue_id,omitempty" required:"false" doc:"Venue ID"`
+
+		CancelledSourceURL *string `json:"cancelled_source_url,omitempty" required:"false" maxLength:"2048" doc:"The page that says this act was cancelled (http or https). Only with a cited source, never inferred. Omitted or null: the mark is left as it is. Empty: the mark is removed."`
 	}
 }
 
@@ -607,6 +621,8 @@ func (h *FestivalHandler) UpdateLineupEntryHandler(ctx context.Context, req *Upd
 		Stage:       req.Body.Stage,
 		SetTime:     req.Body.SetTime,
 		VenueID:     req.Body.VenueID,
+
+		CancelledSourceURL: req.Body.CancelledSourceURL,
 	}
 
 	artist, err := h.festivalService.UpdateLineupEntry(uint(festivalID), uint(entryID), serviceReq)
@@ -681,6 +697,96 @@ func (h *FestivalHandler) RemoveLineupEntryHandler(ctx context.Context, req *Rem
 	}
 
 	return nil, nil
+}
+
+// ============================================================================
+// Cancelled Days
+// ============================================================================
+
+// CancelFestivalDayRequest represents the request for marking a festival day cancelled
+type CancelFestivalDayRequest struct {
+	FestivalID string `path:"festival_id" doc:"Festival ID or slug" example:"1"`
+	DayDate    string `path:"day_date" doc:"The cancelled day (YYYY-MM-DD), within the festival's dates" example:"2026-03-07"`
+	Body       struct {
+		SourceURL string `json:"source_url" maxLength:"2048" doc:"The page that says the day was cancelled (http or https)" example:"https://example.com/news/friday-cancelled"`
+	}
+}
+
+// CancelFestivalDayResponse represents the response for marking a festival day cancelled
+type CancelFestivalDayResponse struct {
+	Body *contracts.FestivalCancelledDayResponse
+}
+
+// CancelFestivalDayHandler handles PUT /festivals/{festival_id}/cancelled-days/{day_date}
+func (h *FestivalHandler) CancelFestivalDayHandler(ctx context.Context, req *CancelFestivalDayRequest) (*CancelFestivalDayResponse, error) {
+	festivalID, err := h.resolveFestivalID(req.FestivalID)
+	if err != nil {
+		return nil, err
+	}
+
+	day, err := h.festivalService.CancelFestivalDay(festivalID, req.DayDate, req.Body.SourceURL)
+	if err != nil {
+		return nil, festivalDayError(ctx, "cancel_festival_day_failed", festivalID, req.DayDate, err)
+	}
+
+	if h.auditLogService != nil {
+		user := middleware.GetUserFromContext(ctx)
+		servicesshared.SubmitAuditWrite("audit_log", func() {
+			h.auditLogService.LogAction(user.ID, "cancel_festival_day", "festival", festivalID, map[string]interface{}{
+				"day_date":   day.DayDate,
+				"source_url": day.SourceURL,
+			})
+		})
+	}
+
+	return &CancelFestivalDayResponse{Body: day}, nil
+}
+
+// RestoreFestivalDayRequest represents the request for removing a day's cancelled mark
+type RestoreFestivalDayRequest struct {
+	FestivalID string `path:"festival_id" doc:"Festival ID or slug" example:"1"`
+	DayDate    string `path:"day_date" doc:"The day marked cancelled (YYYY-MM-DD)" example:"2026-03-07"`
+}
+
+// RestoreFestivalDayHandler handles DELETE /festivals/{festival_id}/cancelled-days/{day_date}
+func (h *FestivalHandler) RestoreFestivalDayHandler(ctx context.Context, req *RestoreFestivalDayRequest) (*struct{}, error) {
+	festivalID, err := h.resolveFestivalID(req.FestivalID)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := h.festivalService.RestoreFestivalDay(festivalID, req.DayDate); err != nil {
+		return nil, festivalDayError(ctx, "restore_festival_day_failed", festivalID, req.DayDate, err)
+	}
+
+	if h.auditLogService != nil {
+		user := middleware.GetUserFromContext(ctx)
+		servicesshared.SubmitAuditWrite("audit_log", func() {
+			h.auditLogService.LogAction(user.ID, "restore_festival_day", "festival", festivalID, map[string]interface{}{
+				"day_date": req.DayDate,
+			})
+		})
+	}
+
+	return nil, nil
+}
+
+// festivalDayError maps a cancelled-day failure to its HTTP error, logging the
+// ones that are not the caller's.
+func festivalDayError(ctx context.Context, event string, festivalID uint, dayDate string, err error) error {
+	if mapped := shared.MapFestivalError(err); mapped != nil {
+		return mapped
+	}
+	requestID := logger.GetRequestID(ctx)
+	logger.FromContext(ctx).Error(event,
+		"festival_id", festivalID,
+		"day_date", dayDate,
+		"error", err.Error(),
+		"request_id", requestID,
+	)
+	return huma.Error500InternalServerError(
+		fmt.Sprintf("Failed to change the festival day (request_id: %s)", requestID),
+	)
 }
 
 // ============================================================================
@@ -842,8 +948,8 @@ type GetArtistFestivalsRequest struct {
 // GetArtistFestivalsResponse represents the response for the artist festivals endpoint
 type GetArtistFestivalsResponse struct {
 	Body struct {
-		Festivals []*contracts.ArtistFestivalListResponse `json:"festivals" doc:"List of festivals"`
-		Count     int                                     `json:"count" doc:"Number of festivals"`
+		Festivals []*contracts.ArtistFestivalListResponse `json:"festivals" doc:"List of festivals, with those where the artist's every appearance was cancelled marked"`
+		Count     int                                     `json:"count" doc:"Number of festivals listed, cancelled ones included"`
 	}
 }
 

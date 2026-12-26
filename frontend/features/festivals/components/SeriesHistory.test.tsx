@@ -15,8 +15,8 @@ function makeComparison(
   return {
     series_slug: 'form-arcosanti',
     editions: [
-      { festival_id: 10, name: 'FORM 2023', slug: 'form-2023', year: 2023, artist_count: 30 },
-      { festival_id: 11, name: 'FORM 2024', slug: 'form-2024', year: 2024, artist_count: 40 },
+      { festival_id: 10, name: 'FORM 2023', slug: 'form-2023', year: 2023, artist_count: 30, cancelled: false },
+      { festival_id: 11, name: 'FORM 2024', slug: 'form-2024', year: 2024, artist_count: 40, cancelled: false },
     ],
     returning_artists: [
       {
@@ -28,6 +28,7 @@ function makeComparison(
     newcomers: [
       { artist: { id: 2, name: 'Newbie', slug: 'newbie' }, tier: 'not_stated' },
     ],
+    compared_year: 2024,
     retention_rate: 0.5,
     lineup_growth: 0.33,
     ...overrides,
@@ -84,6 +85,40 @@ describe('SeriesHistory', () => {
     expect(container.firstChild).toBeNull()
   })
 
+  it('names the newcomers by the compared year, not by a later cancelled one', () => {
+    const data = makeComparison()
+    data.editions.push({
+      festival_id: 12, name: 'FORM 2025', slug: 'form-2025', year: 2025, artist_count: 20, cancelled: true,
+    })
+    mockUseSeries.mockReturnValue({ data, isLoading: false })
+    render(
+      <SeriesHistory
+        seriesSlug="form-arcosanti"
+        editions={[{ year: 2023 }, { year: 2024 }, { year: 2025 }]}
+      />
+    )
+    expect(screen.getByText('2024 newcomers (1)')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /2025/ })).toHaveTextContent('2025cancelled')
+  })
+
+  it('states no figures when there was nothing to compare', () => {
+    mockUseSeries.mockReturnValue({
+      data: makeComparison({
+        compared_year: null, newcomers: [], retention_rate: 0, lineup_growth: 0,
+      }),
+      isLoading: false,
+    })
+    render(
+      <SeriesHistory
+        seriesSlug="form-arcosanti"
+        editions={[{ year: 2023 }, { year: 2024 }]}
+      />
+    )
+    expect(screen.queryByText(/Retention/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Lineup Growth/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/newcomers/)).not.toBeInTheDocument()
+  })
+
   it('renders editions, metrics, returning artists, and newcomers', () => {
     mockUseSeries.mockReturnValue({ data: makeComparison(), isLoading: false })
     render(
@@ -108,6 +143,75 @@ describe('SeriesHistory', () => {
     // Newcomers header uses the latest year, and lists the newcomer
     expect(screen.getByText('2024 newcomers (1)')).toBeInTheDocument()
     expect(screen.getByText('Newbie')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['nothing when no year states a level', [2023, 2024], ['not_stated', 'opener'], ''],
+    ['the one stated level with its year', [2023, 2024], ['not_stated', 'headliner'], 'headliner in 2024'],
+    ['an arrow when every year states one', [2023, 2024], ['dj', 'headliner'], 'dj→headliner'],
+    [
+      'years with the arrow when some state none',
+      [2022, 2023, 2024],
+      ['dj', 'not_stated', 'headliner'],
+      'dj in 2022→headliner in 2024',
+    ],
+  ])('shows a returning artist %s', (_name, years, levels, expected) => {
+    mockUseSeries.mockReturnValue({
+      data: makeComparison({
+        returning_artists: [
+          {
+            artist: { id: 1, name: 'Returner', slug: 'returner' },
+            years,
+            tiers: Object.fromEntries(years.map((year, i) => [year, levels[i]])),
+          },
+        ],
+      }),
+      isLoading: false,
+    })
+    render(
+      <SeriesHistory seriesSlug="form-arcosanti" editions={years.map((year) => ({ year }))} />
+    )
+    const row = screen.getByRole('link', { name: 'Returner' }).parentElement
+    expect(row?.textContent).toBe(`Returner${expected}`)
+    expect(screen.queryByText(/not stated/i)).not.toBeInTheDocument()
+  })
+
+  it('shows a newcomer level only when stated', () => {
+    mockUseSeries.mockReturnValue({
+      data: makeComparison({
+        newcomers: [
+          { artist: { id: 2, name: 'Newbie', slug: 'newbie' }, tier: 'not_stated' },
+          { artist: { id: 3, name: 'Spinner', slug: 'spinner' }, tier: 'dj' },
+        ],
+      }),
+      isLoading: false,
+    })
+    render(
+      <SeriesHistory
+        seriesSlug="form-arcosanti"
+        editions={[{ year: 2023 }, { year: 2024 }]}
+      />
+    )
+    expect(screen.getByRole('link', { name: 'Newbie' }).textContent).toBe('Newbie')
+    expect(screen.getByRole('link', { name: /Spinner/ }).textContent).toBe('Spinnerdj')
+  })
+
+  it('shows a year with no stored acts by its year alone', () => {
+    const [first, second] = makeComparison().editions
+    mockUseSeries.mockReturnValue({
+      data: makeComparison({ editions: [{ ...first, artist_count: 0, cancelled: false }, second] }),
+      isLoading: false,
+    })
+    render(
+      <SeriesHistory
+        seriesSlug="form-arcosanti"
+        editions={[{ year: 2023 }, { year: 2024 }]}
+      />
+    )
+    const cards = screen
+      .getAllByRole('link')
+      .filter((link) => link.getAttribute('href')?.startsWith('/festivals/'))
+    expect(cards.map((card) => card.textContent)).toEqual(['2023', '202440 artists'])
   })
 
   it('prefixes negative lineup growth with no plus sign', () => {

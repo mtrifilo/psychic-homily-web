@@ -640,7 +640,8 @@ func (suite *FestivalServiceIntegrationTestSuite) TestAddFestivalArtist_Success(
 	suite.Require().NoError(err)
 	suite.Require().NotNil(resp)
 	suite.NotZero(resp.ID)
-	suite.Equal(artist.ID, resp.ArtistID)
+	suite.Equal(&artist.ID, resp.ArtistID)
+	suite.False(resp.TextOnly)
 	suite.Equal("Headliner Band", resp.ArtistName)
 	suite.Equal("headliner", resp.BillingTier)
 	suite.Equal(0, resp.Position)
@@ -763,6 +764,48 @@ func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_Headlin
 	}, names)
 	suite.Equal("not_stated", resp[2].BillingTier)
 	suite.Equal(0, resp[2].Position)
+}
+
+// A set-time edition reads like a source-order one: within a day, stated
+// headliners first, then the schedule (position). The stored set_time does not
+// sort: rows added with positions keep them.
+func (suite *FestivalServiceIntegrationTestSuite) TestGetFestivalArtists_SetTimeOrder() {
+	festival, err := suite.festivalService.CreateFestival(&contracts.CreateFestivalRequest{
+		Name: "Set Time Festival", SeriesSlug: "set-time-festival", EditionYear: 2026,
+		StartDate: "2026-09-25", EndDate: "2026-09-26", LineupOrder: "set_time",
+	})
+	suite.Require().NoError(err)
+	suite.Equal("set_time", festival.LineupOrder)
+
+	friday, saturday := "2026-09-25", "2026-09-26"
+	add := func(name, tier, day, setTime string, position *int) *contracts.FestivalArtistResponse {
+		artist := suite.createTestArtistForFestival(name)
+		row, err := suite.festivalService.AddFestivalArtist(festival.ID, &contracts.AddFestivalArtistRequest{
+			ArtistID: artist.ID, BillingTier: tier, DayDate: &day, SetTime: &setTime, Position: position,
+		})
+		suite.Require().NoError(err)
+		return row
+	}
+	// Names run against the schedule, so an A to Z read cannot pass for it.
+	add("Zebra Opens Friday", "", friday, "18:00", intPtr(0))
+	add("Mango Friday Headliner", "headliner", friday, "22:00", intPtr(2))
+	add("Yak Friday", "", friday, "19:00", intPtr(1))
+	add("Apple After Midnight", "", friday, "00:30", intPtr(3))
+	add("Xylo Opens Saturday", "", saturday, "14:00", intPtr(4))
+	add("Banana Saturday", "", saturday, "13:00", intPtr(5))
+
+	names := func(day string) []string {
+		lineup, err := suite.festivalService.GetFestivalArtists(festival.ID, &day)
+		suite.Require().NoError(err)
+		out := make([]string, len(lineup))
+		for i, row := range lineup {
+			out[i] = row.ArtistName
+		}
+		return out
+	}
+	suite.Equal([]string{"Mango Friday Headliner", "Zebra Opens Friday", "Yak Friday", "Apple After Midnight"}, names(friday))
+	suite.Equal([]string{"Xylo Opens Saturday", "Banana Saturday"}, names(saturday))
+
 }
 
 // An act added without a position to a source-order edition goes after the

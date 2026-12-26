@@ -3712,7 +3712,8 @@ func capCollectionGraphNodes(
 //   - artist ↔ venue   : artist played the venue (via show_artists ⋈ show_venues)
 //   - artist ↔ release : artist made the release (via artist_releases)
 //   - artist ↔ label   : artist signed to the label (via artist_labels)
-//   - artist ↔ festival: artist played the festival (via festival_artists)
+//   - artist ↔ festival: artist played the festival (via festival_artists;
+//     a cancelled appearance is no edge)
 //   - show   ↔ artist  : show's lineup (via show_artists)
 //   - show   ↔ venue   : show's location (via show_venues)
 //
@@ -4196,7 +4197,7 @@ func (s *CollectionService) queryArtistLabelPairs(artistIDs, labelIDs []uint) ([
 }
 
 func (s *CollectionService) queryArtistFestivalPairs(artistIDs, festivalIDs []uint) ([]derivedEdgePair, error) {
-	return s.queryEdgePairs("festival_artists", "artist_id", "festival_id",
+	return s.queryEdgePairs("festival_artists_not_cancelled", "artist_id", "festival_id",
 		artistIDs, festivalIDs, "artist-festival")
 }
 

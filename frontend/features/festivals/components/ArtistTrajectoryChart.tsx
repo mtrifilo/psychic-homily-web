@@ -5,7 +5,8 @@ import Link from 'next/link'
 import { Loader2 } from 'lucide-react'
 import { BracketLink } from '@/components/shared/BracketLink'
 import { useArtistFestivalTrajectory } from '../hooks/useFestivals'
-import { getBillingTierLabel } from '../types'
+import { cn } from '@/lib/utils'
+import { displayBillingTier, getStatedLevelLabel } from '../types'
 import type { ArtistTrajectory } from '../types'
 
 interface ArtistTrajectoryChartProps {
@@ -21,20 +22,38 @@ interface ArtistTrajectoryChartProps {
   defaultCollapsed?: boolean
 }
 
-function AppearanceRows({ data }: { data: ArtistTrajectory }) {
+/** The level a source stated for the act, or nothing when none did. */
+function StatedLevel({ tier }: { tier: string }) {
+  const label = getStatedLevelLabel(tier)
+  if (!label) return null
   return (
     <>
-      {/* Dense rows per the Figma Artists board (PSY-1070): year · full
-          linked festival name · billed-as. The previous tier-width bars
-          encoded billing tier as decoration while truncating the festival
-          name — the actual content — to 140px. */}
+      {' '}
+      <span
+        className={cn(
+          'ml-0.5 text-xs',
+          displayBillingTier(tier) === 'headliner'
+            ? 'font-bold text-link'
+            : 'font-normal text-muted-foreground'
+        )}
+      >
+        {label}
+      </span>
+    </>
+  )
+}
+
+function AppearanceRows({ data }: { data: ArtistTrajectory }) {
+  // The API answers oldest first; the page reads newest first.
+  const newestFirst = [...data.appearances].reverse()
+  return (
+    <>
       <div className="flex items-baseline gap-4 pb-1.5 border-b border-border/60 text-xs uppercase tracking-[0.08em] text-muted-foreground">
         <span className="w-12 shrink-0">Year</span>
         <span className="min-w-0 flex-1">Festival</span>
-        <span className="w-28 shrink-0">Billed as</span>
       </div>
       <div className="divide-y divide-border/60">
-        {data.appearances.map(entry => (
+        {newestFirst.map(entry => (
           <div
             key={`${entry.festival_slug}-${entry.year}`}
             className="flex items-baseline gap-4 py-2 text-sm"
@@ -45,23 +64,39 @@ function AppearanceRows({ data }: { data: ArtistTrajectory }) {
             <span className="min-w-0 flex-1 font-medium">
               <Link
                 href={`/festivals/${entry.festival_slug}`}
-                className="hover:text-link hover:underline"
+                className={cn(
+                  'hover:text-link',
+                  entry.cancelled ? 'text-muted-foreground' : 'hover:underline'
+                )}
               >
-                {entry.festival_name}
+                {entry.cancelled ? (
+                  // Inside the link: a strike is silent to a screen reader.
+                  <>
+                    <s>{entry.festival_name}</s>{' '}
+                    <span className="ml-0.5 text-xs font-normal text-destructive">
+                      cancelled
+                    </span>
+                  </>
+                ) : (
+                  entry.festival_name
+                )}
               </Link>
-            </span>
-            <span className="w-28 shrink-0 text-muted-foreground">
-              {getBillingTierLabel(entry.tier)}
+              {!entry.cancelled && <StatedLevel tier={entry.tier} />}
             </span>
           </div>
         ))}
       </div>
-      {data.total_appearances > 1 && (
+      {(data.total_appearances > 1 || data.cancelled_count > 0) && (
         <div className="mt-2 font-data text-xs text-muted-foreground">
           {/* Factual count only — Rising/Steady trend judgments were removed
               (PSY-1056): our lineup history is incomplete, so any trend read
               off it is a guess. */}
-          <span>{data.total_appearances} festival appearances</span>
+          <span>
+            {data.total_appearances} festival{' '}
+            {data.total_appearances === 1 ? 'appearance' : 'appearances'}
+            {data.cancelled_count > 0 &&
+              `. ${data.cancelled_count} cancelled, not counted.`}
+          </span>
         </div>
       )}
     </>
@@ -87,7 +122,7 @@ export function ArtistTrajectoryChart({
     )
   }
 
-  if (!data || data.total_appearances === 0) {
+  if (!data || data.appearances.length === 0) {
     return null
   }
 

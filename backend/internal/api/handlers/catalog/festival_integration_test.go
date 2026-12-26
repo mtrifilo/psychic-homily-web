@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"encoding/json"
 	"fmt"
 	"sync/atomic"
 	"testing"
@@ -329,6 +330,23 @@ func (s *FestivalHandlerIntegrationSuite) TestAddFestivalArtist_MissingArtistID(
 	testhelpers.AssertHumaError(s.T(), err, 422)
 }
 
+func (s *FestivalHandlerIntegrationSuite) TestAddFestivalArtist_TextOnlyAct() {
+	ctx := testhelpers.CtxWithUser(testhelpers.CreateAdminUser(s.deps.DB))
+	festival := s.createFestivalViaService("Text Only Handler Festival")
+	req := &AddFestivalArtistHandlerRequest{FestivalID: fmt.Sprintf("%d", festival.ID)}
+	req.Body.ActName = "Jane Doe"
+	req.Body.ActKind = "comedy"
+
+	resp, err := s.handler.AddFestivalArtistHandler(ctx, req)
+	s.Require().NoError(err)
+	body, err := json.Marshal(resp.Body)
+	s.Require().NoError(err)
+	s.Contains(string(body), `"artist_id":null,"artist_slug":"","artist_name":"Jane Doe","text_only":true,"act_kind":"comedy"`)
+
+	_, err = s.handler.AddFestivalArtistHandler(ctx, req)
+	testhelpers.AssertHumaError(s.T(), err, 409)
+}
+
 func (s *FestivalHandlerIntegrationSuite) TestAddFestivalArtist_GuessedLevelIs422() {
 	admin := testhelpers.CreateAdminUser(s.deps.DB)
 	festival := s.createFestivalViaService("Guessed Level Handler Festival")
@@ -443,6 +461,65 @@ func (s *FestivalHandlerIntegrationSuite) TestRemoveLineupEntry_Success() {
 
 	_, err = s.handler.RemoveLineupEntryHandler(ctx, req)
 	s.NoError(err)
+}
+
+// --- Cancellations ---
+
+func (s *FestivalHandlerIntegrationSuite) TestCancellations() {
+	ctx := testhelpers.CtxWithUser(testhelpers.CreateAdminUser(s.deps.DB))
+	festival := s.createFestivalViaService("Cancelled Parts Festival")
+	id := fmt.Sprintf("%d", festival.ID)
+	source, notAURL, blank := "https://example.com/news", "javascript:alert(1)", ""
+
+	// An act, marked as it is added and unmarked later.
+	add := &AddFestivalArtistHandlerRequest{FestivalID: id}
+	artistID := s.createArtistViaArtistService("Cancelled Artist")
+	add.Body.ArtistID = artistID
+	add.Body.CancelledSourceURL = &notAURL
+	_, err := s.handler.AddFestivalArtistHandler(ctx, add)
+	testhelpers.AssertHumaError(s.T(), err, 422)
+	add.Body.CancelledSourceURL = &source
+	added, err := s.handler.AddFestivalArtistHandler(ctx, add)
+	s.Require().NoError(err)
+	s.True(added.Body.Cancelled)
+	update := &UpdateLineupEntryRequest{FestivalID: id, EntryID: fmt.Sprintf("%d", added.Body.ID)}
+	update.Body.CancelledSourceURL = &blank
+	updated, err := s.handler.UpdateLineupEntryHandler(ctx, update)
+	s.Require().NoError(err)
+	s.False(updated.Body.Cancelled)
+
+	// A day.
+	cancel := &CancelFestivalDayRequest{FestivalID: festival.Slug, DayDate: "2026-03-07"}
+	cancel.Body.SourceURL = notAURL
+	_, err = s.handler.CancelFestivalDayHandler(ctx, cancel)
+	testhelpers.AssertHumaError(s.T(), err, 422)
+	cancel.Body.SourceURL = source
+	day, err := s.handler.CancelFestivalDayHandler(ctx, cancel)
+	s.Require().NoError(err)
+	s.Equal("2026-03-07", day.Body.DayDate)
+	cancel.DayDate = "2026-03-09"
+	_, err = s.handler.CancelFestivalDayHandler(ctx, cancel)
+	testhelpers.AssertHumaError(s.T(), err, 422)
+	restore := &RestoreFestivalDayRequest{FestivalID: id, DayDate: "2026-03-07"}
+	_, err = s.handler.RestoreFestivalDayHandler(ctx, restore)
+	s.Require().NoError(err)
+	_, err = s.handler.RestoreFestivalDayHandler(ctx, restore)
+	testhelpers.AssertHumaError(s.T(), err, 404)
+
+	// The edition.
+	edit := &UpdateFestivalRequest{FestivalID: id}
+	cancelled := "cancelled"
+	edit.Body.Status = &cancelled
+	_, err = s.handler.UpdateFestivalHandler(ctx, edit)
+	testhelpers.AssertHumaError(s.T(), err, 422)
+	edit.Body.CancelledSourceURL = &source
+	edited, err := s.handler.UpdateFestivalHandler(ctx, edit)
+	s.Require().NoError(err)
+	s.Equal(source, *edited.Body.CancelledSourceURL)
+	misspelt := "canceled"
+	edit.Body.Status, edit.Body.CancelledSourceURL = &misspelt, nil
+	_, err = s.handler.UpdateFestivalHandler(ctx, edit)
+	testhelpers.AssertHumaError(s.T(), err, 422)
 }
 
 // --- GetFestivalVenuesHandler ---
