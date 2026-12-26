@@ -817,7 +817,7 @@ if score_weeks:
     elif accounts["data"]["actions"]["state"] == "refused":
         emit(f"**The visitor actions were not read:** the table in `{accounts['name']}` was refused ({accounts['data']['actions']['reason']}).")
     else:
-        emit(f"From `{accounts['name']}`, like the accounts figures above.")
+        emit(f"From `{accounts['name']}`, like the accounts figures above. A week that doc does not cover says \"not read\".")
     emit("")
     emit("| Week of | " + " | ".join(ACTIONS_COLUMNS.values()) + " |")
     emit("| --- |" + " ---: |" * len(ACTIONS_COLUMNS))
@@ -826,10 +826,10 @@ if score_weeks:
     emit("")
     emit("Totals of actions by all visitors, not of people, with the part from signed-in visitors in brackets. "
          "Signed-out totals can include scripts. Actions by signed-in admin accounts are not counted. "
-         "Ticket links: a show page has one only when an affiliate partner is set up for its seller, so few are shown without one. "
+         "Ticket links: shown only when an affiliate partner is set up for the seller or the show is free, so few are shown without a partner. "
          "Music players: only those a visitor opens from a show in a list; pages that draw players already open count nothing. "
          "\"Not recorded\": no action was recorded in that week. "
-         "\"Partly recorded\": recording began or ended in that week, so its totals can be too low.")
+         "\"Partly recorded\": recording began in that week, or nothing has been recorded since a day in it, so its totals can be too low.")
     emit("")
 
 # --- Headline figures ------------------------------------------------------

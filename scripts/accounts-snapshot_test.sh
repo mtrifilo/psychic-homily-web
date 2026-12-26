@@ -1116,6 +1116,10 @@ INSERT INTO visitor_action_counts VALUES
   ('2026-11-24', 'share', 'show', true, 8);"
   expect_line "$DB_DOC" "| 2026-11-23 | 0 | 0 | 0 | 0 | 8 | 8 | 0 | 0 | 0 | 0 | partial |"
 
+  db_read "a week whose Sunday is the last recorded day is full" db-actions-sunday "$ACTIONS_FILLED
+  ('2026-11-29', 'share', 'show', true, 8);"
+  expect_line "$DB_DOC" "| 2026-11-23 | 0 | 0 | 0 | 0 | 8 | 8 | 0 | 0 | 0 | 0 | full |"
+
   db_read "a full read lists accounts" db-full "$FILLED"
   grep -Fq "| 900010 |" "$DB_DOC" || fail "the full read lacks the per-account table"
   db_read "a totals-only read holds no account id" db-totals "$FILLED" --totals-only

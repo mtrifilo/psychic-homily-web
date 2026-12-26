@@ -786,7 +786,7 @@ expect_score_rows "| 2026-10-12 | 3 | not recorded | not recorded | not recorded
 | 2026-11-23 | 7 | 9 | 5 | 0 of 0 | too new | 100 | 875 | 298 |
 | 2026-11-30 | 8 | 0 | 0 | too new | too new | 25 (5 of 7 days) | 310 (5 of 7 days) | 140 |"
 [ "$(cksum <"$OUT/accounts-snapshot-2026-12-12-totals.md")" = "$accounts_sum" ] || fail "the accounts doc changed"
-expect_line "From \`accounts-snapshot-2026-12-12-totals.md\`, like the accounts figures above."
+expect_line "From \`accounts-snapshot-2026-12-12-totals.md\`, like the accounts figures above. A week that doc does not cover says \"not read\"."
 expect_line "| Week of | Ticket links clicked | Music players opened in show lists | Pages shared | Calendar adds | Bandcamp or Spotify links clicked |"
 expect_action_rows "| 2026-10-12 | not read | not read | not read | not read | not read |
 | 2026-10-19 | not read | not read | not read | not read | not read |

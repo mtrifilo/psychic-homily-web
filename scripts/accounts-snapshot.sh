@@ -1098,12 +1098,12 @@ write_activity() {
 
   printf '\n## 14. Visitor actions by week\n\n'
   printf 'What visitors did on the site, signed in or not, in the same complete weeks as table 8. Each `_signed_in` column is the part of the total beside it that came from signed-in visitors.\n\n'
-  printf -- '- `ticket_links_clicked`: ticket links clicked. A show page has a ticket link only when an affiliate partner is set up for its seller, so few are shown without one.\n'
+  printf -- '- `ticket_links_clicked`: ticket links clicked. A ticket link is shown only when an affiliate partner is set up for its seller or the show is free, so few are shown without a partner.\n'
   printf -- '- `list_players_opened`: music players opened from a show in a list. Pages that draw their players already open count nothing, and pressing play is never seen.\n'
   printf -- '- `pages_shared`: a share completed, or the page link copied.\n'
   printf -- '- `calendar_adds`: a calendar app opened, or a calendar file downloaded. Whether the visitor finished is not known.\n'
   printf -- '- `listen_links_clicked`: links to Bandcamp or Spotify clicked.\n'
-  printf -- '- `week_days`: `partial` is the week recording began in, or one it ended in, so its totals can be too low; `none` is a week in which no action was recorded at all.\n\n'
+  printf -- '- `week_days`: `partial` is the week recording began in, or a week after whose last recorded day no action has been recorded, so its totals can be too low; `none` is a week in which no action was recorded at all.\n\n'
   printf 'These are totals of actions, not of people. Signed-out totals can include scripts. Actions by signed-in admin accounts are not counted.\n\n'
   if [ "$actions_state" = recorded ]; then
     printf 'The first recorded day is %s and the last is %s.\n\n' "$actions_first" "$actions_last"
