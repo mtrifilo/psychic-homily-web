@@ -37,6 +37,9 @@ func setupFestivalRoutes(rc RouteContext) {
 	// artist id gets a 404 instead of changing whichever row has that number.
 	huma.Put(rc.Admin, "/festivals/{festival_id}/lineup/{entry_id}", festivalHandler.UpdateLineupEntryHandler)
 	huma.Delete(rc.Admin, "/festivals/{festival_id}/lineup/{entry_id}", festivalHandler.RemoveLineupEntryHandler)
+	// PUT creates the mark or replaces its source, so a re-run is harmless.
+	huma.Put(rc.Admin, "/festivals/{festival_id}/cancelled-days/{day_date}", festivalHandler.CancelFestivalDayHandler)
+	huma.Delete(rc.Admin, "/festivals/{festival_id}/cancelled-days/{day_date}", festivalHandler.RestoreFestivalDayHandler)
 	huma.Post(rc.Admin, "/festivals/{festival_id}/venues", festivalHandler.AddFestivalVenueHandler)
 	huma.Delete(rc.Admin, "/festivals/{festival_id}/venues/{venue_id}", festivalHandler.RemoveFestivalVenueHandler)
 }

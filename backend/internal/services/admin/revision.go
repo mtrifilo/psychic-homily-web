@@ -455,6 +455,9 @@ func (s *RevisionService) Rollback(ctx context.Context, revisionID uint, adminUs
 		// derivation this cannot make refuses the rollback rather than degrading
 		// it, and nothing is applied.
 		applyDerivedLocation(tx, revision.EntityType, revision.EntityID, updates)
+		if revision.EntityType == "festival" {
+			pairCancellationSource(updates)
+		}
 
 		updates["updated_at"] = time.Now()
 		return applyRollbackUpdate(ctx, tx, revision, updates)
@@ -484,6 +487,21 @@ func (s *RevisionService) Rollback(ctx context.Context, revisionID uint, adminUs
 		)
 	}
 	return result, nil
+}
+
+// pairCancellationSource keeps a festival rollback inside the rule its table
+// checks: an edition has a cancellation source only while its status is
+// cancelled, and an absent source is NULL, never "". A rollback that takes the
+// edition out of cancelled therefore clears the source too, whether or not the
+// revision recorded it.
+func pairCancellationSource(updates map[string]interface{}) {
+	const field = "cancelled_source_url"
+	if status, restored := updates["status"]; restored && status != string(catalogm.FestivalStatusCancelled) {
+		updates[field] = nil
+	}
+	if source, restored := updates[field]; restored && source == "" {
+		updates[field] = nil
+	}
 }
 
 // changedSinceReason is the sentence an admin reads beside a field the entity no

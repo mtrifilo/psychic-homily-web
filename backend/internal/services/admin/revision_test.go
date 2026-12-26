@@ -973,6 +973,56 @@ func (s *RevisionServiceIntegrationTestSuite) TestRollback_RederivesFestivalMetr
 		"the restored city must not keep the metro derived for the city it was moved away from")
 }
 
+// A festival holds a cancellation source only while its status is cancelled, so
+// an undo that restores one must leave the other fitting it.
+func (s *RevisionServiceIntegrationTestSuite) TestRollback_FestivalCancellation() {
+	user, admin := s.createTestUser(), s.createTestUser()
+	const first, second = "https://example.com/first", "https://example.com/second"
+	cancelled := func(name, source string) *catalogm.Festival {
+		festival := s.createTestFestival(name, "Phoenix", "AZ", metroPhoenix)
+		s.Require().NoError(s.db.Model(festival).Updates(map[string]interface{}{
+			"status": "cancelled", "cancelled_source_url": source,
+		}).Error)
+		return festival
+	}
+	stored := func(id uint) (string, *string) {
+		var f catalogm.Festival
+		s.Require().NoError(s.db.First(&f, id).Error)
+		return string(f.Status), f.CancelledSourceURL
+	}
+	cancelling := []adminm.FieldChange{
+		{Field: "status", OldValue: "confirmed", NewValue: "cancelled"},
+		{Field: "cancelled_source_url", OldValue: "", NewValue: first},
+	}
+
+	undone := cancelled("Undone Fest", first)
+	s.Require().NoError(s.svc.RecordRevision("festival", undone.ID, user.ID, cancelling, "cancelled"))
+	s.rollbackLatest("festival", undone.ID, admin.ID)
+	status, source := stored(undone.ID)
+	s.Equal("confirmed", status)
+	s.Nil(source)
+
+	// The source was corrected since, so only the status is restorable.
+	corrected := cancelled("Corrected Fest", second)
+	s.Require().NoError(s.svc.RecordRevision("festival", corrected.ID, user.ID, cancelling, "cancelled"))
+	s.rollbackLatest("festival", corrected.ID, admin.ID)
+	status, source = stored(corrected.ID)
+	s.Equal("confirmed", status)
+	s.Nil(source)
+
+	resumed := s.createTestFestival("Resumed Fest", "Phoenix", "AZ", metroPhoenix)
+	s.Require().NoError(s.db.Model(resumed).Update("status", "confirmed").Error)
+	s.Require().NoError(s.svc.RecordRevision("festival", resumed.ID, user.ID, []adminm.FieldChange{
+		{Field: "status", OldValue: "cancelled", NewValue: "confirmed"},
+		{Field: "cancelled_source_url", OldValue: first, NewValue: ""},
+	}, "back on"))
+	s.rollbackLatest("festival", resumed.ID, admin.ID)
+	status, source = stored(resumed.ID)
+	s.Equal("cancelled", status)
+	s.Require().NotNil(source)
+	s.Equal(first, *source)
+}
+
 // Artists and festivals have NULLABLE location columns, so the common rollback
 // is undoing "someone added a city" — the restored value is SQL NULL. The
 // re-derivation has to read that as "no location" and clear the metro; treating

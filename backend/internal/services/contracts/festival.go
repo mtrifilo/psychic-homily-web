@@ -28,9 +28,14 @@ type CreateFestivalRequest struct {
 	Social       *json.RawMessage `json:"social"`
 	// LineupOrder is "source", "set_time" or "unknown"; empty means "unknown".
 	LineupOrder string `json:"lineup_order"`
+	// CancelledSourceURL is the page that says the edition was cancelled:
+	// required with Status "cancelled", refused with any other.
+	CancelledSourceURL *string `json:"cancelled_source_url"`
 }
 
-// UpdateFestivalRequest represents the data that can be updated on a festival
+// UpdateFestivalRequest represents the data that can be updated on a festival.
+// Setting Status to "cancelled" needs CancelledSourceURL; setting any other
+// status drops the stored source.
 type UpdateFestivalRequest struct {
 	Name         *string          `json:"name"`
 	SeriesSlug   *string          `json:"series_slug"`
@@ -48,6 +53,8 @@ type UpdateFestivalRequest struct {
 	Status       *string          `json:"status"`
 	Social       *json.RawMessage `json:"social"`
 	LineupOrder  *string          `json:"lineup_order"`
+
+	CancelledSourceURL *string `json:"cancelled_source_url"`
 }
 
 // FestivalDetailResponse represents the festival data returned to clients
@@ -72,11 +79,22 @@ type FestivalDetailResponse struct {
 	// LineupOrder says what each lineup row's position means: "source" (the
 	// order on the poster or lineup page), "set_time" (earliest to latest
 	// within each day) or "unknown" (none known; A to Z).
-	LineupOrder string    `json:"lineup_order"`
-	ArtistCount int       `json:"artist_count"`
-	VenueCount  int       `json:"venue_count"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	LineupOrder string `json:"lineup_order"`
+
+	CancelledSourceURL *string                        `json:"cancelled_source_url" doc:"The page that says the edition was cancelled. Set only when status is cancelled; null there when none was recorded."`
+	CancelledDays      []FestivalCancelledDayResponse `json:"cancelled_days" doc:"The days that were cancelled, first day first. A day is listed whether or not any act is dated to it."`
+
+	ArtistCount          int       `json:"artist_count" doc:"Artists on the lineup, cancelled ones included"`
+	CancelledArtistCount int       `json:"cancelled_artist_count" doc:"Artists whose every appearance was cancelled, by the act, its day or the edition. artist_count less this is the number not cancelled."`
+	VenueCount           int       `json:"venue_count"`
+	CreatedAt            time.Time `json:"created_at"`
+	UpdatedAt            time.Time `json:"updated_at"`
+}
+
+// FestivalCancelledDayResponse is one cancelled day of a festival.
+type FestivalCancelledDayResponse struct {
+	DayDate   string `json:"day_date" doc:"The cancelled day (YYYY-MM-DD)"`
+	SourceURL string `json:"source_url" doc:"The page that says the day was cancelled"`
 }
 
 // FestivalListResponse represents a festival in list views
@@ -114,6 +132,9 @@ type FestivalArtistResponse struct {
 	Stage       *string `json:"stage"`
 	SetTime     *string `json:"set_time"`
 	VenueID     *uint   `json:"venue_id"`
+
+	Cancelled          bool    `json:"cancelled" doc:"True when the act, its day or the whole edition was cancelled"`
+	CancelledSourceURL *string `json:"cancelled_source_url" doc:"The page that says this act was cancelled; null when only its day or the edition was, and when nothing was"`
 }
 
 // FestivalVenueResponse represents a venue at a festival
@@ -131,11 +152,15 @@ type FestivalVenueResponse struct {
 // history. A festival is listed once however many days the artist played:
 // BillingTier is the highest level stated on any of those days, DayDate the
 // first day, and Stage that day's stage.
+//
+// Cancelled is true when every one of those days was cancelled. When only some
+// were, the other fields come from the days that were not.
 type ArtistFestivalListResponse struct {
 	FestivalListResponse
 	BillingTier string  `json:"billing_tier"`
 	DayDate     *string `json:"day_date"`
 	Stage       *string `json:"stage"`
+	Cancelled   bool    `json:"cancelled" doc:"True when every day the artist was announced for was cancelled, by the act, the day or the edition"`
 }
 
 // AddFestivalArtistRequest represents the data needed to add an act to one day
@@ -154,10 +179,13 @@ type AddFestivalArtistRequest struct {
 	Stage       *string `json:"stage"`
 	SetTime     *string `json:"set_time"`
 	VenueID     *uint   `json:"venue_id"`
+	// CancelledSourceURL marks the act cancelled; it is the page that says so.
+	CancelledSourceURL *string `json:"cancelled_source_url"`
 }
 
 // UpdateLineupEntryRequest represents the data that can be updated on a
-// lineup row. Nil fields are left as they are.
+// lineup row. Nil fields are left as they are; an empty CancelledSourceURL
+// removes the cancelled mark.
 type UpdateLineupEntryRequest struct {
 	BillingTier *string `json:"billing_tier"`
 	Position    *int    `json:"position"`
@@ -165,6 +193,8 @@ type UpdateLineupEntryRequest struct {
 	Stage       *string `json:"stage"`
 	SetTime     *string `json:"set_time"`
 	VenueID     *uint   `json:"venue_id"`
+
+	CancelledSourceURL *string `json:"cancelled_source_url"`
 }
 
 // AddFestivalVenueRequest represents the data needed to add a venue to a festival
@@ -249,6 +279,8 @@ type FestivalServiceInterface interface {
 	AddFestivalArtist(festivalID uint, req *AddFestivalArtistRequest) (*FestivalArtistResponse, error)
 	UpdateLineupEntry(festivalID, entryID uint, req *UpdateLineupEntryRequest) (*FestivalArtistResponse, error)
 	RemoveLineupEntry(festivalID, entryID uint) error
+	CancelFestivalDay(festivalID uint, dayDate, sourceURL string) (*FestivalCancelledDayResponse, error)
+	RestoreFestivalDay(festivalID uint, dayDate string) error
 	GetFestivalVenues(festivalID uint) ([]*FestivalVenueResponse, error)
 	AddFestivalVenue(festivalID uint, req *AddFestivalVenueRequest) (*FestivalVenueResponse, error)
 	RemoveFestivalVenue(festivalID, venueID uint) error

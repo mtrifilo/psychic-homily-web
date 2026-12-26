@@ -108,6 +108,10 @@ type Festival struct {
 
 	LineupOrder FestivalLineupOrder `gorm:"column:lineup_order;not null;default:'unknown'"`
 
+	// CancelledSourceURL is the page that says the edition was cancelled. Set
+	// only with FestivalStatusCancelled; nil there when none was recorded.
+	CancelledSourceURL *string `gorm:"column:cancelled_source_url"`
+
 	// Data provenance fields
 	DataSource       *string    `json:"data_source,omitempty" gorm:"column:data_source;size:50"`
 	SourceConfidence *float64   `json:"source_confidence,omitempty" gorm:"column:source_confidence;type:numeric(3,2)"`
@@ -139,6 +143,11 @@ func (Festival) TableName() string {
 //
 // Position is the act's 0-based place in the order Festival.LineupOrder names;
 // it means nothing when that is FestivalLineupOrderUnknown.
+//
+// CancelledSourceURL marks this act as cancelled and is the page that says so.
+// A row is also cancelled when its day or its edition is, so a read that counts
+// appearances takes its rows from the view festival_artists_not_cancelled and
+// never tests this column alone.
 type FestivalArtist struct {
 	ID          uint        `gorm:"primaryKey"`
 	FestivalID  uint        `gorm:"column:festival_id;not null"`
@@ -152,6 +161,8 @@ type FestivalArtist struct {
 	SetTime     *string     `gorm:"column:set_time;type:time"`
 	VenueID     *uint       `gorm:"column:venue_id"`
 	CreatedAt   time.Time   `gorm:"not null"`
+
+	CancelledSourceURL *string `gorm:"column:cancelled_source_url"`
 
 	// Relationships
 	Festival Festival `gorm:"foreignKey:FestivalID"`
@@ -167,6 +178,20 @@ func (FestivalArtist) TableName() string {
 // IsTextOnly reports whether the row names its act as text, with no artist.
 func (fa FestivalArtist) IsTextOnly() bool {
 	return fa.ArtistID == nil
+}
+
+// FestivalCancelledDay marks one day of a festival as cancelled. It is a fact
+// about the festival, so it stands whether or not any lineup row has that day.
+type FestivalCancelledDay struct {
+	FestivalID uint      `gorm:"column:festival_id;primaryKey"`
+	DayDate    string    `gorm:"column:day_date;type:date;primaryKey"`
+	SourceURL  string    `gorm:"column:source_url;not null"`
+	CreatedAt  time.Time `gorm:"not null"`
+}
+
+// TableName specifies the table name for FestivalCancelledDay
+func (FestivalCancelledDay) TableName() string {
+	return "festival_cancelled_days"
 }
 
 // FestivalVenue represents the junction table between festivals and venues

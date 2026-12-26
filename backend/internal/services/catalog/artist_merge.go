@@ -427,12 +427,29 @@ func reassignArtistFKRefs(tx *gorm.DB, canonicalID, mergeFromID uint) error {
 // artist and returns how many festivals they cover.
 //
 // A row is dropped instead when the canonical artist already has a row for the
-// same day, or both have one with no day. A dated row beside one with no day is
-// kept, although FestivalService.checkLineupDayFree refuses that pair from an
+// same day, or both have one with no day. Its cancelled mark then moves to the
+// row that stays, unless that one has its own: a mark is a cited fact, and a row
+// without one says only that nobody recorded a cancellation.
+//
+// A dated row beside one with no day is kept, although FestivalService.checkLineupDayFree refuses that pair from an
 // editor: a merge cannot be undone, and dropping either row would lose a day or
 // a billing level nobody has looked at. An editor can date or remove the row
 // with no day afterwards.
 func repointFestivalLineup(tx *gorm.DB, canonicalID, mergeFromID uint) (int64, error) {
+	if err := tx.Exec(`
+		UPDATE festival_artists w
+		SET cancelled_source_url = l.cancelled_source_url
+		FROM festival_artists l
+		WHERE l.artist_id = ?
+		  AND w.artist_id = ?
+		  AND w.festival_id = l.festival_id
+		  AND w.day_date IS NOT DISTINCT FROM l.day_date
+		  AND w.cancelled_source_url IS NULL
+		  AND l.cancelled_source_url IS NOT NULL
+	`, mergeFromID, canonicalID).Error; err != nil {
+		return 0, fmt.Errorf("failed to carry cancelled marks onto the canonical artist's lineup rows: %w", err)
+	}
+
 	if err := tx.Exec(`
 		DELETE FROM festival_artists l
 		WHERE l.artist_id = ?

@@ -294,7 +294,8 @@ func MapFestivalError(err error) error {
 			apperrors.CodeFestivalArtistNotFound,
 			apperrors.CodeFestivalArtistNotInLineup,
 			apperrors.CodeFestivalVenueNotFound,
-			apperrors.CodeFestivalVenueNotInFestival:
+			apperrors.CodeFestivalVenueNotInFestival,
+			apperrors.CodeFestivalDayNotCancelled:
 			return huma.Error404NotFound(festivalErr.Message)
 		case apperrors.CodeFestivalExists,
 			apperrors.CodeFestivalArtistAlreadyInLineup,
@@ -304,7 +305,8 @@ func MapFestivalError(err error) error {
 			apperrors.CodeFestivalInvalidDayDate,
 			apperrors.CodeFestivalArtistDayNotSet,
 			apperrors.CodeFestivalInvalidLineupAct,
-			apperrors.CodeFestivalInvalidLineupOrder:
+			apperrors.CodeFestivalInvalidLineupOrder,
+			apperrors.CodeFestivalInvalidCancellation:
 			return huma.Error422UnprocessableEntity(festivalErr.Message)
 		}
 	}

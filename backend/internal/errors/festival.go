@@ -43,6 +43,13 @@ const (
 	// CodeFestivalInvalidLineupOrder indicates a festival lineup_order that is
 	// not "source", "set_time" or "unknown".
 	CodeFestivalInvalidLineupOrder = "FESTIVAL_INVALID_LINEUP_ORDER"
+	// CodeFestivalInvalidCancellation indicates a cancellation with no usable
+	// source URL, a source on an edition that is not cancelled, or a cancelled
+	// day outside the festival's dates.
+	CodeFestivalInvalidCancellation = "FESTIVAL_INVALID_CANCELLATION"
+	// CodeFestivalDayNotCancelled indicates the day to restore has no cancelled
+	// mark.
+	CodeFestivalDayNotCancelled = "FESTIVAL_DAY_NOT_CANCELLED"
 )
 
 // FestivalError represents a festival-related error with additional context.
@@ -171,5 +178,23 @@ func ErrFestivalInvalidLineupOrder(order string) *FestivalError {
 	return &FestivalError{
 		Code:    CodeFestivalInvalidLineupOrder,
 		Message: fmt.Sprintf("invalid lineup_order %q: must be source, set_time or unknown", order),
+	}
+}
+
+// ErrFestivalInvalidCancellation creates the error for a cancellation that
+// cannot be recorded.
+func ErrFestivalInvalidCancellation(reason string) *FestivalError {
+	return &FestivalError{
+		Code:    CodeFestivalInvalidCancellation,
+		Message: "invalid cancellation: " + reason,
+	}
+}
+
+// ErrFestivalDayNotCancelled creates the error for restoring a day that is not
+// marked cancelled.
+func ErrFestivalDayNotCancelled(day string) *FestivalError {
+	return &FestivalError{
+		Code:    CodeFestivalDayNotCancelled,
+		Message: fmt.Sprintf("%s is not marked cancelled", day),
 	}
 }

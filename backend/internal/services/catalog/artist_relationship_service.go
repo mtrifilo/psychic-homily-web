@@ -1638,6 +1638,10 @@ func (s *ArtistRelationshipService) computeFestivalCobillCrossEdges(centerID uin
 //     restricted to pairs where both ends are in relatedIDs.
 //
 // `limit > 0` applies a LIMIT clause; `limit == 0` means no limit.
+//
+// A festival counts only when neither artist's appearance was cancelled, by the
+// act, its day or the edition. queryFestivalCobillNames and
+// sharedFestivalEntities use the same rows, so names and counts agree.
 func (s *ArtistRelationshipService) queryFestivalCobillRows(
 	centerID uint,
 	relatedIDs []uint,
@@ -1661,8 +1665,8 @@ func (s *ArtistRelationshipService) queryFestivalCobillRows(
 				COUNT(DISTINCT fa1.festival_id) AS shared_count,
 				MAX(f.start_date) AS most_recent_start,
 				MAX(EXTRACT(YEAR FROM f.start_date))::int AS most_recent_year
-			FROM festival_artists fa1
-			JOIN festival_artists fa2 ON fa1.festival_id = fa2.festival_id
+			FROM festival_artists_not_cancelled fa1
+			JOIN festival_artists_not_cancelled fa2 ON fa1.festival_id = fa2.festival_id
 				AND fa2.artist_id <> fa1.artist_id
 			JOIN festivals f ON f.id = fa1.festival_id
 			WHERE fa1.artist_id = ?
@@ -1686,8 +1690,8 @@ func (s *ArtistRelationshipService) queryFestivalCobillRows(
 			COUNT(DISTINCT fa1.festival_id) AS shared_count,
 			MAX(f.start_date) AS most_recent_start,
 			MAX(EXTRACT(YEAR FROM f.start_date))::int AS most_recent_year
-		FROM festival_artists fa1
-		JOIN festival_artists fa2 ON fa1.festival_id = fa2.festival_id
+		FROM festival_artists_not_cancelled fa1
+		JOIN festival_artists_not_cancelled fa2 ON fa1.festival_id = fa2.festival_id
 			AND fa1.artist_id < fa2.artist_id
 		JOIN festivals f ON f.id = fa1.festival_id
 		WHERE fa1.artist_id IN ? AND fa2.artist_id IN ?
@@ -1746,8 +1750,8 @@ func (s *ArtistRelationshipService) queryFestivalCobillNames(pairs []festivalCob
 			f.name AS festival_name,
 			f.start_date AS start_date,
 			f.edition_year AS edition_year
-		FROM festival_artists fa1
-		JOIN festival_artists fa2 ON fa1.festival_id = fa2.festival_id
+		FROM festival_artists_not_cancelled fa1
+		JOIN festival_artists_not_cancelled fa2 ON fa1.festival_id = fa2.festival_id
 			AND fa1.artist_id < fa2.artist_id
 		JOIN festivals f ON f.id = fa1.festival_id
 		WHERE fa1.artist_id IN ? AND fa2.artist_id IN ?

@@ -93,6 +93,14 @@ func (s *FestivalService) CreateFestival(req *contracts.CreateFestivalRequest) (
 		return nil, apperrors.ErrFestivalInvalidLineupOrder(req.LineupOrder)
 	}
 
+	newStatus := string(status)
+	cancelledSource, _, err := editionCancellationUpdate(&catalogm.Festival{}, &contracts.UpdateFestivalRequest{
+		Status: &newStatus, CancelledSourceURL: req.CancelledSourceURL,
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	festival := &catalogm.Festival{
 		Name:         req.Name,
 		Slug:         slug,
@@ -115,6 +123,8 @@ func (s *FestivalService) CreateFestival(req *contracts.CreateFestivalRequest) (
 		Social:    req.Social,
 
 		LineupOrder: lineupOrder,
+
+		CancelledSourceURL: cancelledSource,
 	}
 
 	if err := s.db.Create(festival).Error; err != nil {
@@ -454,6 +464,14 @@ func (s *FestivalService) UpdateFestival(festivalID uint, req *contracts.UpdateF
 		updates["lineup_order"] = *req.LineupOrder
 	}
 
+	cancelledSource, sourceChanges, err := editionCancellationUpdate(&festival, req)
+	if err != nil {
+		return nil, err
+	}
+	if sourceChanges {
+		updates["cancelled_source_url"] = cancelledSource
+	}
+
 	if len(updates) > 0 {
 		err = s.db.Model(&catalogm.Festival{}).Where("id = ?", festivalID).Updates(updates).Error
 		if err != nil {
@@ -515,8 +533,9 @@ const festivalLineupOrderSQL = `
 const festivalLineupTiebreakSQL = `COALESCE(a.name, fa.act_name) ASC, a.id ASC, fa.day_date ASC NULLS LAST, fa.id ASC`
 
 // lineupEntryResponse builds the API's view of one lineup row. artist is the
-// row's artist, nil for a text-only act.
-func lineupEntryResponse(fa *catalogm.FestivalArtist, artist *catalogm.Artist) *contracts.FestivalArtistResponse {
+// row's artist, nil for a text-only act. cancelled is whether the act, its day
+// or its edition is.
+func lineupEntryResponse(fa *catalogm.FestivalArtist, artist *catalogm.Artist, cancelled bool) *contracts.FestivalArtistResponse {
 	resp := &contracts.FestivalArtistResponse{
 		ID:          fa.ID,
 		ArtistID:    fa.ArtistID,
@@ -528,6 +547,9 @@ func lineupEntryResponse(fa *catalogm.FestivalArtist, artist *catalogm.Artist) *
 		Stage:       fa.Stage,
 		SetTime:     fa.SetTime,
 		VenueID:     fa.VenueID,
+
+		Cancelled:          cancelled,
+		CancelledSourceURL: fa.CancelledSourceURL,
 	}
 	if fa.ActName != nil {
 		resp.ArtistName = *fa.ActName
@@ -577,6 +599,11 @@ func (s *FestivalService) GetFestivalArtists(festivalID uint, dayDate *string) (
 		return []*contracts.FestivalArtistResponse{}, nil
 	}
 
+	notCancelled, err := notCancelledRows(s.db, "festival_id", festivalID)
+	if err != nil {
+		return nil, err
+	}
+
 	// Batch-load artist details
 	artistIDs := make([]uint, 0, len(festivalArtists))
 	for _, fa := range festivalArtists {
@@ -605,7 +632,7 @@ func (s *FestivalService) GetFestivalArtists(festivalID uint, dayDate *string) (
 				continue
 			}
 		}
-		responses = append(responses, lineupEntryResponse(fa, artist))
+		responses = append(responses, lineupEntryResponse(fa, artist, !notCancelled[fa.ID]))
 	}
 
 	return responses, nil
@@ -651,6 +678,11 @@ func (s *FestivalService) AddFestivalArtist(festivalID uint, req *contracts.AddF
 			return apperrors.ErrFestivalInvalidBillingTier(req.BillingTier)
 		}
 
+		cancelledSource, err := optionalCancellationSource(req.CancelledSourceURL)
+		if err != nil {
+			return err
+		}
+
 		fa := &catalogm.FestivalArtist{
 			FestivalID:  festivalID,
 			ArtistID:    act.artistID,
@@ -661,6 +693,8 @@ func (s *FestivalService) AddFestivalArtist(festivalID uint, req *contracts.AddF
 			Stage:       req.Stage,
 			SetTime:     req.SetTime,
 			VenueID:     req.VenueID,
+
+			CancelledSourceURL: cancelledSource,
 		}
 		if fa.Position, err = makeRoomForLineupRow(tx, &festival, fa, req.Position); err != nil {
 			return err
@@ -675,7 +709,11 @@ func (s *FestivalService) AddFestivalArtist(festivalID uint, req *contracts.AddF
 			}
 			return fmt.Errorf("failed to add artist to festival: %w", err)
 		}
-		added = lineupEntryResponse(fa, artist)
+		notCancelled, err := notCancelledRows(tx, "id", fa.ID)
+		if err != nil {
+			return err
+		}
+		added = lineupEntryResponse(fa, artist, !notCancelled[fa.ID])
 		return nil
 	})
 	if err != nil {
@@ -803,6 +841,13 @@ func (s *FestivalService) UpdateLineupEntry(festivalID, entryID uint, req *contr
 	if req.VenueID != nil {
 		updates["venue_id"] = *req.VenueID
 	}
+	if req.CancelledSourceURL != nil {
+		source, err := optionalCancellationSource(req.CancelledSourceURL)
+		if err != nil {
+			return nil, err
+		}
+		updates["cancelled_source_url"] = source
+	}
 
 	if len(updates) > 0 {
 		err = s.db.Model(&catalogm.FestivalArtist{}).Where("id = ?", fa.ID).Updates(updates).Error
@@ -817,13 +862,17 @@ func (s *FestivalService) UpdateLineupEntry(festivalID, entryID uint, req *contr
 
 	// Reload the updated entry
 	s.db.First(&fa, fa.ID)
+	notCancelled, err := notCancelledRows(s.db, "id", fa.ID)
+	if err != nil {
+		return nil, err
+	}
 
 	if fa.IsTextOnly() {
-		return lineupEntryResponse(&fa, nil), nil
+		return lineupEntryResponse(&fa, nil, !notCancelled[fa.ID]), nil
 	}
 	var artist catalogm.Artist
 	s.db.First(&artist, *fa.ArtistID)
-	return lineupEntryResponse(&fa, &artist), nil
+	return lineupEntryResponse(&fa, &artist, !notCancelled[fa.ID]), nil
 }
 
 // RemoveLineupEntry removes one lineup row from a festival. The artist's rows
@@ -989,8 +1038,9 @@ func (s *FestivalService) RemoveFestivalVenue(festivalID, venueID uint) error {
 	return nil
 }
 
-// GetFestivalsForArtist retrieves all festivals an artist has played, each once
-// however many days they played it.
+// GetFestivalsForArtist retrieves all festivals an artist was on the lineup of,
+// each once however many days they were listed for, with the ones where every
+// day was cancelled marked.
 func (s *FestivalService) GetFestivalsForArtist(artistID uint) ([]*contracts.ArtistFestivalListResponse, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -1015,12 +1065,26 @@ func (s *FestivalService) GetFestivalsForArtist(artistID uint) ([]*contracts.Art
 		return []*contracts.ArtistFestivalListResponse{}, nil
 	}
 
+	notCancelled, err := notCancelledRows(s.db, "artist_id", artistID)
+	if err != nil {
+		return nil, err
+	}
+	appeared := make(map[uint]bool)
+	for _, fa := range festivalArtists {
+		if notCancelled[fa.ID] {
+			appeared[fa.FestivalID] = true
+		}
+	}
+
 	// Build mapping: festivalID -> festival artist details
 	festivalIDs := make([]uint, 0, len(festivalArtists))
 	billingMap := make(map[uint]string)
 	dayDateMap := make(map[uint]*string)
 	stageMap := make(map[uint]*string)
 	for _, fa := range festivalArtists {
+		if appeared[fa.FestivalID] && !notCancelled[fa.ID] {
+			continue
+		}
 		_, seen := billingMap[fa.FestivalID]
 		keepHighestTier(billingMap, fa.FestivalID, string(fa.BillingTier))
 		if seen {
@@ -1089,6 +1153,7 @@ func (s *FestivalService) GetFestivalsForArtist(artistID uint) ([]*contracts.Art
 			BillingTier: billingMap[festival.ID],
 			DayDate:     formatOptionalDateString(dayDateMap[festival.ID]),
 			Stage:       stageMap[festival.ID],
+			Cancelled:   !appeared[festival.ID],
 		}
 	}
 
@@ -1100,6 +1165,14 @@ func (s *FestivalService) buildDetailResponse(festival *catalogm.Festival) (*con
 	// Count artists
 	var artistCount int64
 	s.db.Table("festival_artists").Where("festival_id = ?", festival.ID).Distinct("artist_id").Count(&artistCount)
+
+	var notCancelledCount int64
+	s.db.Table("festival_artists_not_cancelled").Where("festival_id = ?", festival.ID).Distinct("artist_id").Count(&notCancelledCount)
+
+	cancelledDays, err := s.festivalCancelledDays(festival.ID)
+	if err != nil {
+		return nil, err
+	}
 
 	// Count venues
 	var venueCount int64
@@ -1126,8 +1199,13 @@ func (s *FestivalService) buildDetailResponse(festival *catalogm.Festival) (*con
 		LineupOrder:  string(festival.LineupOrder),
 		ArtistCount:  int(artistCount),
 		VenueCount:   int(venueCount),
-		CreatedAt:    festival.CreatedAt,
-		UpdatedAt:    festival.UpdatedAt,
+
+		CancelledSourceURL:   festival.CancelledSourceURL,
+		CancelledDays:        cancelledDays,
+		CancelledArtistCount: int(artistCount - notCancelledCount),
+
+		CreatedAt: festival.CreatedAt,
+		UpdatedAt: festival.UpdatedAt,
 	}, nil
 }
 
