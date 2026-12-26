@@ -21,8 +21,9 @@ type hostSpellings struct {
 }
 
 // hostSpelling is one row. A host the two layers treat differently on purpose,
-// or that URL parser versions read differently, belongs in
-// TestCheckLiteralHost_StricterThanTheParser instead.
+// or that URL parser versions read differently, belongs in a Go-only test
+// instead: TestCheckLiteralHost_StricterThanTheParser when it is refused here,
+// TestCheckLiteralHost_NewerIDNAMappings when a changed IDNA mapping is why.
 type hostSpelling struct {
 	// Group says what the spelling exercises; it only labels the test.
 	Group string `json:"group"`
@@ -79,6 +80,21 @@ func TestCheckLiteralHost_StricterThanTheParser(t *testing.T) {
 	} {
 		if got, err := CheckLiteralHost("https://"+host+"/x.jpg", "Image URL"); err == nil {
 			t.Errorf("CheckLiteralHost(%q) = %q, nil; want a refusal", host, got)
+		}
+	}
+}
+
+// TestCheckLiteralHost_NewerIDNAMappings covers letters whose IDNA mapping
+// changed between Unicode versions. URL parsers read them as different public
+// names, or refuse them, depending on the version, so they cannot be rows of the
+// shared table. This side reads them by the newer mapping.
+func TestCheckLiteralHost_NewerIDNAMappings(t *testing.T) {
+	for host, want := range map[string]string{
+		"stra\u1e9ee.example": "xn--strae-oqa.example",
+		"\u04c0.example":      "xn--s5a.example",
+	} {
+		if got, err := CheckLiteralHost("https://"+host+"/x.jpg", "Image URL"); err != nil || got != want {
+			t.Errorf("CheckLiteralHost(%+q) = %q, %v; want %q, nil", host, got, err, want)
 		}
 	}
 }

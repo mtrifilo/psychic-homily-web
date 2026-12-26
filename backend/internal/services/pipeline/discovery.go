@@ -1039,21 +1039,19 @@ func parseArtistsFromTitle(title string) []string {
 	// The extraction prompt already classifies ft./feat./w/ as billing markers
 	// ("special_guest", "support"); the title fallback just wasn't splitting on
 	// them.
-	lower := strings.ToLower(title)
+	lower := asciiLower(title)
 	for _, sep := range []string{" ft. ", " feat. ", " featuring ", " w/ "} {
 		if idx := strings.Index(lower, sep); idx > 0 {
 			head := strings.TrimSpace(title[:idx])
 			rest := strings.TrimSpace(title[idx+len(sep):])
 			// Drop the "special guests" connective the venue wrote for humans.
 			for _, filler := range []string{"special guests ", "special guest "} {
-				if strings.HasPrefix(strings.ToLower(rest), filler) {
+				if strings.HasPrefix(asciiLower(rest), filler) {
 					rest = strings.TrimSpace(rest[len(filler):])
 					break
 				}
 			}
-			artists := []string{head}
-			artists = append(artists, splitAndTrim(rest, ",")...)
-			return artists
+			return billedArtists(head, rest)
 		}
 	}
 
@@ -1064,12 +1062,8 @@ func parseArtistsFromTitle(title string) []string {
 	}
 
 	// Try " with " (case insensitive)
-	if idx := strings.Index(strings.ToLower(title), " with "); idx > 0 {
-		first := title[:idx]
-		rest := title[idx+6:] // len(" with ") = 6
-		artists := []string{first}
-		artists = append(artists, splitAndTrim(rest, ",")...)
-		return artists
+	if idx := strings.Index(lower, " with "); idx > 0 {
+		return billedArtists(title[:idx], title[idx+6:]) // len(" with ") = 6
 	}
 
 	// Try " / " or " | "
@@ -1090,6 +1084,27 @@ func parseArtistsFromTitle(title string) []string {
 
 	// No separator found, treat entire title as single artist
 	return []string{strings.TrimSpace(title)}
+}
+
+// asciiLower lowercases A to Z only, so an offset into the result is the same
+// offset into s. strings.ToLower does not promise that: "Ⱥ" and an invalid
+// byte both come back longer than they went in.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
+// billedArtists lists the act before a billing separator, then the
+// comma-separated acts after it. A blank act before the separator keeps its
+// place as "": the importer skips it, and reads only the first entry as a
+// headliner, so a support act must not move up into that place.
+func billedArtists(head, support string) []string {
+	return append([]string{strings.TrimSpace(head)}, splitAndTrim(support, ",")...)
 }
 
 // scrapedTicketURL reads the ticket URL a scrape stated, or nil when it stated
