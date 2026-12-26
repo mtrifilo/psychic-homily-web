@@ -19,8 +19,8 @@ function countLinkClick(event: MouseEvent): void {
 
 /**
  * Counts clicks on the site's counted links (see lib/analytics/visitorActions),
- * wherever they render, contributors' own text included. Mounted once, in the
- * root layout.
+ * wherever they render, contributors' own text included. Mounted once, in
+ * AppDocument, which every page and the not-found page render.
  *
  * `click` covers the primary button with or without a modifier key, and the
  * keyboard; `auxclick` covers the middle button. A click fires one of the two,
