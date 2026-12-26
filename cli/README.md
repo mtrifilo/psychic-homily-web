@@ -170,7 +170,7 @@ previous staleness behaviour.
 {"title": "Required", "release_type": "lp", "release_year": 2025, "artists": [{"name": "Artist"}], "external_links": [{"platform": "bandcamp", "url": "https://..."}], "tags": ["genre"]}
 ```
 - `release_type`: `lp`, `ep`, `single`, `compilation`, `live`, `remix`, `demo`
-- A release credited only to a placeholder ("Various Artists", "V/A", "Unknown") is created with no artist. Give its `labels` and `release_year`: without an artist, they are what tells it from another release with the same title, and the CLI refuses to create a possible duplicate. A credit that also names real artists keeps those.
+- A release credited only to a placeholder ("Various Artists", "V/A", "Unknown") is created with no artist. Give its `labels` and `release_year`: without an artist, they are what tells it from another release with the same title, and the CLI refuses to create a possible duplicate. A label the catalog does not have yet does not count. A credit that also names real artists keeps those.
 
 ### Label
 ```json

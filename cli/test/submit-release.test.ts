@@ -800,10 +800,14 @@ describe("a release credited only to placeholders", () => {
         return json({});
       }
       if (url.pathname === "/releases/search") {
-        return json({ releases: byTitle(param("q")).slice(0, 20) });
+        const releases = byTitle(param("q")).slice(0, 20);
+        return json({
+          releases: releases.map((r) => ({ ...r, label_name: r.labels[0]?.name ?? null })),
+        });
       }
       if (url.pathname === "/releases") {
         if (listFails) return json({ title: "down" }, 500);
+        if (param("search").length > 200) return json({ title: "too long" }, 422);
         const matches = byTitle(param("search"));
         const offset = Number(param("offset"));
         const releases = matches.slice(offset, offset + Number(param("limit")));
@@ -941,6 +945,57 @@ describe("a release credited only to placeholders", () => {
 
     expect(result).toMatchObject({ created: 2, errors: 1 });
     expect(stored.map((r) => r.release_year)).toEqual([1995, 1996]);
+  });
+
+  test("matches a release credited to a placeholder artist row", async () => {
+    store({
+      release_year: 1995,
+      labels: [{ name: "Sub Pop" }],
+      artists: [{ name: "Various Artists" }],
+    });
+
+    expect((await submit(SAMPLER)).result).toMatchObject({ skipped: 1, errors: 0 });
+  });
+
+  test("finds a stored title that differs in accents and spacing", async () => {
+    store({ title: "Café  Sampler", release_year: 1995, labels: [{ name: "Sub Pop" }] });
+
+    expect((await submit({ ...SAMPLER, title: "Cafe Sampler" })).result).toMatchObject({
+      skipped: 1,
+      errors: 0,
+    });
+  });
+
+  test("a title longer than the server's search limit can be submitted", async () => {
+    for (const title of ["x".repeat(220), "Ω ".repeat(110)]) {
+      expect((await submit({ ...SAMPLER, title })).result).toMatchObject({ created: 1, errors: 0 });
+    }
+  });
+
+  test("a label the catalog does not know proves no difference", async () => {
+    store({ release_year: 1995, labels: [{ name: "Sub Pop" }] });
+    const { result } = await submit({ ...SAMPLER, labels: ["Sub Pop Records"] });
+
+    expect(result).toMatchObject({ created: 0, errors: 1 });
+  });
+
+  test("is refused beside a named artist's release of that title in one input", async () => {
+    const bare = { title: "Split Tape" };
+    const { result } = await submit([
+      { ...bare, artists: ["Beat Happening"] },
+      { ...bare, artists: ["V/A"] },
+    ]);
+
+    expect(result).toMatchObject({ created: 1, errors: 1 });
+  });
+
+  test("does not absorb a named artist's release with another label and year", async () => {
+    store({ release_year: 1995, labels: [{ name: "Sub Pop" }] });
+    const credited = { ...SAMPLER, artists: ["Beat Happening"] };
+
+    const other = { ...credited, release_year: 2001, labels: ["K Records"] };
+    expect((await submit(other, false)).output).toContain("CREATE: Label Sampler");
+    expect((await submit(credited, false)).output).toContain("SKIP");
   });
 
   test("is refused when the catalog cannot be read", async () => {

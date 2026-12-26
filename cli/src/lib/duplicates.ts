@@ -489,6 +489,8 @@ async function searchReleases(
       bandcamp_url?: string;
       spotify_url?: string;
       description?: string;
+      artists?: Array<{ name: string }>;
+      label_name?: string | null;
     }>;
   }>("/releases/search", { q: title });
 
@@ -497,6 +499,8 @@ async function searchReleases(
     name: r.title,
     slug: r.slug,
     title: r.title,
+    credits_no_artist: r.artists?.length === 0,
+    label_name: r.label_name || "",
     release_type: r.release_type || "",
     release_year: r.release_year ? String(r.release_year) : "",
     release_date: r.release_date || "",
@@ -658,11 +662,14 @@ function findBestMatch(
  * 2. Calls the appropriate search endpoint via the API client
  * 3. Fuzzy-matches results against the proposed entity
  * 4. If a match is found, compares all fields to classify the action
+ *
+ * `accept` drops search results that the caller knows are another entity.
  */
 export async function checkDuplicate(
   client: APIClient,
   entityType: EntityType,
   proposed: Record<string, unknown>,
+  accept: (result: EntitySearchResult) => boolean = () => true,
 ): Promise<DuplicateCheckResult> {
   const noMatch: DuplicateCheckResult = {
     action: "create",
@@ -705,7 +712,7 @@ export async function checkDuplicate(
     return noMatch;
   }
 
-  const best = findBestMatch(entityType, proposed, results);
+  const best = findBestMatch(entityType, proposed, results.filter(accept));
   if (!best) return noMatch;
 
   let fieldsToCompare = getFieldsForType(entityType);

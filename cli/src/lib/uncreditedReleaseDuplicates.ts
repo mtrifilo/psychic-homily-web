@@ -1,5 +1,6 @@
 import type { APIClient } from "./api";
 import { normalizeForComparison } from "./duplicates";
+import { isPlaceholderArtistName } from "./placeholderArtists";
 import { isNonEmptyString } from "./schemas";
 
 /**
@@ -32,7 +33,7 @@ export interface CatalogRelease {
 export type UncreditedMatch =
   /** No release has this title, or every one that does has another label or year. */
   | { kind: "none" }
-  /** One release has this title, label and year, and credits no artist. */
+  /** One release has this title, label and year, and credits no named artist. */
   | { kind: "same"; release: CatalogRelease }
   /** Releases that share the title and that label and year do not rule out. */
   | { kind: "possible"; releases: CatalogRelease[] };
@@ -42,6 +43,9 @@ type FactComparison = "same" | "different" | "unknown";
 
 /** The largest page GET /releases serves. */
 const PAGE_SIZE = 200;
+
+/** The longest search term GET /releases accepts. */
+const MAX_SEARCH_LENGTH = 200;
 
 function yearOf(release: ReleaseIdentity): number | null {
   if (release.release_year) return Number(release.release_year);
@@ -79,6 +83,22 @@ export function mayBeSameRelease(a: ReleaseIdentity, b: ReleaseIdentity): boolea
   );
 }
 
+/**
+ * What to ask the server for. Its title filter is a plain substring match, so
+ * the whole title would miss a stored one that differs only in accents or
+ * spacing. One plain word matches both spellings; {@link sameTitle} then
+ * decides. A title with no such word of four letters is sent whole.
+ */
+function titleSearchTerm(title: string): string {
+  const words = title.split(/\s+/).filter((word) => /^[\x21-\x7e]{4,}$/.test(word));
+  const longest = words.reduce((best, word) => (word.length > best.length ? word : best), "");
+  return (longest || title.trim()).slice(0, MAX_SEARCH_LENGTH);
+}
+
+function creditsNamedArtist(release: CatalogRelease): boolean {
+  return (release.artists ?? []).some((artist) => !isPlaceholderArtistName(artist.name));
+}
+
 function identityOf(release: CatalogRelease): ReleaseIdentity {
   return { ...release, labels: (release.labels ?? []).map((label) => label.name) };
 }
@@ -95,7 +115,7 @@ async function releaseIdsByTitle(client: APIClient, release: ReleaseIdentity): P
       releases: Array<{ id: number; title: string }>;
       total: number;
     }>("/releases", {
-      search: release.title.trim(),
+      search: titleSearchTerm(release.title),
       sort: "recently_added",
       limit: String(PAGE_SIZE),
       offset: String(offset),
@@ -110,7 +130,9 @@ async function releaseIdsByTitle(client: APIClient, release: ReleaseIdentity): P
 }
 
 /**
- * Compare a release that credits no artist with the catalog. Throws when the
+ * Compare a release that credits no artist with the catalog. `release.labels`
+ * must be names the catalog knows: a label it does not know may be another
+ * spelling of one it does, so it cannot show that two releases differ. Throws when the
  * catalog cannot be read: an unanswered check must not pass as "no duplicate".
  */
 export async function findUncreditedMatch(
@@ -126,7 +148,7 @@ export async function findUncreditedMatch(
 
   const same = candidates.filter(
     (candidate) =>
-      !candidate.artists?.length &&
+      !creditsNamedArtist(candidate) &&
       compareYears(release, identityOf(candidate)) === "same" &&
       compareLabels(release, identityOf(candidate)) === "same",
   );
