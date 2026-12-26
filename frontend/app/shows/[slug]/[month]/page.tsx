@@ -1,11 +1,13 @@
 import type { Metadata } from 'next'
-import { notFound } from 'next/navigation'
 import {
   ShowsCalendarRoute,
   showsCalendarRouteMetadata,
   type ShowsCalendarSearchParams,
 } from '@/features/shows/calendarPage'
-import { parseMonthSegments } from '@/features/shows/showsCalendarRoute'
+import {
+  parseMonthSegments,
+  type ShowsCalendarWindow,
+} from '@/features/shows/showsCalendarRoute'
 
 /**
  * `/shows/{yyyy}/{mm}`, the upcoming list scoped to one venue-local month.
@@ -34,22 +36,32 @@ interface ShowsMonthRouteProps {
   searchParams: ShowsCalendarSearchParams
 }
 
+/** The window this URL names, or `null` when it names none. */
+async function monthWindow(
+  params: ShowsMonthRouteProps['params']
+): Promise<ShowsCalendarWindow | null> {
+  const { slug, month } = await params
+  return parseMonthSegments(slug, month)
+}
+
 export async function generateMetadata({
   params,
 }: Pick<ShowsMonthRouteProps, 'params'>): Promise<Metadata> {
-  const { slug, month } = await params
-  return showsCalendarRouteMetadata(parseMonthSegments(slug, month))
+  return showsCalendarRouteMetadata(await monthWindow(params))
 }
 
-export default async function ShowsMonthPage({
+/**
+ * Awaits nothing: the window is handed over un-awaited and resolved under
+ * `ShowsCalendarRoute`'s boundary, which renders the not-found for a `null`.
+ */
+export default function ShowsMonthPage({
   params,
   searchParams,
 }: ShowsMonthRouteProps) {
-  const { slug, month } = await params
-  const window = parseMonthSegments(slug, month)
-  if (window === null) {
-    notFound()
-  }
-
-  return <ShowsCalendarRoute window={window} searchParams={searchParams} />
+  return (
+    <ShowsCalendarRoute
+      window={monthWindow(params)}
+      searchParams={searchParams}
+    />
+  )
 }

@@ -18,11 +18,23 @@ vi.mock('@/lib/ssr/fetchListPayload', () => ({
   fetchListPayload: (options: { url: string }) => fetchListPayload(options),
 }))
 
+// Throws, like the real one, which is typed `never`: a non-throwing mock would
+// let the body carry on past it and render a list for no window.
+const NOT_FOUND = 'NEXT_NOT_FOUND'
+vi.mock('next/navigation', () => ({
+  notFound: vi.fn(() => {
+    throw new Error(NOT_FOUND)
+  }),
+}))
+
+import { Suspense, type ReactElement } from 'react'
 import {
   buildShowsCalendarMetadata,
   ShowsCalendarContent,
+  ShowsCalendarRoute,
   showsCalendarRouteMetadata,
 } from './calendarPage'
+import { ShowListSkeleton } from './components/ShowListSkeleton'
 import {
   showsCalendarWindowFirstScreenKey,
   showsCalendarWindowFirstScreenUrl,
@@ -83,10 +95,10 @@ beforeEach(() => {
  *
  * Whether the URL exists at all is decided in `proxy.ts` against the
  * addressable span, before the render starts and while a status can still be
- * set. What is left here cannot answer a not-found without committing a 404
- * body at HTTP 200, so it does not try: a window with nothing in it renders the
- * list's quiet state, which keeps the chips, the month axis and the filters
- * that are the way out of it.
+ * set. A window that reaches this component is never a not-found: one with
+ * nothing in it renders the list's quiet state, which keeps the chips, the
+ * month axis and the filters that are the way out of it. Only an address that
+ * names no window at all (`null`) renders the not-found body.
  */
 describe('ShowsCalendarContent renders every window it is given', () => {
   it.each([
@@ -104,12 +116,25 @@ describe('ShowsCalendarContent renders every window it is given', () => {
 
     await expect(
       ShowsCalendarContent({
-        window,
+        window: Promise.resolve(window),
         searchParams: Promise.resolve({}),
       })
     ).resolves.toBeTruthy()
   })
 
+  // The route files judge their segments inside the promise they hand over, so
+  // an address that names no window reaches this component as `null`.
+  it('renders the not-found, reading nothing, for an address that names no window', async () => {
+    answerWith({ rows: page(68), months: HISTOGRAM })
+
+    await expect(
+      ShowsCalendarContent({
+        window: Promise.resolve(null),
+        searchParams: Promise.resolve({}),
+      })
+    ).rejects.toThrow(NOT_FOUND)
+    expect(fetchListPayload).not.toHaveBeenCalled()
+  })
 })
 
 /**
@@ -129,7 +154,7 @@ describe('the head and the body read one window URL', () => {
     await Promise.all([
       buildShowsCalendarMetadata(NOVEMBER),
       ShowsCalendarContent({
-        window: NOVEMBER,
+        window: Promise.resolve(NOVEMBER),
         searchParams: Promise.resolve({}),
       }),
     ])
@@ -150,7 +175,7 @@ describe('ShowsCalendarContent, the first-screen seed', () => {
     answerWith({ rows: page(68), months: HISTOGRAM })
 
     await ShowsCalendarContent({
-      window: NOVEMBER,
+      window: Promise.resolve(NOVEMBER),
       searchParams: Promise.resolve({}),
     })
 
@@ -165,7 +190,7 @@ describe('ShowsCalendarContent, the first-screen seed', () => {
     answerWith({ rows: page(68), months: HISTOGRAM })
 
     await ShowsCalendarContent({
-      window: NOVEMBER,
+      window: Promise.resolve(NOVEMBER),
       searchParams: Promise.resolve({}),
     })
 
@@ -181,7 +206,7 @@ describe('ShowsCalendarContent, the first-screen seed', () => {
     answerWith({ rows: page(68), months: HISTOGRAM })
 
     await ShowsCalendarContent({
-      window: NOVEMBER,
+      window: Promise.resolve(NOVEMBER),
       searchParams: Promise.resolve({ page: '3' }),
     })
 
@@ -201,7 +226,7 @@ describe('ShowsCalendarContent, the first-screen seed', () => {
     answerWith({ rows: page(9), months: HISTOGRAM })
 
     await ShowsCalendarContent({
-      window: run,
+      window: Promise.resolve(run),
       searchParams: Promise.resolve({}),
     })
 
@@ -219,7 +244,7 @@ describe('ShowsCalendarContent, the first-screen seed', () => {
     answerWith({ rows: page(68), months: HISTOGRAM, cities: null })
 
     await ShowsCalendarContent({
-      window: NOVEMBER,
+      window: Promise.resolve(NOVEMBER),
       searchParams: Promise.resolve({}),
     })
 
@@ -294,5 +319,29 @@ describe('buildShowsCalendarMetadata, which windows are indexable', () => {
 
     expect(metadata.robots).toEqual({ index: false, follow: false })
     expect(fetchListPayload).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * The route shell awaits nothing, not even the window: it hands the promise to
+ * the content under the list's own skeleton, so a client navigation shows the
+ * skeleton at once.
+ */
+describe('ShowsCalendarRoute', () => {
+  it('renders the content under one boundary whose fallback is the list skeleton', () => {
+    const window = new Promise<never>(() => {})
+    const searchParams = Promise.resolve({})
+
+    const shell = ShowsCalendarRoute({ window, searchParams })
+    const boundary = (shell.props as { children: ReactElement }).children
+
+    expect(boundary.type).toBe(Suspense)
+    const { fallback, children } = boundary.props as {
+      fallback: ReactElement
+      children: ReactElement
+    }
+    expect(fallback.type).toBe(ShowListSkeleton)
+    expect(children.type).toBe(ShowsCalendarContent)
+    expect(children.props).toEqual({ window, searchParams })
   })
 })

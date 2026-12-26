@@ -34,6 +34,9 @@ vi.mock('@/features/charts/components/ChartDrilldownPage', () => ({
 
 import FeaturedRoute, { metadata } from './page'
 import ModuleRoute from '../[module]/page'
+import { pageBody } from '@/test/pageBody'
+
+const ModuleBody = pageBody(ModuleRoute)
 
 describe('/charts/featured static route', () => {
   beforeEach(() => {
@@ -52,12 +55,12 @@ describe('/charts/featured static route', () => {
   })
 
   it('is NOT swallowed by the [module] dynamic segment (it 404s "featured")', async () => {
-    await ModuleRoute({ params: Promise.resolve({ module: 'featured' }) })
+    await ModuleBody({ params: Promise.resolve({ module: 'featured' }) })
     expect(notFound).toHaveBeenCalled()
   })
 
   it('control: the [module] segment still serves a real module slug', async () => {
-    await ModuleRoute({
+    await ModuleBody({
       params: Promise.resolve({ module: 'most-anticipated' }),
     })
     expect(notFound).not.toHaveBeenCalled()

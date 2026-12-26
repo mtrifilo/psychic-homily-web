@@ -1,15 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-
-// Throws, like the real one, which is typed `never`. A non-throwing mock lets
-// the page body carry on past `notFound()` and return its Suspense element with
-// a null window, so a test could assert "rejected the segments" while the route
-// in fact rendered.
-const NOT_FOUND = 'NEXT_NOT_FOUND'
-vi.mock('next/navigation', () => ({
-  notFound: vi.fn(() => {
-    throw new Error(NOT_FOUND)
-  }),
-}))
+import type { ReactElement } from 'react'
+import type { ShowsCalendarWindow } from '@/features/shows/showsCalendarRoute'
 
 // The head reads the window's total to decide whether the window is indexable.
 // Answered here with a window that HAS rows, so every `robots` assertion below
@@ -30,7 +21,8 @@ vi.mock('@/lib/ssr/fetchListPayload', () => ({
 }))
 
 // These tests exercise the route's OWN job, segment validation and the head,
-// so the body, which fetches, is stubbed out.
+// so the body, which fetches, is stubbed out. What it does with a window that
+// resolves to `null` is pinned in `features/shows/calendarPage.test.tsx`.
 vi.mock('@/features/shows/calendarPage', async importOriginal => {
   const actual = await importOriginal<
     typeof import('@/features/shows/calendarPage')
@@ -50,6 +42,15 @@ const dayParams = (slug: string, month: string, day: string) =>
   Promise.resolve({ slug, month, day })
 const searchParams = Promise.resolve({})
 
+/**
+ * The window a page hands its body, resolved. The page awaits nothing, so the
+ * segments are judged inside the promise it passes on: `null` is the address
+ * naming no window, which the body renders as the not-found.
+ */
+function windowOf(page: ReactElement): Promise<ShowsCalendarWindow | null> {
+  return (page.props as { window: Promise<ShowsCalendarWindow | null> }).window
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
 })
@@ -57,8 +58,8 @@ beforeEach(() => {
 describe('/shows/{yyyy}/{mm}, segment validation', () => {
   it('renders a well-formed month', async () => {
     await expect(
-      ShowsMonthPage({ params: monthParams('2026', '11'), searchParams })
-    ).resolves.toBeTruthy()
+      windowOf(ShowsMonthPage({ params: monthParams('2026', '11'), searchParams }))
+    ).resolves.toEqual({ year: 2026, month: 11 })
   })
 
   it.each([
@@ -68,26 +69,26 @@ describe('/shows/{yyyy}/{mm}, segment validation', () => {
     ['26', '11'],
     ['a-show-slug', '11'],
     ['2026', 'november'],
-  ])('404s /shows/%s/%s', async (year, month) => {
+  ])('names no window for /shows/%s/%s', async (year, month) => {
     await expect(
-      ShowsMonthPage({ params: monthParams(year, month), searchParams })
-    ).rejects.toThrow(NOT_FOUND)
+      windowOf(ShowsMonthPage({ params: monthParams(year, month), searchParams }))
+    ).resolves.toBeNull()
   })
 })
 
 describe('/shows/{yyyy}/{mm}/{dd}, segment validation', () => {
   it('renders a well-formed day', async () => {
     await expect(
-      ShowsDayPage({ params: dayParams('2026', '11', '14'), searchParams })
-    ).resolves.toBeTruthy()
+      windowOf(ShowsDayPage({ params: dayParams('2026', '11', '14'), searchParams }))
+    ).resolves.toEqual({ year: 2026, month: 11, day: 14 })
   })
 
   // The leap day is the case a range check alone gets wrong: both spellings
   // pass `01-31`, and only the calendar can say which one is a document.
   it('renders a leap day in a leap year', async () => {
     await expect(
-      ShowsDayPage({ params: dayParams('2028', '02', '29'), searchParams })
-    ).resolves.toBeTruthy()
+      windowOf(ShowsDayPage({ params: dayParams('2028', '02', '29'), searchParams }))
+    ).resolves.toEqual({ year: 2028, month: 2, day: 29 })
   })
 
   it.each([
@@ -96,10 +97,10 @@ describe('/shows/{yyyy}/{mm}/{dd}, segment validation', () => {
     ['2026', '11', '32'],
     ['2026', '11', '4'],
     ['2026', '13', '14'],
-  ])('404s /shows/%s/%s/%s', async (year, month, day) => {
+  ])('names no window for /shows/%s/%s/%s', async (year, month, day) => {
     await expect(
-      ShowsDayPage({ params: dayParams(year, month, day), searchParams })
-    ).rejects.toThrow(NOT_FOUND)
+      windowOf(ShowsDayPage({ params: dayParams(year, month, day), searchParams }))
+    ).resolves.toBeNull()
   })
 })
 
@@ -108,25 +109,29 @@ describe('/shows/{yyyy}/{mm}/{dd}?days=N, the run', () => {
 
   it.each(['2', '3', '7', '14'])('renders a run of %s days', async days => {
     await expect(
-      ShowsDayPage({
-        params: dayParams('2026', '11', '14'),
-        searchParams: withDays(days),
-      })
-    ).resolves.toBeTruthy()
+      windowOf(
+        ShowsDayPage({
+          params: dayParams('2026', '11', '14'),
+          searchParams: withDays(days),
+        })
+      )
+    ).resolves.toEqual({ year: 2026, month: 11, day: 14, days: Number(days) })
   })
 
   // A run this route will not serve is a NOT-FOUND rather than the nearest run
   // it would: a window names the days it lists, and answering `?days=99` with a
   // fortnight puts a span on screen that the address contradicts.
   it.each(['15', '99', '0', '-3', '3.5', '+3', '03', 'three'])(
-    '404s ?days=%s',
+    'names no window for ?days=%s',
     async days => {
       await expect(
-        ShowsDayPage({
-          params: dayParams('2026', '11', '14'),
-          searchParams: withDays(days),
-        })
-      ).rejects.toThrow(NOT_FOUND)
+        windowOf(
+          ShowsDayPage({
+            params: dayParams('2026', '11', '14'),
+            searchParams: withDays(days),
+          })
+        )
+      ).resolves.toBeNull()
     }
   )
 
@@ -141,11 +146,13 @@ describe('/shows/{yyyy}/{mm}/{dd}?days=N, the run', () => {
 
     expect(metadata.title).toBe('Shows on November 14, 2026')
     await expect(
-      ShowsDayPage({
-        params: dayParams('2026', '11', '14'),
-        searchParams: withDays(''),
-      })
-    ).resolves.toBeTruthy()
+      windowOf(
+        ShowsDayPage({
+          params: dayParams('2026', '11', '14'),
+          searchParams: withDays(''),
+        })
+      )
+    ).resolves.toEqual({ year: 2026, month: 11, day: 14 })
   })
 
   // Two spellings of one window would be two addresses for one page, so the
@@ -213,11 +220,13 @@ describe('/shows/{yyyy}/{mm}/{dd}?days=N, the run', () => {
     expect(metadata.title).toBe('Shows in November 2026')
 
     await expect(
-      ShowsMonthPage({
-        params: monthParams('2026', '11'),
-        searchParams: withDays('99'),
-      })
-    ).resolves.toBeTruthy()
+      windowOf(
+        ShowsMonthPage({
+          params: monthParams('2026', '11'),
+          searchParams: withDays('99'),
+        })
+      )
+    ).resolves.toEqual({ year: 2026, month: 11 })
   })
 })
 

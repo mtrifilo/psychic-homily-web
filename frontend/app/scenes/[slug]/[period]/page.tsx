@@ -1,5 +1,7 @@
+import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
+import { PageLoadingFallback } from '@/components/shared/PageLoadingFallback'
 import {
   buildSceneWeekMetadata,
   getSceneWeek,
@@ -43,11 +45,28 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   return { title: 'Not found', robots: { index: false, follow: false } }
 }
 
-export default async function ScenePeriodPage({ params }: PageProps) {
+/**
+ * The page stays synchronous and its body streams under a boundary of its own,
+ * so a client navigation shows the spinner at once; Next 16.5's dev navigation
+ * check reports any await above that boundary. The body awaits everything
+ * itself and returns no async server component, so its content streams as one
+ * segment. `app/page-loading-fallback-routes.test.tsx` pins the shape.
+ */
+export default function ScenePeriodPage({ params }: PageProps) {
+  return (
+    <Suspense fallback={<PageLoadingFallback />}>
+      <ScenePeriodPageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function ScenePeriodPageBody({ params }: PageProps) {
   const { slug, period } = await params
 
-  // notFound() must be called HERE, in the page component. Calling it from a
-  // helper module rendered the not-found body but left the status at HTTP 200.
+  // This notFound() renders the not-found body after the shell has streamed,
+  // so it cannot set the status: the real 404 comes from the scenes branch of
+  // `proxy.ts`, before the render. This is what a reader sees when that check
+  // fails open.
   if (looksLikeISOWeek(period)) {
     const week = await getSceneWeek(slug, period)
     if (!week) notFound()

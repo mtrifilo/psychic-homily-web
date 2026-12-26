@@ -148,6 +148,13 @@ async function readSeedablePage(
   return archiveData(await getArchiveFirstPage(slug, year))
 }
 
+/** The venue and year a year-archive URL names. */
+export interface VenueYearArchiveAddress {
+  /** The slug as the request spelled it: what the archive reads are keyed on. */
+  slug: string
+  year: number
+}
+
 /**
  * The archive body, and the only component on this route that reads anything.
  *
@@ -156,6 +163,12 @@ async function readSeedablePage(
  * the page body would make the whole route dynamic and cost it its prerendered
  * shell (`/artists` uses the same shape for the same reason, PSY-1774). The
  * route file keeps only the path-segment validation, which needs no network.
+ *
+ * `address` arrives un-awaited: the route file parses its segments inside that
+ * promise, so the parse too waits under the boundary rather than in the page
+ * body. It resolves to `null` when the segments name no archive. The shows
+ * calendar routes take the same shape for the same reason; see
+ * `ShowsCalendarContent` in `features/shows/calendarPage.tsx`.
  *
  * All three reads start TOGETHER. Two of them take the slug from `params` and
  * the third takes it plus the year, so none waits on another — and serialising
@@ -178,15 +191,18 @@ async function readSeedablePage(
  * sees.
  */
 export async function VenueYearArchiveContent({
-  slug,
-  year,
+  address,
   searchParams,
 }: {
-  /** The slug as the request spelled it — what the archive reads are keyed on. */
-  slug: string
-  year: number
+  address: Promise<VenueYearArchiveAddress | null>
   searchParams: ArchiveSearchParams
 }) {
+  const resolved = await address
+  if (resolved === null) {
+    notFound()
+  }
+  const { slug, year } = resolved
+
   const [venueRead, yearsRead, monthsRead, firstPage] = await Promise.all([
     getVenue(slug, 'venue-year-archive'),
     getArchiveYears(slug),

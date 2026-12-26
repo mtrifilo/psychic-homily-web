@@ -1,11 +1,11 @@
 import { Suspense } from 'react'
 import type { Metadata } from 'next'
-import { notFound } from 'next/navigation'
 import { Loader2 } from 'lucide-react'
 import {
   buildVenueYearArchiveMetadata,
   VenueYearArchiveContent,
   type ArchiveSearchParams,
+  type VenueYearArchiveAddress,
 } from '@/features/venues/yearArchivePage'
 // Entity-agnostic since PSY-1754 — the artist archive validates its `?year=`
 // with the same function, against the same bounds the backend enforces.
@@ -76,6 +76,15 @@ export async function generateMetadata({
   return buildVenueYearArchiveMetadata(slug, parsed)
 }
 
+/** The archive this URL names, or `null` when its segments name none. */
+async function archiveAddress(
+  params: VenueYearArchiveProps['params']
+): Promise<VenueYearArchiveAddress | null> {
+  const { slug, year } = await params
+  const parsedYear = parseYearSegment(year)
+  return !slug || parsedYear === null ? null : { slug, year: parsedYear }
+}
+
 /**
  * `/venues/{slug}/shows/{year}` (PSY-1756). See features/venues/yearArchivePage
  * for why the year is a path segment and the page is not.
@@ -88,30 +97,25 @@ export async function generateMetadata({
  * the set announced, the set that 200s and the set that renders are derived
  * from one source rather than kept in step by hand.
  *
- * This body reads NOTHING (PSY-1770). Every fetch, and the `notFound()` rules
- * that depend on one, moved into `VenueYearArchiveContent` under the boundary
- * below — which is what lets the archive read `?page=` at all, since awaiting
- * `searchParams` out here would make the whole route dynamic and cost it the
- * prerendered shell PSY-1753/1756 measured. What is left is the path-segment
- * check, which needs no network and so must not sit behind a boundary: a year
- * segment that cannot be a year is a dead end whatever the database says.
+ * This body awaits NOTHING, not even `params`. Every fetch, and every
+ * `notFound()`, lives in `VenueYearArchiveContent` under the boundary below,
+ * which is what lets the archive read `?page=` at all: awaiting `searchParams`
+ * out here would make the whole route dynamic and cost it the prerendered
+ * shell. The path-segment check waits there too, inside the promise this body
+ * hands over, so a client navigation shows the spinner at once. A year segment
+ * that cannot be a year never reaches the render: the venue-year branch of
+ * `proxy.ts` answers it with a real 404 first.
  */
-export default async function VenueYearArchivePage({
+export default function VenueYearArchivePage({
   params,
   searchParams,
 }: VenueYearArchiveProps) {
-  const { slug, year } = await params
-  const parsedYear = parseYearSegment(year)
-  if (!slug || parsedYear === null) {
-    notFound()
-  }
-
   return (
     // The fallback is a REAL affordance, not `null`, and that is a correction
     // rather than a flourish. `app/venues/loading.tsx` used to cover this route:
     // the body awaited its reads, so the segment stayed pending and that spinner
-    // showed. Now the body returns as soon as `params` resolves, so the outer
-    // boundary settles at once and this inner one owns the whole wait — a `null`
+    // showed. Now the body returns at once, so the outer boundary settles
+    // immediately and this inner one owns the whole wait; a `null`
     // here would leave the reader looking at an empty content region for the
     // full duration of three backend reads, which is worse than what the route
     // did before this ticket. Matching the venues spinner keeps the two
@@ -119,8 +123,7 @@ export default async function VenueYearArchivePage({
     // resume, not the fallback.
     <Suspense fallback={<VenueYearArchiveLoading />}>
       <VenueYearArchiveContent
-        slug={slug}
-        year={parsedYear}
+        address={archiveAddress(params)}
         searchParams={searchParams}
       />
     </Suspense>

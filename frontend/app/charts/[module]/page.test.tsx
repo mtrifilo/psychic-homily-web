@@ -16,6 +16,9 @@ vi.mock('@/features/charts', () => ({
 vi.mock('@/components/shared', () => ({ LoadingSpinner: () => null }))
 
 import ChartModuleOrArchiveRoute, { generateMetadata } from './page'
+import { pageBody } from '@/test/pageBody'
+
+const ChartModuleOrArchiveBody = pageBody(ChartModuleOrArchiveRoute)
 
 /**
  * Canonicals are asserted, not assumed. The drilldown branch shipped without
@@ -58,7 +61,7 @@ describe('charts/[module] canonical (pagination indexing policy)', () => {
 
 describe('charts/[module] route', () => {
   it('accepts an existing module slug', async () => {
-    const result = await ChartModuleOrArchiveRoute({
+    const result = await ChartModuleOrArchiveBody({
       params: Promise.resolve({ module: 'most-active-artists' }),
     })
 
@@ -69,7 +72,7 @@ describe('charts/[module] route', () => {
   it('accepts a valid calendar year archive', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-07-18T12:00:00Z'))
-    const result = await ChartModuleOrArchiveRoute({
+    const result = await ChartModuleOrArchiveBody({
       params: Promise.resolve({ module: '2026' }),
     })
     expect(result).toBeTruthy()
@@ -79,7 +82,7 @@ describe('charts/[module] route', () => {
 
   it('calls notFound for an unknown slug (proxy allowlist produces the real HTTP 404)', async () => {
     await expect(
-      ChartModuleOrArchiveRoute({
+      ChartModuleOrArchiveBody({
         params: Promise.resolve({ module: 'unknown' }),
       })
     ).rejects.toThrow('not found')
@@ -90,7 +93,7 @@ describe('charts/[module] route', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-07-18T12:00:00Z'))
     await expect(
-      ChartModuleOrArchiveRoute({
+      ChartModuleOrArchiveBody({
         params: Promise.resolve({ module: '2025' }),
       })
     ).rejects.toThrow('not found')

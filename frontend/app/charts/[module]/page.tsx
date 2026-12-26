@@ -2,6 +2,7 @@ import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { LoadingSpinner } from '@/components/shared'
+import { PageLoadingFallback } from '@/components/shared/PageLoadingFallback'
 import { ChartsPage } from '@/features/charts'
 import {
   calendarWindowFromRoute,
@@ -62,11 +63,30 @@ export async function generateMetadata({
   }
 }
 
-export default async function ChartModuleOrArchiveRoute({
-  params,
-}: {
+interface ChartModuleOrArchiveRouteProps {
   params: Promise<{ module: string }>
-}) {
+}
+
+/**
+ * The page stays synchronous and its body streams under a boundary of its own,
+ * so a client navigation shows the spinner at once; Next 16.5's dev navigation
+ * check reports any await above that boundary. The body awaits everything
+ * itself and returns no async server component, so its content streams as one
+ * segment. `app/page-loading-fallback-routes.test.tsx` pins the shape.
+ */
+export default function ChartModuleOrArchiveRoute({
+  params,
+}: ChartModuleOrArchiveRouteProps) {
+  return (
+    <Suspense fallback={<PageLoadingFallback />}>
+      <ChartModuleOrArchiveBody params={params} />
+    </Suspense>
+  )
+}
+
+async function ChartModuleOrArchiveBody({
+  params,
+}: ChartModuleOrArchiveRouteProps) {
   const { module } = await params
 
   if (isChartModuleSlug(module)) {

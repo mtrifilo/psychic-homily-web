@@ -18,6 +18,9 @@ vi.mock('./_components/StationDetail', () => ({
 
 import { notFound, redirect } from 'next/navigation'
 import StationPage, { generateMetadata } from './page'
+import { pageBody } from '@/test/pageBody'
+
+const StationPageBody = pageBody(StationPage)
 
 const WFMU_SUB_STREAM = { slug: 'wfmu', is_flagship: false }
 const WFMU_FLAGSHIP = { slug: 'wfmu', is_flagship: true }
@@ -27,7 +30,7 @@ function station(slug: string, network: unknown = null) {
 }
 
 function renderPage(stationSlug: string) {
-  return StationPage({
+  return StationPageBody({
     params: Promise.resolve({ 'station-slug': stationSlug }),
   })
 }

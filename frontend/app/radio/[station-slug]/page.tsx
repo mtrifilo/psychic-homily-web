@@ -1,8 +1,9 @@
-import { cache } from 'react'
+import { cache, Suspense } from 'react'
 import { Metadata } from 'next'
 import { notFound, redirect } from 'next/navigation'
 import * as Sentry from '@sentry/nextjs'
 import StationDetail from './_components/StationDetail'
+import { PageLoadingFallback } from '@/components/shared/PageLoadingFallback'
 import { API_BASE_URL } from '@/lib/api-base'
 import { reportServerFetchFailure } from '@/lib/ssr/reportServerFetchFailure'
 import { serverReadHeaders } from '@/lib/ssr/serverReadHeaders'
@@ -91,7 +92,22 @@ export async function generateMetadata({ params }: StationPageProps): Promise<Me
   }
 }
 
-export default async function StationPage({ params }: StationPageProps) {
+/**
+ * The page stays synchronous and its body streams under a boundary of its own,
+ * so a client navigation shows the spinner at once; Next 16.5's dev navigation
+ * check reports any await above that boundary. The body awaits everything
+ * itself and returns no async server component, so its content streams as one
+ * segment. `app/page-loading-fallback-routes.test.tsx` pins the shape.
+ */
+export default function StationPage({ params }: StationPageProps) {
+  return (
+    <Suspense fallback={<PageLoadingFallback />}>
+      <StationPageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function StationPageBody({ params }: StationPageProps) {
   const { 'station-slug': stationSlug } = await params
   // Sub-streams (non-flagship stations in a network) are served at
   // /radio/{network-slug}/channel/{local-slug}; flagship and network-less

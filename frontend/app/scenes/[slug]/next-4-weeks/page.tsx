@@ -1,6 +1,8 @@
+import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { connection } from 'next/server'
 import { notFound } from 'next/navigation'
+import { PageLoadingFallback } from '@/components/shared/PageLoadingFallback'
 import {
   SceneWindowContent,
   buildSceneWindowMetadata,
@@ -37,11 +39,28 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   return buildSceneWindowMetadata(slug, 'next-4-weeks', getRequestNow())
 }
 
-export default async function SceneNext4WeeksPage({ params }: PageProps) {
+/**
+ * The page stays synchronous and its body streams under a boundary of its own,
+ * so a client navigation shows the spinner at once; Next 16.5's dev navigation
+ * check reports any await above that boundary. The body awaits everything
+ * itself and returns no async server component, so its content streams as one
+ * segment. `app/page-loading-fallback-routes.test.tsx` pins the shape.
+ */
+export default function SceneNext4WeeksPage({ params }: PageProps) {
+  return (
+    <Suspense fallback={<PageLoadingFallback />}>
+      <SceneNext4WeeksPageBody params={params} />
+    </Suspense>
+  )
+}
+
+async function SceneNext4WeeksPageBody({ params }: PageProps) {
   await connection()
   const { slug } = await params
-  // notFound() must be called HERE, in the page component. Calling it from a
-  // helper module rendered the not-found body but left the status at HTTP 200.
+  // This notFound() renders the not-found body after the shell has streamed,
+  // so it cannot set the status: the real 404 comes from the scenes branch of
+  // `proxy.ts`, before the render. This is what a reader sees when that check
+  // fails open.
   const data = await getSceneWindow(slug, 'next-4-weeks', getRequestNow())
   if (!data) notFound()
   return <SceneWindowContent data={data} />

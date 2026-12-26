@@ -24,6 +24,7 @@
  */
 import { cache, Suspense } from 'react'
 import type { Metadata } from 'next'
+import { notFound } from 'next/navigation'
 import { HydrationBoundary } from '@tanstack/react-query'
 import { JsonLd } from '@/components/seo/JsonLd'
 import { Breadcrumb } from '@/components/shared'
@@ -198,24 +199,37 @@ async function readSeedableWindowPage(
  * shell. The route files keep only the path-segment validation, which needs no
  * network.
  *
- * All three reads start TOGETHER; none takes an input from another.
+ * `window` arrives un-awaited, parsed from the route's segments by the route
+ * file, so the parse too waits under the boundary rather than in the page body.
+ * It resolves to `null` when the address names no window. A promise rather
+ * than a route-level body component that awaits and then renders this one:
+ * that would nest an async server component inside the body, and the route
+ * file would need a boundary of its own above this one.
  *
- * NOTHING here produces a not-found. Under `cacheComponents` the shell has
- * already streamed by the time these reads resolve, so a `notFound()` would
- * commit a 404 BODY at HTTP 200; whether these URLs exist at all is decided in
- * `proxy.ts`, which runs before the render and can still set a status. What is
- * left here is a window that EXISTS, so every state it can be in is a page: a
- * month or day inside the addressable span with nothing on renders the list's
- * own quiet state, keeping the chips, the month axis and the filters that are
- * the way out of it.
+ * All three reads start TOGETHER, once the window is known; none takes an
+ * input from another.
+ *
+ * The one not-found here is that `null`. Under `cacheComponents` the shell has
+ * already streamed by the time this runs, so this `notFound()` renders the
+ * not-found body at HTTP 200. The path segments are judged in `proxy.ts` too,
+ * before the render, where a real 404 can still be set; `?days=` is not, so a
+ * run outside its bound is answered only here. A window that EXISTS is always
+ * a page: a month or day inside the addressable span with nothing on renders
+ * the list's own quiet state, keeping the chips, the month axis and the
+ * filters that are the way out of it.
  */
 export async function ShowsCalendarContent({
-  window,
+  window: windowPromise,
   searchParams,
 }: {
-  window: ShowsCalendarWindow
+  window: Promise<ShowsCalendarWindow | null>
   searchParams: ShowsCalendarSearchParams
 }) {
+  const window = await windowPromise
+  if (window === null) {
+    notFound()
+  }
+
   const [shows, cities, months] = await Promise.all([
     readSeedableWindowPage(window, searchParams),
     fetchListPayload<ShowCitiesResponse>({
@@ -290,16 +304,16 @@ export async function showsCalendarRouteMetadata(
 /**
  * The page shell both window routes render.
  *
- * ONE Suspense boundary over the only component that reads anything, and the
+ * ONE Suspense boundary over the only component that awaits anything, and the
  * page container outside it so the skeleton sits where the rows will. The
  * fallback is the list's own skeleton rather than `null`: the route body
- * returns as soon as `params` resolves, so this boundary owns the whole wait.
+ * awaits nothing, not even its segments, so this boundary owns the whole wait.
  */
 export function ShowsCalendarRoute({
   window,
   searchParams,
 }: {
-  window: ShowsCalendarWindow
+  window: Promise<ShowsCalendarWindow | null>
   searchParams: ShowsCalendarSearchParams
 }) {
   return (

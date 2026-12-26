@@ -24,6 +24,11 @@ vi.mock('@/features/scenes/sceneWeekPage', () => ({
 import TonightPage from './tonight/page'
 import WeekPage from './week/page'
 import PeriodPage from './[period]/page'
+import { pageBody } from '@/test/pageBody'
+
+const TonightPageBody = pageBody(TonightPage)
+const WeekPageBody = pageBody(WeekPage)
+const PeriodPageBody = pageBody(PeriodPage)
 
 /**
  * Which route is the ROLLING one, asserted at the routes themselves.
@@ -47,7 +52,7 @@ describe('the window routes name themselves rolling or dated', () => {
   })
 
   it('/tonight is rolling', async () => {
-    const element = await TonightPage({
+    const element = await TonightPageBody({
       params: Promise.resolve({ slug: 'phoenix-az' }),
     })
 
@@ -56,14 +61,14 @@ describe('the window routes name themselves rolling or dated', () => {
   })
 
   it('/week is rolling', async () => {
-    const element = await WeekPage({ params: Promise.resolve({ slug: 'phoenix-az' }) })
+    const element = await WeekPageBody({ params: Promise.resolve({ slug: 'phoenix-az' }) })
 
     expect(element.props.isRollingRoute).toBe(true)
     expect(element.props.data).toBe(weekPayload)
   })
 
   it('a dated day permalink is not', async () => {
-    const element = await PeriodPage({
+    const element = await PeriodPageBody({
       params: Promise.resolve({ slug: 'phoenix-az', period: '2026-07-31' }),
     })
 
@@ -72,7 +77,7 @@ describe('the window routes name themselves rolling or dated', () => {
   })
 
   it('a dated week permalink is not', async () => {
-    const element = await PeriodPage({
+    const element = await PeriodPageBody({
       params: Promise.resolve({ slug: 'phoenix-az', period: '2026-W31' }),
     })
 
