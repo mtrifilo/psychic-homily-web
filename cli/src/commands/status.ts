@@ -1,7 +1,7 @@
 import { APIClient } from "../lib/api";
 import { readConfig, resolveEnvironment, getConfigPath } from "../lib/config";
 import * as display from "../lib/display";
-import { green, red, dim, gray } from "../lib/ansi";
+import { green, red, yellow, dim, gray } from "../lib/ansi";
 
 /**
  * CLI entry point for `ph status`.
@@ -43,7 +43,16 @@ export async function runStatus(envOverride?: string, verbose?: boolean): Promis
   display.kv("API Status", green("reachable"));
 
   // Check auth
-  const user = await client.verifyAuth();
+  let user: Awaited<ReturnType<APIClient["verifyAuth"]>>;
+  try {
+    user = await client.verifyAuth();
+  } catch (err) {
+    display.kv("Auth", yellow("could not be checked"));
+    display.warn(err instanceof Error ? err.message : String(err));
+    displayAvailableCommands();
+    return;
+  }
+
   if (user) {
     display.kv("Authenticated as", `${user.username} (ID: ${user.id})`);
     if (user.is_admin) {

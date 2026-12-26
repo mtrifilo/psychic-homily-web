@@ -165,14 +165,14 @@ describe("resolveArtists", () => {
     expect(result[0].is_headliner).toBe(true);
   });
 
-  test("treats search failure as new artist", async () => {
+  test("a failed search throws, naming the artist, instead of reading as new", async () => {
     const client = createMockClient({
       get: async () => { throw new Error("Network error"); },
     });
 
-    const result = await resolveArtists(client, [{ name: "Test" }]);
-    expect(result).toHaveLength(1);
-    expect(result[0].status).toBe("new");
+    await expect(resolveArtists(client, [{ name: "Test" }])).rejects.toThrow(
+      'artist "Test" lookup failed: Network error',
+    );
   });
 });
 
@@ -214,16 +214,14 @@ describe("resolveVenues", () => {
     expect(result[0].name).toBe("New Venue");
   });
 
-  test("treats search failure as new venue", async () => {
+  test("a failed search throws, naming the venue, instead of reading as new", async () => {
     const client = createMockClient({
       get: async () => { throw new Error("Network error"); },
     });
 
-    const result = await resolveVenues(client, [
-      { name: "Test Venue", city: "Phoenix", state: "AZ" },
-    ]);
-    expect(result).toHaveLength(1);
-    expect(result[0].status).toBe("new");
+    await expect(
+      resolveVenues(client, [{ name: "Test Venue", city: "Phoenix", state: "AZ" }]),
+    ).rejects.toThrow('venue "Test Venue" lookup failed: Network error');
   });
 
   // PSY-1873: the matched venue's geocoded zone is the whole reason a non-US
@@ -1118,13 +1116,14 @@ describe("checkShowDuplicate", () => {
     expect(result.isDuplicate).toBe(false);
   });
 
-  test("returns no match when API call fails", async () => {
+  test("throws when the API call fails, instead of reading as no match", async () => {
     const client = createMockClient({
       get: async () => { throw new Error("Network error"); },
     });
 
-    const result = await checkShowDuplicate(client, "2026-04-15", [10], [42], ["Nina Hagen"]);
-    expect(result.isDuplicate).toBe(false);
+    await expect(checkShowDuplicate(client, "2026-04-15", [10], [42], ["Nina Hagen"])).rejects.toThrow(
+      "existing shows on 2026-04-15 lookup failed: Network error",
+    );
   });
 
   test("handles full ISO date strings", async () => {

@@ -123,9 +123,12 @@ program
       case "show":
         await runSubmitShow(json, env, !!opts.confirm, { allowFarFuture: !!opts.allowFarFuture });
         break;
-      case "release":
-        await submitReleases(json ?? "", env, !!opts.confirm, !!opts.overwriteCatalog);
+      case "release": {
+        const { actions } = await submitReleases(json ?? "", env, !!opts.confirm, !!opts.overwriteCatalog);
+        // `process.exitCode`, not `process.exit()`: revalidation still has to be flushed.
+        if (actions.some((a) => a.lookupError)) process.exitCode = 1;
         break;
+      }
       case "label":
         await runSubmitLabel(json, opts, env);
         break;

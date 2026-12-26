@@ -307,6 +307,78 @@ describe("submitFestivals", () => {
     ]);
   });
 
+  test("a text-only act is sent by name in its place, with no artist search", async () => {
+    setupNoMatchMocks();
+    addMockRoute("POST", /\/festivals$/, () => ({ id: 100, name: "M3F Fest 2026", slug: "m3f-fest-2026" }));
+    addMockRoute("GET", /\/artists\/search/, () => ({
+      artists: [{ id: 10, name: "Khruangbin", slug: "khruangbin" }],
+    }));
+    addMockRoute("POST", /\/festivals\/\d+\/artists$/, () => ({ id: 1 }));
+
+    const results = await submitFestivals(
+      [
+        validFestival({
+          lineup_order: "source",
+          artists: [
+            { name: "Khruangbin" },
+            { name: "Jane Doe", text_only: true, act_kind: "Comedy" },
+            { name: "John Roe", text_only: true },
+          ],
+        }),
+      ] as any[],
+      TEST_ENV,
+      true,
+    );
+
+    expect(results[0].artistResults!.map((r) => r.action)).toEqual(["linked", "linked", "linked"]);
+    const bodies = fetchCalls
+      .filter((c) => c.method === "POST" && /\/festivals\/\d+\/artists$/.test(c.url))
+      .map((c) => c.body);
+    expect(bodies).toEqual([
+      { artist_id: 10, position: 0 },
+      { act_name: "Jane Doe", act_kind: "Comedy", position: 1 },
+      { act_name: "John Roe", position: 2 },
+    ]);
+    const searched = fetchCalls
+      .filter((c) => /\/artists\/search/.test(c.url))
+      .map((c) => new URL(c.url).searchParams.get("q"));
+    expect(new Set(searched)).toEqual(new Set(["Khruangbin"]));
+  });
+
+  test("set-time order is sent, with each act's index as its position", async () => {
+    setupNoMatchMocks();
+    addMockRoute("POST", /\/festivals$/, () => ({ id: 100, name: "M3F Fest 2026", slug: "m3f-fest-2026" }));
+    addMockRoute("GET", /\/artists\/search/, () => ({
+      artists: [{ id: 10, name: "Khruangbin", slug: "khruangbin" }],
+    }));
+    addMockRoute("POST", /\/festivals\/\d+\/artists$/, () => ({ id: 1 }));
+
+    const results = await submitFestivals(
+      [
+        validFestival({
+          lineup_order: "set_time",
+          artists: [
+            { name: "Khruangbin", day_date: "2026-03-06", set_time: "18:00" },
+            { name: "Khruangbin", day_date: "2026-03-08", set_time: "14:00" },
+          ],
+        }),
+      ] as any[],
+      TEST_ENV,
+      true,
+    );
+
+    expect(results[0].action).toBe("created");
+    const createCall = fetchCalls.find((c) => c.method === "POST" && /\/festivals$/.test(c.url));
+    expect(createCall?.body).toMatchObject({ lineup_order: "set_time" });
+    const bodies = fetchCalls
+      .filter((c) => c.method === "POST" && /\/festivals\/\d+\/artists$/.test(c.url))
+      .map((c) => c.body);
+    expect(bodies).toEqual([
+      { artist_id: 10, day_date: "2026-03-06", set_time: "18:00", position: 0 },
+      { artist_id: 10, day_date: "2026-03-08", set_time: "14:00", position: 1 },
+    ]);
+  });
+
   test("a bad day_date stops the festival before any request", async () => {
     for (const artists of [
       [{ name: "Khruangbin", day_date: "2026-02-30" }],
@@ -483,6 +555,7 @@ describe("submitFestivals", () => {
 
   test("accepts not_stated, dj and host", async () => {
     setupNoMatchMocks();
+    addMockRoute("GET", /\/artists\/search/, () => ({ artists: [] }));
     addMockRoute("POST", /\/festivals$/, () => ({ id: 100, name: "M3F Fest 2026" }));
     const results = await submitFestivals(
       [
@@ -597,6 +670,7 @@ describe("submitFestivals", () => {
 
   test("dry-run does not make mutation API calls", async () => {
     setupNoMatchMocks();
+    addMockRoute("GET", /\/artists\/search/, () => ({ artists: [] }));
 
     const festivals = [
       validFestival({
@@ -809,6 +883,26 @@ describe("submitFestivals", () => {
     );
     expect(batch.totalSkipped).toBe(1);
     expect(batch.totalErrors).toBe(1);
+  });
+
+  test("batch sends a text-only act by name, with no artist search", async () => {
+    setupExistingFestivalMock();
+    addMockRoute("GET", /\/artists\/search/, () => ({
+      artists: [{ id: 10, name: "Jane Doe", slug: "jane-doe" }],
+    }));
+    addMockRoute("POST", /\/festivals\/\d+\/artists$/, () => ({ id: 1 }));
+    const festival = validFestival({
+      artists: [{ name: "Jane Doe", text_only: true, act_kind: "Comedy" }],
+    });
+
+    const batch = await processBatch(
+      [{ entity_type: "festival", ...festival }] as any[], TEST_ENV, true,
+    );
+    expect(batch.totalErrors).toBe(0);
+    expect(fetchCalls.filter((c) => /\/artists\/search/.test(c.url))).toHaveLength(0);
+    expect(fetchCalls.filter((c) => c.method === "POST").map((c) => c.body)).toEqual([
+      { act_name: "Jane Doe", act_kind: "Comedy" },
+    ]);
   });
 
   test("skipped festival without artists/venues makes no mutation calls", async () => {

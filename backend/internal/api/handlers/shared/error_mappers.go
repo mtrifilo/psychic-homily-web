@@ -303,6 +303,7 @@ func MapFestivalError(err error) error {
 		case apperrors.CodeFestivalInvalidBillingTier,
 			apperrors.CodeFestivalInvalidDayDate,
 			apperrors.CodeFestivalArtistDayNotSet,
+			apperrors.CodeFestivalInvalidLineupAct,
 			apperrors.CodeFestivalInvalidLineupOrder:
 			return huma.Error422UnprocessableEntity(festivalErr.Message)
 		}

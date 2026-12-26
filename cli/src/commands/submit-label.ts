@@ -7,6 +7,8 @@ import type { TagInput, ResolvedTag } from "../lib/tags";
 import { expandInlineRosters } from "../lib/roster";
 import { warnIfPlaceholderLabel } from "../lib/labels";
 import * as display from "../lib/display";
+import { lookupFailure } from "../lib/lookup";
+import { FailedItems } from "../lib/failedItems";
 
 interface LabelInput {
   name: string;
@@ -45,6 +47,8 @@ interface SubmitResult {
   updated: number;
   skipped: number;
   errors: number;
+  /** Names of the labels among `errors` whose lookup failed. */
+  failedLookups: string[];
 }
 
 /**
@@ -104,7 +108,7 @@ export async function submitLabels(
   client: APIClient,
   confirm: boolean,
 ): Promise<SubmitResult> {
-  const result: SubmitResult = { created: 0, updated: 0, skipped: 0, errors: 0 };
+  const result: SubmitResult = { created: 0, updated: 0, skipped: 0, errors: 0, failedLookups: [] };
 
   // Phase 1: Validate all items
   const validated: { label: LabelInput; index: number }[] = [];
@@ -139,12 +143,18 @@ export async function submitLabels(
   }[] = [];
 
   for (const { label, index } of validated) {
-    const dupResult = await checkDuplicate(
-      client,
-      "label",
-      label as Record<string, unknown>,
-    );
-    plans.push({ label, dupResult, index });
+    try {
+      const dupResult = await checkDuplicate(
+        client,
+        "label",
+        label as Record<string, unknown>,
+      );
+      plans.push({ label, dupResult, index });
+    } catch (err) {
+      display.error(`Label #${index + 1}: ${lookupFailure(err)}`);
+      result.errors++;
+      result.failedLookups.push(label.name);
+    }
   }
 
   // Phase 2b: Resolve tags for all labels
@@ -354,12 +364,15 @@ export async function runSubmitLabel(
   );
   const result = await submitLabels(labelItems, client, confirm);
 
-  let artistErrors = 0;
-  if (artistItems.length > 0) {
-    display.info(`Processing ${artistItems.length} roster artist(s)...`);
+  const failed = new FailedItems();
+  for (const name of result.failedLookups) failed.add("label", name);
+  const readyArtists = failed.clear("artist", artistItems);
+  let artistErrors = artistItems.length - readyArtists.length;
+  if (readyArtists.length > 0) {
+    display.info(`Processing ${readyArtists.length} roster artist(s)...`);
     const { submitArtists } = await import("./submit-artist");
-    const artistResults = await submitArtists(client, artistItems, { confirm });
-    artistErrors = artistResults.filter((r) => r.action === "error").length;
+    const artistResults = await submitArtists(client, readyArtists, { confirm });
+    artistErrors += artistResults.filter((r) => r.action === "error").length;
   }
 
   // `process.exitCode`, not `process.exit()`: entities written before a failure

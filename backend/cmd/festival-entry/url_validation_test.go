@@ -72,7 +72,9 @@ func TestValidateLineupInput(t *testing.T) {
 		{Artist: "D", BillingTier: "dj"},
 		{Artist: "E", BillingTier: "host"},
 	}}))
-	assert.NoError(t, validateLineupInput(&FestivalInput{Name: "Fest", LineupOrder: "source"}))
+	for _, order := range []string{"source", "set_time", "unknown"} {
+		assert.NoError(t, validateLineupInput(&FestivalInput{Name: "Fest", LineupOrder: order}), "lineup_order %s", order)
+	}
 
 	for _, tier := range []string{"sub_headliner", "mid_card", "undercard", "local"} {
 		err := validateLineupInput(&FestivalInput{Name: "Fest", Lineup: []LineupArtistInput{{Artist: "Guessed", BillingTier: tier}}})
