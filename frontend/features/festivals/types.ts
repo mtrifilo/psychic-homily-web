@@ -126,6 +126,8 @@ export interface FestivalDetail {
   flyer_url: string | null
   status: string
   social: FestivalSocial | null
+  /** What the lineup's order means: `source`, `set_time` or `unknown`. */
+  lineup_order: string
   artist_count: number
   venue_count: number
   created_at: string
@@ -155,12 +157,18 @@ export interface FestivalsListResponse {
 /**
  * One lineup entry: an artist on one day. An artist who played several days has
  * one entry per day, so `artist_id` can repeat; `id` is the entry's own id.
+ *
+ * With `text_only` the act is not an artist (a comedian, a speaker): it has no
+ * page, `artist_id` is null, and `artist_name` is shown without a link.
  */
 export interface FestivalArtist {
   id: number
-  artist_id: number
+  artist_id: number | null
   artist_slug: string
   artist_name: string
+  text_only: boolean
+  /** What the source calls a text-only act, in its own words. */
+  act_kind: string | null
   billing_tier: string
   position: number
   day_date: string | null

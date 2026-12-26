@@ -160,6 +160,7 @@ function makeFestival(
     flyer_url: null,
     status: 'confirmed',
     social: null,
+    lineup_order: 'source',
     artist_count: 12,
     venue_count: 1,
     created_at: '2024-01-01T00:00:00Z',
