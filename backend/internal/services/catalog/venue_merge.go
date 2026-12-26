@@ -621,6 +621,9 @@ func reassignFestivals(tx *gorm.DB, canonicalID, mergeFromID uint, result *contr
 	}
 	result.FestivalVenuesMoved = r.RowsAffected
 
+	if err := lockLineupRows(tx, "venue_id", mergeFromID); err != nil {
+		return err
+	}
 	r = tx.Exec("UPDATE festival_artists SET venue_id = ? WHERE venue_id = ?", canonicalID, mergeFromID)
 	if r.Error != nil {
 		return fmt.Errorf("failed to move festival_artists: %w", r.Error)

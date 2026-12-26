@@ -170,6 +170,26 @@ func makeRoomForLineupRow(tx *gorm.DB, festival *catalogm.Festival, row *catalog
 	return next, nil
 }
 
+// lockLineupRows locks the festival_artists rows whose column holds id, in id
+// order. Every transaction that changes several lineup rows takes them this way
+// first: an UPDATE or DELETE locks rows in whatever order it finds them, so two
+// such transactions could each hold a row the other wants.
+//
+// The full order is festival, then artists and venues, then lineup rows. A
+// merge takes no festival lock.
+func lockLineupRows(tx *gorm.DB, column string, id uint) error {
+	var locked []uint
+	err := tx.Model(&catalogm.FestivalArtist{}).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where(clause.Eq{Column: clause.Column{Name: column}, Value: id}).
+		Order("id").
+		Pluck("id", &locked).Error
+	if err != nil {
+		return fmt.Errorf("failed to lock the lineup rows: %w", err)
+	}
+	return nil
+}
+
 func makeRoomBySetTime(tx *gorm.DB, festival *catalogm.Festival, row *catalogm.FestivalArtist) (int, error) {
 	// A merge locks its artists or venues and then their lineup rows. The insert
 	// needs its artist and venue too, so they are locked before the rows: taken
@@ -184,21 +204,15 @@ func makeRoomBySetTime(tx *gorm.DB, festival *catalogm.Festival, row *catalogm.F
 		}
 	}
 
-	// Edits, removals and artist merges do not take the festival lock. The rows
-	// are locked in a statement of their own because a query that both sorts and
-	// locks can return rows in the order they had before it waited.
-	var locked []uint
-	err := tx.Model(&catalogm.FestivalArtist{}).
-		Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("festival_id = ?", festival.ID).
-		Order("id").
-		Pluck("id", &locked).Error
-	if err != nil {
-		return 0, fmt.Errorf("failed to lock the lineup: %w", err)
+	// Edits, removals and merges do not take the festival lock. The rows are
+	// locked in a statement of their own because a query that both sorts by
+	// position and locks can return rows in the order they had before it waited.
+	if err := lockLineupRows(tx, "festival_id", festival.ID); err != nil {
+		return 0, err
 	}
 
 	var rows []lineupSlot
-	err = tx.Raw(`
+	err := tx.Raw(`
 		SELECT fa.id, fa.billing_tier = 'headliner' AS is_headliner, fa.position,
 			TO_CHAR(fa.day_date, 'YYYY-MM-DD') AS day,
 			EXTRACT(EPOCH FROM fa.set_time)::int AS set_seconds

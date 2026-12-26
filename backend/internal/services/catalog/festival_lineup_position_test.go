@@ -354,3 +354,63 @@ func (s *FestivalMultiDaySuite) TestSetTimeLineup_AddWaitsForAMergeWithoutDeadlo
 	s.Require().NoError(<-added)
 	s.Equal([]string{friday, saturday}, s.days(fest, other))
 }
+
+// A merge that waits for one lineup row holds none with a higher id, so it
+// cannot be in the way of an add that takes the same rows in id order.
+func (s *FestivalMultiDaySuite) TestMerges_LockLineupRowsInIDOrder() {
+	fest := s.setTimeFestival("merge-order-fest", friday, sunday)
+	kept, merged := s.artist("Kept Act"), s.artist("Merged Act")
+	keptRoom := newVenueInZone(s.T(), s.db, "Kept Room", "AZ", "America/Phoenix", false)
+	mergedRoom := newVenueInZone(s.T(), s.db, "Merged Room", "AZ", "America/Phoenix", false)
+	low, high := s.play(fest, merged, friday, "").ID, s.play(fest, merged, saturday, "").ID
+	s.Require().NoError(s.db.Exec("UPDATE festival_artists SET venue_id = ? WHERE id = ?", mergedRoom.ID, high).Error)
+	// Written last, the low row comes after the high one in the table, which is
+	// the order an unsorted statement would lock them in. The artist changes and
+	// changes back so that the artist index, too, gets a new entry for it.
+	for _, artistID := range []uint{kept, merged} {
+		s.Require().NoError(s.db.Exec("UPDATE festival_artists SET artist_id = ?, venue_id = ? WHERE id = ?",
+			artistID, mergedRoom.ID, low).Error)
+	}
+
+	errRollback := errors.New("roll back")
+	for name, merge := range map[string]func(tx *gorm.DB) error{
+		"artist": func(tx *gorm.DB) error {
+			_, err := repointFestivalLineup(tx, kept, merged)
+			return err
+		},
+		"venue": func(tx *gorm.DB) error {
+			return reassignFestivals(tx, keptRoom.ID, mergedRoom.ID, &contracts.MergeVenueResult{})
+		},
+	} {
+		s.Run(name, func() {
+			pid, done := make(chan int, 1), make(chan error, 1)
+			s.Require().NoError(s.db.Transaction(func(tx *gorm.DB) error {
+				if err := tx.Exec("SELECT 1 FROM festival_artists WHERE id = ? FOR UPDATE", low).Error; err != nil {
+					return err
+				}
+				go func() {
+					done <- s.db.Transaction(func(mergeTx *gorm.DB) error {
+						var backend int
+						err := mergeTx.Raw("SELECT pg_backend_pid()").Scan(&backend).Error
+						pid <- backend
+						if err != nil {
+							return err
+						}
+						if err := merge(mergeTx); err != nil {
+							return err
+						}
+						return errRollback
+					})
+				}()
+				backend := <-pid
+				s.Require().Eventually(func() bool {
+					var waiting bool
+					err := s.db.Raw("SELECT cardinality(pg_blocking_pids(?)) > 0", backend).Scan(&waiting).Error
+					return err == nil && waiting
+				}, 10*time.Second, 10*time.Millisecond, "the merge never waited for the low row")
+				return tx.Exec("SELECT 1 FROM festival_artists WHERE id = ? FOR UPDATE NOWAIT", high).Error
+			}), "the merge holds the high row while it waits for the low one")
+			s.Require().ErrorIs(<-done, errRollback)
+		})
+	}
+}
