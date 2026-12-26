@@ -40,7 +40,8 @@ func ValidateHTTPURL(s, fieldName string) error {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return fmt.Errorf("%s must use http or https scheme (got %q)", fieldName, trimmed)
 	}
-	if u.Host == "" {
+	// Hostname, not Host: Host is ":80" for "http://:80", which names no host.
+	if u.Hostname() == "" {
 		return fmt.Errorf("%s must include a host (got %q)", fieldName, trimmed)
 	}
 	return nil
