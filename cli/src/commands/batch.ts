@@ -170,11 +170,16 @@ export async function processBatch(
   };
 
   // An item with no usable entity_type belongs to no group. It may have been
-  // meant as an artist, so nothing that credits its name is written.
+  // meant as an artist, or as a label with a roster, so nothing that credits
+  // its name or its roster is written.
   const failed = new FailedItems();
   for (const { index, error } of invalid) {
     display.error(`Item #${index + 1}: ${error}`);
-    if (items[index]?.name) failed.addNotCreated("artist", items[index].name);
+    const { name, artists } = items[index] ?? {};
+    if (!name) continue;
+    for (const missing of [name, ...(Array.isArray(artists) ? artists : [])]) {
+      failed.addNotCreated("artist", (missing as { name?: unknown } | null)?.name ?? missing);
+    }
   }
   for (const type of PROCESSING_ORDER) {
     const groupItems = groups.get(type)!;

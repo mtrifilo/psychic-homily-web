@@ -139,6 +139,12 @@ describe("an item with a malformed field", () => {
   });
 });
 
+test("an empty string in place of a list is no list", async () => {
+  reads["/artists/search"] = { artists: [{ id: 5, name: "Known", slug: "known" }] };
+  const release = { title: "R", artists: ["Known"], tags: "", external_links: "" };
+  expect(await submitReleases(JSON.stringify(release), ENV, true)).toMatchObject({ created: 1, errors: 0 });
+});
+
 describe("a batch item that names an artist missing after an error", () => {
   const dependents: Items = [
     { entity_type: "release", title: "Split", artists: ["Known", "Bee Band"] },
@@ -153,6 +159,7 @@ describe("a batch item that names an artist missing after an error", () => {
     ["was refused by the API", { name: "The Bee Band" }, ["POST /admin/artists The Bee Band"]],
     ["failed validation", { name: "The Bee Band", tags: "rock" }, []],
     ["has an unknown entity_type", { entity_type: "artists", name: "The Bee Band" }, []],
+    ["is in the roster of an unknown entity_type", { entity_type: "labels", name: "L", artists: [{ name: "The Bee Band" }] }, []],
     ["is a longer spelling", { name: "Bee Band with The Orchestra of Phoenix", tags: "rock" }, []],
   ])("release and festival are errors when its item %s, and the show goes on", async (_why, artist, tried) => {
     refused = (request) => request === "POST /admin/artists The Bee Band";

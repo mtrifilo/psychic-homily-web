@@ -41,7 +41,7 @@ function checkNamedList(
   options: { bareNames: boolean },
 ): void {
   const list = data[field];
-  if (list === undefined || list === null) return;
+  if (list === undefined || list === null || list === "") return;
   if (!Array.isArray(list)) {
     errors.push({ field, message: `${field} must be an array` });
     return;
@@ -158,11 +158,11 @@ export function validateRelease(data: unknown): ValidationResult {
     errors.push({ field: "artists", message: "At least one artist is required" });
   }
 
-  const links = d.external_links;
+  const links = d.external_links || undefined;
   const isLink = (link: unknown) =>
     isNonEmptyString((link as Record<string, unknown> | null)?.platform) &&
     isNonEmptyString((link as Record<string, unknown> | null)?.url);
-  if (links !== undefined && links !== null && !(Array.isArray(links) && links.every(isLink))) {
+  if (links !== undefined && !(Array.isArray(links) && links.every(isLink))) {
     errors.push({ field: "external_links", message: "external_links must be an array of objects with a platform and a url" });
   }
 
