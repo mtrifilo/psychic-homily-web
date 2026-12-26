@@ -116,6 +116,12 @@ func (s *FestivalMultiDaySuite) TestCancelDay() {
 		_, err = s.svc.UpdateFestival(fest, &contracts.UpdateFestivalRequest{StartDate: &dates[0], EndDate: &dates[1]})
 		s.requireCode(err, apperrors.CodeFestivalInvalidCancellation)
 	}
+	// Dates sent back unchanged are not judged, even with a day outside them.
+	s.Require().NoError(s.db.Create(&catalogm.FestivalCancelledDay{FestivalID: fest, DayDate: "2026-07-01", SourceURL: cancelSource}).Error)
+	same, description := [2]string{friday, sunday}, "Corrected"
+	_, err = s.svc.UpdateFestival(fest, &contracts.UpdateFestivalRequest{StartDate: &same[0], EndDate: &same[1], Description: &description})
+	s.Require().NoError(err)
+	s.Require().NoError(s.svc.RestoreFestivalDay(fest, "2026-07-01"))
 	start, end := friday, "2026-06-15"
 	_, err = s.svc.UpdateFestival(fest, &contracts.UpdateFestivalRequest{StartDate: &start, EndDate: &end})
 	s.Require().NoError(err)

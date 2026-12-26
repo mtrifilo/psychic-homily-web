@@ -454,14 +454,17 @@ func (s *FestivalService) UpdateFestival(festivalID uint, req *contracts.UpdateF
 	if req.FlyerURL != nil {
 		updates["flyer_url"] = *req.FlyerURL
 	}
-	if req.StartDate != nil || req.EndDate != nil {
-		start, end := festival.StartDate, festival.EndDate
-		if req.StartDate != nil {
-			start = *req.StartDate
-		}
-		if req.EndDate != nil {
-			end = *req.EndDate
-		}
+	start, end := formatDateString(festival.StartDate), formatDateString(festival.EndDate)
+	datesChange := false
+	if req.StartDate != nil && formatDateString(*req.StartDate) != start {
+		start, datesChange = *req.StartDate, true
+	}
+	if req.EndDate != nil && formatDateString(*req.EndDate) != end {
+		end, datesChange = *req.EndDate, true
+	}
+	// Dates sent back unchanged are not judged: a cancelled day a rollback left
+	// outside them must not block an unrelated edit.
+	if datesChange {
 		days, err := festivalCancelledDays(s.db, festivalID)
 		if err != nil {
 			return nil, err
@@ -1187,7 +1190,9 @@ func (s *FestivalService) GetFestivalsForArtist(artistID uint) ([]*contracts.Art
 func (s *FestivalService) buildDetailResponse(festival *catalogm.Festival) (*contracts.FestivalDetailResponse, error) {
 	// Count artists
 	var artistCount int64
-	s.db.Table("festival_artists").Where("festival_id = ?", festival.ID).Distinct("artist_id").Count(&artistCount)
+	if err := s.db.Table("festival_artists").Where("festival_id = ?", festival.ID).Distinct("artist_id").Count(&artistCount).Error; err != nil {
+		return nil, fmt.Errorf("failed to count the acts on the lineup: %w", err)
+	}
 
 	var notCancelledCount int64
 	if err := s.db.Table("festival_artists_not_cancelled").Where("festival_id = ?", festival.ID).Distinct("artist_id").Count(&notCancelledCount).Error; err != nil {

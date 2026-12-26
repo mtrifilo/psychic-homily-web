@@ -516,6 +516,10 @@ func (s *FestivalHandlerIntegrationSuite) TestCancellations() {
 	edited, err := s.handler.UpdateFestivalHandler(ctx, edit)
 	s.Require().NoError(err)
 	s.Equal(source, *edited.Body.CancelledSourceURL)
+	misspelt := "canceled"
+	edit.Body.Status, edit.Body.CancelledSourceURL = &misspelt, nil
+	_, err = s.handler.UpdateFestivalHandler(ctx, edit)
+	testhelpers.AssertHumaError(s.T(), err, 422)
 }
 
 // --- GetFestivalVenuesHandler ---
