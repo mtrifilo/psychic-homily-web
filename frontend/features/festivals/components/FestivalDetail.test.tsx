@@ -355,8 +355,35 @@ describe('FestivalDetail', () => {
       expect(lineup()).toHaveAttribute('data-edition-cancelled', 'true')
     })
 
-    it('shows a cancelled edition stored with no source, without a link', () => {
+    it.each([
+      [true, /12 acts had been announced .* kept below as announced\.$/],
+      [false, /^This edition did not take place$/],
+    ])('points to the acts below only if they can appear (loading %s)', (isLoading, text) => {
+      mockUseFestival.mockReturnValue({
+        data: makeFestival({ status: 'cancelled' }), isLoading: false, error: null,
+      })
+      mockUseFestivalArtists.mockReturnValue({ data: undefined, isLoading })
+      renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+      expect(screen.getByTestId('cancellation-notice')).toHaveTextContent(text)
+      expect(stats()).toEqual(['Announced 12', 'Played 0', 'Venues 1'])
+    })
+
+    it('shows no lineup when it could not be read, though a day was cancelled', () => {
+      mockUseFestival.mockReturnValue({
+        data: makeFestival({ status: 'completed', cancelled_days: [day('2025-05-10')] }),
+        isLoading: false,
+        error: null,
+      })
+      mockUseFestivalArtists.mockReturnValue({ data: undefined, isLoading: false })
+      renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+      expect(screen.getByTestId('cancellation-notice')).toBeInTheDocument()
+      expect(screen.queryByTestId('festival-lineup')).not.toBeInTheDocument()
+      expect(stats()).toEqual(['Artists 12', 'Venues 1'])
+    })
+
+    it('shows a cancelled edition stored with no source and no acts', () => {
       renderFestival({ status: 'cancelled', cancelled_source_url: null })
+      expect(stats()).toEqual(['Played 0', 'Venues 1'])
       const notice = screen.getByTestId('cancellation-notice')
       expect(notice).toHaveTextContent(/^This edition did not take place$/)
       expect(within(notice).queryByRole('link')).not.toBeInTheDocument()

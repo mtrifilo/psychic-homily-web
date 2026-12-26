@@ -18,14 +18,17 @@ export function countActs(rows: readonly FestivalArtist[]): number {
 /**
  * How many artists are known to have played: those with a day that was not
  * cancelled. Null when some artist's day is not known, because that day may be
- * a cancelled one. Text-only acts are left out, as `artist_count` leaves them.
+ * a cancelled one, and when there is none: that the lineup holds nobody who
+ * played does not say that nobody did. Text-only acts are left out, as
+ * `artist_count` leaves them.
  */
 export function countPlayedArtists(
   rows: readonly FestivalArtist[]
 ): number | null {
   const standing = rows.filter((row) => !row.text_only && !row.cancelled)
   const played = new Set(standing.filter((row) => row.day_date).map(actKey))
-  return standing.every((row) => played.has(actKey(row))) ? played.size : null
+  const allKnown = standing.every((row) => played.has(actKey(row)))
+  return allKnown && played.size > 0 ? played.size : null
 }
 
 /**

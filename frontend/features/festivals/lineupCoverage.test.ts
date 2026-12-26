@@ -145,6 +145,14 @@ describe('countPlayedArtists', () => {
     expect(countPlayedArtists([...rows(5, saturday), row()])).toBeNull()
   })
 
+  it.each([
+    ['no lineup', []],
+    ['only text-only acts', [row({ artist_id: null, text_only: true, ...saturday })]],
+    ['only acts of the cancelled day', rows(2, off)],
+  ])('is not known with %s', (_, lineup) => {
+    expect(countPlayedArtists(lineup)).toBeNull()
+  })
+
   it('is known when that artist has a day on another row', () => {
     expect(
       countPlayedArtists([row({ artist_id: 1 }), row({ artist_id: 1, ...saturday })])

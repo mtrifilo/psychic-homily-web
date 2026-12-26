@@ -197,7 +197,12 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
   const announcedCount = artistsData ? countActs(artists) : festival.artist_count
   const cancelledDates = new Set(cancelledDays.map((day) => day.day_date))
   const cancellation = editionCancelled
-    ? cancelledEditionNotice(festival.cancelled_source_url, announcedCount)
+    ? cancelledEditionNotice(
+        festival.cancelled_source_url,
+        // The notice says the acts are listed below, so it needs the list, or
+        // one on its way.
+        artistsData || artistsLoading ? announcedCount : 0
+      )
     : cancelledDays.length > 0
       ? cancelledDaysNotice(
           festival,
@@ -214,9 +219,11 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
       ? countPlayedArtists(artists)
       : null
   const statsItems = [
-    editionCancelled
-      ? { label: 'Announced', value: announcedCount }
-      : { label: 'Artists', value: festival.artist_count },
+    ...(!editionCancelled
+      ? [{ label: 'Artists', value: festival.artist_count }]
+      : announcedCount > 0
+        ? [{ label: 'Announced', value: announcedCount }]
+        : []),
     ...(playedCount !== null ? [{ label: 'Played', value: playedCount }] : []),
     { label: 'Venues', value: festival.venue_count },
   ]
@@ -347,7 +354,9 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
           <div className="flex justify-center py-8">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>
-        ) : (
+        ) : artistsData && (
+          // Not without the read: a cancelled day alone would pass for the
+          // whole lineup.
           <FestivalLineup
             artists={artists}
             multiDay={hasDayHeadings}
