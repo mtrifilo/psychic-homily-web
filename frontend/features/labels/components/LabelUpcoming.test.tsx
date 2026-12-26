@@ -98,8 +98,9 @@ function settled(cities: { city: string; state: string }[]) {
   mockSelection.mockReturnValue({ isSettled: true, effectiveCities: cities })
 }
 
-// Rows are read from the DOM: a role query works out the role of every element
-// in the table, which takes seconds at 100 rows and runs again on each waitFor.
+// Rows are read from the DOM: role queries check each row and cell for
+// accessibility through computed styles, which is slow at 100 rows and repeats
+// on each waitFor retry.
 function upcomingRows(): HTMLTableRowElement[] {
   const table = screen.getByRole<HTMLTableElement>('table', { name: 'Upcoming shows' })
   return Array.from(table.rows).filter(row => row.querySelector('td') !== null)
