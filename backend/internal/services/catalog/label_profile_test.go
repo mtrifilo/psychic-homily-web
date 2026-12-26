@@ -107,13 +107,7 @@ func (suite *LabelProfileIntegrationTestSuite) signedIn(labelID uint, n int, cit
 // scene gives a place enough verified rooms for its scene page to serve.
 func (suite *LabelProfileIntegrationTestSuite) scene(city, state string) {
 	for i := 0; i < sceneMinVenues; i++ {
-		suite.seq++
-		v := &catalogm.Venue{
-			Name: fmt.Sprintf("Room %d", suite.seq), City: city, State: state,
-			Metro: seedMetro(city, state), Verified: true,
-		}
-		suite.Require().NoError(suite.db.Create(v).Error)
-		suite.Require().NoError(suite.db.Model(v).Update("verified", true).Error)
+		suite.room(city, state, seedMetro(city, state))
 	}
 }
 
@@ -325,6 +319,37 @@ func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_MetroWithNoScenePageG
 	suite.Equal([]string{"phoenix-az=4", "seattle-wa=3", "austin-tx=2"}, basedInSummary(p))
 }
 
+// room seeds one verified room, with or without its metro stored.
+func (suite *LabelProfileIntegrationTestSuite) room(city, state string, metro *string) {
+	suite.seq++
+	v := &catalogm.Venue{Name: fmt.Sprintf("Room %d", suite.seq), City: city, State: state, Metro: metro}
+	suite.Require().NoError(suite.db.Create(v).Error)
+	suite.Require().NoError(suite.db.Model(v).Update("verified", true).Error)
+}
+
+// A city whose rooms have no metro stored still serves its scene page.
+func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_RoomsWithNoMetroStoredStillServeThePage() {
+	label := suite.label("Unbackfilled Rooms Label")
+	suite.room("Phoenix", "AZ", nil)
+	suite.room("Phoenix", "AZ", nil)
+	suite.signedIn(label.ID, 2, "Phoenix", "AZ")
+
+	suite.Equal([]string{"phoenix-az=2"}, basedInSummary(suite.profile(label.ID)))
+}
+
+// Two rooms under one slug but in two venue groups publish no page, so the room
+// count alone never makes a link.
+func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_RoomsSplitAcrossGroupsAreNotAPage() {
+	label := suite.label("Split Rooms Label")
+	suite.room("Phoenix", "AZ", nil)
+	suite.room("Phoenix", "AZ", seedMetro("Phoenix", "AZ"))
+	suite.signedIn(label.ID, 3, "Phoenix", "AZ")
+	suite.scene("Chicago", "IL")
+	suite.signedIn(label.ID, 2, "Chicago", "IL")
+
+	suite.Equal([]string{"chicago-il=2"}, basedInSummary(suite.profile(label.ID)))
+}
+
 func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_ArtistsWithNoMetroCountNowhere() {
 	label := suite.label("Placeless Label")
 	suite.signedIn(label.ID, 2, "", "")
@@ -341,7 +366,7 @@ func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_ArtistsWithNoMetroCou
 }
 
 // A roster spread over many metros reads with the same number of statements as
-// a small one: the scene lookups are bounded by the cap, not the roster.
+// a small one: a metro with no rooms costs no scene lookup.
 func (suite *LabelProfileIntegrationTestSuite) TestProfile_StatementCountDoesNotGrowWithTheRoster() {
 	for _, place := range [][2]string{{"Phoenix", "AZ"}, {"Chicago", "IL"}, {"Seattle", "WA"}} {
 		suite.scene(place[0], place[1])

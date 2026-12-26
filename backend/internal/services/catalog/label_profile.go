@@ -70,15 +70,25 @@ const labelRosterPlacesSQL = `
 	` + labelRosterFromSQL + `
 	` + labelRosterWhereSQL
 
-// metrosWithRoomsSQL keeps the metros with enough verified rooms for a scene
-// page, the count sceneServingScope gates on. It only narrows which metros
-// servedSceneLink is asked about, so a roster spread over many metros with no
-// page costs one statement rather than a lookup each. Placeholders: metros,
-// minimum rooms.
-const metrosWithRoomsSQL = `
-	SELECT metro FROM venues
-	WHERE metro IN ? AND verified = true
+// sceneRoomKeysSQL answers which of the given metros, and which of the given
+// scene slugs, have enough verified rooms to publish a scene page, as one list
+// of keys: a CBSA code is digits and a scene slug ends in a state, so the two
+// never collide.
+//
+// It reads both because publishedSceneGroup does: a metro's page is published by
+// the rooms carrying its CBSA or, where those rooms have no metro stored, by the
+// rooms under its principal city's slug. It must stay a superset of what
+// servedSceneLink serves, which decides. Placeholders: metros, minimum rooms,
+// slugs, minimum rooms.
+const sceneRoomKeysSQL = `
+	SELECT metro AS key FROM venues
+	WHERE verified = true AND metro IN ?
 	GROUP BY metro
+	HAVING COUNT(*) >= ?
+	UNION ALL
+	SELECT ` + sceneSlugExprSQL + ` AS key FROM venues
+	WHERE verified = true AND ` + sceneSlugExprSQL + ` IN ?
+	GROUP BY ` + sceneSlugExprSQL + `
 	HAVING COUNT(*) >= ?`
 
 type labelRosterPlaceRow struct {
@@ -93,7 +103,8 @@ type labelRosterPlaceRow struct {
 //
 // The statement count does not grow with the roster: one each for the sound
 // tags, the roster's places, the metros with rooms, the stations and the label
-// mates, then a scene lookup per listed metro, which the BasedIn cap bounds.
+// mates, then scene lookups that stop at the BasedIn cap. A metro
+// that passes sceneRoomKeysSQL and still has no page costs one lookup more.
 func (s *LabelService) GetLabelProfile(labelID uint) (*contracts.LabelProfile, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -166,7 +177,8 @@ type labelMetroCount struct {
 //
 // A metro whose scene does not serve a page is skipped, so the next metro
 // that does takes its place: a link must open a page. A failed scene lookup is
-// logged and skipped the same way, as the detail pages treat their scene link.
+// logged and ends the list with the metros found so far, so a struggling
+// database is not asked again for every remaining metro.
 func (s *LabelService) labelBasedIn(labelID uint) ([]contracts.LabelBasedInScene, error) {
 	var rows []labelRosterPlaceRow
 	if err := s.db.Raw(labelRosterPlacesSQL, labelID).Scan(&rows).Error; err != nil {
@@ -188,26 +200,30 @@ func (s *LabelService) labelBasedIn(labelID uint) ([]contracts.LabelBasedInScene
 	}
 
 	scenes := []contracts.LabelBasedInScene{}
-	metros := make([]string, 0, len(counts))
+	candidates := []labelMetroCount{}
+	metros, slugs := []string{}, []string{}
 	for cbsa, n := range counts {
-		if n >= contracts.LabelProfileMinArtistsPerMetro {
+		if n < contracts.LabelProfileMinArtistsPerMetro {
+			continue
+		}
+		if principal, ok := geo.MetroPrincipalByCBSA(cbsa); ok {
+			candidates = append(candidates, labelMetroCount{principal: principal, artists: n})
 			metros = append(metros, cbsa)
+			slugs = append(slugs, buildSceneSlug(principal.City, principal.State))
 		}
 	}
-	if len(metros) == 0 {
+	if len(candidates) == 0 {
 		return scenes, nil
 	}
-	var withRooms []string
-	if err := s.db.Raw(metrosWithRoomsSQL, metros, sceneMinVenues).Scan(&withRooms).Error; err != nil {
+	var roomKeys []string
+	if err := s.db.Raw(sceneRoomKeysSQL, metros, sceneMinVenues, slugs, sceneMinVenues).Scan(&roomKeys).Error; err != nil {
 		return nil, fmt.Errorf("failed to read which roster metros have rooms: %w", err)
 	}
-
-	candidates := make([]labelMetroCount, 0, len(withRooms))
-	for _, cbsa := range withRooms {
-		if principal, ok := geo.MetroPrincipalByCBSA(cbsa); ok {
-			candidates = append(candidates, labelMetroCount{principal: principal, artists: counts[cbsa]})
-		}
+	hasRooms := make(map[string]bool, len(roomKeys))
+	for _, key := range roomKeys {
+		hasRooms[key] = true
 	}
+
 	// City, state and CBSA code break a count tie so the order is total.
 	sort.Slice(candidates, func(i, j int) bool {
 		a, b := candidates[i], candidates[j]
@@ -228,10 +244,13 @@ func (s *LabelService) labelBasedIn(labelID uint) ([]contracts.LabelBasedInScene
 		if len(scenes) == contracts.LabelProfileMaxBasedIn {
 			break
 		}
+		if !hasRooms[c.principal.CBSACode] && !hasRooms[buildSceneSlug(c.principal.City, c.principal.State)] {
+			continue
+		}
 		link, err := servedSceneLink(s.db, g, sceneLinkPlace{City: c.principal.City, State: c.principal.State})
 		if err != nil {
 			slog.Warn("label_profile_scene_lookup_failed", "label_id", labelID, "cbsa", c.principal.CBSACode, "error", err)
-			continue
+			break
 		}
 		// Two metros never share a scene page today; the guard keeps one
 		// page from being listed twice if a canonicalisation ever folds them.
