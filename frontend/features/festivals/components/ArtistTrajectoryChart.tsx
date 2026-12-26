@@ -65,23 +65,23 @@ function AppearanceRows({ data }: { data: ArtistTrajectory }) {
               <Link
                 href={`/festivals/${entry.festival_slug}`}
                 className={cn(
-                  entry.cancelled
-                    ? 'text-muted-foreground line-through hover:text-link'
-                    : 'hover:text-link hover:underline'
+                  'hover:text-link',
+                  entry.cancelled ? 'text-muted-foreground' : 'hover:underline'
                 )}
               >
-                {entry.festival_name}
+                {entry.cancelled ? (
+                  // Inside the link: a strike is silent to a screen reader.
+                  <>
+                    <s>{entry.festival_name}</s>{' '}
+                    <span className="ml-0.5 text-xs font-normal text-destructive">
+                      cancelled
+                    </span>
+                  </>
+                ) : (
+                  entry.festival_name
+                )}
               </Link>
-              {entry.cancelled ? (
-                <>
-                  {' '}
-                  <span className="ml-0.5 text-xs font-normal text-destructive">
-                    cancelled
-                  </span>
-                </>
-              ) : (
-                <StatedLevel tier={entry.tier} />
-              )}
+              {!entry.cancelled && <StatedLevel tier={entry.tier} />}
             </span>
           </div>
         ))}

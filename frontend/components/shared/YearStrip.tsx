@@ -24,8 +24,10 @@ export interface YearStripEntry {
   /** Fully built href, anchors included. The consumer owns URL shape. */
   href: string
   /**
-   * What the year stands for did not take place. It stays a link, struck
-   * through, and says "(cancelled)" where the count would be.
+   * What the year stands for did not take place. The year is a link, struck
+   * through, with "(cancelled)" where the count would be. The current year is
+   * not struck and says "(cancelled)" at every width. A count of 0 still drops
+   * the year unless `keepEmptyYears` is set.
    */
   cancelled?: boolean
 }

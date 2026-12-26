@@ -391,12 +391,15 @@ function ActName({
   quiet: boolean
 }) {
   const isStruck = !quiet && !!artist.cancelled_source_url
-  const stateClass = cn(
-    (quiet || isStruck) && 'text-muted-foreground',
-    isStruck && 'line-through'
-  )
+  const stateClass = (quiet || isStruck) && 'text-muted-foreground'
+  const name = isStruck ? <s>{artist.artist_name}</s> : artist.artist_name
+  // The space stands outside the span, or some engines drop it from the link's
+  // name.
   const cancelledMark = isStruck && (
-    <span className="text-xs text-destructive"> cancelled</span>
+    <>
+      {' '}
+      <span className="text-xs font-normal text-destructive">cancelled</span>
+    </>
   )
 
   const tierClass = cn(
@@ -416,7 +419,7 @@ function ActName({
             stateClass
           )}
         >
-          {artist.artist_name}
+          {name}
         </span>
         {kind && (
           <span className="text-xs text-muted-foreground">{` (${kind})`}</span>
@@ -427,19 +430,18 @@ function ActName({
   }
 
   return (
-    <>
-      <Link
-        href={artist.artist_slug ? `/artists/${artist.artist_slug}` : '#'}
-        className={cn(
-          'transition-colors hover:text-link',
-          tierClass,
-          tier === 'not_stated' && 'text-base font-semibold text-foreground',
-          stateClass
-        )}
-      >
-        {artist.artist_name}
-      </Link>
+    <Link
+      href={artist.artist_slug ? `/artists/${artist.artist_slug}` : '#'}
+      className={cn(
+        'transition-colors hover:text-link',
+        tierClass,
+        tier === 'not_stated' && 'text-base font-semibold text-foreground',
+        stateClass
+      )}
+    >
+      {name}
+      {/* Inside the link: a strike is silent to a screen reader. */}
       {cancelledMark}
-    </>
+    </Link>
   )
 }

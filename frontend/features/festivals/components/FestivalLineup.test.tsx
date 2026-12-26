@@ -18,6 +18,8 @@ function makeArtist(overrides: Partial<FestivalArtist> = {}): FestivalArtist {
     stage: null,
     set_time: null,
     venue_id: null,
+    cancelled: false,
+    cancelled_source_url: null,
     ...overrides,
   }
 }
@@ -371,6 +373,8 @@ describe('FestivalLineup', () => {
     const source = 'https://example.com/news'
     const friday = { day_date: '2025-06-13', source_url: `${source}/friday` }
     const names = () => screen.getAllByRole('link').map((a) => a.textContent)
+    const struckNames = () =>
+      Array.from(document.querySelectorAll('s'), (name) => name.textContent)
     const headings = () =>
       screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
 
@@ -387,21 +391,21 @@ describe('FestivalLineup', () => {
           ]}
         />
       )
-      const off = screen.getByRole('link', { name: 'Off' })
-      expect(off).toHaveAttribute('href', '/artists/off')
-      expect(off).toHaveClass('line-through')
-      expect(off.parentElement).toHaveTextContent(/^Off cancelled/)
-      expect(screen.getByRole('link', { name: 'On' })).not.toHaveClass('line-through')
-      expect(screen.getByText('Jane Doe')).toHaveClass('line-through')
-      expect(screen.getByText('Jane Doe').parentElement).toHaveTextContent('Jane Doe (comedy) cancelled')
-      expect(screen.getAllByText('cancelled')).toHaveLength(2)
-      expect(names()).toEqual(['Off', 'On'])
+      expect(screen.getByRole('link', { name: 'Off cancelled' })).toHaveAttribute(
+        'href',
+        '/artists/off'
+      )
+      expect(struckNames()).toEqual(['Off', 'Jane Doe'])
+      expect(screen.getByText(/comedy/).parentElement).toHaveTextContent(
+        'Jane Doe (comedy) cancelled'
+      )
+      expect(names()).toEqual(['Off cancelled', 'On'])
     })
 
     it.each([
-      [null, false],
-      [source, true],
-    ])('without days, an act whose other row is marked %s is struck: %s', (other, struck) => {
+      [null, []],
+      [source, ['Phish']],
+    ])('without days, an act whose other row is marked %s strikes %j', (other, struck) => {
       render(
         <FestivalLineup
           artists={[
@@ -410,7 +414,8 @@ describe('FestivalLineup', () => {
           ]}
         />
       )
-      expect(screen.getByText('Phish').classList.contains('line-through')).toBe(struck)
+      expect(screen.getAllByText('Phish')).toHaveLength(1)
+      expect(struckNames()).toEqual(struck)
     })
 
     it('gives a cancelled day one badge and its source, and strikes no name under it', () => {
@@ -432,7 +437,7 @@ describe('FestivalLineup', () => {
       ).toBeInTheDocument()
       expect(screen.getByText('Source')).toHaveAttribute('href', friday.source_url)
       expect(screen.getByText('Friday Act')).toHaveClass('text-muted-foreground')
-      expect(screen.getByText('Friday Act')).not.toHaveClass('line-through')
+      expect(struckNames()).toEqual([])
       expect(screen.getByText('Thursday Act')).not.toHaveClass('text-muted-foreground')
       expect(screen.queryByText('cancelled')).not.toBeInTheDocument()
     })
@@ -479,7 +484,7 @@ describe('FestivalLineup', () => {
       expect(headings()).toEqual(['Thursday, June 12', 'Friday, June 13'])
       expect(names()).toEqual(['One', 'Two'])
       expect(screen.getByText('One')).toHaveClass('text-muted-foreground')
-      expect(screen.getByText('Two')).not.toHaveClass('line-through')
+      expect(struckNames()).toEqual([])
     })
   })
 })

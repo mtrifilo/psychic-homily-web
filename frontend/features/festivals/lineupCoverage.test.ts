@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { showsDayHeadings, showsStageHeadings } from './lineupCoverage'
+import {
+  countActs,
+  countPlayedArtists,
+  showsDayHeadings,
+  showsStageHeadings,
+} from './lineupCoverage'
 import type { FestivalArtist } from './types'
 
 let nextId = 1
@@ -18,6 +23,8 @@ function row(overrides: Partial<FestivalArtist> = {}): FestivalArtist {
     stage: null,
     set_time: null,
     venue_id: null,
+    cancelled: false,
+    cancelled_source_url: null,
     ...overrides,
   }
 }
@@ -106,5 +113,41 @@ describe('showsStageHeadings', () => {
     expect(
       showsStageHeadings([row(main), row(second), ...rows(3, { stage: ' ' })])
     ).toBe(false)
+  })
+})
+
+describe('countActs', () => {
+  it('counts each act once, text-only acts included', () => {
+    const jane = { artist_id: null, artist_name: 'Jane Doe', text_only: true }
+    expect(
+      countActs([row({ artist_id: 1 }), row({ artist_id: 1 }), row(jane), row(jane)])
+    ).toBe(2)
+  })
+})
+
+describe('countPlayedArtists', () => {
+  const off = { ...friday, cancelled: true }
+
+  it('counts artists with a day that was not cancelled, each once', () => {
+    expect(
+      countPlayedArtists([
+        ...rows(3, off),
+        ...rows(2, saturday),
+        row({ artist_id: 1, ...off }),
+        row({ artist_id: 1, ...saturday }),
+        row({ artist_id: 1, day_date: '2026-09-20' }),
+        row({ artist_id: null, text_only: true }),
+      ])
+    ).toBe(3)
+  })
+
+  it('is not known while an artist who may have played has no day', () => {
+    expect(countPlayedArtists([...rows(5, saturday), row()])).toBeNull()
+  })
+
+  it('is known when that artist has a day on another row', () => {
+    expect(
+      countPlayedArtists([row({ artist_id: 1 }), row({ artist_id: 1, ...saturday })])
+    ).toBe(1)
   })
 })

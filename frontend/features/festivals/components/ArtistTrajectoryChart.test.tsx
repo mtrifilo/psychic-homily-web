@@ -62,9 +62,10 @@ describe('ArtistTrajectoryChart', () => {
     ]
     mockUseTrajectory.mockReturnValue({ data, isLoading: false })
     renderWithProviders(<ArtistTrajectoryChart artistIdOrSlug={1} />)
-    const link = screen.getByRole('link', { name: 'Off 2025' })
+    const link = screen.getByRole('link', { name: 'Off 2025 cancelled' })
     expect(link).toHaveAttribute('href', '/festivals/off-2025')
-    expect(link).toHaveClass('line-through')
+    expect(document.querySelectorAll('s')).toHaveLength(1)
+    expect(link.querySelector('s')).toHaveTextContent('Off 2025')
     // The mark stands where a stated level would.
     expect(link.parentElement).toHaveTextContent(/^Off 2025 cancelled$/)
     expect(screen.getAllByText('cancelled')).toHaveLength(1)

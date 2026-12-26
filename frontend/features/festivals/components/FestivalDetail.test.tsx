@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { screen, within } from '@testing-library/react'
 import { renderWithProviders } from '@/test/utils'
-import type { FestivalDetail as FestivalDetailType } from '../types'
+import type { FestivalArtist, FestivalDetail as FestivalDetailType } from '../types'
 
 // next/link
 vi.mock('next/link', () => ({
@@ -42,15 +42,21 @@ vi.mock('./FestivalLineup', () => ({
     artists,
     multiDay,
     lineupOrder,
+    cancelledDays = [],
+    editionCancelled,
   }: {
     artists: unknown[]
     multiDay?: boolean
     lineupOrder?: string
+    cancelledDays?: { day_date: string }[]
+    editionCancelled?: boolean
   }) => (
     <div
       data-testid="festival-lineup"
       data-order={lineupOrder}
       data-days={multiDay}
+      data-cancelled-days={cancelledDays.map((day) => day.day_date).join(' ')}
+      data-edition-cancelled={editionCancelled}
     >Lineup ({artists.length})</div>
   ),
 }))
@@ -278,12 +284,13 @@ describe('FestivalDetail', () => {
 
     function renderFestival(
       festival: Parameters<typeof makeFestival>[0],
-      acts: { id: number; artist_id: number; day_date: string | null }[] = []
+      acts: Partial<FestivalArtist>[] = []
     ) {
       mockUseFestival.mockReturnValue({ data: makeFestival(festival), isLoading: false, error: null })
       mockUseFestivalArtists.mockReturnValue({ data: { artists: acts }, isLoading: false })
       renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
     }
+    const lineup = () => screen.getByTestId('festival-lineup')
 
     it.each([[undefined], [[]]])('shows no notice with cancelled days %j', (cancelled_days) => {
       renderFestival({ status: 'completed', cancelled_days })
@@ -292,16 +299,18 @@ describe('FestivalDetail', () => {
     })
 
     it.each([
-      ['completed', ['Artists 12', 'Played 5', 'Venues 1']],
+      ['completed', ['Artists 12', 'Played 1', 'Venues 1']],
       ['confirmed', ['Artists 12', 'Venues 1']],
     ])('names the cancelled days of a %s edition', (status, expected) => {
       renderFestival(
         {
           status,
           cancelled_days: [day('2025-05-10'), day('2025-05-11')],
-          cancelled_artist_count: 7,
         },
-        [{ id: 1, artist_id: 1, day_date: '2025-05-10' }]
+        [
+          { id: 1, artist_id: 1, day_date: '2025-05-10', cancelled: true },
+          { id: 2, artist_id: 2, day_date: '2025-05-09', cancelled: false },
+        ]
       )
       const notice = screen.getByTestId('cancellation-notice')
       expect(notice).toHaveTextContent(
@@ -310,23 +319,40 @@ describe('FestivalDetail', () => {
       )
       expect(within(notice).getByRole('link')).toHaveAttribute('href', source)
       expect(stats()).toEqual(expected)
+      expect(lineup()).toHaveAttribute('data-cancelled-days', '2025-05-10 2025-05-11')
+      expect(lineup()).toHaveAttribute('data-edition-cancelled', 'false')
+    })
+
+    it('does not say who played while an act may belong to the cancelled day', () => {
+      renderFestival({ status: 'completed', cancelled_days: [day('2025-05-10')] }, [
+        { id: 1, artist_id: 1, day_date: '2025-05-09', cancelled: false },
+        { id: 2, artist_id: 2, day_date: null, cancelled: false },
+      ])
+      expect(stats()).toEqual(['Artists 12', 'Venues 1'])
     })
 
     it('says an edition did not take place, how many acts were announced, and who says so', () => {
       renderFestival(
-        { status: 'cancelled', cancelled_source_url: source, cancelled_days: [day('2025-05-10')] },
+        {
+          status: 'cancelled',
+          cancelled_source_url: source,
+          cancelled_days: [day('2025-05-10')],
+          artist_count: 1,
+        },
         [
           { id: 1, artist_id: 1, day_date: '2025-05-09' },
           { id: 2, artist_id: 1, day_date: '2025-05-10' },
+          { id: 3, artist_id: null, artist_name: 'Jane Doe', text_only: true, day_date: null },
         ]
       )
       const notice = screen.getByTestId('cancellation-notice')
       expect(notice).toHaveTextContent(
-        'This edition did not take placeOne act had been announced before it was called off. ' +
-          'It is kept below as announced. Source'
+        'This edition did not take placeTwo acts had been announced before it was called off. ' +
+          'They are kept below as announced. Source'
       )
       expect(within(notice).getByRole('link')).toHaveAttribute('href', source)
-      expect(stats()).toEqual(['Announced 12', 'Played 0', 'Venues 1'])
+      expect(stats()).toEqual(['Announced 2', 'Played 0', 'Venues 1'])
+      expect(lineup()).toHaveAttribute('data-edition-cancelled', 'true')
     })
 
     it('shows a cancelled edition stored with no source, without a link', () => {

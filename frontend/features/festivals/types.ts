@@ -176,8 +176,6 @@ export interface FestivalDetail {
   lineup_order: string
   /** Artists on the lineup, cancelled ones included. */
   artist_count: number
-  /** Artists whose every appearance was cancelled. Missing as `cancelled_days` is. */
-  cancelled_artist_count?: number
   venue_count: number
   created_at: string
   updated_at: string
@@ -230,11 +228,13 @@ export interface FestivalArtist {
   stage: string | null
   set_time: string | null
   venue_id: number | null
+  /** The act, its day or the whole edition was cancelled. */
+  cancelled: boolean
   /**
-   * The page that says this act was cancelled. Null when only its day or the
-   * edition was: those marks stand on the day and on the festival.
+   * The page that says this act was cancelled. Null does not mean it played:
+   * its day or the edition may have been cancelled, which `cancelled` covers.
    */
-  cancelled_source_url?: string | null
+  cancelled_source_url: string | null
 }
 
 export interface FestivalArtistsResponse {

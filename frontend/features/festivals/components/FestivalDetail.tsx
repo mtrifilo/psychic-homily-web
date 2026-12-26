@@ -39,7 +39,7 @@ import { Button } from '@/components/ui/button'
 import { FestivalLineup } from './FestivalLineup'
 import { CancellationNotice } from './CancellationNotice'
 import { cancelledDaysNotice, cancelledEditionNotice } from '../cancellations'
-import { actKey, showsDayHeadings } from '../lineupCoverage'
+import { countActs, countPlayedArtists, showsDayHeadings } from '../lineupCoverage'
 import { seriesYearEntries } from '../seriesYears'
 import { SimilarFestivals } from './SimilarFestivals'
 import { SeriesHistory } from './SeriesHistory'
@@ -192,12 +192,12 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
 
   const editionCancelled = festival.status === 'cancelled'
   const cancelledDays = festival.cancelled_days ?? []
+  // One number wherever the page says how many acts were announced. The API's
+  // count leaves out text-only acts, so it only stands in for the lineup.
+  const announcedCount = artistsData ? countActs(artists) : festival.artist_count
   const cancelledDates = new Set(cancelledDays.map((day) => day.day_date))
   const cancellation = editionCancelled
-    ? cancelledEditionNotice(
-        festival.cancelled_source_url,
-        new Set(artists.map(actKey)).size
-      )
+    ? cancelledEditionNotice(festival.cancelled_source_url, announcedCount)
     : cancelledDays.length > 0
       ? cancelledDaysNotice(
           festival,
@@ -210,14 +210,13 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
   // or the edition was cancelled: elsewhere it would repeat the lineup's size.
   const playedCount = editionCancelled
     ? 0
-    : cancelledDays.length > 0 && festival.status === 'completed'
-      ? festival.artist_count - (festival.cancelled_artist_count ?? 0)
+    : cancelledDays.length > 0 && festival.status === 'completed' && artistsData
+      ? countPlayedArtists(artists)
       : null
   const statsItems = [
-    {
-      label: editionCancelled ? 'Announced' : 'Artists',
-      value: festival.artist_count,
-    },
+    editionCancelled
+      ? { label: 'Announced', value: announcedCount }
+      : { label: 'Artists', value: festival.artist_count },
     ...(playedCount !== null ? [{ label: 'Played', value: playedCount }] : []),
     { label: 'Venues', value: festival.venue_count },
   ]

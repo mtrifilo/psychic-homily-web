@@ -10,6 +10,24 @@ export function actKey(row: FestivalArtist): ActKey {
   return row.text_only ? row.artist_name.toLowerCase() : row.artist_id
 }
 
+/** How many different acts are on the lineup, text-only ones included. */
+export function countActs(rows: readonly FestivalArtist[]): number {
+  return new Set(rows.map(actKey)).size
+}
+
+/**
+ * How many artists are known to have played: those with a day that was not
+ * cancelled. Null when some artist's day is not known, because that day may be
+ * a cancelled one. Text-only acts are left out, as `artist_count` leaves them.
+ */
+export function countPlayedArtists(
+  rows: readonly FestivalArtist[]
+): number | null {
+  const standing = rows.filter((row) => !row.text_only && !row.cancelled)
+  const played = new Set(standing.filter((row) => row.day_date).map(actKey))
+  return standing.every((row) => played.has(actKey(row))) ? played.size : null
+}
+
 /**
  * Whether at least half the acts in `rows` have the fact on any of their rows,
  * each act counted once. Below that, headings built on the fact would put most
