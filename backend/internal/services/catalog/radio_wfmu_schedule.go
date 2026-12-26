@@ -279,8 +279,8 @@ func parseWFMUScheduleTable(body []byte) (entries []WFMUScheduleEntry, skipped i
 			col += cs
 		}
 		for c := range rowspanRemaining { // end of row: one row consumed everywhere
-			if rowspanRemaining[c] > 0 {
-				rowspanRemaining[c]--
+			if rowspanRemaining[c]--; rowspanRemaining[c] <= 0 {
+				delete(rowspanRemaining, c) // later rows walk only the held columns
 			}
 		}
 	}

@@ -14,8 +14,8 @@ import (
 )
 
 // accentedLatin returns every letter up to U+1EFF that is one ASCII letter
-// with combining marks, such as "é". U+1E9B is left out: unaccent has no rule
-// for it, so the SQL key keeps it where the Go key reads "s".
+// with combining marks, such as "é", both as one character and as the letter
+// followed by its marks. U+1E9B is left out as a known difference.
 func accentedLatin() []string {
 	var letters []string
 	for r := rune(0x80); r <= 0x1EFF; r++ {
@@ -28,7 +28,7 @@ func accentedLatin() []string {
 			onlyMarks = onlyMarks && unicode.Is(unicode.Mn, mark)
 		}
 		if onlyMarks {
-			letters = append(letters, string(r))
+			letters = append(letters, string(r), norm.NFD.String(string(r)))
 		}
 	}
 	return letters
@@ -39,8 +39,10 @@ func accentedLatin() []string {
 // ASCII and accented Latin letters.
 //
 // They do not agree beyond that, and stated below is how. The SQL key trims
-// every character outside a-z and 0-9 from the edges and spells some letters
-// out; the Go key keeps letters and digits of every script. A pair moving into
+// every character outside a-z and 0-9 from the edges; the Go key keeps letters
+// and digits of every script. unaccent spells out letters and signs that the Go
+// key keeps, after lowercasing, so capitals it writes are lost at an edge; the
+// Go key folds compatibility characters that unaccent keeps. A pair moving into
 // agreement is as much a change in what matches as a pair moving out of it.
 func TestRadioNameKeys_GoAndSQLAgree(t *testing.T) {
 	if testing.Short() {
@@ -60,7 +62,7 @@ func TestRadioNameKeys_GoAndSQLAgree(t *testing.T) {
 
 	t.Run("generated Latin names", func(t *testing.T) {
 		accented := accentedLatin()
-		require.Greater(t, len(accented), 400, "the accented alphabet")
+		require.Greater(t, len(accented), 800, "the accented alphabet")
 		var ascii []string
 		for r := rune(1); r <= unicode.MaxASCII; r++ { // Postgres text cannot hold NUL
 			ascii = append(ascii, string(r))
@@ -109,6 +111,15 @@ func TestRadioNameKeys_GoAndSQLAgree(t *testing.T) {
 			{"Æther", "æther", "aether"},
 			{"ANOHNI’s", "anohni’s", "anohni's"},
 			{"a\u00a0b", "a b", "a\u00a0b"},
+			{"a–b", "a–b", "a-b"},
+			{"a®b", "a®b", "a(R)b"},
+			{"Foo™", "footm", "foo"},
+			{"№ 5", "no 5", "o 5"},
+			{"a²b", "a2b", "a²b"},
+			{"a½b", "a1⁄2b", "a 1/2b"},
+			{"ⓁⒾⓋⒺ", "live", ""},
+			{"a\u1e9bb", "asb", "a\u1e9bb"},
+			{"ae\u0363b", "aeb", "ae\u0363b"}, // a combining letter, not an accent
 		}
 		var names []string
 		for _, d := range differences {

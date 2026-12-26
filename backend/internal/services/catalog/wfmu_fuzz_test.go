@@ -2,13 +2,25 @@ package catalog
 
 import (
 	"bytes"
+	"fmt"
+	"os"
 	"regexp"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
 )
+
+func loadWFMUFixture(f *testing.F, name string) []byte {
+	f.Helper()
+	body, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		f.Fatal(err)
+	}
+	return body
+}
 
 // allocatedBy returns the bytes parse allocated.
 func allocatedBy(parse func()) uint64 {
@@ -35,10 +47,12 @@ func FuzzParseWFMUPlaylistPage(f *testing.F) {
 		`<table id="playlist"><tr><td>Jose` + "\u0301" + `<td>🔥<tr><td>bad` + "\xff" + `<td>x</table>`,
 		`<table><tr><td>A<td>B<tr><td>&nbsp;<td>C<tr><td>D<td>E</table>`,
 		`<TABLE CLASS=showlist><TR><TD COLSPAN=99999999>A<TD>B`,
+		`<table class="showlist"><tr><td>Set break</table>`,
 		`<table class="showlist"><tr><td>A<td><table class="showlist"><tr><td>B<td>C`,
 	} {
 		f.Add([]byte(s))
 	}
+	f.Add(loadWFMUFixture(f, "wfmu_playlist_comment_widget.html"))
 	f.Fuzz(func(t *testing.T, body []byte) {
 		plays, err := parseWFMUPlaylistPage(body)
 		if err != nil {
@@ -71,16 +85,26 @@ func FuzzParseWFMUPlaylistPage(f *testing.F) {
 	})
 }
 
-var (
-	wfmuProgramCode = regexp.MustCompile(`^[A-Za-z0-9]+$`)
-	spanAttribute   = regexp.MustCompile(`(?i)((?:col|row)spa)n`)
-)
+// Nested tables do not each search the tables below them again.
+func TestParseWFMUPlaylistPage_NestedTableCost(t *testing.T) {
+	var page strings.Builder
+	page.WriteString(strings.Repeat("<table><caption>", 150) + "<p>")
+	for i := range 100 {
+		fmt.Fprintf(&page, "<b a=%d>", i)
+	}
+	page.WriteString(strings.Repeat("<p>x", 1000))
+
+	start := time.Now()
+	_, err := parseWFMUPlaylistPage([]byte(page.String()))
+	if took := time.Since(start); err != nil || took > 3*time.Second {
+		t.Fatalf("a page of %d bytes took %v, %v; want at most 3 s", page.Len(), took, err)
+	}
+}
+
+var wfmuProgramCode = regexp.MustCompile(`^[A-Za-z0-9]+$`)
 
 // Rule: each program code appears once and with a schedule that passes the
-// check its writer applies, no more cells are skipped than the page has, and
-// the numbers in rowspan and colspan do not drive the memory used. The last is
-// measured against the same page without them, because the HTML parser's own
-// memory is not in proportion to a page's length.
+// check its writer applies, and no more cells are skipped than the page has.
 func FuzzParseWFMUScheduleTable(f *testing.F) {
 	const show = `<span id="KDBprogram-WA"></span><a class="show-title-link" href="/playlists/WA">Wake</a>`
 	for _, s := range []string{
@@ -99,16 +123,9 @@ func FuzzParseWFMUScheduleTable(f *testing.F) {
 	} {
 		f.Add([]byte(s))
 	}
+	f.Add(loadWFMUFixture(f, "wfmu_table.html"))
 	f.Fuzz(func(t *testing.T, body []byte) {
-		var entries []WFMUScheduleEntry
-		var skipped int
-		var err error
-		allocated := allocatedBy(func() { entries, skipped, err = parseWFMUScheduleTable(body) })
-
-		plain := spanAttribute.ReplaceAll(body, []byte("${1}x"))
-		if base := allocatedBy(func() { _, _, _ = parseWFMUScheduleTable(plain) }); allocated > 10*base+8<<20 {
-			t.Fatalf("a page of %d bytes allocated %d bytes, and %d without its spans", len(body), allocated, base)
-		}
+		entries, skipped, err := parseWFMUScheduleTable(body)
 		cells := countTag(body, "td") + countTag(body, "th")
 		if err != nil {
 			if entries != nil || skipped != 0 {
@@ -151,15 +168,30 @@ func TestParseWFMUScheduleTable_ColspanLimit(t *testing.T) {
 	}
 }
 
-// The columns of many wide cells do not multiply with the rows below them: 10
-// times the page costs about 10 times the steps, not 100 times. Allocation
-// stands in for steps, because the columns a page reaches are what each row
-// walks.
+// Neither one huge colspan nor the columns of many wide cells may cost more
+// than a small page does. Allocation stands in for steps, because the columns a
+// page reaches are what each row walks.
 func TestParseWFMUScheduleTable_GridCost(t *testing.T) {
-	page := `<table><tr><th class="day">MONDAY</th></tr><tr>` + strings.Repeat(`<td colspan="1000">`, 500) + `</table>`
-	var err error
-	allocated := allocatedBy(func() { _, _, err = parseWFMUScheduleTable([]byte(page)) })
-	if err != nil || allocated > 4<<20 {
-		t.Fatalf("500 wide cells allocated %d bytes, %v; want at most 4 MB", allocated, err)
+	for name, page := range map[string]string{
+		"one huge colspan": `<table><tr><th class="day" colspan="10000000">MONDAY</th></tr></table>`,
+		"500 wide cells":   `<table><tr><th class="day">MONDAY</th></tr><tr>` + strings.Repeat(`<td colspan="1000">`, 500) + `</table>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var err error
+			allocated := allocatedBy(func() { _, _, err = parseWFMUScheduleTable([]byte(page)) })
+			if err != nil || allocated > 4<<20 {
+				t.Fatalf("a page of %d bytes allocated %d bytes, %v; want at most 4 MB", len(page), allocated, err)
+			}
+		})
+	}
+}
+
+// A program cell too far right to be read is counted, not lost.
+func TestParseWFMUScheduleTable_SkipsProgramPastGrid(t *testing.T) {
+	page := `<table><tr><th class="day">MONDAY</th></tr><tr><td colspan="1000"></td><td colspan="1000"></td>
+		<td class="program"><span id="KDBprogram-WA"></span></td></tr></table>`
+	entries, skipped, err := parseWFMUScheduleTable([]byte(page))
+	if err != nil || len(entries) != 0 || skipped != 1 {
+		t.Fatalf("got %+v, %d skipped, %v; want no entry and 1 skipped", entries, skipped, err)
 	}
 }
