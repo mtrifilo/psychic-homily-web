@@ -219,11 +219,30 @@ describe('FestivalLineup', () => {
         artists={[
           makeArtist({ id: 1, artist_id: 7, artist_name: 'Phish', day_date: '2025-05-09' }),
           makeArtist({ id: 2, artist_id: 7, artist_name: 'Phish', stage: 'Main stage' }),
+          makeArtist({ id: 3, artist_name: 'Wilco', stage: 'Second stage' }),
         ]}
       />
     )
     expect(screen.getAllByText('Phish')).toHaveLength(1)
-    expect(screen.getByRole('heading', { level: 3 })).toHaveTextContent('Main stage')
+    expect(
+      screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+    ).toEqual(['Main stage', 'Second stage'])
+  })
+
+  it('keeps one list, in order, when only one stage is known', () => {
+    render(
+      <FestivalLineup
+        artists={[
+          makeArtist({ id: 1, artist_name: 'Zebra', stage: 'Main stage' }),
+          makeArtist({ id: 2, artist_name: 'Nowhere' }),
+          makeArtist({ id: 3, artist_name: 'Apple', stage: 'Main stage' }),
+        ]}
+      />
+    )
+    expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('link').map((a) => a.textContent)).toEqual([
+      'Zebra', 'Nowhere', 'Apple',
+    ])
   })
 
   it('keeps one list, in order, when fewer than half the acts have a stage', () => {
@@ -233,18 +252,20 @@ describe('FestivalLineup', () => {
           makeArtist({ id: 1, artist_name: 'Zebra' }),
           makeArtist({ id: 2, artist_name: 'Staged', stage: 'Main stage' }),
           makeArtist({ id: 3, artist_name: 'Apple' }),
+          makeArtist({ id: 4, artist_name: 'Elsewhere', stage: 'Second stage' }),
+          makeArtist({ id: 5, artist_name: 'Mango' }),
         ]}
       />
     )
     expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument()
     expect(screen.queryByText('Stage not known')).not.toBeInTheDocument()
     expect(screen.getAllByRole('link').map((a) => a.textContent)).toEqual([
-      'Zebra', 'Staged', 'Apple',
+      'Zebra', 'Staged', 'Apple', 'Elsewhere', 'Mango',
     ])
   })
 
   it('counts stages over the acts under stage headings, not the headliners', () => {
-    // Three of five acts have a stage, but only one of the three listed by stage.
+    // Four of seven acts have a stage, but only two of the five listed by stage.
     const staged = { stage: 'Main stage' }
     render(
       <FestivalLineup
@@ -252,8 +273,10 @@ describe('FestivalLineup', () => {
           makeArtist({ id: 1, billing_tier: 'headliner', ...staged }),
           makeArtist({ id: 2, billing_tier: 'headliner', ...staged }),
           makeArtist({ id: 3, ...staged }),
-          makeArtist({ id: 4 }),
+          makeArtist({ id: 4, stage: 'Second stage' }),
           makeArtist({ id: 5 }),
+          makeArtist({ id: 6 }),
+          makeArtist({ id: 7 }),
         ]}
       />
     )

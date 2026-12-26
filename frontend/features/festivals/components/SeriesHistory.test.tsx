@@ -161,6 +161,24 @@ describe('SeriesHistory', () => {
     expect(screen.getByRole('link', { name: /Spinner/ }).textContent).toBe('Spinnerdj')
   })
 
+  it('shows a year with no stored acts by its year alone', () => {
+    const [first, second] = makeComparison().editions
+    mockUseSeries.mockReturnValue({
+      data: makeComparison({ editions: [{ ...first, artist_count: 0 }, second] }),
+      isLoading: false,
+    })
+    render(
+      <SeriesHistory
+        seriesSlug="form-arcosanti"
+        editions={[{ year: 2023 }, { year: 2024 }]}
+      />
+    )
+    const cards = screen
+      .getAllByRole('link')
+      .filter((link) => link.getAttribute('href')?.startsWith('/festivals/'))
+    expect(cards.map((card) => card.textContent)).toEqual(['2023', '202440 artists'])
+  })
+
   it('prefixes negative lineup growth with no plus sign', () => {
     mockUseSeries.mockReturnValue({
       data: makeComparison({ lineup_growth: -0.2 }),
