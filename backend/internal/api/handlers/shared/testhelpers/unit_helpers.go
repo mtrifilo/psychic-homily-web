@@ -13,6 +13,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -151,6 +154,25 @@ func AssertHumaErrorWithDetail(t *testing.T, err error, expectedStatus int, expe
 	he := humaErrorModel(t, err, expectedStatus)
 	if he != nil && he.Detail != expectedDetail {
 		t.Errorf("expected detail %q, got %q", expectedDetail, he.Detail)
+	}
+}
+
+// AssertEnumTag checks that the enum tag on request's field lists exactly the
+// values in want, in any order. A struct tag cannot reference a constant, so
+// this is what keeps a declared parameter enum equal to the set the code
+// behind it accepts.
+func AssertEnumTag(t *testing.T, request any, field string, want []string) {
+	t.Helper()
+	requestType := reflect.TypeOf(request)
+	f, ok := requestType.FieldByName(field)
+	if !ok {
+		t.Fatalf("%s has no field %s", requestType, field)
+	}
+	got := strings.Split(f.Tag.Get("enum"), ",")
+	slices.Sort(got)
+	want = slices.Sorted(slices.Values(want))
+	if !slices.Equal(got, want) {
+		t.Errorf("%s.%s enum tag = %v, want %v", requestType, field, got, want)
 	}
 }
 

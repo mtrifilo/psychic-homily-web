@@ -40,10 +40,10 @@ func NewStreamingWorklistHandler(
 // GetStreamingWorklistRequest is the Huma request shape.
 //
 // Status: optional filter; one of {unreviewed, candidates_pending}. Any
-// other value returns 400 (terminal-state filters are nonsense — those
+// other value is refused with 422 (terminal-state filters are nonsense: those
 // rows are excluded by definition).
 type GetStreamingWorklistRequest struct {
-	Status string `query:"status" doc:"Optional non-terminal status filter: 'unreviewed' or 'candidates_pending'. Empty means both."`
+	Status string `query:"status" enum:"unreviewed,candidates_pending" doc:"Optional non-terminal status filter: 'unreviewed' or 'candidates_pending'. Empty means both."`
 	Limit  int    `query:"limit" default:"50" minimum:"1" maximum:"200" doc:"Number of artists to return (1–200; default 50)"`
 	Offset int    `query:"offset" default:"0" minimum:"0" doc:"Pagination offset"`
 }

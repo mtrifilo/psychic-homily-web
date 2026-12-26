@@ -910,7 +910,7 @@ func (h *CollectionHandler) GetUserCollectionsHandler(ctx context.Context, req *
 // "which of MY collections already contain this entity?" lookup that backs
 // the multi-select Add-to-Collection popover.
 type GetUserCollectionsContainingHandlerRequest struct {
-	EntityType string `query:"entity_type" required:"true" doc:"Entity type (artist, release, label, show, venue, festival)" example:"artist"`
+	EntityType string `query:"entity_type" required:"true" enum:"artist,release,label,show,venue,festival" doc:"Entity type (artist, release, label, show, venue, festival)" example:"artist"`
 	EntityID   uint   `query:"entity_id" required:"true" doc:"Entity ID" example:"42"`
 }
 
@@ -963,7 +963,7 @@ func (h *CollectionHandler) GetUserCollectionsContainingHandler(ctx context.Cont
 
 // GetEntityCollectionsHandlerRequest represents the request for getting collections containing an entity
 type GetEntityCollectionsHandlerRequest struct {
-	EntityType string `path:"entity_type" doc:"Entity type (artist, release, label, show, venue, festival)" example:"artist"`
+	EntityType string `path:"entity_type" enum:"artist,release,label,show,venue,festival" doc:"Entity type (artist, release, label, show, venue, festival)" example:"artist"`
 	EntityID   string `path:"entity_id" doc:"Entity ID" example:"42"`
 	Limit      int    `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Max results (default 10)" example:"10"`
 }
