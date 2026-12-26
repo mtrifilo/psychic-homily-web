@@ -116,7 +116,9 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
    characters (`"AZ"`, `"NSW"`, `"ON"`), or `""` for a place outside the US that
    has none. Never put a country name in `state`: when the source names the
    country, it goes in the venue's or artist's `country`. For a venue whose
-   `state` is `""`, emit a top-level `venue` item with its `country` as well.
+   `state` is `""`, emit a top-level `venue` item with its `country` as well;
+   when the source names no country, still omit `country` (rule 15). The import
+   refuses that venue until a person adds it.
 9. **Multi-show posts / tours**: emit one `show` per date, each with its own
    venue, city, state, and the full artist lineup for that date.
 10. **Social links → full on-platform URLs** (the backend rejects bare handles).

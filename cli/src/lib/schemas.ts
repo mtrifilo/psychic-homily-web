@@ -10,19 +10,17 @@ import { readEventDate } from "./showTimes";
 export const STATE_MAX_LENGTH = 10;
 
 /** Prices the API accepts: MinShowPrice and MaxShowPrice in backend/internal/services/contracts/catalog.go. */
-const MIN_SHOW_PRICE = 0;
-const MAX_SHOW_PRICE = 10000;
+export const MIN_SHOW_PRICE = 0;
+export const MAX_SHOW_PRICE = 10000;
 
-/**
- * The most characters the API accepts per text field, from the create bodies in
- * backend/internal/api/handlers/catalog (artist.go, venue.go, show.go).
- */
-const ARTIST_LIMITS: Record<string, number> = {
-  name: 255,
-  city: 100,
-  state: STATE_MAX_LENGTH,
-  country: 100,
-  description: 5000,
+/** maxShowArtists and maxShowVenues in backend/internal/api/handlers/catalog/show.go. */
+export const MAX_SHOW_ARTISTS = 50;
+export const MAX_SHOW_VENUES = 10;
+
+/** A plain number counts characters; where the API's handler counts UTF-8 bytes, so does the limit. */
+type TextLimit = number | { bytes: number };
+
+const SOCIAL_LIMITS = {
   instagram: 255,
   facebook: 255,
   twitter: 255,
@@ -32,10 +30,31 @@ const ARTIST_LIMITS: Record<string, number> = {
   bandcamp: 255,
   website: 255,
 };
-const VENUE_LIMITS = { ...ARTIST_LIMITS, address: 500, zipcode: 20 };
-const SHOW_LIMITS = { title: 255, state: STATE_MAX_LENGTH, age_requirement: 50, description: 5000 };
-const SHOW_ARTIST_LIMITS = { name: 255 };
-const SHOW_VENUE_LIMITS = { name: 255, state: STATE_MAX_LENGTH };
+
+/**
+ * The longest text the API or its column accepts, per field, from the create
+ * bodies in backend/internal/api/handlers/catalog (artist.go, venue.go,
+ * show.go). Tests compare them with that code.
+ */
+export const ARTIST_LIMITS = {
+  name: 255,
+  city: 100,
+  state: STATE_MAX_LENGTH,
+  country: 100,
+  description: { bytes: 5000 },
+  ...SOCIAL_LIMITS,
+};
+export const VENUE_LIMITS = { ...ARTIST_LIMITS, address: 500, zipcode: 20 };
+export const SHOW_LIMITS = {
+  title: { bytes: 255 },
+  city: 255,
+  state: STATE_MAX_LENGTH,
+  age_requirement: { bytes: 50 },
+  description: { bytes: 5000 },
+  ticket_url: { bytes: 500 },
+};
+export const SHOW_ARTIST_LIMITS = { name: { bytes: 255 } };
+export const SHOW_VENUE_LIMITS = { name: { bytes: 255 }, city: 255, state: STATE_MAX_LENGTH, address: 500 };
 
 const STATE_RULE =
   'state holds a short region code (AZ, NSW, ON), or "" for a place outside the US that has none; ' +
@@ -103,11 +122,11 @@ function listOfObjects(list: unknown): [number, Record<string, unknown>][] {
 /** Refuse text the API would: a value that is not text, or one over its limit. */
 function checkTextLimits(
   data: Record<string, unknown>,
-  limits: Record<string, number>,
+  limits: Record<string, TextLimit>,
   errors: ValidationError[],
   prefix = "",
 ): void {
-  for (const [name, max] of Object.entries(limits)) {
+  for (const [name, limit] of Object.entries(limits)) {
     const value = data[name];
     if (value === undefined || value === null) continue;
     const field = prefix + name;
@@ -115,11 +134,23 @@ function checkTextLimits(
       errors.push({ field, message: `must be text, got ${JSON.stringify(value)}` });
       continue;
     }
-    const length = [...value].length;
+    const [length, max, unit] =
+      typeof limit === "number"
+        ? [[...value].length, limit, "characters"]
+        : [Buffer.byteLength(value), limit.bytes, "bytes"];
     if (length <= max) continue;
-    const shown = length > 60 ? `${value.slice(0, 60)}...` : value;
+    const shown = value.length > 60 ? `${value.slice(0, 60)}...` : value;
     const rule = name === "state" ? `. ${STATE_RULE}` : "";
-    errors.push({ field, message: `"${shown}" is ${length} characters, the limit is ${max}${rule}` });
+    errors.push({ field, message: `"${shown}" is ${length} ${unit}, the limit is ${max}${rule}` });
+  }
+}
+
+/** The API refuses a social link without its scheme, such as a bare "@handle". */
+function checkSocialLinks(data: Record<string, unknown>, errors: ValidationError[]): void {
+  for (const field of Object.keys(SOCIAL_LIMITS)) {
+    const value = data[field];
+    if (typeof value !== "string" || value === "" || /^https?:\/\//i.test(value)) continue;
+    errors.push({ field, message: `"${value.slice(0, 60)}" must be a full URL (http:// or https://)` });
   }
 }
 
@@ -153,6 +184,7 @@ export function validateArtist(data: unknown): ValidationResult {
   checkTags(d, errors);
   requireField(d, "name", errors);
   checkTextLimits(d, ARTIST_LIMITS, errors);
+  checkSocialLinks(d, errors);
 
   return { valid: errors.length === 0, errors };
 }
@@ -174,6 +206,7 @@ export function validateVenue(data: unknown): ValidationResult {
     errors.push({ field: "state", message: `state is empty and country names no place outside the US. ${STATE_RULE}` });
   }
   checkTextLimits(d, VENUE_LIMITS, errors);
+  checkSocialLinks(d, errors);
 
   return { valid: errors.length === 0, errors };
 }
@@ -198,7 +231,7 @@ export function validateShow(data: unknown): ValidationResult {
   checkTextLimits(d, SHOW_LIMITS, errors);
   for (const field of ["price", "door_price"]) {
     const price = d[field];
-    if (price === undefined) continue;
+    if (price === undefined || price === null) continue;
     if (typeof price !== "number" || !(price >= MIN_SHOW_PRICE && price <= MAX_SHOW_PRICE)) {
       errors.push({
         field,
@@ -216,6 +249,12 @@ export function validateShow(data: unknown): ValidationResult {
   }
   checkNamedList(d, "artists", errors, { bareNames: false });
   checkNamedList(d, "venues", errors, { bareNames: false });
+  for (const [field, max] of [["artists", MAX_SHOW_ARTISTS], ["venues", MAX_SHOW_VENUES]] as const) {
+    const list = d[field];
+    if (Array.isArray(list) && list.length > max) {
+      errors.push({ field, message: `${list.length} ${field}, the limit is ${max}` });
+    }
+  }
   for (const [index, act] of listOfObjects(d.artists)) checkTextLimits(act, SHOW_ARTIST_LIMITS, errors, `artists[${index}].`);
   for (const [index, venue] of listOfObjects(d.venues)) {
     const prefix = `venues[${index}].`;

@@ -307,4 +307,25 @@ describe("a venue with an empty state", () => {
     expect(await processBatch(batch(room), ENV, false)).toMatchObject({ totalCreated: 0, totalErrors: 2 });
     expect(await processBatch(batch({ ...room, city: "Leeds", country: "England" }), ENV, false)).toMatchObject({ totalErrors: 1 });
   });
+
+  test.each([false, true])("is refused when its venue item matched another venue (confirm %p)", async (confirm) => {
+    reads["/venues/search"] = { venues: [{ id: 7, name: "O2 Academy Islington", city: "London", state: "", country: "England" }] };
+    const brixton = { name: "O2 Academy Brixton", city: "London", state: "" };
+    const items = [
+      { entity_type: "venue", ...brixton, country: "England" },
+      { entity_type: "show", ...show("Act", { city: "London", state: "", venues: [brixton] }) },
+    ] as Items;
+    expect(await processBatch(items, ENV, confirm)).toMatchObject({ totalCreated: 0, totalSkipped: 1, totalErrors: 1 });
+    expect(writes).toEqual([]);
+  });
+
+  test("a dry run does not guess the timezone of a venue still to be created", async () => {
+    const items = [
+      { entity_type: "venue", ...room, country: "England" },
+      { entity_type: "show", ...londonShow, doors_at: "7:00 PM", music_at: "8:00 PM" },
+    ] as Items;
+    await processBatch(items, ENV, false);
+    expect(stderr).toContain("in the venue's timezone, which is set when the venue is created");
+    expect(stderr).not.toContain("America/Phoenix");
+  });
 });

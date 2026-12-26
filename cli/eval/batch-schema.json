@@ -57,7 +57,7 @@
         "entity_type": { "const": "venue" },
         "name": { "type": "string", "minLength": 1 },
         "city": { "type": "string", "minLength": 1 },
-        "state": { "type": "string", "maxLength": 10, "description": "A short region code (AZ, NSW, ON), or empty for a place outside the US that has none. A country name goes in the country of the venue or artist." },
+        "state": { "type": "string", "maxLength": 10, "description": "A short region code (AZ, NSW, ON), or empty for a place outside the US that has none. A country name goes in country. `ph` refuses an empty state without a country; the schema allows it, because extraction never infers a country the source does not name." },
         "country": { "type": "string", "maxLength": 100 },
         "address": { "type": "string" },
         "instagram": { "type": "string" },

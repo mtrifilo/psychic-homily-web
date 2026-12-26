@@ -1,7 +1,17 @@
 import { describe, test, expect } from "bun:test";
+import { readFileSync } from "fs";
 import { join } from "path";
 import {
+  ARTIST_LIMITS,
+  MAX_SHOW_ARTISTS,
+  MAX_SHOW_PRICE,
+  MAX_SHOW_VENUES,
+  MIN_SHOW_PRICE,
+  SHOW_ARTIST_LIMITS,
+  SHOW_LIMITS,
+  SHOW_VENUE_LIMITS,
   STATE_MAX_LENGTH,
+  VENUE_LIMITS,
   validateArtist,
   validateVenue,
   validateShow,
@@ -386,8 +396,8 @@ describe("values the API refuses", () => {
   });
 
   test.each(["price", "door_price"])("%s must be a number in the API's range when present", (field) => {
-    for (const value of [0, 12.5, 10000]) expect(validateShow({ ...show, [field]: value }).valid).toBe(true);
-    for (const value of ["$15", "15", null, NaN, Infinity, -1, 10001]) {
+    for (const value of [0, 12.5, 10000, null]) expect(validateShow({ ...show, [field]: value }).valid).toBe(true);
+    for (const value of ["$15", "15", NaN, Infinity, -1, 10001]) {
       expect(fields(validateShow({ ...show, [field]: value }))).toEqual([field]);
     }
     expect(validateShow({ ...show, [field]: "$15" }).errors[0].message).toContain('got "$15"');
@@ -398,27 +408,83 @@ describe("values the API refuses", () => {
   });
 
   test("other fields are held to the API's limits, and must be text", () => {
-    expect(fields(validateArtist({ name: "x".repeat(256), website: "x".repeat(256), city: 5 }))).toEqual(["name", "city", "website"]);
+    expect(fields(validateArtist({ name: "x".repeat(256), website: `https://${"x".repeat(250)}`, city: 5 }))).toEqual(["name", "city", "website"]);
     expect(fields(validateVenue({ ...venue, zipcode: "x".repeat(21), address: "x".repeat(501) }))).toEqual(["address", "zipcode"]);
     expect(fields(validateShow({ ...show, title: "x".repeat(256), artists: [{ name: "x".repeat(256) }] }))).toEqual(["title", "artists[0].name"]);
   });
 
-  test("the limit on state is the one in the API's schema tags and the extraction schema", async () => {
-    const handlers = join(import.meta.dir, "../../backend/internal/api/handlers/catalog");
-    for (const file of ["artist.go", "venue.go", "show.go"]) {
-      const tags = (await Bun.file(join(handlers, file)).text()).match(/json:"state[^`]*maxLength:"(\d+)"/g) ?? [];
-      expect(tags.length).toBeGreaterThan(0);
-      for (const tag of tags) expect(tag).toContain(`maxLength:"${STATE_MAX_LENGTH}"`);
-    }
-    const { definitions } = await Bun.file(join(import.meta.dir, "../eval/batch-schema.json")).json();
-    for (const { state } of [
-      definitions.artist.properties,
-      definitions.venue.properties,
-      definitions.show.properties,
-      definitions.show.properties.venues.items.properties,
-    ]) {
-      expect(state.maxLength).toBe(STATE_MAX_LENGTH);
-      expect(state.minLength).toBeUndefined();
-    }
+  test("text the API counts in bytes is counted in bytes", () => {
+    expect(fields(validateShow({ ...show, title: "é".repeat(128) }))).toEqual(["title"]);
+    expect(validateShow({ ...show, title: "é".repeat(127) }).valid).toBe(true);
+    expect(fields(validateArtist({ ...artist, description: "é".repeat(2501) }))).toEqual(["description"]);
+    expect(validateArtist({ name: "é".repeat(255) }).valid).toBe(true);
+  });
+
+  test("a social link must be a full URL", () => {
+    expect(fields(validateArtist({ ...artist, instagram: "@act", website: "act.example" }))).toEqual(["instagram", "website"]);
+    expect(fields(validateVenue({ ...venue, twitter: "@room" }))).toEqual(["twitter"]);
+    expect(validateArtist({ ...artist, instagram: "https://instagram.com/act", website: "" }).valid).toBe(true);
+  });
+
+  test("a show has a limit on its acts and venues, and on its ticket link", () => {
+    const acts = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `Act ${i}` }));
+    expect(validateShow({ ...show, artists: acts(50), venues: Array(10).fill(venue) }).valid).toBe(true);
+    expect(fields(validateShow({ ...show, artists: acts(51), venues: Array(11).fill(venue) }))).toEqual(["artists", "venues"]);
+    expect(fields(validateShow({ ...show, ticket_url: `https://t.example/${"x".repeat(500)}` }))).toEqual(["ticket_url"]);
+  });
+
+  describe("limits copied from the backend", () => {
+    const backend = (path: string) => readFileSync(join(import.meta.dir, "../../backend/internal", path), "utf8");
+    const max = (limit: number | { bytes: number }) => (typeof limit === "number" ? limit : limit.bytes);
+    const struct = (source: string, name: string) => {
+      const start = source.indexOf(`type ${name} struct`);
+      expect(start).toBeGreaterThan(-1);
+      return source.slice(start, source.indexOf("\n}", start));
+    };
+    const tagged = (body: string, field: string) =>
+      Number(body.match(new RegExp(`json:"${field}[",][^\\n]*maxLength:"(\\d+)"`))?.[1]);
+
+    test("artist and venue fields match the create bodies", () => {
+      for (const [file, name, limits] of [
+        ["artist.go", "AdminCreateArtistRequest", ARTIST_LIMITS],
+        ["venue.go", "AdminCreateVenueRequest", VENUE_LIMITS],
+      ] as const) {
+        const body = struct(backend(`api/handlers/catalog/${file}`), name);
+        for (const [field, limit] of Object.entries(limits)) expect([field, tagged(body, field)]).toEqual([field, max(limit)]);
+      }
+    });
+
+    test("show fields, counts and prices match the show handler", () => {
+      const source = backend("api/handlers/catalog/show.go");
+      expect(tagged(struct(source, "CreateShowRequestBody"), "state")).toBe(SHOW_LIMITS.state);
+      expect(tagged(struct(source, "Venue"), "state")).toBe(SHOW_VENUE_LIMITS.state);
+      for (const [expression, limit] of [
+        ["*r.Title", SHOW_LIMITS.title],
+        ["*r.Description", SHOW_LIMITS.description],
+        ["*r.AgeRequirement", SHOW_LIMITS.age_requirement],
+        ["*venue.Name", SHOW_VENUE_LIMITS.name],
+        ["*artist.Name", SHOW_ARTIST_LIMITS.name],
+      ] as const) {
+        expect(source).toContain(`len(${expression}) > ${limit.bytes}`);
+      }
+      expect(source).toMatch(new RegExp(`maxShowArtists = ${MAX_SHOW_ARTISTS}\\b`));
+      expect(source).toMatch(new RegExp(`maxShowVenues += ${MAX_SHOW_VENUES}\\b`));
+      expect(backend("utils/url.go")).toMatch(new RegExp(`MaxTicketURLLen = ${SHOW_LIMITS.ticket_url.bytes}\\b`));
+      const contracts = backend("services/contracts/catalog.go");
+      expect(contracts).toMatch(new RegExp(`MinShowPrice = ${MIN_SHOW_PRICE}\\b`));
+      expect(contracts).toMatch(new RegExp(`MaxShowPrice = ${MAX_SHOW_PRICE}\\b`));
+    });
+
+    test("the extraction schema has the same limits", () => {
+      const { definitions } = JSON.parse(readFileSync(join(import.meta.dir, "../eval/batch-schema.json"), "utf8"));
+      const properties = definitions.show.properties;
+      for (const { state } of [definitions.artist.properties, definitions.venue.properties, properties, properties.venues.items.properties]) {
+        expect(state.maxLength).toBe(STATE_MAX_LENGTH);
+        expect(state.minLength).toBeUndefined();
+      }
+      for (const field of ["price", "door_price"]) {
+        expect(properties[field]).toMatchObject({ type: "number", minimum: MIN_SHOW_PRICE, maximum: MAX_SHOW_PRICE });
+      }
+    });
   });
 });

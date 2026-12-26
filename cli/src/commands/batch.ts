@@ -254,7 +254,7 @@ export async function processBatch(
 /**
  * Process a single entity type group using the corresponding submit module.
  * Items `failed` blocks are errors; the names that fail here are added to it.
- * Venues processed without an error are added to `plannedVenues`.
+ * Venues created here, or in a dry run to be created, are added to `plannedVenues`.
  */
 async function processGroup(
   client: APIClient,
@@ -308,7 +308,7 @@ async function processGroup(
       const result = await submitVenues(client, items, confirm);
       for (const r of result.results) {
         if (r.lookupFailed) failed.addFailedLookup("venue", r.venue.name);
-        if (r.action !== "error") plannedVenues.push(r.venue);
+        if (r.action === "create") plannedVenues.push(r.venue);
       }
       groupResult.created = result.creates;
       groupResult.updated = result.updates;
