@@ -292,7 +292,7 @@ const RULES: readonly RevalidationRule[] = [
   {
     name: 'show-moderation',
     methods: ['POST'],
-    pattern: /^\/admin\/shows\/\d+\/(approve|reject)$/,
+    pattern: /^\/admin\/shows\/\d+\/(approve|reject|ticket-link)$/,
     paths: ({ body }) => showPages(body),
   },
   {

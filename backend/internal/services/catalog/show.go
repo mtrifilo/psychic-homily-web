@@ -259,6 +259,7 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 			AgeRequirement:  show.AgeRequirement,
 			Description:     show.Description,
 			TicketURL:       show.TicketURL,
+			ShowTicketLink:  show.ShowsTicketLink(),
 			ImageURL:        show.ImageURL,
 			Status:          string(show.Status),
 			SubmittedBy:     show.SubmittedBy,
@@ -1295,8 +1296,14 @@ func (s *ShowService) buildUpdatedShowResponse(
 		artistResponses = loaded
 	}
 
+	// The frontend refreshes the cached show page by this slug after an edit.
+	slug := ""
+	if show.Slug != nil {
+		slug = *show.Slug
+	}
 	return &contracts.ShowResponse{
 		ID:              show.ID,
+		Slug:            slug,
 		Title:           show.Title,
 		EventDate:       show.EventDate,
 		DoorsAt:         show.DoorsAt,
@@ -1308,6 +1315,7 @@ func (s *ShowService) buildUpdatedShowResponse(
 		AgeRequirement:  show.AgeRequirement,
 		Description:     show.Description,
 		TicketURL:       show.TicketURL,
+		ShowTicketLink:  show.ShowsTicketLink(),
 		ImageURL:        show.ImageURL,
 		Status:          string(show.Status),
 		SubmittedBy:     show.SubmittedBy,
@@ -1316,6 +1324,8 @@ func (s *ShowService) buildUpdatedShowResponse(
 		Artists:         artistResponses,
 		CreatedAt:       show.CreatedAt,
 		UpdatedAt:       show.UpdatedAt,
+		IsSoldOut:       show.IsSoldOut,
+		IsCancelled:     show.IsCancelled,
 	}, nil
 }
 
@@ -2651,7 +2661,7 @@ func (s *ShowService) associateArtists(tx *gorm.DB, showID uint, requestArtists 
 				}
 			}
 			// Single artist write path (PSY-1254): dedup + unique slug + insert.
-			found, created, ferr := FindOrCreateArtistTx(tx, requestArtist.Name, func(a *catalogm.Artist) {
+			found, created, ferr := FindOrCreateBillArtistTx(tx, requestArtist.Name, func(a *catalogm.Artist) {
 				a.Social.Instagram = igNormalized
 			})
 			if ferr != nil {
@@ -3136,6 +3146,7 @@ func assembleShowResponse(show *catalogm.Show, artists []contracts.ArtistRespons
 		AgeRequirement:    show.AgeRequirement,
 		Description:       show.Description,
 		TicketURL:         show.TicketURL,
+		ShowTicketLink:    show.ShowsTicketLink(),
 		ImageURL:          show.ImageURL,
 		Status:            string(show.Status),
 		SubmittedBy:       show.SubmittedBy,
@@ -3752,6 +3763,48 @@ func (s *ShowService) SetShowCancelled(showID uint, isCancelled bool) (*contract
 
 	if err := s.db.Model(&show).Update("is_cancelled", isCancelled).Error; err != nil {
 		return nil, fmt.Errorf("failed to update show cancelled status: %w", err)
+	}
+
+	return s.GetShow(showID)
+}
+
+// ApproveTicketLink lets the show page link ticketURL without a paid referral.
+// ticketURL is the link the admin looked at: the approval is refused when the
+// show carries a different one by the time it is saved.
+func (s *ShowService) ApproveTicketLink(showID uint, ticketURL string) (*contracts.ShowResponse, error) {
+	if s.db == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+	if ticketURL == "" {
+		return nil, apperrors.ErrShowTicketLinkChanged(showID)
+	}
+
+	result := s.db.Model(&catalogm.Show{}).
+		Where("id = ? AND ticket_url = ?", showID, ticketURL).
+		Update("approved_ticket_url", ticketURL)
+	if result.Error != nil {
+		return nil, fmt.Errorf("failed to approve ticket link: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		if _, err := s.GetShow(showID); err != nil {
+			return nil, err
+		}
+		return nil, apperrors.ErrShowTicketLinkChanged(showID)
+	}
+
+	return s.GetShow(showID)
+}
+
+// WithdrawTicketLink removes the approval ApproveTicketLink gave.
+func (s *ShowService) WithdrawTicketLink(showID uint) (*contracts.ShowResponse, error) {
+	if s.db == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+
+	if err := s.db.Model(&catalogm.Show{}).
+		Where("id = ?", showID).
+		Update("approved_ticket_url", nil).Error; err != nil {
+		return nil, fmt.Errorf("failed to withdraw ticket link: %w", err)
 	}
 
 	return s.GetShow(showID)

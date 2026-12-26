@@ -224,6 +224,7 @@ function startBackend(): ChildProcess {
       DISABLE_CLEANUP: '1',
       DISABLE_REMINDERS: '1',
       DISABLE_RELATIONSHIP_DERIVATION: '1',
+      DISABLE_MUSICBRAINZ_ARTIST_LINKS: '1',
       DISABLE_STREET_GEOCODE_SWEEP: '1',
       // PSY-1612. Default-ON like the sweeps above, and it runs at boot, so
       // without this the E2E backend would start a loop the harness's

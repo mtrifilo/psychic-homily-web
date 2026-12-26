@@ -16,6 +16,9 @@ const (
 	// CodeShowDuplicate indicates a create that repeats an existing show: an act
 	// already on a bill at the same venue at the same event_date
 	CodeShowDuplicate = "SHOW_DUPLICATE"
+	// CodeShowTicketLinkChanged indicates an approval of a ticket link the show
+	// does not carry
+	CodeShowTicketLinkChanged = "SHOW_TICKET_LINK_CHANGED"
 	// CodeShowUpdateFailed indicates show update failed
 	CodeShowUpdateFailed = "SHOW_UPDATE_FAILED"
 	// CodeShowDeleteFailed indicates show deletion failed
@@ -99,6 +102,16 @@ func ErrShowNotFound(showID uint) *ShowError {
 	return &ShowError{
 		Code:    CodeShowNotFound,
 		Message: "Show not found",
+		ShowID:  showID,
+	}
+}
+
+// ErrShowTicketLinkChanged creates an error for approving a ticket link that is
+// not the one the show carries.
+func ErrShowTicketLinkChanged(showID uint) *ShowError {
+	return &ShowError{
+		Code:    CodeShowTicketLinkChanged,
+		Message: "This show's ticket link is not the one you approved. Reload the show and check the link.",
 		ShowID:  showID,
 	}
 }
@@ -269,6 +282,8 @@ func GetShowErrorMessage(code string) string {
 		return "Failed to create show. Please try again."
 	case CodeShowDuplicate:
 		return "A show with this artist at this venue and time already exists."
+	case CodeShowTicketLinkChanged:
+		return "This show's ticket link has changed. Reload the show and check the link."
 	case CodeShowUpdateFailed:
 		return "Failed to update show. Please try again."
 	case CodeShowDeleteFailed:

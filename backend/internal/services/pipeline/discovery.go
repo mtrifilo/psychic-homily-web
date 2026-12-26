@@ -520,7 +520,7 @@ func (s *DiscoveryService) createShowFromEvent(event *contracts.DiscoveredEvent,
 			}
 
 			// Single artist write path (PSY-1254): dedup + unique slug + insert.
-			foundArtist, _, err := catalog.FindOrCreateArtistTx(tx, artistName, nil)
+			foundArtist, _, err := catalog.FindOrCreateBillArtistTx(tx, artistName, nil)
 			if err != nil {
 				return fmt.Errorf("artist %s: %w", artistName, err)
 			}

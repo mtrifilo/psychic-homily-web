@@ -165,8 +165,17 @@ type ArtistRelationshipServiceInterface interface {
 	DeriveMusicBrainzArtistRels(ctx context.Context) (MusicBrainzArtistRelsResult, error)
 }
 
+// MusicBrainzArtistLinksDisableFlag switches off, for a server process, every
+// pass that derives member_of and side_project links from MusicBrainz: the
+// nightly one and the admin-started one. It does not cover the artist links
+// sweep, which looks up URLs. Read it through shared.EnvServiceDisabled only.
+const MusicBrainzArtistLinksDisableFlag = "DISABLE_MUSICBRAINZ_ARTIST_LINKS"
+
 // MusicBrainzArtistRelsResult is the upsert summary from a PSY-1382 derive run.
 type MusicBrainzArtistRelsResult struct {
+	// Skipped reports that no pass ran because the service has no MusicBrainz
+	// client; every count is then zero and no stored link was read or written.
+	Skipped             bool  `json:"skipped"`
 	MemberOfUpserted    int64 `json:"member_of_upserted"`
 	SideProjectUpserted int64 `json:"side_project_upserted"`
 	ArtistsScanned      int   `json:"artists_scanned"`
