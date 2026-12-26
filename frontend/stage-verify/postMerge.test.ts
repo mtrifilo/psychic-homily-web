@@ -246,6 +246,27 @@ describe('postMerge', () => {
     expect(published.some(f => f.includes('user-checks-light-1440'))).toBe(false)
   })
 
+  it.each([
+    ['the line names another place', { landmarks: [{ text: 'Showing Sampleton, ZZ (from your location) — change' }] }],
+    ['a run was flagged for another place', { strayPlace: true }],
+  ])('leaves nothing to publish when %s', async (_what, extra) => {
+    const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'] }))
+    const d = deps(shell)
+    const runEntry = d.runEntry
+    d.runEntry = async (name, dir, seed, signal) => {
+      const exit = await runEntry(name, dir, seed, signal)
+      if (name === 'venues.venue-page') writeFileSync(join(dir, 'facts.json'), JSON.stringify({ runs: [{ ...passingRun('visitor', 'checks', 'light', 1440, 'page'), ...extra }] }))
+      return exit
+    }
+    const r = await postMerge({ ...options, outDir: out }, d)
+    expect(r).toEqual({ exit: 1, comment: null })
+    expect(existsSync(join(out, 'publish'))).toBe(false)
+    expect(existsSync(join(out, 'comment.md'))).toBe(false)
+    expect(logs.some(l => l.startsWith('STOPPED'))).toBe(true)
+    expect(logs.join('\n')).not.toMatch(/Sampleton|gh release create|gh pr comment/)
+    expect(shell.calls.some(c => c.startsWith('go run ./cmd/stage-seed clean --instance z9'))).toBe(true)
+  })
+
   it('never cleans the standing instance', async () => {
     const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'] }))
     await postMerge({ ...options, instance: 'a', outDir: out }, deps(shell))

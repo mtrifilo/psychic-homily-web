@@ -10,6 +10,7 @@ import { filesOfMerge, hasCommit, headSha, isAncestor, mainLineSince, mergedPr, 
 import { parseSeedResult, SEED_KEYS } from './seedValues'
 import { ShellError, type Shell } from './shell'
 import { stageServes, type StageWait } from './stageServes'
+import { publishProblems } from './testLocation'
 
 /**
  * post-merge: the stage check after a user-facing pull request merges. Given
@@ -296,6 +297,15 @@ export async function postMerge(o: PostMergeOptions, d: PostMergeDeps): Promise<
     process.off('SIGTERM', onSignal)
     clean()
     release()
+  }
+
+  const unpublishable = publishProblems(join(o.outDir, 'publish'))
+  if (outcomes.some(x => x.published.size) && unpublishable.length) {
+    // The comment quotes the runs' details, so it goes the way of the files.
+    rmSync(join(o.outDir, 'publish'), { recursive: true, force: true })
+    for (const problem of unpublishable) say(problem)
+    say(`STOPPED: the evidence shows where this computer is, so there is no publish folder and no comment. Do not publish anything from ${o.outDir}; find where the page got the place and fix it in stage-verify/testLocation.ts`)
+    return { exit: 1, comment: null }
   }
 
   const comment = renderComment({ pr, repo, date: d.now(), served, instance: o.instance, seeds, outcomes, uncovered: affected.uncovered })

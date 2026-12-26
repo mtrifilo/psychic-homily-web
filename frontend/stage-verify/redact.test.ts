@@ -99,6 +99,12 @@ describe('Redactor', () => {
     expect(r.text(`url=webcal%3A%2F%2Fx%2Ffeeds%2F${key}%2Fsaved-shows.ics`)).not.toContain('ab12ab12')
   })
 
+  it('scrubs a Vercel request id, which names the edge region near the computer', () => {
+    const r = new Redactor()
+    expect(r.text('404: NOT_FOUND ID: abc1::xyz9::k2x7p-1700000000000-0123456789ab')).toBe('404: NOT_FOUND ID: <edge id>')
+    expect(r.text('Error::at x; std::string')).toBe('Error::at x; std::string')
+  })
+
   it('keeps a fragment, which carries no credential and is evidence', () => {
     const r = new Redactor()
     expect(r.text('https://stage.psychichomily.com/notifications#notification-12')).toBe(

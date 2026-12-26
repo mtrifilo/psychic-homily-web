@@ -1,9 +1,10 @@
-import { existsSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { ADDRESS_PATTERN, type Redactor } from './redact'
 import { checkKind, describeStep, type ExpectStep, type Step, type TargetSpec } from './steps'
 import { resolvePath, type Target } from './targets'
+import { hasStrayPlace, readRenderedText } from './testLocation'
 
 type StepStatus = 'pass' | 'fail' | 'skipped'
 
@@ -24,6 +25,8 @@ export interface SequenceState {
   prefix: string
   screenshots: string[]
   addressesMasked: number
+  /** Runs when the page places the visitor anywhere but the test location. */
+  onStrayPlace: () => void
   results: StepResult[]
   saved: Map<string, number>
   defaultTimeoutMs: number
@@ -244,6 +247,12 @@ async function nextFrame(page: Page): Promise<void> {
 // The address pattern without the global flag, for Playwright's text matching.
 const ADDRESS_TEXT = new RegExp(ADDRESS_PATTERN.source)
 
+async function refuseStrayPlace(state: SequenceState): Promise<void> {
+  if (!hasStrayPlace(await state.page.evaluate(readRenderedText))) return
+  state.onStrayPlace()
+  throw new Error("the page names a place other than the test location as the visitor's; no screenshot kept")
+}
+
 /**
  * Takes a viewport screenshot with every address covered, or none at all.
  *
@@ -252,7 +261,9 @@ const ADDRESS_TEXT = new RegExp(ADDRESS_PATTERN.source)
  * sliding sheet would otherwise carry its text out from under the box). Then
  * the in-page mask redraws (it also covers form fields), and Playwright's own
  * mask covers every element whose text holds an address, computed at capture
- * time. A page without the in-page mask gets no screenshot. An existing file
+ * time. A page without the in-page mask gets no screenshot, nor does one that
+ * places the visitor anywhere but the test location, read before the capture
+ * and again after it. An existing file
  * is never overwritten: two runs naming the same file is a bug, not evidence.
  */
 export async function takeScreenshot(state: SequenceState, name: string, timeoutMs: number): Promise<void> {
@@ -273,6 +284,7 @@ export async function takeScreenshot(state: SequenceState, name: string, timeout
     return paint ? paint() : -1
   })
   if (masked < 0) throw new Error('the address mask is not installed in this page; no screenshot taken')
+  await refuseStrayPlace(state)
   await state.page.screenshot({
     path,
     timeout: timeoutMs,
@@ -281,6 +293,12 @@ export async function takeScreenshot(state: SequenceState, name: string, timeout
     mask: [state.page.getByText(ADDRESS_TEXT)],
     maskColor: '#808080',
   })
+  try {
+    await refuseStrayPlace(state)
+  } catch (err) {
+    rmSync(path, { force: true })
+    throw err
+  }
   state.screenshots.push(file)
   state.addressesMasked += masked
 }
