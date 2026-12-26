@@ -175,6 +175,10 @@ type labelMetroCount struct {
 // roster already counts it. Artists with no metro (outside the US, or in a US
 // place outside every CBSA) count toward none.
 //
+// The count is always metro-wide. A city whose rooms have no metro stored
+// serves a page scoped to that city alone, so until those rooms are backfilled
+// the count can include suburb artists its scene roster leaves out.
+//
 // A metro whose scene does not serve a page is skipped, so the next metro
 // that does takes its place: a link must open a page. A failed scene lookup is
 // logged and ends the list with the metros found so far, so a struggling
