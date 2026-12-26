@@ -179,6 +179,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrain
 	_ = suite.createArtistWithMBID("X", "mbid-x")
 	result, err := suite.svc.DeriveMusicBrainzArtistRels(context.Background())
 	suite.Require().NoError(err)
+	suite.True(result.Skipped)
 	suite.Equal(int64(0), result.MemberOfUpserted)
 	suite.Equal(int64(0), result.SideProjectUpserted)
 }

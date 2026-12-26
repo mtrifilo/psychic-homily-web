@@ -26,8 +26,10 @@ func (r BulkLinkArtistsResult) TotalLinked() int64 {
 }
 
 // bulkLinkMBIDSQL links unmatched plays when exactly one artist shares the play's
-// MusicBrainz artist MBID. Duplicate MBIDs in artists are skipped (ambiguous).
-const bulkLinkMBIDSQL = `
+// MusicBrainz artist MBID. Duplicate MBIDs in artists are skipped (ambiguous),
+// and so is a placeholder on either side: the play's credit, as in
+// resolveArtist, or the artist's name, as in matchArtistByMBID.
+var bulkLinkMBIDSQL = `
 UPDATE radio_plays rp
 SET artist_id = sub.artist_id, match_state = 'matched'
 FROM (
@@ -39,6 +41,8 @@ FROM (
 		AND rp2.musicbrainz_artist_id IS NOT NULL
 		AND TRIM(rp2.musicbrainz_artist_id) <> ''
 		AND TRIM(rp2.musicbrainz_artist_id) ~ '` + mbidUUIDPattern + `'
+		AND NOT ` + placeholderNameSQL("a.name") + `
+		AND NOT ` + placeholderNameSQL("rp2.artist_name") + `
 	GROUP BY rp2.id
 	HAVING COUNT(DISTINCT a.id) = 1
 ) sub
@@ -48,8 +52,10 @@ RETURNING rp.id, rp.artist_id, rp.album_title, rp.release_id, rp.release_link_so
 
 // bulkLinkExactNameSQL links when radio_normalize_name(play.artist_name)
 // equals exactly one artist's canonical name. Two artists sharing the same
-// normalized name are skipped (Go .First() would pick arbitrarily; we decline).
-const bulkLinkExactNameSQL = `
+// normalized name are skipped (Go .First() would pick arbitrarily; we decline),
+// and neither a placeholder credit nor an artist named by a placeholder is
+// linked: a credit such as "Unknown 不明" has the key of the artist "Unknown".
+var bulkLinkExactNameSQL = `
 UPDATE radio_plays rp
 SET artist_id = sub.artist_id, match_state = 'matched'
 FROM (
@@ -59,6 +65,8 @@ FROM (
 		ON radio_normalize_name(rp2.artist_name) = radio_normalize_name(a.name)
 	WHERE rp2.artist_id IS NULL
 		AND rp2.match_state = 'unmatched'
+		AND NOT ` + placeholderNameSQL("rp2.artist_name") + `
+		AND NOT ` + placeholderNameSQL("a.name") + `
 	GROUP BY rp2.id
 	HAVING COUNT(DISTINCT a.id) = 1
 ) sub
@@ -67,8 +75,9 @@ RETURNING rp.id, rp.artist_id, rp.album_title, rp.release_id, rp.release_link_so
 `
 
 // bulkLinkAliasSQL links when the play artist_name matches exactly one alias row.
-// Ambiguous alias collisions (two artists, same normalized alias) are skipped.
-const bulkLinkAliasSQL = `
+// Ambiguous alias collisions (two artists, same normalized alias) are skipped,
+// and neither a placeholder credit nor a placeholder alias is linked.
+var bulkLinkAliasSQL = `
 UPDATE radio_plays rp
 SET artist_id = sub.artist_id, match_state = 'matched'
 FROM (
@@ -78,6 +87,8 @@ FROM (
 		ON radio_normalize_name(rp2.artist_name) = radio_normalize_name(aa.alias)
 	WHERE rp2.artist_id IS NULL
 		AND rp2.match_state = 'unmatched'
+		AND NOT ` + placeholderNameSQL("rp2.artist_name") + `
+		AND NOT ` + placeholderNameSQL("aa.alias") + `
 	GROUP BY rp2.id
 	HAVING COUNT(DISTINCT aa.artist_id) = 1
 ) sub

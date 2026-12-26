@@ -1327,6 +1327,9 @@ type UnverifiedVenueResponse struct {
 
 // CreateArtistRequest represents the data needed to create a new artist
 type CreateArtistRequest struct {
+	// BillAct says the artist is an act on a show bill or festival lineup, which
+	// may be named by a placeholder ("TBA"). Any other create refuses one.
+	BillAct bool `json:"-"`
 	Name        string  `json:"name" validate:"required"`
 	State       *string `json:"state"`
 	City        *string `json:"city"`
