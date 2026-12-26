@@ -23,7 +23,7 @@ type hostSpellings struct {
 // hostSpelling is one row. A host the two layers treat differently on purpose,
 // or that URL parser versions read differently, belongs in a Go-only test
 // instead: TestCheckLiteralHost_StricterThanTheParser when it is refused here,
-// TestCheckLiteralHost_NewerCaseMappings when it is accepted.
+// TestCheckLiteralHost_NewerIDNAMappings when a changed IDNA mapping is why.
 type hostSpelling struct {
 	// Group says what the spelling exercises; it only labels the test.
 	Group string `json:"group"`
@@ -84,10 +84,11 @@ func TestCheckLiteralHost_StricterThanTheParser(t *testing.T) {
 	}
 }
 
-// TestCheckLiteralHost_NewerCaseMappings covers letters whose lowercase came
-// with a later Unicode version. Node releases read them as different public
-// names, or refuse them, so they cannot be rows of the shared table.
-func TestCheckLiteralHost_NewerCaseMappings(t *testing.T) {
+// TestCheckLiteralHost_NewerIDNAMappings covers letters whose IDNA mapping
+// changed between Unicode versions. URL parsers read them as different public
+// names, or refuse them, depending on the version, so they cannot be rows of the
+// shared table. This side reads them by the newer mapping.
+func TestCheckLiteralHost_NewerIDNAMappings(t *testing.T) {
 	for host, want := range map[string]string{
 		"stra\u1e9ee.example": "xn--strae-oqa.example",
 		"\u04c0.example":      "xn--s5a.example",
