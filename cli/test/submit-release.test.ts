@@ -99,6 +99,41 @@ describe("parseReleaseInput", () => {
 });
 
 describe("planReleases", () => {
+  test("a placeholder credit resolves to no artist, exact or by the first search result", async () => {
+    const client = createMockClient({
+      "artist:Various Artists": {
+        artists: [{ id: 2727, name: "Various Artists", slug: "various-artists" }],
+      },
+      "artist:Unknown": {
+        artists: [{ id: 5, name: "Unknown Mortal Orchestra", slug: "unknown-mortal-orchestra" }],
+      },
+      "artist:Untitled Band": {
+        artists: [
+          { id: 8598, name: "Untitled", slug: "untitled" },
+          { id: 6, name: "Untitled Band", slug: "untitled-band" },
+        ],
+      },
+      "artist:Untitled Ensemble": {
+        artists: [{ id: 8598, name: "Untitled", slug: "untitled" }],
+      },
+    });
+
+    const [action] = await planReleases(client, [
+      {
+        title: "A Compilation",
+        artists: [
+          { name: "Various Artists" },
+          { name: "Unknown" },
+          { name: "Untitled Band" },
+          { name: "Untitled Ensemble" },
+        ],
+      },
+    ]);
+
+    expect(action.resolvedArtists.map((a) => a.artist_id)).toEqual([6]);
+    expect(action.unresolvedArtists).toEqual(["Various Artists", "Unknown", "Untitled Ensemble"]);
+  });
+
   test("plans a create when no duplicate found", async () => {
     const client = createMockClient({
       "artist:Nina Hagen Band": {
@@ -702,6 +737,35 @@ describe("submitReleases", () => {
 });
 
 describe("displayPreview", () => {
+  test("says --confirm will not create a release only when it credits placeholders alone", () => {
+    const origWrite = process.stderr.write;
+    let output = "";
+    process.stderr.write = ((s: string) => {
+      output += s;
+      return true;
+    }) as typeof process.stderr.write;
+    const preview = (unresolvedArtists: string[]) => {
+      output = "";
+      displayPreview([
+        {
+          release: { title: "Sampler", artists: [] },
+          action: "create",
+          dupCheck: { action: "create", match: "none", fields: [], confidence: 0 },
+          resolvedArtists: [],
+          unresolvedArtists,
+        },
+      ]);
+      return output;
+    };
+    try {
+      expect(preview(["Various Artists"])).toContain("will not create this release");
+      // A batch may create this artist before it reaches the release.
+      expect(preview(["New Band"])).not.toContain("will not create");
+    } finally {
+      process.stderr.write = origWrite;
+    }
+  });
+
   test("does not throw for create actions", () => {
     const origWrite = process.stderr.write;
     const output: string[] = [];

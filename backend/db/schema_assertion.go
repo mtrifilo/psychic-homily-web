@@ -63,6 +63,8 @@ var requiredSchemaColumns = []requiredColumn{
 	{Table: "shows", Column: "doors_at"},
 	{Table: "shows", Column: "music_at"},
 	{Table: "shows", Column: "door_price"},
+	// Same table, same reason.
+	{Table: "shows", Column: "approved_ticket_url"},
 	// GORM's Create enumerates every model column, so these three appear in
 	// every tag INSERT, including the one an entity page's inline tag-add runs.
 	// Absent DDL fails that write at request time, which is what this list

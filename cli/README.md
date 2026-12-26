@@ -57,6 +57,21 @@ bun run src/entry.ts batch --confirm /tmp/data.json
 
 Batch files are JSON arrays with an `entity_type` field on each item. The CLI processes them in dependency order: labels → artists → releases → venues → festivals → shows.
 
+### Show a ticket link
+
+A show page links its ticket seller only when the site is paid for the click or
+the show is free. An admin can approve one show's exact link as an exception.
+The approval ends if the show's link changes. Needs an admin token.
+
+```bash
+# Dry-run: prints the link you would be approving
+bun run src/entry.ts show ticket-link 123 on
+
+# Approve it, or withdraw the approval
+bun run src/entry.ts show ticket-link 123 on --confirm
+bun run src/entry.ts show ticket-link 123 off --confirm
+```
+
 ### Festival artist management
 
 ```bash
