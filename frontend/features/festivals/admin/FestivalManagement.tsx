@@ -881,6 +881,7 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
           onSuccess: () => {
             setSearchQuery('')
             setShowSearchResults(false)
+            setAddPosition('')
             setAddDayDate('')
             setAddStage('')
             setAddSetTime('')
@@ -907,13 +908,16 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
   const handleUpdateArtist = useCallback(() => {
     if (!editingArtist) return
     setEditError(null)
+    // The loaded position can be out of date: adding an act moves later rows.
+    // Sent back unchanged, it would undo that move.
+    const positionChanged = editPosition !== editingArtist.position.toString()
     updateArtistMutation.mutate(
       {
         festivalId,
         entryId: editingArtist.id,
         data: {
           billing_tier: editBillingTier || undefined,
-          position: editPosition ? parseInt(editPosition, 10) : undefined,
+          position: editPosition && positionChanged ? parseInt(editPosition, 10) : undefined,
           day_date: editDayDate || null,
           stage: editStage || null,
           set_time: editSetTime ? `${editSetTime}:00` : null,

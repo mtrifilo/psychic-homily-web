@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"gorm.io/gorm"
@@ -50,17 +51,41 @@ func compareLineupDays(a, b *string) int {
 	return strings.Compare(*a, *b)
 }
 
+// misplaced counts the rows a place puts the act on the wrong side of, the
+// rows that matter most first: timed acts of the same day, timed acts of other
+// days, untimed acts.
+type misplaced [3]int
+
+func (s lineupSlot) misplacedRank(act lineupSlot) int {
+	switch {
+	case s.SetSeconds == nil:
+		return 2
+	case compareLineupDays(s.Day, act.Day) != 0:
+		return 1
+	}
+	return 0
+}
+
+// playsAfter reports whether the row belongs after act, which has a set time.
+// Equal times leave the row first; an untimed act is last in its day.
+func (s lineupSlot) playsAfter(act lineupSlot) bool {
+	if day := compareLineupDays(s.Day, act.Day); day != 0 {
+		return day > 0
+	}
+	return s.SetSeconds == nil || s.playsAt() > act.playsAt()
+}
+
 // setTimePlace is the index in rows that act, which has a set time, goes
 // before; len(rows) is the end. rows are in position order.
 //
-// The act is compared with its own group, headliners or everyone else, because
-// headliners read first whatever their position. With no act in its group yet
-// it is compared with every row, so that it is in place if its level changes.
+// The place is the last of those with the fewest misplaced rows, compared rank
+// by rank. In an ordered lineup that is the act's exact place. The rows need
+// not be in order (an edited set time does not move its act, and positions may
+// restart each day): then the rows out of place are outvoted by the others.
 //
-// On a day with timed acts it goes before the first that plays later, else
-// after the last timed one. An untimed act never decides the place of a timed
-// one there. On any other day it goes before that day's untimed acts or the
-// next day's acts, whichever come first, else after the days before it.
+// Only the act's own group counts, headliners or everyone else, because
+// headliners read first whatever their position. With no act in its group yet
+// every row counts, so that the act is in place if its level changes.
 func setTimePlace(rows []lineupSlot, act lineupSlot) int {
 	hasGroup := false
 	for _, row := range rows {
@@ -69,35 +94,29 @@ func setTimePlace(rows []lineupSlot, act lineupSlot) int {
 			break
 		}
 	}
+	counts := func(row lineupSlot) bool { return !hasGroup || row.IsHeadliner == act.IsHeadliner }
 
-	firstLaterSet, lastSet, firstAfter, lastEarlierDay := -1, -1, -1, -1
+	// Before every row, the misplaced ones are those that belong before act.
+	var current misplaced
+	for _, row := range rows {
+		if counts(row) && !row.playsAfter(act) {
+			current[row.misplacedRank(act)]++
+		}
+	}
+	place, fewest := 0, current
 	for i, row := range rows {
-		if hasGroup && row.IsHeadliner != act.IsHeadliner {
-			continue
-		}
-		day := compareLineupDays(row.Day, act.Day)
-		switch {
-		case day < 0:
-			lastEarlierDay = i
-		case day == 0 && row.SetSeconds != nil:
-			lastSet = i
-			if firstLaterSet < 0 && row.playsAt() > act.playsAt() {
-				firstLaterSet = i
+		if counts(row) {
+			if row.playsAfter(act) {
+				current[row.misplacedRank(act)]++
+			} else {
+				current[row.misplacedRank(act)]--
 			}
-		case firstAfter < 0:
-			firstAfter = i
+		}
+		if slices.Compare(current[:], fewest[:]) <= 0 {
+			place, fewest = i+1, current
 		}
 	}
-
-	switch {
-	case firstLaterSet >= 0:
-		return firstLaterSet
-	case lastSet >= 0:
-		return lastSet + 1
-	case firstAfter >= 0:
-		return firstAfter
-	}
-	return lastEarlierDay + 1
+	return place
 }
 
 // openPosition is the position for a row inserted before rows[index], and how
@@ -152,6 +171,19 @@ func makeRoomForLineupRow(tx *gorm.DB, festival *catalogm.Festival, row *catalog
 }
 
 func makeRoomBySetTime(tx *gorm.DB, festival *catalogm.Festival, row *catalogm.FestivalArtist) (int, error) {
+	// A merge locks its artists or venues and then their lineup rows. The insert
+	// needs its artist and venue too, so they are locked before the rows: taken
+	// after them, an add and a merge could each wait for the other. A missing
+	// parent is left for the insert to refuse.
+	for table, id := range map[string]*uint{"artists": row.ArtistID, "venues": row.VenueID} {
+		if id == nil {
+			continue
+		}
+		if err := tx.Exec("SELECT 1 FROM "+table+" WHERE id = ? FOR KEY SHARE", *id).Error; err != nil {
+			return 0, fmt.Errorf("failed to lock the act's %s row: %w", table, err)
+		}
+	}
+
 	// Edits, removals and artist merges do not take the festival lock. The rows
 	// are locked in a statement of their own because a query that both sorts and
 	// locks can return rows in the order they had before it waited.

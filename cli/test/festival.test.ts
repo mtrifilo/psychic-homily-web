@@ -282,6 +282,30 @@ describe("linkArtistsToFestival", () => {
     expect(await warned({ name: "Pavement" })).toBe(false);
   });
 
+  test("warns about a set time with no day in a festival of several days", async () => {
+    setupArtistSearchMock({});
+    setupFestivalArtistsMock([]);
+    let end = "2026-03-08";
+    addMockRoute("GET", /\/festivals\/[^/]+$/, () => ({
+      id: 42, name: "Viva PHX 2026", slug: "viva-phx-2026", lineup_order: "set_time",
+      start_date: "2026-03-07", end_date: end,
+    }));
+    const warned = async (day_date?: string) => {
+      const warn = spyOn(display, "warn").mockImplementation(() => {});
+      try {
+        const act = { name: "Jane Doe", text_only: true, set_time: "19:00", day_date };
+        await linkArtistsToFestival("viva-phx-2026", [act], TEST_ENV, { confirm: false, replace: true });
+        return warn.mock.calls.some(([t]) => /no day_date.*: Jane Doe$/.test(t));
+      } finally {
+        warn.mockRestore();
+      }
+    };
+    expect(await warned()).toBe(true);
+    expect(await warned("2026-03-07")).toBe(false);
+    end = "2026-03-07";
+    expect(await warned()).toBe(false);
+  });
+
   test("links artists with --confirm", async () => {
     setupFestivalMock();
     setupArtistSearchMock({

@@ -16,7 +16,8 @@ vi.mock('../hooks/useFestivals', () => ({
   useFestivalVenues: (opts: unknown) => mockUseFestivalVenues(opts),
 }))
 
-const { removeEntry, updateEntry, searchArtists } = vi.hoisted(() => ({
+const { addEntry, removeEntry, updateEntry, searchArtists } = vi.hoisted(() => ({
+  addEntry: vi.fn(),
   removeEntry: vi.fn(),
   updateEntry: vi.fn(),
   searchArtists: { current: [] as unknown[] },
@@ -30,7 +31,7 @@ vi.mock('../hooks/useAdminFestivals', () => {
     useCreateFestival: noopMutation,
     useUpdateFestival: noopMutation,
     useDeleteFestival: noopMutation,
-    useAddFestivalArtist: noopMutation,
+    useAddFestivalArtist: () => ({ mutate: addEntry, isPending: false }),
     useUpdateLineupEntry: () => ({ mutate: updateEntry, isPending: false }),
     useRemoveLineupEntry: () => ({ mutate: removeEntry, isPending: false }),
     useAddFestivalVenue: noopMutation,
@@ -323,6 +324,38 @@ describe('FestivalManagement', () => {
 
       expect(updateEntry.mock.calls[0][0]).toMatchObject({ festivalId: 1, entryId: 902 })
       expect(within(dialog).getByText('artist already in festival lineup')).toBeInTheDocument()
+    })
+
+    it('sends a position only when it was changed', async () => {
+      const user = await openLineup()
+      await user.click(
+        screen.getByRole('button', { name: 'Edit lineup entry for Phish on 2025-05-11' })
+      )
+      const dialog = screen.getByRole('dialog')
+      const save = within(dialog).getByRole('button', { name: 'Save Changes' })
+      fireEvent.change(within(dialog).getByPlaceholderText('Main Stage'), {
+        target: { value: 'Tent' },
+      })
+      await user.click(save)
+      expect(updateEntry.mock.calls[0][0].data).toMatchObject({ stage: 'Tent' })
+      expect(updateEntry.mock.calls[0][0].data.position).toBeUndefined()
+
+      const position = dialog.querySelector('input[type="number"]') as HTMLInputElement
+      fireEvent.change(position, { target: { value: '4' } })
+      await user.click(save)
+      expect(updateEntry.mock.calls[1][0].data.position).toBe(4)
+    })
+
+    it('clears a given position after the act is added', async () => {
+      addEntry.mockImplementation((_vars, { onSuccess }) => onSuccess())
+      searchArtists.current = [{ id: 12, name: 'Goose', city: null }]
+      const user = await openLineup()
+      const position = document.querySelector('input[type="number"]') as HTMLInputElement
+      fireEvent.change(position, { target: { value: '3' } })
+      await user.type(screen.getByPlaceholderText('Search artists to add...'), 'goose')
+      await user.click(screen.getByRole('button', { name: /^Goose/ }))
+      expect(addEntry.mock.calls[0][0].data.position).toBe(3)
+      expect(position.value).toBe('')
     })
 
     it('offers the artist again only for a day they are not listed on', async () => {

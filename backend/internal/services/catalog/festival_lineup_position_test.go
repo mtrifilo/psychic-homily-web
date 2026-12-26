@@ -176,7 +176,31 @@ func (s *FestivalMultiDaySuite) TestSetTimeLineup_PlacesANewAct() {
 			{name: "B Sat 14", day: saturday, at: "14:00", position: intPtr(0)},
 			{name: "C Fri 20", day: friday, at: "20:00", position: intPtr(1)},
 			{name: "D Sat 16", day: saturday, at: "16:00", position: intPtr(1)},
-		}, slot{day: friday, at: "19:00"}, []string{"A Fri 18", "B Sat 14", "NEW", "C Fri 20", "D Sat 16"}},
+		}, slot{day: friday, at: "19:00"}, []string{"A Fri 18", "NEW", "B Sat 14", "C Fri 20", "D Sat 16"}},
+
+		{"a day that restarts positions still reads in order", []slot{
+			{name: "A Fri 18", day: friday, at: "18:00", position: intPtr(0)},
+			{name: "B Sat 14", day: saturday, at: "14:00", position: intPtr(0)},
+			{name: "C Sat 16", day: saturday, at: "16:00", position: intPtr(1)},
+			{name: "D Fri 20", day: friday, at: "20:00", position: intPtr(2)},
+		}, slot{day: friday, at: "21:00"}, []string{"A Fri 18", "B Sat 14", "C Sat 16", "D Fri 20", "NEW"}},
+
+		{"an act out of place is outvoted", imported(
+			slot{name: "Z 23 edited", day: friday, at: "23:00"},
+			slot{name: "Y 18", day: friday, at: "18:00"},
+			slot{name: "X 19", day: friday, at: "19:00"},
+			slot{name: "W 20", day: friday, at: "20:00"},
+		), slot{day: friday, at: "19:30"}, []string{"Z 23 edited", "Y 18", "X 19", "NEW", "W 20"}},
+
+		{"no day goes after the dated acts wherever the undated ones are", imported(
+			slot{name: "Z no day"},
+			slot{name: "Y Fri untimed", day: friday},
+		), slot{at: "12:00"}, []string{"Z no day", "Y Fri untimed", "NEW"}},
+
+		{"a later day goes after the earlier one wherever the undated acts are", imported(
+			slot{name: "Z no day"},
+			slot{name: "Y Fri 18", day: friday, at: "18:00"},
+		), slot{day: saturday, at: "12:00"}, []string{"Z no day", "Y Fri 18", "NEW"}},
 	} {
 		s.Run(tc.name, func() {
 			fest := s.setTimeFestival(fmt.Sprintf("place-fest-%d", i), friday, sunday)
@@ -279,17 +303,17 @@ func (s *FestivalMultiDaySuite) TestSetTimeLineup_ConcurrentAdds() {
 // edited order, instead of by the one it would have read before waiting.
 func (s *FestivalMultiDaySuite) TestSetTimeLineup_WaitsForAnEditInProgress() {
 	fest := s.setTimeFestival("edit-race-fest", friday, sunday)
-	s.addSlot(fest, slot{name: "Zed 18", day: friday, at: "18:00", position: intPtr(0)})
-	yak := s.addSlot(fest, slot{name: "Yak 20", day: friday, at: "20:00", position: intPtr(1)})
+	zed := s.addSlot(fest, slot{name: "Zed 18", day: friday, at: "18:00", position: intPtr(0)})
+	s.addSlot(fest, slot{name: "Yak 20", day: friday, at: "20:00", position: intPtr(1)})
 
 	added := make(chan error, 1)
 	s.Require().NoError(s.db.Transaction(func(tx *gorm.DB) error {
-		err := tx.Model(&catalogm.FestivalArtist{}).Where("id = ?", yak.ID).Update("position", 9).Error
+		err := tx.Model(&catalogm.FestivalArtist{}).Where("id = ?", zed.ID).Updates(map[string]any{"position": 9, "set_time": "22:00"}).Error
 		if err != nil {
 			return err
 		}
 		go func() {
-			_, err := s.tryAddSlot(fest, slot{name: "Xylo 22", day: friday, at: "22:00"})
+			_, err := s.tryAddSlot(fest, slot{name: "Xylo 21", day: friday, at: "21:00"})
 			added <- err
 		}()
 		select {
@@ -301,5 +325,32 @@ func (s *FestivalMultiDaySuite) TestSetTimeLineup_WaitsForAnEditInProgress() {
 		return nil
 	}))
 	s.Require().NoError(<-added)
-	s.Equal(map[string]int{"Zed 18": 0, "Yak 20": 9, "Xylo 22": 10}, s.positions(fest))
+	s.Equal([]string{"Yak 20", "Xylo 21", "Zed 18"}, s.lineupNames(fest))
+}
+
+// A merge holds its artists and then wants their lineup rows. An add of one of
+// them has to wait for the merge before it takes those rows, or the two would
+// deadlock.
+func (s *FestivalMultiDaySuite) TestSetTimeLineup_AddWaitsForAMergeWithoutDeadlock() {
+	fest := s.setTimeFestival("merge-race-fest", friday, sunday)
+	listed, other := s.artist("Listed Act"), s.artist("Other Act")
+	s.play(fest, listed, friday, "")
+
+	day, at := saturday, "20:00"
+	added := make(chan error, 1)
+	s.Require().NoError(s.db.Transaction(func(tx *gorm.DB) error {
+		if _, _, err := lockMergeArtists(tx, other, listed); err != nil {
+			return err
+		}
+		go func() {
+			_, err := s.svc.AddFestivalArtist(fest, &contracts.AddFestivalArtistRequest{
+				ArtistID: other, DayDate: &day, SetTime: &at,
+			})
+			added <- err
+		}()
+		time.Sleep(300 * time.Millisecond)
+		return tx.Exec("UPDATE festival_artists SET artist_id = ? WHERE artist_id = ?", other, listed).Error
+	}))
+	s.Require().NoError(<-added)
+	s.Equal([]string{friday, saturday}, s.days(fest, other))
 }

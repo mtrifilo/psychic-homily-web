@@ -71,21 +71,25 @@ export async function resolveArtistId(
   }
 }
 
+interface ResolvedFestival {
+  id: number;
+  name: string;
+  slug: string;
+  lineup_order?: string;
+  start_date?: string;
+  end_date?: string;
+}
+
 /**
  * Resolve a festival slug or numeric ID to a festival object via the API.
- * Returns { id, name, slug, lineup_order } or null if not found.
+ * Returns null if not found.
  */
 export async function resolveFestival(
   client: APIClient,
   festivalRef: string,
-): Promise<{ id: number; name: string; slug: string; lineup_order?: string } | null> {
+): Promise<ResolvedFestival | null> {
   try {
-    const result = await client.get<{
-      id: number;
-      name: string;
-      slug: string;
-      lineup_order?: string;
-    }>(`/festivals/${festivalRef}`);
+    const result = await client.get<ResolvedFestival>(`/festivals/${festivalRef}`);
 
     if (result?.id) {
       return {
@@ -93,6 +97,8 @@ export async function resolveFestival(
         name: result.name,
         slug: result.slug,
         lineup_order: result.lineup_order,
+        start_date: result.start_date,
+        end_date: result.end_date,
       };
     }
     return null;
@@ -299,20 +305,24 @@ export async function linkArtistsToFestival(
   if (notFoundCount > 0) parts.push(yellow(`${notFoundCount} not found`));
   display.info(`Summary: ${parts.join(", ")}`);
 
-  // A replace that gives no set times keeps its input order, so nothing in it is
-  // misplaced.
-  if (
-    festival.lineup_order === "set_time" &&
-    (!options.replace || resolutions.some((r) => r.input.set_time))
-  ) {
-    const listedLast = resolutions
-      .filter((r) => r.resolved || r.input.text_only)
-      .filter((r) => r.input.position === undefined && !r.input.set_time)
-      .map((r) => r.input.name);
-    if (listedLast.length > 0) {
+  if (festival.lineup_order === "set_time") {
+    const placedByApi = resolutions
+      .filter((r) => (r.resolved || r.input.text_only) && r.input.position === undefined)
+      .map((r) => r.input);
+    // A replace that gives no set times keeps its input order, so nothing in it
+    // is misplaced.
+    const untimed = placedByApi.filter((a) => !a.set_time);
+    if (untimed.length > 0 && (!options.replace || resolutions.some((r) => r.input.set_time))) {
       display.warn(
         `"${festival.name}" is ordered by set time: an act with no set_time and no ` +
-          `position is listed last: ${listedLast.join(", ")}`,
+          `position is listed last: ${untimed.map((a) => a.name).join(", ")}`,
+      );
+    }
+    const undated = placedByApi.filter((a) => a.set_time && !a.day_date);
+    if (undated.length > 0 && festival.start_date !== festival.end_date) {
+      display.warn(
+        `"${festival.name}" lasts several days: acts with a set_time and no day_date are ` +
+          `listed together after the dated acts: ${undated.map((a) => a.name).join(", ")}`,
       );
     }
   }
