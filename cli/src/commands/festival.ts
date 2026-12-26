@@ -179,7 +179,7 @@ export function parseArtistInput(jsonStr: string): FestivalArtistInput[] {
  * @param artists - Array of artist inputs to link
  * @param env - API environment config
  * @param options - Options: confirm (execute), replace (clear existing first)
- * @returns Array of link results; a dry run returns only its failed lookups
+ * @returns Array of link results; a dry run returns only errors
  */
 export async function linkArtistsToFestival(
   festivalRef: string,
@@ -240,11 +240,10 @@ export async function linkArtistsToFestival(
       results.push({ name: artist.name, action: "error", error: message });
     }
   }
-  const lookupErrors = results.length;
-
-  // A replace without these acts would take them off the lineup.
-  if (options.replace && lookupErrors > 0) {
-    display.error(`Not replacing the lineup: ${lookupErrors} artist lookup(s) failed, nothing changed. Run the command again.`);
+  // Without these acts a replace would take them off the lineup, and a link
+  // would leave them to be appended after acts they come before.
+  if (results.length > 0) {
+    display.error(`${results.length} artist lookup(s) failed, nothing changed. Run the command again.`);
     return results;
   }
 
@@ -319,7 +318,6 @@ export async function linkArtistsToFestival(
   const parts: string[] = [];
   if (linkCount > 0) parts.push(green(`${linkCount} to link`));
   if (notFoundCount > 0) parts.push(yellow(`${notFoundCount} not found`));
-  if (lookupErrors > 0) parts.push(`${lookupErrors} error(s)`);
   display.info(`Summary: ${parts.join(", ")}`);
 
   // The API appends an act with no position without reading its set time. A
@@ -338,7 +336,7 @@ export async function linkArtistsToFestival(
   // --- Step 6: Execute (if --confirm) ---
   if (!options.confirm) {
     display.warn("Dry run. Pass --confirm to execute.");
-    return results;
+    return [];
   }
 
   // Replace: remove all existing artists first

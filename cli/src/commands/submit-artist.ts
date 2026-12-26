@@ -15,6 +15,8 @@ export interface SubmitArtistResult {
   action: "created" | "updated" | "skipped" | "error";
   id?: number;
   error?: string;
+  /** The error is a failed lookup, so whether the artist exists is unknown. */
+  lookupFailed?: boolean;
 }
 
 export interface SubmitArtistsOptions {
@@ -174,7 +176,7 @@ export async function submitArtists(
       const message = lookupFailure(err);
       const name = String(artist.name || "");
       display.error(`[${index + 1}] ${name}: ${message}`);
-      results.push({ name, action: "error", error: message });
+      results.push({ name, action: "error", error: message, lookupFailed: true });
     }
   }
 

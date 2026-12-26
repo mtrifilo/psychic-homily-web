@@ -291,7 +291,7 @@ function previewKeptBill(kept: ShowArtistResponse[]): void {
  * @param env - API environment config
  * @param confirm - Whether to execute (default: dry-run)
  * @param defaultRole - Bill role for added acts that state none of their own
- * @returns Array of add results; a dry run returns only its failed lookups
+ * @returns Array of add results; a dry run returns only errors
  */
 export async function addArtistsToShow(
   showId: string,
@@ -369,7 +369,12 @@ export async function addArtistsToShow(
       results.push({ name: artist.name, action: "error", error: message });
     }
   }
-  const lookupErrors = results.length;
+  // The bill is written whole and in order, so an act left out now would come
+  // last when it is added later.
+  if (results.length > 0) {
+    display.error(`${results.length} artist lookup(s) failed, nothing changed. Run the command again.`);
+    return results;
+  }
 
   // --- Step 3: Check which are already linked ---
   const existingArtistIds = new Set(show.artists.map((a) => a.id));
@@ -440,13 +445,12 @@ export async function addArtistsToShow(
   if (addCount > 0) parts.push(green(`${addCount} to add`));
   if (alreadyLinkedCount > 0) parts.push(gray(`${alreadyLinkedCount} already linked`));
   if (notFoundCount > 0) parts.push(yellow(`${notFoundCount} not found`));
-  if (lookupErrors > 0) parts.push(`${lookupErrors} error(s)`);
   display.info(`Summary: ${parts.join(", ")}`);
 
   // --- Step 5: Execute (if --confirm) ---
   if (!confirm) {
     display.warn("Dry run. Pass --confirm to execute.");
-    return results;
+    return [];
   }
 
   if (addCount === 0) {

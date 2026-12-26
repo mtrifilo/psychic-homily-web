@@ -80,6 +80,10 @@ const festival = (extra: object = {}) => ({
 });
 const knownArtists: Answer = (query) => ({ artists: [{ id: 5, name: query.get("q"), slug: "x" }] });
 
+const knownRoom: Answer = (query) => ({
+  venues: [{ id: 8, name: query.get("q"), slug: "r", city: "Phoenix", state: "AZ" }],
+});
+
 describe("checkDuplicate", () => {
   test.each([
     ["artist", "/artists/search"],
@@ -171,6 +175,59 @@ describe("submit commands fail only the item whose lookup failed", () => {
     expect(writes).toEqual(["POST /releases"]);
   });
 
+  test("festival acts and venues are not looked up again after the festival is written", async () => {
+    const seen = new Set<string>();
+    const onlyOnce =
+      (found: Answer): Answer =>
+      (query) => {
+        const name = query.get("q")!;
+        if (seen.has(name)) return broken;
+        seen.add(name);
+        return found(query);
+      };
+    reads["/artists/search"] = onlyOnce(knownArtists);
+    reads["/venues/search"] = onlyOnce(knownRoom);
+    const item = festival({ artists: [{ name: "Act" }], venues: [{ name: "Room" }] });
+    const results = await submitFestivals([item] as Parameters<typeof submitFestivals>[0], ENV, true);
+    expect(results).toMatchObject([{ action: "created" }]);
+    expect(writes).toEqual(["POST /festivals", "POST /festivals/900/artists", "POST /festivals/900/venues"]);
+  });
+
+  const existing: [string, object, string[]][] = [
+    ["skipped", {}, []],
+    ["updated", { description: "New text" }, ["PUT /releases/12"]],
+  ];
+  test.each(existing)("a label of a release that is %s is read only while planning", async (_action, extra, first) => {
+    reads["/artists/search"] = knownArtists;
+    reads["/releases/search"] = () => ({ releases: [{ id: 12, title: "Known Release", slug: "k" }] });
+    let labelReads = 0;
+    reads["/labels/search"] = () =>
+      labelReads++ === 0 ? { labels: [{ id: 3, name: "Good Label", slug: "g" }] } : broken;
+    const item = { title: "Known Release", artists: ["A"], labels: ["Good Label"], ...extra };
+    expect(await submitReleases(JSON.stringify(item), ENV, true)).toMatchObject({ errors: 0 });
+    expect(writes).toEqual([...first, "POST /admin/labels/3/releases", "POST /admin/labels/3/artists"]);
+  });
+
+  test("a label lookup that failed for one artist is tried again for the next", async () => {
+    let labelReads = 0;
+    reads["/labels/search"] = () => (labelReads++ === 0 ? broken : { labels: [{ id: 3, name: "Lab", slug: "l" }] });
+    const items = ["One", "Two", "Three"].map((name) => ({ name, label: "Lab" }));
+    const results = await submitArtists(client(), items, { confirm: true });
+    expect(results.map((r) => r.action)).toEqual(["error", "created", "created"]);
+    expect(labelReads).toBe(2);
+  });
+
+  test("a tag that exists is applied even when its search fails", async () => {
+    reads["/tags/search"] = fail;
+    const respond = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      const response = await respond(url, init);
+      return new URL(url).pathname === "/tags" ? Response.json({ message: "exists" }, { status: 409 }) : response;
+    }) as unknown as typeof fetch;
+    await submitArtists(client(), [{ name: "Act", tags: ["punk"] }], { confirm: true });
+    expect(writes).toEqual(["POST /admin/artists", "POST /tags", "POST /entities/artist/900/tags"]);
+  });
+
   test("a release label is not looked up again after the release is written", async () => {
     reads["/artists/search"] = knownArtists;
     let labelReads = 0;
@@ -183,11 +240,12 @@ describe("submit commands fail only the item whose lookup failed", () => {
     expect(writes).toEqual(["POST /releases", "POST /admin/labels/3/releases", "POST /admin/labels/3/artists"]);
   });
 
-  test.each([
+  const festivalLookups: [string, string, string | undefined][] = [
     ["the festival", "/festivals", undefined],
     ["an act", "/artists/search", "Bad Act"],
     ["a venue", "/venues/search", "Bad Room"],
-  ])("festival, when %s cannot be looked up", async (_what, path, name) => {
+  ];
+  test.each(festivalLookups)("festival, when %s cannot be looked up", async (_what, path, name) => {
     reads[path] = name ? failFor(name) : fail;
     const items = [
       festival({ artists: [{ name: "Fine Act" }, { name: "Bad Act" }], venues: [{ name: "Bad Room" }] }),
@@ -202,15 +260,12 @@ describe("submit commands fail only the item whose lookup failed", () => {
     expect(writes).toEqual([]);
   });
 
-  const knownRoom: Answer = (query) => ({
-    venues: [{ id: 8, name: query.get("q"), slug: "r", city: "Phoenix", state: "AZ" }],
-  });
-
-  test.each([
+  const showLookups: [string, string, Answer][] = [
     ["an artist", "/artists/search", failFor("Bad Act")],
     ["a venue", "/venues/search", failFor("Bad Room", knownRoom)],
-    ["the shows already on its day", "/shows", ((q) => (q.get("from_date")?.startsWith("2027") ? broken : { shows: [] })) as Answer],
-  ])("show, when %s cannot be looked up", async (_what, path, read) => {
+    ["the shows already on its day", "/shows", ((q) => (q.get("from_date")?.startsWith("2027") ? broken : { shows: [] }))],
+  ];
+  test.each(showLookups)("show, when %s cannot be looked up", async (_what, path, read) => {
     reads["/venues/search"] = knownRoom;
     reads[path] = read;
     const input = JSON.stringify([
@@ -226,6 +281,43 @@ describe("submit commands fail only the item whose lookup failed", () => {
 
     expect(await submitShows(client(), input, true)).toMatchObject({ created: 1, failed: 1, skipped: 1 });
     expect(writes).toEqual(["POST /shows"]);
+  });
+
+  // Each named thing fails its first read only, so the later items find the
+  // API healthy and the name genuinely missing.
+  const shakyItems: [string, string, object, string[]][] = [
+    ["label", "/labels", { name: "Shaky" }, ["artist", "release"]],
+    ["artist", "/artists/search", { name: "Shaky" }, ["release", "festival", "show"]],
+    ["venue", "/venues/search", { name: "Shaky", city: "Phoenix", state: "AZ" }, ["festival", "show"]],
+  ];
+  test.each(shakyItems)("batch writes no later item that names a %s whose lookup failed", async (type, path, item, blocked) => {
+    const dependents: Record<string, object> = {
+      artist: { name: "Roster Act", label: "Shaky" },
+      release: { title: "Split", artists: ["Known", type === "artist" ? "shaky" : "Known Two"], labels: type === "label" ? ["Shaky"] : [] },
+      festival: festival({ artists: [{ name: type === "artist" ? "Shaky" : "Known" }], venues: [{ name: type === "venue" ? "Shaky" : "Room" }] }),
+      show: show(type === "artist" ? "Shaky" : "Known", type === "venue" ? "Shaky" : "Room"),
+    };
+    const items = [
+      { entity_type: type, ...item },
+      ...blocked.map((t) => ({ entity_type: t, ...dependents[t] })),
+      { entity_type: "show", ...show("Unrelated", "Elsewhere") },
+    ] as Parameters<typeof processBatch>[0];
+    let shaky = 0;
+    reads[path] = (query) => ((type === "label" || query.get("q") === "Shaky") && shaky++ === 0 ? broken : {});
+
+    const result = await processBatch(items, ENV, true);
+    expect(result).toMatchObject({ totalErrors: 1 + blocked.length, totalCreated: 1, totalProcessed: items.length });
+    expect(writes.filter((w) => !w.includes("/radio/"))).toEqual(["POST /shows"]);
+  });
+
+  test("batch still lists a text-only act whose name matches a failed artist", async () => {
+    let artistReads = 0;
+    reads["/artists/search"] = () => (artistReads++ === 0 ? broken : {});
+    const items = [
+      { entity_type: "artist", name: "Shaky" },
+      { entity_type: "festival", ...festival({ artists: [{ name: "Shaky", text_only: true }] }) },
+    ] as Parameters<typeof processBatch>[0];
+    expect(await processBatch(items, ENV, false)).toMatchObject({ totalErrors: 1 });
   });
 
   test("batch counts a show whose lookup failed as an error", async () => {
@@ -292,17 +384,13 @@ describe("festival lineup commands", () => {
     expect(writes).toEqual([]);
   });
 
-  test("without --replace the other acts are still linked", async () => {
+  test.each([false, true])("without --replace no act is linked out of order either (confirm %p)", async (confirm) => {
     lineup();
     const acts = [{ name: "Bad Act" }, { name: "Fine Act" }];
-    expect(await linkArtistsToFestival("42", acts, ENV, { confirm: false, replace: false })).toMatchObject([
+    expect(await linkArtistsToFestival("42", acts, ENV, { confirm, replace: false })).toMatchObject([
       { name: "Bad Act", action: "error" },
     ]);
-    expect(await linkArtistsToFestival("42", acts, ENV, { confirm: true, replace: false })).toMatchObject([
-      { name: "Bad Act", action: "error" },
-      { name: "Fine Act", action: "linked" },
-    ]);
-    expect(writes).toEqual(["POST /festivals/42/artists"]);
+    expect(writes).toEqual([]);
   });
 
   test("unlink removes nothing when the artist cannot be looked up", async () => {
@@ -326,15 +414,10 @@ describe("show bill commands", () => {
     reads["/artists/search"] = failFor("Bad Act", knownArtists);
   });
 
-  test("add-artist reports the failed act and adds the others", async () => {
+  test.each([false, true])("add-artist changes nothing (confirm %p)", async (confirm) => {
     const acts = [{ name: "Bad Act" }, { name: "Fine Act" }];
-    expect(await addArtistsToShow("9", acts, ENV, false)).toMatchObject([{ name: "Bad Act", action: "error" }]);
-    expect(await addArtistsToShow("9", acts, ENV, true)).toMatchObject([
-      { name: "Bad Act", action: "error" },
-      { name: "Fine Act", action: "added" },
-    ]);
-    expect(await addArtistsToShow("9", [{ name: "Bad Act" }], ENV, true)).toMatchObject([{ action: "error" }]);
-    expect(writes).toEqual(["PUT /shows/9"]);
+    expect(await addArtistsToShow("9", acts, ENV, confirm)).toMatchObject([{ name: "Bad Act", action: "error" }]);
+    expect(writes).toEqual([]);
   });
 
   test("remove-artist removes nothing", async () => {
@@ -343,9 +426,20 @@ describe("show bill commands", () => {
   });
 });
 
-test.each(["artist", "venue", "label", "release", "show", "festival"])(
-  "a dry run of ph submit %s exits 1 when a lookup fails",
-  async (type) => {
+const commands: [string, string, ...string[]][] = [
+  ["submit", "artist"],
+  ["submit", "venue"],
+  ["submit", "label"],
+  ["submit", "release"],
+  ["submit", "show"],
+  ["submit", "festival"],
+  ["batch", "show"],
+  ["festival", "link-artists", "42", '[{"name":"Act"}]'],
+  ["festival", "unlink-artist", "42", "Act"],
+];
+test.each(commands)(
+  "a dry run of ph %s %s exits 1 when a lookup fails",
+  async (command, type, ...rest) => {
     const server = Bun.serve({ port: 0, fetch: () => Response.json({ message: "database down" }, { status: 500 }) });
     const dir = await mkdtemp(join(tmpdir(), "ph-lookup-test-"));
     try {
@@ -362,8 +456,12 @@ test.each(["artist", "venue", "label", "release", "show", "festival"])(
           : type === "release"
             ? { title: "R", artists: ["A"] }
             : festival({ city: "Phoenix", state: "AZ" });
+      const file = join(dir, "batch.json");
+      await writeFile(file, JSON.stringify([{ entity_type: type, ...item }]));
+      const args =
+        command === "submit" ? [type, JSON.stringify(item)] : command === "batch" ? [file] : [type, ...rest];
       const proc = Bun.spawn(
-        ["bun", "run", join(import.meta.dir, "..", "src", "entry.ts"), "submit", type, JSON.stringify(item)],
+        ["bun", "run", join(import.meta.dir, "..", "src", "entry.ts"), command, ...args],
         { stdout: "pipe", stderr: "pipe", env: { ...process.env, PH_CONFIG_PATH: dir } },
       );
       const output = await new Response(proc.stderr as ReadableStream).text();

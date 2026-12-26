@@ -900,7 +900,7 @@ export async function submitShows(
   }
 
   if (creatablePlans.length === 0 && duplicateCount === 0) {
-    display.error("No valid shows to submit.");
+    if (lookupFailed === 0) display.error("No valid shows to submit.");
     return { plans, created: 0, failed: lookupFailed, skipped: invalidCount, backfillFailed };
   }
 

@@ -97,7 +97,11 @@ A read (GET) that times out, loses its connection, or gets HTTP 429, 502, 503 or
 
 ### Failed lookups
 
-When a lookup still fails after its retries, the item that needed it is an error that names the lookup, in a dry run too. Nothing is written for that item, the other items go on, and the run exits 1; run the failed items again. A search that answers with no matches still plans a create. `festival link-artists --replace` changes nothing when any lookup or the current lineup cannot be read. Tag searches are the exception: the API resolves a tag's name again when it is applied.
+When a lookup still fails after its retries, the item that needed it is an error that names the lookup, in a dry run too. Nothing is written for that item, the other items go on, and the run exits 1; run the failed items again. In `ph batch`, a later release, festival, show or artist that names a label, artist or venue whose lookup failed is an error as well, so run those again too. A search that answers with no matches still plans a create.
+
+`festival link-artists` (with or without `--replace`) and `show add-artist` change nothing when any lookup fails.
+
+Three failures do not stop an item or change the exit code: a tag search (the tag is applied by name, and the API resolves it), and the reads before filling an existing show's times or a venue's empty address (that fill is skipped, with an error printed).
 
 ### Environment targeting
 

@@ -30,9 +30,10 @@ export function lookupFailure(err: unknown): string {
 }
 
 /**
- * Remember a by-name lookup's answers, its failures included, ignoring case
- * and surrounding space. A name looked up while planning is then never read
- * again after the first write, when a failure could no longer stop the item.
+ * Remember a by-name lookup's answers, ignoring case and surrounding space. A
+ * name found or not found while planning is then never read again after the
+ * first write, when a failure could no longer stop the item. A failure is not
+ * remembered: the next item that needs the name asks again.
  */
 export function once<T>(find: (name: string) => Promise<T>): (name: string) => Promise<T> {
   const answers = new Map<string, Promise<T>>();
@@ -42,6 +43,7 @@ export function once<T>(find: (name: string) => Promise<T>): (name: string) => P
     if (!answer) {
       answer = find(name);
       answers.set(key, answer);
+      answer.catch(() => answers.delete(key));
     }
     return answer;
   };

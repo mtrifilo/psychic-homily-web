@@ -118,6 +118,9 @@ export async function linkReleaseToLabel(
 /**
  * Resolve a label name and link it to a release (and optionally its artists).
  * Returns the label ID if successful, or null.
+ *
+ * `findLabel` must be the finder the plan used when the release is already
+ * written. The default asks the API again and throws when that fails.
  */
 export async function resolveAndLinkReleaseLabel(
   client: APIClient,

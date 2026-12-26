@@ -74,6 +74,8 @@ export interface SubmitVenuesResult {
     venue: VenueInput;
     action: "create" | "update" | "skip" | "error";
     message: string;
+    /** The error is a failed lookup, so whether the venue exists is unknown. */
+    lookupFailed?: boolean;
   }>;
 }
 
@@ -187,7 +189,7 @@ export async function submitVenues(
       const message = lookupFailure(err);
       display.error(`Venue ${index + 1}: ${message}`);
       result.errors++;
-      result.results.push({ venue: venue as unknown as VenueInput, action: "error", message });
+      result.results.push({ venue: venue as unknown as VenueInput, action: "error", message, lookupFailed: true });
     }
   }
 
