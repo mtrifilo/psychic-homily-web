@@ -21,6 +21,7 @@ vi.mock('../../api', () => ({
       },
     },
     SHOWS: {
+      SET_TICKET_LINK: (showId: number) => `/admin/shows/${showId}/ticket-link`,
       SET_SOLD_OUT: (showId: number) => `/shows/${showId}/sold-out`,
       SET_CANCELLED: (showId: number) => `/shows/${showId}/cancelled`,
     },
@@ -45,6 +46,7 @@ import {
   useBatchApproveShows,
   useBatchRejectShows,
   useSetShowSoldOut,
+  useSetShowTicketLink,
   useSetShowCancelled,
   adminQueryKeys,
 } from './useAdminShows'
@@ -481,6 +483,25 @@ describe('useAdminShows', () => {
       })
     })
 
+  })
+
+  describe('useSetShowTicketLink', () => {
+    it('sends the link being approved', async () => {
+      mockApiRequest.mockResolvedValueOnce({ id: 1, show_ticket_link: true })
+      const { result } = renderHook(() => useSetShowTicketLink(), {
+        wrapper: createWrapper(),
+      })
+
+      await act(async () => {
+        result.current.mutate({ showId: 1, value: true, ticketUrl: 'https://t.example/1' })
+      })
+
+      await waitFor(() => expect(result.current.isSuccess).toBe(true))
+      expect(mockApiRequest).toHaveBeenCalledWith('/admin/shows/1/ticket-link', {
+        method: 'POST',
+        body: JSON.stringify({ value: true, ticket_url: 'https://t.example/1' }),
+      })
+    })
   })
 
   describe('useSetShowSoldOut', () => {

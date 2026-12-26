@@ -6,6 +6,10 @@ import Link from 'next/link'
 import type { LucideIcon } from 'lucide-react'
 import { CALENDAR_FEED_SETTINGS_HREF } from '@/features/auth/components/settings/calendar-feed-anchor'
 import { cn } from '@/lib/utils'
+import {
+  visitorActionAttr,
+  type VisitorAction,
+} from '@/lib/analytics/visitorActions'
 import { PANEL_COPY } from './savedShowsCalendarCopy'
 
 /**
@@ -126,6 +130,7 @@ export function PanelRowLink({
   onClick,
   newTab,
   handlesLink,
+  visitorAction,
 }: {
   href: string
   children: ReactNode
@@ -134,6 +139,8 @@ export function PanelRowLink({
   newTab?: boolean
   /** The href carries the private calendar link; see PRIVATE_LINK_CLASS. */
   handlesLink?: boolean
+  /** What a click on this link counts as. */
+  visitorAction?: VisitorAction
 }) {
   const layout = useCalendarPanelLayout()
   return (
@@ -142,6 +149,7 @@ export function PanelRowLink({
       onClick={onClick}
       {...(newTab ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
       className={rowClass(layout, handlesLink ? PRIVATE_LINK_CLASS : undefined)}
+      {...visitorActionAttr(visitorAction)}
     >
       {children}
       {Icon ? <Icon className="size-3.5 shrink-0" aria-hidden="true" /> : null}

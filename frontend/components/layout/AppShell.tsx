@@ -37,7 +37,7 @@ import { BottomTabBar } from './nav/BottomTabBar'
 //
 // Order matters: the skip-to-content link is the first focusable element (jumps
 // keyboard users past the banner/nav straight to <main id="main-content">, set
-// in app/layout.tsx). The CommandPalette is mounted once here so the global ⌘K
+// in SiteFrame). The CommandPalette is mounted once here so the global ⌘K
 // shortcut works on every route.
 export function AppShell({ children }: { children: React.ReactNode }) {
   return (

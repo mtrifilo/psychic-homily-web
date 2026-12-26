@@ -1175,8 +1175,8 @@ func TestAdminDecide_ApproveShow_MalformedStoredPayloadRejected(t *testing.T) {
 	}
 }
 
-// PSY-1037: a CreateShow failure (e.g. duplicate headliner at the same
-// venue/date) maps to 422 SHOW_CREATE_FAILED, matching the direct handler.
+// A CreateShow failure with no code of its own maps to 422 SHOW_CREATE_FAILED,
+// matching the direct handler.
 func TestAdminDecide_ApproveShow_CreateFailureIs422(t *testing.T) {
 	payload, err := communitym.MarshalPayload(communitym.ShowRequestPayload{
 		Title:     "Dup Fest",
@@ -1207,7 +1207,7 @@ func TestAdminDecide_ApproveShow_CreateFailureIs422(t *testing.T) {
 		&testhelpers.MockEntityRequestFulfiller{
 			CreateShowFn: func(req *contracts.CreateShowRequest) (*contracts.ShowResponse, error) {
 				createCalled = true
-				return nil, fmt.Errorf("duplicate headliner at venue on date")
+				return nil, fmt.Errorf("database unavailable")
 			},
 		},
 		&testhelpers.MockAuditLogService{},

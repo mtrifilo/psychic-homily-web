@@ -50,18 +50,25 @@ vi.mock('@/lib/ssr/reportServerFetchFailure', async importOriginal => {
   }
 })
 
-// The page renders the REAL `LabelDetail` and its real roster and catalog
-// hooks, so a seed under the wrong key shows up as a loader in the HTML. What
-// is stubbed is everything around those two sections that owns its own reads
-// or needs a signed-in context: none of it renders roster or catalog rows.
+// The page renders the REAL `LabelDetail` and its real Upcoming, roster and
+// catalog hooks, so a seed under the wrong key shows up as a loader in the
+// HTML. What is stubbed is everything around those sections that owns its own
+// reads or needs a signed-in context: none of it renders show, roster or
+// catalog rows. The visitor has no near city, so the browser's Upcoming key is
+// the one the server seeded.
 vi.mock('@/features/auth', () => ({
   useIsAuthenticated: () => ({ user: null, isAuthenticated: false }),
 }))
 vi.mock('@/features/collections', () => ({ EntityCollections: (): null => null }))
 vi.mock('@/features/comments', () => ({ CommentThread: (): null => null }))
 vi.mock('@/features/tags', () => ({
-  EntityTagList: (): null => null,
+  useEntityTags: () => ({ data: undefined }),
+  isGenreTagCategory: () => true,
   AddTagDialog: (): null => null,
+}))
+const citySelection = vi.hoisted(() => ({ isSettled: true, effectiveCities: [] as unknown[] }))
+vi.mock('@/features/shows/hooks/useHomeShowCitySelection', () => ({
+  useHomeShowCitySelection: () => citySelection,
 }))
 vi.mock('@/features/notifications', () => ({ NotifyMeButton: (): null => null }))
 vi.mock('@/features/contributions', () => ({
@@ -108,10 +115,11 @@ function buildLabel(overrides: Record<string, unknown> = {}) {
 
 const ROSTER = {
   artists: [
-    { id: 119, slug: 'alvvays', name: 'Alvvays' },
-    { id: 19, slug: 'pixies', name: 'Pixies' },
+    { id: 119, slug: 'alvvays', name: 'Alvvays', city: 'Toronto', state: 'ON', upcoming_show_count: 0 },
+    { id: 19, slug: 'pixies', name: 'Pixies', city: 'Boston', state: 'MA', upcoming_show_count: 0 },
   ],
   count: 2,
+  total: 2,
 }
 
 const CATALOG = {
@@ -124,6 +132,8 @@ const CATALOG = {
       release_year: 2022,
       cover_art_url: null,
       catalog_number: 'CAD 3X01',
+      release_date: '2022-10-21',
+      artists: [{ id: 119, slug: 'alvvays', name: 'Alvvays' }],
     },
     {
       id: 9,
@@ -133,6 +143,8 @@ const CATALOG = {
       release_year: 1989,
       cover_art_url: null,
       catalog_number: null,
+      release_date: null,
+      artists: [{ id: 19, slug: 'pixies', name: 'Pixies' }],
     },
     {
       id: 30,
@@ -142,24 +154,57 @@ const CATALOG = {
       release_year: 1988,
       cover_art_url: null,
       catalog_number: null,
+      release_date: null,
+      artists: [{ id: 19, slug: 'pixies', name: 'Pixies' }],
     },
   ],
   count: 3,
+  total: 3,
+}
+
+const SHOW = {
+  id: 77,
+  slug: 'alvvays-2027-01-09',
+  title: '',
+  event_date: '2099-01-10T03:00:00Z',
+  city: 'Phoenix',
+  state: 'AZ',
+  status: 'approved',
+  is_cancelled: false,
+  is_sold_out: false,
+  artists: [
+    { id: 119, slug: 'alvvays', name: 'Alvvays', is_headliner: true, set_type: 'headliner', position: 0 },
+  ],
+  venues: [
+    { id: 4, slug: 'crescent-ballroom', name: 'Crescent Ballroom', city: 'Phoenix', state: 'AZ', timezone: null },
+  ],
+}
+
+const SHOWS = {
+  near: { shows: [], total: 0 },
+  everywhere: { shows: [SHOW], total: 1 },
+  total_shows: 1,
+  total_cities: 1,
+  limit: 10,
+  offset: 0,
 }
 
 const labelFetch = vi.fn()
 const rosterFetch = vi.fn()
 const catalogFetch = vi.fn()
+const showsFetch = vi.fn()
 
 beforeEach(() => {
   vi.clearAllMocks()
   labelFetch.mockImplementation(async () => jsonBodyResponse(buildLabel()))
   rosterFetch.mockImplementation(async () => jsonBodyResponse(ROSTER))
   catalogFetch.mockImplementation(async () => jsonBodyResponse(CATALOG))
+  showsFetch.mockImplementation(async () => jsonBodyResponse(SHOWS))
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
     const path = new URL(String(url), 'http://test.local').pathname
     if (path.endsWith('/artists')) return rosterFetch(url, init)
     if (path.endsWith('/releases')) return catalogFetch(url, init)
+    if (path.endsWith('/shows')) return showsFetch(url, init)
     if (/\/labels\/[^/]+$/.test(path)) return labelFetch(url, init)
     throw new Error(`unexpected fetch in this suite: ${String(url)}`)
   })
@@ -209,8 +254,9 @@ function serverRender(tree: ReactElement, client = testClient()): string {
 }
 
 const LOADER = 'animate-spin'
-const ROSTER_KEY_HASH = hashKey(queryKeys.labels.roster(SLUG))
-const CATALOG_KEY_HASH = hashKey(queryKeys.labels.catalog(SLUG))
+const ROSTER_KEY_HASH = hashKey(queryKeys.labels.rosterSummary(SLUG))
+const CATALOG_KEY_HASH = hashKey(queryKeys.labels.catalogSummary(SLUG))
+const SHOWS_KEY_HASH = hashKey(queryKeys.labels.upcomingSummary(SLUG, ''))
 const DETAIL_KEY_HASH = hashKey(queryKeys.labels.detail(SLUG))
 
 describe('labels/[slug] generateMetadata', () => {
@@ -247,13 +293,34 @@ describe('labels/[slug] generateMetadata', () => {
     expect(labelFetch).toHaveBeenCalledTimes(1)
     expect(rosterFetch).not.toHaveBeenCalled()
     expect(catalogFetch).not.toHaveBeenCalled()
+    expect(showsFetch).not.toHaveBeenCalled()
   })
 })
 
 describe('labels/[slug] page body', () => {
-  it('server-renders the roster and catalog links with no loader', async () => {
+  it('renders the same Upcoming rows while the visitor city is still unknown, and does not re-ask', async () => {
+    citySelection.isSettled = false
+    try {
+      const tree = await renderPage()
+      expect(serverRender(tree)).toContain('href="/shows/alvvays-2027-01-09"')
+      showsFetch.mockClear()
+      rosterFetch.mockClear()
+
+      render(detailUnder(tree, testClient()))
+      expect(document.body.innerHTML).toContain('href="/shows/alvvays-2027-01-09"')
+      expect(document.body.innerHTML).not.toContain(LOADER)
+      await waitFor(() => expect(rosterFetch).toHaveBeenCalled())
+      expect(showsFetch).not.toHaveBeenCalled()
+    } finally {
+      citySelection.isSettled = true
+    }
+  })
+
+  it('server-renders the upcoming, roster and catalog links with no loader', async () => {
     const html = serverRender(await renderPage())
 
+    expect(html).toContain('href="/shows/alvvays-2027-01-09"')
+    expect(html).toContain('href="/venues/crescent-ballroom"')
     expect(html).toContain('href="/artists/alvvays"')
     expect(html).toContain('href="/artists/pixies"')
     expect(html).toContain('href="/releases/blue-rev"')
@@ -262,15 +329,38 @@ describe('labels/[slug] page body', () => {
     expect(html).not.toContain(LOADER)
   })
 
-  it('keeps the payload order and the client-side release-type grouping', async () => {
+  it('drops shows that have passed since a cached read, in Upcoming and on the roster', async () => {
+    const passed = { ...SHOW, id: 70, slug: 'alvvays-long-past', event_date: '2020-01-10T03:00:00Z' }
+    showsFetch.mockImplementation(async () =>
+      jsonBodyResponse({ ...SHOWS, everywhere: { shows: [passed, SHOW], total: 2 }, total_shows: 2 }),
+    )
+    rosterFetch.mockImplementation(async () =>
+      jsonBodyResponse({
+        ...ROSTER,
+        artists: [
+          { ...ROSTER.artists[0], next_show: { id: 70, slug: passed.slug, event_date: '2020-01-09' } },
+          ROSTER.artists[1],
+        ],
+      }),
+    )
     const html = serverRender(await renderPage())
 
-    expect(html.indexOf('/artists/alvvays')).toBeLessThan(html.indexOf('/artists/pixies'))
+    expect(html).toContain('href="/shows/alvvays-2027-01-09"')
+    expect(html).not.toContain('alvvays-long-past')
+    expect(html).toContain('href="/artists/alvvays"')
+  })
+
+  it('keeps the payload order, newest release first, with no type grouping', async () => {
+    const html = serverRender(await renderPage())
+
+    expect(html.indexOf('Upcoming from 4AD')).toBeLessThan(html.indexOf('aria-label="Roster"'))
+    expect(html.indexOf('aria-label="Roster"')).toBeLessThan(html.indexOf('aria-label="Catalog"'))
+    const roster = html.slice(html.indexOf('aria-label="Roster"'))
+    expect(roster.indexOf('/artists/alvvays')).toBeLessThan(roster.indexOf('/artists/pixies'))
     expect(html.indexOf('/releases/blue-rev')).toBeLessThan(html.indexOf('/releases/doolittle'))
-    // The single is grouped after the albums even though it is not last by year.
-    expect(html.indexOf('Albums')).toBeLessThan(html.indexOf('/releases/blue-rev'))
-    expect(html.indexOf('/releases/doolittle')).toBeLessThan(html.indexOf('Singles'))
-    expect(html.indexOf('Singles')).toBeLessThan(html.indexOf('/releases/gigantic'))
+    expect(html.indexOf('/releases/doolittle')).toBeLessThan(html.indexOf('/releases/gigantic'))
+    expect(html).not.toContain('Albums')
+    expect(html).not.toContain('Singles')
   })
 
   it('fills every key the real hooks read, the lists under their own stale-stamped state', async () => {
@@ -279,9 +369,14 @@ describe('labels/[slug] page body', () => {
 
     serverRender(tree, client)
 
-    const labelQueries = client.getQueryCache().findAll({ queryKey: ['labels'] })
+    // Only the seeded reads hold data; the opened-in-place lists register
+    // disabled and empty until a visitor asks for them.
+    const labelQueries = client
+      .getQueryCache()
+      .findAll({ queryKey: ['labels'] })
+      .filter(q => q.state.data !== undefined)
     expect(labelQueries.map(q => q.queryHash).sort()).toEqual(
-      [DETAIL_KEY_HASH, ROSTER_KEY_HASH, CATALOG_KEY_HASH].sort(),
+      [DETAIL_KEY_HASH, SHOWS_KEY_HASH, ROSTER_KEY_HASH, CATALOG_KEY_HASH].sort(),
     )
     for (const query of labelQueries) {
       expect(query.state.data).toBeDefined()
@@ -291,35 +386,44 @@ describe('labels/[slug] page body', () => {
     const [detailState, listsState] = boundaryStatesOf(tree)
     expect(detailState.queries.map(q => q.queryHash)).toEqual([DETAIL_KEY_HASH])
     expect(listsState.queries.map(q => q.queryHash)).toEqual([
-      '["labels","roster","4ad"]',
-      '["labels","catalog","4ad"]',
+      '["labels","upcoming-summary","4ad",""]',
+      '["labels","roster-summary","4ad"]',
+      '["labels","catalog-summary","4ad"]',
     ])
     for (const query of listsState.queries) {
       expect(query.state.dataUpdatedAt).toBe(0)
     }
   })
 
-  it('keeps the server rows on screen while the browser re-asks for both lists on mount', async () => {
+  it('keeps the server rows on screen while the browser re-asks for every list on mount', async () => {
     const tree = await renderPage()
     rosterFetch.mockClear()
     catalogFetch.mockClear()
+    showsFetch.mockClear()
 
     render(detailUnder(tree, testClient()))
 
+    expect(document.body.innerHTML).toContain('href="/shows/alvvays-2027-01-09"')
     expect(document.body.innerHTML).toContain('href="/artists/alvvays"')
     expect(document.body.innerHTML).toContain('href="/releases/blue-rev"')
     expect(document.body.innerHTML).not.toContain(LOADER)
     await waitFor(() => {
       expect(rosterFetch).toHaveBeenCalledTimes(1)
       expect(catalogFetch).toHaveBeenCalledTimes(1)
+      expect(showsFetch).toHaveBeenCalledTimes(1)
     })
   })
 
   it('asks for the URLs the real hooks ask for', async () => {
     await renderPage()
-    const serverUrls = [rosterFetch.mock.calls[0][0], catalogFetch.mock.calls[0][0]].map(String)
+    const serverUrls = [
+      rosterFetch.mock.calls[0][0],
+      catalogFetch.mock.calls[0][0],
+      showsFetch.mock.calls[0][0],
+    ].map(String)
     rosterFetch.mockClear()
     catalogFetch.mockClear()
+    showsFetch.mockClear()
 
     // The hooks mounted with only the label seeded, so they fetch for themselves.
     const client = testClient()
@@ -332,12 +436,17 @@ describe('labels/[slug] page body', () => {
     await waitFor(() => {
       expect(rosterFetch).toHaveBeenCalledTimes(1)
       expect(catalogFetch).toHaveBeenCalledTimes(1)
+      expect(showsFetch).toHaveBeenCalledTimes(1)
     })
 
     expect(serverUrls).toEqual([
       String(rosterFetch.mock.calls[0][0]),
       String(catalogFetch.mock.calls[0][0]),
+      String(showsFetch.mock.calls[0][0]),
     ])
+    expect(serverUrls[0]).toMatch(/\/labels\/4ad\/artists\?limit=10$/)
+    expect(serverUrls[1]).toMatch(/\/labels\/4ad\/releases\?limit=10$/)
+    expect(serverUrls[2]).toMatch(/\/labels\/4ad\/shows\?near_limit=2&limit=10&offset=0$/)
   })
 
   it('encodes the slug in the server-side read', async () => {
@@ -345,48 +454,57 @@ describe('labels/[slug] page body', () => {
 
     await renderPage('a/b')
 
-    expect(String(rosterFetch.mock.calls[0][0])).toBe(labelEndpoints.ARTISTS('a%2Fb'))
-    expect(String(catalogFetch.mock.calls[0][0])).toBe(labelEndpoints.RELEASES('a%2Fb'))
+    expect(String(rosterFetch.mock.calls[0][0])).toBe(labelEndpoints.ROSTER_PAGE('a%2Fb', 10))
+    expect(String(catalogFetch.mock.calls[0][0])).toBe(labelEndpoints.CATALOG_PAGE('a%2Fb', 10))
+    expect(String(showsFetch.mock.calls[0][0])).toContain('/labels/a%2Fb/shows?')
   })
 
   it('unpads a padded numeric id in the list reads and keys the seeds on the route slug', async () => {
     const tree = await renderPage('0012')
 
-    expect(String(rosterFetch.mock.calls[0][0])).toBe(labelEndpoints.ARTISTS('12'))
-    expect(String(catalogFetch.mock.calls[0][0])).toBe(labelEndpoints.RELEASES('12'))
+    expect(String(rosterFetch.mock.calls[0][0])).toBe(labelEndpoints.ROSTER_PAGE('12', 10))
+    expect(String(catalogFetch.mock.calls[0][0])).toBe(labelEndpoints.CATALOG_PAGE('12', 10))
+    expect(String(showsFetch.mock.calls[0][0])).toContain('/labels/12/shows?')
     expect(seededQueryHashes(tree)).toEqual(
       expect.arrayContaining([
-        hashKey(queryKeys.labels.roster('0012')),
-        hashKey(queryKeys.labels.catalog('0012')),
+        hashKey(queryKeys.labels.rosterSummary('0012')),
+        hashKey(queryKeys.labels.catalogSummary('0012')),
+        hashKey(queryKeys.labels.upcomingSummary('0012', '')),
       ]),
     )
   })
 
-  it('sends both seed reads with the server-read header', async () => {
+  it('sends every seed read with the server-read header', async () => {
     vi.stubEnv('SERVER_READ_SECRET', 'a'.repeat(40))
 
     await renderPage()
 
-    for (const call of [rosterFetch.mock.calls[0], catalogFetch.mock.calls[0]]) {
+    for (const call of [rosterFetch.mock.calls[0], catalogFetch.mock.calls[0], showsFetch.mock.calls[0]]) {
       const headers = new Headers((call[1] as RequestInit | undefined)?.headers)
       expect(headers.get('X-Server-Read-Secret')).toBe('a'.repeat(40))
     }
   })
 
-  it('renders an empty roster and catalog server-side as no section and no loader', async () => {
-    rosterFetch.mockImplementation(async () => jsonBodyResponse({ artists: [], count: 0 }))
-    catalogFetch.mockImplementation(async () => jsonBodyResponse({ releases: [], count: 0 }))
+  it('renders an empty label server-side as one shows line, no other section and no loader', async () => {
+    rosterFetch.mockImplementation(async () => jsonBodyResponse({ artists: [], count: 0, total: 0 }))
+    catalogFetch.mockImplementation(async () => jsonBodyResponse({ releases: [], count: 0, total: 0 }))
+    showsFetch.mockImplementation(async () =>
+      jsonBodyResponse({ ...SHOWS, everywhere: { shows: [], total: 0 }, total_shows: 0, total_cities: 0 }),
+    )
 
     const tree = await renderPage()
     const html = serverRender(tree)
 
     expect(seededQueryHashes(tree)).toEqual(
-      expect.arrayContaining([ROSTER_KEY_HASH, CATALOG_KEY_HASH]),
+      expect.arrayContaining([ROSTER_KEY_HASH, CATALOG_KEY_HASH, SHOWS_KEY_HASH]),
     )
     expect(html).not.toContain(LOADER)
+    expect(html.replaceAll('<!-- -->', '')).toContain('No 4AD artists have shows booked.')
     expect(html).not.toContain('href="/artists/')
     expect(html).not.toContain('href="/releases/')
+    expect(html).not.toContain('aria-label="Roster"')
     expect(html).not.toContain('aria-label="Catalog"')
+    expect(html).not.toContain('aria-label="Upcoming shows"')
   })
 
   it.each([
@@ -414,13 +532,14 @@ describe('labels/[slug] page body', () => {
       expect(seededQueryHashes(tree).sort()).toEqual(
         [
           DETAIL_KEY_HASH,
+          SHOWS_KEY_HASH,
           which === 'roster' ? CATALOG_KEY_HASH : ROSTER_KEY_HASH,
         ].sort(),
       )
       // The failed section keeps its loader; the other one is in the HTML.
       expect(html).toContain(LOADER)
       if (which === 'roster') {
-        expect(html).not.toContain('href="/artists/')
+        expect(html).not.toContain('aria-label="Roster"')
         expect(html).toContain('href="/releases/blue-rev"')
       } else {
         expect(html).toContain('href="/artists/alvvays"')
@@ -429,20 +548,33 @@ describe('labels/[slug] page body', () => {
     },
   )
 
-  it('still renders the label with both loaders when both seed reads throw', async () => {
-    rosterFetch.mockImplementation(async () => {
-      throw new TypeError('fetch failed')
-    })
-    catalogFetch.mockImplementation(async () => {
-      throw new TypeError('fetch failed')
-    })
+  it('still renders the label with every list loader when every seed read throws', async () => {
+    for (const read of [rosterFetch, catalogFetch, showsFetch]) {
+      read.mockImplementation(async () => {
+        throw new TypeError('fetch failed')
+      })
+    }
 
     const tree = await renderPage()
     const html = serverRender(tree)
 
     expect(seededQueryHashes(tree)).toEqual([DETAIL_KEY_HASH])
     expect(html).toContain('4AD')
-    expect(html.match(/animate-spin/g)).toHaveLength(2)
+    expect(html.match(/animate-spin/g)).toHaveLength(3)
+  })
+
+  it.each([
+    ['a failing read', async () => errorResponse(503)],
+    ['a body without its groups', async () => jsonBodyResponse({ shows: [] })],
+  ])('skips the Upcoming seed on %s and keeps the others', async (_name, answer) => {
+    showsFetch.mockImplementation(answer)
+
+    const tree = await renderPage()
+
+    expect(seededQueryHashes(tree).sort()).toEqual(
+      [DETAIL_KEY_HASH, ROSTER_KEY_HASH, CATALOG_KEY_HASH].sort(),
+    )
+    expect(serverRender(tree)).toContain('href="/artists/alvvays"')
   })
 
   it('starts both list reads without waiting for the label read', async () => {
@@ -458,11 +590,12 @@ describe('labels/[slug] page body', () => {
     await waitFor(() => {
       expect(rosterFetch).toHaveBeenCalledTimes(1)
       expect(catalogFetch).toHaveBeenCalledTimes(1)
+      expect(showsFetch).toHaveBeenCalledTimes(1)
     })
     releaseLabel()
 
     expect(seededQueryHashes(await page)).toEqual(
-      expect.arrayContaining([DETAIL_KEY_HASH, ROSTER_KEY_HASH, CATALOG_KEY_HASH]),
+      expect.arrayContaining([DETAIL_KEY_HASH, SHOWS_KEY_HASH, ROSTER_KEY_HASH, CATALOG_KEY_HASH]),
     )
   })
 

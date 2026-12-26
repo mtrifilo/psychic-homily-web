@@ -254,6 +254,9 @@ func (h *EntityRequestHandler) submitEntityRequest(
 	if err := validateShowPayloadBillRoles(entityType, sub.Payload); err != nil {
 		return nil, false, err
 	}
+	if err := validatePayloadArtistName(entityType, sub.Payload); err != nil {
+		return nil, false, err
+	}
 
 	// PSY-1675: the payload's image_url rides onto a real entity at fulfillment
 	// and is then fetched server-side by the share-card renderer, so it clears
@@ -360,7 +363,7 @@ func (h *EntityRequestHandler) submitEntityRequest(
 				if mapped := mapFulfillmentError(ferr); mapped != nil {
 					return created, false, mapped
 				}
-				return created, false, huma.Error500InternalServerError("Request approved but creating the entity failed: " + ferr.Error())
+				return created, false, fulfillmentFaultHTTPError(ctx, "Request approved but creating the entity failed")
 			}
 		}
 	}
@@ -786,6 +789,9 @@ func (h *EntityRequestHandler) AdminDecideEntityRequestHandler(ctx context.Conte
 					"Approving a show requires show_venue, and either show_artists or use_payload_artists")
 			}
 			if eligible.Payload != nil {
+				if verr := validatePayloadArtistName(eligible.EntityType, *eligible.Payload); verr != nil {
+					return nil, verr
+				}
 				// PSY-1966, ahead of the image guard because it resolves nothing.
 				if verr := validatePayloadBandcampEmbedURL(eligible.EntityType, *eligible.Payload); verr != nil {
 					return nil, verr
@@ -835,7 +841,7 @@ func (h *EntityRequestHandler) AdminDecideEntityRequestHandler(ctx context.Conte
 			if mapped := mapFulfillmentError(err); mapped != nil {
 				return nil, mapped
 			}
-			return nil, huma.Error500InternalServerError("Request approved but creating the entity failed: " + err.Error())
+			return nil, fulfillmentFaultHTTPError(ctx, "Request approved but creating the entity failed")
 		}
 		resp.Body.CreatedEntityID = &createdID
 		et := decided.EntityType

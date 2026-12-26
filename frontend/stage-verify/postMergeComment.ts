@@ -10,7 +10,7 @@ import type { StageWait } from './stageServes'
  */
 
 /** A run's record in the driver's facts.json, as far as the comment needs it. */
-export type RunRecord = Pick<RunFacts, 'role' | 'phase' | 'theme' | 'viewport' | 'pass' | 'screenshots' | 'steps' | 'invariants' | 'error'>
+export type RunRecord = Pick<RunFacts, 'role' | 'phase' | 'theme' | 'viewport' | 'pass' | 'screenshots' | 'steps' | 'invariants' | 'strayPlace' | 'error'>
 
 export interface EntryOutcome {
   entry: Entry

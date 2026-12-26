@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { countVisitorAction } from '@/lib/analytics/visitorActions'
 import type { Density } from '@/lib/hooks/common/useDensity'
 import { Button } from '@/components/ui/button'
 import { replayOnHydrate } from '@/lib/hydration/clickReplay'
@@ -27,7 +28,11 @@ import {
   EXPORT_SHOW_BUTTON_RENDERS,
   ExportShowButton,
 } from './ExportShowButton'
-import { ShowArtistPlayerStack, showHasArtistMusic } from './ShowArtistMusic'
+import {
+  ShowArtistPlayerStack,
+  showHasArtistMusic,
+  showHasArtistPlayer,
+} from './ShowArtistMusic'
 import { ShowForm } from './ShowForm'
 import { ShowStatusBadge } from './ShowStatusBadge'
 import {
@@ -286,7 +291,14 @@ export function DayGroupedShowRow({
   const showAge = showsAge(density)
 
   const isExpanded = expandOverride ?? density === 'expanded'
-  const setIsExpanded = setExpandOverride
+  const toggleMusic = () => {
+    // Only the reader opening a player counts: not a density that shows it
+    // open, and not a bill whose music is only links out.
+    if (!isExpanded && showHasArtistPlayer(artists)) {
+      countVisitorAction('music_play')
+    }
+    setExpandOverride(!isExpanded)
+  }
 
   const stripe = index % 2 === 0 ? 'bg-muted/20' : undefined
 
@@ -374,7 +386,7 @@ export function DayGroupedShowRow({
                   {...replayOnHydrate}
                   variant="ghost"
                   size="sm"
-                  onClick={() => setIsExpanded(!isExpanded)}
+                  onClick={toggleMusic}
                   className="h-7 w-7 p-0"
                   aria-label={
                     isExpanded ? 'Hide artist music' : 'Discover artist music'

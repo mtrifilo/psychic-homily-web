@@ -2459,18 +2459,19 @@ func (m *MockJWTService) ValidatePasswordResetToken(tokenString string) (*contra
 // ============================================================================
 
 type MockLabelService struct {
-	CreateLabelFn        func(*contracts.CreateLabelRequest) (*contracts.LabelDetailResponse, error)
-	GetLabelFn           func(uint) (*contracts.LabelDetailResponse, error)
-	GetLabelBySlugFn     func(string) (*contracts.LabelDetailResponse, error)
-	ListLabelsFn         func(map[string]interface{}) ([]*contracts.LabelListResponse, error)
-	SearchLabelsFn       func(string) ([]*contracts.LabelListResponse, error)
-	UpdateLabelFn        func(uint, *contracts.UpdateLabelRequest) (*contracts.LabelDetailResponse, error)
-	DeleteLabelFn        func(uint) error
-	GetLabelRosterFn     func(uint) ([]*contracts.LabelArtistResponse, error)
-	GetLabelRosterPageFn func(uint, int, int) ([]*contracts.LabelArtistResponse, int64, error)
-	GetLabelCatalogFn    func(uint, contracts.LabelCatalogPage) ([]*contracts.LabelReleaseResponse, int64, error)
-	AddArtistToLabelFn   func(uint, uint, uint) error
-	AddReleaseToLabelFn  func(uint, uint, *string, bool, uint) error
+	CreateLabelFn          func(*contracts.CreateLabelRequest) (*contracts.LabelDetailResponse, error)
+	GetLabelFn             func(uint) (*contracts.LabelDetailResponse, error)
+	GetLabelBySlugFn       func(string) (*contracts.LabelDetailResponse, error)
+	ListLabelsFn           func(map[string]interface{}) ([]*contracts.LabelListResponse, error)
+	SearchLabelsFn         func(string) ([]*contracts.LabelListResponse, error)
+	UpdateLabelFn          func(uint, *contracts.UpdateLabelRequest) (*contracts.LabelDetailResponse, error)
+	DeleteLabelFn          func(uint) error
+	GetLabelRosterFn       func(uint) ([]*contracts.LabelArtistResponse, error)
+	GetLabelRosterPageFn   func(uint, int, int) ([]*contracts.LabelArtistResponse, int64, error)
+	GetLabelPlayerArtistFn func(uint) (*contracts.LabelPlayerArtist, error)
+	GetLabelCatalogFn      func(uint, contracts.LabelCatalogPage) ([]*contracts.LabelReleaseResponse, int64, error)
+	AddArtistToLabelFn     func(uint, uint, uint) error
+	AddReleaseToLabelFn    func(uint, uint, *string, bool, uint) error
 }
 
 func (m *MockLabelService) CreateLabel(req *contracts.CreateLabelRequest) (*contracts.LabelDetailResponse, error) {
@@ -2526,6 +2527,12 @@ func (m *MockLabelService) GetLabelRosterPage(labelID uint, limit int, offset in
 		return m.GetLabelRosterPageFn(labelID, limit, offset)
 	}
 	return nil, 0, nil
+}
+func (m *MockLabelService) GetLabelPlayerArtist(labelID uint) (*contracts.LabelPlayerArtist, error) {
+	if m.GetLabelPlayerArtistFn != nil {
+		return m.GetLabelPlayerArtistFn(labelID)
+	}
+	return nil, nil
 }
 func (m *MockLabelService) GetLabelCatalog(labelID uint, page contracts.LabelCatalogPage) ([]*contracts.LabelReleaseResponse, int64, error) {
 	if m.GetLabelCatalogFn != nil {
@@ -4001,11 +4008,13 @@ func (m *MockShowService) SearchShows(query string) ([]*contracts.ShowSearchResu
 // ============================================================================
 
 type MockShowStateService struct {
-	UnpublishShowFn    func(uint, uint, bool) (*contracts.ShowResponse, error)
-	MakePrivateShowFn  func(uint, uint, bool) (*contracts.ShowResponse, error)
-	PublishShowFn      func(uint, uint, bool) (*contracts.ShowResponse, error)
-	SetShowSoldOutFn   func(uint, bool) (*contracts.ShowResponse, error)
-	SetShowCancelledFn func(uint, bool) (*contracts.ShowResponse, error)
+	UnpublishShowFn      func(uint, uint, bool) (*contracts.ShowResponse, error)
+	MakePrivateShowFn    func(uint, uint, bool) (*contracts.ShowResponse, error)
+	PublishShowFn        func(uint, uint, bool) (*contracts.ShowResponse, error)
+	SetShowSoldOutFn     func(uint, bool) (*contracts.ShowResponse, error)
+	SetShowCancelledFn   func(uint, bool) (*contracts.ShowResponse, error)
+	ApproveTicketLinkFn  func(uint, string) (*contracts.ShowResponse, error)
+	WithdrawTicketLinkFn func(uint) (*contracts.ShowResponse, error)
 }
 
 func (m *MockShowStateService) UnpublishShow(showID uint, userID uint, isAdmin bool) (*contracts.ShowResponse, error) {
@@ -4035,6 +4044,18 @@ func (m *MockShowStateService) SetShowSoldOut(showID uint, isSoldOut bool) (*con
 func (m *MockShowStateService) SetShowCancelled(showID uint, isCancelled bool) (*contracts.ShowResponse, error) {
 	if m.SetShowCancelledFn != nil {
 		return m.SetShowCancelledFn(showID, isCancelled)
+	}
+	return nil, nil
+}
+func (m *MockShowStateService) ApproveTicketLink(showID uint, ticketURL string) (*contracts.ShowResponse, error) {
+	if m.ApproveTicketLinkFn != nil {
+		return m.ApproveTicketLinkFn(showID, ticketURL)
+	}
+	return nil, nil
+}
+func (m *MockShowStateService) WithdrawTicketLink(showID uint) (*contracts.ShowResponse, error) {
+	if m.WithdrawTicketLinkFn != nil {
+		return m.WithdrawTicketLinkFn(showID)
 	}
 	return nil, nil
 }

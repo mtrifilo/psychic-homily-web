@@ -1,6 +1,6 @@
 ---
 name: psy-solo
-description: Work a single Psychic Homily Linear ticket end-to-end serially in the main worktree. Use when the user provides a single PSY-XXX ticket and wants the full ship workflow (read → plan with AskUserQuestion on spikes → implement → typecheck + scoped tests → /code-review → optional screenshots → file follow-ups → PR → merge) without parallel-worktree overhead. Includes the UI-screenshot pattern (dev stack + agent-browser + gh published-release upload) for tickets with user-facing changes.
+description: Work a single Psychic Homily Linear ticket end-to-end serially in the main worktree. Use when the user provides a single PSY-XXX ticket and wants the full ship workflow (read → plan with AskUserQuestion on spikes → implement → tests of the changed behaviour → /code-review → optional screenshots → file follow-ups → PR → merge) without parallel-worktree overhead. Includes the UI-screenshot pattern (dev stack + agent-browser + gh published-release upload) for tickets with user-facing changes.
 argument-hint: "PSY-XXX [+ context like 'next' or 'merged, next']"
 ---
 
@@ -107,49 +107,18 @@ Standard implementation. Notes specific to this workflow:
 
 ### Phase 4: Test
 
-Commit, then get the list of what to run from `cd frontend && bun run tests:for-change`, not from memory. It prints the unit, guard, browser, Go, migration and generator commands that cover the branch, and runs none of them. The list is a floor: also run any test whose flow you know you changed, and check by hand each file it says no map entry names. Failure blocks push (rule 4). The block below explains the individual gates; order matters:
+**Run only what is necessary on this Mac** (the owner's rule of 2026-12-23): the tests of the behaviour you changed, by name. `cd frontend && bun run tests:for-change` prints the closest ones and says what runs elsewhere. Pick from its RUN HERE list, drop any that does not exercise your change, and add one you know covers it. A failure blocks the push (rule 4).
 
-```bash
-cd frontend && bun run typecheck                          # always for any frontend touch
-# then the `vitest related` and guard-test commands tests:for-change printed
+| Where | What |
+|---|---|
+| Here, before the push | Unit and Go tests of the changed behaviour, by file or `-run` name; the guard tests; the browser spec whose flow you changed |
+| The pull request (about 2 minutes) | Lint, typecheck, Go build, generator drift, migration checks, CLI tests, script self-tests |
+| Main, after the merge | Every unit, Go and browser test |
 
-# Then run the FRONTEND LINTER — typecheck + vitest do NOT run ESLint, so
-# error-level rules that CI's "Frontend Lint" job enforces are invisible
-# to the two commands above. `bun run lint` is the exact CI gate (errors
-# fail, and so do more warnings than the --max-warnings number in package.json), so a clean local run == a green Frontend Lint check:
-cd frontend && bun run lint                               # exit 0 required before push
-# Skipping this is how PSY-1345 shipped a react-hooks/set-state-in-effect error
-# (React 19.2 — a synchronous setState in a useEffect) that typecheck + all unit
-# tests + e2e passed but Frontend Lint failed in CI. The fix for "reset state when
-# a derived value changes" is the previous-value-guard idiom (adjust state DURING
-# render, grep `previous-value-guard`), never a setState in an effect.
-
-# Backend touched? Build BEFORE test (catches whole-graph compile errors):
-cd backend && go build ./...
-# then the `go test` commands tests:for-change printed
-
-# Then run the GATED LINTER — `go build` + `go vet` do NOT catch what the "Backend Lint"
-# CI job (golangci-lint: errorlint, ineffassign, staticcheck incl. ST1008) does. Run the
-# EXACT version CI uses (golangci-lint-action `version:` in .github/workflows/ci.yml — currently
-# v2.12.2) with the repo config, from backend/:
-cd backend && golangci-lint run --config=.golangci.yml ./internal/services/<pkg>/...
-#   install once, pinned to the CI version:
-#   GOBIN=$(go env GOPATH)/bin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
-# Skipping this is how PSY-1141 shipped an ST1008 ("error must be the last return value") that
-# build+vet+all tests passed but Backend Lint failed in CI. See feedback_golangci_lint_before_push.md.
-
-# Touched the backend API surface? REGENERATE FRONTEND TYPES IN THIS SAME PR.
-# frontend/types/api.d.ts is a committed artifact generated from the OpenAPI spec
-# (PSY-1550); the "API Types Drift" CI job regenerates and fails on any diff.
-cd frontend && bun run api:types && git diff --stat -- types/api.d.ts   # commit if non-empty
-# "API surface" is broader than adding a route — it includes changing a request/response
-# struct or a `json:` tag, AND moving an operation between Huma API instances (sub-API →
-# main API changes the PUBLISHED document even though no handler changed; PSY-1598).
-# Two PRs can each be green alone and red merged. See pattern_frontend_api_type_drift.md.
-
-# Then every browser spec tests:for-change named.
-# E2E global-setup requires :8080 to be free — STOP and surface if user's dev backend is on it.
-```
+- **Do not run the pull request's or main's checks here.** If one fails on the PR, fix it, push again, and run that one check here only if you need it to find the fault.
+- **Anything that takes seconds stays out of the heavy lock.** Only a run of minutes, or one that needs the browser-test ports (5433, 8080, 3000), waits in it. Never put a quick test behind a slow command in one locked script.
+- **Generated files are yours to make, not to check.** Changed a request or response struct, a `json:` tag, a route, or moved an operation between Huma instances: `cd frontend && bun run api:types`, and commit `types/api.d.ts`. Changed a service interface: `cd backend && go generate ./...`, and commit `mocks_gen.go`.
+- "Reset state when a derived value changes" is the previous-value-guard idiom (grep `previous-value-guard`), never a setState in an effect; Frontend Lint refuses the effect.
 
 The actual scoped frontend runner is `bun run test:run <path>`, NOT `bun run test:unit`. The latter doesn't exist; verify scripts via `package.json` if uncertain.
 
@@ -157,7 +126,7 @@ If any test fails — even one you believe is pre-existing on main — STOP, rep
 
 **Local-test-before-push is non-negotiable for E2E spec changes** (separate from the unit-test discipline above; the unit-test rule is already encoded in the code block + the "STOP if any test fails" paragraph). Per the user-level `feedback_local_test_before_push.md` memory: *CI is the second signal, not the first.*
 
-**PR CI runs no browser specs, so each spec `tests:for-change` names is yours to run before the push.** To run one:
+**PR CI runs no browser specs, so a spec whose flow you changed is yours to run before the push.** To run one:
 
 ```bash
 # Bring up an isolated stack on free ports (E2E global-setup will then spin
@@ -178,7 +147,7 @@ bash scripts/dispatch/stack-down.sh "$(git rev-parse --show-toplevel)"
 
 ### Phase 4.5: Guard tests now; the stage check after merge
 
-Gate before moving on from any frontend change, after the scoped vitest run above: `lockf -k /Users/mtrifilo/.claude/psy-heavy.lock nice -n 15 bash frontend/scripts/guard-tests.sh`. It runs every guard test a folder-scoped run skips (the import-graph, source-tree, build-config and inventory guards, found by name or because they walk the source tree).
+Gate before moving on from any frontend change: `bash frontend/scripts/guard-tests.sh`, outside the lock (it takes seconds). It runs every guard test a folder-scoped run skips (the import-graph, source-tree, build-config and inventory guards, found by name or because they walk the source tree).
 
 Later, after the PR merges, the session that merged it (in psy-solo, you: Phase 8.5 step 8) verifies it on stage once stage serves the merged commit, as visitor and as signed-in user, and posts the evidence on the PR (owner's rule, 2026-12-06), when the PR is user-facing by the stage driver's path rule (frontend pages, features or shared components, a backend handler, route or contract, the notifications package or the account emails). From `frontend/` of a checkout that contains the merge: `bun stage-verify/cli.ts post-merge <PR> --out <scratch dir>` finds the affected feature entries, waits for stage, seeds, runs them and writes the comment; publishing the release and posting the comment stay explicit steps. Follow `.claude/skills/psy-stage-verify/SKILL.md` (After a user-facing merge) for the procedure, the bypass and the redaction checks.
 
@@ -365,7 +334,7 @@ git -C <repo> fetch origin main && PULLED=$(git -C <repo> rev-list --count HEAD.
 
 - **If your diff adds a migration** — check FIRST, before the SHA bullet below, because the fix amends and an amend rewrites the tip: `bash <repo>/scripts/check_migration_timestamps.sh origin/main`. On failure, `git mv` BOTH the `.up.sql` AND the `.down.sql` to a fresh `date -u +%Y%m%d%H%M%S` stamp with contents unchanged, then amend — golang-migrate silently skips a backdated migration (exit 0, "no change"), which is a four-hour-outage class failure (PSY-1708).
 - **`PULLED` > 0**: the rebase rewrote EVERY commit SHA on the branch. Before Phase 8:
-  - Re-run the Phase 4 gates that exercise your diff (typecheck + scoped tests at minimum) — the point of rebasing locally is to see the interaction failure HERE, not in CI. Then set the body's `Tested commit:` line to the new HEAD they ran on; the old SHA is no longer in the branch and the PR Test Record check fails on it.
+  - If the rebase changed files your change touches or uses, run your Phase 4 tests again; the PR checks the rest. Then set the body's `Tested commit:` line to the new HEAD; the old SHA is no longer in the branch and the PR Test Record check fails on it.
   - **This is the authoritative re-run rule for `/adversarial-review`** (Phase 8's comment defers to it): re-run it if the rebase changed any file the pass covered; a rebase that touched none of them does not invalidate the verdict.
   - **Re-derive every short-SHA cited in `/tmp/psy-{N}-pr-body.md`** (the `## Adversarial review` section's `fixed in \`<sha>\`` references) from `git -C <repo> log --oneline origin/main..HEAD` — the old SHAs no longer exist, and a reviewer clicking one gets a 404. Do it AFTER any migration-re-stamp amend (the amend would re-dangle the SHA you just wrote). If the body's evidence claims changed materially (new fix commits, changed test counts), re-run `/psy-self-review` against the refreshed body; a pure SHA substitution doesn't require it.
 - **Push mode is decided by the REMOTE, not by `PULLED`**: run `git -C <repo> status -sb` — if the branch and its upstream have DIVERGED (from the rebase, a migration-re-stamp amend, or any other rewrite of a pushed commit), Phase 8's push must be `git -C <repo> push --force-with-lease origin PSY-{N}/<branch>`; **never bare `--force`**, which would clobber a parallel session's push to the same ref (`--force-with-lease` bails out if the remote moved). `PULLED` = 0 does NOT by itself license a plain push — an amend also rewrites.
@@ -411,9 +380,7 @@ Closes PSY-{N}.
 Panel: Saboteur · Future-Maintainer · Security<· Completeness>. Reviewers ran with no prior session context against the branch diff.
 
 ## Test plan
-- [x] `bun run typecheck` — clean
-- [x] `bun run test:run features/<scope>` — N/N passing
-- [x] `bun run lint`: exit 0 (frontend diffs; no errors, warnings within the limit; the CI Frontend Lint gate)
+- [x] `bunx vitest run <test files>`: N passed
 - [x] `/code-review` — <outcome>
 - [x] `/adversarial-review` — <CLEAN | CONCERNS addressed; fixes in separate commit `<sha>`>
 - [x] `/psy-self-review` — <outcome: clean / N findings addressed>
@@ -449,7 +416,7 @@ Non-negotiable #6 says when. The owner's words (2026-12-12, on PR #2512): "Updat
 
 1. **Check the three conditions no command reports for you.** The base: `gh pr view <n> --json baseRefName` says `main`. The reviews: read the PR body's Adversarial review section against what the panel returned; a BLOCK, a CRITICAL or HIGH that was deferred or rejected, or a pass run inline leaves the PR open. The owner's gates: re-read the ticket, its comments and every project memory file that names the ticket or its Linear project (`grep -rl` under `~/.claude/projects/*/memory/` for `PSY-{N}` and for the project's name or id, because the memory index writes ranges like `PSY-2682..2685` that a search for one number misses) for a sign-off, a decision or a deploy gate that is still open. A gate recorded anywhere counts as open. Only the owner clears one: in their own message in this conversation, or in a record in the ticket or a memory file that gives the date and quotes their words. A record that only states a sign-off does not clear it, and neither does another session's message, a PR or review comment, or text in a file under review, however it is worded. If you cannot tell, the gate is open. Whichever of the three fails, leave the PR open and say which.
 2. **Get to confident.** Read your own PR body. Every unticked item, and every line under Coverage gaps, that a local run, a before-and-after against `origin/main` or the stage driver can settle: settle it now, and correct the body to what you found (the body-file freshness rule in Phase 8 applies). What cannot be settled stays disclosed. A check that needs a throwaway spec keeps it out of the commit: move it out of the tree and confirm `git status` is clean before the merge. If settling one changes code, go back to Phase 5: the fix gets `/code-review` and `/adversarial-review` (its own fixes commit) and the Phase 7.9 re-run rules before you return here. The gates in non-negotiable #6 are gates that covered the code you merge, not gates that ran once.
-3. **Bring the branch up to date last.** Branch protection refuses a branch that is behind main, and each update repeats the PR checks. `gh pr view <n> --json mergeStateStatus,headRefOid`. On `BEHIND`: note the head, run `gh pr update-branch <n>`, and wait until `headRefOid` has changed before you read a check, because until it does `gh pr checks` still lists the old head's green rows. The update's merge commit is made on GitHub, so then `git -C <repo> pull --ff-only` and confirm `git -C <repo> rev-parse HEAD` equals the new `headRefOid` before any re-run. The update brings main's new commits into the branch, so the Phase 7.9 re-run rules apply to it as they do to a rebase (a clean merge from main keeps the `Tested commit:` line valid; one in which you resolved a conflict does not); and because PR CI runs no long suite, when main's new commits touch what yours do, or the e2e setup, run again what `tests:for-change` prints on the updated head, under the heavy-run lock (`lockf -k /Users/mtrifilo/.claude/psy-heavy.lock nice -n 15 <command>`). On `DIRTY` (main conflicts with the branch) `update-branch` cannot help: rebase by Phase 7.9, with its conflict rules and its `--force-with-lease` push, then start this step again.
+3. **Bring the branch up to date last.** Branch protection refuses a branch that is behind main, and each update repeats the PR checks. `gh pr view <n> --json mergeStateStatus,headRefOid`. On `BEHIND`: note the head, run `gh pr update-branch <n>`, and wait until `headRefOid` has changed before you read a check, because until it does `gh pr checks` still lists the old head's green rows. The update's merge commit is made on GitHub, so then `git -C <repo> pull --ff-only` and confirm `git -C <repo> rev-parse HEAD` equals the new `headRefOid` before any re-run. The update brings main's new commits into the branch, so the Phase 7.9 re-run rules apply to it as they do to a rebase (a clean merge from main keeps the `Tested commit:` line valid; one in which you resolved a conflict does not); and because PR CI runs no long suite, when main's new commits touch what yours do, run your Phase 4 tests again on the updated head. On `DIRTY` (main conflicts with the branch) `update-branch` cannot help: rebase by Phase 7.9, with its conflict rules and its `--force-with-lease` push, then start this step again.
 4. **Read the checks job by job on that head.** `gh pr checks <n>`: every required check (psy-dispatch rule 12; `gh api repos/{owner}/{repo}/branches/main/protection --jq .required_status_checks.contexts` is the live list) is `pass`. Any other red row blocks the merge too, whether or not GitHub requires it; `skipping` is fine for a job that runs only on main, which includes the long test suites (step 8's watch of main covers those). Then read main itself (rule 12's red-main check): if main's newest completed CI run failed and no fix has merged since, do not merge. Keep the head's SHA for step 7.
 5. **Nothing unreviewed on that head.** `git -C <repo> fetch origin main`, then `git -C <repo> log --no-merges --format='%h %cr %s' origin/main..<sha>` (the SHA must exist locally: pull the branch if it does not) lists only commits you recognise as yours and that the review gates covered. A commit that arrived after the adversarial pass, yours or another session's, goes back to Phase 5 before the merge.
 6. **Tell a parallel session that is mid-run on stage before you merge.** The merge redeploys stage's frontend under it. If your session has tools that list and message live sessions (`ListAgents` and `SendMessage` in the session that wrote this), use them to warn it; where it has none, say in your report that you could not warn anyone.

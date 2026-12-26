@@ -133,6 +133,12 @@ export interface ShowResponse {
   age_requirement?: string | null
   description?: string | null
   ticket_url?: string | null
+  /**
+   * An admin approved this exact ticket link for display although the site
+   * earns nothing from it. Read by `showTicketOffer`. Optional because a page
+   * can be served by an API built before the field.
+   */
+  show_ticket_link?: boolean
   image_url?: string | null
   status: ShowStatus
   submitted_by?: number

@@ -231,6 +231,7 @@ describe('the ticket offer across the status line and the THIS SHOW row', () => 
 
     const buy = screen.getByRole('link', { name: /^Buy tickets\b/i })
     expect(buy).toHaveAttribute('href', 'https://rsvp.example/1')
+    expect(buy).toHaveAttribute('data-visitor-action', 'ticket_click')
     expect(buy).toHaveAttribute('target', '_blank')
     // `ugc`, not `sponsored`: the destination is contributor-chosen and earns
     // the site nothing, and this is the only outbound ticket link that renders

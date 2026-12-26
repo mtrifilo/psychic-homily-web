@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen } from '@testing-library/react'
+import { cleanup, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders as render } from '@/test/utils'
 import type { ShowResponse, ArtistResponse } from '../types'
@@ -49,6 +49,8 @@ vi.mock('../hooks/useShows', () => ({
 // Mock admin hooks
 const mockSetSoldOut = vi.fn()
 const mockSetCancelled = vi.fn()
+const mockSetTicketLink = vi.fn()
+let mockTicketLinkError: Error | null = null
 vi.mock('@/lib/hooks/admin/useAdminShows', () => ({
   useSetShowSoldOut: () => ({
     mutate: mockSetSoldOut,
@@ -57,6 +59,11 @@ vi.mock('@/lib/hooks/admin/useAdminShows', () => ({
   useSetShowCancelled: () => ({
     mutate: mockSetCancelled,
     isPending: false,
+  }),
+  useSetShowTicketLink: () => ({
+    mutate: mockSetTicketLink,
+    isPending: false,
+    error: mockTicketLinkError,
   }),
 }))
 
@@ -867,6 +874,92 @@ describe('ShowDetail', () => {
 
       await user.click(screen.getByRole('button', { name: 'Mark Cancelled' }))
       expect(mockSetCancelled).toHaveBeenCalledWith({ showId: 1, value: true })
+    })
+
+    describe('ticket link', () => {
+      const link = 'https://www.ticketweb.com/event/a/1?pl=x'
+      const renderShow = (overrides: Partial<ShowResponse>) => {
+        mockUseShow.mockReturnValue({
+          data: makeShow(overrides),
+          isLoading: false,
+          error: null,
+        })
+        render(<ShowDetail showId="1" lifecycle="upcoming" renderedAt={DETAIL_RENDERED_AT} />)
+      }
+
+      it('approves the link the admin is looking at', async () => {
+        renderShow({ price: 15, ticket_url: link })
+        await userEvent.click(
+          screen.getByRole('button', { name: 'Show Ticket Link' })
+        )
+        expect(mockSetTicketLink).toHaveBeenCalledWith({
+          showId: 1,
+          value: true,
+          ticketUrl: link,
+        })
+      })
+
+      it('prints the full address being approved', () => {
+        renderShow({ price: 15, ticket_url: link })
+        expect(screen.getByText(`Ticket link: ${link}`)).toBeInTheDocument()
+      })
+
+      it('says why a change was refused', () => {
+        mockTicketLinkError = new Error('The link changed')
+        try {
+          renderShow({ price: 15, ticket_url: link })
+          expect(screen.getByRole('alert')).toHaveTextContent('The link changed')
+          cleanup()
+          // The refusal can also be that the link is gone, and the toggle with it.
+          renderShow({ price: 15 })
+          expect(screen.getByRole('alert')).toHaveTextContent('The link changed')
+        } finally {
+          mockTicketLinkError = null
+        }
+      })
+
+      it('hides a link that is shown', async () => {
+        renderShow({ price: 15, ticket_url: link, show_ticket_link: true })
+        await userEvent.click(
+          screen.getByRole('button', { name: 'Hide Ticket Link' })
+        )
+        expect(mockSetTicketLink).toHaveBeenCalledWith({
+          showId: 1,
+          value: false,
+          ticketUrl: link,
+        })
+      })
+
+      it('is not offered where the approval would change nothing', () => {
+        // A free show links its ticket page without an approval.
+        renderShow({ price: 0, ticket_url: link, show_ticket_link: true })
+        expect(
+          screen.queryByRole('button', { name: /Ticket Link/ })
+        ).not.toBeInTheDocument()
+      })
+
+      it('is not offered when the show has no ticket link', () => {
+        renderShow({ price: 15 })
+        expect(
+          screen.queryByRole('button', { name: /Ticket Link/ })
+        ).not.toBeInTheDocument()
+      })
+
+      it('is not offered to the submitter, who can edit the link', () => {
+        mockAuthContext.mockReturnValue({
+          user: { id: '42', is_admin: false },
+          isAuthenticated: true,
+          isLoading: false,
+          logout: vi.fn(),
+        })
+        renderShow({ price: 15, ticket_url: link, submitted_by: 42 })
+        expect(
+          screen.getByRole('button', { name: 'Mark Cancelled' })
+        ).toBeInTheDocument()
+        expect(
+          screen.queryByRole('button', { name: /Ticket Link/ })
+        ).not.toBeInTheDocument()
+      })
     })
   })
 

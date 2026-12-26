@@ -10,6 +10,7 @@ import (
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/shared"
+	"psychic-homily-backend/internal/utils"
 )
 
 // labelRosterOrder is one of the two roster orderings. Both end on artists.id,
@@ -58,7 +59,8 @@ const labelRosterVenueCols = `iv.name AS venue_name, COALESCE(iv.slug, '') AS ve
 // is projected through shared.VenueLocalDateSQL, the expression the filter
 // tested.
 //
-// It carries no ORDER BY: queryRoster appends a labelRosterOrder.
+// It ends on the roster WHERE, so a caller may append further AND conditions
+// before readRosterRows appends a labelRosterOrder.
 // Placeholders: label id, label id.
 var labelRosterSQL = `
 	WITH u AS (
@@ -79,6 +81,7 @@ var labelRosterSQL = `
 		ORDER BY show_artists.artist_id, shows.event_date ASC, shows.id ASC
 	)
 	SELECT artists.id, artists.slug, artists.name, artists.city, artists.state,
+	       artists.bandcamp_embed_url,
 	       COALESCE(u.upcoming_count, 0) AS upcoming_count,
 	       u.show_id, u.show_slug, u.next_show_date,
 	       pv.venue_name, pv.venue_slug, pv.venue_city, pv.venue_state
@@ -93,6 +96,7 @@ type labelRosterArtistRow struct {
 	Name          string  `gorm:"column:name"`
 	City          *string `gorm:"column:city"`
 	State         *string `gorm:"column:state"`
+	BandcampEmbed *string `gorm:"column:bandcamp_embed_url"`
 	UpcomingCount int     `gorm:"column:upcoming_count"`
 	ShowID        *uint   `gorm:"column:show_id"`
 	ShowSlug      *string `gorm:"column:show_slug"`
@@ -107,12 +111,11 @@ type labelRosterArtistRow struct {
 // with its upcoming figures.
 //
 // Unbounded by design: it is the no-parameter read, and its callers depend on
-// the whole list in name order. Today those are the label page, which renders
-// every name, and the artist page's "Also on" section, which takes the first
-// five names after dropping the current artist. Neither prints the upcoming
-// figures; they ride along because the folded query costs one statement
+// the whole list in name order: the artist page's "Also on" section takes the
+// first five names after dropping the current artist. It does not print the
+// upcoming figures; they ride along because the folded query costs one statement
 // bounded by the roster, and a separate slim read would be a second definition
-// of the roster. Remove this path only once both callers page.
+// of the roster. Remove this path only once no caller sends an unpaged read.
 func (s *LabelService) GetLabelRoster(labelID uint) ([]*contracts.LabelArtistResponse, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -164,9 +167,75 @@ func (s *LabelService) requireLabel(labelID uint) error {
 	return nil
 }
 
+// labelPlayerCandidates is how many embed-holding roster artists the player
+// pick reads before the shape check in Go. More than one, so a few stored URLs
+// the resolver would refuse cannot silence a label's player; bounded, so the
+// pick never reads a whole large roster.
+const labelPlayerCandidates = 10
+
+// labelRosterHasEmbedSQL narrows labelRosterSQL to artists with a non-blank
+// stored Bandcamp URL. Whether the URL can render is decided in Go by
+// utils.IsResolvableBandcampURL, the mirror of the browser-side check, so the
+// rule is not restated in SQL.
+const labelRosterHasEmbedSQL = ` AND NULLIF(TRIM(artists.bandcamp_embed_url), '') IS NOT NULL`
+
+// GetLabelPlayerArtist returns the roster artist whose Bandcamp page the label
+// page plays: the first roster artist in labelRosterOrderBySoonest holding a
+// URL the embed resolver will attempt. An artist with an upcoming show beats
+// one without; among those without, the first by name wins. nil when none of the
+// first labelPlayerCandidates artists with a stored URL qualifies, including for
+// an unknown label, which has no roster.
+func (s *LabelService) GetLabelPlayerArtist(labelID uint) (*contracts.LabelPlayerArtist, error) {
+	if s.db == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+	rows, err := s.readRosterRows(labelID, labelRosterHasEmbedSQL, labelRosterOrderBySoonest, labelPlayerCandidates, 0)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		embedURL := shared.DerefOrEmpty(r.BandcampEmbed)
+		if !utils.IsResolvableBandcampURL(embedURL) {
+			continue
+		}
+		return &contracts.LabelPlayerArtist{
+			ID:               r.ID,
+			Slug:             shared.DerefOrEmpty(r.Slug),
+			Name:             r.Name,
+			BandcampEmbedURL: embedURL,
+			NextShow:         r.nextShow(),
+		}, nil
+	}
+	return nil, nil
+}
+
 // queryRoster runs labelRosterSQL under order. limit 0 reads every row.
 func (s *LabelService) queryRoster(labelID uint, order labelRosterOrder, limit, offset int) ([]*contracts.LabelArtistResponse, error) {
-	query := labelRosterSQL + ` ORDER BY ` + string(order)
+	rows, err := s.readRosterRows(labelID, "", order, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]*contracts.LabelArtistResponse, len(rows))
+	for i, r := range rows {
+		out[i] = &contracts.LabelArtistResponse{
+			ID:                r.ID,
+			Slug:              shared.DerefOrEmpty(r.Slug),
+			Name:              r.Name,
+			City:              r.City,
+			State:             r.State,
+			UpcomingShowCount: r.UpcomingCount,
+			NextShow:          r.nextShow(),
+		}
+	}
+	return out, nil
+}
+
+// readRosterRows runs labelRosterSQL, narrowed by extraWhere (a constant
+// " AND ..." fragment with no placeholders, or ""), under order. limit 0 reads
+// every row.
+func (s *LabelService) readRosterRows(labelID uint, extraWhere string, order labelRosterOrder, limit, offset int) ([]labelRosterArtistRow, error) {
+	query := labelRosterSQL + extraWhere + ` ORDER BY ` + string(order)
 	args := []any{labelID, labelID}
 	if limit > 0 {
 		query += ` LIMIT ? OFFSET ?`
@@ -177,29 +246,21 @@ func (s *LabelService) queryRoster(labelID uint, order labelRosterOrder, limit, 
 	if err := s.db.Raw(query, args...).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("failed to get label roster: %w", err)
 	}
+	return rows, nil
+}
 
-	out := make([]*contracts.LabelArtistResponse, len(rows))
-	for i, r := range rows {
-		artist := &contracts.LabelArtistResponse{
-			ID:                r.ID,
-			Slug:              shared.DerefOrEmpty(r.Slug),
-			Name:              r.Name,
-			City:              r.City,
-			State:             r.State,
-			UpcomingShowCount: r.UpcomingCount,
-		}
-		if r.ShowID != nil {
-			artist.NextShow = &contracts.LabelArtistNextShow{
-				ID:         *r.ShowID,
-				Slug:       shared.DerefOrEmpty(r.ShowSlug),
-				EventDate:  shared.DerefOrEmpty(r.NextShowDate),
-				VenueName:  shared.DerefOrEmpty(r.VenueName),
-				VenueSlug:  shared.DerefOrEmpty(r.VenueSlug),
-				VenueCity:  shared.DerefOrEmpty(r.VenueCity),
-				VenueState: shared.DerefOrEmpty(r.VenueState),
-			}
-		}
-		out[i] = artist
+// nextShow is the row's soonest upcoming show, or nil when it has none.
+func (r labelRosterArtistRow) nextShow() *contracts.LabelArtistNextShow {
+	if r.ShowID == nil {
+		return nil
 	}
-	return out, nil
+	return &contracts.LabelArtistNextShow{
+		ID:         *r.ShowID,
+		Slug:       shared.DerefOrEmpty(r.ShowSlug),
+		EventDate:  shared.DerefOrEmpty(r.NextShowDate),
+		VenueName:  shared.DerefOrEmpty(r.VenueName),
+		VenueSlug:  shared.DerefOrEmpty(r.VenueSlug),
+		VenueCity:  shared.DerefOrEmpty(r.VenueCity),
+		VenueState: shared.DerefOrEmpty(r.VenueState),
+	}
 }

@@ -9,6 +9,7 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
+import { visitorActionAttr } from '@/lib/analytics/visitorActions'
 import {
   canAddOnDevice,
   type CalendarDevice,
@@ -303,7 +304,11 @@ function AddButton({
       return (
         <div className="flex flex-col gap-2">
           <CalendarCardButton asChild className={PRIVATE_LINK_CLASS}>
-            <a href={webcalUrl(feedUrl)} onClick={() => actions.noteOpened('apple')}>
+            <a
+              href={webcalUrl(feedUrl)}
+              onClick={() => actions.noteOpened('apple')}
+              {...visitorActionAttr('calendar_add')}
+            >
               {COPY.addApple}
             </a>
           </CalendarCardButton>
@@ -325,6 +330,7 @@ function AddButton({
             target="_blank"
             rel="noopener noreferrer"
             onClick={() => actions.noteOpened(row)}
+            {...visitorActionAttr('calendar_add')}
           >
             {row === 'outlook_com' ? COPY.outlookCom : COPY.outlookWork}
           </a>

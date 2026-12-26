@@ -7,6 +7,7 @@ import (
 // Venue error codes
 const (
 	CodeVenueNotFound     = "VENUE_NOT_FOUND"
+	CodeVenueExists       = "VENUE_EXISTS"
 	CodeVenueHasShows     = "VENUE_HAS_SHOWS"
 	CodeVenueMergeInvalid = "VENUE_MERGE_INVALID"
 )
@@ -39,6 +40,15 @@ func ErrVenueNotFound(venueID uint) *VenueError {
 		Code:    CodeVenueNotFound,
 		Message: "Venue not found",
 		VenueID: venueID,
+	}
+}
+
+// ErrVenueExists creates the refusal for a venue whose name is taken in its
+// city. Message is caller-facing.
+func ErrVenueExists(name, city string) *VenueError {
+	return &VenueError{
+		Code:    CodeVenueExists,
+		Message: fmt.Sprintf("venue with name '%s' already exists in %s", name, city),
 	}
 }
 
