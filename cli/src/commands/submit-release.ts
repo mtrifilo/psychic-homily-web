@@ -3,6 +3,8 @@ import type { EnvironmentConfig } from "../lib/types";
 import { validateRelease, isNonEmptyString } from "../lib/schemas";
 import {
   checkDuplicate,
+  classifyAction,
+  compareFields,
   type DuplicateCheckResult,
   type FieldComparison,
 } from "../lib/duplicates";
@@ -10,6 +12,11 @@ import { TagResolver, formatTagsPreview, formatFuzzyWarning } from "../lib/tags"
 import type { TagInput, ResolvedTag } from "../lib/tags";
 import { resolveAndLinkReleaseLabel, warnIfPlaceholderLabel } from "../lib/labels";
 import { isPlaceholderArtistName, resolvableByName } from "../lib/placeholderArtists";
+import {
+  findUncreditedMatch,
+  mayBeSameRelease,
+  type CatalogRelease,
+} from "../lib/uncreditedReleaseDuplicates";
 import * as display from "../lib/display";
 import { dim } from "../lib/ansi";
 
@@ -64,6 +71,8 @@ interface ReleaseAction {
   resolvedArtists: ResolvedArtist[];
   unresolvedArtists: string[];
   validationErrors?: string[];
+  /** Why a valid release is not submitted. Set only with action "skip". */
+  refusal?: string;
 }
 
 export interface SubmitResult {
@@ -137,12 +146,106 @@ async function resolveArtist(
   }
 }
 
-/** Plan release actions: validate, check duplicates, resolve artists. */
+/** Whether every credit is a placeholder, so the release is created with no artist. */
+function creditsOnlyPlaceholders(
+  action: Pick<ReleaseAction, "resolvedArtists" | "unresolvedArtists">,
+): boolean {
+  return (
+    action.resolvedArtists.length === 0 &&
+    action.unresolvedArtists.length > 0 &&
+    action.unresolvedArtists.every(isPlaceholderArtistName)
+  );
+}
+
+/** The fields GET /releases/{id} returns that a re-submit may fill in when empty. */
+const UNCREDITED_UPDATE_FIELDS = ["release_type", "release_year", "release_date", "description"];
+
+const NEEDS_DIFFERENT_FACT =
+  "Without an artist, only a label or year that both releases state, and that differs, tells them apart.";
+
+function describeCatalogRelease(release: CatalogRelease): string {
+  const facts = [
+    release.artists?.length ? `by ${release.artists.map((a) => a.name).join(", ")}` : "no artist",
+    release.labels?.length
+      ? `label ${release.labels.map((l) => l.name).join(", ")}`
+      : "no label",
+    release.release_year ? `year ${release.release_year}` : "no year",
+  ];
+  return `"${release.title}" (ID: ${release.id}; ${facts.join("; ")})`;
+}
+
+/**
+ * Decide what to do with a release that credits only placeholders.
+ * `earlier` holds the ones this run already plans to create, which the catalog
+ * does not have yet.
+ */
+async function planUncredited(
+  client: APIClient,
+  release: ReleaseInput,
+  earlier: ReleaseInput[],
+): Promise<Pick<ReleaseAction, "action" | "dupCheck" | "refusal">> {
+  const refuse = (refusal: string) => ({
+    action: "skip" as const,
+    dupCheck: { action: "skip" as const, match: "none" as const, fields: [], confidence: 0 },
+    refusal,
+  });
+
+  if (earlier.some((other) => mayBeSameRelease(release, other))) {
+    return refuse(
+      "possible duplicate of an earlier release in this input with the same title. " +
+        NEEDS_DIFFERENT_FACT,
+    );
+  }
+
+  let match;
+  try {
+    match = await findUncreditedMatch(client, release);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Unknown error";
+    return refuse(`could not check for duplicates: ${message}`);
+  }
+
+  switch (match.kind) {
+    case "none":
+      return {
+        action: "create",
+        dupCheck: { action: "create", match: "none", fields: [], confidence: 0 },
+      };
+    case "possible":
+      return refuse(
+        `possible duplicate of ${match.releases.map(describeCatalogRelease).join(", ")}. ` +
+          NEEDS_DIFFERENT_FACT,
+      );
+    case "same": {
+      const fields = compareFields(
+        match.release as unknown as Record<string, unknown>,
+        release as unknown as Record<string, unknown>,
+        UNCREDITED_UPDATE_FIELDS,
+      );
+      const action = classifyAction(1, fields);
+      return {
+        action,
+        dupCheck: {
+          action,
+          match: "exact",
+          existingId: match.release.id,
+          existingSlug: match.release.slug,
+          existingName: match.release.title,
+          fields,
+          confidence: 1,
+        },
+      };
+    }
+  }
+}
+
+/** Plan release actions: validate, resolve artists, check duplicates. */
 export async function planReleases(
   client: APIClient,
   releases: ReleaseInput[],
 ): Promise<ReleaseAction[]> {
   const actions: ReleaseAction[] = [];
+  const uncreditedCreates: ReleaseInput[] = [];
 
   for (const release of releases) {
     // Normalize artists field
@@ -164,13 +267,6 @@ export async function planReleases(
       continue;
     }
 
-    // Check for duplicates using release title
-    const dupCheck = await checkDuplicate(
-      client,
-      "release",
-      release as unknown as Record<string, unknown>,
-    );
-
     // Resolve artists
     const resolvedArtists: ResolvedArtist[] = [];
     const unresolvedArtists: string[] = [];
@@ -188,8 +284,21 @@ export async function planReleases(
       }
     }
 
+    let plan: Pick<ReleaseAction, "action" | "dupCheck" | "refusal">;
+    if (creditsOnlyPlaceholders({ resolvedArtists, unresolvedArtists })) {
+      plan = await planUncredited(client, release, uncreditedCreates);
+      if (plan.action === "create") uncreditedCreates.push(release);
+    } else {
+      const dupCheck = await checkDuplicate(
+        client,
+        "release",
+        release as unknown as Record<string, unknown>,
+      );
+      plan = { action: dupCheck.action, dupCheck };
+    }
+
     // Show labels that will be linked
-    if (release.labels?.length) {
+    if (release.labels?.length && !plan.refusal) {
       for (const label of release.labels) {
         display.info(`Label "${label}" will be linked after create/resolve`);
         warnIfPlaceholderLabel(label);
@@ -198,8 +307,7 @@ export async function planReleases(
 
     actions.push({
       release,
-      action: dupCheck.action,
-      dupCheck,
+      ...plan,
       resolvedArtists,
       unresolvedArtists,
     });
@@ -239,6 +347,12 @@ export function displayPreview(actions: ReleaseAction[], resolvedTags?: Resolved
       continue;
     }
 
+    if (action.refusal) {
+      display.error(`${title} - will not be created: ${action.refusal}`);
+      skips++;
+      continue;
+    }
+
     switch (action.action) {
       case "create": {
         display.success(`CREATE: ${title}`);
@@ -256,17 +370,14 @@ export function displayPreview(actions: ReleaseAction[], resolvedTags?: Resolved
               .join(", "),
           );
         }
-        if (action.unresolvedArtists.length > 0) {
+        if (creditsOnlyPlaceholders(action)) {
+          display.info(
+            `Will be created with no artist: credited only to ${action.unresolvedArtists.join(", ")}`,
+          );
+        } else if (action.unresolvedArtists.length > 0) {
           display.warn(
             `Unresolved artists: ${action.unresolvedArtists.join(", ")}`,
           );
-          // Any other unresolved artist may exist by the time a batch gets here.
-          if (
-            action.resolvedArtists.length === 0 &&
-            action.unresolvedArtists.every(isPlaceholderArtistName)
-          ) {
-            display.warn("--confirm will not create this release: it credits no named artist");
-          }
         }
         if (action.release.external_links?.length) {
           display.kv(
@@ -289,7 +400,7 @@ export function displayPreview(actions: ReleaseAction[], resolvedTags?: Resolved
         for (const field of newFields) {
           display.fieldDiff(field.field, field.existing, field.proposed);
         }
-        if (action.unresolvedArtists.length > 0) {
+        if (action.unresolvedArtists.length > 0 && !creditsOnlyPlaceholders(action)) {
           display.warn(
             `Unresolved artists: ${action.unresolvedArtists.join(", ")}`,
           );
@@ -406,6 +517,12 @@ async function executeActions(
       continue;
     }
 
+    if (action.refusal) {
+      display.error(`Cannot create "${action.release.title}": ${action.refusal}`);
+      errors++;
+      continue;
+    }
+
     const parsedTags = tagResolver
       ? TagResolver.parseTags(action.release.tags as TagInput[] | undefined)
       : [];
@@ -431,8 +548,8 @@ async function executeActions(
     }
 
     if (action.action === "create") {
-      // Need at least one resolved artist
-      if (action.resolvedArtists.length === 0) {
+      // An unresolved real name is a missing artist, not a release without one.
+      if (action.resolvedArtists.length === 0 && !creditsOnlyPlaceholders(action)) {
         display.error(
           `Cannot create "${action.release.title}": no resolved artists`,
         );
