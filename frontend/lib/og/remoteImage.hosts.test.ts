@@ -2,19 +2,23 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { URL as PlatformURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { loadRemoteImage } from './remoteImage'
+import { BLOCKED_HOST_NAMES, BLOCKED_HOST_SUFFIXES, loadRemoteImage } from './remoteImage'
 
 /**
  * The backend's write-time check reads the same table
  * (backend/internal/utils/urlguard/host_spellings_test.go), so a host gets one
- * class on both sides.
+ * class on both sides. The columns are described there, on `hostSpelling`.
  */
 const table = JSON.parse(
   readFileSync(
     join(__dirname, '../../../backend/internal/utils/urlguard/testdata/host_spellings.json'),
     'utf8'
   )
-) as { cases: { group: string; host: string; parsed: string | null; public: boolean }[] }
+) as {
+  blockedNames: string[]
+  blockedSuffixes: string[]
+  cases: { group: string; host: string; parsed: string | null; public: boolean }[]
+}
 
 function parsedHost(parser: typeof URL | typeof PlatformURL, host: string): string | null {
   try {
@@ -33,6 +37,13 @@ function stubFetch(answer: (url: URL) => Response) {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+describe('the blocked names', () => {
+  it('are the backend lists', () => {
+    expect([...BLOCKED_HOST_NAMES].sort()).toEqual([...table.blockedNames].sort())
+    expect([...BLOCKED_HOST_SUFFIXES].sort()).toEqual([...table.blockedSuffixes].sort())
+  })
 })
 
 describe('the shared host spellings', () => {

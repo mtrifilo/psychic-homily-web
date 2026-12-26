@@ -3,6 +3,7 @@ package urlguard
 import (
 	"encoding/binary"
 	"fmt"
+	"math/rand"
 	"net"
 	"net/url"
 	"strconv"
@@ -108,10 +109,16 @@ func dressHost(host string, style *styleBytes) string {
 // read as that address, and CheckLiteralHost refuses every URL that spells it.
 // It parses strings only; nothing is resolved or dialed.
 func FuzzParseHostIP(f *testing.F) {
+	// A plain test run executes the seeds only, so they have to reach every
+	// kind of spelling: a fixed pseudo-random set of choices does.
+	rng := rand.New(rand.NewSource(1))
 	for i := range spellingAddresses {
 		f.Add(uint8(i), []byte{})
-		f.Add(uint8(i), []byte{3, 4, 0, 4, 0, 4, 0, 4, 0, 1})
-		f.Add(uint8(i), []byte{1, 2, 1, 1, 0, 2, 0, 5, 1, 2, 3, 0, 1, 2, 0, 2})
+		for range 200 {
+			choices := make([]byte, 64)
+			rng.Read(choices)
+			f.Add(uint8(i), choices)
+		}
 	}
 	f.Fuzz(func(t *testing.T, which uint8, choices []byte) {
 		want := net.ParseIP(spellingAddresses[int(which)%len(spellingAddresses)])

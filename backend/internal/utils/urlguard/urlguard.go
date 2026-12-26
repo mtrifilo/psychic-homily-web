@@ -98,8 +98,8 @@ func (g *Guard) UseResolver(r Resolver) (restore func()) {
 // address for a name that is internal by construction.
 //
 // The set matches the edge guard's (frontend/lib/og/remoteImage.ts) so the two
-// layers agree on what a "name that is internal on its face" is. Every entry
-// has a row in testdata/host_spellings.json, which both sides' tests read.
+// layers agree on what a "name that is internal on its face" is. The tests of
+// both hold their lists to testdata/host_spellings.json.
 var blockedHostNames = map[string]bool{
 	"localhost":                true,
 	"metadata.google.internal": true,
@@ -194,7 +194,8 @@ func CheckLiteralHost(rawURL, fieldName string) (host string, err error) {
 	return host, nil
 }
 
-// errNotAHost is readHost's answer for a host the URL parser refuses.
+// errNotAHost is readHost's answer for a host it does not accept: one the URL
+// parser refuses, or one of the stricter cases readHost lists.
 var errNotAHost = errors.New("not a host")
 
 // readHost reads u's host as the WHATWG URL parser reads it, because that is
@@ -217,7 +218,7 @@ func readHost(u *url.URL) (host string, ip net.IP, err error) {
 	if strings.HasPrefix(u.Host, "[") {
 		// Brackets hold an IPv6 address without a zone, and nothing else.
 		ip = ParseHostIP(host)
-		if ip == nil || !strings.Contains(host, ":") || strings.Contains(host, "%") {
+		if ip == nil || !strings.Contains(host, ":") {
 			return "", nil, errNotAHost
 		}
 		return host, ip, nil

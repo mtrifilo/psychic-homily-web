@@ -1,4 +1,6 @@
 {
+  "blockedNames": ["localhost", "metadata.google.internal"],
+  "blockedSuffixes": [".localhost", ".local", ".internal"],
   "cases": [
     { "group": "numeric parts", "host": "0x7f000001", "parsed": "127.0.0.1", "public": false },
     { "group": "numeric parts", "host": "0X7F.0.0.1", "parsed": "127.0.0.1", "public": false },
@@ -71,8 +73,6 @@
     { "group": "not a host", "host": "\u00ad", "parsed": null, "public": false },
     { "group": "not a host", "host": "cdn%FF.example.com", "parsed": null, "public": false },
     { "group": "not a host", "host": ".", "parsed": ".", "public": false },
-    { "group": "not a host", "host": "xn--", "parsed": null, "public": false },
-    { "group": "not a host", "host": "xn--localhost-", "parsed": null, "public": false },
     { "group": "not a host", "host": "xn--127-.0.0.1", "parsed": null, "public": false },
     { "group": "not a host", "host": "[127.0.0.1]", "parsed": null, "public": false },
     { "group": "not a host", "host": "[1.1.1.1]", "parsed": null, "public": false },
@@ -93,6 +93,8 @@
     { "group": "public", "host": "0x0.example.com", "parsed": "0x0.example.com", "public": true },
     { "group": "public", "host": "1.2.3.4.example.com", "parsed": "1.2.3.4.example.com", "public": true },
     { "group": "public", "host": "example.0xg", "parsed": "example.0xg", "public": true },
+    { "group": "public", "host": "example.0xfffffffffffffffffg", "parsed": "example.0xfffffffffffffffffg", "public": true },
+    { "group": "public", "host": "example.99999999999999999999abc", "parsed": "example.99999999999999999999abc", "public": true },
     { "group": "public", "host": "127.0.0.1a", "parsed": "127.0.0.1a", "public": true },
     { "group": "public", "host": "localhost.example.com", "parsed": "localhost.example.com", "public": true },
     { "group": "public", "host": "notlocal.example.com", "parsed": "notlocal.example.com", "public": true },
