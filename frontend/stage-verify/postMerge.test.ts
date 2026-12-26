@@ -8,6 +8,7 @@ import { STOP_GRACE_MS } from './entryProcess'
 import { postMerge, type PostMergeDeps } from './postMerge'
 import { releaseTag, renderComment, type RunRecord } from './postMergeComment'
 import { STAGE_CHECK_HEADING } from './repo'
+import { TEST_PLACE_LABEL } from './testLocation'
 
 const MERGE = 'a'.repeat(40)
 const HOST = 'psychic-homily-abc-team.vercel.app'
@@ -53,7 +54,7 @@ function rules(o: { changed: string[]; servedAfter?: number; seedFails?: boolean
 }
 
 function passingRun(role: RunRecord['role'], phase: string, theme: RunRecord['theme'], viewport: RunRecord['viewport'], shot: string): RunRecord {
-  return { role, phase, theme, viewport, pass: true, screenshots: [`${role}-${phase}-${theme}-${viewport}-${shot}.png`, `${role}-${phase}-${theme}-${viewport}-end.png`], steps: [], invariants: [], error: null }
+  return { role, phase, theme, viewport, pass: true, screenshots: [`${role}-${phase}-${theme}-${viewport}-${shot}.png`, `${role}-${phase}-${theme}-${viewport}-end.png`], steps: [], invariants: [], strayPlace: false, error: null }
 }
 
 describe('postMerge', () => {
@@ -86,7 +87,7 @@ describe('postMerge', () => {
       mkdirSync(dir, { recursive: true })
       const runs = [passingRun('visitor', 'checks', 'light', 1440, 'page'), passingRun('visitor', 'checks', 'dark', 1440, 'page')]
       for (const r of runs) for (const s of r.screenshots) writeFileSync(join(dir, s), 'png')
-      writeFileSync(join(dir, 'facts.json'), JSON.stringify({ runs }))
+      writeFileSync(join(dir, 'facts.json'), JSON.stringify({ testLocation: TEST_PLACE_LABEL, runs }))
       return 0
     },
   })
@@ -237,13 +238,34 @@ describe('postMerge', () => {
       const bad = { ...passingRun('user', 'checks', 'light', 1440, 'card'), pass: false }
       const runs = [passingRun('visitor', 'checks', 'light', 1440, 'page'), bad]
       for (const r of runs) for (const f of r.screenshots) writeFileSync(join(dir, f), 'png')
-      writeFileSync(join(dir, 'facts.json'), JSON.stringify({ runs }))
+      writeFileSync(join(dir, 'facts.json'), JSON.stringify({ testLocation: TEST_PLACE_LABEL, runs }))
       return 1
     }
     await postMerge({ ...options, outDir: out }, d)
     const published = readdirSync(join(out, 'publish'))
     expect(published).toContain('venues-venue-page--visitor-checks-light-1440-page.png')
     expect(published.some(f => f.includes('user-checks-light-1440'))).toBe(false)
+  })
+
+  it.each([
+    ['the line names another place', { landmarks: [{ text: 'Showing Sampleton, ZZ (from your location) — change' }] }],
+    ['a run was flagged for another place', { strayPlace: true }],
+  ])('leaves nothing to publish when %s', async (_what, extra) => {
+    const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'] }))
+    const d = deps(shell)
+    const runEntry = d.runEntry
+    d.runEntry = async (name, dir, seed, signal) => {
+      const exit = await runEntry(name, dir, seed, signal)
+      if (name === 'venues.venue-page') writeFileSync(join(dir, 'facts.json'), JSON.stringify({ testLocation: TEST_PLACE_LABEL, runs: [{ ...passingRun('visitor', 'checks', 'light', 1440, 'page'), ...extra }] }))
+      return exit
+    }
+    const r = await postMerge({ ...options, outDir: out }, d)
+    expect(r).toEqual({ exit: 1, comment: null })
+    expect(existsSync(join(out, 'publish'))).toBe(false)
+    expect(existsSync(join(out, 'comment.md'))).toBe(false)
+    expect(logs.some(l => l.startsWith('STOPPED'))).toBe(true)
+    expect(logs.join('\n')).not.toMatch(/Sampleton|gh release create|gh pr comment/)
+    expect(shell.calls.some(c => c.startsWith('go run ./cmd/stage-seed clean --instance z9'))).toBe(true)
   })
 
   it('never cleans the standing instance', async () => {

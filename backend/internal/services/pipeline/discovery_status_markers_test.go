@@ -80,6 +80,15 @@ func TestParseArtistsFromTitle_FeaturingSeparators(t *testing.T) {
 		{"w/", "REZN w/ Lockstep", []string{"REZN", "Lockstep"}},
 		{"featuring, multiple support", "Headliner featuring A, B", []string{"Headliner", "A", "B"}},
 
+		// Letters whose lowercase form has a different byte length.
+		{"longer lowercase before ft.", "ȺȺ ft. B", []string{"ȺȺ", "B"}},
+		{"longer lowercase before with", "ȺȺ with B", []string{"ȺȺ", "B"}},
+		{"shorter lowercase before with", "İstanbul Trio with B", []string{"İstanbul Trio", "B"}},
+		{"shorter lowercase in the support", "A ft. specİal guests B", []string{"A", "specİal guests B"}},
+
+		// The blank keeps the support act out of the headliner's place.
+		{"nothing before the separator", "  ft. B", []string{"", "B"}},
+
 		// Existing behaviour must be preserved.
 		{"comma still wins", "Ovlov, Cusp", []string{"Ovlov", "Cusp"}},
 		{"with separator", "Momma with Been Stellar", []string{"Momma", "Been Stellar"}},

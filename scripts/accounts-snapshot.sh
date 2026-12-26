@@ -66,7 +66,8 @@
 #   - The doc's name carries the UTC date of the read. An existing doc is never
 #     overwritten, and a failed read writes nothing.
 #   - A figure nothing recorded is printed as not_recorded, never as zero.
-#     user_active_days and signup_step_counts may be absent, empty or filled.
+#     user_active_days, signup_step_counts and visitor_action_counts may each be
+#     absent, empty or filled.
 #
 # The weekly table, for scripts: the line WEEKLY_MARKER stands alone directly
 # above a blank line and a Markdown table with one row per complete Monday week,
@@ -74,6 +75,11 @@
 # week_days and window_days are full, partial or none; every other cell is a
 # whole number, not_recorded or too_new. Change the version in the marker when
 # a column is renamed, removed or changes meaning.
+#
+# The visitor actions table follows the same rules under ACTIONS_MARKER, with
+# the same weeks: week_start, two columns per action (the total, and
+# <total>_signed_in, the part of it from signed-in visitors) and week_days. Its
+# figures are whole numbers, or all not_recorded when week_days is none.
 #
 # The final stdout line is the path written.
 #
@@ -107,7 +113,7 @@ CONNECT_TIMEOUT_SECONDS=10
 
 # The queries psql runs, in feed order; each name is also the stem of its TSV.
 SECTIONS=(totals created_per_month recent_accounts marks_per_month active_per_month admin_marks
-  recording weekly activity_now returned calendar_links notifications signup_steps)
+  recording weekly activity_now returned calendar_links notifications signup_steps visitor_actions)
 
 # Complete Monday weeks in the weekly tables.
 WEEKS=12
@@ -116,6 +122,11 @@ WEEKS=12
 WINDOW_DAYS=28
 ACTIVE_DAYS=2
 WEEKLY_MARKER='<!-- accounts-weekly v1 -->'
+ACTIONS_MARKER='<!-- visitor-actions-weekly v1 -->'
+# action:column, one per action the backend records
+# (backend/internal/services/visitoractions; the self-test compares them).
+ACTION_COLUMNS=(ticket_click:ticket_links_clicked music_play:list_players_opened
+  share:pages_shared calendar_add:calendar_adds listen_link_click:listen_links_clicked)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -507,7 +518,8 @@ prelude_sql() {
 SQL
   cat <<'SQL'
 SELECT to_regclass('user_active_days') IS NOT NULL AS has_active_days,
-       to_regclass('signup_step_counts') IS NOT NULL AS has_step_counts \gset
+       to_regclass('signup_step_counts') IS NOT NULL AS has_step_counts,
+       to_regclass('visitor_action_counts') IS NOT NULL AS has_action_counts \gset
 \if :has_active_days
 \set day_rows 'SELECT user_id, day FROM user_active_days'
 \else
@@ -518,6 +530,22 @@ SELECT to_regclass('user_active_days') IS NOT NULL AS has_active_days,
 \else
 \set step_rows 'SELECT NULL::date AS day, NULL::text AS step, NULL::text AS source, NULL::bigint AS count WHERE false'
 \endif
+\if :has_action_counts
+\set action_rows 'SELECT day, action, signed_in, count FROM visitor_action_counts'
+\else
+\set action_rows 'SELECT NULL::date AS day, NULL::text AS action, NULL::boolean AS signed_in, NULL::bigint AS count WHERE false'
+\endif
+SQL
+}
+
+# The complete Monday weeks of the weekly tables, as a periods query.
+complete_weeks_sql() {
+  cat <<'SQL'
+
+  SELECT g.monday::date AS week_start, g.monday::date + 6 AS period_end
+  FROM generate_series(date_trunc('week', :'read_date'::date) - :weeks * interval '1 week',
+                       date_trunc('week', :'read_date'::date) - interval '1 week',
+                       interval '1 week') AS g(monday)
 SQL
 }
 
@@ -615,7 +643,8 @@ SQL
 # Every query is a single SELECT, or a WITH list of SELECTs and one SELECT over
 # it. Admin accounts (users.is_admin) are excluded everywhere but the all_rows
 # and admin columns of totals, admin_marks, the first and last recorded day,
-# and signup_steps, whose table holds no account to test. No personal column
+# and signup_steps and visitor_actions, whose tables hold no account to test (the
+# server leaves admins out of visitor actions as it counts). No personal column
 # (email, username, names, location, free text) is in any select list; email is
 # read only inside the count of plus-addressed accounts.
 section_sql() {
@@ -721,14 +750,18 @@ SELECT 'sign-up steps',
        coalesce(min(day)::text, 'not_recorded'),
        coalesce(max(day)::text, 'not_recorded')
 FROM (:step_rows) s
+UNION ALL
+SELECT 'visitor actions',
+       CASE WHEN count(*) > 0 THEN 'recorded'
+            WHEN :'has_action_counts'::boolean THEN 'not recorded yet (no rows)'
+            ELSE 'not recorded yet (no table)' END,
+       coalesce(min(day)::text, 'not_recorded'),
+       coalesce(max(day)::text, 'not_recorded')
+FROM (:action_rows) v
 SQL
       ;;
     weekly)
-      activity_ctes "
-  SELECT g.monday::date AS week_start, g.monday::date + 6 AS period_end
-  FROM generate_series(date_trunc('week', :'read_date'::date) - :weeks * interval '1 week',
-                       date_trunc('week', :'read_date'::date) - interval '1 week',
-                       interval '1 week') AS g(monday)"
+      activity_ctes "$(complete_weeks_sql)"
       returns_cte
       cat <<'SQL'
 , cohorts AS (
@@ -884,6 +917,30 @@ GROUP BY n.week_start, n.step, n.source, b.first_day, b.last_day
 ORDER BY n.week_start, array_position(ARRAY['started', 'created', 'verified', 'first_mark'], n.step), n.step, n.source
 SQL
       ;;
+    # One row per week, recorded or not. A week without a single action is taken
+    # as not recorded, and the week holding the first recorded day as partial,
+    # because recording can begin in the middle of a day.
+    visitor_actions)
+      printf 'WITH actions AS (:action_rows),\nbounds AS (SELECT min(day) AS first_day, max(day) AS last_day FROM actions),\n'
+      printf 'periods AS (%s)\n' "$(complete_weeks_sql)"
+      printf 'SELECT s.week_start,\n'
+      local pair total
+      for pair in "${ACTION_COLUMNS[@]}"; do
+        total="coalesce(sum(a.count) FILTER (WHERE a.action = '${pair%%:*}'"
+        printf "       CASE WHEN count(a.day) = 0 THEN 'not_recorded' ELSE %s), 0)::text END AS %s,\n" "$total" "${pair#*:}"
+        printf "       CASE WHEN count(a.day) = 0 THEN 'not_recorded' ELSE %s AND a.signed_in), 0)::text END AS %s_signed_in,\n" "$total" "${pair#*:}"
+      done
+      cat <<'SQL'
+       CASE WHEN count(a.day) = 0 THEN 'none'
+            WHEN b.first_day >= s.week_start OR b.last_day < s.period_end THEN 'partial'
+            ELSE 'full' END AS week_days
+FROM periods s
+CROSS JOIN bounds b
+LEFT JOIN actions a ON a.day BETWEEN s.week_start AND s.period_end
+GROUP BY s.week_start, s.period_end, b.first_day, b.last_day
+ORDER BY s.week_start
+SQL
+      ;;
     *) die "internal: no query for section $1" ;;
   esac
 }
@@ -980,14 +1037,18 @@ days_last="$(cell recording 1 last_day)"
 steps_state="$(cell recording 2 state)"
 steps_first="$(cell recording 2 first_day)"
 steps_last="$(cell recording 2 last_day)"
+actions_state="$(cell recording 3 state)"
+actions_first="$(cell recording 3 first_day)"
+actions_last="$(cell recording 3 last_day)"
 window_coverage="$(cell activity_now 1 window_coverage)"
-for value in "$days_state" "$days_first" "$days_last" "$steps_state" "$steps_first" "$steps_last" "$window_coverage"; do
+for value in "$days_state" "$days_first" "$days_last" "$steps_state" "$steps_first" "$steps_last" \
+  "$actions_state" "$actions_first" "$actions_last" "$window_coverage"; do
   [ -n "$value" ] || die "a result lacks a recording state; nothing was written"
 done
 
 write_activity() {
   printf '\n## 7. What is recorded, and since when\n\n'
-  printf 'An active day is a UTC day on which a signed-in account opened the site or the app. Nothing before the first day can be recovered, and the first day may itself be partial. Recording is taken to run from the first day to the last day any account has: a period past the last day is partial or `not_recorded`, but a gap between them cannot be seen here. Purging an account removes its days, so the first day can move later. Sign-up steps are daily totals.\n\n'
+  printf 'An active day is a UTC day on which a signed-in account opened the site or the app. Nothing before the first day can be recovered, and the first day may itself be partial. Recording is taken to run from the first day to the last day any account has: a period past the last day is partial or `not_recorded`, but a gap between them cannot be seen here. Purging an account removes its days, so the first day can move later. Sign-up steps and visitor actions are daily totals.\n\n'
   render_table recording
 
   printf '\n## 8. Weekly sign-ups and activity\n\n'
@@ -1034,6 +1095,23 @@ write_activity() {
     printf 'Complete weeks only. The first recorded day is %s and the last is %s: weeks outside them are not recorded, not zero, and a week that is only partly inside them is `partial`. Between them, a step or source with no row was not counted that week. Steps are daily totals with no account attached, so they cannot follow one person from step to step, and admin accounts cannot be taken out here.\n\n' "$steps_first" "$steps_last"
     render_table signup_steps
   fi
+
+  printf '\n## 14. Visitor actions by week\n\n'
+  printf 'What visitors did on the site, signed in or not, in the same complete weeks as table 8. Each `_signed_in` column is the part of the total beside it that came from signed-in visitors.\n\n'
+  printf -- '- `ticket_links_clicked`: ticket links clicked. A ticket link is shown only when an affiliate partner is set up for its seller or the show is free, so few are shown without a partner.\n'
+  printf -- '- `list_players_opened`: music players opened from a show in a list. Pages that draw their players already open count nothing, and pressing play is never seen.\n'
+  printf -- '- `pages_shared`: a share completed, or the page link copied.\n'
+  printf -- '- `calendar_adds`: a calendar app opened, or a calendar file downloaded. Whether the visitor finished is not known.\n'
+  printf -- '- `listen_links_clicked`: links to Bandcamp or Spotify clicked.\n'
+  printf -- '- `week_days`: `partial` is the week recording began in, or a week after whose last recorded day no action has been recorded, so its totals can be too low; `none` is a week in which no action was recorded at all.\n\n'
+  printf 'These are totals of actions, not of people. Signed-out totals can include scripts. Actions by signed-in admin accounts are not counted.\n\n'
+  if [ "$actions_state" = recorded ]; then
+    printf 'The first recorded day is %s and the last is %s.\n\n' "$actions_first" "$actions_last"
+  else
+    printf '**Visitor actions: %s.**\n\n' "$actions_state"
+  fi
+  printf '%s\n\n' "$ACTIONS_MARKER"
+  render_table visitor_actions
 }
 
 # Called as a plain statement, not inside a condition, so errexit applies to
@@ -1047,7 +1125,7 @@ write_doc() {
   if [ "$TOTALS_ONLY" -eq 1 ]; then
     printf -- '- Totals only: the table with a row per account was not read.\n'
   fi
-  printf -- '- Admin accounts (`users.is_admin`) are left out of every table except the `all_rows` and `admin` columns of the totals, table 6, the first and last recorded days in table 7, and the sign-up steps, which are stored without an account.\n'
+  printf -- '- Admin accounts (`users.is_admin`) are left out of every table except the `all_rows` and `admin` columns of the totals, table 6, the first and last recorded days in table 7, and the sign-up steps, which are stored without an account. Visitor actions are stored without one too, and admin actions are never counted there.\n'
   printf -- '- A mark is a `user_bookmarks` row (a save, follow or bookmark). Dates and months are UTC. Months with no rows are omitted.\n'
   printf -- '- No personal value is selected.\n'
   printf -- '- `not_recorded` means nothing was being recorded, or no day was recorded for any account. It is never a zero.\n'

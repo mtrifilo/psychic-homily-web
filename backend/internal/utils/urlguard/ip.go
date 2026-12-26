@@ -1,6 +1,7 @@
 package urlguard
 
 import (
+	"math"
 	"net"
 	"strconv"
 	"strings"
@@ -117,34 +118,19 @@ func inAnyNet(ip net.IP, nets []*net.IPNet) bool {
 }
 
 // ParseHostIP returns the address a URL host denotes when that host is an IP
-// LITERAL in any form a resolver or a fetch implementation would accept, and nil
-// when the host is a name that needs DNS.
+// LITERAL in any form the URL parser accepts, and nil when it is not one. The
+// host is ASCII, without brackets and without a trailing dot, as readHost passes
+// it. An IPv6 zone id is not part of a URL host, so net.ParseIP's refusal of one
+// stands.
 //
-// It exists because net.ParseIP alone is not a sufficient literal test at a
-// write boundary. net.ParseIP accepts only the canonical dotted quad, but the
-// stored value is later parsed by the WHATWG URL parser in the edge renderer,
-// whose host parser implements inet_aton's grammar: it CANONICALISES the
-// decimal (2130706433), octal (0177.0.0.1), hex (0x7f000001) and short-form
-// (127.1) spellings to 127.0.0.1 before the fetch. Those spellings therefore
-// reach loopback whatever this side calls them.
-//
-// What this buys is determinism and a truthful error, not the bare difference
-// between stored and refused: without it those hosts fall through to the DNS
-// path, where a cgo resolver answers 127.0.0.1 (rejected by address) and the
-// pure-Go resolver fails to look them up. Classifying them here means the
-// verdict does not depend on which resolver the binary was built with.
-//
-// The IPv6 branch drops a zone id (fe80::1%eth0) before parsing, since a zone
-// never changes which range an address belongs to.
+// net.ParseIP alone reads only the canonical dotted quad, but the WHATWG host
+// parser implements inet_aton's grammar: it canonicalises the decimal
+// (2130706433), octal (0177.0.0.1), hex (0x7f000001) and short-form (127.1)
+// spellings to 127.0.0.1. Reading them here gives each the verdict of its
+// address: a public literal passes without a lookup, and a non-public one gets
+// the error that says so.
 func ParseHostIP(host string) net.IP {
-	host = strings.Trim(host, "[]")
-	if host == "" {
-		return nil
-	}
 	if strings.Contains(host, ":") {
-		if i := strings.IndexByte(host, '%'); i >= 0 {
-			host = host[:i]
-		}
 		return net.ParseIP(host)
 	}
 	return parseIPv4Numeric(host)
@@ -155,9 +141,9 @@ func ParseHostIP(host string) net.IP {
 // fills all the remaining low-order bytes. So 127.1 is 127.0.0.1 and
 // 0x7f000001 is the same address again.
 //
-// Returns nil for anything that is not fully numeric, which is every real
-// hostname: a DNS label containing a non-digit fails the per-part parse, so
-// "example.com" and "0x0.example.com" both fall through to the name path.
+// Returns nil for anything that is not an address: a name, which has a
+// non-numeric part ("example.com", "0x0.example.com"), and numeric parts that
+// are too many or too large. readHost tells those two apart.
 func parseIPv4Numeric(host string) net.IP {
 	parts := strings.Split(host, ".")
 	if len(parts) > 4 {
@@ -190,23 +176,43 @@ func parseIPv4Numeric(host string) net.IP {
 
 // parseNumericPart parses one inet_aton part. Base is chosen the way inet_aton
 // chooses it: "0x"/"0X" prefix is hex, a leading zero is octal, otherwise
-// decimal. An explicit base is passed to ParseUint so Go's base-0 underscore
-// grouping ("0x7f_00_00_01") cannot sneak in a form no resolver accepts.
+// decimal. As in the URL parser, a hex prefix with no digits after it is zero.
+// A number too large for 64 bits is still a number, returned as the maximum,
+// which no position in an address can hold.
+//
+// The digits are checked here, not by ParseUint: its base-0 mode would accept
+// underscores, and it reports overflow before it has seen the whole string.
 func parseNumericPart(s string) (uint64, bool) {
 	if s == "" {
 		return 0, false
 	}
-	base := 10
-	digits := s
+	base, alphabet, digits := 10, "0123456789", s
 	switch {
-	case len(s) > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X'):
-		base, digits = 16, s[2:]
+	case len(s) > 1 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X'):
+		base, alphabet, digits = 16, "0123456789abcdefABCDEF", s[2:]
 	case len(s) > 1 && s[0] == '0':
-		base, digits = 8, s[1:]
+		base, alphabet, digits = 8, "01234567", s[1:]
+	}
+	if strings.Trim(digits, alphabet) != "" {
+		return 0, false
+	}
+	if digits == "" {
+		return 0, true
 	}
 	v, err := strconv.ParseUint(digits, base, 64)
 	if err != nil {
-		return 0, false
+		// Only overflow is left once every digit is known to be valid.
+		return math.MaxUint64, true
 	}
 	return v, true
+}
+
+// isNumericLabel reports whether the URL parser counts label as a number: all
+// decimal digits, valid octal or not ("09"), or a parsable numeric part.
+func isNumericLabel(label string) bool {
+	if label != "" && strings.Trim(label, "0123456789") == "" {
+		return true
+	}
+	_, ok := parseNumericPart(label)
+	return ok
 }

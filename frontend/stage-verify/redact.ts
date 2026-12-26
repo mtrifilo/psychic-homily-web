@@ -2,7 +2,7 @@
  * Every string the driver writes to stdout, stderr or the facts file passes
  * through one Redactor. (File names do not: they are built only from step
  * names and path slugs, which allow nothing but [a-z0-9-], and that
- * restriction must stay.) It removes five kinds of secret, in this order:
+ * restriction must stay.) It removes six kinds of secret, in this order:
  *
  *  - literal values registered at run time (the Vercel bypass, a sign-in link
  *    and its token, a local database URL), longest first so a link is never
@@ -14,7 +14,9 @@
  *    the backend's `phcal_` + hex token in any encoding (the app also puts it
  *    percent-encoded into subscribe links), and any path segment after
  *    /feeds/ or the older /calendar/;
- *  - anything shaped like a JWT, registered or not.
+ *  - anything shaped like a JWT, registered or not;
+ *  - a Vercel request id, which starts with the edge region nearest to the
+ *    computer and is printed on Vercel's own error pages.
  *
  * Redaction fails closed: it may remove text that was harmless, never the
  * other way round.
@@ -28,6 +30,10 @@ const ENCODED_ADDRESS_PATTERN = /[A-Za-z0-9._%+-]+(?:@|%40|&#64;|&#x40;|&commat;
 // A JWT is three base64url segments; the first always starts with "eyJ"
 // because it is a JSON object. A truncated token (two segments) is caught too.
 const JWT_PATTERN = /eyJ[A-Za-z0-9_-]{4,}(?:\.[A-Za-z0-9_-]*){1,2}/g
+
+// "abc1::xyz9::k2x7p-1700000000000-0123456789ab": regions, joined by one colon
+// or two, then the request.
+const EDGE_ID_PATTERN = /\b[a-z]{3}\d(?::[a-z]{3}\d)*(?:::[a-z0-9-]+)+/gi
 
 const SENSITIVE_PARAM = /token|code|secret|key|password|bypass|signature|sig|auth|session|jwt/i
 
@@ -61,6 +67,7 @@ export class Redactor {
     out = out.replace(FEED_TOKEN_PATTERN, '<key>')
     out = out.replace(FEED_KEY_PATTERN, '/$1/<key>')
     out = out.replace(JWT_PATTERN, '<token>')
+    out = out.replace(EDGE_ID_PATTERN, '<edge id>')
     return out
   }
 

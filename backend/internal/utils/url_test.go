@@ -111,6 +111,35 @@ func TestValidateHTTPURL(t *testing.T) {
 			errSubstr: "host",
 		},
 		{
+			name:      "port with no host",
+			input:     "https://:80",
+			wantErr:   true,
+			errSubstr: "host",
+		},
+		{
+			name:      "colons with no host",
+			input:     "https://::80",
+			wantErr:   true,
+			errSubstr: "host",
+		},
+		{
+			name:      "unbracketed IPv6",
+			input:     "https://2606:2800::1/x",
+			wantErr:   true,
+			errSubstr: "host",
+		},
+		{
+			name:      "two ports",
+			input:     "https://example.com:80:80/x",
+			wantErr:   true,
+			errSubstr: "host",
+		},
+		{
+			name:    "bracketed IPv6 with port",
+			input:   "https://[2606:2800::1]:80/",
+			wantErr: false,
+		},
+		{
 			name:    "empty scheme with host-like value",
 			input:   "://example.com",
 			wantErr: true,
