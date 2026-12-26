@@ -156,18 +156,26 @@ export async function processBatch(
   confirm: boolean,
   showOptions: SubmitShowsOptions = {},
 ): Promise<BatchResult> {
-  const groups = groupByType(items);
+  const invalid = validateBatchItems(items);
+  const invalidIndices = new Set(invalid.map((ve) => ve.index));
+  const groups = groupByType(items.filter((_, index) => !invalidIndices.has(index)));
   const client = new APIClient(env);
   const result: BatchResult = {
     groups: [],
-    totalProcessed: 0,
+    totalProcessed: invalid.length,
     totalCreated: 0,
     totalUpdated: 0,
     totalSkipped: 0,
-    totalErrors: 0,
+    totalErrors: invalid.length,
   };
 
+  // An item with no usable entity_type belongs to no group. It may have been
+  // meant as an artist, so nothing that credits its name is written.
   const failed = new FailedItems();
+  for (const { index, error } of invalid) {
+    display.error(`Item #${index + 1}: ${error}`);
+    if (items[index]?.name) failed.addNotCreated("artist", items[index].name);
+  }
   for (const type of PROCESSING_ORDER) {
     const groupItems = groups.get(type)!;
     if (groupItems.length === 0) continue;
@@ -203,7 +211,7 @@ export async function processBatch(
     display.warn("Dry run. Use --confirm to execute.");
   } else if (result.totalCreated > 0 || result.totalUpdated > 0) {
     try {
-      const { artistNames, labelNames } = batchRematchNames(items);
+      const { artistNames, labelNames } = batchRematchNames(items.filter((_, index) => !invalidIndices.has(index)));
       const artistResult =
         artistNames.length > 0
           ? await rematchRadioPlaysChunked(client, { artistNames })
@@ -239,8 +247,7 @@ export async function processBatch(
 
 /**
  * Process a single entity type group using the corresponding submit module.
- * Items naming something in `failed` are errors; lookups that fail here are
- * added to it.
+ * Items `failed` blocks are errors; the names that fail here are added to it.
  */
 async function processGroup(
   client: APIClient,
@@ -415,19 +422,11 @@ export async function runBatch(
     );
   }
 
-  // An item with no usable entity_type belongs to no group, so it is reported
-  // here and the others go on.
-  const invalid = validateBatchItems(items);
-  for (const { index, error } of invalid) display.error(`Item #${index + 1}: ${error}`);
-  if (invalid.length > 0) process.exitCode = 1;
-  const invalidIndices = new Set(invalid.map((ve) => ve.index));
-  items = items.filter((_, index) => !invalidIndices.has(index));
-  if (items.length === 0) return;
-
   display.info(`Batch file contains ${items.length} item(s).`);
 
   // Show what will be processed in which order
-  const groups = groupByType(items);
+  const invalidIndices = new Set(validateBatchItems(items).map((ve) => ve.index));
+  const groups = groupByType(items.filter((_, index) => !invalidIndices.has(index)));
   const activeGroups: string[] = [];
   for (const type of PROCESSING_ORDER) {
     const count = groups.get(type)!.length;
@@ -435,7 +434,7 @@ export async function runBatch(
       activeGroups.push(`${count} ${type}(s)`);
     }
   }
-  display.info(`Processing order: ${activeGroups.join(" -> ")}`);
+  if (activeGroups.length > 0) display.info(`Processing order: ${activeGroups.join(" -> ")}`);
 
   // Process
   const result = await processBatch(items, env, confirm, showOptions);

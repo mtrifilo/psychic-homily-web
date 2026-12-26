@@ -97,11 +97,11 @@ A read (GET) that times out, loses its connection, or gets HTTP 429, 502, 503 or
 
 ### Exit codes
 
-Each item of `ph submit` and `ph batch` stands alone. An invalid or failed item is reported, and the others are still previewed or, with `--confirm`, written. The run exits 1 when any item was invalid or failed, in a dry run too, and 0 otherwise. An item that already exists is not a failure. So exit 1 means "fix or drop the reported items and run those again", not "nothing happened".
+Each item of `ph submit` and `ph batch` stands alone. An invalid or failed item is reported, and the others are still previewed or, with `--confirm`, written. The run exits 1 when any item was invalid or failed, in a dry run too, and 0 otherwise. An item that already exists is not a failure. One failure shows only with `--confirm`: a release none of whose artists is found. The dry run prints them as unresolved, because an artist in the same batch file may still be created. So exit 1 means "fix or drop the reported items and run those again", not "nothing happened".
 
 An existing show whose missing times cannot be filled, a venue whose empty address cannot be filled, and a festival act or venue the API refuses to link are failures too. These print a warning and leave the exit code alone: a tag or label link that could not be applied, and a named artist, label or venue that was not found.
 
-In `ph batch`, a release or festival that names an artist whose own item was invalid or could not be created is an error, because it would be written without that artist. A show still goes on: the API creates its acts by name.
+In `ph batch`, a release or festival that names an artist whose own item was invalid or could not be created is an error, because it would be written without that artist. The same goes for another spelling of that name, unless another item in the file has that exact name. A show still goes on: the API creates its acts by name.
 
 `ph status` exits 1 unless the API answers and accepts the token.
 

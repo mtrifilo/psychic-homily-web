@@ -1,13 +1,10 @@
 import * as display from "./display";
-import { similarityScore } from "./duplicates";
+import { normalizeForComparison, similarityScore } from "./duplicates";
 
 type NamedType = "label" | "artist" | "venue";
 
 /** Types that only credit an artist by id, so one that is missing is left off. */
 const CREDITING_TYPES = ["release", "festival"];
-
-/** The score from which a lookup takes two names for the same one. */
-const SAME_NAME_SCORE = 0.7;
 
 /**
  * The labels, artists and venues of one run that failed, so that no later item
@@ -18,9 +15,14 @@ const SAME_NAME_SCORE = 0.7;
  *   naming it is blocked.
  * - An artist that was not created blocks the types that credit it. A show
  *   still goes on, because the API creates its acts by name.
+ *
+ * Another spelling of a failed name is blocked too, unless it is the name of
+ * another item of the run. Pass every group through `clear`, in order: that is
+ * how those names are known.
  */
 export class FailedItems {
   private failed: { type: string; name: string; creditsOnly: boolean }[] = [];
+  private named = new Set<string>();
 
   addFailedLookup(type: string, name: unknown): void {
     this.failed.push({ type, name: String(name ?? ""), creditsOnly: false });
@@ -30,35 +32,55 @@ export class FailedItems {
     this.failed.push({ type, name: String(name ?? ""), creditsOnly: true });
   }
 
-  private blocks(itemType: string, type: NamedType, name: string): boolean {
-    return this.failed.some(
-      (f) =>
-        f.type === type &&
-        (!f.creditsOnly || CREDITING_TYPES.includes(itemType)) &&
-        similarityScore(f.name, name) >= SAME_NAME_SCORE,
-    );
-  }
-
-  /** The items that name nothing in this set; each of the others is reported as an error. */
+  /** The items that name nothing that failed; each of the others is reported as an error. */
   clear(type: string, items: Record<string, unknown>[]): Record<string, unknown>[] {
+    for (const item of items) if (item.name) this.named.add(key(type, item.name));
     return items.filter((item) => {
-      const blocker = references(item).find(([t, name]) => this.blocks(type, t, name));
-      if (!blocker) return true;
-      const name = item.name ?? item.title ?? item.event_date ?? "(unnamed)";
-      display.error(`${type} "${name}" not submitted: the ${blocker[0]} "${blocker[1]}" it names failed earlier in this run`);
-      this.addFailedLookup(type, name);
-      return false;
+      for (const [refType, ref] of references(item)) {
+        const failedName = this.failedNameOf(type, refType, ref);
+        if (failedName === undefined) continue;
+        const name = item.name ?? item.title ?? item.event_date ?? "(unnamed)";
+        const failure = failedName === ref ? "it names" : `it names may be "${failedName}", which`;
+        display.error(`${type} "${name}" not submitted: the ${refType} "${ref}" ${failure} failed earlier in this run`);
+        this.addFailedLookup(type, name);
+        return false;
+      }
+      return true;
     });
   }
+
+  /** The failed name that `ref` states or may mean, if it blocks this type of item. */
+  private failedNameOf(itemType: string, type: NamedType, ref: string): string | undefined {
+    const blocking = this.failed.filter(
+      (f) => f.type === type && f.name.trim() && (!f.creditsOnly || CREDITING_TYPES.includes(itemType)),
+    );
+    const exact = blocking.find((f) => key(type, f.name) === key(type, ref));
+    if (exact || this.named.has(key(type, ref))) return exact?.name;
+    return blocking.find((f) => maySpellSameName(f.name, ref))?.name;
+  }
+}
+
+function key(type: string, name: unknown): string {
+  return `${type}:${normalizeForComparison(String(name))}`;
+}
+
+/**
+ * A lookup may take one of these names for the other: they are as similar as an
+ * artist search result has to be, or one is whole inside the other, which is
+ * enough when a release credits its artists.
+ */
+function maySpellSameName(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((name) => ` ${normalizeForComparison(name)} `);
+  return x.includes(y) || y.includes(x) || similarityScore(a, b) >= 0.7;
 }
 
 /** Every label, artist and venue an item names. A text-only act is not an artist. */
 function references(item: Record<string, unknown>): [NamedType, string][] {
   const list = (type: NamedType, value: unknown): [NamedType, string][] =>
     (Array.isArray(value) ? value : [value]).flatMap((entry): [NamedType, string][] => {
-      if (typeof entry === "string") return entry ? [[type, entry]] : [];
       const named = entry as { name?: unknown; text_only?: unknown } | null | undefined;
-      return typeof named?.name === "string" && !named.text_only ? [[type, named.name]] : [];
+      const name = entry && typeof entry === "object" ? (named?.text_only ? "" : named?.name) : entry;
+      return name ? [[type, String(name)]] : [];
     });
   return [
     ...list("label", item.label),

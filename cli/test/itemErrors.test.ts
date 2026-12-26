@@ -105,6 +105,40 @@ describe("one invalid item", () => {
   });
 });
 
+describe("an item with a malformed field", () => {
+  const good: Record<string, object> = {
+    label: { name: "Good Label" },
+    artist: { name: "Good Artist" },
+    venue: { name: "Good Hall", city: "Phoenix", state: "AZ" },
+    release: { title: "Good Release", artists: ["Known"] },
+    festival: festival(),
+    show: show("Act"),
+  };
+  const bad: [string, object][] = [
+    ...Object.keys(good).flatMap((type): [string, object][] => [
+      [type, { tags: "rock" }],
+      [type, { tags: [null] }],
+      [type, { tags: [{ category: "genre" }] }],
+    ]),
+    ["show", { artists: ["Act"] }],
+    ["show", { venues: [{ city: "Phoenix" }] }],
+    ["festival", { artists: { a: 1 } }],
+    ["festival", { venues: "Good Hall" }],
+    ["release", { external_links: "https://x.example" }],
+    ["release", { external_links: [null] }],
+    ["label", { artists: "Anika, Dunes" }],
+  ];
+  test.each(bad)("%s %j does not stop the others", async (type, field) => {
+    reads["/artists/search"] = { artists: [{ id: 5, name: "Known", slug: "known" }] };
+    const items = [
+      { entity_type: type, ...good[type], ...field },
+      ...Object.entries(good).map(([entity_type, item]) => ({ entity_type, ...item })),
+    ] as Items;
+    expect(await processBatch(items, ENV, true)).toMatchObject({ totalErrors: 1, totalCreated: 6 });
+    await processBatch(items, ENV, false);
+  });
+});
+
 describe("a batch item that names an artist missing after an error", () => {
   const dependents: Items = [
     { entity_type: "release", title: "Split", artists: ["Known", "Bee Band"] },
@@ -117,13 +151,15 @@ describe("a batch item that names an artist missing after an error", () => {
 
   test.each([
     ["was refused by the API", { name: "The Bee Band" }, ["POST /admin/artists The Bee Band"]],
-    ["failed validation", { name: ["The Bee Band"] }, []],
+    ["failed validation", { name: "The Bee Band", tags: "rock" }, []],
+    ["has an unknown entity_type", { entity_type: "artists", name: "The Bee Band" }, []],
+    ["is a longer spelling", { name: "Bee Band with The Orchestra of Phoenix", tags: "rock" }, []],
   ])("release and festival are errors when its item %s, and the show goes on", async (_why, artist, tried) => {
     refused = (request) => request === "POST /admin/artists The Bee Band";
     const result = await processBatch([{ entity_type: "artist", ...artist }, ...dependents], ENV, true);
     expect(result).toMatchObject({ totalErrors: 3, totalCreated: 1 });
     expect(writes).toEqual([...tried, "POST /shows"]);
-    expect(stderr).toContain('release "Split" not submitted: the artist "Bee Band" it names failed earlier in this run');
+    expect(stderr).toContain('release "Split" not submitted: the artist "Bee Band" it names may be "');
   });
 
   test("everything goes on when only an update of the artist failed", async () => {
@@ -133,6 +169,18 @@ describe("a batch item that names an artist missing after an error", () => {
     const result = await processBatch([artist, ...dependents], ENV, true);
     expect(writes[0]).toBe("PATCH /admin/artists/7");
     expect(result).toMatchObject({ totalErrors: 1, totalCreated: 3 });
+  });
+
+  test("a similar name that another item of the run has is not blocked", async () => {
+    refused = (request) => request === "POST /admin/artists The Bee Band";
+    const artists = [{ entity_type: "artist", name: "The Bee Band" }, { entity_type: "artist", name: "Bee Band" }];
+    expect(await processBatch([...artists, ...dependents], ENV, true)).toMatchObject({ totalErrors: 1, totalCreated: 4 });
+  });
+
+  test("a name that only starts alike is not blocked", async () => {
+    refused = (request) => request === "POST /admin/artists Bee Gees";
+    const items = [{ entity_type: "artist", name: "Bee Gees" }, ...dependents];
+    expect(await processBatch(items, ENV, true)).toMatchObject({ totalErrors: 1, totalCreated: 3 });
   });
 
   test("a failed lookup blocks another spelling of the name, and not a different name", async () => {
@@ -200,13 +248,14 @@ const runs: [string, number, string[], object[] | null][] = [
   ["submit release the API refuses", 1, ["submit", "release", JSON.stringify([VALID.release]), "--confirm"], null],
   ["batch with one invalid show", 1, ["batch"], [{ entity_type: "show", ...VALID.show }, { entity_type: "show" }]],
   ["batch with one unknown entity_type", 1, ["batch"], [{ entity_type: "widget" }, { entity_type: "artist", ...VALID.artist }]],
+  ["submit label with one bad roster entry", 1, ["submit", "label", JSON.stringify({ name: "L", artists: ["Act", null] })], null],
   ["batch with valid items", 0, ["batch"], [{ entity_type: "artist", ...VALID.artist }]],
 ];
 test.each(runs)("ph %s exits %i", async (_name, expected, args, items) => {
   const server = Bun.serve({
     port: 0,
     fetch: (req) =>
-      req.method === "GET" ? Response.json({}) : Response.json({ message: "refused" }, { status: 422 }),
+      req.method === "GET" ? Response.json({ artists: [{ id: 5, name: "Act", slug: "act" }] }) : Response.json({ message: "refused" }, { status: 422 }),
   });
   const dir = await mkdtemp(join(tmpdir(), "ph-item-errors-"));
   try {
@@ -220,7 +269,8 @@ test.each(runs)("ph %s exits %i", async (_name, expected, args, items) => {
     );
     const output = await new Response(proc.stderr as ReadableStream).text();
     // The valid item of a mixed run is still previewed.
-    if (JSON.stringify([args, items ?? ""]).includes("Act")) expect(output).toMatch(/1 create|1 show would be created|CREATE: R/);
+    if (JSON.stringify([args, items ?? ""]).includes("Act")) expect(output).toMatch(/Summary: |1 show would be created|SKIP: Act/);
+    if (args.includes("--confirm")) expect(output).toContain('Failed to create "R": refused');
     expect(await proc.exited).toBe(expected);
   } finally {
     await server.stop(true);

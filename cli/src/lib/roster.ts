@@ -38,18 +38,16 @@ export interface RosterExpansion {
  *
  * Accepts either a bare name string (`"Anika"`) or a full artist object
  * (`{ name, city, tags, ... }`). The label name is injected as `label` unless
- * the entry already specifies its own (an explicit override wins). Returns null
- * for empty/garbage entries so they're dropped rather than producing a nameless
- * artist. Object entries are passed through even without a `name` so downstream
- * artist validation surfaces the error instead of it disappearing silently.
+ * the entry already specifies its own (an explicit override wins). Any other
+ * entry becomes an artist item with no usable name, so artist validation reports
+ * it instead of it disappearing silently.
  */
 function toArtistItem(
   entry: unknown,
   labelName: string | undefined,
-): RosterItem | null {
+): RosterItem {
   if (typeof entry === "string") {
     const name = entry.trim();
-    if (!name) return null;
     const item: RosterItem = { entity_type: "artist", name };
     if (labelName) item.label = labelName;
     return item;
@@ -65,14 +63,14 @@ function toArtistItem(
     return item;
   }
 
-  return null;
+  return { entity_type: "artist", name: entry };
 }
 
 /**
  * Expand any label items that carry an inline `artists` roster into a flat list
  * of label + artist items. Non-label items, and label items without a roster,
- * pass through unchanged. The `artists` key is always stripped from label items
- * so it never reaches the label API payload.
+ * pass through unchanged. The `artists` key is stripped from label items, except
+ * a malformed one, which label validation refuses.
  */
 export function expandInlineRosters(items: RosterItem[]): RosterExpansion {
   const out: RosterItem[] = [];
@@ -89,15 +87,13 @@ export function expandInlineRosters(items: RosterItem[]): RosterExpansion {
       out.push(labelItem);
 
       for (const entry of roster) {
-        const artistItem = toArtistItem(entry, labelName);
-        if (artistItem) {
-          out.push(artistItem);
-          expandedArtists++;
-        }
+        out.push(toArtistItem(entry, labelName));
+        expandedArtists++;
       }
       expandedLabels++;
-    } else if (isLabel && "artists" in item) {
-      // Empty or non-array `artists` — drop the key so it never hits the label API.
+    } else if (isLabel && "artists" in item && (item.artists == null || Array.isArray(item.artists))) {
+      // An empty roster: drop the key so it never hits the label API. Any other
+      // value stays, and label validation refuses it.
       const { artists: _omit, ...labelItem } = item;
       out.push(labelItem);
     } else {
