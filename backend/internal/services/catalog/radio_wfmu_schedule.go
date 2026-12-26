@@ -249,8 +249,16 @@ func parseWFMUScheduleTable(body []byte) (entries []WFMUScheduleEntry, skipped i
 			for rowspanRemaining[col] > 0 { // skip cols held by a rowspan from above
 				col++
 			}
-			rs := attrInt(cell, "rowspan", 1)
-			cs := attrInt(cell, "colspan", 1)
+			// Without this, the columns of many wide cells would multiply with
+			// the rows below them. The grid is 9 columns wide.
+			if col > maxColspan {
+				if hasClass(cell, "program") {
+					skipped++
+				}
+				continue
+			}
+			rs := spanAttr(cell, "rowspan", maxRowspan)
+			cs := spanAttr(cell, "colspan", maxColspan)
 
 			switch {
 			case hasClass(cell, "hour"):
@@ -394,13 +402,24 @@ func cellChildren(row *html.Node) []*html.Node {
 	return cells
 }
 
-func attrInt(n *html.Node, key string, def int) int {
-	if v := getAttr(n, key); v != "" {
-		if i, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && i > 0 {
-			return i
-		}
+// The HTML standard's limits for a cell's span: a larger number is read as the
+// limit. Each column a cell spans costs a loop step and a map entry in
+// parseWFMUScheduleTable, so maxColspan is also what bounds the work one cell
+// can ask for. A rowspan is only counted down and costs nothing by its size.
+const (
+	maxColspan = 1000
+	maxRowspan = 65534
+)
+
+// spanAttr reads a cell's rowspan or colspan, at most limit. A missing,
+// malformed or non-positive value is 1.
+func spanAttr(cell *html.Node, key string, limit int) int {
+	// Atoi returns the largest int alongside ErrRange, which limit then caps.
+	span, err := strconv.Atoi(strings.TrimSpace(getAttr(cell, key)))
+	if (err != nil && !errors.Is(err, strconv.ErrRange)) || span <= 0 {
+		return 1
 	}
-	return def
+	return min(span, limit)
 }
 
 func textContent(n *html.Node) string {

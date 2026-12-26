@@ -1085,6 +1085,11 @@ func extractPlaylistRows(doc *html.Node) []wfmuPlaylistRow {
 
 // findPlaylistTable finds the main playlist table in the DOM.
 // WFMU uses class="showlist" or id containing "playlist".
+//
+// Marks do not outrank position: the first subtree holding either a marked
+// table or one of 3 or more rows wins. Real pages need that, because their song
+// table is unmarked and the comment form after it is class
+// "playlistcommentsform".
 func findPlaylistTable(n *html.Node) *html.Node {
 	if n == nil {
 		return nil
@@ -1108,8 +1113,8 @@ func findPlaylistTable(n *html.Node) *html.Node {
 		}
 	}
 
-	// If no specifically identified table found, look for any table with
-	// multiple rows containing track-like data (artist/track patterns).
+	// No marked table in this subtree: take its largest one, if any has enough
+	// rows.
 	return findLargestTable(n)
 }
 
