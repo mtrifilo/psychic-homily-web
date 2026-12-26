@@ -567,7 +567,7 @@ func (t *triage) remove(tx *gorm.DB, p *rowPlan, subject *catalogm.Artist) ([]st
 
 // split replaces the joined entity on every bill it is on with its acts, in
 // order, through ShowService.UpdateShowWithRelations, whose find-or-create
-// (FindOrCreateArtistTx) links an existing artist of the same name or creates
+// (FindOrCreateBillArtistTx) links an existing artist of the same name or creates
 // one; each act takes the joined entity's role. The joined entity is then
 // deleted through ArtistService.DeleteArtist.
 func (t *triage) split(tx *gorm.DB, p *rowPlan, subject *catalogm.Artist) ([]string, error) {

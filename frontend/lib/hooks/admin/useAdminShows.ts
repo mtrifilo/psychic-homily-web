@@ -224,6 +224,41 @@ export function useSetShowCancelled() {
 }
 
 /**
+ * Hook for showing or hiding a show's ticket link (admin only).
+ *
+ * `ticketUrl` is the link the admin is looking at. The API refuses the approval
+ * when the show carries another one by then, so the shows are re-read after a
+ * refusal too: the admin needs to see the link that is there now.
+ */
+export function useSetShowTicketLink() {
+  const queryClient = useQueryClient()
+  const invalidateQueries = createInvalidateQueries(queryClient)
+
+  return useMutation({
+    mutationFn: async ({
+      showId,
+      value,
+      ticketUrl,
+    }: {
+      showId: number
+      value: boolean
+      ticketUrl?: string
+    }) => {
+      return apiRequest<ShowResponse>(
+        API_ENDPOINTS.SHOWS.SET_TICKET_LINK(showId),
+        {
+          method: 'POST',
+          body: JSON.stringify({ value, ticket_url: ticketUrl }),
+        }
+      )
+    },
+    onSettled: () => {
+      invalidateQueries.shows()
+    },
+  })
+}
+
+/**
  * Hook for batch approving pending shows (admin only)
  */
 export function useBatchApproveShows() {

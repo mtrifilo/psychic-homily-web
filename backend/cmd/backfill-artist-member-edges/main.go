@@ -24,12 +24,20 @@
 //	go run ./cmd/backfill-artist-member-edges --confirm       # apply + full reconcile
 //	go run ./cmd/backfill-artist-member-edges --limit 20      # sample look-ups (dry-run)
 //	go run ./cmd/backfill-artist-member-edges --env .env.stage
+//
+// With --dump the links come from an unpacked MusicBrainz download instead, and
+// nothing is sent to MusicBrainz; dump.go says how that run differs:
+//
+//	go run ./cmd/backfill-artist-member-edges --dump <dir>    # dry run: prints the plan and its digest
+//	go run ./cmd/backfill-artist-member-edges --dump <dir> --confirm --expect-plan <digest>
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/url"
 	"os"
@@ -37,6 +45,7 @@ import (
 	"syscall"
 
 	"github.com/joho/godotenv"
+	"gorm.io/gorm"
 
 	"psychic-homily-backend/db"
 	"psychic-homily-backend/internal/config"
@@ -45,19 +54,69 @@ import (
 	"psychic-homily-backend/internal/services/pipeline"
 )
 
-var (
+type options struct {
 	confirm bool
 	limit   int
 	envFile string
-)
+	// fromDump is set when --dump was given, even with an empty value.
+	fromDump          bool
+	dumpDir           string
+	expectPlan        string
+	allowManyRemovals bool
+}
+
+// parseOptions reads the command line. The command takes no positional
+// arguments, and one is refused rather than ignored: Go stops reading flags at
+// the first, so a stray word, or a --dump whose dashes were mangled, would
+// otherwise turn a run over a download into a live run against MusicBrainz.
+func parseOptions(name string, args []string) (options, error) {
+	var opts options
+	flags := flag.NewFlagSet(name, flag.ExitOnError)
+	flags.BoolVar(&opts.confirm, "confirm", false, "Apply changes (default: dry-run only)")
+	flags.IntVar(&opts.limit, "limit", 0, "Max MBID artists to look up, oldest answer first (0 = all). Partial confirm upserts without stale-reconcile.")
+	flags.StringVar(&opts.envFile, "env", "", "Path to .env file (defaults to .env.development / .env)")
+	flags.StringVar(&opts.dumpDir, "dump", "", "Read the links from this unpacked MusicBrainz download (the directory that holds SCHEMA_SEQUENCE and mbdump/) and never call MusicBrainz")
+	flags.StringVar(&opts.expectPlan, "expect-plan", "", "With --dump --confirm: the plan digest the reviewed dry run printed")
+	flags.BoolVar(&opts.allowManyRemovals, "allow-many-removals", false, "With --dump --confirm: accept a plan that removes more links than the limit")
+	if err := flags.Parse(args); err != nil {
+		return options{}, err
+	}
+	flags.Visit(func(f *flag.Flag) { opts.fromDump = opts.fromDump || f.Name == "dump" })
+	if flags.NArg() > 0 {
+		return options{}, fmt.Errorf("unexpected argument %q; any flags after it were not read", flags.Arg(0))
+	}
+	return opts, opts.validate()
+}
+
+// validate refuses flags that do not fit together. An empty --dump, as an
+// unset shell variable gives, is refused and not taken for no --dump.
+func (o options) validate() error {
+	if !o.fromDump {
+		if o.dumpDir != "" || o.expectPlan != "" || o.allowManyRemovals {
+			return errors.New("--expect-plan and --allow-many-removals go with --dump")
+		}
+		return nil
+	}
+	switch {
+	case o.dumpDir == "":
+		return errors.New("--dump needs the directory of an unpacked MusicBrainz download")
+	case o.limit != 0:
+		return errors.New("--limit does not go with --dump, which always plans every artist")
+	case o.confirm && o.expectPlan == "":
+		return errors.New("--confirm with --dump needs --expect-plan <digest from the reviewed dry run>")
+	case !o.confirm && (o.expectPlan != "" || o.allowManyRemovals):
+		return errors.New("--expect-plan and --allow-many-removals go with --confirm; a dry run writes nothing")
+	}
+	return nil
+}
 
 func main() {
-	flag.BoolVar(&confirm, "confirm", false, "Apply changes (default: dry-run only)")
-	flag.IntVar(&limit, "limit", 0, "Max MBID artists to look up, oldest answer first (0 = all). Partial confirm upserts without stale-reconcile.")
-	flag.StringVar(&envFile, "env", "", "Path to .env file (defaults to .env.development / .env)")
-	flag.Parse()
+	opts, err := parseOptions(os.Args[0], os.Args[1:])
+	if err != nil {
+		log.Fatal(err)
+	}
 
-	loadEnv()
+	loadEnv(opts.envFile)
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -66,16 +125,32 @@ func main() {
 	if err := db.Connect(cfg); err != nil {
 		log.Fatalf("connect db: %v", err)
 	}
-	database := db.GetDB()
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	target := fmt.Sprintf("ENVIRONMENT=%q  db=%s", os.Getenv(config.EnvEnvironment), redactDBHost(cfg.Database.URL))
+	if err := run(ctx, db.GetDB(), target, opts, os.Stdout); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// run writes the --dump report to w; a run against MusicBrainz prints to stdout.
+func run(ctx context.Context, database *gorm.DB, target string, opts options, w io.Writer) error {
+	if opts.fromDump {
+		return runFromDump(ctx, database, target, opts, w)
+	}
+	return runFromMusicBrainz(ctx, database, target, opts)
+}
+
+func runFromMusicBrainz(ctx context.Context, database *gorm.DB, target string, opts options) error {
 	mode := "DRY RUN"
-	if confirm {
+	if opts.confirm {
 		mode = "LIVE"
 	}
 	fmt.Printf("=== Artist Member / Side-Project Edges from MusicBrainz (%s) — PSY-1382 ===\n", mode)
-	fmt.Printf("Target: ENVIRONMENT=%q  db=%s\n", os.Getenv(config.EnvEnvironment), redactDBHost(cfg.Database.URL))
-	if limit > 0 {
-		fmt.Printf("Limit: %d artists (lookup); peer resolution uses full MBID map\n", limit)
+	fmt.Printf("Target: %s\n", target)
+	if opts.limit > 0 {
+		fmt.Printf("Limit: %d artists (lookup); peer resolution uses full MBID map\n", opts.limit)
 	}
 	fmt.Println()
 
@@ -84,15 +159,12 @@ func main() {
 	// the plain client because its send-once lookups use the client as given.
 	svc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(pipeline.NewMusicBrainzClient()))
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
 	result, err := svc.DeriveMusicBrainzArtistRelsWithOptions(ctx, catalog.MusicBrainzArtistRelsOptions{
-		Limit:  limit,
-		DryRun: !confirm,
+		Limit:  opts.limit,
+		DryRun: !opts.confirm,
 	})
 	if err != nil {
-		log.Fatalf("derive: %v", err)
+		return fmt.Errorf("derive: %w", err)
 	}
 
 	fmt.Printf("Artists scanned:       %d\n", result.ArtistsScanned)
@@ -109,12 +181,13 @@ func main() {
 	fmt.Printf("Peers skipped:         %d\n", result.PeersSkipped)
 	fmt.Printf("member_of upserted:    %d\n", result.MemberOfUpserted)
 	fmt.Printf("side_project upserted: %d\n", result.SideProjectUpserted)
-	if !confirm {
+	if !opts.confirm {
 		fmt.Println("\nDry-run only — re-run with --confirm to write.")
 	}
+	return nil
 }
 
-func loadEnv() {
+func loadEnv(envFile string) {
 	if envFile != "" {
 		if err := godotenv.Load(envFile); err != nil {
 			log.Fatalf("load env file %s: %v", envFile, err)

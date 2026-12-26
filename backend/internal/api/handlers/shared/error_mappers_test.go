@@ -215,6 +215,7 @@ func TestMapArtistError_CodeToStatus(t *testing.T) {
 		{"alias exists", apperrors.ErrArtistAliasExists("alias 'x' already exists"), 409},
 		{"has shows", apperrors.ErrArtistHasShows(7, 3), 409},
 		{"merge self", apperrors.ErrArtistMergeSelf(), 422},
+		{"placeholder name", apperrors.ErrArtistPlaceholderName("TBA"), 422},
 		{"relationship not found", apperrors.ErrArtistRelationshipNotFound(), 404},
 		{"relationship vote not found", apperrors.ErrArtistRelationshipVoteNotFound(), 404},
 		// 422 rather than 403: no caller, admin included, may vote on a computed link.

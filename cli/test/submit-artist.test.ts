@@ -128,6 +128,43 @@ function createMockClient(overrides?: {
 // -- submitArtists tests --
 
 describe("submitArtists", () => {
+  test("a placeholder on a roster is neither created nor linked, and the rest of the roster is", async () => {
+    const posts: Array<{ path: string; body: unknown }> = [];
+    const searched: string[] = [];
+    const client = createMockClient({
+      get: mock((path: string, params?: Record<string, string>) => {
+        if (path === "/labels/search") {
+          return Promise.resolve({ labels: [{ id: 7, name: "Matador Records", slug: "matador-records" }] });
+        }
+        searched.push(params?.q ?? "");
+        return Promise.resolve({ artists: [{ id: 2727, name: "Various Artists", slug: "various-artists" }] });
+      }),
+      post: mock((path: string, body?: unknown) => {
+        posts.push({ path, body });
+        return Promise.resolve(path === "/admin/artists" ? { artist: { id: 99, name: "Yo La Tengo" } } : {});
+      }),
+    });
+
+    const results = await submitArtists(
+      client,
+      [
+        { name: "Various Artists", label: "Matador Records" },
+        { name: "Yo La Tengo", label: "Matador Records" },
+        { name: "Various Artist", label: "Matador Records" },
+      ],
+      { confirm: true },
+    );
+
+    expect(results.map((r) => [r.name, r.action])).toEqual([
+      ["Yo La Tengo", "created"],
+      ["Various Artist", "created"],
+      ["Various Artists", "skipped"],
+    ]);
+    expect(searched).not.toContain("Various Artists");
+    expect(JSON.stringify(posts)).not.toContain("2727");
+    expect(posts.filter((p) => p.path === "/admin/labels/7/artists")).toHaveLength(2);
+  });
+
   test("single artist create — no duplicate found", async () => {
     const postFn = mock(() =>
       Promise.resolve({ artist: { id: 42, name: "Nina Hagen" } }),

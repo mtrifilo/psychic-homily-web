@@ -207,6 +207,7 @@ var showAddressableRoutes = map[string]showRouteDisposition{
 	// Admin.
 	"POST /admin/shows/{show_id}/approve":                       adminOnly,
 	"POST /admin/shows/{show_id}/reject":                        adminOnly,
+	"POST /admin/shows/{show_id}/ticket-link":                   adminOnly,
 	"POST /admin/pipeline/enrichment/trigger/{show_id}":         adminOnly,
 	"GET /admin/pending-edits/entity/{entity_type}/{entity_id}": adminOnly,
 	// The source registry's read; its entity_type enum is venue and label.

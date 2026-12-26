@@ -28,6 +28,7 @@ export {
   useApproveShow,
   useRejectShow,
   useSetShowSoldOut,
+  useSetShowTicketLink,
   useSetShowCancelled,
   useBatchApproveShows,
   useBatchRejectShows,
