@@ -13,11 +13,22 @@ var (
 	artistArtistTable   = table{name: "l_artist_artist", columns: 9}
 	linkTable           = table{name: "link", columns: 11}
 	linkTypeTable       = table{name: "link_type", columns: 16}
+
+	releaseGroupTable         = table{name: "release_group", columns: 8}
+	releaseGroupRedirectTable = table{name: "release_group_gid_redirect", columns: 3}
+	releaseTable              = table{name: "release", columns: 14}
+	releaseStatusTable        = table{name: "release_status", columns: 6}
+	releaseLabelTable         = table{name: "release_label", columns: 5}
+	labelTable                = table{name: "label", columns: 16}
+	labelTypeTable            = table{name: "label_type", columns: 6}
+	artistCreditTable         = table{name: "artist_credit", columns: 7}
+	artistCreditNameTable     = table{name: "artist_credit_name", columns: 5}
 )
 
 const (
-	artistID  = 0
-	artistGID = 1
+	artistID   = 0
+	artistGID  = 1
+	artistName = 2
 
 	artistRedirectGID   = 0
 	artistRedirectNewID = 1
@@ -32,4 +43,39 @@ const (
 
 	linkTypeID  = 0
 	linkTypeGID = 3
+
+	releaseGroupID  = 0
+	releaseGroupGID = 1
+
+	releaseGroupRedirectGID   = 0
+	releaseGroupRedirectNewID = 1
+
+	releaseID           = 0
+	releaseGID          = 1
+	releaseName         = 2
+	releaseArtistCredit = 3
+	releaseReleaseGroup = 4
+	releaseStatus       = 5
+
+	releaseLabelRelease       = 1
+	releaseLabelLabel         = 2
+	releaseLabelCatalogNumber = 3
+
+	labelID      = 0
+	labelGID     = 1
+	labelName    = 2
+	labelType    = 10
+	labelComment = 12
+
+	artistCreditID          = 0
+	artistCreditArtistCount = 2
+
+	artistCreditNameCredit   = 0
+	artistCreditNamePosition = 1
+	artistCreditNameArtist   = 2
+	artistCreditNameName     = 3
+
+	// The tables that only name a status or a type have these in common.
+	kindID   = 0
+	kindName = 1
 )
