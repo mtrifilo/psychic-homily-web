@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -47,6 +48,9 @@ var facts = mbdumptest.Dump{
 		{Kind: mbdumptest.Married, A: 1, B: 4},
 	},
 }
+
+// beforeExport is earlier than the fixture's export time.
+var beforeExport = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
 // musicBrainz answers artist lookups from facts in place of the network, and
 // records what was asked.
@@ -222,6 +226,7 @@ func TestFromDump(t *testing.T) {
 			a, b := artist(t, db, fmt.Sprintf("Old A%d", i), ""), artist(t, db, fmt.Sprintf("Old B%d", i), "")
 			require.NoError(t, db.Create(&catalogm.ArtistRelationship{
 				SourceArtistID: a, TargetArtistID: b, RelationshipType: catalogm.RelationshipTypeMemberOf, Score: 1, AutoDerived: true,
+				CreatedAt: beforeExport,
 			}).Error)
 		}
 		return mbdumptest.Write(t, facts)
@@ -235,6 +240,15 @@ func TestFromDump(t *testing.T) {
 		assert.Regexp(t, `Links to remove: 1\n  member_of +Old A0 \(\d+\) / Old B0 \(\d+\)\n`, report)
 		assert.Contains(t, report, "--confirm --expect-plan "+digest+"\n")
 		assert.Equal(t, before, links(t, db))
+	})
+
+	t.Run("the dry run marks a removal of a link newer than the download", func(t *testing.T) {
+		dir := stored(t, 2)
+		require.NoError(t, db.Exec(`UPDATE artist_relationships SET created_at = '2026-12-19'
+			WHERE source_artist_id = (SELECT id FROM artists WHERE name = 'Old A1')`).Error)
+		report, _ := dryRun(t, db, dir)
+		assert.Regexp(t, `Old B0 \(\d+\)\n`, report)
+		assert.Regexp(t, `Old B1 \(\d+\)  STORED AFTER THIS DOWNLOAD WAS MADE, on 2026-12-19\n`, report)
 	})
 
 	t.Run("confirm refuses a plan that is no longer the reviewed one", func(t *testing.T) {
@@ -294,6 +308,9 @@ func TestOptionsValidate(t *testing.T) {
 		{"a digest without --dump", options{confirm: true, expectPlan: "x"}, "go with --dump"},
 		{"the removal flag without --dump", options{confirm: true, allowManyRemovals: true}, "go with --dump"},
 		{"a limit", options{fromDump: true, dumpDir: "d", limit: 5}, "--limit does not go with --dump"},
+		{"a stray word before --dump", options{confirm: true, args: []string{"true", "--dump", "d"}}, "--dump included, were not read"},
+		{"a stray word before -dump=d", options{args: []string{"x", "-dump=d"}}, "--dump included, were not read"},
+		{"a stray word without --dump", options{args: []string{"dump"}}, ""},
 		{"a stray argument", options{fromDump: true, dumpDir: "d", args: []string{"x"}}, `unexpected argument "x"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -42,6 +42,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/joho/godotenv"
@@ -67,10 +68,17 @@ type options struct {
 	args              []string
 }
 
-// validate refuses flags that do not fit together. An empty --dump, as an
-// unset shell variable gives, must never fall back to calling MusicBrainz.
+// validate refuses flags that do not fit together. A command line that asks for
+// --dump must never fall back to calling MusicBrainz: not with an empty value,
+// as an unset shell variable gives, and not when a stray word before the flag
+// ends Go's flag parsing.
 func (o options) validate() error {
 	if !o.fromDump {
+		for _, arg := range o.args {
+			if name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "="); name == "dump" && strings.HasPrefix(arg, "-") {
+				return fmt.Errorf("unexpected argument %q; the flags after it, --dump included, were not read", o.args[0])
+			}
+		}
 		if o.expectPlan != "" || o.allowManyRemovals {
 			return errors.New("--expect-plan and --allow-many-removals go with --dump")
 		}

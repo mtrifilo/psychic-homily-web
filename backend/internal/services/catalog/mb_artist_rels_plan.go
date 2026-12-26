@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
+	"github.com/lib/pq"
 	"gorm.io/gorm"
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
@@ -40,6 +42,8 @@ type MBArtistLink struct {
 	// Ended is what a written link will say about the relation; a link that is
 	// removed or kept has it false.
 	Ended bool `json:"ended"`
+	// StoredSince is when a link that is removed or kept was first stored.
+	StoredSince time.Time `json:"stored_since,omitzero"`
 }
 
 // MBArtistRef is one artist whose id the source does not have.
@@ -102,9 +106,9 @@ var ErrMBArtistLinksCommitUnknown = errors.New("the commit failed; the plan may 
 // made, its source records included, is never written, and neither are the
 // artists' last answers, which order the lookups at MusicBrainz itself.
 //
-// Everything runs in one repeatable-read transaction. A link or artist that
-// someone else changes meanwhile either has no part in the plan or makes the
-// write fail, which leaves nothing written.
+// Everything runs in one repeatable-read transaction. When someone else
+// meanwhile changes a link the plan writes, or an artist on one, its
+// MusicBrainz id included, the write fails and leaves nothing written.
 func (s *ArtistRelationshipService) ReviewMusicBrainzArtistLinks(ctx context.Context, opts MBArtistLinkReview) error {
 	if s.db == nil {
 		return fmt.Errorf("database not initialized")
@@ -229,6 +233,11 @@ func planMBArtistLinks(tx *gorm.DB, found mbFoundLinks) (MBArtistLinkPlan, error
 				SourceArtistName: byID[pair[0]].Name, TargetArtistName: byID[pair[1]].Name, Ended: ended,
 			}
 		}
+		notGiven := func(r catalogm.ArtistRelationship) MBArtistLink {
+			l := link(linkPair{r.SourceArtistID, r.TargetArtistID}, false)
+			l.StoredSince = r.CreatedAt.UTC()
+			return l
+		}
 		var rows []catalogm.ArtistRelationship
 		if err := tx.Where("relationship_type = ?", relType).
 			Order("source_artist_id, target_artist_id").Find(&rows).Error; err != nil {
@@ -274,20 +283,37 @@ func planMBArtistLinks(tx *gorm.DB, found mbFoundLinks) (MBArtistLinkPlan, error
 			}
 			switch {
 			case !slices.Contains(facts.staleLinks, pair):
-				plan.Kept = append(plan.Kept, link(pair, false))
+				plan.Kept = append(plan.Kept, notGiven(r))
 			case !found.complete:
-				plan.Held = append(plan.Held, link(pair, false))
+				plan.Held = append(plan.Held, notGiven(r))
 			default:
-				plan.Remove = append(plan.Remove, link(pair, false))
+				plan.Remove = append(plan.Remove, notGiven(r))
 			}
 		}
 	}
 	return plan, nil
 }
 
+// lockArtistsOf keeps the artists of links as they are until the transaction
+// ends. Under repeatable read it fails when one changed after the snapshot: a
+// changed MusicBrainz id leaves the link rows alone, so nothing else would.
+func lockArtistsOf(tx *gorm.DB, links []MBArtistLink) error {
+	ids := make([]int64, 0, 2*len(links))
+	for _, l := range links {
+		ids = append(ids, int64(l.SourceArtistID), int64(l.TargetArtistID))
+	}
+	if err := tx.Exec(`SELECT 1 FROM artists WHERE id = ANY(?::bigint[]) ORDER BY id FOR SHARE`, pq.Array(ids)).Error; err != nil {
+		return fmt.Errorf("lock the artists of the plan: %w", err)
+	}
+	return nil
+}
+
 // applyMBArtistLinks writes the plan drawn from found and checks that no
 // change is left over. Any error is for the caller to roll back on.
 func (s *ArtistRelationshipService) applyMBArtistLinks(plan MBArtistLinkPlan, found mbFoundLinks) error {
+	if err := lockArtistsOf(s.db, slices.Concat(plan.Add, plan.Refresh, plan.Remove)); err != nil {
+		return err
+	}
 	for _, relType := range mbLinkTypes {
 		source, err := computedSourceFor(relType)
 		if err != nil {

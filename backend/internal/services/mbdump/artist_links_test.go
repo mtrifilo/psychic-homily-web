@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -192,7 +193,7 @@ func TestOpen_RefusesAnotherSchemaOrDirectory(t *testing.T) {
 	dir := mbdumptest.Write(t, smallDump())
 	dump, err := Open(dir)
 	require.NoError(t, err)
-	assert.Equal(t, "2026-12-16 00:28:11.465666+00", dump.ExportedAt)
+	assert.True(t, dump.ExportedAt.Equal(time.Date(2026, 12, 16, 0, 28, 11, 465666000, time.UTC)), dump.ExportedAt)
 
 	_, err = Open(filepath.Join(dir, "mbdump"))
 	require.ErrorContains(t, err, "pass the directory that holds SCHEMA_SEQUENCE")
@@ -200,4 +201,9 @@ func TestOpen_RefusesAnotherSchemaOrDirectory(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "SCHEMA_SEQUENCE"), []byte("32\n"), 0o644))
 	_, err = Open(dir)
 	require.ErrorContains(t, err, `schema "32"`)
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SCHEMA_SEQUENCE"), []byte("31\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "TIMESTAMP"), []byte("yesterday\n"), 0o644))
+	_, err = Open(dir)
+	require.ErrorContains(t, err, "TIMESTAMP")
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 	"unicode"
 
 	"gorm.io/gorm"
@@ -46,7 +47,7 @@ func runFromDump(ctx context.Context, database *gorm.DB, target string, opts opt
 		mode = "LIVE"
 	}
 	say(w, "=== Artist Member / Side-Project Edges from a MusicBrainz download (%s) ===\n", mode)
-	say(w, "Target: %s\nDownload: %s, exported %s\n\n", target, opts.dumpDir, clean(dump.ExportedAt))
+	say(w, "Target: %s\nDownload: %s, exported %s\n\n", target, opts.dumpDir, dump.ExportedAt.UTC().Format(time.RFC3339))
 
 	err = catalog.NewArtistRelationshipService(database).ReviewMusicBrainzArtistLinks(ctx, catalog.MBArtistLinkReview{
 		Load:  mbadapter.DumpArtistRelsLoader(dump),
@@ -56,7 +57,7 @@ func runFromDump(ctx context.Context, database *gorm.DB, target string, opts opt
 			if err != nil {
 				return err
 			}
-			printPlan(w, plan, digest)
+			printPlan(w, plan, digest, dump.ExportedAt)
 			tooMany := len(plan.Remove) > plan.RemovalLimit()
 			if !opts.confirm {
 				say(w, "DRY RUN: nothing was written. To apply exactly this plan, re-run with\n  --confirm --expect-plan %s", digest)
@@ -105,33 +106,38 @@ func planDigest(target string, p catalog.MBArtistLinkPlan) (string, error) {
 	return fmt.Sprintf("add%d-refresh%d-remove%d-%s", len(p.Add), len(p.Refresh), len(p.Remove), hex.EncodeToString(sum[:8])), nil
 }
 
-func printPlan(w io.Writer, p catalog.MBArtistLinkPlan, digest string) {
+func printPlan(w io.Writer, p catalog.MBArtistLinkPlan, digest string, exportedAt time.Time) {
 	say(w, "Artists with a MusicBrainz id: %d\nStored computed links:         %d\n\n", p.ArtistsWithID, p.StoredComputed)
-	printLinks(w, "Links to add", p.Add, true)
-	printLinks(w, "Links to refresh: the stored evidence, score or source record is out of date", p.Refresh, true)
-	printLinks(w, "Links to remove", p.Remove, false)
+	printLinks(w, "Links to add", p.Add, exportedAt)
+	printLinks(w, "Links to refresh: the stored evidence, score or source record is out of date", p.Refresh, exportedAt)
+	printLinks(w, "Links to remove", p.Remove, exportedAt)
 	if len(p.NotFound) > 0 {
 		say(w, "Artists whose MusicBrainz id the download does not have: %d. While there are any, no link is removed.\n", len(p.NotFound))
 		for _, a := range p.NotFound {
 			say(w, "  artist %d  %s  %s\n", a.ID, clean(a.Name), clean(a.MusicBrainzArtistID))
 		}
 		say(w, "\n")
-		printLinks(w, "Links the download does not give, kept for that reason", p.Held, false)
+		printLinks(w, "Links the download does not give, kept for that reason", p.Held, exportedAt)
 	}
 	if len(p.Kept) > 0 {
-		printLinks(w, "Links the download does not give, kept because a person or another source has them", p.Kept, false)
+		printLinks(w, "Links the download does not give, kept because a person or another source has them", p.Kept, exportedAt)
 	}
 	say(w, "Removals: %d, limit without --allow-many-removals: %d\nPlan digest: %s\n\n", len(p.Remove), p.RemovalLimit(), digest)
 }
 
-func printLinks(w io.Writer, title string, links []catalog.MBArtistLink, written bool) {
+// printLinks marks a stored link that is newer than the download: the download
+// cannot know it, so its absence there does not mean MusicBrainz dropped it.
+func printLinks(w io.Writer, title string, links []catalog.MBArtistLink, exportedAt time.Time) {
 	say(w, "%s: %d\n", title, len(links))
 	for _, l := range links {
-		ended := ""
-		if written && l.Ended {
-			ended = "  (ended)"
+		note := ""
+		if l.Ended {
+			note = "  (ended)"
 		}
-		say(w, "  %-12s  %s (%d) / %s (%d)%s\n", l.Type, clean(l.SourceArtistName), l.SourceArtistID, clean(l.TargetArtistName), l.TargetArtistID, ended)
+		if l.StoredSince.After(exportedAt) {
+			note = "  STORED AFTER THIS DOWNLOAD WAS MADE, on " + l.StoredSince.UTC().Format(time.DateOnly)
+		}
+		say(w, "  %-12s  %s (%d) / %s (%d)%s\n", l.Type, clean(l.SourceArtistName), l.SourceArtistID, clean(l.TargetArtistName), l.TargetArtistID, note)
 	}
 	say(w, "\n")
 }

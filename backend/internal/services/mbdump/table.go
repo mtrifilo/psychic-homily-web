@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // maxRowBytes bounds one row; a longer one means the file is not a table.
@@ -24,8 +25,8 @@ const rowsPerContextCheck = 1 << 16
 // Dump is one unpacked export.
 type Dump struct {
 	tables string
-	// ExportedAt is the export's own time stamp, as its TIMESTAMP file has it.
-	ExportedAt string
+	// ExportedAt is the export's own time stamp.
+	ExportedAt time.Time
 }
 
 // Open checks that dir is the directory the archive was unpacked into, the one
@@ -43,7 +44,11 @@ func Open(dir string) (*Dump, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Dump{tables: filepath.Join(dir, "mbdump"), ExportedAt: exportedAt}, nil
+	at, err := time.Parse(stampLayout, exportedAt)
+	if err != nil {
+		return nil, fmt.Errorf("the MusicBrainz download's TIMESTAMP file: %w", err)
+	}
+	return &Dump{tables: filepath.Join(dir, "mbdump"), ExportedAt: at}, nil
 }
 
 func readStamp(dir, name string) (string, error) {

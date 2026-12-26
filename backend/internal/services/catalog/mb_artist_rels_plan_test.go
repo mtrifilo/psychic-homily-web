@@ -225,6 +225,12 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestReviewMBArtistLi
 			_, err := suite.svc.CreateRelationship(st.person, st.alias, catalogm.RelationshipTypeSideProject, suite.createUser("late").ID)
 			return err
 		}},
+		{"an artist of the link to add gets another MusicBrainz id", func(st mbStage) error {
+			return suite.db.Exec("UPDATE artists SET musicbrainz_artist_id = 'mbid-corrected' WHERE id = ?", st.alias).Error
+		}},
+		{"an artist of the link to remove gets another MusicBrainz id", func(st mbStage) error {
+			return suite.db.Exec("UPDATE artists SET musicbrainz_artist_id = 'mbid-corrected' WHERE id = ?", st.stale).Error
+		}},
 	} {
 		suite.Run(tc.name, func() {
 			suite.SetupTest()
