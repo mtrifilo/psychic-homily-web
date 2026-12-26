@@ -94,6 +94,9 @@ func snapshotFromReport(earlier labelreport.Report) (*snapshot, error) {
 		Labels:                       slices.Clone(earlier.LabelsHere.Unmatched),
 		AlbumsWithoutBrowsableArtist: earlier.Run.AlbumsWithoutBrowsableArtist,
 		ArtistsLeftOut:               earlier.Run.ArtistsWithMBID - len(earlier.Artists),
+
+		ArtistsWithUpcomingShow:        earlier.Run.ArtistsWithUpcomingShow,
+		CoveredArtistsWithUpcomingShow: earlier.Run.CoveredArtistsWithUpcomingShow,
 	}
 	if earlier.Run.ArtistOrder != "" {
 		snap.Order = earlier.Run.ArtistOrder
@@ -140,13 +143,13 @@ func runDumpReport(ctx context.Context, load snapshotSource, opts options, w io.
 	_, _ = fmt.Fprintf(w, "Artists with a MusicBrainz id credited on an album: %d; their albums: %d (MusicBrainz download: %s, exported %s)\n\n",
 		len(snap.Artists), len(snap.Albums), opts.dumpDir, dump.ExportedAt.UTC().Format(time.RFC3339))
 
-	artists := make([]string, len(snap.Artists))
-	for i, a := range snap.Artists {
-		artists[i] = a.MBID
-	}
-	groups := make([]string, 0, len(snap.ReleaseGroups))
-	for id := range snap.ReleaseGroups {
-		groups = append(groups, id)
+	// Only what this run covers is asked for, so the merged ids counted are its.
+	var artists, groups []string
+	for _, a := range snap.firstArtists(opts.limit) {
+		artists = append(artists, a.MBID)
+		for _, id := range snap.AlbumsByArtist[a.ID] {
+			groups = append(groups, snap.Albums[id].ReleaseGroupID)
+		}
 	}
 	pressings, err := dump.LoadAlbumPressings(ctx, groups, artists)
 	if err != nil {

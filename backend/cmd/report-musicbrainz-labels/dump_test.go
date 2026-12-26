@@ -248,24 +248,53 @@ func TestDump_FollowsMergedIDsAndCountsUnknownOnes(t *testing.T) {
 	assert.NotContains(t, text, "--cache-dir")
 }
 
+// The merged ids counted are those of the artists covered.
+func TestDump_LimitLeavesOutOtherArtistsMergedIDs(t *testing.T) {
+	snap := ourSide()
+	snap.Artists[0].MBID = mbChelseaOld
+	snap.Albums[14].ReleaseGroupID = rgCrimesOld
+	_, got := dumpRun(t, snap, dumpOfAnswers(t), "--limit", "2")
+	assert.Equal(t, 3, got.Albums.WithLabel)
+	assert.Equal(t, 1, got.Run.Download.MergedArtistIDs)
+	assert.Zero(t, got.Run.Download.MergedReleaseGroupIDs)
+}
+
+func TestNewMusicBrainzAPI_RefusesADumpRun(t *testing.T) {
+	_, _, err := newMusicBrainzAPI(options{dumpDir: "d"}, &pipeline.DeclineStats{})
+	assert.ErrorContains(t, err, "--dump sends nothing")
+}
+
 // An earlier report stands in for the database: the second run covers the same
 // artists and albums, in the same order, and says how much it leaves out.
 func TestDump_FromAnEarlierReport(t *testing.T) {
 	dir := dumpOfAnswers(t)
 	snap := ourSide()
 	snap.Artists[0], snap.Artists[2] = snap.Artists[2], snap.Artists[0]
+	snap.Order, snap.RankedAt = labelreport.OrderByNextShow, time.Date(2026, 12, 24, 1, 2, 3, 0, time.UTC)
+	snap.Upcoming = map[uint]bool{1: true, 3: true}
+	snap.AlbumsWithoutBrowsableArtist = 4
 	first := filepath.Join(t.TempDir(), "first.json")
-	_, direct := dumpRun(t, snap, dir, "--limit", "2")
+	_, direct := dumpRun(t, snap, dir, "--limit", "2", "--order", "next-show")
+	direct.Run.Database = "db\x1b[2J\nforged"
 	raw, err := json.Marshal(direct)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(first, raw, 0o644))
 
-	_, again := dumpRunFrom(t, reportSource(first), dir, "--from-report", first)
+	text, again := dumpRunFrom(t, reportSource(first), dir, "--from-report", first)
 	assert.Equal(t, []uint{3, 2}, again.Run.CoveredArtistIDs)
 	assert.Equal(t, 3, again.Run.ArtistsWithMBID)
-	assert.Equal(t, 1, again.Run.ArtistsBeyondLimit)
+	assert.Zero(t, again.Run.ArtistsBeyondLimit, "no --limit was given")
+	assert.Equal(t, 1, again.Run.ArtistsNotInEarlierReport)
 	assert.True(t, again.Partial)
-	assert.Contains(t, again.Run.Database, "test, as the report of ")
+	assert.Equal(t, direct.Run.ArtistOrder, again.Run.ArtistOrder)
+	assert.Equal(t, direct.Run.NextShowRankedAt, again.Run.NextShowRankedAt)
+	assert.Equal(t, 4, again.Run.AlbumsWithoutBrowsableArtist)
+	require.NotNil(t, direct.Run.ArtistsWithUpcomingShow)
+	assert.Equal(t, direct.Run.ArtistsWithUpcomingShow, again.Run.ArtistsWithUpcomingShow)
+	assert.Equal(t, direct.Run.CoveredArtistsWithUpcomingShow, again.Run.CoveredArtistsWithUpcomingShow)
+	assert.Contains(t, text, "forged, as the report of ")
+	assert.NotContains(t, text, "\x1b", "an earlier report's text cannot drive the terminal")
+	assert.NotContains(t, text, "\nforged")
 	direct.Run, again.Run = labelreport.RunStats{}, labelreport.RunStats{}
 	assert.Equal(t, direct, again)
 

@@ -248,6 +248,9 @@ type RunStats struct {
 	// reach; ArtistsBeyondLimit counts those past --limit.
 	ArtistsRemaining   int `json:"artists_remaining"`
 	ArtistsBeyondLimit int `json:"artists_beyond_limit"`
+	// ArtistsNotInEarlierReport counts, for a run that took its artists from an
+	// earlier report, those of ArtistsWithMBID that report did not cover.
+	ArtistsNotInEarlierReport int `json:"artists_not_in_earlier_report,omitempty"`
 	// ReleasesWithoutReleaseGroup counts releases an artist browse returned
 	// with no release group, which no album of ours can be matched to.
 	ReleasesWithoutReleaseGroup int `json:"releases_without_release_group"`
@@ -478,7 +481,7 @@ func nameKey(s string) string {
 // Build computes the report from in.
 func Build(in Input) Report {
 	r := Report{
-		Partial:       in.Run.Stopped || in.Run.ArtistsRemaining > 0 || in.Run.ArtistsBeyondLimit > 0,
+		Partial:       in.Run.Stopped || in.Run.ArtistsRemaining > 0 || in.Run.ArtistsBeyondLimit > 0 || in.Run.ArtistsNotInEarlierReport > 0,
 		LookupsFailed: len(in.Run.ArtistsFailed) > 0 || in.Run.AlbumBrowsesFailed > 0,
 		Definitions:   definitions,
 		Run:           in.Run,

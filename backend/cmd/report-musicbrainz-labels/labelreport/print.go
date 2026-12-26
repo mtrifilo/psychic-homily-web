@@ -38,7 +38,7 @@ func Print(w io.Writer, r Report) {
 	}
 
 	p("=== MusicBrainz album labels: report (nothing written to the database) ===\n")
-	p("Database:        %s\nMusicBrainz API: %s\n", run.Database, run.MusicBrainzAPI)
+	p("Database:        %s\nMusicBrainz API: %s\n", printable(run.Database), printable(run.MusicBrainzAPI))
 	if r.Partial {
 		p("\nPARTIAL REPORT: it covers %d of %d artists with a MusicBrainz id, and only their albums; %d of those albums were not looked up.\n",
 			len(run.CoveredArtistIDs), run.ArtistsWithMBID, r.Albums.NotLookedUp)
@@ -95,6 +95,9 @@ func Print(w io.Writer, r Report) {
 	p("   Artists with an invalid id:  %d\n", len(run.ArtistsBadMBID))
 	p("   Artists remaining:           %d (within the limit, not reached; %s)\n", run.ArtistsRemaining, remainingNote)
 	p("   Artists past --limit:        %d\n", run.ArtistsBeyondLimit)
+	if run.ArtistsNotInEarlierReport > 0 {
+		p("   Artists the earlier report did not cover: %d\n", run.ArtistsNotInEarlierReport)
+	}
 	p("   Releases with no release group: %d\n", run.ReleasesWithoutReleaseGroup)
 	p("   Album browses needed:        %d (done %d, failed %d, truncated %d)\n",
 		run.AlbumBrowsesNeeded, run.AlbumBrowsesDone, run.AlbumBrowsesFailed, len(run.AlbumBrowsesTruncated))

@@ -62,6 +62,8 @@ func newCollector(snap *snapshot, limit int, progress io.Writer) *collector {
 	c.run.ArtistOrder = snap.Order
 	c.run.ArtistLimit = limit
 	c.run.ArtistsWithMBID = len(snap.Artists) + snap.ArtistsLeftOut
+	c.run.ArtistsNotInEarlierReport = snap.ArtistsLeftOut
+	c.run.ArtistsWithUpcomingShow, c.run.CoveredArtistsWithUpcomingShow = snap.ArtistsWithUpcomingShow, snap.CoveredArtistsWithUpcomingShow
 	c.run.AlbumsWithoutBrowsableArtist = snap.AlbumsWithoutBrowsableArtist
 	c.run.CoveredArtistIDs, c.run.ArtistsTruncated, c.run.ArtistsBadMBID = []uint{}, []uint{}, []uint{}
 	c.run.ArtistsFailed, c.run.AlbumBrowsesTruncated = []labelreport.ArtistFailure{}, []string{}
@@ -96,10 +98,7 @@ type source struct {
 // returned.
 func (c *collector) collectFrom(src source) labelreport.Input {
 	snap := c.snap
-	artists := snap.Artists
-	if limit := c.run.ArtistLimit; limit > 0 && limit < len(artists) {
-		artists = artists[:limit]
-	}
+	artists := snap.firstArtists(c.run.ArtistLimit)
 	covered := []labelreport.Artist{}
 	for i, artist := range artists {
 		if c.run.Stopped {
@@ -126,7 +125,7 @@ func (c *collector) collectFrom(src source) labelreport.Input {
 		rankedAt := snap.RankedAt
 		c.run.NextShowRankedAt = &rankedAt
 	}
-	c.run.ArtistsBeyondLimit = c.run.ArtistsWithMBID - len(artists)
+	c.run.ArtistsBeyondLimit = len(snap.Artists) - len(artists)
 
 	albums := c.coveredAlbums(covered)
 	lookups := c.lookUpAlbums(albums, src.releaseGroup)

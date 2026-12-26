@@ -115,8 +115,11 @@ type musicBrainzAPI struct {
 // loopback-only dialer, when --musicbrainz-base-url is set, else MusicBrainz
 // through http.DefaultTransport. Its senders share one WithDeclineRetry view,
 // at opts.pace when set, recording into declines. The returned counter
-// counts every request sent.
+// counts every request sent. It refuses to build one for a --dump run.
 func newMusicBrainzAPI(opts options, declines *pipeline.DeclineStats) (musicBrainzAPI, *countingTransport, error) {
+	if opts.dumpDir != "" {
+		return musicBrainzAPI{}, nil, errors.New("a run with --dump sends nothing to MusicBrainz")
+	}
 	counter := &countingTransport{base: http.DefaultTransport}
 	var transport http.RoundTripper = counter
 	source := realMusicBrainzSource
@@ -185,22 +188,24 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	var database *gorm.DB
+	var target string
+	if opts.fromReport == "" {
+		database, target = connect(opts.envFile)
+		fmt.Printf("=== MusicBrainz album labels: REPORT (no database writes) ===\nTarget: ENVIRONMENT=%q db=%s\n\n", os.Getenv(config.EnvEnvironment), target)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// After the first signal a second one ends the process at once.
 	go func() { <-ctx.Done(); stop() }()
 
-	if opts.fromReport != "" {
-		if err := runDumpReport(ctx, reportSource(opts.fromReport), opts, os.Stdout); err != nil {
-			log.Fatalf("report: %v", err)
-		}
-		return
-	}
-
-	database, target := connect(opts.envFile)
-	fmt.Printf("=== MusicBrainz album labels: REPORT (no database writes) ===\nTarget: ENVIRONMENT=%q db=%s\n\n", os.Getenv(config.EnvEnvironment), target)
 	if opts.dumpDir != "" {
-		if err := runDumpReport(ctx, databaseSource(database, opts.order, target), opts, os.Stdout); err != nil {
+		load := databaseSource(database, opts.order, target)
+		if opts.fromReport != "" {
+			load = reportSource(opts.fromReport)
+		}
+		if err := runDumpReport(ctx, load, opts, os.Stdout); err != nil {
 			log.Fatalf("report: %v", err)
 		}
 		return
@@ -242,7 +247,7 @@ func parseFlags(args []string) (options, error) {
 	var opts options
 	fs := flag.NewFlagSet("report-musicbrainz-labels", flag.ContinueOnError)
 	fs.StringVar(&opts.envFile, "env", "", "Path to a .env file whose values override the shell; without it, .env.development or else .env fills only unset variables")
-	fs.StringVar(&opts.cacheDir, "cache-dir", "", "Directory holding every MusicBrainz page answered, reused by a rerun (required)")
+	fs.StringVar(&opts.cacheDir, "cache-dir", "", "Directory holding every MusicBrainz page answered, reused by a rerun (required without --dump, refused with it)")
 	fs.StringVar(&opts.outPath, "out", "", "New file to receive the report as JSON (required; never overwritten)")
 	fs.IntVar(&opts.limit, "limit", 0, "Browse only the first N artists in --order (0 = all)")
 	fs.StringVar(&opts.order, "order", labelreport.OrderByID, fmt.Sprintf("Order the artists are walked in: %q, or %q (upcoming show soonest first, then most recent past show, then by id)", labelreport.OrderByID, labelreport.OrderByNextShow))
