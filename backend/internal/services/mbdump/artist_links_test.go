@@ -206,6 +206,10 @@ func TestOpen_RefusesAnotherSchemaOrDirectory(t *testing.T) {
 	_, err = Open(dir)
 	require.ErrorContains(t, err, "schema 32")
 
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SCHEMA_SEQUENCE"), []byte("31"+strings.Repeat(" ", maxStampBytes)+"x"), 0o644))
+	_, err = Open(dir)
+	require.NoError(t, err, "nothing past the limit is read")
+
 	// A stamp file that is really another file of this machine.
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "SCHEMA_SEQUENCE"), []byte("PASSWORD=hunter2"), 0o644))
 	_, err = Open(dir)

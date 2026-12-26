@@ -257,7 +257,7 @@ func TestFromDump(t *testing.T) {
 		assert.Equal(t, before, links(t, db))
 	})
 
-	t.Run("the dry run marks an addition MusicBrainz answered without after the download", func(t *testing.T) {
+	t.Run("the dry run marks an addition when MusicBrainz answered for an artist after the download", func(t *testing.T) {
 		dir := stored(t, 0)
 		answered := func(at string) {
 			require.NoError(t, db.Exec(`INSERT INTO musicbrainz_artist_rels_last_answers (artist_id, musicbrainz_artist_id, answered_at)
@@ -269,7 +269,7 @@ func TestFromDump(t *testing.T) {
 		assert.NotContains(t, report, "MUSICBRAINZ ANSWERED")
 		answered("2026-12-20")
 		report, _ = dryRun(t, db, dir)
-		assert.Regexp(t, `Person \(\d+\) / Band \(\d+\)  \(ended\)  MUSICBRAINZ ANSWERED WITHOUT THIS LINK AFTER THIS DOWNLOAD WAS MADE, on 2026-12-20\n`, report)
+		assert.Regexp(t, `Person \(\d+\) / Band \(\d+\)  \(ended\)  MUSICBRAINZ ANSWERED FOR ONE OF THEM AFTER THIS DOWNLOAD WAS MADE, on 2026-12-20\n`, report)
 	})
 
 	t.Run("the dry run marks a removal of a link newer than the download", func(t *testing.T) {
@@ -292,6 +292,14 @@ func TestFromDump(t *testing.T) {
 		assert.Regexp(t, `kept for that reason: 1\n  member_of +Old A0 `, report)
 		assert.Regexp(t, `a person or another source has them: 1\n  member_of +Old A1 `, report)
 		assert.Contains(t, report, "Rows read:  artist 5  artist_gid_redirect 3  link_type 3  link 6  l_artist_artist 6\n")
+	})
+
+	t.Run("names cannot forge lines of the report", func(t *testing.T) {
+		reset(t, db)
+		artist(t, db, "Person\nPlan digest: x", personID)
+		artist(t, db, "Band\nPlan digest: y", bandID)
+		report, _ := dryRun(t, db, mbdumptest.Write(t, facts))
+		assert.Regexp(t, `member_of +PersonPlan digest: x \(\d+\) / BandPlan digest: y \(\d+\)`, report)
 	})
 
 	t.Run("the dry run shows a refresh that would undo newer evidence", func(t *testing.T) {

@@ -49,8 +49,8 @@ type MBArtistLink struct {
 	// link.
 	StoredAt time.Time `json:"stored_at,omitzero"`
 	// AnsweredAt is, for an added link, when MusicBrainz itself last answered
-	// for one of its artists: an answer that did not lead to the link. Zero
-	// when it never did.
+	// for one of its artists. That answer may have lacked the link, or named an
+	// artist not stored here then. Zero when it never answered.
 	AnsweredAt time.Time `json:"answered_at,omitzero"`
 }
 

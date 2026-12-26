@@ -156,7 +156,7 @@ func printLinks(w io.Writer, title string, links []catalog.MBArtistLink, exporte
 			note += "  STORED AFTER THIS DOWNLOAD WAS MADE, on " + l.StoredAt.UTC().Format(time.DateOnly)
 		}
 		if l.AnsweredAt.After(exportedAt) {
-			note += "  MUSICBRAINZ ANSWERED WITHOUT THIS LINK AFTER THIS DOWNLOAD WAS MADE, on " + l.AnsweredAt.UTC().Format(time.DateOnly)
+			note += "  MUSICBRAINZ ANSWERED FOR ONE OF THEM AFTER THIS DOWNLOAD WAS MADE, on " + l.AnsweredAt.UTC().Format(time.DateOnly)
 		}
 		say(w, "  %-12s  %s (%d) / %s (%d)%s\n", l.Type, clean(l.SourceArtistName), l.SourceArtistID, clean(l.TargetArtistName), l.TargetArtistID, note)
 	}
