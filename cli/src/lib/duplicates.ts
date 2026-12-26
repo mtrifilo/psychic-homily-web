@@ -4,6 +4,7 @@ import { resolveVenueTimezone, localTimeToUTC } from "./timezone";
 import * as display from "./display";
 import { lookup } from "./lookup";
 import { readEventDate } from "./showTimes";
+import { resolvableByName } from "./placeholderArtists";
 
 export type MatchResult = "exact" | "fuzzy" | "none";
 export type ActionType = "create" | "update" | "skip";
@@ -682,7 +683,7 @@ export async function checkDuplicate(
   if (!name) return noMatch;
 
   const search = {
-    artist: searchArtists,
+    artist: async (c: APIClient, n: string) => resolvableByName(n, await searchArtists(c, n)),
     venue: searchVenues,
     release: searchReleases,
     label: searchLabels,

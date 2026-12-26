@@ -27,6 +27,7 @@ import { runAll, type RunFacts, type RunSpec, type Theme, type ViewportWidth } f
 import { goMinter } from './signin'
 import { parseStepList, ROLES, type Role, type Step } from './steps'
 import { resolveTarget } from './targets'
+import { publishProblems, TEST_PLACE_LABEL } from './testLocation'
 
 const REPO_ROOT = resolve(__dirname, '..', '..')
 
@@ -42,6 +43,7 @@ const USAGE = `usage:
   bun stage-verify/cli.ts affected PATH... | --range A..B   entries the changed paths call for, and uncovered paths
   bun stage-verify/cli.ts post-merge PR --out DIR [--instance a] [--wait-min 30] [--poll-s 30] [--keep-seed]
   bun stage-verify/cli.ts promote-gate A..B                 merged user-facing PRs in the range with no stage check comment
+  bun stage-verify/cli.ts publish-check DIR                 refuses evidence that shows where this computer is; run before publishing
 roles: ${ROLES.join(', ')}
 options:
   --themes light,dark       themes to capture (default both)
@@ -257,6 +259,7 @@ async function runCommand(command: string, positional: string[], values: Values,
       command,
       target: target.name,
       origin: target.origin,
+      testLocation: TEST_PLACE_LABEL,
       entry: entry?.name ?? null,
       title: entry?.title ?? null,
       needsSeed: entry?.seed ?? null,
@@ -427,6 +430,15 @@ function promoteGateCommand(positional: string[]): number {
   return EXIT.pass
 }
 
+/** The check post-merge makes by itself, for evidence that is published by hand. */
+function publishCheckCommand(positional: string[]): number {
+  if (positional.length !== 1) throw new Refusal('publish-check takes the one folder that will be published')
+  const problems = publishProblems(resolve(positional[0]))
+  for (const p of problems) console.error(`do not publish: ${p}`)
+  if (!problems.length) console.log(`the facts name no location but the test one (${TEST_PLACE_LABEL})`)
+  return problems.length ? EXIT.failed : EXIT.pass
+}
+
 export async function main(argv: string[]): Promise<number> {
   const redactor = new Redactor()
   redactor.addSecret(process.env[BYPASS_ENV])
@@ -443,6 +455,7 @@ export async function main(argv: string[]): Promise<number> {
     if (command === 'affected') return affectedCommand(rest, values)
     if (command === 'post-merge') return await postMergeCommand(rest, values)
     if (command === 'promote-gate') return promoteGateCommand(rest)
+    if (command === 'publish-check') return publishCheckCommand(rest)
     if (command === 'shoot' || command === 'steps' || command === 'entry') return await runCommand(command, rest, values, redactor)
     throw new Refusal(`unknown command ${command}\n${USAGE}`)
   } catch (err) {

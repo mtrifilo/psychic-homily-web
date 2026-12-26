@@ -23,8 +23,8 @@
 # identifiers, and filters admin accounts as each section requires.
 #
 # A second part runs the real psql against a throwaway Postgres, because a stub
-# cannot show what the SQL answers: with user_active_days and signup_step_counts
-# absent, empty, filled and only partly covering a window, that unrecorded
+# cannot show what the SQL answers: with user_active_days, signup_step_counts and
+# visitor_action_counts absent, empty, filled and only partly covering a window, that unrecorded
 # figures are never zero, admin accounts are left out, the windows' edges hold,
 # and a totals-only doc holds no account id. The server is a temporary one from
 # a local initdb, or the one in ACCOUNTS_SNAPSHOT_TEST_DATABASE_URL, a superuser
@@ -154,13 +154,15 @@ tsv 'id~created~verified~active~deleted~show_saves~follows~other_marks~days_with
 tsv 'month~action~entity_type~marks~accounts' '2026-11~follow~artist~2~1' '2026-11~save~show~5~2' >"$FIXTURES/marks_per_month.tsv"
 tsv 'month~accounts_with_a_mark~marks' '2026-11~2~8' >"$FIXTURES/active_per_month.tsv"
 tsv 'record~state~first_day~last_day' 'active days~recorded~2026-11-10~2026-11-30' \
-  'sign-up steps~not recorded yet (no table)~not_recorded~not_recorded' >"$FIXTURES/recording.tsv"
+  'sign-up steps~not recorded yet (no table)~not_recorded~not_recorded' \
+  'visitor actions~recorded~2026-11-17~2026-11-30' >"$FIXTURES/recording.tsv"
 tsv 'week_start~sign_ups~weekly_active' '2026-11-23~7~5' >"$FIXTURES/weekly.tsv"
 tsv 'window_start~window_coverage~active_28d' '2026-11-03~partial~6' >"$FIXTURES/activity_now.tsv"
 tsv 'within_days~accounts~returned' '7~53~9' >"$FIXTURES/returned.tsv"
 tsv 'client~links_read_last_7_days' 'any client~3' >"$FIXTURES/calendar_links.tsv"
 tsv 'type~sent~marked_read' 'all types~12~4' >"$FIXTURES/notifications.tsv"
 tsv 'week_start~step~source~total~week_days' >"$FIXTURES/signup_steps.tsv"
+tsv 'week_start~ticket_links_clicked~week_days' '2026-11-23~61~full' >"$FIXTURES/visitor_actions.tsv"
 # A header with no rows: no admin marks.
 tsv 'action~marks~last_mark' >"$FIXTURES/admin_marks.tsv"
 
@@ -389,7 +391,7 @@ for heading in "## 1. Totals" "## 2. Non-admin accounts created per month" \
   "## 7. What is recorded, and since when" "## 8. Weekly sign-ups and activity" \
   "## 9. Active and engaged accounts at this read" "## 10. Accounts that returned after sign-up" \
   "## 11. Calendar links read, by client" "## 12. In-app notifications, last 28 days" \
-  "## 13. Sign-up steps by week and source"; do
+  "## 13. Sign-up steps by week and source" "## 14. Visitor actions by week"; do
   expect_line "$DOC" "$heading"
 done
 expect_line "$DOC" "| all_rows | admin | non_admin | non_admin_not_deleted | non_admin_verified | non_admin_plus_address |"
@@ -410,6 +412,8 @@ expect_line "$DOC" "_No rows._"
 expect_line "$DOC" "| 2026-11-23 | 7 | 5 |"
 expect_line "$DOC" "**Partial window:** recording covers only part of the 28 days (first recorded day 2026-11-10, last 2026-11-30), so active and engaged are too low."
 expect_line "$DOC" "Sign-up steps: not recorded yet (no table)."
+expect_line "$DOC" "The first recorded day is 2026-11-17 and the last is 2026-11-30."
+expect_line "$DOC" "| 2026-11-23 | 61 | full |"
 grep -Fq "**A calendar read can be the calendar app refreshing by itself**" "$DOC" || fail "the doc lacks the calendar caveat"
 
 CASE="a second run the same day refuses to overwrite, before reading anything"
@@ -451,34 +455,38 @@ import re, sys
 lines = open(sys.argv[1]).read().splitlines()
 problems = []
 # Before the first \o the feed may only set variables: these exact values, one
-# probe for the two optional tables, and the row source of each. The sources'
+# probe for the three optional tables, and the row source of each. The sources'
 # text is SQL, so it is checked with the rest.
 first = next(i for i, line in enumerate(lines) if line.startswith("\\o "))
 prelude, lines = lines[:first], lines[first:]
 probe = ["SELECT to_regclass('user_active_days') IS NOT NULL AS has_active_days,",
-         "       to_regclass('signup_step_counts') IS NOT NULL AS has_step_counts \\gset"]
+         "       to_regclass('signup_step_counts') IS NOT NULL AS has_step_counts,",
+         "       to_regclass('visitor_action_counts') IS NOT NULL AS has_action_counts \\gset"]
 if [line for line in prelude if not line.startswith("\\")] != probe:
     problems.append("the prelude runs something other than the table probe")
 settings = [line for line in prelude if line.startswith("\\")]
 sources = ["SELECT user_id, day FROM user_active_days",
            "SELECT NULL::bigint AS user_id, NULL::date AS day WHERE false",
            "SELECT day, step, source, count FROM signup_step_counts",
-           "SELECT NULL::date AS day, NULL::text AS step, NULL::text AS source, NULL::bigint AS count WHERE false"]
-rows = ["\\set %s_rows '%s'" % (name, source) for name, source in zip(["day", "day", "step", "step"], sources)]
-if [line for line in settings if re.match(r"\\set (day|step)_rows ", line)] != rows:
-    problems.append("the row sources are not the four expected ones")
-others = [line for line in settings if not re.match(r"\\set (day|step)_rows ", line)]
+           "SELECT NULL::date AS day, NULL::text AS step, NULL::text AS source, NULL::bigint AS count WHERE false",
+           "SELECT day, action, signed_in, count FROM visitor_action_counts",
+           "SELECT NULL::date AS day, NULL::text AS action, NULL::boolean AS signed_in, NULL::bigint AS count WHERE false"]
+rows = ["\\set %s_rows '%s'" % (name, source) for name, source in zip(["day", "day", "step", "step", "action", "action"], sources)]
+if [line for line in settings if re.match(r"\\set (day|step|action)_rows ", line)] != rows:
+    problems.append("the row sources are not the six expected ones")
+others = [line for line in settings if not re.match(r"\\set (day|step|action)_rows ", line)]
 if others != [
         "\\set read_date '%s'" % sys.argv[2], "\\set weeks '12'", "\\set window_days '28'", "\\set active_days '2'",
-        "\\if :has_active_days", "\\else", "\\endif", "\\if :has_step_counts", "\\else", "\\endif"]:
+        "\\if :has_active_days", "\\else", "\\endif", "\\if :has_step_counts", "\\else", "\\endif",
+        "\\if :has_action_counts", "\\else", "\\endif"]:
     problems.append("the prelude's settings are %r" % settings)
 meta = [line for line in lines if line.startswith("\\")]
-if [line.split()[0] for line in meta] != ["\\o"] * 13:
-    problems.append("expected thirteen \\o lines and no other meta-command, got %r" % meta)
+if [line.split()[0] for line in meta] != ["\\o"] * 14:
+    problems.append("expected fourteen \\o lines and no other meta-command, got %r" % meta)
 sql = "\n".join(line for line in lines if not line.startswith("\\"))
 statements = [s.strip() for s in sql.split(";") if s.strip()]
-if len(statements) != 13:
-    problems.append("expected 13 statements, got %d" % len(statements))
+if len(statements) != 14:
+    problems.append("expected 14 statements, got %d" % len(statements))
 for statement in statements:
     if not re.match(r"(SELECT|WITH)\b", statement):
         problems.append("a statement starts with neither SELECT nor WITH: %.40r" % statement)
@@ -508,9 +516,13 @@ non_admin_plus_address month created verified deleted active show_saves follows
 other_marks days_with_a_mark first_mark last_mark marks accounts accounts_with_a_mark
 with cross exists having between union all any in array unnest grouping sets
 coalesce sum round array_position generate_series interval false true boolean text bigint
-user_active_days signup_step_counts calendar_tokens calendar_feed_reads notification_log
+user_active_days signup_step_counts visitor_action_counts calendar_tokens calendar_feed_reads notification_log
 day step source token_id client first_read_at last_read_at entity_type channel sent_at read_at
 day_rows step_rows read_date weeks window_days active_days has_active_days has_step_counts
+action_rows has_action_counts signed_in actions
+ticket_links_clicked list_players_opened pages_shared calendar_adds listen_links_clicked
+ticket_links_clicked_signed_in list_players_opened_signed_in pages_shared_signed_in
+calendar_adds_signed_in listen_links_clicked_signed_in
 days bounds account_days periods spans coverage flags returns cohorts tallies steps named
 a c d f g h m n r s t v w monday
 record state first_day last_day week_start period_end window_start week_days window_coverage
@@ -526,7 +538,7 @@ for word in sorted(set(re.findall(r"[a-z_][a-z0-9_]*", code.lower())) - allowed)
     problems.append("the SQL names %s, which is not on the allowlist" % word)
 # A bare table name or alias in an expression is the whole row, every personal
 # column included, so both may appear only where they are declared or before a dot.
-tables = "users|user_bookmarks|calendar_tokens|calendar_feed_reads|notification_log|user_active_days|signup_step_counts"
+tables = "users|user_bookmarks|calendar_tokens|calendar_feed_reads|notification_log|user_active_days|signup_step_counts|visitor_action_counts"
 for match in re.finditer(r"(?<!\.)\b(?:[a-z]|" + tables + r")\b(?!\.)", code, re.I):
     before = code[:match.start()]
     declared = r"\b(FROM|JOIN)\s+$" if len(match.group()) > 1 else r"\b(FROM|JOIN)\s+\w+\s+$|\)\s+(AS\s+)?$|\bh\($"
@@ -535,8 +547,8 @@ for match in re.finditer(r"(?<!\.)\b(?:[a-z]|" + tables + r")\b(?!\.)", code, re
 # Admin accounts: each \o file's statement must filter as its section says.
 # totals splits admin and non-admin in its FILTERs, so every non-admin column
 # carries NOT is_admin; admin_marks reads admins only; the rest exclude admins
-# in a WHERE, except recording (first and last day only) and signup_steps
-# (no account in the table).
+# in a WHERE, except recording (first and last day only), signup_steps and
+# visitor_actions (no account in either table).
 sections = [line.split()[1].rsplit(".", 1)[0] for line in meta]
 rules = {
     "totals": lambda st: len(re.findall(r"FILTER \(WHERE NOT is_admin\b", st)) == 4,
@@ -552,6 +564,7 @@ rules = {
     "calendar_links": lambda st: re.search(r"\bWHERE NOT u\.is_admin\b", st),
     "notifications": lambda st: re.search(r"\bWHERE NOT u\.is_admin\b", st),
     "signup_steps": lambda st: "user_id" not in st,
+    "visitor_actions": lambda st: "user_id" not in st,
 }
 if sorted(sections) != sorted(rules):
     problems.append("the sections are %r" % sections)
@@ -574,6 +587,19 @@ backend = {re.search(name + r'\s+= "([a-z_]+)"', model).group(1) for name in re.
 listed = set(re.findall(r"'([a-z_]+)'", re.search(r"n\.entity_type IN \((.*?)\)", feed).group(1)))
 if not backend or backend != listed:
     print("  the backend lists %s, the script %s" % (sorted(backend), sorted(listed)))
+    sys.exit(1)
+PY
+
+CASE="there is one column pair for each action the backend counts"
+python3 - "$SCRIPT_DIR/.." "$STUB_LOG_DIR/psql.stdin" <<'PY' || fail "the visitor actions differ (see above)"
+import re, sys
+root, feed = sys.argv[1], open(sys.argv[2]).read()
+service = open(root + "/backend/internal/services/visitoractions/visitoractions.go").read()
+backend = sorted(re.findall(r'^\s+Action\w+\s+(?:Action\s+)?= "([a-z_]+)"', service, re.M))
+listed = sorted(re.findall(r"a\.action = '([a-z_]+)'\)", feed))
+signed_in = sorted(re.findall(r"a\.action = '([a-z_]+)' AND a\.signed_in\)", feed))
+if not backend or backend != listed or backend != signed_in:
+    print("  the backend counts %s, the script reads %s and signed in %s" % (backend, listed, signed_in))
     sys.exit(1)
 PY
 
@@ -904,6 +930,8 @@ SQL
 }
 ACTIVITY_TABLES='CREATE TABLE user_active_days (user_id BIGINT NOT NULL, day DATE NOT NULL, PRIMARY KEY (user_id, day));
 CREATE TABLE signup_step_counts (day DATE NOT NULL, step TEXT NOT NULL, source TEXT NOT NULL, count BIGINT NOT NULL, PRIMARY KEY (day, step, source));'
+# The real migration, so a column or an action it lacks fails here.
+ACTIONS_TABLE="$(cat "$SCRIPT_DIR"/../backend/db/migrations/*_create_visitor_action_counts.up.sql)"
 
 # db_read <case> <out dir> <extra sql> [script args...]: a fresh database, then
 # the script over it with the real psql; sets DB_DOC.
@@ -947,6 +975,9 @@ else
     expect_line "$DB_DOC" "| active days | $1 | not_recorded | not_recorded |"
     expect_line "$DB_DOC" "| sign-up steps | $1 | not_recorded | not_recorded |"
     expect_line "$DB_DOC" "Sign-up steps: $1."
+    expect_line "$DB_DOC" "| visitor actions | $1 | not_recorded | not_recorded |"
+    expect_line "$DB_DOC" "**Visitor actions: $1.**"
+    [ "$(grep -c "$NO_ACTIONS none |\$" "$DB_DOC")" = 12 ] || fail "expected twelve weeks without recorded actions"
     expect_line "$DB_DOC" "| 2026-10-19 | 3 | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | none | none |"
     [ "$(grep -c '| none | none |$' "$DB_DOC")" = 12 ] || fail "expected twelve weeks with nothing recorded"
     expect_line "$DB_DOC" "| 2026-11-03 | none | none | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded |"
@@ -954,10 +985,11 @@ else
     expect_line "$DB_DOC" "| 30 | 6 | 6 | 0 | not_recorded | not_recorded | not_recorded |"
   }
 
-  db_read "both tables absent" db-absent ""
+  NO_ACTIONS='| 2026-[0-9-]* | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded |'
+  db_read "every table absent" db-absent "" --totals-only
   expect_nothing_recorded "not recorded yet (no table)"
 
-  db_read "both tables empty" db-empty "$ACTIVITY_TABLES"
+  db_read "every table empty" db-empty "$ACTIVITY_TABLES $ACTIONS_TABLE"
   expect_nothing_recorded "not recorded yet (no rows)"
 
   FILLED="$ACTIVITY_TABLES
@@ -1058,6 +1090,35 @@ INSERT INTO user_active_days VALUES (900010, '2026-11-30');"
   db_read "a table present without the other" db-one-table "CREATE TABLE user_active_days (user_id BIGINT, day DATE);"
   expect_line "$DB_DOC" "| active days | not recorded yet (no rows) | not_recorded | not_recorded |"
   expect_line "$DB_DOC" "| sign-up steps | not recorded yet (no table) | not_recorded | not_recorded |"
+
+  ACTIONS_FILLED="$ACTIONS_TABLE
+INSERT INTO visitor_action_counts VALUES
+  ('2026-11-02', 'share', 'show', false, 2), ('2026-11-08', 'share', 'artist', true, 1),
+  ('2026-11-09', 'ticket_click', 'show', false, 5), ('2026-11-15', 'ticket_click', 'other', false, 4),
+  ('2026-11-12', 'ticket_click', 'show', true, 3), ('2026-11-12', 'music_play', 'other', true, 2),
+  ('2026-11-12', 'calendar_add', 'scene', false, 6), ('2026-11-12', 'listen_link_click', 'artist', false, 7),
+  ('2026-11-12', 'listen_link_click', 'artist', true, 1),"
+  db_read "visitor actions by week: before recording, the first week, a full one, an empty one and the unfinished one" db-actions "$ACTIONS_FILLED
+  ('2026-11-24', 'share', 'show', true, 8), ('2026-11-30', 'share', 'show', false, 7777);" --totals-only
+  expect_line "$DB_DOC" "| visitor actions | recorded | 2026-11-02 | 2026-11-30 |"
+  expect_line "$DB_DOC" "The first recorded day is 2026-11-02 and the last is 2026-11-30."
+  expect_line "$DB_DOC" "| week_start | ticket_links_clicked | ticket_links_clicked_signed_in | list_players_opened | list_players_opened_signed_in | pages_shared | pages_shared_signed_in | calendar_adds | calendar_adds_signed_in | listen_links_clicked | listen_links_clicked_signed_in | week_days |"
+  [ "$(grep -c "$NO_ACTIONS none |\$" "$DB_DOC")" = 9 ] || fail "expected nine weeks without recorded actions"
+  expect_line "$DB_DOC" "| 2026-10-26 | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | none |"
+  expect_line "$DB_DOC" "| 2026-11-02 | 0 | 0 | 0 | 0 | 3 | 1 | 0 | 0 | 0 | 0 | partial |"
+  expect_line "$DB_DOC" "| 2026-11-09 | 12 | 3 | 2 | 2 | 0 | 0 | 6 | 0 | 8 | 1 | full |"
+  expect_line "$DB_DOC" "| 2026-11-16 | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | not_recorded | none |"
+  expect_line "$DB_DOC" "| 2026-11-23 | 0 | 0 | 0 | 0 | 8 | 8 | 0 | 0 | 0 | 0 | full |"
+  if grep -Fq 7777 "$DB_DOC"; then fail "the unfinished week was printed"; fi
+  if [ "$(grep -A 2 -Fx '<!-- visitor-actions-weekly v1 -->' "$DB_DOC" | tail -n 1 | cut -c1-14)" != "| week_start |" ]; then fail "the actions table is not under its marker"; fi
+
+  db_read "a week in which visitor actions stopped is partial" db-actions-stopped "$ACTIONS_FILLED
+  ('2026-11-24', 'share', 'show', true, 8);"
+  expect_line "$DB_DOC" "| 2026-11-23 | 0 | 0 | 0 | 0 | 8 | 8 | 0 | 0 | 0 | 0 | partial |"
+
+  db_read "a week whose Sunday is the last recorded day is full" db-actions-sunday "$ACTIONS_FILLED
+  ('2026-11-29', 'share', 'show', true, 8);"
+  expect_line "$DB_DOC" "| 2026-11-23 | 0 | 0 | 0 | 0 | 8 | 8 | 0 | 0 | 0 | 0 | full |"
 
   db_read "a full read lists accounts" db-full "$FILLED"
   grep -Fq "| 900010 |" "$DB_DOC" || fail "the full read lacks the per-account table"

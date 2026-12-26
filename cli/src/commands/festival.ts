@@ -17,6 +17,7 @@ import {
   lineupEntryRef,
   textOnlyLabel,
 } from "../lib/festivalLineup";
+import { findOrCreateAct, isPlaceholderArtistName } from "../lib/placeholderArtists";
 
 /** Result of linking a single artist. */
 export interface ArtistLinkResult {
@@ -71,22 +72,25 @@ export async function resolveArtistId(
   });
 }
 
+interface ResolvedFestival {
+  id: number;
+  name: string;
+  slug: string;
+  lineup_order?: string;
+  start_date?: string;
+  end_date?: string;
+}
+
 /**
  * Resolve a festival slug or numeric ID to a festival object via the API.
- * Returns { id, name, slug, lineup_order } or null if not found. Throws a
- * LookupError on any failure but a 404.
+ * Returns null if not found. Throws a LookupError on any failure but a 404.
  */
 export async function resolveFestival(
   client: APIClient,
   festivalRef: string,
-): Promise<{ id: number; name: string; slug: string; lineup_order?: string } | null> {
+): Promise<ResolvedFestival | null> {
   try {
-    const result = await client.get<{
-      id: number;
-      name: string;
-      slug: string;
-      lineup_order?: string;
-    }>(`/festivals/${festivalRef}`);
+    const result = await client.get<ResolvedFestival>(`/festivals/${festivalRef}`);
 
     if (result?.id) {
       return {
@@ -94,6 +98,8 @@ export async function resolveFestival(
         name: result.name,
         slug: result.slug,
         lineup_order: result.lineup_order,
+        start_date: result.start_date,
+        end_date: result.end_date,
       };
     }
     return null;
@@ -294,6 +300,7 @@ export async function linkArtistsToFestival(
   }
 
   let linkCount = 0;
+  let createCount = 0;
   let notFoundCount = 0;
 
   for (const r of resolutions) {
@@ -308,6 +315,9 @@ export async function linkArtistsToFestival(
         : yellow(`FUZZY ${conf} -> "${r.resolved.name}" (ID: ${r.resolved.id})`);
       display.info(`  ${green("LINK")} ${r.input.name} ${matchLabel}${tierLabel}${onDay(r.input.day_date)}`);
       linkCount++;
+    } else if (isPlaceholderArtistName(r.input.name)) {
+      display.info(`  ${green("CREATE")} ${r.input.name} for the lineup${onDay(r.input.day_date)}`);
+      createCount++;
     } else {
       display.warn(`  ${r.input.name} — not found in database`);
       notFoundCount++;
@@ -317,20 +327,30 @@ export async function linkArtistsToFestival(
   display.info("");
   const parts: string[] = [];
   if (linkCount > 0) parts.push(green(`${linkCount} to link`));
+  if (createCount > 0) parts.push(green(`${createCount} to create and link`));
   if (notFoundCount > 0) parts.push(yellow(`${notFoundCount} not found`));
   display.info(`Summary: ${parts.join(", ")}`);
 
-  // The API appends an act with no position without reading its set time. A
-  // replace relinks the whole lineup in input order, so nothing is misplaced.
-  if (
-    festival.lineup_order === "set_time" &&
-    !options.replace &&
-    resolutions.some((r) => (r.resolved || r.input.text_only) && r.input.position === undefined)
-  ) {
-    display.warn(
-      `"${festival.name}" is ordered by set time: an act with no position goes after ` +
-        "the current last act. Give each act the position its set time needs.",
-    );
+  if (festival.lineup_order === "set_time") {
+    const placedByApi = resolutions
+      .filter((r) => (r.resolved || r.input.text_only) && r.input.position === undefined)
+      .map((r) => r.input);
+    // A replace that gives no set times keeps its input order, so nothing in it
+    // is misplaced.
+    const untimed = placedByApi.filter((a) => !a.set_time);
+    if (untimed.length > 0 && (!options.replace || resolutions.some((r) => r.input.set_time))) {
+      display.warn(
+        `"${festival.name}" is ordered by set time: an act with no set_time and no ` +
+          `position is listed last: ${untimed.map((a) => a.name).join(", ")}`,
+      );
+    }
+    const undated = placedByApi.filter((a) => a.set_time && !a.day_date);
+    if (undated.length > 0 && festival.start_date !== festival.end_date) {
+      display.warn(
+        `"${festival.name}" lasts several days: acts with a set_time and no day_date are ` +
+          `listed together after the dated acts: ${undated.map((a) => a.name).join(", ")}`,
+      );
+    }
   }
 
   // --- Step 6: Execute (if --confirm) ---
@@ -367,6 +387,17 @@ export async function linkArtistsToFestival(
   // Link new artists
   display.header("Linking artists...");
   for (const r of resolutions) {
+    if (!r.resolved && !r.input.text_only && isPlaceholderArtistName(r.input.name)) {
+      try {
+        // Looks it up again first: an earlier entry may have created it.
+        r.resolved = await findOrCreateAct(client, r.input.name, resolveArtistId);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Unknown error";
+        display.error(`  Failed to create "${r.input.name}": ${message}`);
+        results.push({ name: r.input.name, action: "error", error: message });
+        continue;
+      }
+    }
     if (!r.resolved && !r.input.text_only) {
       display.warn(`  Artist "${r.input.name}" not found — skipping`);
       results.push({
