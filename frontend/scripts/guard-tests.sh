@@ -13,9 +13,7 @@
 # Name a new guard test that way, or let it walk the tree, and this script
 # runs it.
 #
-# Heavy (vitest over many files). On a shared machine run it under the lock,
-# never nested inside another locked command:
-#   lockf -k ~/.claude/psy-heavy.lock nice -n 15 bash frontend/scripts/guard-tests.sh
+# Takes seconds, so run it outside the shared machine's heavy-command lock.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
