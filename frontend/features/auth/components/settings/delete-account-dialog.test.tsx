@@ -15,7 +15,6 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: mockRouterPush }),
 }))
 
-const mockRefetch = vi.fn()
 let mockDeletionSummaryState = {
   data: null as {
     shows_count: number
@@ -26,7 +25,6 @@ let mockDeletionSummaryState = {
   } | null,
   isLoading: false,
   isError: false,
-  refetch: mockRefetch,
 }
 
 const mockDeleteMutateAsync = vi.fn()
@@ -73,7 +71,6 @@ describe('DeleteAccountDialog', () => {
       },
       isLoading: false,
       isError: false,
-      refetch: mockRefetch,
     }
     mockDeleteMutationState = {
       isPending: false,
