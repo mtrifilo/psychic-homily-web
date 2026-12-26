@@ -174,6 +174,10 @@ previous staleness behaviour.
 
 ## Entity Schemas
 
+A dry run refuses what the API would: text over the field's limit, a `price` or `door_price` that is not a number from 0 to 10000, and an `event_date` that is not a date.
+
+`state` holds a short region code of at most 10 characters (`AZ`, `NSW`, `ON`), or `""` for a place outside the US that has none. A country name goes in `country`. `ph` never shortens or maps a value. A venue with an empty `state` needs its `country`. A show cannot create such a venue, because its inline venue has no `country` and the API refuses an empty `state` there: add a venue item, before the show or in the same batch file.
+
 ### Artist
 ```json
 {"name": "Required", "city": "Optional", "state": "Optional", "instagram": "@handle", "bandcamp": "url", "spotify": "url", "website": "url", "tags": ["genre", {"name": "Locale", "category": "locale"}]}
@@ -181,7 +185,7 @@ previous staleness behaviour.
 
 ### Venue
 ```json
-{"name": "Required", "city": "Required", "state": "Required", "address": "Optional", "website": "url"}
+{"name": "Required", "city": "Required", "state": "Required", "country": "Required when state is empty", "address": "Optional", "website": "url"}
 ```
 
 ### Show

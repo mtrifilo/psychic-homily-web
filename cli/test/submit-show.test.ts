@@ -702,7 +702,7 @@ describe("bill roles on the create path", () => {
       city: "Phoenix",
       state: "AZ",
       artists: [{ name: "Test", set_type: "co-headliner" }],
-      venues: [{ name: "Test Venue" }],
+      venues: [{ name: "Test Venue", city: "Phoenix", state: "AZ" }],
     });
     expect(result.valid).toBe(false);
     expect(result.errors[0].field).toBe("artists[0].set_type");
@@ -716,7 +716,7 @@ describe("bill roles on the create path", () => {
         city: "Phoenix",
         state: "AZ",
         artists: [{ name: "Test", set_type: "dj" }],
-        venues: [{ name: "Test Venue" }],
+        venues: [{ name: "Test Venue", city: "Phoenix", state: "AZ" }],
       }).valid,
     ).toBe(true);
   });
@@ -856,7 +856,7 @@ describe("submitShows", () => {
       city: "Phoenix",
       state: "AZ",
       artists: [{ name: "Test" }],
-      venues: [{ name: "Test Venue" }],
+      venues: [{ name: "Test Venue", city: "Phoenix", state: "AZ" }],
     });
 
     const result = await submitShows(client, json, true);
@@ -880,7 +880,7 @@ describe("submitShows", () => {
       city: "Phoenix",
       state: "AZ",
       artists: [{ name: "Test" }],
-      venues: [{ name: "Test Venue" }],
+      venues: [{ name: "Test Venue", city: "Phoenix", state: "AZ" }],
     });
 
     const result = await submitShows(client, json, false); // dry-run
@@ -906,7 +906,7 @@ describe("submitShows", () => {
       city: "Phoenix",
       state: "AZ",
       artists: [{ name: "Test" }],
-      venues: [{ name: "Test Venue" }],
+      venues: [{ name: "Test Venue", city: "Phoenix", state: "AZ" }],
     });
 
     const result = await submitShows(client, json, true); // confirm
@@ -925,7 +925,7 @@ describe("submitShows", () => {
       city: "Phoenix",
       state: "AZ",
       artists: [{ name: "Test" }],
-      venues: [{ name: "Test Venue" }],
+      venues: [{ name: "Test Venue", city: "Phoenix", state: "AZ" }],
     });
 
     const result = await submitShows(client, json, true);
@@ -945,12 +945,12 @@ describe("submitShows", () => {
         city: "Phoenix",
         state: "AZ",
         artists: [{ name: "Test" }],
-        venues: [{ name: "Test Venue" }],
+        venues: [{ name: "Test Venue", city: "Phoenix", state: "AZ" }],
       },
       {
         // Missing event_date, city, state
         artists: [{ name: "Test" }],
-        venues: [{ name: "Test Venue" }],
+        venues: [{ name: "Test Venue", city: "Phoenix", state: "AZ" }],
       },
     ]);
 
@@ -976,12 +976,12 @@ describe("submitShows", () => {
         city: "Phoenix",
         state: "AZ",
         artists: [{ name: "Test" }],
-        venues: [{ name: "Test Venue" }],
+        venues: [{ name: "Test Venue", city: "Phoenix", state: "AZ" }],
       },
       {
         // Missing event_date, city, state -> invalid
         artists: [{ name: "Test" }],
-        venues: [{ name: "Test Venue" }],
+        venues: [{ name: "Test Venue", city: "Phoenix", state: "AZ" }],
       },
     ]);
 

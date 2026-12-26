@@ -272,6 +272,8 @@ export interface SubmitShowsOptions {
    * whose input also carries "allow_far_future_date": true.
    */
   allowFarFuture?: boolean;
+  /** Venues a confirmed run creates before its shows; they answer no lookup in a dry run. */
+  plannedVenues?: { name: string; city: string }[];
   /** The instant the bound is measured from; tests pin it. */
   now?: Date;
 }
@@ -777,6 +779,29 @@ async function planShow(client: APIClient, show: ShowInput): Promise<ShowPlan> {
   };
 }
 
+/**
+ * Refuse a show that would create a venue with no state. The API needs one to
+ * create a venue from a show, and such a venue's country has no field there.
+ */
+function refuseStatelessNewVenues(plans: ShowPlan[], planned: { name: string; city: string }[]): void {
+  const isPlanned = (venue: ResolvedVenue) =>
+    planned.some((p) => similarityScore(p.name, venue.name) >= 0.7 && placeKey(p.city) === placeKey(venue.city));
+  for (const plan of plans) {
+    if (!plan.valid) continue;
+    const errors = plan.venues.flatMap((venue, index) =>
+      venue.status === "new" && !venue.state && !isPlanned(venue)
+        ? [
+            `venues[${index}].state: "${quoteLineValue(venue.name)}" is not in the catalogue, and a show cannot create a venue with an empty state. ` +
+              "Add it as a venue item with its country, before the show or in the same batch file",
+          ]
+        : [],
+    );
+    if (errors.length === 0) continue;
+    plan.valid = false;
+    plan.errors = errors;
+  }
+}
+
 /** Main entry point: validate, resolve, preview, and optionally submit shows. */
 export async function submitShows(
   client: APIClient,
@@ -816,6 +841,8 @@ export async function submitShows(
       });
     }
   }
+
+  refuseStatelessNewVenues(plans, options.plannedVenues ?? []);
 
   // 2a. The far-future bound refuses here, in the plan, before any write; the
   // ticket URL check only flags.
@@ -1048,10 +1075,8 @@ async function applyVenueAddressFills(
  * test is the part that drifts: rendering everything as whole dollars turns
  * $12.50 into `$12` and a fifty-cent door into `$0`.
  *
- * Anything that is not a finite number prints VERBATIM. The batch schema types
- * both price fields as number-or-string and nothing coerces them, so the
- * preview's job is to show the value that is about to be sent -- which the API
- * will reject -- rather than to throw and take the rest of the run with it.
+ * Anything that is not a finite number prints VERBATIM rather than throwing;
+ * validation refuses such a price before it is previewed.
  */
 function formatAmount(amount: number): string {
   if (typeof amount !== "number" || !Number.isFinite(amount)) {
@@ -1154,6 +1179,10 @@ export function describeShowTimeRefusal(refusal: ShowTimesRefusal): string {
   }
 }
 
+function placeLine(place: { city: string; state: string }): string {
+  return [place.city, place.state].filter(Boolean).join(", ");
+}
+
 function displayPreview(plans: ShowPlan[], resolvedTags?: ResolvedTag[][]): void {
   for (let i = 0; i < plans.length; i++) {
     const plan = plans[i];
@@ -1167,7 +1196,7 @@ function displayPreview(plans: ShowPlan[], resolvedTags?: ResolvedTag[][]): void
       continue;
     }
 
-    const label = plan.input.title || `${plan.input.event_date} in ${plan.input.city}, ${plan.input.state}`;
+    const label = plan.input.title || `${plan.input.event_date} in ${placeLine(plan.input)}`;
     const dupTag = plan.duplicate?.isDuplicate
       ? ` ${green(`DUPLICATE (ID: ${plan.duplicate.existingShowId})`)}`
       : "";
@@ -1194,7 +1223,7 @@ function displayPreview(plans: ShowPlan[], resolvedTags?: ResolvedTag[][]): void
       "Anchored",
       `${quoteSourceValue(String(payload.event_date))} ${gray(`(${previewZone}, ${zoneSource})`)}`
     );
-    display.kv("Location", `${plan.input.city}, ${plan.input.state}`);
+    display.kv("Location", placeLine(plan.input));
 
     // The stated wall clock next to the instant it becomes, for the same reason
     // the Anchored line prints both: the zone is what decides, and a wrong one

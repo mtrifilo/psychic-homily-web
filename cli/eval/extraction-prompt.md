@@ -112,6 +112,11 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
 8. **Venue**: when a single primary venue/park is named, emit it as a `venue`
    entity (with `city`, `state`) AND reference it from the festival's `venues`
    array as `{"name": ..., "is_primary": true}`.
+   `state` is always present. It holds a short region code of at most 10
+   characters (`"AZ"`, `"NSW"`, `"ON"`), or `""` for a place outside the US that
+   has none. Never put a country name in `state`: when the source names the
+   country, it goes in the venue's or artist's `country`. For a venue whose
+   `state` is `""`, emit a top-level `venue` item with its `country` as well.
 9. **Multi-show posts / tours**: emit one `show` per date, each with its own
    venue, city, state, and the full artist lineup for that date.
 10. **Social links → full on-platform URLs** (the backend rejects bare handles).

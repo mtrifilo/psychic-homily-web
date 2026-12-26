@@ -1,5 +1,7 @@
 import { describe, test, expect } from "bun:test";
+import { join } from "path";
 import {
+  STATE_MAX_LENGTH,
   validateArtist,
   validateVenue,
   validateShow,
@@ -90,7 +92,7 @@ describe("validateShow", () => {
       city: "Phoenix",
       state: "AZ",
       artists: [{ name: "Radiohead" }],
-      venues: [{ name: "The Rebel Lounge" }],
+      venues: [{ name: "The Rebel Lounge", city: "Phoenix", state: "AZ" }],
     });
     expect(result.valid).toBe(true);
   });
@@ -100,7 +102,7 @@ describe("validateShow", () => {
       city: "Phoenix",
       state: "AZ",
       artists: [{ name: "Radiohead" }],
-      venues: [{ name: "The Rebel Lounge" }],
+      venues: [{ name: "The Rebel Lounge", city: "Phoenix", state: "AZ" }],
     });
     expect(result.valid).toBe(false);
     expect(result.errors.some((e) => e.field === "event_date")).toBe(true);
@@ -111,7 +113,7 @@ describe("validateShow", () => {
       event_date: "2026-03-15",
       state: "AZ",
       artists: [{ name: "Radiohead" }],
-      venues: [{ name: "The Rebel Lounge" }],
+      venues: [{ name: "The Rebel Lounge", city: "Phoenix", state: "AZ" }],
     });
     expect(result.valid).toBe(false);
     expect(result.errors.some((e) => e.field === "city")).toBe(true);
@@ -122,7 +124,7 @@ describe("validateShow", () => {
       event_date: "2026-03-15",
       city: "Phoenix",
       artists: [{ name: "Radiohead" }],
-      venues: [{ name: "The Rebel Lounge" }],
+      venues: [{ name: "The Rebel Lounge", city: "Phoenix", state: "AZ" }],
     });
     expect(result.valid).toBe(false);
     expect(result.errors.some((e) => e.field === "state")).toBe(true);
@@ -134,7 +136,7 @@ describe("validateShow", () => {
       city: "Phoenix",
       state: "AZ",
       artists: [],
-      venues: [{ name: "The Rebel Lounge" }],
+      venues: [{ name: "The Rebel Lounge", city: "Phoenix", state: "AZ" }],
     });
     expect(result.valid).toBe(false);
     expect(result.errors.some((e) => e.field === "artists")).toBe(true);
@@ -145,7 +147,7 @@ describe("validateShow", () => {
       event_date: "2026-03-15",
       city: "Phoenix",
       state: "AZ",
-      venues: [{ name: "The Rebel Lounge" }],
+      venues: [{ name: "The Rebel Lounge", city: "Phoenix", state: "AZ" }],
     });
     expect(result.valid).toBe(false);
     expect(result.errors.some((e) => e.field === "artists")).toBe(true);
@@ -305,7 +307,7 @@ describe("validateEntity", () => {
         city: "Phoenix",
         state: "AZ",
         artists: [{ name: "Test" }],
-        venues: [{ name: "Test" }],
+        venues: [{ name: "Test", city: "Phoenix", state: "AZ" }],
       }).valid,
     ).toBe(true);
     expect(validateEntity("show", {}).valid).toBe(false);
@@ -332,5 +334,91 @@ describe("validateEntity", () => {
       }).valid,
     ).toBe(true);
     expect(validateEntity("festival", {}).valid).toBe(false);
+  });
+});
+
+describe("values the API refuses", () => {
+  const artist = { name: "Act" };
+  const venue = { name: "Room", city: "Phoenix", state: "AZ" };
+  const show = { event_date: "2026-12-30", city: "Phoenix", state: "AZ", artists: [artist], venues: [venue] };
+  const fields = (result: { errors: { field: string }[] }) => result.errors.map((e) => e.field);
+
+  const LONG = "Lower Saxony";
+  test.each([
+    ["artist", validateArtist({ ...artist, state: LONG }), "state"],
+    ["venue", validateVenue({ ...venue, state: LONG }), "state"],
+    ["show", validateShow({ ...show, state: LONG }), "state"],
+    ["show venue", validateShow({ ...show, venues: [venue, { ...venue, state: LONG }] }), "venues[1].state"],
+  ] as const)("an over-long state on a %s is refused, naming the field, the limit and the rule", (_what, result, field) => {
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0].field).toBe(field);
+    expect(result.errors[0].message).toContain(`"${LONG}" is 12 characters, the limit is 10`);
+    expect(result.errors[0].message).toContain("a country name goes in the venue's or artist's country");
+  });
+
+  test("a state at the limit passes, counted in characters; labels have no such limit", () => {
+    const state = "é".repeat(STATE_MAX_LENGTH);
+    expect(validateVenue({ ...venue, state }).valid).toBe(true);
+    expect(validateShow({ ...show, state, venues: [{ ...venue, state }] }).valid).toBe(true);
+    expect(validateArtist({ ...artist, state }).valid).toBe(true);
+    expect(validateLabel({ name: "L", state: LONG }).valid).toBe(true);
+  });
+
+  test("an empty state passes for a place outside the US", () => {
+    expect(validateVenue({ ...venue, city: "London", state: "", country: "England" }).valid).toBe(true);
+    expect(validateShow({ ...show, state: "", venues: [{ ...venue, state: "" }] }).valid).toBe(true);
+    expect(validateArtist({ ...artist, state: "", country: "England" }).valid).toBe(true);
+  });
+
+  test.each([undefined, "", "US", "usa", "United States"])("a venue with an empty state and country %p is refused", (country) => {
+    expect(fields(validateVenue({ ...venue, state: "", country }))).toEqual(["state"]);
+  });
+
+  test("a state that is not stated is refused", () => {
+    const { state: _state, ...stateless } = venue;
+    expect(fields(validateVenue({ ...stateless, country: "England" }))).toEqual(["state"]);
+    expect(fields(validateShow({ ...show, state: undefined }))).toEqual(["state"]);
+    expect(fields(validateShow({ ...show, venues: [stateless] }))).toEqual(["venues[0].state"]);
+  });
+
+  test("a show venue needs a name and a city", () => {
+    expect(fields(validateShow({ ...show, venues: [{ state: "AZ" }] }))).toEqual(["venues[0]", "venues[0].city"]);
+  });
+
+  test.each(["price", "door_price"])("%s must be a number in the API's range when present", (field) => {
+    for (const value of [0, 12.5, 10000]) expect(validateShow({ ...show, [field]: value }).valid).toBe(true);
+    for (const value of ["$15", "15", null, NaN, Infinity, -1, 10001]) {
+      expect(fields(validateShow({ ...show, [field]: value }))).toEqual([field]);
+    }
+    expect(validateShow({ ...show, [field]: "$15" }).errors[0].message).toContain('got "$15"');
+  });
+
+  test.each(["garbage", "2026-13-45", "12/30/2026", "2026-12-30 20:00"])("event_date %p is refused", (event_date) => {
+    expect(fields(validateShow({ ...show, event_date }))).toEqual(["event_date"]);
+  });
+
+  test("other fields are held to the API's limits, and must be text", () => {
+    expect(fields(validateArtist({ name: "x".repeat(256), website: "x".repeat(256), city: 5 }))).toEqual(["name", "city", "website"]);
+    expect(fields(validateVenue({ ...venue, zipcode: "x".repeat(21), address: "x".repeat(501) }))).toEqual(["address", "zipcode"]);
+    expect(fields(validateShow({ ...show, title: "x".repeat(256), artists: [{ name: "x".repeat(256) }] }))).toEqual(["title", "artists[0].name"]);
+  });
+
+  test("the limit on state is the one in the API's schema tags and the extraction schema", async () => {
+    const handlers = join(import.meta.dir, "../../backend/internal/api/handlers/catalog");
+    for (const file of ["artist.go", "venue.go", "show.go"]) {
+      const tags = (await Bun.file(join(handlers, file)).text()).match(/json:"state[^`]*maxLength:"(\d+)"/g) ?? [];
+      expect(tags.length).toBeGreaterThan(0);
+      for (const tag of tags) expect(tag).toContain(`maxLength:"${STATE_MAX_LENGTH}"`);
+    }
+    const { definitions } = await Bun.file(join(import.meta.dir, "../eval/batch-schema.json")).json();
+    for (const { state } of [
+      definitions.artist.properties,
+      definitions.venue.properties,
+      definitions.show.properties,
+      definitions.show.properties.venues.items.properties,
+    ]) {
+      expect(state.maxLength).toBe(STATE_MAX_LENGTH);
+      expect(state.minLength).toBeUndefined();
+    }
   });
 });

@@ -181,13 +181,14 @@ export async function processBatch(
       failed.addNotCreated("artist", (missing as { name?: unknown } | null)?.name ?? missing);
     }
   }
+  const plannedVenues: { name: string; city: string }[] = [];
   for (const type of PROCESSING_ORDER) {
     const groupItems = groups.get(type)!;
     if (groupItems.length === 0) continue;
 
     display.header(`Processing ${groupItems.length} ${type}(s)...`);
 
-    const groupResult = await processGroup(client, type, groupItems, env, confirm, showOptions, failed);
+    const groupResult = await processGroup(client, type, groupItems, env, confirm, showOptions, failed, plannedVenues);
     result.groups.push(groupResult);
     result.totalProcessed += groupResult.total;
     result.totalCreated += groupResult.created;
@@ -253,6 +254,7 @@ export async function processBatch(
 /**
  * Process a single entity type group using the corresponding submit module.
  * Items `failed` blocks are errors; the names that fail here are added to it.
+ * Venues processed without an error are added to `plannedVenues`.
  */
 async function processGroup(
   client: APIClient,
@@ -262,6 +264,7 @@ async function processGroup(
   confirm: boolean,
   showOptions: SubmitShowsOptions,
   failed: FailedItems,
+  plannedVenues: { name: string; city: string }[],
 ): Promise<BatchGroupResult> {
   const items = failed.clear(type, groupItems);
   const blocked = groupItems.length - items.length;
@@ -305,6 +308,7 @@ async function processGroup(
       const result = await submitVenues(client, items, confirm);
       for (const r of result.results) {
         if (r.lookupFailed) failed.addFailedLookup("venue", r.venue.name);
+        if (r.action !== "error") plannedVenues.push(r.venue);
       }
       groupResult.created = result.creates;
       groupResult.updated = result.updates;
@@ -316,7 +320,7 @@ async function processGroup(
     case "show": {
       const { submitShows } = await import("./submit-show");
       const jsonStr = JSON.stringify(items);
-      const result = await submitShows(client, jsonStr, confirm, showOptions);
+      const result = await submitShows(client, jsonStr, confirm, { ...showOptions, plannedVenues: confirm ? [] : plannedVenues });
       groupResult.created = result.created;
       groupResult.skipped = result.skipped;
       groupResult.errors = result.failed;
