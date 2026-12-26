@@ -123,7 +123,7 @@ The database connection is configured for Docker networking (`db:5432`) when run
 
 ## Fuzz tests
 
-Code that reads text written by other people (names, dates, links, prices) has Go fuzz tests in `fuzz_test.go` beside it. `go test` runs only their seeds and the saved inputs under `testdata/fuzz/`, so they cost the normal suite almost nothing.
+Some of the code that reads text written by other people (names, dates, links, prices) has Go fuzz tests, in a `fuzz_test.go` beside it. `grep -rn "^func Fuzz" internal` lists them. `go test` runs only their seeds and the saved inputs under `testdata/fuzz/`, so they cost the normal suite almost nothing.
 
 To mine for new failures, run one target at a time:
 

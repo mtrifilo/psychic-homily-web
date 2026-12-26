@@ -1100,14 +1100,11 @@ func asciiLower(s string) string {
 }
 
 // billedArtists lists the act before a billing separator, then the
-// comma-separated acts after it. A blank act is left out: the importer reads
-// the first entry as the headliner, so a blank one would take that place.
+// comma-separated acts after it. A blank act before the separator keeps its
+// place as "": the importer skips it, and reads only the first entry as a
+// headliner, so a support act must not move up into that place.
 func billedArtists(head, support string) []string {
-	artists := splitAndTrim(support, ",")
-	if head = strings.TrimSpace(head); head != "" {
-		artists = append([]string{head}, artists...)
-	}
-	return artists
+	return append([]string{strings.TrimSpace(head)}, splitAndTrim(support, ",")...)
 }
 
 // scrapedTicketURL reads the ticket URL a scrape stated, or nil when it stated

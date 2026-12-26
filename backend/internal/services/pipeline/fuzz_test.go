@@ -4,13 +4,14 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 )
 
-// Rule: the key is only a-z and 0-9, normalizing it again changes nothing, and
-// "&" reads as "and".
+// Rule: the key is only a-z and 0-9, normalizing it again changes nothing, the
+// case of a to z does not matter, and "&" reads as "and".
 func FuzzNormalizeArtistName(f *testing.F) {
 	for _, s := range []string{
 		"", "Club XCX", "Club X.C.X", "Florence & the Machine", "  Spaced  Out  ", "Mötley Crüe",
@@ -25,6 +26,15 @@ func FuzzNormalizeArtistName(f *testing.F) {
 		}
 		if again := NormalizeArtistName(key); again != key {
 			t.Fatalf("NormalizeArtistName(%q) = %q, but normalizing that gives %q", name, key, again)
+		}
+		upper := strings.Map(func(r rune) rune {
+			if r >= 'a' && r <= 'z' {
+				return r - ('a' - 'A')
+			}
+			return r
+		}, name)
+		if loud := NormalizeArtistName(upper); loud != key {
+			t.Fatalf("%q keys to %q, but in capitals to %q", name, key, loud)
 		}
 		if spelled := NormalizeArtistName(strings.ReplaceAll(name, "&", "and")); spelled != key {
 			t.Fatalf("%q keys to %q, but with & spelled out to %q", name, key, spelled)
@@ -94,29 +104,34 @@ func FuzzParseClockTime(f *testing.F) {
 	})
 }
 
-// billingSeparator finds the separators parseArtistsFromTitle checks first, in
-// the title itself and so without any offset from a rewritten copy.
-var billingSeparator = regexp.MustCompile(`(?i) (?:ft\.|feat\.|featuring|w/) `)
+// billingSeparator and withSeparator find the words that split a bill, in the
+// title itself and so without any offset from a rewritten copy.
+var (
+	billingSeparator = regexp.MustCompile(`(?i) (?:ft\.|feat\.|featuring|w/) `)
+	withSeparator    = regexp.MustCompile(`(?i) with `)
+	billOpening      = regexp.MustCompile(`(?i) (?:ft\.|feat\.|featuring|w/|with) `)
+)
 
-// loneBillingSeparator returns where the title's only billing separator starts,
-// and false when it has none or several. Two can share a space ("A w/ ft. B").
-func loneBillingSeparator(title string) (int, bool) {
-	first := billingSeparator.FindStringIndex(title)
-	if first == nil || billingSeparator.MatchString(title[first[0]+1:]) {
-		return 0, false
+// splitAtOnly cuts title at its only match of sep, and reports false when there
+// is none or several. Two can share a space ("A w/ ft. B").
+func splitAtOnly(sep *regexp.Regexp, title string) (head, support string, ok bool) {
+	at := sep.FindStringIndex(title)
+	if at == nil || sep.MatchString(title[at[0]+1:]) {
+		return "", "", false
 	}
-	return first[0], true
+	return strings.TrimSpace(title[:at[0]]), strings.TrimSpace(title[at[1]:]), true
 }
 
-// Rule: a title that is not blank yields no blank name, every name is text
-// from the title in title order, and the name before a lone billing separator
-// is exactly what the title has there.
+// Rule: every name is trimmed text from the title, in title order, and only a
+// title with nothing before its separator yields a blank one, in first place.
+// A title with one separator yields exactly the act before it and each act
+// after it. Which separator wins when a title has several is not checked.
 func FuzzParseArtistsFromTitle(f *testing.F) {
 	for _, s := range []string{
 		"", "The National", " Artist A , Artist B ", "Artist A with Artist B, Artist C", "A / B | C + D",
 		"Tom & Jerry", "The National Band & Radiohead Group", "Red Vox ft. special guests Super Guitar Bros.",
 		"Headliner featuring A, B", "A w/ B", "東京 22 feat. Мумий Тролль", "🔥 with Jose\u0301", "bad\xff with bytes",
-		"ȺȺȺȺ ft. B", "İstanbul Trio with B", "A ft. specİal guests B", "A w/ ft. B",
+		"ȺȺȺȺ ft. B", "ȺȺȺȺ with B", "İstanbul Trio with B", "A ft. specİal guests B", "A w/ ft. B",
 	} {
 		f.Add(s)
 	}
@@ -126,22 +141,42 @@ func FuzzParseArtistsFromTitle(f *testing.F) {
 			return
 		}
 		rest := title
-		for _, name := range names {
-			if name == "" || name != strings.TrimSpace(name) {
-				t.Fatalf("parseArtistsFromTitle(%q) = %q, which has a blank or untrimmed name", title, names)
+		for i, name := range names {
+			if name == "" {
+				at := billOpening.FindStringIndex(title)
+				if i != 0 || at == nil || strings.TrimSpace(title[:at[0]]) != "" {
+					t.Fatalf("parseArtistsFromTitle(%q) = %q, which has a blank name", title, names)
+				}
 			}
 			at := strings.Index(rest, name)
-			if at < 0 {
+			if at < 0 || name != strings.TrimSpace(name) {
 				t.Fatalf("parseArtistsFromTitle(%q) = %q, but %q is not next in the title", title, names, name)
 			}
 			rest = rest[at+len(name):]
 		}
-		at, ok := loneBillingSeparator(title)
-		if !ok {
+
+		head, support, ok := splitAtOnly(billingSeparator, title)
+		if ok {
+			for _, filler := range []string{"special guests ", "special guest "} {
+				if strings.HasPrefix(asciiLower(support), filler) {
+					support = support[len(filler):]
+					break
+				}
+			}
+		} else if !billingSeparator.MatchString(title) && !strings.Contains(title, ",") {
+			head, support, ok = splitAtOnly(withSeparator, title)
+		}
+		if !ok || head == "" {
 			return
 		}
-		if head := strings.TrimSpace(title[:at]); head != "" && (len(names) == 0 || names[0] != head) {
-			t.Fatalf("parseArtistsFromTitle(%q) = %q, want %q first", title, names, head)
+		want := []string{head}
+		for _, act := range strings.Split(support, ",") {
+			if act = strings.TrimSpace(act); act != "" {
+				want = append(want, act)
+			}
+		}
+		if !slices.Equal(names, want) {
+			t.Fatalf("parseArtistsFromTitle(%q) = %q, want %q", title, names, want)
 		}
 	})
 }

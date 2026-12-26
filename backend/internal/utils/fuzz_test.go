@@ -17,8 +17,10 @@ var awkwardNames = []string{
 }
 
 // httpWithHost restates the accepted shape without url.Parse: an http or https
-// scheme, "://", and an authority that is not empty and not only a port.
-var httpWithHost = regexp.MustCompile(`^(?i:https?)://(?:[^/?#]*@)?[^/?#:@]`)
+// scheme, "://", and an authority that is a bracketed address or a name without
+// a colon, with at most one port after it. Text before a bracketed address is
+// not checked, because url.Parse drops it and the function never sees it.
+var httpWithHost = regexp.MustCompile(`^(?i:https?)://(?:[^/?#]*@)?(?:[^/?#]*\[[^\]/?#]+\]|[^/?#:@]+)(?::\d*)?(?:[/?#]|$)`)
 
 // Rule: an accepted value is blank, or an absolute http or https URL that names
 // a host.
@@ -27,7 +29,7 @@ func FuzzValidateHTTPURL(f *testing.F) {
 		"", "   ", "https://example.com", "http://example.com:8080/a?b=c#d", " HTTPS://EXAMPLE.com ",
 		"https://user:pw@example.com/", "https://[2606:2800:220:1::1]:443/x", "https://例え.jp/",
 		"javascript:alert(1)", "data:text/html,foo", "//example.com", "/path/only", "https://",
-		"https:example.com", "https://::1", "https://::80/x", "https:///path", "https://?q", "://example.com", "https://%zz",
+		"https:example.com", "https://::1", "https://::80/x", "https://2606:2800::1/x", "https://example.com:80:80/x", "https:///path", "https://?q", "://example.com", "https://%zz",
 	} {
 		f.Add(s)
 	}
@@ -121,7 +123,8 @@ func FuzzNormalizeVenueName(f *testing.F) {
 }
 
 // Rule: when ok is true the key is not empty, and the key followed by the
-// city's words is the whole name's key, so nothing but the city was removed.
+// city's words is the whole name's key, so exactly the city was removed. A
+// city's leading "the" counts as one of its words.
 func FuzzVenueNameWithoutTrailingCity(f *testing.F) {
 	for _, s := range [][2]string{
 		{"Rialto Theatre Tucson", "Tucson"}, {"Myth Live St Paul", "St. Paul"},
@@ -147,7 +150,10 @@ func FuzzVenueNameWithoutTrailingCity(f *testing.F) {
 			t.Fatalf("(%q, %q) returned an empty key with ok true", name, city)
 		}
 		whole, cityKey := NormalizeVenueName(name), NormalizeVenueName(city)
-		if whole != key+" "+cityKey && whole != key+" the "+cityKey {
+		if words := strings.Fields(strings.ToLower(city)); len(words) > 1 && words[0] == "the" {
+			cityKey = "the " + cityKey
+		}
+		if whole != key+" "+cityKey {
 			t.Fatalf("(%q, %q) = %q, but the name's key is %q and the city's is %q", name, city, key, whole, cityKey)
 		}
 	})
