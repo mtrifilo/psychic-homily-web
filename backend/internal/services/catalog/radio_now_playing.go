@@ -381,11 +381,12 @@ func (s *RadioService) buildLiveTrack(t *RadioPlayImport) *contracts.RadioNowPla
 
 // lookupArtistByName resolves an artist by exact (diacritic/case/punctuation-
 // insensitive) name, same semantics as the matching engine's name path
-// (PSY-886 + PSY-1441 radio_normalize_name). Errors and misses both return
+// (PSY-886 + PSY-1441 radio_normalize_name), so a placeholder credit resolves
+// to nothing. Errors and misses both return
 // nils — never blocks the response.
 func (s *RadioService) lookupArtistByName(name string) (*uint, *string) {
 	normalized := normalizeName(name)
-	if normalized == "" {
+	if normalized == "" || IsPlaceholderArtistName(name) {
 		return nil, nil
 	}
 	var artist catalogm.Artist
