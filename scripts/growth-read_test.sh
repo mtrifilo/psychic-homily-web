@@ -31,7 +31,9 @@
 # tables), no totals doc, a stale one, one of another database, a missing
 # weekly table, malformed cells, snapshot docs captured before the mobile and
 # iOS series, a day the device breakdown lacks, and that the wrapper never
-# runs the accounts script.
+# runs the accounts script. Its visitor actions table: whole, partly recorded
+# and unrecorded weeks, a doc without the table, a database without it, and a
+# malformed one, which is refused without the accounts figures.
 #
 # Runs in CI (Migration Lint) and locally:
 #   bash scripts/growth-read_test.sh
@@ -173,7 +175,8 @@ tsv() { printf '%s\n' "$@" | tr '~' '\t'; }
 WEEKLY_COLUMNS='week_start~sign_ups~weekly_active~active_28d~engaged_28d_at_least~engaged_28d_unknown~measured_7d~returned_7d~measured_30d~returned_30d~week_days~window_days'
 tsv 'non_admin' '53' >"$STUB_TABLES/totals.tsv"
 tsv 'record~state~first_day~last_day' 'active days~recorded~2026-11-10~2026-12-12' \
-  'sign-up steps~recorded~2026-11-10~2026-12-12' >"$STUB_TABLES/recording.tsv"
+  'sign-up steps~recorded~2026-11-10~2026-12-12' \
+  'visitor actions~recorded~2026-11-10~2026-12-12' >"$STUB_TABLES/recording.tsv"
 tsv 'window_coverage' 'full' >"$STUB_TABLES/activity_now.tsv"
 for name in created_per_month marks_per_month active_per_month admin_marks returned calendar_links notifications signup_steps; do
   tsv 'column' 'x' >"$STUB_TABLES/$name.tsv"
@@ -189,6 +192,17 @@ tsv "$WEEKLY_COLUMNS" \
   '2026-11-23~7~6~9~5~0~0~0~too_new~too_new~full~full' \
   '2026-11-30~8~6~0~0~0~too_new~too_new~too_new~too_new~full~full' >"$STUB_TABLES/weekly.tsv"
 
+# The header is the real script's: its ACTION_COLUMNS, each with its signed-in part.
+ACTIONS_HEADER="$(sed -n '/^ACTION_COLUMNS=(/,/)$/p' "$SCRIPT_DIR/accounts-snapshot.sh" | grep -o ':[a-z_]*' | tr -d ':' \
+  | awk 'BEGIN { printf "week_start" } { printf "~%s~%s_signed_in", $1, $1 } END { print "~week_days" }')"
+NO_ACTIONS='not_recorded~not_recorded~not_recorded~not_recorded~not_recorded~not_recorded~not_recorded~not_recorded~not_recorded~not_recorded~none'
+# Weeks 2026-10-12 and 2026-10-19 have no row.
+tsv "$ACTIONS_HEADER" "2026-10-26~$NO_ACTIONS" "2026-11-02~$NO_ACTIONS" \
+  '2026-11-09~4~1~0~0~2~0~1~1~9~3~partial' \
+  '2026-11-16~0~0~21~2~5~5~3~0~40~4~full' \
+  "2026-11-23~$NO_ACTIONS" \
+  '2026-11-30~6~2~18~0~0~0~2~1~33~5~full' >"$STUB_TABLES/visitor_actions.tsv"
+
 # accounts_doc <out-dir>: a totals doc from the real accounts script, dated
 # STUB_TODAY. It is given an address that cannot exist, never --production; the
 # Target line a production read writes is put in afterwards.
@@ -201,7 +215,18 @@ accounts_doc() {
   awk -v target="$PRODUCTION_TARGET" '/^- Target: /{print target; next} {print}' "$doc" >"$TMP/accounts-doc" && cat "$TMP/accounts-doc" >"$doc"
 }
 
-score_rows() { awk '/^## Weekly scorecard$/{on=1; next} /^## /{on=0} on && /^\| 20/' "$DOC"; }
+score_rows() { awk '/^## Weekly scorecard$/{on=1; next} /^##/{on=0} on && /^\| 20/' "$DOC"; }
+action_rows() { awk '/^### What visitors did$/{on=1; next} /^##/{on=0} on && /^\| 20/' "$DOC"; }
+
+expect_action_rows() {
+  local got
+  got="$(action_rows)"
+  [ "$got" = "$1" ] || fail "visitor action rows differ:$(diff <(printf '%s\n' "$1") <(printf '%s\n' "$got"))"
+}
+ACTIONS_NOT_READ="| 2026-11-09 | not read | not read | not read | not read | not read |
+| 2026-11-16 | not read | not read | not read | not read | not read |
+| 2026-11-23 | not read | not read | not read | not read | not read |
+| 2026-11-30 | not read | not read | not read | not read | not read |"
 
 expect_score_rows() {
   local got
@@ -761,6 +786,16 @@ expect_score_rows "| 2026-10-12 | 3 | not recorded | not recorded | not recorded
 | 2026-11-23 | 7 | 9 | 5 | 0 of 0 | too new | 100 | 875 | 298 |
 | 2026-11-30 | 8 | 0 | 0 | too new | too new | 25 (5 of 7 days) | 310 (5 of 7 days) | 140 |"
 [ "$(cksum <"$OUT/accounts-snapshot-2026-12-12-totals.md")" = "$accounts_sum" ] || fail "the accounts doc changed"
+expect_line "From \`accounts-snapshot-2026-12-12-totals.md\`, like the accounts figures above. A week that doc does not cover says \"not read\"."
+expect_line "| Week of | Ticket links clicked | Music players opened in show lists | Pages shared | Calendar adds | Bandcamp or Spotify links clicked |"
+expect_action_rows "| 2026-10-12 | not read | not read | not read | not read | not read |
+| 2026-10-19 | not read | not read | not read | not read | not read |
+| 2026-10-26 | not recorded | not recorded | not recorded | not recorded | not recorded |
+| 2026-11-02 | not recorded | not recorded | not recorded | not recorded | not recorded |
+| 2026-11-09 | 4 (1 signed in, partly recorded) | 0 (0 signed in, partly recorded) | 2 (0 signed in, partly recorded) | 1 (1 signed in, partly recorded) | 9 (3 signed in, partly recorded) |
+| 2026-11-16 | 0 (0 signed in) | 21 (2 signed in) | 5 (5 signed in) | 3 (0 signed in) | 40 (4 signed in) |
+| 2026-11-23 | not recorded | not recorded | not recorded | not recorded | not recorded |
+| 2026-11-30 | 6 (2 signed in) | 18 (0 signed in) | 0 (0 signed in) | 2 (1 signed in) | 33 (5 signed in) |"
 expect_week_rows "$PREVIOUS_ROWS
 $CURRENT_ROWS"
 
@@ -774,6 +809,62 @@ expect_status 0
 expect_shim_log ""
 expect_line "**The accounts figures were not read:** there is no \`accounts-snapshot-<date>-totals.md\` dated today or earlier in the output directory. The scheduled weekly job captures one; this script never reads the production database."
 expect_line "| 2026-11-16 | not read | not read | not read | not read | not read | 100 | 875 | 302 |"
+expect_line "**The visitor actions were not read:** they come from the accounts totals doc, which was not read."
+
+# actions_doc <out-dir> <sed expression>: the standard docs and a totals doc after the edit.
+actions_doc() {
+  local doc="$1/accounts-snapshot-2026-12-12-totals.md"
+  rm -rf "$1"
+  standard_docs "$1"
+  accounts_doc "$1"
+  sed "$2" "$doc" >"$TMP/edited"
+  cmp -s "$TMP/edited" "$doc" && fail "the edit changed nothing"
+  cat "$TMP/edited" >"$doc"
+}
+
+CASE="a totals doc from before the visitor actions keeps its accounts figures and exits 0"
+OUT="$TMP/scorecard-no-actions"
+actions_doc "$OUT" '/^## 14\. /,$d'
+run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+expect_line "**The visitor actions were not read:** \`accounts-snapshot-2026-12-12-totals.md\` was written before it held them."
+expect_action_rows "$(printf '%s\n' '| 2026-10-12 |' '| 2026-10-19 |' '| 2026-10-26 |' '| 2026-11-02 |' | sed 's/$/ not read | not read | not read | not read | not read |/')
+$ACTIONS_NOT_READ"
+expect_line "| 2026-11-16 | 6 | 8 | 4+ | 1 of 6 | too new | 100 | 875 | 302 |"
+
+CASE="a database without the visitor actions table reads as not recorded and exits 0"
+OUT="$TMP/scorecard-actions-absent"
+cp "$STUB_TABLES/visitor_actions.tsv" "$TMP/actions-whole"
+cp "$STUB_TABLES/recording.tsv" "$TMP/recording-whole"
+{ tsv "$ACTIONS_HEADER"; for week in 2026-11-09 2026-11-16 2026-11-23 2026-11-30; do tsv "$week~$NO_ACTIONS"; done; } >"$STUB_TABLES/visitor_actions.tsv"
+sed 's/^\(visitor actions\).*/\1~not recorded yet (no table)~not_recorded~not_recorded/' "$TMP/recording-whole" | tr '~' '\t' >"$STUB_TABLES/recording.tsv"
+standard_docs "$OUT"
+accounts_doc "$OUT"
+cp "$TMP/actions-whole" "$STUB_TABLES/visitor_actions.tsv"
+cp "$TMP/recording-whole" "$STUB_TABLES/recording.tsv"
+run "$OUT"
+expect_status 0
+read_doc "$OUT" 2026-11-09 2026-12-06
+[ "$(action_rows | grep -c '| not recorded | not recorded | not recorded | not recorded | not recorded |$')" -eq 4 ] || fail "expected four weeks not recorded: $(action_rows)"
+
+# refused_actions <case> <sed expression> <reason>: only the actions are lost.
+refused_actions() {
+  CASE="a visitor actions table is refused on its own: $1"
+  OUT="$TMP/scorecard-actions-refused"
+  actions_doc "$OUT" "$2"
+  run "$OUT"
+  expect_status 4
+  read_doc "$OUT" 2026-11-09 2026-12-06
+  expect_stderr "WARNING: the visitor actions in accounts-snapshot-2026-12-12-totals.md were not read: $3"
+  expect_line "**The visitor actions were not read:** the table in \`accounts-snapshot-2026-12-12-totals.md\` was refused ($3)."
+  [ "$(action_rows | tail -n 4)" = "$ACTIONS_NOT_READ" ] || fail "expected no action figures: $(action_rows)"
+  expect_line "| 2026-11-16 | 6 | 8 | 4+ | 1 of 6 | too new | 100 | 875 | 302 |"
+}
+refused_actions "another table version" 's/^<!-- visitor-actions-weekly v1 -->$/<!-- visitor-actions-weekly v2 -->/' "it does not have exactly one <!-- visitor-actions-weekly v1 --> line"
+refused_actions "a renamed column" 's/ pages_shared | / shares | /' "its visitor actions table lacks a column this reader needs"
+refused_actions "a zero where nothing was recorded" 's/ not_recorded | none |$/ 0 | none |/' "its visitor actions table has a figure that does not fit its week_days"
+refused_actions "a signed-in part above its total" 's/ 40 | 4 | full |$/ 4 | 40 | full |/' "its visitor actions table has a signed-in part larger than its total"
 
 CASE="a full run writes the snapshots and never runs the accounts script"
 OUT="$TMP/scorecard-full"
