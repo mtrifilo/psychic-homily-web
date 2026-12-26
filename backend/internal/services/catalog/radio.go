@@ -1544,6 +1544,42 @@ FROM ranked
 WHERE entry_rank <= ?
 ORDER BY play_count DESC, show_id, entry_rank`
 
+// asHeardOnPlays is THE set of plays every "as heard on" read counts: each
+// radio_plays row in scope, joined to its episode (re), show (rsh) and station
+// (rs). The per-show artist and release reads and the label profile's station
+// list all start here, so they count the same plays.
+func asHeardOnPlays(database *gorm.DB, scope playsScope) *gorm.DB {
+	return database.Table("radio_plays rp").
+		Joins("JOIN radio_episodes re ON re.id = rp.episode_id").
+		Joins("JOIN radio_shows rsh ON rsh.id = re.show_id").
+		Joins("JOIN radio_stations rs ON rs.id = rsh.station_id").
+		Scopes(scope)
+}
+
+// labelPlaysScope keeps the plays matched to the label.
+func labelPlaysScope(labelID uint) playsScope {
+	return func(q *gorm.DB) *gorm.DB {
+		return q.Where("rp.label_id = ?", labelID)
+	}
+}
+
+// heardOnStations returns the stations with at least minPlays plays in scope,
+// most plays first, then by name and id, at most limit.
+func heardOnStations(database *gorm.DB, scope playsScope, minPlays, limit int) ([]contracts.LabelHeardOnStation, error) {
+	stations := []contracts.LabelHeardOnStation{}
+	err := asHeardOnPlays(database, scope).
+		Select("rs.id AS station_id, rs.name AS station_name, rs.slug AS station_slug, COUNT(*) AS play_count").
+		Group("rs.id, rs.name, rs.slug").
+		Having("COUNT(*) >= ?", minPlays).
+		Order("play_count DESC, rs.name ASC, rs.id ASC").
+		Limit(limit).
+		Scan(&stations).Error
+	if err != nil {
+		return nil, fmt.Errorf("failed to read heard-on stations: %w", err)
+	}
+	return stations, nil
+}
+
 // GetAsHeardOnForArtist returns stations/shows where an artist has been played
 func (s *RadioService) GetAsHeardOnForArtist(artistID uint) ([]*contracts.RadioAsHeardOnResponse, error) {
 	return s.getAsHeardOn("artist", func(q *gorm.DB) *gorm.DB {
@@ -1581,12 +1617,7 @@ func (s *RadioService) getAsHeardOn(entity string, scope playsScope) ([]*contrac
 		Addressable bool    `gorm:"column:addressable"`
 	}
 
-	plays := s.db.Table("radio_plays rp").
-		Select(asHeardOnPlaysSelect).
-		Joins("JOIN radio_episodes re ON re.id = rp.episode_id").
-		Joins("JOIN radio_shows rsh ON rsh.id = re.show_id").
-		Joins("JOIN radio_stations rs ON rs.id = rsh.station_id").
-		Scopes(scope)
+	plays := asHeardOnPlays(s.db, scope).Select(asHeardOnPlaysSelect)
 	var rows []entryRow
 	if err := s.db.Raw(asHeardOnEntriesSQL, plays, contracts.RadioAsHeardOnMaxEpisodes).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("failed to get as-heard-on for %s: %w", entity, err)
