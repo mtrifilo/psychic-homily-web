@@ -34775,11 +34775,11 @@ export interface operations {
             query?: {
                 /** @description Filter by category (genre, locale, other, crew) */
                 category?: string;
-                /** @description Search tags by name */
+                /** @description Search tag names and aliases, ignoring spacing and punctuation */
                 search?: string;
                 /** @description Filter by parent tag ID */
                 parent_id?: number;
-                /** @description Sort by: usage, name, created (default: usage) */
+                /** @description Sort by: usage, name, created (default: usage). With a search, closer matches come first. */
                 sort?: string;
                 /**
                  * @description Max results (default 50)

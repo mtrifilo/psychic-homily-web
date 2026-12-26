@@ -20,7 +20,6 @@ import { EntityCollections } from '@/features/collections'
 import { CommentThread } from '@/features/comments'
 import { discussionsEnabled } from '@/lib/featureSwitches'
 import { AddTagDialog, isGenreTagCategory, useEntityTags } from '@/features/tags'
-import { compareEntityTagsByConfidence } from '@/features/tags/types'
 import { NotifyMeButton } from '@/features/notifications'
 import { useIsAuthenticated } from '@/features/auth'
 import { AttributionLine, EntityEditDrawer, EntitySaveSuccessBanner, ReportEntityDialog, useEntitySaveSuccessBanner } from '@/features/contributions'
@@ -105,8 +104,8 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
   const [isReportOpen, setIsReportOpen] = useState(false)
   const saveBanner = useEntitySaveSuccessBanner()
 
-  // The label's own genre tags, best first with a name tie-break so the same
-  // five show on every read, fill the Sound line. Place, crew and catch-all
+  // The label's own genre tags fill the Sound line, in the server's order: best
+  // first, and the same five on every read. Place, crew and catch-all
   // tags say nothing about the sound, so they never land here. Artists based in and
   // Heard on are read from the roster and from radio plays, which this page does
   // not read yet, so those lines stay empty and hidden.
@@ -116,7 +115,6 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
         label: 'Sound',
         links: (tagsData?.tags ?? [])
           .filter(tag => isGenreTagCategory(tag.category))
-          .sort(compareEntityTagsByConfidence)
           .slice(0, SOUND_TAG_LIMIT)
           .map(tag => ({ key: tag.tag_id, name: tag.name, href: `/tags/${tag.slug}` })),
       },

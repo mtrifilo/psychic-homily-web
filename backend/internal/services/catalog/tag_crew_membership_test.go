@@ -305,8 +305,7 @@ func (suite *TagServiceIntegrationTestSuite) TestInlineCreateMatchesCreateTagOnN
 func (suite *TagServiceIntegrationTestSuite) TestAddTagToEntity_InlineCreate_SlugKeyDoesNotCrossCategories() {
 	admin := suite.createAdminUser("cross-category-admin")
 	// Punctuation differs, so only the DERIVED SLUG connects the two spellings.
-	// An exact-name match would be caught by the outer lookup in
-	// AddTagToEntity, which is unscoped and older than this key.
+	// An exact-name match resolves whatever the category.
 	crew := suite.createTag("Tempe, AZ", catalogm.TagCategoryCrew)
 	suite.Require().Equal("tempe-az", crew.Slug)
 

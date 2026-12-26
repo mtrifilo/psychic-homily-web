@@ -96,10 +96,14 @@ export class TagResolver {
         // Ensure tag exists (create if needed)
         await this.ensureTagExists(tag);
 
-        // Apply tag to entity by name (server resolves aliases automatically)
+        // A tag matched to an existing one is applied as that one, which is what
+        // the preview named. Otherwise by name, so the server resolves aliases.
+        const known = this.cache.get(normalizeForComparison(tag.name));
         await this.client.post(
           `/entities/${entityType}/${entityId}/tags`,
-          { tag_name: tag.name },
+          known && known.status !== "created"
+            ? { tag_id: known.id }
+            : { tag_name: tag.name, category: tag.category },
         );
         applied++;
       } catch (err) {
