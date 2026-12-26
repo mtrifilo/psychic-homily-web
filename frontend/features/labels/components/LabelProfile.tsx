@@ -1,10 +1,13 @@
 'use client'
 
-import { Fragment } from 'react'
+import { Fragment, useState } from 'react'
 import Link from 'next/link'
+import { BracketLink } from '@/components/shared/BracketLink'
+import { ENTITY_LINK_CLASS } from '@/components/shared/entityLink'
 import { SectionHeader } from '@/components/shared/SectionHeader'
 import { cn } from '@/lib/utils'
-import { pluralize } from '../labelPage'
+import { LABEL_MATES_SUMMARY_ROWS, pluralize, sharedArtistsLine } from '../labelPage'
+import type { LabelMate } from '../types'
 
 /** One linked value on a profile line: a tag, a city, a station. */
 export interface LabelProfileLink {
@@ -96,39 +99,55 @@ export function LabelProfileFacts({
   )
 }
 
-/** A label that shares roster artists with this one. */
-export interface LabelMate {
-  id: number
-  slug: string
-  name: string
-  /** How many artists the two rosters share. */
-  sharedCount: number
-}
-
 /**
- * "Labels that share artists": hidden when there are none, which is every label
- * until the page has a read that supplies them.
+ * "Labels that share artists": the first few in place and the rest behind "Show
+ * all". Hidden when there are none.
+ *
+ * `total` counts every such label; the read stops at its own cap, so when the
+ * total is larger the control and the opened list both say how many show.
  */
-export function LabelMates({ mates }: { mates: LabelMate[] }) {
+export function LabelMates({ mates, total, className }: { mates: LabelMate[]; total: number; className?: string }) {
+  const [expanded, setExpanded] = useState(false)
   if (mates.length === 0) return null
+  const rows = expanded ? mates : mates.slice(0, LABEL_MATES_SUMMARY_ROWS)
+  const opened = mates.length.toLocaleString('en-US')
+  const all = total.toLocaleString('en-US')
   return (
-    <section data-testid="label-mates">
-      <SectionHeader title="Labels that share artists" count={mates.length} as="h2" size="md" />
+    <section className={className} data-testid="label-mates">
+      <SectionHeader title="Labels that share artists" count={total} as="h2" size="md" />
       <ul>
-        {mates.map(mate => (
-          <li
-            key={mate.id}
-            className="flex items-baseline justify-between gap-3 border-b border-border/50 py-2 text-sm"
-          >
-            <Link href={`/labels/${mate.slug}`} className="font-medium underline-offset-2 hover:text-link hover:underline">
-              {mate.name}
-            </Link>
-            <span className="font-data text-[13px] text-muted-foreground">
-              {pluralize(mate.sharedCount, 'artist', 'artists')}
-            </span>
+        {rows.map(mate => (
+          <li key={mate.id} className="border-b border-border/50 py-2">
+            <div className="flex items-baseline justify-between gap-3">
+              <Link
+                href={`/labels/${mate.slug || mate.id}`}
+                className={cn('min-w-0 text-sm font-medium', ENTITY_LINK_CLASS.restrained)}
+              >
+                {mate.name}
+              </Link>
+              <span className="shrink-0 font-data text-[13px] text-muted-foreground tabular-nums">
+                {pluralize(mate.shared_artist_count, 'artist', 'artists')}
+              </span>
+            </div>
+            <p className="text-[13px] text-muted-foreground">
+              {sharedArtistsLine(mate.shared_artist_names ?? [], mate.shared_artist_count)}
+            </p>
           </li>
         ))}
       </ul>
+      {!expanded && mates.length > rows.length && (
+        <div className="mt-2">
+          <BracketLink
+            label={total > mates.length ? `Show ${opened} of ${all}` : `Show all ${all}`}
+            onClick={() => setExpanded(true)}
+          />
+        </div>
+      )}
+      {expanded && total > mates.length && (
+        <p className="mt-2 font-data text-xs text-muted-foreground">
+          Showing {opened} of {all} labels
+        </p>
+      )}
     </section>
   )
 }
