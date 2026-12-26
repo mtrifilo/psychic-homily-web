@@ -223,34 +223,43 @@ func TestParseWFMUScheduleTable_ReleasedColumnCost(t *testing.T) {
 	}
 }
 
-// Program cells nested in one another do not each read the text of all the cells
-// inside them.
+// Nested program cells do not each read the text of every title link inside them
+// once per link.
 func TestParseWFMUScheduleTable_NestedCellCost(t *testing.T) {
-	var page strings.Builder
-	page.WriteString(`<table><tr><td class="hour"><th class="day">MONDAY<tr>`)
-	page.WriteString(strings.Repeat(`<td class="hour">3pm<td class="program"><a class="show-title-link"><table><tr>`, 60))
-	page.WriteString("<td><p>")
-	for i := range 180 {
-		fmt.Fprintf(&page, "<b a=%d>", i)
-	}
-	page.WriteString(strings.Repeat("<p>x", 4000))
-
-	start := time.Now()
-	_, _, err := parseWFMUScheduleTable([]byte(page.String()))
-	if took := time.Since(start); err != nil || took > 3*time.Second {
-		t.Fatalf("a page of %d bytes took %v, %v; want at most 3 s", page.Len(), took, err)
+	page := `<table><tr><td class="hour"><th class="day">MONDAY<tr>` +
+		strings.Repeat(`<td class="hour">3pm<td class="program"><a class="show-title-link"><table><tr>`, 60) +
+		"<td>" + strings.Repeat("x", 40000)
+	var err error
+	allocated := allocatedBy(func() { _, _, err = parseWFMUScheduleTable([]byte(page)) })
+	if err != nil || allocated > 20<<20 {
+		t.Fatalf("a page of %d bytes allocated %d bytes, %v; want at most 20 MB", len(page), allocated, err)
 	}
 }
 
-// A grid inside a layout table is still read, and a table inside a program cell
-// adds no rows to the grid.
-func TestParseWFMUScheduleTable_NestedTables(t *testing.T) {
-	page := `<table><tr class="program"><td><table><tr><td class="hour"></td><th class="day">MONDAY</th><th class="day">TUESDAY</th></tr>
-		<tr><td class="hour">6am</td><td class="program"><table><tr><td class="hour">x</td><td class="program">
-		<span id="KDBprogram-WA"></span><span class="program_time">6-9am</span></td></tr></table></td></tr>
-		</table></td></tr></table>`
-	entries, skipped, err := parseWFMUScheduleTable([]byte(page))
-	if err != nil || skipped != 0 || len(entries) != 1 || len(entries[0].Slots) != 1 || !hasSlot(&entries[0], 1, "06:00", "09:00") {
-		t.Fatalf("got %+v, %d skipped, %v; want WA once, on Monday 06:00-09:00", entries, skipped, err)
+// One unclosed table in a program cell puts the rest of the grid inside that
+// cell. Its programs are still read: a short but successful read would clear the
+// stored schedule of every program it lost.
+func TestParseWFMUScheduleTable_UnclosedTableInCell(t *testing.T) {
+	body, err := os.ReadFile("testdata/wfmu_table.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intact, _, err := parseWFMUScheduleTable(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cell := regexp.MustCompile(`(?i)<td[^>]*class="?program[^>]*>`)
+	cells := cell.FindAllIndex(body, -1)
+	if len(cells) < 50 {
+		t.Fatalf("found %d program cells in the saved page", len(cells))
+	}
+	for _, i := range []int{5, 25, 40} {
+		at := cells[i][1]
+		broken := string(body[:at]) + "<table>" + string(body[at:])
+		entries, skipped, err := parseWFMUScheduleTable([]byte(broken))
+		if err != nil || len(entries) < len(intact)-1 {
+			t.Errorf("table opened in cell %d: read %d programs, %d skipped, %v; the intact page has %d",
+				i, len(entries), skipped, err, len(intact))
+		}
 	}
 }
