@@ -1,0 +1,59 @@
+{
+  "name": "site.not-found",
+  "title": "A missing page",
+  "roles": ["visitor", "user"],
+  "seed": null,
+  "covers": [
+    "frontend/app/global-not-found.tsx",
+    "frontend/app/not-found.tsx",
+    "frontend/app/layout.tsx",
+    "frontend/components/layout/{AppDocument,SiteFrame,NotFoundSlot,PrerenderedPathname}.tsx"
+  ],
+  "reach": [{ "action": "goto", "path": "/this-route-does-not-exist", "status": 404 }],
+  "checks": [
+    { "action": "expect", "check": "visible", "target": { "role": "banner" } },
+    { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "404", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "text": "Page not found", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "role": "link", "name": "Go home", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "role": "link", "name": "Browse shows", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "role": "contentinfo" } },
+    { "action": "expect", "check": "noPageErrors" },
+    { "action": "screenshot", "name": "missing-route" }
+  ],
+  "transitions": [
+    {
+      "name": "missing-artist",
+      "steps": [
+        { "action": "goto", "path": "/artists/no-such-artist-stage-check", "status": 404 },
+        { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "404", "exact": true } },
+        { "action": "expect", "check": "visible", "target": { "role": "link", "name": "Go home", "exact": true } }
+      ]
+    },
+    {
+      "name": "missing-venue",
+      "steps": [
+        { "action": "goto", "path": "/venues/no-such-venue-stage-check", "status": 404 },
+        { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "404", "exact": true } },
+        { "action": "expect", "check": "visible", "target": { "role": "link", "name": "Go home", "exact": true } }
+      ]
+    },
+    {
+      "name": "missing-admin-page",
+      "steps": [
+        { "action": "goto", "path": "/admin/no-such-page-stage-check", "status": 404 },
+        { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "404", "exact": true } },
+        { "action": "expect", "check": "noPageErrors" }
+      ]
+    },
+    {
+      "name": "browse-shows",
+      "steps": [
+        { "action": "click", "target": { "role": "link", "name": "Browse shows", "exact": true } },
+        { "action": "expect", "check": "url", "path": "/shows" },
+        { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Upcoming Shows", "exact": true } },
+        { "action": "expect", "check": "absent", "target": { "role": "heading", "name": "404", "exact": true } }
+      ]
+    }
+  ],
+  "notes": "Vercel serves the prerendered not-found file without running the server, so a part of it that waits for a request leaves the page blank there and nowhere else: no local server shows that fault. The admin path is here because the shell drops its side rail there, so hydrating the shared file at the wrong path throws on it. Run this entry by hand after a change to frontend/proxy.ts or frontend/next.config.ts, which the driver does not count as user-facing."
+}
