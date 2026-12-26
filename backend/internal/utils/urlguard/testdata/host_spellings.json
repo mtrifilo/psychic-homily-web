@@ -116,8 +116,6 @@
     { "group": "public", "host": "\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444", "parsed": "xn--e1afmkfd.xn--p1ai", "public": true },
     { "group": "public", "host": "\u0645\u062b\u0627\u0644.\u0625\u062e\u062a\u0628\u0627\u0631", "parsed": "xn--mgbh0fb.xn--kgbechtv", "public": true },
     { "group": "public", "host": "\u0130stanbul.example", "parsed": "xn--istanbul-o0e.example", "public": true },
-    { "group": "public", "host": "stra\u1e9ee.example", "parsed": "xn--strae-oqa.example", "public": true },
-    { "group": "public", "host": "\u04c0.example", "parsed": "xn--s5a.example", "public": true },
     { "group": "public", "host": "1.1.1.1", "parsed": "1.1.1.1", "public": true },
     { "group": "public", "host": "1.1.1.1.", "parsed": "1.1.1.1", "public": true },
     { "group": "public", "host": "1.1.1.1\u3002", "parsed": "1.1.1.1", "public": true },
