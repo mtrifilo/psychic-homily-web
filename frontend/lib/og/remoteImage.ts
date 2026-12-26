@@ -117,9 +117,9 @@ const MAX_REDIRECTS = 3
  * redundant. That one has a resolver and this one does not; this one sees the
  * redirect chain and rows written before it existed, and that one does not.
  *
- * KEEP THE BLOCKED-NAME LISTS BELOW IN SYNC with `blockedHostNames` /
- * `blockedHostSuffixes` in that package. Nothing enforces it but this comment
- * and its counterpart there.
+ * The blocked-name lists below equal `blockedHostNames` / `blockedHostSuffixes`
+ * in that package. The tests of both hold their lists to its
+ * `testdata/host_spellings.json`, and check the class of every host in it.
  *
  * The gap that remains in BOTH layers is DNS rebinding: a host is checked as a
  * literal here, and the write-time resolve happens once, before the answer can
@@ -131,8 +131,8 @@ const MAX_REDIRECTS = 3
  * nothing read from an internal service can come back out on the card. What
  * remains is BLIND request forgery, with a timing side channel.
  */
-const BLOCKED_HOST_NAMES = new Set(['localhost', 'metadata.google.internal'])
-const BLOCKED_HOST_SUFFIXES = ['.localhost', '.local', '.internal']
+export const BLOCKED_HOST_NAMES = new Set(['localhost', 'metadata.google.internal'])
+export const BLOCKED_HOST_SUFFIXES = ['.localhost', '.local', '.internal']
 
 /**
  * Reject an IPv4 literal unless it is ordinary public unicast.
@@ -224,7 +224,8 @@ function isFetchableImageUrl(raw: string): URL | null {
   // FQDN that resolvers honour, and `https://localhost./` slipped every
   // name-based check below by adding one character.
   const host = url.hostname.toLowerCase().replace(/\.$/, '')
-  if (!host) return null
+  // One trailing dot is the DNS root. Any other empty label names no host.
+  if (host.split('.').includes('')) return null
 
   if (host.startsWith('[')) return isAllowedIPv6(host) ? url : null
 

@@ -36,9 +36,11 @@ package urlguard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -96,7 +98,8 @@ func (g *Guard) UseResolver(r Resolver) (restore func()) {
 // address for a name that is internal by construction.
 //
 // The set matches the edge guard's (frontend/lib/og/remoteImage.ts) so the two
-// layers agree on what a "name that is internal on its face" is.
+// layers agree on what a "name that is internal on its face" is. The tests of
+// both hold their lists to testdata/host_spellings.json.
 var blockedHostNames = map[string]bool{
 	"localhost":                true,
 	"metadata.google.internal": true,
@@ -149,10 +152,11 @@ func (g *Guard) Validate(ctx context.Context, rawURL, fieldName string) error {
 }
 
 // CheckLiteralHost applies every classification that needs no resolver: parse,
-// scheme, IDNA normalization, IP-literal address check, and the internal-name
-// list. It returns the normalized host still awaiting DNS, or "" when there is
-// nothing left to resolve (an empty value, or a public IP literal, which is
-// already the address anything will connect to).
+// scheme, reading the host as the URL parser reads it (readHost), IP-literal
+// address check, and the internal-name list. It returns the normalized host
+// still awaiting DNS, or "" when there is nothing left to resolve (an empty
+// value, or a public IP literal, which is already the address anything will
+// connect to).
 //
 // It is separate from Validate so a caller that cannot afford a lookup per
 // value — the discovery importer takes up to 100 events per request — can still
@@ -169,53 +173,95 @@ func CheckLiteralHost(rawURL, fieldName string) (host string, err error) {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return "", fmt.Errorf("%s must use http or https scheme", fieldName)
 	}
-
-	// A trailing dot is a valid absolute FQDN that resolvers honour, so it must
-	// come off BEFORE any name comparison — "localhost." would otherwise match
-	// nothing below. TrimRight, not TrimSuffix: "localhost.." is equally valid.
-	host = strings.ToLower(strings.TrimRight(u.Hostname(), "."))
-	if host == "" {
+	if u.Hostname() == "" {
 		return "", fmt.Errorf("%s must include a host", fieldName)
 	}
 
-	// Address literals are classified on the spelling as written. IDNA below
-	// must not touch them: an IPv6 literal is not a domain name and folding one
-	// fails, and a numeric IPv4 spelling is already ASCII.
-	if ip := ParseHostIP(host); ip != nil {
+	host, ip, err := readHost(trimmed, u)
+	if err != nil {
+		return "", fmt.Errorf("%s host %q is not a valid hostname", fieldName, u.Hostname())
+	}
+	if ip != nil {
 		if !IsPublicIP(ip) {
 			return "", blockedHostError(fieldName, host)
 		}
 		// A public literal needs no resolution.
 		return "", nil
 	}
-
-	// Fold the remaining host to its ASCII (punycode) form before anything
-	// compares it. Go's url.Parse does no IDNA, but the WHATWG parser the edge
-	// uses does, so without this the two layers can look up DIFFERENT names:
-	// "ⓁⓄⒸⒶⓁⒽⓄⓈⓉ" is an unrecognised name to Go and "localhost" to the edge.
-	// Today the production binary is saved from that only by CGO_ENABLED=0 (the
-	// pure Go resolver refuses non-ASCII names outright), which makes a
-	// Dockerfile flag load-bearing for a security property. This makes it
-	// explicit instead. A name that cannot be folded is refused: nothing can
-	// look it up.
-	ascii, idnaErr := idna.Lookup.ToASCII(host)
-	if idnaErr != nil {
-		return "", fmt.Errorf("%s host %q is not a valid hostname", fieldName, host)
-	}
-	host = ascii
-
-	// Folding can TURN a name into a literal — fullwidth digits map to ASCII
-	// ones, so "１２７.0.0.1" only becomes 127.0.0.1 here. Re-classify.
-	if ip := ParseHostIP(host); ip != nil {
-		if !IsPublicIP(ip) {
-			return "", blockedHostError(fieldName, host)
-		}
-		return "", nil
-	}
 	if isBlockedHostName(host) {
 		return "", blockedHostError(fieldName, host)
 	}
 	return host, nil
+}
+
+// errNotAHost is readHost's answer for a host it does not accept: one the URL
+// parser refuses, or one of the stricter cases readHost lists.
+var errNotAHost = errors.New("not a host")
+
+// readHost reads the host of rawURL, which url.Parse turned into u, as the
+// WHATWG URL parser reads it, because that is the parser the share-card
+// renderer and every browser use. The answer is an address (ip set), a name (ip
+// nil, host in its ASCII form without the root dot), or errNotAHost.
+//
+// The parser's order is part of the contract: fold the whole host first, then
+// split it on dots, then decide between address and name. Folding changes
+// letters, digits and full stops alike, so nothing may be trimmed or
+// classified before it.
+//
+// It is stricter than the parser on ASCII percent-encoding (refused by
+// url.Parse), on code points and hyphen positions idna.Lookup does not allow,
+// and on empty labels, which name nothing in DNS. It is looser only on some
+// malformed Punycode and right-to-left labels: it returns a name for them where
+// the parser refuses the URL.
+func readHost(rawURL string, u *url.URL) (host string, ip net.IP, err error) {
+	// u.Host has to be the whole host as written. url.Parse's own check of that
+	// depends on the Go release.
+	if written, err := url.PathUnescape(writtenHost(rawURL)); err != nil || written != u.Host {
+		return "", nil, errNotAHost
+	}
+
+	host = u.Hostname()
+	if strings.HasPrefix(u.Host, "[") {
+		// Brackets hold an IPv6 address without a zone, and nothing else.
+		ip = ParseHostIP(host)
+		if ip == nil || !strings.Contains(host, ":") {
+			return "", nil, errNotAHost
+		}
+		return host, ip, nil
+	}
+
+	// Lowercasing first applies case mappings newer than idna's Unicode tables
+	// (U+1E9E to U+00DF) and replaces invalid UTF-8, which idna then refuses.
+	// strings.ToLower maps rune to rune, so the one letter whose lowercase is two
+	// runes is mapped by hand.
+	host = strings.ToLower(strings.ReplaceAll(host, "\u0130", "i\u0307"))
+	host, err = idna.Lookup.ToASCII(host)
+	if err != nil {
+		return "", nil, errNotAHost
+	}
+	host = strings.TrimSuffix(host, ".")
+	labels := strings.Split(host, ".")
+	if slices.Contains(labels, "") {
+		return "", nil, errNotAHost
+	}
+	if ip = ParseHostIP(host); ip != nil {
+		return host, ip, nil
+	}
+	// A numeric last label makes the whole host an IPv4 address or nothing.
+	if isNumericLabel(labels[len(labels)-1]) {
+		return "", nil, errNotAHost
+	}
+	return host, nil, nil
+}
+
+// writtenHost returns the host and port of an absolute URL as they are written:
+// after the scheme and any userinfo, up to the path, query or fragment.
+func writtenHost(rawURL string) string {
+	_, rest, _ := strings.Cut(rawURL, "://")
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		rest = rest[:end]
+	}
+	return rest[strings.LastIndexByte(rest, '@')+1:]
 }
 
 // hostResolvesPublic rejects a name when ANY address it resolves to is
