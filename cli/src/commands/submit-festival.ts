@@ -637,15 +637,15 @@ export function lineupErrorCount(result: FestivalResult): number {
  * An existing festival keeps its stored lineup_order: acts it already lists
  * keep their stored positions (a re-link answers 409), so taking the order
  * from this input would claim one the stored rows do not have. New acts
- * are sent with only an explicit position; without one the API puts an act
- * after the current last one unless the stored order is "unknown".
+ * are sent with only an explicit position; without one the API picks the place
+ * from the stored order (see lineupPosition).
  */
 function warnLineupOrderNotApplied(f: FestivalInput): void {
   if (f.lineup_order) {
     display.warn(
       `  "${f.name}" already exists: lineup_order "${f.lineup_order}" is not applied. ` +
         "New acts are linked with only the positions given explicitly; without one, " +
-        "an act goes after the current last act if the festival's stored order is source or set_time. In a set_time lineup, give each new act the position its set time needs.",
+        "an act goes after the current last act if the festival's stored order is source, and by its day_date and set_time if it is set_time (last with no set_time).",
     );
   }
 }

@@ -141,9 +141,9 @@ type ArtistFestivalListResponse struct {
 // AddFestivalArtistRequest represents the data needed to add an act to one day
 // of a festival (DayDate nil: the day is not known). The act is either ArtistID
 // or, for a text-only act, ActName with an optional ActKind; both or neither is
-// refused. A nil Position means
-// not given: the act goes to 0 when the festival's lineup_order is "unknown",
-// else after its current last position, whatever DayDate and SetTime say.
+// refused. A nil Position means not given: the act goes to 0 when the festival's
+// lineup_order is "unknown", among the acts of its day by SetTime when it is
+// "set_time" and SetTime is given, else after the current last position.
 type AddFestivalArtistRequest struct {
 	ArtistID    uint    `json:"artist_id"`
 	ActName     string  `json:"act_name"`

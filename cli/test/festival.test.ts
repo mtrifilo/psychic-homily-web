@@ -246,7 +246,7 @@ describe("linkArtistsToFestival", () => {
     expect(mutationCalls).toHaveLength(0);
   });
 
-  test("warns that an act with no position lands last in a set-time lineup", async () => {
+  test("warns only about acts with no set time and no position in a set-time lineup", async () => {
     setupArtistSearchMock({
       "Pavement": { id: 10, name: "Pavement", slug: "pavement" },
     });
@@ -255,24 +255,55 @@ describe("linkArtistsToFestival", () => {
     addMockRoute("GET", /\/festivals\/[^/]+$/, () => ({
       id: 42, name: "Viva PHX 2026", slug: "viva-phx-2026", lineup_order: order,
     }));
-    const warned = async (artist: { name: string; position?: number }, replace = false) => {
+    const warned = async (
+      artist: { name: string; position?: number; set_time?: string },
+      { replace = false, others = [] as { name: string; set_time?: string }[] } = {},
+    ) => {
       const warnings: string[] = [];
       const warn = spyOn(display, "warn").mockImplementation((t: string) => {
         warnings.push(t);
       });
       try {
-        await linkArtistsToFestival("viva-phx-2026", [artist], TEST_ENV, { confirm: false, replace });
+        await linkArtistsToFestival("viva-phx-2026", [artist, ...others], TEST_ENV, { confirm: false, replace });
       } finally {
         warn.mockRestore();
       }
-      return warnings.some((w) => w.includes("is ordered by set time"));
+      return warnings.some((w) => /is ordered by set time.*listed last: Pavement$/.test(w));
     };
 
     expect(await warned({ name: "Pavement" })).toBe(true);
     expect(await warned({ name: "Pavement", position: 0 })).toBe(false);
-    expect(await warned({ name: "Pavement" }, true)).toBe(false);
+    expect(await warned({ name: "Pavement", set_time: "19:00" })).toBe(false);
+    expect(await warned({ name: "Pavement" }, { replace: true })).toBe(false);
+    const timed = [{ name: "Jane Doe", text_only: true, set_time: "19:00" }];
+    expect(await warned({ name: "Pavement" }, { others: timed })).toBe(true);
+    expect(await warned({ name: "Pavement" }, { replace: true, others: timed })).toBe(true);
     order = "source";
     expect(await warned({ name: "Pavement" })).toBe(false);
+  });
+
+  test("warns about a set time with no day in a festival of several days", async () => {
+    setupArtistSearchMock({});
+    setupFestivalArtistsMock([]);
+    let end = "2026-03-08";
+    addMockRoute("GET", /\/festivals\/[^/]+$/, () => ({
+      id: 42, name: "Viva PHX 2026", slug: "viva-phx-2026", lineup_order: "set_time",
+      start_date: "2026-03-07", end_date: end,
+    }));
+    const warned = async (day_date?: string) => {
+      const warn = spyOn(display, "warn").mockImplementation(() => {});
+      try {
+        const act = { name: "Jane Doe", text_only: true, set_time: "19:00", day_date };
+        await linkArtistsToFestival("viva-phx-2026", [act], TEST_ENV, { confirm: false, replace: true });
+        return warn.mock.calls.some(([t]) => /no day_date.*: Jane Doe$/.test(t));
+      } finally {
+        warn.mockRestore();
+      }
+    };
+    expect(await warned()).toBe(true);
+    expect(await warned("2026-03-07")).toBe(false);
+    end = "2026-03-07";
+    expect(await warned()).toBe(false);
   });
 
   test("links artists with --confirm", async () => {

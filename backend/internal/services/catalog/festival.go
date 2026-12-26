@@ -508,7 +508,11 @@ func (s *FestivalService) DeleteFestival(festivalID uint) error {
 const festivalLineupOrderSQL = `
 	CASE WHEN fa.billing_tier = 'headliner' THEN 0 ELSE 1 END ASC,
 	CASE WHEN f.lineup_order = 'unknown' THEN 0 ELSE fa.position END ASC,
-	COALESCE(a.name, fa.act_name) ASC, a.id ASC, fa.day_date ASC NULLS LAST, fa.id ASC`
+	` + festivalLineupTiebreakSQL
+
+// festivalLineupTiebreakSQL orders lineup rows that share a position. Placing a
+// new act reads the rows with it too, so ties are kept apart the way they read.
+const festivalLineupTiebreakSQL = `COALESCE(a.name, fa.act_name) ASC, a.id ASC, fa.day_date ASC NULLS LAST, fa.id ASC`
 
 // lineupEntryResponse builds the API's view of one lineup row. artist is the
 // row's artist, nil for a text-only act.
@@ -610,67 +614,74 @@ func (s *FestivalService) GetFestivalArtists(festivalID uint, dayDate *string) (
 // AddFestivalArtist adds an act to one day of a festival lineup (or to the
 // lineup with no day, when the day is not known). A text-only act is stored on
 // the row and never creates or matches an artist.
+//
+// The festival row is locked for the whole add, so adds to one festival run one
+// after another: each reads the positions the one before it left.
 func (s *FestivalService) AddFestivalArtist(festivalID uint, req *contracts.AddFestivalArtistRequest) (*contracts.FestivalArtistResponse, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
 	}
 
-	// Verify festival exists
-	var festival catalogm.Festival
-	if err := s.db.First(&festival, festivalID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, apperrors.ErrFestivalNotFound(festivalID)
+	var added *contracts.FestivalArtistResponse
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		var festival catalogm.Festival
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&festival, festivalID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return apperrors.ErrFestivalNotFound(festivalID)
+			}
+			return fmt.Errorf("failed to get festival: %w", err)
 		}
-		return nil, fmt.Errorf("failed to get festival: %w", err)
-	}
 
-	act, artist, err := s.lineupActFor(req)
+		act, artist, err := lineupActFor(tx, req)
+		if err != nil {
+			return err
+		}
+
+		// Reject a duplicate up front so callers get a typed 409 instead of a raw
+		// unique violation, which would surface as a 500.
+		if err := checkLineupDayFree(tx, festivalID, act, req.DayDate, 0); err != nil {
+			return err
+		}
+
+		billingTier := catalogm.BillingTier(req.BillingTier)
+		if billingTier == "" {
+			billingTier = catalogm.BillingTierNotStated
+		}
+		if !billingTier.IsValid() {
+			return apperrors.ErrFestivalInvalidBillingTier(req.BillingTier)
+		}
+
+		fa := &catalogm.FestivalArtist{
+			FestivalID:  festivalID,
+			ArtistID:    act.artistID,
+			ActName:     act.name,
+			ActKind:     act.kind,
+			BillingTier: billingTier,
+			DayDate:     req.DayDate,
+			Stage:       req.Stage,
+			SetTime:     req.SetTime,
+			VenueID:     req.VenueID,
+		}
+		if fa.Position, err = makeRoomForLineupRow(tx, &festival, fa, req.Position); err != nil {
+			return err
+		}
+
+		if err := tx.Create(fa).Error; err != nil {
+			// Race fallback: an edit or an artist merge does not take the festival
+			// lock, so it can claim the day between the pre-check and Create;
+			// TranslateError maps the unique violation to ErrDuplicatedKey.
+			if shared.IsDuplicateKey(err) {
+				return apperrors.ErrFestivalArtistAlreadyInLineup()
+			}
+			return fmt.Errorf("failed to add artist to festival: %w", err)
+		}
+		added = lineupEntryResponse(fa, artist)
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	// Reject a duplicate up front so callers get a typed 409 instead of a raw
-	// unique violation, which would surface as a 500.
-	if err := s.checkLineupDayFree(festivalID, act, req.DayDate, 0); err != nil {
-		return nil, err
-	}
-
-	billingTier := catalogm.BillingTier(req.BillingTier)
-	if billingTier == "" {
-		billingTier = catalogm.BillingTierNotStated
-	}
-	if !billingTier.IsValid() {
-		return nil, apperrors.ErrFestivalInvalidBillingTier(req.BillingTier)
-	}
-
-	position, err := s.positionForNewLineupRow(&festival, req.Position)
-	if err != nil {
-		return nil, err
-	}
-
-	fa := &catalogm.FestivalArtist{
-		FestivalID:  festivalID,
-		ArtistID:    act.artistID,
-		ActName:     act.name,
-		ActKind:     act.kind,
-		BillingTier: billingTier,
-		Position:    position,
-		DayDate:     req.DayDate,
-		Stage:       req.Stage,
-		SetTime:     req.SetTime,
-		VenueID:     req.VenueID,
-	}
-
-	if err := s.db.Create(fa).Error; err != nil {
-		// Race fallback: another writer can insert between the pre-check and
-		// Create; TranslateError maps the unique violation to ErrDuplicatedKey.
-		if shared.IsDuplicateKey(err) {
-			return nil, apperrors.ErrFestivalArtistAlreadyInLineup()
-		}
-		return nil, fmt.Errorf("failed to add artist to festival: %w", err)
-	}
-
-	return lineupEntryResponse(fa, artist), nil
+	return added, nil
 }
 
 // lineupAct is who a lineup row is for: an artist, or a text-only act by name.
@@ -684,7 +695,7 @@ type lineupAct struct {
 // lineupActFor reads the act a new lineup row is for, with its artist when it
 // has one. Refuses a request that names both an artist and a text-only act, or
 // neither, and an artist that does not exist.
-func (s *FestivalService) lineupActFor(req *contracts.AddFestivalArtistRequest) (lineupAct, *catalogm.Artist, error) {
+func lineupActFor(db *gorm.DB, req *contracts.AddFestivalArtistRequest) (lineupAct, *catalogm.Artist, error) {
 	name, kind := strings.TrimSpace(req.ActName), strings.TrimSpace(req.ActKind)
 	if req.ArtistID == 0 {
 		if name == "" {
@@ -701,7 +712,7 @@ func (s *FestivalService) lineupActFor(req *contracts.AddFestivalArtistRequest) 
 	}
 
 	var artist catalogm.Artist
-	if err := s.db.First(&artist, req.ArtistID).Error; err != nil {
+	if err := db.First(&artist, req.ArtistID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return lineupAct{}, nil, apperrors.ErrFestivalArtistNotFound()
 		}
@@ -718,13 +729,13 @@ func (s *FestivalService) lineupActFor(req *contracts.AddFestivalArtistRequest) 
 // adding. The unique keys on festival_artists enforce the same-day and
 // second-no-day cases against concurrent writers; the mixed case is checked
 // only here, and an artist merge can still produce it (repointFestivalLineup).
-func (s *FestivalService) checkLineupDayFree(festivalID uint, act lineupAct, dayDate *string, exceptRowID uint) error {
+func checkLineupDayFree(db *gorm.DB, festivalID uint, act lineupAct, dayDate *string, exceptRowID uint) error {
 	if dayDate != nil {
 		if _, err := time.Parse(time.DateOnly, *dayDate); err != nil {
 			return apperrors.ErrFestivalInvalidDayDate(*dayDate)
 		}
 	}
-	query := s.db.Where("festival_id = ? AND id <> ?", festivalID, exceptRowID)
+	query := db.Where("festival_id = ? AND id <> ?", festivalID, exceptRowID)
 	if act.artistID != nil {
 		query = query.Where("artist_id = ?", *act.artistID)
 	} else {
@@ -748,36 +759,10 @@ func (s *FestivalService) checkLineupDayFree(festivalID uint, act lineupAct, day
 	return apperrors.ErrFestivalArtistAlreadyInLineup()
 }
 
-// positionForNewLineupRow is the position a new lineup row gets. A given
-// position is kept. Without one, an edition with a known order ("source" or
-// "set_time") puts the act after its current last position, so an act added
-// after the first import never jumps ahead of that order; an "unknown" edition
-// uses 0, since its lineup reads A to Z whatever the positions say. The row's
-// day and set_time are not read, so in a "set_time" edition an act that does
-// not play last in its day is out of order until someone gives it a position.
-// Two concurrent adds can take the same position; the name tiebreak in
-// festivalLineupOrderSQL keeps that stable.
-func (s *FestivalService) positionForNewLineupRow(festival *catalogm.Festival, given *int) (int, error) {
-	if given != nil {
-		return *given, nil
-	}
-	if festival.LineupOrder == catalogm.FestivalLineupOrderUnknown {
-		return 0, nil
-	}
-	var next int
-	err := s.db.Model(&catalogm.FestivalArtist{}).
-		Where("festival_id = ?", festival.ID).
-		Select("COALESCE(MAX(position), -1) + 1").
-		Scan(&next).Error
-	if err != nil {
-		return 0, fmt.Errorf("failed to read the lineup's last position: %w", err)
-	}
-	return next, nil
-}
-
 // UpdateLineupEntry updates one lineup row of a festival. entryID is the row's
 // id, not the artist's: an act has one row per day played, and a text-only act has
-// no artist.
+// no artist. The row keeps its position unless the request gives one: changing
+// the day or the set time does not move the act.
 func (s *FestivalService) UpdateLineupEntry(festivalID, entryID uint, req *contracts.UpdateLineupEntryRequest) (*contracts.FestivalArtistResponse, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -804,7 +789,7 @@ func (s *FestivalService) UpdateLineupEntry(festivalID, entryID uint, req *contr
 	}
 	// A form resends the row's own day with every save; only a change is checked.
 	if current := formatOptionalDateString(fa.DayDate); req.DayDate != nil && (current == nil || *current != *req.DayDate) {
-		if err := s.checkLineupDayFree(festivalID, lineupAct{artistID: fa.ArtistID, name: fa.ActName}, req.DayDate, fa.ID); err != nil {
+		if err := checkLineupDayFree(s.db, festivalID, lineupAct{artistID: fa.ArtistID, name: fa.ActName}, req.DayDate, fa.ID); err != nil {
 			return nil, err
 		}
 		updates["day_date"] = *req.DayDate
