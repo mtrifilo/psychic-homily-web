@@ -85,6 +85,22 @@ func FuzzParseWFMUPlaylistPage(f *testing.F) {
 	})
 }
 
+// The comments table is never read as the song table, and an unmarked table
+// needs 3 rows to be read as one.
+func TestParseWFMUPlaylistPage_UnmarkedTable(t *testing.T) {
+	const row = "<tr><td>Artist<td>Track"
+	for page, want := range map[string]int{
+		"<table>" + strings.Repeat(row, 2):                     0,
+		"<table>" + strings.Repeat(row, 3):                     3,
+		`<table id="comments-table">` + strings.Repeat(row, 3): 0,
+	} {
+		plays, err := parseWFMUPlaylistPage([]byte(page))
+		if err != nil || len(plays) != want {
+			t.Errorf("%q: read %d plays, %v; want %d", page, len(plays), err, want)
+		}
+	}
+}
+
 // Nested tables do not each search the tables below them again.
 func TestParseWFMUPlaylistPage_NestedTableCost(t *testing.T) {
 	var page strings.Builder
@@ -158,7 +174,7 @@ func TestParseWFMUScheduleTable_ColspanLimit(t *testing.T) {
 	for _, colspan := range []string{"1000", "1001", "10000000", "99999999999999999999"} {
 		t.Run(colspan, func(t *testing.T) {
 			page := `<table><tr><td class="hour" colspan="` + colspan + `"></td><th class="day">MONDAY</th></tr>
-				<tr><td colspan="1000"></td><td class="program"><span id="KDBprogram-WA"></span>
+				<tr><td colspan="500"></td><td colspan="500"></td><td class="program"><span id="KDBprogram-WA"></span>
 				<span class="program_time">6-9am</span></td></tr></table>`
 			entries, skipped, err := parseWFMUScheduleTable([]byte(page))
 			if err != nil || skipped != 0 || len(entries) != 1 || !hasSlot(&entries[0], 1, "06:00", "09:00") {
@@ -169,8 +185,8 @@ func TestParseWFMUScheduleTable_ColspanLimit(t *testing.T) {
 }
 
 // Neither one huge colspan nor the columns of many wide cells may cost more
-// than a small page does. Allocation stands in for steps, because the columns a
-// page reaches are what each row walks.
+// than a small page does. Allocation stands in for steps, because each column a
+// cell takes is a map entry.
 func TestParseWFMUScheduleTable_GridCost(t *testing.T) {
 	for name, page := range map[string]string{
 		"one huge colspan": `<table><tr><th class="day" colspan="10000000">MONDAY</th></tr></table>`,
@@ -193,5 +209,48 @@ func TestParseWFMUScheduleTable_SkipsProgramPastGrid(t *testing.T) {
 	entries, skipped, err := parseWFMUScheduleTable([]byte(page))
 	if err != nil || len(entries) != 0 || skipped != 1 {
 		t.Fatalf("got %+v, %d skipped, %v; want no entry and 1 skipped", entries, skipped, err)
+	}
+}
+
+// Each row walks only the columns a rowspan still holds.
+func TestParseWFMUScheduleTable_ReleasedColumnCost(t *testing.T) {
+	page := `<table><tr><th class="day">MONDAY</th></tr><tr><td colspan="1000"></td><td colspan="1000"></td></tr>` +
+		strings.Repeat("<tr>", 200000) + "</table>"
+	start := time.Now()
+	_, _, err := parseWFMUScheduleTable([]byte(page))
+	if took := time.Since(start); err != nil || took > 3*time.Second {
+		t.Fatalf("200000 empty rows took %v, %v; want at most 3 s", took, err)
+	}
+}
+
+// Program cells nested in one another do not each read the text of all the cells
+// inside them.
+func TestParseWFMUScheduleTable_NestedCellCost(t *testing.T) {
+	var page strings.Builder
+	page.WriteString(`<table><tr><td class="hour"><th class="day">MONDAY<tr>`)
+	page.WriteString(strings.Repeat(`<td class="hour">3pm<td class="program"><a class="show-title-link"><table><tr>`, 60))
+	page.WriteString("<td><p>")
+	for i := range 180 {
+		fmt.Fprintf(&page, "<b a=%d>", i)
+	}
+	page.WriteString(strings.Repeat("<p>x", 4000))
+
+	start := time.Now()
+	_, _, err := parseWFMUScheduleTable([]byte(page.String()))
+	if took := time.Since(start); err != nil || took > 3*time.Second {
+		t.Fatalf("a page of %d bytes took %v, %v; want at most 3 s", page.Len(), took, err)
+	}
+}
+
+// A grid inside a layout table is still read, and a table inside a program cell
+// adds no rows to the grid.
+func TestParseWFMUScheduleTable_NestedTables(t *testing.T) {
+	page := `<table><tr class="program"><td><table><tr><td class="hour"></td><th class="day">MONDAY</th><th class="day">TUESDAY</th></tr>
+		<tr><td class="hour">6am</td><td class="program"><table><tr><td class="hour">x</td><td class="program">
+		<span id="KDBprogram-WA"></span><span class="program_time">6-9am</span></td></tr></table></td></tr>
+		</table></td></tr></table>`
+	entries, skipped, err := parseWFMUScheduleTable([]byte(page))
+	if err != nil || skipped != 0 || len(entries) != 1 || len(entries[0].Slots) != 1 || !hasSlot(&entries[0], 1, "06:00", "09:00") {
+		t.Fatalf("got %+v, %d skipped, %v; want WA once, on Monday 06:00-09:00", entries, skipped, err)
 	}
 }

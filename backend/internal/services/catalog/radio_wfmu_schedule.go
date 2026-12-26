@@ -375,13 +375,20 @@ func containsDayHeader(n *html.Node) bool {
 	return has
 }
 
-// collectRows returns every <tr> descendant of the table in document order.
+// collectRows returns the grid's <tr> elements in document order. It looks
+// through layout tables around the grid, but a row inside an hour, day or program
+// cell is that cell's content: taken as grid rows, nested cells would each read
+// the text of all the cells inside them.
 func collectRows(table *html.Node) []*html.Node {
 	var rows []*html.Node
 	var walk func(*html.Node)
 	walk = func(n *html.Node) {
 		if n.Type == html.ElementNode && strings.EqualFold(n.Data, "tr") {
 			rows = append(rows, n)
+		}
+		isCell := n.Type == html.ElementNode && (strings.EqualFold(n.Data, "td") || strings.EqualFold(n.Data, "th"))
+		if isCell && (hasClass(n, "hour") || hasClass(n, "day") || hasClass(n, "program")) {
+			return
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
 			walk(c)

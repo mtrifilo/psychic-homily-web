@@ -40,10 +40,11 @@ func accentedLatin() []string {
 //
 // They do not agree beyond that, and stated below is how. The SQL key trims
 // every character outside a-z and 0-9 from the edges; the Go key keeps letters
-// and digits of every script. unaccent spells out letters and signs that the Go
-// key keeps, after lowercasing, so capitals it writes are lost at an edge; the
-// Go key folds compatibility characters that unaccent keeps. A pair moving into
-// agreement is as much a change in what matches as a pair moving out of it.
+// and digits of every script. unaccent spells out letters that the Go key keeps,
+// and keeps compatibility characters that the Go key folds. It runs after
+// lowercasing, so where both spell a sign out, the capitals it writes are lost
+// at an edge. A pair moving into agreement is as much a change in what matches
+// as a pair moving out of it.
 func TestRadioNameKeys_GoAndSQLAgree(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")
