@@ -12,8 +12,9 @@ import (
 	"psychic-homily-backend/internal/services/contracts"
 )
 
-// LabelProfileHandler serves the label page's profile: where the roster is
-// based, which stations play the label, and which labels share its artists.
+// LabelProfileHandler serves the label page's profile: what the roster
+// sounds like, where it is based, which stations play the label, and which
+// labels share its artists.
 type LabelProfileHandler struct {
 	labelService  contracts.LabelServiceInterface
 	profileReader contracts.LabelProfileReader

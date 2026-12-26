@@ -6,25 +6,62 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lib/pq"
+
+	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/geo"
 )
 
+// labelSoundSQL lists the genre tags at least a minimum of roster artists
+// carry, most artists first. It answers nothing for a label with a genre tag of
+// its own, whose tags the page prints instead. Placeholders: label id, genre
+// category, label id, genre category, minimum artists, limit.
+const labelSoundSQL = `
+	SELECT t.id AS tag_id, t.name, t.slug, COUNT(DISTINCT al.artist_id) AS artist_count
+	` + labelRosterFromSQL + `
+	JOIN entity_tags et ON et.entity_type = '` + catalogm.TagEntityArtist + `' AND et.entity_id = al.artist_id
+	JOIN tags t ON t.id = et.tag_id
+	` + labelRosterWhereSQL + `
+	  AND t.category = ?
+	  AND NOT EXISTS (
+		SELECT 1 FROM entity_tags own
+		JOIN tags own_tag ON own_tag.id = own.tag_id
+		WHERE own.entity_type = '` + catalogm.TagEntityLabel + `' AND own.entity_id = ? AND own_tag.category = ?
+	  )
+	GROUP BY t.id, t.name, t.slug
+	HAVING COUNT(DISTINCT al.artist_id) >= ?
+	ORDER BY artist_count DESC, t.name ASC, t.id ASC
+	LIMIT ?`
+
 // labelMatesSQL lists the other labels whose roster shares artists with this
-// one, artist_labels on both sides, with the shared count. The label itself is
-// never its own mate. Placeholders: label id, minimum shared, limit.
+// one, artist_labels on both sides, with the shared count, the shared artists'
+// names A to Z, and the number of mates before the limit. The label itself is
+// never its own mate. (artist_id, label_id) is unique, so each name appears
+// once. Placeholders: names per mate, label id, minimum shared, limit.
 const labelMatesSQL = `
 	SELECT other_label.id, COALESCE(other_label.slug, '') AS slug, other_label.name,
-	       COUNT(DISTINCT mate.artist_id) AS shared_artist_count
+	       COUNT(*) AS shared_artist_count,
+	       (ARRAY_AGG(artists.name ORDER BY LOWER(artists.name), artists.id))[1:?] AS shared_artist_names,
+	       COUNT(*) OVER () AS total
 	` + labelRosterFromSQL + `
 	JOIN artist_labels mate ON mate.artist_id = al.artist_id
 	JOIN labels other_label ON other_label.id = mate.label_id
 	` + labelRosterWhereSQL + `
 	  AND mate.label_id <> al.label_id
 	GROUP BY other_label.id, other_label.slug, other_label.name
-	HAVING COUNT(DISTINCT mate.artist_id) >= ?
+	HAVING COUNT(*) >= ?
 	ORDER BY shared_artist_count DESC, other_label.name ASC, other_label.id ASC
 	LIMIT ?`
+
+type labelMateRow struct {
+	ID                uint           `gorm:"column:id"`
+	Slug              string         `gorm:"column:slug"`
+	Name              string         `gorm:"column:name"`
+	SharedArtistCount int            `gorm:"column:shared_artist_count"`
+	SharedArtistNames pq.StringArray `gorm:"column:shared_artist_names;type:text[]"`
+	Total             int            `gorm:"column:total"`
+}
 
 // labelRosterPlacesSQL reads every roster artist's stored metro and home
 // place in one statement. Placeholder: label id.
@@ -54,9 +91,9 @@ type labelRosterPlaceRow struct {
 
 // GetLabelProfile implements contracts.LabelProfileReader.
 //
-// The statement count does not grow with the roster: one each for the roster's
-// places, the metros with rooms, the stations and the label mates, then a scene
-// lookup per listed metro, which the BasedIn cap bounds.
+// The statement count does not grow with the roster: one each for the sound
+// tags, the roster's places, the metros with rooms, the stations and the label
+// mates, then a scene lookup per listed metro, which the BasedIn cap bounds.
 func (s *LabelService) GetLabelProfile(labelID uint) (*contracts.LabelProfile, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -65,6 +102,12 @@ func (s *LabelService) GetLabelProfile(labelID uint) (*contracts.LabelProfile, e
 		return nil, err
 	}
 
+	sound := []contracts.LabelSoundTag{}
+	if err := s.db.Raw(labelSoundSQL, labelID, catalogm.TagCategoryGenre, labelID, catalogm.TagCategoryGenre,
+		contracts.LabelProfileMinArtistsPerTag, contracts.LabelProfileMaxSound,
+	).Scan(&sound).Error; err != nil {
+		return nil, fmt.Errorf("failed to read roster genre tags: %w", err)
+	}
 	basedIn, err := s.labelBasedIn(labelID)
 	if err != nil {
 		return nil, err
@@ -74,14 +117,35 @@ func (s *LabelService) GetLabelProfile(labelID uint) (*contracts.LabelProfile, e
 	if err != nil {
 		return nil, err
 	}
-	mates := []contracts.LabelMate{}
-	if err := s.db.Raw(labelMatesSQL, labelID,
-		contracts.LabelProfileMinSharedArtists, contracts.LabelProfileMaxLabelMates,
-	).Scan(&mates).Error; err != nil {
-		return nil, fmt.Errorf("failed to read label mates: %w", err)
+	mates, mateTotal, err := s.labelMates(labelID)
+	if err != nil {
+		return nil, err
 	}
 
-	return &contracts.LabelProfile{BasedIn: basedIn, HeardOn: heardOn, LabelMates: mates}, nil
+	return &contracts.LabelProfile{
+		Sound: sound, BasedIn: basedIn, HeardOn: heardOn, LabelMates: mates, LabelMateTotal: mateTotal,
+	}, nil
+}
+
+// labelMates returns the labels sharing artists with this one, at most the cap,
+// and how many there are in all.
+func (s *LabelService) labelMates(labelID uint) ([]contracts.LabelMate, int, error) {
+	var rows []labelMateRow
+	if err := s.db.Raw(labelMatesSQL, contracts.LabelProfileSharedArtistNames, labelID,
+		contracts.LabelProfileMinSharedArtists, contracts.LabelProfileMaxLabelMates,
+	).Scan(&rows).Error; err != nil {
+		return nil, 0, fmt.Errorf("failed to read label mates: %w", err)
+	}
+	mates := make([]contracts.LabelMate, len(rows))
+	total := 0
+	for i, r := range rows {
+		mates[i] = contracts.LabelMate{
+			ID: r.ID, Slug: r.Slug, Name: r.Name,
+			SharedArtistCount: r.SharedArtistCount, SharedArtistNames: r.SharedArtistNames,
+		}
+		total = r.Total
+	}
+	return mates, total, nil
 }
 
 // labelMetroCount is one metro's share of the roster, with the principal city

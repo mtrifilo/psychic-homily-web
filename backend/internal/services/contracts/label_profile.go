@@ -4,6 +4,12 @@ package contracts
 // floor, at most its cap, so a label with too little data gets an empty list
 // and the page hides the line or section.
 const (
+	// LabelProfileMaxSound caps LabelProfile.Sound.
+	LabelProfileMaxSound = 5
+	// LabelProfileMinArtistsPerTag is the fewest roster artists that must carry
+	// a genre tag for it to be listed in Sound.
+	LabelProfileMinArtistsPerTag = 2
+
 	// LabelProfileMaxBasedIn caps LabelProfile.BasedIn.
 	LabelProfileMaxBasedIn = 3
 	// LabelProfileMinArtistsPerMetro is the fewest roster artists a metro needs
@@ -16,22 +22,37 @@ const (
 	// needs to be listed in HeardOn.
 	LabelProfileMinPlaysPerStation = 2
 
-	// LabelProfileMaxLabelMates caps LabelProfile.LabelMates.
-	LabelProfileMaxLabelMates = 5
+	// LabelProfileMaxLabelMates caps LabelProfile.LabelMates. It bounds the
+	// response only: the page shows the first few and opens the rest in place,
+	// and LabelMateTotal counts past the cap.
+	LabelProfileMaxLabelMates = 100
 	// LabelProfileMinSharedArtists is the fewest shared roster artists another
 	// label needs to be listed in LabelMates.
 	LabelProfileMinSharedArtists = 2
+	// LabelProfileSharedArtistNames is how many shared artists a mate names.
+	LabelProfileSharedArtistNames = 2
 )
 
-// LabelProfile is the label page's profile: where the roster is based, which
-// stations play the label, and which labels share its artists.
+// LabelProfile is the label page's profile: what the roster sounds like, where
+// it is based, which stations play the label, and which labels share its
+// artists.
 //
 // The roster is the label's artist_labels rows on both sides; a release on a
 // label does not put its artist on the roster. No list is ever nil.
 type LabelProfile struct {
-	BasedIn    []LabelBasedInScene   `json:"based_in" doc:"Home metros of the roster with at least 2 roster artists, each as the scene page that serves it, most artists first, at most 3. Metros with no scene page are left out."`
-	HeardOn    []LabelHeardOnStation `json:"heard_on" doc:"Radio stations with at least 2 plays of the label, most plays first, at most 3"`
-	LabelMates []LabelMate           `json:"label_mates" doc:"Other labels sharing at least 2 roster artists with this one, most shared first, at most 5"`
+	Sound          []LabelSoundTag       `json:"sound" doc:"Genre tags carried by at least 2 roster artists, most artists first, at most 5. Empty when the label has a genre tag of its own: its own tags replace these."`
+	BasedIn        []LabelBasedInScene   `json:"based_in" doc:"Home metros of the roster with at least 2 roster artists, each as the scene page that serves it, most artists first, at most 3. Metros with no scene page are left out."`
+	HeardOn        []LabelHeardOnStation `json:"heard_on" doc:"Radio stations with at least 2 plays of the label, most plays first, at most 3"`
+	LabelMates     []LabelMate           `json:"label_mates" doc:"Other labels sharing at least 2 roster artists with this one, most shared first, at most 100"`
+	LabelMateTotal int                   `json:"label_mate_total" doc:"How many labels share at least 2 roster artists with this one, including any past the label_mates cap" example:"7"`
+}
+
+// LabelSoundTag is one genre tag the roster shares.
+type LabelSoundTag struct {
+	TagID       uint   `json:"tag_id"`
+	Name        string `json:"name" example:"post-punk"`
+	Slug        string `json:"slug" doc:"The /tags/{slug} path segment" example:"post-punk"`
+	ArtistCount int    `json:"artist_count" doc:"Roster artists carrying the tag" example:"9"`
 }
 
 // LabelBasedInScene is one home metro of the roster, addressed by its scene.
@@ -54,10 +75,11 @@ type LabelHeardOnStation struct {
 
 // LabelMate is another label that shares roster artists with this one.
 type LabelMate struct {
-	ID                uint   `json:"id"`
-	Slug              string `json:"slug" example:"sub-pop"`
-	Name              string `json:"name" example:"Sub Pop"`
-	SharedArtistCount int    `json:"shared_artist_count" doc:"Artists on both rosters" example:"3"`
+	ID                uint     `json:"id"`
+	Slug              string   `json:"slug" example:"sub-pop"`
+	Name              string   `json:"name" example:"Sub Pop"`
+	SharedArtistCount int      `json:"shared_artist_count" doc:"Artists on both rosters" example:"3"`
+	SharedArtistNames []string `json:"shared_artist_names" doc:"The first 2 shared artists, A to Z"`
 }
 
 // LabelProfileReader reads a label's profile.

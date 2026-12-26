@@ -11,6 +11,7 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 
 	apperrors "psychic-homily-backend/internal/errors"
+	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/testutil"
@@ -50,7 +51,7 @@ func (suite *LabelProfileIntegrationTestSuite) SetupTest() {
 	for _, table := range []string{
 		"radio_artist_affinity", "radio_plays", "radio_episodes", "radio_shows",
 		"radio_stations", "radio_networks", "release_labels", "artist_labels",
-		"labels", "artist_releases", "releases", "venues", "artists",
+		"entity_tags", "tags", "labels", "artist_releases", "releases", "venues", "artists",
 	} {
 		_, err := sqlDB.Exec("DELETE FROM " + table)
 		suite.Require().NoError(err, "clean %s", table)
@@ -120,6 +121,7 @@ func (suite *LabelProfileIntegrationTestSuite) profile(labelID uint) *contracts.
 	p, err := suite.labelService.GetLabelProfile(labelID)
 	suite.Require().NoError(err)
 	suite.Require().NotNil(p)
+	suite.Require().NotNil(p.Sound, "sound must be [] when empty, never null")
 	suite.Require().NotNil(p.BasedIn, "based_in must be [] when empty, never null")
 	suite.Require().NotNil(p.HeardOn, "heard_on must be [] when empty, never null")
 	suite.Require().NotNil(p.LabelMates, "label_mates must be [] when empty, never null")
@@ -149,9 +151,11 @@ func basedInSummary(p *contracts.LabelProfile) []string {
 func (suite *LabelProfileIntegrationTestSuite) TestEmptyLabel_AllListsEmpty() {
 	label := suite.label("Empty Label")
 	p := suite.profile(label.ID)
+	suite.Empty(p.Sound)
 	suite.Empty(p.BasedIn)
 	suite.Empty(p.HeardOn)
 	suite.Empty(p.LabelMates)
+	suite.Zero(p.LabelMateTotal)
 }
 
 func (suite *LabelProfileIntegrationTestSuite) TestMissingLabel_NotFound() {
@@ -159,6 +163,78 @@ func (suite *LabelProfileIntegrationTestSuite) TestMissingLabel_NotFound() {
 	var labelErr *apperrors.LabelError
 	suite.Require().ErrorAs(err, &labelErr)
 	suite.Equal(apperrors.CodeLabelNotFound, labelErr.Code)
+}
+
+// ---------------------------------------------------------------------------
+// Sound
+// ---------------------------------------------------------------------------
+
+// tag seeds a tag and puts it on the given entities.
+func (suite *LabelProfileIntegrationTestSuite) tag(name, category, entityType string, entityIDs ...uint) {
+	t := &catalogm.Tag{Name: name, Slug: name, Category: category}
+	suite.Require().NoError(suite.db.Create(t).Error)
+	suite.seq++
+	email := fmt.Sprintf("tagger-%d@test.local", suite.seq)
+	user := &authm.User{Email: &email, IsActive: true}
+	suite.Require().NoError(suite.db.Create(user).Error)
+	for _, id := range entityIDs {
+		suite.Require().NoError(suite.db.Create(&catalogm.EntityTag{
+			TagID: t.ID, EntityType: entityType, EntityID: id, AddedByUserID: user.ID,
+		}).Error)
+	}
+}
+
+func soundSummary(p *contracts.LabelProfile) []string {
+	out := []string{}
+	for _, t := range p.Sound {
+		out = append(out, fmt.Sprintf("%s=%d", t.Slug, t.ArtistCount))
+	}
+	return out
+}
+
+func (suite *LabelProfileIntegrationTestSuite) rosterIDs(labelID uint, n int) []uint {
+	ids := make([]uint, n)
+	for i, a := range suite.signedIn(labelID, n, "", "") {
+		ids[i] = a.ID
+	}
+	return ids
+}
+
+func (suite *LabelProfileIntegrationTestSuite) TestSound_MostArtistsFirstWithFloorAndCap() {
+	label := suite.label("Tagged Label")
+	ids := suite.rosterIDs(label.ID, 4)
+	suite.tag("lone", catalogm.TagCategoryGenre, catalogm.TagEntityArtist, ids[0])
+	for _, name := range []string{"folk", "emo", "drone", "noise", "zeal"} {
+		suite.tag(name, catalogm.TagCategoryGenre, catalogm.TagEntityArtist, ids[:2]...)
+	}
+	suite.tag("shoegaze", catalogm.TagCategoryGenre, catalogm.TagEntityArtist, ids...)
+
+	// The name breaks the tie at 2, and the cap drops the last of them.
+	suite.Equal([]string{"shoegaze=4", "drone=2", "emo=2", "folk=2", "noise=2"}, soundSummary(suite.profile(label.ID)))
+}
+
+func (suite *LabelProfileIntegrationTestSuite) TestSound_GenreTagsOfTheRosterOnly() {
+	label := suite.label("Genre Label")
+	ids := suite.rosterIDs(label.ID, 2)
+	suite.tag("phoenix", catalogm.TagCategoryLocale, catalogm.TagEntityArtist, ids...)
+	// Carried by two artists, one of them on another label's roster.
+	stranger := suite.rosterIDs(suite.label("Elsewhere").ID, 1)
+	suite.tag("techno", catalogm.TagCategoryGenre, catalogm.TagEntityArtist, ids[0], stranger[0])
+	// Same ids, another entity type.
+	suite.tag("jazz", catalogm.TagCategoryGenre, catalogm.TagEntityVenue, ids...)
+
+	suite.Empty(suite.profile(label.ID).Sound)
+}
+
+func (suite *LabelProfileIntegrationTestSuite) TestSound_OwnGenreTagReplacesTheRosters() {
+	label := suite.label("Own Tag Label")
+	ids := suite.rosterIDs(label.ID, 2)
+	suite.tag("shoegaze", catalogm.TagCategoryGenre, catalogm.TagEntityArtist, ids...)
+	suite.tag("seattle", catalogm.TagCategoryLocale, catalogm.TagEntityLabel, label.ID)
+	suite.Equal([]string{"shoegaze=2"}, soundSummary(suite.profile(label.ID)), "a place tag says nothing about the sound")
+
+	suite.tag("grunge", catalogm.TagCategoryGenre, catalogm.TagEntityLabel, label.ID)
+	suite.Empty(suite.profile(label.ID).Sound)
 }
 
 // ---------------------------------------------------------------------------
@@ -400,7 +476,7 @@ func (suite *LabelProfileIntegrationTestSuite) TestLabelMates_OneSharedHidesTwoS
 	suite.Equal(two.Slug, p.LabelMates[0].Slug)
 }
 
-func (suite *LabelProfileIntegrationTestSuite) TestLabelMates_MostSharedFirstCappedAtFiveAndNeverItself() {
+func (suite *LabelProfileIntegrationTestSuite) TestLabelMates_MostSharedFirstAndNeverItself() {
 	label := suite.label("Big Label")
 	roster := suite.signedIn(label.ID, 8, "", "")
 	mates := []struct {
@@ -415,11 +491,41 @@ func (suite *LabelProfileIntegrationTestSuite) TestLabelMates_MostSharedFirstCap
 	}
 
 	p := suite.profile(label.ID)
-	// Mate E and Mate F tie at 2; the name breaks it and the cap drops Mate F.
-	suite.Equal([]string{"Mate A=6", "Mate B=5", "Mate C=4", "Mate D=3", "Mate E=2"}, mateSummary(p))
+	// Mate E and Mate F tie at 2; the name breaks it.
+	suite.Equal([]string{"Mate A=6", "Mate B=5", "Mate C=4", "Mate D=3", "Mate E=2", "Mate F=2"}, mateSummary(p))
+	suite.Equal(6, p.LabelMateTotal)
 	for _, m := range p.LabelMates {
 		suite.NotEqual(label.ID, m.ID, "a label is never its own mate")
 	}
+}
+
+func (suite *LabelProfileIntegrationTestSuite) TestLabelMates_CapLeavesTheTotalWhole() {
+	label := suite.label("Hub Label")
+	roster := suite.signedIn(label.ID, 2, "", "")
+	for i := 0; i <= contracts.LabelProfileMaxLabelMates; i++ {
+		suite.sign(suite.label(fmt.Sprintf("Mate %03d", i)).ID, roster...)
+	}
+
+	p := suite.profile(label.ID)
+	suite.Len(p.LabelMates, contracts.LabelProfileMaxLabelMates)
+	suite.Equal(contracts.LabelProfileMaxLabelMates+1, p.LabelMateTotal)
+}
+
+func (suite *LabelProfileIntegrationTestSuite) TestLabelMates_NamesTheFirstTwoSharedArtistsAToZ() {
+	label, mate := suite.label("Naming Label"), suite.label("Named Mate")
+	for _, name := range []string{"cold Cave", "Zola", "Boards, of \"Canada\""} {
+		a := &catalogm.Artist{Name: name}
+		suite.Require().NoError(suite.db.Create(a).Error)
+		suite.sign(label.ID, a)
+		suite.sign(mate.ID, a)
+	}
+	// On this roster only, so never named as shared.
+	suite.signedIn(label.ID, 1, "", "")
+
+	p := suite.profile(label.ID)
+	suite.Require().Len(p.LabelMates, 1)
+	suite.Equal(3, p.LabelMates[0].SharedArtistCount)
+	suite.Equal([]string{"Boards, of \"Canada\"", "cold Cave"}, p.LabelMates[0].SharedArtistNames)
 }
 
 func (suite *LabelProfileIntegrationTestSuite) TestLabelMates_RosterOnlyOnBothSides() {

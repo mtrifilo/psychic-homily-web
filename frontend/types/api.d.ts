@@ -12598,6 +12598,8 @@ export interface components {
              * @example 3
              */
             shared_artist_count: number;
+            /** @description The first 2 shared artists, A to Z */
+            shared_artist_names: string[] | null;
             /** @example sub-pop */
             slug: string;
         };
@@ -12614,8 +12616,16 @@ export interface components {
             based_in: components["schemas"]["LabelBasedInScene"][] | null;
             /** @description Radio stations with at least 2 plays of the label, most plays first, at most 3 */
             heard_on: components["schemas"]["LabelHeardOnStation"][] | null;
-            /** @description Other labels sharing at least 2 roster artists with this one, most shared first, at most 5 */
+            /**
+             * Format: int64
+             * @description How many labels share at least 2 roster artists with this one, including any past the label_mates cap
+             * @example 7
+             */
+            label_mate_total: number;
+            /** @description Other labels sharing at least 2 roster artists with this one, most shared first, at most 100 */
             label_mates: components["schemas"]["LabelMate"][] | null;
+            /** @description Genre tags carried by at least 2 roster artists, most artists first, at most 5. Empty when the label has a genre tag of its own: its own tags replace these. */
+            sound: components["schemas"]["LabelSoundTag"][] | null;
         };
         LabelReleaseResponse: {
             artists: components["schemas"]["ReleaseListArtist"][] | null;
@@ -12639,6 +12649,23 @@ export interface components {
              * @description Size of the set the rows are drawn from
              */
             total: number;
+        };
+        LabelSoundTag: {
+            /**
+             * Format: int64
+             * @description Roster artists carrying the tag
+             * @example 9
+             */
+            artist_count: number;
+            /** @example post-punk */
+            name: string;
+            /**
+             * @description The /tags/{slug} path segment
+             * @example post-punk
+             */
+            slug: string;
+            /** Format: int64 */
+            tag_id: number;
         };
         LeaderboardEntryResponse: {
             avatar_url?: string;
