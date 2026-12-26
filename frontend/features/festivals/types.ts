@@ -166,13 +166,27 @@ export interface FestivalDetail {
    * `cancelled`, and null there when none was recorded.
    */
   cancelled_source_url: string | null
+  /**
+   * The cancelled days, first day first, whether or not an act is dated to
+   * them. Missing from a response cached before the API sent it.
+   */
+  cancelled_days?: FestivalCancelledDay[] | null
   social: FestivalSocial | null
   /** What the lineup's order means. Read through {@link getLineupOrderLine}. */
   lineup_order: string
+  /** Artists on the lineup, cancelled ones included. */
   artist_count: number
+  /** Artists whose every appearance was cancelled. Missing as `cancelled_days` is. */
+  cancelled_artist_count?: number
   venue_count: number
   created_at: string
   updated_at: string
+}
+
+export interface FestivalCancelledDay {
+  day_date: string
+  /** The page that says the day was cancelled. */
+  source_url: string
 }
 
 export interface FestivalListItem {
@@ -216,6 +230,11 @@ export interface FestivalArtist {
   stage: string | null
   set_time: string | null
   venue_id: number | null
+  /**
+   * The page that says this act was cancelled. Null when only its day or the
+   * edition was: those marks stand on the day and on the festival.
+   */
+  cancelled_source_url?: string | null
 }
 
 export interface FestivalArtistsResponse {
@@ -293,6 +312,16 @@ export function formatFestivalDateRange(startDate: string, endDate: string): str
   return `${startMonth} ${startDay} – ${endMonth} ${endDay}, ${year}`
 }
 
+/** A festival day as a heading: "Friday, June 13". */
+export function formatFestivalDay(dateStr: string): string {
+  const date = new Date(dateStr + 'T00:00:00')
+  return date.toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+  })
+}
+
 /** Alias for backward compatibility */
 export const formatFestivalDates = formatFestivalDateRange
 
@@ -351,6 +380,8 @@ export interface ArtistTrajectory {
   best_tier: string
   /** Appearances that were not cancelled. */
   total_appearances: number
+  /** Appearances that were; not in the total. */
+  cancelled_count: number
 }
 
 export interface SeriesEdition {

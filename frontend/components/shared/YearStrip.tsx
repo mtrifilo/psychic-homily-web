@@ -23,6 +23,11 @@ export interface YearStripEntry {
   count: number
   /** Fully built href, anchors included. The consumer owns URL shape. */
   href: string
+  /**
+   * What the year stands for did not take place. It stays a link, struck
+   * through, and says "(cancelled)" where the count would be.
+   */
+  cancelled?: boolean
 }
 
 interface YearStripBaseProps {
@@ -197,8 +202,12 @@ export function YearStrip({
         </li>
         {visibleYears.map((entry, index) => {
           const isFolded = !expanded && index >= headCount
-          const countLabel =
-            entry.count > 0 ? ` (${formatCount(entry.count)})` : ''
+          const isCurrent = entry.year === selectedYear
+          const detail = entry.cancelled
+            ? ' (cancelled)'
+            : entry.count > 0
+              ? ` (${formatCount(entry.count)})`
+              : ''
           return (
             <li
               key={entry.year}
@@ -215,25 +224,37 @@ export function YearStrip({
               )}
               <Link
                 href={entry.href}
-                aria-current={entry.year === selectedYear ? 'page' : undefined}
+                aria-current={isCurrent ? 'page' : undefined}
                 onClick={(event) => {
                   if (isPlainNavigationClick(event)) onNavigate?.(entry.year)
                 }}
-                // Named explicitly so the count survives the breakpoint that
+                // Named explicitly so the detail survives the breakpoint that
                 // hides it, and so name computation cannot drop the space
-                // between the year and its count (engines disagree about
+                // between the year and its detail (engines disagree about
                 // separators between sibling text elements). The visible text
                 // stays a subset of the name, so voice control still works.
-                aria-label={`${entry.year}${countLabel}`}
+                aria-label={`${entry.year}${detail}`}
                 className={cn(
                   navLinkClass,
-                  entry.year === selectedYear && navCurrentClass
+                  entry.cancelled && 'text-muted-foreground',
+                  isCurrent && navCurrentClass
                 )}
               >
-                {entry.year}
-                {/* Counts are the first casualty of a narrow viewport. */}
-                <span className="hidden sm:inline">
-                  {countLabel}
+                {/* The current year is underlined; a strike as well would
+                    hide which mark it carries. */}
+                {entry.cancelled && !isCurrent ? (
+                  <s>{entry.year}</s>
+                ) : (
+                  entry.year
+                )}
+                {/* Details are the first casualty of a narrow viewport. A
+                    cancelled current year keeps its own, having no strike. */}
+                <span
+                  className={cn(
+                    !(entry.cancelled && isCurrent) && 'hidden sm:inline'
+                  )}
+                >
+                  {detail}
                 </span>
               </Link>
             </li>

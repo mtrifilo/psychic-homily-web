@@ -44,9 +44,8 @@ function StatedLevel({ tier }: { tier: string }) {
 }
 
 function AppearanceRows({ data }: { data: ArtistTrajectory }) {
-  // The API answers oldest first; the page reads newest first. It also lists
-  // cancelled appearances, which are not appearances and not in the total.
-  const newestFirst = data.appearances.filter((entry) => !entry.cancelled).reverse()
+  // The API answers oldest first; the page reads newest first.
+  const newestFirst = [...data.appearances].reverse()
   return (
     <>
       <div className="flex items-baseline gap-4 pb-1.5 border-b border-border/60 text-xs uppercase tracking-[0.08em] text-muted-foreground">
@@ -65,21 +64,39 @@ function AppearanceRows({ data }: { data: ArtistTrajectory }) {
             <span className="min-w-0 flex-1 font-medium">
               <Link
                 href={`/festivals/${entry.festival_slug}`}
-                className="hover:text-link hover:underline"
+                className={cn(
+                  entry.cancelled
+                    ? 'text-muted-foreground line-through hover:text-link'
+                    : 'hover:text-link hover:underline'
+                )}
               >
                 {entry.festival_name}
               </Link>
-              <StatedLevel tier={entry.tier} />
+              {entry.cancelled ? (
+                <>
+                  {' '}
+                  <span className="ml-0.5 text-xs font-normal text-destructive">
+                    cancelled
+                  </span>
+                </>
+              ) : (
+                <StatedLevel tier={entry.tier} />
+              )}
             </span>
           </div>
         ))}
       </div>
-      {data.total_appearances > 1 && (
+      {(data.total_appearances > 1 || data.cancelled_count > 0) && (
         <div className="mt-2 font-data text-xs text-muted-foreground">
           {/* Factual count only — Rising/Steady trend judgments were removed
               (PSY-1056): our lineup history is incomplete, so any trend read
               off it is a guess. */}
-          <span>{data.total_appearances} festival appearances</span>
+          <span>
+            {data.total_appearances} festival{' '}
+            {data.total_appearances === 1 ? 'appearance' : 'appearances'}
+            {data.cancelled_count > 0 &&
+              `. ${data.cancelled_count} cancelled, not counted.`}
+          </span>
         </div>
       )}
     </>
@@ -105,7 +122,7 @@ export function ArtistTrajectoryChart({
     )
   }
 
-  if (!data || data.total_appearances === 0) {
+  if (!data || data.appearances.length === 0) {
     return null
   }
 

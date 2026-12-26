@@ -268,6 +268,75 @@ describe('FestivalDetail', () => {
     expect(screen.getByTestId('festival-lineup')).toHaveAttribute('data-days', expected)
   })
 
+  describe('cancellations', () => {
+    const source = 'https://example.com/news'
+    const day = (date: string, source_url = source) => ({ day_date: date, source_url })
+    const stats = () =>
+      within(screen.getByTestId('stats-list'))
+        .getAllByRole('term')
+        .map((term) => `${term.textContent} ${term.nextElementSibling?.textContent}`)
+
+    function renderFestival(
+      festival: Parameters<typeof makeFestival>[0],
+      acts: { id: number; artist_id: number; day_date: string | null }[] = []
+    ) {
+      mockUseFestival.mockReturnValue({ data: makeFestival(festival), isLoading: false, error: null })
+      mockUseFestivalArtists.mockReturnValue({ data: { artists: acts }, isLoading: false })
+      renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    }
+
+    it.each([[undefined], [[]]])('shows no notice with cancelled days %j', (cancelled_days) => {
+      renderFestival({ status: 'completed', cancelled_days })
+      expect(screen.queryByTestId('cancellation-notice')).not.toBeInTheDocument()
+      expect(stats()).toEqual(['Artists 12', 'Venues 1'])
+    })
+
+    it.each([
+      ['completed', ['Artists 12', 'Played 5', 'Venues 1']],
+      ['confirmed', ['Artists 12', 'Venues 1']],
+    ])('names the cancelled days of a %s edition', (status, expected) => {
+      renderFestival(
+        {
+          status,
+          cancelled_days: [day('2025-05-10'), day('2025-05-11')],
+          cancelled_artist_count: 7,
+        },
+        [{ id: 1, artist_id: 1, day_date: '2025-05-10' }]
+      )
+      const notice = screen.getByTestId('cancellation-notice')
+      expect(notice).toHaveTextContent(
+        'Two of the three days were cancelledSaturday and Sunday did not take place. ' +
+          'The acts announced for those days are kept below and marked. Source'
+      )
+      expect(within(notice).getByRole('link')).toHaveAttribute('href', source)
+      expect(stats()).toEqual(expected)
+    })
+
+    it('says an edition did not take place, how many acts were announced, and who says so', () => {
+      renderFestival(
+        { status: 'cancelled', cancelled_source_url: source, cancelled_days: [day('2025-05-10')] },
+        [
+          { id: 1, artist_id: 1, day_date: '2025-05-09' },
+          { id: 2, artist_id: 1, day_date: '2025-05-10' },
+        ]
+      )
+      const notice = screen.getByTestId('cancellation-notice')
+      expect(notice).toHaveTextContent(
+        'This edition did not take placeOne act had been announced before it was called off. ' +
+          'It is kept below as announced. Source'
+      )
+      expect(within(notice).getByRole('link')).toHaveAttribute('href', source)
+      expect(stats()).toEqual(['Announced 12', 'Played 0', 'Venues 1'])
+    })
+
+    it('shows a cancelled edition stored with no source, without a link', () => {
+      renderFestival({ status: 'cancelled', cancelled_source_url: null })
+      const notice = screen.getByTestId('cancellation-notice')
+      expect(notice).toHaveTextContent(/^This edition did not take place$/)
+      expect(within(notice).queryByRole('link')).not.toBeInTheDocument()
+    })
+  })
+
   describe('year strip', () => {
     // The page's own year is 2025, with 12 acts.
     function renderWithEditions(years: number[]) {

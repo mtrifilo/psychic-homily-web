@@ -48,6 +48,25 @@ describe('YearStrip', () => {
     expect(link).toHaveAttribute('href', '/venues/rebel?year=2025#past-shows')
   })
 
+  it('strikes a cancelled year, keeps its link and says so instead of a count', () => {
+    renderStrip({
+      years: [years[0], { ...years[1], cancelled: true }],
+      currentYear: 2026,
+    })
+    const link = screen.getByRole('link', { name: '2025 (cancelled)' })
+    expect(link).toHaveAttribute('href', years[1].href)
+    expect(link.querySelector('s')).toHaveTextContent('2025')
+    expect(within(link).getByText('(cancelled)')).toHaveClass('hidden', 'sm:inline')
+    expect(document.querySelectorAll('s')).toHaveLength(1)
+  })
+
+  it('names a cancelled current year at every width, without a strike', () => {
+    renderStrip({ years: [{ ...years[0], cancelled: true }, years[1]], currentYear: 2026 })
+    const link = screen.getByRole('link', { name: '2026 (cancelled)' })
+    expect(link.querySelector('s')).toBeNull()
+    expect(within(link).getByText('(cancelled)')).not.toHaveClass('hidden')
+  })
+
   it('leads with an all-years link', () => {
     renderStrip()
     expect(screen.getByRole('link', { name: 'All years' })).toHaveAttribute(

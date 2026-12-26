@@ -37,7 +37,9 @@ import { hasRenderableSocialLink, socialLinkHref } from '@/lib/socialLinks'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { FestivalLineup } from './FestivalLineup'
-import { showsDayHeadings } from '../lineupCoverage'
+import { CancellationNotice } from './CancellationNotice'
+import { cancelledDaysNotice, cancelledEditionNotice } from '../cancellations'
+import { actKey, showsDayHeadings } from '../lineupCoverage'
 import { seriesYearEntries } from '../seriesYears'
 import { SimilarFestivals } from './SimilarFestivals'
 import { SeriesHistory } from './SeriesHistory'
@@ -188,8 +190,35 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
   const hasTicketRow = !!offer?.linked || !!offer?.vendorName
   const hasLinks = !!websiteHref || hasTicketRow || hasSocialLinks
 
+  const editionCancelled = festival.status === 'cancelled'
+  const cancelledDays = festival.cancelled_days ?? []
+  const cancelledDates = new Set(cancelledDays.map((day) => day.day_date))
+  const cancellation = editionCancelled
+    ? cancelledEditionNotice(
+        festival.cancelled_source_url,
+        new Set(artists.map(actKey)).size
+      )
+    : cancelledDays.length > 0
+      ? cancelledDaysNotice(
+          festival,
+          cancelledDays,
+          artists.some((act) => !!act.day_date && cancelledDates.has(act.day_date))
+        )
+      : null
+
+  // Who played is stated only once the festival is over, and only where a day
+  // or the edition was cancelled: elsewhere it would repeat the lineup's size.
+  const playedCount = editionCancelled
+    ? 0
+    : cancelledDays.length > 0 && festival.status === 'completed'
+      ? festival.artist_count - (festival.cancelled_artist_count ?? 0)
+      : null
   const statsItems = [
-    { label: 'Artists', value: festival.artist_count },
+    {
+      label: editionCancelled ? 'Announced' : 'Artists',
+      value: festival.artist_count,
+    },
+    ...(playedCount !== null ? [{ label: 'Played', value: playedCount }] : []),
     { label: 'Venues', value: festival.venue_count },
   ]
 
@@ -302,6 +331,7 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
               className="mt-3"
             />
           )}
+          {cancellation && <CancellationNotice {...cancellation} />}
           <EntitySaveSuccessBanner visible={saveBanner.isVisible} />
           <AttributionLine entityType="festival" entityId={festival.id} />
           <EntityTagList
@@ -323,6 +353,8 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
             artists={artists}
             multiDay={hasDayHeadings}
             lineupOrder={festival.lineup_order}
+            cancelledDays={festival.cancelled_days ?? undefined}
+            editionCancelled={editionCancelled}
           />
         )}
 

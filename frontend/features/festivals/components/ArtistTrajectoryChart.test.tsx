@@ -20,6 +20,7 @@ function makeTrajectory(overrides: Partial<ArtistTrajectory> = {}): ArtistTrajec
     ],
     best_tier: 'not_stated',
     total_appearances: 2,
+    cancelled_count: 0,
     ...overrides,
   }
 }
@@ -46,17 +47,28 @@ describe('ArtistTrajectoryChart', () => {
     expect(screen.getByText('Festival appearances')).toBeInTheDocument()
     expect(screen.getByText('SXSW 2024')).toBeInTheDocument()
     expect(screen.getByText('Pitchfork 2023')).toBeInTheDocument()
+    expect(screen.getByText('2 festival appearances')).toBeInTheDocument()
   })
 
-  it('lists only the appearances its total counts', () => {
-    const data = makeTrajectory()
-    data.appearances.push({
-      festival_slug: 'off-2025', festival_name: 'Off 2025', year: 2025, tier: 'not_stated', cancelled: true,
-    })
+  it.each([
+    [2, '2 festival appearances. 1 cancelled, not counted.'],
+    [1, '1 festival appearance. 1 cancelled, not counted.'],
+    [0, '0 festival appearances. 1 cancelled, not counted.'],
+  ])('strikes and marks a cancelled appearance beside %i others', (played, line) => {
+    const data = makeTrajectory({ total_appearances: played, cancelled_count: 1 })
+    data.appearances = [
+      ...data.appearances.slice(0, played),
+      { festival_slug: 'off-2025', festival_name: 'Off 2025', year: 2025, tier: 'headliner', cancelled: true },
+    ]
     mockUseTrajectory.mockReturnValue({ data, isLoading: false })
     renderWithProviders(<ArtistTrajectoryChart artistIdOrSlug={1} />)
-    expect(screen.queryByText('Off 2025')).not.toBeInTheDocument()
-    expect(screen.getByText('2 festival appearances')).toBeInTheDocument()
+    const link = screen.getByRole('link', { name: 'Off 2025' })
+    expect(link).toHaveAttribute('href', '/festivals/off-2025')
+    expect(link).toHaveClass('line-through')
+    // The mark stands where a stated level would.
+    expect(link.parentElement).toHaveTextContent(/^Off 2025 cancelled$/)
+    expect(screen.getAllByText('cancelled')).toHaveLength(1)
+    expect(screen.getByText(line)).toBeInTheDocument()
   })
 
   it('follows the festival name with a stated level, and says nothing when none is stated', () => {

@@ -366,4 +366,120 @@ describe('FestivalLineup', () => {
       expect(screen.getByRole('heading', { level: 4 })).toHaveTextContent('Headliner')
     })
   })
+
+  describe('cancellations', () => {
+    const source = 'https://example.com/news'
+    const friday = { day_date: '2025-06-13', source_url: `${source}/friday` }
+    const names = () => screen.getAllByRole('link').map((a) => a.textContent)
+    const headings = () =>
+      screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+
+    it('strikes a single cancelled act and keeps its link, with no source beside it', () => {
+      render(
+        <FestivalLineup
+          artists={[
+            makeArtist({ id: 1, artist_name: 'Off', artist_slug: 'off', cancelled_source_url: source }),
+            makeArtist({ id: 2, artist_name: 'On', artist_slug: 'on' }),
+            makeArtist({
+              id: 3, artist_id: null, artist_name: 'Jane Doe', text_only: true, act_kind: 'comedy',
+              cancelled_source_url: source,
+            }),
+          ]}
+        />
+      )
+      const off = screen.getByRole('link', { name: 'Off' })
+      expect(off).toHaveAttribute('href', '/artists/off')
+      expect(off).toHaveClass('line-through')
+      expect(off.parentElement).toHaveTextContent(/^Off cancelled/)
+      expect(screen.getByRole('link', { name: 'On' })).not.toHaveClass('line-through')
+      expect(screen.getByText('Jane Doe')).toHaveClass('line-through')
+      expect(screen.getByText('Jane Doe').parentElement).toHaveTextContent('Jane Doe (comedy) cancelled')
+      expect(screen.getAllByText('cancelled')).toHaveLength(2)
+      expect(names()).toEqual(['Off', 'On'])
+    })
+
+    it.each([
+      [null, false],
+      [source, true],
+    ])('without days, an act whose other row is marked %s is struck: %s', (other, struck) => {
+      render(
+        <FestivalLineup
+          artists={[
+            makeArtist({ id: 1, artist_id: 7, artist_name: 'Phish', cancelled_source_url: source }),
+            makeArtist({ id: 2, artist_id: 7, artist_name: 'Phish', cancelled_source_url: other }),
+          ]}
+        />
+      )
+      expect(screen.getByText('Phish').classList.contains('line-through')).toBe(struck)
+    })
+
+    it('gives a cancelled day one badge and its source, and strikes no name under it', () => {
+      render(
+        <FestivalLineup
+          multiDay
+          cancelledDays={[friday]}
+          artists={[
+            makeArtist({ id: 1, artist_name: 'Thursday Act', day_date: '2025-06-12' }),
+            makeArtist({
+              id: 2, artist_name: 'Friday Act', day_date: '2025-06-13', cancelled_source_url: source,
+            }),
+          ]}
+        />
+      )
+      expect(headings()).toEqual(['Thursday, June 12', 'Friday, June 13 Cancelled'])
+      expect(
+        screen.getByText(/This day did not take place\. These acts had been announced for it\./)
+      ).toBeInTheDocument()
+      expect(screen.getByText('Source')).toHaveAttribute('href', friday.source_url)
+      expect(screen.getByText('Friday Act')).toHaveClass('text-muted-foreground')
+      expect(screen.getByText('Friday Act')).not.toHaveClass('line-through')
+      expect(screen.getByText('Thursday Act')).not.toHaveClass('text-muted-foreground')
+      expect(screen.queryByText('cancelled')).not.toBeInTheDocument()
+    })
+
+    it('without day headings, shows the cancelled day after one list of the others', () => {
+      render(
+        <FestivalLineup
+          cancelledDays={[friday]}
+          artists={[
+            makeArtist({ id: 1, artist_name: 'Friday Act', day_date: '2025-06-13' }),
+            makeArtist({ id: 2, artist_name: 'Saturday Act', day_date: '2025-06-14' }),
+            makeArtist({ id: 3, artist_name: 'Undated' }),
+          ]}
+        />
+      )
+      expect(headings()).toEqual(['Friday, June 13 Cancelled'])
+      expect(names()).toEqual(['Saturday Act', 'Undated', 'Source', 'Friday Act'])
+    })
+
+    it('shows a cancelled day no act is dated to, without claiming acts for it', () => {
+      render(<FestivalLineup artists={[]} lineupOrder="source" cancelledDays={[friday]} />)
+      expect(headings()).toEqual(['Friday, June 13 Cancelled'])
+      expect(screen.getByText(/This day did not take place\./)).toBeInTheDocument()
+      expect(screen.queryByText(/had been announced/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/poster order/)).not.toBeInTheDocument()
+    })
+
+    it('shows a cancelled edition as announced, with no mark on a day or an act', () => {
+      render(
+        <FestivalLineup
+          multiDay
+          editionCancelled
+          lineupOrder="source"
+          cancelledDays={[friday]}
+          artists={[
+            makeArtist({ id: 1, artist_name: 'One', day_date: '2025-06-12' }),
+            makeArtist({ id: 2, artist_name: 'Two', day_date: '2025-06-13', cancelled_source_url: source }),
+          ]}
+        />
+      )
+      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Announced lineup')
+      expect(screen.getByText('Announced before the cancellation. Nobody played.')).toBeInTheDocument()
+      expect(screen.queryByText(/poster order/)).not.toBeInTheDocument()
+      expect(headings()).toEqual(['Thursday, June 12', 'Friday, June 13'])
+      expect(names()).toEqual(['One', 'Two'])
+      expect(screen.getByText('One')).toHaveClass('text-muted-foreground')
+      expect(screen.getByText('Two')).not.toHaveClass('line-through')
+    })
+  })
 })
