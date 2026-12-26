@@ -1,12 +1,13 @@
 'use client'
 
-import { Fragment, useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import Link from 'next/link'
-import { BracketLink } from '@/components/shared/BracketLink'
 import { ENTITY_LINK_CLASS } from '@/components/shared/entityLink'
 import { SectionHeader } from '@/components/shared/SectionHeader'
 import { cn } from '@/lib/utils'
 import { LABEL_MATES_SUMMARY_ROWS, pluralize, sharedArtistsLine } from '../labelPage'
+import { SHOW_ALL_LINK_CLASS } from './showAllLink'
 import type { LabelMate } from '../types'
 
 /** One linked value on a profile line: a tag, a city, a station. */
@@ -105,21 +106,31 @@ export function LabelProfileFacts({
  *
  * `total` counts every such label; the read stops at its own cap, so when the
  * total is larger the control and the opened list both say how many show.
+ *
+ * Opening the list removes the control, so focus moves to the first label it
+ * revealed. The click does it, not an effect: an effect would run again, and
+ * take focus, each time the visitor comes back to a page kept mounted.
  */
 export function LabelMates({ mates, total, className }: { mates: LabelMate[]; total: number; className?: string }) {
   const [expanded, setExpanded] = useState(false)
+  const firstRevealed = useRef<HTMLAnchorElement>(null)
   if (mates.length === 0) return null
   const rows = expanded ? mates : mates.slice(0, LABEL_MATES_SUMMARY_ROWS)
   const opened = mates.length.toLocaleString('en-US')
   const all = total.toLocaleString('en-US')
+  const open = () => {
+    flushSync(() => setExpanded(true))
+    firstRevealed.current?.focus()
+  }
   return (
     <section className={className} data-testid="label-mates">
       <SectionHeader title="Labels that share artists" count={total} as="h2" size="md" />
       <ul>
-        {rows.map(mate => (
+        {rows.map((mate, index) => (
           <li key={mate.id} className="border-b border-border/50 py-2">
             <div className="flex items-baseline justify-between gap-3">
               <Link
+                ref={index === LABEL_MATES_SUMMARY_ROWS ? firstRevealed : undefined}
                 href={`/labels/${mate.slug || mate.id}`}
                 className={cn('min-w-0 text-sm font-medium', ENTITY_LINK_CLASS.restrained)}
               >
@@ -136,12 +147,9 @@ export function LabelMates({ mates, total, className }: { mates: LabelMate[]; to
         ))}
       </ul>
       {!expanded && mates.length > rows.length && (
-        <div className="mt-2">
-          <BracketLink
-            label={total > mates.length ? `Show ${opened} of ${all}` : `Show all ${all}`}
-            onClick={() => setExpanded(true)}
-          />
-        </div>
+        <button type="button" onClick={open} className={cn('mt-2', SHOW_ALL_LINK_CLASS)}>
+          {total > mates.length ? `Show ${opened} of ${all} →` : `Show all ${all} →`}
+        </button>
       )}
       {expanded && total > mates.length && (
         <p className="mt-2 font-data text-xs text-muted-foreground">

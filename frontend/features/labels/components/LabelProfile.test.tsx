@@ -52,16 +52,24 @@ describe('LabelMates', () => {
   it('shows five and opens the rest in place', () => {
     render(<LabelMates mates={mates(7)} total={7} />)
     expect(screen.getAllByRole('listitem')).toHaveLength(5)
-    fireEvent.click(screen.getByRole('button', { name: 'Show all 7' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 7 →' }))
     expect(screen.getAllByRole('listitem')).toHaveLength(7)
     expect(screen.queryByRole('button')).toBeNull()
     expect(screen.queryByText(/^Showing/)).toBeNull()
   })
 
+  it('moves focus to the first label it reveals, since the control goes away', () => {
+    render(<LabelMates mates={mates(7)} total={7} />)
+    const control = screen.getByRole('button', { name: 'Show all 7 →' })
+    control.focus()
+    fireEvent.click(control)
+    expect(screen.getByRole('link', { name: 'Mate 6' })).toHaveFocus()
+  })
+
   it('promises only the rows it holds when the total is larger', () => {
     render(<LabelMates mates={mates(6)} total={130} />)
     expect(screen.queryByText(/^Showing/)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Show 6 of 130' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show 6 of 130 →' }))
     expect(screen.getByText('Showing 6 of 130 labels')).toBeInTheDocument()
   })
 })
