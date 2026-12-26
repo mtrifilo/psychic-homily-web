@@ -1,6 +1,8 @@
 package urlguard
 
 import (
+	"errors"
+	"math"
 	"net"
 	"strconv"
 	"strings"
@@ -118,7 +120,8 @@ func inAnyNet(ip net.IP, nets []*net.IPNet) bool {
 
 // ParseHostIP returns the address a URL host denotes when that host is an IP
 // LITERAL in any form a resolver or a fetch implementation would accept, and nil
-// when the host is a name that needs DNS.
+// when it is not one. The host is ASCII and carries no trailing dot; readHost
+// folds and trims before asking.
 //
 // It exists because net.ParseIP alone is not a sufficient literal test at a
 // write boundary. net.ParseIP accepts only the canonical dotted quad, but the
@@ -155,9 +158,9 @@ func ParseHostIP(host string) net.IP {
 // fills all the remaining low-order bytes. So 127.1 is 127.0.0.1 and
 // 0x7f000001 is the same address again.
 //
-// Returns nil for anything that is not fully numeric, which is every real
-// hostname: a DNS label containing a non-digit fails the per-part parse, so
-// "example.com" and "0x0.example.com" both fall through to the name path.
+// Returns nil for anything that is not an address: a name, which has a
+// non-numeric part ("example.com", "0x0.example.com"), and numeric parts that
+// are too many or too large. readHost tells those two apart.
 func parseIPv4Numeric(host string) net.IP {
 	parts := strings.Split(host, ".")
 	if len(parts) > 4 {
@@ -190,8 +193,11 @@ func parseIPv4Numeric(host string) net.IP {
 
 // parseNumericPart parses one inet_aton part. Base is chosen the way inet_aton
 // chooses it: "0x"/"0X" prefix is hex, a leading zero is octal, otherwise
-// decimal. An explicit base is passed to ParseUint so Go's base-0 underscore
-// grouping ("0x7f_00_00_01") cannot sneak in a form no resolver accepts.
+// decimal. As in the URL parser, a hex prefix with no digits after it is zero.
+// A number too large for 64 bits is still a number, returned as the maximum,
+// which no position in an address can hold. An explicit base is passed to
+// ParseUint so Go's base-0 underscore grouping ("0x7f_00_00_01") cannot sneak
+// in a form no resolver accepts.
 func parseNumericPart(s string) (uint64, bool) {
 	if s == "" {
 		return 0, false
@@ -199,14 +205,27 @@ func parseNumericPart(s string) (uint64, bool) {
 	base := 10
 	digits := s
 	switch {
-	case len(s) > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X'):
+	case len(s) > 1 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X'):
+		if len(s) == 2 {
+			return 0, true
+		}
 		base, digits = 16, s[2:]
 	case len(s) > 1 && s[0] == '0':
 		base, digits = 8, s[1:]
 	}
 	v, err := strconv.ParseUint(digits, base, 64)
-	if err != nil {
-		return 0, false
+	if errors.Is(err, strconv.ErrRange) {
+		return math.MaxUint64, true
 	}
-	return v, true
+	return v, err == nil
+}
+
+// isNumericLabel reports whether the URL parser counts label as a number: all
+// decimal digits, valid octal or not ("09"), or a parsable numeric part.
+func isNumericLabel(label string) bool {
+	if label != "" && strings.Trim(label, "0123456789") == "" {
+		return true
+	}
+	_, ok := parseNumericPart(label)
+	return ok
 }

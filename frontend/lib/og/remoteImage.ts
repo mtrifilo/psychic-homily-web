@@ -118,8 +118,9 @@ const MAX_REDIRECTS = 3
  * redirect chain and rows written before it existed, and that one does not.
  *
  * KEEP THE BLOCKED-NAME LISTS BELOW IN SYNC with `blockedHostNames` /
- * `blockedHostSuffixes` in that package. Nothing enforces it but this comment
- * and its counterpart there.
+ * `blockedHostSuffixes` in that package, and give every entry a row in its
+ * `testdata/host_spellings.json`: both sides' tests read that table, so a host
+ * in it gets one class here and there.
  *
  * The gap that remains in BOTH layers is DNS rebinding: a host is checked as a
  * literal here, and the write-time resolve happens once, before the answer can
@@ -224,7 +225,8 @@ function isFetchableImageUrl(raw: string): URL | null {
   // FQDN that resolvers honour, and `https://localhost./` slipped every
   // name-based check below by adding one character.
   const host = url.hostname.toLowerCase().replace(/\.$/, '')
-  if (!host) return null
+  // One trailing dot is the DNS root. Any other empty label names no host.
+  if (host.split('.').includes('')) return null
 
   if (host.startsWith('[')) return isAllowedIPv6(host) ? url : null
 

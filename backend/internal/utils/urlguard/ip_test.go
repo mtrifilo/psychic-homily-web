@@ -105,6 +105,8 @@ func TestParseHostIP_NumericSpellings(t *testing.T) {
 		{"0xa9fea9fe", "169.254.169.254"},    // hex cloud metadata
 		{"169.254.43518", "169.254.169.254"}, // three-part cloud metadata
 		{"0", "0.0.0.0"},
+		{"0x", "0.0.0.0"}, // a hex prefix with no digits is zero
+		{"0x7f.0x.0x.1", "127.0.0.1"},
 		{"1.1.1.1", "1.1.1.1"}, // a public literal still parses; the range check decides
 	}
 	for _, c := range cases {
@@ -137,27 +139,30 @@ func TestParseHostIP_IPv6(t *testing.T) {
 	}
 }
 
-// TestParseHostIP_Names must return nil for anything that needs DNS, or the
-// guard would classify real hosts as literals and never resolve them.
-func TestParseHostIP_Names(t *testing.T) {
+// TestParseHostIP_NotAnAddress must return nil for anything that needs DNS, or
+// the guard would classify real hosts as literals and never resolve them. The
+// numeric rows are not names either: CheckLiteralHost refuses them (see
+// testdata/host_spellings.json).
+func TestParseHostIP_NotAnAddress(t *testing.T) {
 	for _, host := range []string{
 		"example.com",
 		"images.example.com",
 		"0x0.example.com",
-		"1.2.3.4.5",     // five parts is not an inet_aton address
-		"1.2.3.256",     // out of range for its position
-		"256.1.1.1",     // leading part over a byte
-		"4294967296",    // one part over 32 bits
-		"0x100000000",   // hex over 32 bits
-		"09.0.0.1",      // 9 is not an octal digit
-		"1..2",          // empty part
-		"",              // no host
-		"0x",            // bare prefix, no digits
-		"0x7f_00_00_01", // Go's base-0 underscore grouping must not be honoured
+		"1.2.3.4.5",           // five parts is not an inet_aton address
+		"1.2.3.256",           // out of range for its position
+		"256.1.1.1",           // leading part over a byte
+		"4294967296",          // one part over 32 bits
+		"0x100000000",         // hex over 32 bits
+		"0xfffffffffffffffff", // hex over 64 bits
+		"09.0.0.1",            // 9 is not an octal digit
+		"1..2",                // empty part
+		"",                    // no host
+		"0xg",                 // a prefix followed by no hex digit
+		"0x7f_00_00_01",       // Go's base-0 underscore grouping must not be honoured
 		"127.0.0.1a",
 	} {
 		if got := ParseHostIP(host); got != nil {
-			t.Errorf("ParseHostIP(%q) = %s, want nil (name)", host, got)
+			t.Errorf("ParseHostIP(%q) = %s, want nil", host, got)
 		}
 	}
 }
