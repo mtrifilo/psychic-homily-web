@@ -189,10 +189,21 @@ const SHOWS = {
   offset: 0,
 }
 
+const PROFILE = {
+  sound: [{ tag_id: 5, name: 'dream pop', slug: 'dream-pop', artist_count: 2 }],
+  based_in: [{ slug: 'boston-ma', city: 'Boston', state: 'MA', artist_count: 2 }],
+  heard_on: [{ station_id: 3, station_name: 'KEXP', station_slug: 'kexp', play_count: 9 }],
+  label_mates: [
+    { id: 8, slug: 'dais-records', name: 'Dais Records', shared_artist_count: 2, shared_artist_names: ['Alvvays', 'Pixies'] },
+  ],
+  label_mate_total: 1,
+}
+
 const labelFetch = vi.fn()
 const rosterFetch = vi.fn()
 const catalogFetch = vi.fn()
 const showsFetch = vi.fn()
+const profileFetch = vi.fn()
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -200,11 +211,13 @@ beforeEach(() => {
   rosterFetch.mockImplementation(async () => jsonBodyResponse(ROSTER))
   catalogFetch.mockImplementation(async () => jsonBodyResponse(CATALOG))
   showsFetch.mockImplementation(async () => jsonBodyResponse(SHOWS))
+  profileFetch.mockImplementation(async () => jsonBodyResponse(PROFILE))
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
     const path = new URL(String(url), 'http://test.local').pathname
     if (path.endsWith('/artists')) return rosterFetch(url, init)
     if (path.endsWith('/releases')) return catalogFetch(url, init)
     if (path.endsWith('/shows')) return showsFetch(url, init)
+    if (path.endsWith('/profile')) return profileFetch(url, init)
     if (/\/labels\/[^/]+$/.test(path)) return labelFetch(url, init)
     throw new Error(`unexpected fetch in this suite: ${String(url)}`)
   })
@@ -257,6 +270,7 @@ const LOADER = 'animate-spin'
 const ROSTER_KEY_HASH = hashKey(queryKeys.labels.rosterSummary(SLUG))
 const CATALOG_KEY_HASH = hashKey(queryKeys.labels.catalogSummary(SLUG))
 const SHOWS_KEY_HASH = hashKey(queryKeys.labels.upcomingSummary(SLUG, ''))
+const PROFILE_KEY_HASH = hashKey(queryKeys.labels.profile(SLUG))
 const DETAIL_KEY_HASH = hashKey(queryKeys.labels.detail(SLUG))
 
 describe('labels/[slug] generateMetadata', () => {
@@ -294,6 +308,7 @@ describe('labels/[slug] generateMetadata', () => {
     expect(rosterFetch).not.toHaveBeenCalled()
     expect(catalogFetch).not.toHaveBeenCalled()
     expect(showsFetch).not.toHaveBeenCalled()
+    expect(profileFetch).not.toHaveBeenCalled()
   })
 })
 
@@ -376,7 +391,7 @@ describe('labels/[slug] page body', () => {
       .findAll({ queryKey: ['labels'] })
       .filter(q => q.state.data !== undefined)
     expect(labelQueries.map(q => q.queryHash).sort()).toEqual(
-      [DETAIL_KEY_HASH, SHOWS_KEY_HASH, ROSTER_KEY_HASH, CATALOG_KEY_HASH].sort(),
+      [DETAIL_KEY_HASH, SHOWS_KEY_HASH, ROSTER_KEY_HASH, CATALOG_KEY_HASH, PROFILE_KEY_HASH].sort(),
     )
     for (const query of labelQueries) {
       expect(query.state.data).toBeDefined()
@@ -389,6 +404,7 @@ describe('labels/[slug] page body', () => {
       '["labels","upcoming-summary","4ad",""]',
       '["labels","roster-summary","4ad"]',
       '["labels","catalog-summary","4ad"]',
+      '["labels","profile","4ad"]',
     ])
     for (const query of listsState.queries) {
       expect(query.state.dataUpdatedAt).toBe(0)
@@ -533,6 +549,7 @@ describe('labels/[slug] page body', () => {
         [
           DETAIL_KEY_HASH,
           SHOWS_KEY_HASH,
+          PROFILE_KEY_HASH,
           which === 'roster' ? CATALOG_KEY_HASH : ROSTER_KEY_HASH,
         ].sort(),
       )
@@ -549,7 +566,7 @@ describe('labels/[slug] page body', () => {
   )
 
   it('still renders the label with every list loader when every seed read throws', async () => {
-    for (const read of [rosterFetch, catalogFetch, showsFetch]) {
+    for (const read of [rosterFetch, catalogFetch, showsFetch, profileFetch]) {
       read.mockImplementation(async () => {
         throw new TypeError('fetch failed')
       })
@@ -572,9 +589,48 @@ describe('labels/[slug] page body', () => {
     const tree = await renderPage()
 
     expect(seededQueryHashes(tree).sort()).toEqual(
-      [DETAIL_KEY_HASH, ROSTER_KEY_HASH, CATALOG_KEY_HASH].sort(),
+      [DETAIL_KEY_HASH, ROSTER_KEY_HASH, CATALOG_KEY_HASH, PROFILE_KEY_HASH].sort(),
     )
     expect(serverRender(tree)).toContain('href="/artists/alvvays"')
+  })
+
+  it('server-renders the profile lines and the label mates', async () => {
+    const html = serverRender(await renderPage())
+
+    for (const href of ['/tags/dream-pop', '/scenes/boston-ma', '/radio/kexp', '/labels/dais-records']) {
+      expect(html).toContain(`href="${href}"`)
+    }
+  })
+
+  it.each([
+    ['a failing read', async () => errorResponse(503)],
+    ['a read that throws', async () => { throw new TypeError('fetch failed') }],
+    ['a body with no label mates', async () => jsonBodyResponse({ sound: [] })],
+  ])('renders everything else on %s of the profile', async (_name, answer) => {
+    profileFetch.mockImplementation(answer)
+
+    const tree = await renderPage()
+    const html = serverRender(tree)
+
+    expect(seededQueryHashes(tree).sort()).toEqual(
+      [DETAIL_KEY_HASH, SHOWS_KEY_HASH, ROSTER_KEY_HASH, CATALOG_KEY_HASH].sort(),
+    )
+    expect(html).toContain('href="/shows/alvvays-2027-01-09"')
+    expect(html).toContain('href="/artists/alvvays"')
+    expect(html).toContain('href="/releases/blue-rev"')
+    expect(html).not.toContain('Labels that share artists')
+    expect(html).not.toContain(LOADER)
+  })
+
+  it('asks the server and the browser for the same profile URL', async () => {
+    const tree = await renderPage()
+    const serverUrl = String(profileFetch.mock.calls[0][0])
+    expect(serverUrl).toMatch(/\/labels\/4ad\/profile$/)
+    profileFetch.mockClear()
+
+    render(detailUnder(tree, testClient()))
+    await waitFor(() => expect(profileFetch).toHaveBeenCalledTimes(1))
+    expect(String(profileFetch.mock.calls[0][0])).toBe(serverUrl)
   })
 
   it('starts both list reads without waiting for the label read', async () => {
@@ -591,6 +647,7 @@ describe('labels/[slug] page body', () => {
       expect(rosterFetch).toHaveBeenCalledTimes(1)
       expect(catalogFetch).toHaveBeenCalledTimes(1)
       expect(showsFetch).toHaveBeenCalledTimes(1)
+      expect(profileFetch).toHaveBeenCalledTimes(1)
     })
     releaseLabel()
 

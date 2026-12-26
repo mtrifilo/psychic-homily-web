@@ -16,6 +16,7 @@ import {
 import type {
   LabelCatalogPage,
   LabelDetail as LabelDetailData,
+  LabelProfile,
   LabelRosterPage,
 } from '@/features/labels/types'
 import { API_BASE_URL } from '@/lib/api-base'
@@ -125,13 +126,14 @@ export default async function LabelPage({ params }: LabelPageProps) {
   // The list reads ask the URLs the page's summary hooks ask: the first ten
   // roster artists, the newest ten releases, and Upcoming with no near city
   // (the visitor's city is a browser-side answer; the section shows these rows
-  // until it arrives). The slug is encoded because route params arrive
+  // until it arrives). The profile's facts and label mates are optional: without
+  // it the page renders whole, minus those lines. The slug is encoded because route params arrive
   // decoded, and a bare `/`, `?` or `#` would re-point a server-side fetch at
   // another backend path; a padded numeric id is unpadded so every padding
   // shares one Data Cache entry. Null on a failed read; a 404 says the label no
   // longer exists, which is an answer rather than a defect.
   const listSlug = encodeURIComponent(unpadNumericId(slug))
-  const [labelData, roster, catalog, upcoming] = await Promise.all([
+  const [labelData, roster, catalog, upcoming, profile] = await Promise.all([
     getLabel(slug),
     fetchListPayload<LabelRosterPage>({
       url: labelEndpoints.ROSTER_PAGE(listSlug, LABEL_SUMMARY_ROWS),
@@ -154,6 +156,13 @@ export default async function LabelPage({ params }: LabelPageProps) {
         limit: LABEL_SUMMARY_ROWS,
       })
     ),
+    fetchListPayload<LabelProfile>({
+      url: labelEndpoints.PROFILE(listSlug),
+      collection: 'label_mates',
+      service: 'label-page-profile',
+      pathFamily: '/labels/{slug}/profile',
+      notFoundIsAnswer: true,
+    }),
   ])
 
   if (!labelData) {
@@ -179,6 +188,7 @@ export default async function LabelPage({ params }: LabelPageProps) {
   }
   if (roster) listSeeds.push({ queryKey: queryKeys.labels.rosterSummary(slug), data: withoutPassedNextShows(roster) })
   if (catalog) listSeeds.push({ queryKey: queryKeys.labels.catalogSummary(slug), data: catalog })
+  if (profile) listSeeds.push({ queryKey: queryKeys.labels.profile(slug), data: profile })
   const listsState = await seedFirstScreen(listSeeds)
 
   return (

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { fireEvent, screen, within } from '@testing-library/react'
 import { renderWithProviders } from '@/test/utils'
-import type { LabelDetail as LabelDetailType } from '../types'
+import type { LabelDetail as LabelDetailType, LabelProfile } from '../types'
 
 // Mock next/link
 vi.mock('next/link', () => ({
@@ -23,6 +23,11 @@ vi.mock('next/link', () => ({
 const mockUseLabel = vi.fn()
 vi.mock('../hooks/useLabels', () => ({
   useLabel: (opts: unknown) => mockUseLabel(opts),
+}))
+
+const mockUseLabelProfile = vi.fn()
+vi.mock('../hooks/useLabelPage', () => ({
+  useLabelProfile: (opts: unknown) => mockUseLabelProfile(opts),
 }))
 
 // The three list sections own their reads and have their own suites; here they
@@ -220,6 +225,26 @@ function tag(id: number, name: string, wilson: number, category = 'genre') {
   return { tag_id: id, name, slug: name.replace(/\s+/g, '-'), category, wilson_score: wilson }
 }
 
+const PROFILE: LabelProfile = {
+  sound: [{ tag_id: 40, name: 'slowcore', slug: 'slowcore', artist_count: 3 }],
+  based_in: [
+    { slug: 'phoenix-az', city: 'Phoenix', state: 'AZ', artist_count: 4 },
+    { slug: 'chicago-il', city: 'Chicago', state: 'IL', artist_count: 2 },
+  ],
+  heard_on: [{ station_id: 3, station_name: 'KEXP', station_slug: 'kexp', play_count: 9 }],
+  label_mates: [
+    { id: 8, slug: 'dais-records', name: 'Dais Records', shared_artist_count: 2, shared_artist_names: ['Cold Cave', 'Iceage'] },
+  ],
+  label_mate_total: 1,
+}
+
+function factLinks(container: HTMLElement, label: string): [string, string | null][] {
+  const values = within(container).getByText(label).nextElementSibling as HTMLElement
+  return within(values)
+    .getAllByRole('link')
+    .map(link => [link.textContent ?? '', link.getAttribute('href')])
+}
+
 function soundNames(): string[] {
   const values = screen.getAllByText('Sound')[0].nextElementSibling as HTMLElement
   return within(values).getAllByRole('link').map(link => link.textContent ?? '')
@@ -242,6 +267,7 @@ describe('LabelDetail', () => {
       isLoading: false,
     })
     mockUseEntityTags.mockReturnValue({ data: { tags: [] } })
+    mockUseLabelProfile.mockReturnValue({ data: undefined })
   })
 
   describe('loading and error states', () => {
@@ -442,6 +468,60 @@ describe('LabelDetail', () => {
       expect(screen.queryByTestId('label-mates')).toBeNull()
     })
 
+    it('fills the profile lines and the label mates from the profile read', () => {
+      mockUseLabelProfile.mockReturnValue({ data: PROFILE })
+      mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
+      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+      expect(mockUseLabelProfile).toHaveBeenCalledWith({ labelIdOrSlug: 'sub-pop' })
+
+      for (const place of [screen.getByTestId('header-slot'), screen.getByTestId('label-about')]) {
+        expect(factLinks(place, 'Sound')).toEqual([['slowcore', '/tags/slowcore']])
+        expect(factLinks(place, 'Artists based in')).toEqual([
+          ['Phoenix', '/scenes/phoenix-az'],
+          ['Chicago', '/scenes/chicago-il'],
+        ])
+        expect(factLinks(place, 'Heard on')).toEqual([['KEXP', '/radio/kexp']])
+      }
+      expect(within(screen.getByTestId('sidebar-slot')).getByTestId('label-mates')).toHaveClass('hidden', 'lg:block')
+      expect(within(screen.getByTestId('content-slot')).getByTestId('label-mates')).toHaveClass('lg:hidden')
+    })
+
+    it("lets the label's own genre tags replace the roster's", () => {
+      mockUseLabelProfile.mockReturnValue({ data: PROFILE })
+      mockUseEntityTags.mockReturnValue({ data: { tags: [tag(1, 'grunge', 0.4)] } })
+      mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
+      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+      expect(soundNames()).toEqual(['grunge'])
+    })
+
+    it('keeps the page whole when the profile read fails', () => {
+      mockUseLabelProfile.mockReturnValue({ data: undefined, isError: true, error: new Error('down') })
+      mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
+      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+      expect(screen.getByTestId('label-upcoming')).toBeInTheDocument()
+      expect(screen.getByTestId('label-roster')).toBeInTheDocument()
+      expect(screen.getByTestId('label-catalog')).toBeInTheDocument()
+      expect(screen.queryByTestId('label-mates')).toBeNull()
+      expect(screen.queryByText('Heard on')).toBeNull()
+    })
+
+    it('puts the phone copies of label mates and About between Catalog and Links', () => {
+      mockUseLabelProfile.mockReturnValue({ data: PROFILE })
+      mockUseLabel.mockReturnValue({
+        data: makeLabel({
+          description: 'Seattle label since 1988.',
+          social: { ...makeLabel().social, website: 'https://subpop.com' },
+        }),
+        isLoading: false,
+        error: null,
+      })
+      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+      const order = within(screen.getByTestId('content-slot'))
+        .getAllByTestId(/^(label-catalog|label-mates|label-about-phone|social-links)$/)
+        .map(node => node.getAttribute('data-testid'))
+      expect(order).toEqual(['label-catalog', 'label-mates', 'label-about-phone', 'social-links'])
+    })
+
     it('prints the description under About on every width', () => {
       mockUseLabel.mockReturnValue({
         data: makeLabel({ description: 'Seattle label since 1988.' }),
@@ -449,10 +529,12 @@ describe('LabelDetail', () => {
         error: null,
       })
       renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
-      const about = screen.getByTestId('label-about')
-      expect(about).not.toHaveClass('hidden')
-      expect(about).toHaveTextContent('Seattle label since 1988.')
-      expect(within(about).queryByTestId('bracket-Suggest description')).toBeNull()
+      expect(screen.getByTestId('label-about')).toHaveClass('hidden', 'lg:block')
+      expect(screen.getByTestId('label-about-phone')).toHaveClass('lg:hidden')
+      for (const about of screen.getAllByTestId(/^label-about/)) {
+        expect(about).toHaveTextContent('Seattle label since 1988.')
+        expect(within(about).queryByTestId('bracket-Suggest description')).toBeNull()
+      }
     })
 
     it('invites a signed-in visitor to write the missing description', () => {
@@ -477,6 +559,7 @@ describe('LabelDetail', () => {
       // Signed out with no description: About exists only for the desktop column.
       const about = screen.getByTestId('label-about')
       expect(about).toHaveClass('hidden', 'lg:block')
+      expect(screen.queryByTestId('label-about-phone')).toBeNull()
 
       const soundLines = screen.getAllByText('Sound')
       expect(soundLines).toHaveLength(2)
@@ -492,7 +575,7 @@ describe('LabelDetail', () => {
         'href',
         '/tags/indie-rock'
       )
-      // The roster- and radio-derived lines have no data yet and stay hidden.
+      // No profile answer: the roster- and radio-derived lines stay hidden.
       expect(screen.queryByText('Artists based in')).toBeNull()
       expect(screen.queryByText('Heard on')).toBeNull()
     })

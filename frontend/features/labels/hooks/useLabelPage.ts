@@ -19,7 +19,7 @@ import {
   LABEL_UPCOMING_NEAR_LIMIT,
   NO_NEAR_CITIES,
 } from '../labelPage'
-import type { LabelCatalogPage, LabelRosterPage, LabelShowsPage } from '../types'
+import type { LabelCatalogPage, LabelProfile, LabelRosterPage, LabelShowsPage } from '../types'
 
 interface LabelReadOptions {
   labelIdOrSlug: string | number
@@ -66,6 +66,19 @@ export function useLabelCatalogSummary({ labelIdOrSlug, enabled = true }: LabelR
       apiRequest<LabelCatalogPage>(
         labelEndpoints.CATALOG_PAGE(labelIdOrSlug, LABEL_SUMMARY_ROWS)
       ),
+    enabled,
+  })
+}
+
+/**
+ * The label's profile: roster-derived sound, home metros and stations, and the
+ * labels that share its artists. Everything it feeds is optional on the page, so
+ * callers render nothing for a missing or failed read.
+ */
+export function useLabelProfile({ labelIdOrSlug, enabled = true }: LabelReadOptions) {
+  return useQuery({
+    queryKey: labelQueryKeys.profile(labelIdOrSlug),
+    queryFn: () => apiRequest<LabelProfile>(labelEndpoints.PROFILE(labelIdOrSlug)),
     enabled,
   })
 }
