@@ -86,6 +86,10 @@ bun run src/entry.ts -v submit artist '[...]'
 
 Verbose mode logs method, URL, headers (auth token masked), request body, response status, and full response body. Useful for diagnosing Huma 422 validation errors.
 
+### Retries
+
+A read (GET) that times out, loses its connection, or gets HTTP 429, 502, 503 or 504 is sent again up to 3 times. The waits double from about 1 second, or follow the server's `Retry-After`, and add up to at most 90 seconds per request; a `Retry-After` that does not fit ends the retries at once. Each retry is logged in verbose mode. Writes are never sent twice, because a write whose answer was lost may still have been applied.
+
 ### Environment targeting
 
 ```bash

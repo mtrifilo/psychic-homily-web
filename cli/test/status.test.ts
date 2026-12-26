@@ -97,6 +97,36 @@ describe("ph status", () => {
     }
   });
 
+  test.each([
+    [401, "token invalid or expired"],
+    [500, "could not be checked"],
+  ])("when the profile request answers %i, says the auth is %p", async (status, expected) => {
+    const server = Bun.serve({
+      port: 0,
+      fetch: (req) =>
+        new URL(req.url).pathname === "/health"
+          ? new Response("ok")
+          : Response.json({ message: "refused" }, { status }),
+    });
+    const tmpDir = await mkdtemp(join(tmpdir(), "ph-status-test-"));
+    await writeFile(
+      join(tmpDir, "config.json"),
+      JSON.stringify({
+        environments: { local: { url: `http://localhost:${server.port}`, token: "phk_test" } },
+        default_environment: "local",
+      }),
+    );
+    try {
+      const { stderr, exitCode } = await runCli(["status"], { PH_CONFIG_PATH: tmpDir });
+      expect(exitCode).toBe(0);
+      expect(stderr).toContain(expected);
+      expect(stderr).toContain("Available Commands");
+    } finally {
+      await server.stop(true);
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   test("shows available commands", async () => {
     const tmpDir = await mkdtemp(join(tmpdir(), "ph-status-test-"));
     try {
