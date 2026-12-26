@@ -2,10 +2,12 @@ package routes
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	systemh "psychic-homily-backend/internal/api/handlers/system"
+	"psychic-homily-backend/internal/api/middleware"
 	"psychic-homily-backend/internal/respond"
 )
 
@@ -47,6 +49,15 @@ func setupSystemRoutes(rc RouteContext) {
 	// browsing one.
 	huma.Get(rc.API, systemh.LegalVersionsRoute, systemh.LegalVersionsHandler)
 
+	// Unauthenticated write, so a request with a body, and then one past the
+	// per-IP budget, is refused before it costs a session lookup. The session is optional and only says
+	// whether the visitor is signed in, or an admin, who is not counted.
+	visitorActionGroup := huma.NewGroup(rc.API, "")
+	visitorActionGroup.UseMiddleware(humaFromHTTP(refuseRequestBody))
+	visitorActionGroup.UseMiddleware(humaFromHTTP(ipRateLimiter(middleware.LimiterVisitorAction, middleware.VisitorActionRequestsPerMinute, time.Minute)))
+	visitorActionGroup.UseMiddleware(middleware.OptionalHumaJWTMiddleware(rc.SC.JWT))
+	huma.Post(visitorActionGroup, systemh.VisitorActionsRoute, systemh.NewVisitorActionHandler(rc.SC.VisitorActions).CountVisitorActionHandler)
+
 	// Plain text for crawlers, so it is registered on the router rather than
 	// documented in the OpenAPI spec. Exempt from the public-read rate limiter
 	// (see infraPathsExemptFromRateLimit).
@@ -58,5 +69,25 @@ func setupSystemRoutes(rc RouteContext) {
 	rc.Router.Get("/openapi.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		respond.SafeEncode(r.Context(), w, api.OpenAPI())
+	})
+}
+
+// refuseRequestBody answers 413 to a request that carries a body, for a route
+// that takes none, and drops the connection. net/http reads what is left of a
+// body both before it answers and before it closes, so a client that declares
+// one and never sends it would otherwise hold the connection open:
+// "Connection: close" ends the first wait and the passed read deadline the
+// second.
+func refuseRequestBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength != 0 {
+			// An error means the writer has no deadline to set, and the
+			// request is refused all the same.
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+			w.Header().Set("Connection", "close")
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }

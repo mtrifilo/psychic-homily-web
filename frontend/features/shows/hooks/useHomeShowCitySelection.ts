@@ -26,8 +26,9 @@ import { useShowCities } from './useShows'
  * ({@link HomeShowCitySelectionOptions}): the anonymous home takes only the
  * first two, which is its long-standing behavior, while a caller that NAMES the
  * resolved city in its copy takes all three so the name is almost always there
- * to render. Even then the result can be empty (a brand-new index with no
- * cities at all), so a caller must still handle that.
+ * to render. A caller that groups shows as near the viewer opens the geo step to
+ * signed-in viewers and stops there. In every case the result can be empty (a
+ * brand-new index with no cities at all), so a caller must still handle that.
  */
 
 export interface HomeShowCitySelectionOptions {
@@ -38,6 +39,13 @@ export interface HomeShowCitySelectionOptions {
    * them off preserves the anonymous home's exact behavior.
    */
   resolveCityForCopy?: boolean
+  /**
+   * Resolve the IP-geo city for a settled authenticated viewer with no
+   * favorites, without the liveliest-city guess: for a surface that groups
+   * shows as near the viewer, where a city chosen by show count would claim a
+   * proximity nobody measured. Implied by `resolveCityForCopy`.
+   */
+  geoForSignedIn?: boolean
 }
 /**
  * Where `effectiveCities` came from. A header that claims proximity must know
@@ -80,6 +88,7 @@ export interface HomeShowCitySelection {
 
 export function useHomeShowCitySelection({
   resolveCityForCopy = false,
+  geoForSignedIn = false,
 }: HomeShowCitySelectionOptions = {}): HomeShowCitySelection {
   const { authStatus } = useAuthContext()
   const profileQuery = useProfile()
@@ -129,7 +138,7 @@ export function useHomeShowCitySelection({
       favoriteCities,
       hasExistingSelection: userSelection !== null,
       enableClientFetch: true,
-      allowAuthenticated: resolveCityForCopy,
+      allowAuthenticated: resolveCityForCopy || geoForSignedIn,
       favoritesSettled,
     })
 

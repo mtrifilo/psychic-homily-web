@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"sort"
 	"testing"
@@ -175,5 +176,105 @@ func TestGetLabelRoster_RejectsBadPaging(t *testing.T) {
 		if resp := api.Get(path); resp.Code != want {
 			t.Errorf("%s: status = %d, want %d: %s", path, resp.Code, want, resp.Body.String())
 		}
+	}
+}
+
+func labelPlayerFixture() *contracts.LabelPlayerArtist {
+	return &contracts.LabelPlayerArtist{
+		ID: 1, Slug: "booked", Name: "Booked",
+		BandcampEmbedURL: "https://booked.bandcamp.com/album/x",
+		NextShow: &contracts.LabelArtistNextShow{
+			ID: 9, Slug: "a-show", EventDate: "2026-12-30",
+			VenueName: "Room", VenueSlug: "room", VenueCity: "Seattle", VenueState: "WA",
+		},
+	}
+}
+
+func decodeRosterBody(t *testing.T, raw []byte) map[string]json.RawMessage {
+	t.Helper()
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	return body
+}
+
+// The player pick rides on the first page of a paged read only: the label
+// page's summary read, which the server already seeds, so the pick costs the
+// page no extra request.
+func TestGetLabelRoster_PlayerArtistOnTheFirstPagedPageOnly(t *testing.T) {
+	playerCalls := 0
+	api := labelRosterAPI(t, &testhelpers.MockLabelService{
+		GetLabelRosterFn: func(uint) ([]*contracts.LabelArtistResponse, error) {
+			return labelRosterFixture(), nil
+		},
+		GetLabelRosterPageFn: func(uint, int, int) ([]*contracts.LabelArtistResponse, int64, error) {
+			return labelRosterFixture(), 2, nil
+		},
+		GetLabelPlayerArtistFn: func(labelID uint) (*contracts.LabelPlayerArtist, error) {
+			playerCalls++
+			if labelID != 7 {
+				t.Errorf("label = %d, want 7", labelID)
+			}
+			return labelPlayerFixture(), nil
+		},
+	})
+
+	resp := api.Get("/labels/7/artists?limit=10")
+	if resp.Code != 200 {
+		t.Fatalf("status = %d, want 200: %s", resp.Code, resp.Body.String())
+	}
+	body := decodeRosterBody(t, resp.Body.Bytes())
+	var player map[string]json.RawMessage
+	if err := json.Unmarshal(body["player_artist"], &player); err != nil {
+		t.Fatalf("decode player_artist: %v (body keys %v)", err, sortedJSONKeys(body))
+	}
+	wantPlayer := []string{"bandcamp_embed_url", "id", "name", "next_show", "slug"}
+	if got := sortedJSONKeys(player); !slices.Equal(got, wantPlayer) {
+		t.Errorf("player_artist keys = %v, want %v", got, wantPlayer)
+	}
+	if string(player["bandcamp_embed_url"]) != `"https://booked.bandcamp.com/album/x"` {
+		t.Errorf("bandcamp_embed_url = %s", player["bandcamp_embed_url"])
+	}
+
+	for _, path := range []string{"/labels/7/artists?limit=10&offset=10", "/labels/7/artists"} {
+		resp := api.Get(path)
+		if resp.Code != 200 {
+			t.Fatalf("%s: status = %d, want 200: %s", path, resp.Code, resp.Body.String())
+		}
+		if _, ok := decodeRosterBody(t, resp.Body.Bytes())["player_artist"]; ok {
+			t.Errorf("%s: player_artist present, want absent", path)
+		}
+	}
+	if playerCalls != 1 {
+		t.Errorf("player pick ran %d times, want once (first paged page only)", playerCalls)
+	}
+}
+
+func TestGetLabelRoster_PlayerArtistAbsentWhenNoneOrFailed(t *testing.T) {
+	for name, pick := range map[string]func(uint) (*contracts.LabelPlayerArtist, error){
+		"none": func(uint) (*contracts.LabelPlayerArtist, error) { return nil, nil },
+		// A failed pick costs the page its player, not its roster.
+		"failed": func(uint) (*contracts.LabelPlayerArtist, error) { return nil, errors.New("boom") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			api := labelRosterAPI(t, &testhelpers.MockLabelService{
+				GetLabelRosterPageFn: func(uint, int, int) ([]*contracts.LabelArtistResponse, int64, error) {
+					return labelRosterFixture(), 2, nil
+				},
+				GetLabelPlayerArtistFn: pick,
+			})
+			resp := api.Get("/labels/7/artists?limit=10")
+			if resp.Code != 200 {
+				t.Fatalf("status = %d, want 200: %s", resp.Code, resp.Body.String())
+			}
+			body := decodeRosterBody(t, resp.Body.Bytes())
+			if _, ok := body["player_artist"]; ok {
+				t.Errorf("player_artist present, want absent: %s", body["player_artist"])
+			}
+			if string(body["total"]) != "2" {
+				t.Errorf("total = %s, want 2", body["total"])
+			}
+		})
 	}
 }

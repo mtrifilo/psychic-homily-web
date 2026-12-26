@@ -424,8 +424,9 @@ func (s *DataSyncService) importArtist(artist *contracts.ExportedArtist, dryRun 
 	err := s.db.Where("LOWER(name) = LOWER(?)", artist.Name).First(&existing).Error
 	switch {
 	case err == nil:
-		if !dryRun {
-			// Backfill a missing slug via the funnel (a no-op when already set).
+		if !dryRun && !catalog.IsPlaceholderArtistName(artist.Name) {
+			// Backfill a missing slug via the funnel (a no-op when already set),
+			// which refuses a placeholder name.
 			if _, _, ferr := catalog.FindOrCreateArtistTx(s.db, artist.Name, nil); ferr != nil {
 				return fmt.Sprintf("ERROR: Failed to backfill artist '%s': %v", artist.Name, ferr), "error"
 			}
@@ -433,6 +434,10 @@ func (s *DataSyncService) importArtist(artist *contracts.ExportedArtist, dryRun 
 		return fmt.Sprintf("DUPLICATE: Artist '%s' already exists (ID: %d)", artist.Name, existing.ID), "duplicate"
 	case !errors.Is(err, gorm.ErrRecordNotFound):
 		return fmt.Sprintf("ERROR: Failed to check artist '%s': %v", artist.Name, err), "error"
+	}
+
+	if catalog.IsPlaceholderArtistName(artist.Name) {
+		return fmt.Sprintf("SKIP: '%s' is a placeholder credit, not an artist", artist.Name), "error"
 	}
 
 	// The import body is JSON an admin hands us, not a value this system wrote,
@@ -449,7 +454,7 @@ func (s *DataSyncService) importArtist(artist *contracts.ExportedArtist, dryRun 
 	// fresh or partial environment takes the create branch below, where a legacy
 	// row is refused outright, and a refused row is not merely skipped, because
 	// the show pass later recreates the artist by name through
-	// FindOrCreateArtistTx with a nil initializer, losing its location and all
+	// FindOrCreateBillArtistTx with a nil initializer, losing its location and all
 	// eight social links too. An operator seeding an empty DB from an export
 	// containing legacy values will see those rows reported as errors and must
 	// fix them at the source.
@@ -472,7 +477,7 @@ func (s *DataSyncService) importArtist(artist *contracts.ExportedArtist, dryRun 
 	// The offending COLUMN is dropped, not the row, which is the opposite of the
 	// embed rule above and deliberately so. A refused artist here is not merely
 	// skipped: the show pass below recreates it by name through
-	// FindOrCreateArtistTx with a nil initializer, so refusing over one legacy
+	// FindOrCreateBillArtistTx with a nil initializer, so refusing over one legacy
 	// social value would cost the artist's location, its verified flag and the
 	// other seven links. bandcamp_embed_url has no such second writer, and one
 	// artist carries one of it; the social columns are eight, commonly populated,
@@ -867,7 +872,7 @@ func (s *DataSyncService) importShow(show *contracts.ExportedShow, dryRun bool) 
 		for _, exportedArtist := range show.Artists {
 			// Single artist write path (PSY-1254): dedup, unique slug, insert, and
 			// slug-backfill of an existing slug-less artist — all in the funnel.
-			foundArtist, _, err := catalog.FindOrCreateArtistTx(tx, exportedArtist.Name, nil)
+			foundArtist, _, err := catalog.FindOrCreateBillArtistTx(tx, exportedArtist.Name, nil)
 			if err != nil {
 				return fmt.Errorf("artist %s: %w", exportedArtist.Name, err)
 			}

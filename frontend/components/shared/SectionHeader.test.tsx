@@ -86,4 +86,14 @@ describe('SectionHeader', () => {
       expect(heading.className).not.toContain('tracking-wider')
     })
   })
+
+  it('prints the count beside the title, grouped, inside the heading', () => {
+    render(<SectionHeader title="Roster" count={1273} as="h2" />)
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Roster 1,273')
+  })
+
+  it('prints no count when none is given', () => {
+    render(<SectionHeader title="Roster" as="h2" />)
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(/^Roster$/)
+  })
 })

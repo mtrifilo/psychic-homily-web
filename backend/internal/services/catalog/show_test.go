@@ -4509,8 +4509,9 @@ func (suite *ShowServiceIntegrationTestSuite) TestShowDedupProbe_ProbesAnIdOnlyB
 	suite.Equal([]string{"Predicate Id Only Act"}, probe.names,
 		"the probe set is the names the bill will store")
 
-	message, err := probe.findDuplicate(suite.db)
+	message, existingShowID, err := probe.findDuplicate(suite.db)
 	suite.Require().NoError(err)
+	suite.Equal(seeded.ID, existingShowID)
 	suite.Contains(message, "'Predicate Id Only Act' is already performing",
 		"preview must refuse what confirm refuses")
 }

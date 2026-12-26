@@ -528,6 +528,7 @@ func TestRateLimitLogValuesAreStable(t *testing.T) {
 		"LimiterEntityReport":                  "entity_report",
 		"LimiterShowCreate":                    "show_create",
 		"LimiterAIProcess":                     "ai_process",
+		"LimiterVisitorAction":                 "visitor_action",
 	}
 
 	declared := declaredLimiterNames(t)

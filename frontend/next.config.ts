@@ -218,6 +218,10 @@ const nextConfig: NextConfig = {
   //     `lib/proxy-revalidation.ts`, which works with no `cacheTag`).
   cacheComponents: true,
   experimental: {
+    // Renders `app/global-not-found.tsx` for a URL that matches no route. The
+    // root layout cannot: its session read leaves the prerendered 404 a
+    // partial shell, and Vercel serves that file without completing it.
+    globalNotFound: true,
     // Optimize barrel imports for common libraries
     // Only list packages that are actually installed
     optimizePackageImports: [

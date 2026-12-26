@@ -26,6 +26,13 @@ interface NotifyMeButtonProps {
    * (PSY-641) — `[Notify me]` toggling to `[Notifications on]`.
    */
   variant?: 'button' | 'bracket'
+  /**
+   * The bracket variant's words while no alert is set, for a page that names
+   * what the alert does.
+   */
+  bracketLabel?: string
+  /** The bracket variant's words once the alert is set; pairs with `bracketLabel`. */
+  bracketActiveLabel?: string
 }
 
 const entityLabels: Record<NotifyEntityType, string> = {
@@ -41,6 +48,8 @@ export function NotifyMeButton({
   entityName,
   compact = false,
   variant = 'button',
+  bracketLabel = 'Notify me',
+  bracketActiveLabel = 'Notifications on',
 }: NotifyMeButtonProps) {
   const { isAuthenticated, authStatus } = useAuthContext()
   const [isHovering, setIsHovering] = useState(false)
@@ -76,11 +85,11 @@ export function NotifyMeButton({
     // pre-hydration click BracketLink replays from landing on a viewer whose
     // identity is not settled.
     if (isUnsettled || (isAuthenticated && checkLoading)) {
-      return <BracketLink label="Notify me" disabled />
+      return <BracketLink label={bracketLabel} disabled />
     }
     return (
       <BracketLink
-        label={hasFilter ? 'Notifications on' : 'Notify me'}
+        label={hasFilter ? bracketActiveLabel : bracketLabel}
         active={hasFilter}
         onClick={handleClick}
         disabled={isMutating}

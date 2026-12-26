@@ -121,6 +121,14 @@ describe("parseShowInput", () => {
 // -- resolveArtists ----------------------------------------------------------
 
 describe("resolveArtists", () => {
+  test("a placeholder act on a bill still resolves to the artist that carries the name", async () => {
+    const client = createMockClient({
+      get: async () => ({ artists: [{ id: 10107, name: "TBA", slug: "tba" }] }),
+    });
+    const [act] = await resolveArtists(client, [{ name: "TBA" }]);
+    expect(act).toMatchObject({ id: 10107, name: "TBA", status: "existing" });
+  });
+
   test("marks artist as existing when found in search", async () => {
     const client = createMockClient({
       get: async (path: string) => {

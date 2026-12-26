@@ -21,12 +21,25 @@ vi.mock('next/link', () => ({
 
 // Data hooks
 const mockUseLabel = vi.fn()
-const mockUseLabelRoster = vi.fn()
-const mockUseLabelCatalog = vi.fn()
 vi.mock('../hooks/useLabels', () => ({
   useLabel: (opts: unknown) => mockUseLabel(opts),
-  useLabelRoster: (opts: unknown) => mockUseLabelRoster(opts),
-  useLabelCatalog: (opts: unknown) => mockUseLabelCatalog(opts),
+}))
+
+// The three list sections own their reads and have their own suites; here they
+// are markers, so this suite is about the page around them.
+vi.mock('./LabelUpcoming', () => ({
+  LabelUpcoming: () => <section data-testid="label-upcoming" />,
+}))
+vi.mock('./LabelPlayer', () => ({
+  LabelPlayer: ({ labelIdOrSlug }: { labelIdOrSlug: string | number }) => (
+    <div data-testid="label-player" data-label={labelIdOrSlug} />
+  ),
+}))
+vi.mock('./LabelRoster', () => ({
+  LabelRoster: () => <section data-testid="label-roster" />,
+}))
+vi.mock('./LabelCatalog', () => ({
+  LabelCatalog: () => <section data-testid="label-catalog" />,
 }))
 
 const mockUseIsAuthenticated = vi.fn()
@@ -44,10 +57,6 @@ vi.mock('@/lib/queryClient', () => ({
   },
 }))
 
-vi.mock('@/features/releases/types', () => ({
-  RELEASE_TYPES: ['lp', 'ep', 'single', 'compilation', 'live', 'remix', 'demo'],
-}))
-
 vi.mock('@/features/collections', () => ({
   EntityCollections: () => <div data-testid="entity-collections" />,
 }))
@@ -60,22 +69,31 @@ vi.mock('@/features/comments', () => ({
   ),
 }))
 
-vi.mock('@/features/tags', () => ({
-  EntityTagList: () => <div data-testid="entity-tag-list" />,
+const mockUseEntityTags = vi.fn()
+vi.mock('@/features/tags', async () => ({
+  isGenreTagCategory: (await vi.importActual<typeof import('@/features/tags/types')>('@/features/tags/types'))
+    .isGenreTagCategory,
+  useEntityTags: (...args: unknown[]) => mockUseEntityTags(...args),
   AddTagDialog: ({ open }: { open: boolean }) =>
     open ? <div data-testid="add-tag-dialog">Add Tag</div> : null,
 }))
 
 vi.mock('@/features/notifications', () => ({
-  NotifyMeButton: ({ entityName }: { entityName: string }) => (
-    <button data-testid="notify-me-button">Notify {entityName}</button>
+  NotifyMeButton: ({ bracketLabel, bracketActiveLabel }: { bracketLabel?: string; bracketActiveLabel?: string }) => (
+    <button data-testid="notify-me-button" data-active-label={bracketActiveLabel}>
+      [{bracketLabel}]
+    </button>
   ),
 }))
 
 vi.mock('@/features/contributions', () => ({
   AttributionLine: (): null => null,
-  EntityEditDrawer: ({ open }: { open: boolean }) =>
-    open ? <div data-testid="edit-drawer">Edit Drawer</div> : null,
+  EntityEditDrawer: ({ open, focusField }: { open: boolean; focusField?: string }) =>
+    open ? (
+      <div data-testid="edit-drawer" data-focus={focusField ?? ''}>
+        Edit Drawer
+      </div>
+    ) : null,
   EntitySaveSuccessBanner: ({ visible }: { visible: boolean }) =>
     visible ? <div data-testid="save-success-banner">Saved</div> : null,
   // PSY-666: report dialog renders only when opened; the test toggles it via
@@ -164,24 +182,6 @@ vi.mock('@/components/shared', () => ({
     </button>
   ),
   SectionHeader: ({ title }: { title: string }) => <h3>{title}</h3>,
-  StatsList: ({ items }: { items: { label: string; value: React.ReactNode }[] }) => (
-    <dl data-testid="stats-list">
-      {items.map((i) => (
-        <div key={i.label}>
-          <dt>{i.label}</dt>
-          <dd>{i.value}</dd>
-        </div>
-      ))}
-    </dl>
-  ),
-  DenseTable: ({ children }: { children: React.ReactNode }) => (
-    <table data-testid="dense-table">{children}</table>
-  ),
-  DenseTableGroupHeader: ({ title }: { title: string }) => (
-    <tr>
-      <td>{title}</td>
-    </tr>
-  ),
 }))
 
 import { LabelDetail } from './LabelDetail'
@@ -216,6 +216,23 @@ function makeLabel(overrides: Partial<LabelDetailType> = {}): LabelDetailType {
   }
 }
 
+function tag(id: number, name: string, wilson: number, category = 'genre') {
+  return { tag_id: id, name, slug: name.replace(/\s+/g, '-'), category, wilson_score: wilson }
+}
+
+function soundNames(): string[] {
+  const values = screen.getAllByText('Sound')[0].nextElementSibling as HTMLElement
+  return within(values).getAllByRole('link').map(link => link.textContent ?? '')
+}
+
+function signedIn(tier = 'contributor') {
+  mockUseIsAuthenticated.mockReturnValue({
+    user: { is_admin: false, user_tier: tier },
+    isAuthenticated: true,
+    isLoading: false,
+  })
+}
+
 describe('LabelDetail', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -224,29 +241,25 @@ describe('LabelDetail', () => {
       isAuthenticated: false,
       isLoading: false,
     })
-    mockUseLabelRoster.mockReturnValue({ data: { artists: [] }, isLoading: false })
-    mockUseLabelCatalog.mockReturnValue({ data: { releases: [] }, isLoading: false })
+    mockUseEntityTags.mockReturnValue({ data: { tags: [] } })
   })
 
-  describe('loading state', () => {
+  describe('loading and error states', () => {
     it('shows a spinner while the label is fetching', () => {
       mockUseLabel.mockReturnValue({ data: undefined, isLoading: true, error: null })
-
       renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
       expect(document.querySelector('.animate-spin')).toBeInTheDocument()
     })
-  })
 
-  describe('error state', () => {
-    it('shows a 404 message for a not-found error', () => {
+    it('shows a 404 message for a not-found error and links back to the list', () => {
       mockUseLabel.mockReturnValue({
         data: undefined,
         isLoading: false,
         error: new Error('Label not found'),
       })
-
       renderWithProviders(<LabelDetail idOrSlug="bad-slug" />)
       expect(screen.getByText('Label Not Found')).toBeInTheDocument()
+      expect(screen.getByText('Back to Labels').closest('a')).toHaveAttribute('href', '/labels')
     })
 
     it('shows a generic message for a server error', () => {
@@ -255,266 +268,245 @@ describe('LabelDetail', () => {
         isLoading: false,
         error: new Error('Server exploded'),
       })
-
       renderWithProviders(<LabelDetail idOrSlug="x" />)
       expect(screen.getByText('Error Loading Label')).toBeInTheDocument()
       expect(screen.getByText('Server exploded')).toBeInTheDocument()
     })
 
-    it('links back to the labels list on error', () => {
-      mockUseLabel.mockReturnValue({
-        data: undefined,
-        isLoading: false,
-        error: new Error('not found'),
-      })
-
-      renderWithProviders(<LabelDetail idOrSlug="x" />)
-      expect(screen.getByText('Back to Labels').closest('a')).toHaveAttribute(
-        'href',
-        '/labels'
-      )
-    })
-  })
-
-  describe('no data', () => {
     it('shows the not-found state when label is null', () => {
       mockUseLabel.mockReturnValue({ data: null, isLoading: false, error: null })
-
       renderWithProviders(<LabelDetail idOrSlug="missing" />)
       expect(screen.getByText('Label Not Found')).toBeInTheDocument()
     })
   })
 
-  describe('successful load', () => {
-    beforeEach(() => {
+  describe('header', () => {
+    it('prints the identity line, with the status only when the label is not active', () => {
+      mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
+      const { unmount } = renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+      expect(screen.getByTestId('label-identity-line').textContent).toBe(
+        'Seattle, WA · est. 1988 · 12 artists · 340 releases'
+      )
+      unmount()
+
       mockUseLabel.mockReturnValue({
-        data: makeLabel(),
+        data: makeLabel({ status: 'defunct', release_count: 0, founded_year: null }),
         isLoading: false,
         error: null,
       })
-    })
-
-    it('renders the label name in the header and breadcrumb', () => {
       renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
-      expect(screen.getByTestId('header-slot')).toHaveTextContent('Sub Pop')
-      expect(screen.getByTestId('entity-name')).toHaveTextContent('Sub Pop')
-      expect(screen.getByText('Labels')).toBeInTheDocument()
+      expect(screen.getByTestId('label-identity-line').textContent).toBe(
+        'Seattle, WA · Defunct · 12 artists'
+      )
     })
 
-    it('renders location and founded year in the subtitle', () => {
+    it('puts Alert me to shows first, then Follow', () => {
+      mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
       renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
-      const subtitle = screen.getByTestId('subtitle')
-      expect(subtitle).toHaveTextContent('Seattle, WA')
-      expect(subtitle).toHaveTextContent('Est. 1988')
+      const actions = within(screen.getByTestId('header-actions')).getAllByRole('button')
+      expect(actions[0]).toHaveTextContent('[Alert me to shows]')
+      expect(actions[0]).toHaveAttribute('data-active-label', 'Alerts on')
+      expect(actions[1]).toHaveTextContent('Follow labels 5')
     })
 
-    it('renders the statistics block in the sidebar', () => {
+    it('shows edit, add-tag and report only when signed in', () => {
+      mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
+      const { unmount } = renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+      expect(screen.queryByTestId('bracket-Suggest edit')).toBeNull()
+      expect(screen.queryByTestId('bracket-Add tag')).toBeNull()
+      expect(screen.queryByTestId('bracket-Report')).toBeNull()
+      unmount()
+
+      signedIn('trusted_contributor')
+      const { unmount: unmountTrusted } = renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+      expect(screen.getByTestId('bracket-Edit')).toBeInTheDocument()
+      fireEvent.click(screen.getByTestId('bracket-Add tag'))
+      expect(screen.getByTestId('add-tag-dialog')).toBeInTheDocument()
+      fireEvent.click(screen.getByTestId('bracket-Report'))
+      expect(screen.getByTestId('report-dialog')).toHaveTextContent('Report label Sub Pop')
+      unmountTrusted()
+
+      // A contributor below the trusted tier suggests rather than edits.
+      signedIn('contributor')
       renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
-      const sidebar = screen.getByTestId('sidebar-slot')
-      expect(sidebar).toHaveTextContent('Statistics')
-      expect(sidebar).toHaveTextContent('Roster')
-      expect(sidebar).toHaveTextContent('Catalog')
+      expect(screen.getByTestId('bracket-Suggest edit')).toBeInTheDocument()
+      expect(screen.queryByTestId('bracket-Edit')).toBeNull()
     })
 
-    it('renders the comment thread and revision history', () => {
-      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
-      expect(screen.getByTestId('comment-thread')).toBeInTheDocument()
-      expect(screen.getByTestId('revision-history')).toBeInTheDocument()
-    })
-
-    // CommentThread owns the comment query, so not mounting it is what keeps
-    // the page from asking for comments.
-    it('mounts no comment thread while discussions are switched off', () => {
-      vi.stubEnv('NEXT_PUBLIC_DISCUSSIONS_ENABLED', '')
-      try {
-        renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
-        expect(screen.getByTestId('revision-history')).toBeInTheDocument()
-        expect(screen.queryByTestId('comment-thread')).toBeNull()
-      } finally {
-        vi.unstubAllEnvs()
-      }
-    })
-
-    it('renders the About section when a description is present', () => {
+    it('names missing facts to a signed-in visitor only', () => {
       mockUseLabel.mockReturnValue({
-        data: makeLabel({ description: 'A storied Seattle label.' }),
+        data: makeLabel({ city: null, state: null, founded_year: null }),
         isLoading: false,
         error: null,
       })
+      const { unmount } = renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+      expect(screen.queryByTestId('label-missing-facts')).toBeNull()
+      unmount()
 
+      signedIn()
       renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
-      expect(screen.getByText('About')).toBeInTheDocument()
-      expect(screen.getByText('A storied Seattle label.')).toBeInTheDocument()
+      const line = screen.getByTestId('label-missing-facts')
+      expect(line).toHaveTextContent('Not filled in yet: city, founded year.')
+      fireEvent.click(within(line).getByTestId('bracket-Add them'))
+      // Opens on the first missing fact.
+      expect(screen.getByTestId('edit-drawer')).toHaveAttribute('data-focus', 'city')
     })
 
-    it('omits the About section when there is no description', () => {
+    it('says "Add it" for a single missing fact', () => {
+      signedIn()
+      mockUseLabel.mockReturnValue({
+        data: makeLabel({ founded_year: null }),
+        isLoading: false,
+        error: null,
+      })
       renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
-      expect(screen.queryByText('About')).not.toBeInTheDocument()
+      expect(screen.getByTestId('label-missing-facts')).toHaveTextContent(
+        'Not filled in yet: founded year.'
+      )
+      expect(screen.getByTestId('bracket-Add it')).toBeInTheDocument()
+    })
+  })
+
+  describe('sections', () => {
+    it('renders Upcoming, Roster and Catalog in that order', () => {
+      mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
+      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+      const content = screen.getByTestId('content-slot')
+      const order = within(content)
+        .getAllByTestId(/^label-(upcoming|player|roster|catalog)$/)
+        .map(node => node.getAttribute('data-testid'))
+      expect(order).toEqual(['label-upcoming', 'label-player', 'label-roster', 'label-catalog'])
     })
 
-    it('renders the Links section only when a social link exists', () => {
+    it('hides Links when no social link renders', () => {
+      mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
+      const { unmount } = renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+      expect(screen.queryByText('Links')).toBeNull()
+      unmount()
+
       mockUseLabel.mockReturnValue({
         data: makeLabel({
-          social: {
-            instagram: 'https://instagram.com/subpop',
-            facebook: null,
-            twitter: null,
-            youtube: null,
-            spotify: null,
-            soundcloud: null,
-            bandcamp: null,
-            website: null,
-          },
+          social: { ...makeLabel().social, website: 'https://subpop.com' },
         }),
         isLoading: false,
         error: null,
       })
-
       renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
       expect(screen.getByText('Links')).toBeInTheDocument()
       expect(screen.getByTestId('social-links')).toBeInTheDocument()
     })
 
-    it('omits the Links section when every social value is empty', () => {
-      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
-      expect(screen.queryByText('Links')).not.toBeInTheDocument()
-      expect(screen.queryByTestId('social-links')).not.toBeInTheDocument()
-    })
-
-    // Non-empty and refused, which is the case the heading predicate exists
-    // for: SocialLinks renders nothing for it, so a heading here would stand
-    // over empty space.
     it('omits the Links section when every social value is off-platform', () => {
       mockUseLabel.mockReturnValue({
         data: makeLabel({
           social: {
+            ...makeLabel().social,
             instagram: 'https://instagram.com.evil.test/subpop',
-            facebook: null,
-            twitter: null,
-            youtube: null,
             spotify: 'https://spotify-account-verify.evil.test/',
-            soundcloud: null,
-            bandcamp: null,
-            website: null,
           },
         }),
         isLoading: false,
         error: null,
       })
-
       renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
-      expect(screen.queryByText('Links')).not.toBeInTheDocument()
-      expect(screen.queryByTestId('social-links')).not.toBeInTheDocument()
+      expect(screen.queryByText('Links')).toBeNull()
+      expect(screen.queryByTestId('social-links')).toBeNull()
     })
 
-    it('renders the roster section with artist links when artists exist', () => {
-      mockUseLabelRoster.mockReturnValue({
-        data: { artists: [{ id: 1, slug: 'mudhoney', name: 'Mudhoney' }] },
-        isLoading: false,
-      })
-
-      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
-      // "Roster" is also a stat label in the sidebar — scope to the content
-      // slot so we assert the actual roster *section*, not the stat.
-      const content = screen.getByTestId('content-slot')
-      expect(within(content).getByText('Roster')).toBeInTheDocument()
-      expect(within(content).getByText('Mudhoney').closest('a')).toHaveAttribute(
-        'href',
-        '/artists/mudhoney'
-      )
-    })
-
-    it('groups the catalog by release type', () => {
-      mockUseLabelCatalog.mockReturnValue({
+    it('puts only genre tags on the Sound line and breaks score ties by name', () => {
+      mockUseEntityTags.mockReturnValue({
         data: {
-          releases: [
-            {
-              id: 1,
-              title: 'Bleach',
-              slug: 'bleach',
-              release_type: 'lp',
-              release_year: 1989,
-              cover_art_url: null,
-              catalog_number: 'SP34',
-            },
+          tags: [
+            tag(1, 'zeal', 0),
+            tag(2, 'ambient', 0),
+            tag(3, 'Desert Crew', 0.9, 'crew'),
+            tag(8, 'Phoenix', 0.9, 'locale'),
+            tag(9, 'cassette', 0.9, 'other'),
+            tag(4, 'noise', 0),
+            tag(5, 'drone', 0),
+            tag(6, 'folk', 0),
+            tag(7, 'emo', 0),
           ],
         },
-        isLoading: false,
       })
-
+      mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
       renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
-      // "Catalog" is also a stat label in the sidebar — scope to the content
-      // slot so we assert the catalog *section*, not the stat.
-      const content = screen.getByTestId('content-slot')
-      expect(within(content).getByText('Catalog')).toBeInTheDocument()
-      expect(within(content).getByText('Albums')).toBeInTheDocument()
-      expect(within(content).getByText('Bleach').closest('a')).toHaveAttribute(
+      expect(soundNames()).toEqual(['ambient', 'drone', 'emo', 'folk', 'noise'])
+    })
+
+    it('has no About at all for a signed-out visitor when there is nothing to say', () => {
+      mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
+      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+      expect(screen.queryByTestId('label-about')).toBeNull()
+      expect(screen.queryByText('Sound')).toBeNull()
+      expect(screen.queryByTestId('label-mates')).toBeNull()
+    })
+
+    it('prints the description under About on every width', () => {
+      mockUseLabel.mockReturnValue({
+        data: makeLabel({ description: 'Seattle label since 1988.' }),
+        isLoading: false,
+        error: null,
+      })
+      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+      const about = screen.getByTestId('label-about')
+      expect(about).not.toHaveClass('hidden')
+      expect(about).toHaveTextContent('Seattle label since 1988.')
+      expect(within(about).queryByTestId('bracket-Suggest description')).toBeNull()
+    })
+
+    it('invites a signed-in visitor to write the missing description', () => {
+      signedIn()
+      mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
+      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+      const about = screen.getByTestId('label-about')
+      expect(about).toHaveTextContent('Nobody has written about Sub Pop yet. Know the story?')
+      fireEvent.click(within(about).getByTestId('bracket-Suggest description'))
+      expect(screen.getByTestId('edit-drawer')).toHaveAttribute('data-focus', 'description')
+    })
+
+    it('lists the label tags, best first, as the Sound line in the phone strip and the desktop About', () => {
+      mockUseEntityTags.mockReturnValue({
+        data: {
+          tags: [tag(1, 'lo-fi', 0.2), tag(2, 'indie rock', 0.9), tag(3, 'post-punk', 0.5)],
+        },
+      })
+      mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
+      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+
+      // Signed out with no description: About exists only for the desktop column.
+      const about = screen.getByTestId('label-about')
+      expect(about).toHaveClass('hidden', 'lg:block')
+
+      const soundLines = screen.getAllByText('Sound')
+      expect(soundLines).toHaveLength(2)
+      for (const term of soundLines) {
+        const values = term.nextElementSibling as HTMLElement
+        expect(within(values).getAllByRole('link').map(link => link.textContent)).toEqual([
+          'indie rock',
+          'post-punk',
+          'lo-fi',
+        ])
+      }
+      expect(screen.getAllByRole('link', { name: 'indie rock' })[0]).toHaveAttribute(
         'href',
-        '/releases/bleach'
+        '/tags/indie-rock'
       )
+      // The roster- and radio-derived lines have no data yet and stay hidden.
+      expect(screen.queryByText('Artists based in')).toBeNull()
+      expect(screen.queryByText('Heard on')).toBeNull()
     })
+  })
 
-    it('does not render edit / add-tag / report bracket links for unauthenticated users', () => {
+  it('keeps history and mounts no comment thread while discussions are switched off', () => {
+    mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
+    vi.stubEnv('NEXT_PUBLIC_DISCUSSIONS_ENABLED', '')
+    try {
       renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
-      expect(screen.queryByTestId('bracket-Edit')).not.toBeInTheDocument()
-      expect(screen.queryByTestId('bracket-Suggest edit')).not.toBeInTheDocument()
-      expect(screen.queryByTestId('bracket-Add tag')).not.toBeInTheDocument()
-      // PSY-666: the report affordance is auth-gated.
-      expect(screen.queryByTestId('bracket-Report')).not.toBeInTheDocument()
-    })
-
-    it('shows a Suggest edit link for an authenticated non-trusted user', () => {
-      mockUseIsAuthenticated.mockReturnValue({
-        user: { is_admin: false },
-        isAuthenticated: true,
-        isLoading: false,
-      })
-
-      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
-      expect(screen.getByTestId('bracket-Suggest edit')).toBeInTheDocument()
-      expect(screen.getByTestId('bracket-Add tag')).toBeInTheDocument()
-    })
-
-    it('shows an Edit link for a trusted-tier user', () => {
-      mockUseIsAuthenticated.mockReturnValue({
-        user: { is_admin: false, user_tier: 'trusted_contributor' },
-        isAuthenticated: true,
-        isLoading: false,
-      })
-
-      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
-      expect(screen.getByTestId('bracket-Edit')).toBeInTheDocument()
-    })
-
-    it('offers a Suggest description link when there is no description', () => {
-      mockUseIsAuthenticated.mockReturnValue({
-        user: { is_admin: false },
-        isAuthenticated: true,
-        isLoading: false,
-      })
-
-      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
-      expect(screen.getByTestId('bracket-Suggest description')).toBeInTheDocument()
-    })
-
-    // PSY-666: signed-in users get a [Report] affordance that opens the
-    // report dialog bound to the label.
-    it('shows the Report bracket link and opens the report dialog', () => {
-      mockUseIsAuthenticated.mockReturnValue({
-        user: { is_admin: false },
-        isAuthenticated: true,
-        isLoading: false,
-      })
-
-      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
-
-      const reportLink = screen.getByTestId('bracket-Report')
-      expect(reportLink).toBeInTheDocument()
-      // Dialog is closed until the link is clicked.
-      expect(screen.queryByTestId('report-dialog')).not.toBeInTheDocument()
-
-      fireEvent.click(reportLink)
-      expect(screen.getByText('Report label Sub Pop')).toBeInTheDocument()
-    })
+      expect(screen.getByTestId('revision-history')).toBeInTheDocument()
+      expect(screen.queryByTestId('comment-thread')).toBeNull()
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })

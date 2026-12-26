@@ -1502,6 +1502,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/shows/{show_id}/ticket-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post admin shows by show ID ticket link */
+        post: operations["post-admin-shows-by-show-id-ticket-link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/sources": {
         parameters: {
             query?: never;
@@ -7656,6 +7673,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/visitor-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post visitor actions */
+        post: operations["post-visitor-actions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/{entity_type}/{entity_id}/follow": {
         parameters: {
             query?: never;
@@ -7945,6 +7979,8 @@ export interface components {
         AdminCreateArtistRequestBody: {
             /** @description Bandcamp URL */
             bandcamp?: string | null;
+            /** @description True when the artist is an act on a show bill or festival lineup. Only then may the name be a placeholder such as TBA. */
+            bill_act?: boolean;
             /** @description Artist city */
             city?: string | null;
             /** @description Artist country */
@@ -11721,6 +11757,8 @@ export interface components {
              * @description Number of artists in this response
              */
             count: number;
+            /** @description The one roster artist whose stored Bandcamp page the label page plays: the soonest-playing artist with a playable Bandcamp URL, else the first such artist by name. Picked over the whole roster. Present only on a paged read's first page (limit set, offset 0), and absent when no pick was made: no playable URL was found, or the pick failed. */
+            player_artist?: components["schemas"]["LabelPlayerArtist"];
             /**
              * Format: int64
              * @description Number of artists on the whole roster
@@ -12510,6 +12548,14 @@ export interface components {
             twitter: string | null;
             website: string | null;
             youtube: string | null;
+        };
+        LabelPlayerArtist: {
+            bandcamp_embed_url: string;
+            /** Format: int64 */
+            id: number;
+            name: string;
+            next_show?: components["schemas"]["LabelArtistNextShow"];
+            slug: string;
         };
         LabelReleaseResponse: {
             artists: components["schemas"]["ReleaseListArtist"][] | null;
@@ -15126,6 +15172,7 @@ export interface components {
             scene?: components["schemas"]["SceneLinkResponse"];
             /** Format: date-time */
             scraped_at?: string;
+            show_ticket_link: boolean;
             slug: string;
             source?: string;
             source_venue?: string;
@@ -15810,6 +15857,12 @@ export interface components {
             /** @description true to mark as sold out, false to clear */
             value: boolean;
         };
+        SetShowTicketLinkRequestBody: {
+            /** @description The link being approved, exactly as the show carries it. Needed when value is true. */
+            ticket_url?: string;
+            /** @description true to show the ticket link on the show page, false to hide it */
+            value: boolean;
+        };
         SetTagParentRequestBody: {
             /**
              * Format: int64
@@ -15996,6 +16049,7 @@ export interface components {
             scene?: components["schemas"]["SceneLinkResponse"];
             /** Format: date-time */
             scraped_at?: string;
+            show_ticket_link: boolean;
             slug: string;
             source?: string;
             source_venue?: string;
@@ -16877,6 +16931,7 @@ export interface components {
             scene?: components["schemas"]["SceneLinkResponse"];
             /** Format: date-time */
             scraped_at?: string;
+            show_ticket_link: boolean;
             slug: string;
             source?: string;
             source_venue?: string;
@@ -20773,6 +20828,42 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["RejectShowRequestBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShowResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "post-admin-shows-by-show-id-ticket-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Show ID */
+                show_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetShowTicketLinkRequestBody"];
             };
         };
         responses: {
@@ -36490,6 +36581,38 @@ export interface operations {
             200: {
                 headers: {
                     "Canonical-Slug"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "post-visitor-actions": {
+        parameters: {
+            query: {
+                /** @description What the visitor did */
+                action: "ticket_click" | "music_play" | "share" | "calendar_add" | "listen_link_click";
+                /** @description The kind of page they did it on */
+                page: "show" | "artist" | "venue" | "release" | "scene" | "home" | "other" | "unknown";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
