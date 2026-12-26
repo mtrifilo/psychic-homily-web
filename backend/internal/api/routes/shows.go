@@ -123,5 +123,6 @@ func setupShowRoutes(rc RouteContext) {
 	huma.Post(rc.Protected, "/shows/{show_id}/publish", showHandler.PublishShowHandler)
 	huma.Post(rc.Protected, "/shows/{show_id}/sold-out", showHandler.SetShowSoldOutHandler)
 	huma.Post(rc.Protected, "/shows/{show_id}/cancelled", showHandler.SetShowCancelledHandler)
+	huma.Post(rc.Admin, "/admin/shows/{show_id}/ticket-link", showHandler.SetShowTicketLinkHandler)
 	huma.Get(rc.Protected, "/shows/my-submissions", showHandler.GetMySubmissionsHandler)
 }

@@ -1987,3 +1987,74 @@ func (h *ShowHandler) GetMySubmissionsHandler(ctx context.Context, req *GetMySub
 		},
 	}, nil
 }
+
+// SetShowTicketLinkRequest represents the HTTP request for showing or hiding a
+// show's ticket link
+type SetShowTicketLinkRequest struct {
+	ShowID string `path:"show_id" validate:"required" doc:"Show ID"`
+	Body   struct {
+		Value     bool   `json:"value" doc:"true to show the ticket link on the show page, false to hide it"`
+		TicketURL string `json:"ticket_url,omitempty" required:"false" maxLength:"500" doc:"The link being approved, exactly as the show carries it. Needed when value is true."`
+	}
+}
+
+// SetShowTicketLinkResponse represents the HTTP response for showing or hiding
+// a show's ticket link
+type SetShowTicketLinkResponse struct {
+	Body contracts.ShowResponse `json:"body"`
+}
+
+// SetShowTicketLinkHandler handles POST /admin/shows/{show_id}/ticket-link.
+// Admin only, unlike the status flags: a submitter who could set it could
+// publish an outbound link of their own.
+func (h *ShowHandler) SetShowTicketLinkHandler(ctx context.Context, req *SetShowTicketLinkRequest) (*SetShowTicketLinkResponse, error) {
+	requestID := logger.GetRequestID(ctx)
+
+	user := middleware.GetUserFromContext(ctx)
+	if user == nil {
+		return nil, huma.Error401Unauthorized("Authentication required")
+	}
+	if !user.IsAdmin {
+		return nil, huma.Error403Forbidden("Admin access required")
+	}
+
+	showID, err := strconv.ParseUint(req.ShowID, 10, 32)
+	if err != nil {
+		return nil, huma.Error400BadRequest("Invalid show ID")
+	}
+
+	var show *contracts.ShowResponse
+	if req.Body.Value {
+		show, err = h.showStateService.ApproveTicketLink(uint(showID), req.Body.TicketURL)
+	} else {
+		show, err = h.showStateService.WithdrawTicketLink(uint(showID))
+	}
+	if err != nil {
+		var showErr *apperrors.ShowError
+		if errors.As(err, &showErr) {
+			switch showErr.Code {
+			case apperrors.CodeShowNotFound:
+				return nil, huma.Error404NotFound("Show not found")
+			case apperrors.CodeShowTicketLinkChanged:
+				return nil, huma.Error409Conflict(showErr.Message)
+			}
+		}
+		logger.FromContext(ctx).Error("set_show_ticket_link_failed",
+			"show_id", showID,
+			"error", err.Error(),
+			"request_id", requestID,
+		)
+		return nil, huma.Error500InternalServerError(
+			fmt.Sprintf("Failed to update show (request_id: %s)", requestID),
+		)
+	}
+
+	logger.FromContext(ctx).Info("set_show_ticket_link_success",
+		"show_id", showID,
+		"show_ticket_link", req.Body.Value,
+		"admin_id", user.ID,
+		"request_id", requestID,
+	)
+
+	return &SetShowTicketLinkResponse{Body: *show}, nil
+}

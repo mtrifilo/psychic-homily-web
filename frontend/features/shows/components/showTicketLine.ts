@@ -74,8 +74,8 @@ function ticketHref(
  *
  * A thin adapter over the shared {@link ticketOffer}, which owns the
  * paid-referral rule for every surface. This function owns only what is the
- * SHOW's: {@link ticketHref}'s refusals, and the free-admission answer the
- * shared rule takes as an input.
+ * SHOW's: {@link ticketHref}'s refusals, and the free-admission and
+ * admin-approval answers the shared rule takes as inputs.
  *
  * THE exported derivation, and what a new show surface should render:
  * {@link ticketHref}'s URL is untagged and ungated, so a Buy Tickets
@@ -87,7 +87,10 @@ export function showTicketOffer(
 ): TicketOffer | null {
   const href = ticketHref(show, lifecycle)
   if (href === null) return null
-  return ticketOffer(href, { freeAdmission: isFreeAdmission(show) })
+  return ticketOffer(href, {
+    freeAdmission: isFreeAdmission(show),
+    adminApproved: show.show_ticket_link === true,
+  })
 }
 
 /**
