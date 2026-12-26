@@ -95,7 +95,7 @@ import { useAuthContext } from '@/lib/context/AuthContext'
 import { isSameUserId } from '@/features/auth/authUser'
 import { useAuthGatedAction } from '@/lib/hooks/common/useAuthGatedAction'
 import { useRouter } from 'next/navigation'
-import type { ApiError } from '@/lib/api'
+import { getErrorStatus } from '@/lib/errors'
 import { formatRelativeTime } from '@/lib/formatRelativeTime'
 import { CommentThread } from '@/features/comments'
 import { discussionsEnabled } from '@/lib/featureSwitches'
@@ -240,7 +240,7 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
   if (error) {
     const errorMessage =
       error instanceof Error ? error.message : 'Failed to load collection'
-    const is404 = (error as ApiError).status === 404
+    const is404 = getErrorStatus(error) === 404
 
     return (
       <div className="flex min-h-[60vh] items-center justify-center">

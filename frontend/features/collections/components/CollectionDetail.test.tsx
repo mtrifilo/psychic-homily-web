@@ -7,6 +7,8 @@ import type {
   CollectionDetail as CollectionDetailType,
   CollectionItem,
 } from '../types'
+import { ApiError } from '@/lib/errors'
+import { NO_ANSWER_FAILURES } from '@/test/requestFailures'
 
 // Mock AuthContext
 type MockAuthUser = { id: string; is_admin?: boolean } | null
@@ -502,6 +504,23 @@ describe('CollectionDetail', () => {
     expect(screen.getByText('Error Loading Collection')).toBeInTheDocument()
   })
 
+  it('says a 404 is a missing collection', () => {
+    mockCollection.mockReturnValue({
+      data: null,
+      isLoading: false,
+      error: new ApiError('Collection not found', { status: 404 }),
+    })
+    render(<CollectionDetail slug="test-collection" />)
+    expect(screen.getByText('Collection Not Found')).toBeInTheDocument()
+  })
+
+  it.each(NO_ANSWER_FAILURES)('does not claim a 404 for %s', (_label, error) => {
+    mockCollection.mockReturnValue({ data: null, isLoading: false, error })
+    render(<CollectionDetail slug="test-collection" />)
+    expect(screen.getByText('Error Loading Collection')).toBeInTheDocument()
+    expect(screen.queryByText('Collection Not Found')).not.toBeInTheDocument()
+  })
+
   it('shows delete button for creator', () => {
     render(<CollectionDetail slug="test-collection" />)
     expect(findTrashButton()).toBeTruthy()
@@ -555,7 +574,7 @@ describe('CollectionDetail', () => {
 
   // A real Error, which is the only shape this can be: apiRequest throws
   // ApiError / AuthError / a network TypeError, all Error instances, and
-  // TanStack types a mutation's error as Error.
+  // TanStack types a mutation's error as RequestError.
   it('shows error message in dialog when deletion fails', async () => {
     mockDeleteMutation.mockReturnValue({
       mutate: mockDeleteMutate,

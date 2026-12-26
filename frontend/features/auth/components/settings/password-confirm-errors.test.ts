@@ -5,6 +5,7 @@ import {
 } from './password-confirm-errors'
 import { formatChangePasswordError } from './change-password'
 import { formatDeleteAccountError } from './delete-account-dialog'
+import { ApiError } from '@/lib/errors'
 
 const copy = { fallback: 'Something went wrong' }
 const throttled = PASSWORD_CONFIRM_THROTTLED_SENTENCE
@@ -14,14 +15,14 @@ describe('formatPasswordConfirmError', () => {
     // The shape the auth hooks throw for a rejected password: the backend
     // answers 200 with success:false, and the hook turns that into an AuthError
     // carrying status 400.
-    const error = Object.assign(new Error('Password is incorrect'), {
+    const error = new ApiError('Password is incorrect', {
       status: 400,
     })
     expect(formatPasswordConfirmError(error, copy)).toBe('Password is incorrect')
   })
 
   it('prints the wait in seconds when Retry-After is readable', () => {
-    const error = Object.assign(new Error('Rate limit exceeded.'), {
+    const error = new ApiError('Rate limit exceeded.', {
       status: 429,
       retryAfter: 42,
     })
@@ -31,7 +32,7 @@ describe('formatPasswordConfirmError', () => {
   })
 
   it('names the window when retryAfter is absent', () => {
-    const error = Object.assign(new Error('Rate limit exceeded.'), {
+    const error = new ApiError('Rate limit exceeded.', {
       status: 429,
     })
     expect(formatPasswordConfirmError(error, copy)).toBe(
@@ -40,7 +41,7 @@ describe('formatPasswordConfirmError', () => {
   })
 
   it('names the window rather than printing a zero wait', () => {
-    const error = Object.assign(new Error('Rate limit exceeded.'), {
+    const error = new ApiError('Rate limit exceeded.', {
       status: 429,
       retryAfter: 0,
     })
@@ -66,7 +67,7 @@ describe('formatPasswordConfirmError', () => {
 // this pins that each of them renders that constant rather than a copy of its
 // current wording.
 describe('every surface renders the shared throttle sentence', () => {
-  const rateLimited = Object.assign(new Error('Rate limit exceeded.'), {
+  const rateLimited = new ApiError('Rate limit exceeded.', {
     status: 429,
     retryAfter: 30,
   })
