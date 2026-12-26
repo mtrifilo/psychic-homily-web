@@ -394,6 +394,22 @@ describe("linkArtistsToFestival", () => {
     expect(fetchCalls.filter((c) => c.method !== "GET")).toHaveLength(0);
   });
 
+  test("lists a text-only act with a placeholder name without creating an artist", async () => {
+    setupFestivalMock();
+    addMockRoute("POST", /\/festivals\/42\/artists$/, () => ({ id: 1 }));
+
+    const results = await linkArtistsToFestival(
+      "viva-phx-2026",
+      [{ name: "TBA", text_only: true }],
+      TEST_ENV,
+      { confirm: true, replace: false },
+    );
+
+    expect(results[0].action).toBe("linked");
+    const posts = fetchCalls.filter((c) => c.method === "POST");
+    expect(posts.map((c) => c.body)).toEqual([{ act_name: "TBA" }]);
+  });
+
   test("creates a placeholder act once, links it on each day, and previews the create", async () => {
     setupFestivalMock();
     let created = false;
