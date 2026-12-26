@@ -264,9 +264,57 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 		ctx = context.Background()
 	}
 
-	allWithMBID, err := s.listArtistsInLookupOrder()
+	found, result, err := s.findMusicBrainzArtistRels(ctx, opts)
 	if err != nil {
 		return result, err
+	}
+	if opts.DryRun {
+		result.MemberOfUpserted = int64(len(found.memberOf))
+		result.SideProjectUpserted = int64(len(found.sideProject))
+		return result, nil
+	}
+
+	memberCount, err := s.persistDerived(catalogm.RelationshipTypeMemberOf, found.memberOf, found.runStart, found.complete)
+	if err != nil {
+		return result, fmt.Errorf("member_of persist: %w", err)
+	}
+	sideCount, err := s.persistDerived(catalogm.RelationshipTypeSideProject, found.sideProject, found.runStart, found.complete)
+	if err != nil {
+		return result, fmt.Errorf("side_project persist: %w", err)
+	}
+	result.MemberOfUpserted = memberCount
+	result.SideProjectUpserted = sideCount
+
+	// The links are saved, so a failed answer write only puts those artists
+	// first again next pass; it does not fail the pass.
+	if notRecorded, firstErr := s.recordLastAnswers(found.answers); notRecorded > 0 {
+		slog.Warn("musicbrainz artist-rels pass could not record some answers",
+			"answers_not_recorded", notRecorded, "first_error", firstErr)
+	}
+	return result, nil
+}
+
+// mbFoundLinks is what one pass's lookups found, before anything is saved.
+type mbFoundLinks struct {
+	memberOf, sideProject []catalogm.ArtistRelationship
+	// answers are the definite answers to record once the links are saved.
+	answers []mbLastAnswer
+	// notFound are the artists whose id MusicBrainz does not have.
+	notFound []mbArtistRow
+	runStart time.Time
+	// complete is set when every artist with an id was looked up and answered
+	// with relations or none, so a stored link the pass did not find is stale.
+	complete bool
+}
+
+// findMusicBrainzArtistRels makes one pass's lookups and maps the answers to
+// links. It writes nothing. The service's MusicBrainz client must be set.
+func (s *ArtistRelationshipService) findMusicBrainzArtistRels(ctx context.Context, opts MusicBrainzArtistRelsOptions) (mbFoundLinks, contracts.MusicBrainzArtistRelsResult, error) {
+	var found mbFoundLinks
+	var result contracts.MusicBrainzArtistRelsResult
+	allWithMBID, err := s.listArtistsInLookupOrder()
+	if err != nil {
+		return found, result, err
 	}
 
 	// Peers resolve against every artist with an id, whatever the lookup order
@@ -313,7 +361,7 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 lookups:
 	for i, a := range artists {
 		if err := ctx.Err(); err != nil {
-			return result, err
+			return found, result, err
 		}
 
 		// The limit is checked as each lookup starts, so the lookup during
@@ -351,7 +399,7 @@ lookups:
 		if err != nil {
 			// A lookup cut short by ctx is the pass ending, not a MusicBrainz failure.
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return result, ctxErr
+				return found, result, ctxErr
 			}
 			// Declined and unsent lookups are reported once per pass, below.
 			suspended := errors.Is(err, ErrMBRetriesSuspended)
@@ -377,6 +425,7 @@ lookups:
 				result.LookupsFailed++
 				if errors.Is(err, ErrMBArtistNotFound) {
 					result.LookupsNotFound++
+					found.notFound = append(found.notFound, a)
 					rememberAnswer(a)
 				}
 				slog.Warn("musicbrainz artist-rels lookup failed",
@@ -442,7 +491,7 @@ lookups:
 	}
 
 	if err := ctx.Err(); err != nil {
-		return result, err
+		return found, result, err
 	}
 
 	// One line per pass from the first declined response, whether or not the
@@ -492,30 +541,9 @@ lookups:
 		)
 	}
 
-	if opts.DryRun {
-		result.MemberOfUpserted = int64(len(memberRels))
-		result.SideProjectUpserted = int64(len(sideRels))
-		return result, nil
-	}
-
-	memberCount, err := s.persistDerived(catalogm.RelationshipTypeMemberOf, memberRels, runStart, reconcile)
-	if err != nil {
-		return result, fmt.Errorf("member_of persist: %w", err)
-	}
-	sideCount, err := s.persistDerived(catalogm.RelationshipTypeSideProject, sideRels, runStart, reconcile)
-	if err != nil {
-		return result, fmt.Errorf("side_project persist: %w", err)
-	}
-	result.MemberOfUpserted = memberCount
-	result.SideProjectUpserted = sideCount
-
-	// The links are saved, so a failed answer write only puts those artists
-	// first again next pass; it does not fail the pass.
-	if notRecorded, firstErr := s.recordLastAnswers(answers); notRecorded > 0 {
-		slog.Warn("musicbrainz artist-rels pass could not record some answers",
-			"answers_not_recorded", notRecorded, "first_error", firstErr)
-	}
-	return result, nil
+	found.memberOf, found.sideProject = memberRels, sideRels
+	found.answers, found.runStart, found.complete = answers, runStart, reconcile
+	return found, result, nil
 }
 
 // persistDerived writes one MusicBrainz pass's links of relType. Only a

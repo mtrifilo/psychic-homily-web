@@ -1,0 +1,182 @@
+// Package mbdump reads tables of an unpacked MusicBrainz database export
+// (mbdump.tar.bz2). It is the only place that knows the export's file format
+// and column positions, and it never opens a network connection.
+package mbdump
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// maxRowBytes bounds one row; a longer one means the file is not a table.
+const maxRowBytes = 16 << 20
+
+// rowsPerContextCheck is how many rows are read between two looks at ctx.
+const rowsPerContextCheck = 1 << 16
+
+// Dump is one unpacked export.
+type Dump struct {
+	tables string
+	// ExportedAt is the export's own time stamp, as its TIMESTAMP file has it.
+	ExportedAt string
+}
+
+// Open checks that dir is the directory the archive was unpacked into, the one
+// that holds SCHEMA_SEQUENCE, TIMESTAMP and mbdump/, and that the export has
+// the schema this package's column positions are for.
+func Open(dir string) (*Dump, error) {
+	sequence, err := readStamp(dir, "SCHEMA_SEQUENCE")
+	if err != nil {
+		return nil, err
+	}
+	if sequence != schemaSequence {
+		return nil, fmt.Errorf("the MusicBrainz download has schema %q; this program reads schema %s only", sequence, schemaSequence)
+	}
+	exportedAt, err := readStamp(dir, "TIMESTAMP")
+	if err != nil {
+		return nil, err
+	}
+	return &Dump{tables: filepath.Join(dir, "mbdump"), ExportedAt: exportedAt}, nil
+}
+
+func readStamp(dir, name string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		return "", fmt.Errorf("not an unpacked MusicBrainz download (pass the directory that holds SCHEMA_SEQUENCE, TIMESTAMP and mbdump/): %w", err)
+	}
+	stamp := strings.TrimSpace(string(raw))
+	if stamp == "" {
+		return "", fmt.Errorf("the MusicBrainz download's %s file is empty", name)
+	}
+	return stamp, nil
+}
+
+var errCutOff = errors.New("the file ends in the middle of a row: it is cut off")
+
+// table names one file of the export and how many columns its rows have.
+type table struct {
+	name    string
+	columns int
+}
+
+// read calls row for every row of t, in file order, and returns how many there
+// were. The fields are raw COPY text, valid only during the call: a tab,
+// newline or backslash inside a value is still escaped, and null is \N.
+//
+// Every row must have t.columns fields and end in a newline, and a table with
+// no row is refused. The export writes no end marker and no row count, so a
+// file cut off exactly between two rows reads as a shorter table; only the
+// references between tables can show that.
+func (d *Dump) read(ctx context.Context, t table, row func(fields [][]byte) error) (int, error) {
+	f, err := os.Open(filepath.Join(d.tables, t.name))
+	if err != nil {
+		return 0, fmt.Errorf("table %s: %w", t.name, err)
+	}
+	defer func() { _ = f.Close() }()
+
+	lines := bufio.NewScanner(f)
+	lines.Buffer(make([]byte, 1<<20), maxRowBytes)
+	lines.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		if i := bytes.IndexByte(data, '\n'); i >= 0 {
+			return i + 1, data[:i], nil
+		}
+		if atEOF && len(data) > 0 {
+			return 0, nil, errCutOff
+		}
+		return 0, nil, nil
+	})
+
+	rows := 0
+	fields := make([][]byte, 0, t.columns)
+	for lines.Scan() {
+		if rows%rowsPerContextCheck == 0 {
+			if err := ctx.Err(); err != nil {
+				return rows, err
+			}
+		}
+		rows++
+		line := lines.Bytes()
+		if got := bytes.Count(line, []byte{'\t'}) + 1; got != t.columns {
+			return rows, fmt.Errorf("table %s, row %d: %d columns, want %d", t.name, rows, got, t.columns)
+		}
+		fields = fields[:0]
+		for {
+			i := bytes.IndexByte(line, '\t')
+			if i < 0 {
+				break
+			}
+			fields = append(fields, line[:i])
+			line = line[i+1:]
+		}
+		fields = append(fields, line)
+		if err := row(fields); err != nil {
+			return rows, fmt.Errorf("table %s, row %d: %w", t.name, rows, err)
+		}
+	}
+	if err := lines.Err(); err != nil {
+		return rows, fmt.Errorf("table %s, after row %d: %w", t.name, rows, err)
+	}
+	if rows == 0 {
+		return 0, fmt.Errorf("table %s is empty", t.name)
+	}
+	return rows, nil
+}
+
+// parseID reads a row id: a positive Postgres integer.
+func parseID(field []byte) (int32, error) {
+	n, err := strconv.ParseInt(string(field), 10, 32)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("%q is not a row id", field)
+	}
+	return int32(n), nil
+}
+
+// parseGID reads a MusicBrainz id: a UUID in its lower-case text form.
+func parseGID(field []byte) (string, error) {
+	ok := len(field) == 36
+	for i := 0; ok && i < len(field); i++ {
+		c := field[i]
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			ok = c == '-'
+		} else {
+			ok = c >= '0' && c <= '9' || c >= 'a' && c <= 'f'
+		}
+	}
+	if !ok {
+		return "", fmt.Errorf("%q is not a MusicBrainz id", field)
+	}
+	return string(field), nil
+}
+
+func parseBool(field []byte) (bool, error) {
+	switch string(field) {
+	case "t":
+		return true, nil
+	case "f":
+		return false, nil
+	}
+	return false, fmt.Errorf("%q is not a boolean", field)
+}
+
+// idSet is a set of row ids.
+type idSet []uint64
+
+func (s *idSet) add(id int32) {
+	word := int(id) / 64
+	if word >= len(*s) {
+		*s = append(*s, make([]uint64, word+1-len(*s))...)
+	}
+	(*s)[word] |= 1 << (id % 64)
+}
+
+func (s idSet) has(id int32) bool {
+	word := int(id) / 64
+	return word < len(s) && s[word]&(1<<(id%64)) != 0
+}
