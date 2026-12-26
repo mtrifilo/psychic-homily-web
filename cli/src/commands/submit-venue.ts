@@ -5,6 +5,7 @@ import { checkDuplicate, type DuplicateCheckResult } from "../lib/duplicates";
 import { TagResolver, formatTagsPreview, formatFuzzyWarning } from "../lib/tags";
 import type { TagInput, ResolvedTag } from "../lib/tags";
 import * as display from "../lib/display";
+import { lookupFailure } from "../lib/lookup";
 
 interface VenueInput {
   name: string;
@@ -179,14 +180,21 @@ export async function submitVenues(
   }> = [];
 
   for (const { venue, index } of validVenues) {
-    const dupResult = await checkDuplicate(client, "venue", venue);
-    plans.push({ venue, index, dupResult });
+    try {
+      const dupResult = await checkDuplicate(client, "venue", venue);
+      plans.push({ venue, index, dupResult });
+    } catch (err) {
+      const message = lookupFailure(err);
+      display.error(`Venue ${index + 1}: ${message}`);
+      result.errors++;
+      result.results.push({ venue: venue as unknown as VenueInput, action: "error", message });
+    }
   }
 
   // Step 2b: Resolve tags for all venues
   const tagResolver = new TagResolver(client);
   const resolvedTags: ResolvedTag[][] = [];
-  for (const { venue } of validVenues) {
+  for (const { venue } of plans) {
     const tags = TagResolver.parseTags(venue.tags as TagInput[] | undefined);
     if (tags.length > 0) {
       resolvedTags.push(await tagResolver.resolveAll(tags));

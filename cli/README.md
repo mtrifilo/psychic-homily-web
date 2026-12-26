@@ -95,6 +95,10 @@ Verbose mode logs method, URL, headers (auth token masked), request body, respon
 
 A read (GET) that times out, loses its connection, or gets HTTP 429, 502, 503 or 504 is sent again up to 3 times. The waits double from about 1 second, or follow the server's `Retry-After`, and add up to at most 90 seconds per request; a `Retry-After` that does not fit ends the retries at once. Each retry is logged in verbose mode. The `/health` check in `ph init` and `ph status` is the exception: it is sent once. Writes are never sent twice, because a write whose answer was lost may still have been applied.
 
+### Failed lookups
+
+When a lookup still fails after its retries, the item that needed it is an error that names the lookup, in a dry run too. Nothing is written for that item, the other items go on, and the run exits 1; run the failed items again. A search that answers with no matches still plans a create. `festival link-artists --replace` changes nothing when any lookup or the current lineup cannot be read. Tag searches are the exception: the API resolves a tag's name again when it is applied.
+
 ### Environment targeting
 
 ```bash

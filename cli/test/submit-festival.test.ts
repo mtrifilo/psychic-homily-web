@@ -555,6 +555,7 @@ describe("submitFestivals", () => {
 
   test("accepts not_stated, dj and host", async () => {
     setupNoMatchMocks();
+    addMockRoute("GET", /\/artists\/search/, () => ({ artists: [] }));
     addMockRoute("POST", /\/festivals$/, () => ({ id: 100, name: "M3F Fest 2026" }));
     const results = await submitFestivals(
       [
@@ -669,6 +670,7 @@ describe("submitFestivals", () => {
 
   test("dry-run does not make mutation API calls", async () => {
     setupNoMatchMocks();
+    addMockRoute("GET", /\/artists\/search/, () => ({ artists: [] }));
 
     const festivals = [
       validFestival({

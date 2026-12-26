@@ -1,6 +1,7 @@
 import { APIClient, APIError } from "../lib/api";
 import type { EnvironmentConfig } from "../lib/types";
 import * as display from "../lib/display";
+import { lookup, lookupFailure, once } from "../lib/lookup";
 import { green, yellow, gray, dim, cyan } from "../lib/ansi";
 import { validateFestival } from "../lib/schemas";
 import {
@@ -104,18 +105,23 @@ function previewArtists(artists: ArtistPreview[]): void {
 interface PlannedFestival {
   input: FestivalInput;
   dupResult: DuplicateCheckResult;
+  artists: ArtistPreview[];
 }
+
+/** The best catalogue match for a name, or null when there is none. */
+type Finder = (name: string) => Promise<{ id: number; name: string; confidence: number } | null>;
 
 /**
  * Resolve an artist name to an ID via GET /artists/search.
  * Returns the best match's ID and confidence score, or null if not found.
  * Uses similarityScore to prevent false positives on short/ambiguous names.
+ * Throws a LookupError when the search fails.
  */
 async function resolveArtistId(
   client: APIClient,
   name: string,
 ): Promise<{ id: number; name: string; confidence: number } | null> {
-  try {
+  return lookup(`artist "${name}"`, async () => {
     const result = await client.get<{
       artists: Array<{ id: number; name: string; slug: string }>;
     }>("/artists/search", { q: name });
@@ -139,21 +145,20 @@ async function resolveArtistId(
     }
 
     return null;
-  } catch {
-    return null;
-  }
+  });
 }
 
 /**
  * Resolve a venue name to an ID via GET /venues/search.
  * Returns the best match's ID and confidence score, or null if not found.
- * Uses similarityScore to prevent false positives.
+ * Uses similarityScore to prevent false positives. Throws a LookupError when
+ * the search fails.
  */
 async function resolveVenueId(
   client: APIClient,
   name: string,
 ): Promise<{ id: number; name: string; confidence: number } | null> {
-  try {
+  return lookup(`venue "${name}"`, async () => {
     const result = await client.get<{
       venues: Array<{ id: number; name: string; slug: string }>;
     }>("/venues/search", { q: name });
@@ -177,9 +182,7 @@ async function resolveVenueId(
     }
 
     return null;
-  } catch {
-    return null;
-  }
+  });
 }
 
 /**
@@ -302,14 +305,32 @@ export async function submitFestivals(
   display.header("Checking for duplicates...");
 
   const planned: PlannedFestival[] = [];
+  // Every act and venue is looked up here and remembered for the writes, so a
+  // lookup cannot fail once a festival exists: a partial lineup would keep
+  // wrong positions.
+  const findArtist: Finder = once((name) => resolveArtistId(client, name));
+  const findVenue: Finder = once((name) => resolveVenueId(client, name));
+  let lookupErrors = 0;
 
   for (const festival of validFestivals) {
-    const dupResult = await checkDuplicate(
-      client,
-      "festival",
-      festival as unknown as Record<string, unknown>,
-    );
-    planned.push({ input: festival, dupResult });
+    try {
+      const dupResult = await checkDuplicate(
+        client,
+        "festival",
+        festival as unknown as Record<string, unknown>,
+      );
+      const artists: ArtistPreview[] = [];
+      for (const artist of festival.artists ?? []) {
+        artists.push({ input: artist, resolved: artist.text_only ? null : await findArtist(artist.name) });
+      }
+      for (const venue of festival.venues ?? []) await findVenue(venue.name);
+      planned.push({ input: festival, dupResult, artists });
+    } catch (err) {
+      const message = lookupFailure(err);
+      display.error(`${festival.name}: ${message}`);
+      results.push({ name: festival.name, action: "error", error: message });
+      lookupErrors++;
+    }
   }
 
   // --- Phase 2b: Resolve tags ---
@@ -321,20 +342,6 @@ export async function submitFestivals(
       resolvedTags.push(await tagResolver.resolveAll(tags));
     } else {
       resolvedTags.push([]);
-    }
-  }
-
-  // --- Phase 2c: Pre-resolve artists for preview ---
-  const preResolvedArtists: Map<number, ArtistPreview[]> = new Map();
-  for (let i = 0; i < planned.length; i++) {
-    const p = planned[i];
-    if (p.input.artists?.length) {
-      const resolved: ArtistPreview[] = [];
-      for (const artist of p.input.artists) {
-        const match = artist.text_only ? null : await resolveArtistId(client, artist.name);
-        resolved.push({ input: artist, resolved: match });
-      }
-      preResolvedArtists.set(i, resolved);
     }
   }
 
@@ -354,9 +361,8 @@ export async function submitFestivals(
     display.kv("Dates", `${f.start_date} to ${f.end_date}`);
     if (f.city) display.kv("Location", `${f.city}${f.state ? `, ${f.state}` : ""}`);
     // Show resolved artists with confidence
-    const artistResolutions = preResolvedArtists.get(planIdx);
-    if (artistResolutions?.length) {
-      previewArtists(artistResolutions);
+    if (p.artists.length > 0) {
+      previewArtists(p.artists);
     }
     if (f.venues?.length) {
       display.kv("Venues", `${f.venues.length} to resolve`);
@@ -386,9 +392,8 @@ export async function submitFestivals(
     }
     warnLineupOrderNotApplied(f);
     // Show resolved artists with confidence
-    const artistResolutions = preResolvedArtists.get(planIdx);
-    if (artistResolutions?.length) {
-      previewArtists(artistResolutions);
+    if (p.artists.length > 0) {
+      previewArtists(p.artists);
     }
     if (f.venues?.length) {
       display.kv("Venues", `${f.venues.length} to resolve & link`);
@@ -426,6 +431,7 @@ export async function submitFestivals(
   }
 
   display.summary(creates.length, updates.length, skips.length);
+  if (lookupErrors > 0) display.error(`${lookupErrors} festival(s) not submitted: a lookup failed`);
 
   // --- Phase 4: Execute (if --confirm) ---
   if (!confirm) {
@@ -461,12 +467,12 @@ export async function submitFestivals(
 
     // Link artists
     if (f.artists?.length) {
-      result.artistResults = await linkArtists(client, festivalId, f.artists, undefined);
+      result.artistResults = await linkArtists(client, festivalId, f.artists, undefined, findArtist);
     }
 
     // Link venues
     if (f.venues?.length) {
-      result.venueResults = await linkVenues(client, festivalId, f.venues);
+      result.venueResults = await linkVenues(client, festivalId, f.venues, findVenue);
     }
 
     // Apply tags
@@ -524,12 +530,12 @@ export async function submitFestivals(
 
       // Link artists
       if (f.artists?.length) {
-        result.artistResults = await linkArtists(client, festivalId, f.artists, f.lineup_order);
+        result.artistResults = await linkArtists(client, festivalId, f.artists, f.lineup_order, findArtist);
       }
 
       // Link venues
       if (f.venues?.length) {
-        result.venueResults = await linkVenues(client, festivalId, f.venues);
+        result.venueResults = await linkVenues(client, festivalId, f.venues, findVenue);
       }
 
       // Apply tags if any
@@ -578,12 +584,12 @@ export async function submitFestivals(
 
       // Link artists
       if (f.artists?.length) {
-        result.artistResults = await linkArtists(client, festivalId, f.artists, undefined);
+        result.artistResults = await linkArtists(client, festivalId, f.artists, undefined, findArtist);
       }
 
       // Link venues
       if (f.venues?.length) {
-        result.venueResults = await linkVenues(client, festivalId, f.venues);
+        result.venueResults = await linkVenues(client, festivalId, f.venues, findVenue);
       }
 
       // Apply tags if any
@@ -663,11 +669,12 @@ async function linkArtists(
   festivalId: number,
   artists: FestivalArtistInput[],
   lineupOrder: string | undefined,
+  findArtist: Finder,
 ): Promise<ArtistLinkResult[]> {
   const linkResults: ArtistLinkResult[] = [];
 
   for (const [index, artist] of artists.entries()) {
-    const resolved = artist.text_only ? null : await resolveArtistId(client, artist.name);
+    const resolved = artist.text_only ? null : await findArtist(artist.name);
     if (!resolved && !artist.text_only) {
       display.warn(
         `Artist "${artist.name}" not found in database — skipping`,
@@ -733,11 +740,12 @@ async function linkVenues(
   client: APIClient,
   festivalId: number,
   venues: FestivalVenueInput[],
+  findVenue: Finder,
 ): Promise<VenueLinkResult[]> {
   const linkResults: VenueLinkResult[] = [];
 
   for (const venue of venues) {
-    const resolved = await resolveVenueId(client, venue.name);
+    const resolved = await findVenue(venue.name);
     if (!resolved) {
       display.warn(
         `Venue "${venue.name}" not found in database — skipping`,

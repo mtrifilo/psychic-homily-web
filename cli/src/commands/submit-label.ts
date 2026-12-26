@@ -7,6 +7,7 @@ import type { TagInput, ResolvedTag } from "../lib/tags";
 import { expandInlineRosters } from "../lib/roster";
 import { warnIfPlaceholderLabel } from "../lib/labels";
 import * as display from "../lib/display";
+import { lookupFailure } from "../lib/lookup";
 
 interface LabelInput {
   name: string;
@@ -139,12 +140,17 @@ export async function submitLabels(
   }[] = [];
 
   for (const { label, index } of validated) {
-    const dupResult = await checkDuplicate(
-      client,
-      "label",
-      label as Record<string, unknown>,
-    );
-    plans.push({ label, dupResult, index });
+    try {
+      const dupResult = await checkDuplicate(
+        client,
+        "label",
+        label as Record<string, unknown>,
+      );
+      plans.push({ label, dupResult, index });
+    } catch (err) {
+      display.error(`Label #${index + 1}: ${lookupFailure(err)}`);
+      result.errors++;
+    }
   }
 
   // Phase 2b: Resolve tags for all labels

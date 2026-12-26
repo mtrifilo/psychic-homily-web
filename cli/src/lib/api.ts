@@ -389,13 +389,17 @@ export class APIClient {
       throw new APIError(response.status, errorCode, message, requestId);
     }
 
-    if (!text) return {} as T;
+    // A write may answer with no body at all.
+    if (!text && method !== "GET") return {} as T;
 
     let parsed: T;
     try {
       parsed = JSON.parse(text, reviver) as T;
     } catch {
-      return {} as T;
+      // Returning an empty object would read as "no matches" to a lookup and
+      // as a created entity with no ID to a write.
+      const { host, pathname } = new URL(url);
+      throw new Error(`${method} ${host}${pathname} answered ${response.status} with a body that is not JSON`);
     }
 
     // Single choke point for ISR revalidation (PSY-1691): the CLI writes

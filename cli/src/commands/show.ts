@@ -3,6 +3,7 @@ import type { EnvironmentConfig } from "../lib/types";
 import * as display from "../lib/display";
 import { green, yellow, gray, dim } from "../lib/ansi";
 import { resolveArtistId } from "./festival";
+import { lookupFailure } from "../lib/lookup";
 import {
   roundTrippableRole,
   isUnroundtrippableSetType,
@@ -290,7 +291,7 @@ function previewKeptBill(kept: ShowArtistResponse[]): void {
  * @param env - API environment config
  * @param confirm - Whether to execute (default: dry-run)
  * @param defaultRole - Bill role for added acts that state none of their own
- * @returns Array of add results
+ * @returns Array of add results; a dry run returns only its failed lookups
  */
 export async function addArtistsToShow(
   showId: string,
@@ -355,13 +356,20 @@ export async function addArtistsToShow(
   }> = [];
 
   for (const artist of artists) {
-    const match = await resolveArtistId(client, artist.name);
-    resolutions.push({
-      input: artist,
-      resolved: match,
-      role: requestedRole(artist, defaultRole),
-    });
+    try {
+      const match = await resolveArtistId(client, artist.name);
+      resolutions.push({
+        input: artist,
+        resolved: match,
+        role: requestedRole(artist, defaultRole),
+      });
+    } catch (err) {
+      const message = lookupFailure(err);
+      display.error(message);
+      results.push({ name: artist.name, action: "error", error: message });
+    }
   }
+  const lookupErrors = results.length;
 
   // --- Step 3: Check which are already linked ---
   const existingArtistIds = new Set(show.artists.map((a) => a.id));
@@ -432,12 +440,13 @@ export async function addArtistsToShow(
   if (addCount > 0) parts.push(green(`${addCount} to add`));
   if (alreadyLinkedCount > 0) parts.push(gray(`${alreadyLinkedCount} already linked`));
   if (notFoundCount > 0) parts.push(yellow(`${notFoundCount} not found`));
+  if (lookupErrors > 0) parts.push(`${lookupErrors} error(s)`);
   display.info(`Summary: ${parts.join(", ")}`);
 
   // --- Step 5: Execute (if --confirm) ---
   if (!confirm) {
     display.warn("Dry run. Pass --confirm to execute.");
-    return [];
+    return results;
   }
 
   if (addCount === 0) {
@@ -623,7 +632,14 @@ export async function removeArtistFromShow(
     display.info(`Using artist ID: ${numericId}`);
   } else {
     // Resolve by name
-    const resolved = await resolveArtistId(client, artistRef);
+    let resolved: Awaited<ReturnType<typeof resolveArtistId>>;
+    try {
+      resolved = await resolveArtistId(client, artistRef);
+    } catch (err) {
+      const message = lookupFailure(err);
+      display.error(message);
+      return { name: artistRef, action: "error", error: message };
+    }
     if (!resolved) {
       display.error(`Artist "${artistRef}" not found in database.`);
       return { name: artistRef, action: "not_found" };

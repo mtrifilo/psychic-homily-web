@@ -1,4 +1,5 @@
 import { APIClient, APIError } from "../lib/api";
+import { lookup, lookupFailure } from "../lib/lookup";
 import type { EnvironmentConfig } from "../lib/types";
 import { validateShow } from "../lib/schemas";
 import { searchArtistsByName, searchVenuesByName, similarityScore, checkShowDuplicate, compareFields } from "../lib/duplicates";
@@ -249,6 +250,8 @@ export interface ShowPlan {
   venues: ResolvedVenue[];
   valid: boolean;
   errors: string[];
+  /** A lookup failed, so nothing is known about this show and `valid` is false. */
+  lookupFailed?: boolean;
   duplicate?: ShowDuplicateResult;
   /**
    * Set only for a show past the far-future bound when the run was given
@@ -276,6 +279,7 @@ export interface SubmitShowsOptions {
 export interface SubmitShowsResult {
   plans: ShowPlan[];
   created: number;
+  /** Shows that errored: a create the API refused, or a failed lookup (dry run included). */
   failed: number;
   skipped: number;
   /** Existing shows whose time backfill request failed (--confirm only). Not counted in failed. */
@@ -299,7 +303,10 @@ export function parseShowInput(jsonStr: string): ShowInput[] {
   return [parsed as ShowInput];
 }
 
-/** Resolve artists against the API, returning resolved entries with IDs when found. */
+/**
+ * Resolve artists against the API, returning resolved entries with IDs when
+ * found. Throws a LookupError when a search fails.
+ */
 export async function resolveArtists(
   client: APIClient,
   artists: ShowArtistInput[],
@@ -307,33 +314,23 @@ export async function resolveArtists(
   const resolved: ResolvedArtist[] = [];
 
   for (const artist of artists) {
-    try {
-      const results = await searchArtistsByName(client, artist.name);
-      // Find best match by similarity score, require >= 0.7
-      const best = results
-        .map((r) => ({ ...r, score: similarityScore(artist.name, r.name) }))
-        .filter((r) => r.score >= 0.7)
-        .sort((a, b) => b.score - a.score)[0];
+    const results = await lookup(`artist "${artist.name}"`, () => searchArtistsByName(client, artist.name));
+    // Find best match by similarity score, require >= 0.7
+    const best = results
+      .map((r) => ({ ...r, score: similarityScore(artist.name, r.name) }))
+      .filter((r) => r.score >= 0.7)
+      .sort((a, b) => b.score - a.score)[0];
 
-      if (best) {
-        resolved.push({
-          id: best.id,
-          name: best.name,
-          is_headliner: artist.is_headliner,
-          set_type: artist.set_type,
-          status: "existing",
-          confidence: best.score,
-        });
-      } else {
-        resolved.push({
-          name: artist.name,
-          is_headliner: artist.is_headliner,
-          set_type: artist.set_type,
-          status: "new",
-        });
-      }
-    } catch {
-      // If search fails, treat as new
+    if (best) {
+      resolved.push({
+        id: best.id,
+        name: best.name,
+        is_headliner: artist.is_headliner,
+        set_type: artist.set_type,
+        status: "existing",
+        confidence: best.score,
+      });
+    } else {
       resolved.push({
         name: artist.name,
         is_headliner: artist.is_headliner,
@@ -364,7 +361,10 @@ export function bestVenueMatch(
     .sort((a, b) => b.score - a.score)[0];
 }
 
-/** Resolve venues against the API, returning resolved entries with IDs when found. */
+/**
+ * Resolve venues against the API, returning resolved entries with IDs when
+ * found. Throws a LookupError when a search fails.
+ */
 export async function resolveVenues(
   client: APIClient,
   venues: ShowVenueInput[],
@@ -372,44 +372,35 @@ export async function resolveVenues(
   const resolved: ResolvedVenue[] = [];
 
   for (const venue of venues) {
-    try {
-      const best = bestVenueMatch(venue.name, await searchVenuesByName(client, venue.name));
+    const results = await lookup(`venue "${venue.name}"`, () => searchVenuesByName(client, venue.name));
+    const best = bestVenueMatch(venue.name, results);
 
-      if (best) {
-        resolved.push({
-          id: best.id,
-          name: best.name,
-          city: venue.city,
-          state: venue.state,
-          address: venue.address,
-          timezone:
-            typeof best.timezone === "string" ? best.timezone : undefined,
-          matchedState:
-            typeof best.state === "string" ? best.state : undefined,
-          ...planVenueAddress(
-            venue.address,
-            { city: venue.city, state: venue.state },
-            {
-              verified: best.verified,
-              address: best.address,
-              city: best.city,
-              state: best.state,
-              exactName: best.score === 1,
-            },
-          ),
-          status: "existing",
-          confidence: best.score,
-        });
-      } else {
-        resolved.push({
-          name: venue.name,
-          city: venue.city,
-          state: venue.state,
-          address: venue.address,
-          status: "new",
-        });
-      }
-    } catch {
+    if (best) {
+      resolved.push({
+        id: best.id,
+        name: best.name,
+        city: venue.city,
+        state: venue.state,
+        address: venue.address,
+        timezone:
+          typeof best.timezone === "string" ? best.timezone : undefined,
+        matchedState:
+          typeof best.state === "string" ? best.state : undefined,
+        ...planVenueAddress(
+          venue.address,
+          { city: venue.city, state: venue.state },
+          {
+            verified: best.verified,
+            address: best.address,
+            city: best.city,
+            state: best.state,
+            exactName: best.score === 1,
+          },
+        ),
+        status: "existing",
+        confidence: best.score,
+      });
+    } else {
       resolved.push({
         name: venue.name,
         city: venue.city,
@@ -743,6 +734,45 @@ export async function backfillShowTimes(
   return { fill, startsDisagree };
 }
 
+/**
+ * Resolve a valid show's artists and venues and check whether it exists.
+ * Throws a LookupError when any of those reads fails.
+ */
+async function planShow(client: APIClient, show: ShowInput): Promise<ShowPlan> {
+  const artists = await resolveArtists(client, show.artists);
+  const venues = await resolveVenues(client, show.venues);
+
+  // Check for duplicate shows (same date + venue + overlapping artist)
+  const resolvedVenueIds = venues.filter((v) => v.id !== undefined).map((v) => v.id!);
+  const resolvedArtistIds = artists.filter((a) => a.id !== undefined).map((a) => a.id!);
+  const resolvedArtistNames = artists.map((a) => a.name);
+
+  // The dedup window and the instant this show will be written at must be
+  // read in ONE zone, or the window brackets a day the row does not land on
+  // and the duplicate is missed. `venueZone` is that one source; see its doc
+  // for why a matched venue's own row wins over the state the batch claimed.
+  const zone = venueZone(venues, show);
+
+  const duplicate = await checkShowDuplicate(
+    client,
+    show.event_date,
+    resolvedVenueIds,
+    resolvedArtistIds,
+    resolvedArtistNames,
+    zone.state,
+    zone.timezone,
+  );
+
+  return {
+    input: show,
+    artists,
+    venues,
+    valid: true,
+    errors: [],
+    duplicate,
+  };
+}
+
 /** Main entry point: validate, resolve, preview, and optionally submit shows. */
 export async function submitShows(
   client: APIClient,
@@ -769,39 +799,18 @@ export async function submitShows(
       continue;
     }
 
-    // Resolve artists and venues against API
-    const artists = await resolveArtists(client, show.artists);
-    const venues = await resolveVenues(client, show.venues);
-
-    // Check for duplicate shows (same date + venue + overlapping artist)
-    const resolvedVenueIds = venues.filter((v) => v.id !== undefined).map((v) => v.id!);
-    const resolvedArtistIds = artists.filter((a) => a.id !== undefined).map((a) => a.id!);
-    const resolvedArtistNames = artists.map((a) => a.name);
-
-    // The dedup window and the instant this show will be written at must be
-    // read in ONE zone, or the window brackets a day the row does not land on
-    // and the duplicate is missed. `venueZone` is that one source; see its doc
-    // for why a matched venue's own row wins over the state the batch claimed.
-    const zone = venueZone(venues, show);
-
-    const duplicate = await checkShowDuplicate(
-      client,
-      show.event_date,
-      resolvedVenueIds,
-      resolvedArtistIds,
-      resolvedArtistNames,
-      zone.state,
-      zone.timezone,
-    );
-
-    plans.push({
-      input: show,
-      artists,
-      venues,
-      valid: true,
-      errors: [],
-      duplicate,
-    });
+    try {
+      plans.push(await planShow(client, show));
+    } catch (err) {
+      plans.push({
+        input: show,
+        artists: [],
+        venues: [],
+        valid: false,
+        errors: [lookupFailure(err)],
+        lookupFailed: true,
+      });
+    }
   }
 
   // 2a. The far-future bound refuses here, in the plan, before any write; the
@@ -835,11 +844,15 @@ export async function submitShows(
   // 5. Summary
   const duplicatePlans = validPlans.filter((p) => p.duplicate?.isDuplicate);
   const creatablePlans = validPlans.filter((p) => !p.duplicate?.isDuplicate);
-  const invalidCount = plans.length - validPlans.length;
+  const lookupFailed = plans.filter((p) => p.lookupFailed).length;
+  const invalidCount = plans.length - validPlans.length - lookupFailed;
   const duplicateCount = duplicatePlans.length;
 
   if (invalidCount > 0) {
     display.warn(`${invalidCount} show${invalidCount !== 1 ? "s" : ""} failed validation and will be skipped.`);
+  }
+  if (lookupFailed > 0) {
+    display.error(`${lookupFailed} show${lookupFailed !== 1 ? "s" : ""} could not be looked up and will not be submitted. Run them again.`);
   }
 
   let backfillFailed = 0;
@@ -888,12 +901,12 @@ export async function submitShows(
 
   if (creatablePlans.length === 0 && duplicateCount === 0) {
     display.error("No valid shows to submit.");
-    return { plans, created: 0, failed: 0, skipped: plans.length, backfillFailed };
+    return { plans, created: 0, failed: lookupFailed, skipped: invalidCount, backfillFailed };
   }
 
   if (creatablePlans.length === 0) {
     display.info(`All ${duplicateCount} valid show${duplicateCount !== 1 ? "s" : ""} already exist. Nothing to create.`);
-    return { plans, created: 0, failed: 0, skipped: invalidCount + duplicateCount, backfillFailed };
+    return { plans, created: 0, failed: lookupFailed, skipped: invalidCount + duplicateCount, backfillFailed };
   }
 
   // 5. Submit if confirmed
@@ -902,11 +915,11 @@ export async function submitShows(
     // Report would-be-creates under `created` so the batch summary mirrors the
     // confirmed-run accounting and the other entity types (artists/venues/...);
     // only genuinely existing (duplicate) or invalid shows count as skipped.
-    return { plans, created: creatablePlans.length, failed: 0, skipped: invalidCount + duplicateCount, backfillFailed };
+    return { plans, created: creatablePlans.length, failed: lookupFailed, skipped: invalidCount + duplicateCount, backfillFailed };
   }
 
   let created = 0;
-  let failed = 0;
+  let failed = lookupFailed;
 
   for (const plan of creatablePlans) {
     const payload = buildShowPayload(plan);
@@ -1139,7 +1152,7 @@ function displayPreview(plans: ShowPlan[], resolvedTags?: ResolvedTag[][]): void
     const idx = plans.length > 1 ? ` [${i + 1}/${plans.length}]` : "";
 
     if (!plan.valid) {
-      display.header(`Show${idx}: INVALID`);
+      display.header(`Show${idx}: ${plan.lookupFailed ? "ERROR" : "INVALID"}`);
       for (const err of plan.errors) {
         display.error(err);
       }

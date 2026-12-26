@@ -203,6 +203,12 @@ export class TagResolver {
     };
   }
 
+  /**
+   * A failed search reads as "no matches", unlike every other lookup. The
+   * answer decides only what the preview prints and whether POST /tags is
+   * tried first; the API resolves the name again when the tag is applied and
+   * creates it only when it does not exist.
+   */
   private async searchTags(query: string): Promise<APITag[]> {
     try {
       const result = await this.client.get<{ tags: APITag[] }>(

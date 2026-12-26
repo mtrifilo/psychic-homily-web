@@ -2,6 +2,7 @@ import type { APIClient } from "./api";
 import type { EntityType } from "./types";
 import { resolveVenueTimezone, localTimeToUTC } from "./timezone";
 import * as display from "./display";
+import { lookup } from "./lookup";
 import { readEventDate } from "./showTimes";
 
 export type MatchResult = "exact" | "fuzzy" | "none";
@@ -657,6 +658,8 @@ function findBestMatch(
  * 2. Calls the appropriate search endpoint via the API client
  * 3. Fuzzy-matches results against the proposed entity
  * 4. If a match is found, compares all fields to classify the action
+ *
+ * Throws a LookupError when the search fails.
  */
 export async function checkDuplicate(
   client: APIClient,
@@ -678,31 +681,16 @@ export async function checkDuplicate(
   const name = getEntityName(entityType, proposed);
   if (!name) return noMatch;
 
-  let results: EntitySearchResult[];
-  try {
-    switch (entityType) {
-      case "artist":
-        results = await searchArtists(client, name);
-        break;
-      case "venue":
-        results = await searchVenues(client, name);
-        break;
-      case "release":
-        results = await searchReleases(client, name);
-        break;
-      case "label":
-        results = await searchLabels(client, name);
-        break;
-      case "festival":
-        results = await searchFestivals(client, name);
-        break;
-      default:
-        return noMatch;
-    }
-  } catch {
-    // If search fails, default to create
-    return noMatch;
-  }
+  const search = {
+    artist: searchArtists,
+    venue: searchVenues,
+    release: searchReleases,
+    label: searchLabels,
+    festival: searchFestivals,
+  }[entityType];
+  if (!search) return noMatch;
+
+  const results = await lookup(`${entityType} "${name}"`, () => search(client, name));
 
   const best = findBestMatch(entityType, proposed, results);
   if (!best) return noMatch;
@@ -845,7 +833,8 @@ export function showDedupWindow(
  * Requires at least one resolved venue ID and one resolved artist ID/name to check.
  * `timezone` (the matched venue's IANA zone) and `state` (its fallback) align
  * the query window with the venue-timezone normalization applied when the show
- * is created. Pass the same pair the writer will.
+ * is created. Pass the same pair the writer will. Throws a LookupError when a
+ * read fails.
  */
 export async function checkShowDuplicate(
   client: APIClient,
@@ -864,74 +853,69 @@ export async function checkShowDuplicate(
   // Need at least one artist identifier to compare
   if (resolvedArtistIds.length === 0 && resolvedArtistNames.length === 0) return noMatch;
 
-  try {
-    // Query shows across the venue-local calendar day (converted to UTC) so the
-    // window matches how event_date is stored. See showDedupWindow.
-    const { fromDate, toDate } = showDedupWindow(eventDate, state, timezone);
+  // Query shows across the venue-local calendar day (converted to UTC) so the
+  // window matches how event_date is stored. See showDedupWindow.
+  const { fromDate, toDate } = showDedupWindow(eventDate, state, timezone);
 
-    // `/shows` answers with an ENVELOPE, `{shows, total, limit, offset}`, and
-    // pages at 50 by default. Reading it as a bare array yielded [] on every
-    // call, so this check reported "not a duplicate" for every show ever put
-    // through it and the 422 from the backend's unique key was the only thing
-    // catching a re-ingest. Both shapes are accepted here because the bare-array
-    // reading is what the code has always claimed the endpoint returns.
-    //
-    // Paging matters as much as the shape: a busy venue-local day easily
-    // exceeds one page, and the duplicate is as likely to be on page two.
-    const shows: ShowResponseForDedup[] = [];
-    let scanTruncated = false;
-    const pageSize = 200;
-    for (let offset = 0; offset < DEDUP_SCAN_CAP; offset += pageSize) {
-      const result = await client.get<
-        ShowResponseForDedup[] | { shows?: ShowResponseForDedup[]; total?: number }
-      >("/shows", {
+  // `/shows` answers with an ENVELOPE, `{shows, total, limit, offset}`, and
+  // pages at 50 by default. Reading it as a bare array yielded [] on every
+  // call, so this check reported "not a duplicate" for every show ever put
+  // through it and the 422 from the backend's unique key was the only thing
+  // catching a re-ingest. Both shapes are accepted here because the bare-array
+  // reading is what the code has always claimed the endpoint returns.
+  //
+  // Paging matters as much as the shape: a busy venue-local day easily
+  // exceeds one page, and the duplicate is as likely to be on page two.
+  const shows: ShowResponseForDedup[] = [];
+  let scanTruncated = false;
+  const pageSize = 200;
+  for (let offset = 0; offset < DEDUP_SCAN_CAP; offset += pageSize) {
+    const result = await lookup(`existing shows on ${eventDate}`, () =>
+      client.get<ShowResponseForDedup[] | { shows?: ShowResponseForDedup[]; total?: number }>("/shows", {
         from_date: fromDate,
         to_date: toDate,
         limit: String(pageSize),
         offset: String(offset),
-      });
+      }),
+    );
 
-      const page = Array.isArray(result) ? result : (result?.shows ?? []);
-      shows.push(...page);
-      if (page.length < pageSize) break;
-      scanTruncated = offset + pageSize >= DEDUP_SCAN_CAP;
+    const page = Array.isArray(result) ? result : (result?.shows ?? []);
+    shows.push(...page);
+    if (page.length < pageSize) break;
+    scanTruncated = offset + pageSize >= DEDUP_SCAN_CAP;
+  }
+
+  if (scanTruncated) {
+    // Say it rather than return a quiet "no duplicate": the caller would
+    // create a show the backend then refuses on its unique key, and the
+    // operator would have no way to tell that from a genuinely new show.
+    display.warn(
+      `Duplicate check read the first ${DEDUP_SCAN_CAP} shows in this date window and stopped; a duplicate beyond that was not seen.`,
+    );
+  }
+
+  for (const show of shows) {
+    // Check if any venue matches
+    const showVenueIds = (show.venues || []).map((v) => v.id);
+    const venueOverlap = resolvedVenueIds.some((vid) => showVenueIds.includes(vid));
+    if (!venueOverlap) continue;
+
+    // Check if any artist matches (by ID or fuzzy name)
+    const showArtistIds = (show.artists || []).map((a) => a.id);
+    const showArtistNames = (show.artists || []).map((a) => a.name);
+
+    const artistIdOverlap = resolvedArtistIds.some((aid) => showArtistIds.includes(aid));
+    const artistNameOverlap = resolvedArtistNames.some((name) =>
+      showArtistNames.some((existingName) => similarityScore(name, existingName) >= 0.7),
+    );
+
+    if (artistIdOverlap || artistNameOverlap) {
+      return {
+        isDuplicate: true,
+        existingShowId: show.id,
+        existingShowSlug: show.slug,
+      };
     }
-
-    if (scanTruncated) {
-      // Say it rather than return a quiet "no duplicate": the caller would
-      // create a show the backend then refuses on its unique key, and the
-      // operator would have no way to tell that from a genuinely new show.
-      display.warn(
-        `Duplicate check read the first ${DEDUP_SCAN_CAP} shows in this date window and stopped; a duplicate beyond that was not seen.`,
-      );
-    }
-
-    for (const show of shows) {
-      // Check if any venue matches
-      const showVenueIds = (show.venues || []).map((v) => v.id);
-      const venueOverlap = resolvedVenueIds.some((vid) => showVenueIds.includes(vid));
-      if (!venueOverlap) continue;
-
-      // Check if any artist matches (by ID or fuzzy name)
-      const showArtistIds = (show.artists || []).map((a) => a.id);
-      const showArtistNames = (show.artists || []).map((a) => a.name);
-
-      const artistIdOverlap = resolvedArtistIds.some((aid) => showArtistIds.includes(aid));
-      const artistNameOverlap = resolvedArtistNames.some((name) =>
-        showArtistNames.some((existingName) => similarityScore(name, existingName) >= 0.7),
-      );
-
-      if (artistIdOverlap || artistNameOverlap) {
-        return {
-          isDuplicate: true,
-          existingShowId: show.id,
-          existingShowSlug: show.slug,
-        };
-      }
-    }
-  } catch {
-    // If the search fails, don't block creation
-    return noMatch;
   }
 
   return noMatch;

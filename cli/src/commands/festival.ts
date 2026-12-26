@@ -3,6 +3,7 @@ import type { EnvironmentConfig } from "../lib/types";
 import * as display from "../lib/display";
 import { green, yellow, gray, dim, cyan } from "../lib/ansi";
 import { similarityScore } from "../lib/duplicates";
+import { LookupError, lookup, lookupFailure } from "../lib/lookup";
 import {
   BILLING_TIER_VOCABULARY,
   isValidBillingTier,
@@ -37,12 +38,13 @@ export interface ArtistUnlinkResult {
 /**
  * Resolve an artist name to an ID via GET /artists/search.
  * Returns the best match's ID and confidence score, or null if not found.
+ * Throws a LookupError when the search fails.
  */
 export async function resolveArtistId(
   client: APIClient,
   name: string,
 ): Promise<{ id: number; name: string; confidence: number } | null> {
-  try {
+  return lookup(`artist "${name}"`, async () => {
     const result = await client.get<{
       artists: Array<{ id: number; name: string; slug: string }>;
     }>("/artists/search", { q: name });
@@ -66,14 +68,13 @@ export async function resolveArtistId(
     }
 
     return null;
-  } catch {
-    return null;
-  }
+  });
 }
 
 /**
  * Resolve a festival slug or numeric ID to a festival object via the API.
- * Returns { id, name, slug, lineup_order } or null if not found.
+ * Returns { id, name, slug, lineup_order } or null if not found. Throws a
+ * LookupError on any failure but a 404.
  */
 export async function resolveFestival(
   client: APIClient,
@@ -96,8 +97,9 @@ export async function resolveFestival(
       };
     }
     return null;
-  } catch {
-    return null;
+  } catch (err) {
+    if (err instanceof APIError && err.status === 404) return null;
+    throw new LookupError(`festival "${festivalRef}"`, err);
   }
 }
 
@@ -177,7 +179,7 @@ export function parseArtistInput(jsonStr: string): FestivalArtistInput[] {
  * @param artists - Array of artist inputs to link
  * @param env - API environment config
  * @param options - Options: confirm (execute), replace (clear existing first)
- * @returns Array of link results
+ * @returns Array of link results; a dry run returns only its failed lookups
  */
 export async function linkArtistsToFestival(
   festivalRef: string,
@@ -190,7 +192,14 @@ export async function linkArtistsToFestival(
 
   // --- Step 1: Resolve festival ---
   display.header("Resolving festival...");
-  const festival = await resolveFestival(client, festivalRef);
+  let festival: Awaited<ReturnType<typeof resolveFestival>>;
+  try {
+    festival = await resolveFestival(client, festivalRef);
+  } catch (err) {
+    const message = lookupFailure(err);
+    display.error(message);
+    return [{ name: festivalRef, action: "error", error: message }];
+  }
   if (!festival) {
     display.error(`Festival "${festivalRef}" not found.`);
     return [];
@@ -222,8 +231,21 @@ export async function linkArtistsToFestival(
   }> = [];
 
   for (const artist of artists) {
-    const match = artist.text_only ? null : await resolveArtistId(client, artist.name);
-    resolutions.push({ input: artist, resolved: match });
+    try {
+      const match = artist.text_only ? null : await resolveArtistId(client, artist.name);
+      resolutions.push({ input: artist, resolved: match });
+    } catch (err) {
+      const message = lookupFailure(err);
+      display.error(message);
+      results.push({ name: artist.name, action: "error", error: message });
+    }
+  }
+  const lookupErrors = results.length;
+
+  // A replace without these acts would take them off the lineup.
+  if (options.replace && lookupErrors > 0) {
+    display.error(`Not replacing the lineup: ${lookupErrors} artist lookup(s) failed, nothing changed. Run the command again.`);
+    return results;
   }
 
   // Two spellings can resolve to one artist, which the check by name misses.
@@ -297,6 +319,7 @@ export async function linkArtistsToFestival(
   const parts: string[] = [];
   if (linkCount > 0) parts.push(green(`${linkCount} to link`));
   if (notFoundCount > 0) parts.push(yellow(`${notFoundCount} not found`));
+  if (lookupErrors > 0) parts.push(`${lookupErrors} error(s)`);
   display.info(`Summary: ${parts.join(", ")}`);
 
   // The API appends an act with no position without reading its set time. A
@@ -315,7 +338,7 @@ export async function linkArtistsToFestival(
   // --- Step 6: Execute (if --confirm) ---
   if (!options.confirm) {
     display.warn("Dry run. Pass --confirm to execute.");
-    return [];
+    return results;
   }
 
   // Replace: remove all existing artists first
@@ -408,7 +431,14 @@ export async function unlinkArtistFromFestival(
 
   // --- Step 1: Resolve festival ---
   display.header("Resolving festival...");
-  const festival = await resolveFestival(client, festivalRef);
+  let festival: Awaited<ReturnType<typeof resolveFestival>>;
+  try {
+    festival = await resolveFestival(client, festivalRef);
+  } catch (err) {
+    const message = lookupFailure(err);
+    display.error(message);
+    return { name: artistRef, action: "error", error: message };
+  }
   if (!festival) {
     display.error(`Festival "${festivalRef}" not found.`);
     return { name: artistRef, action: "not_found" };
@@ -424,7 +454,13 @@ export async function unlinkArtistFromFestival(
     resolved = { id: numericId, name: `ID:${numericId}`, confidence: 1.0 };
     display.info(`Using artist ID: ${numericId}`);
   } else {
-    resolved = await resolveArtistId(client, artistRef);
+    try {
+      resolved = await resolveArtistId(client, artistRef);
+    } catch (err) {
+      const message = lookupFailure(err);
+      display.error(message);
+      return { name: artistRef, action: "error", error: message };
+    }
   }
 
   // --- Step 3: Find the act's lineup rows and preview ---

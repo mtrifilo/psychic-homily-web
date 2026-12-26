@@ -409,8 +409,24 @@ describe("APIClient retries", () => {
   });
 
   test("verifyAuth does not blame the token for a page that is not the API's", async () => {
-    script(() => new Response("<html></html>"));
+    script(() => Response.json({}));
     expect(((await failure(makeClient().verifyAuth())) as Error).message).toContain("API URL");
+    script(() => new Response("<html></html>"));
+    expect(((await failure(makeClient().verifyAuth())) as Error).message).toContain("not JSON");
+  });
+
+  test("a 2xx answer that is not JSON throws, for a read and for a write", async () => {
+    script(() => new Response("<html></html>"));
+    expect(((await failure(makeClient().get("/artists/search"))) as Error).message).toBe(
+      "GET api.test/artists/search answered 200 with a body that is not JSON",
+    );
+    expect(((await failure(makeClient().post("/shows", {}))) as Error).message).toContain("not JSON");
+  });
+
+  test("an empty 2xx body is an answer to a write but not to a read", async () => {
+    script(() => new Response(null, { status: 204 }));
+    expect(await makeClient().delete<object>("/shows/7")).toEqual({});
+    expect(((await failure(makeClient().get("/shows/7"))) as Error).message).toContain("not JSON");
   });
 
   test("verifyAuth throws when the server cannot be reached or fails", async () => {
