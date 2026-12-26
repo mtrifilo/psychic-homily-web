@@ -6,8 +6,8 @@ import { GEO_CACHE_KEY } from '../lib/geo-client'
 /**
  * Evidence is published, so no page of the driver may learn where the computer
  * running it is. The app has one source for that, GET /api/geo (Vercel's
- * network lookup, echoed to the page), and the browser has one, its time zone.
- * Both are fixed here for every context, so whatever the app derives from them
+ * network lookup, echoed to the page), and the browser has two, its time zone
+ * and its language. All are fixed here for every context, so whatever the app derives from them
  * (the city chip, headings, the shows listed, links, saved state) follows the
  * test location. The page never holds the real place, so nothing has to be
  * found and masked.
@@ -26,7 +26,7 @@ export const TEST_PLACE = { city: 'Tucson', state: 'AZ' } as const
 export const TEST_PLACE_LABEL = `${TEST_PLACE.city}, ${TEST_PLACE.state}`
 
 /** Options every browser context of the driver is created with. */
-export const TEST_LOCATION_OPTIONS: BrowserContextOptions = { timezoneId: 'America/Phoenix' }
+export const TEST_LOCATION_OPTIONS: BrowserContextOptions = { timezoneId: 'America/Phoenix', locale: 'en-US' }
 
 /**
  * No coordinates on purpose: with them the app falls back to the nearest city
@@ -46,8 +46,10 @@ export async function pinLocation(context: Pick<BrowserContext, 'route'>): Promi
 }
 
 const LOCATION_PHRASE = /from your location/i
-// The two wordings the app has: the city filters' and the venue directory's.
-const TEST_LINE = new RegExp(`Showing ${TEST_PLACE_LABEL} (?:\\(from your location\\)|from your location)`, 'gi')
+// The two wordings the app has: the city filters' (GeoDefaultAffordance), which
+// a facts file may hold cut just before its closing bracket, and the venue
+// directory's (VenueList).
+const TEST_LINE = new RegExp(`Showing ${TEST_PLACE_LABEL} (?:\\(from your location(?:\\)|\\.\\.\\.)|from your location)`, 'gi')
 
 /**
  * Whether text says the visitor was placed anywhere but the test location. The
@@ -107,32 +109,57 @@ function* observedStrings(value: unknown): Generator<string> {
   }
 }
 
-function factsProblem(text: string): string | null {
-  let facts: { testLocation?: unknown; runs?: { strayPlace?: unknown }[] }
-  try {
-    facts = JSON.parse(text)
-  } catch {
-    return 'it cannot be read'
-  }
+interface RecordedFacts {
+  testLocation?: unknown
+  runs?: { strayPlace?: unknown; screenshots?: string[]; video?: string | null }[]
+}
+
+function factsProblem(facts: RecordedFacts): string | null {
   // Evidence of a driver without the fixed location may show the real place
   // in a heading, a link or a picture and never say so in the line.
-  if (facts?.testLocation !== TEST_PLACE_LABEL) return `it was not made at the test location (${TEST_PLACE_LABEL})`
-  if (facts.runs?.some(r => r.strayPlace !== false) || [...observedStrings(facts)].some(hasStrayPlace)) {
+  if (facts.testLocation !== TEST_PLACE_LABEL) return `it was not made at the test location (${TEST_PLACE_LABEL})`
+  if (!Array.isArray(facts.runs) || !facts.runs.length) return 'it records no run'
+  if (facts.runs.some(r => r.strayPlace !== false) || [...observedStrings(facts)].some(hasStrayPlace)) {
     return `a page named a place other than the test location (${TEST_PLACE_LABEL}) as the visitor's`
   }
   return null
 }
 
+const FACTS_FILE = 'facts.json'
+
 /**
- * Why the evidence in dir must not be published, one line per facts file; the
- * place itself is never repeated. A folder without a facts file is refused:
- * its screenshots cannot be vouched for.
+ * Why the evidence in dir must not be published, one line per problem; the
+ * place itself is never repeated. Every file must be a facts file of the
+ * driver or a picture or video that a run in one of them recorded: anything
+ * else was checked by nobody. A facts file named `<prefix>facts.json` records
+ * files of the same prefix.
  */
 export function publishProblems(dir: string): string[] {
-  const files = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('facts.json')) : []
-  if (!files.length) return ['no facts file, so nothing says which location its screenshots show']
-  return files.flatMap(f => {
-    const problem = factsProblem(readFileSync(join(dir, f), 'utf8'))
-    return problem ? [`${f}: ${problem}`] : []
-  })
+  const files = existsSync(dir) ? readdirSync(dir) : []
+  const factsFiles = files.filter(f => f.endsWith(FACTS_FILE))
+  if (!factsFiles.length) return ['no facts file, so nothing says which location its screenshots show']
+  const recorded = new Set(factsFiles)
+  const problems: string[] = []
+  for (const f of factsFiles) {
+    let facts: RecordedFacts | null
+    try {
+      facts = JSON.parse(readFileSync(join(dir, f), 'utf8'))
+    } catch {
+      facts = null
+    }
+    if (!facts) {
+      problems.push(`${f}: it cannot be read`)
+      continue
+    }
+    const problem = factsProblem(facts)
+    if (problem) {
+      problems.push(`${f}: ${problem}`)
+      continue
+    }
+    const prefix = f.slice(0, -FACTS_FILE.length)
+    for (const run of facts.runs!) for (const name of [...(run.screenshots ?? []), run.video]) if (name) recorded.add(prefix + name)
+  }
+  // With a refused facts file, its pictures are unrecorded for that reason.
+  if (!problems.length) problems.push(...files.filter(f => !recorded.has(f)).map(f => `${f}: no run in the facts recorded it`))
+  return problems
 }
