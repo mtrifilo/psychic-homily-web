@@ -818,14 +818,17 @@ export async function setShowTicketLink(
 
   display.info(`Show: "${show.title || "(untitled)"}" (ID: ${show.id}, slug: ${show.slug})`);
   display.info(`Ticket link: ${show.ticket_url || "(none)"}`);
-  display.info(`Shown on the page now: ${show.show_ticket_link ? "yes" : "no"}`);
+  display.info(`Admin approval now: ${show.show_ticket_link ? "yes" : "no"}`);
+  display.info(
+    "A past, cancelled or sold-out show never links its tickets; a free show or a paid link does without approval.",
+  );
 
   if (value && !show.ticket_url) {
     display.error("This show has no ticket link to show.");
     return false;
   }
   if (!confirm) {
-    display.warn(`Dry run: would turn the link ${state}. Pass --confirm to execute.`);
+    display.warn(`Dry run: would turn the approval ${state}. Pass --confirm to execute.`);
     return true;
   }
 
@@ -834,7 +837,7 @@ export async function setShowTicketLink(
       `/admin/shows/${show.id}/ticket-link`,
       value ? { value, ticket_url: show.ticket_url } : { value },
     );
-    display.success(`Ticket link is ${state}.`);
+    display.success(`Ticket link approval is ${state}.`);
     return true;
   } catch (err) {
     display.error(

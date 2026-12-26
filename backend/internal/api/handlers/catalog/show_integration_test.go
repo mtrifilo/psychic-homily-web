@@ -1126,6 +1126,13 @@ func (s *ShowHandlerIntegrationSuite) TestSetShowTicketLink_LapsesWhenTheSubmitt
 	resp, err = s.handler.UpdateShowHandler(owner, edit)
 	s.Require().NoError(err)
 	s.False(resp.Body.ShowTicketLink)
+
+	approved := link
+	edit = &UpdateShowRequest{ShowID: showID}
+	edit.Body.TicketURL = &approved
+	resp, err = s.handler.UpdateShowHandler(owner, edit)
+	s.Require().NoError(err)
+	s.False(resp.Body.ShowTicketLink, "restoring the old link must not restore its approval")
 }
 
 // --- SetShowCancelledHandler ---

@@ -50,6 +50,7 @@ vi.mock('../hooks/useShows', () => ({
 const mockSetSoldOut = vi.fn()
 const mockSetCancelled = vi.fn()
 const mockSetTicketLink = vi.fn()
+let mockTicketLinkError: Error | null = null
 vi.mock('@/lib/hooks/admin/useAdminShows', () => ({
   useSetShowSoldOut: () => ({
     mutate: mockSetSoldOut,
@@ -62,6 +63,7 @@ vi.mock('@/lib/hooks/admin/useAdminShows', () => ({
   useSetShowTicketLink: () => ({
     mutate: mockSetTicketLink,
     isPending: false,
+    error: mockTicketLinkError,
   }),
 }))
 
@@ -897,6 +899,21 @@ describe('ShowDetail', () => {
         })
       })
 
+      it('prints the full address being approved', () => {
+        renderShow({ price: 15, ticket_url: link })
+        expect(screen.getByText(`Ticket link: ${link}`)).toBeInTheDocument()
+      })
+
+      it('says why a change was refused', () => {
+        mockTicketLinkError = new Error('The link changed')
+        try {
+          renderShow({ price: 15, ticket_url: link })
+          expect(screen.getByRole('alert')).toHaveTextContent('The link changed')
+        } finally {
+          mockTicketLinkError = null
+        }
+      })
+
       it('hides a link that is shown', async () => {
         renderShow({ price: 15, ticket_url: link, show_ticket_link: true })
         await userEvent.click(
@@ -907,6 +924,14 @@ describe('ShowDetail', () => {
           value: false,
           ticketUrl: link,
         })
+      })
+
+      it('is not offered where the approval would change nothing', () => {
+        // A free show links its ticket page without an approval.
+        renderShow({ price: 0, ticket_url: link, show_ticket_link: true })
+        expect(
+          screen.queryByRole('button', { name: /Ticket Link/ })
+        ).not.toBeInTheDocument()
       })
 
       it('is not offered when the show has no ticket link', () => {

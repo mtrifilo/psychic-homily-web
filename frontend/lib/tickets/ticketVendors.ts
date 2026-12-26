@@ -4,7 +4,7 @@
  * them is tagged once the site is an affiliate.
  *
  * The visible ticket surfaces name the vendor and link to it only when the
- * click is paid for; the `seller` name in the show's `MusicEvent` JSON-LD
+ * click is paid for, admission is free or an admin approved the link; the `seller` name in the show's `MusicEvent` JSON-LD
  * names the company without linking to it. They must not drift about who a
  * stored URL belongs to.
  *
@@ -13,7 +13,7 @@
  * ({@link ticketLink}), the paid-link test ({@link carriesOurAffiliateTag})
  * and the rule the visible surfaces render ({@link ticketOffer}). A call site
  * owns only its own POLICY: which refusals apply before there is anything to
- * offer, and whether admission is free.
+ * offer, whether admission is free, and whether an admin approved the link.
  *
  * {@link ticketLink} must stay TOTAL. Callers are not required to repair
  * first, and `show.ticket_url` is open contribution that publishes without
@@ -704,7 +704,7 @@ export function carriesOurAffiliateTag(link: TicketLink): boolean {
  *
  * THE paid-referral rule, and the reason it lives here rather than on either
  * surface: an outbound vendor anchor renders only when the click is paid for,
- * so a vendor with no affiliate entry, a network with no partner ID
+ * or one of the two exemptions below applies. Otherwise a vendor with no affiliate entry, a network with no partner ID
  * configured, and a URL carrying a tag somebody else planted all render as
  * the vendor's NAME instead of a link. The show page and the festival page
  * both call this, so the rule cannot have two answers.

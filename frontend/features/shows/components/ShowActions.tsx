@@ -24,11 +24,14 @@ interface ShowActionsProps {
   onToggleCancelled: () => void
   /**
    * Show or hide the ticket link. Absent when there is nothing to decide: the
-   * viewer is not an admin, or the page has no withheld link to show.
+   * viewer is not an admin, or the approval would not change whether the page
+   * links the ticket.
    */
   onToggleTicketLink?: () => void
   /** Pending state of the ticket-link mutation. */
   isTicketLinkPending: boolean
+  /** Why the last ticket-link change was refused, or null. */
+  ticketLinkError: string | null
   /** Pending state of the sold-out mutation. */
   isSoldOutPending: boolean
   /** Pending state of the cancelled mutation. */
@@ -37,14 +40,14 @@ interface ShowActionsProps {
 
 /**
  * ShowDetail-specific ADMIN/OWNER action cluster: edit, delete, and the
- * status toggles (Mark Sold Out / Mark Cancelled). Moderation chrome only:
+ * toggles (sold out, cancelled, and for an admin the ticket link). Moderation chrome only:
  * the public verbs are the header's THIS SHOW row (ShowActionRows) and the
  * provenance line's [Report issue].
  *
- * Returned as two sibling groups (edit/delete, then the toggles) so the
- * CALLER lays them out. The show header's ADMIN row sets them on one
- * wrapping line after its label, as the option B frame draws all four
- * buttons; at a narrow width the toggles wrap under edit/delete as a group.
+ * Returned as sibling groups (edit/delete, the toggles, then the ticket link's
+ * address when there is one to decide on) so the CALLER lays them out. The
+ * show header's ADMIN row sets the buttons on one wrapping line after its
+ * label; at a narrow width the toggles wrap under edit/delete as a group.
  */
 export function ShowActions({
   show,
@@ -58,6 +61,7 @@ export function ShowActions({
   onToggleCancelled,
   onToggleTicketLink,
   isTicketLinkPending,
+  ticketLinkError,
   isSoldOutPending,
   isCancelledPending,
 }: ShowActionsProps) {
@@ -152,6 +156,19 @@ export function ShowActions({
               ) : null}
               {show.show_ticket_link ? 'Hide Ticket Link' : 'Show Ticket Link'}
             </Button>
+          )}
+        </div>
+      )}
+
+      {/* The approval covers this exact address, and the page itself prints only
+          the vendor's name, so the address is spelled out where it is approved. */}
+      {canManageStatus && onToggleTicketLink && (
+        <div className="w-full text-xs text-muted-foreground">
+          <p className="break-all">Ticket link: {show.ticket_url}</p>
+          {ticketLinkError && (
+            <p role="alert" className="mt-1 text-destructive">
+              {ticketLinkError}
+            </p>
           )}
         </div>
       )}

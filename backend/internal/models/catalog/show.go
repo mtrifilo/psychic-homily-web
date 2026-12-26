@@ -125,8 +125,8 @@ type Show struct {
 	TicketURL *string `json:"ticket_url,omitempty" gorm:"type:varchar(500)"`
 
 	// ApprovedTicketURL is the exact TicketURL an admin approved for display
-	// without a paid referral. Read it through ShowsTicketLink, never alone: it
-	// can name a link the show no longer carries.
+	// without a paid referral. A database trigger clears it whenever TicketURL
+	// changes. Read it through ShowsTicketLink.
 	ApprovedTicketURL *string `json:"-" gorm:"column:approved_ticket_url;type:varchar(500)"`
 
 	// Image URL (optional) — show flyer when distinct from associated

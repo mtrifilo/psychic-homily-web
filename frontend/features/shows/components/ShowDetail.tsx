@@ -155,13 +155,13 @@ export function ShowDetail({
     setCancelledMutation.mutate({ showId: show.id, value: !show.is_cancelled })
   }
 
-  // Offered only where it changes the page: a link that is withheld now, or one
-  // an earlier approval shows. A paid or free-show link needs no approval, and a
-  // past, cancelled or sold-out show offers no tickets.
-  const ticketOffer = show ? showTicketOffer(show, lifecycle) : null
-  const canToggleTicketLink =
-    isAdmin &&
-    (show?.show_ticket_link === true || ticketOffer?.linked === false)
+  // Asked of the show WITHOUT its approval, so the toggle appears only where the
+  // approval decides the link. A paid or free-show link needs none, and a past,
+  // cancelled or sold-out show offers no tickets.
+  const unapprovedOffer = show
+    ? showTicketOffer({ ...show, show_ticket_link: false }, lifecycle)
+    : null
+  const canToggleTicketLink = isAdmin && unapprovedOffer?.linked === false
 
   const handleToggleTicketLink = () => {
     if (!show) return
@@ -270,6 +270,7 @@ export function ShowDetail({
                     canToggleTicketLink ? handleToggleTicketLink : undefined
                   }
                   isTicketLinkPending={setTicketLinkMutation.isPending}
+                  ticketLinkError={setTicketLinkMutation.error?.message ?? null}
                   isSoldOutPending={setSoldOutMutation.isPending}
                   isCancelledPending={setCancelledMutation.isPending}
                 />
