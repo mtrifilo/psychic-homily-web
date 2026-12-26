@@ -398,21 +398,23 @@ func (s *TagService) UpdateTag(tagID uint, name *string, description *string, pa
 	return s.GetTag(tagID)
 }
 
-// DeleteTag deletes a tag and all associated data (cascaded by FK).
+// DeleteTag deletes a tag, its former slugs, and all associated data (cascaded
+// by FK).
 func (s *TagService) DeleteTag(tagID uint) error {
 	if s.db == nil {
 		return fmt.Errorf("database not initialized")
 	}
 
-	result := s.db.Delete(&catalogm.Tag{}, tagID)
-	if result.Error != nil {
-		return fmt.Errorf("failed to delete tag: %w", result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return apperrors.ErrTagNotFound(tagID)
-	}
-
-	return nil
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		result := tx.Delete(&catalogm.Tag{}, tagID)
+		if result.Error != nil {
+			return fmt.Errorf("failed to delete tag: %w", result.Error)
+		}
+		if result.RowsAffected == 0 {
+			return apperrors.ErrTagNotFound(tagID)
+		}
+		return dropFormerSlugs(tx, entityTypeTag, tagID)
+	})
 }
 
 // ──────────────────────────────────────────────

@@ -494,7 +494,8 @@ func deleteDuplicateShows(tx *gorm.DB) error {
 	// It is NOT the only remaining stranding delete in this package, and saying so
 	// is the point of writing this down. RadioService.DeleteShow and
 	// RadioService.DeleteStation (radio.go) and TagService.DeleteTag plus the bulk
-	// delete in tag_low_quality.go are all still bare deletes, and 'radio_show',
+	// delete in tag_low_quality.go still sweep no inventoried table (the tag
+	// deletes drop their entity_former_slugs rows and nothing else), and 'radio_show',
 	// 'tag' and 'scene' are live user_bookmarks.entity_type values with no foreign
 	// key behind them. Those are outside the six-type vocabulary this sweep
 	// speaks, so each needs its own reference surface verified before it can be

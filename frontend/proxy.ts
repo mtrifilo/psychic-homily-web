@@ -621,8 +621,8 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
 
   // The probe of a family that keeps former slugs answers a former slug (one
   // the entity no longer answers at, after a slug change or a merge) with the
-  // entity's current slug; a live slug, and every other family, gets no header
-  // and is canonical as requested.
+  // entity's current slug; a live slug gets no header and is canonical as
+  // requested.
   return existenceCheck(request, buildCheckUrl(slug), {
     requireApiAuthoredNotFound: false,
     canonicalPath: formerSlugCanonicalPath(

@@ -180,13 +180,13 @@ func TestDeleteEntityRefsRejectsZeroID(t *testing.T) {
 	}
 }
 
-// The delete sweep accepts all six catalog entity types; the merge helpers must
-// still accept only the three that have a merge.
+// The delete sweep accepts the six types whose delete runs it; the merge helpers
+// must accept only the types that have a merge: three of those six, and tag.
 //
 // This is the pair of assertions that keeps widening the vocabulary for PSY-1868
 // from having quietly widened the merges' own fence, where an unsupported entity
 // type would make every re-point match zero rows and report success.
-func TestMergeableIsNarrowerThanValid(t *testing.T) {
+func TestMergeableIsNotValid(t *testing.T) {
 	for _, entity := range allPolymorphicEntityTypes {
 		if !entity.valid() {
 			t.Errorf("%s is in allPolymorphicEntityTypes but valid() rejects it", entity)
@@ -200,6 +200,15 @@ func TestMergeableIsNarrowerThanValid(t *testing.T) {
 		if got := entity.mergeable(); got != merges[entity] {
 			t.Errorf("%s.mergeable() = %v, want %v", entity, got, merges[entity])
 		}
+	}
+
+	// A tag has a merge, and its delete does not run the sweep, so it is
+	// mergeable without being one of the types the sweep accepts.
+	if !entityTypeTag.mergeable() {
+		t.Error("tag.mergeable() = false, so MergeTags cannot record the merged tag's address")
+	}
+	if entityTypeTag.valid() {
+		t.Error("tag.valid() = true, but no tag delete runs the sweep")
 	}
 
 	// And the merge helpers must actually gate on it. Reached through the helpers

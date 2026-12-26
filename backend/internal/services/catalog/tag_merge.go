@@ -139,6 +139,7 @@ func countVoteMovesBySign(db *gorm.DB, sourceID, targetID uint) (up, down int64,
 //   - Aliases on source are re-pointed to target. If an alias name collides
 //     with an alias already on the target, the existing target alias wins.
 //   - source.name becomes an alias on target. Collisions abort the merge.
+//   - The source's slug and its former slugs become former slugs of target.
 //   - is_official carries forward: if either source or target is official, the
 //     result is official (union semantics — safe default that never loses the
 //     official designation).
@@ -233,13 +234,23 @@ func (s *TagService) MergeTags(sourceID, targetID uint, actorUserID uint) (*cont
 			}
 		}
 
-		// 5. Delete source tag. FK cascades would normally zap child rows, but
+		// 5. The source's address, and every address it had before, lead to the
+		// target from here on.
+		if err := recordMergedAwaySlug(tx, entityTypeTag, target.ID, source.ID); err != nil {
+			return err
+		}
+		if _, _, err := repointEntityRefs(
+			tx, []entityRef{formerSlugRef}, entityTypeTag, target.ID, source.ID); err != nil {
+			return err
+		}
+
+		// 6. Delete source tag. FK cascades would normally zap child rows, but
 		// we've already moved everything off source; this is the final cleanup.
 		if err := tx.Delete(&catalogm.Tag{}, source.ID).Error; err != nil {
 			return fmt.Errorf("failed to delete source tag: %w", err)
 		}
 
-		// 6. Recompute target.usage_count from actual entity_tags — cheaper and
+		// 7. Recompute target.usage_count from actual entity_tags: cheaper and
 		// more reliable than arithmetic over movedEntityTags, which could drift
 		// if anything else touches the rows concurrently.
 		var count int64
@@ -247,7 +258,7 @@ func (s *TagService) MergeTags(sourceID, targetID uint, actorUserID uint) (*cont
 			return fmt.Errorf("failed to recount usage: %w", err)
 		}
 
-		// 7. Everything the merge changes on the target row, in one statement:
+		// 8. Everything the merge changes on the target row, in one statement:
 		// the recounted usage, the official flag carried forward when either tag
 		// was official, and each link column the target holds none of. A link
 		// column both tags answer for keeps the target's value; what that costs

@@ -106,6 +106,8 @@ func TestFormerSlugProbesCostNothingOnALiveSlug(t *testing.T) {
 		Name: "Probe Fest", Slug: festivalOld, SeriesSlug: festivalOld,
 		EditionYear: 2027, StartDate: "2027-06-04", EndDate: "2027-06-06",
 	})
+	tagOld, tagNew := names("tag")
+	seed("tags", tagOld, tagNew, &catalogm.Tag{Name: "Probe Tag", Slug: tagOld, Category: catalogm.TagCategoryGenre})
 
 	var mu sync.Mutex
 	var statements []string
@@ -122,6 +124,7 @@ func TestFormerSlugProbesCostNothingOnALiveSlug(t *testing.T) {
 		{"releases", releaseNew, releaseOld},
 		{"labels", labelNew, labelOld},
 		{"festivals", festivalNew, festivalOld},
+		{"tags", tagNew, tagOld},
 	} {
 		w, stmts := probeStatements(t, router, rec, "/entities/"+tc.prefix+"/"+tc.live+"/exists")
 		if w.Code != http.StatusOK || len(w.Header().Values("Canonical-Slug")) != 0 {
@@ -147,12 +150,6 @@ func TestFormerSlugProbesCostNothingOnALiveSlug(t *testing.T) {
 				tc.prefix, w.Code, len(stmts), stmts)
 		}
 		t.Logf("%s never-existed slug: %d statement(s)", tc.prefix, len(stmts))
-	}
-
-	// A family without former slugs pays nothing extra on a miss either.
-	w, stmts := probeStatements(t, router, rec, "/entities/tags/never-existed-tag/exists")
-	if w.Code != http.StatusNotFound || len(stmts) != 1 {
-		t.Errorf("tag miss = %d after %d statements, want 404 after 1", w.Code, len(stmts))
 	}
 
 	// The venue year archive's probe: a live slug runs what it always has and

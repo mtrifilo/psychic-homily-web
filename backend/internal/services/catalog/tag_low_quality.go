@@ -212,11 +212,17 @@ func (s *TagService) BulkActionLowQualityTags(action string, tagIDs []uint) (*co
 		}
 		result.Affected = res.RowsAffected
 	case BulkActionDelete:
-		res := s.db.Where("id IN ?", existingIDs).Delete(&catalogm.Tag{})
-		if res.Error != nil {
-			return nil, fmt.Errorf("failed to bulk delete tags: %w", res.Error)
+		err := s.db.Transaction(func(tx *gorm.DB) error {
+			res := tx.Where("id IN ?", existingIDs).Delete(&catalogm.Tag{})
+			if res.Error != nil {
+				return fmt.Errorf("failed to bulk delete tags: %w", res.Error)
+			}
+			result.Affected = res.RowsAffected
+			return dropFormerSlugs(tx, entityTypeTag, existingIDs...)
+		})
+		if err != nil {
+			return nil, err
 		}
-		result.Affected = res.RowsAffected
 	case BulkActionMarkOfficial:
 		res := s.db.Model(&catalogm.Tag{}).Where("id IN ?", existingIDs).Update("is_official", true)
 		if res.Error != nil {
