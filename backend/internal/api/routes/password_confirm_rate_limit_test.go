@@ -11,7 +11,7 @@ import (
 
 // POST /auth/change-password verifies the current password before setting the
 // new one and POST /auth/account/delete verifies it before deactivating the
-// account, so each answers "is this the password?" for whoever holds the
+// account, when the account has one, so each answers "is this the password?" for whoever holds the
 // session. These tests pin the budget they share, the escape hatch, and the two
 // properties that make the budget safe to add: it is not the public auth
 // counter, and an unauthenticated caller cannot spend it.

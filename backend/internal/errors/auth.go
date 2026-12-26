@@ -97,9 +97,10 @@ const (
 	// expired, already used by the other proof, or never issued to this
 	// browser. One code for all three, as with CodeOAuthSignupExpired.
 	CodeOAuthLinkPendingExpired = "OAUTH_LINK_PENDING_EXPIRED"
-	// CodeReauthRequired indicates that adding a credential to the account was
-	// refused because the request's session did not authenticate recently
-	// enough. Distinct from CodeUnauthorized: the caller IS the account owner
+	// CodeReauthRequired indicates that a change the session alone would
+	// authorize (adding a credential to the account, or deleting an account
+	// that has no password) was refused because the request's session did not
+	// authenticate recently enough. Distinct from CodeUnauthorized: the caller IS the account owner
 	// and the session IS valid, so a surface that reads this must offer a fresh
 	// sign-in rather than report a permission failure or clear the session.
 	CodeReauthRequired = "REAUTH_REQUIRED"
@@ -316,7 +317,8 @@ const (
 	// The refusal is about the age of the sign-in, not about permission, and
 	// the remedy is the one challenge every account shape holds. Names no
 	// particular operation: the same refusal answers a token mint, setting a
-	// password and a passkey registration.
+	// password, a passkey registration and deleting an account that has no
+	// password.
 	//
 	// The browser surfaces render REAUTH_REQUIRED_MESSAGE
 	// (frontend/lib/errors/authErrors.ts) rather than this string, so a copy
@@ -511,6 +513,12 @@ func ErrNoPasswordSet() *AuthError {
 // CodeValidationFailed refusal: the caller fixes it by choosing a shorter one.
 func ErrPasswordTooLong() *AuthError {
 	return ErrValidationFailed("Password is too long. Try a shorter one.")
+}
+
+// ErrPasswordRequired creates the refusal for an operation an account confirms
+// with its password when none was given (CodeValidationFailed).
+func ErrPasswordRequired() *AuthError {
+	return ErrValidationFailed("Password is required")
 }
 
 // ErrPasswordAlreadySet creates the refusal for setting a first password on an

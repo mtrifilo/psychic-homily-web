@@ -1206,6 +1206,43 @@ func (s *UserService) SoftDeleteAccount(userID uint, reason *string) error {
 		return fmt.Errorf("database not initialized")
 	}
 
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		return closeAccount(tx, userID, reason)
+	})
+}
+
+// SoftDeletePasswordlessAccount closes the account userID as SoftDeleteAccount
+// does, on the strength of the caller's session alone. The account and that
+// session are therefore judged under the row lock of the transaction that
+// writes (shared.CheckSessionAccount), and an account that holds a password by
+// then is refused with apperrors.ErrPasswordRequired: a concurrent SetPassword
+// either commits first and is seen here, or waits and finds the account
+// closed.
+func (s *UserService) SoftDeletePasswordlessAccount(userID uint, reason *string, sessionsValidAfter *time.Time) error {
+	if s.db == nil {
+		return fmt.Errorf("database not initialized")
+	}
+
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		// FOR UPDATE rather than shared.LockSessionAccount's FOR SHARE, as in
+		// SetPassword: this transaction writes the users row itself.
+		var account authm.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&account, userID).Error; err != nil {
+			return fmt.Errorf("failed to load user %d: %w", userID, err)
+		}
+		if err := shared.CheckSessionAccount(&account, sessionsValidAfter); err != nil {
+			return err
+		}
+		if account.HasPassword() {
+			return apperrors.ErrPasswordRequired()
+		}
+		return closeAccount(tx, userID, reason)
+	})
+}
+
+// closeAccount is the write SoftDeleteAccount describes, inside the caller's
+// transaction.
+func closeAccount(tx *gorm.DB, userID uint, reason *string) error {
 	now := time.Now()
 	updates := map[string]interface{}{
 		"is_active":  false,
@@ -1216,21 +1253,19 @@ func (s *UserService) SoftDeleteAccount(userID uint, reason *string) error {
 		updates["deletion_reason"] = *reason
 	}
 
-	return s.db.Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&authm.User{}).
-			Where("id = ?", userID).
-			Updates(updates)
+	result := tx.Model(&authm.User{}).
+		Where("id = ?", userID).
+		Updates(updates)
 
-		if result.Error != nil {
-			return fmt.Errorf("failed to soft delete user: %w", result.Error)
-		}
+	if result.Error != nil {
+		return fmt.Errorf("failed to soft delete user: %w", result.Error)
+	}
 
-		if result.RowsAffected == 0 {
-			return fmt.Errorf("user not found")
-		}
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("user not found")
+	}
 
-		return shared.RevokeAllSessions(tx, &authm.User{ID: userID}, now)
-	})
+	return shared.RevokeAllSessions(tx, &authm.User{ID: userID}, now)
 }
 
 // ExportUserData exports all user data in a portable JSON format

@@ -10508,8 +10508,8 @@ export interface components {
             slug: string;
         };
         DeleteAccountRequestBody: {
-            /** @description Current password for re-authentication */
-            password: string;
+            /** @description Current password. Required when the account has one; ignored when it has none, which needs a recent sign-in instead */
+            password?: string;
             /** @description Optional reason for leaving */
             reason?: string;
         };
@@ -23055,7 +23055,10 @@ export interface operations {
     "post-auth-account-delete": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                Origin?: string;
+                Referer?: string;
+            };
             path?: never;
             cookie?: never;
         };

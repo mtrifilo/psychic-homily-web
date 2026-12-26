@@ -1866,10 +1866,16 @@ func (h *AuthHandler) GetDeletionSummaryHandler(ctx context.Context, input *stru
 	return resp, nil
 }
 
-// DeleteAccountRequest represents a delete account request
+// DeleteAccountRequest is POST /auth/account/delete. Password is optional in
+// the schema because an account that has none has nothing to send; the handler
+// requires it of every account that has one. Origin and Referer are the
+// browser's account of where the request came from
+// (passwordlessDeletionRefusal).
 type DeleteAccountRequest struct {
-	Body struct {
-		Password string  `json:"password" doc:"Current password for re-authentication"`
+	Origin  string `header:"Origin"`
+	Referer string `header:"Referer"`
+	Body    struct {
+		Password string  `json:"password,omitempty" required:"false" doc:"Current password. Required when the account has one; ignored when it has none, which needs a recent sign-in instead"`
 		Reason   *string `json:"reason,omitempty" doc:"Optional reason for leaving"`
 	}
 }
@@ -1887,7 +1893,13 @@ type DeleteAccountResponse struct {
 	}
 }
 
-// DeleteAccountHandler handles account deletion requests
+// DeleteAccountHandler closes the signed-in account. What confirms it depends
+// on the account:
+//
+//   - one with a password: that password, however recently the session signed
+//     in, so a session alone never closes it
+//   - one without: a session that authenticated recently
+//     (passwordlessDeletionRefusal)
 func (h *AuthHandler) DeleteAccountHandler(ctx context.Context, input *DeleteAccountRequest) (*DeleteAccountResponse, error) {
 	resp := &DeleteAccountResponse{}
 	requestID := logger.GetRequestID(ctx)
@@ -1907,49 +1919,67 @@ func (h *AuthHandler) DeleteAccountHandler(ctx context.Context, input *DeleteAcc
 		"user_id", contextUser.ID,
 	)
 
-	// Check if user has a password set
-	if !contextUser.HasPassword() {
-		// OAuth-only user - would need email confirmation flow
-		// For now, return an error indicating they need to use email confirmation
-		logger.AuthWarn(ctx, "delete_account_no_password",
-			"user_id", contextUser.ID,
-		)
-		resp.Body.Success = false
-		resp.Body.Message = "OAuth users must confirm deletion via email. Please use the email confirmation option."
-		resp.Body.ErrorCode = autherrors.CodeValidationFailed
-		return resp, nil
+	var deleteErr error
+	if contextUser.HasPassword() {
+		// Validate password is provided
+		if input.Body.Password == "" {
+			logger.AuthWarn(ctx, "delete_account_no_password_provided",
+				"user_id", contextUser.ID,
+			)
+			authErr := autherrors.ErrPasswordRequired()
+			resp.Body.Success = false
+			resp.Body.Message = authErr.Message
+			resp.Body.ErrorCode = authErr.Code
+			return resp, nil
+		}
+
+		// Verify password
+		if err := h.userService.VerifyPassword(*contextUser.PasswordHash, input.Body.Password); err != nil {
+			logger.AuthWarn(ctx, "delete_account_invalid_password",
+				"user_id", contextUser.ID,
+			)
+			resp.Body.Success = false
+			resp.Body.Message = "Password is incorrect"
+			resp.Body.ErrorCode = autherrors.CodeInvalidCredentials
+			return resp, nil
+		}
+
+		deleteErr = h.userService.SoftDeleteAccount(contextUser.ID, input.Body.Reason)
+	} else {
+		if err := h.passwordlessDeletionRefusal(ctx, input); err != nil {
+			return nil, err
+		}
+
+		deleteErr = h.userService.SoftDeletePasswordlessAccount(contextUser.ID, input.Body.Reason, contextUser.SessionsValidAfter)
+		if errors.Is(deleteErr, servicesshared.ErrSessionRevoked) {
+			return nil, middleware.RefuseSession(ctx, deleteAccountOperation, deleteErr, h.config.Session)
+		}
+		var refusal *autherrors.AuthError
+		if errors.As(deleteErr, &refusal) {
+			switch refusal.Code {
+			// The account gained a password, or was closed, after the session
+			// was validated.
+			case autherrors.CodeValidationFailed, autherrors.CodeAccountInactive:
+				logger.AuthWarn(ctx, "delete_account_refused",
+					"user_id", contextUser.ID,
+					"error_code", refusal.Code,
+					"error", deleteErr.Error(),
+				)
+				resp.Body.Success = false
+				resp.Body.Message = refusal.Message
+				resp.Body.ErrorCode = refusal.Code
+				return resp, nil
+			}
+		}
 	}
 
-	// Validate password is provided
-	if input.Body.Password == "" {
-		authErr := autherrors.ErrValidationFailed("Password is required")
-		logger.AuthWarn(ctx, "delete_account_no_password_provided",
-			"user_id", contextUser.ID,
-		)
-		resp.Body.Success = false
-		resp.Body.Message = authErr.Message
-		resp.Body.ErrorCode = autherrors.CodeValidationFailed
-		return resp, nil
-	}
-
-	// Verify password
-	if err := h.userService.VerifyPassword(*contextUser.PasswordHash, input.Body.Password); err != nil {
-		logger.AuthWarn(ctx, "delete_account_invalid_password",
-			"user_id", contextUser.ID,
-		)
-		resp.Body.Success = false
-		resp.Body.Message = "Password is incorrect"
-		resp.Body.ErrorCode = autherrors.CodeInvalidCredentials
-		return resp, nil
-	}
-
-	// Perform soft delete. Fail-closed on service failure: by the time we get
-	// here, the user is authenticated and password-verified, so this is the
-	// destructive step. Surface as a 5xx so on-call alerting fires instead of
-	// silently returning HTTP 200 on a destructive op that didn't complete.
-	if err := h.userService.SoftDeleteAccount(contextUser.ID, input.Body.Reason); err != nil {
-		authErr := autherrors.ErrServiceUnavailable("delete_account", err)
-		logger.AuthError(ctx, "delete_account_failed", err,
+	// Fail-closed on service failure: by the time we get here the caller has
+	// confirmed the deletion, so this is the destructive step. Surface as a
+	// 5xx so on-call alerting fires instead of silently returning HTTP 200 on
+	// a destructive op that didn't complete.
+	if deleteErr != nil {
+		authErr := autherrors.ErrServiceUnavailable(deleteAccountOperation, deleteErr)
+		logger.AuthError(ctx, "delete_account_failed", deleteErr,
 			"user_id", contextUser.ID,
 		)
 		resp.Body.Success = false
@@ -1976,6 +2006,43 @@ func (h *AuthHandler) DeleteAccountHandler(ctx context.Context, input *DeleteAcc
 	resp.Body.GracePeriodDays = gracePeriodDays
 
 	return resp, nil
+}
+
+// deleteAccountOperation names the account deletion in the re-authentication
+// and session-refusal logs.
+const deleteAccountOperation = "delete_account"
+
+// deleteAccountOriginRefusal is the 403 detail for a passwordless deletion
+// whose session cookie did not come from the frontend.
+const deleteAccountOriginRefusal = "Delete your account from Settings"
+
+// passwordlessDeletionRefusal returns nil when the request may close an
+// account that has no password, and otherwise the error to answer with.
+// Nothing in such a request is a secret, so the credential it arrived on has
+// to carry all of the proof:
+//
+//   - a session, not an API token (middleware.RequireSessionCredential)
+//   - sent by the frontend, when the session is a cookie: a browser attaches
+//     the cookie to a request from any same-site origin, and a forged one
+//     needs no response to do its damage. A session in the Authorization
+//     header was attached by the caller, which no other site can do, so a
+//     native client is not asked for an origin it does not have.
+//   - authenticated recently (middleware.RequireRecentSessionAuth). A CLI
+//     token is a session and carries the authentication time of the session
+//     that minted it, so it passes only inside that session's own window.
+//
+// It is asked only of an account without a password. A recent sign-in does not
+// stand in for a password the account has.
+func (h *AuthHandler) passwordlessDeletionRefusal(ctx context.Context, input *DeleteAccountRequest) error {
+	if err := middleware.RequireSessionCredential(ctx, deleteAccountOperation); err != nil {
+		return err
+	}
+	if middleware.SessionCredentialSourceFromContext(ctx) != middleware.CredentialSourceHeader &&
+		!namesFrontend(input.Origin, input.Referer, h.config.Email.FrontendURL) {
+		logger.AuthWarn(ctx, "delete_account_refused_origin")
+		return huma.Error403Forbidden(deleteAccountOriginRefusal)
+	}
+	return middleware.RequireRecentSessionAuth(ctx, deleteAccountOperation)
 }
 
 // ExportDataResponse represents the response for data export

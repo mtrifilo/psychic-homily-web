@@ -392,7 +392,17 @@ type UserServiceInterface interface {
 	// concurrent calls that verify one account exactly one gets true.
 	SetEmailVerified(userID uint, verified bool) (changed bool, err error)
 	GetDeletionSummary(userID uint) (*DeletionSummary, error)
+	// SoftDeleteAccount closes the account and revokes its sessions. The caller
+	// has confirmed the deletion with the account's password.
 	SoftDeleteAccount(userID uint, reason *string) error
+	// SoftDeletePasswordlessAccount is SoftDeleteAccount for an account that
+	// has no password (authm.User.HasPassword false), confirmed by the
+	// caller's session. sessionsValidAfter is that session's revocation stamp,
+	// as for LinkOAuthAccountToUser. Closes nothing and refuses with
+	// shared.CheckSessionAccount's refusals when the account may not sign in or
+	// that session has been revoked, and with apperrors.ErrPasswordRequired
+	// (CodeValidationFailed) when the account holds a password.
+	SoftDeletePasswordlessAccount(userID uint, reason *string, sessionsValidAfter *time.Time) error
 	ExportUserData(userID uint) (*UserDataExport, error)
 	ExportUserDataJSON(userID uint) ([]byte, error)
 	GetOAuthAccounts(userID uint) ([]authm.OAuthAccount, error)

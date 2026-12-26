@@ -1,0 +1,293 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"psychic-homily-backend/internal/api/handlers/shared/testhelpers"
+	"psychic-homily-backend/internal/api/middleware"
+	"psychic-homily-backend/internal/config"
+	autherrors "psychic-homily-backend/internal/errors"
+	authm "psychic-homily-backend/internal/models/auth"
+	"psychic-homily-backend/internal/services/shared"
+)
+
+// deleteAccountRecorder records which of the two deletions the handler asked
+// the service for, and with what.
+type deleteAccountRecorder struct {
+	withPassword int
+	passwordless int
+	userID       uint
+	reason       *string
+	stamp        *time.Time
+	err          error
+}
+
+func (r *deleteAccountRecorder) handler() *AuthHandler {
+	return authHandler(func(ah *AuthHandler) {
+		ah.config = setPasswordConfig()
+		ah.userService = &testhelpers.MockUserService{
+			VerifyPasswordFn: func(_, password string) error {
+				if password != "correct-password" {
+					return errors.New("mismatch")
+				}
+				return nil
+			},
+			SoftDeleteAccountFn: func(userID uint, reason *string) error {
+				r.withPassword++
+				r.userID, r.reason = userID, reason
+				return r.err
+			},
+			SoftDeletePasswordlessAccountFn: func(userID uint, reason *string, stamp *time.Time) error {
+				r.passwordless++
+				r.userID, r.reason, r.stamp = userID, reason, stamp
+				return r.err
+			},
+		}
+	})
+}
+
+func (r *deleteAccountRecorder) requireNothingDeleted(t *testing.T) {
+	t.Helper()
+	if r.withPassword+r.passwordless != 0 {
+		t.Fatalf("a refused request reached the service: %d with a password, %d without", r.withPassword, r.passwordless)
+	}
+}
+
+// deleteFromFrontend is a deletion request from the frontend, with no password.
+func deleteFromFrontend() *DeleteAccountRequest {
+	return &DeleteAccountRequest{Origin: setPasswordFrontend}
+}
+
+func freshCookieSession(user *authm.User) context.Context {
+	return testhelpers.CtxWithCookieSession(user, time.Now().Add(-time.Minute), time.Now())
+}
+
+func assertDeleteRefused(t *testing.T, resp *DeleteAccountResponse, code, message string) {
+	t.Helper()
+	if resp.Body.Success || resp.Body.ErrorCode != code || resp.Body.Message != message {
+		t.Errorf("got success=%v %s %q, want a %s refusal saying %q",
+			resp.Body.Success, resp.Body.ErrorCode, resp.Body.Message, code, message)
+	}
+	if resp.SetCookie.Name != "" {
+		t.Error("a refusal must leave the session cookie alone")
+	}
+}
+
+// An absent or empty hash is no password, so a recent session closes either.
+func TestDeleteAccountHandler_PasswordlessFreshSessionDeletes(t *testing.T) {
+	for name, hash := range map[string]*string{"absent hash": nil, "empty hash": strPtr("")} {
+		t.Run(name, func(t *testing.T) {
+			rec := &deleteAccountRecorder{}
+			user := passwordlessUser()
+			user.PasswordHash = hash
+			input := deleteFromFrontend()
+			input.Body.Reason = strPtr("moving on")
+
+			resp, err := rec.handler().DeleteAccountHandler(freshCookieSession(user), input)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !resp.Body.Success || resp.Body.GracePeriodDays != 30 || resp.Body.DeletionDate == "" {
+				t.Errorf("got %+v, want a scheduled deletion", resp.Body)
+			}
+			if rec.passwordless != 1 || rec.withPassword != 0 {
+				t.Fatalf("service calls: %d passwordless, %d with a password, want the passwordless one", rec.passwordless, rec.withPassword)
+			}
+			if rec.userID != user.ID || rec.reason == nil || *rec.reason != "moving on" {
+				t.Errorf("service got user=%d reason=%v", rec.userID, rec.reason)
+			}
+			// The stamp the session was validated against, so the service can
+			// refuse a session revoked since.
+			if rec.stamp != user.SessionsValidAfter {
+				t.Errorf("service got stamp %v, want the session's %v", rec.stamp, user.SessionsValidAfter)
+			}
+			if resp.SetCookie.Name != config.AuthCookieName || resp.SetCookie.Value != "" || resp.SetCookie.MaxAge != -1 {
+				t.Errorf("cookie = %+v, want the auth cookie cleared", resp.SetCookie)
+			}
+		})
+	}
+}
+
+// A password sent for an account that has none is not evidence of anything.
+func TestDeleteAccountHandler_PasswordlessStaleSessionRefusedForReauth(t *testing.T) {
+	for name, authAt := range map[string]time.Time{
+		"stale session":                 time.Now().Add(-middleware.RecentSessionWindow - time.Minute),
+		"no authentication time at all": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &deleteAccountRecorder{}
+			input := deleteFromFrontend()
+			input.Body.Password = "correct-password"
+
+			// Minted now: a renewal is no evidence of a recent sign-in.
+			ctx := testhelpers.CtxWithCookieSession(passwordlessUser(), authAt, time.Now())
+			_, err := rec.handler().DeleteAccountHandler(ctx, input)
+
+			var refusal *middleware.ReauthRequiredError
+			if !errors.As(err, &refusal) {
+				t.Fatalf("expected a re-authentication refusal, got %v", err)
+			}
+			if refusal.GetStatus() != http.StatusForbidden || refusal.ErrorCode != autherrors.CodeReauthRequired {
+				t.Errorf("refusal = %d %s, want 403 %s", refusal.GetStatus(), refusal.ErrorCode, autherrors.CodeReauthRequired)
+			}
+			rec.requireNothingDeleted(t)
+		})
+	}
+}
+
+func TestDeleteAccountHandler_PasswordlessAPITokenRefused(t *testing.T) {
+	rec := &deleteAccountRecorder{}
+	_, err := rec.handler().DeleteAccountHandler(testhelpers.CtxWithAPIToken(passwordlessUser()), deleteFromFrontend())
+
+	var refusal *middleware.SessionCredentialRequiredError
+	if !errors.As(err, &refusal) {
+		t.Fatalf("expected a session-credential refusal, got %v", err)
+	}
+	if refusal.GetStatus() != http.StatusForbidden || refusal.ErrorCode != autherrors.CodeSessionCredentialRequired {
+		t.Errorf("refusal = %d %s, want 403 %s", refusal.GetStatus(), refusal.ErrorCode, autherrors.CodeSessionCredentialRequired)
+	}
+	rec.requireNothingDeleted(t)
+}
+
+// A cookie session is honored only from the frontend; a session the caller put
+// in the Authorization header needs no origin. A session of unknown source is
+// held to the cookie's rule.
+func TestDeleteAccountHandler_PasswordlessOriginGate(t *testing.T) {
+	fresh := time.Now()
+	cookie := testhelpers.CtxWithCookieSession(passwordlessUser(), fresh, fresh)
+	header := testhelpers.CtxWithBearerSession(passwordlessUser(), fresh, fresh)
+	unknown := testhelpers.CtxWithSession(passwordlessUser(), fresh)
+
+	cases := []struct {
+		name            string
+		ctx             context.Context
+		origin, referer string
+		wantDeleted     bool
+	}{
+		{"cookie from the www Origin", cookie, "https://www.psychichomily.com", "", true},
+		{"cookie with our Referer alone", cookie, "", "https://psychichomily.com/profile", true},
+		{"cookie from a foreign Origin", cookie, "https://evil.example", "", false},
+		{"cookie from a same-site subdomain", cookie, "https://stage.psychichomily.com", "", false},
+		{"cookie with no Origin or Referer", cookie, "", "", false},
+		{"header with no Origin or Referer", header, "", "", true},
+		{"unknown source with no Origin or Referer", unknown, "", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &deleteAccountRecorder{}
+			resp, err := rec.handler().DeleteAccountHandler(tc.ctx, &DeleteAccountRequest{Origin: tc.origin, Referer: tc.referer})
+			if tc.wantDeleted {
+				if err != nil || !resp.Body.Success || rec.passwordless != 1 {
+					t.Fatalf("want the account deleted: resp=%+v err=%v calls=%d", resp, err, rec.passwordless)
+				}
+				return
+			}
+			testhelpers.AssertHumaErrorWithDetail(t, err, http.StatusForbidden, deleteAccountOriginRefusal)
+			rec.requireNothingDeleted(t)
+		})
+	}
+}
+
+// A recent session never stands in for a password the account has.
+func TestDeleteAccountHandler_PasswordAccountNeedsItsPasswordHoweverFresh(t *testing.T) {
+	hash := "$2a$not-a-real-hash"
+	for password, want := range map[string]struct{ code, message string }{
+		"":      {autherrors.CodeValidationFailed, "Password is required"},
+		"wrong": {autherrors.CodeInvalidCredentials, "Password is incorrect"},
+	} {
+		t.Run(want.code, func(t *testing.T) {
+			rec := &deleteAccountRecorder{}
+			user := passwordlessUser()
+			user.PasswordHash = &hash
+			input := deleteFromFrontend()
+			input.Body.Password = password
+
+			resp, err := rec.handler().DeleteAccountHandler(freshCookieSession(user), input)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			assertDeleteRefused(t, resp, want.code, want.message)
+			rec.requireNothingDeleted(t)
+		})
+	}
+}
+
+// The password is the whole confirmation: neither a recent sign-in, a session
+// credential nor an origin is asked of an account that sent it.
+func TestDeleteAccountHandler_PasswordAccountNeedsNothingElse(t *testing.T) {
+	hash := "$2a$not-a-real-hash"
+	user := passwordlessUser()
+	user.PasswordHash = &hash
+	for name, ctx := range map[string]context.Context{
+		"stale session": testhelpers.CtxWithCookieSession(user, time.Now().Add(-48*time.Hour), time.Now()),
+		"API token":     testhelpers.CtxWithAPIToken(user),
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &deleteAccountRecorder{}
+			input := &DeleteAccountRequest{}
+			input.Body.Password = "correct-password"
+
+			resp, err := rec.handler().DeleteAccountHandler(ctx, input)
+			if err != nil || !resp.Body.Success {
+				t.Fatalf("want the account deleted: resp=%+v err=%v", resp, err)
+			}
+			if rec.withPassword != 1 || rec.passwordless != 0 {
+				t.Errorf("service calls: %d with a password, %d passwordless", rec.withPassword, rec.passwordless)
+			}
+		})
+	}
+}
+
+// What the service finds under the row lock, after the session was validated.
+func TestDeleteAccountHandler_PasswordlessServiceRefusals(t *testing.T) {
+	t.Run("a password set meanwhile is asked for", func(t *testing.T) {
+		rec := &deleteAccountRecorder{err: autherrors.ErrPasswordRequired()}
+		resp, err := rec.handler().DeleteAccountHandler(freshCookieSession(passwordlessUser()), deleteFromFrontend())
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		assertDeleteRefused(t, resp, autherrors.CodeValidationFailed, "Password is required")
+	})
+
+	t.Run("an account closed meanwhile", func(t *testing.T) {
+		closed := autherrors.ErrAccountInactive()
+		rec := &deleteAccountRecorder{err: closed}
+		resp, err := rec.handler().DeleteAccountHandler(freshCookieSession(passwordlessUser()), deleteFromFrontend())
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		assertDeleteRefused(t, resp, autherrors.CodeAccountInactive, closed.Message)
+	})
+
+	t.Run("a session revoked meanwhile is signed out", func(t *testing.T) {
+		rec := &deleteAccountRecorder{err: autherrors.ErrTokenInvalid(fmt.Errorf("user 42: %w", shared.ErrSessionRevoked))}
+		_, err := rec.handler().DeleteAccountHandler(freshCookieSession(passwordlessUser()), deleteFromFrontend())
+
+		var refusal *middleware.SessionRefusedError
+		if !errors.As(err, &refusal) || refusal.GetStatus() != http.StatusUnauthorized || refusal.ErrorCode != autherrors.CodeTokenInvalid {
+			t.Fatalf("got %v, want a 401 %s", err, autherrors.CodeTokenInvalid)
+		}
+		var headers huma.HeadersError
+		if !errors.As(err, &headers) || !strings.Contains(headers.GetHeaders().Get("Set-Cookie"), config.AuthCookieName+"=;") {
+			t.Error("the refusal must clear the auth cookie")
+		}
+	})
+
+	t.Run("a failure is a 5xx and keeps the cookie", func(t *testing.T) {
+		rec := &deleteAccountRecorder{err: errors.New("db error")}
+		resp, err := rec.handler().DeleteAccountHandler(freshCookieSession(passwordlessUser()), deleteFromFrontend())
+		var authErr *autherrors.AuthError
+		if !errors.As(err, &authErr) || authErr.Code != autherrors.CodeServiceUnavailable {
+			t.Fatalf("got %v, want %s", err, autherrors.CodeServiceUnavailable)
+		}
+		assertDeleteRefused(t, resp, autherrors.CodeServiceUnavailable, autherrors.ToExternalMessage(autherrors.CodeServiceUnavailable))
+	})
+}

@@ -162,7 +162,8 @@ export function isOAuthLinkResultPair(pair: string): boolean {
 export const REAUTH_REASON_OAUTH_LINK = 'OAUTH_LINK_REAUTH_REQUIRED'
 
 /**
- * The reason a credential mint refuses with. It is the backend error code
+ * The reason a credential mint, or deleting an account that has no password,
+ * refuses with. It is the backend error code
  * verbatim (autherrors.CodeReauthRequired), so the API refusal and the link the
  * surface offers name the same thing rather than two spellings of it.
  *
