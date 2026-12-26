@@ -54,7 +54,7 @@ interface FestivalInput {
   ticket_url?: string;
   flyer_url?: string;
   status?: string;
-  /** "source" when `artists` is in the poster's / lineup page's order; "unknown" otherwise. */
+  /** What the order of `artists` means; one of LINEUP_ORDER_VOCABULARY. */
   lineup_order?: string;
   artists?: FestivalArtistInput[];
   venues?: FestivalVenueInput[];
@@ -642,17 +642,17 @@ export function lineupErrorCount(result: FestivalResult): number {
 
 /**
  * An existing festival keeps its stored lineup_order: acts it already lists
- * keep their stored positions (a re-link answers 409), so marking it "source"
- * from this input would claim an order the stored rows do not have. New acts
+ * keep their stored positions (a re-link answers 409), so taking the order
+ * from this input would claim one the stored rows do not have. New acts
  * are sent with only an explicit position; without one the API puts an act
- * after the current last one when the stored order is "source".
+ * after the current last one unless the stored order is "unknown".
  */
 function warnLineupOrderNotApplied(f: FestivalInput): void {
   if (f.lineup_order) {
     display.warn(
       `  "${f.name}" already exists: lineup_order "${f.lineup_order}" is not applied. ` +
         "New acts are linked with only the positions given explicitly; without one, " +
-        "an act goes after the current last act if the festival's stored order is source.",
+        "an act goes after the current last act if the festival's stored order is source or set_time. In a set_time lineup, give each new act the position its set time needs.",
     );
   }
 }
@@ -666,7 +666,7 @@ function unresolvedActNote(name: string): string {
  * Resolve artist names and link them to a festival.
  *
  * `lineupOrder` is the festival's lineup_order when this run created it, else
- * undefined; with "source", acts without an explicit position take their
+ * undefined; with a known order, acts without an explicit position take their
  * index in `artists` (see lineupPosition).
  */
 async function linkArtists(

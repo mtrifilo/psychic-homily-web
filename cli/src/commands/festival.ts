@@ -80,21 +80,27 @@ export async function resolveArtistId(
 
 /**
  * Resolve a festival slug or numeric ID to a festival object via the API.
- * Returns { id, name, slug } or null if not found.
+ * Returns { id, name, slug, lineup_order } or null if not found.
  */
 export async function resolveFestival(
   client: APIClient,
   festivalRef: string,
-): Promise<{ id: number; name: string; slug: string } | null> {
+): Promise<{ id: number; name: string; slug: string; lineup_order?: string } | null> {
   try {
     const result = await client.get<{
       id: number;
       name: string;
       slug: string;
+      lineup_order?: string;
     }>(`/festivals/${festivalRef}`);
 
     if (result?.id) {
-      return { id: result.id, name: result.name, slug: result.slug };
+      return {
+        id: result.id,
+        name: result.name,
+        slug: result.slug,
+        lineup_order: result.lineup_order,
+      };
     }
     return null;
   } catch {
@@ -307,6 +313,19 @@ export async function linkArtistsToFestival(
   if (createCount > 0) parts.push(green(`${createCount} to create and link`));
   if (notFoundCount > 0) parts.push(yellow(`${notFoundCount} not found`));
   display.info(`Summary: ${parts.join(", ")}`);
+
+  // The API appends an act with no position without reading its set time. A
+  // replace relinks the whole lineup in input order, so nothing is misplaced.
+  if (
+    festival.lineup_order === "set_time" &&
+    !options.replace &&
+    resolutions.some((r) => r.resolved && r.input.position === undefined)
+  ) {
+    display.warn(
+      `"${festival.name}" is ordered by set time: an act with no position goes after ` +
+        "the current last act. Give each act the position its set time needs.",
+    );
+  }
 
   // --- Step 6: Execute (if --confirm) ---
   if (!options.confirm) {

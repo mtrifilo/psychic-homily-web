@@ -359,6 +359,40 @@ describe("submitFestivals", () => {
     ]);
   });
 
+  test("set-time order is sent, with each act's index as its position", async () => {
+    setupNoMatchMocks();
+    addMockRoute("POST", /\/festivals$/, () => ({ id: 100, name: "M3F Fest 2026", slug: "m3f-fest-2026" }));
+    addMockRoute("GET", /\/artists\/search/, () => ({
+      artists: [{ id: 10, name: "Khruangbin", slug: "khruangbin" }],
+    }));
+    addMockRoute("POST", /\/festivals\/\d+\/artists$/, () => ({ id: 1 }));
+
+    const results = await submitFestivals(
+      [
+        validFestival({
+          lineup_order: "set_time",
+          artists: [
+            { name: "Khruangbin", day_date: "2026-03-06", set_time: "18:00" },
+            { name: "Khruangbin", day_date: "2026-03-08", set_time: "14:00" },
+          ],
+        }),
+      ] as any[],
+      TEST_ENV,
+      true,
+    );
+
+    expect(results[0].action).toBe("created");
+    const createCall = fetchCalls.find((c) => c.method === "POST" && /\/festivals$/.test(c.url));
+    expect(createCall?.body).toMatchObject({ lineup_order: "set_time" });
+    const bodies = fetchCalls
+      .filter((c) => c.method === "POST" && /\/festivals\/\d+\/artists$/.test(c.url))
+      .map((c) => c.body);
+    expect(bodies).toEqual([
+      { artist_id: 10, day_date: "2026-03-06", set_time: "18:00", position: 0 },
+      { artist_id: 10, day_date: "2026-03-08", set_time: "14:00", position: 1 },
+    ]);
+  });
+
   test("a bad day_date stops the festival before any request", async () => {
     for (const artists of [
       [{ name: "Khruangbin", day_date: "2026-02-30" }],
