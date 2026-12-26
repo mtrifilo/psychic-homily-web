@@ -170,6 +170,7 @@ previous staleness behaviour.
 {"title": "Required", "release_type": "lp", "release_year": 2025, "artists": [{"name": "Artist"}], "external_links": [{"platform": "bandcamp", "url": "https://..."}], "tags": ["genre"]}
 ```
 - `release_type`: `lp`, `ep`, `single`, `compilation`, `live`, `remix`, `demo`
+- A release credited only to a placeholder ("Various Artists", "V/A", "Unknown") is created with no artist. Give its `labels` and `release_year`: without an artist, they are what tells it from another release with the same title, and the CLI refuses to create a possible duplicate. A label the catalog does not have yet does not count. A credit that also names real artists keeps those.
 
 ### Label
 ```json
@@ -207,6 +208,8 @@ The CLI searches for existing entities before creating. For each entity it class
 - **CREATE** — no match found, will create new entity
 - **UPDATE** — match found, proposed data has new fields to add (never overwrites existing values)
 - **SKIP** — match found, no new information to add
+
+A release can also be refused as a possible duplicate, with the reason on its line. That happens when it, or the release it may duplicate, has no artist, and neither label nor year tells the two apart. A refusal counts as a skip in the dry run and as an error with `--confirm`.
 
 ### Show deduplication
 

@@ -1,4 +1,4 @@
-import { describe, test, expect, mock, beforeEach } from "bun:test";
+import { describe, test, expect, mock, beforeEach, afterEach } from "bun:test";
 import {
   parseReleaseInput,
   planReleases,
@@ -736,34 +736,363 @@ describe("submitReleases", () => {
   });
 });
 
-describe("displayPreview", () => {
-  test("says --confirm will not create a release only when it credits placeholders alone", () => {
-    const origWrite = process.stderr.write;
-    let output = "";
-    process.stderr.write = ((s: string) => {
-      output += s;
-      return true;
-    }) as typeof process.stderr.write;
-    const preview = (unresolvedArtists: string[]) => {
-      output = "";
-      displayPreview([
-        {
-          release: { title: "Sampler", artists: [] },
-          action: "create",
-          dupCheck: { action: "create", match: "none", fields: [], confidence: 0 },
-          resolvedArtists: [],
-          unresolvedArtists,
-        },
-      ]);
-      return output;
-    };
-    try {
-      expect(preview(["Various Artists"])).toContain("will not create this release");
-      // A batch may create this artist before it reaches the release.
-      expect(preview(["New Band"])).not.toContain("will not create");
-    } finally {
-      process.stderr.write = origWrite;
+describe("a release credited only to placeholders", () => {
+  interface StoredRelease {
+    id: number;
+    title: string;
+    slug: string;
+    release_type?: string;
+    release_year?: number;
+    description?: string;
+    artists: Array<{ name: string }>;
+    labels: Array<{ name: string }>;
+  }
+
+  const env = { url: "http://test.local", token: "phk_test" };
+  const LABELS = ["Sub Pop", "K Records"];
+  const SAMPLER = {
+    title: "Label Sampler",
+    release_year: 1995,
+    artists: ["Various Artists"],
+    labels: ["Sub Pop"],
+  };
+
+  let origFetch: typeof globalThis.fetch;
+  let stored: StoredRelease[];
+  let writes: Array<{ method: string; path: string; body: Record<string, unknown> }>;
+  let listFails: boolean;
+
+  /** A catalog that keeps what is written to it, so a second run sees the first. */
+  beforeEach(() => {
+    origFetch = globalThis.fetch;
+    stored = [];
+    writes = [];
+    listFails = false;
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      });
+
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      const method = init?.method ?? "GET";
+      const param = (name: string) => url.searchParams.get(name) ?? "";
+      const byTitle = (q: string) =>
+        stored.filter((r) => r.title.toLowerCase().includes(q.toLowerCase()));
+
+      if (method !== "GET") {
+        const body = JSON.parse(String(init?.body));
+        writes.push({ method, path: url.pathname, body });
+        if (url.pathname === "/releases") {
+          const release = { ...body, id: 100 + stored.length, slug: "s", artists: [], labels: [] };
+          stored.push(release);
+          return json(release);
+        }
+        const link = /^\/admin\/labels\/(\d+)\/releases$/.exec(url.pathname);
+        if (link) {
+          const release = stored.find((r) => r.id === body.release_id);
+          const name = LABELS[Number(link[1])];
+          if (release && !release.labels.some((l) => l.name === name)) {
+            release.labels.push({ name });
+          }
+        }
+        return json({});
+      }
+      if (url.pathname === "/releases/search") {
+        const releases = byTitle(param("q")).slice(0, 20);
+        return json({
+          // As the server answers: one label at most, and no description.
+          releases: releases.map(({ labels, description, ...r }) => ({
+            ...r,
+            label_name: labels[0]?.name ?? null,
+          })),
+        });
+      }
+      if (url.pathname === "/releases") {
+        if (listFails) return json({ title: "down" }, 500);
+        if (param("search").length > 200) return json({ title: "too long" }, 422);
+        const label = LABELS[Number(param("label_id"))];
+        const matches = url.searchParams.has("label_id")
+          ? stored.filter((r) => r.labels.some((l) => l.name === label))
+          : byTitle(param("search"));
+        const offset = Number(param("offset"));
+        const releases = matches.slice(offset, offset + Number(param("limit")));
+        return json({ releases, total: matches.length });
+      }
+      const detail = /^\/releases\/(\d+)$/.exec(url.pathname);
+      if (detail) return json(stored.find((r) => r.id === Number(detail[1])));
+      if (url.pathname === "/labels/search") {
+        return json({ labels: LABELS.map((name, id) => ({ id, name, slug: name })) });
+      }
+      if (url.pathname === "/artists/search") {
+        const artists = [
+          { id: 2727, name: "Various Artists", slug: "various-artists" },
+          { id: 7, name: "Beat Happening", slug: "beat-happening" },
+        ];
+        return json({ artists: artists.filter((a) => a.name === param("q")) });
+      }
+      return json({});
+    }) as typeof globalThis.fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  const submit = (input: unknown, confirm = true) =>
+    captureStderr(() => submitReleases(JSON.stringify(input), env, confirm));
+  const creates = () => writes.filter((w) => w.method === "POST" && w.path === "/releases");
+  const store = (release: Partial<StoredRelease>) =>
+    stored.push({
+      id: 50 + stored.length,
+      title: SAMPLER.title,
+      slug: "label-sampler",
+      artists: [],
+      labels: [],
+      ...release,
+    });
+
+  test("is created with no artist and linked to its label", async () => {
+    const { result } = await submit(SAMPLER);
+
+    expect(result).toMatchObject({ created: 1, errors: 0 });
+    expect(creates()[0].body.artists).toEqual([]);
+    expect(stored[0].labels).toEqual([{ name: "Sub Pop" }]);
+  });
+
+  test("the dry run says it will have no artist and writes nothing", async () => {
+    const { output } = await submit(SAMPLER, false);
+
+    expect(output).toContain("Will be created with no artist: credited only to Various Artists");
+    expect(writes).toEqual([]);
+  });
+
+  test("a mixed credit keeps the named artist", async () => {
+    await submit({ ...SAMPLER, artists: ["Various Artists", "Beat Happening"] });
+
+    expect(creates()[0].body.artists).toEqual([{ artist_id: 7, role: "main" }]);
+  });
+
+  test("an unresolved real artist still refuses, alone or beside a placeholder", async () => {
+    for (const artists of [["Nobody Known"], ["Various Artists", "Nobody Known"]]) {
+      const { result } = await submit({ ...SAMPLER, artists });
+      expect(result).toMatchObject({ created: 0, errors: 1 });
     }
+    expect(creates()).toEqual([]);
+  });
+
+  test("a second run finds the first by title, label and year", async () => {
+    await submit(SAMPLER);
+    const { result } = await submit(SAMPLER);
+
+    expect(result).toMatchObject({ created: 0, skipped: 1, errors: 0 });
+    expect(stored).toHaveLength(1);
+  });
+
+  test("a second run fills in a field the first left empty", async () => {
+    await submit(SAMPLER);
+    const { result } = await submit({ ...SAMPLER, description: "Mail-order only" });
+
+    expect(result).toMatchObject({ created: 0, updated: 1 });
+    expect(writes.find((w) => w.method === "PUT")).toMatchObject({
+      path: "/releases/100",
+      body: { description: "Mail-order only" },
+    });
+  });
+
+  test("a second run stops when label or year was never stated", async () => {
+    const bare = { title: "Tour Tape", artists: ["V/A"] };
+    await submit(bare);
+    const { result, output } = await submit(bare);
+
+    expect(result).toMatchObject({ created: 0, errors: 1 });
+    expect(output).toContain(
+      'possible duplicate of "Tour Tape" (ID: 100; no artist; no label; no year)',
+    );
+    expect(stored).toHaveLength(1);
+  });
+
+  test("another label or another year is another release", async () => {
+    store({ release_year: 1995, labels: [{ name: "K Records" }] });
+    store({ release_year: 1996, labels: [{ name: "Sub Pop" }] });
+
+    expect((await submit(SAMPLER)).result).toMatchObject({ created: 1, errors: 0 });
+  });
+
+  test("never touches a named artist's release of the same title", async () => {
+    store({ release_year: 1995, artists: [{ name: "Beat Happening" }] });
+    const { result, output } = await submit(SAMPLER);
+
+    expect(result).toMatchObject({ created: 0, updated: 0, errors: 1 });
+    expect(output).toContain("by Beat Happening; no label; year 1995");
+    expect(writes).toEqual([]);
+  });
+
+  test("reads the year from release_date when release_year is absent", async () => {
+    store({ release_year: 1994 });
+    const { result } = await submit({
+      ...SAMPLER,
+      release_year: undefined,
+      release_date: "1995-06-01",
+    });
+
+    expect(result).toMatchObject({ created: 1, errors: 0 });
+  });
+
+  test("finds a duplicate past the first page of titles", async () => {
+    for (let i = 0; i < 200; i++) store({ title: `${SAMPLER.title} ${i}` });
+    store({ release_year: 1995 });
+
+    expect((await submit(SAMPLER)).result).toMatchObject({ created: 0, errors: 1 });
+  });
+
+  test("the same release twice in one input is created once", async () => {
+    const { result } = await submit([SAMPLER, SAMPLER, { ...SAMPLER, release_year: 1996 }]);
+
+    expect(result).toMatchObject({ created: 2, errors: 1 });
+    expect(stored.map((r) => r.release_year)).toEqual([1995, 1996]);
+  });
+
+  test("matches a release credited to a placeholder artist row", async () => {
+    store({
+      release_year: 1995,
+      labels: [{ name: "Sub Pop" }],
+      artists: [{ name: "Various Artists" }],
+    });
+
+    expect((await submit(SAMPLER)).result).toMatchObject({ skipped: 1, errors: 0 });
+  });
+
+  test("finds a stored title that differs in accents and spacing", async () => {
+    store({ title: "Café  Sampler", release_year: 1995, labels: [{ name: "Sub Pop" }] });
+
+    expect((await submit({ ...SAMPLER, title: "Cafe Sampler" })).result).toMatchObject({
+      skipped: 1,
+      errors: 0,
+    });
+  });
+
+  test("a title longer than the server's search limit can be submitted", async () => {
+    for (const title of ["x".repeat(220), "Ω ".repeat(110)]) {
+      expect((await submit({ ...SAMPLER, title })).result).toMatchObject({ created: 1, errors: 0 });
+    }
+  });
+
+  test("a label the catalog does not know proves no difference", async () => {
+    store({ release_year: 1995, labels: [{ name: "Sub Pop" }] });
+    const { result } = await submit({ ...SAMPLER, labels: ["Sub Pop Records"] });
+
+    expect(result).toMatchObject({ created: 0, errors: 1 });
+  });
+
+  test("is refused beside a named artist's release of that title, in either order", async () => {
+    const credited = { title: "Split Tape", release_year: 1995, artists: ["Beat Happening"] };
+    const uncredited = { ...credited, artists: ["V/A"], labels: ["Sub Pop"] };
+    const unknownLabel = { ...credited, labels: ["Sub Pop Records"] };
+
+    for (const input of [
+      [credited, uncredited],
+      [uncredited, credited],
+      [unknownLabel, uncredited],
+    ]) {
+      stored = [];
+      expect((await submit(input)).result).toMatchObject({ created: 1, errors: 1 });
+    }
+  });
+
+  test("finds a stored title accented in the searched word through its label", async () => {
+    store({ title: "Éxitos", release_year: 1995, labels: [{ name: "Sub Pop" }] });
+
+    expect((await submit({ ...SAMPLER, title: "Exitos" })).result).toMatchObject({
+      skipped: 1,
+      errors: 0,
+    });
+  });
+
+  test("a refusal names the labels it could not compare", async () => {
+    store({ release_year: 1995, labels: [{ name: "Sub Pop" }] });
+    const { output } = await submit({ ...SAMPLER, labels: ["Brand New Label"] }, false);
+
+    expect(output).toContain("the catalog does not have them yet: label Brand New Label");
+  });
+
+  test("labels that are not a list of names fail that release alone", async () => {
+    const { result } = await submit([{ ...SAMPLER, labels: "Sub Pop" }, SAMPLER]);
+
+    expect(result).toMatchObject({ created: 1, skipped: 1, errors: 0 });
+  });
+
+  describe("against a named artist's release of the same title", () => {
+    const CREDITED = { ...SAMPLER, artists: ["Beat Happening"] };
+    const both = [{ name: "K Records" }, { name: "Sub Pop" }];
+
+    test("another year or label is another release", async () => {
+      store({ release_year: 1995, labels: [{ name: "Sub Pop" }] });
+
+      const { result } = await submit({ ...CREDITED, release_year: 2001, labels: ["K Records"] });
+      expect(result).toMatchObject({ created: 1, errors: 0 });
+    });
+
+    test("the same year and one label in common is the same release", async () => {
+      store({ release_year: 1995, labels: both });
+
+      expect((await submit(CREDITED)).result).toMatchObject({ created: 0, skipped: 1, errors: 0 });
+    });
+
+    test("an unknown label or year is refused and writes nothing", async () => {
+      store({ release_year: 1995, labels: both });
+      store({ title: "Greatest Hits" });
+
+      for (const input of [
+        { ...CREDITED, labels: ["Sub Pop Records"] },
+        { ...CREDITED, title: "Greatest Hits" },
+      ]) {
+        expect((await submit(input)).result).toMatchObject({ created: 0, errors: 1 });
+      }
+      expect(writes).toEqual([]);
+    });
+
+    test("prefers the credited release when both exist", async () => {
+      store({});
+      store({ release_year: 1995, artists: [{ name: "Beat Happening" }] });
+
+      const { output } = await submit(CREDITED, false);
+      expect(output).toContain("ID: 51");
+    });
+  });
+
+  test("is refused when the catalog cannot be read", async () => {
+    listFails = true;
+    const { result, output } = await submit(SAMPLER);
+
+    expect(result).toMatchObject({ created: 0, errors: 1 });
+    expect(output).toContain("could not check for duplicates");
+  });
+});
+
+describe("displayPreview", () => {
+  test("says a release will have no artist only when it credits placeholders alone", async () => {
+    const preview = async (unresolvedArtists: string[]) =>
+      (
+        await captureStderr(async () =>
+          displayPreview([
+            {
+              release: { title: "Sampler", artists: [] },
+              action: "create",
+              dupCheck: { action: "create", match: "none", fields: [], confidence: 0 },
+              resolvedArtists: [],
+              unresolvedArtists,
+            },
+          ]),
+        )
+      ).output;
+
+    expect(await preview(["Various Artists"])).toContain(
+      "Will be created with no artist: credited only to Various Artists",
+    );
+    // A batch may create this artist before it reaches the release.
+    expect(await preview(["Various Artists", "New Band"])).not.toContain("no artist");
   });
 
   test("does not throw for create actions", () => {
