@@ -219,10 +219,13 @@ func (s *TagService) GetTagBySlug(slug string) (*catalogm.Tag, error) {
 // first. entityType is validated against TagEntityTypes; an unknown value
 // returns an error.
 //
-// cities scopes the per-tag count to a set of (city, state) pairs (PSY-982).
-// It is honoured only for entityType=="show": when the /shows facet carries the
-// active city filter, the count reflects shows in those cities so a non-zero
-// chip can never dead-end at "0 shows". cities is ignored for every other
+// entityType=="show" counts UPCOMING shows only, the set /shows lists for that
+// one tag with no month or day window. The count knows nothing of a window or of
+// other chosen tags, so a list narrowed by either can hold fewer.
+//
+// cities scopes the per-tag count to a set of (city, state) pairs. It is
+// honoured only for entityType=="show", where it is the /shows page's active
+// city filter. cities is ignored for every other
 // entity type (no city-scoped facet exists for them today).
 func (s *TagService) ListTags(category string, search string, parentID *uint, sort string, limit, offset int, entityType string, cities []contracts.CityStateFilter) ([]catalogm.Tag, int64, error) {
 	if s.db == nil {
@@ -321,9 +324,9 @@ func tagPointers(tags []catalogm.Tag) []*catalogm.Tag {
 // tag when any billed artist has it, even though no show is directly tagged
 // with genre/locale tags. This keeps the facet count honest ("shoegaze: 3
 // shows" instead of the misleading "0" when 3 shows have shoegaze-tagged
-// artists on the bill).
+// artists on the bill). The show count covers upcoming shows only.
 //
-// cities further narrows the show count to the active city filter (PSY-982).
+// cities further narrows the show count to the active city filter.
 // It applies only to entityType=="show"; it is ignored for every other type.
 //
 // Tags absent from the relevant tables get 0 (missing from the returned map).

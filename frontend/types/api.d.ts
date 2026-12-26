@@ -34791,7 +34791,7 @@ export interface operations {
                  * @example 0
                  */
                 offset?: number;
-                /** @description Scope usage_count to a single entity type (artist, release, label, show, venue, festival) */
+                /** @description Scope usage_count to a single entity type (artist, release, label, show, venue, festival). For show, only upcoming shows are counted. */
                 entity_type?: string;
                 /** @description Scope show facet counts to these cities (entity_type=show only). Pipe-delimited 'Phoenix,AZ|Mesa,AZ'. */
                 cities?: string;
