@@ -394,6 +394,37 @@ describe("linkArtistsToFestival", () => {
     expect(fetchCalls.filter((c) => c.method !== "GET")).toHaveLength(0);
   });
 
+  test("creates a placeholder act once, links it on each day, and previews the create", async () => {
+    setupFestivalMock();
+    let created = false;
+    addMockRoute("GET", /\/artists\/search/, () => ({
+      artists: created ? [{ id: 77, name: "TBD", slug: "tbd" }] : [],
+    }));
+    addMockRoute("POST", /\/admin\/artists$/, () => {
+      created = true;
+      return { id: 77, name: "TBD" };
+    });
+    addMockRoute("POST", /\/festivals\/42\/artists$/, () => ({ id: 1 }));
+    const posts = (path: RegExp) => fetchCalls.filter((c) => c.method === "POST" && path.test(c.url));
+    const lineup = [
+      { name: "TBD", day_date: "2026-03-06" },
+      { name: "TBD", day_date: "2026-03-07" },
+    ];
+
+    await linkArtistsToFestival("viva-phx-2026", lineup, TEST_ENV, { confirm: false, replace: false });
+    expect(posts(/./)).toHaveLength(0);
+
+    const results = await linkArtistsToFestival("viva-phx-2026", lineup, TEST_ENV, {
+      confirm: true,
+      replace: false,
+    });
+    expect(results.map((r) => [r.action, r.artistId])).toEqual([
+      ["linked", 77],
+      ["linked", 77],
+    ]);
+    expect(posts(/\/admin\/artists$/).map((c) => c.body)).toEqual([{ name: "TBD", bill_act: true }]);
+  });
+
   test("handles artist not found gracefully", async () => {
     setupFestivalMock();
     addMockRoute("GET", /\/artists\/search/, () => ({ artists: [] }));
