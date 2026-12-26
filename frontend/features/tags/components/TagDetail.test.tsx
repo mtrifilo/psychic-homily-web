@@ -575,10 +575,12 @@ describe('TagDetail', () => {
 
     expect(screen.getByTestId('tag-section-artist')).toBeInTheDocument()
     expect(screen.queryByTestId('tag-section-release')).not.toBeInTheDocument()
-    expect(screen.getByTestId('help-grow-cta')).toBeInTheDocument()
+    expect(screen.getByTestId('help-grow-cta')).toHaveTextContent(
+      'Know something that fits? Open its page and add dungeon synth. It takes seconds.'
+    )
     expect(
-      screen.getByRole('link', { name: /Suggest something/ })
-    ).toBeInTheDocument()
+      screen.getByRole('link', { name: /Browse artists/ })
+    ).toHaveAttribute('href', '/artists')
   })
 
   it('does NOT show the Help-grow CTA when the tag has multiple populated sections', () => {

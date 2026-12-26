@@ -667,11 +667,11 @@ function HelpGrowCta({ tagName }: { tagName: string }) {
     >
       <h2 className="font-semibold">Help grow this tag</h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Be the first to tag a release, show, or venue with {tagName} — it takes
+        Know something that fits? Open its page and add {tagName}. It takes
         seconds.
       </p>
       <Button asChild size="sm" className="mt-3">
-        <Link href="/shows/submit">Suggest something &rarr;</Link>
+        <Link href="/artists">Browse artists &rarr;</Link>
       </Button>
     </section>
   )
