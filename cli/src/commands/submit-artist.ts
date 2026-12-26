@@ -6,6 +6,7 @@ import { validateArtist } from "../lib/schemas";
 import { TagResolver, formatTagsPreview, formatFuzzyWarning } from "../lib/tags";
 import type { TagInput, ResolvedTag } from "../lib/tags";
 import { linkArtistToLabel, resolveLabelByName, warnIfPlaceholderLabel } from "../lib/labels";
+import { isPlaceholderArtistName } from "../lib/placeholderArtists";
 import * as display from "../lib/display";
 import { green, yellow, gray, dim } from "../lib/ansi";
 
@@ -114,8 +115,32 @@ export function buildUpdateBody(
 
 /**
  * Core submit artists logic. Exported for testing.
+ *
+ * A placeholder credit ("Various Artists") is skipped with a warning: it is
+ * neither created nor updated nor linked to its label, and the rest of the
+ * list goes on. Its results follow the others.
  */
 export async function submitArtists(
+  client: APIClient,
+  artists: Record<string, unknown>[],
+  options: SubmitArtistsOptions,
+): Promise<SubmitArtistResult[]> {
+  const skipped: SubmitArtistResult[] = [];
+  const named: Record<string, unknown>[] = [];
+  for (const artist of artists) {
+    if (!isPlaceholderArtistName(artist.name)) {
+      named.push(artist);
+      continue;
+    }
+    const label = typeof artist.label === "string" && artist.label ? ` (label: ${artist.label})` : "";
+    display.warn(`SKIP: "${artist.name}"${label} is a placeholder credit, not an artist`);
+    skipped.push({ name: String(artist.name), action: "skipped" });
+  }
+  if (named.length === 0) return skipped;
+  return [...(await submitNamedArtists(client, named, options)), ...skipped];
+}
+
+async function submitNamedArtists(
   client: APIClient,
   artists: Record<string, unknown>[],
   options: SubmitArtistsOptions,

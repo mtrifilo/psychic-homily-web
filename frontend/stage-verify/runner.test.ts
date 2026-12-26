@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
@@ -7,6 +7,7 @@ import { Redactor } from './redact'
 import { Pacer, poll, runSequence, StepTimeout, withDeadline, type SequenceState } from './runner'
 import { StepListSchema, type Step } from './steps'
 import { resolveTarget } from './targets'
+import { readPageLocation } from './testLocation'
 
 const never = <T>() => new Promise<T>(() => {})
 
@@ -25,7 +26,7 @@ function fakePage(overrides: Record<string, unknown> = {}): Page {
   const page = {
     url: () => url,
     setUrl: (next: string) => (url = next),
-    evaluate: async () => 0,
+    evaluate: async (fn: unknown) => (fn === readPageLocation ? { text: '', held: null } : 0),
     waitForTimeout: (ms: number) => new Promise(r => setTimeout(r, ms)),
     goBack: async () => null,
     goForward: async () => null,
@@ -46,6 +47,7 @@ function stateFor(page: Page, defaultTimeoutMs = 300): SequenceState {
     prefix: 'test',
     screenshots: [],
     addressesMasked: 0,
+    onStrayPlace: () => {},
     results: [],
     saved: new Map(),
     defaultTimeoutMs,
@@ -57,6 +59,8 @@ function stateFor(page: Page, defaultTimeoutMs = 300): SequenceState {
     gotoSettleMs: 0,
     pace: async () => {},
     afterFirstLoad: async () => {},
+    pageErrors: [],
+    onExpectedStatus: () => {},
     aborted: () => false,
   }
 }
@@ -166,6 +170,43 @@ describe('runSequence', () => {
     expect(state.screenshots).toEqual([])
   })
 
+  it.each([
+    ['before the capture', ['Showing Sampleton, ZZ (from your location)'], 0],
+    ['only after the capture', ['', 'Showing Sampleton, ZZ (from your location)'], 1],
+  ])('keeps no screenshot of a page that names another location %s', async (_when, texts, captures) => {
+    const dir = mkdtempSync(join(tmpdir(), 'stray-'))
+    try {
+      let reads = 0
+      let shots = 0
+      let strays = 0
+      const page = fakePage({
+        evaluate: async (fn: unknown) => (fn === readPageLocation ? { text: texts[Math.min(reads++, texts.length - 1)], held: null } : 0),
+        screenshot: async ({ path }: { path: string }) => {
+          shots++
+          writeFileSync(path, 'png')
+        },
+      })
+      const state = { ...stateFor(page), outDir: dir, onStrayPlace: () => void strays++ }
+      expect(await runSequence(state, steps([{ action: 'screenshot', name: 'x' }]))).toBe(false)
+      expect(shots).toBe(captures)
+      expect(strays).toBeGreaterThan(0)
+      expect(state.screenshots).toEqual([])
+      expect(readdirSync(dir)).toEqual([])
+      expect(JSON.stringify(state.results)).not.toContain('Sampleton')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('notes another location on a page the steps only pass through', async () => {
+    let strays = 0
+    const texts = ['Showing Sampleton, ZZ (from your location)', 'a venue page']
+    const page = fakePage({ evaluate: async (fn: unknown) => (fn === readPageLocation ? { text: texts.shift() ?? '', held: null } : 0) })
+    const state = { ...stateFor(page), onStrayPlace: () => void strays++ }
+    await runSequence(state, steps([{ action: 'wait', ms: 50 }, { action: 'expect', check: 'url', path: '/start' }]))
+    expect(strays).toBe(1)
+  })
+
   it('waits for the pacer before every page load', async () => {
     const order: string[] = []
     const page = fakePage({
@@ -179,6 +220,27 @@ describe('runSequence', () => {
     }
     await runSequence(state, steps([{ action: 'goto', path: '/a' }, { action: 'goto', path: '/b' }]))
     expect(order).toEqual(['pace', 'goto', 'settle', 'pace', 'goto'])
+  })
+
+  it.each([
+    [404, 'pass', [404]],
+    [200, 'fail', []],
+  ])('a goto that expects 404 and is answered %i is a %s', async (answered, outcome, accepted) => {
+    const reported: number[] = []
+    const page = fakePage({ goto: async () => ({ status: () => answered }), waitForLoadState: async () => {} })
+    const state = { ...stateFor(page), onExpectedStatus: (status: number) => void reported.push(status) }
+    await runSequence(state, steps([{ action: 'goto', path: '/missing', status: 404 }]))
+    expect(state.results[0].status).toBe(outcome)
+    expect(reported).toEqual(accepted)
+  })
+
+  it.each([
+    ['holds while nothing was thrown', [], true],
+    ['fails on an uncaught error', ['Connection closed.'], false],
+  ])('noPageErrors %s', async (_what, pageErrors, passed) => {
+    const state = { ...stateFor(fakePage()), pageErrors }
+    expect(await runSequence(state, [{ action: 'expect', check: 'noPageErrors', timeoutMs: 1_000 }])).toBe(passed)
+    if (!passed) expect(state.results[0].detail).toContain('Connection closed.')
   })
 
   it('refuses a goto that would leave the target, before any navigation', async () => {

@@ -1,7 +1,12 @@
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import {
+  pendingRevalidationEntities,
+  resetRevalidationQueue,
+} from "../src/lib/revalidate";
+import {
   addArtistsToShow,
   removeArtistFromShow,
+  setShowTicketLink,
   parseShowArtistInput,
   getShow,
   headlinerCollisions,
@@ -240,6 +245,22 @@ describe("addArtistsToShow", () => {
     });
   });
 
+  test("creates a placeholder act that has no artist yet and adds it to the bill", async () => {
+    setupShowMock();
+    addMockRoute("GET", /\/artists\/search/, () => ({ artists: [] }));
+    addMockRoute("POST", /\/admin\/artists$/, () => ({ id: 77, name: "Unknown" }));
+    addMockRoute("PUT", /\/shows\/668$/, () => ({ id: 668 }));
+
+    await addArtistsToShow("668", [{ name: "Unknown" }], TEST_ENV, false);
+    expect(fetchCalls.filter((c) => c.method !== "GET")).toHaveLength(0);
+
+    const results = await addArtistsToShow("668", [{ name: "Unknown" }], TEST_ENV, true);
+    expect(results).toMatchObject([{ name: "Unknown", action: "added", artistId: 77 }]);
+    const writes = fetchCalls.filter((c) => c.method !== "GET");
+    expect(writes[0].body).toEqual({ name: "Unknown", bill_act: true });
+    expect((writes[1].body as { artists: Array<{ id: number }> }).artists.map((a) => a.id)).toEqual([10, 77]);
+  });
+
   test("handles artist not found gracefully", async () => {
     setupShowMock();
     addMockRoute("GET", /\/artists\/search/, () => ({ artists: [] }));
@@ -367,6 +388,49 @@ describe("addArtistsToShow", () => {
     expect(results.find((r) => r.name === "Pavement")?.action).toBe("already_linked");
     expect(results.find((r) => r.name === "Soapbox Derby")?.action).toBe("added");
     expect(results.find((r) => r.name === "Unknown Band")?.action).toBe("not_found");
+  });
+});
+
+describe("setShowTicketLink", () => {
+  const link = "https://tickets.example.com/a?pl=x";
+  const posts = () => fetchCalls.filter((c) => c.method === "POST");
+
+  beforeEach(() => {
+    resetRevalidationQueue();
+    addMockRoute("POST", /\/admin\/shows\/668\/ticket-link$/, () => ({
+      id: 668,
+      slug: "pavement-valley-bar-2026-03-15",
+    }));
+  });
+
+  test("writes nothing without --confirm", async () => {
+    setupShowMock({ ticket_url: link });
+    expect(await setShowTicketLink("668", "on", TEST_ENV, false)).toBe(true);
+    expect(posts()).toHaveLength(0);
+  });
+
+  test("approves the exact link the show carries and queues its page", async () => {
+    setupShowMock({ ticket_url: link });
+    expect(await setShowTicketLink("668", "on", TEST_ENV, true)).toBe(true);
+    expect(posts()[0]!.body).toEqual({ value: true, ticket_url: link });
+    expect(pendingRevalidationEntities()).toEqual([
+      { type: "show", slug: "pavement-valley-bar-2026-03-15" },
+    ]);
+    resetRevalidationQueue();
+  });
+
+  test("turns the link off", async () => {
+    setupShowMock({ ticket_url: link, show_ticket_link: true });
+    expect(await setShowTicketLink("668", "off", TEST_ENV, true)).toBe(true);
+    expect(posts()[0]!.body).toEqual({ value: false });
+    resetRevalidationQueue();
+  });
+
+  test("refuses a show with no link, and any state but on or off", async () => {
+    setupShowMock({ ticket_url: null });
+    expect(await setShowTicketLink("668", "on", TEST_ENV, true)).toBe(false);
+    expect(await setShowTicketLink("668", "yes", TEST_ENV, true)).toBe(false);
+    expect(posts()).toHaveLength(0);
   });
 });
 
@@ -935,6 +999,13 @@ describe("headlinerCollisions", () => {
         new Set(),
       ),
     ).toEqual([{ added: "Nite Fields", existing: "Pavement" }]);
+  });
+
+  test("reports a placeholder act that will be created, but not an act that stays unresolved", () => {
+    const added = (name: string) =>
+      headlinerCollisions(curatedBill, [{ input: { name }, resolved: null, role: "headliner" }], new Set());
+    expect(added("TBA")).toEqual([{ added: "TBA", existing: "Pavement" }]);
+    expect(added("Nobody Known")).toEqual([]);
   });
 
   test("reads the legacy flag as a claim on the slot", () => {
