@@ -71,11 +71,16 @@ func FuzzParseWFMUPlaylistPage(f *testing.F) {
 	})
 }
 
-var wfmuProgramCode = regexp.MustCompile(`^[A-Za-z0-9]+$`)
+var (
+	wfmuProgramCode = regexp.MustCompile(`^[A-Za-z0-9]+$`)
+	spanAttribute   = regexp.MustCompile(`(?i)((?:col|row)spa)n`)
+)
 
 // Rule: each program code appears once and with a schedule that passes the
 // check its writer applies, no more cells are skipped than the page has, and
-// memory is bounded by the page's length, whatever numbers the page states.
+// the numbers in rowspan and colspan do not drive the memory used. The last is
+// measured against the same page without them, because the HTML parser's own
+// memory is not in proportion to a page's length.
 func FuzzParseWFMUScheduleTable(f *testing.F) {
 	const show = `<span id="KDBprogram-WA"></span><a class="show-title-link" href="/playlists/WA">Wake</a>`
 	for _, s := range []string{
@@ -88,6 +93,8 @@ func FuzzParseWFMUScheduleTable(f *testing.F) {
 			`<tr><td class="hour">9am<td class="program">` + show + `</table>`,
 		`<table><tr><td class="hour"><th class="day">MONDAY<tr><td class="hour">3pm<td class="program">` +
 			show + `(3 - 3:01)<span id="KDBprogram-SW"></span><a class="show-title-link">東京 🔥</a>(3:01 - 6)</table>`,
+		`<p>` + strings.Repeat(`<b a=1><b a=2><b a=3>`, 100) + strings.Repeat(`<p>x`, 1000) +
+			`<table><tr><th class="day">MONDAY</table>`,
 		`<table><tr><th class="day">` + "\xff" + `<th class="day" rowspan="-1" colspan="0">sunday</table>`,
 	} {
 		f.Add([]byte(s))
@@ -98,8 +105,9 @@ func FuzzParseWFMUScheduleTable(f *testing.F) {
 		var err error
 		allocated := allocatedBy(func() { entries, skipped, err = parseWFMUScheduleTable(body) })
 
-		if limit := uint64(8<<20 + 2000*len(body)); allocated > limit {
-			t.Fatalf("a page of %d bytes allocated %d bytes, over %d", len(body), allocated, limit)
+		plain := spanAttribute.ReplaceAll(body, []byte("${1}x"))
+		if base := allocatedBy(func() { _, _, _ = parseWFMUScheduleTable(plain) }); allocated > 10*base+8<<20 {
+			t.Fatalf("a page of %d bytes allocated %d bytes, and %d without its spans", len(body), allocated, base)
 		}
 		cells := countTag(body, "td") + countTag(body, "th")
 		if err != nil {
