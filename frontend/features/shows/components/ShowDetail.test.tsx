@@ -49,6 +49,7 @@ vi.mock('../hooks/useShows', () => ({
 // Mock admin hooks
 const mockSetSoldOut = vi.fn()
 const mockSetCancelled = vi.fn()
+const mockSetTicketLink = vi.fn()
 vi.mock('@/lib/hooks/admin/useAdminShows', () => ({
   useSetShowSoldOut: () => ({
     mutate: mockSetSoldOut,
@@ -56,6 +57,10 @@ vi.mock('@/lib/hooks/admin/useAdminShows', () => ({
   }),
   useSetShowCancelled: () => ({
     mutate: mockSetCancelled,
+    isPending: false,
+  }),
+  useSetShowTicketLink: () => ({
+    mutate: mockSetTicketLink,
     isPending: false,
   }),
 }))
@@ -867,6 +872,65 @@ describe('ShowDetail', () => {
 
       await user.click(screen.getByRole('button', { name: 'Mark Cancelled' }))
       expect(mockSetCancelled).toHaveBeenCalledWith({ showId: 1, value: true })
+    })
+
+    describe('ticket link', () => {
+      const link = 'https://www.ticketweb.com/event/a/1?pl=x'
+      const renderShow = (overrides: Partial<ShowResponse>) => {
+        mockUseShow.mockReturnValue({
+          data: makeShow(overrides),
+          isLoading: false,
+          error: null,
+        })
+        render(<ShowDetail showId="1" lifecycle="upcoming" renderedAt={DETAIL_RENDERED_AT} />)
+      }
+
+      it('approves the link the admin is looking at', async () => {
+        renderShow({ price: 15, ticket_url: link })
+        await userEvent.click(
+          screen.getByRole('button', { name: 'Show Ticket Link' })
+        )
+        expect(mockSetTicketLink).toHaveBeenCalledWith({
+          showId: 1,
+          value: true,
+          ticketUrl: link,
+        })
+      })
+
+      it('hides a link that is shown', async () => {
+        renderShow({ price: 15, ticket_url: link, show_ticket_link: true })
+        await userEvent.click(
+          screen.getByRole('button', { name: 'Hide Ticket Link' })
+        )
+        expect(mockSetTicketLink).toHaveBeenCalledWith({
+          showId: 1,
+          value: false,
+          ticketUrl: link,
+        })
+      })
+
+      it('is not offered when the show has no ticket link', () => {
+        renderShow({ price: 15 })
+        expect(
+          screen.queryByRole('button', { name: /Ticket Link/ })
+        ).not.toBeInTheDocument()
+      })
+
+      it('is not offered to the submitter, who can edit the link', () => {
+        mockAuthContext.mockReturnValue({
+          user: { id: '42', is_admin: false },
+          isAuthenticated: true,
+          isLoading: false,
+          logout: vi.fn(),
+        })
+        renderShow({ price: 15, ticket_url: link, submitted_by: 42 })
+        expect(
+          screen.getByRole('button', { name: 'Mark Cancelled' })
+        ).toBeInTheDocument()
+        expect(
+          screen.queryByRole('button', { name: /Ticket Link/ })
+        ).not.toBeInTheDocument()
+      })
     })
   })
 

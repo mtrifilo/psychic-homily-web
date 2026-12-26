@@ -716,12 +716,16 @@ export function carriesOurAffiliateTag(link: TicketLink): boolean {
  * shape, and `<a href={undefined}>` is legal JSX, so the discriminant is a
  * strong hint rather than a compiler-enforced gate.
  *
- * `freeAdmission` is the one exemption, and it is an INPUT because only the
+ * `adminApproved` links the URL although nobody pays for the click: an admin
+ * read this exact link and chose to show it. It also covers a URL carrying
+ * somebody else's affiliate tag, which then renders `sponsored`.
+ *
+ * `freeAdmission` is the other exemption, and it is an INPUT because only the
  * caller knows: an RSVP or guestlist link on an event that states a price of
  * zero is the reader's only route in. Festivals record no price and never
  * pass it.
  *
- * THE EXEMPTION IS THE WEAK POINT, and its limit is worth stating exactly. It
+ * THE FREE EXEMPTION IS THE WEAK POINT, and its limit is worth stating exactly. It
  * refuses a link carrying an affiliate parameter THIS MODULE KNOWS
  * ({@link KNOWN_AFFILIATE_PARAMS}, which is built from the vendor table and
  * today holds `irmp` alone). It is not a test for monetization in general: a
@@ -748,8 +752,7 @@ export type TicketOffer = {
       href: string
       /**
        * Google's link-spam qualification for this href: a paid link is
-       * `sponsored`, and a free-admission link is a contributor-supplied
-       * destination nobody pays for, which is `ugc`.
+       * `sponsored` whoever it pays, and a link nobody pays for is `ugc`.
        */
       sponsored: boolean
       ugc: boolean
@@ -761,8 +764,13 @@ export function ticketOffer(
   rawUrl: string,
   {
     freeAdmission = false,
+    adminApproved = false,
     partnerIds,
-  }: { freeAdmission?: boolean; partnerIds?: AffiliatePartnerIds } = {}
+  }: {
+    freeAdmission?: boolean
+    adminApproved?: boolean
+    partnerIds?: AffiliatePartnerIds
+  } = {}
 ): TicketOffer {
   const link = ticketLink(rawUrl, partnerIds ?? affiliatePartnerIds())
   const vendorName = ticketVendorLabel(rawUrl)
@@ -782,7 +790,9 @@ export function ticketOffer(
   // so a tag that credits somebody else keeps the exemption from linking it.
   // See the docblock for what this test does NOT catch.
   const unpaidButFree = freeAdmission && !link.sponsored
-  if (!paid && !unpaidButFree) return { ...shared, linked: false }
+  if (!paid && !unpaidButFree && !adminApproved) {
+    return { ...shared, linked: false }
+  }
 
   return {
     ...shared,
@@ -791,7 +801,7 @@ export function ticketOffer(
     // above actually tested. `ticketLink` preserves surrounding whitespace on
     // its pass-through branch, and a raw <a href> would carry it out.
     href: link.href.trim(),
-    sponsored: paid,
-    ugc: !paid,
+    sponsored: link.sponsored,
+    ugc: !link.sponsored,
   }
 }

@@ -22,6 +22,13 @@ interface ShowActionsProps {
   onToggleSoldOut: () => void
   /** Toggle the cancelled status. */
   onToggleCancelled: () => void
+  /**
+   * Show or hide the ticket link. Absent when there is nothing to decide: the
+   * viewer is not an admin, or the page has no withheld link to show.
+   */
+  onToggleTicketLink?: () => void
+  /** Pending state of the ticket-link mutation. */
+  isTicketLinkPending: boolean
   /** Pending state of the sold-out mutation. */
   isSoldOutPending: boolean
   /** Pending state of the cancelled mutation. */
@@ -49,6 +56,8 @@ export function ShowActions({
   onOpenDelete,
   onToggleSoldOut,
   onToggleCancelled,
+  onToggleTicketLink,
+  isTicketLinkPending,
   isSoldOutPending,
   isCancelledPending,
 }: ShowActionsProps) {
@@ -98,7 +107,7 @@ export function ShowActions({
 
       {/* Status Flag Buttons (Admin or Submitter) */}
       {canManageStatus && (
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant={show.is_sold_out ? 'secondary' : 'outline'}
             size="sm"
@@ -131,6 +140,19 @@ export function ShowActions({
             ) : null}
             {show.is_cancelled ? 'Unmark Cancelled' : 'Mark Cancelled'}
           </Button>
+          {onToggleTicketLink && (
+            <Button
+              variant={show.show_ticket_link ? 'secondary' : 'outline'}
+              size="sm"
+              onClick={onToggleTicketLink}
+              disabled={isTicketLinkPending}
+            >
+              {isTicketLinkPending ? (
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              ) : null}
+              {show.show_ticket_link ? 'Hide Ticket Link' : 'Show Ticket Link'}
+            </Button>
+          )}
         </div>
       )}
     </>

@@ -7,7 +7,11 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useShow, useShowTimeline } from '../hooks/useShows'
 import { canModerateShow } from '../utils'
 import type { ApiError } from '@/lib/api'
-import { useSetShowSoldOut, useSetShowCancelled } from '@/lib/hooks/admin/useAdminShows'
+import {
+  useSetShowSoldOut,
+  useSetShowCancelled,
+  useSetShowTicketLink,
+} from '@/lib/hooks/admin/useAdminShows'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { queryKeys } from '@/lib/queryClient'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
@@ -25,6 +29,7 @@ import {
 } from '@/features/contributions'
 import { DeleteShowDialog } from './DeleteShowDialog'
 import { ShowHeader } from './ShowHeader'
+import { showTicketOffer } from './showTicketLine'
 import { ShowActions } from './ShowActions'
 import { ShowCrewAttribution } from './ShowCrewAttribution'
 import { ShowProvenanceLine } from './ShowProvenanceLine'
@@ -110,6 +115,7 @@ export function ShowDetail({
   // Admin mutations for status flags
   const setSoldOutMutation = useSetShowSoldOut()
   const setCancelledMutation = useSetShowCancelled()
+  const setTicketLinkMutation = useSetShowTicketLink()
 
   // ONE moderation predicate, read from the shared definition rather than
   // re-derived here. Delete, status flags, direct edit, and the whole
@@ -147,6 +153,23 @@ export function ShowDetail({
   const handleToggleCancelled = () => {
     if (!show) return
     setCancelledMutation.mutate({ showId: show.id, value: !show.is_cancelled })
+  }
+
+  // Offered only where it changes the page: a link that is withheld now, or one
+  // an earlier approval shows. A paid or free-show link needs no approval, and a
+  // past, cancelled or sold-out show offers no tickets.
+  const ticketOffer = show ? showTicketOffer(show, lifecycle) : null
+  const canToggleTicketLink =
+    isAdmin &&
+    (show?.show_ticket_link === true || ticketOffer?.linked === false)
+
+  const handleToggleTicketLink = () => {
+    if (!show) return
+    setTicketLinkMutation.mutate({
+      showId: show.id,
+      value: !show.show_ticket_link,
+      ticketUrl: show.ticket_url ?? undefined,
+    })
   }
 
   if (isLoading) {
@@ -243,6 +266,10 @@ export function ShowDetail({
                   onOpenDelete={() => setIsDeleteDialogOpen(true)}
                   onToggleSoldOut={handleToggleSoldOut}
                   onToggleCancelled={handleToggleCancelled}
+                  onToggleTicketLink={
+                    canToggleTicketLink ? handleToggleTicketLink : undefined
+                  }
+                  isTicketLinkPending={setTicketLinkMutation.isPending}
                   isSoldOutPending={setSoldOutMutation.isPending}
                   isCancelledPending={setCancelledMutation.isPending}
                 />

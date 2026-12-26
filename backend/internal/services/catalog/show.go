@@ -259,6 +259,7 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 			AgeRequirement:  show.AgeRequirement,
 			Description:     show.Description,
 			TicketURL:       show.TicketURL,
+			ShowTicketLink:  show.ShowsTicketLink(),
 			ImageURL:        show.ImageURL,
 			Status:          string(show.Status),
 			SubmittedBy:     show.SubmittedBy,
@@ -1308,6 +1309,7 @@ func (s *ShowService) buildUpdatedShowResponse(
 		AgeRequirement:  show.AgeRequirement,
 		Description:     show.Description,
 		TicketURL:       show.TicketURL,
+		ShowTicketLink:  show.ShowsTicketLink(),
 		ImageURL:        show.ImageURL,
 		Status:          string(show.Status),
 		SubmittedBy:     show.SubmittedBy,
@@ -3136,6 +3138,7 @@ func assembleShowResponse(show *catalogm.Show, artists []contracts.ArtistRespons
 		AgeRequirement:    show.AgeRequirement,
 		Description:       show.Description,
 		TicketURL:         show.TicketURL,
+		ShowTicketLink:    show.ShowsTicketLink(),
 		ImageURL:          show.ImageURL,
 		Status:            string(show.Status),
 		SubmittedBy:       show.SubmittedBy,
@@ -3752,6 +3755,48 @@ func (s *ShowService) SetShowCancelled(showID uint, isCancelled bool) (*contract
 
 	if err := s.db.Model(&show).Update("is_cancelled", isCancelled).Error; err != nil {
 		return nil, fmt.Errorf("failed to update show cancelled status: %w", err)
+	}
+
+	return s.GetShow(showID)
+}
+
+// ApproveTicketLink lets the show page link ticketURL without a paid referral.
+// ticketURL is the link the admin looked at: the approval is refused when the
+// show carries a different one by the time it is saved.
+func (s *ShowService) ApproveTicketLink(showID uint, ticketURL string) (*contracts.ShowResponse, error) {
+	if s.db == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+	if ticketURL == "" {
+		return nil, apperrors.ErrShowTicketLinkChanged(showID)
+	}
+
+	result := s.db.Model(&catalogm.Show{}).
+		Where("id = ? AND ticket_url = ?", showID, ticketURL).
+		Update("approved_ticket_url", ticketURL)
+	if result.Error != nil {
+		return nil, fmt.Errorf("failed to approve ticket link: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		if _, err := s.GetShow(showID); err != nil {
+			return nil, err
+		}
+		return nil, apperrors.ErrShowTicketLinkChanged(showID)
+	}
+
+	return s.GetShow(showID)
+}
+
+// WithdrawTicketLink removes the approval ApproveTicketLink gave.
+func (s *ShowService) WithdrawTicketLink(showID uint) (*contracts.ShowResponse, error) {
+	if s.db == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+
+	if err := s.db.Model(&catalogm.Show{}).
+		Where("id = ?", showID).
+		Update("approved_ticket_url", nil).Error; err != nil {
+		return nil, fmt.Errorf("failed to withdraw ticket link: %w", err)
 	}
 
 	return s.GetShow(showID)

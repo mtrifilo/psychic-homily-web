@@ -69,6 +69,8 @@ interface ShowResponse {
   title: string;
   slug: string;
   artists: ShowArtistResponse[];
+  ticket_url?: string | null;
+  show_ticket_link?: boolean;
 }
 
 /**
@@ -780,6 +782,80 @@ export async function runShowAddArtist(
   // failure still need their ISR revalidation flushed at end of run (PSY-1691).
   const hasErrors = results.some((r) => r.action === "error");
   if (hasErrors) {
+    process.exitCode = 1;
+  }
+}
+
+/**
+ * Show or hide a show's ticket link, for `ph show ticket-link`. Admin only on
+ * the server. The approval names the link this command printed, so the API
+ * refuses it if the show's link changes in between.
+ */
+export async function setShowTicketLink(
+  showId: string,
+  state: string,
+  env: EnvironmentConfig,
+  confirm: boolean,
+): Promise<boolean> {
+  if (state !== "on" && state !== "off") {
+    display.error(`Say "on" or "off", not "${state}".`);
+    return false;
+  }
+  const value = state === "on";
+  const client = new APIClient(env);
+
+  let show: ShowResponse | null;
+  try {
+    show = await getShow(client, showId);
+  } catch (err) {
+    display.error(showFetchMessage(showId, err));
+    return false;
+  }
+  if (!show) {
+    display.error(`Show "${showId}" not found.`);
+    return false;
+  }
+
+  display.info(`Show: "${show.title || "(untitled)"}" (ID: ${show.id}, slug: ${show.slug})`);
+  display.info(`Ticket link: ${show.ticket_url || "(none)"}`);
+  display.info(`Shown on the page now: ${show.show_ticket_link ? "yes" : "no"}`);
+
+  if (value && !show.ticket_url) {
+    display.error("This show has no ticket link to show.");
+    return false;
+  }
+  if (!confirm) {
+    display.warn(`Dry run: would turn the link ${state}. Pass --confirm to execute.`);
+    return true;
+  }
+
+  try {
+    await client.post(
+      `/admin/shows/${show.id}/ticket-link`,
+      value ? { value, ticket_url: show.ticket_url } : { value },
+    );
+    display.success(`Ticket link is ${state}.`);
+    return true;
+  } catch (err) {
+    display.error(
+      `Failed to update show: ${err instanceof Error ? err.message : "unknown error"}`,
+    );
+    return false;
+  }
+}
+
+/**
+ * Entry point for `ph show ticket-link`.
+ */
+export async function runShowTicketLink(
+  showId: string,
+  state: string,
+  env: EnvironmentConfig,
+  confirm: boolean,
+): Promise<void> {
+  // `process.exitCode`, not `process.exit()`: a queued page refresh still has
+  // to be sent at the end of the run.
+  if (!(await setShowTicketLink(showId, state, env, confirm))) {
     process.exitCode = 1;
   }
 }

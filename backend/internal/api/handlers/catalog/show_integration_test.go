@@ -1038,6 +1038,96 @@ func (s *ShowHandlerIntegrationSuite) TestSetShowSoldOut_NonOwnerForbidden() {
 	s.Error(err)
 }
 
+// --- SetShowTicketLinkHandler ---
+
+// showWithTicketLink returns an admin's context, the submitter's context and an
+// approved show carrying link.
+func (s *ShowHandlerIntegrationSuite) showWithTicketLink(link string) (admin, owner context.Context, showID string) {
+	submitter := testhelpers.CreateTestUser(s.deps.DB)
+	show := testhelpers.CreateApprovedShow(s.deps.DB, submitter.ID, "Test Show")
+	s.Require().NoError(s.deps.DB.Model(show).Update("ticket_url", link).Error)
+	return testhelpers.CtxWithUser(testhelpers.CreateAdminUser(s.deps.DB)),
+		testhelpers.CtxWithUser(submitter), fmt.Sprintf("%d", show.ID)
+}
+
+func (s *ShowHandlerIntegrationSuite) TestSetShowTicketLink_AdminShowsAndHides() {
+	const link = "https://tickets.example.com/a?pl=x"
+	admin, _, showID := s.showWithTicketLink(link)
+
+	req := &SetShowTicketLinkRequest{ShowID: showID}
+	req.Body.Value = true
+	req.Body.TicketURL = link
+	resp, err := s.handler.SetShowTicketLinkHandler(admin, req)
+	s.Require().NoError(err)
+	s.True(resp.Body.ShowTicketLink)
+
+	hide := &SetShowTicketLinkRequest{ShowID: showID}
+	resp, err = s.handler.SetShowTicketLinkHandler(admin, hide)
+	s.Require().NoError(err)
+	s.False(resp.Body.ShowTicketLink)
+}
+
+func (s *ShowHandlerIntegrationSuite) TestSetShowTicketLink_OwnerForbidden() {
+	const link = "https://tickets.example.com/a"
+	_, owner, showID := s.showWithTicketLink(link)
+
+	req := &SetShowTicketLinkRequest{ShowID: showID}
+	req.Body.Value = true
+	req.Body.TicketURL = link
+	_, err := s.handler.SetShowTicketLinkHandler(owner, req)
+	testhelpers.AssertHumaError(s.T(), err, 403)
+}
+
+func (s *ShowHandlerIntegrationSuite) TestSetShowTicketLink_RefusesALinkTheShowDoesNotCarry() {
+	admin, _, showID := s.showWithTicketLink("https://tickets.example.com/new")
+
+	for _, link := range []string{"https://tickets.example.com/old", ""} {
+		req := &SetShowTicketLinkRequest{ShowID: showID}
+		req.Body.Value = true
+		req.Body.TicketURL = link
+		_, err := s.handler.SetShowTicketLinkHandler(admin, req)
+		testhelpers.AssertHumaError(s.T(), err, 409)
+	}
+}
+
+func (s *ShowHandlerIntegrationSuite) TestSetShowTicketLink_UnknownShow() {
+	admin := testhelpers.CtxWithUser(testhelpers.CreateAdminUser(s.deps.DB))
+	for _, value := range []bool{true, false} {
+		req := &SetShowTicketLinkRequest{ShowID: "99999"}
+		req.Body.Value = value
+		req.Body.TicketURL = "https://tickets.example.com/a"
+		_, err := s.handler.SetShowTicketLinkHandler(admin, req)
+		testhelpers.AssertHumaError(s.T(), err, 404)
+	}
+}
+
+// The submitter can edit ticket_url, so an approval that outlived the link it
+// was given for would let them publish any address.
+func (s *ShowHandlerIntegrationSuite) TestSetShowTicketLink_LapsesWhenTheSubmitterChangesTheLink() {
+	const link = "https://tickets.example.com/a"
+	admin, owner, showID := s.showWithTicketLink(link)
+
+	approve := &SetShowTicketLinkRequest{ShowID: showID}
+	approve.Body.Value = true
+	approve.Body.TicketURL = link
+	_, err := s.handler.SetShowTicketLinkHandler(admin, approve)
+	s.Require().NoError(err)
+
+	title := "New title"
+	edit := &UpdateShowRequest{ShowID: showID}
+	edit.Body.Title = &title
+	resp, err := s.handler.UpdateShowHandler(owner, edit)
+	s.Require().NoError(err)
+	s.True(resp.Body.ShowTicketLink, "an edit that leaves the link alone keeps the approval")
+
+	other := "https://elsewhere.example.com/b"
+	edit = &UpdateShowRequest{ShowID: showID}
+	edit.Body.TicketURL = &other
+	resp, err = s.handler.UpdateShowHandler(owner, edit)
+	s.Require().NoError(err)
+	s.False(resp.Body.ShowTicketLink)
+}
+
 // --- SetShowCancelledHandler ---
 
 func (s *ShowHandlerIntegrationSuite) TestSetShowCancelled_OwnerSuccess() {

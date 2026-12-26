@@ -16,7 +16,11 @@ import { runBatch } from "./commands/batch";
 import { SHOW_EVENT_DATE_BOUND_MONTHS } from "./lib/dateBound";
 import { runStatus } from "./commands/status";
 import { runFestivalLinkArtists, runFestivalUnlinkArtist } from "./commands/festival";
-import { runShowAddArtist, runShowRemoveArtist } from "./commands/show";
+import {
+  runShowAddArtist,
+  runShowRemoveArtist,
+  runShowTicketLink,
+} from "./commands/show";
 import {
   runSourcesStale,
   runSourcesRegister,
@@ -304,6 +308,15 @@ showCmd
   .action(async (showId: string, artist: string, opts: { confirm?: boolean }) => {
     const env = await resolveEnvOrExit(program.opts().env);
     await runShowRemoveArtist(showId, artist, env, !!opts.confirm);
+  });
+
+showCmd
+  .command("ticket-link <show-id> <on|off>")
+  .description("Show or hide a show's ticket link on its page (admin only)")
+  .option("--confirm", "Execute changes (default is dry-run)")
+  .action(async (showId: string, state: string, opts: { confirm?: boolean }) => {
+    const env = await resolveEnvOrExit(program.opts().env);
+    await runShowTicketLink(showId, state, env, !!opts.confirm);
   });
 
 // ─── ph radio ────────────────────────────────────────────────────────────────
