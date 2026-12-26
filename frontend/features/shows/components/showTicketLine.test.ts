@@ -308,3 +308,30 @@ describe('ticketLineSegments with a hostless ticket url', () => {
     }
   )
 })
+
+describe('showTicketOffer with an admin-approved link', () => {
+  const link = 'https://www.ticketweb.com/event/a/1?pl=x'
+  const approved = { price: 15, ticket_url: link, show_ticket_link: true }
+
+  it('links it, and drops the vendor name the link replaces', () => {
+    const show = makeShow(approved)
+    expect(showTicketOffer(show, 'upcoming')).toMatchObject({
+      linked: true,
+      href: link,
+    })
+    expect(ticketLineSegments(show, 'upcoming')).toEqual(['ON SALE', '$15'])
+  })
+
+  it('stays withheld without the approval', () => {
+    const show = makeShow({ ...approved, show_ticket_link: false })
+    expect(showTicketOffer(show, 'upcoming')?.linked).toBe(false)
+  })
+
+  it('offers nothing on a past, cancelled or sold-out show', () => {
+    expect(showTicketOffer(makeShow(approved), 'past')).toBeNull()
+    for (const state of [{ is_cancelled: true }, { is_sold_out: true }]) {
+      const show = makeShow({ ...approved, ...state })
+      expect(showTicketOffer(show, 'upcoming')).toBeNull()
+    }
+  })
+})
