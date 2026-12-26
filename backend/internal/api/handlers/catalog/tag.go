@@ -75,7 +75,7 @@ type ListTagsRequest struct {
 	// next to each chip reflects "tags applied to <this entity type>" rather
 	// than the global cross-entity total. The /tags browse page omits this
 	// param to keep the global count.
-	EntityType string `query:"entity_type" required:"false" doc:"Scope usage_count to a single entity type (artist, release, label, show, venue, festival)"`
+	EntityType string `query:"entity_type" required:"false" doc:"Scope usage_count to a single entity type (artist, release, label, show, venue, festival). For show, only upcoming shows are counted."`
 	// Cities scopes the show facet count to the active /shows city filter
 	// (PSY-982). Pipe-delimited "City,ST|City,ST" pairs, same wire format as
 	// /shows/upcoming. Honoured only when entity_type=show so the facet count

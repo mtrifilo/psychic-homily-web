@@ -301,7 +301,15 @@ const (
 
 // resolveArtist matches an artist credit and reports whether the outcome is a
 // link, an exhausted no-match, or an ambiguous collab billing (PSY-1366).
+//
+// A placeholder credit is a no-match before anything is looked up. Its
+// MusicBrainz id is not consulted, even when an ordinary artist carries it: the
+// credit says nobody was named, so the two contradict each other.
 func (m *RadioMatchingEngine) resolveArtist(name string, mbID *string) (artistMatchOutcome, *uint) {
+	if IsPlaceholderArtistName(name) {
+		return artistMatchNone, nil
+	}
+
 	if id := m.matchArtistByMBID(mbID); id != nil {
 		return artistMatchFound, id
 	}
@@ -331,11 +339,12 @@ func (m *RadioMatchingEngine) resolveArtist(name string, mbID *string) (artistMa
 }
 
 // matchArtistByNameOrAlias matches a single artist credit by exact normalized name
-// or alias. Does not split collab strings. radioCatalogAnswersToSQL is the SQL
-// form of this rule for the artist candidate ranking; the two change together.
+// or alias; a placeholder credit matches neither. Does not split collab strings.
+// radioCatalogAnswersToSQL is the SQL form of this rule for the artist candidate
+// ranking; the two change together.
 func (m *RadioMatchingEngine) matchArtistByNameOrAlias(name string) *uint {
 	normalized := normalizeName(name)
-	if normalized == "" {
+	if normalized == "" || IsPlaceholderArtistName(name) {
 		return nil
 	}
 
@@ -363,7 +372,7 @@ func (m *RadioMatchingEngine) matchArtistByMBID(mbID *string) *uint {
 	}
 
 	var artist catalogm.Artist
-	if err := m.db.Where("musicbrainz_artist_id = ?", mbid).First(&artist).Error; err == nil {
+	if err := m.db.Where("musicbrainz_artist_id = ?", mbid).First(&artist).Error; err == nil && !IsPlaceholderArtistName(artist.Name) {
 		return &artist.ID
 	}
 	return nil

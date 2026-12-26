@@ -10,6 +10,7 @@ import {
   SET_TYPE_VOCABULARY_CSV,
 } from "../lib/setType";
 import type { SetType } from "../lib/setType";
+import { findOrCreateAct, isPlaceholderArtistName } from "../lib/placeholderArtists";
 
 /** Show artist entry from the input JSON. */
 export interface ShowArtistInput {
@@ -69,6 +70,8 @@ interface ShowResponse {
   title: string;
   slug: string;
   artists: ShowArtistResponse[];
+  ticket_url?: string | null;
+  show_ticket_link?: boolean;
 }
 
 /**
@@ -230,10 +233,10 @@ export function headlinerCollisions(
   if (!existingHeadliner) return [];
   const collisions: Array<{ added: string; existing: string }> = [];
   for (const addition of additions) {
-    if (!addition.resolved || alreadyLinked.has(addition.resolved.id)) continue;
+    if (addition.resolved ? alreadyLinked.has(addition.resolved.id) : !isPlaceholderArtistName(addition.input.name)) continue;
     if (!claimsHeadlineSlot(addition.role, addition.input.is_headliner)) continue;
     collisions.push({
-      added: addition.resolved.name,
+      added: addition.resolved?.name ?? addition.input.name,
       existing: existingHeadliner.name,
     });
   }
@@ -389,6 +392,11 @@ export async function addArtistsToShow(
   let notFoundCount = 0;
 
   for (const r of resolutions) {
+    const roleTag = r.role
+      ? ` [${r.role}]`
+      : r.input.is_headliner
+        ? " [headliner]"
+        : "";
     if (r.resolved) {
       if (existingArtistIds.has(r.resolved.id)) {
         display.info(
@@ -413,14 +421,12 @@ export async function addArtistsToShow(
             : yellow(
                 `FUZZY ${conf} -> "${r.resolved.name}" (ID: ${r.resolved.id})`,
               );
-        const roleTag = r.role
-          ? ` [${r.role}]`
-          : r.input.is_headliner
-            ? " [headliner]"
-            : "";
         display.info(`  ${green("ADD")} ${r.input.name} ${matchLabel}${roleTag}`);
         addCount++;
       }
+    } else if (isPlaceholderArtistName(r.input.name)) {
+      display.info(`  ${green("CREATE")} ${r.input.name} for the bill${roleTag}`);
+      addCount++;
     } else {
       display.warn(`  ${r.input.name} — not found in database`);
       notFoundCount++;
@@ -470,6 +476,16 @@ export async function addArtistsToShow(
 
   // Add new artists
   for (const r of resolutions) {
+    if (!r.resolved && isPlaceholderArtistName(r.input.name)) {
+      try {
+        r.resolved = await findOrCreateAct(client, r.input.name, resolveArtistId);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Unknown error";
+        display.error(`  Failed to create "${r.input.name}": ${message}`);
+        results.push({ name: r.input.name, action: "error", error: message });
+        continue;
+      }
+    }
     if (!r.resolved) {
       results.push({ name: r.input.name, action: "not_found" });
       continue;
@@ -780,6 +796,83 @@ export async function runShowAddArtist(
   // failure still need their ISR revalidation flushed at end of run (PSY-1691).
   const hasErrors = results.some((r) => r.action === "error");
   if (hasErrors) {
+    process.exitCode = 1;
+  }
+}
+
+/**
+ * Show or hide a show's ticket link, for `ph show ticket-link`. Admin only on
+ * the server. The approval names the link this command printed, so the API
+ * refuses it if the show's link changes in between.
+ */
+export async function setShowTicketLink(
+  showId: string,
+  state: string,
+  env: EnvironmentConfig,
+  confirm: boolean,
+): Promise<boolean> {
+  if (state !== "on" && state !== "off") {
+    display.error(`Say "on" or "off", not "${state}".`);
+    return false;
+  }
+  const value = state === "on";
+  const client = new APIClient(env);
+
+  let show: ShowResponse | null;
+  try {
+    show = await getShow(client, showId);
+  } catch (err) {
+    display.error(showFetchMessage(showId, err));
+    return false;
+  }
+  if (!show) {
+    display.error(`Show "${showId}" not found.`);
+    return false;
+  }
+
+  display.info(`Show: "${show.title || "(untitled)"}" (ID: ${show.id}, slug: ${show.slug})`);
+  display.info(`Ticket link: ${show.ticket_url || "(none)"}`);
+  display.info(`Admin approval now: ${show.show_ticket_link ? "yes" : "no"}`);
+  display.info(
+    "A past, cancelled or sold-out show never links its tickets; a free show or a paid link does without approval.",
+  );
+
+  if (value && !show.ticket_url) {
+    display.error("This show has no ticket link to show.");
+    return false;
+  }
+  if (!confirm) {
+    display.warn(`Dry run: would turn the approval ${state}. Pass --confirm to execute.`);
+    return true;
+  }
+
+  try {
+    await client.post(
+      `/admin/shows/${show.id}/ticket-link`,
+      value ? { value, ticket_url: show.ticket_url } : { value },
+    );
+    display.success(`Ticket link approval is ${state}.`);
+    return true;
+  } catch (err) {
+    display.error(
+      `Failed to update show: ${err instanceof Error ? err.message : "unknown error"}`,
+    );
+    return false;
+  }
+}
+
+/**
+ * Entry point for `ph show ticket-link`.
+ */
+export async function runShowTicketLink(
+  showId: string,
+  state: string,
+  env: EnvironmentConfig,
+  confirm: boolean,
+): Promise<void> {
+  // `process.exitCode`, not `process.exit()`: a queued page refresh still has
+  // to be sent at the end of the run.
+  if (!(await setShowTicketLink(showId, state, env, confirm))) {
     process.exitCode = 1;
   }
 }

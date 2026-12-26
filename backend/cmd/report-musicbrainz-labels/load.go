@@ -13,8 +13,8 @@ import (
 	"psychic-homily-backend/internal/services/shared"
 )
 
-// snapshot is the stored state the report reads, from one read-only
-// transaction.
+// snapshot is the stored state the report reads: from one read-only
+// transaction (loadSnapshot) or from an earlier report (snapshotFromReport).
 type snapshot struct {
 	// Artists are our artists with a MusicBrainz id credited on an album, in
 	// the walk order Order names.
@@ -22,10 +22,14 @@ type snapshot struct {
 	// Order is labelreport.OrderByID or labelreport.OrderByNextShow.
 	Order string
 	// Upcoming holds the artists in Artists that have an upcoming show. It
-	// is read only under labelreport.OrderByNextShow and is nil otherwise.
+	// is read only from the database and under labelreport.OrderByNextShow, and
+	// is nil otherwise.
 	Upcoming map[uint]bool
-	// RankedAt is the transaction's now(), the instant the next and last
-	// shows are read against. It is set only under
+	// ArtistsWithUpcomingShow and CoveredArtistsWithUpcomingShow are an earlier
+	// report's own counts, which stand in for Upcoming.
+	ArtistsWithUpcomingShow, CoveredArtistsWithUpcomingShow *int
+	// RankedAt is the transaction's now(), or the earlier report's, the instant
+	// the next and last shows were read against. It is set only under
 	// labelreport.OrderByNextShow.
 	RankedAt time.Time
 	// Albums holds every release with a release group id that has such an
@@ -40,6 +44,17 @@ type snapshot struct {
 	// AlbumsWithoutBrowsableArtist counts releases with a release group id
 	// and no credited artist carrying a MusicBrainz id.
 	AlbumsWithoutBrowsableArtist int
+	// ArtistsLeftOut counts our artists with a MusicBrainz id that Artists
+	// lacks: those an earlier report did not cover.
+	ArtistsLeftOut int
+}
+
+// firstArtists are the first limit artists in order, or all when limit is 0.
+func (s *snapshot) firstArtists(limit int) []labelreport.Artist {
+	if limit > 0 && limit < len(s.Artists) {
+		return s.Artists[:limit]
+	}
+	return s.Artists
 }
 
 // hasValue is the SQL test for a column holding a non-blank id.

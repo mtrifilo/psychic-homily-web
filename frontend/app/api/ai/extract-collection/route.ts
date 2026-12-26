@@ -31,6 +31,7 @@ import type {
 import { getAuthenticatedUser } from '@/lib/auth-profile'
 import { enforceThrottle } from '@/lib/ai-extraction-throttle'
 import { serverReadHeaders } from '@/lib/ssr/serverReadHeaders'
+import { isPlaceholderArtistName } from '@/lib/utils/placeholderArtists'
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:8080'
 
@@ -136,11 +137,12 @@ async function matchSingleItem(raw: {
     // distinct PH artists (Japanese drone band vs American hardcore band).
     // If MULTIPLE candidates exact-match (case-insensitive), don't
     // auto-pick — surface as Pick suggestions so the user verifies. Only
-    // auto-match when there's exactly one candidate with the name.
+    // auto-match when there's exactly one candidate with the name, and never
+    // for a placeholder credit ("Various Artists"), which names no artist.
     const exactMatches = searchResult.artists.filter(
       a => a.name.toLowerCase() === artistName.toLowerCase()
     )
-    if (exactMatches.length === 1) {
+    if (exactMatches.length === 1 && !isPlaceholderArtistName(artistName)) {
       item.matched_artist_id = exactMatches[0].id
       item.matched_artist_name = exactMatches[0].name
       item.matched_artist_slug = exactMatches[0].slug
