@@ -1,36 +1,55 @@
 import * as display from "./display";
-import { normalizeForComparison } from "./duplicates";
+import { similarityScore } from "./duplicates";
 
 type NamedType = "label" | "artist" | "venue";
 
+/** Types that only credit an artist by id, so one that is missing is left off. */
+const CREDITING_TYPES = ["release", "festival"];
+
+/** The score from which a lookup takes two names for the same one. */
+const SAME_NAME_SCORE = 0.7;
+
 /**
- * The labels, artists and venues of one run whose lookup failed, so that no
- * later item naming one is written. By then the API may answer again: the name
- * would read as "not found", and a release would be created without that
- * artist, which no later run repairs.
+ * The labels, artists and venues of one run that failed, so that no later item
+ * naming one is written without it: a release created without an artist is not
+ * repaired by a later run.
+ *
+ * - After a failed lookup, whether the name exists is unknown: every item
+ *   naming it is blocked.
+ * - An artist that was not created blocks the types that credit it. A show
+ *   still goes on, because the API creates its acts by name.
  */
 export class FailedItems {
-  private keys = new Set<string>();
+  private failed: { type: string; name: string; creditsOnly: boolean }[] = [];
 
-  add(type: string, name: unknown): void {
-    this.keys.add(key(type, name));
+  addFailedLookup(type: string, name: unknown): void {
+    this.failed.push({ type, name: String(name ?? ""), creditsOnly: false });
+  }
+
+  addNotCreated(type: string, name: unknown): void {
+    this.failed.push({ type, name: String(name ?? ""), creditsOnly: true });
+  }
+
+  private blocks(itemType: string, type: NamedType, name: string): boolean {
+    return this.failed.some(
+      (f) =>
+        f.type === type &&
+        (!f.creditsOnly || CREDITING_TYPES.includes(itemType)) &&
+        similarityScore(f.name, name) >= SAME_NAME_SCORE,
+    );
   }
 
   /** The items that name nothing in this set; each of the others is reported as an error. */
   clear(type: string, items: Record<string, unknown>[]): Record<string, unknown>[] {
     return items.filter((item) => {
-      const blocker = references(item).find(([t, name]) => this.keys.has(key(t, name)));
+      const blocker = references(item).find(([t, name]) => this.blocks(type, t, name));
       if (!blocker) return true;
       const name = item.name ?? item.title ?? item.event_date ?? "(unnamed)";
       display.error(`${type} "${name}" not submitted: the ${blocker[0]} "${blocker[1]}" it names failed earlier in this run`);
-      this.add(type, name);
+      this.addFailedLookup(type, name);
       return false;
     });
   }
-}
-
-function key(type: string, name: unknown): string {
-  return `${type}:${normalizeForComparison(String(name ?? ""))}`;
 }
 
 /** Every label, artist and venue an item names. A text-only act is not an artist. */

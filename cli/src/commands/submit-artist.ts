@@ -17,6 +17,8 @@ export interface SubmitArtistResult {
   error?: string;
   /** The error is a failed lookup, so whether the artist exists is unknown. */
   lookupFailed?: boolean;
+  /** The artist is invalid or its create failed, so nothing can credit it. */
+  notCreated?: boolean;
 }
 
 export interface SubmitArtistsOptions {
@@ -125,35 +127,21 @@ export async function submitArtists(
 ): Promise<SubmitArtistResult[]> {
   const results: SubmitArtistResult[] = [];
 
-  // Phase 1: Validate all artists
-  const validationErrors: { index: number; name: string; errors: string[] }[] =
-    [];
-
-  for (let i = 0; i < artists.length; i++) {
-    const artist = artists[i];
+  // Phase 1: Validate. An invalid artist is an error; the others go on.
+  const valid: { artist: Record<string, unknown>; index: number }[] = [];
+  for (const [index, artist] of artists.entries()) {
     const validation = validateArtist(artist);
-    if (!validation.valid) {
-      validationErrors.push({
-        index: i,
-        name: String(artist.name || `(item ${i + 1})`),
-        errors: validation.errors.map((e) => `${e.field}: ${e.message}`),
-      });
+    if (validation.valid) {
+      valid.push({ artist, index });
+      continue;
     }
+    const name = String(artist?.name || `(item ${index + 1})`);
+    const errors = validation.errors.map((e) => `${e.field}: ${e.message}`);
+    display.error(`Validation failed for "${name}":`);
+    for (const err of errors) display.kv("  ", err);
+    results.push({ name, action: "error", error: errors.join("; "), notCreated: true });
   }
-
-  if (validationErrors.length > 0) {
-    for (const ve of validationErrors) {
-      display.error(`Validation failed for "${ve.name}":`);
-      for (const err of ve.errors) {
-        display.kv("  ", err);
-      }
-    }
-    return validationErrors.map((ve) => ({
-      name: ve.name,
-      action: "error" as const,
-      error: ve.errors.join("; "),
-    }));
-  }
+  if (valid.length === 0) return results;
 
   // Phase 2: Check duplicates for all artists (skip with --force) and look up
   // the label each one names. An artist whose lookup fails is an error here and
@@ -165,7 +153,7 @@ export async function submitArtists(
   } else {
     display.info("Checking for duplicates...");
   }
-  for (const [index, artist] of artists.entries()) {
+  for (const { artist, index } of valid) {
     try {
       const dup: DuplicateCheckResult = options.force
         ? { action: "create", match: "none", fields: [], confidence: 0 }
@@ -250,7 +238,7 @@ export async function submitArtists(
   }
 
   display.summary(creates, updates, skips);
-  if (results.length > 0) display.error(`${results.length} artist(s) not submitted: a lookup failed`);
+  if (results.length > 0) display.error(`${results.length} artist(s) not submitted, see the errors above`);
 
   if (labelResolution.size > 0) {
     display.info(
@@ -412,7 +400,7 @@ export async function submitArtists(
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unknown error";
       display.error(`Failed to process "${name}": ${message}`);
-      results.push({ name, action: "error", error: message });
+      results.push({ name, action: "error", error: message, notCreated: dup.action === "create" });
     }
   }
 

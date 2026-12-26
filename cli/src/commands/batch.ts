@@ -35,8 +35,6 @@ interface BatchGroupResult {
   updated: number;
   skipped: number;
   errors: number;
-  /** Existing shows whose time backfill failed; kept out of errors, which count failed creates. */
-  backfillErrors: number;
 }
 
 export interface BatchResult {
@@ -46,7 +44,6 @@ export interface BatchResult {
   totalUpdated: number;
   totalSkipped: number;
   totalErrors: number;
-  totalBackfillErrors: number;
 }
 
 // -- Parsing & Validation --
@@ -168,7 +165,6 @@ export async function processBatch(
     totalUpdated: 0,
     totalSkipped: 0,
     totalErrors: 0,
-    totalBackfillErrors: 0,
   };
 
   const failed = new FailedItems();
@@ -185,7 +181,6 @@ export async function processBatch(
     result.totalUpdated += groupResult.updated;
     result.totalSkipped += groupResult.skipped;
     result.totalErrors += groupResult.errors;
-    result.totalBackfillErrors += groupResult.backfillErrors;
   }
 
   // Final summary
@@ -202,6 +197,7 @@ export async function processBatch(
     );
   }
   display.summary(result.totalCreated, result.totalUpdated, result.totalSkipped);
+  if (result.totalErrors > 0) display.error(`${result.totalErrors} error(s)`);
 
   if (!confirm) {
     display.warn("Dry run. Use --confirm to execute.");
@@ -264,7 +260,6 @@ async function processGroup(
     updated: 0,
     skipped: 0,
     errors: 0,
-    backfillErrors: 0,
   };
   if (items.length === 0) return { ...groupResult, errors: blocked };
 
@@ -273,7 +268,8 @@ async function processGroup(
       const { submitArtists } = await import("./submit-artist");
       const results = await submitArtists(client, items, { confirm });
       for (const r of results) {
-        if (r.lookupFailed) failed.add("artist", r.name);
+        if (r.lookupFailed) failed.addFailedLookup("artist", r.name);
+        if (r.notCreated) failed.addNotCreated("artist", r.name);
         switch (r.action) {
           case "created":
             groupResult.created++;
@@ -296,7 +292,7 @@ async function processGroup(
       const { submitVenues } = await import("./submit-venue");
       const result = await submitVenues(client, items, confirm);
       for (const r of result.results) {
-        if (r.lookupFailed) failed.add("venue", r.venue.name);
+        if (r.lookupFailed) failed.addFailedLookup("venue", r.venue.name);
       }
       groupResult.created = result.creates;
       groupResult.updated = result.updates;
@@ -312,7 +308,6 @@ async function processGroup(
       groupResult.created = result.created;
       groupResult.skipped = result.skipped;
       groupResult.errors = result.failed;
-      groupResult.backfillErrors = result.backfillFailed;
       break;
     }
 
@@ -330,7 +325,7 @@ async function processGroup(
     case "label": {
       const { submitLabels } = await import("./submit-label");
       const result = await submitLabels(items, client, confirm);
-      for (const name of result.failedLookups) failed.add("label", name);
+      for (const name of result.failedLookups) failed.addFailedLookup("label", name);
       groupResult.created = result.created;
       groupResult.updated = result.updated;
       groupResult.skipped = result.skipped;
@@ -339,14 +334,14 @@ async function processGroup(
     }
 
     case "festival": {
-      const { submitFestivals, lineupErrorCount } = await import("./submit-festival");
+      const { submitFestivals, linkErrorCount } = await import("./submit-festival");
       const results = await submitFestivals(
         items as unknown as Parameters<typeof submitFestivals>[0],
         env,
         confirm,
       );
       for (const r of results) {
-        groupResult.errors += lineupErrorCount(r);
+        groupResult.errors += linkErrorCount(r);
         switch (r.action) {
           case "created":
             groupResult.created++;
@@ -420,14 +415,14 @@ export async function runBatch(
     );
   }
 
-  // Validate
-  const validationErrors = validateBatchItems(items);
-  if (validationErrors.length > 0) {
-    for (const ve of validationErrors) {
-      display.error(`Item #${ve.index + 1}: ${ve.error}`);
-    }
-    process.exit(1);
-  }
+  // An item with no usable entity_type belongs to no group, so it is reported
+  // here and the others go on.
+  const invalid = validateBatchItems(items);
+  for (const { index, error } of invalid) display.error(`Item #${index + 1}: ${error}`);
+  if (invalid.length > 0) process.exitCode = 1;
+  const invalidIndices = new Set(invalid.map((ve) => ve.index));
+  items = items.filter((_, index) => !invalidIndices.has(index));
+  if (items.length === 0) return;
 
   display.info(`Batch file contains ${items.length} item(s).`);
 

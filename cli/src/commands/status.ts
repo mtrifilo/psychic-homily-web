@@ -5,7 +5,8 @@ import { green, red, yellow, dim, gray } from "../lib/ansi";
 
 /**
  * CLI entry point for `ph status`.
- * Shows current configuration, API reachability, and auth status.
+ * Shows current configuration, API reachability, and auth status. Exits 1
+ * unless the API answered and accepted the token.
  */
 export async function runStatus(envOverride?: string, verbose?: boolean): Promise<void> {
   const config = await readConfig();
@@ -22,6 +23,7 @@ export async function runStatus(envOverride?: string, verbose?: boolean): Promis
     display.kv("Environment", `${envName} ${red("(not configured)")}`);
     display.info('Run "ph init --url <url> --token <token>" to configure.');
     displayAvailableCommands();
+    process.exitCode = 1;
     return;
   }
 
@@ -37,6 +39,7 @@ export async function runStatus(envOverride?: string, verbose?: boolean): Promis
     display.kv("API Status", red("unreachable"));
     display.warn(`Cannot connect to ${resolved.env.url}`);
     displayAvailableCommands();
+    process.exitCode = 1;
     return;
   }
 
@@ -50,6 +53,7 @@ export async function runStatus(envOverride?: string, verbose?: boolean): Promis
     display.kv("Auth", yellow("could not be checked"));
     display.warn(err instanceof Error ? err.message : String(err));
     displayAvailableCommands();
+    process.exitCode = 1;
     return;
   }
 
@@ -60,6 +64,7 @@ export async function runStatus(envOverride?: string, verbose?: boolean): Promis
     }
   } else {
     display.kv("Auth", red("token invalid or expired"));
+    process.exitCode = 1;
   }
 
   displayAvailableCommands();

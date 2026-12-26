@@ -201,8 +201,9 @@ export async function linkArtistsToFestival(
     return [{ name: festivalRef, action: "error", error: message }];
   }
   if (!festival) {
-    display.error(`Festival "${festivalRef}" not found.`);
-    return [];
+    const message = `Festival "${festivalRef}" not found.`;
+    display.error(message);
+    return [{ name: festivalRef, action: "error", error: message }];
   }
   display.success(`Found festival: "${festival.name}" (ID: ${festival.id}, slug: ${festival.slug})`);
 
@@ -215,11 +216,11 @@ export async function linkArtistsToFestival(
 
   for (const artist of artists) {
     if (artist.billing_tier && !isValidBillingTier(artist.billing_tier)) {
-      display.error(
+      const message =
         `Artist "${artist.name}" has invalid billing_tier "${artist.billing_tier}". ` +
-          `Must be one of: ${BILLING_TIER_VOCABULARY.join(", ")}`,
-      );
-      return [];
+        `Must be one of: ${BILLING_TIER_VOCABULARY.join(", ")}`;
+      display.error(message);
+      return [{ name: artist.name, action: "error", error: message }];
     }
   }
 
@@ -438,8 +439,9 @@ export async function unlinkArtistFromFestival(
     return { name: artistRef, action: "error", error: message };
   }
   if (!festival) {
-    display.error(`Festival "${festivalRef}" not found.`);
-    return { name: artistRef, action: "not_found" };
+    const message = `Festival "${festivalRef}" not found.`;
+    display.error(message);
+    return { name: artistRef, action: "error", error: message };
   }
   display.success(`Found festival: "${festival.name}" (ID: ${festival.id}, slug: ${festival.slug})`);
 
@@ -496,8 +498,9 @@ export async function unlinkArtistFromFestival(
       display.success(`Found artist: ${label}${confidenceStr}`);
     }
   } else {
-    display.error(`Artist "${artistRef}" not found in database, and no text-only act of that name in the lineup.`);
-    return { name: artistRef, action: "not_found" };
+    const message = `Artist "${artistRef}" not found in database, and no text-only act of that name in the lineup.`;
+    display.error(message);
+    return { name: artistRef, action: "error", error: message };
   }
 
   if (!textOnly && named.some((e) => e.artist_id === null)) {

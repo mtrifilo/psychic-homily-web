@@ -960,12 +960,7 @@ describe("submitShows", () => {
     expect(result.plans[1].valid).toBe(false);
   });
 
-  test("dry-run with a valid + invalid show: invalid counts as skipped", async () => {
-    // Exercises the dry-run branch's `skipped: invalidCount + duplicateCount`:
-    // the creatable show reports under `created` (1) and the invalid one under
-    // `skipped` (1). Reaching this branch requires creatablePlans.length > 0,
-    // so a valid+invalid mix is the discriminating case. (Pre-fix, the creatable
-    // show was reported as skipped and `created` was 0.)
+  test("a dry run counts an invalid show as failed", async () => {
     let postCalled = false;
     const client = createMockClient({
       get: async () => ({ artists: [], venues: [] }),
@@ -991,8 +986,7 @@ describe("submitShows", () => {
     ]);
 
     const result = await submitShows(client, json, false); // dry-run
-    expect(result.created).toBe(1);
-    expect(result.skipped).toBe(1);
+    expect(result).toMatchObject({ created: 1, failed: 1, skipped: 0 });
     expect(postCalled).toBe(false);
   });
 });
@@ -1846,7 +1840,7 @@ describe("submitShows venue address capture", () => {
 });
 
 describe("submitShows: a failed time backfill is counted", () => {
-  test("a duplicate whose backfill request fails is reported in backfillFailed, not in failed", async () => {
+  test("a duplicate whose backfill request fails is an error, not a skip", async () => {
     const puts: string[] = [];
     const get = async (path: string, params?: Record<string, string>) => {
       if (path.includes("/artists/search")) return { artists: [{ id: 42, name: "Igorrr" }] };
@@ -1886,8 +1880,6 @@ describe("submitShows: a failed time backfill is counted", () => {
     ]);
     const result = await submitShows(client, input, true, { now: new Date("2026-11-20T18:00:00Z") });
     expect(puts).toEqual(["/shows/55"]);
-    expect(result.created).toBe(0);
-    expect(result.failed).toBe(0);
-    expect(result.backfillFailed).toBe(1);
+    expect(result).toMatchObject({ created: 0, failed: 1, skipped: 0 });
   });
 });

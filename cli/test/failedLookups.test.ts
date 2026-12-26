@@ -274,12 +274,12 @@ describe("submit commands fail only the item whose lookup failed", () => {
       { artists: [] },
     ]);
 
-    expect(await submitShows(client(), input, false)).toMatchObject({ created: 1, failed: 1, skipped: 1 });
+    expect(await submitShows(client(), input, false)).toMatchObject({ created: 1, failed: 2, skipped: 0 });
     expect(stderr).toContain("Show [1/3]: ERROR");
     expect(stderr).toContain("lookup failed: database down");
     expect(writes).toEqual([]);
 
-    expect(await submitShows(client(), input, true)).toMatchObject({ created: 1, failed: 1, skipped: 1 });
+    expect(await submitShows(client(), input, true)).toMatchObject({ created: 1, failed: 2, skipped: 0 });
     expect(writes).toEqual(["POST /shows"]);
   });
 
@@ -361,8 +361,13 @@ describe("festival lineup commands", () => {
     expect(await unlinkArtistFromFestival("42", "Act", ENV, true)).toMatchObject({ action: "error" });
 
     globalThis.fetch = (async () => Response.json({ message: "no" }, { status: 404 })) as unknown as typeof fetch;
-    expect(await linkArtistsToFestival("42", [{ name: "Act" }], ENV, { confirm: true, replace: false })).toEqual([]);
-    expect(await unlinkArtistFromFestival("42", "Act", ENV, true)).toMatchObject({ action: "not_found" });
+    expect(await linkArtistsToFestival("42", [{ name: "Act" }], ENV, { confirm: true, replace: false })).toMatchObject([
+      { action: "error", error: 'Festival "42" not found.' },
+    ]);
+    expect(await unlinkArtistFromFestival("42", "Act", ENV, true)).toMatchObject({
+      action: "error",
+      error: 'Festival "42" not found.',
+    });
     expect(writes).toEqual([]);
   });
 

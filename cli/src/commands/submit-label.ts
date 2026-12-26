@@ -365,7 +365,7 @@ export async function runSubmitLabel(
   const result = await submitLabels(labelItems, client, confirm);
 
   const failed = new FailedItems();
-  for (const name of result.failedLookups) failed.add("label", name);
+  for (const name of result.failedLookups) failed.addFailedLookup("label", name);
   const readyArtists = failed.clear("artist", artistItems);
   let artistErrors = artistItems.length - readyArtists.length;
   if (readyArtists.length > 0) {

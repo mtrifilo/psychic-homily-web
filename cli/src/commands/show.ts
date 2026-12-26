@@ -616,8 +616,9 @@ export async function removeArtistFromShow(
     return { name: artistRef, action: "error", error: message };
   }
   if (!show) {
-    display.error(`Show "${showId}" not found.`);
-    return { name: artistRef, action: "not_found" };
+    const message = `Show "${showId}" not found.`;
+    display.error(message);
+    return { name: artistRef, action: "error", error: message };
   }
   display.success(
     `Found show: "${show.title || "(untitled)"}" (ID: ${show.id}, slug: ${show.slug})`,
@@ -645,8 +646,9 @@ export async function removeArtistFromShow(
       return { name: artistRef, action: "error", error: message };
     }
     if (!resolved) {
-      display.error(`Artist "${artistRef}" not found in database.`);
-      return { name: artistRef, action: "not_found" };
+      const message = `Artist "${artistRef}" not found in database.`;
+      display.error(message);
+      return { name: artistRef, action: "error", error: message };
     }
     artistId = resolved.id;
     artistName = resolved.name;

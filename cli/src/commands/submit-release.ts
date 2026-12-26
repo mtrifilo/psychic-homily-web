@@ -150,8 +150,7 @@ export async function planReleases(
   const actions: ReleaseAction[] = [];
 
   for (const release of releases) {
-    // Normalize artists field
-    release.artists = normalizeArtists(release.artists);
+    if (release && typeof release === "object") release.artists = normalizeArtists(release.artists);
 
     // Validate
     const validation = validateRelease(release);
@@ -239,6 +238,11 @@ function shouldOverwriteCatalog(
   return (overwriteAll ?? false) || !!release.overwrite_catalog_number;
 }
 
+/** An invalid release, or one whose lookup failed: nothing is written for it. */
+function isPlanError(action: ReleaseAction): boolean {
+  return !!action.lookupError || !!action.validationErrors?.length;
+}
+
 /** Display the planned actions as a preview. */
 export function displayPreview(actions: ReleaseAction[], resolvedTags?: ResolvedTag[][], overwriteAll?: boolean): void {
   let creates = 0;
@@ -248,7 +252,7 @@ export function displayPreview(actions: ReleaseAction[], resolvedTags?: Resolved
 
   for (let i = 0; i < actions.length; i++) {
     const action = actions[i];
-    const title = action.release.title || "(untitled)";
+    const title = action.release?.title || "(untitled)";
 
     if (action.lookupError) {
       display.error(`${title} - ${action.lookupError}`);
@@ -261,7 +265,7 @@ export function displayPreview(actions: ReleaseAction[], resolvedTags?: Resolved
       for (const err of action.validationErrors) {
         display.kv("  Error", err);
       }
-      skips++;
+      errors++;
       continue;
     }
 
@@ -346,7 +350,7 @@ export function displayPreview(actions: ReleaseAction[], resolvedTags?: Resolved
   }
 
   display.summary(creates, updates, skips);
-  if (errors > 0) display.error(`${errors} release(s) not submitted: a lookup failed`);
+  if (errors > 0) display.error(`${errors} release(s) not submitted, see the errors above`);
 }
 
 /** Label names once each, ignoring case and surrounding space, blanks dropped. */
@@ -427,12 +431,8 @@ async function executeActions(
   let errors = 0;
 
   for (const action of actions) {
-    if (action.lookupError) {
+    if (isPlanError(action)) {
       errors++;
-      continue;
-    }
-    if (action.validationErrors?.length) {
-      skipped++;
       continue;
     }
 
@@ -624,8 +624,8 @@ export async function submitReleases(
   const tagResolver = new TagResolver(client);
   const resolvedTags: ResolvedTag[][] = [];
   for (const action of actions) {
-    const tags = TagResolver.parseTags(action.release.tags as TagInput[] | undefined);
-    if (tags.length > 0 && !action.validationErrors?.length && !action.lookupError) {
+    const tags = isPlanError(action) ? [] : TagResolver.parseTags(action.release.tags as TagInput[] | undefined);
+    if (tags.length > 0) {
       resolvedTags.push(await tagResolver.resolveAll(tags));
     } else {
       resolvedTags.push([]);
@@ -640,10 +640,8 @@ export async function submitReleases(
     return {
       created: 0,
       updated: 0,
-      skipped: actions.filter(
-        (a) => !a.lookupError && (a.action === "skip" || a.validationErrors?.length),
-      ).length,
-      errors: actions.filter((a) => a.lookupError).length,
+      skipped: actions.filter((a) => a.action === "skip" && !isPlanError(a)).length,
+      errors: actions.filter(isPlanError).length,
       actions,
     };
   }

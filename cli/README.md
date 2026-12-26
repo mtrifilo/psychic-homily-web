@@ -95,13 +95,23 @@ Verbose mode logs method, URL, headers (auth token masked), request body, respon
 
 A read (GET) that times out, loses its connection, or gets HTTP 429, 502, 503 or 504 is sent again up to 3 times. The waits double from about 1 second, or follow the server's `Retry-After`, and add up to at most 90 seconds per request; a `Retry-After` that does not fit ends the retries at once. Each retry is logged in verbose mode. The `/health` check in `ph init` and `ph status` is the exception: it is sent once. Writes are never sent twice, because a write whose answer was lost may still have been applied.
 
+### Exit codes
+
+Each item of `ph submit` and `ph batch` stands alone. An invalid or failed item is reported, and the others are still previewed or, with `--confirm`, written. The run exits 1 when any item was invalid or failed, in a dry run too, and 0 otherwise. An item that already exists is not a failure. So exit 1 means "fix or drop the reported items and run those again", not "nothing happened".
+
+An existing show whose missing times cannot be filled, a venue whose empty address cannot be filled, and a festival act or venue the API refuses to link are failures too. These print a warning and leave the exit code alone: a tag or label link that could not be applied, and a named artist, label or venue that was not found.
+
+In `ph batch`, a release or festival that names an artist whose own item was invalid or could not be created is an error, because it would be written without that artist. A show still goes on: the API creates its acts by name.
+
+`ph status` exits 1 unless the API answers and accepts the token.
+
 ### Failed lookups
 
 When a lookup still fails after its retries, the item that needed it is an error that names the lookup, in a dry run too. Nothing is written for that item, the other items go on, and the run exits 1; run the failed items again. In `ph batch`, a later release, festival, show or artist that names a label, artist or venue whose lookup failed is an error as well, so run those again too. A search that answers with no matches still plans a create.
 
 `festival link-artists` (with or without `--replace`) and `show add-artist` change nothing when any lookup fails.
 
-Three failures do not stop an item or change the exit code: a tag search (the tag is applied by name, and the API resolves it), and the reads before filling an existing show's times or a venue's empty address (that fill is skipped, with an error printed).
+A failed tag search is not an error: the tag is applied by name, and the API resolves it.
 
 ### Environment targeting
 
