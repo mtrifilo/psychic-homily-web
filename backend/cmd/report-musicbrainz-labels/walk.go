@@ -45,42 +45,66 @@ type pressingSet struct {
 	pressings []labelreport.Pressing
 }
 
-func (s *pressingSet) add(r pipeline.MBLabelRelease) {
-	if s.seen[r.ID] {
+func (s *pressingSet) add(p labelreport.Pressing) {
+	if s.seen[p.ReleaseID] {
 		return
 	}
-	s.seen[r.ID] = true
-	s.pressings = append(s.pressings, toPressing(r))
+	s.seen[p.ReleaseID] = true
+	s.pressings = append(s.pressings, p)
 }
 
 func newPressingSet() *pressingSet { return &pressingSet{seen: map[string]bool{}} }
 
-// collect walks the first limit artists in snapshot order (all when limit is
-// 0), then browses each covered album no artist browse returned. A final
-// decline after retries were suspended, a cancelled ctx or a failed cache
-// update stops the walk: the artist being browsed is not covered, no further
-// request is sent, and the albums still to look up are served from the cache
-// alone.
-func collect(ctx context.Context, snap *snapshot, limit int, pages browsePages, cache *pageCache, progress io.Writer) labelreport.Input {
-	c := &collector{snap: snap, pages: pages, cache: cache, progress: progress,
-		found: map[string]*pressingSet{}, browsedWhole: map[uint]bool{}}
+// newCollector starts a run over the first limit artists in snapshot order
+// (all when limit is 0).
+func newCollector(snap *snapshot, limit int, progress io.Writer) *collector {
+	c := &collector{snap: snap, progress: progress, found: map[string]*pressingSet{}, browsedWhole: map[uint]bool{}}
 	c.run.ArtistOrder = snap.Order
 	c.run.ArtistLimit = limit
-	c.run.ArtistsWithMBID = len(snap.Artists)
+	c.run.ArtistsWithMBID = len(snap.Artists) + snap.ArtistsLeftOut
+	c.run.ArtistsNotInEarlierReport = snap.ArtistsLeftOut
+	c.run.ArtistsWithUpcomingShow, c.run.CoveredArtistsWithUpcomingShow = snap.ArtistsWithUpcomingShow, snap.CoveredArtistsWithUpcomingShow
 	c.run.AlbumsWithoutBrowsableArtist = snap.AlbumsWithoutBrowsableArtist
 	c.run.CoveredArtistIDs, c.run.ArtistsTruncated, c.run.ArtistsBadMBID = []uint{}, []uint{}, []uint{}
 	c.run.ArtistsFailed, c.run.AlbumBrowsesTruncated = []labelreport.ArtistFailure{}, []string{}
+	return c
+}
 
-	artists := snap.Artists
-	if limit > 0 && limit < len(artists) {
-		artists = artists[:limit]
-	}
+// collect browses MusicBrainz's API through the cache. A final decline after
+// retries were suspended, a cancelled ctx or a failed cache update stops the
+// walk: the artist being browsed is not covered, no further request is sent,
+// and the albums still to look up are served from the cache alone.
+func collect(ctx context.Context, snap *snapshot, limit int, pages browsePages, cache *pageCache, progress io.Writer) labelreport.Input {
+	c := newCollector(snap, limit, progress)
+	c.pages, c.cache = pages, cache
+	in := c.collectFrom(source{
+		artist:       func(i, n int, artist labelreport.Artist) bool { return c.browseArtist(ctx, i, n, artist) },
+		releaseGroup: func(album labelreport.Album) labelreport.AlbumLookup { return c.browseReleaseGroup(ctx, album) },
+	})
+	in.Run.PagesFetched, in.Run.PagesFromCache = cache.Fetched, cache.FromCache
+	return in
+}
+
+// source is where a collector gets pressings from.
+type source struct {
+	// artist adds the pressings of our albums that credit the artist, the
+	// i-th of n, to found. It reports whether the artist is covered.
+	artist func(i, n int, artist labelreport.Artist) bool
+	// releaseGroup looks up an album no artist's pressings held.
+	releaseGroup func(labelreport.Album) labelreport.AlbumLookup
+}
+
+// collectFrom walks the artists, then looks up each covered album none of them
+// returned.
+func (c *collector) collectFrom(src source) labelreport.Input {
+	snap := c.snap
+	artists := snap.firstArtists(c.run.ArtistLimit)
 	covered := []labelreport.Artist{}
 	for i, artist := range artists {
 		if c.run.Stopped {
 			break
 		}
-		if c.browseArtist(ctx, i, len(artists), artist) {
+		if src.artist(i, len(artists), artist) {
 			covered = append(covered, artist)
 		}
 	}
@@ -88,7 +112,7 @@ func collect(ctx context.Context, snap *snapshot, limit int, pages browsePages, 
 		c.run.CoveredArtistIDs = append(c.run.CoveredArtistIDs, a.ID)
 	}
 	c.run.ArtistsRemaining = len(artists) - len(covered)
-	if snap.Order == labelreport.OrderByNextShow {
+	if snap.Upcoming != nil {
 		total, coveredUpcoming := len(snap.Upcoming), 0
 		for _, a := range covered {
 			if snap.Upcoming[a.ID] {
@@ -96,14 +120,15 @@ func collect(ctx context.Context, snap *snapshot, limit int, pages browsePages, 
 			}
 		}
 		c.run.ArtistsWithUpcomingShow, c.run.CoveredArtistsWithUpcomingShow = &total, &coveredUpcoming
+	}
+	if !snap.RankedAt.IsZero() {
 		rankedAt := snap.RankedAt
 		c.run.NextShowRankedAt = &rankedAt
 	}
 	c.run.ArtistsBeyondLimit = len(snap.Artists) - len(artists)
 
 	albums := c.coveredAlbums(covered)
-	lookups := c.lookUpAlbums(ctx, albums)
-	c.run.PagesFetched, c.run.PagesFromCache = cache.Fetched, cache.FromCache
+	lookups := c.lookUpAlbums(albums, src.releaseGroup)
 	names := make(map[uint]string, len(snap.Artists))
 	for _, a := range snap.Artists {
 		names[a.ID] = a.Name
@@ -190,14 +215,18 @@ func (c *collector) browseArtist(ctx context.Context, i, n int, artist labelrepo
 	}
 	c.browsedWhole[artist.ID] = true
 	for _, r := range ours {
-		rg := normalizeMBID(r.ReleaseGroup.ID)
-		if c.found[rg] == nil {
-			c.found[rg] = newPressingSet()
-		}
-		c.found[rg].add(r)
+		c.addFound(normalizeMBID(r.ReleaseGroup.ID), toPressing(r))
 	}
 	_, _ = fmt.Fprintf(c.progress, "%s (%s): %d pages, %d releases, %d of them pressings of our albums\n", prefix, artist.MBID, walk.Pages, walk.Releases, len(ours))
 	return true
+}
+
+// addFound keeps a pressing an artist returned for one of our release groups.
+func (c *collector) addFound(releaseGroup string, p labelreport.Pressing) {
+	if c.found[releaseGroup] == nil {
+		c.found[releaseGroup] = newPressingSet()
+	}
+	c.found[releaseGroup].add(p)
 }
 
 // coveredAlbums are the albums of the covered artists, by release id.
@@ -230,9 +259,9 @@ func (c *collector) artistsNotBrowsedWhole(album labelreport.Album) []uint {
 }
 
 // lookUpAlbums gives each album what the artist browses returned for its
-// release group, or, when they returned none of its pressings, one browse of
+// release group, or, when they returned none of its pressings, one lookUp of
 // its release group, shared by every album carrying that id.
-func (c *collector) lookUpAlbums(ctx context.Context, albums []labelreport.Album) map[uint]labelreport.AlbumLookup {
+func (c *collector) lookUpAlbums(albums []labelreport.Album, lookUp func(labelreport.Album) labelreport.AlbumLookup) map[uint]labelreport.AlbumLookup {
 	byGroup := map[string]labelreport.AlbumLookup{}
 	lookups := make(map[uint]labelreport.AlbumLookup, len(albums))
 	for _, album := range albums {
@@ -253,7 +282,7 @@ func (c *collector) lookUpAlbums(ctx context.Context, albums []labelreport.Album
 		lookup, seen := byGroup[rg]
 		if !seen {
 			c.run.AlbumBrowsesNeeded++
-			lookup = c.browseReleaseGroup(ctx, album)
+			lookup = lookUp(album)
 			byGroup[rg] = lookup
 		}
 		lookups[album.ReleaseID] = lookup
@@ -275,7 +304,7 @@ func (c *collector) browseReleaseGroup(ctx context.Context, album labelreport.Al
 	set := newPressingSet()
 	walk, kept, err := c.walkBrowse(walkCtx, browseByReleaseGroup, rg, send, func(pipeline.MBLabelRelease) bool { return true })
 	for _, r := range kept {
-		set.add(r)
+		set.add(toPressing(r))
 	}
 	pressings := set.pressings
 	if pressings == nil {
