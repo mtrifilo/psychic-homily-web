@@ -2661,7 +2661,7 @@ func (s *ShowService) associateArtists(tx *gorm.DB, showID uint, requestArtists 
 				}
 			}
 			// Single artist write path (PSY-1254): dedup + unique slug + insert.
-			found, created, ferr := FindOrCreateArtistTx(tx, requestArtist.Name, func(a *catalogm.Artist) {
+			found, created, ferr := FindOrCreateBillArtistTx(tx, requestArtist.Name, func(a *catalogm.Artist) {
 				a.Social.Instagram = igNormalized
 			})
 			if ferr != nil {
