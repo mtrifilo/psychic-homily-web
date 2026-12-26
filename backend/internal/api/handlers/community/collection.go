@@ -936,11 +936,7 @@ func (h *CollectionHandler) GetUserCollectionsContainingHandler(ctx context.Cont
 		return nil, huma.Error401Unauthorized("Authentication required")
 	}
 
-	validTypes := map[string]bool{
-		"artist": true, "release": true, "label": true,
-		"show": true, "venue": true, "festival": true,
-	}
-	if !validTypes[req.EntityType] {
+	if !communitym.IsValidCollectionEntityType(req.EntityType) {
 		return nil, huma.Error422UnprocessableEntity("Invalid entity type")
 	}
 	if req.EntityID == 0 {

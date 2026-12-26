@@ -39,9 +39,8 @@ const isNotFound = isFollowAlertsNotFound
  * treating a 404 as an error worth showing.
  *
  * Entity type is the PLURAL path segment ("artists", "venues") that every
- * other follow endpoint takes. Follow types that carry no alert subscription
- * (label, festival, tag, radio show) answer 422 and must not be passed; scenes
- * answer 400, being outside the follow-alert entity vocabulary entirely.
+ * other follow endpoint takes. Every type other than those two carries no alert
+ * subscription, answers 422 and must not be passed.
  */
 export const useFollowAlerts = (
   entityType: string,

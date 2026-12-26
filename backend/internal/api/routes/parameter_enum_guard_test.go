@@ -27,9 +27,14 @@ const (
 	unknownMatchesNothing = "undeclared closed set: an unknown value answers 200 with no rows"
 	unknownIsServerError  = "undeclared closed set: an unknown value answers 500"
 	unknownReadsAsEmpty   = "undeclared closed set: an unknown value answers 200 with the empty answer an unseen entity gets"
-	unknownReadsAsMissing = "undeclared closed set: an unknown value answers the same 404 as a missing or hidden entity, on purpose"
+	unknownReadsAsMissing = "undeclared closed set: an unknown value answers 404 at the visibility gate, the same as a missing or hidden show or collection, on purpose"
 	unknownIsNotFound     = "undeclared closed set: an unknown value answers 404"
-	relationshipType      = "the relationship_type column has no constraint, so the stored set is not proven closed: an unknown value finds no relationship"
+
+	// The relationship_type column has no constraint, so its stored values are
+	// not proven to be the declared constants.
+	relationshipMatchesNothing = "stored set not proven closed: an unknown value answers 200 with no rows"
+	relationshipIsServerError  = "stored set not proven closed: an unknown value answers 500"
+	relationshipIsNotFound     = "stored set not proven closed: an unknown value answers 404"
 )
 
 // parametersWithoutEnum is keyed by "METHOD path in name". Prefer an enum tag
@@ -78,9 +83,9 @@ var parametersWithoutEnum = map[string]string{
 
 	"HEAD /entities/{entity_type}/{entity_id}/exists path entity_type": unknownIsNotFound,
 
-	"GET /artists/{artist_id}/related query type":                           relationshipType,
-	"DELETE /artists/relationships/{source_id}/{target_id} query type":      relationshipType,
-	"DELETE /artists/relationships/{source_id}/{target_id}/vote query type": relationshipType,
+	"GET /artists/{artist_id}/related query type":                           relationshipMatchesNothing,
+	"DELETE /artists/relationships/{source_id}/{target_id} query type":      relationshipIsServerError,
+	"DELETE /artists/relationships/{source_id}/{target_id}/vote query type": relationshipIsNotFound,
 }
 
 // Every query or path parameter in the served OpenAPI document whose name
@@ -142,26 +147,35 @@ func TestClosedSetParametersDeclareTheirValues(t *testing.T) {
 	}
 }
 
-// A declared set refuses an unknown value before the handler runs, and an
+// A declared set is enforced by the declaration, not only by the handler: the
+// refusal names the parameter's location, which no handler check does. An
 // optional filter sent empty still means no filter.
 func TestDeclaredParameterValuesAreEnforced(t *testing.T) {
 	router := newTestRouter(t)
 	for _, tc := range []struct {
-		target  string
-		refused bool
+		target string
+		// refusedAt is the location the refusal names, empty for an accepted value.
+		refusedAt string
 	}{
-		{"/tags?entity_type=bogus", true},
-		{"/tags?entity_type=", false},
-		{"/tags?entity_type=collection", false},
-		{"/users/1/followers/list", true},
-		{"/radio-shows/1/followers/list", false},
-		{"/revisions/bogus/1", true},
-		{"/collections/entity/bogus/1", true},
+		{"/tags?entity_type=bogus", "query.entity_type"},
+		{"/tags?entity_type=", ""},
+		{"/tags?entity_type=collection", ""},
+		{"/users/1/followers/list", "path.entity_type"},
+		{"/radio-shows/1/followers/list", ""},
+		{"/revisions/bogus/1", "path.entity_type"},
+		{"/collections/entity/bogus/1", "path.entity_type"},
 	} {
 		rr := httptest.NewRecorder()
 		router.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, tc.target, nil))
-		if refused := rr.Code == http.StatusUnprocessableEntity; refused != tc.refused {
-			t.Errorf("GET %s = %d, want refused with 422 = %v; body: %s", tc.target, rr.Code, tc.refused, rr.Body.String())
+		if tc.refusedAt == "" {
+			switch rr.Code {
+			case http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusUnprocessableEntity:
+				t.Errorf("GET %s = %d, want the value accepted; body: %s", tc.target, rr.Code, rr.Body.String())
+			}
+			continue
+		}
+		if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), `"location":"`+tc.refusedAt+`"`) {
+			t.Errorf("GET %s = %d, want 422 located at %s; body: %s", tc.target, rr.Code, tc.refusedAt, rr.Body.String())
 		}
 	}
 }

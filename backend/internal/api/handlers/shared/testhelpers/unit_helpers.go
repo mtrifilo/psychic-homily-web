@@ -158,9 +158,11 @@ func AssertHumaErrorWithDetail(t *testing.T, err error, expectedStatus int, expe
 }
 
 // AssertEnumTag checks that the enum tag on request's field lists exactly the
-// values in want, in any order. A struct tag cannot reference a constant, so
-// this is what keeps a declared parameter enum equal to the set the code
-// behind it accepts.
+// values in want, in any order. Huma refuses an undeclared value before the
+// handler runs, and a struct tag cannot reference a constant. Pass the set the
+// code behind the parameter validates with wherever it is reachable: a want
+// spelled out from constants catches a changed tag, not a value added to the
+// validator.
 func AssertEnumTag(t *testing.T, request any, field string, want []string) {
 	t.Helper()
 	requestType := reflect.TypeOf(request)

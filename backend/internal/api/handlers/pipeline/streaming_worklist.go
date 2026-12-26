@@ -67,8 +67,8 @@ func (h *StreamingWorklistHandler) GetStreamingWorklistHandler(ctx context.Conte
 
 	result, err := h.worklistService.ListStreamingWorklist(req.Status, req.Limit, req.Offset)
 	if err != nil {
-		// Invalid status filter — surface the validation error as 400 so
-		// callers can correct the query string.
+		// The declared status enum refuses an unknown filter with 422 before
+		// this handler runs; this maps the service's own check behind it.
 		if errors.Is(err, contracts.ErrInvalidStreamingStatusTransition) {
 			return nil, huma.Error400BadRequest(err.Error())
 		}
