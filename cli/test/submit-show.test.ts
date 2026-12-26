@@ -165,14 +165,14 @@ describe("resolveArtists", () => {
     expect(result[0].is_headliner).toBe(true);
   });
 
-  test("treats search failure as new artist", async () => {
+  test("a failed search throws, naming the artist, instead of reading as new", async () => {
     const client = createMockClient({
       get: async () => { throw new Error("Network error"); },
     });
 
-    const result = await resolveArtists(client, [{ name: "Test" }]);
-    expect(result).toHaveLength(1);
-    expect(result[0].status).toBe("new");
+    await expect(resolveArtists(client, [{ name: "Test" }])).rejects.toThrow(
+      'artist "Test" lookup failed: Network error',
+    );
   });
 });
 
@@ -214,16 +214,14 @@ describe("resolveVenues", () => {
     expect(result[0].name).toBe("New Venue");
   });
 
-  test("treats search failure as new venue", async () => {
+  test("a failed search throws, naming the venue, instead of reading as new", async () => {
     const client = createMockClient({
       get: async () => { throw new Error("Network error"); },
     });
 
-    const result = await resolveVenues(client, [
-      { name: "Test Venue", city: "Phoenix", state: "AZ" },
-    ]);
-    expect(result).toHaveLength(1);
-    expect(result[0].status).toBe("new");
+    await expect(
+      resolveVenues(client, [{ name: "Test Venue", city: "Phoenix", state: "AZ" }]),
+    ).rejects.toThrow('venue "Test Venue" lookup failed: Network error');
   });
 
   // PSY-1873: the matched venue's geocoded zone is the whole reason a non-US
@@ -962,12 +960,7 @@ describe("submitShows", () => {
     expect(result.plans[1].valid).toBe(false);
   });
 
-  test("dry-run with a valid + invalid show: invalid counts as skipped", async () => {
-    // Exercises the dry-run branch's `skipped: invalidCount + duplicateCount`:
-    // the creatable show reports under `created` (1) and the invalid one under
-    // `skipped` (1). Reaching this branch requires creatablePlans.length > 0,
-    // so a valid+invalid mix is the discriminating case. (Pre-fix, the creatable
-    // show was reported as skipped and `created` was 0.)
+  test("a dry run counts an invalid show as failed", async () => {
     let postCalled = false;
     const client = createMockClient({
       get: async () => ({ artists: [], venues: [] }),
@@ -993,8 +986,7 @@ describe("submitShows", () => {
     ]);
 
     const result = await submitShows(client, json, false); // dry-run
-    expect(result.created).toBe(1);
-    expect(result.skipped).toBe(1);
+    expect(result).toMatchObject({ created: 1, failed: 1, skipped: 0 });
     expect(postCalled).toBe(false);
   });
 });
@@ -1118,13 +1110,14 @@ describe("checkShowDuplicate", () => {
     expect(result.isDuplicate).toBe(false);
   });
 
-  test("returns no match when API call fails", async () => {
+  test("throws when the API call fails, instead of reading as no match", async () => {
     const client = createMockClient({
       get: async () => { throw new Error("Network error"); },
     });
 
-    const result = await checkShowDuplicate(client, "2026-04-15", [10], [42], ["Nina Hagen"]);
-    expect(result.isDuplicate).toBe(false);
+    await expect(checkShowDuplicate(client, "2026-04-15", [10], [42], ["Nina Hagen"])).rejects.toThrow(
+      "existing shows on 2026-04-15 lookup failed: Network error",
+    );
   });
 
   test("handles full ISO date strings", async () => {
@@ -1847,7 +1840,7 @@ describe("submitShows venue address capture", () => {
 });
 
 describe("submitShows: a failed time backfill is counted", () => {
-  test("a duplicate whose backfill request fails is reported in backfillFailed, not in failed", async () => {
+  test("a duplicate whose backfill request fails is an error, not a skip", async () => {
     const puts: string[] = [];
     const get = async (path: string, params?: Record<string, string>) => {
       if (path.includes("/artists/search")) return { artists: [{ id: 42, name: "Igorrr" }] };
@@ -1887,8 +1880,6 @@ describe("submitShows: a failed time backfill is counted", () => {
     ]);
     const result = await submitShows(client, input, true, { now: new Date("2026-11-20T18:00:00Z") });
     expect(puts).toEqual(["/shows/55"]);
-    expect(result.created).toBe(0);
-    expect(result.failed).toBe(0);
-    expect(result.backfillFailed).toBe(1);
+    expect(result).toMatchObject({ created: 0, failed: 1, skipped: 0 });
   });
 });

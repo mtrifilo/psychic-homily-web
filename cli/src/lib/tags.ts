@@ -117,13 +117,13 @@ export class TagResolver {
     return { applied, skipped, errors };
   }
 
-  /** Search for an existing tag, create if not found. Idempotent. */
-  private async ensureTagExists(tag: ParsedTag): Promise<number> {
+  /** Create the tag unless it is known to exist. Idempotent. */
+  private async ensureTagExists(tag: ParsedTag): Promise<void> {
     const cacheKey = normalizeForComparison(tag.name);
     const cached = this.cache.get(cacheKey);
     if (cached && cached.status !== "created") {
       // Already exists in DB, no need to create
-      return cached.id;
+      return;
     }
 
     // Try to create — 409 means it already exists
@@ -139,10 +139,10 @@ export class TagResolver {
         status: "created",
       };
       this.cache.set(cacheKey, resolved);
-      return result.id;
     } catch (err) {
       if (err instanceof APIError && err.status === 409) {
-        // Tag already exists — search for it to get the ID
+        // The tag exists. The search only spares later items this request; when
+        // it finds nothing the tag can still be applied by name.
         const existing = await this.searchExact(tag.name);
         if (existing) {
           const resolved: ResolvedTag = {
@@ -152,8 +152,8 @@ export class TagResolver {
             status: "exists",
           };
           this.cache.set(cacheKey, resolved);
-          return existing.id;
         }
+        return;
       }
       throw err;
     }
@@ -203,6 +203,12 @@ export class TagResolver {
     };
   }
 
+  /**
+   * A failed search reads as "no matches", unlike every other lookup. The
+   * answer decides only what the preview prints and whether POST /tags is
+   * tried first; the API resolves the name again when the tag is applied and
+   * creates it only when it does not exist.
+   */
   private async searchTags(query: string): Promise<APITag[]> {
     try {
       const result = await this.client.get<{ tags: APITag[] }>(

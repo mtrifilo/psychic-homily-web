@@ -1,4 +1,5 @@
-import { describe, test, expect, beforeEach, afterEach } from "bun:test";
+import { describe, test, expect, beforeEach, afterEach, spyOn } from "bun:test";
+import * as display from "../src/lib/display";
 import {
   linkArtistsToFestival,
   unlinkArtistFromFestival,
@@ -124,7 +125,7 @@ function setupArtistSearchMock(
 
 // --- Helper to set up festival artist listing ---
 function setupFestivalArtistsMock(
-  artists: Array<{ id: number; artist_id: number; artist_name: string; day_date?: string | null }>,
+  artists: Array<{ id: number; artist_id: number | null; artist_name: string; text_only?: boolean; day_date?: string | null }>,
 ): void {
   addMockRoute("GET", /\/festivals\/\d+\/artists$/, () => ({
     artists,
@@ -245,6 +246,35 @@ describe("linkArtistsToFestival", () => {
     expect(mutationCalls).toHaveLength(0);
   });
 
+  test("warns that an act with no position lands last in a set-time lineup", async () => {
+    setupArtistSearchMock({
+      "Pavement": { id: 10, name: "Pavement", slug: "pavement" },
+    });
+    setupFestivalArtistsMock([]);
+    let order = "set_time";
+    addMockRoute("GET", /\/festivals\/[^/]+$/, () => ({
+      id: 42, name: "Viva PHX 2026", slug: "viva-phx-2026", lineup_order: order,
+    }));
+    const warned = async (artist: { name: string; position?: number }, replace = false) => {
+      const warnings: string[] = [];
+      const warn = spyOn(display, "warn").mockImplementation((t: string) => {
+        warnings.push(t);
+      });
+      try {
+        await linkArtistsToFestival("viva-phx-2026", [artist], TEST_ENV, { confirm: false, replace });
+      } finally {
+        warn.mockRestore();
+      }
+      return warnings.some((w) => w.includes("is ordered by set time"));
+    };
+
+    expect(await warned({ name: "Pavement" })).toBe(true);
+    expect(await warned({ name: "Pavement", position: 0 })).toBe(false);
+    expect(await warned({ name: "Pavement" }, true)).toBe(false);
+    order = "source";
+    expect(await warned({ name: "Pavement" })).toBe(false);
+  });
+
   test("links artists with --confirm", async () => {
     setupFestivalMock();
     setupArtistSearchMock({
@@ -291,6 +321,48 @@ describe("linkArtistsToFestival", () => {
     });
   });
 
+  test("lists a text-only act by name without looking up an artist", async () => {
+    setupFestivalMock();
+    setupArtistSearchMock({ "Jane Doe": { id: 10, name: "Jane Doe", slug: "jane-doe" } });
+    setupFestivalArtistsMock([
+      { id: 901, artist_id: 10, artist_name: "Jane Doe", text_only: false },
+      { id: 950, artist_id: null, artist_name: "John Roe", text_only: true },
+    ]);
+    addMockRoute("DELETE", /\/festivals\/42\/lineup\/\d+$/, () => ({}));
+    addMockRoute("POST", /\/festivals\/42\/artists$/, () => ({ id: 1 }));
+
+    const results = await linkArtistsToFestival(
+      "viva-phx-2026",
+      [{ name: "Jane Doe", text_only: true, act_kind: "Comedy", day_date: "2026-04-10" }],
+      TEST_ENV,
+      { confirm: true, replace: true },
+    );
+
+    expect(results).toEqual([{ name: "Jane Doe", action: "linked", artistId: undefined }]);
+    expect(deletedPaths()).toEqual(["/festivals/42/lineup/901", "/festivals/42/lineup/950"]);
+    expect(fetchCalls.filter((c) => /\/artists\/search/.test(c.url))).toHaveLength(0);
+    expect(fetchCalls.find((c) => c.method === "POST")!.body).toEqual({
+      act_name: "Jane Doe",
+      act_kind: "Comedy",
+      day_date: "2026-04-10",
+    });
+  });
+
+  test("replace removes nothing when the API does not know text-only acts", async () => {
+    setupFestivalMock();
+    setupFestivalArtistsMock([{ id: 901, artist_id: 10, artist_name: "Jane Doe" }]);
+    addMockRoute("DELETE", /\/festivals\/42\/lineup\/\d+$/, () => ({}));
+
+    const results = await linkArtistsToFestival(
+      "viva-phx-2026",
+      [{ name: "Jane Doe", text_only: true }],
+      TEST_ENV,
+      { confirm: true, replace: true },
+    );
+    expect(results[0].action).toBe("error");
+    expect(fetchCalls.filter((c) => c.method !== "GET")).toHaveLength(0);
+  });
+
   test("handles artist not found gracefully", async () => {
     setupFestivalMock();
     addMockRoute("GET", /\/artists\/search/, () => ({ artists: [] }));
@@ -333,7 +405,7 @@ describe("linkArtistsToFestival", () => {
     });
   });
 
-  test("returns empty when festival not found", async () => {
+  test("an unknown festival is an error", async () => {
     // No festival mock — will get 404
     const artists = [{ name: "Pavement" }];
     const results = await linkArtistsToFestival("unknown-fest", artists, TEST_ENV, {
@@ -341,10 +413,10 @@ describe("linkArtistsToFestival", () => {
       replace: false,
     });
 
-    expect(results).toHaveLength(0);
+    expect(results).toMatchObject([{ action: "error", error: expect.stringContaining("not found") }]);
   });
 
-  test("returns empty on invalid billing tier", async () => {
+  test("an invalid billing tier is an error", async () => {
     setupFestivalMock();
 
     const artists = [{ name: "Pavement", billing_tier: "mega_star" }];
@@ -353,10 +425,10 @@ describe("linkArtistsToFestival", () => {
       replace: false,
     });
 
-    expect(results).toHaveLength(0);
+    expect(results).toMatchObject([{ action: "error", error: expect.stringContaining("invalid billing_tier") }]);
   });
 
-  test("returns empty on an old guessed level", async () => {
+  test("an old guessed level is an error", async () => {
     setupFestivalMock();
 
     const artists = [{ name: "Pavement", billing_tier: "sub_headliner" }];
@@ -365,7 +437,7 @@ describe("linkArtistsToFestival", () => {
       replace: false,
     });
 
-    expect(results).toHaveLength(0);
+    expect(results).toMatchObject([{ action: "error", error: expect.stringContaining("invalid billing_tier") }]);
     expect(fetchCalls.filter((c) => c.method === "POST")).toHaveLength(0);
   });
 
@@ -689,18 +761,65 @@ describe("unlinkArtistFromFestival", () => {
     });
   });
 
-  test("returns not_found when festival not found", async () => {
+  test("an unknown festival is an error", async () => {
     // No festival mock — 404
     const result = await unlinkArtistFromFestival("unknown-fest", "Pavement", TEST_ENV, true);
-    expect(result.action).toBe("not_found");
+    expect(result).toMatchObject({ action: "error", error: expect.stringContaining("not found") });
   });
 
-  test("returns not_found when artist name not resolved", async () => {
+  test("an unknown artist is an error", async () => {
     setupFestivalMock();
     addMockRoute("GET", /\/artists\/search/, () => ({ artists: [] }));
+    setupFestivalArtistsMock(PAVEMENT_TWO_DAYS);
 
     const result = await unlinkArtistFromFestival("viva-phx-2026", "Unknown Band", TEST_ENV, true);
-    expect(result.action).toBe("not_found");
+    expect(result).toMatchObject({ action: "error", error: expect.stringContaining("not found") });
+    expect(deletedPaths()).toHaveLength(0);
+  });
+
+  test("a text-only act's exact name wins over a near match in the artist search", async () => {
+    setupFestivalMock();
+    setupArtistSearchMock({ "Pavements": { id: 10, name: "Pavement", slug: "pavement" } });
+    setupFestivalArtistsMock([
+      ...PAVEMENT_TWO_DAYS,
+      { id: 950, artist_id: null, artist_name: "Pavements", text_only: true, day_date: "2026-04-10" },
+    ]);
+    addMockRoute("DELETE", /\/festivals\/42\/lineup\/\d+$/, () => ({}));
+
+    const result = await unlinkArtistFromFestival("viva-phx-2026", "pavements", TEST_ENV, true);
+    expect(result).toEqual({ name: "pavements", action: "unlinked", artistId: undefined });
+    expect(deletedPaths()).toEqual(["/festivals/42/lineup/950"]);
+
+    // Pavement plays this day and the text-only act does not: nothing goes.
+    const missed = await unlinkArtistFromFestival("viva-phx-2026", "pavements", TEST_ENV, true, "2026-04-12");
+    expect(missed.action).toBe("not_found");
+    expect(deletedPaths()).toHaveLength(1);
+  });
+
+  test("a name both a linked artist and a text-only act have removes the artist", async () => {
+    setupFestivalMock();
+    setupArtistSearchMock({ "Pavement": { id: 10, name: "Pavement", slug: "pavement" } });
+    setupFestivalArtistsMock([
+      { id: 901, artist_id: 10, artist_name: "Pavement" },
+      { id: 950, artist_id: null, artist_name: "Pavement", text_only: true },
+    ]);
+    addMockRoute("DELETE", /\/festivals\/42\/lineup\/\d+$/, () => ({}));
+
+    await unlinkArtistFromFestival("viva-phx-2026", "Pavement", TEST_ENV, true);
+    expect(deletedPaths()).toEqual(["/festivals/42/lineup/901"]);
+  });
+
+  test("--day picks the text-only act when the linked artist of that name plays another day", async () => {
+    setupFestivalMock();
+    setupArtistSearchMock({ "Pavement": { id: 10, name: "Pavement", slug: "pavement" } });
+    setupFestivalArtistsMock([
+      { id: 901, artist_id: 10, artist_name: "Pavement", day_date: "2026-04-10" },
+      { id: 950, artist_id: null, artist_name: "Pavement", text_only: true, day_date: "2026-04-12" },
+    ]);
+    addMockRoute("DELETE", /\/festivals\/42\/lineup\/\d+$/, () => ({}));
+
+    await unlinkArtistFromFestival("viva-phx-2026", "Pavement", TEST_ENV, true, "2026-04-12");
+    expect(deletedPaths()).toEqual(["/festivals/42/lineup/950"]);
   });
 
   test("returns not_found when the artist is not linked to the festival", async () => {

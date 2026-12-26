@@ -1,5 +1,6 @@
 import { describe, test, expect } from "bun:test";
 import { expandInlineRosters } from "../src/lib/roster";
+import { validateArtist, validateLabel } from "../src/lib/schemas";
 
 describe("expandInlineRosters", () => {
   test("expands a label roster into label + artist items with label injected", () => {
@@ -68,18 +69,17 @@ describe("expandInlineRosters", () => {
     });
   });
 
-  test("drops empty/garbage roster entries without minting nameless artists", () => {
+  test("keeps unusable roster entries, so artist validation reports them", () => {
     const { items, expandedArtists } = expandInlineRosters([
       { entity_type: "label", name: "Label", artists: ["", "   ", null, 42] },
     ]);
 
-    // Only the label survives; string entries are empty and non-string scalars are dropped.
-    expect(expandedArtists).toBe(0);
-    expect(items).toHaveLength(1);
-    expect(items[0].entity_type).toBe("label");
+    expect(expandedArtists).toBe(4);
+    expect(items[0]).toEqual({ entity_type: "label", name: "Label" });
+    expect(items.slice(1).map((i) => validateArtist(i).valid)).toEqual([false, false, false, false]);
   });
 
-  test("strips an empty or non-array artists key from label items", () => {
+  test("strips an empty artists key, and keeps a malformed one for label validation", () => {
     const empty = expandInlineRosters([{ entity_type: "label", name: "L1", artists: [] }]);
     expect(empty.items[0]).toEqual({ entity_type: "label", name: "L1" });
     expect(empty.expandedLabels).toBe(0);
@@ -87,7 +87,7 @@ describe("expandInlineRosters", () => {
     const nonArray = expandInlineRosters([
       { entity_type: "label", name: "L2", artists: "oops" as unknown },
     ]);
-    expect(nonArray.items[0]).toEqual({ entity_type: "label", name: "L2" });
+    expect(validateLabel(nonArray.items[0]).valid).toBe(false);
   });
 
   test("passes through non-label items and rosterless labels unchanged", () => {
