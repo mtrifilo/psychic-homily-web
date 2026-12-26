@@ -622,6 +622,23 @@ describe('labels/[slug] page body', () => {
     expect(html).not.toContain(LOADER)
   })
 
+  it('gives up on a profile read that never answers and renders the rest', async () => {
+    profileFetch.mockImplementation(
+      (_url: string, init?: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+        }),
+    )
+
+    const started = performance.now()
+    const html = serverRender(await renderPage())
+
+    // Sooner than the other lists' own 2.5 s limit.
+    expect(performance.now() - started).toBeLessThan(2_300)
+    expect(html).toContain('href="/shows/alvvays-2027-01-09"')
+    expect(html).not.toContain('Labels that share artists')
+  })
+
   it('asks the server and the browser for the same profile URL', async () => {
     const tree = await renderPage()
     const serverUrl = String(profileFetch.mock.calls[0][0])

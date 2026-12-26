@@ -103,13 +103,15 @@ export function LabelProfileFacts({
  * "Labels that share artists": the first few in place and the rest behind "Show
  * all". Hidden when there are none.
  *
- * `total` counts every such label; the read stops at its own cap, so an opened
- * list shorter than the total says so.
+ * `total` counts every such label; the read stops at its own cap, so when the
+ * total is larger the control and the opened list both say how many show.
  */
 export function LabelMates({ mates, total, className }: { mates: LabelMate[]; total: number; className?: string }) {
   const [expanded, setExpanded] = useState(false)
   if (mates.length === 0) return null
   const rows = expanded ? mates : mates.slice(0, LABEL_MATES_SUMMARY_ROWS)
+  const opened = mates.length.toLocaleString('en-US')
+  const all = total.toLocaleString('en-US')
   return (
     <section className={className} data-testid="label-mates">
       <SectionHeader title="Labels that share artists" count={total} as="h2" size="md" />
@@ -135,12 +137,15 @@ export function LabelMates({ mates, total, className }: { mates: LabelMate[]; to
       </ul>
       {!expanded && mates.length > rows.length && (
         <div className="mt-2">
-          <BracketLink label={`Show all ${total.toLocaleString('en-US')}`} onClick={() => setExpanded(true)} />
+          <BracketLink
+            label={total > mates.length ? `Show ${opened} of ${all}` : `Show all ${all}`}
+            onClick={() => setExpanded(true)}
+          />
         </div>
       )}
       {expanded && total > mates.length && (
         <p className="mt-2 font-data text-xs text-muted-foreground">
-          Showing {mates.length.toLocaleString('en-US')} of {total.toLocaleString('en-US')} labels
+          Showing {opened} of {all} labels
         </p>
       )}
     </section>

@@ -113,7 +113,8 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
   // five show on every read, fill the Sound line; without any, the genre tags
   // its roster shares do. Place, crew and catch-all tags say nothing about the
   // sound, so they never land here. The profile sends no roster tags for a label
-  // with its own, so nothing is swapped out when the own tags arrive.
+  // with its own, but a cached profile can predate the label's first tag, so the
+  // own tags must win here too.
   const facts: LabelProfileFact[] = useMemo(() => {
     const ownSound = (tagsData?.tags ?? [])
       .filter(tag => isGenreTagCategory(tag.category))

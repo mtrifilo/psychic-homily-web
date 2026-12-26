@@ -494,6 +494,14 @@ describe('LabelDetail', () => {
       expect(soundNames()).toEqual(['grunge'])
     })
 
+    it("keeps the roster's genre tags for a label whose own tags name no genre", () => {
+      mockUseLabelProfile.mockReturnValue({ data: PROFILE })
+      mockUseEntityTags.mockReturnValue({ data: { tags: [tag(8, 'Phoenix', 0.9, 'locale')] } })
+      mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
+      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+      expect(soundNames()).toEqual(['slowcore'])
+    })
+
     it('keeps the page whole when the profile read fails', () => {
       mockUseLabelProfile.mockReturnValue({ data: undefined, isError: true, error: new Error('down') })
       mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
@@ -537,11 +545,12 @@ describe('LabelDetail', () => {
       }
     })
 
-    it('invites a signed-in visitor to write the missing description', () => {
+    it.each(['label-about', 'label-about-phone'])(
+      'invites a signed-in visitor to write the missing description in %s', testId => {
       signedIn()
       mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
       renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
-      const about = screen.getByTestId('label-about')
+      const about = screen.getByTestId(testId)
       expect(about).toHaveTextContent('Nobody has written about Sub Pop yet. Know the story?')
       fireEvent.click(within(about).getByTestId('bracket-Suggest description'))
       expect(screen.getByTestId('edit-drawer')).toHaveAttribute('data-focus', 'description')

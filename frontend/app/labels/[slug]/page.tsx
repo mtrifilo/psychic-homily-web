@@ -28,6 +28,14 @@ import { prefetchEntity, seedFirstScreen, type QuerySeed } from '@/lib/query-hyd
 import { labelDescription } from '@/lib/seo/entitySnippets'
 import { unpadNumericId } from '@/lib/utils/unpadNumericId'
 
+/**
+ * How long the page's HTML may wait for the label profile. Shorter than the
+ * other first-screen reads because everything it feeds is optional and the
+ * browser asks for it on mount anyway: a slow profile must not hold back the
+ * shows, the roster and the catalog.
+ */
+const PROFILE_SEED_TIMEOUT_MS = 1_000
+
 interface LabelPageProps {
   params: Promise<{ slug: string }>
 }
@@ -160,6 +168,7 @@ export default async function LabelPage({ params }: LabelPageProps) {
       url: labelEndpoints.PROFILE(listSlug),
       collection: 'label_mates',
       service: 'label-page-profile',
+      timeoutMs: PROFILE_SEED_TIMEOUT_MS,
       pathFamily: '/labels/{slug}/profile',
       notFoundIsAnswer: true,
     }),
@@ -180,7 +189,8 @@ export default async function LabelPage({ params }: LabelPageProps) {
   // so a Data Cache entry older than a roster or catalog change is corrected
   // after paint, and a stale stamp never overwrites a fresher entry the client
   // already holds. A failed read seeds nothing, which leaves that section to
-  // its own client fetch behind its loader. The Data Cache serves a stale entry
+  // its own client fetch behind its loader; the profile has no loader, so its
+  // lines are absent until that fetch answers. The Data Cache serves a stale entry
   // however old it is, so shows that have passed since the read are dropped.
   const listSeeds: QuerySeed[] = []
   if (upcoming) {

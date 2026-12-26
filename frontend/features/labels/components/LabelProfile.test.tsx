@@ -58,10 +58,10 @@ describe('LabelMates', () => {
     expect(screen.queryByText(/^Showing/)).toBeNull()
   })
 
-  it('says so when the opened list stops short of the total', () => {
+  it('promises only the rows it holds when the total is larger', () => {
     render(<LabelMates mates={mates(6)} total={130} />)
     expect(screen.queryByText(/^Showing/)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Show all 130' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show 6 of 130' }))
     expect(screen.getByText('Showing 6 of 130 labels')).toBeInTheDocument()
   })
 })
