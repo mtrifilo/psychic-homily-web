@@ -116,6 +116,7 @@ const expectBase = { action: z.literal('expect'), ...timeout }
 const ExpectSchema = z.discriminatedUnion('check', [
   z.strictObject({ ...expectBase, check: z.literal('visible'), target: TargetSchema }),
   z.strictObject({ ...expectBase, check: z.literal('absent'), target: TargetSchema }),
+  z.strictObject({ ...expectBase, check: z.literal('noPageErrors') }),
   z
     .strictObject({
       ...expectBase,
@@ -198,7 +199,9 @@ const SitePathSchema = z
 const ScreenshotNameSchema = NameSchema.refine(n => n !== 'end' && !n.startsWith('failed-step-'), 'end and failed-step-N are the driver\'s own screenshot names')
 
 export const StepSchema = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('goto'), path: SitePathSchema, ...timeout }),
+  // `status` is for a page whose right answer is 404: the step then fails on
+  // any other status, and the run accepts that one document.
+  z.strictObject({ action: z.literal('goto'), path: SitePathSchema, status: z.literal(404).optional(), ...timeout }),
   z.strictObject({ action: z.literal('click'), target: TargetSchema, ...timeout }),
   z.strictObject({ action: z.literal('type'), target: TargetSchema, text: z.string().max(500), ...timeout }),
   z.strictObject({
@@ -236,14 +239,15 @@ export const StepListSchema = z.array(StepSchema).min(1).max(200)
  * What a check proves about the page:
  *  - positive: an element the author meant is there (visible, text,
  *    attribute, focused, a count that needs a match);
- *  - negative: something is absent (absent, a count that may be 0), which a
- *    blank page also satisfies;
+ *  - negative: something is absent (absent, noPageErrors, a count that may be
+ *    0), which a blank page also satisfies;
  *  - neutral: the URL or the scroll position, which hold the moment a
  *    navigation starts, before any content renders.
  */
 export function checkKind(step: ExpectStep): 'positive' | 'negative' | 'neutral' {
   switch (step.check) {
     case 'absent':
+    case 'noPageErrors':
       return 'negative'
     case 'count':
       if (step.equals !== undefined) return step.equals === 0 ? 'negative' : 'positive'
@@ -330,7 +334,7 @@ function describeTarget(t: TargetSpec): string {
 export function describeStep(step: Step): string {
   switch (step.action) {
     case 'goto':
-      return `goto ${step.path}`
+      return `goto ${step.path}${step.status ? ` expecting ${step.status}` : ''}`
     case 'click':
     case 'type':
       return `${step.action} ${describeTarget(step.target)}`
@@ -351,6 +355,7 @@ export function describeStep(step: Step): string {
       return `screenshot ${step.name}`
     case 'expect': {
       const { check } = step
+      if (check === 'noPageErrors') return 'expect noPageErrors'
       if (check === 'url') {
         const want = [
           step.path !== undefined && `path=${step.path}`,

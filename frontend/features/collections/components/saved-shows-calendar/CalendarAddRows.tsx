@@ -99,6 +99,7 @@ function CalendarAddRow({
           }
           newTab
           handlesLink
+          visitorAction="calendar_add"
           icon={ExternalLink}
           onClick={() => actions.noteOpened(row)}
         >
@@ -148,6 +149,7 @@ export function AddTargetControl({
     <PanelRowLink
       href={webcalUrl(feedUrl)}
       handlesLink
+      visitorAction="calendar_add"
       icon={ExternalLink}
       onClick={() => actions.noteOpened('apple')}
     >

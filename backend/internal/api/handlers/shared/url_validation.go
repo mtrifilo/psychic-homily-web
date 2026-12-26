@@ -17,8 +17,8 @@ import (
 // urlFieldSpec defines validation rules for a known URL field across the
 // catalog handler request structs (PSY-525) and the pending-edit suggest
 // path (PSY-549). The display name is the user-facing identifier in error
-// messages; max length matches the strictest catalog handler request-struct
-// maxLength tag.
+// messages; max length is the widest any entity's column takes, so the suggest
+// path accepts more than an artist or venue column holds (255).
 type urlFieldSpec struct {
 	displayName string
 	maxLength   int

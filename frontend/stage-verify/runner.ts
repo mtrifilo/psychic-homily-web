@@ -38,6 +38,10 @@ export interface SequenceState {
   pace: () => Promise<void>
   /** Runs once, after the sequence's first page load succeeds. */
   afterFirstLoad: () => Promise<void>
+  /** Uncaught exceptions of the run so far, redacted. */
+  pageErrors: string[]
+  /** Runs when a goto that names a status has been answered with it. */
+  onExpectedStatus: (status: number) => void
   /** True once the command's deadline has passed; every wait stops then. */
   aborted: () => boolean
 }
@@ -171,6 +175,10 @@ async function evaluateCheck(state: SequenceState, step: ExpectStep): Promise<Ou
       const pass = step.check === 'visible' ? visible > 0 : visible === 0
       return { pass, detail: `${n} match(es), ${visible} visible` }
     }
+    case 'noPageErrors': {
+      const { pageErrors } = state
+      return { pass: pageErrors.length === 0, detail: `${pageErrors.length} uncaught error(s)${pageErrors.length ? `, first: ${pageErrors[0]}` : ''}` }
+    }
     case 'text': {
       const actual = await (await single(locate(page, step.target), 'the target')).innerText()
       const pass =
@@ -290,12 +298,18 @@ async function navigateHistory(page: Page, direction: 'back' | 'forward', timeou
 async function performAction(state: SequenceState, step: Exclude<Step, ExpectStep>, timeoutMs: number): Promise<void> {
   const { page } = state
   switch (step.action) {
-    case 'goto':
-      await page.goto(resolvePath(state.target, step.path), { timeout: timeoutMs, waitUntil: 'load' })
+    case 'goto': {
+      const response = await page.goto(resolvePath(state.target, step.path), { timeout: timeoutMs, waitUntil: 'load' })
+      if (step.status !== undefined) {
+        const answered = response?.status()
+        if (answered !== step.status) throw new Error(`the page answered ${answered ?? 'nothing'}, not ${step.status}`)
+        state.onExpectedStatus(step.status)
+      }
       // Settling is best effort: a page that polls never goes idle. Its time
       // is outside the step's timeout (runSequence adds it to the deadline).
       await page.waitForLoadState('networkidle', { timeout: state.gotoSettleMs }).catch(() => {})
       return
+    }
     case 'click':
       await locate(page, step.target).click({ timeout: timeoutMs })
       return

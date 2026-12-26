@@ -30,6 +30,7 @@ import (
 	"psychic-homily-backend/internal/services/signupsteps"
 	"psychic-homily-backend/internal/services/sourceregistry"
 	usersvc "psychic-homily-backend/internal/services/user"
+	"psychic-homily-backend/internal/services/visitoractions"
 	"psychic-homily-backend/internal/utils"
 )
 
@@ -80,6 +81,7 @@ type ServiceContainer struct {
 	SavedRelease           *engagement.SavedReleaseService
 	SavedShow              *engagement.SavedShowService
 	SignupSteps            *signupsteps.Recorder
+	VisitorActions         *visitoractions.Recorder
 	Show                   *catalog.ShowService
 	ShowReport             *adminsvc.ShowReportService
 	EntityReport           *adminsvc.EntityReportService
@@ -414,6 +416,7 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 		SavedRelease:           savedRelease,
 		SavedShow:              savedShow,
 		SignupSteps:            signupSteps,
+		VisitorActions:         visitoractions.NewRecorder(database),
 		Show:                   showSvc,
 		ShowReport:             adminsvc.NewShowReportService(database),
 		EntityReport:           adminsvc.NewEntityReportService(database),
