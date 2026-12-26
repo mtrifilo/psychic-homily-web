@@ -1,9 +1,9 @@
 import { Activity, useState } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { API_ENDPOINTS } from '@/lib/api'
-import { defaultQueryOptions } from '@/lib/queryClient'
+import { clientWithAppDefaults, deferred } from '@/test/inflightOrdering'
 import { DeleteAccountDialog } from './delete-account-dialog'
 
 // The dialog with its real query and mutation hooks over a mocked API, on the
@@ -48,14 +48,6 @@ const DELETED = {
   deletion_date: '2026-04-06T12:00:00Z',
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>(r => {
-    resolve = r
-  })
-  return { promise, resolve }
-}
-
 function requestsTo(endpoint: string) {
   return mockApiRequest.mock.calls.filter(([url]) => url === endpoint).length
 }
@@ -77,12 +69,7 @@ function Page() {
 }
 
 function renderPage() {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      ...defaultQueryOptions,
-      queries: { ...defaultQueryOptions.queries, retry: false },
-    },
-  })
+  const queryClient = clientWithAppDefaults()
   // One element for every render, so hiding and showing re-renders nothing by
   // itself, as with a page the router keeps mounted.
   const page = <Page />

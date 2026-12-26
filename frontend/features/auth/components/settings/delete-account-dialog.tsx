@@ -98,11 +98,9 @@ export function DeleteAccountDialog({
     SUCCESS_REDIRECT_MS
   )
 
-  // An effect rather than a call in handleDelete: the redirect must follow the
-  // success step, not the click. The router can hide this page and show it
-  // again; hiding cancels the timer, and only an effect restarts it. A delete
-  // can also settle after the page unmounts, when nothing would be left to
-  // cancel a timer started by the handler.
+  // An effect, not a call in handleDelete: the router can hide this page, which
+  // cancels the timer, and only an effect restarts it when the page is shown.
+  // A delete that settles after the page unmounts must not start one at all.
   useEffect(() => {
     if (step !== 'success') return
     scheduleGoHome()
