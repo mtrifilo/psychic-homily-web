@@ -89,6 +89,11 @@ bun run src/entry.ts festival unlink-artist viva-phx-2026 "Wrong Artist" --confi
 
 # Remove only one of the days the artist is listed on
 bun run src/entry.ts festival unlink-artist viva-phx-2026 "Two Day Act" --day 2026-04-12 --confirm
+
+# A text-only act is removed by its exact name. When a linked artist in the
+# lineup has the same name, the artist is removed and the text-only act stays:
+# run the command again to remove it too
+bun run src/entry.ts festival unlink-artist viva-phx-2026 "Jane Doe" --confirm
 ```
 
 ### Verbose debugging
@@ -181,8 +186,10 @@ previous staleness behaviour.
 {"name": "Required", "series_slug": "required-slug", "edition_year": 2026, "start_date": "2026-06-01", "end_date": "2026-06-03", "city": "Optional", "state": "Optional", "lineup_order": "source", "artists": [{"name": "Artist", "billing_tier": "headliner"}, {"name": "Second Act"}]}
 ```
 - `billing_tier`: `headliner`, `not_stated`, `dj`, `host`. Omit it (the API stores `not_stated`) unless the source states the level: `headliner` only for the official poster's top line, the separate top line on the festival's own lineup page, or the festival or press saying "headlined by" / "headlining"; `dj` / `host` only when the source names the act as one. Never read a level off type size.
-- `lineup_order`: `source` when `artists` is listed in the poster's or the festival lineup page's order (each act without an explicit `position` then takes its index in the array), `unknown` (the default) when no order is known, in which case list the artists A to Z. It applies only when the CLI creates the festival; on an existing festival with a stored `source` order, a new act without a `position` goes after the current last act.
+- `lineup_order`: `source` when `artists` is listed in the poster's or the festival lineup page's order (each act without an explicit `position` then takes its index in the array), `set_time` when the source publishes set times but no billing order and `artists` is listed day by day, earliest to latest within each day (a set after midnight, before 06:00, keeps the day the schedule lists it under and goes last in it; positions as for `source`), `unknown` (the default) when no order is known, in which case list the artists A to Z. It applies only when the CLI creates the festival; on an existing festival with a stored `source` or `set_time` order, a new act without a `position` goes after the current last act, except that in a `set_time` lineup an act with a `set_time` goes among the acts of its `day_date` by that time and the later acts move down.
 
+- `artists[].text_only`: `true` for a non-music person on the lineup (a comedian, a speaker). The name is listed as text: no artist is looked up, created or linked. Do not also submit them as an `artist`. A text-only act does not replace a linked artist of the same name, so both would be listed: remove the linked one first with `festival unlink-artist`.
+- `artists[].act_kind`: what the source calls a `text_only` act, in its own words (for example `"Comedy"`). Omit it when the source states none.
 - `artists[].day_date`: the day the act played (`YYYY-MM-DD`). List an act once per day it played, each with its own `day_date`; omit it when the day is not known. The API refuses a second entry for the same day. It also refuses a dated entry when the act is already listed with no day, and the CLI reports that as an error: set the day on the existing entry in the admin lineup editor, or remove it with `festival unlink-artist`, then link the days.
 
 ## Tags

@@ -25,8 +25,8 @@ import (
 // lineup-complete (no 30-node cap like the artist graph) per the PSY-1080
 // decision, but a runaway lineup must not produce an unbounded payload.
 // When the cap bites, the lineup ordering (festivalLineupOrderSQL: headliners,
-// then source position, then name) decides who stays, so headliners are never the
-// ones dropped.
+// then position when the edition's order is known, then name) decides who stays,
+// so headliners are never the ones dropped.
 const festivalGraphMaxNodes = 150
 
 // festivalGraphClusterOtherID / Label are the fallback bucket for any lineup
@@ -85,7 +85,8 @@ type festivalLineupRow struct {
 // festivals EXCLUDING the festival being viewed — an edge means "these two
 // artists have also shared other festival bills", which is the structural
 // signal the Observatory wants. `detail.count` / `detail.festival_names`
-// likewise cover only those other festivals.
+// likewise cover only those other festivals. A festival where either artist's
+// appearance was cancelled is not shared.
 //
 // types filters to the subset of allowedFestivalEdgeTypes; empty/nil means
 // "all allowed types" (festival_cobill included — unlike the artist graph's
@@ -267,10 +268,12 @@ func splitFestivalEdgeTypes(resolved []string) (stored []string, wantCobill bool
 }
 
 // queryFestivalLineup lists the festival's bill in lineup order
-// (festivalLineupOrderSQL), one row per artist, capped at
+// (festivalLineupOrderSQL), one row per artist and none for a text-only act (the
+// inner join on artists leaves those out), capped at
 // festivalGraphMaxNodes. An act has a lineup row per day played; it keeps its
 // first place on the bill and its highest tier. The cap applies after that, so
-// extra days never push another artist out.
+// extra days never push another artist out. A cancelled act is left out: the
+// graph is of the acts that shared this bill.
 func (s *FestivalService) queryFestivalLineup(festivalID uint) ([]festivalLineupRow, error) {
 	const q = `
 		SELECT
@@ -281,6 +284,7 @@ func (s *FestivalService) queryFestivalLineup(festivalID uint) ([]festivalLineup
 			a.state AS state,
 			fa.billing_tier AS billing_tier
 		FROM festival_artists fa
+		JOIN festival_artists_not_cancelled nc ON nc.id = fa.id
 		JOIN festivals f ON f.id = fa.festival_id
 		JOIN artists a ON a.id = fa.artist_id
 		WHERE fa.festival_id = ?
@@ -387,8 +391,8 @@ func (s *FestivalService) queryFestivalGraphCobillEdges(festivalID uint, lineupI
 			COUNT(DISTINCT fa1.festival_id) AS shared_count,
 			MAX(f.start_date) AS most_recent_start,
 			MAX(EXTRACT(YEAR FROM f.start_date))::int AS most_recent_year
-		FROM festival_artists fa1
-		JOIN festival_artists fa2 ON fa1.festival_id = fa2.festival_id
+		FROM festival_artists_not_cancelled fa1
+		JOIN festival_artists_not_cancelled fa2 ON fa1.festival_id = fa2.festival_id
 			AND fa1.artist_id < fa2.artist_id
 		JOIN festivals f ON f.id = fa1.festival_id
 		WHERE fa1.festival_id <> ?
@@ -469,8 +473,8 @@ func (s *FestivalService) queryFestivalGraphCobillNames(festivalID uint, pairs [
 			fa1.artist_id AS artist_a,
 			fa2.artist_id AS artist_b,
 			f.name AS festival_name
-		FROM festival_artists fa1
-		JOIN festival_artists fa2 ON fa1.festival_id = fa2.festival_id
+		FROM festival_artists_not_cancelled fa1
+		JOIN festival_artists_not_cancelled fa2 ON fa1.festival_id = fa2.festival_id
 			AND fa1.artist_id < fa2.artist_id
 		JOIN festivals f ON f.id = fa1.festival_id
 		WHERE fa1.festival_id <> ?

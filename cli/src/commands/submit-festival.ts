@@ -18,19 +18,12 @@ import {
   isValidLineupOrder,
   lineupPosition,
   onDay,
-  lineupDayProblem,
+  lineupInputProblem,
+  lineupEntryBody,
+  textOnlyLabel,
+  type FestivalArtistInput,
 } from "../lib/festivalLineup";
 import { findOrCreateAct, isPlaceholderArtistName, type ResolvedAct } from "../lib/placeholderArtists";
-
-/** Festival artist entry from the input JSON. */
-interface FestivalArtistInput {
-  name: string;
-  billing_tier?: string;
-  position?: number;
-  day_date?: string;
-  stage?: string;
-  set_time?: string;
-}
 
 /** Festival venue entry from the input JSON. */
 interface FestivalVenueInput {
@@ -54,7 +47,7 @@ interface FestivalInput {
   ticket_url?: string;
   flyer_url?: string;
   status?: string;
-  /** "source" when `artists` is in the poster's / lineup page's order; "unknown" otherwise. */
+  /** What the order of `artists` means; one of LINEUP_ORDER_VOCABULARY. */
   lineup_order?: string;
   artists?: FestivalArtistInput[];
   venues?: FestivalVenueInput[];
@@ -83,6 +76,29 @@ interface VenueLinkResult {
   action: "linked" | "already_linked" | "not_found" | "error";
   venueId?: number;
   error?: string;
+}
+
+/** One act in the preview; a text-only act is never looked up. */
+interface ArtistPreview {
+  input: FestivalArtistInput;
+  resolved: { id: number; name: string; confidence: number } | null;
+}
+
+function previewArtists(artists: ArtistPreview[]): void {
+  display.kv("Artists", "");
+  for (const a of artists) {
+    if (a.input.text_only) {
+      display.info(`    ${a.input.name} ${cyan(textOnlyLabel(a.input))}`);
+    } else if (a.resolved) {
+      const conf = `${(a.resolved.confidence * 100).toFixed(0)}%`;
+      const matchLabel = a.resolved.confidence >= 1.0
+        ? green(`EXACT → "${a.resolved.name}" (ID: ${a.resolved.id})`)
+        : yellow(`FUZZY ${conf} → "${a.resolved.name}" (ID: ${a.resolved.id})`);
+      display.info(`    ${a.input.name} ${matchLabel}`);
+    } else {
+      display.warn(`    ${a.input.name}: ${unresolvedActNote(a.input.name)}`);
+    }
+  }
 }
 
 /** Planned action for a festival, after duplicate check. */
@@ -246,12 +262,12 @@ export async function submitFestivals(
       continue;
     }
 
-    // Validate days and billing tiers on artists if present
+    // Validate the lineup entries and their billing tiers if present
     if (festival.artists) {
-      const dayProblem = lineupDayProblem(festival.artists);
-      if (dayProblem) {
-        display.error(`${festival.name}: ${dayProblem}`);
-        results.push({ name: festival.name, action: "error", error: dayProblem });
+      const lineupProblem = lineupInputProblem(festival.artists);
+      if (lineupProblem) {
+        display.error(`${festival.name}: ${lineupProblem}`);
+        results.push({ name: festival.name, action: "error", error: lineupProblem });
         continue;
       }
 
@@ -310,14 +326,14 @@ export async function submitFestivals(
   }
 
   // --- Phase 2c: Pre-resolve artists for preview ---
-  const preResolvedArtists: Map<number, Array<{ input: string; resolved: { id: number; name: string; confidence: number } | null }>> = new Map();
+  const preResolvedArtists: Map<number, ArtistPreview[]> = new Map();
   for (let i = 0; i < planned.length; i++) {
     const p = planned[i];
     if (p.input.artists?.length) {
-      const resolved: Array<{ input: string; resolved: { id: number; name: string; confidence: number } | null }> = [];
+      const resolved: ArtistPreview[] = [];
       for (const artist of p.input.artists) {
-        const match = await resolveArtistId(client, artist.name);
-        resolved.push({ input: artist.name, resolved: match });
+        const match = artist.text_only ? null : await resolveArtistId(client, artist.name);
+        resolved.push({ input: artist, resolved: match });
       }
       preResolvedArtists.set(i, resolved);
     }
@@ -341,18 +357,7 @@ export async function submitFestivals(
     // Show resolved artists with confidence
     const artistResolutions = preResolvedArtists.get(planIdx);
     if (artistResolutions?.length) {
-      display.kv("Artists", "");
-      for (const a of artistResolutions) {
-        if (a.resolved) {
-          const conf = `${(a.resolved.confidence * 100).toFixed(0)}%`;
-          const matchLabel = a.resolved.confidence >= 1.0
-            ? green(`EXACT → "${a.resolved.name}" (ID: ${a.resolved.id})`)
-            : yellow(`FUZZY ${conf} → "${a.resolved.name}" (ID: ${a.resolved.id})`);
-          display.info(`    ${a.input} ${matchLabel}`);
-        } else {
-          display.warn(`    ${a.input}: ${unresolvedActNote(a.input)}`);
-        }
-      }
+      previewArtists(artistResolutions);
     }
     if (f.venues?.length) {
       display.kv("Venues", `${f.venues.length} to resolve`);
@@ -384,18 +389,7 @@ export async function submitFestivals(
     // Show resolved artists with confidence
     const artistResolutions = preResolvedArtists.get(planIdx);
     if (artistResolutions?.length) {
-      display.kv("Artists", "");
-      for (const a of artistResolutions) {
-        if (a.resolved) {
-          const conf = `${(a.resolved.confidence * 100).toFixed(0)}%`;
-          const matchLabel = a.resolved.confidence >= 1.0
-            ? green(`EXACT → "${a.resolved.name}" (ID: ${a.resolved.id})`)
-            : yellow(`FUZZY ${conf} → "${a.resolved.name}" (ID: ${a.resolved.id})`);
-          display.info(`    ${a.input} ${matchLabel}`);
-        } else {
-          display.warn(`    ${a.input}: ${unresolvedActNote(a.input)}`);
-        }
-      }
+      previewArtists(artistResolutions);
     }
     if (f.venues?.length) {
       display.kv("Venues", `${f.venues.length} to resolve & link`);
@@ -642,17 +636,17 @@ export function lineupErrorCount(result: FestivalResult): number {
 
 /**
  * An existing festival keeps its stored lineup_order: acts it already lists
- * keep their stored positions (a re-link answers 409), so marking it "source"
- * from this input would claim an order the stored rows do not have. New acts
- * are sent with only an explicit position; without one the API puts an act
- * after the current last one when the stored order is "source".
+ * keep their stored positions (a re-link answers 409), so taking the order
+ * from this input would claim one the stored rows do not have. New acts
+ * are sent with only an explicit position; without one the API picks the place
+ * from the stored order (see lineupPosition).
  */
 function warnLineupOrderNotApplied(f: FestivalInput): void {
   if (f.lineup_order) {
     display.warn(
       `  "${f.name}" already exists: lineup_order "${f.lineup_order}" is not applied. ` +
         "New acts are linked with only the positions given explicitly; without one, " +
-        "an act goes after the current last act if the festival's stored order is source.",
+        "an act goes after the current last act if the festival's stored order is source, and by its day_date and set_time if it is set_time (last with no set_time).",
     );
   }
 }
@@ -666,8 +660,9 @@ function unresolvedActNote(name: string): string {
  * Resolve artist names and link them to a festival.
  *
  * `lineupOrder` is the festival's lineup_order when this run created it, else
- * undefined; with "source", acts without an explicit position take their
- * index in `artists` (see lineupPosition).
+ * undefined; with a known order, acts without an explicit position take their
+ * index in `artists` (see lineupPosition). Text-only acts are added by name,
+ * with no artist looked up.
  */
 async function linkArtists(
   client: APIClient,
@@ -680,14 +675,16 @@ async function linkArtists(
   for (const [index, artist] of artists.entries()) {
     let resolved: ResolvedAct | null;
     try {
-      resolved = await findOrCreateAct(client, artist.name, resolveArtistId);
+      resolved = artist.text_only
+        ? null
+        : await findOrCreateAct(client, artist.name, resolveArtistId);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unknown error";
       display.error(`  Failed to create "${artist.name}": ${message}`);
       linkResults.push({ name: artist.name, action: "error", error: message });
       continue;
     }
-    if (!resolved) {
+    if (!resolved && !artist.text_only) {
       display.warn(
         `Artist "${artist.name}" not found in database — skipping`,
       );
@@ -698,49 +695,44 @@ async function linkArtists(
       continue;
     }
 
+    const label = resolved
+      ? `artist "${resolved.name}" (ID: ${resolved.id})`
+      : `"${artist.name}" (${textOnlyLabel(artist)})`;
     try {
-      const body: Record<string, unknown> = {
-        artist_id: resolved.id,
-      };
-      if (artist.billing_tier) body.billing_tier = artist.billing_tier;
       const position = lineupPosition(lineupOrder, artist.position, index);
-      if (position !== undefined) body.position = position;
-      if (artist.day_date) body.day_date = artist.day_date;
-      if (artist.stage) body.stage = artist.stage;
-      if (artist.set_time) body.set_time = artist.set_time;
-
-      await client.post(`/festivals/${festivalId}/artists`, body);
-      const confidenceStr = resolved.confidence < 1.0
+      await client.post(
+        `/festivals/${festivalId}/artists`,
+        lineupEntryBody(artist, resolved?.id, position),
+      );
+      const confidenceStr = resolved && resolved.confidence < 1.0
         ? ` (${(resolved.confidence * 100).toFixed(0)}% match)`
         : "";
       display.success(
-        `  Linked artist "${resolved.name}" (ID: ${resolved.id})${confidenceStr}${artist.billing_tier ? ` as ${artist.billing_tier}` : ""}${onDay(artist.day_date)}`,
+        `  ${resolved ? "Linked" : "Listed"} ${label}${confidenceStr}${artist.billing_tier ? ` as ${artist.billing_tier}` : ""}${onDay(artist.day_date)}`,
       );
       linkResults.push({
         name: artist.name,
         action: "linked",
-        artistId: resolved.id,
+        artistId: resolved?.id,
       });
     } catch (err) {
       // Treat 409 Conflict as "already linked" — not an error
       if (err instanceof APIError && err.status === 409) {
         display.info(
-          `  Already linked: "${resolved.name}" (ID: ${resolved.id})${onDay(artist.day_date)}: ${err.message}`,
+          `  Already in the lineup: ${label}${onDay(artist.day_date)}: ${err.message}`,
         );
         linkResults.push({
           name: artist.name,
           action: "already_linked",
-          artistId: resolved.id,
+          artistId: resolved?.id,
         });
       } else {
         const message = err instanceof Error ? err.message : "Unknown error";
-        display.error(
-          `  Failed to link artist "${resolved.name}": ${message}`,
-        );
+        display.error(`  Failed to add ${label}: ${message}`);
         linkResults.push({
           name: artist.name,
           action: "error",
-          artistId: resolved.id,
+          artistId: resolved?.id,
           error: message,
         });
       }

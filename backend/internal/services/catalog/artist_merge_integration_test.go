@@ -451,11 +451,17 @@ func (s *ArtistMergeIntegrationSuite) TestArtistForeignKeysAreAllHandled() {
 // composite key points at artist_relationships rather than at artists directly:
 // they are still constrained, still cannot go dangling, and the merge already
 // deletes them.
+//
+// A view's columns are left out: it stores no id, it shows its tables'.
 func (s *ArtistMergeIntegrationSuite) TestArtistIDColumnsWithoutForeignKeysAreAccountedFor() {
 	var columns []string
 	s.Require().NoError(s.db.Raw(`
 		SELECT c.table_name || '.' || c.column_name
 		FROM information_schema.columns c
+		JOIN information_schema.tables t
+		  ON t.table_schema = c.table_schema
+		 AND t.table_name = c.table_name
+		 AND t.table_type = 'BASE TABLE'
 		WHERE c.table_schema = 'public'
 		  AND c.column_name LIKE '%artist%'
 		  AND (c.column_name LIKE '%id' OR c.column_name LIKE '%ids')

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 
 	"gorm.io/gorm"
@@ -94,11 +95,21 @@ func keepHighestTier(tiers map[uint]string, id uint, tier string) {
 }
 
 // festivalArtistRow is one lineup row for query scanning. An artist who played
-// several days of a festival has several.
+// several days of a festival has several. Cancelled appearances are never among
+// them: overlap, series and newcomer figures are about who played.
 type festivalArtistRow struct {
 	FestivalID  uint
 	ArtistID    uint
 	BillingTier string
+}
+
+// artistLineupRows is the base query for festivalArtistRow. Text-only acts are
+// left out: they are no artist, so they count toward no overlap, series or
+// newcomer figure, and their NULL artist_id would scan as artist 0.
+func (s *FestivalIntelligenceService) artistLineupRows() *gorm.DB {
+	return s.db.Table("festival_artists_not_cancelled").
+		Select("festival_id, artist_id, billing_tier").
+		Where("artist_id IS NOT NULL")
 }
 
 // artistInfo holds artist lookup data.
@@ -145,8 +156,7 @@ func (s *FestivalIntelligenceService) GetSimilarFestivals(festivalID uint, limit
 
 	// Get all festival_artists for the source festival
 	var sourceArtists []festivalArtistRow
-	if err := s.db.Table("festival_artists").
-		Select("festival_id, artist_id, billing_tier").
+	if err := s.artistLineupRows().
 		Where("festival_id = ?", festivalID).
 		Scan(&sourceArtists).Error; err != nil {
 		return nil, fmt.Errorf("failed to get source artists: %w", err)
@@ -168,8 +178,7 @@ func (s *FestivalIntelligenceService) GetSimilarFestivals(festivalID uint, limit
 	}
 
 	var otherArtists []festivalArtistRow
-	if err := s.db.Table("festival_artists").
-		Select("festival_id, artist_id, billing_tier").
+	if err := s.artistLineupRows().
 		Where("festival_id != ? AND artist_id IN ?", festivalID, artistIDs).
 		Scan(&otherArtists).Error; err != nil {
 		return nil, fmt.Errorf("failed to get other festival artists: %w", err)
@@ -206,7 +215,7 @@ func (s *FestivalIntelligenceService) GetSimilarFestivals(festivalID uint, limit
 		Count      int
 	}
 	var totalCounts []countResult
-	if err := s.db.Table("festival_artists").
+	if err := s.db.Table("festival_artists_not_cancelled").
 		Select("festival_id, COUNT(DISTINCT artist_id) as count").
 		Where("festival_id IN ?", candidateFestivalIDs).
 		Group("festival_id").
@@ -396,12 +405,10 @@ func (s *FestivalIntelligenceService) GetFestivalOverlap(festivalAID, festivalBI
 
 	// Get artists for both festivals
 	var artistsA, artistsB []festivalArtistRow
-	s.db.Table("festival_artists").
-		Select("festival_id, artist_id, billing_tier").
+	s.artistLineupRows().
 		Where("festival_id = ?", festivalAID).
 		Scan(&artistsA)
-	s.db.Table("festival_artists").
-		Select("festival_id, artist_id, billing_tier").
+	s.artistLineupRows().
 		Where("festival_id = ?", festivalBID).
 		Scan(&artistsB)
 
@@ -496,6 +503,10 @@ func (s *FestivalIntelligenceService) GetFestivalOverlap(festivalAID, festivalBI
 // for an artist across all their festival appearances. A festival is one
 // appearance however many days the artist played, at the highest tier stated on
 // any of them.
+//
+// A festival where every one of the artist's days was cancelled is listed and
+// marked, and counts toward neither the total nor the best tier. Where only some
+// days were, the cancelled ones are ignored.
 func (s *FestivalIntelligenceService) GetArtistFestivalTrajectory(artistID uint) (*contracts.ArtistTrajectory, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -519,21 +530,27 @@ func (s *FestivalIntelligenceService) GetArtistFestivalTrajectory(artistID uint)
 		EditionYear int
 		Name        string
 		Slug        string
+		Cancelled   bool
 	}
 
 	var rows []historyRow
 	s.db.Table("festival_artists fa").
-		Select("fa.festival_id, fa.billing_tier, f.edition_year, f.name, f.slug").
+		Select("fa.festival_id, fa.billing_tier, f.edition_year, f.name, f.slug, nc.id IS NULL AS cancelled").
 		Joins("JOIN festivals f ON f.id = fa.festival_id").
+		Joins("LEFT JOIN festival_artists_not_cancelled nc ON nc.id = fa.id").
 		Where("fa.artist_id = ?", artistID).
-		Order("f.start_date ASC, f.id ASC").
+		Order("f.start_date ASC, f.id ASC, cancelled ASC").
 		Scan(&rows)
 
+	// A festival's days that were not cancelled come first, so its first row
+	// says whether any was.
 	tiers := make(map[uint]string, len(rows))
 	history := make([]historyRow, 0, len(rows))
 	for _, r := range rows {
 		if _, seen := tiers[r.FestivalID]; !seen {
 			history = append(history, r)
+		} else if r.Cancelled && !history[len(history)-1].Cancelled {
+			continue
 		}
 		keepHighestTier(tiers, r.FestivalID, r.BillingTier)
 	}
@@ -549,6 +566,7 @@ func (s *FestivalIntelligenceService) GetArtistFestivalTrajectory(artistID uint)
 
 	appearances := make([]contracts.TrajectoryEntry, len(history))
 	bestRank := 99
+	cancelledCount := 0
 	for i, h := range history {
 		tier := tiers[h.FestivalID]
 		appearances[i] = contracts.TrajectoryEntry{
@@ -556,6 +574,11 @@ func (s *FestivalIntelligenceService) GetArtistFestivalTrajectory(artistID uint)
 			FestivalSlug: h.Slug,
 			Year:         h.EditionYear,
 			Tier:         tier,
+			Cancelled:    h.Cancelled,
+		}
+		if h.Cancelled {
+			cancelledCount++
+			continue
 		}
 		r := tierRank(tier)
 		if r < bestRank {
@@ -563,11 +586,17 @@ func (s *FestivalIntelligenceService) GetArtistFestivalTrajectory(artistID uint)
 		}
 	}
 
+	bestTier := ""
+	if cancelledCount < len(history) {
+		bestTier = rankToTier(bestRank)
+	}
+
 	return &contracts.ArtistTrajectory{
 		Artist:           contracts.ArtistSummary{ID: artist.ID, Name: artist.Name, Slug: artistSlug},
 		Appearances:      appearances,
-		BestTier:         rankToTier(bestRank),
-		TotalAppearances: len(history),
+		BestTier:         bestTier,
+		TotalAppearances: len(history) - cancelledCount,
+		CancelledCount:   cancelledCount,
 	}, nil
 }
 
@@ -576,7 +605,11 @@ func (s *FestivalIntelligenceService) GetArtistFestivalTrajectory(artistID uint)
 // ──────────────────────────────────────────────
 
 // GetSeriesComparison compares editions of a recurring festival series,
-// showing returning artists, newcomers, and retention metrics.
+// showing returning artists, newcomers, and retention metrics. Cancelled
+// editions are listed and marked, and compared with nothing. The figures are
+// about ComparedYear, the latest year not cancelled: newcomers are its artists
+// from no earlier year, retention and growth set it against the year before it
+// that was not cancelled either.
 func (s *FestivalIntelligenceService) GetSeriesComparison(seriesSlug string, years []int) (*contracts.SeriesComparison, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -634,13 +667,22 @@ func (s *FestivalIntelligenceService) GetSeriesComparison(seriesSlug string, yea
 			Slug:        f.Slug,
 			Year:        f.EditionYear,
 			ArtistCount: countMap[f.ID],
+			Cancelled:   f.Status == catalogm.FestivalStatusCancelled,
+		}
+	}
+	comparedYears := make([]int, 0, len(years))
+	for _, year := range years {
+		cancelled := slices.ContainsFunc(editions, func(e contracts.SeriesEdition) bool {
+			return e.Year == year && e.Cancelled
+		})
+		if !cancelled {
+			comparedYears = append(comparedYears, year)
 		}
 	}
 
 	// Get all festival_artist rows for these festivals
 	var allArtists []festivalArtistRow
-	s.db.Table("festival_artists").
-		Select("festival_id, artist_id, billing_tier").
+	s.artistLineupRows().
 		Where("festival_id IN ?", festivalIDs).
 		Scan(&allArtists)
 
@@ -708,10 +750,16 @@ func (s *FestivalIntelligenceService) GetSeriesComparison(seriesSlug string, yea
 	})
 
 	// Find newcomers (artists in latest year but no previous year)
-	latestYear := years[len(years)-1]
-	latestSet := editionSets[latestYear]
+	var latestSet, previousSet map[uint]string
 	previousArtists := make(map[uint]bool)
-	for _, y := range years[:len(years)-1] {
+	var comparedYear *int
+	var earlierYears []int
+	if n := len(comparedYears); n >= 2 {
+		comparedYear, earlierYears = &comparedYears[n-1], comparedYears[:n-1]
+		latestSet = editionSets[*comparedYear]
+		previousSet = editionSets[comparedYears[n-2]]
+	}
+	for _, y := range earlierYears {
 		for aid := range editionSets[y] {
 			previousArtists[aid] = true
 		}
@@ -747,8 +795,6 @@ func (s *FestivalIntelligenceService) GetSeriesComparison(seriesSlug string, yea
 	})
 
 	// Compute retention rate (fraction of previous year's artists who return in latest)
-	previousYear := years[len(years)-2]
-	previousSet := editionSets[previousYear]
 	returningFromPrevious := 0
 	for aid := range previousSet {
 		if _, ok := latestSet[aid]; ok {
@@ -770,6 +816,7 @@ func (s *FestivalIntelligenceService) GetSeriesComparison(seriesSlug string, yea
 	return &contracts.SeriesComparison{
 		SeriesSlug:       seriesSlug,
 		Editions:         editions,
+		ComparedYear:     comparedYear,
 		ReturningArtists: returningArtists,
 		Newcomers:        newcomers,
 		RetentionRate:    retentionRate,

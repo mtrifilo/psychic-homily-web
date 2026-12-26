@@ -9,6 +9,7 @@ import {
   getFestivalStatusLabel,
   getBillingTierLabel,
   formatFestivalLocation,
+  getLineupOrderLine,
   formatFestivalDateRange,
   formatFestivalDates,
 } from './types'
@@ -78,6 +79,31 @@ describe('getBillingTierLabel', () => {
   })
 })
 
+describe('getLineupOrderLine', () => {
+  it('names the order each stored value stands for', () => {
+    expect(getLineupOrderLine('source', false)).toBe('Listed in poster order.')
+    expect(getLineupOrderLine('set_time', false)).toBe('Listed by set time.')
+    expect(getLineupOrderLine('unknown', false)).toBe(
+      'Listed A to Z. The poster order is not known.'
+    )
+  })
+
+  it('sets headliners apart only from an A to Z list', () => {
+    expect(getLineupOrderLine('unknown', true)).toBe(
+      'Headliners as stated; everyone else A to Z, because the poster order is not known.'
+    )
+    expect(getLineupOrderLine('source', true)).toBe('Listed in poster order.')
+    expect(getLineupOrderLine('set_time', true)).toBe('Listed by set time.')
+  })
+
+  it.each(['some_new_order', '', null, undefined])(
+    'says nothing for %s, which it cannot name',
+    (value) => {
+      expect(getLineupOrderLine(value, true)).toBeNull()
+    }
+  )
+})
+
 describe('formatFestivalLocation', () => {
   it('returns null when nothing is set', () => {
     expect(
@@ -108,7 +134,7 @@ describe('formatFestivalLocation', () => {
         city: 'Phoenix',
         state: 'AZ',
       })
-    ).toBe('Hance Park — Phoenix, AZ')
+    ).toBe('Hance Park · Phoenix, AZ')
   })
 })
 

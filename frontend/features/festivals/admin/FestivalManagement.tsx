@@ -81,6 +81,49 @@ import {
 type DialogMode = 'create' | 'edit' | 'delete' | null
 type ManageMode = 'lineup' | 'venues' | null
 
+const CANCELLED_SOURCE_REQUIRED =
+  'Cancellation source is required for a cancelled festival'
+
+// ============================================================================
+// Cancellation source
+// ============================================================================
+
+/**
+ * The source to send with a festival's status. The API refuses one with any
+ * status but `cancelled`, and drops a stored one when the status changes, so
+ * text left in the hidden field is never sent.
+ */
+function cancelledSourceFor(status: string, source: string): string | undefined {
+  return status === 'cancelled' ? source.trim() || undefined : undefined
+}
+
+function CancelledSourceField({
+  id,
+  value,
+  onChange,
+  required,
+}: {
+  id: string
+  value: string
+  onChange: (value: string) => void
+  required: boolean
+}) {
+  return (
+    <AdminFormField
+      label={required ? 'Cancellation Source *' : 'Cancellation Source'}
+      htmlFor={id}
+    >
+      <Input
+        id={id}
+        type="url"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="https://..."
+      />
+    </AdminFormField>
+  )
+}
+
 // ============================================================================
 // Create Festival Form
 // ============================================================================
@@ -112,6 +155,7 @@ export function CreateFestivalForm({
   const [ticketUrl, setTicketUrl] = useState('')
   const [flyerUrl, setFlyerUrl] = useState('')
   const [status, setStatus] = useState<string>('announced')
+  const [cancelledSource, setCancelledSource] = useState('')
   const [error, setError] = useState<string | null>(null)
 
   // Reset on (re)open — AdminFormLayout keeps the form mounted across the Sheet
@@ -135,6 +179,7 @@ export function CreateFestivalForm({
       setTicketUrl('')
       setFlyerUrl('')
       setStatus('announced')
+      setCancelledSource('')
       setError(null)
     }
   }
@@ -164,6 +209,10 @@ export function CreateFestivalForm({
         setError('End date is required')
         return
       }
+      if (status === 'cancelled' && !cancelledSource.trim()) {
+        setError(CANCELLED_SOURCE_REQUIRED)
+        return
+      }
 
       createMutation.mutate(
         {
@@ -181,6 +230,7 @@ export function CreateFestivalForm({
           ticket_url: ticketUrl || undefined,
           flyer_url: flyerUrl || undefined,
           status: status || undefined,
+          cancelled_source_url: cancelledSourceFor(status, cancelledSource),
         },
         {
           onSuccess: () => {
@@ -197,7 +247,7 @@ export function CreateFestivalForm({
     [
       name, seriesSlug, editionYear, description, locationName,
       city, state, country, startDate, endDate, website,
-      ticketUrl, flyerUrl, status, createMutation, onSuccess,
+      ticketUrl, flyerUrl, status, cancelledSource, createMutation, onSuccess,
     ]
   )
 
@@ -295,6 +345,15 @@ export function CreateFestivalForm({
           </SelectContent>
         </Select>
       </AdminFormField>
+
+      {status === 'cancelled' && (
+        <CancelledSourceField
+          id="create-cancelled-source"
+          value={cancelledSource}
+          onChange={setCancelledSource}
+          required
+        />
+      )}
 
       <AdminFormField label="Location Name" htmlFor="create-location-name">
         <Input
@@ -493,9 +552,17 @@ export function EditFestivalFormFields({
   const [ticketUrl, setTicketUrl] = useState(festival.ticket_url || '')
   const [flyerUrl, setFlyerUrl] = useState(festival.flyer_url || '')
   const [status, setStatus] = useState<string>(festival.status || 'announced')
+  const [cancelledSource, setCancelledSource] = useState(
+    festival.cancelled_source_url || ''
+  )
   const [error, setError] = useState<string | null>(null)
 
   const festivalId = festival.id
+  // An edition stored as cancelled with no source can still be edited without
+  // one, so that a missing source never blocks an unrelated correction.
+  const cancelledSourceRequired =
+    status === 'cancelled' &&
+    (festival.status !== 'cancelled' || !!festival.cancelled_source_url)
 
   const handleSubmit = useCallback(
     (e: React.FormEvent) => {
@@ -504,6 +571,10 @@ export function EditFestivalFormFields({
 
       if (!name.trim()) {
         setError('Name is required')
+        return
+      }
+      if (cancelledSourceRequired && !cancelledSource.trim()) {
+        setError(CANCELLED_SOURCE_REQUIRED)
         return
       }
 
@@ -525,6 +596,7 @@ export function EditFestivalFormFields({
             ticket_url: ticketUrl || null,
             flyer_url: flyerUrl || null,
             status: status || undefined,
+            cancelled_source_url: cancelledSourceFor(status, cancelledSource),
           },
         },
         {
@@ -542,7 +614,8 @@ export function EditFestivalFormFields({
     [
       name, seriesSlug, editionYear, description, locationName,
       city, state, country, startDate, endDate, website,
-      ticketUrl, flyerUrl, status, festivalId, updateMutation, onSuccess,
+      ticketUrl, flyerUrl, status, cancelledSource, cancelledSourceRequired,
+      festivalId, updateMutation, onSuccess,
     ]
   )
 
@@ -640,6 +713,15 @@ export function EditFestivalFormFields({
           </SelectContent>
         </Select>
       </AdminFormField>
+
+      {status === 'cancelled' && (
+        <CancelledSourceField
+          id="edit-cancelled-source"
+          value={cancelledSource}
+          onChange={setCancelledSource}
+          required={cancelledSourceRequired}
+        />
+      )}
 
       <AdminFormField label="Location Name" htmlFor="edit-location-name">
         <Input
@@ -829,6 +911,7 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
     festivalId,
     enabled: festivalId > 0,
   })
+  const { data: festival } = useFestival({ idOrSlug: festivalId })
   const addArtistMutation = useAddFestivalArtist()
   const updateArtistMutation = useUpdateLineupEntry()
   const removeArtistMutation = useRemoveLineupEntry()
@@ -842,8 +925,8 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
 
   // Add artist form state
   const [addBillingTier, setAddBillingTier] = useState('not_stated')
-  // Empty sends no position: the API then appends the act in a source-order
-  // lineup instead of putting it first.
+  // Empty sends no position: the API then picks the act's place from the
+  // lineup's order.
   const [addPosition, setAddPosition] = useState('')
   const [addDayDate, setAddDayDate] = useState('')
   const [addStage, setAddStage] = useState('')
@@ -880,6 +963,7 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
           onSuccess: () => {
             setSearchQuery('')
             setShowSearchResults(false)
+            setAddPosition('')
             setAddDayDate('')
             setAddStage('')
             setAddSetTime('')
@@ -906,13 +990,16 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
   const handleUpdateArtist = useCallback(() => {
     if (!editingArtist) return
     setEditError(null)
+    // The loaded position can be out of date: adding an act moves later rows.
+    // Sent back unchanged, it would undo that move.
+    const positionChanged = editPosition !== editingArtist.position.toString()
     updateArtistMutation.mutate(
       {
         festivalId,
         entryId: editingArtist.id,
         data: {
           billing_tier: editBillingTier || undefined,
-          position: editPosition ? parseInt(editPosition, 10) : undefined,
+          position: editPosition && positionChanged ? parseInt(editPosition, 10) : undefined,
           day_date: editDayDate || null,
           stage: editStage || null,
           set_time: editSetTime ? `${editSetTime}:00` : null,
@@ -944,8 +1031,14 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
     [festivalId, removeArtistMutation]
   )
 
+  const willBeListedLast =
+    festival?.lineup_order === 'set_time' && !addSetTime && !addPosition
+
   const lineup = lineupData?.artists ?? []
-  const artistCount = new Set(lineup.map((a) => a.artist_id)).size
+  // Text-only acts are listed below but are not artists.
+  const artistCount = new Set(
+    lineup.filter((a) => !a.text_only).map((a) => a.artist_id)
+  ).size
   // Mirrors the API's rule: a second entry for an artist is accepted only when
   // both days are known and differ.
   const takenArtistIds = new Set(
@@ -1033,6 +1126,12 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
             />
           </div>
         </div>
+
+        {willBeListedLast && (
+          <p className="text-xs text-muted-foreground">
+            No set time: this act will be listed last.
+          </p>
+        )}
 
         {/* Artist search */}
         <div className="relative">
