@@ -170,18 +170,18 @@ func makeRoomForLineupRow(tx *gorm.DB, festival *catalogm.Festival, row *catalog
 	return next, nil
 }
 
-// lockLineupRows locks the festival_artists rows whose column holds id, in id
-// order. Every transaction that changes several lineup rows takes them this way
+// lockLineupRows locks the festival_artists rows whose column holds one of ids,
+// in row id order. Every transaction that changes several lineup rows takes them this way
 // first: an UPDATE or DELETE locks rows in whatever order it finds them, so two
 // such transactions could each hold a row the other wants.
 //
 // The full order is festival, then artists and venues, then lineup rows. A
 // merge takes no festival lock.
-func lockLineupRows(tx *gorm.DB, column string, id uint) error {
+func lockLineupRows(tx *gorm.DB, column string, ids ...uint) error {
 	var locked []uint
 	err := tx.Model(&catalogm.FestivalArtist{}).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where(clause.Eq{Column: clause.Column{Name: column}, Value: id}).
+		Where("? IN ?", clause.Column{Name: column}, ids).
 		Order("id").
 		Pluck("id", &locked).Error
 	if err != nil {

@@ -414,3 +414,39 @@ func (s *FestivalMultiDaySuite) TestMerges_LockLineupRowsInIDOrder() {
 		})
 	}
 }
+
+// The canonical artist's row is changed too when it takes a cancelled mark, so
+// it is locked in the same order as the merged artist's.
+func (s *FestivalMultiDaySuite) TestMergeArtists_LocksTheRowThatTakesTheMark() {
+	fest := s.festival("Mark Lock Fest", "mark-lock-fest", 2026)
+	kept, merged := s.artist("Kept Act"), s.artist("Merged Act")
+	low, high := s.play(fest, kept, friday, "").ID, s.play(fest, merged, friday, "").ID
+	s.cancelAct(fest, high)
+
+	pid, done := make(chan int, 1), make(chan error, 1)
+	s.Require().NoError(s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SELECT 1 FROM festival_artists WHERE id = ? FOR UPDATE", low).Error; err != nil {
+			return err
+		}
+		go func() {
+			done <- s.db.Transaction(func(mergeTx *gorm.DB) error {
+				var backend int
+				err := mergeTx.Raw("SELECT pg_backend_pid()").Scan(&backend).Error
+				pid <- backend
+				if err != nil {
+					return err
+				}
+				_, err = repointFestivalLineup(mergeTx, kept, merged)
+				return err
+			})
+		}()
+		backend := <-pid
+		s.Require().Eventually(func() bool {
+			var waiting bool
+			err := s.db.Raw("SELECT cardinality(pg_blocking_pids(?)) > 0", backend).Scan(&waiting).Error
+			return err == nil && waiting
+		}, 10*time.Second, 10*time.Millisecond, "the merge never waited for the low row")
+		return tx.Exec("SELECT 1 FROM festival_artists WHERE id = ? FOR UPDATE NOWAIT", high).Error
+	}), "the merge holds the high row while it waits for the low one")
+	s.Require().NoError(<-done)
+}

@@ -436,7 +436,8 @@ func reassignArtistFKRefs(tx *gorm.DB, canonicalID, mergeFromID uint) error {
 // a billing level nobody has looked at. An editor can date or remove the row
 // with no day afterwards.
 func repointFestivalLineup(tx *gorm.DB, canonicalID, mergeFromID uint) (int64, error) {
-	if err := lockLineupRows(tx, "artist_id", mergeFromID); err != nil {
+	// Both artists' rows: the canonical one's take the cancelled marks.
+	if err := lockLineupRows(tx, "artist_id", canonicalID, mergeFromID); err != nil {
 		return 0, err
 	}
 
