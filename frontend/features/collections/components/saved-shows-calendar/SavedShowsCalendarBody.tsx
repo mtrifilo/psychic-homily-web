@@ -90,6 +90,7 @@ export function SavedShowsCalendarBody({
             <PanelRowLink
               href={API_ENDPOINTS.CALENDAR.SAVED_SHOWS_DOWNLOAD}
               icon={Download}
+              visitorAction="calendar_add"
             >
               {downloadLabel(model.downloadCount)}
             </PanelRowLink>

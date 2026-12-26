@@ -44,6 +44,9 @@ export const showEndpoints = {
     `${API_BASE_URL}/shows/${showId}/sold-out`,
   SET_CANCELLED: (showId: string | number) =>
     `${API_BASE_URL}/shows/${showId}/cancelled`,
+  // Admin only, unlike the two status flags above.
+  SET_TICKET_LINK: (showId: string | number) =>
+    `${API_BASE_URL}/admin/shows/${showId}/ticket-link`,
   MY_SUBMISSIONS: `${API_BASE_URL}/shows/my-submissions`,
   // The show page's also-tonight rail (PSY-1683 / PSY-1689): other shows in
   // this show's metro on this show's own date. A sub-route of /shows, but NOT

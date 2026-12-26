@@ -264,6 +264,7 @@ func TestMapVenueError_CodeToStatus(t *testing.T) {
 		status int
 	}{
 		{"not found", apperrors.ErrVenueNotFound(7), 404},
+		{"name taken", apperrors.ErrVenueExists("Valley Bar", "Phoenix"), 409},
 		{"has shows", apperrors.ErrVenueHasShows(7, 3), 422},
 	}
 	for _, tc := range cases {

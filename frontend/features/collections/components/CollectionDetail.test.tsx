@@ -1,3 +1,4 @@
+import { countVisitorAction } from '@/lib/analytics/visitorActions'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, within, act, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -21,6 +22,11 @@ const mockAuthContext = vi.fn<() => MockAuthValue>(() => ({
   isLoading: false,
   logout: vi.fn(),
 }))
+vi.mock('@/lib/analytics/visitorActions', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/analytics/visitorActions')>()),
+  countVisitorAction: vi.fn(),
+}))
+
 vi.mock('@/lib/context/AuthContext', async () => {
   const { deriveMockAuthSignals } = await import('@/test/authFixture')
   return { useAuthContext: () => deriveMockAuthSignals(mockAuthContext()) }
@@ -2510,6 +2516,7 @@ describe('CollectionDetail', () => {
         expect(await screen.findByTestId('share-copied')).toHaveTextContent(
           'Link copied to clipboard'
         )
+        expect(countVisitorAction).toHaveBeenCalledWith('share')
       })
     })
 

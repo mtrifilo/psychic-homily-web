@@ -12,6 +12,7 @@ import (
 	"psychic-homily-backend/internal/services/auth"
 	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/community"
+	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/discography"
 	"psychic-homily-backend/internal/services/engagement"
 	"psychic-homily-backend/internal/services/enrich"
@@ -29,6 +30,7 @@ import (
 	"psychic-homily-backend/internal/services/signupsteps"
 	"psychic-homily-backend/internal/services/sourceregistry"
 	usersvc "psychic-homily-backend/internal/services/user"
+	"psychic-homily-backend/internal/services/visitoractions"
 	"psychic-homily-backend/internal/utils"
 )
 
@@ -79,6 +81,7 @@ type ServiceContainer struct {
 	SavedRelease           *engagement.SavedReleaseService
 	SavedShow              *engagement.SavedShowService
 	SignupSteps            *signupsteps.Recorder
+	VisitorActions         *visitoractions.Recorder
 	Show                   *catalog.ShowService
 	ShowReport             *adminsvc.ShowReportService
 	EntityReport           *adminsvc.EntityReportService
@@ -311,7 +314,12 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	// the adapter gives each pass its own retrying view. It takes the plain
 	// client, not a WithDeclineRetry view: its send-once lookups use the
 	// client as given.
-	artistRelSvc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(mbClient))
+	// The switch leaves the client unset, which makes both passes skip.
+	if !shared.EnvServiceDisabled(contracts.MusicBrainzArtistLinksDisableFlag) {
+		artistRelSvc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(mbClient))
+	} else {
+		log.Printf("%s=1: relationship derivation starts without its MusicBrainz client", contracts.MusicBrainzArtistLinksDisableFlag)
+	}
 
 	// PSY-997: entity_requests creation queue + its fulfillment adapter. The
 	// fulfiller composes the catalog create services so the admin decide-approve
@@ -408,6 +416,7 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 		SavedRelease:           savedRelease,
 		SavedShow:              savedShow,
 		SignupSteps:            signupSteps,
+		VisitorActions:         visitoractions.NewRecorder(database),
 		Show:                   showSvc,
 		ShowReport:             adminsvc.NewShowReportService(database),
 		EntityReport:           adminsvc.NewEntityReportService(database),

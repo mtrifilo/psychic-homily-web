@@ -64,6 +64,7 @@ const (
 	LimiterEntityReport                  LimiterName = "entity_report"
 	LimiterShowCreate                    LimiterName = "show_create"
 	LimiterAIProcess                     LimiterName = "ai_process"
+	LimiterVisitorAction                 LimiterName = "visitor_action"
 )
 
 // serverReadExemptAttr is the attribute on every ratelimit_allowed_sample line

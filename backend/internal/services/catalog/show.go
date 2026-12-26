@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log"
+	"log/slog"
 	"regexp"
 	"slices"
 	"sort"
@@ -128,6 +129,7 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 
 	// Use transaction for data consistency
 	var response *contracts.ShowResponse
+	var resolvedVenueIDs []uint
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		// Check for duplicate headliner-venue-date conflicts
 		if err := s.checkDuplicateHeadlinerConflicts(tx, req); err != nil {
@@ -166,6 +168,9 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 		if err != nil {
 			return fmt.Errorf("failed to associate venues: %w", err)
 		}
+		for _, venue := range venues {
+			resolvedVenueIDs = append(resolvedVenueIDs, venue.ID)
+		}
 
 		// Associate artists
 		artists, err := s.associateArtists(tx, show.ID, req.Artists)
@@ -176,7 +181,7 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 		// Stamp the denormalized (event_date, venue_id) columns on the
 		// just-created show_artists rows so the partial unique index
 		// `shows_artist_venue_eventdate_uniq` covers them (PSY-576).
-		if err := syncShowArtistDedupColumns(tx, show.ID); err != nil {
+		if err := syncShowArtistDedupColumns(shared.WithDriverErrors(tx), show.ID); err != nil {
 			return fmt.Errorf("failed to sync show_artists dedup columns: %w", err)
 		}
 
@@ -254,6 +259,7 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 			AgeRequirement:  show.AgeRequirement,
 			Description:     show.Description,
 			TicketURL:       show.TicketURL,
+			ShowTicketLink:  show.ShowsTicketLink(),
 			ImageURL:        show.ImageURL,
 			Status:          string(show.Status),
 			SubmittedBy:     show.SubmittedBy,
@@ -268,10 +274,56 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 	})
 
 	if err != nil {
+		if showDedupConstraints[shared.ViolatedConstraint(err)] {
+			return nil, apperrors.ErrShowDuplicate(s.findShowHoldingDedupKey(req, resolvedVenueIDs), err)
+		}
 		return nil, err
 	}
 
 	return response, nil
+}
+
+// showDedupConstraints are the two unique keys whose violation means the create
+// repeats an existing show. They are matched by name because a create can break
+// other unique keys that mean something else, such as show_artists' own primary
+// key.
+//
+// The guard in checkDuplicateHeadlinerConflicts refuses most duplicates before
+// either key does, so these cover what it does not probe: an act that is
+// neither first-billed nor a stated headliner, a venue name that only
+// normalizes onto an existing room, and a race it did not serialize.
+var showDedupConstraints = map[string]bool{
+	"show_dedup_keys_artist_venue_date_uniq": true,
+	"shows_artist_venue_eventdate_uniq":      true,
+}
+
+// findShowHoldingDedupKey returns the show whose dedup key refused req at one of
+// venueIDs, or 0 when it finds none. It runs after the create rolled back, so it
+// matches the acts as the create does, by id or lower-cased name. A failed lookup
+// also returns 0: the caller already has its refusal, and 0 is the answer that
+// tells a non-admin nothing.
+func (s *ShowService) findShowHoldingDedupKey(req *contracts.CreateShowRequest, venueIDs []uint) uint {
+	onTheBill := s.db.Where("FALSE")
+	for _, artist := range req.Artists {
+		if artist.ID != nil {
+			onTheBill = onTheBill.Or("a.id = ?", *artist.ID)
+		} else {
+			onTheBill = onTheBill.Or("LOWER(a.name) = LOWER(?)", artist.Name)
+		}
+	}
+	var showIDs []uint
+	err := s.db.Table("show_dedup_keys AS k").
+		Joins("JOIN artists AS a ON a.id = k.artist_id").
+		Where("k.venue_id IN ? AND k.event_date = ?", venueIDs, req.EventDate.UTC()).
+		Where(onTheBill).
+		Order("k.show_id").Limit(1).Pluck("k.show_id", &showIDs).Error
+	if err != nil {
+		slog.Default().Warn("show_dedup_key_lookup_failed", "error", err)
+	}
+	if len(showIDs) == 0 {
+		return 0
+	}
+	return showIDs[0]
 }
 
 // determineShowStatus determines whether a show should be approved or private.
@@ -357,8 +409,9 @@ func (s *ShowService) determineShowStatus(tx *gorm.DB, venues []contracts.Create
 //     artists or venues, re-stamps whenever those may have moved. Both leave the
 //     index as the sole refusal, with the gap noted above.
 //   - The refusal message comes from showDedupProbe.findDuplicate and reaches
-//     server logs and in-process callers. The HTTP surface replaces it with a
-//     fixed "Failed to create show", so this copy is not what an API client reads.
+//     server logs and in-process callers. The HTTP surface answers with
+//     ErrShowDuplicate's fixed sentence, so this copy is not what an API client
+//     reads.
 //     PreviewShowImport is the exception: it renders that same sentence, under a
 //     "Warning: " prefix, in the admin UI, from this same predicate, so a preview
 //     verdict cannot disagree with the confirm outcome.
@@ -390,12 +443,12 @@ func (s *ShowService) checkDuplicateHeadlinerConflicts(tx *gorm.DB, req *contrac
 		}
 	}
 
-	message, err := probe.findDuplicate(tx)
+	message, existingShowID, err := probe.findDuplicate(tx)
 	if err != nil {
 		return err
 	}
 	if message != "" {
-		return errors.New(message)
+		return apperrors.ErrShowDuplicate(existingShowID, errors.New(message))
 	}
 	return nil
 }
@@ -575,14 +628,14 @@ func canonicalArtistNames(db *gorm.DB, artists []contracts.CreateShowArtist) (ma
 // a request name to an existing room by utils.NormalizeVenueName within the same
 // city ("7th St Entry" to "7th Street Entry"). A request spelled that way is
 // therefore not refused here and falls through to
-// shows_artist_venue_eventdate_uniq, as a raw driver error where the index
-// reaches and not at all where it does not.
+// shows_artist_venue_eventdate_uniq, which CreateShow answers as a duplicate
+// naming no show where the index reaches, and not at all where it does not.
 //
 // Both halves of the name branch are EXACT lower-cased matches, so this is a
 // guard against accidental resubmission rather than an integrity boundary. What
 // a missed match falls through to depends on which half missed. A name that
 // misses here but NORMALIZES equal within the same city resolves to the existing
-// venue row, so the index refuses the write as a raw driver error. A name that
+// venue row, so the index refuses the write. A name that
 // does not, or any city that differs at all (the normalized branch is city-exact
 // too), resolves to a fresh venue row, and an id-keyed index cannot collide
 // across two venue ids.
@@ -642,7 +695,8 @@ func (t venueDedupTarget) displayName() string {
 }
 
 // findDuplicate is THE create-path duplicate predicate, from a probe to a
-// finished refusal message ("" when the request collides with nothing). The
+// finished refusal message and the id of the show it collides with ("" and 0
+// when the request collides with nothing). That show can have any status. The
 // create guard turns that message into an error and PreviewShowImport turns it
 // into a warning, so the two cannot disagree about whether a file DUPLICATES an
 // existing show. Every other way a confirm can fail is that surface's own
@@ -657,7 +711,7 @@ func (t venueDedupTarget) displayName() string {
 // measured to break. It reads ids rather than whole rows: the join is not
 // deduplicated, so a match can return one row per (show_artist, show_venue) pair
 // and only its existence is ever asked about.
-func (p showDedupProbe) findDuplicate(db *gorm.DB) (string, error) {
+func (p showDedupProbe) findDuplicate(db *gorm.DB) (string, uint, error) {
 	eventDate := p.eventDate
 
 	for _, artistName := range p.names {
@@ -672,17 +726,17 @@ func (p showDedupProbe) findDuplicate(db *gorm.DB) (string, error) {
 
 			var conflictingShowIDs []uint
 			if err := target.scope(query).Limit(1).Pluck("shows.id", &conflictingShowIDs).Error; err != nil {
-				return "", fmt.Errorf("failed to check for duplicate headliner conflicts: %w", err)
+				return "", 0, fmt.Errorf("failed to check for duplicate headliner conflicts: %w", err)
 			}
 			if len(conflictingShowIDs) > 0 {
 				// No role claimed for the matched artist: the position arm
 				// reaches acts that are not headliners.
 				return fmt.Sprintf("'%s' is already performing at venue '%s' on %s",
-					artistName, target.displayName(), eventDate.Format("2006-01-02 15:04:05 UTC")), nil
+					artistName, target.displayName(), eventDate.Format("2006-01-02 15:04:05 UTC")), conflictingShowIDs[0], nil
 			}
 		}
 	}
-	return "", nil
+	return "", 0, nil
 }
 
 // GetShow retrieves a show by ID with all associations
@@ -1242,8 +1296,14 @@ func (s *ShowService) buildUpdatedShowResponse(
 		artistResponses = loaded
 	}
 
+	// The frontend refreshes the cached show page by this slug after an edit.
+	slug := ""
+	if show.Slug != nil {
+		slug = *show.Slug
+	}
 	return &contracts.ShowResponse{
 		ID:              show.ID,
+		Slug:            slug,
 		Title:           show.Title,
 		EventDate:       show.EventDate,
 		DoorsAt:         show.DoorsAt,
@@ -1255,6 +1315,7 @@ func (s *ShowService) buildUpdatedShowResponse(
 		AgeRequirement:  show.AgeRequirement,
 		Description:     show.Description,
 		TicketURL:       show.TicketURL,
+		ShowTicketLink:  show.ShowsTicketLink(),
 		ImageURL:        show.ImageURL,
 		Status:          string(show.Status),
 		SubmittedBy:     show.SubmittedBy,
@@ -1263,6 +1324,8 @@ func (s *ShowService) buildUpdatedShowResponse(
 		Artists:         artistResponses,
 		CreatedAt:       show.CreatedAt,
 		UpdatedAt:       show.UpdatedAt,
+		IsSoldOut:       show.IsSoldOut,
+		IsCancelled:     show.IsCancelled,
 	}, nil
 }
 
@@ -2282,6 +2345,7 @@ func (s *ShowService) associateVenues(tx *gorm.DB, showID uint, requestVenues []
 
 	// Create venue service for venue operations
 	venueService := NewVenueService(s.db)
+	listed := make(map[uint]bool, len(requestVenues))
 
 	for _, requestVenue := range requestVenues {
 		var venue *catalogm.Venue
@@ -2293,14 +2357,22 @@ func (s *ShowService) associateVenues(tx *gorm.DB, showID uint, requestVenues []
 			var venueModel catalogm.Venue
 			err = tx.First(&venueModel, *requestVenue.ID).Error
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil, fmt.Errorf("venue with ID %d not found", *requestVenue.ID)
+				return nil, apperrors.ErrShowValidationFailed(fmt.Sprintf("venue with ID %d not found", *requestVenue.ID))
 			} else if err != nil {
 				return nil, fmt.Errorf("failed to find venue with ID %d: %w", *requestVenue.ID, err)
 			}
 			venue = &venueModel
 		} else {
-			// No ID provided, use VenueService to find or create venue (name unique per city)
-			// VenueService will validate required fields
+			// No ID provided, use VenueService to find or create venue (name unique per city).
+			// It requires these three fields too, but with an untyped error.
+			switch "" {
+			case requestVenue.Name:
+				return nil, apperrors.ErrShowValidationFailed("venue name is required")
+			case requestVenue.City:
+				return nil, apperrors.ErrShowValidationFailed("venue city is required")
+			case requestVenue.State:
+				return nil, apperrors.ErrShowValidationFailed("venue state is required")
+			}
 			var addressPtr *string
 			if requestVenue.Address != "" {
 				addressPtr = &requestVenue.Address
@@ -2319,6 +2391,11 @@ func (s *ShowService) associateVenues(tx *gorm.DB, showID uint, requestVenues []
 				return nil, fmt.Errorf("failed to find or create venue: %w", err)
 			}
 		}
+
+		if listed[venue.ID] {
+			return nil, apperrors.ErrShowValidationFailed(fmt.Sprintf("venue '%s' is listed more than once", venue.Name))
+		}
+		listed[venue.ID] = true
 
 		// Create show-venue association
 		showVenue := catalogm.ShowVenue{
@@ -2549,6 +2626,7 @@ func suppressPositionInferenceWhenHeadlinerNamed(artists []contracts.CreateShowA
 func (s *ShowService) associateArtists(tx *gorm.DB, showID uint, requestArtists []contracts.CreateShowArtist) ([]contracts.ArtistResponse, error) {
 	var artists []contracts.ArtistResponse
 
+	billed := make(map[uint]bool, len(requestArtists))
 	for position, requestArtist := range requestArtists {
 		var artist catalogm.Artist
 		var err error
@@ -2558,14 +2636,14 @@ func (s *ShowService) associateArtists(tx *gorm.DB, showID uint, requestArtists 
 		if requestArtist.ID != nil {
 			err = tx.First(&artist, *requestArtist.ID).Error
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil, fmt.Errorf("artist with ID %d not found", *requestArtist.ID)
+				return nil, apperrors.ErrShowValidationFailed(fmt.Sprintf("artist with ID %d not found", *requestArtist.ID))
 			} else if err != nil {
 				return nil, fmt.Errorf("failed to find artist with ID %d: %w", *requestArtist.ID, err)
 			}
 		} else {
 			// No ID provided, use name to find or create artist
-			if requestArtist.Name == "" {
-				return nil, fmt.Errorf("either ID or Name must be provided for artist")
+			if strings.TrimSpace(requestArtist.Name) == "" {
+				return nil, apperrors.ErrShowValidationFailed("either ID or Name must be provided for artist")
 			}
 
 			// PSY-1118: validate + normalize the Instagram handle BEFORE the funnel
@@ -2576,7 +2654,7 @@ func (s *ShowService) associateArtists(tx *gorm.DB, showID uint, requestArtists 
 			if requestArtist.InstagramHandle != nil && *requestArtist.InstagramHandle != "" {
 				normalized, nerr := utils.NormalizeInstagramHandle(*requestArtist.InstagramHandle)
 				if nerr != nil {
-					return nil, fmt.Errorf("artist %s: %w", requestArtist.Name, nerr)
+					return nil, apperrors.ErrShowValidationFailed(fmt.Sprintf("artist %s: %v", requestArtist.Name, nerr))
 				}
 				if normalized != "" {
 					igNormalized = &normalized
@@ -2593,6 +2671,11 @@ func (s *ShowService) associateArtists(tx *gorm.DB, showID uint, requestArtists 
 			isNewArtist = created
 		}
 
+		if billed[artist.ID] {
+			return nil, apperrors.ErrShowValidationFailed(fmt.Sprintf("artist '%s' is billed more than once", artist.Name))
+		}
+		billed[artist.ID] = true
+
 		// Determine set type and IsHeadliner flag
 		setType, isHeadliner := resolveArtistRole(requestArtist, position)
 
@@ -2603,7 +2686,9 @@ func (s *ShowService) associateArtists(tx *gorm.DB, showID uint, requestArtists 
 			Position: position,
 			SetType:  setType,
 		}
-		if err := tx.Create(&showArtist).Error; err != nil {
+		// Driver errors, so CreateShow can tell the show dedup key, which a trigger
+		// on this table maintains, from the table's own primary key.
+		if err := shared.WithDriverErrors(tx).Create(&showArtist).Error; err != nil {
 			return nil, fmt.Errorf("failed to create show-artist association: %w", err)
 		}
 
@@ -3061,6 +3146,7 @@ func assembleShowResponse(show *catalogm.Show, artists []contracts.ArtistRespons
 		AgeRequirement:    show.AgeRequirement,
 		Description:       show.Description,
 		TicketURL:         show.TicketURL,
+		ShowTicketLink:    show.ShowsTicketLink(),
 		ImageURL:          show.ImageURL,
 		Status:            string(show.Status),
 		SubmittedBy:       show.SubmittedBy,
@@ -3271,13 +3357,13 @@ func (s *ShowService) ParseShowMarkdown(content []byte) (*contracts.ParsedShowIm
 
 	// Check for frontmatter delimiters
 	if !strings.HasPrefix(str, "---") {
-		return nil, fmt.Errorf("invalid markdown: missing frontmatter delimiter")
+		return nil, apperrors.ErrShowValidationFailed("invalid markdown: missing frontmatter delimiter")
 	}
 
 	// Find the closing delimiter
 	parts := strings.SplitN(str[3:], "---", 2)
 	if len(parts) < 2 {
-		return nil, fmt.Errorf("invalid markdown: missing closing frontmatter delimiter")
+		return nil, apperrors.ErrShowValidationFailed("invalid markdown: missing closing frontmatter delimiter")
 	}
 
 	frontmatterYAML := strings.TrimSpace(parts[0])
@@ -3286,7 +3372,7 @@ func (s *ShowService) ParseShowMarkdown(content []byte) (*contracts.ParsedShowIm
 	// Parse frontmatter
 	var frontmatter contracts.ExportFrontmatter
 	if err := yaml.Unmarshal([]byte(frontmatterYAML), &frontmatter); err != nil {
-		return nil, fmt.Errorf("failed to parse frontmatter: %w", err)
+		return nil, apperrors.ErrShowValidationFailed(fmt.Sprintf("failed to parse frontmatter: %v", err))
 	}
 
 	// Extract description from body (look for ## Description section)
@@ -3462,7 +3548,7 @@ func (s *ShowService) PreviewShowImport(content []byte) (*contracts.ImportPrevie
 	if err != nil {
 		return nil, err
 	}
-	message, err := probe.findDuplicate(s.db)
+	message, _, err := probe.findDuplicate(s.db)
 	if err != nil {
 		return nil, err
 	}
@@ -3583,7 +3669,7 @@ func (s *ShowService) ConfirmShowImport(content []byte, isAdmin bool) (*contract
 func showImportCreateRequest(parsed *contracts.ParsedShowImport, isAdmin bool) (*contracts.CreateShowRequest, error) {
 	eventDate, err := time.Parse(time.RFC3339, parsed.Frontmatter.Show.EventDate)
 	if err != nil {
-		return nil, fmt.Errorf("invalid event date: %w", err)
+		return nil, apperrors.ErrShowValidationFailed(fmt.Sprintf("invalid event date: %v", err))
 	}
 
 	var requestVenues []contracts.CreateShowVenue
@@ -3677,6 +3763,48 @@ func (s *ShowService) SetShowCancelled(showID uint, isCancelled bool) (*contract
 
 	if err := s.db.Model(&show).Update("is_cancelled", isCancelled).Error; err != nil {
 		return nil, fmt.Errorf("failed to update show cancelled status: %w", err)
+	}
+
+	return s.GetShow(showID)
+}
+
+// ApproveTicketLink lets the show page link ticketURL without a paid referral.
+// ticketURL is the link the admin looked at: the approval is refused when the
+// show carries a different one by the time it is saved.
+func (s *ShowService) ApproveTicketLink(showID uint, ticketURL string) (*contracts.ShowResponse, error) {
+	if s.db == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+	if ticketURL == "" {
+		return nil, apperrors.ErrShowTicketLinkChanged(showID)
+	}
+
+	result := s.db.Model(&catalogm.Show{}).
+		Where("id = ? AND ticket_url = ?", showID, ticketURL).
+		Update("approved_ticket_url", ticketURL)
+	if result.Error != nil {
+		return nil, fmt.Errorf("failed to approve ticket link: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		if _, err := s.GetShow(showID); err != nil {
+			return nil, err
+		}
+		return nil, apperrors.ErrShowTicketLinkChanged(showID)
+	}
+
+	return s.GetShow(showID)
+}
+
+// WithdrawTicketLink removes the approval ApproveTicketLink gave.
+func (s *ShowService) WithdrawTicketLink(showID uint) (*contracts.ShowResponse, error) {
+	if s.db == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+
+	if err := s.db.Model(&catalogm.Show{}).
+		Where("id = ?", showID).
+		Update("approved_ticket_url", nil).Error; err != nil {
+		return nil, fmt.Errorf("failed to withdraw ticket link: %w", err)
 	}
 
 	return s.GetShow(showID)

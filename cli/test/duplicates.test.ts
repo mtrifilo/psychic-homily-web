@@ -17,7 +17,7 @@ describe("showDedupWindow", () => {
   // Regression guard: shows are stored at venue-local 20:00 → UTC, which for
   // every US timezone lands on the NEXT UTC day. The dedup window must follow
   // the same venue-local day so a re-run can see the row it already created
-  // (otherwise the backend rejects the re-insert with a 422 SHOW_CREATE_FAILED).
+  // (otherwise the backend rejects the re-insert with a 422 SHOW_DUPLICATE).
   test("CA (PDT) window covers a show stored as 20:00 local → UTC", () => {
     const { fromDate, toDate } = showDedupWindow("2026-07-17", "CA");
     const from = new Date(fromDate).getTime();

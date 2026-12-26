@@ -30,9 +30,15 @@ import {
   calendarCheckedLine,
   calendarStoppedLine,
 } from '@/features/collections/lib/calendarFeedStatus'
+import { countVisitorAction } from '@/lib/analytics/visitorActions'
 
 // The panel against stubbed endpoints: the real hooks, model and rows, with
 // the network, the viewer, the device and the browser's side effects faked.
+
+vi.mock('@/lib/analytics/visitorActions', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/analytics/visitorActions')>()),
+  countVisitorAction: vi.fn(),
+}))
 
 vi.mock('@/lib/context/AuthContext', () => ({
   useAuthContext: () => ({
@@ -210,6 +216,7 @@ function stopNavigation(event: MouseEvent) {
 }
 
 beforeEach(() => {
+  vi.mocked(countVisitorAction).mockClear()
   tabs = []
   effects = []
   vi.spyOn(window, 'open').mockImplementation(() => {
@@ -785,6 +792,7 @@ describe('SavedShowsCalendarPanel: rows act inside the click', () => {
     for (const line of PANEL_COPY.googlePending) {
       expect(await within(panel).findByText(line)).toBeInTheDocument()
     }
+    expect(vi.mocked(countVisitorAction).mock.calls).toEqual([['calendar_add']])
   })
 
   it('Google: a blocked tab is never reported as open', async () => {
@@ -796,6 +804,7 @@ describe('SavedShowsCalendarPanel: rows act inside the click', () => {
 
     expect(await within(panel).findByText(PANEL_COPY.copied)).toBeInTheDocument()
     expect(within(panel).queryByText(PANEL_COPY.googlePending[0])).not.toBeInTheDocument()
+    expect(countVisitorAction).not.toHaveBeenCalled()
   })
 
   it("Google: a refused copy closes Google's tab and points to Settings", async () => {
@@ -809,6 +818,7 @@ describe('SavedShowsCalendarPanel: rows act inside the click', () => {
       PANEL_COPY.copyFailed
     )
     expect(tabs[0].closed).toBe(true)
+    expect(countVisitorAction).not.toHaveBeenCalled()
   })
 
   it('Apple: a webcal link to the address', async () => {
@@ -817,6 +827,7 @@ describe('SavedShowsCalendarPanel: rows act inside the click', () => {
     const apple = within(panel).getByRole('link', { name: 'Apple Calendar' })
     expect(apple).toHaveAttribute('href', WEBCAL_URL)
     expect(apple).not.toHaveAttribute('target')
+    expect(apple).toHaveAttribute('data-visitor-action', 'calendar_add')
 
     await user.click(apple)
 
@@ -831,6 +842,7 @@ describe('SavedShowsCalendarPanel: rows act inside the click', () => {
     })
     expect(outlook).toHaveAttribute('target', '_blank')
     expect(outlook).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(outlook).toHaveAttribute('data-visitor-action', 'calendar_add')
     const sent = new URL(outlook.getAttribute('href')!)
     expect(sent.origin + sent.pathname).toBe(
       'https://outlook.office.com/calendar/0/addfromweb/'

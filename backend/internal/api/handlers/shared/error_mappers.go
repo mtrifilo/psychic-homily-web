@@ -98,6 +98,25 @@ func ShowEventDateBoundHTTPError(boundErr *apperrors.ShowError) error {
 	})
 }
 
+// ShowDuplicateHTTPError is the one HTTP shape of the duplicate refusal: a 422
+// whose detail is the refusal's sentence, plus one structured error whose value
+// carries the code, and the existing show's id when the caller may be told it.
+//
+// Only a viewer who may see the existing show gets this answer, because the code
+// alone says that the show exists. visibleShowID is its id, or 0 when the
+// existing show was not found.
+func ShowDuplicateHTTPError(dupErr *apperrors.ShowError, visibleShowID uint) error {
+	value := map[string]any{"code": dupErr.Code}
+	if visibleShowID != 0 {
+		value["existing_show_id"] = visibleShowID
+	}
+	return huma.Error422UnprocessableEntity(dupErr.Message, &huma.ErrorDetail{
+		Message:  dupErr.Message,
+		Location: "body",
+		Value:    value,
+	})
+}
+
 // collectionLimitDetail builds an *huma.ErrorDetail that carries the
 // structured limit fields (tier / used / limit / soft_cap_kind) under
 // `errors[].value` so the frontend has direct programmatic access without
@@ -204,7 +223,7 @@ func MapArtistError(err error) error {
 // MapVenueError converts a VenueError to an appropriate Huma HTTP error.
 // Returns nil if err is not a *apperrors.VenueError.
 //
-// Not-found → 404; HasShows → 422 (the "cannot delete, associated with shows"
+// Not-found → 404; already-exists → 409; HasShows → 422 (the "cannot delete, associated with shows"
 // status — intentionally distinct from artist HasShows, which is 409).
 func MapVenueError(err error) error {
 	var venueErr *apperrors.VenueError
@@ -212,6 +231,8 @@ func MapVenueError(err error) error {
 		switch venueErr.Code {
 		case apperrors.CodeVenueNotFound:
 			return huma.Error404NotFound(venueErr.Message)
+		case apperrors.CodeVenueExists:
+			return huma.Error409Conflict(venueErr.Message)
 		case apperrors.CodeVenueHasShows:
 			return huma.Error422UnprocessableEntity(venueErr.Message)
 		case apperrors.CodeVenueMergeInvalid:
@@ -294,8 +315,9 @@ func MapFestivalError(err error) error {
 // Returns nil if err is not a *apperrors.ShowError.
 //
 // Create/validation failures map to 422, matching the direct show-create
-// handler's contract (a duplicate headliner at the same venue/date surfaces
-// as SHOW_CREATE_FAILED → 422 there too); not-found maps to 404. The other
+// handler's contract; not-found maps to 404. A duplicate answers with that
+// handler's SHOW_DUPLICATE shape: a show request is fulfilled only by an admin,
+// who may see every show. The other
 // show codes (update/delete/unauthorized/invalid-id) are intentionally
 // unmapped, because neither caller can raise them: the entity_request
 // fulfillment path only creates, and the show "also tonight" rail only reads
@@ -306,6 +328,9 @@ func MapShowError(err error) error {
 	// failure, whose message would hide the bound and the override.
 	if boundErr, ok := apperrors.AsShowEventDateBeyondBound(err); ok {
 		return ShowEventDateBoundHTTPError(boundErr)
+	}
+	if dupErr, ok := apperrors.AsShowDuplicate(err); ok {
+		return ShowDuplicateHTTPError(dupErr, dupErr.ShowID)
 	}
 	var showErr *apperrors.ShowError
 	if errors.As(err, &showErr) {
