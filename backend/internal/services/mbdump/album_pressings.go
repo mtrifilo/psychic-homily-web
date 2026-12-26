@@ -15,7 +15,8 @@ import (
 type Pressing struct {
 	MBID string
 	// ReleaseGroups are the ids, among those asked for, that name its release
-	// group: more than one when an old id and the current one were asked for.
+	// group, lower-cased and trimmed: more than one when an old id and the
+	// current one were asked for.
 	ReleaseGroups []string
 	Title         string
 	// Status is empty when MusicBrainz has none.
@@ -165,12 +166,15 @@ type albumLoad struct {
 // release group or artist counts as the one it was merged into.
 //
 // It fails when a table is missing, malformed or ends inside a row, and when a
-// row of any table read here names a row that its table lacks, which means that
-// table lost rows. Lost rows of release_label stay unseen and make a pressing
-// look as if it had fewer labels, as do lost releases that no label entry
-// names. A merged id whose redirect row is lost reads as not found. Rows is there to compare with another export.
+// row of any table read here names a row that its table lacks or a credit has
+// fewer artists than it should, each of which means that a table lost rows.
+//
+// Three losses stay unseen; Rows is there to compare with another export. A
+// pressing whose release_label rows are lost has fewer labels. A lost release
+// that no label entry names is missing. A lost redirect, or a lost artist or
+// release group that no other row names, makes an id read as not found.
 func (d *Dump) LoadAlbumPressings(ctx context.Context, releaseGroups, artists []string) (*AlbumPressings, error) {
-	if err := d.requireTables(releaseGroupTable, releaseGroupRedirectTable, releaseStatusTable, releaseTable, artistCreditNameTable,
+	if err := d.requireTables(releaseGroupTable, releaseGroupRedirectTable, releaseStatusTable, releaseTable, artistCreditTable, artistCreditNameTable,
 		artistTable, artistRedirectTable, releaseLabelTable, labelTypeTable, labelTable); err != nil {
 		return nil, err
 	}
@@ -300,6 +304,25 @@ func (l *albumLoad) readReleases() error {
 }
 
 func (l *albumLoad) readCredits() error {
+	// artistCounts holds how many artists each credit of a pressing kept has.
+	artistCounts := map[int32]int{}
+	if err := l.read(artistCreditTable, func(f [][]byte) error {
+		credit, err := parseID(f[artistCreditID])
+		if err != nil {
+			return err
+		}
+		if _, ok := l.creditNames[credit]; !ok {
+			return nil
+		}
+		count, err := strconv.Atoi(string(f[artistCreditArtistCount]))
+		if err != nil {
+			return fmt.Errorf("%q is not a count", f[artistCreditArtistCount])
+		}
+		artistCounts[credit] = count
+		return nil
+	}); err != nil {
+		return err
+	}
 	if err := l.read(artistCreditNameTable, func(f [][]byte) error {
 		credit, err := parseID(f[artistCreditNameCredit])
 		if err != nil {
@@ -326,6 +349,11 @@ func (l *albumLoad) readCredits() error {
 	}
 	if id := l.namedCredits.firstMissing(l.credits); id != 0 {
 		return fmt.Errorf("table %s: %w", releaseTable.name, missingFrom(artistCreditNameTable, id))
+	}
+	for credit, names := range l.creditNames {
+		if want := artistCounts[credit]; len(names) != want {
+			return fmt.Errorf("table %s has %d artists of credit %d, and table %s says %d", artistCreditNameTable.name, len(names), credit, artistCreditTable.name, want)
+		}
 	}
 
 	type artistRow struct{ mbid, name string }
@@ -362,13 +390,19 @@ func (l *albumLoad) readCredits() error {
 		return err
 	}
 
+	// Pressings with the same credit share one slice.
+	credits := make(map[int32][]CreditedArtist, len(l.creditNames))
+	for credit, names := range l.creditNames {
+		slices.SortFunc(names, func(a, b creditRow) int { return a.position - b.position })
+		for _, n := range names {
+			credits[credit] = append(credits[credit], CreditedArtist{MBID: credited[n.artist].mbid, CreditedAs: n.creditedAs, Name: credited[n.artist].name})
+		}
+	}
 	for _, id := range l.order {
 		p := l.pressings[id]
-		names := l.creditNames[p.credit]
-		slices.SortFunc(names, func(a, b creditRow) int { return a.position - b.position })
+		p.Credits = credits[p.credit]
 		seen := map[int32]bool{}
-		for _, n := range names {
-			p.Credits = append(p.Credits, CreditedArtist{MBID: credited[n.artist].mbid, CreditedAs: n.creditedAs, Name: credited[n.artist].name})
+		for _, n := range l.creditNames[p.credit] {
 			if !seen[n.artist] {
 				seen[n.artist] = true
 				l.out.byArtist[n.artist] = append(l.out.byArtist[n.artist], p.Pressing)

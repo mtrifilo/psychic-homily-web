@@ -21,6 +21,7 @@ var (
 	releaseLabelTable         = table{name: "release_label", columns: 5}
 	labelTable                = table{name: "label", columns: 16}
 	labelTypeTable            = table{name: "label_type", columns: 6}
+	artistCreditTable         = table{name: "artist_credit", columns: 7}
 	artistCreditNameTable     = table{name: "artist_credit_name", columns: 5}
 )
 
@@ -65,6 +66,9 @@ const (
 	labelName    = 2
 	labelType    = 10
 	labelComment = 12
+
+	artistCreditID          = 0
+	artistCreditArtistCount = 2
 
 	artistCreditNameCredit   = 0
 	artistCreditNamePosition = 1

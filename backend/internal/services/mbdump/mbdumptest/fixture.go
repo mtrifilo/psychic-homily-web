@@ -175,6 +175,7 @@ func writeAlbums(d Dump, row func(table string, columns int, set map[int]string)
 		id := strconv.Itoa(r.ID)
 		// Each release has an artist credit of its own, with the same row id.
 		row("release", 14, map[int]string{0: id, 1: r.MBID, 2: r.Title, 3: id, 4: strconv.Itoa(r.Album), 5: optional(r.Status)})
+		row("artist_credit", 7, map[int]string{0: id, 1: "credit", 2: strconv.Itoa(len(r.Credits))})
 		// Written last to first: the export keeps no order.
 		for i := len(r.Credits) - 1; i >= 0; i-- {
 			artist := strconv.Itoa(r.Credits[i])

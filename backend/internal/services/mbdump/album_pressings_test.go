@@ -142,6 +142,8 @@ func TestLoadAlbumPressings_RefusesBrokenTables(t *testing.T) {
 		{"release", dropRow("release", "33\t"), "names row 33 of table release,"},
 		{"status", dropRow("release_status", "3\t"), "names row 3 of table release_status"},
 		{"credit", dropRow("artist_credit_name", "33\t"), "table release: it names row 33 of table artist_credit_name"},
+		{"one artist of a joint credit", dropRow("artist_credit_name", "31\t1\t"), "table artist_credit_name has 1 artists of credit 31, and table artist_credit says 2"},
+		{"credit's own row", dropRow("artist_credit", "31\t"), "table artist_credit says 0"},
 		{"artist", dropRow("artist", "2\t"), "table artist_credit_name: it names row 2 of table artist"},
 		{"artist of a merged id", dropRow("artist", "900001\t"), "names row 900001 of table artist"},
 		{"label", dropRow("label", "22\t"), "table release_label: it names row 22 of table label"},
@@ -155,7 +157,7 @@ func TestLoadAlbumPressings_RefusesBrokenTables(t *testing.T) {
 			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
-	for _, table := range []string{"release_group", "release_group_gid_redirect", "release", "release_status", "release_label", "label", "label_type", "artist_credit_name", "artist", "artist_gid_redirect"} {
+	for _, table := range []string{"release_group", "release_group_gid_redirect", "release", "release_status", "release_label", "label", "label_type", "artist_credit", "artist_credit_name", "artist", "artist_gid_redirect"} {
 		t.Run(table+" missing", func(t *testing.T) {
 			dir := mbdumptest.Write(t, albumDump())
 			require.NoError(t, os.Remove(filepath.Join(dir, "mbdump", table)))
