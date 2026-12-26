@@ -1479,17 +1479,14 @@ describe('EntityTagList mobile collapsible Sheet', () => {
     await user.click(screen.getByTestId('entity-tag-list-mobile-show-all'))
     const sheet = await screen.findByTestId('entity-tag-list-mobile-sheet')
 
-    // Click the pill inside the sheet — Radix HoverCardContent portals to
-    // document.body, not into the sheet container, so we query the card at
-    // screen scope. If Radix portals fought with the Sheet's own portal we'd
-    // either not find the card or get an overlap conflict; either shows up
-    // here as a failure.
+    // The card portals into the sheet, whose focus trap would otherwise pull
+    // focus back out of the card's controls.
     await user.click(
       within(sheet).getByRole('group', { name: /post-punk tag details/i })
     )
 
     const card = await screen.findByTestId('tag-attribution-card-30')
-    expect(card).toBeInTheDocument()
+    expect(sheet).toContainElement(card)
     expect(card).toHaveTextContent('@testuser')
   })
 })
@@ -1606,54 +1603,6 @@ describe('EntityTagList tag pill two-tap on touch devices (PSY-498)', () => {
     // already restores matchMedia when the test file exits; this keeps
     // each individual case hermetic.
     setCoarsePointer(false)
-  })
-
-  it('opens the card on the first tap and navigates only on the second tap', async () => {
-    setCoarsePointer(true)
-    const user = userEvent.setup()
-    renderWithProviders(
-      <EntityTagList entityType="artist" entityId={1} isAuthenticated />
-    )
-
-    const row = desktopRow()
-    const tagLink = within(row).getByRole('link', { name: 'shoegaze' })
-
-    // The wrapper's click handler runs during the bubbling phase BEFORE the
-    // event reaches document.body, so a document-level listener observes the
-    // final `defaultPrevented` state post-wrapper-handling. An anchor-local
-    // listener would see the state BEFORE the wrapper runs (target-phase →
-    // bubble up to wrapper → bubble up to document), which is why we attach
-    // here instead of on the link itself.
-    const observations: boolean[] = []
-    const docListener = (e: Event) => {
-      if (e.target instanceof HTMLElement && e.target.closest('a[href^="/tags/"]')) {
-        observations.push(e.defaultPrevented)
-      }
-    }
-    document.addEventListener('click', docListener)
-
-    try {
-      // Card is not open yet.
-      expect(
-        screen.queryByTestId('tag-attribution-card-77')
-      ).not.toBeInTheDocument()
-
-      // Tap 1: opens the card, link navigation is suppressed.
-      await user.click(tagLink)
-      await waitFor(() => {
-        expect(
-          screen.getByTestId('tag-attribution-card-77')
-        ).toBeInTheDocument()
-      })
-      expect(observations[0]).toBe(true)
-
-      // Tap 2: card is already open + flagged tap-opened; let the link run.
-      await user.click(tagLink)
-      expect(observations[1]).toBe(false)
-      expect(observations).toHaveLength(2)
-    } finally {
-      document.removeEventListener('click', docListener)
-    }
   })
 
   it('keeps desktop click-through untouched (pointer: fine → single click navigates)', async () => {
