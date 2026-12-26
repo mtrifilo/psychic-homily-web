@@ -32,7 +32,7 @@ const labelUpcomingOrderSQL = "shows.event_date ASC, shows.id ASC"
 // roster artist. Any other label-page figure about upcoming shows must be built
 // through this scope, or it will disagree with this list.
 func (s *ShowService) labelUpcomingScope(labelID uint, filters *contracts.UpcomingShowsFilter) func(*gorm.DB) *gorm.DB {
-	upcoming := s.upcomingShowPredicates(false, filters, contracts.ShowCalendarWindow{})
+	upcoming := upcomingShowPredicates(s.db, false, filters, contracts.ShowCalendarWindow{})
 	return func(query *gorm.DB) *gorm.DB {
 		return upcoming(query).
 			Where(shared.UncancelledShowPredicateSQL("shows")).
