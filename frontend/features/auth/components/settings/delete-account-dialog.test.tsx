@@ -7,7 +7,7 @@ import {
   DeleteAccountDialog,
   formatDeleteAccountError,
 } from './delete-account-dialog'
-import { ApiError } from '@/lib/errors'
+import { ApiError, AuthError, AuthErrorCode } from '@/lib/errors'
 
 // --- Mocks ---
 
@@ -519,7 +519,7 @@ describe('formatDeleteAccountError', () => {
       'Failed to delete account. Please try again.'
     )
     // The wrong-password reply, which is what this surface answers most often.
-    const wrongPassword = new ApiError('Password is incorrect', {
+    const wrongPassword = new AuthError('Password is incorrect', AuthErrorCode.INVALID_CREDENTIALS, {
       status: 400,
     })
     expect(formatDeleteAccountError(wrongPassword)).toBe(

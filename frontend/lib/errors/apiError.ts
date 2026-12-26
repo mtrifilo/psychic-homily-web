@@ -72,7 +72,8 @@ export function getErrorStatus(error: unknown): number | undefined {
 
 /**
  * The wait a rate-limited response named, in seconds, or undefined when the
- * failure named no usable one.
+ * failure named no usable one. Only an {@link ApiError} carries a wait, so an
+ * object merely shaped like a 429 has none.
  */
 export function getRetryAfterSeconds(error: unknown): number | undefined {
   if (!isApiError(error)) return undefined

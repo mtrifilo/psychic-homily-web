@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { FieldNotesSection } from './FieldNotesSection'
 import type { Comment } from '../types'
+import { ApiError } from '@/lib/errors'
 
 // --- Mocks ---
 
@@ -577,10 +578,7 @@ describe('FieldNotesSection', () => {
   // failure mode as PSY-589 on createComment).
   describe('mutation error surfacing (PSY-608)', () => {
     it('renders inline 429 banner with the server message when create mutation rate-limits', () => {
-      const err = Object.assign(
-        new Error('please wait 60 seconds between comments on the same entity'),
-        { status: 429, retryAfter: 60 }
-      )
+      const err = new ApiError('please wait 60 seconds between comments on the same entity', { status: 429, retryAfter: 60 })
       mockUseCreateFieldNote.mockReturnValue({
         mutate: vi.fn(),
         isPending: false,

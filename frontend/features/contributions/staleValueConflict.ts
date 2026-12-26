@@ -1,4 +1,3 @@
-import { isConflictError } from '@/lib/api'
 import { isApiError } from '@/lib/errors'
 
 /**
@@ -28,7 +27,7 @@ export function staleFieldCurrentValue(
   error: unknown,
   field: string
 ): string | undefined {
-  if (!isApiError(error) || !isConflictError(error)) return undefined
+  if (!isApiError(error) || error.status !== 409) return undefined
 
   const { details } = error
   if (!Array.isArray(details)) return undefined

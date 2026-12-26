@@ -623,9 +623,11 @@ export const apiRequest = async <T = unknown>(
   const requestId = response.headers.get(REQUEST_ID_HEADER) || undefined
 
   if (!response.ok) {
-    const errorBody = await response.json().catch(() => ({
+    // `null` is valid JSON, so a parsed body still needs the fallback.
+    const errorBody = (await response.json().catch(() => null)) ?? {
       message: `HTTP ${response.status}: ${response.statusText}`,
-    }))
+    }
+    const errorRequestId = requestId || errorBody.request_id
 
     // Extract error message - Huma uses 'detail', standard APIs use 'message'
     const errorMessage =
@@ -650,7 +652,7 @@ export const apiRequest = async <T = unknown>(
           status: response.status,
           errorCode: errorBody.error_code,
         },
-        requestId || errorBody.request_id
+        errorRequestId
       )
     }
 
@@ -666,7 +668,7 @@ export const apiRequest = async <T = unknown>(
         extra: {
           endpoint: telemetryPath,
           errorCode: errorBody.error_code,
-          requestId: requestId || errorBody.request_id,
+          requestId: errorRequestId,
         },
       })
     }
@@ -677,7 +679,7 @@ export const apiRequest = async <T = unknown>(
         errorMessage || 'Authentication failed',
         errorBody.error_code || AuthErrorCode.UNAUTHORIZED,
         {
-          requestId: requestId || errorBody.request_id,
+          requestId: errorRequestId,
           status: response.status,
         }
       )
@@ -711,7 +713,7 @@ export const apiRequest = async <T = unknown>(
       recordRateLimitHit({
         endpoint: telemetryPath,
         retryAfter,
-        requestId: requestId || errorBody.request_id,
+        requestId: errorRequestId,
       })
     }
 
@@ -720,7 +722,7 @@ export const apiRequest = async <T = unknown>(
       {
         status: response.status,
         statusText: response.statusText,
-        requestId: requestId || errorBody.request_id,
+        requestId: errorRequestId,
         errorCode: errorBody.error_code,
         details: errorBody.details || errorBody.errors || errorBody,
         retryAfter,

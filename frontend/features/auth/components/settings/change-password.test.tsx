@@ -3,7 +3,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
 import { ChangePassword, formatChangePasswordError } from './change-password'
-import { ApiError } from '@/lib/errors'
+import { ApiError, AuthError, AuthErrorCode } from '@/lib/errors'
 
 // --- Mocks ---
 
@@ -353,7 +353,7 @@ describe('formatChangePasswordError', () => {
     expect(formatChangePasswordError(null)).toBe('Failed to change password')
     // The wrong-current-password reply, which is what this surface answers most
     // often.
-    const wrongPassword = new ApiError('Current password is incorrect', { status: 400 })
+    const wrongPassword = new AuthError('Current password is incorrect', AuthErrorCode.INVALID_CREDENTIALS, { status: 400 })
     expect(formatChangePasswordError(wrongPassword)).toBe(
       'Current password is incorrect'
     )

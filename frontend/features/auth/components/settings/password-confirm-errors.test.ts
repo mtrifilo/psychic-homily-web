@@ -5,7 +5,7 @@ import {
 } from './password-confirm-errors'
 import { formatChangePasswordError } from './change-password'
 import { formatDeleteAccountError } from './delete-account-dialog'
-import { ApiError } from '@/lib/errors'
+import { ApiError, AuthError, AuthErrorCode } from '@/lib/errors'
 
 const copy = { fallback: 'Something went wrong' }
 const throttled = PASSWORD_CONFIRM_THROTTLED_SENTENCE
@@ -15,7 +15,7 @@ describe('formatPasswordConfirmError', () => {
     // The shape the auth hooks throw for a rejected password: the backend
     // answers 200 with success:false, and the hook turns that into an AuthError
     // carrying status 400.
-    const error = new ApiError('Password is incorrect', {
+    const error = new AuthError('Password is incorrect', AuthErrorCode.INVALID_CREDENTIALS, {
       status: 400,
     })
     expect(formatPasswordConfirmError(error, copy)).toBe('Password is incorrect')

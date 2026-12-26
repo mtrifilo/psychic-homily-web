@@ -366,6 +366,24 @@ describe('API Module', () => {
       }
     })
 
+    it('throws an ApiError when the error body is the JSON value null', async () => {
+      vi.mocked(fetch).mockResolvedValue({
+        ok: false,
+        status: 502,
+        statusText: 'Bad Gateway',
+        json: () => Promise.resolve(null),
+        headers: new Headers(),
+      } as Response)
+
+      const { apiRequest } = await import('./api')
+
+      await expect(apiRequest('/test')).rejects.toMatchObject({
+        name: 'ApiError',
+        status: 502,
+        message: 'HTTP 502: Bad Gateway',
+      })
+    })
+
     // PSY-589: Retry-After surfacing for inline rate-limit countdown copy.
     it('exposes Retry-After seconds on the thrown error for 429 responses', async () => {
       const headers = new Headers()
