@@ -42,7 +42,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 
 	"github.com/joho/godotenv"
@@ -55,31 +54,45 @@ import (
 	"psychic-homily-backend/internal/services/pipeline"
 )
 
-var envFile string
-
 type options struct {
 	confirm bool
 	limit   int
+	envFile string
 	// fromDump is set when --dump was given, even with an empty value.
 	fromDump          bool
 	dumpDir           string
 	expectPlan        string
 	allowManyRemovals bool
-	args              []string
 }
 
-// validate refuses flags that do not fit together. A command line that asks for
-// --dump must never fall back to calling MusicBrainz: not with an empty value,
-// as an unset shell variable gives, and not when a stray word before the flag
-// ends Go's flag parsing.
+// parseOptions reads the command line. The command takes no positional
+// arguments, and one is refused rather than ignored: Go stops reading flags at
+// the first, so a stray word, or a --dump whose dashes were mangled, would
+// otherwise turn a run over a download into a live run against MusicBrainz.
+func parseOptions(name string, args []string) (options, error) {
+	var opts options
+	flags := flag.NewFlagSet(name, flag.ExitOnError)
+	flags.BoolVar(&opts.confirm, "confirm", false, "Apply changes (default: dry-run only)")
+	flags.IntVar(&opts.limit, "limit", 0, "Max MBID artists to look up, oldest answer first (0 = all). Partial confirm upserts without stale-reconcile.")
+	flags.StringVar(&opts.envFile, "env", "", "Path to .env file (defaults to .env.development / .env)")
+	flags.StringVar(&opts.dumpDir, "dump", "", "Read the links from this unpacked MusicBrainz download (the directory that holds SCHEMA_SEQUENCE and mbdump/) and never call MusicBrainz")
+	flags.StringVar(&opts.expectPlan, "expect-plan", "", "With --dump --confirm: the plan digest the reviewed dry run printed")
+	flags.BoolVar(&opts.allowManyRemovals, "allow-many-removals", false, "With --dump --confirm: accept a plan that removes more links than the limit")
+	if err := flags.Parse(args); err != nil {
+		return options{}, err
+	}
+	flags.Visit(func(f *flag.Flag) { opts.fromDump = opts.fromDump || f.Name == "dump" })
+	if flags.NArg() > 0 {
+		return options{}, fmt.Errorf("unexpected argument %q; any flags after it were not read", flags.Arg(0))
+	}
+	return opts, opts.validate()
+}
+
+// validate refuses flags that do not fit together. An empty --dump, as an
+// unset shell variable gives, is refused and not taken for no --dump.
 func (o options) validate() error {
 	if !o.fromDump {
-		for _, arg := range o.args {
-			if name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "="); name == "dump" && strings.HasPrefix(arg, "-") {
-				return fmt.Errorf("unexpected argument %q; the flags after it, --dump included, were not read", o.args[0])
-			}
-		}
-		if o.expectPlan != "" || o.allowManyRemovals {
+		if o.dumpDir != "" || o.expectPlan != "" || o.allowManyRemovals {
 			return errors.New("--expect-plan and --allow-many-removals go with --dump")
 		}
 		return nil
@@ -87,8 +100,6 @@ func (o options) validate() error {
 	switch {
 	case o.dumpDir == "":
 		return errors.New("--dump needs the directory of an unpacked MusicBrainz download")
-	case len(o.args) > 0:
-		return fmt.Errorf("unexpected argument %q", o.args[0])
 	case o.limit != 0:
 		return errors.New("--limit does not go with --dump, which always plans every artist")
 	case o.confirm && o.expectPlan == "":
@@ -100,21 +111,12 @@ func (o options) validate() error {
 }
 
 func main() {
-	var opts options
-	flag.BoolVar(&opts.confirm, "confirm", false, "Apply changes (default: dry-run only)")
-	flag.IntVar(&opts.limit, "limit", 0, "Max MBID artists to look up, oldest answer first (0 = all). Partial confirm upserts without stale-reconcile.")
-	flag.StringVar(&envFile, "env", "", "Path to .env file (defaults to .env.development / .env)")
-	flag.StringVar(&opts.dumpDir, "dump", "", "Read the links from this unpacked MusicBrainz download (the directory that holds SCHEMA_SEQUENCE and mbdump/) and never call MusicBrainz")
-	flag.StringVar(&opts.expectPlan, "expect-plan", "", "With --dump --confirm: the plan digest the reviewed dry run printed")
-	flag.BoolVar(&opts.allowManyRemovals, "allow-many-removals", false, "With --dump --confirm: accept a plan that removes more links than the limit")
-	flag.Parse()
-	flag.Visit(func(f *flag.Flag) { opts.fromDump = opts.fromDump || f.Name == "dump" })
-	opts.args = flag.Args()
-	if err := opts.validate(); err != nil {
+	opts, err := parseOptions(os.Args[0], os.Args[1:])
+	if err != nil {
 		log.Fatal(err)
 	}
 
-	loadEnv()
+	loadEnv(opts.envFile)
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -185,7 +187,7 @@ func runFromMusicBrainz(ctx context.Context, database *gorm.DB, target string, o
 	return nil
 }
 
-func loadEnv() {
+func loadEnv(envFile string) {
 	if envFile != "" {
 		if err := godotenv.Load(envFile); err != nil {
 			log.Fatalf("load env file %s: %v", envFile, err)

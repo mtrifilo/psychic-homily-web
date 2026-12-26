@@ -48,6 +48,10 @@ func TestLoadArtistLinks_BothSidesOfBothKindsAmongTheIdsAskedFor(t *testing.T) {
 	links, err := load(t, mbdumptest.Write(t, smallDump()), personID, bandID, aliasID)
 	require.NoError(t, err)
 
+	assert.Equal(t, []TableRows{
+		{"artist", 5}, {"artist_gid_redirect", 2}, {"link_type", 3}, {"link", 5}, {"l_artist_artist", 5},
+	}, links.Rows)
+
 	got, err := links.Of(personID)
 	require.NoError(t, err)
 	assert.Equal(t, []ArtistLink{
@@ -200,10 +204,17 @@ func TestOpen_RefusesAnotherSchemaOrDirectory(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "SCHEMA_SEQUENCE"), []byte("32\n"), 0o644))
 	_, err = Open(dir)
-	require.ErrorContains(t, err, `schema "32"`)
+	require.ErrorContains(t, err, "schema 32")
+
+	// A stamp file that is really another file of this machine.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SCHEMA_SEQUENCE"), []byte("PASSWORD=hunter2"), 0o644))
+	_, err = Open(dir)
+	require.ErrorContains(t, err, "not a number")
+	require.NotContains(t, err.Error(), "hunter2")
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "SCHEMA_SEQUENCE"), []byte("31\n"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "TIMESTAMP"), []byte("yesterday\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "TIMESTAMP"), []byte("PASSWORD=hunter2\n"), 0o644))
 	_, err = Open(dir)
 	require.ErrorContains(t, err, "TIMESTAMP")
+	require.NotContains(t, err.Error(), "hunter2")
 }

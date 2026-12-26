@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -38,7 +39,10 @@ func Open(dir string) (*Dump, error) {
 		return nil, err
 	}
 	if sequence != schemaSequence {
-		return nil, fmt.Errorf("the MusicBrainz download has schema %q; this program reads schema %s only", sequence, schemaSequence)
+		if _, err := strconv.Atoi(sequence); err != nil {
+			sequence = "(not a number)"
+		}
+		return nil, fmt.Errorf("the MusicBrainz download has schema %s; this program reads schema %s only", sequence, schemaSequence)
 	}
 	exportedAt, err := readStamp(dir, "TIMESTAMP")
 	if err != nil {
@@ -46,15 +50,26 @@ func Open(dir string) (*Dump, error) {
 	}
 	at, err := time.Parse(stampLayout, exportedAt)
 	if err != nil {
-		return nil, fmt.Errorf("the MusicBrainz download's TIMESTAMP file: %w", err)
+		return nil, errors.New("the MusicBrainz download's TIMESTAMP file holds no time")
 	}
 	return &Dump{tables: filepath.Join(dir, "mbdump"), ExportedAt: at}, nil
 }
 
+// maxStampBytes is far above what a stamp file holds.
+const maxStampBytes = 256
+
+// readStamp reads one of the small files beside the tables. Callers keep its
+// raw content out of their errors: a link in a hostile archive can make it any
+// file of this machine.
 func readStamp(dir, name string) (string, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, name))
+	f, err := os.Open(filepath.Join(dir, name))
 	if err != nil {
 		return "", fmt.Errorf("not an unpacked MusicBrainz download (pass the directory that holds SCHEMA_SEQUENCE, TIMESTAMP and mbdump/): %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(f, maxStampBytes))
+	if err != nil {
+		return "", fmt.Errorf("the MusicBrainz download's %s file: %w", name, err)
 	}
 	stamp := strings.TrimSpace(string(raw))
 	if stamp == "" {

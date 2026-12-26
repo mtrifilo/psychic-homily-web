@@ -110,6 +110,8 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestReviewMBArtistLi
 	suite.Equal([]string{"side_project: Person / Alias"}, linkNames(plan.Add))
 	suite.Equal([]string{"member_of: Person / Ended Band"}, linkNames(plan.Refresh))
 	suite.True(plan.Refresh[0].Ended)
+	suite.False(plan.Refresh[0].StoredEnded)
+	suite.False(plan.Refresh[0].StoredAt.IsZero())
 	suite.Equal([]string{"member_of: Person / Stale Band"}, linkNames(plan.Remove))
 	suite.Equal([]string{"member_of: Band / Alias"}, linkNames(plan.Kept))
 	suite.Empty(plan.Held)
@@ -207,6 +209,43 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestReviewMBArtistLi
 			suite.Equal(before, suite.storedLinks())
 		})
 	}
+}
+
+// A computed link can lack its source record, or hold a score no pass gives.
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestReviewMBArtistLinks_RepairsScoreAndSourceRecord() {
+	for name, damage := range map[string]string{
+		"score":         "UPDATE artist_relationships SET score = 0.5",
+		"source record": "DELETE FROM artist_relationship_assertions",
+	} {
+		suite.Run(name, func() {
+			suite.SetupTest()
+			a, b := suite.createArtistWithMBID("A", "mbid-a"), suite.createArtistWithMBID("B", "mbid-b")
+			suite.computeMember(testRunStart().Add(-time.Hour), false, [2]uint{a, b})
+			suite.Require().NoError(suite.db.Exec(damage).Error)
+			source := &fakeMBRels{byMBID: map[string][]MBArtistRel{"mbid-a": {{Type: MBRelTypeMemberOfBand, PeerMBID: "mbid-b"}}}}
+			plan, err := suite.review(source, true, nil)
+			suite.Require().NoError(err)
+			suite.Equal([]string{"member_of: A / B"}, linkNames(plan.Refresh))
+			suite.Equal(float32(1), suite.storedLink(a, b, catalogm.RelationshipTypeMemberOf).Score)
+			suite.Equal([]string{"musicbrainz"}, suite.sourcesOf(a, b, catalogm.RelationshipTypeMemberOf))
+		})
+	}
+}
+
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestReviewMBArtistLinks_AFailedCommitIsReportedAsUnknown() {
+	st := suite.mbStage()
+	before := suite.storedLinks()
+	suite.Require().NoError(suite.db.Exec(`
+		CREATE FUNCTION test_refuse_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused at commit'; END $$;
+		CREATE CONSTRAINT TRIGGER test_refuse_commit AFTER INSERT ON artist_relationships
+			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_refuse_commit()`).Error)
+	defer func() {
+		suite.Require().NoError(suite.db.Exec("DROP TRIGGER test_refuse_commit ON artist_relationships; DROP FUNCTION test_refuse_commit()").Error)
+	}()
+	_, err := suite.review(st.source, true, nil)
+	suite.Require().ErrorIs(err, ErrMBArtistLinksCommitUnknown)
+	suite.Require().ErrorContains(err, "refused at commit")
+	suite.Equal(before, suite.storedLinks())
 }
 
 // Another session changes a link of the plan after the plan was read. The

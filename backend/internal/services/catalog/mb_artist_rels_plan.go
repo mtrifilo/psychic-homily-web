@@ -42,8 +42,11 @@ type MBArtistLink struct {
 	// Ended is what a written link will say about the relation; a link that is
 	// removed or kept has it false.
 	Ended bool `json:"ended"`
-	// StoredSince is when a link that is removed or kept was first stored.
-	StoredSince time.Time `json:"stored_since,omitzero"`
+	// StoredEnded is what a refreshed link says about the relation until then.
+	StoredEnded bool `json:"stored_ended"`
+	// StoredAt is when what the plan would undo was stored: the evidence of a
+	// refreshed link, or a removed or kept link itself. Zero for an added link.
+	StoredAt time.Time `json:"stored_at,omitzero"`
 }
 
 // MBArtistRef is one artist whose id the source does not have.
@@ -100,9 +103,9 @@ var ErrMBArtistLinksCommitUnknown = errors.New("the commit failed; the plan may 
 
 // ReviewMusicBrainzArtistLinks plans the member_of and side_project links from
 // a source that can answer for every artist at once, and with Apply writes
-// exactly that plan or nothing. The links are found and mapped as in
-// DeriveMusicBrainzArtistRels, and a link goes stale by the same rule. It
-// differs in what it writes: only computed links that change. A link a person
+// exactly that plan or nothing. The answers are mapped as in
+// DeriveMusicBrainzArtistRels, and a link they do not give goes stale by the
+// same rule. It differs in what it writes: only computed links that change. A link a person
 // made, its source records included, is never written, and neither are the
 // artists' last answers, which order the lookups at MusicBrainz itself.
 //
@@ -235,7 +238,7 @@ func planMBArtistLinks(tx *gorm.DB, found mbFoundLinks) (MBArtistLinkPlan, error
 		}
 		notGiven := func(r catalogm.ArtistRelationship) MBArtistLink {
 			l := link(linkPair{r.SourceArtistID, r.TargetArtistID}, false)
-			l.StoredSince = r.CreatedAt.UTC()
+			l.StoredAt = r.CreatedAt.UTC()
 			return l
 		}
 		var rows []catalogm.ArtistRelationship
@@ -273,7 +276,10 @@ func planMBArtistLinks(tx *gorm.DB, found mbFoundLinks) (MBArtistLinkPlan, error
 			case !have.AutoDerived:
 				// Made by a person: not ours to write.
 			case have.Score != r.Score || evidenceOf(have.Detail) != evidence || slices.Contains(facts.missingRows, pair):
-				plan.Refresh = append(plan.Refresh, link(pair, evidence.Ended))
+				l := link(pair, evidence.Ended)
+				l.StoredEnded = evidenceOf(have.Detail).Ended
+				l.StoredAt = have.UpdatedAt.UTC()
+				plan.Refresh = append(plan.Refresh, l)
 			}
 		}
 		for _, r := range rows {

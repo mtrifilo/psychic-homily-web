@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -27,19 +28,20 @@ import (
 func TestMain(m *testing.M) { os.Exit(netguard.RefuseNonLoopbackNetwork(m)) }
 
 const (
-	personID  = "10000000-0000-4000-8000-000000000001"
-	bandID    = "10000000-0000-4000-8000-000000000002"
-	bandOldID = "10000000-0000-4000-8000-0000000000a2"
-	aliasID   = "10000000-0000-4000-8000-000000000003"
-	drummerID = "10000000-0000-4000-8000-000000000004"
-	unknownID = "10000000-0000-4000-8000-00000000dead"
+	personID    = "10000000-0000-4000-8000-000000000001"
+	bandID      = "10000000-0000-4000-8000-000000000002"
+	bandOldID   = "10000000-0000-4000-8000-0000000000a2"
+	personOldID = "10000000-0000-4000-8000-0000000000a1"
+	aliasID     = "10000000-0000-4000-8000-000000000003"
+	drummerID   = "10000000-0000-4000-8000-000000000004"
+	unknownID   = "10000000-0000-4000-8000-00000000dead"
 )
 
 // facts are the same relations as the download and as MusicBrainz's service
 // gives them.
 var facts = mbdumptest.Dump{
 	Artists: map[int]string{1: personID, 2: bandID, 3: aliasID, 4: drummerID},
-	Merged:  map[string]int{bandOldID: 2},
+	Merged:  map[string]int{bandOldID: 2, personOldID: 1},
 	Links: []mbdumptest.Link{
 		{Kind: mbdumptest.MemberOfBand, A: 1, B: 2, Ended: true},
 		{Kind: mbdumptest.MemberOfBand, A: 1, B: 2},
@@ -216,6 +218,19 @@ func TestFromDump(t *testing.T) {
 		assert.Contains(t, got[1], "member_of: Old Band / Person")
 	})
 
+	t.Run("finds a link between two merged ids, which MusicBrainz's service does not give", func(t *testing.T) {
+		fakeMusicBrainz(t)
+		reset(t, db)
+		artist(t, db, "Person", personOldID)
+		artist(t, db, "Band", bandOldID)
+		dir := mbdumptest.Write(t, facts)
+		_, digest := dryRun(t, db, dir)
+		require.NoError(t, run(context.Background(), db, "test", confirmed(dir, digest), discard))
+		require.Len(t, links(t, db), 1)
+		require.NoError(t, run(context.Background(), db, "test", options{confirm: true}, discard))
+		require.Empty(t, links(t, db))
+	})
+
 	// stored makes n computed links MusicBrainz does not give, beside the two
 	// artists whose link it does.
 	stored := func(t *testing.T, n int) string {
@@ -249,6 +264,43 @@ func TestFromDump(t *testing.T) {
 		report, _ := dryRun(t, db, dir)
 		assert.Regexp(t, `Old B0 \(\d+\)\n`, report)
 		assert.Regexp(t, `Old B1 \(\d+\)  STORED AFTER THIS DOWNLOAD WAS MADE, on 2026-12-19\n`, report)
+	})
+
+	t.Run("the dry run says what an unknown id holds back and what a person keeps", func(t *testing.T) {
+		dir := stored(t, 2)
+		require.NoError(t, db.Exec(`UPDATE artist_relationships SET auto_derived = false
+			WHERE source_artist_id = (SELECT id FROM artists WHERE name = 'Old A1')`).Error)
+		artist(t, db, "Unknown", unknownID)
+		report, _ := dryRun(t, db, dir)
+		assert.Contains(t, report, "Links to remove: 0\n")
+		assert.Regexp(t, `does not have: 1\. While there are any, no link is removed\.\n  artist \d+  Unknown  `+unknownID, report)
+		assert.Regexp(t, `kept for that reason: 1\n  member_of +Old A0 `, report)
+		assert.Regexp(t, `a person or another source has them: 1\n  member_of +Old A1 `, report)
+		assert.Contains(t, report, "Rows read:  artist 5  artist_gid_redirect 3  link_type 3  link 6  l_artist_artist 6\n")
+	})
+
+	t.Run("the dry run shows a refresh that would undo newer evidence", func(t *testing.T) {
+		reset(t, db)
+		a, b := artist(t, db, "Drummer", drummerID), artist(t, db, "Band", bandID)
+		detail := json.RawMessage(`{"mb_type":"member of band","ended":true}`)
+		require.NoError(t, db.Create(&catalogm.ArtistRelationship{
+			SourceArtistID: a, TargetArtistID: b, RelationshipType: catalogm.RelationshipTypeMemberOf, Score: 1, AutoDerived: true,
+			Detail: &detail, CreatedAt: beforeExport, UpdatedAt: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC),
+		}).Error)
+		report, _ := dryRun(t, db, mbdumptest.Write(t, facts))
+		assert.Contains(t, report, "(stored as ended, will be current)  STORED AFTER THIS DOWNLOAD WAS MADE, on 2026-12-20\n")
+	})
+
+	t.Run("a plan reviewed on one database is refused on another with the same address", func(t *testing.T) {
+		dir := stored(t, 0)
+		_, digest := dryRun(t, db, dir)
+		second := testutil.SetupTestPostgres(t)
+		defer second.Cleanup()
+		reset(t, second.DB)
+		var people []catalogm.Artist
+		require.NoError(t, db.Order("id").Find(&people).Error)
+		require.NoError(t, second.DB.Create(&people).Error)
+		require.ErrorContains(t, run(context.Background(), second.DB, "test", confirmed(dir, digest), discard), "not the reviewed "+digest)
 	})
 
 	t.Run("confirm refuses a plan that is no longer the reviewed one", func(t *testing.T) {
@@ -292,36 +344,45 @@ func TestFromDump(t *testing.T) {
 	})
 }
 
-func TestOptionsValidate(t *testing.T) {
+func TestParseOptions(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		opts    options
+		args    []string
+		want    options
 		wantErr string
 	}{
-		{"no flags", options{}, ""},
-		{"MusicBrainz, confirm and limit", options{confirm: true, limit: 5}, ""},
-		{"dry run", fromDump("d"), ""},
-		{"confirm with a digest", confirmed("d", "x"), ""},
-		{"an empty --dump", options{fromDump: true}, "--dump needs the directory"},
-		{"confirm without a digest", confirmed("d", ""), "needs --expect-plan"},
-		{"a digest on a dry run", options{fromDump: true, dumpDir: "d", expectPlan: "x"}, "go with --confirm"},
-		{"a digest without --dump", options{confirm: true, expectPlan: "x"}, "go with --dump"},
-		{"the removal flag without --dump", options{confirm: true, allowManyRemovals: true}, "go with --dump"},
-		{"a limit", options{fromDump: true, dumpDir: "d", limit: 5}, "--limit does not go with --dump"},
-		{"a stray word before --dump", options{confirm: true, args: []string{"true", "--dump", "d"}}, "--dump included, were not read"},
-		{"a stray word before -dump=d", options{args: []string{"x", "-dump=d"}}, "--dump included, were not read"},
-		{"a stray word without --dump", options{args: []string{"dump"}}, ""},
-		{"a stray argument", options{fromDump: true, dumpDir: "d", args: []string{"x"}}, `unexpected argument "x"`},
+		{"no flags", nil, options{}, ""},
+		{"MusicBrainz, confirm and limit", []string{"--confirm", "--limit", "5"}, options{confirm: true, limit: 5}, ""},
+		{"dry run over a download", []string{"--dump", "d"}, fromDump("d"), ""},
+		{"confirm with a digest", []string{"--dump=d", "--confirm", "--expect-plan", "x"}, confirmed("d", "x"), ""},
+		{"an empty --dump=", []string{"--dump="}, options{}, "--dump needs the directory"},
+		{"an empty --dump value", []string{"--confirm", "--dump", ""}, options{}, "--dump needs the directory"},
+		{"confirm without a digest", []string{"--dump", "d", "--confirm"}, options{}, "needs --expect-plan"},
+		{"a digest on a dry run", []string{"--dump", "d", "--expect-plan", "x"}, options{}, "go with --confirm"},
+		{"a digest without --dump", []string{"--confirm", "--expect-plan", "x"}, options{}, "go with --dump"},
+		{"the removal flag without --dump", []string{"--confirm", "--allow-many-removals"}, options{}, "go with --dump"},
+		{"a limit with --dump", []string{"--dump", "d", "--limit", "5"}, options{}, "--limit does not go with --dump"},
+		{"a stray word before --dump", []string{"--confirm", "true", "--dump", "d"}, options{}, `unexpected argument "true"`},
+		{"a --dump whose dashes became one long dash", []string{"--confirm", "\u2014dump", "d"}, options{}, "unexpected argument"},
+		{"a dump without dashes", []string{"--confirm", "dump", "d"}, options{}, `unexpected argument "dump"`},
+		{"a stray word after --dump", []string{"--dump", "d", "x"}, options{}, `unexpected argument "x"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := tc.opts.validate()
+			got, err := parseOptions("test", tc.args)
 			if tc.wantErr == "" {
 				require.NoError(t, err)
+				require.Equal(t, tc.want, got)
 				return
 			}
 			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
+	require.Error(t, options{dumpDir: "d"}.validate(), "a directory without the mode must not run against MusicBrainz")
+}
+
+func TestClean(t *testing.T) {
+	assert.Equal(t, "Bjork [31mred gnp", clean("Bj\u202eork\n \x1b[31mred\t \u2066gnp\u2028"))
+	assert.Equal(t, "Sigur Rós", clean("Sigur Rós"))
 }
 
 func TestPlanDigest_CoversEveryWriteAndTheDatabase(t *testing.T) {

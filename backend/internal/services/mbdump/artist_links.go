@@ -46,6 +46,15 @@ type ArtistLinks struct {
 	// and the current one were both asked for.
 	idsOf map[int32][]string
 	byRow map[int32][]rowLink
+	// Rows says how many rows each table had, in reading order. A table cut off
+	// between two rows can show in nothing else.
+	Rows []TableRows
+}
+
+// TableRows is the number of rows read from one table.
+type TableRows struct {
+	Table string
+	Rows  int
 }
 
 type rowLink struct {
@@ -105,8 +114,14 @@ func (d *Dump) LoadArtistLinks(ctx context.Context, mbids []string) (*ArtistLink
 		}
 	}
 
+	read := func(t table, row func([][]byte) error) error {
+		n, err := d.read(ctx, t, row)
+		l.Rows = append(l.Rows, TableRows{Table: t.name, Rows: n})
+		return err
+	}
+
 	var artists idSet
-	if _, err := d.read(ctx, artistTable, func(f [][]byte) error {
+	if err := read(artistTable, func(f [][]byte) error {
 		id, err := parseID(f[artistID])
 		if err != nil {
 			return err
@@ -121,7 +136,7 @@ func (d *Dump) LoadArtistLinks(ctx context.Context, mbids []string) (*ArtistLink
 	}); err != nil {
 		return nil, err
 	}
-	if _, err := d.read(ctx, artistRedirectTable, func(f [][]byte) error {
+	if err := read(artistRedirectTable, func(f [][]byte) error {
 		gid, err := parseGID(f[artistRedirectGID])
 		if err != nil {
 			return err
@@ -139,11 +154,11 @@ func (d *Dump) LoadArtistLinks(ctx context.Context, mbids []string) (*ArtistLink
 		return nil, err
 	}
 
-	links, err := d.loadLinks(ctx)
+	links, err := loadLinks(read)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := d.read(ctx, artistArtistTable, func(f [][]byte) error {
+	if err := read(artistArtistTable, func(f [][]byte) error {
 		link, err := parseID(f[artistArtistLink])
 		if err != nil {
 			return err
@@ -205,10 +220,10 @@ type linkRows struct {
 	read map[int32]readLink
 }
 
-func (d *Dump) loadLinks(ctx context.Context) (linkRows, error) {
+func loadLinks(read func(table, func([][]byte) error) error) (linkRows, error) {
 	var types idSet
 	kinds := map[int32]ArtistLinkKind{}
-	if _, err := d.read(ctx, linkTypeTable, func(f [][]byte) error {
+	if err := read(linkTypeTable, func(f [][]byte) error {
 		id, err := parseID(f[linkTypeID])
 		if err != nil {
 			return err
@@ -230,7 +245,7 @@ func (d *Dump) loadLinks(ctx context.Context) (linkRows, error) {
 	}
 
 	links := linkRows{read: map[int32]readLink{}}
-	_, err := d.read(ctx, linkTable, func(f [][]byte) error {
+	err := read(linkTable, func(f [][]byte) error {
 		id, err := parseID(f[linkID])
 		if err != nil {
 			return err

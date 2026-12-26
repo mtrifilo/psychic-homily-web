@@ -27,6 +27,10 @@ import (
 // are not recorded, and a plan that removes more than
 // MBArtistLinkPlan.RemovalLimit is refused without --allow-many-removals.
 //
+// It also finds one link more: the one between two artists who both hold an
+// old, merged id. MusicBrainz's answers name only current ids, so a full run
+// against it does not find that link and removes it again.
+//
 // An artist whose id the download does not have blocks every removal of the
 // run, as a "not found" from MusicBrainz does.
 func runFromDump(ctx context.Context, database *gorm.DB, target string, opts options, w io.Writer) error {
@@ -50,7 +54,18 @@ func runFromDump(ctx context.Context, database *gorm.DB, target string, opts opt
 	say(w, "Target: %s\nDownload: %s, exported %s\n\n", target, opts.dumpDir, dump.ExportedAt.UTC().Format(time.RFC3339))
 
 	err = catalog.NewArtistRelationshipService(database).ReviewMusicBrainzArtistLinks(ctx, catalog.MBArtistLinkReview{
-		Load:  mbadapter.DumpArtistRelsLoader(dump),
+		Load: func(ctx context.Context, mbids []string) (catalog.MBArtistRelsLookups, error) {
+			links, err := dump.LoadArtistLinks(ctx, mbids)
+			if err != nil {
+				return nil, err
+			}
+			say(w, "Rows read:")
+			for _, t := range links.Rows {
+				say(w, "  %s %d", t.Table, t.Rows)
+			}
+			say(w, "\n\n")
+			return mbadapter.NewDumpArtistRels(links), nil
+		},
 		Apply: opts.confirm,
 		Review: func(plan catalog.MBArtistLinkPlan) error {
 			digest, err := planDigest(target, plan)
@@ -125,17 +140,20 @@ func printPlan(w io.Writer, p catalog.MBArtistLinkPlan, digest string, exportedA
 	say(w, "Removals: %d, limit without --allow-many-removals: %d\nPlan digest: %s\n\n", len(p.Remove), p.RemovalLimit(), digest)
 }
 
-// printLinks marks a stored link that is newer than the download: the download
-// cannot know it, so its absence there does not mean MusicBrainz dropped it.
+// printLinks marks what was stored after the download was made: the download
+// cannot know it, so the plan may undo something newer than itself.
 func printLinks(w io.Writer, title string, links []catalog.MBArtistLink, exportedAt time.Time) {
 	say(w, "%s: %d\n", title, len(links))
 	for _, l := range links {
 		note := ""
-		if l.Ended {
+		switch {
+		case l.Ended:
 			note = "  (ended)"
+		case l.StoredEnded:
+			note = "  (stored as ended, will be current)"
 		}
-		if l.StoredSince.After(exportedAt) {
-			note = "  STORED AFTER THIS DOWNLOAD WAS MADE, on " + l.StoredSince.UTC().Format(time.DateOnly)
+		if l.StoredAt.After(exportedAt) {
+			note += "  STORED AFTER THIS DOWNLOAD WAS MADE, on " + l.StoredAt.UTC().Format(time.DateOnly)
 		}
 		say(w, "  %-12s  %s (%d) / %s (%d)%s\n", l.Type, clean(l.SourceArtistName), l.SourceArtistID, clean(l.TargetArtistName), l.TargetArtistID, note)
 	}
@@ -143,8 +161,10 @@ func printLinks(w io.Writer, title string, links []catalog.MBArtistLink, exporte
 }
 
 // databaseIdentity names the connected database as the server reports it, so a
-// restored copy behind the same address counts as another database. The
-// cluster's identifier is "unknown" to a role that may not read it.
+// dump restored into a new cluster or database behind the same address counts
+// as another database. A restored disk snapshot or base backup keeps both
+// identifiers and does not. The cluster's is "unknown" to a role that may not
+// read it.
 func databaseIdentity(database *gorm.DB) (string, error) {
 	var oid string
 	if err := database.Raw(`SELECT oid::text FROM pg_database WHERE datname = current_database()`).Scan(&oid).Error; err != nil {

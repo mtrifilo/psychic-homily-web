@@ -15,17 +15,10 @@ type dumpArtistRels struct {
 	links *mbdump.ArtistLinks
 }
 
-// DumpArtistRelsLoader returns a loader of lookups over dump, for
-// catalog.MBArtistLinkReview. The tables are read during the load; a lookup
-// afterwards cannot fail for a reason other than its id.
-func DumpArtistRelsLoader(dump *mbdump.Dump) func(ctx context.Context, mbids []string) (catalog.MBArtistRelsLookups, error) {
-	return func(ctx context.Context, mbids []string) (catalog.MBArtistRelsLookups, error) {
-		links, err := dump.LoadArtistLinks(ctx, mbids)
-		if err != nil {
-			return nil, err
-		}
-		return dumpArtistRels{links: links}, nil
-	}
+// NewDumpArtistRels returns lookups over links. A lookup fails only for an id
+// the download does not have or the links were not loaded for.
+func NewDumpArtistRels(links *mbdump.ArtistLinks) catalog.MBArtistRelsLookups {
+	return dumpArtistRels{links: links}
 }
 
 func (d dumpArtistRels) LookupArtistArtistRelations(_ context.Context, mbid string) ([]catalog.MBArtistRel, catalog.MBLookupReport, error) {
@@ -47,9 +40,14 @@ func (d dumpArtistRels) LookupArtistArtistRelationsOnce(ctx context.Context, mbi
 	return d.LookupArtistArtistRelations(ctx, mbid)
 }
 
+// dumpRelType names a kind as MapMBArtistRels knows it; a kind it does not
+// know has no name and makes no link.
 func dumpRelType(kind mbdump.ArtistLinkKind) string {
-	if kind == mbdump.IsPerson {
+	switch kind {
+	case mbdump.MemberOfBand:
+		return catalog.MBRelTypeMemberOfBand
+	case mbdump.IsPerson:
 		return catalog.MBRelTypeIsPerson
 	}
-	return catalog.MBRelTypeMemberOfBand
+	return ""
 }
