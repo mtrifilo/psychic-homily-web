@@ -177,7 +177,7 @@ func CheckLiteralHost(rawURL, fieldName string) (host string, err error) {
 		return "", fmt.Errorf("%s must include a host", fieldName)
 	}
 
-	host, ip, err := readHost(u)
+	host, ip, err := readHost(trimmed, u)
 	if err != nil {
 		return "", fmt.Errorf("%s host %q is not a valid hostname", fieldName, u.Hostname())
 	}
@@ -198,10 +198,10 @@ func CheckLiteralHost(rawURL, fieldName string) (host string, err error) {
 // parser refuses, or one of the stricter cases readHost lists.
 var errNotAHost = errors.New("not a host")
 
-// readHost reads u's host as the WHATWG URL parser reads it, because that is
-// the parser the share-card renderer and every browser use. The answer is an
-// address (ip set), a name (ip nil, host in its ASCII form without the root
-// dot), or errNotAHost.
+// readHost reads the host of rawURL, which url.Parse turned into u, as the
+// WHATWG URL parser reads it, because that is the parser the share-card
+// renderer and every browser use. The answer is an address (ip set), a name (ip
+// nil, host in its ASCII form without the root dot), or errNotAHost.
 //
 // The parser's order is part of the contract: fold the whole host first, then
 // split it on dots, then decide between address and name. Folding changes
@@ -213,7 +213,13 @@ var errNotAHost = errors.New("not a host")
 // and on empty labels, which name nothing in DNS. It is looser only on some
 // malformed Punycode and right-to-left labels: it returns a name for them where
 // the parser refuses the URL.
-func readHost(u *url.URL) (host string, ip net.IP, err error) {
+func readHost(rawURL string, u *url.URL) (host string, ip net.IP, err error) {
+	// u.Host has to be the whole host as written. url.Parse's own check of that
+	// depends on the Go release.
+	if written, err := url.PathUnescape(writtenHost(rawURL)); err != nil || written != u.Host {
+		return "", nil, errNotAHost
+	}
+
 	host = u.Hostname()
 	if strings.HasPrefix(u.Host, "[") {
 		// Brackets hold an IPv6 address without a zone, and nothing else.
@@ -246,6 +252,16 @@ func readHost(u *url.URL) (host string, ip net.IP, err error) {
 		return "", nil, errNotAHost
 	}
 	return host, nil, nil
+}
+
+// writtenHost returns the host and port of an absolute URL as they are written:
+// after the scheme and any userinfo, up to the path, query or fragment.
+func writtenHost(rawURL string) string {
+	_, rest, _ := strings.Cut(rawURL, "://")
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		rest = rest[:end]
+	}
+	return rest[strings.LastIndexByte(rest, '@')+1:]
 }
 
 // hostResolvesPublic rejects a name when ANY address it resolves to is

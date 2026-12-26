@@ -26,7 +26,7 @@ type hostSpellings struct {
 type hostSpelling struct {
 	// Group says what the spelling exercises; it only labels the test.
 	Group string `json:"group"`
-	// Host is the text between "https://" and the next slash.
+	// Host is the text between "https://" and the next slash, userinfo included.
 	Host string `json:"host"`
 	// Parsed is the hostname the WHATWG URL parser reads, nil when it refuses
 	// the host. The frontend test holds this column to a real parser.
@@ -73,8 +73,9 @@ func TestCheckLiteralHost_StricterThanTheParser(t *testing.T) {
 		"my_cdn.example.com",     // underscore
 		"r3---sn-ab.example.com", // hyphens in positions three and four
 		"-cdn.example.com",       // leading hyphen
-		"xn--",                   // Punycode of nothing
-		"xn--localhost-",         // Punycode of ASCII
+		"xn--",                   // folds to an empty host
+		"xn--localhost-",         // folds to localhost
+		`example.com\[2606:4700::6810:85e5]`,
 	} {
 		if got, err := CheckLiteralHost("https://"+host+"/x.jpg", "Image URL"); err == nil {
 			t.Errorf("CheckLiteralHost(%q) = %q, nil; want a refusal", host, got)

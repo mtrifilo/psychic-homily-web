@@ -79,6 +79,17 @@
     { "group": "not a host", "host": "[localhost]", "parsed": null, "public": false },
     { "group": "not a host", "host": "[fe80::1%25eth0]", "parsed": null, "public": false },
     { "group": "not a host", "host": "[2606:4700::6810:85e5%25eth0]", "parsed": null, "public": false },
+    { "group": "the whole host as written", "host": "127.0.0.1\\[2606:4700::6810:85e5]", "parsed": "127.0.0.1", "public": false },
+    { "group": "the whole host as written", "host": "localhost\\[2606:4700::6810:85e5]", "parsed": "localhost", "public": false },
+    { "group": "the whole host as written", "host": "metadata.google.internal\\[2606:4700::6810:85e5]:443", "parsed": "metadata.google.internal", "public": false },
+    { "group": "the whole host as written", "host": "[::1]\\[2606:4700::6810:85e5]", "parsed": "[::1]", "public": false },
+    { "group": "the whole host as written", "host": "user@127.0.0.1\\[2606:4700::6810:85e5]", "parsed": "127.0.0.1", "public": false },
+    { "group": "the whole host as written", "host": "127.0.0.1\\@[2606:4700::6810:85e5]", "parsed": "127.0.0.1", "public": false },
+    { "group": "the whole host as written", "host": "127.0.0.1\\.example.com", "parsed": "127.0.0.1", "public": false },
+    { "group": "the whole host as written", "host": "127.0.0.1\\@example.com", "parsed": "127.0.0.1", "public": false },
+    { "group": "the whole host as written", "host": "[2606:4700::6810:85e5]@127.0.0.1", "parsed": "127.0.0.1", "public": false },
+    { "group": "the whole host as written", "host": "example.com[2606:4700::6810:85e5]", "parsed": null, "public": false },
+    { "group": "the whole host as written", "host": "[2606:4700::6810:85e5]example.com", "parsed": null, "public": false },
     { "group": "IPv6", "host": "[::1]", "parsed": "[::1]", "public": false },
     { "group": "IPv6", "host": "[::ffff:127.0.0.1]", "parsed": "[::ffff:7f00:1]", "public": false },
     { "group": "IPv6", "host": "[::ffff:a9fe:a9fe]", "parsed": "[::ffff:a9fe:a9fe]", "public": false },
@@ -113,6 +124,8 @@
     { "group": "public", "host": "0x1.1.1.1", "parsed": "1.1.1.1", "public": true },
     { "group": "public", "host": "16843009", "parsed": "1.1.1.1", "public": true },
     { "group": "public", "host": "\uff11.1.1.1", "parsed": "1.1.1.1", "public": true },
+    { "group": "public", "host": "user:pass@cdn.example.com:8443", "parsed": "cdn.example.com", "public": true },
+    { "group": "public", "host": "[2606:4700::6810:85e5]:8443", "parsed": "[2606:4700::6810:85e5]", "public": true },
     { "group": "public", "host": "[2606:4700::6810:85e5]", "parsed": "[2606:4700::6810:85e5]", "public": true }
   ]
 }
