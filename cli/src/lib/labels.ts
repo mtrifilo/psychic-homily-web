@@ -1,5 +1,6 @@
 import type { APIClient } from "./api";
 import * as display from "./display";
+import { lookup } from "./lookup";
 
 /**
  * Distributor placeholder shape: five or more digits, then "Records",
@@ -32,12 +33,13 @@ export function warnIfPlaceholderLabel(name: unknown): void {
 /**
  * Resolve a label name to its ID via the search API.
  * Returns the label ID if an exact (case-insensitive) match is found, or null.
+ * Throws a LookupError when the search fails.
  */
 export async function resolveLabelByName(
   client: APIClient,
   name: string,
 ): Promise<{ id: number; name: string } | null> {
-  try {
+  return lookup(`label "${name}"`, async () => {
     const result = await client.get<{
       labels: Array<{ id: number; name: string; slug: string }>;
     }>("/labels/search", { q: name });
@@ -53,10 +55,11 @@ export async function resolveLabelByName(
 
     // No fuzzy fallback for labels — exact match only to avoid wrong associations
     return null;
-  } catch {
-    return null;
-  }
+  });
 }
+
+/** Finds a label by name; see resolveLabelByName. */
+export type LabelFinder = (name: string) => Promise<{ id: number; name: string } | null>;
 
 /**
  * Link an artist to a label via the admin API.
@@ -115,6 +118,9 @@ export async function linkReleaseToLabel(
 /**
  * Resolve a label name and link it to a release (and optionally its artists).
  * Returns the label ID if successful, or null.
+ *
+ * `findLabel` must be the finder the plan used when the release is already
+ * written. The default asks the API again and throws when that fails.
  */
 export async function resolveAndLinkReleaseLabel(
   client: APIClient,
@@ -123,8 +129,9 @@ export async function resolveAndLinkReleaseLabel(
   artistIds?: number[],
   catalogNumber?: string,
   overwrite?: boolean,
+  findLabel: LabelFinder = (name) => resolveLabelByName(client, name),
 ): Promise<number | null> {
-  const label = await resolveLabelByName(client, labelName);
+  const label = await findLabel(labelName);
   if (!label) {
     display.warn(`Label "${labelName}" not found — skipping release-label link`);
     return null;

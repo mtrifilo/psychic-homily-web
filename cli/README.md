@@ -89,6 +89,11 @@ bun run src/entry.ts festival unlink-artist viva-phx-2026 "Wrong Artist" --confi
 
 # Remove only one of the days the artist is listed on
 bun run src/entry.ts festival unlink-artist viva-phx-2026 "Two Day Act" --day 2026-04-12 --confirm
+
+# A text-only act is removed by its exact name. When a linked artist in the
+# lineup has the same name, the artist is removed and the text-only act stays:
+# run the command again to remove it too
+bun run src/entry.ts festival unlink-artist viva-phx-2026 "Jane Doe" --confirm
 ```
 
 ### Verbose debugging
@@ -100,6 +105,28 @@ bun run src/entry.ts -v submit artist '[...]'
 ```
 
 Verbose mode logs method, URL, headers (auth token masked), request body, response status, and full response body. Useful for diagnosing Huma 422 validation errors.
+
+### Retries
+
+A read (GET) that times out, loses its connection, or gets HTTP 429, 502, 503 or 504 is sent again up to 3 times. The waits double from about 1 second, or follow the server's `Retry-After`, and add up to at most 90 seconds per request; a `Retry-After` that does not fit ends the retries at once. Each retry is logged in verbose mode. The `/health` check in `ph init` and `ph status` is the exception: it is sent once. Writes are never sent twice, because a write whose answer was lost may still have been applied.
+
+### Exit codes
+
+Each item of `ph submit` and `ph batch` stands alone. An invalid or failed item is reported, and the others are still previewed or, with `--confirm`, written. The run exits 1 when any item was invalid or failed, in a dry run too, and 0 otherwise. An item that already exists is not a failure. One failure shows only with `--confirm`: a release none of whose artists is found. The dry run prints them as unresolved, because an artist in the same batch file may still be created. So exit 1 means "fix or drop the reported items and run those again", not "nothing happened".
+
+An existing show whose missing times cannot be filled, a venue whose empty address cannot be filled, and a festival act or venue the API refuses to link are failures too. These print a warning and leave the exit code alone: a tag or label link that could not be applied, and a named artist, label or venue that was not found.
+
+In `ph batch`, a release or festival that names an artist whose own item was invalid or could not be created is an error, because it would be written without that artist. The same goes for another spelling of that name, unless another item in the file has that exact name. A show still goes on: the API creates its acts by name.
+
+`ph status` exits 1 unless the API answers and accepts the token.
+
+### Failed lookups
+
+When a lookup still fails after its retries, the item that needed it is an error that names the lookup, in a dry run too. Nothing is written for that item, the other items go on, and the run exits 1; run the failed items again. In `ph batch`, a later release, festival, show or artist that names a label, artist or venue whose lookup failed is an error as well, so run those again too. A search that answers with no matches still plans a create.
+
+`festival link-artists` (with or without `--replace`) and `show add-artist` change nothing when any lookup fails.
+
+A failed tag search is not an error: the tag is applied by name, and the API resolves it.
 
 ### Environment targeting
 
@@ -147,14 +174,18 @@ previous staleness behaviour.
 
 ## Entity Schemas
 
+A dry run refuses these for artists, venues and shows, as the API would: text over the field's limit, a social link that is not a full URL, a `price` or `door_price` that is not a number from 0 to 10000, more than 50 acts or 10 venues on a show, and an `event_date` that is not a date. Whether a social link is on the right site is left to the API.
+
+`state` holds a short region code of at most 10 characters (`AZ`, `NSW`, `ON`), or `""` for a place outside the US that has none. A country name goes in `country`. `ph` never shortens or maps a value. A venue with an empty `state` needs its `country`. A show cannot create such a venue, because its inline venue has no `country` and the API refuses an empty `state` there: add a venue item, before the show or in the same batch file.
+
 ### Artist
 ```json
-{"name": "Required", "city": "Optional", "state": "Optional", "instagram": "@handle", "bandcamp": "url", "spotify": "url", "website": "url", "tags": ["genre", {"name": "Locale", "category": "locale"}]}
+{"name": "Required", "city": "Optional", "state": "Optional", "instagram": "https://instagram.com/handle", "bandcamp": "url", "spotify": "url", "website": "url", "tags": ["genre", {"name": "Locale", "category": "locale"}]}
 ```
 
 ### Venue
 ```json
-{"name": "Required", "city": "Required", "state": "Required", "address": "Optional", "website": "url"}
+{"name": "Required", "city": "Required", "state": "Required", "country": "Required when state is empty", "address": "Optional", "website": "url"}
 ```
 
 ### Show
@@ -181,8 +212,10 @@ previous staleness behaviour.
 {"name": "Required", "series_slug": "required-slug", "edition_year": 2026, "start_date": "2026-06-01", "end_date": "2026-06-03", "city": "Optional", "state": "Optional", "lineup_order": "source", "artists": [{"name": "Artist", "billing_tier": "headliner"}, {"name": "Second Act"}]}
 ```
 - `billing_tier`: `headliner`, `not_stated`, `dj`, `host`. Omit it (the API stores `not_stated`) unless the source states the level: `headliner` only for the official poster's top line, the separate top line on the festival's own lineup page, or the festival or press saying "headlined by" / "headlining"; `dj` / `host` only when the source names the act as one. Never read a level off type size.
-- `lineup_order`: `source` when `artists` is listed in the poster's or the festival lineup page's order (each act without an explicit `position` then takes its index in the array), `unknown` (the default) when no order is known, in which case list the artists A to Z. It applies only when the CLI creates the festival; on an existing festival with a stored `source` order, a new act without a `position` goes after the current last act.
+- `lineup_order`: `source` when `artists` is listed in the poster's or the festival lineup page's order (each act without an explicit `position` then takes its index in the array), `set_time` when the source publishes set times but no billing order and `artists` is listed day by day, earliest to latest within each day (a set after midnight keeps the day the schedule lists it under and goes last in it; positions as for `source`), `unknown` (the default) when no order is known, in which case list the artists A to Z. It applies only when the CLI creates the festival; on an existing festival with a stored `source` or `set_time` order, a new act without a `position` goes after the current last act. In a `set_time` lineup give each act you add later the `position` its set time needs, and renumber the later acts in the admin lineup editor if that place is taken: without one it reads last whatever its `set_time`.
 
+- `artists[].text_only`: `true` for a non-music person on the lineup (a comedian, a speaker). The name is listed as text: no artist is looked up, created or linked. Do not also submit them as an `artist`. A text-only act does not replace a linked artist of the same name, so both would be listed: remove the linked one first with `festival unlink-artist`.
+- `artists[].act_kind`: what the source calls a `text_only` act, in its own words (for example `"Comedy"`). Omit it when the source states none.
 - `artists[].day_date`: the day the act played (`YYYY-MM-DD`). List an act once per day it played, each with its own `day_date`; omit it when the day is not known. The API refuses a second entry for the same day. It also refuses a dated entry when the act is already listed with no day, and the CLI reports that as an error: set the day on the existing entry in the admin lineup editor, or remove it with `festival unlink-artist`, then link the days.
 
 ## Tags

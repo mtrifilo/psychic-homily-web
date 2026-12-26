@@ -1,4 +1,5 @@
 import { APIClient, APIError } from "../lib/api";
+import { lookup, lookupFailure } from "../lib/lookup";
 import type { EnvironmentConfig } from "../lib/types";
 import { validateShow } from "../lib/schemas";
 import { searchArtistsByName, searchVenuesByName, similarityScore, checkShowDuplicate, compareFields } from "../lib/duplicates";
@@ -249,12 +250,16 @@ export interface ShowPlan {
   venues: ResolvedVenue[];
   valid: boolean;
   errors: string[];
+  /** A lookup failed, so nothing is known about this show and `valid` is false. */
+  lookupFailed?: boolean;
   duplicate?: ShowDuplicateResult;
   /**
    * Set only for a show past the far-future bound when the run was given
    * --allow-far-future: the payload then carries the API's override.
    */
   allowFarFuture?: boolean;
+  /** The first venue has no state and is not created yet, so no zone is known for the show. */
+  zonePending?: boolean;
   /** Other shows at the same room on another date with this ticket URL. */
   ticketReuse?: TicketURLReuse[];
   /** Why the ticket URL check could not be completed, when it could not. */
@@ -269,6 +274,8 @@ export interface SubmitShowsOptions {
    * whose input also carries "allow_far_future_date": true.
    */
   allowFarFuture?: boolean;
+  /** Venues a confirmed run creates before its shows; they answer no lookup in a dry run. */
+  plannedVenues?: { name: string; city: string }[];
   /** The instant the bound is measured from; tests pin it. */
   now?: Date;
 }
@@ -276,10 +283,15 @@ export interface SubmitShowsOptions {
 export interface SubmitShowsResult {
   plans: ShowPlan[];
   created: number;
+  /**
+   * Errors: an invalid show or a failed lookup (dry run included), a create the
+   * API refused, an existing show whose missing times could not be filled, and
+   * a venue address that could not be filled. The last is one per venue, on top
+   * of the outcome of the shows that state it.
+   */
   failed: number;
+  /** Shows that already exist and needed nothing, or got what they lacked. */
   skipped: number;
-  /** Existing shows whose time backfill request failed (--confirm only). Not counted in failed. */
-  backfillFailed: number;
 }
 
 // -- Core logic (exported for testing) ---------------------------------------
@@ -299,7 +311,10 @@ export function parseShowInput(jsonStr: string): ShowInput[] {
   return [parsed as ShowInput];
 }
 
-/** Resolve artists against the API, returning resolved entries with IDs when found. */
+/**
+ * Resolve artists against the API, returning resolved entries with IDs when
+ * found. Throws a LookupError when a search fails.
+ */
 export async function resolveArtists(
   client: APIClient,
   artists: ShowArtistInput[],
@@ -307,33 +322,23 @@ export async function resolveArtists(
   const resolved: ResolvedArtist[] = [];
 
   for (const artist of artists) {
-    try {
-      const results = await searchArtistsByName(client, artist.name);
-      // Find best match by similarity score, require >= 0.7
-      const best = results
-        .map((r) => ({ ...r, score: similarityScore(artist.name, r.name) }))
-        .filter((r) => r.score >= 0.7)
-        .sort((a, b) => b.score - a.score)[0];
+    const results = await lookup(`artist "${artist.name}"`, () => searchArtistsByName(client, artist.name));
+    // Find best match by similarity score, require >= 0.7
+    const best = results
+      .map((r) => ({ ...r, score: similarityScore(artist.name, r.name) }))
+      .filter((r) => r.score >= 0.7)
+      .sort((a, b) => b.score - a.score)[0];
 
-      if (best) {
-        resolved.push({
-          id: best.id,
-          name: best.name,
-          is_headliner: artist.is_headliner,
-          set_type: artist.set_type,
-          status: "existing",
-          confidence: best.score,
-        });
-      } else {
-        resolved.push({
-          name: artist.name,
-          is_headliner: artist.is_headliner,
-          set_type: artist.set_type,
-          status: "new",
-        });
-      }
-    } catch {
-      // If search fails, treat as new
+    if (best) {
+      resolved.push({
+        id: best.id,
+        name: best.name,
+        is_headliner: artist.is_headliner,
+        set_type: artist.set_type,
+        status: "existing",
+        confidence: best.score,
+      });
+    } else {
       resolved.push({
         name: artist.name,
         is_headliner: artist.is_headliner,
@@ -364,7 +369,10 @@ export function bestVenueMatch(
     .sort((a, b) => b.score - a.score)[0];
 }
 
-/** Resolve venues against the API, returning resolved entries with IDs when found. */
+/**
+ * Resolve venues against the API, returning resolved entries with IDs when
+ * found. Throws a LookupError when a search fails.
+ */
 export async function resolveVenues(
   client: APIClient,
   venues: ShowVenueInput[],
@@ -372,44 +380,35 @@ export async function resolveVenues(
   const resolved: ResolvedVenue[] = [];
 
   for (const venue of venues) {
-    try {
-      const best = bestVenueMatch(venue.name, await searchVenuesByName(client, venue.name));
+    const results = await lookup(`venue "${venue.name}"`, () => searchVenuesByName(client, venue.name));
+    const best = bestVenueMatch(venue.name, results);
 
-      if (best) {
-        resolved.push({
-          id: best.id,
-          name: best.name,
-          city: venue.city,
-          state: venue.state,
-          address: venue.address,
-          timezone:
-            typeof best.timezone === "string" ? best.timezone : undefined,
-          matchedState:
-            typeof best.state === "string" ? best.state : undefined,
-          ...planVenueAddress(
-            venue.address,
-            { city: venue.city, state: venue.state },
-            {
-              verified: best.verified,
-              address: best.address,
-              city: best.city,
-              state: best.state,
-              exactName: best.score === 1,
-            },
-          ),
-          status: "existing",
-          confidence: best.score,
-        });
-      } else {
-        resolved.push({
-          name: venue.name,
-          city: venue.city,
-          state: venue.state,
-          address: venue.address,
-          status: "new",
-        });
-      }
-    } catch {
+    if (best) {
+      resolved.push({
+        id: best.id,
+        name: best.name,
+        city: venue.city,
+        state: venue.state,
+        address: venue.address,
+        timezone:
+          typeof best.timezone === "string" ? best.timezone : undefined,
+        matchedState:
+          typeof best.state === "string" ? best.state : undefined,
+        ...planVenueAddress(
+          venue.address,
+          { city: venue.city, state: venue.state },
+          {
+            verified: best.verified,
+            address: best.address,
+            city: best.city,
+            state: best.state,
+            exactName: best.score === 1,
+          },
+        ),
+        status: "existing",
+        confidence: best.score,
+      });
+    } else {
       resolved.push({
         name: venue.name,
         city: venue.city,
@@ -541,9 +540,9 @@ export function buildShowPayload(plan: ShowPlan): Record<string, unknown> {
   };
 
   if (plan.input.title) payload.title = plan.input.title;
-  // `!== undefined`, not truthiness: zero is a price the site prints as "Free".
-  if (plan.input.price !== undefined) payload.price = plan.input.price;
-  if (plan.input.door_price !== undefined) {
+  // Absence, not truthiness: zero is a price the site prints as "Free".
+  if (plan.input.price != null) payload.price = plan.input.price;
+  if (plan.input.door_price != null) {
     payload.door_price = plan.input.door_price;
   }
   if (times.doorsAt !== undefined) payload.doors_at = times.doorsAt;
@@ -743,6 +742,72 @@ export async function backfillShowTimes(
   return { fill, startsDisagree };
 }
 
+/**
+ * Resolve a valid show's artists and venues and check whether it exists.
+ * Throws a LookupError when any of those reads fails.
+ */
+async function planShow(client: APIClient, show: ShowInput): Promise<ShowPlan> {
+  const artists = await resolveArtists(client, show.artists);
+  const venues = await resolveVenues(client, show.venues);
+
+  // Check for duplicate shows (same date + venue + overlapping artist)
+  const resolvedVenueIds = venues.filter((v) => v.id !== undefined).map((v) => v.id!);
+  const resolvedArtistIds = artists.filter((a) => a.id !== undefined).map((a) => a.id!);
+  const resolvedArtistNames = artists.map((a) => a.name);
+
+  // The dedup window and the instant this show will be written at must be
+  // read in ONE zone, or the window brackets a day the row does not land on
+  // and the duplicate is missed. `venueZone` is that one source; see its doc
+  // for why a matched venue's own row wins over the state the batch claimed.
+  const zone = venueZone(venues, show);
+
+  const duplicate = await checkShowDuplicate(
+    client,
+    show.event_date,
+    resolvedVenueIds,
+    resolvedArtistIds,
+    resolvedArtistNames,
+    zone.state,
+    zone.timezone,
+  );
+
+  return {
+    input: show,
+    artists,
+    venues,
+    valid: true,
+    errors: [],
+    duplicate,
+  };
+}
+
+/**
+ * Refuse a show that would create a venue with no state. The API needs one to
+ * create a venue from a show, and such a venue's country has no field there.
+ * A planned venue passes; its zone is known only once it is created.
+ */
+function refuseStatelessNewVenues(plans: ShowPlan[], planned: { name: string; city: string }[]): void {
+  const isPlanned = (venue: ResolvedVenue) =>
+    planned.some((p) => similarityScore(p.name, venue.name) >= 0.7 && placeKey(p.city) === placeKey(venue.city));
+  for (const plan of plans) {
+    if (!plan.valid) continue;
+    const errors = plan.venues.flatMap((venue, index) =>
+      venue.status === "new" && !venue.state && !isPlanned(venue)
+        ? [
+            `venues[${index}].state: "${quoteLineValue(venue.name)}" is not in the catalogue, and a show cannot create a venue with an empty state. ` +
+              "Add it as a venue item with its country, before the show or in the same batch file. If that item matched another venue, create this one on the site first",
+          ]
+        : [],
+    );
+    if (errors.length === 0) {
+      plan.zonePending = plan.venues[0].status === "new" && !plan.venues[0].state;
+      continue;
+    }
+    plan.valid = false;
+    plan.errors = errors;
+  }
+}
+
 /** Main entry point: validate, resolve, preview, and optionally submit shows. */
 export async function submitShows(
   client: APIClient,
@@ -769,40 +834,21 @@ export async function submitShows(
       continue;
     }
 
-    // Resolve artists and venues against API
-    const artists = await resolveArtists(client, show.artists);
-    const venues = await resolveVenues(client, show.venues);
-
-    // Check for duplicate shows (same date + venue + overlapping artist)
-    const resolvedVenueIds = venues.filter((v) => v.id !== undefined).map((v) => v.id!);
-    const resolvedArtistIds = artists.filter((a) => a.id !== undefined).map((a) => a.id!);
-    const resolvedArtistNames = artists.map((a) => a.name);
-
-    // The dedup window and the instant this show will be written at must be
-    // read in ONE zone, or the window brackets a day the row does not land on
-    // and the duplicate is missed. `venueZone` is that one source; see its doc
-    // for why a matched venue's own row wins over the state the batch claimed.
-    const zone = venueZone(venues, show);
-
-    const duplicate = await checkShowDuplicate(
-      client,
-      show.event_date,
-      resolvedVenueIds,
-      resolvedArtistIds,
-      resolvedArtistNames,
-      zone.state,
-      zone.timezone,
-    );
-
-    plans.push({
-      input: show,
-      artists,
-      venues,
-      valid: true,
-      errors: [],
-      duplicate,
-    });
+    try {
+      plans.push(await planShow(client, show));
+    } catch (err) {
+      plans.push({
+        input: show,
+        artists: [],
+        venues: [],
+        valid: false,
+        errors: [lookupFailure(err)],
+        lookupFailed: true,
+      });
+    }
   }
+
+  refuseStatelessNewVenues(plans, options.plannedVenues ?? []);
 
   // 2a. The far-future bound refuses here, in the plan, before any write; the
   // ticket URL check only flags.
@@ -813,8 +859,8 @@ export async function submitShows(
   const tagResolver = new TagResolver(client);
   const resolvedTags: ResolvedTag[][] = [];
   for (const plan of plans) {
-    const tags = TagResolver.parseTags(plan.input.tags as TagInput[] | undefined);
-    if (tags.length > 0 && plan.valid) {
+    const tags = plan.valid ? TagResolver.parseTags(plan.input.tags as TagInput[] | undefined) : [];
+    if (tags.length > 0) {
       resolvedTags.push(await tagResolver.resolveAll(tags));
     } else {
       resolvedTags.push([]);
@@ -830,16 +876,20 @@ export async function submitShows(
   // 4. Fill empty venue addresses the batch states. Duplicate shows count:
   // a calendar refresh whose shows all exist still carries the address.
   const validPlans = plans.filter((p) => p.valid);
-  await applyVenueAddressFills(client, validPlans, confirm);
+  const addressesFailed = await applyVenueAddressFills(client, validPlans, confirm);
 
   // 5. Summary
   const duplicatePlans = validPlans.filter((p) => p.duplicate?.isDuplicate);
   const creatablePlans = validPlans.filter((p) => !p.duplicate?.isDuplicate);
-  const invalidCount = plans.length - validPlans.length;
+  const lookupFailed = plans.filter((p) => p.lookupFailed).length;
+  const invalidCount = plans.length - validPlans.length - lookupFailed;
   const duplicateCount = duplicatePlans.length;
 
   if (invalidCount > 0) {
-    display.warn(`${invalidCount} show${invalidCount !== 1 ? "s" : ""} failed validation and will be skipped.`);
+    display.error(`${invalidCount} show${invalidCount !== 1 ? "s" : ""} failed validation and will not be submitted.`);
+  }
+  if (lookupFailed > 0) {
+    display.error(`${lookupFailed} show${lookupFailed !== 1 ? "s" : ""} could not be looked up and will not be submitted. Run them again.`);
   }
 
   let backfillFailed = 0;
@@ -886,14 +936,15 @@ export async function submitShows(
     }
   }
 
-  if (creatablePlans.length === 0 && duplicateCount === 0) {
-    display.error("No valid shows to submit.");
-    return { plans, created: 0, failed: 0, skipped: plans.length, backfillFailed };
-  }
+  let failed = invalidCount + lookupFailed + addressesFailed + backfillFailed;
+  const skipped = duplicateCount - backfillFailed;
+
+  if (plans.length === 0) display.warn("No shows to process.");
+  if (validPlans.length === 0) return { plans, created: 0, failed, skipped };
 
   if (creatablePlans.length === 0) {
     display.info(`All ${duplicateCount} valid show${duplicateCount !== 1 ? "s" : ""} already exist. Nothing to create.`);
-    return { plans, created: 0, failed: 0, skipped: invalidCount + duplicateCount, backfillFailed };
+    return { plans, created: 0, failed, skipped };
   }
 
   // 5. Submit if confirmed
@@ -901,12 +952,11 @@ export async function submitShows(
     display.info(`Dry run: ${creatablePlans.length} show${creatablePlans.length !== 1 ? "s" : ""} would be created. Use --confirm to submit.`);
     // Report would-be-creates under `created` so the batch summary mirrors the
     // confirmed-run accounting and the other entity types (artists/venues/...);
-    // only genuinely existing (duplicate) or invalid shows count as skipped.
-    return { plans, created: creatablePlans.length, failed: 0, skipped: invalidCount + duplicateCount, backfillFailed };
+    // only genuinely existing (duplicate) shows count as skipped.
+    return { plans, created: creatablePlans.length, failed, skipped };
   }
 
   let created = 0;
-  let failed = 0;
 
   for (const plan of creatablePlans) {
     const payload = buildShowPayload(plan);
@@ -933,9 +983,10 @@ export async function submitShows(
     }
   }
 
-  display.summary(created, 0, failed + invalidCount + duplicateCount);
+  display.summary(created, 0, skipped);
+  if (failed > 0) display.error(`${failed} error(s)`);
 
-  return { plans, created, failed, skipped: invalidCount + duplicateCount, backfillFailed };
+  return { plans, created, failed, skipped };
 }
 
 export interface VenueAddressFill {
@@ -978,15 +1029,16 @@ export function venueAddressFills(plans: ShowPlan[]): {
 
 /**
  * Previews, and on --confirm writes, the venue address fills a batch carries.
- * A failed write is reported and does not stop the shows.
+ * A failure is reported and does not stop the shows. Returns how many failed.
  */
 async function applyVenueAddressFills(
   client: APIClient,
   plans: ShowPlan[],
   confirm: boolean,
-): Promise<void> {
+): Promise<number> {
+  let failed = 0;
   const { fills, conflicts, notes } = venueAddressFills(plans);
-  if (fills.length === 0 && conflicts.length === 0 && notes.length === 0) return;
+  if (fills.length === 0 && conflicts.length === 0 && notes.length === 0) return failed;
 
   display.header("Venue Addresses");
   for (const note of notes) display.info(note);
@@ -1009,8 +1061,10 @@ async function applyVenueAddressFills(
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unknown error";
       display.error(`Failed to set the address of ${fill.venueName} (ID ${fill.venueId}): ${message}`);
+      failed++;
     }
   }
+  return failed;
 }
 
 // -- Display helpers ---------------------------------------------------------
@@ -1027,10 +1081,8 @@ async function applyVenueAddressFills(
  * test is the part that drifts: rendering everything as whole dollars turns
  * $12.50 into `$12` and a fifty-cent door into `$0`.
  *
- * Anything that is not a finite number prints VERBATIM. The batch schema types
- * both price fields as number-or-string and nothing coerces them, so the
- * preview's job is to show the value that is about to be sent -- which the API
- * will reject -- rather than to throw and take the rest of the run with it.
+ * Anything that is not a finite number prints VERBATIM rather than throwing;
+ * validation refuses such a price before it is previewed.
  */
 function formatAmount(amount: number): string {
   if (typeof amount !== "number" || !Number.isFinite(amount)) {
@@ -1049,7 +1101,7 @@ function formatAmount(amount: number): string {
  * duplicated number from the one reader who can still fix it before it is
  * written.
  *
- * Zero is a price, not silence, which is why the guards test `!== undefined`.
+ * Zero is a price, not silence, which is why the guards test for absence.
  * Neither half is ever inferred from the other.
  */
 export function showPriceLine(input: {
@@ -1057,8 +1109,8 @@ export function showPriceLine(input: {
   door_price?: number;
 }): string | null {
   const parts: string[] = [];
-  if (input.price !== undefined) parts.push(formatAmount(input.price));
-  if (input.door_price !== undefined) {
+  if (input.price != null) parts.push(formatAmount(input.price));
+  if (input.door_price != null) {
     parts.push(`${formatAmount(input.door_price)} door`);
   }
   return parts.length > 0 ? parts.join(" / ") : null;
@@ -1133,20 +1185,24 @@ export function describeShowTimeRefusal(refusal: ShowTimesRefusal): string {
   }
 }
 
+function placeLine(place: { city: string; state: string }): string {
+  return [place.city, place.state].filter(Boolean).join(", ");
+}
+
 function displayPreview(plans: ShowPlan[], resolvedTags?: ResolvedTag[][]): void {
   for (let i = 0; i < plans.length; i++) {
     const plan = plans[i];
     const idx = plans.length > 1 ? ` [${i + 1}/${plans.length}]` : "";
 
     if (!plan.valid) {
-      display.header(`Show${idx}: INVALID`);
+      display.header(`Show${idx}: ${plan.lookupFailed ? "ERROR" : "INVALID"}`);
       for (const err of plan.errors) {
         display.error(err);
       }
       continue;
     }
 
-    const label = plan.input.title || `${plan.input.event_date} in ${plan.input.city}, ${plan.input.state}`;
+    const label = plan.input.title || `${plan.input.event_date} in ${placeLine(plan.input)}`;
     const dupTag = plan.duplicate?.isDuplicate
       ? ` ${green(`DUPLICATE (ID: ${plan.duplicate.existingShowId})`)}`
       : "";
@@ -1171,9 +1227,11 @@ function displayPreview(plans: ShowPlan[], resolvedTags?: ResolvedTag[][]): void
     display.kv("Date", quoteSourceValue(String(plan.input.event_date)));
     display.kv(
       "Anchored",
-      `${quoteSourceValue(String(payload.event_date))} ${gray(`(${previewZone}, ${zoneSource})`)}`
+      plan.zonePending
+        ? "in the venue's timezone, which is set when the venue is created; doors and music times too"
+        : `${quoteSourceValue(String(payload.event_date))} ${gray(`(${previewZone}, ${zoneSource})`)}`
     );
-    display.kv("Location", `${plan.input.city}, ${plan.input.state}`);
+    display.kv("Location", placeLine(plan.input));
 
     // The stated wall clock next to the instant it becomes, for the same reason
     // the Anchored line prints both: the zone is what decides, and a wrong one
@@ -1205,6 +1263,7 @@ function displayPreview(plans: ShowPlan[], resolvedTags?: ResolvedTag[][]): void
       );
     }
     for (const refusal of times.refusals) {
+      if (plan.zonePending && refusal.reason === "no-timezone") continue;
       display.warn(describeShowTimeRefusal(refusal));
     }
     // event_date only yields to music_at when it states no time of its own, so
@@ -1305,10 +1364,9 @@ export async function runSubmitShow(
   const client = new APIClient(env);
   const result = await submitShows(client, jsonStr, confirm, options);
 
-  const hasDuplicates = result.plans.some((p) => p.duplicate?.isDuplicate);
   // `process.exitCode`, not `process.exit()`: shows written before a failure
   // still need their ISR revalidation flushed at the end of the run (PSY-1691).
-  if (result.failed > 0 || (result.created === 0 && confirm && !hasDuplicates)) {
+  if (result.failed > 0) {
     process.exitCode = 1;
   }
 }

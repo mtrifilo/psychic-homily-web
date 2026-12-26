@@ -303,6 +303,7 @@ func TestMapFestivalError_CodeToStatus(t *testing.T) {
 		{"exists", apperrors.ErrFestivalExists("M3F 2026"), 409},
 		{"artist already in lineup", apperrors.ErrFestivalArtistAlreadyInLineup(), 409},
 		{"venue already in festival", apperrors.ErrFestivalVenueAlreadyInFestival(), 409},
+		{"invalid lineup act", apperrors.ErrFestivalInvalidLineupAct("no act"), 422},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

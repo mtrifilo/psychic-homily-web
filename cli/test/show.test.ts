@@ -498,18 +498,18 @@ describe("removeArtistFromShow", () => {
     });
   });
 
-  test("returns not_found when show not found", async () => {
+  test("an unknown show is an error", async () => {
     // No show mock — 404
     const result = await removeArtistFromShow("99999", "Pavement", TEST_ENV, true);
-    expect(result.action).toBe("not_found");
+    expect(result).toMatchObject({ action: "error", error: expect.stringContaining("not found") });
   });
 
-  test("returns not_found when artist name not resolved", async () => {
+  test("an unknown artist is an error", async () => {
     setupShowMock();
     addMockRoute("GET", /\/artists\/search/, () => ({ artists: [] }));
 
     const result = await removeArtistFromShow("668", "Unknown Band", TEST_ENV, true);
-    expect(result.action).toBe("not_found");
+    expect(result).toMatchObject({ action: "error", error: expect.stringContaining("not found") });
   });
 
   test("returns not_found when artist is not on the show", async () => {
@@ -920,7 +920,7 @@ describe("bill roles round-trip", () => {
 
   test("a genuine 404 still reports the show as missing", async () => {
     const removed = await removeArtistFromShow("99999", "11", TEST_ENV, true);
-    expect(removed.action).toBe("not_found");
+    expect(removed).toMatchObject({ action: "error", error: expect.stringContaining("not found") });
   });
 
   test("remove-artist drops an unroundtrippable role on a kept act", async () => {

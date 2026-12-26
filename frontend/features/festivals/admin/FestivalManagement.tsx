@@ -842,8 +842,8 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
 
   // Add artist form state
   const [addBillingTier, setAddBillingTier] = useState('not_stated')
-  // Empty sends no position: the API then appends the act in a source-order
-  // lineup instead of putting it first.
+  // Empty sends no position: the API then appends the act, instead of putting it
+  // first, unless the lineup's order is unknown.
   const [addPosition, setAddPosition] = useState('')
   const [addDayDate, setAddDayDate] = useState('')
   const [addStage, setAddStage] = useState('')
@@ -945,7 +945,10 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
   )
 
   const lineup = lineupData?.artists ?? []
-  const artistCount = new Set(lineup.map((a) => a.artist_id)).size
+  // Text-only acts are listed below but are not artists.
+  const artistCount = new Set(
+    lineup.filter((a) => !a.text_only).map((a) => a.artist_id)
+  ).size
   // Mirrors the API's rule: a second entry for an artist is accepted only when
   // both days are known and differ.
   const takenArtistIds = new Set(
