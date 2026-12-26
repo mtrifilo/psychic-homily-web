@@ -162,19 +162,22 @@ type ShowResponse struct {
 	// unconditionally rather than with omitempty so a client can tell "not set"
 	// from "this response shape predates the field". The show page's ticket line
 	// qualifies a price pair as `$35 ADV · DOOR $40` and prints a lone value bare.
-	DoorsAt         *time.Time `json:"doors_at"`
-	MusicAt         *time.Time `json:"music_at"`
-	City            *string    `json:"city"`
-	State           *string    `json:"state"`
-	Price           *float64   `json:"price"`
-	DoorPrice       *float64   `json:"door_price"`
-	AgeRequirement  *string    `json:"age_requirement"`
-	Description     *string    `json:"description"`
-	TicketURL       *string    `json:"ticket_url,omitempty"`
-	ImageURL        *string    `json:"image_url"` // Optional show flyer (PSY-521)
-	Status          string     `json:"status"`
-	SubmittedBy     *uint      `json:"submitted_by,omitempty"`
-	RejectionReason *string    `json:"rejection_reason,omitempty"`
+	DoorsAt        *time.Time `json:"doors_at"`
+	MusicAt        *time.Time `json:"music_at"`
+	City           *string    `json:"city"`
+	State          *string    `json:"state"`
+	Price          *float64   `json:"price"`
+	DoorPrice      *float64   `json:"door_price"`
+	AgeRequirement *string    `json:"age_requirement"`
+	Description    *string    `json:"description"`
+	TicketURL      *string    `json:"ticket_url,omitempty"`
+	// ShowTicketLink is true when an admin approved this exact ticket link for
+	// display although the site earns nothing from it.
+	ShowTicketLink  bool    `json:"show_ticket_link"`
+	ImageURL        *string `json:"image_url"` // Optional show flyer (PSY-521)
+	Status          string  `json:"status"`
+	SubmittedBy     *uint   `json:"submitted_by,omitempty"`
+	RejectionReason *string `json:"rejection_reason,omitempty"`
 	// SubmittedByName / SubmittedByUsername are the resolved display identity
 	// of SubmittedBy, so a client can credit the submitter without a second
 	// round trip per show to turn the numeric id into a name.
@@ -2887,6 +2890,8 @@ type ShowStateServiceInterface interface {
 	PublishShow(showID uint, userID uint, isAdmin bool) (*ShowResponse, error)
 	SetShowSoldOut(showID uint, isSoldOut bool) (*ShowResponse, error)
 	SetShowCancelled(showID uint, isCancelled bool) (*ShowResponse, error)
+	ApproveTicketLink(showID uint, ticketURL string) (*ShowResponse, error)
+	WithdrawTicketLink(showID uint) (*ShowResponse, error)
 }
 
 // ShowFullServiceInterface is the composite interface that embeds all show service

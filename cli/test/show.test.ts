@@ -1,7 +1,12 @@
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import {
+  pendingRevalidationEntities,
+  resetRevalidationQueue,
+} from "../src/lib/revalidate";
+import {
   addArtistsToShow,
   removeArtistFromShow,
+  setShowTicketLink,
   parseShowArtistInput,
   getShow,
   headlinerCollisions,
@@ -367,6 +372,49 @@ describe("addArtistsToShow", () => {
     expect(results.find((r) => r.name === "Pavement")?.action).toBe("already_linked");
     expect(results.find((r) => r.name === "Soapbox Derby")?.action).toBe("added");
     expect(results.find((r) => r.name === "Unknown Band")?.action).toBe("not_found");
+  });
+});
+
+describe("setShowTicketLink", () => {
+  const link = "https://tickets.example.com/a?pl=x";
+  const posts = () => fetchCalls.filter((c) => c.method === "POST");
+
+  beforeEach(() => {
+    resetRevalidationQueue();
+    addMockRoute("POST", /\/admin\/shows\/668\/ticket-link$/, () => ({
+      id: 668,
+      slug: "pavement-valley-bar-2026-03-15",
+    }));
+  });
+
+  test("writes nothing without --confirm", async () => {
+    setupShowMock({ ticket_url: link });
+    expect(await setShowTicketLink("668", "on", TEST_ENV, false)).toBe(true);
+    expect(posts()).toHaveLength(0);
+  });
+
+  test("approves the exact link the show carries and queues its page", async () => {
+    setupShowMock({ ticket_url: link });
+    expect(await setShowTicketLink("668", "on", TEST_ENV, true)).toBe(true);
+    expect(posts()[0]!.body).toEqual({ value: true, ticket_url: link });
+    expect(pendingRevalidationEntities()).toEqual([
+      { type: "show", slug: "pavement-valley-bar-2026-03-15" },
+    ]);
+    resetRevalidationQueue();
+  });
+
+  test("turns the link off", async () => {
+    setupShowMock({ ticket_url: link, show_ticket_link: true });
+    expect(await setShowTicketLink("668", "off", TEST_ENV, true)).toBe(true);
+    expect(posts()[0]!.body).toEqual({ value: false });
+    resetRevalidationQueue();
+  });
+
+  test("refuses a show with no link, and any state but on or off", async () => {
+    setupShowMock({ ticket_url: null });
+    expect(await setShowTicketLink("668", "on", TEST_ENV, true)).toBe(false);
+    expect(await setShowTicketLink("668", "yes", TEST_ENV, true)).toBe(false);
+    expect(posts()).toHaveLength(0);
   });
 });
 
