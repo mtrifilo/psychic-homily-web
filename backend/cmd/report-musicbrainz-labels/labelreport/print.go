@@ -33,6 +33,10 @@ func Print(w io.Writer, r Report) {
 		remainingNote = "in next-show order a rerun may walk other artists"
 	}
 
+	if run.Download != nil {
+		rerunSendsFailed, remainingNote = "the download does not have their ids, so a rerun with it changes nothing", "a run over a download reaches every one"
+	}
+
 	p("=== MusicBrainz album labels: report (nothing written to the database) ===\n")
 	p("Database:        %s\nMusicBrainz API: %s\n", run.Database, run.MusicBrainzAPI)
 	if r.Partial {
@@ -75,7 +79,12 @@ func Print(w io.Writer, r Report) {
 	p("   Pages served from cache:     %d\n", run.PagesFromCache)
 	p("   Declined by MusicBrainz:     %d\n", run.Declines)
 	p("   Retries begun after a decline: %d\n", run.Retries)
-	p("   Pace:                        at least %g s between request starts\n", run.PaceSeconds)
+	if d := run.Download; d != nil {
+		p("   Read from a MusicBrainz download exported %s; nothing is sent, and a browse below is a look into it\n", d.ExportedAt.UTC().Format(time.RFC3339))
+		p("   Merged ids followed:         %d artists, %d release groups\n", d.MergedArtistIDs, d.MergedReleaseGroupIDs)
+	} else {
+		p("   Pace:                        at least %g s between request starts\n", run.PaceSeconds)
+	}
 	p("   First tries sent:            %d, declined %d\n", run.FirstTriesSent, run.FirstTriesDeclined)
 	p("   Retries sent:                %d, declined %d\n", run.RetriesSent, run.RetriesDeclined)
 	if unsent := run.Retries - run.RetriesSent; unsent > 0 {

@@ -271,8 +271,27 @@ type RunStats struct {
 	// and no credited artist carrying a MusicBrainz id; no run covers them.
 	AlbumsWithoutBrowsableArtist int `json:"albums_without_artist_with_musicbrainz_id"`
 
+	// Download is set when the pressings came from an unpacked MusicBrainz
+	// download. Nothing was sent then, so every request count is zero; a
+	// "browse" is a look into the download, and one that failed is an id the
+	// download does not have.
+	Download *Download `json:"musicbrainz_download,omitempty"`
+
 	Stopped    bool   `json:"stopped"`
 	StopReason string `json:"stop_reason,omitempty"`
+}
+
+// Download says what a run over an unpacked MusicBrainz download read. The
+// report's pressings then carry no country and no date.
+type Download struct {
+	Directory  string    `json:"directory"`
+	ExportedAt time.Time `json:"exported_at"`
+	// MergedArtistIDs and MergedReleaseGroupIDs count the ids of ours that
+	// MusicBrainz has merged into another, which were followed.
+	MergedArtistIDs       int `json:"merged_artist_ids_followed"`
+	MergedReleaseGroupIDs int `json:"merged_release_group_ids_followed"`
+	// Rows is how many rows each table had, in reading order.
+	Rows []NamedCount `json:"rows"`
 }
 
 // Input is everything the report is computed from.
@@ -294,7 +313,8 @@ type Report struct {
 	// Partial is set when the run did not reach every artist.
 	Partial bool `json:"partial"`
 	// LookupsFailed is set when an artist browse or an album browse failed;
-	// a rerun with the same cache sends for those again.
+	// a rerun with the same cache sends for those again, unless Run.Download is
+	// set: the download lacks their ids.
 	LookupsFailed bool        `json:"lookups_failed"`
 	Definitions   Definitions `json:"definitions"`
 	Run           RunStats    `json:"run"`

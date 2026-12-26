@@ -13,8 +13,8 @@ import (
 	"psychic-homily-backend/internal/services/shared"
 )
 
-// snapshot is the stored state the report reads, from one read-only
-// transaction.
+// snapshot is the stored state the report reads: from one read-only
+// transaction (loadSnapshot) or from an earlier report (snapshotFromReport).
 type snapshot struct {
 	// Artists are our artists with a MusicBrainz id credited on an album, in
 	// the walk order Order names.
@@ -40,6 +40,9 @@ type snapshot struct {
 	// AlbumsWithoutBrowsableArtist counts releases with a release group id
 	// and no credited artist carrying a MusicBrainz id.
 	AlbumsWithoutBrowsableArtist int
+	// ArtistsLeftOut counts our artists with a MusicBrainz id that Artists
+	// lacks: those an earlier report did not cover.
+	ArtistsLeftOut int
 }
 
 // hasValue is the SQL test for a column holding a non-blank id.
