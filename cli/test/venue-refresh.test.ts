@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { APIClient } from "../src/lib/api";
+import { resolveArtists } from "../src/commands/submit-show";
 import { runVenueApply } from "../src/commands/venue-apply";
 import { runVenueRefresh } from "../src/commands/venue-refresh";
 import { validateShow } from "../src/lib/schemas";
@@ -32,6 +33,7 @@ class Server {
   artists: { id: number; name: string }[] = [];
   shows: Show[] = [];
   feed: { id: string; title: string; startDate: number }[] = [];
+  aliases: Record<number, string[]> = {};
   /** Paths that answer 500. */
   broken: RegExp | null = null;
   writes: { method: string; path: string; body: Record<string, unknown> }[] = [];
@@ -79,6 +81,8 @@ class Server {
     if (path === "/venues/search") return json({ venues: [VENUE] });
     if (path === "/venues/7/shows") return json({ shows: this.shows.map(({ doors_at, music_at, ...row }) => row), total: this.shows.length });
     if (path === "/artists/search") return json({ artists: this.artists });
+    const aliasesOf = /^\/artists\/(\d+)\/aliases$/.exec(path)?.[1];
+    if (aliasesOf) return json({ aliases: (this.aliases[Number(aliasesOf)] ?? []).map((alias) => ({ alias })) });
     const artistId = /^\/artists\/(\d+)$/.exec(path)?.[1];
     const artist = this.artists.find((a) => String(a.id) === artistId);
     if (artist) return json(artist);
@@ -132,6 +136,11 @@ describe("ph venue refresh: which artist a name is", () => {
     ["Rocco", "Rocko"],
     ["Space Kid", "Spare Kid"],
     ["caspia", "Caspian"],
+    ["The Shins", "Shins"],
+    ["The Owls", "Owls"],
+    ["Tiny Vipers (DJ set)", "Tiny Vipers"],
+    ["Alex G", "(Sandy) Alex G"],
+    ["M.I.A.", "MIA"],
   ])("%s stops for a decision when only %s is stored", async (feedName: string, storedName: string) => {
     server.act(1, "Headliner");
     server.act(2, storedName);
@@ -164,6 +173,33 @@ describe("ph venue refresh: which artist a name is", () => {
     const { batch } = await refresh({ "7": { artists: { "space kid": 2 } } });
     expect(batch[0].artists[1]).toEqual({ name: "Spare Kid", id: 2 });
     expect(validateShow(batch[0]).valid).toBe(true);
+  });
+
+  test("a name that is a stored artist's alias stops too", async () => {
+    server.act(1, "Headliner");
+    server.act(2, "Xavier Bar");
+    server.aliases[2] = ["DJ Foo"];
+    server.list("Headliner w/ DJ Foo", at(10));
+    const { batch, report } = await refresh();
+    expect(batch).toEqual([]);
+    expect(report).toContain('also known as "DJ Foo"');
+  });
+
+  test("ph batch keeps a settled act as it is, near name or not", async () => {
+    server.act(2, "Spare Kid");
+    const client = new APIClient(ENV);
+    expect(await resolveArtists(client, [{ name: "Space Kid", new: true }])).toMatchObject([{ name: "Space Kid", status: "new" }]);
+    expect(await resolveArtists(client, [{ name: "Spare Kid", id: 2 }])).toMatchObject([{ id: 2, status: "existing" }]);
+    await expect(resolveArtists(client, [{ name: "Space Kid", id: 2 }])).rejects.toThrow('artist 2 is "Spare Kid"');
+  });
+
+  test("a new name loses characters nobody can see", async () => {
+    server.act(1, "Headliner");
+    server.list("Headliner w/ Bra\u200bnd New w/ \u202eLive", at(10));
+    expect((await refresh()).batch[0].artists.slice(1)).toEqual([
+      { name: "Brand New", new: true },
+      { name: "Live", new: true },
+    ]);
   });
 
   test("a listing whose first act is not stored is a question", async () => {
@@ -239,18 +275,139 @@ describe("ph venue refresh, then apply", () => {
   }, 30_000);
 });
 
+describe("the answers in a decisions file", () => {
+  const key = (n: number, day = 10) => `2027-01-${day} ${String(n).padStart(24, "a")}`;
+  const answer = (listings: object, more: object = {}) => ({ "7": { listings, ...more } });
+
+  test("skip leaves a listing out, and it does not keep the show from the real one", async () => {
+    server.show(100, at(10), [server.act(1, "Band")]);
+    server.list("Band", at(10));
+    server.list("Band", at(10));
+    const { batch, changes, report } = await refresh(answer({ [key(1)]: { skip: "VIP package" } }));
+    expect(batch).toEqual([]);
+    expect(changes.shows).toHaveLength(1);
+    expect(report).toContain("VIP package");
+    expect(report).not.toContain("Needs a decision");
+  });
+
+  test("acts and title replace the feed's bill on a new show", async () => {
+    server.act(1, "Moon");
+    server.list("Moon Party Night", at(10));
+    const { batch } = await refresh(answer({ [key(1)]: { acts: ["Moon"], title: "Party Night" } }));
+    expect(batch[0]).toMatchObject({ title: "Party Night", artists: [{ name: "Moon", id: 1 }] });
+  });
+
+  test("an acts answer does not bring back a listing the feed has called off since", async () => {
+    server.act(1, "Moon");
+    server.list("CANCELLED: Moon Party Night", at(10));
+    const { batch, report } = await refresh(answer({ [key(1)]: { acts: ["Moon"] } }));
+    expect(batch).toEqual([]);
+    expect(report).toContain('the listing says "CANCELLED"');
+  });
+
+  test("an unlike bill is a question that show settles, by id or as new", async () => {
+    server.show(100, at(10), [server.act(1, "Comic B"), server.act(2, "Host")]);
+    server.act(3, "Headliner");
+    server.act(4, "Extra");
+    server.list("Headliner w/ Host w/ Extra", at(10, 3));
+    const asked = await refresh();
+    expect(asked.changes.shows).toEqual([]);
+    expect(asked.report).toContain("is it #100 (Comic B, Host), or a new show?");
+    const same = await refresh(answer({ [key(1)]: { show: 100 } }));
+    expect(same.changes.shows[0].start.to).toBe("7:00 PM");
+    const other = await refresh(answer({ [key(1)]: { show: "new" } }));
+    expect(other.changes.shows).toEqual([]);
+    // It shares Host with #100, so ph batch would not create it.
+    expect(other.report).toContain("add it on the site");
+  });
+
+  test("ignore_times leaves every time alone", async () => {
+    server.show(100, at(10), [server.act(1, "Band")]);
+    server.show(101, at(11), [server.act(2, "Other")]);
+    server.act(3, "Third");
+    server.list("Band", at(10));
+    server.list("Other", at(11, 3));
+    server.list("Third", at(12));
+    const { batch, changes } = await refresh({ "7": { ignore_times: true } });
+    expect(changes.shows).toEqual([]);
+    expect(batch[0].music_at).toBeUndefined();
+  });
+
+  test("two feed names settled as one artist are billed once", async () => {
+    server.act(1, "Headliner");
+    server.list("Headliner w/ DJ Someone", at(10));
+    expect((await refresh({ "7": { artists: { "DJ Someone": 1 } } })).batch[0].artists).toEqual([{ name: "Headliner", id: 1 }]);
+  });
+});
+
+describe("more questions", () => {
+  test.each([
+    ["Band w/ Comedy Night", "is it a concert"],
+    ["Band w/ Some One and Some Two", "may be several acts"],
+  ])("%s", async (title: string, question: string) => {
+    server.act(1, "Band");
+    server.list(title, at(10));
+    const { batch, report } = await refresh();
+    expect(batch).toEqual([]);
+    expect(report).toContain(question);
+  });
+
+  test("a string that names a stored act and others is a question on the stored show", async () => {
+    server.show(100, at(10), [server.act(1, "Headliner"), server.act(2, "Montclair")]);
+    server.list("Headliner w/ Montclair, Huffer, and Fortune Teller", at(10));
+    expect((await refresh()).report).toContain("seems to name acts the show does not have");
+  });
+
+  test("an act gone from another date may have moved", async () => {
+    server.show(100, at(10), [server.act(1, "Headliner")]);
+    server.list("Headliner", at(12));
+    const { batch, report } = await refresh();
+    expect(batch).toEqual([]);
+    expect(report).toContain("did it move to this date?");
+  });
+});
+
 describe("start times", () => {
   test("a start under 90 minutes off is corrected with its music time, once", async () => {
     server.show(100, at(10), [server.act(1, "Headliner")], { music_at: at(10) });
     server.list("Headliner", at(10, 3));
     const { changes } = await refresh();
-    expect(changes.shows[0].start).toEqual({ from: at(10), from_clock: "8:00 PM", to: "7:00 PM" });
+    expect(changes.shows[0].start).toEqual({ from: "8:00 PM", to: "7:00 PM" });
     await apply(true);
     expect(server.writes).toHaveLength(1);
     expect(Date.parse(server.shows[0].event_date)).toBe(Date.parse(at(10, 3)));
     expect(server.shows[0].music_at).toBe(server.shows[0].event_date);
     await apply(true);
     expect(server.writes).toHaveLength(1);
+  });
+
+  test("the doors time a correction sets is in the report", async () => {
+    server.show(100, at(10), [server.act(1, "Headliner")]);
+    server.list("Headliner", at(10, 3));
+    const { changes } = await refresh();
+    changes.shows[0].start.doors_at = "6:00 PM";
+    await Bun.write(join(dir, "7.changes.json"), JSON.stringify(changes));
+    await apply(true);
+    expect(Date.parse(server.shows[0].doors_at!)).toBe(Date.parse(at(10, 2)));
+  });
+
+  test("a correction the stored doors time rules out is not proposed", async () => {
+    server.show(100, at(10), [server.act(1, "Headliner")], { doors_at: "2027-01-11T03:30:00Z" });
+    server.list("Headliner", at(10, 3));
+    const { changes, report } = await refresh();
+    expect(changes.shows).toEqual([]);
+    expect(report).toContain("the stored doors time is after the feed's start");
+  });
+
+  test("adding an act is refused too when the start moved since", async () => {
+    server.show(100, at(10), [server.act(1, "Headliner")], { music_at: at(10) });
+    server.act(2, "Opener");
+    server.list("Headliner w/ Opener", at(10));
+    await refresh();
+    server.shows[0].event_date = at(10, 6);
+    await apply(true);
+    expect(process.exitCode).toBe(1);
+    expect(server.writes).toEqual([]);
   });
 
   test("a start that moved since the file was made, or doors after the new start, is refused", async () => {
@@ -295,6 +452,19 @@ describe("what is only reported", () => {
     for (const heading of ["Gone from the feed (1)", "Moved or cancelled in the feed (1)", "Stored twice (1)"]) expect(report).toContain(heading);
   });
 
+  test("a show moved to this very venue is not moved away", async () => {
+    server.show(100, at(10), [server.act(1, "Band B")]);
+    server.act(2, "Opener");
+    server.list("Band B w/ Opener - MOVED TO THE HALL", at(10));
+    expect((await refresh()).report).not.toContain("Moved or cancelled in the feed");
+  });
+
+  test("a cancelled show the feed still lists says so", async () => {
+    server.show(100, at(10), [server.act(1, "Band B")], { is_cancelled: true });
+    server.list("Band B", at(10));
+    expect((await refresh()).report).toContain("marked cancelled here, and the feed still lists it");
+  });
+
   test("a second show of an act that night never reaches the batch file", async () => {
     server.show(100, at(10, 3), [server.act(1, "Headliner")]);
     server.act(2, "Other Band");
@@ -326,7 +496,7 @@ describe("compareNights", () => {
   });
 
   test("a close name is a difference, not a missing act", () => {
-    const [match] = compare([event("2027-01-10", "", ["Band", "Chameleons"])], [stored(1, at(10), "Band", "The Chameleons")]).matches;
+    const [match] = compare([event("2027-01-10", "", ["Band", "Full Circle Boys"])], [stored(1, at(10), "Band", "Full Circle")]).matches;
     expect(match.missing).toEqual([]);
     expect(match.differs).toHaveLength(1);
   });
@@ -334,6 +504,17 @@ describe("compareNights", () => {
   test("words that mean more to come are not acts", () => {
     const [match] = compare([event("2027-01-10", "", ["Band", "Special Guests", "TBA", "more!"])], [stored(1, at(10), "Band")]).matches;
     expect(match.missing).toEqual([]);
+  });
+
+  test("a late show the feed dropped is gone, not a copy of the early one", () => {
+    const { gone, storedTwice } = compare([event("2027-01-10", "", ["Band"], "7:00 PM")], [stored(1, at(10, 3), "Band"), stored(2, at(10, 6), "Band")]);
+    expect(gone.map((g) => g.show.id)).toEqual([2]);
+    expect(storedTwice).toEqual([]);
+  });
+
+  test("event text stored as an act is a difference", () => {
+    const [match] = compare([event("2027-01-10", "An Evening with Band", ["Band"])], [stored(1, at(10), "An Evening", "Band")]).matches;
+    expect(match.differs).toEqual(['the show has "An Evening", which the feed gives only as event text']);
   });
 
   test("a gone show says where else the feed lists it", () => {
@@ -378,9 +559,9 @@ describe("the files a person edits", () => {
   });
 
   test("a changes file is refused whole when one part is wrong", () => {
-    const file = (show: object) => JSON.stringify({ venue: { id: 7, name: "The Hall" }, shows: [{ show_id: 1, date: "2027-01-10", ...show }] });
+    const file = (show: object) => JSON.stringify({ venue: { id: 7, name: "The Hall" }, shows: [{ show_id: 1, date: "2027-01-10", event_date: at(10), ...show }] });
     expect(parseChanges(file({ add_artists: [{ name: "A", id: 3 }] })).shows).toHaveLength(1);
-    for (const bad of [{ add_artists: [{ name: "A" }] }, { add_artists: [{ name: "A", id: 3, new: true }] }, { start: { from: at(10), to: "late" } }, { title: "x" }]) {
+    for (const bad of [{ add_artists: [{ name: "A" }] }, { add_artists: [{ name: "A", id: 3, new: true }] }, { start: { to: "late" } }, { start: { to: "7:00 PM", door_at: "6:00 PM" } }, { add_artists: [{ name: "A", id: 3, role: "x" }] }, { title: "x" }]) {
       expect(() => parseChanges(file(bad))).toThrow(/shows\[0\]/);
     }
   });

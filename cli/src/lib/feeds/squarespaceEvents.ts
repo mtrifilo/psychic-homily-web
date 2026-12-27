@@ -61,10 +61,11 @@ function toEvent(raw: Record<string, unknown>, zone: string): FeedEvent {
   const title = cleanHtmlText(raw.title);
   const event: FeedEvent = { date: start.day, acts: [] };
   if (start.clock) event.musicAt = start.clock;
-  const dated = datedTitle(title, plainText(raw.excerpt));
+  const excerpt = typeof raw.excerpt === "string" ? raw.excerpt.slice(0, MAX_EXCERPT_LENGTH) : "";
+  const dated = datedTitle(title, plainText(excerpt));
   if (dated !== null) {
     if (dated) event.title = dated;
-    event.acts = excerptActs(raw.excerpt);
+    event.acts = excerptActs(excerpt);
   } else {
     event.acts = billActs(title);
     const eventTitle = titleBeyondAct(title, event.acts[0]?.name);
@@ -110,6 +111,10 @@ function plainText(value: unknown): string {
   return typeof value === "string" ? cleanHtmlText(value.replace(/<[^>]*>/g, " ")) : "";
 }
 
+/** Far more than any bill needs; the tag patterns below take quadratic time on hostile markup. */
+const MAX_EXCERPT_LENGTH = 10_000;
+/** A line about the night, not an act: a price, or anything with a clock or a doors label. */
+const NOT_AN_ACT_LINE = /^(?:[$\u00a3\u20ac]|doors\b)|\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\b/i;
 /** A line that is a clock and nothing else ends the bill: "8:00 pm", "7 pm". */
 const CLOCK_LINE = /^\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?$/i;
 /** Longer than any act's name: the excerpt is prose, not a list of acts. */
@@ -122,15 +127,14 @@ const TO_BE_ANNOUNCED = /\b(?:tba|tbd)\b/i;
  * not a name. Without that clock line, or with a line too long for a name,
  * nothing says the excerpt is a bill, and no act is read.
  */
-function excerptActs(excerpt: unknown): FeedAct[] {
-  if (typeof excerpt !== "string") return [];
+function excerptActs(excerpt: string): FeedAct[] {
   const lines = excerpt.split(/<\/p>|<br\s*\/?>/i);
   const end = lines.findIndex((line) => CLOCK_LINE.test(plainText(line)));
   if (end === -1) return [];
   const names = lines
     .slice(0, end)
     .map((line) => plainText(line.replace(/<em\b[^>]*>.*?<\/em>/gis, " ").replace(/[\u200b-\u200d]/g, "")))
-    .filter((name) => name !== "" && !TO_BE_ANNOUNCED.test(name));
+    .filter((name) => name !== "" && !TO_BE_ANNOUNCED.test(name) && !NOT_AN_ACT_LINE.test(name));
   if (names.some((name) => name.length > MAX_ACT_LINE_LENGTH)) return [];
   return dedupeParts(names.map((name) => ({ name, role: "support" }))).map((part) => ({ name: part.name }));
 }

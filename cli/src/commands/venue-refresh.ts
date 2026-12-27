@@ -64,14 +64,14 @@ async function refreshVenue(source: SourceDetail, deps: RunDeps, decisions: Venu
   const { venue, zone, window, roomNames } = read;
   const stored = await storedShows(deps.client, venue.id);
 
-  const answers = new Map([...decisions.listings].map(([key, { acts, show }]) => [key, { acts, show }]));
+  const answers = new Map([...decisions.listings].map(([key, { skip, acts, show }]) => [key, { skip, acts, show }]));
   const comparison = compareNights({ upcoming: read.upcoming, all: read.events, stored, zone, window, roomNames }, answers);
   const plan = await planRefresh({ client: deps.client, venue, zone, stored, comparison, decisions });
 
   const paths = outputPaths(dir, venue.id);
   await writeJSON(paths.batch, plan.newShows.map((show) => batchItem(show, venue)));
   await writeJSON(paths.changes, changesFile(plan, venue));
-  await Bun.write(paths.report, report(plan, { venue, zone, readAt: deps.now, contentHash: check.content_hash, inFeed: read.upcoming.length, files: paths }));
+  await Bun.write(paths.report, report(plan, { venue, zone, readAt: deps.now, contentHash: check.content_hash, inFeed: read.upcoming.length, dropped: check.dropped, files: paths }));
 
   display.header(`${printable(venue.name)} (venue ${venue.id})`);
   display.info(`${read.upcoming.length} in the feed: ${groupCounts(plan).filter(([, n]) => n > 0).map(([name, n]) => `${n} ${name}`).join(", ")}`);

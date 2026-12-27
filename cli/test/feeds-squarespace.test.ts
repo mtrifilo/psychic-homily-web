@@ -155,6 +155,7 @@ describe("squarespace-events: rooms, titles and acts", () => {
       parse("America/Los_Angeles", withUpcoming([{ ...JSON.parse(BODY).upcoming[2], excerpt }]))[0].acts.map((act) => act.name);
     const bill = "<p><em>Noise Etc presents</em></p><p>The Bead Eels</p><p>Ellie Shannon <em>(NYC)</em></p><p>1 more TBA</p>";
     expect(acts(`${bill}<p>8:00 pm</p><p>$10</p>`)).toEqual(["The Bead Eels", "Ellie Shannon"]);
+    expect(acts("<p>The Bead Eels</p><p>$10 all ages</p><p>Doors 7:30 pm</p><p>8:00 pm</p>")).toEqual(["The Bead Eels"]);
     expect(acts(`${bill}<p>$10</p>`)).toEqual([]);
     expect(acts(`<p>${"A long sentence about the night. ".repeat(4)}</p><p>8:00 pm</p>`)).toEqual([]);
   });

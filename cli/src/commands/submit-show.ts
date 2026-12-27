@@ -13,7 +13,7 @@ import { isValidSetType, statedSlot } from "../lib/setType";
 import { readEventDate, resolveShowTimes } from "../lib/showTimes";
 import type { ShowTimes, ShowTimesRefusal } from "../lib/showTimes";
 import { reportSameNightOtherRooms } from "../lib/sameNightOtherRoom";
-import { reportSameRoomOtherTime } from "../lib/sameRoomOtherTime";
+import { DATE_ONLY_CLOCK, reportSameRoomOtherTime } from "../lib/sameRoomOtherTime";
 import {
   SHOW_EVENT_DATE_BOUND_MONTHS,
   isBeyondShowEventDateBound,
@@ -54,7 +54,7 @@ export function normalizeDate(
 
   switch (reading.kind) {
     case "day":
-      return localTimeToUTC(reading.day, "20:00", zone);
+      return localTimeToUTC(reading.day, DATE_ONLY_CLOCK, zone);
     case "local":
       return localTimeToUTC(reading.day, reading.time, zone);
     case "instant":

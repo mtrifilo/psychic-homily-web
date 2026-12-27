@@ -11,6 +11,7 @@ import {
   SET_TYPE_VOCABULARY_CSV,
 } from "../lib/setType";
 import type { SetType } from "../lib/setType";
+import { printable } from "../lib/radio";
 import { nameKey } from "../lib/refresh/names";
 import { isSettled, resolveSettledAct, settledActProblem } from "../lib/settledAct";
 import { findOrCreateAct, isPlaceholderArtistName } from "../lib/placeholderArtists";
@@ -457,7 +458,7 @@ export async function addArtistsToShow(
         addCount++;
       }
     } else if (r.input.new) {
-      display.info(`  ${green("ADD")} ${r.input.name} ${yellow("NEW ARTIST")}${r.role ? ` [${r.role}]` : ""}`);
+      display.info(`  ${green("ADD")} ${printable(r.input.name)} ${yellow("NEW ARTIST")}${r.role ? ` [${r.role}]` : ""}`);
       addCount++;
     } else if (isPlaceholderArtistName(r.input.name)) {
       display.info(`  ${green("CREATE")} ${r.input.name} for the bill${roleTag}`);
@@ -589,7 +590,7 @@ export async function addArtistsToShow(
     });
 
     for (const name of created) {
-      display.success(`  Added "${name}" (new artist)`);
+      display.success(`  Added "${printable(name)}" (new artist)`);
       results.push({ name, action: "added" });
     }
     // Mark all new artists as added

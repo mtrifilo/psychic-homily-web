@@ -50,27 +50,31 @@ async function reviewedShow(client: APIClient, change: ShowChange, venueId: numb
   return { show, venue };
 }
 
+/** Refuses a show that no longer starts when it did in the file, unless the file's own correction is why. */
+function checkStart(show: ShowRow, change: ShowChange, times?: ShowTimes): void {
+  if (sameInstant(show.event_date, change.event_date) || (change.start && sameInstant(show.event_date, times?.musicAt))) return;
+  throw new Error(`the start changed since the file was made: it is ${show.event_date}, not ${change.event_date}`);
+}
+
 /**
  * Move a show's start to the reviewed clock. event_date and music_at are
  * written together, because the show page prints both as the start. Returns
- * false when the show already starts then.
+ * whether an empty doors time is set too, or null when the show already starts then.
  */
-async function correctStart(client: APIClient, show: ShowRow, from: string, times: ShowTimes, confirm: boolean): Promise<boolean> {
+async function correctStart(client: APIClient, show: ShowRow, times: ShowTimes, confirm: boolean): Promise<{ doors: boolean } | null> {
   const to = times.musicAt!;
   const { event_date, music_at, doors_at } = show;
-  if (sameInstant(event_date, to) && sameInstant(music_at, to)) return false;
-  if (!sameInstant(event_date, from) && !sameInstant(event_date, to)) {
-    throw new Error(`the start changed since the file was made: it is ${event_date}, not ${from}`);
-  }
+  if (sameInstant(event_date, to) && sameInstant(music_at, to)) return null;
   if (music_at && !sameInstant(music_at, event_date) && !sameInstant(music_at, to)) {
     throw new Error(`the show has its own music time, ${music_at}; correct it on the site`);
   }
   const doors = doors_at ?? times.doorsAt;
   if (doors && Date.parse(doors) > Date.parse(to)) throw new Error(`doors at ${doors} would be after the new start; correct it on the site`);
+  const setsDoors = !doors_at && times.doorsAt !== undefined;
   if (confirm) {
-    await client.put(`/shows/${show.id}`, { event_date: to, music_at: to, ...(!doors_at && times.doorsAt ? { doors_at: times.doorsAt } : {}) });
+    await client.put(`/shows/${show.id}`, { event_date: to, music_at: to, ...(setsDoors ? { doors_at: times.doorsAt } : {}) });
   }
-  return true;
+  return { doors: setsDoors };
 }
 
 /** Apply one show's change. Returns whether anything was, or in a dry run would be, written. Throws when it cannot be. */
@@ -89,9 +93,13 @@ async function applyChange(client: APIClient, env: EnvironmentConfig, change: Sh
       timezone: venue.timezone ?? undefined,
     });
     if (times.refusals.length > 0) throw new Error(times.refusals.map(describeShowTimeRefusal).join("; "));
+    checkStart(show, change, times);
     if (change.start) {
-      if (await correctStart(client, show, change.start.from, times, confirm)) {
-        display.info(`  ${green("START")} ${verb}corrected${change.start.from_clock ? ` from ${printable(change.start.from_clock)}` : ""} to ${change.start.to}`);
+      const corrected = await correctStart(client, show, times, confirm);
+      if (corrected) {
+        const from = change.start.from ? ` from ${printable(change.start.from)}` : "";
+        const doors = corrected.doors ? `, and doors set to ${change.start.doors_at}` : "";
+        display.info(`  ${green("START")} ${verb}corrected${from} to ${change.start.to}${doors}`);
         wrote = true;
       } else display.info(`  ${gray("SKIP")} it already starts at ${change.start.to}`);
     } else {
@@ -102,9 +110,9 @@ async function applyChange(client: APIClient, env: EnvironmentConfig, change: Sh
       if (fill) {
         display.info(`  ${green("TIMES")} ${verb}filled: ${[fill.musicAt && `music ${clocks.music}`, fill.doorsAt && `doors ${clocks.doors}`].filter(Boolean).join(", ")}`);
         wrote = true;
-      } else display.info(`  ${gray("SKIP")} its times are already set`);
+      } else display.info(`  ${gray("SKIP")} it has no empty time to fill`);
     }
-  }
+  } else checkStart(show, change);
 
   const billed = show.artists ?? [];
   const absent = (change.add_artists ?? []).filter((act) => !billed.some((artist) => artist.id === act.id || sameArtistName(artist.name, act.name)));

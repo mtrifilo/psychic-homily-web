@@ -1,6 +1,7 @@
 /** What a refresh leaves behind for one venue: the batch file, the changes file and the report. */
 import { basename } from "node:path";
 import type { ChangesFile } from "./changes";
+import type { DroppedCounts } from "../feeds/screen";
 import { listingText, storedClock, type StoredShow } from "./compare";
 import { describe, type NewShow, type RefreshPlan, type RefreshVenue } from "./plan";
 
@@ -17,10 +18,11 @@ export function plainTicketUrl(link: string): string {
 }
 
 /** The `ph batch` item that creates a show. Every act is settled, so the batch does not match names again. */
-export function batchItem({ listing, acts, musicAt, doorsAt }: NewShow, venue: RefreshVenue): Record<string, unknown> {
+export function batchItem({ listing, acts, title, musicAt, doorsAt }: NewShow, venue: RefreshVenue): Record<string, unknown> {
   const { event, date } = listing;
   return {
     entity_type: "show",
+    ...(title ? { title } : {}),
     event_date: date,
     city: venue.city,
     state: venue.state,
@@ -56,9 +58,9 @@ export function groupCounts(plan: RefreshPlan): [string, number][] {
   ];
 }
 
-/** Feed text inside a Markdown line: no line breaks, control characters or markup. */
+/** Feed text inside a Markdown line: no line breaks or markup, and a mark where a character would show nothing. */
 function plain(text: string): string {
-  return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replace(/([\\`*_[\]<>|])/g, "\\$1");
+  return text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").replace(/\p{Cf}/gu, "\uFFFD").replace(/([\\`*_[\]<>|])/g, "\\$1");
 }
 
 /** A decisions-file key as code, so it can be copied whole. */
@@ -72,6 +74,8 @@ export interface ReportContext {
   readAt: Date;
   contentHash: string;
   inFeed: number;
+  /** Events the feed gave that are not among the upcoming ones. */
+  dropped: DroppedCounts | null;
   files: { batch: string; changes: string };
 }
 
@@ -84,21 +88,25 @@ export function report(plan: RefreshPlan, context: ReportContext): string {
   const show = (s: StoredShow) => plain(describe(s));
 
   lines.push(`# ${plain(venue.name)} (venue ${venue.id})`, "", `Read ${context.readAt.toISOString()}. Nothing was written to the site.`, "");
-  lines.push(`- ${context.inFeed} upcoming listings in the feed`, ...groupCounts(plan).map(([name, count]) => `- ${count} ${name}`));
+  const dropped = Object.entries(context.dropped ?? {}).filter(([, count]) => count > 0);
+  const left = dropped.map(([why, count]) => `${count} ${why.replaceAll("_", " ")}`).join(", ");
+  lines.push(`- ${context.inFeed} upcoming listings in the feed${left ? ` (left out: ${left})` : ""}`, ...groupCounts(plan).map(([name, count]) => `- ${count} ${name}`));
 
   section(
     "Needs a decision",
-    "None of these is in the batch file. Put the answers in a decisions file, by the key shown, and run the command again.",
+    "None of these is in the files. Put the answers in a decisions file, by the key shown, and run the command again.",
     plan.questions.map((q) => `${q.date} ${plain(q.text)}${q.showId ? ` (show #${q.showId})` : ""}\n  - key: ${code(q.key)}${q.reasons.map((r) => `\n  - ${plain(r)}`).join("")}`),
   );
   section(
     "New shows",
-    `In \`${basename(files.batch)}\`.`,
-    plan.newShows.map(({ listing, acts, musicAt, doorsAt }) => {
+    `In \`${basename(files.batch)}\`. Check that each is a concert: a stored first act does not prove it. An event name is stored only when a decision gives a title.`,
+    plan.newShows.map(({ listing, acts, title, musicAt, doorsAt }) => {
       const { event } = listing;
       const bill = acts.map((act) => `${plain(act.name)}${act.id ? ` #${act.id}` : " (new artist)"}`).join(", ");
       const times = [doorsAt && `doors ${doorsAt}`, musicAt ? `music ${musicAt}` : "no start stated"].filter(Boolean).join(", ");
-      return `${listing.date} ${bill}; ${times}${event.title ? `; listed as "${plain(event.title)}"` : ""}`;
+      const link = event.ticketUrl ? `tickets at ${new URL(event.ticketUrl).host}` : "";
+      const terms = [event.price !== undefined && `$${event.price}`, event.doorPrice !== undefined && `$${event.doorPrice} at the door`, event.ageRequirement, link].filter(Boolean).join(", ");
+      return `${listing.date} ${bill}; ${times}${terms ? `; ${plain(terms)}` : ""}${title ? `; title "${plain(title)}"` : ""}${event.title ? `; listed as "${plain(event.title)}"` : ""}`;
     }),
   );
   section(
@@ -111,7 +119,7 @@ export function report(plan: RefreshPlan, context: ReportContext): string {
   section(
     "Start time differs",
     `Corrected in \`${basename(files.changes)}\` unless a reason is given.`,
-    plan.startDiffers.map((d) => `${d.date} ${show(d.show)}: stored ${d.stored}, feed ${d.feed}${d.notProposed ? `. Not in the file: ${d.notProposed}` : ""}`),
+    plan.startDiffers.map((d) => `${d.date} ${show(d.show)}: stored ${d.stored}, feed ${d.feed}${d.doors ? `; doors set to ${d.doors}` : ""}${d.notProposed ? `. Not in the file: ${d.notProposed}. Key: ${code(d.key)}` : ""}`),
   );
   section(
     "Times to fill",
@@ -131,7 +139,11 @@ export function report(plan: RefreshPlan, context: ReportContext): string {
     "Reported only. Neither copy is changed until one is removed.",
     plan.storedTwice.map(({ date, shows: [a, b] }) => `${date} ${show(a)} ${storedClock(a, zone)} and ${show(b)} ${storedClock(b, zone)}`),
   );
-  section("Names that differ", "Reported only.", plan.differs.map((d) => `${d.date} ${show(d.show)}: ${d.notes.map(plain).join("; ")}`));
+  section(
+    "Names that differ",
+    "Reported only. To use another bill, answer with `acts` under the key.",
+    plan.differs.map((d) => `${d.date} ${show(d.show)}: ${d.notes.map(plain).join("; ")}\n  - key: ${code(d.key)}`),
+  );
   section("Skipped by decision", "", plan.skipped.map((s) => `${s.listing.date} ${plain(listingText(s.listing.event))}: ${plain(s.reason)}`));
   section("Decisions that matched nothing", "Check the spelling.", plan.unusedDecisions.map(plain));
 

@@ -147,6 +147,11 @@ describe("ticketweb-list: acts and labelled clocks", () => {
     expect(read("Tyler, The Creator", spans).acts.map((a) => a.name)).toEqual(["Tyler, The Creator", "Quickstep", "Fruitfly"]);
   });
 
+  test("a joining word in its own span is no act, and a comma in the headliner's name stays", () => {
+    expect(read("Band A", attractions("<span>with</span> <span>Quickstep</span><span>,</span> <span>!!!</span>")).acts.map((a) => a.name)).toEqual(["Band A", "Quickstep", "!!!"]);
+    expect(read("Tyler, The Creator, Quickstep", attractions("<span>Quickstep</span>")).acts.map((a) => a.name)).toEqual(["Tyler, The Creator", "Quickstep"]);
+  });
+
   test("an act may be called @", () => {
     expect(read("@").acts).toEqual([{ name: "@" }]);
   });
@@ -163,6 +168,9 @@ describe("ticketweb-list: acts and labelled clocks", () => {
       "7:00 PM",
       "8:00 PM",
     ]);
+    expect(
+      times(`<span class="tw-event-time-complete">Doors: <span class="tw-event-door-time">7:00 pm</span> Show: <span class="tw-event-time">8:00 pm</span></span>`),
+    ).toEqual(["7:00 PM", "8:00 PM"]);
   });
 });
 

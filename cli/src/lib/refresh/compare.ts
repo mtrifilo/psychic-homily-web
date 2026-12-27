@@ -6,7 +6,8 @@
 import type { FeedEvent } from "../feeds/types";
 import { roomKey, type DateWindow } from "../feeds/screen";
 import { dayInZone, parseClockTime } from "../showTimes";
-import { containsName, nameKey, nearName, onlyNames } from "./names";
+import { SAME_SHOW_SPAN_MINUTES } from "../sameRoomOtherTime";
+import { containsName, mayJoinActs, nameKey, nearName, onlyNames, sameOnBill } from "./names";
 
 /** A stored show, as GET /venues/{id}/shows returns it. */
 export interface StoredShow {
@@ -29,12 +30,19 @@ export interface Match {
   show: StoredShow;
   /** Other stored shows that night that look like this one. */
   copies: StoredShow[];
-  /** False when no act is on both bills by name and only similar text ties them. */
-  byName: boolean;
+  /**
+   * Whether the two are known to be one show: a reviewer said so, the
+   * listing's title is an act of the show, or an act is on both bills by name
+   * and one of the two first acts is on the other bill.
+   * A resident host or a shared opener alone does not make two bills one.
+   */
+  sure: boolean;
   /** Set when the listing starts at another time than the show. */
   start?: { stored: string; feed: string; minutesApart: number };
   /** Feed acts on neither this show nor a second copy of it. The first act of a listing is never here. */
   missing: string[];
+  /** Feed strings that hold an act of this show and, it seems, others it does not have. */
+  joined: string[];
   /** Differences between the two bills that adding an act would not settle. */
   differs: string[];
 }
@@ -73,10 +81,11 @@ export interface CompareInput {
   roomNames?: string[];
 }
 
-/** What a reviewer said about listings: a bill to use instead of the feed's, or the stored show it is. */
+/** What a reviewer said about a listing that bears on which show it is: see ListingDecision. */
 export interface ListingAnswers {
+  skip?: string;
   acts?: string[];
-  show?: number;
+  show?: number | "new";
 }
 
 /** The feed's words for "nothing more to name", which are never acts. */
@@ -147,12 +156,11 @@ interface Tie {
 
 /** What ties a listing to a show: acts on both bills, and names that are only similar or stand in the listing's text. */
 function tie(acts: string[], event: FeedEvent, show: StoredShow): Tie {
-  const keys = new Set(acts.map(nameKey));
   const text = nameKey([event.title ?? "", ...event.acts.map((a) => a.name)].join(" "));
   let sharedActs = 0;
   let similar = 0;
   for (const artist of show.artists) {
-    if (keys.has(nameKey(artist.name))) sharedActs++;
+    if (acts.some((act) => sameOnBill(act, artist.name))) sharedActs++;
     else if (containsName(text, nameKey(artist.name)) || acts.some((act) => nearName(act, artist.name))) similar++;
   }
   return { sharedActs, similar };
@@ -197,6 +205,7 @@ function compareNight(date: string, entries: Entry[], shows: StoredShow[], input
   };
   const pairs = entries.flatMap((entry) =>
     shows.flatMap((show) => {
+      if (entry.answer?.show === "new") return [];
       if (entry.answer?.show !== undefined) {
         return entry.answer.show === show.id ? [{ entry, show, sharedActs: Number.MAX_SAFE_INTEGER, similar: 0, apart: 0 }] : [];
       }
@@ -205,7 +214,9 @@ function compareNight(date: string, entries: Entry[], shows: StoredShow[], input
     }),
   );
   // The strongest tie is settled first; between equal ties the nearer start wins, which tells an early show from a late one.
-  pairs.sort((a, b) => b.sharedActs - a.sharedActs || b.similar - a.similar || a.apart - b.apart || a.show.id - b.show.id);
+  // A skipped listing only takes a show no other listing wants.
+  const skipped = (entry: Entry) => Number(entry.answer?.skip !== undefined);
+  pairs.sort((a, b) => skipped(a.entry) - skipped(b.entry) || b.sharedActs - a.sharedActs || b.similar - a.similar || a.apart - b.apart || a.show.id - b.show.id);
 
   const showOf = new Map<Entry, StoredShow>();
   const entryOf = new Map<StoredShow, Entry>();
@@ -223,6 +234,11 @@ function compareNight(date: string, entries: Entry[], shows: StoredShow[], input
     const original = tied && showOf.get(tied.entry);
     if (!original) {
       alone.push(show);
+      continue;
+    }
+    // Starts this far apart are an early and a late show, and the feed has only one of them.
+    if (Math.abs(localMinutes(show.event_date, zone) - localMinutes(original.event_date, zone)) >= SAME_SHOW_SPAN_MINUTES) {
+      result.gone.push({ show, date, notes: [`it shares an act with #${original.id} that night, which the feed lists`] });
       continue;
     }
     copies.set(original, [...(copies.get(original) ?? []), show]);
@@ -246,25 +262,32 @@ function matchOf(entry: Entry, show: StoredShow, copies: StoredShow[], zone: str
   const billed = [show, ...copies].flatMap((s) => s.artists);
   const billedNames = billed.map((artist) => artist.name);
   // A feed that joins its acts in one string names each of them all the same.
-  const onBill = (act: string) => billedNames.some((name) => nameKey(name) === nameKey(act)) || onlyNames(act, billedNames);
+  const onBill = (act: string) => billedNames.some((name) => sameOnBill(name, act)) || onlyNames(act, billedNames);
   const everything = ` ${nameKey([listing.event.title ?? "", ...acts].join(" , "))} `;
-  const inFeed = (name: string) => acts.some((act) => nameKey(act) === nameKey(name)) || everything.includes(` ${nameKey(name)} `);
+  const namedInAct = (name: string) => acts.some((act) => sameOnBill(act, name) || ` ${nameKey(act)} `.includes(` ${nameKey(name)} `));
 
   const missing: string[] = [];
+  const joined: string[] = [];
   const differs: string[] = [];
   acts.forEach((act, index) => {
     if (onBill(act)) return;
-    const near = show.artists.find((artist) => !acts.some((a) => nameKey(a) === nameKey(artist.name)) && nearName(act, artist.name));
-    if (near) differs.push(`the feed says "${act}", the show has "${near.name}"`);
+    const near = show.artists.find((artist) => !acts.some((a) => sameOnBill(a, artist.name)) && nearName(act, artist.name));
+    if (near && mayJoinActs(act) && containsName(nameKey(act), nameKey(near.name))) joined.push(act);
+    else if (near) differs.push(`the feed says "${act}", the show has "${near.name}"`);
     // Added acts go last on the bill, which is wrong for the act the feed lists first.
     else if (index === 0) differs.push(`the feed lists "${act}" first, and the show does not have it`);
     else missing.push(act);
   });
   for (const artist of show.artists) {
-    if (!inFeed(artist.name) && !acts.some((act) => nearName(act, artist.name))) differs.push(`the show has "${artist.name}", the feed does not`);
+    if (namedInAct(artist.name) || acts.some((act) => nearName(act, artist.name))) continue;
+    const onlyText = everything.includes(` ${nameKey(artist.name)} `);
+    differs.push(`the show has "${artist.name}", ${onlyText ? "which the feed gives only as event text" : "the feed does not"}`);
   }
 
-  const match: Match = { listing, show, copies, byName: acts.some(onBill), missing, differs };
+  const titled = listing.event.title !== undefined && onBill(listing.event.title);
+  const sharesLead = acts.length > 0 && (onBill(acts[0]) || (show.artists.length > 0 && namedInAct(show.artists[0].name)));
+  const sure = entry.answer?.show !== undefined || titled || (acts.some(onBill) && sharesLead);
+  const match: Match = { listing, show, copies, sure, missing, joined, differs };
   const feed = feedMinutes(listing.event);
   const stored = localMinutes(show.event_date, zone);
   if (feed !== undefined && feed !== stored) {

@@ -9,15 +9,15 @@
  */
 import type { APIClient } from "../api";
 import { artistNameFlags, catalogueArtistLookup, eventWording } from "../artistNameFlags";
-import { searchArtistsByName } from "../duplicates";
-import { SAME_SHOW_SPAN_MINUTES } from "../sameRoomOtherTime";
+import { SAME_SHOW_ACT_SCORE, searchArtistsByName } from "../duplicates";
+import { DATE_ONLY_CLOCK, SAME_SHOW_SPAN_MINUTES } from "../sameRoomOtherTime";
 import { lookup, LookupError, once } from "../lookup";
 import type { SettledAct } from "../settledAct";
-import { dayInZone, resolveShowTimes, type ShowTimes } from "../showTimes";
+import { dayInZone, parseClockTime, resolveShowTimes, type ShowTimes } from "../showTimes";
 import type { AddedAct, ShowChange } from "./changes";
-import { listingActs, listingText, type Comparison, type GoneShow, type Listing, type Match, type StoredShow, type Unmatched } from "./compare";
+import { clockText, listingActs, listingText, type Comparison, type GoneShow, type Listing, type Match, type StoredShow, type Unmatched } from "./compare";
 import type { VenueDecisions } from "./decisions";
-import { artistNameScore, nameKey, NEAR_NAME_SCORE, sameArtistName, straightQuotes } from "./names";
+import { artistNameScore, mayJoinActs, nameKey, nearName, plainName, sameArtistName, sameOnBill } from "./names";
 
 export interface RefreshVenue {
   id: number;
@@ -30,6 +30,8 @@ export interface RefreshVenue {
 export interface NewShow {
   listing: Listing;
   acts: AddedAct[];
+  /** Stored only when the reviewer gave one. */
+  title?: string;
   /** The feed's clocks, unless the reviewer said to ignore them. */
   musicAt?: string;
   doorsAt?: string;
@@ -46,10 +48,13 @@ export interface Question {
 }
 
 export interface StartDifference {
+  key: string;
   date: string;
   show: StoredShow;
   stored: string;
   feed: string;
+  /** The doors time the correction sets too, when it does. */
+  doors?: string;
   /** Why the correction is not in the changes file, when it is not. */
   notProposed?: string;
 }
@@ -62,7 +67,7 @@ export interface RefreshPlan {
   /** Listings that stand for a stored show, skipped ones aside. */
   storedCount: number;
   startDiffers: StartDifference[];
-  differs: { date: string; show: StoredShow; notes: string[] }[];
+  differs: { key: string; date: string; show: StoredShow; notes: string[] }[];
   /** Stored shows the feed calls moved, cancelled or postponed. */
   calledOff: { date: string; show: StoredShow; text: string }[];
   gone: GoneShow[];
@@ -82,14 +87,13 @@ export interface PlanInput {
 
 /** Listings that are usually not a concert. A match is a question, not a refusal: bands use these words too. */
 const NOT_A_CONCERT =
-  /\b(?:private event|karaoke|trivia|bingo|sing-?along|dance party|dj night|drag|burlesque|pride party|wrestling|comedy|comedian|stand-?up|podcast|film|movie|screening|recital|school of rock|rave|zine fest|day pass|closed|holiday hours)\b/i;
-/** What joins two acts in one string, and also stands in plenty of band names. */
-const JOINED_NAMES = /,\s|\s(?:and|&|\+|x)\s/i;
+  /\b(?:private event|karaoke|trivia|bingo|sing-?along|dance party|dj night|drag|burlesque|pride party|wrestling|comedy|comedian|stand-?up|podcast|film|movie|screening|recital|school of rock|\w*(?<![bcgt])rave|zine fest|day pass|closed|holiday hours)\b/i;
 const FESTIVAL = /\b(?:fest|festival)\b/i;
 const CALLED_OFF = /\b(?:moved to|cancell?ed|postponed)\b/i;
 
-/** The hour ph stores a show at when its start is unknown. */
-const PLACEHOLDER_START = "8:00 PM";
+/** The clock of a show stored with no known start. */
+const { hour: placeholderHour, minute: placeholderMinute } = parseClockTime(DATE_ONLY_CLOCK)!;
+const PLACEHOLDER_START = clockText(placeholderHour * 60 + placeholderMinute);
 
 interface Context extends PlanInput {
   settle: (name: string) => Promise<Settled>;
@@ -147,8 +151,12 @@ export async function planRefresh(input: PlanInput): Promise<RefreshPlan> {
  */
 function artistSettler({ client, decisions }: PlanInput, used: Set<string>): (name: string) => Promise<Settled> {
   const search = once((name: string) => lookup(`artist "${name}"`, () => searchArtistsByName(client, name)));
+  const aliasesOf = once(async (id: string): Promise<string[]> => {
+    const { aliases } = await lookup(`the aliases of artist ${id}`, () => client.get<{ aliases?: { alias: string }[] | null }>(`/artists/${id}/aliases`));
+    return (aliases ?? []).map((a) => a.alias);
+  });
   return async (raw) => {
-    const name = straightQuotes(raw);
+    const name = plainName(raw);
     const decided = decisions.artists.get(nameKey(raw))?.answer;
     if (decided !== undefined) used.add(nameKey(raw));
     if (typeof decided === "number") {
@@ -157,7 +165,7 @@ function artistSettler({ client, decisions }: PlanInput, used: Set<string>): (na
     }
     const found = await search(name);
     const same = found.filter((artist) => sameArtistName(artist.name, name));
-    const spelledAlike = same.filter((artist) => straightQuotes(artist.name).toLowerCase() === name.toLowerCase());
+    const spelledAlike = same.filter((artist) => plainName(artist.name).toLowerCase() === name.toLowerCase());
     const [exact, another] = spelledAlike.length > 0 ? spelledAlike : same;
     if (exact && another) {
       return { question: `"${name}" could be "${exact.name}" #${exact.id} or "${another.name}" #${another.id}: which artist is it?` };
@@ -165,12 +173,17 @@ function artistSettler({ client, decisions }: PlanInput, used: Set<string>): (na
     if (exact) return { act: { name: exact.name, id: exact.id }, stored: true };
     if (decided === "new") return { act: { name, new: true }, stored: false };
     const near = found
+      .filter((artist) => nearName(name, artist.name))
       .map((artist) => ({ ...artist, score: artistNameScore(name, artist.name) }))
-      .filter((artist) => artist.score >= NEAR_NAME_SCORE)
       .sort((a, b) => b.score - a.score);
     if (near.length > 0) {
-      const names = near.slice(0, 3).map((a) => `"${a.name}" #${a.id} (${Math.floor(a.score * 100)}%)`);
+      const names = near.slice(0, 3).map((a) => `"${a.name}" #${a.id}`);
       return { question: `"${name}" is not stored; the nearest is ${names.join(", ")}. Is it that artist, or new?` };
+    }
+    // The search also finds artists by alias, and returns only their main names.
+    for (const artist of found) {
+      const alias = (await aliasesOf(String(artist.id))).find((a) => nearName(name, a));
+      if (alias !== undefined) return { question: `"${name}" is not stored, but "${artist.name}" #${artist.id} is also known as "${alias}". Is it that artist, or new?` };
     }
     return { act: { name, new: true }, stored: false };
   };
@@ -188,136 +201,177 @@ async function doubtsAbout(name: string, { isArtist, venue }: Context): Promise<
   );
   if (failure) throw new LookupError(`the names in "${name}"`, failure.cause);
   const doubts = flags.map((flag) => `"${name}": ${flag.detail}`);
-  if (JOINED_NAMES.test(name)) doubts.push(`"${name}" may be several acts`);
+  if (mayJoinActs(name)) doubts.push(`"${name}" may be several acts`);
   return doubts;
+}
+
+/** What a listing says of being called off, or null. "Moved to" this very venue is not. */
+function calledOff(listing: Listing, venue: RefreshVenue): string | null {
+  const everything = [listingText(listing.event), ...listing.event.acts.map((act) => act.name)].join(" | ");
+  const here = nameKey(venue.name).replace(/^the /, "");
+  for (const found of everything.matchAll(new RegExp(CALLED_OFF, "gi"))) {
+    const after = nameKey(everything.slice(found.index + found[0].length)).replace(/^the /, "");
+    if (!(/^moved/i.test(found[0]) && ` ${after} `.startsWith(` ${here} `))) return found[0];
+  }
+  return null;
+}
+
+/** The bill role the feed states for an act, whichever name the reviewer settled on. */
+function statedRole(listing: Listing, name: string): { set_type?: string } {
+  const setType = listing.event.acts.find((act) => nameKey(act.name) === nameKey(name))?.setType;
+  return setType ? { set_type: setType } : {};
+}
+
+/** Whether an act is already among others: the API refuses a bill that has one twice. */
+function isBilled(act: AddedAct, among: { id?: number; name: string }[]): boolean {
+  return among.some((other) => (act.id !== undefined && act.id === other.id) || sameArtistName(act.name, other.name));
 }
 
 async function planNew(unmatched: Unmatched, context: Context, plan: RefreshPlan): Promise<void> {
   const { listing, others, secondOf } = unmatched;
-  const { decisions, settle, stored, zone } = context;
+  const { comparison, decisions, settle, stored, venue, zone } = context;
+  const { event, date } = listing;
   const decision = decisions.listings.get(listing.key);
-  const text = listingText(listing.event);
+  const text = listingText(event);
   const reasons: string[] = [];
 
-  if (decision?.show !== undefined) reasons.push(`show ${decision.show} is not a stored show of ${listing.date} here, or another listing already stands for it`);
+  if (typeof decision?.show === "number") reasons.push(`show ${decision.show} is not a stored show of ${date} here, or another listing already stands for it`);
 
-  const answered = decision?.acts !== undefined;
-  const names = decision?.acts ?? listingActs(listing.event);
+  // Either answer says that this is a show of its own; neither says that it is still on.
+  const confirmed = decision?.acts !== undefined || decision?.show === "new";
+  const names = decision?.acts ?? listingActs(event);
   const acts: AddedAct[] = [];
   for (const [index, name] of names.entries()) {
     const settled = await settle(name);
+    // With no stored artist behind it, a listing's first act is as likely to be the event's name.
+    const unknownLead = index === 0 && !confirmed && !decisions.artists.has(nameKey(name));
     if ("question" in settled) {
       reasons.push(settled.question);
       continue;
     }
-    const setType = answered ? undefined : listing.event.acts.find((act) => nameKey(act.name) === nameKey(name))?.setType;
-    acts.push({ ...settled.act, ...(setType ? { set_type: setType } : {}) });
-    if (settled.stored || answered || decisions.artists.has(nameKey(name))) continue;
-    // With no stored artist behind it, a listing's first act is as likely to be the event's name.
-    if (index === 0) reasons.push(`"${name}" is not a stored artist: is it an act, or the event's name?`);
+    if (isBilled(settled.act, acts)) continue;
+    acts.push({ ...settled.act, ...statedRole(listing, name) });
+    if (settled.stored || decision?.acts !== undefined || decisions.artists.has(nameKey(name))) continue;
+    if (unknownLead) reasons.push(`"${name}" is not a stored artist: is it an act, or the event's name?`);
     reasons.push(...(await doubtsAbout(name, context)));
   }
+  if (names.length === 0) reasons.push("the feed names no act");
+  const off = calledOff(listing, venue);
+  if (off) reasons.push(`the listing says "${off}"`);
 
-  if (!answered) {
-    if (names.length === 0) reasons.push("the feed names no act");
-    const everything = [text, ...listing.event.acts.map((act) => act.name)].join(" ");
-    const off = CALLED_OFF.exec(everything);
-    if (off) reasons.push(`the listing says "${off[0]}"`);
+  if (!confirmed) {
+    const everything = [text, ...event.acts.map((act) => act.name)].join(" ");
     const kind = NOT_A_CONCERT.exec(everything) ?? FESTIVAL.exec(everything);
     if (kind) reasons.push(`the listing says "${kind[0]}": is it a concert?`);
     if (names[0] && eventWording(names[0])) reasons.push(`"${names[0]}" may name a presenter or an event, not an act`);
     if (secondOf) reasons.push(`it shares an act with #${secondOf.id}, which another listing that night stands for: a second show, or one show listed twice?`);
     else for (const other of others) reasons.push(`${describe(other)} is stored that night and not in the feed: is it this show?`);
+    for (const gone of comparison.gone) {
+      if (gone.date !== date && names[0] && gone.show.artists.some((artist) => sameOnBill(artist.name, names[0]))) {
+        reasons.push(`${describe(gone.show)} is stored on ${gone.date} and gone from the feed: did it move to this date?`);
+      }
+    }
   }
 
   // ph batch reads a show that shares an act with a stored one that night as that show, and would put these times on it.
-  const taken = stored.find(
-    (show) =>
-      dayInZone(Date.parse(show.event_date), zone) === listing.date &&
-      show.artists.some((artist) => names.some((name) => artistNameScore(artist.name, name) >= NEAR_NAME_SCORE) || acts.some((act) => act.id === artist.id)),
-  );
-  if (taken && (answered || reasons.length === 0)) reasons.push(`ph batch would take it for ${describe(taken)}; if it is a second show, add it on the site and skip it here`);
-
+  const sharesAct = (bill: { id?: number; name: string }[]) =>
+    bill.some((artist) => [...names, ...acts.map((act) => act.name)].some((name) => artistNameScore(artist.name, name) >= SAME_SHOW_ACT_SCORE) || (artist.id !== undefined && acts.some((act) => act.id === artist.id)));
+  const taken = stored.find((show) => dayInZone(Date.parse(show.event_date), zone) === date && sharesAct(show.artists));
+  if (taken && (confirmed || reasons.length === 0)) reasons.push(`ph batch would take it for ${describe(taken)}; if it is a second show, add it on the site and skip it here`);
   // For the same reason a night's second listing of an act cannot follow the first into the batch.
-  const twin = plan.newShows.find((n) => n.listing.date === listing.date && n.acts.some((a) => names.some((name) => artistNameScore(a.name, name) >= NEAR_NAME_SCORE)));
+  const twin = plan.newShows.find((n) => n.listing.date === date && sharesAct(n.acts));
   if (twin) reasons.push(`it shares an act with the new show "${twin.listing.key}": one show listed twice, or a second show to add on the site?`);
 
-  if (reasons.length > 0) plan.questions.push({ key: listing.key, date: listing.date, text, reasons: [...new Set(reasons)] });
-  else plan.newShows.push({ listing, acts, ...(decisions.ignoreTimes ? {} : { musicAt: listing.event.musicAt, doorsAt: listing.event.doorsAt }) });
+  if (reasons.length > 0) {
+    plan.questions.push({ key: listing.key, date, text, reasons: [...new Set(reasons)] });
+    return;
+  }
+  plan.newShows.push({
+    listing,
+    acts,
+    ...(decision?.title ? { title: decision.title } : {}),
+    ...(decisions.ignoreTimes ? {} : { musicAt: event.musicAt, doorsAt: event.doorsAt }),
+  });
+}
+
+/** Why a start correction would be refused or wrong, or null. */
+function startObjection(match: Match, context: Context, times: StoredTimes | undefined, stated: ShowTimes): string | null {
+  const { show, copies, sure, start } = match;
+  const decided = context.decisions.listings.get(match.listing.key)?.show !== undefined;
+  if (context.decisions.ignoreTimes) return "the decisions file says to ignore this venue's times";
+  if (show.is_cancelled) return "the show is marked cancelled";
+  if (copies.length > 0) return "the show looks stored twice";
+  if (!sure) return "it may be another show";
+  if (stated.musicAt === undefined || !times || !start) return "ph does not store that clock";
+  if (times.music_at && Date.parse(times.music_at) !== Date.parse(times.event_date)) return "the show has a music time of its own";
+  if (times.doors_at && Date.parse(times.doors_at) > Date.parse(stated.musicAt)) return "the stored doors time is after the feed's start";
+  // A start at the placeholder hour with no music time was never a stated one, so any distance from it is fine.
+  const placeholder = start.stored === PLACEHOLDER_START && !times.music_at;
+  if (start.minutesApart >= SAME_SHOW_SPAN_MINUTES && !placeholder && !decided) return `${start.minutesApart} minutes apart: it may be a second show`;
+  return null;
 }
 
 async function planStored(match: Match, context: Context, plan: RefreshPlan): Promise<void> {
-  const { listing, show } = match;
+  const { listing, show, sure } = match;
   const { client, decisions, settle, venue } = context;
-  const { date } = listing;
+  const { key, date } = listing;
+  const { musicAt, doorsAt } = listing.event;
   const text = listingText(listing.event);
-  const decided = decisions.listings.get(listing.key)?.show !== undefined;
 
-  if (CALLED_OFF.test([text, ...listing.event.acts.map((act) => act.name)].join(" "))) {
+  if (calledOff(listing, venue)) {
     plan.calledOff.push({ date, show, text });
     return;
   }
 
   const notes = [...match.differs];
-  if (!match.byName && !decided) notes.unshift(`no act is on both bills${notes.length === 0 ? `; the feed says "${text}"` : ""}`);
-  const change: ShowChange = { show_id: show.id, date, listing: text, bill: show.artists.map((artist) => artist.name) };
+  const reasons: string[] = [];
+  const change: ShowChange = { show_id: show.id, date, event_date: show.event_date, listing: text, bill: show.artists.map((artist) => artist.name) };
+  if (show.is_cancelled) notes.unshift("it is marked cancelled here, and the feed still lists it");
 
   // Only a show known to be this listing takes anything from it. One of two copies does not: which one stays is a person's call.
-  const sure = match.byName || decided;
-  const open = sure && !show.is_cancelled && match.copies.length === 0;
+  const single = !show.is_cancelled && match.copies.length === 0;
+  const open = sure && single;
   if (open) {
-    const reasons: string[] = [];
     const added: AddedAct[] = [];
+    for (const act of match.joined) reasons.push(`the feed's "${act}" seems to name acts the show does not have: which acts are on the bill?`);
     for (const name of match.missing) {
       const settled = await settle(name);
       if ("question" in settled) {
         reasons.push(settled.question);
         continue;
       }
-      if (show.artists.some((artist) => artist.id === settled.act.id)) continue;
-      const doubts = settled.stored || decisions.artists.has(nameKey(name)) || decisions.listings.get(listing.key)?.acts ? [] : await doubtsAbout(name, context);
-      if (doubts.length > 0) {
-        reasons.push(...doubts);
-        continue;
-      }
-      const setType = listing.event.acts.find((act) => nameKey(act.name) === nameKey(name))?.setType;
-      added.push({ ...settled.act, ...(setType ? { set_type: setType } : {}) });
+      if (isBilled(settled.act, [...show.artists, ...added])) continue;
+      if (!settled.stored && !decisions.artists.has(nameKey(name)) && !decisions.listings.get(key)?.acts) reasons.push(...(await doubtsAbout(name, context)));
+      added.push({ ...settled.act, ...statedRole(listing, name) });
     }
-    if (reasons.length > 0) plan.questions.push({ key: listing.key, date, text, showId: show.id, reasons });
     // Acts are added at the end of the bill, so they wait for the unsettled one to keep the feed's order.
-    else if (added.length > 0) change.add_artists = added;
+    if (added.length > 0 && reasons.length === 0) change.add_artists = added;
+  } else {
+    const more = [...match.joined, ...match.missing];
+    if (more.length > 0) notes.push(`the feed also lists ${more.join(", ")}`);
+    if (single) reasons.push(`is it ${describe(show)}, or a new show?`, ...notes.splice(0));
   }
 
-  const { musicAt, doorsAt } = listing.event;
   let times: StoredTimes | undefined;
   let stated: ShowTimes = { refusals: [] };
   if (open && musicAt !== undefined && !decisions.ignoreTimes) {
     times = await lookup(`show ${show.id}`, () => client.get<StoredTimes>(`/shows/${show.id}`));
     stated = resolveShowTimes({ eventDate: date, statedDoors: doorsAt, statedMusic: musicAt, state: venue.state, timezone: venue.timezone ?? undefined });
   }
-  const statedDoors = stated.doorsAt === undefined ? {} : { doors_at: doorsAt };
+  const setsDoors = !times?.doors_at && stated.doorsAt !== undefined ? { doors_at: doorsAt } : {};
 
   if (match.start) {
-    const { stored, feed, minutesApart } = match.start;
-    // A start at the placeholder hour with no music time was never a stated one, so any distance from it is fine.
-    const placeholder = stored === PLACEHOLDER_START && times !== undefined && !times.music_at;
-    let notProposed: string | undefined;
-    if (decisions.ignoreTimes) notProposed = "the decisions file says to ignore this venue's times";
-    else if (show.is_cancelled) notProposed = "the show is cancelled";
-    else if (!sure) notProposed = "no act is on both bills";
-    else if (match.copies.length > 0) notProposed = "the show looks stored twice";
-    else if (stated.musicAt === undefined) notProposed = "ph does not store that clock";
-    else if (minutesApart >= SAME_SHOW_SPAN_MINUTES && !placeholder && !decided) notProposed = `${minutesApart} minutes apart: it may be a second show`;
-    else change.start = { from: show.event_date, from_clock: stored, to: musicAt!, ...statedDoors };
-    plan.startDiffers.push({ date, show, stored, feed, ...(notProposed ? { notProposed } : {}) });
-  } else if (times && stated.musicAt !== undefined) {
-    const fillsMusic = !times.music_at;
-    const fillsDoors = !times.doors_at && stated.doorsAt !== undefined;
-    if (fillsMusic || fillsDoors) change.fill_times = { music_at: musicAt!, ...statedDoors };
+    const { stored, feed } = match.start;
+    const objection = startObjection(match, context, times, stated);
+    if (!objection) change.start = { from: stored, to: musicAt!, ...setsDoors };
+    plan.startDiffers.push({ key, date, show, stored, feed, ...(objection ? { notProposed: objection } : change.start?.doors_at ? { doors: doorsAt } : {}) });
+  } else if (times && stated.musicAt !== undefined && (!times.music_at || setsDoors.doors_at)) {
+    if (times.doors_at && Date.parse(times.doors_at) > Date.parse(stated.musicAt)) notes.push("the stored doors time is after the start");
+    else change.fill_times = { music_at: musicAt!, ...setsDoors };
   }
 
-  if (!open && match.missing.length > 0) notes.push(`the feed also lists ${match.missing.join(", ")}`);
-  if (notes.length > 0) plan.differs.push({ date, show, notes });
+  if (reasons.length > 0) plan.questions.push({ key, date, text, showId: show.id, reasons });
+  if (notes.length > 0) plan.differs.push({ key, date, show, notes });
   if (change.add_artists || change.start || change.fill_times) plan.changes.push(change);
 }
 

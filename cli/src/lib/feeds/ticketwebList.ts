@@ -409,13 +409,18 @@ function billActs(name: string, card: Card): FeedAct[] {
 /** What may stand around the act spans: joining words, a guest marker and punctuation, but no name. */
 const BETWEEN_SPANS = /\b(?:w|with|and|plus|very|special|guests?)\b|[^\p{L}\p{N}]+/giu;
 
+/** Whether a span holds only what joins acts: "with", "&", ",". An act may still be called "@" or "!!!". */
+function isJoiner(text: string): boolean {
+  return /^[\s,&+/|.:\u2013\u2014-]*$/.test(text) || (/[\p{L}\p{N}]/u.test(text) && text.replace(BETWEEN_SPANS, "") === "");
+}
+
 /**
  * The acts .tw-attractions marks with a span each, or undefined when it marks
  * none or prints other words outside the spans: those may be acts too, so the
  * whole text is then read as one line.
  */
 function listedActs(card: Card): string[] | undefined {
-  const names = card.attractionSpans.map(cleanHtmlText).filter((name) => name !== "");
+  const names = card.attractionSpans.map(cleanHtmlText).filter((name) => name !== "" && !isJoiner(name));
   if (names.length === 0) return undefined;
   let outside = cleanHtmlText(card.text.attractions);
   for (const name of names) outside = outside.replace(name, " ");
@@ -424,23 +429,35 @@ function listedActs(card: Card): string[] | undefined {
 
 /**
  * A name that repeats the acts the card also lists one by one ("A, B, C" over
- * spans B and C) is that same list, so its commas separate acts. Any other
- * comma is part of the name.
+ * spans B and C) is that same list, so the listed acts come out of it. The
+ * text between them stays whole: its commas may be part of a name.
  */
 function splitRepeatedList(part: BillPart, listed: string[]): BillPart[] {
   const pieces = part.name.split(/\s*,\s*/).filter((piece) => piece !== "");
-  if (pieces.length < 2 || !pieces.some((piece) => listed.some((name) => sameName(name, piece)))) return [part];
-  return pieces.map((name) => ({ ...part, name }));
+  const isListed = (piece: string) => listed.some((name) => sameName(name, piece));
+  if (pieces.length < 2 || !pieces.some(isListed)) return [part];
+  const names: string[] = [];
+  let open = false;
+  for (const piece of pieces) {
+    if (open && !isListed(piece)) names[names.length - 1] += `, ${piece}`;
+    else names.push(piece);
+    open = !isListed(piece);
+  }
+  return names.map((name) => ({ ...part, name }));
 }
 
 const CLOCK_LABEL = /^(doors|show)\b\s*(?:at\b|@)?\s*:?\s*/i;
+/** The label that ends the text before a clock. */
+const LABEL_BEFORE = /\b(doors|show)\b\s*(?:at\b|@)?\s*:?\s*$/i;
 
 /** The card's clocks by the role the page gives them; see the header. */
 function readTimes(card: Card): { doorsAt?: string; musicAt?: string } {
   const doors = readClock(cleanHtmlText(card.text.doors).replace(CLOCK_LABEL, ""));
   const text = cleanHtmlText(card.text.show);
   const clock = readClock(text.replace(CLOCK_LABEL, ""));
-  const label = CLOCK_LABEL.exec(text) ?? CLOCK_LABEL.exec(cleanHtmlText(card.text.showLine));
+  // The line may print both clocks, so only the label right before this one is its own.
+  const line = cleanHtmlText(card.text.showLine);
+  const label = CLOCK_LABEL.exec(text) ?? LABEL_BEFORE.exec(line.slice(0, Math.max(0, line.lastIndexOf(text))));
   if (label?.[1].toLowerCase() === "doors") return { doorsAt: doors ?? clock };
   return { doorsAt: doors, musicAt: clock };
 }
