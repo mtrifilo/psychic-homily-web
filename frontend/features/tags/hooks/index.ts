@@ -7,7 +7,8 @@
  */
 
 import { useQuery, useMutation, useQueryClient, keepPreviousData, type QueryClient } from '@tanstack/react-query'
-import { apiRequest, API_ENDPOINTS, type ApiError } from '@/lib/api'
+import { apiRequest, API_ENDPOINTS } from '@/lib/api'
+import { getErrorStatus } from '@/lib/errors'
 import { queryKeys } from '@/lib/queryClient'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
 import { buildCitiesParam } from '@/components/filters/cityParams'
@@ -274,7 +275,7 @@ export function useRemoveTagFromEntity() {
           { method: 'DELETE' }
         )
       } catch (error) {
-        if ((error as ApiError).status !== 404) throw error
+        if (getErrorStatus(error) !== 404) throw error
       }
     },
     onSuccess: (_data, { entityType, entityId, tagId }) => {
@@ -290,7 +291,7 @@ export function useRemoveTagFromEntity() {
     },
     onError: (error, { entityType, entityId }) => {
       // Refused: the cached adder that offered the removal is out of date.
-      if ((error as ApiError).status !== 403) return
+      if (getErrorStatus(error) !== 403) return
       void refetchAfterMutation(
         queryClient,
         queryKeys.tags.entityTags(entityType, entityId)
