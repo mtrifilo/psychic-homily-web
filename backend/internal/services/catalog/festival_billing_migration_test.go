@@ -24,7 +24,8 @@ func TestFestivalBillingTierNotStatedMigration(t *testing.T) {
 
 	// The container has every migration applied; step back to the schema
 	// before this one so the rows below look like the ones it will meet. The
-	// later migration on this table goes first, as a real rollback would.
+	// later migrations on these tables go first, as a real rollback would.
+	require.NoError(t, db.Exec(readMigration(t, festivalSetTimeOrderMigration+".down.sql")).Error, "latest down migration")
 	require.NoError(t, db.Exec(readMigration(t, festivalRowPerDayMigration+".down.sql")).Error, "later down migration")
 	require.NoError(t, db.Exec(down).Error, "down migration")
 

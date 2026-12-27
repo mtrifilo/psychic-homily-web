@@ -10,9 +10,8 @@ import {
 import { apiRequest, API_ENDPOINTS } from '@/lib/api'
 import { queryKeys, createInvalidateQueries } from '@/lib/queryClient'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
-import { isAuthError } from '@/lib/errors'
+import { isApiError, isAuthError } from '@/lib/errors'
 import { retryWhileFailed } from '@/lib/retryFailedRead'
-import type { ApiError } from '@/lib/api'
 import type { CalendarFeedClient } from '@/features/shows/types'
 import type {
   CalendarFeedStatusResponse,
@@ -173,9 +172,9 @@ export type EmailCalendarStepsFailure = 'unverified' | 'rate_limited' | 'failed'
 export function emailCalendarStepsFailure(
   error: unknown
 ): EmailCalendarStepsFailure {
-  const code = isAuthError(error)
-    ? error.code
-    : (error as ApiError | null | undefined)?.errorCode
+  let code: string | undefined
+  if (isAuthError(error)) code = error.code
+  else if (isApiError(error)) code = error.errorCode
   if (code === 'EMAIL_VERIFICATION_REQUIRED') return 'unverified'
   if (code === 'CALENDAR_STEPS_RATE_LIMITED_HOURLY') return 'rate_limited'
   return 'failed'

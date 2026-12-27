@@ -7889,7 +7889,7 @@ export interface components {
             day_date?: string;
             /**
              * Format: int64
-             * @description Place in the source's order (0-based); see the festival's lineup_order. Omitted: after the current last act when lineup_order is 'source', else 0.
+             * @description Place in the order the festival's lineup_order names (0-based). Omitted: 0 when lineup_order is 'unknown', else after the current last act, whatever the set_time given.
              * @example 0
              */
             position?: number;
@@ -9995,11 +9995,11 @@ export interface components {
             /** @description Flyer URL */
             flyer_url?: string;
             /**
-             * @description What lineup positions mean: 'source' (the order on the poster or the festival's lineup page) or 'unknown' (no order known; the lineup reads A to Z). Defaults to 'unknown'.
+             * @description What lineup positions mean: 'source' (the order on the poster or the festival's lineup page), 'set_time' (the published set times, earliest to latest within each day) or 'unknown' (no order known; the lineup reads A to Z). Defaults to 'unknown'.
              * @example source
              * @enum {string}
              */
-            lineup_order?: "source" | "unknown";
+            lineup_order?: "source" | "set_time" | "unknown";
             /**
              * @description Location name
              * @example Margaret T. Hance Park
@@ -16639,10 +16639,10 @@ export interface components {
             /** @description Flyer URL */
             flyer_url?: string;
             /**
-             * @description What lineup positions mean: 'source' (the order on the poster or the festival's lineup page) or 'unknown' (no order known; the lineup reads A to Z)
+             * @description What lineup positions mean: 'source' (the order on the poster or the festival's lineup page), 'set_time' (the published set times, earliest to latest within each day) or 'unknown' (no order known; the lineup reads A to Z)
              * @enum {string}
              */
-            lineup_order?: "source" | "unknown";
+            lineup_order?: "source" | "set_time" | "unknown";
             /** @description Location name */
             location_name?: string;
             /** @description Festival name */
@@ -16748,7 +16748,7 @@ export interface components {
             day_date?: string;
             /**
              * Format: int64
-             * @description Place in the source's order (0-based)
+             * @description Place in the order the festival's lineup_order names (0-based)
              */
             position?: number;
             /** @description Set time (HH:MM:SS) */

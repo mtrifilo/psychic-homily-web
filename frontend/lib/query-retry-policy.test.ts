@@ -9,6 +9,7 @@ import {
   queryRetryDelay,
   shouldRetryQuery,
 } from './query-retry-policy'
+import { ApiError } from '@/lib/errors'
 
 /**
  * The rate-limit schedule is exercised through `queryRetryDelay` rather than
@@ -19,7 +20,7 @@ import {
 const rateLimitDelay = queryRetryDelay
 
 const httpError = (status: number, retryAfter?: number) =>
-  Object.assign(new Error(`HTTP ${status}`), { status, retryAfter })
+  new ApiError(`HTTP ${status}`, { status, retryAfter })
 
 /** An attempt far enough out that the curve exceeds the per-attempt ceiling. */
 const SATURATED_ATTEMPT = 10
