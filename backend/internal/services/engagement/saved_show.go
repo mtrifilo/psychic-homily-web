@@ -348,6 +348,7 @@ func (s *SavedShowService) buildShowResponse(show *catalogm.Show, artistsByShow 
 		AgeRequirement:    show.AgeRequirement,
 		Description:       show.Description,
 		TicketURL:         show.TicketURL,
+		ShowTicketLink:    show.ShowsTicketLink(),
 		Status:            string(show.Status),
 		SubmittedBy:       show.SubmittedBy,
 		RejectionReason:   show.RejectionReason,

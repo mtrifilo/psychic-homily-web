@@ -2,7 +2,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ShowCard } from './ShowCard'
+import { countVisitorAction } from '@/lib/analytics/visitorActions'
 import type { ShowResponse, ArtistResponse } from '../types'
+
+vi.mock('@/lib/analytics/visitorActions', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/analytics/visitorActions')>()),
+  countVisitorAction: vi.fn(),
+}))
 
 // Mock AuthContext.
 // Return type widened so individual tests can override `user`/`isAuthenticated`
@@ -514,13 +520,14 @@ describe('ShowCard', () => {
             id: 1,
             name: 'Band',
             is_headliner: true,
-            socials: { bandcamp: 'https://band.bandcamp.com' },
+            bandcamp_embed_url: 'https://band.bandcamp.com/album/x',
           }),
         ],
       })
       render(<ShowCard show={show} isAdmin={false} />)
 
       expect(screen.queryByTestId('music-embed')).not.toBeInTheDocument()
+      vi.mocked(countVisitorAction).mockClear()
 
       await user.click(
         screen.getByRole('button', { name: /discover artist music/i })
@@ -531,6 +538,7 @@ describe('ShowCard', () => {
         screen.getByRole('button', { name: /hide artist music/i })
       )
       expect(screen.queryByTestId('music-embed')).not.toBeInTheDocument()
+      expect(vi.mocked(countVisitorAction).mock.calls).toEqual([['music_play']])
     })
 
     // The expanded card prints the act's home city right beside the SHOW's

@@ -635,7 +635,7 @@ func findVenueByName(database *gorm.DB, name string) *catalogm.Venue {
 
 func createMinimalArtist(database *gorm.DB, name string) (uint, error) {
 	// Single artist write path (PSY-1254).
-	artist, _, err := catalog.FindOrCreateArtistTx(database, name, nil)
+	artist, _, err := catalog.FindOrCreateBillArtistTx(database, name, nil)
 	if err != nil {
 		return 0, fmt.Errorf("failed to create artist: %w", err)
 	}

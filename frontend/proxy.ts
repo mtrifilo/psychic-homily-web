@@ -51,7 +51,7 @@ import {
  * How the 404 is produced
  * ------------------------
  * We `rewrite` to a synthetic path that matches NO route. Next's routing layer
- * returns HTTP 404 for an unmatched path and renders `app/not-found.tsx` — the
+ * returns HTTP 404 for an unmatched path and renders `app/global-not-found.tsx` — the
  * SAME mechanism that already correctly 404s for `/this-route-does-not-exist`
  * (a no-route-match 404 is resolved before any render/stream, so it is NOT
  * subject to the streaming-commits-200 trap that breaks page-level
@@ -323,7 +323,7 @@ export const VENUE_ARCHIVE_MAX_YEAR = 9999
 
 /**
  * Returns the global 404 rewrite response (status 404 + render
- * `app/not-found.tsx` via the unmatched synthetic path).
+ * `app/global-not-found.tsx` via the unmatched synthetic path).
  */
 function notFoundResponse(request: NextRequest): NextResponse {
   return NextResponse.rewrite(new URL(NOT_FOUND_REWRITE_PATH, request.url), {
@@ -621,8 +621,8 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
 
   // The probe of a family that keeps former slugs answers a former slug (one
   // the entity no longer answers at, after a slug change or a merge) with the
-  // entity's current slug; a live slug, and every other family, gets no header
-  // and is canonical as requested.
+  // entity's current slug; a live slug gets no header and is canonical as
+  // requested.
   return existenceCheck(request, buildCheckUrl(slug), {
     requireApiAuthoredNotFound: false,
     canonicalPath: formerSlugCanonicalPath(

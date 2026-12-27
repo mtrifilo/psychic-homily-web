@@ -16,6 +16,7 @@ import { waitForSession } from './sessionSignal'
 import { localSignInLink, ROLE_ACCOUNTS, stageSignInLink, type Minter, type SignedInRole } from './signin'
 import type { Role, Step } from './steps'
 import { isProductionHost, PRODUCTION_DOMAIN, STAGE_HOSTS, type Target } from './targets'
+import { hasStrayPlace, pinLocation, TEST_LOCATION_OPTIONS } from './testLocation'
 
 export type Theme = 'light' | 'dark'
 export type ViewportWidth = 1440 | 390
@@ -90,6 +91,8 @@ export interface RunFacts {
   invariants: Invariant[]
   screenshots: string[]
   addressesMasked: number
+  /** The page placed the visitor somewhere other than the test location; such evidence is never published. */
+  strayPlace: boolean
   video: string | null
   error: string | null
 }
@@ -150,6 +153,22 @@ async function blockProduction(context: BrowserContext, onProduction: (host: str
   )
 }
 
+/**
+ * The only way the driver creates a context: at the test location, before any
+ * page can load. The sign-in context needs it too, because what the app saves
+ * there is carried into the evidence runs.
+ */
+async function openContext(browser: Browser, options: BrowserContextOptions): Promise<BrowserContext> {
+  const context = await browser.newContext({ ...options, ...TEST_LOCATION_OPTIONS, serviceWorkers: 'block' })
+  try {
+    await pinLocation(context)
+  } catch (err) {
+    await closeQuietly(context)
+    throw err
+  }
+  return context
+}
+
 async function closeQuietly(context: BrowserContext): Promise<void> {
   await withDeadline(context.close(), CLOSE_TIMEOUT_MS, 'closing a browser context').catch(() => {})
 }
@@ -162,7 +181,7 @@ async function closeQuietly(context: BrowserContext): Promise<void> {
  */
 async function bootstrap(browser: Browser, role: Role, opts: SessionOptions, signal: AbortSignal): Promise<StorageState> {
   const { target, redactor } = opts
-  const context = await browser.newContext({ serviceWorkers: 'block' })
+  const context = await openContext(browser, {})
   let challenged = false
   context.on('response', response => {
     if (response.request().isNavigationRequest() && isFirewallChallenge(response.status(), response.headers())) challenged = true
@@ -296,6 +315,8 @@ async function landmarks(state: SequenceState): Promise<Landmark[]> {
       ]
     })
   })
+  // Read whole: a cut line no longer matches.
+  if (found.some(l => hasStrayPlace(l.text))) state.onStrayPlace()
   return found.map(l => ({ ...l, name: state.redactor.clip(l.name, 200), text: state.redactor.clip(l.text, LANDMARK_TEXT_MAX) }))
 }
 
@@ -316,15 +337,19 @@ export interface Observations {
   /** undefined: no page loaded; null: the session signal appeared; else why not. */
   unsettled: string | null | undefined
   lastDocumentStatus: number | undefined
+  /** The status a goto step named for the last document; undefined when it named none. */
+  expectedDocumentStatus: number | undefined
   clientNavigationErrors: number
   bypassHeaderRequests: number
   productionNavigation: boolean
+  strayPlace: boolean
   /** null when the end screenshot was taken, else why not. */
   endShotProblem: string | null
 }
 
 export function buildInvariants(o: Observations): Invariant[] {
   const status = o.lastDocumentStatus
+  const expected = o.expectedDocumentStatus
   return [
     { name: `not ${FIREWALL_CHALLENGE}`, pass: !o.firewallChallenged },
     {
@@ -333,8 +358,8 @@ export function buildInvariants(o: Observations): Invariant[] {
       detail: o.unsettled === undefined ? 'no page was loaded' : (o.unsettled ?? undefined),
     },
     {
-      name: 'the last full page load answered 2xx',
-      pass: status !== undefined && status >= 200 && status < 300,
+      name: `the last full page load answered ${expected ?? '2xx'}`,
+      pass: expected !== undefined ? status === expected : status !== undefined && status >= 200 && status < 300,
       detail: status === undefined ? 'no document was loaded' : `status ${status}`,
     },
     {
@@ -344,6 +369,7 @@ export function buildInvariants(o: Observations): Invariant[] {
     },
     { name: 'no page request carried the bypass header', pass: o.bypassHeaderRequests === 0, detail: `${o.bypassHeaderRequests} request(s)` },
     { name: 'the page never navigated to production', pass: !o.productionNavigation },
+    { name: 'the page placed the visitor nowhere but the test location', pass: !o.strayPlace },
     { name: 'the end screenshot was taken', pass: o.endShotProblem === null, detail: o.endShotProblem ?? undefined },
   ]
 }
@@ -361,11 +387,10 @@ async function runOne(
   const videoDir = join(opts.outDir, '.video-' + prefix)
   const facts = emptyFacts(spec, null)
   const viewport = VIEWPORTS[spec.width]
-  const context = await browser.newContext({
+  const context = await openContext(browser, {
     ...viewport,
     storageState: storage,
     colorScheme: spec.theme,
-    serviceWorkers: 'block',
     recordVideo: opts.video ? { dir: videoDir, size: viewport.viewport! } : undefined,
   })
   let productionNavigation = false
@@ -374,6 +399,9 @@ async function runOne(
   const blocked = new Set<string>()
   const rateLimited = new Map<string, number>()
   let unsettled: string | null | undefined
+  // Which document a goto step named a status for, by its place in
+  // facts.documents: a later load by a click or Back is held to 2xx again.
+  let expectedDocument: { count: number; status: number } | undefined
   try {
     await context.addInitScript(installAddressMask)
     await context.addInitScript(
@@ -397,8 +425,11 @@ async function runOne(
         facts.consoleErrors.push(redactor.clip(msg.text(), 500))
       }
     })
+    const pageErrors: string[] = []
     page.on('pageerror', err => {
-      if (facts.consoleErrors.length < MAX_CONSOLE_ERRORS) facts.consoleErrors.push(redactor.clip(`uncaught: ${err.message}`, 500))
+      const message = redactor.clip(err.message, 500)
+      pageErrors.push(message)
+      if (facts.consoleErrors.length < MAX_CONSOLE_ERRORS) facts.consoleErrors.push(`uncaught: ${message}`)
     })
     page.on('response', response => {
       const request = response.request()
@@ -424,6 +455,9 @@ async function runOne(
       prefix,
       screenshots: facts.screenshots,
       addressesMasked: 0,
+      onStrayPlace: () => {
+        facts.strayPlace = true
+      },
       results: facts.steps,
       saved: new Map(),
       defaultTimeoutMs: opts.stepTimeoutMs,
@@ -432,6 +466,10 @@ async function runOne(
       pace: () => pacer.wait(),
       afterFirstLoad: async () => {
         unsettled = await waitForSession(page, spec.role, undefined, () => signal.aborted)
+      },
+      pageErrors,
+      onExpectedStatus: status => {
+        expectedDocument = { count: facts.documents.length, status }
       },
       aborted: () => signal.aborted,
     }
@@ -456,9 +494,11 @@ async function runOne(
       firewallChallenged: facts.firewallChallenged,
       unsettled,
       lastDocumentStatus: facts.documents.at(-1)?.status,
+      expectedDocumentStatus: expectedDocument?.count === facts.documents.length ? expectedDocument.status : undefined,
       clientNavigationErrors,
       bypassHeaderRequests,
       productionNavigation,
+      strayPlace: facts.strayPlace,
       endShotProblem,
     })
     facts.pass = stepsPassed && facts.invariants.every(i => i.pass)
@@ -467,7 +507,8 @@ async function runOne(
     facts.rateLimited = [...rateLimited].map(([url, count]) => ({ url, count }))
     const video = page.video()
     await closeQuietly(context)
-    if (video) {
+    // A video cannot be checked frame by frame, so a stray run keeps none.
+    if (video && !facts.strayPlace) {
       const file = `${prefix}.webm`
       renameSync(await video.path(), join(opts.outDir, file))
       facts.video = file
@@ -576,6 +617,7 @@ export function emptyFacts(spec: RunSpec, error: string | null): RunFacts {
     invariants: [],
     screenshots: [],
     addressesMasked: 0,
+    strayPlace: false,
     video: null,
     error,
   }

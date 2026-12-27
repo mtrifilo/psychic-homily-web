@@ -65,9 +65,9 @@ func NewTagHandler(
 
 type ListTagsRequest struct {
 	Category string `query:"category" required:"false" doc:"Filter by category (genre, locale, other, crew)"`
-	Search   string `query:"search" required:"false" maxLength:"200" doc:"Search tags by name"`
+	Search   string `query:"search" required:"false" maxLength:"200" doc:"Search tag names and aliases, ignoring spacing and punctuation"`
 	ParentID uint   `query:"parent_id" required:"false" doc:"Filter by parent tag ID"`
-	Sort     string `query:"sort" required:"false" doc:"Sort by: usage, name, created (default: usage)"`
+	Sort     string `query:"sort" required:"false" doc:"Sort by: usage, name, created (default: usage). With a search, closer matches come first."`
 	Limit    int    `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Max results (default 50)" example:"50"`
 	Offset   int    `query:"offset" required:"false" minimum:"0" doc:"Offset for pagination" example:"0"`
 	// EntityType scopes the per-tag usage_count in the response to a single
@@ -75,7 +75,7 @@ type ListTagsRequest struct {
 	// next to each chip reflects "tags applied to <this entity type>" rather
 	// than the global cross-entity total. The /tags browse page omits this
 	// param to keep the global count.
-	EntityType string `query:"entity_type" required:"false" doc:"Scope usage_count to a single entity type (artist, release, label, show, venue, festival)"`
+	EntityType string `query:"entity_type" required:"false" doc:"Scope usage_count to a single entity type (artist, release, label, show, venue, festival). For show, only upcoming shows are counted."`
 	// Cities scopes the show facet count to the active /shows city filter
 	// (PSY-982). Pipe-delimited "City,ST|City,ST" pairs, same wire format as
 	// /shows/upcoming. Honoured only when entity_type=show so the facet count
@@ -418,10 +418,9 @@ func (h *TagHandler) AddTagToEntityHandler(ctx context.Context, req *AddTagToEnt
 
 	_, err = h.tagService.AddTagToEntity(req.Body.TagID, req.Body.TagName, req.EntityType, uint(entityID), user.ID, req.Body.Category)
 	if err != nil {
-		// PSY-354: AddTagToEntity returns a CollectionError when the
-		// per-collection cap is hit. Check the collection-domain mapping
-		// first so the 400 reaches the caller; otherwise fall through to
-		// the tag-domain mapping.
+		// A CollectionError is a collection's edit rule or its tag cap refusing.
+		// A collection the caller may not see is a TagError, like every refusal
+		// about the tag. Anything else is a 500.
 		if mapped := shared.MapCollectionError(err); mapped != nil {
 			return nil, mapped
 		}
@@ -1248,8 +1247,12 @@ func buildTagResponse(tag *catalogm.Tag) *contracts.TagResponse {
 		resp.ParentName = tag.Parent.Name
 	}
 
-	if tag.CreatedBy != nil && tag.CreatedBy.Username != nil && *tag.CreatedBy.Username != "" {
-		resp.CreatedByUsername = tag.CreatedBy.Username
+	resp.CreatedByUserID = nil
+	if creator := servicesshared.PublicTagCreator(tag); creator != nil {
+		resp.CreatedByUserID = &creator.ID
+		if creator.Username != nil && *creator.Username != "" {
+			resp.CreatedByUsername = creator.Username
+		}
 	}
 
 	if len(tag.Aliases) > 0 {

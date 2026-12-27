@@ -1,5 +1,5 @@
 import { STALE_VALUE_CODE } from '@/features/contributions/staleValueConflict'
-import type { ApiError } from '@/lib/api'
+import { ApiError } from '@/lib/errors'
 
 /**
  * The rejection `apiRequest` produces from a stale-value 409: `details` is the
@@ -15,13 +15,13 @@ export function stubStaleValueConflict(
   currentValues: Record<string, unknown>,
   message = 'This field has changed since you loaded the form.'
 ): ApiError {
-  const error: ApiError = new Error(message)
-  error.status = 409
-  error.details = [
-    {
-      message,
-      value: { code: STALE_VALUE_CODE, current_values: currentValues },
-    },
-  ]
-  return error
+  return new ApiError(message, {
+    status: 409,
+    details: [
+      {
+        message,
+        value: { code: STALE_VALUE_CODE, current_values: currentValues },
+      },
+    ],
+  })
 }

@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { CommentCard } from './CommentCard'
 import type { Comment } from '../types'
+import { ApiError } from '@/lib/errors'
 
 const mockAuthContext = vi.fn()
 
@@ -393,10 +394,7 @@ describe('CommentCard — reply rate-limit banner (PSY-589)', () => {
   }
 
   it('renders inline 429 banner with the server message when reply mutation rate-limits', () => {
-    const err = Object.assign(
-      new Error('please wait 60 seconds between comments on the same entity'),
-      { status: 429, retryAfter: 60 }
-    )
+    const err = new ApiError('please wait 60 seconds between comments on the same entity', { status: 429, retryAfter: 60 })
     mockUseReplyToComment.mockReturnValue({
       mutate: vi.fn(),
       isPending: false,
@@ -510,7 +508,7 @@ describe('CommentCard — mutation error surfacing (PSY-608)', () => {
     // called — emulates the rollback path. The auto-dismiss banner reads from
     // the shared useAutoDismissBanner value (PSY-958), so a synchronous
     // onError populates it before the next render.
-    const voteError = Object.assign(new Error('rate limited'), {
+    const voteError = new ApiError('rate limited', {
       status: 429,
       retryAfter: 60,
     })
