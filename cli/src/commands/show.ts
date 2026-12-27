@@ -14,7 +14,7 @@ import type { SetType } from "../lib/setType";
 import { printable } from "../lib/radio";
 import { nameKey } from "../lib/refresh/names";
 import { isSettled, resolveSettledAct, settledActProblem } from "../lib/settledAct";
-import { findOrCreateAct, isPlaceholderArtistName } from "../lib/placeholderArtists";
+import { isPlaceholderArtistName, placeholderCreator } from "../lib/placeholderArtists";
 
 /** Show artist entry from the input JSON. */
 export interface ShowArtistInput {
@@ -514,6 +514,7 @@ export async function addArtistsToShow(
   const created: string[] = [];
 
   // Add new artists
+  const createPlaceholder = placeholderCreator(client, resolveArtistId);
   for (const r of resolutions) {
     if (!r.resolved && r.input.new) {
       if (newNames.has(nameKey(r.input.name))) {
@@ -531,7 +532,7 @@ export async function addArtistsToShow(
     }
     if (!r.resolved && isPlaceholderArtistName(r.input.name)) {
       try {
-        r.resolved = await findOrCreateAct(client, r.input.name, resolveArtistId);
+        r.resolved = await createPlaceholder(r.input.name);
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
         display.error(`  Failed to create "${r.input.name}": ${message}`);

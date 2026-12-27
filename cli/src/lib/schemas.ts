@@ -168,6 +168,14 @@ function requireState(data: Record<string, unknown>, errors: ValidationError[], 
 
 const US_COUNTRY = /^(us|usa|u\.s\.(a\.)?|(the )?united states( of america)?)$/i;
 
+/** Each entry of a list of artists must be a name or an object with one, never blank. */
+function checkArtistNames(list: unknown[], errors: ValidationError[], message: string): void {
+  list.forEach((entry, index) => {
+    if (isNonEmptyString(entry) || isNonEmptyString((entry as Record<string, unknown> | null)?.name)) return;
+    errors.push({ field: `artists[${index}]`, message });
+  });
+}
+
 /** Tags are read outside the per-item error handling, so a malformed one must fail its item here. */
 function checkTags(data: Record<string, unknown>, errors: ValidationError[]): void {
   checkNamedList(data, "tags", errors, { bareNames: true });
@@ -307,6 +315,8 @@ export function validateRelease(data: unknown): ValidationResult {
 
   if (!isNonEmptyArray(d.artists)) {
     errors.push({ field: "artists", message: "At least one artist is required" });
+  } else {
+    checkArtistNames(d.artists as unknown[], errors, "must be a name or an object with a name");
   }
 
   const links = d.external_links || undefined;
@@ -340,19 +350,7 @@ export function validateLabel(data: unknown): ValidationResult {
     if (!Array.isArray(d.artists)) {
       errors.push({ field: "artists", message: "artists must be an array" });
     } else {
-      d.artists.forEach((entry, idx) => {
-        const okString = typeof entry === "string" && entry.trim().length > 0;
-        const okObject =
-          !!entry &&
-          typeof entry === "object" &&
-          isNonEmptyString((entry as Record<string, unknown>).name);
-        if (!okString && !okObject) {
-          errors.push({
-            field: `artists[${idx}]`,
-            message: "each roster entry must be a name string or an object with a name",
-          });
-        }
-      });
+      checkArtistNames(d.artists, errors, "each roster entry must be a name string or an object with a name");
     }
   }
 
