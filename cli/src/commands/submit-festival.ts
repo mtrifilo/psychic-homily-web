@@ -160,7 +160,7 @@ async function planMarks(
 
   let lineup: LineupEntry[] = [];
   if (festivalId === undefined) {
-    marks.edition = input.cancelled_source_url ?? undefined;
+    marks.edition = input.cancelled_source_url?.trim();
     marks.days = input.cancelled_days ?? [];
   } else {
     await planStoredMarks(client, festivalId, input, marks);
@@ -185,7 +185,13 @@ async function planStoredMarks(
 ): Promise<void> {
   const stored = await resolveFestival(client, String(festivalId));
   if (!stored) throw new Error(`festival ${festivalId} not found`);
-  if (stored.series_slug !== input.series_slug || stored.edition_year !== Number(input.edition_year)) {
+  if (stored.edition_year === Number(input.edition_year) && stored.series_slug !== input.series_slug) {
+    throw new Error(
+      `the closest stored festival of that year is "${stored.name}", with series_slug "${stored.series_slug}", so nothing ` +
+        "was written. If it is the same festival, use that series_slug. If not, create this one in the admin form",
+    );
+  }
+  if (stored.edition_year !== Number(input.edition_year)) {
     throw new Error(
       `the closest stored festival is another edition, "${stored.name}" (${stored.series_slug} ${stored.edition_year}), ` +
         "so nothing was written. Do not remove the marks to get past this: the lineup would go to that edition. " +
@@ -204,7 +210,7 @@ async function planStoredMarks(
     if (stored.status === "cancelled" && stored.cancelled_source_url) {
       keepsSource(`"${stored.name}"`, stored.cancelled_source_url, input.cancelled_source_url);
     } else {
-      marks.edition = input.cancelled_source_url;
+      marks.edition = input.cancelled_source_url.trim();
     }
   }
   for (const day of input.cancelled_days ?? []) {
@@ -234,7 +240,7 @@ async function cancelDays(client: APIClient, festivalId: number, days: Cancelled
   const results: CancelledDayResult[] = [];
   for (const { day_date: day, source_url } of days) {
     try {
-      await client.put(`/festivals/${festivalId}/cancelled-days/${day}`, { source_url });
+      await client.put(`/festivals/${festivalId}/cancelled-days/${day}`, { source_url: source_url.trim() });
       display.success(`  Marked cancelled: ${day}`);
       results.push({ day, action: "marked" });
     } catch (err) {

@@ -179,11 +179,11 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
     name or from what you know about it.
 17. **Festival cancellations: only with a cited source, never inferred.** Mark an
     act, a day or a whole edition as cancelled ONLY when the source says in words
-    that it was cancelled (or did not play, or did not take place) AND you have
-    were given, beside the image, the full `http(s)` URL of the page that says so.
-    A URL printed in the image is not a source: nobody has read that page. Never
-    build or guess a URL. With no source page, add no mark. An act missing from a later poster, a
-    crossed-out name, or an old date is not a cancellation.
+    that it was cancelled (or did not play, or did not take place) AND you were
+    given, beside the image, the full `http(s)` URL of the page that says so. A
+    URL printed in the image is not a source: nobody has read that page. Never
+    build or guess a URL. With no source page, add no mark. An act missing from a
+    later poster, a crossed-out name, or an old date is not a cancellation.
     - An act: keep it in the festival's `artists` in its place, with
       `"cancelled_source_url": "https://..."`.
     - A whole day: `"cancelled_days": [{"day_date": "YYYY-MM-DD", "source_url":

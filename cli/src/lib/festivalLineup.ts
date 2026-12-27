@@ -106,7 +106,7 @@ export function lineupEntryBody(
   if (input.day_date) body.day_date = input.day_date;
   if (input.stage) body.stage = input.stage;
   if (input.set_time) body.set_time = input.set_time;
-  if (input.cancelled_source_url) body.cancelled_source_url = input.cancelled_source_url;
+  if (input.cancelled_source_url) body.cancelled_source_url = input.cancelled_source_url.trim();
   return body;
 }
 

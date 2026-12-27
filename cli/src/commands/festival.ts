@@ -156,7 +156,7 @@ export async function markListedAct(
   );
   if (!row) throw new Error("not marked cancelled: the lineup lists this act by day, so its entry needs a day_date");
   if (row.cancelled_source_url) return;
-  await client.put(lineupEntryPath(festivalId, row.id), { cancelled_source_url: source });
+  await client.put(lineupEntryPath(festivalId, row.id), { cancelled_source_url: source.trim() });
   display.success(`  Marked cancelled: ${actMark(row.artist_name, row.day_date, source)}`);
 }
 
@@ -316,6 +316,7 @@ export async function linkArtistsToFestival(
 
   // --- Step 4: Get existing artists (for replace mode preview) ---
   let existingArtists: LineupEntry[] = [];
+  let superseded: LineupEntry[] = [];
   if (options.replace) {
     try {
       existingArtists = await getFestivalArtists(client, festival.id);
@@ -340,7 +341,8 @@ export async function linkArtistsToFestival(
       return [{ name: festival.name, action: "error", error: message }];
     }
 
-    const homeless = carryActMarks(existingArtists, resolutions);
+    const { homeless, superseded: replaced } = carryActMarks(existingArtists, resolutions);
+    superseded = replaced;
     if (homeless.length > 0) {
       const marks = homeless.map((e) => actMark(e.artist_name, e.day_date, e.cancelled_source_url));
       const message =
@@ -425,6 +427,12 @@ export async function linkArtistsToFestival(
     }
   });
   for (const note of marks.kept) display.warn(note);
+  for (const row of superseded) {
+    display.warn(
+      "The days this input marks replace a stored mark with no day: " +
+        actMark(row.artist_name, null, row.cancelled_source_url),
+    );
+  }
 
   if (festival.lineup_order === "set_time") {
     const placedByApi = resolutions

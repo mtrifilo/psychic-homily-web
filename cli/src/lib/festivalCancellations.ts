@@ -13,8 +13,9 @@ import { isPlaceholderArtistName } from "./placeholderArtists";
  * ones go when a lineup is replaced. An act, a day and the whole edition are
  * marked apart, and each mark is the URL of the page that says so. Input only
  * adds marks: a stored one keeps its source, and leaving it out never removes
- * it. `ph festival cancel` and `uncancel` change stored marks, and an act's goes
- * with its lineup row when `ph festival unlink-artist` removes that.
+ * it. `ph festival cancel` and `uncancel` change stored marks. Two other writes
+ * remove one, and print it: `ph festival unlink-artist` with the act's row, and
+ * a replace whose input says which days of the act an undated mark is about.
  */
 
 /** One cancelled day of a festival. */
@@ -107,6 +108,12 @@ export interface ActMarkPlan {
   notFound: string[];
 }
 
+/** Whether two names differ at most in case. A match score also passes over accents, which can tell two acts apart. */
+function isSameName(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((name) => name.normalize("NFC").trim().toLowerCase());
+  return x === y;
+}
+
 /**
  * Plans the act marks in the input against the rows that are in the lineup
  * already. A mark goes only to an act whose name matches exactly: on a near
@@ -126,8 +133,11 @@ export function planActMarks(entries: readonly ActEntry[], stored: readonly Line
       (isPlaceholderArtistName(input.name) ? plan.add : plan.notFound).push(mark);
       continue;
     }
-    if (resolved && resolved.confidence < 1) {
-      plan.problems.push(`${mark}: the closest artist is "${resolved.name}". Use the exact name to mark an act cancelled`);
+    if (resolved && !isSameName(resolved.name, input.name)) {
+      plan.problems.push(
+        `${mark}: the closest artist is "${resolved.name}". If that is the act, use that name. ` +
+          'If not, create the artist first with "ph submit artist --force"',
+      );
       continue;
     }
     const rows = stored.filter((row) => isRowOfAct(row, resolved?.id, input.name));
@@ -147,26 +157,35 @@ export function planActMarks(entries: readonly ActEntry[], stored: readonly Line
 
 /**
  * Puts the marks of the stored rows onto the entries that replace them, changing
- * `entries`, and returns the rows whose mark has nowhere to go. A mark goes to
- * the act's entry for the same day, where it keeps its source. One with no known
- * day goes to every entry of the act, unless the input marks some of them: it
- * then says itself which days were cancelled.
+ * `entries`. A mark goes to the act's entry for the same day, where it keeps its
+ * source. One with no known day goes to every entry of the act, unless the input
+ * marks some of them: it then says itself which days were cancelled, and the
+ * stored mark is `superseded`. A row whose mark has nowhere to go is `homeless`.
  */
-export function carryActMarks(stored: readonly LineupEntry[], entries: ActEntry[]): LineupEntry[] {
-  return stored.filter((row) => {
-    if (!row.cancelled_source_url) return false;
+export function carryActMarks(
+  stored: readonly LineupEntry[],
+  entries: ActEntry[],
+): { homeless: LineupEntry[]; superseded: LineupEntry[] } {
+  const homeless: LineupEntry[] = [];
+  const superseded: LineupEntry[] = [];
+  for (const row of stored) {
+    if (!row.cancelled_source_url) continue;
     const ofAct = entries.filter(
       ({ input, resolved }) => (input.text_only || resolved) && isRowOfAct(row, resolved?.id, input.name),
     );
     const daysStated = !row.day_date && ofAct.some((e) => e.input.day_date && e.input.cancelled_source_url && !e.carriedMark);
-    if (daysStated) return false;
+    if (daysStated) {
+      superseded.push(row);
+      continue;
+    }
     const replacements = ofAct.filter(({ input }) => !row.day_date || input.day_date === row.day_date);
     for (const entry of replacements) {
       entry.input = { ...entry.input, cancelled_source_url: row.cancelled_source_url };
       entry.carriedMark = true;
     }
-    return replacements.length === 0;
-  });
+    if (replacements.length === 0) homeless.push(row);
+  }
+  return { homeless, superseded };
 }
 
 /** The note for a mark in the input whose stored one has another source. */

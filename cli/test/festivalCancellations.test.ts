@@ -10,7 +10,7 @@ const ENV = { url: "http://localhost:8080", token: "phk_test_token" };
 const SOURCE = "https://example.com/news/cancelled";
 const OTHER = "https://example.com/news/other";
 
-const ARTISTS: Record<number, string> = { 10: "Khruangbin", 20: "Japanese Breakfast", 30: "Pavement" };
+const ARTISTS: Record<number, string> = { 7: "Zoe", 10: "Khruangbin", 20: "Japanese Breakfast", 30: "Pavement" };
 
 interface Row {
   id: number;
@@ -270,14 +270,44 @@ describe("ph submit festival", () => {
       }),
     );
     expect(stored).toEqual(before);
+    for (const what of ['"M3F Fest 2026"', "2026-03-07", '"Khruangbin"']) {
+      expect(output()).toContain(`stored source kept: ${what}: ${SOURCE}`);
+    }
   });
 
-  test.each([{ edition_year: 2025 }, { series_slug: "other" }])(
-    "marks never land on another edition matched by name: %p",
-    async (other: Partial<Stored>) => {
+  test("refuses the last standing day before it writes anything", async () => {
+    store({ cancelled_days: ["2026-03-06", "2026-03-07"].map((day_date) => ({ day_date, source_url: SOURCE })) });
+    const [result] = await submit(
+      festival({ website: "https://example.com", cancelled_days: [{ day_date: "2026-03-08", source_url: SOURCE }] }),
+    );
+    expect(result.error).toContain("every day");
+    expect(writes).toEqual([]);
+  });
+
+  test("sends a source without the invisible characters around it", async () => {
+    const pasted = `\ufeff${SOURCE} `;
+    await submit(
+      festival({
+        status: "cancelled",
+        cancelled_source_url: pasted,
+        cancelled_days: [{ day_date: "2026-03-07", source_url: pasted }],
+        artists: [{ name: "Khruangbin", cancelled_source_url: pasted }],
+      }),
+    );
+    expect(stored!.cancelled_source_url).toBe(SOURCE);
+    expect(stored!.cancelled_days![0].source_url).toBe(SOURCE);
+    expect(stored!.rows[0].cancelled_source_url).toBe(SOURCE);
+  });
+
+  test.each([
+    [{ edition_year: 2025 }, "another edition"],
+    [{ series_slug: "other" }, 'use that series_slug'],
+  ] as [Partial<Stored>, string][])(
+    "marks never land on another festival matched by name: %p",
+    async (other: Partial<Stored>, message: string) => {
       store(other);
       const [result] = await submit(festival({ status: "cancelled", cancelled_source_url: SOURCE }));
-      expect(result).toMatchObject({ action: "error", error: expect.stringContaining("another edition") });
+      expect(result).toMatchObject({ action: "error", error: expect.stringContaining(message) });
       expect(writes).toEqual([]);
     },
   );
@@ -302,6 +332,7 @@ describe("ph submit festival", () => {
 
   const unplaceable: [string, Record<string, unknown>][] = [
     ["an act whose name is only near an artist's", { name: "Japanese Breakfast DJ Set" }],
+    ["an act whose name differs only in its accent", { name: "Zoé" }],
     ["an act with no artist", { name: "Nobody Known" }],
     ["an act listed by day, with no day", { name: "Khruangbin" }],
     ["an act listed with no day, with a day", { name: "Japanese Breakfast", day_date: "2026-03-06" }],
@@ -319,14 +350,17 @@ describe("ph submit festival", () => {
 
   test("a mark the API refuses is an error of the run", async () => {
     store({ rows: [row(10, "2026-03-06")] });
-    refuse = (method) => method === "PUT";
+    refuse = (_method, path) => /cancelled-days\/2026-03-07|lineup/.test(path);
     const [result] = await submit(
       festival({
-        cancelled_days: [{ day_date: "2026-03-07", source_url: SOURCE }],
+        cancelled_days: ["2026-03-07", "2026-03-08"].map((day_date) => ({ day_date, source_url: SOURCE })),
         artists: [{ name: "Khruangbin", day_date: "2026-03-06", cancelled_source_url: SOURCE }],
       }),
     );
-    expect(result.dayResults).toMatchObject([{ day: "2026-03-07", action: "error" }]);
+    expect(result.dayResults).toMatchObject([
+      { day: "2026-03-07", action: "error" },
+      { day: "2026-03-08", action: "marked" },
+    ]);
     expect(result.artistResults).toMatchObject([{ name: "Khruangbin", action: "error" }]);
     expect(linkErrorCount(result)).toBe(2);
   });
@@ -360,6 +394,9 @@ describe("ph festival link-artists", () => {
       ["jane doe", null, SOURCE],
       ["Pavement", null, null],
     ]);
+    for (const mark of ['"Khruangbin" on 2026-03-06', '"Japanese Breakfast" on 2026-03-08', '"jane doe"']) {
+      expect(output()).toContain(`    ${mark}: ${SOURCE}`);
+    }
   });
 
   test("--replace keeps the stored source of an act the input marks too, and says so", async () => {
@@ -376,6 +413,7 @@ describe("ph festival link-artists", () => {
       { name: "Khruangbin", day_date: "2026-03-07" },
     ]);
     expect(marksOf(stored!.rows)).toEqual([["Khruangbin", "2026-03-06", OTHER], ["Khruangbin", "2026-03-07", null]]);
+    expect(output()).toContain(`replace a stored mark with no day: "Khruangbin": ${SOURCE}`);
   });
 
   // The next run cannot read a mark whose row is gone.

@@ -96,7 +96,7 @@ bun run src/entry.ts festival unlink-artist viva-phx-2026 "Two Day Act" --day 20
 bun run src/entry.ts festival unlink-artist viva-phx-2026 "Jane Doe" --confirm
 ```
 
-`--replace` keeps the cancelled mark of an act that the new lineup lists for the same day; a mark with no known day goes to every day the act is listed on, unless the input marks some of those days itself. When a marked act has no such entry, nothing changes and the run is an error: list the act, or remove its mark first with `festival uncancel`. `unlink-artist` removes the act's mark with it, and prints the source.
+`--replace` keeps the cancelled mark of an act that the new lineup lists for the same day; a mark with no known day goes to every day the act is listed on, unless the input marks some of those days itself (the preview then prints the mark it replaces). When a marked act has no such entry, nothing changes and the run is an error: list the act, or remove its mark first with `festival uncancel`. `unlink-artist` removes the act's mark with it, and prints the source.
 
 ### Festival cancellations
 
@@ -247,9 +247,9 @@ A dry run refuses these for artists, venues and shows, as the API would: text ov
 - `cancelled_days`: `[{"day_date": "2026-06-02", "source_url": "https://..."}]`, the days cancelled as a whole. When every day was cancelled, cancel the edition instead.
 - `artists[].cancelled_source_url`: the page that says this act was cancelled. The act stays in the lineup, marked. Do not mark the acts of a cancelled day or edition one by one.
 
-Every source is a full `http` or `https` URL. On an existing festival, marks it does not have are added; a stored mark keeps its source, and leaving a mark out never removes one. Use `festival cancel` and `festival uncancel` to change or remove a mark. The run is an error, with nothing written for the festival, when a marked act's name does not match its artist exactly, or when no artist has that name (a dry run only notes the second, because the same batch may create the artist).
+Every source is a full `http` or `https` URL. On an existing festival, marks it does not have are added; a stored mark keeps its source, and leaving a mark out never removes one. Use `festival cancel` and `festival uncancel` to change or remove a mark. The run is an error, with nothing written for the festival, when a marked act's name does not match its artist exactly, or when no artist has that name (a dry run only notes the second, because the same batch may create the artist). When the closest artist is someone else, create the act's artist first with `submit artist --force`.
 
-A festival with marks is also refused when the closest stored one is another edition. Do not take the marks out to get past that: the lineup would go to the other edition. Create the edition in the admin form if it is not stored, then use `festival link-artists` and `festival cancel` with its slug.
+A festival with marks is also refused when the closest stored one is another edition. Do not take the marks out to get past that: the lineup would go to the other edition. Create the edition in the admin form if it is not stored, then use `festival link-artists` and `festival cancel` with its slug. When only the `series_slug` differs, the error prints the stored one: use it if it is the same festival.
 
 ## Tags
 
