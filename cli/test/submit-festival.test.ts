@@ -184,6 +184,7 @@ describe("submitFestivals", () => {
 
   test("a lineup act that cannot be created counts as a lineup error", async () => {
     setupNoMatchMocks();
+    addMockRoute("GET", /\/artists\/search/, () => ({ artists: [] }));
     addMockRoute("POST", /\/festivals$/, () => ({ id: 100, name: "M3F Fest 2026", slug: "m3f-fest-2026" }));
     addMockRoute("POST", /\/admin\/artists$/, () => {
       throw new Error("refused");
@@ -607,6 +608,7 @@ describe("submitFestivals", () => {
 
   test("accepts not_stated, dj and host", async () => {
     setupNoMatchMocks();
+    addMockRoute("GET", /\/artists\/search/, () => ({ artists: [] }));
     addMockRoute("POST", /\/festivals$/, () => ({ id: 100, name: "M3F Fest 2026" }));
     const results = await submitFestivals(
       [
@@ -721,6 +723,7 @@ describe("submitFestivals", () => {
 
   test("dry-run does not make mutation API calls", async () => {
     setupNoMatchMocks();
+    addMockRoute("GET", /\/artists\/search/, () => ({ artists: [] }));
 
     const festivals = [
       validFestival({

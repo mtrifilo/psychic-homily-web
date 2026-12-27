@@ -52,25 +52,41 @@ export interface ResolvedAct {
   confidence: number;
 }
 
+/** Creates the artist of a placeholder act, or answers with the one this run created. */
+export type PlaceholderCreator = (name: string) => Promise<ResolvedAct>;
+
 /**
- * Resolve an act on a bill with the command's own lookup and, when it finds
- * nothing for a placeholder name, create the artist. Commands that link acts by
- * artist id need it: no other command creates such an artist, so an unannounced
- * act would have no row to link. Throws when the create fails.
+ * For acts with a placeholder name that planning found no artist for. Commands
+ * that link acts by artist id need it: no other command creates such an artist,
+ * so an unannounced act would have no row to link.
+ *
+ * Use one creator for a whole run: it remembers what it created, so a later
+ * entry with the name needs no search. A search after the first write could fail
+ * and lose the act. The command's own lookup `find` runs again only when a
+ * create fails, because the artist may exist by then. Throws the create's error
+ * when that finds nothing either.
  */
-export async function findOrCreateAct(
+export function placeholderCreator(
   client: APIClient,
-  name: string,
   find: (client: APIClient, name: string) => Promise<ResolvedAct | null>,
-): Promise<ResolvedAct | null> {
-  const found = await find(client, name);
-  if (found || !isPlaceholderArtistName(name)) return found;
-  const response = await client.post<{ id: number; name: string }>("/admin/artists", {
-    name,
-    bill_act: true,
-  });
-  display.success(`  Created "${response.name}" (ID: ${response.id}) for the bill`);
-  return { id: response.id, name: response.name, confidence: 1.0 };
+): PlaceholderCreator {
+  const created = new Map<string, ResolvedAct>();
+  return async (name) => {
+    const key = normalizeArtistName(name);
+    let act = created.get(key);
+    if (act) return act;
+    try {
+      const response = await client.post<{ id: number; name: string }>("/admin/artists", { name, bill_act: true });
+      display.success(`  Created "${response.name}" (ID: ${response.id}) for the bill`);
+      act = { id: response.id, name: response.name, confidence: 1.0 };
+    } catch (err) {
+      const found = await find(client, name).catch(() => null);
+      if (!found) throw err;
+      act = found;
+    }
+    created.set(key, act);
+    return act;
+  };
 }
 
 /**
