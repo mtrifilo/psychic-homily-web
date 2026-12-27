@@ -519,9 +519,9 @@ function RecenteringGraph({
 
   // Resolve slug → id. Three sources, in priority order:
   //   1. Original artist (always known) — no fetch
-  //   2. slugToIdCache populated by clicks — no fetch
-  //   3. useArtist({ artistId: slug }): no fetch while the query
-  //      cache still holds the answer
+  //   2. slugToIdCache populated by re-centers — no fetch
+  //   3. useArtist({ artistId: slug }): answered from the query
+  //      cache while it holds the slug, refreshed in the background once stale
   const cachedId = slugToIdCache[centerSlug]
   const needsResolve = !isOriginalCenter && cachedId === undefined
   const { data: resolvedArtist, isLoading: resolvingArtist } = useArtist({
@@ -881,7 +881,9 @@ function RecenteringGraph({
   // center changes: a same-center refetch (the festival toggle) already has its
   // own filter announcement. This has to stay an effect. The live region mounts
   // together with the graph, and screen readers speak a change to a region that
-  // is already on the page, not the text it mounts with.
+  // is already on the page, not the text it mounts with. For the same reason a
+  // reopen on the last announced center, or a filter message that waited out the
+  // loader, may go unspoken.
   const announcedCenterIdRef = useRef<number | null>(null)
   useEffect(() => {
     if (!graph) return
@@ -946,11 +948,14 @@ function RecenteringGraph({
         name: graph.center.name,
       }
       setTrail(prev => pushTrail(prev, outgoing))
-      // Pre-populate the slug→id cache for the click target so the next
-      // graph fetch doesn't need a slug→id round-trip.
-      setSlugToIdCache(prev =>
-        prev[node.slug] !== undefined ? prev : { ...prev, [node.slug]: node.id }
-      )
+      // Record both ends of the move so neither needs a slug→id round-trip. The
+      // outgoing center matters when ?center= named it by number: the query
+      // cache then holds it under the number, and its chip asks by slug.
+      setSlugToIdCache(prev => ({
+        ...prev,
+        [outgoing.slug]: outgoing.id,
+        [node.slug]: node.id,
+      }))
       updateUrl(node.slug, 'push')
     },
     [graph, setTrail, setSlugToIdCache, updateUrl]

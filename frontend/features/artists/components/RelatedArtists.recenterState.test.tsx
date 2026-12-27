@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Activity, createContext, use, useSyncExternalStore } from 'react'
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithProviders } from '@/test/utils'
 import { clientWithAppDefaults, deferred } from '@/test/inflightOrdering'
 import type { ArtistGraph, ArtistGraphNode } from '../types'
@@ -165,7 +165,8 @@ beforeEach(() => {
   api.respond = path => {
     const graph = path.match(/^\/artists\/(\d+)\/graph/)
     if (graph) return graphOf(Number(graph[1]))
-    return artist(Number(path.match(/^\/artists\/a(\d+)$/)![1]))
+    // Like the API, answers a slug or a number with the same artist.
+    return artist(Number(path.match(/^\/artists\/a?(\d+)$/)![1]))
   }
 })
 
@@ -264,6 +265,16 @@ describe('graph dialog center from the address', () => {
     ])
   })
 
+  it('returns by breadcrumb at once to a center the address named by number', async () => {
+    openDialog('center=2')
+    await centeredOn(2)
+    await recenter(3)
+
+    fireEvent.click(screen.getByTitle('Re-center on Artist 2'))
+    expect(screen.getByTestId('canvas')).toHaveTextContent('Artist 2')
+    expect(api.requests).not.toContain('/artists/a2')
+  })
+
   it('never asks for the slug of a clicked artist, even after reopening', async () => {
     const { setOpen } = openDialog()
     await centeredOn(1)
@@ -289,6 +300,21 @@ describe('graph dialog center announcement', () => {
     await releaseGraph()
     await centeredOn(2)
     expect(liveRegion()).toHaveTextContent(centerMessage(2))
+  })
+
+  it('keeps the filter message, center and trail when a filter refetches', async () => {
+    openDialog()
+    await centeredOn(1)
+    await recenter(2)
+    await recenter(3)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Festival co-lineup' }))
+    await waitFor(() =>
+      expect(api.requests.at(-1)).toMatch(/^\/artists\/3\/graph\?types=/),
+    )
+    await centeredOn(3)
+    expect(liveRegion()).toHaveTextContent('Festival co-lineup connections shown.')
+    expect(chips()).toEqual(['Artist 1', 'Artist 2'])
   })
 
   it('writes the message into a region already on the page, as screen readers need', async () => {
