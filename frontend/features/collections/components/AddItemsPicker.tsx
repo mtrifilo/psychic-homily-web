@@ -326,6 +326,12 @@ function startingPreviewRows(parsed: ParsedPasteLine[]): PreviewRow[] {
   }))
 }
 
+/** Whether a row still needs its first lookup: the two states
+ * `startingPreviewRows` stamps, and no state a lookup's answer leads to. */
+function isAwaitingLookup(row: PreviewRow): boolean {
+  return row.status === 'loading' || row.status === 'searching'
+}
+
 /** A paste, the rows stamped from it, and the generation of that stamp. Row i
  * is line i of `parsePasteLines(paste)`. */
 interface PastePreview {
@@ -667,9 +673,9 @@ async function runWithConcurrency<T>(
  * Showing a page again after it was hidden re-runs the resolve pass for the
  * same generation, and that re-run is required: the hide cancelled the
  * in-flight searches and dropped the URL callbacks, so only the re-run
- * settles those rows. It patches over the rows as they stand rather than
- * restamping them, so rows already settled keep their status, and their
- * controls, until the re-run's answer for them lands.
+ * settles those rows. It redoes ONLY the rows still awaiting a lookup. Every
+ * other row keeps what it has: redoing one would undo a pick, or file again a
+ * request that was already sent or withdrawn.
  */
 function usePastePreview(pasteText: string): {
   previewRows: PreviewRow[]
@@ -851,21 +857,23 @@ function usePastePreview(pasteText: string): {
     [updateRows]
   )
 
-  // Resolve the stamped paste. It parses `preview.paste`, not the debounced
-  // text, so row indexes always line up with the rows of this generation. The
-  // cleanup marks this run cancelled before the next run starts, whether the
-  // next run is a newer paste or the same one re-run.
+  // Resolve the stamped paste's rows that still await a lookup: all of them for
+  // a new stamp, the interrupted ones when a hidden page is shown. It parses
+  // `preview.paste`, not the debounced text, so row indexes always line up with
+  // the rows of this generation. The cleanup marks this run cancelled before
+  // the next run starts, whether the next run is a newer paste or the same one
+  // re-run.
   useEffect(() => {
     const generation = preview.generation
-    const parsed = parsePasteLines(preview.paste)
-    if (parsed.length === 0) return
+    const pending = parsePasteLines(preview.paste)
+      .map((parsed, index) => ({ parsed, index }))
+      .filter((e) => isAwaitingLookup(preview.rows[e.index]))
+    if (pending.length === 0) return
 
     let cancelled = false
 
     // ── URL lines: one batch round-trip (PSY-823 path, unchanged semantics) ──
-    const urlEntries = parsed
-      .map((p, i) => ({ parsed: p, index: i }))
-      .filter((e) => e.parsed.url !== null)
+    const urlEntries = pending.filter((e) => e.parsed.url !== null)
 
     if (urlEntries.length > 0) {
       resolveMutation.mutate(
@@ -908,9 +916,9 @@ function usePastePreview(pasteText: string): {
     }
 
     // ── Plain-text lines: per-line auto-search, bounded to 5 in flight ──
-    const plaintextEntries = parsed
-      .map((p, i) => ({ raw: p.raw, index: i }))
-      .filter((e) => parsed[e.index].url === null)
+    const plaintextEntries = pending
+      .filter((e) => e.parsed.url === null)
+      .map((e) => ({ raw: e.parsed.raw, index: e.index }))
 
     if (plaintextEntries.length > 0) {
       // Zero-result lines collected across the whole search pass and filed as ONE
@@ -972,9 +980,12 @@ function usePastePreview(pasteText: string): {
       cancelled = true
     }
     // Runs for each new stamp (the generation moves only with the paste) and
-    // again whenever a hidden page is shown. alreadyStaged is computed at
-    // render time off the current stagedItems prop (PastePreviewRow), so
-    // staged/existing changes don't need to re-fire resolution.
+    // again whenever a hidden page is shown, when React runs the effect of the
+    // latest render and so reads the rows as they stand. `preview.rows` stays
+    // out of the list: every answer changes it, and each would restart the
+    // pass. alreadyStaged is computed at render time off the current
+    // stagedItems prop (PastePreviewRow), so staged/existing changes don't need
+    // to re-fire resolution.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preview.generation])
 
