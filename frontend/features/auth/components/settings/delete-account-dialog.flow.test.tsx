@@ -1,6 +1,6 @@
 import { Activity, useState } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { API_ENDPOINTS } from '@/lib/api'
 import { clientWithAppDefaults, deferred } from '@/test/inflightOrdering'
@@ -142,6 +142,36 @@ describe('DeleteAccountDialog deletion summary', () => {
     expect(summaryRequests()).toBe(2)
     expect(screen.getByText('9')).toBeInTheDocument()
     expect(screen.queryByText('5')).not.toBeInTheDocument()
+  })
+
+  it('joins a refresh still in flight when reopened', async () => {
+    const { open, click } = renderPage()
+    await open()
+    await click('Cancel')
+    const refresh = deferred<unknown>()
+    summaryReply = () => refresh.promise
+    await open()
+    await click('Cancel')
+
+    await open()
+    expect(summaryRequests()).toBe(2)
+    refresh.resolve(summaryWith(9))
+    await advance(0)
+
+    expect(screen.getByText('9')).toBeInTheDocument()
+  })
+
+  it('does not ask again when the network reconnects', async () => {
+    const { open } = renderPage()
+    await open()
+
+    act(() => {
+      onlineManager.setOnline(false)
+      onlineManager.setOnline(true)
+    })
+    await advance(0)
+
+    expect(summaryRequests()).toBe(1)
   })
 
   it('asks again on the way back from the confirm step', async () => {

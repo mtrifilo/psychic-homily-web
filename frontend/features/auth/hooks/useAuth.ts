@@ -1208,9 +1208,11 @@ interface DeleteAccountResponse {
 }
 
 /**
- * What deleting the account would affect. Always stale, so that every change of
- * `enabled` from false to true asks the server again: a person deciding whether
- * to delete must not be answered from the cache alone.
+ * What deleting the account would affect. Always stale, so that enabling it
+ * asks the server again, or joins a request already in flight: a person
+ * deciding whether to delete must not be answered from the cache alone. It
+ * asks only when enabled, not on reconnect, so a summary being read is not
+ * replaced by a failed refresh.
  */
 export const useDeletionSummary = ({ enabled }: { enabled: boolean }) => {
   return useQuery({
@@ -1241,6 +1243,7 @@ export const useDeletionSummary = ({ enabled }: { enabled: boolean }) => {
     },
     enabled,
     staleTime: 0,
+    refetchOnReconnect: false,
   })
 }
 
