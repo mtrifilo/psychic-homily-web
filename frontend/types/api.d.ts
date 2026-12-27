@@ -1502,6 +1502,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/shows/{show_id}/ticket-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post admin shows by show ID ticket link */
+        post: operations["post-admin-shows-by-show-id-ticket-link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/sources": {
         parameters: {
             query?: never;
@@ -7979,6 +7996,8 @@ export interface components {
         AdminCreateArtistRequestBody: {
             /** @description Bandcamp URL */
             bandcamp?: string | null;
+            /** @description True when the artist is an act on a show bill or festival lineup. Only then may the name be a placeholder such as TBA. */
+            bill_act?: boolean;
             /** @description Artist city */
             city?: string | null;
             /** @description Artist country */
@@ -15256,6 +15275,7 @@ export interface components {
             scene?: components["schemas"]["SceneLinkResponse"];
             /** Format: date-time */
             scraped_at?: string;
+            show_ticket_link: boolean;
             slug: string;
             source?: string;
             source_venue?: string;
@@ -15940,6 +15960,12 @@ export interface components {
             /** @description true to mark as sold out, false to clear */
             value: boolean;
         };
+        SetShowTicketLinkRequestBody: {
+            /** @description The link being approved, exactly as the show carries it. Needed when value is true. */
+            ticket_url?: string;
+            /** @description true to show the ticket link on the show page, false to hide it */
+            value: boolean;
+        };
         SetTagParentRequestBody: {
             /**
              * Format: int64
@@ -16126,6 +16152,7 @@ export interface components {
             scene?: components["schemas"]["SceneLinkResponse"];
             /** Format: date-time */
             scraped_at?: string;
+            show_ticket_link: boolean;
             slug: string;
             source?: string;
             source_venue?: string;
@@ -17007,6 +17034,7 @@ export interface components {
             scene?: components["schemas"]["SceneLinkResponse"];
             /** Format: date-time */
             scraped_at?: string;
+            show_ticket_link: boolean;
             slug: string;
             source?: string;
             source_venue?: string;
@@ -20903,6 +20931,42 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["RejectShowRequestBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShowResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "post-admin-shows-by-show-id-ticket-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Show ID */
+                show_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetShowTicketLinkRequestBody"];
             };
         };
         responses: {
@@ -34849,11 +34913,11 @@ export interface operations {
             query?: {
                 /** @description Filter by category (genre, locale, other, crew) */
                 category?: string;
-                /** @description Search tags by name */
+                /** @description Search tag names and aliases, ignoring spacing and punctuation */
                 search?: string;
                 /** @description Filter by parent tag ID */
                 parent_id?: number;
-                /** @description Sort by: usage, name, created (default: usage) */
+                /** @description Sort by: usage, name, created (default: usage). With a search, closer matches come first. */
                 sort?: string;
                 /**
                  * @description Max results (default 50)
@@ -34865,7 +34929,7 @@ export interface operations {
                  * @example 0
                  */
                 offset?: number;
-                /** @description Scope usage_count to a single entity type (artist, release, label, show, venue, festival) */
+                /** @description Scope usage_count to a single entity type (artist, release, label, show, venue, festival). For show, only upcoming shows are counted. */
                 entity_type?: string;
                 /** @description Scope show facet counts to these cities (entity_type=show only). Pipe-delimited 'Phoenix,AZ|Mesa,AZ'. */
                 cities?: string;

@@ -12,6 +12,7 @@ import (
 	"psychic-homily-backend/internal/services/auth"
 	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/community"
+	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/discography"
 	"psychic-homily-backend/internal/services/engagement"
 	"psychic-homily-backend/internal/services/enrich"
@@ -223,8 +224,7 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 
 	// Enrichment service. The SeatGeek client ID is optional. Its worker holds
 	// enrichment_queue claims across MusicBrainz calls, so it takes mbClient.
-	seatgeekClientID := os.Getenv("SEATGEEK_CLIENT_ID")
-	enrichmentSvc := pipeline.NewEnrichmentService(database, artist, seatgeekClientID, mbClient)
+	enrichmentSvc := pipeline.NewEnrichmentService(database, artist, cfg.SeatGeek.ClientID, mbClient)
 	enrichmentWorker := pipeline.NewEnrichmentWorker(enrichmentSvc)
 
 	// PSY-1246/1247/1266: the image-enrichment subsystem. Two Enrichers over views of
@@ -313,7 +313,12 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	// the adapter gives each pass its own retrying view. It takes the plain
 	// client, not a WithDeclineRetry view: its send-once lookups use the
 	// client as given.
-	artistRelSvc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(mbClient))
+	// The switch leaves the client unset, which makes both passes skip.
+	if !shared.EnvServiceDisabled(contracts.MusicBrainzArtistLinksDisableFlag) {
+		artistRelSvc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(mbClient))
+	} else {
+		log.Printf("%s=1: relationship derivation starts without its MusicBrainz client", contracts.MusicBrainzArtistLinksDisableFlag)
+	}
 
 	// PSY-997: entity_requests creation queue + its fulfillment adapter. The
 	// fulfiller composes the catalog create services so the admin decide-approve

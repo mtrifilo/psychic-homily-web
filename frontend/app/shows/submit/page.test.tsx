@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
 import { apiRequest } from '@/lib/api'
 import SubmitShowPage from './page'
+import { ApiError } from '@/lib/errors'
 
 // --- Mocks ---
 //
@@ -137,8 +138,8 @@ describe('SubmitShowPage verification gate', () => {
   // outcome of an impatient second click, so it renders as a wait, never as an
   // error, and never leaks the backend's own wording.
   it('renders a throttled resend as a cooldown rather than an error', async () => {
-    const throttled = Object.assign(
-      new Error('Rate limit exceeded. Please try again in 60 seconds.'),
+    const throttled = new ApiError(
+      'Rate limit exceeded. Please try again in 60 seconds.',
       { status: 429, retryAfter: 30 }
     )
     mockApiRequest.mockRejectedValueOnce(throttled)
@@ -188,7 +189,7 @@ describe('SubmitShowPage verification gate', () => {
 
   it('shows generic copy on a server failure instead of the backend message', async () => {
     mockApiRequest.mockRejectedValueOnce(
-      Object.assign(new Error('Email service is not configured'), { status: 500 })
+      new ApiError('Email service is not configured', { status: 500 })
     )
 
     renderWithProviders(<SubmitShowPage />)

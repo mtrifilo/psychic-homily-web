@@ -1,17 +1,17 @@
 import { describe, it, expect } from 'vitest'
 import { staleFieldCurrentValue, STALE_VALUE_CODE } from './staleValueConflict'
 import { stubStaleValueConflict } from '@/test/staleValueConflictFixture'
-import type { ApiError } from '@/lib/api'
+import { ApiError } from '@/lib/errors'
 
 /**
  * A 409 whose detail carries an arbitrary `value`, for the rows that are about
  * a payload the shared fixture cannot produce.
  */
 function conflictWithValue(value: unknown): ApiError {
-  const error: ApiError = new Error('This field has changed')
-  error.status = 409
-  error.details = [{ message: 'This field has changed', value }]
-  return error
+  return new ApiError('This field has changed', {
+    status: 409,
+    details: [{ message: 'This field has changed', value }],
+  })
 }
 
 describe('staleFieldCurrentValue', () => {
@@ -33,9 +33,8 @@ describe('staleFieldCurrentValue', () => {
   // A duplicate queued edit is also a 409 and carries no values, so the status
   // alone cannot decide this.
   it('reports nothing for a 409 that is not a stale-value conflict', () => {
-    const duplicate: ApiError = new Error('you already have a pending edit for this entity')
-    duplicate.status = 409
-    duplicate.details = { detail: 'you already have a pending edit for this entity' }
+    const message = 'you already have a pending edit for this entity'
+    const duplicate = new ApiError(message, { status: 409, details: { detail: message } })
     expect(staleFieldCurrentValue(duplicate, 'description')).toBeUndefined()
   })
 
@@ -53,9 +52,10 @@ describe('staleFieldCurrentValue', () => {
   })
 
   it('reports nothing for a non-409 error, a plain error, or a non-object', () => {
-    const notFound: ApiError = new Error('gone')
-    notFound.status = 404
-    notFound.details = [{ value: { code: STALE_VALUE_CODE, current_values: { description: 'x' } } }]
+    const notFound = new ApiError('gone', {
+      status: 404,
+      details: [{ value: { code: STALE_VALUE_CODE, current_values: { description: 'x' } } }],
+    })
     expect(staleFieldCurrentValue(notFound, 'description')).toBeUndefined()
     expect(staleFieldCurrentValue(new Error('boom'), 'description')).toBeUndefined()
     expect(staleFieldCurrentValue(null, 'description')).toBeUndefined()
