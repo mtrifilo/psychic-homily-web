@@ -90,21 +90,15 @@ export function parseReleaseInput(json: string): ReleaseInput[] {
   return [parsed];
 }
 
-/** Normalize the artists field: accept array of strings or array of objects. */
-function normalizeArtists(
-  artists: unknown,
-): ReleaseArtistInput[] {
-  if (!Array.isArray(artists)) return [];
-
-  return artists.map((a) => {
-    if (typeof a === "string") {
-      return { name: a, role: "main" };
-    }
-    if (a && typeof a === "object" && "name" in a) {
-      return { name: String(a.name), role: String(a.role || "main") };
-    }
-    return { name: String(a), role: "main" };
-  });
+/**
+ * Give every artist of a release the object form. Only for a list that
+ * `validateRelease` accepted: turned into text, an entry with no name would be
+ * looked up as an artist called "null".
+ */
+function normalizeArtists(artists: (string | ReleaseArtistInput)[]): ReleaseArtistInput[] {
+  return artists.map((a) =>
+    typeof a === "string" ? { name: a, role: "main" } : { name: a.name, role: String(a.role || "main") },
+  );
 }
 
 /** Resolve an artist name to an ID via the search API. */
@@ -152,8 +146,6 @@ export async function planReleases(
   const actions: ReleaseAction[] = [];
 
   for (const release of releases) {
-    if (release && typeof release === "object") release.artists = normalizeArtists(release.artists);
-
     // Validate
     const validation = validateRelease(release);
     if (!validation.valid) {
@@ -169,6 +161,7 @@ export async function planReleases(
       });
       continue;
     }
+    release.artists = normalizeArtists(release.artists);
 
     let dupCheck: DuplicateCheckResult;
     const resolvedArtists: ResolvedArtist[] = [];
