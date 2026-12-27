@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -83,6 +84,19 @@ func (s *TagHandlerIntegrationSuite) TestCreateTag_Success() {
 	s.NotNil(resp.Body.CreatedByUserID)
 	s.Equal(admin.ID, *resp.Body.CreatedByUserID)
 	// CreatedByUsername may be nil if test user has no username set
+}
+
+// The plain read is as public as the detail read, so it names a contributor
+// only beside a use the reader can see.
+func (s *TagHandlerIntegrationSuite) TestGetTag_WithholdsContributorOfUnusedTag() {
+	creator := testhelpers.CreateUserWithTier(s.deps.DB, "contributor")
+	tag := &catalogm.Tag{Name: "unseen", Slug: "unseen", Category: catalogm.TagCategoryGenre, CreatedByUserID: &creator.ID}
+	s.Require().NoError(s.deps.DB.Create(tag).Error)
+
+	resp, err := s.handler.GetTagHandler(context.Background(), &GetTagRequest{TagID: "unseen"})
+	s.Require().NoError(err)
+	s.Nil(resp.Body.CreatedByUserID)
+	s.Nil(resp.Body.CreatedByUsername)
 }
 
 func (s *TagHandlerIntegrationSuite) TestCreateTag_CreatedByIncludedInGetResponse() {

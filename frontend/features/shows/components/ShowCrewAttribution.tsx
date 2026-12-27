@@ -8,7 +8,6 @@ import { entityHref } from '@/lib/entity-slug'
 // client chunk every route loads.
 import { useEntityTags } from '@/features/tags/hooks'
 import {
-  compareEntityTagsByConfidence,
   isCrewTagCategory,
   CREW_CHIP_CLASS,
   CREW_CHIP_LINK_CLASS,
@@ -50,14 +49,12 @@ export function ShowCrewAttribution({ showId }: { showId: number }) {
   // A nameless crew is dropped rather than drawn: a chip with no accessible
   // name is an empty box in the tab order.
   //
-  // Sorted, because the tag read returns rows in no defined order: without
-  // this, two reads of the same show can name its crews in two different
-  // orders.
+  // Kept in the server's order, the one every entity tag list is drawn in.
   const crews = useMemo(
     () =>
-      (data?.tags ?? [])
-        .filter(tag => isCrewTagCategory(tag.category) && tag.name.trim())
-        .sort(compareEntityTagsByConfidence),
+      (data?.tags ?? []).filter(
+        tag => isCrewTagCategory(tag.category) && tag.name.trim()
+      ),
     [data?.tags]
   )
 

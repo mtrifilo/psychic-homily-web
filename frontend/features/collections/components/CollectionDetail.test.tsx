@@ -296,11 +296,22 @@ vi.mock('@/features/tags', () => ({
   EntityTagList: ({
     entityType,
     entityId,
+    isAuthenticated,
+    canAddTags,
+    isCollectionCreator,
   }: {
     entityType: string
     entityId: number
+    isAuthenticated?: boolean
+    canAddTags?: boolean
+    isCollectionCreator?: boolean
   }) => (
-    <div data-testid="entity-tag-list">
+    <div
+      data-testid="entity-tag-list"
+      data-authenticated={String(isAuthenticated)}
+      data-can-add-tags={String(canAddTags)}
+      data-collection-creator={String(isCollectionCreator)}
+    >
       Tags for {entityType} {entityId}
     </div>
   ),
@@ -662,6 +673,28 @@ describe('CollectionDetail', () => {
       (b) => b.className.includes('text-destructive')
     )
     expect(trashButton).toBeUndefined()
+  })
+
+  it.each([
+    ['the creator', '1', 'true'],
+    ['another user', '999', 'false'],
+  ])('tells the tag list whether the viewer is %s', (_who, id, isCreator) => {
+    mockAuthContext.mockReturnValue({
+      user: { id },
+      authStatus: 'authenticated',
+      isLoading: false,
+      logout: vi.fn(),
+    })
+    mockCollection.mockReturnValue({
+      data: makeCollection({ creator_id: 1 }),
+      isLoading: false,
+      error: null,
+    })
+    render(<CollectionDetail slug="test-collection" />)
+    expect(screen.getByTestId('entity-tag-list')).toHaveAttribute(
+      'data-collection-creator',
+      isCreator
+    )
   })
 
   it('does not use window.confirm for delete', async () => {
@@ -2887,5 +2920,69 @@ describe('CollectionDetail', () => {
         )
       })
     })
+  })
+
+  describe('who is offered the add-tag controls', () => {
+    const creator = { id: '1' }
+    const admin = { id: '999', is_admin: true }
+    const other = { id: '999', is_admin: false }
+
+    it.each([
+      { who: 'the creator', user: creator, isPublic: true, collaborative: false, canAdd: true },
+      { who: 'an admin', user: admin, isPublic: true, collaborative: false, canAdd: true },
+      { who: 'another user', user: other, isPublic: true, collaborative: false, canAdd: false },
+      { who: 'the creator', user: creator, isPublic: true, collaborative: true, canAdd: true },
+      { who: 'an admin', user: admin, isPublic: true, collaborative: true, canAdd: true },
+      { who: 'another user', user: other, isPublic: true, collaborative: true, canAdd: true },
+      { who: 'the creator', user: creator, isPublic: false, collaborative: true, canAdd: true },
+      { who: 'an admin', user: admin, isPublic: false, collaborative: true, canAdd: false },
+      { who: 'another user', user: other, isPublic: false, collaborative: true, canAdd: false },
+    ])(
+      '$who, public=$isPublic, collaborative=$collaborative: $canAdd',
+      ({ user, isPublic, collaborative, canAdd }) => {
+        mockAuthContext.mockReturnValue({
+          user,
+          authStatus: 'authenticated',
+          isLoading: false,
+          logout: vi.fn(),
+        })
+        mockCollection.mockReturnValue({
+          data: makeCollection({ creator_id: 1, is_public: isPublic, collaborative }),
+          isLoading: false,
+          error: null,
+        })
+
+        render(<CollectionDetail slug="test-collection" />)
+
+        const list = screen.getByTestId('entity-tag-list')
+        expect(list).toHaveAttribute('data-can-add-tags', String(canAdd))
+        // Voting hangs on this alone, so a refused viewer keeps it.
+        expect(list).toHaveAttribute('data-authenticated', 'true')
+      }
+    )
+
+    it.each([true, false])(
+      'keeps a signed-out viewer signed out to the tag list, collaborative=%s',
+      collaborative => {
+        mockAuthContext.mockReturnValue({
+          user: null,
+          authStatus: 'anonymous',
+          isLoading: false,
+          logout: vi.fn(),
+        })
+        mockCollection.mockReturnValue({
+          data: makeCollection({ collaborative }),
+          isLoading: false,
+          error: null,
+        })
+
+        render(<CollectionDetail slug="test-collection" />)
+
+        expect(screen.getByTestId('entity-tag-list')).toHaveAttribute(
+          'data-authenticated',
+          'false'
+        )
+      }
+    )
   })
 })
