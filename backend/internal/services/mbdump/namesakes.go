@@ -52,8 +52,12 @@ type NamesakeLabel struct {
 	SameName int
 }
 
-// Area is one place. Type is empty when MusicBrainz has none.
-type Area struct{ Name, Type string }
+// Area is one place. Type is empty when MusicBrainz has none. Districts names
+// the districts directly inside a city, and is empty for any other type.
+type Area struct {
+	Name, Type string
+	Districts  []string
+}
 
 // ArtistURL is one web link of an artist.
 type ArtistURL struct {
@@ -377,6 +381,10 @@ func (l *namesakeLoad) readAreas() error {
 		}
 		if link.kind == l.partOf && !link.ended {
 			containers[inner] = append(containers[inner], outer)
+			if city := areas[outer]; city.Type == "City" && areas[inner].Type == "District" {
+				city.Districts = append(city.Districts, areas[inner].Name)
+				areas[outer] = city
+			}
 		}
 		return nil
 	}); err != nil {

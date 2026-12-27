@@ -87,8 +87,8 @@ func TestLoadNamesakes(t *testing.T) {
 	assert.Equal(t, `a \ band`, luna.Disambiguation)
 	assert.Equal(t, []string{lunaOldID}, luna.MergedIDs)
 	assert.False(t, luna.Ended)
-	district, city := Area{"Brooklyn", "District"}, Area{"New York", "City"}
-	state, country := Area{"New York", "Subdivision"}, Area{"United States", "Country"}
+	district, city := Area{Name: "Brooklyn", Type: "District"}, Area{Name: "New York", Type: "City", Districts: []string{"Brooklyn"}}
+	state, country := Area{Name: "New York", Type: "Subdivision"}, Area{Name: "United States", Type: "Country"}
 	assert.Equal(t, [][]Area{{district, city, state, country}, {city, state, district, country}}, luna.Places,
 		"where it began, then its area, each with what contains it, and a circle ends")
 	assert.ElementsMatch(t, []ArtistURL{{URL: "https://luna.example/"}, {URL: "https://old.example/", Ended: true}}, luna.URLs)
