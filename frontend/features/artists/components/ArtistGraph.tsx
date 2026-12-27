@@ -825,9 +825,13 @@ export function ArtistGraphVisualization({
     }
   }, [connectionInspect.pair, data, provenanceQuery.data])
 
-  // Release the selection when it can no longer resolve to panel data —
-  // otherwise a payload change that drops and later re-adds the pair would
-  // resurrect a panel the user never re-requested (self-review finding).
+  // Release the selection when it can no longer resolve to panel data;
+  // otherwise data that drops the pair and later brings it back would reopen a
+  // panel nobody asked for. This has to stay an effect. The router keeps a page
+  // the reader left rendering, hidden, with the address of the page in front of
+  // it, so a re-centered graph falls back to the page artist there. Effects do
+  // not run while hidden, so the open panel is still there on the way back;
+  // closing during render would lose it.
   useEffect(() => {
     if (connectionInspect.pair && !connectionPanelData) {
       connectionInspect.close()

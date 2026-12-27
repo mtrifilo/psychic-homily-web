@@ -253,9 +253,6 @@ func (s *VenueService) mergeVenues(canonicalID, mergeFromID uint, opts mergeOpti
 		if err := reassignConfirmations(tx, canonicalID, mergeFromID, result); err != nil {
 			return err
 		}
-		if err := reassignNotificationFilters(tx, canonicalID, mergeFromID, result); err != nil {
-			return err
-		}
 		if err := reassignVenueRevisions(tx, canonicalID, mergeFrom, result); err != nil {
 			return err
 		}
@@ -263,6 +260,11 @@ func (s *VenueService) mergeVenues(canonicalID, mergeFromID uint, opts mergeOpti
 			return err
 		}
 		if err := reassignEntityRefs(tx, canonicalID, mergeFromID, result); err != nil {
+			return err
+		}
+		// After the entity refs, the order the artist and tag merges lock these
+		// tables in, so two merges cannot each hold what the other waits for.
+		if err := reassignNotificationFilters(tx, canonicalID, mergeFromID, result); err != nil {
 			return err
 		}
 		if err := reassignVenueAlertRows(tx, canonicalID, mergeFromID, result); err != nil {
@@ -661,23 +663,13 @@ func reassignConfirmations(tx *gorm.DB, canonicalID, mergeFromID uint, result *c
 
 // reassignNotificationFilters rewrites notification_filters.venue_ids, a
 // bigint[] with no foreign key — a stale id there would linger silently.
-// Replace, then de-duplicate in case the filter already tracked the canonical
-// venue.
+// A filter that already tracked the canonical venue holds it once afterwards.
 func reassignNotificationFilters(tx *gorm.DB, canonicalID, mergeFromID uint, result *contracts.MergeVenueResult) error {
-	r := tx.Exec(`
-		UPDATE notification_filters nf
-		SET venue_ids = ARRAY(
-		      SELECT DISTINCT x
-		      FROM unnest(array_replace(nf.venue_ids, ?::bigint, ?::bigint)) AS x
-		      ORDER BY x
-		    ),
-		    updated_at = NOW()
-		WHERE nf.venue_ids @> ARRAY[?::bigint]
-	`, mergeFromID, canonicalID, mergeFromID)
-	if r.Error != nil {
-		return fmt.Errorf("failed to update notification filters: %w", r.Error)
+	updated, err := repointFilterIDs(tx, "venue_ids", canonicalID, mergeFromID)
+	if err != nil {
+		return err
 	}
-	result.FiltersUpdated = r.RowsAffected
+	result.FiltersUpdated = updated
 	return nil
 }
 
