@@ -1,4 +1,5 @@
 import type { EntityType } from "./types";
+import { settledActProblem } from "./settledAct";
 import { isValidSetType, SET_TYPE_VOCABULARY_CSV } from "./setType";
 import { readEventDate } from "./showTimes";
 
@@ -277,6 +278,8 @@ export function validateShow(data: unknown): ValidationResult {
   if (Array.isArray(d.artists)) {
     d.artists.forEach((artist, index) => {
       if (!artist || typeof artist !== "object") return;
+      const unsettled = settledActProblem(artist as Record<string, unknown>);
+      if (unsettled) errors.push({ field: `artists[${index}]`, message: unsettled });
       const stated = (artist as Record<string, unknown>).set_type;
       if (stated === undefined || stated === null || stated === "") return;
       if (typeof stated === "string" && isValidSetType(stated)) return;

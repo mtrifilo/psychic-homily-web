@@ -1,0 +1,154 @@
+/**
+ * `ph venue apply`: write a reviewed changes file onto shows that are already
+ * stored. It adds acts, corrects start times and fills empty times, and
+ * nothing else. A dry run unless --confirm.
+ *
+ * Running a file twice changes nothing the second time: each step first reads
+ * the show and leaves alone what is already so.
+ */
+import { APIClient } from "../lib/api";
+import { gray, green } from "../lib/ansi";
+import * as display from "../lib/display";
+import { lookup } from "../lib/lookup";
+import { printable } from "../lib/radio";
+import { parseChanges, type ChangesFile, type ShowChange } from "../lib/refresh/changes";
+import { sameArtistName } from "../lib/refresh/names";
+import { dayInZone, resolveShowTimes, type ShowTimes } from "../lib/showTimes";
+import { resolveVenueTimezone } from "../lib/timezone";
+import type { EnvironmentConfig } from "../lib/types";
+import { addArtistsToShow, getShow } from "./show";
+import { backfillShowTimes, describeShowTimeRefusal, timesToBackfill } from "./submit-show";
+
+/** The parts of GET /shows/{id} an edit is checked against. */
+interface ShowRow {
+  id: number;
+  event_date: string;
+  doors_at?: string | null;
+  music_at?: string | null;
+  is_cancelled?: boolean;
+  artists?: { id: number; name: string }[];
+  venues?: { id: number; state?: string | null; timezone?: string | null }[];
+}
+
+export interface ApplyResult {
+  changed: number;
+  unchanged: number;
+  failed: number;
+}
+
+const sameInstant = (a: string | null | undefined, b: string | null | undefined): boolean => !!a && !!b && Date.parse(a) === Date.parse(b);
+
+/** The show a change is for, checked to still be the one that was reviewed. */
+async function reviewedShow(client: APIClient, change: ShowChange, venueId: number): Promise<{ show: ShowRow; venue: NonNullable<ShowRow["venues"]>[number] }> {
+  const show = (await lookup(`show ${change.show_id}`, () => getShow(client, String(change.show_id)))) as ShowRow | null;
+  if (!show) throw new Error("the show is no longer stored");
+  const venue = show.venues?.find((v) => v.id === venueId);
+  if (!venue) throw new Error(`the show is not at venue ${venueId}`);
+  const day = dayInZone(Date.parse(show.event_date), resolveVenueTimezone(venue.state ?? undefined, venue.timezone ?? undefined));
+  if (day !== change.date) throw new Error(`the show is now on ${day}, not ${change.date}`);
+  if (show.is_cancelled) throw new Error("the show is marked cancelled");
+  return { show, venue };
+}
+
+/**
+ * Move a show's start to the reviewed clock. event_date and music_at are
+ * written together, because the show page prints both as the start. Returns
+ * false when the show already starts then.
+ */
+async function correctStart(client: APIClient, show: ShowRow, from: string, times: ShowTimes, confirm: boolean): Promise<boolean> {
+  const to = times.musicAt!;
+  const { event_date, music_at, doors_at } = show;
+  if (sameInstant(event_date, to) && sameInstant(music_at, to)) return false;
+  if (!sameInstant(event_date, from) && !sameInstant(event_date, to)) {
+    throw new Error(`the start changed since the file was made: it is ${event_date}, not ${from}`);
+  }
+  if (music_at && !sameInstant(music_at, event_date) && !sameInstant(music_at, to)) {
+    throw new Error(`the show has its own music time, ${music_at}; correct it on the site`);
+  }
+  const doors = doors_at ?? times.doorsAt;
+  if (doors && Date.parse(doors) > Date.parse(to)) throw new Error(`doors at ${doors} would be after the new start; correct it on the site`);
+  if (confirm) {
+    await client.put(`/shows/${show.id}`, { event_date: to, music_at: to, ...(!doors_at && times.doorsAt ? { doors_at: times.doorsAt } : {}) });
+  }
+  return true;
+}
+
+/** Apply one show's change. Returns whether anything was, or in a dry run would be, written. Throws when it cannot be. */
+async function applyChange(client: APIClient, env: EnvironmentConfig, change: ShowChange, venueId: number, confirm: boolean): Promise<boolean> {
+  const { show, venue } = await reviewedShow(client, change, venueId);
+  const verb = confirm ? "" : "would be ";
+  let wrote = false;
+
+  const clocks = change.start ? { music: change.start.to, doors: change.start.doors_at } : change.fill_times && { music: change.fill_times.music_at, doors: change.fill_times.doors_at };
+  if (clocks) {
+    const times = resolveShowTimes({
+      eventDate: change.date,
+      statedMusic: clocks.music,
+      statedDoors: clocks.doors,
+      state: venue.state ?? undefined,
+      timezone: venue.timezone ?? undefined,
+    });
+    if (times.refusals.length > 0) throw new Error(times.refusals.map(describeShowTimeRefusal).join("; "));
+    if (change.start) {
+      if (await correctStart(client, show, change.start.from, times, confirm)) {
+        display.info(`  ${green("START")} ${verb}corrected${change.start.from_clock ? ` from ${printable(change.start.from_clock)}` : ""} to ${change.start.to}`);
+        wrote = true;
+      } else display.info(`  ${gray("SKIP")} it already starts at ${change.start.to}`);
+    } else {
+      // Filling a music time other than the start would print two starts on the page.
+      if (!sameInstant(show.event_date, times.musicAt)) throw new Error(`the show starts at ${show.event_date}, not at the music time ${clocks.music}`);
+      const fill = timesToBackfill(show, times);
+      if (fill && confirm) await backfillShowTimes(client, show.id, times);
+      if (fill) {
+        display.info(`  ${green("TIMES")} ${verb}filled: ${[fill.musicAt && `music ${clocks.music}`, fill.doorsAt && `doors ${clocks.doors}`].filter(Boolean).join(", ")}`);
+        wrote = true;
+      } else display.info(`  ${gray("SKIP")} its times are already set`);
+    }
+  }
+
+  const billed = show.artists ?? [];
+  const absent = (change.add_artists ?? []).filter((act) => !billed.some((artist) => artist.id === act.id || sameArtistName(artist.name, act.name)));
+  if (change.add_artists?.length && absent.length === 0) display.info(`  ${gray("SKIP")} the acts are already on the bill`);
+  if (absent.length > 0) {
+    const results = await addArtistsToShow(String(show.id), absent, env, confirm);
+    const failure = results.find((r) => r.action === "error" || r.action === "not_found");
+    if (failure) throw new Error(`"${failure.name}" was not added${failure.error ? `: ${failure.error}` : ""}${wrote && confirm ? " (its start or times were written)" : ""}`);
+    // A dry run returns no results; its preview above says what it would add.
+    if (!confirm || results.some((r) => r.action === "added")) wrote = true;
+  }
+  return wrote;
+}
+
+export async function applyChanges(file: ChangesFile, env: EnvironmentConfig, confirm: boolean): Promise<ApplyResult> {
+  const client = new APIClient(env);
+  const result: ApplyResult = { changed: 0, unchanged: 0, failed: 0 };
+  for (const [index, change] of file.shows.entries()) {
+    display.header(`Show ${change.show_id} on ${change.date} [${index + 1}/${file.shows.length}]`);
+    if (change.listing) display.info(`  In the feed: ${printable(change.listing)}`);
+    try {
+      if (await applyChange(client, env, change, file.venue.id, confirm)) result.changed++;
+      else result.unchanged++;
+    } catch (err) {
+      result.failed++;
+      display.error(`Show ${change.show_id}: ${printable(err instanceof Error ? err.message : String(err))}`);
+    }
+  }
+  return result;
+}
+
+/** The command. Each show stands alone; the exit code is 1 when any failed. */
+export async function runVenueApply(path: string, env: EnvironmentConfig, confirm: boolean): Promise<void> {
+  const file = Bun.file(path);
+  if (!(await file.exists())) throw new Error(`File not found: ${path}`);
+  const changes = parseChanges(await file.text());
+  if (changes.shows.length === 0) {
+    display.warn("The file has no changes.");
+    return;
+  }
+  const { changed, unchanged, failed } = await applyChanges(changes, env, confirm);
+  display.header("Summary");
+  display.info(`${changed} show(s) ${confirm ? "changed" : "to change"}, ${unchanged} already up to date, ${failed} failed`);
+  if (!confirm) display.warn("Dry run. Pass --confirm to write.");
+  // Not process.exit(): pages of shows already written still have to be refreshed at the end of the run.
+  if (failed > 0) process.exitCode = 1;
+}

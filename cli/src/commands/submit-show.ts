@@ -22,6 +22,7 @@ import {
 import { TICKET_REUSE_SCAN_CAP, batchTicketURLReuse, findTicketURLReuse } from "../lib/ticketReuse";
 import type { TicketURLLookupCache, TicketURLReuse } from "../lib/ticketReuse";
 import { reportArtistNameFlags } from "../lib/artistNameFlags";
+import { isSettled, resolveSettledAct } from "../lib/settledAct";
 
 /**
  * Normalize a date string to an ISO 8601 UTC timestamp.
@@ -71,6 +72,9 @@ interface ShowArtistInput {
    * records when the key is omitted; a default here would publish a guess.
    */
   set_type?: string;
+  /** The stored artist this act is, or that none is: see SettledAct. */
+  id?: number;
+  new?: boolean;
 }
 
 interface ShowVenueInput {
@@ -313,7 +317,8 @@ export function parseShowInput(jsonStr: string): ShowInput[] {
 
 /**
  * Resolve artists against the API, returning resolved entries with IDs when
- * found. Throws a LookupError when a search fails.
+ * found. An act that is already settled is never matched to a similar name.
+ * Throws when a read fails or a stated id is another artist's.
  */
 export async function resolveArtists(
   client: APIClient,
@@ -322,6 +327,17 @@ export async function resolveArtists(
   const resolved: ResolvedArtist[] = [];
 
   for (const artist of artists) {
+    if (isSettled(artist)) {
+      const stored = await resolveSettledAct(client, artist);
+      resolved.push({
+        ...(stored ? { id: stored.id, confidence: 1 } : {}),
+        name: stored?.name ?? artist.name,
+        is_headliner: artist.is_headliner,
+        set_type: artist.set_type,
+        status: stored ? "existing" : "new",
+      });
+      continue;
+    }
     const results = await lookup(`artist "${artist.name}"`, () => searchArtistsByName(client, artist.name));
     // Find best match by similarity score, require >= 0.7
     const best = results
