@@ -425,3 +425,20 @@ func (suite *CommentVoteServiceIntegrationTestSuite) TestNilDBGetCommentVoteCoun
 	suite.Error(err)
 	suite.Contains(err.Error(), "database not initialized")
 }
+
+func (suite *CommentVoteServiceIntegrationTestSuite) TestRecount_CountsAConcurrentVote() {
+	comment := suite.createTestComment(suite.createTestUser().ID)
+	vote := func(direction int16) func(tx *gorm.DB) error {
+		voter := suite.createTestUser()
+		return func(tx *gorm.DB) error {
+			return tx.Create(&engagementm.CommentVote{CommentID: comment.ID, UserID: voter.ID, Direction: direction}).Error
+		}
+	}
+
+	testutil.RecountAcrossTwoOpenVotes(suite.T(), suite.db, vote(1), vote(-1),
+		func(tx *gorm.DB) error { return RecountCommentVotes(tx, comment.ID) })
+
+	ups, downs, _, err := suite.service.GetCommentVoteCounts(comment.ID)
+	suite.Require().NoError(err)
+	suite.Equal([]int{1, 1}, []int{ups, downs})
+}

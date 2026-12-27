@@ -177,7 +177,7 @@ func commentToResponse(c *engagementm.Comment) *contracts.CommentResponse {
 		EntityType:      string(c.EntityType),
 		EntityID:        c.EntityID,
 		Kind:            string(c.Kind),
-		UserID:          publicAuthorID(&c.User),
+		UserID:          shared.PublicUserID(&c.User),
 		AuthorName:      shared.ResolvePublicUserName(&c.User),
 		AuthorUsername:  shared.ResolveUserUsername(&c.User),
 		ParentID:        c.ParentID,
@@ -197,16 +197,6 @@ func commentToResponse(c *engagementm.Comment) *contracts.CommentResponse {
 		UpdatedAt:       c.UpdatedAt,
 	}
 	return resp
-}
-
-// publicAuthorID is the id a response may publish for an author: nil when the
-// account is closed or purged, so no name can be looked up through it.
-func publicAuthorID(author *authm.User) *uint {
-	if !author.CanSignIn() {
-		return nil
-	}
-	id := author.ID
-	return &id
 }
 
 // userTierHourlyLimit returns the hourly comment limit for a given user tier.
@@ -863,7 +853,7 @@ func (s *CommentService) GetCommentEditHistory(requesterID uint, commentID uint)
 			CommentID:    e.CommentID,
 			OldBody:      e.OldBody,
 			EditedAt:     e.EditedAt,
-			EditorUserID: publicAuthorID(e.Editor),
+			EditorUserID: shared.PublicUserID(e.Editor),
 			// Public chain, for the reason stated on commentToResponse.
 			EditorName: shared.ResolvePublicUserName(e.Editor),
 		}

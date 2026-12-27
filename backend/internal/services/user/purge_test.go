@@ -2,6 +2,7 @@ package user
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"gorm.io/gorm"
@@ -12,6 +13,14 @@ import (
 	"psychic-homily-backend/internal/scoring"
 	"psychic-homily-backend/internal/testutil"
 )
+
+// purge closes the account userID long enough ago to be due and purges it.
+func (suite *UserServiceIntegrationTestSuite) purge(database *gorm.DB, userID uint) {
+	testutil.SoftDeleteAccountPastRecovery(suite.T(), database, userID)
+	purged, err := NewUserService(database).PermanentlyDeleteUser(userID)
+	suite.Require().NoError(err)
+	suite.Require().True(purged)
+}
 
 // userForeignKey is one column that references users, as the catalog has it.
 type userForeignKey struct {
@@ -127,7 +136,7 @@ func (suite *UserServiceIntegrationTestSuite) TestPermanentlyDeleteUser_WithARow
 		return nil
 	}))
 
-	suite.Require().NoError(NewUserService(database).PermanentlyDeleteUser(victim.ID))
+	suite.purge(database, victim.ID)
 
 	suite.Zero(suite.rowCount(database, "users", fmt.Sprintf("id = %d", victim.ID)))
 	for _, k := range keys {
@@ -307,7 +316,7 @@ func (suite *UserServiceIntegrationTestSuite) TestPermanentlyDeleteUser_Recounts
 			a.ID, b.ID, r.relType, voter.ID, a.ID, b.ID, r.relType, victim.ID).Error)
 	}
 
-	suite.Require().NoError(NewUserService(tx).PermanentlyDeleteUser(victim.ID))
+	suite.purge(tx, victim.ID)
 
 	var after engagementm.Comment
 	suite.Require().NoError(tx.First(&after, comment.ID).Error)
@@ -346,10 +355,149 @@ func (suite *UserServiceIntegrationTestSuite) TestPermanentlyDeleteUser_ActiveDa
 	suite.Require().NoError(suite.db.Exec(
 		`INSERT INTO blocks_user_delete VALUES (?)`, user.ID).Error)
 
-	suite.Require().Error(suite.userService.PermanentlyDeleteUser(user.ID))
+	testutil.SoftDeleteAccountPastRecovery(suite.T(), suite.db, user.ID)
+	purged, err := suite.userService.PermanentlyDeleteUser(user.ID)
+	suite.Require().Error(err)
+	suite.False(purged)
 
 	days, err := activeDaysOf(suite.db, user.ID)
 	suite.Require().NoError(err)
 	suite.Empty(days)
 	suite.Equal(int64(1), suite.rowCount(suite.db, "users", fmt.Sprintf("id = %d", user.ID)))
+}
+
+// An account recovered after the cleanup listed it is left alone: the row, its
+// active days and its votes stay, and nothing is reported as failed.
+func (suite *UserServiceIntegrationTestSuite) TestPermanentlyDeleteUser_LeavesAnAccountThatIsNotDue() {
+	for i, c := range []struct {
+		name  string
+		state func(userID uint)
+	}{
+		{"recovered since it was listed", func(userID uint) {
+			testutil.SoftDeleteAccountPastRecovery(suite.T(), suite.db, userID)
+			due, err := suite.userService.GetExpiredDeletedAccounts()
+			suite.Require().NoError(err)
+			suite.Require().True(slices.ContainsFunc(due, func(u authm.User) bool { return u.ID == userID }))
+			suite.Require().NoError(suite.userService.RestoreAccount(userID))
+		}},
+		{"still inside the grace period", func(userID uint) {
+			testutil.SoftDeleteAccount(suite.T(), suite.db, userID)
+		}},
+		{"never closed", func(uint) {}},
+	} {
+		suite.Run(c.name, func() {
+			user := &authm.User{Email: stringPtr(fmt.Sprintf("not-due-%d@example.com", i)), IsActive: true}
+			suite.Require().NoError(suite.db.Create(user).Error)
+			suite.Require().NoError(suite.db.Exec(
+				`INSERT INTO user_active_days (user_id, day) VALUES (?, '2026-12-23')`, user.ID).Error)
+			c.state(user.ID)
+
+			purged, err := suite.userService.PermanentlyDeleteUser(user.ID)
+
+			suite.Require().NoError(err)
+			suite.False(purged)
+			suite.Equal(int64(1), suite.rowCount(suite.db, "users", fmt.Sprintf("id = %d", user.ID)))
+			suite.Equal(int64(1), suite.rowCount(suite.db, "user_active_days", fmt.Sprintf("user_id = %d", user.ID)))
+		})
+	}
+}
+
+// A recovery that has not committed yet when the purge starts wins: the purge
+// waits on the row and then finds the account open.
+func (suite *UserServiceIntegrationTestSuite) TestPermanentlyDeleteUser_WaitsForARecoveryInFlight() {
+	user := &authm.User{Email: stringPtr("recovering@example.com"), IsActive: true}
+	suite.Require().NoError(suite.db.Create(user).Error)
+	testutil.SoftDeleteAccountPastRecovery(suite.T(), suite.db, user.ID)
+
+	recovery := suite.db.Begin()
+	suite.Require().NoError(recovery.Error)
+	defer recovery.Rollback()
+	suite.Require().NoError(NewUserService(recovery).RestoreAccount(user.ID))
+
+	purged := true
+	done := testutil.StartOnAnotherConnection(suite.T(), suite.db, func() (err error) {
+		purged, err = suite.userService.PermanentlyDeleteUser(user.ID)
+		return err
+	})
+	suite.Require().NoError(recovery.Commit().Error)
+	suite.Require().NoError(testutil.AwaitConcurrentWrite(suite.T(), done))
+
+	suite.False(purged)
+	suite.Equal(int64(1), suite.rowCount(suite.db, "users", fmt.Sprintf("id = %d AND is_active", user.ID)))
+}
+
+// Audit metadata has no foreign key, so the purge takes the person's id and
+// name out of it and leaves everybody else's.
+func (suite *UserServiceIntegrationTestSuite) TestPermanentlyDeleteUser_ClearsAuditMetadata() {
+	user := &authm.User{Email: stringPtr("audited@example.com"), IsActive: true}
+	other := &authm.User{Email: stringPtr("audited-other@example.com"), IsActive: true}
+	suite.Require().NoError(suite.db.Create(user).Error)
+	suite.Require().NoError(suite.db.Create(other).Error)
+
+	insertAudit := func(entityType string, entityID uint, metadata string) uint {
+		var id uint
+		suite.Require().NoError(suite.db.Raw(
+			`INSERT INTO audit_logs (action, entity_type, entity_id, metadata) VALUES ('x', ?, ?, ?) RETURNING id`,
+			entityType, entityID, metadata).Scan(&id).Error)
+		return id
+	}
+	rows := []uint{
+		insertAudit("artist", 1, fmt.Sprintf(`{"edit_id": 5, "submitted_by": %d}`, user.ID)),
+		insertAudit("request", 1, fmt.Sprintf(`{"requester_id": %d, "fulfiller_id": %d}`, other.ID, user.ID)),
+		insertAudit("artist", 1, fmt.Sprintf(`{"requester_id": %d}`, user.ID)),
+		insertAudit("artist", 1, fmt.Sprintf(`{"submitted_by": %d}`, other.ID)),
+		insertAudit("user", user.ID, `{"username": "gone", "new_tier": "contributor"}`),
+	}
+	var edit uint
+	suite.Require().NoError(suite.db.Raw(
+		`INSERT INTO entity_edit_audit_logs (entity_type, entity_id, metadata) VALUES ('artist', 1, ?) RETURNING id`,
+		fmt.Sprintf(`{"submitted_by": %d, "summary": "s"}`, user.ID)).Scan(&edit).Error)
+
+	suite.purge(suite.db, user.ID)
+
+	metadata := func(table string, ids ...uint) []string {
+		var got []string
+		suite.Require().NoError(suite.db.Raw(
+			"SELECT metadata::text FROM "+table+" WHERE id IN ? ORDER BY id", ids).Scan(&got).Error)
+		return got
+	}
+	suite.Equal([]string{
+		`{"edit_id": 5}`,
+		fmt.Sprintf(`{"requester_id": %d}`, other.ID),
+		`{}`,
+		fmt.Sprintf(`{"submitted_by": %d}`, other.ID),
+		`{"new_tier": "contributor"}`,
+	}, metadata("audit_logs", rows...))
+	suite.Equal([]string{`{"summary": "s"}`}, metadata("entity_edit_audit_logs", edit))
+}
+
+// The person's collections go with them, and so do the tags on those
+// collections, the votes on the tags, and their share of each usage count.
+func (suite *UserServiceIntegrationTestSuite) TestPermanentlyDeleteUser_ReleasesTheTagsOfRemovedCollections() {
+	user := &authm.User{Email: stringPtr("tagged-collection@example.com"), IsActive: true}
+	other := &authm.User{Email: stringPtr("collection-tagger@example.com"), IsActive: true}
+	suite.Require().NoError(suite.db.Create(user).Error)
+	suite.Require().NoError(suite.db.Create(other).Error)
+	var collectionID, tagID uint
+	suite.Require().NoError(suite.db.Raw(
+		`INSERT INTO collections (title, slug, creator_id) VALUES ('Purged', 'purged-tags', ?) RETURNING id`,
+		user.ID).Scan(&collectionID).Error)
+	suite.Require().NoError(suite.db.Raw(
+		`INSERT INTO tags (name, slug, category, usage_count) VALUES ('purge tag', 'purge-tag', 'other', 2) RETURNING id`,
+	).Scan(&tagID).Error)
+	suite.Require().NoError(suite.db.Exec(
+		`INSERT INTO entity_tags (tag_id, entity_type, entity_id, added_by_user_id)
+		 VALUES (?, 'collection', ?, ?), (?, 'artist', ?, ?)`,
+		tagID, collectionID, other.ID, tagID, collectionID, user.ID).Error)
+	suite.Require().NoError(suite.db.Exec(
+		`INSERT INTO tag_votes (tag_id, entity_type, entity_id, user_id, vote) VALUES (?, 'collection', ?, ?, 1)`,
+		tagID, collectionID, other.ID).Error)
+
+	suite.purge(suite.db, user.ID)
+
+	ofTag := fmt.Sprintf("tag_id = %d", tagID)
+	suite.Zero(suite.rowCount(suite.db, "entity_tags", ofTag+" AND entity_type = 'collection'"))
+	suite.Zero(suite.rowCount(suite.db, "tag_votes", ofTag))
+	suite.Equal(int64(1), suite.rowCount(suite.db, "entity_tags", ofTag), "the tag the person added to an artist stays")
+	suite.Equal(int64(1), suite.rowCount(suite.db, "tags", fmt.Sprintf("id = %d AND usage_count = 1", tagID)))
 }

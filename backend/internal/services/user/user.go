@@ -1821,12 +1821,8 @@ func (s *UserService) GetExpiredDeletedAccounts() ([]authm.User, error) {
 		return nil, fmt.Errorf("database not initialized")
 	}
 
-	cutoffDate := time.Now().Add(-shared.AccountRecoveryGracePeriod)
-
 	var users []authm.User
-	result := s.db.
-		Where("is_active = ? AND deleted_at IS NOT NULL AND deleted_at < ?", false, cutoffDate).
-		Find(&users)
+	result := s.db.Scopes(dueForPurge).Find(&users)
 
 	if result.Error != nil {
 		return nil, fmt.Errorf("failed to get expired deleted accounts: %w", result.Error)

@@ -1038,11 +1038,8 @@ func (s *TagService) ListEntityTags(entityType string, entityID uint, userID uin
 		//   - neither: the person closed or deleted their account.
 		addedAt := et.CreatedAt
 		resp.AddedAt = &addedAt
-		if et.AddedBy.CanSignIn() {
-			addedByID := et.AddedBy.ID
-			resp.AddedByUserID = &addedByID
-			resp.AddedByUsername = shared.ResolveUserUsername(&et.AddedBy)
-		}
+		resp.AddedByUserID = shared.PublicUserID(&et.AddedBy)
+		resp.AddedByUsername = shared.ResolveUserUsername(&et.AddedBy)
 
 		responses[i] = resp
 	}

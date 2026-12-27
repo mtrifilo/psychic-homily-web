@@ -47,9 +47,10 @@ import (
 //
 // If this must be narrowed, list all of: id, username, display_name,
 // first_name, last_name, email, privacy_settings, profile_visibility,
-// is_active, deleted_at. And add a test that reads a hidden contributor's history through the real query, of
-// which routes/revision_viewer_tier_test.go is the exemplar. An in-memory test
-// of the mapper cannot catch a column that was never selected.
+// is_active, deleted_at. And add a test that reads a hidden contributor's
+// history through the real query, of which routes/revision_viewer_tier_test.go
+// is the exemplar. An in-memory test of the mapper cannot catch a column that
+// was never selected.
 
 // RevisionService handles revision history business logic.
 type RevisionService struct {
@@ -64,13 +65,23 @@ func NewRevisionService(database *gorm.DB) *RevisionService {
 	return &RevisionService{db: database}
 }
 
-// RecordRevision creates a new revision entry for an entity edit.
-// If changes is empty, it is a no-op (no revision recorded).
-//
-// userID 0 records the edit with no author. The one caller that may pass it is
-// the approval of an edit whose submitter deleted their account; every other
-// caller has a user and passes that user's id.
+// RecordRevision creates a new revision entry for an edit made by userID, which
+// must not be 0. If changes is empty, it is a no-op (no revision recorded).
 func (s *RevisionService) RecordRevision(entityType string, entityID uint, userID uint, changes []adminm.FieldChange, summary string) error {
+	if userID == 0 {
+		return fmt.Errorf("record revision of %s %d: a user id is required", entityType, entityID)
+	}
+	return s.recordRevision(entityType, entityID, &userID, changes, summary)
+}
+
+// RecordRevisionByDeletedAuthor is RecordRevision for an edit whose author
+// deleted their account before it was applied: the revision is stored with no
+// author. An edit made by a user always goes through RecordRevision.
+func (s *RevisionService) RecordRevisionByDeletedAuthor(entityType string, entityID uint, changes []adminm.FieldChange, summary string) error {
+	return s.recordRevision(entityType, entityID, nil, changes, summary)
+}
+
+func (s *RevisionService) recordRevision(entityType string, entityID uint, authorID *uint, changes []adminm.FieldChange, summary string) error {
 	if s.db == nil {
 		return fmt.Errorf("database not initialized")
 	}
@@ -87,11 +98,6 @@ func (s *RevisionService) RecordRevision(entityType string, entityID uint, userI
 	var summaryPtr *string
 	if summary != "" {
 		summaryPtr = &summary
-	}
-
-	var authorID *uint
-	if userID != 0 {
-		authorID = &userID
 	}
 
 	revision := &adminm.Revision{

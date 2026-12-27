@@ -1157,7 +1157,7 @@ func (suite *CollectionServiceIntegrationTestSuite) TestAddItem_Artist() {
 	suite.Equal(artist.ID, resp.EntityID)
 	suite.Equal("Test Artist", resp.EntityName)
 	suite.Equal(0, resp.Position)
-	suite.Equal(user.ID, resp.AddedByUserID)
+	suite.Equal(&user.ID, resp.AddedByUserID)
 }
 
 func (suite *CollectionServiceIntegrationTestSuite) TestAddItem_Venue() {
@@ -1328,7 +1328,7 @@ func (suite *CollectionServiceIntegrationTestSuite) TestAddItem_CollaborativeByO
 	})
 
 	suite.Require().NoError(err)
-	suite.Equal(collaborator.ID, resp.AddedByUserID)
+	suite.Equal(&collaborator.ID, resp.AddedByUserID)
 }
 
 func (suite *CollectionServiceIntegrationTestSuite) TestAddItem_NonCollaborativeForbidden() {
@@ -3879,4 +3879,55 @@ func (suite *CollectionServiceIntegrationTestSuite) TestCollectionShowHydration_
 	suite.Require().NoError(err)
 	suite.NotEmpty(containingGated,
 		"the owner must still see their own collection holding a gated show, or they cannot curate it")
+}
+
+// Tags name a collection with no foreign key, so deleting one releases them.
+func (suite *CollectionServiceIntegrationTestSuite) TestDeleteCollection_ReleasesItsTags() {
+	user := suite.createTestUser("TagOwner")
+	doomed := suite.createPublicCollection(user, "Doomed Tags")
+	kept := suite.createPublicCollection(user, "Kept Tags")
+	tag := &catalogm.Tag{Name: "delete-collection-tag", Slug: "delete-collection-tag", Category: "other", UsageCount: 2}
+	suite.Require().NoError(suite.db.Create(tag).Error)
+	for _, c := range []uint{doomed.ID, kept.ID} {
+		suite.Require().NoError(suite.db.Create(&catalogm.EntityTag{
+			TagID: tag.ID, EntityType: catalogm.TagEntityCollection, EntityID: c, AddedByUserID: &user.ID,
+		}).Error)
+		suite.Require().NoError(suite.db.Create(&catalogm.TagVote{
+			TagID: tag.ID, EntityType: catalogm.TagEntityCollection, EntityID: c, UserID: user.ID, Vote: 1,
+		}).Error)
+	}
+
+	_, err := suite.collectionService.DeleteCollection(doomed.Slug, user.ID, false)
+	suite.Require().NoError(err)
+
+	var tagged, voted []uint
+	suite.Require().NoError(suite.db.Model(&catalogm.EntityTag{}).Where("tag_id = ?", tag.ID).Pluck("entity_id", &tagged).Error)
+	suite.Require().NoError(suite.db.Model(&catalogm.TagVote{}).Where("tag_id = ?", tag.ID).Pluck("entity_id", &voted).Error)
+	suite.Equal([]uint{kept.ID}, tagged)
+	suite.Equal([]uint{kept.ID}, voted)
+	suite.Require().NoError(suite.db.First(tag, tag.ID).Error)
+	suite.Equal(1, tag.UsageCount)
+}
+
+// The id of whoever added an item is withheld while their account is closed.
+func (suite *CollectionServiceIntegrationTestSuite) TestItems_WithholdTheIDOfAClosedAdder() {
+	creator := suite.createTestUser("ItemOwner")
+	adder := suite.createTestUser("ItemAdder")
+	coll := suite.createPublicCollection(creator, "Closed Adder")
+	artist := suite.createTestArtist("Closed Adder Artist")
+	suite.Require().NoError(suite.db.Create(&communitym.CollectionItem{
+		CollectionID: coll.ID, EntityType: communitym.CollectionEntityArtist, EntityID: artist.ID, AddedByUserID: adder.ID,
+	}).Error)
+	addedBy := func() *uint {
+		got, err := suite.collectionService.GetBySlug(coll.Slug, 0)
+		suite.Require().NoError(err)
+		suite.Require().Len(got.Items, 1)
+		return got.Items[0].AddedByUserID
+	}
+
+	suite.Equal(&adder.ID, addedBy())
+	testutil.SoftDeleteAccount(suite.T(), suite.db, adder.ID)
+	suite.Nil(addedBy())
+	testutil.ReopenAccount(suite.T(), suite.db, adder.ID)
+	suite.Equal(&adder.ID, addedBy())
 }

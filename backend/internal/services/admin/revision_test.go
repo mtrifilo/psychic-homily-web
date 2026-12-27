@@ -1645,3 +1645,16 @@ func (s *RevisionServiceIntegrationTestSuite) TestGetUserRevisions_ClosedAccount
 	s.Require().NoError(err)
 	s.Equal(int64(1), total)
 }
+
+// An author is required: only RecordRevisionByDeletedAuthor stores none.
+func (s *RevisionServiceIntegrationTestSuite) TestRecordRevision_AuthorIsExplicit() {
+	changes := []adminm.FieldChange{{Field: "name", OldValue: "a", NewValue: "b"}}
+
+	s.Require().Error(s.svc.RecordRevision("artist", 31, 0, changes, ""))
+	s.Require().NoError(s.svc.RecordRevisionByDeletedAuthor("artist", 31, changes, "kept"))
+
+	var stored []adminm.Revision
+	s.Require().NoError(s.db.Where("entity_type = 'artist' AND entity_id = 31").Find(&stored).Error)
+	s.Require().Len(stored, 1)
+	s.Nil(stored[0].UserID)
+}

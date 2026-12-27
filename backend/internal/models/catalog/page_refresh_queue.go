@@ -2,12 +2,14 @@ package catalog
 
 import "time"
 
-// Page refresh fact entity types: which catalog table a fact's entity_id
-// points at. The table's CHECK constraint admits exactly these.
+// Page refresh fact entity types: which table a fact's entity_id points at. The
+// table's CHECK constraint admits exactly these. A user fact says the account
+// was closed or reopened.
 const (
 	PageRefreshEntityRelease = "release"
 	PageRefreshEntityArtist  = "artist"
 	PageRefreshEntityLabel   = "label"
+	PageRefreshEntityUser    = "user"
 )
 
 // Page refresh queue status values, image_enrich_queue's vocabulary:

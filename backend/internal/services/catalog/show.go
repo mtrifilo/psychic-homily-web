@@ -1296,6 +1296,8 @@ func (s *ShowService) buildUpdatedShowResponse(
 		artistResponses = loaded
 	}
 
+	publicIDs := shared.BatchPublicUserIDs(tx, []uint{shared.UserIDOrZero(show.SubmittedBy)})
+
 	// The frontend refreshes the cached show page by this slug after an edit.
 	slug := ""
 	if show.Slug != nil {
@@ -1318,7 +1320,7 @@ func (s *ShowService) buildUpdatedShowResponse(
 		ShowTicketLink:  show.ShowsTicketLink(),
 		ImageURL:        show.ImageURL,
 		Status:          string(show.Status),
-		SubmittedBy:     show.SubmittedBy,
+		SubmittedBy:     publicIDs[shared.UserIDOrZero(show.SubmittedBy)],
 		RejectionReason: show.RejectionReason,
 		Venues:          venueResponses,
 		Artists:         artistResponses,
@@ -3060,7 +3062,8 @@ func (s *ShowService) fetchBillsForShows(showIDs []uint) map[uint][]contracts.Ar
 // buildShowResponses instead, or they pay those two queries per row.
 func (s *ShowService) buildShowResponse(show *catalogm.Show) *contracts.ShowResponse {
 	bills := s.fetchBillsForShows([]uint{show.ID})
-	return assembleShowResponse(show, bills[show.ID])
+	publicIDs := shared.BatchPublicUserIDs(s.db, []uint{shared.UserIDOrZero(show.SubmittedBy)})
+	return assembleShowResponse(show, bills[show.ID], publicIDs)
 }
 
 // buildShowResponses converts a page of Show models to responses, resolving the
@@ -3080,14 +3083,17 @@ func (s *ShowService) buildShowResponse(show *catalogm.Show) *contracts.ShowResp
 // reckon with this.
 func (s *ShowService) buildShowResponses(shows []catalogm.Show) []*contracts.ShowResponse {
 	showIDs := make([]uint, len(shows))
+	submitterIDs := make([]uint, len(shows))
 	for i := range shows {
 		showIDs[i] = shows[i].ID
+		submitterIDs[i] = shared.UserIDOrZero(shows[i].SubmittedBy)
 	}
 	bills := s.fetchBillsForShows(showIDs)
+	publicIDs := shared.BatchPublicUserIDs(s.db, submitterIDs)
 
 	responses := make([]*contracts.ShowResponse, len(shows))
 	for i := range shows {
-		responses[i] = assembleShowResponse(&shows[i], bills[shows[i].ID])
+		responses[i] = assembleShowResponse(&shows[i], bills[shows[i].ID], publicIDs)
 	}
 	return responses
 }
@@ -3095,8 +3101,9 @@ func (s *ShowService) buildShowResponses(shows []catalogm.Show) []*contracts.Sho
 // assembleShowResponse builds the response for one show from data already in
 // hand. No queries: the bill arrives pre-resolved from fetchBillsForShows, which
 // is what lets the list paths batch. This is the single definition of the
-// ShowResponse shape — every producer on ShowService ends here.
-func assembleShowResponse(show *catalogm.Show, artists []contracts.ArtistResponse) *contracts.ShowResponse {
+// ShowResponse shape: every producer on ShowService ends here. publicIDs is
+// shared.BatchPublicUserIDs over the submitters.
+func assembleShowResponse(show *catalogm.Show, artists []contracts.ArtistResponse, publicIDs map[uint]*uint) *contracts.ShowResponse {
 	// A show with no billed artists must serialize as [], not null: the field
 	// carries no omitempty, so a nil slice would tell the client the bill is
 	// unknown rather than empty.
@@ -3151,7 +3158,7 @@ func assembleShowResponse(show *catalogm.Show, artists []contracts.ArtistRespons
 		ShowTicketLink:    show.ShowsTicketLink(),
 		ImageURL:          show.ImageURL,
 		Status:            string(show.Status),
-		SubmittedBy:       show.SubmittedBy,
+		SubmittedBy:       publicIDs[shared.UserIDOrZero(show.SubmittedBy)],
 		RejectionReason:   show.RejectionReason,
 		RejectionCategory: show.RejectionCategory,
 		Venues:            venues,

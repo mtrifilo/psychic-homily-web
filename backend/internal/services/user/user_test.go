@@ -1285,8 +1285,7 @@ func (suite *UserServiceIntegrationTestSuite) TestPermanentlyDeleteUser() {
 		`INSERT INTO user_active_days (user_id, day) VALUES (?, '2026-12-22'), (?, '2026-12-23')`,
 		user.ID, user.ID).Error)
 
-	err := suite.userService.PermanentlyDeleteUser(user.ID)
-	suite.Require().NoError(err)
+	suite.purge(suite.db, user.ID)
 
 	var activeDays int64
 	suite.Require().NoError(suite.db.Raw(`SELECT COUNT(*) FROM user_active_days WHERE user_id = ?`, user.ID).Scan(&activeDays).Error)

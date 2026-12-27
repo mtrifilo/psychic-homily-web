@@ -451,6 +451,7 @@ var ErrRevisionEntityHidden = errors.New("revision entity not visible to viewer"
 // RevisionServiceInterface defines the contract for revision history operations.
 type RevisionServiceInterface interface {
 	RecordRevision(entityType string, entityID uint, userID uint, changes []adminm.FieldChange, summary string) error
+	RecordRevisionByDeletedAuthor(entityType string, entityID uint, changes []adminm.FieldChange, summary string) error
 	// The three read methods take the caller the served copy is redacted and
 	// gated for. RevisionViewer{} is the public view; see RevisionViewer.
 	//

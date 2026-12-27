@@ -368,3 +368,24 @@ func TestPublicChainIsCanonicalChainMinusEmailTier(t *testing.T) {
 		})
 	}
 }
+
+// ---------------------------------------------------------------------------
+// PublicUserID
+// ---------------------------------------------------------------------------
+
+func TestPublicUserID(t *testing.T) {
+	now := time.Now()
+	assert.Nil(t, PublicUserID(nil))
+	assert.Nil(t, PublicUserID(&authm.User{IsActive: true}), "not loaded")
+	assert.Nil(t, PublicUserID(&authm.User{ID: 4}), "deactivated")
+	assert.Nil(t, PublicUserID(&authm.User{ID: 4, IsActive: true, DeletedAt: &now}), "deleted")
+	if id := PublicUserID(&authm.User{ID: 4, IsActive: true}); assert.NotNil(t, id) {
+		assert.Equal(t, uint(4), *id)
+	}
+}
+
+// Ids that need no lookup make none: a nil handle would panic.
+func TestBatchPublicUserIDs_NoStoredIDs(t *testing.T) {
+	assert.Empty(t, BatchPublicUserIDs(nil, nil))
+	assert.Empty(t, BatchPublicUserIDs(nil, []uint{0, 0}))
+}

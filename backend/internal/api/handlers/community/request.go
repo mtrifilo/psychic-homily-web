@@ -89,6 +89,7 @@ func (h *RequestHandler) CreateRequestHandler(ctx context.Context, req *CreateRe
 		})
 	}
 
+	request.Requester = *user
 	resp := buildRequestResponse(request, nil)
 	return &CreateRequestHandlerResponse{Body: resp}, nil
 }
@@ -638,8 +639,8 @@ func buildRequestResponse(request *communitym.Request, userVote *int) *contracts
 		EntityType:        request.EntityType,
 		RequestedEntityID: request.RequestedEntityID,
 		Status:            request.Status,
-		RequesterID:       request.RequesterID,
-		FulfillerID:       request.FulfillerID,
+		RequesterID:       shared.PublicUserID(&request.Requester),
+		FulfillerID:       shared.PublicUserID(request.Fulfiller),
 		VoteScore:         request.VoteScore,
 		Upvotes:           request.Upvotes,
 		Downvotes:         request.Downvotes,
@@ -657,22 +658,18 @@ func buildRequestResponse(request *communitym.Request, userVote *int) *contracts
 	// "Anonymous" — a request board row needs a requester slot, so this is a
 	// narrowing of the name, not an omission of the row.
 	//
-	// A requester whose account is closed or purged reads "[deleted]", with no
-	// id and no username. One that was not loaded leaves the name empty.
+	// A person whose account is closed or purged reads "[deleted]", with no id
+	// and no username. The ids come from the loaded accounts, so a caller that
+	// loads neither publishes neither. A requester that was not loaded leaves the
+	// name empty.
 	if request.Requester.ID > 0 || request.RequesterID == nil {
 		resp.RequesterName = shared.ResolvePublicUserName(&request.Requester)
 		resp.RequesterUsername = shared.ResolveUserUsername(&request.Requester)
-		if !request.Requester.CanSignIn() {
-			resp.RequesterID = nil
-		}
 	}
 
 	if request.Fulfiller != nil && request.Fulfiller.ID > 0 {
 		resp.FulfillerName = shared.ResolvePublicUserName(request.Fulfiller)
 		resp.FulfillerUsername = shared.ResolveUserUsername(request.Fulfiller)
-		if !request.Fulfiller.CanSignIn() {
-			resp.FulfillerID = nil
-		}
 	}
 
 	return resp

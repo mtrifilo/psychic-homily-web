@@ -325,14 +325,15 @@ type CollectionListResponse struct {
 // Rows where the curator has not added a URL surface as nil and the frontend
 // renders a typed Lucide icon as a fallback.
 type CollectionItemResponse struct {
-	ID            uint      `json:"id"`
-	EntityType    string    `json:"entity_type"`
-	EntityID      uint      `json:"entity_id"`
-	EntityName    string    `json:"entity_name"`
-	EntitySlug    string    `json:"entity_slug"`
-	ImageURL      *string   `json:"image_url"`
-	Position      int       `json:"position"`
-	AddedByUserID uint      `json:"added_by_user_id"`
+	ID         uint    `json:"id"`
+	EntityType string  `json:"entity_type"`
+	EntityID   uint    `json:"entity_id"`
+	EntityName string  `json:"entity_name"`
+	EntitySlug string  `json:"entity_slug"`
+	ImageURL   *string `json:"image_url"`
+	Position   int     `json:"position"`
+	// AddedByUserID is null once that person's account is closed.
+	AddedByUserID *uint     `json:"added_by_user_id"`
 	AddedByName   string    `json:"added_by_name"`
 	Notes         *string   `json:"notes"`
 	NotesHTML     string    `json:"notes_html,omitempty"`

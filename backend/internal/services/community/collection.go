@@ -19,6 +19,7 @@ import (
 	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	communitym "psychic-homily-backend/internal/models/community"
+	catalogsvc "psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/utils"
@@ -1179,8 +1180,13 @@ func (s *CollectionService) DeleteCollection(slug string, userID uint, isAdmin b
 		return 0, apperrors.ErrCollectionForbidden(slug)
 	}
 
-	// Delete collection (FK cascades handle items and subscribers)
-	if err := s.db.Delete(collection).Error; err != nil {
+	// FK cascades handle items and subscribers; tags have no FK to a collection.
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := catalogsvc.DropCollectionTags(tx, []uint{collection.ID}); err != nil {
+			return err
+		}
+		return tx.Delete(collection).Error
+	}); err != nil {
 		return 0, fmt.Errorf("failed to delete collection: %w", err)
 	}
 
@@ -1271,6 +1277,7 @@ func (s *CollectionService) AddItem(slug string, userID uint, req *contracts.Add
 	// Resolve entity name and slug
 	entityName, entitySlug := s.resolveEntityNameAndSlug(req.EntityType, req.EntityID)
 	addedByName := s.resolveUserName(userID)
+	addedByIDs := shared.BatchPublicUserIDs(s.db, []uint{userID})
 
 	return &contracts.CollectionItemResponse{
 		ID:            item.ID,
@@ -1279,7 +1286,7 @@ func (s *CollectionService) AddItem(slug string, userID uint, req *contracts.Add
 		EntityName:    entityName,
 		EntitySlug:    entitySlug,
 		Position:      item.Position,
-		AddedByUserID: item.AddedByUserID,
+		AddedByUserID: addedByIDs[item.AddedByUserID],
 		AddedByName:   addedByName,
 		Notes:         item.Notes,
 		NotesHTML:     s.renderNotes(item.Notes),
@@ -1764,6 +1771,7 @@ func (s *CollectionService) UpdateItem(slug string, itemID uint, userID uint, is
 	// Resolve entity name and slug
 	entityName, entitySlug := s.resolveEntityNameAndSlug(item.EntityType, item.EntityID)
 	addedByName := s.resolveUserName(item.AddedByUserID)
+	addedByIDs := shared.BatchPublicUserIDs(s.db, []uint{item.AddedByUserID})
 
 	return &contracts.CollectionItemResponse{
 		ID:            item.ID,
@@ -1772,7 +1780,7 @@ func (s *CollectionService) UpdateItem(slug string, itemID uint, userID uint, is
 		EntityName:    entityName,
 		EntitySlug:    entitySlug,
 		Position:      item.Position,
-		AddedByUserID: item.AddedByUserID,
+		AddedByUserID: addedByIDs[item.AddedByUserID],
 		AddedByName:   addedByName,
 		Notes:         item.Notes,
 		NotesHTML:     s.renderNotes(item.Notes),
@@ -2786,6 +2794,7 @@ func (s *CollectionService) buildItemResponses(items []communitym.CollectionItem
 
 	// Batch-resolve user names
 	userNames := s.batchResolveUserNames(userIDs)
+	publicUserIDs := shared.BatchPublicUserIDs(s.db, userIDs)
 
 	// Build responses.
 	//
@@ -2816,7 +2825,7 @@ func (s *CollectionService) buildItemResponses(items []communitym.CollectionItem
 			EntitySlug:    entitySlugs[key],
 			ImageURL:      entityImages[key],
 			Position:      item.Position,
-			AddedByUserID: item.AddedByUserID,
+			AddedByUserID: publicUserIDs[item.AddedByUserID],
 			AddedByName:   userNames[item.AddedByUserID],
 			Notes:         item.Notes,
 			NotesHTML:     s.renderNotes(item.Notes),

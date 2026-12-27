@@ -156,7 +156,7 @@ func (s *RequestService) ListRequests(status string, entityType string, sortBy s
 	if limit <= 0 {
 		limit = 20
 	}
-	query = query.Preload("Requester").Limit(limit).Offset(offset)
+	query = query.Preload("Requester").Preload("Fulfiller").Limit(limit).Offset(offset)
 
 	var requests []communitym.Request
 	if err := query.Find(&requests).Error; err != nil {
@@ -615,17 +615,33 @@ func (s *RequestService) GetUserVote(requestID, userID uint) (*communitym.Reques
 	return &vote, nil
 }
 
-// RecountRequestVotes recalculates upvotes, downvotes, and vote_score for a request.
+// RecountRequestVotes recalculates upvotes, downvotes, and vote_score for a
+// request. A request that no longer exists has no totals, so nothing is written
+// for one.
+//
+// tx must be a transaction that has already written its vote rows. The request
+// row is locked before the count (shared.LockForRecount), so a concurrent
+// recount waits and then counts this transaction's votes too.
 func RecountRequestVotes(tx *gorm.DB, requestID uint) error {
+	found, err := shared.LockForRecount(tx.Model(&communitym.Request{}).Where("id = ?", requestID))
+	if err != nil {
+		return fmt.Errorf("failed to lock request: %w", err)
+	}
+	if !found {
+		return nil
+	}
+
 	var upvotes, downvotes int64
-
-	tx.Model(&communitym.RequestVote{}).
+	if err := tx.Model(&communitym.RequestVote{}).
 		Where("request_id = ? AND vote = 1", requestID).
-		Count(&upvotes)
-
-	tx.Model(&communitym.RequestVote{}).
+		Count(&upvotes).Error; err != nil {
+		return fmt.Errorf("failed to count upvotes: %w", err)
+	}
+	if err := tx.Model(&communitym.RequestVote{}).
 		Where("request_id = ? AND vote = -1", requestID).
-		Count(&downvotes)
+		Count(&downvotes).Error; err != nil {
+		return fmt.Errorf("failed to count downvotes: %w", err)
+	}
 
 	voteScore := int(upvotes - downvotes)
 

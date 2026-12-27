@@ -582,6 +582,35 @@ func (s *PageRefreshQueueSuite) TestMultiRowStatement_RecordsOneFactPerEntity() 
 	s.Equal(sortedStrings(fact("release", r1.ID), fact("release", r2.ID)), s.facts(), "two releases in one update")
 }
 
+// One fact when an account closes and one when it reopens, however it closes,
+// and none for any other write to the row.
+func (s *PageRefreshQueueSuite) TestAccountCloseAndReopen_RecordTheAccount() {
+	var id uint
+	s.Require().NoError(s.db.Raw(`INSERT INTO users (email, is_active) VALUES (?, TRUE) RETURNING id`,
+		s.unique("account")+"@example.com").Scan(&id).Error)
+	s.clearFacts()
+
+	s.exec(`UPDATE users SET first_name = 'New', is_active = TRUE, deleted_at = NULL WHERE id = ?`, id)
+	s.Empty(s.facts(), "an unchanged account state")
+	for _, closeIt := range []func(){
+		func() { testutil.DeactivateAccount(s.T(), s.db, id) },
+		func() { testutil.SoftDeleteAccount(s.T(), s.db, id) },
+	} {
+		closeIt()
+		s.Equal([]string{fact("user", id)}, s.facts())
+		s.clearFacts()
+		testutil.ReopenAccount(s.T(), s.db, id)
+		s.Equal([]string{fact("user", id)}, s.facts())
+		s.clearFacts()
+	}
+
+	testutil.FailInserts(s.T(), s.db, "page_refresh_queue")
+	testutil.SoftDeleteAccount(s.T(), s.db, id)
+	var open bool
+	s.Require().NoError(s.db.Raw(`SELECT is_active FROM users WHERE id = ?`, id).Scan(&open).Error)
+	s.False(open, "the account closed though its fact was refused")
+}
+
 // A failed fact must not fail the write: the write is the user's, the fact is
 // a refresh hint whose loss the page lifetime bounds. testutil.FailInserts makes
 // every insert into the queue raise.
@@ -682,6 +711,9 @@ var pageRefreshTriggers = map[string][]string{
 		"releases_page_refresh_on_delete",
 		"releases_page_refresh_on_insert",
 		"releases_page_refresh_on_update",
+	},
+	"users": {
+		"users_page_refresh_on_account_state",
 	},
 }
 

@@ -1014,7 +1014,11 @@ func (s *PendingEditService) ApprovePendingEdit(ctx context.Context, editID uint
 
 	// Record revision (fire-and-forget — don't fail the approval if this errors)
 	if s.revisionService != nil {
-		_ = s.revisionService.RecordRevision(edit.EntityType, edit.EntityID, shared.UserIDOrZero(edit.SubmittedBy), changes, edit.Summary)
+		if edit.SubmittedBy == nil {
+			_ = s.revisionService.RecordRevisionByDeletedAuthor(edit.EntityType, edit.EntityID, changes, edit.Summary)
+		} else {
+			_ = s.revisionService.RecordRevision(edit.EntityType, edit.EntityID, *edit.SubmittedBy, changes, edit.Summary)
+		}
 	}
 
 	// Send approval notification email (fire-and-forget)

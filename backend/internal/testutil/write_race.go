@@ -92,3 +92,27 @@ func AwaitConcurrentWrite(t testing.TB, done <-chan error) error {
 		return nil
 	}
 }
+
+// RecountAcrossTwoOpenVotes runs the interleaving in which two transactions
+// have each written a vote on the same thing before either recounts its stored
+// total: first recounts and commits while second waits for it, then second
+// commits. A recount that counts before it holds the total's row loses one of
+// the two votes; one whose lock conflicts with the vote's own foreign key lock
+// deadlocks, and that error fails the test.
+func RecountAcrossTwoOpenVotes(t testing.TB, db *gorm.DB, firstVote, secondVote, recount func(tx *gorm.DB) error) {
+	t.Helper()
+	first, second := db.Begin(), db.Begin()
+	require.NoError(t, first.Error)
+	require.NoError(t, second.Error)
+	defer first.Rollback()
+	defer second.Rollback()
+
+	require.NoError(t, firstVote(first))
+	require.NoError(t, secondVote(second))
+	recounted := StartOnAnotherConnection(t, db, func() error { return recount(first) })
+	require.NoError(t, AwaitConcurrentWrite(t, recounted), "the first recount waits for nothing")
+	waiting := StartOnAnotherConnection(t, db, func() error { return recount(second) })
+	require.NoError(t, first.Commit().Error)
+	require.NoError(t, AwaitConcurrentWrite(t, waiting))
+	require.NoError(t, second.Commit().Error)
+}

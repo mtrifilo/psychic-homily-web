@@ -19,7 +19,6 @@ import (
 	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	engagementsvc "psychic-homily-backend/internal/services/engagement"
-	"psychic-homily-backend/internal/services/notification"
 	"psychic-homily-backend/internal/services/shared"
 )
 
@@ -39,7 +38,9 @@ const AuditActionPruneDownvotedTags = "prune_downvoted_tags"
 // cleanupUserService is the minimal interface CleanupService needs from UserService.
 type cleanupUserService interface {
 	GetExpiredDeletedAccounts() ([]authm.User, error)
-	PermanentlyDeleteUser(userID uint) error
+	// PermanentlyDeleteUser reports false, with no error, for an account that is
+	// no longer due.
+	PermanentlyDeleteUser(userID uint) (bool, error)
 }
 
 // CleanupService handles background cleanup tasks
@@ -203,15 +204,10 @@ func (s *CleanupService) runCleanupCycle() (int, error) {
 		"count", len(expiredAccounts),
 	)
 
-	purgedCount := 0
+	purgedCount, skippedCount := 0, 0
 	var failedIDs []uint
 	var failures []error
 	for _, account := range expiredAccounts {
-		// Log before purging
-		email := ""
-		if account.Email != nil {
-			email = *account.Email
-		}
 		deletedAt := ""
 		if account.DeletedAt != nil {
 			deletedAt = account.DeletedAt.Format(time.RFC3339)
@@ -219,17 +215,24 @@ func (s *CleanupService) runCleanupCycle() (int, error) {
 
 		s.logger.Info("purging expired account",
 			"user_id", account.ID,
-			"email_hash", notification.HashEmail(email),
 			"deleted_at", deletedAt,
 		)
 
-		if err := s.userService.PermanentlyDeleteUser(account.ID); err != nil {
+		purged, err := s.userService.PermanentlyDeleteUser(account.ID)
+		if err != nil {
 			s.logger.Error("failed to permanently delete user",
 				"user_id", account.ID,
 				"error", err,
 			)
 			failedIDs = append(failedIDs, account.ID)
 			failures = append(failures, fmt.Errorf("purge account %d: %w", account.ID, err))
+			continue
+		}
+		if !purged {
+			skippedCount++
+			s.logger.Info("account no longer due for purge",
+				"user_id", account.ID,
+			)
 			continue
 		}
 
@@ -242,6 +245,7 @@ func (s *CleanupService) runCleanupCycle() (int, error) {
 	s.logger.Info("account cleanup cycle completed",
 		"total_expired", len(expiredAccounts),
 		"purged", purgedCount,
+		"skipped", skippedCount,
 		"failed", len(failures),
 	)
 

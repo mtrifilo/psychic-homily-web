@@ -30,10 +30,10 @@ import (
 // difference is deliberate. A comment or a curated collection is authored
 // content whose author slot must say SOMETHING, so rule 1 alone applies there
 // and bottoms out at AnonymousUserName, or at DeletedUserName under rule 3. A
-// contribution byline is an optional garnish on somebody else's record, so it can and does disappear entirely.
-// Do not "unify" them by giving contributor credits an Anonymous terminal:
-// "added Jul 12 by Anonymous" claims a person where the honest reading is that
-// we may not say.
+// contribution byline is an optional garnish on somebody else's record, so it
+// can and does disappear entirely. Do not "unify" them by giving contributor
+// credits an Anonymous terminal: "added Jul 12 by Anonymous" claims a person
+// where the honest reading is that we may not say.
 
 // HasPublicName reports whether a user has a name tier that a public surface
 // may publish: display_name, username, or first_name — the three tiers a

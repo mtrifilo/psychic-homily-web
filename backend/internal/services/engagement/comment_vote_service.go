@@ -170,17 +170,32 @@ func (s *CommentVoteService) GetCommentVoteCounts(commentID uint) (int, int, flo
 }
 
 // RecountCommentVotes counts ups and downs from comment_votes and updates
-// the denormalized ups, downs, and score on the comments table.
+// the denormalized ups, downs, and score on the comments table. A comment that
+// no longer exists has no totals, so nothing is written for one.
+//
+// tx must be a transaction that has already written its vote rows. The comment
+// row is locked before the count (shared.LockForRecount), so a concurrent
+// recount waits and then counts this transaction's votes too.
 func RecountCommentVotes(tx *gorm.DB, commentID uint) error {
+	found, err := shared.LockForRecount(tx.Model(&engagementm.Comment{}).Where("id = ?", commentID))
+	if err != nil {
+		return fmt.Errorf("failed to lock comment: %w", err)
+	}
+	if !found {
+		return nil
+	}
+
 	var ups, downs int64
-
-	tx.Model(&engagementm.CommentVote{}).
+	if err := tx.Model(&engagementm.CommentVote{}).
 		Where("comment_id = ? AND direction = 1", commentID).
-		Count(&ups)
-
-	tx.Model(&engagementm.CommentVote{}).
+		Count(&ups).Error; err != nil {
+		return fmt.Errorf("failed to count upvotes: %w", err)
+	}
+	if err := tx.Model(&engagementm.CommentVote{}).
 		Where("comment_id = ? AND direction = -1", commentID).
-		Count(&downs)
+		Count(&downs).Error; err != nil {
+		return fmt.Errorf("failed to count downvotes: %w", err)
+	}
 
 	score := scoring.WilsonScore(int(ups), int(downs))
 

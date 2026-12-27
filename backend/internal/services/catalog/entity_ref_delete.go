@@ -7,6 +7,7 @@ import (
 
 	"gorm.io/gorm"
 
+	catalogm "psychic-homily-backend/internal/models/catalog"
 	notificationm "psychic-homily-backend/internal/models/notification"
 )
 
@@ -602,6 +603,14 @@ func releaseTagUsageCounts(tx *gorm.DB, entity polymorphicEntityType, entityID u
 				"usage_count would decrement a counter for rows that are staying", d)
 	}
 
+	return releaseTagUsage(tx, string(entity), []uint{entityID})
+}
+
+// releaseTagUsage is the counter half of dropping every tag application on the
+// entities named: it locks the tag rows, in ascending id order, and takes the
+// applications out of their usage_count. The caller deletes the entity_tags
+// rows next, in the same transaction.
+func releaseTagUsage(tx *gorm.DB, entityType string, entityIDs []uint) error {
 	// Lock the tag rows in ascending id order BEFORE updating them.
 	//
 	// The UPDATE below joins a HashAggregate, so the order it takes row locks in
@@ -613,10 +622,10 @@ func releaseTagUsageCounts(tx *gorm.DB, entity polymorphicEntityType, entityID u
 	// lockMergeArtists uses for the same reason.
 	if err := tx.Exec(`
 		SELECT 1 FROM tags
-		 WHERE id IN (SELECT tag_id FROM entity_tags WHERE entity_type = ? AND entity_id = ?)
+		 WHERE id IN (SELECT tag_id FROM entity_tags WHERE entity_type = ? AND entity_id IN ?)
 		 ORDER BY id
 		   FOR UPDATE
-	`, string(entity), entityID).Error; err != nil {
+	`, entityType, entityIDs).Error; err != nil {
 		return fmt.Errorf("failed to lock tags for usage-count release: %w", err)
 	}
 
@@ -626,12 +635,35 @@ func releaseTagUsageCounts(tx *gorm.DB, entity polymorphicEntityType, entityID u
 		  FROM (
 		        SELECT tag_id, COUNT(*) AS n
 		          FROM entity_tags
-		         WHERE entity_type = ? AND entity_id = ?
+		         WHERE entity_type = ? AND entity_id IN ?
 		      GROUP BY tag_id
 		       ) held
 		 WHERE t.id = held.tag_id
-	`, string(entity), entityID).Error; err != nil {
+	`, entityType, entityIDs).Error; err != nil {
 		return fmt.Errorf("failed to release tag usage counts: %w", err)
+	}
+	return nil
+}
+
+// DropCollectionTags removes every tag application on the collections named,
+// the votes on them, and their share of tags.usage_count. Call it in the
+// transaction that deletes the collections: entity_tags and tag_votes name a
+// collection by type and id with no foreign key, so deleting one leaves them.
+//
+// Rows are locked in the order tags, entity_tags, tag_votes, as in
+// deleteEntityRefs.
+func DropCollectionTags(tx *gorm.DB, collectionIDs []uint) error {
+	if len(collectionIDs) == 0 {
+		return nil
+	}
+	if err := releaseTagUsage(tx, catalogm.TagEntityCollection, collectionIDs); err != nil {
+		return err
+	}
+	for _, rows := range []any{&catalogm.EntityTag{}, &catalogm.TagVote{}} {
+		if err := tx.Where("entity_type = ? AND entity_id IN ?", catalogm.TagEntityCollection, collectionIDs).
+			Delete(rows).Error; err != nil {
+			return fmt.Errorf("failed to drop collection tags: %w", err)
+		}
 	}
 	return nil
 }

@@ -3364,16 +3364,23 @@ func (m *MockRequestService) ResolveEntityRef(entityType string, entityID uint) 
 // ============================================================================
 
 type MockRevisionService struct {
-	RecordRevisionFn   func(string, uint, uint, []adminm.FieldChange, string) error
-	GetEntityHistoryFn func(string, uint, int, int, contracts.RevisionViewer) ([]adminm.Revision, int64, error)
-	GetRevisionFn      func(uint, contracts.RevisionViewer) (*adminm.Revision, error)
-	GetUserRevisionsFn func(uint, int, int, contracts.RevisionViewer) ([]adminm.Revision, int64, error)
-	RollbackFn         func(context.Context, uint, uint) (*contracts.RollbackResult, error)
+	RecordRevisionFn                func(string, uint, uint, []adminm.FieldChange, string) error
+	RecordRevisionByDeletedAuthorFn func(string, uint, []adminm.FieldChange, string) error
+	GetEntityHistoryFn              func(string, uint, int, int, contracts.RevisionViewer) ([]adminm.Revision, int64, error)
+	GetRevisionFn                   func(uint, contracts.RevisionViewer) (*adminm.Revision, error)
+	GetUserRevisionsFn              func(uint, int, int, contracts.RevisionViewer) ([]adminm.Revision, int64, error)
+	RollbackFn                      func(context.Context, uint, uint) (*contracts.RollbackResult, error)
 }
 
 func (m *MockRevisionService) RecordRevision(entityType string, entityID uint, userID uint, changes []adminm.FieldChange, summary string) error {
 	if m.RecordRevisionFn != nil {
 		return m.RecordRevisionFn(entityType, entityID, userID, changes, summary)
+	}
+	return nil
+}
+func (m *MockRevisionService) RecordRevisionByDeletedAuthor(entityType string, entityID uint, changes []adminm.FieldChange, summary string) error {
+	if m.RecordRevisionByDeletedAuthorFn != nil {
+		return m.RecordRevisionByDeletedAuthorFn(entityType, entityID, changes, summary)
 	}
 	return nil
 }
@@ -4361,7 +4368,7 @@ type MockUserService struct {
 	GetDaysUntilPermanentDeletionFn       func(*authm.User) int
 	RestoreAccountFn                      func(uint) error
 	GetExpiredDeletedAccountsFn           func() ([]authm.User, error)
-	PermanentlyDeleteUserFn               func(uint) error
+	PermanentlyDeleteUserFn               func(uint) (bool, error)
 	CanUnlinkOAuthAccountFn               func(uint, string) (bool, string, error)
 	UnlinkOAuthAccountFn                  func(uint, string) error
 	GetFavoriteCitiesFn                   func(uint) ([]authm.FavoriteCity, error)
@@ -4568,11 +4575,11 @@ func (m *MockUserService) GetExpiredDeletedAccounts() ([]authm.User, error) {
 	}
 	return nil, nil
 }
-func (m *MockUserService) PermanentlyDeleteUser(userID uint) error {
+func (m *MockUserService) PermanentlyDeleteUser(userID uint) (bool, error) {
 	if m.PermanentlyDeleteUserFn != nil {
 		return m.PermanentlyDeleteUserFn(userID)
 	}
-	return nil
+	return false, nil
 }
 func (m *MockUserService) CanUnlinkOAuthAccount(userID uint, provider string) (bool, string, error) {
 	if m.CanUnlinkOAuthAccountFn != nil {

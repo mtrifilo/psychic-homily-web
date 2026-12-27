@@ -16,6 +16,7 @@ import (
 	apperrors "psychic-homily-backend/internal/errors"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/shared"
 )
 
 // ArtistRelationshipService handles artist relationship business logic.
@@ -290,8 +291,9 @@ func (s *ArtistRelationshipService) DeleteRelationship(artistA, artistB uint, re
 // computed link.
 //
 // It takes no row lock, so a vote locks its vote row before the relationship
-// row, the same order in which relationship deletes remove votes and then the
-// relationship. recalculateScore repeats the auto_derived condition in its
+// row, the order shared.LockForRecount requires and the one in which
+// relationship deletes remove votes and then the relationship.
+// recalculateScore repeats the auto_derived condition in its
 // write, so a row that is computed by then still gets no score from a vote;
 // this check refuses before any vote row is written.
 func requireHandMadeRelationship(tx *gorm.DB, src, tgt uint, relType string) error {
@@ -1889,7 +1891,17 @@ func (s *ArtistRelationshipService) getVoteCountsAmong(artistIDs []uint) map[vot
 // limited to rows with auto_derived = false, so it never overwrites a computed
 // link's score. A write that matches no row returns the error that says why
 // (computed or missing), which rolls back the caller's transaction.
+//
+// tx must be a transaction that has already written its vote rows. The
+// relationship row is locked before the count (shared.LockForRecount), so a
+// concurrent recount waits and then counts this transaction's votes too.
 func recalculateScore(tx *gorm.DB, sourceID, targetID uint, relType string) error {
+	if _, err := shared.LockForRecount(tx.Model(&catalogm.ArtistRelationship{}).
+		Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?",
+			sourceID, targetID, relType)); err != nil {
+		return fmt.Errorf("failed to lock relationship: %w", err)
+	}
+
 	var upvotes, downvotes int64
 	if err := tx.Model(&catalogm.ArtistRelationshipVote{}).
 		Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ? AND direction = 1",

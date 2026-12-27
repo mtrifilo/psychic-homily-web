@@ -597,7 +597,10 @@ func (s *AuthEmailOutboxSuite) TestCanceledTick_RequeuesUnreachedRowsWithoutAtte
 func (s *AuthEmailOutboxSuite) TestAccountDeleted_RowsGoWithIt() {
 	user := s.verifiedUser("purged@example.com")
 	s.enqueue(authm.AuthEmailKindMagicLink, user.ID)
-	s.Require().NoError(s.users.PermanentlyDeleteUser(user.ID))
+	testutil.SoftDeleteAccountPastRecovery(s.T(), s.db, user.ID)
+	purged, err := s.users.PermanentlyDeleteUser(user.ID)
+	s.Require().NoError(err)
+	s.Require().True(purged)
 	s.Empty(s.rows(), "ON DELETE CASCADE removes the account's queued email")
 }
 

@@ -312,11 +312,12 @@ func (s *AutoPromotionService) writeTierChangeAuditLog(user *authm.User, change 
 		action = "tier_demotion"
 	}
 
+	// No name: entity_id says which account, and a name copied here would
+	// outlive the account.
 	metadata := map[string]interface{}{
 		"old_tier": change.OldTier,
 		"new_tier": change.NewTier,
 		"reason":   change.Reason,
-		"username": change.Username,
 	}
 	metadataJSON, err := json.Marshal(metadata)
 	if err != nil {

@@ -9571,7 +9571,7 @@ export interface components {
         CollectionItemResponse: {
             added_by_name: string;
             /** Format: int64 */
-            added_by_user_id: number;
+            added_by_user_id: number | null;
             /** Format: date-time */
             created_at: string;
             /** Format: int64 */
