@@ -17,8 +17,10 @@
  *
  * A title that is a date and nothing else ("Saturday, December 26, 2026",
  * as one venue titles every night), or a date before a subtitle, names no
- * act: the event keeps its day from startDate and is read with no acts, so it
- * is counted, not dropped. Its title is the text a bill edit would change
+ * act: the event keeps its day from startDate, and its acts are the lines of
+ * the excerpt above a clock line, where such a venue lists the bill (see
+ * excerptActs). With no such list it is read with no acts, so it is counted,
+ * not dropped. Its title is the text a bill edit would change
  * (see datedTitle), so such an edit changes the event's hash.
  *
  * Not read: fullUrl (FeedEvent has no event-page field, and the page is the
@@ -28,7 +30,7 @@
 import { dayInZone } from "../showTimes";
 import { cleanHtmlText, feedId, twelveHourClock, titleBeyondAct } from "./fields";
 import { isObject, mapFeedEvents, objectOrEmpty, parseFeedJSON } from "./json";
-import { splitBill, textBeforeSubtitle } from "./lineup";
+import { dedupeParts, splitBill, textBeforeSubtitle } from "./lineup";
 import { FeedError, type ContextFeedAdapter, type FeedAct, type FeedEvent, type FeedPage, type FeedPageContext, type Recipe } from "./types";
 
 const KIND = "squarespace-events";
@@ -62,6 +64,7 @@ function toEvent(raw: Record<string, unknown>, zone: string): FeedEvent {
   const dated = datedTitle(title, plainText(raw.excerpt));
   if (dated !== null) {
     if (dated) event.title = dated;
+    event.acts = excerptActs(raw.excerpt);
   } else {
     event.acts = billActs(title);
     const eventTitle = titleBeyondAct(title, event.acts[0]?.name);
@@ -85,8 +88,8 @@ const MAX_EXCERPT_TITLE_LENGTH = 200;
 
 /**
  * The title of an event whose title names a date where a bill would be, or
- * null when it does not (its title is then read as a bill). Such an event has
- * no acts, so its title is the text a bill edit would change, for change
+ * null when it does not (its title is then read as a bill). Its acts may not be
+ * readable, so its title is the text a bill edit would change, for change
  * detection and the report's sample line:
  *  - the title is a date and nothing else: the excerpt, where such a venue
  *    writes the bill ("" when there is none);
@@ -105,6 +108,31 @@ function datedTitle(title: string, excerpt: string): string | null {
 /** HTML as plain text: tags dropped, entities decoded, whitespace collapsed. */
 function plainText(value: unknown): string {
   return typeof value === "string" ? cleanHtmlText(value.replace(/<[^>]*>/g, " ")) : "";
+}
+
+/** A line that is a clock and nothing else ends the bill: "8:00 pm", "7 pm". */
+const CLOCK_LINE = /^\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?$/i;
+/** Longer than any act's name: the excerpt is prose, not a list of acts. */
+const MAX_ACT_LINE_LENGTH = 80;
+const TO_BE_ANNOUNCED = /\b(?:tba|tbd)\b/i;
+
+/**
+ * The acts an excerpt lists, one to a paragraph or line, above a line that is
+ * only a clock. Text in <em> is the venue's note (a presenter, a home town),
+ * not a name. Without that clock line, or with a line too long for a name,
+ * nothing says the excerpt is a bill, and no act is read.
+ */
+function excerptActs(excerpt: unknown): FeedAct[] {
+  if (typeof excerpt !== "string") return [];
+  const lines = excerpt.split(/<\/p>|<br\s*\/?>/i);
+  const end = lines.findIndex((line) => CLOCK_LINE.test(plainText(line)));
+  if (end === -1) return [];
+  const names = lines
+    .slice(0, end)
+    .map((line) => plainText(line.replace(/<em\b[^>]*>.*?<\/em>/gis, " ").replace(/[\u200b-\u200d]/g, "")))
+    .filter((name) => name !== "" && !TO_BE_ANNOUNCED.test(name));
+  if (names.some((name) => name.length > MAX_ACT_LINE_LENGTH)) return [];
+  return dedupeParts(names.map((name) => ({ name, role: "support" }))).map((part) => ({ name: part.name }));
 }
 
 function capped(text: string): string {

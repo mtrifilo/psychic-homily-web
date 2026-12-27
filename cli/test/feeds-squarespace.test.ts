@@ -150,6 +150,15 @@ describe("squarespace-events: rooms, titles and acts", () => {
     expect(screened.upcoming.map((e) => e.feedId)).toContain("aaaaaaaaaaaaaaaaaaaaaaa3");
   });
 
+  test("under a date-only title, the excerpt lines above a clock line are the acts", () => {
+    const acts = (excerpt: string) =>
+      parse("America/Los_Angeles", withUpcoming([{ ...JSON.parse(BODY).upcoming[2], excerpt }]))[0].acts.map((act) => act.name);
+    const bill = "<p><em>Noise Etc presents</em></p><p>The Bead Eels</p><p>Ellie Shannon <em>(NYC)</em></p><p>1 more TBA</p>";
+    expect(acts(`${bill}<p>8:00 pm</p><p>$10</p>`)).toEqual(["The Bead Eels", "Ellie Shannon"]);
+    expect(acts(`${bill}<p>$10</p>`)).toEqual([]);
+    expect(acts(`<p>${"A long sentence about the night. ".repeat(4)}</p><p>8:00 pm</p>`)).toEqual([]);
+  });
+
   test("a lineup edit in a date-only excerpt reads as changed against the stored event list", () => {
     const today = "2026-12-21";
     const window = { today, boundDay: "2028-06-21" };

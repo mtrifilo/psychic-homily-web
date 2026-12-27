@@ -124,6 +124,48 @@ describe("ticketweb-list: date formats", () => {
   });
 });
 
+describe("ticketweb-list: acts and labelled clocks", () => {
+  const read = (name: string, extra = "") => ticketwebListAdapter.parsePage(page(card("Jan 15", name, extra)), context("month-day")).events[0];
+  const attractions = (inner: string) => `<div class="tw-attractions">${inner}</div>`;
+
+  test("each span in the attractions is one act, whatever is inside its name", () => {
+    expect(read("Space Kid", attractions("with <span>Quickstep</span>, <span>Earth, Wind</span> and <span>Fruitfly</span>")).acts.map((a) => a.name)).toEqual([
+      "Space Kid",
+      "Quickstep",
+      "Earth, Wind",
+      "Fruitfly",
+    ]);
+  });
+
+  test("words outside the spans keep the whole line readable as before", () => {
+    expect(read("Band A", attractions("with <span>Band B</span> &amp; more: Band C")).acts.map((a) => a.name)).toEqual(["Band A", "Band B & more: Band C"]);
+  });
+
+  test("a name that repeats the listed acts is split on its commas; any other comma stays", () => {
+    const spans = attractions("<span>Quickstep</span> <span>Fruitfly</span>");
+    expect(read("Space Kid, Quickstep, Fruitfly", spans).acts.map((a) => a.name)).toEqual(["Space Kid", "Quickstep", "Fruitfly"]);
+    expect(read("Tyler, The Creator", spans).acts.map((a) => a.name)).toEqual(["Tyler, The Creator", "Quickstep", "Fruitfly"]);
+  });
+
+  test("an act may be called @", () => {
+    expect(read("@").acts).toEqual([{ name: "@" }]);
+  });
+
+  test("a clock labelled Doors is a doors time, inside the field or before it", () => {
+    const times = (html: string) => {
+      const { doorsAt, musicAt } = read("Band A", html);
+      return [doorsAt, musicAt];
+    };
+    expect(times(`<span class="tw-event-time">Show: 8:00 pm</span>`)).toEqual([undefined, "8:00 PM"]);
+    expect(times(`<span class="tw-event-time">Doors: 7:00 pm</span>`)).toEqual(["7:00 PM", undefined]);
+    expect(times(`<span class="tw-event-time-complete">Doors: <span class="tw-event-time">7:00 pm</span></span>`)).toEqual(["7:00 PM", undefined]);
+    expect(times(`<span class="tw-event-door-time">Doors: 7:00 pm</span><span class="tw-event-time-complete">Show: <span class="tw-event-time">8:00 pm</span></span>`)).toEqual([
+      "7:00 PM",
+      "8:00 PM",
+    ]);
+  });
+});
+
 describe("ticketweb-list: cards", () => {
   test("reads each field from its first occurrence when a theme renders the card twice", () => {
     const events = ticketwebListAdapter.parsePage(fixture("ticketweb-list-double.html"), context("month-day-year")).events;
