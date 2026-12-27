@@ -44,7 +44,8 @@ const (
 // or its country, because many cities share a name.
 func comparePlace(ours place, area []mbdump.Area) placeVerdict {
 	var theirCountry, theirState string
-	var cities, regions, districts []string
+	// regions lie inside any city of theirs, outerRegions around one.
+	var cities, regions, outerRegions, districts []string
 	// An island or an area without a type can match by name, but it does not say
 	// which city the artist is from.
 	var cityKnown, onlyDistrict bool
@@ -55,7 +56,11 @@ func comparePlace(ours place, area []mbdump.Area) placeVerdict {
 				theirCountry = iso
 			}
 		case "Subdivision":
-			regions = append(regions, a.Name)
+			if cityKnown {
+				outerRegions = append(outerRegions, a.Name)
+			} else {
+				regions = append(regions, a.Name)
+			}
 			// MusicBrainz has the capital as a subdivision and no city.
 			if a.Name == "Washington, D.C." {
 				theirState = "DC"
@@ -89,7 +94,7 @@ func comparePlace(ours place, area []mbdump.Area) placeVerdict {
 	}
 	inCity := func(names []string) bool {
 		for _, name := range names {
-			if geo.SamePlaceName(ours.City, name) {
+			if geo.SamePlaceName(withoutArticle(ours.City), withoutArticle(name)) {
 				return true
 			}
 		}
@@ -98,15 +103,13 @@ func comparePlace(ours place, area []mbdump.Area) placeVerdict {
 	bothCities := strings.TrimSpace(ours.City) != "" && (cityKnown || onlyDistrict)
 	if ourCountry != unitedStates {
 		switch {
-		case inCity(cities), inCity(districts):
+		// A subdivision can be the city itself, as Berlin is, or a part of one, as
+		// Croydon is.
+		case inCity(cities), inCity(districts), inCity(regions):
 			return sameCity
-		case inCity(regions):
-			// A subdivision can be the city itself, as Berlin is, or a region
-			// around other cities that has the name of its largest, as Sao Paulo.
-			if cityKnown {
-				return placeUnknown
-			}
-			return sameCity
+		// One around another city can have the name of its largest, as Sao Paulo.
+		case inCity(outerRegions):
+			return placeUnknown
 		case bothCities:
 			return otherCity
 		}
@@ -124,6 +127,15 @@ func comparePlace(ours place, area []mbdump.Area) placeVerdict {
 		return otherCity
 	}
 	return sameState
+}
+
+// withoutArticle lets "Bronx" match "The Bronx".
+func withoutArticle(name string) string {
+	name = strings.TrimSpace(name)
+	if len(name) > 4 && strings.EqualFold(name[:4], "the ") {
+		return name[4:]
+	}
+	return name
 }
 
 // usTerritories have a country code of their own, which MusicBrainz files them

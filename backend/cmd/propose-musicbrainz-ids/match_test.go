@@ -70,10 +70,11 @@ var (
 	perth      = []mbdump.Area{{Name: "Perth", Type: "City"}, {Name: "Western Australia", Type: "Subdivision"}, {Name: "Australia", Type: "Country"}}
 	sanJuan    = []mbdump.Area{{Name: "San Juan", Type: "City"}, {Name: "Puerto Rico", Type: "Country"}}
 	mars       = []mbdump.Area{{Name: "Mars"}}
-	newYorkNY  = []mbdump.Area{{Name: "New York", Type: "City", Districts: []string{"Brooklyn", "Queens"}}, {Name: "New York", Type: "Subdivision"}, {Name: "United States", Type: "Country"}}
+	newYorkNY  = []mbdump.Area{{Name: "New York", Type: "City", Districts: []string{"Brooklyn", "The Bronx"}}, {Name: "New York", Type: "Subdivision"}, {Name: "United States", Type: "Country"}}
 	longIsland = []mbdump.Area{{Name: "Long Island", Type: "Island"}, {Name: "New York", Type: "Subdivision"}, {Name: "United States", Type: "Country"}}
 	ireland    = []mbdump.Area{{Name: "Ireland", Type: "Country"}, {Name: "Ireland", Type: "Island"}}
 	campinas   = []mbdump.Area{{Name: "Campinas", Type: "City"}, {Name: "S\u00e3o Paulo", Type: "Subdivision"}, {Name: "Brazil", Type: "Country"}}
+	croydon    = []mbdump.Area{{Name: "Croydon", Type: "Subdivision"}, {Name: "London", Type: "City"}, {Name: "England", Type: "Subdivision"}, {Name: "United Kingdom", Type: "Country"}}
 	kreuzberg  = []mbdump.Area{{Name: "Kreuzberg", Type: "District"}, {Name: "Berlin", Type: "Subdivision"}, {Name: "Germany", Type: "Country"}}
 )
 
@@ -87,6 +88,9 @@ func TestCompareHome(t *testing.T) {
 		{"a district", place{City: "Brooklyn", State: "NY"}, [][]mbdump.Area{brooklyn}, sameCity},
 		{"the city around a district", place{City: "New York", State: "New York", Country: "USA"}, [][]mbdump.Area{brooklyn}, sameCity},
 		{"a district of their city", place{City: "Brooklyn", State: "NY"}, [][]mbdump.Area{newYorkNY}, sameCity},
+		{"a district with an article", place{City: "Bronx", State: "NY"}, [][]mbdump.Area{newYorkNY}, sameCity},
+		{"a subdivision inside a city", place{City: "Croydon", Country: "UK"}, [][]mbdump.Area{croydon}, sameCity},
+		{"the city around a subdivision", place{City: "London", Country: "UK"}, [][]mbdump.Area{croydon}, sameCity},
 		{"a district in a city that is a subdivision", place{City: "Berlin", Country: "Germany"}, [][]mbdump.Area{kreuzberg}, sameCity},
 		{"an island of the state", place{City: "Huntington", State: "NY"}, [][]mbdump.Area{longIsland}, sameState},
 		{"an island around the country", place{City: "Dublin", Country: "Ireland"}, [][]mbdump.Area{ireland}, placeUnknown},
