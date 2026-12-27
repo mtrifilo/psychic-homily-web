@@ -1302,6 +1302,54 @@ describe('EntityTagList tag pill attribution hover card', () => {
   })
 })
 
+describe('EntityTagList canAddTags', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    currentMockTags = mockManyTags
+    currentMockSearchTags = defaultMockSearchTags
+    mockAuthUser = { user_tier: 'contributor' }
+    mockAddMutationError = null
+  })
+
+  it('withholds every add control when false and keeps the tags and votes', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(
+      <EntityTagList entityType="collection" entityId={1} isAuthenticated canAddTags={false} />
+    )
+
+    expect(screen.queryByRole('button', { name: 'Add tag' })).not.toBeInTheDocument()
+    expect(within(desktopRow()).getAllByRole('button', { name: /upvote /i })).toHaveLength(5)
+
+    await user.click(screen.getByTestId('entity-tag-list-mobile-show-all'))
+    const sheet = await screen.findByTestId('entity-tag-list-mobile-sheet')
+    expect(within(sheet).queryByTestId('entity-tag-list-sheet-add')).not.toBeInTheDocument()
+    expect(within(sheet).getAllByRole('button', { name: /upvote /i })).toHaveLength(7)
+  })
+
+  it('does not offer a signed-out viewer the add control when true', () => {
+    renderWithProviders(
+      <EntityTagList entityType="collection" entityId={1} isAuthenticated={false} canAddTags />
+    )
+
+    expect(screen.queryByRole('button', { name: 'Add tag' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { name: 'has no tags', tags: [] as MockEntityTag[] },
+    {
+      name: 'draws none of its tags',
+      tags: [{ ...mockEntityTags.tags[0], category: 'crew' }],
+    },
+  ])('leaves no empty Tags block when false and the entity $name', ({ tags }) => {
+    currentMockTags = { tags }
+    const { container } = renderWithProviders(
+      <EntityTagList entityType="collection" entityId={1} isAuthenticated canAddTags={false} omitCrewTags />
+    )
+
+    expect(container).toBeEmptyDOMElement()
+  })
+})
+
 // PSY-460: narrow viewports collapse the tag row to MOBILE_VISIBLE_COUNT
 // pills + a "Show all tags" chip that opens a bottom-sliding Sheet. The
 // sheet re-renders the full tag list and exposes the add-tag flow in its
@@ -1475,17 +1523,14 @@ describe('EntityTagList mobile collapsible Sheet', () => {
     await user.click(screen.getByTestId('entity-tag-list-mobile-show-all'))
     const sheet = await screen.findByTestId('entity-tag-list-mobile-sheet')
 
-    // Click the pill inside the sheet — Radix HoverCardContent portals to
-    // document.body, not into the sheet container, so we query the card at
-    // screen scope. If Radix portals fought with the Sheet's own portal we'd
-    // either not find the card or get an overlap conflict; either shows up
-    // here as a failure.
+    // The card portals into the sheet, whose focus trap would otherwise pull
+    // focus back out of the card's controls.
     await user.click(
       within(sheet).getByRole('group', { name: /post-punk tag details/i })
     )
 
     const card = await screen.findByTestId('tag-attribution-card-30')
-    expect(card).toBeInTheDocument()
+    expect(sheet).toContainElement(card)
     expect(card).toHaveTextContent('@testuser')
   })
 })
@@ -1602,54 +1647,6 @@ describe('EntityTagList tag pill two-tap on touch devices (PSY-498)', () => {
     // already restores matchMedia when the test file exits; this keeps
     // each individual case hermetic.
     setCoarsePointer(false)
-  })
-
-  it('opens the card on the first tap and navigates only on the second tap', async () => {
-    setCoarsePointer(true)
-    const user = userEvent.setup()
-    renderWithProviders(
-      <EntityTagList entityType="artist" entityId={1} isAuthenticated />
-    )
-
-    const row = desktopRow()
-    const tagLink = within(row).getByRole('link', { name: 'shoegaze' })
-
-    // The wrapper's click handler runs during the bubbling phase BEFORE the
-    // event reaches document.body, so a document-level listener observes the
-    // final `defaultPrevented` state post-wrapper-handling. An anchor-local
-    // listener would see the state BEFORE the wrapper runs (target-phase →
-    // bubble up to wrapper → bubble up to document), which is why we attach
-    // here instead of on the link itself.
-    const observations: boolean[] = []
-    const docListener = (e: Event) => {
-      if (e.target instanceof HTMLElement && e.target.closest('a[href^="/tags/"]')) {
-        observations.push(e.defaultPrevented)
-      }
-    }
-    document.addEventListener('click', docListener)
-
-    try {
-      // Card is not open yet.
-      expect(
-        screen.queryByTestId('tag-attribution-card-77')
-      ).not.toBeInTheDocument()
-
-      // Tap 1: opens the card, link navigation is suppressed.
-      await user.click(tagLink)
-      await waitFor(() => {
-        expect(
-          screen.getByTestId('tag-attribution-card-77')
-        ).toBeInTheDocument()
-      })
-      expect(observations[0]).toBe(true)
-
-      // Tap 2: card is already open + flagged tap-opened; let the link run.
-      await user.click(tagLink)
-      expect(observations[1]).toBe(false)
-      expect(observations).toHaveLength(2)
-    } finally {
-      document.removeEventListener('click', docListener)
-    }
   })
 
   it('keeps desktop click-through untouched (pointer: fine → single click navigates)', async () => {

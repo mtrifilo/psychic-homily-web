@@ -23,6 +23,7 @@ import { useState } from 'react'
 import { Mic2, MapPin, Calendar, Disc3, Tag, Tent, Check, AlertCircle } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useAutoDismissBanner } from '@/lib/hooks/common/useAutoDismissBanner'
+import { getErrorStatus } from '@/lib/errors'
 
 export const ENTITY_ICONS: Record<string, React.ElementType> = {
   artist: Mic2,
@@ -77,11 +78,7 @@ export function describeCollectionMutationError(
   err: unknown,
   fallback: string
 ): string {
-  const status =
-    err && typeof err === 'object' && 'status' in err
-      ? Number((err as { status?: number }).status)
-      : undefined
-  if (status === 403) {
+  if (getErrorStatus(err) === 403) {
     return 'You do not have permission to change this collection.'
   }
   if (err instanceof Error && err.message) return err.message

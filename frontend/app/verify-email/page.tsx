@@ -16,7 +16,7 @@ import {
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { useLinkLandingRequest } from '@/lib/hooks/common'
 import { AUTH_LINK_REL, buildAuthHref } from '@/lib/auth-href'
-import type { ApiError } from '@/lib/api'
+import { getErrorStatus } from '@/lib/errors'
 import { Button } from '@/components/ui/button'
 
 const KICKER = 'font-data text-xs uppercase tracking-[0.66px]'
@@ -36,7 +36,7 @@ const SIGN_IN_HREF = buildAuthHref('/profile?tab=settings')
  * way.
  */
 function isTokenRejected(error: unknown): boolean {
-  return Boolean(error) && (error as ApiError).status === 400
+  return getErrorStatus(error) === 400
 }
 
 /**

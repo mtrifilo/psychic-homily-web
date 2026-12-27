@@ -10,7 +10,7 @@ import {
 import userEvent from '@testing-library/user-event'
 import { useRef, useState } from 'react'
 import { createTestQueryClient, createWrapperWithClient } from '@/test/utils'
-import { AuthError } from '@/lib/errors'
+import { ApiError, AuthError } from '@/lib/errors'
 import type {
   CalendarFeedRead,
   CalendarFeedStatusResponse,
@@ -1269,7 +1269,7 @@ describe('SavedShowsCalendarPanel: Email me the steps', () => {
   it('too many asks gets the hour line', async () => {
     const user = setupUser()
     server.emailSteps = async () => {
-      throw Object.assign(new Error('x'), {
+      throw new ApiError('x', {
         status: 429,
         errorCode: 'CALENDAR_STEPS_RATE_LIMITED_HOURLY',
       })
@@ -1290,7 +1290,7 @@ describe('SavedShowsCalendarPanel: Email me the steps', () => {
     await within(panel).findByText(/^Sent to /)
 
     server.emailSteps = async () => {
-      throw Object.assign(new Error('x'), { status: 503 })
+      throw new ApiError('x', { status: 503 })
     }
     await user.click(within(panel).getByRole('button', { name: 'Send again' }))
 

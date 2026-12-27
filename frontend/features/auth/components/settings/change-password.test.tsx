@@ -3,6 +3,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
 import { ChangePassword, formatChangePasswordError } from './change-password'
+import { ApiError, AuthError, AuthErrorCode } from '@/lib/errors'
 
 // --- Mocks ---
 
@@ -290,7 +291,7 @@ describe('ChangePassword', () => {
   })
 
   it('renders throttle copy with the wait in seconds when Retry-After is readable', () => {
-    const error = Object.assign(new Error('Rate limit exceeded.'), {
+    const error = new ApiError('Rate limit exceeded.', {
       status: 429,
       retryAfter: 42,
     })
@@ -303,7 +304,7 @@ describe('ChangePassword', () => {
   })
 
   it('renders throttle copy naming the window when Retry-After is absent', () => {
-    const error = Object.assign(new Error('Rate limit exceeded.'), { status: 429 })
+    const error = new ApiError('Rate limit exceeded.', { status: 429 })
     mockMutationState = { isPending: false, isError: true, error }
     renderForm()
 
@@ -343,7 +344,7 @@ describe('ChangePassword notice', () => {
 // binds.
 describe('formatChangePasswordError', () => {
   it('binds this form fallback, and passes the throttle and message branches through', () => {
-    const throttled = Object.assign(new Error('Rate limit exceeded.'), {
+    const throttled = new ApiError('Rate limit exceeded.', {
       status: 429,
     })
     expect(formatChangePasswordError(throttled)).toBe(
@@ -352,10 +353,7 @@ describe('formatChangePasswordError', () => {
     expect(formatChangePasswordError(null)).toBe('Failed to change password')
     // The wrong-current-password reply, which is what this surface answers most
     // often.
-    const wrongPassword = Object.assign(
-      new Error('Current password is incorrect'),
-      { status: 400 }
-    )
+    const wrongPassword = new AuthError('Current password is incorrect', AuthErrorCode.INVALID_CREDENTIALS, { status: 400 })
     expect(formatChangePasswordError(wrongPassword)).toBe(
       'Current password is incorrect'
     )

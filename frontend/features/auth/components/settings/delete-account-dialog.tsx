@@ -32,7 +32,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
 import { formatPasswordConfirmError } from './password-confirm-errors'
-import type { ApiError } from '@/lib/api'
+import { getErrorStatus } from '@/lib/errors'
 
 interface DeleteAccountDialogProps {
   open: boolean
@@ -117,7 +117,7 @@ export function DeleteAccountDialog({
       // recordRateLimitHit, which breadcrumbs each one and promotes a sampled
       // event tagged error_type: rate_limited. What is given up here is the
       // per-occurrence event tagged service: account-deletion.
-      if ((error as ApiError)?.status === 429) return
+      if (getErrorStatus(error) === 429) return
       Sentry.captureException(error, {
         level: 'warning',
         tags: { service: 'account-deletion' },

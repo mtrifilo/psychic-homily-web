@@ -65,7 +65,8 @@ import {
 } from '@/lib/hooks/common/useEntitySearch'
 import { useResolveCollectionItems } from '../hooks'
 import { getEntityTypeLabel, type CollectionEntityType } from '../types'
-import { apiRequest, API_ENDPOINTS, type ApiError } from '@/lib/api'
+import { apiRequest, API_ENDPOINTS } from '@/lib/api'
+import { getRetryAfterSeconds } from '@/lib/errors'
 import { isRateLimitError } from '@/lib/query-retry-policy'
 import { cn } from '@/lib/utils'
 import { AICollectionFiller } from './AICollectionFiller'
@@ -433,18 +434,17 @@ interface QueueBatchOutcome {
  * paste large enough to split can exhaust it partway and leave its tail unfiled.
  * Saying so is what keeps those rows from reading as ordinary in-flight work.
  *
- * The countdown is dropped unless `retryAfter` is a usable number: a 429 can
- * arrive without the header, and `ApiError.retryAfter` is public interface, so
- * the copy has to read without it.
+ * The countdown is dropped when the 429 named no usable wait: it can arrive
+ * without the header, so the copy has to read without it.
  *
  * Every other failure returns undefined: the row already offers a Retry, and a
  * generic restatement of "it failed" beside it is noise.
  */
 function queueFailureReason(err: unknown): string | undefined {
   if (!isRateLimitError(err)) return undefined
-  const retryAfter = (err as ApiError).retryAfter
+  const retryAfter = getRetryAfterSeconds(err)
   const when =
-    typeof retryAfter === 'number' && Number.isFinite(retryAfter) && retryAfter > 0
+    retryAfter !== undefined
       ? `retry in ${retryAfter}s`
       : 'wait a moment and retry'
   return `Too many requests. Nothing was filed for this line; ${when}.`

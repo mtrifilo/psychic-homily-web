@@ -6,6 +6,7 @@ import { DismissableLayer } from '@radix-ui/react-dismissable-layer'
 import { X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { BottomSheet } from '@/components/ui/bottom-sheet'
+import { getErrorStatus } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import { AUTH_LINK_REL } from '@/lib/auth-href'
 import { useAuthContext } from '@/lib/context/AuthContext'
@@ -287,7 +288,7 @@ export function VenuePanel({
           className="mt-2 font-data text-xs leading-4 text-destructive"
         >
           {confirmError}
-          {confirm.error?.status === 401 && (
+          {getErrorStatus(confirm.error) === 401 && (
             <>
               {' '}
               {/* Called during render, which `buildSignInHrefForHere`
