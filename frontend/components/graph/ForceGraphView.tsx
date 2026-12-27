@@ -1161,14 +1161,15 @@ export function ForceGraphView({
     provenanceQuery.data,
   ])
 
-  // Release the selection when it can no longer resolve to panel data —
+  // Release the selection when it can no longer resolve to panel data;
   // otherwise a payload refresh that drops and later re-adds the pair would
-  // resurrect a panel the user never re-requested (self-review finding).
-  useEffect(() => {
-    if (connectionInspect.pair && !connectionPanelData) {
-      connectionInspect.close()
-    }
-  }, [connectionInspect, connectionPanelData])
+  // resurrect a panel the user never re-requested. Closing clears `pair`, so
+  // this runs once per loss. ArtistGraph keeps its twin in an effect because
+  // its data follows the page address, which changes under a hidden page; the
+  // payloads drawn here are keyed on props and do not.
+  if (connectionInspect.pair && !connectionPanelData) {
+    connectionInspect.close()
+  }
 
   // react-force-graph-2d invokes `onNodeHover` with `(node, previousNode)` and no
   // MouseEvent, so anchor the tooltip on the NODE via the shared
