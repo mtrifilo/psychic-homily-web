@@ -5,8 +5,8 @@ import { GEO_CACHE_KEY, readCachedGeoAnswer } from '@/lib/geo-client'
 import { useGeoDefaultCity } from './useGeoDefaultCity'
 import type { CityWithCount } from './CityFilters'
 
-// `readCachedGeoAnswer` and `useGeoDefaultCity` each read the cached `/api/geo`
-// answer. A reader that treats an entry as an answer must be one the hook
+// The list's skeleton fallback reads the cached `/api/geo` answer directly and
+// the list reads it through the geo hook. A reader that treats an entry as an answer must be one the hook
 // applies without a request, and to the same default; one it treats as missing
 // must be one the hook goes on to request.
 

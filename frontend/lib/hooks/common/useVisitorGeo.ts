@@ -5,9 +5,9 @@ import { queryOptions, useQuery } from '@tanstack/react-query'
 import * as Sentry from '@sentry/nextjs'
 import type { GeoLocation } from '@/lib/geo-default'
 import {
-  GEO_CACHE_KEY,
   readCachedGeoAnswer,
   toGeoLocation,
+  writeCachedGeoAnswer,
 } from '@/lib/geo-client'
 import { queryKeys } from '@/lib/queryClient'
 
@@ -31,12 +31,7 @@ async function fetchVisitorGeo(): Promise<GeoLocation | null> {
     })
     const body = res.ok ? ((await res.json()) as { geo?: unknown } | null) : null
     const geo = toGeoLocation(body?.geo)
-    try {
-      window.sessionStorage.setItem(GEO_CACHE_KEY, JSON.stringify({ geo }))
-    } catch {
-      // Storage unavailable (private mode, quota): the answer still serves
-      // this page load from the query cache.
-    }
+    writeCachedGeoAnswer(geo)
     return geo
   } catch (error) {
     // Every caller has a default to fall back on, so this is a warning; it is

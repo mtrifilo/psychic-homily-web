@@ -59,6 +59,16 @@ export function readCachedGeoAnswer(): GeoLocation | null | undefined {
   }
 }
 
+/** Keep an answer for the session, in the form `readCachedGeoAnswer` reads. */
+export function writeCachedGeoAnswer(geo: GeoLocation | null): void {
+  try {
+    window.sessionStorage.setItem(GEO_CACHE_KEY, JSON.stringify({ geo }))
+  } catch {
+    // Storage unavailable (private mode, quota): the answer still serves this
+    // page load from the query cache.
+  }
+}
+
 /** A finite number within ±`max` degrees — the valid range for a coordinate. */
 function isCoordinate(value: unknown, max: number): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= -max && value <= max

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import type { MutableRefObject } from 'react'
 import { GEO_CACHE_KEY } from '@/lib/geo-client'
 import { renderWithProviders } from '@/test/utils'
+import { deferred } from '@/test/inflightOrdering'
 import { COOKIE_BANNER_HEIGHT, XL_BOTTOM_BAND } from '@/test/layoutContracts'
 import type { SceneListResponse } from '../types'
 import type { PlaceableScene } from './globeTypes'
@@ -923,8 +924,8 @@ describe('AtlasGlobe', () => {
     })
 
     it('opens on the default when geo is slow, and a late answer does not move it', async () => {
-      let answer: (value: unknown) => void = () => {}
-      vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => (answer = resolve))))
+      const geo = deferred<unknown>()
+      vi.stubGlobal('fetch', vi.fn(() => geo.promise))
 
       renderWithProviders(<AtlasGlobe />)
 
@@ -932,7 +933,7 @@ describe('AtlasGlobe', () => {
       const opened = lastCanvasProps.pov
       expect(opened?.lat).toBeCloseTo(39.5)
 
-      await act(async () => answer({ ok: true, json: async () => ({ geo: GEO_ANSWER }) }))
+      await act(async () => geo.resolve({ ok: true, json: async () => ({ geo: GEO_ANSWER }) }))
       await waitFor(() =>
         expect(window.sessionStorage.getItem(GEO_CACHE_KEY)).not.toBeNull(),
       )

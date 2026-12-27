@@ -12,7 +12,7 @@
  * ---------
  * The route handler `app/api/geo/route.ts` calls
  * `decodeGeoHeaders(request.headers)` and is fetched CLIENT-SIDE by
- * `useGeoDefaultCity`. The pages that consume the suggestion are ISR or static
+ * `useVisitorGeo`. The pages that consume the suggestion are ISR or static
  * (for example `/shows` and home) and must NOT read `next/headers`: doing so
  * opts the whole route into dynamic rendering and defeats ISR/static. A
  * separate route handler is inherently dynamic without touching the page's

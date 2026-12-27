@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { onlineManager } from '@tanstack/react-query'
 import { renderToString } from 'react-dom/server'
 import { createTestQueryClient, createWrapperWithClient } from '@/test/utils'
+import { stalledRequest } from '@/test/stalledFetch'
 import { GEO_CACHE_KEY } from '@/lib/geo-client'
 import { useVisitorGeo } from './useVisitorGeo'
 
@@ -91,16 +92,13 @@ describe('useVisitorGeo', () => {
   it('gives the request a deadline', async () => {
     const deadline = new AbortController()
     vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
-    vi.spyOn(globalThis, 'fetch').mockImplementation(
-      (_url, init) =>
-        new Promise((_resolve, reject) => {
-          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
-        }),
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) =>
+      stalledRequest(String(url), init),
     )
     const { result } = pageLoad().mount()
     expect(result.current).toBeUndefined()
 
-    act(() => deadline.abort(new DOMException('timed out', 'TimeoutError')))
+    act(() => deadline.abort())
     await waitFor(() => expect(result.current).toBeNull())
   })
 

@@ -93,18 +93,19 @@ import {
 const DEFAULT_POV: GlobePov = { lat: 39.5, lng: -98.35, altitude: 1.8 }
 // Cap how long the globe waits for IP-geo before opening on the default focus.
 const GEO_TIMEOUT_MS = 700
-/** The focus for a visitor's location: theirs with coordinates, else the default. */
-function visitorPov(geo: GeoLocation | null): GlobePov {
-  return geo?.latitude !== undefined && geo.longitude !== undefined
-    ? { lat: geo.latitude, lng: geo.longitude, altitude: 1.6 }
-    : DEFAULT_POV
-}
 // Stable empty reference so an undefined scenes response doesn't churn memo deps.
 const EMPTY_SCENES: SceneListItem[] = []
 // Same, for the city-view venue list — an undefined response must not churn the
 // pin/filter memos on every render (the identity-churn class of bug PSY-1538
 // shipped a HIGH for).
 const EMPTY_VENUES: VenueWithShowCount[] = []
+
+/** The focus for a visitor's location: theirs with coordinates, else the default. */
+function visitorPov(geo: GeoLocation | null): GlobePov {
+  return geo?.latitude !== undefined && geo.longitude !== undefined
+    ? { lat: geo.latitude, lng: geo.longitude, altitude: 1.6 }
+    : DEFAULT_POV
+}
 
 /**
  * An open artist drill-in (PSY-1541): the list the user drilled in FROM, and

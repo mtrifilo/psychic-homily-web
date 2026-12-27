@@ -4,7 +4,6 @@ export { useHydrated } from './useHydrated'
 export { useMediaQuery } from './useMediaQuery'
 
 export { useGeoDefaultScene } from './useGeoDefaultScene'
-export { useVisitorGeo } from './useVisitorGeo'
 
 export { type Density, useDensity } from './useDensity'
 

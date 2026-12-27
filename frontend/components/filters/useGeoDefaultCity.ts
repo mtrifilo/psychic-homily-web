@@ -1,11 +1,15 @@
 'use client'
 
 import type { AuthStatus } from '@/lib/context/AuthContext'
-import { useCallback, useMemo, useState } from 'react'
+import {
+  useCallback,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import type { CityState, CityWithCount } from './CityFilters'
 import type { GeoLocation } from '@/lib/geo-default'
 import { matchByGeo } from '@/lib/geo-client'
-import { useMounted } from '@/lib/hooks/common/useMounted'
 import { useVisitorGeo } from '@/lib/hooks/common/useVisitorGeo'
 import { citiesEqual } from './cityParams'
 
@@ -115,6 +119,38 @@ interface UseGeoDefaultCityResult {
   isResolving: boolean
 }
 
+function createCommitStore() {
+  let committed = false
+  return {
+    // React subscribes once the render that asked has been committed.
+    subscribe(notify: () => void): () => void {
+      committed = true
+      notify()
+      return () => {}
+    },
+    getSnapshot: () => committed,
+  }
+}
+
+const neverSubscribes = () => () => {}
+const getServerSnapshot = () => false
+
+/**
+ * `false` until a render with `wanted` true has been committed, `true` after.
+ *
+ * Unlike `useHydrated`, which is already `true` on the first render of a
+ * component mounted by a client-side navigation, this is `false` on every
+ * first render. A caller that never wants it is never re-rendered by it.
+ */
+function useCommittedOnce(wanted: boolean): boolean {
+  const [store] = useState(createCommitStore)
+  return useSyncExternalStore(
+    wanted ? store.subscribe : neverSubscribes,
+    store.getSnapshot,
+    getServerSnapshot,
+  )
+}
+
 export function useGeoDefaultCity({
   cities,
   authStatus,
@@ -151,10 +187,11 @@ export function useGeoDefaultCity({
   // server render has no answer to match, and callers paint the rows they
   // already hold on that render, before the city changes which rows they ask
   // for.
-  const mounted = useMounted()
-  const readsVisitorGeo = enableClientFetch && geoFromServer === undefined
-  const visitorGeo = useVisitorGeo(readsVisitorGeo && eligible && mounted)
-  const rawGeo = geoFromServer ?? visitorGeo ?? null
+  const wantsVisitorGeo =
+    eligible && enableClientFetch && geoFromServer === undefined
+  const committed = useCommittedOnce(wantsVisitorGeo)
+  const visitorGeo = useVisitorGeo(wantsVisitorGeo && committed)
+  const rawGeo = geoFromServer ?? visitorGeo
 
   // The geo suggestion reconciled against PH's has-shows data via the shared
   // two-tier `matchByGeo` (exact city/state, else nearest has-shows city by
@@ -189,7 +226,7 @@ export function useGeoDefaultCity({
   // pending: their null is final.
   const isResolving =
     authStatus === 'pending' ||
-    (eligible && readsVisitorGeo && visitorGeo === undefined)
+    (wantsVisitorGeo && visitorGeo === undefined)
 
   return { appliedGeoDefault, notifyUserInteracted, isResolving }
 }
