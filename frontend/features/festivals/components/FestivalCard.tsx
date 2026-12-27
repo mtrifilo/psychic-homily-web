@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { Calendar, MapPin, Users } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { EntityCardTitle } from '@/components/shared'
+import { cn } from '@/lib/utils'
 import {
   getFestivalStatusLabel,
   getFestivalStatusVariant,
@@ -15,14 +16,23 @@ export type FestivalCardDensity = 'compact' | 'comfortable' | 'expanded'
 
 /**
  * A festival's dates. A cancelled edition is marked as the year strip marks a
- * cancelled year: struck through, with the word after it.
+ * cancelled year: struck through, with the word after it. In a one-line row
+ * (`oneLine`) a phone keeps the strike alone, as the strip does, because the
+ * word would take the room of the festival's name; it is still read out.
  */
-function FestivalDates({ festival }: { festival: FestivalListItem }) {
+function FestivalDates({
+  festival,
+  oneLine = false,
+}: {
+  festival: FestivalListItem
+  oneLine?: boolean
+}) {
   const dates = formatFestivalDateRange(festival.start_date, festival.end_date)
   if (festival.status !== 'cancelled') return dates
   return (
-    <span>
-      <s>{dates}</s> (cancelled)
+    <span className="whitespace-nowrap">
+      <s>{dates}</s>
+      <span className={cn(oneLine && 'max-sm:sr-only')}> (cancelled)</span>
     </span>
   )
 }
@@ -41,6 +51,8 @@ export function FestivalCard({
       ? `${festival.city}, ${festival.state}`
       : festival.city ?? festival.state ?? null
   const festivalUrl = `/festivals/${festival.slug}`
+  // The longer dates of a cancelled edition push the counts to a second line.
+  const factsWrap = festival.status === 'cancelled' && 'flex-wrap'
 
   if (density === 'compact') {
     return (
@@ -60,7 +72,7 @@ export function FestivalCard({
           <span className="text-xs text-muted-foreground shrink-0">{location}</span>
         )}
         <span className="text-xs text-muted-foreground shrink-0">
-          <FestivalDates festival={festival} />
+          <FestivalDates festival={festival} oneLine />
         </span>
         <span className="text-xs text-muted-foreground shrink-0">
           {festival.artist_count} artists
@@ -103,7 +115,7 @@ export function FestivalCard({
               )}
             </div>
 
-            <div className="mt-2 flex items-center gap-4 text-sm text-muted-foreground">
+            <div className={cn('mt-2 flex items-center gap-x-4 text-sm text-muted-foreground', factsWrap)}>
               <span className="flex items-center gap-1">
                 <Calendar className="h-4 w-4" />
                 <FestivalDates festival={festival} />
@@ -162,7 +174,7 @@ export function FestivalCard({
             )}
           </div>
 
-          <div className="mt-1 flex items-center gap-3 text-sm text-muted-foreground">
+          <div className={cn('mt-1 flex items-center gap-x-3 text-sm text-muted-foreground', factsWrap)}>
             <span className="flex items-center gap-1">
               <Calendar className="h-3.5 w-3.5" />
               <FestivalDates festival={festival} />

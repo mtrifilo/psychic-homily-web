@@ -55,6 +55,10 @@ describe('FestivalCard', () => {
       expect(dates.tagName).toBe('S')
       expect(dates.parentElement).toHaveTextContent(/^May 9–11, 2025 \(cancelled\)$/)
 
+      const word = screen.getByText('(cancelled)')
+      if (density === 'compact') expect(word).toHaveClass('max-sm:sr-only')
+      else expect(word).not.toHaveClass('max-sm:sr-only')
+
       rerender(<FestivalCard festival={makeFestival({ status: 'completed' })} density={density} />)
       expect(screen.getByText('May 9–11, 2025').tagName).toBe('SPAN')
       expect(screen.queryByText(/\(cancelled\)/)).not.toBeInTheDocument()
