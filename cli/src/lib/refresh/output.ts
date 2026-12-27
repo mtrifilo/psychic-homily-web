@@ -46,7 +46,7 @@ export function groupCounts(plan: RefreshPlan): [string, number][] {
   return [
     ["new shows", plan.newShows.length],
     ["already stored", plan.storedCount],
-    ["times to fill", plan.changes.filter((c) => c.fill_times).length],
+    ["times to fill", plan.timesToFill.length],
     ["start time differs", plan.startDiffers.length],
     ["support acts missing", plan.changes.filter((c) => c.add_artists).length],
     ["need a decision", plan.questions.length],
@@ -124,9 +124,7 @@ export function report(plan: RefreshPlan, context: ReportContext): string {
   section(
     "Times to fill",
     `In \`${basename(files.changes)}\`. Only empty fields are filled.`,
-    plan.changes.flatMap((c) =>
-      c.fill_times ? [`${c.date} #${c.show_id} (${plain((c.bill ?? []).join(", "))}): music ${c.fill_times.music_at}${c.fill_times.doors_at ? `, doors ${c.fill_times.doors_at}` : ""}`] : [],
-    ),
+    plan.timesToFill.map((t) => `${t.date} ${show(t.show)}: ${[t.music && `music ${t.music}`, t.doors && `doors ${t.doors}`].filter(Boolean).join(", ")}`),
   );
   section(
     "Gone from the feed",

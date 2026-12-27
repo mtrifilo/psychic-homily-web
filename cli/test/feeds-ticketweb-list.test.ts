@@ -163,7 +163,9 @@ describe("ticketweb-list: acts and labelled clocks", () => {
     };
     expect(times(`<span class="tw-event-time">Show: 8:00 pm</span>`)).toEqual([undefined, "8:00 PM"]);
     expect(times(`<span class="tw-event-time">Doors: 7:00 pm</span>`)).toEqual(["7:00 PM", undefined]);
-    expect(times(`<span class="tw-event-time-complete">Doors: <span class="tw-event-time">7:00 pm</span></span>`)).toEqual(["7:00 PM", undefined]);
+    for (const label of ["Doors:", "Doors Open:", "Doors open at", "Doors/Show:"]) {
+      expect(times(`<span class="tw-event-time-complete">${label} <span class="tw-event-time">7:00 pm</span></span>`)).toEqual(["7:00 PM", undefined]);
+    }
     expect(times(`<span class="tw-event-door-time">Doors: 7:00 pm</span><span class="tw-event-time-complete">Show: <span class="tw-event-time">8:00 pm</span></span>`)).toEqual([
       "7:00 PM",
       "8:00 PM",

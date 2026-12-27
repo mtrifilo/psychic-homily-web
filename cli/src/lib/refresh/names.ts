@@ -78,9 +78,23 @@ export function mayJoinActs(name: string): boolean {
   return JOINED_NAMES.test(name);
 }
 
+/** Whether `name` is one of the pieces `text` joins. Not merely words in it: "Low" is not in "Low Cut Connie". */
+export function joinsName(text: string, name: string): boolean {
+  return text.split(new RegExp(JOINED_NAMES, "gi")).some((piece) => sameOnBill(piece, name));
+}
+
 /** "The Owls" and "Owls", "M.I.A." and "MIA": one key once a leading "the" and all spaces are gone. */
 function tightKey(name: string): string {
   return nameKey(withoutNote(name)).replace(/^the (?=.)/, "").replace(/ /g, "");
+}
+
+/**
+ * The other spelling of initials: "M.I.A." for "MIA", and the reverse, or null.
+ * The artist search compares runs of letters, so neither spelling finds the other.
+ */
+export function initialsVariant(name: string): string | null {
+  if (/^\p{L}(?:[. ]+\p{L})+\.?$/u.test(name)) return name.replace(/[. ]/g, "");
+  return /^\p{Lu}{2,5}$/u.test(name) ? `${[...name].join(".")}.` : null;
 }
 
 /** Whether two different names may be one act: one holds the other, or they are nearly alike. */

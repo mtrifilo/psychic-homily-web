@@ -446,9 +446,9 @@ function splitRepeatedList(part: BillPart, listed: string[]): BillPart[] {
   return names.map((name) => ({ ...part, name }));
 }
 
-const CLOCK_LABEL = /^(doors|show)\b\s*(?:at\b|@)?\s*:?\s*/i;
+const CLOCK_LABEL = /^(doors|show)\b(?:\s*\/\s*show\b)?\s*(?:opens?\b|starts?\b)?\s*(?:at\b|@)?\s*:?\s*/i;
 /** The label that ends the text before a clock. */
-const LABEL_BEFORE = /\b(doors|show)\b\s*(?:at\b|@)?\s*:?\s*$/i;
+const LABEL_BEFORE = /\b(doors|show)\b(?:\s*\/\s*show\b)?\s*(?:opens?\b|starts?\b)?\s*(?:at\b|@)?\s*:?\s*$/i;
 
 /** The card's clocks by the role the page gives them; see the header. */
 function readTimes(card: Card): { doorsAt?: string; musicAt?: string } {

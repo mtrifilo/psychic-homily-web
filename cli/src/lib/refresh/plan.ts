@@ -17,7 +17,7 @@ import { dayInZone, parseClockTime, resolveShowTimes, type ShowTimes } from "../
 import type { AddedAct, ShowChange } from "./changes";
 import { clockText, listingActs, listingText, type Comparison, type GoneShow, type Listing, type Match, type StoredShow, type Unmatched } from "./compare";
 import type { VenueDecisions } from "./decisions";
-import { artistNameScore, mayJoinActs, nameKey, nearName, plainName, sameArtistName, sameOnBill } from "./names";
+import { artistNameScore, initialsVariant, mayJoinActs, nameKey, nearName, plainName, sameArtistName, sameOnBill } from "./names";
 
 export interface RefreshVenue {
   id: number;
@@ -67,6 +67,8 @@ export interface RefreshPlan {
   /** Listings that stand for a stored show, skipped ones aside. */
   storedCount: number;
   startDiffers: StartDifference[];
+  /** What each fill_times change will write: only the empty fields. */
+  timesToFill: { date: string; show: StoredShow; music?: string; doors?: string }[];
   differs: { key: string; date: string; show: StoredShow; notes: string[] }[];
   /** Stored shows the feed calls moved, cancelled or postponed. */
   calledOff: { date: string; show: StoredShow; text: string }[];
@@ -89,7 +91,8 @@ export interface PlanInput {
 const NOT_A_CONCERT =
   /\b(?:private event|karaoke|trivia|bingo|sing-?along|dance party|dj night|drag|burlesque|pride party|wrestling|comedy|comedian|stand-?up|podcast|film|movie|screening|recital|school of rock|\w*(?<![bcgt])rave|zine fest|day pass|closed|holiday hours)\b/i;
 const FESTIVAL = /\b(?:fest|festival)\b/i;
-const CALLED_OFF = /\b(?:moved to|cancell?ed|postponed)\b/i;
+/** "Postponed from" and "moved from" stand on the new date of a show that is on. */
+const CALLED_OFF = /\b(?:moved to|cancell?ed|postponed(?! from\b))\b/i;
 
 /** The clock of a show stored with no known start. */
 const { hour: placeholderHour, minute: placeholderMinute } = parseClockTime(DATE_ONLY_CLOCK)!;
@@ -111,8 +114,7 @@ interface StoredTimes {
 
 export async function planRefresh(input: PlanInput): Promise<RefreshPlan> {
   const { client, comparison, decisions } = input;
-  const usedArtists = new Set<string>();
-  const context: Context = { ...input, settle: artistSettler(input, usedArtists), isArtist: catalogueArtistLookup(client) };
+  const context: Context = { ...input, settle: artistSettler(input), isArtist: catalogueArtistLookup(client) };
   const plan: RefreshPlan = {
     newShows: [],
     changes: [],
@@ -120,6 +122,7 @@ export async function planRefresh(input: PlanInput): Promise<RefreshPlan> {
     skipped: [],
     storedCount: 0,
     startDiffers: [],
+    timesToFill: [],
     differs: [],
     calledOff: [],
     gone: comparison.gone,
@@ -135,10 +138,12 @@ export async function planRefresh(input: PlanInput): Promise<RefreshPlan> {
   for (const match of comparison.matches) if (!skip(match.listing)) await planStored(match, context, plan);
   for (const unmatched of comparison.unmatched) if (!skip(unmatched.listing)) await planNew(unmatched, context, plan);
 
-  const listed = new Set([...comparison.matches, ...comparison.unmatched].map((m) => m.listing.key));
+  const all = [...comparison.matches, ...comparison.unmatched].map((m) => m.listing);
+  const listed = new Set(all.map((listing) => listing.key));
+  const billed = new Set(all.flatMap((listing) => [...listingActs(listing.event), ...(decisions.listings.get(listing.key)?.acts ?? [])]).map(nameKey));
   plan.unusedDecisions = [
     ...[...decisions.listings.keys()].filter((key) => !listed.has(key)).map((key) => `listing "${key}"`),
-    ...[...decisions.artists].filter(([key]) => !usedArtists.has(key)).map(([, d]) => `artist "${d.name}"`),
+    ...[...decisions.artists].filter(([key]) => !billed.has(key)).map(([, d]) => `artist "${d.name}"`),
   ];
   plan.storedCount = comparison.matches.length - plan.skipped.filter((s) => comparison.matches.some((m) => m.listing === s.listing)).length;
   return plan;
@@ -149,7 +154,7 @@ export async function planRefresh(input: PlanInput): Promise<RefreshPlan> {
  * the reviewer's answer, or a new artist when no stored name is close. A close
  * name is a question, because the closest name is so often another act.
  */
-function artistSettler({ client, decisions }: PlanInput, used: Set<string>): (name: string) => Promise<Settled> {
+function artistSettler({ client, decisions }: PlanInput): (name: string) => Promise<Settled> {
   const search = once((name: string) => lookup(`artist "${name}"`, () => searchArtistsByName(client, name)));
   const aliasesOf = once(async (id: string): Promise<string[]> => {
     const { aliases } = await lookup(`the aliases of artist ${id}`, () => client.get<{ aliases?: { alias: string }[] | null }>(`/artists/${id}/aliases`));
@@ -158,12 +163,12 @@ function artistSettler({ client, decisions }: PlanInput, used: Set<string>): (na
   return async (raw) => {
     const name = plainName(raw);
     const decided = decisions.artists.get(nameKey(raw))?.answer;
-    if (decided !== undefined) used.add(nameKey(raw));
     if (typeof decided === "number") {
       const artist = await lookup(`artist ${decided}`, () => client.get<{ id: number; name: string }>(`/artists/${decided}`));
       return { act: { name: artist.name, id: artist.id }, stored: true };
     }
-    const found = await search(name);
+    const variant = initialsVariant(name);
+    const found = [...(await search(name)), ...(variant === null ? [] : await search(variant))].filter((artist, i, all) => all.findIndex((a) => a.id === artist.id) === i);
     const same = found.filter((artist) => sameArtistName(artist.name, name));
     const spelledAlike = same.filter((artist) => plainName(artist.name).toLowerCase() === name.toLowerCase());
     const [exact, another] = spelledAlike.length > 0 ? spelledAlike : same;
@@ -209,9 +214,11 @@ async function doubtsAbout(name: string, { isArtist, venue }: Context): Promise<
 function calledOff(listing: Listing, venue: RefreshVenue): string | null {
   const everything = [listingText(listing.event), ...listing.event.acts.map((act) => act.name)].join(" | ");
   const here = nameKey(venue.name).replace(/^the /, "");
+  // The place ends at the next mark: "The Observatory North Park" is another room than "The Observatory".
+  const placeAfter = (from: number) => everything.slice(from).split(/[|()[\],:;!]|\s[-\u2013\u2014]\s/, 1)[0];
   for (const found of everything.matchAll(new RegExp(CALLED_OFF, "gi"))) {
-    const after = nameKey(everything.slice(found.index + found[0].length)).replace(/^the /, "");
-    if (!(/^moved/i.test(found[0]) && ` ${after} `.startsWith(` ${here} `))) return found[0];
+    const after = nameKey(placeAfter(found.index + found[0].length)).replace(/^the /, "");
+    if (!(/^moved/i.test(found[0]) && after === here)) return found[0];
   }
   return null;
 }
@@ -257,7 +264,7 @@ async function planNew(unmatched: Unmatched, context: Context, plan: RefreshPlan
   }
   if (names.length === 0) reasons.push("the feed names no act");
   const off = calledOff(listing, venue);
-  if (off) reasons.push(`the listing says "${off}"`);
+  if (off) reasons.push(`the listing says "${off}": if it is on all the same, add it on the site`);
 
   if (!confirmed) {
     const everything = [text, ...event.acts.map((act) => act.name)].join(" ");
@@ -361,6 +368,7 @@ async function planStored(match: Match, context: Context, plan: RefreshPlan): Pr
   }
   const setsDoors = !times?.doors_at && stated.doorsAt !== undefined ? { doors_at: doorsAt } : {};
 
+  const ownMusic = !match.start && !!times?.music_at && stated.musicAt !== undefined && Date.parse(times.music_at) !== Date.parse(stated.musicAt);
   if (match.start) {
     const { stored, feed } = match.start;
     const objection = startObjection(match, context, times, stated);
@@ -368,8 +376,12 @@ async function planStored(match: Match, context: Context, plan: RefreshPlan): Pr
     plan.startDiffers.push({ key, date, show, stored, feed, ...(objection ? { notProposed: objection } : change.start?.doors_at ? { doors: doorsAt } : {}) });
   } else if (times && stated.musicAt !== undefined && (!times.music_at || setsDoors.doors_at)) {
     if (times.doors_at && Date.parse(times.doors_at) > Date.parse(stated.musicAt)) notes.push("the stored doors time is after the start");
-    else change.fill_times = { music_at: musicAt!, ...setsDoors };
+    else if (!ownMusic) {
+      change.fill_times = { music_at: musicAt!, ...setsDoors };
+      plan.timesToFill.push({ date, show, ...(times.music_at ? {} : { music: musicAt }), ...(setsDoors.doors_at ? { doors: doorsAt } : {}) });
+    }
   }
+  if (ownMusic) notes.push(`its stored music time is not the ${musicAt} the feed gives`);
 
   if (reasons.length > 0) plan.questions.push({ key, date, text, showId: show.id, reasons });
   if (notes.length > 0) plan.differs.push({ key, date, show, notes });

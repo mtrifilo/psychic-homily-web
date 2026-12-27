@@ -7,7 +7,7 @@ import type { FeedEvent } from "../feeds/types";
 import { roomKey, type DateWindow } from "../feeds/screen";
 import { dayInZone, parseClockTime } from "../showTimes";
 import { SAME_SHOW_SPAN_MINUTES } from "../sameRoomOtherTime";
-import { containsName, mayJoinActs, nameKey, nearName, onlyNames, sameOnBill } from "./names";
+import { containsName, joinsName, mayJoinActs, nameKey, nearName, onlyNames, sameOnBill } from "./names";
 
 /** A stored show, as GET /venues/{id}/shows returns it. */
 export interface StoredShow {
@@ -264,7 +264,7 @@ function matchOf(entry: Entry, show: StoredShow, copies: StoredShow[], zone: str
   // A feed that joins its acts in one string names each of them all the same.
   const onBill = (act: string) => billedNames.some((name) => sameOnBill(name, act)) || onlyNames(act, billedNames);
   const everything = ` ${nameKey([listing.event.title ?? "", ...acts].join(" , "))} `;
-  const namedInAct = (name: string) => acts.some((act) => sameOnBill(act, name) || ` ${nameKey(act)} `.includes(` ${nameKey(name)} `));
+  const namedInAct = (name: string) => acts.some((act) => sameOnBill(act, name) || joinsName(act, name) || (onlyNames(act, billedNames) && ` ${nameKey(act)} `.includes(` ${nameKey(name)} `)));
 
   const missing: string[] = [];
   const joined: string[] = [];
@@ -272,7 +272,8 @@ function matchOf(entry: Entry, show: StoredShow, copies: StoredShow[], zone: str
   acts.forEach((act, index) => {
     if (onBill(act)) return;
     const near = show.artists.find((artist) => !acts.some((a) => sameOnBill(a, artist.name)) && nearName(act, artist.name));
-    if (near && mayJoinActs(act) && containsName(nameKey(act), nameKey(near.name))) joined.push(act);
+    // A reviewer's bill names one act at a time.
+    if (near && entry.answer?.acts === undefined && mayJoinActs(act) && containsName(nameKey(act), nameKey(near.name))) joined.push(act);
     else if (near) differs.push(`the feed says "${act}", the show has "${near.name}"`);
     // Added acts go last on the bill, which is wrong for the act the feed lists first.
     else if (index === 0) differs.push(`the feed lists "${act}" first, and the show does not have it`);
@@ -281,7 +282,7 @@ function matchOf(entry: Entry, show: StoredShow, copies: StoredShow[], zone: str
   for (const artist of show.artists) {
     if (namedInAct(artist.name) || acts.some((act) => nearName(act, artist.name))) continue;
     const onlyText = everything.includes(` ${nameKey(artist.name)} `);
-    differs.push(`the show has "${artist.name}", ${onlyText ? "which the feed gives only as event text" : "the feed does not"}`);
+    differs.push(`the show has "${artist.name}", ${onlyText ? "which the feed has only inside other text" : "the feed does not"}`);
   }
 
   const titled = listing.event.title !== undefined && onBill(listing.event.title);
