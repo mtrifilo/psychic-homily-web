@@ -110,8 +110,8 @@ export interface TagListItem {
   usage_count: number
   created_at: string
   /**
-   * Populated only by the tag search / autocomplete endpoint when the query
-   * matched an entry in `tag_aliases` rather than `tags.name`. The value is
+   * Populated only by the tag search / autocomplete endpoint when an alias
+   * matched the query more closely than the tag's name. The value is
    * the specific alias that matched, so the add-tag dialog can show
    * "matched `{alias}`" under the canonical row for transparency (PSY-442).
    */

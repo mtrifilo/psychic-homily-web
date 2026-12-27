@@ -140,13 +140,28 @@ function TagDetailContent({
     [router, searchParams, slug]
   )
 
-  const { data: intersection, isLoading: groupsLoading } = useTagIntersection(
+  const isUsed = tag.usage_count > 0
+  const {
+    data: loadedIntersection,
+    isError: groupsErrored,
+    isPlaceholderData,
+    errorUpdateCount,
+    refetch: retryGroups,
+  } = useTagIntersection(
     intersectionSlugs,
     { previewLimit: SECTION_PREVIEW_LIMIT },
     // Don't fire for a brand-new / unused tag with no entities — its sections
     // would all be empty and the endpoint resolves the slug anyway.
-    { enabled: tag.usage_count > 0 }
+    { enabled: isUsed }
   )
+  // A failed read that runs again reports the previous tags' result as its
+  // placeholder, which would show an unfiltered page under a filter.
+  const isRetrying = isPlaceholderData && errorUpdateCount > 0
+  const intersection = isRetrying ? undefined : loadedIntersection
+
+  // A failed refresh of sections already on screen keeps them.
+  const groupsFailed = groupsErrored && !intersection
+  const groupsPending = isUsed && !intersection && !groupsFailed
 
   // Reorder the backend's canonical groups into the design's fixed display
   // order, dropping zero-count sections (empty-suppression).
@@ -163,8 +178,7 @@ function TagDetailContent({
   const isSparse =
     !isFiltering &&
     sections.length === 1 &&
-    sections[0].count === 1 &&
-    !groupsLoading
+    sections[0].count === 1
 
   // Only genre tags participate in the parent/children hierarchy.
   const isGenre = tag.category === 'genre'
@@ -276,10 +290,16 @@ function TagDetailContent({
       </header>
 
       {/* Active-pivot chip row: shows the added tags + a clear control. */}
-      {isFiltering && intersection && (
+      {isFiltering && (intersection || groupsFailed || isRetrying) && (
         <ActiveFilterBar
           baseTag={{ slug, name: tag.name }}
-          addedTags={intersection.tags.filter((t) => t.slug !== slug)}
+          // A failed read has no names, and an added tag can be what fails it,
+          // so the slugs stand in to keep the filter removable.
+          addedTags={
+            intersection
+              ? intersection.tags.filter((t) => t.slug !== slug)
+              : addedSlugs.map((s) => ({ slug: s, name: s }))
+          }
           onRemove={(removeSlug) =>
             setAddedSlugs(addedSlugs.filter((s) => s !== removeSlug))
           }
@@ -288,10 +308,15 @@ function TagDetailContent({
       )}
 
       {/* ── Co-visible entity-type sections ─────────────────────────────── */}
-      {groupsLoading ? (
+      {groupsPending ? (
         <div className="flex items-center justify-center py-12">
           <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
         </div>
+      ) : groupsFailed ? (
+        <SectionsErrorState
+          tagName={tag.name}
+          onRetry={() => void retryGroups()}
+        />
       ) : sections.length > 0 ? (
         <div className="space-y-8" data-testid="tag-sections">
           {sections.map((group) => (
@@ -382,7 +407,7 @@ function ActiveFilterBar({
   onClear,
 }: {
   baseTag: { slug: string; name: string }
-  addedTags: TagSummary[]
+  addedTags: Pick<TagSummary, 'slug' | 'name'>[]
   onRemove: (slug: string) => void
   onClear: () => void
 }) {
@@ -591,8 +616,27 @@ function AddTagPivot({
 }
 
 // ──────────────────────────────────────────────
-// Empty / sparse states
+// Failed / empty / sparse states
 // ──────────────────────────────────────────────
+
+function SectionsErrorState({
+  tagName,
+  onRetry,
+}: {
+  tagName: string
+  onRetry: () => void
+}) {
+  return (
+    <div className="rounded-lg border border-border/50 bg-muted/20 p-6 text-center">
+      <p role="alert" className="text-destructive">
+        {`Could not load what's tagged ${tagName}.`}
+      </p>
+      <Button variant="outline" size="sm" className="mt-4" onClick={onRetry}>
+        Retry
+      </Button>
+    </div>
+  )
+}
 
 function EmptyIntersectionState({
   isFiltering,
@@ -623,11 +667,11 @@ function HelpGrowCta({ tagName }: { tagName: string }) {
     >
       <h2 className="font-semibold">Help grow this tag</h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Be the first to tag a release, show, or venue with {tagName} — it takes
+        Know something that fits? Open its page and add {tagName}. It takes
         seconds.
       </p>
       <Button asChild size="sm" className="mt-3">
-        <Link href="/shows/submit">Suggest something &rarr;</Link>
+        <Link href="/artists">Browse artists &rarr;</Link>
       </Button>
     </section>
   )
