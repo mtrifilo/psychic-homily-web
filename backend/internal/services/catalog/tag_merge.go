@@ -19,6 +19,47 @@ import (
 	"psychic-homily-backend/internal/services/shared"
 )
 
+// tagEntityRefs is the part of the polymorphic inventory a tag merge moves.
+//
+// The other tables that can name a tag by entity_type are not moved: audit_logs
+// records which tag an admin acted on, and page_refresh_queue holds facts about
+// a change (entityChangeFactTables). No writer stores a tag in the rest.
+var tagEntityRefs = []entityRef{formerSlugRef, userBookmarkRef}
+
+// tagFKColumns is every column holding a foreign key to tags.id, spelled
+// "table.column".
+//
+//   - entity_tags, tag_votes, tag_aliases: moved to the target, each with a
+//     collision rule of its own (moveEntityTags, moveVotes, moveAliases). They
+//     CASCADE, so a column missed here loses its rows with no error.
+//   - tags.parent_id: left alone. It is ON DELETE SET NULL, so the source's
+//     children become top-level tags, and the target keeps its own parent.
+var tagFKColumns = []string{
+	"entity_tags.tag_id",
+	"tag_aliases.tag_id",
+	"tag_votes.tag_id",
+	"tags.parent_id",
+}
+
+// tagUnconstrainedIDColumns is every column holding tag ids with no foreign key
+// and no entity_type, so nothing in the database enforces it. Both are
+// rewritten by repointTagFilters.
+var tagUnconstrainedIDColumns = []string{
+	"notification_filters.exclude_tag_ids",
+	"notification_filters.tag_ids",
+}
+
+// tagFollowAndFilterMoves is what a merge did to the rows of people who chose
+// one of the tags. It is recorded in the audit log.
+type tagFollowAndFilterMoves struct {
+	movedFollows   int64
+	skippedFollows int64
+	updatedFilters int64
+	// unresolvedFilterIDs are the filters that still hold the source's id. See
+	// repointTagFilters.
+	unresolvedFilterIDs []uint
+}
+
 // AuditActionMergeTags is the action name recorded when an admin merges tags.
 const AuditActionMergeTags = "merge_tags"
 
@@ -127,17 +168,23 @@ func countVoteMovesBySign(db *gorm.DB, sourceID, targetID uint) (up, down int64,
 	return up, down, nil
 }
 
-// MergeTags moves all entity_tags and tag_votes from source to target, creates
-// an alias from source.name → target, re-points existing aliases of source to
-// target, and deletes the source tag. Runs in a single transaction. Returns
-// zeroed result on error.
+// MergeTags moves all entity_tags, tag_votes, follows and notification filters
+// from source to target, creates an alias from source.name → target, re-points
+// existing aliases of source to target, and deletes the source tag. Runs in a
+// single transaction. Returns zeroed result on error.
 //
 // Rules:
 //   - Entity-tag conflicts: if target is already applied to the same entity,
 //     the source row is deleted (not double-applied).
 //   - Vote conflicts: existing target vote wins; source vote is dropped.
 //   - Aliases on source are re-pointed to target. If an alias name collides
-//     with an alias already on the target, the existing target alias wins.
+//     with an alias already on the target, the existing target alias wins. One
+//     spelled like the target's own name is dropped: a tag is never its own
+//     alias.
+//   - Follows: a user who follows both keeps the follow on target.
+//   - Notification filters: source's id becomes target's in both tag columns. A
+//     filter that includes one of the two tags and excludes the other is left as
+//     it is and named in the audit log (see repointTagFilters).
 //   - source.name becomes an alias on target. Collisions abort the merge.
 //   - The source's slug and its former slugs become former slugs of target.
 //   - is_official carries forward: if either source or target is official, the
@@ -172,6 +219,7 @@ func (s *TagService) MergeTags(sourceID, targetID uint, actorUserID uint) (*cont
 		mergedTagID    uint
 		carriedLinks   []string
 		discardedLinks []catalogm.TagLinkDiscard
+		people         tagFollowAndFilterMoves
 	)
 
 	err := s.db.Transaction(func(tx *gorm.DB) error {
@@ -235,22 +283,31 @@ func (s *TagService) MergeTags(sourceID, targetID uint, actorUserID uint) (*cont
 		}
 
 		// 5. The source's address, and every address it had before, lead to the
-		// target from here on.
+		// target from here on, and its followers follow the target.
 		if err := recordMergedAwaySlug(tx, entityTypeTag, target.ID, source.ID); err != nil {
 			return err
 		}
-		if _, _, err := repointEntityRefs(
-			tx, []entityRef{formerSlugRef}, entityTypeTag, target.ID, source.ID); err != nil {
+		refsMoved, refsDropped, err := repointEntityRefs(
+			tx, tagEntityRefs, entityTypeTag, target.ID, source.ID)
+		if err != nil {
+			return err
+		}
+		people.movedFollows = refsMoved[userBookmarkRef.table]
+		people.skippedFollows = refsDropped[userBookmarkRef.table]
+
+		// 6. Notification filters.
+		people.updatedFilters, people.unresolvedFilterIDs, err = repointTagFilters(tx, target.ID, source.ID)
+		if err != nil {
 			return err
 		}
 
-		// 6. Delete source tag. FK cascades would normally zap child rows, but
+		// 7. Delete source tag. FK cascades would normally zap child rows, but
 		// we've already moved everything off source; this is the final cleanup.
 		if err := tx.Delete(&catalogm.Tag{}, source.ID).Error; err != nil {
 			return fmt.Errorf("failed to delete source tag: %w", err)
 		}
 
-		// 7. Recompute target.usage_count from actual entity_tags: cheaper and
+		// 8. Recompute target.usage_count from actual entity_tags: cheaper and
 		// more reliable than arithmetic over movedEntityTags, which could drift
 		// if anything else touches the rows concurrently.
 		var count int64
@@ -258,7 +315,7 @@ func (s *TagService) MergeTags(sourceID, targetID uint, actorUserID uint) (*cont
 			return fmt.Errorf("failed to recount usage: %w", err)
 		}
 
-		// 8. Everything the merge changes on the target row, in one statement:
+		// 9. Everything the merge changes on the target row, in one statement:
 		// the recounted usage, the official flag carried forward when either tag
 		// was official, and each link column the target holds none of. A link
 		// column both tags answer for keeps the target's value; what that costs
@@ -291,7 +348,7 @@ func (s *TagService) MergeTags(sourceID, targetID uint, actorUserID uint) (*cont
 	// are logged but never bubble up.
 	shared.SubmitAuditWrite("tag_merge_audit_log", func() {
 		s.writeMergeAuditLog(actorUserID, sourceID, mergedTagID, sourceName, targetName, &result,
-			carriedLinks, discardedLinks)
+			carriedLinks, discardedLinks, people)
 	})
 
 	return &result, nil
@@ -464,6 +521,7 @@ func countVoteMoves(db *gorm.DB, sourceID, targetID uint) (moved, skipped int64,
 // Fire-and-forget — errors are logged but never fail the parent operation.
 func (s *TagService) writeMergeAuditLog(actorID, sourceID, targetID uint, sourceName, targetName string,
 	result *contracts.MergeTagsResult, carriedLinks []string, discardedLinks []catalogm.TagLinkDiscard,
+	people tagFollowAndFilterMoves,
 ) {
 	if s.db == nil {
 		return
@@ -493,6 +551,12 @@ func (s *TagService) writeMergeAuditLog(actorID, sourceID, targetID uint, source
 		"alias_created":       result.AliasCreated,
 		"carried_links":       carriedLinks,
 		"discarded_links":     discarded,
+		"moved_follows":       people.movedFollows,
+		"skipped_follows":     people.skippedFollows,
+		"updated_filters":     people.updatedFilters,
+		// A list, empty when there is none: these filters are not named anywhere
+		// else, and the source's id in them no longer resolves to a tag.
+		"unresolved_filter_ids": append([]uint{}, people.unresolvedFilterIDs...),
 	}
 	metadataJSON, err := json.Marshal(metadata)
 	if err != nil {
@@ -522,16 +586,21 @@ func (s *TagService) writeMergeAuditLog(actorID, sourceID, targetID uint, source
 
 // moveAliases re-points aliases from source to target. Aliases whose name
 // already exists on target (case-insensitive) are dropped — target's alias wins.
+// So is one that spells the target's own name.
 func moveAliases(db *gorm.DB, sourceID, targetID uint) (int64, error) {
 	del := db.Exec(`
 		DELETE FROM tag_aliases
 		WHERE tag_id = ?
-		  AND EXISTS (
+		  AND (EXISTS (
 			SELECT 1 FROM tag_aliases ta2
 			WHERE ta2.tag_id = ?
 			  AND LOWER(ta2.alias) = LOWER(tag_aliases.alias)
-		  )
-	`, sourceID, targetID)
+		  ) OR EXISTS (
+			SELECT 1 FROM tags t
+			WHERE t.id = ?
+			  AND LOWER(t.name) = LOWER(tag_aliases.alias)
+		  ))
+	`, sourceID, targetID, targetID)
 	if del.Error != nil {
 		return 0, fmt.Errorf("failed to drop conflicting aliases: %w", del.Error)
 	}

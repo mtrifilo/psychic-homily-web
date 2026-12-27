@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"psychic-homily-backend/db"
 	apperrors "psychic-homily-backend/internal/errors"
@@ -349,6 +350,9 @@ func (s *TagService) computeEntityTypeTagCounts(entityType string, tagIDs []uint
 
 // UpdateTag updates a tag's fields.
 //
+// A new name keeps the old one as an alias (see keepFormerTagName), in the same
+// transaction as the rename.
+//
 // links carries the outbound-link columns; a nil member leaves its column
 // alone, so a caller that does not offer the fields cannot clear them. The
 // caller has already run any supplied value through the shared social-URL gate.
@@ -357,59 +361,97 @@ func (s *TagService) UpdateTag(tagID uint, name *string, description *string, pa
 		return nil, fmt.Errorf("database not initialized")
 	}
 
-	var tag catalogm.Tag
-	if err := s.db.First(&tag, tagID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, apperrors.ErrTagNotFound(tagID)
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		// Locked, so the name read here is the one this update replaces: a
+		// concurrent rename or merge finishes first or waits.
+		var tag catalogm.Tag
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&tag, tagID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return apperrors.ErrTagNotFound(tagID)
+			}
+			return fmt.Errorf("failed to get tag: %w", err)
 		}
-		return nil, fmt.Errorf("failed to get tag: %w", err)
-	}
+		formerName := tag.Name
 
-	updates := map[string]interface{}{}
-	if name != nil {
-		updates["name"] = *name
-		// Regenerate slug
-		baseSlug := utils.GenerateSlug(*name)
-		slug := utils.GenerateUniqueSlug(baseSlug, func(candidate string) bool {
-			var count int64
-			s.db.Model(&catalogm.Tag{}).Where("slug = ? AND id != ?", candidate, tagID).Count(&count)
-			return count > 0
-		})
-		updates["slug"] = slug
-	}
-	if description != nil {
-		updates["description"] = *description
-	}
-	if parentID != nil {
-		// Hierarchy edits go through the same cycle + category guard that
-		// SetTagParent uses (PSY-311). Keep the check here so any caller
-		// that sets parent_id via generic update can't bypass validation.
-		if tag.Category != catalogm.TagCategoryGenre {
-			return nil, apperrors.ErrTagHierarchyNotGenre(tag.Name, tag.Category)
+		updates := map[string]interface{}{}
+		if name != nil {
+			updates["name"] = *name
+			// Regenerate slug
+			baseSlug := utils.GenerateSlug(*name)
+			slug := utils.GenerateUniqueSlug(baseSlug, func(candidate string) bool {
+				var count int64
+				tx.Model(&catalogm.Tag{}).Where("slug = ? AND id != ?", candidate, tagID).Count(&count)
+				return count > 0
+			})
+			updates["slug"] = slug
 		}
-		if err := s.validateTagParent(&tag, parentID); err != nil {
-			return nil, err
+		if description != nil {
+			updates["description"] = *description
 		}
-		updates["parent_id"] = *parentID
-	}
-	if category != nil {
-		if !catalogm.IsValidTagCategory(*category) {
-			return nil, fmt.Errorf("invalid tag category: %s", *category)
+		if parentID != nil {
+			// Hierarchy edits go through the same cycle + category guard that
+			// SetTagParent uses. Keep the check here so any caller
+			// that sets parent_id via generic update can't bypass validation.
+			if tag.Category != catalogm.TagCategoryGenre {
+				return apperrors.ErrTagHierarchyNotGenre(tag.Name, tag.Category)
+			}
+			if err := validateTagParent(tx, &tag, parentID); err != nil {
+				return err
+			}
+			updates["parent_id"] = *parentID
 		}
-		updates["category"] = *category
-	}
-	if isOfficial != nil {
-		updates["is_official"] = *isOfficial
-	}
-	maps.Copy(updates, links.Columns())
+		if category != nil {
+			if !catalogm.IsValidTagCategory(*category) {
+				return fmt.Errorf("invalid tag category: %s", *category)
+			}
+			updates["category"] = *category
+		}
+		if isOfficial != nil {
+			updates["is_official"] = *isOfficial
+		}
+		maps.Copy(updates, links.Columns())
 
-	if len(updates) > 0 {
-		if err := s.db.Model(&tag).Updates(updates).Error; err != nil {
-			return nil, fmt.Errorf("failed to update tag: %w", err)
+		if len(updates) == 0 {
+			return nil
 		}
+		if err := tx.Model(&tag).Updates(updates).Error; err != nil {
+			return fmt.Errorf("failed to update tag: %w", err)
+		}
+		if name != nil {
+			return keepFormerTagName(tx, tagID, formerName, *name)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	return s.GetTag(tagID)
+}
+
+// keepFormerTagName makes a renamed tag's former name an alias of it, so typing
+// that name still finds the tag. It runs in the rename's transaction.
+//
+// The new name stops being an alias of the same tag, so a tag is never its own
+// alias; that is also what lets a tag be renamed back. A change of case alone
+// leaves no alias. A former name that is already an alias, of this tag or of
+// another, stays where it is: an alias names one tag, and a rename does not take
+// it from the tag that has it.
+func keepFormerTagName(tx *gorm.DB, tagID uint, formerName, newName string) error {
+	if err := tx.Exec("DELETE FROM tag_aliases WHERE tag_id = ? AND LOWER(alias) = LOWER(?)",
+		tagID, newName).Error; err != nil {
+		return fmt.Errorf("failed to drop the alias the tag is now named: %w", err)
+	}
+	if err := tx.Exec(`
+		INSERT INTO tag_aliases (tag_id, alias)
+		SELECT t.id, CAST(? AS varchar)
+		  FROM tags t
+		 WHERE t.id = ? AND LOWER(t.name) <> LOWER(?)
+		ON CONFLICT (LOWER(alias)) DO NOTHING
+	`, formerName, tagID, formerName).Error; err != nil {
+		return fmt.Errorf("failed to keep the former tag name as an alias: %w", err)
+	}
+	return nil
 }
 
 // DeleteTag deletes a tag, its former slugs, and all associated data (cascaded
