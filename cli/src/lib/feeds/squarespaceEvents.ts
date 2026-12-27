@@ -113,12 +113,19 @@ function plainText(value: unknown): string {
 
 /** Far more than any bill needs; the tag patterns below take quadratic time on hostile markup. */
 const MAX_EXCERPT_LENGTH = 10_000;
+/** The times, prices and labels a line about the night is made of. */
+const NIGHT_NOTE =
+  /\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\b\.?|[$\u00a3\u20ac]\s*\d+(?:\.\d{2})?|\b(?:doors|show|music)(?:\s+opens?)?(?:\s*(?:at|[@:\u2013\u2014-]))?\s*\d{1,2}(?::\d{2})?(?![\d:])(?:\s*[ap]\.?m\b\.?)?|\b(?:doors(?:\s+opens?)?|show|music|starts?|sharp|all ages|adv(?:ance)?|dos|day of show|at the door|tickets?)\b|\b\d\d\s*\+/gi;
+const TIME_PRICE_OR_DOORS = /\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\b|[$\u00a3\u20ac]\s*\d|^doors\b/i;
+
 /**
- * A line about the night, not an act: a price, a doors label, or a clock that
- * ends the line or has a label after it. A clock with a name after it stays,
- * because the name may be an act's: "2AM Club", "9 PM - Ellie Shannon".
+ * Whether a line is about the night and names no act: nothing in it but times,
+ * prices and labels. A line with any other word stays, because the word may be
+ * an act: "2AM Club", "9 PM - Ellie Shannon", "Doors Tribute".
  */
-const NOT_AN_ACT_LINE = /[$\u00a3\u20ac]\s*\d|^doors\s*(?:$|[:@\u2013\u2014-]|at\b|opens?\b|\d)|\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?\s*(?:$|doors\b|show\b|music\b|start|sharp\b|all ages\b|[/,|\u2013\u2014-]\s*(?:(?:doors|show|music|starts?|sharp|all ages|\d\d\+)\s*)?(?:$|[/,|\u2013\u2014-]))/i;
+function isNightNote(line: string): boolean {
+  return TIME_PRICE_OR_DOORS.test(line) && !/[\p{L}\p{N}]/u.test(line.replace(NIGHT_NOTE, " "));
+}
 /** A line that is a clock and nothing else ends the bill: "8:00 pm", "7 pm". */
 const CLOCK_LINE = /^\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?$/i;
 /** Longer than any act's name: the excerpt is prose, not a list of acts. */
@@ -138,7 +145,7 @@ function excerptActs(excerpt: string): FeedAct[] {
   const names = lines
     .slice(0, end)
     .map((line) => plainText(line.replace(/<em\b[^>]*>.*?<\/em>/gis, " ").replace(/[\u200b-\u200d]/g, "")))
-    .filter((name) => name !== "" && !TO_BE_ANNOUNCED.test(name) && !NOT_AN_ACT_LINE.test(name));
+    .filter((name) => name !== "" && !TO_BE_ANNOUNCED.test(name) && !isNightNote(name));
   if (names.some((name) => name.length > MAX_ACT_LINE_LENGTH)) return [];
   return dedupeParts(names.map((name) => ({ name, role: "support" }))).map((part) => ({ name: part.name }));
 }

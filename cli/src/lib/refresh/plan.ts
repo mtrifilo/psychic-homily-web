@@ -94,6 +94,8 @@ const FESTIVAL = /\b(?:fest|festival)\b/i;
 /** "Postponed from" and "moved from" stand on the new date of a show that is on. */
 const CALLED_OFF = /\b(?:moved to|cancell?ed|postponed(?! from\b))\b/i;
 
+const TIME_OR_PRICE = /\b\d{1,2}(?::\d{2}|\s*[ap]\.?m\b)|[$\u00a3\u20ac]\s*\d/i;
+
 /** The clock of a show stored with no known start. */
 const { hour: placeholderHour, minute: placeholderMinute } = parseClockTime(DATE_ONLY_CLOCK)!;
 const PLACEHOLDER_START = clockText(placeholderHour * 60 + placeholderMinute);
@@ -207,11 +209,12 @@ async function doubtsAbout(name: string, { isArtist, venue }: Context): Promise<
   if (failure) throw new LookupError(`the names in "${name}"`, failure.cause);
   const doubts = flags.map((flag) => `"${name}": ${flag.detail}`);
   if (mayJoinActs(name)) doubts.push(`"${name}" may be several acts`);
+  if (TIME_OR_PRICE.test(name)) doubts.push(`"${name}" holds a time or a price, which may not be part of the name`);
   return doubts;
 }
 
-/** A listing's own date as nameKey writes it, year or not: "jan 10", "saturday january 10th 2026", "1 10". */
-function ownDate(date: string): string {
+/** A date as nameKey writes it, year or not: "jan 10", "sunday january 10th 2027", "1 10". */
+function spokenDate(date: string): string {
   const [year, month, day] = date.split("-").map(Number);
   const at = new Date(Date.UTC(year, month - 1, day));
   const name = (part: "month" | "weekday") => at.toLocaleDateString("en-US", { [part]: "long", timeZone: "UTC" }).toLowerCase();
@@ -219,19 +222,26 @@ function ownDate(date: string): string {
   return `(?:(?:${name("weekday")}|${name("weekday").slice(0, 3)}) )?(?:${months}|0?${month} 0?${day})(?: (?:20)?${year % 100})?`;
 }
 
+/** Words that may name a day, as nameKey writes them. */
+const MAY_NAME_A_DAY =
+  /\b(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?|(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)(?:uary|ruary|ch|il|e|y|ust|tember|ober|ember)?|\d{1,2}(?:st|nd|rd|th)|\d{1,2} \d{1,2}(?! ?[ap] ?m\b)|dates?|tomorrow|tonight|rescheduled)\b/;
+
 /**
  * What a listing says of being called off, or null. "Moved to" this very venue
- * is not, unless a day other than the listing's own may follow.
+ * is not, unless the text after it may name a day other than the listing's own.
  */
 function calledOff(listing: Listing, venue: RefreshVenue): string | null {
   const everything = [listingText(listing.event), ...listing.event.acts.map((act) => act.name)].join(" | ");
   const here = nameKey(venue.name).replace(/^the /, "");
-  const stillOn = new RegExp(`^(?: from (?:(?! (?:on|to) ).)+)?(?: on ${ownDate(listing.date)})?$`);
-  // The place ends at the next mark: "The Observatory North Park" is another room than "The Observatory".
-  const placeAfter = (from: number) => everything.slice(from).split(/[|()[\],:;!]|\s[-\u2013\u2014]\s/, 1)[0];
+  const own = spokenDate(listing.date);
+  const movedHere = (after: string) => {
+    if (MAY_NAME_A_DAY.test(nameKey(after).replace(new RegExp(`\\b${own}\\b`, "g"), "|"))) return false;
+    // The place ends at the next mark: "The Observatory North Park" is another room than "The Observatory".
+    const place = nameKey(after.split(/[|()[\],:;!]|\s[-\u2013\u2014]\s/, 1)[0]).replace(/^the /, "").replace(new RegExp(` on ${own}$`), "");
+    return place === here || place.startsWith(`${here} from `);
+  };
   for (const found of everything.matchAll(new RegExp(CALLED_OFF, "gi"))) {
-    const after = nameKey(placeAfter(found.index + found[0].length)).replace(/^the /, "");
-    if (!(/^moved/i.test(found[0]) && after.startsWith(here) && stillOn.test(after.slice(here.length)))) return found[0];
+    if (!(/^moved/i.test(found[0]) && movedHere(everything.slice(found.index + found[0].length)))) return found[0];
   }
   return null;
 }
