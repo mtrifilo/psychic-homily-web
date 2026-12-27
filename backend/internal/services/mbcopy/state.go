@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -24,20 +25,24 @@ const (
 	// A directory on its way in (made, not yet marked and named) or out.
 	newPrefix      = "new-"
 	deletingPrefix = "deleting-"
+
+	finderFile = ".DS_Store"
 )
+
+var tableName = regexp.MustCompile(`^[a-z0-9_]+$`)
 
 // ErrRunning reports that another run holds the lock.
 var ErrRunning = errors.New("another run is going")
 
 // errNotOurs reports a directory the job did not make. It is left alone.
-var errNotOurs = errors.New("not made by this job, left alone")
+var errNotOurs = errors.New("not marked as this job's, left alone")
 
 // state is the job's own folder. Every file operation in it goes through root,
 // which cannot reach outside it; only renames use path, because os.Root has
 // none in Go 1.24.
 //
-// The folder is flat: the lock, the status file, and directories that each
-// hold a marker, regular files and at most one subdirectory, mbdump. A
+// The folder is flat: a marker, the lock, the status file, and directories that
+// each hold a marker, regular files and at most one subdirectory, mbdump. A
 // directory gets its final name only once it is marked, and loses it before
 // anything in it is deleted, so a name such as download-<export> or <export>
 // is never on a half-made or half-deleted directory.
@@ -46,15 +51,19 @@ type state struct {
 	path string
 }
 
-// marker is the content of the file that makes a directory the job's.
+// marker is the content of the file that makes a directory, or the state folder
+// itself, the job's.
 type marker struct {
 	Job string `json:"job"`
 	// Published is set on a finished copy only.
 	Published time.Time `json:"published,omitzero"`
+	// Reader is the readerVersion a finished copy was checked by.
+	Reader string `json:"reader,omitempty"`
 }
 
 // openState creates the folder when it is not there. It refuses a folder
-// inside a git checkout, so that the data cannot be committed.
+// inside a git checkout, so that the data cannot be committed, and one that
+// holds anything but was not made the job's, before it writes there.
 func openState(dir string) (*state, error) {
 	if !filepath.IsAbs(dir) {
 		return nil, fmt.Errorf("the state folder must be an absolute path, not %q", dir)
@@ -73,14 +82,36 @@ func openState(dir string) (*state, error) {
 	if err := refuseGitCheckout(path); err != nil {
 		return nil, err
 	}
-	if home, err := os.UserHomeDir(); path == "/" || err == nil && path == home {
-		return nil, fmt.Errorf("the state folder must be a folder of its own, not %s", path)
-	}
 	root, err := os.OpenRoot(path)
 	if err != nil {
 		return nil, fmt.Errorf("the state folder: %w", err)
 	}
-	return &state{root: root, path: path}, nil
+	s := &state{root: root, path: path}
+	if err := s.claim(); err != nil {
+		s.close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// claim marks an empty folder as the job's, and refuses another program's.
+func (s *state) claim() error {
+	if _, err := s.readMarker("."); err == nil {
+		return nil
+	} else if !errors.Is(err, errNotOurs) {
+		return err
+	}
+	entries, err := fs.ReadDir(s.root.FS(), ".")
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		// The first is what a run leaves that was killed right here.
+		if name := entry.Name(); name != markerName+".new" && name != finderFile {
+			return fmt.Errorf("the state folder %s holds %q and is %w; give an empty or a new folder", s.path, name, errNotOurs)
+		}
+	}
+	return s.mark(".", marker{Job: markerJob})
 }
 
 func refuseGitCheckout(path string) error {
@@ -120,10 +151,20 @@ func uniqueName(prefix string) string {
 	return fmt.Sprintf("%s%d-%d", prefix, time.Now().UnixNano(), os.Getpid())
 }
 
+// vacant returns an error when something has the name already.
+func (s *state) vacant(name string) error {
+	_, err := s.root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("%s is in the way; move it elsewhere", filepath.Join(s.path, name))
+}
+
 func (s *state) rename(from, to string) error {
-	if _, err := s.root.Lstat(to); err == nil {
-		return fmt.Errorf("%s is in the way: %w", filepath.Join(s.path, to), errNotOurs)
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	if err := s.vacant(to); err != nil {
 		return err
 	}
 	return os.Rename(filepath.Join(s.path, from), filepath.Join(s.path, to))
@@ -193,9 +234,18 @@ func (s *state) owned(name string) (marker, error) {
 	if !info.IsDir() {
 		return refuse("not a directory")
 	}
-	file := filepath.Join(name, markerName)
-	if info, err := s.root.Lstat(file); err != nil || !info.Mode().IsRegular() {
+	m, err := s.readMarker(name)
+	if errors.Is(err, errNotOurs) {
 		return refuse("without the job's marker")
+	}
+	return m, err
+}
+
+// readMarker returns errNotOurs when dir has no valid marker of the job.
+func (s *state) readMarker(dir string) (marker, error) {
+	file := filepath.Join(dir, markerName)
+	if info, err := s.root.Lstat(file); err != nil || !info.Mode().IsRegular() {
+		return marker{}, errNotOurs
 	}
 	raw, err := fs.ReadFile(s.root.FS(), filepath.ToSlash(file))
 	if err != nil {
@@ -203,7 +253,7 @@ func (s *state) owned(name string) (marker, error) {
 	}
 	var m marker
 	if json.Unmarshal(raw, &m) != nil || m.Job != markerJob {
-		return refuse("without the job's marker")
+		return marker{}, errNotOurs
 	}
 	return m, nil
 }
@@ -235,6 +285,18 @@ func (s *state) remove(name string) error {
 	return nil
 }
 
+// ours says whether the job writes a file of this path in its directories. Any
+// table name counts, so that a copy made for another list of tables can go too.
+func ours(path string) bool {
+	switch path {
+	case markerName + ".new", "SCHEMA_SEQUENCE", "TIMESTAMP", partialName, sourceName:
+		return true
+	}
+	dir, name := filepath.Split(path)
+	// The Finder makes its file in any folder that someone opens.
+	return name == finderFile || dir == "mbdump/" && tableName.MatchString(name)
+}
+
 // contents lists what a directory of the job holds, the marker aside.
 func (s *state) contents(name string) (files, dirs []string, err error) {
 	for _, dir := range []string{"", "mbdump"} {
@@ -249,7 +311,7 @@ func (s *state) contents(name string) (files, dirs []string, err error) {
 			path := filepath.Join(dir, entry.Name())
 			switch {
 			case path == markerName:
-			case entry.Type().IsRegular():
+			case entry.Type().IsRegular() && ours(path):
 				files = append(files, path)
 			case path == "mbdump" && entry.IsDir():
 				dirs = append(dirs, path)
@@ -285,6 +347,8 @@ func halfMade(name string) bool {
 type Copy struct {
 	Export    string
 	Published time.Time
+	// Reader is the readerVersion it was checked by.
+	Reader string
 }
 
 // copies returns the published copies, the newest export first.
@@ -303,7 +367,7 @@ func (s *state) copies() ([]Copy, error) {
 			return nil, err
 		}
 		if err == nil && !m.Published.IsZero() {
-			copies = append(copies, Copy{Export: name, Published: m.Published})
+			copies = append(copies, Copy{Export: name, Published: m.Published, Reader: m.Reader})
 		}
 	}
 	return copies, nil

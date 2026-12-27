@@ -65,7 +65,7 @@ func TestRemove_DeletesADirectoryOfTheJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	left, err := os.ReadDir(s.path)
-	if err != nil || len(left) != 0 {
+	if err != nil || len(left) != 1 || left[0].Name() != markerName {
 		t.Fatalf("left: %v, %v", left, err)
 	}
 }
@@ -136,6 +136,20 @@ func TestRemove_Refuses(t *testing.T) {
 			},
 			remove: "staging-1", keeps: "staging-1/mbdump/deeper/x",
 		},
+		"someone's file beside the tables": {
+			arrange: func(t *testing.T, s *state, _ string) {
+				makeTestDir(t, s, "staging-1")
+				writeTestFile(t, filepath.Join(s.path, "staging-1", "mbdump", "labels.csv"), "x")
+			},
+			remove: "staging-1", keeps: "staging-1/mbdump/labels.csv",
+		},
+		"someone's file in the directory": {
+			arrange: func(t *testing.T, s *state, _ string) {
+				makeTestDir(t, s, "staging-1")
+				writeTestFile(t, filepath.Join(s.path, "staging-1", "notes"), "x")
+			},
+			remove: "staging-1", keeps: "staging-1/notes",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			parent := t.TempDir()
@@ -162,6 +176,7 @@ func TestRemove_Refuses(t *testing.T) {
 // The run names what it left alone and still does its work.
 func TestRefresh_LeavesWhatIsNotItsOwn(t *testing.T) {
 	w := newWorld(t)
+	openTestState(t, w.dir)
 	writeTestFile(t, filepath.Join(w.dir, "staging-1", "precious"), "x")
 	writeTestFile(t, filepath.Join(w.dir, "20261201-002810", "precious"), "x")
 	w.mustRun()
@@ -185,7 +200,6 @@ func TestOpenState_Refuses(t *testing.T) {
 	symlink(t, repo, filepath.Join(parent, "link"))
 	writeTestFile(t, filepath.Join(repo, "sub", "file"), "x")
 	symlink(t, filepath.Join(repo, "sub"), filepath.Join(parent, "sublink"))
-	t.Setenv("HOME", parent)
 
 	for name, tc := range map[string]struct{ dir, why string }{
 		"a relative path":           {"state", "absolute"},
@@ -208,14 +222,30 @@ func TestOpenState_Refuses(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(repo, "a")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a folder was made in the checkout: %v", err)
 	}
-	// HOME has links in its path on macOS, so it is compared once resolved.
-	home, err := filepath.EvalSymlinks(parent)
-	if err != nil {
-		t.Fatal(err)
+}
+
+// Another program's folder is refused before anything is written to it.
+func TestOpenState_RefusesAFolderInUse(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, statusName), "precious")
+	if s, err := openState(dir); !errors.Is(err, errNotOurs) {
+		if err == nil {
+			s.close()
+		}
+		t.Fatalf("err = %v, want errNotOurs", err)
 	}
-	t.Setenv("HOME", home)
-	if s, err := openState(home); err == nil {
-		s.close()
-		t.Error("the home folder was accepted")
+	left, err := os.ReadDir(dir)
+	if err != nil || len(left) != 1 {
+		t.Errorf("the folder holds %v, %v", left, err)
 	}
+	if raw, err := os.ReadFile(filepath.Join(dir, statusName)); err != nil || string(raw) != "precious" {
+		t.Errorf("the file holds %q, %v", raw, err)
+	}
+}
+
+func TestOpenState_KilledWhileMarking(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, markerName+".new"), "")
+	openTestState(t, dir)
+	openTestState(t, dir)
 }

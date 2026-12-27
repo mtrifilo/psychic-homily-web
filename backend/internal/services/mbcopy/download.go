@@ -95,9 +95,15 @@ func (s *server) retry(ctx context.Context, try func(ctx context.Context) (progr
 
 // get sends one request and hands the answer to use. A connection that goes
 // silent for s.stall is dropped.
-func (s *server) get(ctx context.Context, url string, header map[string]string, use func(*http.Response) error) error {
-	ctx, cancel := context.WithCancel(ctx)
+func (s *server) get(run context.Context, url string, header map[string]string, use func(*http.Response) error) (err error) {
+	ctx, cancel := context.WithCancel(run)
 	defer cancel()
+	defer func() {
+		// Told apart from a run that someone stopped.
+		if errors.Is(err, context.Canceled) && run.Err() == nil {
+			err = fmt.Errorf("%s: the server sent nothing for %s", url, s.stall)
+		}
+	}()
 	silent := time.AfterFunc(s.stall, cancel)
 	defer silent.Stop()
 
@@ -116,12 +122,14 @@ func (s *server) get(ctx context.Context, url string, header map[string]string, 
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	// The server's own words for the code stay out: they could hold anything.
+	answer := fmt.Sprintf("%s: the server answered %d %s", url, resp.StatusCode, http.StatusText(resp.StatusCode))
 	switch code := resp.StatusCode; {
 	case code == http.StatusOK, code == http.StatusPartialContent, code == http.StatusRequestedRangeNotSatisfiable:
 	case code == http.StatusRequestTimeout, code == http.StatusTooManyRequests, code >= 500:
-		return fmt.Errorf("%s: the server answered %s", url, resp.Status)
+		return errors.New(answer)
 	default:
-		return fmt.Errorf("%s: the server answered %s: %w", url, resp.Status, errPermanent)
+		return fmt.Errorf("%s: %w", answer, errPermanent)
 	}
 	body := resp.Body
 	resp.Body = readCloser{readerFunc(func(p []byte) (int, error) {
@@ -160,15 +168,20 @@ func (s *server) text(ctx context.Context, url string) (string, error) {
 }
 
 // newestExport reads the server's listing. The names are times, so the
-// greatest is the newest.
-func (s *server) newestExport(ctx context.Context) (string, error) {
+// greatest is the newest. A name that is no time, or lies ahead of now by more
+// than time zones explain, is passed over: published, it would count as the
+// newest for ever.
+func (s *server) newestExport(ctx context.Context, now time.Time) (string, error) {
 	listing, err := s.text(ctx, s.base+"/")
 	if err != nil {
 		return "", fmt.Errorf("the list of exports: %w", err)
 	}
 	newest := ""
 	for _, name := range exportInURL.FindAllString(listing, -1) {
-		newest = max(newest, strings.TrimSuffix(name, "/"))
+		name = strings.TrimSuffix(name, "/")
+		if at, err := time.Parse("20060102-150405", name); err == nil && at.Before(now.Add(48*time.Hour)) {
+			newest = max(newest, name)
+		}
 	}
 	if newest == "" {
 		return "", errors.New("the server's list names no full export")

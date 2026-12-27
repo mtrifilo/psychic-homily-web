@@ -12,7 +12,8 @@ import (
 	"psychic-homily-backend/internal/services/mbdump/mbdumptest"
 )
 
-// A loader that starts to read another table fails here until Tables has it.
+// A loader called here that starts to read another table fails until Tables has
+// it. A new loader is to be called here too.
 func TestTables_HoldsEveryTableTheLoadersRead(t *testing.T) {
 	const artist, album = "11111111-0000-4000-8000-000000000001", "11111111-0000-4000-8000-000000000002"
 	dump, err := mbdump.Open(mbdumptest.Write(t, mbdumptest.Dump{

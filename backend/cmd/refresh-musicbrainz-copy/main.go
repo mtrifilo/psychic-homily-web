@@ -9,11 +9,13 @@
 //
 // The copy is the directory named for its export, such as 20261216-002810, in
 // the state folder; pass that directory to --dump. A run downloads about 8 GB
-// and refuses to start with less than 35 GB free. A run that failed or was
-// stopped is repeated by running the command again, and the download goes on
-// where it stopped. Publishing a copy deletes the one before it, so a report
-// that is still reading that one fails; run it again on the new copy. Package
-// mbcopy says how a run works.
+// and refuses to start with less than 35 GB free, what is already downloaded
+// counted in. A run that failed or was stopped is repeated by running the
+// command again, and the download goes on where it stopped.
+//
+// Publishing a copy deletes the one before it, so a report that is still
+// reading that one fails; run it again on the new copy. Package mbcopy says
+// how a run works.
 //
 // Exit status: 0 when the copy is new enough or was refreshed, 1 when the run
 // failed, 3 when another run is going.
@@ -32,7 +34,7 @@ import (
 )
 
 func main() {
-	dir := flag.String("state", "", "The state folder, an absolute path outside any git checkout (default: psychic-homily-musicbrainz-copy in ~/Library/Application Support)")
+	dir := flag.String("state", "", "The state folder, an absolute path outside any git checkout, new or empty at first (default: psychic-homily-musicbrainz-copy in ~/Library/Application Support)")
 	force := flag.Bool("force", false, "Fetch the newest export even when the copy is younger than 14 days")
 	flag.Parse()
 	if flag.NArg() > 0 {

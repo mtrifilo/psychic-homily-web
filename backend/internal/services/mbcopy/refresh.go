@@ -101,7 +101,7 @@ func (r *Refresher) Refresh(ctx context.Context, force bool) error {
 		r.say("could not read what the last run left, going on without it: %v", err)
 	}
 	if st.LastRun != nil && st.LastRun.Error != "" {
-		r.say("the run before this one, %s, failed: %s", st.LastRun.Started.Format(time.RFC3339), st.LastRun.Error)
+		r.say("the last run that had work to do, %s, failed: %s", st.LastRun.Started.Format(time.RFC3339), st.LastRun.Error)
 	}
 	if err := r.cleanUp(s); err != nil {
 		return err
@@ -121,8 +121,10 @@ func (r *Refresher) Refresh(ctx context.Context, force bool) error {
 		st.Rejected = nil
 	}
 	err = r.replace(ctx, s, &st, run, copies)
-	if errors.Is(err, context.Canceled) {
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
 		err = fmt.Errorf("the run was stopped: %w", err)
+	} else if err != nil && ctx.Err() != nil {
+		err = fmt.Errorf("the run was ended after %s: %w", longestRun, err)
 	}
 	if err != nil {
 		run.Error = err.Error()
@@ -131,8 +133,12 @@ func (r *Refresher) Refresh(ctx context.Context, force bool) error {
 	return errors.Join(err, s.writeStatus(st))
 }
 
-// due says whether the newest good copy is old enough to be replaced.
-func due(newest Copy, now time.Time) bool { return now.Sub(newest.Published) >= RefreshAfter }
+// due says whether the newest good copy is to be replaced: it is old enough,
+// its date lies ahead (the clock was wrong), or it was made for other tables.
+func due(newest Copy, now time.Time) bool {
+	age := now.Sub(newest.Published)
+	return age >= RefreshAfter || age < 0 || newest.Reader != readerVersion()
+}
 
 // outdated is the retention rule: only the newest good copy stays. copies has
 // the newest first.
@@ -145,7 +151,8 @@ func outdated(copies []Copy) []Copy {
 
 // cleanUp finishes what a run that was killed could not: it deletes half-made
 // directories, copies that a newer one replaced, and archives that were
-// published or passed over. It names every directory that is not the job's.
+// published or passed over. It names every directory without the job's marker
+// and leaves it, even an empty one that a run was killed over.
 func (r *Refresher) cleanUp(s *state) error {
 	copies, err := s.copies()
 	if err != nil {
@@ -183,28 +190,41 @@ func (r *Refresher) replace(ctx context.Context, s *state, st *status, run *last
 	if st.Rejected.covers("") {
 		return fmt.Errorf("nothing was downloaded: %s", st.Rejected.Reason)
 	}
-	export, err := r.server.newestExport(ctx)
+	export, err := r.server.newestExport(ctx, r.now())
 	if err != nil {
 		return err
 	}
 	run.Export = export
-	if len(copies) > 0 && copies[0].Export >= export {
-		r.say("export %s is still the newest, and the copy is of it", copies[0].Export)
-		return nil
+	if len(copies) > 0 {
+		switch newest := copies[0]; {
+		case newest.Export > export:
+			return fmt.Errorf("the server's newest export, %s, is older than the copy, %s", export, newest.Export)
+		case newest.Export == export && newest.Reader != readerVersion():
+			// Exports come twice a week, which is soon enough.
+			return fmt.Errorf("the copy of export %s was made for another list of tables or another schema; the next export will replace it", export)
+		case newest.Export == export:
+			r.say("export %s is still the newest, and the copy is of it", export)
+			return nil
+		}
+	}
+	// Looked at now, not after hours of work.
+	if err := s.vacant(export); err != nil {
+		return err
 	}
 	if st.Rejected.covers(export) {
 		refused := fmt.Errorf("export %s is still the newest and was refused before: %s", export, st.Rejected.Reason)
 		if st.Rejected.Checksum == "" {
 			return refused
 		}
-		// A corrected checksum list is worth another download.
+		// The first mismatch can come from damage on this side, or from an
+		// export replaced during the download. A corrected checksum list is
+		// worth another download too.
 		if sum, err := r.server.checksum(ctx, export); err != nil {
 			return err
-		} else if sum == st.Rejected.Checksum {
+		} else if sum == st.Rejected.Checksum && st.Rejected.Times >= 2 {
 			return refused
 		}
 	}
-	st.Rejected = nil
 
 	download := downloadPrefix + export
 	names, err := s.directories()
@@ -224,8 +244,12 @@ func (r *Refresher) replace(ctx context.Context, s *state, st *status, run *last
 	if errors.As(err, &bad) {
 		// Remembered, so that a daily run does not download 8 GB for the same
 		// answer.
+		times := 1
+		if st.Rejected.covers(export) && st.Rejected.Checksum == bad.checksum {
+			times += st.Rejected.Times
+		}
 		st.Rejected = &rejection{
-			Export: export, EveryExport: bad.everyExport, Checksum: bad.checksum,
+			Export: export, EveryExport: bad.everyExport, Checksum: bad.checksum, Times: times,
 			Reader: readerVersion(), Reason: bad.reason,
 		}
 		r.remove(s, download)
@@ -233,7 +257,13 @@ func (r *Refresher) replace(ctx context.Context, s *state, st *status, run *last
 	if err != nil {
 		return err
 	}
+	st.Rejected = nil
 	r.say("published the copy of export %s in %s", export, filepath.Join(s.path, export))
+	// The deletes below must not reach the disk before the new name does. The
+	// next run's clean-up makes up for them.
+	if err := s.sync("."); err != nil {
+		return fmt.Errorf("the new copy is published, but the older one was kept: %w", err)
+	}
 	r.remove(s, download)
 	for _, old := range copies {
 		r.remove(s, old.Export)
@@ -327,19 +357,10 @@ func (r *Refresher) publish(ctx context.Context, s *state, export, download stri
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := s.mark(staging, marker{Job: markerJob, Published: r.now().UTC()}); err != nil {
+	if err := s.mark(staging, marker{Job: markerJob, Published: r.now().UTC(), Reader: readerVersion()}); err != nil {
 		return err
 	}
-	if err := s.rename(staging, export); err != nil {
-		return err
-	}
-	// The caller deletes the older copy next, which must not reach the disk
-	// before this one's name. The new copy is good even if this fails, so the
-	// deferred clean-up, which looks for the staging name, must not run.
-	if syncErr := s.sync("."); syncErr != nil {
-		r.say("could not make sure that the new name is on the disk: %v", syncErr)
-	}
-	return nil
+	return s.rename(staging, export)
 }
 
 // spare returns a check that writing need more bytes leaves spareFree.
@@ -365,8 +386,10 @@ type rejection struct {
 	// Checksum is the published one that the archive did not match, if that
 	// was the reason.
 	Checksum string `json:"checksum,omitempty"`
-	Reader   string `json:"reader"`
-	Reason   string `json:"reason"`
+	// Times is how many runs in a row found this.
+	Times  int    `json:"times"`
+	Reader string `json:"reader"`
+	Reason string `json:"reason"`
 }
 
 // covers says whether an export is known to be of no use to this program. The
@@ -376,7 +399,7 @@ func (j *rejection) covers(export string) bool {
 }
 
 // readerVersion changes when the schema or the tables this program needs do,
-// which makes a refused export worth another look.
+// which makes a refused export worth another look and a copy out of date.
 func readerVersion() string {
 	sum := sha256.Sum256([]byte(mbdump.SchemaSequence + " " + strings.Join(mbdump.Tables(), " ")))
 	return hex.EncodeToString(sum[:8])

@@ -209,7 +209,7 @@ func (w *world) wantDirs(want ...string) {
 	}
 	var names []string
 	for _, e := range found {
-		if e.Name() != lockName && e.Name() != statusName {
+		if !slices.Contains([]string{lockName, statusName, markerName}, e.Name()) {
 			names = append(names, e.Name())
 		}
 	}
@@ -271,6 +271,69 @@ func TestRefresh_IsDueAfterFourteenDays(t *testing.T) {
 	w.now = start.Add(14 * 24 * time.Hour)
 	w.mustRun()
 	w.wantDirs(newExport)
+}
+
+func TestDue(t *testing.T) {
+	fresh := Copy{Published: start, Reader: readerVersion()}
+	for name, tc := range map[string]struct {
+		copy Copy
+		now  time.Time
+		want bool
+	}{
+		"just under 14 days": {fresh, start.Add(RefreshAfter - time.Second), false},
+		"14 days":            {fresh, start.Add(RefreshAfter), true},
+		"published ahead":    {fresh, start.Add(-time.Second), true},
+		"other tables":       {Copy{Published: start, Reader: "other"}, start, true},
+	} {
+		if got := due(tc.copy, tc.now); got != tc.want {
+			t.Errorf("%s: due = %v", name, got)
+		}
+	}
+}
+
+// A longer table list asks for a new copy at once, and says so until there is
+// an export to make it from.
+func TestRefresh_CopyMadeForOtherTables(t *testing.T) {
+	w := newWorld(t)
+	w.mustRun()
+	s := openTestState(t, w.dir)
+	if err := s.mark(newExport, marker{Job: markerJob, Published: start, Reader: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	w.wantFailure("was made for another list of tables")
+	w.wantDirs(newExport)
+	w.add("20261219-002810", entries("31"))
+	w.mustRun()
+	w.wantDirs("20261219-002810")
+}
+
+func TestRefresh_ExportNamesThatAreNoPastTime(t *testing.T) {
+	w := newWorld(t)
+	w.add("20991231-000000", entries("31"))
+	w.add("99999999-999999", entries("31"))
+	w.mustRun()
+	w.wantDirs(newExport)
+}
+
+func TestRefresh_ServerWentBack(t *testing.T) {
+	w := newWorld(t)
+	w.mustRun()
+	delete(w.archives, newExport)
+	w.now = start.Add(15 * 24 * time.Hour)
+	w.wantFailure("is older than the copy")
+	w.wantDirs(newExport)
+}
+
+// Found before the download, not after it.
+func TestRefresh_SomethingHasTheExportsName(t *testing.T) {
+	w := newWorld(t)
+	openTestState(t, w.dir)
+	writeTestFile(t, filepath.Join(w.dir, newExport, "precious"), "x")
+	w.wantFailure("is in the way")
+	mustExist(t, filepath.Join(w.dir, newExport, "precious"))
+	if got := w.archiveRequests(); len(got) != 0 {
+		t.Errorf("it downloaded: %v", got)
+	}
 }
 
 func TestRefresh_ForceDoesNotWait(t *testing.T) {
@@ -374,7 +437,7 @@ func TestDownload_NextRunGoesOn(t *testing.T) {
 		t.Fatalf("the next run asked for %v", got)
 	}
 	w.wantDirs(newExport)
-	if !strings.Contains(w.said.String(), "the run before this one, 2026-12-26T11:00:00Z, failed: the archive of export "+newExport) {
+	if !strings.Contains(w.said.String(), "the last run that had work to do, 2026-12-26T11:00:00Z, failed: the archive of export "+newExport) {
 		t.Errorf("the next run does not say that the last one failed: %s", w.said.String())
 	}
 }
@@ -469,6 +532,22 @@ func TestDownload_ShortRanges(t *testing.T) {
 	w.wantCopy(newExport)
 }
 
+// A server that never answers is not reported as a run that someone stopped.
+func TestDownload_ServerStaysSilent(t *testing.T) {
+	w := newWorld(t)
+	w.answer = func(_ http.ResponseWriter, r *http.Request, _ []byte) bool {
+		<-r.Context().Done()
+		return true
+	}
+	r := w.refresher()
+	r.server.stall = 50 * time.Millisecond
+	err := r.Refresh(context.Background(), false)
+	if err == nil || errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "stopped") ||
+		!strings.Contains(err.Error(), "the server sent nothing for 50ms") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestDownload_SilentConnectionIsDropped(t *testing.T) {
 	for name, sent := range map[string]int{"before the first byte": 0, "in the middle": 10} {
 		t.Run(name, func(t *testing.T) {
@@ -546,10 +625,12 @@ func TestRefresh_ChecksumStops(t *testing.T) {
 		if strings.Contains(w.said.String(), "unpacking") {
 			t.Error("it was unpacked")
 		}
-		// A daily run does not download it again for the same answer.
+		// The second run may find it was damage on this side; the ones after
+		// that do not download it again for the same answer.
+		w.wantFailure("does not match its published checksum")
 		w.wantFailure("was refused before")
-		if got := w.archiveRequests(); len(got) != 1 {
-			t.Errorf("downloaded again: %v", got)
+		if got := w.archiveRequests(); len(got) != 2 {
+			t.Errorf("requests: %v, want two downloads", got)
 		}
 		w.sums[newExport] = good
 		w.mustRun()
@@ -559,10 +640,32 @@ func TestRefresh_ChecksumStops(t *testing.T) {
 		w := newWorld(t)
 		w.sums[newExport] = strings.Repeat("a", 64)
 		w.wantFailure("does not match its published checksum")
+		w.wantFailure("does not match its published checksum")
 		err := w.refresher().Refresh(context.Background(), true)
-		if err == nil || len(w.archiveRequests()) != 2 {
+		if err == nil || len(w.archiveRequests()) != 3 {
 			t.Errorf("err = %v, requests %v, want another download", err, w.archiveRequests())
 		}
+	})
+	t.Run("damaged on this side", func(t *testing.T) {
+		w := newWorld(t)
+		w.free = startFree
+		w.onSay = func(line string) {
+			if strings.HasPrefix(line, "unpacking") {
+				w.free = 0
+			}
+		}
+		w.wantFailure("low disk")
+		partial := filepath.Join(w.dir, downloadPrefix+newExport, partialName)
+		raw, err := os.ReadFile(partial)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw[100]++
+		writeTestFile(t, partial, string(raw))
+		w.free, w.onSay = startFree, nil
+		w.wantFailure("does not match its published checksum")
+		w.mustRun()
+		w.wantCopy(newExport)
 	})
 	t.Run("no list", func(t *testing.T) {
 		w := newWorld(t)
@@ -634,6 +737,18 @@ func TestRefresh_LowDisk(t *testing.T) {
 		w.free = startFree
 		w.mustRun()
 	})
+	t.Run("what is downloaded counts", func(t *testing.T) {
+		w := newWorld(t)
+		s := openTestState(t, w.dir)
+		if err := s.makeDir(downloadPrefix + newExport); err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(w.dir, downloadPrefix+newExport, partialName), strings.Repeat("x", 100))
+		w.free = startFree - 101
+		w.wantFailure("low disk")
+		w.free = startFree - 100
+		w.mustRun()
+	})
 	t.Run("once the size is known", func(t *testing.T) {
 		w := newWorld(t)
 		w.onSay = func(line string) {
@@ -644,6 +759,9 @@ func TestRefresh_LowDisk(t *testing.T) {
 		w.wantFailure("low disk: 2.0 GB free")
 		if got := w.archiveRequests(); len(got) != 1 {
 			t.Errorf("asked again with a full disk: %v", got)
+		}
+		if strings.Contains(w.said.String(), "checking") {
+			t.Error("it downloaded the archive onto a full disk")
 		}
 	})
 	t.Run("while unpacking", func(t *testing.T) {
@@ -718,7 +836,7 @@ func TestRefresh_CleansUpAfterAKilledRun(t *testing.T) {
 	}
 	// Killed after publishing, before the older copy and the archive went.
 	makeTestDir(t, s, "20261201-002810")
-	if err := s.mark("20261201-002810", marker{Job: markerJob, Published: start.Add(-time.Hour)}); err != nil {
+	if err := s.mark("20261201-002810", marker{Job: markerJob, Published: start.Add(-time.Hour), Reader: readerVersion()}); err != nil {
 		t.Fatal(err)
 	}
 	w.mustRun()
@@ -727,6 +845,7 @@ func TestRefresh_CleansUpAfterAKilledRun(t *testing.T) {
 
 func TestRefresh_DamagedStatusFile(t *testing.T) {
 	w := newWorld(t)
+	openTestState(t, w.dir)
 	writeTestFile(t, filepath.Join(w.dir, statusName), "")
 	w.mustRun()
 	w.wantDirs(newExport)
