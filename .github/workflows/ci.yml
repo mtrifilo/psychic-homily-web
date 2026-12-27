@@ -23,11 +23,20 @@ permissions:
 # nothing reads a run for a head that has moved (a fixup push or an
 # update-branch merge). A cancelled run closes as soon as its running jobs
 # stop, since no job-level `if:` here uses `always()` and no job waits for a
-# runner after the cancel; the newer run starts then. Every other run (each
-# push to main) gets a group of its own commit SHA, so main runs are never
-# cancelled and never queue behind each other.
+# runner after the cancel; the newer run starts then.
+#
+# Pushes to main share one group. The run in progress always finishes. At most
+# one run waits behind it, and a newer push replaces the waiting one (GitHub's
+# default `queue: single`), so the newest commit's run is the one kept. A
+# replaced run ends as `cancelled` without starting a job: it is no verdict on
+# its commit, neither red nor green. The next run that completes covers its
+# changes. Anything that reads main's runs must skip a cancelled one and use a
+# run that finished.
+#
+# A re-run gets a group of its own commit SHA. In the shared group, re-running
+# an older commit would replace the newest commit's waiting run.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_attempt == 1 && 'main' || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # CI runs on the runner image release and the Bun version the suite was last
@@ -992,8 +1001,9 @@ jobs:
   notify-main-failure:
     name: Notify on main CI failure
     # `!cancelled()` (not `always()`): still runs when upstream `needs:`
-    # failed — the whole point — but a human cancelling the RUN no longer
-    # files a spurious issue. A job killed by its own `timeout-minutes` does
+    # failed — the whole point — but a cancelled RUN files no issue, whether
+    # a person cancelled it or a newer push to main replaced it while it
+    # waited. A job killed by its own `timeout-minutes` does
     # NOT set the RUN-level cancelled() flag this job-level `if:` reads, so
     # timeout-cancelled jobs still page via the `!= 'success'` clauses
     # (which also sidestep any assumption about how a 4-leg matrix
@@ -1112,6 +1122,8 @@ jobs:
               `**Run:** ${runUrl}`,
               `**Commit:** ${commitUrl}`,
               authorLine,
+              '',
+              'This run may cover more than one merge: a commit whose own run was cancelled while it waited was first tested here. Check every commit since the last main run that finished.',
               '',
               '---',
               '',
