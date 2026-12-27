@@ -299,9 +299,6 @@ func (h *AdminShowHandler) ApproveShowHandler(ctx context.Context, req *ApproveS
 		"request_id", requestID,
 	)
 
-	// Send Discord notification for show approval
-	h.discordService.NotifyShowApproved(show)
-
 	// Fire-and-forget: match notification filters for this newly approved show
 	if h.notificationFilterService != nil {
 		servicesshared.GoSafe(ctx, "notification_filter_match", func() {

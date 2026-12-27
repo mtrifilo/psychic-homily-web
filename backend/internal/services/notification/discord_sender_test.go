@@ -492,11 +492,11 @@ func TestRateLimit_RetrySucceedsWithoutSentry(t *testing.T) {
 		return noContent(n)
 	})
 
-	h.svc.NotifyShowApproved(approvedShow(1, "Band"))
+	h.svc.NotifyShowRejected(approvedShow(1, "Band"), "Duplicate")
 	h.clock.waitSleeping(t)
 	h.clock.Advance(250 * time.Millisecond)
 
-	assert.Equal(t, noticeOutcome{kind: kindShowApproved, outcome: outcomeDelivered, status: 204, attempts: 2}, h.nextOutcome(t))
+	assert.Equal(t, noticeOutcome{kind: kindShowRejected, outcome: outcomeDelivered, status: 204, attempts: 2}, h.nextOutcome(t))
 	assert.Empty(t, h.events.all())
 }
 
@@ -505,18 +505,18 @@ func TestRateLimit_RetrySucceedsWithoutSentry(t *testing.T) {
 func TestRateLimit_ThreeFailuresReportOnce(t *testing.T) {
 	h := newDiscordHarness(t, func(int) fakeReply { return rateLimited("0.5") })
 
-	h.svc.NotifyShowApproved(approvedShow(1, "Band"))
+	h.svc.NotifyShowRejected(approvedShow(1, "Band"), "Duplicate")
 	for i := 0; i < maxSendAttempts-1; i++ {
 		h.clock.waitSleeping(t)
 		h.clock.Advance(500 * time.Millisecond)
 	}
 
-	assert.Equal(t, noticeOutcome{kind: kindShowApproved, outcome: outcomeFailed, status: 429, attempts: 3}, h.nextOutcome(t))
+	assert.Equal(t, noticeOutcome{kind: kindShowRejected, outcome: outcomeFailed, status: 429, attempts: 3}, h.nextOutcome(t))
 	events := h.events.all()
 	require.Len(t, events, 1)
 	assert.Equal(t, sentry.LevelWarning, events[0].Level)
 	assert.Equal(t, "Discord notice not delivered", events[0].Message)
-	assert.Equal(t, "show_approved", events[0].Tags["notice_kind"])
+	assert.Equal(t, "show_rejected", events[0].Tags["notice_kind"])
 	assert.Equal(t, "429", events[0].Tags["status"])
 	assert.Equal(t, int32(3), h.requests.Load())
 }
@@ -532,11 +532,11 @@ func TestRateLimit_HeaderWaitIsHonouredWhole(t *testing.T) {
 		return noContent(n)
 	})
 
-	h.svc.NotifyShowApproved(approvedShow(1, "Band"))
+	h.svc.NotifyShowRejected(approvedShow(1, "Band"), "Duplicate")
 	assert.Equal(t, 65*time.Second, h.clock.waitSleeping(t))
 	h.clock.Advance(65 * time.Second)
 
-	assert.Equal(t, noticeOutcome{kind: kindShowApproved, outcome: outcomeDelivered, status: 204, attempts: 2}, h.nextOutcome(t))
+	assert.Equal(t, noticeOutcome{kind: kindShowRejected, outcome: outcomeDelivered, status: 204, attempts: 2}, h.nextOutcome(t))
 	assert.Empty(t, h.events.all())
 }
 
@@ -545,19 +545,19 @@ func TestRateLimit_HeaderWaitIsHonouredWhole(t *testing.T) {
 func TestRateLimit_LongWaitIsCappedAndLogged(t *testing.T) {
 	h := newDiscordHarness(t, func(int) fakeReply { return rateLimited("1500") })
 
-	h.svc.NotifyShowApproved(approvedShow(1, "Band"))
+	h.svc.NotifyShowRejected(approvedShow(1, "Band"), "Duplicate")
 	for i := 0; i < maxSendAttempts-1; i++ {
 		assert.Equal(t, maxRateLimitPause, h.clock.waitSleeping(t))
 		h.clock.Advance(maxRateLimitPause)
 	}
 
-	assert.Equal(t, noticeOutcome{kind: kindShowApproved, outcome: outcomeFailed, status: 429, attempts: 3}, h.nextOutcome(t))
+	assert.Equal(t, noticeOutcome{kind: kindShowRejected, outcome: outcomeFailed, status: 429, attempts: 3}, h.nextOutcome(t))
 	assert.Contains(t, h.logs.String(), `"named_wait":"retry_after=1500s"`)
 	events := h.events.all()
 	require.Len(t, events, 1)
 	assert.Equal(t, "retry_after=1500s", events[0].Extra["named_wait"])
 
-	h.svc.NotifyShowApproved(approvedShow(2, "Band"))
+	h.svc.NotifyShowRejected(approvedShow(2, "Band"), "Duplicate")
 	assert.Equal(t, maxRateLimitPause, h.clock.waitSleeping(t), "the next notice waits no longer either")
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -565,7 +565,7 @@ func TestRateLimit_LongWaitIsCappedAndLogged(t *testing.T) {
 	err := h.svc.Shutdown(ctx)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "discord shutdown: 1 notices (0 new shows) not confirmed sent")
-	assert.Equal(t, noticeOutcome{kind: kindShowApproved, outcome: outcomeAbandoned}, h.nextOutcome(t),
+	assert.Equal(t, noticeOutcome{kind: kindShowRejected, outcome: outcomeAbandoned}, h.nextOutcome(t),
 		"the waiting notice is abandoned before any post")
 }
 
@@ -574,7 +574,7 @@ func TestRateLimit_LongWaitIsCappedAndLogged(t *testing.T) {
 func TestRateLimit_CancelledWhileWaitingIsAbandoned(t *testing.T) {
 	h := newDiscordHarness(t, func(int) fakeReply { return rateLimited("2") })
 
-	h.svc.NotifyShowApproved(approvedShow(1, "Band"))
+	h.svc.NotifyShowRejected(approvedShow(1, "Band"), "Duplicate")
 	h.clock.waitSleeping(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -582,7 +582,7 @@ func TestRateLimit_CancelledWhileWaitingIsAbandoned(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "discord shutdown: 1 notices (0 new shows) not confirmed sent")
-	assert.Equal(t, noticeOutcome{kind: kindShowApproved, outcome: outcomeAbandoned, status: 429, attempts: 1}, h.nextOutcome(t))
+	assert.Equal(t, noticeOutcome{kind: kindShowRejected, outcome: outcomeAbandoned, status: 429, attempts: 1}, h.nextOutcome(t))
 	assert.Empty(t, h.events.all())
 }
 
@@ -596,9 +596,9 @@ func TestRateLimit_EmptyBucketPacesTheNextPost(t *testing.T) {
 		}}
 	})
 
-	h.svc.NotifyShowApproved(approvedShow(1, "Band"))
+	h.svc.NotifyShowRejected(approvedShow(1, "Band"), "Duplicate")
 	assert.Equal(t, outcomeDelivered, h.nextOutcome(t).outcome)
-	h.svc.NotifyShowApproved(approvedShow(2, "Band"))
+	h.svc.NotifyShowRejected(approvedShow(2, "Band"), "Duplicate")
 
 	assert.Equal(t, 2*time.Second, h.clock.waitSleeping(t))
 	h.clock.Advance(2 * time.Second)
@@ -667,10 +667,10 @@ func TestSendQueue_FullQueueDropsAndReportsOncePerEpisode(t *testing.T) {
 	t.Cleanup(func() { open(1); open(sendQueueCap + 2) })
 
 	overflow := func(first uint, drops int) {
-		h.svc.NotifyShowApproved(approvedShow(first, "Band"))
+		h.svc.NotifyShowRejected(approvedShow(first, "Band"), "Duplicate")
 		waitForPayload(t, h.payloads) // the sender holds this one in flight
 		for i := 0; i < sendQueueCap+drops; i++ {
-			h.svc.NotifyShowApproved(approvedShow(first+1+uint(i), "Band"))
+			h.svc.NotifyShowRejected(approvedShow(first+1+uint(i), "Band"), "Duplicate")
 		}
 		for i := 0; i < drops; i++ {
 			assert.Equal(t, outcomeDropped, h.nextOutcome(t).outcome)
@@ -782,8 +782,8 @@ func TestShutdown_ReturnsAtItsDeadline(t *testing.T) {
 	// Registered after the harness so it runs first: the fake Discord's Close
 	// waits for the stuck handler.
 	t.Cleanup(func() { close(stuck) })
-	h.svc.NotifyShowApproved(approvedShow(1, "Band"))
-	h.svc.NotifyShowApproved(approvedShow(2, "Band"))
+	h.svc.NotifyShowRejected(approvedShow(1, "Band"), "Duplicate")
+	h.svc.NotifyShowRejected(approvedShow(2, "Band"), "Duplicate")
 	for i := 3; i <= 5; i++ {
 		h.svc.NotifyNewShow(approvedShow(uint(i), "Band"))
 	}
@@ -811,7 +811,7 @@ func TestShutdown_PastDeadlineCancelsAtOnce(t *testing.T) {
 		return noContent(0)
 	})
 	t.Cleanup(func() { close(stuck) })
-	h.svc.NotifyShowApproved(approvedShow(1, "Band"))
+	h.svc.NotifyShowRejected(approvedShow(1, "Band"), "Duplicate")
 	waitForPayload(t, h.payloads)
 
 	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
@@ -832,10 +832,10 @@ func TestShutdown_CountsABurstTheFullQueueRefused(t *testing.T) {
 		return noContent(0)
 	})
 	t.Cleanup(func() { close(stuck) })
-	h.svc.NotifyShowApproved(approvedShow(1, "Band"))
+	h.svc.NotifyShowRejected(approvedShow(1, "Band"), "Duplicate")
 	waitForPayload(t, h.payloads) // the sender holds this one in flight
 	for i := 0; i < sendQueueCap; i++ {
-		h.svc.NotifyShowApproved(approvedShow(uint(i+2), "Band"))
+		h.svc.NotifyShowRejected(approvedShow(uint(i+2), "Band"), "Duplicate")
 	}
 	h.svc.NotifyNewShow(approvedShow(500, "Band"))
 	h.svc.NotifyNewShow(approvedShow(501, "Band"))
@@ -924,14 +924,14 @@ func TestSender_SurvivesAPanic(t *testing.T) {
 		return base.RoundTrip(r)
 	})}
 
-	h.svc.NotifyShowApproved(approvedShow(1, "Band"))
-	h.svc.NotifyShowApproved(approvedShow(2, "Band"))
+	h.svc.NotifyShowRejected(approvedShow(1, "Band"), "Duplicate")
+	h.svc.NotifyShowRejected(approvedShow(2, "Band"), "Duplicate")
 
-	assert.Equal(t, noticeOutcome{kind: kindShowApproved, outcome: outcomeFailed, status: 429, attempts: 2}, h.nextOutcome(t),
+	assert.Equal(t, noticeOutcome{kind: kindShowRejected, outcome: outcomeFailed, status: 429, attempts: 2}, h.nextOutcome(t),
 		"the notice that panicked ends as failed, after the 429 it was sent through")
 	assert.Equal(t, outcomeDelivered, h.nextOutcome(t).outcome, "the next notice is delivered")
 	payload := parseWebhookPayload(t, waitForPayload(t, h.payloads))
-	assert.Equal(t, "Show Approved: Show 2", payload.Embeds[0].Title)
+	assert.Equal(t, "Show Rejected: Show 2", payload.Embeds[0].Title)
 }
 
 // The webhook URL carries a secret token; no log line and no Sentry event
@@ -978,8 +978,6 @@ func TestNotConfigured_DoesNoBackgroundWork(t *testing.T) {
 	svc.NotifyNewUser(1)
 	svc.NotifyNewShow(approvedShow(1, "Band"))
 	svc.NotifyNewShow(pendingShow(2))
-	svc.NotifyShowStatusChange("t", 1, "a", "pending")
-	svc.NotifyShowApproved(approvedShow(3, "Band"))
 	svc.NotifyShowRejected(approvedShow(4, "Band"), "r")
 	svc.NotifyShowReport(contracts.ShowReportNotice{Details: &details})
 	svc.NotifyNewVenue(1, "V", "C", "S", nil)
