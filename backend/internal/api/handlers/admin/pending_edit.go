@@ -549,7 +549,7 @@ func (h *PendingEditHandler) AdminRejectPendingEditHandler(ctx context.Context, 
 
 // AdminGetEntityPendingEditsRequest is the Huma request for GET /admin/pending-edits/entity/{entity_type}/{entity_id}
 type AdminGetEntityPendingEditsRequest struct {
-	EntityType string `path:"entity_type" doc:"Entity type (artist, venue, festival, release, label)"`
+	EntityType string `path:"entity_type" enum:"artist,venue,festival,release,label" doc:"Entity type (artist, venue, festival, release, label)"`
 	EntityID   string `path:"entity_id" doc:"Entity ID"`
 }
 
