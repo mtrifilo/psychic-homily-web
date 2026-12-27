@@ -38,7 +38,8 @@ func appendLine(f *os.File, doc any) error {
 }
 
 // readSaved reads the record of a save, and whether it says the save was
-// committed. A save whose commit failed or was cut short does not say so.
+// committed. One whose commit failed does not say so, nor does one whose last
+// line was cut short; the first line, on disk before the commit, has it all.
 func readSaved(path string) (record, bool, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -50,7 +51,7 @@ func readSaved(path string) (record, bool, error) {
 		return record{}, false, fmt.Errorf("%s is not a record of this command: %w", path, err)
 	}
 	var end completion
-	if len(bytes.TrimSpace(rest)) > 0 {
+	if bytes.HasSuffix(rest, []byte("\n")) {
 		if err := proposals.DecodeStrict(bytes.NewReader(rest), &end); err != nil {
 			return record{}, false, fmt.Errorf("%s is not a record of this command: line 2: %w", path, err)
 		}

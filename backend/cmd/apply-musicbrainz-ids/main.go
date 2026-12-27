@@ -160,6 +160,12 @@ func openProposals(ctx context.Context, opts options, target string) (source, er
 	if err != nil {
 		return source{}, err
 	}
+	for _, e := range r.Sample.Entries {
+		if e.Verdict != "" {
+			return source{}, fmt.Errorf("the report's sample has a verdict filled in for artist %d, %q: %q. This command cannot weigh verdicts; give it the report as it was written, and only once every verdict is good",
+				e.ArtistID, e.Name, e.Verdict)
+		}
+	}
 	if r.Database != target {
 		return source{}, fmt.Errorf("the report was made from %s, not from this database, %s", r.Database, target)
 	}
@@ -393,8 +399,8 @@ func printPlays(out *bytes.Buffer, p plan, perArtist map[uint]plays) {
 		return
 	}
 	fmt.Fprintf(out, `Radio plays that carry a planned id and are not linked to its artist: %d, of %d artists
-  no artist, and the scheduled rematch will try them: %d
-  no artist, and the scheduled rematch passes them over: %d
+  no artist yet, and the next scheduled rematch tries them: %d
+  no artist after an earlier try, and as a rule not tried again: %d
   linked to another artist, which no rematch changes: %d
 Already linked to its artist: %d
 

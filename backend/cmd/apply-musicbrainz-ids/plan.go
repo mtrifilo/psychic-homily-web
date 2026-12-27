@@ -204,9 +204,9 @@ type plays struct {
 	Linked int
 	// Waiting have no artist, and the scheduled rematch looks at them.
 	Waiting int
-	// SetAside have no artist, and the scheduled rematch passes them over: an
-	// earlier match ended without one, or the id is in other letter case, which
-	// the matcher does not equate.
+	// SetAside have no artist either, and the scheduled rematch does not look
+	// for their id: an earlier match ended without an artist, or the id is in
+	// other letter case, which the matcher does not equate.
 	SetAside int
 	// Elsewhere are linked to another artist, which no rematch changes.
 	Elsewhere int

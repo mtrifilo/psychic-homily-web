@@ -419,8 +419,8 @@ func (s *ApplySuite) TestCountsThePlaysARematchCouldLink() {
 	opts := s.saveOptions()
 	out, digest := s.dryRun(opts)
 	s.Contains(out, `Radio plays that carry a planned id and are not linked to its artist: 4, of 1 artists
-  no artist, and the scheduled rematch will try them: 1
-  no artist, and the scheduled rematch passes them over: 2
+  no artist yet, and the next scheduled rematch tries them: 1
+  no artist after an earlier try, and as a rule not tried again: 2
   linked to another artist, which no rematch changes: 1
 Already linked to its artist: 1
 `)
@@ -438,7 +438,7 @@ Already linked to its artist: 1
 	s.Contains(out, "are linked to its artist: 2. The undo leaves the links.")
 }
 
-func (s *ApplySuite) TestRefusesASourceOfAnotherDatabaseOrDownload() {
+func (s *ApplySuite) TestRefusesASourceItCannotTrust() {
 	s.propose(s.artist("Sun", nil), "Sun", proposals.TierLink, mbid(1))
 	recordPath := s.save(s.saveOptions())
 
@@ -446,7 +446,12 @@ func (s *ApplySuite) TestRefusesASourceOfAnotherDatabaseOrDownload() {
 	s.ErrorContains(run(context.Background(), s.db, "production", s.saveOptions(), &out), "not from this database")
 	s.ErrorContains(run(context.Background(), s.db, "production", options{undoPath: recordPath}, &out), "not on this database")
 
-	s.report.Download.ExportedAt = s.report.Download.ExportedAt.Add(time.Hour)
+	s.report.Sample.Entries = []proposals.SampledEntry{{Verdict: "wrong", Entry: s.report.Artists[0]}}
 	_, err := s.run(s.saveOptions())
+	s.ErrorContains(err, "cannot weigh verdicts")
+	s.report.Sample.Entries = nil
+
+	s.report.Download.ExportedAt = s.report.Download.ExportedAt.Add(time.Hour)
+	_, err = s.run(s.saveOptions())
 	s.ErrorContains(err, "the report was made from the download exported")
 }

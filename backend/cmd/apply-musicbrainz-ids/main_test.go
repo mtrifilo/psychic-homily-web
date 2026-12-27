@@ -58,9 +58,11 @@ func TestReadSaved_RefusesWhatThisCommandDidNotSave(t *testing.T) {
 	_, applied, err := readSaved(write(encode(good()) + `{"applied":true}` + "\n"))
 	require.NoError(t, err)
 	assert.True(t, applied)
-	_, applied, err = readSaved(write(encode(good())))
-	require.NoError(t, err)
-	assert.False(t, applied)
+	for _, last := range []string{"", `{"appl`} {
+		_, applied, err = readSaved(write(encode(good()) + last))
+		require.NoError(t, err, "a last line that is missing or cut short")
+		assert.False(t, applied)
+	}
 
 	for name, change := range map[string]func(*record){
 		"an undo":                func(r *record) { r.Kind = kindUndo },
@@ -88,7 +90,7 @@ func TestReadSaved_RefusesWhatThisCommandDidNotSave(t *testing.T) {
 	for name, content := range map[string]string{
 		"empty":              "",
 		"another record":     `{"plan": "x", "removed_artist_labels": []}`,
-		"another last line":  encode(good()) + `{"done":true}`,
+		"another last line":  encode(good()) + `{"done":true}` + "\n",
 		"more than one line": encode(good()) + `{"applied":true}` + "\n" + encode(good()),
 	} {
 		_, _, err := readSaved(write(content))
