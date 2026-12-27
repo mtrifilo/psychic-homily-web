@@ -18,23 +18,25 @@ var closedSetParameterNames = map[string]bool{
 	"state":       true,
 }
 
-// Why a parameter with one of those names declares no enum. Only openRegion is
-// permanent. Every other reason records what an unknown value gets today, which
-// declaring the set would turn into a 422.
+// Why a parameter with one of those names declares no enum. Each is permanent
+// unless its reason stops being true.
 const (
 	openRegion = "open by design: a state or region, compared with the stored text"
 
-	unknownMatchesNothing = "undeclared closed set: an unknown value answers 200 with no rows"
-	unknownIsServerError  = "undeclared closed set: an unknown value answers 500"
-	unknownReadsAsEmpty   = "undeclared closed set: an unknown value answers 200 with the empty answer an unseen entity gets"
-	unknownReadsAsMissing = "undeclared closed set: an unknown value answers 404 at the visibility gate, the same as a missing or hidden show or collection, on purpose"
-	unknownIsNotFound     = "undeclared closed set: an unknown value answers 404"
+	openAuditType = "open by design: matches what each audit writer stored, and that column has no fixed set"
 
-	// The relationship_type column has no constraint, so its stored values are
-	// not proven to be the declared constants.
-	relationshipMatchesNothing = "stored set not proven closed: an unknown value answers 200 with no rows"
-	relationshipIsServerError  = "stored set not proven closed: an unknown value answers 500"
-	relationshipIsNotFound     = "stored set not proven closed: an unknown value answers 404"
+	// These paths name one entity's sub-resource, and an unregistered type gets
+	// the answer an entity the caller cannot see gets. Handler tests pin it for
+	// the comment, subscription and tag-adding routes; removing a tag and voting
+	// on one go through the same gate.
+	unknownReadsAsMissing = "deliberate: an unknown value answers 404 at the visibility gate, the same as a missing or hidden entity"
+	unknownReadsAsEmpty   = "deliberate: an unknown value answers 200 with the empty answer an unseen entity gets"
+
+	unknownIsNotFound = "deliberate: an existence probe answers 404 for anything it cannot find"
+
+	// The relationship_type column has no constraint, so a stored row can carry
+	// a type outside the declared constants.
+	storedTypeStaysRemovable = "deliberate: removes a stored row by its type, which the column does not constrain"
 )
 
 // parametersWithoutEnum is keyed by "METHOD path in name". Prefer an enum tag
@@ -51,27 +53,12 @@ var parametersWithoutEnum = map[string]string{
 	"GET /shows/upcoming query state":      openRegion,
 	"GET /venues query state":              openRegion,
 
-	"GET /admin/audit-logs query entity_type":               unknownMatchesNothing,
-	"GET /admin/entity-reports query entity_type":           unknownMatchesNothing,
-	"GET /admin/entity-reports query status":                unknownMatchesNothing,
-	"GET /admin/export/shows query status":                  unknownIsServerError,
-	"GET /admin/pending-edits query entity_type":            unknownMatchesNothing,
-	"GET /admin/pending-edits query status":                 unknownMatchesNothing,
-	"GET /admin/shows query status":                         unknownIsServerError,
-	"GET /auth/profile/contributions query entity_type":     unknownMatchesNothing,
-	"GET /collections query entity_type":                    unknownMatchesNothing,
-	"GET /crates query entity_type":                         unknownMatchesNothing,
-	"GET /festivals query status":                           unknownMatchesNothing,
-	"GET /labels query status":                              unknownMatchesNothing,
-	"GET /requests query entity_type":                       unknownMatchesNothing,
-	"GET /requests query status":                            unknownMatchesNothing,
-	"GET /users/{username}/contributions query entity_type": unknownMatchesNothing,
-
-	"GET /tags/{tag_id}/entities query entity_type": unknownIsServerError,
+	"GET /admin/audit-logs query entity_type":               openAuditType,
+	"GET /auth/profile/contributions query entity_type":     openAuditType,
+	"GET /users/{username}/contributions query entity_type": openAuditType,
 
 	"GET /entities/{entity_type}/{entity_id}/comments path entity_type":         unknownReadsAsEmpty,
 	"GET /entities/{entity_type}/{entity_id}/subscribe/status path entity_type": unknownReadsAsEmpty,
-	"GET /entities/{entity_type}/{entity_id}/tags path entity_type":             unknownReadsAsEmpty,
 
 	"POST /entities/{entity_type}/{entity_id}/comments path entity_type":              unknownReadsAsMissing,
 	"POST /entities/{entity_type}/{entity_id}/mark-read path entity_type":             unknownReadsAsMissing,
@@ -83,9 +70,8 @@ var parametersWithoutEnum = map[string]string{
 
 	"HEAD /entities/{entity_type}/{entity_id}/exists path entity_type": unknownIsNotFound,
 
-	"GET /artists/{artist_id}/related query type":                           relationshipMatchesNothing,
-	"DELETE /artists/relationships/{source_id}/{target_id} query type":      relationshipIsServerError,
-	"DELETE /artists/relationships/{source_id}/{target_id}/vote query type": relationshipIsNotFound,
+	"DELETE /artists/relationships/{source_id}/{target_id} query type":      storedTypeStaysRemovable,
+	"DELETE /artists/relationships/{source_id}/{target_id}/vote query type": storedTypeStaysRemovable,
 }
 
 // Every query or path parameter in the served OpenAPI document whose name
@@ -164,6 +150,20 @@ func TestDeclaredParameterValuesAreEnforced(t *testing.T) {
 		{"/radio-shows/1/followers/list", ""},
 		{"/revisions/bogus/1", "path.entity_type"},
 		{"/collections/entity/bogus/1", "path.entity_type"},
+		{"/labels?status=bogus", "query.status"},
+		{"/labels?status=", ""},
+		{"/festivals?status=bogus", "query.status"},
+		{"/festivals?status=", ""},
+		{"/requests?status=bogus", "query.status"},
+		{"/requests?entity_type=bogus", "query.entity_type"},
+		{"/requests?status=&entity_type=", ""},
+		{"/collections?entity_type=bogus", "query.entity_type"},
+		{"/collections?entity_type=", ""},
+		{"/crates?entity_type=bogus", "query.entity_type"},
+		{"/tags/1/entities?entity_type=bogus", "query.entity_type"},
+		{"/entities/bogus/1/tags", "path.entity_type"},
+		{"/artists/1/related?type=bogus", "query.type"},
+		{"/artists/1/related?type=", ""},
 	} {
 		rr := httptest.NewRecorder()
 		router.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, tc.target, nil))

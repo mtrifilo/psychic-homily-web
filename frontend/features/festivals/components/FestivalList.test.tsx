@@ -148,6 +148,26 @@ describe('FestivalList', () => {
     )
   })
 
+  it.each([
+    ['bogus', undefined],
+    ['Confirmed', undefined],
+    ['cancelled', 'cancelled'],
+  ])('reads ?status=%s as status %s', (raw, status) => {
+    mockGet.mockImplementation(key => (key === 'status' ? raw : null))
+    mockUseFestivals.mockReturnValue({
+      data: { festivals: [makeFestival(1, 'FORM')], count: 1 },
+      isLoading: false,
+      isFetching: false,
+      error: null,
+      refetch: vi.fn(),
+    })
+
+    render(<FestivalList />)
+    expect(mockUseFestivals).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status })
+    )
+  })
+
   it('pushes a status filter to the URL when a status chip is clicked', async () => {
     mockUseFestivals.mockReturnValue({
       data: { festivals: [makeFestival(1, 'FORM')], count: 1 },

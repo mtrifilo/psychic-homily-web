@@ -185,6 +185,22 @@ type ItemTypeFilter =
   | 'withdrawn'
 type EntityTypeFilter = '' | 'artist' | 'venue' | 'festival' | 'show' | 'collection' | 'release' | 'label'
 
+const PENDING_EDIT_ENTITY_TYPES = ['artist', 'venue', 'festival', 'release', 'label'] as const
+const ENTITY_REQUEST_ENTITY_TYPES = ['artist', 'venue', 'festival', 'show', 'release', 'label'] as const
+
+/**
+ * One entity-type select drives several queues, and a queue's route refuses a
+ * type it never holds. Such a queue is not asked: it has no rows of that type,
+ * and its refusal would replace the whole page with an error.
+ */
+function queueEntityType<T extends EntityTypeFilter>(
+  held: readonly T[],
+  filter: EntityTypeFilter
+): { entity_type: T | undefined; enabled: boolean } {
+  const entity_type = held.find(type => type === filter)
+  return { entity_type, enabled: filter === '' || entity_type !== undefined }
+}
+
 // ─── Unified Item Type ───────────────────────────────────────────────────────
 
 type ModerationItem =
@@ -1940,7 +1956,7 @@ export function ModerationQueue() {
     error: editsError,
   } = useAdminPendingEdits({
     status: 'pending',
-    entity_type: entityTypeFilter || undefined,
+    ...queueEntityType(PENDING_EDIT_ENTITY_TYPES, entityTypeFilter),
   })
 
   // Fetch pending entity reports
@@ -1960,6 +1976,11 @@ export function ModerationQueue() {
     error: commentsError,
   } = useAdminPendingComments()
 
+  const requestEntityType = queueEntityType(
+    ENTITY_REQUEST_ENTITY_TYPES,
+    entityTypeFilter
+  )
+
   // Fetch pending entity-creation requests (PSY-871). Shares the entity_type
   // filter; source_context is left unfiltered (the queue shows all origins).
   const {
@@ -1968,7 +1989,7 @@ export function ModerationQueue() {
     error: requestsError,
   } = useAdminEntityRequests({
     state: 'pending',
-    entity_type: entityTypeFilter || undefined,
+    ...requestEntityType,
   })
 
   // PSY-1088: approved-but-unfulfilled rescue queue ("needs attention"). A
@@ -1982,7 +2003,7 @@ export function ModerationQueue() {
   } = useAdminEntityRequests({
     state: 'approved',
     unfulfilled: true,
-    entity_type: entityTypeFilter || undefined,
+    ...requestEntityType,
   })
 
   // PSY-1992: requests their requester retracted while they were pending. A
@@ -2000,8 +2021,8 @@ export function ModerationQueue() {
     error: withdrawnError,
   } = useAdminEntityRequests({
     state: 'withdrawn',
-    entity_type: entityTypeFilter || undefined,
-    enabled: itemTypeFilter === 'withdrawn',
+    entity_type: requestEntityType.entity_type,
+    enabled: itemTypeFilter === 'withdrawn' && requestEntityType.enabled,
   })
 
   const isLoading =

@@ -628,7 +628,7 @@ func announcesImportedShows(ctx context.Context) bool {
 type GetAdminShowsRequest struct {
 	Limit    int    `query:"limit" default:"50" minimum:"1" maximum:"100" doc:"Number of shows to return (max 100)"`
 	Offset   int    `query:"offset" default:"0" minimum:"0" doc:"Offset for pagination"`
-	Status   string `query:"status" doc:"Filter by status (pending, approved, rejected, private)"`
+	Status   string `query:"status" enum:"pending,approved,rejected,private" doc:"Filter by status (pending, approved, rejected, private)"`
 	FromDate string `query:"from_date" doc:"Filter shows from this date (RFC3339 format)"`
 	ToDate   string `query:"to_date" doc:"Filter shows until this date (RFC3339 format)"`
 	City     string `query:"city" doc:"Filter by city"`

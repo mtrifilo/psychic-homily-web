@@ -23,7 +23,7 @@ import { queryKeys, createInvalidateQueries } from '../../queryClient'
 // safety, and legacy rows omit them entirely.
 // `field_changes` is nullable on the wire: guard before iterating (PSY-1600).
 
-import type { components } from '../../../types/api'
+import type { components, operations } from '../../../types/api'
 import type { FieldChange } from '../common/useRevisions'
 
 export type { FieldChange }
@@ -36,7 +36,9 @@ export type PendingEditsListResponse =
 
 export interface PendingEditsFilters {
   status?: string
-  entity_type?: string
+  entity_type?: NonNullable<
+    operations['get-admin-pending-edits']['parameters']['query']
+  >['entity_type']
   limit?: number
   offset?: number
   /** When false, the query does not fire (e.g. the admin nav badge off-route). Defaults to true. */
