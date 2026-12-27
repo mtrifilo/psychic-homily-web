@@ -19,11 +19,15 @@ RUN go mod download
 # Copy source code
 COPY . .
 
-# Build the application with optimizations
+# Build the application with optimizations. The Go build cache is deleted in the
+# same step because a layer keeps whatever its step leaves behind, CI exports
+# this layer to the shared GitHub Actions cache on every backend change, and
+# nothing reads it: `-a` rebuilds every package regardless.
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
     -ldflags="-w -s -extldflags '-static'" \
     -a -installsuffix cgo \
-    -o main ./cmd/server
+    -o main ./cmd/server \
+    && go clean -cache
 
 # Layout worker dependencies.
 #
