@@ -96,6 +96,18 @@ bun run src/entry.ts festival unlink-artist viva-phx-2026 "Two Day Act" --day 20
 bun run src/entry.ts festival unlink-artist viva-phx-2026 "Jane Doe" --confirm
 ```
 
+### Venue calendar refresh
+
+```bash
+# Compare registered venues' calendars with their stored shows; writes files to review, never to the site
+bun run src/entry.ts venue refresh 34 131 --out /tmp/refresh
+
+# Add acts and correct or fill times from a reviewed file (dry run without --confirm)
+bun run src/entry.ts venue apply /tmp/refresh/34.changes.json --confirm
+```
+
+The whole flow, with the decisions file, is in `.claude/skills/ingest/references/catalog-refresh.md`.
+
 ### Verbose debugging
 
 ```bash
@@ -195,6 +207,7 @@ A dry run refuses these for artists, venues and shows, as the API would: text ov
 - `event_date` accepts `YYYY-MM-DD`, anchored at 20:00 in the venue's timezone unless `music_at` states a time, which anchors it instead
 - `doors_at` / `music_at` are the venue-LOCAL wall clock the source printed (`"7:30PM"`, `"19:00"`), not instants. They are stored only when the source states a readable music time, only when a timezone is known for the venue, and never as a pair whose music time precedes its doors. The dry run names every stated time it is not storing
 - Artists and venues are resolved by name search — existing entities use their ID, new ones are created automatically
+- **Settled acts**: an artist entry may carry `id` (the stored artist, whose name must match) or `"new": true` (no similar name is this act). Either one turns off the closest-name match for that act.
 
 ### Release
 ```json
@@ -212,7 +225,7 @@ A dry run refuses these for artists, venues and shows, as the API would: text ov
 {"name": "Required", "series_slug": "required-slug", "edition_year": 2026, "start_date": "2026-06-01", "end_date": "2026-06-03", "city": "Optional", "state": "Optional", "lineup_order": "source", "artists": [{"name": "Artist", "billing_tier": "headliner"}, {"name": "Second Act"}]}
 ```
 - `billing_tier`: `headliner`, `not_stated`, `dj`, `host`. Omit it (the API stores `not_stated`) unless the source states the level: `headliner` only for the official poster's top line, the separate top line on the festival's own lineup page, or the festival or press saying "headlined by" / "headlining"; `dj` / `host` only when the source names the act as one. Never read a level off type size.
-- `lineup_order`: `source` when `artists` is listed in the poster's or the festival lineup page's order (each act without an explicit `position` then takes its index in the array), `set_time` when the source publishes set times but no billing order and `artists` is listed day by day, earliest to latest within each day (a set after midnight keeps the day the schedule lists it under and goes last in it; positions as for `source`), `unknown` (the default) when no order is known, in which case list the artists A to Z. It applies only when the CLI creates the festival; on an existing festival with a stored `source` or `set_time` order, a new act without a `position` goes after the current last act. In a `set_time` lineup give each act you add later the `position` its set time needs, and renumber the later acts in the admin lineup editor if that place is taken: without one it reads last whatever its `set_time`.
+- `lineup_order`: `source` when `artists` is listed in the poster's or the festival lineup page's order (each act without an explicit `position` then takes its index in the array), `set_time` when the source publishes set times but no billing order and `artists` is listed day by day, earliest to latest within each day (a set after midnight, before 06:00, keeps the day the schedule lists it under and goes last in it; positions as for `source`), `unknown` (the default) when no order is known, in which case list the artists A to Z. It applies only when the CLI creates the festival; on an existing festival with a stored `source` or `set_time` order, a new act without a `position` goes after the current last act, except that in a `set_time` lineup an act with a `set_time` goes among the acts of its `day_date` by that time and the later acts move down.
 
 - `artists[].text_only`: `true` for a non-music person on the lineup (a comedian, a speaker). The name is listed as text: no artist is looked up, created or linked. Do not also submit them as an `artist`. A text-only act does not replace a linked artist of the same name, so both would be listed: remove the linked one first with `festival unlink-artist`.
 - `artists[].act_kind`: what the source calls a `text_only` act, in its own words (for example `"Comedy"`). Omit it when the source states none.

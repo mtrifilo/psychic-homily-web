@@ -21,7 +21,7 @@ bun run src/entry.ts --env <env> sources run --stale 20 --max-failures 5 --confi
 
 **rhp-events** (the Rockhouse Partners / Etix WordPress plugin) is read from its list page's HTML: only the list layout, whose month headings give each day its year (a grid layout page fails), with each card's venue link title, else its venue text, as the room, so `room_name` must spell it as the site does, curly apostrophe included ("Cat’s Cradle"; case and spacing are ignored as for any room). Its rel=next pages repeat page 1 on the sites checked, so the run stops at the first page that repeats any event (or gives none) and keeps nothing from that page.
 
-**Squarespace:** a `squarespace-events` recipe's URL is the events collection page (the run adds `?format=json`), and only its `upcoming[]` list is read, in one request, with each `startDate` turned into the venue's local day and time and `location.addressTitle` as the room. A title is the bill by the shared split rule, except a title that is a date (as The Smell titles every night) or a date before a subtitle: that event has no acts and is still counted, and its title is the excerpt (for a date alone) or the whole title then the excerpt, as plain text up to 200 characters, so a bill edit within those characters shows as changed.
+**Squarespace:** a `squarespace-events` recipe's URL is the events collection page (the run adds `?format=json`), and only its `upcoming[]` list is read, in one request, with each `startDate` turned into the venue's local day and time and `location.addressTitle` as the room. A title is the bill by the shared split rule, except a title that is a date (as The Smell titles every night) or a date before a subtitle: its acts are the excerpt's lines above a line that is only a clock ("8:00 pm"), leaving out text in italics; with no such line it has no acts and is still counted. Its title is the excerpt (for a date alone) or the whole title then the excerpt, as plain text up to 200 characters, so a bill edit within those characters shows as changed.
 
 **`first-avenue-shows`:** reads first-avenue.com/shows/ one month a page, from the run date's month to the bound (the recipe's `start_date` is replaced), and fails a page whose "Viewing N shows in <Month> <YYYY>" heading names another month or another card count. One calendar serves every First Avenue room, so each venue's recipe sets `room_name` to the card label as printed (for example "7th St Entry", "The Fitzgerald Theater").
 
@@ -33,7 +33,7 @@ bun run src/entry.ts --env <env> sources run --stale 20 --max-failures 5 --confi
 
 **User-Agent:** every scripted request sends `User-Agent: calendar-check/1.0` with `Accept: application/json, */*;q=0.5`. To see a page the way the script does, fetch it with the same User-Agent (`curl -A "calendar-check/1.0" <url>`): TicketWeb list pages answer HTTP 403 to a bare `Mozilla/5.0`.
 
-**TicketWeb lists:** a `ticketweb-list` recipe (the plugin's GET list of `div.tw-section` cards, paged by its Next link; a `ticketmaster-wordpress` source of that shape is scripted only once re-kinded to it) must set `fetch_config.date_format` to how its `.tw-event-date` reads: `month-day-year` ("Dec 23, 2026"), `month-comma-day-year` ("Mon Dec, 21 2026"), `month-day` ("Thu, December 31") or `numeric-month-day` ("12.20"), with a leading weekday allowed in the month-name formats and a trailing "@" in all. A format with no year takes the venue's current year, or next year when the month and day fall before today's, "TBA" counts as undated, and a date in any other shape fails the dates check.
+**TicketWeb lists:** a `ticketweb-list` recipe (the plugin's GET list of `div.tw-section` cards, paged by its Next link; a `ticketmaster-wordpress` source of that shape is scripted only once re-kinded to it) must set `fetch_config.date_format` to how its `.tw-event-date` reads: `month-day-year` ("Dec 23, 2026"), `month-comma-day-year` ("Mon Dec, 21 2026"), `month-day` ("Thu, December 31") or `numeric-month-day` ("12.20"), with a leading weekday allowed in the month-name formats and a trailing "@" in all. A format with no year takes the venue's current year, or next year when the month and day fall before today's, "TBA" counts as undated, and a date in any other shape fails the dates check. Where `.tw-attractions` marks each act with its own `<span>`, each span is one act, and a title that repeats those acts is split on its commas. A clock the page labels "Doors:" is a doors time, never the start.
 
 Work from that run's report, not from a fresh `sources stale` list (which also holds sources the run did not check):
 
@@ -47,7 +47,8 @@ Changed sources stay at the top of the stale list until they are refreshed, and 
 For each of those sources:
 
 1. **Run matching workflow.** Read the stored recipe first (`sources show <venue|label> <id>`) and fetch the way it says instead of working it out again:
-   - venue → [venue-events.md](venue-events.md)
+   - venue whose kind has an adapter → [Refresh with `ph venue refresh`](#refresh-with-ph-venue-refresh) below
+   - any other venue → [venue-events.md](venue-events.md)
    - label → [label-roster.md](label-roster.md)
    Dry-run + QA scans, OK, `--confirm` (idempotent). For a failed venue, deal with the failed check first. If the recipe is the cause, fix it (`sources recipe`), rerun `sources run venue <id> --json` until it reports changed or unchanged with a `content_hash`, and only then import. If a recipe cannot fix it (the feed is down or truncated, or the venue check names another venue), leave it: the failure is recorded, the source drops out after `--max-failures` runs, and it does not block the next run. Report a venue check that names another venue to the owner. Never import while the venue check fails: the import would match a different venue by name.
 2. **Stamp refresh**, only once the import in step 1 succeeded:
@@ -61,6 +62,48 @@ For each of those sources:
    bun run src/entry.ts --env <env> sources fail <venue|label> <id> --reason "<why>"
    ```
    `--mark-refreshed` stamps the event list together with the hash. When it refuses because the hash moved, either the feed changed or the venue's day moved on (an event passed) since the hash was taken. The report's `event_changes` names only a sample, so re-read the feed with the stored recipe ([venue-events.md](venue-events.md)), compare it with what you imported, import anything new, then rerun `sources run venue <id> --json` and mark with the `content_hash` it reports. When it refuses on a failed check, handle it as in step 1. `sources refresh` keeps the old hash and clears the stored event list, so the next scripted run compares by that old hash and reads the venue as changed again.
+
+## Refresh with `ph venue refresh`
+
+For registered venues whose kind has an adapter. It reads the calendar with the same reader and checks as `sources run`, compares it night by night with the stored shows, and writes files to review. It never writes to the site.
+
+```bash
+# 1. Read and compare. Rerun after each edit of the decisions file.
+bun run src/entry.ts --env <env> venue refresh 34 131 --out <dir> [--decisions <file>]
+# 2. New shows, then changes to stored shows: dry run, OK, then the same with --confirm.
+bun run src/entry.ts --env <env> batch <dir>/34.batch.json
+bun run src/entry.ts --env <env> venue apply <dir>/34.changes.json
+# 3. When the whole report is settled:
+bun run src/entry.ts --env <env> sources run venue 34 --mark-refreshed <content_hash from the report>
+```
+
+Per venue, `<dir>` gets:
+
+- `<id>.report.md`: every group, and the questions.
+- `<id>.batch.json`: new shows. Each act has the stored artist's `id`, or `"new": true`, so `ph batch` does not match its name again.
+- `<id>.changes.json`: for stored shows, acts to add, a corrected start, or empty times to fill. Delete any entry you do not want; `venue apply` refuses a show that moved, was cancelled or changed its start since the file was made, and changes nothing on a second run.
+
+**Questions.** An act whose name is close to a stored artist but not the same (Rocco and Rocko), a listing whose first act is not stored, an event that may not be a concert, and a second show of one act that night are left out of the files until you answer. Read the event page, then answer in the decisions file, by the key the report prints:
+
+```json
+{
+  "34": {
+    "listings": {
+      "2027-01-15 tm-event:elevated": { "skip": "drag show" },
+      "2027-02-12 tm-event:flirt-season": { "acts": ["Cuuhraig", "Juno June"] },
+      "2027-02-20 tm-event:jose-james": { "show": 18220 }
+    },
+    "artists": { "Space Kid": "new", "tearyeyes": 16078 },
+    "ignore_times": true
+  }
+}
+```
+
+`acts` replaces the feed's bill, `show` says which stored show a listing is, and `ignore_times` is for a venue whose feed clock is not the start.
+
+**Only reported:** shows gone from the feed, moved or cancelled, stored twice, or with names that differ. Fix those by hand.
+
+**Failures:** a failed check or lookup stops that venue, empties its two files and makes the command exit 1. The other venues go on. Run the failed ones again.
 
 ## Seeding the registry
 

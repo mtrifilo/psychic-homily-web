@@ -7899,7 +7899,7 @@ export interface components {
             day_date?: string;
             /**
              * Format: int64
-             * @description Place in the order the festival's lineup_order names (0-based). Omitted: 0 when lineup_order is 'unknown', else after the current last act, whatever the set_time given.
+             * @description Place in the order the festival's lineup_order names (0-based). Omitted: 0 when lineup_order is 'unknown'. When it is 'set_time' and the entry has a set_time, its place among the acts of its day, and later entries move down if there is no free position there. Otherwise after the current last act.
              * @example 0
              */
             position?: number;
@@ -7989,6 +7989,8 @@ export interface components {
         AdminCreateArtistRequestBody: {
             /** @description Bandcamp URL */
             bandcamp?: string | null;
+            /** @description True when the artist is an act on a show bill or festival lineup. Only then may the name be a placeholder such as TBA. */
+            bill_act?: boolean;
             /** @description Artist city */
             city?: string | null;
             /** @description Artist country */

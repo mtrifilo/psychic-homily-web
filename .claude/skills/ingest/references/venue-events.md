@@ -7,7 +7,7 @@ Keep a venue's whole calendar current (re-run every few weeks). Proven: First Av
 ## Invoking
 
 - **Add venue:** `/ingest <env> — add a new venue from its events page: <URL>. Extract all upcoming months, music only, dry-run + both QA scans, pause for OK, write, registry row, register source.`
-- **Refresh:** `/ingest <env> — refresh <venue name>'s listings using its registry row.`
+- **Refresh:** `/ingest <env> — refresh <venue name>'s listings using its registry row.` If its registered kind has an adapter, use `ph venue refresh` ([catalog-refresh.md](catalog-refresh.md#refresh-with-ph-venue-refresh)) instead of the workflow below.
 
 Always dry-run + two QA scans + explicit OK before `--confirm`.
 
