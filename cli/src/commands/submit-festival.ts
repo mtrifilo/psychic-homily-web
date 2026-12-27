@@ -186,7 +186,7 @@ async function planStoredMarks(
 ): Promise<void> {
   const stored = await resolveFestival(client, String(festivalId));
   if (!stored) throw new Error(`festival ${festivalId} not found`);
-  if (stored.edition_year !== Number(input.edition_year) || stored.series_slug !== String(input.series_slug).trim()) {
+  if (stored.edition_year !== Number(input.edition_year) || stored.series_slug !== input.series_slug) {
     throw new Error(
       `the stored festival on these dates is "${stored.name}", with series_slug "${stored.series_slug}" and edition_year ` +
         `${stored.edition_year}, so nothing was written. If it is the same festival, use that series_slug and edition_year. ` +
@@ -220,6 +220,26 @@ async function planStoredMarks(
       [...stored.cancelled_days, ...marks.days].map((d) => d.day_date),
     );
   if (problem) throw new Error(problem);
+}
+
+/**
+ * Says which stored edition the input was matched to and why, because editions
+ * of a series can share a name, and warns about what the input says differently.
+ */
+function previewEdition({ dupResult }: PlannedFestival): void {
+  const field = (name: string) => dupResult.fields.find((f) => f.field === name);
+  const stored = (name: string) => field(name)?.existing ?? "";
+  const sameEdition = ["series_slug", "edition_year"].every((name) => field(name)?.status === "unchanged");
+  display.kv(
+    "Stored edition",
+    `${stored("series_slug")} ${stored("edition_year")}, ${stored("start_date")} to ${stored("end_date")} ` +
+      `(matched by ${sameEdition ? "series and year" : "name and dates"})`,
+  );
+  const kept = ["name", "series_slug", "edition_year", "start_date", "end_date"]
+    .map(field)
+    .filter((f) => f?.status === "already_set")
+    .map((f) => `${f!.field} "${f!.existing}", not "${f!.proposed}"`);
+  if (kept.length > 0) display.warn(`Is it the same edition? The stored one keeps ${kept.join("; ")}`);
 }
 
 function previewCancellations({ marks }: PlannedFestival): void {
@@ -438,7 +458,8 @@ export async function submitFestivals(
       }
     }
 
-    validFestivals.push(festival);
+    // One spelling for the match, the marks and the create: the API stores a slug as sent.
+    validFestivals.push({ ...festival, series_slug: String(festival.series_slug).trim() });
   }
 
   if (validFestivals.length === 0) {
@@ -535,7 +556,7 @@ export async function submitFestivals(
     display.info(
       `${yellow("UPDATE")} ${f.name} → ${p.dupResult.existingName} (ID: ${p.dupResult.existingId})`,
     );
-    display.kv("Match", `${p.dupResult.match} (${(p.dupResult.confidence * 100).toFixed(0)}%)`);
+    previewEdition(p);
     for (const field of newFields) {
       display.fieldDiff(field.field, field.existing, field.proposed);
     }
@@ -563,6 +584,7 @@ export async function submitFestivals(
     display.info(
       `${dim("SKIP")} ${p.input.name} → already exists as "${p.dupResult.existingName}" (ID: ${p.dupResult.existingId})`,
     );
+    previewEdition(p);
     warnLineupOrderNotApplied(p.input);
     if (p.input.artists?.length) {
       display.kv("Artists", `${p.input.artists.length} to resolve & link`);

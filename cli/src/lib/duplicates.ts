@@ -641,19 +641,27 @@ function findBestMatch(
 /**
  * The stored edition a submitted festival is. Series and year decide, because
  * the editions of a series share their name and the API holds one edition per
- * series and year. Failing that, a similar name on the very same dates is the
- * same edition under another series slug. A near name on other dates is another
- * edition, and its lineup must not take this one's acts.
+ * series and year. Failing that, the very same dates with one name whole inside
+ * the other ("Riot Fest", "Riot Fest Chicago 2026") are the same edition under
+ * another series slug or year. A similarity score cannot decide that: "Boise
+ * Music Festival" scores high against "Miami Music Festival".
  */
 function findStoredEdition(
   proposed: Record<string, unknown>,
   stored: EntitySearchResult[],
-): { entity: EntitySearchResult; confidence: number } | null {
+): EntitySearchResult | undefined {
   const same = (field: string) => (f: EntitySearchResult) =>
-    f[field] !== "" && f[field] === String(proposed[field] ?? "").trim();
-  const edition = stored.filter(same("series_slug")).find(same("edition_year"));
-  if (edition) return { entity: edition, confidence: 1 };
-  return findBestMatch("festival", proposed, stored.filter(same("start_date")).filter(same("end_date")));
+    f[field] !== "" && f[field] === String(proposed[field] ?? "");
+  const words = (name: unknown) => ` ${normalizeForComparison(String(name)).replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+  const name = words(proposed.name);
+  const closeName = (f: EntitySearchResult) => {
+    const other = words(f.name);
+    return name.trim() !== "" && other.trim() !== "" && (name.includes(other) || other.includes(name));
+  };
+  return (
+    stored.filter(same("series_slug")).find(same("edition_year")) ??
+    stored.filter(same("start_date")).filter(same("end_date")).find(closeName)
+  );
 }
 
 /**
@@ -698,7 +706,11 @@ export async function checkDuplicate(
 
   const results = await lookup(`${entityType} "${name}"`, () => search(client, name));
 
-  const best = entityType === "festival" ? findStoredEdition(proposed, results) : findBestMatch(entityType, proposed, results);
+  const edition = entityType === "festival" ? findStoredEdition(proposed, results) : undefined;
+  const best =
+    entityType === "festival"
+      ? edition && { entity: edition, confidence: 1 }
+      : findBestMatch(entityType, proposed, results);
   if (!best) return noMatch;
 
   let fieldsToCompare = getFieldsForType(entityType);

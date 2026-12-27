@@ -500,6 +500,35 @@ describe("submitFestivals", () => {
     expect(writes).toEqual(["POST /festivals", "POST /festivals/99/artists"]);
   });
 
+  test("the preview says which edition was matched, why, and what differs", async () => {
+    setupExistingFestivalMock();
+    const lines: string[] = [];
+    const spies = (["kv", "warn"] as const).map((name) =>
+      spyOn(display, name).mockImplementation((...args: string[]) => void lines.push(args.join(": "))),
+    );
+    try {
+      await submitFestivals([validFestival({ start_date: "2026-03-05" })] as never, TEST_ENV, false);
+      await submitFestivals([validFestival({ series_slug: "m3f-fest", website: "https://example.com" })] as never, TEST_ENV, false);
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
+    expect(lines.filter((line) => !line.startsWith("Dry run"))).toEqual([
+      "Stored edition: m3f 2026, 2026-03-06 to 2026-03-08 (matched by series and year)",
+      'Is it the same edition? The stored one keeps start_date "2026-03-06", not "2026-03-05"',
+      "Stored edition: m3f 2026, 2026-03-06 to 2026-03-08 (matched by name and dates)",
+      'Is it the same edition? The stored one keeps series_slug "m3f", not "m3f-fest"',
+    ]);
+  });
+
+  test("a padded series_slug is matched and stored without the spaces", async () => {
+    setupExistingFestivalMock();
+    const [stored] = await submitFestivals([validFestival({ series_slug: " m3f " })] as never, TEST_ENV, true);
+    expect(stored.action).toBe("skipped");
+    addMockRoute("POST", /\/festivals$/, () => ({ id: 99, name: "Other", slug: "other" }));
+    await submitFestivals([validFestival({ name: "Other", series_slug: " other " })] as never, TEST_ENV, true);
+    expect(fetchCalls.find((call) => call.method === "POST")?.body).toMatchObject({ series_slug: "other" });
+  });
+
   test("an existing festival keeps its lineup_order and gets no index positions", async () => {
     setupExistingFestivalMock();
     addMockRoute("GET", /\/artists\/search/, () => ({

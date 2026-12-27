@@ -861,7 +861,8 @@ describe("checkDuplicate: a festival is matched by its edition", () => {
     ["series and year pick the edition", { edition_year: 2025 }, 2],
     ["series and year match whatever the name and dates", { name: "Moon Block Party", start_date: "2026-10-02" }, 1],
     ["series and year win over the dates", { edition_year: 2025, start_date: "2026-10-01", end_date: "2026-10-04" }, 2],
-    ["the same dates and a close name match another series slug", { name: "Desert Daze 2026", series_slug: "desert-daze-festival" }, 1],
+    ["the same dates and a longer name match another series slug", { name: "Desert Daze Music & Arts Festival 2026", series_slug: "desert-daze-festival" }, 1],
+    ["the same dates and a longer name match another year", { name: "Desert Daze!", edition_year: 2027 }, 1],
   ] as [string, Record<string, unknown>, number][])("%s", async (_what: string, overrides: Record<string, unknown>, id: number) => {
     expect(await match(overrides)).toBe(id);
   });
@@ -870,7 +871,10 @@ describe("checkDuplicate: a festival is matched by its edition", () => {
     ["another year with the same name", { edition_year: 2024, start_date: "2024-10-10", end_date: "2024-10-13" }],
     ["another festival on the same dates", { name: "Shaky Knees", series_slug: "shaky-knees" }],
     ["a close name on other dates that year", { series_slug: "desert-daze-festival", start_date: "2026-05-01", end_date: "2026-05-03" }],
-    ["a close name with only one date the same", { series_slug: "desert-daze-festival", end_date: "2026-10-03" }],
+    ["a close name with only the start the same", { series_slug: "desert-daze-festival", end_date: "2026-10-03" }],
+    ["a close name with only the end the same", { series_slug: "desert-daze-festival", start_date: "2026-10-02" }],
+    ["another festival with the same kind of name", { name: "Punk Fest 2026", series_slug: "punk-fest", start_date: "2026-09-18", end_date: "2026-09-20" }],
+    ["a name that only starts a word of the other", { name: "Desert Da", series_slug: "desert-da" }],
   ] as [string, Record<string, unknown>][])("%s is a new edition", async (_what: string, overrides: Record<string, unknown>) => {
     expect(await match(overrides)).toBeUndefined();
   });
