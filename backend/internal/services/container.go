@@ -224,8 +224,7 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 
 	// Enrichment service. The SeatGeek client ID is optional. Its worker holds
 	// enrichment_queue claims across MusicBrainz calls, so it takes mbClient.
-	seatgeekClientID := os.Getenv("SEATGEEK_CLIENT_ID")
-	enrichmentSvc := pipeline.NewEnrichmentService(database, artist, seatgeekClientID, mbClient)
+	enrichmentSvc := pipeline.NewEnrichmentService(database, artist, cfg.SeatGeek.ClientID, mbClient)
 	enrichmentWorker := pipeline.NewEnrichmentWorker(enrichmentSvc)
 
 	// PSY-1246/1247/1266: the image-enrichment subsystem. Two Enrichers over views of

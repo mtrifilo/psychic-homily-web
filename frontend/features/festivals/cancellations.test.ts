@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { cancelledDaysNotice, cancelledEditionNotice } from './cancellations'
+import { cancelledDaysNotice, cancelledEditionNotice, hasFestivalEnded } from './cancellations'
 
 const fourDays = { start_date: '2025-06-12', end_date: '2025-06-15' }
 const day = (day_date: string, source_url = 'https://example.com/a') => ({
@@ -67,6 +67,19 @@ describe('cancelledEditionNotice', () => {
     [9, 'Nine acts had been announced before it was called off. They are kept below as announced.'],
     [42, '42 acts had been announced before it was called off. They are kept below as announced.'],
   ])('with %i acts announced', (count, body) => {
-    expect(cancelledEditionNotice(null, count).body).toBe(body)
+    expect(cancelledEditionNotice(null, count, true).body).toBe(body)
+  })
+})
+
+describe('hasFestivalEnded', () => {
+  // The last day ends at midnight where the festival is, not in UTC.
+  it.each([
+    ['IL', '2026-09-21T04:59:00Z', false],
+    ['IL', '2026-09-21T05:00:00Z', true],
+    ['AZ', '2026-09-21T05:00:00Z', false],
+    [null, '2026-09-21T06:59:00Z', false],
+    [null, '2026-09-21T07:00:00Z', true],
+  ])('in %s at %s: %s', (state, now, ended) => {
+    expect(hasFestivalEnded({ end_date: '2026-09-20', state }, new Date(now))).toBe(ended)
   })
 })

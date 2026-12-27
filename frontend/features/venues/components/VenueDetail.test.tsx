@@ -5,6 +5,8 @@ import { VenueDetail } from './VenueDetail'
 import { VENUE_SHOWS_ANCHOR } from './VenueBillNetwork'
 import type { Venue } from '../types'
 import { stubStaleValueConflict } from '@/test/staleValueConflictFixture'
+import { ApiError } from '@/lib/errors'
+import { NO_ANSWER_FAILURES } from '@/test/requestFailures'
 
 // Mock AuthContext.
 // Return type widened so individual tests can override `user`/`isAuthenticated`
@@ -320,13 +322,18 @@ describe('VenueDetail', () => {
       expect(screen.getByText('Something went wrong')).toBeInTheDocument()
     })
 
+    it.each(NO_ANSWER_FAILURES)('does not claim a 404 for %s', (_label, error) => {
+      mockUseVenue.mockReturnValue({ data: undefined, isLoading: false, error })
+      render(<VenueDetail venueId="1" />)
+      expect(screen.getByText('Error Loading Venue')).toBeInTheDocument()
+      expect(screen.queryByText('Venue Not Found')).not.toBeInTheDocument()
+    })
+
     it('shows 404 message for not found errors', () => {
-      const error = new Error('Not found')
-      ;(error as unknown as { status: number }).status = 404
       mockUseVenue.mockReturnValue({
         data: undefined,
         isLoading: false,
-        error,
+        error: new ApiError('Not found', { status: 404 }),
       })
       render(<VenueDetail venueId="1" />)
       expect(screen.getByText('Venue Not Found')).toBeInTheDocument()

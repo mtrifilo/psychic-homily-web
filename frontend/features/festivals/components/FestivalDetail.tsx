@@ -38,7 +38,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { FestivalLineup } from './FestivalLineup'
 import { CancellationNotice } from './CancellationNotice'
-import { cancelledDaysNotice, cancelledEditionNotice } from '../cancellations'
+import { cancelledDaysNotice, cancelledEditionNotice, hasFestivalEnded } from '../cancellations'
 import { countActs, countPlayedArtists, showsDayHeadings } from '../lineupCoverage'
 import { seriesYearEntries } from '../seriesYears'
 import { SimilarFestivals } from './SimilarFestivals'
@@ -56,12 +56,21 @@ import { discussionsEnabled } from '@/lib/featureSwitches'
 import { EntityTagList, AddTagDialog } from '@/features/tags'
 import { useQueryClient } from '@tanstack/react-query'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
+import { useHydrated } from '@/lib/hooks/common/useHydrated'
 
 interface FestivalDetailProps {
   idOrSlug: string | number
+  /**
+   * The instant the route rendered at, in ISO form. The server and the
+   * hydration render judge by it, so they agree; after that the browser's own
+   * clock takes over, because the HTML may have been cached before the
+   * festival's last day ended.
+   */
+  renderedAt: string
 }
 
-export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
+export function FestivalDetail({ idOrSlug, renderedAt }: FestivalDetailProps) {
+  const hydrated = useHydrated()
   const { data: festival, isLoading, error } = useFestival({ idOrSlug })
   const { user, isAuthenticated } = useIsAuthenticated()
   const queryClient = useQueryClient()
@@ -191,6 +200,7 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
   const hasLinks = !!websiteHref || hasTicketRow || hasSocialLinks
 
   const editionCancelled = festival.status === 'cancelled'
+  const ended = hasFestivalEnded(festival, hydrated ? new Date() : new Date(renderedAt))
   const cancelledDays = festival.cancelled_days ?? []
   // One number wherever the page says how many acts were announced. The API's
   // count leaves out text-only acts, so it only stands in for the lineup.
@@ -201,7 +211,8 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
         festival.cancelled_source_url,
         // The notice says the acts are listed below, so it needs the list, or
         // one on its way.
-        artistsData || artistsLoading ? announcedCount : 0
+        artistsData || artistsLoading ? announcedCount : 0,
+        ended
       )
     : cancelledDays.length > 0
       ? cancelledDaysNotice(
@@ -214,7 +225,7 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
   // Who played is stated only once the festival is over, and only where a day
   // or the edition was cancelled: elsewhere it would repeat the lineup's size.
   const playedCount = editionCancelled
-    ? 0
+    ? ended ? 0 : null
     : cancelledDays.length > 0 && festival.status === 'completed' && artistsData
       ? countPlayedArtists(artists)
       : null
@@ -363,6 +374,7 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
             lineupOrder={festival.lineup_order}
             cancelledDays={festival.cancelled_days ?? undefined}
             editionCancelled={editionCancelled}
+            ended={ended}
           />
         )}
 

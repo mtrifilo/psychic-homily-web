@@ -1,3 +1,4 @@
+import { venueLocalDateKey } from '@/lib/utils/showTiming'
 import type { FestivalCancelledDay, FestivalDetail } from './types'
 
 const WEEK = 7
@@ -83,13 +84,30 @@ export function cancelledDaysNotice(
   }
 }
 
-/** The notice for an edition that did not take place. */
+/**
+ * Whether the festival's last day is over where it is held, by the calendar-day
+ * boundary `isShowPast` draws. A festival stores no timezone, so its state
+ * decides the zone, with that function's limit outside the US.
+ */
+export function hasFestivalEnded(
+  festival: Pick<FestivalDetail, 'end_date' | 'state'>,
+  now: Date
+): boolean {
+  const today = venueLocalDateKey({ eventDate: now.toISOString(), state: festival.state })
+  return today !== null && today > festival.end_date
+}
+
+/**
+ * The notice for a cancelled edition. That it did not take place can be said
+ * only once its last day is over (`ended`).
+ */
 export function cancelledEditionNotice(
   sourceUrl: string | null,
-  actCount: number
+  actCount: number,
+  ended: boolean
 ): CancellationNoticeText {
   return {
-    title: 'This edition did not take place',
+    title: ended ? 'This edition did not take place' : 'This edition is cancelled',
     body:
       actCount === 0
         ? null

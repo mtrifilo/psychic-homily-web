@@ -190,20 +190,28 @@ func lockLineupRows(tx *gorm.DB, column string, ids ...uint) error {
 	return nil
 }
 
-func makeRoomBySetTime(tx *gorm.DB, festival *catalogm.Festival, row *catalogm.FestivalArtist) (int, error) {
-	// A merge locks its artists or venues and then their lineup rows. The insert
-	// needs its artist and venue too, so they are locked before the rows: taken
-	// after them, an add and a merge could each wait for the other. A missing
-	// parent is left for the insert to refuse.
-	for table, id := range map[string]*uint{"artists": row.ArtistID, "venues": row.VenueID} {
-		if id == nil {
-			continue
-		}
-		if err := tx.Exec("SELECT 1 FROM "+table+" WHERE id = ? FOR KEY SHARE", *id).Error; err != nil {
-			return 0, fmt.Errorf("failed to lock the act's %s row: %w", table, err)
+// lockLineupParents locks the artist and the venue a new lineup row will point
+// at, 0 and nil when it has none. A merge locks its artists or venues and then
+// their lineup rows. The insert locks its artist and venue too, for its foreign
+// keys, so an add takes them before it locks or writes any lineup row: taken
+// after, an add and a merge could each wait for the other. A missing parent
+// locks nothing and is left for the caller to refuse.
+func lockLineupParents(tx *gorm.DB, artistID uint, venueID *uint) error {
+	if artistID != 0 {
+		if err := tx.Exec("SELECT 1 FROM artists WHERE id = ? FOR KEY SHARE", artistID).Error; err != nil {
+			return fmt.Errorf("failed to lock the act's artist: %w", err)
 		}
 	}
+	if venueID != nil {
+		if err := tx.Exec("SELECT 1 FROM venues WHERE id = ? FOR KEY SHARE", *venueID).Error; err != nil {
+			return fmt.Errorf("failed to lock the act's venue: %w", err)
+		}
+	}
+	return nil
+}
 
+// makeRoomBySetTime needs the act's artist and venue locked; see lockLineupParents.
+func makeRoomBySetTime(tx *gorm.DB, festival *catalogm.Festival, row *catalogm.FestivalArtist) (int, error) {
 	// Edits, removals and merges do not take the festival lock. The rows are
 	// locked in a statement of their own because a query that both sorts by
 	// position and locks can return rows in the order they had before it waited.

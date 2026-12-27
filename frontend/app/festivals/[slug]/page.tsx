@@ -1,6 +1,7 @@
 import { Suspense, cache } from 'react'
 import { Metadata } from 'next'
 import { notFound } from 'next/navigation'
+import { connection } from 'next/server'
 import * as Sentry from '@sentry/nextjs'
 import { Loader2 } from 'lucide-react'
 import { HydrationBoundary } from '@tanstack/react-query'
@@ -170,11 +171,15 @@ export default async function FestivalPage({ params }: FestivalPageProps) {
       : []
   )
 
+  // A prerender may not read the time.
+  await connection()
+  const renderedAt = new Date().toISOString()
+
   return (
     <HydrationBoundary state={dehydratedState}>
       <HydrationBoundary state={editionsState}>
         <Suspense fallback={<FestivalLoadingFallback />}>
-          <FestivalDetail idOrSlug={slug} />
+          <FestivalDetail idOrSlug={slug} renderedAt={renderedAt} />
         </Suspense>
       </HydrationBoundary>
     </HydrationBoundary>

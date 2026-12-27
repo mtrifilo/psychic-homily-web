@@ -3248,38 +3248,11 @@ func (s *CollectionService) batchCheckUserLikes(userID uint, collectionIDs []uin
 // Collection tags (PSY-354)
 // ============================================================================
 
-// canEditCollectionTags returns true when the user has edit access to the
-// given collection's tags. That is enough to add one; removing one must also
-// pass TagService.RemoveTagFromEntity's rule. Mirrors the AddItem rule:
-// the creator can always edit, plus any authenticated user when the
-// collection is collaborative. Anonymous callers (userID == 0) are
-// always rejected.
-func (s *CollectionService) canEditCollectionTags(collection *communitym.Collection, userID uint) bool {
-	if userID == 0 {
-		return false
-	}
-	if collection.CreatorID == userID {
-		return true
-	}
-	// A COLLECTION THE CALLER CANNOT READ IS NOT ONE THEY MAY TAG, whatever
-	// `collaborative` says. Collaborative is the model default, so without this
-	// the slug routes would admit any authenticated caller to a private
-	// collection's tag set: the write lands on the creator's page, counts toward
-	// the per-collection cap, and AddTagToCollection returns the post-mutation
-	// tag list, which is a read of gated content. The polymorphic tag routes
-	// apply the same VISIBILITY rule; the `collaborative` test below is this
-	// route family's alone, so the two are not interchangeable.
-	if !collection.IsPublic {
-		return false
-	}
-	return collection.Collaborative
-}
-
 // AddTagToCollection applies a tag to a collection (PSY-354). Reuses the
 // polymorphic tag service for the tag/alias resolution + inline-creation
 // path, then enforces:
 //   - max-10 tags per collection (rejects 11th with 400),
-//   - edit-access (creator OR collaborative-and-authenticated),
+//   - edit-access (Collection.TagsEditableBy, which an admin must pass too),
 //   - default category "other" when creating a new tag inline.
 //
 // Returns the post-mutation tag list so the frontend can refresh the chip
@@ -3303,7 +3276,7 @@ func (s *CollectionService) AddTagToCollection(slug string, userID uint, req *co
 		return nil, 0, err
 	}
 
-	if !s.canEditCollectionTags(collection, userID) {
+	if !collection.TagsEditableBy(userID) {
 		if !collection.IsPublic && collection.CreatorID != userID {
 			// Invisible answers as missing, on the terms GetBySlug states; the
 			// forbidden case below is a PUBLIC collection the caller may see and
@@ -3315,9 +3288,9 @@ func (s *CollectionService) AddTagToCollection(slug string, userID uint, req *co
 
 	// PSY-354: the per-collection cap (MaxCollectionTags) is now enforced
 	// inside catalog.TagService.AddTagToEntity so the same limit applies
-	// regardless of which endpoint the caller used. This wrapper still
-	// validates auth + edit-access and returns the post-mutation tag list
-	// for the dedicated endpoint's response shape.
+	// regardless of which endpoint the caller used. The tag service applies the
+	// edit rule too, but lets admins past it; the check above is what holds an
+	// admin to the rule on this route.
 
 	category := req.Category
 	if category == "" {
@@ -3362,7 +3335,7 @@ func (s *CollectionService) RemoveTagFromCollection(slug string, tagID uint, use
 		return 0, err
 	}
 
-	if !s.canEditCollectionTags(collection, userID) {
+	if !collection.TagsEditableBy(userID) {
 		if !collection.IsPublic && collection.CreatorID != userID {
 			// Invisible answers as missing; see the add path.
 			return 0, apperrors.ErrCollectionNotFound(slug)

@@ -33,6 +33,8 @@ interface FestivalLineupProps {
   cancelledDays?: readonly FestivalCancelledDay[]
   /** The whole edition was cancelled, which says all that its days would. */
   editionCancelled?: boolean
+  /** The festival's last day is over, so the page may say that nobody played. */
+  ended?: boolean
 }
 
 interface TierGroup {
@@ -210,6 +212,7 @@ export function FestivalLineup({
   lineupOrder,
   cancelledDays = NO_DAYS,
   editionCancelled = false,
+  ended = false,
 }: FestivalLineupProps) {
   const dayGroups = useMemo(
     () => groupByDay(artists, multiDay, editionCancelled ? NO_DAYS : cancelledDays),
@@ -221,7 +224,7 @@ export function FestivalLineup({
   }
 
   const orderLine = editionCancelled
-    ? 'Announced before the cancellation. Nobody played.'
+    ? `Announced before the cancellation.${ended ? ' Nobody played.' : ''}`
     : artists.length > 0 &&
       getLineupOrderLine(
         lineupOrder,

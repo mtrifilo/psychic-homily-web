@@ -34951,11 +34951,11 @@ export interface operations {
             query?: {
                 /** @description Filter by category (genre, locale, other, crew) */
                 category?: string;
-                /** @description Search tags by name */
+                /** @description Search tag names and aliases, ignoring spacing and punctuation */
                 search?: string;
                 /** @description Filter by parent tag ID */
                 parent_id?: number;
-                /** @description Sort by: usage, name, created (default: usage) */
+                /** @description Sort by: usage, name, created (default: usage). With a search, closer matches come first. */
                 sort?: string;
                 /**
                  * @description Max results (default 50)
@@ -34967,7 +34967,7 @@ export interface operations {
                  * @example 0
                  */
                 offset?: number;
-                /** @description Scope usage_count to a single entity type (artist, release, label, show, venue, festival) */
+                /** @description Scope usage_count to a single entity type (artist, release, label, show, venue, festival). For show, only upcoming shows are counted. */
                 entity_type?: string;
                 /** @description Scope show facet counts to these cities (entity_type=show only). Pipe-delimited 'Phoenix,AZ|Mesa,AZ'. */
                 cities?: string;
