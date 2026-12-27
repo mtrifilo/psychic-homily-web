@@ -124,19 +124,20 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
     return [
       {
         label: 'Sound',
-        links: sound.map(tag => ({ key: tag.tag_id, name: tag.name, href: `/tags/${tag.slug}` })),
+        values: sound.map(tag => ({ key: tag.tag_id, name: tag.name, href: `/tags/${tag.slug}` })),
       },
       {
         label: 'Artists based in',
-        links: (profile?.based_in ?? []).map(scene => ({
-          key: scene.slug,
-          name: scene.city,
-          href: `/scenes/${scene.slug}`,
+        // The read lists no city name twice, so the name is a key.
+        values: (profile?.based_in ?? []).map(place => ({
+          key: place.city,
+          name: place.city,
+          href: place.slug ? `/scenes/${place.slug}` : undefined,
         })),
       },
       {
         label: 'Heard on',
-        links: (profile?.heard_on ?? []).map(station => ({
+        values: (profile?.heard_on ?? []).map(station => ({
           key: station.station_id,
           name: station.station_name,
           href: `/radio/${station.station_slug}`,

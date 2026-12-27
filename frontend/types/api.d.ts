@@ -12499,28 +12499,25 @@ export interface components {
             /** Format: int64 */
             upcoming_show_count: number;
         };
-        LabelBasedInScene: {
+        LabelBasedInCity: {
             /**
              * Format: int64
-             * @description Roster artists based in the scene's metro
+             * @description Roster artists based in the city, or anywhere in its metro
              * @example 12
              */
             artist_count: number;
-            /**
-             * @description The scene's display city
-             * @example Phoenix
-             */
+            /** @example Phoenix */
             city: string;
             /**
-             * @description Scene slug, the /scenes/{slug} path segment
+             * @description Scene slug, the /scenes/{slug} path segment. Absent when the city has no scene page.
              * @example phoenix-az
              */
-            slug: string;
+            slug?: string;
             /**
-             * @description The scene's display state
+             * @description US state code. Absent for a city outside the US or with no state stored.
              * @example AZ
              */
-            state: string;
+            state?: string;
         };
         LabelDetailResponse: {
             /** Format: int64 */
@@ -12612,8 +12609,8 @@ export interface components {
             slug: string;
         };
         LabelProfile: {
-            /** @description Home metros of the roster with at least 2 roster artists, each as the scene page that serves it, most artists first, at most 3. Metros with no scene page are left out. */
-            based_in: components["schemas"]["LabelBasedInScene"][] | null;
+            /** @description Home cities of the roster with at least 2 roster artists, most artists first, at most 3. A US metro counts as its principal city. No city name is listed twice. */
+            based_in: components["schemas"]["LabelBasedInCity"][] | null;
             /** @description Radio stations with at least 2 plays of the label, most plays first, at most 3 */
             heard_on: components["schemas"]["LabelHeardOnStation"][] | null;
             /**

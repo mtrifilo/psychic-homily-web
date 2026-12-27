@@ -229,6 +229,7 @@ const PROFILE: LabelProfile = {
   sound: [{ tag_id: 40, name: 'slowcore', slug: 'slowcore', artist_count: 3 }],
   based_in: [
     { slug: 'phoenix-az', city: 'Phoenix', state: 'AZ', artist_count: 4 },
+    { city: 'London', artist_count: 3 },
     { slug: 'chicago-il', city: 'Chicago', state: 'IL', artist_count: 2 },
   ],
   heard_on: [{ station_id: 3, station_name: 'KEXP', station_slug: 'kexp', play_count: 9 }],
@@ -480,6 +481,10 @@ describe('LabelDetail', () => {
           ['Phoenix', '/scenes/phoenix-az'],
           ['Chicago', '/scenes/chicago-il'],
         ])
+        // A city with no scene page keeps its place in the line, as text.
+        expect(within(place).getByText('Artists based in').nextElementSibling).toHaveTextContent(
+          'Phoenix · London · Chicago'
+        )
         expect(factLinks(place, 'Heard on')).toEqual([['KEXP', '/radio/kexp']])
       }
       expect(within(screen.getByTestId('sidebar-slot')).getByTestId('label-mates')).toHaveClass('hidden', 'lg:block')

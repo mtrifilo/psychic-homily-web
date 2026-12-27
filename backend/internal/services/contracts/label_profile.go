@@ -12,9 +12,9 @@ const (
 
 	// LabelProfileMaxBasedIn caps LabelProfile.BasedIn.
 	LabelProfileMaxBasedIn = 3
-	// LabelProfileMinArtistsPerMetro is the fewest roster artists a metro needs
-	// to be listed in BasedIn.
-	LabelProfileMinArtistsPerMetro = 2
+	// LabelProfileMinArtistsPerCity is the fewest roster artists a home city
+	// needs to be listed in BasedIn.
+	LabelProfileMinArtistsPerCity = 2
 
 	// LabelProfileMaxHeardOn caps LabelProfile.HeardOn.
 	LabelProfileMaxHeardOn = 3
@@ -41,7 +41,7 @@ const (
 // label does not put its artist on the roster. No list is ever nil.
 type LabelProfile struct {
 	Sound          []LabelSoundTag       `json:"sound" doc:"Genre tags carried by at least 2 roster artists, most artists first, at most 5. Empty when the label has a genre tag of its own: its own tags replace these."`
-	BasedIn        []LabelBasedInScene   `json:"based_in" doc:"Home metros of the roster with at least 2 roster artists, each as the scene page that serves it, most artists first, at most 3. Metros with no scene page are left out."`
+	BasedIn        []LabelBasedInCity    `json:"based_in" doc:"Home cities of the roster with at least 2 roster artists, most artists first, at most 3. A US metro counts as its principal city. No city name is listed twice."`
 	HeardOn        []LabelHeardOnStation `json:"heard_on" doc:"Radio stations with at least 2 plays of the label, most plays first, at most 3"`
 	LabelMates     []LabelMate           `json:"label_mates" doc:"Other labels sharing at least 2 roster artists with this one, most shared first, at most 100"`
 	LabelMateTotal int                   `json:"label_mate_total" doc:"How many labels share at least 2 roster artists with this one, including any past the label_mates cap" example:"7"`
@@ -55,12 +55,13 @@ type LabelSoundTag struct {
 	ArtistCount int    `json:"artist_count" doc:"Roster artists carrying the tag" example:"9"`
 }
 
-// LabelBasedInScene is one home metro of the roster, addressed by its scene.
-type LabelBasedInScene struct {
-	Slug        string `json:"slug" doc:"Scene slug, the /scenes/{slug} path segment" example:"phoenix-az"`
-	City        string `json:"city" doc:"The scene's display city" example:"Phoenix"`
-	State       string `json:"state" doc:"The scene's display state" example:"AZ"`
-	ArtistCount int    `json:"artist_count" doc:"Roster artists based in the scene's metro" example:"12"`
+// LabelBasedInCity is one home city of the roster: a US metro by its principal
+// city, or the stored city of artists outside every metro.
+type LabelBasedInCity struct {
+	Slug        string `json:"slug,omitempty" doc:"Scene slug, the /scenes/{slug} path segment. Absent when the city has no scene page." example:"phoenix-az"`
+	City        string `json:"city" example:"Phoenix"`
+	State       string `json:"state,omitempty" doc:"US state code. Absent for a city outside the US or with no state stored." example:"AZ"`
+	ArtistCount int    `json:"artist_count" doc:"Roster artists based in the city, or anywhere in its metro" example:"12"`
 }
 
 // LabelHeardOnStation is one station that plays the label. Plays count as the
