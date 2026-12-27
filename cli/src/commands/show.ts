@@ -11,7 +11,7 @@ import {
   SET_TYPE_VOCABULARY_CSV,
 } from "../lib/setType";
 import type { SetType } from "../lib/setType";
-import { findOrCreateAct, isPlaceholderArtistName } from "../lib/placeholderArtists";
+import { isPlaceholderArtistName, placeholderCreator } from "../lib/placeholderArtists";
 
 /** Show artist entry from the input JSON. */
 export interface ShowArtistInput {
@@ -488,10 +488,11 @@ export async function addArtistsToShow(
   const billArtistIds = new Set(existingArtistIds);
 
   // Add new artists
+  const createPlaceholder = placeholderCreator(client, resolveArtistId);
   for (const r of resolutions) {
     if (!r.resolved && isPlaceholderArtistName(r.input.name)) {
       try {
-        r.resolved = await findOrCreateAct(client, r.input.name, resolveArtistId);
+        r.resolved = await createPlaceholder(r.input.name);
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
         display.error(`  Failed to create "${r.input.name}": ${message}`);
