@@ -27,6 +27,7 @@ import {
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -73,6 +74,8 @@ import {
   type FestivalDetail,
   type FestivalArtist,
 } from '../types'
+import { CancelledDays } from './CancelledDays'
+import { CancelledSourceField } from './CancelledSourceField'
 
 // ============================================================================
 // Constants
@@ -95,33 +98,6 @@ const CANCELLED_SOURCE_REQUIRED =
  */
 function cancelledSourceFor(status: string, source: string): string | undefined {
   return status === 'cancelled' ? source.trim() || undefined : undefined
-}
-
-function CancelledSourceField({
-  id,
-  value,
-  onChange,
-  required,
-}: {
-  id: string
-  value: string
-  onChange: (value: string) => void
-  required: boolean
-}) {
-  return (
-    <AdminFormField
-      label={required ? 'Cancellation Source *' : 'Cancellation Source'}
-      htmlFor={id}
-    >
-      <Input
-        id={id}
-        type="url"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder="https://..."
-      />
-    </AdminFormField>
-  )
 }
 
 // ============================================================================
@@ -939,6 +915,10 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
   const [editDayDate, setEditDayDate] = useState('')
   const [editStage, setEditStage] = useState('')
   const [editSetTime, setEditSetTime] = useState('')
+  // The act's own mark. A cancelled day or edition also cancels the act, and is
+  // not edited here.
+  const [editCancelled, setEditCancelled] = useState(false)
+  const [editCancelledSource, setEditCancelledSource] = useState('')
   // Shown inside the edit dialog, which covers the panel's own banner.
   const [editError, setEditError] = useState<string | null>(null)
 
@@ -985,6 +965,8 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
     setEditDayDate(artist.day_date || '')
     setEditStage(artist.stage || '')
     setEditSetTime(artist.set_time ? artist.set_time.slice(0, 5) : '')
+    setEditCancelled(!!artist.cancelled_source_url)
+    setEditCancelledSource(artist.cancelled_source_url || '')
   }, [])
 
   const handleUpdateArtist = useCallback(() => {
@@ -993,6 +975,13 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
     // The loaded position can be out of date: adding an act moves later rows.
     // Sent back unchanged, it would undo that move.
     const positionChanged = editPosition !== editingArtist.position.toString()
+    const cancelledSource = editCancelled ? editCancelledSource.trim() : ''
+    if (editCancelled && !cancelledSource) {
+      setEditError('Cancellation source is required for a cancelled act')
+      return
+    }
+    const cancelledChanged =
+      cancelledSource !== (editingArtist.cancelled_source_url || '')
     updateArtistMutation.mutate(
       {
         festivalId,
@@ -1003,6 +992,7 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
           day_date: editDayDate || null,
           stage: editStage || null,
           set_time: editSetTime ? `${editSetTime}:00` : null,
+          cancelled_source_url: cancelledChanged ? cancelledSource : undefined,
         },
       },
       {
@@ -1014,7 +1004,7 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
         },
       }
     )
-  }, [festivalId, editingArtist, editBillingTier, editPosition, editDayDate, editStage, editSetTime, updateArtistMutation])
+  }, [festivalId, editingArtist, editBillingTier, editPosition, editDayDate, editStage, editSetTime, editCancelled, editCancelledSource, updateArtistMutation])
 
   const handleRemoveArtist = useCallback(
     (entryId: number) => {
@@ -1189,6 +1179,8 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
         </div>
       </div>
 
+      {festival && <CancelledDays festival={festival} />}
+
       {/* Current lineup */}
       <div className="text-sm text-muted-foreground">
         {artistCount} artist{artistCount !== 1 ? 's' : ''} in lineup
@@ -1212,6 +1204,11 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
                   <span className="text-xs text-muted-foreground">
                     #{artist.position}
                   </span>
+                  {artist.cancelled_source_url && (
+                    <Badge variant="destructive" className="text-xs flex-shrink-0">
+                      Cancelled
+                    </Badge>
+                  )}
                 </div>
                 <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5">
                   {artist.day_date && <span>{artist.day_date}</span>}
@@ -1324,6 +1321,22 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
                 />
               </div>
             </div>
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="edit-act-cancelled"
+                checked={editCancelled}
+                onCheckedChange={(checked) => setEditCancelled(checked === true)}
+              />
+              <Label htmlFor="edit-act-cancelled">Cancelled</Label>
+            </div>
+            {editCancelled && (
+              <CancelledSourceField
+                id="edit-act-cancelled-source"
+                value={editCancelledSource}
+                onChange={setEditCancelledSource}
+                required
+              />
+            )}
             <DialogFooter>
               <Button
                 variant="outline"
