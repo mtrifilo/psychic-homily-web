@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useCallback, useEffect, useMemo } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import { Clock, Loader2, Inbox, XCircle, CheckCircle, Filter } from 'lucide-react'
 import {
   usePendingShows,
@@ -60,16 +60,12 @@ export default function PendingShowsPage() {
   const error = view === 'pending' ? pendingError : rejectedError
 
   // Filter shows client-side by venue name
-  const filteredShows = useMemo(
-    () =>
-      pendingData?.shows.filter(show => {
-        if (!venueFilter) return true
-        return show.venues.some(v =>
-          v.name.toLowerCase().includes(venueFilter.toLowerCase())
-        )
-      }) ?? [],
-    [pendingData?.shows, venueFilter]
-  )
+  const filteredShows = pendingData?.shows.filter(show => {
+    if (!venueFilter) return true
+    return show.venues.some(v =>
+      v.name.toLowerCase().includes(venueFilter.toLowerCase())
+    )
+  }) ?? []
 
   // Get unique venue names for the filter
   const venueNames = Array.from(
@@ -100,9 +96,9 @@ export default function PendingShowsPage() {
     })
   }, [])
 
-  const selectAll = useCallback(() => {
+  const selectAll = () => {
     setSelectedIds(new Set(filteredShows.map(s => s.id)))
-  }, [filteredShows])
+  }
 
   const selectNone = useCallback(() => {
     setSelectedIds(new Set())
