@@ -10,7 +10,7 @@ import { apiRequest, API_ENDPOINTS } from '@/lib/api'
 import { queryKeys } from '@/lib/queryClient'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { toSingularFollowType } from './useFollow'
-import type { ApiError } from '@/lib/api'
+import { getErrorStatus } from '@/lib/errors'
 import type {
   FollowAlertSettings,
   FollowAlertUpdate,
@@ -26,7 +26,7 @@ import type {
  * button that cannot ever succeed.
  */
 export const isFollowAlertsNotFound = (error: unknown) =>
-  (error as ApiError)?.status === 404
+  getErrorStatus(error) === 404
 
 const isNotFound = isFollowAlertsNotFound
 

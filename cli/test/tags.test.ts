@@ -130,3 +130,40 @@ describe("formatFuzzyWarning", () => {
     expect(formatFuzzyWarning(tag)).toBe("");
   });
 });
+
+describe("TagResolver.applyToEntity", () => {
+  // The preview tells the operator which existing tag will be used, so that tag
+  // is the one applied, not a new one under the typed spelling.
+  test("applies the matched tag by id and a new tag by name and category", async () => {
+    const posts: Array<{ path: string; body: unknown }> = [];
+    const client = {
+      get: async (_path: string, params: { q: string }) => ({
+        tags:
+          params.q === "synth-pop"
+            ? [{ id: 7, name: "synth pop", category: "genre" }]
+            : [],
+      }),
+      post: async (path: string, body: unknown) => {
+        posts.push({ path, body });
+        return { id: 9, name: "Tempe", category: "locale" };
+      },
+    } as unknown as ConstructorParameters<typeof TagResolver>[0];
+    const resolver = new TagResolver(client);
+    const tags = [
+      { name: "synth-pop", category: "genre" },
+      { name: "Tempe", category: "locale" },
+    ];
+
+    await resolver.resolveAll(tags);
+    await resolver.applyToEntity("artist", 1, tags);
+
+    expect(posts).toEqual([
+      { path: "/entities/artist/1/tags", body: { tag_id: 7 } },
+      { path: "/tags", body: { name: "Tempe", category: "locale" } },
+      {
+        path: "/entities/artist/1/tags",
+        body: { tag_name: "Tempe", category: "locale" },
+      },
+    ]);
+  });
+});

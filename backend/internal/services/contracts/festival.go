@@ -26,7 +26,7 @@ type CreateFestivalRequest struct {
 	FlyerURL     *string          `json:"flyer_url"`
 	Status       string           `json:"status"`
 	Social       *json.RawMessage `json:"social"`
-	// LineupOrder is "source" or "unknown"; empty means "unknown".
+	// LineupOrder is "source", "set_time" or "unknown"; empty means "unknown".
 	LineupOrder string `json:"lineup_order"`
 }
 
@@ -70,7 +70,8 @@ type FestivalDetailResponse struct {
 	Status       string           `json:"status"`
 	Social       *json.RawMessage `json:"social"`
 	// LineupOrder says what each lineup row's position means: "source" (the
-	// order on the poster or lineup page) or "unknown" (none known; A to Z).
+	// order on the poster or lineup page), "set_time" (earliest to latest
+	// within each day) or "unknown" (none known; A to Z).
 	LineupOrder string    `json:"lineup_order"`
 	ArtistCount int       `json:"artist_count"`
 	VenueCount  int       `json:"venue_count"`
@@ -133,8 +134,9 @@ type ArtistFestivalListResponse struct {
 }
 
 // AddFestivalArtistRequest represents the data needed to add an artist to one
-// day of a festival (DayDate nil: the day is not known). A nil Position means not given: the act goes after the festival's
-// current last position when its lineup_order is "source", else to 0.
+// day of a festival (DayDate nil: the day is not known). A nil Position means
+// not given: the act goes to 0 when the festival's lineup_order is "unknown",
+// else after its current last position, whatever DayDate and SetTime say.
 type AddFestivalArtistRequest struct {
 	ArtistID    uint    `json:"artist_id" validate:"required"`
 	BillingTier string  `json:"billing_tier"`

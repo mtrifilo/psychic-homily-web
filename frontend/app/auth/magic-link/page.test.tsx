@@ -2,8 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { Activity } from 'react'
 import { renderWithProviders, waitFor, screen } from '@/test/utils'
 import { act } from '@testing-library/react'
-import { AuthError, AuthErrorCode } from '@/lib/errors'
-import type { ApiError } from '@/lib/api'
+import { ApiError, AuthError, AuthErrorCode } from '@/lib/errors'
 import {
   ACCOUNT_RECOVERABLE_LINK_TEXT,
   ACCOUNT_RECOVERABLE_MESSAGE,
@@ -360,10 +359,9 @@ describe('MagicLinkPage', () => {
     // PSY-875 flipped the JWT-mint failure from a silent HTTP 200 to a real
     // 5xx (ApiError with status >= 500). Requesting a new link can't fix a
     // backend outage, so this renders the server-error + retry pane.
-    const serverError: ApiError = Object.assign(
-      new Error('HTTP 500: Internal Server Error'),
-      { status: 500 }
-    )
+    const serverError = new ApiError('HTTP 500: Internal Server Error', {
+      status: 500,
+    })
     mockVerify.mockRejectedValueOnce(serverError)
 
     renderWithProviders(<MagicLinkPage />)
