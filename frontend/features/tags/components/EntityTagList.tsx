@@ -55,6 +55,11 @@ interface EntityTagListProps {
   entityId: number
   isAuthenticated?: boolean
   /**
+   * False withholds the add controls from a signed-in viewer the entity's own
+   * rule refuses. Voting is unaffected: it takes only `isAuthenticated`.
+   */
+  canAddTags?: boolean
+  /**
    * Drop crew-category tags from the drawn list, for a page that credits the
    * bookers in a register of their own and would otherwise print them twice.
    *
@@ -135,10 +140,12 @@ export function EntityTagList({
   entityType,
   entityId,
   isAuthenticated,
+  canAddTags = true,
   omitCrewTags = false,
   isCollectionCreator = false,
 }: EntityTagListProps) {
   const { user } = useAuthContext()
+  const showAdd = Boolean(isAuthenticated) && canAddTags
   const { data, isLoading } = useEntityTags(entityType, entityId)
   const voteMutation = useVoteOnTag()
   const removeVoteMutation = useRemoveTagVote()
@@ -202,7 +209,7 @@ export function EntityTagList({
   // component is the only add-tag affordance on some of the pages that mount it
   // and a crew-only entity would otherwise be untaggable. A viewer who cannot
   // add sees no heading over an empty row.
-  if (sortedTags.length === 0 && (!isAuthenticated || appliedTags.length === 0)) {
+  if (sortedTags.length === 0 && (!showAdd || appliedTags.length === 0)) {
     return null
   }
 
@@ -268,7 +275,7 @@ export function EntityTagList({
   // it out of the trigger tree keeps a single Dialog instance (one piece of
   // state, one Radix portal) and avoids the "dialog closes when the sheet
   // closes" problem that happens if the trigger unmounts mid-flow.
-  const addTagDialog = isAuthenticated ? (
+  const addTagDialog = showAdd ? (
     <Dialog open={addDialogOpen} onOpenChange={setAddDialogOpen}>
       <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
         <DialogHeader>
@@ -284,7 +291,7 @@ export function EntityTagList({
     </Dialog>
   ) : null
 
-  const addTagButton = isAuthenticated ? (
+  const addTagButton = showAdd ? (
     <button
       onClick={() => setAddDialogOpen(true)}
       className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
@@ -386,7 +393,7 @@ export function EntityTagList({
               className="flex items-center gap-3 outline-none"
             >
               <span>All tags ({sortedTags.length})</span>
-              {isAuthenticated && (
+              {showAdd && (
                 <button
                   onClick={() => {
                     // Close the sheet first so the Add dialog doesn't
