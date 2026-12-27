@@ -862,9 +862,23 @@ describe("checkDuplicate: a festival is matched by its edition", () => {
     ["series and year match whatever the name and dates", { name: "Moon Block Party", start_date: "2026-10-02" }, 1],
     ["series and year win over the dates", { edition_year: 2025, start_date: "2026-10-01", end_date: "2026-10-04" }, 2],
     ["the same dates and a longer name match another series slug", { name: "Desert Daze Music & Arts Festival 2026", series_slug: "desert-daze-festival" }, 1],
+    ["the same dates and a shorter name match another series slug", { name: "Riot Fest", series_slug: "riot", start_date: "2026-09-18", end_date: "2026-09-20" }, 3],
     ["the same dates and a longer name match another year", { name: "Desert Daze!", edition_year: 2027 }, 1],
   ] as [string, Record<string, unknown>, number][])("%s", async (_what: string, overrides: Record<string, unknown>, id: number) => {
     expect(await match(overrides)).toBe(id);
+  });
+
+  test.each([[0, 1], [1, 0]])("on the same dates the festival of that very name wins, in any stored order: %p %p", async (first: number, second: number) => {
+    const dates = { start_date: "2026-06-04", end_date: "2026-06-06" };
+    const twins = [
+      { id: 7, name: "Primavera Sound", slug: "ps", series_slug: "ps", edition_year: 2026, ...dates },
+      { id: 8, name: "Primavera Sound a la Ciutat", slug: "ps-c", series_slug: "ps-ciutat", edition_year: 2026, ...dates },
+    ];
+    for (const { id, name } of twins) {
+      const client = mockSearchClient("/festivals", { festivals: [twins[first], twins[second]] });
+      const result = await checkDuplicate(client, "festival", { name, series_slug: "other", edition_year: 2026, ...dates });
+      expect(result.existingId).toBe(id);
+    }
   });
 
   test.each([

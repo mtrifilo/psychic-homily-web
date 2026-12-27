@@ -652,16 +652,19 @@ function findStoredEdition(
 ): EntitySearchResult | undefined {
   const same = (field: string) => (f: EntitySearchResult) =>
     f[field] !== "" && f[field] === String(proposed[field] ?? "");
+  const edition = stored.filter(same("series_slug")).find(same("edition_year"));
+  if (edition) return edition;
+
   const words = (name: unknown) => ` ${normalizeForComparison(String(name)).replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
   const name = words(proposed.name);
-  const closeName = (f: EntitySearchResult) => {
-    const other = words(f.name);
-    return name.trim() !== "" && other.trim() !== "" && (name.includes(other) || other.includes(name));
-  };
-  return (
-    stored.filter(same("series_slug")).find(same("edition_year")) ??
-    stored.filter(same("start_date")).filter(same("end_date")).find(closeName)
-  );
+  if (name.trim() === "") return undefined;
+  // How many letters one name has beyond the other; 0 is the same name, which wins over any longer or shorter one.
+  const beyond = (f: EntitySearchResult) => Math.abs(words(f.name).length - name.length);
+  return stored
+    .filter(same("start_date"))
+    .filter(same("end_date"))
+    .filter((f) => words(f.name).trim() !== "" && (name.includes(words(f.name)) || words(f.name).includes(name)))
+    .sort((a, b) => beyond(a) - beyond(b))[0];
 }
 
 /**
