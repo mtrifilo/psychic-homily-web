@@ -582,6 +582,9 @@ describe('SettingsCalendarCard', () => {
         COPY.outlookCom,
         COPY.outlookWork,
       ])
+      for (const name of [COPY.outlookCom, COPY.outlookWork]) {
+        expect(screen.getByRole('link', { name })).toHaveAttribute('data-visitor-action', 'calendar_add')
+      }
     })
 
     it('an iPhone in Safari: Apple with the Google Calendar app hint, then Email me the steps', async () => {
@@ -594,6 +597,7 @@ describe('SettingsCalendarCard', () => {
         'href',
         FEED_URL.replace(/^https:/, 'webcal:')
       )
+      expect(screen.getByRole('link', { name: COPY.addApple })).toHaveAttribute('data-visitor-action', 'calendar_add')
     })
 
     it('an iPhone outside Safari is told to open the page in Safari', async () => {

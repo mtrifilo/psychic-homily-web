@@ -147,6 +147,7 @@ func TestValidate_ResolvesHostnames(t *testing.T) {
 		{"name answering with loopback", "https://loopback.example.com/flyer.jpg", true},
 		{"name answering with one public and one private address", "https://mixed.example.com/flyer.jpg", true},
 		{"name answering with unique-local ipv6", "https://ula.example.com/flyer.jpg", true},
+		{"name that is only part of the host as written", `https://rebind.example.com\[2606:4700::6810:85e5]/flyer.jpg`, true},
 		// Deliberately NOT a rejection: refusing unresolvable hosts closes
 		// nothing an attacker cannot reach by rebinding instead, and it would
 		// make a show uneditable once its flyer host expired. See Validate.

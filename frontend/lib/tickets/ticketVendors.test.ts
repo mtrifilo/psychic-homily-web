@@ -670,6 +670,32 @@ describe('ticketOffer', () => {
     ).toBe(false)
   })
 
+  // An admin read this exact link, so neither rule about unpaid clicks holds it
+  // back; the link is still qualified for what it is.
+  it('links an unpaid vendor an admin approved', () => {
+    const offer = ticketOffer(TICKETWEB, { adminApproved: true })
+    expect(offer).toMatchObject({
+      linked: true,
+      href: TICKETWEB,
+      sponsored: false,
+      ugc: true,
+    })
+  })
+
+  it('marks an approved link carrying somebody else\'s tag as sponsored', () => {
+    expect(ticketOffer(PLANTED, { adminApproved: true })).toMatchObject({
+      linked: true,
+      sponsored: true,
+      ugc: false,
+    })
+  })
+
+  it('never links an approved value that is not an absolute http(s) URL', () => {
+    for (const raw of ['https://', 'box-office.example/e/1']) {
+      expect(ticketOffer(raw, { adminApproved: true }).linked).toBe(false)
+    }
+  })
+
   // Our OWN tag still wins on a free show: the click is paid for, so it is
   // qualified as sponsored rather than as user-generated.
   it('prefers our own tag over the exemption on a free show', () => {

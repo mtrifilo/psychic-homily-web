@@ -11,6 +11,7 @@ import {
   ExternalLink,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { countVisitorAction } from '@/lib/analytics/visitorActions'
 import { formatShowTime } from '@/lib/utils/formatters'
 import { hasStatedPrice } from '@/lib/utils/showPrice'
 import { formatShowDateBadge } from '@/lib/utils/showDateBadge'
@@ -22,7 +23,11 @@ import type { BatchedSaveData } from '@/components/shared/batchedSaveData'
 import { DeleteShowDialog } from './DeleteShowDialog'
 import { ExportShowButton } from './ExportShowButton'
 import { ShowStatusBadge } from './ShowStatusBadge'
-import { ShowArtistMusicPanel, showHasArtistMusic } from './ShowArtistMusic'
+import {
+  ShowArtistMusicPanel,
+  showHasArtistMusic,
+  showHasArtistPlayer,
+} from './ShowArtistMusic'
 import { SHOW_LIST_FEATURE_POLICY } from './showListFeaturePolicy'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { canModerateShow, splitBill } from '../utils'
@@ -127,7 +132,14 @@ export function ShowCard({ show, isAdmin, userId, saveData, density = 'comfortab
   // The override is the user's own toggle, which outranks the preference.
   const [expandOverride, setExpandOverride] = useState<boolean | null>(null)
   const isExpanded = expandOverride ?? density === 'expanded'
-  const setIsExpanded = setExpandOverride
+  const toggleMusic = () => {
+    // Only the reader opening a player counts: not a density that shows it
+    // open, and not a bill whose music is only links out.
+    if (!isExpanded && showHasArtistPlayer(artists)) {
+      countVisitorAction('music_play')
+    }
+    setExpandOverride(!isExpanded)
+  }
   const venue = show.venues[0]
   const artists = show.artists
 
@@ -328,7 +340,7 @@ export function ShowCard({ show, isAdmin, userId, saveData, density = 'comfortab
                         {...replayOnHydrate}
                         variant="ghost"
                         size="sm"
-                        onClick={() => setIsExpanded(!isExpanded)}
+                        onClick={toggleMusic}
                         className="h-7 w-7 p-0"
                         aria-label={
                           isExpanded ? 'Hide artist music' : 'Discover artist music'
@@ -529,7 +541,7 @@ export function ShowCard({ show, isAdmin, userId, saveData, density = 'comfortab
                       {...replayOnHydrate}
                       variant="ghost"
                       size="sm"
-                      onClick={() => setIsExpanded(!isExpanded)}
+                      onClick={toggleMusic}
                       className="h-7 w-7 p-0"
                       aria-label={
                         isExpanded ? 'Hide artist music' : 'Discover artist music'
