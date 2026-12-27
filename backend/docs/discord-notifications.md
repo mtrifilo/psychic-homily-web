@@ -13,6 +13,8 @@ The Discord notification system sends real-time alerts to a Discord channel when
 - **New venues** - When a session show submission creates an unverified venue (never for a show created with an API token)
 - **New radio shows** - When the radio discover loop finds shows a station did not have
 
+Approving, publishing, unpublishing or making a show private is deliberately not posted.
+
 ## Architecture
 
 ### Design Principles

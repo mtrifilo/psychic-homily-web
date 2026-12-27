@@ -1369,7 +1369,7 @@ type UnpublishShowResponse struct {
 }
 
 // UnpublishShowHandler handles POST /shows/{show_id}/unpublish
-// Changes an approved show's status back to pending.
+// Changes an approved show's status to private.
 // Only the submitter or an admin can unpublish a show.
 func (h *ShowHandler) UnpublishShowHandler(ctx context.Context, req *UnpublishShowRequest) (*UnpublishShowResponse, error) {
 	requestID := logger.GetRequestID(ctx)

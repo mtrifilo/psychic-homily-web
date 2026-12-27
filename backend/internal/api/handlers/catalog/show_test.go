@@ -1412,7 +1412,7 @@ func TestDeleteShowHandler_ServiceError(t *testing.T) {
 func TestUnpublishShowHandler_Success(t *testing.T) {
 	stateMock := &testhelpers.MockShowStateService{
 		UnpublishShowFn: func(showID, userID uint, isAdmin bool) (*contracts.ShowResponse, error) {
-			return &contracts.ShowResponse{ID: showID, Status: "pending", Title: "Test"}, nil
+			return &contracts.ShowResponse{ID: showID, Status: "private", Title: "Test"}, nil
 		},
 	}
 	// The Discord service is nil: any notice sent would panic.
@@ -1423,8 +1423,8 @@ func TestUnpublishShowHandler_Success(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if resp.Body.Status != "pending" {
-		t.Errorf("expected status='pending', got %q", resp.Body.Status)
+	if resp.Body.Status != "private" {
+		t.Errorf("expected status='private', got %q", resp.Body.Status)
 	}
 }
 
