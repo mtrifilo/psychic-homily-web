@@ -12,8 +12,7 @@ import (
 // This file holds the inventory of polymorphic (entity_type, entity_id) tables
 // and the mechanism that moves them, shared by the venue, artist and show merges
 // in this package so there are not three copies to drift apart. MergeTags uses
-// the same mechanism for entity_former_slugs alone (formerSlugRef): it moves no
-// other table here, user_bookmarks included.
+// the same mechanism for the tables in tagEntityRefs alone.
 //
 // The tables carry NO foreign key to the entity, so a row left behind does not
 // fail loudly: it silently points at an id that no longer exists.
@@ -83,7 +82,7 @@ var polymorphicEntityRefs = []entityRef{
 	{table: "entity_tags", idCol: "entity_id", dedupe: true, key: []string{"tag_id"}},
 	{table: "notification_log", idCol: "entity_id", dedupe: true, key: []string{"user_id", "filter_id", "channel"}},
 	{table: "tag_votes", idCol: "entity_id", dedupe: true, key: []string{"tag_id", "user_id"}},
-	{table: "user_bookmarks", idCol: "entity_id", dedupe: true, key: []string{"user_id", "action"}},
+	userBookmarkRef,
 
 	// Unique on (entity_type, entity_id) alone. image_enrich_queue's index is
 	// PARTIAL over the active statuses, so the dedupe is scoped to match: a
@@ -102,6 +101,13 @@ var polymorphicEntityRefs = []entityRef{
 	{table: "entity_reports", idCol: "entity_id"},
 	{table: "requests", idCol: "requested_entity_id"},
 	{table: "entity_requests", idCol: "created_entity_id"},
+}
+
+// userBookmarkRef is the inventory's user_bookmarks entry: follows, saves and
+// bookmarks. A user who holds the same action on both entities keeps the row on
+// the canonical one, with its settings.
+var userBookmarkRef = entityRef{
+	table: "user_bookmarks", idCol: "entity_id", dedupe: true, key: []string{"user_id", "action"},
 }
 
 // formerSlugRef is the inventory's entity_former_slugs entry. It is unique on
