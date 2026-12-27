@@ -4,7 +4,8 @@
 # day. "musicbrainz-copy-job install" writes it into the job's folder, so a
 # change here needs a reinstall. It brings the job's own worktree to the latest
 # origin/main, builds the job there and becomes it; everything else is in Go
-# and changes by merge. It deletes nothing and reads no credential.
+# and changes by merge. It deletes nothing and reads no credential. The Mac
+# does not go to sleep by itself while the job runs.
 #
 # Usage: starter.sh <main checkout> <directory of the log> [flags for the job]
 set -u
@@ -34,6 +35,11 @@ fail() {
 # Hooks and automatic maintenance stay off in a repository that others use.
 quiet_git() { GIT_TERMINAL_PROMPT=0 git -c core.hooksPath=/dev/null -c gc.auto=0 -c maintenance.auto=false "$@"; }
 
+# launchd starts no second run beside one that hangs, so a dead connection must
+# end the fetch.
+export GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4'
+export GIT_HTTP_LOW_SPEED_LIMIT=1 GIT_HTTP_LOW_SPEED_TIME=60
+
 # A run that came due during sleep starts on wake, often before the network.
 tries=1
 until quiet_git -C "$repo" fetch --quiet --no-tags --no-write-fetch-head origin '+refs/heads/main:refs/remotes/origin/main'; do
@@ -43,11 +49,14 @@ until quiet_git -C "$repo" fetch --quiet --no-tags --no-write-fetch-head origin 
 done
 
 if [ -e "$job/source/.git" ]; then
-  quiet_git -C "$job/source" checkout --quiet --detach refs/remotes/origin/main || fail "could not bring $job/source to origin/main"
+  # Forced to restore files that an interrupted checkout left out.
+  quiet_git -C "$job/source" checkout --quiet --force --detach refs/remotes/origin/main \
+    || fail "could not bring $job/source to origin/main; if this repeats, git -C '$repo' worktree remove --force '$job/source' makes the next run start it afresh"
 else
   # Forced only over a registration whose directory is gone.
   quiet_git -C "$repo" worktree add --quiet --force --detach "$job/source" refs/remotes/origin/main || fail "could not make the worktree $job/source"
 fi
 cd "$job/source/backend" || fail "$job/source has no backend"
 GOTOOLCHAIN=local go build -o "$job/bin/musicbrainz-copy-job" ./cmd/musicbrainz-copy-job || fail "the job does not build at origin/main"
+caffeinate -i -w $$ &
 exec "$job/bin/musicbrainz-copy-job" run --job "$job" --repo "$repo" --out "$out" "$@"

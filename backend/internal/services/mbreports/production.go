@@ -22,6 +22,7 @@ const (
 	addressKey         = "DATABASE_PUBLIC_URL"
 	addressHostSuffix  = ".proxy.rlwy.net"
 	railwayTimeout     = 2 * time.Minute
+	idleInTransaction  = "30min"
 )
 
 // production is the checked address of the production database, with every
@@ -90,6 +91,9 @@ func checkAddress(raw string) (production, error) {
 		query.Set("sslmode", "require")
 	}
 	query.Set("default_transaction_read_only", "on")
+	// A program reads the copy inside a transaction. If this Mac sleeps then,
+	// the server ends it, so that it cannot hold up a migration for hours.
+	query.Set("idle_in_transaction_session_timeout", idleInTransaction)
 	u.RawQuery = query.Encode()
 	password, _ := u.User.Password()
 	return production{
@@ -118,7 +122,7 @@ func (p production) environment(home string) []string {
 
 var (
 	anyAddress = regexp.MustCompile(`postgres(ql)?://\S+`)
-	anyIP      = regexp.MustCompile(`\b\d{1,3}(\.\d{1,3}){3}(:\d+)?\b`)
+	anyIP      = regexp.MustCompile(`\b\d{1,3}(\.\d{1,3}){3}(:\d+)?\b|\[[0-9a-fA-F:.]+(%\w+)?\](:\d+)?|\b[0-9a-fA-F:]+::[0-9a-fA-F:.]*`)
 )
 
 // clean makes what a program printed fit to be kept: no part of the address,

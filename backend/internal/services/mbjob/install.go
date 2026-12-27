@@ -26,6 +26,7 @@ type Schedule struct {
 	// launchctl and git run those programs and return what they print.
 	launchctl func(args ...string) (string, error)
 	git       func(args ...string) (string, error)
+	sleep     func(time.Duration)
 	// find returns the full path of a program.
 	find func(name string) (string, error)
 }
@@ -45,7 +46,7 @@ func NewSchedule() (*Schedule, error) {
 			return string(out), err
 		}
 	}
-	return &Schedule{home: home, uid: os.Getuid(), launchctl: output("launchctl"), git: output("git"), find: exec.LookPath}, nil
+	return &Schedule{home: home, uid: os.Getuid(), launchctl: output("launchctl"), git: output("git"), sleep: time.Sleep, find: exec.LookPath}, nil
 }
 
 // dir is the job's folder: starter.sh, the worktree source, and what is built.
@@ -137,7 +138,8 @@ func (s *Schedule) path(reports bool) (string, error) {
 		}
 		dirs = append(dirs, filepath.Dir(file))
 	}
-	dirs = append(dirs, "/usr/bin", "/bin", "/usr/sbin", "/sbin")
+	// The first two help when a directory found now is gone after an upgrade.
+	dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
 	var once []string
 	for _, dir := range dirs {
 		if !slices.Contains(once, dir) {
@@ -153,12 +155,20 @@ func (s *Schedule) loaded() bool {
 }
 
 // unload also stops a run that is going; the next one goes on where it was.
+// launchctl can return, even with an error, while such a run is still ending,
+// so the result is whether the entry is gone within a minute.
 func (s *Schedule) unload() error {
 	if !s.loaded() {
 		return nil
 	}
 	_, err := s.launchctl("bootout", s.service())
-	return err
+	for range 60 {
+		if !s.loaded() {
+			return nil
+		}
+		s.sleep(time.Second)
+	}
+	return errors.Join(errors.New("the job is still loaded; run this again in a minute"), err)
 }
 
 // Status says what is installed.

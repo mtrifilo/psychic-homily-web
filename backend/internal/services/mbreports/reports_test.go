@@ -98,8 +98,9 @@ func TestRun_ProgramGetsNothingOfOurEnvironment(t *testing.T) {
 	for _, entry := range c.env {
 		name, value, _ := strings.Cut(entry, "=")
 		names = append(names, name)
-		if name == "DATABASE_URL" && (!strings.Contains(value, "default_transaction_read_only=on") || !strings.Contains(value, "sslmode=require")) {
-			t.Error("the session is not read-only and encrypted")
+		if name == "DATABASE_URL" && (!strings.Contains(value, "default_transaction_read_only=on") || !strings.Contains(value, "sslmode=require") ||
+			!strings.Contains(value, "idle_in_transaction_session_timeout=30min")) {
+			t.Error("the session is not read-only, encrypted and limited")
 		}
 	}
 	slices.Sort(names)
@@ -158,7 +159,7 @@ func TestRun_StopsBeforeTheDatabase(t *testing.T) {
 }
 
 func TestRun_HidesTheAddress(t *testing.T) {
-	leak := "dial abc.proxy.rlwy.net:12345 (10.1.2.3:5432) password pa/ss, " + goodAddress + " \x1b[31mred\n"
+	leak := "dial abc.proxy.rlwy.net:12345 (10.1.2.3:5432) [64:ff9b::a01]:12345 fd00::7 password pa/ss, " + goodAddress + " \x1b[31mred\n"
 	t.Run("in a report", func(t *testing.T) {
 		f := goodFake()
 		f.stdout, f.stderr = leak, leak
@@ -189,7 +190,7 @@ func TestRun_HidesTheAddress(t *testing.T) {
 
 func checkHidden(t *testing.T, text string) {
 	t.Helper()
-	for _, secret := range []string{"abc.proxy", "12345", "10.1.2.3", "pa/ss", "pa%2Fss", "\x1b"} {
+	for _, secret := range []string{"abc.proxy", "12345", "10.1.2.3", "ff9b", "fd00", "pa/ss", "pa%2Fss", "\x1b"} {
 		if strings.Contains(text, secret) {
 			t.Errorf("it shows %q: %s", secret, text)
 		}

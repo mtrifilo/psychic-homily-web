@@ -10,13 +10,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // newSchedule never reaches the real launchctl or the real home folder.
 func newSchedule(t *testing.T) (*Schedule, *[]string) {
 	calls, loaded := &[]string{}, false
 	return &Schedule{
-		home: t.TempDir(), uid: 501,
+		home: t.TempDir(), uid: 501, sleep: func(time.Duration) {},
 		launchctl: func(args ...string) (string, error) {
 			*calls = append(*calls, strings.Join(args, " "))
 			switch args[0] {
@@ -79,7 +80,7 @@ func TestInstall(t *testing.T) {
 	}
 	texts := plistStrings(t, raw)
 	for _, want := range []string{label, "/bin/bash", filepath.Join(s.dir(), "starter.sh"), o.Repo, o.Out, "13", "5",
-		"/tools/go/bin:/tools/git/bin:/usr/bin:/bin:/usr/sbin:/sbin"} {
+		"/tools/go/bin:/tools/git/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"} {
 		if !slices.Contains(texts, want) {
 			t.Errorf("the entry lacks %q: %q", want, texts)
 		}
@@ -99,11 +100,36 @@ func TestInstall(t *testing.T) {
 	if err := s.Install(o); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"print " + s.service(), "bootout " + s.service(), "bootstrap gui/501 " + s.plist()}; !slices.Equal(*calls, want) {
+	if want := []string{"print " + s.service(), "bootout " + s.service(), "print " + s.service(), "bootstrap gui/501 " + s.plist()}; !slices.Equal(*calls, want) {
 		t.Errorf("launchctl calls %q, want %q", *calls, want)
 	}
 	if !strings.Contains(s.Status(), "with reports from production; loaded") {
 		t.Error(s.Status())
+	}
+}
+
+// A run that is going takes a while to end, and launchctl may complain.
+func TestUnload_WaitsForTheRunToEnd(t *testing.T) {
+	for name, tc := range map[string]struct {
+		prints int
+		ok     bool
+	}{"ends": {5, true}, "never ends": {1000, false}} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := newSchedule(t)
+			prints := 0
+			s.launchctl = func(args ...string) (string, error) {
+				if args[0] == "bootout" {
+					return "", errors.New("operation now in progress")
+				}
+				if prints++; prints > tc.prints {
+					return "", errors.New("no such service")
+				}
+				return "", nil
+			}
+			if err := s.unload(); (err == nil) != tc.ok {
+				t.Errorf("err = %v", err)
+			}
+		})
 	}
 }
 
@@ -155,7 +181,7 @@ func TestUninstall(t *testing.T) {
 	if err := s.Uninstall(); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"print " + s.service(), "bootout " + s.service(), "git -C " + source + " worktree remove " + source}
+	want := []string{"print " + s.service(), "bootout " + s.service(), "print " + s.service(), "git -C " + source + " worktree remove " + source}
 	if !slices.Equal(*calls, want) {
 		t.Errorf("calls %q, want %q", *calls, want)
 	}
@@ -246,6 +272,7 @@ printf '#!/bin/bash\necho "%s $*" >>"$RECORD/ran"\n' "$(cat version)" >"$3"
 chmod +x "$3"
 `, 0o700)
 	w.write(w.path("tools", "osascript"), "#!/bin/bash\necho notice >>\"$RECORD/notices\"\n", 0o700)
+	w.write(w.path("tools", "caffeinate"), "#!/bin/bash\n", 0o700)
 	return w
 }
 
@@ -256,6 +283,10 @@ func TestStarter_RunsTheLatestMain(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.commit("two")
+	// What an interrupted checkout can leave.
+	if err := os.Remove(w.path("job", "source", "backend", "version")); err != nil {
+		t.Fatal(err)
+	}
 	if err := w.run(); err != nil {
 		t.Fatal(err)
 	}
