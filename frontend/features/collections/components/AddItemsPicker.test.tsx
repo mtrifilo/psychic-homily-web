@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import React from 'react'
-import { screen, act, waitFor, within } from '@testing-library/react'
+import { screen, act, fireEvent, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 // Use the providers-wrapped render: the local queue-for-review mutation
 // (useQueueEntityRequest) calls useMutation, which needs a QueryClient in
@@ -983,13 +983,16 @@ describe('AddItemsPicker', () => {
     })
 
     it('starts every line of a new paste, including one that had settled', async () => {
-      const { user, hide, show } = await renderAndPaste('Repeat Artist')
+      const { hide, show } = await renderAndPaste('Repeat Artist')
       await screen.findByTestId('add-items-picker-paste-row-queued')
       await hide()
       await show()
 
-      await user.clear(screen.getByTestId('add-items-picker-paste-textarea'))
-      await pasteInto(user, 'Repeat Artist\nOther Artist')
+      // One step, so the settled row is replaced directly and not by way of an
+      // empty paste.
+      fireEvent.change(screen.getByTestId('add-items-picker-paste-textarea'), {
+        target: { value: 'Repeat Artist\nOther Artist' },
+      })
 
       await waitFor(() =>
         expect(

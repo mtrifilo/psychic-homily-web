@@ -326,8 +326,9 @@ function startingPreviewRows(parsed: ParsedPasteLine[]): PreviewRow[] {
   }))
 }
 
-/** Whether a row still needs its first lookup: the two states
- * `startingPreviewRows` stamps, and no state a lookup's answer leads to. */
+/** Whether the resolve pass still owes this row an outcome: the two states
+ * `startingPreviewRows` stamps. A zero-result line has to stay `searching`
+ * until its batch is sent; an interrupted pass would otherwise never file it. */
 function isAwaitingLookup(row: PreviewRow): boolean {
   return row.status === 'loading' || row.status === 'searching'
 }
