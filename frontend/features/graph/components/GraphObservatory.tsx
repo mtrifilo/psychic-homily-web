@@ -148,6 +148,8 @@ function RotatingExample({
   // The answer is COPIED out of the query because the shuffle pills refetch
   // the same one: rendering its `data` would swap the offered name on every
   // shuffle. Sharing it is also what holds the pills busy during this lookup.
+  // Coming back to a page the router kept hidden runs this again, so the
+  // offered name can change then.
   useEffect(() => {
     if (!needsFallback) return
     let cancelled = false

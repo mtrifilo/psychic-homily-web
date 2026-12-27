@@ -1164,9 +1164,10 @@ export function ForceGraphView({
   // Release the selection when it can no longer resolve to panel data;
   // otherwise a payload refresh that drops and later re-adds the pair would
   // resurrect a panel the user never re-requested. Closing clears `pair`, so
-  // this runs once per loss. ArtistGraph keeps its twin in an effect because
-  // its data follows the page address, which changes under a hidden page; the
-  // payloads drawn here are keyed on props and do not.
+  // this runs once per loss. Safe during render only while no caller derives
+  // `nodes` or `links` from the page address: that changes under a page the
+  // router keeps hidden, and the open panel would be lost on the way back.
+  // ArtistGraph's data does follow the address, so its twin is an effect.
   if (connectionInspect.pair && !connectionPanelData) {
     connectionInspect.close()
   }
