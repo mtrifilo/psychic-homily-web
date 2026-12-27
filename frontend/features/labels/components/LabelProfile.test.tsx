@@ -1,5 +1,10 @@
+import { Activity } from 'react'
+import { hydrateRoot } from 'react-dom/client'
+import { renderToString } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { CLICK_REPLAY_SCRIPT } from '@/lib/hydration/clickReplay'
+import { clickAsUser, installTrustedEventBridge } from '@/lib/hydration/testing/trustedEvents'
 import type { LabelMate } from '../types'
 import { LabelMates } from './LabelProfile'
 
@@ -64,6 +69,43 @@ describe('LabelMates', () => {
     control.focus()
     fireEvent.click(control)
     expect(screen.getByRole('link', { name: 'Mate 6' })).toHaveFocus()
+  })
+
+  it('leaves focus alone when a kept page is shown again', () => {
+    const page = (mode: 'visible' | 'hidden') => (
+      <>
+        <button type="button">Elsewhere</button>
+        <Activity mode={mode}>
+          <LabelMates mates={mates(7)} total={7} />
+        </Activity>
+      </>
+    )
+    const { rerender } = render(page('visible'))
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 7 →' }))
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' })
+    elsewhere.focus()
+    rerender(page('hidden'))
+    rerender(page('visible'))
+    expect(elsewhere).toHaveFocus()
+  })
+
+  it('opens, and moves focus, for a click made before the page hydrates', () => {
+    const teardownBridge = installTrustedEventBridge()
+    new Function(CLICK_REPLAY_SCRIPT)()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const section = <LabelMates mates={mates(7)} total={7} />
+    container.innerHTML = renderToString(section)
+    clickAsUser(within(container).getByRole('button', { name: 'Show all 7 →' }))
+
+    act(() => {
+      hydrateRoot(container, section)
+    })
+    expect(within(container).getAllByRole('listitem')).toHaveLength(7)
+    expect(within(container).getByRole('link', { name: 'Mate 6' })).toHaveFocus()
+
+    container.remove()
+    teardownBridge()
   })
 
   it('promises only the rows it holds when the total is larger', () => {
