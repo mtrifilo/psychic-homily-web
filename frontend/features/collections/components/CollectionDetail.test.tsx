@@ -2572,6 +2572,71 @@ describe('CollectionDetail', () => {
       })
     })
 
+    describe('header layout', () => {
+      it('reads title, cover, by-line, actions, feedback, description in DOM order', async () => {
+        const user = userEvent.setup()
+        vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+        mockCollection.mockReturnValue({
+          data: makeCollection({
+            title: 'Header Order',
+            cover_image_url: 'https://example.com/cover.jpg',
+            contributor_count: 3,
+            description_html: '<p>About this list</p>',
+          }),
+          isLoading: false,
+          error: null,
+        })
+        render(<CollectionDetail slug="test-collection" />)
+        await user.click(screen.getByTestId('collection-overflow-trigger'))
+        await user.click(screen.getByTestId('overflow-share'))
+
+        const blocks = [
+          screen.getByRole('heading', { level: 1 }),
+          screen.getByAltText('Header Order cover'),
+          screen.getByTestId('contributor-badge'),
+          screen.getByTestId('collection-like-button'),
+          await screen.findByTestId('share-copied'),
+          screen.getByTestId('collection-description'),
+        ]
+        for (let i = 1; i < blocks.length; i++) {
+          expect(
+            blocks[i - 1].compareDocumentPosition(blocks[i]) &
+              Node.DOCUMENT_POSITION_FOLLOWING
+          ).toBeTruthy()
+        }
+      })
+
+      it.each([
+        ['the creator', '1', 4],
+        ['a visitor', '999', 3],
+      ])(
+        'gives every header button a 44px target on phones for %s',
+        (_who, id, count) => {
+          mockAuthContext.mockReturnValue({
+            user: { id },
+            authStatus: 'authenticated',
+            isLoading: false,
+            logout: vi.fn(),
+          })
+          mockCollection.mockReturnValue({
+            data: makeCollection({ creator_id: 1 }),
+            isLoading: false,
+            error: null,
+          })
+          render(<CollectionDetail slug="test-collection" />)
+
+          const header = screen
+            .getByRole('heading', { level: 1 })
+            .closest('header') as HTMLElement
+          const buttons = within(header).getAllByRole('button')
+          expect(buttons).toHaveLength(count)
+          for (const button of buttons) {
+            expect(button).toHaveClass('min-h-11', 'min-w-11')
+          }
+        }
+      )
+    })
+
     describe('D1: sticky anchor nav', () => {
       it('renders Items / Tags / Discussion jump links with Items active by default', () => {
         render(<CollectionDetail slug="test-collection" />)
