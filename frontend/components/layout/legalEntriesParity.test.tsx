@@ -15,6 +15,7 @@ vi.mock('@/lib/context/CookieConsentContext', () => ({
 }))
 vi.mock('next/link', () => import('@/test/mocks/nextLink'))
 vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(),
   usePathname: () => '/',
   useRouter: () => ({ prefetch: () => {} }),
 }))

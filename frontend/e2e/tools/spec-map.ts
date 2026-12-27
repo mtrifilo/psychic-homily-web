@@ -5,8 +5,8 @@
  * runs, so no entry lists its own file.
  *
  * An entry names the pages a spec opens and the components those pages exist
- * to show. Code that nearly every page renders belongs in SHARED, not in an
- * entry: listing it here would select most of the suite for any change.
+ * to show. Code that nearly every page renders belongs in no entry: listing it
+ * would select most of the suite for any change, and main runs the suite.
  */
 
 const API = 'backend/internal/api/handlers'
@@ -127,6 +127,13 @@ export const SPEC_MAP: Record<string, readonly string[]> = {
   'pages/home-bar-mark.spec.ts': [...HOME, 'frontend/components/layout/TopBar.tsx'],
   'pages/home-nameplate-rig.spec.ts': HOME,
   'pages/home.spec.ts': [...HOME, ...SAVE, 'frontend/components/layout/{Footer.tsx,TopBar.tsx,nav/**}', `${API}/explore/**`],
+  'pages/label-detail.spec.ts': [
+    'frontend/app/labels/**',
+    'frontend/features/labels/**',
+    'frontend/components/shared/MusicEmbed.tsx',
+    `${API}/catalog/label*.go`,
+    `${SERVICES}/catalog/label*.go`,
+  ],
   'pages/library-calendar.spec.ts': [...LIBRARY, ...CALENDAR],
   'pages/my-submissions.spec.ts': ['frontend/app/contribute/**', 'frontend/app/library/page.tsx', 'frontend/features/contributions/**', 'frontend/features/shows/{components/ShowSubmissions*,hooks/useMySubmissions*}', 'frontend/components/shared/SubmissionSuccessDialog.tsx'],
   'pages/nav-layout.spec.ts': [...NAV, 'frontend/app/settings/appearance/**'],
@@ -141,6 +148,8 @@ export const SPEC_MAP: Record<string, readonly string[]> = {
     'frontend/proxy.ts',
     'frontend/next.config.ts',
     'frontend/app/**/not-found.tsx',
+    'frontend/app/global-not-found.tsx',
+    'frontend/components/layout/{AppDocument,SiteFrame,NotFoundSlot,PrerenderedPathname}.tsx',
     'frontend/app/{artists,collections,festivals,labels,radio,releases,scenes,shows,tags,venues}/**',
   ],
   'pages/private-collection-owner.spec.ts': [...COLLECTIONS, 'frontend/proxy.ts', `${SERVICES}/catalog/entity_existence.go`],
@@ -169,18 +178,3 @@ export const SPEC_MAP: Record<string, readonly string[]> = {
   'pages/venues-mini-atlas.spec.ts': ['frontend/app/venues/page.tsx', 'frontend/features/venues/**', 'frontend/features/scenes/components/{RoomsMapCanvas,roomsMap}*'],
   'pages/venues.spec.ts': ['frontend/app/venues/page.tsx', 'frontend/features/venues/**', 'frontend/components/shared/Pagination.tsx', ...CITY_FILTER],
 }
-
-/**
- * Paths nearly every page depends on. A change here runs the @smoke set
- * on top of any spec an entry names.
- */
-export const SHARED: readonly string[] = [
-  'frontend/app/{layout.tsx,globals.css}',
-  'frontend/components/{layout,shared,ui}/**',
-  'frontend/lib/**',
-  'frontend/{proxy.ts,next.config.ts,bun.lock,playwright.config.ts}',
-  'frontend/e2e/*',
-  'frontend/e2e/fixtures/**',
-  'backend/internal/api/{routes,middleware}/**',
-  `${API}/shared/**`,
-]

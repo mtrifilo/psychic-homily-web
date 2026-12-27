@@ -400,10 +400,9 @@ func (VenueRequestPayload) entityRequestType() string { return EntityRequestVenu
 // CITY ALONE, not city and state, because the catalog's constraint is
 // venues (LOWER(name), LOWER(city)) and CreateVenue refuses a second venue with
 // that pair — so a state in the key would separate two rows the catalog merges,
-// and the second approval would fail after its row was claimed. That refusal is a
-// bare error, not a typed one, so MapVenueError does not reach it and the admin
-// sees a 500 rather than the 409 an artist duplicate answers with. Either way the
-// row is left approved-but-unfulfilled for the rescue flow.
+// and the second approval would fail after its row was claimed. The admin
+// sees a 409, as for an artist duplicate, and the row is left
+// approved-but-unfulfilled for the rescue flow.
 //
 // Case-folded to match that same constraint: "Phoenix" and "phoenix" are one
 // venue there and so are one bucket here.
@@ -1111,9 +1110,8 @@ const (
 	// requireBoundedField counts runes and Postgres left() counts characters — so
 	// the index can never key a prefix of a value the boundary accepted whole.
 	maxRequestVenueCityLen = 100
-	// maxRequestVenueStateLen takes the COLUMN rather than the direct create
-	// body's maxLength 100, because venues.state is VARCHAR(10) and the wider tag
-	// lets the direct path fail at INSERT. A venue's state is deliberately not in
+	// maxRequestVenueStateLen is the width of venues.state, which is also the
+	// direct create body's maxLength. A venue's state is deliberately not in
 	// the dedup key, since the catalog's constraint is (LOWER(name), LOWER(city)).
 	maxRequestVenueStateLen = 10
 	// maxRequestEditionYear bounds a festival's edition_year, which is not a

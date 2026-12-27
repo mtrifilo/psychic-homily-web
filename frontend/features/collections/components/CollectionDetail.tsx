@@ -48,6 +48,7 @@ import {
   useUnlikeCollection,
 } from '../hooks'
 import { cn } from '@/lib/utils'
+import { countVisitorAction } from '@/lib/analytics/visitorActions'
 import {
   getEntityTypeLabel,
   MAX_COLLECTION_MARKDOWN_LENGTH,
@@ -189,6 +190,7 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
 
   const handleShare = useCallback(() => {
     navigator.clipboard.writeText(window.location.href).then(() => {
+      countVisitorAction('share')
       triggerCopied()
     })
   }, [triggerCopied])
