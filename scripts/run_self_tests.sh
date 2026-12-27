@@ -2,13 +2,14 @@
 # scripts/run_self_tests.sh
 #
 # Runs the given self-test scripts side by side, as many at once as there are
-# processors, then prints each one's output whole, in the order given. Exits 1
+# processors, then prints each one's output whole, in the order given. A line as
+# each starts and ends names the one still running if the run hangs. Exits 1
 # if any of them failed, or did not report a status at all, and 2 when a path
 # is not a file or no path is given, before running anything.
 #
 # Give the slowest first: a long one started last sets the total time. Each
-# must keep to its own mktemp -d and use no fixed port, since the others run
-# at the same moment.
+# must keep to its own mktemp -d, use no fixed port, and allow seconds for a
+# process to start, since the others run at the same moment.
 #
 # Usage:
 #   scripts/run_self_tests.sh <self-test.sh>...
@@ -45,11 +46,13 @@ done >"$RESULTS/queue"
 # that xargs never started, has none and fails.
 # shellcheck disable=SC2016 # expanded by the inner bash, not here
 xargs -0 -n 2 -P "$jobs" bash -c '
+  echo "started  $2"
   started=$SECONDS
   status=0
   bash "$2" >"$RESULTS/$1.log" 2>&1 || status=$?
   echo "$((SECONDS - started))" >"$RESULTS/$1.seconds"
   echo "$status" >"$RESULTS/$1.status"
+  echo "finished $2: exit $status"
 ' run_one <"$RESULTS/queue" || true
 
 failed=()

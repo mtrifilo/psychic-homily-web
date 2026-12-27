@@ -4,21 +4,30 @@ description: >-
   saved. It never saves: the one writer is the Backend Lint job's save step,
   on a push to main.
 
-# One rolling cache, restored by the jobs that compile the backend. setup-go's
-# own cache cannot do this: its key changes only with go.sum and an existing
-# key is never overwritten, so its build cache stays as old as the last
-# dependency change.
+# One rolling cache, restored by the pull request jobs that compile the backend:
+# Backend Lint and API Types Drift. The jobs that run only on main hold up no
+# pull request and keep setup-go's own cache, which cannot stay fresh: its key
+# changes only with go.sum and an existing key is never overwritten, so its
+# build cache is as old as the last dependency change.
 #
 # A stale or missing entry costs time and never changes a result: Go and
 # golangci-lint look every item up by a hash of its inputs. Test results are
 # the one kind of entry that could stand in for a run, so the writer must
 # stay a job that runs no `go test`.
 #
+# The exact Go version starts every key and every fallback, so an upgrade
+# starts a fresh cache.
+#
 # The day in the key bounds storage to one entry per day; GitHub removes an
 # entry seven days after its last use. Go and golangci-lint drop items unused
 # for five days, so the entry does not grow from day to day. Modules are never
 # dropped, which is why main starts empty after a go.sum change instead of
 # falling back to the entry with the old modules in it.
+
+inputs:
+  go-version:
+    description: The Go version, set in ci.yml beside the other jobs' so an upgrade finds them all.
+    required: true
 
 outputs:
   cache-key:
@@ -37,7 +46,7 @@ runs:
     - uses: actions/setup-go@v7
       id: go
       with:
-        go-version: '1.24'
+        go-version: ${{ inputs.go-version }}
         cache: false
 
     - name: Name today's cache entry

@@ -30,7 +30,6 @@ fail() {
 run() { OUTPUT="$(bash "$UNDER_TEST" "$@" 2>&1)"; STATUS=$?; }
 expect_status() { [ "$STATUS" = "$1" ] || fail "$2: exit $STATUS, expected $1: $OUTPUT"; }
 expect_output() { case "$OUTPUT" in *"$1"*) ;; *) fail "output lacks '$1': $OUTPUT" ;; esac; }
-refuse_output() { case "$OUTPUT" in *"$1"*) fail "output has '$1': $OUTPUT" ;; esac; }
 
 echo 'echo "output of good"; touch "$FIXTURE/good-ran"' >"$FIXTURE/good.sh"
 echo 'echo "output of other"' >"$FIXTURE/other.sh"
@@ -56,9 +55,11 @@ expect_output "OK: all 2 self-tests passed."
 rm -f "$FIXTURE/good-ran"
 run "$FIXTURE/bad.sh" "$FIXTURE/good.sh"
 expect_status 1 "one failing"
-expect_output "bad.sh: exit 3"
+expect_output "=== $FIXTURE/bad.sh: exit 3"
+expect_output "started  $FIXTURE/bad.sh"
+expect_output "finished $FIXTURE/bad.sh: exit 3"
 expect_output "ERROR: 1 of 2 self-tests failed:"
-refuse_output "  $FIXTURE/good.sh"
+[ "${OUTPUT##*failed:}" = $'\n'"  $FIXTURE/bad.sh" ] || fail "the failed list is not bad.sh alone: $OUTPUT"
 [ -e "$FIXTURE/good-ran" ] || fail "a failure stopped the self-test after it"
 
 run "$FIXTURE/good.sh" "$FIXTURE/killer.sh"

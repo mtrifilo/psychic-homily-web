@@ -92,8 +92,8 @@ COPY layout/fa2-layout.mjs ./
 # Scope, so this is not mistaken for completeness. Still floating, deliberately:
 # the builder's `golang:1.24-alpine`, and Go's math.Sin/Cos/Hypot sit in the
 # seeding and Procrustes paths, so the Go side is a second float input. It is
-# accepted as lower risk, and pinning it would have to move six CI `go-version`
-# lines in lockstep. The apk packages below also stay unpinned so security fixes
+# accepted as lower risk, and pinning it would have to move every `go-version`
+# under .github/ in lockstep. The apk packages below also stay unpinned so security fixes
 # keep arriving. Freezing this base does mean Alpine's own patches now wait for a
 # manual bump, which is the trade reproducibility asks for.
 #

@@ -93,20 +93,21 @@ jobs:
       - name: Self-test the entrypoint's DATABASE_URL redaction
         run: bash scripts/check_entrypoint_redaction_test.sh
 
-      # The self-tests that take seconds, side by side, slowest first; run back
-      # to back they are most of this job's time. They run here on every pull
-      # request, because this job is required: a failing one blocks the merge.
-      # None needs the network, a credential or the other's files. Each
-      # script's header lists its cases.
       - name: Self-test the self-test runner
         run: bash scripts/run_self_tests_test.sh
 
+      # The self-tests that take seconds, side by side, slowest first; run back
+      # to back they are most of this job's time. They run here on every pull
+      # request, because this job is required: a failing one blocks the merge.
+      # None needs the network, a credential or another's files. Each
+      # script's header lists its cases.
       - name: Self-test the repository scripts side by side
+        timeout-minutes: 5
         run: >-
           bash scripts/run_self_tests.sh
+          scripts/source-refresh-job_test.sh
           scripts/growth-read_test.sh
           scripts/accounts-snapshot_test.sh
-          scripts/source-refresh-job_test.sh
           scripts/gsc-inspect-sample_test.sh
           scripts/growth-read-job_test.sh
           scripts/check_migration_lock_timeout_test.sh
@@ -417,6 +418,8 @@ jobs:
       - name: Set up Go with main's build cache
         id: go
         uses: ./.github/actions/setup-backend-go
+        with:
+          go-version: '1.24'
 
       # `only-new-issues` fetches the PR diff via pulls.get, so enabling it
       # means a job block with `pull-requests: read` and `contents: read`. A
@@ -493,6 +496,8 @@ jobs:
 
       - name: Set up Go with main's build cache
         uses: ./.github/actions/setup-backend-go
+        with:
+          go-version: '1.24'
 
       - uses: oven-sh/setup-bun@v2
         with:
