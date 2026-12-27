@@ -3,6 +3,7 @@ import type { EntityType } from "./types";
 import { resolveVenueTimezone, localTimeToUTC } from "./timezone";
 import * as display from "./display";
 import { readEventDate } from "./showTimes";
+import { resolvableByName } from "./placeholderArtists";
 
 export type MatchResult = "exact" | "fuzzy" | "none";
 export type ActionType = "create" | "update" | "skip";
@@ -682,7 +683,7 @@ export async function checkDuplicate(
   try {
     switch (entityType) {
       case "artist":
-        results = await searchArtists(client, name);
+        results = resolvableByName(name, await searchArtists(client, name));
         break;
       case "venue":
         results = await searchVenues(client, name);

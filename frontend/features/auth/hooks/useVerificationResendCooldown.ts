@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import type { ApiError } from '@/lib/api'
+import { getErrorStatus, getRetryAfterSeconds } from '@/lib/errors'
 
 /**
  * How long the resend control stays parked after a successful send.
@@ -26,18 +26,12 @@ export const VERIFICATION_RESEND_COOLDOWN_SECONDS = 60
  * failure the user should retry immediately.
  */
 export function verificationResendRetryAfter(error: unknown): number | null {
-  if (!error || typeof error !== 'object') {
+  if (getErrorStatus(error) !== 429) {
     return null
   }
-  const apiError = error as ApiError
-  if (apiError.status !== 429) {
-    return null
-  }
-  const retryAfter = apiError.retryAfter
-  if (typeof retryAfter === 'number' && Number.isFinite(retryAfter) && retryAfter > 0) {
-    return Math.ceil(retryAfter)
-  }
-  return VERIFICATION_RESEND_COOLDOWN_SECONDS
+  return Math.ceil(
+    getRetryAfterSeconds(error) ?? VERIFICATION_RESEND_COOLDOWN_SECONDS
+  )
 }
 
 /**
@@ -79,10 +73,7 @@ export function formatResendWaitOnly(
  * open is an ordinary event, so it must not page on-call as a Sentry error.
  */
 export function isVerificationResendUnauthorized(error: unknown): boolean {
-  if (!error || typeof error !== 'object') {
-    return false
-  }
-  const status = (error as ApiError).status
+  const status = getErrorStatus(error)
   return status === 401 || status === 403
 }
 

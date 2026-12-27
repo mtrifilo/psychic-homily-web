@@ -40,7 +40,8 @@ const (
 )
 
 // Artist is a band/performer. Create one BY NAME only via
-// catalog.FindOrCreateArtistTx — the single write funnel that owns name dedup and
+// catalog.FindOrCreateArtistTx, or FindOrCreateBillArtistTx for an act on a show
+// bill or festival lineup, which may be "TBA" — the single write funnel that owns name dedup and
 // unique-slug generation (and the PSY-1247 enrichment-enqueue hook). Do not
 // open-code find-or-create + Create(&Artist{}) elsewhere (PSY-1254).
 type Artist struct {

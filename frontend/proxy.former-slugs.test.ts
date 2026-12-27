@@ -43,6 +43,7 @@ const FAMILIES = [
   'releases',
   'labels',
   'festivals',
+  'tags',
 ] as const
 
 /**
@@ -145,19 +146,6 @@ describe('proxy: former entity slugs', () => {
       expect(response.status).toBe(200)
       expect(response.headers.get('location')).toBeNull()
     })
-  })
-
-  // A family whose probe keeps no former slugs sends no header, so its slug
-  // renders and is remembered as requested.
-  it('renders and remembers a /tags slug the probe names no slug for', async () => {
-    const fetchMock = mockProbe({ status: 200 })
-
-    const first = await proxy(requestFor('/tags/live-slug'))
-    await proxy(requestFor('/tags/live-slug'))
-
-    expect(first.status).toBe(200)
-    expect(first.headers.get('location')).toBeNull()
-    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   describe('sub-pages', () => {

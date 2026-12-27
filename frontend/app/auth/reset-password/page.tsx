@@ -17,6 +17,7 @@ import { CALENDAR_FEED_SETTINGS_HREF } from '@/features/auth/components/settings
 import { useAuthContext } from '@/lib/context/AuthContext'
 import {
   AuthErrorCode,
+  getErrorStatus,
   isAccountInactive,
   isAccountRecoverable,
   isAuthError,
@@ -43,7 +44,7 @@ function isLinkRefusal(error: unknown): boolean {
 
 /** The check was throttled: the link was not judged and still works. */
 function isThrottled(error: unknown): boolean {
-  return (error as { status?: number } | null)?.status === 429
+  return getErrorStatus(error) === 429
 }
 
 function CenteredColumn({ children }: { children: ReactNode }) {
