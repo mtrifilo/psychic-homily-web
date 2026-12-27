@@ -491,6 +491,30 @@ describe('LabelDetail', () => {
       expect(within(screen.getByTestId('content-slot')).getByTestId('label-mates')).toHaveClass('lg:hidden')
     })
 
+    it('prints the state on two cities that share a name, and links each by its own scene page', () => {
+      mockUseLabelProfile.mockReturnValue({
+        data: {
+          ...PROFILE,
+          based_in: [
+            { city: 'Portland', state: 'ME', artist_count: 4 },
+            { slug: 'phoenix-az', city: 'Phoenix', state: 'AZ', artist_count: 3 },
+            { slug: 'portland-or', city: 'Portland', state: 'OR', artist_count: 2 },
+          ],
+        },
+      })
+      mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
+      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+      for (const place of [screen.getByTestId('header-slot'), screen.getByTestId('label-about')]) {
+        expect(within(place).getByText('Artists based in').nextElementSibling).toHaveTextContent(
+          'Portland, ME · Phoenix · Portland, OR'
+        )
+        expect(factLinks(place, 'Artists based in')).toEqual([
+          ['Phoenix', '/scenes/phoenix-az'],
+          ['Portland, OR', '/scenes/portland-or'],
+        ])
+      }
+    })
+
     it("lets the label's own genre tags replace the roster's", () => {
       mockUseLabelProfile.mockReturnValue({ data: PROFILE })
       mockUseEntityTags.mockReturnValue({ data: { tags: [tag(1, 'grunge', 0.4)] } })

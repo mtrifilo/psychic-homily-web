@@ -12628,7 +12628,7 @@ export interface components {
             slug: string;
         };
         LabelProfile: {
-            /** @description Home cities of the roster with at least 2 roster artists, most artists first, at most 3. A US metro counts as its principal city. No city name is listed twice. */
+            /** @description Home cities of the roster with at least 2 roster artists, most artists first, at most 3. A US metro counts as its principal city. Two cities can share a name when their states differ; at most one of them has no state. */
             based_in: components["schemas"]["LabelBasedInCity"][] | null;
             /** @description Radio stations with at least 2 plays of the label, most plays first, at most 3 */
             heard_on: components["schemas"]["LabelHeardOnStation"][] | null;

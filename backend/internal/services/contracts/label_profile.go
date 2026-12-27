@@ -41,7 +41,7 @@ const (
 // label does not put its artist on the roster. No list is ever nil.
 type LabelProfile struct {
 	Sound          []LabelSoundTag       `json:"sound" doc:"Genre tags carried by at least 2 roster artists, most artists first, at most 5. Empty when the label has a genre tag of its own: its own tags replace these."`
-	BasedIn        []LabelBasedInCity    `json:"based_in" doc:"Home cities of the roster with at least 2 roster artists, most artists first, at most 3. A US metro counts as its principal city. No city name is listed twice."`
+	BasedIn        []LabelBasedInCity    `json:"based_in" doc:"Home cities of the roster with at least 2 roster artists, most artists first, at most 3. A US metro counts as its principal city. Two cities can share a name when their states differ; at most one of them has no state."`
 	HeardOn        []LabelHeardOnStation `json:"heard_on" doc:"Radio stations with at least 2 plays of the label, most plays first, at most 3"`
 	LabelMates     []LabelMate           `json:"label_mates" doc:"Other labels sharing at least 2 roster artists with this one, most shared first, at most 100"`
 	LabelMateTotal int                   `json:"label_mate_total" doc:"How many labels share at least 2 roster artists with this one, including any past the label_mates cap" example:"7"`

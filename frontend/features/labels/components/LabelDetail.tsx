@@ -36,6 +36,7 @@ import {
 import {
   LABEL_ALERT_ACTIVE_LABEL,
   LABEL_ALERT_LABEL,
+  basedInName,
   missingFactsSentence,
   missingLabelFacts,
   pluralize,
@@ -126,10 +127,10 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
       },
       {
         label: 'Artists based in',
-        // The read lists no city name twice, so the name is a key.
-        values: (profile?.based_in ?? []).map(place => ({
-          key: place.city,
-          name: place.city,
+        // Cities that share a name differ in state, so the two are a key.
+        values: (profile?.based_in ?? []).map((place, _index, places) => ({
+          key: `${place.city}|${place.state ?? ''}`,
+          name: basedInName(place, places),
           href: place.slug ? `/scenes/${place.slug}` : undefined,
         })),
       },

@@ -335,9 +335,11 @@ func compareLabelCities(a, b labelCity) int {
 // serves a page scoped to that city alone, so until those rooms are backfilled
 // the count can include suburb artists its scene roster leaves out.
 //
-// No city name is listed twice, since the page prints the name alone. The city
-// with more artists keeps it, except that a scene city takes it from a nameOnly
-// one, which may be the same place.
+// The page tells cities with one name apart by state, so two of them are listed
+// only when their states differ; of two that would print the same, the one with
+// more artists is listed. A nameOnly city may be the same place as any city with
+// its name, so it is never listed beside one: the first of them is listed,
+// except that a scene city takes the place of a nameOnly one.
 //
 // A failed scene lookup is logged and ends the list with the cities found so
 // far: whether that city links is not known, and a struggling database is not
@@ -358,29 +360,42 @@ func (s *LabelService) labelBasedIn(labelID uint) ([]contracts.LabelBasedInCity,
 		from labelCity
 		city contracts.LabelBasedInCity
 	}
+	links := map[labelCity]*contracts.SceneLinkResponse{}
 	listed := []listing{}
-	for _, c := range candidates {
-		if len(listed) == contracts.LabelProfileMaxBasedIn {
-			break
-		}
-		same := slices.IndexFunc(listed, func(l listing) bool { return placeKey(l.from.name) == placeKey(c.name) })
-		if same >= 0 && !listed[same].from.nameOnly() {
+	for i := 0; i < len(candidates) && len(listed) < contracts.LabelProfileMaxBasedIn; i++ {
+		c := candidates[i]
+		if slices.ContainsFunc(listed, func(l listing) bool {
+			return placeKey(l.from.name) == placeKey(c.name) &&
+				(c.nameOnly() || (!l.from.nameOnly() && l.from.state == c.state))
+		}) {
 			continue
 		}
-		// Answers nil without a query for a city with no US state.
-		link, err := servedSceneLink(s.db, g, sceneLinkPlace{City: c.name, State: c.state})
-		if err != nil {
-			slog.Warn("label_profile_scene_lookup_failed", "label_id", labelID, "city", c.name, "state", c.state, "error", err)
-			break
+		link, known := links[c]
+		if !known {
+			// Answers nil without a query for a city with no US state.
+			var err error
+			link, err = servedSceneLink(s.db, g, sceneLinkPlace{City: c.name, State: c.state})
+			if err != nil {
+				slog.Warn("label_profile_scene_lookup_failed", "label_id", labelID, "city", c.name, "state", c.state, "error", err)
+				break
+			}
+			links[c] = link
 		}
 		if link != nil && slices.ContainsFunc(listed, func(l listing) bool { return l.city.Slug == link.Slug }) {
 			continue
 		}
-		if same >= 0 {
+		if same := slices.IndexFunc(listed, func(l listing) bool {
+			return l.from.nameOnly() && placeKey(l.from.name) == placeKey(c.name)
+		}); same >= 0 {
 			if link == nil {
 				continue
 			}
-			listed = slices.Delete(listed, same, same+1)
+			// Start over without the nameOnly city: it also kept out any plain
+			// city with its name that comes before this one.
+			dropped := listed[same].from
+			candidates = slices.DeleteFunc(candidates, func(o labelCity) bool { return o == dropped })
+			listed, i = listed[:0], -1
+			continue
 		}
 		city := contracts.LabelBasedInCity{City: c.name, State: c.state, ArtistCount: c.artists}
 		if link != nil {

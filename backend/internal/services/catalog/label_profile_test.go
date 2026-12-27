@@ -132,13 +132,17 @@ type countingLogger struct {
 func (l countingLogger) Trace(context.Context, time.Time, func() (string, int64), error) { *l.n++ }
 
 // basedInSummary prints a city with a scene page by its slug and any other by
-// its name in quotes.
+// its name, and its state if it has one, in quotes.
 func basedInSummary(p *contracts.LabelProfile) []string {
 	out := []string{}
 	for _, c := range p.BasedIn {
 		place := c.Slug
 		if place == "" {
-			place = strconv.Quote(c.City)
+			place = c.City
+			if c.State != "" {
+				place += ", " + c.State
+			}
+			place = strconv.Quote(place)
 		}
 		out = append(out, fmt.Sprintf("%s=%d", place, c.ArtistCount))
 	}
@@ -322,7 +326,7 @@ func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_MetroWithNoScenePageI
 	suite.signedIn(label.ID, 2, "Denver", "CO")
 
 	p := suite.profile(label.ID)
-	suite.Equal([]string{`"Chicago"=5`, "phoenix-az=4", "seattle-wa=3"}, basedInSummary(p))
+	suite.Equal([]string{`"Chicago, IL"=5`, "phoenix-az=4", "seattle-wa=3"}, basedInSummary(p))
 	suite.Equal("IL", p.BasedIn[0].State)
 }
 
@@ -354,7 +358,7 @@ func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_RoomsSplitAcrossGroup
 	suite.scene("Chicago", "IL")
 	suite.signedIn(label.ID, 2, "Chicago", "IL")
 
-	suite.Equal([]string{`"Phoenix"=3`, "chicago-il=2"}, basedInSummary(suite.profile(label.ID)))
+	suite.Equal([]string{`"Phoenix, AZ"=3`, "chicago-il=2"}, basedInSummary(suite.profile(label.ID)))
 }
 
 func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_ArtistsWithNoCityCountNowhere() {
@@ -451,7 +455,7 @@ func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_StoredCities() {
 		{"plain and linked cities share the cap", []rows{
 			{5, "London", "", "UK"}, {4, "Bristol", "", "UK"}, {3, "Glasgow", "", "UK"}, {2, "Phoenix", "AZ", ""},
 		}, []string{`"London"=5`, `"Bristol"=4`, `"Glasgow"=3`}},
-		{"a US city outside every metro", []rows{{2, "Alpine", "TX", ""}}, []string{`"Alpine"=2`}},
+		{"a US city outside every metro", []rows{{2, "Alpine", "TX", ""}}, []string{`"Alpine, TX"=2`}},
 		{"a US city outside every metro with a scene page", []rows{{2, "Marfa", "TX", ""}}, []string{"marfa-tx=2"}},
 
 		{"a blank country joins the one country named", []rows{
@@ -472,12 +476,12 @@ func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_StoredCities() {
 		}, []string{`"London"=2`}},
 		{"a country the geocoder does not know is still a country", []rows{
 			{3, "Portland", "", "Christiania"}, {2, "Portland", "OR", ""},
-		}, []string{`"Portland"=3`}},
+		}, []string{`"Portland"=3`, "portland-or=2"}},
 		{"a script the geocoder does not fold", []rows{{2, "東京", "", "Japan"}, {1, "大阪", "", "Japan"}}, []string{`"東京"=2`}},
 
 		{"one US place with and without its country", []rows{
 			{1, "Los Angeles", "", "United States"}, {1, "Los Angeles", "", ""},
-		}, []string{`"Los Angeles"=2`}},
+		}, []string{`"Los Angeles, CA"=2`}},
 		{"a bare US name that is one place links", []rows{{2, "Seattle", "", ""}}, []string{"seattle-wa=2"}},
 		{"a spelled-out US state is the state", []rows{
 			{1, "Portland", "Oregon", ""}, {1, "Portland", "Oregon", "United States"},
@@ -490,7 +494,7 @@ func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_StoredCities() {
 		}, []string{`"Berlin"=2`, `"Regina"=2`}},
 		{"a state that is a country's name is the country", []rows{
 			{2, "Portland", "England", ""}, {1, "Portland", "UK", "United Kingdom"}, {2, "Portland", "OR", ""},
-		}, []string{`"Portland"=3`}},
+		}, []string{`"Portland"=3`, "portland-or=2"}},
 		{"a province code names its country", []rows{
 			{1, "London", "ON", ""}, {1, "London", "", "United Kingdom"},
 		}, []string{}},
@@ -519,12 +523,27 @@ func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_StoredCities() {
 		{"a bare US name does not join a stated one", []rows{
 			{1, "Alpine", "TX", ""}, {1, "Alpine", "", "United States"},
 		}, []string{}},
-		{"two places with one name are listed once", []rows{
+		{"one name in two states, one of them with a scene page", []rows{
+			{3, "Portland", "ME", ""}, {2, "Portland", "OR", ""},
+		}, []string{`"Portland, ME"=3`, "portland-or=2"}},
+		{"one name in two states past the cap", []rows{
+			{5, "London", "", "UK"}, {4, "Portland", "ME", ""}, {3, "Phoenix", "AZ", ""}, {2, "Portland", "OR", ""},
+		}, []string{`"London"=5`, `"Portland, ME"=4`, "phoenix-az=3"}},
+		{"one name abroad and in a state", []rows{
+			{3, "London", "", "United Kingdom"}, {2, "London", "KY", ""},
+		}, []string{`"London"=3`, `"London, KY"=2`}},
+		{"one name in two countries abroad is listed once", []rows{
 			{3, "London", "", "United Kingdom"}, {2, "London", "ON", "Canada"}, {2, "Phoenix", "AZ", ""},
 		}, []string{`"London"=3`, "phoenix-az=2"}},
-		{"a scene city does not take the name of a city abroad", []rows{
-			{3, "Portland", "", "Jamaica"}, {2, "Portland", "OR", ""},
+		{"a bare name is not listed beside a city with no scene page", []rows{
+			{3, "Portland", "ME", ""}, {2, "Portland", "", ""},
+		}, []string{`"Portland, ME"=3`}},
+		{"nor a city with no scene page beside a bare name", []rows{
+			{3, "Portland", "", ""}, {2, "Portland", "ME", ""},
 		}, []string{`"Portland"=3`}},
+		{"a bare name gives way to every fuller city once one links", []rows{
+			{4, "Portland", "", ""}, {3, "Portland", "ME", ""}, {2, "Portland", "OR", ""}, {2, "Phoenix", "AZ", ""},
+		}, []string{`"Portland, ME"=3`, "phoenix-az=2", "portland-or=2"}},
 
 		{"a stored country outranks a state code", []rows{
 			{2, "Marfa", "TX", "Australia"},
