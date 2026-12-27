@@ -47,7 +47,7 @@ Changed sources stay at the top of the stale list until they are refreshed, and 
 For each of those sources:
 
 1. **Run matching workflow.** Read the stored recipe first (`sources show <venue|label> <id>`) and fetch the way it says instead of working it out again:
-   - venue → [venue-events.md](venue-events.md). A Cloudflare challenge page (`Just a moment...`) is a stop: no browser and no refresh stamp. Use the venue row's fallback feed if it names one, else record the failure as in step 2 (unless the run already did).
+   - venue → [venue-events.md](venue-events.md). A Cloudflare challenge page (`Just a moment...`) is a stop: no browser. If the venue row names a fallback feed, import from it and stamp as in step 2; else do not stamp, and record the failure (unless the run already did).
    - label → [label-roster.md](label-roster.md)
    Dry-run + QA scans, OK, `--confirm` (idempotent). For a failed venue, deal with the failed check first. If the recipe is the cause, fix it (`sources recipe`), rerun `sources run venue <id> --json` until it reports changed or unchanged with a `content_hash`, and only then import. If a recipe cannot fix it (the feed is down or truncated, or the venue check names another venue), leave it: the failure is recorded, the source drops out after `--max-failures` runs, and it does not block the next run. Report a venue check that names another venue to the owner. Never import while the venue check fails: the import would match a different venue by name.
 2. **Stamp refresh**, only once the import in step 1 succeeded:
