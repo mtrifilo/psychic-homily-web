@@ -133,9 +133,9 @@ type TagListItem struct {
 }
 
 // TagSearchResult pairs a tag with any alias (on that tag) that matched the
-// search query. MatchedAlias is empty when the query matched the tag's name
-// directly, or when both the name and an alias matched (name match takes
-// precedence so the canonical form is surfaced without extra noise).
+// search query. MatchedAlias is empty when the name matched at least as closely
+// as any alias: an alias that is the query is reported even when the name
+// contains the query, and is not reported when the name is the query too.
 type TagSearchResult struct {
 	Tag          catalogm.Tag
 	MatchedAlias string
