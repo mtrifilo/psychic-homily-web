@@ -220,11 +220,12 @@ func newLabelPlace(g geo.Geocoder, r labelRosterPlaceRow) labelPlace {
 
 // labelCities counts the roster's home cities, in no order.
 //
-// An artist's metro is artists.metro. A roster artist whose metro is NULL, or a
-// code the dataset does not hold, is resolved with geo.MetroPointer, the rule that writes artists.metro, so a row
-// the metro backfill has not reached yet still counts where the scene roster
-// already counts it. MetroPointer places a bare US city name only when the name
-// is one place; this never guesses further.
+// An artist's metro is artists.metro. Where that is NULL, or a code the dataset
+// does not hold, geo.MetroPointer places the normalised row, so an artist the
+// metro backfill has not reached yet still counts. The scene roster matches a
+// NULL metro by two-letter state alone, so a spelled-out state or an unknown
+// code can count here and be missing there. MetroPointer places a bare US city
+// name only when the name is one place; this never guesses further.
 //
 // An artist with no metro counts toward the stored city. Such a row with no
 // country takes the country the roster's other rows with that city name agree
