@@ -23,12 +23,39 @@ var (
 	labelTypeTable            = table{name: "label_type", columns: 6}
 	artistCreditTable         = table{name: "artist_credit", columns: 7}
 	artistCreditNameTable     = table{name: "artist_credit_name", columns: 5}
+
+	artistAliasTable = table{name: "artist_alias", columns: 16}
+	areaTable        = table{name: "area", columns: 14}
+	areaTypeTable    = table{name: "area_type", columns: 6}
+	areaAreaTable    = table{name: "l_area_area", columns: 9}
+	artistURLTable   = table{name: "l_artist_url", columns: 9}
+	urlTable         = table{name: "url", columns: 5}
 )
 
 const (
-	artistID   = 0
-	artistGID  = 1
-	artistName = 2
+	artistID        = 0
+	artistGID       = 1
+	artistName      = 2
+	artistEndYear   = 7
+	artistArea      = 11
+	artistComment   = 13
+	artistEnded     = 16
+	artistBeginArea = 17
+
+	artistAliasArtist = 1
+	artistAliasName   = 2
+
+	areaID   = 0
+	areaName = 2
+	areaType = 3
+
+	// The tables that link two entities have these in common.
+	pairLink    = 1
+	pairEntity0 = 2
+	pairEntity1 = 3
+
+	urlID   = 0
+	urlText = 2
 
 	artistRedirectGID   = 0
 	artistRedirectNewID = 1
@@ -41,8 +68,9 @@ const (
 	linkType  = 1
 	linkEnded = 10
 
-	linkTypeID  = 0
-	linkTypeGID = 3
+	linkTypeID   = 0
+	linkTypeGID  = 3
+	linkTypeName = 6
 
 	releaseGroupID  = 0
 	releaseGroupGID = 1
