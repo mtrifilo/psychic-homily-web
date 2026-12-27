@@ -31,7 +31,9 @@ permissions:
 # replaced run ends as `cancelled` without starting a job: it is no verdict on
 # its commit, neither red nor green. The next run that completes covers its
 # changes. Anything that reads main's runs must skip a cancelled one and use a
-# run that finished.
+# run that finished. A job that hangs holds back every later main run until
+# its own `timeout-minutes` ends it, so a job without one can block main for
+# GitHub's default of 6 hours.
 #
 # A re-run gets a group of its own commit SHA. In the shared group, re-running
 # an older commit would replace the newest commit's waiting run.
@@ -57,6 +59,7 @@ jobs:
   migration-lint:
     name: Migration Lint
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -228,6 +231,7 @@ jobs:
   migration-reversibility:
     name: Migration Reversibility
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:18
@@ -451,6 +455,7 @@ jobs:
   backend-lint:
     name: Backend Lint
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -478,6 +483,7 @@ jobs:
   mocks-gen-check:
     name: Mocks Generator Drift
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -515,6 +521,7 @@ jobs:
   api-types-check:
     name: API Types Drift
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -576,6 +583,7 @@ jobs:
     name: Frontend Unit Shard ${{ matrix.shardIndex }}/${{ matrix.shardTotal }}
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     strategy:
       # One shard's failure must not cancel the others: a green sibling is how
       # you tell "this shard's tests broke" from "the whole suite is broken".
@@ -624,6 +632,7 @@ jobs:
   frontend-unit-tests:
     name: Frontend Unit Tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     needs: [frontend-unit-shards]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     # No checkout, no install, no API call, so no scope. Safe on a status
@@ -648,6 +657,7 @@ jobs:
   frontend-lint:
     name: Frontend Lint
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -670,6 +680,7 @@ jobs:
   frontend-typecheck:
     name: Frontend Typecheck
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -1010,11 +1021,12 @@ jobs:
     # aggregates one cancelled shard). Every job that carries a
     # `timeout-minutes` of its own needs that form, because a cap kill
     # resolves to 'cancelled', not 'failure'. 'skipped' is not a reachable
-    # false positive for any of them: graph-layout-tests has neither
-    # `needs:` nor an `if:`, backend-tests and e2e-tests have no needs and share
-    # this job's push+main gate, and e2e-report skips only under the same
-    # `!cancelled()` guard this job carries, so the two skip together. Scoped to main-branch pushes.
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && (needs.migration-lint.result == 'failure' || needs.migration-reversibility.result == 'failure' || needs.backend-tests.result != 'success' || needs.graph-layout-tests.result != 'success' || needs.backend-lint.result == 'failure' || needs.mocks-gen-check.result == 'failure' || needs.api-types-check.result == 'failure' || needs.frontend-unit-tests.result == 'failure' || needs.frontend-lint.result == 'failure' || needs.frontend-typecheck.result == 'failure' || needs.cli-tests.result == 'failure' || needs.e2e-tests.result != 'success' || needs.e2e-report.result != 'success') }}
+    # false positive for any of them: backend-tests and e2e-tests have no needs
+    # and share this job's push+main gate; frontend-unit-tests and e2e-report
+    # skip only under the same `!cancelled()` guard this job carries, so they
+    # skip together with it; the rest have neither `needs:` nor an `if:`.
+    # Scoped to main-branch pushes.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && (needs.migration-lint.result != 'success' || needs.migration-reversibility.result != 'success' || needs.backend-tests.result != 'success' || needs.graph-layout-tests.result != 'success' || needs.backend-lint.result != 'success' || needs.mocks-gen-check.result != 'success' || needs.api-types-check.result != 'success' || needs.frontend-unit-tests.result != 'success' || needs.frontend-lint.result != 'success' || needs.frontend-typecheck.result != 'success' || needs.cli-tests.result != 'success' || needs.e2e-tests.result != 'success' || needs.e2e-report.result != 'success') }}
     needs:
       - migration-lint
       - migration-reversibility
