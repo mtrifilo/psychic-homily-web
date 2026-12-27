@@ -35,7 +35,7 @@
  * The lat/long is the visitor's OWN coarse location, echoed only back to that
  * visitor through the `private, no-store` route, so there is no cross-visitor
  * exposure. The privacy policy (sections 2.3 and 3) discloses the location
- * lookup; it does not name the Atlas use.
+ * lookup and names the Atlas use.
  *
  * `decodeGeoHeaders` is pure (takes a `Headers`-like object) and imports no
  * server-only API, so it is safe to call from the edge route handler.

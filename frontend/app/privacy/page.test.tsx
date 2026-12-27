@@ -28,7 +28,7 @@ describe('PrivacyPolicyPage (app/privacy)', () => {
     render(<PrivacyPolicyPage />)
     expect(
       screen.getByText(
-        `Last Updated: December 23, 2026 | Effective: ${longDate(CURRENT_PRIVACY_VERSION)}`
+        `Last Updated: December 26, 2026 | Effective: ${longDate(CURRENT_PRIVACY_VERSION)}`
       )
     ).toBeInTheDocument()
   })
@@ -40,6 +40,18 @@ describe('PrivacyPolicyPage (app/privacy)', () => {
     )
     expect(screen.getByText('Personalization:').closest('li')).toHaveTextContent(
       "to list shows near you first on a label's page"
+    )
+  })
+
+  it('names the Atlas among the pages and uses of the approximate location', () => {
+    render(<PrivacyPolicyPage />)
+    const location = screen.getByText('Approximate Location:').closest('li')
+    expect(location).toHaveTextContent(
+      "the knowledge-graph page, the Atlas, or a record label's page, the hosting platform (Vercel) infers"
+    )
+    expect(location).toHaveTextContent('to open the Atlas map near you')
+    expect(screen.getByText('Personalization:').closest('li')).toHaveTextContent(
+      'to open the Atlas map near you'
     )
   })
 
