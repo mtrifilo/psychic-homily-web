@@ -49,8 +49,10 @@ func (s *TagMergeIntegrationSuite) followRows() []engagementm.UserBookmark {
 func (s *TagMergeIntegrationSuite) TestMerge_FollowersFollowTheKeptTag() {
 	source, target := s.createTag("shoe-gaze"), s.createTag("shoegaze")
 	onlySource, both, onlyTarget := s.createUser("only-source"), s.createUser("both"), s.createUser("only-target")
+	second := s.createUser("second-only-source")
 
 	moved := s.follow(onlySource.ID, engagementm.BookmarkEntityTag, source.ID)
+	alsoMoved := s.follow(second.ID, engagementm.BookmarkEntityTag, source.ID)
 	s.follow(both.ID, engagementm.BookmarkEntityTag, source.ID)
 	kept := s.follow(both.ID, engagementm.BookmarkEntityTag, target.ID)
 	untouched := s.follow(onlyTarget.ID, engagementm.BookmarkEntityTag, target.ID)
@@ -65,8 +67,26 @@ func (s *TagMergeIntegrationSuite) TestMerge_FollowersFollowTheKeptTag() {
 		got[row.ID] = row.EntityID
 	}
 	s.Equal(map[uint]uint{
-		moved: target.ID, kept: target.ID, untouched: target.ID, artistFollow: source.ID,
+		moved: target.ID, alsoMoved: target.ID, kept: target.ID, untouched: target.ID, artistFollow: source.ID,
 	}, got, "one follow of the kept tag each, and the artist follow is not a tag's")
+
+	var meta struct {
+		MovedFollows   int64 `json:"moved_follows"`
+		SkippedFollows int64 `json:"skipped_follows"`
+	}
+	s.readMergeAudit(target.ID, &meta)
+	s.Equal(int64(2), meta.MovedFollows)
+	s.Equal(int64(1), meta.SkippedFollows)
+}
+
+// readMergeAudit waits for the audit entry, which is written after the merge
+// returns, and decodes its metadata into meta.
+func (s *TagMergeIntegrationSuite) readMergeAudit(targetID uint, meta any) {
+	var log adminm.AuditLog
+	s.Require().Eventually(func() bool {
+		return s.db.Where("action = ? AND entity_id = ?", AuditActionMergeTags, targetID).First(&log).Error == nil
+	}, 2*time.Second, 25*time.Millisecond)
+	s.Require().NoError(json.Unmarshal(*log.Metadata, meta))
 }
 
 func (s *TagMergeIntegrationSuite) TestMerge_FiltersNameTheKeptTag() {
@@ -118,15 +138,11 @@ func (s *TagMergeIntegrationSuite) TestMerge_FiltersNameTheKeptTag() {
 		s.Equal(tc.wantExclude, got.ExcludeTagIDs, "%s: exclude_tag_ids", tc.name)
 	}
 
-	var log adminm.AuditLog
-	s.Require().Eventually(func() bool {
-		return s.db.Where("action = ? AND entity_id = ?", AuditActionMergeTags, target.ID).First(&log).Error == nil
-	}, 2*time.Second, 25*time.Millisecond)
 	var meta struct {
 		UpdatedFilters      int64  `json:"updated_filters"`
 		UnresolvedFilterIDs []uint `json:"unresolved_filter_ids"`
 	}
-	s.Require().NoError(json.Unmarshal(*log.Metadata, &meta))
+	s.readMergeAudit(target.ID, &meta)
 	s.Equal(int64(6), meta.UpdatedFilters)
 	s.Equal(unresolved, meta.UnresolvedFilterIDs)
 }
@@ -174,10 +190,11 @@ func (s *TagMergeIntegrationSuite) TestMerge_SourceAliasSpelledLikeTheTargetIsDr
 	s.Equal("dream pop", aliases[0].Alias)
 }
 
-// The merge has to decide what happens to every column that names a tag. A
-// foreign key that CASCADES loses its rows with no error, and a bare id column
-// keeps a dead id with no error.
-func (s *TagMergeIntegrationSuite) TestTagReferenceColumnsAreAllAccountedFor() {
+// The merge has to decide what happens to every column that holds only tag ids.
+// A foreign key that CASCADES loses its rows with no error, and a bare id column
+// keeps a dead id with no error. References by entity_type are not covered here;
+// see tagEntityRefs.
+func (s *TagMergeIntegrationSuite) TestTagIDColumnsAreAllAccountedFor() {
 	var constrained, unconstrained []string
 	s.Require().NoError(s.db.Raw(`
 		SELECT c.conrelid::regclass || '.' || a.attname

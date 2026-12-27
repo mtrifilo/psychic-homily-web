@@ -21,9 +21,10 @@ import (
 
 // tagEntityRefs is the part of the polymorphic inventory a tag merge moves.
 //
-// The other tables that can name a tag by entity_type are not moved: audit_logs
-// records which tag an admin acted on, and page_refresh_queue holds facts about
-// a change (entityChangeFactTables). No writer stores a tag in the rest.
+// audit_logs also names tags and is not moved: it records which tag an admin
+// acted on. No writer stores a tag in the rest of the inventory, and no test
+// watches for one that starts to: a table that begins to accept tags belongs
+// here.
 var tagEntityRefs = []entityRef{formerSlugRef, userBookmarkRef}
 
 // tagFKColumns is every column holding a foreign key to tags.id, spelled
@@ -292,7 +293,9 @@ func (s *TagService) MergeTags(sourceID, targetID uint, actorUserID uint) (*cont
 		if err != nil {
 			return err
 		}
-		audit.movedFollows = refsMoved[userBookmarkRef.table]
+		if audit.movedFollows, err = movedCount(refsMoved, userBookmarkRef.table); err != nil {
+			return err
+		}
 		audit.skippedFollows = refsDropped[userBookmarkRef.table]
 
 		// 6. Notification filters.

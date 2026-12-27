@@ -27,6 +27,8 @@ interface APITag {
   slug: string;
   category: string;
   usage_count?: number;
+  /** The alias the search matched, when the tag's own name did not. */
+  matched_via_alias?: string;
 }
 
 /**
@@ -183,10 +185,19 @@ export class TagResolver {
       };
     }
 
-    // Check for fuzzy matches (similar but not exact)
-    const fuzzyMatch = searchResults.find(
-      (t) => similarityScore(t.name, tag.name) >= 0.7,
+    // An alias, such as the old name of a renamed or merged tag, means its tag.
+    // It has to be caught here: POST /tags does not look at aliases and would
+    // create a second tag under that name.
+    const aliasMatch = searchResults.find(
+      (t) =>
+        t.matched_via_alias !== undefined &&
+        normalizeForComparison(t.matched_via_alias) === normalizedInput,
     );
+
+    // Otherwise a name that is similar but not exact
+    const fuzzyMatch =
+      aliasMatch ??
+      searchResults.find((t) => similarityScore(t.name, tag.name) >= 0.7);
 
     if (fuzzyMatch) {
       return {

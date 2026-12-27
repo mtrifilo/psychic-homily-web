@@ -253,9 +253,6 @@ func (s *VenueService) mergeVenues(canonicalID, mergeFromID uint, opts mergeOpti
 		if err := reassignConfirmations(tx, canonicalID, mergeFromID, result); err != nil {
 			return err
 		}
-		if err := reassignNotificationFilters(tx, canonicalID, mergeFromID, result); err != nil {
-			return err
-		}
 		if err := reassignVenueRevisions(tx, canonicalID, mergeFrom, result); err != nil {
 			return err
 		}
@@ -263,6 +260,11 @@ func (s *VenueService) mergeVenues(canonicalID, mergeFromID uint, opts mergeOpti
 			return err
 		}
 		if err := reassignEntityRefs(tx, canonicalID, mergeFromID, result); err != nil {
+			return err
+		}
+		// After the entity refs, the order the artist and tag merges lock these
+		// tables in, so two merges cannot each hold what the other waits for.
+		if err := reassignNotificationFilters(tx, canonicalID, mergeFromID, result); err != nil {
 			return err
 		}
 		if err := reassignVenueAlertRows(tx, canonicalID, mergeFromID, result); err != nil {

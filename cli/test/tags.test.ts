@@ -166,4 +166,35 @@ describe("TagResolver.applyToEntity", () => {
       },
     ]);
   });
+
+  test("applies the renamed tag for its old name and creates nothing", async () => {
+    const posts: Array<{ path: string; body: unknown }> = [];
+    const client = {
+      get: async () => ({
+        tags: [
+          { id: 3, name: "shoe gazer", category: "genre" },
+          {
+            id: 7,
+            name: "dream pop",
+            category: "genre",
+            matched_via_alias: "Shoe Gaze",
+          },
+        ],
+      }),
+      post: async (path: string, body: unknown) => {
+        posts.push({ path, body });
+        return {};
+      },
+    } as unknown as ConstructorParameters<typeof TagResolver>[0];
+    const resolver = new TagResolver(client);
+    const tags = [{ name: "shoe gaze", category: "genre" }];
+
+    const [resolved] = await resolver.resolveAll(tags);
+    await resolver.applyToEntity("artist", 1, tags);
+
+    expect(resolved).toMatchObject({ id: 7, status: "fuzzy_match" });
+    expect(posts).toEqual([
+      { path: "/entities/artist/1/tags", body: { tag_id: 7 } },
+    ]);
+  });
 });

@@ -17,8 +17,9 @@ func filterIDsHoldSQL(column, bind string) string {
 // repointedFilterIDsSQL is the bigint[] column with @merged replaced by @kept,
 // each id held once and in its first position.
 //
-// A column without @merged is returned as it is. NULL must stay NULL: it means
-// "any", while an empty array matches nothing.
+// A column without @merged is returned as it is. NULL must stay NULL: in the
+// columns a filter includes by, NULL matches any show and an empty array
+// matches none.
 //
 // column is a literal in the calling code.
 func repointedFilterIDsSQL(column string) string {
@@ -57,6 +58,9 @@ func repointFilterIDs(tx *gorm.DB, column string, keptID, mergedID uint) (int64,
 // include and exclude the same tag, and no rule here can tell which half its
 // owner still means. It keeps the merged tag's id, so what it asked for can
 // still be read from it.
+//
+// A filter's name is its owner's text and is not changed, so one made by "Notify
+// me" on the merged tag keeps that tag's name.
 //
 // Both columns are written by one statement. Written one after the other, a
 // filter with the merged tag on both sides would look unresolved to the second.

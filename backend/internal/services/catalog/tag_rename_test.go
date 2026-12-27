@@ -2,6 +2,7 @@ package catalog
 
 import (
 	catalogm "psychic-homily-backend/internal/models/catalog"
+	"psychic-homily-backend/internal/testutil"
 )
 
 // noTagLinks leaves every link column alone in an UpdateTag call.
@@ -96,4 +97,20 @@ func (suite *TagServiceIntegrationTestSuite) TestRenameTag_OldNameTakenByANewTag
 	applied, err := suite.tagService.AddTagToEntity(0, "shoegaze", "artist", artistID, user.ID, "")
 	suite.Require().NoError(err)
 	suite.Equal(taker.ID, applied.TagID)
+}
+
+// A rename that cannot store the old name does not happen: nothing else keeps
+// that name.
+func (suite *TagServiceIntegrationTestSuite) TestRenameTag_FailedAliasUndoesTheRename() {
+	tag := suite.createTag("original", "genre")
+	testutil.FailInserts(suite.T(), suite.db, "tag_aliases")
+
+	name := "renamed"
+	_, err := suite.tagService.UpdateTag(tag.ID, &name, nil, nil, nil, nil, noTagLinks)
+	suite.Require().ErrorContains(err, testutil.FailedInsertMessage)
+
+	found, err := suite.tagService.GetTag(tag.ID)
+	suite.Require().NoError(err)
+	suite.Equal("original", found.Name)
+	suite.Equal(tag.Slug, found.Slug)
 }
