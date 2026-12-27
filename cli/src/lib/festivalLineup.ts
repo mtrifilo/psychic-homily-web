@@ -149,7 +149,12 @@ export function isCalendarDate(value: string): boolean {
 /** The most characters the API takes for a source URL. */
 const SOURCE_MAX_LENGTH = 2048;
 
-/** What keeps `value` from being a cancellation's source, or null. */
+/**
+ * What keeps `value` from being a cancellation's source, or null. Refuses at
+ * least what the API's ValidateHTTPURL (backend/internal/utils/url.go) does,
+ * which reads URLs more strictly than `URL`: a source refused only by the API
+ * fails after a replace has removed the stored lineup.
+ */
 export function cancellationSourceProblem(value: unknown): string | null {
   if (typeof value !== "string" || !value.trim()) {
     return "a cancellation needs the URL of the page that says so";
@@ -158,9 +163,18 @@ export function cancellationSourceProblem(value: unknown): string | null {
   if (source.length > SOURCE_MAX_LENGTH) {
     return `a cancellation source can have ${SOURCE_MAX_LENGTH} characters at most`;
   }
-  // The scheme is checked as written: URL would also read "https:example.com".
-  if (!/^https?:\/\/[^/]/i.test(source) || !URL.canParse(source)) {
-    return `a cancellation source must be a full http or https URL, got "${source}"`;
+  const beforeFragment = source.split("#", 1)[0];
+  const path = beforeFragment.split("?", 1)[0];
+  const fragment = source.slice(beforeFragment.length);
+  if (
+    // As written, because URL would also read "https:example.com". A name and a
+    // port at most: no user or password, which can dress up another site.
+    !/^https?:\/\/[\p{L}\p{M}\p{N}._-]+(:\d+)?([/?#]|$)/iu.test(source) ||
+    /[\s\\\u0000-\u001f\u007f-\u009f]/.test(source) ||
+    /%(?![0-9a-f]{2})/i.test(path + fragment) ||
+    !URL.canParse(source)
+  ) {
+    return `a cancellation source must be a full http or https URL, got ${JSON.stringify(source)}`;
   }
   return null;
 }

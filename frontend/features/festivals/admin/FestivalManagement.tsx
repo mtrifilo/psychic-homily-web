@@ -1204,13 +1204,13 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
                   <span className="text-xs text-muted-foreground">
                     #{artist.position}
                   </span>
+                </div>
+                <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5">
                   {artist.cancelled_source_url && (
                     <Badge variant="destructive" className="text-xs flex-shrink-0">
                       Cancelled
                     </Badge>
                   )}
-                </div>
-                <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5">
                   {artist.day_date && <span>{artist.day_date}</span>}
                   {artist.stage && <span>{artist.stage}</span>}
                   {artist.set_time && <span>{artist.set_time.slice(0, 5)}</span>}

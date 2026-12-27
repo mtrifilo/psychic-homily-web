@@ -207,7 +207,8 @@ link.** Comedians, visual artists, speakers and the like go in the festival's
 
 **A cancellation needs a cited source and is never inferred.** Mark an act, a day
 or a whole edition only when a page says in words that it was cancelled, with that
-page's full `http(s)` URL as the source. An act missing from a later poster, a
+page's full `http(s)` URL as the source. Open the page and read it there first: a
+URL printed on a poster or in a post is a claim, not a source. An act missing from a later poster, a
 crossed-out name or an old date is not a cancellation. With no page to cite, add
 no mark and tell the person.
 
@@ -221,7 +222,8 @@ no mark and tell the person.
 
 - **An act** stays in its place in `artists`, with `cancelled_source_url`. An act
   that filled the place is listed as any other act.
-- **A day** goes in `cancelled_days`. Do not mark that day's acts one by one.
+- **A day** goes in `cancelled_days`. Do not mark that day's acts one by one. When
+  every day was cancelled, or the festival lasts one day, mark the edition instead.
 - **A whole edition** gets `"status": "cancelled"` and `cancelled_source_url` on
   the festival. The CLI refuses one without the other.
 - Leaving a mark out of a later batch never removes a stored one, and a stored
@@ -255,7 +257,7 @@ cd /Users/mtrifilo/dev/psychic-homily-web/cli && bun run src/entry.ts --env <env
 bun run src/entry.ts --env <env> batch --confirm /tmp/ph-ingest.json
 ```
 
-Present dry-run: counts per type, fuzzy tag matches, unresolved artists, validation errors.
+Present dry-run: counts per type, fuzzy tag matches, unresolved artists, validation errors, and every cancelled mark with its source URL.
 
 Fix-ups: `submit artist --confirm`, then retry failed releases/shows.
 

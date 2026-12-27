@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import * as display from "../src/lib/display";
 import Ajv from "ajv";
 import batchSchema from "../eval/batch-schema.json";
 import { submitFestivals, linkErrorCount } from "../src/commands/submit-festival";
-import { linkArtistsToFestival } from "../src/commands/festival";
-import { cancelFestival, uncancelFestival } from "../src/commands/festival-cancel";
+import { linkArtistsToFestival, unlinkArtistFromFestival } from "../src/commands/festival";
+import { cancelFestival, runFestivalCancel, uncancelFestival } from "../src/commands/festival-cancel";
 
 const ENV = { url: "http://localhost:8080", token: "phk_test_token" };
 const SOURCE = "https://example.com/news/cancelled";
@@ -26,6 +27,7 @@ interface Stored {
   cancelled_source_url: string | null;
   cancelled_days?: { day_date: string; source_url: string }[];
   edition_year: number;
+  series_slug: string;
   rows: Row[];
 }
 
@@ -34,10 +36,14 @@ let writes: { method: string; path: string; body?: any }[];
 /** Answers a write with an error instead of doing it. */
 let refuse: (method: string, path: string, body?: any) => boolean;
 let nextRow: number;
+/** Everything printed, as one text. */
+let output: () => string;
+let restore: () => void;
 
 const originalFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  restore();
 });
 
 function row(artistId: number | null, day: string | null, source: string | null = null, name = ""): Row {
@@ -52,18 +58,20 @@ function row(artistId: number | null, day: string | null, source: string | null 
 }
 
 function store(overrides: Partial<Stored> = {}): Stored {
-  stored = { status: "confirmed", cancelled_source_url: null, cancelled_days: [], edition_year: 2026, rows: [], ...overrides };
+  stored = { status: "confirmed", cancelled_source_url: null, cancelled_days: [], edition_year: 2026, series_slug: "m3f", rows: [], ...overrides };
   return stored;
 }
 
 function answer(method: string, path: string, query: URLSearchParams, body: any): [number, unknown] {
   if (path === "/artists/search") {
     const q = query.get("q")!.toLowerCase();
-    const artists = Object.entries(ARTISTS).filter(([, name]) => name.toLowerCase() === q);
+    const artists = Object.entries(ARTISTS).filter(
+      ([, name]) => q.includes(name.toLowerCase()) || name.toLowerCase().includes(q),
+    );
     return [200, { artists: artists.map(([id, name]) => ({ id: Number(id), name, slug: name })) }];
   }
   const detail = stored && {
-    id: 42, name: "M3F Fest 2026", slug: "m3f-2026", series_slug: "m3f",
+    id: 42, name: "M3F Fest 2026", slug: "m3f-2026",
     start_date: "2026-03-06", end_date: "2026-03-08", city: "Phoenix", state: "AZ", ...stored,
   };
   if (method === "GET" && path === "/festivals") return [200, { festivals: detail ? [detail] : [] }];
@@ -109,6 +117,11 @@ beforeEach(() => {
   writes = [];
   refuse = () => false;
   nextRow = 1;
+  const spies = (["info", "warn", "error", "success", "kv"] as const).map((name) =>
+    spyOn(display, name).mockImplementation(() => {}),
+  );
+  output = () => spies.flatMap((spy) => spy.mock.calls.map((call) => call.join(": "))).join("\n");
+  restore = () => spies.forEach((spy) => spy.mockRestore());
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
     const method = init?.method ?? "GET";
@@ -135,6 +148,12 @@ describe("ph submit festival", () => {
     ["a cancelled edition with no source", { status: "cancelled" }],
     ["a source with another status", { status: "confirmed", cancelled_source_url: SOURCE }],
     ["a source that is not http", { status: "cancelled", cancelled_source_url: "ftp://example.com/x" }],
+    ["a source with a bare percent sign", { status: "cancelled", cancelled_source_url: "https://example.com/50%-cancelled" }],
+    ["a source with a line break", { status: "cancelled", cancelled_source_url: "https://example.com/a\nb" }],
+    ["a source with an escape character", { status: "cancelled", cancelled_source_url: "https://example.com/\u001b[2J" }],
+    ["a source with a backslash", { status: "cancelled", cancelled_source_url: "https://example.com\\news" }],
+    ["a source with a user name", { status: "cancelled", cancelled_source_url: "https://example.com@evil.test/" }],
+    ["a source with no scheme slashes", { status: "cancelled", cancelled_source_url: "https:example.com" }],
     ["a source that is only words", { status: "cancelled", cancelled_source_url: "the festival's Instagram" }],
     ["a day with no source", { cancelled_days: [{ day_date: "2026-03-07" }] }],
     ["a day as a bare date", { cancelled_days: ["2026-03-07"] }],
@@ -152,8 +171,12 @@ describe("ph submit festival", () => {
     expect(writes).toEqual([]);
   });
 
-  // What the schema cannot say: how the days relate to the festival's dates.
-  const onlyByCli = ["a day outside the dates", "every day"];
+  // The schema does not say how the days relate to the festival's dates, or read the URL past its scheme.
+  const onlyByCli = [
+    "a day outside the dates",
+    "every day",
+    ...refused.map(([what]) => what).filter((what) => /percent|line break|escape|backslash|user name/.test(what)),
+  ];
   test("the batch schema refuses the same marks, and takes good ones", () => {
     const valid = new Ajv({ strict: false }).compile(batchSchema);
     const item = (overrides: Record<string, unknown>) => [{ entity_type: "festival", ...festival(overrides) }];
@@ -249,21 +272,58 @@ describe("ph submit festival", () => {
     expect(stored).toEqual(before);
   });
 
-  test("marks never land on another edition matched by name", async () => {
-    store({ edition_year: 2025 });
-    const [result] = await submit(festival({ status: "cancelled", cancelled_source_url: SOURCE }));
-    expect(result).toMatchObject({ action: "error", error: expect.stringContaining("another edition") });
-    expect(writes).toEqual([]);
+  test.each([{ edition_year: 2025 }, { series_slug: "other" }])(
+    "marks never land on another edition matched by name: %p",
+    async (other: Partial<Stored>) => {
+      store(other);
+      const [result] = await submit(festival({ status: "cancelled", cancelled_source_url: SOURCE }));
+      expect(result).toMatchObject({ action: "error", error: expect.stringContaining("another edition") });
+      expect(writes).toEqual([]);
+    },
+  );
+
+  test("the preview shows what the run does with each mark", async () => {
+    store({ rows: [row(10, null, SOURCE)] });
+    await submit(
+      festival({
+        artists: [
+          { name: "Khruangbin", cancelled_source_url: OTHER },
+          { name: "Pavement", cancelled_source_url: SOURCE },
+          { name: "Nobody Known", cancelled_source_url: SOURCE },
+        ],
+      }),
+      false,
+    );
+    const lines = output().split("\n");
+    expect(lines.filter((line) => line.startsWith("Cancelled act"))).toEqual([`Cancelled act: "Pavement": ${SOURCE}`]);
+    expect(output()).toContain(`stored source kept: "Khruangbin": ${SOURCE}`);
+    expect(output()).toContain(`"Nobody Known": ${SOURCE}: no artist of that name, not marked`);
   });
 
-  test("a mark that cannot be stored is an error of the run", async () => {
+  const unplaceable: [string, Record<string, unknown>][] = [
+    ["an act whose name is only near an artist's", { name: "Japanese Breakfast DJ Set" }],
+    ["an act with no artist", { name: "Nobody Known" }],
+    ["an act listed by day, with no day", { name: "Khruangbin" }],
+    ["an act listed with no day, with a day", { name: "Japanese Breakfast", day_date: "2026-03-06" }],
+  ];
+  test.each(unplaceable)("refuses to mark %s, and writes nothing", async (_what: string, act: Record<string, unknown>) => {
+    const { rows } = store({ rows: [row(10, "2026-03-06"), row(20, null)] });
+    const artists = [{ ...act, cancelled_source_url: SOURCE }];
+    const [result] = await submit(festival({ status: "cancelled", cancelled_source_url: SOURCE, artists }));
+    expect(result.action).toBe("error");
+    const [linked] = await linkArtistsToFestival("m3f-2026", artists as any, ENV, { replace: false, confirm: true });
+    expect(linked.action).toBe("error");
+    expect(writes).toEqual([]);
+    expect(rows.every((r) => r.cancelled_source_url === null)).toBe(true);
+  });
+
+  test("a mark the API refuses is an error of the run", async () => {
     store({ rows: [row(10, "2026-03-06")] });
-    refuse = (_method, path) => path.includes("cancelled-days");
+    refuse = (method) => method === "PUT";
     const [result] = await submit(
       festival({
         cancelled_days: [{ day_date: "2026-03-07", source_url: SOURCE }],
-        // Listed by day, so an entry with no day does not say which row.
-        artists: [{ name: "Khruangbin", cancelled_source_url: SOURCE }],
+        artists: [{ name: "Khruangbin", day_date: "2026-03-06", cancelled_source_url: SOURCE }],
       }),
     );
     expect(result.dayResults).toMatchObject([{ day: "2026-03-07", action: "error" }]);
@@ -302,10 +362,36 @@ describe("ph festival link-artists", () => {
     ]);
   });
 
-  test("--replace takes the source the input states over the stored one", async () => {
+  test("--replace keeps the stored source of an act the input marks too, and says so", async () => {
     store({ rows: [row(10, null, SOURCE)] });
     await link([{ name: "Khruangbin", cancelled_source_url: OTHER }]);
-    expect(marksOf(stored!.rows)).toEqual([["Khruangbin", null, OTHER]]);
+    expect(marksOf(stored!.rows)).toEqual([["Khruangbin", null, SOURCE]]);
+    expect(output()).toContain(`stored source kept: "Khruangbin": ${SOURCE}`);
+  });
+
+  test("--replace does not spread a mark with no day when the input says which day", async () => {
+    store({ rows: [row(10, null, SOURCE)] });
+    await link([
+      { name: "Khruangbin", day_date: "2026-03-06", cancelled_source_url: OTHER },
+      { name: "Khruangbin", day_date: "2026-03-07" },
+    ]);
+    expect(marksOf(stored!.rows)).toEqual([["Khruangbin", "2026-03-06", OTHER], ["Khruangbin", "2026-03-07", null]]);
+  });
+
+  // The next run cannot read a mark whose row is gone.
+  test.each(["DELETE", "POST"])("--replace prints the marks at risk when a %s fails", async (failing: string) => {
+    store({ rows: [row(10, null, SOURCE), row(20, null)] });
+    refuse = (method) => method === failing;
+    const results = await link([{ name: "Khruangbin" }, { name: "Japanese Breakfast" }]);
+    expect(results.some((r) => r.action === "error")).toBe(true);
+    expect(output()).toContain(`May no longer be marked cancelled: "Khruangbin": ${SOURCE}`);
+    expect(output()).not.toContain('May no longer be marked cancelled: "Japanese Breakfast"');
+  });
+
+  test("unlink-artist says that the mark goes too", async () => {
+    store({ rows: [row(10, null, SOURCE)] });
+    await unlinkArtistFromFestival("m3f-2026", "Khruangbin", ENV, false);
+    expect(output()).toContain(`Its cancelled mark goes too: "Khruangbin": ${SOURCE}`);
   });
 
   const homeless: [string, any[]][] = [
@@ -381,6 +467,27 @@ describe("ph festival cancel and uncancel", () => {
     writes = [];
     expect(await uncancel({ status: "announced" })).toEqual({ action: "unchanged" });
     expect(writes).toEqual([]);
+  });
+
+  test("an API that does not know the marks is an error, before any write", async () => {
+    store({ cancelled_days: undefined });
+    expect((await cancel({ day: "2026-03-07" })).action).toBe("error");
+    const [result] = await submit(festival({ status: "cancelled", cancelled_source_url: SOURCE }));
+    expect(result.error).toContain("does not support cancelled marks");
+    expect(writes).toEqual([]);
+  });
+
+  test("a failed command sets the exit code", async () => {
+    const before = process.exitCode;
+    try {
+      store();
+      await runFestivalCancel("m3f-2026", SOURCE, {}, ENV, true);
+      expect(process.exitCode ?? 0).toBe(0);
+      await runFestivalCancel("m3f-2026", "nope", {}, ENV, true);
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = before ?? 0;
+    }
   });
 
   test("a dry run writes nothing", async () => {

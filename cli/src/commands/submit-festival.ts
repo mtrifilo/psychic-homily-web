@@ -23,15 +23,17 @@ import {
   lineupEntryBody,
   textOnlyLabel,
   type FestivalArtistInput,
+  type LineupEntry,
 } from "../lib/festivalLineup";
 import {
-  actMark,
   cancellationProblem,
   cancelledDaysProblem,
   hasCancellation,
+  planActMarks,
+  storedSourceKept,
   type CancelledDay,
 } from "../lib/festivalCancellations";
-import { markListedAct, resolveFestival } from "./festival";
+import { getFestivalArtists, markListedAct, resolveFestival } from "./festival";
 import { findOrCreateAct, isPlaceholderArtistName, type ResolvedAct } from "../lib/placeholderArtists";
 
 /** Festival venue entry from the input JSON. */
@@ -129,36 +131,75 @@ interface PlannedFestival {
   marks: PlannedMarks;
 }
 
-/** The edition and day marks a run adds; the marks of acts go with their lineup rows. */
+/** The marks a run adds to a festival. The marks of acts go with their lineup rows. */
 interface PlannedMarks {
   /** The source, when the edition is to be marked. */
   edition?: string;
   days: CancelledDay[];
+  acts: string[];
+  /** Notes for the preview about marks that will not be stored. */
+  notes: string[];
 }
 
 /**
- * The marks in the input that the stored festival does not have yet. A stored
- * mark keeps its source. Throws when the festival matched by name is another
- * edition: a cancellation must never land on the wrong year.
+ * Plans the marks in the input, against the stored festival when `festivalId`
+ * says there is one: a stored mark keeps its source. Throws when a mark cannot
+ * be stored, and when the festival matched by name is another edition: a
+ * cancellation must never land on the wrong year. In a dry run an act with no
+ * artist is only a note, because the same batch may create the artist.
  */
-async function planMarks(client: APIClient, festivalId: number, input: FestivalInput): Promise<PlannedMarks> {
-  if (!hasCancellation(input)) return { days: [] };
+async function planMarks(
+  client: APIClient,
+  festivalId: number | undefined,
+  input: FestivalInput,
+  artists: ArtistPreview[],
+  confirm: boolean,
+): Promise<PlannedMarks> {
+  const marks: PlannedMarks = { days: [], acts: [], notes: [] };
+  if (!hasCancellation(input)) return marks;
+
+  let lineup: LineupEntry[] = [];
+  if (festivalId === undefined) {
+    marks.edition = input.cancelled_source_url ?? undefined;
+    marks.days = input.cancelled_days ?? [];
+  } else {
+    await planStoredMarks(client, festivalId, input, marks);
+    if (artists.some((a) => a.input.cancelled_source_url)) lineup = await getFestivalArtists(client, festivalId);
+  }
+
+  const acts = planActMarks(artists, lineup);
+  const notFound = acts.notFound.map((mark) => `${mark}: no artist of that name, not marked`);
+  const problems = confirm ? [...acts.problems, ...notFound] : acts.problems;
+  if (problems.length > 0) throw new Error(`cannot be marked cancelled: ${problems.join("; ")}`);
+  marks.acts = acts.add;
+  marks.notes.push(...acts.kept, ...notFound);
+  return marks;
+}
+
+/** Fills in the edition and day marks the stored festival does not have yet. */
+async function planStoredMarks(
+  client: APIClient,
+  festivalId: number,
+  input: FestivalInput,
+  marks: PlannedMarks,
+): Promise<void> {
   const stored = await resolveFestival(client, String(festivalId));
   if (!stored) throw new Error(`festival ${festivalId} not found`);
   if (stored.series_slug !== input.series_slug || stored.edition_year !== Number(input.edition_year)) {
     throw new Error(
-      `has cancelled marks, but the closest stored festival is another edition, "${stored.name}" ` +
-        `(${stored.series_slug} ${stored.edition_year}). Nothing written`,
+      `the closest stored festival is another edition, "${stored.name}" (${stored.series_slug} ${stored.edition_year}), ` +
+        "so nothing was written. Do not remove the marks to get past this: the lineup would go to that edition. " +
+        "Create this edition in the admin form if it is not stored, then use " +
+        '"ph festival link-artists" and "ph festival cancel" with its slug',
     );
   }
   if (!stored.cancelled_days) throw new Error("this API does not support cancelled marks yet");
 
   const keepsSource = (what: string, storedSource: string, source: string) => {
     if (storedSource !== source.trim()) {
-      display.warn(`  ${what} already marked cancelled, stored source kept: ${storedSource}`);
+      marks.notes.push(storedSourceKept(`${what}: ${storedSource}`));
     }
   };
-  const marks: PlannedMarks = { days: [] };
   if (input.status === "cancelled" && input.cancelled_source_url) {
     if (stored.status === "cancelled" && stored.cancelled_source_url) {
       keepsSource(`"${stored.name}"`, stored.cancelled_source_url, input.cancelled_source_url);
@@ -179,15 +220,13 @@ async function planMarks(client: APIClient, festivalId: number, input: FestivalI
       [...stored.cancelled_days, ...marks.days].map((d) => d.day_date),
     );
   if (problem) throw new Error(problem);
-  return marks;
 }
 
-function previewCancellations({ input, marks }: PlannedFestival): void {
+function previewCancellations({ marks }: PlannedFestival): void {
   if (marks.edition) display.kv("Cancelled edition", marks.edition);
   for (const day of marks.days) display.kv("Cancelled day", `${day.day_date}: ${day.source_url}`);
-  for (const act of input.artists ?? []) {
-    if (act.cancelled_source_url) display.kv("Cancelled act", actMark(act.name, act.day_date, act.cancelled_source_url));
-  }
+  for (const act of marks.acts) display.kv("Cancelled act", act);
+  for (const note of marks.notes) display.warn(`  ${note}`);
 }
 
 /** Marks days as cancelled. A day the API refuses does not stop the others. */
@@ -425,14 +464,12 @@ export async function submitFestivals(
         "festival",
         festival as unknown as Record<string, unknown>,
       );
-      const marks: PlannedMarks = dupResult.existingId
-        ? await planMarks(client, dupResult.existingId, festival)
-        : { edition: festival.cancelled_source_url ?? undefined, days: festival.cancelled_days ?? [] };
-      if (dupResult.action === "skip" && (marks.edition || marks.days.length > 0)) dupResult.action = "update";
       const artists: ArtistPreview[] = [];
       for (const artist of festival.artists ?? []) {
         artists.push({ input: artist, resolved: artist.text_only ? null : await findArtist(artist.name) });
       }
+      const marks = await planMarks(client, dupResult.existingId, festival, artists, confirm);
+      if (dupResult.action === "skip" && (marks.edition || marks.days.length > 0)) dupResult.action = "update";
       for (const venue of festival.venues ?? []) await findVenue(venue.name);
       planned.push({ input: festival, dupResult, artists, marks });
     } catch (err) {

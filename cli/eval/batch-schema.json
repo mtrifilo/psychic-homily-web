@@ -185,7 +185,8 @@
     "cancellation_source": {
       "type": "string",
       "pattern": "^https?://",
-      "maxLength": 2048
+      "maxLength": 2048,
+      "description": "The full URL of the page that says so. Cited, never inferred, and never a URL that is only printed in the image."
     },
     "festival": {
       "type": "object",
