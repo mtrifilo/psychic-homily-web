@@ -1,0 +1,287 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"psychic-homily-backend/internal/services/mbdump"
+	"psychic-homily-backend/internal/testutil/netguard"
+)
+
+func TestMain(m *testing.M) { os.Exit(netguard.RefuseNonLoopbackNetwork(m)) }
+
+func TestAccountOf(t *testing.T) {
+	for _, same := range [][]string{
+		{"https://luna.bandcamp.com", "http://Luna.bandcamp.com/", "https://luna.bandcamp.com/music"},
+		{"https://open.spotify.com/artist/4QtHE540?si=x", "https://open.spotify.com/intl-de/artist/4QtHE540/"},
+		{"https://www.instagram.com/Luna/", "https://instagram.com/luna?hl=en"},
+		{"https://twitter.com/luna", "https://x.com/Luna/status/1"},
+		{"https://www.facebook.com/luna", "https://m.facebook.com/Luna/", "https://www.facebook.com/pg/luna/about"},
+		{"https://www.youtube.com/@Luna", "https://youtube.com/@luna/videos"},
+		{"https://www.luna.example/", "http://luna.example?utm_source=x&fbclid=y"},
+		{"https://luna.example/artist?b=2&a=1", "https://luna.example/artist?a=1&b=2"},
+	} {
+		want, ok := accountOf(same[0])
+		require.True(t, ok, same[0])
+		for _, link := range same[1:] {
+			got, ok := accountOf(link)
+			require.True(t, ok, link)
+			assert.Equal(t, want, got, link)
+		}
+	}
+	for _, different := range [][2]string{
+		{"https://open.spotify.com/artist/4QtHE540", "https://open.spotify.com/artist/4qthe540"},
+		{"https://luna.bandcamp.com", "https://lunaband.bandcamp.com"},
+		{"https://luna.example/us", "https://luna.example/uk"},
+		{"https://site.example/artist.php?id=5", "https://site.example/artist.php?id=9"},
+	} {
+		a, _ := accountOf(different[0])
+		b, _ := accountOf(different[1])
+		assert.NotEqual(t, a, b, different[0])
+	}
+	for _, nobody := range []string{
+		"", "luna", "javascript:alert(1)", "https://", "https://bandcamp.com/luna",
+		"https://alabel.bandcamp.com/album/luna", "https://open.spotify.com/album/4QtHE540", "https://open.spotify.com/",
+		"https://www.instagram.com/p/abc/", "https://www.instagram.com/", "https://www.instagram.com/accounts/login/", "https://www.facebook.com/pg/", "https://www.facebook.com/profile.php?id=1",
+		"https://youtu.be/abc", "https://www.youtube.com/watch?v=abc", "https://music.youtube.com/channel/UCabc",
+	} {
+		_, ok := accountOf(nobody)
+		assert.False(t, ok, nobody)
+	}
+}
+
+var (
+	brooklyn = []mbdump.Area{{Name: "Brooklyn", Type: "District"}, {Name: "New York", Type: "City"}, {Name: "Kings County", Type: "County"},
+		{Name: "New York", Type: "Subdivision"}, {Name: "United States", Type: "Country"}}
+	portlandOR = []mbdump.Area{{Name: "Portland", Type: "City"}, {Name: "Oregon", Type: "Subdivision"}, {Name: "United States", Type: "Country"}}
+	theUS      = []mbdump.Area{{Name: "United States", Type: "Country"}}
+	newYork    = []mbdump.Area{{Name: "New York", Type: "Subdivision"}, {Name: "United States", Type: "Country"}}
+	capital    = []mbdump.Area{{Name: "Washington, D.C.", Type: "Subdivision"}, {Name: "United States", Type: "Country"}}
+	berlin     = []mbdump.Area{{Name: "Berlin", Type: "Subdivision"}, {Name: "Germany", Type: "Country"}}
+	perth      = []mbdump.Area{{Name: "Perth", Type: "City"}, {Name: "Western Australia", Type: "Subdivision"}, {Name: "Australia", Type: "Country"}}
+	sanJuan    = []mbdump.Area{{Name: "San Juan", Type: "City"}, {Name: "Puerto Rico", Type: "Country"}}
+	mars       = []mbdump.Area{{Name: "Mars"}}
+)
+
+func TestCompareHome(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		ours   place
+		theirs [][]mbdump.Area
+		want   placeVerdict
+	}{
+		{"a district", place{City: "Brooklyn", State: "NY"}, [][]mbdump.Area{brooklyn}, sameCity},
+		{"the city around a district", place{City: "New York", State: "New York", Country: "USA"}, [][]mbdump.Area{brooklyn}, sameCity},
+		{"another city of the state", place{City: "Buffalo", State: "NY"}, [][]mbdump.Area{brooklyn}, sameState},
+		{"a state named like its city", place{City: "New York", State: "NY"}, [][]mbdump.Area{newYork}, sameState},
+		{"a city of the same name elsewhere", place{City: "Portland", State: "ME"}, [][]mbdump.Area{portlandOR}, placeDiffers},
+		{"the capital", place{City: "Washington", State: "DC"}, [][]mbdump.Area{capital}, sameCity},
+		{"the country alone", place{City: "Portland", State: "OR"}, [][]mbdump.Area{theUS}, placeUnknown},
+		{"our country alone", place{Country: "United States"}, [][]mbdump.Area{portlandOR}, placeUnknown},
+		{"another country", place{City: "Berlin", Country: "Germany"}, [][]mbdump.Area{theUS}, placeDiffers},
+		{"a city that is its own subdivision", place{City: "Berlin", Country: "DE"}, [][]mbdump.Area{berlin}, sameCity},
+		{"a state code of another country", place{City: "Perth", State: "WA", Country: "Australia"}, [][]mbdump.Area{perth}, sameCity},
+		{"a state in full and no country", place{City: "Portland", State: "Oregon"}, [][]mbdump.Area{portlandOR}, sameCity},
+		{"a US territory", place{City: "San Juan", State: "PR", Country: "US"}, [][]mbdump.Area{sanJuan}, sameCity},
+		{"nothing of ours", place{}, [][]mbdump.Area{portlandOR}, placeUnknown},
+		{"nothing of theirs", place{City: "Portland", State: "OR"}, nil, placeUnknown},
+		{"no country of theirs", place{City: "Portland", State: "OR"}, [][]mbdump.Area{mars}, placeUnknown},
+		{"moved, one of two agrees", place{City: "Berlin", Country: "Germany"}, [][]mbdump.Area{portlandOR, berlin}, sameCity},
+		{"one of two is not known to differ", place{City: "Austin", State: "TX"}, [][]mbdump.Area{portlandOR, theUS}, placeUnknown},
+	} {
+		assert.Equal(t, tc.want, compareHome(tc.ours, tc.theirs), tc.name)
+	}
+}
+
+func TestNameKey(t *testing.T) {
+	assert.Equal(t, nameKey("Sam  & The Band\u2019s"), nameKey("SAM and the band's"))
+	assert.Equal(t, nameKey("Jay-Z 'n' Co"), nameKey("Jay\u2010Z \u2018n\u2019 Co"))
+	for _, pair := range [][2]string{{"Bjork", "Björk"}, {"A.B.", "AB"}, {"坂本", "山本"}, {"The Moon", "Moon"}} {
+		assert.NotEqual(t, nameKey(pair[0]), nameKey(pair[1]))
+	}
+}
+
+var showDay = time.Date(2027, 1, 5, 20, 0, 0, 0, time.UTC)
+
+func luna(mbid string, change func(*mbdump.Namesake)) *mbdump.Namesake {
+	n := &mbdump.Namesake{MBID: mbid, Name: "Luna", Places: [][]mbdump.Area{portlandOR}}
+	if change != nil {
+		change(n)
+	}
+	return n
+}
+
+func withURL(link string, ended bool) func(*mbdump.Namesake) {
+	return func(n *mbdump.Namesake) { n.URLs = append(n.URLs, mbdump.ArtistURL{URL: link, Ended: ended}) }
+}
+
+func links(urls ...string) []storedLink {
+	var out []storedLink
+	for _, u := range urls {
+		out = append(out, storedLink{URL: u})
+	}
+	return out
+}
+
+func evidenceKinds(es []evidence) []string { return append([]string{}, kinds(es)...) }
+
+func TestDecide(t *testing.T) {
+	const bandcamp = "https://luna.bandcamp.com"
+	for _, tc := range []struct {
+		name         string
+		ours         ourArtist
+		named, other []*mbdump.Namesake
+		outcome      string
+		tier         int
+		proposed     string
+		inFavour     []string
+		against      []string
+		notCounted   []string
+	}{
+		{name: "the link agrees", ours: ourArtist{Links: links(bandcamp)},
+			named: []*mbdump.Namesake{luna("a", withURL(bandcamp+"/", false))}, outcome: outcomeProposed, tier: tierLink, proposed: "a", inFavour: []string{forLink}},
+		{name: "the link picks one of several", ours: ourArtist{Links: links(bandcamp)},
+			named: []*mbdump.Namesake{luna("a", nil), luna("b", withURL(bandcamp, true))}, outcome: outcomeProposed, tier: tierLink, proposed: "b", inFavour: []string{forLink}},
+		{name: "two artists have the link", ours: ourArtist{Links: links(bandcamp)},
+			named: []*mbdump.Namesake{luna("a", withURL(bandcamp, false)), luna("b", withURL(bandcamp, false)), luna("c", nil)}, outcome: outcomeSeveral},
+		{name: "an artist known by another name has the link too", ours: ourArtist{Links: links(bandcamp)},
+			named: []*mbdump.Namesake{luna("a", withURL(bandcamp, false))}, other: []*mbdump.Namesake{luna("b", withURL(bandcamp, false))}, outcome: outcomeSeveral},
+		{name: "only an artist known by another name has the link", ours: ourArtist{Links: links(bandcamp), Home: place{City: "Portland", State: "OR"}},
+			named: []*mbdump.Namesake{luna("a", nil)}, other: []*mbdump.Namesake{luna("b", withURL(bandcamp, false))}, outcome: outcomeSeveral},
+		{name: "all that agrees came from MusicBrainz", ours: ourArtist{
+			Links: []storedLink{{URL: bandcamp, FromMusicBrainz: true}}, Labels: []storedLabel{{Name: "First Label", FromMusicBrainz: true}},
+			Home: place{City: "Portland", State: "OR"}, HomeFromMusicBrainz: true},
+			named: []*mbdump.Namesake{luna("a", func(n *mbdump.Namesake) {
+				n.Labels = []string{"First Label"}
+				withURL(bandcamp, false)(n)
+			})}, outcome: outcomeProposed, tier: tierName, proposed: "a", notCounted: []string{forSharedLabel, forStoredPlace, forLink}},
+		{name: "a label named after the artist", ours: ourArtist{Labels: []storedLabel{{Name: "LUNA"}}},
+			named:   []*mbdump.Namesake{luna("a", func(n *mbdump.Namesake) { n.Labels = []string{"Luna"} })},
+			outcome: outcomeProposed, tier: tierName, proposed: "a"},
+		{name: "an old id of the artist is ours already",
+			named:   []*mbdump.Namesake{luna("a", func(n *mbdump.Namesake) { n.MergedIDs = []string{"held"} })},
+			outcome: outcomeProposed, tier: tierName, proposed: "a", against: []string{againstIDInUse}},
+		{name: "the link agrees and the place does not", ours: ourArtist{Links: links(bandcamp), Home: place{City: "Austin", State: "TX"}},
+			named: []*mbdump.Namesake{luna("a", withURL(bandcamp, false))}, outcome: outcomeProposed, tier: tierLink, proposed: "a",
+			inFavour: []string{forLink}, against: []string{againstPlace}},
+		{name: "the stored place agrees", ours: ourArtist{Home: place{City: "Portland", State: "OR"}},
+			named: []*mbdump.Namesake{luna("a", nil)}, outcome: outcomeProposed, tier: tierFact, proposed: "a", inFavour: []string{forStoredPlace}},
+		{name: "a show at home", ours: ourArtist{ShowPlaces: []place{{City: "Austin", State: "TX"}, {City: "Portland", State: "OR"}}},
+			named: []*mbdump.Namesake{luna("a", nil)}, outcome: outcomeProposed, tier: tierFact, proposed: "a", inFavour: []string{forShowsAtHome}},
+		{name: "a show merely in the home state", ours: ourArtist{ShowPlaces: []place{{City: "Salem", State: "OR"}}},
+			named: []*mbdump.Namesake{luna("a", nil)}, outcome: outcomeProposed, tier: tierName, proposed: "a"},
+		{name: "a shared bill", ours: ourArtist{Bills: map[string]bill{"peer": {PeerID: 7, PeerName: "Moon", Date: showDay}}},
+			named:   []*mbdump.Namesake{luna("a", func(n *mbdump.Namesake) { n.Peers = []mbdump.NamesakePeer{{MBID: "peer", Relation: "member of band"}} })},
+			outcome: outcomeProposed, tier: tierFact, proposed: "a", inFavour: []string{forSharedBill}},
+		{name: "a link to an artist on another's bill", ours: ourArtist{Bills: map[string]bill{"peer": {}}},
+			named:   []*mbdump.Namesake{luna("a", func(n *mbdump.Namesake) { n.Peers = []mbdump.NamesakePeer{{MBID: "stranger"}} })},
+			outcome: outcomeProposed, tier: tierName, proposed: "a"},
+		{name: "a shared label", ours: ourArtist{Labels: []storedLabel{{Name: "First Label"}}},
+			named:   []*mbdump.Namesake{luna("a", func(n *mbdump.Namesake) { n.Labels = []string{"first label"} })},
+			outcome: outcomeProposed, tier: tierFact, proposed: "a", inFavour: []string{forSharedLabel}},
+		{name: "no label is no label", ours: ourArtist{Labels: []storedLabel{{Name: "[no label]"}}},
+			named:   []*mbdump.Namesake{luna("a", func(n *mbdump.Namesake) { n.Labels = []string{"[no label]"} })},
+			outcome: outcomeProposed, tier: tierName, proposed: "a"},
+		{name: "only the name", named: []*mbdump.Namesake{luna("a", nil)}, outcome: outcomeProposed, tier: tierName, proposed: "a"},
+		{name: "only the name, and everything else differs", ours: ourArtist{Links: links(bandcamp), Home: place{Country: "Germany"}},
+			named: []*mbdump.Namesake{luna("held", func(n *mbdump.Namesake) {
+				n.Ended, n.EndYear = true, 1978
+				withURL("https://otherluna.bandcamp.com", false)(n)
+			})}, outcome: outcomeProposed, tier: tierName, proposed: "held",
+			against: []string{againstEnded, againstIDInUse, againstLink, againstPlace}},
+		{name: "a former account elsewhere is no contradiction", ours: ourArtist{Links: links(bandcamp)},
+			named: []*mbdump.Namesake{luna("a", withURL("https://otherluna.bandcamp.com", true))}, outcome: outcomeProposed, tier: tierName, proposed: "a"},
+		{name: "several of the name, one with a fact", ours: ourArtist{Home: place{City: "Portland", State: "OR"}},
+			named:   []*mbdump.Namesake{luna("a", nil), luna("b", func(n *mbdump.Namesake) { n.Places = nil })},
+			outcome: outcomeSeveral},
+		{name: "only another name, even with the link", ours: ourArtist{Links: links(bandcamp)},
+			other: []*mbdump.Namesake{luna("a", withURL(bandcamp, false))}, outcome: outcomeOtherNameOnly},
+		{name: "nobody", outcome: outcomeNoMatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.ours.Name = "luna"
+			found := &mbdump.Namesakes{ByName: map[string][]*mbdump.Namesake{"luna": tc.named}, ByOtherName: map[string][]*mbdump.Namesake{"luna": tc.other}}
+			e := decide(&tc.ours, found, map[string]heldID{"held": {ArtistID: 9, Name: "Luna!"}})
+			assert.Equal(t, tc.outcome, e.Outcome)
+			assert.Equal(t, tc.tier, e.Tier)
+			if tc.proposed == "" {
+				assert.Nil(t, e.Proposed, "nothing is chosen")
+				assert.Len(t, e.SameName, len(tc.named), "every artist of the name is listed")
+				assert.Len(t, e.OtherName, len(tc.other))
+				return
+			}
+			require.NotNil(t, e.Proposed)
+			assert.Equal(t, tc.proposed, e.Proposed.MBID)
+			assert.Len(t, e.SameName, len(tc.named)-1)
+			assert.Equal(t, append([]string{}, tc.inFavour...), evidenceKinds(e.Proposed.For))
+			assert.Equal(t, append([]string{}, tc.against...), evidenceKinds(e.Proposed.Against))
+			assert.Equal(t, append([]string{}, tc.notCounted...), evidenceKinds(e.Proposed.NotCounted))
+			assert.Equal(t, e.Tier == tierName, e.Status == "not applied: only the name agrees", e.Status)
+		})
+	}
+}
+
+func TestDecideAll_MarksAnIDProposedTwice(t *testing.T) {
+	ours := &snapshot{Artists: []*ourArtist{{ID: 1, Name: "Sun & Moon"}, {ID: 2, Name: "Sun and Moon"}, {ID: 3, Name: "Luna"}}}
+	found := &mbdump.Namesakes{ByName: map[string][]*mbdump.Namesake{"sun and moon": {luna("a", nil)}, "luna": {luna("b", nil)}}}
+	entries := decideAll(ours, found)
+	assert.Equal(t, []evidence{{againstProposed, "the same id is proposed for our artist 2, Sun and Moon"}}, entries[0].Proposed.Against)
+	assert.Equal(t, []evidence{{againstProposed, "the same id is proposed for our artist 1, Sun & Moon"}}, entries[1].Proposed.Against)
+	assert.Empty(t, entries[2].Proposed.Against)
+}
+
+func TestDrawSample(t *testing.T) {
+	entriesOf := func(first, second int) []entry {
+		var es []entry
+		for i := range first + second + 100 {
+			tier := tierName
+			if i < first {
+				tier = tierLink
+			} else if i < first+second {
+				tier = tierFact
+			}
+			es = append(es, entry{ArtistID: uint(i + 1), Tier: tier, Name: fmt.Sprint(i)})
+		}
+		return es
+	}
+	for _, tc := range []struct{ first, second, wantFirst, wantSecond int }{
+		{200, 200, 25, 25}, {10, 200, 10, 40}, {200, 0, 50, 0}, {200, 10, 40, 10}, {3, 4, 3, 4}, {0, 0, 0, 0},
+	} {
+		entries := entriesOf(tc.first, tc.second)
+		s := drawSample(entries, sampleSize)
+		got := map[int]int{}
+		seen := map[uint]bool{}
+		for _, e := range s.Entries {
+			got[e.Tier]++
+			seen[e.ArtistID] = true
+		}
+		assert.Equal(t, [3]int{tc.wantFirst, tc.wantSecond, 0}, [3]int{got[tierLink], got[tierFact], got[tierName]}, "%+v", tc)
+		assert.Len(t, seen, len(s.Entries), "nobody is drawn twice")
+
+		// Another order of shows is the same draw.
+		for i, j := 0, len(entries)-1; i < j; i, j = i+1, j-1 {
+			entries[i], entries[j] = entries[j], entries[i]
+		}
+		assert.Equal(t, s, drawSample(entries, sampleSize))
+	}
+}
+
+func TestParseOptions(t *testing.T) {
+	opts, err := parseOptions([]string{"--dump", "d", "--out", "o", "--env", "e"})
+	require.NoError(t, err)
+	assert.Equal(t, options{envFile: "e", dumpDir: "d", outPath: "o"}, opts)
+	for want, args := range map[string][]string{
+		"--dump":              {"--out", "o"},
+		"--out":               {"--dump", "d"},
+		"unexpected argument": {"--dump", "d", "stray", "--out", "o"},
+		"not defined":         {"--dump", "d", "--out", "o", "--confirm"},
+	} {
+		_, err := parseOptions(args)
+		assert.ErrorContains(t, err, want)
+	}
+}

@@ -57,7 +57,7 @@ func ValidateStoredSocialValue(field, fieldName, value string) error {
 	if strings.TrimSpace(raw) == "" {
 		return nil
 	}
-	candidate, ok := resolveStoredSocialValue(field, raw)
+	candidate, ok := ResolveStoredSocialValue(field, raw)
 	if !ok {
 		return fmt.Errorf("%s must be a link or a handle (got %q)", fieldName, raw)
 	}
@@ -67,7 +67,7 @@ func ValidateStoredSocialValue(field, fieldName, value string) error {
 	return ValidateSocialHost(field, fieldName, candidate)
 }
 
-// resolveStoredSocialValue turns a stored value into the URL a reader resolves
+// ResolveStoredSocialValue turns a stored value into the URL a reader resolves
 // it to, and reports false for a value that resolves to nothing.
 //
 // Every branch produces an http(s) URL or nothing, and every result goes
@@ -76,7 +76,7 @@ func ValidateStoredSocialValue(field, fieldName, value string) error {
 // never a non-http scheme.
 //
 // CROSS-LANGUAGE MIRROR: normalizeSocialValue in frontend/lib/socialLinks.ts.
-func resolveStoredSocialValue(field, raw string) (string, bool) {
+func ResolveStoredSocialValue(field, raw string) (string, bool) {
 	if hasHTTPSchemePrefix(raw) {
 		return raw, true
 	}
