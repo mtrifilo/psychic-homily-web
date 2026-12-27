@@ -825,14 +825,13 @@ export function ArtistGraphVisualization({
     }
   }, [connectionInspect.pair, data, provenanceQuery.data])
 
-  // Release the selection when it can no longer resolve to panel data —
-  // otherwise a payload change that drops and later re-adds the pair would
-  // resurrect a panel the user never re-requested (self-review finding).
-  useEffect(() => {
-    if (connectionInspect.pair && !connectionPanelData) {
-      connectionInspect.close()
-    }
-  }, [connectionInspect, connectionPanelData])
+  // Release the selection when it can no longer resolve to panel data;
+  // otherwise data that drops the pair and later brings it back would reopen a
+  // panel nobody asked for. Adjusted during render: closing clears the pair, so
+  // the next pass does not come back here.
+  if (connectionInspect.pair && !connectionPanelData) {
+    connectionInspect.close()
+  }
 
   // Anchor the tooltip on the NODE (onNodeHover carries no MouseEvent) via the
   // shared nodeTooltipPlacement helper — see its doc-comment for the
