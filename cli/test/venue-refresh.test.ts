@@ -503,7 +503,7 @@ describe("what is only reported", () => {
     expect((await refresh()).report).not.toContain("Moved or cancelled in the feed");
   });
 
-  test.each(["THE HALL ON JAN 17", "THE HALL ON 1/17", "THE HALL ON MAIN STREET", "THE HALL FROM THE ANNEX ON JAN 17", "THE HALL FROM JAN 10 TO JAN 17", "THE HALL, JAN 17", "THE HALL (JAN 17)", "THE HALL - JAN 17", "THE HALL - NEW DATE JAN 17", "THE HALL | 1/17", "THE HALL FROM THE ANNEX JAN 17", "THE HALL FROM THE ANNEX, NOW JAN 17", "THE HALL, NOW FRIDAY", "THE HALL FROM THE ANNEX, JANUARY 17TH"])(
+  test.each(["THE HALL ON JAN 17", "THE HALL ON 1/17", "THE HALL ON MAIN STREET", "THE HALL FROM THE ANNEX ON JAN 17", "THE HALL FROM JAN 10 TO JAN 17", "THE HALL, JAN 17", "THE HALL (JAN 17)", "THE HALL - JAN 17", "THE HALL - NEW DATE JAN 17", "THE HALL | 1/17", "THE HALL FROM THE ANNEX JAN 17", "THE HALL FROM THE ANNEX, NOW JAN 17", "THE HALL, NOW FRIDAY", "THE HALL - NEXT WEEK", "THE HALL FROM THE ANNEX, JANUARY 17TH"])(
     "a show that may be here on another day is not imported on its old one: %s",
     async (place: string) => {
       server.act(1, "Band B");
@@ -514,15 +514,16 @@ describe("what is only reported", () => {
     },
   );
 
-  test("a name with a time or a price in it is never created unasked", async () => {
+  test("a name that may be a note about times or prices is never created unasked", async () => {
     server.act(1, "Band B");
-    for (const [i, name] of ["9 PM - Zzyx Quorn", "Zzyx Quorn 9pm", "Zzyx Quorn $10"].entries()) server.list(`Band B${i} w/ ${name}`, at(10 + i));
+    for (const [i, name] of ["9 PM - Zzyx Quorn", "Zzyx Quorn 9pm", "Zzyx Quorn $10", "Doors at noon"].entries()) server.list(`Band B${i} w/ ${name}`, at(10 + i));
     server.act(2, "Band B0");
     server.act(3, "Band B1");
     server.act(4, "Band B2");
+    server.act(5, "Band B3");
     const { batch, report } = await refresh();
     expect(batch).toEqual([]);
-    expect(report.match(/holds a time or a price/g)).toHaveLength(3);
+    expect(report.match(/may be a note about times or prices/g)).toHaveLength(4);
   });
 
   test("a show moved to a room whose name starts like this one's is moved away", async () => {

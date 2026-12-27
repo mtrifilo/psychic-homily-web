@@ -94,7 +94,8 @@ const FESTIVAL = /\b(?:fest|festival)\b/i;
 /** "Postponed from" and "moved from" stand on the new date of a show that is on. */
 const CALLED_OFF = /\b(?:moved to|cancell?ed|postponed(?! from\b))\b/i;
 
-const TIME_OR_PRICE = /\b\d{1,2}(?::\d{2}|\s*[ap]\.?m\b)|[$\u00a3\u20ac]\s*\d/i;
+/** A time, a price or a doors line, in digits or words ("Doors at noon"): a note about the night more often than an act. */
+const NIGHT_WORDING = /\b\d{1,2}(?::\d{2}|\s*[ap]\.?m\b)|[$\u00a3\u20ac]\s*\d|^doors\b/i;
 
 /** The clock of a show stored with no known start. */
 const { hour: placeholderHour, minute: placeholderMinute } = parseClockTime(DATE_ONLY_CLOCK)!;
@@ -209,7 +210,7 @@ async function doubtsAbout(name: string, { isArtist, venue }: Context): Promise<
   if (failure) throw new LookupError(`the names in "${name}"`, failure.cause);
   const doubts = flags.map((flag) => `"${name}": ${flag.detail}`);
   if (mayJoinActs(name)) doubts.push(`"${name}" may be several acts`);
-  if (TIME_OR_PRICE.test(name)) doubts.push(`"${name}" holds a time or a price, which may not be part of the name`);
+  if (NIGHT_WORDING.test(name)) doubts.push(`"${name}" may be a note about times or prices, not an act`);
   return doubts;
 }
 
@@ -224,7 +225,7 @@ function spokenDate(date: string): string {
 
 /** Words that may name a day, as nameKey writes them. */
 const MAY_NAME_A_DAY =
-  /\b(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?|(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)(?:uary|ruary|ch|il|e|y|ust|tember|ober|ember)?|\d{1,2}(?:st|nd|rd|th)|\d{1,2} \d{1,2}(?! ?[ap] ?m\b)|dates?|tomorrow|tonight|rescheduled)\b/;
+  /\b(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?|(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)(?:uary|ruary|ch|il|e|y|ust|tember|ober|ember)?|\d{1,2}(?:st|nd|rd|th)|\d{1,2} \d{1,2}(?! ?[ap] ?m\b)|dates?|next|week|month|tomorrow|tonight|rescheduled)\b/;
 
 /**
  * What a listing says of being called off, or null. "Moved to" this very venue
