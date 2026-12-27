@@ -11,6 +11,7 @@ describe('AuditLogEntry', () => {
   ])('labels %s as "%s"', (action, label) => {
     const entry: AuditLogEntryType = {
       id: 1,
+      actor_id: 6,
       action,
       entity_type: 'show',
       entity_id: 42,
