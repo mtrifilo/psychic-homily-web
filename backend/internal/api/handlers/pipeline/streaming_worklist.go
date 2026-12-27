@@ -40,10 +40,10 @@ func NewStreamingWorklistHandler(
 // GetStreamingWorklistRequest is the Huma request shape.
 //
 // Status: optional filter; one of {unreviewed, candidates_pending}. Any
-// other value returns 400 (terminal-state filters are nonsense — those
+// other value is refused with 422 (terminal-state filters are nonsense: those
 // rows are excluded by definition).
 type GetStreamingWorklistRequest struct {
-	Status string `query:"status" doc:"Optional non-terminal status filter: 'unreviewed' or 'candidates_pending'. Empty means both."`
+	Status string `query:"status" enum:"unreviewed,candidates_pending" doc:"Optional non-terminal status filter: 'unreviewed' or 'candidates_pending'. Empty means both."`
 	Limit  int    `query:"limit" default:"50" minimum:"1" maximum:"200" doc:"Number of artists to return (1–200; default 50)"`
 	Offset int    `query:"offset" default:"0" minimum:"0" doc:"Pagination offset"`
 }
@@ -67,8 +67,8 @@ func (h *StreamingWorklistHandler) GetStreamingWorklistHandler(ctx context.Conte
 
 	result, err := h.worklistService.ListStreamingWorklist(req.Status, req.Limit, req.Offset)
 	if err != nil {
-		// Invalid status filter — surface the validation error as 400 so
-		// callers can correct the query string.
+		// The declared status enum refuses an unknown filter with 422 before
+		// this handler runs; this maps the service's own check behind it.
 		if errors.Is(err, contracts.ErrInvalidStreamingStatusTransition) {
 			return nil, huma.Error400BadRequest(err.Error())
 		}
