@@ -13,8 +13,8 @@ import (
 // triggers record a slug change and drop a slug a live row takes; the merges in
 // this package record the loser's slug against the winner; the shared
 // entity-ref inventory moves a merged loser's rows to the winner and drops a
-// deleted entity's rows, which for a tag MergeTags and dropFormerSlugs do on
-// this table alone. So a row always names an entity id, never a slug, and
+// deleted entity's rows, which for a tag MergeTags and dropFormerSlugs do
+// (see tagEntityRefs). So a row always names an entity id, never a slug, and
 // the slug served for it is the entity's live one: every former slug is one
 // redirect from its page.
 

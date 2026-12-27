@@ -27,6 +27,21 @@ interface APITag {
   slug: string;
   category: string;
   usage_count?: number;
+  /** The alias the search matched, when the tag's own name did not. */
+  matched_via_alias?: string;
+}
+
+/**
+ * Whether two spellings mean one name to the server's tag lookup, which ignores
+ * spacing and punctuation. A name that is nearly all punctuation is compared as
+ * written: "c++" is not "c".
+ */
+function sameTagSpelling(a: string, b: string): boolean {
+  const [plainA, plainB] = [normalizeForComparison(a), normalizeForComparison(b)];
+  if (plainA === plainB) return true;
+  const fold = (s: string) => s.replace(/[\s\p{P}\p{S}]/gu, "");
+  const folded = fold(plainA);
+  return folded.length >= 2 && folded === fold(plainB);
 }
 
 /**
@@ -183,10 +198,15 @@ export class TagResolver {
       };
     }
 
-    // Check for fuzzy matches (similar but not exact)
-    const fuzzyMatch = searchResults.find(
-      (t) => similarityScore(t.name, tag.name) >= 0.7,
-    );
+    // An alias, such as the old name of a renamed or merged tag, means its tag.
+    // It has to be caught here: POST /tags does not look at aliases and would
+    // create a second tag under that name.
+    const aliasMatch = await this.findByAlias(searchResults, tag.name);
+
+    // Otherwise a name that is similar but not exact
+    const fuzzyMatch =
+      aliasMatch ??
+      searchResults.find((t) => similarityScore(t.name, tag.name) >= 0.7);
 
     if (fuzzyMatch) {
       return {
@@ -207,11 +227,44 @@ export class TagResolver {
     };
   }
 
+  /** The search result that has name as an alias, if any. */
+  private async findByAlias(
+    results: APITag[],
+    name: string,
+  ): Promise<APITag | undefined> {
+    const credited = results.find(
+      (t) =>
+        t.matched_via_alias !== undefined &&
+        sameTagSpelling(t.matched_via_alias, name),
+    );
+    if (credited) return credited;
+
+    // The search names no alias for a tag whose own name also matches, so
+    // "noise", an alias of "noise rock", has to be looked up.
+    for (const result of results) {
+      if (result.matched_via_alias !== undefined) continue;
+      const aliases = await this.listAliases(result.id);
+      if (aliases.some((alias) => sameTagSpelling(alias, name))) return result;
+    }
+    return undefined;
+  }
+
+  private async listAliases(tagId: number): Promise<string[]> {
+    try {
+      const result = await this.client.get<{ aliases: { alias: string }[] }>(
+        `/tags/${tagId}/aliases`,
+      );
+      return (result.aliases || []).map((a) => a.alias);
+    } catch {
+      return [];
+    }
+  }
+
   /**
-   * A failed search reads as "no matches", unlike every other lookup. The
-   * answer decides only what the preview prints and whether POST /tags is
-   * tried first; the API resolves the name again when the tag is applied and
-   * creates it only when it does not exist.
+   * A failed search reads as "no matches", unlike every other lookup. POST /tags
+   * is then tried first: it refuses a name that exists, and the tag is applied
+   * by name. It does not look at aliases, so a name that is only an alias
+   * becomes a second tag when its search fails.
    */
   private async searchTags(query: string): Promise<APITag[]> {
     try {
