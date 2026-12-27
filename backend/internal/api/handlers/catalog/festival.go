@@ -181,7 +181,7 @@ type CreateFestivalRequest struct {
 		TicketURL    *string `json:"ticket_url,omitempty" required:"false" doc:"Ticket URL"`
 		FlyerURL     *string `json:"flyer_url,omitempty" required:"false" doc:"Flyer URL"`
 		Status       string  `json:"status,omitempty" required:"false" doc:"Status (announced, confirmed, cancelled, completed)" example:"announced"`
-		LineupOrder  string  `json:"lineup_order,omitempty" required:"false" enum:"source,unknown" doc:"What lineup positions mean: 'source' (the order on the poster or the festival's lineup page) or 'unknown' (no order known; the lineup reads A to Z). Defaults to 'unknown'." example:"source"`
+		LineupOrder  string  `json:"lineup_order,omitempty" required:"false" enum:"source,set_time,unknown" doc:"What lineup positions mean: 'source' (the order on the poster or the festival's lineup page), 'set_time' (the published set times, earliest to latest within each day) or 'unknown' (no order known; the lineup reads A to Z). Defaults to 'unknown'." example:"source"`
 	}
 }
 
@@ -293,7 +293,7 @@ type UpdateFestivalRequest struct {
 		TicketURL    *string `json:"ticket_url,omitempty" required:"false" doc:"Ticket URL"`
 		FlyerURL     *string `json:"flyer_url,omitempty" required:"false" doc:"Flyer URL"`
 		Status       *string `json:"status,omitempty" required:"false" doc:"Status"`
-		LineupOrder  *string `json:"lineup_order,omitempty" required:"false" enum:"source,unknown" doc:"What lineup positions mean: 'source' (the order on the poster or the festival's lineup page) or 'unknown' (no order known; the lineup reads A to Z)"`
+		LineupOrder  *string `json:"lineup_order,omitempty" required:"false" enum:"source,set_time,unknown" doc:"What lineup positions mean: 'source' (the order on the poster or the festival's lineup page), 'set_time' (the published set times, earliest to latest within each day) or 'unknown' (no order known; the lineup reads A to Z)"`
 		Summary      *string `json:"summary,omitempty" required:"false" doc:"Revision summary describing the change"`
 	}
 }
@@ -502,7 +502,7 @@ type AddFestivalArtistHandlerRequest struct {
 	Body       struct {
 		ArtistID    uint    `json:"artist_id" doc:"Artist ID"`
 		BillingTier string  `json:"billing_tier,omitempty" required:"false" enum:"headliner,not_stated,dj,host" doc:"The level the source states. 'headliner' only for the official poster's top line, the separate top line on the festival's own lineup page, or a source saying 'headlined by'; 'dj' / 'host' when the source names the act as one; otherwise 'not_stated' (the default)." example:"not_stated"`
-		Position    *int    `json:"position,omitempty" required:"false" doc:"Place in the source's order (0-based); see the festival's lineup_order. Omitted: after the current last act when lineup_order is 'source', else 0." example:"0"`
+		Position    *int    `json:"position,omitempty" required:"false" doc:"Place in the order the festival's lineup_order names (0-based). Omitted: 0 when lineup_order is 'unknown', else after the current last act, whatever the set_time given." example:"0"`
 		DayDate     *string `json:"day_date,omitempty" required:"false" doc:"The day this entry is for (YYYY-MM-DD). Omitted: not known. An artist who played several days gets one entry per day; a second entry for the same day is a 409. A dated entry beside one with no day is a 422: set the day on that entry first." example:"2026-03-07"`
 		Stage       *string `json:"stage,omitempty" required:"false" doc:"Stage name" example:"Main Stage"`
 		SetTime     *string `json:"set_time,omitempty" required:"false" doc:"Set time (HH:MM:SS)" example:"21:00:00"`
@@ -571,7 +571,7 @@ type UpdateLineupEntryRequest struct {
 	EntryID    string `path:"entry_id" doc:"Lineup entry ID: the id field of GET /festivals/{festival_id}/artists, not the artist ID" example:"1"`
 	Body       struct {
 		BillingTier *string `json:"billing_tier,omitempty" required:"false" enum:"headliner,not_stated,dj,host" doc:"The level the source states (see POST /festivals/{festival_id}/artists)"`
-		Position    *int    `json:"position,omitempty" required:"false" doc:"Place in the source's order (0-based)"`
+		Position    *int    `json:"position,omitempty" required:"false" doc:"Place in the order the festival's lineup_order names (0-based)"`
 		DayDate     *string `json:"day_date,omitempty" required:"false" doc:"Day date (YYYY-MM-DD). 409 when the artist already has an entry for that day, 422 when it is not a date."`
 		Stage       *string `json:"stage,omitempty" required:"false" doc:"Stage name"`
 		SetTime     *string `json:"set_time,omitempty" required:"false" doc:"Set time (HH:MM:SS)"`

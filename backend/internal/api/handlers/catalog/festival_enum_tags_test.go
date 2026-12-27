@@ -20,10 +20,11 @@ func TestFestivalEnumTagsMatchModel(t *testing.T) {
 		tiers[i] = string(tier)
 	}
 	wantTiers := strings.Join(tiers, ",")
-	wantOrders := strings.Join([]string{
-		string(catalogm.FestivalLineupOrderSource),
-		string(catalogm.FestivalLineupOrderUnknown),
-	}, ",")
+	orders := make([]string, len(catalogm.FestivalLineupOrders))
+	for i, order := range catalogm.FestivalLineupOrders {
+		orders[i] = string(order)
+	}
+	wantOrders := strings.Join(orders, ",")
 
 	cases := []struct {
 		name  string
