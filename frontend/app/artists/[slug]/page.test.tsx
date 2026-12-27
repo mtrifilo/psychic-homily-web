@@ -1010,7 +1010,7 @@ describe('ArtistPage similar artists', () => {
       underPageBoundaries(
         states,
         testClient(),
-        <ArtistSimilarSidebar artistId={ARTIST_ID} artistSlug="headliner-band" onOpenGraph={() => {}} />,
+        <ArtistSimilarSidebar artistId={ARTIST_ID} onOpenGraph={() => {}} />,
       ),
     )
 

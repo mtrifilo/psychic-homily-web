@@ -150,8 +150,8 @@ export function CollectionList() {
   const isUpdating = isYoursTab && myFetching && myIsPlaceholder
   const error = isYoursTab ? myError : publicError
   const rawCollections = isYoursTab
-    ? (myData?.collections ?? [])
-    : (publicData?.collections ?? [])
+    ? myData?.collections
+    : publicData?.collections
 
   // PSY-352: Popular tab now uses server-side ordering — the API returns
   // results already sorted by HN gravity, so we render them as-is. The
@@ -159,7 +159,7 @@ export function CollectionList() {
   // backend default sort is updated_at; converting that is out of scope.
   // The Yours tab applies an entity-type filter client-side.
   const collections = useMemo(() => {
-    let items = [...rawCollections]
+    let items = [...(rawCollections ?? [])]
 
     if (isYoursTab && entityTypeFilter !== 'all') {
       items = items.filter(

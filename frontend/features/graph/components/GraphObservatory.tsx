@@ -640,7 +640,10 @@ function TonightShowsLink() {
   const hydrated = useHydrated()
   const geo = useGeoDefaultScene()
   const scenesQuery = useScenes()
-  const scenes = scenesQuery.data?.scenes ?? []
+  const scenes = useMemo(
+    () => scenesQuery.data?.scenes ?? [],
+    [scenesQuery.data?.scenes],
+  )
   const exact = useMemo(() => pickVisitorScene(scenes, geo), [scenes, geo])
   // Member-slug resolve only when the list is in and exact city+state missed:
   // GET /scenes/{slug} is how ParseSceneSlug maps tempe-az onto Phoenix. Skip
