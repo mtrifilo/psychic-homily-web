@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import React from 'react'
-import { screen, act, waitFor, within } from '@testing-library/react'
+import { screen, act, fireEvent, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 // Use the providers-wrapped render: the local queue-for-review mutation
 // (useQueueEntityRequest) calls useMutation, which needs a QueryClient in
@@ -836,6 +836,175 @@ describe('AddItemsPicker', () => {
       ([url]) => url === 'http://test/entity-requests/batch'
     )
     expect(batchPosts).toHaveLength(1)
+  })
+
+  describe('Paste mode: a page hidden and shown again', () => {
+    const artist = (id: number, name: string) => ({
+      id,
+      slug: `artist-${id}`,
+      name,
+      subtitle: null,
+      entityType: 'artist',
+      href: `/artists/artist-${id}`,
+    })
+    const found = (...artists: ReturnType<typeof artist>[]) => ({
+      results: { ...EMPTY_GROUPS, artists },
+      allFailed: false,
+    })
+    const picker = (mode: 'visible' | 'hidden') => (
+      <React.Activity mode={mode}>
+        <AddItemsPicker stagedItems={[]} onStagedItemsChange={vi.fn()} />
+      </React.Activity>
+    )
+    const batchPosts = () =>
+      mockApiRequest.mock.calls.filter(
+        ([url]) => url === 'http://test/entity-requests/batch'
+      )
+    const searched = () => mockFetchEntitySearch.mock.calls.map(([q]) => q)
+
+    async function renderAndPaste(text: string) {
+      const user = userEvent.setup()
+      const { rerender } = render(picker('visible'))
+      await user.click(screen.getByTestId('tab-paste'))
+      await pasteInto(user, text)
+      return {
+        user,
+        hide: () => act(async () => rerender(picker('hidden'))),
+        show: () => act(async () => rerender(picker('visible'))),
+      }
+    }
+
+    it('does not file a withdrawn line again', async () => {
+      mockApiRequest.mockImplementation(async (...args: unknown[]) =>
+        String(args[0]).endsWith('/withdraw') ? {} : batchAnswer(args)
+      )
+      const { user, hide, show } = await renderAndPaste('Regretted Artist')
+      await user.click(
+        await screen.findByTestId('add-items-picker-paste-row-withdraw')
+      )
+      await screen.findByTestId('add-items-picker-paste-row-withdrawn')
+      expect(batchPosts()).toHaveLength(1)
+
+      await hide()
+      await show()
+
+      expect(batchPosts()).toHaveLength(1)
+      expect(
+        screen.getByTestId('add-items-picker-paste-row-withdrawn')
+      ).toBeInTheDocument()
+    })
+
+    it('keeps a picked match', async () => {
+      mockFetchEntitySearch = vi.fn(async () =>
+        found(artist(1, 'Nirvana (Seattle)'), artist(2, 'Nirvana (UK)'))
+      )
+      const { user, hide, show } = await renderAndPaste('Nirvana')
+      await user.click(
+        await screen.findByRole('button', { name: /Nirvana \(UK\)/i })
+      )
+      expect(screen.getByText('MATCH')).toBeInTheDocument()
+
+      await hide()
+      await show()
+
+      expect(screen.queryByText('PICK')).not.toBeInTheDocument()
+      expect(screen.getByText('MATCH')).toBeInTheDocument()
+      expect(screen.getByText('Nirvana (UK)')).toBeInTheDocument()
+    })
+
+    it('finishes only the lines the hide interrupted', async () => {
+      // The fast search settles before the hide; the slow one and the link do not.
+      let isHeldOpen = true
+      mockFetchEntitySearch = vi.fn(async (query: string) => {
+        if (query === 'Slow Band' && isHeldOpen) {
+          isHeldOpen = false
+          return new Promise<never>(() => {})
+        }
+        return query === 'Slow Band'
+          ? found(artist(2, 'Slow Band Found'))
+          : found(artist(1, 'Fast Band Found'))
+      })
+      const { hide, show } = await renderAndPaste(
+        'Fast Band\nSlow Band\n/artists/linked'
+      )
+      expect(await screen.findByText('Fast Band Found')).toBeInTheDocument()
+
+      await hide()
+      await show()
+
+      expect(await screen.findByText('Slow Band Found')).toBeInTheDocument()
+      expect(searched()).toEqual(['Fast Band', 'Slow Band', 'Slow Band'])
+      // The hidden page dropped the resolver's answer, so its line is asked for
+      // again, and settles once answered.
+      expect(mockResolveMutate).toHaveBeenCalledTimes(2)
+      await act(async () => {
+        mockResolveSuccessHandler?.({
+          resolved: [
+            {
+              entity_type: 'artist',
+              slug: 'linked',
+              entity_id: 9,
+              name: 'Linked Artist',
+              subtitle: null,
+            },
+          ],
+          unresolved: [],
+        })
+      })
+      expect(screen.getByText('Linked Artist')).toBeInTheDocument()
+
+      await hide()
+      await show()
+
+      // Nothing is left to finish, so nothing is asked again.
+      expect(searched()).toHaveLength(3)
+      expect(mockResolveMutate).toHaveBeenCalledTimes(2)
+    })
+
+    it('does not send a filing again while its answer is still on the way', async () => {
+      let answer: (() => void) | undefined
+      mockApiRequest.mockImplementation(
+        (...args: unknown[]) =>
+          new Promise((resolve) => {
+            answer = () => resolve(batchAnswer(args))
+          })
+      )
+      const { hide, show } = await renderAndPaste('Unknown Artist')
+      await waitFor(() => expect(batchPosts()).toHaveLength(1))
+
+      await hide()
+      await show()
+      expect(batchPosts()).toHaveLength(1)
+
+      await act(async () => answer?.())
+      expect(
+        screen.getByTestId('add-items-picker-paste-row-queued')
+      ).toHaveTextContent('FOR REVIEW')
+    })
+
+    it('starts every line of a new paste, including one that had settled', async () => {
+      const { hide, show } = await renderAndPaste('Repeat Artist')
+      await screen.findByTestId('add-items-picker-paste-row-queued')
+      await hide()
+      await show()
+
+      // One step, so the settled row is replaced directly and not by way of an
+      // empty paste.
+      fireEvent.change(screen.getByTestId('add-items-picker-paste-textarea'), {
+        target: { value: 'Repeat Artist\nOther Artist' },
+      })
+
+      await waitFor(() =>
+        expect(
+          screen.getAllByTestId('add-items-picker-paste-row-queued')
+        ).toHaveLength(2)
+      )
+      expect(searched()).toEqual([
+        'Repeat Artist',
+        'Repeat Artist',
+        'Other Artist',
+      ])
+    })
   })
 
   // ── PSY-845: plain-text auto-match / ambiguous Pick / queue-for-review ──

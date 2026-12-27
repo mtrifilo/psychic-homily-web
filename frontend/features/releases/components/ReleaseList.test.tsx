@@ -65,8 +65,17 @@ vi.mock('@/components/shared', async () => {
 // desktop panel renders as the top bar (PSY-1002) without re-testing the
 // real panel internals (covered by TagFacetPanel's own suite).
 vi.mock('@/features/tags', () => ({
-  TagFacetPanel: ({ layout }: { layout?: string }) => (
-    <div data-testid="tag-facet-panel" data-layout={layout ?? 'rail'} />
+  TagFacetPanel: ({
+    layout,
+    onToggle,
+  }: {
+    layout?: string
+    onToggle: (nextSlugs: string[]) => void
+  }) => (
+    <div data-testid="tag-facet-panel" data-layout={layout ?? 'rail'}>
+      <button onClick={() => onToggle(['punk', 'emo'])}>pick two tags</button>
+      <button onClick={() => onToggle([])}>pick no tags</button>
+    </div>
   ),
   TagFacetSheet: () => <div data-testid="tag-facet-sheet" />,
   parseTagsParam: (s: string | null) => (s ? s.split(',').filter(Boolean) : []),
@@ -141,6 +150,29 @@ describe('ReleaseList', () => {
     expect(screen.getByTestId('tag-facet-panel')).toHaveAttribute(
       'data-layout',
       'bar'
+    )
+  })
+
+  it('writes picked tags into the URL, keeping other filters and dropping the page', () => {
+    const params: Record<string, string> = {
+      type: 'lp',
+      tags: 'punk',
+      tag_match: 'any',
+      page: '3',
+    }
+    mockGet.mockImplementation((key: string) => params[key] ?? null)
+    renderWithProviders(<ReleaseList />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'pick two tags' }))
+    expect(mockPush).toHaveBeenLastCalledWith(
+      '/releases?type=lp&tags=punk%2Cemo&tag_match=any',
+      { scroll: false }
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'pick no tags' }))
+    expect(mockPush).toHaveBeenLastCalledWith(
+      '/releases?type=lp&tag_match=any',
+      { scroll: false }
     )
   })
 
