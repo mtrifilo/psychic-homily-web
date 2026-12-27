@@ -267,7 +267,8 @@ func splitFestivalEdgeTypes(resolved []string) (stored []string, wantCobill bool
 }
 
 // queryFestivalLineup lists the festival's bill in lineup order
-// (festivalLineupOrderSQL), one row per artist, capped at
+// (festivalLineupOrderSQL), one row per artist and none for a text-only act (the
+// inner join on artists leaves those out), capped at
 // festivalGraphMaxNodes. An act has a lineup row per day played; it keeps its
 // first place on the bill and its highest tier. The cap applies after that, so
 // extra days never push another artist out.

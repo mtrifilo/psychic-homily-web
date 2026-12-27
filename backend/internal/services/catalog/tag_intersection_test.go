@@ -156,7 +156,7 @@ func (s *TagIntersectionIntegrationTestSuite) addArtistToShow(showID, artistID u
 }
 
 func (s *TagIntersectionIntegrationTestSuite) addArtistToFestival(festivalID, artistID uint) {
-	s.Require().NoError(s.db.Create(&catalogm.FestivalArtist{FestivalID: festivalID, ArtistID: artistID}).Error)
+	s.Require().NoError(s.db.Create(&catalogm.FestivalArtist{FestivalID: festivalID, ArtistID: &artistID}).Error)
 }
 
 // seedCollection inserts a collection with an explicit is_public flag. GORM
