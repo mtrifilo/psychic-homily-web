@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { Loader2, Users } from 'lucide-react'
 import { useSimilarFestivals } from '../hooks/useFestivals'
-import { getBillingTierLabel } from '../types'
+import { getStatedLevelLabel } from '../types'
 import { Badge } from '@/components/ui/badge'
 
 interface SimilarFestivalsProps {
@@ -56,20 +56,25 @@ export function SimilarFestivals({ festivalIdOrSlug, enabled = true }: SimilarFe
             </div>
             {sf.top_shared.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
-                {sf.top_shared.map((artist) => (
-                  <Link
-                    key={artist.artist_id}
-                    href={`/artists/${artist.slug}`}
-                    className="inline-flex items-center gap-1"
-                  >
-                    <Badge variant="secondary" className="px-1.5 py-0 hover:bg-muted">
-                      {artist.name}
-                      <span className="text-muted-foreground/60 ml-1">
-                        {getBillingTierLabel(artist.tier_at_target)}
-                      </span>
-                    </Badge>
-                  </Link>
-                ))}
+                {sf.top_shared.map((artist) => {
+                  const level = getStatedLevelLabel(artist.tier_at_target)
+                  return (
+                    <Link
+                      key={artist.artist_id}
+                      href={`/artists/${artist.slug}`}
+                      className="inline-flex items-center gap-1"
+                    >
+                      <Badge variant="secondary" className="px-1.5 py-0 hover:bg-muted">
+                        {artist.name}
+                        {level && (
+                          <span className="text-muted-foreground/60 ml-1">
+                            {level}
+                          </span>
+                        )}
+                      </Badge>
+                    </Link>
+                  )
+                })}
               </div>
             )}
           </div>

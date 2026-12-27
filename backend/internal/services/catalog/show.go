@@ -1555,7 +1555,7 @@ func (s *ShowService) GetUpcomingShows(timezone string, cursor string, limit int
 		return nil, nil, 0, fmt.Errorf("database not initialized")
 	}
 
-	applyUpcomingFilters := s.upcomingShowPredicates(includeNonApproved, filters, contracts.ShowCalendarWindow{})
+	applyUpcomingFilters := upcomingShowPredicates(s.db, includeNonApproved, filters, contracts.ShowCalendarWindow{})
 
 	// The count and the page run inside ONE repeatable-read transaction, which
 	// buys two distinct guarantees that the previous autocommit pair did not
@@ -1688,7 +1688,7 @@ func (s *ShowService) GetShowCities(
 	var results []contracts.ShowCityResponse
 
 	scope := showCitiesScope(filters)
-	applyPredicates := s.upcomingShowPredicates(false, scope, window)
+	applyPredicates := upcomingShowPredicates(s.db, false, scope, window)
 
 	// Table-qualified throughout, and the SELECT aliases back to the bare names
 	// `contracts.ShowCityResponse` scans into. The venue-local lateral aliases
@@ -2182,7 +2182,7 @@ func (s *ShowService) BatchRejectShows(showIDs []uint, reason string, category s
 	return result, nil
 }
 
-// UnpublishShow changes an approved show's status back to pending.
+// UnpublishShow changes an approved show's status to private.
 // Only the submitter or an admin can unpublish a show.
 func (s *ShowService) UnpublishShow(showID uint, userID uint, isAdmin bool) (*contracts.ShowResponse, error) {
 	if s.db == nil {

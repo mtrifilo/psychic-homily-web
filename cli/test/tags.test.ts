@@ -130,3 +130,81 @@ describe("formatFuzzyWarning", () => {
     expect(formatFuzzyWarning(tag)).toBe("");
   });
 });
+
+describe("TagResolver.applyToEntity", () => {
+  // The preview tells the operator which existing tag will be used, so that tag
+  // is the one applied, not a new one under the typed spelling.
+  test("applies the matched tag by id and a new tag by name and category", async () => {
+    const posts: Array<{ path: string; body: unknown }> = [];
+    const client = {
+      get: async (_path: string, params: { q: string }) => ({
+        tags:
+          params.q === "synth-pop"
+            ? [{ id: 7, name: "synth pop", category: "genre" }]
+            : [],
+      }),
+      post: async (path: string, body: unknown) => {
+        posts.push({ path, body });
+        return { id: 9, name: "Tempe", category: "locale" };
+      },
+    } as unknown as ConstructorParameters<typeof TagResolver>[0];
+    const resolver = new TagResolver(client);
+    const tags = [
+      { name: "synth-pop", category: "genre" },
+      { name: "Tempe", category: "locale" },
+    ];
+
+    await resolver.resolveAll(tags);
+    await resolver.applyToEntity("artist", 1, tags);
+
+    expect(posts).toEqual([
+      { path: "/entities/artist/1/tags", body: { tag_id: 7 } },
+      { path: "/tags", body: { name: "Tempe", category: "locale" } },
+      {
+        path: "/entities/artist/1/tags",
+        body: { tag_name: "Tempe", category: "locale" },
+      },
+    ]);
+  });
+
+  // The search leaves matched_via_alias out when the tag's new name also matches
+  // the typed one, as "noise rock" does for "noise".
+  test.each([
+    {
+      typed: "shoe-gaze",
+      found: { id: 7, name: "dream pop", category: "genre", matched_via_alias: "Shoe Gaze" },
+      aliases: ["Shoe Gaze"],
+    },
+    {
+      typed: "noise",
+      found: { id: 7, name: "noise rock", category: "genre" },
+      aliases: ["Noise"],
+    },
+  ])("applies the renamed tag for its old name $typed and creates nothing", async ({ typed, found, aliases }) => {
+    const posts: Array<{ path: string; body: unknown }> = [];
+    const client = {
+      get: async (path: string) => {
+        if (path === "/tags/search") {
+          return { tags: [{ id: 3, name: `${typed}y`, category: "genre" }, found] };
+        }
+        return {
+          aliases: path === "/tags/7/aliases" ? aliases.map((alias) => ({ alias })) : [],
+        };
+      },
+      post: async (path: string, body: unknown) => {
+        posts.push({ path, body });
+        return {};
+      },
+    } as unknown as ConstructorParameters<typeof TagResolver>[0];
+    const resolver = new TagResolver(client);
+    const tags = [{ name: typed, category: "genre" }];
+
+    const [resolved] = await resolver.resolveAll(tags);
+    await resolver.applyToEntity("artist", 1, tags);
+
+    expect(resolved).toMatchObject({ id: 7, status: "fuzzy_match" });
+    expect(posts).toEqual([
+      { path: "/entities/artist/1/tags", body: { tag_id: 7 } },
+    ]);
+  });
+});

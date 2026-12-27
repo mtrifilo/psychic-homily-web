@@ -10,7 +10,8 @@
 
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
-import { apiRequest, type ApiError } from '@/lib/api'
+import { apiRequest } from '@/lib/api'
+import { getErrorStatus, getRetryAfterSeconds } from '@/lib/errors'
 import { venueEndpoints, venueQueryKeys } from '@/features/venues/api'
 import type { VenueConfirmationResponse } from '../types'
 
@@ -36,7 +37,7 @@ import type { VenueConfirmationResponse } from '../types'
 export function useVenueConfirm() {
   const queryClient = useQueryClient()
 
-  return useMutation<VenueConfirmationResponse, ApiError, number>({
+  return useMutation({
     mutationFn: async (venueId: number) =>
       apiRequest<VenueConfirmationResponse>(venueEndpoints.CONFIRM(venueId), {
         method: 'POST',
@@ -64,22 +65,23 @@ export function useVenueConfirm() {
  */
 export function formatVenueConfirmError(error: unknown): string | null {
   if (!error) return null
-  const apiErr = error as ApiError
+  const status = getErrorStatus(error)
 
-  if (apiErr.status === 429) {
-    if (apiErr.retryAfter && Number.isFinite(apiErr.retryAfter)) {
-      return `Too many confirmations — try again in ${apiErr.retryAfter}s.`
+  if (status === 429) {
+    const retryAfter = getRetryAfterSeconds(error)
+    if (retryAfter !== undefined) {
+      return `Too many confirmations — try again in ${retryAfter}s.`
     }
     return 'Too many confirmations — try again in a minute.'
   }
-  if (apiErr.status === 401) {
+  if (status === 401) {
     // Reachable despite the panel's pre-tap auth check: a long-lived Atlas tab
     // can hold a stale `isAuthenticated` after the session cookie expires. The
     // caller renders a sign-in link beside this, so the copy says what
     // happened rather than repeating the instruction.
     return 'Your session expired.'
   }
-  if (apiErr.status === 404) {
+  if (status === 404) {
     return 'This venue no longer exists.'
   }
   return 'Couldn’t confirm this venue. Please try again.'

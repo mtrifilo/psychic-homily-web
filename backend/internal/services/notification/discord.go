@@ -70,9 +70,9 @@ func derefString(s *string) string {
 
 // Discord embed colors
 const (
-	ColorGreen  = 0x00FF00 // New user signups, show approved
+	ColorGreen  = 0x00FF00 // New user signups
 	ColorBlue   = 0x0066FF // New show submissions
-	ColorOrange = 0xFFA500 // Status changes (unpublish/publish/make-private)
+	ColorOrange = 0xFFA500 // Show reports, spiking or unreadable Sentry problems
 	ColorRed    = 0xFF0000 // Show rejected
 	ColorPurple = 0x9B59B6 // Venue needs verification
 )
@@ -226,57 +226,6 @@ func showSummaryLine(artists, venues, when string) string {
 		return r
 	}, fmt.Sprintf("%s at %s, %s", artists, venues, when))
 	return truncateRunes(line, showSummaryLineMaxRunes-1)
-}
-
-// NotifyShowStatusChange sends a notification when a show's status changes
-func (s *DiscordService) NotifyShowStatusChange(showTitle string, showID uint, oldStatus, newStatus string) {
-	if !s.IsConfigured() {
-		return
-	}
-
-	fields := []DiscordEmbedField{
-		{Name: "Show ID", Value: fmt.Sprintf("%d", showID), Inline: true},
-	}
-
-	// Add action links based on new status
-	if newStatus == "pending" {
-		actions := fmt.Sprintf("[Review Pending Shows](%s/admin)", s.frontendURL)
-		fields = append(fields, DiscordEmbedField{Name: "Actions", Value: actions, Inline: false})
-	}
-
-	embed := DiscordEmbed{
-		Title:       fmt.Sprintf("Show Status Changed: %s", showTitle),
-		Description: fmt.Sprintf("%s → %s", oldStatus, newStatus),
-		Color:       ColorOrange,
-		Timestamp:   time.Now().UTC().Format(time.RFC3339),
-		Fields:      fields,
-	}
-
-	s.enqueue(discordNotice{kind: kindShowStatusChange, embed: embed})
-}
-
-// NotifyShowApproved sends a notification when an admin approves a show
-func (s *DiscordService) NotifyShowApproved(show *contracts.ShowResponse) {
-	if !s.IsConfigured() || show == nil {
-		return
-	}
-
-	venues := buildVenueList(show.Venues)
-	viewLink := fmt.Sprintf("[View on Calendar](%s)", s.frontendURL)
-
-	embed := DiscordEmbed{
-		Title:     fmt.Sprintf("Show Approved: %s", show.Title),
-		Color:     ColorGreen,
-		Timestamp: time.Now().UTC().Format(time.RFC3339),
-		Fields: []DiscordEmbedField{
-			{Name: "Show ID", Value: fmt.Sprintf("%d", show.ID), Inline: true},
-			{Name: "Event Date", Value: discordShowDate(show), Inline: true},
-			{Name: "Venue(s)", Value: venues, Inline: false},
-			{Name: "Actions", Value: viewLink, Inline: false},
-		},
-	}
-
-	s.enqueue(discordNotice{kind: kindShowApproved, embed: embed})
 }
 
 // NotifyShowRejected sends a notification when an admin rejects a show

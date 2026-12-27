@@ -34,10 +34,15 @@ import (
 // accumulate clauses, so a shared builder would leak the page's ORDER and LIMIT
 // into the count.
 //
+// A function rather than a ShowService method because the tag facet's show count
+// (tag_counts.go) belongs to another service and has to count exactly the rows
+// this selects.
+//
 // The window is applied LAST and narrows only the rows, never the meaning of
 // "upcoming": a day in a past month intersects the upcoming partition at
 // nothing and correctly returns an empty page.
-func (s *ShowService) upcomingShowPredicates(
+func upcomingShowPredicates(
+	db *gorm.DB,
 	includeNonApproved bool,
 	filters *contracts.UpcomingShowsFilter,
 	window contracts.ShowCalendarWindow,
@@ -77,7 +82,7 @@ func (s *ShowService) upcomingShowPredicates(
 		if filters != nil {
 			if len(filters.Cities) > 0 {
 				// Multi-city filter: (city = ? AND state = ?) OR ...
-				conditions := s.db
+				conditions := db
 				for i, cs := range filters.Cities {
 					if i == 0 {
 						conditions = conditions.Where("(shows.city = ? AND shows.state = ?)", cs.City, cs.State)
@@ -100,7 +105,7 @@ func (s *ShowService) upcomingShowPredicates(
 				// billed artist has the tag. Direct `entity_type='show'` tags
 				// are ignored because shows are not directly tagged with genres.
 				query = ApplyTransitiveArtistTagFilter(
-					query, s.db,
+					query, db,
 					"show_artists", "show_id", "artist_id",
 					"shows.id",
 					TagFilter{
@@ -166,7 +171,7 @@ func (s *ShowService) GetUpcomingShowsPage(
 	}
 
 	limit, offset := clampPageWindow(query.Limit, query.Offset)
-	applyPredicates := s.upcomingShowPredicates(includeNonApproved, filters, query.ShowCalendarWindow)
+	applyPredicates := upcomingShowPredicates(s.db, includeNonApproved, filters, query.ShowCalendarWindow)
 
 	var total int64
 	var shows []catalogm.Show
@@ -232,7 +237,7 @@ func (s *ShowService) GetUpcomingShowMonths(
 		return nil, fmt.Errorf("database not initialized")
 	}
 
-	applyPredicates := s.upcomingShowPredicates(includeNonApproved, filters, contracts.ShowCalendarWindow{})
+	applyPredicates := upcomingShowPredicates(s.db, includeNonApproved, filters, contracts.ShowCalendarWindow{})
 	baseQuery := func() *gorm.DB {
 		return applyPredicates(s.db.Model(&catalogm.Show{}))
 	}
@@ -313,7 +318,7 @@ func (s *ShowService) GetUpcomingShowsCalendarRange() (contracts.ShowCalendarRan
 	first := showCalendarMonthOf(now.AddDate(0, 0, -calendarRangeBackwardDays))
 	last := showCalendarMonthOf(now.AddDate(0, 0, calendarRangeForwardDays))
 
-	applyPredicates := s.upcomingShowPredicates(false, nil, contracts.ShowCalendarWindow{})
+	applyPredicates := upcomingShowPredicates(s.db, false, nil, contracts.ShowCalendarWindow{})
 
 	var latest struct {
 		Year  int
