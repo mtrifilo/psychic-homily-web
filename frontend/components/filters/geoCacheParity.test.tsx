@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
+import { createWrapper } from '@/test/utils'
 import { GEO_CACHE_KEY, readCachedGeoAnswer } from '@/lib/geo-client'
 import { useGeoDefaultCity } from './useGeoDefaultCity'
 import type { CityWithCount } from './CityFilters'
@@ -54,7 +55,8 @@ describe('readCachedGeoAnswer against the list geo hook', () => {
     const answer = readCachedGeoAnswer()
 
     const fromCache = renderHook(() =>
-      useGeoDefaultCity({ ...anonymous, enableClientFetch: true })
+      useGeoDefaultCity({ ...anonymous, enableClientFetch: true }),
+      { wrapper: createWrapper() }
     )
     await act(async () => {})
 
@@ -65,7 +67,8 @@ describe('readCachedGeoAnswer against the list geo hook', () => {
     }
 
     const fromAnswer = renderHook(() =>
-      useGeoDefaultCity({ ...anonymous, geoFromServer: answer, enableClientFetch: false })
+      useGeoDefaultCity({ ...anonymous, geoFromServer: answer, enableClientFetch: false }),
+      { wrapper: createWrapper() }
     )
     expect(fetchSpy).not.toHaveBeenCalled()
     expect(fromCache.result.current.isResolving).toBe(false)
@@ -77,7 +80,9 @@ describe('readCachedGeoAnswer against the list geo hook', () => {
   it('reads an empty cache as missing, and the hook requests it', async () => {
     expect(readCachedGeoAnswer()).toBeUndefined()
 
-    renderHook(() => useGeoDefaultCity({ ...anonymous, enableClientFetch: true }))
+    renderHook(() => useGeoDefaultCity({ ...anonymous, enableClientFetch: true }), {
+      wrapper: createWrapper(),
+    })
     await act(async () => {})
 
     expect(fetchSpy).toHaveBeenCalled()

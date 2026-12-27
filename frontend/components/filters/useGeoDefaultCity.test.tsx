@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { renderHook, waitFor, act } from '@testing-library/react'
+import { renderHook as rtlRenderHook, waitFor, act } from '@testing-library/react'
+import { createWrapper } from '@/test/utils'
 import {
   useGeoDefaultCity,
   shouldShowGeoAffordance,
@@ -39,6 +40,14 @@ const PARADISE_VALLEY = {
   state: 'AZ',
   latitude: 33.5312,
   longitude: -111.9426,
+}
+
+/** Each call gets its own query cache, as each page load does. */
+function renderHook<Result, Props>(
+  callback: (props: Props) => Result,
+  options: { initialProps?: Props } = {},
+) {
+  return rtlRenderHook(callback, { wrapper: createWrapper(), ...options })
 }
 
 type HookParams = Parameters<typeof useGeoDefaultCity>[0]
@@ -408,6 +417,23 @@ describe('useGeoDefaultCity — client-fetch path (/shows + home)', () => {
       ),
     )
     await waitFor(() => expect(result.current.appliedGeoDefault).toBeNull())
+  })
+
+  it('holds a cached answer back until after the first render', async () => {
+    window.sessionStorage.setItem(
+      'ph-geo-default-city',
+      JSON.stringify({ geo: { city: 'Omaha', state: 'NE' } }),
+    )
+    const fetchSpy = mockGeoFetch(null)
+    const seen: unknown[] = []
+    renderHook(() => {
+      const value = useGeoDefaultCity(baseParams({ enableClientFetch: true }))
+      seen.push([value.appliedGeoDefault, value.isResolving])
+      return value
+    })
+    expect(seen[0]).toEqual([null, true])
+    expect(seen.at(-1)).toEqual([{ city: 'Omaha', state: 'NE' }, false])
+    expect(fetchSpy).not.toHaveBeenCalled()
   })
 
   it('ignores a malformed cached value without crashing (defensive shape check)', () => {
