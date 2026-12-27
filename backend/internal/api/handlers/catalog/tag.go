@@ -65,9 +65,9 @@ func NewTagHandler(
 
 type ListTagsRequest struct {
 	Category string `query:"category" required:"false" doc:"Filter by category (genre, locale, other, crew)"`
-	Search   string `query:"search" required:"false" maxLength:"200" doc:"Search tags by name"`
+	Search   string `query:"search" required:"false" maxLength:"200" doc:"Search tag names and aliases, ignoring spacing and punctuation"`
 	ParentID uint   `query:"parent_id" required:"false" doc:"Filter by parent tag ID"`
-	Sort     string `query:"sort" required:"false" doc:"Sort by: usage, name, created (default: usage)"`
+	Sort     string `query:"sort" required:"false" doc:"Sort by: usage, name, created (default: usage). With a search, closer matches come first."`
 	Limit    int    `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Max results (default 50)" example:"50"`
 	Offset   int    `query:"offset" required:"false" minimum:"0" doc:"Offset for pagination" example:"0"`
 	// EntityType scopes the per-tag usage_count in the response to a single
@@ -1248,8 +1248,12 @@ func buildTagResponse(tag *catalogm.Tag) *contracts.TagResponse {
 		resp.ParentName = tag.Parent.Name
 	}
 
-	if tag.CreatedBy != nil && tag.CreatedBy.Username != nil && *tag.CreatedBy.Username != "" {
-		resp.CreatedByUsername = tag.CreatedBy.Username
+	resp.CreatedByUserID = nil
+	if creator := servicesshared.PublicTagCreator(tag); creator != nil {
+		resp.CreatedByUserID = &creator.ID
+		if creator.Username != nil && *creator.Username != "" {
+			resp.CreatedByUsername = creator.Username
+		}
 	}
 
 	if len(tag.Aliases) > 0 {

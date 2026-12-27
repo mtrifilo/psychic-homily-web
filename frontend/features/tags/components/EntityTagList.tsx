@@ -125,12 +125,14 @@ export function EntityTagList({
   // about even where the list below draws only some of them.
   const appliedTags = data?.tags ?? []
 
-  // Sort by Wilson score (highest confidence first)
+  // Kept in the server's order, which ranks by votes and then by how widely a
+  // tag is used. The response does not carry the usage, so it cannot be
+  // re-derived here.
   const sortedTags = useMemo(
     () =>
-      (data?.tags ?? [])
-        .filter(tag => !(omitCrewTags && isCrewTagCategory(tag.category)))
-        .sort((a, b) => b.wilson_score - a.wilson_score),
+      (data?.tags ?? []).filter(
+        tag => !(omitCrewTags && isCrewTagCategory(tag.category))
+      ),
     [data?.tags, omitCrewTags]
   )
 
