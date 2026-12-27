@@ -24,7 +24,7 @@ func TestMergedArtistIDs(t *testing.T) {
 
 	for _, id := range []string{"50000000-0000-4000-8000-0000000000ff", lunaOldID} {
 		_, err = dump.MergedArtistIDs(context.Background(), []string{lunaID, id})
-		require.ErrorIs(t, err, ErrArtistNotFound, "an unknown id, and one that is itself merged away")
+		require.ErrorContains(t, err, id+" is no artist's current id", "an unknown id, and one that is itself merged away")
 	}
 
 	require.NoError(t, os.Remove(filepath.Join(dir, "mbdump", "artist_gid_redirect")))

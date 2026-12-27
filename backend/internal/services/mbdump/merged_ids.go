@@ -10,7 +10,7 @@ import (
 // the artists merged into it, by the id in lower case. An artist without any is
 // left out.
 //
-// It fails with ErrArtistNotFound for an id that is no artist's current one. A
+// It fails for an id that is no artist's current one, an old id included. A
 // table of old ids cut off between two rows shows in nothing: the lost ones are
 // missing from the answer.
 func (d *Dump) MergedArtistIDs(ctx context.Context, mbids []string) (map[string][]string, error) {
@@ -43,7 +43,7 @@ func (d *Dump) MergedArtistIDs(ctx context.Context, mbids []string) (map[string]
 	}
 	for _, mbid := range mbids {
 		if asked.row[idKey(mbid)] == 0 {
-			return nil, fmt.Errorf("%s: %w", mbid, ErrArtistNotFound)
+			return nil, fmt.Errorf("%s is no artist's current id in the MusicBrainz download", mbid)
 		}
 	}
 	merged := map[string][]string{}

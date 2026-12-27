@@ -66,6 +66,7 @@ func (s *ApplySuite) SetupTest() {
 	s.Require().NoError(err)
 	s.report = proposals.Report{DryRun: true, GeneratedAt: time.Now(), Database: s.target}
 	s.report.Download.ExportedAt = dump.ExportedAt
+	s.report.Sample.Entries = []proposals.SampledEntry{}
 
 	shared.OnArtistMBIDStamped = func(id uint) { s.Failf("the import hook was called", "artist %d", id) }
 }
@@ -319,23 +320,20 @@ func (s *ApplySuite) TestConfirmKeepsAnExistingRecordFile() {
 	s.Equal("earlier run", string(raw))
 }
 
-// The refusal comes from the second artist, after the first was written.
-func (s *ApplySuite) TestAFailedWriteRollsBackAndItsRecordUndoesNothing() {
+// The write succeeds for one artist of two, so only the rollback takes it back.
+func (s *ApplySuite) TestAnIncompleteWriteRollsBackAndItsRecordUndoesNothing() {
 	sun, moon := s.artist("Sun", nil), s.artist("Moon", nil)
 	s.propose(sun, "Sun", proposals.TierLink, mbid(1))
 	s.propose(moon, "Moon", proposals.TierFact, mbid(2))
 	opts := s.saveOptions()
 	_, digest := s.dryRun(opts)
 	s.Require().NoError(s.db.Exec(fmt.Sprintf(`
-CREATE FUNCTION refuse_moon() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
-  IF (SELECT count(*) FROM artists WHERE musicbrainz_artist_id IS NOT NULL) > 1 THEN RAISE EXCEPTION 'refused after %d'; END IF;
-  RETURN NULL;
-END $$;
-CREATE TRIGGER refuse_moon AFTER UPDATE ON artists FOR EACH ROW EXECUTE FUNCTION refuse_moon()`, sun)).Error)
+CREATE FUNCTION pass_over() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+CREATE TRIGGER pass_over BEFORE UPDATE ON artists FOR EACH ROW WHEN (OLD.id = %d) EXECUTE FUNCTION pass_over()`, moon)).Error)
 
 	opts = s.confirmed(opts, digest)
 	_, err := s.run(opts)
-	s.Require().ErrorContains(err, "not applied: writing the ids")
+	s.Require().ErrorContains(err, "not applied: writing the ids: 1 artists changed, the plan has 2")
 	s.Nil(s.idOf(sun))
 	s.Nil(s.idOf(moon))
 
@@ -389,6 +387,18 @@ func (s *ApplySuite) TestConfirmGivesUpWhileAnotherWriterIsOpen() {
 	s.Nil(s.idOf(sun))
 }
 
+func (s *ApplySuite) TestTimeoutsLastForTheTransaction() {
+	s.Require().NoError(s.db.Transaction(func(tx *gorm.DB) error {
+		s.Require().NoError(setTimeouts(tx))
+		for setting, want := range map[string]string{"lock_timeout": "5s", "statement_timeout": "15s", "idle_in_transaction_session_timeout": "15s"} {
+			var got string
+			s.Require().NoError(tx.Raw("SELECT current_setting(?)", setting).Scan(&got).Error)
+			s.Equal(want, got, setting)
+		}
+		return nil
+	}))
+}
+
 func (s *ApplySuite) TestCountsThePlaysARematchCouldLink() {
 	sun, moon, other := s.artist("Sun", nil), s.artist("Moon", nil), s.artist("Other", nil)
 	s.propose(sun, "Sun", proposals.TierLink, mbid(1))
@@ -399,43 +409,58 @@ func (s *ApplySuite) TestCountsThePlaysARematchCouldLink() {
 	s.Require().NoError(s.db.Create(show).Error)
 	episode := &catalogm.RadioEpisode{ShowID: show.ID, AirDate: "2026-05-01"}
 	s.Require().NoError(s.db.Create(episode).Error)
+	ids := map[string]uint{}
 	for i, p := range []struct {
+		credit string
 		id     string
 		artist *uint
 		state  string
 	}{
-		{mbid(1), nil, catalogm.RadioPlayMatchStateUnmatched},
-		{strings.ToUpper(mbid(1)), nil, catalogm.RadioPlayMatchStateUnmatched},
-		{mbid(1), nil, catalogm.RadioPlayMatchStateNoMatch},
-		{mbid(1), &other, catalogm.RadioPlayMatchStateMatched},
-		{mbid(1), &sun, catalogm.RadioPlayMatchStateMatched},
-		{mbid(3), nil, catalogm.RadioPlayMatchStateUnmatched},
+		{"New", mbid(1), nil, catalogm.RadioPlayMatchStateUnmatched},
+		{"Capitals", strings.ToUpper(mbid(1)), nil, catalogm.RadioPlayMatchStateUnmatched},
+		{"Tried", mbid(1), nil, catalogm.RadioPlayMatchStateNoMatch},
+		{"Tried And Waiting", mbid(1), nil, catalogm.RadioPlayMatchStateNoMatch},
+		{"Tried And Waiting", mbid(3), nil, catalogm.RadioPlayMatchStateUnmatched},
+		{"Elsewhere", mbid(1), &other, catalogm.RadioPlayMatchStateMatched},
+		{"By Name", mbid(1), &sun, catalogm.RadioPlayMatchStateMatched},
 	} {
-		s.Require().NoError(s.db.Create(&catalogm.RadioPlay{EpisodeID: episode.ID, Position: i, ArtistName: "Credit",
+		s.Require().NoError(s.db.Create(&catalogm.RadioPlay{EpisodeID: episode.ID, Position: i, ArtistName: p.credit,
 			MusicBrainzArtistID: &p.id, ArtistID: p.artist, MatchState: p.state}).Error)
+		var play catalogm.RadioPlay
+		s.Require().NoError(s.db.Last(&play).Error)
+		ids[fmt.Sprintf("%s, %s", p.credit, p.state)] = play.ID
 	}
 	before := s.rest()
 
 	opts := s.saveOptions()
 	out, digest := s.dryRun(opts)
-	s.Contains(out, `Radio plays that carry a planned id and are not linked to its artist: 4, of 1 artists
-  no artist yet, and the next scheduled rematch tries them: 1
-  no artist after an earlier try, and as a rule not tried again: 2
-  linked to another artist, which no rematch changes: 1
+	s.Contains(out, `Radio plays that carry a planned id and are not linked to its artist: 5, of 1 artists
+  no artist yet, and the next scheduled rematch tries them: 2
+  no artist after an earlier try, tried again only with a waiting play of the same credit: 2
+  linked to another artist, which the scheduled rematch leaves: 1
 Already linked to its artist: 1
 `)
-	s.Contains(out, "-> "+mbid(1)+"  (plays not linked to it: 4)")
+	s.Contains(out, "-> "+mbid(1)+"  (plays not linked to it: 5)")
 
 	opts = s.confirmed(opts, digest)
 	_, err := s.run(opts)
 	s.Require().NoError(err)
 	s.Equal(before, s.rest(), "no play changes")
 
-	linked, err := catalog.NewRadioMatchingEngine(s.db).BulkLinkUnmatchedArtistPlays(context.Background())
+	// What the scheduled rematch runs links the plays as the dry run said.
+	_, err = catalog.NewRadioService(s.db).ReMatchUnmatchedChunked(context.Background(), 100, catalog.UnmatchedArtistNameFilter{}, 0)
 	s.Require().NoError(err)
-	s.Equal(int64(1), linked.MBIDLinked, "the scheduled rematch links what the dry run said it would try")
+	for play, want := range map[string]*uint{
+		"New, unmatched": &sun, "Capitals, unmatched": nil, "Tried, no_match": nil, "Tried And Waiting, no_match": &sun,
+		"Tried And Waiting, unmatched": nil, "Elsewhere, matched": &other, "By Name, matched": &sun,
+	} {
+		var p catalogm.RadioPlay
+		s.Require().Contains(ids, play)
+		s.Require().NoError(s.db.First(&p, ids[play]).Error)
+		s.Equal(want, p.ArtistID, play)
+	}
 	out, _ = s.dryRun(options{undoPath: opts.recordPath})
-	s.Contains(out, "are linked to its artist: 2. The undo leaves the links.")
+	s.Contains(out, "are linked to its artist: 3. The undo leaves the links.")
 }
 
 func (s *ApplySuite) TestRefusesASourceItCannotTrust() {
@@ -449,7 +474,7 @@ func (s *ApplySuite) TestRefusesASourceItCannotTrust() {
 	s.report.Sample.Entries = []proposals.SampledEntry{{Verdict: "wrong", Entry: s.report.Artists[0]}}
 	_, err := s.run(s.saveOptions())
 	s.ErrorContains(err, "cannot weigh verdicts")
-	s.report.Sample.Entries = nil
+	s.report.Sample.Entries = []proposals.SampledEntry{}
 
 	s.report.Download.ExportedAt = s.report.Download.ExportedAt.Add(time.Hour)
 	_, err = s.run(s.saveOptions())

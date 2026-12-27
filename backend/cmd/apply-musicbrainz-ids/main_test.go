@@ -100,6 +100,7 @@ func TestReadSaved_RefusesWhatThisCommandDidNotSave(t *testing.T) {
 
 func TestLoadNamedEnv(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://shell/db")
+	t.Setenv("ENVIRONMENT", "development")
 	dir := t.TempDir()
 	write := func(name, body string) string {
 		path := filepath.Join(dir, name)
@@ -108,7 +109,9 @@ func TestLoadNamedEnv(t *testing.T) {
 	}
 	require.Error(t, loadNamedEnv(filepath.Join(dir, "none")))
 	require.ErrorContains(t, loadNamedEnv(write("no-url", "ENVIRONMENT=test\n")), "sets no DATABASE_URL")
+	require.ErrorContains(t, loadNamedEnv(write("no-env", "DATABASE_URL=postgres://file/db\n")), "sets no ENVIRONMENT")
 	assert.NotContains(t, loadNamedEnv(write("bad", "s3cret value without equals\n")).Error(), "s3cret")
-	require.NoError(t, loadNamedEnv(write("good", "DATABASE_URL=postgres://file/db\n")))
+	require.NoError(t, loadNamedEnv(write("good", "DATABASE_URL=postgres://file/db\nENVIRONMENT=production\n")))
 	assert.Equal(t, "postgres://file/db", os.Getenv("DATABASE_URL"), "the named file wins")
+	assert.Equal(t, "production", os.Getenv("ENVIRONMENT"))
 }

@@ -130,7 +130,8 @@ type TierCount struct {
 	NotCounted map[string]int `json:"evidence_not_counted"`
 }
 
-// Sample is for a check by hand, which fills in each verdict.
+// Sample is for a check by hand, which fills in each verdict in a copy:
+// apply-musicbrainz-ids refuses a report with a verdict in it.
 type Sample struct {
 	Seed    uint64         `json:"seed"`
 	Entries []SampledEntry `json:"entries"`

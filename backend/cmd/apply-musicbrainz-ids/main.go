@@ -15,6 +15,8 @@
 // empty. An artist that is gone, renamed or has an id by now is skipped, and so
 // is one whose proposed id, or an old id merged into it, another artist of ours
 // has. --dump is the download the report was made from; it holds the old ids.
+// The report must be as it was written: one with a verdict in its sample is
+// refused, whatever the verdict says.
 //
 // The undo empties an id only where it is still the one saved.
 //
@@ -24,9 +26,17 @@
 // the commit succeeded.
 //
 // It never contacts MusicBrainz, and does not call the hook that other writers
-// of the column call, which can start a discography import. Jobs that read the
-// column find the ids on their own schedule: the weekly radio rematch links
-// plays that carry one, and the undo leaves such links in place.
+// of the column call, which can start a discography import. The server's own
+// jobs read the column on their schedule:
+//
+//   - The radio import and the weekly rematch link plays that carry a saved id.
+//     The undo leaves those links, and does not put back a play that a rematch
+//     by label name moved here from another artist.
+//   - The nightly relationship derivation asks MusicBrainz about every artist
+//     with an id, unless DISABLE_MUSICBRAINZ_ARTIST_LINKS=1 or
+//     DISABLE_RELATIONSHIP_DERIVATION=1.
+//   - The discography and artist link sweeps ask MusicBrainz too, only with
+//     ENABLE_ARTIST_DISCOGRAPHY_SWEEP=1 and ENABLE_ARTIST_LINKS_SWEEP=1.
 package main
 
 import (
@@ -47,10 +57,12 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/joho/godotenv"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-ids/proposals"
 	"psychic-homily-backend/db"
 	"psychic-homily-backend/internal/config"
+	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/mbdump"
 )
 
@@ -125,16 +137,19 @@ func main() {
 	}
 }
 
-// loadNamedEnv makes the --env file decide the database, over a DATABASE_URL
-// already exported in the shell. A file that sets none is refused.
+// loadNamedEnv makes the --env file decide the database and the name of its
+// environment, over values already exported in the shell. A file that sets only
+// one of them is refused, since the other could then name another place.
 func loadNamedEnv(envFile string) error {
 	values, err := godotenv.Read(envFile)
 	if err != nil {
 		// The parser's error quotes the line, which may hold a secret.
 		return fmt.Errorf("env file %s could not be read or parsed", envFile)
 	}
-	if strings.TrimSpace(values[config.EnvDatabaseURL]) == "" {
-		return fmt.Errorf("env file %s sets no %s; it must name the database", envFile, config.EnvDatabaseURL)
+	for _, key := range []string{config.EnvDatabaseURL, config.EnvEnvironment} {
+		if strings.TrimSpace(values[key]) == "" {
+			return fmt.Errorf("env file %s sets no %s; it must name the database and its environment", envFile, key)
+		}
 	}
 	return godotenv.Overload(envFile)
 }
@@ -167,7 +182,7 @@ func openProposals(ctx context.Context, opts options, target string) (source, er
 		}
 	}
 	if r.Database != target {
-		return source{}, fmt.Errorf("the report was made from %s, not from this database, %s", r.Database, target)
+		return source{}, fmt.Errorf("the report was made from %q, not from this database, %q", r.Database, target)
 	}
 	dump, err := mbdump.Open(opts.dumpDir)
 	if err != nil {
@@ -231,10 +246,10 @@ func openSaved(path, target string) (source, error) {
 		return source{}, err
 	}
 	if saved.Target != target {
-		return source{}, fmt.Errorf("the save was made on %s, not on this database, %s", saved.Target, target)
+		return source{}, fmt.Errorf("the save was made on %q, not on this database, %q", saved.Target, target)
 	}
 	s := source{
-		intro: fmt.Sprintf("Record: %s, plan %s, %d saved\n", path, saved.Plan, len(saved.Changes)),
+		intro: fmt.Sprintf("Record: %s, plan %q, %d saved\n", path, saved.Plan, len(saved.Changes)),
 		plan:  func(now stored) plan { return planUndo(saved.Changes, now) },
 	}
 	if !applied {
@@ -249,7 +264,9 @@ func openSaved(path, target string) (source, error) {
 // run prints the plan and, on confirm, applies it. An error before the commit
 // means nothing was written.
 func run(ctx context.Context, database *gorm.DB, environment string, opts options, w io.Writer) error {
-	database = database.WithContext(ctx)
+	// The configured logger prints a slow or failed statement whole, with every
+	// artist in it, and to the output, where a slow reader would hold it up.
+	database = database.WithContext(ctx).Session(&gorm.Session{Logger: gormlogger.Discard})
 	target, err := proposals.Target(database, environment)
 	if err != nil {
 		return err
@@ -305,12 +322,11 @@ func confirm(database *gorm.DB, from source, target string, opts options, out *b
 	// COMMIT, whose outcome a lost connection leaves unknown.
 	committing := false
 	err := database.Transaction(func(tx *gorm.DB) error {
-		// Row locks would not keep another writer from giving a planned id to an
-		// artist outside the plan. Reads go on; a writer waits, but not for long,
-		// because this gives up when it cannot get the lock soon.
-		if err := tx.Exec(`SET LOCAL lock_timeout = '5s'`).Error; err != nil {
+		if err := setTimeouts(tx); err != nil {
 			return err
 		}
+		// Row locks would not keep another writer from giving a planned id to an
+		// artist outside the plan. Reads go on, and writers wait.
 		if err := tx.Exec(`LOCK TABLE artists IN SHARE ROW EXCLUSIVE MODE`).Error; err != nil {
 			return fmt.Errorf("locking the artists: %w", err)
 		}
@@ -346,6 +362,17 @@ func confirm(database *gorm.DB, from source, target string, opts options, out *b
 	fmt.Fprintf(out, "LIVE: committed. The changes are in %s\n", opts.recordPath)
 	if err := appendLine(file, completion{Applied: true}); err != nil {
 		return fmt.Errorf("the changes ARE committed, but the record's last line was not written: %w", err)
+	}
+	return nil
+}
+
+// setTimeouts bounds how long the site's writers can be kept waiting: this gives
+// up when it cannot get the lock soon, and the server ends the transaction when
+// a statement runs away or this side stops talking.
+func setTimeouts(tx *gorm.DB) error {
+	if err := tx.Exec(`SELECT set_config('lock_timeout', '5s', true), set_config('statement_timeout', '15s', true),
+		set_config('idle_in_transaction_session_timeout', '15s', true)`).Error; err != nil {
+		return fmt.Errorf("setting the transaction's timeouts: %w", err)
 	}
 	return nil
 }
@@ -400,9 +427,13 @@ func printPlays(out *bytes.Buffer, p plan, perArtist map[uint]plays) {
 	}
 	fmt.Fprintf(out, `Radio plays that carry a planned id and are not linked to its artist: %d, of %d artists
   no artist yet, and the next scheduled rematch tries them: %d
-  no artist after an earlier try, and as a rule not tried again: %d
-  linked to another artist, which no rematch changes: %d
+  no artist after an earlier try, tried again only with a waiting play of the same credit: %d
+  linked to another artist, which the scheduled rematch leaves: %d
 Already linked to its artist: %d
 
-`, sum.Waiting+sum.SetAside+sum.Elsewhere, artists, sum.Waiting, sum.SetAside, sum.Elsewhere, sum.Linked)
+Before --confirm, check the server's switches. It asks MusicBrainz about every artist with an id
+unless %s=1, or if a sweep of discographies or artist links is on.
+
+`, sum.Waiting+sum.SetAside+sum.Elsewhere, artists, sum.Waiting, sum.SetAside, sum.Elsewhere, sum.Linked,
+		contracts.MusicBrainzArtistLinksDisableFlag)
 }

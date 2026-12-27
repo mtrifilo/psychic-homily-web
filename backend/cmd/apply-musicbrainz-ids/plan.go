@@ -202,13 +202,15 @@ type plays struct {
 	ArtistID uint
 	// Linked are already linked to the artist.
 	Linked int
-	// Waiting have no artist, and the scheduled rematch looks at them.
+	// Waiting have no artist, and the next scheduled rematch tries them. The
+	// matcher does not equate letter case, so it misses an id in capitals.
 	Waiting int
-	// SetAside have no artist either, and the scheduled rematch does not look
-	// for their id: an earlier match ended without an artist, or the id is in
-	// other letter case, which the matcher does not equate.
+	// SetAside have no artist after an earlier try. The scheduled rematch tries
+	// them again only when a play of the same credit is still waiting.
 	SetAside int
-	// Elsewhere are linked to another artist, which no rematch changes.
+	// Elsewhere are linked to another artist. The scheduled rematch leaves
+	// them, but one by label name matches a play's artist anew too, so it can
+	// move them to this one.
 	Elsewhere int
 }
 
@@ -229,8 +231,8 @@ func (p plan) loadPlays(tx *gorm.DB) (map[uint]plays, error) {
 	if err := tx.Raw(`
 SELECT v.artist_id,
        count(*) FILTER (WHERE p.artist_id = v.artist_id) AS linked,
-       count(*) FILTER (WHERE p.artist_id IS NULL AND p.match_state = @unmatched AND btrim(p.musicbrainz_artist_id) = v.mbid) AS waiting,
-       count(*) FILTER (WHERE p.artist_id IS NULL AND NOT (p.match_state = @unmatched AND btrim(p.musicbrainz_artist_id) = v.mbid)) AS set_aside,
+       count(*) FILTER (WHERE p.artist_id IS NULL AND p.match_state = @unmatched) AS waiting,
+       count(*) FILTER (WHERE p.artist_id IS NULL AND p.match_state <> @unmatched) AS set_aside,
        count(*) FILTER (WHERE p.artist_id <> v.artist_id) AS elsewhere
 FROM jsonb_to_recordset(CAST(@wanted AS jsonb)) AS v(artist_id bigint, mbid text)
 JOIN radio_plays p ON lower(btrim(p.musicbrainz_artist_id)) = v.mbid

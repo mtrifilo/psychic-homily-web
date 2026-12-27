@@ -1,11 +1,13 @@
 package proposals
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -36,10 +38,18 @@ func Read(path string) (*Report, error) {
 	return &r, nil
 }
 
-// DecodeStrict reads one JSON document and nothing after it, and refuses a
-// field that into does not have.
+// DecodeStrict reads one JSON document and nothing after it. It refuses a field
+// that into does not have, and one given twice, where a person may read the
+// first and the decoder keeps the last.
 func DecodeStrict(from io.Reader, into any) error {
-	decoder := json.NewDecoder(from)
+	raw, err := io.ReadAll(from)
+	if err != nil {
+		return err
+	}
+	if err := refuseRepeatedKeys(json.NewDecoder(bytes.NewReader(raw))); err != nil {
+		return err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(into); err != nil {
 		return err
@@ -50,6 +60,37 @@ func DecodeStrict(from io.Reader, into any) error {
 	return nil
 }
 
+// refuseRepeatedKeys walks one JSON value. Keys that differ in letter case only
+// are the same field to the decoder.
+func refuseRepeatedKeys(from *json.Decoder) error {
+	open, err := from.Token()
+	if err != nil {
+		return err
+	}
+	if open != json.Delim('{') && open != json.Delim('[') {
+		return nil
+	}
+	keys := map[string]bool{}
+	for from.More() {
+		if open == json.Delim('{') {
+			key, err := from.Token()
+			if err != nil {
+				return err
+			}
+			name := strings.ToLower(key.(string))
+			if keys[name] {
+				return fmt.Errorf("field %q is there twice", key)
+			}
+			keys[name] = true
+		}
+		if err := refuseRepeatedKeys(from); err != nil {
+			return err
+		}
+	}
+	_, err = from.Token()
+	return err
+}
+
 func (r *Report) validate() error {
 	switch {
 	case !r.DryRun, r.GeneratedAt.IsZero(), r.Database == "", r.Download.ExportedAt.IsZero():
@@ -57,17 +98,17 @@ func (r *Report) validate() error {
 	case len(r.Artists) == 0:
 		return errors.New("it has no artists")
 	}
-	seen := map[uint]bool{}
+	byArtist := map[uint]Entry{}
 	proposedFor := map[string][]Entry{}
 	tiers := map[int]TierCount{}
 	for i, e := range r.Artists {
 		if err := e.validate(); err != nil {
 			return fmt.Errorf("entry %d, artist %d: %w", i+1, e.ArtistID, err)
 		}
-		if seen[e.ArtistID] {
+		if _, twice := byArtist[e.ArtistID]; twice {
 			return fmt.Errorf("artist %d has two entries", e.ArtistID)
 		}
-		seen[e.ArtistID] = true
+		byArtist[e.ArtistID] = e
 		if e.Proposed == nil {
 			continue
 		}
@@ -87,6 +128,16 @@ func (r *Report) validate() error {
 			if !slices.ContainsFunc(e.Proposed.Against, func(a Evidence) bool { return a.Kind == AgainstProposed }) {
 				return fmt.Errorf("id %s is proposed for %d artists, and artist %d does not say so", id, len(entries), e.ArtistID)
 			}
+		}
+	}
+	// The sample is what a person checks, so a correction made there alone must
+	// not pass unseen.
+	if r.Sample.Entries == nil {
+		return errors.New("it has no sample")
+	}
+	for _, e := range r.Sample.Entries {
+		if !reflect.DeepEqual(e.Entry, byArtist[e.ArtistID]) {
+			return fmt.Errorf("artist %d is not the same in the sample and in the list", e.ArtistID)
 		}
 	}
 	if r.Counts.Artists != len(r.Artists) || len(r.Counts.Tiers) != TierName {
