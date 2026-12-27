@@ -5,11 +5,11 @@
  *
  * Sentry attaches request headers and cookies to events in three places:
  * - `request.headers`, filled by requestDataIntegration, which keeps every
- *   header, `cookie` and the IP headers included, verbatim. Without
- *   sendDefaultPii it means to delete the IP headers, but it deletes them by
- *   mixed-case names (`X-Real-IP`) from an object keyed by lowercase ones, so
- *   nothing is removed (read in @sentry/core 10.38). The Node runtime installs
- *   that integration by default; the edge runtime only with sendDefaultPii.
+ *   header, `cookie` and the IP headers included, verbatim. Its own removal of
+ *   IP headers has no effect: it deletes mixed-case names (`X-Real-IP`) from
+ *   an object with lowercase keys (@sentry/core 10.38). The Node runtime
+ *   installs that integration by default; the edge runtime only with
+ *   sendDefaultPii.
  * - `request.cookies`, the same integration's parse of the `cookie` header,
  *   one entry per cookie, values verbatim.
  * - `contexts.trace.data` of a transaction, where the root span carries each
@@ -19,10 +19,11 @@
  *   The SDK redacts these by name fragment, which misses some names listed
  *   here and any cookie whose name carries no such fragment.
  * Whatever the SDK leaves is shipped verbatim and retained, readable by anyone
- * with project access. All three are scrubbed here: the listed headers and
- * their attributes from the one list below, and every cookie value whatever
- * its name, since no list of cookie names keeps up with new cookies. Child
- * spans are not scrubbed: the SDK writes header attributes on root spans only.
+ * with project access. All three are scrubbed here: the headers and their
+ * attributes by the one list and one prefix below, and every cookie value
+ * whatever its name, since no list of cookie names keeps up with new cookies.
+ * Child spans are not scrubbed: the SDK writes header attributes on root spans
+ * only.
  *
  * `x-internal-secret` carries INTERNAL_API_SECRET or PAGE_REFRESH_SECRET to
  * /api/internal/revalidate; INTERNAL_API_SECRET is also the Go backend's
@@ -97,9 +98,8 @@ const SENSITIVE_HEADERS = new Set(
     'x-vercel-forwarded-for',
     'x-vercel-proxied-for',
     'forwarded',
-    // The rest of the SDK's own IP header list, then two more names. Vercel
-    // passes on headers it does not know, so a proxy or client in front of it
-    // can send any of these.
+    // The same address as other proxies and clients spell it. Vercel passes
+    // on headers it does not know, so any of these can arrive.
     'x-client-ip',
     'x-cluster-client-ip',
     'x-forwarded',

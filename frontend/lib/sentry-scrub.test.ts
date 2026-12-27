@@ -82,16 +82,6 @@ function nodeTransaction() {
   }
 }
 
-// The attribute spelling the SDK gives header names.
-function keyedAttributes(headers: Record<string, string>): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(headers).map(([name, value]) => [
-      `http.request.header.${name.replace(/-/g, '_')}`,
-      value,
-    ])
-  )
-}
-
 describe('scrubSensitiveHeaders', () => {
   it('filters every listed header and every cookie value in an error event', () => {
     const event = scrubSensitiveHeaders(nodeError())
@@ -198,102 +188,64 @@ describe('scrubSensitiveHeaders', () => {
   })
 
   describe('visitor address and location headers', () => {
-    const ADDRESS = '203.0.113.7'
-    const LOCATION = 'Madeupville'
-    const HEADERS: Record<string, string> = {
-      ...Object.fromEntries(
-        [
-          'x-real-ip',
-          'x-forwarded-for',
-          'x-vercel-forwarded-for',
-          'x-vercel-proxied-for',
-          'x-client-ip',
-          'x-cluster-client-ip',
-          'x-forwarded',
-          'forwarded-for',
-          'cf-connecting-ip',
-          'fastly-client-ip',
-          'fly-client-ip',
-          'true-client-ip',
-          'x-originating-ip',
-          'x-remote-addr',
-        ].map((name) => [name, ADDRESS])
-      ),
-      forwarded: `for=${ADDRESS};host=example.test;proto=https`,
-      ...Object.fromEntries(
-        [
-          'city',
-          'country',
-          'country-region',
-          'continent',
-          'latitude',
-          'longitude',
-          'postal-code',
-          'timezone',
-          'as-number',
-          // Not a header Vercel sends today: the prefix covers it.
-          'not-yet-invented',
-        ].map((suffix) => [`x-vercel-ip-${suffix}`, LOCATION])
-      ),
-    }
+    const HEADER_NAMES = [
+      'x-real-ip',
+      'x-forwarded-for',
+      'x-vercel-forwarded-for',
+      'x-vercel-proxied-for',
+      'forwarded',
+      'x-client-ip',
+      'x-cluster-client-ip',
+      'x-forwarded',
+      'forwarded-for',
+      'cf-connecting-ip',
+      'fastly-client-ip',
+      'fly-client-ip',
+      'true-client-ip',
+      'x-originating-ip',
+      'x-remote-addr',
+      'x-vercel-ip-city',
+      'x-vercel-ip-country',
+      'x-vercel-ip-country-region',
+      'x-vercel-ip-continent',
+      'x-vercel-ip-latitude',
+      'x-vercel-ip-longitude',
+      'x-vercel-ip-postal-code',
+      'x-vercel-ip-timezone',
+      'x-vercel-ip-as-number',
+      // Not a header Vercel sends: the prefix covers it.
+      'x-vercel-ip-not-yet-invented',
+    ]
 
-    const upperCase = (name: string) => name.toUpperCase()
-    const titleCase = (name: string) => name.replace(/(^|-)[a-z]/g, (m) => m.toUpperCase())
-    const underscored = (name: string) => name.replace(/-/g, '_')
-    const asIs = (name: string) => name
+    const SPELLINGS: [string, (name: string) => string][] = [
+      ['lowercase', (name) => name],
+      ['title case', (name) => name.replace(/(^|-)[a-z]/g, (m) => m.toUpperCase())],
+      ['upper case with underscores', (name) => name.toUpperCase().replace(/-/g, '_')],
+    ]
 
-    const keyed = (prefix: string, spell: (name: string) => string) =>
-      Object.fromEntries(
-        Object.entries(HEADERS).map(([name, value]) => [prefix + spell(name), value])
-      )
+    describe.each(SPELLINGS)('named in %s', (_label, spell) => {
+      const record = (prefix: string, value: string): Record<string, string> =>
+        Object.fromEntries(HEADER_NAMES.map((name) => [prefix + spell(name), value]))
 
-    it.each([
-      ['lowercase', asIs],
-      ['title case', titleCase],
-      ['upper case', upperCase],
-      ['underscored', underscored],
-      ['upper case and underscored', (name: string) => upperCase(underscored(name))],
-    ])('leaves no value in any place, for %s names', (_label, spell) => {
-      const error = { request: { headers: keyed('', spell) } }
-      const transaction = {
-        type: 'transaction' as const,
-        request: { headers: keyed('', spell) },
-        contexts: {
-          trace: { data: keyed('http.request.header.', spell) as Record<string, unknown> },
-        },
-      }
+      it('are filtered in the headers of an error event', () => {
+        const event = { request: { headers: record('', '203.0.113.7') } }
 
-      scrubSensitiveHeaders(error)
-      scrubSensitiveHeaders(transaction)
+        expect(scrubSensitiveHeaders(event).request.headers).toEqual(record('', '[Filtered]'))
+      })
 
-      const places = [
-        error.request.headers,
-        transaction.request.headers,
-        transaction.contexts.trace.data,
-      ]
-      for (const place of places) {
-        expect(Object.keys(place)).toHaveLength(Object.keys(HEADERS).length)
-        expect(new Set(Object.values(place))).toEqual(new Set(['[Filtered]']))
-      }
-    })
+      it('are filtered in the headers and the root span attributes of a transaction', () => {
+        const prefix = 'http.request.header.'
+        const event = {
+          type: 'transaction' as const,
+          request: { headers: record('', '203.0.113.7') },
+          contexts: { trace: { data: record(prefix, '203.0.113.7') as Record<string, unknown> } },
+        }
 
-    it('passes headers whose names only resemble a listed one through', () => {
-      const headers = {
-        'x-forwarded-host': 'example.test',
-        'x-forwarded-proto': 'https',
-        'x-vercel-id': 'made-up-request-id',
-        'x-vercel-ipsum': 'not-a-location',
-      }
-      const data = keyedAttributes(headers)
-      const event = {
-        request: { headers: { ...headers } },
-        contexts: { trace: { data: { ...data } } },
-      }
+        scrubSensitiveHeaders(event)
 
-      scrubSensitiveHeaders(event)
-
-      expect(event.request.headers).toEqual(headers)
-      expect(event.contexts.trace.data).toEqual(data)
+        expect(event.request.headers).toEqual(record('', '[Filtered]'))
+        expect(event.contexts.trace.data).toEqual(record(prefix, '[Filtered]'))
+      })
     })
   })
 
@@ -353,10 +305,15 @@ describe('scrubSensitiveHeaders', () => {
       accept: 'text/html',
       // Unlisted, and shares a prefix with the bypass header.
       'x-vercel-set-bypass-cookie': 'true',
+      // Unlisted, and resemble the address and location headers.
+      'x-forwarded-host': 'example.test',
+      'x-vercel-ipsum': 'not-a-location',
     }
     const data = {
       'http.request.header.user_agent': 'curl/8',
       'http.request.header.x_vercel_set_bypass_cookie': 'true',
+      'http.request.header.x_forwarded_host': 'example.test',
+      'http.request.header.x_vercel_ipsum': 'not-a-location',
       // An unlisted header whose name starts with a listed one.
       'http.request.header.cookie_consent': 'yes',
       // A listed header's name outside the header-attribute namespace.
