@@ -566,6 +566,41 @@ describe('GlobeCanvas place labels', () => {
 })
 
 describe('GlobeCanvas place labels and the first full render', () => {
+  it('draws no place label on a later canvas before its own first full render', async () => {
+    maps = []
+    zoom = 2.4
+    clearAtlasCamera()
+    vi.spyOn(globeSurface, 'loadGlobePlaces').mockResolvedValue({ data: PLACES })
+    const canvas = (
+      <GlobeCanvas
+        width={PANE.width}
+        height={PANE.height}
+        scenes={SCENES}
+        lightGlobe
+        pov={POV}
+        onSelect={() => {}}
+      />
+    )
+    try {
+      const first = render(canvas)
+      await act(async () => {
+        maps[0].fire('style.load')
+        maps[0].fire('render')
+      })
+      await waitFor(() => expect(placeLabelTexts()).not.toEqual([]))
+      first.unmount()
+
+      render(canvas)
+      await act(async () => maps[1].fire('style.load'))
+      expect(placeLabelTexts()).toEqual([])
+      await act(async () => maps[1].fire('render'))
+      await waitFor(() => expect(placeLabelTexts()).not.toEqual([]))
+    } finally {
+      vi.restoreAllMocks()
+      document.body.innerHTML = ''
+    }
+  })
+
   it('asks for the place data only after the first full render', async () => {
     maps = []
     clearAtlasCamera()

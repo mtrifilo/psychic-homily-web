@@ -446,7 +446,11 @@ function GlobeMap({
   }, [mapReady, mapLoaded, lightGlobe])
 
   // The light globe's place-label data, loaded the first time a loaded map
-  // shows the light look and kept for this canvas's lifetime.
+  // shows the light look and kept for this canvas's lifetime. The page-load
+  // cache and the retry are loadGlobePlaces's own. State set by an effect, not
+  // a useQuery read: a cached query answers on the first render of a later
+  // canvas (each theme change makes one), which would draw the labels ahead of
+  // that map's first full render.
   const [places, setPlaces] = useState<readonly GlobePlace[] | null>(null)
   const wantPlaces = mapLoaded !== null && lightGlobe && places === null
   useEffect(() => {
