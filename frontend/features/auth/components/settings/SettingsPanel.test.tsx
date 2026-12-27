@@ -8,6 +8,7 @@ import {
   CALENDAR_FEED_SETTINGS_HREF,
 } from './calendar-feed-anchor'
 import {
+  ApiError,
   AuthError,
   AuthErrorCode,
   REAUTH_REQUIRED_MESSAGE,
@@ -382,7 +383,7 @@ describe('SettingsPanel', () => {
 
   it('shows generic copy when a resend genuinely fails', async () => {
     mockSendVerificationMutateAsync.mockRejectedValueOnce(
-      Object.assign(new Error('Email service is not configured'), {
+      new ApiError('Email service is not configured', {
         status: 500,
       })
     )
@@ -425,7 +426,7 @@ describe('SettingsPanel', () => {
 
   it('renders a throttled resend as a cooldown, not an error', async () => {
     mockSendVerificationMutateAsync.mockRejectedValueOnce(
-      Object.assign(new Error('Rate limit exceeded.'), {
+      new ApiError('Rate limit exceeded.', {
         status: 429,
         retryAfter: 45,
       })

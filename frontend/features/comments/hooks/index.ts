@@ -1,7 +1,8 @@
 'use client'
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { apiRequest, type ApiError } from '@/lib/api'
+import { apiRequest } from '@/lib/api'
+import { getErrorStatus, getRetryAfterSeconds, isApiError } from '@/lib/errors'
 import { refetchSignedInProfile } from '@/lib/queryClient'
 import {
   commentEndpoints,
@@ -58,26 +59,28 @@ function capitalizeFirst(s: string): string {
  * fills a body-less error with the bare status text or a synthesized
  * `HTTP <status>: <statusText>` line, and neither names the cap that fired.
  */
-function serverMessage(err: ApiError): string {
-  const message = err.message ?? ''
-  if (message === (err.statusText ?? '') || /^HTTP \d{3}:/.test(message)) {
-    return ''
-  }
+function serverMessage(error: unknown): string {
+  if (!(error instanceof Error)) return ''
+  const { message } = error
+  const isStatusText = isApiError(error) && message === error.statusText
+  if (isStatusText || /^HTTP \d{3}:/.test(message)) return ''
   return message
 }
 
 export function formatCommentSubmissionError(error: unknown): string | null {
   if (!error) return null
-  const apiErr = error as ApiError
-  if (apiErr.status === 429) {
-    const message = serverMessage(apiErr)
+  if (getErrorStatus(error) === 429) {
+    const message = serverMessage(error)
     if (message) return capitalizeFirst(message)
-    if (apiErr.retryAfter && Number.isFinite(apiErr.retryAfter)) {
-      return `Please wait ${apiErr.retryAfter}s before commenting again.`
+    const retryAfter = getRetryAfterSeconds(error)
+    if (retryAfter !== undefined) {
+      return `Please wait ${retryAfter}s before commenting again.`
     }
     return 'Please wait a minute before commenting again.'
   }
-  if (apiErr.message) return capitalizeFirst(apiErr.message)
+  if (error instanceof Error && error.message) {
+    return capitalizeFirst(error.message)
+  }
   return 'Something went wrong. Please try again.'
 }
 

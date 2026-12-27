@@ -11,6 +11,7 @@ vi.mock('@/lib/api', () => ({
 }))
 
 import { useVenueConfirm, formatVenueConfirmError } from './useVenueConfirm'
+import { ApiError, AuthError } from '@/lib/errors'
 
 describe('useVenueConfirm', () => {
   beforeEach(() => {
@@ -101,37 +102,37 @@ describe('formatVenueConfirmError', () => {
   it('turns a 429 into a wait the user can act on', () => {
     // The whole point of the Retry-After path: a silently swallowed 429 reads
     // as "the button is broken" rather than "slow down".
-    expect(formatVenueConfirmError({ status: 429, retryAfter: 47 })).toBe(
+    expect(formatVenueConfirmError(new ApiError('refused', { status: 429, retryAfter: 47 }))).toBe(
       'Too many confirmations — try again in 47s.',
     )
   })
 
   it('names an hour-window limit as its raw seconds', () => {
-    expect(formatVenueConfirmError({ status: 429, retryAfter: 3600 })).toBe(
+    expect(formatVenueConfirmError(new ApiError('refused', { status: 429, retryAfter: 3600 }))).toBe(
       'Too many confirmations — try again in 3600s.',
     )
   })
 
   it('still says "slow down" when the header is missing or unusable', () => {
-    expect(formatVenueConfirmError({ status: 429 })).toBe(
+    expect(formatVenueConfirmError(new ApiError('refused', { status: 429 }))).toBe(
       'Too many confirmations — try again in a minute.',
     )
-    expect(formatVenueConfirmError({ status: 429, retryAfter: NaN })).toBe(
+    expect(formatVenueConfirmError(new ApiError('refused', { status: 429, retryAfter: NaN }))).toBe(
       'Too many confirmations — try again in a minute.',
     )
   })
 
   it('names the fixable causes for 401 and 404', () => {
-    expect(formatVenueConfirmError({ status: 401 })).toBe(
+    expect(formatVenueConfirmError(new AuthError('refused', 'UNAUTHORIZED', { status: 401 }))).toBe(
       'Your session expired.',
     )
-    expect(formatVenueConfirmError({ status: 404 })).toBe(
+    expect(formatVenueConfirmError(new ApiError('refused', { status: 404 }))).toBe(
       'This venue no longer exists.',
     )
   })
 
   it('falls back to a generic retry for anything else', () => {
-    expect(formatVenueConfirmError({ status: 500 })).toBe(
+    expect(formatVenueConfirmError(new ApiError('refused', { status: 500 }))).toBe(
       'Couldn’t confirm this venue. Please try again.',
     )
   })
