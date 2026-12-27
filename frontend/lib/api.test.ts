@@ -285,6 +285,29 @@ describe('API Module', () => {
       }
     })
 
+    it.each([
+      ['a signed-out answer to the profile read', '/auth/profile', 401, 'GET', 0],
+      ['a signed-out answer to a background profile read', '/auth/profile?background=true', 401, 'GET', 0],
+      ['a 5xx to the profile read', '/auth/profile', 503, 'GET', 1],
+      ['a 401 to a profile write', '/auth/profile', 401, 'PATCH', 1],
+      ['a 401 to any other read', '/saved-shows', 401, 'GET', 1],
+    ])('logs errors for %s: %s %i %s', async (_what, path, status, method, logged) => {
+      vi.mocked(fetch).mockResolvedValue({
+        ok: false,
+        status,
+        statusText: '',
+        json: () => Promise.resolve({ message: 'no' }),
+        headers: new Headers(),
+      } as Response)
+      const { apiRequest, API_BASE_URL } = await import('./api')
+      const { authLogger } = await import('./utils/authLogger')
+      const logError = vi.spyOn(authLogger, 'error').mockImplementation(() => {})
+
+      await expect(apiRequest(`${API_BASE_URL}${path}`, { method })).rejects.toThrow('no')
+
+      expect(logError).toHaveBeenCalledTimes(logged)
+    })
+
     it('throws AuthError for 403 responses', async () => {
       const mockResponse = {
         ok: false,
@@ -329,17 +352,36 @@ describe('API Module', () => {
       vi.mocked(fetch).mockResolvedValue(mockResponse as Response)
 
       const { apiRequest } = await import('./api')
+      const { isApiError } = await import('./errors')
 
       try {
         await apiRequest('/test')
         expect.fail('Should have thrown')
       } catch (error) {
-        expect(error).toBeInstanceOf(Error)
+        expect(isApiError(error)).toBe(true)
         expect((error as Error).message).toBe('Database connection failed')
         expect((error as { status: number }).status).toBe(500)
         expect((error as { requestId: string }).requestId).toBe('req-500')
         expect((error as { errorCode: string }).errorCode).toBe('DB_ERROR')
       }
+    })
+
+    it('throws an ApiError when the error body is the JSON value null', async () => {
+      vi.mocked(fetch).mockResolvedValue({
+        ok: false,
+        status: 502,
+        statusText: 'Bad Gateway',
+        json: () => Promise.resolve(null),
+        headers: new Headers(),
+      } as Response)
+
+      const { apiRequest } = await import('./api')
+
+      await expect(apiRequest('/test')).rejects.toMatchObject({
+        name: 'ApiError',
+        status: 502,
+        message: 'HTTP 502: Bad Gateway',
+      })
     })
 
     // PSY-589: Retry-After surfacing for inline rate-limit countdown copy.
@@ -717,7 +759,7 @@ describe('API Module', () => {
             apiRequest(`${API_BASE_URL}/shows`, {
               signal: new AbortController().signal,
             })
-          ).rejects.toMatchObject({ status: 200, details: error })
+          ).rejects.toMatchObject({ name: 'ApiError', status: 200, details: error })
           expect(logError).toHaveBeenCalledWith(
             'API response parse failed',
             expect.anything(),

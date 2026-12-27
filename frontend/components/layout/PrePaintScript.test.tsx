@@ -39,14 +39,14 @@ describe('PrePaintScript', () => {
   })
 
   // The script decides the nav layout only if it has run before the body is
-  // parsed, which is a matter of where the root layout puts it. jsdom runs no
+  // parsed, which is a matter of where the document puts it. jsdom runs no
   // inline script, so the placement is read from source. Dropped from the
-  // layout, a signed-out visitor who chose the side layout never gets it
+  // document, a signed-out visitor who chose the side layout never gets it
   // again; moved into <body>, every side-layout page load paints the top bar
   // first.
-  it('is rendered by the root layout, once, inside <head>', () => {
-    const layout = readFileSync(resolve(__dirname, '../../app/layout.tsx'), 'utf8')
-    expect(enclosingTags(layout, 'PrePaintScript')).toEqual([['html', 'head']])
+  it('is rendered by the document, once, inside <head>', () => {
+    const appDocument = readFileSync(resolve(__dirname, 'AppDocument.tsx'), 'utf8')
+    expect(enclosingTags(appDocument, 'PrePaintScript')).toEqual([['html', 'head']])
   })
 
   it.each([

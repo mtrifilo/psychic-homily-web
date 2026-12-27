@@ -39,6 +39,9 @@ describe('SceneAddToCalendar', () => {
     )
     expect(google.getAttribute('href')).toContain(encodeURIComponent('webcal://'))
     expect(google).toHaveAttribute('target', '_blank')
+    for (const link of screen.getAllByRole('link')) {
+      expect(link).toHaveAttribute('data-visitor-action', 'calendar_add')
+    }
   })
 
   it('is never auth-gated: the trigger renders with no session', async () => {

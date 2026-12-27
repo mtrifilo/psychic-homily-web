@@ -165,6 +165,15 @@ describe('show rules', () => {
     expect(revalidated()).toEqual(expectedShowPages)
   })
 
+  it('showing or hiding a ticket link revalidates the same set', async () => {
+    await run({
+      method: 'POST',
+      path: '/admin/shows/7/ticket-link',
+      responseText: showBody,
+    })
+    expect(revalidated()).toEqual(expectedShowPages)
+  })
+
   it('batch approve/reject blasts the show route (response has counts, not slugs)', async () => {
     const expectedBatchPages = [
       '/shows/[slug]',

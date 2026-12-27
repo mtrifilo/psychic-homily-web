@@ -1,3 +1,4 @@
+import { countVisitorAction } from '@/lib/analytics/visitorActions'
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { screen, fireEvent, act } from '@testing-library/react'
@@ -6,6 +7,11 @@ import { PublicProfile } from './PublicProfile'
 import type { PublicProfileResponse } from '@/features/auth'
 
 // Mock next/link
+vi.mock('@/lib/analytics/visitorActions', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/analytics/visitorActions')>()),
+  countVisitorAction: vi.fn(),
+}))
+
 vi.mock('next/link', () => ({
   default: ({
     href,
@@ -589,6 +595,7 @@ describe('PublicProfile', () => {
       `${window.location.origin}/users/alice`
     )
     expect(await screen.findByText('Copied ✓')).toBeInTheDocument()
+    expect(vi.mocked(countVisitorAction).mock.calls).toEqual([['share']])
   })
 
   it('shows the inline failure state when the clipboard write rejects', async () => {

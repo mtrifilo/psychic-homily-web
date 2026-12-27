@@ -44,7 +44,7 @@ import {
   truncateTrail,
   type TraversalEntry,
 } from '@/components/graph/graphTraversalHistory'
-import type { ApiError } from '@/lib/api'
+import { getErrorStatus } from '@/lib/errors'
 import { useRandomArtistTarget } from '@/features/discovery/useRandomArtistTarget'
 import { useSceneDetail, useScenes } from '@/features/scenes/hooks/useScenes'
 import { useGeoDefaultScene } from '@/lib/hooks/common/useGeoDefaultScene'
@@ -81,7 +81,7 @@ const TRAIL_CHIP_CLASS =
 
 /** A lookup that failed because the catalog has no such artist. */
 function isNotFound(error: unknown): boolean {
-  return (error as ApiError | null)?.status === 404
+  return getErrorStatus(error) === 404
 }
 
 function anchorFromArtist(artist: Artist): GraphAnchor {

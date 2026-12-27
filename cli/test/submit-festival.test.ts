@@ -144,6 +144,58 @@ describe("parseFestivalInput", () => {
 });
 
 describe("submitFestivals", () => {
+  // The batch runs artists before festivals and creates no artist for a
+  // placeholder, so the lineup is what has to create the act.
+  test("a lineup act named TBD with no artist yet is created and linked, once", async () => {
+    let created = 0;
+    addMockRoute("POST", /\/admin\/artists$/, (_url, body) => {
+      created++;
+      return { id: 77, name: (body as { name: string }).name };
+    });
+    addMockRoute("GET", /\/artists\/search/, () => ({
+      artists: created ? [{ id: 77, name: "TBD", slug: "tbd" }] : [],
+    }));
+    setupNoMatchMocks();
+    addMockRoute("POST", /\/festivals$/, () => ({ id: 100, name: "M3F Fest 2026", slug: "m3f-fest-2026" }));
+    addMockRoute("POST", /\/festivals\/100\/artists$/, () => ({}));
+
+    await processBatch(
+      [
+        { entity_type: "artist", name: "TBD" },
+        {
+          entity_type: "festival",
+          ...validFestival(),
+          artists: [
+            { name: "TBD", day_date: "2026-03-06" },
+            { name: "TBD", day_date: "2026-03-07" },
+            { name: "Nobody Known Here" },
+          ],
+        },
+      ] as any[],
+      TEST_ENV,
+      true,
+    );
+
+    const creates = fetchCalls.filter((c) => c.method === "POST" && /\/admin\/artists$/.test(c.url));
+    expect(creates.map((c) => c.body)).toEqual([{ name: "TBD", bill_act: true }]);
+    const links = fetchCalls.filter((c) => c.method === "POST" && /\/festivals\/100\/artists$/.test(c.url));
+    expect(links.map((c) => (c.body as { artist_id: number }).artist_id)).toEqual([77, 77]);
+  });
+
+  test("a lineup act that cannot be created counts as a lineup error", async () => {
+    setupNoMatchMocks();
+    addMockRoute("POST", /\/festivals$/, () => ({ id: 100, name: "M3F Fest 2026", slug: "m3f-fest-2026" }));
+    addMockRoute("POST", /\/admin\/artists$/, () => {
+      throw new Error("refused");
+    });
+    const [result] = await submitFestivals(
+      [{ ...validFestival(), artists: [{ name: "Unknown" }] }] as any[],
+      TEST_ENV,
+      true,
+    );
+    expect(result.artistResults?.map((r) => r.action)).toEqual(["error"]);
+  });
+
   test("creates a single festival in dry-run mode", async () => {
     setupNoMatchMocks();
 

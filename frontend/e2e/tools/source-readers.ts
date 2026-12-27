@@ -1,6 +1,6 @@
 /**
- * Finds tests tied to a changed file by something other than an import: they
- * name it in a string and read it as text, or they walk the source tree.
+ * Finds the tests tied to a changed file: they import it, or they name it in a
+ * string and read it as text.
  */
 
 export interface SourceFile {
@@ -32,47 +32,63 @@ export function namingAny(paths: readonly string[], sources: readonly SourceFile
   return sources.filter(s => !changed.has(s.path) && paths.some(p => namesPath(s.text, p))).map(s => s.path)
 }
 
-export interface GoTreeWalk {
-  /** Repository path of the test's folder. */
-  dir: string
-  /** The tests in the file, or null when they cannot be named one by one. */
-  tests: string[] | null
+/** The top-level tests of a Go file. */
+export const goTestNames = (text: string): string[] => [...text.matchAll(/^func (Test\w*)\(\w+ \*testing\.T\)/gm)].map(m => m[1]).filter(n => n !== 'TestMain')
+
+/** The testify suite methods of a Go file, by suite type. */
+export function goSuiteMethods(text: string): Map<string, string[]> {
+  const byType = new Map<string, string[]>()
+  for (const [, type, name] of text.matchAll(/^func \(\w+ \*?(\w+)\) (Test\w*)\(\)/gm)) byType.set(type, [...(byType.get(type) ?? []), name])
+  return byType
 }
 
-/** Go tests that read other packages' source, so any Go change can fail them. */
-export function goTreeWalks(sources: readonly SourceFile[]): GoTreeWalk[] {
-  return sources
-    .filter(s => /^backend\/internal\/.+_test\.go$/.test(s.path) && /filepath\.Walk(?:Dir)?\(|os\.ReadDir\((?!"\."\))/.test(s.text))
-    .map(s => {
-      const tests = [...s.text.matchAll(/^func (Test\w+)\(\w+ \*testing\.T\)/gm)].map(m => m[1])
-      const inSuite = /^func \(\w+ \*?\w+\) Test/m.test(s.text)
-      return { dir: s.path.slice(0, s.path.lastIndexOf('/')), tests: tests.length && !inSuite ? tests : null }
-    })
+/** The top-level test that starts a suite type; it can live in any file of the package. */
+export function goSuiteStarter(type: string, texts: readonly string[]): string | undefined {
+  const starts = new RegExp(`suite\\.Run\\(\\w+, (?:new\\(${type}\\)|&${type}\\{)`)
+  return texts
+    .flatMap(text => text.split(/^(?=func )/m))
+    .filter(body => starts.test(body))
+    .flatMap(goTestNames)[0]
 }
 
-/** The files that import any of the paths by a relative import, directly or through each other. */
+/** A file with a build tag is not compiled in by a plain `go test`. */
+export const hasBuildTag = (text: string) => /^\/\/go:build /m.test(text)
+
+/** The files that import any of the paths, directly or through each other. */
 export function importersOf(paths: readonly string[], sources: readonly SourceFile[]): string[] {
-  const reached = new Set(paths)
-  const imports = sources.map(s => ({ path: s.path, targets: relativeImports(s) }))
+  const reached = new Set(paths.map(moduleOf))
+  const found: string[] = []
+  const imports = sources.map(s => ({ path: s.path, name: moduleOf(s.path), targets: importsOf(s) }))
   for (let grew = true; grew; ) {
     grew = false
-    for (const { path, targets } of imports) {
-      if (reached.has(path) || !targets.some(t => reached.has(`${t}.ts`) || reached.has(`${t}/index.ts`) || reached.has(t))) continue
-      reached.add(path)
+    for (const { path, name, targets } of imports) {
+      if (reached.has(name) || !targets.some(t => reached.has(t))) continue
+      reached.add(name)
+      found.push(path)
       grew = true
     }
   }
-  return [...reached].filter(p => !paths.includes(p))
+  return found
 }
 
-function relativeImports({ path, text }: SourceFile): string[] {
+/** The files that import the path themselves. */
+export function directImportersOf(path: string, sources: readonly SourceFile[]): string[] {
+  const name = moduleOf(path)
+  return sources.filter(s => s.path !== path && importsOf(s).includes(name)).map(s => s.path)
+}
+
+/** A path as an import names it: no extension and no trailing /index. */
+const moduleOf = (path: string) => path.replace(/\.(ts|tsx|mts|js|jsx|mjs)$/, '').replace(/\/index$/, '')
+
+/** What a file imports relatively or through the frontend's "@/" alias. */
+function importsOf({ path, text }: SourceFile): string[] {
   const folder = path.split('/').slice(0, -1)
-  return [...text.matchAll(/\b(?:from|import)\s*\(?\s*['"](\.[^'"]*)['"]/g)].map(([, specifier]) => {
-    const segments = [...folder]
-    for (const part of specifier.split('/')) {
+  return [...text.matchAll(/\b(?:from|import)\s*\(?\s*['"]((?:\.|@\/)[^'"]*)['"]/g)].map(([, specifier]) => {
+    const segments = specifier.startsWith('@/') ? ['frontend'] : [...folder]
+    for (const part of specifier.replace(/^@\//, '').split('/')) {
       if (part === '..') segments.pop()
       else if (part !== '.' && part) segments.push(part)
     }
-    return segments.join('/')
+    return moduleOf(segments.join('/'))
   })
 }

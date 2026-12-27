@@ -7,6 +7,7 @@ import (
 
 	"gorm.io/gorm"
 
+	apperrors "psychic-homily-backend/internal/errors"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/geo"
 	"psychic-homily-backend/internal/services/shared"
@@ -14,11 +15,12 @@ import (
 )
 
 // FindOrCreateArtistTx is the single write path for "find-or-create an artist by
-// name". Every create-by-name site funnels through it — admin create, show inline
-// artists, discovery import, the data-sync show + single-artist imports,
-// festival-entry, and seed — so name dedup and unique-slug generation live in
-// exactly one place rather than being copy-pasted and drifting (the prior copies
-// differed in slug timing). The image-enrichment outbox enqueue (PSY-1247) lives
+// name", shared with FindOrCreateBillArtistTx, its form for an act on a bill. Every
+// create-by-name site funnels through one of the two: admin create, the data-sync
+// single-artist import and seed through this one; show inline artists, discovery
+// import, the data-sync show import and festival-entry through the bill one. So name
+// dedup and unique-slug generation live in exactly one place rather than being
+// copy-pasted and drifting (the prior copies differed in slug timing). The image-enrichment outbox enqueue (PSY-1247) lives
 // here too, so it covers every create path at once. No magic: callers invoke it
 // explicitly.
 //
@@ -27,7 +29,26 @@ import (
 // NOT called when an existing artist is found, and must NOT change Name (dedup +
 // slug key off the name argument). Returns created=false for an existing match,
 // whose slug is backfilled if missing (absorbing the prior data-sync special case).
+//
+// A placeholder name (IsPlaceholderArtistName) is refused with an ArtistError,
+// whether or not an artist of that name exists.
 func FindOrCreateArtistTx(tx *gorm.DB, name string, apply func(*catalogm.Artist)) (*catalogm.Artist, bool, error) {
+	if IsPlaceholderArtistName(name) {
+		return nil, false, apperrors.ErrArtistPlaceholderName(name)
+	}
+	return findOrCreateArtistByName(tx, name, apply)
+}
+
+// FindOrCreateBillArtistTx is FindOrCreateArtistTx for an act on a show bill or a
+// festival lineup, and accepts a placeholder name. Every act on a bill is an
+// artist row (show_artists.artist_id and festival_artists.artist_id are NOT
+// NULL), so refusing "TBA" here would fail the whole import or drop a line
+// visitors read.
+func FindOrCreateBillArtistTx(tx *gorm.DB, name string, apply func(*catalogm.Artist)) (*catalogm.Artist, bool, error) {
+	return findOrCreateArtistByName(tx, name, apply)
+}
+
+func findOrCreateArtistByName(tx *gorm.DB, name string, apply func(*catalogm.Artist)) (*catalogm.Artist, bool, error) {
 	// Validate at the boundary of trust (Code Complete): callers' empty-name guards
 	// vary (some check == "", some don't), so reject blank/whitespace names once here.
 	if strings.TrimSpace(name) == "" {
