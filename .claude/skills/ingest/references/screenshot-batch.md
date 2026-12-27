@@ -150,17 +150,20 @@ poster or lineup-page order, list the artists day by day, earliest to latest
 within each day, each with its `day_date` and its start time as
 `"set_time": "HH:MM"` (24-hour), and set `"lineup_order": "set_time"`.
 Positions are stored the same way as for `source`, and stated headliners still
-come first. A set after midnight keeps the day the source's schedule lists it
-under, and goes last in it.
+come first. A set after midnight (before 06:00) keeps the day the source's
+schedule lists it under, and goes last in it.
 
 `lineup_order` and the positions apply only when the batch creates the festival.
 For a festival that already exists the CLI warns, keeps the festival's stored
 `lineup_order` and the positions of acts it already lists, and adds each new act
-after the current last act when the stored order is `source` or `set_time`. In a
-`set_time` lineup give each act you add later the `position` its set time needs,
-and renumber the later acts in the admin lineup editor if that place is taken:
-without one it reads last whatever its `set_time`. An act the first run skipped
-as not found left its index in the array free, so that index is its position.
+after the current last act when the stored order is `source`. When it is
+`set_time`, a new act goes by its `day_date` and `set_time`: among the timed acts
+of that day (a stated headliner among the headliners), and the later acts move
+down. So give every act you add both, and no `position`. With no `set_time` it is
+listed last; with a `set_time` but no `day_date` it goes after every dated act,
+unless the festival lasts one day. Changing an act's `set_time` later does not
+move it. In a `source` lineup, an act the first run skipped as not found left its
+index in the array free, so that index is its position.
 
 ```json
 {"entity_type": "festival", "name": "Fest Name 2026", "series_slug": "fest-name",
