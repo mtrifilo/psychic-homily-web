@@ -117,7 +117,7 @@ type TagDetailResponse struct {
 // TagListItem represents a tag in a list response.
 //
 // MatchedViaAlias is populated only by the tag search/autocomplete endpoint
-// when the query matched a row in `tag_aliases` rather than `tags.name`. The
+// when an alias matched the query more closely than the tag's name. The
 // field holds the specific alias that matched, so the UI can show the user
 // which term was interpreted as the canonical tag ("matched `punk-rock`").
 // Empty/omitted for all other list contexts.
