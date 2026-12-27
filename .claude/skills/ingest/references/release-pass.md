@@ -46,7 +46,7 @@ A stored Bandcamp address can belong to another band with the same name, and imp
 bun run src/entry.ts --env <env> bandcamp check /tmp/releases-raw.json --out /tmp/releases-confirmed.json
 ```
 
-The command only reads our API and never requests Bandcamp. A page passes when a title on it equals a title we hold from another source, or when its city is the artist's home city. Generic titles (demo, live, EP, a bare number), self-titled releases, and a state or country alone confirm nothing. A city name counts only when our state or country matches the page's region. Everything else is **held**.
+The command only reads our API and never requests Bandcamp. A page passes when a title on it equals a title we hold from another source, or when its city is the artist's home city. Generic titles (demo, live, EP, a bare number), self-titled releases, and a state or country alone confirm nothing. The same city name in a state or country that contradicts ours is a different city; when we hold no state or country, the city name is enough and the report says "we hold no state or country". Everything else is **held**.
 
 - **A confirmed page with "note: the page is named …"** may be a label's page. The output keeps every release on it, so build the batch and the tags only from releases whose `artist` is our artist.
 - **Build the batch from `/tmp/releases-confirmed.json` only.** Write no releases, tags or links for a held artist.

@@ -21,7 +21,8 @@
     "id": 2414,
     "name": "Spahn Ranch",
     "city": "Los Angeles",
-    "state": "CA",
+    "state": null,
+    "country": "United States",
     "social": { "bandcamp": "https://spahnranch.bandcamp.com" }
   },
   "/artists/2414/releases": {

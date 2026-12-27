@@ -86,7 +86,7 @@ describe("ph bandcamp check", () => {
     await runBandcampCheck(PAGES, ENV, {}, fakeClient(oursFixture).client);
     expect(stdout).toContain("HELD  Spahn Ranch (artist 2414)");
     expect(stdout).toContain("page:  Spahn Ranch | Detroit, Michigan | https://spahnranch.bandcamp.com/music");
-    expect(stdout).toContain("ours:  Spahn Ranch | Los Angeles, CA | https://spahnranch.bandcamp.com");
+    expect(stdout).toContain("ours:  Spahn Ranch | Los Angeles, United States | https://spahnranch.bandcamp.com");
     expect(stdout).toContain("Collateral Damage");
     expect(stdout).toContain("2 checked: 0 confirmed, 0 allowed by name, 2 held, 0 not checked");
   });
