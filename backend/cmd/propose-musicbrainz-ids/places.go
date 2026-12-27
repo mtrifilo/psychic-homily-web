@@ -44,7 +44,10 @@ const (
 // or its country, because many cities share a name.
 func comparePlace(ours place, area []mbdump.Area) placeVerdict {
 	var theirCountry, theirState string
-	var cities, regions []string
+	var cities, regions, districts []string
+	// An island or an area without a type can match by name, but it does not say
+	// which city the artist is from.
+	var cityKnown, onlyDistrict bool
 	for _, a := range area {
 		switch a.Type {
 		case "Country":
@@ -57,19 +60,31 @@ func comparePlace(ours place, area []mbdump.Area) placeVerdict {
 			if a.Name == "Washington, D.C." {
 				theirState = "DC"
 				cities = append(cities, "Washington")
+				cityKnown = true
 			} else if state, ok := utils.StateNameToAbbrev(a.Name); ok && theirState == "" {
 				theirState = state
 			}
 		case "County":
 		default:
 			cities = append(cities, a.Name)
+			districts = append(districts, a.Districts...)
+			switch a.Type {
+			case "City", "Municipality":
+				cityKnown = true
+			case "District":
+				onlyDistrict = true
+			}
 		}
 	}
+	onlyDistrict = onlyDistrict && !cityKnown
 	ourCountry := countryOf(ours)
 	if ourCountry == "" || theirCountry == "" {
 		return placeUnknown
 	}
 	if ourCountry != theirCountry {
+		if ourCountry == unitedStates && usTerritories[theirCountry] && strings.TrimSpace(ours.State) == "" {
+			return placeUnknown
+		}
 		return placeDiffers
 	}
 	inCity := func(names []string) bool {
@@ -80,13 +95,19 @@ func comparePlace(ours place, area []mbdump.Area) placeVerdict {
 		}
 		return false
 	}
-	bothCities := strings.TrimSpace(ours.City) != "" && len(cities) > 0
+	bothCities := strings.TrimSpace(ours.City) != "" && (cityKnown || onlyDistrict)
 	if ourCountry != unitedStates {
-		// Outside the US a subdivision can be the city itself, as Berlin is.
-		if inCity(cities) || inCity(regions) {
+		switch {
+		case inCity(cities), inCity(districts):
 			return sameCity
-		}
-		if bothCities {
+		case inCity(regions):
+			// A subdivision can be the city itself, as Berlin is, or a region
+			// around other cities that has the name of its largest, as Sao Paulo.
+			if cityKnown {
+				return placeUnknown
+			}
+			return sameCity
+		case bothCities:
 			return otherCity
 		}
 		return placeUnknown
@@ -97,7 +118,7 @@ func comparePlace(ours place, area []mbdump.Area) placeVerdict {
 		return placeUnknown
 	case ourState != theirState:
 		return placeDiffers
-	case inCity(cities):
+	case inCity(cities), inCity(districts):
 		return sameCity
 	case bothCities:
 		return otherCity
@@ -113,6 +134,9 @@ var usTerritories = map[string]bool{"PR": true, "VI": true, "GU": true, "AS": tr
 // first, since a state such as WA can lie outside the US.
 func countryOf(p place) string {
 	state := strings.ToUpper(strings.TrimSpace(p.State))
+	if iso, ok := geo.CountryToISO(p.State); ok && usTerritories[iso] {
+		state = iso
+	}
 	country, ok := geo.CountryToISO(p.Country)
 	switch {
 	case (!ok || country == unitedStates) && usTerritories[state]:

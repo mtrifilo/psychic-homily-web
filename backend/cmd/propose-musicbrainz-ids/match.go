@@ -179,7 +179,7 @@ func weigh(a *ourArtist, n *mbdump.Namesake, idsInUse map[string]heldID) candida
 	discountHome := circular(a.HomeFromMusicBrainz, "our record names MusicBrainz as its source, so the place may come from there")
 	switch compareHome(a.Home, n.Places) {
 	case sameCity:
-		support(discountHome, forStoredPlace, "our stored place %s is the artist's city in MusicBrainz", a.Home)
+		support(discountHome, forStoredPlace, "our stored place %s and the artist's place in MusicBrainz, %s, are in one city", a.Home, c.Place)
 	case sameState:
 		support(discountHome, forStoredPlace, "our stored place %s is in the artist's state in MusicBrainz", a.Home)
 	case otherCity:
@@ -260,7 +260,7 @@ func decide(a *ourArtist, found *mbdump.Namesakes, idsInUse map[string]heldID) e
 		}
 	}
 	linkElsewhere := slices.ContainsFunc(e.OtherName, candidate.hasLink)
-	other := slices.IndexFunc(e.OtherName, func(c candidate) bool { return len(c.For) > 0 })
+	factElsewhere := slices.ContainsFunc(e.OtherName, func(c candidate) bool { return len(c.For) > 0 })
 	propose := func(i, tier int, status string) {
 		proposed := e.SameName[i]
 		e.Outcome, e.Tier, e.Status, e.Proposed = outcomeProposed, tier, status, &proposed
@@ -277,12 +277,13 @@ func decide(a *ourArtist, found *mbdump.Namesakes, idsInUse map[string]heldID) e
 		e.Outcome, e.Status = outcomeSeveral, "not applied: a stored web link names an artist known by another name"
 	case len(linked) == 1:
 		propose(linked[0], tierLink, "proposed: name and stored web link agree")
-		if other >= 0 {
-			c := e.OtherName[other]
-			e.Proposed.Against = append(e.Proposed.Against, evidence{Kind: againstOther,
-				Text: fmt.Sprintf("%s (%s) is also known by the name, and a fact fits it: %s", c.Name, c.MBID, c.For[0].Text)})
+		for _, c := range slices.Concat(e.SameName, e.OtherName) {
+			if len(c.For) > 0 {
+				e.Proposed.Against = append(e.Proposed.Against, evidence{Kind: againstOther,
+					Text: fmt.Sprintf("%s (%s) has the name too, and a fact fits it: %s", c.Name, c.MBID, c.For[0].Text)})
+			}
 		}
-	case len(e.SameName) == 1 && other >= 0:
+	case len(e.SameName) == 1 && factElsewhere:
 		e.Outcome, e.Status = outcomeSeveral, "not applied: a fact fits an artist known by another name"
 	case len(e.SameName) == 1 && len(e.SameName[0].For) > 0:
 		propose(0, tierFact, "proposed: one artist of the name, and an independent fact agrees")

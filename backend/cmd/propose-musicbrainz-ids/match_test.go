@@ -70,6 +70,11 @@ var (
 	perth      = []mbdump.Area{{Name: "Perth", Type: "City"}, {Name: "Western Australia", Type: "Subdivision"}, {Name: "Australia", Type: "Country"}}
 	sanJuan    = []mbdump.Area{{Name: "San Juan", Type: "City"}, {Name: "Puerto Rico", Type: "Country"}}
 	mars       = []mbdump.Area{{Name: "Mars"}}
+	newYorkNY  = []mbdump.Area{{Name: "New York", Type: "City", Districts: []string{"Brooklyn", "Queens"}}, {Name: "New York", Type: "Subdivision"}, {Name: "United States", Type: "Country"}}
+	longIsland = []mbdump.Area{{Name: "Long Island", Type: "Island"}, {Name: "New York", Type: "Subdivision"}, {Name: "United States", Type: "Country"}}
+	ireland    = []mbdump.Area{{Name: "Ireland", Type: "Country"}, {Name: "Ireland", Type: "Island"}}
+	campinas   = []mbdump.Area{{Name: "Campinas", Type: "City"}, {Name: "S\u00e3o Paulo", Type: "Subdivision"}, {Name: "Brazil", Type: "Country"}}
+	kreuzberg  = []mbdump.Area{{Name: "Kreuzberg", Type: "District"}, {Name: "Berlin", Type: "Subdivision"}, {Name: "Germany", Type: "Country"}}
 )
 
 func TestCompareHome(t *testing.T) {
@@ -81,6 +86,13 @@ func TestCompareHome(t *testing.T) {
 	}{
 		{"a district", place{City: "Brooklyn", State: "NY"}, [][]mbdump.Area{brooklyn}, sameCity},
 		{"the city around a district", place{City: "New York", State: "New York", Country: "USA"}, [][]mbdump.Area{brooklyn}, sameCity},
+		{"a district of their city", place{City: "Brooklyn", State: "NY"}, [][]mbdump.Area{newYorkNY}, sameCity},
+		{"a district in a city that is a subdivision", place{City: "Berlin", Country: "Germany"}, [][]mbdump.Area{kreuzberg}, sameCity},
+		{"an island of the state", place{City: "Huntington", State: "NY"}, [][]mbdump.Area{longIsland}, sameState},
+		{"an island around the country", place{City: "Dublin", Country: "Ireland"}, [][]mbdump.Area{ireland}, placeUnknown},
+		{"a region named like our city", place{City: "S\u00e3o Paulo", Country: "Brazil"}, [][]mbdump.Area{campinas}, placeUnknown},
+		{"a US territory in full", place{City: "San Juan", State: "Puerto Rico", Country: "US"}, [][]mbdump.Area{sanJuan}, sameCity},
+		{"a US territory without its name", place{City: "San Juan", Country: "US"}, [][]mbdump.Area{sanJuan}, placeUnknown},
 		{"another city of the state", place{City: "Buffalo", State: "NY"}, [][]mbdump.Area{brooklyn}, otherCity},
 		{"the state alone on our side", place{State: "NY"}, [][]mbdump.Area{brooklyn}, sameState},
 		{"another city of a country", place{City: "Sydney", Country: "Australia"}, [][]mbdump.Area{perth}, otherCity},
@@ -167,6 +179,9 @@ func TestDecide(t *testing.T) {
 		{name: "the link agrees, and a fact fits another", ours: ourArtist{Links: links("https://luna.example"), Home: place{City: "Portland", State: "OR"}},
 			named: []*mbdump.Namesake{luna("a", withURL("https://luna.example", false))}, other: []*mbdump.Namesake{luna("b", nil)},
 			outcome: outcomeProposed, tier: tierLink, proposed: "a", inFavour: []string{forStoredPlace, forLink}, against: []string{againstOther}},
+		{name: "the link agrees, and a fact fits another of the name", ours: ourArtist{Links: links("https://luna.example"), Home: place{City: "Portland", State: "OR"}},
+			named:   []*mbdump.Namesake{luna("a", func(n *mbdump.Namesake) { withURL("https://luna.example", false)(n); n.Places = nil }), luna("b", nil)},
+			outcome: outcomeProposed, tier: tierLink, proposed: "a", inFavour: []string{forLink}, against: []string{againstOther}},
 		{name: "all that agrees came from MusicBrainz", ours: ourArtist{
 			Links: []storedLink{{URL: bandcamp, FromMusicBrainz: true}}, Labels: []storedLabel{{Name: "First Label", FromMusicBrainz: true}},
 			Home: place{City: "Portland", State: "OR"}, HomeFromMusicBrainz: true},
