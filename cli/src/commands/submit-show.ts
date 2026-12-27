@@ -279,11 +279,15 @@ export interface SubmitShowsOptions {
 export interface SubmitShowsResult {
   plans: ShowPlan[];
   created: number;
-  /** Shows that errored: a create the API refused, or a failed lookup (dry run included). */
+  /**
+   * Errors: an invalid show or a failed lookup (dry run included), a create the
+   * API refused, an existing show whose missing times could not be filled, and
+   * a venue address that could not be filled. The last is one per venue, on top
+   * of the outcome of the shows that state it.
+   */
   failed: number;
+  /** Shows that already exist and needed nothing, or got what they lacked. */
   skipped: number;
-  /** Existing shows whose time backfill request failed (--confirm only). Not counted in failed. */
-  backfillFailed: number;
 }
 
 // -- Core logic (exported for testing) ---------------------------------------
@@ -822,8 +826,8 @@ export async function submitShows(
   const tagResolver = new TagResolver(client);
   const resolvedTags: ResolvedTag[][] = [];
   for (const plan of plans) {
-    const tags = TagResolver.parseTags(plan.input.tags as TagInput[] | undefined);
-    if (tags.length > 0 && plan.valid) {
+    const tags = plan.valid ? TagResolver.parseTags(plan.input.tags as TagInput[] | undefined) : [];
+    if (tags.length > 0) {
       resolvedTags.push(await tagResolver.resolveAll(tags));
     } else {
       resolvedTags.push([]);
@@ -839,7 +843,7 @@ export async function submitShows(
   // 4. Fill empty venue addresses the batch states. Duplicate shows count:
   // a calendar refresh whose shows all exist still carries the address.
   const validPlans = plans.filter((p) => p.valid);
-  await applyVenueAddressFills(client, validPlans, confirm);
+  const addressesFailed = await applyVenueAddressFills(client, validPlans, confirm);
 
   // 5. Summary
   const duplicatePlans = validPlans.filter((p) => p.duplicate?.isDuplicate);
@@ -849,7 +853,7 @@ export async function submitShows(
   const duplicateCount = duplicatePlans.length;
 
   if (invalidCount > 0) {
-    display.warn(`${invalidCount} show${invalidCount !== 1 ? "s" : ""} failed validation and will be skipped.`);
+    display.error(`${invalidCount} show${invalidCount !== 1 ? "s" : ""} failed validation and will not be submitted.`);
   }
   if (lookupFailed > 0) {
     display.error(`${lookupFailed} show${lookupFailed !== 1 ? "s" : ""} could not be looked up and will not be submitted. Run them again.`);
@@ -899,14 +903,15 @@ export async function submitShows(
     }
   }
 
-  if (creatablePlans.length === 0 && duplicateCount === 0) {
-    if (lookupFailed === 0) display.error("No valid shows to submit.");
-    return { plans, created: 0, failed: lookupFailed, skipped: invalidCount, backfillFailed };
-  }
+  let failed = invalidCount + lookupFailed + addressesFailed + backfillFailed;
+  const skipped = duplicateCount - backfillFailed;
+
+  if (plans.length === 0) display.warn("No shows to process.");
+  if (validPlans.length === 0) return { plans, created: 0, failed, skipped };
 
   if (creatablePlans.length === 0) {
     display.info(`All ${duplicateCount} valid show${duplicateCount !== 1 ? "s" : ""} already exist. Nothing to create.`);
-    return { plans, created: 0, failed: lookupFailed, skipped: invalidCount + duplicateCount, backfillFailed };
+    return { plans, created: 0, failed, skipped };
   }
 
   // 5. Submit if confirmed
@@ -914,12 +919,11 @@ export async function submitShows(
     display.info(`Dry run: ${creatablePlans.length} show${creatablePlans.length !== 1 ? "s" : ""} would be created. Use --confirm to submit.`);
     // Report would-be-creates under `created` so the batch summary mirrors the
     // confirmed-run accounting and the other entity types (artists/venues/...);
-    // only genuinely existing (duplicate) or invalid shows count as skipped.
-    return { plans, created: creatablePlans.length, failed: lookupFailed, skipped: invalidCount + duplicateCount, backfillFailed };
+    // only genuinely existing (duplicate) shows count as skipped.
+    return { plans, created: creatablePlans.length, failed, skipped };
   }
 
   let created = 0;
-  let failed = lookupFailed;
 
   for (const plan of creatablePlans) {
     const payload = buildShowPayload(plan);
@@ -946,9 +950,10 @@ export async function submitShows(
     }
   }
 
-  display.summary(created, 0, failed + invalidCount + duplicateCount);
+  display.summary(created, 0, skipped);
+  if (failed > 0) display.error(`${failed} error(s)`);
 
-  return { plans, created, failed, skipped: invalidCount + duplicateCount, backfillFailed };
+  return { plans, created, failed, skipped };
 }
 
 export interface VenueAddressFill {
@@ -991,15 +996,16 @@ export function venueAddressFills(plans: ShowPlan[]): {
 
 /**
  * Previews, and on --confirm writes, the venue address fills a batch carries.
- * A failed write is reported and does not stop the shows.
+ * A failure is reported and does not stop the shows. Returns how many failed.
  */
 async function applyVenueAddressFills(
   client: APIClient,
   plans: ShowPlan[],
   confirm: boolean,
-): Promise<void> {
+): Promise<number> {
+  let failed = 0;
   const { fills, conflicts, notes } = venueAddressFills(plans);
-  if (fills.length === 0 && conflicts.length === 0 && notes.length === 0) return;
+  if (fills.length === 0 && conflicts.length === 0 && notes.length === 0) return failed;
 
   display.header("Venue Addresses");
   for (const note of notes) display.info(note);
@@ -1022,8 +1028,10 @@ async function applyVenueAddressFills(
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unknown error";
       display.error(`Failed to set the address of ${fill.venueName} (ID ${fill.venueId}): ${message}`);
+      failed++;
     }
   }
+  return failed;
 }
 
 // -- Display helpers ---------------------------------------------------------
@@ -1318,10 +1326,9 @@ export async function runSubmitShow(
   const client = new APIClient(env);
   const result = await submitShows(client, jsonStr, confirm, options);
 
-  const hasDuplicates = result.plans.some((p) => p.duplicate?.isDuplicate);
   // `process.exitCode`, not `process.exit()`: shows written before a failure
   // still need their ISR revalidation flushed at the end of the run (PSY-1691).
-  if (result.failed > 0 || (result.created === 0 && confirm && !hasDuplicates)) {
+  if (result.failed > 0) {
     process.exitCode = 1;
   }
 }
