@@ -4,6 +4,7 @@ import {
   LINEUP_ORDER_VOCABULARY,
   isValidBillingTier,
   isValidLineupOrder,
+  lineupInputProblem,
   lineupPosition,
 } from "../src/lib/festivalLineup";
 
@@ -68,5 +69,30 @@ describe("lineupPosition", () => {
   test("no known order: nothing is sent, so the lineup reads A to Z", () => {
     expect(lineupPosition("unknown", undefined, 2)).toBeUndefined();
     expect(lineupPosition(undefined, undefined, 2)).toBeUndefined();
+  });
+});
+
+describe("lineupInputProblem", () => {
+  test("accepts text-only acts, and an artist and a text-only act of one name", () => {
+    expect(
+      lineupInputProblem([
+        { name: "Jane Doe", text_only: true, act_kind: "Comedy", day_date: "2026-06-12" },
+        { name: "Jane Doe" },
+      ]),
+    ).toBeNull();
+  });
+
+  test("refuses a kind on an artist, a mark that is not a boolean, and a day mix", () => {
+    expect(lineupInputProblem([{ name: "Band", act_kind: "Comedy" }])).toContain("text_only");
+    expect(
+      lineupInputProblem([{ name: "Jane Doe", text_only: true, act_kind: "k".repeat(256) }]),
+    ).toContain("over 255");
+    expect(lineupInputProblem([{ name: "Jane Doe", text_only: "true" as any }])).toContain("invalid text_only");
+    expect(
+      lineupInputProblem([
+        { name: "Jane Doe", text_only: true },
+        { name: "jane doe", text_only: true, day_date: "2026-06-12" },
+      ]),
+    ).toContain("both with and without");
   });
 });

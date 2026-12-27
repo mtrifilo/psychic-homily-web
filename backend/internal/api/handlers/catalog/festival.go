@@ -463,7 +463,7 @@ type GetFestivalArtistsRequest struct {
 // GetFestivalArtistsResponse represents the response for the festival lineup endpoint
 type GetFestivalArtistsResponse struct {
 	Body struct {
-		Artists []*contracts.FestivalArtistResponse `json:"artists" doc:"Lineup entries: one per artist per day played, so an artist can repeat"`
+		Artists []*contracts.FestivalArtistResponse `json:"artists" doc:"Lineup entries in lineup order: one per act per day played, so an artist can repeat. An entry with text_only true is a non-music act with no artist page."`
 		Count   int                                 `json:"count" doc:"Number of lineup entries"`
 	}
 }
@@ -500,7 +500,9 @@ func (h *FestivalHandler) GetFestivalArtistsHandler(ctx context.Context, req *Ge
 type AddFestivalArtistHandlerRequest struct {
 	FestivalID string `path:"festival_id" doc:"Festival ID" example:"1"`
 	Body       struct {
-		ArtistID    uint    `json:"artist_id" doc:"Artist ID"`
+		ArtistID    uint    `json:"artist_id,omitempty" required:"false" doc:"Artist ID. Give exactly one of artist_id and act_name."`
+		ActName     string  `json:"act_name,omitempty" required:"false" maxLength:"255" doc:"Name of a text-only act, for a non-music act on the lineup (a comedian, a speaker): listed as text, with no artist page and no link. Creates no artist and matches none. The same name on the same day, whatever its case, is a 409." example:"Jane Doe"`
+		ActKind     string  `json:"act_kind,omitempty" required:"false" maxLength:"255" doc:"What the source calls the text-only act, in the source's words. Omit when it states none. Only with act_name." example:"comedy"`
 		BillingTier string  `json:"billing_tier,omitempty" required:"false" enum:"headliner,not_stated,dj,host" doc:"The level the source states. 'headliner' only for the official poster's top line, the separate top line on the festival's own lineup page, or a source saying 'headlined by'; 'dj' / 'host' when the source names the act as one; otherwise 'not_stated' (the default)." example:"not_stated"`
 		Position    *int    `json:"position,omitempty" required:"false" doc:"Place in the order the festival's lineup_order names (0-based). Omitted: 0 when lineup_order is 'unknown', else after the current last act, whatever the set_time given." example:"0"`
 		DayDate     *string `json:"day_date,omitempty" required:"false" doc:"The day this entry is for (YYYY-MM-DD). Omitted: not known. An artist who played several days gets one entry per day; a second entry for the same day is a 409. A dated entry beside one with no day is a 422: set the day on that entry first." example:"2026-03-07"`
@@ -526,12 +528,10 @@ func (h *FestivalHandler) AddFestivalArtistHandler(ctx context.Context, req *Add
 		return nil, huma.Error400BadRequest("Invalid festival ID")
 	}
 
-	if req.Body.ArtistID == 0 {
-		return nil, huma.Error422UnprocessableEntity("Artist ID is required")
-	}
-
 	serviceReq := &contracts.AddFestivalArtistRequest{
 		ArtistID:    req.Body.ArtistID,
+		ActName:     req.Body.ActName,
+		ActKind:     req.Body.ActKind,
 		BillingTier: req.Body.BillingTier,
 		Position:    req.Body.Position,
 		DayDate:     req.Body.DayDate,
@@ -572,7 +572,7 @@ type UpdateLineupEntryRequest struct {
 	Body       struct {
 		BillingTier *string `json:"billing_tier,omitempty" required:"false" enum:"headliner,not_stated,dj,host" doc:"The level the source states (see POST /festivals/{festival_id}/artists)"`
 		Position    *int    `json:"position,omitempty" required:"false" doc:"Place in the order the festival's lineup_order names (0-based)"`
-		DayDate     *string `json:"day_date,omitempty" required:"false" doc:"Day date (YYYY-MM-DD). 409 when the artist already has an entry for that day, 422 when it is not a date."`
+		DayDate     *string `json:"day_date,omitempty" required:"false" doc:"Day date (YYYY-MM-DD). 409 when the act already has an entry for that day, 422 when it is not a date."`
 		Stage       *string `json:"stage,omitempty" required:"false" doc:"Stage name"`
 		SetTime     *string `json:"set_time,omitempty" required:"false" doc:"Set time (HH:MM:SS)"`
 		VenueID     *uint   `json:"venue_id,omitempty" required:"false" doc:"Venue ID"`

@@ -54,18 +54,22 @@ function groupByTier(artists: FestivalArtist[]): TierGroup[] {
 }
 
 /**
- * Tier groups with each artist listed once, under the highest of their tiers.
- * For a lineup shown without days, where an artist's second row (another day,
+ * Tier groups with each act listed once, under the highest of their tiers.
+ * For a lineup shown without days, where an act's second row (another day,
  * or no known day) would read as a repeated name.
  */
 function groupArtistsByHighestTier(artists: FestivalArtist[]): TierGroup[] {
-  const listed = new Set<number>()
+  const listed = new Set<number | string | null>()
   return groupByTier(artists)
     .map(({ tier, artists: tierArtists }) => ({
       tier,
       artists: tierArtists.filter((artist) => {
-        if (listed.has(artist.artist_id)) return false
-        listed.add(artist.artist_id)
+        // A text-only act has no artist id; its name identifies it.
+        const act = artist.text_only
+          ? artist.artist_name.toLowerCase()
+          : artist.artist_id
+        if (listed.has(act)) return false
+        listed.add(act)
         return true
       }),
     }))
@@ -89,7 +93,7 @@ function formatDayLabel(dateStr: string): string {
  * get large text; acts with no stated level keep the API's order (the
  * source's order, else A to Z) under no heading, so the page never shows a
  * level nobody stated; DJs and hosts are listed under their role.
- * Artists are links to their artist pages.
+ * Artists are links to their artist pages; text-only acts are plain text.
  */
 export function FestivalLineup({ artists, multiDay = false }: FestivalLineupProps) {
   const dayGroups = useMemo((): DayGroup[] => {
@@ -167,6 +171,12 @@ export function FestivalLineup({ artists, multiDay = false }: FestivalLineupProp
 
 function TierSection({ tierGroup }: { tierGroup: TierGroup }) {
   const { tier, artists } = tierGroup
+  const nameClass = cn(
+    tier === 'headliner' && 'text-xl md:text-2xl font-black text-foreground',
+    tier === 'not_stated' && 'text-base font-semibold text-foreground/80',
+    (tier === 'dj' || tier === 'host') &&
+      'text-sm font-normal text-muted-foreground'
+  )
 
   return (
     <div>
@@ -191,20 +201,16 @@ function TierSection({ tierGroup }: { tierGroup: TierGroup }) {
       >
         {artists.map((artist, idx) => (
           <span key={artist.id} className="inline-flex items-baseline">
-            <Link
-              href={artist.artist_slug ? `/artists/${artist.artist_slug}` : '#'}
-              className={cn(
-                'transition-colors hover:text-link',
-                tier === 'headliner' &&
-                  'text-xl md:text-2xl font-black text-foreground',
-                tier === 'not_stated' &&
-                  'text-base font-semibold text-foreground/80',
-                (tier === 'dj' || tier === 'host') &&
-                  'text-sm font-normal text-muted-foreground'
-              )}
-            >
-              {artist.artist_name}
-            </Link>
+            {artist.text_only ? (
+              <span className={nameClass}>{artist.artist_name}</span>
+            ) : (
+              <Link
+                href={artist.artist_slug ? `/artists/${artist.artist_slug}` : '#'}
+                className={cn('transition-colors hover:text-link', nameClass)}
+              >
+                {artist.artist_name}
+              </Link>
+            )}
             {idx < artists.length - 1 && (
               <span
                 className={cn(

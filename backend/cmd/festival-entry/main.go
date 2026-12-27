@@ -70,8 +70,13 @@ type VenueInput struct {
 // may be left out: the festival service then puts the act after the current
 // last one unless the festival's lineup_order is "unknown", so a file listed in
 // poster or set-time order keeps that order.
+//
+// TextOnly lists a non-music act by name alone: no artist is looked up or
+// created. ActKind is what the source calls it, and goes only with TextOnly.
 type LineupArtistInput struct {
 	Artist      string `json:"artist"`
+	TextOnly    bool   `json:"text_only"`
+	ActKind     string `json:"act_kind"`
 	BillingTier string `json:"billing_tier"`
 	Day         string `json:"day"`
 	Position    *int   `json:"position"`
@@ -199,9 +204,9 @@ func runFileImport(database *gorm.DB, festivalService *catalog.FestivalService, 
 	printSummary(stats)
 }
 
-// validateLineupInput refuses a lineup_order or billing_tier the festival
-// service would reject. Empty values are allowed: the service defaults them
-// to "unknown" and "not_stated".
+// validateLineupInput refuses a lineup_order, billing_tier or text-only entry the
+// festival service would reject. An empty order or tier is allowed: the service
+// defaults them to "unknown" and "not_stated".
 func validateLineupInput(input *FestivalInput) error {
 	if input.LineupOrder != "" && !catalogm.FestivalLineupOrder(input.LineupOrder).IsValid() {
 		return fmt.Errorf("festival %q: invalid lineup_order %q: must be source, set_time or unknown", input.Name, input.LineupOrder)
@@ -210,6 +215,12 @@ func validateLineupInput(input *FestivalInput) error {
 		if entry.BillingTier != "" && !catalogm.BillingTier(entry.BillingTier).IsValid() {
 			return fmt.Errorf("festival %q: artist %q has invalid billing_tier %q: must be headliner, not_stated, dj or host",
 				input.Name, entry.Artist, entry.BillingTier)
+		}
+		if entry.TextOnly && strings.TrimSpace(entry.Artist) == "" {
+			return fmt.Errorf("festival %q: a text_only entry needs a name in artist", input.Name)
+		}
+		if entry.ActKind != "" && !entry.TextOnly {
+			return fmt.Errorf("festival %q: %q has an act_kind but is not text_only", input.Name, entry.Artist)
 		}
 	}
 	return nil
@@ -378,6 +389,11 @@ func processVenue(database *gorm.DB, festivalService *catalog.FestivalService, f
 }
 
 func processLineupArtist(database *gorm.DB, festivalService *catalog.FestivalService, festivalID uint, entry LineupArtistInput, stats *importStats) {
+	if entry.TextOnly {
+		processTextOnlyAct(festivalService, festivalID, entry, stats)
+		return
+	}
+
 	// Search for artist by exact name
 	artist := findArtistByName(database, entry.Artist)
 
@@ -453,11 +469,36 @@ func processLineupArtist(database *gorm.DB, festivalService *catalog.FestivalSer
 	}
 }
 
+func processTextOnlyAct(festivalService *catalog.FestivalService, festivalID uint, entry LineupArtistInput, stats *importStats) {
+	fmt.Printf("  [TEXT ONLY] %s", entry.Artist)
+	if entry.ActKind != "" {
+		fmt.Printf(" (%s)", entry.ActKind)
+	}
+	if entry.Day != "" {
+		fmt.Printf(", %s", entry.Day)
+	}
+	fmt.Println()
+
+	if dryRun || festivalID == 0 {
+		return
+	}
+	if confirm && !promptYesNo(fmt.Sprintf("  Add '%s' to lineup as text?", entry.Artist)) {
+		fmt.Println("  [SKIP] Act skipped by user.")
+		return
+	}
+	addToLineup(festivalService, festivalID, 0, entry, stats)
+}
+
+// addToLineup adds the entry under artistID, or as a text-only act when the
+// entry is one.
 func addToLineup(festivalService *catalog.FestivalService, festivalID, artistID uint, entry LineupArtistInput, stats *importStats) {
 	req := &contracts.AddFestivalArtistRequest{
 		ArtistID:    artistID,
 		BillingTier: entry.BillingTier,
 		Position:    entry.Position,
+	}
+	if entry.TextOnly {
+		req.ActName, req.ActKind = entry.Artist, entry.ActKind
 	}
 
 	if entry.Day != "" {

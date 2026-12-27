@@ -10,6 +10,8 @@ function makeArtist(overrides: Partial<FestivalArtist> = {}): FestivalArtist {
     artist_id: overrides.id ?? 1,
     artist_slug: 'artist-one',
     artist_name: 'Artist One',
+    text_only: false,
+    act_kind: null,
     billing_tier: 'not_stated',
     position: 1,
     day_date: null,
@@ -36,6 +38,36 @@ describe('FestivalLineup', () => {
     )
     const link = screen.getByRole('link', { name: 'Headliner' })
     expect(link).toHaveAttribute('href', '/artists/headliner')
+  })
+
+  it.each([false, true])('renders text-only acts by name with no link (multiDay %s)', multiDay => {
+    const textOnly = { artist_id: null, artist_slug: '', text_only: true }
+    render(
+      <FestivalLineup
+        multiDay={multiDay}
+        artists={[
+          makeArtist({ id: 1, artist_name: 'Band', artist_slug: 'band' }),
+          makeArtist({ id: 2, artist_name: 'Jane Doe', act_kind: 'comedy', ...textOnly }),
+          makeArtist({ id: 3, artist_name: 'John Roe', billing_tier: 'headliner', ...textOnly }),
+        ]}
+      />
+    )
+    expect(screen.getAllByRole('link').map(l => l.textContent)).toEqual(['Band'])
+    expect(screen.getByText('Jane Doe')).toBeInTheDocument()
+    expect(screen.getByText('John Roe')).toBeInTheDocument()
+  })
+
+  it('lists a text-only act once when days are not shown', () => {
+    const row = { artist_name: 'Jane Doe', artist_id: null, artist_slug: '', text_only: true }
+    render(
+      <FestivalLineup
+        artists={[
+          makeArtist({ id: 1, day_date: '2026-06-12', ...row }),
+          makeArtist({ id: 2, day_date: '2026-06-13', ...row }),
+        ]}
+      />
+    )
+    expect(screen.getAllByText('Jane Doe')).toHaveLength(1)
   })
 
   it('renders artists without a slug as plain text (href #)', () => {

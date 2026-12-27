@@ -1529,8 +1529,8 @@ func (suite *ArtistServiceIntegrationTestSuite) TestGetArtist_Stats_Populated() 
 	festivalB := &catalogm.Festival{Name: "Stats Fest B", Slug: "stats-fest-b-2026", SeriesSlug: "stats-fest-b", EditionYear: 2026, StartDate: "2026-07-01", EndDate: "2026-07-02"}
 	suite.Require().NoError(suite.db.Create(festivalA).Error)
 	suite.Require().NoError(suite.db.Create(festivalB).Error)
-	suite.Require().NoError(suite.db.Create(&catalogm.FestivalArtist{FestivalID: festivalA.ID, ArtistID: artist.ID}).Error)
-	suite.Require().NoError(suite.db.Create(&catalogm.FestivalArtist{FestivalID: festivalB.ID, ArtistID: artist.ID}).Error)
+	suite.Require().NoError(suite.db.Create(&catalogm.FestivalArtist{FestivalID: festivalA.ID, ArtistID: &artist.ID}).Error)
+	suite.Require().NoError(suite.db.Create(&catalogm.FestivalArtist{FestivalID: festivalB.ID, ArtistID: &artist.ID}).Error)
 
 	resp, err := suite.artistService.GetArtist(artist.ID)
 
