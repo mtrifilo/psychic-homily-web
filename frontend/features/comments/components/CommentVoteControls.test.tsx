@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { CommentVoteControls } from './CommentVoteControls'
 import type { Comment } from '../types'
+import { ApiError } from '@/lib/errors'
 
 const mockAuthContext = vi.fn()
 
@@ -181,7 +182,7 @@ describe('CommentVoteControls', () => {
         isAuthenticated: true,
         user: { id: '7', email: 'other@user.com' },
       })
-      const voteError = Object.assign(new Error('rate limited'), {
+      const voteError = new ApiError('rate limited', {
         status: 429,
         retryAfter: 60,
       })

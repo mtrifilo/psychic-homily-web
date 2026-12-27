@@ -1237,9 +1237,8 @@ func (suite *TagServiceIntegrationTestSuite) TestAddTagToEntity_InlineCreate_Cre
 
 // The trusted-apply half. Both request shapes a non-admin can send for an
 // EXISTING crew tag still succeed at the trusted tier: by id, and by a name
-// that only matches after normalization (which is what routes past the outer
-// lookup into the inline-create path where the mint gate sits). Which tiers
-// reach this at all is TestCrewMembershipRequiresTrustedTier's subject.
+// that only matches after normalization. Both resolve before any creation gate.
+// Which tiers reach this at all is TestCrewMembershipRequiresTrustedTier's subject.
 func (suite *TagServiceIntegrationTestSuite) TestAddTagToEntity_ExistingCrewTagAttachesForTrustedNonAdmin() {
 	user := suite.createTestUserWithTier("crew-applier", "trusted_contributor")
 	crew := suite.createTag("rubber-brother-records", catalogm.TagCategoryCrew)
@@ -1601,6 +1600,8 @@ func (suite *TagServiceIntegrationTestSuite) TestGetTagDetail_CreatedBy() {
 	creatorID := creator.ID
 
 	tag, err := suite.tagService.CreateTag("attributed-tag", nil, nil, "genre", false, &creatorID, catalogm.TagLinks{})
+	suite.Require().NoError(err)
+	_, err = suite.tagService.AddTagToEntity(tag.ID, "", "artist", suite.createArtist("Attributed Band"), creatorID, "")
 	suite.Require().NoError(err)
 
 	resp, err := suite.tagService.GetTagDetail(tag.ID)

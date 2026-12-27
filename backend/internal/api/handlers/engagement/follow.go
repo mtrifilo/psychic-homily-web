@@ -52,7 +52,7 @@ func parseEntityType(entityType string) (string, error) {
 
 // FollowRequest is the request for POST /{entity_type}/{entity_id}/follow
 type FollowRequest struct {
-	EntityType string `path:"entity_type" doc:"Entity type (artists, venues, labels, festivals, tags, radio-shows)"`
+	EntityType string `path:"entity_type" enum:"artists,venues,labels,festivals,tags,radio-shows" doc:"Entity type (artists, venues, labels, festivals, tags, radio-shows)"`
 	EntityID   string `path:"entity_id" doc:"Entity ID"`
 }
 
@@ -66,7 +66,7 @@ type FollowResponse struct {
 
 // UnfollowRequest is the request for DELETE /{entity_type}/{entity_id}/follow
 type UnfollowRequest struct {
-	EntityType string `path:"entity_type" doc:"Entity type (artists, venues, labels, festivals, tags, radio-shows)"`
+	EntityType string `path:"entity_type" enum:"artists,venues,labels,festivals,tags,radio-shows" doc:"Entity type (artists, venues, labels, festivals, tags, radio-shows)"`
 	EntityID   string `path:"entity_id" doc:"Entity ID"`
 }
 
@@ -80,7 +80,7 @@ type UnfollowResponse struct {
 
 // GetFollowersRequest is the request for GET /{entity_type}/{entity_id}/followers
 type GetFollowersRequest struct {
-	EntityType string `path:"entity_type" doc:"Entity type (artists, venues, labels, festivals, tags, radio-shows)"`
+	EntityType string `path:"entity_type" enum:"artists,venues,labels,festivals,tags,radio-shows" doc:"Entity type (artists, venues, labels, festivals, tags, radio-shows)"`
 	EntityID   string `path:"entity_id" doc:"Entity ID"`
 }
 
@@ -117,7 +117,7 @@ type BatchFollowResponse struct {
 
 // GetMyFollowingRequest is the request for GET /me/following
 type GetMyFollowingRequest struct {
-	Type   string `query:"type" default:"all" doc:"Entity type filter: artist, venue, label, festival, tag, scene, radio_show, or all"`
+	Type   string `query:"type" default:"all" enum:"artist,venue,label,festival,tag,scene,radio_show,all" doc:"Entity type filter: artist, venue, label, festival, tag, scene, radio_show, or all"`
 	Limit  int    `query:"limit" default:"20" minimum:"1" maximum:"100" doc:"Number of items per page"`
 	Offset int    `query:"offset" default:"0" minimum:"0" doc:"Offset for pagination"`
 }
@@ -198,7 +198,7 @@ func encodeLibraryFollowingCursor(cursor *contracts.LibraryFollowingCursor) *str
 
 // GetFollowersListRequest is the request for GET /{entity_type}/{entity_id}/followers/list
 type GetFollowersListRequest struct {
-	EntityType string `path:"entity_type" doc:"Entity type (artists, venues, labels, festivals, tags, radio-shows)"`
+	EntityType string `path:"entity_type" enum:"artists,venues,labels,festivals,tags,radio-shows" doc:"Entity type (artists, venues, labels, festivals, tags, radio-shows)"`
 	EntityID   string `path:"entity_id" doc:"Entity ID"`
 	Limit      int    `query:"limit" default:"20" minimum:"1" maximum:"100" doc:"Number of followers per page"`
 	Offset     int    `query:"offset" default:"0" minimum:"0" doc:"Offset for pagination"`

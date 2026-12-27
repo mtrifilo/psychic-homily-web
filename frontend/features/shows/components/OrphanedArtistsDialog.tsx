@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { getErrorStatus } from '@/lib/errors'
 
 const GENERIC_DELETE_FAILURE =
   'Failed to delete some artists. They may have been associated with other shows.'
@@ -29,7 +30,7 @@ const GENERIC_DELETE_FAILURE =
  * reader rather than for an operator.
  */
 function deleteFailureMessage(err: unknown): string {
-  const status = (err as { status?: number } | null)?.status
+  const status = getErrorStatus(err)
   const message = err instanceof Error ? err.message.trim() : ''
   return status === 403 && message ? message : GENERIC_DELETE_FAILURE
 }

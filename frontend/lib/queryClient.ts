@@ -18,8 +18,12 @@ import {
   QueryCache,
   MutationCache,
 } from '@tanstack/react-query'
-import { AuthError, isDefinitiveUnauthenticated } from './errors'
-import type { ApiError } from './api'
+import {
+  AuthError,
+  isApiError,
+  isDefinitiveUnauthenticated,
+  type RequestError,
+} from './errors'
 import {
   isRateLimitError,
   queryRetryDelay,
@@ -36,6 +40,12 @@ import { radioQueryKeys } from '@/features/radio/api'
 import { chartQueryKeys } from '@/features/charts/api'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
 import { commentQueryKeys, fieldNoteQueryKeys } from '@/features/comments/api'
+
+declare module '@tanstack/react-query' {
+  interface Register {
+    defaultError: RequestError
+  }
+}
 
 // Default query options for all queries
 export const defaultQueryOptions: DefaultOptions = {
@@ -119,7 +129,7 @@ function reportExhaustedRateLimit(
   // the total attempt count, so 1 means the original request and no more.
   if (query.state.fetchFailureCount <= 1) return
 
-  const apiError = error as ApiError
+  const apiError = isApiError(error) ? error : undefined
   reportRateLimitExhausted({
     queryFamily: queryFamilyLabel(query.queryKey),
     // Already the TOTAL attempt count, not the retry count: the terminal
@@ -128,8 +138,8 @@ function reportExhaustedRateLimit(
     // Verified against query-core's reducer, because the name reads like it
     // should need a +1 and it does not.
     attempts: query.state.fetchFailureCount,
-    retryAfter: apiError.retryAfter,
-    requestId: apiError.requestId,
+    retryAfter: apiError?.retryAfter,
+    requestId: apiError?.requestId,
   })
 }
 

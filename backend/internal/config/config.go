@@ -96,6 +96,9 @@ const (
 	// Discogs (image enrichment — token auth; PSY-1216)
 	EnvDiscogsToken = "DISCOGS_TOKEN"
 
+	// SeatGeek (show enrichment, client id only)
+	EnvSeatGeekClientID = "SEATGEEK_CLIENT_ID"
+
 	// Personal calendar and follows feeds
 	EnvCalendarRetiredLinkNoticeEnabled = "CALENDAR_RETIRED_LINK_NOTICE_ENABLED"
 
@@ -125,6 +128,7 @@ type Config struct {
 	Anthropic      AnthropicConfig
 	Spotify        SpotifyConfig
 	Discogs        DiscogsConfig
+	SeatGeek       SeatGeekConfig
 	Calendar       CalendarConfig
 	Features       FeaturesConfig
 }
@@ -179,6 +183,13 @@ type SpotifyConfig struct {
 // never calls Discogs, so Validate() deliberately does NOT enforce it.
 type DiscogsConfig struct {
 	Token string
+}
+
+// SeatGeekConfig holds the SeatGeek client id used by show enrichment. It is
+// optional: enrichment skips SeatGeek when it is empty, so Validate does not
+// require it.
+type SeatGeekConfig struct {
+	ClientID string
 }
 
 // DiscordConfig holds Discord webhook configuration for admin notifications
@@ -465,6 +476,9 @@ func Load() (*Config, error) {
 		},
 		Discogs: DiscogsConfig{
 			Token: GetEnv(EnvDiscogsToken, ""),
+		},
+		SeatGeek: SeatGeekConfig{
+			ClientID: GetEnv(EnvSeatGeekClientID, ""),
 		},
 		Calendar: CalendarConfig{
 			RetiredLinkNoticeEnabled: getEnvAsBool(EnvCalendarRetiredLinkNoticeEnabled, false),
