@@ -41,7 +41,9 @@ interface UseTagsParams {
    * Used by the browse-page tag facet so the chip on `/venues` shows
    * "punk N (venues only)" instead of the global N+M+… that misleads users
    * into clicking chips that produce zero results. The `/tags` browse page
-   * omits this param to keep the global count.
+   * omits this param to keep the global count. `show` counts approved upcoming
+   * shows billing a tagged artist, so it does not fit a surface that lists past
+   * shows.
    */
   entity_type?: string
   /**

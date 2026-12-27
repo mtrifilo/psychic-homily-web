@@ -9,6 +9,7 @@ import {
 import { TagResolver, formatTagsPreview, formatFuzzyWarning } from "../lib/tags";
 import type { TagInput, ResolvedTag } from "../lib/tags";
 import { resolveAndLinkReleaseLabel, warnIfPlaceholderLabel } from "../lib/labels";
+import { isPlaceholderArtistName, resolvableByName } from "../lib/placeholderArtists";
 import * as display from "../lib/display";
 import { dim } from "../lib/ansi";
 
@@ -113,17 +114,18 @@ async function resolveArtist(
       artists: Array<{ id: number; name: string; slug: string }>;
     }>("/artists/search", { q: name });
 
-    if (!result.artists?.length) return null;
+    const candidates = resolvableByName(name, result.artists ?? []);
+    if (candidates.length === 0) return null;
 
     // Find exact match first (case-insensitive)
     const normalizedName = name.toLowerCase().trim();
-    const exact = result.artists.find(
+    const exact = candidates.find(
       (a) => a.name.toLowerCase().trim() === normalizedName,
     );
     if (exact) return { id: exact.id, name: exact.name };
 
     // Fall back to first result if it's a close match
-    const first = result.artists[0];
+    const first = candidates[0];
     if (first.name.toLowerCase().includes(normalizedName) ||
         normalizedName.includes(first.name.toLowerCase())) {
       return { id: first.id, name: first.name };
@@ -258,6 +260,13 @@ export function displayPreview(actions: ReleaseAction[], resolvedTags?: Resolved
           display.warn(
             `Unresolved artists: ${action.unresolvedArtists.join(", ")}`,
           );
+          // Any other unresolved artist may exist by the time a batch gets here.
+          if (
+            action.resolvedArtists.length === 0 &&
+            action.unresolvedArtists.every(isPlaceholderArtistName)
+          ) {
+            display.warn("--confirm will not create this release: it credits no named artist");
+          }
         }
         if (action.release.external_links?.length) {
           display.kv(

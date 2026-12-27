@@ -1,11 +1,14 @@
 package shared
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/danielgtaylor/huma/v2"
 
 	apperrors "psychic-homily-backend/internal/errors"
 )
@@ -40,5 +43,22 @@ func TestMapShowError_SurfacesTheWrappedDateBoundRefusal(t *testing.T) {
 	generic := MapShowError(apperrors.ErrShowCreateFailed(fmt.Errorf("db down")))
 	if generic == nil || strings.Contains(generic.Error(), "months ahead") {
 		t.Fatalf("generic failure mapped as %v", generic)
+	}
+}
+
+// A duplicate wrapped by the fulfiller's create failure keeps its own code and
+// the show it names.
+func TestMapShowError_SurfacesTheWrappedDuplicate(t *testing.T) {
+	mapped := MapShowError(apperrors.ErrShowCreateFailed(apperrors.ErrShowDuplicate(41, fmt.Errorf("matched"))))
+
+	var model *huma.ErrorModel
+	if !errors.As(mapped, &model) {
+		t.Fatalf("not mapped: %v", mapped)
+	}
+	if model.Status != http.StatusUnprocessableEntity || len(model.Errors) != 1 {
+		t.Fatalf("got %+v", model)
+	}
+	if got := fmt.Sprint(model.Errors[0].Value); got != "map[code:SHOW_DUPLICATE existing_show_id:41]" {
+		t.Fatalf("value %s", got)
 	}
 }

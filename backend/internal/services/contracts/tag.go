@@ -388,7 +388,9 @@ type TagServiceInterface interface {
 	// ListTags returns tags with optional filters/sort. When entityType is
 	// non-empty, each returned tag's UsageCount is overridden with the count
 	// of entity_tags rows for that specific entity type (PSY-484). The
-	// persisted tags.usage_count is never mutated. cities scopes the count to
+	// persisted tags.usage_count is never mutated. Two types count through the
+	// lineup instead: "show" is the distinct approved UPCOMING shows billing a
+	// tagged artist, "festival" the distinct festivals doing so. cities scopes the count to
 	// a set of (city, state) pairs and is honoured only for entityType=="show"
 	// (PSY-982); pass nil when no city filter is active.
 	ListTags(category string, search string, parentID *uint, sort string, limit, offset int, entityType string, cities []CityStateFilter) ([]catalogm.Tag, int64, error)
@@ -396,6 +398,12 @@ type TagServiceInterface interface {
 	DeleteTag(tagID uint) error
 
 	// Entity tagging
+
+	// AddTagToEntity: userID is the user asking. Any user may tag any entity
+	// type but a collection, which takes its creator, any user when it is public
+	// and collaborative, or an admin when it is public. Tier-gated categories
+	// ask for the trusted tier on top. Callers must check that the user may see
+	// the entity.
 	AddTagToEntity(tagID uint, tagName string, entityType string, entityID uint, userID uint, category string) (*catalogm.EntityTag, error)
 	// RemoveTagFromEntity: userID is the user asking. Only the user who applied
 	// the tag, the creator of the collection it is on, or an admin may remove it;

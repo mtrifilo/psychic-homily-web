@@ -6,7 +6,13 @@ import {
   DayGroupedShowRow,
 } from './DayGroupedShowRow'
 import { SHOW_LIST_FEATURE_POLICY } from './showListFeaturePolicy'
+import { countVisitorAction } from '@/lib/analytics/visitorActions'
 import type { ShowResponse } from '../types'
+
+vi.mock('@/lib/analytics/visitorActions', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/analytics/visitorActions')>()),
+  countVisitorAction: vi.fn(),
+}))
 
 vi.mock('@/lib/context/AuthContext', () => ({
   useAuthContext: () => ({
@@ -295,6 +301,44 @@ describe('DayGroupedShowRow', () => {
         screen.getByRole('button', { name: 'Hide artist music' })
       ).toBeInTheDocument()
       expect(screen.getByTestId('artist-player-stack')).toBeInTheDocument()
+    })
+
+    it('counts opening the players, and neither closing them nor a density that shows them', async () => {
+      const count = vi.mocked(countVisitorAction)
+      count.mockClear()
+      const user = userEvent.setup()
+      renderRow(
+        {
+          artists: [
+            {
+              id: 1,
+              name: 'Sunn Amps',
+              slug: 'sunn-amps',
+              is_headliner: true,
+              bandcamp_embed_url: 'https://sunnamps.bandcamp.com/album/x',
+            },
+          ] as never,
+        },
+        { density: 'expanded' }
+      )
+      expect(count).not.toHaveBeenCalled()
+
+      await user.click(screen.getByRole('button', { name: 'Hide artist music' }))
+      expect(count).not.toHaveBeenCalled()
+
+      await user.click(
+        screen.getByRole('button', { name: 'Discover artist music' })
+      )
+      expect(count.mock.calls).toEqual([['music_play']])
+    })
+
+    it('does not count opening a bill whose music is only links out', async () => {
+      vi.mocked(countVisitorAction).mockClear()
+      renderRow()
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Discover artist music' })
+      )
+      expect(countVisitorAction).not.toHaveBeenCalled()
     })
 
     // Export is deliberately NOT asserted here: `ExportShowButton` renders

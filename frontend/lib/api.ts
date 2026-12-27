@@ -643,17 +643,28 @@ export const apiRequest = async <T = unknown>(
     const errorMessage =
       errorBody.detail || errorBody.message || response.statusText
 
-    // Log the API error with request ID
-    authLogger.error(
-      'API request failed',
-      new Error(errorMessage),
-      {
-        endpoint: endpointPath,
-        status: response.status,
-        errorCode: errorBody.error_code,
-      },
-      requestId || errorBody.request_id
-    )
+    // A 401 to the profile read is the backend's answer that nobody is signed
+    // in. Every signed-out visitor gets it on a page whose server render could
+    // not seed the profile, such as the not-found page, so it is not an error.
+    const readsNoSession =
+      response.status === 401 &&
+      endpoint.split('?')[0] === API_ENDPOINTS.AUTH.PROFILE &&
+      (config.method ?? 'GET') === 'GET'
+    if (readsNoSession) {
+      authLogger.debug('No session', { endpoint: endpointPath })
+    } else {
+      // Log the API error with request ID
+      authLogger.error(
+        'API request failed',
+        new Error(errorMessage),
+        {
+          endpoint: endpointPath,
+          status: response.status,
+          errorCode: errorBody.error_code,
+        },
+        requestId || errorBody.request_id
+      )
+    }
 
     // Capture 5xx errors on auth endpoints to Sentry (service failures)
     if (response.status >= 500 && isAuthEndpoint) {

@@ -84,7 +84,9 @@ export function RemoveTagQuestion({
 
   return (
     <Popover open>
-      <PopoverAnchor virtualRef={anchorRef} />
+      {/* Radix types this ref as never null. It is set here: the question opens
+          from a press on the mounted chip. */}
+      <PopoverAnchor virtualRef={anchorRef as RefObject<HTMLElement>} />
       <PopoverContent
         ref={contentRef}
         side="top"

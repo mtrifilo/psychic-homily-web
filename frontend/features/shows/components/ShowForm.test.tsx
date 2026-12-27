@@ -996,6 +996,28 @@ describe('ShowForm: a blank venue state is otherwise still rejected', () => {
     expect(mockShowSubmit.mutate).not.toHaveBeenCalled()
   })
 
+  // The API refuses it too, but its top-level message names no field.
+  it('blocks a create whose state is longer than the column holds', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" redirectOnCreate={false} />)
+
+    await user.type(
+      screen.getByPlaceholderText('Enter artist name'),
+      'Headliner Band'
+    )
+    fireSet(screen.getByLabelText(/^Date$/i) as HTMLInputElement, futureDate())
+    await user.type(screen.getByLabelText(/^Venue$/i), 'Some Brand New Room')
+    await user.type(screen.getByLabelText(/^City$/i), 'Sydney')
+    await user.type(screen.getByLabelText(/^State$/i), 'New South Wales')
+
+    await user.click(screen.getByRole('button', { name: /submit show/i }))
+
+    expect(
+      await screen.findByText('State must be 10 characters or fewer')
+    ).toBeInTheDocument()
+    expect(mockShowSubmit.mutate).not.toHaveBeenCalled()
+  })
+
   // Clearing the field is not the same as opening on a venue that has no
   // state. The show's date and time were read in America/New_York here, and a
   // blank state resolves FALLBACK_SHOW_TIMEZONE, so accepting this would move

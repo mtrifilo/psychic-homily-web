@@ -8,6 +8,7 @@ import { Lock, Pencil } from 'lucide-react'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { useAutoDismissBanner } from '@/lib/hooks/common'
 import { fieldNotesEnabled } from '@/lib/featureSwitches'
+import { countVisitorAction } from '@/lib/analytics/visitorActions'
 import { SectionHeader } from '@/components/shared/SectionHeader'
 import { UserTierBadge } from './UserTierBadge'
 import { GetStartedChecklist } from './GetStartedChecklist'
@@ -68,6 +69,7 @@ function ShareButton({ username }: { username: string }) {
       await navigator.clipboard.writeText(
         `${window.location.origin}/users/${username}`
       )
+      countVisitorAction('share')
       showShareState('copied')
     } catch {
       // Clipboard unavailable (permissions / insecure context): say so

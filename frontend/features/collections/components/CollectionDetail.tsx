@@ -48,6 +48,7 @@ import {
   useUnlikeCollection,
 } from '../hooks'
 import { cn } from '@/lib/utils'
+import { countVisitorAction } from '@/lib/analytics/visitorActions'
 import {
   getEntityTypeLabel,
   MAX_COLLECTION_MARKDOWN_LENGTH,
@@ -189,6 +190,7 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
 
   const handleShare = useCallback(() => {
     navigator.clipboard.writeText(window.location.href).then(() => {
+      countVisitorAction('share')
       triggerCopied()
     })
   }, [triggerCopied])
@@ -285,6 +287,11 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
   // PSY-578: admins moderate via the queue, so they don't need (or get)
   // the Report trigger here. Creators are excluded for the obvious reason.
   const canReport = isAuthenticated && !isCreator && !isAdmin
+  // The callers POST /entities/collection/{id}/tags accepts
+  // (TagService.requireCollectionTaggableBy). Signed-out viewers are
+  // EntityTagList's own test.
+  const canAddTags =
+    isCreator || (collection.is_public && (isAdmin || collection.collaborative))
 
   // PSY-351 attribution state.
   // - forkedFromInfo set + collection.forked_from_collection_id set →
@@ -806,6 +813,7 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
           entityId={collection.id}
           isAuthenticated={isAuthenticated}
           isCollectionCreator={isCreator}
+          canAddTags={canAddTags}
         />
       </div>
 
