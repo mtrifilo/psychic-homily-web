@@ -113,8 +113,12 @@ function plainText(value: unknown): string {
 
 /** Far more than any bill needs; the tag patterns below take quadratic time on hostile markup. */
 const MAX_EXCERPT_LENGTH = 10_000;
-/** A line about the night, not an act: a price, a doors label, or a clock unless a name goes on after it ("2AM Club"). */
-const NOT_AN_ACT_LINE = /[$\u00a3\u20ac]\s*\d|^doors\s*(?:$|[:@\u2013\u2014-]|at\b|opens?\b|\d)|\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?\s*(?:$|[/,|\u2013\u2014-]|doors\b|show\b|music\b|start|sharp\b|all ages\b)/i;
+/**
+ * A line about the night, not an act: a price, a doors label, or a clock that
+ * ends the line or has a label after it. A clock with a name after it stays,
+ * because the name may be an act's: "2AM Club", "9 PM - Ellie Shannon".
+ */
+const NOT_AN_ACT_LINE = /[$\u00a3\u20ac]\s*\d|^doors\s*(?:$|[:@\u2013\u2014-]|at\b|opens?\b|\d)|\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?\s*(?:$|doors\b|show\b|music\b|start|sharp\b|all ages\b|[/,|\u2013\u2014-]\s*(?:(?:doors|show|music|starts?|sharp|all ages|\d\d\+)\s*)?(?:$|[/,|\u2013\u2014-]))/i;
 /** A line that is a clock and nothing else ends the bill: "8:00 pm", "7 pm". */
 const CLOCK_LINE = /^\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?$/i;
 /** Longer than any act's name: the excerpt is prose, not a list of acts. */

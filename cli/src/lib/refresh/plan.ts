@@ -210,15 +210,28 @@ async function doubtsAbout(name: string, { isArtist, venue }: Context): Promise<
   return doubts;
 }
 
-/** What a listing says of being called off, or null. "Moved to" this very venue is not. */
+/** A listing's own date as nameKey writes it, year or not: "jan 10", "saturday january 10th 2026", "1 10". */
+function ownDate(date: string): string {
+  const [year, month, day] = date.split("-").map(Number);
+  const at = new Date(Date.UTC(year, month - 1, day));
+  const name = (part: "month" | "weekday") => at.toLocaleDateString("en-US", { [part]: "long", timeZone: "UTC" }).toLowerCase();
+  const months = `(?:${name("month")}|${name("month").slice(0, 3)}t?) 0?${day}(?:st|nd|rd|th)?`;
+  return `(?:(?:${name("weekday")}|${name("weekday").slice(0, 3)}) )?(?:${months}|0?${month} 0?${day})(?: (?:20)?${year % 100})?`;
+}
+
+/**
+ * What a listing says of being called off, or null. "Moved to" this very venue
+ * is not, unless a day other than the listing's own may follow.
+ */
 function calledOff(listing: Listing, venue: RefreshVenue): string | null {
   const everything = [listingText(listing.event), ...listing.event.acts.map((act) => act.name)].join(" | ");
   const here = nameKey(venue.name).replace(/^the /, "");
+  const stillOn = new RegExp(`^(?: from (?:(?! (?:on|to) ).)+)?(?: on ${ownDate(listing.date)})?$`);
   // The place ends at the next mark: "The Observatory North Park" is another room than "The Observatory".
   const placeAfter = (from: number) => everything.slice(from).split(/[|()[\],:;!]|\s[-\u2013\u2014]\s/, 1)[0];
   for (const found of everything.matchAll(new RegExp(CALLED_OFF, "gi"))) {
     const after = nameKey(placeAfter(found.index + found[0].length)).replace(/^the /, "");
-    if (!(/^moved/i.test(found[0]) && (after === here || after.startsWith(`${here} from `) || after.startsWith(`${here} on `)))) return found[0];
+    if (!(/^moved/i.test(found[0]) && after.startsWith(here) && stillOn.test(after.slice(here.length)))) return found[0];
   }
   return null;
 }

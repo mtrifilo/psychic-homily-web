@@ -496,12 +496,23 @@ describe("what is only reported", () => {
     expect(report).toContain("its stored music time is not the 8:00 PM the feed gives");
   });
 
-  test.each(["THE HALL", "THE HALL FROM THE ANNEX", "The Hall on Jan 10"])("a show moved to this very venue is not moved away: %s", async (place: string) => {
+  test.each(["THE HALL", "THE HALL FROM THE ANNEX", "The Hall on Jan 10", "The Hall from The Annex on Sunday January 10th", "The Hall on 1/10"])("a show moved to this very venue is not moved away: %s", async (place: string) => {
     server.show(100, at(10), [server.act(1, "Band B")]);
     server.act(2, "Opener");
     server.list(`Band B w/ Opener - MOVED TO ${place}`, at(10));
     expect((await refresh()).report).not.toContain("Moved or cancelled in the feed");
   });
+
+  test.each(["THE HALL ON JAN 17", "THE HALL ON 1/17", "THE HALL ON MAIN STREET", "THE HALL FROM THE ANNEX ON JAN 17", "THE HALL FROM JAN 10 TO JAN 17"])(
+    "a show that may be here on another day is not imported on its old one: %s",
+    async (place: string) => {
+      server.act(1, "Band B");
+      server.list(`Band B - MOVED TO ${place}`, at(10));
+      const { report, batch } = await refresh();
+      expect(report).toContain("MOVED TO");
+      expect(batch).toEqual([]);
+    },
+  );
 
   test("a show moved to a room whose name starts like this one's is moved away", async () => {
     server.show(100, at(10), [server.act(1, "Band B")]);
