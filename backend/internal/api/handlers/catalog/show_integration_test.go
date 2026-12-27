@@ -36,6 +36,7 @@ func (s *ShowHandlerIntegrationSuite) SetupSuite() {
 		s.deps.ExtractionService,
 		nil, // revisionService — not exercised in integration tests
 		testhelpers.AllShowsVisible(),
+		s.deps.AuditLogService,
 	)
 }
 

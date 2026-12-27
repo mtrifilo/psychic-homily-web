@@ -24,7 +24,7 @@ import (
 // schema validation included, as user.
 func (s *ShowHandlerIntegrationSuite) createErrorsAPI(user *authm.User) humatest.TestAPI {
 	shows := NewShowHandler(s.deps.ShowService, s.deps.ShowService, s.deps.ShowService, s.deps.SavedShowService,
-		s.deps.DiscordService, nil, nil, servicesshared.NewShowVisibilityService(s.deps.DB))
+		s.deps.DiscordService, nil, nil, servicesshared.NewShowVisibilityService(s.deps.DB), nil)
 	venues := NewVenueHandler(s.deps.VenueService, nil, nil, nil)
 	artists := NewArtistHandler(s.deps.ArtistService, nil, nil, nil)
 
