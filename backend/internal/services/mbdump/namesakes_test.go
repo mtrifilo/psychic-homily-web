@@ -38,6 +38,7 @@ func namesakeDump() mbdumptest.Dump {
 			{ID: 12, Name: "New York", Type: mbdumptest.Subdivision, Within: 11},
 			{ID: 13, Name: "New York", Type: mbdumptest.City, Within: 12},
 			{ID: 14, Name: "Brooklyn", Type: mbdumptest.District, Within: 13},
+			{ID: 15, Name: "Red Hook", Type: mbdumptest.District, Within: 14},
 			// The city lies in the district too, so the areas circle.
 			{ID: 13, Name: "New York", Type: mbdumptest.City, Within: 14},
 		},
@@ -87,7 +88,7 @@ func TestLoadNamesakes(t *testing.T) {
 	assert.Equal(t, `a \ band`, luna.Disambiguation)
 	assert.Equal(t, []string{lunaOldID}, luna.MergedIDs)
 	assert.False(t, luna.Ended)
-	district, city := Area{Name: "Brooklyn", Type: "District"}, Area{Name: "New York", Type: "City", Districts: []string{"Brooklyn"}}
+	district, city := Area{Name: "Brooklyn", Type: "District"}, Area{Name: "New York", Type: "City", Districts: []string{"Brooklyn", "Red Hook"}}
 	state, country := Area{Name: "New York", Type: "Subdivision"}, Area{Name: "United States", Type: "Country"}
 	assert.Equal(t, [][]Area{{district, city, state, country}, {city, state, district, country}}, luna.Places,
 		"where it began, then its area, each with what contains it, and a circle ends")

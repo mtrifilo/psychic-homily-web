@@ -3,6 +3,7 @@ package mbdump
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 )
@@ -53,7 +54,8 @@ type NamesakeLabel struct {
 }
 
 // Area is one place. Type is empty when MusicBrainz has none. Districts names
-// the districts directly inside a city, and is empty for any other type.
+// the districts and cities inside a city, at any depth, and is empty for any
+// other type.
 type Area struct {
 	Name, Type string
 	Districts  []string
@@ -381,29 +383,41 @@ func (l *namesakeLoad) readAreas() error {
 		}
 		if link.kind == l.partOf && !link.ended {
 			containers[inner] = append(containers[inner], outer)
-			if city := areas[outer]; city.Type == "City" && areas[inner].Type == "District" {
-				city.Districts = append(city.Districts, areas[inner].Name)
-				areas[outer] = city
-			}
 		}
 		return nil
 	}); err != nil {
 		return err
+	}
+	// An area can lie in several, and a walk must end if they circle.
+	walkUp := func(from int32, follow func(Area) bool) []int32 {
+		walk := []int32{from}
+		for i := 0; i < len(walk); i++ {
+			for _, outer := range containers[walk[i]] {
+				if follow(areas[outer]) && !slices.Contains(walk, outer) {
+					walk = append(walk, outer)
+				}
+			}
+		}
+		return walk
+	}
+	urban := func(a Area) bool { return a.Type == "City" || a.Type == "District" }
+	for _, inner := range slices.Sorted(maps.Keys(containers)) {
+		if !urban(areas[inner]) {
+			continue
+		}
+		for _, outer := range walkUp(inner, urban)[1:] {
+			if city := areas[outer]; city.Type == "City" {
+				city.Districts = append(city.Districts, areas[inner].Name)
+				areas[outer] = city
+			}
+		}
 	}
 	for _, n := range l.found {
 		for _, area := range n.areas {
 			if _, ok := areas[area]; !ok {
 				return fmt.Errorf("table %s: %w", artistTable.name, missingFrom(areaTable, area))
 			}
-			// An area can lie in several, and the walk must end if they circle.
-			walk := []int32{area}
-			for i := 0; i < len(walk); i++ {
-				for _, outer := range containers[walk[i]] {
-					if !slices.Contains(walk, outer) {
-						walk = append(walk, outer)
-					}
-				}
-			}
+			walk := walkUp(area, func(Area) bool { return true })
 			chain := make([]Area, len(walk))
 			for i, id := range walk {
 				chain[i] = areas[id]
