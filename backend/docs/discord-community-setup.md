@@ -54,7 +54,7 @@ FEEDBACK (public)
 
 | Channel | Purpose |
 |---------|---------|
-| `#admin-alerts` | Webhook notifications (signups, submissions, approvals) |
+| `#admin-alerts` | Webhook notifications (signups, submissions, rejections, reports) |
 | `#admin-chat` | Private discussion between admins |
 | `#mod-log` | Audit log for moderation actions (optional) |
 

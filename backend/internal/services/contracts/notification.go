@@ -133,8 +133,6 @@ type DiscordServiceInterface interface {
 	IsConfigured() bool
 	NotifyNewUser(userID uint)
 	NotifyNewShow(show *ShowResponse)
-	NotifyShowStatusChange(showTitle string, showID uint, oldStatus, newStatus string)
-	NotifyShowApproved(show *ShowResponse)
 	NotifyShowRejected(show *ShowResponse, reason string)
 	NotifyShowReport(report ShowReportNotice)
 	NotifyNewVenue(venueID uint, venueName, city, state string, address *string)

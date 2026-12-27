@@ -253,9 +253,6 @@ func (s *VenueService) mergeVenues(canonicalID, mergeFromID uint, opts mergeOpti
 		if err := reassignConfirmations(tx, canonicalID, mergeFromID, result); err != nil {
 			return err
 		}
-		if err := reassignNotificationFilters(tx, canonicalID, mergeFromID, result); err != nil {
-			return err
-		}
 		if err := reassignVenueRevisions(tx, canonicalID, mergeFrom, result); err != nil {
 			return err
 		}
@@ -263,6 +260,11 @@ func (s *VenueService) mergeVenues(canonicalID, mergeFromID uint, opts mergeOpti
 			return err
 		}
 		if err := reassignEntityRefs(tx, canonicalID, mergeFromID, result); err != nil {
+			return err
+		}
+		// After the entity refs, the order the artist and tag merges lock these
+		// tables in, so two merges cannot each hold what the other waits for.
+		if err := reassignNotificationFilters(tx, canonicalID, mergeFromID, result); err != nil {
 			return err
 		}
 		if err := reassignVenueAlertRows(tx, canonicalID, mergeFromID, result); err != nil {
@@ -494,7 +496,8 @@ func deleteDuplicateShows(tx *gorm.DB) error {
 	// It is NOT the only remaining stranding delete in this package, and saying so
 	// is the point of writing this down. RadioService.DeleteShow and
 	// RadioService.DeleteStation (radio.go) and TagService.DeleteTag plus the bulk
-	// delete in tag_low_quality.go are all still bare deletes, and 'radio_show',
+	// delete in tag_low_quality.go still sweep no inventoried table (the tag
+	// deletes drop their entity_former_slugs rows and nothing else), and 'radio_show',
 	// 'tag' and 'scene' are live user_bookmarks.entity_type values with no foreign
 	// key behind them. Those are outside the six-type vocabulary this sweep
 	// speaks, so each needs its own reference surface verified before it can be
@@ -657,23 +660,13 @@ func reassignConfirmations(tx *gorm.DB, canonicalID, mergeFromID uint, result *c
 
 // reassignNotificationFilters rewrites notification_filters.venue_ids, a
 // bigint[] with no foreign key — a stale id there would linger silently.
-// Replace, then de-duplicate in case the filter already tracked the canonical
-// venue.
+// A filter that already tracked the canonical venue holds it once afterwards.
 func reassignNotificationFilters(tx *gorm.DB, canonicalID, mergeFromID uint, result *contracts.MergeVenueResult) error {
-	r := tx.Exec(`
-		UPDATE notification_filters nf
-		SET venue_ids = ARRAY(
-		      SELECT DISTINCT x
-		      FROM unnest(array_replace(nf.venue_ids, ?::bigint, ?::bigint)) AS x
-		      ORDER BY x
-		    ),
-		    updated_at = NOW()
-		WHERE nf.venue_ids @> ARRAY[?::bigint]
-	`, mergeFromID, canonicalID, mergeFromID)
-	if r.Error != nil {
-		return fmt.Errorf("failed to update notification filters: %w", r.Error)
+	updated, err := repointFilterIDs(tx, "venue_ids", canonicalID, mergeFromID)
+	if err != nil {
+		return err
 	}
-	result.FiltersUpdated = r.RowsAffected
+	result.FiltersUpdated = updated
 	return nil
 }
 

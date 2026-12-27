@@ -12,7 +12,6 @@ import {
 import dynamic from 'next/dynamic'
 import { AtlasPaneLink } from './AtlasPaneLink'
 import { useSearchParams } from 'next/navigation'
-import * as Sentry from '@sentry/nextjs'
 import { cn } from '@/lib/utils'
 import type { GeoLocation } from '@/lib/geo-default'
 import { useScenes, useSceneDetail } from '../hooks/useScenes'
@@ -75,6 +74,7 @@ import { atlasMapBoundaryReporting } from './atlasMapHealth'
 import { markAtlasMapReady } from '@/lib/atlasMapReady'
 import { CanvasSectionErrorBoundary } from '@/components/shared/CanvasSectionErrorBoundary'
 import { useReducedMotion } from '@/lib/hooks/common/useReducedMotion'
+import { useVisitorGeo } from '@/lib/hooks/common/useVisitorGeo'
 import {
   type AtlasSceneListReason,
   AtlasMapUnrecoverableError,
@@ -99,6 +99,13 @@ const EMPTY_SCENES: SceneListItem[] = []
 // pin/filter memos on every render (the identity-churn class of bug PSY-1538
 // shipped a HIGH for).
 const EMPTY_VENUES: VenueWithShowCount[] = []
+
+/** The focus for a visitor's location: theirs with coordinates, else the default. */
+function visitorPov(geo: GeoLocation | null): GlobePov {
+  return geo?.latitude !== undefined && geo.longitude !== undefined
+    ? { lat: geo.latitude, lng: geo.longitude, altitude: 1.6 }
+    : DEFAULT_POV
+}
 
 /**
  * An open artist drill-in (PSY-1541): the list the user drilled in FROM, and
@@ -582,103 +589,60 @@ export function AtlasGlobe() {
   )
   // Whether `?city=` can still change the answer.
   const entryCityPending = entryCityParam !== null && isLoading
-  // The entry this globe has already been aimed at. An entry is applied ONCE
-  // per param value, and a NEW value applies again: without this, the geo
-  // path's first-resolution-wins rule would swallow the second link a visitor
-  // follows in the same session, leaving them on the previous city.
-  const appliedEntryParamRef = useRef<string | null | undefined>(undefined)
-  // Mirrors `pov` for the entry effect, which must know whether a focus has
-  // already been resolved without taking `pov` as a dependency (that would
-  // re-run it on the very resolution it just made).
-  const povRef = useRef<GlobePov | null>(null)
-  useEffect(() => {
-    povRef.current = pov
-  }, [pov])
 
-  // Resolve the initial focus once: the visitor's IP-geo region (PSY-946
-  // plumbing, shared GeoLocation contract) if it carries coords, else North
-  // America — whichever lands first, capped by GEO_TIMEOUT_MS so a slow or
-  // edge-headerless geo route never blocks the globe.
+  // The opening focus is resolved ONCE and never replaced: GlobeCanvas keys its
+  // map-creation effect on `pov`, so a new identity would tear down and rebuild
+  // a mounted map. Everything below acts only while it is unresolved.
+
+  // Without a named city the focus is the visitor's own region or North
+  // America, whichever lands first. A named city has no coordinates until the
+  // scenes payload lands, and opening on the geo focus first would fly the
+  // camera away from the place the link named, so geo waits for the payload
+  // that can answer.
+  const geoDecidesPov = pov === null && !entryCityPending && entryCityPov === null
+  const visitorGeo = useVisitorGeo(geoDecidesPov)
+  // Known on the first render when the session has already asked. That is safe
+  // to hydrate: nothing renders from `pov` until the pane has been measured.
+  if (geoDecidesPov && visitorGeo !== undefined) {
+    setPov(visitorPov(visitorGeo))
+  }
+  // A slow geo read must not hold the globe closed.
   useEffect(() => {
-    // A named city has no coordinates until the scenes payload lands, and
-    // opening on the geo focus first would fly the camera away from the place
-    // the link named. Wait for the payload that can answer instead.
-    if (entryCityPending) return
-    let settled = false
-    const resolve = (p: GlobePov) => {
-      if (!settled) {
-        settled = true
-        // Identity-preserving on purpose: under Cache Components this effect
-        // SETUP re-runs on every show (the `settled` guard is a closure
-        // local), and GlobeCanvas keys its map-creation effect on pov — a
-        // fresh object per show would tear down and rebuild the map ~0–700ms
-        // after every nav-back. First resolution wins forever.
-        setPov((prev) => prev ?? p)
-      }
-    }
-    // `?city=` outranks the geo focus and the camera the session left behind:
-    // the link names where to open, and a restored camera would put the map
-    // somewhere else. Like the geo focus it resolves ONCE, because GlobeCanvas
-    // documents a teardown hazard for a pov whose identity changes while the
-    // canvas is mounted; a second entry followed WITHOUT a remount therefore
-    // leaves the camera where it is. Both halves are gated on that one
-    // resolution, so a link that cannot move the map does not discard the
-    // camera either.
-    //
-    // The ref is claimed SYNCHRONOUSLY so a re-run cannot apply the same entry
-    // twice; the write is deferred to a microtask so it lands after the effect
-    // returns (react-hooks/set-state-in-effect), the same pattern the
-    // error-recovery effect below uses.
-    if (entryCityPov) {
-      if (appliedEntryParamRef.current === entryCityParam) return
-      appliedEntryParamRef.current = entryCityParam
-      let cancelled = false
-      void Promise.resolve().then(() => {
-        if (cancelled || povRef.current !== null) return
-        clearAtlasCamera()
-        setPov(entryCityPov)
-      })
-      return () => {
-        cancelled = true
-      }
-    }
-    appliedEntryParamRef.current = entryCityParam
-    const timer = setTimeout(() => resolve(DEFAULT_POV), GEO_TIMEOUT_MS)
-    fetch('/api/geo')
-      .then((res) =>
-        res.ok ? (res.json() as Promise<{ geo: GeoLocation | null }>) : null,
-      )
-      .then((body) => {
-        const lat = body?.geo?.latitude
-        const lng = body?.geo?.longitude
-        resolve(
-          typeof lat === 'number' && typeof lng === 'number'
-            ? { lat, lng, altitude: 1.6 }
-            : DEFAULT_POV,
-        )
-      })
-      .catch((error) => {
-        // Non-fatal: open on the default focus, but surface a broken edge route.
-        Sentry.captureException(error, {
-          level: 'warning',
-          tags: { service: 'atlas-geo' },
-        })
-        resolve(DEFAULT_POV)
-      })
+    if (!geoDecidesPov) return
+    const timer = setTimeout(
+      () => setPov((prev) => prev ?? DEFAULT_POV),
+      GEO_TIMEOUT_MS,
+    )
+    return () => clearTimeout(timer)
+  }, [geoDecidesPov])
+
+  // `?city=` outranks the geo focus and the camera the session left behind: the
+  // link names where to open, and a restored camera would put the map somewhere
+  // else. A second entry followed without a remount leaves the camera where it
+  // is, and so must not discard the saved one either.
+  //
+  // An effect, not a render-time update like the geo focus: the saved camera
+  // has to be dropped before the canvas that restores it mounts, and dropping
+  // it is a side effect. Deferred to a microtask so the update lands after the
+  // effect returns (react-hooks/set-state-in-effect).
+  useEffect(() => {
+    if (pov !== null || entryCityPov === null) return
+    let cancelled = false
+    void Promise.resolve().then(() => {
+      if (cancelled) return
+      clearAtlasCamera()
+      setPov(entryCityPov)
+    })
     return () => {
-      settled = true
-      clearTimeout(timer)
+      cancelled = true
     }
-    // Both deps settle at most once: `entryCityPending` flips false when the
-    // scenes query finishes, and `entryCityPov` is null for every request that
-    // names no city, so a plain /atlas still resolves geo exactly once.
-  }, [entryCityPending, entryCityPov])
+  }, [pov, entryCityPov])
 
   // A scene preview must not survive an error→recovery cycle: the error branch
   // unmounts the globe, and a retained selection would pop the old panel back
   // open on its own when the query recovers. Defer the clear to a microtask so
   // it lands after the effect returns (react-hooks/set-state-in-effect), the
-  // same pattern useGeoDefaultCity uses.
+  // same pattern the `?city=` focus above uses.
   useEffect(() => {
     if (!isError) return
     let cancelled = false

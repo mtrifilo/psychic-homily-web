@@ -1,11 +1,16 @@
 'use client'
 
 import type { AuthStatus } from '@/lib/context/AuthContext'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import * as Sentry from '@sentry/nextjs'
+import {
+  useCallback,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import type { CityState, CityWithCount } from './CityFilters'
 import type { GeoLocation } from '@/lib/geo-default'
-import { GEO_CACHE_KEY, matchByGeo, toGeoLocation } from '@/lib/geo-client'
+import { matchByGeo } from '@/lib/geo-client'
+import { useVisitorGeo } from '@/lib/hooks/common/useVisitorGeo'
 import { citiesEqual } from './cityParams'
 
 /**
@@ -13,17 +18,15 @@ import { citiesEqual } from './cityParams'
  *
  * The hook RETURNS the derived geo default; it never writes it anywhere (no URL
  * seeding, no setState into the caller). Callers fold the value into their own
- * render-derived selection (URL value ?? favorites ?? geo). The only effect
- * inside is the `/api/geo` fetch itself, a genuine external-system sync.
+ * render-derived selection (URL value ?? favorites ?? geo).
  *
  * Two geo SOURCES, one hook:
  *   - a caller on an already-dynamic route passes `geoFromServer` (read
  *     server-side via `next/headers`) and sets `enableClientFetch: false`, so
  *     that route makes no extra client request.
  *   - a caller on an ISR or static route sets `enableClientFetch: true` (and no
- *     `geoFromServer`), and the hook fetches the `/api/geo` route handler on
- *     mount, cached in sessionStorage so cross-page navigation does not
- *     re-fetch.
+ *     `geoFromServer`), and the hook reads the shared `useVisitorGeo` answer
+ *     once it has mounted, requesting it if nothing has yet.
  *
  * Resolution order:
  *   1. an authed user with `favoriteCities` wins (the caller's concern; pass
@@ -37,22 +40,6 @@ import { citiesEqual } from './cityParams'
  * an entry from it, so the selection it produces matches that surface's own
  * filter exactly.
  */
-
-/**
- * Shape of the `/api/geo` route-handler response. The cache key and the
- * `toGeoLocation` validator live in `@/lib/geo-client` so every client geo
- * consumer (this hook, the homepage scene-graph default) shares one cache.
- */
-interface GeoApiResponse {
-  geo: GeoLocation | null
-}
-
-/**
- * How long the `/api/geo` read may take before it counts as answering "no
- * city". Generous enough for a cold edge invocation, short enough that a
- * caller rendering a loading state on `isResolving` is not left in it.
- */
-const GEO_FETCH_TIMEOUT_MS = 5_000
 
 interface UseGeoDefaultCityParams {
   /** Cities that currently have shows (from `useShowCities`); the has-shows gate. */
@@ -132,108 +119,36 @@ interface UseGeoDefaultCityResult {
   isResolving: boolean
 }
 
+function createCommitStore() {
+  let committed = false
+  return {
+    // React subscribes once the render that asked has been committed.
+    subscribe(notify: () => void): () => void {
+      committed = true
+      notify()
+      return () => {}
+    },
+    getSnapshot: () => committed,
+  }
+}
+
+const neverSubscribes = () => () => {}
+const getServerSnapshot = () => false
+
 /**
- * Resolve the raw geo suggestion (`{city,state} | null`) for the client-fetch
- * surfaces, caching the `/api/geo` response in sessionStorage so cross-page
- * navigation within a session doesn't re-hit the edge.
+ * `false` until a render with `wanted` true has been committed, `true` after.
  *
- * Returns `geoFromServer` verbatim when the caller already has a server-read
- * value: no fetch, no cache.
+ * Unlike `useHydrated`, which is already `true` on the first render of a
+ * component mounted by a client-side navigation, this is `false` on every
+ * first render. A caller that never wants it is never re-rendered by it.
  */
-function useGeoSource(
-  geoFromServer: GeoLocation | null | undefined,
-  enableClientFetch: boolean,
-  eligible: boolean,
-): { geo: GeoLocation | null; settled: boolean } {
-  // Seed synchronously from sessionStorage so a cached value is available on
-  // first render (no flash, no redundant fetch). Server render + first
-  // hydration return null (sessionStorage is client-only) — the value arrives
-  // post-mount, same beat as today's authed-favorites seeding.
-  const [fetched, setFetched] = useState<GeoLocation | null>(null)
-  // Whether the read has ANSWERED, which is not the same as having produced a
-  // city: a cache hit, a successful fetch and a failed one all settle, and two
-  // of the three can settle on null.
-  const [settled, setSettled] = useState(false)
-  const hasFetched = useRef(false)
-
-  useEffect(() => {
-    if (!enableClientFetch || geoFromServer !== undefined) return
-    // Only hit the edge route when the visitor could actually use the result
-    // (anon, no favorites, auth settled, no existing selection). This is the
-    // efficiency gate: an authed / favorited visitor NEVER triggers the geo
-    // request. We re-check on each render until eligible, so a fetch fires the
-    // moment auth settles to "anon, no favorites".
-    if (!eligible) return
-    if (hasFetched.current) return
-    hasFetched.current = true
-
-    // sessionStorage cache: a prior page in this session already resolved geo.
-    // React 19.2: a synchronous setState in the effect body trips
-    // set-state-in-effect (cascading render). The cache read itself is sync,
-    // but applying it is deferred to a microtask so the state update lands
-    // after the effect returns — same render-timing as the fetch path below.
-    try {
-      const cached = window.sessionStorage.getItem(GEO_CACHE_KEY)
-      if (cached !== null) {
-        const parsed = JSON.parse(cached) as GeoApiResponse
-        const cachedCity = toGeoLocation(parsed?.geo)
-        let cacheCancelled = false
-        Promise.resolve().then(() => {
-          // `settled` is recorded whether or not this run was cleaned up: the
-          // re-entry latch below is a ref that survives the cleanup, so a run
-          // that bailed here would leave nothing to settle it.
-          setSettled(true)
-          if (cacheCancelled) return
-          setFetched(cachedCity)
-        })
-        return () => {
-          cacheCancelled = true
-        }
-      }
-    } catch {
-      // Corrupted cache / sessionStorage unavailable — fall through to fetch.
-    }
-
-    let cancelled = false
-    // A DEADLINE, not just an error path. `fetch` rejects on a network error and
-    // not on a connection that hangs, and a caller gating its content on
-    // `isResolving` would wait on that hang for the life of the page.
-    fetch('/api/geo', { signal: AbortSignal.timeout(GEO_FETCH_TIMEOUT_MS) })
-      .then(res => (res.ok ? (res.json() as Promise<GeoApiResponse>) : null))
-      .then(body => {
-        setSettled(true)
-        if (cancelled) return
-        const geo = toGeoLocation(body?.geo)
-        setFetched(geo)
-        try {
-          window.sessionStorage.setItem(GEO_CACHE_KEY, JSON.stringify({ geo }))
-        } catch {
-          // sessionStorage unavailable (private mode / quota) — degrade to
-          // re-fetching on the next page; the geo default still works here.
-        }
-      })
-      .catch(error => {
-        // A failed read is an answer for the purposes of the caller's loading
-        // state: there is no city coming.
-        setSettled(true)
-        if (cancelled) return
-        // A geo-default failure is non-critical (the filter just defaults to
-        // "All cities"), but capture it so a broken edge route is visible.
-        Sentry.captureException(error, {
-          level: 'warning',
-          tags: { service: 'geo-default-city' },
-        })
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [enableClientFetch, geoFromServer, eligible])
-
-  // Server-prop path wins when provided; otherwise the client-fetched value.
-  return geoFromServer !== undefined
-    ? { geo: geoFromServer ?? null, settled: true }
-    : { geo: fetched, settled }
+function useCommittedOnce(wanted: boolean): boolean {
+  const [store] = useState(createCommitStore)
+  return useSyncExternalStore(
+    wanted ? store.subscribe : neverSubscribes,
+    store.getSnapshot,
+    getServerSnapshot,
+  )
 }
 
 export function useGeoDefaultCity({
@@ -268,11 +183,15 @@ export function useGeoDefaultCity({
     !hasExistingSelection &&
     !userInteracted
 
-  const { geo: rawGeo, settled: geoSettled } = useGeoSource(
-    geoFromServer,
-    enableClientFetch,
-    eligible,
-  )
+  // Never on the first render, even when the answer is already cached: the
+  // server render has no answer to match, and callers paint the rows they
+  // already hold on that render, before the city changes which rows they ask
+  // for.
+  const wantsVisitorGeo =
+    eligible && enableClientFetch && geoFromServer === undefined
+  const committed = useCommittedOnce(wantsVisitorGeo)
+  const visitorGeo = useVisitorGeo(wantsVisitorGeo && committed)
+  const rawGeo = geoFromServer ?? visitorGeo
 
   // The geo suggestion reconciled against PH's has-shows data via the shared
   // two-tier `matchByGeo` (exact city/state, else nearest has-shows city by
@@ -307,7 +226,7 @@ export function useGeoDefaultCity({
   // pending: their null is final.
   const isResolving =
     authStatus === 'pending' ||
-    (eligible && enableClientFetch && geoFromServer === undefined && !geoSettled)
+    (wantsVisitorGeo && visitorGeo === undefined)
 
   return { appliedGeoDefault, notifyUserInteracted, isResolving }
 }
