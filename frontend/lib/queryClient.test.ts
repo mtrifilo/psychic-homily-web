@@ -284,8 +284,16 @@ describe('queryClient module', () => {
   // these cover the wiring as well as the policy: a predicate-only test would
   // still pass if `retry` were never attached to the client.
   describe('429 recovery through the shared client', () => {
-    const rateLimited = () =>
-      Object.assign(new Error('Too Many Requests'), { status: 429 })
+    // Imported per call: `vi.resetModules()` gives each test its own class, and
+    // the client's guard accepts only the one from its own registry.
+    const rateLimited = async () => {
+      const { ApiError } = await import('./errors')
+      return new ApiError('Too Many Requests', {
+        status: 429,
+        retryAfter: 60,
+        requestId: 'req-429',
+      })
+    }
 
     beforeEach(() => {
       vi.mocked(Sentry.captureMessage).mockClear()
@@ -302,7 +310,7 @@ describe('queryClient module', () => {
 
       const queryFn = vi
         .fn<() => Promise<{ ok: boolean }>>()
-        .mockRejectedValueOnce(rateLimited())
+        .mockRejectedValueOnce(await rateLimited())
         .mockResolvedValue({ ok: true })
 
       const result = client.fetchQuery({
@@ -331,7 +339,7 @@ describe('queryClient module', () => {
 
       const queryFn = vi
         .fn<() => Promise<{ ok: boolean }>>()
-        .mockRejectedValue(rateLimited())
+        .mockRejectedValue(await rateLimited())
 
       const result = client.fetchQuery({ queryKey, queryFn }).catch(e => e)
 
@@ -351,6 +359,8 @@ describe('queryClient module', () => {
           extra: expect.objectContaining({
             queryFamily: 'artists/releases',
             attempts: 4,
+            retryAfterSeconds: 60,
+            requestId: 'req-429',
           }),
         })
       )
@@ -375,7 +385,7 @@ describe('queryClient module', () => {
         const client = getQueryClient()
         const queryFn = vi
           .fn<() => Promise<unknown>>()
-          .mockRejectedValue(rateLimited())
+          .mockRejectedValue(await rateLimited())
 
         const result = client
           .fetchQuery({ queryKey: ['artists', 'releases', 'ssr'], queryFn })

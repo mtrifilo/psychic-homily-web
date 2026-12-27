@@ -247,6 +247,8 @@ vi.mock('@/features/comments', () => ({
 }))
 
 import { ShowDetail } from './ShowDetail'
+import { ApiError } from '@/lib/errors'
+import { NO_ANSWER_FAILURES } from '@/test/requestFailures'
 
 /**
  * The instant the route would have rendered at. Required, like the lifecycle
@@ -348,13 +350,18 @@ describe('ShowDetail', () => {
       expect(screen.getByText('Something went wrong')).toBeInTheDocument()
     })
 
+    it.each(NO_ANSWER_FAILURES)('does not claim a 404 for %s', (_label, error) => {
+      mockUseShow.mockReturnValue({ data: undefined, isLoading: false, error })
+      render(<ShowDetail showId="1" lifecycle="upcoming" renderedAt={DETAIL_RENDERED_AT} />)
+      expect(screen.getByText('Error Loading Show')).toBeInTheDocument()
+      expect(screen.queryByText('Show Not Found')).not.toBeInTheDocument()
+    })
+
     it('shows 404 message for not found errors', () => {
-      const error = new Error('Not found')
-      ;(error as unknown as { status: number }).status = 404
       mockUseShow.mockReturnValue({
         data: undefined,
         isLoading: false,
-        error,
+        error: new ApiError('Not found', { status: 404 }),
       })
       render(<ShowDetail showId="1" lifecycle="upcoming" renderedAt={DETAIL_RENDERED_AT} />)
       expect(screen.getByText('Show Not Found')).toBeInTheDocument()

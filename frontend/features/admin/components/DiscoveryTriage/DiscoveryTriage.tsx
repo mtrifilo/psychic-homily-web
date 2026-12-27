@@ -44,7 +44,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { AdminEmptyState } from '@/components/admin'
 import { InlineErrorBanner, StatusBanner } from '@/components/shared'
-import type { ApiError } from '@/lib/api'
+import { getErrorStatus } from '@/lib/errors'
 import {
   useLinkSuggestions,
   useReviewLinkSuggestion,
@@ -102,7 +102,7 @@ function successMessage(
  * verdict (409) and an invalid URL (422) are NOT silently dropped.
  */
 function reviewErrorMessage(err: unknown): string {
-  const status = (err as ApiError | undefined)?.status
+  const status = getErrorStatus(err)
   if (status === 409) {
     return 'Already reviewed with a different verdict — refresh the queue to see the current state.'
   }
