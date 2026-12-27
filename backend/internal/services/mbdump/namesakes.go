@@ -39,10 +39,17 @@ type Namesake struct {
 	Places [][]Area
 	URLs   []ArtistURL
 	Peers  []NamesakePeer
-	// Labels are the names of the labels on releases that credit the artist.
-	Labels []string
+	// Labels are the labels on releases that credit the artist.
+	Labels []NamesakeLabel
 
 	areas []int32
+}
+
+// NamesakeLabel is one label. SameName counts the labels with an equal name key,
+// itself included: a name that several share says little about which one it is.
+type NamesakeLabel struct {
+	Name     string
+	SameName int
 }
 
 // Area is one place. Type is empty when MusicBrainz has none.
@@ -85,6 +92,7 @@ type namesakeLoad struct {
 	links     map[int32]linkRow
 	linkNames map[int32]string
 	partOf    int32
+	key       func(string) string
 }
 
 // LoadNamesakes finds every artist with one of the names looked for, and reads
@@ -103,7 +111,7 @@ func (d *Dump) LoadNamesakes(ctx context.Context, q NamesakeQuery) (*Namesakes, 
 	}
 	l := &namesakeLoad{
 		out:   &Namesakes{ByName: map[string][]*Namesake{}, ByOtherName: map[string][]*Namesake{}},
-		found: map[int32]*Namesake{}, peers: map[int32][]string{},
+		found: map[int32]*Namesake{}, peers: map[int32][]string{}, key: q.Key,
 	}
 	l.read = func(t table, row func([][]byte) error) error {
 		n, err := d.read(ctx, t, row)
@@ -475,13 +483,16 @@ func (l *namesakeLoad) readReleases() error {
 	}); err != nil {
 		return err
 	}
+	sameName := map[string]int{}
 	if err := l.read(labelTable, func(f [][]byte) error {
 		id, err := parseID(f[labelID])
 		if err != nil {
 			return err
 		}
+		name := parseText(f[labelName])
+		sameName[l.key(name)]++
 		for _, n := range onLabel[id] {
-			n.Labels = append(n.Labels, parseText(f[labelName]))
+			n.Labels = append(n.Labels, NamesakeLabel{Name: name})
 		}
 		delete(onLabel, id)
 		return nil
@@ -490,6 +501,11 @@ func (l *namesakeLoad) readReleases() error {
 	}
 	for id := range onLabel {
 		return fmt.Errorf("table %s: %w", releaseLabelTable.name, missingFrom(labelTable, id))
+	}
+	for _, n := range l.found {
+		for i := range n.Labels {
+			n.Labels[i].SameName = sameName[l.key(n.Labels[i].Name)]
+		}
 	}
 	return nil
 }

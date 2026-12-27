@@ -51,7 +51,7 @@ func namesakeDump() mbdumptest.Dump {
 			{Kind: mbdumptest.MemberOfBand, A: 4, B: 1, Ended: true},
 			{Kind: mbdumptest.MemberOfBand, A: 3, B: 2},
 		},
-		Labels: []mbdumptest.Label{{ID: 21, MBID: labelAID, Name: "First Label"}, {ID: 22, MBID: labelBID, Name: "Second Label"}},
+		Labels: []mbdumptest.Label{{ID: 21, MBID: labelAID, Name: "First Label"}, {ID: 22, MBID: labelBID, Name: "FIRST label"}},
 		Releases: []mbdumptest.Release{
 			{ID: 31, MBID: firstID, Title: "Split", Album: 900001, Credits: []int{1, 5}, Labels: []mbdumptest.ReleaseLabel{{Label: 21}, {CatalogNumber: "X 1"}}},
 			{ID: 32, MBID: secondID, Title: "Again", Album: 900001, Credits: []int{1, 5}, Labels: []mbdumptest.ReleaseLabel{{Label: 21}}},
@@ -94,7 +94,7 @@ func TestLoadNamesakes(t *testing.T) {
 	assert.ElementsMatch(t, []ArtistURL{{URL: "https://luna.example/"}, {URL: "https://old.example/", Ended: true}}, luna.URLs)
 	assert.Equal(t, []NamesakePeer{{drummerID, "member of band"}, {splitOldID, CreditedTogether}}, luna.Peers,
 		"each relation once, and a merged peer by the id asked for")
-	assert.Equal(t, []string{"First Label"}, luna.Labels)
+	assert.Equal(t, []NamesakeLabel{{Name: "First Label", SameName: 2}}, luna.Labels)
 
 	other := byID[otherLunaID]
 	assert.True(t, other.Ended)

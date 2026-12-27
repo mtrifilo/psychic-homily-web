@@ -60,10 +60,6 @@ const (
 	artistRedirectGID   = 0
 	artistRedirectNewID = 1
 
-	artistArtistLink    = 1
-	artistArtistEntity0 = 2
-	artistArtistEntity1 = 3
-
 	linkID    = 0
 	linkType  = 1
 	linkEnded = 10
