@@ -12,7 +12,7 @@ import { compareCity, type HomePlace } from "./sameCity";
 
 export interface PageRelease {
   title: string;
-  url?: string;
+  url: string;
 }
 
 /** One artist's Bandcamp page as the release pass saved it. */
@@ -39,6 +39,8 @@ export interface OurRelease {
 
 export interface Judgement {
   same: boolean;
+  /** The signal that confirmed the page; null when it is held. */
+  by: "title" | "city" | null;
   /** One line per signal: the one that confirmed, or why neither did. */
   reasons: string[];
 }
@@ -66,7 +68,9 @@ const GENERIC_WORDS = new Set(
     "untitled titled self vol volume pt part no number edition deluxe bonus " +
     "one two three four five six seven eight nine ten " +
     "january february march april may june july august september october november december " +
-    "spring summer autumn fall winter"
+    "jan feb mar apr jun jul aug sep sept oct nov dec " +
+    "spring summer autumn fall winter " +
+    "intro outro interlude rough digital full"
   ).split(" "),
 );
 
@@ -137,7 +141,9 @@ export function hostOf(url: string | null | undefined): string | null {
     const address = url.trim();
     const parsed = new URL(/^[a-z][a-z0-9+.-]*:/i.test(address) ? address : `https://${address}`);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
-    return parsed.hostname.toLowerCase().replace(/\.$/, "").replace(/^www\./, "") || null;
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, "").replace(/^www\./, "");
+    // A relative path ("/album/x") parses as a host with no dot.
+    return host.includes(".") ? host : null;
   } catch {
     return null;
   }
@@ -149,8 +155,9 @@ function isBandcampHost(host: string): boolean {
 
 /**
  * Whether we hold a release from somewhere other than this page, judged by its
- * links: it has none (the release pass always writes one), or it has one that
- * leads elsewhere.
+ * links: it has one that leads elsewhere, or it has none. The release pass
+ * writes a link with every release, so one without came another way, unless its
+ * link was removed since; judgePage says so when it relies on such a release.
  *
  * A page can answer to several addresses, so the stored address and the page's
  * own release links count as the page too. When none of those is a
@@ -185,22 +192,29 @@ export function judgePage(
 ): Judgement {
   const nameNote = namesAgree(page, artist) ? [] : [`note: the page is named "${page.page_name}"`];
   const matches = matchingTitles(page, artist, ours);
-  const fromElsewhere = matches.find(({ release }) => {
+  const linksFor = ({ release }: TitleMatch): string[] => {
     const links = linksOf.get(release.id);
     if (links === undefined) throw new Error(`the links of release ${release.id} were not loaded`);
-    return heldFromElsewhere(links, page, artist);
-  });
+    return links;
+  };
+  const elsewhere = matches.filter((m) => heldFromElsewhere(linksFor(m), page, artist));
+  const fromElsewhere = elsewhere.find((m) => linksFor(m).length > 0) ?? elsewhere[0];
   if (fromElsewhere) {
+    const unsourced = linksFor(fromElsewhere).length === 0 ? ", which has no link to show its source" : "";
     return {
       same: true,
-      reasons: [`same title: "${fromElsewhere.pageTitle}" (our release ${fromElsewhere.release.id})`, ...nameNote],
+      by: "title",
+      reasons: [
+        `same title: "${fromElsewhere.pageTitle}" (our release ${fromElsewhere.release.id}${unsourced})`,
+        ...nameNote,
+      ],
     };
   }
 
   const city = compareCity(page.page_location, artist);
-  if (city.same) return { same: true, reasons: [city.detail, ...nameNote] };
+  if (city.same) return { same: true, by: "city", reasons: [city.detail, ...nameNote] };
 
-  return { same: false, reasons: [titleReason(page, matches, ours), city.detail, ...nameNote] };
+  return { same: false, by: null, reasons: [titleReason(page, matches, ours), city.detail, ...nameNote] };
 }
 
 function titleReason(page: BandcampPage, matches: TitleMatch[], ours: OurRelease[]): string {

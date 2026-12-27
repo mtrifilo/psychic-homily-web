@@ -20,7 +20,7 @@ function page(titles: string[], over: Partial<BandcampPage> = {}): BandcampPage 
     page_url: "https://somaband.bandcamp.com",
     page_name: "Soma Band",
     page_location: null,
-    releases: titles.map((title) => ({ title })),
+    releases: titles.map((title) => ({ title, url: PAGE_LINK })),
     ...over,
   };
 }
@@ -51,6 +51,19 @@ describe("judgePage", () => {
     expect(result.reasons[0]).toContain('only from this page: "Glass Harbor"');
   });
 
+  test("a match with no links says so, and a linked match is preferred", () => {
+    expect(judge(page(["Glass Harbor"]), ["Glass Harbor"], []).reasons[0]).toContain("no link to show its source");
+    const ours = [{ id: 1, title: "Glass Harbor" }, { id: 2, title: "Low Tide" }];
+    const links = new Map([[1, []], [2, [ELSEWHERE]]]);
+    expect(judgePage(page(["Glass Harbor", "Low Tide"]), artist, ours, links).reasons).toEqual(['same title: "Low Tide" (our release 2)']);
+  });
+
+  test("a release both sides have only on a label's Bandcamp page does not confirm", () => {
+    const label = "https://somelabel.bandcamp.com/album/glass-harbor";
+    const p = page([], { releases: [{ title: "Glass Harbor", url: label }] });
+    expect(judge(p, ["Glass Harbor"], [label]).same).toBe(false);
+  });
+
   test("one title from elsewhere confirms although another came from the page", () => {
     const ours = [{ id: 1, title: "Glass Harbor" }, { id: 2, title: "Low Tide" }];
     const links = new Map([[1, [PAGE_LINK]], [2, [ELSEWHERE]]]);
@@ -72,13 +85,14 @@ describe("judgePage", () => {
 
   test("an artist with no city and no titles is held, with a reason per signal", () => {
     const result = judge(page(["Glass Harbor"], { page_location: "Austin, Texas" }), []);
-    expect(result).toEqual({ same: false, reasons: ["we have no titles", "we have no home city"] });
+    expect(result).toEqual({ same: false, by: null, reasons: ["we have no titles", "we have no home city"] });
   });
 
   test("a page under another name is noted, whatever the verdict", () => {
     const note = 'note: the page is named "Big Label"';
     expect(judge(page(["Glass Harbor"], { page_name: "Big Label" }), ["Glass Harbor"])).toEqual({
       same: true,
+      by: "title",
       reasons: ['same title: "Glass Harbor" (our release 1)', note],
     });
     expect(judge(page(["Glass Harbor"], { page_name: "Big Label" }), []).reasons).toContain(note);
@@ -105,7 +119,7 @@ describe("titles", () => {
     expect(judge(page(["Кино"]), ["кино"]).same).toBe(true);
   });
 
-  test.each(["Demos", "Live Session", "E.P.", "S/T", "Self-Titled", "Untitled", "Vol. 2", "The Singles", "1984", "XIV", "Demo (March 2020)", "EP1", "Demo2", "1st Demo", "B-Sides", "Discography"])(
+  test.each(["Demos", "Live Session", "E.P.", "S/T", "Self-Titled", "Untitled", "Vol. 2", "The Singles", "1984", "XIV", "Demo (March 2020)", "EP1", "Demo2", "1st Demo", "B-Sides", "Discography", "Intro", "Rough Mixes", "Demo Sept 2019"])(
     "%s is generic",
     (title: string) => {
       expect(isGenericTitle(title)).toBe(true);

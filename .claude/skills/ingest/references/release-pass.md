@@ -13,7 +13,7 @@ After roster ingest + Bandcamp links, pull each artist's Bandcamp discography in
 ## Per-artist extraction
 
 1. **Discography = `#music-grid` ONLY.** Fetch `<artist>/music`. Parse `<ol id="music-grid">` `/album/` + `/track/` hrefs. **Do NOT regex whole page** — `*label` redirects explode tracklists into fake singles. No grid → single album from redirect/`og:url`.
-2. **Fields from JSON-LD** `MusicAlbum`/`MusicRecording`: name, `datePublished` year, `numTracks`, `keywords`.
+2. **Fields from JSON-LD** `MusicAlbum`/`MusicRecording`: name, `byArtist` (credited artist), `datePublished` year, `numTracks`, `keywords`.
 3. **`release_type`:** `/track` or ≤2 tracks → `single`; 3–6 → `ep`; 7+ → `lp`.
 4. **Artist name must match stage entity exactly** — patch roster display vs stage form on `Unresolved artists:`.
 5. **Band name and place, as the page shows them** — both are in the page's sidebar. The band check needs them.
@@ -30,13 +30,16 @@ A stored Bandcamp address can belong to another band with the same name, and imp
     "page_url": "https://spahnranch.bandcamp.com",
     "page_name": "Spahn Ranch",
     "page_location": "Detroit, Michigan",
-    "releases": [{ "title": "Back to the Wood", "url": "https://spahnranch.bandcamp.com/album/back-to-the-wood" }]
+    "releases": [
+      { "title": "Back to the Wood", "url": "https://spahnranch.bandcamp.com/album/back-to-the-wood", "artist": "Spahn Ranch" }
+    ]
   }
 ]
 ```
 
 - `artist_name` is our name for the artist, `page_name` the page's. `page_url` is the address the page was finally served from, after any redirect.
 - `page_location` is the place exactly as shown ("City, Region"), or `null` when the page shows none. Do not fill it from anywhere else.
+- Every release needs `url`, its full address, and `artist`, the credited artist. The addresses let the check tell which of our releases came from this page. The command refuses a release without `url`; it does not read `artist`.
 - Any other field (year, type, keywords) is allowed and is kept in the output.
 
 ```bash
@@ -45,11 +48,12 @@ bun run src/entry.ts --env <env> bandcamp check /tmp/releases-raw.json --out /tm
 
 The command only reads our API and never requests Bandcamp. A page passes when a title on it equals a title we hold from another source, or when its city is the artist's home city. Generic titles (demo, live, EP, a bare number), self-titled releases, and a state or country alone confirm nothing. A city name counts only when our state or country matches the page's region. Everything else is **held**.
 
-- **A confirmed page with "note: the page is named …"** may be a label's page. Import only the releases credited to our artist.
+- **A confirmed page with "note: the page is named …"** may be a label's page. The output keeps every release on it, so build the batch and the tags only from releases whose `artist` is our artist.
 - **Build the batch from `/tmp/releases-confirmed.json` only.** Write no releases, tags or links for a held artist.
 - **Give the owner the held list** as printed: it carries both sides' name, place and titles. After an explicit yes for an artist, rerun with `--allow <artist-id>[,<artist-id>…]`. Never allow an artist on your own judgment.
 - Exit code 1 means some artists could not be checked. They are not in the output; fix the cause and rerun.
-- A city we hold may itself have been copied from the same Bandcamp page, and the command cannot see that. When a page is confirmed by city alone, compare its titles with the artist before importing.
+- A city we hold may itself have been copied from the same Bandcamp page, and the command cannot see that. The report prints both sides' titles for a page confirmed by city alone: compare them, and if they do not fit the artist, treat the artist as held.
+- "no link to show its source" on a title match means our release may have come from anywhere, this page included. Look at that release before importing.
 
 ## Multi-label
 
@@ -75,6 +79,8 @@ Allowlist + promotion loop — see [tag-allowlist.md](tag-allowlist.md).
 See [troubleshooting.md](troubleshooting.md) for PSY-1184 release dedup requirement on re-runs.
 
 ## Embed verification (after roster + release-pass)
+
+Leave out artists the band check held: having no release links and no embed is correct for them, not a sign the pass is still needed.
 
 Lightweight checklist so a newly ingested label roster is confirmed to feed the playable-embed pipeline. Run steps 2–4 only after release-pass (or after you knowingly skipped it and accept no-player). List/roster projections omit `social`, `bandcamp`, `bandcamp_embed_url`, and release `external_links` — **always use detail endpoints**.
 

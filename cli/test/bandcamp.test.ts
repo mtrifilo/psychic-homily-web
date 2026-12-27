@@ -127,6 +127,21 @@ describe("ph bandcamp check", () => {
     expect(printed[1].ours.titles).toContain("Beat Noir");
   });
 
+  test("a page confirmed by city alone is reported with both sides' titles", async () => {
+    const path = await writePages([{ ...pagesFixture[1], page_location: "Los Angeles, California" }]);
+    const [result] = await runBandcampCheck(path, ENV, {}, fakeClient(oursFixture).client);
+    expect([result.status, result.confirmed_by]).toEqual(["confirmed", "city"]);
+    expect(stdout).toContain("Beat Noir");
+  });
+
+  test("a run that fails leaves no earlier pages in --out", async () => {
+    const out = join(dir, "confirmed.json");
+    await writeFile(out, JSON.stringify(pagesFixture));
+    const path = await writePages([{}]);
+    await expect(runBandcampCheck(path, ENV, { out }, fakeClient(oursFixture).client)).rejects.toThrow("problems");
+    expect(await outPages(out)).toEqual([]);
+  });
+
   test("--out may not be the saved pages file, by any path", async () => {
     const path = await writePages(pagesFixture);
     const link = join(dir, "link.json");
@@ -145,6 +160,11 @@ describe("parsePages", () => {
     expect(() => parsePages(twice)).toThrow(
       /entry 1: page_name[^]*entry 1: page_location[^]*entry 2: artist_id 146 is listed twice[^]*entry 3: artist_name[^]*entry 3: releases/,
     );
+  });
+
+  test.each([undefined, "", "/album/x"])("refuses a release whose url is %p", (url: string | undefined) => {
+    const pages = [{ ...pagesFixture[0], releases: [{ title: "The Womb", url }] }];
+    expect(() => parsePages(JSON.stringify(pages))).toThrow("release 1: url must be");
   });
 
   test("accepts a page that shows no place", () => {
@@ -172,6 +192,7 @@ test("formatReport strips terminal control characters from page text", () => {
       artist_id: 1,
       artist_name: "A",
       status: "held",
+      confirmed_by: null,
       reasons: [],
       page: { url: "https://a.bandcamp.com", name: "A\u001b[2J", location: null, titles: [] },
       ours: null,

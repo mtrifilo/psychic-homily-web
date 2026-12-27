@@ -4,7 +4,7 @@ The release-pass applies tags to **release** entities only. This pass backfills 
 
 **Prerequisite:** [release-pass.md](release-pass.md) completed, including its [band check](release-pass.md#band-check-required-before-the-dry-run); the confirmed pages at `/tmp/releases-confirmed.json` (the check's `--out` file).
 
-**Use confirmed artists only.** Never read the raw cache here: a held page may be another band with the same name, and its keywords would become our artist's tags.
+**Use confirmed artists only.** Never read the raw cache here: a held page may be another band with the same name, and its keywords would become our artist's tags. Count only releases whose `artist` is our artist: a confirmed page can be a label's, with other bands' releases on it.
 
 ## Algorithm
 

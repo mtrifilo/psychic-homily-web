@@ -30,6 +30,8 @@ export interface PageResult {
   artist_id: number;
   artist_name: string;
   status: PageStatus;
+  /** The signal that confirmed the page, if one did. */
+  confirmed_by: "title" | "city" | null;
   reasons: string[];
   page: { url: string; name: string; location: string | null; titles: string[] };
   /** Null when our side could not be loaded. */
@@ -76,7 +78,10 @@ export function parsePages(text: string): BandcampPage[] {
       page.releases.forEach((r: unknown, j) => {
         const release = (r !== null && typeof r === "object" ? r : {}) as Record<string, unknown>;
         if (!isNonEmptyString(release.title)) bad(`release ${j + 1} has no title`);
-        if (release.url !== undefined && typeof release.url !== "string") bad(`release ${j + 1}: url must be a string`);
+        // The release addresses show which other hosts are this same page.
+        if (typeof release.url !== "string" || hostOf(release.url) === null) {
+          bad(`release ${j + 1}: url must be the release's http(s) address`);
+        }
       });
     }
   });
@@ -143,6 +148,7 @@ async function checkPage(client: APIClient, page: BandcampPage, allowed: boolean
     artist_id: page.artist_id,
     artist_name: page.artist_name,
     status: "error",
+    confirmed_by: null,
     reasons: [],
     page: {
       url: page.page_url,
@@ -159,10 +165,11 @@ async function checkPage(client: APIClient, page: BandcampPage, allowed: boolean
     for (const { release } of matchingTitles(page, artist, releases)) {
       links.set(release.id, await loadLinks(client, release.id));
     }
-    const { same, reasons } = judgePage(page, artist, releases, links);
+    const { same, by, reasons } = judgePage(page, artist, releases, links);
     return {
       ...result,
       status: same ? "confirmed" : allowed ? "allowed" : "held",
+      confirmed_by: by,
       reasons,
       ours: {
         place: placeText(artist),
@@ -194,13 +201,13 @@ function titleList(titles: string[]): string {
   return titles.length > TITLES_SHOWN ? `${shown}; and ${titles.length - TITLES_SHOWN} more` : shown;
 }
 
-/** The report as plain lines: a line per passed page, both sides' facts per held one. */
+/** The report as plain lines, with both sides' facts for every page a shared title did not confirm. */
 export function formatReport(results: PageResult[]): string[] {
   const lines: string[] = [];
   for (const r of results) {
     lines.push(`${r.status.toUpperCase()}  ${r.artist_name} (artist ${r.artist_id})`);
     for (const reason of r.reasons) lines.push(`    ${reason}`);
-    if (r.status === "confirmed" || r.status === "error") continue;
+    if (r.confirmed_by === "title" || r.status === "error") continue;
     lines.push(`    page:  ${r.page.name} | ${r.page.location || "no place"} | ${r.page.url}`);
     lines.push(`           ${titleList(r.page.titles)}`);
     if (r.ours) {
@@ -234,6 +241,8 @@ export async function runBandcampCheck(
   if (opts.out !== undefined && (await samePath(path, opts.out))) {
     throw new Error("--out must not be the saved pages file: the held pages would be lost from it");
   }
+  // Emptied first, so a run that fails or stops cannot leave an earlier run's pages to import.
+  if (opts.out !== undefined) await Bun.write(opts.out, "[]\n");
   const pages = parsePages(await file.text());
   const allowed = parseAllowed(opts.allow, pages);
 
