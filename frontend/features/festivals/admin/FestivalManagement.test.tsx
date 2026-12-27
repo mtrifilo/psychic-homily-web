@@ -16,7 +16,8 @@ vi.mock('../hooks/useFestivals', () => ({
   useFestivalVenues: (opts: unknown) => mockUseFestivalVenues(opts),
 }))
 
-const { removeEntry, updateEntry, searchArtists } = vi.hoisted(() => ({
+const { addEntry, removeEntry, updateEntry, searchArtists } = vi.hoisted(() => ({
+  addEntry: vi.fn(),
   removeEntry: vi.fn(),
   updateEntry: vi.fn(),
   searchArtists: { current: [] as unknown[] },
@@ -30,7 +31,7 @@ vi.mock('../hooks/useAdminFestivals', () => {
     useCreateFestival: noopMutation,
     useUpdateFestival: noopMutation,
     useDeleteFestival: noopMutation,
-    useAddFestivalArtist: noopMutation,
+    useAddFestivalArtist: () => ({ mutate: addEntry, isPending: false }),
     useUpdateLineupEntry: () => ({ mutate: updateEntry, isPending: false }),
     useRemoveLineupEntry: () => ({ mutate: removeEntry, isPending: false }),
     useAddFestivalVenue: noopMutation,
@@ -325,6 +326,38 @@ describe('FestivalManagement', () => {
       expect(within(dialog).getByText('artist already in festival lineup')).toBeInTheDocument()
     })
 
+    it('sends a position only when it was changed', async () => {
+      const user = await openLineup()
+      await user.click(
+        screen.getByRole('button', { name: 'Edit lineup entry for Phish on 2025-05-11' })
+      )
+      const dialog = screen.getByRole('dialog')
+      const save = within(dialog).getByRole('button', { name: 'Save Changes' })
+      fireEvent.change(within(dialog).getByPlaceholderText('Main Stage'), {
+        target: { value: 'Tent' },
+      })
+      await user.click(save)
+      expect(updateEntry.mock.calls[0][0].data).toMatchObject({ stage: 'Tent' })
+      expect(updateEntry.mock.calls[0][0].data.position).toBeUndefined()
+
+      const position = dialog.querySelector('input[type="number"]') as HTMLInputElement
+      fireEvent.change(position, { target: { value: '4' } })
+      await user.click(save)
+      expect(updateEntry.mock.calls[1][0].data.position).toBe(4)
+    })
+
+    it('clears a given position after the act is added', async () => {
+      addEntry.mockImplementation((_vars, { onSuccess }) => onSuccess())
+      searchArtists.current = [{ id: 12, name: 'Goose', city: null }]
+      const user = await openLineup()
+      const position = document.querySelector('input[type="number"]') as HTMLInputElement
+      fireEvent.change(position, { target: { value: '3' } })
+      await user.type(screen.getByPlaceholderText('Search artists to add...'), 'goose')
+      await user.click(screen.getByRole('button', { name: /^Goose/ }))
+      expect(addEntry.mock.calls[0][0].data.position).toBe(3)
+      expect(position.value).toBe('')
+    })
+
     it('offers the artist again only for a day they are not listed on', async () => {
       searchArtists.current = [{ id: 9, name: 'Phish', city: null }]
       const user = await openLineup()
@@ -449,6 +482,45 @@ describe('FestivalManagement', () => {
     expect(
       screen.getByRole('heading', { name: 'Festivals' })
     ).toBeInTheDocument()
+  })
+
+  describe('lineup panel: the listed-last warning', () => {
+    const warning = () => screen.queryByText('No set time: this act will be listed last.')
+
+    async function openLineup(lineup_order: string) {
+      mockUseFestivals.mockReturnValue({
+        data: { festivals: [makeFestival()], count: 1 },
+        isLoading: false,
+        error: null,
+      })
+      mockUseFestival.mockReturnValue({
+        data: makeFestivalDetail({ lineup_order }),
+        isLoading: false,
+      })
+      const view = renderWithProviders(<FestivalManagement />)
+      await userEvent.setup().click(screen.getByTitle('Manage lineup'))
+      const input = (type: string) =>
+        view.container.querySelector(`input[type="${type}"]`) as HTMLInputElement
+      return { time: input('time'), position: input('number') }
+    }
+
+    it('shows in a set-time lineup until a set time or a position is given', async () => {
+      const { time, position } = await openLineup('set_time')
+      expect(warning()).toBeInTheDocument()
+
+      fireEvent.change(time, { target: { value: '19:00' } })
+      expect(warning()).not.toBeInTheDocument()
+      fireEvent.change(time, { target: { value: '' } })
+      expect(warning()).toBeInTheDocument()
+
+      fireEvent.change(position, { target: { value: '0' } })
+      expect(warning()).not.toBeInTheDocument()
+    })
+
+    it.each(['source', 'unknown'])('stays away when the order is %s', async (order) => {
+      await openLineup(order)
+      expect(warning()).not.toBeInTheDocument()
+    })
   })
 
   it('navigates into the venue management panel', async () => {

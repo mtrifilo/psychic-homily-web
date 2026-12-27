@@ -68,8 +68,9 @@ type VenueInput struct {
 
 // LineupArtistInput represents an artist in the lineup JSON input. Position
 // may be left out: the festival service then puts the act after the current
-// last one unless the festival's lineup_order is "unknown", so a file listed in
-// poster or set-time order keeps that order.
+// last one, so a file listed in poster order keeps that order. In a festival
+// whose lineup_order is "set_time" it places the act by its day and set time
+// instead (last with no set time); an "unknown" order reads A to Z.
 //
 // TextOnly lists a non-music act by name alone: no artist is looked up or
 // created. ActKind is what the source calls it, and goes only with TextOnly.

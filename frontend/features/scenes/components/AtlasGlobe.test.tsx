@@ -154,6 +154,7 @@ let lastCanvasProps: {
   onVenueStackSelect?: (key: string) => void
   scenes?: readonly PlaceableScene[]
   onSelect?: (scene: PlaceableScene) => void
+  selected?: PlaceableScene | null
   scenePreviewSheetDetent?: BottomSheetDetent
 } = {}
 // Set by a case to make the canvas throw from its mount effect: a failure
@@ -792,6 +793,26 @@ describe('AtlasGlobe', () => {
     })
     renderWithProviders(<AtlasGlobe />)
     expect(screen.getByText(/couldn’t load/i)).toBeInTheDocument()
+  })
+
+  it('does not reopen a scene preview when the scenes query fails and then recovers', async () => {
+    setMockContainerWidth(1200)
+    const loaded = { data: sampleData, isLoading: false, isError: false }
+    mockUseScenes.mockReturnValue(loaded)
+    const { rerender } = renderWithProviders(<AtlasGlobe />)
+    await screen.findByTestId('globe-canvas')
+    await userEvent.click(screen.getByRole('button', { name: 'Drift to a random scene' }))
+    expect(lastCanvasProps.selected?.slug).toBe('chicago-il')
+
+    // A failed refetch keeps the scenes it already had.
+    mockUseScenes.mockReturnValue({ ...loaded, isError: true })
+    rerender(<AtlasGlobe />)
+    expect(screen.getByText(/couldn’t load/i)).toBeInTheDocument()
+
+    mockUseScenes.mockReturnValue(loaded)
+    rerender(<AtlasGlobe />)
+    expect(await screen.findByTestId('globe-canvas')).toBeInTheDocument()
+    expect(lastCanvasProps.selected).toBeNull()
   })
 
   it('shows a loading state in the scene list while scenes load', () => {
