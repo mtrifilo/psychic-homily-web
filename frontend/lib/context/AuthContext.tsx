@@ -285,7 +285,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       // The useProfile hook will automatically handle the logout state
       // when the server clears the HTTP-only cookie
       await logoutMutation.mutateAsync()
-    } catch (err) {
+    } catch {
       // Logout failure is non-critical — cookie will expire naturally
     }
   }, [logoutMutation])

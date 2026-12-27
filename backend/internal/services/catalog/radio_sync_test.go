@@ -157,6 +157,20 @@ func TestImportResultOutcome(t *testing.T) {
 // covers the drop precedence (validation_drop outranks truncation), the FetchError
 // category + its empty-fallback, and the Errors/CategorizedErrors 1:1 invariant.
 func TestAccumulateEpisodeResult(t *testing.T) {
+	t.Run("created counters sit beside the handled counters", func(t *testing.T) {
+		res := &contracts.RadioImportResult{}
+		accumulateEpisodeResult(res, "ep-new", &contracts.EpisodeImportResult{
+			EpisodeCreated: true, PlaysImported: 4, PlaysCreated: 4,
+		})
+		accumulateEpisodeResult(res, "ep-live", &contracts.EpisodeImportResult{
+			PlaysImported: 5, PlaysCreated: 2,
+		})
+		accumulateEpisodeResult(res, "ep-complete", &contracts.EpisodeImportResult{})
+		assert.Equal(t, 3, res.EpisodesImported, "every handled episode counts as imported")
+		assert.Equal(t, 1, res.EpisodesCreated, "only the inserted episode counts as created")
+		assert.Equal(t, 9, res.PlaysImported, "attempted plays, duplicates included")
+		assert.Equal(t, 6, res.PlaysCreated, "inserted plays only")
+	})
 	t.Run("truncation-only records truncation + episode ref", func(t *testing.T) {
 		res := &contracts.RadioImportResult{}
 		accumulateEpisodeResult(res, "ep-1", &contracts.EpisodeImportResult{

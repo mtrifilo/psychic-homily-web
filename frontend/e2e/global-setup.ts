@@ -2,7 +2,6 @@ import { execSync, spawn, type ChildProcess } from 'child_process'
 import {
   chromium,
   type Browser,
-  type FullConfig,
   type Page,
 } from '@playwright/test'
 import * as fs from 'fs'
@@ -225,6 +224,7 @@ function startBackend(): ChildProcess {
       DISABLE_CLEANUP: '1',
       DISABLE_REMINDERS: '1',
       DISABLE_RELATIONSHIP_DERIVATION: '1',
+      DISABLE_MUSICBRAINZ_ARTIST_LINKS: '1',
       DISABLE_STREET_GEOCODE_SWEEP: '1',
       // PSY-1612. Default-ON like the sweeps above, and it runs at boot, so
       // without this the E2E backend would start a loop the harness's
@@ -353,7 +353,7 @@ const AUTH_PAGE_TIMEOUT_MS = 60_000
 // stay useful: the whole phase's worst case scales as
 // ceil(logins / AUTH_CAPTURE_CONCURRENCY) x (2 x AUTH_PAGE_TIMEOUT_MS +
 // POST_LOGIN_REDIRECT_TIMEOUT_MS), which has to stay diagnosable inside the
-// e2e-smoke job budget rather than being killed by it.
+// e2e-tests step budget in ci.yml rather than being killed by it.
 const POST_LOGIN_REDIRECT_TIMEOUT_MS = 30_000
 
 // Readiness budget for a server process to answer at all. Deliberately NOT
@@ -454,7 +454,7 @@ async function loginAs(page: Page, email: string, password: string) {
   })
 }
 
-export default async function globalSetup(_config: FullConfig) {
+export default async function globalSetup() {
   log('Starting E2E global setup...')
 
   // 1. Start database

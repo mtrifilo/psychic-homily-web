@@ -425,7 +425,7 @@ export function ArtistList() {
                   : 'grid grid-cols-1 @sm:grid-cols-2 @2xl:grid-cols-3 gap-3'
             }>
               {artists.map(artist => (
-                <ArtistCard key={artist.id} artist={artist} density={density} />
+                <ArtistCard key={artist.id} artist={artist} density={density} prefetchFullPage />
               ))}
             </div>
           </div>

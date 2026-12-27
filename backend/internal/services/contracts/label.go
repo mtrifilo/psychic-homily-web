@@ -99,22 +99,84 @@ type LabelListResponse struct {
 	ReleaseCount int     `json:"release_count"`
 }
 
-// LabelArtistResponse represents an artist on a label
+// LabelArtistResponse represents an artist on a label's roster (artist_labels).
+//
+// UpcomingShowCount and NextShow come from one row set, so
+// UpcomingShowCount > 0 and NextShow != nil are the same fact. Upcoming is the
+// artist page's rule (approved, on or after today in the venue's own zone)
+// narrowed to shows that are not cancelled: the row names a night the reader
+// can go to.
 type LabelArtistResponse struct {
+	ID                uint                 `json:"id"`
+	Slug              string               `json:"slug"`
+	Name              string               `json:"name"`
+	City              *string              `json:"city"`
+	State             *string              `json:"state"`
+	UpcomingShowCount int                  `json:"upcoming_show_count"`
+	// omitempty rather than an explicit null: huma refuses nullable on a struct
+	// field at registration, and without omitempty it publishes this pointer as
+	// a required, non-nullable $ref. The published contract for "no upcoming
+	// show" is therefore an absent field.
+	NextShow *LabelArtistNextShow `json:"next_show,omitempty"`
+}
+
+// LabelArtistNextShow is a roster artist's soonest upcoming show, anywhere.
+type LabelArtistNextShow struct {
+	ID uint `json:"id"`
+	// Slug is the canonical /shows/{slug} target; "" when the show has none, and
+	// clients fall back to the id.
+	Slug string `json:"slug"`
+	// EventDate is the calendar date at the VENUE (YYYY-MM-DD), rendered by the
+	// same expression that decided the show was upcoming, so the printed date
+	// cannot contradict the filter that selected it.
+	EventDate string `json:"event_date"`
+	// All four venue fields come from one venue row, the primary pick that also
+	// supplied the zone the date was read in. Empty when the show has no venue.
+	VenueName  string `json:"venue_name"`
+	VenueSlug  string `json:"venue_slug"`
+	VenueCity  string `json:"venue_city"`
+	VenueState string `json:"venue_state"`
+}
+
+// LabelPlayerArtist is the one roster artist whose stored Bandcamp page the
+// label page plays: the first roster artist in the paged roster order (soonest
+// upcoming show first, then the rest by name) holding a URL the embed resolver
+// will attempt.
+type LabelPlayerArtist struct {
 	ID   uint   `json:"id"`
 	Slug string `json:"slug"`
 	Name string `json:"name"`
+	// BandcampEmbedURL is the stored Bandcamp page URL, untrimmed. Naming it here
+	// reads nothing from Bandcamp: the page's player resolves it after it mounts.
+	BandcampEmbedURL string `json:"bandcamp_embed_url"`
+	// Absent when the artist has no upcoming show, for the reason given on
+	// LabelArtistResponse.NextShow.
+	NextShow *LabelArtistNextShow `json:"next_show,omitempty"`
 }
 
 // LabelReleaseResponse represents a release on a label
 type LabelReleaseResponse struct {
-	ID            uint    `json:"id"`
-	Title         string  `json:"title"`
-	Slug          string  `json:"slug"`
-	ReleaseType   string  `json:"release_type"`
-	ReleaseYear   *int    `json:"release_year"`
-	CoverArtURL   *string `json:"cover_art_url"`
+	ID          uint    `json:"id"`
+	Title       string  `json:"title"`
+	Slug        string  `json:"slug"`
+	ReleaseType string  `json:"release_type"`
+	ReleaseYear *int    `json:"release_year"`
+	ReleaseDate *string `json:"release_date" doc:"Release date as YYYY-MM-DD, or null when only the year (or nothing) is known"`
+	CoverArtURL *string `json:"cover_art_url"`
+	// CatalogNumber is this label's number for the release (release_labels),
+	// not any other label's.
 	CatalogNumber *string `json:"catalog_number"`
+	// Artists are the artists the release is "by": its main credits in credit
+	// position order, or its first credited artist when it has no main
+	// credit. Never nil; empty when the release credits no one.
+	Artists []ReleaseListArtist `json:"artists"`
+}
+
+// LabelCatalogPage selects a page of a label's catalog. A Limit of zero
+// returns the whole catalog from Offset on.
+type LabelCatalogPage struct {
+	Limit  int
+	Offset int
 }
 
 // ──────────────────────────────────────────────
@@ -131,7 +193,13 @@ type LabelServiceInterface interface {
 	UpdateLabel(labelID uint, req *UpdateLabelRequest) (*LabelDetailResponse, error)
 	DeleteLabel(labelID uint) error
 	GetLabelRoster(labelID uint) ([]*LabelArtistResponse, error)
-	GetLabelCatalog(labelID uint) ([]*LabelReleaseResponse, error)
-	AddArtistToLabel(labelID, artistID uint) error
-	AddReleaseToLabel(labelID, releaseID uint, catalogNumber *string, overwriteCatalogNumber bool) error
+	GetLabelRosterPage(labelID uint, limit, offset int) ([]*LabelArtistResponse, int64, error)
+	// GetLabelPlayerArtist returns the roster artist the label page plays, or
+	// nil when it finds no playable Bandcamp URL.
+	GetLabelPlayerArtist(labelID uint) (*LabelPlayerArtist, error)
+	// GetLabelCatalog returns one page of the label's releases, newest first,
+	// and the size of the whole catalog.
+	GetLabelCatalog(labelID uint, page LabelCatalogPage) ([]*LabelReleaseResponse, int64, error)
+	AddArtistToLabel(labelID, artistID, assertedByUserID uint) error
+	AddReleaseToLabel(labelID, releaseID uint, catalogNumber *string, overwriteCatalogNumber bool, assertedByUserID uint) error
 }

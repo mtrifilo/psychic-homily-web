@@ -67,7 +67,7 @@ func newCreateShowSideEffectsHandler(effects *createShowSideEffects) *ShowHandle
 		},
 	}
 	saved := &testhelpers.MockSavedShowService{
-		SaveShowFn: func(userID, showID uint) error {
+		SaveSubmittedShowFn: func(userID, showID uint) error {
 			effects.saves = append(effects.saves, [2]uint{userID, showID})
 			return nil
 		},
@@ -94,7 +94,7 @@ func TestCreateShowHandler_APITokenNeitherAnnouncesNorAutoSaves(t *testing.T) {
 		t.Errorf("NotifyNewVenue called for an API-token create: %v", effects.venuesAnnounced)
 	}
 	if len(effects.saves) != 0 {
-		t.Errorf("SaveShow called for an API-token create: %v", effects.saves)
+		t.Errorf("SaveSubmittedShow called for an API-token create: %v", effects.saves)
 	}
 }
 
@@ -113,7 +113,7 @@ func TestCreateShowHandler_SessionAnnouncesAndAutoSaves(t *testing.T) {
 		t.Errorf("expected NotifyNewVenue once, for the new unverified venue 5, got %v", effects.venuesAnnounced)
 	}
 	if len(effects.saves) != 1 || effects.saves[0] != [2]uint{9, 77} {
-		t.Errorf("expected SaveShow(9, 77) once, got %v", effects.saves)
+		t.Errorf("expected SaveSubmittedShow(9, 77) once, got %v", effects.saves)
 	}
 }
 
@@ -122,7 +122,7 @@ func TestCreateShowHandler_SessionAutoSaveFailureStillSucceeds(t *testing.T) {
 	h := newCreateShowSideEffectsHandler(&effects)
 	saveAttempts := 0
 	h.savedShowService = &testhelpers.MockSavedShowService{
-		SaveShowFn: func(uint, uint) error {
+		SaveSubmittedShowFn: func(uint, uint) error {
 			saveAttempts++
 			return errors.New("db down")
 		},
@@ -137,7 +137,7 @@ func TestCreateShowHandler_SessionAutoSaveFailureStillSucceeds(t *testing.T) {
 		t.Errorf("expected the created show in the response, got ID=%d", resp.Body.ID)
 	}
 	if saveAttempts != 1 {
-		t.Errorf("expected one SaveShow attempt, got %d", saveAttempts)
+		t.Errorf("expected one SaveSubmittedShow attempt, got %d", saveAttempts)
 	}
 }
 
@@ -990,7 +990,7 @@ func TestCreateShowHandler_AutoSave(t *testing.T) {
 		},
 	}
 	savedShowMock := &testhelpers.MockSavedShowService{
-		SaveShowFn: func(userID, showID uint) error {
+		SaveSubmittedShowFn: func(userID, showID uint) error {
 			savedUserID = userID
 			savedShowID = showID
 			return nil
@@ -1412,18 +1412,19 @@ func TestDeleteShowHandler_ServiceError(t *testing.T) {
 func TestUnpublishShowHandler_Success(t *testing.T) {
 	stateMock := &testhelpers.MockShowStateService{
 		UnpublishShowFn: func(showID, userID uint, isAdmin bool) (*contracts.ShowResponse, error) {
-			return &contracts.ShowResponse{ID: showID, Status: "pending", Title: "Test"}, nil
+			return &contracts.ShowResponse{ID: showID, Status: "private", Title: "Test"}, nil
 		},
 	}
-	h := NewShowHandler(nil, stateMock, nil, nil, &testhelpers.MockDiscordService{}, nil, nil, testhelpers.AllShowsVisible())
+	// The Discord service is nil: any notice sent would panic.
+	h := NewShowHandler(nil, stateMock, nil, nil, nil, nil, nil, testhelpers.AllShowsVisible())
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	resp, err := h.UnpublishShowHandler(ctx, &UnpublishShowRequest{ShowID: "42"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if resp.Body.Status != "pending" {
-		t.Errorf("expected status='pending', got %q", resp.Body.Status)
+	if resp.Body.Status != "private" {
+		t.Errorf("expected status='private', got %q", resp.Body.Status)
 	}
 }
 
@@ -1463,7 +1464,8 @@ func TestMakePrivateShowHandler_Success(t *testing.T) {
 			return &contracts.ShowResponse{ID: showID, Status: "private", Title: "Test"}, nil
 		},
 	}
-	h := NewShowHandler(nil, stateMock, nil, nil, &testhelpers.MockDiscordService{}, nil, nil, testhelpers.AllShowsVisible())
+	// The Discord service is nil: any notice sent would panic.
+	h := NewShowHandler(nil, stateMock, nil, nil, nil, nil, nil, testhelpers.AllShowsVisible())
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	resp, err := h.MakePrivateShowHandler(ctx, &MakePrivateShowRequest{ShowID: "42"})
@@ -1511,7 +1513,8 @@ func TestPublishShowHandler_Success(t *testing.T) {
 			return &contracts.ShowResponse{ID: showID, Status: "approved", Title: "Test"}, nil
 		},
 	}
-	h := NewShowHandler(nil, stateMock, nil, nil, &testhelpers.MockDiscordService{}, nil, nil, testhelpers.AllShowsVisible())
+	// The Discord service is nil: any notice sent would panic.
+	h := NewShowHandler(nil, stateMock, nil, nil, nil, nil, nil, testhelpers.AllShowsVisible())
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	resp, err := h.PublishShowHandler(ctx, &PublishShowRequest{ShowID: "42"})

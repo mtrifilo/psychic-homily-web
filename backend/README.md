@@ -121,6 +121,25 @@ The app automatically loads the correct environment file:
 
 The database connection is configured for Docker networking (`db:5432`) when running in containers.
 
+## Fuzz tests
+
+Some of the code that reads text written by other people (names, dates, links, prices) has Go fuzz tests, in a `fuzz_test.go` beside it. `grep -rn "^func Fuzz" internal` lists them. `go test` runs only their seeds and the saved inputs under `testdata/fuzz/`, so they cost the normal suite almost nothing.
+
+To mine for new failures, run one target at a time:
+
+```bash
+go test -run '^$' -fuzz '^FuzzParseClockTime$' -fuzztime 35s -fuzzminimizetime 10x -parallel 4 ./internal/services/pipeline
+```
+
+`-fuzzminimizetime 10x` matters: without it Go can spend most of the run shrinking inputs, which shows as `(0/sec)`.
+
+To add a target:
+
+- Check a rule the function's comment or its callers state, not only that it does not crash. Write the rule above the target.
+- Seed it from the existing table tests, plus other scripts, combining marks, emoji and invalid UTF-8.
+- Never send a network request from a target.
+- When mining fails, Go saves the input under `testdata/fuzz/<Target>/`. Commit that file with the fix.
+
 ## Test-only env flags
 
 - **`ENABLE_TEST_FIXTURES=1`** (PSY-432): registers the admin-only `POST /admin/test-fixtures/reset` endpoint used by Playwright worker teardown to wipe a test user's mutable rows. The server **refuses to boot** with this flag set unless `ENVIRONMENT` is `test`, `ci`, or `development` (default-deny — any other value including unset, `production`, `staging`, `preview` causes startup to fail). The endpoint itself also requires an admin JWT, the `X-Test-Fixtures: 1` header, and a target user whose email ends in `@test.local`. Local dev normally leaves this flag unset; E2E global-setup enables it when spawning its private backend.
@@ -567,6 +586,29 @@ docker compose exec db bash
 
 ## API Endpoints
 
+### Railway service settings
+
+`.railway/railway.ts` (repo root) declares the backend service's deploy
+settings for stage and production: source branch, Dockerfile, health check and
+restart policy. It does not manage variables or any other service. A setting
+changed in the Railway dashboard for this service must be added to the file, or
+the next apply can remove it.
+
+**Merging a change to that file does nothing by itself.** Someone has to apply
+it, and an apply that changes a setting redeploys the service:
+
+```bash
+(cd .railway && npm ci)
+railway config plan --environment stage    # read-only
+railway config apply --environment stage   # then the same for production
+```
+
+This needs Railway CLI 5.42.1 or newer. Read the plan before applying. Apply
+only if it shows `0 to add` and `0 to destroy`, every change listed is one you
+made, and no line mentions a volume. `0 to destroy` alone is not enough: a
+detached volume and a cleared dashboard setting are counted as changes, and a
+wrong service name shows up as an addition.
+
 ### Health Check
 
 Two endpoints, deliberately split. **They are not interchangeable — see
@@ -578,7 +620,8 @@ GET|HEAD /health        # liveness  — ALWAYS 200 while the process serves
 GET|HEAD /health/ready  # readiness — 503 when a critical dependency is unreachable
 ```
 
-`/health` is Railway's **deploy** healthcheck (`railway.toml`). It gates a new
+`/health` is Railway's **deploy** healthcheck (`.railway/railway.ts`, see
+[Railway service settings](#railway-service-settings)). It gates a new
 deployment going live — if it never returns 200 the deployment is marked failed
 and the previous one keeps serving. Railway does **not** poll it after a
 deployment is live, so it is not a runtime monitor and a 503 there would not
@@ -785,7 +828,8 @@ no nondeterministic DB state changes from ambient background jobs. A new
 | `DISABLE_COLLECTION_DIGEST`       | Weekly collection-subscription digest emails (PSY-350)          |
 | `DISABLE_CLEANUP`                 | Account cleanup service (permanent deletion of soft-deleted)    |
 | `DISABLE_REMINDERS`               | Show reminder service (24h-before email reminders)              |
-| `DISABLE_RELATIONSHIP_DERIVATION` | Derived artist relationships (shared_bills + shared_label)      |
+| `DISABLE_RELATIONSHIP_DERIVATION` | The whole nightly relationship derivation: shared_bills, shared_label and the MusicBrainz artist links (member_of + side_project) |
+| `DISABLE_MUSICBRAINZ_ARTIST_LINKS` | Only the MusicBrainz artist links, in the nightly derivation and in one an admin starts. shared_bills and shared_label still run, and stored member_of and side_project links are kept. Read once at process start. Does not stop `cmd/backfill-artist-member-edges`, nor the artist URL sweep (`ENABLE_ARTIST_LINKS_SWEEP`) |
 | `DISABLE_STREET_GEOCODE_SWEEP`    | Daily venue street-geocode reconciliation via Nominatim (PSY-1544) |
 | `DISABLE_SWEEP_HEALTH_CHECK`      | Overdue-sweep alerting — reports stopped background loops to Sentry (PSY-1612) |
 | `DISABLE_SHOW_NOTIFY_OUTBOX`      | Follower notifications for ingest-created shows (PSY-1894). **The kill switch for outbound show email** |
@@ -922,8 +966,9 @@ Operational notes:
 - Loops with a sub-hour interval (`enrichment_worker` 30s, `image_enrich_outbox`
   60s, `radio_slot_fetch` 10m, `reminder` 30m) deliberately write no rows — their
   first cycle already fits inside any plausible uptime, so persistence would be
-  pure overhead. Two sub-hour loops opt in with an explicit store and do write
-  rows: `indexnow_pings` (10m) and `page_refresh` (30s). **The hour-or-more
+  pure overhead. Three sub-hour loops opt in with an explicit store and do write
+  rows: `indexnow_pings` (10m), `sentry_problem_watch` (5m) and `page_refresh`
+  (30s). **The hour-or-more
   loops plus these opt-ins are the coverage map for overdue alerting below: a
   loop with no row cannot be reported as stopped.** Lowering a monitored
   sweep's interval below one hour therefore removes its alerting — the loop
@@ -983,9 +1028,35 @@ stopped running to Sentry. Turn it off with `DISABLE_SWEEP_HEALTH_CHECK=1`.
   OOM between the commit and delivery does not — that sweep stays silent for up to
   one re-assert window. So the honest bound is "within the detection bound, or up
   to `SWEEP_OVERDUE_REALERT_HOURS` later if a process dies mid-report".
-- **Not covered:** a loop that runs and *fails* every cycle. It keeps stamping
-  `last_completed_at`, so it never reads as overdue and nothing pages. Tracked in
-  PSY-1620.
+- **Failing loops.** A loop that keeps running but *fails* every cycle keeps
+  stamping `last_completed_at`, so it never reads as overdue. The same health
+  check reports it separately once it has failed **10 runs in a row, or has been
+  failing for 3 days**, whichever comes first. A loop that runs more often than
+  hourly (interval under an hour) is reported only once it has failed **10 runs
+  in a row and has been failing for at least an hour**, so a short blip stays
+  quiet; the 3-day rule alone never reports it. Either way the check logs
+  `background sweep failing` and sends its own Sentry issue (fingerprint
+  `background-sweep-failing`, tag
+  `failure_mode=failing`). A loop that is also overdue is reported as overdue
+  only. Each loop reports as failing at most once per re-alert window
+  (`SWEEP_OVERDUE_REALERT_HOURS`, which governs both alerts despite its name),
+  across streaks: a loop that recovers and breaks again inside the window is not
+  reported again until the window has passed. The streak start is
+  `failing_since`, stamped by the failed cycle that starts a streak and cleared
+  by a success.
+- **Not covered: loops that never report a failed cycle.** A cycle counts as
+  failed only when it reports an error through `shared.ReportCycle` or panics.
+  `cleanup_tag_prune`, `auto_promotion`, `scene_digest`, `collection_digest` and
+  `relationship_derivation` report no errors, and `cleanup_accounts` reports only
+  its retired calendar link step, so the failing alert sees these only when they
+  panic. A streak already running when `failing_since` was added has no recorded
+  start and is reported by the 10-runs rule only; for a loop that runs more
+  often than hourly, its hour of failing is then counted from its runs (failed
+  runs in a row times the interval). Any run that reports no error ends a
+  streak. `page_refresh` reports success on an idle run while failed facts wait
+  out their backoff, so an ordinary frontend outage may never raise this alert;
+  `sentry_problem_watch` reports success on a run it skips for a long 429 retry
+  time. Tracked in PSY-1620.
 
 **Opt-in (default OFF) — image enrichment sweep (PSY-1246).** Unlike the
 `DISABLE_*` services above, the ongoing image-enrichment sweep is gated by an
@@ -1132,20 +1203,27 @@ rewrites existing rows generates far more WAL than one that inserts new ones,
 and a mass `DELETE` is a write burst too — which is why large retention
 operations should be a partition `DETACH` rather than a `DELETE`.
 
-Postgres on Railway is a managed service with no config file in this repo, so
-`max_wal_size` is set through the platform rather than here. Set it
-**explicitly**; a default that happens to fit today is not the same as a value
-chosen against the volume.
+Postgres on Railway has no config file in this repo, so `max_wal_size` is set on
+each database itself. Set it **explicitly**; a default that happens to fit today
+is not the same as a value chosen against the volume. As a superuser, in an
+interactive `psql` session or with one `-c` per statement (`ALTER SYSTEM` fails
+inside a transaction, and several statements in one `-c` are a transaction):
 
-> **Open question — the mechanism is not recorded yet.** When
-> `check-volume-headroom.sh` fails, it offers two remedies: grow the volume, or
-> lower `max_wal_size`. Only the first is documented anywhere (Railway
-> dashboard; `railway volume update` has no size flag). Nobody has written down
-> how `max_wal_size` is actually set on this Postgres service, or what value it
-> runs today versus what was chosen against the current volume. Until someone
-> does, treat "grow the volume" as the only executable remedy — and be aware
-> that leaves the original misconfiguration (a ceiling inherited by default
-> rather than chosen against the disk) in place.
+```sql
+ALTER SYSTEM SET max_wal_size = '1GB';
+SELECT pg_reload_conf();
+-- Check: sourcefile must end in postgresql.auto.conf. The reload is
+-- asynchronous, so if this still shows the old value, run it again.
+SELECT setting, unit, sourcefile FROM pg_settings WHERE name = 'max_wal_size';
+```
+
+No restart is needed. The value is stored in `postgresql.auto.conf` on the
+volume, so a new or recreated volume starts from the default again. To undo:
+`ALTER SYSTEM RESET max_wal_size;`, then reload.
+
+Stage and production were both set to 1 GB on 2026-12-23, against 5 GB volumes.
+When `check-volume-headroom.sh` fails, either grow the volume (Railway
+dashboard; `railway volume update` has no size flag) or lower this value.
 
 ### What watches what
 
@@ -1153,7 +1231,7 @@ chosen against the volume.
 
 | Signal | Watched by | On failure |
 | --- | --- | --- |
-| New deployment can serve | Railway deploy healthcheck → `/health` (`railway.toml`) | Fails the deploy; previous version keeps serving |
+| New deployment can serve | Railway deploy healthcheck → `/health` (`.railway/railway.ts`) | Fails the deploy; previous version keeps serving |
 | Background sweeps running | `sweep_health_check` → Sentry | Pages a human |
 
 **Manual — in this repo, but only runs if a human runs it. Nothing in CI or any

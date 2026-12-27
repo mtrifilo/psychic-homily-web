@@ -24,8 +24,9 @@ import (
 // festivalGraphMaxNodes is the hard ceiling on lineup nodes. Festivals render
 // lineup-complete (no 30-node cap like the artist graph) per the PSY-1080
 // decision, but a runaway lineup must not produce an unbounded payload.
-// When the cap bites, the lineup ordering (tier rank, then position, then
-// name) decides who stays — headliners are never the ones dropped.
+// When the cap bites, the lineup ordering (festivalLineupOrderSQL: headliners,
+// then position when the edition's order is known, then name) decides who stays,
+// so headliners are never the ones dropped.
 const festivalGraphMaxNodes = 150
 
 // festivalGraphClusterOtherID / Label are the fallback bucket for any lineup
@@ -50,27 +51,15 @@ var allowedFestivalEdgeTypes = map[string]bool{
 }
 
 // festivalGraphTierOrder fixes the cluster ordering (and Okabe-Ito
-// color_index assignment) from top of the bill down. Mirrors the CASE
-// ordering used by GetFestivalArtists.
-var festivalGraphTierOrder = []catalogm.BillingTier{
-	catalogm.BillingTierHeadliner,
-	catalogm.BillingTierSubHeadliner,
-	catalogm.BillingTierMidCard,
-	catalogm.BillingTierUndercard,
-	catalogm.BillingTierLocal,
-	catalogm.BillingTierDJ,
-	catalogm.BillingTierHost,
-}
+// color_index assignment): headliners, then the unranked rows.
+var festivalGraphTierOrder = catalogm.BillingTiers
 
 // festivalGraphTierLabels maps tiers to legend labels.
 var festivalGraphTierLabels = map[catalogm.BillingTier]string{
-	catalogm.BillingTierHeadliner:    "Headliner",
-	catalogm.BillingTierSubHeadliner: "Sub-headliner",
-	catalogm.BillingTierMidCard:      "Mid-card",
-	catalogm.BillingTierUndercard:    "Undercard",
-	catalogm.BillingTierLocal:        "Local",
-	catalogm.BillingTierDJ:           "DJ",
-	catalogm.BillingTierHost:         "Host",
+	catalogm.BillingTierHeadliner: "Headliner",
+	catalogm.BillingTierNotStated: "Not stated",
+	catalogm.BillingTierDJ:        "DJ",
+	catalogm.BillingTierHost:      "Host",
 }
 
 // festivalLineupRow is one artist on the festival's bill, joined with the
@@ -277,10 +266,12 @@ func splitFestivalEdgeTypes(resolved []string) (stored []string, wantCobill bool
 	return stored, wantCobill
 }
 
-// queryFestivalLineup lists the festival's bill in lineup order (tier rank,
-// then position, then name; artist id as the final determinism tiebreak),
-// capped at festivalGraphMaxNodes. (festival_id, artist_id) is UNIQUE per
-// migration 000039, so no dedup pass is needed.
+// queryFestivalLineup lists the festival's bill in lineup order
+// (festivalLineupOrderSQL), one row per artist and none for a text-only act (the
+// inner join on artists leaves those out), capped at
+// festivalGraphMaxNodes. An act has a lineup row per day played; it keeps its
+// first place on the bill and its highest tier. The cap applies after that, so
+// extra days never push another artist out.
 func (s *FestivalService) queryFestivalLineup(festivalID uint) ([]festivalLineupRow, error) {
 	const q = `
 		SELECT
@@ -291,24 +282,29 @@ func (s *FestivalService) queryFestivalLineup(festivalID uint) ([]festivalLineup
 			a.state AS state,
 			fa.billing_tier AS billing_tier
 		FROM festival_artists fa
+		JOIN festivals f ON f.id = fa.festival_id
 		JOIN artists a ON a.id = fa.artist_id
 		WHERE fa.festival_id = ?
-		ORDER BY
-			CASE fa.billing_tier
-				WHEN 'headliner' THEN 1
-				WHEN 'sub_headliner' THEN 2
-				WHEN 'mid_card' THEN 3
-				WHEN 'undercard' THEN 4
-				WHEN 'local' THEN 5
-				WHEN 'dj' THEN 6
-				WHEN 'host' THEN 7
-				ELSE 8
-			END ASC, fa.position ASC, a.name ASC, a.id ASC
-		LIMIT ?
+		ORDER BY ` + festivalLineupOrderSQL + `
 	`
-	var rows []festivalLineupRow
-	if err := s.db.Raw(q, festivalID, festivalGraphMaxNodes).Scan(&rows).Error; err != nil {
+	var days []festivalLineupRow
+	if err := s.db.Raw(q, festivalID).Scan(&days).Error; err != nil {
 		return nil, err
+	}
+
+	tiers := make(map[uint]string, len(days))
+	rows := make([]festivalLineupRow, 0, len(days))
+	for _, d := range days {
+		if _, seen := tiers[d.ArtistID]; !seen {
+			rows = append(rows, d)
+		}
+		keepHighestTier(tiers, d.ArtistID, d.BillingTier)
+	}
+	if len(rows) > festivalGraphMaxNodes {
+		rows = rows[:festivalGraphMaxNodes]
+	}
+	for i := range rows {
+		rows[i].BillingTier = tiers[rows[i].ArtistID]
 	}
 	return rows, nil
 }
@@ -480,6 +476,7 @@ func (s *FestivalService) queryFestivalGraphCobillNames(festivalID uint, pairs [
 		JOIN festivals f ON f.id = fa1.festival_id
 		WHERE fa1.festival_id <> ?
 			AND fa1.artist_id IN ? AND fa2.artist_id IN ?
+		GROUP BY fa1.artist_id, fa2.artist_id, f.id -- one row per festival, not per day pair
 		ORDER BY f.start_date DESC, f.edition_year DESC
 	`, festivalID, idList, idList).Scan(&results).Error
 	if err != nil {

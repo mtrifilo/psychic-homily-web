@@ -180,6 +180,7 @@ type OAuthHTTPHandler struct {
 	// still the one who started it.
 	jwtService *authsvc.JWTService
 	config     *config.Config
+	signupStepCounts
 }
 
 // secureCookies reports whether this deployment marks cookies Secure, which

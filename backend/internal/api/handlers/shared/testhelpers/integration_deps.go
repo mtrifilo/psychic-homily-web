@@ -158,6 +158,7 @@ func CleanupTables(db *gorm.DB) {
 	_, _ = sqlDB.Exec("DELETE FROM tag_aliases")
 	_, _ = sqlDB.Exec("DELETE FROM tags")
 	_, _ = sqlDB.Exec("DELETE FROM users")
+	_, _ = sqlDB.Exec("DELETE FROM signup_step_counts")
 }
 
 // CreateTestUser inserts a normal (non-admin) verified user with a unique

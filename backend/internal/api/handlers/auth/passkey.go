@@ -16,6 +16,7 @@ import (
 	authm "psychic-homily-backend/internal/models/auth"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/shared"
+	"psychic-homily-backend/internal/services/signupsteps"
 )
 
 // PasskeyHandler handles passkey/WebAuthn requests
@@ -30,6 +31,7 @@ type PasskeyHandler struct {
 	emailService   contracts.EmailServiceInterface
 	discordService contracts.DiscordServiceInterface
 	config         *config.Config
+	signupStepCounts
 }
 
 // NewPasskeyHandler creates a new passkey handler
@@ -565,6 +567,7 @@ type BeginSignupRequest struct {
 		AgeConfirmed   bool   `json:"age_confirmed,omitempty" doc:"Ignored. It no longer counts as an age attestation: send date_of_birth."`
 		MinAgeAttested int    `json:"min_age_attested,omitempty" doc:"Ignored. It no longer counts as an age attestation: send date_of_birth."`
 	}
+	ReturnTo       string `query:"returnTo" doc:"The page that prompted the sign-up, a path on the frontend. Optional. Only the kind of page it names is counted; a value that is not such a path counts as unknown, and none is ever refused."`
 	AgeRefused     string `cookie:"oauth_signup_age_refused" doc:"Under-age refusal marker, on a deployment without Secure cookies"`
 	AgeRefusedHost string `cookie:"__Host-oauth_signup_age_refused" doc:"Under-age refusal marker, on a deployment with Secure cookies"`
 }
@@ -608,6 +611,9 @@ func (h *PasskeyHandler) BeginSignupHandler(ctx context.Context, input *BeginSig
 		)
 		return refuseWith(resp, refusal)
 	}
+	// Placed as in RegisterHandler, so both forms count the same submit.
+	h.signupSteps.Count(signupsteps.StepStarted, signUpSource(input.ReturnTo))
+
 	secure := secureSessionCookies(h.config)
 	age, refusal, setMarker := signupAgeGate(input.ageRefusalCookies().present(secure), input.Body.DateOfBirth, time.Now())
 	if refusal != nil {
@@ -684,6 +690,7 @@ type FinishSignupRequest struct {
 		AgeConfirmed   bool   `json:"age_confirmed,omitempty" doc:"Ignored; the consent recorded is the one signup/begin accepted"`
 		MinAgeAttested int    `json:"min_age_attested,omitempty" doc:"Ignored; the consent recorded is the one signup/begin accepted"`
 	}
+	ReturnTo       string `query:"returnTo" doc:"The page that prompted the sign-up, a path on the frontend. Optional. Only the kind of page it names is counted; a value that is not such a path counts as unknown, and none is ever refused."`
 	AgeRefused     string `cookie:"oauth_signup_age_refused" doc:"Under-age refusal marker, on a deployment without Secure cookies; present, the sign-up is refused with AGE_CONFIRMATION_REQUIRED"`
 	AgeRefusedHost string `cookie:"__Host-oauth_signup_age_refused" doc:"Under-age refusal marker, on a deployment with Secure cookies; present, the sign-up is refused with AGE_CONFIRMATION_REQUIRED"`
 }
@@ -799,6 +806,8 @@ func (h *PasskeyHandler) FinishSignupHandler(ctx context.Context, input *FinishS
 		)
 		return nil, autherrors.ErrServiceUnavailable("passkey_signup_finish", err)
 	}
+
+	h.signupSteps.CountCreated(signUpSource(input.ReturnTo), user.EmailVerified)
 
 	token, err := h.jwtService.CreateToken(user)
 	if err != nil {

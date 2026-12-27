@@ -6,6 +6,7 @@ import {
   eventEntries,
   EVENT_HASH_VERSION,
   eventHash,
+  storedEventsMovedTo,
   hasChanges,
   MAX_EVENT_KEY_LENGTH,
   MAX_EVENT_TITLE_LENGTH,
@@ -14,6 +15,7 @@ import {
 import { aegJsonAdapter } from "../src/lib/feeds/aegJson";
 import { prekindleJsonAdapter } from "../src/lib/feeds/prekindleJson";
 import { tribeEventsRestAdapter } from "../src/lib/feeds/tribeEventsRest";
+import { roomMoveCheck } from "../src/lib/feeds/screen";
 import type { FeedEvent } from "../src/lib/feeds/types";
 
 function fixture(name: string): string {
@@ -164,5 +166,72 @@ describe("compareEvents", () => {
     const changes = compareEvents(current, [], today);
     expect(changes.new.count).toBe(4);
     expect(changes.new.sample.map((e) => e.date)).toEqual(["2027-02-01", "2027-03-01", "2027-04-01"]);
+  });
+});
+
+describe("storedEventsMovedTo", () => {
+  const today = "2027-01-01";
+
+  test("finds a stored event the current events lost and the moved ones hold: by key for a feed id, by key and hash for a date and title", () => {
+    const kept = event({ feedId: "1", title: "Kept" });
+    const movedById = event({ feedId: "2", title: "Moved", room: "Inside" });
+    const movedByTitle = event({ title: "Untitled Move", room: "Inside" });
+    const stored = eventEntries([kept, { ...movedById, room: "Outdoor" }, { ...movedByTitle, room: "Outdoor" }]);
+    const moved = stored.filter((e) => e.title !== "Kept");
+    // The id-keyed event changed price as it moved and is still found; the date-and-title one only while it hashes alike.
+    expect(storedEventsMovedTo([kept], [{ ...movedById, price: 30 }, movedByTitle], stored, today)).toEqual(moved);
+    expect(storedEventsMovedTo([kept], [{ ...movedByTitle, price: 30 }], stored, today)).toEqual([]);
+    // A stored event the current events still hold, or one already passed, is never found.
+    expect(storedEventsMovedTo([kept, { ...movedById, room: "Outdoor" }], [movedById], stored, today)).toEqual([]);
+    expect(storedEventsMovedTo([kept], [movedById, movedByTitle], stored, "2027-01-02")).toEqual([]);
+  });
+
+  test("another room's same-titled event that night does not stand in for a cancelled one, whichever takes the \"#2\" suffix", () => {
+    const first = event({ title: "Open Mic", price: 5 });
+    const cancelled = event({ title: "Open Mic", price: 6 });
+    const stored = eventEntries([first, cancelled]);
+    for (const price of [1, 99]) {
+      expect(storedEventsMovedTo([first], [event({ title: "Open Mic", price, room: "Elsewhere" })], stored, today)).toEqual([]);
+    }
+  });
+
+  test("a renamed room's date-and-title event is found whichever \"#n\" suffix the stored list gave it", () => {
+    // Two listed rooms list the same title that night; the stored list suffixes them in hash order.
+    for (const [indoorPrice, outdoorPrice] of [
+      [5, 6],
+      [6, 5],
+      [1, 99],
+      [99, 1],
+    ]) {
+      const indoor = event({ title: "Fest Day 1", price: indoorPrice, room: "Indoor" });
+      const outdoor = event({ title: "Fest Day 1", price: outdoorPrice, room: "Outdoor" });
+      const stored = eventEntries([indoor, outdoor]);
+      const found = storedEventsMovedTo([indoor], [{ ...outdoor, room: "Outside" }], stored, today);
+      expect(found.map((e) => e.hash)).toEqual([eventHash(outdoor)]);
+    }
+  });
+  test("identical date-and-title events in two listed rooms are matched by count when one room is renamed", () => {
+    const indoor = event({ title: "Private Event", room: "Indoor" });
+    const outdoor = event({ title: "Private Event", room: "Outdoor" });
+    const stored = eventEntries([indoor, outdoor]);
+    expect(stored.map((e) => e.key.replace(/^dt:[^:]+:[0-9a-f]+/, "K"))).toEqual(["K", "K#2"]);
+    expect(storedEventsMovedTo([indoor], [{ ...outdoor, room: "Outside" }], stored, today)).toHaveLength(1);
+    // Both rooms still listed: nothing moved, even when a third identical row sits elsewhere.
+    expect(storedEventsMovedTo([indoor, outdoor], [{ ...outdoor, room: "Elsewhere" }], stored, today)).toEqual([]);
+  });
+  test("with three identical copies, a cancelled one is not counted as moved", () => {
+    const copy = (room: string) => event({ title: "Private Event", room });
+    const stored = eventEntries([copy("R1"), copy("R2"), copy("R3")]);
+    // R3's copy was cancelled, R2 is renamed to P, R1 is still listed: one copy moved.
+    expect(storedEventsMovedTo([copy("R1")], [copy("P")], stored, today)).toHaveLength(1);
+  });
+
+  test("the room check's total counts identical copies moved to two rooms once each", () => {
+    const copy = (room: string) => event({ title: "Private Event", room });
+    const stored = eventEntries([copy("R1"), copy("R2")]);
+    const room = { name: "room", passed: true, measured: "0 of 2 events are in rooms" };
+    const checked = roomMoveCheck(room, [], [copy("P"), copy("Q")], stored, today);
+    expect(checked.passed).toBe(false);
+    expect(checked.measured).toStartWith('2 stored events now file under rooms room_name does not list: "P" (1), "Q" (1); ');
   });
 });

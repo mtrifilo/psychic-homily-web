@@ -1485,8 +1485,8 @@ func (suite *ArtistServiceIntegrationTestSuite) TestGetArtist_Stats_Populated() 
 	labelB := &catalogm.Label{Name: "Label Beta"}
 	suite.Require().NoError(suite.db.Create(labelA).Error)
 	suite.Require().NoError(suite.db.Create(labelB).Error)
-	suite.Require().NoError(suite.db.Create(&catalogm.ArtistLabel{ArtistID: artist.ID, LabelID: labelA.ID}).Error)
-	suite.Require().NoError(suite.db.Create(&catalogm.ArtistLabel{ArtistID: artist.ID, LabelID: labelB.ID}).Error)
+	suite.Require().NoError(suite.db.Create(&catalogm.ArtistLabel{ArtistID: artist.ID, LabelID: labelA.ID, Source: catalogm.ConnectionFactSourceUnknown}).Error)
+	suite.Require().NoError(suite.db.Create(&catalogm.ArtistLabel{ArtistID: artist.ID, LabelID: labelB.ID, Source: catalogm.ConnectionFactSourceUnknown}).Error)
 
 	// 2 shows (past + future, both counted)
 	suite.createApprovedShowWithArtist(artist.ID, venue.ID, user.ID, time.Now().AddDate(0, -1, 0))
@@ -1524,14 +1524,13 @@ func (suite *ArtistServiceIntegrationTestSuite) TestGetArtist_Stats_Populated() 
 		RelationshipType: "influence",
 	}).Error)
 
-	// 2 festivals (festival_artists has a UNIQUE (festival_id, artist_id)
-	// constraint — an artist can't appear twice on the same festival).
+	// 2 festivals.
 	festivalA := &catalogm.Festival{Name: "Stats Fest A", Slug: "stats-fest-a-2026", SeriesSlug: "stats-fest-a", EditionYear: 2026, StartDate: "2026-06-01", EndDate: "2026-06-02"}
 	festivalB := &catalogm.Festival{Name: "Stats Fest B", Slug: "stats-fest-b-2026", SeriesSlug: "stats-fest-b", EditionYear: 2026, StartDate: "2026-07-01", EndDate: "2026-07-02"}
 	suite.Require().NoError(suite.db.Create(festivalA).Error)
 	suite.Require().NoError(suite.db.Create(festivalB).Error)
-	suite.Require().NoError(suite.db.Create(&catalogm.FestivalArtist{FestivalID: festivalA.ID, ArtistID: artist.ID}).Error)
-	suite.Require().NoError(suite.db.Create(&catalogm.FestivalArtist{FestivalID: festivalB.ID, ArtistID: artist.ID}).Error)
+	suite.Require().NoError(suite.db.Create(&catalogm.FestivalArtist{FestivalID: festivalA.ID, ArtistID: &artist.ID}).Error)
+	suite.Require().NoError(suite.db.Create(&catalogm.FestivalArtist{FestivalID: festivalB.ID, ArtistID: &artist.ID}).Error)
 
 	resp, err := suite.artistService.GetArtist(artist.ID)
 

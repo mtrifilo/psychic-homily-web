@@ -28,77 +28,86 @@ func NewFestivalIntelligenceService(database *gorm.DB) *FestivalIntelligenceServ
 	return &FestivalIntelligenceService{db: database}
 }
 
-// tierWeight returns the similarity weight for a billing tier.
+// tierWeight is a shared act's weight in similar-festival scoring. Only a
+// headliner is a stated rank, so it is the only premium: a shared headliner
+// counts 5, and a shared act with no stated level counts 1, the same as plain
+// overlap, because not_stated says the act was on the bill and nothing more.
+// A stated DJ or host is a supporting role, not a band on the bill, so it
+// counts less than an act with no stated level. Unknown values count as
+// not_stated.
 func tierWeight(tier string) float64 {
-	switch tier {
-	case "headliner":
+	switch catalogm.BillingTier(tier) {
+	case catalogm.BillingTierHeadliner:
 		return 5.0
-	case "sub_headliner":
-		return 3.0
-	case "mid_card":
-		return 2.0
-	case "undercard":
-		return 1.0
-	case "local":
+	case catalogm.BillingTierDJ:
 		return 0.5
-	case "dj":
-		return 0.5
-	case "host":
+	case catalogm.BillingTierHost:
 		return 0.25
 	default:
 		return 1.0
 	}
 }
 
-// tierRank returns a numeric rank for a billing tier (lower = more prominent).
+// tierRank orders billing tiers for display (lower = shown first): headliner,
+// then not_stated, then the supporting roles dj and host. Unknown values rank
+// last. rankToTier inverts it.
 func tierRank(tier string) int {
-	switch tier {
-	case "headliner":
+	switch catalogm.BillingTier(tier) {
+	case catalogm.BillingTierHeadliner:
 		return 1
-	case "sub_headliner":
+	case catalogm.BillingTierNotStated:
 		return 2
-	case "mid_card":
+	case catalogm.BillingTierDJ:
 		return 3
-	case "undercard":
+	case catalogm.BillingTierHost:
 		return 4
-	case "local":
-		return 5
-	case "dj":
-		return 6
-	case "host":
-		return 7
 	default:
-		return 8
+		return 5
 	}
 }
 
-// rankToTier converts a numeric rank back to a tier string.
+// rankToTier converts a tierRank back to a tier string; the unknown rank (and
+// anything else) is "unknown".
 func rankToTier(rank int) string {
 	switch rank {
 	case 1:
-		return "headliner"
+		return string(catalogm.BillingTierHeadliner)
 	case 2:
-		return "sub_headliner"
+		return string(catalogm.BillingTierNotStated)
 	case 3:
-		return "mid_card"
+		return string(catalogm.BillingTierDJ)
 	case 4:
-		return "undercard"
-	case 5:
-		return "local"
-	case 6:
-		return "dj"
-	case 7:
-		return "host"
+		return string(catalogm.BillingTierHost)
 	default:
 		return "unknown"
 	}
 }
 
-// festivalArtistRow is an internal struct for query scanning.
+// keepHighestTier records tier under id unless a tier with a better tierRank is
+// already there. An act has one lineup row per day played, so one act at one
+// festival can carry several tiers; every read that counts the festival once
+// uses the highest.
+func keepHighestTier(tiers map[uint]string, id uint, tier string) {
+	if held, ok := tiers[id]; !ok || tierRank(tier) < tierRank(held) {
+		tiers[id] = tier
+	}
+}
+
+// festivalArtistRow is one lineup row for query scanning. An artist who played
+// several days of a festival has several.
 type festivalArtistRow struct {
 	FestivalID  uint
 	ArtistID    uint
 	BillingTier string
+}
+
+// artistLineupRows is the base query for festivalArtistRow. Text-only acts are
+// left out: they are no artist, so they count toward no overlap, series or
+// newcomer figure, and their NULL artist_id would scan as artist 0.
+func (s *FestivalIntelligenceService) artistLineupRows() *gorm.DB {
+	return s.db.Table("festival_artists").
+		Select("festival_id, artist_id, billing_tier").
+		Where("artist_id IS NOT NULL")
 }
 
 // artistInfo holds artist lookup data.
@@ -145,8 +154,7 @@ func (s *FestivalIntelligenceService) GetSimilarFestivals(festivalID uint, limit
 
 	// Get all festival_artists for the source festival
 	var sourceArtists []festivalArtistRow
-	if err := s.db.Table("festival_artists").
-		Select("festival_id, artist_id, billing_tier").
+	if err := s.artistLineupRows().
 		Where("festival_id = ?", festivalID).
 		Scan(&sourceArtists).Error; err != nil {
 		return nil, fmt.Errorf("failed to get source artists: %w", err)
@@ -158,7 +166,7 @@ func (s *FestivalIntelligenceService) GetSimilarFestivals(festivalID uint, limit
 
 	sourceArtistIDs := make(map[uint]string) // artistID -> tier
 	for _, sa := range sourceArtists {
-		sourceArtistIDs[sa.ArtistID] = sa.BillingTier
+		keepHighestTier(sourceArtistIDs, sa.ArtistID, sa.BillingTier)
 	}
 
 	// Get all festival_artists for other festivals that share at least one artist
@@ -168,8 +176,7 @@ func (s *FestivalIntelligenceService) GetSimilarFestivals(festivalID uint, limit
 	}
 
 	var otherArtists []festivalArtistRow
-	if err := s.db.Table("festival_artists").
-		Select("festival_id, artist_id, billing_tier").
+	if err := s.artistLineupRows().
 		Where("festival_id != ? AND artist_id IN ?", festivalID, artistIDs).
 		Scan(&otherArtists).Error; err != nil {
 		return nil, fmt.Errorf("failed to get other festival artists: %w", err)
@@ -192,7 +199,7 @@ func (s *FestivalIntelligenceService) GetSimilarFestivals(festivalID uint, limit
 			fo = &festivalOverlap{sharedArtists: make(map[uint]string)}
 			festivalOverlaps[oa.FestivalID] = fo
 		}
-		fo.sharedArtists[oa.ArtistID] = oa.BillingTier
+		keepHighestTier(fo.sharedArtists, oa.ArtistID, oa.BillingTier)
 	}
 
 	// Get total artist counts for each candidate festival
@@ -324,8 +331,18 @@ func (s *FestivalIntelligenceService) GetSimilarFestivals(festivalID uint, limit
 			}
 			sharedList = append(sharedList, sharedWithWeight{artistID: aid, weight: w})
 		}
+		// Most shared acts carry the same not_stated weight, so the name
+		// tiebreak keeps the top five stable across requests (the map above
+		// iterates in random order).
 		sort.Slice(sharedList, func(a, b int) bool {
-			return sharedList[a].weight > sharedList[b].weight
+			if sharedList[a].weight != sharedList[b].weight {
+				return sharedList[a].weight > sharedList[b].weight
+			}
+			nameA, nameB := artistMap[sharedList[a].artistID].Name, artistMap[sharedList[b].artistID].Name
+			if nameA != nameB {
+				return nameA < nameB
+			}
+			return sharedList[a].artistID < sharedList[b].artistID
 		})
 
 		topCount := 5
@@ -386,22 +403,20 @@ func (s *FestivalIntelligenceService) GetFestivalOverlap(festivalAID, festivalBI
 
 	// Get artists for both festivals
 	var artistsA, artistsB []festivalArtistRow
-	s.db.Table("festival_artists").
-		Select("festival_id, artist_id, billing_tier").
+	s.artistLineupRows().
 		Where("festival_id = ?", festivalAID).
 		Scan(&artistsA)
-	s.db.Table("festival_artists").
-		Select("festival_id, artist_id, billing_tier").
+	s.artistLineupRows().
 		Where("festival_id = ?", festivalBID).
 		Scan(&artistsB)
 
 	setA := make(map[uint]string)
 	for _, a := range artistsA {
-		setA[a.ArtistID] = a.BillingTier
+		keepHighestTier(setA, a.ArtistID, a.BillingTier)
 	}
 	setB := make(map[uint]string)
 	for _, b := range artistsB {
-		setB[b.ArtistID] = b.BillingTier
+		keepHighestTier(setB, b.ArtistID, b.BillingTier)
 	}
 
 	// Compute shared artists
@@ -483,7 +498,9 @@ func (s *FestivalIntelligenceService) GetFestivalOverlap(festivalAID, festivalBI
 // ──────────────────────────────────────────────
 
 // GetArtistFestivalTrajectory returns the complete billing tier history
-// for an artist across all their festival appearances.
+// for an artist across all their festival appearances. A festival is one
+// appearance however many days the artist played, at the highest tier stated on
+// any of them.
 func (s *FestivalIntelligenceService) GetArtistFestivalTrajectory(artistID uint) (*contracts.ArtistTrajectory, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -509,13 +526,22 @@ func (s *FestivalIntelligenceService) GetArtistFestivalTrajectory(artistID uint)
 		Slug        string
 	}
 
-	var history []historyRow
+	var rows []historyRow
 	s.db.Table("festival_artists fa").
 		Select("fa.festival_id, fa.billing_tier, f.edition_year, f.name, f.slug").
 		Joins("JOIN festivals f ON f.id = fa.festival_id").
 		Where("fa.artist_id = ?", artistID).
-		Order("f.start_date ASC").
-		Scan(&history)
+		Order("f.start_date ASC, f.id ASC").
+		Scan(&rows)
+
+	tiers := make(map[uint]string, len(rows))
+	history := make([]historyRow, 0, len(rows))
+	for _, r := range rows {
+		if _, seen := tiers[r.FestivalID]; !seen {
+			history = append(history, r)
+		}
+		keepHighestTier(tiers, r.FestivalID, r.BillingTier)
+	}
 
 	if len(history) == 0 {
 		return &contracts.ArtistTrajectory{
@@ -529,13 +555,14 @@ func (s *FestivalIntelligenceService) GetArtistFestivalTrajectory(artistID uint)
 	appearances := make([]contracts.TrajectoryEntry, len(history))
 	bestRank := 99
 	for i, h := range history {
+		tier := tiers[h.FestivalID]
 		appearances[i] = contracts.TrajectoryEntry{
 			FestivalName: h.Name,
 			FestivalSlug: h.Slug,
 			Year:         h.EditionYear,
-			Tier:         h.BillingTier,
+			Tier:         tier,
 		}
-		r := tierRank(h.BillingTier)
+		r := tierRank(tier)
 		if r < bestRank {
 			bestRank = r
 		}
@@ -617,8 +644,7 @@ func (s *FestivalIntelligenceService) GetSeriesComparison(seriesSlug string, yea
 
 	// Get all festival_artist rows for these festivals
 	var allArtists []festivalArtistRow
-	s.db.Table("festival_artists").
-		Select("festival_id, artist_id, billing_tier").
+	s.artistLineupRows().
 		Where("festival_id IN ?", festivalIDs).
 		Scan(&allArtists)
 
@@ -633,7 +659,7 @@ func (s *FestivalIntelligenceService) GetSeriesComparison(seriesSlug string, yea
 	}
 	for _, fa := range allArtists {
 		year := festivalIDToYear[fa.FestivalID]
-		editionSets[year][fa.ArtistID] = fa.BillingTier
+		keepHighestTier(editionSets[year], fa.ArtistID, fa.BillingTier)
 	}
 
 	// Find returning artists (appear in 2+ editions)

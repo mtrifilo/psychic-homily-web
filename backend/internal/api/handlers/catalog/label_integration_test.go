@@ -227,7 +227,7 @@ func (s *LabelHandlerIntegrationSuite) TestDeleteLabel_NotFound() {
 func (s *LabelHandlerIntegrationSuite) TestGetLabelRoster_Success() {
 	label := s.createLabelViaService("Roster Label")
 	artist := s.createArtistForLabel("Roster Artist")
-	s.deps.DB.Exec("INSERT INTO artist_labels (artist_id, label_id) VALUES (?, ?)", artist.ID, label.ID)
+	s.deps.DB.Exec("INSERT INTO artist_labels (artist_id, label_id, source) VALUES (?, ?, 'unknown')", artist.ID, label.ID)
 
 	req := &GetLabelRosterRequest{LabelID: fmt.Sprintf("%d", label.ID)}
 	resp, err := s.handler.GetLabelRosterHandler(s.deps.Ctx, req)
@@ -240,7 +240,7 @@ func (s *LabelHandlerIntegrationSuite) TestGetLabelRoster_Success() {
 func (s *LabelHandlerIntegrationSuite) TestGetLabelRoster_BySlug() {
 	label := s.createLabelViaService("Slug Roster Label")
 	artist := s.createArtistForLabel("Slug Roster Artist")
-	s.deps.DB.Exec("INSERT INTO artist_labels (artist_id, label_id) VALUES (?, ?)", artist.ID, label.ID)
+	s.deps.DB.Exec("INSERT INTO artist_labels (artist_id, label_id, source) VALUES (?, ?, 'unknown')", artist.ID, label.ID)
 
 	req := &GetLabelRosterRequest{LabelID: "slug-roster-label"}
 	resp, err := s.handler.GetLabelRosterHandler(s.deps.Ctx, req)
@@ -259,10 +259,66 @@ func (s *LabelHandlerIntegrationSuite) TestGetLabelRoster_Empty() {
 	s.Equal(0, resp.Body.Count)
 }
 
+func (s *LabelHandlerIntegrationSuite) TestGetLabelRoster_PlayerArtistFromTheWholeRoster() {
+	label := s.createLabelViaService("Player Roster Label")
+	// Ahead of the player by name, so a page of one holds no embed: the pick
+	// must come from the whole roster, not the page.
+	first := s.createArtistForLabel("Aaron Plain")
+	player := s.createArtistForLabel("Zed Player")
+	for _, artist := range []uint{first.ID, player.ID} {
+		s.Require().NoError(s.deps.DB.Exec(
+			"INSERT INTO artist_labels (artist_id, label_id, source) VALUES (?, ?, 'unknown')", artist, label.ID).Error)
+	}
+	s.Require().NoError(s.deps.DB.Exec(
+		"UPDATE artists SET bandcamp_embed_url = ? WHERE id = ?", "https://zed.bandcamp.com/album/x", player.ID).Error)
+
+	req := &GetLabelRosterRequest{LabelID: fmt.Sprintf("%d", label.ID), Limit: 1}
+	resp, err := s.handler.GetLabelRosterHandler(s.deps.Ctx, req)
+	s.Require().NoError(err)
+	s.Require().Len(resp.Body.Artists, 1)
+	s.Equal("Aaron Plain", resp.Body.Artists[0].Name)
+	s.Require().NotNil(resp.Body.PlayerArtist)
+	s.Equal(player.ID, resp.Body.PlayerArtist.ID)
+	s.Equal("https://zed.bandcamp.com/album/x", resp.Body.PlayerArtist.BandcampEmbedURL)
+	s.Nil(resp.Body.PlayerArtist.NextShow)
+
+	later := &GetLabelRosterRequest{LabelID: fmt.Sprintf("%d", label.ID), Limit: 1, Offset: 1}
+	resp, err = s.handler.GetLabelRosterHandler(s.deps.Ctx, later)
+	s.Require().NoError(err)
+	s.Nil(resp.Body.PlayerArtist, "a later page carries no pick")
+}
+
 func (s *LabelHandlerIntegrationSuite) TestGetLabelRoster_LabelNotFound() {
 	req := &GetLabelRosterRequest{LabelID: "99999"}
 	_, err := s.handler.GetLabelRosterHandler(s.deps.Ctx, req)
 	testhelpers.AssertHumaError(s.T(), err, 404)
+
+	paged := &GetLabelRosterRequest{LabelID: "99999", Limit: 10}
+	_, err = s.handler.GetLabelRosterHandler(s.deps.Ctx, paged)
+	testhelpers.AssertHumaError(s.T(), err, 404)
+}
+
+func (s *LabelHandlerIntegrationSuite) TestGetLabelRoster_PagedCountAndTotal() {
+	label := s.createLabelViaService("Paged Roster Label")
+	for _, name := range []string{"Paged A", "Paged B", "Paged C"} {
+		artist := s.createArtistForLabel(name)
+		s.Require().NoError(s.deps.DB.Exec(
+			"INSERT INTO artist_labels (artist_id, label_id, source) VALUES (?, ?, 'unknown')",
+			artist.ID, label.ID).Error)
+	}
+
+	req := &GetLabelRosterRequest{LabelID: "paged-roster-label", Limit: 2, Offset: 2}
+	resp, err := s.handler.GetLabelRosterHandler(s.deps.Ctx, req)
+	s.Require().NoError(err)
+	s.Equal(1, resp.Body.Count, "count is the rows in this response")
+	s.Equal(int64(3), resp.Body.Total, "total is the whole roster")
+	s.Require().Len(resp.Body.Artists, 1)
+	s.Equal("Paged C", resp.Body.Artists[0].Name)
+
+	whole, err := s.handler.GetLabelRosterHandler(s.deps.Ctx, &GetLabelRosterRequest{LabelID: "paged-roster-label"})
+	s.Require().NoError(err)
+	s.Equal(3, whole.Body.Count)
+	s.Equal(int64(3), whole.Body.Total)
 }
 
 // --- GetLabelCatalogHandler ---
@@ -277,6 +333,7 @@ func (s *LabelHandlerIntegrationSuite) TestGetLabelCatalog_Success() {
 	s.NoError(err)
 	s.NotNil(resp)
 	s.Equal(1, resp.Body.Count)
+	s.Equal(int64(1), resp.Body.Total)
 	s.Equal("Catalog Release", resp.Body.Releases[0].Title)
 	s.Equal("CAT-001", *resp.Body.Releases[0].CatalogNumber)
 }
@@ -301,6 +358,42 @@ func (s *LabelHandlerIntegrationSuite) TestGetLabelCatalog_Empty() {
 	s.NoError(err)
 	s.NotNil(resp)
 	s.Equal(0, resp.Body.Count)
+}
+
+func (s *LabelHandlerIntegrationSuite) TestGetLabelCatalog_LimitPagesAndTotalCountsAll() {
+	label := s.createLabelViaService("Paged Catalog Label")
+	artist := s.createArtistForLabel("Paged Artist")
+	for i, date := range []string{"2021-03-01", "2023-09-15", "2022-01-20"} {
+		release := s.createReleaseForLabel(fmt.Sprintf("Paged Release %d", i))
+		s.Require().NoError(s.deps.DB.Exec("UPDATE releases SET release_date = ? WHERE id = ?", date, release.ID).Error)
+		s.Require().NoError(s.deps.DB.Exec("INSERT INTO release_labels (release_id, label_id, catalog_number) VALUES (?, ?, ?)",
+			release.ID, label.ID, fmt.Sprintf("PG-%d", i)).Error)
+		s.Require().NoError(s.deps.DB.Exec("INSERT INTO artist_releases (artist_id, release_id, role, position) VALUES (?, ?, 'main', 0)",
+			artist.ID, release.ID).Error)
+	}
+
+	req := &GetLabelCatalogRequest{LabelID: "paged-catalog-label", Limit: 2}
+	resp, err := s.handler.GetLabelCatalogHandler(s.deps.Ctx, req)
+	s.Require().NoError(err)
+	s.Equal(2, resp.Body.Count)
+	s.Equal(int64(3), resp.Body.Total)
+	s.Require().Len(resp.Body.Releases, 2)
+	newest := resp.Body.Releases[0]
+	s.Equal("Paged Release 1", newest.Title)
+	s.Require().NotNil(newest.ReleaseDate)
+	s.Equal("2023-09-15", *newest.ReleaseDate)
+	s.Require().NotNil(newest.CatalogNumber)
+	s.Equal("PG-1", *newest.CatalogNumber)
+	s.Require().Len(newest.Artists, 1)
+	s.Equal("Paged Artist", newest.Artists[0].Name)
+	s.Equal("Paged Release 2", resp.Body.Releases[1].Title)
+
+	req.Offset = 2
+	resp, err = s.handler.GetLabelCatalogHandler(s.deps.Ctx, req)
+	s.Require().NoError(err)
+	s.Equal(int64(3), resp.Body.Total)
+	s.Require().Len(resp.Body.Releases, 1)
+	s.Equal("Paged Release 0", resp.Body.Releases[0].Title)
 }
 
 func (s *LabelHandlerIntegrationSuite) TestGetLabelCatalog_LabelNotFound() {
@@ -331,6 +424,13 @@ func (s *LabelHandlerIntegrationSuite) TestAddArtistToLabel_Success() {
 	s.NoError(err)
 	s.Equal(1, rosterResp.Body.Count)
 	s.Equal("Link Artist", rosterResp.Body.Artists[0].Name)
+
+	// The roster row records the acting admin as an editor.
+	var row catalogm.ArtistLabel
+	s.Require().NoError(s.deps.DB.Where("artist_id = ? AND label_id = ?", artist.ID, label.ID).Take(&row).Error)
+	s.Equal(catalogm.ConnectionFactSourceEditor, row.Source)
+	s.Require().NotNil(row.AssertedByUserID)
+	s.Equal(admin.ID, *row.AssertedByUserID)
 }
 
 func (s *LabelHandlerIntegrationSuite) TestAddArtistToLabel_Idempotent() {
@@ -405,6 +505,14 @@ func (s *LabelHandlerIntegrationSuite) TestAddReleaseToLabel_Success() {
 	s.NoError(err)
 	s.Equal(1, catalogResp.Body.Count)
 	s.Equal("Release Link Release", catalogResp.Body.Releases[0].Title)
+
+	// The album label carries one editor row naming the acting admin.
+	var rows []catalogm.ReleaseLabelAssertion
+	s.Require().NoError(s.deps.DB.Where("release_id = ? AND label_id = ?", release.ID, label.ID).Find(&rows).Error)
+	s.Require().Len(rows, 1)
+	s.Equal(catalogm.ConnectionFactSourceEditor, rows[0].Source)
+	s.Require().NotNil(rows[0].AssertedByUserID)
+	s.Equal(admin.ID, *rows[0].AssertedByUserID)
 }
 
 func (s *LabelHandlerIntegrationSuite) TestAddReleaseToLabel_WithCatalogNumber() {

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Loader2, Plus, X, Trash2, GitMerge, Search } from 'lucide-react'
+import { Loader2, Plus, X, GitMerge, Search } from 'lucide-react'
 import { useArtistSearch } from '@/features/artists'
 import {
   useArtistAliases,

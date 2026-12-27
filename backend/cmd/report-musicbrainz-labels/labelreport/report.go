@@ -32,6 +32,25 @@ const (
 	LookupNotLookedUp Lookup = "not_looked_up"
 )
 
+// The orders the artists can be walked in, as RunStats.ArtistOrder names
+// them.
+const (
+	// OrderByID walks the artists by id.
+	OrderByID = "id"
+	// OrderByNextShow walks the artists with an upcoming show first, the
+	// soonest first; then those with only past shows, the most recent first;
+	// then the rest by id. Ties go by id.
+	OrderByNextShow = "next-show"
+)
+
+// RerunMayWalkOtherArtists reports whether a rerun of the run, with the same
+// options, may walk other artists than it did: in OrderByNextShow order with
+// a limit, a rerun orders the artists by the shows as they stand when it
+// runs.
+func RerunMayWalkOtherArtists(run RunStats) bool {
+	return run.ArtistOrder == OrderByNextShow && run.ArtistLimit > 0
+}
+
 // Groupings and odd-name rules. They shape how the report reads and select
 // nothing; the JSON keeps every label regardless of them.
 const (
@@ -189,11 +208,35 @@ type RunStats struct {
 	PagesFromCache int   `json:"pages_from_cache"`
 	Declines       int   `json:"declines"`
 	Retries        int   `json:"retries"`
+	// PaceSeconds is the least time between the starts of two requests,
+	// retries included.
+	PaceSeconds float64 `json:"pace_seconds"`
+	// FirstTriesSent and RetriesSent split the requests the client sent
+	// into each page's first attempt and the attempts made again. Retries
+	// also counts an attempt never sent because the run was stopped, or a
+	// Retry-After pause began, while it waited.
+	// FirstTriesDeclined and RetriesDeclined split Declines the same way.
+	FirstTriesSent     int `json:"first_tries_sent"`
+	FirstTriesDeclined int `json:"first_tries_declined"`
+	RetriesSent        int `json:"retries_sent"`
+	RetriesDeclined    int `json:"retries_declined"`
 
-	ArtistLimit int `json:"artist_limit"`
+	// ArtistOrder is the order the artists were walked in, OrderByID or
+	// OrderByNextShow; --limit takes the first artists in it.
+	ArtistOrder string `json:"artist_order"`
+	ArtistLimit int    `json:"artist_limit"`
 	// ArtistsWithMBID counts our artists credited on an album that carry a
 	// MusicBrainz id: the artists a full run browses.
 	ArtistsWithMBID int `json:"artists_with_musicbrainz_id"`
+	// ArtistsWithUpcomingShow counts, among ArtistsWithMBID, the artists with
+	// an upcoming show, and CoveredArtistsWithUpcomingShow those among the
+	// covered artists. Both are set only under OrderByNextShow.
+	ArtistsWithUpcomingShow        *int `json:"artists_with_upcoming_show,omitempty"`
+	CoveredArtistsWithUpcomingShow *int `json:"covered_artists_with_upcoming_show,omitempty"`
+	// NextShowRankedAt is the database's time at the read the next-show
+	// order ranked against: a show at or after it was upcoming. It is set
+	// only under OrderByNextShow.
+	NextShowRankedAt *time.Time `json:"next_show_ranked_at,omitempty"`
 	// CoveredArtistIDs are the artists this run reached, in walk order; the
 	// report's albums are theirs.
 	CoveredArtistIDs []uint          `json:"covered_artist_ids"`
@@ -205,6 +248,9 @@ type RunStats struct {
 	// reach; ArtistsBeyondLimit counts those past --limit.
 	ArtistsRemaining   int `json:"artists_remaining"`
 	ArtistsBeyondLimit int `json:"artists_beyond_limit"`
+	// ArtistsNotInEarlierReport counts, for a run that took its artists from an
+	// earlier report, those of ArtistsWithMBID that report did not cover.
+	ArtistsNotInEarlierReport int `json:"artists_not_in_earlier_report,omitempty"`
 	// ReleasesWithoutReleaseGroup counts releases an artist browse returned
 	// with no release group, which no album of ours can be matched to.
 	ReleasesWithoutReleaseGroup int `json:"releases_without_release_group"`
@@ -228,8 +274,27 @@ type RunStats struct {
 	// and no credited artist carrying a MusicBrainz id; no run covers them.
 	AlbumsWithoutBrowsableArtist int `json:"albums_without_artist_with_musicbrainz_id"`
 
+	// Download is set when the pressings came from an unpacked MusicBrainz
+	// download. Nothing was sent then, so every request count is zero; a
+	// "browse" is a look into the download, and one that failed is an id the
+	// download does not have.
+	Download *Download `json:"musicbrainz_download,omitempty"`
+
 	Stopped    bool   `json:"stopped"`
 	StopReason string `json:"stop_reason,omitempty"`
+}
+
+// Download says what a run over an unpacked MusicBrainz download read. The
+// report's pressings then carry no country and no date.
+type Download struct {
+	Directory  string    `json:"directory"`
+	ExportedAt time.Time `json:"exported_at"`
+	// MergedArtistIDs and MergedReleaseGroupIDs count the ids of ours that
+	// MusicBrainz has merged into another, which were followed.
+	MergedArtistIDs       int `json:"merged_artist_ids_followed"`
+	MergedReleaseGroupIDs int `json:"merged_release_group_ids_followed"`
+	// Rows is how many rows each table had, in reading order.
+	Rows []NamedCount `json:"rows"`
 }
 
 // Input is everything the report is computed from.
@@ -251,7 +316,8 @@ type Report struct {
 	// Partial is set when the run did not reach every artist.
 	Partial bool `json:"partial"`
 	// LookupsFailed is set when an artist browse or an album browse failed;
-	// a rerun with the same cache sends for those again.
+	// a rerun with the same cache sends for those again, unless Run.Download is
+	// set: the download lacks their ids.
 	LookupsFailed bool        `json:"lookups_failed"`
 	Definitions   Definitions `json:"definitions"`
 	Run           RunStats    `json:"run"`
@@ -415,7 +481,7 @@ func nameKey(s string) string {
 // Build computes the report from in.
 func Build(in Input) Report {
 	r := Report{
-		Partial:       in.Run.Stopped || in.Run.ArtistsRemaining > 0 || in.Run.ArtistsBeyondLimit > 0,
+		Partial:       in.Run.Stopped || in.Run.ArtistsRemaining > 0 || in.Run.ArtistsBeyondLimit > 0 || in.Run.ArtistsNotInEarlierReport > 0,
 		LookupsFailed: len(in.Run.ArtistsFailed) > 0 || in.Run.AlbumBrowsesFailed > 0,
 		Definitions:   definitions,
 		Run:           in.Run,

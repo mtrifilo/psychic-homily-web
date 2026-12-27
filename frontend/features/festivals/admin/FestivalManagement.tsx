@@ -9,7 +9,6 @@ import {
   Search,
   Inbox,
   Tent,
-  X,
   Music,
   MapPin,
   ChevronLeft,
@@ -55,8 +54,8 @@ import {
   useUpdateFestival,
   useDeleteFestival,
   useAddFestivalArtist,
-  useUpdateFestivalArtist,
-  useRemoveFestivalArtist,
+  useUpdateLineupEntry,
+  useRemoveLineupEntry,
   useAddFestivalVenue,
   useRemoveFestivalVenue,
 } from '../hooks/useAdminFestivals'
@@ -69,11 +68,10 @@ import {
   formatFestivalDates,
   BILLING_TIERS,
   BILLING_TIER_LABELS,
+  displayBillingTier,
   getBillingTierLabel,
   type FestivalDetail,
-  type FestivalStatus,
   type FestivalArtist,
-  type FestivalVenue,
 } from '../types'
 
 // ============================================================================
@@ -831,9 +829,10 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
     festivalId,
     enabled: festivalId > 0,
   })
+  const { data: festival } = useFestival({ idOrSlug: festivalId })
   const addArtistMutation = useAddFestivalArtist()
-  const updateArtistMutation = useUpdateFestivalArtist()
-  const removeArtistMutation = useRemoveFestivalArtist()
+  const updateArtistMutation = useUpdateLineupEntry()
+  const removeArtistMutation = useRemoveLineupEntry()
 
   const [searchQuery, setSearchQuery] = useState('')
   const [showSearchResults, setShowSearchResults] = useState(false)
@@ -843,8 +842,10 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
   })
 
   // Add artist form state
-  const [addBillingTier, setAddBillingTier] = useState('mid_card')
-  const [addPosition, setAddPosition] = useState('0')
+  const [addBillingTier, setAddBillingTier] = useState('not_stated')
+  // Empty sends no position: the API then picks the act's place from the
+  // lineup's order.
+  const [addPosition, setAddPosition] = useState('')
   const [addDayDate, setAddDayDate] = useState('')
   const [addStage, setAddStage] = useState('')
   const [addSetTime, setAddSetTime] = useState('')
@@ -856,6 +857,8 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
   const [editDayDate, setEditDayDate] = useState('')
   const [editStage, setEditStage] = useState('')
   const [editSetTime, setEditSetTime] = useState('')
+  // Shown inside the edit dialog, which covers the panel's own banner.
+  const [editError, setEditError] = useState<string | null>(null)
 
   const [error, setError] = useState<string | null>(null)
 
@@ -878,6 +881,7 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
           onSuccess: () => {
             setSearchQuery('')
             setShowSearchResults(false)
+            setAddPosition('')
             setAddDayDate('')
             setAddStage('')
             setAddSetTime('')
@@ -893,7 +897,8 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
 
   const openEditArtist = useCallback((artist: FestivalArtist) => {
     setEditingArtist(artist)
-    setEditBillingTier(artist.billing_tier)
+    setEditError(null)
+    setEditBillingTier(displayBillingTier(artist.billing_tier))
     setEditPosition(artist.position.toString())
     setEditDayDate(artist.day_date || '')
     setEditStage(artist.stage || '')
@@ -902,14 +907,17 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
 
   const handleUpdateArtist = useCallback(() => {
     if (!editingArtist) return
-    setError(null)
+    setEditError(null)
+    // The loaded position can be out of date: adding an act moves later rows.
+    // Sent back unchanged, it would undo that move.
+    const positionChanged = editPosition !== editingArtist.position.toString()
     updateArtistMutation.mutate(
       {
         festivalId,
-        artistId: editingArtist.artist_id,
+        entryId: editingArtist.id,
         data: {
           billing_tier: editBillingTier || undefined,
-          position: editPosition ? parseInt(editPosition, 10) : undefined,
+          position: editPosition && positionChanged ? parseInt(editPosition, 10) : undefined,
           day_date: editDayDate || null,
           stage: editStage || null,
           set_time: editSetTime ? `${editSetTime}:00` : null,
@@ -920,17 +928,17 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
           setEditingArtist(null)
         },
         onError: (err) => {
-          setError(err instanceof Error ? err.message : 'Failed to update artist')
+          setEditError(err instanceof Error ? err.message : 'Failed to update artist')
         },
       }
     )
   }, [festivalId, editingArtist, editBillingTier, editPosition, editDayDate, editStage, editSetTime, updateArtistMutation])
 
   const handleRemoveArtist = useCallback(
-    (artistId: number) => {
+    (entryId: number) => {
       setError(null)
       removeArtistMutation.mutate(
-        { festivalId, artistId },
+        { festivalId, entryId },
         {
           onError: (err) => {
             setError(err instanceof Error ? err.message : 'Failed to remove artist')
@@ -941,7 +949,21 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
     [festivalId, removeArtistMutation]
   )
 
-  const existingArtistIds = lineupData?.artists?.map((a) => a.artist_id) || []
+  const willBeListedLast =
+    festival?.lineup_order === 'set_time' && !addSetTime && !addPosition
+
+  const lineup = lineupData?.artists ?? []
+  // Text-only acts are listed below but are not artists.
+  const artistCount = new Set(
+    lineup.filter((a) => !a.text_only).map((a) => a.artist_id)
+  ).size
+  // Mirrors the API's rule: a second entry for an artist is accepted only when
+  // both days are known and differ.
+  const takenArtistIds = new Set(
+    lineup
+      .filter((a) => !addDayDate || !a.day_date || a.day_date === addDayDate)
+      .map((a) => a.artist_id)
+  )
 
   if (isLoading) {
     return (
@@ -1023,6 +1045,12 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
           </div>
         </div>
 
+        {willBeListedLast && (
+          <p className="text-xs text-muted-foreground">
+            No set time: this act will be listed last.
+          </p>
+        )}
+
         {/* Artist search */}
         <div className="relative">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -1045,7 +1073,7 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
                 </div>
               ) : searchData?.artists && searchData.artists.length > 0 ? (
                 searchData.artists.map((artist) => {
-                  const alreadyAdded = existingArtistIds.includes(artist.id)
+                  const alreadyAdded = takenArtistIds.has(artist.id)
                   return (
                     <button
                       key={artist.id}
@@ -1081,12 +1109,12 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
 
       {/* Current lineup */}
       <div className="text-sm text-muted-foreground">
-        {lineupData?.count || 0} artist{(lineupData?.count || 0) !== 1 ? 's' : ''} in lineup
+        {artistCount} artist{artistCount !== 1 ? 's' : ''} in lineup
       </div>
 
-      {lineupData?.artists && lineupData.artists.length > 0 ? (
+      {lineup.length > 0 ? (
         <div className="space-y-2">
-          {lineupData.artists.map((artist) => (
+          {lineup.map((artist) => (
             <div
               key={artist.id}
               className="flex items-center gap-2 rounded-lg border p-3 hover:bg-muted/50 transition-colors"
@@ -1116,17 +1144,17 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
                   size="sm"
                   onClick={() => openEditArtist(artist)}
                   className="h-8 w-8 p-0"
-                  aria-label={`Edit lineup entry for ${artist.artist_name}`}
+                  aria-label={`Edit lineup entry for ${artist.artist_name}${artist.day_date ? ` on ${artist.day_date}` : ''}`}
                 >
                   <Pencil className="h-3.5 w-3.5" />
                 </Button>
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => handleRemoveArtist(artist.artist_id)}
+                  onClick={() => handleRemoveArtist(artist.id)}
                   disabled={removeArtistMutation.isPending}
                   className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive"
-                  aria-label={`Remove ${artist.artist_name} from lineup`}
+                  aria-label={`Remove ${artist.artist_name} from lineup${artist.day_date ? ` on ${artist.day_date}` : ''}`}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>
@@ -1156,6 +1184,7 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
+            {editError && <InlineErrorBanner>{editError}</InlineErrorBanner>}
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Billing Tier</Label>

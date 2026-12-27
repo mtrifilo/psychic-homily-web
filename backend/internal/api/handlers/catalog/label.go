@@ -435,25 +435,47 @@ func (h *LabelHandler) DeleteLabelHandler(ctx context.Context, req *DeleteLabelR
 // GetLabelRosterRequest represents the request for getting a label's artists
 type GetLabelRosterRequest struct {
 	LabelID string `path:"label_id" doc:"Label ID or slug" example:"sub-pop"`
+	// Limit 0 (omitted) is the unpaged read: the whole roster, by name.
+	Limit  int `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Page size (max 100). Omit for the whole roster in name order; when set, artists with an upcoming show come first (soonest first), then the rest by name." example:"10"`
+	Offset int `query:"offset" required:"false" default:"0" minimum:"0" doc:"Rows to skip; only valid with limit. The paged order moves as shows are added and dates pass, so a client appending pages should drop ids it already holds." example:"0"`
 }
 
 // GetLabelRosterResponse represents the response for the label roster endpoint
 type GetLabelRosterResponse struct {
 	Body struct {
 		Artists []*contracts.LabelArtistResponse `json:"artists" doc:"List of artists"`
-		Count   int                              `json:"count" doc:"Number of artists"`
+		Count   int                              `json:"count" doc:"Number of artists in this response"`
+		Total   int64                            `json:"total" doc:"Number of artists on the whole roster"`
+		// Picked over the whole roster, so it does not depend on the page.
+		PlayerArtist *contracts.LabelPlayerArtist `json:"player_artist,omitempty" doc:"The one roster artist whose stored Bandcamp page the label page plays: the soonest-playing artist with a playable Bandcamp URL, else the first such artist by name. Picked over the whole roster. Present only on a paged read's first page (limit set, offset 0), and absent when no pick was made: no playable URL was found, or the pick failed."`
 	}
 }
 
 // GetLabelRosterHandler handles GET /labels/{label_id}/artists
 func (h *LabelHandler) GetLabelRosterHandler(ctx context.Context, req *GetLabelRosterRequest) (*GetLabelRosterResponse, error) {
+	if req.Limit == 0 && req.Offset != 0 {
+		return nil, huma.Error400BadRequest("offset requires limit")
+	}
+
 	// Resolve label ID
 	labelID, err := h.resolveLabelID(req.LabelID)
 	if err != nil {
 		return nil, err
 	}
 
-	artists, err := h.labelService.GetLabelRoster(labelID)
+	var (
+		artists []*contracts.LabelArtistResponse
+		total   int64
+	)
+	if req.Limit == 0 {
+		// The no-parameter read is the whole roster in name order, which its
+		// existing callers depend on (see GetLabelRoster); every row is
+		// returned, so total is the row count.
+		artists, err = h.labelService.GetLabelRoster(labelID)
+		total = int64(len(artists))
+	} else {
+		artists, total, err = h.labelService.GetLabelRosterPage(labelID, req.Limit, req.Offset)
+	}
 	if err != nil {
 		var labelErr *apperrors.LabelError
 		if errors.As(err, &labelErr) && labelErr.Code == apperrors.CodeLabelNotFound {
@@ -465,8 +487,27 @@ func (h *LabelHandler) GetLabelRosterHandler(ctx context.Context, req *GetLabelR
 	resp := &GetLabelRosterResponse{}
 	resp.Body.Artists = artists
 	resp.Body.Count = len(artists)
+	resp.Body.Total = total
+	if req.Limit > 0 && req.Offset == 0 {
+		resp.Body.PlayerArtist = h.labelPlayerArtist(ctx, labelID)
+	}
 
 	return resp, nil
+}
+
+// labelPlayerArtist is the roster's player pick. A failed pick costs the page
+// its player, not its roster, so it logs and yields none rather than failing
+// the response.
+func (h *LabelHandler) labelPlayerArtist(ctx context.Context, labelID uint) *contracts.LabelPlayerArtist {
+	player, err := h.labelService.GetLabelPlayerArtist(labelID)
+	if err != nil {
+		logger.FromContext(ctx).Warn("label_player_artist_failed",
+			"label_id", labelID,
+			"error", err.Error(),
+		)
+		return nil
+	}
+	return player
 }
 
 // ============================================================================
@@ -474,15 +515,22 @@ func (h *LabelHandler) GetLabelRosterHandler(ctx context.Context, req *GetLabelR
 // ============================================================================
 
 // GetLabelCatalogRequest represents the request for getting a label's releases
+//
+// Omitting limit returns every release from offset on (the whole catalog when
+// offset is also omitted). That path exists for callers that render the full
+// list; new callers should pass limit.
 type GetLabelCatalogRequest struct {
 	LabelID string `path:"label_id" doc:"Label ID or slug" example:"sub-pop"`
+	Limit   int    `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Page size (max 100). Omit to get every release from offset on, the whole catalog when offset is also omitted." example:"10"`
+	Offset  int    `query:"offset" required:"false" minimum:"0" doc:"Number of releases to skip" example:"0"`
 }
 
 // GetLabelCatalogResponse represents the response for the label catalog endpoint
 type GetLabelCatalogResponse struct {
 	Body struct {
-		Releases []*contracts.LabelReleaseResponse `json:"releases" doc:"List of releases"`
-		Count    int                               `json:"count" doc:"Number of releases"`
+		Releases []*contracts.LabelReleaseResponse `json:"releases" doc:"Releases newest first: by release date, a year-only release as January 1 of its year, then title; releases with neither date nor year last"`
+		Count    int                               `json:"count" doc:"Number of releases in this response"`
+		Total    int64                             `json:"total" doc:"Number of releases on the label"`
 	}
 }
 
@@ -494,7 +542,10 @@ func (h *LabelHandler) GetLabelCatalogHandler(ctx context.Context, req *GetLabel
 		return nil, err
 	}
 
-	releases, err := h.labelService.GetLabelCatalog(labelID)
+	releases, total, err := h.labelService.GetLabelCatalog(labelID, contracts.LabelCatalogPage{
+		Limit:  req.Limit,
+		Offset: req.Offset,
+	})
 	if err != nil {
 		var labelErr *apperrors.LabelError
 		if errors.As(err, &labelErr) && labelErr.Code == apperrors.CodeLabelNotFound {
@@ -506,6 +557,7 @@ func (h *LabelHandler) GetLabelCatalogHandler(ctx context.Context, req *GetLabel
 	resp := &GetLabelCatalogResponse{}
 	resp.Body.Releases = releases
 	resp.Body.Count = len(releases)
+	resp.Body.Total = total
 
 	return resp, nil
 }
@@ -534,6 +586,9 @@ func (h *LabelHandler) AddArtistToLabelHandler(ctx context.Context, req *AddArti
 	requestID := logger.GetRequestID(ctx)
 
 	user := middleware.GetUserFromContext(ctx)
+	if user == nil {
+		return nil, huma.Error401Unauthorized("Authentication required")
+	}
 
 	// Resolve label ID
 	labelID, err := h.resolveLabelID(req.LabelID)
@@ -545,7 +600,7 @@ func (h *LabelHandler) AddArtistToLabelHandler(ctx context.Context, req *AddArti
 		return nil, huma.Error422UnprocessableEntity("artist_id is required")
 	}
 
-	err = h.labelService.AddArtistToLabel(labelID, req.Body.ArtistID)
+	err = h.labelService.AddArtistToLabel(labelID, req.Body.ArtistID, user.ID)
 	if err != nil {
 		var labelErr *apperrors.LabelError
 		if errors.As(err, &labelErr) && labelErr.Code == apperrors.CodeLabelNotFound {
@@ -607,6 +662,9 @@ func (h *LabelHandler) AddReleaseToLabelHandler(ctx context.Context, req *AddRel
 	requestID := logger.GetRequestID(ctx)
 
 	user := middleware.GetUserFromContext(ctx)
+	if user == nil {
+		return nil, huma.Error401Unauthorized("Authentication required")
+	}
 
 	// Resolve label ID
 	labelID, err := h.resolveLabelID(req.LabelID)
@@ -618,7 +676,7 @@ func (h *LabelHandler) AddReleaseToLabelHandler(ctx context.Context, req *AddRel
 		return nil, huma.Error422UnprocessableEntity("release_id is required")
 	}
 
-	err = h.labelService.AddReleaseToLabel(labelID, req.Body.ReleaseID, req.Body.CatalogNumber, req.Body.OverwriteCatalogNumber)
+	err = h.labelService.AddReleaseToLabel(labelID, req.Body.ReleaseID, req.Body.CatalogNumber, req.Body.OverwriteCatalogNumber, user.ID)
 	if err != nil {
 		var labelErr *apperrors.LabelError
 		if errors.As(err, &labelErr) && labelErr.Code == apperrors.CodeLabelNotFound {
@@ -669,12 +727,18 @@ func (h *LabelHandler) AddReleaseToLabelHandler(ctx context.Context, req *AddRel
 
 // resolveLabelID tries to parse the ID as a number first, then falls back to slug lookup
 func (h *LabelHandler) resolveLabelID(idOrSlug string) (uint, error) {
+	return resolveLabelIDOrSlug(h.labelService, idOrSlug)
+}
+
+// resolveLabelIDOrSlug reads a numeric path segment as an id without checking
+// it exists (the service read reports a missing label) and looks a slug up.
+func resolveLabelIDOrSlug(labelService contracts.LabelServiceInterface, idOrSlug string) (uint, error) {
 	if id, parseErr := strconv.ParseUint(idOrSlug, 10, 32); parseErr == nil {
 		return uint(id), nil
 	}
 
 	// Fall back to slug lookup
-	label, err := h.labelService.GetLabelBySlug(idOrSlug)
+	label, err := labelService.GetLabelBySlug(idOrSlug)
 	if err != nil {
 		var labelErr *apperrors.LabelError
 		if errors.As(err, &labelErr) && labelErr.Code == apperrors.CodeLabelNotFound {

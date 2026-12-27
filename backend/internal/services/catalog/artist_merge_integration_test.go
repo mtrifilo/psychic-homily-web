@@ -396,7 +396,7 @@ func subsetOf(got, want map[string]bool) bool {
 // TestArtistForeignKeysAreAllHandled is the second drift guard, and the one that
 // covers the columns the database itself would quietly empty.
 //
-// Nine of these tables cascade on delete and one sets NULL, so a column this
+// Most of these tables cascade on delete and one sets NULL, so a column this
 // merge does not handle does NOT raise an error when the losing artist goes —
 // its rows are silently destroyed, or silently un-matched.
 //

@@ -66,14 +66,14 @@ func (m *mockAppleAuthService) ValidateIdentityToken(context.Context, string) (*
 	}, nil
 }
 
-func (m *mockAppleAuthService) FindOrCreateAppleUser(_ *contracts.AppleIdentityTokenClaims, firstName, lastName string, _ *contracts.OAuthSignupConsent) (*authm.User, error) {
+func (m *mockAppleAuthService) FindOrCreateAppleUser(_ *contracts.AppleIdentityTokenClaims, firstName, lastName string, _ *contracts.OAuthSignupConsent) (*authm.User, bool, error) {
 	m.called = true
 	m.gotFirstName = firstName
 	m.gotLastName = lastName
 	if m.findErr != nil {
-		return nil, m.findErr
+		return nil, false, m.findErr
 	}
-	return &authm.User{ID: 1, Email: strPtr("apple@example.com")}, nil
+	return &authm.User{ID: 1, Email: strPtr("apple@example.com")}, false, nil
 }
 
 func (m *mockAppleAuthService) GenerateToken(*authm.User) (string, error) { return "apple-token", nil }

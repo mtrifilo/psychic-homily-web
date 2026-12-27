@@ -22,6 +22,10 @@ const (
 	// CodeArtistMergeSelf indicates an attempt to merge an artist into itself.
 	CodeArtistMergeSelf = "ARTIST_MERGE_SELF"
 
+	// CodeArtistPlaceholderName indicates a name that is a placeholder credit
+	// ("Various Artists", "TBA"), given where an artist or an alias is created.
+	CodeArtistPlaceholderName = "ARTIST_PLACEHOLDER_NAME"
+
 	// CodeArtistInvalidField indicates a field value the service refused. It
 	// exists so a service-layer validation refusal reaches the caller as a 422
 	// carrying its own message, rather than as the generic 500 every
@@ -40,6 +44,10 @@ const (
 	// CodeArtistRelationshipVoteNotFound indicates the caller has no vote on
 	// the link they asked to remove a vote from.
 	CodeArtistRelationshipVoteNotFound = "ARTIST_RELATIONSHIP_VOTE_NOT_FOUND"
+	// CodeArtistRelationshipExists indicates a person tried to add a link that
+	// is already hand-made. The artist page's suggest form recognises this
+	// refusal by the words "already exists" in its message.
+	CodeArtistRelationshipExists = "ARTIST_RELATIONSHIP_EXISTS"
 )
 
 // ArtistError represents an artist-related error with additional context.
@@ -110,6 +118,15 @@ func ErrArtistExists(name string) *ArtistError {
 	}
 }
 
+// ErrArtistPlaceholderName creates the refusal of a placeholder credit as an
+// artist name or alias.
+func ErrArtistPlaceholderName(name string) *ArtistError {
+	return &ArtistError{
+		Code:    CodeArtistPlaceholderName,
+		Message: fmt.Sprintf("'%s' is a placeholder credit, not an artist name", name),
+	}
+}
+
 // ErrArtistAliasExists creates an alias-conflict error. The message describes
 // whether the alias collided with another alias or an existing artist name.
 func ErrArtistAliasExists(message string) *ArtistError {
@@ -141,6 +158,15 @@ func ErrArtistRelationshipComputed() *ArtistError {
 	return &ArtistError{
 		Code:    CodeArtistRelationshipComputed,
 		Message: "This link is computed automatically and cannot be voted on",
+	}
+}
+
+// ErrArtistRelationshipExists creates the refusal for adding a link that is
+// already hand-made. The message keeps the words "already exists".
+func ErrArtistRelationshipExists(sourceID, targetID uint, relType string) *ArtistError {
+	return &ArtistError{
+		Code:    CodeArtistRelationshipExists,
+		Message: fmt.Sprintf("relationship already exists between artists %d and %d (type: %s)", sourceID, targetID, relType),
 	}
 }
 

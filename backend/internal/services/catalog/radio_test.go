@@ -917,9 +917,11 @@ func episodeTitles(episodes []contracts.RadioAsHeardOnEpisode) []string {
 	return titles
 }
 
-// createSameDaySiblings seeds two aired episodes of one show on one day. The
-// later-starting one is the day's winner but gets the LOWER id, so id order
-// alone would pick the wrong sibling.
+// createSameDaySiblings seeds two aired episodes of one show on one day, with
+// no plays. The later-starting one is the day's winner but gets the LOWER id,
+// so id order alone would pick the wrong sibling. It stays the winner only
+// while both siblings have plays or neither does: an empty sibling loses the
+// day URL to one with plays.
 func (suite *RadioServiceIntegrationTestSuite) createSameDaySiblings(showID uint, airDate string) (winner, other *catalogm.RadioEpisode) {
 	now := time.Now().UTC()
 	earlyStart, earlyEnd := now.Add(-50*time.Hour), now.Add(-49*time.Hour)
@@ -1080,7 +1082,10 @@ func (suite *RadioServiceIntegrationTestSuite) TestGetAsHeardOnForArtist_Unreach
 	station := suite.createStation("KEXP")
 	show := suite.createShow(station.ID, "Morning Show")
 	artist := suite.createArtist("Low")
-	_, other := suite.createSameDaySiblings(show.ID, "2026-04-01")
+	winner, other := suite.createSameDaySiblings(show.ID, "2026-04-01")
+	// An empty sibling that is not on air loses the day URL, so the winner
+	// holds a play to keep it and leave the sibling unreachable.
+	suite.createPlay(winner.ID, 1, "Someone Else")
 	suite.createLinkedPlay(other.ID, 9, "Early Set", &artist.ID, nil)
 
 	resp, err := suite.radioService.GetAsHeardOnForArtist(artist.ID)
@@ -2054,15 +2059,15 @@ func (suite *RadioServiceIntegrationTestSuite) TestGetEpisodes_SameDayAiredBeats
 }
 
 // TestGetEpisodeByShowAndDate_SameDaySiblingsResolveToListWinner pins the
-// PSY-1297 by-date resolution: with same-day siblings, the day-keyed lookup
-// returns the row the list surfaces rank first. The three-sibling insertion
-// order is chosen so every plausible mutant fails: future is the LOWEST id
-// (an unordered First — primary-key ASC, i.e. a revert of the Order call —
-// picks it), popup is the HIGHEST id (the old air_date DESC, id DESC clause
-// picks it), and a sink-less starts_at DESC also picks future. Only the full
-// shipped clause resolves to aired. Also exercises GORM's First composing
-// with the custom raw Order (First appends a primary-key ASC key AFTER ours;
-// unreachable behind id DESC).
+// by-date resolution when no sibling has stored plays and none is on air: the
+// day-keyed lookup returns the row the list surfaces rank first. The
+// three-sibling insertion order makes these mutants fail: future is the
+// LOWEST id (an unordered First, primary-key ASC, picks it), popup is the
+// HIGHEST id (an air_date DESC, id DESC clause picks it), and a sink-less
+// starts_at DESC also picks future. The stored-plays key ties
+// here; the same-day sibling tests in radio_same_day_siblings_test.go pin it.
+// Also exercises GORM's First composing with the custom raw Order (First
+// appends a primary-key ASC key after ours, unreachable behind id DESC).
 func (suite *RadioServiceIntegrationTestSuite) TestGetEpisodeByShowAndDate_SameDaySiblingsResolveToListWinner() {
 	station := suite.createStation("Lookup FM")
 	show := suite.createShow(station.ID, "Doubleheader")
@@ -2089,7 +2094,8 @@ func (suite *RadioServiceIntegrationTestSuite) TestGetEpisodeByShowAndDate_SameD
 		PlayCount: 7, ExternalID: extID("aired"),
 	}
 	suite.Require().NoError(suite.db.Create(aired).Error)
-	// 3rd insert (highest id): windowless pop-up with plays.
+	// 3rd insert (highest id): windowless pop-up with a play_count and no
+	// stored plays.
 	popup := &catalogm.RadioEpisode{
 		ShowID: show.ID, AirDate: airDate,
 		PlayCount: 4, ExternalID: extID("popup"),

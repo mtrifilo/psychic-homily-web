@@ -24,7 +24,9 @@ const (
 	ShowSourceDiscovery ShowSource = "discovery" // Automatically imported from the discovery app
 )
 
-// DataSource constants for provenance tracking across all entities
+// DataSource constants for provenance tracking on the entity tables other than
+// releases, whose data_source holds a connection fact source
+// (ConnectionFactSource*).
 const (
 	DataSourceUser          = "user"
 	DataSourceAIExtraction  = "ai_extraction"
@@ -122,6 +124,11 @@ type Show struct {
 	// Ticket URL (optional)
 	TicketURL *string `json:"ticket_url,omitempty" gorm:"type:varchar(500)"`
 
+	// ApprovedTicketURL is the exact TicketURL an admin approved for display
+	// without a paid referral. A database trigger clears it whenever TicketURL
+	// changes. Read it through ShowsTicketLink.
+	ApprovedTicketURL *string `json:"-" gorm:"column:approved_ticket_url;type:varchar(500)"`
+
 	// Image URL (optional) — show flyer when distinct from associated
 	// release/festival imagery. PSY-521.
 	ImageURL *string `json:"image_url,omitempty" gorm:"column:image_url"`
@@ -135,6 +142,14 @@ type Show struct {
 	Artists []Artist `gorm:"many2many:show_artists;"`
 	// Submitter relationship (optional, for eager loading)
 	Submitter *auth.User `gorm:"foreignKey:SubmittedBy"`
+}
+
+// ShowsTicketLink reports whether an admin approved the ticket link this show
+// carries now. The show's submitter can edit TicketURL, so the approval covers
+// one link and lapses when the link changes.
+func (s *Show) ShowsTicketLink() bool {
+	return s.TicketURL != nil && *s.TicketURL != "" &&
+		s.ApprovedTicketURL != nil && *s.ApprovedTicketURL == *s.TicketURL
 }
 
 // TableName specifies the table name for Show

@@ -27,9 +27,7 @@ import (
 // The fixtures use a fallback scene ("Testville, ZZ"): ZZ pins no CBSA, so the
 // scope stays literal city/state and the tests do not depend on the geocoder.
 //
-// One container for the whole suite, cleaned between cases, rather than the
-// per-test container the venue feed's tests use: the scoping cases need several
-// venues each, and five cold Postgres starts is minutes of CI for fixtures that
+// One database for the whole suite, cleaned between cases: the cases' fixtures
 // differ only in their rows.
 
 const sceneIntegrationSlug = "testville-zz"

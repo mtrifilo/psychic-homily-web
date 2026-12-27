@@ -7,7 +7,7 @@ import { ArrowLeft, BadgeCheck, Pencil, Tag, Trash2, Loader2, ExternalLink, Flag
 import { useVenue, useVenueGenres } from '../hooks/useVenues'
 import type { VenueShowYearsResponse } from '../types'
 import { useVenueUpdate } from '../hooks/useVenueEdit'
-import type { ApiError } from '@/lib/api'
+import { getErrorStatus } from '@/lib/errors'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { isSameUserId } from '@/features/auth/authUser'
 import { useQueryClient } from '@tanstack/react-query'
@@ -98,8 +98,6 @@ export function VenueDetail({ venueId, initialPastYears }: VenueDetailProps) {
 
   const { data: venue, isLoading, error } = useVenue({ venueId })
 
-  // Any authenticated user can suggest edits; admins/trusted can edit directly
-  const canEdit = isAuthenticated && venue
   const userTier = (user as unknown as Record<string, unknown> | undefined)?.user_tier
   const canEditDirectly = isAuthenticated && (
     user?.is_admin ||
@@ -131,7 +129,7 @@ export function VenueDetail({ venueId, initialPastYears }: VenueDetailProps) {
   if (error) {
     const errorMessage =
       error instanceof Error ? error.message : 'Failed to load venue'
-    const is404 = (error as ApiError).status === 404
+    const is404 = getErrorStatus(error) === 404
 
     return (
       <div className="flex min-h-[60vh] items-center justify-center">

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -419,6 +420,11 @@ func (s *RadioService) SyncAffinityToRelationships() (*contracts.SyncAffinityRes
 
 	result := &contracts.SyncAffinityResult{}
 
+	radioSource, err := computedSourceFor(catalogm.RelationshipTypeRadioCooccurrence)
+	if err != nil {
+		return nil, err
+	}
+
 	// 1. Query all affinity pairs with co_occurrence_count >= 2
 	//    (the ComputeAffinity query already filters >= 2, but be safe)
 	var affinities []catalogm.RadioArtistAffinity
@@ -426,13 +432,14 @@ func (s *RadioService) SyncAffinityToRelationships() (*contracts.SyncAffinityRes
 		return nil, fmt.Errorf("querying affinity data: %w", err)
 	}
 
+	syncStart := time.Now()
+
 	// Build a set of affinity pairs for stale detection
-	affinityPairs := make(map[[2]uint]bool, len(affinities))
+	affinityPairs := make(map[linkPair]struct{}, len(affinities))
 
 	for _, aff := range affinities {
 		// artist_a_id < artist_b_id is enforced by the affinity table CHECK constraint
-		pair := [2]uint{aff.ArtistAID, aff.ArtistBID}
-		affinityPairs[pair] = true
+		affinityPairs[linkPair{aff.ArtistAID, aff.ArtistBID}] = struct{}{}
 
 		// Compute normalized score: min(1.0, co_occurrence_count / 50.0)
 		score := float32(aff.CoOccurrenceCount) / 50.0
@@ -476,7 +483,19 @@ func (s *RadioService) SyncAffinityToRelationships() (*contracts.SyncAffinityRes
 				// this edge) persists as NULL = not in the scene backbone.
 				BackboneSignificance: aff.BackboneSignificance,
 			}
-			if createErr := s.db.Create(rel).Error; createErr != nil {
+			createErr := s.db.Transaction(func(tx *gorm.DB) error {
+				if err := tx.Create(rel).Error; err != nil {
+					return err
+				}
+				return tx.Create(&catalogm.ArtistRelationshipAssertion{
+					SourceArtistID:   rel.SourceArtistID,
+					TargetArtistID:   rel.TargetArtistID,
+					RelationshipType: rel.RelationshipType,
+					Source:           radioSource,
+					CreatedAt:        &rel.CreatedAt,
+				}).Error
+			})
+			if createErr != nil {
 				slog.Error("radio affinity sync: failed to create relationship",
 					"source_artist_id", aff.ArtistAID,
 					"target_artist_id", aff.ArtistBID,
@@ -486,13 +505,16 @@ func (s *RadioService) SyncAffinityToRelationships() (*contracts.SyncAffinityRes
 				result.Created++
 			}
 		case err == nil:
-			if updateErr := s.db.Model(&existing).Updates(map[string]interface{}{
-				"score":  score,
+			updates := map[string]interface{}{
 				"detail": &detailRaw,
 				// Re-sync the disparity-filter significance (PSY-1293); a nil pointer (significance
 				// not computed this cycle) clears the column back to NULL via the map update.
 				"backbone_significance": aff.BackboneSignificance,
-			}).Error; updateErr != nil {
+				// A hand-made link keeps its vote score; the test runs on the
+				// row as the update finds it.
+				"score": gorm.Expr("CASE WHEN auto_derived THEN ? ELSE score END", score),
+			}
+			if updateErr := s.db.Model(&existing).Updates(updates).Error; updateErr != nil {
 				slog.Error("radio affinity sync: failed to update relationship",
 					"source_artist_id", aff.ArtistAID,
 					"target_artist_id", aff.ArtistBID,
@@ -512,31 +534,31 @@ func (s *RadioService) SyncAffinityToRelationships() (*contracts.SyncAffinityRes
 		}
 	}
 
-	// 2. Delete stale radio_cooccurrence relationships that no longer exist in affinity table
-	var staleRels []catalogm.ArtistRelationship
-	// A failed query aborts the sync (vs. the per-row failures above, which are
-	// counted in result.Failed and skipped): without the stale set, cleanup can't run.
-	if err := s.db.Where("relationship_type = ? AND auto_derived = TRUE", catalogm.RelationshipTypeRadioCooccurrence).
-		Find(&staleRels).Error; err != nil {
-		slog.Error("radio affinity sync: failed to query stale relationships", "error", err)
-		return result, fmt.Errorf("querying stale relationships: %w", err)
+	// 2. The affinity table is the job's complete result: remove its radio facts
+	// on pairs no longer in it, and the computed links left with none. A
+	// failure aborts the sync (vs. the per-row failures above, which are
+	// counted in result.Failed and skipped) and removes nothing.
+	var plan computedFactPlan
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		plan, err = planComputedFacts(tx, catalogm.RelationshipTypeRadioCooccurrence, radioSource, affinityPairs)
+		if err != nil {
+			return err
+		}
+		deleted, err := removeStaleComputedFacts(tx, catalogm.RelationshipTypeRadioCooccurrence, radioSource, plan, syncStart)
+		result.Deleted = int(deleted)
+		return err
+	}); err != nil {
+		result.Deleted = 0
+		slog.Error("radio affinity sync: failed to remove stale relationships", "error", err)
+		return result, fmt.Errorf("removing stale relationships: %w", err)
 	}
 
-	for _, rel := range staleRels {
-		pair := [2]uint{rel.SourceArtistID, rel.TargetArtistID}
-		if !affinityPairs[pair] {
-			if err := s.db.Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?",
-				rel.SourceArtistID, rel.TargetArtistID, catalogm.RelationshipTypeRadioCooccurrence).
-				Delete(&catalogm.ArtistRelationship{}).Error; err != nil {
-				slog.Error("radio affinity sync: failed to delete stale relationship",
-					"source_artist_id", rel.SourceArtistID,
-					"target_artist_id", rel.TargetArtistID,
-					"error", err)
-				result.Failed++
-			} else {
-				result.Deleted++
-			}
-		}
+	// 3. Every link in the affinity table carries its radio assertion row,
+	// including a link an update above kept or one written without its row.
+	if err := assertComputedFacts(s.db, catalogm.RelationshipTypeRadioCooccurrence, radioSource, plan.missingRows, syncStart); err != nil {
+		slog.Error("radio affinity sync: failed to record link sources", "error", err)
+		result.SourcesErr = fmt.Errorf("recording radio link sources: %w", err)
 	}
 
 	return result, nil

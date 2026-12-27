@@ -3,6 +3,7 @@ import type { EntityType } from "./types";
 import { resolveVenueTimezone, localTimeToUTC } from "./timezone";
 import * as display from "./display";
 import { readEventDate } from "./showTimes";
+import { resolvableByName } from "./placeholderArtists";
 
 export type MatchResult = "exact" | "fuzzy" | "none";
 export type ActionType = "create" | "update" | "skip";
@@ -682,7 +683,7 @@ export async function checkDuplicate(
   try {
     switch (entityType) {
       case "artist":
-        results = await searchArtists(client, name);
+        results = resolvableByName(name, await searchArtists(client, name));
         break;
       case "venue":
         results = await searchVenues(client, name);
@@ -806,7 +807,7 @@ function extractCalendarDate(dateStr: string): string {
  * A naive `${date}T00:00:00Z`..`${date}T23:59:59Z` window therefore queries the
  * wrong UTC day for every US timezone (20:00 local always crosses into the next
  * UTC day), never matches the stored row, and lets a re-run miss the duplicate —
- * the backend then rejects the re-insert with a confusing 422 SHOW_CREATE_FAILED.
+ * the backend then rejects the re-insert with a 422 SHOW_DUPLICATE.
  *
  * Deriving the window from venue-local 00:00..23:59 (converted to UTC) keeps the
  * dedup check aligned with how the show was actually stored.

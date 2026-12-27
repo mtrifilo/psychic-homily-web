@@ -12,6 +12,7 @@ import (
 	"psychic-homily-backend/internal/logger"
 	authm "psychic-homily-backend/internal/models/auth"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/signupsteps"
 )
 
 // The "Create your account" step: a new provider identity that arrives at the
@@ -71,6 +72,7 @@ type OAuthSignupHandler struct {
 	authService    contracts.AuthServiceInterface
 	discordService contracts.DiscordServiceInterface
 	config         *config.Config
+	signupStepCounts
 }
 
 // NewOAuthSignupHandler creates the handler for the "Create your account" step.
@@ -287,6 +289,7 @@ func (h *OAuthSignupHandler) FinishSignupHandler(ctx context.Context, input *Fin
 	// A pending sign-up whose identity an account already holds signs that
 	// account in; only the completion that created the account announces it.
 	if completion.AccountCreated {
+		h.signupSteps.CountCreated(signUpSource(signup.ReturnTo), user.EmailVerified)
 		h.discordService.NotifyNewUser(user.ID)
 	}
 
@@ -317,6 +320,10 @@ func isSignupExpired(err error) bool {
 // created: it holds the identity as a pending sign-up and sends the browser
 // to the step. A browser carrying the under-age refusal marker gets no
 // pending sign-up; the step shows it the refusal.
+//
+// This is where a Google sign-up counts as started. The start and the
+// provider's page are shared with sign-in, and only the identity that came
+// back says that an account would have to be created.
 func (h *OAuthHTTPHandler) startSignupStep(w http.ResponseWriter, r *http.Request, identity contracts.OAuthIdentity, returnTo oauthReturnTo, frontendURL string) {
 	ctx := r.Context()
 	secure := h.secureCookies()
@@ -329,12 +336,13 @@ func (h *OAuthHTTPHandler) startSignupStep(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	token, err := h.authService.StartOAuthSignup(identity, returnTo.path)
+	token, err := h.authService.StartOAuthSignup(identity, returnTo.promptPath())
 	if err != nil {
 		logger.AuthError(ctx, "oauth_signup_step_start_failed", err, "provider", identity.Provider)
 		http.Redirect(w, r, authPageRefusalURL(frontendURL, err, returnTo), http.StatusTemporaryRedirect)
 		return
 	}
+	h.signupSteps.Count(signupsteps.StepStarted, signUpSource(returnTo.promptPath()))
 	oauthPendingSignupCookie.set(w, token, secure)
 	logger.AuthInfo(ctx, "oauth_signup_step_started", "provider", identity.Provider)
 	http.Redirect(w, r, stepURL, http.StatusTemporaryRedirect)

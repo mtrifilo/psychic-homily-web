@@ -37,6 +37,9 @@ func TestMapTagError_CodeToStatus(t *testing.T) {
 		{"entity tag not found", apperrors.ErrEntityTagNotFound(1, "artist", 2), 404},
 		{"creation forbidden", apperrors.ErrTagCreationForbidden(), 403},
 		{"category admin only", apperrors.ErrTagCategoryAdminOnly("crew"), 403},
+		{"category tier only", apperrors.ErrTagCategoryTierOnly("crew"), 403},
+		{"entity tag remove forbidden", apperrors.ErrEntityTagRemoveForbidden(false), 403},
+		{"collection tag remove forbidden", apperrors.ErrEntityTagRemoveForbidden(true), 403},
 		{"name invalid", apperrors.ErrTagNameInvalid("too long"), 422},
 		{"merge invalid", apperrors.ErrTagMergeInvalid("self-merge"), 422},
 		{"merge alias conflict", apperrors.ErrTagMergeAliasConflict("hc", 3), 409},
@@ -212,6 +215,7 @@ func TestMapArtistError_CodeToStatus(t *testing.T) {
 		{"alias exists", apperrors.ErrArtistAliasExists("alias 'x' already exists"), 409},
 		{"has shows", apperrors.ErrArtistHasShows(7, 3), 409},
 		{"merge self", apperrors.ErrArtistMergeSelf(), 422},
+		{"placeholder name", apperrors.ErrArtistPlaceholderName("TBA"), 422},
 		{"relationship not found", apperrors.ErrArtistRelationshipNotFound(), 404},
 		{"relationship vote not found", apperrors.ErrArtistRelationshipVoteNotFound(), 404},
 		// 422 rather than 403: no caller, admin included, may vote on a computed link.
@@ -260,6 +264,7 @@ func TestMapVenueError_CodeToStatus(t *testing.T) {
 		status int
 	}{
 		{"not found", apperrors.ErrVenueNotFound(7), 404},
+		{"name taken", apperrors.ErrVenueExists("Valley Bar", "Phoenix"), 409},
 		{"has shows", apperrors.ErrVenueHasShows(7, 3), 422},
 	}
 	for _, tc := range cases {
@@ -299,6 +304,7 @@ func TestMapFestivalError_CodeToStatus(t *testing.T) {
 		{"exists", apperrors.ErrFestivalExists("M3F 2026"), 409},
 		{"artist already in lineup", apperrors.ErrFestivalArtistAlreadyInLineup(), 409},
 		{"venue already in festival", apperrors.ErrFestivalVenueAlreadyInFestival(), 409},
+		{"invalid lineup act", apperrors.ErrFestivalInvalidLineupAct("no act"), 422},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

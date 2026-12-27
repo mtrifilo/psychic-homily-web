@@ -249,8 +249,11 @@ func (h *ArtistRelationshipHandler) CreateRelationshipHandler(ctx context.Contex
 		))
 	}
 
-	_, err := h.relService.CreateRelationship(req.Body.SourceArtistID, req.Body.TargetArtistID, req.Body.Type, false)
+	_, err := h.relService.CreateRelationship(req.Body.SourceArtistID, req.Body.TargetArtistID, req.Body.Type, user.ID)
 	if err != nil {
+		if mapped := shared.MapArtistError(err); mapped != nil {
+			return nil, mapped
+		}
 		requestID := logger.GetRequestID(ctx)
 		return nil, huma.Error500InternalServerError(
 			fmt.Sprintf("Failed to create relationship (request_id: %s): %v", requestID, err),
@@ -410,6 +413,7 @@ type DeriveRelationshipsResponse struct {
 		// side_project derive was kicked off in the background (PSY-1382).
 		// A full MB pass is rate-limited (~1 req/s × thousands of MBIDs) so it
 		// must not block this admin HTTP handler; use the CLI for a waited run.
+		// False when DISABLE_MUSICBRAINZ_ARTIST_LINKS=1 makes the derive skip.
 		MBArtistRelsStarted bool `json:"mb_artist_rels_started"`
 	}
 }
@@ -442,13 +446,15 @@ func (h *ArtistRelationshipHandler) DeriveRelationshipsHandler(ctx context.Conte
 		}
 	})
 
+	mbStarted := !servicesshared.EnvServiceDisabled(contracts.MusicBrainzArtistLinksDisableFlag)
+
 	// Audit log (fire and forget)
 	if h.auditLog != nil {
 		servicesshared.SubmitAuditWrite("audit_log", func() {
 			h.auditLog.LogAction(user.ID, "derive_artist_relationships", "system", 0, map[string]interface{}{
 				"shared_bills_upserted":  billsCount,
 				"shared_labels_upserted": labelsCount,
-				"mb_artist_rels_started": true,
+				"mb_artist_rels_started": mbStarted,
 			})
 		})
 	}
@@ -457,6 +463,6 @@ func (h *ArtistRelationshipHandler) DeriveRelationshipsHandler(ctx context.Conte
 	resp.Body.Success = true
 	resp.Body.SharedBillsUpserted = billsCount
 	resp.Body.SharedLabelsUpserted = labelsCount
-	resp.Body.MBArtistRelsStarted = true
+	resp.Body.MBArtistRelsStarted = mbStarted
 	return resp, nil
 }

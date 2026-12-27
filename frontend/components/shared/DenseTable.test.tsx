@@ -171,4 +171,17 @@ describe('DenseTable label sizes', () => {
     expect(th).toHaveClass('text-xs', 'text-muted-foreground')
     expect(th?.className).not.toMatch(/\b(uppercase|tracking-\S+)\b/)
   })
+
+  it('sets a group detail beside the group title', () => {
+    render(
+      <DenseTable>
+        <tbody>
+          <DenseTableGroupHeader title="Near Phoenix" detail="2 shows" colSpan={4} />
+        </tbody>
+      </DenseTable>
+    )
+    const header = screen.getByRole('rowheader')
+    expect(header).toHaveAttribute('colspan', '4')
+    expect(header).toHaveTextContent('Near Phoenix2 shows')
+  })
 })

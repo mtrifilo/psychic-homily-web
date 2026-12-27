@@ -5,7 +5,7 @@ import { apiRequest } from '@/lib/api'
 import { createInvalidateQueries } from '@/lib/queryClient'
 import { showEndpoints } from '@/features/shows/api'
 import { showLogger } from '@/lib/utils/showLogger'
-import { ShowError, ShowErrorCode } from '@/lib/errors'
+import { ShowError } from '@/lib/errors'
 import type { SetType, ShowResponse } from '../types'
 
 /**
@@ -88,7 +88,7 @@ export function useShowSubmit() {
 
       return response
     },
-    onSuccess: (data, variables) => {
+    onSuccess: data => {
       showLogger.submitSuccess(data.id, (data as ShowSubmitResponse).request_id)
 
       // Invalidate show queries to refetch with new data
@@ -98,7 +98,7 @@ export function useShowSubmit() {
       // Invalidate saved shows since backend auto-saves to user's list
       invalidateQueries.savedShows()
     },
-    onError: (error, variables) => {
+    onError: error => {
       const showError = ShowError.fromUnknown(error)
       showLogger.submitFailed(
         showError.code,

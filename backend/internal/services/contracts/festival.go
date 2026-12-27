@@ -26,6 +26,8 @@ type CreateFestivalRequest struct {
 	FlyerURL     *string          `json:"flyer_url"`
 	Status       string           `json:"status"`
 	Social       *json.RawMessage `json:"social"`
+	// LineupOrder is "source", "set_time" or "unknown"; empty means "unknown".
+	LineupOrder string `json:"lineup_order"`
 }
 
 // UpdateFestivalRequest represents the data that can be updated on a festival
@@ -45,6 +47,7 @@ type UpdateFestivalRequest struct {
 	FlyerURL     *string          `json:"flyer_url"`
 	Status       *string          `json:"status"`
 	Social       *json.RawMessage `json:"social"`
+	LineupOrder  *string          `json:"lineup_order"`
 }
 
 // FestivalDetailResponse represents the festival data returned to clients
@@ -66,10 +69,14 @@ type FestivalDetailResponse struct {
 	FlyerURL     *string          `json:"flyer_url"`
 	Status       string           `json:"status"`
 	Social       *json.RawMessage `json:"social"`
-	ArtistCount  int              `json:"artist_count"`
-	VenueCount   int              `json:"venue_count"`
-	CreatedAt    time.Time        `json:"created_at"`
-	UpdatedAt    time.Time        `json:"updated_at"`
+	// LineupOrder says what each lineup row's position means: "source" (the
+	// order on the poster or lineup page), "set_time" (earliest to latest
+	// within each day) or "unknown" (none known; A to Z).
+	LineupOrder string    `json:"lineup_order"`
+	ArtistCount int       `json:"artist_count"`
+	VenueCount  int       `json:"venue_count"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // FestivalListResponse represents a festival in list views
@@ -88,12 +95,19 @@ type FestivalListResponse struct {
 	VenueCount  int     `json:"venue_count"`
 }
 
-// FestivalArtistResponse represents an artist on a festival lineup
+// FestivalArtistResponse is one lineup row: an artist on one day of a festival.
+// An artist who played several days has one row per day, so ArtistID can repeat;
+// ID identifies the row and is what the update and remove endpoints take.
+//
+// TextOnly marks an act with no artist page: ArtistID is nil, ArtistSlug is
+// empty, and ArtistName is the act's name, to be shown without a link.
 type FestivalArtistResponse struct {
 	ID          uint    `json:"id"`
-	ArtistID    uint    `json:"artist_id"`
-	ArtistSlug  string  `json:"artist_slug"`
-	ArtistName  string  `json:"artist_name"`
+	ArtistID    *uint   `json:"artist_id" doc:"The artist's ID; null for a text-only act"`
+	ArtistSlug  string  `json:"artist_slug" doc:"The artist's slug; empty for a text-only act"`
+	ArtistName  string  `json:"artist_name" doc:"The act's name, whether or not it has an artist page"`
+	TextOnly    bool    `json:"text_only" doc:"True for a non-music act listed as text: it has no artist page and must not be linked"`
+	ActKind     *string `json:"act_kind" doc:"What the source calls a text-only act, in its own words (for example 'comedy'); null when it states none, and for artists"`
 	BillingTier string  `json:"billing_tier"`
 	Position    int     `json:"position"`
 	DayDate     *string `json:"day_date"`
@@ -113,7 +127,10 @@ type FestivalVenueResponse struct {
 	IsPrimary bool   `json:"is_primary"`
 }
 
-// ArtistFestivalListResponse represents a festival in an artist's festival history
+// ArtistFestivalListResponse represents a festival in an artist's festival
+// history. A festival is listed once however many days the artist played:
+// BillingTier is the highest level stated on any of those days, DayDate the
+// first day, and Stage that day's stage.
 type ArtistFestivalListResponse struct {
 	FestivalListResponse
 	BillingTier string  `json:"billing_tier"`
@@ -121,19 +138,27 @@ type ArtistFestivalListResponse struct {
 	Stage       *string `json:"stage"`
 }
 
-// AddFestivalArtistRequest represents the data needed to add an artist to a festival
+// AddFestivalArtistRequest represents the data needed to add an act to one day
+// of a festival (DayDate nil: the day is not known). The act is either ArtistID
+// or, for a text-only act, ActName with an optional ActKind; both or neither is
+// refused. A nil Position means not given: the act goes to 0 when the festival's
+// lineup_order is "unknown", among the acts of its day by SetTime when it is
+// "set_time" and SetTime is given, else after the current last position.
 type AddFestivalArtistRequest struct {
-	ArtistID    uint    `json:"artist_id" validate:"required"`
+	ArtistID    uint    `json:"artist_id"`
+	ActName     string  `json:"act_name"`
+	ActKind     string  `json:"act_kind"`
 	BillingTier string  `json:"billing_tier"`
-	Position    int     `json:"position"`
+	Position    *int    `json:"position"`
 	DayDate     *string `json:"day_date"`
 	Stage       *string `json:"stage"`
 	SetTime     *string `json:"set_time"`
 	VenueID     *uint   `json:"venue_id"`
 }
 
-// UpdateFestivalArtistRequest represents the data that can be updated on a festival artist
-type UpdateFestivalArtistRequest struct {
+// UpdateLineupEntryRequest represents the data that can be updated on a
+// lineup row. Nil fields are left as they are.
+type UpdateLineupEntryRequest struct {
 	BillingTier *string `json:"billing_tier"`
 	Position    *int    `json:"position"`
 	DayDate     *string `json:"day_date"`
@@ -222,8 +247,8 @@ type FestivalServiceInterface interface {
 	DeleteFestival(festivalID uint) error
 	GetFestivalArtists(festivalID uint, dayDate *string) ([]*FestivalArtistResponse, error)
 	AddFestivalArtist(festivalID uint, req *AddFestivalArtistRequest) (*FestivalArtistResponse, error)
-	UpdateFestivalArtist(festivalID, artistID uint, req *UpdateFestivalArtistRequest) (*FestivalArtistResponse, error)
-	RemoveFestivalArtist(festivalID, artistID uint) error
+	UpdateLineupEntry(festivalID, entryID uint, req *UpdateLineupEntryRequest) (*FestivalArtistResponse, error)
+	RemoveLineupEntry(festivalID, entryID uint) error
 	GetFestivalVenues(festivalID uint) ([]*FestivalVenueResponse, error)
 	AddFestivalVenue(festivalID uint, req *AddFestivalVenueRequest) (*FestivalVenueResponse, error)
 	RemoveFestivalVenue(festivalID, venueID uint) error

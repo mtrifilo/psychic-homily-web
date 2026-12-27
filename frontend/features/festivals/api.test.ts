@@ -21,11 +21,8 @@ describe('festivalEndpoints', () => {
   it('builds lineup (artist) endpoints', () => {
     expect(festivalEndpoints.ARTISTS(1)).toBe(`${API_BASE_URL}/festivals/1/artists`)
     expect(festivalEndpoints.ADD_ARTIST(1)).toBe(`${API_BASE_URL}/festivals/1/artists`)
-    expect(festivalEndpoints.UPDATE_ARTIST(1, 7)).toBe(
-      `${API_BASE_URL}/festivals/1/artists/7`
-    )
-    expect(festivalEndpoints.REMOVE_ARTIST(1, 7)).toBe(
-      `${API_BASE_URL}/festivals/1/artists/7`
+    expect(festivalEndpoints.LINEUP_ENTRY(1, 7)).toBe(
+      `${API_BASE_URL}/festivals/1/lineup/7`
     )
   })
 

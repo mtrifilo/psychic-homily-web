@@ -20,7 +20,7 @@ it.
 **WFMU playlists** — artists, tracks, albums (→ releases), labels, years  
 **Show flyers** — artists (with the bill role the flyer STATES, if any), venue, date, city/state, advance + door price  
 **Tour announcements** — ALL shows listed; one show entry per date  
-**Festival lineups** — festival name, dates, artists with billing tiers, venue(s)
+**Festival lineups**: festival name, dates, artists in the source's order (a level only where the source states one; see [festival lineups](#festival-lineups)), venue(s)
 
 ### Multi-show extraction
 
@@ -57,7 +57,7 @@ Write `/tmp/ph-ingest.json`:
   {"entity_type": "release", "title": "Album Title", "release_type": "lp", "release_year": 2025, "artists": [{"name": "Artist Name"}]},
   {"entity_type": "venue", "name": "Venue Name", "city": "City", "state": "ST", "website": "https://..."},
   {"entity_type": "show", "event_date": "2026-04-15", "city": "Phoenix", "state": "AZ", "artists": [{"name": "Artist Name"}], "venues": [{"name": "Venue Name", "city": "Phoenix", "state": "AZ"}]},
-  {"entity_type": "festival", "name": "Fest Name 2026", "series_slug": "fest-name", "edition_year": 2026, "start_date": "2026-06-01", "end_date": "2026-06-03", "artists": [{"name": "Artist", "billing_tier": "headliner"}]}
+  {"entity_type": "festival", "name": "Fest Name 2026", "series_slug": "fest-name", "edition_year": 2026, "start_date": "2026-06-01", "end_date": "2026-06-03", "lineup_order": "source", "artists": [{"name": "Artist", "billing_tier": "headliner"}, {"name": "Second Act"}]}
 ]
 ```
 
@@ -68,7 +68,7 @@ Write `/tmp/ph-ingest.json`:
 **show**: `event_date`, `city`, `state`, `title`, `price`, `door_price`, `doors_at`, `music_at`, `ticket_url`, `artists`, `venues` — see [show prices](#show-prices) and [bill roles](#bill-roles). `doors_at`/`music_at` are venue-local wall clocks, and on THIS path only when the image LABELS which time it is. The venue-calendar transform path is looser, because a named source field states the role a rendered card does not: see the door/music rule in [venue-events.md](venue-events.md).  
 **release**: `title`, `release_type`, `release_year`, `artists`, `external_links`, `tags`  
 **label**: `name`, location fields, social fields, `founded_year`, `description`, `tags`, `artists` (inline roster — see [label-roster.md](label-roster.md))  
-**festival**: `name`, `series_slug`, `edition_year`, `start_date`, `end_date`, `city`, `state`, `artists`, `tags`
+**festival**: `name`, `series_slug`, `edition_year`, `start_date`, `end_date`, `city`, `state`, `lineup_order`, `artists`, `tags`; see [festival lineups](#festival-lineups)
 
 ### Show prices
 
@@ -98,8 +98,8 @@ no stated role as uncurated.
   "supporting", "openers:", "DJ set by".
 - `is_headliner: true` goes only with `set_type: "headliner"`, for an act the
   source calls the headliner.
-- Festival lineup `billing_tier` is a different field and a different question:
-  that one IS read off the poster's visual hierarchy.
+- Festival lineup `billing_tier` is a different field with its own vocabulary;
+  see [festival lineups](#festival-lineups).
 
 **Know what the API then does with an all-silent bill.** `resolveArtistRole`
 takes bill position 0 as the headliner when NO act on the bill names one
@@ -121,6 +121,90 @@ headliner-less show, and put the bands in the order the source lists them.
 
 The third act states no role, so it carries no `set_type` key.
 
+### Festival lineups
+
+`artists[].billing_tier` records the level the source states. Vocabulary:
+`headliner`, `not_stated`, `dj`, `host`.
+
+**A headliner is set only when one of these holds:**
+
+- the act is on the official poster's top line;
+- the act is on the separate top line of the festival's own lineup page;
+- the festival or press says the festival is "headlined by" the act, or that
+  the act is "headlining".
+
+An act listed first or in bold in a news post is not thereby a headliner, and
+type size states nothing: **never read a level off the poster's type sizes.**
+Use `dj` or `host` only when the source names the act as one ("DJ set",
+"hosted by"). **OMIT `billing_tier` for every other act**; the API records it
+as `not_stated`.
+
+**Everyone else goes in source order.** List the festival's `artists` in the
+order the poster or the festival's lineup page gives them and set
+`"lineup_order": "source"`; the CLI then stores each act's index in the array
+as its position. When no order is known, list the artists A to Z and set
+`"lineup_order": "unknown"` (the default).
+
+**Set times but no billing order:** when the source publishes a schedule and no
+poster or lineup-page order, list the artists day by day, earliest to latest
+within each day, each with its `day_date` and its start time as
+`"set_time": "HH:MM"` (24-hour), and set `"lineup_order": "set_time"`.
+Positions are stored the same way as for `source`, and stated headliners still
+come first. A set after midnight (before 06:00) keeps the day the source's
+schedule lists it under, and goes last in it.
+
+`lineup_order` and the positions apply only when the batch creates the festival.
+For a festival that already exists the CLI warns, keeps the festival's stored
+`lineup_order` and the positions of acts it already lists, and adds each new act
+after the current last act when the stored order is `source`. When it is
+`set_time`, a new act goes by its `day_date` and `set_time`: among the timed acts
+of that day (a stated headliner among the headliners), and the later acts move
+down. So give every act you add both, and no `position`. With no `set_time` it is
+listed last; with a `set_time` but no `day_date` it goes after every dated act,
+unless the festival lasts one day. Changing an act's `set_time` later does not
+move it. In a `source` lineup, an act the first run skipped as not found left its
+index in the array free, so that index is its position.
+
+```json
+{"entity_type": "festival", "name": "Fest Name 2026", "series_slug": "fest-name",
+ "edition_year": 2026, "start_date": "2026-06-01", "end_date": "2026-06-03",
+ "lineup_order": "source",
+ "artists": [{"name": "Top Line Act", "billing_tier": "headliner"},
+             {"name": "Second Line Act"},
+             {"name": "Third Line Act"},
+             {"name": "DJ Named On Poster", "billing_tier": "dj"}]}
+```
+
+**An act that played several days is listed once per day**, each entry with its
+own `"day_date": "YYYY-MM-DD"`. Set `day_date` only when the source says which
+day; omit it otherwise. Never list an act both with and without a day.
+
+**Non-music people are text rows: listed by name, with no artist page and no
+link.** Comedians, visual artists, speakers and the like go in the festival's
+`artists` in their place in the order, with `"text_only": true`:
+
+```json
+{"name": "Jane Doe", "text_only": true, "act_kind": "Comedy", "day_date": "2026-06-01"}
+```
+
+- `act_kind` is what the source calls the act, in the source's own words (often
+  its section heading). There is no fixed list. Omit it when the source states
+  none.
+- **Never add a top-level `artist` item for a text row**: that would create the
+  page the row exists to avoid. The CLI looks up no artist for it.
+- The source decides, for example with its own "Comedy" heading. When it does
+  not say, the person entering the edition decides; never guess from a name.
+- Everything else works as for a music act: day, order, stage, set time, and a
+  `billing_tier` only when stated. Two text rows with one name on one day are
+  refused.
+- **A text row does not replace a linked row.** When the act is already on the
+  lineup as an artist, remove that first (`festival unlink-artist`), or the
+  lineup lists the name twice.
+- Text rows are not in the festival's artist count, its graph, or the similar
+  festivals.
+- Which row an entry that is not one person gets (a superjam, a film) is not
+  settled: ask before listing one.
+
 ### Tag format
 
 ```json
@@ -137,8 +221,8 @@ CLI processes: labels → artists → releases → venues → festivals → show
 
 - Exact spelling from source; don't normalize artist names
 - Release types: `lp`, `ep`, `single`, `compilation`, `live`
-- Skip non-music: DJ interludes, commercials, trivia nights
-- Festival billing tiers: headliner, sub_headliner, mid_card, undercard, local, dj, host
+- Skip non-music: DJ interludes, commercials, trivia nights (a non-music person on a festival lineup is a [text row](#festival-lineups))
+- Festival billing tiers: `headliner`, `dj`, `host` only as [stated](#festival-lineups); omit the key otherwise (`not_stated`)
 
 ## Steps 3–5: Dry-run, confirm, fix-ups
 

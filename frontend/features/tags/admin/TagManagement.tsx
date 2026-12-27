@@ -63,7 +63,6 @@ import {
   canonicalTagCategory,
   getCategoryChipClasses,
   getCategoryLabel,
-  type TagCategory,
   type TagDetailResponse,
   type TagLinkPlatform,
 } from '../types'

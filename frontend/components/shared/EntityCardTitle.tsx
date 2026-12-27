@@ -29,6 +29,9 @@ export interface EntityCardTitleProps {
    *  Useful when the card's accessible label needs extra context (e.g.
    *  "Album Name (album)"). */
   ariaLabel?: string
+
+  /** Passed to the `<Link>` unchanged; omitted keeps Next's default. */
+  prefetch?: boolean
 }
 
 // The hover tone follows the size: text under the WCAG large-text threshold
@@ -58,12 +61,14 @@ export function EntityCardTitle({
   href,
   density = 'comfortable',
   ariaLabel,
+  prefetch,
 }: EntityCardTitleProps) {
   const headingClass = HEADING_CLASSES[density]
 
   return (
     <Link
       href={href}
+      prefetch={prefetch}
       className="block group"
       aria-label={ariaLabel ?? name}
     >

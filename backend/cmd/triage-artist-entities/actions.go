@@ -567,7 +567,7 @@ func (t *triage) remove(tx *gorm.DB, p *rowPlan, subject *catalogm.Artist) ([]st
 
 // split replaces the joined entity on every bill it is on with its acts, in
 // order, through ShowService.UpdateShowWithRelations, whose find-or-create
-// (FindOrCreateArtistTx) links an existing artist of the same name or creates
+// (FindOrCreateBillArtistTx) links an existing artist of the same name or creates
 // one; each act takes the joined entity's role. The joined entity is then
 // deleted through ArtistService.DeleteArtist.
 func (t *triage) split(tx *gorm.DB, p *rowPlan, subject *catalogm.Artist) ([]string, error) {
@@ -939,7 +939,7 @@ func refuseRealAct(tx *gorm.DB, a *catalogm.Artist) error {
 		a.Name, strings.Join(found, ", "))
 }
 
-// labeledCount is one COUNT(*) query reading the artist id as @id.
+// labeledCount is one counting query reading the artist id as @id.
 type labeledCount struct {
 	what  string
 	query string
@@ -953,7 +953,7 @@ var handMadeRelationships = labeledCount{"hand-made relationship(s)",
 var realActCounts = []labeledCount{
 	{"release credit(s)", "SELECT COUNT(*) FROM artist_releases WHERE artist_id = @id"},
 	{"label(s)", "SELECT COUNT(*) FROM artist_labels WHERE artist_id = @id"},
-	{"festival lineup(s)", "SELECT COUNT(*) FROM festival_artists WHERE artist_id = @id"},
+	{"festival lineup(s)", "SELECT COUNT(DISTINCT festival_id) FROM festival_artists WHERE artist_id = @id"},
 	{"matched radio play(s)", "SELECT COUNT(*) FROM radio_plays WHERE artist_id = @id"},
 	handMadeRelationships,
 	{"relationship vote(s)", "SELECT COUNT(*) FROM artist_relationship_votes WHERE source_artist_id = @id OR target_artist_id = @id"},
@@ -961,8 +961,8 @@ var realActCounts = []labeledCount{
 	{"follow(s)", "SELECT COUNT(*) FROM user_bookmarks WHERE entity_type = 'artist' AND entity_id = @id AND action = 'follow'"},
 	{"comment(s)", "SELECT COUNT(*) FROM comments WHERE entity_type = 'artist' AND entity_id = @id"},
 	{"description", "SELECT COUNT(*) FROM artists WHERE id = @id AND COALESCE(btrim(description), '') <> ''"},
-	// Imported from MusicBrainz and stored auto_derived, so the hand-made count
-	// does not see them.
+	// Imported from MusicBrainz, most of them computed-only (auto_derived), so
+	// the hand-made count does not see them; this counts every one.
 	{"band-membership edge(s)", "SELECT COUNT(*) FROM artist_relationships WHERE (source_artist_id = @id OR target_artist_id = @id) " +
 		"AND relationship_type IN ('" + catalogm.RelationshipTypeMemberOf + "', '" + catalogm.RelationshipTypeSideProject + "')"},
 }

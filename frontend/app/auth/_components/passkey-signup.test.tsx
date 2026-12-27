@@ -83,7 +83,13 @@ describe('PasskeySignupButton', () => {
   })
 
   // Stands in for the page, which owns the deadline in production.
-  function PasskeySignup({ versionsChanged }: { versionsChanged?: boolean }) {
+  function PasskeySignup({
+    versionsChanged,
+    promptingPage,
+  }: {
+    versionsChanged?: boolean
+    promptingPage?: string
+  }) {
     const requestDeadline = useSignupRequestDeadline(mockOnDeadlineExpire)
     return (
       <PasskeySignupButton
@@ -92,6 +98,7 @@ describe('PasskeySignupButton', () => {
         onAgeRefused={mockOnAgeRefused}
         requestDeadline={requestDeadline}
         versionsChanged={versionsChanged}
+        promptingPage={promptingPage}
       />
     )
   }
@@ -132,6 +139,24 @@ describe('PasskeySignupButton', () => {
       challenge_id: 'challenge-id',
     }),
   }
+
+  it('names the prompting page in the query of begin and finish, never in a body', async () => {
+    fetchMock.mockResolvedValueOnce(BEGIN_OK)
+    fetchMock.mockResolvedValueOnce({ json: async () => ({ success: false, message: 'no' }) })
+    renderWithProviders(<PasskeySignup promptingPage="/venues/the-room" />, {
+      queryClient: clientWithConsentVersions(),
+    })
+    await submitSignup()
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    expect(fetchMock.mock.calls.map(call => call[0])).toEqual([
+      'https://api-base.test/auth/passkey/signup/begin?returnTo=%2Fvenues%2Fthe-room',
+      'https://api-base.test/auth/passkey/signup/finish?returnTo=%2Fvenues%2Fthe-room',
+    ])
+    for (const [, init] of fetchMock.mock.calls) {
+      expect((init as { body: string }).body).not.toContain('the-room')
+    }
+  })
 
   it('hands the new session to the page: pending before finish, then complete', async () => {
     fetchMock.mockResolvedValueOnce(BEGIN_OK)

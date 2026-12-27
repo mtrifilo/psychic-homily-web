@@ -2,22 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { EntityCardTitle } from './EntityCardTitle'
 
-// Mock next/link so the test environment doesn't need the Next router.
-vi.mock('next/link', () => ({
-  default: ({
-    href,
-    children,
-    ...props
-  }: {
-    href: string
-    children: React.ReactNode
-    [key: string]: unknown
-  }) => (
-    <a href={href} {...props}>
-      {children}
-    </a>
-  ),
-}))
+vi.mock('next/link', () => import('@/test/mocks/nextLink'))
 
 describe('EntityCardTitle', () => {
   it('renders the name as a heading inside a link', () => {
@@ -145,5 +130,19 @@ describe('EntityCardTitle', () => {
     const expandedLink = screen.getByRole('link')
     expect(expandedLink.className).toContain('block')
     expect(expandedLink.className).toContain('group')
+  })
+})
+
+describe('EntityCardTitle prefetch', () => {
+  it('passes prefetch to the link', () => {
+    render(<EntityCardTitle name="The National" href="/artists/the-national" prefetch />)
+
+    expect(screen.getByRole('link')).toHaveAttribute('data-prefetch', 'true')
+  })
+
+  it("leaves prefetch unset by default, keeping Next's default", () => {
+    render(<EntityCardTitle name="The National" href="/artists/the-national" />)
+
+    expect(screen.getByRole('link')).toHaveAttribute('data-prefetch', 'default')
   })
 })

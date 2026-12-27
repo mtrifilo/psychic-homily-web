@@ -20,8 +20,9 @@ func TestFindOrCreateAppleUser_UnstorableEmailClaimIsRefusedWithoutQuerying(t *t
 	db, queries := testutil.CountQueries(testutil.UnavailableDB(t))
 	svc := &AppleAuthService{db: db, config: &config.Config{}, keys: make(map[string]*rsa.PublicKey)}
 	findOrCreate := func(email string) (*authm.User, error) {
-		return svc.FindOrCreateAppleUser(appleClaims("apple-sub-unstorable", email), "", "",
+		user, _, err := svc.FindOrCreateAppleUser(appleClaims("apple-sub-unstorable", email), "", "",
 			signupconsent.CurrentOAuthSignupConsent())
+		return user, err
 	}
 
 	for name, claim := range providerclaim.UnstorableEmails {
@@ -55,7 +56,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_UnstorableEmai
 		s.Run(name, func() {
 			usersBefore, identitiesBefore := s.countRows(&authm.User{}), s.countRows(&authm.OAuthAccount{})
 
-			user, err := s.newService().FindOrCreateAppleUser(appleClaims("apple-sub-unstorable-pg", claim), "", "",
+			user, _, err := s.newService().FindOrCreateAppleUser(appleClaims("apple-sub-unstorable-pg", claim), "", "",
 				signupconsent.CurrentOAuthSignupConsent())
 
 			s.Nil(user)

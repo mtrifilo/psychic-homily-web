@@ -334,6 +334,7 @@ func TestCompare_FestivalNonPtrInt(t *testing.T) {
 		StartDate:   "2025-06-01",
 		EndDate:     "2025-06-03",
 		Status:      "draft",
+		LineupOrder: "unknown",
 	}
 	updated := &contracts.FestivalDetailResponse{
 		Name:        "Fest",       // unchanged
@@ -342,6 +343,7 @@ func TestCompare_FestivalNonPtrInt(t *testing.T) {
 		StartDate:   "2026-06-01", // changed
 		EndDate:     "2025-06-03", // unchanged
 		Status:      "published",  // changed
+		LineupOrder: "source",     // changed
 	}
 
 	got := Compare(old, updated, FestivalFields)
@@ -349,6 +351,7 @@ func TestCompare_FestivalNonPtrInt(t *testing.T) {
 		{Field: "edition_year", OldValue: 2025, NewValue: 2026},
 		{Field: "start_date", OldValue: "2025-06-01", NewValue: "2026-06-01"},
 		{Field: "status", OldValue: "draft", NewValue: "published"},
+		{Field: "lineup_order", OldValue: "unknown", NewValue: "source"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("festival diff mismatch:\n got=%#v\nwant=%#v", got, want)

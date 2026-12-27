@@ -25,6 +25,7 @@ import {
   webcalUrl,
 } from '@/lib/utils/calendarFeedUrls'
 import { cn } from '@/lib/utils'
+import { visitorActionAttr } from '@/lib/analytics/visitorActions'
 import {
   CALENDAR_LINK_TEXT_CLASS,
   CALENDAR_SURFACE_PROPS,
@@ -133,6 +134,7 @@ function ComputerSteps({ device }: { device: CalendarDevice }) {
               <Button asChild variant="outline" size="sm" className="self-start">
                 <a
                   href={GOOGLE_CALENDAR_ADD_BY_URL_PAGE}
+                  {...visitorActionAttr('calendar_add')}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
@@ -349,6 +351,7 @@ function OtherCalendars({
           <a
             href={href}
             className={cn(CALENDAR_LINK_TEXT_CLASS, PRIVATE_LINK_CLASS)}
+            {...visitorActionAttr('calendar_add')}
             {...(newTab ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
           >
             {label}
@@ -463,6 +466,7 @@ function IphoneSteps({ device }: { device: CalendarDevice }) {
               href={webcalUrl(link.feedUrl)}
               icon={ExternalLink}
               handlesLink
+              visitorAction="calendar_add"
             >
               {PANEL_COPY.rowApple}
             </PanelRowLink>

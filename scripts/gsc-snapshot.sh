@@ -473,6 +473,8 @@ echo "gsc-snapshot: querying ${SINCE} → ${UNTIL} for ${SITE} ..." >&2
 
 search_query "$WORK_DIR/totals.json"     ''                  1
 search_query "$WORK_DIR/daily.json"      '["date"]'          "$DAY_LIMIT"
+# Search Console has three device types, so a day has at most three rows.
+search_query "$WORK_DIR/daily-device.json" '["date","device"]' "$((DAY_LIMIT * 3))"
 search_query "$WORK_DIR/queries.json"    '["query"]'         "$QUERY_FETCH_LIMIT"
 search_query "$WORK_DIR/query-page.json" '["query","page"]'  "$QUERY_FETCH_LIMIT"
 search_query "$WORK_DIR/pages.json"      '["page"]'          "$PAGE_FETCH_LIMIT"
@@ -720,6 +722,26 @@ render_metric_table() {
   ' "$1"
 }
 
+# render_mobile_daily <device-file> <daily-file>
+#
+# The MOBILE rows of a date+device response, one row per day the daily series
+# serves. The API sends no row for a device nobody used that day, so a served
+# day without a mobile row is a zero only when the day has another device's row
+# or no impressions at all; otherwise the breakdown lacks the day and it is
+# left out.
+render_mobile_daily() {
+  jq -r --slurpfile daily "$2" '
+    (.rows // []) as $rows
+    | [($daily[0].rows // [])[]
+        | .keys[0] as $day
+        | [$rows[] | select(.keys[0] == $day)] as $of_day
+        | select(($of_day | length) > 0 or .impressions == 0)
+        | ([$of_day[] | select(.keys[1] == "MOBILE")] | first // {clicks: 0, impressions: 0}) as $mobile
+        | "| \($day) | \($mobile.clicks) | \($mobile.impressions) |"]
+    | if length == 0 then "| _no data in this window_ | | |" else .[] end
+  ' "$1"
+}
+
 # render_breadth_week <file> <daily-file> <monday> <sunday>
 #
 # One week's breadth subsection: a totals line and the family table. A week
@@ -950,6 +972,8 @@ export STRIP_RE
 
 TBL_DAILY="$(render_metric_table "$WORK_DIR/daily.json" '(.keys[0] | esc)')" \
   || die "failed to render the daily series"
+TBL_DAILY_MOBILE="$(render_mobile_daily "$WORK_DIR/daily-device.json" "$WORK_DIR/daily.json")" \
+  || die "failed to render the mobile daily series"
 
 TBL_QUERIES="$(render_metric_table "$WORK_DIR/queries.json" '(.keys[0] | code)' "$QUERY_TABLE_LIMIT" ranked)" \
   || die "failed to render the top-queries table"
@@ -1031,7 +1055,8 @@ DOC_PATH="$WORK_DIR/$DOC_NAME"
 # scripts/growth-read.sh reads these template lines back from every capture on
 # disk: the Window line, the Headline totals line, the "## Daily series"
 # heading and its rows, including the em dash metrics() prints for a CTR or
-# position with no impressions. Editing any of them makes earlier captures
+# position with no impressions, and the "## Daily series, mobile" heading and
+# its rows. Editing any of them makes earlier captures
 # read as "not read" there; scripts/testdata/growth-read/ holds a capture from
 # this template that its self-test must keep reading.
 
@@ -1115,6 +1140,16 @@ ${COVERAGE_LINE}
 | Date | Clicks | Impressions | CTR | Position |
 | --- | ---: | ---: | ---: | ---: |
 ${TBL_DAILY}
+
+## Daily series, mobile
+
+Phone searches only (device \`MOBILE\`; tablets are separate), the best
+measure of reach among people. A day missing here but present above was not
+in the device breakdown.
+
+| Date | Clicks | Impressions |
+| --- | ---: | ---: |
+${TBL_DAILY_MOBILE}
 
 ## Top queries (by clicks, then impressions — ${QUERY_SHOWN} of ${QUERY_ROW_COUNT} fetched rows)
 

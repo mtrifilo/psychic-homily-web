@@ -40,7 +40,7 @@ func TestGetProfileHandler_SessionRenewalDue(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			ctx := testhelpers.CtxWithSessionIssuedAt(&authm.User{ID: 1}, now.Add(-time.Hour), tc.issuedAt)
-			resp, err := profileHandlerFor(user).GetProfileHandler(ctx, &struct{}{})
+			resp, err := profileHandlerFor(user).GetProfileHandler(ctx, &GetProfileRequest{})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -57,7 +57,7 @@ func TestGetProfileHandler_APITokenIsNeverDueForRenewal(t *testing.T) {
 	user := &authm.User{ID: 1, Email: strPtr("test@example.com")}
 	ctx := context.WithValue(testhelpers.CtxWithUser(&authm.User{ID: 1}),
 		middleware.SessionIssuedAtContextKey, time.Now().Add(-20*24*time.Hour))
-	resp, err := profileHandlerFor(user).GetProfileHandler(ctx, &struct{}{})
+	resp, err := profileHandlerFor(user).GetProfileHandler(ctx, &GetProfileRequest{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

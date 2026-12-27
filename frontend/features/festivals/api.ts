@@ -25,10 +25,9 @@ export const festivalEndpoints = {
     `${API_BASE_URL}/festivals/${festivalId}/artists`,
   ADD_ARTIST: (festivalId: string | number) =>
     `${API_BASE_URL}/festivals/${festivalId}/artists`,
-  UPDATE_ARTIST: (festivalId: string | number, artistId: string | number) =>
-    `${API_BASE_URL}/festivals/${festivalId}/artists/${artistId}`,
-  REMOVE_ARTIST: (festivalId: string | number, artistId: string | number) =>
-    `${API_BASE_URL}/festivals/${festivalId}/artists/${artistId}`,
+  /** One lineup entry (FestivalArtist.id), for PUT and DELETE. */
+  LINEUP_ENTRY: (festivalId: string | number, entryId: string | number) =>
+    `${API_BASE_URL}/festivals/${festivalId}/lineup/${entryId}`,
   VENUES: (festivalId: string | number) =>
     `${API_BASE_URL}/festivals/${festivalId}/venues`,
   ADD_VENUE: (festivalId: string | number) =>

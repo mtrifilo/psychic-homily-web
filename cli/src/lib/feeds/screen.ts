@@ -6,6 +6,7 @@
  */
 import { printable } from "../radio";
 import { readEventDate } from "../showTimes";
+import { storedEventsMovedTo, type StoredEvent } from "./eventList";
 import type { FeedEvent } from "./types";
 
 /**
@@ -37,6 +38,11 @@ export interface DroppedCounts {
 export interface Screened {
   /** The events the content hash covers, in feed order. */
   upcoming: FeedEvent[];
+  /**
+   * The events dropped as other_room that would otherwise be upcoming, in
+   * feed order: where a listed room's events go when the feed renames it.
+   */
+  otherRoomUpcoming: FeedEvent[];
   dropped: DroppedCounts;
   /** The room and dates checks, in that order. */
   checks: CheckResult[];
@@ -61,16 +67,23 @@ export function roomKey(room: string | undefined): string {
 
 /**
  * Keep the recipe's rooms: every listed room is this venue, and every other
- * room is dropped. With no room_name, a feed that files events under more than
- * one room fails: the script cannot tell which room is this venue.
+ * room is dropped; this check passes, and roomMoveCheck fails it once the
+ * stored event list shows a dropped room holds this venue's events. With no
+ * room_name, a feed that files events under more than one room fails: the
+ * script cannot tell which room is this venue.
  */
-function filterRoom(events: FeedEvent[], roomNames: string[] | undefined): { kept: FeedEvent[]; check: CheckResult } {
+function filterRoom(
+  events: FeedEvent[],
+  roomNames: string[] | undefined,
+): { kept: FeedEvent[]; otherRoom: FeedEvent[]; check: CheckResult } {
   if (roomNames !== undefined) {
     const keys = new Set(roomNames.map(roomKey));
     const kept = events.filter((e) => keys.has(roomKey(e.room)));
+    const otherRoom = events.filter((e) => !keys.has(roomKey(e.room)));
     if (roomNames.length === 1) {
       return {
         kept,
+        otherRoom,
         check: { name: "room", passed: true, measured: `${kept.length} of ${events.length} events are in room "${roomNames[0]}"` },
       };
     }
@@ -79,9 +92,10 @@ function filterRoom(events: FeedEvent[], roomNames: string[] | undefined): { kep
     // count of dropped events naming no room. A listed room the feed renamed,
     // or stopped naming, then shows as a low count next to where its events went.
     const inRoom = (name: string) => kept.filter((e) => roomKey(e.room) === roomKey(name)).length;
-    const droppedNote = describeDropped(events.filter((e) => !keys.has(roomKey(e.room))));
+    const droppedNote = describeDropped(otherRoom);
     return {
       kept,
+      otherRoom,
       check: {
         name: "room",
         passed: true,
@@ -94,7 +108,7 @@ function filterRoom(events: FeedEvent[], roomNames: string[] | undefined): { kep
   if (rooms.length === 0) measured = "no room named in the feed";
   else if (rooms.length === 1) measured = "one room in the feed";
   else measured = `the feed names ${rooms.length} rooms (${rooms.slice(0, 5).join(", ")}); set fetch_config.room_name to this venue's room or list of rooms`;
-  return { kept: events, check: { name: "room", passed: rooms.length <= 1, measured } };
+  return { kept: events, otherRoom: [], check: { name: "room", passed: rooms.length <= 1, measured } };
 }
 
 /** "; dropped rooms: side stage (4), patio (1); 2 dropped events name no room", or "" when nothing was dropped. */
@@ -135,16 +149,18 @@ export function screenEvents(events: FeedEvent[], roomNames: string[] | undefine
   let past = 0;
   let farFuture = 0;
   for (const e of room.kept) {
-    if (e.date === null) undated++;
-    else if (readEventDate(e.date, zone)?.kind !== "day") unreadable.push(e);
-    else if (e.date < window.today) past++;
-    else if (e.date >= window.boundDay) farFuture++;
+    const when = dateClass(e, zone, window);
+    if (when === "undated") undated++;
+    else if (when === "unreadable") unreadable.push(e);
+    else if (when === "past") past++;
+    else if (when === "far future") farFuture++;
     else upcoming.push(e);
   }
   const dated = room.kept.length - undated;
 
   return {
     upcoming,
+    otherRoomUpcoming: room.otherRoom.filter((e) => dateClass(e, zone, window) === "upcoming"),
     dropped: {
       feed_excluded: events.length - listed.length,
       other_room: listed.length - room.kept.length,
@@ -164,6 +180,71 @@ export function screenEvents(events: FeedEvent[], roomNames: string[] | undefine
       },
     ],
   };
+}
+
+/** Where an event's date falls against the run's window. */
+function dateClass(e: FeedEvent, zone: string, window: DateWindow): "undated" | "unreadable" | "past" | "far future" | "upcoming" {
+  if (e.date === null) return "undated";
+  if (readEventDate(e.date, zone)?.kind !== "day") return "unreadable";
+  if (e.date < window.today) return "past";
+  if (e.date >= window.boundDay) return "far future";
+  return "upcoming";
+}
+
+/**
+ * The room check, failed when listing a dropped room would bring back stored
+ * events the kept rooms no longer hold (storedEventsMovedTo): the room is a
+ * listed room the feed renamed, or one it stopped naming, and those events
+ * have not gone.
+ * Each dropped room (events naming no room count as one) is tried on its own.
+ * A dropped room holding no stored event, such as another venue's room on a
+ * shared feed, never fails the check, nor does a listed room with no events.
+ */
+export function roomMoveCheck(
+  room: CheckResult,
+  upcoming: FeedEvent[],
+  otherRoomUpcoming: FeedEvent[],
+  stored: StoredEvent[],
+  today: string,
+): CheckResult {
+  if (stored.length === 0 || otherRoomUpcoming.length === 0) return room;
+  const byRoom = new Map<string, FeedEvent[]>();
+  for (const e of otherRoomUpcoming) byRoom.set(roomKey(e.room), [...(byRoom.get(roomKey(e.room)) ?? []), e]);
+  const moved: MovedTo[] = [];
+  for (const events of byRoom.values()) {
+    const count = storedEventsMovedTo(upcoming, events, stored, today).length;
+    if (count > 0) moved.push({ room: events[0].room, count });
+  }
+  if (moved.length === 0) return room;
+  // Each room is asked on its own, so per-room counts can overlap; the total asks once for every named room.
+  const namedTotal = storedEventsMovedTo(upcoming, otherRoomUpcoming.filter((e) => e.room), stored, today).length;
+  return { ...room, passed: false, measured: `${describeMoved(moved, namedTotal)}; ${room.measured}` };
+}
+
+/** A dropped room (undefined: events naming no room) and how many stored events it holds. */
+interface MovedTo {
+  room: string | undefined;
+  count: number;
+}
+
+/**
+ * '3 stored events now file under "Mohawk Inside", which room_name does not
+ * list', or with several rooms '4 stored events now file under rooms
+ * room_name does not list: "Mohawk Inside" (3), "Patio" (1)', then '2 stored
+ * events now name no room' when some do. namedTotal is the number of stored
+ * events the named rooms hold together.
+ */
+function describeMoved(moved: MovedTo[], namedTotal: number): string {
+  const events = (n: number) => `${n} stored event${n === 1 ? " now files" : "s now file"}`;
+  const named = moved.filter((m) => m.room).sort((a, b) => b.count - a.count);
+  const unnamed = moved.find((m) => !m.room);
+  const parts: string[] = [];
+  if (named.length === 1) parts.push(`${events(named[0].count)} under "${named[0].room}", which room_name does not list`);
+  else if (named.length > 1) {
+    parts.push(`${events(namedTotal)} under rooms room_name does not list: ${named.map((m) => `"${m.room}" (${m.count})`).join(", ")}`);
+  }
+  if (unnamed) parts.push(`${unnamed.count} stored event${unnamed.count === 1 ? " now names" : "s now name"} no room`);
+  return parts.join("; ");
 }
 
 /**

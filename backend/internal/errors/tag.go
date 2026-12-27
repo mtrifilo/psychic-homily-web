@@ -6,20 +6,21 @@ import (
 
 // Tag error codes
 const (
-	CodeTagNotFound           = "TAG_NOT_FOUND"
-	CodeTagExists             = "TAG_EXISTS"
-	CodeTagAliasExists        = "TAG_ALIAS_EXISTS"
-	CodeEntityTagExists       = "ENTITY_TAG_EXISTS"
-	CodeEntityTagNotFound     = "ENTITY_TAG_NOT_FOUND"
-	CodeTagCreationForbidden  = "TAG_CREATION_FORBIDDEN"
-	CodeTagCategoryAdminOnly  = "TAG_CATEGORY_ADMIN_ONLY"
-	CodeTagCategoryTierOnly   = "TAG_CATEGORY_TIER_ONLY"
-	CodeTagNameInvalid        = "TAG_NAME_INVALID"
-	CodeTagMergeInvalid       = "TAG_MERGE_INVALID"
-	CodeTagMergeAliasConflict = "TAG_MERGE_ALIAS_CONFLICT"
-	CodeTagHierarchyCycle     = "TAG_HIERARCHY_CYCLE"
-	CodeTagHierarchyNotGenre  = "TAG_HIERARCHY_NOT_GENRE"
-	CodeTagBulkActionInvalid  = "TAG_BULK_ACTION_INVALID"
+	CodeTagNotFound              = "TAG_NOT_FOUND"
+	CodeTagExists                = "TAG_EXISTS"
+	CodeTagAliasExists           = "TAG_ALIAS_EXISTS"
+	CodeEntityTagExists          = "ENTITY_TAG_EXISTS"
+	CodeEntityTagNotFound        = "ENTITY_TAG_NOT_FOUND"
+	CodeEntityTagRemoveForbidden = "ENTITY_TAG_REMOVE_FORBIDDEN"
+	CodeTagCreationForbidden     = "TAG_CREATION_FORBIDDEN"
+	CodeTagCategoryAdminOnly     = "TAG_CATEGORY_ADMIN_ONLY"
+	CodeTagCategoryTierOnly      = "TAG_CATEGORY_TIER_ONLY"
+	CodeTagNameInvalid           = "TAG_NAME_INVALID"
+	CodeTagMergeInvalid          = "TAG_MERGE_INVALID"
+	CodeTagMergeAliasConflict    = "TAG_MERGE_ALIAS_CONFLICT"
+	CodeTagHierarchyCycle        = "TAG_HIERARCHY_CYCLE"
+	CodeTagHierarchyNotGenre     = "TAG_HIERARCHY_NOT_GENRE"
+	CodeTagBulkActionInvalid     = "TAG_BULK_ACTION_INVALID"
 )
 
 // TagError represents a tag-related error with additional context.
@@ -87,6 +88,21 @@ func ErrEntityTagNotFound(tagID uint, entityType string, entityID uint) *TagErro
 	return &TagError{
 		Code:    CodeEntityTagNotFound,
 		Message: fmt.Sprintf("Tag %d not applied to %s %d", tagID, entityType, entityID),
+	}
+}
+
+// ErrEntityTagRemoveForbidden is returned when the ownership rule refuses a
+// caller removing a tag from an entity. Tier-gated categories refuse with
+// ErrTagCategoryTierOnly instead. onCollection is whether the entity is a
+// collection, whose creator the rule also admits.
+func ErrEntityTagRemoveForbidden(onCollection bool) *TagError {
+	message := "Only the person who added this tag or an admin can remove it."
+	if onCollection {
+		message = "Only the person who added this tag, the collection's creator or an admin can remove it."
+	}
+	return &TagError{
+		Code:    CodeEntityTagRemoveForbidden,
+		Message: message,
 	}
 }
 

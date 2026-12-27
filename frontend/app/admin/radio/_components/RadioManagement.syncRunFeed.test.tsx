@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { render, screen, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type {
   RadioStationListItem,
@@ -37,7 +37,9 @@ function makeRun(overrides: Partial<RadioSyncRun> = {}): RadioSyncRun {
     status: 'success',
     episodes_found: 0,
     episodes_imported: 0,
+    episodes_created: 0,
     plays_imported: 0,
+    plays_created: 0,
     plays_matched: 0,
     plays_unmatched: 0,
     breaker_skipped: false,

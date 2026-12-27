@@ -8,6 +8,7 @@ import { Lock, Pencil } from 'lucide-react'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { useAutoDismissBanner } from '@/lib/hooks/common'
 import { fieldNotesEnabled } from '@/lib/featureSwitches'
+import { countVisitorAction } from '@/lib/analytics/visitorActions'
 import { SectionHeader } from '@/components/shared/SectionHeader'
 import { UserTierBadge } from './UserTierBadge'
 import { GetStartedChecklist } from './GetStartedChecklist'
@@ -21,6 +22,7 @@ import { ProfileStatsSidebar } from './ProfileStatsSidebar'
 import { UserFollowButton } from './UserFollowButton'
 import { usePublicProfile } from '@/features/auth'
 import { useUserPublicCollections } from '@/features/collections'
+import { getErrorStatus } from '@/lib/errors'
 
 function formatDate(dateString: string): string {
   return new Date(dateString).toLocaleDateString('en-US', {
@@ -68,6 +70,7 @@ function ShareButton({ username }: { username: string }) {
       await navigator.clipboard.writeText(
         `${window.location.origin}/users/${username}`
       )
+      countVisitorAction('share')
       showShareState('copied')
     } catch {
       // Clipboard unavailable (permissions / insecure context): say so
@@ -155,8 +158,7 @@ export function PublicProfile({ username }: PublicProfileProps) {
   }
 
   if (error) {
-    const apiError = error as { status?: number }
-    if (apiError.status === 404) {
+    if (getErrorStatus(error) === 404) {
       return (
         <div className="container max-w-6xl mx-auto px-4 py-12">
           <div className="text-center py-16">

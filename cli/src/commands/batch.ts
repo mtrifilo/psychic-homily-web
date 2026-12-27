@@ -326,13 +326,14 @@ async function processGroup(
     }
 
     case "festival": {
-      const { submitFestivals } = await import("./submit-festival");
+      const { submitFestivals, lineupErrorCount } = await import("./submit-festival");
       const results = await submitFestivals(
         items as unknown as Parameters<typeof submitFestivals>[0],
         env,
         confirm,
       );
       for (const r of results) {
+        groupResult.errors += lineupErrorCount(r);
         switch (r.action) {
           case "created":
             groupResult.created++;

@@ -50,7 +50,7 @@ export function ImportDropZone({
         const content = await file.text()
         setSelectedFile(file.name)
         onFileSelect(content, file.name)
-      } catch (error) {
+      } catch {
         alert('Failed to read file')
       }
     },

@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react'
 import { usePathname } from 'next/navigation'
 import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isAuthPath } from '@/lib/auth-href'
+import { trackPersonPresence } from '@/lib/personPresence'
 import {
   SESSION_CHANGE_MUTATION_KEY,
   profileQueryOptions,
@@ -66,6 +67,10 @@ export function SessionRenewal() {
   const { mutate: renew } = useRenewSession()
   const sessionChanging = useIsMutating({ mutationKey: SESSION_CHANGE_MUTATION_KEY }) > 0
   const lastAttemptAt = useRef<number | null>(null)
+
+  // The poll above runs with nobody at the screen, and the profile read asks
+  // whether somebody has been.
+  useEffect(() => trackPersonPresence(), [])
 
   const onAuthSurface = pathname != null && isAuthPath(pathname)
   const due = profile?.session_renewal_due === true

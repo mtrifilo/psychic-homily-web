@@ -40,7 +40,7 @@ func (s *ReleaseService) CreateRelease(req *contracts.CreateReleaseRequest) (*co
 	var release *catalogm.Release
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var cerr error
-		release, cerr = createReleaseTx(tx, req, nil)
+		release, cerr = createReleaseTx(tx, req, catalogm.ConnectionFactSourceEditor, nil)
 		return cerr
 	})
 	if err != nil {

@@ -59,7 +59,11 @@ type memRunRow struct {
 	intervalSeconds int64
 	leaseSeconds    int64
 	failures        int
-	runCount        int
+	// failingSince mirrors failing_since: set by the failed completion that
+	// starts a streak (failures was 0), kept by later failures, cleared by a
+	// success, untouched by an interrupted cycle. Zero is NULL.
+	failingSince time.Time
+	runCount     int
 	// claims holds the time of every claim Claim granted, and completions the
 	// time of every cycle Complete recorded as completed (not interrupted), both
 	// oldest first. seedCompleted appends to neither.
@@ -193,7 +197,11 @@ func (s *memRunStore) Complete(_ context.Context, name string, token time.Time, 
 	if r.outcome == RunOutcomeSuccess {
 		r.successAt = r.completedAt
 		r.failures = 0
+		r.failingSince = time.Time{}
 	} else {
+		if r.failures == 0 {
+			r.failingSince = r.completedAt
+		}
 		r.failures++
 	}
 	s.finished.Add(1)
@@ -595,6 +603,7 @@ func TestFailedCycleStillSchedulesNextAttempt(t *testing.T) {
 	got := store.snapshot("failing-sweep")
 	assert.Equal(t, RunOutcomeError, got.outcome)
 	assert.Equal(t, 1, got.failures, "a failure must be counted for alerting")
+	assert.False(t, got.failingSince.IsZero(), "the first failure of a streak must stamp when it began")
 	assert.True(t, got.successAt.IsZero(), "a failure must not advance the last-success marker")
 	require.NotNil(t, got.rows)
 	assert.Equal(t, 7, *got.rows, "a partial cycle's row count is still worth recording")
@@ -623,6 +632,7 @@ func TestPanickingCycleIsRecordedAndLoopSurvives(t *testing.T) {
 	got := store.snapshot("panicking-sweep")
 	assert.Equal(t, RunOutcomePanic, got.outcome, "a panic must be distinguishable from a plain error")
 	assert.Equal(t, 1, got.failures)
+	assert.False(t, got.failingSince.IsZero(), "a panic is a failed cycle and starts a streak")
 }
 
 // TestStoreFailureFailsOpen: an unreachable run-state table must not stop the

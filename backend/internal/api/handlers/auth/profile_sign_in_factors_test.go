@@ -31,7 +31,7 @@ func TestGetProfileHandler_CarriesTheSignInFactors(t *testing.T) {
 		return contracts.SignInFactors{HasPassword: true, PasskeyCount: 2}, nil
 	})
 
-	resp, err := h.GetProfileHandler(testhelpers.CtxWithUser(&authm.User{ID: 7}), &struct{}{})
+	resp, err := h.GetProfileHandler(testhelpers.CtxWithUser(&authm.User{ID: 7}), &GetProfileRequest{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestGetProfileHandler_UserObjectNeverCarriesPasskeyCredentials(t *testing.T
 		return contracts.SignInFactors{PasskeyCount: 1}, nil
 	})
 
-	resp, err := h.GetProfileHandler(testhelpers.CtxWithUser(&authm.User{ID: 10}), &struct{}{})
+	resp, err := h.GetProfileHandler(testhelpers.CtxWithUser(&authm.User{ID: 10}), &GetProfileRequest{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestGetProfileHandler_ProviderOnlyAccountAnswersFalseAndZero(t *testing.T) 
 		return contracts.SignInFactors{}, nil
 	})
 
-	resp, err := h.GetProfileHandler(testhelpers.CtxWithUser(&authm.User{ID: 8}), &struct{}{})
+	resp, err := h.GetProfileHandler(testhelpers.CtxWithUser(&authm.User{ID: 8}), &GetProfileRequest{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestGetProfileHandler_FactorsFailureOmitsThemAndKeepsTheProfile(t *testing.
 		return contracts.SignInFactors{}, fmt.Errorf("count failed")
 	})
 
-	resp, err := h.GetProfileHandler(testhelpers.CtxWithUser(&authm.User{ID: 9}), &struct{}{})
+	resp, err := h.GetProfileHandler(testhelpers.CtxWithUser(&authm.User{ID: 9}), &GetProfileRequest{})
 	if err != nil {
 		t.Fatalf("a factors failure must not fail the profile: %v", err)
 	}
@@ -140,7 +140,7 @@ func TestGetProfileHandler_ProfileFailureNeverReadsFactors(t *testing.T) {
 		}
 	})
 
-	_, _ = h.GetProfileHandler(testhelpers.CtxWithUser(&authm.User{ID: 1}), &struct{}{})
+	_, _ = h.GetProfileHandler(testhelpers.CtxWithUser(&authm.User{ID: 1}), &GetProfileRequest{})
 	if called {
 		t.Error("the factors must not be read for a profile that failed")
 	}

@@ -47,6 +47,9 @@ STUB
 # the script reads through -w. A POST body is answered by its dimensions:
 #   ["date"]          one row per day of the range, ending at STUB_LAST_SERVED
 #                     when set
+#   ["date","device"] per day, a DESKTOP row of 6 impressions and a MOBILE row
+#                     of 1 click and 4 impressions; the day in STUB_DESKTOP_DAY
+#                     has no MOBILE row, the one in STUB_NO_DEVICE_DAY no row
 #   ["page"]          responses/pages_<start>_<end>_<startRow>.json when
 #                     present, else responses/generate_<start>_<end>_<startRow>
 #                     holding a row count of synthetic one-impression
@@ -79,12 +82,17 @@ else:
     dims = request.get("dimensions")
     start, end = request["startDate"], request["endDate"]
     start_row = request.get("startRow", 0)
-    if dims == ["date"]:
+    if dims in (["date"], ["date", "device"]):
         last = min(end, os.environ.get("STUB_LAST_SERVED") or end)
         day = datetime.date.fromisoformat(start)
         rows = []
         while str(day) <= last:
-            rows.append({"keys": [str(day)], "clicks": 1, "impressions": 10, "ctr": 0.1, "position": 5})
+            if dims == ["date"]:
+                rows.append({"keys": [str(day)], "clicks": 1, "impressions": 10, "ctr": 0.1, "position": 5})
+            elif str(day) != os.environ.get("STUB_NO_DEVICE_DAY"):
+                rows.append({"keys": [str(day), "DESKTOP"], "clicks": 0, "impressions": 6, "ctr": 0, "position": 5})
+                if str(day) != os.environ.get("STUB_DESKTOP_DAY"):
+                    rows.append({"keys": [str(day), "MOBILE"], "clicks": 1, "impressions": 4, "ctr": 0.25, "position": 5})
             day += datetime.timedelta(days=1)
         response = {"rows": rows}
     elif dims in (["page"], ["query", "page"]):
@@ -348,8 +356,18 @@ expect_line "### Week of 2026-10-05 (Monday 2026-10-05 to Sunday 2026-10-11)"
 expect_no_text "**Only "
 
 CASE="window holding no complete week"
+export STUB_DESKTOP_DAY=2026-10-02 STUB_NO_DEVICE_DAY=2026-10-03
 run 2026-10-01 2026-10-05
+unset STUB_DESKTOP_DAY STUB_NO_DEVICE_DAY
 expect_status 0
+# The mobile series: a day only desktop was shown on is a zero, and a day the
+# device breakdown lacks is left out, never a zero.
+mobile_rows="$(awk '/^## Daily series, mobile$/{on=1; next} /^## /{on=0} on && /^\| 20/' "$DOC")"
+[ "$mobile_rows" = "| 2026-10-01 | 1 | 4 |
+| 2026-10-02 | 0 | 0 |
+| 2026-10-04 | 1 | 4 |
+| 2026-10-05 | 1 | 4 |" ] || fail "mobile daily rows differ: $mobile_rows"
+expect_requests 1 '{"startDate":"2026-10-01","endDate":"2026-10-05","rowLimit":15,"dimensions":["date","device"]}'
 expect_line "_No complete Monday-to-Sunday week lies inside this window, so there is no breadth table._"
 expect_line "_No complete Monday-to-Sunday week lies inside this window, so there is no query-row split._"
 expect_no_text "### Week of"

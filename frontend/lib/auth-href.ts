@@ -360,6 +360,21 @@ export function buildGatedAuthHref(
 }
 
 /**
+ * A sign-up endpoint told which page prompted the sign-up, so the backend can
+ * count its kind (`signUpSource` in
+ * `backend/internal/api/handlers/auth/signup_steps.go`). It goes in the query,
+ * never the body: a backend that does not know the parameter ignores it there
+ * and refuses it in a body. Undefined when no page is known.
+ */
+export function withPromptingPage(
+  endpoint: string,
+  promptingPage: string | undefined
+): string {
+  if (promptingPage === undefined) return endpoint
+  return `${endpoint}?returnTo=${encodeURIComponent(promptingPage)}`
+}
+
+/**
  * Adds one parameter to an href `buildAuthHref` produced, which may or may not
  * already carry a query string. Every value passed here is a fixed token from
  * this module, so none needs encoding.

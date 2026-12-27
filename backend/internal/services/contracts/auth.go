@@ -263,11 +263,13 @@ type OAuthPendingLink struct {
 
 // OAuthLinkCompletion is a pending link finished by the mailbox proof: the
 // account the identity joined, the new session issued for it, and the
-// sanitised destination the sign-in named.
+// sanitised destination the sign-in named. EmailNewlyVerified is true only
+// when this proof is what verified the account's address.
 type OAuthLinkCompletion struct {
-	User     *authm.User
-	Token    string
-	ReturnTo string
+	User               *authm.User
+	Token              string
+	ReturnTo           string
+	EmailNewlyVerified bool
 }
 
 // ErrPasswordResetLinkSpent is the cause of every refusal of an emailed
@@ -306,7 +308,8 @@ type OtherSessionsSignOut struct {
 }
 
 // OAuthPendingSignup is a provider identity held for the "Create your
-// account" step, with the sanitised destination its sign-in named.
+// account" step, with the sanitised destination its sign-in named, or "" when
+// it named none.
 type OAuthPendingSignup struct {
 	Identity  OAuthIdentity
 	ReturnTo  string
@@ -523,7 +526,9 @@ type AppleAuthServiceInterface interface {
 	// with that typed AuthError (CodeTermsAcceptanceRequired or
 	// CodeAgeConfirmationRequired) and writes nothing. An email claim Postgres
 	// rejects as text is refused with CodeValidationFailed before any query.
-	FindOrCreateAppleUser(claims *AppleIdentityTokenClaims, firstName, lastName string, consent *OAuthSignupConsent) (*authm.User, error)
+	//
+	// created is true only when this call inserted the account.
+	FindOrCreateAppleUser(claims *AppleIdentityTokenClaims, firstName, lastName string, consent *OAuthSignupConsent) (user *authm.User, created bool, err error)
 	GenerateToken(user *authm.User) (string, error)
 }
 

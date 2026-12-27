@@ -299,9 +299,6 @@ func (h *AdminShowHandler) ApproveShowHandler(ctx context.Context, req *ApproveS
 		"request_id", requestID,
 	)
 
-	// Send Discord notification for show approval
-	h.discordService.NotifyShowApproved(show)
-
 	// Fire-and-forget: match notification filters for this newly approved show
 	if h.notificationFilterService != nil {
 		servicesshared.GoSafe(ctx, "notification_filter_match", func() {
@@ -592,6 +589,11 @@ func (h *AdminShowHandler) ImportShowConfirmHandler(ctx context.Context, req *Im
 		if boundErr, ok := apperrors.AsShowEventDateBeyondBound(err); ok {
 			return nil, shared.ShowEventDateBoundHTTPError(boundErr)
 		}
+		if dupErr, ok := apperrors.AsShowDuplicate(err); ok {
+			// The route is admin-only, and an admin may see every show.
+			return nil, shared.ShowDuplicateHTTPError(dupErr, dupErr.ShowID)
+		}
+		shared.ReportShowCreateFailure(ctx, err)
 		return nil, huma.Error422UnprocessableEntity(
 			fmt.Sprintf("Failed to import show (request_id: %s)", requestID),
 		)
@@ -953,7 +955,10 @@ func (h *AdminShowHandler) BulkImportConfirmHandler(ctx context.Context, req *Bu
 			message := "Failed to import show"
 			if boundErr, ok := apperrors.AsShowEventDateBeyondBound(err); ok {
 				message = boundErr.Message
+			} else if dupErr, ok := apperrors.AsShowDuplicate(err); ok {
+				message = dupErr.Message
 			}
+			shared.ReportShowCreateFailure(ctx, err)
 			results = append(results, BulkImportResult{
 				Success: false,
 				Error:   message,

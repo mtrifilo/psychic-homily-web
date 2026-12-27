@@ -37,6 +37,7 @@ import {
 import { registrationOptionsFrom } from '@/features/auth/passkeyOptions'
 import type { components } from '@/types/api'
 import { API_BASE_URL } from '@/lib/api-base'
+import { withPromptingPage } from '@/lib/auth-href'
 import { AuthErrorCode, isNotAllowedError } from '@/lib/errors'
 import {
   CONSENT_VERSIONS_UNAVAILABLE,
@@ -89,6 +90,8 @@ interface PasskeySignupButtonProps {
    * the generic message for its step. Owned by the page that owns the handoff.
    */
   requestDeadline: SignupRequestDeadline
+  /** The page that prompted this sign-up, when known. See withPromptingPage. */
+  promptingPage?: string
   className?: string
   /**
    * The form's latest read found consent versions other than this build's.
@@ -102,6 +105,7 @@ export function PasskeySignupButton({
   onHandoffChange,
   onAgeRefused,
   requestDeadline,
+  promptingPage,
   className,
   versionsChanged = false,
 }: PasskeySignupButtonProps) {
@@ -189,7 +193,7 @@ export function PasskeySignupButton({
       versions: ConsentVersions,
       signal: AbortSignal
     ): Promise<BeginSignupResponse> => {
-      const beginResponse = await fetch(`${API_BASE_URL}/auth/passkey/signup/begin`, {
+      const beginResponse = await fetch(withPromptingPage(`${API_BASE_URL}/auth/passkey/signup/begin`, promptingPage), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -242,7 +246,7 @@ export function PasskeySignupButton({
       onHandoffChange({ status: 'pending', email })
       claimed = true
       deadlineSignal = requestDeadline.arm()
-      const finishResponse = await fetch(`${API_BASE_URL}/auth/passkey/signup/finish`, {
+      const finishResponse = await fetch(withPromptingPage(`${API_BASE_URL}/auth/passkey/signup/finish`, promptingPage), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',

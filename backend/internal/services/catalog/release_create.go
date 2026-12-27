@@ -20,13 +20,18 @@ import (
 // (FindOrCreateReleaseByReleaseGroupMBID, PSY-1281) build releases identically —
 // one create funnel rather than two copies that drift (mirrors FindOrCreateArtistTx).
 //
+// source is the connection fact source the new release records in data_source
+// (editor for a person's create, musicbrainz for the importer). Every caller
+// names one; the foreign key on data_source refuses a name outside
+// connection_fact_sources.
+//
 // apply, when non-nil, sets fields on the new release before insert (e.g. stamp the
 // release-group MBID on the importer path); it must NOT change Title, since the slug
 // keys off it. Runs entirely on the caller's tx (atomic with the caller's work); the
 // slug's uniqueness is checked within that tx, so rows created earlier in the same tx
 // are seen — a deliberate change from the pre-refactor CreateRelease (which checked on
 // the base DB), matching the FindOrCreateArtistTx funnel.
-func createReleaseTx(tx *gorm.DB, req *contracts.CreateReleaseRequest, apply func(*catalogm.Release)) (*catalogm.Release, error) {
+func createReleaseTx(tx *gorm.DB, req *contracts.CreateReleaseRequest, source string, apply func(*catalogm.Release)) (*catalogm.Release, error) {
 	releaseType := catalogm.ReleaseType(req.ReleaseType)
 	if releaseType == "" {
 		releaseType = catalogm.ReleaseTypeLP
@@ -41,6 +46,7 @@ func createReleaseTx(tx *gorm.DB, req *contracts.CreateReleaseRequest, apply fun
 		ReleaseDate: req.ReleaseDate,
 		CoverArtURL: req.CoverArtURL,
 		Description: req.Description,
+		DataSource:  &source,
 	}
 	if apply != nil {
 		apply(release)
@@ -195,7 +201,7 @@ func FindOrCreateReleaseByReleaseGroupMBID(tx *gorm.DB, releaseGroupMBID string,
 	var release *catalogm.Release
 	createErr := tx.Transaction(func(itx *gorm.DB) error {
 		var cerr error
-		release, cerr = createReleaseTx(itx, req, func(r *catalogm.Release) {
+		release, cerr = createReleaseTx(itx, req, catalogm.ConnectionFactSourceMusicBrainz, func(r *catalogm.Release) {
 			r.MusicBrainzReleaseGroupID = &releaseGroupMBID
 		})
 		return cerr

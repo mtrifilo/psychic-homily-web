@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -130,56 +129,23 @@ func main() {
 	// survive the deploys and hold across replicas, and process-local alert state
 	// is the same mistake that caused the incident being monitored for.
 	//
-	// Fingerprint pins one issue per sweep per failure MODE, so a never-run sweep
-	// and a stalled one stay separable in Sentry and neither buries the other.
+	// Grouping and payload live in sweep_alerts.go, where a test reaches them.
 	servicesshared.SetOverdueHandler(func(loop servicesshared.OverdueLoop) {
-		sentry.WithScope(func(scope *sentry.Scope) {
-			mode := loop.FailureMode()
-			scope.SetLevel(sentry.LevelError)
-			scope.SetTag("service", loop.Name)
-			scope.SetTag("source", "sweep_health_check")
-			scope.SetTag("failure_mode", mode)
-			scope.SetFingerprint([]string{"background-sweep-overdue", loop.Name, mode})
-			scope.SetExtra("interval", loop.Interval().String())
-			scope.SetExtra("overdue_by", loop.Overdue().Round(time.Minute).String())
-			scope.SetExtra("last_outcome", loop.OutcomeLabel())
-			scope.SetExtra("consecutive_failures", loop.ConsecutiveFailures)
-			scope.SetExtra("run_count", loop.RunCount)
-			if loop.LastCompletedAt != nil {
-				scope.SetExtra("last_completed_at", loop.LastCompletedAt.UTC().Format(time.RFC3339))
-			}
-			if loop.LastSuccessAt != nil {
-				scope.SetExtra("last_success_at", loop.LastSuccessAt.UTC().Format(time.RFC3339))
-			}
-			if loop.LastRowsProcessed != nil {
-				scope.SetExtra("last_rows_processed", *loop.LastRowsProcessed)
-			}
-			if loop.LastError != nil {
-				scope.SetExtra("last_error", *loop.LastError)
-			}
-			sentry.CaptureException(errors.New(loop.Summary()))
-		})
-		// Flush before returning, so an alert raised moments before a kill — exactly
-		// when deploys break sweeps — is pushed rather than waiting on the deferred
-		// process-level Flush that only runs on a graceful shutdown.
-		//
-		// Its result is INFORMATIONAL and must NOT be treated as this event's
-		// delivery status. Flush drains the whole current batch — which on a live
-		// server also holds sampled transaction events from concurrent HTTP traffic
-		// — and reports whether that batch cleared in time, not whether this alert
-		// got through. Wiring it to the release path (an earlier attempt) meant an
-		// ordinary Sentry latency blip released the claim and re-reported every
-		// pass, ~96 events/day/sweep, for an event that had in fact been delivered:
-		// the exact flood this feature exists to prevent, triggered by something
-		// unrelated to the sweeps.
-		//
-		// So: flush to get the alert out promptly, log if the batch did not clear,
-		// and leave delivery-failure detection to the one signal that genuinely
-		// means this handler failed — a panic.
-		if !sentry.Flush(2*time.Second) && sentry.CurrentHub().Client() != nil {
-			log.Printf("sentry batch did not flush within 2s while reporting overdue sweep %q "+
-				"(the event is queued; delivery is not confirmed)", loop.Name)
-		}
+		captureOverdueLoop(sentry.CurrentHub(), loop)
+		flushSweepAlert("overdue", loop.Name)
+	})
+
+	// Escalate a background sweep that keeps running but fails every cycle. The
+	// overdue handler above cannot see it: a failed cycle still completes, so the
+	// sweep never reads as overdue. Throttled in the database
+	// (last_failure_alert_at) for the same reasons as the overdue alert.
+	// A hub of its own with an empty scope, sharing only the client, so a scope
+	// another goroutine has pushed on the process hub can neither lend the alert
+	// tags or extras nor take its fingerprint. The process hub's base scope holds
+	// nothing the alert needs.
+	servicesshared.SetFailingHandler(func(loop servicesshared.FailingLoop) {
+		captureFailingLoop(sentry.NewHub(sentry.CurrentHub().Client(), sentry.NewScope()), loop)
+		flushSweepAlert("failing", loop.Name)
 	})
 
 	// Connect to database
@@ -193,10 +159,11 @@ func main() {
 	// handling. Neither side can see the other -- the worker count is a
 	// package constant and the ceiling is an env var -- so the comparison
 	// belongs here, where both are in scope.
-	backgroundWriteWorkers := servicesshared.AuditWriteWorkers + servicesshared.CalendarFeedReadWorkers
+	backgroundWriteWorkers := servicesshared.AuditWriteWorkers + servicesshared.CalendarFeedReadWorkers +
+		servicesshared.ActiveDayWriteWorkers + servicesshared.SignupStepWorkers + servicesshared.VisitorActionWorkers
 	if cfg.Database.MaxOpenConns <= backgroundWriteWorkers {
 		log.Printf("WARNING: DB_MAX_OPEN_CONNS=%d is not above the %d background-write workers "+
-			"(audit log and calendar feed reads); background writes can claim the whole pool and starve requests",
+			"(audit log, calendar feed reads, active days, sign-up step counts and visitor action counts); background writes can claim the whole pool and starve requests",
 			cfg.Database.MaxOpenConns, backgroundWriteWorkers)
 	}
 
@@ -387,14 +354,10 @@ func main() {
 		log.Printf("DISABLE_AUTO_PROMOTION=1: skipping auto-promotion scheduler startup")
 	}
 
-	// Start radio fetch service (background job for playlist ingestion, affinity, re-matching)
-	if os.Getenv("DISABLE_RADIO_FETCH") != "1" {
-		var radioFetchCtx context.Context
-		radioFetchCtx, radioFetchCancel = context.WithCancel(context.Background())
-		sc.RadioFetch.Start(radioFetchCtx)
-	} else {
-		log.Printf("DISABLE_RADIO_FETCH=1: skipping radio fetch service startup")
-	}
+	// Start radio fetch service (background job for playlist ingestion, affinity, re-matching),
+	// after closing the radio runs still running past their run type's age.
+	radioFetchCancel = startRadioFetch(os.Getenv, sc.Radio, sc.RadioFetch.Start, slog.Default(),
+		reportInterruptedRadioRunCloseFailure)
 
 	// Start relationship derivation service (background job for shared_bills + shared_label)
 	if os.Getenv("DISABLE_RELATIONSHIP_DERIVATION") != "1" {
@@ -690,9 +653,12 @@ func main() {
 	}
 
 	// Start sweep health check (PSY-1612: reports background loops that have
-	// stopped running). Default ON — this is the monitoring that would have caught
-	// PSY-1606's seven silently-dead sweeps in days instead of weeks, so it should
-	// require a deliberate act to switch off, never an omission.
+	// stopped running, and loops that keep running but fail 10 runs in a row or
+	// for 3 days, or for a loop that runs more often than hourly 10 runs in a
+	// row and for at least an hour, through the failing handler above). Default
+	// ON: this is the monitoring that would have caught seven silently-dead
+	// sweeps in days instead of weeks, so it should require a deliberate act to
+	// switch off, never an omission.
 	//
 	// It watches every loop started above that keeps run state: those with an
 	// interval of an hour or more, and the IndexNow pinger, the page refresh
@@ -794,6 +760,9 @@ func main() {
 		shutdownHTTP:                srv.Shutdown,
 		drainAuditWrites:            servicesshared.ShutdownAuditWrites,
 		drainCalendarFeedReadWrites: servicesshared.ShutdownCalendarFeedReadWrites,
+		drainActiveDayWrites:        servicesshared.ShutdownActiveDayWrites,
+		drainSignupStepWrites:       servicesshared.ShutdownSignupStepWrites,
+		drainVisitorActionWrites:    servicesshared.ShutdownVisitorActionWrites,
 		shutdownDiscord:             sc.Discord.Shutdown,
 	}
 	if err := shutdown.run(context.Background()); err != nil {

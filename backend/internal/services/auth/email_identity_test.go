@@ -26,7 +26,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_ExistingEmail_
 	s.Require().NoError(s.db.Create(existingUser).Error)
 
 	svc := s.newService()
-	user, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
+	user, _, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
 		Email:         "apple.case@example.com",
 		EmailVerified: true,
 		RegisteredClaims: jwt.RegisteredClaims{

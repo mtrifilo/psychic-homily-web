@@ -437,7 +437,6 @@ describe('FilterForm', () => {
   // ── Notification channels ──
 
   it('toggles email notification switch', async () => {
-    const user = userEvent.setup()
     renderWithProviders(
       <FilterForm open={true} onOpenChange={mockOnOpenChange} />
     )

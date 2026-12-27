@@ -196,7 +196,7 @@ func (h *EntityRequestHandler) AdminFulfillEntityRequestHandler(ctx context.Cont
 		if mapped := mapFulfillmentError(ferr); mapped != nil {
 			return nil, mapped
 		}
-		return nil, huma.Error500InternalServerError("Creating the entity failed: " + ferr.Error())
+		return nil, fulfillmentFaultHTTPError(ctx, "Creating the entity failed")
 	}
 
 	// Atomically claim the link. The conditional update matches only an

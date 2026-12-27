@@ -179,6 +179,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrain
 	_ = suite.createArtistWithMBID("X", "mbid-x")
 	result, err := suite.svc.DeriveMusicBrainzArtistRels(context.Background())
 	suite.Require().NoError(err)
+	suite.True(result.Skipped)
 	suite.Equal(int64(0), result.MemberOfUpserted)
 	suite.Equal(int64(0), result.SideProjectUpserted)
 }
@@ -315,8 +316,9 @@ func (f *failingMBRels) LookupArtistArtistRelations(_ context.Context, mbid stri
 	return f.ok[mbid], MBLookupReport{}, nil
 }
 
-// scriptedMBRels answers each MBID with a fixed report and error.
+// scriptedMBRels answers each MBID with fixed relations, report and error.
 type scriptedMBRels struct {
+	rels    map[string][]MBArtistRel
 	reports map[string]MBLookupReport
 	errs    map[string]error
 	calls   []string
@@ -330,7 +332,10 @@ func (f *scriptedMBRels) LookupArtistArtistRelationsOnce(ctx context.Context, mb
 
 func (f *scriptedMBRels) LookupArtistArtistRelations(_ context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error) {
 	f.calls = append(f.calls, mbid)
-	return nil, f.reports[mbid], f.errs[mbid]
+	if err := f.errs[mbid]; err != nil {
+		return nil, f.reports[mbid], err
+	}
+	return f.rels[mbid], f.reports[mbid], nil
 }
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrainzArtistRels_AggregatesDeclineReports() {
@@ -367,7 +372,7 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestDeriveMusicBrain
 		_ = suite.createArtistWithMBID(mbid, mbid)
 	}
 	client := &scriptedMBRels{errs: map[string]error{
-		"mbid-b": fmt.Errorf("%w: rate limited (HTTP 503)", ErrMBRetriesSuspended),
+		"mbid-b": fmt.Errorf("%w: %w: rate limited (HTTP 503)", ErrMBRetriesSuspended, ErrMBLookupDeclined),
 	}}
 	suite.svc.SetArtistRelsClient(client)
 

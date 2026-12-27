@@ -93,7 +93,7 @@ type Venue struct {
 	ID      *uint   `json:"id,omitempty"`
 	Name    *string `json:"name,omitempty"`
 	City    *string `json:"city,omitempty"`
-	State   *string `json:"state,omitempty"`
+	State   *string `json:"state,omitempty" maxLength:"10"`
 	Address *string `json:"address,omitempty"`
 }
 
@@ -106,7 +106,7 @@ type CreateShowRequestBody struct {
 	DoorsAt        *time.Time `json:"doors_at,omitempty" doc:"When doors open (RFC3339)"`
 	MusicAt        *time.Time `json:"music_at,omitempty" doc:"When the first set starts (RFC3339)"`
 	City           string     `json:"city" doc:"City where the show takes place"`
-	State          string     `json:"state" doc:"State where the show takes place"`
+	State          string     `json:"state" doc:"State where the show takes place" maxLength:"10"`
 	Price          *float64   `json:"price,omitempty" doc:"Ticket price (advance price when a door price is also given)"`
 	DoorPrice      *float64   `json:"door_price,omitempty" doc:"Price at the door"`
 	AgeRequirement *string    `json:"age_requirement,omitempty" doc:"Age requirement (e.g., '21+', 'All Ages')"`
@@ -503,7 +503,7 @@ type UpdateShowRequest struct {
 		DoorsAt        shared.NullableInput[time.Time] `json:"doors_at,omitempty" required:"false" doc:"When doors open (RFC3339). Null clears it."`
 		MusicAt        shared.NullableInput[time.Time] `json:"music_at,omitempty" required:"false" doc:"When the first set starts (RFC3339). Null clears it."`
 		City           *string                         `json:"city,omitempty" doc:"City where the show takes place"`
-		State          *string                         `json:"state,omitempty" doc:"State where the show takes place"`
+		State          *string                         `json:"state,omitempty" doc:"State where the show takes place" maxLength:"10"`
 		Price          shared.NullableInput[float64]   `json:"price,omitempty" required:"false" doc:"Ticket price (advance price when a door price is also set). Null clears it."`
 		DoorPrice      shared.NullableInput[float64]   `json:"door_price,omitempty" required:"false" doc:"Price at the door. Null clears it."`
 		AgeRequirement *string                         `json:"age_requirement,omitempty" doc:"Age requirement"`
@@ -645,6 +645,16 @@ func (h *ShowHandler) CreateShowHandler(ctx context.Context, req *CreateShowRequ
 		)
 		return nil, shared.ShowEventDateBoundHTTPError(boundErr)
 	}
+	if dupErr, ok := apperrors.AsShowDuplicate(err); ok {
+		logger.FromContext(ctx).Info("show_create_refused_duplicate",
+			"error", err.Error(),
+			"existing_show_id", dupErr.ShowID,
+			"request_id", requestID,
+		)
+		if refusal := h.duplicateRefusalFor(ctx, dupErr); refusal != nil {
+			return nil, refusal
+		}
+	}
 	if err != nil {
 		showErr := apperrors.ErrShowCreateFailed(err)
 		logger.FromContext(ctx).Error("show_create_failed",
@@ -652,9 +662,16 @@ func (h *ShowHandler) CreateShowHandler(ctx context.Context, req *CreateShowRequ
 			"error_code", showErr.Code,
 			"request_id", requestID,
 		)
-		return nil, huma.Error422UnprocessableEntity(
-			fmt.Sprintf("%s [%s] (request_id: %s)", showErr.Message, showErr.Code, requestID),
-		)
+		shared.ReportShowCreateFailure(ctx, err)
+		// One body for every cause. A more exact one for a caller's mistake would
+		// show whether the hidden-duplicate check passed, since that check runs
+		// first.
+		message := fmt.Sprintf("%s [%s] (request_id: %s)", showErr.Message, showErr.Code, requestID)
+		return nil, huma.Error422UnprocessableEntity(message, &huma.ErrorDetail{
+			Message:  message,
+			Location: "body",
+			Value:    map[string]any{"code": showErr.Code},
+		})
 	}
 
 	// Only a show a person submits through a session is announced on Discord
@@ -680,6 +697,23 @@ func (h *ShowHandler) CreateShowHandler(ctx context.Context, req *CreateShowRequ
 	return &CreateShowResponse{Body: *show}, nil
 }
 
+// duplicateRefusalFor returns the duplicate refusal for the caller, or nil when
+// the caller may not be told of one: the existing show is hidden from them, or
+// it was not found, so there is nothing to check. An admin sees every
+// show, so an admin is always told.
+//
+// The rule is the one for every hidden show: it answers like a show that does
+// not exist. Here that means the generic create failure, which a create also
+// gets for other reasons.
+func (h *ShowHandler) duplicateRefusalFor(ctx context.Context, dupErr *apperrors.ShowError) error {
+	viewer := middleware.GetShowViewerFromContext(ctx)
+	if viewer.IsAdmin ||
+		dupErr.ShowID != 0 && shared.ShowSubResourceVisible(h.showVisibility, dupErr.ShowID, viewer) {
+		return shared.ShowDuplicateHTTPError(dupErr, dupErr.ShowID)
+	}
+	return nil
+}
+
 // announceAndAutoSaveSubmittedShow posts the new show, and any unverified venue
 // the submission created, to Discord, then saves the show to the submitter's
 // list. A failed save is logged and does not fail the request: the show exists.
@@ -692,7 +726,7 @@ func (h *ShowHandler) announceAndAutoSaveSubmittedShow(ctx context.Context, show
 		}
 	}
 
-	if err := h.savedShowService.SaveShow(submitterID, show.ID); err != nil {
+	if err := h.savedShowService.SaveSubmittedShow(submitterID, show.ID); err != nil {
 		logger.FromContext(ctx).Warn("show_auto_save_failed",
 			"show_id", show.ID,
 			"user_id", submitterID,
@@ -1335,7 +1369,7 @@ type UnpublishShowResponse struct {
 }
 
 // UnpublishShowHandler handles POST /shows/{show_id}/unpublish
-// Changes an approved show's status back to pending.
+// Changes an approved show's status to private.
 // Only the submitter or an admin can unpublish a show.
 func (h *ShowHandler) UnpublishShowHandler(ctx context.Context, req *UnpublishShowRequest) (*UnpublishShowResponse, error) {
 	requestID := logger.GetRequestID(ctx)
@@ -1398,9 +1432,6 @@ func (h *ShowHandler) UnpublishShowHandler(ctx context.Context, req *UnpublishSh
 		"user_id", user.ID,
 		"request_id", requestID,
 	)
-
-	// Send Discord notification for status change
-	h.discordService.NotifyShowStatusChange(show.Title, show.ID, "approved", "pending")
 
 	return &UnpublishShowResponse{Body: *show}, nil
 }
@@ -1479,9 +1510,6 @@ func (h *ShowHandler) MakePrivateShowHandler(ctx context.Context, req *MakePriva
 		"user_id", user.ID,
 		"request_id", requestID,
 	)
-
-	// Send Discord notification for status change
-	h.discordService.NotifyShowStatusChange(show.Title, show.ID, "pending", "private")
 
 	return &MakePrivateShowResponse{Body: *show}, nil
 }
@@ -1563,9 +1591,6 @@ func (h *ShowHandler) PublishShowHandler(ctx context.Context, req *PublishShowRe
 		"user_id", user.ID,
 		"request_id", requestID,
 	)
-
-	// Send Discord notification for status change
-	h.discordService.NotifyShowStatusChange(show.Title, show.ID, "private", show.Status)
 
 	return &PublishShowResponse{Body: *show}, nil
 }
@@ -1952,4 +1977,75 @@ func (h *ShowHandler) GetMySubmissionsHandler(ctx context.Context, req *GetMySub
 			Total: total,
 		},
 	}, nil
+}
+
+// SetShowTicketLinkRequest represents the HTTP request for showing or hiding a
+// show's ticket link
+type SetShowTicketLinkRequest struct {
+	ShowID string `path:"show_id" validate:"required" doc:"Show ID"`
+	Body   struct {
+		Value     bool   `json:"value" doc:"true to show the ticket link on the show page, false to hide it"`
+		TicketURL string `json:"ticket_url,omitempty" required:"false" maxLength:"500" doc:"The link being approved, exactly as the show carries it. Needed when value is true."`
+	}
+}
+
+// SetShowTicketLinkResponse represents the HTTP response for showing or hiding
+// a show's ticket link
+type SetShowTicketLinkResponse struct {
+	Body contracts.ShowResponse `json:"body"`
+}
+
+// SetShowTicketLinkHandler handles POST /admin/shows/{show_id}/ticket-link.
+// Admin only, unlike the status flags: a submitter who could set it could
+// publish an outbound link of their own.
+func (h *ShowHandler) SetShowTicketLinkHandler(ctx context.Context, req *SetShowTicketLinkRequest) (*SetShowTicketLinkResponse, error) {
+	requestID := logger.GetRequestID(ctx)
+
+	user := middleware.GetUserFromContext(ctx)
+	if user == nil {
+		return nil, huma.Error401Unauthorized("Authentication required")
+	}
+	if !user.IsAdmin {
+		return nil, huma.Error403Forbidden("Admin access required")
+	}
+
+	showID, err := strconv.ParseUint(req.ShowID, 10, 32)
+	if err != nil {
+		return nil, huma.Error400BadRequest("Invalid show ID")
+	}
+
+	var show *contracts.ShowResponse
+	if req.Body.Value {
+		show, err = h.showStateService.ApproveTicketLink(uint(showID), req.Body.TicketURL)
+	} else {
+		show, err = h.showStateService.WithdrawTicketLink(uint(showID))
+	}
+	if err != nil {
+		var showErr *apperrors.ShowError
+		if errors.As(err, &showErr) {
+			switch showErr.Code {
+			case apperrors.CodeShowNotFound:
+				return nil, huma.Error404NotFound("Show not found")
+			case apperrors.CodeShowTicketLinkChanged:
+				return nil, huma.Error409Conflict(showErr.Message)
+			}
+		}
+		logger.FromContext(ctx).Error("set_show_ticket_link_failed",
+			"show_id", showID,
+			"error", err.Error(),
+			"request_id", requestID,
+		)
+		return nil, huma.Error500InternalServerError(
+			fmt.Sprintf("Failed to update show (request_id: %s)", requestID),
+		)
+	}
+
+	logger.FromContext(ctx).Info("set_show_ticket_link_success",
+		"show_id", showID,
+		"show_ticket_link", req.Body.Value,
+		"admin_id", user.ID,
+		"request_id", requestID,
+	)
+
+	return &SetShowTicketLinkResponse{Body: *show}, nil
 }

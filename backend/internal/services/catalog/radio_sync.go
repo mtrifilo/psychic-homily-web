@@ -253,8 +253,8 @@ func (s *RadioService) RunStationSync(ctx context.Context, stationID uint, opts 
 	//    CancelSyncRun, and the backfill and fetch executors return a partial result
 	//    with NO error. Without the guard this close would overwrite
 	//    'cancelled' with success/partial. RowsAffected==0 ⟺ the run is already
-	//    terminal (cancelled) — leave it, and skip the health rollup (a manual cancel
-	//    is not a station-health signal).
+	//    terminal: cancelled, or failed by CloseInterruptedSyncRuns. Leave it, and
+	//    skip the health rollup (neither is a station-health signal).
 	now := time.Now()
 	closeCols := out.counterColumns(now)
 	closeCols["status"] = out.status
@@ -269,10 +269,12 @@ func (s *RadioService) RunStationSync(ctx context.Context, stationID uint, opts 
 	closed = true
 
 	if res.RowsAffected == 0 {
-		// Cancelled mid-run: the row is already terminal (cancelled, finished_at set
-		// by CancelSyncRun). Its counters still record what the run did before it
-		// stopped; status and finished_at stay as the cancel wrote them. Report the
-		// cancelled status and do NOT roll up health.
+		// The row is already terminal. A cancelled row (finished_at set by
+		// CancelSyncRun) still records the counters of what the run did before it
+		// stopped; status and finished_at stay as the cancel wrote them. A row
+		// failed by CloseInterruptedSyncRuns keeps everything as that close wrote
+		// it. Either way, report cancelled (a run ended from outside) and do NOT
+		// roll up health.
 		if err := s.db.Model(&catalogm.RadioSyncRun{}).
 			Where("id = ? AND status = ?", run.ID, catalogm.RadioSyncRunStatusCancelled).
 			Updates(out.counterColumns(time.Now())).Error; err != nil {
@@ -338,7 +340,9 @@ type syncOutcome struct {
 	hardErr          error // the executor's setup/provider error (nil on success/partial)
 	episodesFound    int
 	episodesImported int
+	episodesCreated  int
 	playsImported    int
+	playsCreated     int
 	playsMatched     int
 	playsUnmatched   int
 	errs             []runError
@@ -353,15 +357,38 @@ type syncOutcome struct {
 }
 
 // counterColumns returns the run row's counter columns set to this outcome's
-// counts, with updated_at.
+// counts, with updated_at. backfillProgressColumns writes the subset of these
+// a running backfill knows; a counter added here belongs there too when an
+// import tracks it per episode.
 func (o syncOutcome) counterColumns(updatedAt time.Time) map[string]any {
 	return map[string]any{
 		"episodes_found":    o.episodesFound,
 		"episodes_imported": o.episodesImported,
+		"episodes_created":  o.episodesCreated,
 		"plays_imported":    o.playsImported,
+		"plays_created":     o.playsCreated,
 		"plays_matched":     o.playsMatched,
 		"plays_unmatched":   o.playsUnmatched,
 		"updated_at":        updatedAt,
+	}
+}
+
+// backfillProgressWriteEvery is how many episodes a running backfill handles
+// between writes of its counts onto the run row.
+const backfillProgressWriteEvery = 10
+
+// backfillProgressColumns returns the run row's columns for a running
+// backfill's progress write: the counters counterColumns also writes that an
+// import tracks per episode, the air date just handled, and updated_at.
+func backfillProgressColumns(p importProgress, currentDate string, updatedAt time.Time) map[string]any {
+	return map[string]any{
+		"episodes_imported":    p.EpisodesImported,
+		"episodes_created":     p.EpisodesCreated,
+		"plays_imported":       p.PlaysImported,
+		"plays_created":        p.PlaysCreated,
+		"plays_matched":        p.PlaysMatched,
+		"current_episode_date": currentDate,
+		"updated_at":           updatedAt,
 	}
 }
 
@@ -422,14 +449,15 @@ func (s *RadioService) executeSyncMode(stationID, runID uint, opts RunStationSyn
 		// can observe an in-flight backfill, and honors a mid-run cancel (PSY-1135):
 		// when CancelSyncRun has flipped this run to 'cancelled', it returns true so
 		// the importer stops early. The cancel check runs every episode (a cheap
-		// single-column SELECT); the progress write stays throttled to every 10.
+		// single-column SELECT); the progress write runs every
+		// backfillProgressWriteEvery episodes.
 		var sinceLastWrite int
-		progressFn := func(epImported, plImported, plMatched int, currentDate string, _ []string) bool {
+		progressFn := func(progress importProgress, currentDate string) bool {
 			if s.isSyncRunCancelled(runID) {
 				return true
 			}
 			sinceLastWrite++
-			if sinceLastWrite < 10 {
+			if sinceLastWrite < backfillProgressWriteEvery {
 				return false
 			}
 			sinceLastWrite = 0
@@ -438,13 +466,7 @@ func (s *RadioService) executeSyncMode(stationID, runID uint, opts RunStationSyn
 			// rewrite counters/updated_at onto an already-terminal (cancelled) row.
 			s.db.Model(&catalogm.RadioSyncRun{}).
 				Where("id = ? AND status = ?", runID, catalogm.RadioSyncRunStatusRunning).
-				Updates(map[string]any{
-					"episodes_imported":    epImported,
-					"plays_imported":       plImported,
-					"plays_matched":        plMatched,
-					"current_episode_date": currentDate,
-					"updated_at":           time.Now(),
-				})
+				Updates(backfillProgressColumns(progress, currentDate, time.Now()))
 			return false
 		}
 		res, err := s.importShowEpisodesWithProgress(*opts.ShowID, since, until, func(n int) { found = n }, progressFn)
@@ -478,7 +500,9 @@ func importResultOutcome(res *contracts.RadioImportResult, episodesFound int) sy
 		status:           terminalStatus(false, len(errs)),
 		episodesFound:    episodesFound,
 		episodesImported: res.EpisodesImported,
+		episodesCreated:  res.EpisodesCreated,
 		playsImported:    res.PlaysImported,
+		playsCreated:     res.PlaysCreated,
 		playsMatched:     res.PlaysMatched,
 		playsUnmatched:   unmatched,
 		errs:             errs,
@@ -520,7 +544,9 @@ func discoverOutcome(disc *contracts.RadioDiscoverResult, imp *contracts.RadioIm
 	return syncOutcome{
 		status:           terminalStatus(false, len(errs)),
 		episodesImported: imp.EpisodesImported,
+		episodesCreated:  imp.EpisodesCreated,
 		playsImported:    imp.PlaysImported,
+		playsCreated:     imp.PlaysCreated,
 		playsMatched:     imp.PlaysMatched,
 		playsUnmatched:   unmatched,
 		errs:             errs,
@@ -586,8 +612,12 @@ func (s *RadioService) recordSkippedRun(stationID uint, opts RunStationSyncOpts)
 	return run.ID
 }
 
-// recordRunErrors inserts the categorized errors for a run. detail is truncated so
-// a flapping provider can't bloat the admin-readable table.
+// recordRunErrors inserts the categorized errors for a run, while the run is
+// still 'running' or was cancelled. A run already closed as 'failed' by
+// CloseInterruptedSyncRuns keeps only the error that close recorded. The run
+// row is share-locked while the errors are inserted, so a close cannot land
+// between the status check and the insert. detail is truncated so a flapping
+// provider can't bloat the admin-readable table.
 func (s *RadioService) recordRunErrors(runID uint, errs []runError) {
 	if len(errs) == 0 {
 		return
@@ -604,7 +634,17 @@ func (s *RadioService) recordRunErrors(runID uint, errs []runError) {
 	}
 	// Best-effort: a failure to persist the error log must not mask the run's
 	// own terminal status.
-	_ = s.db.Create(&rows).Error
+	_ = s.db.Transaction(func(tx *gorm.DB) error {
+		var status string
+		if err := tx.Raw("SELECT status FROM radio_sync_runs WHERE id = ? FOR SHARE", runID).
+			Scan(&status).Error; err != nil {
+			return err
+		}
+		if status != catalogm.RadioSyncRunStatusRunning && status != catalogm.RadioSyncRunStatusCancelled {
+			return nil
+		}
+		return tx.Create(&rows).Error
+	})
 }
 
 // ───────────────────────────── persistent circuit breaker ─────────────────────────────

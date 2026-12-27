@@ -142,6 +142,31 @@ describe('useHomeShowCitySelection geo gating', () => {
     )
   })
 
+  it('opens geo to a signed-in viewer without the liveliest guess when asked', () => {
+    mockAuthStatus = 'authenticated'
+    mockProfileData = { user: { preferences: {} } }
+
+    const { result } = renderHook(() => useHomeShowCitySelection({ geoForSignedIn: true }))
+
+    expect(geoParams).toHaveBeenLastCalledWith(
+      expect.objectContaining({ allowAuthenticated: true, favoritesSettled: true })
+    )
+    expect(result.current.source).toBe('none')
+    expect(result.current.effectiveCities).toEqual([])
+  })
+
+  it('takes the geo city for a signed-in viewer with no favorites when asked', () => {
+    mockAuthStatus = 'authenticated'
+    mockProfileData = { user: { preferences: {} } }
+    mockGeo = tucson
+
+    const { result } = renderHook(() => useHomeShowCitySelection({ geoForSignedIn: true }))
+
+    expect(result.current.effectiveCities).toEqual([tucson])
+    expect(result.current.source).toBe('geo')
+    expect(result.current.isSettled).toBe(true)
+  })
+
   it('tells geo the favorites are not yet known while the profile is in flight', () => {
     mockAuthStatus = 'authenticated'
     mockProfileData = undefined

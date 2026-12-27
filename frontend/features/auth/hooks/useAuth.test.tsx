@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
 import { createWrapper, createWrapperWithClient, createTestQueryClient } from '@/test/utils'
-import { AuthErrorCode, AuthError } from '@/lib/errors'
+import { ApiError, AuthErrorCode, AuthError } from '@/lib/errors'
 import { queryKeys } from '@/lib/queryClient'
 import { SESSION_CHANGE_MUTATION_KEY } from './useAuth'
 import {
@@ -320,6 +320,23 @@ describe('useAuth hooks', () => {
             date_of_birth: '1990-06-15',
           }),
         })
+      )
+    })
+
+    it('sends the prompting page in the query and keeps it out of the body', async () => {
+      mockApiRequest.mockResolvedValueOnce({ success: true, message: 'ok' })
+      const { result } = renderHook(() => useRegister(), {
+        wrapper: createWrapper(),
+      })
+
+      await act(async () => {
+        result.current.mutate({ ...REGISTER_VARIABLES, promptingPage: '/shows/some-band' })
+      })
+
+      await waitFor(() => expect(result.current.isSuccess).toBe(true))
+      expect(mockApiRequest).toHaveBeenCalledWith(
+        '/auth/register?returnTo=%2Fshows%2Fsome-band',
+        expect.objectContaining({ body: JSON.stringify(REGISTER_VARIABLES) })
       )
     })
 
@@ -1284,7 +1301,7 @@ describe('useAuth hooks', () => {
       // `retryAfter`. apiRequest rejects a 429 with those set (pinned in
       // lib/api.test.ts); this pins that the hook passes the rejection along
       // rather than rewrapping it the way it rewraps a success:false body.
-      const throttled = Object.assign(new Error('Rate limit exceeded.'), {
+      const throttled = new ApiError('Rate limit exceeded.', {
         status: 429,
         retryAfter: 60,
       })
@@ -1382,7 +1399,7 @@ describe('useAuth hooks', () => {
       )
     })
 
-    const statusError = (status: number) => Object.assign(new Error(`HTTP ${status}`), { status })
+    const statusError = (status: number) => new ApiError(`HTTP ${status}`, { status })
 
     // A backend whose send has no return_to field refuses the body with 422;
     // the link is then asked for without the destination.
@@ -1597,7 +1614,7 @@ describe('useAuth hooks', () => {
       // `retryAfter`. apiRequest rejects a 429 with those set (pinned in
       // lib/api.test.ts); this pins that the hook passes the rejection along
       // rather than rewrapping it the way it rewraps a success:false body.
-      const throttled = Object.assign(new Error('Rate limit exceeded.'), {
+      const throttled = new ApiError('Rate limit exceeded.', {
         status: 429,
         retryAfter: 60,
       })
@@ -1705,7 +1722,7 @@ describe('useAuth hooks', () => {
     })
 
     it('propagates the request error when the export fails with a 5xx', async () => {
-      const serviceError = Object.assign(new Error('Service unavailable'), {
+      const serviceError = new ApiError('Service unavailable', {
         status: 503,
       })
       mockApiRequest.mockRejectedValueOnce(serviceError)

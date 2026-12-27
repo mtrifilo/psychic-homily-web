@@ -512,6 +512,10 @@ func (s *RadioSyncSuite) TestBackfill_CancelMidRun_WinsOverClose() {
 	s.Require().NoError(s.db.First(&run, res.RunID).Error)
 	s.Equal(catalogm.RadioSyncRunStatusCancelled, run.Status)
 	s.Require().NotNil(run.FinishedAt)
+	s.Equal(1, run.EpisodesImported, "the cancelled row records the episode handled before the stop")
+	s.Equal(1, run.EpisodesCreated, "the cancelled row records the episode created before the stop")
+	s.Equal(1, run.PlaysImported)
+	s.Equal(1, run.PlaysCreated)
 
 	// The cancelled branch returns before updateStationHealth, so a cancelled run
 	// is health-neutral: no success recorded, not counted as a failure.

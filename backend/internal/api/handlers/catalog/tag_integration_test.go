@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	adminm "psychic-homily-backend/internal/models/admin"
 	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
+	communitym "psychic-homily-backend/internal/models/community"
 	"psychic-homily-backend/internal/services/contracts"
 )
 
@@ -82,6 +84,19 @@ func (s *TagHandlerIntegrationSuite) TestCreateTag_Success() {
 	s.NotNil(resp.Body.CreatedByUserID)
 	s.Equal(admin.ID, *resp.Body.CreatedByUserID)
 	// CreatedByUsername may be nil if test user has no username set
+}
+
+// The plain read is as public as the detail read, so it names a contributor
+// only beside a use the reader can see.
+func (s *TagHandlerIntegrationSuite) TestGetTag_WithholdsContributorOfUnusedTag() {
+	creator := testhelpers.CreateUserWithTier(s.deps.DB, "contributor")
+	tag := &catalogm.Tag{Name: "unseen", Slug: "unseen", Category: catalogm.TagCategoryGenre, CreatedByUserID: &creator.ID}
+	s.Require().NoError(s.deps.DB.Create(tag).Error)
+
+	resp, err := s.handler.GetTagHandler(context.Background(), &GetTagRequest{TagID: "unseen"})
+	s.Require().NoError(err)
+	s.Nil(resp.Body.CreatedByUserID)
+	s.Nil(resp.Body.CreatedByUsername)
 }
 
 func (s *TagHandlerIntegrationSuite) TestCreateTag_CreatedByIncludedInGetResponse() {
@@ -1020,6 +1035,86 @@ func (s *TagHandlerIntegrationSuite) TestRemoveTagFromEntity_Success() {
 	listResp, err := s.handler.ListEntityTagsHandler(s.deps.Ctx, listReq)
 	s.NoError(err)
 	s.Empty(listResp.Body.Tags)
+}
+
+// Who may remove a tag somebody else applied, as the route answers it.
+func (s *TagHandlerIntegrationSuite) TestRemoveTagFromEntity_OnlyAdderOrAdmin() {
+	admin := testhelpers.CreateAdminUser(s.deps.DB)
+	tag := s.createTagViaHandler(admin, "post-punk", catalogm.TagCategoryGenre)
+	artist := testhelpers.CreateArtist(s.deps.DB, "Wire")
+	adder := testhelpers.CreateTestUser(s.deps.DB)
+	other := testhelpers.CreateUserWithTier(s.deps.DB, "trusted_contributor")
+
+	addReq := &AddTagToEntityRequest{
+		EntityType: catalogm.TagEntityArtist,
+		EntityID:   fmt.Sprintf("%d", artist.ID),
+	}
+	addReq.Body.TagID = tag.Body.ID
+	_, err := s.handler.AddTagToEntityHandler(testhelpers.CtxWithUser(adder), addReq)
+	s.Require().NoError(err)
+
+	removeReq := &RemoveTagFromEntityRequest{
+		EntityType: catalogm.TagEntityArtist,
+		EntityID:   fmt.Sprintf("%d", artist.ID),
+		TagID:      fmt.Sprintf("%d", tag.Body.ID),
+	}
+	_, err = s.handler.RemoveTagFromEntityHandler(testhelpers.CtxWithUser(other), removeReq)
+	testhelpers.AssertHumaError(s.T(), err, 403)
+
+	listReq := &ListEntityTagsRequest{
+		EntityType: catalogm.TagEntityArtist,
+		EntityID:   fmt.Sprintf("%d", artist.ID),
+	}
+	listResp, err := s.handler.ListEntityTagsHandler(s.deps.Ctx, listReq)
+	s.Require().NoError(err)
+	s.Require().Len(listResp.Body.Tags, 1, "a refused removal leaves the tag in place")
+
+	_, err = s.handler.RemoveTagFromEntityHandler(testhelpers.CtxWithUser(admin), removeReq)
+	s.Require().NoError(err)
+	listResp, err = s.handler.ListEntityTagsHandler(s.deps.Ctx, listReq)
+	s.Require().NoError(err)
+	s.Empty(listResp.Body.Tags)
+}
+
+// The polymorphic route answers a collection's tags by the same rule as the
+// collection routes.
+func (s *TagHandlerIntegrationSuite) TestRemoveTagFromEntity_CollectionCreator() {
+	admin := testhelpers.CreateAdminUser(s.deps.DB)
+	creator := testhelpers.CreateTestUser(s.deps.DB)
+	otherCreator := testhelpers.CreateTestUser(s.deps.DB)
+	adder := testhelpers.CreateTestUser(s.deps.DB)
+	tag := s.createTagViaHandler(admin, "road-trip", catalogm.TagCategoryOther)
+	collection := func(owner *authm.User, slug string) *communitym.Collection {
+		c := &communitym.Collection{Title: slug, Slug: slug, CreatorID: owner.ID, IsPublic: true, DisplayMode: "unranked"}
+		s.Require().NoError(s.deps.DB.Create(c).Error)
+		return c
+	}
+	coll := collection(creator, "creator-list")
+	collection(otherCreator, "other-creator-list")
+
+	addReq := &AddTagToEntityRequest{
+		EntityType: catalogm.TagEntityCollection,
+		EntityID:   fmt.Sprintf("%d", coll.ID),
+	}
+	addReq.Body.TagID = tag.Body.ID
+	_, err := s.handler.AddTagToEntityHandler(testhelpers.CtxWithUser(adder), addReq)
+	s.Require().NoError(err)
+
+	removeReq := &RemoveTagFromEntityRequest{
+		EntityType: catalogm.TagEntityCollection,
+		EntityID:   fmt.Sprintf("%d", coll.ID),
+		TagID:      fmt.Sprintf("%d", tag.Body.ID),
+	}
+	_, err = s.handler.RemoveTagFromEntityHandler(testhelpers.CtxWithUser(otherCreator), removeReq)
+	testhelpers.AssertHumaError(s.T(), err, 403)
+	s.Contains(err.Error(), "the collection's creator", "the refusal names everybody who may")
+
+	_, err = s.handler.RemoveTagFromEntityHandler(testhelpers.CtxWithUser(creator), removeReq)
+	s.Require().NoError(err)
+	var applied int64
+	s.Require().NoError(s.deps.DB.Model(&catalogm.EntityTag{}).
+		Where("entity_type = ? AND entity_id = ?", catalogm.TagEntityCollection, coll.ID).Count(&applied).Error)
+	s.Zero(applied)
 }
 
 func (s *TagHandlerIntegrationSuite) TestRemoveTagFromEntity_NotFound() {

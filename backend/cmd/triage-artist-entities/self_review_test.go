@@ -5,13 +5,15 @@ import (
 	"strings"
 )
 
-// A festival lineup marks a real act: the artist is not deleted.
+// A festival lineup marks a real act: the artist is not deleted. An act listed
+// on two days is on one lineup.
 func (s *TriageSuite) TestRemoveOfAnArtistOnAFestivalLineupIsRefused() {
 	a := s.artist("Lineup Night")
 	var festivalID uint
 	s.Require().NoError(s.db.Raw(`INSERT INTO festivals (name, slug, series_slug, edition_year, start_date, end_date)
 		VALUES ('Fest', 'fest-2027', 'fest', 2027, '2027-06-01', '2027-06-03') RETURNING id`).Scan(&festivalID).Error)
-	s.Require().NoError(s.db.Exec(`INSERT INTO festival_artists (festival_id, artist_id) VALUES (?, ?)`, festivalID, a.ID).Error)
+	s.Require().NoError(s.db.Exec(`INSERT INTO festival_artists (festival_id, artist_id, day_date)
+		VALUES (?, ?, '2027-06-01'), (?, ?, '2027-06-03')`, festivalID, a.ID, festivalID, a.ID).Error)
 
 	out, summary := s.run(csvOf(*a.Slug+",remove,"), true)
 

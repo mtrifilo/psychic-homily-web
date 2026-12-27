@@ -999,7 +999,7 @@ describe('AuthPage', () => {
       await user.click(screen.getByRole('tab', { name: 'Create account' }))
 
       expect(googleOAuthProps.mock.calls.at(-1)?.[0]).toEqual(onSignIn)
-      expect(onSignIn).toEqual({ className: 'w-full', returnTo: '/shows' })
+      expect(onSignIn).toEqual({ className: 'w-full', returnTo: '/shows', promptingPage: '/shows' })
     })
 
     it('puts the Google button ahead of every consent control on Create account', async () => {

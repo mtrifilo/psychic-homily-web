@@ -199,6 +199,16 @@ func TestIsValidRadioSyncRunType(t *testing.T) {
 	}
 }
 
+func TestRadioSyncRunTypes_ListsEveryAcceptedType(t *testing.T) {
+	assert.ElementsMatch(t, []string{"discover", "fetch", "backfill", "rematch"}, RadioSyncRunTypes())
+
+	// The returned slice is a copy: changing it changes nothing the model accepts.
+	types := RadioSyncRunTypes()
+	types[0] = "changed"
+	assert.True(t, IsValidRadioSyncRunType("discover"))
+	assert.NotContains(t, RadioSyncRunTypes(), "changed")
+}
+
 func TestIsValidRadioSyncRunTrigger(t *testing.T) {
 	for _, v := range []string{"scheduled", "manual", "auto_backfill"} {
 		assert.True(t, IsValidRadioSyncRunTrigger(v))
@@ -223,6 +233,7 @@ func TestIsValidRadioSyncRunErrorCategory(t *testing.T) {
 	for _, v := range []string{
 		"provider_unreachable", "rate_limited", "parse_error", "empty_unexpected",
 		"validation_drop", "truncation", "match_persist_error", "timeout",
+		"interrupted",
 	} {
 		assert.True(t, IsValidRadioSyncRunErrorCategory(v))
 	}

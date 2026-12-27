@@ -41,7 +41,7 @@ import (
 // list — and the merge would re-point only the first.
 //
 // Keeping this list is not redundant with the database's own constraints — it is
-// the guard for the shape that fails most quietly. Nine of these tables cascade
+// the guard for the shape that fails most quietly. Most of these tables cascade
 // on delete and one sets NULL, so a table the merge does NOT handle makes no
 // noise when the losing artist is deleted: its rows silently disappear, or
 // silently lose the artist they were matched to.
@@ -50,14 +50,17 @@ import (
 //
 //   - artist_aliases, artist_labels, artist_releases, artist_reports,
 //     festival_artists, show_artists — re-pointed by MergeArtists. show_artists
-//     needs a collision delete first; see reassignArtistFKRefs.
+//     needs a collision delete first; see reassignArtistFKRefs. festival_artists
+//     does too; see repointFestivalLineup.
 //   - artist_relationships — DELETED by MergeArtists, along with the
-//     artist_relationship_votes whose composite foreign key points at them.
+//     artist_relationship_votes and artist_relationship_assertions whose
+//     composite foreign keys point at them.
 //     Pre-existing behavior, unchanged here, and the deletion itself is
 //     mandatory: these are the only foreign keys to artists with NO ON DELETE
 //     clause, so leaving a row behind would make the final artist delete fail
-//     outright. Auto-derived edges (auto_derived = TRUE) come back on the next
-//     derivation run; a MANUALLY created relationship and its votes do not, and
+//     outright. A job's facts come back on its next run, as a computed link
+//     between the canonical artist and the other; a person's fact (editor row)
+//     and the link's votes do not, and
 //     re-pointing them instead is not a one-liner — the pair has to be
 //     re-canonicalized to source < target, collapsed when the merge makes it
 //     self-referential, and de-duplicated against the canonical artist's own
@@ -78,6 +81,10 @@ import (
 //     Re-pointing it would additionally have to re-normalize the
 //     artist_a_id < artist_b_id CHECK and fold the two rows' counters, which is
 //     a recomputation dressed as a merge step.
+//   - musicbrainz_artist_rels_last_answers: deliberately left to CASCADE. It
+//     is the artist-rels pass's own bookkeeping, one row per artist, and the
+//     canonical artist keeps its own row: the merged artist's last answer says
+//     nothing about when the canonical artist was last looked up.
 //   - artist_release_alert_batch: re-pointed by reassignArtistFKRefs, with a
 //     collision delete first. It CASCADES, so leaving it out would silently
 //     drop the losing artist's accrued releases from delivered inbox rows. A
@@ -96,6 +103,7 @@ var artistFKColumns = []string{
 	"artist_releases.artist_id",
 	"artist_reports.artist_id",
 	"festival_artists.artist_id",
+	"musicbrainz_artist_rels_last_answers.artist_id",
 	"radio_artist_affinity.artist_a_id",
 	"radio_artist_affinity.artist_b_id",
 	"radio_plays.artist_id",
@@ -131,6 +139,11 @@ var artistFKColumns = []string{
 //   - artist_link_suggestions.mb_artist_id, radio_plays.musicbrainz_artist_id —
 //     EXTERNAL MusicBrainz identifiers on rows this merge already re-points.
 //     They travel with their row and mean the same thing afterwards.
+//   - musicbrainz_artist_rels_last_answers.musicbrainz_artist_id: the
+//     MusicBrainz id the artist-rels pass's last answer was for, on a row keyed
+//     by artist_id (ON DELETE CASCADE). The merge leaves the table alone: the
+//     merged artist's row goes with it, and the canonical artist keeps its own
+//     row, which counts only while its id matches the artist's current one.
 //
 // artist_relationship_votes' source/target columns are deliberately absent:
 // they carry a COMPOSITE foreign key to artist_relationships, which in turn
@@ -143,6 +156,7 @@ var artistUnconstrainedIDColumns = []string{
 	"artist_link_suggestions.mb_artist_id",
 	"artists.musicbrainz_artist_id",
 	"graph_overview_snapshots.starting_point_artist_ids",
+	"musicbrainz_artist_rels_last_answers.musicbrainz_artist_id",
 	"notification_filters.artist_ids",
 	"radio_plays.musicbrainz_artist_id",
 }
@@ -407,4 +421,44 @@ func reassignArtistFKRefs(tx *gorm.DB, canonicalID, mergeFromID uint) error {
 	}
 
 	return nil
+}
+
+// repointFestivalLineup moves the merged artist's lineup rows to the canonical
+// artist and returns how many festivals they cover.
+//
+// A row is dropped instead when the canonical artist already has a row for the
+// same day, or both have one with no day. A dated row beside one with no day is
+// kept, although FestivalService.checkLineupDayFree refuses that pair from an
+// editor: a merge cannot be undone, and dropping either row would lose a day or
+// a billing level nobody has looked at. An editor can date or remove the row
+// with no day afterwards.
+func repointFestivalLineup(tx *gorm.DB, canonicalID, mergeFromID uint) (int64, error) {
+	if err := lockLineupRows(tx, "artist_id", mergeFromID); err != nil {
+		return 0, err
+	}
+
+	if err := tx.Exec(`
+		DELETE FROM festival_artists l
+		WHERE l.artist_id = ?
+		  AND EXISTS (
+		        SELECT 1 FROM festival_artists w
+		        WHERE w.festival_id = l.festival_id
+		          AND w.artist_id = ?
+		          AND w.day_date IS NOT DISTINCT FROM l.day_date
+		      )
+	`, mergeFromID, canonicalID).Error; err != nil {
+		return 0, fmt.Errorf("failed to drop colliding festival_artists rows: %w", err)
+	}
+
+	var festivals int64
+	if err := tx.Raw(`
+		WITH moved AS (
+			UPDATE festival_artists SET artist_id = ? WHERE artist_id = ?
+			RETURNING festival_id
+		)
+		SELECT COUNT(DISTINCT festival_id) FROM moved
+	`, canonicalID, mergeFromID).Scan(&festivals).Error; err != nil {
+		return 0, fmt.Errorf("failed to move festival_artists rows: %w", err)
+	}
+	return festivals, nil
 }

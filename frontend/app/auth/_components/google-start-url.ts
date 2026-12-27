@@ -19,6 +19,10 @@ import {
  * refuses. `selectAccount` asks Google for its account chooser, for "Not you?
  * Use a different account" on the step.
  *
+ * `promptingPage` is the page that sent the reader to sign in or sign up
+ * (`promptingPageFrom`). The home page is the one it adds: every other page is
+ * already `returnTo`, and an absent `returnTo` names no page.
+ *
  * `reauthReason` is the re-authentication the auth page is showing, when it
  * shows one. The route records it beside `returnTo`, and a refused callback
  * hands it back with the refusal's code, so the page reopens as the same
@@ -27,15 +31,17 @@ import {
  */
 export function googleStartUrl({
   returnTo,
+  promptingPage,
   selectAccount = false,
   reauthReason,
 }: {
   returnTo: string
+  promptingPage?: string
   selectAccount?: boolean
   reauthReason?: ReauthReason
 }): string {
   const url = new URL(`${OAUTH_BACKEND_URL}/auth/login/google`)
-  if (returnTo !== FALLBACK_RETURN_TO) {
+  if (returnTo !== FALLBACK_RETURN_TO || promptingPage === FALLBACK_RETURN_TO) {
     url.searchParams.set('returnTo', returnTo)
   }
   if (reauthReason !== undefined) {

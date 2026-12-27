@@ -177,7 +177,9 @@ func (s *RadioService) detectVolumeAnomaly(stationID, currentRunID uint, current
 	// except cancelled. Unlike the baseline it MUST include partials: a flagged run is
 	// written partial, so a success-only read could never observe two low runs in a row
 	// and the streak would never form. A cancelled sweep stopped part way (shutdown or an
-	// operator's cancel), so its play count is not an observation of the station's volume.
+	// operator's cancel), and so did a sweep closed with an interrupted error (its server
+	// stopped before finishing it), so neither play count is an observation of the
+	// station's volume.
 	var priorPlays []int
 	if err := s.db.Model(&catalogm.RadioSyncRun{}).
 		Where("show_id IS NULL").
@@ -188,6 +190,8 @@ func (s *RadioService) detectVolumeAnomaly(stationID, currentRunID uint, current
 			currentRunID,
 			catalogm.RadioSyncRunStatusCancelled,
 		).
+		Where("NOT EXISTS (SELECT 1 FROM radio_sync_run_errors e WHERE e.sync_run_id = radio_sync_runs.id AND e.category = ?)",
+			catalogm.RadioSyncRunErrorInterrupted).
 		Order("started_at DESC, id DESC").
 		Limit(volumeAnomalyStreakRuns-1).
 		Pluck("plays_imported", &priorPlays).Error; err != nil {

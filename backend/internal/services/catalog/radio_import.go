@@ -198,14 +198,21 @@ func (s *RadioService) ImportStation(stationID uint, backfillDays int) (*contrac
 // PSY-1119: a FetchError means the episode's playlist fetch failed and every
 // play for it was lost. It increments EpisodeFetchErrors and is recorded in
 // Errors so the failure can never again pass as a clean 0-play success. The
-// episode row WAS created, so EpisodesImported still counts it — the dedicated
-// error counter (not the imported count) is what tells callers the import
-// finished with episode errors. A legitimately empty playlist leaves FetchError
+// episode row exists (this import inserted it or found it stored), so
+// EpisodesImported still counts it, and EpisodesCreated counts it only when
+// this import inserted it. The dedicated error counter (not the imported count)
+// is what tells callers the import finished with episode errors. A
+// legitimately empty playlist leaves FetchError
 // empty and stays a clean success. MatchPersistErrors aggregates plays that
-// matched but could not be saved.
+// matched but could not be saved. EpisodesCreated and PlaysCreated count only
+// the rows this episode's import inserted, beside the handled counts.
 func accumulateEpisodeResult(result *contracts.RadioImportResult, episodeExternalID string, epResult *contracts.EpisodeImportResult) {
 	result.EpisodesImported++
+	if epResult.EpisodeCreated {
+		result.EpisodesCreated++
+	}
 	result.PlaysImported += epResult.PlaysImported
+	result.PlaysCreated += epResult.PlaysCreated
 	result.PlaysMatched += epResult.PlaysMatched
 
 	ref := episodeExternalID
@@ -698,9 +705,21 @@ func (s *RadioService) ImportEpisodePlaylist(showID uint, episodeExternalID stri
 	}
 	defer closeProvider(provider)
 
+	return s.ImportEpisodePlaylistWith(provider, showID, episodeExternalID)
+}
+
+// ImportEpisodePlaylistWith fetches one stored episode's playlist from the given
+// provider, inserts the plays it does not hold yet (importPlays: ON CONFLICT DO
+// NOTHING, so a repeat adds nothing) and matches them. It writes nothing on the
+// episode row: playlist_state, play_count and the fetch stamps are the caller's.
+func (s *RadioService) ImportEpisodePlaylistWith(provider RadioPlaylistProvider, showID uint, episodeExternalID string) (*contracts.EpisodeImportResult, error) {
+	if s.db == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+
 	// Find the episode by external_id
 	var episode catalogm.RadioEpisode
-	err = s.db.Where("show_id = ? AND external_id = ?", showID, episodeExternalID).First(&episode).Error
+	err := s.db.Where("show_id = ? AND external_id = ?", showID, episodeExternalID).First(&episode).Error
 	if err != nil {
 		return nil, fmt.Errorf("episode not found: %w", err)
 	}
@@ -930,9 +949,19 @@ func rosterToImport(r contracts.RadioRosterShow) RadioShowImport {
 	}
 }
 
-// importProgressCallback is called periodically during episode import to report
-// cumulative progress. Returning cancel=true stops the import early.
-type importProgressCallback func(episodesImported, playsImported, playsMatched int, currentDate string, errors []string) (cancel bool)
+// importProgress is a copy of an import's running counts, taken after each episode.
+type importProgress struct {
+	EpisodesImported int
+	EpisodesCreated  int
+	PlaysImported    int
+	PlaysCreated     int
+	PlaysMatched     int
+}
+
+// importProgressCallback is called after every episode of an import with the
+// cumulative counts and the air date of the episode just handled. Returning
+// cancel=true stops the import early.
+type importProgressCallback func(progress importProgress, currentDate string) (cancel bool)
 
 // importShowEpisodesWithProgress is the shared implementation for importing
 // episodes of a single show within a date range. It handles date parsing,
@@ -1041,13 +1070,13 @@ func (s *RadioService) importShowEpisodesWithProgress(
 		}
 
 		if progressFn != nil {
-			if cancel := progressFn(
-				result.EpisodesImported,
-				result.PlaysImported,
-				result.PlaysMatched,
-				ep.AirDate,
-				result.Errors,
-			); cancel {
+			if cancel := progressFn(importProgress{
+				EpisodesImported: result.EpisodesImported,
+				EpisodesCreated:  result.EpisodesCreated,
+				PlaysImported:    result.PlaysImported,
+				PlaysCreated:     result.PlaysCreated,
+				PlaysMatched:     result.PlaysMatched,
+			}, ep.AirDate); cancel {
 				return result, nil
 			}
 		}
@@ -1582,7 +1611,12 @@ func (s *RadioService) importEpisode(showID uint, ep RadioEpisodeImport, provide
 		return &contracts.EpisodeImportResult{}, nil // undateable episode — skipped
 	}
 
-	return s.fetchImportAndRecordPlaylist(episode, ep.ExternalID, provider, now)
+	res, err := s.fetchImportAndRecordPlaylist(episode, ep.ExternalID, provider, now)
+	if err != nil {
+		return nil, err
+	}
+	res.EpisodeCreated = true
+	return res, nil
 }
 
 // createEpisodeFromImport validates and creates a brand-new episode row from an
@@ -1751,9 +1785,10 @@ func (s *RadioService) reimportExistingEpisode(existing *catalogm.RadioEpisode, 
 
 	// One predicate decides both the post-air backfill (PSY-1154) and the live refresh
 	// (PSY-1370, so tracks accumulate during the show); they are mutually exclusive by
-	// time phase, so the handoff at ends_at is clean — live refresh, then one final
-	// post-air fetch. A complete, scheduled, cooling-down, or terminally given-up
-	// episode is a dedup skip.
+	// time phase, so the handoff at ends_at is clean: live refresh, then post-air
+	// fetches until one at or past the settle tail returns plays and settles it
+	// 'complete'. A complete, scheduled, cooling-down, held-inside-its-settle-tail, or
+	// terminally given-up episode is a dedup skip.
 	if !catalogm.PlanPlaylistFetch(episodePlaylistFacts(existing), now).Fetch {
 		return &contracts.EpisodeImportResult{}, nil
 	}
@@ -1850,7 +1885,7 @@ func (s *RadioService) fetchImportAndRecordPlaylist(episode *catalogm.RadioEpiso
 // would zero/shrink play_count while the original rows persist, surfacing "0 plays" on
 // an episode that has tracks. max() + the empty-fetch skip make the count never decrease.
 func (s *RadioService) recordPlaylistOutcome(episode *catalogm.RadioEpisode, playsImported int, fetchFailed bool, now time.Time) error {
-	newState, newAttempts, postAir := catalogm.SettlePlaylistStateAfterFetch(
+	newState, newAttempts, stampRetryMemo := catalogm.SettlePlaylistStateAfterFetch(
 		episodePlaylistFacts(episode), playsImported > 0 && !fetchFailed, now)
 	newStatus := catalogm.ComputeEpisodeStatus(episode.StartsAt, episode.EndsAt, newState, now)
 
@@ -1862,10 +1897,13 @@ func (s *RadioService) recordPlaylistOutcome(episode *catalogm.RadioEpisode, pla
 	}
 	// Stamp the post-air retry memo (PSY-1562) so this episode is not re-selected by
 	// the next sweep. Post-air attempts only: the live refresh deliberately runs every
-	// tick to accumulate tracks, and cooling it down would be a regression. Written in
-	// the SAME update as the state it rate-limits, so the memo cannot silently fall
-	// behind the attempt counter.
-	if postAir {
+	// tick to accumulate tracks, and cooling it down would be a regression. A fetch
+	// inside the settle tail that returned plays is not stamped either:
+	// PlanPlaylistFetch holds that episode until the tail passes, and a memo would
+	// delay its final fetch by a full cooldown. Written in the SAME update as the
+	// state it rate-limits, so the memo cannot silently fall behind the attempt
+	// counter.
+	if stampRetryMemo {
 		updates["playlist_backfill_attempted_at"] = now
 	}
 	// Only advance play_count on a fetch that actually returned plays, and never
@@ -1883,7 +1921,7 @@ func (s *RadioService) recordPlaylistOutcome(episode *catalogm.RadioEpisode, pla
 	episode.PlaylistFetchAttempts = newAttempts
 	episode.Status = newStatus
 	episode.PlaylistFetchedAt = &now
-	if postAir {
+	if stampRetryMemo {
 		episode.PlaylistBackfillAttemptedAt = &now
 	}
 	episode.PlayCount = newPlayCount
@@ -1896,6 +1934,7 @@ func (s *RadioService) recordPlaylistOutcome(episode *catalogm.RadioEpisode, pla
 func episodeResultFromDrops(d importPlaysOutcome) *contracts.EpisodeImportResult {
 	return &contracts.EpisodeImportResult{
 		PlaysImported:  d.Imported,
+		PlaysCreated:   d.Inserted,
 		DropSummary:    d.Summary,
 		TruncatedPlays: d.Truncated,
 		DroppedPlays:   d.Dropped,
@@ -1960,12 +1999,14 @@ func retryTransientConflict(op func() error) error {
 // 100-row CreateInBatches batch and silently drop all 99 sibling rows. CLAUDE.md:
 // "defensive programming at boundaries, trust internally".
 //
-// Returns (rowsCommitted, summary, err). rowsCommitted is the count of rows
-// actually written to the database — rejected rows are excluded; truncated
-// rows ARE included (they were salvaged with shortened text). summary is a
-// human-readable per-episode aggregate of "dropped N plays: ..." or "" when
-// no intervention was needed; callers append it to RadioImportResult.Errors
-// so the outcome is visible in admin job logs without per-row noise.
+// Returns an importPlaysOutcome and err. Imported counts the valid plays the
+// insert attempted and Inserted the rows it actually added; a play already
+// stored is in Imported only, rejected rows are in neither, and truncated rows
+// count like any other valid row (they were salvaged with shortened text).
+// Summary is a human-readable per-episode aggregate of "dropped N plays: ..."
+// or "" when no intervention was needed; callers append it to
+// RadioImportResult.Errors so the outcome is visible in admin job logs without
+// per-row noise.
 func (s *RadioService) importPlays(episodeID uint, plays []RadioPlayImport) (importPlaysOutcome, error) {
 	if len(plays) == 0 {
 		return importPlaysOutcome{}, nil
@@ -2023,15 +2064,16 @@ func (s *RadioService) importPlays(episodeID uint, plays []RadioPlayImport) (imp
 	// higher-isolation move (see retryTransientConflict). It re-runs the
 	// idempotent ON CONFLICT upsert a bounded number of times before surfacing a
 	// stuck txn.
-	var result *gorm.DB
+	var inserted int
 	if err := retryTransientConflict(func() error {
-		result = s.db.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(records, 100)
-		return result.Error
+		var err error
+		inserted, err = s.insertPlayRecords(records)
+		return err
 	}); err != nil {
 		return drops, fmt.Errorf("batch inserting plays: %w", err)
 	}
 
-	if skipped := len(records) - int(result.RowsAffected); skipped > 0 {
+	if skipped := len(records) - inserted; skipped > 0 {
 		slog.Info("radio import: skipped duplicate plays",
 			"episode_id", episodeID,
 			"skipped", skipped,
@@ -2039,19 +2081,36 @@ func (s *RadioService) importPlays(episodeID uint, plays []RadioPlayImport) (imp
 		)
 	}
 
-	// Return len(records) (attempted) rather than RowsAffected (newly
-	// inserted) so callers like importEpisode keep using it to set
-	// play_count on the episode without regressing on re-imports where
-	// most rows are duplicates. summary carries the PSY-885 drop aggregate.
+	// Imported is len(records) (attempted), not the inserted count, because
+	// recordPlaylistOutcome sets the episode's play_count from it, and a
+	// re-import where most rows are duplicates must not lower that count.
+	// summary carries the PSY-885 drop aggregate.
 	drops.Imported = len(records)
+	drops.Inserted = inserted
 	return drops, nil
 }
 
-// importPlaysOutcome is importPlays' structured result: rows committed plus the
-// per-class boundary-intervention counts, so callers categorize drops (truncation
-// salvage vs validation drop) without re-parsing the human Summary string (PSY-1141).
+// insertPlayRecords inserts records with ON CONFLICT DO NOTHING in 100-row
+// batches and returns the number of rows the insert added, which
+// CreateInBatches sums over every batch. It clears every record's primary key
+// first: GORM's conflict-skip scan counts a record that already carries an id
+// as inserted without reading a row, and a retried attempt reuses records whose
+// ids an earlier, rolled-back batch filled in.
+func (s *RadioService) insertPlayRecords(records []catalogm.RadioPlay) (int, error) {
+	for i := range records {
+		records[i].ID = 0
+	}
+	result := s.db.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(records, 100)
+	return int(result.RowsAffected), result.Error
+}
+
+// importPlaysOutcome is importPlays' structured result: the attempted and inserted
+// play counts plus the per-class boundary-intervention counts, so callers categorize
+// drops (truncation salvage vs validation drop) without re-parsing the human Summary
+// string (PSY-1141).
 type importPlaysOutcome struct {
-	Imported  int
+	Imported  int // valid plays the insert attempted, duplicates included
+	Inserted  int // rows the insert added; duplicates of stored plays excluded
 	Summary   string
 	Truncated int // over-length rows salvaged → truncation category
 	Dropped   int // rows rejected by sanitizePlay → validation_drop category

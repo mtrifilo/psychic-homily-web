@@ -52,6 +52,10 @@ export function Providers({ children }: ProvidersProps) {
  * `<AuthHydrator>` below its `<HydrationBoundary>` — see that file for why the
  * order is load-bearing. Do not hoist these into `<Providers>`.
  *
+ * `app/global-not-found.tsx` mounts them with no seed: that document is
+ * prerendered once for everyone and may not read the session, so wrapping it in
+ * `<AuthHydrator>` would leave it blank on Vercel.
+ *
  * `CreateCollectionDrawerProvider` belongs here, not above, because the form it
  * hosts calls `useAuthContext()`; higher up it would throw "useAuthContext must
  * be used within an AuthProvider" the first time a viewer opened the drawer.

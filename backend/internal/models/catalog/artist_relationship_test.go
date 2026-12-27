@@ -141,3 +141,11 @@ func TestUserCreatableRelationshipTypes_ReturnsCopy(t *testing.T) {
 	assert.False(t, IsUserCreatableRelationshipType(RelationshipTypeSharedLabel))
 	assert.Equal(t, RelationshipTypeSimilar, UserCreatableRelationshipTypes()[0])
 }
+
+// A job's row on a link it writes as auto_derived must be of a computed source.
+func TestEveryComputedTypeRecordsAComputedSource(t *testing.T) {
+	assert.NotEmpty(t, computedRelationshipSources)
+	for relType, source := range computedRelationshipSources {
+		assert.True(t, IsComputedConnectionFactSource(source), "%s links record %s, which must be a computed source", relType, source)
+	}
+}

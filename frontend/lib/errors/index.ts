@@ -22,4 +22,12 @@ export {
   type ShowErrorCodeType,
 } from './showErrors'
 
+export {
+  ApiError,
+  isApiError,
+  getErrorStatus,
+  getRetryAfterSeconds,
+  type RequestError,
+} from './apiError'
+
 export { isAbortError, isNotAllowedError, isTimeoutError } from './abortErrors'

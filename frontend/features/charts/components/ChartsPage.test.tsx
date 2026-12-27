@@ -405,11 +405,8 @@ vi.mock('../hooks', () => ({
     })
   },
   useFeaturedCollection: () => query({ featured: featuredPick }),
-  useFeaturedCollectionHistory: (
-    _limit?: number,
-    _offset?: number,
-    _opts?: { enabled?: boolean }
-  ) => query({ total: featuredHistoryRuns.length, runs: featuredHistoryRuns }),
+  useFeaturedCollectionHistory: () =>
+    query({ total: featuredHistoryRuns.length, runs: featuredHistoryRuns }),
 }))
 
 describe('ChartsPage', () => {

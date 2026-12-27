@@ -167,7 +167,7 @@ func (s *OAuthHandlerIntegrationSuite) TestAppleCallback_AccountState() {
 					RegisteredClaims: jwt.RegisteredClaims{Subject: "apple-state-" + state.name},
 				},
 			}
-			created, err := svc.FindOrCreateAppleUser(svc.claims, "", "", signupconsent.CurrentOAuthSignupConsent())
+			created, _, err := svc.FindOrCreateAppleUser(svc.claims, "", "", signupconsent.CurrentOAuthSignupConsent())
 			s.Require().NoError(err)
 			state.apply(s, created.ID)
 

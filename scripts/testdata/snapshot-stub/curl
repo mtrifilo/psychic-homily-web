@@ -16,18 +16,23 @@
 #   STUB_LOG      every request is appended here, one line each:
 #                 "VERCEL <endpoint>?<query> filter=<filter>", "GSC <body>",
 #                 "GSC GET <url>", "STATUS <url>".
+#   STUB_NO_DEVICE_DAY  a day the by-device breakdown leaves out.
 #   STUB_NO_OS    when set, the google.com by-OS breakdown has no rows.
 #   STUB_STATUS   for the incident feed: "down" (transport error), "garbled"
 #                 (a non-list body), "http503" (an error page with status
 #                 503), or a path to a JSON file to serve.
 #
-# Filters it recognises: none, the google.com filter, and the google.com
-# filter with "and osName ne 'GNU/Linux'" (the left-out-segments series). The
+# Filters it recognises: none, the google.com filter, the google.com
+# filter with "and osName ne 'GNU/Linux'" (the left-out-segments series), and
+# the iOS filter, which answers twice the left-out-segments figures. A day's
+# Search Console row splits by device into a quarter MOBILE, rounded down, and
+# the rest DESKTOP, with no MOBILE row when that quarter has no impressions. The
 # by-OS breakdown under the google.com filter reports the difference between
 # the two google.com series as GNU/Linux and the rest as Windows.
 import datetime, json, os, sys, urllib.parse
 
 GOOGLE = "referrerHostname eq 'google.com'"
+IOS = "osName eq 'iOS'"
 KEPT = GOOGLE + " and osName ne 'GNU/Linux'"
 
 args = sys.argv[1:]
@@ -99,12 +104,14 @@ if url.startswith("https://api.vercel.com/"):
     log(f"VERCEL {endpoint}?{parsed.query} filter={filt or ''}")
     since, until = query["since"], query["until"]
     echo = {"since": since + "T00:00:00.000Z", "until": until + "T00:00:00.000Z"}
-    series = {None: "all", GOOGLE: "google", KEPT: "kept"}[filt]
+    series = {None: "all", GOOGLE: "google", KEPT: "kept", IOS: "ios"}[filt]
 
     def figures(d):
         row = days[d]
         if series == "kept":
             return row["kept"]
+        if series == "ios":
+            return (row["kept"][0] * 2, row["kept"][1] * 2) if row["kept"] else None
         if series == "google":
             return row["all"]
         # Site-wide traffic: any figure larger than the google.com series.
@@ -150,6 +157,16 @@ if url.startswith("https://searchconsole.googleapis.com/"):
     if dims == ["date"]:
         rows = [{"keys": [d], "clicks": c, "impressions": i, "ctr": (c / i if i else 0), "position": p}
                 for d, (c, i, p) in served]
+        write({"rows": rows})
+    elif dims == ["date", "device"]:
+        rows = []
+        for d, (c, i, p) in served:
+            if not i or d == os.environ.get("STUB_NO_DEVICE_DAY"):
+                continue
+            for device, clicks, impressions in (("DESKTOP", c - c // 4, i - i // 4), ("MOBILE", c // 4, i // 4)):
+                if impressions:
+                    rows.append({"keys": [d, device], "clicks": clicks, "impressions": impressions,
+                                 "ctr": clicks / impressions, "position": p})
         write({"rows": rows})
     elif dims is None:
         clicks = sum(g[0] for _, g in served)

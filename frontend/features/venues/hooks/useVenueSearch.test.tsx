@@ -23,7 +23,7 @@ vi.mock('@/features/venues/api', () => ({
 
 // Mock use-debounce to make tests synchronous
 vi.mock('use-debounce', () => ({
-  useDebounce: (value: string, _delay: number) => [value],
+  useDebounce: (value: string) => [value],
 }))
 
 // Import hooks after mocks are set up

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -26,22 +27,43 @@ func printable(s string) string {
 func Print(w io.Writer, r Report) {
 	p := func(format string, args ...any) { _, _ = fmt.Fprintf(w, format, args...) }
 	run := r.Run
+	rerunSendsFailed, remainingNote := "a rerun with the same --cache-dir sends for them again", "a rerun also retries the failed ones"
+	if RerunMayWalkOtherArtists(run) {
+		rerunSendsFailed = fmt.Sprintf("in next-show order a rerun sends for them only if they are still among its first %d artists", run.ArtistLimit)
+		remainingNote = "in next-show order a rerun may walk other artists"
+	}
+
+	if run.Download != nil {
+		rerunSendsFailed, remainingNote = "the download does not have their ids, so a rerun with it changes nothing", "a run over a download reaches every one"
+	}
 
 	p("=== MusicBrainz album labels: report (nothing written to the database) ===\n")
-	p("Database:        %s\nMusicBrainz API: %s\n", run.Database, run.MusicBrainzAPI)
+	p("Database:        %s\nMusicBrainz API: %s\n", printable(run.Database), printable(run.MusicBrainzAPI))
 	if r.Partial {
 		p("\nPARTIAL REPORT: it covers %d of %d artists with a MusicBrainz id, and only their albums; %d of those albums were not looked up.\n",
 			len(run.CoveredArtistIDs), run.ArtistsWithMBID, r.Albums.NotLookedUp)
 	} else {
 		p("\nReaches all %d artists with a MusicBrainz id and their albums.\n", run.ArtistsWithMBID)
 	}
+	if run.ArtistOrder == OrderByNextShow && run.NextShowRankedAt != nil {
+		p("Walked in next-show order, ranked against the shows as of %s (the database's time at its read).\n", run.NextShowRankedAt.UTC().Format(time.RFC3339))
+	}
 	if r.LookupsFailed {
-		p("LOOKUPS FAILED: %d artist browses and %d album browses failed (listed in the JSON); a rerun with the same --cache-dir sends for them again.\n",
-			len(run.ArtistsFailed), run.AlbumBrowsesFailed)
+		p("LOOKUPS FAILED: %d artist browses and %d album browses failed (listed in the JSON); %s.\n",
+			len(run.ArtistsFailed), run.AlbumBrowsesFailed, rerunSendsFailed)
 	}
 	if n := len(run.CoveredArtistIDs); n > 0 {
-		p("Artists covered, walked by id: %d (first id %d, last id %d): browsed %d, browse failed %d, invalid id %d\n",
-			n, run.CoveredArtistIDs[0], run.CoveredArtistIDs[n-1], run.ArtistsDone, len(run.ArtistsFailed), len(run.ArtistsBadMBID))
+		if run.ArtistOrder == OrderByNextShow {
+			upcoming := ""
+			if run.ArtistsWithUpcomingShow != nil && run.CoveredArtistsWithUpcomingShow != nil {
+				upcoming = fmt.Sprintf(" (with an upcoming show: %d of the %d artists that have one)", *run.CoveredArtistsWithUpcomingShow, *run.ArtistsWithUpcomingShow)
+			}
+			p("Artists covered, walked by next show: %d%s: browsed %d, browse failed %d, invalid id %d\n",
+				n, upcoming, run.ArtistsDone, len(run.ArtistsFailed), len(run.ArtistsBadMBID))
+		} else {
+			p("Artists covered, walked by id: %d (first id %d, last id %d): browsed %d, browse failed %d, invalid id %d\n",
+				n, run.CoveredArtistIDs[0], run.CoveredArtistIDs[n-1], run.ArtistsDone, len(run.ArtistsFailed), len(run.ArtistsBadMBID))
+		}
 		p("An album is taken from the artist browses when they returned any pressing of it; otherwise its release group is browsed.\n")
 	}
 	if run.Stopped {
@@ -56,12 +78,26 @@ func Print(w io.Writer, r Report) {
 	p("   Pages fetched:               %d\n", run.PagesFetched)
 	p("   Pages served from cache:     %d\n", run.PagesFromCache)
 	p("   Declined by MusicBrainz:     %d\n", run.Declines)
-	p("   Sent again after a decline:  %d\n", run.Retries)
+	p("   Retries begun after a decline: %d\n", run.Retries)
+	if d := run.Download; d != nil {
+		p("   Read from a MusicBrainz download exported %s; nothing is sent, and a browse below is a look into it\n", d.ExportedAt.UTC().Format(time.RFC3339))
+		p("   Merged ids followed:         %d artists, %d release groups\n", d.MergedArtistIDs, d.MergedReleaseGroupIDs)
+	} else {
+		p("   Pace:                        at least %g s between request starts\n", run.PaceSeconds)
+	}
+	p("   First tries sent:            %d, declined %d\n", run.FirstTriesSent, run.FirstTriesDeclined)
+	p("   Retries sent:                %d, declined %d\n", run.RetriesSent, run.RetriesDeclined)
+	if unsent := run.Retries - run.RetriesSent; unsent > 0 {
+		p("   Retries never sent:          %d (counted as begun above; the run was stopped, or MusicBrainz asked for a pause, while they waited)\n", unsent)
+	}
 	p("   Artists done:                %d (truncated at the page bound: %d)\n", run.ArtistsDone, len(run.ArtistsTruncated))
 	p("   Artist browses failed:       %d\n", len(run.ArtistsFailed))
 	p("   Artists with an invalid id:  %d\n", len(run.ArtistsBadMBID))
-	p("   Artists remaining:           %d (within the limit, not reached; a rerun also retries the failed ones)\n", run.ArtistsRemaining)
+	p("   Artists remaining:           %d (within the limit, not reached; %s)\n", run.ArtistsRemaining, remainingNote)
 	p("   Artists past --limit:        %d\n", run.ArtistsBeyondLimit)
+	if run.ArtistsNotInEarlierReport > 0 {
+		p("   Artists the earlier report did not cover: %d\n", run.ArtistsNotInEarlierReport)
+	}
 	p("   Releases with no release group: %d\n", run.ReleasesWithoutReleaseGroup)
 	p("   Album browses needed:        %d (done %d, failed %d, truncated %d)\n",
 		run.AlbumBrowsesNeeded, run.AlbumBrowsesDone, run.AlbumBrowsesFailed, len(run.AlbumBrowsesTruncated))

@@ -46,7 +46,6 @@ import {
   getLabelStatusVariant,
   formatLabelLocation,
   type LabelDetail,
-  type LabelStatus,
 } from '../types'
 
 // ============================================================================

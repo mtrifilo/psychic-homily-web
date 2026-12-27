@@ -85,7 +85,9 @@ func TestSyncRunToResponse(t *testing.T) {
 			WindowStart:      &ws,
 			WindowEnd:        &we,
 			EpisodesImported: 4,
+			EpisodesCreated:  2,
 			PlaysImported:    40,
+			PlaysCreated:     25,
 			PlaysMatched:     30,
 			PlaysUnmatched:   10,
 			Errors: []catalogm.RadioSyncRunError{
@@ -93,6 +95,9 @@ func TestSyncRunToResponse(t *testing.T) {
 			},
 		}
 		resp := syncRunToResponse(run)
+		if resp.EpisodesImported != 4 || resp.EpisodesCreated != 2 || resp.PlaysImported != 40 || resp.PlaysCreated != 25 {
+			t.Fatalf("expected imported/created 4/2 episodes and 40/25 plays, got %+v", resp)
+		}
 		if resp.ShowID == nil || *resp.ShowID != 5 {
 			t.Fatalf("expected show id 5, got %+v", resp.ShowID)
 		}
@@ -411,7 +416,8 @@ func (suite *RadioSyncManualIntegrationTestSuite) requireRematchWorkWaiting() {
 	suite.Require().Eventually(func() bool {
 		var waiting int64
 		err := suite.db.Raw(`SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
-			WHERE c.relname = 'radio_plays' AND NOT l.granted`).Scan(&waiting).Error
+			WHERE c.relname = 'radio_plays' AND NOT l.granted
+			  AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&waiting).Error
 		return err == nil && waiting > 0
 	}, 5*time.Second, 10*time.Millisecond,
 		"the background rematch never waited on radio_plays; holdRematchWork no longer holds the run back")

@@ -14,6 +14,7 @@ import (
 	authm "psychic-homily-backend/internal/models/auth"
 	engagementm "psychic-homily-backend/internal/models/engagement"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/signupsteps"
 )
 
 // FollowEntityUser is a pseudo-entity type used for user-to-user follow
@@ -47,7 +48,8 @@ var libraryFollowEntityTypes = map[string]bool{
 // FollowService handles follow/unfollow operations on entities.
 // It wraps the generic user_bookmarks table with follow-specific logic.
 type FollowService struct {
-	db *gorm.DB
+	db          *gorm.DB
+	signupSteps *signupsteps.Recorder
 }
 
 // NewFollowService creates a new follow service.
@@ -57,6 +59,10 @@ func NewFollowService(database *gorm.DB) *FollowService {
 	}
 	return &FollowService{db: database}
 }
+
+// SetSignupSteps has every follow counted as a possible first mark. Without
+// it, none is.
+func (s *FollowService) SetSignupSteps(recorder *signupsteps.Recorder) { s.signupSteps = recorder }
 
 // validateEntityType checks that entityType is a valid follow target.
 func validateEntityType(entityType string) error {
@@ -90,6 +96,7 @@ func (s *FollowService) Follow(userID uint, entityType string, entityID uint) er
 	if err := s.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&bookmark).Error; err != nil {
 		return apperrors.ErrFollowInternal(err)
 	}
+	s.signupSteps.CountFirstMark(userID)
 	return nil
 }
 

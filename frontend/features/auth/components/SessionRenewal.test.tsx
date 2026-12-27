@@ -200,6 +200,30 @@ describe('SessionRenewal', () => {
     await waitFor(() => expect(renewalCalls()).toBe(2))
   })
 
+  it('marks the poll of a tab nobody has touched today as the app’s own read', async () => {
+    vi.useFakeTimers({ now: Date.now() })
+    try {
+      const profileReads = () =>
+        mockApiRequest.mock.calls.map(([url]) => url).filter(url => url.includes('/auth/profile'))
+      mockApiRequest.mockImplementation(async () => signedInProfile())
+      const queryClient = createTestQueryClient()
+      queryClient.setQueryDefaults(queryKeys.auth.profile, { gcTime: Infinity })
+      queryClient.setQueryData(queryKeys.auth.profile, signedInProfile())
+      renderWithProviders(<SessionRenewal />, { queryClient })
+
+      // Two days on screen, untouched: every read after the first midnight UTC
+      // is marked, and the last day's reads are all after it.
+      await vi.advanceTimersByTimeAsync(2 * 24 * 60 * 60 * 1000)
+      const reads = profileReads()
+      expect(reads.length).toBe(8)
+      expect(new Set(reads.slice(-4))).toEqual(
+        new Set([`${API_ENDPOINTS.AUTH.PROFILE}?background=true`])
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('polls the profile only for a signed-in viewer', () => {
     expect(sessionRenewalPollInterval(signedInProfile())).toBe(SESSION_RENEWAL_POLL_MS)
     expect(sessionRenewalPollInterval(undefined)).toBe(false)

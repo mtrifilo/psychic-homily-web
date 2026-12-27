@@ -180,7 +180,7 @@ func (m *MockAnalyticsService) GetDataQualityTrends(months int) (*contracts.Data
 // ============================================================================
 
 type MockArtistRelationshipService struct {
-	CreateRelationshipFn          func(uint, uint, string, bool) (*catalogm.ArtistRelationship, error)
+	CreateRelationshipFn          func(uint, uint, string, uint) (*catalogm.ArtistRelationship, error)
 	GetRelationshipFn             func(uint, uint, string) (*catalogm.ArtistRelationship, error)
 	GetRelatedArtistsFn           func(uint, string, int) ([]contracts.RelatedArtistResponse, error)
 	DeleteRelationshipFn          func(uint, uint, string) error
@@ -196,9 +196,9 @@ type MockArtistRelationshipService struct {
 	DeriveMusicBrainzArtistRelsFn func(context.Context) (contracts.MusicBrainzArtistRelsResult, error)
 }
 
-func (m *MockArtistRelationshipService) CreateRelationship(sourceID uint, targetID uint, relType string, autoDerived bool) (*catalogm.ArtistRelationship, error) {
+func (m *MockArtistRelationshipService) CreateRelationship(sourceID uint, targetID uint, relType string, assertedByUserID uint) (*catalogm.ArtistRelationship, error) {
 	if m.CreateRelationshipFn != nil {
-		return m.CreateRelationshipFn(sourceID, targetID, relType, autoDerived)
+		return m.CreateRelationshipFn(sourceID, targetID, relType, assertedByUserID)
 	}
 	return nil, nil
 }
@@ -1530,15 +1530,13 @@ func (m *MockDataSyncService) ImportData(req contracts.DataImportRequest) (*cont
 // ============================================================================
 
 type MockDiscordService struct {
-	IsConfiguredFn           func() bool
-	NotifyNewUserFn          func(uint)
-	NotifyNewShowFn          func(*contracts.ShowResponse)
-	NotifyShowStatusChangeFn func(string, uint, string, string)
-	NotifyShowApprovedFn     func(*contracts.ShowResponse)
-	NotifyShowRejectedFn     func(*contracts.ShowResponse, string)
-	NotifyShowReportFn       func(contracts.ShowReportNotice)
-	NotifyNewVenueFn         func(uint, string, string, string, *string)
-	NotifyNewRadioShowsFn    func(string, []string)
+	IsConfiguredFn        func() bool
+	NotifyNewUserFn       func(uint)
+	NotifyNewShowFn       func(*contracts.ShowResponse)
+	NotifyShowRejectedFn  func(*contracts.ShowResponse, string)
+	NotifyShowReportFn    func(contracts.ShowReportNotice)
+	NotifyNewVenueFn      func(uint, string, string, string, *string)
+	NotifyNewRadioShowsFn func(string, []string)
 }
 
 func (m *MockDiscordService) IsConfigured() bool {
@@ -1555,16 +1553,6 @@ func (m *MockDiscordService) NotifyNewUser(userID uint) {
 func (m *MockDiscordService) NotifyNewShow(show *contracts.ShowResponse) {
 	if m.NotifyNewShowFn != nil {
 		m.NotifyNewShowFn(show)
-	}
-}
-func (m *MockDiscordService) NotifyShowStatusChange(showTitle string, showID uint, oldStatus string, newStatus string) {
-	if m.NotifyShowStatusChangeFn != nil {
-		m.NotifyShowStatusChangeFn(showTitle, showID, oldStatus, newStatus)
-	}
-}
-func (m *MockDiscordService) NotifyShowApproved(show *contracts.ShowResponse) {
-	if m.NotifyShowApprovedFn != nil {
-		m.NotifyShowApprovedFn(show)
 	}
 }
 func (m *MockDiscordService) NotifyShowRejected(show *contracts.ShowResponse, reason string) {
@@ -2074,8 +2062,8 @@ type MockFestivalService struct {
 	DeleteFestivalFn        func(uint) error
 	GetFestivalArtistsFn    func(uint, *string) ([]*contracts.FestivalArtistResponse, error)
 	AddFestivalArtistFn     func(uint, *contracts.AddFestivalArtistRequest) (*contracts.FestivalArtistResponse, error)
-	UpdateFestivalArtistFn  func(uint, uint, *contracts.UpdateFestivalArtistRequest) (*contracts.FestivalArtistResponse, error)
-	RemoveFestivalArtistFn  func(uint, uint) error
+	UpdateLineupEntryFn     func(uint, uint, *contracts.UpdateLineupEntryRequest) (*contracts.FestivalArtistResponse, error)
+	RemoveLineupEntryFn     func(uint, uint) error
 	GetFestivalVenuesFn     func(uint) ([]*contracts.FestivalVenueResponse, error)
 	AddFestivalVenueFn      func(uint, *contracts.AddFestivalVenueRequest) (*contracts.FestivalVenueResponse, error)
 	RemoveFestivalVenueFn   func(uint, uint) error
@@ -2137,15 +2125,15 @@ func (m *MockFestivalService) AddFestivalArtist(festivalID uint, req *contracts.
 	}
 	return nil, nil
 }
-func (m *MockFestivalService) UpdateFestivalArtist(festivalID uint, artistID uint, req *contracts.UpdateFestivalArtistRequest) (*contracts.FestivalArtistResponse, error) {
-	if m.UpdateFestivalArtistFn != nil {
-		return m.UpdateFestivalArtistFn(festivalID, artistID, req)
+func (m *MockFestivalService) UpdateLineupEntry(festivalID uint, entryID uint, req *contracts.UpdateLineupEntryRequest) (*contracts.FestivalArtistResponse, error) {
+	if m.UpdateLineupEntryFn != nil {
+		return m.UpdateLineupEntryFn(festivalID, entryID, req)
 	}
 	return nil, nil
 }
-func (m *MockFestivalService) RemoveFestivalArtist(festivalID uint, artistID uint) error {
-	if m.RemoveFestivalArtistFn != nil {
-		return m.RemoveFestivalArtistFn(festivalID, artistID)
+func (m *MockFestivalService) RemoveLineupEntry(festivalID uint, entryID uint) error {
+	if m.RemoveLineupEntryFn != nil {
+		return m.RemoveLineupEntryFn(festivalID, entryID)
 	}
 	return nil
 }
@@ -2459,17 +2447,19 @@ func (m *MockJWTService) ValidatePasswordResetToken(tokenString string) (*contra
 // ============================================================================
 
 type MockLabelService struct {
-	CreateLabelFn       func(*contracts.CreateLabelRequest) (*contracts.LabelDetailResponse, error)
-	GetLabelFn          func(uint) (*contracts.LabelDetailResponse, error)
-	GetLabelBySlugFn    func(string) (*contracts.LabelDetailResponse, error)
-	ListLabelsFn        func(map[string]interface{}) ([]*contracts.LabelListResponse, error)
-	SearchLabelsFn      func(string) ([]*contracts.LabelListResponse, error)
-	UpdateLabelFn       func(uint, *contracts.UpdateLabelRequest) (*contracts.LabelDetailResponse, error)
-	DeleteLabelFn       func(uint) error
-	GetLabelRosterFn    func(uint) ([]*contracts.LabelArtistResponse, error)
-	GetLabelCatalogFn   func(uint) ([]*contracts.LabelReleaseResponse, error)
-	AddArtistToLabelFn  func(uint, uint) error
-	AddReleaseToLabelFn func(uint, uint, *string, bool) error
+	CreateLabelFn          func(*contracts.CreateLabelRequest) (*contracts.LabelDetailResponse, error)
+	GetLabelFn             func(uint) (*contracts.LabelDetailResponse, error)
+	GetLabelBySlugFn       func(string) (*contracts.LabelDetailResponse, error)
+	ListLabelsFn           func(map[string]interface{}) ([]*contracts.LabelListResponse, error)
+	SearchLabelsFn         func(string) ([]*contracts.LabelListResponse, error)
+	UpdateLabelFn          func(uint, *contracts.UpdateLabelRequest) (*contracts.LabelDetailResponse, error)
+	DeleteLabelFn          func(uint) error
+	GetLabelRosterFn       func(uint) ([]*contracts.LabelArtistResponse, error)
+	GetLabelRosterPageFn   func(uint, int, int) ([]*contracts.LabelArtistResponse, int64, error)
+	GetLabelPlayerArtistFn func(uint) (*contracts.LabelPlayerArtist, error)
+	GetLabelCatalogFn      func(uint, contracts.LabelCatalogPage) ([]*contracts.LabelReleaseResponse, int64, error)
+	AddArtistToLabelFn     func(uint, uint, uint) error
+	AddReleaseToLabelFn    func(uint, uint, *string, bool, uint) error
 }
 
 func (m *MockLabelService) CreateLabel(req *contracts.CreateLabelRequest) (*contracts.LabelDetailResponse, error) {
@@ -2520,21 +2510,33 @@ func (m *MockLabelService) GetLabelRoster(labelID uint) ([]*contracts.LabelArtis
 	}
 	return nil, nil
 }
-func (m *MockLabelService) GetLabelCatalog(labelID uint) ([]*contracts.LabelReleaseResponse, error) {
-	if m.GetLabelCatalogFn != nil {
-		return m.GetLabelCatalogFn(labelID)
+func (m *MockLabelService) GetLabelRosterPage(labelID uint, limit int, offset int) ([]*contracts.LabelArtistResponse, int64, error) {
+	if m.GetLabelRosterPageFn != nil {
+		return m.GetLabelRosterPageFn(labelID, limit, offset)
+	}
+	return nil, 0, nil
+}
+func (m *MockLabelService) GetLabelPlayerArtist(labelID uint) (*contracts.LabelPlayerArtist, error) {
+	if m.GetLabelPlayerArtistFn != nil {
+		return m.GetLabelPlayerArtistFn(labelID)
 	}
 	return nil, nil
 }
-func (m *MockLabelService) AddArtistToLabel(labelID uint, artistID uint) error {
+func (m *MockLabelService) GetLabelCatalog(labelID uint, page contracts.LabelCatalogPage) ([]*contracts.LabelReleaseResponse, int64, error) {
+	if m.GetLabelCatalogFn != nil {
+		return m.GetLabelCatalogFn(labelID, page)
+	}
+	return nil, 0, nil
+}
+func (m *MockLabelService) AddArtistToLabel(labelID uint, artistID uint, assertedByUserID uint) error {
 	if m.AddArtistToLabelFn != nil {
-		return m.AddArtistToLabelFn(labelID, artistID)
+		return m.AddArtistToLabelFn(labelID, artistID, assertedByUserID)
 	}
 	return nil
 }
-func (m *MockLabelService) AddReleaseToLabel(labelID uint, releaseID uint, catalogNumber *string, overwriteCatalogNumber bool) error {
+func (m *MockLabelService) AddReleaseToLabel(labelID uint, releaseID uint, catalogNumber *string, overwriteCatalogNumber bool, assertedByUserID uint) error {
 	if m.AddReleaseToLabelFn != nil {
-		return m.AddReleaseToLabelFn(labelID, releaseID, catalogNumber, overwriteCatalogNumber)
+		return m.AddReleaseToLabelFn(labelID, releaseID, catalogNumber, overwriteCatalogNumber, assertedByUserID)
 	}
 	return nil
 }
@@ -3465,6 +3467,7 @@ func (m *MockSavedReleaseService) GetBatchSaveCounts(releaseIDs []uint) (map[uin
 
 type MockSavedShowService struct {
 	SaveShowFn           func(uint, uint) error
+	SaveSubmittedShowFn  func(uint, uint) error
 	UnsaveShowFn         func(uint, uint) error
 	GetUserSavedShowsFn  func(uint, int, int, string) ([]*contracts.SavedShowResponse, int64, error)
 	IsShowSavedFn        func(uint, uint) (bool, error)
@@ -3476,6 +3479,12 @@ type MockSavedShowService struct {
 func (m *MockSavedShowService) SaveShow(userID uint, showID uint) error {
 	if m.SaveShowFn != nil {
 		return m.SaveShowFn(userID, showID)
+	}
+	return nil
+}
+func (m *MockSavedShowService) SaveSubmittedShow(userID uint, showID uint) error {
+	if m.SaveSubmittedShowFn != nil {
+		return m.SaveSubmittedShowFn(userID, showID)
 	}
 	return nil
 }
@@ -3987,11 +3996,13 @@ func (m *MockShowService) SearchShows(query string) ([]*contracts.ShowSearchResu
 // ============================================================================
 
 type MockShowStateService struct {
-	UnpublishShowFn    func(uint, uint, bool) (*contracts.ShowResponse, error)
-	MakePrivateShowFn  func(uint, uint, bool) (*contracts.ShowResponse, error)
-	PublishShowFn      func(uint, uint, bool) (*contracts.ShowResponse, error)
-	SetShowSoldOutFn   func(uint, bool) (*contracts.ShowResponse, error)
-	SetShowCancelledFn func(uint, bool) (*contracts.ShowResponse, error)
+	UnpublishShowFn      func(uint, uint, bool) (*contracts.ShowResponse, error)
+	MakePrivateShowFn    func(uint, uint, bool) (*contracts.ShowResponse, error)
+	PublishShowFn        func(uint, uint, bool) (*contracts.ShowResponse, error)
+	SetShowSoldOutFn     func(uint, bool) (*contracts.ShowResponse, error)
+	SetShowCancelledFn   func(uint, bool) (*contracts.ShowResponse, error)
+	ApproveTicketLinkFn  func(uint, string) (*contracts.ShowResponse, error)
+	WithdrawTicketLinkFn func(uint) (*contracts.ShowResponse, error)
 }
 
 func (m *MockShowStateService) UnpublishShow(showID uint, userID uint, isAdmin bool) (*contracts.ShowResponse, error) {
@@ -4021,6 +4032,18 @@ func (m *MockShowStateService) SetShowSoldOut(showID uint, isSoldOut bool) (*con
 func (m *MockShowStateService) SetShowCancelled(showID uint, isCancelled bool) (*contracts.ShowResponse, error) {
 	if m.SetShowCancelledFn != nil {
 		return m.SetShowCancelledFn(showID, isCancelled)
+	}
+	return nil, nil
+}
+func (m *MockShowStateService) ApproveTicketLink(showID uint, ticketURL string) (*contracts.ShowResponse, error) {
+	if m.ApproveTicketLinkFn != nil {
+		return m.ApproveTicketLinkFn(showID, ticketURL)
+	}
+	return nil, nil
+}
+func (m *MockShowStateService) WithdrawTicketLink(showID uint) (*contracts.ShowResponse, error) {
+	if m.WithdrawTicketLinkFn != nil {
+		return m.WithdrawTicketLinkFn(showID)
 	}
 	return nil, nil
 }
@@ -4325,7 +4348,7 @@ type MockUserService struct {
 	ResetFailedAttemptsFn                 func(uint) error
 	UpdatePasswordFn                      func(uint, string, string) error
 	SetPasswordFn                         func(uint, string, *time.Time) error
-	SetEmailVerifiedFn                    func(uint, bool) error
+	SetEmailVerifiedFn                    func(uint, bool) (bool, error)
 	GetDeletionSummaryFn                  func(uint) (*contracts.DeletionSummary, error)
 	SoftDeleteAccountFn                   func(uint, *string) error
 	ExportUserDataFn                      func(uint) (*contracts.UserDataExport, error)
@@ -4477,11 +4500,11 @@ func (m *MockUserService) SetPassword(userID uint, newPassword string, sessionsV
 	}
 	return nil
 }
-func (m *MockUserService) SetEmailVerified(userID uint, verified bool) error {
+func (m *MockUserService) SetEmailVerified(userID uint, verified bool) (bool, error) {
 	if m.SetEmailVerifiedFn != nil {
 		return m.SetEmailVerifiedFn(userID, verified)
 	}
-	return nil
+	return false, nil
 }
 func (m *MockUserService) GetDeletionSummary(userID uint) (*contracts.DeletionSummary, error) {
 	if m.GetDeletionSummaryFn != nil {

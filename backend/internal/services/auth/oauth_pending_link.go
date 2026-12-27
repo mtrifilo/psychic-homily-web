@@ -183,6 +183,7 @@ func (s *AuthService) CompleteOAuthLinkByEmail(claims *contracts.OAuthLinkTokenC
 	var accountID uint
 	var returnTo string
 	var replaced *authm.OAuthAccount
+	var newlyVerified bool
 	var refusal *apperrors.AuthError
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		row, err := readPendingByHash(tx, pendingLinkPurpose, claims.PendingLink, consumePendingRow)
@@ -230,6 +231,9 @@ func (s *AuthService) CompleteOAuthLinkByEmail(claims *contracts.OAuthLinkTokenC
 		})
 		accountID = account.ID
 		returnTo = row.ReturnTo
+		// takePendingLink read the account under its row lock, so no other
+		// writer verified the address in between.
+		newlyVerified = !account.EmailVerified
 		return err
 	})
 	if err != nil {
@@ -260,7 +264,7 @@ func (s *AuthService) CompleteOAuthLinkByEmail(claims *contracts.OAuthLinkTokenC
 	}
 	logger.Default().Info("oauth_pending_link_completed", "proof", "mailbox", "user_id", user.ID,
 		"replaced_identity", replaced != nil)
-	return &contracts.OAuthLinkCompletion{User: user, Token: token, ReturnTo: returnTo}, nil
+	return &contracts.OAuthLinkCompletion{User: user, Token: token, ReturnTo: returnTo, EmailNewlyVerified: newlyVerified}, nil
 }
 
 // evictOtherCredentials removes, through tx, the credentials besides the

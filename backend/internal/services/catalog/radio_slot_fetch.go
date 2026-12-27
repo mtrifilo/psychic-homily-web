@@ -42,7 +42,9 @@ import (
 // reimportExistingEpisode. Eligibility keys on the live windowed EPISODE, not a
 // stored show schedule (PSY-1509 — see ShowsWithLiveIncompleteEpisodes for the
 // bounding invariant). Handoff is clean: past ends_at the episode is no longer live
-// and the post-air backfill owns the single final fetch → complete. Worst case
+// and post-air fetches take over; a playlist that already has plays is held until
+// its settle tail passes, and the first post-air fetch from then on that returns
+// plays settles it complete (catalogm.RadioPlaylistSettleTail). Worst case
 // within a window is a persistently-broken live feed re-fetched every tick with no
 // backoff — bounded by ends_at + the show's duration (typically 1–3h), and
 // breaker-neutral by the scoped-run design.

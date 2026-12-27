@@ -23,7 +23,7 @@
 # to restore from. The Go build is 39s of that. (A local `docker build
 # --platform linux/amd64` on an arm64 laptop takes 25+ minutes, but that is QEMU
 # emulation, not a real signal -- GitHub's runners are native amd64.) That is
-# well under the E2E Smoke budget and it runs in parallel with the rest of CI,
+# under the slowest required check and it runs in parallel with the rest of CI,
 # so the wall-clock cost of always running it is approximately zero.
 #
 # Filtering also has to be RIGHT, and a path list is easy to get wrong: the

@@ -74,8 +74,8 @@ realistic per the ticket.
   its catalog.
 - **Festival** — description, flyer, all 8 social links (jsonb),
   website, ticket URL, 2 venues with `is_primary` flags, a 3-day lineup
-  (6 artists/day, 18 slots) covering every billing tier (headliner,
-  sub_headliner, mid_card, undercard, local, dj), 6 tags.
+  (6 artists/day, 18 slots) in source order, each day a headliner, four
+  acts with no stated level (`not_stated`) and a DJ, 6 tags.
 - **Show** — description, flyer image, `age_requirement` 21+, ticket
   URL, 6 tags, a 5-act bill with full `set_type` variety (headliner /
   support / opener / dj / host).

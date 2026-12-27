@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { FALLBACK_RETURN_TO } from '@/lib/auth-href'
 import { loadBackendCorpus } from '@/test/loadBackendCorpus'
 
-import { sanitizeReturnTo } from './auth-redirect-utils'
+import { promptingPageFrom, sanitizeReturnTo } from './auth-redirect-utils'
 
 // The Go sanitizer's test reads the same file; its _comment states the contract.
 const corpus = loadBackendCorpus<{
@@ -29,5 +29,24 @@ describe('sanitizeReturnTo', () => {
   it('returns fallback for null and undefined', () => {
     expect(sanitizeReturnTo(undefined)).toBe(FALLBACK_RETURN_TO)
     expect(sanitizeReturnTo(null)).toBe(FALLBACK_RETURN_TO)
+  })
+})
+
+describe('promptingPageFrom', () => {
+  it.each([
+    ['a page', 'returnTo=%2Fshows%2Fsome-band', '/shows/some-band'],
+    ['a page without its query or fragment', 'returnTo=%2Fshows%3Fcity%3Dx%23top', '/shows'],
+    ['the home page with a query', 'returnTo=%2F%3Fcity%3Dx', '/'],
+    ['the home page', 'returnTo=%2F', '/'],
+    ["the home hero's sign-up link", 'tab=signup', '/'],
+    ['a gated control on the home page', 'intent=save', '/'],
+    ['a gated control elsewhere', 'returnTo=%2Fvenues%2Fx&intent=follow', '/venues/x'],
+    ['a plain sign-in link', '', undefined],
+    ['an intent no control names', 'intent=other', undefined],
+    ['a refused destination', 'returnTo=%2F%2Fevil.example%2Fshows%2Fx', undefined],
+    ['a refused destination on the sign-up tab', 'returnTo=https%3A%2F%2Fevil.example&tab=signup', undefined],
+    ['the sign-in page itself', 'returnTo=%2Fauth', undefined],
+  ])('reads %s', (_name, query, want) => {
+    expect(promptingPageFrom(new URLSearchParams(query))).toBe(want)
   })
 })

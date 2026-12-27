@@ -27,11 +27,13 @@ import { authLogger } from '@/lib/utils/authLogger'
 import {
   AuthError,
   AuthErrorCode,
+  getErrorStatus,
   isDefinitiveUnauthenticated,
   type AuthErrorCodeType,
 } from '@/lib/errors'
 import type { NavMode } from '@/lib/nav-mode'
-import { FALLBACK_RETURN_TO } from '@/lib/auth-href'
+import { FALLBACK_RETURN_TO, withPromptingPage } from '@/lib/auth-href'
+import { personSeenToday } from '@/lib/personPresence'
 import { forgetAccountCreatedThisSession } from '../accountCreatedMarker'
 import { forgetRevokedCalendarLink } from './useCalendarFeed'
 import type { AuthApiUser } from '../authUser'
@@ -74,6 +76,8 @@ interface RegisterRequest extends RegisterCredentials {
    * alone ends here.
    */
   onRegistered?: () => void
+  /** The page that prompted the sign-up. Sent in the query, never the body. */
+  promptingPage?: string
 }
 
 /**
@@ -282,6 +286,7 @@ export const useRegister = (callbacks: RegisterCallbacks = {}) => {
     mutationFn: async ({
       signal,
       onRegistered,
+      promptingPage,
       ...credentials
     }: RegisterRequest): Promise<AuthResponse> => {
       await settlePendingSessionRenewal()
@@ -290,7 +295,7 @@ export const useRegister = (callbacks: RegisterCallbacks = {}) => {
       })
 
       const response = await apiRequest<AuthResponse>(
-        API_ENDPOINTS.AUTH.REGISTER,
+        withPromptingPage(API_ENDPOINTS.AUTH.REGISTER, promptingPage),
         {
           method: 'POST',
           body: JSON.stringify(credentials),
@@ -410,7 +415,11 @@ export function profileQueryOptions(queryClient: QueryClient) {
       authLogger.debug('Fetching profile')
 
       const response = await apiRequest<UserProfile>(
-        API_ENDPOINTS.AUTH.PROFILE,
+        // The backend counts this read as the account's visit today unless it
+        // is marked as the app's own.
+        personSeenToday()
+          ? API_ENDPOINTS.AUTH.PROFILE
+          : `${API_ENDPOINTS.AUTH.PROFILE}?background=true`,
         {
           method: 'GET',
           credentials: 'include',
@@ -710,7 +719,7 @@ function postSendMagicLink(body: SendMagicLinkBody): Promise<SendMagicLinkRespon
  * without one, which every backend accepts, rather than not at all.
  */
 function refusedForItsDestination(body: SendMagicLinkBody, error: unknown): boolean {
-  return body.return_to !== undefined && (error as { status?: number } | null)?.status === 422
+  return body.return_to !== undefined && getErrorStatus(error) === 422
 }
 
 interface SendMagicLinkResponse {
@@ -736,8 +745,6 @@ interface VerifyMagicLinkResponse {
 
 // Send verification email mutation
 export const useSendVerificationEmail = () => {
-  const queryClient = useQueryClient()
-
   return useMutation({
     mutationFn: async (): Promise<VerificationResponse> => {
       authLogger.debug('Sending verification email')
@@ -1201,8 +1208,14 @@ interface DeleteAccountResponse {
   request_id?: string
 }
 
-// Get deletion summary query
-export const useDeletionSummary = () => {
+/**
+ * What deleting the account would affect. Always stale, so that enabling it
+ * asks the server again, or joins a request already in flight: a person
+ * deciding whether to delete must not be answered from the cache alone. It
+ * asks only when enabled, not on reconnect, so a summary being read is not
+ * replaced by a failed refresh.
+ */
+export const useDeletionSummary = ({ enabled }: { enabled: boolean }) => {
   return useQuery({
     queryKey: ['auth', 'deletion-summary'],
     queryFn: async (): Promise<DeletionSummaryResponse> => {
@@ -1229,7 +1242,9 @@ export const useDeletionSummary = () => {
 
       return response
     },
-    enabled: false, // Only fetch when explicitly called
+    enabled,
+    staleTime: 0,
+    refetchOnReconnect: false,
   })
 }
 

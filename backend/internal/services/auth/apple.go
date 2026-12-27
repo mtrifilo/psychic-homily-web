@@ -247,7 +247,9 @@ func jwtFailureKind(err error) error {
 // carries. A creation whose consent fails shared.ValidateOAuthSignupConsent
 // returns that refusal before any write, so no user and no oauth_accounts row
 // exist without the terms, privacy and age record the consent carries.
-func (s *AppleAuthService) FindOrCreateAppleUser(claims *contracts.AppleIdentityTokenClaims, firstName, lastName string, consent *contracts.OAuthSignupConsent) (*authm.User, error) {
+//
+// The bool is true only when this call inserted the account.
+func (s *AppleAuthService) FindOrCreateAppleUser(claims *contracts.AppleIdentityTokenClaims, firstName, lastName string, consent *contracts.OAuthSignupConsent) (*authm.User, bool, error) {
 	appleUserID := claims.Subject
 
 	// The subject is the identity this whole function resolves on, and
@@ -255,11 +257,11 @@ func (s *AppleAuthService) FindOrCreateAppleUser(claims *contracts.AppleIdentity
 	// subject would match any row stored with an empty one and sign in as its
 	// owner, ahead of every check below.
 	if appleUserID == "" {
-		return nil, fmt.Errorf("apple identity token has no subject")
+		return nil, false, fmt.Errorf("apple identity token has no subject")
 	}
 
 	if err := shared.ValidateProviderEmailClaim("apple", claims.Email); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	// Look for existing OAuth account with provider=apple
@@ -272,7 +274,7 @@ func (s *AppleAuthService) FindOrCreateAppleUser(claims *contracts.AppleIdentity
 		// Existing Apple user — fetch and return
 		var user authm.User
 		if err := s.db.Preload("OAuthAccounts").Preload("Preferences").First(&user, oauthAccount.UserID).Error; err != nil {
-			return nil, fmt.Errorf("failed to get user: %w", err)
+			return nil, false, fmt.Errorf("failed to get user: %w", err)
 		}
 		if !user.CanSignIn() {
 			refusal := shared.ClosedAccountRefusal(&user)
@@ -280,13 +282,13 @@ func (s *AppleAuthService) FindOrCreateAppleUser(claims *contracts.AppleIdentity
 				"provider", "apple",
 				"user_id", user.ID,
 				"code", refusal.Code)
-			return nil, refusal
+			return nil, false, refusal
 		}
-		return &user, nil
+		return &user, false, nil
 	}
 
 	if !errors.Is(result.Error, gorm.ErrRecordNotFound) {
-		return nil, fmt.Errorf("database error: %w", result.Error)
+		return nil, false, fmt.Errorf("database error: %w", result.Error)
 	}
 
 	// No existing Apple account. Check if a user exists with the same email.
@@ -307,24 +309,28 @@ func (s *AppleAuthService) FindOrCreateAppleUser(claims *contracts.AppleIdentity
 				logger.Default().Warn("oauth_signin_refused_account_recoverable",
 					"provider", "apple",
 					"user_id", existingUser.ID)
-				return nil, apperrors.ErrAccountRecoverable()
+				return nil, false, apperrors.ErrAccountRecoverable()
 			}
 			logger.Default().Warn("oauth_signin_refused_address_belongs_to_account",
 				"provider", "apple",
 				"email_hash", logger.HashEmail(claims.Email))
-			return nil, apperrors.ErrAppleSignInRefused(claims.Email)
+			return nil, false, apperrors.ErrAppleSignInRefused(claims.Email)
 		case !errors.Is(err, gorm.ErrRecordNotFound):
 			// A failed lookup is not proof that no account holds the address,
 			// so it must not fall through to creating one.
-			return nil, fmt.Errorf("database error: %w", err)
+			return nil, false, fmt.Errorf("database error: %w", err)
 		}
 	}
 
 	acceptance, err := shared.ValidateOAuthSignupConsent(consent)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return s.createAppleUser(appleUserID, claims.Email, firstName, lastName, claims.IsEmailVerified(), acceptance)
+	user, err := s.createAppleUser(appleUserID, claims.Email, firstName, lastName, claims.IsEmailVerified(), acceptance)
+	if err != nil {
+		return nil, false, err
+	}
+	return user, true, nil
 }
 
 // GenerateToken creates a JWT for the user

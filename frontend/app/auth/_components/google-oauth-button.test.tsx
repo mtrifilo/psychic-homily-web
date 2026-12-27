@@ -96,6 +96,18 @@ describe('GoogleOAuthButton', () => {
 })
 
 describe('googleStartUrl', () => {
+  it('names the home page only when the reader is known to come from it', () => {
+    const sent = (promptingPage?: string) =>
+      new URL(googleStartUrl({ returnTo: '/', promptingPage })).searchParams.get('returnTo')
+    expect(sent('/')).toBe('/')
+    expect(sent(undefined)).toBeNull()
+  })
+
+  it('leaves a destination as it is, whatever page prompted the start', () => {
+    const url = new URL(googleStartUrl({ returnTo: '/shows?city=x', promptingPage: '/shows' }))
+    expect(url.searchParams.getAll('returnTo')).toEqual(['/shows?city=x'])
+  })
+
   it('asks for the account chooser only when told to', () => {
     const chooser = new URL(googleStartUrl({ returnTo: '/', selectAccount: true }))
     expect(chooser.searchParams.get('prompt')).toBe('select_account')

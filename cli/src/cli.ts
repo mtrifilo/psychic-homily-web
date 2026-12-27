@@ -16,7 +16,11 @@ import { runBatch } from "./commands/batch";
 import { SHOW_EVENT_DATE_BOUND_MONTHS } from "./lib/dateBound";
 import { runStatus } from "./commands/status";
 import { runFestivalLinkArtists, runFestivalUnlinkArtist } from "./commands/festival";
-import { runShowAddArtist, runShowRemoveArtist } from "./commands/show";
+import {
+  runShowAddArtist,
+  runShowRemoveArtist,
+  runShowTicketLink,
+} from "./commands/show";
 import {
   runSourcesStale,
   runSourcesRegister,
@@ -269,11 +273,12 @@ festivalCmd
 
 festivalCmd
   .command("unlink-artist <festival> <artist>")
-  .description("Remove an artist link from a festival")
+  .description("Remove an artist from a festival's lineup: every day they played, or one with --day")
+  .option("--day <date>", "Remove only the entry for this day (YYYY-MM-DD)")
   .option("--confirm", "Execute changes (default is dry-run)")
-  .action(async (festival: string, artist: string, opts: { confirm?: boolean }) => {
+  .action(async (festival: string, artist: string, opts: { day?: string; confirm?: boolean }) => {
     const env = await resolveEnvOrExit(program.opts().env);
-    await runFestivalUnlinkArtist(festival, artist, env, !!opts.confirm);
+    await runFestivalUnlinkArtist(festival, artist, env, !!opts.confirm, opts.day);
   });
 
 // ─── ph show ─────────────────────────────────────────────────────────────────
@@ -303,6 +308,15 @@ showCmd
   .action(async (showId: string, artist: string, opts: { confirm?: boolean }) => {
     const env = await resolveEnvOrExit(program.opts().env);
     await runShowRemoveArtist(showId, artist, env, !!opts.confirm);
+  });
+
+showCmd
+  .command("ticket-link <show-id> <on|off>")
+  .description("Approve a show's exact ticket link for its page, or withdraw the approval (admin only)")
+  .option("--confirm", "Execute changes (default is dry-run)")
+  .action(async (showId: string, state: string, opts: { confirm?: boolean }) => {
+    const env = await resolveEnvOrExit(program.opts().env);
+    await runShowTicketLink(showId, state, env, !!opts.confirm);
   });
 
 // ─── ph radio ────────────────────────────────────────────────────────────────

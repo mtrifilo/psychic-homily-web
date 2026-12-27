@@ -125,7 +125,8 @@ func (s *TriageSuite) TestTheRecordCopyCoversEveryForeignKeyToArtists() {
 		s.True(covered[fk], "the record does not copy %s", fk)
 	}
 	for _, want := range []string{"user_bookmarks.entity_id", "entity_tags.entity_id", "collection_items.entity_id",
-		"artist_releases.artist_id", "artist_aliases.artist_id", "notification_filters.artist_ids"} {
+		"artist_releases.artist_id", "artist_aliases.artist_id", "notification_filters.artist_ids",
+		"artist_relationship_assertions.source_artist_id", "artist_relationship_assertions.target_artist_id"} {
 		s.True(covered[want], "the record does not copy %s", want)
 	}
 	s.False(covered["page_refresh_queue.entity_id"], "the record copies change facts as if they were references")

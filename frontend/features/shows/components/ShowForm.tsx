@@ -53,7 +53,6 @@ import { OrphanedArtistsDialog } from './OrphanedArtistsDialog'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import {
   type FormArtist,
-  type FormValues,
   DEFAULT_SET_TYPE,
   SET_TYPE_OPTIONS,
   SET_TYPE_VALUES,
@@ -83,7 +82,9 @@ const venueFields = z.object({
   city: z.string().min(1, 'City is required'),
   // Required by the rule in makeShowFormSchema, never here, because whether a
   // blank state is acceptable depends on WHICH venue the payload names.
-  state: z.string(),
+  // The API refuses a longer state (`shows.state` and `venues.state` are
+  // VARCHAR(10)) with a body whose top-level message names no field.
+  state: z.string().max(10, 'State must be 10 characters or fewer'),
   address: z.string(),
 })
 

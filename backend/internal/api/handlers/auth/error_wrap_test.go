@@ -85,7 +85,7 @@ func TestDeletedUser401CarriesNoErrorDetail(t *testing.T) {
 	ctx := testhelpers.CtxWithBearerSession(&authm.User{ID: 1}, time.Time{}, time.Time{})
 
 	_, refreshErr := h.RefreshTokenHandler(ctx, &struct{}{})
-	_, profileErr := h.GetProfileHandler(ctx, &struct{}{})
+	_, profileErr := h.GetProfileHandler(ctx, &GetProfileRequest{})
 	for name, err := range map[string]error{"refresh": refreshErr, "get profile": profileErr} {
 		var model *huma.ErrorModel
 		if !errors.As(err, &model) {

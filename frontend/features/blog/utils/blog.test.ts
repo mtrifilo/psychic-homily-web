@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import fs from 'fs'
-import path from 'path'
 
 // Mock fs module
 vi.mock('fs', () => ({
@@ -58,7 +57,6 @@ describe('blog utilities', () => {
         '2025-02-01-another.md',
       ] as unknown as ReturnType<typeof fs.readdirSync>)
 
-      const { getBlogSlugs } = await import('./blog')
       vi.resetModules()
       const freshModule = await import('./blog')
       const slugs = freshModule.getBlogSlugs()

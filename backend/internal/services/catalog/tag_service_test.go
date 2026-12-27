@@ -1237,9 +1237,8 @@ func (suite *TagServiceIntegrationTestSuite) TestAddTagToEntity_InlineCreate_Cre
 
 // The trusted-apply half. Both request shapes a non-admin can send for an
 // EXISTING crew tag still succeed at the trusted tier: by id, and by a name
-// that only matches after normalization (which is what routes past the outer
-// lookup into the inline-create path where the mint gate sits). Which tiers
-// reach this at all is TestCrewMembershipRequiresTrustedTier's subject.
+// that only matches after normalization. Both resolve before any creation gate.
+// Which tiers reach this at all is TestCrewMembershipRequiresTrustedTier's subject.
 func (suite *TagServiceIntegrationTestSuite) TestAddTagToEntity_ExistingCrewTagAttachesForTrustedNonAdmin() {
 	user := suite.createTestUserWithTier("crew-applier", "trusted_contributor")
 	crew := suite.createTag("rubber-brother-records", catalogm.TagCategoryCrew)
@@ -1601,6 +1600,8 @@ func (suite *TagServiceIntegrationTestSuite) TestGetTagDetail_CreatedBy() {
 	creatorID := creator.ID
 
 	tag, err := suite.tagService.CreateTag("attributed-tag", nil, nil, "genre", false, &creatorID, catalogm.TagLinks{})
+	suite.Require().NoError(err)
+	_, err = suite.tagService.AddTagToEntity(tag.ID, "", "artist", suite.createArtist("Attributed Band"), creatorID, "")
 	suite.Require().NoError(err)
 
 	resp, err := suite.tagService.GetTagDetail(tag.ID)
@@ -2145,7 +2146,7 @@ func (suite *TagServiceIntegrationTestSuite) TestTransitiveFacetCountsGateTheCon
 	seedShow("Facet Approved Show", catalogm.ShowStatusApproved)
 	pendingID := seedShow("Facet Pending Show", catalogm.ShowStatusPending)
 
-	// One festival billing the same artist, for the ungated arm.
+	// One festival billing the same artist on two days, for the ungated arm.
 	fest := &catalogm.Festival{
 		Name:        "Facet Fest",
 		Slug:        fmt.Sprintf("facet-fest-%d", time.Now().UnixNano()),
@@ -2156,8 +2157,8 @@ func (suite *TagServiceIntegrationTestSuite) TestTransitiveFacetCountsGateTheCon
 	}
 	suite.Require().NoError(suite.db.Create(fest).Error)
 	suite.Require().NoError(suite.db.Exec(
-		"INSERT INTO festival_artists (festival_id, artist_id) VALUES (?, ?)",
-		fest.ID, artistID).Error)
+		"INSERT INTO festival_artists (festival_id, artist_id, day_date) VALUES (?, ?, '2027-06-01'), (?, ?, '2027-06-03')",
+		fest.ID, artistID, fest.ID, artistID).Error)
 
 	facetCount := func(entityType string) int {
 		tags, _, err := suite.tagService.ListTags("", tag.Name, nil, "usage", 50, 0, entityType, nil)

@@ -272,7 +272,7 @@ func (s *AuthHandlerIntegrationSuite) lockAccount(userID uint) {
 }
 
 func (s *AuthHandlerIntegrationSuite) verifyEmail(userID uint) {
-	err := s.deps.UserService.SetEmailVerified(userID, true)
+	_, err := s.deps.UserService.SetEmailVerified(userID, true)
 	s.Require().NoError(err)
 }
 

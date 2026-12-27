@@ -2,6 +2,7 @@
 
 import { useCallback, useState } from 'react'
 import { GOOGLE_CALENDAR_ADD_BY_URL_PAGE } from '@/lib/utils/calendarFeedUrls'
+import { countVisitorAction } from '@/lib/analytics/visitorActions'
 import { copyText, openTab } from './calendarPanelBrowser'
 import type { CalendarRow } from './savedShowsCalendarModel'
 
@@ -51,14 +52,19 @@ export function useSavedShowsCalendarActions(feedUrl: string) {
    * tab opens, while this document still has focus, which a clipboard write
    * needs; a refused copy closes the tab again, since there is nothing to
    * paste. When the browser blocked the tab, the note says only that the
-   * link was copied, never that Google is open.
+   * link was copied, never that Google is open. It counts as a calendar added
+   * only when both halves worked; `copyLink` never does, because a copied
+   * address says nothing about where it went.
    */
   const addToGoogle = useCallback(() => {
     setNote(feedUrl, 'google', null)
     const copying = copyText(feedUrl)
     const tab = openTab(GOOGLE_CALENDAR_ADD_BY_URL_PAGE)
     copying.then(
-      () => setNote(feedUrl, 'google', tab ? 'google_pending' : 'copied'),
+      () => {
+        if (tab) countVisitorAction('calendar_add')
+        setNote(feedUrl, 'google', tab ? 'google_pending' : 'copied')
+      },
       () => {
         tab?.close()
         setNote(feedUrl, 'google', 'copy_failed')

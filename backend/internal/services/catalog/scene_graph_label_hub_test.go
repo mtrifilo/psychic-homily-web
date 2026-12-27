@@ -209,7 +209,7 @@ func (suite *SceneServiceIntegrationTestSuite) TestGetSceneGraph_SlugLessLabelIs
 	suite.Require().NoError(suite.db.Create(label).Error)
 	for _, a := range artists {
 		suite.Require().NoError(suite.db.Create(&catalogm.ArtistLabel{
-			ArtistID: a.ID, LabelID: label.ID,
+			ArtistID: a.ID, LabelID: label.ID, Source: catalogm.ConnectionFactSourceUnknown,
 		}).Error)
 	}
 

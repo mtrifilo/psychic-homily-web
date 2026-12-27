@@ -24,7 +24,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_UnverifiedEmai
 	s.Require().NoError(s.db.Create(existing).Error)
 
 	svc := s.newService()
-	user, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
+	user, _, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
 		Email:         "apple-unverified@example.com",
 		EmailVerified: false,
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -52,7 +52,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_AbsentVerifica
 
 	svc := s.newService()
 	// EmailVerified left nil: the token carried no claim.
-	user, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
+	user, _, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
 		Email: "apple-absent@example.com",
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject: "apple-sub-absent",
@@ -80,7 +80,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_StringVerified
 	s.Require().NoError(s.db.Create(existing).Error)
 
 	svc := s.newService()
-	user, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
+	user, _, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
 		Email:         "apple-string-verified@example.com",
 		EmailVerified: "true",
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -102,7 +102,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_StringVerified
 // the string spelling has to be honoured end to end.
 func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_StringVerifiedClaim_NoExistingAccount_CreatesVerified() {
 	svc := s.newService()
-	user, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
+	user, _, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
 		Email:         "apple-fresh-string-verified@example.com",
 		EmailVerified: "true",
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -120,7 +120,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_StringVerified
 // so a token that stops carrying the claim cannot break an established sign-in.
 func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_ExistingAppleAccount_UnaffectedByVerification() {
 	svc := s.newService()
-	first, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
+	first, _, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
 		Email:         "apple-returning@example.com",
 		EmailVerified: true,
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -129,7 +129,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_ExistingAppleA
 	}, "Apple", "Name", signupconsent.CurrentOAuthSignupConsent())
 	s.Require().NoError(err)
 
-	second, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
+	second, _, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
 		Email: "apple-returning@example.com",
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject: "apple-sub-returning",
@@ -145,7 +145,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_ExistingAppleA
 // it creates records what the claim actually said.
 func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_UnverifiedEmail_NoExistingAccount_CreatesUnverified() {
 	svc := s.newService()
-	user, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
+	user, _, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
 		Email:         "apple-fresh-unverified@example.com",
 		EmailVerified: false,
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -163,7 +163,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_UnverifiedEmai
 // A token with no claim at all says no more than a claim of false.
 func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_AbsentClaim_NoExistingAccount_CreatesUnverified() {
 	svc := s.newService()
-	user, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
+	user, _, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
 		Email: "apple-fresh-absent@example.com",
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject: "apple-sub-fresh-absent",
@@ -178,7 +178,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_AbsentClaim_No
 
 func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_VerifiedClaim_NoExistingAccount_CreatesVerified() {
 	svc := s.newService()
-	user, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
+	user, _, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
 		Email:         "apple-fresh-verified@example.com",
 		EmailVerified: true,
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -197,7 +197,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_VerifiedClaim_
 // a vouched claim is refused rather than joined into it.
 func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_SquattedUnverifiedAccount_RefusesVerifiedOwner() {
 	svc := s.newService()
-	squatted, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
+	squatted, _, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
 		Email:         "apple-squatted@example.com",
 		EmailVerified: false,
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -207,7 +207,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_SquattedUnveri
 	s.Require().NoError(err)
 	s.Require().False(squatted.EmailVerified)
 
-	owner, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
+	owner, _, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
 		Email:         "apple-squatted@example.com",
 		EmailVerified: true,
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -242,7 +242,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_UnverifiedExis
 	s.Require().NoError(s.db.Create(existing).Error)
 
 	svc := s.newService()
-	user, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
+	user, _, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
 		Email:         "apple-never-verified@example.com",
 		EmailVerified: true,
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -284,7 +284,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_EmptySubject_R
 	}).Error)
 
 	svc := s.newService()
-	user, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
+	user, _, err := svc.FindOrCreateAppleUser(&contracts.AppleIdentityTokenClaims{
 		Email:         "apple-someone-else@example.com",
 		EmailVerified: true,
 	}, "Apple", "Name", signupconsent.CurrentOAuthSignupConsent())

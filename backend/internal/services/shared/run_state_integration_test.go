@@ -23,10 +23,9 @@ import (
 // instances run the same sweep in production. These tests run the real
 // statements against real Postgres.
 
-// One container for the run-store cases and the session-account cases: these
-// are cheap SQL round trips over tables reset between them, so paying
-// container startup per test would dominate the package's runtime for no
-// isolation benefit.
+// One database for the run-store cases and the session-account cases: these
+// are cheap SQL round trips over tables reset between them, so a database per
+// test would cost more than the tests for no isolation benefit.
 var (
 	runStoreDBOnce sync.Once
 	runStoreDB     *gorm.DB
@@ -56,7 +55,7 @@ func setupRunStore(t *testing.T) (*gorm.DB, *GormRunStore) {
 	return runStoreDB, NewGormRunStore(runStoreDB)
 }
 
-// TestMain owns the shared container's lifetime; a t.Cleanup would tear it down
+// TestMain owns the shared database's lifetime; a t.Cleanup would tear it down
 // after whichever test happened to create it, leaving the rest with no database.
 func TestMain(m *testing.M) {
 	code := netguard.RefuseNonLoopbackNetwork(m)

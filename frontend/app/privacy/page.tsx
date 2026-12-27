@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 }
 
 export default function PrivacyPolicyPage() {
-  const lastUpdated = 'December 19, 2026'
+  const lastUpdated = 'December 23, 2026'
   const effectiveDate = 'October 24, 2026'
 
   return (
@@ -64,7 +64,8 @@ export default function PrivacyPolicyPage() {
               <li><strong>Device Information:</strong> Browser type, operating system, and device identifiers.</li>
               <li><strong>Usage Data:</strong> Pages visited, time spent on pages, and interaction patterns.</li>
               <li><strong>Log Data:</strong> IP address, access times, and referring URLs.</li>
-              <li><strong>Approximate Location:</strong> When you browse pages with an upcoming-shows city filter (such as the home page, the Shows listing, and the Explore page), or the knowledge-graph page, the hosting platform (Vercel) infers an approximate, city-level location from your IP address. I use this only to pre-select a nearby city in those filters and to point the graph page&apos;s scene shortcuts at your own city, both of which you can change or ignore at any time. This inferred city is read transiently on each request, is not precise, is not stored against your account or any identifier, and is not used to build a profile or track you. See Section 3.</li>
+              <li><strong>Account Activity:</strong> When you are signed in, I record the dates you visit, one entry per day. I use this to understand how many accounts are active. It does not include which pages you viewed or where you were, and it is deleted with your account.</li>
+              <li><strong>Approximate Location:</strong> When you browse pages with an upcoming-shows city filter (such as the home page, the Shows listing, and the Explore page), the knowledge-graph page, or a record label&apos;s page, the hosting platform (Vercel) infers an approximate, city-level location from your IP address. I use this only to pre-select a nearby city in those filters, to point the graph page&apos;s scene shortcuts at your own city, and to list shows near you first on a label&apos;s page when you have no favorite cities saved. You can change or ignore the filters and shortcuts at any time, and saving favorite cities replaces the inferred city on label pages. This inferred city is read transiently on each request, is not precise, is not stored against your account or any identifier, and is not used to build a profile or track you. See Section 3.</li>
               <li><strong>Cookies:</strong> Session cookies for authentication and preference cookies for your settings. See Section 7 for details.</li>
             </ul>
           </section>
@@ -79,7 +80,7 @@ export default function PrivacyPolicyPage() {
               <li><strong>Provide Services:</strong> To create and manage your account, display your saved shows, and enable show submissions.</li>
               <li><strong>Authentication:</strong> To verify your identity and maintain secure access to your account.</li>
               <li><strong>Communications:</strong> To send you transactional emails (password resets, magic links, email verification) and, with your consent, promotional updates about new features.</li>
-              <li><strong>Personalization:</strong> To remember your preferences such as theme, timezone, and language, and to use the approximate, city-level location inferred from your IP address to pre-select a nearby city in the upcoming-shows filters (on the home page, the Shows listing, and the Explore page) and to point the knowledge-graph page&apos;s scene shortcuts at your own city (overridable defaults and ordinary links only — see Section 2.3).</li>
+              <li><strong>Personalization:</strong> To remember your preferences such as theme, timezone, and language, and to use the approximate, city-level location inferred from your IP address to pre-select a nearby city in the upcoming-shows filters (on the home page, the Shows listing, and the Explore page), to point the knowledge-graph page&apos;s scene shortcuts at your own city, and to list shows near you first on a label&apos;s page (overridable defaults, ordinary links, and list order only — see Section 2.3).</li>
               <li><strong>Improvement:</strong> To analyze usage patterns and improve the services.</li>
               <li><strong>Security:</strong> To detect and prevent fraud, abuse, and security incidents.</li>
               <li><strong>Legal Compliance:</strong> To comply with applicable laws and regulations.</li>

@@ -12,6 +12,7 @@ import (
 	"psychic-homily-backend/internal/services/auth"
 	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/community"
+	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/discography"
 	"psychic-homily-backend/internal/services/engagement"
 	"psychic-homily-backend/internal/services/enrich"
@@ -26,8 +27,10 @@ import (
 	"psychic-homily-backend/internal/services/ratelimit"
 	"psychic-homily-backend/internal/services/sentrywatch"
 	"psychic-homily-backend/internal/services/shared"
+	"psychic-homily-backend/internal/services/signupsteps"
 	"psychic-homily-backend/internal/services/sourceregistry"
 	usersvc "psychic-homily-backend/internal/services/user"
+	"psychic-homily-backend/internal/services/visitoractions"
 	"psychic-homily-backend/internal/utils"
 )
 
@@ -35,16 +38,16 @@ import (
 // Exported fields — no getters needed for a simple data-holding struct.
 type ServiceContainer struct {
 	// DB-only leaf services
-	AdminStats             *adminsvc.AdminStatsService
-	Analytics              *adminsvc.AnalyticsService
-	APIToken               *adminsvc.APITokenService
-	DataQuality            *adminsvc.DataQualityService
-	Revision               *adminsvc.RevisionService
+	AdminStats  *adminsvc.AdminStatsService
+	Analytics   *adminsvc.AnalyticsService
+	APIToken    *adminsvc.APITokenService
+	DataQuality *adminsvc.DataQualityService
+	Revision    *adminsvc.RevisionService
 	// ShowVisibility answers "may this caller see this show at all" for every
 	// route that serves a show's content by id. One instance, so the rule the
 	// detail route enforces and the rule its sub-resources enforce cannot drift
 	// (PSY-1939).
-	ShowVisibility *shared.ShowVisibilityService
+	ShowVisibility         *shared.ShowVisibilityService
 	PendingEdit            *adminsvc.PendingEditService
 	Charts                 *catalog.ChartsService
 	Artist                 *catalog.ArtistService
@@ -77,10 +80,13 @@ type ServiceContainer struct {
 	Release                *catalog.ReleaseService
 	SavedRelease           *engagement.SavedReleaseService
 	SavedShow              *engagement.SavedShowService
+	SignupSteps            *signupsteps.Recorder
+	VisitorActions         *visitoractions.Recorder
 	Show                   *catalog.ShowService
 	ShowReport             *adminsvc.ShowReportService
 	EntityReport           *adminsvc.EntityReportService
 	User                   *usersvc.UserService
+	ActiveDays             *usersvc.ActiveDayRecorder
 	Leaderboard            *usersvc.LeaderboardService
 	Radio                  *catalog.RadioService
 	RadioFetch             *catalog.RadioFetchService
@@ -177,7 +183,11 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 		log.Printf("Warning: WebAuthn service init failed (passkeys disabled): %v", err)
 	}
 
+	signupSteps := signupsteps.NewRecorder(database)
 	savedShow := engagement.NewSavedShowService(database)
+	savedShow.SetSignupSteps(signupSteps)
+	follow := engagement.NewFollowService(database)
+	follow.SetSignupSteps(signupSteps)
 	email := notification.NewEmailService(cfg)
 	userService := usersvc.NewUserService(database)
 
@@ -214,8 +224,7 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 
 	// Enrichment service. The SeatGeek client ID is optional. Its worker holds
 	// enrichment_queue claims across MusicBrainz calls, so it takes mbClient.
-	seatgeekClientID := os.Getenv("SEATGEEK_CLIENT_ID")
-	enrichmentSvc := pipeline.NewEnrichmentService(database, artist, seatgeekClientID, mbClient)
+	enrichmentSvc := pipeline.NewEnrichmentService(database, artist, cfg.SeatGeek.ClientID, mbClient)
 	enrichmentWorker := pipeline.NewEnrichmentWorker(enrichmentSvc)
 
 	// PSY-1246/1247/1266: the image-enrichment subsystem. Two Enrichers over views of
@@ -304,7 +313,12 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	// the adapter gives each pass its own retrying view. It takes the plain
 	// client, not a WithDeclineRetry view: its send-once lookups use the
 	// client as given.
-	artistRelSvc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(mbClient))
+	// The switch leaves the client unset, which makes both passes skip.
+	if !shared.EnvServiceDisabled(contracts.MusicBrainzArtistLinksDisableFlag) {
+		artistRelSvc.SetArtistRelsClient(mbadapter.NewArtistRelsAdapter(mbClient))
+	} else {
+		log.Printf("%s=1: relationship derivation starts without its MusicBrainz client", contracts.MusicBrainzArtistLinksDisableFlag)
+	}
 
 	// PSY-997: entity_requests creation queue + its fulfillment adapter. The
 	// fulfiller composes the catalog create services so the admin decide-approve
@@ -312,6 +326,7 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	labelSvc := catalog.NewLabelService(database)
 	releaseSvc := catalog.NewReleaseService(database)
 	savedRelease := engagement.NewSavedReleaseService(database, releaseSvc)
+	savedRelease.SetSignupSteps(signupSteps)
 	festivalSvc := catalog.NewFestivalService(database)
 	showSvc := catalog.NewShowService(database)
 	entityRequestSvc := community.NewEntityRequestService(database)
@@ -392,17 +407,20 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 		CommentVote:            engagement.NewCommentVoteService(database),
 		CommentSubscription:    engagement.NewCommentSubscriptionService(database),
 		CommentNotification:    commentNotificationSvc,
-		Follow:                 engagement.NewFollowService(database),
+		Follow:                 follow,
 		Festival:               festivalSvc,
 		FestivalIntelligence:   catalog.NewFestivalIntelligenceService(database),
 		Label:                  labelSvc,
 		Release:                releaseSvc,
 		SavedRelease:           savedRelease,
 		SavedShow:              savedShow,
+		SignupSteps:            signupSteps,
+		VisitorActions:         visitoractions.NewRecorder(database),
 		Show:                   showSvc,
 		ShowReport:             adminsvc.NewShowReportService(database),
 		EntityReport:           adminsvc.NewEntityReportService(database),
 		User:                   userService,
+		ActiveDays:             usersvc.NewActiveDayRecorder(database),
 		Leaderboard:            usersvc.NewLeaderboardService(database),
 		Radio:                  radioSvc,
 		RadioFetch:             catalog.NewRadioFetchService(radioSvc, discord),

@@ -61,7 +61,9 @@ type Release struct {
 	// artists.links_enrich_attempted_at.
 	LinksEnrichAttemptedAt *time.Time `json:"-" gorm:"column:links_enrich_attempted_at"`
 
-	// Data provenance fields
+	// Data provenance fields. DataSource holds a connection fact source
+	// (ConnectionFactSource*); a foreign key to connection_fact_sources refuses
+	// any other name, unlike data_source on the other entity tables.
 	DataSource       *string    `json:"data_source,omitempty" gorm:"column:data_source;size:50"`
 	SourceConfidence *float64   `json:"source_confidence,omitempty" gorm:"column:source_confidence;type:numeric(3,2)"`
 	LastVerifiedAt   *time.Time `json:"last_verified_at,omitempty" gorm:"column:last_verified_at"`

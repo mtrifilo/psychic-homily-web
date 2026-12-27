@@ -2,10 +2,15 @@ import { describe, test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { aegJsonAdapter } from "../src/lib/feeds/aegJson";
+import { carbonhouseEventsAdapter } from "../src/lib/feeds/carbonhouseEvents";
+import { firstAvenueShowsAdapter } from "../src/lib/feeds/firstAvenueShows";
 import { prekindleJsonAdapter } from "../src/lib/feeds/prekindleJson";
+import { rhpEventsAdapter } from "../src/lib/feeds/rhpEvents";
+import { squarespaceEventsAdapter } from "../src/lib/feeds/squarespaceEvents";
+import { ticketwebListAdapter } from "../src/lib/feeds/ticketwebList";
 import { tribeEventsRestAdapter } from "../src/lib/feeds/tribeEventsRest";
 import { adapterFor, parseRecipe, readFeed, FeedError, MAX_FEED_PAGES } from "../src/lib/feeds";
-import type { FeedAdapter, FeedFetcher } from "../src/lib/feeds/types";
+import type { FeedAdapter, FeedFetcher, FeedRun } from "../src/lib/feeds/types";
 
 /** Recorded public feed responses, trimmed to a handful of events. */
 function fixture(name: string): string {
@@ -13,6 +18,8 @@ function fixture(name: string): string {
 }
 
 const TRIBE_URL = "https://www.birchmere.com/wp-json/tribe/events/v1/events?per_page=50&start_date=2026-12-20";
+/** A run on 2026-12-20 (the date these recorded pages were requested on), venue-local. */
+const RUN: FeedRun = { window: { today: "2026-12-20", boundDay: "2028-06-20" }, zone: "America/New_York" };
 
 /** A fetcher over recorded bodies keyed by URL; any other URL is a test bug. */
 function recorded(bodies: Record<string, string>): FeedFetcher & { calls: string[] } {
@@ -28,11 +35,16 @@ function recorded(bodies: Record<string, string>): FeedFetcher & { calls: string
 }
 
 describe("adapterFor", () => {
-  test("knows the three scripted kinds and nothing else", () => {
+  test("knows the scripted kinds and nothing else", () => {
     expect(adapterFor("aeg-json")).toBe(aegJsonAdapter);
+    expect(adapterFor("carbonhouse-events")).toBe(carbonhouseEventsAdapter);
+    expect(adapterFor("first-avenue-shows")).toBe(firstAvenueShowsAdapter);
     expect(adapterFor("prekindle-json")).toBe(prekindleJsonAdapter);
+    expect(adapterFor("rhp-events")).toBe(rhpEventsAdapter);
+    expect(adapterFor("squarespace-events")).toBe(squarespaceEventsAdapter);
+    expect(adapterFor("ticketweb-list")).toBe(ticketwebListAdapter);
     expect(adapterFor("tribe-events-rest")).toBe(tribeEventsRestAdapter);
-    expect(adapterFor("rhp-events")).toBeUndefined();
+    expect(adapterFor("ticketmaster-wordpress")).toBeUndefined();
     expect(adapterFor(null)).toBeUndefined();
   });
 });
@@ -243,7 +255,7 @@ describe("readFeed", () => {
     const first = tribeEventsRestAdapter.firstUrl({ url: TRIBE_URL }, "2026-12-20");
     const next = JSON.parse(page1).next_rest_url;
     const fetcher = recorded({ [first]: page1, [next]: page2 });
-    const { events, pages } = await readFeed(tribeEventsRestAdapter, { url: TRIBE_URL }, "2026-12-20", fetcher);
+    const { events, pages } = await readFeed(tribeEventsRestAdapter, { url: TRIBE_URL }, RUN, fetcher);
     expect(pages).toBe(2);
     expect(events).toHaveLength(5);
     expect(events[4].room).toBe("Warner Theatre");
@@ -255,7 +267,7 @@ describe("readFeed", () => {
     page1.next_rest_url = "https://169.254.169.254/latest/meta-data/";
     const first = tribeEventsRestAdapter.firstUrl({ url: TRIBE_URL }, "2026-12-20");
     const fetcher = recorded({ [first]: JSON.stringify(page1) });
-    await expect(readFeed(tribeEventsRestAdapter, { url: TRIBE_URL }, "2026-12-20", fetcher)).rejects.toThrow(
+    await expect(readFeed(tribeEventsRestAdapter, { url: TRIBE_URL }, RUN, fetcher)).rejects.toThrow(
       /leaves the feed's host/,
     );
   });
@@ -274,7 +286,7 @@ describe("readFeed", () => {
         ? { body: "1", url: "https://www.venue.example/feed" }
         : { body: "2", url };
     };
-    const { pages } = await readFeed(pager, { url: "" }, "2026-12-20", fetcher);
+    const { pages } = await readFeed(pager, { url: "" }, RUN, fetcher);
     expect(pages).toBe(2);
     expect(calls).toEqual(["https://venue.example/feed", "https://www.venue.example/feed?page=2"]);
   });
@@ -286,14 +298,14 @@ describe("readFeed", () => {
       parsePage: () => ({ events: [], nextUrl: "https://x.test/p" }),
     };
     const empty = async (url: string) => ({ body: "{}", url });
-    await expect(readFeed(loop, { url: "" }, "2026-12-20", empty)).rejects.toThrow(/repeats a page/);
+    await expect(readFeed(loop, { url: "" }, RUN, empty)).rejects.toThrow(/repeats a page/);
     let n = 0;
     const endless: FeedAdapter = {
       kind: "endless",
       firstUrl: () => "https://x.test/p0",
       parsePage: () => ({ events: [], nextUrl: `https://x.test/p${++n}` }),
     };
-    await expect(readFeed(endless, { url: "" }, "2026-12-20", empty)).rejects.toThrow(
+    await expect(readFeed(endless, { url: "" }, RUN, empty)).rejects.toThrow(
       new RegExp(`past ${MAX_FEED_PAGES} pages`),
     );
   });

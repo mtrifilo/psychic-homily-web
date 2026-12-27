@@ -48,6 +48,7 @@ import {
   useUnlikeCollection,
 } from '../hooks'
 import { cn } from '@/lib/utils'
+import { countVisitorAction } from '@/lib/analytics/visitorActions'
 import {
   getEntityTypeLabel,
   MAX_COLLECTION_MARKDOWN_LENGTH,
@@ -94,7 +95,7 @@ import { useAuthContext } from '@/lib/context/AuthContext'
 import { isSameUserId } from '@/features/auth/authUser'
 import { useAuthGatedAction } from '@/lib/hooks/common/useAuthGatedAction'
 import { useRouter } from 'next/navigation'
-import type { ApiError } from '@/lib/api'
+import { getErrorStatus } from '@/lib/errors'
 import { formatRelativeTime } from '@/lib/formatRelativeTime'
 import { CommentThread } from '@/features/comments'
 import { discussionsEnabled } from '@/lib/featureSwitches'
@@ -189,6 +190,7 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
 
   const handleShare = useCallback(() => {
     navigator.clipboard.writeText(window.location.href).then(() => {
+      countVisitorAction('share')
       triggerCopied()
     })
   }, [triggerCopied])
@@ -238,7 +240,7 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
   if (error) {
     const errorMessage =
       error instanceof Error ? error.message : 'Failed to load collection'
-    const is404 = (error as ApiError).status === 404
+    const is404 = getErrorStatus(error) === 404
 
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
@@ -285,6 +287,11 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
   // PSY-578: admins moderate via the queue, so they don't need (or get)
   // the Report trigger here. Creators are excluded for the obvious reason.
   const canReport = isAuthenticated && !isCreator && !isAdmin
+  // The callers POST /entities/collection/{id}/tags accepts
+  // (TagService.requireCollectionTaggableBy). Signed-out viewers are
+  // EntityTagList's own test.
+  const canAddTags =
+    isCreator || (collection.is_public && (isAdmin || collection.collaborative))
 
   // PSY-351 attribution state.
   // - forkedFromInfo set + collection.forked_from_collection_id set →
@@ -805,6 +812,8 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
           entityType="collection"
           entityId={collection.id}
           isAuthenticated={isAuthenticated}
+          isCollectionCreator={isCreator}
+          canAddTags={canAddTags}
         />
       </div>
 

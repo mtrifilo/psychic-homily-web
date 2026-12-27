@@ -341,10 +341,9 @@ func (s *ArtistRelationshipService) sharedFestivalEntities(a, b uint) ([]contrac
 	var rows []row
 	if err := s.db.Raw(`
 		SELECT f.id, f.slug, f.name, f.edition_year, COUNT(*) OVER () AS total
-		FROM festival_artists fa1
-		JOIN festival_artists fa2 ON fa2.festival_id = fa1.festival_id AND fa2.artist_id = ?
-		JOIN festivals f ON f.id = fa1.festival_id
-		WHERE fa1.artist_id = ?
+		FROM festivals f
+		WHERE f.id IN (SELECT festival_id FROM festival_artists WHERE artist_id = ?)
+			AND f.id IN (SELECT festival_id FROM festival_artists WHERE artist_id = ?)
 		ORDER BY f.start_date DESC, f.id DESC
 		LIMIT ?
 	`, b, a, contracts.RelationshipProvenanceEntityCap).Scan(&rows).Error; err != nil {

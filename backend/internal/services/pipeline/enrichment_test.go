@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
-	"path/filepath"
 	"sort"
 	"sync"
 	"testing"
@@ -14,9 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
 	adminm "psychic-homily-backend/internal/models/admin"
@@ -528,60 +524,30 @@ func (m *mockArtistServiceForEnrichment) MergeArtists(canonicalID, mergeFromID u
 
 type EnrichmentIntegrationTestSuite struct {
 	suite.Suite
-	container testcontainers.Container
-	db        *gorm.DB
-	svc       *EnrichmentService
-	mb        *fakeMusicBrainz
-	ctx       context.Context
+	testDB *testutil.TestDatabase
+	db     *gorm.DB
+	svc    *EnrichmentService
+	mb     *fakeMusicBrainz
+	ctx    context.Context
 }
 
 func (s *EnrichmentIntegrationTestSuite) SetupSuite() {
 	s.ctx = context.Background()
 
-	container, err := testcontainers.GenericContainer(s.ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        "postgres:18",
-			ExposedPorts: []string{"5432/tcp"},
-			Env: map[string]string{
-				"POSTGRES_DB":       "test_db",
-				"POSTGRES_USER":     "test_user",
-				"POSTGRES_PASSWORD": "test_password",
-			},
-			WaitingFor: wait.ForLog("database system is ready to accept connections").WithOccurrence(2).WithStartupTimeout(120 * time.Second),
-		},
-		Started: true,
-	})
-	s.Require().NoError(err)
-	s.container = container
-
-	host, _ := container.Host(s.ctx)
-	port, _ := container.MappedPort(s.ctx, "5432")
-
-	dsn := fmt.Sprintf("host=%s port=%s user=test_user password=test_password dbname=test_db sslmode=disable", host, port.Port())
-	// Match production: TranslateError so duplicate-key checks behave the same
-	// in tests as in production.
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{TranslateError: true})
-	s.Require().NoError(err)
-	s.db = db
-
-	sqlDB, err := db.DB()
-	s.Require().NoError(err)
-
-	migrationDir, _ := filepath.Abs("../../../db/migrations")
-	testutil.RunAllMigrations(s.T(), sqlDB, migrationDir)
+	s.testDB = testutil.SetupTestPostgres(s.T())
+	s.db = s.testDB.DB
 
 	mockArtist := &mockArtistServiceForEnrichment{}
 	s.mb = newFakeMusicBrainz()
-	s.svc = NewEnrichmentService(db, mockArtist, "", s.mb.client())
+	s.svc = NewEnrichmentService(s.db, mockArtist, "", s.mb.client())
 }
 
 func (s *EnrichmentIntegrationTestSuite) TearDownSuite() {
 	if s.mb != nil {
 		s.mb.server.Close()
 	}
-	if s.container != nil {
-		//nolint:errcheck // test teardown best-effort; container is going away
-		s.container.Terminate(s.ctx)
+	if s.testDB != nil {
+		s.testDB.Cleanup()
 	}
 }
 

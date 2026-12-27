@@ -149,6 +149,18 @@ describe("createFeedFetcher", () => {
     expect(await fetchText(`${base}/ok`)).toEqual({ body: '{"events":[]}', url: `${base}/ok` });
   });
 
+  test("sends FEED_USER_AGENT on the first request and on every redirect hop", async () => {
+    const agents: (string | null)[] = [];
+    const recordingFetch = async (url: URL, init: RequestInit): Promise<Response> => {
+      agents.push(new Headers(init.headers).get("user-agent"));
+      return fakeFetch(url);
+    };
+    const fetchRecorded = createFeedFetcher({ allowLoopback: true, sameHostGapMs: 0, fetchImpl: recordingFetch });
+    await fetchRecorded(`${base}/hop`);
+    // Pinned as a literal on purpose: read FEED_USER_AGENT's doc before changing it.
+    expect(agents).toEqual(["calendar-check/1.0", "calendar-check/1.0"]);
+  });
+
   test("a non-2xx status or an unreachable host is the feed's failure", async () => {
     await expect(fetchText(`${base}/broken`)).rejects.toThrow(/answered HTTP 500/);
     await expect(fetchText(`${base}/unreachable`)).rejects.toThrow(/could not be reached/);

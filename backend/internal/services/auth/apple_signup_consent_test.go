@@ -74,7 +74,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_CreationWithou
 		},
 	} {
 		s.Run(name, func() {
-			user, err := svc.FindOrCreateAppleUser(claims, "No", "Consent", tc.consent())
+			user, _, err := svc.FindOrCreateAppleUser(claims, "No", "Consent", tc.consent())
 
 			s.Require().Error(err)
 			s.Nil(user)
@@ -92,7 +92,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_CreationWithCo
 	svc := s.newService()
 	consent := signupconsent.CurrentOAuthSignupConsent()
 
-	user, err := svc.FindOrCreateAppleUser(appleClaims("apple-sub-consent", "consent@example.com"), "With", "Consent", consent)
+	user, _, err := svc.FindOrCreateAppleUser(appleClaims("apple-sub-consent", "consent@example.com"), "With", "Consent", consent)
 	s.Require().NoError(err)
 
 	var stored authm.User
@@ -115,7 +115,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_CreationWithCo
 func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_ReturningIdentity_SignsInWithoutConsent() {
 	svc := s.newService()
 	claims := appleClaims("apple-sub-returning-consent", "returning-consent@example.com")
-	created, err := svc.FindOrCreateAppleUser(claims, "", "", signupconsent.CurrentOAuthSignupConsent())
+	created, _, err := svc.FindOrCreateAppleUser(claims, "", "", signupconsent.CurrentOAuthSignupConsent())
 	s.Require().NoError(err)
 	var before authm.User
 	s.Require().NoError(s.db.First(&before, created.ID).Error)
@@ -126,7 +126,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_ReturningIdent
 		"stale consent": signupconsent.CurrentOAuthSignupConsentWith(func(c *contracts.OAuthSignupConsent) { c.TermsVersion = "2025-01-01" })(),
 	} {
 		s.Run(name, func() {
-			user, err := svc.FindOrCreateAppleUser(claims, "", "", consent)
+			user, _, err := svc.FindOrCreateAppleUser(claims, "", "", consent)
 			s.Require().NoError(err)
 			s.Equal(created.ID, user.ID)
 
@@ -150,7 +150,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_AccountWithout
 	s.Require().NoError(s.db.Create(legacy).Error)
 	s.Require().NoError(s.db.Create(&authm.OAuthAccount{UserID: legacy.ID, Provider: "apple", ProviderUserID: "apple-sub-legacy"}).Error)
 
-	user, err := s.newService().FindOrCreateAppleUser(appleClaims("apple-sub-legacy", "legacy-apple@example.com"), "", "", nil)
+	user, _, err := s.newService().FindOrCreateAppleUser(appleClaims("apple-sub-legacy", "legacy-apple@example.com"), "", "", nil)
 
 	s.Require().NoError(err)
 	s.Equal(legacy.ID, user.ID)
@@ -171,7 +171,7 @@ func (s *AppleAuthIntegrationTestSuite) TestFindOrCreateAppleUser_HeldAddress_Re
 	existing := &authm.User{Email: stringPtr("held-consent@example.com"), IsActive: true, EmailVerified: true}
 	s.Require().NoError(s.db.Create(existing).Error)
 
-	user, err := s.newService().FindOrCreateAppleUser(appleClaims("apple-sub-held-consent", "held-consent@example.com"), "", "", nil)
+	user, _, err := s.newService().FindOrCreateAppleUser(appleClaims("apple-sub-held-consent", "held-consent@example.com"), "", "", nil)
 
 	s.Require().Error(err)
 	s.Nil(user)

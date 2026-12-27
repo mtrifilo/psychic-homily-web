@@ -283,7 +283,7 @@ func seedExemplarLabel(db *gorm.DB, userID uint) uint {
 			log.Printf("Warning: %v", err)
 			continue
 		}
-		al := catalogm.ArtistLabel{ArtistID: artist.ID, LabelID: label.ID}
+		al := catalogm.ArtistLabel{ArtistID: artist.ID, LabelID: label.ID, Source: catalogm.ConnectionFactSourceSeed}
 		db.Where("artist_id = ? AND label_id = ?", artist.ID, label.ID).FirstOrCreate(&al)
 	}
 
@@ -341,7 +341,7 @@ func seedExemplarArtist(db *gorm.DB, userID, labelID uint) uint {
 
 	// Link to the exemplar label (1+ label).
 	if labelID != 0 {
-		al := catalogm.ArtistLabel{ArtistID: artist.ID, LabelID: labelID}
+		al := catalogm.ArtistLabel{ArtistID: artist.ID, LabelID: labelID, Source: catalogm.ConnectionFactSourceSeed}
 		db.Where("artist_id = ? AND label_id = ?", artist.ID, labelID).FirstOrCreate(&al)
 	}
 
@@ -370,6 +370,7 @@ func seedExemplarRelease(db *gorm.DB, userID, mainArtistID, labelID uint) {
 		ReleaseYear: intptr(2021),
 		ReleaseDate: strptr("2021-10-29"),
 		CoverArtURL: strptr("/seed-placeholders/release.svg"),
+		DataSource:  strptr(catalogm.ConnectionFactSourceSeed),
 		Description: strptr("A widescreen, atmospheric record built around true-crime narratives and disappearances, with the songwriter's signature reverb-laden guitar and layered vocal harmonies pushed toward something cinematic and full-band.\n\nSeeded as the PSY-665 rich release exemplar: long description with a paragraph break, cover art, external Listen/Buy links across four platforms, a label link with a catalog number, multiple credited artists with distinct roles, and a full tag set so the release detail page renders the About section and the Listen/Buy grid."),
 	}
 
@@ -415,6 +416,13 @@ func seedExemplarRelease(db *gorm.DB, userID, mainArtistID, labelID uint) {
 			}
 			if err := tx.Create(&rl).Error; err != nil {
 				return fmt.Errorf("link label: %w", err)
+			}
+			if err := tx.Create(&catalogm.ReleaseLabelAssertion{
+				ReleaseID: release.ID,
+				LabelID:   labelID,
+				Source:    catalogm.ConnectionFactSourceSeed,
+			}).Error; err != nil {
+				return fmt.Errorf("record label link source: %w", err)
 			}
 		}
 
@@ -485,6 +493,7 @@ func seedExemplarFestival(db *gorm.DB, userID, exemplarArtistID, primaryVenueID 
 		FlyerURL:     strptr("/seed-placeholders/festival.svg"),
 		Status:       catalogm.FestivalStatusConfirmed,
 		Social:       &social,
+		LineupOrder:  catalogm.FestivalLineupOrderSource,
 	}
 	if err := db.Create(festival).Error; err != nil {
 		log.Printf("Warning: failed to create exemplar festival: %v", err)
@@ -503,16 +512,16 @@ func seedExemplarFestival(db *gorm.DB, userID, exemplarArtistID, primaryVenueID 
 		db.Where("festival_id = ? AND venue_id = ?", festival.ID, secondVenue.ID).FirstOrCreate(&fv)
 	}
 
-	// Multi-day lineup: 3 days, 6 artists/day (18 slots), every billing tier
-	// represented each day (headliner, sub_headliner, mid_card, undercard,
-	// local, dj). The exemplar artist headlines day 1 (gives it its festival
-	// appearance). The rest reuse seeded artists.
+	// Multi-day lineup: 3 days, 6 artists/day (18 slots), each day a stated
+	// headliner, four acts with no stated level, and a DJ, in source order
+	// (the festival is LineupOrder "source"). The exemplar artist headlines
+	// day 1 (gives it its festival appearance). The rest reuse seeded artists.
 	tiers := []catalogm.BillingTier{
 		catalogm.BillingTierHeadliner,
-		catalogm.BillingTierSubHeadliner,
-		catalogm.BillingTierMidCard,
-		catalogm.BillingTierUndercard,
-		catalogm.BillingTierLocal,
+		catalogm.BillingTierNotStated,
+		catalogm.BillingTierNotStated,
+		catalogm.BillingTierNotStated,
+		catalogm.BillingTierNotStated,
 		catalogm.BillingTierDJ,
 	}
 	days := []string{"2026-09-25", "2026-09-26", "2026-09-27"}
@@ -532,7 +541,7 @@ func seedExemplarFestival(db *gorm.DB, userID, exemplarArtistID, primaryVenueID 
 				// Headliner of day 1 = the exemplar artist.
 				fa := catalogm.FestivalArtist{
 					FestivalID:  festival.ID,
-					ArtistID:    exemplarArtistID,
+					ArtistID:    &exemplarArtistID,
 					BillingTier: tier,
 					Position:    slot,
 					DayDate:     strptr(day),
@@ -553,7 +562,7 @@ func seedExemplarFestival(db *gorm.DB, userID, exemplarArtistID, primaryVenueID 
 			}
 			fa := catalogm.FestivalArtist{
 				FestivalID:  festival.ID,
-				ArtistID:    artist.ID,
+				ArtistID:    &artist.ID,
 				BillingTier: tier,
 				Position:    slot,
 				DayDate:     strptr(day),
@@ -891,8 +900,25 @@ func seedExemplarSimilarArtists(db *gorm.DB, artistID uint) {
 			Score:            0.85,
 			AutoDerived:      false,
 		}
-		db.Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?",
-			src, tgt, catalogm.RelationshipTypeSimilar).FirstOrCreate(&rel)
+		// The link and its seed row are written together. The seed source goes
+		// only on a hand-made link; a computed link keeps its job's source alone.
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?",
+				src, tgt, catalogm.RelationshipTypeSimilar).FirstOrCreate(&rel).Error; err != nil {
+				return err
+			}
+			return tx.Exec(`
+				INSERT INTO artist_relationship_assertions
+					(source_artist_id, target_artist_id, relationship_type, source)
+				SELECT source_artist_id, target_artist_id, relationship_type, ?
+				FROM artist_relationships
+				WHERE source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?
+				  AND NOT auto_derived
+				ON CONFLICT DO NOTHING`,
+				catalogm.ConnectionFactSourceSeed, src, tgt, catalogm.RelationshipTypeSimilar).Error
+		}); err != nil {
+			log.Printf("Warning: seed similar-artist edge %s: %v", name, err)
+		}
 	}
 	fmt.Printf("  ✅ similar-artist edges for artist exemplar\n")
 }

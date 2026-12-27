@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { BracketLink } from './BracketLink'
 import { SITE_URL } from '@/lib/seo/siteMetadata'
 import { replayOnHydrate } from '@/lib/hydration/clickReplay'
+import { countVisitorAction } from '@/lib/analytics/visitorActions'
 import { cn } from '@/lib/utils'
 import { isAbortError } from '@/lib/errors'
 
@@ -222,6 +223,7 @@ export function ShareButton({
     async (url: string) => {
       try {
         await navigator.clipboard.writeText(url)
+        countVisitorAction('share')
         showFeedback('copied')
       } catch {
         // Permissions, a non-focused document, or a clipboard the browser
@@ -241,6 +243,7 @@ export function ShareButton({
     if (capability === 'share') {
       try {
         await navigator.share({ url })
+        countVisitorAction('share')
         // The OS sheet is its own confirmation; adding one here would double up.
         return
       } catch (error) {

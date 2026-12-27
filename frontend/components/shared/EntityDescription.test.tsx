@@ -52,7 +52,7 @@ describe('EntityDescription', () => {
     })
 
     it('preserves single newlines as line breaks', () => {
-      const { container } = renderWithProviders(
+      renderWithProviders(
         <EntityDescription
           description={'Line one\nLine two'}
           canEdit={false}

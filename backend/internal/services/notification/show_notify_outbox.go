@@ -130,8 +130,8 @@ const (
 // re-claims it, the late write lands anyway). Correctness there rests on
 // MatchAndNotify being idempotent, and that holds only SEQUENTIALLY — a later
 // MatchAndNotify for the same show finds the notification_log rows the earlier one
-// wrote and sends nothing. Two claims are strictly sequential today: railway.toml
-// configures no replicas, and RunScheduledLoop runs one tick at a time.
+// wrote and sends nothing. Two claims are strictly sequential today: Railway
+// runs one replica of this service, and RunScheduledLoop runs one tick at a time.
 //
 // MatchAndNotify now runs THREE fanouts, and they do not agree about this.
 // Artist show alerts (PSY-1896) are the one that is genuinely concurrency-safe:

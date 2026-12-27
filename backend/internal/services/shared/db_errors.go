@@ -5,7 +5,10 @@
 package shared
 
 import (
+	"database/sql/driver"
 	"errors"
+	"io"
+	"net"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
@@ -41,6 +44,57 @@ const pgDeadlockDetected = "40P01"
 // versions.
 func IsDuplicateKey(err error) bool {
 	return errors.Is(err, gorm.ErrDuplicatedKey)
+}
+
+// WithDriverErrors returns a session of db whose errors reach the caller as the
+// driver raised them, for a statement whose caller must tell one constraint
+// from another.
+//
+// TranslateError replaces a unique violation with the bare
+// gorm.ErrDuplicatedKey, which carries no constraint name, so errors.As finds
+// no *pgconn.PgError in it. IsDuplicateKey does not recognise an error from
+// this session; use ViolatedConstraint. The session runs in db's own
+// transaction and leaves db's configuration alone.
+func WithDriverErrors(db *gorm.DB) *gorm.DB {
+	session := db.Session(&gorm.Session{})
+	session.TranslateError = false
+	return session
+}
+
+// ViolatedConstraint returns the name of the constraint or unique index a
+// Postgres error reports, or "" when err carries no *pgconn.PgError. A unique
+// violation carries one only from a WithDriverErrors session.
+func ViolatedConstraint(err error) string {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.ConstraintName
+	}
+	return ""
+}
+
+// DatabaseErrorClass names the kind of database failure in err's chain, for
+// grouping reports: the SQLSTATE when the driver error survived, the violated
+// rule when TranslateError replaced it with a gorm sentinel, "connection" when the
+// database could not be reached or did not answer in time, or "none".
+func DatabaseErrorClass(err error) string {
+	var pgErr *pgconn.PgError
+	var connectErr *pgconn.ConnectError
+	var netErr net.Error // also what a context deadline is
+	switch {
+	case errors.As(err, &pgErr):
+		return pgErr.Code
+	case errors.Is(err, gorm.ErrDuplicatedKey):
+		return "duplicated_key"
+	case errors.Is(err, gorm.ErrForeignKeyViolated):
+		return "foreign_key"
+	case errors.Is(err, gorm.ErrCheckConstraintViolated):
+		return "check_constraint"
+	case errors.As(err, &connectErr), errors.As(err, &netErr), errors.Is(err, driver.ErrBadConn),
+		errors.Is(err, io.ErrUnexpectedEOF): // the socket closed while a reply was due
+		return "connection"
+	default:
+		return "none"
+	}
 }
 
 // userEmailUniqueConstraints are the indexes that make an address unique: the

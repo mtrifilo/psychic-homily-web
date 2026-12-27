@@ -834,7 +834,8 @@ export { useCollectionExtraction } from './useCollectionExtraction'
 
 /**
  * Remove a tag from a collection. Server enforces the same edit-access
- * gate as Add. Errors surface via apiRequest.
+ * gate as Add, and then its own rule for who may remove a tag, so edit access
+ * alone does not mean this succeeds. Errors surface via apiRequest.
  */
 export function useRemoveCollectionTag() {
   const queryClient = useQueryClient()

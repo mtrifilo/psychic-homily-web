@@ -26,6 +26,11 @@ interface CreditedArtistLike {
  * (the backend's credit position). A release with no `main` credit is by its
  * first credited artist. Blank names are skipped. Empty when the release
  * credits no one.
+ *
+ * The label catalog endpoint applies the same rule on the server
+ * (`creditedArtistsByRelease` in backend/internal/services/catalog/label.go),
+ * so a change here must be made there too, or the release page and the label
+ * page name different artists for the same release.
  */
 export function creditedReleaseArtists<T extends CreditedArtistLike>(
   artists: ReadonlyArray<T> | null | undefined

@@ -1502,6 +1502,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/shows/{show_id}/ticket-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post admin shows by show ID ticket link */
+        post: operations["post-admin-shows-by-show-id-ticket-link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/sources": {
         parameters: {
             query?: never;
@@ -4986,24 +5003,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/festivals/{festival_id}/artists/{artist_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Put festivals by festival ID artists by artist ID */
-        put: operations["put-festivals-by-festival-id-artists-by-artist-id"];
-        post?: never;
-        /** Delete festivals by festival ID artists by artist ID */
-        delete: operations["delete-festivals-by-festival-id-artists-by-artist-id"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/festivals/{festival_id}/graph": {
         parameters: {
             query?: never;
@@ -5016,6 +5015,24 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/festivals/{festival_id}/lineup/{entry_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put festivals by festival ID lineup by entry ID */
+        put: operations["put-festivals-by-festival-id-lineup-by-entry-id"];
+        post?: never;
+        /** Delete festivals by festival ID lineup by entry ID */
+        delete: operations["delete-festivals-by-festival-id-lineup-by-entry-id"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5274,6 +5291,23 @@ export interface paths {
         };
         /** Get labels by label ID releases */
         get: operations["get-labels-by-label-id-releases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/labels/{label_id}/shows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get labels by label ID shows */
+        get: operations["get-labels-by-label-id-shows"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7639,6 +7673,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/visitor-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post visitor actions */
+        post: operations["post-visitor-actions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/{entity_type}/{entity_id}/follow": {
         parameters: {
             query?: never;
@@ -7821,23 +7872,34 @@ export interface components {
         };
         AddFestivalArtistHandlerRequestBody: {
             /**
+             * @description What the source calls the text-only act, in the source's words. Omit when it states none. Only with act_name.
+             * @example comedy
+             */
+            act_kind?: string;
+            /**
+             * @description Name of a text-only act, for a non-music act on the lineup (a comedian, a speaker): listed as text, with no artist page and no link. Creates no artist and matches none. The same name on the same day, whatever its case, is a 409.
+             * @example Jane Doe
+             */
+            act_name?: string;
+            /**
              * Format: int64
-             * @description Artist ID
+             * @description Artist ID. Give exactly one of artist_id and act_name.
              */
-            artist_id: number;
+            artist_id?: number;
             /**
-             * @description Billing tier (headliner, sub_headliner, mid_card, undercard, local, dj, host)
-             * @example headliner
+             * @description The level the source states. 'headliner' only for the official poster's top line, the separate top line on the festival's own lineup page, or a source saying 'headlined by'; 'dj' / 'host' when the source names the act as one; otherwise 'not_stated' (the default).
+             * @example not_stated
+             * @enum {string}
              */
-            billing_tier?: string;
+            billing_tier?: "headliner" | "not_stated" | "dj" | "host";
             /**
-             * @description Day date (YYYY-MM-DD)
+             * @description The day this entry is for (YYYY-MM-DD). Omitted: not known. An artist who played several days gets one entry per day; a second entry for the same day is a 409. A dated entry beside one with no day is a 422: set the day on that entry first.
              * @example 2026-03-07
              */
             day_date?: string;
             /**
              * Format: int64
-             * @description Position within tier (0-based)
+             * @description Place in the order the festival's lineup_order names (0-based). Omitted: 0 when lineup_order is 'unknown'. When it is 'set_time' and the entry has a set_time, its place among the acts of its day, and later entries move down if there is no free position there. Otherwise after the current last act.
              * @example 0
              */
             position?: number;
@@ -7927,6 +7989,8 @@ export interface components {
         AdminCreateArtistRequestBody: {
             /** @description Bandcamp URL */
             bandcamp?: string | null;
+            /** @description True when the artist is an act on a show bill or festival lineup. Only then may the name be a placeholder such as TBA. */
+            bill_act?: boolean;
             /** @description Artist city */
             city?: string | null;
             /** @description Artist country */
@@ -9941,6 +10005,12 @@ export interface components {
             /** @description Flyer URL */
             flyer_url?: string;
             /**
+             * @description What lineup positions mean: 'source' (the order on the poster or the festival's lineup page), 'set_time' (the published set times, earliest to latest within each day) or 'unknown' (no order known; the lineup reads A to Z). Defaults to 'unknown'.
+             * @example source
+             * @enum {string}
+             */
+            lineup_order?: "source" | "set_time" | "unknown";
+            /**
              * @description Location name
              * @example Margaret T. Hance Park
              */
@@ -10978,9 +11048,16 @@ export interface components {
             unfeatured_at: string | null;
         };
         FestivalArtistResponse: {
-            /** Format: int64 */
-            artist_id: number;
+            /** @description What the source calls a text-only act, in its own words (for example 'comedy'); null when it states none, and for artists */
+            act_kind: string | null;
+            /**
+             * Format: int64
+             * @description The artist's ID; null for a text-only act
+             */
+            artist_id: number | null;
+            /** @description The act's name, whether or not it has an artist page */
             artist_name: string;
+            /** @description The artist's slug; empty for a text-only act */
             artist_slug: string;
             billing_tier: string;
             day_date: string | null;
@@ -10990,6 +11067,8 @@ export interface components {
             position: number;
             set_time: string | null;
             stage: string | null;
+            /** @description True for a non-music act listed as text: it has no artist page and must not be linked */
+            text_only: boolean;
             /** Format: int64 */
             venue_id: number | null;
         };
@@ -11007,6 +11086,7 @@ export interface components {
             flyer_url: string | null;
             /** Format: int64 */
             id: number;
+            lineup_order: string;
             location_name: string | null;
             name: string;
             series_slug: string;
@@ -11621,11 +11701,11 @@ export interface components {
             featured: components["schemas"]["FeaturedCollectionRunResponse"];
         };
         GetFestivalArtistsResponseBody: {
-            /** @description List of artists in lineup */
+            /** @description Lineup entries in lineup order: one per act per day played, so an artist can repeat. An entry with text_only true is a non-music act with no artist page. */
             artists: components["schemas"]["FestivalArtistResponse"][] | null;
             /**
              * Format: int64
-             * @description Number of artists
+             * @description Number of lineup entries
              */
             count: number;
         };
@@ -11677,20 +11757,58 @@ export interface components {
         GetLabelCatalogResponseBody: {
             /**
              * Format: int64
-             * @description Number of releases
+             * @description Number of releases in this response
              */
             count: number;
-            /** @description List of releases */
+            /** @description Releases newest first: by release date, a year-only release as January 1 of its year, then title; releases with neither date nor year last */
             releases: components["schemas"]["LabelReleaseResponse"][] | null;
+            /**
+             * Format: int64
+             * @description Number of releases on the label
+             */
+            total: number;
         };
         GetLabelRosterResponseBody: {
             /** @description List of artists */
             artists: components["schemas"]["LabelArtistResponse"][] | null;
             /**
              * Format: int64
-             * @description Number of artists
+             * @description Number of artists in this response
              */
             count: number;
+            /** @description The one roster artist whose stored Bandcamp page the label page plays: the soonest-playing artist with a playable Bandcamp URL, else the first such artist by name. Picked over the whole roster. Present only on a paged read's first page (limit set, offset 0), and absent when no pick was made: no playable URL was found, or the pick failed. */
+            player_artist?: components["schemas"]["LabelPlayerArtist"];
+            /**
+             * Format: int64
+             * @description Number of artists on the whole roster
+             */
+            total: number;
+        };
+        GetLabelShowsResponseBody: {
+            /** @description One page of every other upcoming show (the returned Near rows excluded); total is the rows this group pages through */
+            everywhere: components["schemas"]["LabelShowsGroup"];
+            /**
+             * Format: int64
+             * @description Everywhere page size used
+             */
+            limit: number;
+            /** @description The soonest near_limit shows in the given cities; total counts every upcoming show in them */
+            near: components["schemas"]["LabelShowsGroup"];
+            /**
+             * Format: int64
+             * @description Everywhere offset used
+             */
+            offset: number;
+            /**
+             * Format: int64
+             * @description Distinct cities among those shows
+             */
+            total_cities: number;
+            /**
+             * Format: int64
+             * @description Every upcoming show by a roster artist, Near included
+             */
+            total_shows: number;
         };
         GetLeaderboardResponseBody: {
             dimension: string;
@@ -12381,11 +12499,26 @@ export interface components {
             /** @description Base64-encoded markdown file content */
             content: string;
         };
+        LabelArtistNextShow: {
+            event_date: string;
+            /** Format: int64 */
+            id: number;
+            slug: string;
+            venue_city: string;
+            venue_name: string;
+            venue_slug: string;
+            venue_state: string;
+        };
         LabelArtistResponse: {
+            city: string | null;
             /** Format: int64 */
             id: number;
             name: string;
+            next_show?: components["schemas"]["LabelArtistNextShow"];
             slug: string;
+            state: string | null;
+            /** Format: int64 */
+            upcoming_show_count: number;
         };
         LabelDetailResponse: {
             /** Format: int64 */
@@ -12435,16 +12568,36 @@ export interface components {
             website: string | null;
             youtube: string | null;
         };
+        LabelPlayerArtist: {
+            bandcamp_embed_url: string;
+            /** Format: int64 */
+            id: number;
+            name: string;
+            next_show?: components["schemas"]["LabelArtistNextShow"];
+            slug: string;
+        };
         LabelReleaseResponse: {
+            artists: components["schemas"]["ReleaseListArtist"][] | null;
             catalog_number: string | null;
             cover_art_url: string | null;
             /** Format: int64 */
             id: number;
+            /** @description Release date as YYYY-MM-DD, or null when only the year (or nothing) is known */
+            release_date: string | null;
             release_type: string;
             /** Format: int64 */
             release_year: number | null;
             slug: string;
             title: string;
+        };
+        LabelShowsGroup: {
+            /** @description Rows in date order, in the upcoming shows list's row shape */
+            shows: components["schemas"]["ShowResponse"][] | null;
+            /**
+             * Format: int64
+             * @description Size of the set the rows are drawn from
+             */
+            total: number;
         };
         LeaderboardEntryResponse: {
             avatar_url?: string;
@@ -14307,6 +14460,8 @@ export interface components {
             created_at: string;
             current_episode_date?: string;
             /** Format: int64 */
+            episodes_created: number;
+            /** Format: int64 */
             episodes_found: number;
             /** Format: int64 */
             episodes_imported: number;
@@ -14315,6 +14470,8 @@ export interface components {
             finished_at?: string;
             /** Format: int64 */
             id: number;
+            /** Format: int64 */
+            plays_created: number;
             /** Format: int64 */
             plays_imported: number;
             /** Format: int64 */
@@ -15034,6 +15191,7 @@ export interface components {
             scene?: components["schemas"]["SceneLinkResponse"];
             /** Format: date-time */
             scraped_at?: string;
+            show_ticket_link: boolean;
             slug: string;
             source?: string;
             source_venue?: string;
@@ -15718,6 +15876,12 @@ export interface components {
             /** @description true to mark as sold out, false to clear */
             value: boolean;
         };
+        SetShowTicketLinkRequestBody: {
+            /** @description The link being approved, exactly as the show carries it. Needed when value is true. */
+            ticket_url?: string;
+            /** @description true to show the ticket link on the show page, false to hide it */
+            value: boolean;
+        };
         SetTagParentRequestBody: {
             /**
              * Format: int64
@@ -15904,6 +16068,7 @@ export interface components {
             scene?: components["schemas"]["SceneLinkResponse"];
             /** Format: date-time */
             scraped_at?: string;
+            show_ticket_link: boolean;
             slug: string;
             source?: string;
             source_venue?: string;
@@ -16476,26 +16641,6 @@ export interface components {
             /** @description Field-note-only: replaces ratings / spoiler as a unit */
             structured_data?: components["schemas"]["FieldNoteStructuredData"];
         };
-        UpdateFestivalArtistHandlerRequestBody: {
-            /** @description Billing tier */
-            billing_tier?: string;
-            /** @description Day date (YYYY-MM-DD) */
-            day_date?: string;
-            /**
-             * Format: int64
-             * @description Position within tier
-             */
-            position?: number;
-            /** @description Set time (HH:MM:SS) */
-            set_time?: string;
-            /** @description Stage name */
-            stage?: string;
-            /**
-             * Format: int64
-             * @description Venue ID
-             */
-            venue_id?: number;
-        };
         UpdateFestivalRequestBody: {
             /** @description City */
             city?: string;
@@ -16512,6 +16657,11 @@ export interface components {
             end_date?: string;
             /** @description Flyer URL */
             flyer_url?: string;
+            /**
+             * @description What lineup positions mean: 'source' (the order on the poster or the festival's lineup page), 'set_time' (the published set times, earliest to latest within each day) or 'unknown' (no order known; the lineup reads A to Z)
+             * @enum {string}
+             */
+            lineup_order?: "source" | "set_time" | "unknown";
             /** @description Location name */
             location_name?: string;
             /** @description Festival name */
@@ -16606,6 +16756,29 @@ export interface components {
             website?: string;
             /** @description YouTube URL */
             youtube?: string;
+        };
+        UpdateLineupEntryRequestBody: {
+            /**
+             * @description The level the source states (see POST /festivals/{festival_id}/artists)
+             * @enum {string}
+             */
+            billing_tier?: "headliner" | "not_stated" | "dj" | "host";
+            /** @description Day date (YYYY-MM-DD). 409 when the act already has an entry for that day, 422 when it is not a date. */
+            day_date?: string;
+            /**
+             * Format: int64
+             * @description Place in the order the festival's lineup_order names (0-based)
+             */
+            position?: number;
+            /** @description Set time (HH:MM:SS) */
+            set_time?: string;
+            /** @description Stage name */
+            stage?: string;
+            /**
+             * Format: int64
+             * @description Venue ID
+             */
+            venue_id?: number;
         };
         UpdatePrivacySettingsResponseBody: {
             privacy_settings: components["schemas"]["PrivacySettings"];
@@ -16777,6 +16950,7 @@ export interface components {
             scene?: components["schemas"]["SceneLinkResponse"];
             /** Format: date-time */
             scraped_at?: string;
+            show_ticket_link: boolean;
             slug: string;
             source?: string;
             source_venue?: string;
@@ -18633,9 +18807,9 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Filter by decision state (pending, approved, rejected, withdrawn); defaults to pending. 'withdrawn' rows were retracted by their own requester and are waiting on nobody, which is why the default excludes them. */
-                state?: string;
+                state?: "pending" | "approved" | "rejected" | "withdrawn";
                 /** @description Filter by entity type (artist, venue, label, release, show, festival) */
-                entity_type?: string;
+                entity_type?: "artist" | "venue" | "label" | "release" | "show" | "festival";
                 /** @description Filter by source context (ai_extraction, paste_mode, manual) */
                 source_context?: string;
                 /** @description Narrow to approved-but-unfulfilled rows (pair with state=approved) */
@@ -19083,7 +19257,7 @@ export interface operations {
             header?: never;
             path: {
                 /** @description Entity type (artist, venue, festival, release, label) */
-                entity_type: string;
+                entity_type: "artist" | "venue" | "festival" | "release" | "label";
                 /** @description Entity ID */
                 entity_id: string;
             };
@@ -20696,6 +20870,42 @@ export interface operations {
             };
         };
     };
+    "post-admin-shows-by-show-id-ticket-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Show ID */
+                show_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetShowTicketLinkRequestBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShowResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "get-admin-sources": {
         parameters: {
             query?: {
@@ -20929,7 +21139,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Optional non-terminal status filter: 'unreviewed' or 'candidates_pending'. Empty means both. */
-                status?: string;
+                status?: "unreviewed" | "candidates_pending";
                 /** @description Number of artists to return (1–200; default 50) */
                 limit?: number;
                 /** @description Pagination offset */
@@ -22902,7 +23112,7 @@ export interface operations {
                  * @description Entity type (artist, release, label, show, venue, festival)
                  * @example artist
                  */
-                entity_type: string;
+                entity_type: "artist" | "release" | "label" | "show" | "venue" | "festival";
                 /**
                  * @description Entity ID
                  * @example 42
@@ -22984,7 +23194,7 @@ export interface operations {
                  * @description Entity type (artist, release, label, show, venue, festival)
                  * @example artist
                  */
-                entity_type: string;
+                entity_type: "artist" | "release" | "label" | "show" | "venue" | "festival";
                 /**
                  * @description Entity ID
                  * @example 42
@@ -23594,7 +23804,10 @@ export interface operations {
     };
     "post-auth-passkey-signup-begin": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The page that prompted the sign-up, a path on the frontend. Optional. Only the kind of page it names is counted; a value that is not such a path counts as unknown, and none is ever refused. */
+                returnTo?: string;
+            };
             header?: never;
             path?: never;
             cookie?: {
@@ -23633,7 +23846,10 @@ export interface operations {
     };
     "post-auth-passkey-signup-finish": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The page that prompted the sign-up, a path on the frontend. Optional. Only the kind of page it names is counted; a value that is not such a path counts as unknown, and none is ever refused. */
+                returnTo?: string;
+            };
             header?: never;
             path?: never;
             cookie?: {
@@ -24383,7 +24599,10 @@ export interface operations {
     };
     "get-auth-profile": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description True when the app re-read the profile on its own and has seen no sign of the person today. Such a read is not counted as a visit; the response is the same. */
+                background?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -24866,7 +25085,10 @@ export interface operations {
     };
     "post-auth-register": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The page that prompted the sign-up, a path on the frontend. Optional. Only the kind of page it names is counted; a value that is not such a path counts as unknown, and none is ever refused. */
+                returnTo?: string;
+            };
             header?: never;
             path?: never;
             cookie?: {
@@ -25698,7 +25920,7 @@ export interface operations {
         parameters: {
             query: {
                 /** @description Entity type: show, artist, venue, or release */
-                entity_type: string;
+                entity_type: "show" | "artist" | "venue" | "release";
                 /** @description Entity id */
                 entity_id: number;
                 /** @description Chart window: rolling month/quarter, all_time, UTC calendar YYYY, or YYYY-q1..q4 (default quarter) */
@@ -25974,7 +26196,7 @@ export interface operations {
                  * @description Entity type (artist, release, label, show, venue, festival)
                  * @example artist
                  */
-                entity_type: string;
+                entity_type: "artist" | "release" | "label" | "show" | "venue" | "festival";
                 /**
                  * @description Entity ID
                  * @example 42
@@ -27381,7 +27603,7 @@ export interface operations {
                  * @description Entity type (artist, release, label, show, venue, festival)
                  * @example artist
                  */
-                entity_type: string;
+                entity_type: "artist" | "release" | "label" | "show" | "venue" | "festival";
                 /**
                  * @description Entity ID
                  * @example 42
@@ -28375,7 +28597,7 @@ export interface operations {
                  * @description Entity type (artist, venue, show, release, label, festival, collection)
                  * @example show
                  */
-                entity_type: string;
+                entity_type: "artist" | "venue" | "show" | "release" | "label" | "festival" | "collection";
                 /**
                  * @description Entity ID
                  * @example 1
@@ -29205,88 +29427,6 @@ export interface operations {
             };
         };
     };
-    "put-festivals-by-festival-id-artists-by-artist-id": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /**
-                 * @description Festival ID
-                 * @example 1
-                 */
-                festival_id: string;
-                /**
-                 * @description Artist ID
-                 * @example 1
-                 */
-                artist_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateFestivalArtistHandlerRequestBody"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FestivalArtistResponse"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-        };
-    };
-    "delete-festivals-by-festival-id-artists-by-artist-id": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /**
-                 * @description Festival ID
-                 * @example 1
-                 */
-                festival_id: string;
-                /**
-                 * @description Artist ID
-                 * @example 1
-                 */
-                artist_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description No Content */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-        };
-    };
     "get-festivals-by-festival-id-graph": {
         parameters: {
             query?: {
@@ -29316,6 +29456,88 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["FestivalGraphResponse"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "put-festivals-by-festival-id-lineup-by-entry-id": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description Festival ID
+                 * @example 1
+                 */
+                festival_id: string;
+                /**
+                 * @description Lineup entry ID: the id field of GET /festivals/{festival_id}/artists, not the artist ID
+                 * @example 1
+                 */
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateLineupEntryRequestBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FestivalArtistResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-festivals-by-festival-id-lineup-by-entry-id": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description Festival ID
+                 * @example 1
+                 */
+                festival_id: string;
+                /**
+                 * @description Lineup entry ID: the id field of GET /festivals/{festival_id}/artists, not the artist ID
+                 * @example 1
+                 */
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {
@@ -30020,7 +30242,18 @@ export interface operations {
     };
     "get-labels-by-label-id-artists": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Page size (max 100). Omit for the whole roster in name order; when set, artists with an upcoming show come first (soonest first), then the rest by name.
+                 * @example 10
+                 */
+                limit?: number;
+                /**
+                 * @description Rows to skip; only valid with limit. The paged order moves as shows are added and dates pass, so a client appending pages should drop ids it already holds.
+                 * @example 0
+                 */
+                offset?: number;
+            };
             header?: never;
             path: {
                 /**
@@ -30055,7 +30288,18 @@ export interface operations {
     };
     "get-labels-by-label-id-releases": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Page size (max 100). Omit to get every release from offset on, the whole catalog when offset is also omitted.
+                 * @example 10
+                 */
+                limit?: number;
+                /**
+                 * @description Number of releases to skip
+                 * @example 0
+                 */
+                offset?: number;
+            };
             header?: never;
             path: {
                 /**
@@ -30075,6 +30319,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GetLabelCatalogResponseBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-labels-by-label-id-shows": {
+        parameters: {
+            query?: {
+                /**
+                 * @description The visitor's near cities, in the upcoming shows list's format: pipe-delimited City,ST pairs, max 10, matched exactly on the show's city and state. Omit for no Near group.
+                 * @example Phoenix,AZ|Mesa,AZ
+                 */
+                cities?: string;
+                /** @description Most Near rows to return. near.total still counts every near show. */
+                near_limit?: number;
+                /** @description Everywhere rows per page. */
+                limit?: number;
+                /** @description Everywhere rows to skip. Everywhere excludes the Near rows of the same request, so every page must send the same cities and near_limit. */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description Label ID or slug
+                 * @example sub-pop
+                 */
+                label_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetLabelShowsResponseBody"];
                 };
             };
             /** @description Error */
@@ -30156,7 +30447,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Entity type filter: artist, venue, label, festival, tag, scene, radio_show, or all */
-                type?: string;
+                type?: "artist" | "venue" | "label" | "festival" | "tag" | "scene" | "radio_show" | "all";
                 /** @description Number of items per page */
                 limit?: number;
                 /** @description Offset for pagination */
@@ -32336,7 +32627,7 @@ export interface operations {
             header?: never;
             path: {
                 /** @description Entity type (artist, venue, show, release, label, festival) */
-                entity_type: string;
+                entity_type: "artist" | "venue" | "show" | "release" | "label" | "festival";
                 /** @description Entity ID */
                 entity_id: string;
             };
@@ -34503,11 +34794,11 @@ export interface operations {
             query?: {
                 /** @description Filter by category (genre, locale, other, crew) */
                 category?: string;
-                /** @description Search tags by name */
+                /** @description Search tag names and aliases, ignoring spacing and punctuation */
                 search?: string;
                 /** @description Filter by parent tag ID */
                 parent_id?: number;
-                /** @description Sort by: usage, name, created (default: usage) */
+                /** @description Sort by: usage, name, created (default: usage). With a search, closer matches come first. */
                 sort?: string;
                 /**
                  * @description Max results (default 50)
@@ -34519,8 +34810,8 @@ export interface operations {
                  * @example 0
                  */
                 offset?: number;
-                /** @description Scope usage_count to a single entity type (artist, release, label, show, venue, festival) */
-                entity_type?: string;
+                /** @description Scope usage_count to a single entity type. For show, only upcoming shows are counted. */
+                entity_type?: "artist" | "release" | "label" | "show" | "venue" | "festival" | "collection";
                 /** @description Scope show facet counts to these cities (entity_type=show only). Pipe-delimited 'Phoenix,AZ|Mesa,AZ'. */
                 cities?: string;
             };
@@ -35536,7 +35827,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Entity type filter: artist, venue, label, festival, tag, scene, or all */
-                type?: string;
+                type?: "artist" | "venue" | "label" | "festival" | "tag" | "scene" | "all";
                 /** @description Number of items per page (max 100) */
                 limit?: number;
                 /** @description Offset for pagination */
@@ -36324,13 +36615,45 @@ export interface operations {
             };
         };
     };
+    "post-visitor-actions": {
+        parameters: {
+            query: {
+                /** @description What the visitor did */
+                action: "ticket_click" | "music_play" | "share" | "calendar_add" | "listen_link_click";
+                /** @description The kind of page they did it on */
+                page: "show" | "artist" | "venue" | "release" | "scene" | "home" | "other" | "unknown";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "post-by-entity-type-by-entity-id-follow": {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 /** @description Entity type (artists, venues, labels, festivals, tags, radio-shows) */
-                entity_type: string;
+                entity_type: "artists" | "venues" | "labels" | "festivals" | "tags" | "radio-shows";
                 /** @description Entity ID */
                 entity_id: string;
             };
@@ -36364,7 +36687,7 @@ export interface operations {
             header?: never;
             path: {
                 /** @description Entity type (artists, venues, labels, festivals, tags, radio-shows) */
-                entity_type: string;
+                entity_type: "artists" | "venues" | "labels" | "festivals" | "tags" | "radio-shows";
                 /** @description Entity ID */
                 entity_id: string;
             };
@@ -36398,7 +36721,7 @@ export interface operations {
             header?: never;
             path: {
                 /** @description Entity type (artists, venues) */
-                entity_type: string;
+                entity_type: "artists" | "venues";
                 /** @description Entity ID */
                 entity_id: string;
             };
@@ -36433,7 +36756,7 @@ export interface operations {
             header?: never;
             path: {
                 /** @description Entity type (artists, venues) */
-                entity_type: string;
+                entity_type: "artists" | "venues";
                 /** @description Entity ID */
                 entity_id: string;
             };
@@ -36472,7 +36795,7 @@ export interface operations {
             header?: never;
             path: {
                 /** @description Entity type (artists, venues, labels, festivals, tags, radio-shows) */
-                entity_type: string;
+                entity_type: "artists" | "venues" | "labels" | "festivals" | "tags" | "radio-shows";
                 /** @description Entity ID */
                 entity_id: string;
             };
@@ -36511,7 +36834,7 @@ export interface operations {
             header?: never;
             path: {
                 /** @description Entity type (artists, venues, labels, festivals, tags, radio-shows) */
-                entity_type: string;
+                entity_type: "artists" | "venues" | "labels" | "festivals" | "tags" | "radio-shows";
                 /** @description Entity ID */
                 entity_id: string;
             };

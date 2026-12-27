@@ -44,7 +44,7 @@ const { mockCreate, MockAnthropic } = vi.hoisted(() => {
   class HoistedAnthropic {
     messages: { create: Mock }
     static APIError = HoistedAPIError
-    constructor(_opts: { apiKey: string }) {
+    constructor() {
       this.messages = { create }
     }
   }
@@ -225,6 +225,24 @@ describe('POST /api/ai/extract-collection', () => {
       expect(item?.matched_artist_name).toBe('Sleep')
       expect(item?.matched_artist_slug).toBe('sleep')
       expect(item?.release_title).toBe('The Sciences')
+    })
+
+    it('never auto-matches a placeholder credit, and still offers the artist to pick', async () => {
+      mockCreate.mockResolvedValue(
+        claudeTextResponse({ items: [{ artist_name: 'Various Artists' }] })
+      )
+      fetchConfig.artistResults['Various Artists'] = {
+        artists: [{ id: 2727, name: 'Various Artists', slug: 'various-artists' }],
+        count: 1,
+      }
+
+      const res = await POST(makeRequest({ type: 'text', text: 'list' }))
+      const item = (await readJson(res)).data?.items[0]
+
+      expect(item?.matched_artist_id).toBeUndefined()
+      expect(item?.artist_suggestions).toEqual([
+        { id: 2727, name: 'Various Artists', slug: 'various-artists' },
+      ])
     })
 
     it('surfaces suggestions (not an auto-match) when multiple names exact-match', async () => {

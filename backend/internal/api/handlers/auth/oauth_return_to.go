@@ -75,6 +75,20 @@ type oauthReturnTo struct {
 	path string
 	// reauthReason is a sanitizeOAuthReauthReason result.
 	reauthReason string
+	// fromHome says that path is oauthReturnToFallback because the start named
+	// the site root, not because it named nothing or was refused. It is only
+	// ever set without a reauthReason. It changes no destination: it exists for
+	// the sign-up totals, which tell the home page from an unnamed one.
+	fromHome bool
+}
+
+// promptPath is the returnTo to hand signUpSource for a sign-up that began as
+// this sign-in: the destination, or "" when the start named none.
+func (r oauthReturnTo) promptPath() string {
+	if r.path == oauthReturnToFallback && !r.fromHome {
+		return ""
+	}
+	return r.path
 }
 
 // noOAuthReturnTo is the oauthReturnTo of a sign-in that named neither a
@@ -84,10 +98,12 @@ var noOAuthReturnTo = oauthReturnTo{path: oauthReturnToFallback}
 // oauthReturnToFromQuery is the oauthReturnTo a sign-in start's query names:
 // oauthReturnToParam and authPageReasonParam, each sanitized.
 func oauthReturnToFromQuery(query url.Values) oauthReturnTo {
-	return oauthReturnTo{
+	returnTo := oauthReturnTo{
 		path:         sanitizeOAuthReturnTo(query.Get(oauthReturnToParam)),
 		reauthReason: sanitizeOAuthReauthReason(query.Get(authPageReasonParam)),
 	}
+	returnTo.fromHome = returnTo.reauthReason == "" && query.Get(oauthReturnToParam) == oauthReturnToFallback
+	return returnTo
 }
 
 // oauthReturnToCookieSeparator divides the cookie's encoded destination from
@@ -111,7 +127,9 @@ func encodeOAuthReturnTo(returnTo oauthReturnTo) string {
 
 // decodeOAuthReturnTo reads a cookie value encodeOAuthReturnTo wrote, checking
 // both parts again, since the browser can send any value. A destination that
-// does not decode makes the whole value noOAuthReturnTo.
+// does not decode makes the whole value noOAuthReturnTo. A value that is the
+// fallback alone was written by a start that named the site root, since a
+// start that names nothing sets no cookie.
 func decodeOAuthReturnTo(value string) oauthReturnTo {
 	encodedPath, reason, _ := strings.Cut(value, oauthReturnToCookieSeparator)
 	decoded, err := base64.RawURLEncoding.DecodeString(encodedPath)
@@ -121,6 +139,7 @@ func decodeOAuthReturnTo(value string) oauthReturnTo {
 	return oauthReturnTo{
 		path:         sanitizeOAuthReturnTo(string(decoded)),
 		reauthReason: sanitizeOAuthReauthReason(reason),
+		fromHome:     reason == "" && string(decoded) == oauthReturnToFallback,
 	}
 }
 

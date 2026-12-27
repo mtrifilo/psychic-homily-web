@@ -8,10 +8,9 @@ import (
 	"log/slog"
 	"time"
 
-	"gorm.io/gorm/clause"
-
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/shared"
 )
 
 // PSY-1382 MusicBrainz artist-rels → graph edges.
@@ -63,16 +62,18 @@ type artistArtistRelsClient interface {
 }
 
 // MBArtistRelsLookups looks up MusicBrainz artist-artist relations for an
-// MBID. The report says what decline handling did during the lookup, whether
-// or not it failed; a lookup that failed because MusicBrainz kept declining it
-// returns an error wrapping ErrMBLookupDeclined.
+// MBID. The report says what the lookup sent and what decline handling did,
+// whether or not it failed. A lookup that sent requests and failed because
+// MusicBrainz declined every one returns an error wrapping
+// ErrMBLookupDeclined; one that sent no request because a Retry-After pause
+// was running returns an error wrapping ErrMBLookupNotSent; one MusicBrainz
+// answered with "not found" returns an error wrapping ErrMBArtistNotFound.
 type MBArtistRelsLookups interface {
 	// LookupArtistArtistRelations waits out declines and retries them.
 	LookupArtistArtistRelations(ctx context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error)
 	// LookupArtistArtistRelationsOnce never waits: it sends the lookup once at
 	// the shared pace, or refuses it unsent while a Retry-After pause is
-	// running. A decline either way wraps ErrMBLookupDeclined and never
-	// ErrMBRetriesSuspended.
+	// running. Its errors never wrap ErrMBRetriesSuspended.
 	LookupArtistArtistRelationsOnce(ctx context.Context, mbid string) ([]MBArtistRel, MBLookupReport, error)
 }
 
@@ -87,18 +88,28 @@ type MBArtistRelsLookups interface {
 const mbArtistRelsPassBackoffWaitLimit = 2 * time.Hour
 
 var (
-	// ErrMBLookupDeclined marks a lookup that failed because MusicBrainz
-	// declined it on every attempt the client allowed.
+	// ErrMBLookupDeclined marks a lookup that sent requests and failed because
+	// MusicBrainz declined every one the client allowed.
 	ErrMBLookupDeclined = errors.New("musicbrainz declined the lookup")
-	// ErrMBRetriesSuspended marks a declined lookup the client did not retry
-	// because the pass's last lookups before it gave up in a row. errors.Is
-	// matches ErrMBLookupDeclined on it too.
-	ErrMBRetriesSuspended = fmt.Errorf("%w: client stopped retrying after consecutive give-ups", ErrMBLookupDeclined)
+	// ErrMBLookupNotSent marks a lookup the client refused without sending
+	// any request, because a pause MusicBrainz asked for with Retry-After was
+	// running. It never matches ErrMBLookupDeclined.
+	ErrMBLookupNotSent = errors.New("musicbrainz lookup not sent during a Retry-After pause")
+	// ErrMBRetriesSuspended comes beside ErrMBLookupDeclined or
+	// ErrMBLookupNotSent on a lookup the client did not retry because the
+	// pass's last lookups before it gave up in a row.
+	ErrMBRetriesSuspended = errors.New("musicbrainz client stopped retrying after consecutive give-ups")
+	// ErrMBArtistNotFound marks a lookup MusicBrainz answered with "not
+	// found": it has no artist with that id.
+	ErrMBArtistNotFound = errors.New("musicbrainz has no artist with that id")
 )
 
 // MBLookupReport is what the MusicBrainz client's decline handling did during
 // one lookup.
 type MBLookupReport struct {
+	// Requests counts requests the lookup handed to the HTTP client, retries
+	// included, whatever the answer; one that then failed to connect counts.
+	Requests int
 	// Declines counts attempts MusicBrainz declined.
 	Declines int
 	// Retries counts attempts made again after a declined attempt, or after
@@ -122,8 +133,8 @@ type MBDeclineSample struct {
 }
 
 // SetArtistRelsClient injects the MusicBrainz artist-rels client (via
-// mbadapter). A nil client makes DeriveMusicBrainzArtistRels a no-op
-// that returns a zero result — tests and lean boots stay safe.
+// mbadapter). Without a client DeriveMusicBrainzArtistRels only logs why and
+// returns a result with Skipped set: it reads and writes no link.
 func (s *ArtistRelationshipService) SetArtistRelsClient(c artistArtistRelsClient) {
 	s.mbRels = c
 }
@@ -196,19 +207,29 @@ func mbDetailType(relType string) string {
 // upsertAndReconcileDerived (PSY-1332). Idempotent and re-runnable.
 //
 // Full rebuild each cycle (~1 req/s × N MBIDs). Acceptable on the 24h ticker.
-// A pass that finds ctx done before it starts writing returns ctx's error and
-// writes nothing: it checks before every lookup, after a failed lookup, and
-// once more after the last lookup. The writes take no context, so a pass
-// already writing when ctx ends finishes them and returns nil.
+// The pass looks artists up in listArtistsInLookupOrder's order, so a pass
+// that stops early leaves the artists answered most recently for the next.
+// Each definite answer (relations, none, or not found) is recorded as the
+// artist's last answer, with the time it arrived, only after the pass has
+// saved its links; any other outcome records nothing. A dry run, and a pass
+// that returns an error, record nothing.
+//
+// A pass that finds ctx done before it starts writing links returns ctx's
+// error and writes no link and no answer: it checks before every lookup,
+// after a failed lookup, and once more after the last lookup. The link and
+// answer writes take no context, so a pass already writing them when ctx ends
+// finishes them and returns nil.
 //
 // A lookup failing with ErrMBRetriesSuspended ends the lookups early; the
-// artists left are counted as not attempted, and like any failed lookup it
-// means upsert only, with no stale reconcile.
+// artists left are counted as not attempted, and the pass upserts only, with
+// no stale reconcile.
 //
 // Each pass has its own back-off wait allowance (see
 // mbArtistRelsPassBackoffWaitLimit). Every lookup that starts once the pass's
 // total wait has reached it uses LookupArtistArtistRelationsOnce and never
-// waits, and the pass still visits every artist.
+// waits. The first of those the client refuses unsent ends the lookups, and
+// it and the artists left are counted as not attempted. The stale reconcile
+// runs only after a pass that looked up every artist with no failed lookup.
 func (s *ArtistRelationshipService) DeriveMusicBrainzArtistRels(ctx context.Context) (contracts.MusicBrainzArtistRelsResult, error) {
 	return s.deriveMusicBrainzArtistRels(ctx, MusicBrainzArtistRelsOptions{})
 }
@@ -237,29 +258,79 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 		return result, fmt.Errorf("database not initialized")
 	}
 	if s.mbRels == nil {
-		slog.Warn("DeriveMusicBrainzArtistRels: no MusicBrainz client wired; skipping")
+		result.Skipped = true
+		if shared.EnvServiceDisabled(contracts.MusicBrainzArtistLinksDisableFlag) {
+			slog.Info(contracts.MusicBrainzArtistLinksDisableFlag + "=1: skipping member_of and side_project links from MusicBrainz; stored links are kept")
+		} else {
+			slog.Warn("DeriveMusicBrainzArtistRels: no MusicBrainz client wired; skipping")
+		}
 		return result, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	type mbidRow struct {
-		ID                  uint   `gorm:"column:id"`
-		MusicBrainzArtistID string `gorm:"column:musicbrainz_artist_id"`
+	found, result, err := s.findMusicBrainzArtistRels(ctx, opts)
+	if err != nil {
+		return result, err
 	}
-	var allWithMBID []mbidRow
-	if err := s.db.Model(&catalogm.Artist{}).
-		Select("id, musicbrainz_artist_id").
-		Where("musicbrainz_artist_id IS NOT NULL AND musicbrainz_artist_id <> ''").
-		Order("id ASC").
-		Find(&allWithMBID).Error; err != nil {
-		return result, fmt.Errorf("list artists with mbid: %w", err)
+	if opts.DryRun {
+		result.MemberOfUpserted = int64(len(found.memberOf))
+		result.SideProjectUpserted = int64(len(found.sideProject))
+		return result, nil
 	}
 
+	memberCount, err := s.persistDerived(catalogm.RelationshipTypeMemberOf, found.memberOf, found.runStart, found.complete)
+	if err != nil {
+		return result, fmt.Errorf("member_of persist: %w", err)
+	}
+	sideCount, err := s.persistDerived(catalogm.RelationshipTypeSideProject, found.sideProject, found.runStart, found.complete)
+	if err != nil {
+		return result, fmt.Errorf("side_project persist: %w", err)
+	}
+	result.MemberOfUpserted = memberCount
+	result.SideProjectUpserted = sideCount
+
+	// The links are saved, so a failed answer write only puts those artists
+	// first again next pass; it does not fail the pass.
+	if notRecorded, firstErr := s.recordLastAnswers(found.answers); notRecorded > 0 {
+		slog.Warn("musicbrainz artist-rels pass could not record some answers",
+			"answers_not_recorded", notRecorded, "first_error", firstErr)
+	}
+	return result, nil
+}
+
+// mbFoundLinks is what one pass's lookups found, before anything is saved.
+type mbFoundLinks struct {
+	memberOf, sideProject []catalogm.ArtistRelationship
+	// answers are the definite answers to record once the links are saved.
+	answers []mbLastAnswer
+	// notFound are the artists whose id MusicBrainz does not have.
+	notFound []mbArtistRow
+	runStart time.Time
+	// complete is set when every artist with an id was looked up and answered
+	// with relations or none, so a stored link the pass did not find is stale.
+	complete bool
+}
+
+// findMusicBrainzArtistRels makes one pass's lookups and maps the answers to
+// links. It writes nothing. The service's MusicBrainz client must be set.
+func (s *ArtistRelationshipService) findMusicBrainzArtistRels(ctx context.Context, opts MusicBrainzArtistRelsOptions) (mbFoundLinks, contracts.MusicBrainzArtistRelsResult, error) {
+	var found mbFoundLinks
+	var result contracts.MusicBrainzArtistRelsResult
+	allWithMBID, err := s.listArtistsInLookupOrder()
+	if err != nil {
+		return found, result, err
+	}
+
+	// Peers resolve against every artist with an id, whatever the lookup order
+	// or limit. Ids are not unique, so an id two artists share resolves to the
+	// higher artist id, the same artist on every pass.
 	mbidToID := make(map[string]uint, len(allWithMBID))
 	for _, a := range allWithMBID {
-		mbidToID[a.MusicBrainzArtistID] = a.ID
+		if prev, ok := mbidToID[a.MusicBrainzArtistID]; !ok || a.ID > prev {
+			mbidToID[a.MusicBrainzArtistID] = a.ID
+		}
 	}
 
 	artists := allWithMBID
@@ -281,16 +352,30 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 		waitLimit = opts.BackoffWaitLimit
 	}
 
+	stoppedEarly := false
+	// Definite answers wait here until the pass's links are saved; a pass that
+	// returns before then records none of them.
+	answers := make([]mbLastAnswer, 0, len(artists))
+	rememberAnswer := func(a mbArtistRow) {
+		answers = append(answers, mbLastAnswer{
+			ArtistID:            a.ID,
+			MusicBrainzArtistID: a.MusicBrainzArtistID,
+			AnsweredAt:          time.Now(),
+		})
+	}
+
+lookups:
 	for i, a := range artists {
 		if err := ctx.Err(); err != nil {
-			return result, err
+			return found, result, err
 		}
 
 		// The limit is checked as each lookup starts, so the lookup during
 		// which the total crosses it finishes its own retries: the retrying
 		// lookups wait past the limit by at most that one lookup's waits.
 		lookup := lookups.LookupArtistArtistRelations
-		if result.BackoffWait >= waitLimit {
+		afterWaitLimit := result.BackoffWait >= waitLimit
+		if afterWaitLimit {
 			if !result.BackoffWaitLimitReached {
 				result.BackoffWaitLimitReached = true
 				slog.Info("musicbrainz artist-rels pass reached its back-off wait limit; the remaining lookups do not wait or retry",
@@ -301,10 +386,14 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 				)
 			}
 			lookup = lookups.LookupArtistArtistRelationsOnce
-			result.LookupsAfterWaitLimit++
 		}
 
 		rels, report, err := lookup(ctx, a.MusicBrainzArtistID)
+		notSent := errors.Is(err, ErrMBLookupNotSent)
+		if afterWaitLimit && !notSent {
+			result.LookupsAfterWaitLimit++
+		}
+		result.RequestsSent += report.Requests
 		result.LookupRetries += report.Retries
 		result.BackoffWait += report.BackoffWait
 		if report.RetryAfter != "" {
@@ -316,29 +405,52 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 		if err != nil {
 			// A lookup cut short by ctx is the pass ending, not a MusicBrainz failure.
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return result, ctxErr
+				return found, result, ctxErr
 			}
-			result.LookupsFailed++
-			// Declined lookups are reported once per pass, below. Once the pass's
-			// lookups stop retrying because they keep giving up, the pass stops:
-			// the rest would only be declined too. ErrMBRetriesSuspended also
-			// matches ErrMBLookupDeclined, so it is checked first.
-			if errors.Is(err, ErrMBRetriesSuspended) {
-				result.LookupsGaveUp++
-				result.LookupsNotAttempted = len(artists) - i - 1
-				break
-			}
-			if errors.Is(err, ErrMBLookupDeclined) {
-				result.LookupsGaveUp++
+			// Declined and unsent lookups are reported once per pass, below.
+			suspended := errors.Is(err, ErrMBRetriesSuspended)
+			switch {
+			case notSent:
+				// After the wait limit, or once retries are suspended, the
+				// next lookups would be refused unsent too, so the pass stops
+				// and this artist counts as not attempted.
+				if afterWaitLimit || suspended {
+					result.LookupsNotAttempted += len(artists) - i
+					stoppedEarly = true
+					break lookups
+				}
+				result.LookupsNotAttempted++
 				continue
+			case errors.Is(err, ErrMBLookupDeclined):
+				result.LookupsFailed++
+				result.LookupsGaveUp++
+			default:
+				// Not found is a definite answer, so it is remembered, but it
+				// still counts as failed: the stale reconcile needs every
+				// artist's relations.
+				result.LookupsFailed++
+				if errors.Is(err, ErrMBArtistNotFound) {
+					result.LookupsNotFound++
+					found.notFound = append(found.notFound, a)
+					rememberAnswer(a)
+				}
+				slog.Warn("musicbrainz artist-rels lookup failed",
+					"artist_id", a.ID, "mbid", a.MusicBrainzArtistID, "error", err)
 			}
-			slog.Warn("musicbrainz artist-rels lookup failed",
-				"artist_id", a.ID, "mbid", a.MusicBrainzArtistID, "error", err)
+			// Once retries are suspended because the lookups keep giving up,
+			// the rest would only be declined too, so the pass stops. A
+			// decline after the wait limit alone does not stop it.
+			if suspended {
+				result.LookupsNotAttempted += len(artists) - i - 1
+				stoppedEarly = i < len(artists)-1
+				break lookups
+			}
 			continue
 		}
 		if report.Declines > 0 {
 			result.LookupsDeclinedRecovered++
 		}
+		rememberAnswer(a)
 
 		for _, intent := range MapMBArtistRels(rels) {
 			peerID, ok := mbidToID[intent.PeerMBID]
@@ -385,7 +497,7 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 	}
 
 	if err := ctx.Err(); err != nil {
-		return result, err
+		return found, result, err
 	}
 
 	// One line per pass from the first declined response, whether or not the
@@ -405,23 +517,28 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 	// (--limit) runs also upsert-only so they cannot wipe the rest of the graph.
 	// A dry run writes nothing.
 	fullPass := opts.Limit <= 0 && !opts.DryRun
-	reconcile := fullPass && result.LookupsFailed == 0
+	reconcile := fullPass && result.LookupsFailed == 0 && result.LookupsNotAttempted == 0
 
-	// The one summary line per pass for its failed lookups, declined or not;
+	// The one summary line per pass for its failed and unattempted lookups;
 	// failures other than declines are also logged per artist above.
-	if result.LookupsFailed > 0 {
+	if result.LookupsFailed > 0 || result.LookupsNotAttempted > 0 {
 		retryAfter := lastRetryAfter
 		if retryAfter == "" {
 			retryAfter = "none sent"
 		}
 		msg := "musicbrainz artist-rels lookups failed"
+		if result.LookupsFailed == 0 {
+			msg = "musicbrainz artist-rels lookups not attempted"
+		}
 		if fullPass {
-			msg = "musicbrainz artist-rels lookups failed; stale reconcile skipped"
+			msg += "; stale reconcile skipped"
 		}
 		slog.Warn(msg,
+			"requests_sent", result.RequestsSent,
 			"lookups_failed", result.LookupsFailed,
 			"lookups_gave_up", result.LookupsGaveUp,
-			"stopped_early", result.LookupsNotAttempted > 0,
+			"lookups_not_found", result.LookupsNotFound,
+			"stopped_early", stoppedEarly,
 			"lookups_not_attempted", result.LookupsNotAttempted,
 			"backoff_wait_limit_reached", result.BackoffWaitLimitReached,
 			"lookups_after_wait_limit", result.LookupsAfterWaitLimit,
@@ -430,47 +547,17 @@ func (s *ArtistRelationshipService) deriveMusicBrainzArtistRels(ctx context.Cont
 		)
 	}
 
-	if opts.DryRun {
-		result.MemberOfUpserted = int64(len(memberRels))
-		result.SideProjectUpserted = int64(len(sideRels))
-		return result, nil
-	}
-
-	memberCount, err := s.persistDerived(catalogm.RelationshipTypeMemberOf, memberRels, runStart, reconcile)
-	if err != nil {
-		return result, fmt.Errorf("member_of persist: %w", err)
-	}
-	sideCount, err := s.persistDerived(catalogm.RelationshipTypeSideProject, sideRels, runStart, reconcile)
-	if err != nil {
-		return result, fmt.Errorf("side_project persist: %w", err)
-	}
-	result.MemberOfUpserted = memberCount
-	result.SideProjectUpserted = sideCount
-	return result, nil
+	found.memberOf, found.sideProject = memberRels, sideRels
+	found.answers, found.runStart, found.complete = answers, runStart, reconcile
+	return found, result, nil
 }
 
-// persistDerived upserts a derived set; when reconcile is true it also sweeps
-// stale auto_derived rows of that type (PSY-1332).
+// persistDerived writes one MusicBrainz pass's links of relType. Only a
+// reconcile pass sweeps the job's facts it no longer found; a pass that is
+// partial or had a failed lookup writes its links and its rows on them only.
 func (s *ArtistRelationshipService) persistDerived(relType string, rels []catalogm.ArtistRelationship, runStart time.Time, reconcile bool) (int64, error) {
-	if reconcile {
-		return s.upsertAndReconcileDerived(relType, rels, runStart)
-	}
-	if s.db == nil {
-		return 0, fmt.Errorf("database not initialized")
-	}
-	if len(rels) == 0 {
+	if !reconcile && len(rels) == 0 {
 		return 0, nil
 	}
-	for i := range rels {
-		rels[i].CreatedAt = runStart
-		rels[i].UpdatedAt = runStart
-	}
-	res := s.db.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "source_artist_id"}, {Name: "target_artist_id"}, {Name: "relationship_type"}},
-		DoUpdates: clause.AssignmentColumns([]string{"score", "detail", "updated_at"}),
-	}).CreateInBatches(&rels, derivedUpsertBatchSize)
-	if res.Error != nil {
-		return 0, fmt.Errorf("%s batch upsert: %w", relType, res.Error)
-	}
-	return res.RowsAffected, nil
+	return s.writeComputedLinks(relType, rels, runStart, reconcile)
 }

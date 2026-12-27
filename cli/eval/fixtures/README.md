@@ -25,7 +25,7 @@ for reproducibility; see PSY-935.)
 
 | Slug                | Source                       | Shape                                  | Verified |
 | ------------------- | ---------------------------- | -------------------------------------- | -------- |
-| `riot-fest-2026`    | Riot Fest 2026 poster        | 1 venue + 102 artists + 1 festival (lineup with billing tiers) | 2026-05-31 Stage ingest, 100% link rate |
+| `riot-fest-2026`    | Riot Fest 2026 poster        | 1 venue + 102 artists + 1 festival (lineup with the 4 stated headliners; the rest not stated) | 2026-05-31 Stage ingest, 100% link rate |
 | `split-price-stated-roles`   | **Synthetic** show flyer | 1 venue + 3 artists + 1 show; states `$20 ADV / $25 DOOR` and a role for every act | by construction (see below) |
 | `single-price-unstated-roles` | **Synthetic** show flyer | 1 venue + 4 artists + 1 show; states one price and no roles | by construction (see below) |
 | `lh-st-lincoln-hall-2026-09` | `https://lh-st.com/` events page, captured 2026-09-04 | 1 venue + 2 artists + 1 show, **labelled** `Doors 7:30PM` / `Show 8:30PM` | golden read off the capture; `2026` from the site's own show slug `/shows/09-04-2026-wolves-of-glendale/`, which the image does not print |

@@ -66,6 +66,14 @@ func (s *RadioSyncSuite) TestDiscover_CreateOnFirstEpisode() {
 	s.Require().NoError(s.db.Model(&catalogm.RadioEpisode{}).Where("show_id = ?", aired.ID).Count(&epCount).Error)
 	s.Positive(epCount, "the first episode is imported with the row — no empty placeholder")
 
+	// The discover run records the episode and play its create-on-first inserted.
+	var run catalogm.RadioSyncRun
+	s.Require().NoError(s.db.First(&run, res.RunID).Error)
+	s.Equal(1, run.EpisodesCreated)
+	s.Equal(1, run.PlaysCreated)
+	s.Equal(1, run.EpisodesImported)
+	s.Equal(1, run.PlaysImported)
+
 	// Episode-less roster show: never persisted (§9 dec 1).
 	s.Equal(int64(0), s.countShowsByExternalID("show-empty"), "episode-less roster show stays invisible")
 }

@@ -64,7 +64,7 @@ The assertion returns `namedScores` per fixture:
 - `artists_missed` / `artists_hallucinated` — counts (in the component breakdown)
 - `venue_recall` — fraction of golden venues produced
 - `festival_<field>` — per-field correctness (name, slug, year, start_date, end_date)
-- `billing_tier_agreement` — fraction of lineup artists whose billing tier matches
+- `billing_tier_agreement`: fraction of lineup artists whose billing tier matches, an absent level counting as `not_stated`
 - `show_recall`: fraction of golden shows the model produced (matched on date + venue)
 - `show_price_agreement`: `price` and `door_price` compared INCLUDING absence
 - `bill_role_agreement`: `artists[].set_type` compared INCLUDING absence

@@ -12,6 +12,8 @@ interface GoogleOAuthButtonProps {
    * sanitizeReturnTo. See googleStartUrl for what the backend does with it.
    */
   returnTo?: string
+  /** The page that sent the reader here, when known. See googleStartUrl. */
+  promptingPage?: string
   /**
    * The re-authentication the auth page is showing, when it shows one. See
    * googleStartUrl for what the backend does with it.
@@ -28,6 +30,7 @@ export function GoogleOAuthButton({
   className,
   disabled = false,
   returnTo = FALLBACK_RETURN_TO,
+  promptingPage,
   reauthReason,
 }: GoogleOAuthButtonProps) {
   return (
@@ -35,7 +38,7 @@ export function GoogleOAuthButton({
       type="button"
       variant="outline"
       onClick={() => {
-        window.location.href = googleStartUrl({ returnTo, reauthReason })
+        window.location.href = googleStartUrl({ returnTo, promptingPage, reauthReason })
       }}
       disabled={disabled}
       className={className}

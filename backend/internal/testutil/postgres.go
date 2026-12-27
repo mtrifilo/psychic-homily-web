@@ -1,96 +1,73 @@
 package testutil
 
 import (
-	"context"
+	"errors"
 	"fmt"
-	"path/filepath"
-	"runtime"
+	"os"
 	"testing"
-	"time"
 
 	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
-// TestDatabase holds the database connection and cleanup function for a test container.
+// TestDatabase is one caller's private, fully migrated database.
 type TestDatabase struct {
-	DB        *gorm.DB
+	DB *gorm.DB
+	// Container is the server this test binary's databases all live on.
+	// Terminating it or changing a server setting reaches every other suite
+	// in the package.
 	Container testcontainers.Container
-	ctx       context.Context
+
+	drop func() error
 }
 
-// Cleanup terminates the test container.
+// Cleanup closes DB's pool and drops the database, ending any session still
+// connected to it. The server keeps running for the package's other suites.
 func (td *TestDatabase) Cleanup() {
-	if td.Container != nil {
-		//nolint:errcheck // test teardown best-effort; container is going away
-		td.Container.Terminate(td.ctx)
+	if err := td.drop(); err != nil {
+		// Database names are never reused, so a database left behind cannot
+		// reach another suite.
+		fmt.Fprintf(os.Stderr, "testutil: test database not dropped: %v\n", err)
 	}
 }
 
-// SetupTestPostgres creates a Postgres testcontainer, runs all migrations, and returns
-// a GORM DB connection. Call Cleanup() in TearDownSuite to terminate the container.
+// SetupTestPostgres returns a connection to a new database holding the
+// migrated schema and nothing another caller wrote. Call Cleanup() in
+// TearDownSuite to drop it.
+//
+// The databases of one test binary share one server, so state Postgres keeps
+// per server is shared too: settings, roles, max_connections, and the rows of
+// pg_stat_activity and pg_locks, which a test must filter by database. It is
+// safe for concurrent callers.
 func SetupTestPostgres(t *testing.T) *TestDatabase {
 	t.Helper()
-	ctx := context.Background()
 
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        "postgres:18",
-			ExposedPorts: []string{"5432/tcp"},
-			Env: map[string]string{
-				"POSTGRES_DB":       "test_db",
-				"POSTGRES_USER":     "test_user",
-				"POSTGRES_PASSWORD": "test_password",
-			},
-			WaitingFor: wait.ForLog("database system is ready to accept connections").
-				WithOccurrence(2).
-				WithStartupTimeout(120 * time.Second),
-		},
-		Started: true,
-	})
+	server, err := sharedTestServer()
 	if err != nil {
-		t.Fatalf("failed to start postgres container: %v", err)
+		t.Fatalf("failed to set up the package's test postgres server: %v", err)
 	}
-
-	host, err := container.Host(ctx)
+	name, err := server.createDatabase()
 	if err != nil {
-		t.Fatalf("failed to get container host: %v", err)
+		t.Fatalf("failed to create a test database: %v", err)
 	}
-
-	port, err := container.MappedPort(ctx, "5432")
-	if err != nil {
-		t.Fatalf("failed to get container port: %v", err)
-	}
-
-	// jit=off matches the session setting db.Connect gives every production
-	// connection, so integration tests run statements without JIT, as
-	// production does. db.Connect itself cannot be called here: package db's
-	// tests import testutil.
-	dsn := fmt.Sprintf("host=%s port=%s user=test_user password=test_password dbname=test_db sslmode=disable jit=off",
-		host, port.Port())
 
 	// Match production db.Connect: TranslateError so integration tests see the
 	// same wrapped sentinels (gorm.ErrDuplicatedKey, etc.).
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{TranslateError: true})
+	db, err := gorm.Open(postgres.Open(server.dsn(name)), &gorm.Config{TranslateError: true})
 	if err != nil {
 		t.Fatalf("failed to connect to test database: %v", err)
 	}
-
 	sqlDB, err := db.DB()
 	if err != nil {
 		t.Fatalf("failed to get sql.DB: %v", err)
 	}
 
-	// Find migration directory relative to this file
-	_, filename, _, _ := runtime.Caller(0)
-	migrationDir := filepath.Join(filepath.Dir(filename), "..", "..", "db", "migrations")
-	RunAllMigrations(t, sqlDB, migrationDir)
-
 	return &TestDatabase{
 		DB:        db,
-		Container: container,
-		ctx:       ctx,
+		Container: server.container,
+		drop: func() error {
+			return errors.Join(sqlDB.Close(), server.dropDatabase(name))
+		},
 	}
 }

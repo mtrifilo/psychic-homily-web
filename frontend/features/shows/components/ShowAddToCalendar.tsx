@@ -14,6 +14,7 @@ import { googleCalendarEventUrl } from '@/lib/utils/calendarFeedUrls'
 import { showDisplayTitle } from '@/lib/utils/showDisplayTitle'
 import { SITE_URL } from '@/lib/seo/siteMetadata'
 import { API_BASE_URL } from '@/lib/api-base'
+import { visitorActionAttr } from '@/lib/analytics/visitorActions'
 import { useSaveShow, useShowSaveCount } from '../hooks/useSavedShows'
 import type { ShowLifecycleState } from '@/lib/utils/showTiming'
 import type { ShowResponse } from '../types'
@@ -214,6 +215,7 @@ export function ShowAddToCalendar({
             target="_blank"
             rel="noopener noreferrer"
             onClick={handleCalendarAction}
+            {...visitorActionAttr('calendar_add')}
             className="inline-flex items-center gap-1.5 text-sm font-medium text-link hover:underline"
           >
             Google Calendar
@@ -222,6 +224,7 @@ export function ShowAddToCalendar({
           <a
             href={icsUrl}
             onClick={handleCalendarAction}
+            {...visitorActionAttr('calendar_add')}
             className="inline-flex items-center gap-1.5 text-sm font-medium text-link hover:underline"
           >
             Apple / Outlook (.ics)

@@ -63,6 +63,8 @@ var requiredSchemaColumns = []requiredColumn{
 	{Table: "shows", Column: "doors_at"},
 	{Table: "shows", Column: "music_at"},
 	{Table: "shows", Column: "door_price"},
+	// Same table, same reason.
+	{Table: "shows", Column: "approved_ticket_url"},
 	// GORM's Create enumerates every model column, so these three appear in
 	// every tag INSERT, including the one an entity page's inline tag-add runs.
 	// Absent DDL fails that write at request time, which is what this list
@@ -81,6 +83,11 @@ var requiredSchemaColumns = []requiredColumn{
 	// every radio play INSERT the playlist import runs. Absent DDL fails every
 	// import at request time instead of at boot.
 	{Table: "radio_plays", Column: "release_link_source"},
+	// GORM's Create enumerates every model column, so these appear in every
+	// radio_sync_runs INSERT that opens a radio run. Absent DDL fails every
+	// radio fetch, discover and backfill at run open instead of at boot.
+	{Table: "radio_sync_runs", Column: "episodes_created"},
+	{Table: "radio_sync_runs", Column: "plays_created"},
 	// The magic-link and account-recovery handlers queue their email here and
 	// swallow a failed insert to keep the response enumeration-safe, so absent
 	// DDL would stop every sign-in and recovery email without a visible error.
@@ -96,6 +103,10 @@ var requiredSchemaColumns = []requiredColumn{
 	// every collection INSERT, and the per-user collection and fork caps count
 	// on it. Absent DDL fails those at request time instead of at boot.
 	{Table: "collections", Column: "forked_from_collection_id"},
+	// GORM's Create enumerates every model column, so this one appears in
+	// every festival INSERT, and every festival read selects it. Absent DDL
+	// fails festival creation and every festival page at request time.
+	{Table: "festivals", Column: "lineup_order"},
 	// GORM's Create enumerates every model column, so these appear in every
 	// users INSERT: absent DDL fails every sign-up on every path at request
 	// time.
@@ -138,12 +149,29 @@ var requiredSchemaColumns = []requiredColumn{
 	// Every New link counts toward the account's hourly cap here in the
 	// transaction that makes it, so absent DDL fails every New link.
 	{Table: "calendar_link_mint_counts", Column: "mint_count"},
-	// Every show, venue and artist merge writes the loser's slug here in its
+	// Every show, venue, artist and tag merge writes the loser's slug here in its
 	// transaction, and an existence probe of a family that keeps former slugs
 	// reads it when its slug misses, so absent DDL fails every merge and
 	// answers every such miss with a 500.
 	{Table: "entity_former_slugs", Column: "former_slug"},
 	{Table: "entity_former_slugs", Column: "entity_id"},
+	// GORM's Create enumerates every model column, so these appear in every
+	// roster INSERT: absent DDL fails every add-artist-to-label at request
+	// time.
+	{Table: "artist_labels", Column: "source"},
+	{Table: "artist_labels", Column: "asserted_by_user_id"},
+	{Table: "artist_labels", Column: "created_at"},
+	// Every link create and every derivation writes its source rows here in
+	// the transaction that writes the links, and every album-label add writes
+	// here too, so absent DDL fails all of them.
+	{Table: "artist_relationship_assertions", Column: "source"},
+	{Table: "release_label_assertions", Column: "source"},
+	// Every scheduled loop's cycle completion writes failing_since, and the
+	// sweep health check claims on last_failure_alert_at on every pass. Absent
+	// DDL fails every completion, so no loop's schedule advances and each waits
+	// out its claim lease after every cycle.
+	{Table: "background_service_runs", Column: "failing_since"},
+	{Table: "background_service_runs", Column: "last_failure_alert_at"},
 	// Typed entries: exactly the columns whose type a timestamp-named
 	// migration changed. golang-migrate skips a timestamp-named migration
 	// whose version is below the recorded pointer, which happens when branches

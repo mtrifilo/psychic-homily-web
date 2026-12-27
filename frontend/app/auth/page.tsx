@@ -76,6 +76,7 @@ import { markAccountCreatedThisSession } from '@/features/auth/accountCreatedMar
 import {
   AuthErrorCode,
   REAUTH_REQUIRED_MESSAGE,
+  getErrorStatus,
   isAccountRecoverable,
   isAuthError,
   type AuthError,
@@ -100,7 +101,7 @@ import {
   ConsentRetryNotice,
   ConsentVersionsChangedNotice,
 } from '@/app/auth/_components/consent-versions-notice'
-import { sanitizeReturnTo } from './auth-redirect-utils'
+import { promptingPageFrom, sanitizeReturnTo } from './auth-redirect-utils'
 import { useAuthArrivalParams } from '@/app/auth/_components/auth-arrival-params'
 import {
   focusControl,
@@ -203,16 +204,19 @@ const FORM_ALERT_CLASS = 'scroll-mt-[var(--topbar-height)]'
  * the shared send-failure line otherwise.
  */
 function describePasswordResetRequestError(error: unknown): string {
-  const { status, message } = (error ?? {}) as { status?: number; message?: string }
-  return status === 400 && message ? message : EMAIL_SEND_FAILED_MESSAGE
+  const message = error instanceof Error ? error.message : ''
+  return getErrorStatus(error) === 400 && message ? message : EMAIL_SEND_FAILED_MESSAGE
 }
 
 function LoginForm({
   returnTo,
+  promptingPage,
   reauthReason,
   onPasswordResetSent,
 }: {
   returnTo: string
+  /** The page that sent the reader here, when the arrival says. */
+  promptingPage?: string
   /** The re-authentication the page is showing, for the Google start. */
   reauthReason?: ReauthReason
   /** Called with the address once a password reset has been asked for. */
@@ -338,7 +342,7 @@ function LoginForm({
 
       {/* OAuth and Passkey login options */}
       <div className="space-y-3">
-        <GoogleOAuthButton className="w-full" returnTo={returnTo} reauthReason={reauthReason} />
+        <GoogleOAuthButton className="w-full" returnTo={returnTo} promptingPage={promptingPage} reauthReason={reauthReason} />
         <PasskeyLoginButton
           onError={reportPasskeyError}
           className="w-full"
@@ -502,6 +506,8 @@ interface PasswordSignupRequest {
 
 interface SignupFormProps {
   returnTo: string
+  /** The page that sent the reader here, when the arrival says. */
+  promptingPage?: string
   /** The re-authentication the page is showing, for the Google start. */
   reauthReason?: ReauthReason
   /**
@@ -528,6 +534,7 @@ interface SignupFormProps {
 
 function SignupForm({
   returnTo,
+  promptingPage,
   reauthReason,
   onHandoffChange,
   passwordRequestDeadline,
@@ -651,6 +658,7 @@ function SignupForm({
       terms_version: versions.termsVersion,
       privacy_version: versions.privacyVersion,
       date_of_birth: value.dateOfBirth,
+      promptingPage,
       signal: request.deadlineSignal,
       // The profile refetch that follows takes no signal: this deadline
       // bounds only how long the claim waits on it.
@@ -757,12 +765,13 @@ function SignupForm({
           Sign in: a new identity finishes on the "Create your account" step,
           so it reads none of this form's consent controls. */}
       <div className="space-y-3">
-        <GoogleOAuthButton className="w-full" returnTo={returnTo} reauthReason={reauthReason} />
+        <GoogleOAuthButton className="w-full" returnTo={returnTo} promptingPage={promptingPage} reauthReason={reauthReason} />
         <PasskeySignupButton
           onError={message => showError(setPasskeyError, message)}
           onHandoffChange={onHandoffChange}
           onAgeRefused={onAgeRefused}
           requestDeadline={passkeyRequestDeadline}
+          promptingPage={promptingPage}
           className="w-full"
           versionsChanged={versionsChanged}
         />
@@ -925,6 +934,7 @@ function AuthPageContent() {
 
   // Get returnTo from URL query params (for redirecting after login)
   const returnTo = sanitizeReturnTo(searchParams.get('returnTo'))
+  const promptingPage = promptingPageFrom(searchParams)
 
   // A re-authentication, not a sign-in. The reader arrives here already
   // authenticated when a security-relevant change needs the account proved
@@ -1255,6 +1265,7 @@ function AuthPageContent() {
                       )}
                       <LoginForm
                         returnTo={returnTo}
+                        promptingPage={promptingPage}
                         reauthReason={reauthReason}
                         onPasswordResetSent={setPasswordResetSentTo}
                       />
@@ -1272,6 +1283,7 @@ function AuthPageContent() {
                     <div className="mt-6">
                       <SignupForm
                         returnTo={returnTo}
+                        promptingPage={promptingPage}
                         reauthReason={reauthReason}
                         onHandoffChange={setSignupHandoff}
                         passwordRequestDeadline={passwordSignupDeadline}

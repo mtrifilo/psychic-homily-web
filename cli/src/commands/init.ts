@@ -1,4 +1,4 @@
-import { readConfig, writeConfig, getConfigPath } from "../lib/config";
+import { readConfig, loadConfig, writeConfig, getConfigPath } from "../lib/config";
 import { APIClient } from "../lib/api";
 import * as display from "../lib/display";
 import type { PHConfig } from "../lib/types";
@@ -32,6 +32,9 @@ export async function runInit(options: InitOptions): Promise<void> {
     );
   }
 
+  // Refuse an unusable config before the token is sent anywhere.
+  await readConfig();
+
   display.info(`Testing connection to ${url}...`);
 
   const client = new APIClient({ url, token });
@@ -58,8 +61,9 @@ export async function runInit(options: InitOptions): Promise<void> {
     );
   }
 
-  // Save config
-  const config = await readConfig();
+  // Read again: another ph process can have saved an environment during the
+  // network calls above, and this write replaces the whole file.
+  const config = await loadConfig();
   config.environments[envName] = { url, token };
 
   // Set as default if it's the first environment or --set-default is passed

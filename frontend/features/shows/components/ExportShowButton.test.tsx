@@ -4,8 +4,6 @@ import { ExportShowButton } from './ExportShowButton'
 
 
 describe('ExportShowButton', () => {
-  const originalEnv = process.env.NODE_ENV
-
   beforeEach(() => {
     vi.clearAllMocks()
   })
