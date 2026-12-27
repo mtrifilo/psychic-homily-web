@@ -42,13 +42,14 @@ func accountOf(raw string) (a account, ok bool) {
 		}
 		return account{platform: "Bandcamp", id: name}, true
 	case on("spotify.com"):
-		for i, s := range segments {
-			// An artist's id is case-sensitive.
-			if s == "artist" && i+1 < len(segments) {
-				return account{platform: "Spotify", id: segments[i+1]}, true
-			}
+		if len(segments) > 0 && (strings.HasPrefix(segments[0], "intl-") || segments[0] == "embed") {
+			segments = segments[1:]
 		}
-		return account{}, false
+		if len(segments) < 2 || segments[0] != "artist" {
+			return account{}, false
+		}
+		// The id is case-sensitive.
+		return account{platform: "Spotify", id: segments[1]}, true
 	case on("youtube.com"), on("youtu.be"):
 		// A channel has an id, a handle and older names, and none of them shows
 		// that another is a different channel. YouTube Music makes channels itself.

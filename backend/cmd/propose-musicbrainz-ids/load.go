@@ -29,6 +29,9 @@ type ourArtist struct {
 	// Labels are those of the artist and of its releases.
 	Labels []storedLabel
 
+	// HomeFromMusicBrainz is read from the artist's data_source, which names one
+	// source for the whole record. A place typed by a person on such a record is
+	// marked too, and one MusicBrainz filled on a record of another source is not.
 	HomeFromMusicBrainz bool
 }
 

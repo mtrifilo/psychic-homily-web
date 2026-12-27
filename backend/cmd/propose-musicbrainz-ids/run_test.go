@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,6 +26,9 @@ const (
 	twinAID = "60000000-0000-4000-8000-000000000004"
 	twinBID = "60000000-0000-4000-8000-000000000005"
 	peerID  = "60000000-0000-4000-8000-000000000006"
+	echoID  = "60000000-0000-4000-8000-000000000007"
+
+	echoOldID = "60000000-0000-4000-8000-0000000000a7"
 )
 
 type RunSuite struct {
@@ -69,11 +74,25 @@ func (s *RunSuite) show(days int, city, state string, status catalogm.ShowStatus
 	}
 }
 
+// release gives the artist a release on a new label, with what each source says.
+func (s *RunSuite) release(artist uint, label string, sources ...string) {
+	r := catalogm.Release{Title: "On " + label, Slug: ptr("on " + label)}
+	s.Require().NoError(s.db.Create(&r).Error)
+	l := catalogm.Label{Name: label, Slug: ptr(label)}
+	s.Require().NoError(s.db.Create(&l).Error)
+	s.Require().NoError(s.db.Create(&catalogm.ArtistRelease{ArtistID: artist, ReleaseID: r.ID, Role: catalogm.ArtistReleaseRoleMain}).Error)
+	s.Require().NoError(s.db.Create(&catalogm.ReleaseLabel{ReleaseID: r.ID, LabelID: l.ID}).Error)
+	for _, source := range sources {
+		s.Require().NoError(s.db.Create(&catalogm.ReleaseLabelAssertion{ReleaseID: r.ID, LabelID: l.ID, Source: source}).Error)
+	}
+}
+
 func (s *RunSuite) download() string {
 	return mbdumptest.Write(s.T(), mbdumptest.Dump{
-		Artists: map[int]string{1: sunID, 2: moonID, 3: starID, 4: twinAID, 5: twinBID, 6: peerID},
-		Names:   map[int]string{1: "Sun", 2: "Moon", 3: "Star", 4: "Twin", 5: "TWIN", 6: "Peer"},
-		Details: map[int]mbdumptest.Detail{2: {Area: 13, Comment: "the Oregon one"}},
+		Artists: map[int]string{1: sunID, 2: moonID, 3: starID, 4: twinAID, 5: twinBID, 6: peerID, 7: echoID},
+		Merged:  map[string]int{echoOldID: 7},
+		Names:   map[int]string{1: "Sun", 2: "Moon", 3: "Star", 4: "Twin", 5: "TWIN", 6: "Peer", 7: "Echo"},
+		Details: map[int]mbdumptest.Detail{2: {Area: 13, Comment: "the Oregon one"}, 7: {Area: 13}},
 		Areas: []mbdumptest.Area{
 			{ID: 11, Name: "United States", Type: mbdumptest.Country},
 			{ID: 12, Name: "Oregon", Type: mbdumptest.Subdivision, Within: 11},
@@ -83,9 +102,13 @@ func (s *RunSuite) download() string {
 		Links: []mbdumptest.Link{{Kind: mbdumptest.MemberOfBand, A: 6, B: 2}},
 		Labels: []mbdumptest.Label{
 			{ID: 21, MBID: "60000000-0000-4000-8000-000000000021", Name: "A Label"},
+			{ID: 22, MBID: "60000000-0000-4000-8000-000000000022", Name: "Said By MusicBrainz"},
+			{ID: 23, MBID: "60000000-0000-4000-8000-000000000023", Name: "Said By Both"},
+			{ID: 24, MBID: "60000000-0000-4000-8000-000000000024", Name: "Said By Nobody"},
 		},
 		Releases: []mbdumptest.Release{
 			{ID: 31, MBID: "60000000-0000-4000-8000-000000000031", Album: 900001, Credits: []int{2}, Labels: []mbdumptest.ReleaseLabel{{Label: 21}}},
+			{ID: 32, MBID: "60000000-0000-4000-8000-000000000032", Album: 900001, Credits: []int{7}, Labels: []mbdumptest.ReleaseLabel{{Label: 22}, {Label: 23}, {Label: 24}}},
 		},
 	})
 }
@@ -106,6 +129,15 @@ func (s *RunSuite) TestRun() {
 	cancelled := s.artist("Cancelled", nil)
 	pending := s.artist("Pending", nil)
 	s.artist("No Show", nil)
+	// Holds the id MusicBrainz merged into Echo's, as someone typed it.
+	holder := s.artist("Echo Holder", func(a *catalogm.Artist) { a.MusicBrainzArtistID = ptr(strings.ToUpper(echoOldID)) })
+	echo := s.artist("Echo", func(a *catalogm.Artist) {
+		a.City, a.State, a.DataSource = ptr("Portland"), ptr("OR"), ptr(catalogm.DataSourceMusicBrainz)
+	})
+	s.show(20, "Austin", "TX", approved, false, echo)
+	s.release(echo, "Said By MusicBrainz", catalogm.ConnectionFactSourceMusicBrainz)
+	s.release(echo, "Said By Both", catalogm.ConnectionFactSourceMusicBrainz, catalogm.ConnectionFactSourceBandcamp)
+	s.release(echo, "Said By Nobody")
 
 	s.show(9, "Austin", "TX", approved, false, star)
 	s.show(5, "Austin", "TX", approved, false, twin, event)
@@ -143,7 +175,7 @@ func (s *RunSuite) TestRun() {
 		order = append(order, e.ArtistID)
 		byID[e.ArtistID] = e
 	}
-	s.Equal([]uint{moon, sun, twin, event, star}, order, "approved, uncancelled and still to come, the soonest first")
+	s.Equal([]uint{moon, sun, twin, event, star, echo}, order, "approved, uncancelled and still to come, the soonest first")
 
 	s.Equal(tierLink, byID[sun].Tier)
 	s.Equal(sunID, byID[sun].Proposed.MBID)
@@ -156,18 +188,29 @@ func (s *RunSuite) TestRun() {
 	s.Equal([]string{forSharedBill, forSharedLabel, forShowsAtHome, forStoredPlace}, kinds(m.Proposed.For))
 
 	s.Equal(tierName, byID[star].Tier, "a link accepted from MusicBrainz proves nothing")
-	s.Equal([]string{forLink}, kinds(byID[star].Proposed.NotCounted))
+	s.Equal([]string{forStreaming}, kinds(byID[star].Proposed.NotCounted))
 	s.Equal("not applied: only the name agrees", byID[star].Status)
 	s.Equal(outcomeSeveral, byID[twin].Outcome)
 	s.Nil(byID[twin].Proposed)
 	s.Len(byID[twin].SameName, 2)
 	s.Equal(outcomeNoMatch, byID[event].Outcome)
 
-	s.Equal(5, r.Counts.Artists)
-	s.Equal([]int{1, 1, 1}, []int{r.Counts.Tiers[0].Artists, r.Counts.Tiers[1].Artists, r.Counts.Tiers[2].Artists})
+	e := byID[echo].Proposed
+	s.Require().NotNil(e)
+	s.Equal([]evidence{{againstIDInUse, fmt.Sprintf("our artist %d, Echo Holder, already has this id", holder)}}, e.Against)
+	s.Equal([]string{forSharedLabel, forStoredPlace}, kinds(e.NotCounted))
+	s.Len(e.NotCounted, 2)
+	s.Contains(e.NotCounted[1].Text, "Said By MusicBrainz")
+	s.Len(e.For, 2)
+	s.Contains(e.For[0].Text, "Said By Both")
+	s.Contains(e.For[1].Text, "Said By Nobody")
+
+	s.Equal(6, r.Counts.Artists)
+	s.Equal([]int{1, 2, 1}, []int{r.Counts.Tiers[0].Artists, r.Counts.Tiers[1].Artists, r.Counts.Tiers[2].Artists})
 	s.Equal(map[string]int{forLink: 1}, r.Counts.Tiers[0].OnlyFor)
-	s.Empty(r.Counts.Tiers[1].OnlyFor)
-	s.Len(r.Sample.Entries, 2)
+	s.Equal(map[string]int{forSharedLabel: 1}, r.Counts.Tiers[1].OnlyFor)
+	s.Len(r.Sample.Entries, 3)
+	s.Contains(r.Database, "cluster ")
 	s.Equal("Sun", r.Sample.Entries[0].Name)
 	s.Contains(printed.String(), "Nothing was written to the database.")
 	s.Contains(printed.String(), "shares a bill")

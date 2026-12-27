@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf16"
 
 	"psychic-homily-backend/internal/services/mbdump"
 )
@@ -26,6 +27,13 @@ const (
 	printedProposals = 20
 )
 
+// limits are what a reader must know before trusting a tier.
+var limits = []string{
+	"The origin of a stored link is recorded only when it was accepted from a suggestion. A link that a person or an import copied from a MusicBrainz artist of the same name agrees with that artist by itself, so check tier 1 against something other than MusicBrainz, those with spotify_or_bandcamp_link alone first.",
+	"A show in the artist's city can be chance: large cities are the home of many artists and the site of many shows.",
+	"Only names equal but for letter case, spacing, '&' and the shape of quotes and hyphens are found.",
+}
+
 type report struct {
 	DryRun      bool      `json:"dry_run"`
 	GeneratedAt time.Time `json:"generated_at"`
@@ -35,8 +43,11 @@ type report struct {
 		ExportedAt time.Time          `json:"exported_at"`
 		Rows       []mbdump.TableRows `json:"rows"`
 	} `json:"download"`
-	Counts counts `json:"counts"`
-	Sample sample `json:"sample"`
+	// Upcoming says which artists the report covers, Limits what it cannot know.
+	Upcoming string   `json:"upcoming_rule"`
+	Limits   []string `json:"limits"`
+	Counts   counts   `json:"counts"`
+	Sample   sample   `json:"sample"`
 	// Artists has one entry per artist, the soonest next show first.
 	Artists []entry `json:"artists"`
 }
@@ -53,12 +64,14 @@ type tierCount struct {
 	Tier        int `json:"tier"`
 	Artists     int `json:"artists"`
 	WithAgainst int `json:"with_evidence_against"`
+	// WithRivals counts those picked from several artists of the name.
+	WithRivals int `json:"with_others_of_the_name"`
 	// For and Against count the artists with each kind of evidence. OnlyFor
 	// counts those for whom it is the only kind in favour.
 	For     map[string]int `json:"evidence_for"`
 	OnlyFor map[string]int `json:"evidence_for_alone"`
 	Against map[string]int `json:"evidence_against"`
-	// NotCounted is evidence whose value came from MusicBrainz itself.
+	// NotCounted is evidence that agrees and proves nothing.
 	NotCounted map[string]int `json:"evidence_not_counted"`
 }
 
@@ -80,11 +93,14 @@ func count(entries []entry) counts {
 	}
 	for _, e := range entries {
 		switch e.Outcome {
-		case outcomeProposed:
+		case outcomeProposed, outcomeNameOnly:
 			t := &c.Tiers[e.Tier-tierLink]
 			t.Artists++
 			if len(e.Proposed.Against) > 0 {
 				t.WithAgainst++
+			}
+			if len(e.SameName) > 0 {
+				t.WithRivals++
 			}
 			inFavour := kinds(e.Proposed.For)
 			for _, kind := range inFavour {
@@ -149,14 +165,14 @@ func drawSample(entries []entry, size int) sample {
 
 func printReport(w io.Writer, r report) {
 	c := r.Counts
-	say(w, "Artists with an upcoming show and no MusicBrainz id: %d\n\n", c.Artists)
+	say(w, "Artists with an upcoming show and no MusicBrainz id: %d\nUpcoming: %s\n\n", c.Artists, r.Upcoming)
 	for i, title := range []string{
 		"Tier 1, name and stored web link agree",
 		"Tier 2, one artist of the name and an independent fact",
 		"Tier 3, name only, not applied",
 	} {
 		t := c.Tiers[i]
-		say(w, "%-58s %5d  (with evidence against: %d)\n", title, t.Artists, t.WithAgainst)
+		say(w, "%-58s %5d  (with evidence against: %d, with others of the name: %d)\n", title, t.Artists, t.WithAgainst, t.WithRivals)
 		for _, kind := range sortedKeys(t.For) {
 			say(w, "    for      %-20s %5d  (alone: %d)\n", kind, t.For[kind], t.OnlyFor[kind])
 		}
@@ -164,7 +180,7 @@ func printReport(w io.Writer, r report) {
 			say(w, "    against  %-20s %5d\n", kind, t.Against[kind])
 		}
 		for _, kind := range sortedKeys(t.NotCounted) {
-			say(w, "    circular %-20s %5d  (not counted)\n", kind, t.NotCounted[kind])
+			say(w, "    unproven %-20s %5d  (not counted)\n", kind, t.NotCounted[kind])
 		}
 	}
 	say(w, "%-58s %5d\n", "Several artists may fit, none chosen", c.Several)
@@ -188,7 +204,14 @@ func printReport(w io.Writer, r report) {
 			for _, f := range p.Against {
 				say(w, "      AGAINST: %s\n", clean(f.Text))
 			}
+			if len(e.SameName) > 0 {
+				say(w, "      other artists of the name, not chosen: %d\n", len(e.SameName))
+			}
 		}
+	}
+	say(w, "\n")
+	for _, limit := range r.Limits {
+		say(w, "Limit: %s\n", limit)
 	}
 	say(w, "\nSample for a check by hand: %d proposals of tiers 1 and 2, seed %d\n", len(r.Sample.Entries), r.Sample.Seed)
 }
@@ -207,6 +230,8 @@ func checkOutPath(path string) error {
 	return nil
 }
 
+// writeReport leaves no file behind when it fails, since a rerun refuses a path
+// that exists.
 func writeReport(path string, r report) (err error) {
 	raw, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
@@ -216,9 +241,29 @@ func writeReport(path string, r report) (err error) {
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, f.Close()) }()
-	_, err = f.Write(append(raw, '\n'))
+	defer func() {
+		if err = errors.Join(err, f.Close()); err != nil {
+			err = errors.Join(err, os.Remove(path))
+		}
+	}()
+	_, err = f.WriteString(escapeInvisible(string(raw)) + "\n")
 	return err
+}
+
+// escapeInvisible writes the characters of a JSON document that a reader cannot
+// see, or that reorder the line, as JSON escapes. The data stays the same.
+func escapeInvisible(doc string) string {
+	var b strings.Builder
+	for _, r := range doc {
+		if !unicode.Is(unicode.Cf, r) && (r == '\n' || !unicode.IsControl(r)) {
+			b.WriteRune(r)
+			continue
+		}
+		for _, unit := range utf16.Encode([]rune{r}) {
+			fmt.Fprintf(&b, `\u%04x`, unit)
+		}
+	}
+	return b.String()
 }
 
 // clean drops characters that could rewrite or reorder what a person reads.

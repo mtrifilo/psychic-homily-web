@@ -22,9 +22,13 @@
 //   - No tier: several MusicBrainz artists may fit, or the name is only another
 //     name of one, or none has it. Candidates are listed, never chosen.
 //
+// Upcoming means approved, not cancelled, and dated at or after the moment of
+// the read, as in report-musicbrainz-labels --order next-show.
+//
 // What we stored from a MusicBrainz artist of the same name agrees with that
 // artist by itself, so it is listed as not counted: a home, a label or an
-// accepted link suggestion recorded as MusicBrainz's.
+// accepted link suggestion recorded as MusicBrainz's. The origin of any other
+// stored link is not recorded, so tier 1 can still hold such a link.
 //
 // Evidence against, such as another account on the same platform or a home in
 // another country, is listed beside the evidence for and does not change the
@@ -42,11 +46,13 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/joho/godotenv"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 
 	"psychic-homily-backend/db"
 	"psychic-homily-backend/internal/config"
@@ -108,13 +114,14 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	if err != nil {
 		return err
 	}
-	r := report{DryRun: true, GeneratedAt: time.Now().UTC()}
+	r := report{DryRun: true, GeneratedAt: time.Now().UTC(), Limits: limits,
+		Upcoming: "approved, not cancelled, dated at or after the moment of the read"}
 	r.Download.Directory, r.Download.ExportedAt = opts.dumpDir, dump.ExportedAt.UTC()
-	var name string
-	if err := database.Raw(`SELECT current_database()`).Scan(&name).Error; err != nil {
-		return fmt.Errorf("reading the database's name: %w", err)
+	identity, err := databaseIdentity(database)
+	if err != nil {
+		return err
 	}
-	r.Database = fmt.Sprintf("ENVIRONMENT=%q db=%s", environment, name)
+	r.Database = fmt.Sprintf("ENVIRONMENT=%q db=%s", environment, identity)
 	say(w, "=== MusicBrainz ids for artists with an upcoming show: PROPOSALS (no database writes) ===\n")
 	say(w, "Target: %s\nDownload: %s, exported %s\n\n", r.Database, opts.dumpDir, r.Download.ExportedAt.Format(time.RFC3339))
 
@@ -153,13 +160,32 @@ func query(ours *snapshot) mbdump.NamesakeQuery {
 	return q
 }
 
+// databaseIdentity names the database as its server reports it, so a report
+// cannot pass for one of another server. A role that may not read the cluster's
+// identifier gets the address instead.
+func databaseIdentity(database *gorm.DB) (string, error) {
+	var name, server string
+	if err := database.Raw(`SELECT format('%s (oid %s)', datname, oid) FROM pg_database WHERE datname = current_database()`).Scan(&name).Error; err != nil {
+		return "", fmt.Errorf("reading the database's name: %w", err)
+	}
+	quiet := database.Session(&gorm.Session{Logger: gormlogger.Discard})
+	if err := quiet.Raw(`SELECT 'cluster ' || system_identifier FROM pg_control_system()`).Scan(&server).Error; err == nil && server != "" {
+		return name + ", " + server, nil
+	}
+	if err := database.Raw(`SELECT coalesce(host(inet_server_addr()) || ':' || inet_server_port(), 'local socket')`).Scan(&server).Error; err != nil {
+		return "", fmt.Errorf("reading the server's address: %w", err)
+	}
+	return name + " at " + server, nil
+}
+
 // loadEnv loads an explicit --env file over the shell's environment, or else
-// the first of .env.development and .env without overriding it.
+// the first of .env.development and .env without overriding it. An explicit
+// file must name the database: only the keys it holds are set, so without one
+// the shell's database would be read under the file's ENVIRONMENT.
 func loadEnv(envFile string) {
 	if envFile != "" {
-		if err := godotenv.Overload(envFile); err != nil {
-			// The parser's error quotes the line, which may hold a secret.
-			log.Fatalf("env file %s could not be read or parsed", envFile)
+		if err := loadNamedEnv(envFile); err != nil {
+			log.Fatal(err)
 		}
 		return
 	}
@@ -170,4 +196,16 @@ func loadEnv(envFile string) {
 		}
 	}
 	log.Print("no .env loaded; using the process environment")
+}
+
+func loadNamedEnv(envFile string) error {
+	values, err := godotenv.Read(envFile)
+	if err != nil {
+		// The parser's error quotes the line, which may hold a secret.
+		return fmt.Errorf("env file %s could not be read or parsed", envFile)
+	}
+	if strings.TrimSpace(values[config.EnvDatabaseURL]) == "" {
+		return fmt.Errorf("env file %s sets no %s; it must name the database", envFile, config.EnvDatabaseURL)
+	}
+	return godotenv.Overload(envFile)
 }

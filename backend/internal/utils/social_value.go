@@ -70,10 +70,10 @@ func ValidateStoredSocialValue(field, fieldName, value string) error {
 // ResolveStoredSocialValue turns a stored value into the URL a reader resolves
 // it to, and reports false for a value that resolves to nothing.
 //
-// Every branch produces an http(s) URL or nothing, and every result goes
-// through the anchor in the caller, so widening the tolerance can only ever
-// produce a URL for the anchor to judge, never a link off the platform and
-// never a non-http scheme.
+// Every branch produces an http(s) URL or nothing. The URL is NOT host-checked:
+// the instagram column can resolve to any site. It is for comparing; a caller
+// that stores or renders one must pass it through ValidateHTTPURL and
+// ValidateSocialHost first, as ValidateStoredSocialValue does.
 //
 // CROSS-LANGUAGE MIRROR: normalizeSocialValue in frontend/lib/socialLinks.ts.
 func ResolveStoredSocialValue(field, raw string) (string, bool) {

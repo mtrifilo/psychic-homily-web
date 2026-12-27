@@ -33,6 +33,8 @@ const (
 	// placeUnknown also covers two places that agree on the country alone.
 	placeUnknown placeVerdict = iota
 	placeDiffers
+	// otherCity: the same state or country, with a city known on both sides.
+	otherCity
 	sameState
 	sameCity
 )
@@ -78,10 +80,14 @@ func comparePlace(ours place, area []mbdump.Area) placeVerdict {
 		}
 		return false
 	}
+	bothCities := strings.TrimSpace(ours.City) != "" && len(cities) > 0
 	if ourCountry != unitedStates {
 		// Outside the US a subdivision can be the city itself, as Berlin is.
 		if inCity(cities) || inCity(regions) {
 			return sameCity
+		}
+		if bothCities {
+			return otherCity
 		}
 		return placeUnknown
 	}
@@ -93,6 +99,8 @@ func comparePlace(ours place, area []mbdump.Area) placeVerdict {
 		return placeDiffers
 	case inCity(cities):
 		return sameCity
+	case bothCities:
+		return otherCity
 	}
 	return sameState
 }
@@ -122,17 +130,14 @@ func countryOf(p place) string {
 // One that agrees outweighs one that differs, since people move; they differ
 // only when every one of them does.
 func compareHome(ours place, theirs [][]mbdump.Area) placeVerdict {
-	best, differ := placeUnknown, 0
+	best, unknown := placeUnknown, false
 	for _, area := range theirs {
-		switch v := comparePlace(ours, area); v {
-		case placeDiffers:
-			differ++
-		default:
-			best = max(best, v)
-		}
+		v := comparePlace(ours, area)
+		best = max(best, v)
+		unknown = unknown || v == placeUnknown
 	}
-	if differ > 0 && differ == len(theirs) {
-		return placeDiffers
+	if unknown && best < sameState {
+		return placeUnknown
 	}
 	return best
 }
