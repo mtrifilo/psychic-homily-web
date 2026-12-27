@@ -143,11 +143,27 @@ as `not_stated`.
 order the poster or the festival's lineup page gives them and set
 `"lineup_order": "source"`; the CLI then stores each act's index in the array
 as its position. When no order is known, list the artists A to Z and set
-`"lineup_order": "unknown"` (the default). `lineup_order` and the positions
-apply only when the batch creates the festival. For a festival that already
-exists the CLI warns, keeps the festival's stored `lineup_order` and the
-positions of acts it already lists, and adds each new act after the current
-last act when the stored order is `source`.
+`"lineup_order": "unknown"` (the default).
+
+**Set times but no billing order:** when the source publishes a schedule and no
+poster or lineup-page order, list the artists day by day, earliest to latest
+within each day, each with its `day_date` and its start time as
+`"set_time": "HH:MM"` (24-hour), and set `"lineup_order": "set_time"`.
+Positions are stored the same way as for `source`, and stated headliners still
+come first. A set after midnight (before 06:00) keeps the day the source's
+schedule lists it under, and goes last in it.
+
+`lineup_order` and the positions apply only when the batch creates the festival.
+For a festival that already exists the CLI warns, keeps the festival's stored
+`lineup_order` and the positions of acts it already lists, and adds each new act
+after the current last act when the stored order is `source`. When it is
+`set_time`, a new act goes by its `day_date` and `set_time`: among the timed acts
+of that day (a stated headliner among the headliners), and the later acts move
+down. So give every act you add both, and no `position`. With no `set_time` it is
+listed last; with a `set_time` but no `day_date` it goes after every dated act,
+unless the festival lasts one day. Changing an act's `set_time` later does not
+move it. In a `source` lineup, an act the first run skipped as not found left its
+index in the array free, so that index is its position.
 
 ```json
 {"entity_type": "festival", "name": "Fest Name 2026", "series_slug": "fest-name",
@@ -162,6 +178,32 @@ last act when the stored order is `source`.
 **An act that played several days is listed once per day**, each entry with its
 own `"day_date": "YYYY-MM-DD"`. Set `day_date` only when the source says which
 day; omit it otherwise. Never list an act both with and without a day.
+
+**Non-music people are text rows: listed by name, with no artist page and no
+link.** Comedians, visual artists, speakers and the like go in the festival's
+`artists` in their place in the order, with `"text_only": true`:
+
+```json
+{"name": "Jane Doe", "text_only": true, "act_kind": "Comedy", "day_date": "2026-06-01"}
+```
+
+- `act_kind` is what the source calls the act, in the source's own words (often
+  its section heading). There is no fixed list. Omit it when the source states
+  none.
+- **Never add a top-level `artist` item for a text row**: that would create the
+  page the row exists to avoid. The CLI looks up no artist for it.
+- The source decides, for example with its own "Comedy" heading. When it does
+  not say, the person entering the edition decides; never guess from a name.
+- Everything else works as for a music act: day, order, stage, set time, and a
+  `billing_tier` only when stated. Two text rows with one name on one day are
+  refused.
+- **A text row does not replace a linked row.** When the act is already on the
+  lineup as an artist, remove that first (`festival unlink-artist`), or the
+  lineup lists the name twice.
+- Text rows are not in the festival's artist count, its graph, or the similar
+  festivals.
+- Which row an entry that is not one person gets (a superjam, a film) is not
+  settled: ask before listing one.
 
 ### Tag format
 
@@ -179,7 +221,7 @@ CLI processes: labels → artists → releases → venues → festivals → show
 
 - Exact spelling from source; don't normalize artist names
 - Release types: `lp`, `ep`, `single`, `compilation`, `live`
-- Skip non-music: DJ interludes, commercials, trivia nights
+- Skip non-music: DJ interludes, commercials, trivia nights (a non-music person on a festival lineup is a [text row](#festival-lineups))
 - Festival billing tiers: `headliner`, `dj`, `host` only as [stated](#festival-lineups); omit the key otherwise (`not_stated`)
 
 ## Steps 3–5: Dry-run, confirm, fix-ups

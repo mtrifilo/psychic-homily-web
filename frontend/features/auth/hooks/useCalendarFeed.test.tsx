@@ -35,7 +35,7 @@ vi.mock('@/lib/queryClient', () => ({
 }))
 
 // Import hooks after mocks are set up
-import { AuthError } from '@/lib/errors'
+import { ApiError, AuthError } from '@/lib/errors'
 import {
   CALENDAR_STATUS_POLL_MS,
   emailCalendarStepsFailure,
@@ -739,7 +739,7 @@ describe('sendCalendarStepsEmail', () => {
 
 describe('emailCalendarStepsFailure', () => {
   const apiError = (status: number, errorCode?: string) =>
-    Object.assign(new Error('x'), { status, errorCode })
+    new ApiError('x', { status, errorCode })
 
   it.each([
     [

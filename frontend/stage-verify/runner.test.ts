@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
@@ -7,6 +7,7 @@ import { Redactor } from './redact'
 import { Pacer, poll, runSequence, StepTimeout, withDeadline, type SequenceState } from './runner'
 import { StepListSchema, type Step } from './steps'
 import { resolveTarget } from './targets'
+import { readPageLocation } from './testLocation'
 
 const never = <T>() => new Promise<T>(() => {})
 
@@ -25,7 +26,7 @@ function fakePage(overrides: Record<string, unknown> = {}): Page {
   const page = {
     url: () => url,
     setUrl: (next: string) => (url = next),
-    evaluate: async () => 0,
+    evaluate: async (fn: unknown) => (fn === readPageLocation ? { text: '', held: null } : 0),
     waitForTimeout: (ms: number) => new Promise(r => setTimeout(r, ms)),
     goBack: async () => null,
     goForward: async () => null,
@@ -46,6 +47,7 @@ function stateFor(page: Page, defaultTimeoutMs = 300): SequenceState {
     prefix: 'test',
     screenshots: [],
     addressesMasked: 0,
+    onStrayPlace: () => {},
     results: [],
     saved: new Map(),
     defaultTimeoutMs,
@@ -166,6 +168,43 @@ describe('runSequence', () => {
     expect(state.results[0].detail).toMatch(/mask is not installed/)
     expect(shots).toBe(0)
     expect(state.screenshots).toEqual([])
+  })
+
+  it.each([
+    ['before the capture', ['Showing Sampleton, ZZ (from your location)'], 0],
+    ['only after the capture', ['', 'Showing Sampleton, ZZ (from your location)'], 1],
+  ])('keeps no screenshot of a page that names another location %s', async (_when, texts, captures) => {
+    const dir = mkdtempSync(join(tmpdir(), 'stray-'))
+    try {
+      let reads = 0
+      let shots = 0
+      let strays = 0
+      const page = fakePage({
+        evaluate: async (fn: unknown) => (fn === readPageLocation ? { text: texts[Math.min(reads++, texts.length - 1)], held: null } : 0),
+        screenshot: async ({ path }: { path: string }) => {
+          shots++
+          writeFileSync(path, 'png')
+        },
+      })
+      const state = { ...stateFor(page), outDir: dir, onStrayPlace: () => void strays++ }
+      expect(await runSequence(state, steps([{ action: 'screenshot', name: 'x' }]))).toBe(false)
+      expect(shots).toBe(captures)
+      expect(strays).toBeGreaterThan(0)
+      expect(state.screenshots).toEqual([])
+      expect(readdirSync(dir)).toEqual([])
+      expect(JSON.stringify(state.results)).not.toContain('Sampleton')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('notes another location on a page the steps only pass through', async () => {
+    let strays = 0
+    const texts = ['Showing Sampleton, ZZ (from your location)', 'a venue page']
+    const page = fakePage({ evaluate: async (fn: unknown) => (fn === readPageLocation ? { text: texts.shift() ?? '', held: null } : 0) })
+    const state = { ...stateFor(page), onStrayPlace: () => void strays++ }
+    await runSequence(state, steps([{ action: 'wait', ms: 50 }, { action: 'expect', check: 'url', path: '/start' }]))
+    expect(strays).toBe(1)
   })
 
   it('waits for the pacer before every page load', async () => {

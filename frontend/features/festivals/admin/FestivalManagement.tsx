@@ -829,6 +829,7 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
     festivalId,
     enabled: festivalId > 0,
   })
+  const { data: festival } = useFestival({ idOrSlug: festivalId })
   const addArtistMutation = useAddFestivalArtist()
   const updateArtistMutation = useUpdateLineupEntry()
   const removeArtistMutation = useRemoveLineupEntry()
@@ -842,8 +843,8 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
 
   // Add artist form state
   const [addBillingTier, setAddBillingTier] = useState('not_stated')
-  // Empty sends no position: the API then appends the act in a source-order
-  // lineup instead of putting it first.
+  // Empty sends no position: the API then picks the act's place from the
+  // lineup's order.
   const [addPosition, setAddPosition] = useState('')
   const [addDayDate, setAddDayDate] = useState('')
   const [addStage, setAddStage] = useState('')
@@ -880,6 +881,7 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
           onSuccess: () => {
             setSearchQuery('')
             setShowSearchResults(false)
+            setAddPosition('')
             setAddDayDate('')
             setAddStage('')
             setAddSetTime('')
@@ -906,13 +908,16 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
   const handleUpdateArtist = useCallback(() => {
     if (!editingArtist) return
     setEditError(null)
+    // The loaded position can be out of date: adding an act moves later rows.
+    // Sent back unchanged, it would undo that move.
+    const positionChanged = editPosition !== editingArtist.position.toString()
     updateArtistMutation.mutate(
       {
         festivalId,
         entryId: editingArtist.id,
         data: {
           billing_tier: editBillingTier || undefined,
-          position: editPosition ? parseInt(editPosition, 10) : undefined,
+          position: editPosition && positionChanged ? parseInt(editPosition, 10) : undefined,
           day_date: editDayDate || null,
           stage: editStage || null,
           set_time: editSetTime ? `${editSetTime}:00` : null,
@@ -944,8 +949,14 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
     [festivalId, removeArtistMutation]
   )
 
+  const willBeListedLast =
+    festival?.lineup_order === 'set_time' && !addSetTime && !addPosition
+
   const lineup = lineupData?.artists ?? []
-  const artistCount = new Set(lineup.map((a) => a.artist_id)).size
+  // Text-only acts are listed below but are not artists.
+  const artistCount = new Set(
+    lineup.filter((a) => !a.text_only).map((a) => a.artist_id)
+  ).size
   // Mirrors the API's rule: a second entry for an artist is accepted only when
   // both days are known and differ.
   const takenArtistIds = new Set(
@@ -1033,6 +1044,12 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
             />
           </div>
         </div>
+
+        {willBeListedLast && (
+          <p className="text-xs text-muted-foreground">
+            No set time: this act will be listed last.
+          </p>
+        )}
 
         {/* Artist search */}
         <div className="relative">

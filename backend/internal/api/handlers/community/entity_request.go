@@ -254,6 +254,9 @@ func (h *EntityRequestHandler) submitEntityRequest(
 	if err := validateShowPayloadBillRoles(entityType, sub.Payload); err != nil {
 		return nil, false, err
 	}
+	if err := validatePayloadArtistName(entityType, sub.Payload); err != nil {
+		return nil, false, err
+	}
 
 	// PSY-1675: the payload's image_url rides onto a real entity at fulfillment
 	// and is then fetched server-side by the share-card renderer, so it clears
@@ -407,8 +410,8 @@ func (h *EntityRequestHandler) submitEntityRequest(
 
 // AdminListEntityRequestsRequest is the Huma request for GET /admin/entity-requests.
 type AdminListEntityRequestsRequest struct {
-	State         string `query:"state" required:"false" doc:"Filter by decision state (pending, approved, rejected, withdrawn); defaults to pending. 'withdrawn' rows were retracted by their own requester and are waiting on nobody, which is why the default excludes them."`
-	EntityType    string `query:"entity_type" required:"false" doc:"Filter by entity type (artist, venue, label, release, show, festival)"`
+	State         string `query:"state" required:"false" enum:"pending,approved,rejected,withdrawn" doc:"Filter by decision state (pending, approved, rejected, withdrawn); defaults to pending. 'withdrawn' rows were retracted by their own requester and are waiting on nobody, which is why the default excludes them."`
+	EntityType    string `query:"entity_type" required:"false" enum:"artist,venue,label,release,show,festival" doc:"Filter by entity type (artist, venue, label, release, show, festival)"`
 	SourceContext string `query:"source_context" required:"false" doc:"Filter by source context (ai_extraction, paste_mode, manual)"`
 	// Unfulfilled (PSY-1088), when true, narrows to approved-but-unfulfilled
 	// rows (created_entity_id IS NULL) — the rescue "needs attention" queue.
@@ -786,6 +789,9 @@ func (h *EntityRequestHandler) AdminDecideEntityRequestHandler(ctx context.Conte
 					"Approving a show requires show_venue, and either show_artists or use_payload_artists")
 			}
 			if eligible.Payload != nil {
+				if verr := validatePayloadArtistName(eligible.EntityType, *eligible.Payload); verr != nil {
+					return nil, verr
+				}
 				// PSY-1966, ahead of the image guard because it resolves nothing.
 				if verr := validatePayloadBandcampEmbedURL(eligible.EntityType, *eligible.Payload); verr != nil {
 					return nil, verr

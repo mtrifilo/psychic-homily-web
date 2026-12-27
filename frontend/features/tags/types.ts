@@ -110,8 +110,8 @@ export interface TagListItem {
   usage_count: number
   created_at: string
   /**
-   * Populated only by the tag search / autocomplete endpoint when the query
-   * matched an entry in `tag_aliases` rather than `tags.name`. The value is
+   * Populated only by the tag search / autocomplete endpoint when an alias
+   * matched the query more closely than the tag's name. The value is
    * the specific alias that matched, so the add-tag dialog can show
    * "matched `{alias}`" under the canonical row for transparency (PSY-442).
    */
@@ -694,29 +694,6 @@ export const CREW_CHIP_LINK_CLASS = cn(
   CREW_CHIP_CLASS,
   'transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
 )
-
-/**
- * Built once rather than per comparison, because `localeCompare` resolves a
- * collator on each call.
- */
-const TAG_NAME_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base' })
-
-/**
- * The order applied tags are drawn in: most-confident first, by the Wilson
- * score the backend computes from the votes on that application.
- *
- * The name tiebreak is what makes the order a fact rather than a coincidence.
- * The tag read issues no `ORDER BY`, so its rows arrive in whatever order
- * the engine produced them. An entity whose tags carry no votes, every score
- * at zero, is the common case, and it would otherwise keep that order and
- * reshuffle between two reads of the same page.
- */
-export function compareEntityTagsByConfidence(
-  a: Pick<EntityTag, 'name' | 'wilson_score'>,
-  b: Pick<EntityTag, 'name' | 'wilson_score'>
-): number {
-  return b.wilson_score - a.wilson_score || TAG_NAME_COLLATOR.compare(a.name, b.name)
-}
 
 /**
  * The display form of a category. Normalizing first means one stored spelling

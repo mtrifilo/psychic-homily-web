@@ -12,6 +12,7 @@ import {
   parsePasteLine,
   reorderStagedItems,
 } from './AddItemsPicker'
+import { ApiError } from '@/lib/errors'
 
 // ──────────────────────────────────────────────
 // Mocks
@@ -1251,7 +1252,7 @@ describe('AddItemsPicker', () => {
     mockApiRequest.mockImplementation(async (...args: unknown[]) => {
       call += 1
       if (call === 2) {
-        throw Object.assign(new Error('Rate limit exceeded'), {
+        throw new ApiError('Rate limit exceeded', {
           status: 429,
           retryAfter: 45,
         })
@@ -1286,7 +1287,7 @@ describe('AddItemsPicker', () => {
 
   it('Paste mode: an hour-window 429 names its raw seconds', async () => {
     mockApiRequest.mockImplementation(async () => {
-      throw Object.assign(new Error('Rate limit exceeded'), {
+      throw new ApiError('Rate limit exceeded', {
         status: 429,
         retryAfter: 3600,
       })
@@ -1306,7 +1307,7 @@ describe('AddItemsPicker', () => {
   // rather than printing an empty countdown.
   it('Paste mode: a 429 with no Retry-After still names the reason', async () => {
     mockApiRequest.mockImplementation(async () => {
-      throw Object.assign(new Error('Rate limit exceeded'), { status: 429 })
+      throw new ApiError('Rate limit exceeded', { status: 429 })
     })
     const user = userEvent.setup()
     render(<AddItemsPicker stagedItems={[]} onStagedItemsChange={vi.fn()} />)
@@ -1349,7 +1350,7 @@ describe('AddItemsPicker', () => {
     mockApiRequest.mockImplementation(async (...args: unknown[]) => {
       call += 1
       if (call === 1) {
-        throw Object.assign(new Error('Rate limit exceeded'), {
+        throw new ApiError('Rate limit exceeded', {
           status: 429,
           retryAfter: 30,
         })
@@ -1381,7 +1382,7 @@ describe('AddItemsPicker', () => {
     mockApiRequest.mockImplementation(async (...args: unknown[]) => {
       call += 1
       if (call === 1) {
-        throw Object.assign(new Error('Rate limit exceeded'), {
+        throw new ApiError('Rate limit exceeded', {
           status: 429,
           retryAfter: 30,
         })

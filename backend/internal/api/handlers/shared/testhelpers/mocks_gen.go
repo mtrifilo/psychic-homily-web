@@ -1530,15 +1530,13 @@ func (m *MockDataSyncService) ImportData(req contracts.DataImportRequest) (*cont
 // ============================================================================
 
 type MockDiscordService struct {
-	IsConfiguredFn           func() bool
-	NotifyNewUserFn          func(uint)
-	NotifyNewShowFn          func(*contracts.ShowResponse)
-	NotifyShowStatusChangeFn func(string, uint, string, string)
-	NotifyShowApprovedFn     func(*contracts.ShowResponse)
-	NotifyShowRejectedFn     func(*contracts.ShowResponse, string)
-	NotifyShowReportFn       func(contracts.ShowReportNotice)
-	NotifyNewVenueFn         func(uint, string, string, string, *string)
-	NotifyNewRadioShowsFn    func(string, []string)
+	IsConfiguredFn        func() bool
+	NotifyNewUserFn       func(uint)
+	NotifyNewShowFn       func(*contracts.ShowResponse)
+	NotifyShowRejectedFn  func(*contracts.ShowResponse, string)
+	NotifyShowReportFn    func(contracts.ShowReportNotice)
+	NotifyNewVenueFn      func(uint, string, string, string, *string)
+	NotifyNewRadioShowsFn func(string, []string)
 }
 
 func (m *MockDiscordService) IsConfigured() bool {
@@ -1555,16 +1553,6 @@ func (m *MockDiscordService) NotifyNewUser(userID uint) {
 func (m *MockDiscordService) NotifyNewShow(show *contracts.ShowResponse) {
 	if m.NotifyNewShowFn != nil {
 		m.NotifyNewShowFn(show)
-	}
-}
-func (m *MockDiscordService) NotifyShowStatusChange(showTitle string, showID uint, oldStatus string, newStatus string) {
-	if m.NotifyShowStatusChangeFn != nil {
-		m.NotifyShowStatusChangeFn(showTitle, showID, oldStatus, newStatus)
-	}
-}
-func (m *MockDiscordService) NotifyShowApproved(show *contracts.ShowResponse) {
-	if m.NotifyShowApprovedFn != nil {
-		m.NotifyShowApprovedFn(show)
 	}
 }
 func (m *MockDiscordService) NotifyShowRejected(show *contracts.ShowResponse, reason string) {
@@ -4008,11 +3996,13 @@ func (m *MockShowService) SearchShows(query string) ([]*contracts.ShowSearchResu
 // ============================================================================
 
 type MockShowStateService struct {
-	UnpublishShowFn    func(uint, uint, bool) (*contracts.ShowResponse, error)
-	MakePrivateShowFn  func(uint, uint, bool) (*contracts.ShowResponse, error)
-	PublishShowFn      func(uint, uint, bool) (*contracts.ShowResponse, error)
-	SetShowSoldOutFn   func(uint, bool) (*contracts.ShowResponse, error)
-	SetShowCancelledFn func(uint, bool) (*contracts.ShowResponse, error)
+	UnpublishShowFn      func(uint, uint, bool) (*contracts.ShowResponse, error)
+	MakePrivateShowFn    func(uint, uint, bool) (*contracts.ShowResponse, error)
+	PublishShowFn        func(uint, uint, bool) (*contracts.ShowResponse, error)
+	SetShowSoldOutFn     func(uint, bool) (*contracts.ShowResponse, error)
+	SetShowCancelledFn   func(uint, bool) (*contracts.ShowResponse, error)
+	ApproveTicketLinkFn  func(uint, string) (*contracts.ShowResponse, error)
+	WithdrawTicketLinkFn func(uint) (*contracts.ShowResponse, error)
 }
 
 func (m *MockShowStateService) UnpublishShow(showID uint, userID uint, isAdmin bool) (*contracts.ShowResponse, error) {
@@ -4042,6 +4032,18 @@ func (m *MockShowStateService) SetShowSoldOut(showID uint, isSoldOut bool) (*con
 func (m *MockShowStateService) SetShowCancelled(showID uint, isCancelled bool) (*contracts.ShowResponse, error) {
 	if m.SetShowCancelledFn != nil {
 		return m.SetShowCancelledFn(showID, isCancelled)
+	}
+	return nil, nil
+}
+func (m *MockShowStateService) ApproveTicketLink(showID uint, ticketURL string) (*contracts.ShowResponse, error) {
+	if m.ApproveTicketLinkFn != nil {
+		return m.ApproveTicketLinkFn(showID, ticketURL)
+	}
+	return nil, nil
+}
+func (m *MockShowStateService) WithdrawTicketLink(showID uint) (*contracts.ShowResponse, error) {
+	if m.WithdrawTicketLinkFn != nil {
+		return m.WithdrawTicketLinkFn(showID)
 	}
 	return nil, nil
 }

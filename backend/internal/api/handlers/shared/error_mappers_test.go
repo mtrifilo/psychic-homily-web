@@ -215,6 +215,7 @@ func TestMapArtistError_CodeToStatus(t *testing.T) {
 		{"alias exists", apperrors.ErrArtistAliasExists("alias 'x' already exists"), 409},
 		{"has shows", apperrors.ErrArtistHasShows(7, 3), 409},
 		{"merge self", apperrors.ErrArtistMergeSelf(), 422},
+		{"placeholder name", apperrors.ErrArtistPlaceholderName("TBA"), 422},
 		{"relationship not found", apperrors.ErrArtistRelationshipNotFound(), 404},
 		{"relationship vote not found", apperrors.ErrArtistRelationshipVoteNotFound(), 404},
 		// 422 rather than 403: no caller, admin included, may vote on a computed link.
@@ -303,6 +304,7 @@ func TestMapFestivalError_CodeToStatus(t *testing.T) {
 		{"exists", apperrors.ErrFestivalExists("M3F 2026"), 409},
 		{"artist already in lineup", apperrors.ErrFestivalArtistAlreadyInLineup(), 409},
 		{"venue already in festival", apperrors.ErrFestivalVenueAlreadyInFestival(), 409},
+		{"invalid lineup act", apperrors.ErrFestivalInvalidLineupAct("no act"), 422},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

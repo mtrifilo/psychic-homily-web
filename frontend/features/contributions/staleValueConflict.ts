@@ -1,5 +1,4 @@
-import { isConflictError } from '@/lib/api'
-import type { ApiError } from '@/lib/api'
+import { isApiError } from '@/lib/errors'
 
 /**
  * The error code the suggest-edit and approve paths answer with when a recorded
@@ -28,9 +27,9 @@ export function staleFieldCurrentValue(
   error: unknown,
   field: string
 ): string | undefined {
-  if (!isConflictError(error)) return undefined
+  if (!isApiError(error) || error.status !== 409) return undefined
 
-  const details = (error as ApiError).details
+  const { details } = error
   if (!Array.isArray(details)) return undefined
 
   for (const detail of details) {

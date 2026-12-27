@@ -439,7 +439,7 @@ func (suite *CollectionServiceIntegrationTestSuite) TestGetCollectionGraph_Multi
 	suite.Require().NoError(suite.db.Create(festival).Error)
 	for _, day := range []string{"2026-06-12", "2026-06-14"} {
 		suite.Require().NoError(suite.db.Create(&catalogm.FestivalArtist{
-			FestivalID: festival.ID, ArtistID: artist.ID, DayDate: &day,
+			FestivalID: festival.ID, ArtistID: &artist.ID, DayDate: &day,
 		}).Error)
 	}
 	suite.addArtistItemToCollection(priv.ID, artist.ID, creator.ID)

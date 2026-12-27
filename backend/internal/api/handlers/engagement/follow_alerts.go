@@ -21,7 +21,7 @@ import (
 
 // FollowAlertsRequest is the request for GET /{entity_type}/{entity_id}/follow/alerts.
 type FollowAlertsRequest struct {
-	EntityType string `path:"entity_type" doc:"Entity type (artists, venues)"`
+	EntityType string `path:"entity_type" enum:"artists,venues" doc:"Entity type (artists, venues)"`
 	EntityID   string `path:"entity_id" doc:"Entity ID"`
 }
 
@@ -44,7 +44,7 @@ type FollowAlertPreferenceBody struct {
 
 // UpdateFollowAlertsRequest is the request for PATCH /{entity_type}/{entity_id}/follow/alerts.
 type UpdateFollowAlertsRequest struct {
-	EntityType string `path:"entity_type" doc:"Entity type (artists, venues)"`
+	EntityType string `path:"entity_type" enum:"artists,venues" doc:"Entity type (artists, venues)"`
 	EntityID   string `path:"entity_id" doc:"Entity ID"`
 	Body       struct {
 		Shows    *FollowAlertPreferenceBody `json:"shows,omitempty" required:"false" doc:"New-show alerts for this follow"`

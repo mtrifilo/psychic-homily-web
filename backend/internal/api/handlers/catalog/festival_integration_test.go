@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"encoding/json"
 	"fmt"
 	"sync/atomic"
 	"testing"
@@ -327,6 +328,23 @@ func (s *FestivalHandlerIntegrationSuite) TestAddFestivalArtist_MissingArtistID(
 
 	_, err := s.handler.AddFestivalArtistHandler(ctx, req)
 	testhelpers.AssertHumaError(s.T(), err, 422)
+}
+
+func (s *FestivalHandlerIntegrationSuite) TestAddFestivalArtist_TextOnlyAct() {
+	ctx := testhelpers.CtxWithUser(testhelpers.CreateAdminUser(s.deps.DB))
+	festival := s.createFestivalViaService("Text Only Handler Festival")
+	req := &AddFestivalArtistHandlerRequest{FestivalID: fmt.Sprintf("%d", festival.ID)}
+	req.Body.ActName = "Jane Doe"
+	req.Body.ActKind = "comedy"
+
+	resp, err := s.handler.AddFestivalArtistHandler(ctx, req)
+	s.Require().NoError(err)
+	body, err := json.Marshal(resp.Body)
+	s.Require().NoError(err)
+	s.Contains(string(body), `"artist_id":null,"artist_slug":"","artist_name":"Jane Doe","text_only":true,"act_kind":"comedy"`)
+
+	_, err = s.handler.AddFestivalArtistHandler(ctx, req)
+	testhelpers.AssertHumaError(s.T(), err, 409)
 }
 
 func (s *FestivalHandlerIntegrationSuite) TestAddFestivalArtist_GuessedLevelIs422() {

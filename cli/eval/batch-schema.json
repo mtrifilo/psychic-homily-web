@@ -197,7 +197,7 @@
         "ticket_url": { "type": "string" },
         "flyer_url": { "type": "string" },
         "status": { "type": "string" },
-        "lineup_order": { "type": "string", "enum": ["source", "unknown"] },
+        "lineup_order": { "type": "string", "enum": ["source", "set_time", "unknown"] },
         "artists": {
           "type": "array",
           "items": {
@@ -205,6 +205,15 @@
             "required": ["name"],
             "properties": {
               "name": { "type": "string", "minLength": 1 },
+              "text_only": {
+                "type": "boolean",
+                "description": "True for a non-music person on the lineup (a comedian, a speaker) that the source lists as such. The act is listed by name as text: no artist is looked up or created, so it must NOT also be a top-level artist item. Omit for every music act."
+              },
+              "act_kind": {
+                "type": "string",
+                "maxLength": 255,
+                "description": "What the source calls a text_only act, in the source's own words (for example its section heading, \"Comedy\"). Omit when the source states none. Refused without text_only."
+              },
               "billing_tier": {
                 "type": "string",
                 "enum": ["headliner", "not_stated", "dj", "host"]
