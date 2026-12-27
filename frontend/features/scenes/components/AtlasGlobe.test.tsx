@@ -2,7 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { MutableRefObject } from 'react'
+import { GEO_CACHE_KEY } from '@/lib/geo-client'
 import { renderWithProviders } from '@/test/utils'
+import { deferred } from '@/test/inflightOrdering'
 import { COOKIE_BANNER_HEIGHT, XL_BOTTOM_BAND } from '@/test/layoutContracts'
 import type { SceneListResponse } from '../types'
 import type { PlaceableScene } from './globeTypes'
@@ -322,6 +324,8 @@ describe('AtlasGlobe', () => {
     ;(window as any).ResizeObserver = ImmediateResizeObserver
     mockUseScenes.mockReset()
     searchParams = new URLSearchParams()
+    // The geo answer is kept for the session, so each test starts without one.
+    window.sessionStorage.clear()
     // The geo-centering fetch is non-fatal; stub it to a no-op miss.
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }))
   })
@@ -903,6 +907,51 @@ describe('AtlasGlobe', () => {
       // The stubbed /api/geo answers a miss, so this is the default focus.
       expect(lastCanvasProps.pov?.lat).toBeCloseTo(39.5)
       expect(lastCanvasProps.pov?.lng).toBeCloseTo(-98.35)
+    })
+
+    const GEO_ANSWER = { city: 'Testville', state: 'ZZ', latitude: 10, longitude: 20 }
+
+    it('opens on the visitor region when geo answers in time', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue({ ok: true, json: async () => ({ geo: GEO_ANSWER }) }),
+      )
+
+      renderWithProviders(<AtlasGlobe />)
+
+      await screen.findByTestId('globe-canvas')
+      expect(lastCanvasProps.pov).toEqual({ lat: 10, lng: 20, altitude: 1.6 })
+    })
+
+    it('opens on the default when geo is slow, and a late answer does not move it', async () => {
+      const geo = deferred<unknown>()
+      vi.stubGlobal('fetch', vi.fn(() => geo.promise))
+
+      renderWithProviders(<AtlasGlobe />)
+
+      await screen.findByTestId('globe-canvas', undefined, { timeout: 3000 })
+      const opened = lastCanvasProps.pov
+      expect(opened?.lat).toBeCloseTo(39.5)
+
+      await act(async () => geo.resolve({ ok: true, json: async () => ({ geo: GEO_ANSWER }) }))
+      await waitFor(() =>
+        expect(window.sessionStorage.getItem(GEO_CACHE_KEY)).not.toBeNull(),
+      )
+      expect(lastCanvasProps.pov).toBe(opened)
+    })
+
+    it('opens on the named city over a location already known, once scenes arrive', async () => {
+      window.sessionStorage.setItem(GEO_CACHE_KEY, JSON.stringify({ geo: GEO_ANSWER }))
+      searchParams = new URLSearchParams('city=Chicago,IL')
+      mockUseScenes.mockReturnValue({ data: undefined, isLoading: true, isError: false })
+      const { rerender } = renderWithProviders(<AtlasGlobe />)
+
+      mockUseScenes.mockReturnValue({ data: twoCities, isLoading: false, isError: false })
+      rerender(<AtlasGlobe />)
+
+      await screen.findByTestId('globe-canvas')
+      expect(lastCanvasProps.pov?.lat).toBeCloseTo(41.88)
+      expect(fetch).not.toHaveBeenCalled()
     })
 
     it('leaves a saved camera alone when no city is named', async () => {
