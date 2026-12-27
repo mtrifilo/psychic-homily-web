@@ -2,6 +2,7 @@
 // artists that has an upcoming show and no id, from an unpacked MusicBrainz
 // download. It only reports: it reads the database in one read-only
 // transaction, has no apply step, and never opens a connection to MusicBrainz.
+// apply-musicbrainz-ids saves what a reviewed report proposes.
 //
 // Usage:
 //
@@ -52,8 +53,8 @@ import (
 
 	"github.com/joho/godotenv"
 	"gorm.io/gorm"
-	gormlogger "gorm.io/gorm/logger"
 
+	"psychic-homily-backend/cmd/propose-musicbrainz-ids/proposals"
 	"psychic-homily-backend/db"
 	"psychic-homily-backend/internal/config"
 	"psychic-homily-backend/internal/services/mbdump"
@@ -117,11 +118,9 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	r := report{DryRun: true, GeneratedAt: time.Now().UTC(), Limits: limits,
 		Upcoming: "approved, not cancelled, dated at or after the moment of the read"}
 	r.Download.Directory, r.Download.ExportedAt = opts.dumpDir, dump.ExportedAt.UTC()
-	identity, err := databaseIdentity(database)
-	if err != nil {
+	if r.Database, err = proposals.Target(database, environment); err != nil {
 		return err
 	}
-	r.Database = fmt.Sprintf("ENVIRONMENT=%q db=%s", environment, identity)
 	say(w, "=== MusicBrainz ids for artists with an upcoming show: PROPOSALS (no database writes) ===\n")
 	say(w, "Target: %s\nDownload: %s, exported %s\n\n", r.Database, opts.dumpDir, r.Download.ExportedAt.Format(time.RFC3339))
 
@@ -158,24 +157,6 @@ func query(ours *snapshot) mbdump.NamesakeQuery {
 	}
 	q.Peers = sortedKeys(peers)
 	return q
-}
-
-// databaseIdentity names the database as its server reports it, so a report
-// cannot pass for one of another server. A role that may not read the cluster's
-// identifier gets the address instead.
-func databaseIdentity(database *gorm.DB) (string, error) {
-	var name, server string
-	if err := database.Raw(`SELECT format('%s (oid %s)', datname, oid) FROM pg_database WHERE datname = current_database()`).Scan(&name).Error; err != nil {
-		return "", fmt.Errorf("reading the database's name: %w", err)
-	}
-	quiet := database.Session(&gorm.Session{Logger: gormlogger.Discard})
-	if err := quiet.Raw(`SELECT 'cluster ' || system_identifier FROM pg_control_system()`).Scan(&server).Error; err == nil && server != "" {
-		return name + ", " + server, nil
-	}
-	if err := database.Raw(`SELECT coalesce(host(inet_server_addr()) || ':' || inet_server_port(), 'local socket')`).Scan(&server).Error; err != nil {
-		return "", fmt.Errorf("reading the server's address: %w", err)
-	}
-	return name + " at " + server, nil
 }
 
 // loadEnv loads an explicit --env file over the shell's environment, or else

@@ -269,8 +269,8 @@ func TestDecideAll_MarksAnIDProposedTwice(t *testing.T) {
 	ours := &snapshot{Artists: []*ourArtist{{ID: 1, Name: "Sun & Moon"}, {ID: 2, Name: "Sun and Moon"}, {ID: 3, Name: "Luna"}}}
 	found := &mbdump.Namesakes{ByName: map[string][]*mbdump.Namesake{"sun and moon": {luna("a", nil)}, "luna": {luna("b", nil)}}}
 	entries := decideAll(ours, found)
-	assert.Equal(t, []evidence{{againstProposed, "the same id is proposed for our artist 2, Sun and Moon"}}, entries[0].Proposed.Against)
-	assert.Equal(t, []evidence{{againstProposed, "the same id is proposed for our artist 1, Sun & Moon"}}, entries[1].Proposed.Against)
+	assert.Equal(t, []evidence{{Kind: againstProposed, Text: "the same id is proposed for our artist 2, Sun and Moon"}}, entries[0].Proposed.Against)
+	assert.Equal(t, []evidence{{Kind: againstProposed, Text: "the same id is proposed for our artist 1, Sun & Moon"}}, entries[1].Proposed.Against)
 	assert.Empty(t, entries[2].Proposed.Against)
 }
 

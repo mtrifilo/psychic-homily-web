@@ -3,9 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,6 +12,7 @@ import (
 	"github.com/stretchr/testify/suite"
 	"gorm.io/gorm"
 
+	"psychic-homily-backend/cmd/propose-musicbrainz-ids/proposals"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/mbdump/mbdumptest"
 	"psychic-homily-backend/internal/testutil"
@@ -163,10 +162,8 @@ func (s *RunSuite) TestRun() {
 	s.Require().NoError(s.db.Raw(state).Scan(&after).Error)
 	s.Equal(before, after, "no artist changed, the name-only one included")
 
-	raw, err := os.ReadFile(out)
-	s.Require().NoError(err)
-	var r report
-	s.Require().NoError(json.Unmarshal(raw, &r))
+	r, err := proposals.Read(out)
+	s.Require().NoError(err, "the reader accepts what this command writes")
 	s.True(r.DryRun)
 
 	var order []uint
@@ -197,7 +194,7 @@ func (s *RunSuite) TestRun() {
 
 	e := byID[echo].Proposed
 	s.Require().NotNil(e)
-	s.Equal([]evidence{{againstIDInUse, fmt.Sprintf("our artist %d, Echo Holder, already has this id", holder)}}, e.Against)
+	s.Equal([]evidence{{Kind: againstIDInUse, Text: fmt.Sprintf("our artist %d, Echo Holder, already has this id", holder)}}, e.Against)
 	s.Equal([]string{forSharedLabel, forStoredPlace}, kinds(e.NotCounted))
 	s.Len(e.NotCounted, 2)
 	s.Contains(e.NotCounted[1].Text, "Said By MusicBrainz")
