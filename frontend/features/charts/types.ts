@@ -1,3 +1,5 @@
+import type { operations } from '@/types/api'
+
 /** Rolling windows shown as masthead tabs on the live Broadsheet. */
 export const CHART_WINDOWS = ['month', 'quarter', 'all_time'] as const
 export type RollingChartWindow = (typeof CHART_WINDOWS)[number]
@@ -258,7 +260,8 @@ export interface FeaturedCollectionHistoryResponse {
 }
 
 /** Entity types accepted by GET /charts/rank (PSY-1419). */
-export type ChartRankEntityType = 'show' | 'artist' | 'venue' | 'release'
+export type ChartRankEntityType =
+  operations['get-charts-rank']['parameters']['query']['entity_type']
 
 /**
  * Module identity echoed on a rank lookup so the badge can deep-link

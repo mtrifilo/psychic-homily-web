@@ -27,6 +27,7 @@ import { authLogger } from '@/lib/utils/authLogger'
 import {
   AuthError,
   AuthErrorCode,
+  getErrorStatus,
   isDefinitiveUnauthenticated,
   type AuthErrorCodeType,
 } from '@/lib/errors'
@@ -718,7 +719,7 @@ function postSendMagicLink(body: SendMagicLinkBody): Promise<SendMagicLinkRespon
  * without one, which every backend accepts, rather than not at all.
  */
 function refusedForItsDestination(body: SendMagicLinkBody, error: unknown): boolean {
-  return body.return_to !== undefined && (error as { status?: number } | null)?.status === 422
+  return body.return_to !== undefined && getErrorStatus(error) === 422
 }
 
 interface SendMagicLinkResponse {
@@ -1207,8 +1208,14 @@ interface DeleteAccountResponse {
   request_id?: string
 }
 
-// Get deletion summary query
-export const useDeletionSummary = () => {
+/**
+ * What deleting the account would affect. Always stale, so that enabling it
+ * asks the server again, or joins a request already in flight: a person
+ * deciding whether to delete must not be answered from the cache alone. It
+ * asks only when enabled, not on reconnect, so a summary being read is not
+ * replaced by a failed refresh.
+ */
+export const useDeletionSummary = ({ enabled }: { enabled: boolean }) => {
   return useQuery({
     queryKey: ['auth', 'deletion-summary'],
     queryFn: async (): Promise<DeletionSummaryResponse> => {
@@ -1235,7 +1242,9 @@ export const useDeletionSummary = () => {
 
       return response
     },
-    enabled: false, // Only fetch when explicitly called
+    enabled,
+    staleTime: 0,
+    refetchOnReconnect: false,
   })
 }
 

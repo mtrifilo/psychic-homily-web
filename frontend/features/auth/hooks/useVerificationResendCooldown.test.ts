@@ -9,11 +9,14 @@ import {
   useVerificationResendCooldown,
   verificationResendRetryAfter,
 } from './useVerificationResendCooldown'
+import { ApiError } from '@/lib/errors'
 
 describe('verificationResendRetryAfter', () => {
   it('reads the wait off a throttled response', () => {
     expect(
-      verificationResendRetryAfter({ status: 429, retryAfter: 42 })
+      verificationResendRetryAfter(
+        new ApiError('Rate limit exceeded.', { status: 429, retryAfter: 42 })
+      )
     ).toBe(42)
   })
 

@@ -10,7 +10,7 @@ import { apiRequest, API_ENDPOINTS } from '@/lib/api'
 import { queryKeys } from '@/lib/queryClient'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { toSingularFollowType } from './useFollow'
-import type { ApiError } from '@/lib/api'
+import { getErrorStatus } from '@/lib/errors'
 import type {
   FollowAlertSettings,
   FollowAlertUpdate,
@@ -26,7 +26,7 @@ import type {
  * button that cannot ever succeed.
  */
 export const isFollowAlertsNotFound = (error: unknown) =>
-  (error as ApiError)?.status === 404
+  getErrorStatus(error) === 404
 
 const isNotFound = isFollowAlertsNotFound
 
@@ -39,9 +39,8 @@ const isNotFound = isFollowAlertsNotFound
  * treating a 404 as an error worth showing.
  *
  * Entity type is the PLURAL path segment ("artists", "venues") that every
- * other follow endpoint takes. Follow types that carry no alert subscription
- * (label, festival, tag, radio show) answer 422 and must not be passed; scenes
- * answer 400, being outside the follow-alert entity vocabulary entirely.
+ * other follow endpoint takes. Every type other than those two carries no alert
+ * subscription, answers 422 and must not be passed.
  */
 export const useFollowAlerts = (
   entityType: string,
