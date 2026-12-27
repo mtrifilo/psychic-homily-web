@@ -218,7 +218,7 @@ function calledOff(listing: Listing, venue: RefreshVenue): string | null {
   const placeAfter = (from: number) => everything.slice(from).split(/[|()[\],:;!]|\s[-\u2013\u2014]\s/, 1)[0];
   for (const found of everything.matchAll(new RegExp(CALLED_OFF, "gi"))) {
     const after = nameKey(placeAfter(found.index + found[0].length)).replace(/^the /, "");
-    if (!(/^moved/i.test(found[0]) && after === here)) return found[0];
+    if (!(/^moved/i.test(found[0]) && (after === here || after.startsWith(`${here} from `) || after.startsWith(`${here} on `)))) return found[0];
   }
   return null;
 }

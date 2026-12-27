@@ -496,10 +496,10 @@ describe("what is only reported", () => {
     expect(report).toContain("its stored music time is not the 8:00 PM the feed gives");
   });
 
-  test("a show moved to this very venue is not moved away", async () => {
+  test.each(["THE HALL", "THE HALL FROM THE ANNEX", "The Hall on Jan 10"])("a show moved to this very venue is not moved away: %s", async (place: string) => {
     server.show(100, at(10), [server.act(1, "Band B")]);
     server.act(2, "Opener");
-    server.list("Band B w/ Opener - MOVED TO THE HALL", at(10));
+    server.list(`Band B w/ Opener - MOVED TO ${place}`, at(10));
     expect((await refresh()).report).not.toContain("Moved or cancelled in the feed");
   });
 
