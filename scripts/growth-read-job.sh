@@ -46,9 +46,10 @@
 #
 # THE ACCOUNTS READ
 # -----------------
-# This job is the one unattended reader of the production database: the owner
-# gave standing approval for it on 2026-12-23, read-only and totals only. It
-# runs scripts/accounts-snapshot.sh --production --totals-only, the only place
+# This job reads the production database unattended: the owner gave standing
+# approval for it on 2026-12-23, read-only and totals only. The one other job
+# that can, backend/cmd/musicbrainz-copy-job, does so only when it is installed
+# with --reports. This job runs scripts/accounts-snapshot.sh --production --totals-only, the only place
 # that passes both flags, with the project Railway must report (nobody is there
 # to read the target line). That script writes accounts-snapshot-<UTC date>-totals.md
 # into the output directory; a doc already there for the day is kept and not
