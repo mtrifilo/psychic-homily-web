@@ -1063,7 +1063,7 @@ func (h *ChartsHandler) GetPersonalChartsStatsHandler(ctx context.Context, _ *Ge
 // show→most-anticipated, artist→most-active-artists, venue→busiest-venues,
 // release→new-releases.
 type GetChartEntityRankRequest struct {
-	EntityType string `query:"entity_type" required:"true" pattern:"^(show|artist|venue|release)$" doc:"Entity type: show, artist, venue, or release"`
+	EntityType string `query:"entity_type" required:"true" enum:"show,artist,venue,release" doc:"Entity type: show, artist, venue, or release"`
 	EntityID   uint   `query:"entity_id" required:"true" minimum:"1" doc:"Entity id"`
 	Window     string `query:"window" required:"false" pattern:"^(month|quarter|all_time|[0-9]{4}(-q[1-4])?)$" doc:"Chart window: rolling month/quarter, all_time, UTC calendar YYYY, or YYYY-q1..q4 (default quarter)"`
 }

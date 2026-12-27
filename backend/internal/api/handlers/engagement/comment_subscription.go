@@ -135,7 +135,7 @@ func (h *CommentSubscriptionHandler) SubscribeHandler(ctx context.Context, req *
 
 // UnsubscribeRequest represents the request for unsubscribing from an entity's comments.
 type UnsubscribeRequest struct {
-	EntityType string `path:"entity_type" doc:"Entity type (artist, venue, show, release, label, festival, collection)" example:"show"`
+	EntityType string `path:"entity_type" enum:"artist,venue,show,release,label,festival,collection" doc:"Entity type (artist, venue, show, release, label, festival, collection)" example:"show"`
 	EntityID   string `path:"entity_id" doc:"Entity ID" example:"1"`
 }
 
