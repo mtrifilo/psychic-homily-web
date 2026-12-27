@@ -91,6 +91,7 @@ function makeFestivalDetail(
     flyer_url: null,
     status: 'confirmed',
     social: null,
+    lineup_order: 'unknown',
     artist_count: 0,
     venue_count: 0,
     created_at: '2024-01-01T00:00:00Z',
