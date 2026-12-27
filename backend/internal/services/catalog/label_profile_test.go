@@ -385,11 +385,51 @@ func (suite *LabelProfileIntegrationTestSuite) stored(labelID uint, n int, city,
 	}
 }
 
+// A stored metro the dataset does not hold falls back to the place.
+func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_UnknownStoredMetroCountsByItsPlace() {
+	label := suite.label("Stale Metro Label")
+	suite.scene("Phoenix", "AZ")
+	suite.signedIn(label.ID, 1, "Phoenix", "AZ")
+	stale := suite.signedIn(label.ID, 1, "Tempe", "AZ")
+	suite.Require().NoError(suite.db.Model(stale[0]).Update("metro", "99999").Error)
+	suite.Equal([]string{"phoenix-az=2"}, basedInSummary(suite.profile(label.ID)))
+}
+
+// The state sent is a US state or absent.
+func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_StateIsOnlyEverAUSState() {
+	label := suite.label("States Label")
+	suite.stored(label.ID, 3, "Montreal", "QC", "Canada")
+	suite.stored(label.ID, 2, "Alpine", "tx", "")
+	p := suite.profile(label.ID)
+	suite.Require().Len(p.BasedIn, 2)
+	suite.Empty(p.BasedIn[0].State)
+	suite.Equal("TX", p.BasedIn[1].State)
+}
+
+// A failed scene lookup ends the list: a city that may have a page is never
+// printed as one that has none.
+func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_FailedSceneLookupEndsTheList() {
+	label := suite.label("Failed Lookup Label")
+	suite.scene("Phoenix", "AZ")
+	suite.stored(label.ID, 4, "London", "", "United Kingdom")
+	suite.signedIn(label.ID, 3, "Phoenix", "AZ")
+	suite.stored(label.ID, 2, "Bristol", "", "United Kingdom")
+
+	broken := suite.db.Session(&gorm.Session{NewDB: true})
+	tx := broken.Begin()
+	defer tx.Rollback()
+	suite.Require().NoError(tx.Exec("ALTER TABLE venues RENAME TO venues_gone").Error)
+	got, err := (&LabelService{db: tx}).labelBasedIn(label.ID)
+	suite.Require().NoError(err)
+	suite.Equal([]string{`"London"=4`}, basedInSummary(&contracts.LabelProfile{BasedIn: got}))
+}
+
 // Each case is one label's roster rows as they are stored. Phoenix, Portland
-// (Oregon) and Marfa have scene pages.
+// (Oregon), Seattle and Marfa have scene pages.
 func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_StoredCities() {
 	suite.scene("Phoenix", "AZ")
 	suite.scene("Portland", "OR")
+	suite.scene("Seattle", "WA")
 	suite.Require().Nil(seedMetro("Marfa", "TX"), "Marfa must be outside every metro")
 	suite.Require().Nil(seedMetro("Alpine", "TX"), "Alpine must be outside every metro")
 	suite.scene("Marfa", "TX")
@@ -430,7 +470,30 @@ func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_StoredCities() {
 		{"a state abroad does not split a city", []rows{
 			{1, "London", "England", "United Kingdom"}, {1, "London", "", "United Kingdom"},
 		}, []string{`"London"=2`}},
-		{"a country the geocoder does not know", []rows{{2, "Freetown", "", "Christiania"}}, []string{`"Freetown"=2`}},
+		{"a country the geocoder does not know is still a country", []rows{
+			{3, "Portland", "", "Christiania"}, {2, "Portland", "OR", ""},
+		}, []string{`"Portland"=3`}},
+		{"a script the geocoder does not fold", []rows{{2, "東京", "", "Japan"}, {1, "大阪", "", "Japan"}}, []string{`"東京"=2`}},
+
+		{"one US place with and without its country", []rows{
+			{1, "Los Angeles", "", "United States"}, {1, "Los Angeles", "", ""},
+		}, []string{`"Los Angeles"=2`}},
+		{"a bare US name that is one place links", []rows{{2, "Seattle", "", ""}}, []string{"seattle-wa=2"}},
+		{"a spelled-out US state is the state", []rows{
+			{1, "Portland", "Oregon", ""}, {1, "Portland", "Oregon", "United States"},
+		}, []string{"portland-or=2"}},
+		{"a spelled-out US state does not count abroad", []rows{
+			{1, "Birmingham", "Alabama", ""}, {1, "Birmingham", "", "United Kingdom"},
+		}, []string{}},
+		{"a state code that is not the city's names no country", []rows{
+			{1, "Berlin", "DE", ""}, {1, "Berlin", "", "Germany"}, {1, "Regina", "SK", "Canada"}, {1, "Regina", "SK", ""},
+		}, []string{`"Berlin"=2`, `"Regina"=2`}},
+		{"a state that is a country's name is the country", []rows{
+			{2, "Portland", "England", ""}, {1, "Portland", "UK", "United Kingdom"}, {2, "Portland", "OR", ""},
+		}, []string{`"Portland"=3`}},
+		{"a province code names its country", []rows{
+			{1, "London", "ON", ""}, {1, "London", "", "United Kingdom"},
+		}, []string{}},
 
 		{"a bare name does not repeat a listed scene city", []rows{
 			{3, "Portland", "OR", ""}, {2, "Portland", "", ""},
@@ -477,9 +540,6 @@ func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_StoredCities() {
 			}
 			p := suite.profile(label.ID)
 			suite.Equal(tc.want, basedInSummary(p))
-			for _, c := range p.BasedIn {
-				suite.NotEqual("ON", c.State, "a state is a US state")
-			}
 		})
 	}
 }

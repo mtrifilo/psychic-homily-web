@@ -1,10 +1,10 @@
 package catalog
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/lib/pq"
@@ -12,6 +12,7 @@ import (
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/geo"
+	"psychic-homily-backend/internal/utils"
 )
 
 // labelSoundSQL lists the genre tags at least a minimum of roster artists
@@ -71,27 +72,6 @@ const labelRosterPlacesSQL = `
 	` + labelRosterFromSQL + `
 	` + labelRosterWhereSQL
 
-// sceneRoomKeysSQL answers which of the given metros, and which of the given
-// scene slugs, have enough verified rooms to publish a scene page, as one list
-// of keys: a CBSA code is digits and a scene slug ends in a state, so the two
-// never collide.
-//
-// It reads both because publishedSceneGroup does: a metro's page is published by
-// the rooms carrying its CBSA or, where those rooms have no metro stored, by the
-// rooms under its principal city's slug. It must stay a superset of what
-// servedSceneLink serves, which decides. Placeholders: metros, minimum rooms,
-// slugs, minimum rooms.
-const sceneRoomKeysSQL = `
-	SELECT metro AS key FROM venues
-	WHERE verified = true AND metro IN ?
-	GROUP BY metro
-	HAVING COUNT(*) >= ?
-	UNION ALL
-	SELECT ` + sceneSlugExprSQL + ` AS key FROM venues
-	WHERE verified = true AND ` + sceneSlugExprSQL + ` IN ?
-	GROUP BY ` + sceneSlugExprSQL + `
-	HAVING COUNT(*) >= ?`
-
 type labelRosterPlaceRow struct {
 	ID      uint    `gorm:"column:id"`
 	Metro   *string `gorm:"column:metro"`
@@ -103,9 +83,8 @@ type labelRosterPlaceRow struct {
 // GetLabelProfile implements contracts.LabelProfileReader.
 //
 // The statement count does not grow with the roster: one each for the sound
-// tags, the roster's places, the cities with rooms, the stations and the label
-// mates, then at most one scene lookup for each city considered for BasedIn,
-// which stops at its cap.
+// tags, the roster's places, the stations and the label mates, then at most one
+// scene lookup for each city considered for BasedIn, which stops at its cap.
 func (s *LabelService) GetLabelProfile(labelID uint) (*contracts.LabelProfile, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -169,8 +148,7 @@ type labelCity struct {
 	// is outside the US or its state is not known.
 	name  string
 	state string
-	// country is the ISO code, or the folded text of a country the geocoder
-	// does not know, empty when no row names one.
+	// country is a storedCountry key, empty when no row names one.
 	country string
 	artists int
 }
@@ -179,68 +157,102 @@ type labelCity struct {
 // has no state, and its country is the US or blank. It may be the same place as
 // a scene city with that name, and nothing stored settles which.
 func (c labelCity) nameOnly() bool {
-	return c.cbsa == "" && c.state == "" && (c.country == "" || c.country == "US")
+	return c.state == "" && (c.country == "" || c.country == "US")
 }
 
-// labelStoredCity groups the artists outside every metro. The state is part of
-// the key only in the US, where it separates places with one name; elsewhere it
-// is stored too unevenly to split a city on.
-type labelStoredCity struct {
-	name, state, country string
-}
-
-// countryKey is the country a row names: an ISO code, the folded text of a
-// country the geocoder does not know, or empty for none. A stored country wins
-// over the state, since codes collide: "Perth", "WA", "Australia" is not in
-// Washington.
-func countryKey(state, country string) string {
-	if strings.TrimSpace(country) == "" {
-		return geo.ResolveCountryISO(state, "")
+// placeKey is the form two spellings of one place name share. A name in a
+// script the geocoder does not fold keeps its own lowercased text.
+func placeKey(name string) string {
+	if key := geo.FoldPlaceName(name); key != "" {
+		return key
 	}
+	return strings.ToLower(strings.TrimSpace(name))
+}
+
+// storedCountry keys the country column alone: an ISO code, the placeKey of a
+// country the geocoder does not know, or empty for a blank one.
+func storedCountry(country string) string {
 	if iso, ok := geo.CountryToISO(country); ok {
 		return iso
 	}
-	return geo.FoldPlaceName(country)
+	return placeKey(country)
+}
+
+// stateCountry is the country a state value points to: the US for a state code,
+// a country for a province code or for a country's own name or code ("England",
+// "GB"), or empty. Codes collide, so a short one is a hint and not a fact.
+func stateCountry(state string) string {
+	if iso := geo.ResolveCountryISO(state, ""); iso != "" {
+		return iso
+	}
+	iso, _ := geo.CountryToISO(state)
+	return iso
+}
+
+// labelPlace is one roster artist's stored home, normalised. country is empty
+// until something names it.
+type labelPlace struct {
+	city, state, country string
+}
+
+// newLabelPlace normalises a row. A spelled-out US state becomes its code. A
+// blank country is read from the state where the state names it in full, or where
+// the geocoder finds the city there: "Berlin", "DE" is not in Delaware.
+func newLabelPlace(g geo.Geocoder, r labelRosterPlaceRow) labelPlace {
+	p := labelPlace{
+		city:    strings.TrimSpace(derefString(r.City)),
+		state:   strings.TrimSpace(derefString(r.State)),
+		country: storedCountry(derefString(r.Country)),
+	}
+	if p.country == "" || p.country == "US" {
+		if code, ok := utils.StateNameToAbbrev(p.state); ok {
+			p.state = code
+		}
+	}
+	if p.country == "" && p.state != "" {
+		iso := stateCountry(p.state)
+		if _, found := g.Resolve(p.city, p.state, iso); iso != "" && (found || len(p.state) > 2) {
+			p.country = iso
+		}
+	}
+	return p
 }
 
 // labelCities counts the roster's home cities, in no order.
 //
-// An artist's metro is artists.metro. A roster artist whose metro is NULL is
-// resolved with geo.MetroPointer, the same rule that writes artists.metro, so
-// a row the metro backfill has not reached yet still counts where the scene
-// roster already counts it. MetroPointer places a bare US city name only when
-// the name is one place; this never guesses further.
+// An artist's metro is artists.metro. A roster artist whose metro is NULL, or a
+// code the dataset does not hold, is resolved with geo.MetroPointer, the rule that writes artists.metro, so a row
+// the metro backfill has not reached yet still counts where the scene roster
+// already counts it. MetroPointer places a bare US city name only when the name
+// is one place; this never guesses further.
 //
 // An artist with no metro counts toward the stored city. Such a row with no
 // country takes the country the roster's other rows with that city name agree
-// on, metro rows included. When they name none, or more than one, it stays
-// apart from them. An artist with no city counts toward none.
+// on, metro rows included. When they name none, or more than one, only its own
+// state can still name one. An artist with no city counts toward none.
 func labelCities(g geo.Geocoder, rows []labelRosterPlaceRow) []labelCity {
-	type unplaced struct {
-		city, name, state, country string
-	}
 	metros := map[string]int{}
-	rest := []unplaced{}
+	outside := []labelPlace{}
 	countries := map[string]map[string]bool{}
 	for _, r := range rows {
-		city, state, country := strings.TrimSpace(derefString(r.City)), derefString(r.State), derefString(r.Country)
-		name := geo.FoldPlaceName(city)
-		if key := countryKey(state, country); key != "" {
-			if countries[name] == nil {
-				countries[name] = map[string]bool{}
+		p := newLabelPlace(g, r)
+		if p.country != "" {
+			key := placeKey(p.city)
+			if countries[key] == nil {
+				countries[key] = map[string]bool{}
 			}
-			countries[name][key] = true
+			countries[key][p.country] = true
 		}
 		cbsa := strings.TrimSpace(derefString(r.Metro))
-		if cbsa == "" {
-			if m := geo.MetroPointer(g, city, state, country); m != nil {
+		if _, ok := geo.MetroPrincipalByCBSA(cbsa); !ok {
+			if m := geo.MetroPointer(g, p.city, p.state, derefString(r.Country)); m != nil {
 				cbsa = *m
 			}
 		}
 		if _, ok := geo.MetroPrincipalByCBSA(cbsa); ok {
 			metros[cbsa]++
-		} else if name != "" {
-			rest = append(rest, unplaced{city: city, name: name, state: state, country: country})
+		} else if p.city != "" {
+			outside = append(outside, p)
 		}
 	}
 
@@ -252,35 +264,65 @@ func labelCities(g geo.Geocoder, rows []labelRosterPlaceRow) []labelCity {
 		})
 	}
 
-	spellings := map[labelStoredCity]map[string]int{}
-	for _, r := range rest {
-		key := labelStoredCity{name: r.name, country: countryKey(r.state, r.country)}
-		if key.country == "US" && geo.IsUSStateCode(r.state) {
-			key.state = strings.ToUpper(strings.TrimSpace(r.state))
-		}
-		if named := countries[r.name]; key.country == "" && len(named) == 1 {
-			for only := range named {
-				key.country = only
+	// The state is part of a city's key only in the US, where it separates
+	// places with one name; elsewhere it is stored too unevenly to split on.
+	spellings := map[labelPlace]map[string]int{}
+	for _, p := range outside {
+		key := labelPlace{city: placeKey(p.city), country: p.country}
+		if key.country == "" {
+			if named := countries[key.city]; len(named) == 1 {
+				for only := range named {
+					key.country = only
+				}
+			} else {
+				key.country = stateCountry(p.state)
 			}
+		}
+		if key.country == "US" && geo.IsUSStateCode(p.state) {
+			key.state = strings.ToUpper(p.state)
 		}
 		if spellings[key] == nil {
 			spellings[key] = map[string]int{}
 		}
-		spellings[key][r.city]++
+		spellings[key][p.city]++
 	}
 	for key, stored := range spellings {
-		c := labelCity{state: key.state, country: key.country}
-		most := 0
-		for spelling, n := range stored {
-			c.artists += n
-			// The most stored spelling is printed, the first A to Z on a tie.
-			if n > most || (n == most && spelling < c.name) {
-				c.name, most = spelling, n
-			}
-		}
-		cities = append(cities, c)
+		name, artists := mostStoredSpelling(stored)
+		cities = append(cities, labelCity{name: name, state: key.state, country: key.country, artists: artists})
 	}
 	return cities
+}
+
+// mostStoredSpelling returns the spelling most rows store, the first A to Z on
+// a tie, and the number of rows in all.
+func mostStoredSpelling(stored map[string]int) (name string, rows int) {
+	for spelling, n := range stored {
+		rows += n
+		if name == "" || n > stored[name] || (n == stored[name] && spelling < name) {
+			name = spelling
+		}
+	}
+	return name, rows
+}
+
+// compareLabelCities orders cities by artists, most first. The keys after the
+// count make the order total. A nameOnly city follows a fuller one that ties
+// with it, so the fuller one keeps the name.
+func compareLabelCities(a, b labelCity) int {
+	nameOnly := func(c labelCity) int {
+		if c.nameOnly() {
+			return 1
+		}
+		return 0
+	}
+	return cmp.Or(
+		cmp.Compare(b.artists, a.artists),
+		cmp.Compare(placeKey(a.name), placeKey(b.name)),
+		cmp.Compare(nameOnly(a), nameOnly(b)),
+		cmp.Compare(a.state, b.state),
+		cmp.Compare(a.country, b.country),
+		cmp.Compare(a.cbsa, b.cbsa),
+	)
 }
 
 // labelBasedIn returns the roster's home cities that clear the floor, most
@@ -288,7 +330,7 @@ func labelCities(g geo.Geocoder, rows []labelRosterPlaceRow) []labelCity {
 // carries its slug; every other city carries none, and the page prints it as
 // text.
 //
-// The count is always metro-wide. A city whose rooms have no metro stored
+// A metro's count is always metro-wide. A city whose rooms have no metro stored
 // serves a page scoped to that city alone, so until those rooms are backfilled
 // the count can include suburb artists its scene roster leaves out.
 //
@@ -306,81 +348,49 @@ func (s *LabelService) labelBasedIn(labelID uint) ([]contracts.LabelBasedInCity,
 	}
 
 	g := geo.Default()
-	candidates := []labelCity{}
-	metros, slugs := []string{}, []string{}
-	for _, c := range labelCities(g, rows) {
-		if c.artists < contracts.LabelProfileMinArtistsPerCity {
-			continue
-		}
-		candidates = append(candidates, c)
-		if c.cbsa != "" {
-			metros = append(metros, c.cbsa)
-		}
-		if c.state != "" {
-			slugs = append(slugs, buildSceneSlug(c.name, c.state))
-		}
-	}
-	hasRooms := map[string]bool{}
-	if len(slugs) > 0 {
-		var roomKeys []string
-		if err := s.db.Raw(sceneRoomKeysSQL, metros, sceneMinVenues, slugs, sceneMinVenues).Scan(&roomKeys).Error; err != nil {
-			return nil, fmt.Errorf("failed to read which roster cities have rooms: %w", err)
-		}
-		for _, key := range roomKeys {
-			hasRooms[key] = true
-		}
-	}
-
-	// The keys after the count make the order total. A nameOnly city follows a
-	// fuller one that ties with it, so the fuller one keeps the name.
-	sort.Slice(candidates, func(i, j int) bool {
-		a, b := candidates[i], candidates[j]
-		if a.artists != b.artists {
-			return a.artists > b.artists
-		}
-		if an, bn := geo.FoldPlaceName(a.name), geo.FoldPlaceName(b.name); an != bn {
-			return an < bn
-		}
-		if a.nameOnly() != b.nameOnly() {
-			return b.nameOnly()
-		}
-		if a.state != b.state {
-			return a.state < b.state
-		}
-		if a.country != b.country {
-			return a.country < b.country
-		}
-		return a.cbsa < b.cbsa
+	candidates := slices.DeleteFunc(labelCities(g, rows), func(c labelCity) bool {
+		return c.artists < contracts.LabelProfileMinArtistsPerCity
 	})
+	slices.SortFunc(candidates, compareLabelCities)
 
-	listed := []labelCity{}
-	out := []contracts.LabelBasedInCity{}
+	type listing struct {
+		from labelCity
+		city contracts.LabelBasedInCity
+	}
+	listed := []listing{}
 	for _, c := range candidates {
 		if len(listed) == contracts.LabelProfileMaxBasedIn {
 			break
 		}
-		same := slices.IndexFunc(listed, func(l labelCity) bool { return geo.SamePlaceName(l.name, c.name) })
-		if same >= 0 && !listed[same].nameOnly() {
+		same := slices.IndexFunc(listed, func(l listing) bool { return placeKey(l.from.name) == placeKey(c.name) })
+		if same >= 0 && !listed[same].from.nameOnly() {
 			continue
 		}
-		city := contracts.LabelBasedInCity{City: c.name, State: c.state, ArtistCount: c.artists}
-		if hasRooms[c.cbsa] || hasRooms[buildSceneSlug(c.name, c.state)] {
-			link, err := servedSceneLink(s.db, g, sceneLinkPlace{City: c.name, State: c.state})
-			if err != nil {
-				slog.Warn("label_profile_scene_lookup_failed", "label_id", labelID, "cbsa", c.cbsa, "error", err)
-				break
-			}
-			if link != nil {
-				city.Slug, city.City, city.State = link.Slug, link.City, link.State
-			}
+		// Answers nil without a query for a city with no US state.
+		link, err := servedSceneLink(s.db, g, sceneLinkPlace{City: c.name, State: c.state})
+		if err != nil {
+			slog.Warn("label_profile_scene_lookup_failed", "label_id", labelID, "city", c.name, "state", c.state, "error", err)
+			break
+		}
+		if link != nil && slices.ContainsFunc(listed, func(l listing) bool { return l.city.Slug == link.Slug }) {
+			continue
 		}
 		if same >= 0 {
-			if city.Slug == "" {
+			if link == nil {
 				continue
 			}
-			listed, out = slices.Delete(listed, same, same+1), slices.Delete(out, same, same+1)
+			listed = slices.Delete(listed, same, same+1)
 		}
-		listed, out = append(listed, c), append(out, city)
+		city := contracts.LabelBasedInCity{City: c.name, State: c.state, ArtistCount: c.artists}
+		if link != nil {
+			city.Slug, city.City, city.State = link.Slug, link.City, link.State
+		}
+		listed = append(listed, listing{from: c, city: city})
+	}
+
+	out := make([]contracts.LabelBasedInCity, len(listed))
+	for i, l := range listed {
+		out[i] = l.city
 	}
 	return out, nil
 }
