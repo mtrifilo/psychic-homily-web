@@ -42,9 +42,10 @@ const (
 	entityTypeLabel    polymorphicEntityType = "label"
 	entityTypeFestival polymorphicEntityType = "festival"
 
-	// entityTypeTag is outside allPolymorphicEntityTypes: a tag merge and a tag
-	// delete maintain the tag's entity_former_slugs rows and walk no other
-	// table of the inventory, so the delete sweep refuses it.
+	// entityTypeTag is outside allPolymorphicEntityTypes: a tag merge
+	// moves the tables in tagEntityRefs and a tag delete drops the tag's
+	// entity_former_slugs rows. Neither walks the rest of the inventory, so the
+	// delete sweep refuses it.
 	entityTypeTag polymorphicEntityType = "tag"
 )
 

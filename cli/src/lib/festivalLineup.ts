@@ -21,10 +21,12 @@ export function isValidBillingTier(value: string): boolean {
 /**
  * What a festival's lineup positions mean, mirroring the backend's
  * `festivals.lineup_order`: `source` when the artists are listed in the order
- * of the poster or the festival's own lineup page, `unknown` when no order is
- * known (the lineup then reads A to Z). The API defaults to `unknown`.
+ * of the poster or the festival's own lineup page, `set_time` when they are
+ * listed by published set time, earliest to latest within each day, `unknown`
+ * when no order is known (the lineup then reads A to Z). The API defaults to
+ * `unknown`.
  */
-export const LINEUP_ORDER_VOCABULARY = ["source", "unknown"] as const;
+export const LINEUP_ORDER_VOCABULARY = ["source", "set_time", "unknown"] as const;
 
 /** Whether `value` is exactly one of the accepted lineup orders. */
 export function isValidLineupOrder(value: string): boolean {
@@ -34,10 +36,10 @@ export function isValidLineupOrder(value: string): boolean {
 /**
  * The position to send for the act at `index` in the input's artists array.
  *
- * With `lineup_order: "source"` the array IS the source's order, so an act
+ * With `lineup_order` "source" or "set_time" the array IS that order, so an act
  * with no explicit position takes its index. Otherwise only an explicit
- * position is sent; without one the API puts the act after the current last
- * act when the festival's stored order is "source", and at 0 otherwise.
+ * position is sent; without one the API puts the act at 0 when the festival's
+ * stored order is "unknown", and after the current last act otherwise.
  */
 export function lineupPosition(
   lineupOrder: string | undefined,
@@ -45,7 +47,7 @@ export function lineupPosition(
   index: number,
 ): number | undefined {
   if (explicitPosition !== undefined) return explicitPosition;
-  return lineupOrder === "source" ? index : undefined;
+  return lineupOrder === "source" || lineupOrder === "set_time" ? index : undefined;
 }
 
 /**

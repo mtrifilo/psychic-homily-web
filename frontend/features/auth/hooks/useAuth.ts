@@ -1208,8 +1208,14 @@ interface DeleteAccountResponse {
   request_id?: string
 }
 
-// Get deletion summary query
-export const useDeletionSummary = () => {
+/**
+ * What deleting the account would affect. Always stale, so that enabling it
+ * asks the server again, or joins a request already in flight: a person
+ * deciding whether to delete must not be answered from the cache alone. It
+ * asks only when enabled, not on reconnect, so a summary being read is not
+ * replaced by a failed refresh.
+ */
+export const useDeletionSummary = ({ enabled }: { enabled: boolean }) => {
   return useQuery({
     queryKey: ['auth', 'deletion-summary'],
     queryFn: async (): Promise<DeletionSummaryResponse> => {
@@ -1236,7 +1242,9 @@ export const useDeletionSummary = () => {
 
       return response
     },
-    enabled: false, // Only fetch when explicitly called
+    enabled,
+    staleTime: 0,
+    refetchOnReconnect: false,
   })
 }
 

@@ -42,6 +42,10 @@
  * visitor's, so this scrub is load-bearing. The SDK's name-fragment redaction
  * covers the span attribute but not `request.headers`.
  *
+ * `x-server-read-secret` carries SERVER_READ_SECRET, which exempts a read from
+ * the backend's rate limits. This app sends it to the backend and never reads
+ * it from a visitor, so it is listed in case a request ever arrives with it.
+ *
  * `cookie` carries the session token (`auth_token`) of every signed-in
  * visitor, and on a protected deployment the cookie Vercel sets in exchange
  * for the bypass secret.
@@ -68,15 +72,16 @@ interface ScrubbableEvent {
 const FILTERED = '[Filtered]'
 
 // Literals, not imports: this module stays import-free for the edge bundle.
-// sentry-scrub.test.ts pins the two names defined elsewhere in this repo, the
-// revalidate secret header and the sitemap monitor's key header, to their
-// constants.
+// sentry-scrub.test.ts pins the names defined elsewhere in this repo (the
+// revalidate secret header, the sitemap monitor's key header and the server
+// read secret header) to their constants.
 const SECRET_HEADERS = new Set(
   [
     'x-internal-secret',
     'authorization',
     'x-vercel-protection-bypass',
     'x-sitemap-monitor-key',
+    'x-server-read-secret',
     'cookie',
   ].map(normalizeKey)
 )

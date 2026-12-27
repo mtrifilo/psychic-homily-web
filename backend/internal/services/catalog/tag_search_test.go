@@ -154,6 +154,30 @@ func (suite *TagServiceIntegrationTestSuite) TestTagSearch_AliasCreditAgreesWith
 	suite.Assert().Empty(results)
 }
 
+// An alias that is the query is credited although the name contains the query,
+// but not when the name is the query too, and a looser alias never is.
+func (suite *TagServiceIntegrationTestSuite) TestTagSearch_ExactAliasCreditedBesideNameMatch() {
+	for name, alias := range map[string]string{
+		"electronic": "electro",
+		"shoe-gaze":  "shoegaze",
+		"noise rock": "noise rock music",
+	} {
+		_, err := suite.tagService.CreateAlias(suite.createTag(name, "genre").ID, alias)
+		suite.Require().NoError(err)
+	}
+	for query, want := range map[string]string{
+		"electro":  "electro",
+		"electron": "",
+		"shoegaze": "",
+		"noise":    "",
+	} {
+		results, err := suite.tagService.SearchTags(query, 10, "")
+		suite.Require().NoError(err, query)
+		suite.Require().Len(results, 1, query)
+		suite.Assert().Equal(want, results[0].MatchedAlias, query)
+	}
+}
+
 // Closeness outranks use, and use still orders tags of equal closeness.
 func (suite *TagServiceIntegrationTestSuite) TestTagSearch_ExactMatchFirst() {
 	user := suite.createTestUser("search-order")
