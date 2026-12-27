@@ -520,8 +520,8 @@ function RecenteringGraph({
   // Resolve slug → id. Three sources, in priority order:
   //   1. Original artist (always known) — no fetch
   //   2. slugToIdCache populated by clicks — no fetch
-  //   3. useArtist({ artistId: slug }): the query cache keeps the answer,
-  //      so returning to the slug resolves at once
+  //   3. useArtist({ artistId: slug }): no fetch while the query
+  //      cache still holds the answer
   const cachedId = slugToIdCache[centerSlug]
   const needsResolve = !isOriginalCenter && cachedId === undefined
   const { data: resolvedArtist, isLoading: resolvingArtist } = useArtist({
@@ -893,10 +893,9 @@ function RecenteringGraph({
   // Browser back/forward moves the URL without a click handler, so trim the
   // trail to it: the page artist clears the trail, and an artist already in the
   // trail drops itself and everything after it. This has to stay an effect. The
-  // trail lives in the dialog so it outlives a close, a child cannot set its
-  // parent's state while rendering, and the dialog cannot read the search params
-  // itself: it is always mounted, so that would take the statically rendered
-  // artist page out of its HTML.
+  // router keeps a page the reader left rendering, hidden, with the address of
+  // the page in front of it. Effects do not run while hidden; trimming during
+  // render would read that address as the page artist and lose the trail.
   useEffect(() => {
     setTrail(prev => {
       if (isOriginalCenter) return prev.length > 0 ? resetTrail() : prev

@@ -827,11 +827,16 @@ export function ArtistGraphVisualization({
 
   // Release the selection when it can no longer resolve to panel data;
   // otherwise data that drops the pair and later brings it back would reopen a
-  // panel nobody asked for. Adjusted during render: closing clears the pair, so
-  // the next pass does not come back here.
-  if (connectionInspect.pair && !connectionPanelData) {
-    connectionInspect.close()
-  }
+  // panel nobody asked for. This has to stay an effect. The router keeps a page
+  // the reader left rendering, hidden, with the address of the page in front of
+  // it, so a re-centered graph falls back to the page artist there. Effects do
+  // not run while hidden, so the open panel is still there on the way back;
+  // closing during render would lose it.
+  useEffect(() => {
+    if (connectionInspect.pair && !connectionPanelData) {
+      connectionInspect.close()
+    }
+  }, [connectionInspect, connectionPanelData])
 
   // Anchor the tooltip on the NODE (onNodeHover carries no MouseEvent) via the
   // shared nodeTooltipPlacement helper — see its doc-comment for the

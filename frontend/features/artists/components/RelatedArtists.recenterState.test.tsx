@@ -1,15 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { useSyncExternalStore } from 'react'
+import { Activity, createContext, use, useSyncExternalStore } from 'react'
 import { act, screen, waitFor, within } from '@testing-library/react'
-import { QueryClient } from '@tanstack/react-query'
 import { renderWithProviders } from '@/test/utils'
-import { defaultQueryOptions } from '@/lib/queryClient'
+import { clientWithAppDefaults, deferred } from '@/test/inflightOrdering'
 import type { ArtistGraph, ArtistGraphNode } from '../types'
 
 // The state the graph dialog keeps while the center moves: the breadcrumb
 // trail, the resolved slugs and the spoken announcement. The router is an
 // in-memory history and the queries are the real ones over a hand-settled API,
 // so back, forward, late answers and reopening behave as they do on the page.
+// As in the app, the search params reach the page through a context, so a page
+// the router keeps hidden renders with the address of the page in front of it.
 
 const nav = vi.hoisted(() => {
   let entries: string[] = ['']
@@ -39,11 +40,11 @@ const nav = vi.hoisted(() => {
     search: () => entries[index],
   }
 })
+const AddressContext = createContext('')
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: nav.push, replace: nav.push }),
   usePathname: () => '/artists/a1',
-  useSearchParams: () =>
-    new URLSearchParams(useSyncExternalStore(nav.subscribe, nav.search)),
+  useSearchParams: () => new URLSearchParams(use(AddressContext)),
 }))
 
 const api = vi.hoisted(() => ({
@@ -104,30 +105,37 @@ function graphOf(centerId: number): ArtistGraph {
 
 /** Hold one path's answer; the returned function lets it through. */
 function hold(path: string) {
-  let release!: () => void
-  api.held.set(path, new Promise<void>(resolve => { release = resolve }))
-  return () => act(async () => release())
+  const { promise, resolve } = deferred<void>()
+  api.held.set(path, promise)
+  return () => act(async () => resolve())
 }
 
-const dialog = (open: boolean) => (
-  <ArtistGraphDialog
-    artistId={1}
-    artistSlug="a1"
-    artistName="Artist 1"
-    open={open}
-    onOpenChange={() => {}}
-  />
-)
+function Page({ open, hidden = false }: { open: boolean; hidden?: boolean }) {
+  return (
+    <AddressContext value={useSyncExternalStore(nav.subscribe, nav.search)}>
+      <Activity mode={hidden ? 'hidden' : 'visible'}>
+        <ArtistGraphDialog
+          artistId={1}
+          artistSlug="a1"
+          artistName="Artist 1"
+          open={open}
+          onOpenChange={() => {}}
+        />
+      </Activity>
+    </AddressContext>
+  )
+}
 
 function openDialog(search = '') {
   nav.reset(search)
   // The app's own cache times: a visited slug is only free to return to
   // because its answer outlives the visit.
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { ...defaultQueryOptions.queries, retry: false } },
-  })
-  const view = renderWithProviders(dialog(true), { queryClient })
-  return { setOpen: (open: boolean) => view.rerender(dialog(open)) }
+  const queryClient = clientWithAppDefaults()
+  const view = renderWithProviders(<Page open />, { queryClient })
+  return {
+    setOpen: (open: boolean) => view.rerender(<Page open={open} />),
+    setHidden: (hidden: boolean) => view.rerender(<Page open hidden={hidden} />),
+  }
 }
 
 const centeredOn = (id: number) =>
@@ -213,6 +221,22 @@ describe('graph dialog breadcrumb trail', () => {
     setOpen(false)
     act(() => nav.go(-1))
     setOpen(true)
+    await centeredOn(3)
+    expect(chips()).toEqual(['Artist 1', 'Artist 2'])
+  })
+})
+
+describe('graph dialog on a page the reader left and came back to', () => {
+  it('keeps the trail', async () => {
+    const { setHidden } = openDialog()
+    await centeredOn(1)
+    await recenter(2)
+    await recenter(3)
+
+    setHidden(true)
+    act(() => nav.push('/artists/a9'))
+    act(() => nav.go(-1))
+    setHidden(false)
     await centeredOn(3)
     expect(chips()).toEqual(['Artist 1', 'Artist 2'])
   })

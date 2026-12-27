@@ -1,3 +1,4 @@
+import { Activity } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, screen } from '@testing-library/react'
 import { renderWithProviders } from '@/test/utils'
@@ -474,6 +475,20 @@ describe('ArtistGraphVisualization: inspected pair across data changes', () => {
     expect(panel()).not.toBeInTheDocument()
     rerender(viz(graphData))
     expect(panel()).not.toBeInTheDocument()
+  })
+
+  // A page the router keeps hidden renders with the address of the page in
+  // front of it, so its graph falls back to the page artist until the return.
+  it('is still open after the page was left and came back', () => {
+    const page = (mode: 'visible' | 'hidden', data: ArtistGraph) => (
+      <Activity mode={mode}>{viz(data)}</Activity>
+    )
+    const { rerender } = renderWithProviders(page('visible', graphData))
+    openPanel()
+    rerender(page('hidden', graphData))
+    rerender(page('hidden', graphData2))
+    rerender(page('visible', graphData))
+    expect(panel()).toBeInTheDocument()
   })
 
   it('stays open through a refetch that keeps the pair and through a filter change', () => {
