@@ -155,7 +155,7 @@ func (s *TagService) SetTagParent(tagID uint, parentID *uint, actorUserID uint) 
 		return apperrors.ErrTagHierarchyNotGenre(tag.Name, tag.Category)
 	}
 
-	if err := s.validateTagParent(&tag, parentID); err != nil {
+	if err := validateTagParent(s.db, &tag, parentID); err != nil {
 		return err
 	}
 
@@ -194,7 +194,7 @@ func (s *TagService) SetTagParent(tagID uint, parentID *uint, actorUserID uint) 
 // Callers routing through UpdateTag want to preserve the historical behavior
 // of not rejecting hierarchy writes on non-genre tags that already have a
 // parent_id — but they SHOULD reject setting a new one. See UpdateTag.
-func (s *TagService) validateTagParent(tag *catalogm.Tag, parentID *uint) error {
+func validateTagParent(db *gorm.DB, tag *catalogm.Tag, parentID *uint) error {
 	if parentID == nil {
 		return nil
 	}
@@ -203,7 +203,7 @@ func (s *TagService) validateTagParent(tag *catalogm.Tag, parentID *uint) error 
 	}
 
 	var parent catalogm.Tag
-	if err := s.db.First(&parent, *parentID).Error; err != nil {
+	if err := db.First(&parent, *parentID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return apperrors.ErrTagNotFound(*parentID)
 		}
@@ -234,7 +234,7 @@ func (s *TagService) validateTagParent(tag *catalogm.Tag, parentID *uint) error 
 		seen[*cursor] = struct{}{}
 
 		var anc catalogm.Tag
-		if err := s.db.First(&anc, *cursor).Error; err != nil {
+		if err := db.First(&anc, *cursor).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil
 			}
