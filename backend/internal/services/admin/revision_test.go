@@ -178,7 +178,7 @@ func (s *RevisionServiceIntegrationTestSuite) TestRecordRevision_Success() {
 	s.Require().NoError(err)
 	s.Equal("venue", revision.EntityType)
 	s.Equal(uint(42), revision.EntityID)
-	s.Equal(user.ID, revision.UserID)
+	s.Equal(&user.ID, revision.UserID)
 	s.Require().NotNil(revision.Summary)
 	s.Equal("Updated venue info", *revision.Summary)
 	s.Require().NotNil(revision.FieldChanges)
@@ -392,7 +392,7 @@ func (s *RevisionServiceIntegrationTestSuite) TestGetUserRevisions_Success() {
 
 	// All revisions belong to user1
 	for _, r := range revisions {
-		s.Equal(user1.ID, r.UserID)
+		s.Equal(&user1.ID, r.UserID)
 	}
 
 	// Get user2's revisions
@@ -479,7 +479,7 @@ func (s *RevisionServiceIntegrationTestSuite) TestRollback_Success() {
 	s.Len(allRevisions, 2) // original + rollback
 
 	rollbackRevision := allRevisions[0]
-	s.Equal(adminUser.ID, rollbackRevision.UserID)
+	s.Equal(&adminUser.ID, rollbackRevision.UserID)
 	s.Require().NotNil(rollbackRevision.Summary)
 	s.Contains(*rollbackRevision.Summary, "Rollback of revision #")
 
@@ -1624,4 +1624,24 @@ func (s *RevisionServiceIntegrationTestSuite) TestApplyPrivacyRedaction_AdminTie
 	s.Contains(string(*revisions[0].FieldChanges), secretAddress)
 	s.Require().NotNil(revisions[0].Summary)
 	s.Equal(leakySummary, *revisions[0].Summary)
+}
+
+// A closed account's edits are not listed under it, as its profile is not
+// served, except to an admin. Recovery brings the listing back.
+func (s *RevisionServiceIntegrationTestSuite) TestGetUserRevisions_ClosedAccount() {
+	user := s.createTestUser()
+	changes := []adminm.FieldChange{{Field: "name", OldValue: "a", NewValue: "b"}}
+	s.Require().NoError(s.svc.RecordRevision("artist", 1, user.ID, changes, ""))
+
+	testutil.SoftDeleteAccount(s.T(), s.db, user.ID)
+	_, _, err := s.svc.GetUserRevisions(user.ID, 10, 0, viewerPublic)
+	s.ErrorIs(err, contracts.ErrRevisionEntityHidden)
+	_, total, err := s.svc.GetUserRevisions(user.ID, 10, 0, contracts.RevisionViewer{IsAdmin: true})
+	s.Require().NoError(err)
+	s.Equal(int64(1), total)
+
+	testutil.ReopenAccount(s.T(), s.db, user.ID)
+	_, total, err = s.svc.GetUserRevisions(user.ID, 10, 0, viewerPublic)
+	s.Require().NoError(err)
+	s.Equal(int64(1), total)
 }

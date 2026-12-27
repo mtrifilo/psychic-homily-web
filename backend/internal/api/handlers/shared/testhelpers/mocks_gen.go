@@ -3266,27 +3266,29 @@ func (m *MockRequestService) CreateRequest(userID uint, title string, descriptio
 		Description: &desc,
 		EntityType:  entityType,
 		Status:      communitym.RequestStatusPending,
-		RequesterID: userID,
+		RequesterID: &userID,
 	}, nil
 }
 func (m *MockRequestService) GetRequest(requestID uint) (*communitym.Request, error) {
 	if m.GetRequestFn != nil {
 		return m.GetRequestFn(requestID)
 	}
+	requesterID := uint(1)
 	return &communitym.Request{
 		ID:          requestID,
 		Title:       "Test Request",
 		EntityType:  "artist",
 		Status:      communitym.RequestStatusPending,
-		RequesterID: 1,
+		RequesterID: &requesterID,
 	}, nil
 }
 func (m *MockRequestService) ListRequests(status string, entityType string, sortBy string, limit int, offset int) ([]communitym.Request, int64, error) {
 	if m.ListRequestsFn != nil {
 		return m.ListRequestsFn(status, entityType, sortBy, limit, offset)
 	}
+	requesterID := uint(1)
 	return []communitym.Request{
-		{ID: 1, Title: "Request 1", EntityType: "artist", Status: communitym.RequestStatusPending, RequesterID: 1},
+		{ID: 1, Title: "Request 1", EntityType: "artist", Status: communitym.RequestStatusPending, RequesterID: &requesterID},
 	}, 1, nil
 }
 func (m *MockRequestService) UpdateRequest(requestID uint, userID uint, title *string, description *string) (*communitym.Request, error) {
@@ -3294,7 +3296,7 @@ func (m *MockRequestService) UpdateRequest(requestID uint, userID uint, title *s
 		return m.UpdateRequestFn(requestID, userID, title, description)
 	}
 	t := "Updated"
-	return &communitym.Request{ID: requestID, Title: t, EntityType: "artist", Status: communitym.RequestStatusPending, RequesterID: userID}, nil
+	return &communitym.Request{ID: requestID, Title: t, EntityType: "artist", Status: communitym.RequestStatusPending, RequesterID: &userID}, nil
 }
 func (m *MockRequestService) DeleteRequest(requestID uint, userID uint, isAdmin bool) error {
 	if m.DeleteRequestFn != nil {

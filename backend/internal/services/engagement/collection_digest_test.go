@@ -33,6 +33,7 @@ import (
 func TestDigestDisplayName(t *testing.T) {
 	adder := func(u *authm.User) *authm.User {
 		u.ID = 1
+		u.IsActive = true
 		return u
 	}
 

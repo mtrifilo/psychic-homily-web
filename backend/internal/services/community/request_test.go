@@ -137,7 +137,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestCreateRequest_Success() {
 	suite.Assert().Equal("They play shows frequently", *request.Description)
 	suite.Assert().Equal("artist", request.EntityType)
 	suite.Assert().Equal(communitym.RequestStatusPending, request.Status)
-	suite.Assert().Equal(user.ID, request.RequesterID)
+	suite.Assert().Equal(&user.ID, request.RequesterID)
 	suite.Assert().Equal(0, request.VoteScore)
 	suite.Assert().Equal(0, request.Upvotes)
 	suite.Assert().Equal(0, request.Downvotes)

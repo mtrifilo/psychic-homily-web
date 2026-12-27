@@ -466,7 +466,7 @@ func (suite *CommentServiceIntegrationTestSuite) insertComment(userID uint, enti
 		EntityType:      engagementm.CommentEntityType(entityType),
 		EntityID:        entityID,
 		Kind:            engagementm.CommentKindComment,
-		UserID:          userID,
+		UserID:          &userID,
 		ParentID:        parentID,
 		RootID:          rootID,
 		Depth:           depth,
@@ -511,7 +511,7 @@ func (suite *CommentServiceIntegrationTestSuite) TestCreateComment_TopLevel_Arti
 	suite.Equal("artist", comment.EntityType)
 	suite.Equal(artistID, comment.EntityID)
 	suite.Equal("comment", comment.Kind)
-	suite.Equal(user.ID, comment.UserID)
+	suite.Equal(&user.ID, comment.UserID)
 	suite.Equal("Great artist!", comment.Body)
 	suite.Contains(comment.BodyHTML, "Great artist!")
 	suite.Equal("visible", comment.Visibility)
@@ -919,7 +919,7 @@ func (suite *CommentServiceIntegrationTestSuite) TestListComments_FilterByKind()
 		EntityType:      engagementm.CommentEntityShow,
 		EntityID:        showID,
 		Kind:            engagementm.CommentKindFieldNote,
-		UserID:          user.ID,
+		UserID:          &user.ID,
 		Body:            "Field note content",
 		BodyHTML:        "<p>Field note content</p>",
 		Visibility:      engagementm.CommentVisibilityVisible,
@@ -952,7 +952,7 @@ func (suite *CommentServiceIntegrationTestSuite) TestListComments_DefaultKindExc
 		EntityType:      engagementm.CommentEntityShow,
 		EntityID:        showID,
 		Kind:            engagementm.CommentKindFieldNote,
-		UserID:          user.ID,
+		UserID:          &user.ID,
 		Body:            "Field note body",
 		BodyHTML:        "<p>Field note body</p>",
 		Visibility:      engagementm.CommentVisibilityVisible,
@@ -2107,7 +2107,7 @@ func (suite *CommentServiceIntegrationTestSuite) insertFieldNote(
 		EntityType:      engagementm.CommentEntityShow,
 		EntityID:        showID,
 		Kind:            engagementm.CommentKindFieldNote,
-		UserID:          userID,
+		UserID:          &userID,
 		Body:            body,
 		BodyHTML:        "<p>" + body + "</p>",
 		Visibility:      visibility,
@@ -2455,4 +2455,59 @@ func (suite *CommentServiceIntegrationTestSuite) TestThreadKind() {
 	_, found, err := suite.commentService.ThreadKind(reply.ID + 1000)
 	suite.Require().NoError(err)
 	suite.False(found)
+}
+
+// A closed author is "[deleted]" with no id and no username, in every read of
+// the comment and of its edit history, and is named again once the account is
+// recovered. A purged author stays "[deleted]" and the comment stays.
+func (suite *CommentServiceIntegrationTestSuite) TestCommentAuthor_ClosedRecoveredPurged() {
+	author := suite.createTestUser()
+	reader := suite.createTestUser()
+	admin := suite.createTestAdmin() // edit history is served to the author and to admins
+	artistID := suite.createTestArtist("Closed Author Band")
+	comment := suite.insertComment(author.ID, "artist", artistID, "still here", nil, nil, 0)
+	suite.Require().NoError(suite.db.Create(&engagementm.CommentEdit{
+		CommentID: comment.ID, OldBody: "before", EditorUserID: &author.ID, EditedAt: time.Now(),
+	}).Error)
+
+	check := func(wantID *uint, wantName string, wantUsername *string) {
+		got, err := suite.commentService.GetComment(comment.ID)
+		suite.Require().NoError(err)
+		list, err := suite.commentService.ListCommentsForEntity("artist", artistID, contracts.CommentListFilters{})
+		suite.Require().NoError(err)
+		suite.Require().Len(list.Comments, 1)
+		thread, err := suite.commentService.GetThread(comment.ID)
+		suite.Require().NoError(err)
+		suite.Require().Len(thread, 1)
+		for _, c := range []*contracts.CommentResponse{got, list.Comments[0], thread[0]} {
+			suite.Equal(wantID, c.UserID)
+			suite.Equal(wantName, c.AuthorName)
+			suite.Equal(wantUsername, c.AuthorUsername)
+			suite.Equal("still here", c.Body)
+		}
+
+		history, err := suite.commentService.GetCommentEditHistory(admin.ID, comment.ID)
+		suite.Require().NoError(err)
+		suite.Require().Len(history.Edits, 1)
+		suite.Equal(wantID, history.Edits[0].EditorUserID)
+		suite.Equal(wantName, history.Edits[0].EditorName)
+	}
+
+	check(&author.ID, *author.Username, author.Username)
+	testutil.SoftDeleteAccount(suite.T(), suite.db, author.ID)
+	check(nil, "[deleted]", nil)
+	testutil.ReopenAccount(suite.T(), suite.db, author.ID)
+	check(&author.ID, *author.Username, author.Username)
+
+	suite.Require().NoError(suite.db.Exec(`DELETE FROM users WHERE id = ?`, author.ID).Error)
+	check(nil, "[deleted]", nil)
+
+	// Nobody owns the comment now, and nobody can follow its author.
+	_, err := suite.commentService.UpdateComment(reader.ID, comment.ID, &contracts.UpdateCommentRequest{Body: "mine"})
+	suite.Error(err)
+	suite.Require().NoError(suite.db.Model(comment).Update("reply_permission", engagementm.ReplyPermissionFollowers).Error)
+	_, err = suite.commentService.CreateComment(reader.ID, &contracts.CreateCommentRequest{
+		EntityType: "artist", EntityID: artistID, Body: "reply", ParentID: &comment.ID,
+	})
+	suite.Error(err)
 }

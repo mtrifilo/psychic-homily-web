@@ -156,7 +156,7 @@ func (s *AutoPromotionEmailTestSuite) createApprovedEdit(userID uint, entityType
 	edit := &adminm.PendingEntityEdit{
 		EntityType:   entityType,
 		EntityID:     entityID,
-		SubmittedBy:  userID,
+		SubmittedBy:  &userID,
 		FieldChanges: raw,
 		Summary:      "test edit",
 		Status:       adminm.PendingEditStatusApproved,
@@ -170,7 +170,7 @@ func (s *AutoPromotionEmailTestSuite) createRejectedEditWithTime(userID uint, en
 	edit := &adminm.PendingEntityEdit{
 		EntityType:   entityType,
 		EntityID:     entityID,
-		SubmittedBy:  userID,
+		SubmittedBy:  &userID,
 		FieldChanges: raw,
 		Summary:      "test edit",
 		Status:       adminm.PendingEditStatusRejected,

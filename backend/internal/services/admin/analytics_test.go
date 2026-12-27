@@ -176,7 +176,7 @@ func (suite *AnalyticsServiceIntegrationTestSuite) createEntityTag(tagID, entity
 		TagID:         tagID,
 		EntityType:    entityType,
 		EntityID:      entityID,
-		AddedByUserID: userID,
+		AddedByUserID: &userID,
 	}
 	err := suite.db.Create(et).Error
 	suite.Require().NoError(err)
@@ -230,7 +230,7 @@ func (suite *AnalyticsServiceIntegrationTestSuite) createCollectionItem(collecti
 
 func (suite *AnalyticsServiceIntegrationTestSuite) createRequest(userID uint, title string) *communitym.Request {
 	r := &communitym.Request{
-		RequesterID: userID,
+		RequesterID: &userID,
 		Title:       title,
 		EntityType:  "artist",
 		Status:      "pending",
@@ -256,7 +256,7 @@ func (suite *AnalyticsServiceIntegrationTestSuite) createRevision(userID uint, e
 	r := &adminm.Revision{
 		EntityType:   entityType,
 		EntityID:     entityID,
-		UserID:       userID,
+		UserID:       &userID,
 		Summary:      &summary,
 		FieldChanges: &changes,
 	}

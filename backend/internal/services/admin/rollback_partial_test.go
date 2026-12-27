@@ -195,7 +195,7 @@ func (s *RevisionServiceIntegrationTestSuite) TestRollback_CollapsesARepeatedFie
 	raw := json.RawMessage(`[{"field":"description","old_value":"first","new_value":"live"},` +
 		`{"field":"description","old_value":"second","new_value":"live"}]`)
 	revision := &adminm.Revision{
-		EntityType: "artist", EntityID: artist.ID, UserID: admin.ID, FieldChanges: &raw,
+		EntityType: "artist", EntityID: artist.ID, UserID: &admin.ID, FieldChanges: &raw,
 	}
 	s.Require().NoError(s.db.Create(revision).Error)
 	s.Require().NoError(s.db.Table("artists").Where("id = ?", artist.ID).
@@ -225,7 +225,7 @@ func (s *RevisionServiceIntegrationTestSuite) TestRollback_RefusesARevisionWithN
 
 	raw := json.RawMessage(`[]`)
 	revision := &adminm.Revision{
-		EntityType: "artist", EntityID: artist.ID, UserID: admin.ID, FieldChanges: &raw,
+		EntityType: "artist", EntityID: artist.ID, UserID: &admin.ID, FieldChanges: &raw,
 	}
 	s.Require().NoError(s.db.Create(revision).Error)
 

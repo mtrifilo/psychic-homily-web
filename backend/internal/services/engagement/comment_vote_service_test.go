@@ -68,7 +68,7 @@ func (suite *CommentVoteServiceIntegrationTestSuite) createTestComment(userID ui
 		Kind:       engagementm.CommentKindComment,
 		EntityType: "show",
 		EntityID:   1,
-		UserID:     userID,
+		UserID:     &userID,
 		Body:       "Test comment",
 		Visibility: engagementm.CommentVisibilityVisible,
 	}

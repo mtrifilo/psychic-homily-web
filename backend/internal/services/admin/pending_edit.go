@@ -139,7 +139,7 @@ func (s *PendingEditService) CreatePendingEdit(req *contracts.CreatePendingEditR
 	edit := &adminm.PendingEntityEdit{
 		EntityType:   req.EntityType,
 		EntityID:     req.EntityID,
-		SubmittedBy:  req.UserID,
+		SubmittedBy:  &req.UserID,
 		FieldChanges: &raw,
 		Summary:      req.Summary,
 		Status:       adminm.PendingEditStatusPending,
@@ -788,7 +788,7 @@ func (s *PendingEditService) ApprovePendingEdit(ctx context.Context, editID uint
 			"edit_id", edit.ID,
 			"entity_type", edit.EntityType,
 			"entity_id", edit.EntityID,
-			"submitted_by", edit.SubmittedBy,
+			"submitted_by", shared.UserIDOrZero(edit.SubmittedBy),
 			"reviewer_id", reviewerID,
 			"rejected_fields", rejectedFields,
 		)
@@ -856,7 +856,7 @@ func (s *PendingEditService) ApprovePendingEdit(ctx context.Context, editID uint
 			"edit_id", edit.ID,
 			"entity_type", edit.EntityType,
 			"entity_id", edit.EntityID,
-			"submitted_by", edit.SubmittedBy,
+			"submitted_by", shared.UserIDOrZero(edit.SubmittedBy),
 			"reviewer_id", reviewerID,
 			"error", err.Error(),
 		)
@@ -874,7 +874,7 @@ func (s *PendingEditService) ApprovePendingEdit(ctx context.Context, editID uint
 			"edit_id", edit.ID,
 			"entity_type", edit.EntityType,
 			"entity_id", edit.EntityID,
-			"submitted_by", edit.SubmittedBy,
+			"submitted_by", shared.UserIDOrZero(edit.SubmittedBy),
 			"reviewer_id", reviewerID,
 			"error", err.Error(),
 		)
@@ -902,7 +902,7 @@ func (s *PendingEditService) ApprovePendingEdit(ctx context.Context, editID uint
 			"edit_id", edit.ID,
 			"entity_type", edit.EntityType,
 			"entity_id", edit.EntityID,
-			"submitted_by", edit.SubmittedBy,
+			"submitted_by", shared.UserIDOrZero(edit.SubmittedBy),
 			"reviewer_id", reviewerID,
 			"error", err.Error(),
 		)
@@ -1014,7 +1014,7 @@ func (s *PendingEditService) ApprovePendingEdit(ctx context.Context, editID uint
 
 	// Record revision (fire-and-forget — don't fail the approval if this errors)
 	if s.revisionService != nil {
-		_ = s.revisionService.RecordRevision(edit.EntityType, edit.EntityID, edit.SubmittedBy, changes, edit.Summary)
+		_ = s.revisionService.RecordRevision(edit.EntityType, edit.EntityID, shared.UserIDOrZero(edit.SubmittedBy), changes, edit.Summary)
 	}
 
 	// Send approval notification email (fire-and-forget)
@@ -1081,7 +1081,7 @@ func (s *PendingEditService) CancelPendingEdit(editID uint, userID uint) error {
 		return apperrors.ErrPendingEditInternal(fmt.Errorf("failed to get pending edit: %w", err))
 	}
 
-	if edit.SubmittedBy != userID {
+	if !shared.IsSameUser(edit.SubmittedBy, userID) {
 		return apperrors.ErrPendingEditNotSubmitter()
 	}
 
@@ -1136,7 +1136,9 @@ func (s *PendingEditService) toResponse(edit *adminm.PendingEntityEdit) *contrac
 		}
 	}
 
-	if edit.Submitter.ID != 0 {
+	// An unloaded submitter leaves the name empty; one that deleted their
+	// account is named "[deleted]".
+	if edit.Submitter.ID != 0 || edit.SubmittedBy == nil {
 		resp.SubmitterName = shared.ResolveUserName(&edit.Submitter)
 		resp.SubmitterUsername = shared.ResolveUserUsername(&edit.Submitter)
 	}
@@ -1165,10 +1167,14 @@ func (s *PendingEditService) sendApprovalEmail(edit *adminm.PendingEntityEdit) {
 		return
 	}
 
-	// Look up submitter
+	// A submitter who deleted their account has no address. The guard also keeps
+	// First from running with a nil key, which would load an arbitrary user.
+	if edit.SubmittedBy == nil {
+		return
+	}
 	var user authm.User
-	if err := s.db.First(&user, edit.SubmittedBy).Error; err != nil {
-		log.Printf("sendApprovalEmail: failed to look up submitter %d: %v", edit.SubmittedBy, err)
+	if err := s.db.First(&user, *edit.SubmittedBy).Error; err != nil {
+		log.Printf("sendApprovalEmail: failed to look up submitter %d: %v", *edit.SubmittedBy, err)
 		return
 	}
 	if user.Email == nil || *user.Email == "" {
@@ -1195,10 +1201,14 @@ func (s *PendingEditService) sendRejectionEmail(edit *adminm.PendingEntityEdit, 
 		return
 	}
 
-	// Look up submitter
+	// A submitter who deleted their account has no address. The guard also keeps
+	// First from running with a nil key, which would load an arbitrary user.
+	if edit.SubmittedBy == nil {
+		return
+	}
 	var user authm.User
-	if err := s.db.First(&user, edit.SubmittedBy).Error; err != nil {
-		log.Printf("sendRejectionEmail: failed to look up submitter %d: %v", edit.SubmittedBy, err)
+	if err := s.db.First(&user, *edit.SubmittedBy).Error; err != nil {
+		log.Printf("sendRejectionEmail: failed to look up submitter %d: %v", *edit.SubmittedBy, err)
 		return
 	}
 	if user.Email == nil || *user.Email == "" {

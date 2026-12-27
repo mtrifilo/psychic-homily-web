@@ -1245,6 +1245,44 @@ describe('EntityTagList tag pill attribution hover card', () => {
     expect(card).not.toHaveTextContent(/Added by/i)
   })
 
+  // A null user id is a person who closed or deleted their account, not a
+  // system-seeded tag.
+  it('renders "Added by [deleted]", unlinked, when the person is gone', async () => {
+    currentMockTags = {
+      tags: [
+        {
+          tag_id: 51,
+          name: 'orphan-tag',
+          slug: 'orphan-tag',
+          category: 'genre',
+          is_official: false,
+          upvotes: 0,
+          downvotes: 0,
+          wilson_score: 0,
+          user_vote: 0,
+          added_by_username: null,
+          added_by_user_id: null,
+          added_at: new Date().toISOString(),
+        },
+      ],
+    }
+
+    const user = userEvent.setup()
+    renderWithProviders(
+      <EntityTagList entityType="artist" entityId={1} isAuthenticated={false} />
+    )
+
+    await user.click(
+      within(desktopRow()).getByRole('group', { name: /orphan-tag tag details/i })
+    )
+
+    const card = await screen.findByTestId('tag-attribution-card-51')
+    const attribution = within(card).getByTestId('tag-pill-attribution')
+    expect(attribution).toHaveTextContent('Added by [deleted]')
+    expect(within(attribution).queryByRole('link')).toBeNull()
+    expect(card).not.toHaveTextContent(/system seed/i)
+  })
+
   it('renders relative time alongside the username when added_at is present', async () => {
     const recent = new Date(Date.now() - 5 * 60 * 1000).toISOString()
     currentMockTags = {

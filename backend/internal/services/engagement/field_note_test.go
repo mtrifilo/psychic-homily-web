@@ -265,7 +265,7 @@ func (suite *FieldNoteIntegrationTestSuite) insertFieldNote(userID, showID uint,
 		EntityType:      engagementm.CommentEntityShow,
 		EntityID:        showID,
 		Kind:            engagementm.CommentKindFieldNote,
-		UserID:          userID,
+		UserID:          &userID,
 		Body:            body,
 		BodyHTML:        bodyHTML,
 		Visibility:      engagementm.CommentVisibilityVisible,
@@ -312,7 +312,7 @@ func (suite *FieldNoteIntegrationTestSuite) TestCreateFieldNote_AllFields() {
 	suite.Equal("show", fieldNote.EntityType)
 	suite.Equal(showID, fieldNote.EntityID)
 	suite.Equal("field_note", fieldNote.Kind)
-	suite.Equal(user.ID, fieldNote.UserID)
+	suite.Equal(&user.ID, fieldNote.UserID)
 	suite.Contains(fieldNote.BodyHTML, "<strong>")
 	suite.Equal("visible", fieldNote.Visibility)
 	suite.Equal(0, fieldNote.Depth)
@@ -524,7 +524,7 @@ func (suite *FieldNoteIntegrationTestSuite) TestListFieldNotesForShow_OnlyFieldN
 		EntityType:      engagementm.CommentEntityShow,
 		EntityID:        showID,
 		Kind:            engagementm.CommentKindComment,
-		UserID:          user.ID,
+		UserID:          &user.ID,
 		Body:            "Regular comment",
 		BodyHTML:        bodyHTML,
 		Visibility:      engagementm.CommentVisibilityVisible,
@@ -558,7 +558,7 @@ func (suite *FieldNoteIntegrationTestSuite) TestListFieldNotesForShow_ExcludesHi
 		EntityType:      engagementm.CommentEntityShow,
 		EntityID:        showID,
 		Kind:            engagementm.CommentKindFieldNote,
-		UserID:          user.ID,
+		UserID:          &user.ID,
 		Body:            "Hidden note",
 		BodyHTML:        bodyHTML,
 		Visibility:      engagementm.CommentVisibilityHiddenByMod,

@@ -11,9 +11,8 @@ import (
 )
 
 // This file holds the PUBLIC narrowing of the canonical resolution chain in
-// user_resolver.go. Two rules, decided by the owner on 2026-08-29 (PSY-1866,
-// generalised by PSY-1940) and binding on every surface a logged-out visitor
-// can read:
+// user_resolver.go. Three rules, decided by the owner and binding on every
+// surface a logged-out visitor can read:
 //
 //  1. No public surface renders an email-derived name. ResolveUserName's
 //     last-resort tier returns the local part of the account's email address,
@@ -22,12 +21,16 @@ import (
 //  2. Contribution attribution is FAIL-CLOSED on privacy_settings.contributions.
 //     A surface that names somebody FOR A CONTRIBUTION honours "hidden" by
 //     omitting the credit — see ResolvePublicContributorCredit.
+//  3. A closed account (one authm.User.CanSignIn refuses) is not named or
+//     linked from the moment it closes, and is named again if it is recovered.
+//     The rule is therefore read from the account's current state on every
+//     read; no name is ever copied or blanked in storage.
 //
-// The two rules are separate because their terminals differ, and the
+// Rules 1 and 2 are separate because their terminals differ, and the
 // difference is deliberate. A comment or a curated collection is authored
 // content whose author slot must say SOMETHING, so rule 1 alone applies there
-// and bottoms out at AnonymousUserName. A contribution byline is an optional
-// garnish on somebody else's record, so it can and does disappear entirely.
+// and bottoms out at AnonymousUserName, or at DeletedUserName under rule 3. A
+// contribution byline is an optional garnish on somebody else's record, so it can and does disappear entirely.
 // Do not "unify" them by giving contributor credits an Anonymous terminal:
 // "added Jul 12 by Anonymous" claims a person where the honest reading is that
 // we may not say.
@@ -49,7 +52,11 @@ func HasPublicName(user *authm.User) bool {
 
 // ResolvePublicUserName is ResolveUserName with the email tier removed: a user
 // with no public name tier resolves to AnonymousUserName rather than to the
-// local part of their email address.
+// local part of their email address, and a closed, purged or missing account
+// resolves to DeletedUserName.
+//
+// CALLERS USING A COLUMN-RESTRICTED Select MUST LOAD is_active and deleted_at
+// beside the chain columns. Without is_active every account reads as closed.
 //
 // Use this instead of ResolveUserName in any response an unauthenticated
 // caller can read. ResolveUserName stays correct for admin-only views and for
@@ -64,6 +71,9 @@ func HasPublicName(user *authm.User) bool {
 // render something. Surfaces that can OMIT the name instead should use
 // ResolvePublicContributorCredit, which also applies the privacy gate.
 func ResolvePublicUserName(user *authm.User) string {
+	if user == nil || user.ID == 0 || !user.CanSignIn() {
+		return DeletedUserName
+	}
 	if name := resolvePublicNameTiers(user); name != "" {
 		return name
 	}
@@ -91,7 +101,8 @@ func ResolvePublicUserName(user *authm.User) string {
 // incidental — keep it that way, and keep every OTHER chain column listed.
 //
 // Returns an empty map (not nil) when userIDs is empty so callers can index
-// without nil-check guards. Missing users are absent from the map.
+// without nil-check guards. Every requested id is present: one with no account
+// row resolves to DeletedUserName, as a closed one does.
 func BatchResolvePublicUserNames(db *gorm.DB, userIDs []uint) (map[uint]string, error) {
 	result := make(map[uint]string)
 	if len(userIDs) == 0 {
@@ -99,12 +110,15 @@ func BatchResolvePublicUserNames(db *gorm.DB, userIDs []uint) (map[uint]string, 
 	}
 
 	var users []authm.User
-	if err := db.Select("id, username, display_name, first_name, last_name").
+	if err := db.Select("id, username, display_name, first_name, last_name, is_active, deleted_at").
 		Where("id IN ?", userIDs).
 		Find(&users).Error; err != nil {
 		return nil, err
 	}
 
+	for _, id := range userIDs {
+		result[id] = DeletedUserName
+	}
 	for i := range users {
 		result[users[i].ID] = ResolvePublicUserName(&users[i])
 	}
@@ -137,8 +151,8 @@ func (c PublicContributorCredit) Renderable() bool { return strings.TrimSpace(c.
 // ContributorProfileLink returns the /users/{username} slug to hang a credit on,
 // or nil when there is no profile to link to.
 //
-// Two ways to get nil, and they are the same answer for different reasons: the
-// account has no username, or its profile_visibility is "private".
+// Three ways to get nil, and they are the same answer for different reasons: the
+// account has no username, it is closed, or its profile_visibility is "private".
 //
 // The private case is NOT a privacy grant, and that is why this is a separate
 // function rather than a branch inside ResolvePublicContributorCredit. It is a
@@ -165,8 +179,9 @@ func ContributorProfileLink(user *authm.User) *string {
 // author attribution (PSY-1940), and anything later that names a person for an
 // edit or a submission.
 //
-// Three fail-closed gates, in order. The first two drop the credit whole; the
-// third keeps the name and drops only the link.
+// A closed, purged or missing account is never credited. After that, three
+// fail-closed gates, in order. The first two drop the credit whole; the third
+// keeps the name and drops only the link.
 //
 //  1. privacy_settings.contributions = "hidden" omits the credit. This is a
 //     real user-facing setting, already honoured by the contributor leaderboard
@@ -199,11 +214,12 @@ func ContributorProfileLink(user *authm.User) *string {
 // function, by calling ResolveUserName directly — see the revision handler.
 //
 // CALLERS USING A COLUMN-RESTRICTED Select MUST LOAD: id, username,
-// display_name, first_name, last_name, privacy_settings, profile_visibility.
+// display_name, first_name, last_name, privacy_settings, profile_visibility,
+// is_active, deleted_at.
 // `email` is not needed and should not be selected (see
 // BatchResolvePublicUserNames on why omitting it is a feature).
 func ResolvePublicContributorCredit(user *authm.User) PublicContributorCredit {
-	if user == nil || user.ID == 0 {
+	if user == nil || user.ID == 0 || !user.CanSignIn() {
 		return PublicContributorCredit{}
 	}
 

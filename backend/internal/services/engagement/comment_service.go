@@ -161,7 +161,12 @@ func (s *CommentService) validateEntityExists(entityType engagementm.CommentEnti
 // publish the local part of the author's email address. An author with no
 // display name, username or first name is credited "Anonymous" rather than
 // omitted — unlike a contribution byline, a comment's author slot has to say
-// something, and "Anonymous" is the terminal this surface already renders.
+// something, and "Anonymous" is the terminal this surface already renders. An
+// author whose account is closed or purged is "[deleted]", with no id and no
+// username.
+//
+// Every query whose comments reach here must Preload("User"): an author that
+// was not loaded reads the same as one that was purged.
 //
 // privacy_settings.contributions is deliberately NOT read here. That setting
 // governs CONTRIBUTIONS — submissions and edits to the catalog — not authored
@@ -172,7 +177,7 @@ func commentToResponse(c *engagementm.Comment) *contracts.CommentResponse {
 		EntityType:      string(c.EntityType),
 		EntityID:        c.EntityID,
 		Kind:            string(c.Kind),
-		UserID:          c.UserID,
+		UserID:          publicAuthorID(&c.User),
 		AuthorName:      shared.ResolvePublicUserName(&c.User),
 		AuthorUsername:  shared.ResolveUserUsername(&c.User),
 		ParentID:        c.ParentID,
@@ -192,6 +197,16 @@ func commentToResponse(c *engagementm.Comment) *contracts.CommentResponse {
 		UpdatedAt:       c.UpdatedAt,
 	}
 	return resp
+}
+
+// publicAuthorID is the id a response may publish for an author: nil when the
+// account is closed or purged, so no name can be looked up through it.
+func publicAuthorID(author *authm.User) *uint {
+	if !author.CanSignIn() {
+		return nil
+	}
+	id := author.ID
+	return &id
 }
 
 // userTierHourlyLimit returns the hourly comment limit for a given user tier.
@@ -245,17 +260,21 @@ func (s *CommentService) CreateComment(userID uint, req *contracts.CreateComment
 		}
 		switch parentPerm.ReplyPermission {
 		case engagementm.ReplyPermissionAuthorOnly:
-			if parentPerm.UserID != userID {
+			if !shared.IsSameUser(parentPerm.UserID, userID) {
 				return nil, apperrors.ErrCommentForbidden("replies to this comment are disabled")
 			}
 		case engagementm.ReplyPermissionFollowers:
 			// Author can always reply to their own comment; otherwise the
 			// replier must follow the parent author.
-			if parentPerm.UserID != userID {
+			if !shared.IsSameUser(parentPerm.UserID, userID) {
+				// An emptied author column names an account nobody can follow.
+				if parentPerm.UserID == nil {
+					return nil, apperrors.ErrCommentForbidden("only followers of the author can reply to this comment")
+				}
 				if s.followChecker == nil {
 					return nil, apperrors.ErrCommentForbidden("follow state unavailable; cannot verify followers-only reply permission")
 				}
-				isFollowing, err := s.followChecker.IsFollowing(userID, FollowEntityUser, parentPerm.UserID)
+				isFollowing, err := s.followChecker.IsFollowing(userID, FollowEntityUser, *parentPerm.UserID)
 				if err != nil {
 					return nil, fmt.Errorf("failed to check follower status: %w", err)
 				}
@@ -406,7 +425,7 @@ func (s *CommentService) CreateComment(userID uint, req *contracts.CreateComment
 		EntityType:      entityType,
 		EntityID:        req.EntityID,
 		Kind:            kind,
-		UserID:          userID,
+		UserID:          &userID,
 		ParentID:        parentID,
 		RootID:          rootID,
 		Depth:           depth,
@@ -678,7 +697,7 @@ func (s *CommentService) UpdateComment(userID uint, commentID uint, req *contrac
 	}
 
 	// Only the author can edit
-	if comment.UserID != userID {
+	if !shared.IsSameUser(comment.UserID, userID) {
 		return nil, apperrors.ErrCommentForbidden("only the comment author can edit this comment")
 	}
 
@@ -779,7 +798,7 @@ func (s *CommentService) UpdateReplyPermission(userID uint, commentID uint, perm
 		}
 		return nil, fmt.Errorf("failed to fetch comment: %w", err)
 	}
-	if comment.UserID != userID {
+	if !shared.IsSameUser(comment.UserID, userID) {
 		return nil, apperrors.ErrCommentForbidden("only the comment author can change reply permission")
 	}
 
@@ -844,14 +863,12 @@ func (s *CommentService) GetCommentEditHistory(requesterID uint, commentID uint)
 			CommentID:    e.CommentID,
 			OldBody:      e.OldBody,
 			EditedAt:     e.EditedAt,
-			EditorUserID: e.EditorUserID,
-		}
-		if e.Editor != nil && e.Editor.ID != 0 {
+			EditorUserID: publicAuthorID(e.Editor),
 			// Public chain, for the reason stated on commentToResponse.
-			entry.EditorName = shared.ResolvePublicUserName(e.Editor)
-			if username := shared.ResolveUserUsername(e.Editor); username != nil {
-				entry.EditorUsername = *username
-			}
+			EditorName: shared.ResolvePublicUserName(e.Editor),
+		}
+		if username := shared.ResolveUserUsername(e.Editor); username != nil {
+			entry.EditorUsername = *username
 		}
 		entries[i] = entry
 	}
@@ -888,7 +905,7 @@ func (s *CommentService) DeleteComment(userID uint, commentID uint, isAdmin bool
 	}
 
 	// Non-admin users can only delete their own comments
-	if !isAdmin && comment.UserID != userID {
+	if !isAdmin && !shared.IsSameUser(comment.UserID, userID) {
 		return apperrors.ErrCommentForbidden("only the comment author or an admin can delete this comment")
 	}
 
@@ -897,13 +914,13 @@ func (s *CommentService) DeleteComment(userID uint, commentID uint, isAdmin bool
 	// per-role). Admin moderation of someone else's note bypasses it,
 	// which is the out-of-window retraction path the AC mentions.
 	if comment.Kind == engagementm.CommentKindFieldNote &&
-		comment.UserID == userID &&
+		shared.IsSameUser(comment.UserID, userID) &&
 		!withinFieldNoteEditWindow(comment.CreatedAt) {
 		return apperrors.ErrCommentForbidden("field note edit window has expired")
 	}
 
 	visibility := engagementm.CommentVisibilityHiddenByUser
-	if isAdmin && comment.UserID != userID {
+	if isAdmin && !shared.IsSameUser(comment.UserID, userID) {
 		visibility = engagementm.CommentVisibilityHiddenByMod
 	}
 
@@ -1039,7 +1056,7 @@ func (s *CommentService) CreateFieldNote(userID uint, req *contracts.CreateField
 		EntityType:      engagementm.CommentEntityShow,
 		EntityID:        req.ShowID,
 		Kind:            engagementm.CommentKindFieldNote,
-		UserID:          userID,
+		UserID:          &userID,
 		Body:            body,
 		BodyHTML:        bodyHTML,
 		StructuredData:  &rawJSON,

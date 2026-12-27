@@ -587,7 +587,7 @@ func (s *TagService) AddTagToEntity(tagID uint, tagName string, entityType strin
 		TagID:         tag.ID,
 		EntityType:    entityType,
 		EntityID:      entityID,
-		AddedByUserID: userID,
+		AddedByUserID: &userID,
 	}
 
 	if err := s.db.Create(entityTag).Error; err != nil {
@@ -870,7 +870,7 @@ func (s *TagService) RemoveTagFromEntity(tagID uint, entityType string, entityID
 // It assumes the caller may see the entity: its refusal confirms that the tag
 // is applied.
 func (s *TagService) requireRemovableBy(application *catalogm.EntityTag, userID uint) error {
-	if application.AddedByUserID == userID {
+	if shared.IsSameUser(application.AddedByUserID, userID) {
 		return nil
 	}
 	if application.EntityType == catalogm.TagEntityCollection {
@@ -1031,19 +1031,17 @@ func (s *TagService) ListEntityTags(entityType string, entityID uint, userID uin
 			UserVote:    tally.UserVote,
 		}
 
-		// Attribution (PSY-479): always surface the FK + timestamp so the
-		// frontend can render a provenance line on the hover card. AddedBy
-		// is preloaded above; copy the loaded fields by value so the response
-		// owns its memory and the loop variable can be reused. Username is a
-		// pointer because some legacy/seed users have username=null — let the
-		// frontend distinguish that ("Source: system seed") from a real user.
-		addedByID := et.AddedByUserID
-		resp.AddedByUserID = &addedByID
+		// Attribution for the hover card's provenance line. The three states the
+		// frontend tells apart:
+		//   - id and username: a person who can be named and linked;
+		//   - id, no username: a live account with no username ("system seed");
+		//   - neither: the person closed or deleted their account.
 		addedAt := et.CreatedAt
 		resp.AddedAt = &addedAt
-		if et.AddedBy.Username != nil && *et.AddedBy.Username != "" {
-			username := *et.AddedBy.Username
-			resp.AddedByUsername = &username
+		if et.AddedBy.CanSignIn() {
+			addedByID := et.AddedBy.ID
+			resp.AddedByUserID = &addedByID
+			resp.AddedByUsername = shared.ResolveUserUsername(&et.AddedBy)
 		}
 
 		responses[i] = resp
@@ -2255,11 +2253,15 @@ func (s *TagService) GetTagDetail(tagID uint) (*contracts.TagDetailResponse, err
 	// per-user, so an unfenced one attributes the withheld rows to a NAMED
 	// person: "alice applied this tag five times, two are visible" says alice has
 	// three gated shows or private collections carrying it.
+	//
+	// The INNER JOIN on live accounts keeps out applications by a closed account
+	// and those whose author column was emptied by a purge. They still count
+	// toward the tag's usage; they name nobody.
 	contribVisible := shared.ListedEntityTagsSQL("et")
 	var contribRows []contribRow
 	if err := s.db.Table("entity_tags AS et").
 		Select("et.added_by_user_id AS user_id, u.username AS username, COUNT(*) AS count").
-		Joins("LEFT JOIN users u ON u.id = et.added_by_user_id").
+		Joins("JOIN users u ON u.id = et.added_by_user_id AND "+authm.LiveAccountSQL("u")).
 		Where("et.tag_id = ?", tagID).
 		Where(contribVisible).
 		Group("et.added_by_user_id, u.username").

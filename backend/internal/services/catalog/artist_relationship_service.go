@@ -153,7 +153,7 @@ func (s *ArtistRelationshipService) joinComputedRelationship(tx *gorm.DB, src, t
 		Update("auto_derived", false).Error; err != nil {
 		return fmt.Errorf("failed to make relationship hand-made: %w", err)
 	}
-	return s.recalculateScore(tx, src, tgt, relType)
+	return recalculateScore(tx, src, tgt, relType)
 }
 
 // GetRelationship retrieves a relationship between two artists (order-independent).
@@ -357,7 +357,7 @@ func (s *ArtistRelationshipService) Vote(artistA, artistB uint, relType string, 
 		}
 
 		// Recalculate score
-		return s.recalculateScore(tx, src, tgt, relType)
+		return recalculateScore(tx, src, tgt, relType)
 	})
 }
 
@@ -386,7 +386,7 @@ func (s *ArtistRelationshipService) RemoveVote(artistA, artistB uint, relType st
 			return apperrors.ErrArtistRelationshipVoteNotFound()
 		}
 
-		return s.recalculateScore(tx, src, tgt, relType)
+		return recalculateScore(tx, src, tgt, relType)
 	})
 }
 
@@ -1889,7 +1889,7 @@ func (s *ArtistRelationshipService) getVoteCountsAmong(artistIDs []uint) map[vot
 // limited to rows with auto_derived = false, so it never overwrites a computed
 // link's score. A write that matches no row returns the error that says why
 // (computed or missing), which rolls back the caller's transaction.
-func (s *ArtistRelationshipService) recalculateScore(tx *gorm.DB, sourceID, targetID uint, relType string) error {
+func recalculateScore(tx *gorm.DB, sourceID, targetID uint, relType string) error {
 	var upvotes, downvotes int64
 	if err := tx.Model(&catalogm.ArtistRelationshipVote{}).
 		Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ? AND direction = 1",
@@ -1919,6 +1919,21 @@ func (s *ArtistRelationshipService) recalculateScore(tx *gorm.DB, sourceID, targ
 		return fmt.Errorf("score update matched no hand-made relationship row")
 	}
 	return nil
+}
+
+// RecountRelationshipScoreIfHandMade rewrites a hand-made relationship's score
+// from the votes left on it. A computed (auto_derived) or missing relationship
+// has no vote score, so nothing is written for one.
+func RecountRelationshipScoreIfHandMade(tx *gorm.DB, sourceID, targetID uint, relType string) error {
+	err := requireHandMadeRelationship(tx, sourceID, targetID, relType)
+	var relErr *apperrors.ArtistError
+	if errors.As(err, &relErr) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return recalculateScore(tx, sourceID, targetID, relType)
 }
 
 // CountRelationshipsByType returns the artist's relationship counts grouped

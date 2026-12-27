@@ -279,7 +279,7 @@ func (s *TestFixturesSuite) TestReset_CommentVotesScope_OnlyTargetUsersVotes() {
 		EntityType:      engagementm.CommentEntityVenue,
 		EntityID:        1,
 		Kind:            engagementm.CommentKindComment,
-		UserID:          admin.ID,
+		UserID:          &admin.ID,
 		Body:            "vote target",
 		BodyHTML:        "<p>vote target</p>",
 		Visibility:      engagementm.CommentVisibilityVisible,

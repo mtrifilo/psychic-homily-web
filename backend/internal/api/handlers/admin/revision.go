@@ -192,8 +192,7 @@ func mapRevisionToResponse(r adminm.Revision, viewer contracts.RevisionViewer) R
 	// suppression.
 	var userID *uint
 	if credit.Renderable() {
-		id := r.UserID
-		userID = &id
+		userID = r.UserID
 	}
 	item := RevisionResponseItem{
 		ID:           r.ID,

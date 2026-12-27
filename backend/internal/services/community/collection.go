@@ -2647,7 +2647,7 @@ func (s *CollectionService) SetFeatured(slug string, featured bool, actorID uint
 // caller can render the byline unlinked.
 func (s *CollectionService) resolveUserUsername(userID uint) *string {
 	var user authm.User
-	if err := s.db.Select("id, username").First(&user, userID).Error; err != nil {
+	if err := s.db.Select("id, username, is_active, deleted_at").First(&user, userID).Error; err != nil {
 		return nil
 	}
 	return shared.ResolveUserUsername(&user)
@@ -2676,10 +2676,11 @@ func (s *CollectionService) batchResolveUserUsernames(userIDs []uint) map[uint]*
 //
 // The Select drops `email` to match: the tier is disabled by policy above, and
 // not loading the column means an address cannot reach a response even if that
-// policy were later loosened. Every OTHER chain column must stay listed.
+// policy were later loosened. Every OTHER chain column must stay listed, and so
+// must is_active and deleted_at, which decide whether the account is closed.
 func (s *CollectionService) resolveUserName(userID uint) string {
 	var user authm.User
-	if err := s.db.Select("id, username, display_name, first_name, last_name").First(&user, userID).Error; err != nil {
+	if err := s.db.Select("id, username, display_name, first_name, last_name, is_active, deleted_at").First(&user, userID).Error; err != nil {
 		return "Anonymous"
 	}
 	return shared.ResolvePublicUserName(&user)

@@ -12,6 +12,7 @@ import (
 	communitym "psychic-homily-backend/internal/models/community"
 	notificationm "psychic-homily-backend/internal/models/notification"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/shared"
 )
 
 // requestEntityTables maps a request's declared entity_type to the
@@ -87,7 +88,7 @@ func (s *RequestService) CreateRequest(userID uint, title, description, entityTy
 		EntityType:        entityType,
 		RequestedEntityID: requestedEntityID,
 		Status:            communitym.RequestStatusPending,
-		RequesterID:       userID,
+		RequesterID:       &userID,
 	}
 
 	if err := s.db.Create(request).Error; err != nil {
@@ -181,7 +182,7 @@ func (s *RequestService) UpdateRequest(requestID, userID uint, title, descriptio
 	}
 
 	// Only the requester can update
-	if request.RequesterID != userID {
+	if !shared.IsSameUser(request.RequesterID, userID) {
 		return nil, apperrors.ErrRequestForbidden(requestID)
 	}
 
@@ -219,7 +220,7 @@ func (s *RequestService) DeleteRequest(requestID, userID uint, isAdmin bool) err
 	}
 
 	// Only the requester or admin can delete
-	if request.RequesterID != userID && !isAdmin {
+	if !shared.IsSameUser(request.RequesterID, userID) && !isAdmin {
 		return apperrors.ErrRequestForbidden(requestID)
 	}
 
@@ -280,7 +281,7 @@ func (s *RequestService) Vote(requestID, userID uint, isUpvote bool) error {
 		}
 
 		// Recalculate vote counts
-		return s.recalculateVoteCounts(tx, requestID)
+		return RecountRequestVotes(tx, requestID)
 	})
 }
 
@@ -306,7 +307,7 @@ func (s *RequestService) RemoveVote(requestID, userID uint) error {
 		}
 
 		// Recalculate vote counts
-		return s.recalculateVoteCounts(tx, requestID)
+		return RecountRequestVotes(tx, requestID)
 	})
 }
 
@@ -457,7 +458,7 @@ func (s *RequestService) ApproveFulfillment(requestID, userID uint, isAdmin bool
 		return fmt.Errorf("failed to get request: %w", err)
 	}
 
-	if request.RequesterID != userID && !isAdmin {
+	if !shared.IsSameUser(request.RequesterID, userID) && !isAdmin {
 		return apperrors.ErrRequestForbidden(requestID)
 	}
 
@@ -504,7 +505,7 @@ func (s *RequestService) RejectFulfillment(requestID, userID uint, isAdmin bool)
 		return fmt.Errorf("failed to get request: %w", err)
 	}
 
-	if request.RequesterID != userID && !isAdmin {
+	if !shared.IsSameUser(request.RequesterID, userID) && !isAdmin {
 		return apperrors.ErrRequestForbidden(requestID)
 	}
 
@@ -579,13 +580,13 @@ func (s *RequestService) CloseRequest(requestID, userID uint, isAdmin bool) erro
 	}
 
 	// Must be the requester or admin
-	if request.RequesterID != userID && !isAdmin {
+	if !shared.IsSameUser(request.RequesterID, userID) && !isAdmin {
 		return apperrors.ErrRequestForbidden(requestID)
 	}
 
 	// Determine the new status
 	newStatus := communitym.RequestStatusCancelled
-	if isAdmin && request.RequesterID != userID {
+	if isAdmin && !shared.IsSameUser(request.RequesterID, userID) {
 		newStatus = communitym.RequestStatusRejected
 	}
 
@@ -614,8 +615,8 @@ func (s *RequestService) GetUserVote(requestID, userID uint) (*communitym.Reques
 	return &vote, nil
 }
 
-// recalculateVoteCounts recalculates upvotes, downvotes, and vote_score for a request.
-func (s *RequestService) recalculateVoteCounts(tx *gorm.DB, requestID uint) error {
+// RecountRequestVotes recalculates upvotes, downvotes, and vote_score for a request.
+func RecountRequestVotes(tx *gorm.DB, requestID uint) error {
 	var upvotes, downvotes int64
 
 	tx.Model(&communitym.RequestVote{}).

@@ -169,6 +169,8 @@ func (c digestCandidate) adderUser() *authm.User {
 		DisplayName: c.AddedByDisplayName,
 		FirstName:   c.AddedByFirst,
 		LastName:    c.AddedByLast,
+		// The candidate query joins live adders only, so a matched row is live.
+		IsActive: true,
 	}
 	if c.AddedByPrivacy != nil {
 		raw := json.RawMessage(*c.AddedByPrivacy)

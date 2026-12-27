@@ -2913,7 +2913,9 @@ func (s *ShowService) attachSceneLink(resp *contracts.ShowResponse, show *catalo
 // response even if the helper's name gate were later removed. Structural, not
 // incidental — keep it that way. Every OTHER chain column must stay listed, and
 // so must privacy_settings and profile_visibility: a missing privacy column
-// unmarshals as the DEFAULTS, which have contributions VISIBLE.
+// unmarshals as the DEFAULTS, which have contributions VISIBLE. is_active and
+// deleted_at must stay too: without them every submitter reads as closed and no
+// show has a byline.
 //
 // Nothing here decides WHO may see the byline; the route does. A show the
 // caller may not see is 404'd before the response is serialized
@@ -2925,7 +2927,7 @@ func (s *ShowService) attachSubmitterAttribution(resp *contracts.ShowResponse) {
 	}
 
 	var user authm.User
-	if err := s.db.Select("id, username, display_name, first_name, last_name, privacy_settings, profile_visibility").
+	if err := s.db.Select("id, username, display_name, first_name, last_name, privacy_settings, profile_visibility, is_active, deleted_at").
 		First(&user, *resp.SubmittedBy).Error; err != nil {
 		// Logged, never fatal: a byline is not worth failing a page read over.
 		// Both arms are genuinely unexpected here — a query error, or the

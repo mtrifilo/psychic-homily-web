@@ -11,6 +11,7 @@ import (
 	apperrors "psychic-homily-backend/internal/errors"
 	engagementm "psychic-homily-backend/internal/models/engagement"
 	"psychic-homily-backend/internal/scoring"
+	"psychic-homily-backend/internal/services/shared"
 )
 
 // CommentVoteService handles comment voting operations.
@@ -51,7 +52,7 @@ func (s *CommentVoteService) Vote(userID uint, commentID uint, direction int) er
 	// PSY-593: authors cannot vote on their own comments (HN/Lobsters
 	// convention). The frontend hides the buttons; this guard is defensive
 	// insurance against a stale UI or a direct API call.
-	if comment.UserID == userID {
+	if shared.IsSameUser(comment.UserID, userID) {
 		return apperrors.ErrCommentVoteSelfVote()
 	}
 
@@ -81,7 +82,7 @@ func (s *CommentVoteService) Vote(userID uint, commentID uint, direction int) er
 		}
 
 		// Recompute aggregates
-		return s.recomputeAggregates(tx, commentID)
+		return RecountCommentVotes(tx, commentID)
 	})
 }
 
@@ -107,7 +108,7 @@ func (s *CommentVoteService) Unvote(userID uint, commentID uint) error {
 		}
 
 		// Recompute aggregates
-		return s.recomputeAggregates(tx, commentID)
+		return RecountCommentVotes(tx, commentID)
 	})
 }
 
@@ -168,9 +169,9 @@ func (s *CommentVoteService) GetCommentVoteCounts(commentID uint) (int, int, flo
 	return comment.Ups, comment.Downs, comment.Score, nil
 }
 
-// recomputeAggregates counts ups and downs from comment_votes and updates
+// RecountCommentVotes counts ups and downs from comment_votes and updates
 // the denormalized ups, downs, and score on the comments table.
-func (s *CommentVoteService) recomputeAggregates(tx *gorm.DB, commentID uint) error {
+func RecountCommentVotes(tx *gorm.DB, commentID uint) error {
 	var ups, downs int64
 
 	tx.Model(&engagementm.CommentVote{}).

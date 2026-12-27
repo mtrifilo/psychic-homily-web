@@ -233,26 +233,28 @@ var customDefaults = map[string]methodDefault{
 		Description: &desc,
 		EntityType:  entityType,
 		Status:      communitym.RequestStatusPending,
-		RequesterID: userID,
+		RequesterID: &userID,
 	}, nil`,
 	},
 	"MockRequestService.GetRequest": {
-		body: `	return &communitym.Request{
+		body: `	requesterID := uint(1)
+	return &communitym.Request{
 		ID:          requestID,
 		Title:       "Test Request",
 		EntityType:  "artist",
 		Status:      communitym.RequestStatusPending,
-		RequesterID: 1,
+		RequesterID: &requesterID,
 	}, nil`,
 	},
 	"MockRequestService.ListRequests": {
-		body: `	return []communitym.Request{
-		{ID: 1, Title: "Request 1", EntityType: "artist", Status: communitym.RequestStatusPending, RequesterID: 1},
+		body: `	requesterID := uint(1)
+	return []communitym.Request{
+		{ID: 1, Title: "Request 1", EntityType: "artist", Status: communitym.RequestStatusPending, RequesterID: &requesterID},
 	}, 1, nil`,
 	},
 	"MockRequestService.UpdateRequest": {
 		body: `	t := "Updated"
-	return &communitym.Request{ID: requestID, Title: t, EntityType: "artist", Status: communitym.RequestStatusPending, RequesterID: userID}, nil`,
+	return &communitym.Request{ID: requestID, Title: t, EntityType: "artist", Status: communitym.RequestStatusPending, RequesterID: &userID}, nil`,
 	},
 }
 
