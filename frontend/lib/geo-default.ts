@@ -12,7 +12,7 @@
  * ---------
  * The route handler `app/api/geo/route.ts` calls
  * `decodeGeoHeaders(request.headers)` and is fetched CLIENT-SIDE by
- * `useGeoDefaultCity`. The pages that consume the suggestion are ISR or static
+ * `useVisitorGeo`. The pages that consume the suggestion are ISR or static
  * (for example `/shows` and home) and must NOT read `next/headers`: doing so
  * opts the whole route into dynamic rendering and defeats ISR/static. A
  * separate route handler is inherently dynamic without touching the page's
@@ -27,13 +27,15 @@
  * Privacy
  * -------
  * City + region, plus the visitor's approximate IP-derived lat/long (used only
- * to pick the nearest has-shows city; never persisted as a coordinate, only
- * the resulting canonical city is). All read transiently per request, never
- * stored against an identity and never written to a cookie. The decoded value
- * flows to the client as a no-store JSON response and is discarded after use.
+ * to pick the nearest has-shows city or scene and to aim the Atlas map). All read
+ * transiently per request, never stored against an identity and never written
+ * to a cookie. The decoded value flows to the client as a no-store JSON
+ * response; the visitor's own browser keeps it in sessionStorage until the tab
+ * closes, coordinates included.
  * The lat/long is the visitor's OWN coarse location, echoed only back to that
  * visitor through the `private, no-store` route, so there is no cross-visitor
- * exposure. Disclosed in the privacy policy (sections 2.3 and 3).
+ * exposure. The privacy policy (sections 2.3 and 3) discloses the location
+ * lookup; it does not name the Atlas use.
  *
  * `decodeGeoHeaders` is pure (takes a `Headers`-like object) and imports no
  * server-only API, so it is safe to call from the edge route handler.

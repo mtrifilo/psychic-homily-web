@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"psychic-homily-backend/db"
 	apperrors "psychic-homily-backend/internal/errors"
@@ -349,6 +350,9 @@ func (s *TagService) computeEntityTypeTagCounts(entityType string, tagIDs []uint
 
 // UpdateTag updates a tag's fields.
 //
+// A new name keeps the old one as an alias (see keepFormerTagName), in the same
+// transaction as the rename.
+//
 // links carries the outbound-link columns; a nil member leaves its column
 // alone, so a caller that does not offer the fields cannot clear them. The
 // caller has already run any supplied value through the shared social-URL gate.
@@ -357,59 +361,96 @@ func (s *TagService) UpdateTag(tagID uint, name *string, description *string, pa
 		return nil, fmt.Errorf("database not initialized")
 	}
 
-	var tag catalogm.Tag
-	if err := s.db.First(&tag, tagID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, apperrors.ErrTagNotFound(tagID)
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		// Locked, so the name read here is the one this update replaces: a
+		// concurrent rename or merge finishes first or waits.
+		var tag catalogm.Tag
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&tag, tagID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return apperrors.ErrTagNotFound(tagID)
+			}
+			return fmt.Errorf("failed to get tag: %w", err)
 		}
-		return nil, fmt.Errorf("failed to get tag: %w", err)
-	}
+		formerName := tag.Name
 
-	updates := map[string]interface{}{}
-	if name != nil {
-		updates["name"] = *name
-		// Regenerate slug
-		baseSlug := utils.GenerateSlug(*name)
-		slug := utils.GenerateUniqueSlug(baseSlug, func(candidate string) bool {
-			var count int64
-			s.db.Model(&catalogm.Tag{}).Where("slug = ? AND id != ?", candidate, tagID).Count(&count)
-			return count > 0
-		})
-		updates["slug"] = slug
-	}
-	if description != nil {
-		updates["description"] = *description
-	}
-	if parentID != nil {
-		// Hierarchy edits go through the same cycle + category guard that
-		// SetTagParent uses (PSY-311). Keep the check here so any caller
-		// that sets parent_id via generic update can't bypass validation.
-		if tag.Category != catalogm.TagCategoryGenre {
-			return nil, apperrors.ErrTagHierarchyNotGenre(tag.Name, tag.Category)
+		updates := map[string]interface{}{}
+		if name != nil {
+			updates["name"] = *name
+			// Regenerate slug
+			baseSlug := utils.GenerateSlug(*name)
+			slug := utils.GenerateUniqueSlug(baseSlug, func(candidate string) bool {
+				var count int64
+				tx.Model(&catalogm.Tag{}).Where("slug = ? AND id != ?", candidate, tagID).Count(&count)
+				return count > 0
+			})
+			updates["slug"] = slug
 		}
-		if err := s.validateTagParent(&tag, parentID); err != nil {
-			return nil, err
+		if description != nil {
+			updates["description"] = *description
 		}
-		updates["parent_id"] = *parentID
-	}
-	if category != nil {
-		if !catalogm.IsValidTagCategory(*category) {
-			return nil, fmt.Errorf("invalid tag category: %s", *category)
+		if parentID != nil {
+			// Hierarchy edits go through the same cycle + category guard that
+			// SetTagParent uses. Keep the check here so any caller
+			// that sets parent_id via generic update can't bypass validation.
+			if tag.Category != catalogm.TagCategoryGenre {
+				return apperrors.ErrTagHierarchyNotGenre(tag.Name, tag.Category)
+			}
+			if err := validateTagParent(tx, &tag, parentID); err != nil {
+				return err
+			}
+			updates["parent_id"] = *parentID
 		}
-		updates["category"] = *category
-	}
-	if isOfficial != nil {
-		updates["is_official"] = *isOfficial
-	}
-	maps.Copy(updates, links.Columns())
+		if category != nil {
+			if !catalogm.IsValidTagCategory(*category) {
+				return fmt.Errorf("invalid tag category: %s", *category)
+			}
+			updates["category"] = *category
+		}
+		if isOfficial != nil {
+			updates["is_official"] = *isOfficial
+		}
+		maps.Copy(updates, links.Columns())
 
-	if len(updates) > 0 {
-		if err := s.db.Model(&tag).Updates(updates).Error; err != nil {
-			return nil, fmt.Errorf("failed to update tag: %w", err)
+		if len(updates) == 0 {
+			return nil
 		}
+		if err := tx.Model(&tag).Updates(updates).Error; err != nil {
+			return fmt.Errorf("failed to update tag: %w", err)
+		}
+		if name != nil && *name != formerName {
+			return keepFormerTagName(tx, tagID, formerName, *name)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	return s.GetTag(tagID)
+}
+
+// keepFormerTagName makes a renamed tag's former name an alias of it, so typing
+// that name still finds the tag. It runs in the rename's transaction.
+//
+// The new name stops being an alias of the same tag, so a tag is never its own
+// alias; that is also what lets a tag be renamed back. A change of case alone
+// leaves no alias. A former name that is already an alias, of this tag or of
+// another, stays where it is: an alias names one tag, and a rename does not take
+// it from the tag that has it.
+func keepFormerTagName(tx *gorm.DB, tagID uint, formerName, newName string) error {
+	if err := tx.Exec("DELETE FROM tag_aliases WHERE tag_id = ? AND LOWER(alias) = LOWER(?)",
+		tagID, newName).Error; err != nil {
+		return fmt.Errorf("failed to drop the alias the tag is now named: %w", err)
+	}
+	if err := tx.Exec(`
+		INSERT INTO tag_aliases (tag_id, alias)
+		SELECT CAST(? AS bigint), CAST(? AS varchar)
+		 WHERE LOWER(?) <> LOWER(?)
+		ON CONFLICT (LOWER(alias)) DO NOTHING
+	`, tagID, formerName, formerName, newName).Error; err != nil {
+		return fmt.Errorf("failed to keep the former tag name as an alias: %w", err)
+	}
+	return nil
 }
 
 // DeleteTag deletes a tag, its former slugs, and all associated data (cascaded
@@ -630,21 +671,35 @@ func (s *TagService) loadCallerTier(userID uint) (*authm.User, error) {
 
 // findTagByTypedName returns the existing tag a typed name means, or nil.
 //
-// Keys are tried in priority order. An exact alias or stored name wins, then the
-// normalized form (rows stored slug-shaped before names were kept as typed).
-// None of those is scoped by category. The rest match only within the REQUESTED
+// Keys are tried in priority order. The exact stored name wins, then an exact
+// alias: a tag may be created under a name another tag was renamed from, and
+// that name then means the tag that bears it. Next is the normalized form (rows
+// stored slug-shaped before names were kept as typed). None of those is scoped by category. The rest match only within the REQUESTED
 // category, or within the descriptive ones when the request names none: the
 // derived slug, then the name and the aliases with spacing and punctuation
 // ignored. They are loose enough that, unscoped, a crew tag would answer a genre
 // request, and the endpoint returns no body to say so.
 func (s *TagService) findTagByTypedName(typed, category string) (*catalogm.Tag, error) {
 	name := strings.TrimSpace(typed)
-	resolved, err := s.ResolveAlias(name)
-	if err != nil || resolved != nil {
-		return resolved, err
+	firstOf := func(lookup *gorm.DB) (*catalogm.Tag, error) {
+		var found []catalogm.Tag
+		if err := lookup.Order("id ASC").Limit(1).Find(&found).Error; err != nil {
+			return nil, fmt.Errorf("failed to find tag by name: %w", err)
+		}
+		if len(found) == 0 {
+			return nil, nil
+		}
+		return &found[0], nil
 	}
 
-	lookups := []*gorm.DB{s.db.Where("LOWER(name) = LOWER(?)", name)}
+	if tag, err := firstOf(s.db.Where("LOWER(name) = LOWER(?)", name)); err != nil || tag != nil {
+		return tag, err
+	}
+	if tag, err := s.ResolveAlias(name); err != nil || tag != nil {
+		return tag, err
+	}
+
+	var lookups []*gorm.DB
 	if normalized := NormalizeTagName(name); len(normalized) >= minNormalizedTagNameLength {
 		binds := newTagSearch(name).binds()
 		inCategory := func() *gorm.DB {
@@ -661,12 +716,8 @@ func (s *TagService) findTagByTypedName(typed, category string) (*catalogm.Tag, 
 		)
 	}
 	for _, lookup := range lookups {
-		var found []catalogm.Tag
-		if err := lookup.Order("id ASC").Limit(1).Find(&found).Error; err != nil {
-			return nil, fmt.Errorf("failed to find tag by name: %w", err)
-		}
-		if len(found) > 0 {
-			return &found[0], nil
+		if tag, err := firstOf(lookup); err != nil || tag != nil {
+			return tag, err
 		}
 	}
 	return nil, nil
@@ -1330,12 +1381,9 @@ func (s *TagService) ResolveAlias(alias string) (*catalogm.Tag, error) {
 // punctuation, closest matches first (see tagSearch). If category is non-empty,
 // results are filtered to that category.
 //
-// For each returned tag, MatchedAlias is populated with the specific alias
-// that matched the query when the match came through `tag_aliases` rather
-// than `tags.name`. This lets the autocomplete UI show the canonical form
-// alongside the typed alias for transparency ("matched `punk-rock`"). If
-// the tag's name matches directly, MatchedAlias is left empty even when
-// an alias also happens to match — the canonical form is the signal.
+// MatchedAlias names the alias a result was found by, so the autocomplete UI
+// can show it beside the canonical name; contracts.TagSearchResult says when it
+// is empty.
 func (s *TagService) SearchTags(query string, limit int, category string) ([]contracts.TagSearchResult, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")

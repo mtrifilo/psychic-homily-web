@@ -6,7 +6,7 @@
  * `candidates_pending`). Terminal statuses exist as valid TARGETS for
  * the status-mutation endpoint — see `STATUS_TRANSITION_TARGETS`.
  */
-import type { components } from '@/types/api'
+import type { components, operations } from '@/types/api'
 
 /**
  * The status value domain. A DOCUMENTATION type, not a wire type: the
@@ -24,9 +24,15 @@ export type StreamingDiscoveryStatus =
 
 /**
  * The two non-terminal statuses surfaced by the list endpoint. An
- * unset filter ("") returns both. Any other value triggers a 400.
+ * unset filter ("") returns both. Any other value is refused with a 422.
  */
-export type StreamingWorklistStatusFilter = '' | 'unreviewed' | 'candidates_pending'
+export type StreamingWorklistStatusFilter =
+  | ''
+  | NonNullable<
+      NonNullable<
+        operations['get-admin-streaming-worklist']['parameters']['query']
+      >['status']
+    >
 
 export const STREAMING_WORKLIST_STATUS_FILTER_OPTIONS: ReadonlyArray<{
   value: StreamingWorklistStatusFilter

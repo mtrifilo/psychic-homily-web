@@ -575,10 +575,12 @@ describe('TagDetail', () => {
 
     expect(screen.getByTestId('tag-section-artist')).toBeInTheDocument()
     expect(screen.queryByTestId('tag-section-release')).not.toBeInTheDocument()
-    expect(screen.getByTestId('help-grow-cta')).toBeInTheDocument()
+    expect(screen.getByTestId('help-grow-cta')).toHaveTextContent(
+      'Know something that fits? Open its page and add dungeon synth. It takes seconds.'
+    )
     expect(
-      screen.getByRole('link', { name: /Suggest something/ })
-    ).toBeInTheDocument()
+      screen.getByRole('link', { name: /Browse artists/ })
+    ).toHaveAttribute('href', '/artists')
   })
 
   it('does NOT show the Help-grow CTA when the tag has multiple populated sections', () => {
@@ -739,6 +741,110 @@ describe('TagDetail', () => {
     // enabled=false is passed through as the 3rd arg.
     const lastCall = mockUseTagIntersection.mock.calls.at(-1)
     expect(lastCall?.[2]).toEqual({ enabled: false })
+  })
+
+  // ── Sections that fail to load ──
+
+  it('says the list could not be loaded, and retries, instead of calling the tag unused', async () => {
+    const refetch = vi.fn()
+    mockUseTagDetail.mockReturnValue({
+      data: makeTagDetail({ name: 'ska punk', usage_count: 678 }),
+      isLoading: false,
+      error: null,
+    })
+    mockUseTagIntersection.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      refetch,
+    })
+    renderWithProviders(<TagDetail slug="ska-punk" />)
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /^Could not load what's tagged ska punk\.$/
+    )
+    expect(
+      screen.queryByTestId('empty-intersection-state')
+    ).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(refetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps sections already on screen when a refresh fails', () => {
+    mockUseTagDetail.mockReturnValue({
+      data: makeTagDetail(),
+      isLoading: false,
+      error: null,
+    })
+    mockUseTagIntersection.mockReturnValue({
+      data: makeIntersection({
+        groups: [
+          {
+            entity_type: 'artist',
+            count: 1,
+            preview: [
+              { entity_type: 'artist', entity_id: 1, name: 'Slowdive', slug: 'slowdive' },
+            ],
+          },
+        ],
+      }),
+      isLoading: false,
+      isError: true,
+    })
+    renderWithProviders(<TagDetail slug="shoegaze" />)
+
+    expect(screen.getByText('Slowdive')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('lets a failed filter be cleared', async () => {
+    mockSearchParams = new URLSearchParams('with=no-such-tag')
+    mockUseTagDetail.mockReturnValue({
+      data: makeTagDetail(),
+      isLoading: false,
+      error: null,
+    })
+    mockUseTagIntersection.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+    })
+    renderWithProviders(<TagDetail slug="shoegaze" />)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(mockReplace).toHaveBeenCalledWith('/tags/shoegaze', { scroll: false })
+  })
+
+  it('does not pass off the previous tags\' sections as the filter result while a failed read runs again', () => {
+    mockSearchParams = new URLSearchParams('with=ambient')
+    mockUseTagDetail.mockReturnValue({
+      data: makeTagDetail(),
+      isLoading: false,
+      error: null,
+    })
+    mockUseTagIntersection.mockReturnValue({
+      data: makeIntersection({
+        groups: [
+          {
+            entity_type: 'artist',
+            count: 1,
+            preview: [
+              { entity_type: 'artist', entity_id: 1, name: 'Slowdive', slug: 'slowdive' },
+            ],
+          },
+        ],
+      }),
+      isError: false,
+      isPlaceholderData: true,
+      errorUpdateCount: 1,
+    })
+    renderWithProviders(<TagDetail slug="shoegaze" />)
+
+    expect(screen.queryByText('Slowdive')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Remove ambient filter' })
+    ).toBeInTheDocument()
   })
 
   // The pivot picker's blur delay used to be an untracked `setTimeout`, so it

@@ -107,11 +107,11 @@ vi.mock('../hooks', () => ({
     error: mockAddMutationError,
   }),
   useVoteOnTag: () => ({
-    mutate: vi.fn(),
+    mutateAsync: () => Promise.resolve(),
     isPending: false,
   }),
   useRemoveTagVote: () => ({
-    mutate: vi.fn(),
+    mutateAsync: () => Promise.resolve(),
     isPending: false,
   }),
   useSearchTags: () => ({
@@ -218,7 +218,7 @@ describe('EntityTagList add-tag dialog accessibility', () => {
     expect(dialog).not.toHaveAttribute('aria-describedby')
   })
 
-  it('submits first search result when Enter is pressed with matching tags', async () => {
+  it('adds the exactly matching tag when Enter is pressed', async () => {
     const user = userEvent.setup()
     renderWithProviders(
       <EntityTagList entityType="artist" entityId={1} isAuthenticated />
@@ -241,7 +241,7 @@ describe('EntityTagList add-tag dialog accessibility', () => {
     // Press Enter
     await user.keyboard('{Enter}')
 
-    // Should have called the add mutation with the first result (tag id 3)
+    // Should have called the add mutation with the tag named punk (id 3)
     expect(mockAddMutate).toHaveBeenCalledWith(
       expect.objectContaining({ entityType: 'artist', entityId: 1, tag_id: 3 }),
       expect.any(Object)
@@ -893,7 +893,7 @@ describe('EntityTagList add-tag dialog crew search result (PSY-1883)', () => {
     const user = await searchDialog('Rubber')
 
     const result = await screen.findByRole(
-      'button',
+      'option',
       { name: /Rubber Brother Records/ },
       DEBOUNCE_TIMEOUT
     )
@@ -908,7 +908,7 @@ describe('EntityTagList add-tag dialog crew search result (PSY-1883)', () => {
     await searchDialog('Rubber')
 
     const result = await screen.findByRole(
-      'button',
+      'option',
       { name: /Rubber Brother Records/ },
       DEBOUNCE_TIMEOUT
     )
