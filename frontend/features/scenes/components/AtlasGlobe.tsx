@@ -325,6 +325,12 @@ export function AtlasGlobe() {
   if (cityScene !== null && selected !== null) {
     setSelected(null)
   }
+  // A scene preview must not survive an error→recovery cycle either: the error
+  // branch unmounts the globe, and a retained selection would pop the old panel
+  // back open on its own when the query recovers.
+  if (isError && selected !== null) {
+    setSelected(null)
+  }
 
   // Metro-scoped, never bounding-box scoped (explicitly deferred): the rail
   // lists the venues of the scene's whole CBSA metro (PSY-1574), which is the
@@ -637,22 +643,6 @@ export function AtlasGlobe() {
       cancelled = true
     }
   }, [pov, entryCityPov])
-
-  // A scene preview must not survive an error→recovery cycle: the error branch
-  // unmounts the globe, and a retained selection would pop the old panel back
-  // open on its own when the query recovers. Defer the clear to a microtask so
-  // it lands after the effect returns (react-hooks/set-state-in-effect), the
-  // same pattern the `?city=` focus above uses.
-  useEffect(() => {
-    if (!isError) return
-    let cancelled = false
-    Promise.resolve().then(() => {
-      if (!cancelled) setSelected(null)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [isError])
 
   const prefersReducedMotion = useReducedMotion()
   // Any error GlobeCanvas throws while React renders or runs its effects
