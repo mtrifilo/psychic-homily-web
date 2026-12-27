@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { screen, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { renderToString } from 'react-dom/server'
 import { renderWithProviders } from '@/test/utils'
 import type { FestivalArtist, FestivalDetail as FestivalDetailType } from '../types'
 
@@ -44,12 +46,14 @@ vi.mock('./FestivalLineup', () => ({
     lineupOrder,
     cancelledDays = [],
     editionCancelled,
+    ended,
   }: {
     artists: unknown[]
     multiDay?: boolean
     lineupOrder?: string
     cancelledDays?: { day_date: string }[]
     editionCancelled?: boolean
+    ended?: boolean
   }) => (
     <div
       data-testid="festival-lineup"
@@ -57,6 +61,7 @@ vi.mock('./FestivalLineup', () => ({
       data-days={multiDay}
       data-cancelled-days={cancelledDays.map((day) => day.day_date).join(' ')}
       data-edition-cancelled={editionCancelled}
+      data-ended={ended}
     >Lineup ({artists.length})</div>
   ),
 }))
@@ -210,7 +215,7 @@ describe('FestivalDetail', () => {
 
   it('shows a loading spinner while the festival is fetching', () => {
     mockUseFestival.mockReturnValue({ data: undefined, isLoading: true, error: null })
-    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
     expect(document.querySelector('.animate-spin')).toBeInTheDocument()
   })
 
@@ -220,7 +225,7 @@ describe('FestivalDetail', () => {
       isLoading: false,
       error: new Error('festival not found'),
     })
-    renderWithProviders(<FestivalDetail idOrSlug="missing" />)
+    renderWithProviders(<FestivalDetail idOrSlug="missing" renderedAt="2025-06-01T12:00:00Z" />)
     expect(screen.getByText('Festival Not Found')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Back to Festivals' })).toHaveAttribute(
       'href',
@@ -234,7 +239,7 @@ describe('FestivalDetail', () => {
       isLoading: false,
       error: new Error('server exploded'),
     })
-    renderWithProviders(<FestivalDetail idOrSlug="boom" />)
+    renderWithProviders(<FestivalDetail idOrSlug="boom" renderedAt="2025-06-01T12:00:00Z" />)
     expect(screen.getByText('Error Loading Festival')).toBeInTheDocument()
     expect(screen.getByText('server exploded')).toBeInTheDocument()
   })
@@ -249,7 +254,7 @@ describe('FestivalDetail', () => {
       data: { artists: [{ id: 1, day_date: null }] },
       isLoading: false,
     })
-    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
 
     expect(
       screen.getByRole('heading', { name: 'FORM Arcosanti' })
@@ -270,7 +275,7 @@ describe('FestivalDetail', () => {
       data: { artists: days.map((day_date, i) => ({ id: i, artist_id: i, day_date })) },
       isLoading: false,
     })
-    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
     expect(screen.getByTestId('festival-lineup')).toHaveAttribute('data-days', expected)
   })
 
@@ -288,7 +293,7 @@ describe('FestivalDetail', () => {
     ) {
       mockUseFestival.mockReturnValue({ data: makeFestival(festival), isLoading: false, error: null })
       mockUseFestivalArtists.mockReturnValue({ data: { artists: acts }, isLoading: false })
-      renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+      renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
     }
     const lineup = () => screen.getByTestId('festival-lineup')
 
@@ -363,7 +368,7 @@ describe('FestivalDetail', () => {
         data: makeFestival({ status: 'cancelled' }), isLoading: false, error: null,
       })
       mockUseFestivalArtists.mockReturnValue({ data: undefined, isLoading })
-      renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+      renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
       expect(screen.getByTestId('cancellation-notice')).toHaveTextContent(text)
       expect(stats()).toEqual(['Announced 12', 'Played 0', 'Venues 1'])
     })
@@ -375,10 +380,69 @@ describe('FestivalDetail', () => {
         error: null,
       })
       mockUseFestivalArtists.mockReturnValue({ data: undefined, isLoading: false })
-      renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+      renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
       expect(screen.getByTestId('cancellation-notice')).toBeInTheDocument()
       expect(screen.queryByTestId('festival-lineup')).not.toBeInTheDocument()
       expect(stats()).toEqual(['Artists 12', 'Venues 1'])
+    })
+
+    // The dates end on May 11, 2025, in Arizona (UTC-7).
+    describe('a cancelled edition around its last day', () => {
+      const lastEvening = '2025-05-12T06:59:00Z'
+      const dayAfter = '2025-05-12T07:00:00Z'
+      const upcoming = /^This edition is cancelled12 acts had been announced/
+      const over = /^This edition did not take place12 acts had been announced/
+      const page = (renderedAt: string) => (
+        <FestivalDetail idOrSlug="form-arcosanti" renderedAt={renderedAt} />
+      )
+      const notice = () => screen.getByTestId('cancellation-notice')
+
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        mockUseFestival.mockReturnValue({
+          data: makeFestival({ status: 'cancelled' }), isLoading: false, error: null,
+        })
+        mockUseFestivalArtists.mockReturnValue({
+          data: { artists: Array.from({ length: 12 }, (_, i) => ({ id: i, artist_id: i, day_date: null })), count: 12 },
+          isLoading: false,
+        })
+      })
+      afterEach(() => {
+        vi.useRealTimers()
+      })
+
+      it('is cancelled until the day ends there, and says nothing yet about who played', () => {
+        vi.setSystemTime(lastEvening)
+        renderWithProviders(page(lastEvening))
+        expect(notice()).toHaveTextContent(upcoming)
+        expect(stats()).toEqual(['Announced 12', 'Venues 1'])
+        expect(lineup()).toHaveAttribute('data-ended', 'false')
+      })
+
+      it('did not take place from the next day on', () => {
+        vi.setSystemTime(dayAfter)
+        renderWithProviders(page(dayAfter))
+        expect(notice()).toHaveTextContent(over)
+        expect(stats()).toEqual(['Announced 12', 'Played 0', 'Venues 1'])
+        expect(lineup()).toHaveAttribute('data-ended', 'true')
+      })
+
+      it('flips when HTML cached before the last day ended is opened after it', () => {
+        vi.setSystemTime(dayAfter)
+        const client = new QueryClient()
+        const app = <QueryClientProvider client={client}>{page(lastEvening)}</QueryClientProvider>
+        const container = document.createElement('div')
+        document.body.appendChild(container)
+        container.innerHTML = renderToString(app)
+        expect(within(container).getByTestId('cancellation-notice')).toHaveTextContent(upcoming)
+
+        const recoverable = vi.fn()
+        const { unmount } = render(app, { container, hydrate: true, onRecoverableError: recoverable })
+        expect(notice()).toHaveTextContent(over)
+        expect(recoverable).not.toHaveBeenCalled()
+        unmount()
+        container.remove()
+      })
     })
 
     it('shows a cancelled edition stored with no source and no acts', () => {
@@ -409,7 +473,7 @@ describe('FestivalDetail', () => {
           })),
         },
       })
-      renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti-2025" />)
+      renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti-2025" renderedAt="2025-06-01T12:00:00Z" />)
     }
 
     it('shows no strip when one year is stored', () => {
@@ -451,13 +515,13 @@ describe('FestivalDetail', () => {
     mockUseFestival.mockReturnValue({ data: makeFestival(), isLoading: false, error: null })
     mockUseFestivalArtists.mockReturnValue({ data: { artists: [] }, isLoading: false })
 
-    const { unmount } = renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    const { unmount } = renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
     expect(screen.getByTestId('comment-thread')).toBeInTheDocument()
     unmount()
 
     vi.stubEnv('NEXT_PUBLIC_DISCUSSIONS_ENABLED', '')
     try {
-      renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+      renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
       expect(screen.getByTestId('revision-history')).toBeInTheDocument()
       expect(screen.queryByTestId('comment-thread')).toBeNull()
     } finally {
@@ -474,7 +538,7 @@ describe('FestivalDetail', () => {
       isLoading: false,
       error: null,
     })
-    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
 
     expect(
       screen.getByRole('link', { name: 'Official Website' })
@@ -487,7 +551,7 @@ describe('FestivalDetail', () => {
       isLoading: false,
       error: null,
     })
-    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
 
     expect(screen.queryByRole('link', { name: 'Official Website' })).toBeNull()
   })
@@ -501,7 +565,7 @@ describe('FestivalDetail', () => {
       isLoading: false,
       error: null,
     })
-    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
 
     expect(
       screen.getByRole('link', { name: 'Official Website' })
@@ -524,7 +588,7 @@ describe('FestivalDetail', () => {
       isLoading: false,
       error: null,
     })
-    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
 
     const buy = screen.getByRole('link', { name: 'Buy Tickets' })
     expect(buy).toHaveAttribute(
@@ -545,7 +609,7 @@ describe('FestivalDetail', () => {
       isLoading: false,
       error: null,
     })
-    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
 
     expect(screen.getByRole('link', { name: 'Buy Tickets' })).toHaveAttribute(
       'href',
@@ -562,7 +626,7 @@ describe('FestivalDetail', () => {
       isLoading: false,
       error: null,
     })
-    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
 
     expect(screen.queryByRole('heading', { name: 'Links' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'Buy Tickets' })).toBeNull()
@@ -584,7 +648,7 @@ describe('FestivalDetail', () => {
       isLoading: false,
       error: null,
     })
-    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
 
     expect(screen.queryByRole('heading', { name: 'Links' })).toBeNull()
   })
@@ -599,7 +663,7 @@ describe('FestivalDetail', () => {
       isLoading: false,
       error: null,
     })
-    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
 
     expect(screen.getByRole('heading', { name: 'Links' })).toBeTruthy()
   })
@@ -616,7 +680,7 @@ describe('FestivalDetail', () => {
       isLoading: false,
       error: null,
     })
-    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
 
     expect(screen.getByTestId('festival-ticket-vendor')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Official Website' })).toBeNull()
@@ -634,7 +698,7 @@ describe('FestivalDetail', () => {
       isLoading: false,
       error: null,
     })
-    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
 
     expect(screen.queryByRole('link', { name: 'Buy Tickets' })).toBeNull()
     expect(screen.getByTestId('festival-ticket-vendor')).toHaveTextContent(
@@ -653,7 +717,7 @@ describe('FestivalDetail', () => {
       isLoading: false,
       error: null,
     })
-    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
 
     expect(screen.queryByRole('link', { name: 'Buy Tickets' })).toBeNull()
     expect(screen.queryByTestId('festival-ticket-vendor')).toBeNull()
@@ -682,7 +746,7 @@ describe('FestivalDetail', () => {
       },
       isLoading: false,
     })
-    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
 
     expect(screen.getByRole('heading', { name: 'Venues' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'The Venue' })).toHaveAttribute(
@@ -698,7 +762,7 @@ describe('FestivalDetail', () => {
       isLoading: false,
       error: null,
     })
-    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
     expect(screen.queryByTestId('bracket-Report')).not.toBeInTheDocument()
     expect(screen.queryByTestId('bracket-Edit')).not.toBeInTheDocument()
   })
@@ -714,7 +778,7 @@ describe('FestivalDetail', () => {
       isLoading: false,
       error: null,
     })
-    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" />)
+    renderWithProviders(<FestivalDetail idOrSlug="form-arcosanti" renderedAt="2025-06-01T12:00:00Z" />)
     expect(screen.getByTestId('bracket-Edit')).toBeInTheDocument()
   })
 })

@@ -45,6 +45,22 @@ describe('FestivalCard', () => {
     expect(screen.getByText('2025')).toBeInTheDocument()
   })
 
+  it.each(['compact', 'comfortable', 'expanded'] as const)(
+    'strikes the dates of a cancelled edition and says so beside them (%s)',
+    (density) => {
+      const { rerender } = render(
+        <FestivalCard festival={makeFestival({ status: 'cancelled' })} density={density} />
+      )
+      const dates = screen.getByText('May 9–11, 2025')
+      expect(dates.tagName).toBe('S')
+      expect(dates.parentElement).toHaveTextContent(/^May 9–11, 2025 \(cancelled\)$/)
+
+      rerender(<FestivalCard festival={makeFestival({ status: 'completed' })} density={density} />)
+      expect(screen.getByText('May 9–11, 2025').tagName).toBe('SPAN')
+      expect(screen.queryByText(/\(cancelled\)/)).not.toBeInTheDocument()
+    }
+  )
+
   it('singularizes the artist count', () => {
     render(<FestivalCard festival={makeFestival({ artist_count: 1 })} />)
     expect(screen.getByText('1 artist')).toBeInTheDocument()

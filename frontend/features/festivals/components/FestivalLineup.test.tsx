@@ -479,12 +479,17 @@ describe('FestivalLineup', () => {
         />
       )
       expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Announced lineup')
-      expect(screen.getByText('Announced before the cancellation. Nobody played.')).toBeInTheDocument()
+      expect(screen.getByText('Announced before the cancellation.')).toBeInTheDocument()
       expect(screen.queryByText(/poster order/)).not.toBeInTheDocument()
       expect(headings()).toEqual(['Thursday, June 12', 'Friday, June 13'])
       expect(names()).toEqual(['One', 'Two'])
       expect(screen.getByText('One')).toHaveClass('text-muted-foreground')
       expect(struckNames()).toEqual([])
+    })
+
+    it('says that nobody played once the festival is over', () => {
+      render(<FestivalLineup editionCancelled ended artists={[makeArtist()]} />)
+      expect(screen.getByText('Announced before the cancellation. Nobody played.')).toBeInTheDocument()
     })
   })
 })

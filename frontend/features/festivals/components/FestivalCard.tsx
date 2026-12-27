@@ -13,6 +13,20 @@ import type { FestivalListItem } from '../types'
 
 export type FestivalCardDensity = 'compact' | 'comfortable' | 'expanded'
 
+/**
+ * A festival's dates. A cancelled edition is marked as the year strip marks a
+ * cancelled year: struck through, with the word after it.
+ */
+function FestivalDates({ festival }: { festival: FestivalListItem }) {
+  const dates = formatFestivalDateRange(festival.start_date, festival.end_date)
+  if (festival.status !== 'cancelled') return dates
+  return (
+    <span>
+      <s>{dates}</s> (cancelled)
+    </span>
+  )
+}
+
 interface FestivalCardProps {
   festival: FestivalListItem
   density?: FestivalCardDensity
@@ -26,7 +40,6 @@ export function FestivalCard({
     festival.city && festival.state
       ? `${festival.city}, ${festival.state}`
       : festival.city ?? festival.state ?? null
-  const dateRange = formatFestivalDateRange(festival.start_date, festival.end_date)
   const festivalUrl = `/festivals/${festival.slug}`
 
   if (density === 'compact') {
@@ -46,9 +59,9 @@ export function FestivalCard({
         {location && (
           <span className="text-xs text-muted-foreground shrink-0">{location}</span>
         )}
-        {dateRange && (
-          <span className="text-xs text-muted-foreground shrink-0">{dateRange}</span>
-        )}
+        <span className="text-xs text-muted-foreground shrink-0">
+          <FestivalDates festival={festival} />
+        </span>
         <span className="text-xs text-muted-foreground shrink-0">
           {festival.artist_count} artists
         </span>
@@ -93,7 +106,7 @@ export function FestivalCard({
             <div className="mt-2 flex items-center gap-4 text-sm text-muted-foreground">
               <span className="flex items-center gap-1">
                 <Calendar className="h-4 w-4" />
-                {dateRange}
+                <FestivalDates festival={festival} />
               </span>
               <span className="flex items-center gap-1">
                 <Users className="h-4 w-4" />
@@ -152,7 +165,7 @@ export function FestivalCard({
           <div className="mt-1 flex items-center gap-3 text-sm text-muted-foreground">
             <span className="flex items-center gap-1">
               <Calendar className="h-3.5 w-3.5" />
-              {dateRange}
+              <FestivalDates festival={festival} />
             </span>
             <span className="flex items-center gap-1">
               <Users className="h-3.5 w-3.5" />
