@@ -25,18 +25,24 @@ permissions:
 # stop, since no job-level `if:` here uses `always()` and no job waits for a
 # runner after the cancel; the newer run starts then.
 #
-# Pushes to main share one group. The run in progress always finishes. At most
-# one run waits behind it, and a newer push replaces the waiting one (GitHub's
-# default `queue: single`), so the newest commit's run is the one kept. A
-# replaced run ends as `cancelled` without starting a job: it is no verdict on
-# its commit, neither red nor green. The next run that completes covers its
-# changes. Anything that reads main's runs must skip a cancelled one and use a
-# run that finished. A job that hangs holds back every later main run until
-# its own `timeout-minutes` ends it, so a job without one can block main for
-# GitHub's default of 6 hours.
+# Pushes to main share one group. A push never cancels the run in progress. At
+# most one run waits behind it, and a newer push replaces the waiting one
+# (GitHub's default `queue: single`). GitHub does not guarantee the order of two
+# pushes that arrive almost together.
 #
-# A re-run gets a group of its own commit SHA. In the shared group, re-running
-# an older commit would replace the newest commit's waiting run.
+# A replaced run ends as `cancelled` and none of its jobs runs a step: it is no
+# verdict on its commit, neither red nor green, and the newer run covers its
+# changes. `cancelled` alone does not prove that. A run in which a job hit its
+# `timeout-minutes` and nothing else failed also ends as `cancelled`, and that
+# one is red. A reader of main's runs must tell the two apart by whether any job
+# ran a step.
+#
+# A job that hangs holds back every later main run until its own
+# `timeout-minutes` ends it, so a job without one can block main for GitHub's
+# default of 6 hours.
+#
+# The attempt number keeps a re-run out of the shared group, where re-running an
+# older commit would replace the newest commit's waiting run.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_attempt == 1 && 'main' || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -1058,6 +1064,7 @@ jobs:
           RES_MIGRATION_REVERSIBILITY: ${{ needs.migration-reversibility.result }}
           RES_BACKEND_TESTS: ${{ needs.backend-tests.result }}
           RES_GRAPH_LAYOUT: ${{ needs.graph-layout-tests.result }}
+          RES_CLI_TESTS: ${{ needs.cli-tests.result }}
           RES_BACKEND_LINT: ${{ needs.backend-lint.result }}
           RES_MOCKS_GEN_CHECK: ${{ needs.mocks-gen-check.result }}
           RES_API_TYPES_CHECK: ${{ needs.api-types-check.result }}
@@ -1091,6 +1098,7 @@ jobs:
               'Migration Reversibility': process.env.RES_MIGRATION_REVERSIBILITY,
               'Backend Tests': process.env.RES_BACKEND_TESTS,
               'Graph Layout Tests': process.env.RES_GRAPH_LAYOUT,
+              'CLI Tests': process.env.RES_CLI_TESTS,
               'Backend Lint': process.env.RES_BACKEND_LINT,
               'Mocks Generator Drift': process.env.RES_MOCKS_GEN_CHECK,
               'API Types Drift': process.env.RES_API_TYPES_CHECK,
@@ -1135,7 +1143,7 @@ jobs:
               `**Commit:** ${commitUrl}`,
               authorLine,
               '',
-              'This run may cover more than one merge: a commit whose own run was cancelled while it waited was first tested here. Check every commit since the last main run that finished.',
+              'This run may cover more than one merge: a commit whose own run was replaced while it waited was first tested here. Check every commit since the last main run that tested one.',
               '',
               '---',
               '',
