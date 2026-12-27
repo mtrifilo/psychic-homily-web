@@ -61,6 +61,7 @@ type LabelBasedInCity struct {
 	Slug        string `json:"slug,omitempty" doc:"Scene slug, the /scenes/{slug} path segment. Absent when the city has no scene page." example:"phoenix-az"`
 	City        string `json:"city" example:"Phoenix"`
 	State       string `json:"state,omitempty" doc:"US state code. Absent for a city outside the US or with no state stored." example:"AZ"`
+	SharesName  bool   `json:"shares_name" doc:"Another city in the list has the same name, in any spelling, so this one needs its state printed if it has one"`
 	ArtistCount int    `json:"artist_count" doc:"Roster artists based in the city, or anywhere in its metro" example:"12"`
 }
 

@@ -43,16 +43,13 @@ export const NO_NEAR_CITIES = ''
 export const LABEL_ALERT_LABEL = 'Alert me to shows'
 export const LABEL_ALERT_ACTIVE_LABEL = 'Alerts on'
 
-/** Reads "Montreal" and "Montréal" as one name, as the profile read does. */
-const sameName = new Intl.Collator('en', { sensitivity: 'base' })
-
 /**
  * How "Artists based in" prints a city: its name, with the state only when
- * another city in the list has the same name.
+ * another city in the list has the same name. The server says which do, since
+ * it reads "St. Louis" and "Saint Louis" as one name.
  */
-export function basedInName(place: LabelBasedInCity, places: readonly LabelBasedInCity[]): string {
-  const shared = places.some(other => other !== place && sameName.compare(other.city, place.city) === 0)
-  return shared && place.state ? `${place.city}, ${place.state}` : place.city
+export function basedInName(place: LabelBasedInCity): string {
+  return place.shares_name && place.state ? `${place.city}, ${place.state}` : place.city
 }
 
 /**

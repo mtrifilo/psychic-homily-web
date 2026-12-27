@@ -13,15 +13,12 @@ import {
 } from './labelPage'
 
 describe('basedInName', () => {
-  const city = (name: string, state?: string) => ({ city: name, state, artist_count: 2 })
-
   it.each([
-    ['one name in two states', [city('Portland', 'ME'), city('Portland', 'OR')], ['Portland, ME', 'Portland, OR']],
-    ['no shared name', [city('Phoenix', 'AZ'), city('London')], ['Phoenix', 'London']],
-    ['only the shared name', [city('Phoenix', 'AZ'), city('London'), city('London', 'KY')], ['Phoenix', 'London', 'London, KY']],
-    ['one name in two spellings', [city('Montréal'), city('Montreal', 'WI')], ['Montréal', 'Montreal, WI']],
-  ])('prints the state for a shared name only: %s', (_case, places, printed) => {
-    expect(places.map(place => basedInName(place, places))).toEqual(printed)
+    [{ city: 'Portland', state: 'ME', shares_name: true }, 'Portland, ME'],
+    [{ city: 'Phoenix', state: 'AZ', shares_name: false }, 'Phoenix'],
+    [{ city: 'London', shares_name: true }, 'London'],
+  ])('%j prints as "%s"', (place, printed) => {
+    expect(basedInName({ ...place, artist_count: 2 })).toBe(printed)
   })
 })
 

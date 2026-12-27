@@ -191,7 +191,7 @@ const SHOWS = {
 
 const PROFILE = {
   sound: [{ tag_id: 5, name: 'dream pop', slug: 'dream-pop', artist_count: 2 }],
-  based_in: [{ slug: 'boston-ma', city: 'Boston', state: 'MA', artist_count: 2 }],
+  based_in: [{ slug: 'boston-ma', city: 'Boston', state: 'MA', shares_name: false, artist_count: 2 }],
   heard_on: [{ station_id: 3, station_name: 'KEXP', station_slug: 'kexp', play_count: 9 }],
   label_mates: [
     { id: 8, slug: 'dais-records', name: 'Dais Records', shared_artist_count: 2, shared_artist_names: ['Alvvays', 'Pixies'] },

@@ -128,9 +128,9 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
       {
         label: 'Artists based in',
         // Cities that share a name differ in state, so the two are a key.
-        values: (profile?.based_in ?? []).map((place, _index, places) => ({
+        values: (profile?.based_in ?? []).map(place => ({
           key: `${place.city}|${place.state ?? ''}`,
-          name: basedInName(place, places),
+          name: basedInName(place),
           href: place.slug ? `/scenes/${place.slug}` : undefined,
         })),
       },

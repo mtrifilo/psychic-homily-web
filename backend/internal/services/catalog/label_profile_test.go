@@ -410,6 +410,19 @@ func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_StateIsOnlyEverAUSSta
 	suite.Equal("TX", p.BasedIn[1].State)
 }
 
+// Cities share a name whatever spelling each is printed with.
+func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_SharesNameAcrossSpellings() {
+	label := suite.label("Spellings Label")
+	suite.stored(label.ID, 4, "Mt. Vernon", "WA", "")
+	suite.stored(label.ID, 3, "Phoenix", "AZ", "")
+	suite.stored(label.ID, 2, "Mount Vernon", "TX", "")
+	got := map[string]bool{}
+	for _, c := range suite.profile(label.ID).BasedIn {
+		got[c.State] = c.SharesName
+	}
+	suite.Equal(map[string]bool{"WA": true, "AZ": false, "TX": true}, got)
+}
+
 // A failed scene lookup ends the list: a city that may have a page is never
 // printed as one that has none.
 func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_FailedSceneLookupEndsTheList() {
@@ -541,6 +554,9 @@ func (suite *LabelProfileIntegrationTestSuite) TestBasedIn_StoredCities() {
 		{"nor a city with no scene page beside a bare name", []rows{
 			{3, "Portland", "", ""}, {2, "Portland", "ME", ""},
 		}, []string{`"Portland"=3`}},
+		{"a bare name stays when the scene city would miss the cap", []rows{
+			{6, "Portland", "", ""}, {5, "Portland", "ME", ""}, {4, "Portland", "ND", ""}, {3, "Phoenix", "AZ", ""}, {2, "Portland", "OR", ""},
+		}, []string{`"Portland"=6`, "phoenix-az=3"}},
 		{"a bare name gives way to every fuller city once one links", []rows{
 			{4, "Portland", "", ""}, {3, "Portland", "ME", ""}, {2, "Portland", "OR", ""}, {2, "Phoenix", "AZ", ""},
 		}, []string{`"Portland, ME"=3`, "phoenix-az=2", "portland-or=2"}},

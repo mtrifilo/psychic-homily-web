@@ -77,7 +77,7 @@ func TestLabelProfileEndToEnd(t *testing.T) {
 	t.Logf("GET /labels/matador-test/profile: %s", bySlug)
 	for _, want := range []string{
 		`"name":"dream pop","slug":"dream-pop","artist_count":2}]`,
-		`"based_in":[{"slug":"phoenix-az","city":"Phoenix","state":"AZ","artist_count":2}]`,
+		`"based_in":[{"slug":"phoenix-az","city":"Phoenix","state":"AZ","shares_name":false,"artist_count":2}]`,
 		`"station_name":"Test Radio","station_slug":"test-radio","play_count":2}]`,
 		`"slug":"mate-test","name":"Mate Test","shared_artist_count":2,"shared_artist_names":["Roster Band One","Roster Band Two"]}],"label_mate_total":1`,
 	} {

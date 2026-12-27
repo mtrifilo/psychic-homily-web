@@ -12527,6 +12527,8 @@ export interface components {
             artist_count: number;
             /** @example Phoenix */
             city: string;
+            /** @description Another city in the list has the same name, in any spelling, so this one needs its state printed if it has one */
+            shares_name: boolean;
             /**
              * @description Scene slug, the /scenes/{slug} path segment. Absent when the city has no scene page.
              * @example phoenix-az
