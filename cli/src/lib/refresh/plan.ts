@@ -83,6 +83,8 @@ export interface PlanInput {
 /** Listings that are usually not a concert. A match is a question, not a refusal: bands use these words too. */
 const NOT_A_CONCERT =
   /\b(?:private event|karaoke|trivia|bingo|sing-?along|dance party|dj night|drag|burlesque|pride party|wrestling|comedy|comedian|stand-?up|podcast|film|movie|screening|recital|school of rock|rave|zine fest|day pass|closed|holiday hours)\b/i;
+/** What joins two acts in one string, and also stands in plenty of band names. */
+const JOINED_NAMES = /,\s|\s(?:and|&|\+|x)\s/i;
 const FESTIVAL = /\b(?:fest|festival)\b/i;
 const CALLED_OFF = /\b(?:moved to|cancell?ed|postponed)\b/i;
 
@@ -186,7 +188,7 @@ async function doubtsAbout(name: string, { isArtist, venue }: Context): Promise<
   );
   if (failure) throw new LookupError(`the names in "${name}"`, failure.cause);
   const doubts = flags.map((flag) => `"${name}": ${flag.detail}`);
-  if (name.includes(", ")) doubts.push(`"${name}" may be several acts`);
+  if (JOINED_NAMES.test(name)) doubts.push(`"${name}" may be several acts`);
   return doubts;
 }
 
@@ -257,7 +259,7 @@ async function planStored(match: Match, context: Context, plan: RefreshPlan): Pr
   }
 
   const notes = [...match.differs];
-  if (!match.byName && !decided) notes.unshift(`no act is on both bills; the feed says "${text}"`);
+  if (!match.byName && !decided) notes.unshift(`no act is on both bills${notes.length === 0 ? `; the feed says "${text}"` : ""}`);
   const change: ShowChange = { show_id: show.id, date, listing: text, bill: show.artists.map((artist) => artist.name) };
 
   // Only a show known to be this listing takes anything from it. One of two copies does not: which one stays is a person's call.
