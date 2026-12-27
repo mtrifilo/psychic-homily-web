@@ -303,7 +303,8 @@ function startObjection(match: Match, context: Context, times: StoredTimes | und
   if (copies.length > 0) return "the show looks stored twice";
   if (!sure) return "it may be another show";
   if (stated.musicAt === undefined || !times || !start) return "ph does not store that clock";
-  if (times.music_at && Date.parse(times.music_at) !== Date.parse(times.event_date)) return "the show has a music time of its own";
+  const music = times.music_at ? Date.parse(times.music_at) : undefined;
+  if (music !== undefined && music !== Date.parse(times.event_date) && music !== Date.parse(stated.musicAt)) return "the show has a music time of its own";
   if (times.doors_at && Date.parse(times.doors_at) > Date.parse(stated.musicAt)) return "the stored doors time is after the feed's start";
   // A start at the placeholder hour with no music time was never a stated one, so any distance from it is fine.
   const placeholder = start.stored === PLACEHOLDER_START && !times.music_at;

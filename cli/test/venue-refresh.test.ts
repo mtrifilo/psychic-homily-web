@@ -391,6 +391,14 @@ describe("start times", () => {
     expect(Date.parse(server.shows[0].doors_at!)).toBe(Date.parse(at(10, 2)));
   });
 
+  test("a stored music time that already is the feed's start does not stop the correction", async () => {
+    server.show(100, at(10), [server.act(1, "Headliner")], { music_at: at(10, 3) });
+    server.list("Headliner", at(10, 3));
+    expect((await refresh()).changes.shows[0].start.to).toBe("7:00 PM");
+    await apply(true);
+    expect(Date.parse(server.shows[0].event_date)).toBe(Date.parse(at(10, 3)));
+  });
+
   test("a correction the stored doors time rules out is not proposed", async () => {
     server.show(100, at(10), [server.act(1, "Headliner")], { doors_at: "2027-01-11T03:30:00Z" });
     server.list("Headliner", at(10, 3));
