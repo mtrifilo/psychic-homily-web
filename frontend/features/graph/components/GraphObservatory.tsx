@@ -141,9 +141,15 @@ function RotatingExample({
   const [fallback, setFallback] = useState<GraphAnchor | null>(null)
   const [isFallbackSettled, setIsFallbackSettled] = useState(false)
 
-  // Fetching IS the effect here — the fallback name comes from the network,
+  // Fetching IS the effect here: the fallback name comes from the network,
   // not from anything derivable during render. `cancelled` drops a late
   // result if the surface unmounts or the pool arrives after all.
+  //
+  // The answer is COPIED out of the query because the shuffle pills refetch
+  // the same one: rendering its `data` would swap the offered name on every
+  // shuffle. Sharing it is also what holds the pills busy during this lookup.
+  // Coming back to a page the router kept hidden runs this again, so the
+  // offered name can change then.
   useEffect(() => {
     if (!needsFallback) return
     let cancelled = false
@@ -952,6 +958,9 @@ export function GraphObservatory() {
     listTriggerRef.current = null
   }, [])
 
+  // An effect rather than a step in handleListSelect: the router keeps a page
+  // the visitor left mounted but hidden, and effects run again when it is
+  // shown, so Back from the artist page returns focus to the open panel.
   useEffect(() => {
     if (!selectedNode || selectionSource !== 'list') return
     const frame = window.requestAnimationFrame(() => {
