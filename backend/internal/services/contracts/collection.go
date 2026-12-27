@@ -332,7 +332,8 @@ type CollectionItemResponse struct {
 	EntitySlug string  `json:"entity_slug"`
 	ImageURL   *string `json:"image_url"`
 	Position   int     `json:"position"`
-	// AddedByUserID is null once that person's account is closed.
+	// AddedByUserID is null once that person's account is closed or
+	// deleted.
 	AddedByUserID *uint     `json:"added_by_user_id"`
 	AddedByName   string    `json:"added_by_name"`
 	Notes         *string   `json:"notes"`

@@ -405,7 +405,7 @@ func (s *CollectionService) CloneCollection(srcSlug string, callerID uint) (*con
 					EntityType:    item.EntityType,
 					EntityID:      item.EntityID,
 					Position:      item.Position,
-					AddedByUserID: callerID, // attributed to the cloner.
+					AddedByUserID: &callerID, // attributed to the cloner.
 					Notes:         item.Notes,
 				})
 			}
@@ -1259,7 +1259,7 @@ func (s *CollectionService) AddItem(slug string, userID uint, req *contracts.Add
 		EntityType:    req.EntityType,
 		EntityID:      req.EntityID,
 		Position:      maxPosition + 1,
-		AddedByUserID: userID,
+		AddedByUserID: &userID,
 		Notes:         req.Notes,
 	}
 
@@ -1286,7 +1286,7 @@ func (s *CollectionService) AddItem(slug string, userID uint, req *contracts.Add
 		EntityName:    entityName,
 		EntitySlug:    entitySlug,
 		Position:      item.Position,
-		AddedByUserID: addedByIDs[item.AddedByUserID],
+		AddedByUserID: addedByIDs[userID],
 		AddedByName:   addedByName,
 		Notes:         item.Notes,
 		NotesHTML:     s.renderNotes(item.Notes),
@@ -1407,7 +1407,7 @@ func (s *CollectionService) BulkAddItems(slug string, userID uint, req *contract
 			EntityType:    in.EntityType,
 			EntityID:      in.EntityID,
 			Position:      nextPosition,
-			AddedByUserID: userID,
+			AddedByUserID: &userID,
 			Notes:         in.Notes,
 		}
 		nextPosition++
@@ -1750,7 +1750,7 @@ func (s *CollectionService) UpdateItem(slug string, itemID uint, userID uint, is
 	}
 
 	// Check permission: collection creator, item adder, or admin
-	if collection.CreatorID != userID && item.AddedByUserID != userID && !isAdmin {
+	if collection.CreatorID != userID && !shared.IsSameUser(item.AddedByUserID, userID) && !isAdmin {
 		return nil, 0, apperrors.ErrCollectionForbidden(slug)
 	}
 
@@ -1770,8 +1770,9 @@ func (s *CollectionService) UpdateItem(slug string, itemID uint, userID uint, is
 
 	// Resolve entity name and slug
 	entityName, entitySlug := s.resolveEntityNameAndSlug(item.EntityType, item.EntityID)
-	addedByName := s.resolveUserName(item.AddedByUserID)
-	addedByIDs := shared.BatchPublicUserIDs(s.db, []uint{item.AddedByUserID})
+	adderID := shared.UserIDOrZero(item.AddedByUserID)
+	addedByName := s.batchResolveUserNames([]uint{adderID})[adderID]
+	addedByIDs := shared.BatchPublicUserIDs(s.db, []uint{adderID})
 
 	return &contracts.CollectionItemResponse{
 		ID:            item.ID,
@@ -1780,7 +1781,7 @@ func (s *CollectionService) UpdateItem(slug string, itemID uint, userID uint, is
 		EntityName:    entityName,
 		EntitySlug:    entitySlug,
 		Position:      item.Position,
-		AddedByUserID: addedByIDs[item.AddedByUserID],
+		AddedByUserID: addedByIDs[adderID],
 		AddedByName:   addedByName,
 		Notes:         item.Notes,
 		NotesHTML:     s.renderNotes(item.Notes),
@@ -1815,7 +1816,7 @@ func (s *CollectionService) RemoveItem(slug string, itemID uint, userID uint, is
 	}
 
 	// Check permission: collection creator, item adder, or admin
-	if collection.CreatorID != userID && item.AddedByUserID != userID && !isAdmin {
+	if collection.CreatorID != userID && !shared.IsSameUser(item.AddedByUserID, userID) && !isAdmin {
 		return 0, apperrors.ErrCollectionForbidden(slug)
 	}
 
@@ -2780,9 +2781,9 @@ func (s *CollectionService) buildItemResponses(items []communitym.CollectionItem
 
 	for _, item := range items {
 		entityIDsByType[item.EntityType] = append(entityIDsByType[item.EntityType], item.EntityID)
-		if !userIDSet[item.AddedByUserID] {
-			userIDs = append(userIDs, item.AddedByUserID)
-			userIDSet[item.AddedByUserID] = true
+		if adderID := shared.UserIDOrZero(item.AddedByUserID); !userIDSet[adderID] {
+			userIDs = append(userIDs, adderID)
+			userIDSet[adderID] = true
 		}
 	}
 
@@ -2825,8 +2826,8 @@ func (s *CollectionService) buildItemResponses(items []communitym.CollectionItem
 			EntitySlug:    entitySlugs[key],
 			ImageURL:      entityImages[key],
 			Position:      item.Position,
-			AddedByUserID: publicUserIDs[item.AddedByUserID],
-			AddedByName:   userNames[item.AddedByUserID],
+			AddedByUserID: publicUserIDs[shared.UserIDOrZero(item.AddedByUserID)],
+			AddedByName:   userNames[shared.UserIDOrZero(item.AddedByUserID)],
 			Notes:         item.Notes,
 			NotesHTML:     s.renderNotes(item.Notes),
 			CreatedAt:     item.CreatedAt,
@@ -3059,13 +3060,14 @@ func (s *CollectionService) batchCountNewSinceLastVisit(userID uint, collectionI
 	// Items added by *other* users since the viewer last visited (or, when
 	// the viewer has never visited, since they subscribed). We exclude
 	// the viewer's own additions because seeing your own work as "new" is
-	// noise.
+	// noise. IS DISTINCT FROM: an item whose adder deleted their account has no
+	// added_by_user_id and is somebody else's.
 	err := s.db.Raw(`
 		SELECT cs.collection_id, COUNT(*) AS count
 		FROM collection_subscribers cs
 		JOIN collection_items ci
 			ON ci.collection_id = cs.collection_id
-			AND ci.added_by_user_id <> cs.user_id
+			AND ci.added_by_user_id IS DISTINCT FROM cs.user_id
 			AND ci.created_at > COALESCE(cs.last_visited_at, cs.created_at)
 		WHERE cs.user_id = ?
 			AND cs.collection_id IN ?

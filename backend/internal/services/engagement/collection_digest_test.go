@@ -371,7 +371,7 @@ func (s *CollectionDigestServiceIntegrationSuite) addItem(coll *communitym.Colle
 		EntityType:    entityType,
 		EntityID:      entityID,
 		Position:      0,
-		AddedByUserID: addedBy.ID,
+		AddedByUserID: &addedBy.ID,
 	}
 	s.Require().NoError(s.db.Create(item).Error)
 	// Force the created_at to a known value for deterministic windowing.
@@ -473,6 +473,25 @@ func (s *CollectionDigestServiceIntegrationSuite) TestDigest_HiddenContributorIs
 	assert.NotContains(s.T(), g.Items[0].AddedBy, *creator.Username)
 	// The item itself still goes out. The gate hides the person, not the news.
 	assert.Equal(s.T(), "Artist1", g.Items[0].EntityName)
+}
+
+// An item whose adder deleted their account has no adder, and goes out like a
+// closed adder's: the news is mailed and nobody is named.
+func (s *CollectionDigestServiceIntegrationSuite) TestDigest_ItemOfADeletedAccountGoesOutUnnamed() {
+	subscriber := s.createUserWithDigestPref("sub", true)
+	coll := s.createCollection(s.createUser("creator"), "C1", "c1")
+	s.subscribe(coll, subscriber, nil, nil)
+	item := s.addItem(coll, s.createUser("leaver"), communitym.CollectionEntityArtist,
+		s.createArtist("Artist1").ID, time.Now().Add(-1*time.Hour))
+	s.Require().NoError(s.db.Model(item).Update("added_by_user_id", nil).Error)
+
+	s.svc.RunDigestCycleNow()
+
+	require.Len(s.T(), s.mock.calls, 1)
+	items := s.mock.calls[0].Groups[0].Items
+	require.Len(s.T(), items, 1)
+	assert.Equal(s.T(), "Artist1", items[0].EntityName)
+	assert.Equal(s.T(), "a contributor", items[0].AddedBy)
 }
 
 // TestDigest_AdderExcluded — the user who added the item should not receive
@@ -720,7 +739,7 @@ func (s *CollectionDigestServiceIntegrationSuite) TestDigest_PrivateCollectionMa
 	s.subscribe(coll, stranger, nil, nil)
 
 	// A third party adds the item, so neither subscriber is excluded by the
-	// added_by_user_id <> cs.user_id join condition.
+	// added_by_user_id IS DISTINCT FROM cs.user_id join condition.
 	adder := s.createUser("adder")
 	a := s.createArtist("PrivateFlipArtist")
 	s.addItem(coll, adder, communitym.CollectionEntityArtist, a.ID, time.Now().Add(-1*time.Hour))

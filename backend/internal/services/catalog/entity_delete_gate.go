@@ -182,8 +182,8 @@ func tablesWithOtherUsersEngagement(
 		// planner stop at the first matching row.
 		//
 		// IS DISTINCT FROM rather than <>, and the difference is the whole
-		// fail-closed posture in one operator. entity_tags.added_by_user_id is
-		// NULL once the person deletes their account. For such a row `col <> $1`
+		// fail-closed posture in one operator. added_by_user_id on entity_tags and
+		// collection_items is NULL once the person deletes their account. For such a row `col <> $1`
 		// evaluates to NULL, EXISTS says false, and the gate reports an artist as
 		// inert while holding a contribution it cannot attribute to anybody.
 		// IS DISTINCT FROM counts it instead, which is the direction that refuses

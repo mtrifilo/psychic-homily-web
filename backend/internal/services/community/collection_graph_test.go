@@ -55,7 +55,7 @@ func (suite *CollectionServiceIntegrationTestSuite) addArtistItemToCollection(co
 		CollectionID:  collectionID,
 		EntityType:    communitym.CollectionEntityArtist,
 		EntityID:      artistID,
-		AddedByUserID: addedByUserID,
+		AddedByUserID: &addedByUserID,
 	}
 	suite.Require().NoError(suite.db.Create(item).Error)
 }
@@ -67,7 +67,7 @@ func (suite *CollectionServiceIntegrationTestSuite) addNonArtistItemToCollection
 		CollectionID:  collectionID,
 		EntityType:    entityType,
 		EntityID:      entityID,
-		AddedByUserID: addedByUserID,
+		AddedByUserID: &addedByUserID,
 	}
 	suite.Require().NoError(suite.db.Create(item).Error)
 }
@@ -522,7 +522,7 @@ func (suite *CollectionServiceIntegrationTestSuite) TestGetCollectionGraph_NodeC
 			CollectionID:  priv.ID,
 			EntityType:    communitym.CollectionEntityArtist,
 			EntityID:      a.ID,
-			AddedByUserID: creator.ID,
+			AddedByUserID: &creator.ID,
 		}
 	}
 	suite.Require().NoError(suite.db.Create(&items).Error)
@@ -608,7 +608,7 @@ func (suite *CollectionServiceIntegrationTestSuite) TestGetCollectionGraph_NodeC
 			CollectionID:  priv.ID,
 			EntityType:    communitym.CollectionEntityArtist,
 			EntityID:      a.ID,
-			AddedByUserID: creator.ID,
+			AddedByUserID: &creator.ID,
 		}
 	}
 	suite.Require().NoError(suite.db.Create(&items).Error)
@@ -670,7 +670,7 @@ func (suite *CollectionServiceIntegrationTestSuite) TestGetCollectionGraph_PreBu
 			CollectionID:  priv.ID,
 			EntityType:    communitym.CollectionEntityArtist,
 			EntityID:      a.ID,
-			AddedByUserID: creator.ID,
+			AddedByUserID: &creator.ID,
 			Position:      i,
 		}
 	}

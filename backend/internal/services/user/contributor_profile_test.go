@@ -601,11 +601,11 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionS
 	// Add items
 	suite.Require().NoError(suite.db.Create(&communitym.CollectionItem{
 		CollectionID: collection.ID, EntityType: "artist", EntityID: 1,
-		AddedByUserID: user.ID,
+		AddedByUserID: &user.ID,
 	}).Error)
 	suite.Require().NoError(suite.db.Create(&communitym.CollectionItem{
 		CollectionID: collection.ID, EntityType: "release", EntityID: 2,
-		AddedByUserID: user.ID,
+		AddedByUserID: &user.ID,
 	}).Error)
 
 	stats, err := suite.profileService.GetContributionStats(user.ID, contracts.ShowViewer{UserID: user.ID})
@@ -2059,7 +2059,7 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) createCollectionItem
 		CollectionID:  collectionID,
 		EntityType:    "artist",
 		EntityID:      1,
-		AddedByUserID: addedBy,
+		AddedByUserID: &addedBy,
 		CreatedAt:     time.Now().UTC(),
 	}
 	suite.Require().NoError(suite.db.Create(item).Error)

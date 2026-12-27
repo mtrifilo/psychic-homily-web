@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 }
 
 export default function PrivacyPolicyPage() {
-  const lastUpdated = 'December 23, 2026'
+  const lastUpdated = 'December 26, 2026'
   const effectiveDate = 'October 24, 2026'
 
   return (
@@ -157,7 +157,7 @@ export default function PrivacyPolicyPage() {
             <h2 className="text-xl font-semibold mb-3">5. Data Retention</h2>
             <ul className="list-disc pl-6 space-y-2 text-foreground/90">
               <li><strong>Active Accounts:</strong> I retain your information for as long as your account is active.</li>
-              <li><strong>Deleted Accounts:</strong> When you delete your account, I retain your data for 30 days to allow account recovery if requested. After this grace period, your data is permanently deleted.</li>
+              <li><strong>Deleted Accounts:</strong> When you delete your account, I retain your data for 30 days to allow account recovery if requested. After this grace period, your account and personal data are permanently deleted. Comments you posted stay on the site, shown as from a deleted account, and edits and other contributions stay without your name. <Link href="mailto:hello@psychichomily.com" className="underline hover:text-muted-foreground">Email me</Link> if you want your comments removed too.</li>
               <li><strong>Legal Requirements:</strong> I may retain certain information longer if required by law or to protect legal interests.</li>
               <li><strong>Anonymized Data:</strong> I may retain anonymized, aggregated data indefinitely for analytics purposes.</li>
             </ul>

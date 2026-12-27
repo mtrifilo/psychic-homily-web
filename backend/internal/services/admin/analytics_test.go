@@ -222,7 +222,7 @@ func (suite *AnalyticsServiceIntegrationTestSuite) createCollectionItem(collecti
 		CollectionID:  collectionID,
 		EntityType:    entityType,
 		EntityID:      entityID,
-		AddedByUserID: userID,
+		AddedByUserID: &userID,
 	}
 	err := suite.db.Create(ci).Error
 	suite.Require().NoError(err)

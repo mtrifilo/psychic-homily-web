@@ -986,7 +986,7 @@ func seedExemplarCollection(db *gorm.DB, userID, artistID, venueID, labelID, sho
 			EntityType:    it.EntityType,
 			EntityID:      it.EntityID,
 			Position:      pos,
-			AddedByUserID: userID,
+			AddedByUserID: &userID,
 			Notes:         strptr(it.Notes),
 		}
 		if err := db.Create(&ci).Error; err != nil {

@@ -11,6 +11,9 @@ import (
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	engagementm "psychic-homily-backend/internal/models/engagement"
 	"psychic-homily-backend/internal/scoring"
+	"psychic-homily-backend/internal/services/community"
+	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/testutil"
 )
 
@@ -73,6 +76,8 @@ func (suite *UserServiceIntegrationTestSuite) TestAccountDeleteKeepsContribution
 		"comments.hidden_by_user_id":        "n",
 		"revisions.user_id":                 "n",
 		"entity_tags.added_by_user_id":      "n",
+		"collection_items.added_by_user_id": "n",
+		"collections.creator_id":            "c",
 		"pending_entity_edits.submitted_by": "n",
 		"pending_entity_edits.reviewed_by":  "n",
 		"requests.requester_id":             "n",
@@ -471,9 +476,11 @@ func (suite *UserServiceIntegrationTestSuite) TestPermanentlyDeleteUser_ClearsAu
 	suite.Equal([]string{`{"summary": "s"}`}, metadata("entity_edit_audit_logs", edit))
 }
 
-// The person's collections go with them, and so do the tags on those
-// collections, the votes on the tags, and their share of each usage count.
-func (suite *UserServiceIntegrationTestSuite) TestPermanentlyDeleteUser_ReleasesTheTagsOfRemovedCollections() {
+// The person's collections go with them: every item in them, whoever added it,
+// the tags on those collections, the votes on the tags, and their share of each
+// usage count. What the person added to somebody else's collection stays there
+// without a name, and that collection's owner still controls it.
+func (suite *UserServiceIntegrationTestSuite) TestPermanentlyDeleteUser_Collections() {
 	user := &authm.User{Email: stringPtr("tagged-collection@example.com"), IsActive: true}
 	other := &authm.User{Email: stringPtr("collection-tagger@example.com"), IsActive: true}
 	suite.Require().NoError(suite.db.Create(user).Error)
@@ -493,7 +500,48 @@ func (suite *UserServiceIntegrationTestSuite) TestPermanentlyDeleteUser_Releases
 		`INSERT INTO tag_votes (tag_id, entity_type, entity_id, user_id, vote) VALUES (?, 'collection', ?, ?, 1)`,
 		tagID, collectionID, other.ID).Error)
 
+	var keptID uint
+	suite.Require().NoError(suite.db.Raw(
+		`INSERT INTO collections (title, slug, creator_id, is_public, collaborative)
+		 VALUES ('Kept', 'purge-kept', ?, TRUE, TRUE) RETURNING id`, other.ID).Scan(&keptID).Error)
+	artist := &catalogm.Artist{Name: "Purge Item Artist"}
+	second := &catalogm.Artist{Name: "Purge Second Artist"}
+	suite.Require().NoError(suite.db.Create(artist).Error)
+	suite.Require().NoError(suite.db.Create(second).Error)
+	suite.Require().NoError(suite.db.Exec(
+		`INSERT INTO collection_items (collection_id, entity_type, entity_id, position, added_by_user_id)
+		 VALUES (?, 'artist', ?, 0, ?), (?, 'artist', ?, 0, ?), (?, 'artist', ?, 1, ?)`,
+		collectionID, artist.ID, other.ID,
+		keptID, artist.ID, user.ID, keptID, second.ID, other.ID).Error)
+
 	suite.purge(suite.db, user.ID)
+
+	suite.Zero(suite.rowCount(suite.db, "collections", fmt.Sprintf("id = %d", collectionID)))
+	suite.Zero(suite.rowCount(suite.db, "collection_items", fmt.Sprintf("collection_id = %d", collectionID)))
+
+	collections := community.NewCollectionService(suite.db)
+	kept, err := collections.GetBySlug("purge-kept", 0)
+	suite.Require().NoError(err)
+	suite.Equal(2, kept.ItemCount)
+	suite.Equal(1, kept.ContributorCount)
+	suite.Require().Len(kept.Items, 2)
+	item := kept.Items[0]
+	suite.Equal("Purge Item Artist", item.EntityName, "it keeps its place")
+	suite.Nil(item.AddedByUserID)
+	suite.Equal(shared.DeletedUserName, item.AddedByName)
+
+	stranger := &authm.User{Email: stringPtr("collection-stranger@example.com"), IsActive: true}
+	suite.Require().NoError(suite.db.Create(stranger).Error)
+	_, err = collections.RemoveItem("purge-kept", item.ID, stranger.ID, false)
+	suite.Require().Error(err, "an item with no adder belongs to no other caller")
+	notes := "still editable"
+	edited, _, err := collections.UpdateItem("purge-kept", item.ID, other.ID, false, &contracts.UpdateCollectionItemRequest{Notes: &notes})
+	suite.Require().NoError(err)
+	suite.Nil(edited.AddedByUserID)
+	suite.Equal(shared.DeletedUserName, edited.AddedByName)
+	_, err = collections.RemoveItem("purge-kept", item.ID, other.ID, false)
+	suite.Require().NoError(err)
+	suite.Equal(int64(1), suite.rowCount(suite.db, "collection_items", fmt.Sprintf("collection_id = %d", keptID)))
 
 	ofTag := fmt.Sprintf("tag_id = %d", tagID)
 	suite.Zero(suite.rowCount(suite.db, "entity_tags", ofTag+" AND entity_type = 'collection'"))

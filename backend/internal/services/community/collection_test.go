@@ -2131,11 +2131,18 @@ func (suite *CollectionServiceIntegrationTestSuite) TestGetUserCollections_NewSi
 		Where("id = ?", item3.ID).
 		Update("created_at", visitedAt.Add(45*time.Minute)).Error)
 
+	// Item 4 added AFTER visit by somebody whose account is deleted since:
+	// it has no adder, and should count.
+	suite.Require().NoError(suite.db.Create(&communitym.CollectionItem{
+		CollectionID: coll.ID, EntityType: communitym.CollectionEntityArtist,
+		EntityID: suite.createTestArtist("A4").ID,
+	}).Error)
+
 	// Fetch via the user-collections endpoint.
 	resp, _, err := suite.collectionService.GetUserCollections(subscriber.ID, "", 20, 0)
 	suite.Require().NoError(err)
 	suite.Require().Len(resp, 1)
-	suite.Equal(1, resp[0].NewSinceLastVisit, "expected exactly one new item since visit (excluding self-add)")
+	suite.Equal(2, resp[0].NewSinceLastVisit, "items 2 and 4: after the visit and not the viewer's own")
 }
 
 // TestGetUserCollections_NewSinceLastVisit_NeverVisited_FallsBackToSubscriptionStart
@@ -3916,7 +3923,7 @@ func (suite *CollectionServiceIntegrationTestSuite) TestItems_WithholdTheIDOfACl
 	coll := suite.createPublicCollection(creator, "Closed Adder")
 	artist := suite.createTestArtist("Closed Adder Artist")
 	suite.Require().NoError(suite.db.Create(&communitym.CollectionItem{
-		CollectionID: coll.ID, EntityType: communitym.CollectionEntityArtist, EntityID: artist.ID, AddedByUserID: adder.ID,
+		CollectionID: coll.ID, EntityType: communitym.CollectionEntityArtist, EntityID: artist.ID, AddedByUserID: &adder.ID,
 	}).Error)
 	addedBy := func() *uint {
 		got, err := suite.collectionService.GetBySlug(coll.Slug, 0)
