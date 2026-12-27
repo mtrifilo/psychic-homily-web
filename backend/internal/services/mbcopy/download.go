@@ -215,9 +215,24 @@ type diskError struct{ err error }
 func (e diskError) Error() string { return "write the archive: " + e.err.Error() }
 func (e diskError) Unwrap() error { return e.err }
 
-type diskWriter struct{ f *os.File }
+// roomEvery is how many bytes a download writes between two looks at the free
+// disk space, which other programs use too.
+const roomEvery = 256 << 20
 
-func (w diskWriter) Write(p []byte) (int, error) {
+type diskWriter struct {
+	f    *os.File
+	room func(need int64) error
+	// unlooked counts the bytes written since the last look.
+	unlooked int64
+}
+
+func (w *diskWriter) Write(p []byte) (int, error) {
+	if w.unlooked += int64(len(p)); w.unlooked >= roomEvery {
+		w.unlooked = 0
+		if err := w.room(int64(len(p))); err != nil {
+			return 0, diskError{err}
+		}
+	}
 	n, err := w.f.Write(p)
 	if err != nil {
 		err = diskError{err}
@@ -226,8 +241,9 @@ func (w diskWriter) Write(p []byte) (int, error) {
 }
 
 // archive brings dir's partial file up to the whole archive of the export,
-// going on from where an earlier run stopped.
-func (s *server) archive(ctx context.Context, dir *os.Root, export string) error {
+// going on from where an earlier run stopped. room says whether so many more
+// bytes fit on the disk.
+func (s *server) archive(ctx context.Context, dir *os.Root, export string, room func(need int64) error) error {
 	f, err := dir.OpenFile(partialName, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return err
@@ -237,6 +253,10 @@ func (s *server) archive(ctx context.Context, dir *os.Root, export string) error
 	if have.Export != export || have.Size <= 0 {
 		have = source{}
 	}
+	// The most this call has had of the archive. Bytes below it, downloaded
+	// again after a start from zero, are no progress; without that a server
+	// that never resumes would be asked for them all day.
+	var most int64
 	return s.retry(ctx, func(ctx context.Context) (bool, error) {
 		offset, err := f.Seek(0, io.SeekEnd)
 		if err != nil {
@@ -277,8 +297,12 @@ func (s *server) archive(ctx context.Context, dir *os.Root, export string) error
 			if _, err := f.Seek(offset, io.SeekStart); err != nil {
 				return fmt.Errorf("%w: %w", errPermanent, err)
 			}
-			n, err := io.Copy(diskWriter{f}, io.LimitReader(resp.Body, have.Size-offset))
-			progress = n > 0
+			if err := room(have.Size - offset); err != nil {
+				return fmt.Errorf("%w: %w", errPermanent, err)
+			}
+			n, err := io.Copy(&diskWriter{f: f, room: room}, io.LimitReader(resp.Body, have.Size-offset))
+			progress = n > 0 && offset+n > most
+			most = max(most, offset+n)
 			var disk diskError
 			switch {
 			case errors.As(err, &disk) && errors.Is(err, syscall.ENOSPC):

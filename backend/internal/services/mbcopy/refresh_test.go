@@ -504,14 +504,64 @@ func TestDownload_SilentConnectionIsDropped(t *testing.T) {
 	}
 }
 
+// A server that never resumes and always breaks at the same place sends bytes
+// each time, but none of them is new.
+func TestDownload_StartingAgainIsNoProgress(t *testing.T) {
+	w := newWorld(t)
+	w.answer = func(rw http.ResponseWriter, r *http.Request, archive []byte) bool {
+		r.Header.Del("Range")
+		times := 1
+		return cutAfter(50, &times)(rw, r, archive)
+	}
+	w.wantFailure("gave up after 3 tries in a row without progress")
+	if got := w.archiveRequests(); len(got) > 4 {
+		t.Fatalf("%d requests", len(got))
+	}
+}
+
+func TestDiskWriter_LooksAtTheDiskAgain(t *testing.T) {
+	f, err := os.Create(filepath.Join(t.TempDir(), "archive"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	full := errors.New("low disk")
+	w := &diskWriter{f: f, room: func(int64) error { return full }}
+	if _, err := w.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	w.unlooked = roomEvery - 1
+	if n, err := w.Write([]byte("x")); n != 0 || !errors.Is(err, full) {
+		t.Fatalf("wrote %d bytes, err = %v", n, err)
+	}
+}
+
 func TestRefresh_ChecksumStops(t *testing.T) {
 	t.Run("mismatch", func(t *testing.T) {
 		w := newWorld(t)
+		good := w.sums[newExport]
 		w.sums[newExport] = strings.Repeat("a", 64)
 		w.wantFailure("does not match its published checksum")
 		w.wantDirs()
 		if strings.Contains(w.said.String(), "unpacking") {
 			t.Error("it was unpacked")
+		}
+		// A daily run does not download it again for the same answer.
+		w.wantFailure("was refused before")
+		if got := w.archiveRequests(); len(got) != 1 {
+			t.Errorf("downloaded again: %v", got)
+		}
+		w.sums[newExport] = good
+		w.mustRun()
+		w.wantCopy(newExport)
+	})
+	t.Run("mismatch, then forced", func(t *testing.T) {
+		w := newWorld(t)
+		w.sums[newExport] = strings.Repeat("a", 64)
+		w.wantFailure("does not match its published checksum")
+		err := w.refresher().Refresh(context.Background(), true)
+		if err == nil || len(w.archiveRequests()) != 2 {
+			t.Errorf("err = %v, requests %v, want another download", err, w.archiveRequests())
 		}
 	})
 	t.Run("no list", func(t *testing.T) {
@@ -584,6 +634,18 @@ func TestRefresh_LowDisk(t *testing.T) {
 		w.free = startFree
 		w.mustRun()
 	})
+	t.Run("once the size is known", func(t *testing.T) {
+		w := newWorld(t)
+		w.onSay = func(line string) {
+			if strings.HasPrefix(line, "downloading") {
+				w.free = spareFree
+			}
+		}
+		w.wantFailure("low disk: 2.0 GB free")
+		if got := w.archiveRequests(); len(got) != 1 {
+			t.Errorf("asked again with a full disk: %v", got)
+		}
+	})
 	t.Run("while unpacking", func(t *testing.T) {
 		w := newWorld(t)
 		w.onSay = func(line string) {
@@ -651,7 +713,7 @@ func TestRefresh_CleansUpAfterAKilledRun(t *testing.T) {
 	delete(w.archives, newExport)
 	w.mustRun()
 	s := openTestState(t, w.dir)
-	for _, name := range []string{"staging-1", "deleting-1", "new-1"} {
+	for _, name := range []string{"staging-1", "deleting-1", "new-1", downloadPrefix + oldExport} {
 		makeTestDir(t, s, name)
 	}
 	// Killed after publishing, before the older copy and the archive went.
@@ -661,6 +723,44 @@ func TestRefresh_CleansUpAfterAKilledRun(t *testing.T) {
 	}
 	w.mustRun()
 	w.wantDirs(oldExport)
+}
+
+func TestRefresh_DamagedStatusFile(t *testing.T) {
+	w := newWorld(t)
+	writeTestFile(t, filepath.Join(w.dir, statusName), "")
+	w.mustRun()
+	w.wantDirs(newExport)
+	s := openTestState(t, w.dir)
+	if st, err := s.readStatus(); err != nil || st.LastRun == nil {
+		t.Errorf("the status file was not mended: %v, %v", st, err)
+	}
+}
+
+// Only a fault of the export itself may get it refused for good.
+func TestVerify_LocalFaultIsNotTheExports(t *testing.T) {
+	w := newWorld(t)
+	w.mustRun()
+	dir := filepath.Join(w.dir, newExport)
+	if err := verify(dir); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root can read everything")
+	}
+	for _, sub := range []string{"SCHEMA_SEQUENCE", "mbdump"} {
+		path := filepath.Join(dir, sub)
+		if err := os.Chmod(path, 0); err != nil {
+			t.Fatal(err)
+		}
+		err := verify(dir)
+		if chmodErr := os.Chmod(path, 0o700); chmodErr != nil {
+			t.Fatal(chmodErr)
+		}
+		var bad unusable
+		if err == nil || errors.As(err, &bad) {
+			t.Errorf("%s cannot be read: err = %v, want one that does not refuse the export", sub, err)
+		}
+	}
 }
 
 func TestRefresh_TwoRunsAtOnce(t *testing.T) {

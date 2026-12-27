@@ -11,7 +11,9 @@
 // the state folder; pass that directory to --dump. A run downloads about 8 GB
 // and refuses to start with less than 35 GB free. A run that failed or was
 // stopped is repeated by running the command again, and the download goes on
-// where it stopped. Package mbcopy says how a run works.
+// where it stopped. Publishing a copy deletes the one before it, so a report
+// that is still reading that one fails; run it again on the new copy. Package
+// mbcopy says how a run works.
 //
 // Exit status: 0 when the copy is new enough or was refreshed, 1 when the run
 // failed, 3 when another run is going.
@@ -42,7 +44,12 @@ func main() {
 			log.Fatal(err)
 		}
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	// Asking for a signal that nohup had turned off would turn it on again.
+	if !signal.Ignored(syscall.SIGHUP) {
+		signals = append(signals, syscall.SIGHUP)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), signals...)
 	err := mbcopy.New(*dir, log.Printf).Refresh(ctx, *force)
 	stop()
 	switch {

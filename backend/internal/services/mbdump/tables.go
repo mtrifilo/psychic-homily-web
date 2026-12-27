@@ -1,6 +1,7 @@
 package mbdump
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -38,11 +39,15 @@ func Tables() []string {
 }
 
 // CheckComplete returns an error naming every table of Tables that is missing,
-// empty, or not a regular file. It does not read the rows.
+// empty, or not a regular file. It does not read the rows. A table that cannot
+// be looked at gives the file system's own error.
 func (d *Dump) CheckComplete() error {
 	var bad []string
 	for _, name := range Tables() {
 		info, err := os.Lstat(filepath.Join(d.tables, name))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 			bad = append(bad, name)
 		}

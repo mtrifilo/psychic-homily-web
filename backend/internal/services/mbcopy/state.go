@@ -149,13 +149,31 @@ func (s *state) mark(name string, m marker) error {
 	return s.writeFile(filepath.Join(name, markerName), raw)
 }
 
+// writeFile replaces a small file whole: whenever the run or the machine
+// stops, the file has the old content or the new.
 func (s *state) writeFile(name string, content []byte) error {
-	f, err := s.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	fresh := name + ".new"
+	f, err := s.root.OpenFile(fresh, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
 	_, err = f.Write(content)
-	return errors.Join(err, f.Close())
+	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(filepath.Join(s.path, fresh), filepath.Join(s.path, name)); err != nil {
+		return err
+	}
+	return s.sync(filepath.Dir(name))
+}
+
+// sync waits until the names in a directory are on the disk.
+func (s *state) sync(dir string) error {
+	d, err := s.root.Open(dir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
 }
 
 // owned returns the marker of a directory the job made, or errNotOurs for
@@ -327,9 +345,5 @@ func (s *state) writeStatus(st status) error {
 	if err != nil {
 		return err
 	}
-	fresh := statusName + ".new"
-	if err := s.writeFile(fresh, append(raw, '\n')); err != nil {
-		return err
-	}
-	return os.Rename(filepath.Join(s.path, fresh), filepath.Join(s.path, statusName))
+	return s.writeFile(statusName, append(raw, '\n'))
 }

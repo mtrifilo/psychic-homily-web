@@ -77,7 +77,8 @@ func freeSpace(path string) (uint64, error) {
 }
 
 // Refresh fetches and publishes the newest export, unless the newest good copy
-// is younger than RefreshAfter and force is not set. A run that fails or is
+// is younger than RefreshAfter and force is not set. force also looks again at
+// an export that was refused before. A run that fails or is
 // stopped keeps the copy there is, and what it downloaded, for the next run.
 // It returns ErrRunning when another run is going.
 func (r *Refresher) Refresh(ctx context.Context, force bool) error {
@@ -96,7 +97,8 @@ func (r *Refresher) Refresh(ctx context.Context, force bool) error {
 
 	st, err := s.readStatus()
 	if err != nil {
-		return err
+		// It only saves work and tells of the last run, so a run can do without.
+		r.say("could not read what the last run left, going on without it: %v", err)
 	}
 	if st.LastRun != nil && st.LastRun.Error != "" {
 		r.say("the run before this one, %s, failed: %s", st.LastRun.Started.Format(time.RFC3339), st.LastRun.Error)
@@ -114,6 +116,10 @@ func (r *Refresher) Refresh(ctx context.Context, force bool) error {
 	}
 
 	run := &lastRun{Started: r.now().UTC()}
+	if force {
+		// Someone asks for another look.
+		st.Rejected = nil
+	}
 	err = r.replace(ctx, s, &st, run, copies)
 	if errors.Is(err, context.Canceled) {
 		err = fmt.Errorf("the run was stopped: %w", err)
@@ -138,23 +144,25 @@ func outdated(copies []Copy) []Copy {
 }
 
 // cleanUp finishes what a run that was killed could not: it deletes half-made
-// directories and copies that a newer one replaced. It names every directory
-// that is not the job's.
+// directories, copies that a newer one replaced, and archives that were
+// published or passed over. It names every directory that is not the job's.
 func (r *Refresher) cleanUp(s *state) error {
+	copies, err := s.copies()
+	if err != nil {
+		return err
+	}
 	names, err := s.directories()
 	if err != nil {
 		return err
 	}
 	for _, name := range names {
+		archiveOf, isDownload := strings.CutPrefix(name, downloadPrefix)
+		done := isDownload && len(copies) > 0 && archiveOf <= copies[0].Export
 		if _, err := s.owned(name); err != nil {
 			r.say("%v", err)
-		} else if halfMade(name) {
+		} else if halfMade(name) || done {
 			r.remove(s, name)
 		}
-	}
-	copies, err := s.copies()
-	if err != nil {
-		return err
 	}
 	for _, old := range outdated(copies) {
 		r.remove(s, old.Export)
@@ -185,7 +193,16 @@ func (r *Refresher) replace(ctx context.Context, s *state, st *status, run *last
 		return nil
 	}
 	if st.Rejected.covers(export) {
-		return fmt.Errorf("export %s is still the newest and was refused before: %s", export, st.Rejected.Reason)
+		refused := fmt.Errorf("export %s is still the newest and was refused before: %s", export, st.Rejected.Reason)
+		if st.Rejected.Checksum == "" {
+			return refused
+		}
+		// A corrected checksum list is worth another download.
+		if sum, err := r.server.checksum(ctx, export); err != nil {
+			return err
+		} else if sum == st.Rejected.Checksum {
+			return refused
+		}
 	}
 	st.Rejected = nil
 
@@ -199,14 +216,18 @@ func (r *Refresher) replace(ctx context.Context, s *state, st *status, run *last
 			r.remove(s, name)
 		}
 	}
-	if err := r.fetch(ctx, s, export, download); err != nil {
-		return err
+	err = r.fetch(ctx, s, export, download)
+	if err == nil {
+		err = r.publish(ctx, s, export, download)
 	}
-	err = r.publish(ctx, s, export, download)
 	var bad unusable
 	if errors.As(err, &bad) {
-		// The archive is whole, so another download would end the same way.
-		st.Rejected = &rejection{Export: export, EveryExport: bad.everyExport, Reader: readerVersion(), Reason: bad.reason}
+		// Remembered, so that a daily run does not download 8 GB for the same
+		// answer.
+		st.Rejected = &rejection{
+			Export: export, EveryExport: bad.everyExport, Checksum: bad.checksum,
+			Reader: readerVersion(), Reason: bad.reason,
+		}
 		r.remove(s, download)
 	}
 	if err != nil {
@@ -250,7 +271,7 @@ func (r *Refresher) fetch(ctx context.Context, s *state, export, download string
 		return err
 	}
 	r.say("downloading export %s", export)
-	if err := r.server.archive(ctx, dir, export); err != nil {
+	if err := r.server.archive(ctx, dir, export, r.spare(s)); err != nil {
 		return fmt.Errorf("the archive of export %s: %w", export, err)
 	}
 	r.say("checking the archive")
@@ -264,8 +285,8 @@ func (r *Refresher) fetch(ctx context.Context, s *state, export, download string
 		return err
 	}
 	if got != want {
-		r.remove(s, download)
-		return fmt.Errorf("the archive of export %s does not match its published checksum; nothing was unpacked and it was deleted", export)
+		return unusable{checksum: want, reason: fmt.Sprintf(
+			"the archive of export %s does not match its published checksum; nothing was unpacked and it was deleted", export)}
 	}
 	return nil
 }
@@ -294,10 +315,13 @@ func (r *Refresher) publish(ctx context.Context, s *state, export, download stri
 	defer func() { _ = to.Close() }()
 
 	r.say("unpacking %d tables", len(mbdump.Tables()))
-	if err := unpack(ctx, from, to, func(need int64) error { return r.room(s, need+spareFree) }); err != nil {
+	if err := unpack(ctx, from, to, r.spare(s)); err != nil {
 		return err
 	}
 	if err := verify(filepath.Join(s.path, staging)); err != nil {
+		return err
+	}
+	if err := s.sync(filepath.Join(staging, "mbdump")); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -306,7 +330,21 @@ func (r *Refresher) publish(ctx context.Context, s *state, export, download stri
 	if err := s.mark(staging, marker{Job: markerJob, Published: r.now().UTC()}); err != nil {
 		return err
 	}
-	return s.rename(staging, export)
+	if err := s.rename(staging, export); err != nil {
+		return err
+	}
+	// The caller deletes the older copy next, which must not reach the disk
+	// before this one's name. The new copy is good even if this fails, so the
+	// deferred clean-up, which looks for the staging name, must not run.
+	if syncErr := s.sync("."); syncErr != nil {
+		r.say("could not make sure that the new name is on the disk: %v", syncErr)
+	}
+	return nil
+}
+
+// spare returns a check that writing need more bytes leaves spareFree.
+func (r *Refresher) spare(s *state) func(need int64) error {
+	return func(need int64) error { return r.room(s, need+spareFree) }
 }
 
 func (r *Refresher) room(s *state, need int64) error {
@@ -324,8 +362,11 @@ func (r *Refresher) room(s *state, need int64) error {
 type rejection struct {
 	Export      string `json:"export"`
 	EveryExport bool   `json:"every_export,omitempty"`
-	Reader      string `json:"reader"`
-	Reason      string `json:"reason"`
+	// Checksum is the published one that the archive did not match, if that
+	// was the reason.
+	Checksum string `json:"checksum,omitempty"`
+	Reader   string `json:"reader"`
+	Reason   string `json:"reason"`
 }
 
 // covers says whether an export is known to be of no use to this program. The

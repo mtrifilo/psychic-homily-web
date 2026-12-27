@@ -8,17 +8,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 
 	"psychic-homily-backend/internal/services/mbdump"
 )
 
-// unusable reports an export that is whole but that this program cannot use.
+// unusable reports an export that this program cannot use, for a reason that
+// another run would most likely find again.
 type unusable struct {
 	reason string
 	// everyExport is set when the exports after this one will be the same.
 	everyExport bool
+	// checksum is the published one that the archive did not match, if any.
+	checksum string
 }
 
 func (e unusable) Error() string { return e.reason }
@@ -106,14 +110,16 @@ func checkSchema(dir *os.Root) error {
 	return nil
 }
 
-// verify opens the unpacked export the way a report does.
+// verify opens the unpacked export the way a report does. A file that is there
+// but cannot be read is this machine's fault, not the export's.
 func verify(dir string) error {
 	dump, err := mbdump.Open(dir)
 	if err == nil {
 		err = dump.CheckComplete()
 	}
-	if err != nil {
-		return unusable{reason: err.Error()}
+	var local *fs.PathError
+	if err == nil || errors.As(err, &local) && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
-	return nil
+	return unusable{reason: err.Error()}
 }
