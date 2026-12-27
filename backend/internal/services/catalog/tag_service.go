@@ -1381,12 +1381,9 @@ func (s *TagService) ResolveAlias(alias string) (*catalogm.Tag, error) {
 // punctuation, closest matches first (see tagSearch). If category is non-empty,
 // results are filtered to that category.
 //
-// For each returned tag, MatchedAlias is populated with the specific alias
-// that matched the query when the match came through `tag_aliases` rather
-// than `tags.name`. This lets the autocomplete UI show the canonical form
-// alongside the typed alias for transparency ("matched `punk-rock`"). If
-// the tag's name matches directly, MatchedAlias is left empty even when
-// an alias also happens to match — the canonical form is the signal.
+// MatchedAlias names the alias a result was found by, so the autocomplete UI
+// can show it beside the canonical name; contracts.TagSearchResult says when it
+// is empty.
 func (s *TagService) SearchTags(query string, limit int, category string) ([]contracts.TagSearchResult, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")

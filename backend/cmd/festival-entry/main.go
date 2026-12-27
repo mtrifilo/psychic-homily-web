@@ -68,8 +68,8 @@ type VenueInput struct {
 
 // LineupArtistInput represents an artist in the lineup JSON input. Position
 // may be left out: the festival service then puts the act after the current
-// last one when the festival's lineup_order is "source", so a file listed in
-// poster order keeps that order.
+// last one unless the festival's lineup_order is "unknown", so a file listed in
+// poster or set-time order keeps that order.
 type LineupArtistInput struct {
 	Artist      string `json:"artist"`
 	BillingTier string `json:"billing_tier"`
@@ -204,7 +204,7 @@ func runFileImport(database *gorm.DB, festivalService *catalog.FestivalService, 
 // to "unknown" and "not_stated".
 func validateLineupInput(input *FestivalInput) error {
 	if input.LineupOrder != "" && !catalogm.FestivalLineupOrder(input.LineupOrder).IsValid() {
-		return fmt.Errorf("festival %q: invalid lineup_order %q: must be source or unknown", input.Name, input.LineupOrder)
+		return fmt.Errorf("festival %q: invalid lineup_order %q: must be source, set_time or unknown", input.Name, input.LineupOrder)
 	}
 	for _, entry := range input.Lineup {
 		if entry.BillingTier != "" && !catalogm.BillingTier(entry.BillingTier).IsValid() {
@@ -510,10 +510,10 @@ func runInteractiveMode(database *gorm.DB, festivalService *catalog.FestivalServ
 	website := promptStringOptional(reader, "Website URL (optional)")
 	ticketURL := promptStringOptional(reader, "Ticket URL (optional)")
 	description := promptStringOptional(reader, "Description (optional)")
-	lineupOrder := promptStringWithDefault(reader, "Lineup order (source = you enter acts in poster order, unknown = reads A to Z)", "unknown")
+	lineupOrder := promptStringWithDefault(reader, "Lineup order (source = you enter acts in poster order, set_time = you enter each day's acts from earliest to latest, unknown = reads A to Z)", "unknown")
 	for !catalogm.FestivalLineupOrder(lineupOrder).IsValid() {
-		fmt.Println("  Lineup order must be source or unknown.")
-		lineupOrder = promptStringWithDefault(reader, "Lineup order (source/unknown)", "unknown")
+		fmt.Println("  Lineup order must be source, set_time or unknown.")
+		lineupOrder = promptStringWithDefault(reader, "Lineup order (source/set_time/unknown)", "unknown")
 	}
 
 	input := &FestivalInput{
@@ -564,7 +564,7 @@ func runInteractiveMode(database *gorm.DB, festivalService *catalog.FestivalServ
 		day := promptStringOptional(reader, "Day (YYYY-MM-DD, optional)")
 		stage := promptStringOptional(reader, "Stage (optional)")
 
-		// No position: with lineup order "source" each act goes after the
+		// No position: with a known lineup order each act goes after the
 		// last one, so the entry order is the lineup order.
 		entry := LineupArtistInput{
 			Artist:      artistName,

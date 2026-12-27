@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { SECRET_HEADER } from './internal-revalidate'
 import { scrubSecretHeaders } from './sentry-scrub'
 import { FIREWALL_KEY_HEADER } from './sitemap-monitor/fetch'
+import { SERVER_READ_SECRET_HEADER } from './ssr/serverReadHeaders'
 
 const BYPASS_VALUE = 'made-up-bypass-value'
 const MONITOR_KEY_VALUE = 'made-up-monitor-key'
@@ -131,6 +132,19 @@ describe('scrubSecretHeaders', () => {
     const event = { request: { headers: { [SECRET_HEADER]: 'made-up-internal-secret' } } }
 
     expect(scrubSecretHeaders(event).request.headers).toEqual({ [SECRET_HEADER]: '[Filtered]' })
+  })
+
+  it('filters the header server-side backend reads send their secret in', () => {
+    const value = 'made-up-server-read-secret'
+    const attribute = `http.request.header.${SERVER_READ_SECRET_HEADER.toLowerCase().replace(/-/g, '_')}`
+    const event = {
+      request: { headers: { [SERVER_READ_SECRET_HEADER]: value } },
+      contexts: { trace: { data: { [attribute]: value } as Record<string, unknown> } },
+    }
+
+    const scrubbed = scrubSecretHeaders(event)
+    expect(scrubbed.request.headers).toEqual({ [SERVER_READ_SECRET_HEADER]: '[Filtered]' })
+    expect(scrubbed.contexts.trace.data).toEqual({ [attribute]: '[Filtered]' })
   })
 
   it('filters the header the sitemap monitor sends its firewall key in', () => {
