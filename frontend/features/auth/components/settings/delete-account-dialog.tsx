@@ -31,6 +31,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
+import { useDismissTimer } from '@/lib/hooks/common/useDismissTimer'
 import { formatPasswordConfirmError } from './password-confirm-errors'
 import { getErrorStatus } from '@/lib/errors'
 
@@ -40,6 +41,8 @@ interface DeleteAccountDialogProps {
 }
 
 type Step = 'warning' | 'confirm' | 'success'
+
+const SUCCESS_REDIRECT_MS = 3000
 
 /**
  * This dialog's spelling of the shared password-confirm copy. The throttle
@@ -63,7 +66,9 @@ export function DeleteAccountDialog({
   const [confirmed, setConfirmed] = useState(false)
   const [deletionDate, setDeletionDate] = useState<string | null>(null)
 
-  const deletionSummary = useDeletionSummary()
+  const deletionSummary = useDeletionSummary({
+    enabled: open && step === 'warning',
+  })
   const deleteAccount = useDeleteAccount()
 
   const resetDialogState = () => {
@@ -83,23 +88,24 @@ export function DeleteAccountDialog({
     onOpenChange(nextOpen)
   }
 
-  // Fetch deletion summary when dialog opens
-  useEffect(() => {
-    if (open && step === 'warning') {
-      deletionSummary.refetch()
-    }
-  }, [open, step])
+  const goHome = () => {
+    handleDialogOpenChange(false)
+    router.push('/')
+  }
 
-  // Auto-redirect after successful deletion
+  const { schedule: scheduleGoHome, cancel: cancelGoHome } = useDismissTimer(
+    goHome,
+    SUCCESS_REDIRECT_MS
+  )
+
+  // An effect, not a call in handleDelete: the router can hide this page, which
+  // cancels the timer, and only an effect restarts it when the page is shown.
+  // A delete that settles after the page unmounts must not start one at all.
   useEffect(() => {
-    if (step === 'success') {
-      const timer = setTimeout(() => {
-        handleDialogOpenChange(false)
-        router.push('/')
-      }, 3000)
-      return () => clearTimeout(timer)
-    }
-  }, [step, router])
+    if (step !== 'success') return
+    scheduleGoHome()
+    return cancelGoHome
+  }, [step, scheduleGoHome, cancelGoHome])
 
   const handleDelete = async () => {
     try {
@@ -409,13 +415,7 @@ export function DeleteAccountDialog({
             </div>
 
             <DialogFooter>
-              <Button
-                variant="outline"
-                onClick={() => {
-                  handleDialogOpenChange(false)
-                  router.push('/')
-                }}
-              >
+              <Button variant="outline" onClick={goHome}>
                 Go to Home
               </Button>
             </DialogFooter>
