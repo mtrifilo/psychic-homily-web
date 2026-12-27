@@ -96,6 +96,31 @@ bun run src/entry.ts festival unlink-artist viva-phx-2026 "Two Day Act" --day 20
 bun run src/entry.ts festival unlink-artist viva-phx-2026 "Jane Doe" --confirm
 ```
 
+`--replace` keeps the cancelled mark of an act that the new lineup lists for the same day; a mark with no known day goes to every day the act is listed on. When a marked act has no such entry, nothing changes and the run is an error: list the act, or remove its mark first with `festival uncancel`.
+
+### Festival cancellations
+
+An act, a day and a whole edition are marked apart. Every mark needs `--source`, the full `http` or `https` URL of the page that says so. Never infer a cancellation, for example from an act missing from a later poster.
+
+```bash
+# An act: every day it is listed on, or one with --day. The name is the one the
+# lineup shows, or the artist ID; a near match is refused
+bun run src/entry.ts festival cancel viva-phx-2026 --act "Devo" --source https://example.com/news --confirm
+
+# A whole day, whether or not any act is dated to it
+bun run src/entry.ts festival cancel viva-phx-2026 --day 2026-04-12 --source https://example.com/news --confirm
+
+# The whole edition
+bun run src/entry.ts festival cancel viva-phx-2026 --source https://example.com/news --confirm
+
+# Remove a mark. An edition needs the status it goes back to
+bun run src/entry.ts festival uncancel viva-phx-2026 --act "Devo" --confirm
+bun run src/entry.ts festival uncancel viva-phx-2026 --day 2026-04-12 --confirm
+bun run src/entry.ts festival uncancel viva-phx-2026 --status confirmed --confirm
+```
+
+`cancel` on something already marked replaces its source.
+
 ### Verbose debugging
 
 ```bash
@@ -169,7 +194,7 @@ instead. Failures are logged and never fail an ingest run — the data is alread
 saved either way. Batches over 100 entities are chunked into separate requests.
 
 Not covered yet: mutations whose response carries no slug (label roster links,
-festival lineup links, entity tagging) queue nothing, so those pages keep their
+festival lineup links and cancelled days, entity tagging) queue nothing, so those pages keep their
 previous staleness behaviour.
 
 ## Entity Schemas
@@ -217,6 +242,12 @@ A dry run refuses these for artists, venues and shows, as the API would: text ov
 - `artists[].text_only`: `true` for a non-music person on the lineup (a comedian, a speaker). The name is listed as text: no artist is looked up, created or linked. Do not also submit them as an `artist`. A text-only act does not replace a linked artist of the same name, so both would be listed: remove the linked one first with `festival unlink-artist`.
 - `artists[].act_kind`: what the source calls a `text_only` act, in its own words (for example `"Comedy"`). Omit it when the source states none.
 - `artists[].day_date`: the day the act played (`YYYY-MM-DD`). List an act once per day it played, each with its own `day_date`; omit it when the day is not known. The API refuses a second entry for the same day. It also refuses a dated entry when the act is already listed with no day, and the CLI reports that as an error: set the day on the existing entry in the admin lineup editor, or remove it with `festival unlink-artist`, then link the days.
+- `status`: `announced` (the default), `confirmed`, `cancelled` or `completed`. It applies when the CLI creates the festival; on an existing one only `cancelled` does.
+- `cancelled_source_url`: the page that says the edition was cancelled. Required with `"status": "cancelled"`, refused with any other status.
+- `cancelled_days`: `[{"day_date": "2026-06-02", "source_url": "https://..."}]`, the days cancelled as a whole. When every day was cancelled, cancel the edition instead.
+- `artists[].cancelled_source_url`: the page that says this act was cancelled. The act stays in the lineup, marked. Do not mark the acts of a cancelled day or edition one by one.
+
+Every source is a full `http` or `https` URL. On an existing festival, marks it does not have are added; a stored mark keeps its source, and leaving a mark out never removes one. Use `festival cancel` and `festival uncancel` to change or remove a mark. A festival with marks is refused when the closest stored one is another edition.
 
 ## Tags
 
@@ -344,7 +375,8 @@ cli/
 │   │   ├── submit-release.ts # ph submit release
 │   │   ├── submit-label.ts   # ph submit label
 │   │   ├── submit-festival.ts # ph submit festival
-│   │   └── festival.ts       # ph festival link-artists / unlink-artist
+│   │   ├── festival.ts       # ph festival link-artists / unlink-artist
+│   │   └── festival-cancel.ts # ph festival cancel / uncancel
 │   └── lib/
 │       ├── api.ts            # API client (fetch + auth)
 │       ├── config.ts         # Config file management

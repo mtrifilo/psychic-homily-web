@@ -66,6 +66,8 @@ export interface FestivalArtistInput {
   day_date?: string;
   stage?: string;
   set_time?: string;
+  /** The page that says this act was cancelled; the act stays listed, marked. */
+  cancelled_source_url?: string;
 }
 
 /**
@@ -79,6 +81,8 @@ export interface LineupEntry {
   artist_name: string;
   text_only?: boolean;
   day_date?: string | null;
+  /** The act's own mark; null when only its day or the edition was cancelled. */
+  cancelled_source_url?: string | null;
 }
 
 /**
@@ -102,6 +106,7 @@ export function lineupEntryBody(
   if (input.day_date) body.day_date = input.day_date;
   if (input.stage) body.stage = input.stage;
   if (input.set_time) body.set_time = input.set_time;
+  if (input.cancelled_source_url) body.cancelled_source_url = input.cancelled_source_url;
   return body;
 }
 
@@ -113,6 +118,12 @@ export function textOnlyLabel(input: FestivalArtistInput): string {
 /** " (ID: 7)" for a linked row, " (text only)" for one with no artist. */
 export function lineupEntryRef(entry: LineupEntry): string {
   return entry.artist_id === null ? " (text only)" : ` (ID: ${entry.artist_id})`;
+}
+
+/** Whether a lineup row is for the act: `artistId`, or the text-only act `name` when it is undefined. */
+export function isRowOfAct(entry: LineupEntry, artistId: number | undefined, name: string): boolean {
+  if (artistId !== undefined) return entry.artist_id === artistId;
+  return entry.artist_id === null && entry.artist_name.toLowerCase() === name.trim().toLowerCase();
 }
 
 /** The most characters the API takes for a text-only act's name or kind. */
@@ -135,14 +146,33 @@ export function isCalendarDate(value: string): boolean {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
+/** The most characters the API takes for a source URL. */
+const SOURCE_MAX_LENGTH = 2048;
+
+/** What keeps `value` from being a cancellation's source, or null. */
+export function cancellationSourceProblem(value: unknown): string | null {
+  if (typeof value !== "string" || !value.trim()) {
+    return "a cancellation needs the URL of the page that says so";
+  }
+  const source = value.trim();
+  if (source.length > SOURCE_MAX_LENGTH) {
+    return `a cancellation source can have ${SOURCE_MAX_LENGTH} characters at most`;
+  }
+  // The scheme is checked as written: URL would also read "https:example.com".
+  if (!/^https?:\/\/[^/]/i.test(source) || !URL.canParse(source)) {
+    return `a cancellation source must be a full http or https URL, got "${source}"`;
+  }
+  return null;
+}
+
 /**
- * What is wrong with the names, text-only marks or days in an input lineup, or
- * null. Checked before any request, because the API refuses such an entry only
+ * What is wrong with the names, text-only marks, days or cancelled marks in an
+ * input lineup, or null. Checked before any request, because the API refuses such an entry only
  * after the entries before it (and, on a replace, the removal of the old
  * lineup) have gone through.
  */
 export function lineupInputProblem(
-  artists: ReadonlyArray<Pick<FestivalArtistInput, "name" | "text_only" | "act_kind" | "day_date">>,
+  artists: ReadonlyArray<Pick<FestivalArtistInput, "name" | "text_only" | "act_kind" | "day_date" | "cancelled_source_url">>,
 ): string | null {
   const dated = new Map<string, boolean>();
   for (const artist of artists) {
@@ -169,6 +199,10 @@ export function lineupInputProblem(
     }
     if (artist.day_date && !isCalendarDate(artist.day_date)) {
       return `artist "${artist.name}" has invalid day_date "${artist.day_date}". Must be a date as YYYY-MM-DD`;
+    }
+    if (artist.cancelled_source_url !== undefined && artist.cancelled_source_url !== null) {
+      const problem = cancellationSourceProblem(artist.cancelled_source_url);
+      if (problem) return `artist "${artist.name}": ${problem}, as cancelled_source_url`;
     }
     const key = `${artist.text_only ? "text" : "artist"}:${artist.name.trim().toLowerCase()}`;
     const hasDay = Boolean(artist.day_date);

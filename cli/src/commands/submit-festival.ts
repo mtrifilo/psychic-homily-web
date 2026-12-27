@@ -24,6 +24,14 @@ import {
   textOnlyLabel,
   type FestivalArtistInput,
 } from "../lib/festivalLineup";
+import {
+  actMark,
+  cancellationProblem,
+  cancelledDaysProblem,
+  hasCancellation,
+  type CancelledDay,
+} from "../lib/festivalCancellations";
+import { markListedAct, resolveFestival } from "./festival";
 import { findOrCreateAct, isPlaceholderArtistName, type ResolvedAct } from "../lib/placeholderArtists";
 
 /** Festival venue entry from the input JSON. */
@@ -48,6 +56,10 @@ interface FestivalInput {
   ticket_url?: string;
   flyer_url?: string;
   status?: string;
+  /** The page that says the edition was cancelled; goes with status "cancelled". */
+  cancelled_source_url?: string;
+  /** Days cancelled as a whole, whether or not an act is dated to them. */
+  cancelled_days?: CancelledDay[];
   /** What the order of `artists` means; one of LINEUP_ORDER_VOCABULARY. */
   lineup_order?: string;
   artists?: FestivalArtistInput[];
@@ -62,6 +74,13 @@ export interface FestivalResult {
   id?: number;
   artistResults?: ArtistLinkResult[];
   venueResults?: VenueLinkResult[];
+  dayResults?: CancelledDayResult[];
+  error?: string;
+}
+
+interface CancelledDayResult {
+  day: string;
+  action: "marked" | "error";
   error?: string;
 }
 
@@ -107,6 +126,85 @@ interface PlannedFestival {
   input: FestivalInput;
   dupResult: DuplicateCheckResult;
   artists: ArtistPreview[];
+  marks: PlannedMarks;
+}
+
+/** The edition and day marks a run adds; the marks of acts go with their lineup rows. */
+interface PlannedMarks {
+  /** The source, when the edition is to be marked. */
+  edition?: string;
+  days: CancelledDay[];
+}
+
+/**
+ * The marks in the input that the stored festival does not have yet. A stored
+ * mark keeps its source. Throws when the festival matched by name is another
+ * edition: a cancellation must never land on the wrong year.
+ */
+async function planMarks(client: APIClient, festivalId: number, input: FestivalInput): Promise<PlannedMarks> {
+  if (!hasCancellation(input)) return { days: [] };
+  const stored = await resolveFestival(client, String(festivalId));
+  if (!stored) throw new Error(`festival ${festivalId} not found`);
+  if (stored.series_slug !== input.series_slug || stored.edition_year !== Number(input.edition_year)) {
+    throw new Error(
+      `has cancelled marks, but the closest stored festival is another edition, "${stored.name}" ` +
+        `(${stored.series_slug} ${stored.edition_year}). Nothing written`,
+    );
+  }
+  if (!stored.cancelled_days) throw new Error("this API does not support cancelled marks yet");
+
+  const keepsSource = (what: string, storedSource: string, source: string) => {
+    if (storedSource !== source.trim()) {
+      display.warn(`  ${what} already marked cancelled, stored source kept: ${storedSource}`);
+    }
+  };
+  const marks: PlannedMarks = { days: [] };
+  if (input.status === "cancelled" && input.cancelled_source_url) {
+    if (stored.status === "cancelled" && stored.cancelled_source_url) {
+      keepsSource(`"${stored.name}"`, stored.cancelled_source_url, input.cancelled_source_url);
+    } else {
+      marks.edition = input.cancelled_source_url;
+    }
+  }
+  for (const day of input.cancelled_days ?? []) {
+    const storedDay = stored.cancelled_days.find((d) => d.day_date === day.day_date);
+    if (storedDay) keepsSource(day.day_date, storedDay.source_url, day.source_url);
+    else marks.days.push(day);
+  }
+  const problem =
+    marks.days.length > 0 &&
+    cancelledDaysProblem(
+      stored.start_date ?? input.start_date,
+      stored.end_date ?? input.end_date,
+      [...stored.cancelled_days, ...marks.days].map((d) => d.day_date),
+    );
+  if (problem) throw new Error(problem);
+  return marks;
+}
+
+function previewCancellations({ input, marks }: PlannedFestival): void {
+  if (marks.edition) display.kv("Cancelled edition", marks.edition);
+  for (const day of marks.days) display.kv("Cancelled day", `${day.day_date}: ${day.source_url}`);
+  for (const act of input.artists ?? []) {
+    if (act.cancelled_source_url) display.kv("Cancelled act", actMark(act.name, act.day_date, act.cancelled_source_url));
+  }
+}
+
+/** Marks days as cancelled. A day the API refuses does not stop the others. */
+async function cancelDays(client: APIClient, festivalId: number, days: CancelledDay[]): Promise<CancelledDayResult[]> {
+  const results: CancelledDayResult[] = [];
+  for (const { day_date: day, source_url } of days) {
+    try {
+      await client.put(`/festivals/${festivalId}/cancelled-days/${day}`, { source_url });
+      display.success(`  Marked cancelled: ${day}`);
+      results.push({ day, action: "marked" });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unknown error";
+      display.error(`  Failed to mark ${day} cancelled: ${message}`);
+      results.push({ day, action: "error", error: message });
+    }
+  }
+  return results;
 }
 
 /** The best catalogue match for a name, or null when there is none. */
@@ -265,6 +363,13 @@ export async function submitFestivals(
       continue;
     }
 
+    const markProblem = cancellationProblem(festival);
+    if (markProblem) {
+      display.error(`${festival.name}: ${markProblem}`);
+      results.push({ name: festival.name, action: "error", error: markProblem });
+      continue;
+    }
+
     // Validate the lineup entries and their billing tiers if present
     if (festival.artists) {
       const lineupProblem = lineupInputProblem(festival.artists);
@@ -320,12 +425,16 @@ export async function submitFestivals(
         "festival",
         festival as unknown as Record<string, unknown>,
       );
+      const marks: PlannedMarks = dupResult.existingId
+        ? await planMarks(client, dupResult.existingId, festival)
+        : { edition: festival.cancelled_source_url ?? undefined, days: festival.cancelled_days ?? [] };
+      if (dupResult.action === "skip" && (marks.edition || marks.days.length > 0)) dupResult.action = "update";
       const artists: ArtistPreview[] = [];
       for (const artist of festival.artists ?? []) {
         artists.push({ input: artist, resolved: artist.text_only ? null : await findArtist(artist.name) });
       }
       for (const venue of festival.venues ?? []) await findVenue(venue.name);
-      planned.push({ input: festival, dupResult, artists });
+      planned.push({ input: festival, dupResult, artists, marks });
     } catch (err) {
       const message = lookupFailure(err);
       display.error(`${festival.name}: ${message}`);
@@ -365,6 +474,7 @@ export async function submitFestivals(
     if (p.artists.length > 0) {
       previewArtists(p.artists);
     }
+    previewCancellations(p);
     if (f.venues?.length) {
       display.kv("Venues", `${f.venues.length} to resolve`);
     }
@@ -396,6 +506,7 @@ export async function submitFestivals(
     if (p.artists.length > 0) {
       previewArtists(p.artists);
     }
+    previewCancellations(p);
     if (f.venues?.length) {
       display.kv("Venues", `${f.venues.length} to resolve & link`);
     }
@@ -418,6 +529,7 @@ export async function submitFestivals(
     if (p.input.artists?.length) {
       display.kv("Artists", `${p.input.artists.length} to resolve & link`);
     }
+    previewCancellations(p);
     if (p.input.venues?.length) {
       display.kv("Venues", `${p.input.venues.length} to resolve & link`);
     }
@@ -432,7 +544,7 @@ export async function submitFestivals(
   }
 
   display.summary(creates.length, updates.length, skips.length);
-  if (lookupErrors > 0) display.error(`${lookupErrors} festival(s) not submitted: a lookup failed`);
+  if (lookupErrors > 0) display.error(`${lookupErrors} festival(s) not submitted, see the errors above`);
 
   // --- Phase 4: Execute (if --confirm) ---
   if (!confirm) {
@@ -511,6 +623,7 @@ export async function submitFestivals(
       if (f.ticket_url) body.ticket_url = f.ticket_url;
       if (f.flyer_url) body.flyer_url = f.flyer_url;
       if (f.status) body.status = f.status;
+      if (p.marks.edition) body.cancelled_source_url = p.marks.edition;
       if (f.lineup_order) body.lineup_order = f.lineup_order;
 
       const created = await client.post<{ id: number }>(
@@ -527,6 +640,7 @@ export async function submitFestivals(
         id: festivalId,
         artistResults: [],
         venueResults: [],
+        dayResults: await cancelDays(client, festivalId, p.marks.days),
       };
 
       // Link artists
@@ -563,6 +677,10 @@ export async function submitFestivals(
     const parsedTags = TagResolver.parseTags(f.tags as TagInput[] | undefined);
     try {
       const updateBody = buildUpdateBody(p.dupResult.fields, f);
+      if (p.marks.edition) {
+        updateBody.status = "cancelled";
+        updateBody.cancelled_source_url = p.marks.edition;
+      }
 
       if (Object.keys(updateBody).length > 0) {
         await client.put(`/festivals/${festivalId}`, updateBody);
@@ -581,6 +699,7 @@ export async function submitFestivals(
         id: festivalId,
         artistResults: [],
         venueResults: [],
+        dayResults: await cancelDays(client, festivalId, p.marks.days),
       };
 
       // Link artists
@@ -625,19 +744,20 @@ export async function submitFestivals(
   }
   const linkErrors = results.reduce((sum, r) => sum + linkErrorCount(r), 0);
   if (linkErrors > 0) {
-    display.error(`${linkErrors} lineup or venue error(s)`);
+    display.error(`${linkErrors} lineup, venue or cancelled day error(s)`);
   }
 
   return results;
 }
 
 /**
- * How many of a festival's lineup entries and venues the API refused. `action` describes
+ * How many of a festival's lineup entries, venues and cancelled days the API refused. `action` describes
  * the festival itself, so a run that lost entries can still be "updated" or
  * "skipped"; callers that report failure must count these too.
  */
 export function linkErrorCount(result: FestivalResult): number {
-  return [...(result.artistResults ?? []), ...(result.venueResults ?? [])].filter((r) => r.action === "error").length;
+  const parts = [...(result.artistResults ?? []), ...(result.venueResults ?? []), ...(result.dayResults ?? [])];
+  return parts.filter((r) => r.action === "error").length;
 }
 
 /**
@@ -731,21 +851,26 @@ async function linkArtists(
         display.info(
           `  Already in the lineup: ${label}${onDay(artist.day_date)}: ${err.message}`,
         );
-        linkResults.push({
-          name: artist.name,
-          action: "already_linked",
-          artistId: resolved?.id,
-        });
-      } else {
-        const message = err instanceof Error ? err.message : "Unknown error";
-        display.error(`  Failed to add ${label}: ${message}`);
-        linkResults.push({
-          name: artist.name,
-          action: "error",
-          artistId: resolved?.id,
-          error: message,
-        });
+        try {
+          await markListedAct(client, festivalId, artist, resolved?.id);
+          linkResults.push({
+            name: artist.name,
+            action: "already_linked",
+            artistId: resolved?.id,
+          });
+          continue;
+        } catch (markErr) {
+          err = markErr;
+        }
       }
+      const message = err instanceof Error ? err.message : "Unknown error";
+      display.error(`  Failed to add ${label}: ${message}`);
+      linkResults.push({
+        name: artist.name,
+        action: "error",
+        artistId: resolved?.id,
+        error: message,
+      });
     }
   }
 
