@@ -13,6 +13,7 @@ import {
   useVerificationResendState,
   type ResendStatusFormat,
 } from './verification-resend'
+import { ApiError, AuthError, AuthErrorCode } from '@/lib/errors'
 
 // --- Mocks ---
 //
@@ -30,7 +31,7 @@ const mockApiRequest = vi.mocked(apiRequest)
 const resendButton = () => screen.getByRole('button', { name: 'Send it again' })
 
 function throttle(retryAfter?: number): Error {
-  return Object.assign(new Error('Rate limit exceeded.'), {
+  return new ApiError('Rate limit exceeded.', {
     status: 429,
     retryAfter,
   })
@@ -167,7 +168,7 @@ describe('VerificationResend', () => {
     'renders the surface\'s own session-expired alert on a %i, without paging Sentry',
     async status => {
       mockApiRequest.mockRejectedValueOnce(
-        Object.assign(new Error('unauthorized'), { status })
+        new AuthError('unauthorized', AuthErrorCode.UNAUTHORIZED, { status })
       )
       const user = userEvent.setup()
       renderControl()
@@ -191,7 +192,7 @@ describe('VerificationResend', () => {
 
   it('reports a genuine failure to Sentry under the surface it happened on', async () => {
     mockApiRequest.mockRejectedValueOnce(
-      Object.assign(new Error('Email service is not configured'), {
+      new ApiError('Email service is not configured', {
         status: 500,
       })
     )
@@ -309,7 +310,7 @@ describe('VerificationResend', () => {
     it('lets a genuine failure on the next attempt fall back to the generic line', async () => {
       mockApiRequest
         .mockResolvedValueOnce(alreadyVerified)
-        .mockRejectedValueOnce(Object.assign(new Error('boom'), { status: 500 }))
+        .mockRejectedValueOnce(new ApiError('boom', { status: 500 }))
       const user = userEvent.setup()
       renderWithProviders(
         <VerificationResend service="test_surface">
@@ -334,7 +335,7 @@ describe('VerificationResend', () => {
 
   it('clears a stale failure line when the next attempt starts', async () => {
     mockApiRequest
-      .mockRejectedValueOnce(Object.assign(new Error('boom'), { status: 500 }))
+      .mockRejectedValueOnce(new ApiError('boom', { status: 500 }))
       .mockResolvedValueOnce({ success: true })
     const user = userEvent.setup()
     renderControl()
@@ -459,8 +460,8 @@ describe('VerificationResend', () => {
     // The default surfaces keep main's sticky confirmation: a later attempt
     // that goes nowhere leaves their live region exactly as it was.
     it.each([
-      ['a failure', Object.assign(new Error('boom'), { status: 500 })],
-      ['a throttle', Object.assign(new Error('slow down'), { status: 429, retryAfter: 30 })],
+      ['a failure', new ApiError('boom', { status: 500 })],
+      ['a throttle', new ApiError('slow down', { status: 429, retryAfter: 30 })],
       ['an expired session', Object.assign(new Error('unauthorized'), { status: 401 })],
     ])('keeps the default announcement after a send, then %s', async (_label, error) => {
       mockApiRequest.mockResolvedValueOnce({ success: true }).mockRejectedValueOnce(error)

@@ -22,6 +22,7 @@ import { ProfileStatsSidebar } from './ProfileStatsSidebar'
 import { UserFollowButton } from './UserFollowButton'
 import { usePublicProfile } from '@/features/auth'
 import { useUserPublicCollections } from '@/features/collections'
+import { getErrorStatus } from '@/lib/errors'
 
 function formatDate(dateString: string): string {
   return new Date(dateString).toLocaleDateString('en-US', {
@@ -157,8 +158,7 @@ export function PublicProfile({ username }: PublicProfileProps) {
   }
 
   if (error) {
-    const apiError = error as { status?: number }
-    if (apiError.status === 404) {
+    if (getErrorStatus(error) === 404) {
       return (
         <div className="container max-w-6xl mx-auto px-4 py-12">
           <div className="text-center py-16">

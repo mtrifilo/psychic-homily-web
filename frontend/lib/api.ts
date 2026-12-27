@@ -12,7 +12,13 @@
  */
 
 import { authLogger } from './utils/authLogger'
-import { AuthError, AuthErrorCode, isAbortError } from './errors'
+import {
+  ApiError,
+  AuthError,
+  AuthErrorCode,
+  getErrorStatus,
+  isAbortError,
+} from './errors'
 import * as Sentry from '@sentry/nextjs'
 import { recordRateLimitHit, toTelemetryPath } from './rate-limit-telemetry'
 import { artistEndpoints } from '@/features/artists/api'
@@ -545,24 +551,6 @@ export const API_ENDPOINTS = {
 } as const
 
 /**
- * Extended error type for API errors
- */
-export interface ApiError extends Error {
-  status?: number
-  statusText?: string
-  requestId?: string
-  errorCode?: string
-  details?: unknown
-  /**
-   * Seconds until the client may retry. Populated from the `Retry-After`
-   * response header per RFC 7231 §7.1.3 (currently only an integer-second
-   * Retry-After is parsed; HTTP-date variants are ignored), so the value is
-   * always a whole number. Read by the surfaces that render a wait on a 429.
-   */
-  retryAfter?: number
-}
-
-/**
  * Base response type that includes request ID (optional fields for compatibility)
  */
 export interface ApiResponse {
@@ -635,9 +623,11 @@ export const apiRequest = async <T = unknown>(
   const requestId = response.headers.get(REQUEST_ID_HEADER) || undefined
 
   if (!response.ok) {
-    const errorBody = await response.json().catch(() => ({
+    // `null` is valid JSON, so a parsed body still needs the fallback.
+    const errorBody = (await response.json().catch(() => null)) ?? {
       message: `HTTP ${response.status}: ${response.statusText}`,
-    }))
+    }
+    const errorRequestId = requestId || errorBody.request_id
 
     // Extract error message - Huma uses 'detail', standard APIs use 'message'
     const errorMessage =
@@ -662,7 +652,7 @@ export const apiRequest = async <T = unknown>(
           status: response.status,
           errorCode: errorBody.error_code,
         },
-        requestId || errorBody.request_id
+        errorRequestId
       )
     }
 
@@ -678,7 +668,7 @@ export const apiRequest = async <T = unknown>(
         extra: {
           endpoint: telemetryPath,
           errorCode: errorBody.error_code,
-          requestId: requestId || errorBody.request_id,
+          requestId: errorRequestId,
         },
       })
     }
@@ -689,21 +679,13 @@ export const apiRequest = async <T = unknown>(
         errorMessage || 'Authentication failed',
         errorBody.error_code || AuthErrorCode.UNAUTHORIZED,
         {
-          requestId: requestId || errorBody.request_id,
+          requestId: errorRequestId,
           status: response.status,
         }
       )
     }
 
-    // Create a standard API error
-    const apiError: ApiError = new Error(
-      errorMessage || `HTTP ${response.status}: ${response.statusText}`
-    )
-    apiError.status = response.status
-    apiError.statusText = response.statusText
-    apiError.requestId = requestId || errorBody.request_id
-    apiError.errorCode = errorBody.error_code
-    apiError.details = errorBody.details || errorBody.errors || errorBody
+    let retryAfter: number | undefined
 
     // PSY-589: surface Retry-After on 429 so callers can render a
     // countdown ("retry in Ns"). RFC 7231
@@ -719,7 +701,7 @@ export const apiRequest = async <T = unknown>(
       if (retryAfterRaw) {
         const seconds = parseInt(retryAfterRaw, 10)
         if (Number.isFinite(seconds) && seconds > 0) {
-          apiError.retryAfter = seconds
+          retryAfter = seconds
         }
       }
 
@@ -730,12 +712,22 @@ export const apiRequest = async <T = unknown>(
       // are the telemetry module's job.
       recordRateLimitHit({
         endpoint: telemetryPath,
-        retryAfter: apiError.retryAfter,
-        requestId: apiError.requestId,
+        retryAfter,
+        requestId: errorRequestId,
       })
     }
 
-    throw apiError
+    throw new ApiError(
+      errorMessage || `HTTP ${response.status}: ${response.statusText}`,
+      {
+        status: response.status,
+        statusText: response.statusText,
+        requestId: errorRequestId,
+        errorCode: errorBody.error_code,
+        details: errorBody.details || errorBody.errors || errorBody,
+        retryAfter,
+      }
+    )
   }
 
   // Handle 204 No Content responses (e.g., DELETE operations)
@@ -776,12 +768,12 @@ export const apiRequest = async <T = unknown>(
       requestId
     )
 
-    const apiError: ApiError = new Error(message)
-    apiError.status = response.status
-    apiError.statusText = response.statusText
-    apiError.requestId = requestId
-    apiError.details = parseError
-    throw apiError
+    throw new ApiError(message, {
+      status: response.status,
+      statusText: response.statusText,
+      requestId,
+      details: parseError,
+    })
   }
 
   // Inject request ID from header if not in response body (if data is an object)
@@ -819,32 +811,20 @@ export const getEnvironmentInfo = () => ({
 /**
  * Whether a thrown value carries HTTP status 409.
  *
- * A thrown value is `unknown` to its catcher, so the narrowing lives beside the
- * {@link ApiError} shape it reads rather than being re-declared per feature.
- * Sits next to {@link getRequestIdFromError} for the same reason.
- *
  * It reads `status` and nothing else, so it says only that SOMETHING answered
  * 409 — never which conflict. An endpoint that returns several is not
  * distinguishable here, and a caller that needs to tell them apart needs the
  * server to carry a code.
  */
 export function isConflictError(error: unknown): boolean {
-  return (
-    error !== null &&
-    typeof error === 'object' &&
-    (error as ApiError).status === 409
-  )
+  return getErrorStatus(error) === 409
 }
 
 /**
  * Extract request ID from an error object
  */
 export function getRequestIdFromError(error: unknown): string | undefined {
-  if (error instanceof AuthError) {
-    return error.requestId
-  }
-  if (error && typeof error === 'object' && 'requestId' in error) {
-    return (error as ApiError).requestId
-  }
-  return undefined
+  if (typeof error !== 'object' || error === null) return undefined
+  if (!('requestId' in error)) return undefined
+  return typeof error.requestId === 'string' ? error.requestId : undefined
 }

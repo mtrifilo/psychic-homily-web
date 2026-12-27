@@ -685,6 +685,11 @@ func (s *FestivalService) AddFestivalArtist(festivalID uint, req *contracts.AddF
 			return fmt.Errorf("failed to get festival: %w", err)
 		}
 
+		// Before the artist and the lineup are read, so both are as a merge that
+		// was in progress left them.
+		if err := lockLineupParents(tx, req.ArtistID, req.VenueID); err != nil {
+			return err
+		}
 		act, artist, err := lineupActFor(tx, req)
 		if err != nil {
 			return err
@@ -727,8 +732,8 @@ func (s *FestivalService) AddFestivalArtist(festivalID uint, req *contracts.AddF
 		}
 
 		if err := tx.Create(fa).Error; err != nil {
-			// Race fallback: an edit or an artist merge does not take the festival
-			// lock, so it can claim the day between the pre-check and Create;
+			// Race fallback: an edit takes neither the festival lock nor the
+			// artist's, so it can claim the day between the pre-check and Create;
 			// TranslateError maps the unique violation to ErrDuplicatedKey.
 			if shared.IsDuplicateKey(err) {
 				return apperrors.ErrFestivalArtistAlreadyInLineup()
