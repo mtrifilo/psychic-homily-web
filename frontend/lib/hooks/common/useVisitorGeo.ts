@@ -20,19 +20,19 @@ import { queryKeys } from '@/lib/queryClient'
 const GEO_FETCH_TIMEOUT_MS = 5_000
 
 /**
- * A refusal (non-OK) is an ANSWER of "no city" and is kept for the session. A
- * network failure, a timeout or an unreadable body is an error: it is
- * reported, and not kept, so a surface mounted later asks again.
+ * Only a 200 is an answer, "no city" included, and only an answer is kept for
+ * the session. Everything else is a failed read, so a surface mounted later
+ * asks again: one refusal must not cost the visitor their city on every page
+ * until they close the tab.
  */
 async function fetchVisitorGeo(): Promise<GeoLocation | null> {
+  let res: Response
+  let body: { geo?: unknown } | null
   try {
-    const res = await fetch('/api/geo', {
+    res = await fetch('/api/geo', {
       signal: AbortSignal.timeout(GEO_FETCH_TIMEOUT_MS),
     })
-    const body = res.ok ? ((await res.json()) as { geo?: unknown } | null) : null
-    const geo = toGeoLocation(body?.geo)
-    writeCachedGeoAnswer(geo)
-    return geo
+    body = res.ok ? ((await res.json()) as { geo?: unknown } | null) : null
   } catch (error) {
     // Every caller has a default to fall back on, so this is a warning; it is
     // reported at all so that a broken edge route is visible.
@@ -42,6 +42,12 @@ async function fetchVisitorGeo(): Promise<GeoLocation | null> {
     })
     throw error
   }
+  // Not reported: only a request that got no readable response is.
+  if (!res.ok) throw new Error(`/api/geo answered ${res.status}`)
+
+  const geo = toGeoLocation(body?.geo)
+  writeCachedGeoAnswer(geo)
+  return geo
 }
 
 const visitorGeoQuery = queryOptions({

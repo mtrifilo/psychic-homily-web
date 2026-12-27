@@ -655,17 +655,15 @@ describe('useGeoDefaultCity - isResolving', () => {
     expect(result.current.appliedGeoDefault).toBeNull()
   })
 
-  it('settles even when the effect run that started the read was cleaned up', async () => {
-    // The re-entry latch is a ref that survives a cleanup, so a run that
-    // bailed on its cancel flag would leave nothing to settle: a caller gating
-    // its content on this would wait for the life of the page.
+  it('settles when eligibility drops and returns while the read is in flight', async () => {
+    // A caller gating its content on this would otherwise wait for the life of
+    // the page.
     mockGeo({ city: 'Omaha', state: 'NE' })
     const { result, rerender, unmount } = renderHook(
       (props: HookParams) => useGeoDefaultCity(props),
       { initialProps: baseParams({ enableClientFetch: true }) },
     )
     expect(result.current.isResolving).toBe(true)
-    // Flip ineligible (the cleanup runs) and back again while in flight.
     rerender(
       baseParams({ enableClientFetch: true, hasExistingSelection: true }),
     )

@@ -57,18 +57,22 @@ describe('useVisitorGeo', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
-  it('keeps a refusal for the session as "no city"', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('no', { status: 500 }))
+  it('keeps an answer of "no city" for the session', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(answer(null))
     const { result } = pageLoad().mount()
 
     await waitFor(() => expect(result.current).toBeNull())
-    expect(window.sessionStorage.getItem(GEO_CACHE_KEY)).toBe('{"geo":null}')
+    expect(pageLoad().mount().result.current).toBeNull()
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('asks again for a surface mounted after a failure, without moving the one that settled', async () => {
+  it.each([
+    ['a network failure', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['a refusal', () => Promise.resolve(new Response('no', { status: 503 }))],
+  ])('asks again for a surface mounted after %s, without moving the one that settled', async (_name, fails) => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
-      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockImplementationOnce(fails)
       .mockResolvedValueOnce(answer(PLACE))
     const page = pageLoad()
     const settled = page.mount()

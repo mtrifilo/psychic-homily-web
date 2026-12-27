@@ -601,6 +601,8 @@ export function AtlasGlobe() {
   // that can answer.
   const geoDecidesPov = pov === null && !entryCityPending && entryCityPov === null
   const visitorGeo = useVisitorGeo(geoDecidesPov)
+  // Known on the first render when the session has already asked. That is safe
+  // to hydrate: nothing renders from `pov` until the pane has been measured.
   if (geoDecidesPov && visitorGeo !== undefined) {
     setPov(visitorPov(visitorGeo))
   }

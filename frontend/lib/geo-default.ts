@@ -27,10 +27,11 @@
  * Privacy
  * -------
  * City + region, plus the visitor's approximate IP-derived lat/long (used only
- * to pick the nearest has-shows city; never persisted as a coordinate, only
- * the resulting canonical city is). All read transiently per request, never
- * stored against an identity and never written to a cookie. The decoded value
- * flows to the client as a no-store JSON response and is discarded after use.
+ * to pick the nearest has-shows city and to aim the Atlas map). All read
+ * transiently per request, never stored against an identity and never written
+ * to a cookie. The decoded value flows to the client as a no-store JSON
+ * response; the visitor's own browser keeps it in sessionStorage until the tab
+ * closes, coordinates included.
  * The lat/long is the visitor's OWN coarse location, echoed only back to that
  * visitor through the `private, no-store` route, so there is no cross-visitor
  * exposure. Disclosed in the privacy policy (sections 2.3 and 3).
