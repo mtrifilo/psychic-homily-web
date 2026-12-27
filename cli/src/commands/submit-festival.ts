@@ -144,9 +144,10 @@ interface PlannedMarks {
 /**
  * Plans the marks in the input, against the stored festival when `festivalId`
  * says there is one: a stored mark keeps its source. Throws when a mark cannot
- * be stored, and when the festival matched by name is another edition: a
- * cancellation must never land on the wrong year. In a dry run an act with no
- * artist is only a note, because the same batch may create the artist.
+ * be stored, and when the festival matched by name and dates has another
+ * series slug or year: a cancellation must never land on another festival. In a
+ * dry run an act with no artist is only a note, because the same batch may
+ * create the artist.
  */
 async function planMarks(
   client: APIClient,
@@ -185,18 +186,11 @@ async function planStoredMarks(
 ): Promise<void> {
   const stored = await resolveFestival(client, String(festivalId));
   if (!stored) throw new Error(`festival ${festivalId} not found`);
-  if (stored.edition_year === Number(input.edition_year) && stored.series_slug !== input.series_slug) {
+  if (stored.edition_year !== Number(input.edition_year) || stored.series_slug !== String(input.series_slug).trim()) {
     throw new Error(
-      `the closest stored festival of that year is "${stored.name}", with series_slug "${stored.series_slug}", so nothing ` +
-        "was written. If it is the same festival, use that series_slug. If not, create this one in the admin form",
-    );
-  }
-  if (stored.edition_year !== Number(input.edition_year)) {
-    throw new Error(
-      `the closest stored festival is another edition, "${stored.name}" (${stored.series_slug} ${stored.edition_year}), ` +
-        "so nothing was written. Do not remove the marks to get past this: the lineup would go to that edition. " +
-        "Create this edition in the admin form if it is not stored, then use " +
-        '"ph festival link-artists" and "ph festival cancel" with its slug',
+      `the stored festival on these dates is "${stored.name}", with series_slug "${stored.series_slug}" and edition_year ` +
+        `${stored.edition_year}, so nothing was written. If it is the same festival, use that series_slug and edition_year. ` +
+        "If not, create this one in the admin form",
     );
   }
   if (!stored.cancelled_days) throw new Error("this API does not support cancelled marks yet");

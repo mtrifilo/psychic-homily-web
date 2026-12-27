@@ -844,6 +844,38 @@ describe("checkDuplicate — fully-populated re-ingest is a pure skip (field-lis
   }
 });
 
+describe("checkDuplicate: a festival is matched by its edition", () => {
+  const stored = [
+    { id: 1, name: "Desert Daze", slug: "desert-daze", series_slug: "desert-daze", edition_year: 2026, start_date: "2026-10-01", end_date: "2026-10-04" },
+    { id: 2, name: "Desert Daze", slug: "desert-daze-2", series_slug: "desert-daze", edition_year: 2025, start_date: "2025-10-02", end_date: "2025-10-05" },
+    { id: 3, name: "Riot Fest 2026", slug: "riot-fest-2026", series_slug: "riot-fest", edition_year: 2026, start_date: "2026-09-18", end_date: "2026-09-20" },
+  ];
+  const match = async (overrides: Record<string, unknown>) =>
+    (
+      await checkDuplicate(mockSearchClient("/festivals", { festivals: stored }), "festival", {
+        name: "Desert Daze", series_slug: "desert-daze", edition_year: 2026, start_date: "2026-10-01", end_date: "2026-10-04", ...overrides,
+      })
+    ).existingId;
+
+  test.each([
+    ["series and year pick the edition", { edition_year: 2025 }, 2],
+    ["series and year match whatever the name and dates", { name: "Moon Block Party", start_date: "2026-10-02" }, 1],
+    ["series and year win over the dates", { edition_year: 2025, start_date: "2026-10-01", end_date: "2026-10-04" }, 2],
+    ["the same dates and a close name match another series slug", { name: "Desert Daze 2026", series_slug: "desert-daze-festival" }, 1],
+  ] as [string, Record<string, unknown>, number][])("%s", async (_what: string, overrides: Record<string, unknown>, id: number) => {
+    expect(await match(overrides)).toBe(id);
+  });
+
+  test.each([
+    ["another year with the same name", { edition_year: 2024, start_date: "2024-10-10", end_date: "2024-10-13" }],
+    ["another festival on the same dates", { name: "Shaky Knees", series_slug: "shaky-knees" }],
+    ["a close name on other dates that year", { series_slug: "desert-daze-festival", start_date: "2026-05-01", end_date: "2026-05-03" }],
+    ["a close name with only one date the same", { series_slug: "desert-daze-festival", end_date: "2026-10-03" }],
+  ] as [string, Record<string, unknown>][])("%s is a new edition", async (_what: string, overrides: Record<string, unknown>) => {
+    expect(await match(overrides)).toBeUndefined();
+  });
+});
+
 // -- checkShowDuplicate reads what the API actually returns -------------------
 
 describe("checkShowDuplicate response shape", () => {

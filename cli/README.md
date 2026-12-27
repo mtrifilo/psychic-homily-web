@@ -236,6 +236,7 @@ A dry run refuses these for artists, venues and shows, as the API would: text ov
 ```json
 {"name": "Required", "series_slug": "required-slug", "edition_year": 2026, "start_date": "2026-06-01", "end_date": "2026-06-03", "city": "Optional", "state": "Optional", "lineup_order": "source", "artists": [{"name": "Artist", "billing_tier": "headliner"}, {"name": "Second Act"}]}
 ```
+A festival is taken for a stored one only when `series_slug` and `edition_year` are both the same, or when the names are close and both dates are the same. Anything else is a new edition, however close the name.
 - `billing_tier`: `headliner`, `not_stated`, `dj`, `host`. Omit it (the API stores `not_stated`) unless the source states the level: `headliner` only for the official poster's top line, the separate top line on the festival's own lineup page, or the festival or press saying "headlined by" / "headlining"; `dj` / `host` only when the source names the act as one. Never read a level off type size.
 - `lineup_order`: `source` when `artists` is listed in the poster's or the festival lineup page's order (each act without an explicit `position` then takes its index in the array), `set_time` when the source publishes set times but no billing order and `artists` is listed day by day, earliest to latest within each day (a set after midnight, before 06:00, keeps the day the schedule lists it under and goes last in it; positions as for `source`), `unknown` (the default) when no order is known, in which case list the artists A to Z. It applies only when the CLI creates the festival; on an existing festival with a stored `source` or `set_time` order, a new act without a `position` goes after the current last act, except that in a `set_time` lineup an act with a `set_time` goes among the acts of its `day_date` by that time and the later acts move down.
 
@@ -249,7 +250,7 @@ A dry run refuses these for artists, venues and shows, as the API would: text ov
 
 Every source is a full `http` or `https` URL. On an existing festival, marks it does not have are added; a stored mark keeps its source, and leaving a mark out never removes one. Use `festival cancel` and `festival uncancel` to change or remove a mark. The run is an error, with nothing written for the festival, when a marked act's name does not match its artist exactly, or when no artist has that name (a dry run only notes the second, because the same batch may create the artist). When the closest artist is someone else, create the act's artist first with `submit artist --force`.
 
-A festival with marks is also refused when the closest stored one is another edition. Do not take the marks out to get past that: the lineup would go to the other edition. Create the edition in the admin form if it is not stored, then use `festival link-artists` and `festival cancel` with its slug. When only the `series_slug` differs, the error prints the stored one: use it if it is the same festival.
+A festival with marks is also refused when it matches a stored one only by name and dates. The error prints the stored `series_slug` and `edition_year`: use them if it is the same festival. If not, create this one in the admin form.
 
 ## Tags
 

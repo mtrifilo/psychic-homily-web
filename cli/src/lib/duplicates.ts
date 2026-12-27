@@ -563,11 +563,8 @@ async function searchLabels(
     }));
 }
 
-async function searchFestivals(
-  client: APIClient,
-  name: string,
-): Promise<EntitySearchResult[]> {
-  // Client-side filter until backend search endpoint exists
+/** Every stored festival: the list has no pages, and an edition is not found by its name (see findStoredEdition). */
+async function searchFestivals(client: APIClient): Promise<EntitySearchResult[]> {
   const result = await client.get<{
     festivals: Array<{
       id: number;
@@ -585,10 +582,7 @@ async function searchFestivals(
     }>;
   }>("/festivals", {});
 
-  const normalizedName = normalizeForComparison(name);
   return (result.festivals || [])
-    .filter((f) => normalizeForComparison(f.name).includes(normalizedName) ||
-      normalizedName.includes(normalizeForComparison(f.name)))
     .map((f) => ({
       id: f.id,
       name: f.name,
@@ -633,13 +627,6 @@ function findBestMatch(
       }
     }
 
-    // Boost score for festival matches when edition year matches
-    if (entityType === "festival" && proposed.edition_year && result.edition_year) {
-      if (String(proposed.edition_year) === String(result.edition_year)) {
-        score = Math.min(1.0, score + 0.1);
-      }
-    }
-
     if (score > bestScore) {
       bestScore = score;
       bestMatch = result;
@@ -652,12 +639,30 @@ function findBestMatch(
 }
 
 /**
+ * The stored edition a submitted festival is. Series and year decide, because
+ * the editions of a series share their name and the API holds one edition per
+ * series and year. Failing that, a similar name on the very same dates is the
+ * same edition under another series slug. A near name on other dates is another
+ * edition, and its lineup must not take this one's acts.
+ */
+function findStoredEdition(
+  proposed: Record<string, unknown>,
+  stored: EntitySearchResult[],
+): { entity: EntitySearchResult; confidence: number } | null {
+  const same = (field: string) => (f: EntitySearchResult) =>
+    f[field] !== "" && f[field] === String(proposed[field] ?? "").trim();
+  const edition = stored.filter(same("series_slug")).find(same("edition_year"));
+  if (edition) return { entity: edition, confidence: 1 };
+  return findBestMatch("festival", proposed, stored.filter(same("start_date")).filter(same("end_date")));
+}
+
+/**
  * Check for duplicates by searching the API and comparing with the proposed entity.
  *
  * For each entity type:
  * 1. Extracts the name/title from the proposed entity
  * 2. Calls the appropriate search endpoint via the API client
- * 3. Fuzzy-matches results against the proposed entity
+ * 3. Fuzzy-matches results against the proposed entity (a festival by its edition)
  * 4. If a match is found, compares all fields to classify the action
  *
  * Throws a LookupError when the search fails.
@@ -693,7 +698,7 @@ export async function checkDuplicate(
 
   const results = await lookup(`${entityType} "${name}"`, () => search(client, name));
 
-  const best = findBestMatch(entityType, proposed, results);
+  const best = entityType === "festival" ? findStoredEdition(proposed, results) : findBestMatch(entityType, proposed, results);
   if (!best) return noMatch;
 
   let fieldsToCompare = getFieldsForType(entityType);

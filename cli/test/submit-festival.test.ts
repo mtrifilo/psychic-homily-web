@@ -477,6 +477,29 @@ describe("submitFestivals", () => {
     ]);
   });
 
+  test("a new edition is created beside another year's with the same name, which is left alone", async () => {
+    setupExistingFestivalMock({ name: "Levitation", slug: "levitation", series_slug: "levitation" });
+    addMockRoute("POST", /\/festivals$/, () => ({ id: 99, name: "Levitation", slug: "levitation-2" }));
+    addMockRoute("GET", /\/artists\/search/, () => ({ artists: [{ id: 7, name: "Acid King", slug: "acid-king" }] }));
+    addMockRoute("POST", /\/festivals\/\d+\/artists$/, () => ({}));
+
+    const results = await submitFestivals(
+      [
+        validFestival({
+          name: "Levitation", series_slug: "levitation", edition_year: 2024,
+          start_date: "2024-10-31", end_date: "2024-11-03",
+          website: "https://example.com/2024", artists: [{ name: "Acid King" }],
+        }),
+      ] as never,
+      TEST_ENV,
+      true,
+    );
+
+    expect(results[0].action).toBe("created");
+    const writes = fetchCalls.filter((call) => call.method !== "GET").map((call) => `${call.method} ${new URL(call.url).pathname}`);
+    expect(writes).toEqual(["POST /festivals", "POST /festivals/99/artists"]);
+  });
+
   test("an existing festival keeps its lineup_order and gets no index positions", async () => {
     setupExistingFestivalMock();
     addMockRoute("GET", /\/artists\/search/, () => ({
