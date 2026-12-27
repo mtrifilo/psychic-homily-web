@@ -6,12 +6,12 @@ import (
 	"gorm.io/gorm"
 )
 
-// filterIDsHoldSQL is true when the bigint[] column holds the id bound as bind.
-// A NULL column (the filter does not use that criterion) holds nothing.
+// filterIDsHoldSQL is true when the bigint[] column holds the id bound as bind,
+// and NULL when the column is NULL (the filter does not use that criterion).
 //
 // column and bind are literals in the calling code.
 func filterIDsHoldSQL(column, bind string) string {
-	return "COALESCE(nf." + column + " @> ARRAY[CAST(@" + bind + " AS bigint)], FALSE)"
+	return "nf." + column + " @> ARRAY[CAST(@" + bind + " AS bigint)]"
 }
 
 // repointedFilterIDsSQL is the bigint[] column with @merged replaced by @kept,
@@ -29,6 +29,23 @@ func repointedFilterIDsSQL(column string) string {
 		GROUP BY id
 		ORDER BY MIN(position)
 	) ELSE nf.` + column + " END"
+}
+
+// repointFilterIDs replaces the merged entity's id with the kept one's in one
+// column of every notification filter, and returns how many filters changed.
+//
+// column is a literal in the calling code.
+func repointFilterIDs(tx *gorm.DB, column string, keptID, mergedID uint) (int64, error) {
+	result := tx.Exec(`
+		UPDATE notification_filters nf
+		SET `+column+` = `+repointedFilterIDsSQL(column)+`,
+		    updated_at = NOW()
+		WHERE `+filterIDsHoldSQL(column, "merged"),
+		map[string]any{"merged": mergedID, "kept": keptID})
+	if result.Error != nil {
+		return 0, fmt.Errorf("failed to update notification filters: %w", result.Error)
+	}
+	return result.RowsAffected, nil
 }
 
 // repointTagFilters replaces the merged tag's id with the kept tag's in both
@@ -52,8 +69,10 @@ func repointTagFilters(tx *gorm.DB, keptID, mergedID uint) (updated int64, unres
 	binds := map[string]any{"merged": mergedID, "kept": keptID}
 	holdsMerged := "(" + filterIDsHoldSQL("tag_ids", "merged") +
 		" OR " + filterIDsHoldSQL("exclude_tag_ids", "merged") + ")"
-	opposed := "((" + filterIDsHoldSQL("tag_ids", "merged") + " AND " + filterIDsHoldSQL("exclude_tag_ids", "kept") + ")" +
-		" OR (" + filterIDsHoldSQL("tag_ids", "kept") + " AND " + filterIDsHoldSQL("exclude_tag_ids", "merged") + "))"
+	// COALESCE, because negating a NULL is still NULL, which would skip filters with one
+	// of the columns unset.
+	opposed := "COALESCE((" + filterIDsHoldSQL("tag_ids", "merged") + " AND " + filterIDsHoldSQL("exclude_tag_ids", "kept") + ")" +
+		" OR (" + filterIDsHoldSQL("tag_ids", "kept") + " AND " + filterIDsHoldSQL("exclude_tag_ids", "merged") + "), FALSE)"
 
 	result := tx.Exec(`
 		UPDATE notification_filters nf

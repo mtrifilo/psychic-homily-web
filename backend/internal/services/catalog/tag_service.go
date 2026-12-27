@@ -417,7 +417,7 @@ func (s *TagService) UpdateTag(tagID uint, name *string, description *string, pa
 		if err := tx.Model(&tag).Updates(updates).Error; err != nil {
 			return fmt.Errorf("failed to update tag: %w", err)
 		}
-		if name != nil {
+		if name != nil && *name != formerName {
 			return keepFormerTagName(tx, tagID, formerName, *name)
 		}
 		return nil
@@ -444,11 +444,10 @@ func keepFormerTagName(tx *gorm.DB, tagID uint, formerName, newName string) erro
 	}
 	if err := tx.Exec(`
 		INSERT INTO tag_aliases (tag_id, alias)
-		SELECT t.id, CAST(? AS varchar)
-		  FROM tags t
-		 WHERE t.id = ? AND LOWER(t.name) <> LOWER(?)
+		SELECT CAST(? AS bigint), CAST(? AS varchar)
+		 WHERE LOWER(?) <> LOWER(?)
 		ON CONFLICT (LOWER(alias)) DO NOTHING
-	`, formerName, tagID, formerName).Error; err != nil {
+	`, tagID, formerName, formerName, newName).Error; err != nil {
 		return fmt.Errorf("failed to keep the former tag name as an alias: %w", err)
 	}
 	return nil
@@ -632,21 +631,35 @@ func (s *TagService) loadCallerTier(userID uint) (*authm.User, error) {
 
 // findTagByTypedName returns the existing tag a typed name means, or nil.
 //
-// Keys are tried in priority order. An exact alias or stored name wins, then the
-// normalized form (rows stored slug-shaped before names were kept as typed).
-// None of those is scoped by category. The rest match only within the REQUESTED
+// Keys are tried in priority order. The exact stored name wins, then an exact
+// alias: a tag may be created under a name another tag was renamed from, and
+// that name then means the tag that bears it. Next is the normalized form (rows
+// stored slug-shaped before names were kept as typed). None of those is scoped by category. The rest match only within the REQUESTED
 // category, or within the descriptive ones when the request names none: the
 // derived slug, then the name and the aliases with spacing and punctuation
 // ignored. They are loose enough that, unscoped, a crew tag would answer a genre
 // request, and the endpoint returns no body to say so.
 func (s *TagService) findTagByTypedName(typed, category string) (*catalogm.Tag, error) {
 	name := strings.TrimSpace(typed)
-	resolved, err := s.ResolveAlias(name)
-	if err != nil || resolved != nil {
-		return resolved, err
+	firstOf := func(lookup *gorm.DB) (*catalogm.Tag, error) {
+		var found []catalogm.Tag
+		if err := lookup.Order("id ASC").Limit(1).Find(&found).Error; err != nil {
+			return nil, fmt.Errorf("failed to find tag by name: %w", err)
+		}
+		if len(found) == 0 {
+			return nil, nil
+		}
+		return &found[0], nil
 	}
 
-	lookups := []*gorm.DB{s.db.Where("LOWER(name) = LOWER(?)", name)}
+	if tag, err := firstOf(s.db.Where("LOWER(name) = LOWER(?)", name)); err != nil || tag != nil {
+		return tag, err
+	}
+	if tag, err := s.ResolveAlias(name); err != nil || tag != nil {
+		return tag, err
+	}
+
+	var lookups []*gorm.DB
 	if normalized := NormalizeTagName(name); len(normalized) >= minNormalizedTagNameLength {
 		binds := newTagSearch(name).binds()
 		inCategory := func() *gorm.DB {
@@ -663,12 +676,8 @@ func (s *TagService) findTagByTypedName(typed, category string) (*catalogm.Tag, 
 		)
 	}
 	for _, lookup := range lookups {
-		var found []catalogm.Tag
-		if err := lookup.Order("id ASC").Limit(1).Find(&found).Error; err != nil {
-			return nil, fmt.Errorf("failed to find tag by name: %w", err)
-		}
-		if len(found) > 0 {
-			return &found[0], nil
+		if tag, err := firstOf(lookup); err != nil || tag != nil {
+			return tag, err
 		}
 	}
 	return nil, nil

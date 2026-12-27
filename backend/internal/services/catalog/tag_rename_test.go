@@ -78,3 +78,22 @@ func (suite *TagServiceIntegrationTestSuite) TestRenameTag_RefusedRenameChangesN
 	suite.Require().Error(err)
 	suite.Equal([]string{"kept alias"}, suite.aliasNames(tag.ID))
 }
+
+// Once a tag bears the old name, the name means that tag, in search and when it
+// is typed onto an entity.
+func (suite *TagServiceIntegrationTestSuite) TestRenameTag_OldNameTakenByANewTag() {
+	user := suite.createTestUser("retaker")
+	artistID := suite.createArtist("Retaken Tag Band")
+	renamed := suite.createTag("shoegaze", "genre")
+	suite.renameTag(renamed.ID, "dream pop")
+	taker := suite.createTag("Shoegaze", "genre")
+
+	results, err := suite.tagService.SearchTags("shoegaze", 10, "")
+	suite.Require().NoError(err)
+	suite.Require().Len(results, 2)
+	suite.Equal(taker.ID, results[0].Tag.ID)
+
+	applied, err := suite.tagService.AddTagToEntity(0, "shoegaze", "artist", artistID, user.ID, "")
+	suite.Require().NoError(err)
+	suite.Equal(taker.ID, applied.TagID)
+}

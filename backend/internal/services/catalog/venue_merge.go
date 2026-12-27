@@ -660,16 +660,11 @@ func reassignConfirmations(tx *gorm.DB, canonicalID, mergeFromID uint, result *c
 // bigint[] with no foreign key — a stale id there would linger silently.
 // A filter that already tracked the canonical venue holds it once afterwards.
 func reassignNotificationFilters(tx *gorm.DB, canonicalID, mergeFromID uint, result *contracts.MergeVenueResult) error {
-	r := tx.Exec(`
-		UPDATE notification_filters nf
-		SET venue_ids = `+repointedFilterIDsSQL("venue_ids")+`,
-		    updated_at = NOW()
-		WHERE nf.venue_ids @> ARRAY[CAST(@merged AS bigint)]`,
-		map[string]any{"merged": mergeFromID, "kept": canonicalID})
-	if r.Error != nil {
-		return fmt.Errorf("failed to update notification filters: %w", r.Error)
+	updated, err := repointFilterIDs(tx, "venue_ids", canonicalID, mergeFromID)
+	if err != nil {
+		return err
 	}
-	result.FiltersUpdated = r.RowsAffected
+	result.FiltersUpdated = updated
 	return nil
 }
 

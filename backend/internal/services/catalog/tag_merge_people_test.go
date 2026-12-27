@@ -9,6 +9,7 @@ import (
 	adminm "psychic-homily-backend/internal/models/admin"
 	engagementm "psychic-homily-backend/internal/models/engagement"
 	notificationm "psychic-homily-backend/internal/models/notification"
+	"psychic-homily-backend/internal/testutil"
 )
 
 // The people side of a tag merge: who follows the tags, and which notification
@@ -130,8 +131,8 @@ func (s *TagMergeIntegrationSuite) TestMerge_FiltersNameTheKeptTag() {
 	s.Equal(unresolved, meta.UnresolvedFilterIDs)
 }
 
-// The delete of the merged tag runs after its follows and filters have moved,
-// so failing it is a failure part way.
+// The merge writes the kept tag's row last, after the follows and filters have
+// moved and the merged tag is deleted.
 func (s *TagMergeIntegrationSuite) TestMerge_FailurePartWayLeavesFollowsAndFilters() {
 	source, target := s.createTag("shoe-gaze"), s.createTag("shoegaze")
 	user := s.createUser("rollback")
@@ -141,16 +142,9 @@ func (s *TagMergeIntegrationSuite) TestMerge_FailurePartWayLeavesFollowsAndFilte
 		pq.Int64Array{int64(source.ID), int64(target.ID)}, nil)
 	followsBefore, filterBefore := s.followRows(), s.filterByID(filterID)
 
-	s.Require().NoError(s.db.Exec(`
-		CREATE FUNCTION refuse_tag_delete() RETURNS trigger LANGUAGE plpgsql
-		AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`).Error)
-	s.Require().NoError(s.db.Exec(`
-		CREATE TRIGGER refuse_tag_delete BEFORE DELETE ON tags
-		FOR EACH ROW EXECUTE FUNCTION refuse_tag_delete()`).Error)
-	defer s.db.Exec("DROP FUNCTION refuse_tag_delete() CASCADE")
-
+	testutil.FailUpdates(s.T(), s.db, "tags")
 	_, err := s.tagService.MergeTags(source.ID, target.ID, user.ID)
-	s.Require().ErrorContains(err, "refused")
+	s.Require().ErrorContains(err, testutil.FailedUpdateMessage)
 
 	s.Equal(followsBefore, s.followRows())
 	s.Equal(filterBefore, s.filterByID(filterID))

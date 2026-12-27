@@ -49,9 +49,11 @@ var tagUnconstrainedIDColumns = []string{
 	"notification_filters.tag_ids",
 }
 
-// tagFollowAndFilterMoves is what a merge did to the rows of people who chose
-// one of the tags. It is recorded in the audit log.
-type tagFollowAndFilterMoves struct {
+// tagMergeAudit is what a merge records in the audit log beyond the counts it
+// returns.
+type tagMergeAudit struct {
+	carriedLinks   []string
+	discardedLinks []catalogm.TagLinkDiscard
 	movedFollows   int64
 	skippedFollows int64
 	updatedFilters int64
@@ -213,13 +215,11 @@ func (s *TagService) MergeTags(sourceID, targetID uint, actorUserID uint) (*cont
 	}
 
 	var (
-		result         contracts.MergeTagsResult
-		sourceName     string
-		targetName     string
-		mergedTagID    uint
-		carriedLinks   []string
-		discardedLinks []catalogm.TagLinkDiscard
-		people         tagFollowAndFilterMoves
+		result      contracts.MergeTagsResult
+		sourceName  string
+		targetName  string
+		mergedTagID uint
+		audit       tagMergeAudit
 	)
 
 	err := s.db.Transaction(func(tx *gorm.DB) error {
@@ -292,11 +292,11 @@ func (s *TagService) MergeTags(sourceID, targetID uint, actorUserID uint) (*cont
 		if err != nil {
 			return err
 		}
-		people.movedFollows = refsMoved[userBookmarkRef.table]
-		people.skippedFollows = refsDropped[userBookmarkRef.table]
+		audit.movedFollows = refsMoved[userBookmarkRef.table]
+		audit.skippedFollows = refsDropped[userBookmarkRef.table]
 
 		// 6. Notification filters.
-		people.updatedFilters, people.unresolvedFilterIDs, err = repointTagFilters(tx, target.ID, source.ID)
+		audit.updatedFilters, audit.unresolvedFilterIDs, err = repointTagFilters(tx, target.ID, source.ID)
 		if err != nil {
 			return err
 		}
@@ -322,12 +322,12 @@ func (s *TagService) MergeTags(sourceID, targetID uint, actorUserID uint) (*cont
 		// is resolved here and recorded in the audit log, because the source row
 		// is deleted above and nothing else remembers the value.
 		updates, discarded := catalogm.ResolveTagLinkMerge(source, target)
-		discardedLinks = discarded
-		carriedLinks = make([]string, 0, len(updates))
+		audit.discardedLinks = discarded
+		audit.carriedLinks = make([]string, 0, len(updates))
 		for column := range updates {
-			carriedLinks = append(carriedLinks, column)
+			audit.carriedLinks = append(audit.carriedLinks, column)
 		}
-		sort.Strings(carriedLinks)
+		sort.Strings(audit.carriedLinks)
 
 		updates["usage_count"] = count
 		if source.IsOfficial && !target.IsOfficial {
@@ -347,8 +347,7 @@ func (s *TagService) MergeTags(sourceID, targetID uint, actorUserID uint) (*cont
 	// convention used in neighboring admin services. Errors inside LogAction
 	// are logged but never bubble up.
 	shared.SubmitAuditWrite("tag_merge_audit_log", func() {
-		s.writeMergeAuditLog(actorUserID, sourceID, mergedTagID, sourceName, targetName, &result,
-			carriedLinks, discardedLinks, people)
+		s.writeMergeAuditLog(actorUserID, sourceID, mergedTagID, sourceName, targetName, &result, audit)
 	})
 
 	return &result, nil
@@ -520,8 +519,7 @@ func countVoteMoves(db *gorm.DB, sourceID, targetID uint) (moved, skipped int64,
 // writeMergeAuditLog records a tag merge in the audit log.
 // Fire-and-forget — errors are logged but never fail the parent operation.
 func (s *TagService) writeMergeAuditLog(actorID, sourceID, targetID uint, sourceName, targetName string,
-	result *contracts.MergeTagsResult, carriedLinks []string, discardedLinks []catalogm.TagLinkDiscard,
-	people tagFollowAndFilterMoves,
+	result *contracts.MergeTagsResult, audit tagMergeAudit,
 ) {
 	if s.db == nil {
 		return
@@ -530,8 +528,8 @@ func (s *TagService) writeMergeAuditLog(actorID, sourceID, targetID uint, source
 	// discarded_links records the values themselves, not a count: the source row
 	// is deleted by the merge, so this entry is the only place a destroyed link
 	// still exists.
-	discarded := make([]map[string]string, 0, len(discardedLinks))
-	for _, d := range discardedLinks {
+	discarded := make([]map[string]string, 0, len(audit.discardedLinks))
+	for _, d := range audit.discardedLinks {
 		discarded = append(discarded, map[string]string{
 			"field": d.Field,
 			"lost":  d.SourceValue,
@@ -549,14 +547,14 @@ func (s *TagService) writeMergeAuditLog(actorID, sourceID, targetID uint, source
 		"skipped_votes":       result.SkippedVotes,
 		"moved_aliases":       result.MovedAliases,
 		"alias_created":       result.AliasCreated,
-		"carried_links":       carriedLinks,
+		"carried_links":       audit.carriedLinks,
 		"discarded_links":     discarded,
-		"moved_follows":       people.movedFollows,
-		"skipped_follows":     people.skippedFollows,
-		"updated_filters":     people.updatedFilters,
+		"moved_follows":       audit.movedFollows,
+		"skipped_follows":     audit.skippedFollows,
+		"updated_filters":     audit.updatedFilters,
 		// A list, empty when there is none: these filters are not named anywhere
 		// else, and the source's id in them no longer resolves to a tag.
-		"unresolved_filter_ids": append([]uint{}, people.unresolvedFilterIDs...),
+		"unresolved_filter_ids": append([]uint{}, audit.unresolvedFilterIDs...),
 	}
 	metadataJSON, err := json.Marshal(metadata)
 	if err != nil {
@@ -595,11 +593,7 @@ func moveAliases(db *gorm.DB, sourceID, targetID uint) (int64, error) {
 			SELECT 1 FROM tag_aliases ta2
 			WHERE ta2.tag_id = ?
 			  AND LOWER(ta2.alias) = LOWER(tag_aliases.alias)
-		  ) OR EXISTS (
-			SELECT 1 FROM tags t
-			WHERE t.id = ?
-			  AND LOWER(t.name) = LOWER(tag_aliases.alias)
-		  ))
+		  ) OR LOWER(alias) = (SELECT LOWER(name) FROM tags WHERE id = ?))
 	`, sourceID, targetID, targetID)
 	if del.Error != nil {
 		return 0, fmt.Errorf("failed to drop conflicting aliases: %w", del.Error)
