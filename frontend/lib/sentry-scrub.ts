@@ -1,13 +1,15 @@
 /**
- * Strip credentials carried in request headers and cookies before a server or
- * edge event leaves us. This module imports nothing, so the edge bundle pays
- * only for this function.
+ * Strip credentials, and the visitor's IP address and location, carried in
+ * request headers and cookies before a server or edge event leaves us. This
+ * module imports nothing, so the edge bundle pays only for this function.
  *
  * Sentry attaches request headers and cookies to events in three places:
- * - `request.headers`, filled by requestDataIntegration, which drops the IP
- *   headers but keeps every other header, `cookie` included, verbatim. The
- *   Node runtime installs that integration by default; the edge runtime only
- *   with sendDefaultPii.
+ * - `request.headers`, filled by requestDataIntegration, which keeps every
+ *   header, `cookie` and the IP headers included, verbatim. Without
+ *   sendDefaultPii it means to delete the IP headers, but it deletes them by
+ *   mixed-case names (`X-Real-IP`) from an object keyed by lowercase ones, so
+ *   nothing is removed (read in @sentry/core 10.38). The Node runtime installs
+ *   that integration by default; the edge runtime only with sendDefaultPii.
  * - `request.cookies`, the same integration's parse of the `cookie` header,
  *   one entry per cookie, values verbatim.
  * - `contexts.trace.data` of a transaction, where the root span carries each
@@ -19,7 +21,8 @@
  * Whatever the SDK leaves is shipped verbatim and retained, readable by anyone
  * with project access. All three are scrubbed here: the listed headers and
  * their attributes from the one list below, and every cookie value whatever
- * its name, since no list of cookie names keeps up with new cookies.
+ * its name, since no list of cookie names keeps up with new cookies. Child
+ * spans are not scrubbed: the SDK writes header attributes on root spans only.
  *
  * `x-internal-secret` carries INTERNAL_API_SECRET or PAGE_REFRESH_SECRET to
  * /api/internal/revalidate; INTERNAL_API_SECRET is also the Go backend's
@@ -50,17 +53,22 @@
  * visitor, and on a protected deployment the cookie Vercel sets in exchange
  * for the bypass secret.
  *
+ * `x-vercel-ip-*` is the location Vercel infers from the visitor's address
+ * (city, coordinates, postal code and more), set on every request to a
+ * function. It is matched by prefix, so one Vercel adds later is covered. The
+ * privacy policy says this location is read transiently and not stored.
+ *
  * Names are compared with case ignored and dashes and underscores treated as
  * the same character, so neither a differently-cased key nor an attribute
  * spelled with the header's own dashes can slip past.
  */
-export function scrubSecretHeaders<T extends ScrubbableEvent>(event: T): T {
+export function scrubSensitiveHeaders<T extends ScrubbableEvent>(event: T): T {
   const request = event.request
   if (request) {
-    filterKeys(request.headers, isSecretHeader)
+    filterKeys(request.headers, isSensitiveHeader)
     filterKeys(request.cookies, () => true)
   }
-  filterKeys(event.contexts?.trace?.data, isSecretHeaderAttribute)
+  filterKeys(event.contexts?.trace?.data, isSensitiveHeaderAttribute)
   return event
 }
 
@@ -75,7 +83,7 @@ const FILTERED = '[Filtered]'
 // sentry-scrub.test.ts pins the names defined elsewhere in this repo (the
 // revalidate secret header, the sitemap monitor's key header and the server
 // read secret header) to their constants.
-const SECRET_HEADERS = new Set(
+const SENSITIVE_HEADERS = new Set(
   [
     'x-internal-secret',
     'authorization',
@@ -83,8 +91,29 @@ const SECRET_HEADERS = new Set(
     'x-sitemap-monitor-key',
     'x-server-read-secret',
     'cookie',
+    // The visitor's IP address, as Vercel sets it on every request.
+    'x-real-ip',
+    'x-forwarded-for',
+    'x-vercel-forwarded-for',
+    'x-vercel-proxied-for',
+    'forwarded',
+    // The rest of the SDK's own IP header list, then two more names. Vercel
+    // passes on headers it does not know, so a proxy or client in front of it
+    // can send any of these.
+    'x-client-ip',
+    'x-cluster-client-ip',
+    'x-forwarded',
+    'forwarded-for',
+    'cf-connecting-ip',
+    'fastly-client-ip',
+    'fly-client-ip',
+    'true-client-ip',
+    'x-originating-ip',
+    'x-remote-addr',
   ].map(normalizeKey)
 )
+
+const LOCATION_HEADER_PREFIX = normalizeKey('x-vercel-ip-')
 
 const HEADER_ATTRIBUTE_PREFIX = 'http.request.header.'
 
@@ -92,30 +121,31 @@ function normalizeKey(key: string): string {
   return key.toLowerCase().replace(/-/g, '_')
 }
 
-function isSecretHeader(name: string): boolean {
-  return SECRET_HEADERS.has(normalizeKey(name))
+function isSensitiveHeader(name: string): boolean {
+  const normalized = normalizeKey(name)
+  return SENSITIVE_HEADERS.has(normalized) || normalized.startsWith(LOCATION_HEADER_PREFIX)
 }
 
 /**
- * True for `http.request.header.<listed name>` and for its sub-keys, such as
+ * True for `http.request.header.<sensitive header>` and for its sub-keys, such as
  * the per-cookie `http.request.header.cookie.<cookie name>`.
  */
-function isSecretHeaderAttribute(key: string): boolean {
+function isSensitiveHeaderAttribute(key: string): boolean {
   const normalized = normalizeKey(key)
   if (!normalized.startsWith(HEADER_ATTRIBUTE_PREFIX)) return false
 
   const headerName = normalized.slice(HEADER_ATTRIBUTE_PREFIX.length).split('.')[0]
-  return SECRET_HEADERS.has(headerName)
+  return isSensitiveHeader(headerName)
 }
 
 function filterKeys(
   record: Record<string, unknown> | undefined,
-  isSecret: (key: string) => boolean
+  isSensitive: (key: string) => boolean
 ): void {
   if (!record) return
 
   for (const key of Object.keys(record)) {
-    if (isSecret(key)) {
+    if (isSensitive(key)) {
       record[key] = FILTERED
     }
   }

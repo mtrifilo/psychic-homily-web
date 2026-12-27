@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { SECRET_HEADER } from './internal-revalidate'
-import { scrubSecretHeaders } from './sentry-scrub'
+import { scrubSensitiveHeaders } from './sentry-scrub'
 import { FIREWALL_KEY_HEADER } from './sitemap-monitor/fetch'
 import { SERVER_READ_SECRET_HEADER } from './ssr/serverReadHeaders'
 
@@ -82,16 +82,26 @@ function nodeTransaction() {
   }
 }
 
-describe('scrubSecretHeaders', () => {
+// The attribute spelling the SDK gives header names.
+function keyedAttributes(headers: Record<string, string>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(headers).map(([name, value]) => [
+      `http.request.header.${name.replace(/-/g, '_')}`,
+      value,
+    ])
+  )
+}
+
+describe('scrubSensitiveHeaders', () => {
   it('filters every listed header and every cookie value in an error event', () => {
-    const event = scrubSecretHeaders(nodeError())
+    const event = scrubSensitiveHeaders(nodeError())
 
     expect(event.request.headers).toEqual(SCRUBBED_REQUEST_HEADERS)
     expect(event.request.cookies).toEqual(SCRUBBED_REQUEST_COOKIES)
   })
 
   it('filters every listed header and every cookie value in a transaction event', () => {
-    const event = scrubSecretHeaders(nodeTransaction())
+    const event = scrubSensitiveHeaders(nodeTransaction())
 
     expect(event.request.headers).toEqual(SCRUBBED_REQUEST_HEADERS)
     expect(event.request.cookies).toEqual(SCRUBBED_REQUEST_COOKIES)
@@ -100,7 +110,7 @@ describe('scrubSecretHeaders', () => {
   it('filters the listed headers and every cookie among the root span attributes', () => {
     const event = nodeTransaction()
 
-    expect(scrubSecretHeaders(event).contexts.trace.data).toEqual({
+    expect(scrubSensitiveHeaders(event).contexts.trace.data).toEqual({
       'http.method': 'GET',
       'http.target': '/api/geo',
       'http.request.header.host': 'localhost:3000',
@@ -118,7 +128,7 @@ describe('scrubSecretHeaders', () => {
 
   it('leaves no made-up secret value anywhere in an error or a transaction event', () => {
     const serialized = [nodeError(), nodeTransaction()].map((event) =>
-      JSON.stringify(scrubSecretHeaders(event))
+      JSON.stringify(scrubSensitiveHeaders(event))
     )
 
     for (const text of serialized) {
@@ -131,7 +141,7 @@ describe('scrubSecretHeaders', () => {
   it('filters the header the revalidate route reads its secret from', () => {
     const event = { request: { headers: { [SECRET_HEADER]: 'made-up-internal-secret' } } }
 
-    expect(scrubSecretHeaders(event).request.headers).toEqual({ [SECRET_HEADER]: '[Filtered]' })
+    expect(scrubSensitiveHeaders(event).request.headers).toEqual({ [SECRET_HEADER]: '[Filtered]' })
   })
 
   it('filters the header server-side backend reads send their secret in', () => {
@@ -142,7 +152,7 @@ describe('scrubSecretHeaders', () => {
       contexts: { trace: { data: { [attribute]: value } as Record<string, unknown> } },
     }
 
-    const scrubbed = scrubSecretHeaders(event)
+    const scrubbed = scrubSensitiveHeaders(event)
     expect(scrubbed.request.headers).toEqual({ [SERVER_READ_SECRET_HEADER]: '[Filtered]' })
     expect(scrubbed.contexts.trace.data).toEqual({ [attribute]: '[Filtered]' })
   })
@@ -150,7 +160,7 @@ describe('scrubSecretHeaders', () => {
   it('filters the header the sitemap monitor sends its firewall key in', () => {
     const event = { request: { headers: { [FIREWALL_KEY_HEADER]: MONITOR_KEY_VALUE } } }
 
-    expect(scrubSecretHeaders(event).request.headers).toEqual({
+    expect(scrubSensitiveHeaders(event).request.headers).toEqual({
       [FIREWALL_KEY_HEADER]: '[Filtered]',
     })
   })
@@ -175,7 +185,7 @@ describe('scrubSecretHeaders', () => {
       },
     }
 
-    scrubSecretHeaders(event)
+    scrubSensitiveHeaders(event)
 
     expect(event.request.headers).toEqual({
       'X-Sitemap-Monitor-Key': '[Filtered]',
@@ -187,10 +197,110 @@ describe('scrubSecretHeaders', () => {
     })
   })
 
+  describe('visitor address and location headers', () => {
+    const ADDRESS = '203.0.113.7'
+    const LOCATION = 'Madeupville'
+    const HEADERS: Record<string, string> = {
+      ...Object.fromEntries(
+        [
+          'x-real-ip',
+          'x-forwarded-for',
+          'x-vercel-forwarded-for',
+          'x-vercel-proxied-for',
+          'x-client-ip',
+          'x-cluster-client-ip',
+          'x-forwarded',
+          'forwarded-for',
+          'cf-connecting-ip',
+          'fastly-client-ip',
+          'fly-client-ip',
+          'true-client-ip',
+          'x-originating-ip',
+          'x-remote-addr',
+        ].map((name) => [name, ADDRESS])
+      ),
+      forwarded: `for=${ADDRESS};host=example.test;proto=https`,
+      ...Object.fromEntries(
+        [
+          'city',
+          'country',
+          'country-region',
+          'continent',
+          'latitude',
+          'longitude',
+          'postal-code',
+          'timezone',
+          'as-number',
+          // Not a header Vercel sends today: the prefix covers it.
+          'not-yet-invented',
+        ].map((suffix) => [`x-vercel-ip-${suffix}`, LOCATION])
+      ),
+    }
+
+    const upperCase = (name: string) => name.toUpperCase()
+    const titleCase = (name: string) => name.replace(/(^|-)[a-z]/g, (m) => m.toUpperCase())
+    const underscored = (name: string) => name.replace(/-/g, '_')
+    const asIs = (name: string) => name
+
+    const keyed = (prefix: string, spell: (name: string) => string) =>
+      Object.fromEntries(
+        Object.entries(HEADERS).map(([name, value]) => [prefix + spell(name), value])
+      )
+
+    it.each([
+      ['lowercase', asIs],
+      ['title case', titleCase],
+      ['upper case', upperCase],
+      ['underscored', underscored],
+      ['upper case and underscored', (name: string) => upperCase(underscored(name))],
+    ])('leaves no value in any place, for %s names', (_label, spell) => {
+      const error = { request: { headers: keyed('', spell) } }
+      const transaction = {
+        type: 'transaction' as const,
+        request: { headers: keyed('', spell) },
+        contexts: {
+          trace: { data: keyed('http.request.header.', spell) as Record<string, unknown> },
+        },
+      }
+
+      scrubSensitiveHeaders(error)
+      scrubSensitiveHeaders(transaction)
+
+      const places = [
+        error.request.headers,
+        transaction.request.headers,
+        transaction.contexts.trace.data,
+      ]
+      for (const place of places) {
+        expect(Object.keys(place)).toHaveLength(Object.keys(HEADERS).length)
+        expect(new Set(Object.values(place))).toEqual(new Set(['[Filtered]']))
+      }
+    })
+
+    it('passes headers whose names only resemble a listed one through', () => {
+      const headers = {
+        'x-forwarded-host': 'example.test',
+        'x-forwarded-proto': 'https',
+        'x-vercel-id': 'made-up-request-id',
+        'x-vercel-ipsum': 'not-a-location',
+      }
+      const data = keyedAttributes(headers)
+      const event = {
+        request: { headers: { ...headers } },
+        contexts: { trace: { data: { ...data } } },
+      }
+
+      scrubSensitiveHeaders(event)
+
+      expect(event.request.headers).toEqual(headers)
+      expect(event.contexts.trace.data).toEqual(data)
+    })
+  })
+
   it('passes an event with request headers but no request.cookies through', () => {
     const event = { request: { headers: { 'user-agent': 'curl/8' } } }
 
-    expect(scrubSecretHeaders(event)).toEqual({ request: { headers: { 'user-agent': 'curl/8' } } })
+    expect(scrubSensitiveHeaders(event)).toEqual({ request: { headers: { 'user-agent': 'curl/8' } } })
   })
 
   it('filters a differently-cased key in both places', () => {
@@ -201,7 +311,7 @@ describe('scrubSecretHeaders', () => {
       },
     }
 
-    scrubSecretHeaders(event)
+    scrubSensitiveHeaders(event)
 
     expect(event.request.headers).toEqual({ 'X-Vercel-Protection-Bypass': '[Filtered]' })
     expect(event.contexts.trace.data).toEqual({
@@ -216,7 +326,7 @@ describe('scrubSecretHeaders', () => {
       },
     }
 
-    scrubSecretHeaders(event)
+    scrubSensitiveHeaders(event)
 
     expect(event.contexts.trace.data).toEqual({
       'http.request.header.x-vercel-protection-bypass': '[Filtered]',
@@ -230,7 +340,7 @@ describe('scrubSecretHeaders', () => {
       },
     }
 
-    scrubSecretHeaders(event)
+    scrubSensitiveHeaders(event)
 
     expect(event.contexts.trace.data).toEqual({
       'http.request.header.x_vercel_protection_bypass': '[Filtered]',
@@ -258,7 +368,7 @@ describe('scrubSecretHeaders', () => {
       contexts: { trace: { data: { ...data } } },
     }
 
-    scrubSecretHeaders(event)
+    scrubSensitiveHeaders(event)
 
     expect(event.request.headers).toEqual(headers)
     expect(event.contexts.trace.data).toEqual(data)
@@ -268,8 +378,8 @@ describe('scrubSecretHeaders', () => {
     const bare = { type: 'transaction' as const, contexts: {} }
     const traceWithoutData = { contexts: { trace: { op: 'http.server', data: undefined } } }
 
-    expect(scrubSecretHeaders(bare)).toBe(bare)
-    expect(scrubSecretHeaders(traceWithoutData)).toEqual({
+    expect(scrubSensitiveHeaders(bare)).toBe(bare)
+    expect(scrubSensitiveHeaders(traceWithoutData)).toEqual({
       contexts: { trace: { op: 'http.server', data: undefined } },
     })
   })
