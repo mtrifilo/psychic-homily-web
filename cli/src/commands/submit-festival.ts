@@ -34,7 +34,7 @@ import {
   type CancelledDay,
 } from "../lib/festivalCancellations";
 import { getFestivalArtists, markListedAct, resolveFestival } from "./festival";
-import { findOrCreateAct, isPlaceholderArtistName, type ResolvedAct } from "../lib/placeholderArtists";
+import { isPlaceholderArtistName, placeholderCreator, type PlaceholderCreator, type ResolvedAct } from "../lib/placeholderArtists";
 
 /** Festival venue entry from the input JSON. */
 interface FestivalVenueInput {
@@ -460,6 +460,7 @@ export async function submitFestivals(
   // lookup cannot fail once a festival exists: a partial lineup would keep
   // wrong positions.
   const findArtist: Finder = once((name) => resolveArtistId(client, name));
+  const createPlaceholder = placeholderCreator(client, resolveArtistId);
   const findVenue: Finder = once((name) => resolveVenueId(client, name));
   let lookupErrors = 0;
 
@@ -623,7 +624,7 @@ export async function submitFestivals(
 
     // Link artists
     if (f.artists?.length) {
-      result.artistResults = await linkArtists(client, festivalId, f.artists, undefined, findArtist);
+      result.artistResults = await linkArtists(client, festivalId, f.artists, undefined, findArtist, createPlaceholder);
     }
 
     // Link venues
@@ -688,7 +689,7 @@ export async function submitFestivals(
 
       // Link artists
       if (f.artists?.length) {
-        result.artistResults = await linkArtists(client, festivalId, f.artists, f.lineup_order, findArtist);
+        result.artistResults = await linkArtists(client, festivalId, f.artists, f.lineup_order, findArtist, createPlaceholder);
       }
 
       // Link venues
@@ -747,7 +748,7 @@ export async function submitFestivals(
 
       // Link artists
       if (f.artists?.length) {
-        result.artistResults = await linkArtists(client, festivalId, f.artists, undefined, findArtist);
+        result.artistResults = await linkArtists(client, festivalId, f.artists, undefined, findArtist, createPlaceholder);
       }
 
       // Link venues
@@ -839,6 +840,7 @@ async function linkArtists(
   artists: FestivalArtistInput[],
   lineupOrder: string | undefined,
   findArtist: Finder,
+  createPlaceholder: PlaceholderCreator,
 ): Promise<ArtistLinkResult[]> {
   const linkResults: ArtistLinkResult[] = [];
 
@@ -846,10 +848,8 @@ async function linkArtists(
     let resolved: ResolvedAct | null;
     try {
       resolved = artist.text_only ? null : await findArtist(artist.name);
-      // Looks it up again first: an earlier entry may have created it, and
-      // `findArtist` remembers that there was none.
       if (!resolved && !artist.text_only && isPlaceholderArtistName(artist.name)) {
-        resolved = await findOrCreateAct(client, artist.name, resolveArtistId);
+        resolved = await createPlaceholder(artist.name);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unknown error";

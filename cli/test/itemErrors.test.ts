@@ -126,6 +126,10 @@ describe("an item with a malformed field", () => {
     ["festival", { venues: "Good Hall" }],
     ["release", { external_links: "https://x.example" }],
     ["release", { external_links: [null] }],
+    ["release", { artists: [null] }],
+    ["release", { artists: ["Known", { name: null }] }],
+    ["release", { artists: [" "] }],
+    ["release", { artists: "Known" }],
     ["label", { artists: "Anika, Dunes" }],
   ];
   test.each(bad)("%s %j does not stop the others", async (type, field) => {
@@ -137,6 +141,14 @@ describe("an item with a malformed field", () => {
     expect(await processBatch(items, ENV, true)).toMatchObject({ totalErrors: 1, totalCreated: 6 });
     await processBatch(items, ENV, false);
   });
+});
+
+// "null" would match any artist whose name contains it.
+test("a release artist with no name is never looked up as text", async () => {
+  reads["/artists/search"] = { artists: [{ id: 6, name: "Nullsleep", slug: "nullsleep" }] };
+  const releases = [null, { name: null }, {}, 5].map((artist) => ({ title: "R", artists: [artist] }));
+  expect(await submitReleases(JSON.stringify(releases), ENV, true)).toMatchObject({ created: 0, errors: 4 });
+  expect(writes).toEqual([]);
 });
 
 test("an empty string in place of a list is no list", async () => {

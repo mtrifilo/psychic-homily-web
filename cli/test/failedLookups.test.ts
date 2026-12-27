@@ -13,6 +13,7 @@ import { submitLabels } from "../src/commands/submit-label";
 import { submitReleases } from "../src/commands/submit-release";
 import { submitShows } from "../src/commands/submit-show";
 import { submitVenues } from "../src/commands/submit-venue";
+import { placeholderCreator } from "../src/lib/placeholderArtists";
 
 /**
  * A lookup that fails must never read as "not found". A fake API answers every
@@ -428,6 +429,54 @@ describe("show bill commands", () => {
   test("remove-artist removes nothing", async () => {
     expect(await removeArtistFromShow("9", "Bad Act", ENV, true)).toMatchObject({ action: "error" });
     expect(writes).toEqual([]);
+  });
+});
+
+// Planning found no artist for the act, so the run creates it. It must not need
+// the artist search again once it has started to write.
+describe("a placeholder act is not lost when the artist search fails after planning", () => {
+  /** Finds nothing for as many searches as planning makes, and then fails. */
+  const failAfter = (planned: number) => {
+    reads["/artists/search"] = () => (planned-- > 0 ? {} : broken);
+  };
+  const acts = [
+    { name: "TBA", day_date: "2026-03-06" },
+    { name: "tba", day_date: "2026-03-07" },
+  ];
+
+  test("link-artists --replace", async () => {
+    failAfter(2);
+    reads["/festivals/42"] = () => ({ id: 42, name: "Good Fest", slug: "good-fest" });
+    reads["/festivals/42/artists"] = () => ({ artists: [{ id: 7, artist_id: 5, artist_name: "Old Act" }] });
+    const results = await linkArtistsToFestival("42", acts, ENV, { confirm: true, replace: true });
+    expect(results.map((r) => [r.action, r.artistId])).toEqual([["linked", 900], ["linked", 900]]);
+    expect(writes.filter((w) => w === "POST /admin/artists")).toHaveLength(1);
+  });
+
+  test("submit festival, with the act on two festivals of the run", async () => {
+    failAfter(1);
+    const festivals = [festival({ artists: acts }), festival({ name: "Other Party", series_slug: "other", artists: acts })];
+    const results = await submitFestivals(festivals as any[], ENV, true);
+    expect(results.flatMap((r) => r.artistResults ?? []).map((r) => [r.action, r.artistId])).toEqual(
+      Array(4).fill(["linked", 900]),
+    );
+    expect(writes.filter((w) => w === "POST /admin/artists")).toHaveLength(1);
+  });
+
+  test("add-artists on a show", async () => {
+    failAfter(1);
+    reads["/shows/9"] = () => ({ id: 9, title: "T", slug: "t", artists: [{ id: 1, name: "Opener", slug: "o" }] });
+    expect(await addArtistsToShow("9", [{ name: "TBA" }], ENV, true)).toMatchObject([{ action: "added", artistId: 900 }]);
+    expect(writes).toEqual(["POST /admin/artists", "PUT /shows/9"]);
+  });
+
+  test("a failed create searches again, and reports the create's error when that does not help", async () => {
+    const api = { post: async () => { throw new Error("create refused"); } } as unknown as APIClient;
+    const found = { id: 3, name: "TBA", confidence: 1 };
+    expect(await placeholderCreator(api, async () => found)("TBA")).toEqual(found);
+    await expect(placeholderCreator(api, async () => null)("TBA")).rejects.toThrow("create refused");
+    const searchDown = async () => { throw new Error("search down"); };
+    await expect(placeholderCreator(api, searchDown)("TBA")).rejects.toThrow("create refused");
   });
 });
 

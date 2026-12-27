@@ -19,7 +19,7 @@ import {
   textOnlyLabel,
 } from "../lib/festivalLineup";
 import { actMark, carryActMarks, planActMarks, storedSourceKept, type ActEntry, type CancelledDay } from "../lib/festivalCancellations";
-import { findOrCreateAct, isPlaceholderArtistName } from "../lib/placeholderArtists";
+import { isPlaceholderArtistName, placeholderCreator } from "../lib/placeholderArtists";
 
 /** Result of linking a single artist. */
 export interface ArtistLinkResult {
@@ -493,11 +493,11 @@ export async function linkArtistsToFestival(
 
   // Link new artists
   display.header("Linking artists...");
+  const createPlaceholder = placeholderCreator(client, resolveArtistId);
   for (const r of resolutions) {
     if (!r.resolved && !r.input.text_only && isPlaceholderArtistName(r.input.name)) {
       try {
-        // Looks it up again first: an earlier entry may have created it.
-        r.resolved = await findOrCreateAct(client, r.input.name, resolveArtistId);
+        r.resolved = await createPlaceholder(r.input.name);
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
         display.error(`  Failed to create "${r.input.name}": ${message}`);
