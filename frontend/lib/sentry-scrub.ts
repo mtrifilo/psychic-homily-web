@@ -22,8 +22,8 @@
  * with project access. All three are scrubbed here: the headers and their
  * attributes by the one list and one prefix below, and every cookie value
  * whatever its name, since no list of cookie names keeps up with new cookies.
- * Child spans are not scrubbed: the SDK writes header attributes on root spans
- * only.
+ * A transaction's child spans are scrubbed the same way as its root: the SDK's
+ * edge wrapper for `pages/api` routes copies the header attributes to one.
  *
  * `x-internal-secret` carries INTERNAL_API_SECRET or PAGE_REFRESH_SECRET to
  * /api/internal/revalidate; INTERNAL_API_SECRET is also the Go backend's
@@ -70,12 +70,16 @@ export function scrubSensitiveHeaders<T extends ScrubbableEvent>(event: T): T {
     filterKeys(request.cookies, () => true)
   }
   filterKeys(event.contexts?.trace?.data, isSensitiveHeaderAttribute)
+  for (const span of event.spans ?? []) {
+    filterKeys(span.data, isSensitiveHeaderAttribute)
+  }
   return event
 }
 
 interface ScrubbableEvent {
   request?: { headers?: Record<string, string>; cookies?: Record<string, string> }
   contexts?: { trace?: { data?: Record<string, unknown> } }
+  spans?: { data?: Record<string, unknown> }[]
 }
 
 const FILTERED = '[Filtered]'

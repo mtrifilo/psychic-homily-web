@@ -233,18 +233,26 @@ describe('scrubSensitiveHeaders', () => {
         expect(scrubSensitiveHeaders(event).request.headers).toEqual(record('', '[Filtered]'))
       })
 
-      it('are filtered in the headers and the root span attributes of a transaction', () => {
+      it('are filtered in the headers and the span attributes of a transaction', () => {
         const prefix = 'http.request.header.'
         const event = {
           type: 'transaction' as const,
           request: { headers: record('', '203.0.113.7') },
           contexts: { trace: { data: record(prefix, '203.0.113.7') as Record<string, unknown> } },
+          spans: [
+            { data: { 'server.address': 'api.example.test' } as Record<string, unknown> },
+            { data: record(prefix, '203.0.113.7') as Record<string, unknown> },
+          ],
         }
 
         scrubSensitiveHeaders(event)
 
         expect(event.request.headers).toEqual(record('', '[Filtered]'))
         expect(event.contexts.trace.data).toEqual(record(prefix, '[Filtered]'))
+        expect(event.spans).toEqual([
+          { data: { 'server.address': 'api.example.test' } },
+          { data: record(prefix, '[Filtered]') },
+        ])
       })
     })
   })
