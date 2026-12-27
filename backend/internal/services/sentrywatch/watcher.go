@@ -189,7 +189,10 @@ type cycleStats struct {
 	firstRead   bool
 	newNotices  int
 	backNotices int
-	spikes      int
+	// regressedQuiet counts the regressed issues with no production event in
+	// the trailing hour, whether or not they were announced before.
+	regressedQuiet int
+	spikes         int
 	// capReached is a cycle that stopped claiming at
 	// maxProblemNoticesPerCycle; the candidates it did not check are checked
 	// again next cycle.
@@ -231,6 +234,7 @@ func (w *Watcher) runCycle(ctx context.Context) {
 		"requests", stats.requests,
 		"new", stats.newNotices,
 		"back", stats.backNotices,
+		"regressed_quiet", stats.regressedQuiet,
 		"spiking", stats.spikes,
 		"notice_cap_reached", stats.capReached,
 		"unreadable_notice", stats.unreadableNoticeSent,
@@ -506,8 +510,9 @@ func (w *Watcher) announceNew(ctx context.Context, snap snapshot, now time.Time,
 }
 
 // announceBack sends a "back" notice for each regressed issue not already
-// marked regressed, or only marks it when there is no baseline yet, then
-// clears the marks of issues a list read whole no longer holds.
+// marked regressed that production saw in the trailing hour, or only marks it
+// when there is no baseline yet, then clears the marks of issues a list read
+// whole no longer holds.
 func (w *Watcher) announceBack(ctx context.Context, snap snapshot, baseline bool, now, readStart time.Time, stats *cycleStats) error {
 	stillRegressed := make([]int64, 0, len(snap.regressed))
 	for _, p := range snap.regressed {
@@ -520,6 +525,18 @@ func (w *Watcher) announceBack(ctx context.Context, snap snapshot, baseline bool
 				return err
 			}
 			stats.recordedWithoutNotice++
+			continue
+		}
+		// Sentry reopens an issue for an event from any environment. One with
+		// no production event in the trailing hour is not claimed, so a later
+		// cycle can announce it. It is never announced if Sentry ends the
+		// regressed state first, or if its only production events fall in a
+		// gap of over an hour between reads. The count includes production
+		// events from before the reopening, omits issues below the pages
+		// read, and covers error events only, not uptime, cron or replay
+		// issues.
+		if snap.counts[p.shortID] == 0 {
+			stats.regressedQuiet++
 			continue
 		}
 		if !stats.budgetLeft() {

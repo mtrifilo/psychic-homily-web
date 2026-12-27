@@ -150,9 +150,11 @@ var (
 // tagSearchSelectSQL.
 const tagSearchOrderSQL = "search_distance ASC"
 
-// creditAliases fills MatchedAlias on each result whose name does not itself
-// match: an alias that is the query if there is one, otherwise the first alias
-// that matches it. It restates tagSearchMatchSQL's rule, and
+// creditAliases fills MatchedAlias on each result an alias found better than
+// the name did: an alias that is the query, unless the name is too; otherwise,
+// when the name does not match at all, the first alias that does. The add tag
+// dialog reads an exact alias as "this tag exists", so a name that merely
+// contains the query must not hide one. It restates tagSearchMatchSQL's rule, and
 // TestTagSearch_AliasCreditAgreesWithSQL holds the two together.
 //
 // aliases arrive in the order ties are to be broken in.
@@ -176,12 +178,13 @@ func (q tagSearch) creditAliases(results []contracts.TagSearchResult, aliases []
 		byTag[a.TagID] = append(byTag[a.TagID], a.Alias)
 	}
 	for i := range results {
-		if matches(results[i].Tag.Name) {
+		name := results[i].Tag.Name
+		if is(name) {
 			continue
 		}
 		candidates := byTag[results[i].Tag.ID]
 		at := slices.IndexFunc(candidates, is)
-		if at < 0 {
+		if at < 0 && !matches(name) {
 			at = slices.IndexFunc(candidates, matches)
 		}
 		if at >= 0 {

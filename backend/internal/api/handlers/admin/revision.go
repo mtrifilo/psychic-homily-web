@@ -232,7 +232,7 @@ func mapRevisionToResponse(r adminm.Revision, viewer contracts.RevisionViewer) R
 
 // GetEntityHistoryRequest is the Huma request for GET /revisions/{entity_type}/{entity_id}
 type GetEntityHistoryRequest struct {
-	EntityType string `path:"entity_type" doc:"Entity type (artist, venue, show, release, label, festival)"`
+	EntityType string `path:"entity_type" enum:"artist,venue,show,release,label,festival" doc:"Entity type (artist, venue, show, release, label, festival)"`
 	EntityID   string `path:"entity_id" doc:"Entity ID"`
 	Limit      int    `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Max results (default 20, max 100)"`
 	Offset     int    `query:"offset" required:"false" minimum:"0" doc:"Offset for pagination"`
