@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { CommentThread } from './CommentThread'
 import type { Comment } from '../types'
+import { ApiError } from '@/lib/errors'
 
 // --- Mocks ---
 
@@ -345,10 +346,7 @@ describe('CommentThread', () => {
     // PSY-589: when the create mutation 429s, the form must surface an
     // inline banner instead of silently clearing.
     it('renders inline 429 banner with the server message when create mutation rate-limits', () => {
-      const err = Object.assign(
-        new Error('please wait 60 seconds between comments on the same entity'),
-        { status: 429, retryAfter: 60 }
-      )
+      const err = new ApiError('please wait 60 seconds between comments on the same entity', { status: 429, retryAfter: 60 })
       mockUseCreateComment.mockReturnValue({
         mutate: vi.fn(),
         isPending: false,

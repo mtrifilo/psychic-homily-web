@@ -32,7 +32,7 @@ type EntityExistsRequest struct {
 // EntityExistsResponse is the generic probe's whole answer: the status, and
 // for a scene or a former slug the slug the page is served at.
 type EntityExistsResponse struct {
-	CanonicalSlug string `header:"Canonical-Slug" doc:"Scenes: the slug the scene's page is served at, which a member city or a case variant of the requested slug resolves to; absent for a scene whose canonical slug cannot be named. Shows, venues, artists, releases, labels and festivals: present only when the requested slug is a former slug, naming the entity's current slug; absent when the requested slug or id is live. Absent for every other entity type."`
+	CanonicalSlug string `header:"Canonical-Slug" doc:"Scenes: the slug the scene's page is served at, which a member city or a case variant of the requested slug resolves to; absent for a scene whose canonical slug cannot be named. Shows, venues, artists, releases, labels, festivals and tags: present only when the requested slug is a former slug, naming the entity's current slug; absent when the requested slug or id is live. Absent for every other entity type."`
 }
 
 // FamilyExistsResponse is a family probe's whole answer: the status alone.

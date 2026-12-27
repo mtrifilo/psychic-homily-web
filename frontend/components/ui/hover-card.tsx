@@ -11,9 +11,16 @@ const HoverCardTrigger = HoverCardPrimitive.Trigger
 
 const HoverCardContent = React.forwardRef<
   React.ElementRef<typeof HoverCardPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof HoverCardPrimitive.Content>
->(({ className, align = "center", sideOffset = 4, ...props }, ref) => (
-  <HoverCardPrimitive.Portal>
+  React.ComponentPropsWithoutRef<typeof HoverCardPrimitive.Content> & {
+    /**
+     * Where to portal, the body by default. A card inside a dialog whose
+     * controls must take focus needs the dialog's own element: the dialog pulls
+     * focus back from anything outside it.
+     */
+    container?: HTMLElement | null
+  }
+>(({ className, align = "center", sideOffset = 4, container, ...props }, ref) => (
+  <HoverCardPrimitive.Portal container={container}>
     <HoverCardPrimitive.Content
       ref={ref}
       align={align}

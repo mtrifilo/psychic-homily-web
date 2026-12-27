@@ -70,7 +70,7 @@
  * readable.
  */
 
-import type { ApiError } from './api'
+import { getErrorStatus, getRetryAfterSeconds } from './errors'
 
 /**
  * Retries allowed for a 429, on top of the original request.
@@ -159,24 +159,15 @@ const DEFAULT_RETRY_DELAY_CAP_MS = 30_000
 /** Retries allowed for server errors and network failures. Unchanged. */
 const SERVER_ERROR_MAX_RETRIES = 3
 
-type MaybeApiError = Error & Partial<Pick<ApiError, 'status' | 'retryAfter'>>
-
 /** True when the error is a rate-limit rejection rather than another 4xx. */
 export function isRateLimitError(error: unknown): boolean {
-  return (error as MaybeApiError | null)?.status === HTTP_TOO_MANY_REQUESTS
+  return getErrorStatus(error) === HTTP_TOO_MANY_REQUESTS
 }
 
-/**
- * `Retry-After` in milliseconds, or `undefined` when the header was absent or
- * unusable. `lib/api.ts` already parses the header into integer delta-seconds;
- * this re-checks the value only because `ApiError.retryAfter` is public
- * interface and a caller could hand us anything.
- */
-function retryAfterMs(error: MaybeApiError): number | undefined {
-  const seconds = error?.retryAfter
-  if (typeof seconds !== 'number') return undefined
-  if (!Number.isFinite(seconds) || seconds <= 0) return undefined
-  return seconds * 1000
+/** `Retry-After` in milliseconds, or `undefined` when the 429 named no usable wait. */
+function retryAfterMs(error: unknown): number | undefined {
+  const seconds = getRetryAfterSeconds(error)
+  return seconds === undefined ? undefined : seconds * 1000
 }
 
 /**
@@ -187,7 +178,7 @@ function retryAfterMs(error: MaybeApiError): number | undefined {
  */
 function rateLimitRetryDelay(
   failureCount: number,
-  error: MaybeApiError,
+  error: unknown,
   random: () => number = Math.random
 ): number {
   // The header is an upper bound on the curve's step, never a replacement.
@@ -249,7 +240,7 @@ function rateLimitRetryDelay(
  */
 export function shouldRetryQuery(
   failureCount: number,
-  error: MaybeApiError,
+  error: unknown,
   isBrowser: boolean = typeof window !== 'undefined'
 ): boolean {
   if (isRateLimitError(error)) {
@@ -257,7 +248,8 @@ export function shouldRetryQuery(
   }
   // Other client errors are terminal: the request itself is the problem, so a
   // retry returns the same answer.
-  if (error?.status && error.status >= 400 && error.status < 500) {
+  const status = getErrorStatus(error)
+  if (status !== undefined && status >= 400 && status < 500) {
     return false
   }
   return failureCount < SERVER_ERROR_MAX_RETRIES
@@ -277,7 +269,7 @@ export function shouldRetryQuery(
  */
 export function queryRetryDelay(
   failureCount: number,
-  error: MaybeApiError,
+  error: unknown,
   random: () => number = Math.random
 ): number {
   if (isRateLimitError(error)) {

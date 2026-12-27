@@ -10,17 +10,19 @@ import (
 )
 
 // This file holds the inventory of polymorphic (entity_type, entity_id) tables
-// and the mechanism that moves them, shared by all three merges in this package
-// so there are not three copies to drift apart.
+// and the mechanism that moves them, shared by the venue, artist and show merges
+// in this package so there are not three copies to drift apart. MergeTags uses
+// the same mechanism for entity_former_slugs alone (formerSlugRef): it moves no
+// other table here, user_bookmarks included.
 //
 // The tables carry NO foreign key to the entity, so a row left behind does not
 // fail loudly: it silently points at an id that no longer exists.
 //
-// Every merge that deletes an entity now reads this list. MergeVenues (PSY-1745)
+// Those three merges read the whole list. MergeVenues (PSY-1745)
 // came first, MergeArtists (PSY-1834) second, and MergeDuplicateShow (PSY-1869)
 // last, which had been walking its own shorter list covering ten of the
-// seventeen tables. A merge that does NOT read it is the drift this file exists
-// to end.
+// seventeen tables. A venue, artist or show merge that does NOT read it is the
+// drift this file exists to end.
 
 // entityRef describes one polymorphic (entity_type, entity_id) reference table.
 //
@@ -95,15 +97,18 @@ var polymorphicEntityRefs = []entityRef{
 
 	// No unique key on the entity reference: re-point in place.
 	{table: "audit_logs", idCol: "entity_id"},
-	// Unique on (entity_type, former_slug), which a re-point never changes.
-	// Moving a merged loser's rows to the winner is what keeps every former
-	// slug one hop from the live page.
-	{table: "entity_former_slugs", idCol: "entity_id"},
+	formerSlugRef,
 	{table: "comments", idCol: "entity_id"},
 	{table: "entity_reports", idCol: "entity_id"},
 	{table: "requests", idCol: "requested_entity_id"},
 	{table: "entity_requests", idCol: "created_entity_id"},
 }
+
+// formerSlugRef is the inventory's entity_former_slugs entry. It is unique on
+// (entity_type, former_slug), which a re-point never changes. Moving a merged
+// loser's rows to the winner is what keeps every former slug one hop from the
+// live page.
+var formerSlugRef = entityRef{table: "entity_former_slugs", idCol: "entity_id"}
 
 // refsRepointedElsewhere names entity_type tables the merges DO handle but not
 // through the loop above, so the schema-coverage guards count them as covered
