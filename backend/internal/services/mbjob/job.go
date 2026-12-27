@@ -7,9 +7,16 @@
 //
 // The outcome is current (nothing was due), refreshed (a new copy was
 // published), reported (a report was written from the copy that was there),
-// skipped (another run was going) or failed. previous=failed follows it when
-// the run before failed. A failed line is followed by the rest of its reason,
-// indented. A run ended by SIGKILL or a power loss leaves no line.
+// skipped (another run was going), interrupted (a logout, a shutdown or a
+// reinstall stopped it) or failed. previous=failed follows it when the last run
+// that was not skipped or interrupted failed, and notice=unposted when the
+// notification of a failure could not be posted; the next failure then posts
+// one. A reason goes on in indented lines.
+//
+// starter.sh, the installed half, writes failed and interrupted lines of the
+// same form for what happens before the job runs, or when it ends without a
+// line. Only SIGKILL and a power loss leave none. The interface between the two
+// is frozen; starter.sh states it.
 package mbjob
 
 import (
@@ -31,7 +38,7 @@ import (
 // logName is spelled out in starter.sh too.
 const logName = "musicbrainz-copy-job.log"
 
-var entryLine = regexp.MustCompile(`(?m)^[0-9TZ:-]+ commit=\S+ outcome=(\S+)`)
+var entryLine = regexp.MustCompile(`(?m)^[0-9TZ:-]+ commit=\S+ outcome=(\S+)( previous=failed)?( notice=unposted)?`)
 
 // copier is what the job needs of mbcopy.
 type copier interface {
@@ -77,14 +84,25 @@ func New(dir, repo, out, commit string, reports bool, say func(format string, ar
 // run. Run returns false when something failed.
 func (j *Job) Run(ctx context.Context) bool {
 	started := j.now().UTC()
-	outcome, detail, err := j.work(ctx, started)
-	if err != nil {
+	outcome, detail, err := j.work(ctx)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		outcome = "interrupted"
+	case err != nil:
 		outcome = "failed"
 	}
-	previous := j.previousOutcome()
+	previouslyFailed, noticePosted := j.previous()
 	line := fmt.Sprintf("%s commit=%s outcome=%s", started.Format(time.RFC3339), j.commit, outcome)
-	if previous == "failed" {
+	if previouslyFailed {
 		line += " previous=failed"
+	}
+	// Once for each row of failures: a daily job would otherwise repeat it.
+	owed := !previouslyFailed || !noticePosted
+	if outcome == "failed" && owed {
+		if !j.post() {
+			line += " notice=unposted"
+		}
+		owed = false
 	}
 	line += detail
 	if err != nil {
@@ -92,18 +110,23 @@ func (j *Job) Run(ctx context.Context) bool {
 	}
 	if logErr := j.log(line); logErr != nil {
 		fmt.Fprintf(os.Stderr, "%s\nthe log could not be written: %v\n", line, logErr)
-		err = errors.Join(err, logErr)
-	}
-	// Once for each row of failures: a daily job would otherwise repeat it.
-	if err != nil && previous != "failed" {
-		if notifyErr := j.notify("The job failed. See " + filepath.Join(j.out, logName)); notifyErr != nil {
-			fmt.Fprintf(os.Stderr, "the notification could not be posted: %v\n", notifyErr)
+		if owed && outcome != "interrupted" {
+			j.post()
 		}
+		err = errors.Join(err, logErr)
 	}
 	return err == nil
 }
 
-func (j *Job) work(ctx context.Context, now time.Time) (outcome, detail string, err error) {
+func (j *Job) post() bool {
+	err := j.notify("The job failed. See " + filepath.Join(j.out, logName))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "the notification could not be posted: %v\n", err)
+	}
+	return err == nil
+}
+
+func (j *Job) work(ctx context.Context) (outcome, detail string, err error) {
 	_, before, err := j.copies.Newest()
 	if err != nil {
 		return "", "", err
@@ -129,7 +152,7 @@ func (j *Job) work(ctx context.Context, now time.Time) (outcome, detail string, 
 	}
 	path := j.reports.Path(export)
 	_, statErr := os.Lstat(path)
-	if err := j.reports.Run(ctx, dir, export, now); err != nil {
+	if err := j.reports.Run(ctx, dir, export, j.now()); err != nil {
 		return outcome, detail, errors.Join(refreshErr, fmt.Errorf("the copy is good, but its report failed: %w", err))
 	}
 	if statErr != nil && outcome == "current" {
@@ -138,19 +161,18 @@ func (j *Job) work(ctx context.Context, now time.Time) (outcome, detail string, 
 	return outcome, detail + " report=" + filepath.Base(path), refreshErr
 }
 
-// previousOutcome is the outcome of the last run that did not skip, or empty.
-func (j *Job) previousOutcome() string {
+// previous looks at the last run that was not skipped or interrupted.
+func (j *Job) previous() (failed, noticePosted bool) {
 	raw, err := os.ReadFile(filepath.Join(j.out, logName))
 	if err != nil {
-		return ""
+		return false, false
 	}
-	last := ""
 	for _, entry := range entryLine.FindAllStringSubmatch(string(raw), -1) {
-		if entry[1] != "skipped" {
-			last = entry[1]
+		if entry[1] != "skipped" && entry[1] != "interrupted" {
+			failed, noticePosted = entry[1] == "failed", entry[3] == ""
 		}
 	}
-	return last
+	return failed, noticePosted
 }
 
 func (j *Job) log(line string) error {

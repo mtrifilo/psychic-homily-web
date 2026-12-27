@@ -204,8 +204,10 @@ func (s *Schedule) Uninstall() error {
 		return nil
 	}
 	// Without --force, git refuses a worktree that someone changed.
-	_, err := s.git("-C", source, "worktree", "remove", source)
-	return err
+	if _, err := s.git("-C", source, "worktree", "remove", source); err != nil {
+		return fmt.Errorf("the job is gone, but not its worktree %s, which can be deleted by hand: %w", source, err)
+	}
+	return nil
 }
 
 func replaceFile(path string, content []byte, mode os.FileMode) error {

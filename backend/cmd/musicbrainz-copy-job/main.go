@@ -7,6 +7,8 @@
 //	go run ./cmd/musicbrainz-copy-job status
 //	go run ./cmd/musicbrainz-copy-job uninstall
 //
+// Install again after a change to mbjob/starter.sh or to another main checkout.
+//
 // install loads a launchd entry that starts the job once a day. A run ends at
 // once unless the newest good copy is 14 days old. Each run uses the code of
 // the latest origin/main. --repo is the main checkout; the default is the one
@@ -35,7 +37,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime/debug"
 	"strings"
 	"syscall"
 
@@ -62,14 +63,11 @@ func command(name string, args []string) error {
 		return nil
 	}
 	if name == "run" {
-		job := flags.String("job", "", "The job's folder")
-		repo := flags.String("repo", "", "The main checkout")
-		out := flags.String("out", "", "Where the log and the reports go")
-		reports := flags.Bool("reports", false, "Make reports from production")
+		o := runFlags(flags)
 		if err := parse(); err != nil {
 			return err
 		}
-		return run(*job, *repo, *out, *reports)
+		return run(*o)
 	}
 
 	schedule, err := mbjob.NewSchedule()
@@ -116,11 +114,28 @@ func command(name string, args []string) error {
 	return nil
 }
 
-func run(dir, repo, out string, reports bool) error {
-	if !filepath.IsAbs(dir) || !filepath.IsAbs(repo) || !filepath.IsAbs(out) {
+type runOptions struct {
+	job, repo, out, commit string
+	reports                bool
+}
+
+// runFlags defines the flags of run. They are frozen: starters installed long
+// ago pass them (see mbjob/starter.sh).
+func runFlags(flags *flag.FlagSet) *runOptions {
+	var o runOptions
+	flags.StringVar(&o.job, "job", "", "The job's folder")
+	flags.StringVar(&o.repo, "repo", "", "The main checkout")
+	flags.StringVar(&o.out, "out", "", "Where the log and the reports go")
+	flags.StringVar(&o.commit, "commit", "-", "The commit this was built from")
+	flags.BoolVar(&o.reports, "reports", false, "Make reports from production")
+	return &o
+}
+
+func run(o runOptions) error {
+	if !filepath.IsAbs(o.job) || !filepath.IsAbs(o.repo) || !filepath.IsAbs(o.out) {
 		return errors.New("run is for the launchd entry; use install")
 	}
-	job, err := mbjob.New(dir, repo, out, commit(), reports, log.Printf)
+	job, err := mbjob.New(o.job, o.repo, o.out, o.commit, o.reports, log.Printf)
 	if err != nil {
 		return err
 	}
@@ -130,18 +145,6 @@ func run(dir, repo, out string, reports bool) error {
 		return errors.New("the run failed; the log says why")
 	}
 	return nil
-}
-
-// commit is the one this program was built at.
-func commit() string {
-	if info, ok := debug.ReadBuildInfo(); ok {
-		for _, setting := range info.Settings {
-			if setting.Key == "vcs.revision" && len(setting.Value) >= 12 {
-				return setting.Value[:12]
-			}
-		}
-	}
-	return "-"
 }
 
 func mainCheckout() (string, error) {

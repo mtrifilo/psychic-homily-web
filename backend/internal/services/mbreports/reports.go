@@ -20,14 +20,23 @@ import (
 type program struct {
 	// name is its directory in cmd/.
 	name string
-	// args are its arguments for the copy in the directory dump.
-	args func(dump string) []string
+	args func(in inputs) []string
 }
 
-// programs are the dry runs of a report. A program that needs more than --dump
-// adds it in args.
+// inputs are what a program's arguments can be made from.
+type inputs struct {
+	// dump is the directory of the copy.
+	dump string
+	// file is a path beside the report that no file has yet, for a program that
+	// writes its result to one. The file stays there as the program wrote it.
+	file string
+}
+
+// programs are the dry runs of a report. They succeed or fail together: when
+// one fails there is no report, and the next run starts them all again. One
+// added here first runs for the next export that has no report.
 var programs = []program{
-	{name: "backfill-artist-member-edges", args: func(dump string) []string { return []string{"--dump", dump} }},
+	{name: "backfill-artist-member-edges", args: func(in inputs) []string { return []string{"--dump", in.dump} }},
 }
 
 const (
@@ -72,12 +81,13 @@ type Reports struct {
 	// Out is where the reports go.
 	Out string
 
-	run runner
+	programs []program
+	run      runner
 }
 
 // New returns Reports that start real programs.
 func New(source, linkedDir, workDir, out string) *Reports {
-	return &Reports{Source: source, LinkedDir: linkedDir, WorkDir: workDir, Out: out, run: runCommand}
+	return &Reports{Source: source, LinkedDir: linkedDir, WorkDir: workDir, Out: out, programs: programs, run: runCommand}
 }
 
 // Path is the report of an export.
@@ -101,7 +111,7 @@ func (r *Reports) Run(ctx context.Context, dump, export string, now time.Time) e
 		}
 	}
 	// Built before the address is read, so that no build ever has it.
-	for _, p := range programs {
+	for _, p := range r.programs {
 		if err := r.build(ctx, p, bin); err != nil {
 			return err
 		}
@@ -113,8 +123,9 @@ func (r *Reports) Run(ctx context.Context, dump, export string, now time.Time) e
 	var report strings.Builder
 	fmt.Fprintf(&report, "# MusicBrainz dry runs, export %s\n\nRun on %s against the production database, read-only. Nothing was applied.\n",
 		export, now.UTC().Format(time.RFC3339))
-	for _, p := range programs {
-		args := p.args(dump)
+	for _, p := range r.programs {
+		args := p.args(inputs{dump: dump, file: filepath.Join(r.Out,
+			fmt.Sprintf("musicbrainz-%s-%s-%s", p.name, export, now.UTC().Format("20060102T150405Z")))})
 		if err := refuseConfirm(args); err != nil {
 			return fmt.Errorf("%s: %w", p.name, err)
 		}

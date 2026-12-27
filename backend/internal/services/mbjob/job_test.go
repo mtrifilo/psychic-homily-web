@@ -18,11 +18,16 @@ func TestMain(m *testing.M) { os.Exit(netguard.RefuseNonLoopbackNetwork(m)) }
 type fakeCopies struct {
 	export, next string
 	err          error
+	// during is called while a refresh runs.
+	during func()
 }
 
 func (c *fakeCopies) Refresh(context.Context, bool) error {
 	if c.next != "" {
 		c.export, c.next = c.next, ""
+	}
+	if c.during != nil {
+		c.during()
 	}
 	return c.err
 }
@@ -33,11 +38,13 @@ type fakeReports struct {
 	out   string
 	err   error
 	dumps []string
+	at    time.Time
 }
 
 func (r *fakeReports) Path(export string) string { return filepath.Join(r.out, "report-"+export+".md") }
 
-func (r *fakeReports) Run(_ context.Context, dump, export string, _ time.Time) error {
+func (r *fakeReports) Run(_ context.Context, dump, export string, now time.Time) error {
+	r.at = now
 	r.dumps = append(r.dumps, dump)
 	if r.err != nil {
 		return r.err
@@ -51,6 +58,8 @@ type jobTest struct {
 	copies  *fakeCopies
 	reports *fakeReports
 	notices int
+	// noNotice makes a notification fail.
+	noNotice error
 }
 
 func newJobTest(t *testing.T) *jobTest {
@@ -58,7 +67,7 @@ func newJobTest(t *testing.T) *jobTest {
 	jt := &jobTest{T: t, copies: &fakeCopies{export: "A"}, reports: &fakeReports{out: out}}
 	jt.job = &Job{
 		out: out, commit: "0123456789ab", copies: jt.copies, reports: jt.reports,
-		notify: func(string) error { jt.notices++; return nil },
+		notify: func(string) error { jt.notices++; return jt.noNotice },
 		now:    func() time.Time { return time.Date(2026, 12, 26, 20, 0, 0, 0, time.UTC) },
 	}
 	return jt
@@ -112,6 +121,43 @@ func TestJob_NotifiesOncePerRowOfFailures(t *testing.T) {
 	jt.wantRun(true, "current previous=failed copy=A", 1)
 	jt.copies.err = errors.New("again")
 	jt.wantRun(false, "failed copy=A reason=again", 2)
+}
+
+// A notification that could not be posted is owed by the next failure.
+func TestJob_NotificationThatFails(t *testing.T) {
+	jt := newJobTest(t)
+	jt.job.reports, jt.copies.err, jt.noNotice = nil, errors.New("down"), errors.New("no osascript")
+	jt.wantRun(false, "failed notice=unposted copy=A reason=down", 1)
+	jt.noNotice = nil
+	jt.wantRun(false, "failed previous=failed copy=A reason=down", 2)
+	jt.wantRun(false, "failed previous=failed copy=A reason=down", 2)
+}
+
+// A logout during a run is no failure, and does not silence the next one.
+func TestJob_Interrupted(t *testing.T) {
+	jt := newJobTest(t)
+	ctx, stop := context.WithCancel(context.Background())
+	jt.copies.during, jt.copies.err = stop, context.Canceled
+	if jt.job.Run(ctx) || jt.notices != 0 || len(jt.reports.dumps) != 0 {
+		t.Errorf("%d notifications, %d reports, want an interrupted run", jt.notices, len(jt.reports.dumps))
+	}
+	raw, err := os.ReadFile(filepath.Join(jt.job.out, logName))
+	if err != nil || !strings.Contains(string(raw), "outcome=interrupted copy=A reason=context canceled") {
+		t.Errorf("the log holds %q, %v", raw, err)
+	}
+	jt.copies.during, jt.copies.err, jt.job.reports = nil, errors.New("down"), nil
+	jt.wantRun(false, "failed copy=A reason=down", 1)
+}
+
+// A refresh takes hours; the report is of the time after it.
+func TestJob_ReportSaysWhenItRan(t *testing.T) {
+	jt := newJobTest(t)
+	now := time.Date(2026, 12, 26, 20, 0, 0, 0, time.UTC)
+	jt.job.now = func() time.Time { return now }
+	jt.copies.during = func() { now = now.Add(3 * time.Hour) }
+	if !jt.job.Run(context.Background()) || jt.reports.at.Hour() != 23 {
+		t.Errorf("the report is of %s", jt.reports.at)
+	}
 }
 
 func TestJob_FailedReportKeepsTheCopy(t *testing.T) {

@@ -11,6 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"psychic-homily-backend/internal/config"
 	"psychic-homily-backend/internal/testutil/netguard"
 )
 
@@ -32,7 +35,9 @@ type fake struct {
 	stdout     string
 	stderr     string
 	programErr error
-	calls      []command
+	// failing is the program that programErr is for; empty means each.
+	failing string
+	calls   []command
 }
 
 func (f *fake) run(_ context.Context, c command) ([]byte, []byte, error) {
@@ -43,11 +48,15 @@ func (f *fake) run(_ context.Context, c command) ([]byte, []byte, error) {
 	case "railway":
 		return []byte(f.railway), []byte("hint: " + f.railway), f.railwayErr
 	}
+	if f.failing != "" && filepath.Base(c.args[0]) != f.failing {
+		return []byte(f.stdout), []byte(f.stderr), nil
+	}
 	return []byte(f.stdout), []byte(f.stderr), f.programErr
 }
 
 func newReports(t *testing.T, f *fake) *Reports {
 	r := New("/source/backend", "/linked", t.TempDir(), t.TempDir())
+	r.programs = programs[:1]
 	r.run = f.run
 	return r
 }
@@ -83,6 +92,65 @@ func TestRun_WritesOneReportPerExport(t *testing.T) {
 	calls := len(f.calls)
 	if err := r.Run(context.Background(), "/copy", export, now); err != nil || len(f.calls) != calls {
 		t.Errorf("a second run did the work again: %v, %d more calls", err, len(f.calls)-calls)
+	}
+}
+
+// They succeed or fail together, and each attempt gets a file of its own.
+func TestRun_SeveralPrograms(t *testing.T) {
+	f := goodFake()
+	f.failing, f.programErr = "second", errors.New("exit status 1")
+	r := newReports(t, f)
+	r.programs = append(slices.Clone(r.programs), program{name: "second", args: func(in inputs) []string { return []string{"--out", in.file} }})
+	now := time.Date(2026, 12, 26, 11, 0, 0, 0, time.UTC)
+	if err := r.Run(context.Background(), "/copy", export, now); err == nil || !strings.Contains(err.Error(), "second: exit status 1") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Lstat(r.Path(export)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("there is a report: %v", err)
+	}
+	f.programErr = nil
+	if err := r.Run(context.Background(), "/copy", export, now.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(r.Path(export))
+	if err != nil || !strings.Contains(string(raw), "## backfill-artist-member-edges") || !strings.Contains(string(raw), "## second") {
+		t.Errorf("the report holds %q, %v", raw, err)
+	}
+	ran := f.programs()
+	if len(ran) != 4 || filepath.Dir(ran[1].args[2]) != r.Out || ran[1].args[2] == ran[3].args[2] {
+		t.Errorf("%d programs ran, or the files are the same", len(ran))
+	}
+}
+
+// What the program gets passes the real configuration check, and the driver
+// reads it as an encrypted session with nothing from the real home.
+func TestEnvironment_IsWhatTheProgramNeeds(t *testing.T) {
+	db, err := checkAddress(goodAddress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range db.environment(t.TempDir()) {
+		if name, value, _ := strings.Cut(entry, "="); name != "PATH" {
+			t.Setenv(name, value)
+		}
+	}
+	if _, err := config.Load(); err != nil {
+		t.Errorf("the configuration check: %v", err)
+	}
+	for _, file := range []string{"passfile=&", "sslcert=&", "sslkey=&", "sslrootcert="} {
+		if !strings.Contains(db.address, file) {
+			t.Errorf("the address does not turn off %s", file)
+		}
+	}
+	parsed, err := pgconn.ParseConfig(db.address)
+	if err != nil {
+		t.Fatal("the driver refuses the address")
+	}
+	if parsed.TLSConfig == nil || len(parsed.TLSConfig.Certificates) != 0 || parsed.TLSConfig.RootCAs != nil || len(parsed.Fallbacks) != 0 {
+		t.Error("the session is not encrypted, or takes certificates from somewhere")
+	}
+	if parsed.RuntimeParams["default_transaction_read_only"] != "on" || parsed.Password != "pa/ss" {
+		t.Error("the driver does not read the address as it was meant")
 	}
 }
 
@@ -133,6 +201,7 @@ func TestRun_StopsBeforeTheDatabase(t *testing.T) {
 		"a suffix trick":      {variables("psychic-homily", "production", "postgres://u:hunter2@evil.example/abc.proxy.rlwy.net"), nil, "is not on"},
 		"two hosts":           {variables("psychic-homily", "production", "postgres://u:hunter2@evil.example,abc.proxy.rlwy.net/x"), nil, "is not on"},
 		"not encrypted":       {variables("psychic-homily", "production", goodAddress+"?sslmode=disable"), nil, "settings"},
+		"no password":         {variables("psychic-homily", "production", "postgres://u@abc.proxy.rlwy.net/x"), nil, "no password"},
 		"another setting":     {variables("psychic-homily", "production", goodAddress+"?options=-c%20x"), nil, "settings"},
 		"a broken address":    {variables("psychic-homily", "production", "postgres://u:hunter2@abc.proxy.rlwy.net:port/x"), nil, "plain postgres"},
 	} {
@@ -207,7 +276,7 @@ func TestProduction_PrintsNoAddress(t *testing.T) {
 
 func TestPrograms_AreDryRuns(t *testing.T) {
 	for _, p := range programs {
-		if err := refuseConfirm(p.args("/copy")); err != nil {
+		if err := refuseConfirm(p.args(inputs{dump: "/copy", file: "/out/file"})); err != nil {
 			t.Errorf("%s: %v", p.name, err)
 		}
 		if _, err := os.Stat(filepath.Join("..", "..", "..", "cmd", p.name, "main.go")); err != nil {
@@ -218,6 +287,12 @@ func TestPrograms_AreDryRuns(t *testing.T) {
 		if refuseConfirm([]string{"--dump", "x", arg}) == nil {
 			t.Errorf("%s was let through", arg)
 		}
+	}
+	f := goodFake()
+	r := newReports(t, f)
+	r.programs = []program{{name: "writer", args: func(inputs) []string { return []string{"--confirm"} }}}
+	if err := r.Run(context.Background(), "/copy", export, time.Now()); err == nil || len(f.programs()) != 0 {
+		t.Errorf("a program was run with --confirm: %v", err)
 	}
 }
 

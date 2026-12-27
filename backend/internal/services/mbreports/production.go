@@ -26,7 +26,8 @@ const (
 )
 
 // production is the checked address of the production database, with every
-// session read-only and encrypted. It lives in this process and in the
+// session read-only and encrypted. The server's certificate is not checked, as
+// in our other reads of this address. It lives in this process and in the
 // environment of the program that gets it, never in an argument, a file or a
 // message.
 type production struct {
@@ -78,6 +79,10 @@ func checkAddress(raw string) (production, error) {
 	if !strings.HasSuffix(u.Hostname(), addressHostSuffix) || strings.Contains(u.Host, ",") {
 		return refuse("is not on " + addressHostSuffix[1:])
 	}
+	password, _ := u.User.Password()
+	if password == "" {
+		return refuse("has no password")
+	}
 	query, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
 		return refuse("carries settings that cannot be read")
@@ -94,8 +99,11 @@ func checkAddress(raw string) (production, error) {
 	// A program reads the copy inside a transaction. If this Mac sleeps then,
 	// the server ends it, so that it cannot hold up a migration for hours.
 	query.Set("idle_in_transaction_session_timeout", idleInTransaction)
+	// The driver looks for these in the account's real home, whatever HOME says.
+	for _, file := range []string{"passfile", "sslcert", "sslkey", "sslrootcert"} {
+		query.Set(file, "")
+	}
 	u.RawQuery = query.Encode()
-	password, _ := u.User.Password()
 	return production{
 		address: u.String(),
 		hidden:  []string{u.String(), raw, u.Host, u.Hostname(), password, url.QueryEscape(password), url.PathEscape(password)},
@@ -103,9 +111,9 @@ func checkAddress(raw string) (production, error) {
 }
 
 // environment is all that a program is given: nothing of this process's own
-// environment. home is an empty directory, so that no password file, service
-// file or client certificate can change the session. The configuration check
-// asks for four secrets that no dry run uses; each gets a random value.
+// environment. home is an empty directory. No dry run uses the four secrets,
+// but the configuration check refuses production without them (all but
+// SESSION_SECRET), so each gets a random value.
 func (p production) environment(home string) []string {
 	env := []string{
 		"PATH=/usr/bin:/bin", "HOME=" + home, "TMPDIR=" + home,
