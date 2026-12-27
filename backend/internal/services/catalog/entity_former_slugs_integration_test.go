@@ -55,6 +55,7 @@ func (s *EntityFormerSlugsSuite) SetupTest() {
 		"DELETE FROM releases",
 		"DELETE FROM labels",
 		"DELETE FROM festivals",
+		"DELETE FROM tags",
 		"DELETE FROM artist_aliases",
 		"DELETE FROM artists",
 		"DELETE FROM venues",
@@ -119,6 +120,12 @@ func (s *EntityFormerSlugsSuite) createFestival(slug string) *catalogm.Festival 
 	return f
 }
 
+func (s *EntityFormerSlugsSuite) createTag(slug string) *catalogm.Tag {
+	t := &catalogm.Tag{Name: "Tag " + s.slug("name"), Slug: slug, Category: catalogm.TagCategoryGenre}
+	s.Require().NoError(s.db.Create(t).Error)
+	return t
+}
+
 // createBilledShow is createShow at venue with artist billed, so the show has
 // the dedup keys a venue merge reads.
 func (s *EntityFormerSlugsSuite) createBilledShow(slug string, venue *catalogm.Venue, artist *catalogm.Artist, date time.Time) *catalogm.Show {
@@ -178,6 +185,11 @@ func (s *EntityFormerSlugsSuite) families() []family {
 			create: func(slug string) uint { return s.createFestival(slug).ID },
 			remove: func(id uint) error { return NewFestivalService(s.db).DeleteFestival(id) },
 		},
+		{
+			prefix: "tags", table: "tags", slugNotNull: true,
+			create: func(slug string) uint { return s.createTag(slug).ID },
+			remove: func(id uint) error { return NewTagService(s.db).DeleteTag(id) },
+		},
 	}
 }
 
@@ -225,7 +237,7 @@ func (s *EntityFormerSlugsSuite) served(prefix, segment string) (live bool, curr
 // records, written out so the tests do not read the code they check.
 var entityTypeOfPrefix = map[string]string{
 	"shows": "show", "venues": "venue", "artists": "artist",
-	"releases": "release", "labels": "label", "festivals": "festival",
+	"releases": "release", "labels": "label", "festivals": "festival", "tags": "tag",
 }
 
 // ──────────────────────────────────────────────
@@ -384,7 +396,7 @@ func (s *EntityFormerSlugsSuite) TestIDSegmentsAndOtherFamiliesNameNothing() {
 			s.Empty(current)
 		})
 	}
-	current, err := s.probe.CurrentSlugForFormerSlug("tags", "anything")
+	current, err := s.probe.CurrentSlugForFormerSlug("scenes", "anything")
 	s.Require().NoError(err)
 	s.Empty(current)
 }
@@ -595,6 +607,149 @@ func (s *EntityFormerSlugsSuite) TestVenueMergeChainsStayOneHop() {
 		_, current := s.served("venues", former)
 		s.Equalf(*c.Slug, current, "%s resolves to the last survivor", former)
 	}
+}
+
+// A tag merge points the merged tag's slug, and the slugs it had before, at the
+// tag that is kept.
+func (s *EntityFormerSlugsSuite) TestMergeTagsPointsTheLoserAtTheKeptTag() {
+	kept := s.createTag(s.slug("kept-tag"))
+	mergedOld, mergedSlug := s.slug("merged-tag-old"), s.slug("merged-tag")
+	merged := s.createTag(mergedOld)
+	s.setSlug("tags", merged.ID, mergedSlug)
+
+	_, err := NewTagService(s.db).MergeTags(merged.ID, kept.ID, 0)
+	s.Require().NoError(err)
+
+	for _, former := range []string{mergedSlug, mergedOld} {
+		live, current := s.served("tags", former)
+		s.False(live)
+		s.Equalf(kept.Slug, current, "tag %s resolves to the kept tag", former)
+	}
+}
+
+func (s *EntityFormerSlugsSuite) TestTagMergeChainsStayOneHop() {
+	svc := NewTagService(s.db)
+	a, b, c := s.createTag(s.slug("a")), s.createTag(s.slug("b")), s.createTag(s.slug("c"))
+	_, err := svc.MergeTags(a.ID, b.ID, 0)
+	s.Require().NoError(err)
+	_, err = svc.MergeTags(b.ID, c.ID, 0)
+	s.Require().NoError(err)
+
+	for _, former := range []string{a.Slug, b.Slug} {
+		_, current := s.served("tags", former)
+		s.Equalf(c.Slug, current, "%s resolves to the last kept tag", former)
+	}
+
+	s.Require().NoError(svc.DeleteTag(c.ID))
+	for _, former := range []string{a.Slug, b.Slug, c.Slug} {
+		live, current := s.served("tags", former)
+		s.False(live)
+		s.Emptyf(current, "%s answers 404 once the kept tag is deleted", former)
+	}
+	s.Zero(s.formerRowsOf("tag", c.ID))
+}
+
+func (s *EntityFormerSlugsSuite) TestTagMergePreviewRecordsNothing() {
+	kept, merged := s.createTag(s.slug("kept-tag")), s.createTag(s.slug("merged-tag"))
+	_, err := NewTagService(s.db).PreviewMergeTags(merged.ID, kept.ID)
+	s.Require().NoError(err)
+	s.Zero(s.formerRow("tag", merged.Slug))
+}
+
+// UpdateTag regenerates the slug from the name, so renaming redirects the old
+// address and renaming back returns it to the tag.
+func (s *EntityFormerSlugsSuite) TestUpdateTagRenameAndRenameBack() {
+	svc := NewTagService(s.db)
+	rename := func(id uint, name string) string {
+		updated, err := svc.UpdateTag(id, &name, nil, nil, nil, nil, catalogm.TagLinks{})
+		s.Require().NoError(err)
+		return updated.Slug
+	}
+	first, second := s.slug("first"), s.slug("second")
+	tag, err := svc.CreateTag(first, nil, nil, catalogm.TagCategoryGenre, false, nil, catalogm.TagLinks{})
+	s.Require().NoError(err)
+
+	s.Require().Equal(second, rename(tag.ID, second))
+	_, current := s.served("tags", first)
+	s.Equal(second, current)
+
+	s.Require().Equal(first, rename(tag.ID, first))
+	live, _ := s.served("tags", first)
+	s.True(live, "the original address is live again")
+	_, current = s.served("tags", second)
+	s.Equal(first, current, "the name it had in between redirects back")
+}
+
+// A tag created under a merged tag's address owns it. The redirect does not
+// come back when that tag is deleted.
+func (s *EntityFormerSlugsSuite) TestANewTagTakesAMergedTagsAddress() {
+	svc := NewTagService(s.db)
+	kept := s.createTag(s.slug("kept-tag"))
+	address := s.slug("merged-tag")
+	merged := s.createTag(address)
+	_, err := svc.MergeTags(merged.ID, kept.ID, 0)
+	s.Require().NoError(err)
+
+	created, err := svc.CreateTag(address, nil, nil, catalogm.TagCategoryGenre, false, nil, catalogm.TagLinks{})
+	s.Require().NoError(err)
+	s.Require().Equal(address, created.Slug)
+	live, _ := s.served("tags", address)
+	s.True(live)
+
+	s.Require().NoError(svc.DeleteTag(created.ID))
+	live, current := s.served("tags", address)
+	s.False(live)
+	s.Empty(current)
+}
+
+// An alias is a name, never an address: one spelled like a former slug neither
+// redirects it elsewhere nor keeps it alive.
+func (s *EntityFormerSlugsSuite) TestAliasesDoNotDecideWhatAFormerTagSlugAnswers() {
+	svc := NewTagService(s.db)
+	kept, other := s.createTag(s.slug("kept-tag")), s.createTag(s.slug("other-tag"))
+	merged := s.createTag(s.slug("merged-tag"))
+	_, err := svc.MergeTags(merged.ID, kept.ID, 0)
+	s.Require().NoError(err)
+
+	_, err = svc.CreateAlias(other.ID, merged.Slug)
+	s.Require().NoError(err)
+	_, current := s.served("tags", merged.Slug)
+	s.Equal(kept.Slug, current, "an alias of another tag does not take the address")
+
+	var fromMerge catalogm.TagAlias
+	s.Require().NoError(s.db.Where("tag_id = ? AND alias = ?", kept.ID, merged.Name).First(&fromMerge).Error)
+	s.Require().NoError(svc.DeleteAlias(fromMerge.ID))
+	_, current = s.served("tags", merged.Slug)
+	s.Equal(kept.Slug, current, "the address outlives the alias the merge made")
+
+	neverAnAddress := s.slug("alias-only")
+	_, err = svc.CreateAlias(kept.ID, neverAnAddress)
+	s.Require().NoError(err)
+	live, current := s.served("tags", neverAnAddress)
+	s.False(live)
+	s.Empty(current)
+}
+
+func (s *EntityFormerSlugsSuite) TestBulkDeletedTagsLoseTheirFormerSlugs() {
+	formers := []string{s.slug("old-1"), s.slug("old-2")}
+	ids := make([]uint, 0, len(formers))
+	for _, former := range formers {
+		tag := s.createTag(former)
+		s.setSlug("tags", tag.ID, s.slug("new"))
+		ids = append(ids, tag.ID)
+	}
+	untouchedFormer := s.slug("untouched-old")
+	untouched := s.createTag(untouchedFormer)
+	s.setSlug("tags", untouched.ID, s.slug("untouched-new"))
+
+	result, err := NewTagService(s.db).BulkActionLowQualityTags(BulkActionDelete, ids)
+	s.Require().NoError(err)
+	s.EqualValues(len(ids), result.Affected)
+
+	for _, former := range formers {
+		s.Zero(s.formerRow("tag", former))
+	}
+	s.Equal(untouched.ID, s.formerRow("tag", untouchedFormer))
 }
 
 // UpdateArtist regenerates the slug from the new name, and the old URL

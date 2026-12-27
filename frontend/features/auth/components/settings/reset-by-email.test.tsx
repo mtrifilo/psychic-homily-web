@@ -3,6 +3,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
 import { ChangePassword } from './change-password'
+import { ApiError } from '@/lib/errors'
 
 // Settings States 6 and 6S: the Change password card's Reset by email, which
 // sends the reset link to the account's own address with no recent sign-in.
@@ -94,7 +95,7 @@ describe('Reset by email', () => {
   })
 
   it('confirms nothing when the send fails', async () => {
-    mockSendOwn.mockRejectedValue(Object.assign(new Error('Service unavailable'), { status: 503 }))
+    mockSendOwn.mockRejectedValue(new ApiError('Service unavailable', { status: 503 }))
     const { user } = renderCard()
 
     await user.click(screen.getByRole('button', { name: 'Reset by email' }))
@@ -108,7 +109,7 @@ describe('Reset by email', () => {
   })
 
   it('treats a throttle as a wait, not a failure', async () => {
-    mockSendOwn.mockRejectedValue(Object.assign(new Error('Too many requests'), { status: 429, retryAfter: 42 }))
+    mockSendOwn.mockRejectedValue(new ApiError('Too many requests', { status: 429, retryAfter: 42 }))
     const { user } = renderCard()
 
     await user.click(screen.getByRole('button', { name: 'Reset by email' }))

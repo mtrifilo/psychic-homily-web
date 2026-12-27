@@ -6,7 +6,7 @@ import { ArrowLeft, Loader2 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useShow, useShowTimeline } from '../hooks/useShows'
 import { canModerateShow } from '../utils'
-import type { ApiError } from '@/lib/api'
+import { getErrorStatus } from '@/lib/errors'
 import {
   useSetShowSoldOut,
   useSetShowCancelled,
@@ -183,7 +183,7 @@ export function ShowDetail({
   if (error) {
     const errorMessage =
       error instanceof Error ? error.message : 'Failed to load show'
-    const is404 = (error as ApiError).status === 404
+    const is404 = getErrorStatus(error) === 404
 
     return (
       <div className="flex min-h-[60vh] items-center justify-center">

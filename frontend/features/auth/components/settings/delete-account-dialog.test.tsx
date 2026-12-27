@@ -7,6 +7,7 @@ import {
   DeleteAccountDialog,
   formatDeleteAccountError,
 } from './delete-account-dialog'
+import { ApiError, AuthError, AuthErrorCode } from '@/lib/errors'
 
 // --- Mocks ---
 
@@ -15,7 +16,6 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: mockRouterPush }),
 }))
 
-const mockRefetch = vi.fn()
 let mockDeletionSummaryState = {
   data: null as {
     shows_count: number
@@ -26,7 +26,6 @@ let mockDeletionSummaryState = {
   } | null,
   isLoading: false,
   isError: false,
-  refetch: mockRefetch,
 }
 
 const mockDeleteMutateAsync = vi.fn()
@@ -73,7 +72,6 @@ describe('DeleteAccountDialog', () => {
       },
       isLoading: false,
       isError: false,
-      refetch: mockRefetch,
     }
     mockDeleteMutationState = {
       isPending: false,
@@ -426,7 +424,7 @@ describe('DeleteAccountDialog', () => {
     mockDeleteMutationState = {
       ...mockDeleteMutationState,
       isError: true,
-      error: Object.assign(new Error('Rate limit exceeded.'), {
+      error: new ApiError('Rate limit exceeded.', {
         status: 429,
         retryAfter: 42,
       }),
@@ -448,7 +446,7 @@ describe('DeleteAccountDialog', () => {
     mockDeleteMutationState = {
       ...mockDeleteMutationState,
       isError: true,
-      error: Object.assign(new Error('Rate limit exceeded.'), { status: 429 }),
+      error: new ApiError('Rate limit exceeded.', { status: 429 }),
     }
     const { user } = renderDialog()
 
@@ -461,7 +459,7 @@ describe('DeleteAccountDialog', () => {
 
   it('does not report a throttled deletion to Sentry', async () => {
     mockDeleteMutateAsync.mockRejectedValue(
-      Object.assign(new Error('Rate limit exceeded.'), { status: 429 })
+      new ApiError('Rate limit exceeded.', { status: 429 })
     )
     const { user } = renderDialog()
 
@@ -486,7 +484,7 @@ describe('DeleteAccountDialog', () => {
 
   it('reports a deletion failure that is not a throttle to Sentry', async () => {
     mockDeleteMutateAsync.mockRejectedValue(
-      Object.assign(new Error('Service unavailable'), { status: 503 })
+      new ApiError('Service unavailable', { status: 503 })
     )
     const { user } = renderDialog()
 
@@ -508,7 +506,7 @@ describe('DeleteAccountDialog', () => {
 // binds.
 describe('formatDeleteAccountError', () => {
   it('binds this dialog fallback, and passes the throttle and message branches through', () => {
-    const throttled = Object.assign(new Error('Rate limit exceeded.'), {
+    const throttled = new ApiError('Rate limit exceeded.', {
       status: 429,
     })
     expect(formatDeleteAccountError(throttled)).toBe(
@@ -518,7 +516,7 @@ describe('formatDeleteAccountError', () => {
       'Failed to delete account. Please try again.'
     )
     // The wrong-password reply, which is what this surface answers most often.
-    const wrongPassword = Object.assign(new Error('Password is incorrect'), {
+    const wrongPassword = new AuthError('Password is incorrect', AuthErrorCode.INVALID_CREDENTIALS, {
       status: 400,
     })
     expect(formatDeleteAccountError(wrongPassword)).toBe(

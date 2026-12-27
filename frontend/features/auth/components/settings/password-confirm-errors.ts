@@ -1,4 +1,4 @@
-import type { ApiError } from '@/lib/api'
+import { getErrorStatus, getRetryAfterSeconds } from '@/lib/errors'
 
 /**
  * The sentence every password-confirming surface opens its throttle line with.
@@ -37,15 +37,12 @@ export function formatPasswordConfirmError(
   error: unknown,
   copy: PasswordConfirmErrorCopy
 ): string {
-  if (!error) return copy.fallback
-  const apiErr = error as ApiError
-
-  if (apiErr.status === 429) {
-    const retryAfter = apiErr.retryAfter
-    if (typeof retryAfter === 'number' && retryAfter > 0) {
+  if (getErrorStatus(error) === 429) {
+    const retryAfter = getRetryAfterSeconds(error)
+    if (retryAfter !== undefined) {
       return `${PASSWORD_CONFIRM_THROTTLED_SENTENCE} Try again in ${retryAfter}s.`
     }
     return `${PASSWORD_CONFIRM_THROTTLED_SENTENCE} Try again in a minute.`
   }
-  return apiErr.message || copy.fallback
+  return (error instanceof Error && error.message) || copy.fallback
 }
