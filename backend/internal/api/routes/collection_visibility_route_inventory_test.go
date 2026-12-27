@@ -137,7 +137,7 @@ var collectionAddressableRoutes = map[string]collectionRouteDisposition{
 	// was there, so it publishes nothing and offers no oracle.
 	"DELETE /entities/{entity_type}/{entity_id}/subscribe": collectionSelfScoped,
 
-	// The slug-addressed tag writes. canEditCollectionTags refuses a collection
+	// The slug-addressed tag writes. Collection.TagsEditableBy refuses a collection
 	// the caller cannot see before it considers `collaborative`, so these answer
 	// the same rule as their polymorphic twins above.
 	"POST /collections/{slug}/tags":                     collectionGated,

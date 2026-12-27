@@ -27,6 +27,7 @@ import { authLogger } from '@/lib/utils/authLogger'
 import {
   AuthError,
   AuthErrorCode,
+  getErrorStatus,
   isDefinitiveUnauthenticated,
   type AuthErrorCodeType,
 } from '@/lib/errors'
@@ -718,7 +719,7 @@ function postSendMagicLink(body: SendMagicLinkBody): Promise<SendMagicLinkRespon
  * without one, which every backend accepts, rather than not at all.
  */
 function refusedForItsDestination(body: SendMagicLinkBody, error: unknown): boolean {
-  return body.return_to !== undefined && (error as { status?: number } | null)?.status === 422
+  return body.return_to !== undefined && getErrorStatus(error) === 422
 }
 
 interface SendMagicLinkResponse {

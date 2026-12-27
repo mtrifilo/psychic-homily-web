@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
-import { AuthError, AuthErrorCode } from '@/lib/errors'
+import { ApiError, AuthError, AuthErrorCode } from '@/lib/errors'
 import { SetPassword, passwordlessSignInDescription } from './set-password'
 
 const mockMutate = vi.fn()
@@ -236,7 +236,7 @@ describe('SetPassword', () => {
   })
 
   it('a throttled set shows the shared throttle line', async () => {
-    const throttled = Object.assign(new Error('Too Many Requests'), { status: 429, retryAfter: 60 })
+    const throttled = new ApiError('Too Many Requests', { status: 429, retryAfter: 60 })
     mockMutationState = { isPending: false, isError: true, error: throttled }
     const { user } = renderCard()
     await openForm(user)

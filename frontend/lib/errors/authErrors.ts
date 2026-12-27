@@ -5,6 +5,7 @@
  * These match the error codes returned by the backend.
  */
 
+import { getErrorStatus } from './apiError'
 import { USER_EXISTS_MESSAGE, VALIDATION_FAILED_MESSAGE } from './authRefusalCopy'
 
 /**
@@ -307,8 +308,8 @@ export function isAccountInactive(error: unknown): boolean {
  * fix the last two, so a page offers a retry of the same link for them.
  */
 export function isServerSideFailure(error: unknown): boolean {
-  const status = (error as { status?: number } | null)?.status
-  return typeof status !== 'number' || status >= 500
+  const status = getErrorStatus(error)
+  return status === undefined || status >= 500
 }
 
 /**

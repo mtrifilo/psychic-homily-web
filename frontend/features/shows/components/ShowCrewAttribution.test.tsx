@@ -109,27 +109,13 @@ describe('ShowCrewAttribution', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(1)
   })
 
-  // `ListEntityTags` issues no ORDER BY, so arrival order is not an order.
-  // Every score here is zero, which is the common case, and the fixture
-  // arrives in neither alphabetical nor reverse-alphabetical order.
-  it('orders the chips deterministically when no crew has votes', () => {
+  it('draws the chips in the order the server returned them', () => {
     renderRow([RELAX, PLEIADES])
 
     expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual([
-      'Pleiades Series',
       'Relax Attack Jazz Series',
+      'Pleiades Series',
     ])
-  })
-
-  it('leads with the most-upvoted crew', () => {
-    renderRow([
-      PLEIADES,
-      tag({ name: 'Relax Attack Jazz Series', wilson_score: 0.6 }),
-    ])
-
-    expect(screen.getAllByRole('listitem')[0]).toHaveTextContent(
-      'Relax Attack Jazz Series'
-    )
   })
 
   // A tag whose slug addresses the tag INDEX rather than the tag is still

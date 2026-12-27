@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useId, useMemo, useRef } from 'react'
 import Link from 'next/link'
 import { Plus, ThumbsUp, ThumbsDown, X, Search, Loader2, ChevronDown, ChevronUp, MoreHorizontal } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -40,6 +40,13 @@ import {
   getCategoryLabel,
 } from '../types'
 import type { EntityTag, TagListItem } from '../types'
+import { canRemoveTag } from '../tagRemoval'
+import { findExactTag } from '../exactTagMatch'
+import {
+  RemoveTagQuestion,
+  VISIBLE_OUTLINE,
+  type RemoveTagQuestionProps,
+} from './RemoveTagQuestion'
 import { TagOfficialIndicator } from './TagOfficialIndicator'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { TIERS_HELP_PATH } from '@/lib/tiers'
@@ -48,6 +55,11 @@ interface EntityTagListProps {
   entityType: string
   entityId: number
   isAuthenticated?: boolean
+  /**
+   * False withholds the add controls from a signed-in viewer the entity's own
+   * rule refuses. Voting is unaffected: it takes only `isAuthenticated`.
+   */
+  canAddTags?: boolean
   /**
    * Drop crew-category tags from the drawn list, for a page that credits the
    * bookers in a register of their own and would otherwise print them twice.
@@ -59,6 +71,11 @@ interface EntityTagListProps {
    * chip. The surface drawing the crew elsewhere owns whatever it offers there.
    */
   omitCrewTags?: boolean
+  /**
+   * The viewer created the collection this list is on, which lets them remove
+   * tags other people added to it. No other entity's creator has that right.
+   */
+  isCollectionCreator?: boolean
 }
 
 /**
@@ -108,38 +125,73 @@ export function AddTagDialog({
 const DEFAULT_VISIBLE_COUNT = 5
 const MOBILE_VISIBLE_COUNT = 3
 
+/** The three places one tag's chip can be mounted at once. */
+type ChipList = 'mobile' | 'desktop' | 'sheet'
+
+/**
+ * The first `count` tags, plus the one whose remove question is open. A refetch
+ * can sort that tag past the cut, and unmounting its chip would close the
+ * question unanswered.
+ */
+function visibleTags(tags: EntityTag[], count: number, askedTagId?: number) {
+  return tags.filter((tag, index) => index < count || tag.tag_id === askedTagId)
+}
+
 export function EntityTagList({
   entityType,
   entityId,
   isAuthenticated,
+  canAddTags = true,
   omitCrewTags = false,
+  isCollectionCreator = false,
 }: EntityTagListProps) {
+  const { user } = useAuthContext()
+  const showAdd = Boolean(isAuthenticated) && canAddTags
   const { data, isLoading } = useEntityTags(entityType, entityId)
   const voteMutation = useVoteOnTag()
   const removeVoteMutation = useRemoveTagVote()
+  const [voteFailedTagId, setVoteFailedTagId] = useState<number | null>(null)
   const [addDialogOpen, setAddDialogOpen] = useState(false)
   const [sheetOpen, setSheetOpen] = useState(false)
   const [expanded, setExpanded] = useState(false)
+  const headingRef = useRef<HTMLHeadingElement | null>(null)
+  const sheetTitleRef = useRef<HTMLHeadingElement | null>(null)
+  const [sheetElement, setSheetElement] = useState<HTMLElement | null>(null)
+  // One remove question at a time, on one chip of one list.
+  const [question, setQuestion] = useState<{
+    tagId: number
+    list: ChipList
+  } | null>(null)
+  const askedTagIdIn = (list: ChipList) =>
+    question?.list === list ? question.tagId : undefined
 
   // Every tag applied to the entity, which is what the add flow has to reason
   // about even where the list below draws only some of them.
   const appliedTags = data?.tags ?? []
 
-  // Sort by Wilson score (highest confidence first)
+  // Kept in the server's order, which ranks by votes and then by how widely a
+  // tag is used. The response does not carry the usage, so it cannot be
+  // re-derived here.
   const sortedTags = useMemo(
     () =>
-      (data?.tags ?? [])
-        .filter(tag => !(omitCrewTags && isCrewTagCategory(tag.category)))
-        .sort((a, b) => b.wilson_score - a.wilson_score),
+      (data?.tags ?? []).filter(
+        tag => !(omitCrewTags && isCrewTagCategory(tag.category))
+      ),
     [data?.tags, omitCrewTags]
   )
 
   const hasMoreDesktop = sortedTags.length > DEFAULT_VISIBLE_COUNT
-  const desktopVisibleTags = expanded ? sortedTags : sortedTags.slice(0, DEFAULT_VISIBLE_COUNT)
+  const desktopVisibleTags = expanded
+    ? sortedTags
+    : visibleTags(sortedTags, DEFAULT_VISIBLE_COUNT, askedTagIdIn('desktop'))
   const hiddenDesktopCount = sortedTags.length - DEFAULT_VISIBLE_COUNT
 
   const hasMoreMobile = sortedTags.length > MOBILE_VISIBLE_COUNT
-  const mobileVisibleTags = sortedTags.slice(0, MOBILE_VISIBLE_COUNT)
+  const mobileVisibleTags = visibleTags(
+    sortedTags,
+    MOBILE_VISIBLE_COUNT,
+    askedTagIdIn('mobile')
+  )
   const hiddenMobileCount = sortedTags.length - MOBILE_VISIBLE_COUNT
 
   if (isLoading) {
@@ -159,7 +211,7 @@ export function EntityTagList({
   // component is the only add-tag affordance on some of the pages that mount it
   // and a crew-only entity would otherwise be untaggable. A viewer who cannot
   // add sees no heading over an empty row.
-  if (sortedTags.length === 0 && (!isAuthenticated || appliedTags.length === 0)) {
+  if (sortedTags.length === 0 && (!showAdd || appliedTags.length === 0)) {
     return null
   }
 
@@ -167,21 +219,71 @@ export function EntityTagList({
     if (!isAuthenticated) return
     const currentVote = tag.user_vote ?? 0
     const newVote = isUpvote ? 1 : -1
+    const target = { tagId: tag.tag_id, entityType, entityId }
 
-    if (currentVote === newVote) {
-      // Toggle off
-      removeVoteMutation.mutate({ tagId: tag.tag_id, entityType, entityId })
-    } else {
-      voteMutation.mutate({ tagId: tag.tag_id, entityType, entityId, is_upvote: isUpvote })
-    }
+    setVoteFailedTagId(null)
+    // The promise, not the mutation's own error: that one follows only the
+    // latest vote, so a second vote would hide the first one's failure.
+    const saved =
+      currentVote === newVote
+        ? removeVoteMutation.mutateAsync(target)
+        : voteMutation.mutateAsync({ ...target, is_upvote: isUpvote })
+    saved.catch(() => setVoteFailedTagId(tag.tag_id))
   }
+
+  // Focus goes to the heading of the list the tag left. A neighbouring chip
+  // would open its own card on focus. Removing the last tag takes the whole
+  // section with it, so focus goes to the page's main region instead.
+  const focusAfterRemoval = (
+    removedTagId: number,
+    heading: HTMLElement | null
+  ) => {
+    if (appliedTags.some(tag => tag.tag_id !== removedTagId)) {
+      heading?.focus({ preventScroll: true })
+      return
+    }
+    const main = document.getElementById('main-content')
+    if (!main) return
+    main.tabIndex = -1
+    main.focus({ preventScroll: true })
+  }
+
+  const handleSheetOpenChange = (nextOpen: boolean) => {
+    setSheetOpen(nextOpen)
+    if (nextOpen) return
+    setQuestion(null)
+    setVoteFailedTagId(null)
+  }
+
+  const chipProps = (tag: EntityTag, list: ChipList) => ({
+    tag,
+    entityType,
+    entityId,
+    isAuthenticated,
+    onVote: handleVote,
+    canRemove: Boolean(
+      isAuthenticated && canRemoveTag(tag, user, isCollectionCreator)
+    ),
+    isAsking: askedTagIdIn(list) === tag.tag_id,
+    onAskingChange: (isAsking: boolean) =>
+      setQuestion(isAsking ? { tagId: tag.tag_id, list } : null),
+    onRemoved: (mayMoveFocus: boolean) => {
+      setQuestion(null)
+      setVoteFailedTagId(id => (id === tag.tag_id ? null : id))
+      if (!mayMoveFocus) return
+      focusAfterRemoval(
+        tag.tag_id,
+        list === 'sheet' ? sheetTitleRef.current : headingRef.current
+      )
+    },
+  })
 
   // The Add dialog is rendered once and reused by both the desktop "Add"
   // chip next to the row heading and the sheet-header "Add" action. Lifting
   // it out of the trigger tree keeps a single Dialog instance (one piece of
   // state, one Radix portal) and avoids the "dialog closes when the sheet
   // closes" problem that happens if the trigger unmounts mid-flow.
-  const addTagDialog = isAuthenticated ? (
+  const addTagDialog = showAdd ? (
     <Dialog open={addDialogOpen} onOpenChange={setAddDialogOpen}>
       <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
         <DialogHeader>
@@ -197,7 +299,7 @@ export function EntityTagList({
     </Dialog>
   ) : null
 
-  const addTagButton = isAuthenticated ? (
+  const addTagButton = showAdd ? (
     <button
       onClick={() => setAddDialogOpen(true)}
       className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
@@ -208,10 +310,20 @@ export function EntityTagList({
     </button>
   ) : null
 
+  const voteError = sortedTags.some(t => t.tag_id === voteFailedTagId) ? (
+    <p role="alert" className="text-sm text-destructive">
+      Could not save your vote. Try again.
+    </p>
+  ) : null
+
   return (
     <div className="py-4">
       <div className="flex items-center gap-2 mb-3">
-        <h3 className="text-xs font-semibold text-muted-foreground">
+        <h3
+          ref={headingRef}
+          tabIndex={-1}
+          className="text-xs font-semibold text-muted-foreground outline-none"
+        >
           Tags
         </h3>
         {addTagButton}
@@ -228,9 +340,7 @@ export function EntityTagList({
         {mobileVisibleTags.map(tag => (
           <TagWithVotes
             key={tag.tag_id}
-            tag={tag}
-            isAuthenticated={isAuthenticated}
-            onVote={handleVote}
+            {...chipProps(tag, 'mobile')}
           />
         ))}
         {hasMoreMobile && (
@@ -255,9 +365,7 @@ export function EntityTagList({
         {desktopVisibleTags.map(tag => (
           <TagWithVotes
             key={tag.tag_id}
-            tag={tag}
-            isAuthenticated={isAuthenticated}
-            onVote={handleVote}
+            {...chipProps(tag, 'desktop')}
           />
         ))}
         {hasMoreDesktop && (
@@ -280,22 +388,41 @@ export function EntityTagList({
         )}
       </div>
 
-      <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+      {/* The open sheet covers the rows, so it shows the message itself. */}
+      {!sheetOpen && voteError && <div className="mt-2">{voteError}</div>}
+
+      <Sheet open={sheetOpen} onOpenChange={handleSheetOpenChange}>
         <SheetContent
+          ref={setSheetElement}
+          // The first control in the sheet can be a chip, which opens its card
+          // when focused.
+          onOpenAutoFocus={event => {
+            event.preventDefault()
+            sheetTitleRef.current?.focus()
+          }}
+          // The question ignores presses outside it, and closing the sheet
+          // would take the question with it.
+          onInteractOutside={event => {
+            if (askedTagIdIn('sheet') !== undefined) event.preventDefault()
+          }}
           side="bottom"
           className="max-h-[85vh] overflow-y-auto"
           data-testid="entity-tag-list-mobile-sheet"
         >
           <SheetHeader>
-            <SheetTitle className="flex items-center gap-3">
+            <SheetTitle
+              ref={sheetTitleRef}
+              tabIndex={-1}
+              className="flex items-center gap-3 outline-none"
+            >
               <span>All tags ({sortedTags.length})</span>
-              {isAuthenticated && (
+              {showAdd && (
                 <button
                   onClick={() => {
                     // Close the sheet first so the Add dialog doesn't
                     // stack a second Radix Portal on top of another
                     // Portal — keeps focus-trap + overlay behavior clean.
-                    setSheetOpen(false)
+                    handleSheetOpenChange(false)
                     setAddDialogOpen(true)
                   }}
                   data-testid="entity-tag-list-sheet-add"
@@ -313,13 +440,17 @@ export function EntityTagList({
               {sortedTags.map(tag => (
                 <TagWithVotes
                   key={tag.tag_id}
-                  tag={tag}
-                  isAuthenticated={isAuthenticated}
-                  onVote={handleVote}
+                  {...chipProps(tag, 'sheet')}
+                  cardContainer={sheetElement}
                 />
               ))}
             </div>
           </div>
+          {voteError && (
+            <div className="sticky bottom-0 bg-background px-4 pb-4 pt-2">
+              {voteError}
+            </div>
+          )}
         </SheetContent>
       </Sheet>
     </div>
@@ -340,12 +471,28 @@ export function EntityTagList({
 
 function TagWithVotes({
   tag,
+  entityType,
+  entityId,
   isAuthenticated,
   onVote,
+  canRemove,
+  isAsking,
+  onAskingChange,
+  onRemoved,
+  cardContainer,
 }: {
   tag: EntityTag
+  entityType: string
+  entityId: number
   isAuthenticated?: boolean
   onVote: (tag: EntityTag, isUpvote: boolean) => void
+  canRemove: boolean
+  /** The remove question is open, in place of the card. */
+  isAsking: boolean
+  onAskingChange: (isAsking: boolean) => void
+  onRemoved: RemoveTagQuestionProps['onRemoved']
+  /** The dialog this chip is in, when it is in one. */
+  cardContainer?: HTMLElement | null
 }) {
   const userVote = tag.user_vote ?? 0
   const score = tag.upvotes - tag.downvotes
@@ -371,8 +518,52 @@ function TagWithVotes({
   // `handleCardDismiss` below.
   const tapOpenedRef = useRef(false)
 
+  const cardRef = useRef<HTMLDivElement | null>(null)
+  const removeButtonRef = useRef<HTMLButtonElement | null>(null)
+  const ignoreNextFocusRef = useRef(false)
+
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen)
+  }
+
+  const handleAskRemove = () => {
+    tapOpenedRef.current = false
+    onAskingChange(true)
+  }
+
+  const handleCancelRemove = () => {
+    onAskingChange(false)
+    setOpen(true)
+    tapOpenedRef.current = isCoarsePointer
+    triggerRef.current?.focus()
+  }
+
+  const lastChipControl = () =>
+    Array.from(
+      triggerRef.current?.querySelectorAll<HTMLElement>('a[href], button') ?? []
+    ).at(-1)
+
+  // Radix takes everything in a hover card out of the tab order, so Tab is
+  // carried by hand: from the chip's last control to the card's Remove tag, and
+  // from there on to whatever follows the chip.
+  const handleCardKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Tab' || document.activeElement !== removeButtonRef.current) {
+      return
+    }
+    // Forward is left to the browser, which moves on from the control focused
+    // here. Preventing it would leave Tab cycling between the two.
+    if (e.shiftKey) e.preventDefault()
+    ignoreNextFocusRef.current = !e.shiftKey
+    lastChipControl()?.focus()
+    if (!e.shiftKey) setOpen(false)
+  }
+
+  const handleCardEscape = () => {
+    handleCardDismiss()
+    if (cardRef.current?.contains(document.activeElement)) {
+      ignoreNextFocusRef.current = true
+      triggerRef.current?.focus()
+    }
   }
 
   // Explicit dismissal (Escape key, click outside the trigger+content, or
@@ -401,26 +592,33 @@ function TagWithVotes({
     handleCardDismiss()
   }
 
-  const handleTriggerClick = (e: React.MouseEvent) => {
-    const target = e.target as HTMLElement
-    const anchor = target.closest('a')
+  // Touch two-tap. The first tap on the chip's link opens the card instead of
+  // navigating; the second, flagged as tap-opened in this cycle, goes through.
+  //
+  // This has to run in the capture phase: next/link navigates from its own
+  // click handler, which reads defaultPrevented before the event bubbles here.
+  // Radix counts the chip as outside the card. Focus moving within the chip, as
+  // a tap on its link does in some browsers, is still the same two-tap cycle.
+  const handleFocusOutside = (event: { target: EventTarget | null }) => {
+    if (triggerRef.current?.contains(event.target as Node | null)) return
+    handleCardDismiss()
+  }
 
-    // PSY-498: touch-device two-tap. First tap on a pill — including a tap
-    // that landed on the inner link — opens the card and suppresses
-    // navigation. Second tap on the link (flagged as tap-opened in this
-    // cycle) is allowed through and navigates as normal.
-    if (isCoarsePointer && anchor && anchor.getAttribute('href')?.startsWith('/tags/')) {
-      if (tapOpenedRef.current) {
-        // Commit tap: let the link navigate. Do NOT preventDefault. Reset
-        // the flag so a future tap starts a fresh cycle.
-        tapOpenedRef.current = false
-        return
-      }
-      e.preventDefault()
-      tapOpenedRef.current = true
-      setOpen(true)
+  const handleTriggerClickCapture = (e: React.MouseEvent) => {
+    if (!isCoarsePointer) return
+    const anchor = (e.target as HTMLElement).closest('a')
+    if (!anchor?.getAttribute('href')?.startsWith('/tags/')) return
+    if (tapOpenedRef.current) {
+      tapOpenedRef.current = false
       return
     }
+    e.preventDefault()
+    tapOpenedRef.current = true
+    setOpen(true)
+  }
+
+  const handleTriggerClick = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement
 
     // Touch taps that land on the pill padding (outside the link) also
     // count as "tap 1" of the two-tap cycle: they open the card AND arm
@@ -441,6 +639,16 @@ function TagWithVotes({
   }
 
   const handleTriggerKeyDown = (e: React.KeyboardEvent) => {
+    if (
+      e.key === 'Tab' &&
+      !e.shiftKey &&
+      removeButtonRef.current &&
+      e.target === lastChipControl()
+    ) {
+      e.preventDefault()
+      removeButtonRef.current.focus()
+      return
+    }
     // Enter/Space on the pill wrapper toggles the card — matches the
     // mouse-click affordance and keeps keyboard users on par with pointer
     // users. Radix already opens on focus, so this is an explicit toggle.
@@ -460,12 +668,23 @@ function TagWithVotes({
 
   return (
     <HoverCard open={open} onOpenChange={handleOpenChange} openDelay={120} closeDelay={80}>
-      <HoverCardTrigger asChild>
+      {/* Preventing one of these events skips Radix's own open or close. */}
+      <HoverCardTrigger
+        asChild
+        onFocus={e => {
+          if (ignoreNextFocusRef.current) e.preventDefault()
+          ignoreNextFocusRef.current = false
+        }}
+        onBlur={e => {
+          if (cardRef.current?.contains(e.relatedTarget)) e.preventDefault()
+        }}
+      >
         <div
           ref={triggerRef}
           role="group"
           tabIndex={0}
           aria-label={`${tag.name} tag details`}
+          onClickCapture={handleTriggerClickCapture}
           onClick={handleTriggerClick}
           onKeyDown={handleTriggerKeyDown}
           className={cn(
@@ -528,32 +747,50 @@ function TagWithVotes({
           )}
         </div>
       </HoverCardTrigger>
-      <HoverCardContent
-        align="start"
-        side="top"
-        className="w-[280px] text-sm"
-        data-testid={`tag-attribution-card-${tag.tag_id}`}
-        // PSY-498: reset the two-tap cycle when the user explicitly
-        // dismisses — Escape or focus moved outside. Pointer-down-outside
-        // has an extra branch to keep the second tap on our own trigger
-        // from getting eaten by Radix's dismissable layer (see
-        // handlePointerDownOutside).
-        onEscapeKeyDown={handleCardDismiss}
-        onPointerDownOutside={handlePointerDownOutside}
-        onFocusOutside={handleCardDismiss}
-      >
-        <TagAttributionContent
+      {isAsking ? (
+        <RemoveTagQuestion
           tag={tag}
-          // PSY-498: on coarse-pointer devices we surface vote buttons inside
-          // the card (they don't render next-to-pill). Passing the handler +
-          // the user's current vote lets the card render a full-sized, tap-
-          // friendly Upvote/Downvote pair without the pill itself competing
-          // for the tap target.
-          showVoteActions={Boolean(isAuthenticated && isCoarsePointer)}
-          userVote={userVote}
-          onVote={onVote}
+          entityType={entityType}
+          entityId={entityId}
+          anchorRef={triggerRef}
+          largeTargets={isCoarsePointer}
+          onCancel={handleCancelRemove}
+          onRemoved={onRemoved}
         />
-      </HoverCardContent>
+      ) : (
+        <HoverCardContent
+          ref={cardRef}
+          container={cardContainer}
+          onKeyDown={handleCardKeyDown}
+          align="start"
+          side="top"
+          className="w-[280px] text-sm"
+          data-testid={`tag-attribution-card-${tag.tag_id}`}
+          // Reset the two-tap cycle when the user explicitly dismisses:
+          // Escape or focus moved outside. Pointer-down-outside
+          // has an extra branch to keep the second tap on our own trigger
+          // from getting eaten by Radix's dismissable layer (see
+          // handlePointerDownOutside).
+          onEscapeKeyDown={handleCardEscape}
+          onPointerDownOutside={handlePointerDownOutside}
+          onFocusOutside={handleFocusOutside}
+        >
+          <TagAttributionContent
+            tag={tag}
+            // On coarse-pointer devices we surface vote buttons inside
+            // the card (they don't render next-to-pill). Passing the handler +
+            // the user's current vote lets the card render a full-sized, tap-
+            // friendly Upvote/Downvote pair without the pill itself competing
+            // for the tap target.
+            showVoteActions={Boolean(isAuthenticated && isCoarsePointer)}
+            userVote={userVote}
+            onVote={onVote}
+            onAskRemove={canRemove ? handleAskRemove : undefined}
+            removeButtonRef={removeButtonRef}
+            largeTargets={isCoarsePointer}
+          />
+        </HoverCardContent>
+      )}
     </HoverCard>
   )
 }
@@ -573,12 +810,34 @@ function TagAttributionContent({
   showVoteActions = false,
   userVote = 0,
   onVote,
+  onAskRemove,
+  removeButtonRef,
+  largeTargets = false,
 }: {
   tag: EntityTag
   showVoteActions?: boolean
   userVote?: number
   onVote?: (tag: EntityTag, isUpvote: boolean) => void
+  /** Absent for a viewer who may not remove the tag. */
+  onAskRemove?: () => void
+  removeButtonRef?: React.Ref<HTMLButtonElement>
+  largeTargets?: boolean
 }) {
+  const removeButton = onAskRemove && (
+    <Button
+      ref={removeButtonRef}
+      variant="outline"
+      size="sm"
+      className={cn(
+        VISIBLE_OUTLINE,
+        largeTargets ? 'h-11 w-full' : 'h-7 px-2 text-xs'
+      )}
+      onClick={onAskRemove}
+    >
+      Remove tag
+    </Button>
+  )
+
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-1.5">
@@ -673,12 +932,17 @@ function TagAttributionContent({
         </div>
       )}
 
-      <Link
-        href={`/tags/${tag.slug}`}
-        className="inline-block text-xs text-link hover:underline"
-      >
-        View tag details
-      </Link>
+      {largeTargets && removeButton}
+
+      <div className="flex items-center justify-between gap-2">
+        <Link
+          href={`/tags/${tag.slug}`}
+          className="inline-block text-xs text-link hover:underline"
+        >
+          View tag details
+        </Link>
+        {!largeTargets && removeButton}
+      </div>
     </div>
   )
 }
@@ -710,7 +974,20 @@ function AddTagForm({
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [filterCategory, setFilterCategory] = useState<string>('')
   const [createCategory, setCreateCategory] = useState<string>('genre')
-  const { data: searchResults, isLoading: searchLoading } = useSearchTags(
+  // An id, not a position: a refetch can reorder the results under it.
+  const [highlightedId, setHighlightedId] = useState<number | null>(null)
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  // The text Enter was pressed on before its results arrived. Any later choice
+  // or edit withdraws it, and so does a failed search: one that succeeds later
+  // must not add a tag unprompted.
+  const earlyEnterRef = useRef<string | null>(null)
+  const listboxId = useId()
+  const createCategoryId = useId()
+  const {
+    data: searchResults,
+    isError: searchErrored,
+    refetch: retrySearch,
+  } = useSearchTags(
     debouncedQuery,
     10,
     filterCategory || undefined
@@ -719,10 +996,15 @@ function AddTagForm({
   // Debounce search input
   useEffect(() => {
     const timer = setTimeout(() => {
-      setDebouncedQuery(searchQuery)
+      setDebouncedQuery(searchQuery.trim())
     }, 300)
     return () => clearTimeout(timer)
   }, [searchQuery])
+
+  const resetPick = () => {
+    setHighlightedId(null)
+    earlyEnterRef.current = null
+  }
 
   // Select a filter category and mirror it into the create category, so a
   // newly-created tag defaults to the category the user is filtering by.
@@ -737,6 +1019,7 @@ function AddTagForm({
   // submits it anyway. Both read DESCRIPTIVE_TAG_CATEGORIES.
   const handleSelectFilterCategory = (cat: string) => {
     setFilterCategory(cat)
+    resetPick()
     if (cat) {
       setCreateCategory(cat)
     }
@@ -770,41 +1053,100 @@ function AddTagForm({
     )
   }
 
+  const typedName = searchQuery.trim()
+  const isSearching = debouncedQuery.length >= 2
   const allResults = searchResults?.tags ?? []
   const filteredResults = allResults.filter(
     tag => !existingTagIds.includes(tag.id)
   )
+  const searchFailed = searchErrored && !searchResults
 
-  // When the search matches a tag that's already applied (canonical name OR
-  // via an alias), surface an "already applied" row instead of the Create CTA
-  // so the user doesn't accidentally create a duplicate tag (PSY-452).
-  const alreadyAppliedMatch = allResults.find(tag =>
+  const exactMatch = findExactTag(typedName, allResults)
+  const appliedMatches = allResults.filter(tag =>
     existingTagIds.includes(tag.id)
   )
+  // Said when the typed tag is already applied, or when applied tags are all
+  // the search found.
+  const alreadyAppliedMatch =
+    appliedMatches.find(tag => tag.id === exactMatch?.id) ??
+    (filteredResults.length === 0 ? appliedMatches[0] : undefined)
+
+  // Results lag the typing, so an exact match is only known to be absent once
+  // they answer the text in the field.
+  const resultsAnswerTyped = debouncedQuery === typedName
+
+  const highlightedIndex = filteredResults.findIndex(
+    tag => tag.id === highlightedId
+  )
+  const highlightedTag = filteredResults[highlightedIndex]
+  const optionId = (tag: TagListItem) => `${listboxId}-${tag.id}`
+
+  const moveHighlight = (step: 1 | -1) => {
+    const count = filteredResults.length
+    const from = highlightedIndex === -1 && step === -1 ? 0 : highlightedIndex
+    const next = filteredResults[(from + step + count) % count]
+    earlyEnterRef.current = null
+    setHighlightedId(next.id)
+    document
+      .getElementById(optionId(next))
+      ?.scrollIntoView({ block: 'nearest' })
+  }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // These keys belong to the input method while it is composing. Safari ends
+    // the composition before the Enter that accepted it, and marks that Enter
+    // only with key code 229.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (!isSearching || filteredResults.length === 0) return
+      e.preventDefault()
+      moveHighlight(e.key === 'ArrowDown' ? 1 : -1)
+      return
+    }
+
     if (e.key !== 'Enter') return
     e.preventDefault()
-
     if (addMutation.isPending) return
 
-    const query = searchQuery.trim()
-    if (!query || debouncedQuery.length < 2) return
-
-    if (filteredResults.length > 0) {
-      handleSelectTag(filteredResults[0])
-    } else if (!searchLoading && !alreadyAppliedMatch && canCreateTags) {
-      handleCreateTag()
+    const picked = highlightedTag ?? exactMatch
+    if (picked) {
+      if (!existingTagIds.includes(picked.id)) handleSelectTag(picked)
+    } else if (!resultsAnswerTyped || (!searchResults && !searchFailed)) {
+      earlyEnterRef.current = typedName
+      setDebouncedQuery(typedName)
     }
   }
+
+  useEffect(() => {
+    if (searchFailed) earlyEnterRef.current = null
+    if (!searchResults || !resultsAnswerTyped) return
+    const wasEntered = earlyEnterRef.current === typedName
+    earlyEnterRef.current = null
+    if (wasEntered && exactMatch && !existingTagIds.includes(exactMatch.id)) {
+      handleSelectTag(exactMatch)
+    }
+  })
 
   return (
     <div className="space-y-4">
       <div className="relative">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
         <Input
+          ref={inputRef}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={isSearching && filteredResults.length > 0}
+          aria-controls={listboxId}
+          aria-activedescendant={
+            isSearching && highlightedTag ? optionId(highlightedTag) : undefined
+          }
+          autoComplete="off"
           value={searchQuery}
-          onChange={e => setSearchQuery(e.target.value)}
+          onChange={e => {
+            setSearchQuery(e.target.value)
+            resetPick()
+          }}
           onKeyDown={handleKeyDown}
           placeholder="Search tags or type a new one..."
           className="pl-9"
@@ -815,6 +1157,7 @@ function AddTagForm({
             onClick={() => {
               setSearchQuery('')
               setDebouncedQuery('')
+              resetPick()
             }}
             className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
             aria-label="Clear search"
@@ -876,47 +1219,80 @@ function AddTagForm({
         </p>
       )}
 
-      {searchLoading && debouncedQuery.length >= 2 && (
+      {isSearching && !searchResults && !searchFailed && (
         <div className="flex justify-center py-4">
           <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
         </div>
       )}
 
-      {debouncedQuery.length >= 2 && !searchLoading && (
-        <div className="space-y-1 max-h-48 overflow-y-auto">
-          {filteredResults.map(tag => (
-            <button
-              key={tag.id}
-              onClick={() => handleSelectTag(tag)}
-              disabled={addMutation.isPending}
-              className="flex items-start gap-2 w-full rounded-md px-3 py-2 text-sm hover:bg-muted transition-colors text-left"
-            >
-              <span
-                className={cn(
-                  'inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium shrink-0 mt-0.5',
-                  getCategoryChipClasses(tag.category)
-                )}
-              >
-                {getCategoryLabel(tag.category)}
-              </span>
-              <div className="min-w-0 flex-1">
-                <span className="font-medium">{tag.name}</span>
-                {tag.matched_via_alias && (
-                  <span
-                    className="block text-xs text-muted-foreground truncate"
-                    data-testid="tag-autocomplete-matched-alias"
-                  >
-                    matched &ldquo;{tag.matched_via_alias}&rdquo;
-                  </span>
-                )}
-              </div>
-              <span className="ml-auto shrink-0 text-xs text-muted-foreground mt-0.5">
-                {tag.usage_count} {tag.usage_count === 1 ? 'use' : 'uses'}
-              </span>
-            </button>
-          ))}
+      {isSearching && searchFailed && (
+        <p role="alert" className="text-sm text-destructive">
+          Could not search tags.{' '}
+          <button
+            type="button"
+            onClick={() => {
+              inputRef.current?.focus()
+              void retrySearch()
+            }}
+            className="underline hover:no-underline"
+          >
+            Try again.
+          </button>
+        </p>
+      )}
 
-          {filteredResults.length === 0 && alreadyAppliedMatch && (
+      {isSearching && searchResults && (
+        <div className="space-y-1">
+          {filteredResults.length > 0 && (
+            <div
+              id={listboxId}
+              role="listbox"
+              aria-label="Tags"
+              className="max-h-48 space-y-1 overflow-y-auto"
+            >
+              {filteredResults.map(tag => (
+                <button
+                  key={tag.id}
+                  id={optionId(tag)}
+                  type="button"
+                  role="option"
+                  aria-selected={tag.id === highlightedId}
+                  // The field keeps focus; the arrow keys move the highlight.
+                  tabIndex={-1}
+                  onClick={() => handleSelectTag(tag)}
+                  disabled={addMutation.isPending}
+                  // The ring tells it from a row that only has the pointer over
+                  // it, which Enter does not add.
+                  className="flex items-start gap-2 w-full rounded-md px-3 py-2 text-sm hover:bg-muted aria-selected:bg-muted aria-selected:ring-1 aria-selected:ring-inset aria-selected:ring-ring transition-colors text-left"
+                >
+                  <span
+                    className={cn(
+                      'inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium shrink-0 mt-0.5',
+                      getCategoryChipClasses(tag.category)
+                    )}
+                  >
+                    {getCategoryLabel(tag.category)}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <span className="font-medium">{tag.name}</span>
+                    {tag.matched_via_alias && (
+                      <span
+                        className="block text-xs text-muted-foreground truncate"
+                        data-testid="tag-autocomplete-matched-alias"
+                      >
+                        matched &ldquo;{tag.matched_via_alias}&rdquo;
+                      </span>
+                    )}
+                  </div>
+                  <span className="ml-auto shrink-0 text-xs text-muted-foreground mt-0.5">
+                    {tag.usage_count} {tag.usage_count === 1 ? 'use' : 'uses'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {alreadyAppliedMatch && (
             <div
               className="px-3 py-2"
               data-testid="tag-autocomplete-already-applied"
@@ -936,63 +1312,65 @@ function AddTagForm({
             </div>
           )}
 
-          {filteredResults.length === 0 && !alreadyAppliedMatch && (
+          {allResults.length === 0 && (
+            <p className="px-3 pt-2 text-sm text-muted-foreground">
+              No matching tags found.
+            </p>
+          )}
+
+          {!exactMatch && canCreateTags && (
             <div className="px-3 py-2">
-              <p className="text-sm text-muted-foreground mb-2">
-                No matching tags found.
-              </p>
-              {canCreateTags ? (
-                <>
-                  <div className="flex items-center gap-2 mb-2">
-                    <label className="text-xs text-muted-foreground">Category:</label>
-                    <select
-                      value={createCategory}
-                      onChange={e => setCreateCategory(e.target.value)}
-                      className="text-xs rounded border border-input bg-background px-2 py-1"
-                    >
-                      {DESCRIPTIVE_TAG_CATEGORIES.map(cat => (
-                        <option key={cat} value={cat}>
-                          {getCategoryLabel(cat)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={handleCreateTag}
-                    disabled={addMutation.isPending || !searchQuery.trim()}
-                  >
-                    {addMutation.isPending ? (
-                      <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-                    ) : (
-                      <Plus className="h-3.5 w-3.5 mr-1.5" />
-                    )}
-                    Create &quot;{searchQuery.trim()}&quot;
-                  </Button>
-                </>
-              ) : (
-                // PSY-483: don't render a silently-disabled Create button (or
-                // its dead-on-arrival Category dropdown) for users who lack
-                // the tier to create tags. The previous PSY-443 approach
-                // hung the explanation off a Radix tooltip on a disabled
-                // button — invisible to touch users and easy to miss with a
-                // mouse. Replace the whole creation affordance with explicit
-                // prose so the gate is visible without any interaction.
-                <p
-                  className="text-sm text-muted-foreground"
-                  data-testid="tag-create-tier-gate"
+              <div className="flex items-center gap-2 mb-2">
+                <label
+                  htmlFor={createCategoryId}
+                  className="text-xs text-muted-foreground"
                 >
-                  New tags require Contributor tier.{' '}
-                  <Link
-                    href={TIERS_HELP_PATH}
-                    className="underline hover:no-underline"
-                  >
-                    Learn how to become a contributor
-                  </Link>
-                </p>
-              )}
+                  Category:
+                </label>
+                <select
+                  id={createCategoryId}
+                  value={createCategory}
+                  onChange={e => setCreateCategory(e.target.value)}
+                  className="text-xs rounded border border-input bg-background px-2 py-1"
+                >
+                  {DESCRIPTIVE_TAG_CATEGORIES.map(cat => (
+                    <option key={cat} value={cat}>
+                      {getCategoryLabel(cat)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleCreateTag}
+                disabled={addMutation.isPending || !resultsAnswerTyped}
+              >
+                {addMutation.isPending ? (
+                  <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                ) : (
+                  <Plus className="h-3.5 w-3.5 mr-1.5" />
+                )}
+                Create &quot;{typedName}&quot;
+              </Button>
             </div>
+          )}
+
+          {/* Prose rather than a disabled Create button, whose reason a touch
+              user could not read. */}
+          {allResults.length === 0 && !canCreateTags && (
+            <p
+              className="px-3 pb-2 text-sm text-muted-foreground"
+              data-testid="tag-create-tier-gate"
+            >
+              New tags require Contributor tier.{' '}
+              <Link
+                href={TIERS_HELP_PATH}
+                className="underline hover:no-underline"
+              >
+                Learn how to become a contributor
+              </Link>
+            </p>
           )}
         </div>
       )}

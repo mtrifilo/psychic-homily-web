@@ -6,7 +6,8 @@
 
 import { useQuery } from '@tanstack/react-query'
 
-import { apiRequest, type ApiError } from '@/lib/api'
+import { apiRequest } from '@/lib/api'
+import { getErrorStatus } from '@/lib/errors'
 import {
   GRAPH_OVERVIEW_NOT_BUILT_STATUS,
   graphEndpoints,
@@ -31,7 +32,7 @@ const OVERVIEW_STALE_TIME = 60 * 60 * 1000
 export { GRAPH_OVERVIEW_NOT_BUILT_STATUS }
 
 export function isGraphOverviewNotBuilt(error: unknown): boolean {
-  return (error as ApiError | null)?.status === GRAPH_OVERVIEW_NOT_BUILT_STATUS
+  return getErrorStatus(error) === GRAPH_OVERVIEW_NOT_BUILT_STATUS
 }
 
 export function useGraphOverview() {

@@ -180,7 +180,7 @@ type GetPercentileRankingsResponse struct {
 
 type GetUserFollowingRequest struct {
 	Username string `path:"username" doc:"Username of the contributor"`
-	Type     string `query:"type" default:"all" doc:"Entity type filter: artist, venue, label, festival, tag, scene, or all"`
+	Type     string `query:"type" default:"all" enum:"artist,venue,label,festival,tag,scene,all" doc:"Entity type filter: artist, venue, label, festival, tag, scene, or all"`
 	Limit    int    `query:"limit" default:"20" minimum:"1" maximum:"100" doc:"Number of items per page (max 100)"`
 	Offset   int    `query:"offset" default:"0" minimum:"0" doc:"Offset for pagination"`
 }

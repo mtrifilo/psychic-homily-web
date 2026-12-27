@@ -71,6 +71,7 @@ func (s store) recordIssue(ctx context.Context, issueID int64, at time.Time, ann
 
 // claimBack claims the "back" notice of an issue's current regression: true
 // only for the caller that marks the issue regressed.
+// A regressed issue the watch holds back stays unmarked.
 func (s store) claimBack(ctx context.Context, issueID int64, at time.Time) (bool, error) {
 	at = dbTime(at)
 	n, err := s.exec(ctx, `INSERT INTO sentry_issue_notices AS n (issue_id, recorded_at, regressed_seen_at, back_notice_at)
