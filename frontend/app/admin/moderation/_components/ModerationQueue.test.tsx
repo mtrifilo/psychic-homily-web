@@ -353,16 +353,40 @@ describe('ModerationQueue', () => {
     }
   )
 
-  // The mocks answer a skipped queue with its rows, as the query cache does
-  // when the unfiltered queue was read first.
+  // A skipped queue shares the unfiltered queue's cache entry, so its read can
+  // still answer with that entry's rows or its error.
   it('shows no rows from a queue that never holds the chosen type', async () => {
     const user = userEvent.setup()
-    setDefaultMocks({ edits: [mockPendingEdit], requests: [mockEntityRequest] })
+    const answered = (data: unknown) => ({ data, isLoading: false, error: null as Error | null })
+    setDefaultMocks()
+    mockUseAdminPendingEdits.mockReturnValue(answered({ edits: [mockPendingEdit], total: 1 }))
+    mockUseAdminEntityRequests.mockReturnValue(answered({ requests: [mockEntityRequest], total: 1 }))
     render(<ModerationQueue />)
-    expect(screen.queryByText('Queue Clear')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Needs attention/i }))
 
     await user.selectOptions(screen.getByDisplayValue('All entity types'), 'collection')
 
+    expect(screen.queryByRole('button', { name: /^Withdrawn.*1/ })).not.toBeInTheDocument()
+    expect(screen.getByText(/^0 items? needing attention/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Withdrawn/ }))
+    expect(screen.queryByTestId('moderation-withdrawn-card')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^All/ }))
+    expect(screen.getByText('Queue Clear')).toBeInTheDocument()
+  })
+
+  it('stays up when a queue that never holds the chosen type has failed', async () => {
+    const user = userEvent.setup()
+    setDefaultMocks()
+    mockUseAdminPendingEdits.mockImplementation((filters: { enabled: boolean }) => ({
+      data: undefined as unknown,
+      isLoading: false,
+      error: filters.enabled ? null : new Error('edits refetch failed'),
+    }))
+    render(<ModerationQueue />)
+
+    await user.selectOptions(screen.getByDisplayValue('All entity types'), 'show')
+
+    expect(screen.queryByText('edits refetch failed')).not.toBeInTheDocument()
     expect(screen.getByText('Queue Clear')).toBeInTheDocument()
   })
 

@@ -18,25 +18,27 @@ var closedSetParameterNames = map[string]bool{
 	"state":       true,
 }
 
-// Why a parameter with one of those names declares no enum. Each is permanent
-// unless its reason stops being true.
+// Why a parameter with one of those names declares no enum.
 const (
 	openRegion = "open by design: a state or region, compared with the stored text"
 
 	openAuditType = "open by design: matches what each audit writer stored, and that column has no fixed set"
 
+	openContributionType = "open by design: matches a union of the open audit types, submissions and pending edits, the last spelled <type>_edit"
+
 	// These paths name one entity's sub-resource, and an unregistered type gets
-	// the answer an entity the caller cannot see gets. Handler tests pin it for
+	// the answer a show or collection the caller cannot see gets. Handler tests pin it for
 	// the comment, subscription and tag-adding routes; removing a tag and voting
 	// on one go through the same gate.
-	unknownReadsAsMissing = "deliberate: an unknown value answers 404 at the visibility gate, the same as a missing or hidden entity"
-	unknownReadsAsEmpty   = "deliberate: an unknown value answers 200 with the empty answer an unseen entity gets"
+	unknownReadsAsMissing = "deliberate: an unknown value answers 404 at the visibility gate, the same as a missing or hidden show or collection"
+	unknownReadsAsEmpty   = "deliberate: an unknown value answers 200 with the empty answer an unseen show or collection gets"
 
 	unknownIsNotFound = "deliberate: an existence probe answers 404 for anything it cannot find"
 
 	// The relationship_type column has no constraint, so a stored row can carry
-	// a type outside the declared constants.
-	storedTypeStaysRemovable = "deliberate: removes a stored row by its type, which the column does not constrain"
+	// a type outside the declared constants, and these routes must still reach it.
+	storedLinkStaysRemovable = "removes a link by its stored type, which the column does not constrain: an unknown value answers 500, as any link that is not there does"
+	storedVoteStaysRemovable = "removes a vote by its link's stored type, which the column does not constrain: an unknown value answers 404"
 )
 
 // parametersWithoutEnum is keyed by "METHOD path in name". Prefer an enum tag
@@ -54,8 +56,8 @@ var parametersWithoutEnum = map[string]string{
 	"GET /venues query state":              openRegion,
 
 	"GET /admin/audit-logs query entity_type":               openAuditType,
-	"GET /auth/profile/contributions query entity_type":     openAuditType,
-	"GET /users/{username}/contributions query entity_type": openAuditType,
+	"GET /auth/profile/contributions query entity_type":     openContributionType,
+	"GET /users/{username}/contributions query entity_type": openContributionType,
 
 	"GET /entities/{entity_type}/{entity_id}/comments path entity_type":         unknownReadsAsEmpty,
 	"GET /entities/{entity_type}/{entity_id}/subscribe/status path entity_type": unknownReadsAsEmpty,
@@ -70,8 +72,8 @@ var parametersWithoutEnum = map[string]string{
 
 	"HEAD /entities/{entity_type}/{entity_id}/exists path entity_type": unknownIsNotFound,
 
-	"DELETE /artists/relationships/{source_id}/{target_id} query type":      storedTypeStaysRemovable,
-	"DELETE /artists/relationships/{source_id}/{target_id}/vote query type": storedTypeStaysRemovable,
+	"DELETE /artists/relationships/{source_id}/{target_id} query type":      storedLinkStaysRemovable,
+	"DELETE /artists/relationships/{source_id}/{target_id}/vote query type": storedVoteStaysRemovable,
 }
 
 // Every query or path parameter in the served OpenAPI document whose name

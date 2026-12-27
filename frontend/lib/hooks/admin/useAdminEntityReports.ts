@@ -30,7 +30,9 @@ export type EntityReportsListResponse =
 // ─── Filters ─────────────────────────────────────────────────────────────────
 
 export interface EntityReportFilters {
-  status?: string
+  status?: NonNullable<
+    operations['get-admin-entity-reports']['parameters']['query']
+  >['status']
   entity_type?: NonNullable<
     operations['get-admin-entity-reports']['parameters']['query']
   >['entity_type']
