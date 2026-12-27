@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
+
+	"gorm.io/gorm/clause"
 
 	"psychic-homily-backend/internal/api/handlers/shared/testhelpers"
 	adminm "psychic-homily-backend/internal/models/admin"
@@ -103,6 +106,48 @@ func (s *ShowHandlerIntegrationSuite) TestShowVisibilityChange_RefusedWritesNoAu
 			testhelpers.AssertHumaError(s.T(), err, 404)
 
 			s.Empty(s.writtenAuditRows())
+		})
+	}
+}
+
+// Two overlapping requests are one change: the second must see the first one's
+// committed status and be refused.
+func (s *ShowHandlerIntegrationSuite) TestShowVisibilityChange_OverlappingRequestsWriteOneAuditRow() {
+	for _, tc := range s.showVisibilityActions() {
+		s.Run(tc.action, func() {
+			defer testhelpers.CleanupTables(s.deps.DB)
+			admin := testhelpers.CreateAdminUser(s.deps.DB)
+			showID := s.showWithStatus(admin.ID, tc.from)
+
+			// Holding the row makes both requests wait on it at the same time.
+			hold := s.deps.DB.Begin()
+			s.Require().NoError(hold.Error)
+			defer hold.Rollback()
+			var held catalogm.Show
+			s.Require().NoError(hold.Clauses(clause.Locking{Strength: "UPDATE"}).First(&held, showID).Error)
+
+			results := make(chan error, 2)
+			for range 2 {
+				go func() { results <- tc.call(testhelpers.CtxWithUser(admin), showID) }()
+			}
+			s.Require().Eventually(func() bool {
+				var waiting int64
+				err := s.deps.DB.Raw("SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").
+					Scan(&waiting).Error
+				return err == nil && waiting == 2
+			}, 10*time.Second, 10*time.Millisecond)
+			s.Require().NoError(hold.Rollback().Error)
+
+			succeeded := 0
+			for range 2 {
+				if err := <-results; err == nil {
+					succeeded++
+				} else {
+					testhelpers.AssertHumaError(s.T(), err, 422)
+				}
+			}
+			s.Equal(1, succeeded)
+			s.Len(s.writtenAuditRows(), 1)
 		})
 	}
 }
