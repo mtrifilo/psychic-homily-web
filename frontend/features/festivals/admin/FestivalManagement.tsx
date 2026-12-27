@@ -44,7 +44,6 @@ import { InlineErrorBanner } from '@/components/shared'
 import {
   FILTER_SELECT_ALL,
   toFilterSelectValue,
-  fromFilterSelectValue,
 } from '@/lib/filterSelectValue'
 import { useFestivals, useFestival, useFestivalLineup, useFestivalVenues } from '../hooks/useFestivals'
 import { useArtistSearch } from '@/features/artists/hooks/useArtistSearch'
@@ -65,12 +64,14 @@ import {
   getFestivalStatusLabel,
   getFestivalStatusVariant,
   formatFestivalLocation,
+  parseFestivalStatus,
   formatFestivalDates,
   BILLING_TIERS,
   BILLING_TIER_LABELS,
   displayBillingTier,
   getBillingTierLabel,
   type FestivalDetail,
+  type FestivalStatus,
   type FestivalArtist,
 } from '../types'
 
@@ -1484,7 +1485,7 @@ function VenueManagement({ festivalId }: { festivalId: number }) {
 export function FestivalManagement() {
   const [searchInput, setSearchInput] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
-  const [statusFilter, setStatusFilter] = useState<string>('')
+  const [statusFilter, setStatusFilter] = useState<FestivalStatus | ''>('')
   const [dialogMode, setDialogMode] = useState<DialogMode>(null)
   const [selectedFestivalId, setSelectedFestivalId] = useState<number | null>(null)
   const [selectedFestivalName, setSelectedFestivalName] = useState('')
@@ -1627,7 +1628,7 @@ export function FestivalManagement() {
         </div>
         <Select
           value={toFilterSelectValue(statusFilter)}
-          onValueChange={(value) => setStatusFilter(fromFilterSelectValue(value))}
+          onValueChange={(value) => setStatusFilter(parseFestivalStatus(value) ?? '')}
         >
           <SelectTrigger className="w-44" aria-label="Filter by status">
             <SelectValue />

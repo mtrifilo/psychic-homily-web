@@ -353,6 +353,19 @@ describe('ModerationQueue', () => {
     }
   )
 
+  // The mocks answer a skipped queue with its rows, as the query cache does
+  // when the unfiltered queue was read first.
+  it('shows no rows from a queue that never holds the chosen type', async () => {
+    const user = userEvent.setup()
+    setDefaultMocks({ edits: [mockPendingEdit], requests: [mockEntityRequest] })
+    render(<ModerationQueue />)
+    expect(screen.queryByText('Queue Clear')).not.toBeInTheDocument()
+
+    await user.selectOptions(screen.getByDisplayValue('All entity types'), 'collection')
+
+    expect(screen.getByText('Queue Clear')).toBeInTheDocument()
+  })
+
   it('renders empty state when no items', () => {
     setDefaultMocks()
 
