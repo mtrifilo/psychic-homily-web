@@ -812,6 +812,7 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
           entityType="collection"
           entityId={collection.id}
           isAuthenticated={isAuthenticated}
+          isCollectionCreator={isCreator}
           canAddTags={canAddTags}
         />
       </div>
