@@ -5,8 +5,7 @@ describe("compareCity", () => {
   const same: Array<[string, HomePlace]> = [
     ["Los Angeles, California", { city: "Los Angeles", state: "CA" }],
     ["los angeles, california", { city: "Los Angeles", state: "California", country: "United States" }],
-    ["Austin, Texas", { city: "Austin", country: "US" }],
-    ["Austin, Texas", { city: "Austin" }],
+    ["Austin, United States", { city: "Austin", state: "TX" }],
     ["Washington, D.C.", { city: "Washington", state: "DC" }],
     ["St Louis, Missouri", { city: "St. Louis", state: "MO" }],
     ["Montreal, Québec", { city: "Montréal", state: "QC", country: "Canada" }],
@@ -28,6 +27,8 @@ describe("compareCity", () => {
     ["New York", { city: "New York", state: "NY" }, "does not say which part is the city"],
     ["Portland, Maine", { city: "Portland", state: "OR" }, "region does not match"],
     ["Portland, Maine", { city: "Portland", state: "OR", country: "US" }, "region does not match"],
+    ["Portland, Maine", { city: "Portland" }, "settles which city"],
+    ["Portland, Maine", { city: "Portland", country: "US" }, "settles which city"],
     ["Paris, Texas", { city: "Paris", country: "France" }, "region does not match"],
     [null, { city: "Austin", state: "TX" }, "shows no place"],
     ["  ", { city: "Austin", state: "TX" }, "shows no place"],

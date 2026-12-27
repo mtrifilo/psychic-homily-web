@@ -4,7 +4,8 @@
  * Bandcamp writes a place as "City, Region" ("Austin, Texas", "London, UK").
  * The city has to match; a state or country alone never does. Two places that
  * share a city name but not a region ("Portland, Maine" and Portland, OR) are
- * different cities.
+ * different cities, so a city name counts only when something we hold settles
+ * which city it is.
  */
 import { normalizeForComparison } from "./duplicates";
 
@@ -75,15 +76,13 @@ function countryName(key: string): string {
   return COUNTRIES[key] ?? key;
 }
 
-/** Whether the region a page shows is consistent with our state and country. */
+/** Whether the region a page shows is our state, or our country. */
 function regionAgrees(pageRegion: string, state: string, country: string): boolean {
   const asState = stateName(pageRegion);
   const asCountry = countryName(pageRegion);
   if (state && asState === stateName(state)) return true;
   const ourCountry = country ? countryName(country) : COUNTRY_OF_REGION.get(stateName(state));
-  if (ourCountry && asCountry === ourCountry) return true;
-  // With a state of ours that differs, belonging to the same country is no match.
-  return !state && COUNTRY_OF_REGION.get(asState) === ourCountry;
+  return ourCountry !== undefined && asCountry === ourCountry;
 }
 
 export function placeText(place: HomePlace): string {
@@ -103,8 +102,10 @@ export function compareCity(pageLocation: string | null, home: HomePlace): CityC
   if (parts[0] !== ourCity) return { same: false, detail: `different city: ${theirs}` };
   const state = placeKey(home.state);
   const country = placeKey(home.country);
-  if ((state || country) && !regionAgrees(parts[1], state, country)) {
-    return { same: false, detail: `same city name, but the region does not match: ${theirs}` };
+  if (!regionAgrees(parts[1], state, country)) {
+    const needsState = !state && (!country || COUNTRY_OF_REGION.get(stateName(parts[1])) === countryName(country));
+    const why = needsState ? "we hold no state or country that settles which city" : "the region does not match";
+    return { same: false, detail: `same city name, but ${why}: ${theirs}` };
   }
   return { same: true, detail: `same city: ${theirs}` };
 }

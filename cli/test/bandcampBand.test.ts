@@ -75,6 +75,16 @@ describe("judgePage", () => {
     expect(result).toEqual({ same: false, reasons: ["we have no titles", "we have no home city"] });
   });
 
+  test("a page under another name is noted, whatever the verdict", () => {
+    const note = 'note: the page is named "Big Label"';
+    expect(judge(page(["Glass Harbor"], { page_name: "Big Label" }), ["Glass Harbor"])).toEqual({
+      same: true,
+      reasons: ['same title: "Glass Harbor" (our release 1)', note],
+    });
+    expect(judge(page(["Glass Harbor"], { page_name: "Big Label" }), []).reasons).toContain(note);
+    expect(judge(page(["Glass Harbor"], { page_name: "The Soma Band" }), ["Glass Harbor"]).reasons).toHaveLength(1);
+  });
+
   test("a match whose links were not loaded is an error, not a verdict", () => {
     expect(() => judgePage(page(["Glass Harbor"]), artist, [{ id: 9, title: "Glass Harbor" }], new Map())).toThrow("release 9");
   });
@@ -95,14 +105,14 @@ describe("titles", () => {
     expect(judge(page(["Кино"]), ["кино"]).same).toBe(true);
   });
 
-  test.each(["Demos", "Live Session", "E.P.", "S/T", "Self-Titled", "Untitled", "Vol. 2", "The Singles", "1984", "XIV", "Demo (March 2020)"])(
+  test.each(["Demos", "Live Session", "E.P.", "S/T", "Self-Titled", "Untitled", "Vol. 2", "The Singles", "1984", "XIV", "Demo (March 2020)", "EP1", "Demo2", "1st Demo", "B-Sides", "Discography"])(
     "%s is generic",
     (title: string) => {
       expect(isGenericTitle(title)).toBe(true);
     },
   );
 
-  test.each(["The Womb", "Kill the Kool", "Live at the Smell", "Closure", "Civic", "Demolition"])("%s is not generic", (title: string) => {
+  test.each(["The Womb", "Kill the Kool", "Live at the Smell", "Closure", "Civic", "Demolition", "Area51"])("%s is not generic", (title: string) => {
     expect(isGenericTitle(title)).toBe(false);
   });
 
@@ -131,7 +141,7 @@ describe("heldFromElsewhere", () => {
     expect(heldFromElsewhere(["https://somelabel.bandcamp.com/album/x"], page([]), artist)).toBe(true);
   });
 
-  test.each(["http://WWW.somaband.bandcamp.com/track/y", "https://bandcamp.com/EmbeddedPlayer/album=1", "not a url"])(
+  test.each(["http://WWW.somaband.bandcamp.com/track/y", "https://bandcamp.com/EmbeddedPlayer/album=1", "not a url", "mailto:a@b.co"])(
     "%s is not elsewhere",
     (link: string) => {
       expect(heldFromElsewhere([link], page([]), artist)).toBe(false);
@@ -142,6 +152,7 @@ describe("heldFromElsewhere", () => {
     const moved = page([], { page_url: "https://music.somaband.com", releases: [{ title: "x", url: "https://soma2.bandcamp.com/album/x" }] });
     expect(heldFromElsewhere([PAGE_LINK], moved, artist)).toBe(false);
     expect(heldFromElsewhere(["https://soma2.bandcamp.com/album/x"], moved, artist)).toBe(false);
+    expect(heldFromElsewhere([PAGE_LINK], moved, { ...artist, bandcamp: "somaband.bandcamp.com" })).toBe(false);
   });
 
   test("with only an own-domain address known, no Bandcamp link counts as elsewhere", () => {

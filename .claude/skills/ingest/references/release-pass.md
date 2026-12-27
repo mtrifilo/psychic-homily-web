@@ -43,8 +43,9 @@ A stored Bandcamp address can belong to another band with the same name, and imp
 bun run src/entry.ts --env <env> bandcamp check /tmp/releases-raw.json --out /tmp/releases-confirmed.json
 ```
 
-The command only reads our API and never requests Bandcamp. A page passes when a title on it equals a title we hold from another source, or when its city is the artist's home city. Generic titles (demo, live, EP, a bare number), self-titled releases, and a state or country alone confirm nothing. Everything else is **held**.
+The command only reads our API and never requests Bandcamp. A page passes when a title on it equals a title we hold from another source, or when its city is the artist's home city. Generic titles (demo, live, EP, a bare number), self-titled releases, and a state or country alone confirm nothing. A city name counts only when our state or country matches the page's region. Everything else is **held**.
 
+- **A confirmed page with "note: the page is named …"** may be a label's page. Import only the releases credited to our artist.
 - **Build the batch from `/tmp/releases-confirmed.json` only.** Write no releases, tags or links for a held artist.
 - **Give the owner the held list** as printed: it carries both sides' name, place and titles. After an explicit yes for an artist, rerun with `--allow <artist-id>[,<artist-id>…]`. Never allow an artist on your own judgment.
 - Exit code 1 means some artists could not be checked. They are not in the output; fix the cause and rerun.

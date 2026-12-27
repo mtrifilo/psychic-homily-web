@@ -59,7 +59,7 @@ const GENERIC_WORDS = new Set(
     "a an the and of at in on from our my s t e p l " +
     "demo demos demonstration ep eps lp lps album albums single singles split tape tapes cassette cd vinyl " +
     "7 10 12 inch side sides promo promotional preview sampler compilation comp collection anthology " +
-    "live session sessions set concert show tour radio studio recording recordings recorded " +
+    "discography b live session sessions set concert show tour radio studio recording recordings recorded " +
     "track tracks song songs tune tunes music mix mixes mixtape remix remixes remixed remaster remastered " +
     "instrumental instrumentals acoustic cover covers version versions rarities outtakes unreleased " +
     "early old new first second third fourth debut latest best greatest hits " +
@@ -70,11 +70,13 @@ const GENERIC_WORDS = new Set(
   ).split(" "),
 );
 
-/** Digits, or a Roman numeral up to 39: many bands number their records. */
-const NUMERAL = /^(?:\d+|(?=.)x{0,3}(?:ix|iv|v?i{0,3}))$/;
+/** Digits, an ordinal, or a Roman numeral up to 39: many bands number their records. */
+const NUMERAL = /^(?:\d+(?:st|nd|rd|th)?|(?=.)x{0,3}(?:ix|iv|v?i{0,3}))$/;
 
 export function isGenericTitle(title: string): boolean {
-  return words(title).every((w) => GENERIC_WORDS.has(w) || NUMERAL.test(w));
+  const generic = (w: string): boolean => GENERIC_WORDS.has(w) || NUMERAL.test(w);
+  // "EP1" and "Demo2" are a generic word and a number.
+  return words(title).every((w) => generic(w) || (w.match(/\d+|\D+/g) ?? []).every(generic));
 }
 
 /** Whether a title is the band's own name, alone or with only generic words around it. */
@@ -91,6 +93,12 @@ export function isSelfTitled(title: string, bandName: string): boolean {
     }
   }
   return false;
+}
+
+/** Whether the page carries our artist's name, article aside. A label's page does not. */
+export function namesAgree(page: BandcampPage, artist: OurArtist): boolean {
+  const key = (name: string): string | null => titleKey(name.trim().replace(/^the\s+(?=\S)/i, ""));
+  return key(page.page_name) === key(artist.name);
 }
 
 export interface TitleMatch {
@@ -122,11 +130,12 @@ export function matchingTitles(page: BandcampPage, artist: OurArtist, ours: OurR
   });
 }
 
-/** The host of an http(s) address, or null. */
+/** The host of an http(s) address, or null. An address with no scheme is read as https. */
 export function hostOf(url: string | null | undefined): string | null {
   if (!url) return null;
   try {
-    const parsed = new URL(url.trim());
+    const address = url.trim();
+    const parsed = new URL(/^[a-z][a-z0-9+.-]*:/i.test(address) ? address : `https://${address}`);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
     return parsed.hostname.toLowerCase().replace(/\.$/, "").replace(/^www\./, "") || null;
   } catch {
@@ -174,6 +183,7 @@ export function judgePage(
   ours: OurRelease[],
   linksOf: ReadonlyMap<number, string[]>,
 ): Judgement {
+  const nameNote = namesAgree(page, artist) ? [] : [`note: the page is named "${page.page_name}"`];
   const matches = matchingTitles(page, artist, ours);
   const fromElsewhere = matches.find(({ release }) => {
     const links = linksOf.get(release.id);
@@ -183,14 +193,14 @@ export function judgePage(
   if (fromElsewhere) {
     return {
       same: true,
-      reasons: [`same title: "${fromElsewhere.pageTitle}" (our release ${fromElsewhere.release.id})`],
+      reasons: [`same title: "${fromElsewhere.pageTitle}" (our release ${fromElsewhere.release.id})`, ...nameNote],
     };
   }
 
   const city = compareCity(page.page_location, artist);
-  if (city.same) return { same: true, reasons: [city.detail] };
+  if (city.same) return { same: true, reasons: [city.detail, ...nameNote] };
 
-  return { same: false, reasons: [titleReason(page, matches, ours), city.detail] };
+  return { same: false, reasons: [titleReason(page, matches, ours), city.detail, ...nameNote] };
 }
 
 function titleReason(page: BandcampPage, matches: TitleMatch[], ours: OurRelease[]): string {
