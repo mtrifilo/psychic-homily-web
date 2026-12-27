@@ -1433,9 +1433,6 @@ func (h *ShowHandler) UnpublishShowHandler(ctx context.Context, req *UnpublishSh
 		"request_id", requestID,
 	)
 
-	// Send Discord notification for status change
-	h.discordService.NotifyShowStatusChange(show.Title, show.ID, "approved", "pending")
-
 	return &UnpublishShowResponse{Body: *show}, nil
 }
 
@@ -1513,9 +1510,6 @@ func (h *ShowHandler) MakePrivateShowHandler(ctx context.Context, req *MakePriva
 		"user_id", user.ID,
 		"request_id", requestID,
 	)
-
-	// Send Discord notification for status change
-	h.discordService.NotifyShowStatusChange(show.Title, show.ID, "pending", "private")
 
 	return &MakePrivateShowResponse{Body: *show}, nil
 }
@@ -1597,9 +1591,6 @@ func (h *ShowHandler) PublishShowHandler(ctx context.Context, req *PublishShowRe
 		"user_id", user.ID,
 		"request_id", requestID,
 	)
-
-	// Send Discord notification for status change
-	h.discordService.NotifyShowStatusChange(show.Title, show.ID, "private", show.Status)
 
 	return &PublishShowResponse{Body: *show}, nil
 }

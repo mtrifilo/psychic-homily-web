@@ -8,8 +8,6 @@ The Discord notification system sends real-time alerts to a Discord channel when
 
 - **New user signups** - When someone creates an account
 - **New show submissions** - When a user submits a new show with a session, on the site or in the app (shows that are not pending are batched into one summary per burst). A show created with an API token (`phk_`, the `ph` CLI and token-authenticated admin imports) is never posted.
-- **Show status changes** - When a show is unpublished, made private, or published
-- **Show approvals** - When an admin approves a pending show
 - **Show rejections** - When an admin rejects a show (includes rejection reason)
 - **Show reports** - When a user reports a problem with a show
 - **New venues** - When a session show submission creates an unverified venue (never for a show created with an API token)
@@ -38,11 +36,9 @@ User Action → Handler → Discord Service → Discord Webhook → Discord Chan
 | Event Type | Color | Hex Code |
 |------------|-------|----------|
 | New user signup | Green | `0x00FF00` |
-| Show approved | Green | `0x00FF00` |
 | New show submission | Blue | `0x0066FF` |
 | New show burst summary | Blue | `0x0066FF` |
 | New radio shows | Blue | `0x0066FF` |
-| Status change | Orange | `0xFFA500` |
 | Show report | Orange | `0xFFA500` |
 | Show rejected | Red | `0xFF0000` |
 | Venue needs verification | Purple | `0x9B59B6` |
@@ -146,29 +142,6 @@ Color: Blue
 Fields: none
 ```
 
-### Show Status Change
-
-```
-Title: "Show Status Changed: Band Name at Venue"
-Description: approved → pending
-Color: Orange
-Fields:
-  - Show ID: 456
-  - Actions: [Review Pending Shows](https://psychichomily.com/admin)  ← When status becomes "pending"
-```
-
-### Show Approved
-
-```
-Title: "Show Approved: Band Name at Venue"
-Color: Green
-Fields:
-  - Show ID: 456
-  - Event Date: Jan 15, 2025
-  - Venue(s): The Rebel Lounge
-  - Actions: [View on Calendar](https://psychichomily.com)  ← Clickable link!
-```
-
 ### Show Rejected
 
 ```
@@ -229,8 +202,6 @@ The notification system includes clickable links that allow admins to quickly na
 | Notification Type | Link | Destination |
 |-------------------|------|-------------|
 | New Show (pending) | "Review Pending Shows" | `/admin` - Admin panel with pending shows |
-| Status → Pending | "Review Pending Shows" | `/admin` - Admin panel with pending shows |
-| Show Approved | "View on Calendar" | `/` - Main calendar page |
 | Show Rejected | "View Admin Panel" | `/admin` - Admin panel |
 | Show Report | "Review Reports" | `/admin?tab=reports` - Admin reports tab |
 | New Unverified Venue | "Review Venues" | `/admin?tab=venues` - Admin venues tab |
@@ -324,16 +295,6 @@ curl -X POST http://localhost:8080/shows \
 ```
 Expected: Blue "New Show" embed in Discord
 
-#### Test Show Approval (requires admin)
-```bash
-# Login as admin and approve a pending show
-curl -X POST http://localhost:8080/admin/shows/1/approve \
-  -H "Content-Type: application/json" \
-  -b admin-cookies.txt \
-  -d '{"verify_venues": false}'
-```
-Expected: Green "Show Approved" embed in Discord
-
 #### Test Show Rejection (requires admin)
 ```bash
 curl -X POST http://localhost:8080/admin/shows/2/reject \
@@ -375,8 +336,8 @@ Each environment should have its own webhook pointing to a dedicated channel:
 | `internal/services/contracts/notification.go` | `DiscordServiceInterface`, the contract every caller uses |
 | `internal/services/notification/discord.go` | Discord service with all notification methods |
 | `internal/api/handlers/auth/` | Call `NotifyNewUser` from the four sign-up paths (`auth.go`, `apple_auth.go`, `oauth_signup.go`, `passkey.go`) |
-| `internal/api/handlers/catalog/show.go` | Calls `NotifyNewShow`, `NotifyShowStatusChange`, and `NotifyNewVenue` |
-| `internal/api/handlers/admin/admin_shows.go` | Calls `NotifyShowApproved`, `NotifyShowRejected`, and `NotifyNewShow` for imports |
+| `internal/api/handlers/catalog/show.go` | Calls `NotifyNewShow` and `NotifyNewVenue` |
+| `internal/api/handlers/admin/admin_shows.go` | Calls `NotifyShowRejected`, and `NotifyNewShow` for imports |
 | `internal/api/handlers/community/show_report.go` | Calls `NotifyShowReport` |
 | `internal/services/catalog/radio_fetch_service.go` | Calls `NotifyNewRadioShows` |
 
@@ -393,12 +354,6 @@ func (s *DiscordService) NotifyNewUser(userID uint)
 
 // Send notification for new show submission
 func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse)
-
-// Send notification for show status changes
-func (s *DiscordService) NotifyShowStatusChange(showTitle string, showID uint, oldStatus, newStatus string)
-
-// Send notification for show approval
-func (s *DiscordService) NotifyShowApproved(show *contracts.ShowResponse)
 
 // Send notification for show rejection
 func (s *DiscordService) NotifyShowRejected(show *contracts.ShowResponse, reason string)

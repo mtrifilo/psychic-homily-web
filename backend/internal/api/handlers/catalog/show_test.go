@@ -1415,7 +1415,8 @@ func TestUnpublishShowHandler_Success(t *testing.T) {
 			return &contracts.ShowResponse{ID: showID, Status: "pending", Title: "Test"}, nil
 		},
 	}
-	h := NewShowHandler(nil, stateMock, nil, nil, &testhelpers.MockDiscordService{}, nil, nil, testhelpers.AllShowsVisible())
+	// The Discord service is nil: any notice sent would panic.
+	h := NewShowHandler(nil, stateMock, nil, nil, nil, nil, nil, testhelpers.AllShowsVisible())
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	resp, err := h.UnpublishShowHandler(ctx, &UnpublishShowRequest{ShowID: "42"})
@@ -1463,7 +1464,8 @@ func TestMakePrivateShowHandler_Success(t *testing.T) {
 			return &contracts.ShowResponse{ID: showID, Status: "private", Title: "Test"}, nil
 		},
 	}
-	h := NewShowHandler(nil, stateMock, nil, nil, &testhelpers.MockDiscordService{}, nil, nil, testhelpers.AllShowsVisible())
+	// The Discord service is nil: any notice sent would panic.
+	h := NewShowHandler(nil, stateMock, nil, nil, nil, nil, nil, testhelpers.AllShowsVisible())
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	resp, err := h.MakePrivateShowHandler(ctx, &MakePrivateShowRequest{ShowID: "42"})
@@ -1511,7 +1513,8 @@ func TestPublishShowHandler_Success(t *testing.T) {
 			return &contracts.ShowResponse{ID: showID, Status: "approved", Title: "Test"}, nil
 		},
 	}
-	h := NewShowHandler(nil, stateMock, nil, nil, &testhelpers.MockDiscordService{}, nil, nil, testhelpers.AllShowsVisible())
+	// The Discord service is nil: any notice sent would panic.
+	h := NewShowHandler(nil, stateMock, nil, nil, nil, nil, nil, testhelpers.AllShowsVisible())
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	resp, err := h.PublishShowHandler(ctx, &PublishShowRequest{ShowID: "42"})
