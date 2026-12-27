@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
 import { apiRequest } from '@/lib/api'
 import VerifyEmailPage from './page'
+import { ApiError } from '@/lib/errors'
 
 // --- Mocks ---
 //
@@ -179,7 +180,7 @@ describe('VerifyEmailPage', () => {
   // expired sends the reader to fetch a replacement that fails the same way.
   it('does not call the link expired when the check itself failed', async () => {
     mockApiRequest.mockRejectedValue(
-      Object.assign(new Error('Network request failed'), { status: 503 })
+      new ApiError('Network request failed', { status: 503 })
     )
 
     renderWithProviders(<VerifyEmailPage />)
@@ -199,7 +200,7 @@ describe('VerifyEmailPage', () => {
 
   it('retries the same token from the check-failed card', async () => {
     mockApiRequest.mockRejectedValue(
-      Object.assign(new Error('Network request failed'), { status: 503 })
+      new ApiError('Network request failed', { status: 503 })
     )
 
     renderWithProviders(<VerifyEmailPage />)
@@ -250,7 +251,7 @@ describe('VerifyEmailPage', () => {
   it('renders a throttled fresh-link request as a cooldown', async () => {
     mockApiRequest.mockImplementation(async (path: string) => {
       if (path.includes('/auth/verify-email/send')) {
-        throw Object.assign(new Error('Rate limit exceeded.'), {
+        throw new ApiError('Rate limit exceeded.', {
           status: 429,
           retryAfter: 25,
         })
@@ -322,7 +323,7 @@ describe('VerifyEmailPage', () => {
   it('shows generic copy on a server failure instead of the backend message', async () => {
     mockApiRequest.mockImplementation(async (path: string) => {
       if (path.includes('/auth/verify-email/send')) {
-        throw Object.assign(new Error('Email service is not configured'), {
+        throw new ApiError('Email service is not configured', {
           status: 500,
         })
       }

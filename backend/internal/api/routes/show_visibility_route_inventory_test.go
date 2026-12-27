@@ -326,10 +326,11 @@ func TestFollowRoutesRefuseShows(t *testing.T) {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 
-		// 400 is the allowlist refusing the entity type; 404/405 is the route not
-		// matching at all. Either means no show id reached a follow lookup. A 2xx
-		// or a 500 would mean it did.
-		if w.Code != http.StatusBadRequest && w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
+		// 422 is the declared entity_type enum refusing the type and 400 the
+		// handler's allowlist behind it; 404/405 is the route not matching at all.
+		// Each means no show id reached a follow lookup. A 2xx or a 500 would mean
+		// it did.
+		if w.Code != http.StatusUnprocessableEntity && w.Code != http.StatusBadRequest && w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
 			t.Errorf("GET %s = %d, want a refusal — shows are not a followable entity "+
 				"type, and six inventory entries above are recorded safe on that basis; "+
 				"body: %s", path, w.Code, w.Body.String())

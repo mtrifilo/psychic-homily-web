@@ -5,6 +5,7 @@ import * as Sentry from '@sentry/nextjs'
 import { renderWithProviders } from '@/test/utils'
 import { apiRequest } from '@/lib/api'
 import { CheckInboxInterstitial } from './_components/check-inbox-interstitial'
+import { ApiError } from '@/lib/errors'
 
 // --- Mocks ---
 //
@@ -23,7 +24,7 @@ const mockApiRequest = vi.mocked(apiRequest)
 const resendButton = () => screen.getByRole('button', { name: 'Resend email' })
 
 function rateLimitError(retryAfter?: number): Error {
-  return Object.assign(new Error('Rate limit exceeded.'), {
+  return new ApiError('Rate limit exceeded.', {
     status: 429,
     retryAfter,
   })
@@ -209,7 +210,7 @@ describe('CheckInboxInterstitial', () => {
       it('takes the confirmation down, seen and heard, when a later attempt fails', async () => {
         mockApiRequest
           .mockResolvedValueOnce({ success: true })
-          .mockRejectedValueOnce(Object.assign(new Error('boom'), { status: 500 }))
+          .mockRejectedValueOnce(new ApiError('boom', { status: 500 }))
         const user = await sendThenWaitOut()
 
         await user.click(resendButton())
@@ -524,7 +525,7 @@ describe('CheckInboxInterstitial', () => {
 
     it('shows generic copy on a server failure instead of the backend message', async () => {
       mockApiRequest.mockRejectedValueOnce(
-        Object.assign(new Error('Email service is not configured'), {
+        new ApiError('Email service is not configured', {
           status: 500,
         })
       )

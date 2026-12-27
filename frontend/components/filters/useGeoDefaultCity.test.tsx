@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { renderHook, waitFor, act } from '@testing-library/react'
+import { renderHook as rtlRenderHook, waitFor, act } from '@testing-library/react'
+import { createWrapper } from '@/test/utils'
 import {
   useGeoDefaultCity,
   shouldShowGeoAffordance,
@@ -39,6 +40,14 @@ const PARADISE_VALLEY = {
   state: 'AZ',
   latitude: 33.5312,
   longitude: -111.9426,
+}
+
+/** Each call gets its own query cache, as each page load does. */
+function renderHook<Result, Props>(
+  callback: (props: Props) => Result,
+  options: { initialProps?: Props } = {},
+) {
+  return rtlRenderHook(callback, { wrapper: createWrapper(), ...options })
 }
 
 type HookParams = Parameters<typeof useGeoDefaultCity>[0]
@@ -410,6 +419,23 @@ describe('useGeoDefaultCity — client-fetch path (/shows + home)', () => {
     await waitFor(() => expect(result.current.appliedGeoDefault).toBeNull())
   })
 
+  it('holds a cached answer back until after the first render', async () => {
+    window.sessionStorage.setItem(
+      'ph-geo-default-city',
+      JSON.stringify({ geo: { city: 'Omaha', state: 'NE' } }),
+    )
+    const fetchSpy = mockGeoFetch(null)
+    const seen: unknown[] = []
+    renderHook(() => {
+      const value = useGeoDefaultCity(baseParams({ enableClientFetch: true }))
+      seen.push([value.appliedGeoDefault, value.isResolving])
+      return value
+    })
+    expect(seen[0]).toEqual([null, true])
+    expect(seen.at(-1)).toEqual([{ city: 'Omaha', state: 'NE' }, false])
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
   it('ignores a malformed cached value without crashing (defensive shape check)', () => {
     // A non-string city would throw on .trim() in geoCityWithShows if it
     // reached reconciliation. The shape check coerces it to null instead.
@@ -629,17 +655,15 @@ describe('useGeoDefaultCity - isResolving', () => {
     expect(result.current.appliedGeoDefault).toBeNull()
   })
 
-  it('settles even when the effect run that started the read was cleaned up', async () => {
-    // The re-entry latch is a ref that survives a cleanup, so a run that
-    // bailed on its cancel flag would leave nothing to settle: a caller gating
-    // its content on this would wait for the life of the page.
+  it('settles when eligibility drops and returns while the read is in flight', async () => {
+    // A caller gating its content on this would otherwise wait for the life of
+    // the page.
     mockGeo({ city: 'Omaha', state: 'NE' })
     const { result, rerender, unmount } = renderHook(
       (props: HookParams) => useGeoDefaultCity(props),
       { initialProps: baseParams({ enableClientFetch: true }) },
     )
     expect(result.current.isResolving).toBe(true)
-    // Flip ineligible (the cleanup runs) and back again while in flight.
     rerender(
       baseParams({ enableClientFetch: true, hasExistingSelection: true }),
     )

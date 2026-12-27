@@ -76,6 +76,7 @@ import { markAccountCreatedThisSession } from '@/features/auth/accountCreatedMar
 import {
   AuthErrorCode,
   REAUTH_REQUIRED_MESSAGE,
+  getErrorStatus,
   isAccountRecoverable,
   isAuthError,
   type AuthError,
@@ -203,8 +204,8 @@ const FORM_ALERT_CLASS = 'scroll-mt-[var(--topbar-height)]'
  * the shared send-failure line otherwise.
  */
 function describePasswordResetRequestError(error: unknown): string {
-  const { status, message } = (error ?? {}) as { status?: number; message?: string }
-  return status === 400 && message ? message : EMAIL_SEND_FAILED_MESSAGE
+  const message = error instanceof Error ? error.message : ''
+  return getErrorStatus(error) === 400 && message ? message : EMAIL_SEND_FAILED_MESSAGE
 }
 
 function LoginForm({
