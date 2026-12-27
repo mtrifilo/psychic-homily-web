@@ -222,7 +222,17 @@ func (s *PendingEditService) GetUserPendingEdits(userID uint, limit, offset int)
 		return nil, 0, apperrors.ErrPendingEditInternal(fmt.Errorf("failed to get user pending edits: %w", err))
 	}
 
-	return s.toResponses(edits), total, nil
+	// The submitter reads this, not an admin, so the reviewer is named by the
+	// public rule: never by their email, and not at all once their account is
+	// closed.
+	responses := s.toResponses(edits)
+	for i := range edits {
+		responses[i].ReviewedBy = shared.PublicUserID(edits[i].Reviewer)
+		if edits[i].Reviewer != nil {
+			responses[i].ReviewerName = shared.ResolvePublicUserName(edits[i].Reviewer)
+		}
+	}
+	return responses, total, nil
 }
 
 // ListPendingEdits returns pending edits for the admin review queue.

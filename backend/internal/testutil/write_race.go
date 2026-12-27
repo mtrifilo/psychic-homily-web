@@ -116,3 +116,22 @@ func RecountAcrossTwoOpenVotes(t testing.TB, db *gorm.DB, firstVote, secondVote,
 	require.NoError(t, AwaitConcurrentWrite(t, waiting))
 	require.NoError(t, second.Commit().Error)
 }
+
+// RequireLocksAscending runs write while another transaction holds the row
+// lowID of table, and requires that write waits for it without holding the row
+// highID: a write that takes the higher row first can deadlock with one that
+// takes them in ascending order.
+func RequireLocksAscending(t testing.TB, db *gorm.DB, table string, lowID, highID uint, write func() error) {
+	t.Helper()
+	holder := db.Begin()
+	require.NoError(t, holder.Error)
+	defer holder.Rollback()
+	require.NoError(t, holder.Exec("SELECT 1 FROM "+table+" WHERE id = ? FOR UPDATE", lowID).Error)
+
+	done := StartOnAnotherConnection(t, db, write)
+	require.Empty(t, done, "the write must wait for the row that is held")
+	require.NoError(t, holder.Exec("SELECT 1 FROM "+table+" WHERE id = ? FOR UPDATE NOWAIT", highID).Error,
+		"the write holds the higher row while it waits for the lower")
+	require.NoError(t, holder.Commit().Error)
+	require.NoError(t, AwaitConcurrentWrite(t, done))
+}

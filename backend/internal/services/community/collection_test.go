@@ -1491,6 +1491,36 @@ func (suite *CollectionServiceIntegrationTestSuite) TestReorderItems_Success() {
 	suite.Equal("Reorder First", detail.Items[2].EntityName)
 }
 
+// Items are locked in ascending id whatever order the client lists them in, and
+// an item listed twice takes its last position. While the lowest is held
+// elsewhere the reorder waits for it without holding a higher one.
+func (suite *CollectionServiceIntegrationTestSuite) TestReorderItems_LocksInAscendingID() {
+	user := suite.createTestUser("LockOrder")
+	coll := suite.createBasicCollection(user, "Lock Order")
+	var ids []uint
+	for _, name := range []string{"Lock A", "Lock B", "Lock C"} {
+		item, _, err := suite.collectionService.AddItem(coll.Slug, user.ID, &contracts.AddCollectionItemRequest{
+			EntityType: communitym.CollectionEntityArtist, EntityID: suite.createTestArtist(name).ID,
+		})
+		suite.Require().NoError(err)
+		ids = append(ids, item.ID)
+	}
+
+	testutil.RequireLocksAscending(suite.T(), suite.db, "collection_items", ids[0], ids[2], func() error {
+		return suite.collectionService.ReorderItems(coll.Slug, user.ID, &contracts.ReorderCollectionItemsRequest{
+			Items: []contracts.ReorderItem{
+				{ItemID: ids[2], Position: 9}, {ItemID: ids[1], Position: 1},
+				{ItemID: ids[0], Position: 2}, {ItemID: ids[2], Position: 0},
+			},
+		})
+	})
+
+	var positions []int
+	suite.Require().NoError(suite.db.Model(&communitym.CollectionItem{}).
+		Where("collection_id = ?", coll.ID).Order("id").Pluck("position", &positions).Error)
+	suite.Equal([]int{2, 1, 0}, positions)
+}
+
 func (suite *CollectionServiceIntegrationTestSuite) TestReorderItems_Forbidden() {
 	creator := suite.createTestUser("ReorderOwner")
 	other := suite.createTestUser("ReorderOther")

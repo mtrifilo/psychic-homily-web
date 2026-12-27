@@ -549,3 +549,27 @@ func (suite *UserServiceIntegrationTestSuite) TestPermanentlyDeleteUser_Collecti
 	suite.Equal(int64(1), suite.rowCount(suite.db, "entity_tags", ofTag), "the tag the person added to an artist stays")
 	suite.Equal(int64(1), suite.rowCount(suite.db, "tags", fmt.Sprintf("id = %d AND usage_count = 1", tagID)))
 }
+
+// The purge locks the items it empties in ascending id. The higher id is
+// inserted first, so the scan the users delete makes would meet it first.
+func (suite *UserServiceIntegrationTestSuite) TestPermanentlyDeleteUser_LocksItemsInAscendingID() {
+	user := &authm.User{Email: stringPtr("item-lock-order@example.com"), IsActive: true}
+	owner := &authm.User{Email: stringPtr("item-lock-owner@example.com"), IsActive: true}
+	suite.Require().NoError(suite.db.Create(user).Error)
+	suite.Require().NoError(suite.db.Create(owner).Error)
+	const low, high = 900001, 900002
+	suite.Require().NoError(suite.db.Exec(`
+		WITH c AS (INSERT INTO collections (title, slug, creator_id) VALUES ('Locks', 'purge-item-locks', ?) RETURNING id)
+		INSERT INTO collection_items (id, collection_id, entity_type, entity_id, added_by_user_id)
+		SELECT v.id, c.id, 'artist', v.id, ? FROM c, (VALUES (1, ?::bigint), (2, ?::bigint)) AS v(n, id) ORDER BY v.n`,
+		owner.ID, user.ID, high, low).Error)
+	testutil.SoftDeleteAccountPastRecovery(suite.T(), suite.db, user.ID)
+
+	testutil.RequireLocksAscending(suite.T(), suite.db, "collection_items", low, high, func() error {
+		_, err := suite.userService.PermanentlyDeleteUser(user.ID)
+		return err
+	})
+
+	suite.Equal(int64(2), suite.rowCount(suite.db, "collection_items",
+		fmt.Sprintf("id IN (%d, %d) AND added_by_user_id IS NULL", low, high)))
+}

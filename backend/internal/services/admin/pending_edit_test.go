@@ -16,6 +16,7 @@ import (
 	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/testutil"
 )
 
@@ -1057,6 +1058,42 @@ func (s *PendingEditServiceIntegrationTestSuite) TestGetUserPendingEdits_Success
 	s.NoError(err)
 	s.Equal(int64(2), total)
 	s.Len(edits, 2)
+}
+
+// The submitter is not an admin: the reviewer is named by the public rule, and
+// the id goes when the reviewer closes their account. The admin read keeps both.
+func (s *PendingEditServiceIntegrationTestSuite) TestGetUserPendingEdits_ReviewerIsPublicIdentityOnly() {
+	submitter, reviewer := s.createTestUser(), s.createTestUser()
+	s.Require().NoError(s.db.Model(reviewer).Updates(map[string]any{
+		"email": "secret-localpart@example.com", "username": nil, "display_name": nil, "first_name": nil, "last_name": nil,
+	}).Error)
+	created, err := s.svc.CreatePendingEdit(&contracts.CreatePendingEditRequest{
+		EntityType: "artist", EntityID: s.createTestArtist("Reviewed Artist").ID, UserID: submitter.ID,
+		Changes: makeChanges("name", "Reviewed Artist", "R"), Summary: "s",
+	})
+	s.Require().NoError(err)
+	_, err = s.svc.RejectPendingEdit(created.ID, reviewer.ID, "no")
+	s.Require().NoError(err)
+	mine := func() contracts.PendingEditResponse {
+		edits, _, err := s.svc.GetUserPendingEdits(submitter.ID, 10, 0)
+		s.Require().NoError(err)
+		s.Require().Len(edits, 1)
+		return edits[0]
+	}
+
+	open := mine()
+	s.Equal(&reviewer.ID, open.ReviewedBy)
+	s.Equal("Anonymous", open.ReviewerName)
+
+	testutil.SoftDeleteAccount(s.T(), s.db, reviewer.ID)
+	closed := mine()
+	s.Nil(closed.ReviewedBy)
+	s.Nil(closed.ReviewerUsername)
+	s.Equal(shared.DeletedUserName, closed.ReviewerName)
+
+	admin, err := s.svc.GetPendingEdit(created.ID)
+	s.Require().NoError(err)
+	s.Equal(&reviewer.ID, admin.ReviewedBy)
 }
 
 func (s *PendingEditServiceIntegrationTestSuite) TestGetUserPendingEdits_Pagination() {

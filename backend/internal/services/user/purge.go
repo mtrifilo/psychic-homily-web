@@ -98,6 +98,16 @@ func purgeAccount(tx *gorm.DB, userID uint) error {
 		return err
 	}
 
+	// The users delete empties or removes these items in whatever order it scans
+	// them. Locking them first, in ascending id, is the order ReorderItems takes
+	// them in, so the two cannot deadlock.
+	var itemIDs []uint
+	if err := tx.Model(&communitym.CollectionItem{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("added_by_user_id = ? OR collection_id IN (SELECT id FROM collections WHERE creator_id = ?)", userID, userID).
+		Order("id").Pluck("id", &itemIDs).Error; err != nil {
+		return fmt.Errorf("failed to lock collection items: %w", err)
+	}
+
 	if err := tx.Unscoped().Delete(&authm.User{}, userID).Error; err != nil {
 		return fmt.Errorf("failed to permanently delete user: %w", err)
 	}

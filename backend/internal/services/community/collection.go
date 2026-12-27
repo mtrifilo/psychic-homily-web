@@ -1,11 +1,13 @@
 package community
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1848,9 +1850,17 @@ func (s *CollectionService) ReorderItems(slug string, userID uint, req *contract
 		return apperrors.ErrCollectionForbidden(slug)
 	}
 
+	// Rows are locked in ascending item id, the order the account purge locks
+	// them in, so the two cannot deadlock. The sort is stable because an item
+	// listed twice takes its last position.
+	items := slices.Clone(req.Items)
+	slices.SortStableFunc(items, func(a, b contracts.ReorderItem) int {
+		return cmp.Compare(a.ItemID, b.ItemID)
+	})
+
 	// Update positions in a transaction
 	return s.db.Transaction(func(tx *gorm.DB) error {
-		for _, item := range req.Items {
+		for _, item := range items {
 			err := tx.Model(&communitym.CollectionItem{}).
 				Where("id = ? AND collection_id = ?", item.ItemID, collection.ID).
 				Update("position", item.Position).Error
