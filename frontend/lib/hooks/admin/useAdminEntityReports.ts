@@ -30,9 +30,10 @@ export type EntityReportsListResponse =
 // ─── Filters ─────────────────────────────────────────────────────────────────
 
 export interface EntityReportFilters {
+  /** Defaults to pending; the empty string means every status. */
   status?: NonNullable<
     operations['get-admin-entity-reports']['parameters']['query']
-  >['status']
+  >['status'] | ''
   entity_type?: NonNullable<
     operations['get-admin-entity-reports']['parameters']['query']
   >['entity_type']

@@ -35,9 +35,10 @@ export type PendingEditsListResponse =
 // ─── Filters ─────────────────────────────────────────────────────────────────
 
 export interface PendingEditsFilters {
+  /** Defaults to pending; the empty string means every status. */
   status?: NonNullable<
     operations['get-admin-pending-edits']['parameters']['query']
-  >['status']
+  >['status'] | ''
   entity_type?: NonNullable<
     operations['get-admin-pending-edits']['parameters']['query']
   >['entity_type']
