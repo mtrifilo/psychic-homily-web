@@ -300,6 +300,16 @@ function FavoriteCitiesCard() {
           </p>
         ) : (
           <>
+            {/* The results change without the focus moving to them. Kept
+                above the finder: after it, it would add space to the closed card. */}
+            <p role="status" className="sr-only">
+              {!isOpen
+                ? ''
+                : results.length === 0
+                  ? 'No cities found.'
+                  : `${resultsHeading}: ${formatCount(results.length)}`}
+            </p>
+
             <div ref={finderRef} className="space-y-3">
               <div className="flex h-11 items-center gap-2 rounded-md border border-input bg-muted px-3 focus-within:border-ring md:h-9 md:max-w-80">
                 <Search className="size-4 shrink-0" aria-hidden />
@@ -344,15 +354,6 @@ function FavoriteCitiesCard() {
                 </div>
               )}
             </div>
-
-            {/* The results change without the focus moving to them. */}
-            <p role="status" className="sr-only">
-              {!isOpen
-                ? ''
-                : results.length === 0
-                  ? 'No cities found.'
-                  : `${resultsHeading}: ${formatCount(results.length)}`}
-            </p>
 
             {isOpen && (
               <section
