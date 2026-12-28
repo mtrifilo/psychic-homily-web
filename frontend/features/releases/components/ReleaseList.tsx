@@ -407,11 +407,11 @@ export function ReleaseList() {
       </div>
 
       {/* The three controls are wider than a phone, so below sm they are
-          direct items of this wrapping row: the toggle drops to its own line
-          and the count and the Tags button share the first. */}
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-4 sm:flex-nowrap">
+          direct items of this wrapping row and only the ones that do not fit
+          drop to the next line. */}
+      <div className="flex flex-wrap items-center gap-2 mb-4 sm:flex-nowrap">
         <span
-          className="text-sm text-muted-foreground"
+          className="mr-auto text-sm text-muted-foreground"
           data-testid="release-count"
         >
           {total} {total === 1 ? 'release' : 'releases'}

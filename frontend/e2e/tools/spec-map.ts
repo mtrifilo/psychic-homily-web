@@ -110,6 +110,12 @@ export const SPEC_MAP: Record<string, readonly string[]> = {
     `${SERVICES}/catalog/{release,label}*.go`,
   ],
   'pages/cursor.spec.ts': ['frontend/app/globals.css', 'frontend/components/ui/**', 'frontend/components/shared/BracketLink.tsx'],
+  'pages/density-toolbar-phone.spec.ts': [
+    'frontend/components/shared/DensityToggle.tsx',
+    'frontend/features/tags/components/TagFacetSheet.tsx',
+    'frontend/features/{artists/components/Artist,festivals/components/Festival,labels/components/Label,releases/components/Release,shows/components/Show}List.tsx',
+    'frontend/features/collections/components/CollectionItemsList.tsx',
+  ],
   'pages/follow-and-save.spec.ts': [
     ...LIBRARY,
     ...SAVE,

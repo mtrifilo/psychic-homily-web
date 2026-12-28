@@ -704,7 +704,9 @@ function CollectionItemRow({
       style={sortableStyle}
       className="rounded-lg border border-border/50 bg-card p-3"
     >
-      <div className="flex items-center gap-3">
+      {/* Wraps for the Remove and Cancel pair, which with the reorder controls
+          is wider than the narrowest phones. */}
+      <div className="flex flex-wrap items-center gap-3">
         {/* Drag handle + keyboard reorder fallback (ranked mode, creator only) */}
         {canReorder && (
           <div className="flex items-center gap-1 shrink-0">
@@ -785,7 +787,7 @@ function CollectionItemRow({
 
         {/* Action buttons (creator only) */}
         {isCreator && (
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1 shrink-0 ml-auto">
             {/* Edit notes button */}
             {!isEditingNotes && (
               <Button
