@@ -16,13 +16,13 @@ import (
 	"unicode"
 	"unicode/utf16"
 
-	"psychic-homily-backend/internal/services/mbdump"
+	"psychic-homily-backend/cmd/propose-musicbrainz-ids/proposals"
 )
 
 const (
 	// sampleSeed is fixed so that the same proposals give the same sample.
 	sampleSeed = 1
-	sampleSize = 50
+	sampleSize = proposals.SampleSize
 	// printedProposals is how many proposals of a tier the summary prints.
 	printedProposals = 20
 )
@@ -34,57 +34,13 @@ var limits = []string{
 	"Only names equal but for letter case, spacing, '&' and the shape of quotes and hyphens are found.",
 }
 
-type report struct {
-	DryRun      bool      `json:"dry_run"`
-	GeneratedAt time.Time `json:"generated_at"`
-	Database    string    `json:"database"`
-	Download    struct {
-		Directory  string             `json:"directory"`
-		ExportedAt time.Time          `json:"exported_at"`
-		Rows       []mbdump.TableRows `json:"rows"`
-	} `json:"download"`
-	// Upcoming says which artists the report covers, Limits what it cannot know.
-	Upcoming string   `json:"upcoming_rule"`
-	Limits   []string `json:"limits"`
-	Counts   counts   `json:"counts"`
-	Sample   sample   `json:"sample"`
-	// Artists has one entry per artist, the soonest next show first.
-	Artists []entry `json:"artists"`
-}
-
-type counts struct {
-	Artists       int         `json:"artists"`
-	Tiers         []tierCount `json:"tiers"`
-	Several       int         `json:"several_candidates"`
-	OtherNameOnly int         `json:"other_name_only"`
-	NoMatch       int         `json:"no_match"`
-}
-
-type tierCount struct {
-	Tier        int `json:"tier"`
-	Artists     int `json:"artists"`
-	WithAgainst int `json:"with_evidence_against"`
-	// WithRivals counts those picked from several artists of the name.
-	WithRivals int `json:"with_others_of_the_name"`
-	// For and Against count the artists with each kind of evidence. OnlyFor
-	// counts those for whom it is the only kind in favour.
-	For     map[string]int `json:"evidence_for"`
-	OnlyFor map[string]int `json:"evidence_for_alone"`
-	Against map[string]int `json:"evidence_against"`
-	// NotCounted is evidence that agrees and proves nothing.
-	NotCounted map[string]int `json:"evidence_not_counted"`
-}
-
-// sample is for a check by hand, which fills in each verdict.
-type sample struct {
-	Seed    uint64         `json:"seed"`
-	Entries []sampledEntry `json:"entries"`
-}
-
-type sampledEntry struct {
-	Verdict string `json:"verdict"`
-	entry
-}
+type (
+	report       = proposals.Report
+	counts       = proposals.Counts
+	tierCount    = proposals.TierCount
+	sample       = proposals.Sample
+	sampledEntry = proposals.SampledEntry
+)
 
 func count(entries []entry) counts {
 	c := counts{Artists: len(entries)}
@@ -158,7 +114,7 @@ func drawSample(entries []entry, size int) sample {
 	fromFirst := min(len(first), max(size/2, size-len(second)))
 	fromSecond := min(len(second), size-fromFirst)
 	for _, e := range slices.Concat(first[:fromFirst], second[:fromSecond]) {
-		s.Entries = append(s.Entries, sampledEntry{entry: e})
+		s.Entries = append(s.Entries, sampledEntry{Entry: e})
 	}
 	return s
 }

@@ -9,6 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"psychic-homily-backend/cmd/propose-musicbrainz-ids/proposals"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/utils"
@@ -134,9 +135,6 @@ WHERE ls.status = 'accepted' AND ls.source = 'musicbrainz'`
 	idsInUseSQL = `SELECT a.id, a.name, a.musicbrainz_artist_id AS mbid FROM artists a WHERE ` + hasID + ` ORDER BY a.id DESC`
 )
 
-// mbidKey is the form MusicBrainz ids are compared in.
-func mbidKey(id string) string { return strings.ToLower(strings.TrimSpace(id)) }
-
 // socialLinks gives an artist's stored links as web addresses. A column may
 // hold a bare handle.
 func socialLinks(s catalogm.Social) []string {
@@ -248,14 +246,14 @@ func loadSnapshot(database *gorm.DB) (*snapshot, error) {
 		byID[r.ArtistID].ShowPlaces = append(byID[r.ArtistID].ShowPlaces, r.Place)
 	}
 	for _, r := range bills {
-		byID[r.ArtistID].Bills[mbidKey(r.MBID)] = bill{PeerID: r.PeerID, PeerName: r.PeerName, Date: r.Date}
+		byID[r.ArtistID].Bills[proposals.IDKey(r.MBID)] = bill{PeerID: r.PeerID, PeerName: r.PeerName, Date: r.Date}
 	}
 	for _, r := range labels {
 		byID[r.ArtistID].Labels = append(byID[r.ArtistID].Labels, r.Label)
 	}
 	// Read by falling id, so the oldest artist is named when two hold one id.
 	for _, r := range held {
-		snap.IDsInUse[mbidKey(r.MBID)] = heldID{ArtistID: r.ID, Name: r.Name}
+		snap.IDsInUse[proposals.IDKey(r.MBID)] = heldID{ArtistID: r.ID, Name: r.Name}
 	}
 	return snap, nil
 }

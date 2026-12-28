@@ -9,84 +9,42 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
+	"psychic-homily-backend/cmd/propose-musicbrainz-ids/proposals"
 	"psychic-homily-backend/internal/services/mbdump"
 )
 
-// Outcomes. Tiers 1 and 2 are proposed, tier 3 is name only, the rest have no tier.
+// The report's vocabulary; package proposals says what each means.
 const (
-	outcomeProposed      = "proposed"
-	outcomeNameOnly      = "name_only"
-	outcomeSeveral       = "several_candidates"
-	outcomeOtherNameOnly = "other_name_only"
-	outcomeNoMatch       = "no_match"
+	outcomeProposed      = proposals.OutcomeProposed
+	outcomeNameOnly      = proposals.OutcomeNameOnly
+	outcomeSeveral       = proposals.OutcomeSeveral
+	outcomeOtherNameOnly = proposals.OutcomeOtherNameOnly
+	outcomeNoMatch       = proposals.OutcomeNoMatch
+
+	tierLink = proposals.TierLink
+	tierFact = proposals.TierFact
+	tierName = proposals.TierName
+
+	forLink         = proposals.ForLink
+	forStreaming    = proposals.ForStreaming
+	forStoredPlace  = proposals.ForStoredPlace
+	forShowsAtHome  = proposals.ForShowsAtHome
+	forSharedBill   = proposals.ForSharedBill
+	forSharedLabel  = proposals.ForSharedLabel
+	againstLink     = proposals.AgainstLink
+	againstPlace    = proposals.AgainstPlace
+	againstCity     = proposals.AgainstCity
+	againstOther    = proposals.AgainstOther
+	againstEnded    = proposals.AgainstEnded
+	againstIDInUse  = proposals.AgainstIDInUse
+	againstProposed = proposals.AgainstProposed
 )
 
-const (
-	// tierLink: the name and a stored web link agree, and with one artist only.
-	tierLink = 1
-	// tierFact: one artist has the name, and an independent fact agrees.
-	tierFact = 2
-	// tierName: one artist has the name, and nothing else is known to agree.
-	tierName = 3
+type (
+	evidence  = proposals.Evidence
+	candidate = proposals.Candidate
+	entry     = proposals.Entry
 )
-
-// Kinds of evidence. A stored link is as independent as its origin, which is
-// recorded only for an accepted suggestion. Spotify and Bandcamp links have a
-// kind of their own because our searches of MusicBrainz by name save those.
-const (
-	forLink         = "web_link"
-	forStreaming    = "spotify_or_bandcamp_link"
-	forStoredPlace  = "stored_place"
-	forShowsAtHome  = "show_in_home_city"
-	forSharedBill   = "shared_bill"
-	forSharedLabel  = "shared_label"
-	againstLink     = "other_account"
-	againstPlace    = "other_place"
-	againstCity     = "other_city"
-	againstOther    = "facts_fit_another"
-	againstEnded    = "ended"
-	againstIDInUse  = "id_already_ours"
-	againstProposed = "id_proposed_twice"
-)
-
-type evidence struct {
-	Kind string `json:"kind"`
-	Text string `json:"text"`
-}
-
-// candidate is one MusicBrainz artist weighed against one of ours.
-type candidate struct {
-	MBID           string     `json:"musicbrainz_id"`
-	Name           string     `json:"name"`
-	Place          string     `json:"place"`
-	Disambiguation string     `json:"disambiguation"`
-	For            []evidence `json:"evidence_for"`
-	Against        []evidence `json:"evidence_against"`
-	// NotCounted holds what agrees and proves nothing: our value may have come
-	// from a MusicBrainz artist of the same name, or several labels share a name.
-	NotCounted []evidence `json:"evidence_not_counted"`
-	Links      []string   `json:"links"`
-}
-
-func (c candidate) hasLink() bool {
-	return slices.ContainsFunc(c.For, func(e evidence) bool { return e.Kind == forLink || e.Kind == forStreaming })
-}
-
-// entry is what the report says about one of our artists.
-type entry struct {
-	ArtistID uint      `json:"artist_id"`
-	Name     string    `json:"name"`
-	NextShow time.Time `json:"next_show"`
-	Outcome  string    `json:"outcome"`
-	Tier     int       `json:"tier,omitempty"`
-	Status   string    `json:"status"`
-	// Proposed is set in tier 3 too, where it is not to be applied: go by Tier.
-	Proposed *candidate `json:"proposed"`
-	// SameName holds the artists of the same name that are not proposed.
-	SameName []candidate `json:"same_name_not_chosen"`
-	// OtherName holds artists that have the name only as another name.
-	OtherName []candidate `json:"known_by_another_name"`
-}
 
 // plainPunctuation writes the typographic marks MusicBrainz prefers as the ones
 // on a keyboard.
@@ -255,11 +213,11 @@ func decide(a *ourArtist, found *mbdump.Namesakes, idsInUse map[string]heldID) e
 
 	var linked []int
 	for i, c := range e.SameName {
-		if c.hasLink() {
+		if c.HasLink() {
 			linked = append(linked, i)
 		}
 	}
-	linkElsewhere := slices.ContainsFunc(e.OtherName, candidate.hasLink)
+	linkElsewhere := slices.ContainsFunc(e.OtherName, candidate.HasLink)
 	factElsewhere := slices.ContainsFunc(e.OtherName, func(c candidate) bool { return len(c.For) > 0 })
 	propose := func(i, tier int, status string) {
 		proposed := e.SameName[i]
