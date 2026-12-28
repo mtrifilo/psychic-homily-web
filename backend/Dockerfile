@@ -19,11 +19,15 @@ RUN go mod download
 # Copy source code
 COPY . .
 
-# Build the application with optimizations
+# Build the application with optimizations. The Go build cache is deleted in the
+# same step because a layer keeps whatever its step leaves behind, CI exports
+# this layer to the shared GitHub Actions cache on every backend change, and
+# nothing reads it: `-a` rebuilds every package regardless.
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
     -ldflags="-w -s -extldflags '-static'" \
     -a -installsuffix cgo \
-    -o main ./cmd/server
+    -o main ./cmd/server \
+    && go clean -cache
 
 # Layout worker dependencies.
 #
@@ -88,8 +92,8 @@ COPY layout/fa2-layout.mjs ./
 # Scope, so this is not mistaken for completeness. Still floating, deliberately:
 # the builder's `golang:1.24-alpine`, and Go's math.Sin/Cos/Hypot sit in the
 # seeding and Procrustes paths, so the Go side is a second float input. It is
-# accepted as lower risk, and pinning it would have to move six CI `go-version`
-# lines in lockstep. The apk packages below also stay unpinned so security fixes
+# accepted as lower risk, and pinning it would have to move every `go-version`
+# under .github/ in lockstep. The apk packages below also stay unpinned so security fixes
 # keep arriving. Freezing this base does mean Alpine's own patches now wait for a
 # manual bump, which is the trade reproducibility asks for.
 #

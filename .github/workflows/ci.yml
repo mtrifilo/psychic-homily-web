@@ -107,55 +107,32 @@ jobs:
       - name: Check entity_requests payload-struct parity
         run: bash scripts/check_entity_request_payloads.sh
 
-      # Every production promote is recorded as a GitHub Release by
-      # scripts/record_production_release.sh (an annotated prod-* tag plus
-      # generated notes). Its self-test runs here with the other sub-second
-      # script gates; it needs no network and no gh login.
-      - name: Self-test the production release recorder
-        run: bash scripts/record_production_release_test.sh
-
       # Sub-second, no database or network; the script header has the cases.
       - name: Self-test the entrypoint's DATABASE_URL redaction
         run: bash scripts/check_entrypoint_redaction_test.sh
 
-      # No network: railway and psql are stubs, and a second part runs the real
-      # psql against a temporary Postgres the self-test starts on this machine.
-      # Its header lists the cases.
-      - name: Self-test the accounts snapshot script
-        run: bash scripts/accounts-snapshot_test.sh
+      - name: Self-test the self-test runner
+        run: bash scripts/run_self_tests_test.sh
 
-      # A few seconds, no network or Google credential: the sitemap is served
-      # from file:// and the API from a stub curl. The self-test's header
-      # lists the cases.
-      - name: Self-test the GSC URL Inspection sample script
-        run: bash scripts/gsc-inspect-sample_test.sh
-
-      # Seconds, no network or credential: every API answers from a stub curl
-      # over invented data in scripts/testdata/snapshot-stub. The headers list
-      # the cases.
-      - name: Self-test the Vercel traffic snapshot script
-        run: bash scripts/traffic-snapshot_test.sh
-
-      - name: Self-test the growth read wrapper
-        run: bash scripts/growth-read_test.sh
-
-      # Seconds, no network or credential: launchctl, osascript and zsh are
-      # stubs, origin is a local bare repo, and the plist is read with
-      # plistlib (plutil is macOS-only). The self-test's header lists the cases.
-      - name: Self-test the weekly growth read job
-        run: bash scripts/growth-read-job_test.sh
-
-      # Seconds, no network or credential: launchctl, osascript, zsh, bun and
-      # ph are stubs, origin is a local bare repo, and the plist is read with
-      # plistlib. The self-test's header lists the cases.
-      - name: Self-test the scheduled source refresh job
-        run: bash scripts/source-refresh-job_test.sh
-
-      # Seconds, no network: throwaway git repositories in a temp dir. The
-      # PR Test Record workflow runs the base branch's copy of the script;
-      # this tests the copy on this branch.
-      - name: Self-test the PR test record gate
-        run: bash scripts/check_pr_test_record_test.sh
+      # The self-tests that take seconds, side by side, slowest first; run back
+      # to back they are most of this job's time. They run here on every pull
+      # request, because this job is required: a failing one blocks the merge.
+      # None needs the network, a credential or another's files. Each
+      # script's header lists its cases.
+      - name: Self-test the repository scripts side by side
+        timeout-minutes: 5
+        run: >-
+          bash scripts/run_self_tests.sh
+          scripts/source-refresh-job_test.sh
+          scripts/growth-read_test.sh
+          scripts/accounts-snapshot_test.sh
+          scripts/gsc-inspect-sample_test.sh
+          scripts/growth-read-job_test.sh
+          scripts/check_migration_lock_timeout_test.sh
+          scripts/check_schema_assertion_types_test.sh
+          scripts/traffic-snapshot_test.sh
+          scripts/check_pr_test_record_test.sh
+          scripts/record_production_release_test.sh
 
       # Sub-second. Graph Layout Tests validates the pin too, on its way to the
       # version it consumes, but is not a required check; a bad pin must block a
@@ -191,9 +168,6 @@ jobs:
       # Added or modified strong-lock migrations, up and down, need a bounded
       # lock_timeout; the script header has the rule and its warn/fail modes.
       # It reads the origin/main ref fetched above.
-      - name: Self-test the migration lock_timeout gate
-        run: bash scripts/check_migration_lock_timeout_test.sh
-
       - name: Check added or modified strong-lock migrations have a bounded lock_timeout
         run: bash scripts/check_migration_lock_timeout.sh origin/main
 
@@ -201,9 +175,6 @@ jobs:
       # migration needs a typed entry in backend/db/schema_assertion.go; the
       # script header has the rule and its scope. It reads the origin/main ref
       # fetched above.
-      - name: Self-test the schema assertion types gate
-        run: bash scripts/check_schema_assertion_types_test.sh
-
       - name: Check added or modified column type changes have a typed schema assertion entry
         run: bash scripts/check_schema_assertion_types.sh origin/main
 
@@ -455,9 +426,8 @@ jobs:
   #     graduation series (PSY-762/830/831/832/833) cleared every advisory
   #     linter; all 5 are now gated. Re-add the file + a second action step
   #     if a future linter needs an advisory phase.
-  # Wall-time on the survey was ~6s for the full set — well inside the
-  # ~10-min PR CI budget. golangci-lint-action handles its own module + build
-  # cache, independent of the test job's setup-go cache.
+  # Its time is mostly compiling and analysing packages the cache does not
+  # hold, so it depends on how far the tree has moved since main last saved.
   backend-lint:
     name: Backend Lint
     runs-on: ubuntu-24.04
@@ -465,10 +435,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v7
+      - name: Set up Go with main's build cache
+        id: go
+        uses: ./.github/actions/setup-backend-go
         with:
           go-version: '1.24'
-          cache-dependency-path: backend/go.sum
 
       # `only-new-issues` fetches the PR diff via pulls.get, so enabling it
       # means a job block with `pull-requests: read` and `contents: read`. A
@@ -479,6 +450,20 @@ jobs:
           version: v2.12.2
           working-directory: backend
           args: --config=.golangci.yml
+          # The action's own cache is written once a week and never updated.
+          # The setup step above restores ~/.cache/golangci-lint instead.
+          skip-cache: true
+
+      # The only writer of that cache, and only on main. A cache saved by a
+      # pull request run would be readable by that pull request alone, so it
+      # would take storage and help nothing else. This job runs no `go test`,
+      # so no test result can get into the cache.
+      - name: Save today's Go cache from main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.go.outputs.cache-paths }}
+          key: ${{ steps.go.outputs.cache-key }}
 
   # PSY-771/PSY-794: the committed testhelpers/mocks_gen.go is generated. It
   # drifted from its generator once before, so this job re-runs the generator
@@ -531,10 +516,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v7
+      - name: Set up Go with main's build cache
+        uses: ./.github/actions/setup-backend-go
         with:
           go-version: '1.24'
-          cache-dependency-path: backend/go.sum
 
       - uses: oven-sh/setup-bun@v2
         with:
