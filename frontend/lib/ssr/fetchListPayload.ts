@@ -62,6 +62,7 @@ export type ListPayloadCollection =
   | 'stations'
   | 'tags'
   | 'nodes'
+  | 'label_mates'
 
 interface FetchListPayloadOptions<T> {
   /** Absolute API URL, already carrying any query parameters. */

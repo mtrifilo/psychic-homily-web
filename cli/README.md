@@ -106,6 +106,28 @@ bun run src/entry.ts -v submit artist '[...]'
 
 Verbose mode logs method, URL, headers (auth token masked), request body, response status, and full response body. Useful for diagnosing Huma 422 validation errors.
 
+### Retries
+
+A read (GET) that times out, loses its connection, or gets HTTP 429, 502, 503 or 504 is sent again up to 3 times. The waits double from about 1 second, or follow the server's `Retry-After`, and add up to at most 90 seconds per request; a `Retry-After` that does not fit ends the retries at once. Each retry is logged in verbose mode. The `/health` check in `ph init` and `ph status` is the exception: it is sent once. Writes are never sent twice, because a write whose answer was lost may still have been applied.
+
+### Exit codes
+
+Each item of `ph submit` and `ph batch` stands alone. An invalid or failed item is reported, and the others are still previewed or, with `--confirm`, written. The run exits 1 when any item was invalid or failed, in a dry run too, and 0 otherwise. An item that already exists is not a failure. One failure shows only with `--confirm`: a release none of whose artists is found. The dry run prints them as unresolved, because an artist in the same batch file may still be created. So exit 1 means "fix or drop the reported items and run those again", not "nothing happened".
+
+An existing show whose missing times cannot be filled, a venue whose empty address cannot be filled, and a festival act or venue the API refuses to link are failures too. These print a warning and leave the exit code alone: a tag or label link that could not be applied, and a named artist, label or venue that was not found.
+
+In `ph batch`, a release or festival that names an artist whose own item was invalid or could not be created is an error, because it would be written without that artist. The same goes for another spelling of that name, unless another item in the file has that exact name. A show still goes on: the API creates its acts by name.
+
+`ph status` exits 1 unless the API answers and accepts the token.
+
+### Failed lookups
+
+When a lookup still fails after its retries, the item that needed it is an error that names the lookup, in a dry run too. Nothing is written for that item, the other items go on, and the run exits 1; run the failed items again. In `ph batch`, a later release, festival, show or artist that names a label, artist or venue whose lookup failed is an error as well, so run those again too. A search that answers with no matches still plans a create.
+
+`festival link-artists` (with or without `--replace`) and `show add-artist` change nothing when any lookup fails.
+
+A failed tag search is not an error: the tag is applied by name, and the API resolves it.
+
 ### Environment targeting
 
 ```bash
@@ -152,14 +174,18 @@ previous staleness behaviour.
 
 ## Entity Schemas
 
+A dry run refuses these for artists, venues and shows, as the API would: text over the field's limit, a social link that is not a full URL, a `price` or `door_price` that is not a number from 0 to 10000, more than 50 acts or 10 venues on a show, and an `event_date` that is not a date. Whether a social link is on the right site is left to the API.
+
+`state` holds a short region code of at most 10 characters (`AZ`, `NSW`, `ON`), or `""` for a place outside the US that has none. A country name goes in `country`. `ph` never shortens or maps a value. A venue with an empty `state` needs its `country`. A show cannot create such a venue, because its inline venue has no `country` and the API refuses an empty `state` there: add a venue item, before the show or in the same batch file.
+
 ### Artist
 ```json
-{"name": "Required", "city": "Optional", "state": "Optional", "instagram": "@handle", "bandcamp": "url", "spotify": "url", "website": "url", "tags": ["genre", {"name": "Locale", "category": "locale"}]}
+{"name": "Required", "city": "Optional", "state": "Optional", "instagram": "https://instagram.com/handle", "bandcamp": "url", "spotify": "url", "website": "url", "tags": ["genre", {"name": "Locale", "category": "locale"}]}
 ```
 
 ### Venue
 ```json
-{"name": "Required", "city": "Required", "state": "Required", "address": "Optional", "website": "url"}
+{"name": "Required", "city": "Required", "state": "Required", "country": "Required when state is empty", "address": "Optional", "website": "url"}
 ```
 
 ### Show
@@ -175,6 +201,7 @@ previous staleness behaviour.
 {"title": "Required", "release_type": "lp", "release_year": 2025, "artists": [{"name": "Artist"}], "external_links": [{"platform": "bandcamp", "url": "https://..."}], "tags": ["genre"]}
 ```
 - `release_type`: `lp`, `ep`, `single`, `compilation`, `live`, `remix`, `demo`
+- A release credited only to a placeholder ("Various Artists", "V/A", "Unknown") is created with no artist. Give its `labels` and `release_year`: without an artist, they are what tells it from another release with the same title, and the CLI refuses to create a possible duplicate. A label the catalog does not have yet does not count. A credit that also names real artists keeps those.
 
 ### Label
 ```json
@@ -214,6 +241,8 @@ The CLI searches for existing entities before creating. For each entity it class
 - **CREATE** — no match found, will create new entity
 - **UPDATE** — match found, proposed data has new fields to add (never overwrites existing values)
 - **SKIP** — match found, no new information to add
+
+A release can also be refused as a possible duplicate, with the reason on its line. That happens when it, or the release it may duplicate, has no artist, and neither label nor year tells the two apart. A refusal counts as a skip in the dry run and as an error with `--confirm`.
 
 ### Show deduplication
 

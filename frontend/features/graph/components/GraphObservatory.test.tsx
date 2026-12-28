@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Ref } from 'react'
+import { Activity, type Ref } from 'react'
 import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
@@ -1170,6 +1170,30 @@ describe('GraphObservatory', () => {
     await user.click(listButton)
     await user.click(screen.getByRole('button', { name: /Center here/i }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Reset' })).toHaveFocus())
+  })
+
+  it('returns focus to a list-opened panel when a hidden page is shown again', async () => {
+    const user = userEvent.setup()
+    const page = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <GraphObservatory />
+      </Activity>
+    )
+    const { rerender } = renderWithProviders(page('visible'))
+
+    await user.click(screen.getByRole('button', { name: 'Search Diners' }))
+    await user.click(screen.getByText('Browse connections as a list'))
+    await user.click(screen.getByRole('button', { name: /^Playboy Manbaby/ }))
+    const panel = screen.getByRole('region', { name: 'About Playboy Manbaby' })
+    await waitFor(() => expect(panel).toHaveFocus())
+
+    // jsdom does not drop focus from hidden content the way a browser does.
+    rerender(page('hidden'))
+    panel.blur()
+    expect(panel).not.toHaveFocus()
+
+    rerender(page('visible'))
+    await waitFor(() => expect(panel).toHaveFocus())
   })
 
   it('does not let a pending random lookup undo Reset', async () => {

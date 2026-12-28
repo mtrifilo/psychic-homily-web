@@ -57,7 +57,7 @@ func ValidateStoredSocialValue(field, fieldName, value string) error {
 	if strings.TrimSpace(raw) == "" {
 		return nil
 	}
-	candidate, ok := resolveStoredSocialValue(field, raw)
+	candidate, ok := ResolveStoredSocialValue(field, raw)
 	if !ok {
 		return fmt.Errorf("%s must be a link or a handle (got %q)", fieldName, raw)
 	}
@@ -67,16 +67,16 @@ func ValidateStoredSocialValue(field, fieldName, value string) error {
 	return ValidateSocialHost(field, fieldName, candidate)
 }
 
-// resolveStoredSocialValue turns a stored value into the URL a reader resolves
+// ResolveStoredSocialValue turns a stored value into the URL a reader resolves
 // it to, and reports false for a value that resolves to nothing.
 //
-// Every branch produces an http(s) URL or nothing, and every result goes
-// through the anchor in the caller, so widening the tolerance can only ever
-// produce a URL for the anchor to judge, never a link off the platform and
-// never a non-http scheme.
+// Every branch produces an http(s) URL or nothing. The URL is NOT host-checked:
+// the instagram column can resolve to any site. It is for comparing; a caller
+// that stores or renders one must pass it through ValidateHTTPURL and
+// ValidateSocialHost first, as ValidateStoredSocialValue does.
 //
 // CROSS-LANGUAGE MIRROR: normalizeSocialValue in frontend/lib/socialLinks.ts.
-func resolveStoredSocialValue(field, raw string) (string, bool) {
+func ResolveStoredSocialValue(field, raw string) (string, bool) {
 	if hasHTTPSchemePrefix(raw) {
 		return raw, true
 	}

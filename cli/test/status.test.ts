@@ -31,7 +31,7 @@ describe("ph status", () => {
       const { stderr, exitCode } = await runCli(["status"], {
         PH_CONFIG_PATH: tmpDir,
       });
-      expect(exitCode).toBe(0);
+      expect(exitCode).toBe(1);
       expect(stderr).toContain("Status");
       expect(stderr).toContain("not configured");
       expect(stderr).toContain("ph init");
@@ -59,7 +59,7 @@ describe("ph status", () => {
       const { stderr, exitCode } = await runCli(["status"], {
         PH_CONFIG_PATH: tmpDir,
       });
-      expect(exitCode).toBe(0);
+      expect(exitCode).toBe(1);
       expect(stderr).toContain("Status");
       expect(stderr).toContain("production");
       expect(stderr).toContain("http://localhost:9999");
@@ -90,9 +90,43 @@ describe("ph status", () => {
       const { stderr, exitCode } = await runCli(["status"], {
         PH_CONFIG_PATH: tmpDir,
       });
-      expect(exitCode).toBe(0);
+      expect(exitCode).toBe(1);
       expect(stderr).toContain("unreachable");
     } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    [401, "token invalid or expired", 1],
+    [500, "could not be checked", 1],
+    [200, "Authenticated as", 0],
+  ])("when the profile request answers %i, says %p and exits %i", async (status, expected, exit) => {
+    const server = Bun.serve({
+      port: 0,
+      fetch: (req) =>
+        new URL(req.url).pathname === "/health"
+          ? new Response("ok")
+          : Response.json(
+              status === 200 ? { success: true, user: { id: 1, username: "op" } } : { message: "refused" },
+              { status },
+            ),
+    });
+    const tmpDir = await mkdtemp(join(tmpdir(), "ph-status-test-"));
+    await writeFile(
+      join(tmpDir, "config.json"),
+      JSON.stringify({
+        environments: { local: { url: `http://localhost:${server.port}`, token: "phk_test" } },
+        default_environment: "local",
+      }),
+    );
+    try {
+      const { stderr, exitCode } = await runCli(["status"], { PH_CONFIG_PATH: tmpDir });
+      expect(exitCode).toBe(exit);
+      expect(stderr).toContain(expected);
+      expect(stderr).toContain("Available Commands");
+    } finally {
+      await server.stop(true);
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
@@ -103,7 +137,7 @@ describe("ph status", () => {
       const { stderr, exitCode } = await runCli(["status"], {
         PH_CONFIG_PATH: tmpDir,
       });
-      expect(exitCode).toBe(0);
+      expect(exitCode).toBe(1);
       expect(stderr).toContain("Available Commands");
       expect(stderr).toContain("ph init");
       expect(stderr).toContain("ph search");

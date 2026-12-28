@@ -428,7 +428,6 @@ function ArtistSidebar({
       <div className={ARTIST_LAYOUT_CLASSES.similarArtists}>
         <ArtistSimilarSidebar
           artistId={artist.id}
-          artistSlug={artist.slug}
           onOpenGraph={onOpenGraph}
         />
       </div>

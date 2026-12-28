@@ -205,16 +205,12 @@ export function ReleaseList() {
    */
   const scrollToTop = () => window.scrollTo({ top: 0, behavior: 'smooth' })
 
-  const handleTagsChange = useCallback(
-    (nextTags: string[]) => {
-      updateFilters({
-        tags: nextTags.length > 0 ? buildTagsParam(nextTags) : null,
-        page: null,
-      })
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    },
-    [typeParam, yearParam, searchParam, sortParam, labelIdParam, tagMatch]
-  )
+  const handleTagsChange = (nextTags: string[]) => {
+    updateFilters({
+      tags: nextTags.length > 0 ? buildTagsParam(nextTags) : null,
+      page: null,
+    })
+  }
 
   const handleTagsClear = useCallback(() => {
     updateFilters({ tags: null, page: null })

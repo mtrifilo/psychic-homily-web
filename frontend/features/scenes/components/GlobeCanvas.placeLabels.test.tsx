@@ -566,28 +566,48 @@ describe('GlobeCanvas place labels', () => {
 })
 
 describe('GlobeCanvas place labels and the first full render', () => {
-  it('asks for the place data only after the first full render', async () => {
+  const canvas = (
+    <GlobeCanvas
+      width={PANE.width}
+      height={PANE.height}
+      scenes={SCENES}
+      lightGlobe
+      pov={POV}
+      onSelect={() => {}}
+    />
+  )
+  beforeEach(() => {
     maps = []
+    zoom = 2.4
     clearAtlasCamera()
-    const load = vi.spyOn(globeSurface, 'loadGlobePlaces').mockResolvedValue({ data: PLACES })
-    try {
-      render(
-        <GlobeCanvas
-          width={PANE.width}
-          height={PANE.height}
-          scenes={SCENES}
-          lightGlobe
-          pov={POV}
-          onSelect={() => {}}
-        />,
-      )
-      await act(async () => maps[0].fire('style.load'))
-      expect(load).not.toHaveBeenCalled()
-      await act(async () => maps[0].fire('render'))
-      expect(load).toHaveBeenCalledTimes(1)
-    } finally {
-      vi.restoreAllMocks()
-      document.body.innerHTML = ''
-    }
+    vi.spyOn(globeSurface, 'loadGlobePlaces').mockResolvedValue({ data: PLACES })
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    document.body.innerHTML = ''
+  })
+
+  it('draws no place label on a later canvas before its own first full render', async () => {
+    const first = render(canvas)
+    await act(async () => {
+      maps[0].fire('style.load')
+      maps[0].fire('render')
+    })
+    await waitFor(() => expect(placeLabelTexts()).not.toEqual([]))
+    first.unmount()
+
+    render(canvas)
+    await act(async () => maps[1].fire('style.load'))
+    expect(placeLabelTexts()).toEqual([])
+    await act(async () => maps[1].fire('render'))
+    await waitFor(() => expect(placeLabelTexts()).not.toEqual([]))
+  })
+
+  it('asks for the place data only after the first full render', async () => {
+    render(canvas)
+    await act(async () => maps[0].fire('style.load'))
+    expect(globeSurface.loadGlobePlaces).not.toHaveBeenCalled()
+    await act(async () => maps[0].fire('render'))
+    expect(globeSurface.loadGlobePlaces).toHaveBeenCalledTimes(1)
   })
 })
