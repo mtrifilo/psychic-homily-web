@@ -20,7 +20,7 @@ import type { OgFont } from './brand'
  * From the call to the finished image: waiting, thread start and drawing.
  *
  * Measured on Vercel, where a draw takes about six times as long as on a laptop:
- * a flyer takes 0.6 to 0.9 s alone and up to 1.9 s when several are asked for
+ * a flyer takes 0.6 to 0.9 s alone and up to 2.2 s when several are asked for
  * at once. Too low a limit costs good shows their flyer for `SLOW_CARD_SECONDS`.
  */
 export const DRAW_LIMIT_MS = 4000
@@ -33,6 +33,12 @@ const MAX_THREADS = 2
  * one ordinary draw, or a third card asked for at the same time never gets one.
  */
 const WAIT_LIMIT_MS = 1500
+
+/**
+ * Draws that may wait at once. Each holds a whole flyer in memory, and one
+ * further back than this would not get a thread within `WAIT_LIMIT_MS`.
+ */
+const MAX_WAITING = 8
 
 /**
  * How long a card that hit the limit is not tried again.
@@ -57,7 +63,7 @@ export type DrawOutcome =
   | { status: 'drawn'; png: ArrayBuffer; ms: number }
   /** Stopped at the limit, now or lately; not tried again for `retryInSeconds`. */
   | { status: 'slow'; retryInSeconds: number }
-  /** Every thread stayed taken; says nothing about this card. */
+  /** No thread in time, or too many waiting; says nothing about this card. */
   | { status: 'busy' }
   | { status: 'failed'; error: unknown }
 
@@ -67,6 +73,7 @@ export interface DrawerConfig {
   maxThreads: number
   /** Below `limitMs`, or a draw could start with no time left. */
   waitMs: number
+  maxWaiting: number
 }
 
 /**
@@ -79,7 +86,13 @@ export type DrawCard = (
   cardKey: string
 ) => Promise<DrawOutcome>
 
-export function createCardDrawer({ worker, limitMs, maxThreads, waitMs }: DrawerConfig): DrawCard {
+export function createCardDrawer({
+  worker,
+  limitMs,
+  maxThreads,
+  waitMs,
+  maxWaiting,
+}: DrawerConfig): DrawCard {
   let running = 0
   const waiting: Array<() => void> = []
   const slowUntil = new Map<string, number>()
@@ -89,6 +102,7 @@ export function createCardDrawer({ worker, limitMs, maxThreads, waitMs }: Drawer
       running++
       return Promise.resolve(true)
     }
+    if (waiting.length >= maxWaiting) return Promise.resolve(false)
     return new Promise(resolve => {
       const start = () => {
         clearTimeout(timer)
@@ -154,8 +168,10 @@ async function runThread(
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await new Promise<DrawOutcome>(resolve => {
+      // One turn later than the timer: after a blocked main thread, a picture
+      // that arrived in time is still in the queue behind it.
       timer = setTimeout(
-        () => resolve({ status: 'slow', retryInSeconds: SLOW_CARD_SECONDS }),
+        () => setImmediate(() => resolve({ status: 'slow', retryInSeconds: SLOW_CARD_SECONDS })),
         limitMs - elapsed()
       )
       thread.on('message', (png: ArrayBuffer) => resolve({ status: 'drawn', png, ms: elapsed() }))
@@ -197,4 +213,5 @@ export const drawCard = createCardDrawer({
   limitMs: DRAW_LIMIT_MS,
   maxThreads: MAX_THREADS,
   waitMs: WAIT_LIMIT_MS,
+  maxWaiting: MAX_WAITING,
 })

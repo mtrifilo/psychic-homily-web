@@ -39,6 +39,7 @@ function setup(worker: URL, limits: Partial<DrawerConfig> = {}) {
     limitMs: 5000,
     maxThreads: 2,
     waitMs: 4000,
+    maxWaiting: 10,
     ...limits,
   })
   return {
@@ -117,6 +118,25 @@ describe('drawCard limits', () => {
     const [first, second] = await Promise.all([draw(), draw()])
     expect([first.status, second.status]).toEqual(['drawn', 'busy'])
     expect((await draw()).status).toBe('drawn')
+  })
+
+  it('turns a draw away at once when enough are waiting', async () => {
+    const { draw } = setup(TAKES_A_WHILE, { maxThreads: 1, maxWaiting: 1 })
+    const outcomes = await Promise.all([draw(), draw(), draw()])
+    expect(outcomes.map(o => o.status)).toEqual(['drawn', 'drawn', 'busy'])
+  })
+
+  it('takes a picture that was ready in time, however late the main thread looks', async () => {
+    const { draw } = setup(TAKES_A_WHILE, { limitMs: 800 })
+    const outcome = draw('a', 10)
+    await new Promise<void>(resolve =>
+      setImmediate(() => {
+        const until = performance.now() + 1200
+        while (performance.now() < until);
+        resolve()
+      })
+    )
+    expect((await outcome).status).toBe('drawn')
   })
 
   it('counts the wait for a thread towards the limit', async () => {

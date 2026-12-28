@@ -7,7 +7,7 @@ import {
 
 /**
  * Where `next build` may have put a prerendered path, relative to `.next` and
- * without the extension. One of the two exists, never both.
+ * without the extension. Right after a build, one of the two exists.
  *
  * A build with a platform adapter, which is every Vercel build, files its
  * prerenders by source route. A plain `next build` files them by path. Next's

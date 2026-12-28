@@ -20,7 +20,8 @@ import { readImageHeader } from './imageSize'
  *
  * The whole render sits behind this, and an unfurler that gives up first shows
  * no preview at all. Two seconds is the budget past which dropping the artwork
- * beats delaying the card.
+ * beats delaying the card. Drawing has a limit of its own on top, in
+ * `drawCard.ts`.
  */
 const FETCH_TIMEOUT_MS = 2000
 
