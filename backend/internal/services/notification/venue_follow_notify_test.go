@@ -76,11 +76,13 @@ func TestResolveVenueAlertRecipients(t *testing.T) {
 		name        string
 		followers   []venueFollowerRow
 		shows       []venueAlertShow
-		alreadyTold map[uint]map[uint]struct{}
+		alreadyTold map[uint]map[uint]toldAbout
 		wantUsers   []uint
 		wantInApp   bool
 		wantEmail   bool
 		wantShows   []uint
+		// Nil means the same shows as wantShows.
+		wantEmailShows []uint
 	}{
 		{
 			// The shipped default: in-app ON, email OFF. Email is an intentional
@@ -189,7 +191,7 @@ func TestResolveVenueAlertRecipients(t *testing.T) {
 			name:      "a show already announced elsewhere drops from that user's copy",
 			followers: []venueFollowerRow{{UserID: alice}},
 			shows:     shows,
-			alreadyTold: map[uint]map[uint]struct{}{
+			alreadyTold: map[uint]map[uint]toldAbout{
 				alice: {11: {}},
 			},
 			wantUsers: []uint{alice},
@@ -202,10 +204,42 @@ func TestResolveVenueAlertRecipients(t *testing.T) {
 			name:      "a batch entirely covered elsewhere delivers nothing",
 			followers: []venueFollowerRow{{UserID: alice}},
 			shows:     shows,
-			alreadyTold: map[uint]map[uint]struct{}{
+			alreadyTold: map[uint]map[uint]toldAbout{
 				alice: {10: {}, 11: {}, 12: {}},
 			},
 			wantUsers: nil,
+		},
+		{
+			// A scene follow put all three in the bell and sent no mail, so the
+			// email the user switched on still lists them, and the bell does not
+			// repeat them.
+			name: "shows only a scene follow announced still go in the email",
+			followers: []venueFollowerRow{
+				{UserID: alice, Settings: venueSettings(`{"alerts":{"shows":{"email":true}}}`)},
+			},
+			shows: shows,
+			alreadyTold: map[uint]map[uint]toldAbout{
+				alice: {10: {bellOnly: true}, 11: {bellOnly: true}, 12: {bellOnly: true}},
+			},
+			wantUsers:      []uint{alice},
+			wantEmail:      true,
+			wantShows:      []uint{},
+			wantEmailShows: []uint{10, 11, 12},
+		},
+		{
+			name: "each lane lists only what it still owes",
+			followers: []venueFollowerRow{
+				{UserID: alice, Settings: venueSettings(`{"alerts":{"shows":{"email":true}}}`)},
+			},
+			shows: shows,
+			alreadyTold: map[uint]map[uint]toldAbout{
+				alice: {10: {bellOnly: true}, 11: {}},
+			},
+			wantUsers:      []uint{alice},
+			wantInApp:      true,
+			wantEmail:      true,
+			wantShows:      []uint{12},
+			wantEmailShows: []uint{10, 12},
 		},
 		{
 			// Self-exclusion. The artist pass excludes the submitter of THE show;
@@ -253,11 +287,19 @@ func TestResolveVenueAlertRecipients(t *testing.T) {
 			assert.Equal(t, tc.wantInApp, first.inApp)
 			assert.Equal(t, tc.wantEmail, first.email)
 
-			gotShows := make([]uint, 0, len(first.shows))
-			for _, sh := range first.shows {
-				gotShows = append(gotShows, sh.ID)
+			showIDs := func(shows []venueAlertShow) []uint {
+				ids := make([]uint, 0, len(shows))
+				for _, sh := range shows {
+					ids = append(ids, sh.ID)
+				}
+				return ids
 			}
-			assert.Equal(t, tc.wantShows, gotShows)
+			assert.Equal(t, tc.wantShows, showIDs(first.shows))
+			wantEmailShows := tc.wantEmailShows
+			if wantEmailShows == nil {
+				wantEmailShows = tc.wantShows
+			}
+			assert.Equal(t, wantEmailShows, showIDs(first.emailShows))
 		})
 	}
 }
@@ -1068,6 +1110,30 @@ func (s *NotificationFilterSuite) TestVenueAlert_AlreadyAnnouncedShowDropsFromTh
 	}
 	s.Equal(1, artistRows, "the artist alert is the more specific claim and wins that show")
 	s.Equal(1, venueRows, "the other two shows still earn a venue alert")
+}
+
+// TestVenueAlert_SceneFollowDoesNotCancelTheVenueEmail: following the venue's
+// city as well puts the show in the bell first and sends no mail, so the venue
+// email the user switched on must still go out, once, without a second bell
+// entry for the same show.
+func (s *NotificationFilterSuite) TestVenueAlert_SceneFollowDoesNotCancelTheVenueEmail() {
+	capture := s.withCapturedEmail()
+	userID := s.createTestUser()
+	s.seedSceneFollow(userID, "")
+	venueID := s.createTestVenue("Valley Bar")
+	s.followVenueWithAlerts(userID, venueID, `{"alerts":{"shows":{"email":true}}}`)
+
+	showID := s.createTestShow("Someone at Valley Bar", nil, []uint{venueID})
+	s.announce(showID)
+	s.Equal(int64(1), s.sceneLogCount(userID, showID))
+	s.Empty(capture.sent)
+
+	s.Equal(1, s.flushNow())
+
+	s.Len(capture.sent, 1)
+	entries, err := s.svc.GetUserNotifications(inboxViewer(userID), 20, 0)
+	s.Require().NoError(err)
+	s.Len(entries, 1, "the scene entry is the only bell entry for this show")
 }
 
 // TestVenueAlert_UnannounceableMembersAreNotAnnounced covers the delivery-time

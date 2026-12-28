@@ -550,11 +550,11 @@ func (s *NotificationFilterService) deliverArtistAlert(
 // narrowness is the point rather than an oversight.
 //
 // The obvious alternative — reusing the wider channel count the filter sender
-// does — looked like sharing one budget and is not, because that
-// count is over ROWS, not over emails. The filter and scene writers stamp
-// channel='email' unconditionally, including on rows that are a user's only
-// IN-APP record and for which no mail was ever sent. A user following a busy
-// scene with in-app-only delivery therefore accumulates a full day's "email"
+// does — looked like sharing one budget and is not, because that count is over
+// ROWS, not over emails. The filter writer stamps channel='email'
+// unconditionally, including on rows that are a user's only IN-APP record and
+// for which no mail was ever sent. A user with a busy in-app-only filter
+// therefore accumulates a full day's "email"
 // allowance without receiving a single message, and an alert email they
 // explicitly opted into would be refused. Worse, it would be refused
 // PERMANENTLY: the in-app lane for that show is already claimed, so the next

@@ -314,18 +314,12 @@ func TestNotifiedAboutShow(t *testing.T) {
 	pred := notifiedAboutShow("nl")
 
 	assert.Contains(t, pred, "nl.entity_type = 'show'")
-	assert.Contains(t, pred, "nl.channel = 'email'",
-		"filter and scene rows are only 'delivered' on the email channel")
-
 	for _, entityType := range showAlertEntityTypes {
 		assert.Contains(t, pred, "nl.entity_type = '"+entityType+"'")
-		// The asymmetry that matters: a two-lane alert type must NOT carry a
-		// channel qualifier, or the in-app-only recipient (the DEFAULT, since
-		// email is opt-in) is missed and gets a second notification.
-		assert.NotContains(t, pred,
-			"nl.entity_type = '"+entityType+"' AND nl.channel",
-			"an in-app-only alert still means the user was told")
 	}
+	// A channel qualifier would miss the in-app-only recipient (the DEFAULT, since
+	// email is opt-in), who would get a second notification.
+	assert.NotContains(t, pred, "nl.channel", "an in-app-only row still means the user was told")
 }
 
 // =============================================================================
@@ -731,10 +725,10 @@ func (s *NotificationFilterSuite) TestArtistAlert_EachChannelLaneIsDelivered() {
 	s.Equal("Headliner", entries[0].AlertArtistName)
 }
 
-// The daily email budget must count EMAILS, not rows. The filter and scene
-// writers stamp channel='email' on rows that were only ever in-app records, so
-// a shared whole-channel count would let a busy scene follow starve an opt-in
-// alert email, permanently: the in-app lane is already claimed, so no later pass
+// The daily email budget must count EMAILS, not rows. The filter
+// writer stamps channel='email' on rows that were only ever in-app records, so
+// a shared whole-channel count would let a busy filter starve an opt-in alert
+// email, permanently: the in-app lane is already claimed, so no later pass
 // retries it.
 func (s *NotificationFilterSuite) TestArtistAlert_EmailBudgetIgnoresRowsThatWereNeverEmails() {
 	capture := s.withCapturedEmail()
@@ -743,7 +737,7 @@ func (s *NotificationFilterSuite) TestArtistAlert_EmailBudgetIgnoresRowsThatWere
 	artistID := s.createTestArtist("Oneida")
 	s.followArtistWithAlerts(userID, artistID, `{"alerts":{"shows":{"email":true}}}`)
 
-	// A day's worth of scene/filter rows: channel='email', no mail sent.
+	// A day's worth of filter rows: channel='email', no mail sent.
 	for i := 0; i < maxFilterEmailsPerDay+5; i++ {
 		s.Require().NoError(s.db.Exec(`
 			INSERT INTO notification_log (user_id, entity_type, entity_id, channel, sent_at)

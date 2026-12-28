@@ -848,14 +848,11 @@ func pickDeliveryMatch(matches []filterMatch) filterMatch {
 // sendFilterEmail sends a notification email for a matched filter.
 // Rate limited to maxFilterEmailsPerDay per user per day.
 func (s *NotificationFilterService) sendFilterEmail(userID uint, filterID uint, filterName string, show *catalogm.Show) {
-	// Check rate limit: max emails per user per day. Show rows without a filter
-	// are scene-follow bell entries, which never send mail, so they must not
-	// spend the allowance of an alert the user asked to be emailed.
+	// Check rate limit: max emails per user per day
 	var emailCount int64
 	dayAgo := time.Now().UTC().Add(-24 * time.Hour)
 	s.db.Model(&notificationm.NotificationLog{}).
 		Where("user_id = ? AND channel = ? AND sent_at > ?", userID, notificationm.NotificationChannelEmail, dayAgo).
-		Where("NOT (entity_type = ? AND filter_id IS NULL)", notificationm.NotificationEntityShow).
 		Count(&emailCount)
 
 	if emailCount >= int64(maxFilterEmailsPerDay) {
@@ -1128,8 +1125,8 @@ var emailLaneAlertTypes = []string{
 // showAlertEntityTypes are the entity types that mean "this user has been told
 // about a show", where entity_id is the show id.
 //
-// NotificationEntityShow is deliberately NOT in this list: it needs a channel
-// qualifier the others do not (see notifiedAboutShow), so it is spelled there.
+// NotificationEntityShow is deliberately NOT in this list, which holds the types
+// that write one row per lane; notifiedAboutShow names it beside them.
 //
 // NotificationEntityVenueShowAlert MUST NEVER BE ADDED HERE, and it is the one
 // entry that would look like it belongs. Its entity_id is a VENUE id, not a show
@@ -1150,9 +1147,8 @@ var showAlertEntityTypes = []string{
 // inboxVisibleRows is the predicate that hides notification_log rows which are
 // NOT bell entries, for a table alias.
 //
-// The bell is otherwise channel-agnostic, deliberately: the show-filter and
-// scene-follow writers stamp channel='email' on rows that are a user's only
-// in-app record, so a `channel = 'in_app'` read would empty the inbox. Adding
+// The bell is otherwise channel-agnostic, deliberately: the show-filter writer
+// stamps channel='email' on rows that are a user's only in-app record, so a `channel = 'in_app'` read would empty the inbox. Adding
 // one is a standing trap, and this predicate is narrow precisely so it does not
 // become that read. It excludes only the email LANE of a two-lane alert type
 // (PSY-1896), whose in-app sibling is the bell entry.
@@ -1305,10 +1301,10 @@ func entityTypeArm(alias, entityTypeList, gate string, gateArgs []interface{}) (
 //
 // Spelled here rather than reusing showAlertEntityTypes, which looks like the
 // same set and is not: that one answers "has this user been told about this
-// show" and excludes NotificationEntityShow because that family needs a channel
-// qualifier it does not. A visibility gate wants every row whose entity_id is a
-// show id, qualifier or no qualifier, so the two lists are genuinely different
-// questions over overlapping members and must not be merged.
+// show" for the types that write one row per lane, and so excludes
+// NotificationEntityShow. A visibility gate wants every row whose entity_id is a
+// show id, so the two lists are genuinely different questions over overlapping
+// members and must not be merged.
 //
 // NotificationEntityVenueShowAlert is absent and must stay absent: its entity_id
 // is a VENUE id, and listing it would gate venue rows on whether a SHOW with the
@@ -1347,23 +1343,29 @@ func commentNotificationEntityTypeKeys() []string {
 // The scene pass drifting from the filter pass is exactly how a user ends up
 // told twice about one show.
 //
-// The two arms are asymmetric on purpose. Filter and scene rows share
-// entity_type='show' and are distinguished from nothing else, so they need the
-// channel='email' qualifier that has always marked "delivered" on that path.
-// The two-lane alert types need NO channel qualifier: either lane means the
-// user was reached, and requiring 'email' there would miss the in-app-only
-// recipient, who is the DEFAULT (email is opt-in).
+// No type carries a channel qualifier: any lane means the user was reached, and
+// requiring 'email' would miss every in-app-only recipient, who is the DEFAULT
+// (email is opt-in) and the only kind a scene follow has.
 //
 // alias is the table or alias the caller queries through.
 func notifiedAboutShow(alias string) string {
 	clauses := []string{fmt.Sprintf(
-		"(%[1]s.entity_type = '%[2]s' AND %[1]s.channel = '%[3]s')",
-		alias, notificationm.NotificationEntityShow, notificationm.NotificationChannelEmail)}
+		"%s.entity_type = '%s'", alias, notificationm.NotificationEntityShow)}
 	for _, entityType := range showAlertEntityTypes {
 		clauses = append(clauses, fmt.Sprintf(
 			"%s.entity_type = '%s'", alias, entityType))
 	}
 	return "(" + strings.Join(clauses, " OR ") + ")"
+}
+
+// bellOnlyShowRow is the predicate for a show row that only put a line in the
+// bell, which is what a scene follow writes. A subset of notifiedAboutShow, for
+// a reader that must tell "told" from "emailed".
+//
+// alias is the table or alias the caller queries through.
+func bellOnlyShowRow(alias string) string {
+	return fmt.Sprintf("(%[1]s.entity_type = '%[2]s' AND %[1]s.channel = '%[3]s')",
+		alias, notificationm.NotificationEntityShow, notificationm.NotificationChannelInApp)
 }
 
 // listedByInAppVenueAlert is the SQL predicate for "this user's in-app venue
@@ -2177,7 +2179,7 @@ func ComputeFilterUnsubscribeSignature(filterID uint, secret string) string {
 // ──────────────────────────────────────────────
 
 // buildFilterEmailHTML renders the show-match body shared by the saved-filter
-// and scene-follow alerts.
+// alert.
 //
 // Every value here is entity text the platform does not author: show titles,
 // artist and venue names, and a user-chosen filter name, none charset-restricted

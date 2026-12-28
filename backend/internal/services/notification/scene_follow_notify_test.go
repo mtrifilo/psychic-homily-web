@@ -1,8 +1,6 @@
 package notification
 
 import (
-	"time"
-
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	notificationm "psychic-homily-backend/internal/models/notification"
 	"psychic-homily-backend/internal/services/contracts"
@@ -48,7 +46,7 @@ func (s *NotificationFilterSuite) followArtist(userID, artistID uint) {
 func (s *NotificationFilterSuite) sceneLogCount(userID, showID uint) int64 {
 	var n int64
 	s.Require().NoError(s.db.Model(&notificationm.NotificationLog{}).
-		Where("user_id = ? AND entity_type = 'show' AND entity_id = ? AND channel = 'email'", userID, showID).
+		Where("user_id = ? AND entity_type = 'show' AND entity_id = ?", userID, showID).
 		Count(&n).Error)
 	return n
 }
@@ -102,17 +100,17 @@ func (s *NotificationFilterSuite) TestSceneFollow_NeverSendsEmail() {
 	}
 }
 
-// Scene rows are bell entries on the email channel. A busy scene must not use
-// up the daily allowance of a custom alert whose email the user asked for.
+// A busy scene must not use up the daily allowance of a custom alert whose
+// email the user asked for.
 func (s *NotificationFilterSuite) TestSceneFollow_RowsDoNotSpendFilterEmailAllowance() {
 	capture := s.withCapturedEmail()
 	userID := s.createTestUser()
-	for i := 0; i < maxFilterEmailsPerDay+5; i++ {
-		s.Require().NoError(s.db.Create(&notificationm.NotificationLog{
-			UserID: userID, EntityType: notificationm.NotificationEntityShow,
-			EntityID: uint(900000 + i), Channel: notificationm.NotificationChannelEmail, SentAt: time.Now().UTC(),
-		}).Error)
+	s.seedSceneFollow(userID, "")
+	busyVenueID := s.createTestVenue("Busy Room")
+	for i := 0; i < maxFilterEmailsPerDay; i++ {
+		s.announce(s.createTestShow("Busy Show", nil, []uint{busyVenueID}))
 	}
+	s.Require().Empty(capture.sent)
 
 	artistID := s.createTestArtist("Wanted Band")
 	_, err := s.svc.CreateFilter(userID, contracts.CreateFilterInput{

@@ -306,9 +306,8 @@ func (s *NotificationFilterSuite) createTestShow(title string, artistIDs []uint,
 	return show.ID
 }
 
-// The price line in an ALERT EMAIL, which one function feeds to three of them:
-// the filter alert, the scene-follow alert and the artist-follow alert
-// (PSY-1962).
+// The price line in an ALERT EMAIL, which one function feeds to two of them:
+// the filter alert and the artist-follow alert.
 //
 // It used to render show.Price alone with "$%.0f", so a $35/$40 show emailed
 // "$35", a door-only show emailed no price at all, and a FREE show emailed "$0".
