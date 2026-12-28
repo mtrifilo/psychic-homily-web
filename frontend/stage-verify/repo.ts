@@ -61,6 +61,8 @@ export function hasCommit(shell: Shell, sha: string, cwd: string): boolean {
 
 export interface MainCommit {
   sha: string
+  /** Its parents in git's order: one for a plain or squash commit, two for a merge. */
+  parents: string[]
   subject: string
   /** The pull request it merged, read from the subject; null for a direct commit. */
   pr: number | null
@@ -72,24 +74,84 @@ export function prNumberOf(subject: string): number | null {
   return m ? Number(m[1]) : null
 }
 
-/** The commits on the range's first-parent line, newest first: one per merge into main. */
-export function firstParentCommits(shell: Shell, range: string, cwd: string): MainCommit[] {
-  return lines(must(shell, 'git', ['log', '--first-parent', '--format=%H%x09%s', checkRange(range)], { cwd })).map(line => {
-    const tab = line.indexOf('\t')
-    const subject = line.slice(tab + 1)
-    return { sha: line.slice(0, tab), subject, pr: prNumberOf(subject) }
+function firstParentLog(shell: Shell, args: readonly string[], cwd: string): MainCommit[] {
+  return lines(must(shell, 'git', ['log', '--first-parent', '--format=%H%x09%P%x09%s', ...args], { cwd })).map(line => {
+    const [sha, parents, ...rest] = line.split('\t')
+    const subject = rest.join('\t')
+    return { sha, parents: parents.split(' ').filter(Boolean), subject, pr: prNumberOf(subject) }
   })
 }
 
+/** The commits on the range's first-parent line, newest first: one per merge into main. */
+export function firstParentCommits(shell: Shell, range: string, cwd: string): MainCommit[] {
+  return firstParentLog(shell, [checkRange(range)], cwd)
+}
+
+/** A commit main gained, with the batch merge that carried it; null when it is on main's own line. */
+export interface BroughtIn extends MainCommit {
+  batch: MainCommit | null
+}
+
+function isPullRequestMerge(c: MainCommit): boolean {
+  return c.parents.length === 2 && /^Merge pull request #\d+ /.test(c.subject)
+}
+
 /**
- * The commits on main's first-parent line from the merge to main's tip,
- * newest first. Stage serves one of these once it serves the merge.
+ * What one commit on main's first-parent line brings in: the commits inside
+ * it, newest first, when it merged a batch, else the commit itself.
+ *
+ * A batch is a branch started from main by merging pull requests into it, so
+ * the oldest commit on the branch's own first-parent line is a pull request
+ * merge. A pull request's branch normally starts with its own work, also when
+ * main or a stacked pull request was merged into it later; one that starts
+ * with a pull request merge has a batch's shape and is read as one. The
+ * branch's name says nothing here. In a batch only a pull request merge names a pull
+ * request; any other commit (a conflict fix) belongs to none, whatever number
+ * its subject mentions.
  */
-export function mainLineSince(shell: Shell, merge: string, mainRef: string, cwd: string): string[] {
+export function broughtInBy(shell: Shell, commit: MainCommit, cwd: string): BroughtIn[] {
+  const own = [{ ...commit, batch: null }]
+  if (commit.parents.length !== 2) return own
+  const inside = firstParentCommits(shell, commit.parents.join('..'), cwd)
+  const oldest = inside.at(-1)
+  if (!oldest || !isPullRequestMerge(oldest)) return own
+  return inside.map(c => ({ ...c, pr: isPullRequestMerge(c) ? c.pr : null, batch: commit }))
+}
+
+function mainLine(shell: Shell, mainRef: string, cwd: string): string[] {
   if (!REF.test(mainRef)) throw new Refusal(`not a ref: ${JSON.stringify(mainRef)}`)
-  const line = lines(must(shell, 'git', ['rev-list', '--first-parent', '--max-count=500', mainRef], { cwd }))
-  const at = line.indexOf(checkSha(merge))
-  if (at < 0) throw new Refusal(`${merge.slice(0, 9)} is not on ${mainRef}'s first-parent line within 500 commits`)
+  return lines(must(shell, 'git', ['rev-list', '--first-parent', '--max-count=500', mainRef], { cwd }))
+}
+
+function notOnMain(sha: string, mainRef: string): Refusal {
+  return new Refusal(`${sha.slice(0, 9)} is not on ${mainRef}'s first-parent line within 500 commits, nor a pull request in a batch merged there`)
+}
+
+/**
+ * The commit on main's first-parent line that brought a pull request's merge
+ * to main: the merge itself, or the merge of the batch that holds it.
+ */
+export function mainCommitCarrying(shell: Shell, merge: string, mainRef: string, cwd: string): MainCommit {
+  const line = mainLine(shell, mainRef, cwd)
+  let sha: string | undefined = checkSha(merge)
+  if (!line.includes(sha)) {
+    const after = new Set(lines(must(shell, 'git', ['rev-list', '--ancestry-path', `${merge}..${mainRef}`], { cwd })))
+    sha = line.filter(c => after.has(c)).at(-1)
+  }
+  if (!sha) throw notOnMain(merge, mainRef)
+  const [carrier] = firstParentLog(shell, ['--max-count=1', sha], cwd)
+  if (sha !== merge && !broughtInBy(shell, carrier, cwd).some(c => c.sha === merge && c.pr !== null)) throw notOnMain(merge, mainRef)
+  return carrier
+}
+
+/**
+ * The commits on main's first-parent line from a commit on it to main's tip,
+ * newest first. Stage serves one of these once it serves that commit.
+ */
+export function mainLineSince(shell: Shell, commit: string, mainRef: string, cwd: string): string[] {
+  const line = mainLine(shell, mainRef, cwd)
+  const at = line.indexOf(checkSha(commit))
+  if (at < 0) throw notOnMain(commit, mainRef)
   return line.slice(0, at + 1)
 }
 

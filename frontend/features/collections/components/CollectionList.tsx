@@ -7,10 +7,11 @@ import { useCollections, useMyCollections } from '../hooks'
 import { CollectionCard } from './CollectionCard'
 import { useCreateCollectionDrawer } from './CreateCollectionDrawer'
 import { LoadingSpinner } from '@/components/shared'
+import { ScrollingTabsList } from '@/components/shared/ScrollingTabsList'
 import { badgeVariants } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent, TabsTrigger } from '@/components/ui/tabs'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
@@ -235,7 +236,13 @@ export function CollectionList() {
         onValueChange={handleTabChange}
         className="w-full"
       >
-        <TabsList className="mb-4 h-auto w-full justify-start gap-1 rounded-none border-b border-border/50 bg-transparent p-0 text-muted-foreground">
+        {/* Keyed on the session: signing in adds the Yours tab. */}
+        <ScrollingTabsList
+          key={isAuthenticated ? 'signed-in' : 'visitor'}
+          activeTab={activeTab}
+          className="mb-4 border-border/50"
+          listClassName="text-muted-foreground sm:overflow-x-visible"
+        >
           {/* border-0 drops the primitive's selected boundary box; border-b-2
               keeps the underline. */}
           {tabs.map((tab) => (
@@ -248,7 +255,7 @@ export function CollectionList() {
               {tab.label}
             </TabsTrigger>
           ))}
-        </TabsList>
+        </ScrollingTabsList>
 
         {/* Entity type filter chips */}
         <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Filter by entity type">

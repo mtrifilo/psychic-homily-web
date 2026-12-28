@@ -42,10 +42,10 @@ describe('git reads', () => {
   })
 
   it('reads first-parent commits with their pull request numbers', () => {
-    const shell = fakeShell([{ match: 'git log --first-parent', reply: { stdout: `${A}\tMerge pull request #2 from x/y\n${B}\tdirect fix\n` } }])
+    const shell = fakeShell([{ match: 'git log --first-parent', reply: { stdout: `${A}\t${B} ${C}\tMerge pull request #2 from x/y\n${B}\t${C}\tdirect fix\n` } }])
     expect(firstParentCommits(shell, 'x..y', '/repo')).toEqual([
-      { sha: A, subject: 'Merge pull request #2 from x/y', pr: 2 },
-      { sha: B, subject: 'direct fix', pr: null },
+      { sha: A, parents: [B, C], subject: 'Merge pull request #2 from x/y', pr: 2 },
+      { sha: B, parents: [C], subject: 'direct fix', pr: null },
     ])
   })
 

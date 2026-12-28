@@ -14,7 +14,13 @@ const MERGE = 'a'.repeat(40)
 const HOST = 'psychic-homily-abc-team.vercel.app'
 const SEED_LINE = 'result scenario=venue-alert instance=z9 dry_run=false venue_id=9 venue_slug=psy-stage-test-venue-z9-tucson-az day=2026-12-12 listed=1,2'
 
-function rules(o: { changed: string[]; servedAfter?: number; seedFails?: boolean; headHasMerge?: boolean; pollErrors?: number; pollGarbage?: number }): FakeRule[] {
+const BATCH = 'b'.repeat(40)
+const BASE = 'c'.repeat(40)
+const PR_TIP = 'd'.repeat(40)
+const BATCH_TIP = 'e'.repeat(40)
+
+function rules(o: { changed: string[]; servedAfter?: number; seedFails?: boolean; headHasMerge?: boolean; pollErrors?: number; pollGarbage?: number; inBatch?: boolean }): FakeRule[] {
+  const onMain = o.inBatch ? BATCH : MERGE
   let errorsLeft = o.pollErrors ?? 0
   let garbageLeft = o.pollGarbage ?? 0
   let looks = 0
@@ -29,7 +35,11 @@ function rules(o: { changed: string[]; servedAfter?: number; seedFails?: boolean
     { match: 'git merge-base --is-ancestor', reply: { code: o.headHasMerge === false ? 1 : 0 } },
     { match: 'git diff --no-renames --name-only', reply: { stdout: o.changed.join('\n') } },
     { match: 'gh repo view', reply: { stdout: 'o/r\n' } },
-    { match: 'git rev-list', reply: { stdout: `${MERGE}\n` } },
+    { match: 'git rev-list --first-parent', reply: { stdout: `${onMain}\n` } },
+    { match: `git rev-list --ancestry-path ${MERGE}..origin/main`, reply: { stdout: `${BATCH}\n${BATCH_TIP}\n` } },
+    { match: `git log --first-parent --format=%H%x09%P%x09%s --max-count=1 ${MERGE}`, reply: { stdout: `${MERGE}\t${BASE} ${PR_TIP}\tMerge pull request #7 from o/x\n` } },
+    { match: `git log --first-parent --format=%H%x09%P%x09%s --max-count=1 ${BATCH}`, reply: { stdout: `${BATCH}\t${BASE} ${BATCH_TIP}\tMerge pull request #20 from o/nightly\n` } },
+    { match: `git log --first-parent --format=%H%x09%P%x09%s ${BASE}..${BATCH_TIP}`, reply: { stdout: `${BATCH_TIP}\t${MERGE} ${PR_TIP}\tMerge pull request #8 from o/y\n${MERGE}\t${BASE} ${PR_TIP}\tMerge pull request #7 from o/x\n` } },
     {
       match: 'vercel inspect',
       reply: () => {
@@ -46,7 +56,7 @@ function rules(o: { changed: string[]; servedAfter?: number; seedFails?: boolean
         return { stdout: JSON.stringify({ url: served ? HOST : 'older.vercel.app', readyState: 'READY', target: 'preview' }) }
       },
     },
-    { match: /^gh api repos\/o\/r\/deployments\?sha=/, reply: { stdout: JSON.stringify([{ id: 1, sha: MERGE, environment: 'Preview', creator: { login: 'vercel[bot]' } }]) } },
+    { match: `gh api repos/o/r/deployments?sha=${onMain}`, reply: { stdout: JSON.stringify([{ id: 1, sha: onMain, environment: 'Preview', creator: { login: 'vercel[bot]' } }]) } },
     { match: /^gh api repos\/o\/r\/deployments\/1\/statuses/, reply: { stdout: JSON.stringify([{ state: 'success', environment_url: `https://${HOST}` }]) } },
     { match: 'go run ./cmd/stage-seed venue-alert', reply: o.seedFails ? { code: 1, stderr: 'refused' } : { stdout: `plan...\n${SEED_LINE}\n50 changes written.\n` } },
     { match: 'go run ./cmd/stage-seed clean', reply: { stdout: 'cleaned' } },
@@ -120,6 +130,17 @@ describe('postMerge', () => {
     expect(logs.some(l => l.includes(`gh pr comment 7 --body-file ${join(out, 'comment.md')}`))).toBe(true)
     expect(logs.some(l => l === `  | ${STAGE_CHECK_HEADING}`)).toBe(true)
     expect(existsSync(join(out, 'stage-verify-post-merge-z9.lock'))).toBe(false)
+  })
+
+  it('waits for the batch that carried the pull request, and checks the pull request\'s own paths', async () => {
+    const shell = fakeShell(rules({ changed: ['frontend/features/venues/alertDay.ts'], servedAfter: 1, inBatch: true }))
+    const r = await postMerge({ ...options, outDir: out }, deps(shell))
+    expect(r.exit).toBe(0)
+    expect(sleeps).toBe(1)
+    expect(shell.calls.filter(c => c.startsWith('git diff'))).toEqual([`git diff --no-renames --name-only ${MERGE}^1 ${MERGE}`])
+    expect(logs).toContain('reached main in batch #20 (bbbbbbbbb on main); waiting for stage to serve that or a later commit')
+    expect(r.comment).toContain('after merge `aaaaaaaaa`, which reached main in batch #20 (bbbbbbbbb on main). Stage: frontend serves bbbbbbbbb')
+    expect(logs.some(l => l.includes('gh pr comment 7 '))).toBe(true)
   })
 
   it('reports PARTIAL and exits 1 when a changed user-facing path has no entry, though every entry passed', async () => {
@@ -322,6 +343,7 @@ describe('renderComment', () => {
     }
     const comment = renderComment({
       pr: { number: 7, title: 't', url: 'u', headRefName: 'h', mergeSha: MERGE, mergedAt: 'x' },
+      batch: null,
       repo: 'o/r',
       date: new Date(Date.UTC(2026, 11, 12)),
       served: { backend: null, frontend: { sha: MERGE, detail: 'frontend serves aaaaaaaaa (READY)' }, ready: true },
