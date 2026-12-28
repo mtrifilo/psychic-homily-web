@@ -1,15 +1,9 @@
 import { test, expect } from '../fixtures/signed-in-only'
 import type { Page } from '@playwright/test'
 
-/**
- * The collections page and its Create form fit a phone.
- *
- * On a phone, content wider than the screen widens the layout viewport, and
- * every fixed element (the Create sheet, the bottom tab bar) is laid out at
- * that wider size and runs off the screen. Only a context with `isMobile` does
- * this: a desktop context at the same width keeps its viewport and lays the
- * sheet out correctly over a page that overflows.
- */
+// `isMobile` is required: only a phone widens its layout viewport to fit wide
+// content, which is what pushes fixed elements off the screen. A desktop
+// context at the same width lays the sheet out correctly over a wide page.
 test.use({
   isMobile: true,
   hasTouch: true,
