@@ -114,11 +114,32 @@ export async function submitLabels(
 ): Promise<SubmitResult> {
   const result: SubmitResult = { created: 0, updated: 0, skipped: 0, errors: 0, failedLookups: [] };
 
-  // Phase 1: Validate all items
+  const refusalFor = async (name: string): Promise<string | null> =>
+    rules.refuseEntry(name, runArtists) ?? rules.refuseEntry(name, await searchArtistNames(client, name));
+
+  // Phase 1: Refuse names that are not labels, then validate. An invalid entry
+  // is checked too, so that no other item of the run is linked to its name.
   const validated: { label: LabelInput; index: number }[] = [];
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
+    const name = (item as { name?: unknown } | null)?.name;
+    if (typeof name === "string" && name.trim()) {
+      try {
+        const refusal = await refusalFor(name);
+        if (refusal) {
+          display.error(`Label #${i + 1}: ${refusal}`);
+          result.errors++;
+          continue;
+        }
+      } catch (err) {
+        display.error(`Label #${i + 1}: ${lookupFailure(err)}`);
+        result.errors++;
+        result.failedLookups.push(name);
+        continue;
+      }
+    }
+
     const validation = validateLabel(item);
 
     if (!validation.valid) {
@@ -139,7 +160,7 @@ export async function submitLabels(
     return result;
   }
 
-  // Phase 2: Refuse names that are not labels, check duplicates and classify actions
+  // Phase 2: Check duplicates and classify actions
   const plans: {
     label: LabelInput;
     dupResult: DuplicateCheckResult;
@@ -148,14 +169,6 @@ export async function submitLabels(
 
   for (const { label, index } of validated) {
     try {
-      const refusal =
-        rules.refuseEntry(label.name, runArtists) ??
-        rules.refuseEntry(label.name, await searchArtistNames(client, label.name));
-      if (refusal) {
-        display.error(`Label #${index + 1}: ${refusal}`);
-        result.errors++;
-        continue;
-      }
       const dupResult = await checkDuplicate(
         client,
         "label",

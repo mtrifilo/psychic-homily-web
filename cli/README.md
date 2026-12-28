@@ -211,7 +211,7 @@ A label is an established record label; a self-release has no label. Two kinds o
 - a distributor placeholder (five or more digits, then "Records", such as `3245973 Records DK`);
 - the name of an artist: one on the same release or artist entry, or, for a label entry, one we already have or that the same file names.
 
-A release or artist that names one is imported without the label, and the run says so. A label entry with such a name is refused and counts as an error, and nothing in the run is linked to it. When a real label shares its name with an artist, pass `--allow-label "<name>"` to `ph submit` or `ph batch`, once per label. A placeholder is never allowed.
+A release or artist that names one is imported without the label and without its `catalog_number`, and the run says so. A label entry with such a name is refused and counts as an error, and nothing in the run is linked to it. When a real label shares its name with an artist, pass `--allow-label "<name>"` to `ph submit` or `ph batch`, once per label. A placeholder is never allowed.
 
 ### Festival
 ```json

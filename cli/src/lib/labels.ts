@@ -73,8 +73,9 @@ export class LabelRules {
 
 const PLACEHOLDER_REASON = 'it is a distributor placeholder, not a real label (five or more digits, then "Records")';
 
+/** The name is quoted for a shell: `$` and backticks in it must not be expanded. */
 function howToAllow(name: string): string {
-  return `If it is a real label, rerun with --allow-label "${name}"`;
+  return `If it is a real label, rerun with --allow-label '${name.replaceAll("'", "'\\''")}'`;
 }
 
 /** Names of the artists we have that a search for `name` finds. Throws a LookupError when the search fails. */

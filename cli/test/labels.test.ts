@@ -94,7 +94,8 @@ describe("LabelRules", () => {
     const rules = new LabelRules(["Numero"]);
     expect(rules.dropReason("Numero", ["Numero"])).toBeNull();
     expect(rules.refuseEntry("Numero", ["Numero"])).toBeNull();
-    expect(rules.dropReason("Pixel Grip", ["Pixel Grip"])).toContain('--allow-label "Pixel Grip"');
+    expect(rules.dropReason("Pixel Grip", ["Pixel Grip"])).toContain("--allow-label 'Pixel Grip'");
+    expect(rules.dropReason("D'$Angelo", ["D'$Angelo"])).toContain("--allow-label 'D'\\''$Angelo'");
   });
 
   test("never allows a placeholder, and does not offer to", () => {

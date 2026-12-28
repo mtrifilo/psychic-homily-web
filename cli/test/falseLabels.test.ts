@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
 import { processBatch } from "../src/commands/batch";
 import { submitArtists } from "../src/commands/submit-artist";
 import { runSubmitLabel, submitLabels } from "../src/commands/submit-label";
@@ -105,7 +108,7 @@ describe("label entry", () => {
     const result = await submitLabels([{ name: "Pixel Grip", city: "Chicago" }], client(), true);
     expect(result).toMatchObject({ created: 0, updated: 0, errors: 1, failedLookups: [] });
     expect(stderr).toContain('Label "Pixel Grip" refused');
-    expect(stderr).toContain('--allow-label "Pixel Grip"');
+    expect(stderr).toContain("--allow-label 'Pixel Grip'");
     expect(writes).toEqual([]);
   });
 
@@ -152,6 +155,22 @@ describe("batch", () => {
     expect(stderr).toContain("refused earlier in this run");
     expect(writes.filter((write) => write.includes("/labels"))).toEqual([]);
     expect(writes.filter((write) => write.includes("label_name"))).toEqual([]);
+    expect(stderr).toContain("across 1 batch name(s)");
+  });
+
+  test("links nothing to a false label whose entry is also invalid", async () => {
+    await processBatch([{ ...items[0], tags: "synth" }, items[1]], ENV, true);
+    expect(stderr).toContain('Label "Pixel Grip" refused');
+    expect(writes.filter((write) => write.includes("/labels") || write.includes("label_name"))).toEqual([]);
+  });
+
+  test("links no radio plays to a label whose artist search failed", async () => {
+    artistSearchFails = true;
+    const venue = { entity_type: "venue", name: "Room", city: "Phoenix", state: "AZ" };
+    await processBatch([items[0], venue], ENV, true);
+    expect(stderr).toContain('artist "Pixel Grip" lookup failed');
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toStartWith("POST /admin/venues ");
   });
 
   test.each([
@@ -181,5 +200,63 @@ describe("batch", () => {
     expect(stderr).not.toContain("left off");
     expect(writes).toContain('POST /admin/labels/9/artists {"artist_id":900}');
     expect(writes).toContain('POST /admin/labels/9/releases {"release_id":900}');
+  });
+});
+
+describe("--allow-label on the command line", () => {
+  /** Dry-run `ph` against a server where every searched name is an artist. */
+  async function ph(args: (dir: string) => string[]): Promise<string> {
+    const server = Bun.serve({
+      port: 0,
+      fetch: (request) => {
+        const url = new URL(request.url);
+        const name = url.searchParams.get("q");
+        return Response.json(url.pathname === "/artists/search" ? { artists: [{ id: 1, name, slug: "x" }] } : {});
+      },
+    });
+    const dir = await mkdtemp(join(tmpdir(), "ph-false-labels-"));
+    try {
+      const config = {
+        environments: { fake: { url: `http://127.0.0.1:${server.port}`, token: "phk_test" } },
+        default_environment: "fake",
+      };
+      await writeFile(join(dir, "config.json"), JSON.stringify(config), { mode: 0o600 });
+      const items = ["One", "Two", "Three"].map((name) => ({ entity_type: "label", name }));
+      await writeFile(join(dir, "batch.json"), JSON.stringify(items));
+      const proc = Bun.spawn(["bun", "run", join(import.meta.dir, "..", "src", "entry.ts"), ...args(dir)], {
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "pipe",
+        env: { ...process.env, PH_CONFIG_PATH: dir },
+      });
+      const output = await new Response(proc.stderr as ReadableStream).text();
+      await proc.exited;
+      return output;
+    } finally {
+      server.stop(true);
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+  const allow = ["--allow-label", "One", "--allow-label", "Two"];
+  const release = JSON.stringify({ title: "Album", artists: ["One", "Three"], labels: ["One", "Three"] });
+
+  test.each([
+    ["batch", (dir: string) => ["batch", join(dir, "batch.json"), ...allow]],
+    ["submit label", () => ["submit", "label", '[{"name":"One"},{"name":"Two"},{"name":"Three"}]', ...allow]],
+  ])("ph %s accepts each allowed label and still refuses another", async (_command: string, args: (dir: string) => string[]) => {
+    const output = await ph(args);
+    expect(output).toContain("CREATE: One");
+    expect(output).toContain("CREATE: Two");
+    expect(output).toContain('Label "Three" refused');
+    expect(output).not.toContain("CREATE: Three");
+  });
+
+  test.each([
+    ["release", release],
+    ["artist", '[{"name":"One","label":"One"},{"name":"Three","label":"Three"}]'],
+  ])("ph submit %s keeps the allowed label only", async (type: string, json: string) => {
+    const output = await ph(() => ["submit", type, json, ...allow]);
+    expect(output).toContain('Label "Three" left off');
+    expect(output).not.toContain('Label "One" left off');
   });
 });

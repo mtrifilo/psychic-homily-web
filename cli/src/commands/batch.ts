@@ -221,14 +221,16 @@ export async function processBatch(
     display.warn("Dry run. Use --confirm to execute.");
   } else if (result.totalCreated > 0 || result.totalUpdated > 0) {
     try {
-      const { artistNames, labelNames } = batchRematchNames(items.filter((_, index) => !invalidIndices.has(index)));
+      const names = batchRematchNames(items.filter((_, index) => !invalidIndices.has(index)));
+      const { artistNames } = names;
+      // Plays must not be linked to a label this run refused or could not check.
+      const labelNames = names.labelNames.filter((name) => !labelRules.wasRefused(name) && !failed.has("label", name));
       const artistResult =
         artistNames.length > 0
           ? await rematchRadioPlaysChunked(client, { artistNames })
           : { namesProcessed: 0, total: 0, matched: 0, unmatched: 0 };
       const labelResults = [];
-      // Plays must not be linked to a label this run refused.
-      for (const labelName of labelNames.filter((name) => !labelRules.wasRefused(name))) {
+      for (const labelName of labelNames) {
         labelResults.push(await rematchRadioPlays(client, { labelName }));
       }
       const labelAgg = aggregateRematchResults(labelResults);
