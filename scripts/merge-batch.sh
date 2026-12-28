@@ -3,8 +3,11 @@
 #
 # Merge ready pull requests into main as one batch.
 #
-#   scripts/merge-batch.sh [--dry-run | --fixes-main] <pr> [<pr> ...]
+#   scripts/merge-batch.sh [--dry-run | --fixes-main] <pr>[@<sha>] [...]
 #
+#   @<sha>        the head that was reviewed, 7 characters or more. A PR that has
+#                 moved on since is left out. Without it, whatever head the PR
+#                 has when the batch starts goes in
 #   --dry-run     report which PRs would go in, and change nothing
 #   --fixes-main  merge while main is red; takes exactly one PR, the one that
 #                 fixes or reverts what broke it
@@ -17,10 +20,11 @@
 #
 # A PR is left out, with the reason, unless it is open, not a draft, from a
 # branch of this repository, based on main, has an "## Adversarial review"
-# section, has every required check passed with no other check failed, and
-# merges without a conflict. One that carries commits of another open PR (a
-# stacked PR) is left out unless that PR is in the batch before it: merging it
-# would merge the other one too. The rest go on.
+# section, has every required check passed with no other check failed or still
+# running, and merges without a conflict. One that carries commits of another
+# open PR (a stacked PR) is left out unless that PR is in the batch before it:
+# merging it would merge the other one too. This goes by commits, so a parent
+# that was rebased after the child branched off is not recognised. The rest go on.
 #
 # The commits are made with git merge-tree and commit-tree, so no PR's files
 # are checked out and none of its code or hooks runs here. PR titles and branch
@@ -37,8 +41,10 @@
 # branch, has unsaved edits to tracked files, or has a file where main adds one.
 #
 # Exit 0: merged, or the dry run is done (a PR can still have been left out:
-# read the lines). 1: nothing was merged; the reason is printed. Takes 2 to 15
-# minutes plus any wait for another batch.
+# read the lines). 1: nothing was merged; the reason is printed. 2: origin stopped
+# answering during the merge, so look at the batch PR before anything else. Takes
+# 2 to 15 minutes plus any wait for another batch. A stop signal ends the run
+# cleanly until the merge begins, and is ignored from then on.
 #
 # Self-test: bash scripts/merge-batch_test.sh (macOS only, as lockf is).
 
@@ -55,7 +61,7 @@ die() {
 }
 
 usage() {
-  echo "usage: scripts/merge-batch.sh [--dry-run | --fixes-main] <pr> [<pr> ...]"
+  echo "usage: scripts/merge-batch.sh [--dry-run | --fixes-main] <pr>[@<reviewed sha>] [...]"
   exit 1
 }
 
@@ -70,8 +76,8 @@ case "${1:-}" in
   --fixes-main) FIXES_MAIN=1; shift ;;
 esac
 [ $# -gt 0 ] || usage
-for pr in "$@"; do
-  [[ "$pr" =~ ^[1-9][0-9]*$ ]] || usage
+for arg in "$@"; do
+  [[ "$arg" =~ ^[1-9][0-9]*(@[0-9a-f]{7,40})?$ ]] || usage
 done
 if [ "$FIXES_MAIN" -eq 1 ] && [ $# -ne 1 ]; then
   die "--fixes-main takes exactly one PR: the one that fixes main"
@@ -98,19 +104,23 @@ EMPTY_TREE="$(git hash-object -t tree /dev/null)"
 # main too. A cancelled run in which no job ran a step was replaced by a newer
 # push and is no verdict, so the next older run is read; with no newer run,
 # main's tip is untested. A cancelled run that did start was stopped by a time
-# limit or a person, and counts as red.
+# limit or a person, and counts as red. A run that is being run again had its
+# verdict withdrawn, so it is waited for, not skipped.
 main_state() {
-  local rows id status conclusion started newer=0
+  local rows id status conclusion attempt started newer=0
   rows="$(gh run list --branch main --event push --workflow CI --limit 30 \
-    --json databaseId,status,conclusion --jq '.[]|"\(.databaseId)\t\(.status)\t\(.conclusion)"')" \
+    --json databaseId,status,conclusion,attempt \
+    --jq '.[]|[.databaseId,.status,(.conclusion|if .=="" or .==null then "none" else . end),.attempt]|@tsv')" \
     || { echo "unknown: GitHub did not list its CI runs"; return 0; }
-  while IFS=$'\t' read -r id status conclusion; do
+  while IFS=$'\t' read -r id status conclusion attempt; do
     if [ "$status" = completed ]; then
       if [ "$conclusion" = success ]; then echo green; return 0; fi
       if [ "$conclusion" != cancelled ]; then echo "red: CI run $id ended as $conclusion"; return 0; fi
-      started="$(gh run view "$id" --json jobs --jq '[.jobs[]|select((.steps|length)>0)]|length')" || started=unknown
+      started="$(gh run view "$id" --json jobs --jq '[.jobs[]|select((.steps|length)>0)]|length')" || { echo "unknown: GitHub did not show CI run $id"; return 0; }
       if [ "$started" != 0 ]; then echo "red: CI run $id was cancelled after it had started"; return 0; fi
       if [ "$newer" -eq 0 ]; then echo "untested: its newest CI run, $id, was cancelled before it started"; return 0; fi
+    elif [ "$attempt" -gt 1 ]; then
+      echo "untested: CI run $id is being run again"; return 0
     fi
     newer=1
   done <<<"$rows"
@@ -133,8 +143,9 @@ check_problem() {
   failed="$(awk -F'\t' '$1=="fail"||$1=="cancel"{print $2}' <<<"$rows" | paste -sd, -)"
   if [ -n "$failed" ]; then echo "failed: $failed"; return 0; fi
   while IFS= read -r name; do
-    grep -qxF "pass"$'\t'"$name" <<<"$rows" || missing="$missing $name;"
+    grep -qxF -e "pass"$'\t'"$name" -e "pending"$'\t'"$name" <<<"$rows" || missing="$missing $name;"
   done <<<"$REQUIRED"
+  missing="$missing$(awk -F'\t' '$1=="pending"{printf " %s;", $2}' <<<"$rows")"
   [ -z "$missing" ] || echo "waiting for:$missing"
 }
 
@@ -161,7 +172,7 @@ read_pr() {
 }
 
 if [ "$FIXES_MAIN" -eq 1 ]; then
-  echo "main is $(main_state); merging #$1 as the fix for it"
+  echo "main is $(main_state); merging #${1%%@*} as the fix for it"
 fi
 require_green_main
 
@@ -182,24 +193,21 @@ TIP="$BASE"
 IN=()
 HEADS=()
 
-in_batch() {
-  local member
-  for member in ${IN[@]+"${IN[@]}"}; do [ "$member" != "$1" ] || return 0; done
-  return 1
-}
-
 # Prints the open PR outside the batch whose commits PR $1 (head $2) carries.
-# Two PRs that share unmerged commits are stacked. The parent is the one whose
-# head the other contains; if both moved on since, the one opened first.
+# Two PRs that share a commit main and the batch do not have are stacked. The
+# parent is the one whose head the other contains; if both have moved on since,
+# the one opened first. A pair can have several merge bases, once both have
+# merged main, and any of them can be the shared commit.
 parent_outside_batch() {
-  local number head shared
+  local number head bases shared
   while IFS=$'\t' read -r number head; do
-    if [ -z "$number" ] || [ "$number" = "$1" ] || in_batch "$number"; then continue; fi
-    shared="$(git merge-base "$2" "$head" 2>/dev/null)" || continue
-    if git merge-base --is-ancestor "$shared" "$TIP"; then continue; fi
-    if [ "$shared" = "$head" ] || { [ "$shared" != "$2" ] && [ "$number" -lt "$1" ]; }; then
-      echo "$number"; return 0
-    fi
+    if [ -z "$number" ] || [ "$number" = "$1" ]; then continue; fi
+    bases="$(git merge-base --all "$2" "$head" 2>/dev/null)" || continue
+    while IFS= read -r shared; do
+      if git merge-base --is-ancestor "$shared" "$TIP" || [ "$shared" = "$2" ]; then continue; fi
+      if [ "$shared" = "$head" ] || [ "$number" -lt "$1" ]; then echo "$number"; return 0; fi
+      echo "note: #$1 and the later #$number share commits; if #$1 is built on #$number, stop this run" >&2
+    done <<<"$bases"
   done <<<"$OPEN_PRS"
 }
 
@@ -233,9 +241,16 @@ add_to_batch() {
     -m "Merge pull request #$1 from ${REPO%%/*}/$PR_BRANCH" -m "$PR_TITLE")"
 }
 
-for pr in "$@"; do
-  if in_batch "$pr"; then continue; fi
+for arg in "$@"; do
+  pr="${arg%%@*}"
+  case " ${IN[*]-} " in *" $pr "*) continue ;; esac
   read_pr "$pr"
+  if [ -z "$PROBLEM" ] && [ "$pr" != "$arg" ]; then
+    case "$PR_HEAD" in
+      "${arg#*@}"*) ;;
+      *) PROBLEM="its head is ${PR_HEAD:0:9}, not the reviewed ${arg#*@}" ;;
+    esac
+  fi
   [ -n "$PROBLEM" ] || add_to_batch "$pr"
   if [ -n "$PROBLEM" ]; then
     printf '#%s left out: %s\n' "$pr" "$PROBLEM"
@@ -243,7 +258,7 @@ for pr in "$@"; do
   fi
   IN+=("$pr")
   HEADS+=("$PR_HEAD")
-  printf '#%s in: %s\n' "$pr" "$PR_TITLE"
+  printf '#%s in at %s: %s\n' "$pr" "${PR_HEAD:0:9}" "$PR_TITLE"
 done
 [ ${#IN[@]} -gt 0 ] || die "nothing to merge"
 if [ "$DRY" -eq 1 ]; then
@@ -266,12 +281,12 @@ BATCH_PR=""
 MERGED=0
 WHY_STOPPED="the run was stopped"
 
-batch_state() { gh pr view "$BATCH_PR" --json state --jq .state 2>/dev/null || true; }
+pr_state() { gh pr view "$1" --json state --jq .state 2>/dev/null || true; }
 
 cleanup() {
   [ "$MERGED" -eq 0 ] || return 0
   if [ -n "$BATCH_PR" ]; then
-    if [ "$(batch_state)" = MERGED ]; then
+    if [ "$(pr_state "$BATCH_PR")" = MERGED ]; then
       echo "batch #$BATCH_PR did merge; the run stopped after it"
       return 0
     fi
@@ -329,27 +344,57 @@ for i in "${!IN[@]}"; do
   [ "$PR_HEAD" = "${HEADS[$i]}" ] || die "#${IN[$i]} got new commits during the checks"
 done
 require_green_main
-[ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$BASE" ] \
-  || die "main moved during the checks, run it again"
 
-# GitHub can take a few seconds to count the last check.
+# Sets OUTCOME from main itself, not from what GitHub says about the PR, which
+# can fail to load: "waiting" (main is where the batch started), "merged",
+# "moved" (something else landed) or "unknown" (origin did not answer).
+read_outcome() {
+  OUTCOME=unknown
+  MAIN_NOW="$(git ls-remote origin refs/heads/main | cut -f1)" || return 0
+  [ -n "$MAIN_NOW" ] || return 0
+  if [ "$MAIN_NOW" = "$BASE" ]; then OUTCOME=waiting; return 0; fi
+  git fetch -q --no-write-fetch-head origin refs/heads/main || return 0
+  if git merge-base --is-ancestor "$TIP" "$MAIN_NOW"; then OUTCOME=merged; else OUTCOME=moved; fi
+}
+
+# GitHub can take a few seconds to count the last check, so a refusal is tried
+# again. Main is read before every try: the merge pins the batch's head only,
+# and a merge onto a main that moved would land a combination nobody checked.
+trap '' HUP INT TERM
+MERGE_ERROR=""
+read_outcome
 for _ in 1 2 3 4 5 6; do
-  gh pr merge "$BATCH_PR" --merge --match-head-commit "$TIP" >/dev/null 2>&1 || true
+  if [ "$OUTCOME" = waiting ]; then
+    MERGE_ERROR="$(gh pr merge "$BATCH_PR" --merge --match-head-commit "$TIP" 2>&1 >/dev/null | tr '\n' ' ')" || true
+    read_outcome
+  fi
+  case "$OUTCOME" in merged|moved) break ;; esac
   sleep 5
-  if [ "$(batch_state)" = MERGED ]; then MERGED=1; break; fi
+  read_outcome
 done
-[ "$MERGED" -eq 1 ] || die "GitHub did not merge batch #$BATCH_PR"
+case "$OUTCOME" in
+  merged) MERGED=1 ;;
+  moved) die "main moved during the checks, run it again" ;;
+  waiting) die "GitHub did not merge batch #$BATCH_PR: ${MERGE_ERROR:-no reason given}" ;;
+  *)
+    trap - EXIT
+    echo "origin does not answer, so batch #$BATCH_PR may or may not have merged: look at it"
+    exit 2 ;;
+esac
 
 # From here on main has the batch, so nothing below may fail the run.
 set +e
-trap - HUP INT TERM
-MERGE_SHA="$(gh pr view "$BATCH_PR" --json mergeCommit --jq .mergeCommit.oid)"
-echo "MERGED batch #$BATCH_PR as $MERGE_SHA"
+read -r MERGE_SHA MERGED_ONTO _ < <(git rev-list --first-parent --parents "$BASE..$MAIN_NOW" \
+  | awk -v tip="$TIP" '$3==tip')
+echo "MERGED batch #$BATCH_PR as ${MERGE_SHA:=$MAIN_NOW}"
+if [ "$MERGED_ONTO" != "$BASE" ]; then
+  echo "WARNING: main moved in the moment of the merge, so this combination was never checked; main's CI decides"
+fi
 
 for pr in "${IN[@]}"; do
   state=""
   for _ in 1 2 3 4 5 6; do
-    state="$(gh pr view "$pr" --json state --jq .state)"
+    state="$(pr_state "$pr")"
     [ "$state" != MERGED ] || break
     sleep 5
   done

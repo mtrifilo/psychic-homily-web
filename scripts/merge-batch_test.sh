@@ -5,7 +5,8 @@
 # bare "origin" in a temp dir, a copy of the script inside that clone, a stub
 # `gh` whose pull requests are JSON files, and a stub `sleep` that returns at
 # once. Pushes land in the bare "origin", never on a network. A case can change
-# the world at the first poll, which is how a PR "moves during the checks".
+# the world at the first poll, which is how a PR "moves during the checks", and
+# just before or after GitHub merges.
 #
 # Run by hand after changing the script; no CI job runs it:
 #   bash scripts/merge-batch_test.sh
@@ -48,6 +49,7 @@ cat >"$STUB_BIN/gh" <<'STUB'
 set -uo pipefail
 S="$GH_STATE"
 printf '%s\n' "$*" >>"$S/calls"
+[ ! -e "$S/down" ] || exit 1
 filter=. ; args=("$@")
 for i in "${!args[@]}"; do
   [ "${args[$i]}" != --jq ] || filter="${args[$((i + 1))]}"
@@ -78,6 +80,7 @@ case "$1 $2" in
     echo "https://github.com/example/fixture/pull/900" ;;
   "pr close") set_pr "$3" '.state="CLOSED"' ;;
   "pr merge")
+    [ ! -e "$S/before-merge" ] || bash "$S/before-merge"
     if [ -e "$S/refuse-merge" ]; then echo "not mergeable" >&2; exit 1; fi
     head="$(jq -r .headRefOid "$S/pr-$3.json")"
     [ "$(value --match-head-commit)" = "$head" ] || exit 1
@@ -90,7 +93,8 @@ case "$1 $2" in
       if git -C "$REMOTE" merge-base --is-ancestor "$(jq -r .headRefOid "$f")" "$sha" 2>/dev/null; then
         set_pr "$n" ".state=\"MERGED\"|.mergeCommit={oid:\"$sha\"}"
       fi
-    done ;;
+    done
+    [ ! -e "$S/after-merge" ] || bash "$S/after-merge" ;;
   *) echo "stub gh: unexpected call: $*" >&2; exit 9 ;;
 esac
 STUB
@@ -125,12 +129,12 @@ begin() {
 green() { echo '[{"name":"Lint","bucket":"pass"},{"name":"Build","bucket":"pass"},{"name":"Long suite","bucket":"skipping"}]'; }
 
 main_runs() {
-  # main_runs <status>/<conclusion>[/started] ...: main's CI runs, newest first
+  # main_runs <status>/<conclusion>[/started|/again] ...: main's CI runs, newest first
   local run id=100 status conclusion started
   for run in "$@"; do
     IFS=/ read -r status conclusion started <<<"$run"
     jq -n --argjson id "$id" --arg s "$status" --arg c "$conclusion" --arg started "$started" \
-      '{databaseId:$id,status:$s,conclusion:$c,steps:(if $started=="" then [] else [1] end)}'
+      '{databaseId:$id,status:$s,conclusion:$c,attempt:(if $started=="again" then 2 else 1 end),steps:(if $started=="" then [] else [1] end)}'
     id=$((id - 1))
   done | jq -s . >"$GH_STATE/runs.json"
 }
@@ -207,7 +211,7 @@ expect_nothing_merged
 [ ! -e "$GH_STATE/pr-900.json" ] || fail "a dry run opened a PR"
 
 begin "PRs that may not merge are left out, each with its reason"
-for n in 11 12 13 14 15 16 17 18; do make_pr "$n"; done
+for n in 11 12 13 14 15 16 17 18 19; do make_pr "$n"; done
 edit_pr 11 '.isDraft=true'
 edit_pr 12 '.isCrossRepository=true'
 edit_pr 13 '.baseRefName="b11"'
@@ -215,7 +219,8 @@ edit_pr 14 '.body="see ## Adversarial review"'
 edit_pr 15 '.title="tidy [skip ci]"'
 echo '[{"name":"Lint","bucket":"pass"},{"name":"Build","bucket":"pending"}]' >"$GH_STATE/checks-16.json"
 echo '[{"name":"Lint","bucket":"pass"},{"name":"Build","bucket":"pass"},{"name":"Extra","bucket":"fail"}]' >"$GH_STATE/checks-17.json"
-run 11 12 13 14 15 16 17 18 99
+echo '[{"name":"Lint","bucket":"pass"},{"name":"Build","bucket":"pass"},{"name":"Preview","bucket":"pending"}]' >"$GH_STATE/checks-19.json"
+run 11 12 13 14 15 16 17 18 19 99
 expect_status 0
 expect_output "#11 left out: it is a draft"
 expect_output "#12 left out: it comes from a fork"
@@ -223,6 +228,7 @@ expect_output "#13 left out: its base is b11, not main"
 expect_output '#14 left out: no "## Adversarial review" section'
 expect_output "#15 left out: its title has a marker that skips CI"
 expect_output "#16 left out: waiting for: Build;"
+expect_output "#19 left out: waiting for: Preview;"
 expect_output "#17 left out: failed: Extra"
 expect_output "#99 left out: GitHub did not return it"
 expect_in_main 18
@@ -260,8 +266,41 @@ record_pr 11 b11
 run --dry-run 12
 expect_output "#12 left out: it is stacked on open #11"
 run --dry-run 11 12
-expect_output "#11 in:"
+expect_output "#11 in at"
 expect_no_output "#12 left out: it is stacked"
+
+for draft in 11 12; do
+  begin "a child is recognised after both it and its parent merged main (parent #$draft)"
+  child=$((23 - draft))
+  make_pr "$draft"
+  make_pr "$child" "f$child.txt" x "b$draft"
+  make_pr 13
+  for step in "b$draft" main "b$child"; do
+    g checkout -q "$step"
+    if [ "$step" = "b$draft" ]; then echo more >"$WORK/more.txt"; g add more.txt; g commit -m "review fix"; fi
+    if [ "$step" = main ]; then g merge -q --no-ff -m "main moves" b13; g push origin main; fi
+  done
+  g checkout -q "b$draft"; g merge -q --no-ff -m "Merge main" main
+  g checkout -q "b$child"; g merge -q --no-ff -m "Merge main" main
+  g checkout -q main
+  record_pr "$draft" "b$draft"
+  record_pr "$child" "b$child"
+  run --dry-run "$child"
+  if [ "$draft" -eq 11 ]; then
+    expect_output "#12 left out: it is stacked on open #11"
+  else
+    expect_output "note: #11 and the later #12 share commits"
+  fi
+done
+
+begin "a PR that moved on since its review is left out"
+make_pr 11
+make_pr 12
+run 11@0123456 "12@$(git -C "$WORK" rev-parse --short=9 b12)"
+expect_status 0
+expect_output "not the reviewed 0123456"
+expect_not_in_main 11
+expect_in_main 12
 
 begin "a conflict leaves out the later PR and names the file"
 make_pr 11 shared.txt a
@@ -294,6 +333,13 @@ make_pr 11
 main_runs in_progress/ completed/cancelled completed/success
 run 11
 expect_status 0
+
+begin "a red run on main that is being run again is not skipped"
+make_pr 11
+main_runs in_progress//again completed/success
+run 11
+expect_status 1
+expect_output "main is untested: CI run 100 is being run again"
 
 begin "a run on main cancelled after it started is red"
 make_pr 11
@@ -381,8 +427,57 @@ make_pr 11
 : >"$GH_STATE/refuse-merge"
 run 11
 expect_status 1
-expect_output "GitHub did not merge batch #900"
+expect_output "GitHub did not merge batch #900: not mergeable"
 expect_nothing_merged
+
+begin "main moving between two tries to merge stops the batch"
+make_pr 11
+make_pr 12
+: >"$GH_STATE/refuse-merge"
+cat >"$GH_STATE/before-merge" <<EOF
+git -C "$REMOTE" update-ref refs/heads/main refs/heads/b12
+EOF
+run 11
+expect_status 1
+expect_output "main moved during the checks"
+expect_not_in_main 11
+[ "$(grep -c '^pr merge' "$GH_STATE/calls")" -eq 1 ] || fail "it tried to merge onto a main that had moved"
+
+begin "main moving in the moment of the merge is reported"
+make_pr 11
+make_pr 12
+cat >"$GH_STATE/before-merge" <<EOF
+git -C "$REMOTE" update-ref refs/heads/main refs/heads/b12
+EOF
+run 11
+expect_status 0
+expect_output "WARNING: main moved in the moment of the merge"
+
+begin "GitHub failing after the merge does not make it look failed"
+make_pr 11
+echo ": >\"$GH_STATE/down\"" >"$GH_STATE/after-merge"
+run 11
+expect_status 0
+expect_output "MERGED batch #900 as $(remote_main)"
+expect_no_output WARNING
+expect_output "#11 is in main, but GitHub still shows it as unknown"
+[ "$(git -C "$WORK" rev-parse main)" = "$(remote_main)" ] || fail "the main checkout was not brought up to date"
+
+begin "a stop signal after the merge does not cut the run short"
+make_pr 11
+echo "pkill -TERM -f \"$WORK/scripts/merge-batch.sh\"" >"$GH_STATE/after-merge"
+run 11
+expect_status 0
+expect_output "#11 merged"
+[ "$(git -C "$WORK" rev-parse main)" = "$(remote_main)" ] || fail "the main checkout was not brought up to date"
+
+begin "origin going away during the merge is neither a success nor a failure"
+make_pr 11
+echo "mv \"$REMOTE\" \"$REMOTE.gone\"" >"$GH_STATE/after-merge"
+run 11
+expect_status 2
+expect_output "batch #900 may or may not have merged"
+if grep -q '^pr close' "$GH_STATE/calls"; then fail "it closed a batch that may have merged"; fi
 
 begin "a stopped run cleans up after itself"
 make_pr 11
@@ -412,7 +507,7 @@ run 11
 expect_status 0
 [ -z "$(find "$ROOT" -name pwned)" ] || fail "text from a PR was run"
 # shellcheck disable=SC2016
-expect_output '#11 in: `touch pwned` $(touch pwned) [31m; touch pwned'
+expect_output ': `touch pwned` $(touch pwned) [31m; touch pwned'
 
 begin "a second batch waits for the lock"
 make_pr 11
@@ -470,7 +565,7 @@ for kind in untracked ignored; do
 done
 
 begin "bad arguments are refused"
-for bad in "" "abc" "11;ls" "--fixes-main"; do
+for bad in "" "abc" "11;ls" "11@" "11@xyz" "--fixes-main"; do
   # shellcheck disable=SC2086  # an empty case means no argument
   run $bad
   expect_status 1
