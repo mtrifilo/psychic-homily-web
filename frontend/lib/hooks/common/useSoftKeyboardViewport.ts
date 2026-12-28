@@ -14,7 +14,11 @@ import { useSyncExternalStore } from 'react'
 export const SOFT_KEYBOARD_VIEWPORT_QUERY =
   '(max-width: 767px), (pointer: coarse)'
 
-function getSnapshot(): boolean {
+/**
+ * The live answer, for an event handler that may run before the hook below has
+ * replaced its server value.
+ */
+export function isSoftKeyboardViewport(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return false
   }
@@ -46,5 +50,9 @@ function subscribe(onChange: () => void): () => void {
  * either way, so nothing around it moves when the client value lands.
  */
 export function useSoftKeyboardViewport(): boolean {
-  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
+  return useSyncExternalStore(
+    subscribe,
+    isSoftKeyboardViewport,
+    getServerSnapshot
+  )
 }

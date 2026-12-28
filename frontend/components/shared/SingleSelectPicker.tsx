@@ -37,7 +37,10 @@ import {
   KEYBOARD_VISIBLE_HEIGHT_VAR,
   usePinAboveSoftKeyboard,
 } from '@/lib/hooks/common/usePinAboveSoftKeyboard'
-import { useSoftKeyboardViewport } from '@/lib/hooks/common/useSoftKeyboardViewport'
+import {
+  isSoftKeyboardViewport,
+  useSoftKeyboardViewport,
+} from '@/lib/hooks/common/useSoftKeyboardViewport'
 import { replayOnHydrate } from '@/lib/hydration/clickReplay'
 import { cn } from '@/lib/utils'
 
@@ -197,18 +200,45 @@ function PickerCommandList({
   listRef,
 }: ListProps & { listRef: RefObject<HTMLDivElement | null> }) {
   const search = useOptionSearch(options, noChoiceLabel, noun)
+  // Scrolled into view on mount by the command primitive.
+  const [highlighted, setHighlighted] = useState(itemValue(value))
+  const searchErasedRef = useRef(false)
+
+  const changeQuery = (next: string) => {
+    // A leading space searches for nothing, yet would move the highlight.
+    const query = next.trimStart()
+    searchErasedRef.current = query === '' && search.query !== ''
+    search.setQuery(query)
+  }
+
+  // The primitive highlights the first row after every change of the query.
+  // Once the query is erased that row is the "no choice" one, and Enter would
+  // clear the choice, so the highlight goes back to the current choice instead.
+  const changeHighlight = (next: string) => {
+    if (!searchErasedRef.current) {
+      setHighlighted(next)
+      return
+    }
+    searchErasedRef.current = false
+    setHighlighted(itemValue(value))
+    requestAnimationFrame(() =>
+      listRef.current
+        ?.querySelector('[aria-current="true"]')
+        ?.scrollIntoView({ block: 'nearest' })
+    )
+  }
 
   return (
-    // The default value is highlighted and scrolled into view on mount.
     <Command
       label={search.placeholder}
       shouldFilter={false}
-      defaultValue={itemValue(value)}
+      value={highlighted}
+      onValueChange={changeHighlight}
     >
       {search.hasSearch && (
         <CommandInput
           value={search.query}
-          onValueChange={search.setQuery}
+          onValueChange={changeQuery}
           placeholder={search.placeholder}
         />
       )}
@@ -441,16 +471,22 @@ export function SingleSelectPicker({
   const commandListRef = useRef<HTMLDivElement | null>(null)
 
   // Crossing the breakpoint swaps which layout exists; an open one closes
-  // rather than reappearing as the other.
+  // rather than reappearing as the other. `openedAsSheet` tells that apart from
+  // hydration, where a replayed click opens the picker while `opensSheet` still
+  // holds its server value.
   const [layout, setLayout] = useState(opensSheet)
+  const [openedAsSheet, setOpenedAsSheet] = useState(false)
   if (layout !== opensSheet) {
     setLayout(opensSheet)
-    setOpen(false)
+    if (openedAsSheet !== opensSheet) setOpen(false)
   }
 
   const handleOpenChange = (next: boolean) => {
     if (next && disabled) return
-    if (next) setOpenSeq(seq => seq + 1)
+    if (next) {
+      setOpenSeq(seq => seq + 1)
+      setOpenedAsSheet(isSoftKeyboardViewport())
+    }
     setOpen(next)
   }
 

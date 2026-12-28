@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { renderToString } from 'react-dom/server'
+import { render } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { renderWithProviders, screen, waitFor, within } from '@/test/utils'
@@ -106,6 +108,20 @@ describe('SingleSelectPicker popover', () => {
     expect(trigger()).toHaveFocus()
   })
 
+  it('puts the highlight back on the current choice when the search is erased', async () => {
+    const onChange = vi.fn()
+    const { user } = await open({ initial: 'kiwi', onChange })
+
+    await user.keyboard('ap{Backspace}{Backspace}')
+    expect(screen.getAllByRole('option')[0]).toHaveTextContent('Any fruit')
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Kiwi')
+
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Lemon')
+    await user.keyboard('{ArrowUp}{Enter}')
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('finds accented names from unaccented text', async () => {
     const { user } = await open()
     await user.keyboard('acai')
@@ -195,6 +211,32 @@ describe('SingleSelectPicker sheet', () => {
     await user.click(sheet.getByRole('button', { name: 'Clear search' }))
     expect(field).toHaveFocus()
     expect(sheet.getByRole('button', { name: 'Any fruit' })).toBeInTheDocument()
+  })
+
+  it('opens from a tap made before hydration', async () => {
+    mockPhone()
+    const container = document.createElement('div')
+    document.body.append(container)
+    container.innerHTML = renderToString(<Harness />)
+    const button = container.querySelector('button')!
+    window.__phClickReplay = {
+      buffer: new WeakMap([
+        [
+          button,
+          {
+            target: button,
+            time: performance.now(),
+            events: [{ type: 'click', pointer: false, init: { bubbles: true } }],
+          },
+        ],
+      ]),
+      stop: () => {},
+    }
+
+    render(<Harness />, { container, hydrate: true })
+    expect(await screen.findByRole('dialog', { name: 'Pick a fruit' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument()
+    delete window.__phClickReplay
   })
 
   it('has no search field at 12 options', async () => {
