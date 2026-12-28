@@ -78,9 +78,11 @@ export function SeriesHistory({ seriesSlug, editions, enabled = true }: SeriesHi
             className="flex flex-col items-center p-3 rounded-lg border border-border/50 bg-card hover:bg-muted/50 transition-colors min-w-[80px]"
           >
             <span className="text-lg font-bold">{edition.year}</span>
-            {edition.artist_count > 0 && (
+            {(edition.cancelled || edition.artist_count > 0) && (
               <span className="text-xs text-muted-foreground">
-                {edition.artist_count} artists
+                {edition.cancelled
+                  ? 'cancelled'
+                  : `${edition.artist_count} artists`}
               </span>
             )}
           </Link>

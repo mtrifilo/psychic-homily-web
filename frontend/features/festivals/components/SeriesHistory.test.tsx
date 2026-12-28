@@ -98,7 +98,7 @@ describe('SeriesHistory', () => {
       />
     )
     expect(screen.getByText('2024 newcomers (1)')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /2025/ })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /2025/ })).toHaveTextContent('2025cancelled')
   })
 
   it('states no figures when there was nothing to compare', () => {
