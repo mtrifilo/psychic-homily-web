@@ -10,6 +10,27 @@ import (
 
 func TestParameterEnumTagsMatchAcceptedValues(t *testing.T) {
 	testhelpers.AssertEnumTag(t, ListTagsRequest{}, "EntityType", catalogm.TagEntityTypes)
+	testhelpers.AssertEnumTag(t, ListTagEntitiesRequest{}, "EntityType", catalogm.TagEntityTypes)
+	testhelpers.AssertEnumTag(t, ListEntityTagsRequest{}, "EntityType", catalogm.TagEntityTypes)
+	testhelpers.AssertEnumTag(t, ListLabelsRequest{}, "Status", []string{
+		string(catalogm.LabelStatusActive),
+		string(catalogm.LabelStatusInactive),
+		string(catalogm.LabelStatusDefunct),
+	})
+	testhelpers.AssertEnumTag(t, ListFestivalsRequest{}, "Status", []string{
+		string(catalogm.FestivalStatusAnnounced),
+		string(catalogm.FestivalStatusConfirmed),
+		string(catalogm.FestivalStatusCancelled),
+		string(catalogm.FestivalStatusCompleted),
+	})
+	testhelpers.AssertEnumTag(t, GetRelatedArtistsRequest{}, "Type", []string{
+		catalogm.RelationshipTypeSimilar,
+		catalogm.RelationshipTypeSharedBills,
+		catalogm.RelationshipTypeSharedLabel,
+		catalogm.RelationshipTypeSideProject,
+		catalogm.RelationshipTypeMemberOf,
+		catalogm.RelationshipTypeRadioCooccurrence,
+	})
 	testhelpers.AssertEnumTag(t, GetChartEntityRankRequest{}, "EntityType", []string{
 		string(contracts.ChartRankEntityShow),
 		string(contracts.ChartRankEntityArtist),

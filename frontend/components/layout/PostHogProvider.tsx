@@ -3,6 +3,7 @@
 import { Suspense, useEffect } from 'react'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { useCookieConsent } from '@/lib/context/CookieConsentContext'
+import { isInternalTraffic } from '@/lib/analytics/internalTraffic'
 import {
   enableAnalytics,
   disableAnalytics,
@@ -35,10 +36,12 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
   // Lazy-load + opt in only once analytics consent is granted; opt out
   // otherwise. posthog-js is never fetched for visitors who don't consent
   // (PSY-1091 — keeps it off the eager critical path). enableAnalytics is
-  // idempotent, so re-running on every consent-sync render is safe.
+  // idempotent, so re-running on every consent-sync render is safe. Internal
+  // traffic takes the no-consent path. `InternalTrafficAnalytics` is a child,
+  // so its effect has already applied a `?internal=1` in this page's URL.
   useEffect(() => {
     if (!isLoaded) return
-    if (canUseAnalytics) {
+    if (canUseAnalytics && !isInternalTraffic()) {
       void enableAnalytics()
     } else {
       disableAnalytics()

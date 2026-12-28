@@ -9,18 +9,19 @@ import {
 import { pageviewWithinDailyCap } from '@/lib/analytics/pageviewDailyCap'
 
 /**
- * Vercel Web Analytics with an opt-in "internal traffic" suppressor (PSY-1546).
+ * Vercel Web Analytics without internal traffic (PSY-1546).
  *
- * Vercel Analytics is cookieless and has no identity concept, so it cannot
- * exclude the maintainer's own visits by account the way PostHog can (which
- * filters on the `is_admin` person property). Without this, every development
- * and smoke-test visit inflates the production numbers — which matters most
- * right now, when real traffic is small enough to be drowned out by it.
+ * Internal traffic is a browser marked as the maintainer's own, or one a
+ * program drives (`navigator.webdriver`): see `isInternalTraffic`. It is left
+ * out here, of Speed Insights, of PostHog and of the visitor action counts.
+ * Real traffic is small enough that development and smoke-test visits would
+ * drown it, and Vercel's tools have no account to filter by.
  *
- * A browser marks itself internal by loading any page with `?internal=1`
- * (`?internal=0` clears it). The choice persists in localStorage, so it is
- * per-browser-profile and must be set once on each device — deliberately
- * cheap to toggle, since devtools access isn't always convenient.
+ * A browser marks itself by loading any page with `?internal=1`; `?internal=0`
+ * clears the mark and does not bring an automated browser back in. The mark
+ * persists in localStorage, so it is per browser profile and must be set once
+ * on each device. PostHog reads it once per page load, so a tab already open
+ * must be reloaded.
  *
  * Fails OPEN: if the flag can't be read (private mode, storage disabled, a
  * throwing localStorage), events are sent. Under-reporting real visitors is a

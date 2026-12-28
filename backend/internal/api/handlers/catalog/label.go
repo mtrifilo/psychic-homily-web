@@ -68,7 +68,7 @@ func (h *LabelHandler) SearchLabelsHandler(ctx context.Context, req *SearchLabel
 
 // ListLabelsRequest represents the request for listing labels
 type ListLabelsRequest struct {
-	Status   string `query:"status" required:"false" doc:"Filter by status (active, inactive, defunct)" example:"active"`
+	Status   string `query:"status" required:"false" enum:"active,inactive,defunct" doc:"Filter by status (active, inactive, defunct)" example:"active"`
 	City     string `query:"city" required:"false" doc:"Filter by city" example:"Phoenix"`
 	State    string `query:"state" required:"false" doc:"Filter by state" example:"AZ"`
 	Tags     string `query:"tags" required:"false" doc:"Comma-separated tag slugs. Multi-tag filter (PSY-309): AND by default; set tag_match=any for OR." example:"indie,punk"`

@@ -118,6 +118,30 @@ const ANCHOR_SECTIONS_WITHOUT_DISCUSSION = ANCHOR_SECTIONS.filter(
   section => section.id !== 'discussion',
 )
 
+/**
+ * The read-mode header: one DOM order for both sizes. Below `md` the blocks
+ * stack in that order (title, cover beside the by-line, actions, feedback,
+ * details). From `md` the grid puts the cover left, the text in the middle,
+ * the actions right and the feedback under all of it.
+ *
+ * `md`, not `sm`: at 640px the widest action rows leave the title about
+ * 230px, narrower than the phone layout gives it.
+ *
+ * The last text row is `1fr` so that when the 96px cover is taller than the
+ * text, the spare height falls below the text and not between its blocks. The
+ * text column stops at its content width, so a rule or code block in a short
+ * description does not stretch to the actions.
+ *
+ * The three text rows are counted in four places: `grid-rows` here,
+ * `row-span-3` on the cover and on the actions, and `row-start-4` on the
+ * feedback. Change them together.
+ */
+const HEADER_GRID_CLASS =
+  'grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 max-md:wrap-anywhere md:grid-cols-[auto_minmax(0,max-content)_1fr] md:grid-rows-[auto_auto_1fr] md:gap-x-4'
+
+/** At least a 44px touch target in both directions wherever the header stacks. */
+const HEADER_BUTTON_CLASS = 'max-md:min-h-11 max-md:min-w-11'
+
 export function CollectionDetail({ slug }: CollectionDetailProps) {
   const router = useRouter()
   const { user, isAuthenticated, authStatus } = useAuthContext()
@@ -366,410 +390,417 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
             onCancel={() => setIsEditing(false)}
           />
         ) : (
-          <div>
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex items-start gap-4 min-w-0">
-                {/* PSY-554: cover always renders (typed Library icon when
-                    URL is null/empty or `<img>` 404s). Same h-24 footprint
-                    in either state so the header layout doesn't shift. */}
-                <CollectionCoverImage
-                  url={collection.cover_image_url}
-                  alt={`${collection.title} cover`}
-                  className="h-24 w-24 shrink-0 rounded-lg border border-border/50 bg-muted/50"
-                  fallback={
-                    <Library
-                      className="h-10 w-10 text-muted-foreground/50"
-                      aria-hidden="true"
-                    />
-                  }
-                />
-                <div className="min-w-0">
-                <div className="flex items-center gap-3 mb-1 flex-wrap">
-                  <h1 className="text-3xl font-bold tracking-tight">
-                    {collection.title}
-                  </h1>
-                  {collection.is_featured && (
-                    <Badge variant="default" className="text-xs">
-                      <Star className="h-3 w-3 mr-0.5" />
-                      Featured
-                    </Badge>
-                  )}
-                  {collection.collaborative && (
-                    <Badge variant="secondary" className="text-xs">
-                      Collaborative
-                    </Badge>
-                  )}
-                </div>
-
-                <p className="text-sm text-muted-foreground">
-                  by{' '}
-                  <UserAttribution
-                    name={collection.creator_name}
-                    username={collection.creator_username}
-                    className="text-foreground hover:underline"
-                  />
-                </p>
-
-                {/* PSY-353: contributor badge surfaces community curation
-                    when at least 3 distinct users have added items.
-                    Threshold matches What.cd's min-3-items spirit; below
-                    it, the creator-only line above is sufficient. */}
-                {collection.contributor_count >= 3 && (
-                  <p
-                    className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground"
-                    data-testid="contributor-badge"
-                  >
-                    <Users className="h-3 w-3" aria-hidden="true" />
-                    Built by {collection.contributor_count} contributors
-                  </p>
-                )}
-
-                {/* PSY-351: inline fork attribution. Renders below the
-                    creator line when this collection was cloned. Falls back
-                    to literal copy when the source was deleted (FK is set
-                    but the snapshot is null). */}
-                {isFork && (
-                  <p
-                    className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground"
-                    data-testid="forked-from-attribution"
-                  >
-                    <GitFork className="h-3 w-3" aria-hidden="true" />
-                    {forkedFromInfo ? (
-                      <span>
-                        Forked from{' '}
-                        <Link
-                          href={`/collections/${forkedFromInfo.slug}`}
-                          className="underline-offset-2 hover:underline text-foreground/80"
-                        >
-                          {forkedFromInfo.title}
-                        </Link>{' '}
-                        by {forkedFromInfo.creator_name}
-                      </span>
-                    ) : (
-                      <span>Forked from a deleted collection</span>
-                    )}
-                  </p>
-                )}
-
-                {/* PSY-349: description rendered as markdown by the backend
-                    (goldmark + bluemonday). Always trust description_html when
-                    present; fall back to nothing rather than rendering raw
-                    description (which is markdown source, not HTML). */}
-                {collection.description_html && (
-                  <MarkdownContent
-                    html={collection.description_html}
-                    className="mt-3 text-muted-foreground"
-                    testId="collection-description"
-                  />
-                )}
-
-                {/* Stats */}
-                <div className="mt-3 flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
-                  <span className="flex items-center gap-1">
-                    <Library className="h-4 w-4" />
-                    {collection.item_count === 1
-                      ? '1 item'
-                      : `${collection.item_count} items`}
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <Users className="h-4 w-4" />
-                    {collection.subscriber_count === 1
-                      ? '1 subscriber'
-                      : `${collection.subscriber_count} subscribers`}
-                  </span>
-                  {/* PSY-351: public fork count — visible to all viewers
-                      so original collections advertise their pull. Only
-                      rendered when forks exist to avoid noise on every
-                      collection page. */}
-                  {collection.forks_count > 0 && (
-                    <span
-                      className="flex items-center gap-1"
-                      data-testid="forks-count"
-                    >
-                      <GitFork className="h-4 w-4" />
-                      {collection.forks_count === 1
-                        ? '1 fork'
-                        : `${collection.forks_count} forks`}
-                    </span>
-                  )}
-                  <span title={new Date(collection.created_at).toLocaleString()}>
-                    Created {formatRelativeTime(collection.created_at)}
-                  </span>
-                  {collection.updated_at !== collection.created_at && (
-                    <span title={new Date(collection.updated_at).toLocaleString()}>
-                      Updated {formatRelativeTime(collection.updated_at)}
-                    </span>
-                  )}
-                </div>
-
-                {/* Entity type breakdown */}
-                {items.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {Object.entries(
-                      items.reduce<Record<string, number>>((acc, item) => {
-                        acc[item.entity_type] = (acc[item.entity_type] || 0) + 1
-                        return acc
-                      }, {})
-                    ).map(([type, count]) => (
-                      <Badge key={type} variant="secondary" className="text-xs font-normal">
-                        {count} {count === 1 ? getEntityTypeLabel(type).toLowerCase() : `${getEntityTypeLabel(type).toLowerCase()}s`}
-                      </Badge>
-                    ))}
-                  </div>
-                )}
-                </div>
-              </div>
-
-              {/* Action buttons — consolidated per PSY-892 D4. Each viewer
-                  state shows 2-3 primary actions; secondary actions live in
-                  the ⋯ overflow menu:
-                  - Owner:            Like · Edit · Delete  |  ⋯ Share · Explore graph
-                  - Non-owner (auth): Like · Subscribe      |  ⋯ Share · Explore graph · Fork · Report
-                  - Logged out:       Like (sign-in prompt) |  ⋯ Share · Explore graph */}
-              <div className="flex items-center gap-2 shrink-0">
-                {/* PSY-352: Like toggle. Primary in every viewer state.
-                    Authenticated viewers toggle; anonymous viewers are routed
-                    to sign-in on click (D4 — same returnTo redirect as
-                    FollowButton / SaveButton so they land back here
-                    after signing in). Aggregate count only — privacy
-                    decision: no list of likers exposed. */}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleToggleLike}
-                  disabled={
-                    authStatus === 'pending' ||
-                    (isAuthenticated && isLikePending)
-                  }
-                  aria-pressed={isAuthenticated ? showLiked : undefined}
-                  aria-label={
-                    // The sign-in wording is a claim about the viewer; see the
-                    // AuthStatus docblock's carve-out.
-                    authStatus === 'anonymous'
-                      ? 'Sign in to like collection'
-                      : showLiked
-                        ? 'Unlike collection'
-                        : 'Like collection'
-                  }
-                  className={cn(showLiked && 'text-link')}
-                  data-testid="collection-like-button"
-                >
-                  <Heart
-                    className={cn(
-                      'h-4 w-4 mr-1.5',
-                      showLiked && 'fill-current'
-                    )}
-                  />
-                  {collection.like_count}
-                </Button>
-
-                {canSubscribe && (
-                  <Button
-                    variant={collection.is_subscribed ? 'secondary' : 'default'}
-                    size="sm"
-                    onClick={handleSubscribe}
-                    disabled={
-                      subscribeMutation.isPending ||
-                      unsubscribeMutation.isPending
-                    }
-                  >
-                    {collection.is_subscribed ? (
-                      <>
-                        <BellOff className="h-4 w-4 mr-1.5" />
-                        Unsubscribe
-                      </>
-                    ) : (
-                      <>
-                        <Bell className="h-4 w-4 mr-1.5" />
-                        Subscribe
-                      </>
-                    )}
-                  </Button>
-                )}
-
-                {/* Edit + Delete: the curator's daily actions stay primary
-                    (D4); Edit's click behavior is the inline form (D5,
-                    locked by PSY-894). */}
-                {isCreator && (
-                  <>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setIsEditing(true)}
-                    >
-                      <Pencil className="h-4 w-4 mr-1.5" />
-                      Edit
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setIsDeleteDialogOpen(true)}
-                      disabled={deleteMutation.isPending}
-                      className="text-destructive hover:text-destructive"
-                      aria-label="Delete collection"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  </>
-                )}
-
-                {/* ⋯ overflow menu (D4): Share + Explore graph for everyone;
-                    Fork + Report join for authenticated non-owners. */}
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      aria-label="More actions"
-                      data-testid="collection-overflow-trigger"
-                    >
-                      <MoreHorizontal className="h-4 w-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem
-                      onClick={handleShare}
-                      data-testid="overflow-share"
-                    >
-                      <Share2 className="h-4 w-4" />
-                      Share
-                    </DropdownMenuItem>
-                    {/* PSY-555 (was PSY-366): Explore graph toggle. Visible
-                        whenever the collection has at least one item — every
-                        entity type renders as a node in the multi-type
-                        graph. */}
-                    {hasItems && (
-                      <DropdownMenuItem
-                        onClick={toggleGraph}
-                        data-testid="overflow-explore-graph"
-                      >
-                        <Network className="h-4 w-4" />
-                        {showGraph ? 'Hide graph' : 'Explore graph'}
-                      </DropdownMenuItem>
-                    )}
-                    {/* PSY-351: Clone/fork. Visible only when caller is
-                        authenticated AND not the owner AND the source is
-                        public. */}
-                    {canClone && (
-                      <DropdownMenuItem
-                        onClick={handleClone}
-                        disabled={cloneMutation.isPending}
-                        aria-label="Fork collection"
-                        data-testid="overflow-fork"
-                      >
-                        <GitFork className="h-4 w-4" />
-                        {cloneMutation.isPending ? 'Forking...' : 'Fork'}
-                      </DropdownMenuItem>
-                    )}
-                    {/* PSY-578: report a collection. Mirrors the Report
-                        button on artist/venue/festival/show detail pages. */}
-                    {canReport && (
-                      <DropdownMenuItem
-                        onClick={() => setIsReportOpen(true)}
-                        aria-label="Report collection"
-                        data-testid="overflow-report"
-                      >
-                        <Flag className="h-4 w-4" />
-                        Report
-                      </DropdownMenuItem>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
+          <div className={HEADER_GRID_CLASS}>
+            <div className="mb-3 flex flex-wrap items-center gap-3 max-md:col-span-full md:col-start-2 md:row-start-1 md:mb-1">
+              <h1 className="text-2xl font-bold tracking-tight md:text-3xl">
+                {collection.title}
+              </h1>
+              {collection.is_featured && (
+                <Badge variant="default" className="text-xs">
+                  <Star className="h-3 w-3 mr-0.5" />
+                  Featured
+                </Badge>
+              )}
+              {collection.collaborative && (
+                <Badge variant="secondary" className="text-xs">
+                  Collaborative
+                </Badge>
+              )}
             </div>
 
-            {/*
-              PSY-609: surface failures from the header-row action buttons
-              so the user isn't left guessing why nothing happened.
-              - Subscribe / unsubscribe: sticky inline banner on 4xx.
-              - Clone (Fork): sticky inline banner on 4xx (no navigation
-                happened, so the user needs to know).
-              - Like / unlike (PSY-352): optimistic-rollback hooks; the
-                snap-back of the heart is the visual signal, the banner
-                just explains the *why* and auto-dismisses after ~3s so
-                it doesn't accrue after the user moves on. 403 renders
-                dedicated permission copy via describeCollectionMutationError.
-            */}
-            {/* PSY-894 D4: edit-save success confirmation — the form has
-                already closed and the header re-rendered with new values;
-                this banner makes the save explicit. Auto-dismisses ~3s. */}
-            {showUpdateSuccess && (
-              <MutationFeedback
-                variant="success"
-                testId="collection-update-success"
-                message="Collection updated"
-              />
-            )}
-            {/* PSY-892 D4: Share lives in the overflow menu now, so its
-                "Copied!" feedback can't render on the trigger — surface it
-                as an inline success banner instead. */}
-            {showCopied && (
-              <MutationFeedback
-                variant="success"
-                testId="share-copied"
-                message="Link copied to clipboard"
-              />
-            )}
-            {/* Fork-in-flight feedback: the overflow menu closes on click,
-                taking its "Forking..." pending label with it — surface the
-                in-flight state inline so a slow clone isn't dead air. */}
-            {cloneMutation.isPending && (
-              <p
-                className="mt-2 flex items-center gap-1.5 text-sm text-muted-foreground"
-                role="status"
-                data-testid="fork-pending"
-              >
-                <Loader2
-                  className="h-3.5 w-3.5 animate-spin"
+            {/* PSY-554: cover always renders (typed Library icon when
+                URL is null/empty or `<img>` 404s). Same footprint in either
+                state so the header layout doesn't shift. */}
+            <CollectionCoverImage
+              url={collection.cover_image_url}
+              alt={`${collection.title} cover`}
+              className="h-16 w-16 rounded-lg border border-border/50 bg-muted/50 md:col-start-1 md:row-span-3 md:row-start-1 md:h-24 md:w-24"
+              fallback={
+                <Library
+                  className="h-6 w-6 text-muted-foreground/50 md:h-10 md:w-10"
                   aria-hidden="true"
                 />
-                Forking collection…
+              }
+            />
+
+            <div className="min-w-0 max-md:self-center md:col-start-2 md:row-start-2">
+              <p className="text-sm text-muted-foreground">
+                by{' '}
+                <UserAttribution
+                  name={collection.creator_name}
+                  username={collection.creator_username}
+                  className="text-foreground hover:underline"
+                />
               </p>
-            )}
-            {subscribeMutation.isError && (
-              <MutationFeedback
-                variant="error"
-                testId="subscribe-error"
-                message={describeCollectionMutationError(
-                  subscribeMutation.error,
-                  'Failed to subscribe to this collection.'
+
+              {/* PSY-353: contributor badge surfaces community curation
+                  when at least 3 distinct users have added items.
+                  Threshold matches What.cd's min-3-items spirit; below
+                  it, the creator-only line above is sufficient. */}
+              {collection.contributor_count >= 3 && (
+                <p
+                  className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground"
+                  data-testid="contributor-badge"
+                >
+                  <Users className="h-3 w-3" aria-hidden="true" />
+                  Built by {collection.contributor_count} contributors
+                </p>
+              )}
+
+              {/* PSY-351: inline fork attribution. Renders below the
+                  creator line when this collection was cloned. Falls back
+                  to literal copy when the source was deleted (FK is set
+                  but the snapshot is null). */}
+              {isFork && (
+                <p
+                  className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground"
+                  data-testid="forked-from-attribution"
+                >
+                  <GitFork className="h-3 w-3 max-md:shrink-0" aria-hidden="true" />
+                  {forkedFromInfo ? (
+                    <span>
+                      Forked from{' '}
+                      <Link
+                        href={`/collections/${forkedFromInfo.slug}`}
+                        className="underline-offset-2 hover:underline text-foreground/80"
+                      >
+                        {forkedFromInfo.title}
+                      </Link>{' '}
+                      by {forkedFromInfo.creator_name}
+                    </span>
+                  ) : (
+                    <span>Forked from a deleted collection</span>
+                  )}
+                </p>
+              )}
+            </div>
+
+            {/* Action buttons — consolidated per PSY-892 D4. Each viewer
+                state shows 2-3 primary actions; secondary actions live in
+                the ⋯ overflow menu:
+                - Owner:            Like · Edit · Delete  |  ⋯ Share · Explore graph
+                - Non-owner (auth): Like · Subscribe      |  ⋯ Share · Explore graph · Fork · Report
+                - Logged out:       Like (sign-in prompt) |  ⋯ Share · Explore graph */}
+            <div className="flex items-center gap-2 max-md:col-span-full max-md:mt-4 max-md:flex-wrap md:col-start-3 md:row-span-3 md:row-start-1 md:self-start md:justify-self-end">
+              {/* PSY-352: Like toggle. Primary in every viewer state.
+                  Authenticated viewers toggle; anonymous viewers are routed
+                  to sign-in on click (D4 — same returnTo redirect as
+                  FollowButton / SaveButton so they land back here
+                  after signing in). Aggregate count only — privacy
+                  decision: no list of likers exposed. */}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleToggleLike}
+                disabled={
+                  authStatus === 'pending' ||
+                  (isAuthenticated && isLikePending)
+                }
+                aria-pressed={isAuthenticated ? showLiked : undefined}
+                aria-label={
+                  // The sign-in wording is a claim about the viewer; see the
+                  // AuthStatus docblock's carve-out.
+                  authStatus === 'anonymous'
+                    ? 'Sign in to like collection'
+                    : showLiked
+                      ? 'Unlike collection'
+                      : 'Like collection'
+                }
+                className={cn(HEADER_BUTTON_CLASS, showLiked && 'text-link')}
+                data-testid="collection-like-button"
+              >
+                <Heart
+                  className={cn(
+                    'h-4 w-4 mr-1.5',
+                    showLiked && 'fill-current'
+                  )}
+                />
+                {collection.like_count}
+              </Button>
+
+              {canSubscribe && (
+                <Button
+                  variant={collection.is_subscribed ? 'secondary' : 'default'}
+                  size="sm"
+                  onClick={handleSubscribe}
+                  disabled={
+                    subscribeMutation.isPending ||
+                    unsubscribeMutation.isPending
+                  }
+                  className={HEADER_BUTTON_CLASS}
+                >
+                  {collection.is_subscribed ? (
+                    <>
+                      <BellOff className="h-4 w-4 mr-1.5" />
+                      Unsubscribe
+                    </>
+                  ) : (
+                    <>
+                      <Bell className="h-4 w-4 mr-1.5" />
+                      Subscribe
+                    </>
+                  )}
+                </Button>
+              )}
+
+              {/* Edit + Delete: the curator's daily actions stay primary
+                  (D4); Edit's click behavior is the inline form (D5,
+                  locked by PSY-894). */}
+              {isCreator && (
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setIsEditing(true)}
+                    className={HEADER_BUTTON_CLASS}
+                  >
+                    <Pencil className="h-4 w-4 mr-1.5" />
+                    Edit
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setIsDeleteDialogOpen(true)}
+                    disabled={deleteMutation.isPending}
+                    className={cn(
+                      HEADER_BUTTON_CLASS,
+                      'text-destructive hover:text-destructive'
+                    )}
+                    aria-label="Delete collection"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </>
+              )}
+
+              {/* ⋯ overflow menu (D4): Share + Explore graph for everyone;
+                  Fork + Report join for authenticated non-owners. */}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className={HEADER_BUTTON_CLASS}
+                    aria-label="More actions"
+                    data-testid="collection-overflow-trigger"
+                  >
+                    <MoreHorizontal className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem
+                    onClick={handleShare}
+                    data-testid="overflow-share"
+                  >
+                    <Share2 className="h-4 w-4" />
+                    Share
+                  </DropdownMenuItem>
+                  {/* PSY-555 (was PSY-366): Explore graph toggle. Visible
+                      whenever the collection has at least one item — every
+                      entity type renders as a node in the multi-type
+                      graph. */}
+                  {hasItems && (
+                    <DropdownMenuItem
+                      onClick={toggleGraph}
+                      data-testid="overflow-explore-graph"
+                    >
+                      <Network className="h-4 w-4" />
+                      {showGraph ? 'Hide graph' : 'Explore graph'}
+                    </DropdownMenuItem>
+                  )}
+                  {/* PSY-351: Clone/fork. Visible only when caller is
+                      authenticated AND not the owner AND the source is
+                      public. */}
+                  {canClone && (
+                    <DropdownMenuItem
+                      onClick={handleClone}
+                      disabled={cloneMutation.isPending}
+                      aria-label="Fork collection"
+                      data-testid="overflow-fork"
+                    >
+                      <GitFork className="h-4 w-4" />
+                      {cloneMutation.isPending ? 'Forking...' : 'Fork'}
+                    </DropdownMenuItem>
+                  )}
+                  {/* PSY-578: report a collection. Mirrors the Report
+                      button on artist/venue/festival/show detail pages. */}
+                  {canReport && (
+                    <DropdownMenuItem
+                      onClick={() => setIsReportOpen(true)}
+                      aria-label="Report collection"
+                      data-testid="overflow-report"
+                    >
+                      <Flag className="h-4 w-4" />
+                      Report
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+
+            <div className="col-span-full md:row-start-4">
+              {/*
+                PSY-609: surface failures from the header-row action buttons
+                so the user isn't left guessing why nothing happened.
+                - Subscribe / unsubscribe: sticky inline banner on 4xx.
+                - Clone (Fork): sticky inline banner on 4xx (no navigation
+                  happened, so the user needs to know).
+                - Like / unlike (PSY-352): optimistic-rollback hooks; the
+                  snap-back of the heart is the visual signal, the banner
+                  just explains the *why* and auto-dismisses after ~3s so
+                  it doesn't accrue after the user moves on. 403 renders
+                  dedicated permission copy via describeCollectionMutationError.
+              */}
+              {/* PSY-894 D4: edit-save success confirmation — the form has
+                  already closed and the header re-rendered with new values;
+                  this banner makes the save explicit. Auto-dismisses ~3s. */}
+              {showUpdateSuccess && (
+                <MutationFeedback
+                  variant="success"
+                  testId="collection-update-success"
+                  message="Collection updated"
+                />
+              )}
+              {/* PSY-892 D4: Share lives in the overflow menu now, so its
+                  "Copied!" feedback can't render on the trigger — surface it
+                  as an inline success banner instead. */}
+              {showCopied && (
+                <MutationFeedback
+                  variant="success"
+                  testId="share-copied"
+                  message="Link copied to clipboard"
+                />
+              )}
+              {/* Fork-in-flight feedback: the overflow menu closes on click,
+                  taking its "Forking..." pending label with it — surface the
+                  in-flight state inline so a slow clone isn't dead air. */}
+              {cloneMutation.isPending && (
+                <p
+                  className="mt-2 flex items-center gap-1.5 text-sm text-muted-foreground"
+                  role="status"
+                  data-testid="fork-pending"
+                >
+                  <Loader2
+                    className="h-3.5 w-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                  Forking collection…
+                </p>
+              )}
+              {subscribeMutation.isError && (
+                <MutationFeedback
+                  variant="error"
+                  testId="subscribe-error"
+                  message={describeCollectionMutationError(
+                    subscribeMutation.error,
+                    'Failed to subscribe to this collection.'
+                  )}
+                />
+              )}
+              {unsubscribeMutation.isError && (
+                <MutationFeedback
+                  variant="error"
+                  testId="unsubscribe-error"
+                  message={describeCollectionMutationError(
+                    unsubscribeMutation.error,
+                    'Failed to unsubscribe from this collection.'
+                  )}
+                />
+              )}
+              {cloneMutation.isError && (
+                <MutationFeedback
+                  variant="error"
+                  testId="clone-error"
+                  message={describeCollectionMutationError(
+                    cloneMutation.error,
+                    'Failed to fork this collection.'
+                  )}
+                />
+              )}
+              {likeError && (
+                <MutationFeedback
+                  variant="error"
+                  testId="like-error"
+                  message={likeError}
+                />
+              )}
+              {unlikeError && (
+                <MutationFeedback
+                  variant="error"
+                  testId="unlike-error"
+                  message={unlikeError}
+                />
+              )}
+            </div>
+
+            <div className="mt-4 min-w-0 max-md:col-span-full md:col-start-2 md:row-start-3 md:mt-3">
+              {/* PSY-349: description rendered as markdown by the backend
+                  (goldmark + bluemonday). Always trust description_html when
+                  present; fall back to nothing rather than rendering raw
+                  description (which is markdown source, not HTML). */}
+              {collection.description_html && (
+                <MarkdownContent
+                  html={collection.description_html}
+                  className="mb-3 text-muted-foreground"
+                  testId="collection-description"
+                />
+              )}
+
+              {/* Stats */}
+              <div className="flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
+                <span className="flex items-center gap-1">
+                  <Library className="h-4 w-4" />
+                  {collection.item_count === 1
+                    ? '1 item'
+                    : `${collection.item_count} items`}
+                </span>
+                <span className="flex items-center gap-1">
+                  <Users className="h-4 w-4" />
+                  {collection.subscriber_count === 1
+                    ? '1 subscriber'
+                    : `${collection.subscriber_count} subscribers`}
+                </span>
+                {/* PSY-351: public fork count — visible to all viewers
+                    so original collections advertise their pull. Only
+                    rendered when forks exist to avoid noise on every
+                    collection page. */}
+                {collection.forks_count > 0 && (
+                  <span
+                    className="flex items-center gap-1"
+                    data-testid="forks-count"
+                  >
+                    <GitFork className="h-4 w-4" />
+                    {collection.forks_count === 1
+                      ? '1 fork'
+                      : `${collection.forks_count} forks`}
+                  </span>
                 )}
-              />
-            )}
-            {unsubscribeMutation.isError && (
-              <MutationFeedback
-                variant="error"
-                testId="unsubscribe-error"
-                message={describeCollectionMutationError(
-                  unsubscribeMutation.error,
-                  'Failed to unsubscribe from this collection.'
+                <span title={new Date(collection.created_at).toLocaleString()}>
+                  Created {formatRelativeTime(collection.created_at)}
+                </span>
+                {collection.updated_at !== collection.created_at && (
+                  <span title={new Date(collection.updated_at).toLocaleString()}>
+                    Updated {formatRelativeTime(collection.updated_at)}
+                  </span>
                 )}
-              />
-            )}
-            {cloneMutation.isError && (
-              <MutationFeedback
-                variant="error"
-                testId="clone-error"
-                message={describeCollectionMutationError(
-                  cloneMutation.error,
-                  'Failed to fork this collection.'
-                )}
-              />
-            )}
-            {likeError && (
-              <MutationFeedback
-                variant="error"
-                testId="like-error"
-                message={likeError}
-              />
-            )}
-            {unlikeError && (
-              <MutationFeedback
-                variant="error"
-                testId="unlike-error"
-                message={unlikeError}
-              />
-            )}
+              </div>
+
+              {/* Entity type breakdown */}
+              {items.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {Object.entries(
+                    items.reduce<Record<string, number>>((acc, item) => {
+                      acc[item.entity_type] = (acc[item.entity_type] || 0) + 1
+                      return acc
+                    }, {})
+                  ).map(([type, count]) => (
+                    <Badge key={type} variant="secondary" className="text-xs font-normal">
+                      {count} {count === 1 ? getEntityTypeLabel(type).toLowerCase() : `${getEntityTypeLabel(type).toLowerCase()}s`}
+                    </Badge>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </header>

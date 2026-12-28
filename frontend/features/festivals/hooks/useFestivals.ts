@@ -11,6 +11,7 @@ import { apiRequest } from '@/lib/api'
 import { createDetailHook, createNamedDetailHook } from '@/lib/hooks/factories'
 import { festivalEndpoints, festivalQueryKeys } from '@/features/festivals/api'
 import type {
+  FestivalStatus,
   FestivalsListResponse,
   FestivalDetail,
   FestivalArtistsResponse,
@@ -22,7 +23,7 @@ import type {
 } from '../types'
 
 interface UseFestivalsOptions {
-  status?: string
+  status?: FestivalStatus
   city?: string
   state?: string
   year?: number

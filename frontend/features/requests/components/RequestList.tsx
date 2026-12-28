@@ -30,8 +30,12 @@ const FILTERABLE_STATUSES = ['pending', 'in_progress', 'fulfilled'] as const
 
 export function RequestList() {
   const { isAuthenticated } = useAuthContext()
-  const [entityType, setEntityType] = useState('')
-  const [status, setStatus] = useState('')
+  const [entityType, setEntityType] = useState<
+    (typeof REQUEST_ENTITY_TYPES)[number] | ''
+  >('')
+  const [status, setStatus] = useState<
+    (typeof FILTERABLE_STATUSES)[number] | ''
+  >('')
   const [sortBy, setSortBy] = useState('votes')
   const [offset, setOffset] = useState(0)
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
@@ -80,7 +84,7 @@ export function RequestList() {
           <select
             value={entityType}
             onChange={e => {
-              setEntityType(e.target.value)
+              setEntityType(e.target.value as typeof entityType)
               handleFilterChange()
             }}
             className="rounded-md border border-border bg-background px-3 py-1.5 text-sm"
@@ -98,7 +102,7 @@ export function RequestList() {
           <select
             value={status}
             onChange={e => {
-              setStatus(e.target.value)
+              setStatus(e.target.value as typeof status)
               handleFilterChange()
             }}
             className="rounded-md border border-border bg-background px-3 py-1.5 text-sm"

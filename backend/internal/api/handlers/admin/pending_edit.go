@@ -347,8 +347,8 @@ func (h *PendingEditHandler) CancelMyPendingEditHandler(ctx context.Context, req
 
 // AdminListPendingEditsRequest is the Huma request for GET /admin/pending-edits
 type AdminListPendingEditsRequest struct {
-	Status     string `query:"status" required:"false" doc:"Filter by status (pending, approved, rejected)"`
-	EntityType string `query:"entity_type" required:"false" doc:"Filter by entity type (artist, venue, festival, release, label)"`
+	Status     string `query:"status" required:"false" enum:"pending,approved,rejected" doc:"Filter by status (pending, approved, rejected)"`
+	EntityType string `query:"entity_type" required:"false" enum:"artist,venue,festival,release,label" doc:"Filter by entity type (artist, venue, festival, release, label)"`
 	Limit      int    `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Max results (default 20, max 100)"`
 	Offset     int    `query:"offset" required:"false" minimum:"0" doc:"Offset for pagination"`
 }

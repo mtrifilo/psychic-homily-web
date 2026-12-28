@@ -253,7 +253,7 @@ func (h *TagHandler) GetTagIntersectionHandler(ctx context.Context, req *GetTagI
 
 type ListTagEntitiesRequest struct {
 	TagID      string `path:"tag_id" doc:"Tag ID or slug" example:"post-punk"`
-	EntityType string `query:"entity_type" required:"false" doc:"Filter by entity type (artist, release, label, show, venue, festival)"`
+	EntityType string `query:"entity_type" required:"false" enum:"artist,release,label,show,venue,festival,collection" doc:"Filter by entity type (artist, release, label, show, venue, festival, collection)"`
 	Limit      int    `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Max results (default 50)" example:"50"`
 	Offset     int    `query:"offset" required:"false" minimum:"0" doc:"Offset for pagination" example:"0"`
 }
@@ -332,7 +332,7 @@ func (h *TagHandler) SearchTagsHandler(ctx context.Context, req *SearchTagsReque
 // ============================================================================
 
 type ListEntityTagsRequest struct {
-	EntityType string `path:"entity_type" doc:"Entity type (artist, release, label, show, venue, festival)" example:"artist"`
+	EntityType string `path:"entity_type" enum:"artist,release,label,show,venue,festival,collection" doc:"Entity type (artist, release, label, show, venue, festival, collection)" example:"artist"`
 	EntityID   string `path:"entity_id" doc:"Entity ID" example:"1"`
 }
 

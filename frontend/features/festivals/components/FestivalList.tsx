@@ -7,8 +7,7 @@ import { FestivalCard } from './FestivalCard'
 import { LoadingSpinner, DensityToggle } from '@/components/shared'
 import { useDensity } from '@/lib/hooks/common/useDensity'
 import { Button } from '@/components/ui/button'
-import { FESTIVAL_STATUSES, FESTIVAL_STATUS_LABELS } from '../types'
-import type { FestivalStatus } from '../types'
+import { FESTIVAL_STATUSES, FESTIVAL_STATUS_LABELS, parseFestivalStatus } from '../types'
 import {
   TagFacetPanel,
   TagFacetSheet,
@@ -29,7 +28,7 @@ export function FestivalList() {
 
   // Parse filters from URL. A param read here belongs in
   // FESTIVAL_LIST_FIRST_SCREEN_DEFEATING_PARAMS too (see its doc).
-  const statusParam = searchParams.get('status') as FestivalStatus | null
+  const statusParam = parseFestivalStatus(searchParams.get('status'))
   const yearParam = searchParams.get('year')
   const cityParam = searchParams.get('city')
   const tagsParam = searchParams.get('tags')

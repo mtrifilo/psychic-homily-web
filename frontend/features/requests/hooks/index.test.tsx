@@ -65,13 +65,13 @@ describe('useRequests', () => {
     mockApiRequest.mockResolvedValueOnce({ requests: [], total: 0 })
 
     const { result } = renderHook(
-      () => useRequests({ status: 'open', entity_type: 'artist', sort_by: 'votes', limit: 10, offset: 20 }),
+      () => useRequests({ status: 'pending', entity_type: 'artist', sort_by: 'votes', limit: 10, offset: 20 }),
       { wrapper: createWrapper() }
     )
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
     const url = mockApiRequest.mock.calls[0][0] as string
-    expect(url).toContain('status=open')
+    expect(url).toContain('status=pending')
     expect(url).toContain('entity_type=artist')
     expect(url).toContain('sort_by=votes')
     expect(url).toContain('limit=10')
