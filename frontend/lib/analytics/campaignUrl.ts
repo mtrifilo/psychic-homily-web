@@ -49,7 +49,7 @@
  * - **PostHog undercounts, unevenly.** `canUseAnalytics` is false while consent
  *   is `null`, so visitors who merely IGNORE the banner produce no PostHog data
  *   at all — not just those who decline. Vercel Analytics is un-gated and is
- *   the cross-check (it excludes self-flagged internal traffic, PSY-1546).
+ *   the cross-check. Both leave out internal traffic.
  * - **Group chats are invisible.** iMessage / WhatsApp / Signal send no
  *   referrer, so the highest-intent channel lands in "direct". A working share
  *   loop will look like unattributed direct traffic, not like nothing.

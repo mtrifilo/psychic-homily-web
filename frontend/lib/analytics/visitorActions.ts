@@ -57,7 +57,7 @@ export function visitorPageOf(pathname: string): VisitorPage {
 
 /**
  * Counts one action on the page the visitor is on. Fire and forget: it never
- * throws, waits or reports, and a browser marked internal sends nothing.
+ * throws, waits or reports, and internal traffic sends nothing.
  *
  * The values go in the query and the beacon has no body, so it is a request
  * the browser sends across origins without a CORS preflight, which could be

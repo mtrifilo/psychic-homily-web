@@ -31,7 +31,6 @@ import { InlineErrorBanner } from '@/components/shared'
 import {
   FILTER_SELECT_ALL,
   toFilterSelectValue,
-  fromFilterSelectValue,
 } from '@/lib/filterSelectValue'
 import { useLabels, useLabel } from '../hooks/useLabels'
 import {
@@ -45,7 +44,9 @@ import {
   getLabelStatusLabel,
   getLabelStatusVariant,
   formatLabelLocation,
+  parseLabelStatus,
   type LabelDetail,
+  type LabelStatus,
 } from '../types'
 
 // ============================================================================
@@ -870,7 +871,7 @@ function DeleteConfirmation({
 export function LabelManagement() {
   const [searchInput, setSearchInput] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
-  const [statusFilter, setStatusFilter] = useState<string>('')
+  const [statusFilter, setStatusFilter] = useState<LabelStatus | ''>('')
   const [dialogMode, setDialogMode] = useState<DialogMode>(null)
   const [selectedLabelId, setSelectedLabelId] = useState<number | null>(null)
   const [selectedLabelName, setSelectedLabelName] = useState('')
@@ -958,7 +959,7 @@ export function LabelManagement() {
         </div>
         <Select
           value={toFilterSelectValue(statusFilter)}
-          onValueChange={(value) => setStatusFilter(fromFilterSelectValue(value))}
+          onValueChange={(value) => setStatusFilter(parseLabelStatus(value) ?? '')}
         >
           <SelectTrigger className="w-44" aria-label="Filter by status">
             <SelectValue />

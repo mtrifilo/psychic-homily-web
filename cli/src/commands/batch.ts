@@ -2,8 +2,9 @@ import { APIClient } from "../lib/api";
 import type { EnvironmentConfig } from "../lib/types";
 import * as display from "../lib/display";
 import { FailedItems } from "../lib/failedItems";
+import { LabelRules } from "../lib/labels";
 import { rematchRadioPlaysChunked, rematchRadioPlays, dedupeArtistNames, aggregateRematchResults } from "../lib/radio";
-import { expandInlineRosters, type RosterItem } from "../lib/roster";
+import { artistNamesIn, expandInlineRosters, type RosterItem } from "../lib/roster";
 import { green, yellow, gray, dim } from "../lib/ansi";
 import type { SubmitShowsOptions } from "./submit-show";
 
@@ -155,6 +156,7 @@ export async function processBatch(
   env: EnvironmentConfig,
   confirm: boolean,
   showOptions: SubmitShowsOptions = {},
+  allowLabels: string[] = [],
 ): Promise<BatchResult> {
   const invalid = validateBatchItems(items);
   const invalidIndices = new Set(invalid.map((ve) => ve.index));
@@ -173,6 +175,8 @@ export async function processBatch(
   // meant as an artist, or as a label with a roster, so nothing that credits
   // its name or its roster is written.
   const failed = new FailedItems();
+  const labelRules = new LabelRules(allowLabels);
+  const runArtists = artistNamesIn(items.filter((_, index) => !invalidIndices.has(index)));
   for (const { index, error } of invalid) {
     display.error(`Item #${index + 1}: ${error}`);
     const { name, artists } = items[index] ?? {};
@@ -188,7 +192,7 @@ export async function processBatch(
 
     display.header(`Processing ${groupItems.length} ${type}(s)...`);
 
-    const groupResult = await processGroup(client, type, groupItems, env, confirm, showOptions, failed, plannedVenues);
+    const groupResult = await processGroup(client, type, groupItems, env, confirm, showOptions, failed, plannedVenues, labelRules, runArtists);
     result.groups.push(groupResult);
     result.totalProcessed += groupResult.total;
     result.totalCreated += groupResult.created;
@@ -217,7 +221,10 @@ export async function processBatch(
     display.warn("Dry run. Use --confirm to execute.");
   } else if (result.totalCreated > 0 || result.totalUpdated > 0) {
     try {
-      const { artistNames, labelNames } = batchRematchNames(items.filter((_, index) => !invalidIndices.has(index)));
+      const names = batchRematchNames(items.filter((_, index) => !invalidIndices.has(index)));
+      const { artistNames } = names;
+      // Plays must not be linked to a label this run refused or could not check.
+      const labelNames = names.labelNames.filter((name) => !labelRules.wasRefused(name) && !failed.has("label", name));
       const artistResult =
         artistNames.length > 0
           ? await rematchRadioPlaysChunked(client, { artistNames })
@@ -265,6 +272,8 @@ async function processGroup(
   showOptions: SubmitShowsOptions,
   failed: FailedItems,
   plannedVenues: { name: string; city: string }[],
+  labelRules: LabelRules,
+  runArtists: string[],
 ): Promise<BatchGroupResult> {
   const items = failed.clear(type, groupItems);
   const blocked = groupItems.length - items.length;
@@ -281,7 +290,7 @@ async function processGroup(
   switch (type) {
     case "artist": {
       const { submitArtists } = await import("./submit-artist");
-      const results = await submitArtists(client, items, { confirm });
+      const results = await submitArtists(client, items, { confirm, labelRules });
       for (const r of results) {
         if (r.lookupFailed) failed.addFailedLookup("artist", r.name);
         if (r.notCreated) failed.addNotCreated("artist", r.name);
@@ -330,7 +339,7 @@ async function processGroup(
     case "release": {
       const { submitReleases } = await import("./submit-release");
       const jsonStr = JSON.stringify(items);
-      const result = await submitReleases(jsonStr, env, confirm);
+      const result = await submitReleases(jsonStr, env, confirm, false, labelRules);
       groupResult.created = result.created;
       groupResult.updated = result.updated;
       groupResult.skipped = result.skipped;
@@ -340,7 +349,7 @@ async function processGroup(
 
     case "label": {
       const { submitLabels } = await import("./submit-label");
-      const result = await submitLabels(items, client, confirm);
+      const result = await submitLabels(items, client, confirm, labelRules, runArtists);
       for (const name of result.failedLookups) failed.addFailedLookup("label", name);
       groupResult.created = result.created;
       groupResult.updated = result.updated;
@@ -391,6 +400,7 @@ export async function runBatch(
   env: EnvironmentConfig,
   confirm: boolean,
   showOptions: SubmitShowsOptions = {},
+  allowLabels: string[] = [],
 ): Promise<void> {
   // Read file
   const file = Bun.file(filePath);
@@ -446,7 +456,7 @@ export async function runBatch(
   if (activeGroups.length > 0) display.info(`Processing order: ${activeGroups.join(" -> ")}`);
 
   // Process
-  const result = await processBatch(items, env, confirm, showOptions);
+  const result = await processBatch(items, env, confirm, showOptions, allowLabels);
 
   // `process.exitCode`, not `process.exit()`: entities written before a failure
   // still need their ISR revalidation flushed at the end of the run (PSY-1691).

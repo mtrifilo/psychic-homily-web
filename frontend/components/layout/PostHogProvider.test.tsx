@@ -1,5 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
 import { render } from '@testing-library/react'
+import { INTERNAL_FLAG_KEY } from '@/lib/analytics/internalTraffic'
+import InternalTrafficAnalytics from '@/components/analytics/InternalTrafficAnalytics'
 import { PostHogProvider } from './PostHogProvider'
 
 // --- Mocks ---
@@ -66,6 +68,44 @@ describe('PostHogProvider — consent sync', () => {
 
     expect(mockEnable).not.toHaveBeenCalled()
     expect(mockDisable).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('PostHogProvider — internal traffic with consent', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    window.localStorage.clear()
+    mockUseCookieConsent.mockReturnValue({ canUseAnalytics: true, isLoaded: true })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    window.localStorage.clear()
+    window.history.replaceState(null, '', '/')
+  })
+
+  it('does not load posthog for a marked browser', () => {
+    window.localStorage.setItem(INTERNAL_FLAG_KEY, '1')
+    render(<PostHogProvider>child</PostHogProvider>)
+    expect(mockEnable).not.toHaveBeenCalled()
+    expect(mockDisable).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not load posthog for an automated browser', () => {
+    vi.stubGlobal('navigator', { webdriver: true })
+    render(<PostHogProvider>child</PostHogProvider>)
+    expect(mockEnable).not.toHaveBeenCalled()
+  })
+
+  it('does not load posthog on the page load that sets the mark', () => {
+    window.history.replaceState(null, '', '/?internal=1')
+    render(
+      <PostHogProvider>
+        <InternalTrafficAnalytics />
+      </PostHogProvider>
+    )
+    expect(mockEnable).not.toHaveBeenCalled()
   })
 })
 

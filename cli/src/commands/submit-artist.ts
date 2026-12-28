@@ -5,7 +5,7 @@ import { checkDuplicate } from "../lib/duplicates";
 import { validateArtist } from "../lib/schemas";
 import { TagResolver, formatTagsPreview, formatFuzzyWarning } from "../lib/tags";
 import type { TagInput, ResolvedTag } from "../lib/tags";
-import { linkArtistToLabel, resolveLabelByName, warnIfPlaceholderLabel } from "../lib/labels";
+import { LabelRules, linkArtistToLabel, resolveLabelByName } from "../lib/labels";
 import { isPlaceholderArtistName } from "../lib/placeholderArtists";
 import * as display from "../lib/display";
 import { lookupFailure, once } from "../lib/lookup";
@@ -25,6 +25,8 @@ export interface SubmitArtistResult {
 export interface SubmitArtistsOptions {
   confirm?: boolean;
   force?: boolean;
+  /** The run's label rules. A label they drop is left off its artist. */
+  labelRules?: LabelRules;
 }
 
 /**
@@ -173,7 +175,8 @@ async function submitNamedArtists(
   // the label each one names. An artist whose lookup fails is an error here and
   // is not planned.
   const findLabel = once((name) => resolveLabelByName(client, name));
-  const planned: { artist: Record<string, unknown>; index: number; dup: DuplicateCheckResult }[] = [];
+  const rules = options.labelRules ?? new LabelRules();
+  const planned: { artist: Record<string, unknown>; index: number; dup: DuplicateCheckResult; labelDropped: string | null }[] = [];
   if (options.force) {
     display.info("Skipping duplicate check (--force)");
   } else {
@@ -184,8 +187,18 @@ async function submitNamedArtists(
       const dup: DuplicateCheckResult = options.force
         ? { action: "create", match: "none", fields: [], confidence: 0 }
         : await checkDuplicate(client, "artist", artist);
-      if (typeof artist.label === "string" && artist.label) await findLabel(artist.label);
-      planned.push({ artist, index, dup });
+      if (typeof artist.label !== "string" || !artist.label) {
+        planned.push({ artist, index, dup, labelDropped: null });
+        continue;
+      }
+      const labelDropped = rules.dropReason(artist.label, [String(artist.name)]);
+      if (labelDropped) {
+        const { label: _dropped, ...unlabeled } = artist;
+        planned.push({ artist: unlabeled, index, dup, labelDropped });
+        continue;
+      }
+      await findLabel(artist.label);
+      planned.push({ artist, index, dup, labelDropped: null });
     } catch (err) {
       const message = lookupFailure(err);
       const name = String(artist.name || "");
@@ -225,8 +238,9 @@ async function submitNamedArtists(
   let plannedLinks = 0;
 
   for (let i = 0; i < planned.length; i++) {
-    const { artist, index, dup } = planned[i];
+    const { artist, index, dup, labelDropped } = planned[i];
     displayArtistPreview(artist, dup, index);
+    if (labelDropped) display.warn(labelDropped);
 
     // Show label link plan if specified
     const labelField = artist.label;
@@ -238,7 +252,6 @@ async function submitNamedArtists(
       } else {
         display.kv("label", `${labelField} → will link after label is created (not found yet)`);
       }
-      warnIfPlaceholderLabel(labelField);
     }
 
     // Show tags if any

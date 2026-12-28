@@ -8,8 +8,7 @@ import { LabelSearch } from './LabelSearch'
 import { LoadingSpinner, DensityToggle } from '@/components/shared'
 import { useDensity } from '@/lib/hooks/common/useDensity'
 import { Button } from '@/components/ui/button'
-import { LABEL_STATUSES, LABEL_STATUS_LABELS } from '../types'
-import type { LabelStatus } from '../types'
+import { LABEL_STATUSES, LABEL_STATUS_LABELS, parseLabelStatus } from '../types'
 import {
   TagFacetPanel,
   TagFacetSheet,
@@ -25,7 +24,7 @@ export function LabelList() {
 
   // Parse filters from URL. See LABEL_LIST_FIRST_SCREEN_DEFEATING_PARAMS
   // before adding a param here.
-  const statusParam = searchParams.get('status') as LabelStatus | null
+  const statusParam = parseLabelStatus(searchParams.get('status'))
   const tagsParam = searchParams.get('tags')
   const tagMatchParam = searchParams.get('tag_match')
   const selectedTags = useMemo(() => parseTagsParam(tagsParam), [tagsParam])
@@ -153,7 +152,7 @@ export function LabelList() {
 
       {/* Mobile: Sheet trigger + density toggle. Desktop hides the Sheet (the
           bar below takes over) but keeps the density toggle on this row. */}
-      <div className="flex items-center justify-between mb-4 gap-2">
+      <div className="flex flex-wrap items-center justify-between mb-4 gap-2">
         <TagFacetSheet
           selectedSlugs={selectedTags}
           onToggle={handleTagsChange}

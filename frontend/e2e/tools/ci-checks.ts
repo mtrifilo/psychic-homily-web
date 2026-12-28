@@ -49,4 +49,4 @@ export const CI_CHECKS: readonly CiCheck[] = [
 ]
 
 /** Scripts ci.yml runs that test no change. A script's own self-test needs no entry. */
-export const NOT_FOR_A_CHANGE: readonly string[] = ['scripts/e2e-retry-summary.mjs']
+export const NOT_FOR_A_CHANGE: readonly string[] = ['scripts/e2e-retry-summary.mjs', 'scripts/run_self_tests.sh']

@@ -103,3 +103,19 @@ export function expandInlineRosters(items: RosterItem[]): RosterExpansion {
 
   return { items: out, expandedLabels, expandedArtists };
 }
+
+/**
+ * Every artist name flat items state: the artist items themselves and the acts
+ * other items credit, because a show creates its acts by name. A text-only act
+ * is not an artist.
+ */
+export function artistNamesIn(items: RosterItem[]): string[] {
+  return items.flatMap((item) => {
+    const entries: unknown[] = item.entity_type === "artist" ? [item] : Array.isArray(item.artists) ? item.artists : [];
+    return entries.flatMap((entry) => {
+      const act = entry as { name?: unknown; text_only?: unknown } | string | null;
+      const name = act && typeof act === "object" ? (act.text_only ? undefined : act.name) : act;
+      return typeof name === "string" && name.trim() ? [name] : [];
+    });
+  });
+}

@@ -18,7 +18,7 @@
  * The component is intentionally layout-agnostic: callers supply the tile
  * shape (size, rounding, border, background) via `className` and the
  * fallback content as children-via-prop. Each cover surface keeps its
- * own visual language (h-16 mosaic on the browse card, h-24 typed
+ * own visual language (entity-type mosaic on the browse card, typed
  * Library icon on the detail page) without this component picking sides.
  *
  * PSY-360's CollectionItemCard.tsx is the per-item-card analog; this

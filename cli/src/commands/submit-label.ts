@@ -4,8 +4,8 @@ import { validateLabel } from "../lib/schemas";
 import { checkDuplicate, type DuplicateCheckResult } from "../lib/duplicates";
 import { TagResolver, formatTagsPreview, formatFuzzyWarning } from "../lib/tags";
 import type { TagInput, ResolvedTag } from "../lib/tags";
-import { expandInlineRosters } from "../lib/roster";
-import { warnIfPlaceholderLabel } from "../lib/labels";
+import { artistNamesIn, expandInlineRosters } from "../lib/roster";
+import { LabelRules, searchArtistNames } from "../lib/labels";
 import * as display from "../lib/display";
 import { lookupFailure } from "../lib/lookup";
 import { FailedItems } from "../lib/failedItems";
@@ -101,20 +101,45 @@ function buildUpdatePayload(
  * @param items - Parsed label objects
  * @param client - API client instance
  * @param confirm - If true, actually submit; if false, dry-run only
+ * @param rules - The run's label rules; a label they refuse is an error
+ * @param runArtists - Artist names the same run states
  * @returns Summary of results
  */
 export async function submitLabels(
   items: unknown[],
   client: APIClient,
   confirm: boolean,
+  rules: LabelRules = new LabelRules(),
+  runArtists: string[] = [],
 ): Promise<SubmitResult> {
   const result: SubmitResult = { created: 0, updated: 0, skipped: 0, errors: 0, failedLookups: [] };
 
-  // Phase 1: Validate all items
+  const refusalFor = async (name: string): Promise<string | null> =>
+    rules.refuseEntry(name, runArtists) ?? rules.refuseEntry(name, await searchArtistNames(client, name));
+
+  // Phase 1: Refuse names that are not labels, then validate. An invalid entry
+  // is checked too, so that no other item of the run is linked to its name.
   const validated: { label: LabelInput; index: number }[] = [];
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
+    const name = (item as { name?: unknown } | null)?.name;
+    if (typeof name === "string" && name.trim()) {
+      try {
+        const refusal = await refusalFor(name);
+        if (refusal) {
+          display.error(`Label #${i + 1}: ${refusal}`);
+          result.errors++;
+          continue;
+        }
+      } catch (err) {
+        display.error(`Label #${i + 1}: ${lookupFailure(err)}`);
+        result.errors++;
+        result.failedLookups.push(name);
+        continue;
+      }
+    }
+
     const validation = validateLabel(item);
 
     if (!validation.valid) {
@@ -208,8 +233,6 @@ export async function submitLabels(
         break;
       }
     }
-
-    warnIfPlaceholderLabel(label.name);
 
     // Show tags if any
     if (resolvedTags[planIdx].length > 0) {
@@ -323,7 +346,7 @@ export async function submitLabels(
  */
 export async function runSubmitLabel(
   json: string | undefined,
-  opts: { confirm?: boolean },
+  opts: { confirm?: boolean; allowLabel?: string[] },
   env: EnvironmentConfig,
 ): Promise<void> {
   const client = new APIClient(env);
@@ -363,14 +386,17 @@ export async function runSubmitLabel(
     `Processing ${labelItems.length} label${labelItems.length !== 1 ? "s" : ""}...`,
   );
   const failed = new FailedItems();
-  const result = await submitLabels(failed.clear("label", labelItems), client, confirm);
+  const labelRules = new LabelRules(opts.allowLabel);
+  const result = await submitLabels(
+    failed.clear("label", labelItems), client, confirm, labelRules, artistNamesIn(expanded),
+  );
   for (const name of result.failedLookups) failed.addFailedLookup("label", name);
   const readyArtists = failed.clear("artist", artistItems);
   let artistErrors = artistItems.length - readyArtists.length;
   if (readyArtists.length > 0) {
     display.info(`Processing ${readyArtists.length} roster artist(s)...`);
     const { submitArtists } = await import("./submit-artist");
-    const artistResults = await submitArtists(client, readyArtists, { confirm });
+    const artistResults = await submitArtists(client, readyArtists, { confirm, labelRules });
     artistErrors += artistResults.filter((r) => r.action === "error").length;
   }
 

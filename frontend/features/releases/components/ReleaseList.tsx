@@ -406,15 +406,18 @@ export function ReleaseList() {
         </div>
       </div>
 
-      <div className="flex items-center justify-between mb-4">
+      {/* The three controls are wider than a phone, so below sm they are
+          direct items of this wrapping row and only the ones that do not fit
+          drop to the next line. */}
+      <div className="flex flex-wrap items-center gap-2 mb-4 sm:flex-nowrap">
         <span
-          className="text-sm text-muted-foreground"
+          className="mr-auto text-sm text-muted-foreground"
           data-testid="release-count"
         >
           {total} {total === 1 ? 'release' : 'releases'}
           {selectedTags.length > 0 && ` matching ${selectedTags.join(', ')}`}
         </span>
-        <div className="flex items-center gap-2">
+        <div className="contents sm:flex sm:items-center sm:gap-2">
           <TagFacetSheet
             selectedSlugs={selectedTags}
             onToggle={handleTagsChange}

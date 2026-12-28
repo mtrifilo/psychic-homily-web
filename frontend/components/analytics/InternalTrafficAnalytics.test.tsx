@@ -84,6 +84,7 @@ describe('InternalTrafficAnalytics beforeSend', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   function mountAndGetBeforeSend() {
@@ -118,6 +119,13 @@ describe('InternalTrafficAnalytics beforeSend', () => {
   it('drops everything, including custom events, for internal browsers', () => {
     window.localStorage.setItem(KEY, '1')
     const beforeSend = mountAndGetBeforeSend()
+    expect(beforeSend(pageview)).toBeNull()
+    expect(beforeSend(customEvent)).toBeNull()
+  })
+
+  it('drops everything for an automated browser', () => {
+    const beforeSend = mountAndGetBeforeSend()
+    vi.stubGlobal('navigator', { webdriver: true })
     expect(beforeSend(pageview)).toBeNull()
     expect(beforeSend(customEvent)).toBeNull()
   })

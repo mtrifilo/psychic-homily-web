@@ -11,8 +11,8 @@ Flat **catalogue list** pages (often defunct labels) → label + artists + relea
 ## Fields
 
 - **`release_type`:** page framing (Creation `CRE` = singles → default `single`). Re-type `\bEP\b` titles → `ep` via `PUT /releases/{id}`.
-- **`catalog_number`:** set `labels: ["<label>"]` + `catalog_number: "<CAT>"` (PSY-1183). Single-label only.
-  - **Write-once default;** `--overwrite-catalog` or per-item `"overwrite_catalog_number": true` to correct (PSY-1194).
+- **`catalog_number`:** set `labels: ["<label>"]` + `catalog_number: "<CAT>"`. Single-label only. A self-release has no label: leave `labels` out, never the band's own name.
+  - **Written only when the release is first linked to the label.** A release that is linked already keeps what it has, an empty number too, although the preview shows yours. To fill or correct it: `"overwrite_catalog_number": true` on the item in a batch, or `--overwrite-catalog` on `submit release` (a batch has no such flag).
 - **No year** when page omits it.
 - **Label metadata** from known history (flag as such). Don't set `website` to fan-archive URL.
 - **Collaborations kept whole.** Same person different credit → keep both; flag for merge.
@@ -24,10 +24,10 @@ Flat **catalogue list** pages (often defunct labels) → label + artists + relea
 3. Dry-run → confirm → verify roster `count` + sample `GET /artists/{id}/releases`
 4. **Don't register defunct labels** for refresh (frozen catalog)
 
-See [troubleshooting.md](troubleshooting.md) for PSY-1184 release re-run idempotency.
+**Running a release batch again** normally skips what we have. The duplicate check compares titles, among at most 20 that contain the words, and doesn't look at the artist. So read the dry run for a CREATE of something we hold, and for a SKIP or UPDATE that matches another act's release, above all with short or common titles ("Love", "Demo"). **A SKIP still writes:** its tags, label and catalog number go onto the matched release. Take a wrong match out of the batch before `--confirm`.
 
 ## Label registry (discography pages)
 
 | Label | Discography URL | Render | Notes |
 | --- | --- | --- | --- |
-| **Creation Records** | `https://creation-records.com/discography/` (fan archive) | Server-rendered (WordPress) — plain `curl`; the list is a `<br>`-separated `<p>` (parse the BODY, not the truncated `<head>` meta copy) | First run 2026-06-22 → **stage**: label id 4 (London, UK — from known history) + **104 artists + 325 singles**. The `CRE` catalogue = singles (albums are `CRELP`, not on this page). 8 "Not used" placeholders excluded; 18 EP-titled re-typed `single`→`ep`. Pre-created BMX Bandits / Momus / Phil Wilson / Silverfish / William to beat 0.6 fuzzy false-matches. Ed Ball/Edward Ball kept as 2 (same person, source credits both). No year. Catalogue numbers NOT yet backfilled — first run predated PSY-1183; backfill needs PSY-1184 deployed. Not registered for refresh (defunct = frozen). |
+| **Creation Records** | `https://creation-records.com/discography/` (fan archive) | Server-rendered (WordPress) — plain `curl`; the list is a `<br>`-separated `<p>` (parse the BODY, not the truncated `<head>` meta copy) | First run 2026-06-22 → **stage**: label id 4 (London, UK — from known history) + **104 artists + 325 singles**. The `CRE` catalogue = singles (albums are `CRELP`, not on this page). 8 "Not used" placeholders excluded; 18 EP-titled re-typed `single`→`ep`. Pre-created BMX Bandits / Momus / Phil Wilson / Silverfish / William to beat 0.6 fuzzy false-matches. Ed Ball/Edward Ball kept as 2 (same person, source credits both). No year. Catalogue numbers were not part of the first run; to add them, run the batch again with `"overwrite_catalog_number": true` on each item. Not registered for refresh (defunct = frozen). |

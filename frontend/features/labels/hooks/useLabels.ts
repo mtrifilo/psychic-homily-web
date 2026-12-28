@@ -12,6 +12,7 @@ import { createDetailHook, createNamedDetailHook } from '@/lib/hooks/factories'
 import { labelEndpoints, labelQueryKeys } from '@/features/labels/api'
 import { artistEndpoints, artistQueryKeys } from '@/features/artists/api'
 import type {
+  LabelStatus,
   LabelsListResponse,
   LabelDetail,
   LabelArtistsResponse,
@@ -20,7 +21,7 @@ import type {
 } from '../types'
 
 interface UseLabelsOptions {
-  status?: string
+  status?: LabelStatus
   city?: string
   state?: string
   /** Multi-tag filter (PSY-309). Slugs applied with AND by default. */

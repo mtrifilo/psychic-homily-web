@@ -120,7 +120,7 @@ jobs:
           push: false
           cache-from: type=gha,scope=backend-image
           # Written only on main. GitHub's Actions cache is a 10GB per-repo LRU
-          # shared with six setup-go caches and the frontend caches in ci.yml,
+          # shared with the Go and frontend caches in ci.yml,
           # and `mode=max` exports every builder-stage layer (the compiled
           # golang-migrate CLI, the module cache, the linked binary) -- hundreds
           # of MB per run. A PR-ref cache is also unreadable by any other PR, so

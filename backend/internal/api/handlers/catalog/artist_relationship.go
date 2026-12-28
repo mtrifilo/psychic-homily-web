@@ -173,7 +173,7 @@ func (h *ArtistRelationshipHandler) GetRelationshipProvenanceHandler(ctx context
 
 type GetRelatedArtistsRequest struct {
 	ArtistID string `path:"artist_id" doc:"Artist ID" example:"1"`
-	Type     string `query:"type" required:"false" doc:"Filter by relationship type (similar, shared_bills, shared_label, side_project, member_of)"`
+	Type     string `query:"type" required:"false" enum:"similar,shared_bills,shared_label,side_project,member_of,radio_cooccurrence" doc:"Filter by relationship type (similar, shared_bills, shared_label, side_project, member_of, radio_cooccurrence)"`
 	Limit    int    `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Max results (default 30)" example:"30"`
 }
 

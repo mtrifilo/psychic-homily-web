@@ -73,7 +73,7 @@ type ListFestivalsRequest struct {
 	City       string `query:"city" required:"false" doc:"Filter by city" example:"Phoenix"`
 	State      string `query:"state" required:"false" doc:"Filter by state" example:"AZ"`
 	Year       int    `query:"year" required:"false" doc:"Filter by edition year" example:"2026"`
-	Status     string `query:"status" required:"false" doc:"Filter by status (announced, confirmed, cancelled, completed)" example:"confirmed"`
+	Status     string `query:"status" required:"false" enum:"announced,confirmed,cancelled,completed" doc:"Filter by status (announced, confirmed, cancelled, completed)" example:"confirmed"`
 	SeriesSlug string `query:"series_slug" required:"false" doc:"Filter by festival series slug" example:"m3f"`
 	Tags       string `query:"tags" required:"false" doc:"Comma-separated tag slugs. Multi-tag filter (PSY-309): AND by default; set tag_match=any for OR." example:"electronic,festival"`
 	TagMatch   string `query:"tag_match" required:"false" doc:"Tag matching mode: 'all' (default, AND) or 'any' (OR)" example:"all" enum:"all,any"`
