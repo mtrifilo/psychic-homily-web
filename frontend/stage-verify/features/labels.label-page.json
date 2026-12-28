@@ -9,7 +9,7 @@
     "frontend/features/labels/labelPage.ts",
     "frontend/features/labels/types.ts",
     "frontend/features/labels/hooks/useLabelPage.ts",
-    "frontend/features/labels/components/Label{Detail,Profile,Upcoming,Roster,Catalog}.tsx",
+    "frontend/features/labels/components/Label{Detail,Profile,Roster,Catalog}.tsx",
     "frontend/features/labels/components/showAllLink.ts",
     "backend/internal/api/handlers/catalog/label_profile.go",
     "backend/internal/api/routes/labels.go",
@@ -66,5 +66,5 @@
       ]
     }
   ],
-  "notes": "Two catalogue labels on stage. Matador Records (271 artists, no releases) has linked cities and one without a scene page (London), so the line shows both kinds, and its roster takes three pages. Dais Records (921 releases) has the catalog. If London gets a scene page, or a stage restore changes the rosters, pick another label. Upcoming with shows is not checked: which label has any moves with the calendar. The Bandcamp player is not checked: Bandcamp challenges stage."
+  "notes": "Two catalogue labels on stage. Matador Records (271 artists, no releases) has linked cities and one without a scene page (London), so the line shows both kinds, and its roster takes three pages. Dais Records (921 releases) has the catalog. If London gets a scene page, or a stage restore changes the rosters, pick another label. Upcoming is not checked, so its component is not in covers: which label has shows moves with the calendar. The Bandcamp player is not checked: Bandcamp challenges stage."
 }

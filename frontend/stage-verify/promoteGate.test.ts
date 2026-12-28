@@ -5,7 +5,7 @@ import { promoteGate, renderGate } from './promoteGate'
 const sha = (c: string) => c.repeat(40)
 
 const FORMAT = 'git log --first-parent --format=%H%x09%P%x09%s'
-const gateOfBatch = (comments: Record<string, string>) => {
+const gateOfBatch = (comments: Record<string, string>, userFacing = ['c', 'd', 'e']) => {
   const batchShell = fakeShell([
     { match: `${FORMAT} x..y`, reply: { stdout: `${sha('a')}\t${sha('0')} ${sha('b')}\tMerge pull request #20 from o/nightly\n` } },
     {
@@ -14,7 +14,7 @@ const gateOfBatch = (comments: Record<string, string>) => {
         stdout: [`${sha('b')}\t${sha('c')} ${sha('1')}\tMerge pull request #23 from o/c`, `${sha('c')}\t${sha('d')} ${sha('2')}\tMerge pull request #22 from o/b`, `${sha('d')}\t${sha('e')}\tresolve a clash`, `${sha('e')}\t${sha('0')} ${sha('3')}\tMerge pull request #21 from o/a`].join('\n'),
       },
     },
-    { match: 'git diff --no-renames --name-only', reply: line => ({ stdout: line.endsWith(sha('b')) ? 'docs/x.md' : 'frontend/features/venues/alertDay.ts' }) },
+    { match: 'git diff --no-renames --name-only', reply: line => ({ stdout: userFacing.some(c => line.endsWith(sha(c))) ? 'frontend/features/venues/alertDay.ts' : 'docs/x.md' }) },
     {
       match: 'gh pr view',
       reply: line => {
@@ -91,12 +91,20 @@ describe('promoteGate', () => {
   it('reports a batch whose own check failed when every pull request in it passed alone', () => {
     const { text } = gateOfBatch({ '20': 'FAIL', '21': 'PASS', '22': 'PASS' })
     expect(text).toContain('#22  user-facing (1 path(s)), stage check: PASS  b  [batch #20]')
-    expect(text).toContain('Stage check of a whole batch reported FAIL (1): batch #20')
+    expect(text).toContain('Stage check of a whole batch reported FAIL or PARTIAL (1): batch #20 FAIL')
+    expect(gateOfBatch({ '20': 'PARTIAL', '21': 'PASS', '22': 'PASS' }).text).toContain('batch #20 PARTIAL')
+    // Already on #22's row, which has no check of its own.
     expect(gateOfBatch({ '20': 'FAIL', '21': 'PASS' }).text).not.toContain('whole batch')
   })
 
+  it('reports a failed batch check when only a commit of no pull request in it is user-facing', () => {
+    const { text } = gateOfBatch({ '20': 'FAIL' }, ['d'])
+    expect(text).toContain('ddddddddd  not a pull request merge, user-facing (1 path(s))  resolve a clash  [batch #20]')
+    expect(text).toContain('Stage check of a whole batch reported FAIL or PARTIAL (1): batch #20 FAIL')
+  })
+
   it('says so when nothing lacks evidence', () => {
-    const text = renderGate('x..y', { rows: [], lacking: [], notPassed: [], failedBatches: [], direct: [] })
+    const text = renderGate('x..y', { rows: [], lacking: [], notPassed: [], notPassedBatches: [], direct: [] })
     expect(text).toContain('Every user-facing pull request in the range has')
   })
 })

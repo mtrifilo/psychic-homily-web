@@ -102,9 +102,10 @@ function isPullRequestMerge(c: MainCommit): boolean {
  *
  * A batch is a branch started from main by merging pull requests into it, so
  * the oldest commit on the branch's own first-parent line is a pull request
- * merge. A pull request's branch starts with its own work instead, also when
- * main or a stacked pull request was merged into it later. The branch's name
- * says nothing here. In a batch only a pull request merge names a pull
+ * merge. A pull request's branch normally starts with its own work, also when
+ * main or a stacked pull request was merged into it later; one that starts
+ * with a pull request merge has a batch's shape and is read as one. The
+ * branch's name says nothing here. In a batch only a pull request merge names a pull
  * request; any other commit (a conflict fix) belongs to none, whatever number
  * its subject mentions.
  */
