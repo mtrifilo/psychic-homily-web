@@ -23,10 +23,13 @@
  *  - .tw-name: the title, and the bill (the text before its subtitle, split by
  *    the shared rule, with no slots stated);
  *  - .tw-opening-act and .tw-attractions: support acts, split by the shared
- *    rule (a comma is not a separator there);
+ *    rule (a comma is not a separator there). Where .tw-attractions marks each
+ *    act with its own span, each span is one act;
  *  - .tw-event-date: the day, read in the recipe's date_format ("TBA" and the
  *    like are undated);
- *  - .tw-event-door-time (doors_at) and .tw-event-time (music_at);
+ *  - .tw-event-door-time (doors_at) and .tw-event-time (music_at, unless the
+ *    page labels that clock "Doors:", inside the field or before it in
+ *    .tw-event-time-complete: then doors_at);
  *  - .tw-venue-name (the room; many sites leave it empty);
  *  - .tw-age-restriction, .tw-price (only above $0: the plugin prints "$0.00"
  *    when no price is set) and the link in .tw-info-price-buy-tix (tickets);
@@ -38,7 +41,7 @@
  * blurb lines, not a lineup.
  */
 import { parseClockTime } from "../showTimes";
-import { cleanHtmlText, decodeEntities, httpUrl, isNotYetDated, positivePrice, titleBeyondAct, twelveHourClock } from "./fields";
+import { cleanHtmlText, decodeEntities, httpUrl, isNotYetDated, positivePrice, sameName, titleBeyondAct, twelveHourClock } from "./fields";
 import { dedupeParts, readSupportLine, splitBill, textBeforeSubtitle, type BillPart } from "./lineup";
 import { FeedError, type ContextFeedAdapter, type FeedAct, type FeedEvent, type FeedPage, type FeedPageContext, type Recipe } from "./types";
 
@@ -128,13 +131,14 @@ export const ticketwebListAdapter: ContextFeedAdapter = {
 
 // --- Reading the cards ---
 
-type Field = "name" | "date" | "doors" | "show" | "room" | "age" | "price" | "openingAct" | "attractions";
+type Field = "name" | "date" | "doors" | "show" | "showLine" | "room" | "age" | "price" | "openingAct" | "attractions";
 
 const FIELD_CLASSES: Record<Field, string> = {
   name: "tw-name",
   date: "tw-event-date",
   doors: "tw-event-door-time",
   show: "tw-event-time",
+  showLine: "tw-event-time-complete",
   room: "tw-venue-name",
   age: "tw-age-restriction",
   price: "tw-price",
@@ -145,6 +149,8 @@ const FIELD_CLASSES: Record<Field, string> = {
 interface Card {
   /** Each field's raw text (entities not yet decoded), from its first element in the card. */
   text: Partial<Record<Field, string>>;
+  /** The text of each outermost span inside the attractions field. */
+  attractionSpans: string[];
   nameHref?: string;
   ticketHref?: string;
   ticketwebId?: string;
@@ -190,6 +196,7 @@ function readCards(body: string): {
   let card: Card | undefined;
   const fields: FieldCapture[] = [];
   const labels: Capture[] = [];
+  let span: Capture | undefined;
   let unreadDepth = 0;
   let hasList = false;
   let nestedCard = false;
@@ -203,7 +210,7 @@ function readCards(body: string): {
     const classes = new Set((el.getAttribute("class") ?? "").split(/\s+/).filter(Boolean));
     if (classes.has("tw-plugin-upcoming-event-list")) hasList = true;
     if (!el.canHaveContent) {
-      for (const capture of fields) capture.parts.push(EDGE);
+      for (const capture of span ? [...fields, span] : fields) capture.parts.push(EDGE);
       return;
     }
     const ends: (() => void)[] = [];
@@ -213,21 +220,32 @@ function readCards(body: string): {
       ends.push(() => void unreadDepth--);
     }
 
-    for (const capture of fields) {
+    for (const capture of span ? [...fields, span] : fields) {
       capture.parts.push(EDGE);
       ends.push(() => void capture.parts.push(EDGE));
+    }
+    const attractions = fields.find((c) => c.field === "attractions");
+    if (attractions && span === undefined && unreadDepth === 0 && el.tagName.toLowerCase() === "span") {
+      const opened: Capture = { parts: [] };
+      span = opened;
+      ends.push(() => {
+        if (span !== opened) return;
+        span = undefined;
+        attractions.card.attractionSpans.push(joinFieldText(opened.parts));
+      });
     }
 
     if (classes.has("tw-section") && unreadDepth === 0) {
       if (card !== undefined) {
         nestedCard = true;
       } else {
-        const opened: Card = { text: {} };
+        const opened: Card = { text: {}, attractionSpans: [] };
         cards.push(opened);
         card = opened;
         ends.push(() => {
           if (card === opened) card = undefined;
           fields.length = 0;
+          span = undefined;
         });
       }
     } else if (card !== undefined && unreadDepth === 0) {
@@ -237,7 +255,7 @@ function readCards(body: string): {
         fields.push(capture);
         ends.push(() => {
           const text = joinFieldText(capture.parts);
-          if (!isBlankField(text)) capture.card.text[field] = text;
+          if (!isBlankField(field, text)) capture.card.text[field] = text;
           const at = fields.indexOf(capture);
           if (at !== -1) fields.splice(at, 1);
         });
@@ -294,7 +312,7 @@ function readCards(body: string): {
     .onDocument({
       text(chunk) {
         if (!readable()) return;
-        for (const capture of fields) capture.parts.push(chunk.text);
+        for (const capture of span ? [...fields, span] : fields) capture.parts.push(chunk.text);
         for (const label of labels) label.parts.push(chunk.text);
       },
     })
@@ -328,10 +346,13 @@ function joinFieldText(parts: string[]): string {
   });
 }
 
-/** A copy of a field that says nothing: empty, spaces, or the bare "@" some themes print after a date. */
-function isBlankField(text: string): boolean {
+/**
+ * A copy of a field that says nothing: empty, spaces, or, in a date, the bare
+ * "@" some themes print after one. An act can be named "@".
+ */
+function isBlankField(field: Field, text: string): boolean {
   const cleaned = cleanHtmlText(text);
-  return cleaned === "" || cleaned === "@";
+  return cleaned === "" || (field === "date" && cleaned === "@");
 }
 
 /** The page number a whole pager label states ("2", "Page 3"), or undefined for anything else ("Next", "&#8592; Prev"). */
@@ -349,14 +370,13 @@ function attribute(el: HTMLRewriterTypes.Element, name: string): string | undefi
 
 function toEvent(card: Card, shape: DateShape, runDate: string): FeedEvent {
   const name = cleanHtmlText(card.text.name);
-  const acts = billActs(name, [card.text.openingAct, card.text.attractions]);
+  const acts = billActs(name, card);
   const event: FeedEvent = { date: readDay(cleanHtmlText(card.text.date), shape, runDate), acts };
   const title = titleBeyondAct(name, acts[0]?.name);
   if (title) event.title = title;
-  const doors = readClock(cleanHtmlText(card.text.doors));
-  if (doors) event.doorsAt = doors;
-  const show = readClock(cleanHtmlText(card.text.show));
-  if (show) event.musicAt = show;
+  const { doorsAt, musicAt } = readTimes(card);
+  if (doorsAt) event.doorsAt = doorsAt;
+  if (musicAt) event.musicAt = musicAt;
   const price = positivePrice(cleanHtmlText(card.text.price));
   if (price !== undefined) event.price = price;
   const ticketUrl = httpUrl(card.ticketHref);
@@ -370,17 +390,76 @@ function toEvent(card: Card, shape: DateShape, runDate: string): FeedEvent {
   return event;
 }
 
-function billActs(name: string, supportTexts: (string | undefined)[]): FeedAct[] {
-  const parts: BillPart[] = splitBill(textBeforeSubtitle(name));
-  for (const raw of supportTexts) {
+function billActs(name: string, card: Card): FeedAct[] {
+  const { openingAct, attractions } = card.text;
+  const listed = listedActs(card);
+  const parts: BillPart[] = splitBill(textBeforeSubtitle(name)).flatMap((part) => splitRepeatedList(part, listed ?? []));
+  for (const raw of [openingAct, attractions]) {
     const text = cleanHtmlText(raw);
     if (!text) continue;
     const line = readSupportLine(text);
-    for (const part of splitBill(line.body)) {
+    const pieces = raw === attractions && listed ? listed.flatMap(splitBill) : splitBill(line.body);
+    for (const part of pieces) {
       parts.push({ name: part.name, role: line.specialGuest || part.role === "special_guest" ? "special_guest" : "support" });
     }
   }
   return dedupeParts(parts).map((part) => (part.role === "special_guest" ? { name: part.name, setType: "special_guest" } : { name: part.name }));
+}
+
+/** What may stand around the act spans: joining words, a guest marker and punctuation, but no name. */
+const BETWEEN_SPANS = /\b(?:w|with|and|plus|very|special|guests?)\b|[^\p{L}\p{N}]+/giu;
+
+/** Whether a span holds only what joins acts: "with", "&", ",". An act may still be called "@" or "!!!". */
+function isJoiner(text: string): boolean {
+  return /^[\s,&+/|.:\u2013\u2014-]*$/.test(text) || (/[\p{L}\p{N}]/u.test(text) && text.replace(BETWEEN_SPANS, "") === "");
+}
+
+/**
+ * The acts .tw-attractions marks with a span each, or undefined when it marks
+ * none or prints other words outside the spans: those may be acts too, so the
+ * whole text is then read as one line.
+ */
+function listedActs(card: Card): string[] | undefined {
+  const names = card.attractionSpans.map(cleanHtmlText).filter((name) => name !== "" && !isJoiner(name));
+  if (names.length === 0) return undefined;
+  let outside = cleanHtmlText(card.text.attractions);
+  for (const name of names) outside = outside.replace(name, " ");
+  return outside.replace(BETWEEN_SPANS, "") === "" ? names : undefined;
+}
+
+/**
+ * A name that repeats the acts the card also lists one by one ("A, B, C" over
+ * spans B and C) is that same list, so the listed acts come out of it. The
+ * text between them stays whole: its commas may be part of a name.
+ */
+function splitRepeatedList(part: BillPart, listed: string[]): BillPart[] {
+  const pieces = part.name.split(/\s*,\s*/).filter((piece) => piece !== "");
+  const isListed = (piece: string) => listed.some((name) => sameName(name, piece));
+  if (pieces.length < 2 || !pieces.some(isListed)) return [part];
+  const names: string[] = [];
+  let open = false;
+  for (const piece of pieces) {
+    if (open && !isListed(piece)) names[names.length - 1] += `, ${piece}`;
+    else names.push(piece);
+    open = !isListed(piece);
+  }
+  return names.map((name) => ({ ...part, name }));
+}
+
+const CLOCK_LABEL = /^(doors|show)\b(?:\s*\/\s*show\b)?\s*(?:opens?\b|starts?\b)?\s*(?:at\b|@)?\s*:?\s*/i;
+/** The label that ends the text before a clock. */
+const LABEL_BEFORE = /\b(doors|show)\b(?:\s*\/\s*show\b)?\s*(?:opens?\b|starts?\b)?\s*(?:at\b|@)?\s*:?\s*$/i;
+
+/** The card's clocks by the role the page gives them; see the header. */
+function readTimes(card: Card): { doorsAt?: string; musicAt?: string } {
+  const doors = readClock(cleanHtmlText(card.text.doors).replace(CLOCK_LABEL, ""));
+  const text = cleanHtmlText(card.text.show);
+  const clock = readClock(text.replace(CLOCK_LABEL, ""));
+  // The line may print both clocks, so only the label right before this one is its own.
+  const line = cleanHtmlText(card.text.showLine);
+  const label = CLOCK_LABEL.exec(text) ?? LABEL_BEFORE.exec(line.slice(0, Math.max(0, line.lastIndexOf(text))));
+  if (label?.[1].toLowerCase() === "doors") return { doorsAt: doors ?? clock };
+  return { doorsAt: doors, musicAt: clock };
 }
 
 /**

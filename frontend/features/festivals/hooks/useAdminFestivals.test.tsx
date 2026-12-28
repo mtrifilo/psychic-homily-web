@@ -20,6 +20,8 @@ import {
   useAddFestivalArtist,
   useUpdateLineupEntry,
   useRemoveLineupEntry,
+  useCancelFestivalDay,
+  useRestoreFestivalDay,
   useAddFestivalVenue,
   useRemoveFestivalVenue,
 } from './useAdminFestivals'
@@ -204,6 +206,39 @@ describe('useRemoveLineupEntry', () => {
       `${BASE}/festivals/1/lineup/7`,
       { method: 'DELETE' }
     )
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['festivals'] })
+  })
+})
+
+describe('cancelled days', () => {
+  const url = `${BASE}/festivals/1/cancelled-days/2026-03-07`
+
+  it('useCancelFestivalDay PUTs the source and invalidates on success', async () => {
+    mockApiRequest.mockResolvedValueOnce({})
+    const { result } = renderHook(() => useCancelFestivalDay(), {
+      wrapper: wrapper(),
+    })
+    result.current.mutate({
+      festivalId: 1,
+      dayDate: '2026-03-07',
+      sourceUrl: 'https://example.com/storm',
+    })
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(mockApiRequest).toHaveBeenCalledWith(url, {
+      method: 'PUT',
+      body: JSON.stringify({ source_url: 'https://example.com/storm' }),
+    })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['festivals'] })
+  })
+
+  it('useRestoreFestivalDay DELETEs the mark and invalidates on success', async () => {
+    mockApiRequest.mockResolvedValueOnce(undefined)
+    const { result } = renderHook(() => useRestoreFestivalDay(), {
+      wrapper: wrapper(),
+    })
+    result.current.mutate({ festivalId: 1, dayDate: '2026-03-07' })
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(mockApiRequest).toHaveBeenCalledWith(url, { method: 'DELETE' })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['festivals'] })
   })
 })

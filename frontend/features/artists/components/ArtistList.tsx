@@ -377,7 +377,7 @@ export function ArtistList() {
 
       {/* Mobile: Sheet trigger + density toggle. Desktop hides the Sheet (the
           bar below takes over) but keeps the density toggle on this row. */}
-      <div className="flex items-center justify-between mb-4 gap-2">
+      <div className="flex flex-wrap items-center justify-between mb-4 gap-2">
         <TagFacetSheet
           selectedSlugs={selectedTags}
           onToggle={handleTagsChange}

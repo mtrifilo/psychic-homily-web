@@ -22,6 +22,7 @@ import type {
   Collection,
   CollectionDetail,
   CollectionDisplayMode,
+  CollectionEntityType,
   CollectionGraphResponse,
   CollectionStats,
 } from '../types'
@@ -37,7 +38,7 @@ export type CollectionListSort = 'popular'
 export interface CollectionListParams {
   search?: string
   featured?: boolean
-  entityType?: string
+  entityType?: CollectionEntityType
   /**
    * PSY-352: when set to "popular", the server orders results by
    * HN gravity (likes / age^1.8). Omit for default (recently-updated).

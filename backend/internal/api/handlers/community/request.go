@@ -100,8 +100,8 @@ func (h *RequestHandler) CreateRequestHandler(ctx context.Context, req *CreateRe
 
 // ListRequestsHandlerRequest represents the request for listing requests
 type ListRequestsHandlerRequest struct {
-	Status     string `query:"status" required:"false" doc:"Filter by status (pending, in_progress, pending_fulfillment, fulfilled, rejected, cancelled)"`
-	EntityType string `query:"entity_type" required:"false" doc:"Filter by entity type (artist, release, label, show, venue, festival)"`
+	Status     string `query:"status" required:"false" enum:"pending,in_progress,pending_fulfillment,fulfilled,rejected,cancelled" doc:"Filter by status (pending, in_progress, pending_fulfillment, fulfilled, rejected, cancelled)"`
+	EntityType string `query:"entity_type" required:"false" enum:"artist,release,label,show,venue,festival" doc:"Filter by entity type (artist, release, label, show, venue, festival)"`
 	Sort       string `query:"sort" required:"false" doc:"Sort by: newest, votes, oldest (default: votes)" example:"votes"`
 	Limit      int    `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Max results (default 20)" example:"20"`
 	Offset     int    `query:"offset" required:"false" minimum:"0" doc:"Offset for pagination" example:"0"`

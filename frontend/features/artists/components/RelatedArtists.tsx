@@ -137,7 +137,6 @@ const DEPTH_2_TOP_K = 8
 
 interface ArtistSimilarSidebarProps {
   artistId: number
-  artistSlug: string
   /** Fires when the user clicks the `[Explore graph]` affordance. Parent
    *  opens the graph Dialog. */
   onOpenGraph: () => void
@@ -166,7 +165,6 @@ const NO_EXPANSIONS: ReadonlyMap<number, ArtistGraph> = new Map()
 
 export function ArtistSimilarSidebar({
   artistId,
-  artistSlug,
   onOpenGraph,
 }: ArtistSimilarSidebarProps) {
   const { data: graph, isLoading } = useArtistGraph({
@@ -321,7 +319,6 @@ export function ArtistSimilarSidebar({
           {showSuggest ? (
             <SuggestSimilarArtist
               centerArtistId={artistId}
-              centerArtistSlug={artistSlug}
               onClose={() => setShowSuggest(false)}
             />
           ) : (
@@ -1500,7 +1497,6 @@ function VoteButton({ link, direction, userVotes, onVote, isPending }: VoteButto
 
 interface SuggestSimilarArtistProps {
   centerArtistId: number
-  centerArtistSlug: string
   onClose: () => void
 }
 
@@ -1510,7 +1506,7 @@ const SUGGEST_BLUR_CLOSE_DELAY_MS = 150
 // How long the "suggested" confirmation shows before the panel closes itself.
 const SUGGEST_SUCCESS_DISMISS_MS = 2000
 
-function SuggestSimilarArtist({ centerArtistId, centerArtistSlug, onClose }: SuggestSimilarArtistProps) {
+function SuggestSimilarArtist({ centerArtistId, onClose }: SuggestSimilarArtistProps) {
   const [query, setQuery] = useState('')
   const [isOpen, setIsOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
@@ -1561,7 +1557,7 @@ function SuggestSimilarArtist({ centerArtistId, centerArtistSlug, onClose }: Sug
         }
       )
     },
-    [centerArtistId, centerArtistSlug, createRelationship, scheduleSuccessClose]
+    [centerArtistId, createRelationship, scheduleSuccessClose]
   )
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {

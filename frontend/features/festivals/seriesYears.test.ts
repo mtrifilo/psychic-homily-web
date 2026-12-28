@@ -8,6 +8,7 @@ const current = {
   series_slug: 'riot-fest',
   edition_year: 2025,
   artist_count: 93,
+  status: 'completed',
 }
 
 function edition(overrides: Partial<FestivalListItem>): FestivalListItem {
@@ -31,7 +32,19 @@ function edition(overrides: Partial<FestivalListItem>): FestivalListItem {
 describe('seriesYearEntries', () => {
   it('holds only the page\'s own year while the series list is missing', () => {
     expect(seriesYearEntries(current, undefined)).toEqual([
-      { year: 2025, count: 93, href: '/festivals/riot-fest-2025' },
+      { year: 2025, count: 93, href: '/festivals/riot-fest-2025', cancelled: false },
+    ])
+  })
+
+  it('marks a cancelled year, whether it is the page or another', () => {
+    const entries = seriesYearEntries({ ...current, status: 'cancelled' }, [
+      edition({ status: 'cancelled' }),
+      edition({ id: 2, edition_year: 2023 }),
+    ])
+    expect(entries.map((e) => [e.year, e.cancelled])).toEqual([
+      [2025, true],
+      [2024, true],
+      [2023, false],
     ])
   })
 
@@ -51,7 +64,9 @@ describe('seriesYearEntries', () => {
   it('lists the page once when the list still has its old year', () => {
     expect(
       seriesYearEntries(current, [edition({ id: 99, edition_year: 2023 })])
-    ).toEqual([{ year: 2025, count: 93, href: '/festivals/riot-fest-2025' }])
+    ).toEqual([
+      { year: 2025, count: 93, href: '/festivals/riot-fest-2025', cancelled: false },
+    ])
   })
 
   it('leaves out other series', () => {

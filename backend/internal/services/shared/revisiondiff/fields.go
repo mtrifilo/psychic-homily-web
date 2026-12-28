@@ -117,6 +117,7 @@ var (
 		{Name: "ticket_url", Path: "TicketURL"},
 		{Name: "flyer_url", Path: "FlyerURL"},
 		{Name: "status", Path: "Status"},
+		{Name: "cancelled_source_url", Path: "CancelledSourceURL"},
 		{Name: "lineup_order", Path: "LineupOrder"},
 	}
 )

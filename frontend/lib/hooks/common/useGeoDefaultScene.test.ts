@@ -1,7 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'
 import { useGeoDefaultScene } from './useGeoDefaultScene'
-import { createWrapper } from '@/test/utils'
+import {
+  createTestQueryClient,
+  createWrapper,
+  createWrapperWithClient,
+} from '@/test/utils'
+import { queryKeys } from '@/lib/queryClient'
 import { GEO_CACHE_KEY } from '@/lib/geo-client'
 
 const captureException = vi.fn()
@@ -76,16 +81,16 @@ describe('useGeoDefaultScene', () => {
     expect(captureException).not.toHaveBeenCalled()
   })
 
-  it('captures to Sentry and stays null on a network error', async () => {
+  it('stays null and reports nothing to Sentry on a network error', async () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'))
+    const client = createTestQueryClient()
     const { result } = renderHook(() => useGeoDefaultScene(), {
-      wrapper: createWrapper(),
+      wrapper: createWrapperWithClient(client),
     })
-    await waitFor(() => expect(captureException).toHaveBeenCalled())
-    expect(result.current).toBeNull()
-    expect(captureException).toHaveBeenCalledWith(
-      expect.any(Error),
-      expect.objectContaining({ tags: { service: 'visitor-geo' } }),
+    await waitFor(() =>
+      expect(client.getQueryState(queryKeys.geo.visitor)?.status).toBe('error'),
     )
+    expect(result.current).toBeNull()
+    expect(captureException).not.toHaveBeenCalled()
   })
 })

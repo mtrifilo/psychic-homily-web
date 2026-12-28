@@ -220,6 +220,19 @@ describe('LabelList', () => {
     )
   })
 
+  it.each([
+    ['bogus', undefined],
+    ['Active', undefined],
+    ['defunct', 'defunct'],
+  ])('reads ?status=%s as status %s', (raw, status) => {
+    mockGet.mockImplementation((key: string) => (key === 'status' ? raw : null))
+
+    renderWithProviders(<LabelList />)
+    expect(mockUseLabels).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status })
+    )
+  })
+
   it('navigates to a status-filtered URL when a status chip is clicked', async () => {
     const user = userEvent.setup()
     renderWithProviders(<LabelList />)

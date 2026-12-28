@@ -52,10 +52,12 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
   `soundcloud`, `bandcamp`, `website`, `description`, `tags`.
 - **festival**: `name`, `series_slug`, `edition_year`, `start_date`, `end_date`
   (all required). Optional: `location_name`, `city`, `state`, `country`,
-  `website`, `status`, `lineup_order` (`source`/`set_time`/`unknown`), `venues`
+  `website`, `status`, `cancelled_source_url` and `cancelled_days` (array of
+  `{day_date, source_url}`) per rule 17, `lineup_order` (`source`/`set_time`/`unknown`), `venues`
   (array of `{name, is_primary?}`), `artists` (array of
-  `{name, text_only?, act_kind?, billing_tier?, day_date?, set_time?}`, in the
-  order rule 4 gives; `text_only` and `act_kind` per rule 16),
+  `{name, text_only?, act_kind?, billing_tier?, day_date?, set_time?,
+  cancelled_source_url?}`, in the order rule 4 gives; `text_only` and
+  `act_kind` per rule 16, `cancelled_source_url` per rule 17),
   `tags`.
 
 ### Extraction rules (apply exactly)
@@ -112,6 +114,13 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
 8. **Venue**: when a single primary venue/park is named, emit it as a `venue`
    entity (with `city`, `state`) AND reference it from the festival's `venues`
    array as `{"name": ..., "is_primary": true}`.
+   `state` is always present. It holds a short region code of at most 10
+   characters (`"AZ"`, `"NSW"`, `"ON"`), or `""` for a place outside the US that
+   has none. Never put a country name in `state`: when the source names the
+   country, it goes in the venue's or artist's `country`. For a venue whose
+   `state` is `""`, emit a top-level `venue` item with its `country` as well;
+   when the source names no country, still omit `country` (rule 15). The import
+   refuses that venue until a person adds it.
 9. **Multi-show posts / tours**: emit one `show` per date, each with its own
    venue, city, state, and the full artist lineup for that date.
 10. **Social links → full on-platform URLs** (the backend rejects bare handles).
@@ -168,5 +177,21 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
     (`"act_kind": "Comedy"`); omit `act_kind` when it states none. Mark an act
     `text_only` only when the source says it is not a music act, never from its
     name or from what you know about it.
+17. **Festival cancellations: only with a cited source, never inferred.** Mark an
+    act, a day or a whole edition as cancelled ONLY when the source says in words
+    that it was cancelled (or did not play, or did not take place) AND you were
+    given, beside the image, the full `http(s)` URL of the page that says so. A
+    URL printed in the image is not a source: nobody has read that page. Never
+    build or guess a URL. With no source page, add no mark. An act missing from a
+    later poster, a crossed-out name, or an old date is not a cancellation.
+    - An act: keep it in the festival's `artists` in its place, with
+      `"cancelled_source_url": "https://..."`.
+    - A whole day: `"cancelled_days": [{"day_date": "YYYY-MM-DD", "source_url":
+      "https://..."}]` on the festival. Do not mark that day's acts one by one.
+      When every day was cancelled, or the festival lasts one day, mark the
+      edition instead.
+    - The whole edition: `"status": "cancelled"` with `"cancelled_source_url"` on
+      the festival. Never `"status": "cancelled"` without it.
+    - An act that filled the place is listed as any other act.
 
 Return the JSON array now.

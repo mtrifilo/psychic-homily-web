@@ -2,8 +2,8 @@
 # PreToolUse hook on Bash — blocks `gh pr create` if the PR body lacks a
 # checked test-plan item for /code-review.
 #
-# Encodes the psy-solo phase 5 + psy-dispatch ironclad rule 3 convention:
-# /code-review must run before push. Belt-and-suspenders on top of
+# Encodes section 7 of .claude/skills/psy-shared/ship-rules.md:
+# /code-review must run before the PR opens. Belt-and-suspenders on top of
 # /psy-self-review's body-claim audit — catches the case where the agent
 # skips /code-review AND doesn't claim it (which /psy-self-review can't detect
 # because there's no [x] claim to audit).
@@ -73,7 +73,7 @@ PR body must contain a checked test-plan item for /code-review:
 or
     - [x] `/code-review` — <outcome>
 
-The /psy-solo phase 5 + /psy-dispatch ironclad rule 3 both require /code-review
+Section 7 of .claude/skills/psy-shared/ship-rules.md requires /code-review
 to run before push. If you ran /code-review, add the [x] claim to your PR body
 and re-run gh pr create.
 

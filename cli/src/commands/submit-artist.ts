@@ -5,9 +5,10 @@ import { checkDuplicate } from "../lib/duplicates";
 import { validateArtist } from "../lib/schemas";
 import { TagResolver, formatTagsPreview, formatFuzzyWarning } from "../lib/tags";
 import type { TagInput, ResolvedTag } from "../lib/tags";
-import { linkArtistToLabel, resolveLabelByName, warnIfPlaceholderLabel } from "../lib/labels";
+import { LabelRules, linkArtistToLabel, resolveLabelByName } from "../lib/labels";
 import { isPlaceholderArtistName } from "../lib/placeholderArtists";
 import * as display from "../lib/display";
+import { lookupFailure, once } from "../lib/lookup";
 import { green, yellow, gray, dim } from "../lib/ansi";
 
 export interface SubmitArtistResult {
@@ -15,11 +16,17 @@ export interface SubmitArtistResult {
   action: "created" | "updated" | "skipped" | "error";
   id?: number;
   error?: string;
+  /** The error is a failed lookup, so whether the artist exists is unknown. */
+  lookupFailed?: boolean;
+  /** The artist is invalid or its create failed, so nothing can credit it. */
+  notCreated?: boolean;
 }
 
 export interface SubmitArtistsOptions {
   confirm?: boolean;
   force?: boolean;
+  /** The run's label rules. A label they drop is left off its artist. */
+  labelRules?: LabelRules;
 }
 
 /**
@@ -128,7 +135,8 @@ export async function submitArtists(
   const skipped: SubmitArtistResult[] = [];
   const named: Record<string, unknown>[] = [];
   for (const artist of artists) {
-    if (!isPlaceholderArtistName(artist.name)) {
+    // An item that is not an object is reported with the invalid ones.
+    if (!isPlaceholderArtistName(artist?.name)) {
       named.push(artist);
       continue;
     }
@@ -147,55 +155,62 @@ async function submitNamedArtists(
 ): Promise<SubmitArtistResult[]> {
   const results: SubmitArtistResult[] = [];
 
-  // Phase 1: Validate all artists
-  const validationErrors: { index: number; name: string; errors: string[] }[] =
-    [];
-
-  for (let i = 0; i < artists.length; i++) {
-    const artist = artists[i];
+  // Phase 1: Validate. An invalid artist is an error; the others go on.
+  const valid: { artist: Record<string, unknown>; index: number }[] = [];
+  for (const [index, artist] of artists.entries()) {
     const validation = validateArtist(artist);
-    if (!validation.valid) {
-      validationErrors.push({
-        index: i,
-        name: String(artist.name || `(item ${i + 1})`),
-        errors: validation.errors.map((e) => `${e.field}: ${e.message}`),
-      });
+    if (validation.valid) {
+      valid.push({ artist, index });
+      continue;
     }
+    const name = String(artist?.name || `(item ${index + 1})`);
+    const errors = validation.errors.map((e) => `${e.field}: ${e.message}`);
+    display.error(`Validation failed for "${name}":`);
+    for (const err of errors) display.kv("  ", err);
+    results.push({ name, action: "error", error: errors.join("; "), notCreated: true });
   }
+  if (valid.length === 0) return results;
 
-  if (validationErrors.length > 0) {
-    for (const ve of validationErrors) {
-      display.error(`Validation failed for "${ve.name}":`);
-      for (const err of ve.errors) {
-        display.kv("  ", err);
-      }
-    }
-    return validationErrors.map((ve) => ({
-      name: ve.name,
-      action: "error" as const,
-      error: ve.errors.join("; "),
-    }));
-  }
-
-  // Phase 2: Check duplicates for all artists (skip with --force)
-  const dupResults: DuplicateCheckResult[] = [];
+  // Phase 2: Check duplicates for all artists (skip with --force) and look up
+  // the label each one names. An artist whose lookup fails is an error here and
+  // is not planned.
+  const findLabel = once((name) => resolveLabelByName(client, name));
+  const rules = options.labelRules ?? new LabelRules();
+  const planned: { artist: Record<string, unknown>; index: number; dup: DuplicateCheckResult; labelDropped: string | null }[] = [];
   if (options.force) {
     display.info("Skipping duplicate check (--force)");
-    for (const artist of artists) {
-      dupResults.push({ action: "create" as const, match: "none" as const, fields: [], confidence: 0 });
-    }
   } else {
     display.info("Checking for duplicates...");
-    for (let i = 0; i < artists.length; i++) {
-      const result = await checkDuplicate(client, "artist", artists[i]);
-      dupResults.push(result);
+  }
+  for (const { artist, index } of valid) {
+    try {
+      const dup: DuplicateCheckResult = options.force
+        ? { action: "create", match: "none", fields: [], confidence: 0 }
+        : await checkDuplicate(client, "artist", artist);
+      if (typeof artist.label !== "string" || !artist.label) {
+        planned.push({ artist, index, dup, labelDropped: null });
+        continue;
+      }
+      const labelDropped = rules.dropReason(artist.label, [String(artist.name)]);
+      if (labelDropped) {
+        const { label: _dropped, ...unlabeled } = artist;
+        planned.push({ artist: unlabeled, index, dup, labelDropped });
+        continue;
+      }
+      await findLabel(artist.label);
+      planned.push({ artist, index, dup, labelDropped: null });
+    } catch (err) {
+      const message = lookupFailure(err);
+      const name = String(artist.name || "");
+      display.error(`[${index + 1}] ${name}: ${message}`);
+      results.push({ name, action: "error", error: message, lookupFailed: true });
     }
   }
 
   // Phase 2b: Resolve tags for all artists
   const tagResolver = new TagResolver(client);
   const resolvedTags: ResolvedTag[][] = [];
-  for (const artist of artists) {
+  for (const { artist } of planned) {
     const tags = TagResolver.parseTags(artist.tags as TagInput[] | undefined);
     if (tags.length > 0) {
       resolvedTags.push(await tagResolver.resolveAll(tags));
@@ -204,16 +219,14 @@ async function submitNamedArtists(
     }
   }
 
-  // Phase 2c: Resolve each distinct referenced label ONCE (keyed
-  // case-insensitively) so both the preview and the execute-path link reuse the
-  // same lookup — no per-artist re-resolution. Only artists that name a label
-  // incur a lookup.
+  // Phase 2c: The label each planned artist names, keyed case-insensitively, so
+  // the preview and the execute-path link reuse the Phase 2 lookup.
   const labelResolution = new Map<string, { id: number; name: string } | null>();
-  for (const artist of artists) {
+  for (const { artist } of planned) {
     if (typeof artist.label === "string" && artist.label) {
       const key = artist.label.toLowerCase();
       if (!labelResolution.has(key)) {
-        labelResolution.set(key, await resolveLabelByName(client, artist.label));
+        labelResolution.set(key, await findLabel(artist.label));
       }
     }
   }
@@ -224,11 +237,13 @@ async function submitNamedArtists(
   let skips = 0;
   let plannedLinks = 0;
 
-  for (let i = 0; i < artists.length; i++) {
-    displayArtistPreview(artists[i], dupResults[i], i);
+  for (let i = 0; i < planned.length; i++) {
+    const { artist, index, dup, labelDropped } = planned[i];
+    displayArtistPreview(artist, dup, index);
+    if (labelDropped) display.warn(labelDropped);
 
     // Show label link plan if specified
-    const labelField = artists[i].label;
+    const labelField = artist.label;
     if (typeof labelField === "string" && labelField) {
       plannedLinks++;
       const resolved = labelResolution.get(labelField.toLowerCase());
@@ -237,7 +252,6 @@ async function submitNamedArtists(
       } else {
         display.kv("label", `${labelField} → will link after label is created (not found yet)`);
       }
-      warnIfPlaceholderLabel(labelField);
     }
 
     // Show tags if any
@@ -249,7 +263,7 @@ async function submitNamedArtists(
       }
     }
 
-    switch (dupResults[i].action) {
+    switch (dup.action) {
       case "create":
         creates++;
         break;
@@ -263,6 +277,7 @@ async function submitNamedArtists(
   }
 
   display.summary(creates, updates, skips);
+  if (results.length > 0) display.error(`${results.length} artist(s) not submitted, see the errors above`);
 
   if (labelResolution.size > 0) {
     display.info(
@@ -273,16 +288,16 @@ async function submitNamedArtists(
   // Phase 4: Execute if --confirm
   if (!options.confirm) {
     display.info("Dry run. Use --confirm to execute.");
-    return artists.map((artist, i) => ({
+    return results.concat(planned.map(({ artist, dup }) => ({
       name: String(artist.name || ""),
       action:
-        dupResults[i].action === "create"
+        dup.action === "create"
           ? ("created" as const)
-          : dupResults[i].action === "update"
+          : dup.action === "update"
             ? ("updated" as const)
             : ("skipped" as const),
-      id: dupResults[i].existingId,
-    }));
+      id: dup.existingId,
+    })));
   }
 
   display.info("Executing...");
@@ -307,9 +322,8 @@ async function submitNamedArtists(
     }
   };
 
-  for (let i = 0; i < artists.length; i++) {
-    const artist = artists[i];
-    const dup = dupResults[i];
+  for (let i = 0; i < planned.length; i++) {
+    const { artist, dup } = planned[i];
     const name = String(artist.name || "");
 
     // Extract label field (not an artist API field — used for linking)
@@ -425,7 +439,7 @@ async function submitNamedArtists(
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unknown error";
       display.error(`Failed to process "${name}": ${message}`);
-      results.push({ name, action: "error", error: message });
+      results.push({ name, action: "error", error: message, notCreated: dup.action === "create" });
     }
   }
 

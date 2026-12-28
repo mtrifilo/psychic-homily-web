@@ -191,7 +191,7 @@ describe("resolveFestival", () => {
     const { APIClient } = await import("../src/lib/api");
     const client = new APIClient(TEST_ENV);
     const result = await resolveFestival(client, "viva-phx-2026");
-    expect(result).toEqual({ id: 42, name: "Viva PHX 2026", slug: "viva-phx-2026" });
+    expect(result).toMatchObject({ id: 42, name: "Viva PHX 2026", slug: "viva-phx-2026" });
   });
 
   test("returns null for unknown festival", async () => {
@@ -483,7 +483,7 @@ describe("linkArtistsToFestival", () => {
     });
   });
 
-  test("returns empty when festival not found", async () => {
+  test("an unknown festival is an error", async () => {
     // No festival mock — will get 404
     const artists = [{ name: "Pavement" }];
     const results = await linkArtistsToFestival("unknown-fest", artists, TEST_ENV, {
@@ -491,10 +491,10 @@ describe("linkArtistsToFestival", () => {
       replace: false,
     });
 
-    expect(results).toHaveLength(0);
+    expect(results).toMatchObject([{ action: "error", error: expect.stringContaining("not found") }]);
   });
 
-  test("returns empty on invalid billing tier", async () => {
+  test("an invalid billing tier is an error", async () => {
     setupFestivalMock();
 
     const artists = [{ name: "Pavement", billing_tier: "mega_star" }];
@@ -503,10 +503,10 @@ describe("linkArtistsToFestival", () => {
       replace: false,
     });
 
-    expect(results).toHaveLength(0);
+    expect(results).toMatchObject([{ action: "error", error: expect.stringContaining("invalid billing_tier") }]);
   });
 
-  test("returns empty on an old guessed level", async () => {
+  test("an old guessed level is an error", async () => {
     setupFestivalMock();
 
     const artists = [{ name: "Pavement", billing_tier: "sub_headliner" }];
@@ -515,7 +515,7 @@ describe("linkArtistsToFestival", () => {
       replace: false,
     });
 
-    expect(results).toHaveLength(0);
+    expect(results).toMatchObject([{ action: "error", error: expect.stringContaining("invalid billing_tier") }]);
     expect(fetchCalls.filter((c) => c.method === "POST")).toHaveLength(0);
   });
 
@@ -839,19 +839,19 @@ describe("unlinkArtistFromFestival", () => {
     });
   });
 
-  test("returns not_found when festival not found", async () => {
+  test("an unknown festival is an error", async () => {
     // No festival mock — 404
     const result = await unlinkArtistFromFestival("unknown-fest", "Pavement", TEST_ENV, true);
-    expect(result.action).toBe("not_found");
+    expect(result).toMatchObject({ action: "error", error: expect.stringContaining("not found") });
   });
 
-  test("returns not_found when artist name not resolved", async () => {
+  test("an unknown artist is an error", async () => {
     setupFestivalMock();
     addMockRoute("GET", /\/artists\/search/, () => ({ artists: [] }));
     setupFestivalArtistsMock(PAVEMENT_TWO_DAYS);
 
     const result = await unlinkArtistFromFestival("viva-phx-2026", "Unknown Band", TEST_ENV, true);
-    expect(result.action).toBe("not_found");
+    expect(result).toMatchObject({ action: "error", error: expect.stringContaining("not found") });
     expect(deletedPaths()).toHaveLength(0);
   });
 

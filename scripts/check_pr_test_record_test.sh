@@ -22,7 +22,8 @@
 # Runs in CI (Migration Lint) and locally, on bash 3.2 and later:
 #   bash scripts/check_pr_test_record_test.sh
 #
-# It touches nothing outside its own mktemp -d.
+# It touches nothing outside its own mktemp -d. The PR Test Record workflow runs
+# the base branch's copy of the gate, so this is what tests a branch's own copy.
 
 set -uo pipefail
 

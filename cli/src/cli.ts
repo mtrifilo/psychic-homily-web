@@ -13,8 +13,10 @@ import { submitReleases } from "./commands/submit-release";
 import { runSubmitLabel } from "./commands/submit-label";
 import { runSubmitFestival } from "./commands/submit-festival";
 import { runBatch } from "./commands/batch";
+import { runBandcampCheck, type CheckOptions } from "./commands/bandcamp";
 import { SHOW_EVENT_DATE_BOUND_MONTHS } from "./lib/dateBound";
 import { runStatus } from "./commands/status";
+import { runFestivalCancel, runFestivalUncancel } from "./commands/festival-cancel";
 import { runFestivalLinkArtists, runFestivalUnlinkArtist } from "./commands/festival";
 import {
   runShowAddArtist,
@@ -32,12 +34,15 @@ import {
   MAX_FETCH_CONFIG_BYTES,
 } from "./commands/sources";
 import { runSourcesRun, type RunOptions } from "./commands/sources-run";
+import { runVenueRefresh } from "./commands/venue-refresh";
+import { runVenueApply } from "./commands/venue-apply";
 import {
   runRadioArtistCandidates,
   runRadioLabelCandidates,
   runRadioRematch,
   runRadioTrackCandidates,
 } from "./commands/radio";
+import { LabelRules } from "./lib/labels";
 import { flushRevalidation } from "./lib/revalidate";
 import { SET_TYPE_VOCABULARY_CSV } from "./lib/setType";
 
@@ -49,6 +54,15 @@ program
   .version(version, "-V, --version")
   .option("--env <environment>", "Target environment (default: from config)")
   .option("-v, --verbose", "Log full HTTP request/response details to stderr")
+  .addHelpText(
+    "after",
+    `
+Exit codes (ph submit, ph batch):
+  Each item stands alone: an invalid or failed item is reported and the others
+  are still previewed or written. The exit code is 1 when any item was invalid
+  or failed, in a dry run too, and 0 otherwise. An item that already exists is
+  not a failure. ph status exits 1 unless the API answers and accepts the token.`,
+  )
   .showHelpAfterError();
 
 // ─── ph init ───────────────────────────────────────────────────────────────────
@@ -98,16 +112,21 @@ program
 
 // ─── ph submit ────────────────────────────────────────────────────────────────
 
+const ALLOW_LABEL_HELP =
+  "Accept this label although an artist has the same name (repeatable; exact name). A distributor placeholder is never accepted";
+const collect = (value: string, prev: string[] | undefined) => [...(prev ?? []), value];
+
 const SUBMIT_TYPES = ["artist", "venue", "show", "release", "label", "festival"];
 
 program
   .command("submit <entity-type> [json]")
   .description("Submit entities for creation/update (artist, venue, show, release, label, festival)")
   .option("--confirm", "Actually submit (default is dry-run)")
-  .option("--force", "Skip duplicate checking (force create)")
+  .option("--force", "Skip duplicate checking and always create (artist only)")
   .option("--overwrite-catalog", "Overwrite existing release↔label catalog numbers (release only; default is write-once)")
   .option("--allow-far-future", `Send the override for shows dated more than ${SHOW_EVENT_DATE_BOUND_MONTHS} months ahead that carry "allow_far_future_date": true (show only; admin)`)
-  .action(async (entityType: string, json: string | undefined, opts: { confirm?: boolean; force?: boolean; overwriteCatalog?: boolean; allowFarFuture?: boolean }) => {
+  .option("--allow-label <name>", `${ALLOW_LABEL_HELP} (artist, release and label only)`, collect)
+  .action(async (entityType: string, json: string | undefined, opts: { confirm?: boolean; force?: boolean; overwriteCatalog?: boolean; allowFarFuture?: boolean; allowLabel?: string[] }) => {
     if (!SUBMIT_TYPES.includes(entityType)) {
       display.error(
         `Invalid entity type "${entityType}". Must be one of: ${SUBMIT_TYPES.join(", ")}`,
@@ -119,7 +138,11 @@ program
 
     switch (entityType) {
       case "artist":
-        await runSubmitArtist(json, env, { confirm: opts.confirm, force: opts.force });
+        await runSubmitArtist(json, env, {
+          confirm: opts.confirm,
+          force: opts.force,
+          labelRules: new LabelRules(opts.allowLabel),
+        });
         break;
       case "venue":
         await runSubmitVenue(json, opts, env);
@@ -127,9 +150,14 @@ program
       case "show":
         await runSubmitShow(json, env, !!opts.confirm, { allowFarFuture: !!opts.allowFarFuture });
         break;
-      case "release":
-        await submitReleases(json ?? "", env, !!opts.confirm, !!opts.overwriteCatalog);
+      case "release": {
+        const { errors } = await submitReleases(
+          json ?? "", env, !!opts.confirm, !!opts.overwriteCatalog, new LabelRules(opts.allowLabel),
+        );
+        // `process.exitCode`, not `process.exit()`: revalidation still has to be flushed.
+        if (errors > 0) process.exitCode = 1;
         break;
+      }
       case "label":
         await runSubmitLabel(json, opts, env);
         break;
@@ -151,9 +179,25 @@ program
   .description("Submit a mixed-entity JSON file for batch creation/update")
   .option("--confirm", "Actually submit (default is dry-run)")
   .option("--allow-far-future", `Send the override for shows dated more than ${SHOW_EVENT_DATE_BOUND_MONTHS} months ahead that carry "allow_far_future_date": true (admin)`)
-  .action(async (file: string, opts: { confirm?: boolean; allowFarFuture?: boolean }) => {
+  .option("--allow-label <name>", ALLOW_LABEL_HELP, collect)
+  .action(async (file: string, opts: { confirm?: boolean; allowFarFuture?: boolean; allowLabel?: string[] }) => {
     const env = await resolveEnvOrExit(program.opts().env);
-    await runBatch(file, env, !!opts.confirm, { allowFarFuture: !!opts.allowFarFuture });
+    await runBatch(file, env, !!opts.confirm, { allowFarFuture: !!opts.allowFarFuture }, opts.allowLabel);
+  });
+
+// ─── ph bandcamp ─────────────────────────────────────────────────────────────
+
+program
+  .command("bandcamp")
+  .description("Work with Bandcamp pages the release pass has saved")
+  .command("check <pages-file>")
+  .description("Check each saved page is the same band as our artist; hold the rest. Reads only, and never requests Bandcamp")
+  .option("--out <file>", "Write the pages that pass to this file, in the shape they were saved in")
+  .option("--allow <artist-ids>", "Comma-separated: pass these artists even when the check holds them (after the owner's yes)")
+  .option("--json", "Print the full result per page as JSON on stdout")
+  .action(async (pagesFile: string, opts: CheckOptions) => {
+    const env = await resolveEnvOrExit(program.opts().env);
+    await runBandcampCheck(pagesFile, env, opts);
   });
 
 // ─── ph sources ──────────────────────────────────────────────────────────────
@@ -258,7 +302,7 @@ sourcesCmd
 
 const festivalCmd = program
   .command("festival")
-  .description("Manage festival artist links");
+  .description("Manage festival lineups and cancellations");
 
 festivalCmd
   .command("link-artists <festival> [json]")
@@ -279,6 +323,30 @@ festivalCmd
   .action(async (festival: string, artist: string, opts: { day?: string; confirm?: boolean }) => {
     const env = await resolveEnvOrExit(program.opts().env);
     await runFestivalUnlinkArtist(festival, artist, env, !!opts.confirm, opts.day);
+  });
+
+festivalCmd
+  .command("cancel <festival>")
+  .description("Mark an act (--act), a day (--day) or the whole edition as cancelled")
+  .requiredOption("--source <url>", "The page that says so (http or https)")
+  .option("--act <name>", "The act, by its name in the lineup or its artist ID: every day it is listed on, or one with --day")
+  .option("--day <date>", "The day (YYYY-MM-DD)")
+  .option("--confirm", "Execute changes (default is dry-run)")
+  .action(async (festival: string, opts: { source: string; act?: string; day?: string; confirm?: boolean }) => {
+    const env = await resolveEnvOrExit(program.opts().env);
+    await runFestivalCancel(festival, opts.source, { act: opts.act, day: opts.day }, env, !!opts.confirm);
+  });
+
+festivalCmd
+  .command("uncancel <festival>")
+  .description("Remove the cancelled mark of an act (--act), a day (--day) or the whole edition (--status)")
+  .option("--act <name>", "The act, by its name in the lineup or its artist ID: every day it is listed on, or one with --day")
+  .option("--day <date>", "The day (YYYY-MM-DD)")
+  .option("--status <status>", "The edition's new status: announced, confirmed or completed")
+  .option("--confirm", "Execute changes (default is dry-run)")
+  .action(async (festival: string, opts: { act?: string; day?: string; status?: string; confirm?: boolean }) => {
+    const env = await resolveEnvOrExit(program.opts().env);
+    await runFestivalUncancel(festival, { act: opts.act, day: opts.day, status: opts.status }, env, !!opts.confirm);
   });
 
 // ─── ph show ─────────────────────────────────────────────────────────────────
@@ -317,6 +385,34 @@ showCmd
   .action(async (showId: string, state: string, opts: { confirm?: boolean }) => {
     const env = await resolveEnvOrExit(program.opts().env);
     await runShowTicketLink(showId, state, env, !!opts.confirm);
+  });
+
+// ─── ph venue ────────────────────────────────────────────────────────────────
+
+const venueCmd = program
+  .command("venue")
+  .description("Bring a registered venue's stored shows up to date with its calendar");
+
+venueCmd
+  .command("refresh <venue-id...>")
+  .description(
+    "Compare venues' calendars with their stored shows and write files to review: a batch file of new shows, " +
+      "a changes file for stored shows, and a report. Writes nothing to the site",
+  )
+  .requiredOption("--out <dir>", "Folder for the files; a venue's older files there are replaced")
+  .option("--decisions <file>", "JSON file with your answers to the questions in an earlier report")
+  .action(async (venueIds: string[], opts: { out: string; decisions?: string }) => {
+    const env = await resolveEnvOrExit(program.opts().env);
+    await runVenueRefresh(venueIds, env, opts);
+  });
+
+venueCmd
+  .command("apply <changes-file>")
+  .description("Add acts and correct or fill times on stored shows, from a reviewed changes file")
+  .option("--confirm", "Execute changes (default is dry-run)")
+  .action(async (file: string, opts: { confirm?: boolean }) => {
+    const env = await resolveEnvOrExit(program.opts().env);
+    await runVenueApply(file, env, !!opts.confirm);
   });
 
 // ─── ph radio ────────────────────────────────────────────────────────────────

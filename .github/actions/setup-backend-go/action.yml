@@ -1,0 +1,80 @@
+name: Set up Go with main's build cache
+description: >-
+  Installs Go and restores the newest module, build and lint cache that main
+  saved. It never saves: the one writer is the Backend Lint job's save step,
+  on a push to main.
+
+# One rolling cache, restored by the pull request jobs that compile the backend:
+# Backend Lint and API Types Drift. The jobs that run only on main hold up no
+# pull request and keep setup-go's own cache, which cannot stay fresh: its key
+# changes only with go.sum and an existing key is never overwritten, so its
+# build cache is as old as the last dependency change.
+#
+# A stale or missing entry costs time and never changes a result: Go and
+# golangci-lint look every item up by a hash of its inputs. Test results are
+# the one kind of entry that could stand in for a run, so the writer must
+# stay a job that runs no `go test`.
+#
+# The exact Go version starts every key and every fallback, so an upgrade
+# starts a fresh cache.
+#
+# The day in the key bounds storage to one entry per day; GitHub removes an
+# entry seven days after its last use. Go and golangci-lint drop items unused
+# for five days, so the entry does not grow from day to day. Modules are never
+# dropped, which is why main starts empty after a go.sum change instead of
+# falling back to the entry with the old modules in it.
+
+inputs:
+  go-version:
+    description: The Go version, set in ci.yml beside the other jobs' so an upgrade finds them all.
+    required: true
+
+outputs:
+  cache-key:
+    description: The key a save on main writes.
+    value: ${{ steps.key.outputs.key }}
+  cache-hit:
+    description: "'true' when today's entry exists already, so there is nothing to save."
+    value: ${{ steps.restore.outputs.cache-hit }}
+  cache-paths:
+    description: The directories in the cache. A save must pass exactly these.
+    value: ${{ steps.key.outputs.paths }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v7
+      id: go
+      with:
+        go-version: ${{ inputs.go-version }}
+        cache: false
+
+    - name: Name today's cache entry
+      id: key
+      shell: bash
+      env:
+        PREFIX: backend-go-v1-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-
+        SUM: ${{ hashFiles('backend/go.sum') }}
+      run: |
+        {
+          echo "key=${PREFIX}${SUM}-$(date -u +%Y-%m-%d)"
+          echo "same_modules=${PREFIX}${SUM}-"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "any_modules=${PREFIX}"
+          fi
+          echo "paths<<EOF"
+          go env GOMODCACHE
+          go env GOCACHE
+          echo "$HOME/.cache/golangci-lint"
+          echo "EOF"
+        } >>"$GITHUB_OUTPUT"
+
+    - name: Restore the newest cache from main
+      id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ steps.key.outputs.paths }}
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: |
+          ${{ steps.key.outputs.same_modules }}
+          ${{ steps.key.outputs.any_modules }}

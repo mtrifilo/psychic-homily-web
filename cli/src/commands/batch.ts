@@ -1,8 +1,10 @@
 import { APIClient } from "../lib/api";
 import type { EnvironmentConfig } from "../lib/types";
 import * as display from "../lib/display";
+import { FailedItems } from "../lib/failedItems";
+import { LabelRules } from "../lib/labels";
 import { rematchRadioPlaysChunked, rematchRadioPlays, dedupeArtistNames, aggregateRematchResults } from "../lib/radio";
-import { expandInlineRosters, type RosterItem } from "../lib/roster";
+import { artistNamesIn, expandInlineRosters, type RosterItem } from "../lib/roster";
 import { green, yellow, gray, dim } from "../lib/ansi";
 import type { SubmitShowsOptions } from "./submit-show";
 
@@ -34,8 +36,6 @@ interface BatchGroupResult {
   updated: number;
   skipped: number;
   errors: number;
-  /** Existing shows whose time backfill failed; kept out of errors, which count failed creates. */
-  backfillErrors: number;
 }
 
 export interface BatchResult {
@@ -45,7 +45,6 @@ export interface BatchResult {
   totalUpdated: number;
   totalSkipped: number;
   totalErrors: number;
-  totalBackfillErrors: number;
 }
 
 // -- Parsing & Validation --
@@ -157,33 +156,49 @@ export async function processBatch(
   env: EnvironmentConfig,
   confirm: boolean,
   showOptions: SubmitShowsOptions = {},
+  allowLabels: string[] = [],
 ): Promise<BatchResult> {
-  const groups = groupByType(items);
+  const invalid = validateBatchItems(items);
+  const invalidIndices = new Set(invalid.map((ve) => ve.index));
+  const groups = groupByType(items.filter((_, index) => !invalidIndices.has(index)));
   const client = new APIClient(env);
   const result: BatchResult = {
     groups: [],
-    totalProcessed: 0,
+    totalProcessed: invalid.length,
     totalCreated: 0,
     totalUpdated: 0,
     totalSkipped: 0,
-    totalErrors: 0,
-    totalBackfillErrors: 0,
+    totalErrors: invalid.length,
   };
 
+  // An item with no usable entity_type belongs to no group. It may have been
+  // meant as an artist, or as a label with a roster, so nothing that credits
+  // its name or its roster is written.
+  const failed = new FailedItems();
+  const labelRules = new LabelRules(allowLabels);
+  const runArtists = artistNamesIn(items.filter((_, index) => !invalidIndices.has(index)));
+  for (const { index, error } of invalid) {
+    display.error(`Item #${index + 1}: ${error}`);
+    const { name, artists } = items[index] ?? {};
+    if (!name) continue;
+    for (const missing of [name, ...(Array.isArray(artists) ? artists : [])]) {
+      failed.addNotCreated("artist", (missing as { name?: unknown } | null)?.name ?? missing);
+    }
+  }
+  const plannedVenues: { name: string; city: string }[] = [];
   for (const type of PROCESSING_ORDER) {
     const groupItems = groups.get(type)!;
     if (groupItems.length === 0) continue;
 
     display.header(`Processing ${groupItems.length} ${type}(s)...`);
 
-    const groupResult = await processGroup(client, type, groupItems, env, confirm, showOptions);
+    const groupResult = await processGroup(client, type, groupItems, env, confirm, showOptions, failed, plannedVenues, labelRules, runArtists);
     result.groups.push(groupResult);
     result.totalProcessed += groupResult.total;
     result.totalCreated += groupResult.created;
     result.totalUpdated += groupResult.updated;
     result.totalSkipped += groupResult.skipped;
     result.totalErrors += groupResult.errors;
-    result.totalBackfillErrors += groupResult.backfillErrors;
   }
 
   // Final summary
@@ -200,12 +215,16 @@ export async function processBatch(
     );
   }
   display.summary(result.totalCreated, result.totalUpdated, result.totalSkipped);
+  if (result.totalErrors > 0) display.error(`${result.totalErrors} error(s)`);
 
   if (!confirm) {
     display.warn("Dry run. Use --confirm to execute.");
   } else if (result.totalCreated > 0 || result.totalUpdated > 0) {
     try {
-      const { artistNames, labelNames } = batchRematchNames(items);
+      const names = batchRematchNames(items.filter((_, index) => !invalidIndices.has(index)));
+      const { artistNames } = names;
+      // Plays must not be linked to a label this run refused or could not check.
+      const labelNames = names.labelNames.filter((name) => !labelRules.wasRefused(name) && !failed.has("label", name));
       const artistResult =
         artistNames.length > 0
           ? await rematchRadioPlaysChunked(client, { artistNames })
@@ -241,30 +260,40 @@ export async function processBatch(
 
 /**
  * Process a single entity type group using the corresponding submit module.
+ * Items `failed` blocks are errors; the names that fail here are added to it.
+ * Venues created here, or in a dry run to be created, are added to `plannedVenues`.
  */
 async function processGroup(
   client: APIClient,
   type: BatchEntityType,
-  items: Record<string, unknown>[],
+  groupItems: Record<string, unknown>[],
   env: EnvironmentConfig,
   confirm: boolean,
   showOptions: SubmitShowsOptions,
+  failed: FailedItems,
+  plannedVenues: { name: string; city: string }[],
+  labelRules: LabelRules,
+  runArtists: string[],
 ): Promise<BatchGroupResult> {
+  const items = failed.clear(type, groupItems);
+  const blocked = groupItems.length - items.length;
   const groupResult: BatchGroupResult = {
     type,
-    total: items.length,
+    total: groupItems.length,
     created: 0,
     updated: 0,
     skipped: 0,
     errors: 0,
-    backfillErrors: 0,
   };
+  if (items.length === 0) return { ...groupResult, errors: blocked };
 
   switch (type) {
     case "artist": {
       const { submitArtists } = await import("./submit-artist");
-      const results = await submitArtists(client, items, { confirm });
+      const results = await submitArtists(client, items, { confirm, labelRules });
       for (const r of results) {
+        if (r.lookupFailed) failed.addFailedLookup("artist", r.name);
+        if (r.notCreated) failed.addNotCreated("artist", r.name);
         switch (r.action) {
           case "created":
             groupResult.created++;
@@ -286,6 +315,10 @@ async function processGroup(
     case "venue": {
       const { submitVenues } = await import("./submit-venue");
       const result = await submitVenues(client, items, confirm);
+      for (const r of result.results) {
+        if (r.lookupFailed) failed.addFailedLookup("venue", r.venue.name);
+        if (r.action === "create") plannedVenues.push(r.venue);
+      }
       groupResult.created = result.creates;
       groupResult.updated = result.updates;
       groupResult.skipped = result.skips;
@@ -296,18 +329,17 @@ async function processGroup(
     case "show": {
       const { submitShows } = await import("./submit-show");
       const jsonStr = JSON.stringify(items);
-      const result = await submitShows(client, jsonStr, confirm, showOptions);
+      const result = await submitShows(client, jsonStr, confirm, { ...showOptions, plannedVenues: confirm ? [] : plannedVenues });
       groupResult.created = result.created;
       groupResult.skipped = result.skipped;
       groupResult.errors = result.failed;
-      groupResult.backfillErrors = result.backfillFailed;
       break;
     }
 
     case "release": {
       const { submitReleases } = await import("./submit-release");
       const jsonStr = JSON.stringify(items);
-      const result = await submitReleases(jsonStr, env, confirm);
+      const result = await submitReleases(jsonStr, env, confirm, false, labelRules);
       groupResult.created = result.created;
       groupResult.updated = result.updated;
       groupResult.skipped = result.skipped;
@@ -317,7 +349,8 @@ async function processGroup(
 
     case "label": {
       const { submitLabels } = await import("./submit-label");
-      const result = await submitLabels(items, client, confirm);
+      const result = await submitLabels(items, client, confirm, labelRules, runArtists);
+      for (const name of result.failedLookups) failed.addFailedLookup("label", name);
       groupResult.created = result.created;
       groupResult.updated = result.updated;
       groupResult.skipped = result.skipped;
@@ -326,14 +359,14 @@ async function processGroup(
     }
 
     case "festival": {
-      const { submitFestivals, lineupErrorCount } = await import("./submit-festival");
+      const { submitFestivals, linkErrorCount } = await import("./submit-festival");
       const results = await submitFestivals(
         items as unknown as Parameters<typeof submitFestivals>[0],
         env,
         confirm,
       );
       for (const r of results) {
-        groupResult.errors += lineupErrorCount(r);
+        groupResult.errors += linkErrorCount(r);
         switch (r.action) {
           case "created":
             groupResult.created++;
@@ -353,6 +386,7 @@ async function processGroup(
     }
   }
 
+  groupResult.errors += blocked;
   return groupResult;
 }
 
@@ -366,6 +400,7 @@ export async function runBatch(
   env: EnvironmentConfig,
   confirm: boolean,
   showOptions: SubmitShowsOptions = {},
+  allowLabels: string[] = [],
 ): Promise<void> {
   // Read file
   const file = Bun.file(filePath);
@@ -406,19 +441,11 @@ export async function runBatch(
     );
   }
 
-  // Validate
-  const validationErrors = validateBatchItems(items);
-  if (validationErrors.length > 0) {
-    for (const ve of validationErrors) {
-      display.error(`Item #${ve.index + 1}: ${ve.error}`);
-    }
-    process.exit(1);
-  }
-
   display.info(`Batch file contains ${items.length} item(s).`);
 
   // Show what will be processed in which order
-  const groups = groupByType(items);
+  const invalidIndices = new Set(validateBatchItems(items).map((ve) => ve.index));
+  const groups = groupByType(items.filter((_, index) => !invalidIndices.has(index)));
   const activeGroups: string[] = [];
   for (const type of PROCESSING_ORDER) {
     const count = groups.get(type)!.length;
@@ -426,10 +453,10 @@ export async function runBatch(
       activeGroups.push(`${count} ${type}(s)`);
     }
   }
-  display.info(`Processing order: ${activeGroups.join(" -> ")}`);
+  if (activeGroups.length > 0) display.info(`Processing order: ${activeGroups.join(" -> ")}`);
 
   // Process
-  const result = await processBatch(items, env, confirm, showOptions);
+  const result = await processBatch(items, env, confirm, showOptions, allowLabels);
 
   // `process.exitCode`, not `process.exit()`: entities written before a failure
   // still need their ISR revalidation flushed at the end of the run (PSY-1691).

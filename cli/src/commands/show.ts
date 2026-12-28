@@ -3,6 +3,7 @@ import type { EnvironmentConfig } from "../lib/types";
 import * as display from "../lib/display";
 import { green, yellow, gray, dim } from "../lib/ansi";
 import { resolveArtistId } from "./festival";
+import { lookupFailure } from "../lib/lookup";
 import {
   roundTrippableRole,
   isUnroundtrippableSetType,
@@ -10,7 +11,10 @@ import {
   SET_TYPE_VOCABULARY_CSV,
 } from "../lib/setType";
 import type { SetType } from "../lib/setType";
-import { findOrCreateAct, isPlaceholderArtistName } from "../lib/placeholderArtists";
+import { printable } from "../lib/radio";
+import { nameKey } from "../lib/refresh/names";
+import { isSettled, resolveSettledAct, settledActProblem } from "../lib/settledAct";
+import { isPlaceholderArtistName, placeholderCreator } from "../lib/placeholderArtists";
 
 /** Show artist entry from the input JSON. */
 export interface ShowArtistInput {
@@ -18,6 +22,9 @@ export interface ShowArtistInput {
   is_headliner?: boolean;
   /** Curated bill role for this act. Overrides the command's --role flag. */
   set_type?: string;
+  /** The stored artist this act is, or that it is to be created: see SettledAct. */
+  id?: number;
+  new?: boolean;
 }
 
 /**
@@ -34,7 +41,9 @@ export interface ShowArtistInput {
  * slot nobody gave it.
  */
 interface ShowArtistUpdate {
-  id: number;
+  id?: number;
+  /** In place of an id, for an act the API is to create. */
+  name?: string;
   is_headliner: boolean;
   set_type?: SetType;
 }
@@ -233,7 +242,7 @@ export function headlinerCollisions(
   if (!existingHeadliner) return [];
   const collisions: Array<{ added: string; existing: string }> = [];
   for (const addition of additions) {
-    if (addition.resolved ? alreadyLinked.has(addition.resolved.id) : !isPlaceholderArtistName(addition.input.name)) continue;
+    if (addition.resolved ? alreadyLinked.has(addition.resolved.id) : !addition.input.new && !isPlaceholderArtistName(addition.input.name)) continue;
     if (!claimsHeadlineSlot(addition.role, addition.input.is_headliner)) continue;
     collisions.push({
       added: addition.resolved?.name ?? addition.input.name,
@@ -279,6 +288,12 @@ function previewKeptBill(kept: ShowArtistResponse[]): void {
   }
 }
 
+/** resolveSettledAct in the shape a name match has. */
+async function settledMatch(client: APIClient, artist: ShowArtistInput): Promise<{ id: number; name: string; confidence: number } | null> {
+  const stored = await resolveSettledAct(client, artist);
+  return stored && { ...stored, confidence: 1 };
+}
+
 /**
  * Add artists to an existing show.
  *
@@ -293,7 +308,7 @@ function previewKeptBill(kept: ShowArtistResponse[]): void {
  * @param env - API environment config
  * @param confirm - Whether to execute (default: dry-run)
  * @param defaultRole - Bill role for added acts that state none of their own
- * @returns Array of add results
+ * @returns Array of add results; a dry run returns only errors
  */
 export async function addArtistsToShow(
   showId: string,
@@ -318,6 +333,12 @@ export async function addArtistsToShow(
       action: "error" as const,
       error: roleErrors.byArtist.get(index) ?? roleErrors.flag ?? roleErrors.all[0],
     }));
+  }
+
+  const settledProblem = artists.map((artist) => settledActProblem(artist)).find((problem) => problem !== null);
+  if (settledProblem) {
+    display.error(settledProblem);
+    return artists.map((artist) => ({ name: artist.name, action: "error" as const, error: settledProblem }));
   }
 
   // --- Step 1: Fetch the show ---
@@ -358,12 +379,24 @@ export async function addArtistsToShow(
   }> = [];
 
   for (const artist of artists) {
-    const match = await resolveArtistId(client, artist.name);
-    resolutions.push({
-      input: artist,
-      resolved: match,
-      role: requestedRole(artist, defaultRole),
-    });
+    try {
+      const match = isSettled(artist) ? await settledMatch(client, artist) : await resolveArtistId(client, artist.name);
+      resolutions.push({
+        input: artist,
+        resolved: match,
+        role: requestedRole(artist, defaultRole),
+      });
+    } catch (err) {
+      const message = lookupFailure(err);
+      display.error(message);
+      results.push({ name: artist.name, action: "error", error: message });
+    }
+  }
+  // The bill is written whole and in order, so an act left out now would come
+  // last when it is added later.
+  if (results.length > 0) {
+    display.error(`${results.length} artist lookup(s) failed, nothing changed. Run the command again.`);
+    return results;
   }
 
   // --- Step 3: Check which are already linked ---
@@ -424,6 +457,9 @@ export async function addArtistsToShow(
         display.info(`  ${green("ADD")} ${r.input.name} ${matchLabel}${roleTag}`);
         addCount++;
       }
+    } else if (r.input.new) {
+      display.info(`  ${green("ADD")} ${printable(r.input.name)} ${yellow("NEW ARTIST")}${r.role ? ` [${r.role}]` : ""}`);
+      addCount++;
     } else if (isPlaceholderArtistName(r.input.name)) {
       display.info(`  ${green("CREATE")} ${r.input.name} for the bill${roleTag}`);
       addCount++;
@@ -473,12 +509,30 @@ export async function addArtistsToShow(
   // keyed on (show_id, artist_id), so two inputs that fuzzy-resolve to the same
   // artist would send that id twice and roll the whole edit back.
   const billArtistIds = new Set(existingArtistIds);
+  // The same for acts created by name, which have no id yet.
+  const newNames = new Set<string>();
+  const created: string[] = [];
 
   // Add new artists
+  const createPlaceholder = placeholderCreator(client, resolveArtistId);
   for (const r of resolutions) {
+    if (!r.resolved && r.input.new) {
+      if (newNames.has(nameKey(r.input.name))) {
+        results.push({ name: r.input.name, action: "already_linked" });
+        continue;
+      }
+      newNames.add(nameKey(r.input.name));
+      updatedArtists.push({
+        name: r.input.name,
+        is_headliner: r.role ? r.role === "headliner" : (r.input.is_headliner ?? false),
+        ...(r.role ? { set_type: r.role } : {}),
+      });
+      created.push(r.input.name);
+      continue;
+    }
     if (!r.resolved && isPlaceholderArtistName(r.input.name)) {
       try {
-        r.resolved = await findOrCreateAct(client, r.input.name, resolveArtistId);
+        r.resolved = await createPlaceholder(r.input.name);
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
         display.error(`  Failed to create "${r.input.name}": ${message}`);
@@ -536,6 +590,10 @@ export async function addArtistsToShow(
       artists: updatedArtists,
     });
 
+    for (const name of created) {
+      display.success(`  Added "${printable(name)}" (new artist)`);
+      results.push({ name, action: "added" });
+    }
     // Mark all new artists as added
     for (const r of resolutions) {
       if (r.resolved && !existingArtistIds.has(r.resolved.id)) {
@@ -558,6 +616,7 @@ export async function addArtistsToShow(
     const message = err instanceof Error ? err.message : "Unknown error";
     display.error(`Failed to update show: ${message}`);
 
+    for (const name of created) results.push({ name, action: "error", error: message });
     // Mark all pending adds as errors
     for (const r of resolutions) {
       if (r.resolved && !existingArtistIds.has(r.resolved.id)) {
@@ -619,8 +678,9 @@ export async function removeArtistFromShow(
     return { name: artistRef, action: "error", error: message };
   }
   if (!show) {
-    display.error(`Show "${showId}" not found.`);
-    return { name: artistRef, action: "not_found" };
+    const message = `Show "${showId}" not found.`;
+    display.error(message);
+    return { name: artistRef, action: "error", error: message };
   }
   display.success(
     `Found show: "${show.title || "(untitled)"}" (ID: ${show.id}, slug: ${show.slug})`,
@@ -639,10 +699,18 @@ export async function removeArtistFromShow(
     display.info(`Using artist ID: ${numericId}`);
   } else {
     // Resolve by name
-    const resolved = await resolveArtistId(client, artistRef);
+    let resolved: Awaited<ReturnType<typeof resolveArtistId>>;
+    try {
+      resolved = await resolveArtistId(client, artistRef);
+    } catch (err) {
+      const message = lookupFailure(err);
+      display.error(message);
+      return { name: artistRef, action: "error", error: message };
+    }
     if (!resolved) {
-      display.error(`Artist "${artistRef}" not found in database.`);
-      return { name: artistRef, action: "not_found" };
+      const message = `Artist "${artistRef}" not found in database.`;
+      display.error(message);
+      return { name: artistRef, action: "error", error: message };
     }
     artistId = resolved.id;
     artistName = resolved.name;

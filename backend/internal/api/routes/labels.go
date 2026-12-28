@@ -20,6 +20,9 @@ func setupLabelRoutes(rc RouteContext) {
 	labelShowsHandler := catalogh.NewLabelShowsHandler(rc.SC.Label, rc.SC.Show)
 	huma.Get(rc.API, "/labels/{label_id}/shows", labelShowsHandler.GetLabelShowsHandler)
 
+	labelProfileHandler := catalogh.NewLabelProfileHandler(rc.SC.Label, rc.SC.Label)
+	huma.Get(rc.API, "/labels/{label_id}/profile", labelProfileHandler.GetLabelProfileHandler)
+
 	// Admin label endpoints (PSY-423: rc.Admin enforces auth + IsAdmin)
 	huma.Post(rc.Admin, "/labels", labelHandler.CreateLabelHandler)
 	huma.Put(rc.Admin, "/labels/{label_id}", labelHandler.UpdateLabelHandler)

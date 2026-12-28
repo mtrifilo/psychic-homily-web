@@ -53,6 +53,13 @@ describe('countVisitorAction', () => {
     expect(sendBeacon).not.toHaveBeenCalled()
   })
 
+  it('sends nothing from an automated browser', () => {
+    vi.stubGlobal('navigator', { webdriver: true, sendBeacon })
+    countVisitorAction('share')
+    vi.unstubAllGlobals()
+    expect(sendBeacon).not.toHaveBeenCalled()
+  })
+
   it('never throws, with a beacon that fails or none at all', () => {
     sendBeacon.mockImplementation(() => {
       throw new TypeError('refused')

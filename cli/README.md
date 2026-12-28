@@ -96,6 +96,43 @@ bun run src/entry.ts festival unlink-artist viva-phx-2026 "Two Day Act" --day 20
 bun run src/entry.ts festival unlink-artist viva-phx-2026 "Jane Doe" --confirm
 ```
 
+`--replace` keeps the cancelled mark of an act that the new lineup lists for the same day; a mark with no known day goes to every day the act is listed on, unless the input marks some of those days itself (the preview then prints the mark it replaces). When a marked act has no such entry, nothing changes and the run is an error: list the act, or remove its mark first with `festival uncancel`. `unlink-artist` removes the act's mark with it, and prints the source.
+
+### Festival cancellations
+
+An act, a day and a whole edition are marked apart. Every mark needs `--source`, the full `http` or `https` URL of the page that says so. Never infer a cancellation, for example from an act missing from a later poster.
+
+```bash
+# An act: every day it is listed on, or one with --day. The name is the one the
+# lineup shows, or the artist ID; a near match is refused
+bun run src/entry.ts festival cancel viva-phx-2026 --act "Devo" --source https://example.com/news --confirm
+
+# A whole day, whether or not any act is dated to it
+bun run src/entry.ts festival cancel viva-phx-2026 --day 2026-04-12 --source https://example.com/news --confirm
+
+# The whole edition
+bun run src/entry.ts festival cancel viva-phx-2026 --source https://example.com/news --confirm
+
+# Remove a mark. An edition needs the status it goes back to
+bun run src/entry.ts festival uncancel viva-phx-2026 --act "Devo" --confirm
+bun run src/entry.ts festival uncancel viva-phx-2026 --day 2026-04-12 --confirm
+bun run src/entry.ts festival uncancel viva-phx-2026 --status confirmed --confirm
+```
+
+`cancel` on something already marked replaces its source.
+
+### Venue calendar refresh
+
+```bash
+# Compare registered venues' calendars with their stored shows; writes files to review, never to the site
+bun run src/entry.ts venue refresh 34 131 --out /tmp/refresh
+
+# Add acts and correct or fill times from a reviewed file (dry run without --confirm)
+bun run src/entry.ts venue apply /tmp/refresh/34.changes.json --confirm
+```
+
+The whole flow, with the decisions file, is in `.claude/skills/ingest/references/catalog-refresh.md`.
+
 ### Verbose debugging
 
 ```bash
@@ -105,6 +142,28 @@ bun run src/entry.ts -v submit artist '[...]'
 ```
 
 Verbose mode logs method, URL, headers (auth token masked), request body, response status, and full response body. Useful for diagnosing Huma 422 validation errors.
+
+### Retries
+
+A read (GET) that times out, loses its connection, or gets HTTP 429, 502, 503 or 504 is sent again up to 3 times. The waits double from about 1 second, or follow the server's `Retry-After`, and add up to at most 90 seconds per request; a `Retry-After` that does not fit ends the retries at once. Each retry is logged in verbose mode. The `/health` check in `ph init` and `ph status` is the exception: it is sent once. Writes are never sent twice, because a write whose answer was lost may still have been applied.
+
+### Exit codes
+
+Each item of `ph submit` and `ph batch` stands alone. An invalid or failed item is reported, and the others are still previewed or, with `--confirm`, written. The run exits 1 when any item was invalid or failed, in a dry run too, and 0 otherwise. An item that already exists is not a failure. One failure shows only with `--confirm`: a release none of whose artists is found. The dry run prints them as unresolved, because an artist in the same batch file may still be created. So exit 1 means "fix or drop the reported items and run those again", not "nothing happened".
+
+An existing show whose missing times cannot be filled, a venue whose empty address cannot be filled, and a festival act or venue the API refuses to link are failures too. These print a warning and leave the exit code alone: a tag or label link that could not be applied, and a named artist, label or venue that was not found.
+
+In `ph batch`, a release or festival that names an artist whose own item was invalid or could not be created is an error, because it would be written without that artist. The same goes for another spelling of that name, unless another item in the file has that exact name. A show still goes on: the API creates its acts by name.
+
+`ph status` exits 1 unless the API answers and accepts the token.
+
+### Failed lookups
+
+When a lookup still fails after its retries, the item that needed it is an error that names the lookup, in a dry run too. Nothing is written for that item, the other items go on, and the run exits 1; run the failed items again. In `ph batch`, a later release, festival, show or artist that names a label, artist or venue whose lookup failed is an error as well, so run those again too. A search that answers with no matches still plans a create.
+
+`festival link-artists` (with or without `--replace`) and `show add-artist` change nothing when any lookup fails.
+
+A failed tag search is not an error: the tag is applied by name, and the API resolves it.
 
 ### Environment targeting
 
@@ -147,19 +206,23 @@ instead. Failures are logged and never fail an ingest run — the data is alread
 saved either way. Batches over 100 entities are chunked into separate requests.
 
 Not covered yet: mutations whose response carries no slug (label roster links,
-festival lineup links, entity tagging) queue nothing, so those pages keep their
+festival lineup links and cancelled days, entity tagging) queue nothing, so those pages keep their
 previous staleness behaviour.
 
 ## Entity Schemas
 
+A dry run refuses these for artists, venues and shows, as the API would: text over the field's limit, a social link that is not a full URL, a `price` or `door_price` that is not a number from 0 to 10000, more than 50 acts or 10 venues on a show, and an `event_date` that is not a date. Whether a social link is on the right site is left to the API.
+
+`state` holds a short region code of at most 10 characters (`AZ`, `NSW`, `ON`), or `""` for a place outside the US that has none. A country name goes in `country`. `ph` never shortens or maps a value. A venue with an empty `state` needs its `country`. A show cannot create such a venue, because its inline venue has no `country` and the API refuses an empty `state` there: add a venue item, before the show or in the same batch file.
+
 ### Artist
 ```json
-{"name": "Required", "city": "Optional", "state": "Optional", "instagram": "@handle", "bandcamp": "url", "spotify": "url", "website": "url", "tags": ["genre", {"name": "Locale", "category": "locale"}]}
+{"name": "Required", "city": "Optional", "state": "Optional", "instagram": "https://instagram.com/handle", "bandcamp": "url", "spotify": "url", "website": "url", "tags": ["genre", {"name": "Locale", "category": "locale"}]}
 ```
 
 ### Venue
 ```json
-{"name": "Required", "city": "Required", "state": "Required", "address": "Optional", "website": "url"}
+{"name": "Required", "city": "Required", "state": "Required", "country": "Required when state is empty", "address": "Optional", "website": "url"}
 ```
 
 ### Show
@@ -169,28 +232,45 @@ previous staleness behaviour.
 - `event_date` accepts `YYYY-MM-DD`, anchored at 20:00 in the venue's timezone unless `music_at` states a time, which anchors it instead
 - `doors_at` / `music_at` are the venue-LOCAL wall clock the source printed (`"7:30PM"`, `"19:00"`), not instants. They are stored only when the source states a readable music time, only when a timezone is known for the venue, and never as a pair whose music time precedes its doors. The dry run names every stated time it is not storing
 - Artists and venues are resolved by name search — existing entities use their ID, new ones are created automatically
+- **Settled acts**: an artist entry may carry `id` (the stored artist, whose name must match) or `"new": true` (no similar name is this act). Either one turns off the closest-name match for that act.
 
 ### Release
 ```json
 {"title": "Required", "release_type": "lp", "release_year": 2025, "artists": [{"name": "Artist"}], "external_links": [{"platform": "bandcamp", "url": "https://..."}], "tags": ["genre"]}
 ```
 - `release_type`: `lp`, `ep`, `single`, `compilation`, `live`, `remix`, `demo`
+- A release credited only to a placeholder ("Various Artists", "V/A", "Unknown") is created with no artist. Give its `labels` and `release_year`: without an artist, they are what tells it from another release with the same title, and the CLI refuses to create a possible duplicate. A label the catalog does not have yet does not count. A credit that also names real artists keeps those.
 
 ### Label
 ```json
 {"name": "Required", "city": "Optional", "state": "Optional", "country": "Optional", "website": "url"}
 ```
+A label is an established record label; a self-release has no label. Two kinds of name are not accepted as labels:
+
+- a distributor placeholder (five or more digits, then "Records", such as `3245973 Records DK`);
+- the name of an artist: one on the same release or artist entry, or, for a label entry, one we already have or that the same file names.
+
+A release or artist that names one is imported without the label and without its `catalog_number`, and the run says so. A label entry with such a name is refused and counts as an error, and nothing in the run is linked to it. When a real label shares its name with an artist, pass `--allow-label "<name>"` to `ph submit` or `ph batch`, once per label. A placeholder is never allowed.
 
 ### Festival
 ```json
 {"name": "Required", "series_slug": "required-slug", "edition_year": 2026, "start_date": "2026-06-01", "end_date": "2026-06-03", "city": "Optional", "state": "Optional", "lineup_order": "source", "artists": [{"name": "Artist", "billing_tier": "headliner"}, {"name": "Second Act"}]}
 ```
+A festival is taken for a stored one only when `series_slug` and `edition_year` are both the same, or when both dates are the same and one name is whole inside the other ("Riot Fest", "Riot Fest Chicago 2026"). Anything else is a new edition, however close the name. `ph search festival` prints the stored series slug and year. The preview says which edition was matched, why, and what the input says differently.
 - `billing_tier`: `headliner`, `not_stated`, `dj`, `host`. Omit it (the API stores `not_stated`) unless the source states the level: `headliner` only for the official poster's top line, the separate top line on the festival's own lineup page, or the festival or press saying "headlined by" / "headlining"; `dj` / `host` only when the source names the act as one. Never read a level off type size.
 - `lineup_order`: `source` when `artists` is listed in the poster's or the festival lineup page's order (each act without an explicit `position` then takes its index in the array), `set_time` when the source publishes set times but no billing order and `artists` is listed day by day, earliest to latest within each day (a set after midnight, before 06:00, keeps the day the schedule lists it under and goes last in it; positions as for `source`), `unknown` (the default) when no order is known, in which case list the artists A to Z. It applies only when the CLI creates the festival; on an existing festival with a stored `source` or `set_time` order, a new act without a `position` goes after the current last act, except that in a `set_time` lineup an act with a `set_time` goes among the acts of its `day_date` by that time and the later acts move down.
 
 - `artists[].text_only`: `true` for a non-music person on the lineup (a comedian, a speaker). The name is listed as text: no artist is looked up, created or linked. Do not also submit them as an `artist`. A text-only act does not replace a linked artist of the same name, so both would be listed: remove the linked one first with `festival unlink-artist`.
 - `artists[].act_kind`: what the source calls a `text_only` act, in its own words (for example `"Comedy"`). Omit it when the source states none.
-- `artists[].day_date`: the day the act played (`YYYY-MM-DD`). List an act once per day it played, each with its own `day_date`; omit it when the day is not known. The API refuses a second entry for the same day. It also refuses a dated entry when the act is already listed with no day, and the CLI reports that as an error: set the day on the existing entry in the admin lineup editor, or remove it with `festival unlink-artist`, then link the days.
+- `artists[].day_date`: the day the act played (`YYYY-MM-DD`). List an act once per day it played, each with its own `day_date`; omit it when the day is not known. The API refuses a second entry for the same day. It also refuses a dated entry when the act is already listed with no day, and the CLI reports that as an error: set the day on the existing entry in the admin lineup editor, or remove it with `festival unlink-artist`, then link the days. An act marked cancelled loses its mark with the removed entry: give the new entries its `cancelled_source_url`.
+- `status`: `announced` (the default), `confirmed`, `cancelled` or `completed`. It applies when the CLI creates the festival; on an existing one only `cancelled` does.
+- `cancelled_source_url`: the page that says the edition was cancelled. Required with `"status": "cancelled"`, refused with any other status.
+- `cancelled_days`: `[{"day_date": "2026-06-02", "source_url": "https://..."}]`, the days cancelled as a whole. When every day was cancelled, cancel the edition instead.
+- `artists[].cancelled_source_url`: the page that says this act was cancelled. The act stays in the lineup, marked. Do not mark the acts of a cancelled day or edition one by one.
+
+Every source is a full `http` or `https` URL. On an existing festival, marks it does not have are added; a stored mark keeps its source, and leaving a mark out never removes one. Use `festival cancel` and `festival uncancel` to change or remove a mark. The run is an error, with nothing written for the festival, when a marked act's name does not match its artist exactly, or when no artist has that name (a dry run only notes the second, because the same batch may create the artist). When the closest artist is someone else, create the act's artist first with `submit artist --force`.
+
+A festival with marks is also refused when it matches a stored one only by name and dates. The error prints the stored `series_slug` and `edition_year`: use them if it is the same festival. If not, create this one in the admin form.
 
 ## Tags
 
@@ -214,6 +294,8 @@ The CLI searches for existing entities before creating. For each entity it class
 - **CREATE** — no match found, will create new entity
 - **UPDATE** — match found, proposed data has new fields to add (never overwrites existing values)
 - **SKIP** — match found, no new information to add
+
+A release can also be refused as a possible duplicate, with the reason on its line. That happens when it, or the release it may duplicate, has no artist, and neither label nor year tells the two apart. A refusal counts as a skip in the dry run and as an error with `--confirm`.
 
 ### Show deduplication
 
@@ -318,7 +400,8 @@ cli/
 │   │   ├── submit-release.ts # ph submit release
 │   │   ├── submit-label.ts   # ph submit label
 │   │   ├── submit-festival.ts # ph submit festival
-│   │   └── festival.ts       # ph festival link-artists / unlink-artist
+│   │   ├── festival.ts       # ph festival link-artists / unlink-artist
+│   │   └── festival-cancel.ts # ph festival cancel / uncancel
 │   └── lib/
 │       ├── api.ts            # API client (fetch + auth)
 │       ├── config.ts         # Config file management

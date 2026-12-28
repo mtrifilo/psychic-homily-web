@@ -3,6 +3,7 @@ package catalog
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -355,6 +356,50 @@ func (s *FestivalMultiDaySuite) TestSetTimeLineup_AddWaitsForAMergeWithoutDeadlo
 	s.Equal([]string{friday, saturday}, s.days(fest, other))
 }
 
+// The insert locks the act's artist too, for its foreign key, wherever the act is
+// placed. Added on a day the merge is about to give the same artist, a row
+// inserted before that lock would stand in the merge's way while the add waits
+// for the merge.
+func (s *FestivalMultiDaySuite) TestAdd_WaitsForAMergeWithoutDeadlock() {
+	at := "20:00"
+	for name, req := range map[string]contracts.AddFestivalArtistRequest{
+		"last in a source order": {},
+		"at a given position":    {Position: intPtr(4)},
+		"by set time":            {SetTime: &at},
+	} {
+		s.Run(name, func() {
+			fest := s.festival("Merge Race "+name, "merge-race-"+strings.ReplaceAll(name, " ", "-"), 2026)
+			if req.SetTime != nil {
+				fest = s.setTimeFestival("merge-race-timed", friday, sunday)
+			}
+			listed, other := s.artist("Listed "+name), s.artist("Other "+name)
+			s.play(fest, listed, friday, "")
+			day := friday
+			req.ArtistID, req.DayDate = other, &day
+
+			added := make(chan error, 1)
+			s.Require().NoError(s.db.Transaction(func(tx *gorm.DB) error {
+				if _, _, err := lockMergeArtists(tx, other, listed); err != nil {
+					return err
+				}
+				go func() {
+					_, err := s.svc.AddFestivalArtist(fest, &req)
+					added <- err
+				}()
+				s.Require().Eventually(func() bool {
+					var waiting bool
+					err := s.db.Raw(`SELECT EXISTS (
+						SELECT 1 FROM pg_locks l JOIN pg_stat_activity a USING (pid)
+						WHERE a.datname = current_database() AND NOT l.granted)`).Scan(&waiting).Error
+					return err == nil && waiting
+				}, 10*time.Second, 10*time.Millisecond, "the add never waited for the merge")
+				return tx.Exec("UPDATE festival_artists SET artist_id = ? WHERE artist_id = ?", other, listed).Error
+			}), "the merge")
+			s.requireAlreadyInLineup(<-added)
+		})
+	}
+}
+
 // A merge that waits for one lineup row holds none with a higher id, so it
 // cannot be in the way of an add that takes the same rows in id order.
 func (s *FestivalMultiDaySuite) TestMerges_LockLineupRowsInIDOrder() {
@@ -413,4 +458,40 @@ func (s *FestivalMultiDaySuite) TestMerges_LockLineupRowsInIDOrder() {
 			s.Require().ErrorIs(<-done, errRollback)
 		})
 	}
+}
+
+// The canonical artist's row is changed too when it takes a cancelled mark, so
+// it is locked in the same order as the merged artist's.
+func (s *FestivalMultiDaySuite) TestMergeArtists_LocksTheRowThatTakesTheMark() {
+	fest := s.festival("Mark Lock Fest", "mark-lock-fest", 2026)
+	kept, merged := s.artist("Kept Act"), s.artist("Merged Act")
+	low, high := s.play(fest, kept, friday, "").ID, s.play(fest, merged, friday, "").ID
+	s.cancelAct(fest, high)
+
+	pid, done := make(chan int, 1), make(chan error, 1)
+	s.Require().NoError(s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SELECT 1 FROM festival_artists WHERE id = ? FOR UPDATE", low).Error; err != nil {
+			return err
+		}
+		go func() {
+			done <- s.db.Transaction(func(mergeTx *gorm.DB) error {
+				var backend int
+				err := mergeTx.Raw("SELECT pg_backend_pid()").Scan(&backend).Error
+				pid <- backend
+				if err != nil {
+					return err
+				}
+				_, err = repointFestivalLineup(mergeTx, kept, merged)
+				return err
+			})
+		}()
+		backend := <-pid
+		s.Require().Eventually(func() bool {
+			var waiting bool
+			err := s.db.Raw("SELECT cardinality(pg_blocking_pids(?)) > 0", backend).Scan(&waiting).Error
+			return err == nil && waiting
+		}, 10*time.Second, 10*time.Millisecond, "the merge never waited for the low row")
+		return tx.Exec("SELECT 1 FROM festival_artists WHERE id = ? FOR UPDATE NOWAIT", high).Error
+	}), "the merge holds the high row while it waits for the low one")
+	s.Require().NoError(<-done)
 }

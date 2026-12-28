@@ -52,6 +52,18 @@ describe('PrivacyPolicyPage (app/privacy)', () => {
     )
   })
 
+  it('names the Atlas among the pages and uses of the approximate location', () => {
+    render(<PrivacyPolicyPage />)
+    const location = screen.getByText('Approximate Location:').closest('li')
+    expect(location).toHaveTextContent(
+      "the knowledge-graph page, the Atlas, or a record label's page, the hosting platform (Vercel) infers"
+    )
+    expect(location).toHaveTextContent('to open the Atlas map near you')
+    expect(screen.getByText('Personalization:').closest('li')).toHaveTextContent(
+      'to open the Atlas map near you'
+    )
+  })
+
   it('says in section 4.6 what a Discord notice contains', () => {
     render(<PrivacyPolicyPage />)
     const heading = screen.getByRole('heading', { name: '4.6 Discord Notifications' })

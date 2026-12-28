@@ -74,6 +74,8 @@ type VenueInput struct {
 //
 // TextOnly lists a non-music act by name alone: no artist is looked up or
 // created. ActKind is what the source calls it, and goes only with TextOnly.
+//
+// CancelledSourceURL marks the act cancelled and is the page that says so.
 type LineupArtistInput struct {
 	Artist      string `json:"artist"`
 	TextOnly    bool   `json:"text_only"`
@@ -83,6 +85,8 @@ type LineupArtistInput struct {
 	Position    *int   `json:"position"`
 	Stage       string `json:"stage"`
 	SetTime     string `json:"set_time"`
+
+	CancelledSourceURL string `json:"cancelled_source_url"`
 }
 
 // --- Stats tracking ---
@@ -222,6 +226,12 @@ func validateLineupInput(input *FestivalInput) error {
 		}
 		if entry.ActKind != "" && !entry.TextOnly {
 			return fmt.Errorf("festival %q: %q has an act_kind but is not text_only", input.Name, entry.Artist)
+		}
+		if entry.CancelledSourceURL != "" && strings.TrimSpace(entry.CancelledSourceURL) == "" {
+			return fmt.Errorf("festival %q: %q has a blank cancelled_source_url", input.Name, entry.Artist)
+		}
+		if err := utils.ValidateHTTPURL(entry.CancelledSourceURL, "cancelled_source_url"); err != nil {
+			return fmt.Errorf("festival %q: %q: %w", input.Name, entry.Artist, err)
 		}
 	}
 	return nil
@@ -490,9 +500,9 @@ func processTextOnlyAct(festivalService *catalog.FestivalService, festivalID uin
 	addToLineup(festivalService, festivalID, 0, entry, stats)
 }
 
-// addToLineup adds the entry under artistID, or as a text-only act when the
-// entry is one.
-func addToLineup(festivalService *catalog.FestivalService, festivalID, artistID uint, entry LineupArtistInput, stats *importStats) {
+// lineupRequest is the lineup row for the entry, under artistID or as a
+// text-only act when the entry is one.
+func lineupRequest(artistID uint, entry LineupArtistInput) *contracts.AddFestivalArtistRequest {
 	req := &contracts.AddFestivalArtistRequest{
 		ArtistID:    artistID,
 		BillingTier: entry.BillingTier,
@@ -511,8 +521,14 @@ func addToLineup(festivalService *catalog.FestivalService, festivalID, artistID 
 	if entry.SetTime != "" {
 		req.SetTime = &entry.SetTime
 	}
+	if entry.CancelledSourceURL != "" {
+		req.CancelledSourceURL = &entry.CancelledSourceURL
+	}
+	return req
+}
 
-	_, err := festivalService.AddFestivalArtist(festivalID, req)
+func addToLineup(festivalService *catalog.FestivalService, festivalID, artistID uint, entry LineupArtistInput, stats *importStats) {
+	_, err := festivalService.AddFestivalArtist(festivalID, lineupRequest(artistID, entry))
 	if err != nil {
 		fmt.Printf("  [ERROR] Failed to add to lineup: %v\n", err)
 		stats.errors++

@@ -5003,6 +5003,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/festivals/{festival_id}/cancelled-days/{day_date}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put festivals by festival ID cancelled days by day date */
+        put: operations["put-festivals-by-festival-id-cancelled-days-by-day-date"];
+        post?: never;
+        /** Delete festivals by festival ID cancelled days by day date */
+        delete: operations["delete-festivals-by-festival-id-cancelled-days-by-day-date"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/festivals/{festival_id}/graph": {
         parameters: {
             query?: never;
@@ -5274,6 +5292,23 @@ export interface paths {
         };
         /** Get labels by label ID artists */
         get: operations["get-labels-by-label-id-artists"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/labels/{label_id}/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get labels by label ID profile */
+        get: operations["get-labels-by-label-id-profile"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7892,6 +7927,8 @@ export interface components {
              * @enum {string}
              */
             billing_tier?: "headliner" | "not_stated" | "dj" | "host";
+            /** @description The page that says this act was cancelled (http or https). Only with a cited source, never inferred. The act stays on the lineup, marked. When the whole day was cancelled, mark the day instead. */
+            cancelled_source_url?: string;
             /**
              * @description The day this entry is for (YYYY-MM-DD). Omitted: not known. An artist who played several days gets one entry per day; a second entry for the same day is a 409. A dated entry beside one with no day is a 422: set the day on that entry first.
              * @example 2026-03-07
@@ -8671,6 +8708,8 @@ export interface components {
             /** Format: int64 */
             artist_count: number;
             billing_tier: string;
+            /** @description True when every day the artist was announced for was cancelled, by the act, the day or the edition */
+            cancelled: boolean;
             city: string | null;
             day_date: string | null;
             /** Format: int64 */
@@ -8903,10 +8942,19 @@ export interface components {
             slug: string;
         };
         ArtistTrajectory: {
+            /** @description Oldest first, cancelled ones included */
             appearances: components["schemas"]["TrajectoryEntry"][] | null;
             artist: components["schemas"]["ArtistSummary"];
             best_tier: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Appearances that were cancelled; not in total_appearances
+             */
+            cancelled_count: number;
+            /**
+             * Format: int64
+             * @description Appearances that were not cancelled
+             */
             total_appearances: number;
         };
         ArtistWithShowCountResponse: {
@@ -9371,6 +9419,13 @@ export interface components {
             reads?: components["schemas"]["CalendarFeedReadResponse"][] | null;
             /** @description Whether this response carries the feed URLs. False while has_token is true means the URLs cannot be shown to this caller: the token was minted before its URL was stored (regenerating replaces it with one that is), or the caller is not a signed-in session. */
             url_recoverable: boolean;
+        };
+        CancelFestivalDayRequestBody: {
+            /**
+             * @description The page that says the day was cancelled (http or https)
+             * @example https://example.com/news/friday-cancelled
+             */
+            source_url: string;
         };
         CancelMyPendingEntityEditResponseBody: {
             success: boolean;
@@ -9979,6 +10034,8 @@ export interface components {
             updated_at: string;
         };
         CreateFestivalRequestBody: {
+            /** @description The page that says the edition was cancelled (http or https). Required with status 'cancelled', refused with any other. */
+            cancelled_source_url?: string;
             /**
              * @description City
              * @example Phoenix
@@ -11060,6 +11117,10 @@ export interface components {
             /** @description The artist's slug; empty for a text-only act */
             artist_slug: string;
             billing_tier: string;
+            /** @description True when the act, its day or the whole edition was cancelled */
+            cancelled: boolean;
+            /** @description The page that says this act was cancelled; null when only its day or the edition was, and when nothing was */
+            cancelled_source_url: string | null;
             day_date: string | null;
             /** Format: int64 */
             id: number;
@@ -11072,9 +11133,27 @@ export interface components {
             /** Format: int64 */
             venue_id: number | null;
         };
+        FestivalCancelledDayResponse: {
+            /** @description The cancelled day (YYYY-MM-DD) */
+            day_date: string;
+            /** @description The page that says the day was cancelled */
+            source_url: string;
+        };
         FestivalDetailResponse: {
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Artists on the lineup, cancelled ones included
+             */
             artist_count: number;
+            /**
+             * Format: int64
+             * @description Artists whose every appearance was cancelled, by the act, its day or the edition. artist_count less this is the number not cancelled.
+             */
+            cancelled_artist_count: number;
+            /** @description The days that were cancelled, first day first. A day is listed whether or not any act is dated to it. */
+            cancelled_days: components["schemas"]["FestivalCancelledDayResponse"][] | null;
+            /** @description The page that says the edition was cancelled. Set only when status is cancelled; null there when none was recorded. */
+            cancelled_source_url: string | null;
             city: string | null;
             country: string | null;
             /** Format: date-time */
@@ -11487,10 +11566,10 @@ export interface components {
         GetArtistFestivalsResponseBody: {
             /**
              * Format: int64
-             * @description Number of festivals
+             * @description Number of festivals listed, cancelled ones included
              */
             count: number;
-            /** @description List of festivals */
+            /** @description List of festivals, with those where the artist's every appearance was cancelled marked */
             festivals: components["schemas"]["ArtistFestivalListResponse"][] | null;
         };
         GetArtistLabelsResponseBody: {
@@ -11701,7 +11780,7 @@ export interface components {
             featured: components["schemas"]["FeaturedCollectionRunResponse"];
         };
         GetFestivalArtistsResponseBody: {
-            /** @description Lineup entries in lineup order: one per act per day played, so an artist can repeat. An entry with text_only true is a non-music act with no artist page. */
+            /** @description Lineup entries in lineup order: one per act per day played, so an artist can repeat. An entry with text_only true is a non-music act with no artist page. Cancelled entries are listed too, with cancelled true. */
             artists: components["schemas"]["FestivalArtistResponse"][] | null;
             /**
              * Format: int64
@@ -12520,6 +12599,28 @@ export interface components {
             /** Format: int64 */
             upcoming_show_count: number;
         };
+        LabelBasedInCity: {
+            /**
+             * Format: int64
+             * @description Roster artists based in the city, or anywhere in its metro
+             * @example 12
+             */
+            artist_count: number;
+            /** @example Phoenix */
+            city: string;
+            /** @description Another city in the list has the same name, in any spelling, so this one needs its state printed if it has one */
+            shares_name: boolean;
+            /**
+             * @description Scene slug, the /scenes/{slug} path segment. Absent when the city has no scene page.
+             * @example phoenix-az
+             */
+            slug?: string;
+            /**
+             * @description US state code. Absent for a city outside the US or with no state stored.
+             * @example AZ
+             */
+            state?: string;
+        };
         LabelDetailResponse: {
             /** Format: int64 */
             artist_count: number;
@@ -12542,6 +12643,23 @@ export interface components {
             status: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        LabelHeardOnStation: {
+            /**
+             * Format: int64
+             * @description Plays of the label on this station
+             * @example 41
+             */
+            play_count: number;
+            /** Format: int64 */
+            station_id: number;
+            /** @example KEXP */
+            station_name: string;
+            /**
+             * @description The /radio/{station_slug} path segment
+             * @example kexp
+             */
+            station_slug: string;
         };
         LabelListResponse: {
             /** Format: int64 */
@@ -12568,6 +12686,22 @@ export interface components {
             website: string | null;
             youtube: string | null;
         };
+        LabelMate: {
+            /** Format: int64 */
+            id: number;
+            /** @example Sub Pop */
+            name: string;
+            /**
+             * Format: int64
+             * @description Artists on both rosters
+             * @example 3
+             */
+            shared_artist_count: number;
+            /** @description The first 2 shared artists, A to Z */
+            shared_artist_names: string[] | null;
+            /** @example sub-pop */
+            slug: string;
+        };
         LabelPlayerArtist: {
             bandcamp_embed_url: string;
             /** Format: int64 */
@@ -12575,6 +12709,22 @@ export interface components {
             name: string;
             next_show?: components["schemas"]["LabelArtistNextShow"];
             slug: string;
+        };
+        LabelProfile: {
+            /** @description Home cities of the roster with at least 2 roster artists, most artists first, at most 3. A US metro counts as its principal city. Two cities can share a name when their states differ; at most one of them has no state. */
+            based_in: components["schemas"]["LabelBasedInCity"][] | null;
+            /** @description Radio stations with at least 2 plays of the label, most plays first, at most 3 */
+            heard_on: components["schemas"]["LabelHeardOnStation"][] | null;
+            /**
+             * Format: int64
+             * @description How many labels share at least 2 roster artists with this one, including any past the label_mates cap
+             * @example 7
+             */
+            label_mate_total: number;
+            /** @description Other labels sharing at least 2 roster artists with this one, most shared first, at most 100 */
+            label_mates: components["schemas"]["LabelMate"][] | null;
+            /** @description Genre tags carried by at least 2 roster artists, most artists first, at most 5. Empty when the label has a genre tag of its own: its own tags replace these. */
+            sound: components["schemas"]["LabelSoundTag"][] | null;
         };
         LabelReleaseResponse: {
             artists: components["schemas"]["ReleaseListArtist"][] | null;
@@ -12598,6 +12748,23 @@ export interface components {
              * @description Size of the set the rows are drawn from
              */
             total: number;
+        };
+        LabelSoundTag: {
+            /**
+             * Format: int64
+             * @description Roster artists carrying the tag
+             * @example 9
+             */
+            artist_count: number;
+            /** @example post-punk */
+            name: string;
+            /**
+             * @description The /tags/{slug} path segment
+             * @example post-punk
+             */
+            slug: string;
+            /** Format: int64 */
+            tag_id: number;
         };
         LeaderboardEntryResponse: {
             avatar_url?: string;
@@ -15691,6 +15858,11 @@ export interface components {
             success: boolean;
         };
         SeriesComparison: {
+            /**
+             * Format: int64
+             * @description The latest year whose edition was not cancelled: the newcomers, retention and growth are this year's. Null when fewer than two such years were asked for, and those figures then mean nothing.
+             */
+            compared_year: number | null;
             editions: components["schemas"]["SeriesEdition"][] | null;
             /** Format: double */
             lineup_growth: number;
@@ -15703,6 +15875,8 @@ export interface components {
         SeriesEdition: {
             /** Format: int64 */
             artist_count: number;
+            /** @description True when the edition did not take place; it is then left out of the newcomers, retention and growth */
+            cancelled: boolean;
             /** Format: int64 */
             festival_id: number;
             name: string;
@@ -16494,6 +16668,8 @@ export interface components {
             weighted_saves: number;
         };
         TrajectoryEntry: {
+            /** @description True when every day the artist was announced for was cancelled, by the act, the day or the edition */
+            cancelled: boolean;
             festival_name: string;
             festival_slug: string;
             tier: string;
@@ -16642,6 +16818,8 @@ export interface components {
             structured_data?: components["schemas"]["FieldNoteStructuredData"];
         };
         UpdateFestivalRequestBody: {
+            /** @description The page that says the edition was cancelled (http or https). Required when status changes to 'cancelled', refused with any other status. Changing the status away from 'cancelled' removes the stored source. */
+            cancelled_source_url?: string;
             /** @description City */
             city?: string;
             /** @description Country */
@@ -16763,6 +16941,8 @@ export interface components {
              * @enum {string}
              */
             billing_tier?: "headliner" | "not_stated" | "dj" | "host";
+            /** @description The page that says this act was cancelled (http or https). Only with a cited source, never inferred. Omitted or null: the mark is left as it is. Empty: the mark is removed. */
+            cancelled_source_url?: string;
             /** @description Day date (YYYY-MM-DD). 409 when the act already has an entry for that day, 422 when it is not a date. */
             day_date?: string;
             /**
@@ -18665,9 +18845,9 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Filter by status (pending, resolved, dismissed) */
-                status?: string;
-                /** @description Filter by entity type (artist, venue, festival, show) */
-                entity_type?: string;
+                status?: "pending" | "resolved" | "dismissed";
+                /** @description Filter by entity type (artist, venue, festival, show, comment, collection, release, label) */
+                entity_type?: "artist" | "venue" | "festival" | "show" | "comment" | "collection" | "release" | "label";
                 /** @description Max results (default 20, max 100) */
                 limit?: number;
                 /** @description Offset for pagination */
@@ -18960,8 +19140,8 @@ export interface operations {
                 limit?: number;
                 /** @description Offset for pagination */
                 offset?: number;
-                /** @description Filter by status: approved, pending, rejected, all */
-                status?: string;
+                /** @description Filter by status: approved, pending, rejected, private, all. Empty means all. */
+                status?: "approved" | "pending" | "rejected" | "private" | "all";
                 /** @description Filter shows from this date (YYYY-MM-DD) */
                 from_date?: string;
                 /** @description Filter by city */
@@ -19217,9 +19397,9 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Filter by status (pending, approved, rejected) */
-                status?: string;
+                status?: "pending" | "approved" | "rejected";
                 /** @description Filter by entity type (artist, venue, festival, release, label) */
-                entity_type?: string;
+                entity_type?: "artist" | "venue" | "festival" | "release" | "label";
                 /** @description Max results (default 20, max 100) */
                 limit?: number;
                 /** @description Offset for pagination */
@@ -20459,7 +20639,7 @@ export interface operations {
                 /** @description Offset for pagination */
                 offset?: number;
                 /** @description Filter by status (pending, approved, rejected, private) */
-                status?: string;
+                status?: "pending" | "approved" | "rejected" | "private";
                 /** @description Filter shows from this date (RFC3339 format) */
                 from_date?: string;
                 /** @description Filter shows until this date (RFC3339 format) */
@@ -22483,8 +22663,8 @@ export interface operations {
     "get-artists-by-artist-id-related": {
         parameters: {
             query?: {
-                /** @description Filter by relationship type (similar, shared_bills, shared_label, side_project, member_of) */
-                type?: string;
+                /** @description Filter by relationship type (similar, shared_bills, shared_label, side_project, member_of, radio_cooccurrence) */
+                type?: "similar" | "shared_bills" | "shared_label" | "side_project" | "member_of" | "radio_cooccurrence";
                 /**
                  * @description Max results (default 30)
                  * @example 30
@@ -26096,7 +26276,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Filter by entity type (artist, release, label, show, venue, festival) */
-                entity_type?: string;
+                entity_type?: "artist" | "release" | "label" | "show" | "venue" | "festival";
                 /**
                  * @description Filter featured collections (1=featured only)
                  * @example 0
@@ -27503,7 +27683,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Filter by entity type (artist, release, label, show, venue, festival) */
-                entity_type?: string;
+                entity_type?: "artist" | "release" | "label" | "show" | "venue" | "festival";
                 /**
                  * @description Filter featured collections (1=featured only)
                  * @example 0
@@ -28672,10 +28852,10 @@ export interface operations {
             header?: never;
             path: {
                 /**
-                 * @description Entity type (artist, release, label, show, venue, festival)
+                 * @description Entity type (artist, release, label, show, venue, festival, collection)
                  * @example artist
                  */
-                entity_type: string;
+                entity_type: "artist" | "release" | "label" | "show" | "venue" | "festival" | "collection";
                 /**
                  * @description Entity ID
                  * @example 1
@@ -28976,7 +29156,7 @@ export interface operations {
                  * @description Filter by status (announced, confirmed, cancelled, completed)
                  * @example confirmed
                  */
-                status?: string;
+                status?: "announced" | "confirmed" | "cancelled" | "completed";
                 /**
                  * @description Filter by festival series slug
                  * @example m3f
@@ -29415,6 +29595,88 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["FestivalArtistResponse"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "put-festivals-by-festival-id-cancelled-days-by-day-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description Festival ID or slug
+                 * @example 1
+                 */
+                festival_id: string;
+                /**
+                 * @description The cancelled day (YYYY-MM-DD), within the festival's dates
+                 * @example 2026-03-07
+                 */
+                day_date: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CancelFestivalDayRequestBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FestivalCancelledDayResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-festivals-by-festival-id-cancelled-days-by-day-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description Festival ID or slug
+                 * @example 1
+                 */
+                festival_id: string;
+                /**
+                 * @description The day marked cancelled (YYYY-MM-DD)
+                 * @example 2026-03-07
+                 */
+                day_date: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {
@@ -29945,7 +30207,7 @@ export interface operations {
                  * @description Filter by status (active, inactive, defunct)
                  * @example active
                  */
-                status?: string;
+                status?: "active" | "inactive" | "defunct";
                 /**
                  * @description Filter by city
                  * @example Phoenix
@@ -30273,6 +30535,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GetLabelRosterResponseBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-labels-by-label-id-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description Label ID or slug
+                 * @example sub-pop
+                 */
+                label_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelProfile"];
                 };
             };
             /** @description Error */
@@ -32225,9 +32522,9 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Filter by status (pending, in_progress, pending_fulfillment, fulfilled, rejected, cancelled) */
-                status?: string;
+                status?: "pending" | "in_progress" | "pending_fulfillment" | "fulfilled" | "rejected" | "cancelled";
                 /** @description Filter by entity type (artist, release, label, show, venue, festival) */
-                entity_type?: string;
+                entity_type?: "artist" | "release" | "label" | "show" | "venue" | "festival";
                 /**
                  * @description Sort by: newest, votes, oldest (default: votes)
                  * @example votes
@@ -35221,8 +35518,8 @@ export interface operations {
     "get-tags-by-tag-id-entities": {
         parameters: {
             query?: {
-                /** @description Filter by entity type (artist, release, label, show, venue, festival) */
-                entity_type?: string;
+                /** @description Filter by entity type (artist, release, label, show, venue, festival, collection) */
+                entity_type?: "artist" | "release" | "label" | "show" | "venue" | "festival" | "collection";
                 /**
                  * @description Max results (default 50)
                  * @example 50

@@ -150,6 +150,23 @@ describe("squarespace-events: rooms, titles and acts", () => {
     expect(screened.upcoming.map((e) => e.feedId)).toContain("aaaaaaaaaaaaaaaaaaaaaaa3");
   });
 
+  test("under a date-only title, the excerpt lines above a clock line are the acts", () => {
+    const acts = (excerpt: string) =>
+      parse("America/Los_Angeles", withUpcoming([{ ...JSON.parse(BODY).upcoming[2], excerpt }]))[0].acts.map((act) => act.name);
+    const bill = "<p><em>Noise Etc presents</em></p><p>The Bead Eels</p><p>Ellie Shannon <em>(NYC)</em></p><p>1 more TBA</p>";
+    expect(acts(`${bill}<p>8:00 pm</p><p>$10</p>`)).toEqual(["The Bead Eels", "Ellie Shannon"]);
+    expect(acts("<p>The Bead Eels</p><p>$NOT</p><p>2AM Club</p><p>Doors Tribute</p><p>$10 all ages</p><p>ADV $15 / DOS $18</p><p>8 PM / All Ages</p><p>8pm start</p><p>Doors @ 7:30</p><p>Doors 7:30 pm</p><p>8:00 pm</p>")).toEqual(["The Bead Eels", "$NOT", "2AM Club", "Doors Tribute"]);
+    const kept = [
+      "9 PM - Ellie Shannon", "8pm \u2013 Show Me Owls", "9:00 pm | Larks", "9 PM -- Ellie Shannon", "7 PM - Doors / 8 PM - Ellie Shannon",
+      "8 PM / Show / Ellie Shannon", "8 PM Show - Ellie Shannon", "Ellie Shannon - 9 PM", "Ellie Shannon 9pm", "8 PM - Ellie Shannon - 9 PM", "$10 Ellie",
+    ];
+    expect(acts(`${kept.map((line) => `<p>${line}</p>`).join("")}<p>8:00 pm</p>`)).toEqual(kept);
+    const notes = ["7 PM - Doors", "8 PM / 21+", "8pm - 11pm", "Doors", "Doors: 7", "Doors open at 7:30", "Doors 7 / Show 8", "7PM doors, 8PM show", "8 p.m. sharp", "$10 adv, $12 at the door"];
+    expect(acts(`<p>The Bead Eels</p>${notes.map((line) => `<p>${line}</p>`).join("")}<p>8:00 pm</p>`)).toEqual(["The Bead Eels"]);
+    expect(acts(`${bill}<p>$10</p>`)).toEqual([]);
+    expect(acts(`<p>${"A long sentence about the night. ".repeat(4)}</p><p>8:00 pm</p>`)).toEqual([]);
+  });
+
   test("a lineup edit in a date-only excerpt reads as changed against the stored event list", () => {
     const today = "2026-12-21";
     const window = { today, boundDay: "2028-06-21" };

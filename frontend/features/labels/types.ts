@@ -5,7 +5,7 @@
  * for label endpoints.
  */
 
-import type { components } from '@/types/api'
+import type { components, operations } from '@/types/api'
 
 // The label page's paged reads, straight from the generated contract so a
 // backend field change is a compile error here.
@@ -15,9 +15,15 @@ export type LabelPlayerArtist = components['schemas']['LabelPlayerArtist']
 export type LabelCatalogPage = components['schemas']['GetLabelCatalogResponseBody']
 export type LabelCatalogRelease = components['schemas']['LabelReleaseResponse']
 export type LabelShowsPage = components['schemas']['GetLabelShowsResponseBody']
+export type LabelProfile = components['schemas']['LabelProfile']
+export type LabelBasedInCity = components['schemas']['LabelBasedInCity']
+export type LabelMate = components['schemas']['LabelMate']
 export type LabelShow = components['schemas']['ShowResponse']
 
-export type LabelStatus = 'active' | 'inactive' | 'defunct'
+/** The values `GET /labels` accepts as its status filter. */
+export type LabelStatus = NonNullable<
+  NonNullable<operations['get-labels']['parameters']['query']>['status']
+>
 
 /** Labels for display */
 export const LABEL_STATUS_LABELS: Record<LabelStatus, string> = {
@@ -28,6 +34,14 @@ export const LABEL_STATUS_LABELS: Record<LabelStatus, string> = {
 
 /** All valid label statuses for filter dropdowns */
 export const LABEL_STATUSES: LabelStatus[] = ['active', 'inactive', 'defunct']
+
+/**
+ * The status filter a page address asks for, or null for none. The API refuses
+ * an unknown status, so an old or mistyped link must read as unfiltered.
+ */
+export function parseLabelStatus(raw: string | null): LabelStatus | null {
+  return LABEL_STATUSES.find(status => status === raw) ?? null
+}
 
 /** Badge variant mapping for label statuses */
 export function getLabelStatusVariant(

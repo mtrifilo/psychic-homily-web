@@ -21,7 +21,7 @@ import { queryKeys, createInvalidateQueries } from '../../queryClient'
 // public app (currently `collection`); ID-addressed types omit it.
 // `reports` is nullable on the wire: guard before iterating (PSY-1600).
 
-import type { components } from '../../../types/api'
+import type { components, operations } from '../../../types/api'
 
 export type EntityReportResponse = components['schemas']['EntityReportResponse']
 export type EntityReportsListResponse =
@@ -30,8 +30,13 @@ export type EntityReportsListResponse =
 // ─── Filters ─────────────────────────────────────────────────────────────────
 
 export interface EntityReportFilters {
-  status?: string
-  entity_type?: string
+  /** Defaults to pending; the empty string means every status. */
+  status?: NonNullable<
+    operations['get-admin-entity-reports']['parameters']['query']
+  >['status'] | ''
+  entity_type?: NonNullable<
+    operations['get-admin-entity-reports']['parameters']['query']
+  >['entity_type']
   limit?: number
   offset?: number
   /** When false, the query does not fire (e.g. the admin nav badge off-route). Defaults to true. */

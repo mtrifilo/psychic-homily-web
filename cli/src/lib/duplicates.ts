@@ -2,6 +2,7 @@ import type { APIClient } from "./api";
 import type { EntityType } from "./types";
 import { resolveVenueTimezone, localTimeToUTC } from "./timezone";
 import * as display from "./display";
+import { lookup } from "./lookup";
 import { readEventDate } from "./showTimes";
 import { resolvableByName } from "./placeholderArtists";
 
@@ -21,6 +22,8 @@ export interface DuplicateCheckResult {
   existingId?: number;
   existingSlug?: string;
   existingName?: string;
+  /** Set for a release match that credits no artist, so only the title matched. */
+  creditsNoArtist?: boolean;
   fields: FieldComparison[];
   confidence: number;
 }
@@ -489,6 +492,7 @@ async function searchReleases(
       bandcamp_url?: string;
       spotify_url?: string;
       description?: string;
+      artists?: Array<{ name: string }>;
     }>;
   }>("/releases/search", { q: title });
 
@@ -497,6 +501,7 @@ async function searchReleases(
     name: r.title,
     slug: r.slug,
     title: r.title,
+    credits_no_artist: r.artists?.length === 0,
     release_type: r.release_type || "",
     release_year: r.release_year ? String(r.release_year) : "",
     release_date: r.release_date || "",
@@ -562,11 +567,8 @@ async function searchLabels(
     }));
 }
 
-async function searchFestivals(
-  client: APIClient,
-  name: string,
-): Promise<EntitySearchResult[]> {
-  // Client-side filter until backend search endpoint exists
+/** Every stored festival: the list has no pages, and an edition is not found by its name (see findStoredEdition). */
+async function searchFestivals(client: APIClient): Promise<EntitySearchResult[]> {
   const result = await client.get<{
     festivals: Array<{
       id: number;
@@ -584,10 +586,7 @@ async function searchFestivals(
     }>;
   }>("/festivals", {});
 
-  const normalizedName = normalizeForComparison(name);
   return (result.festivals || [])
-    .filter((f) => normalizeForComparison(f.name).includes(normalizedName) ||
-      normalizedName.includes(normalizeForComparison(f.name)))
     .map((f) => ({
       id: f.id,
       name: f.name,
@@ -632,13 +631,6 @@ function findBestMatch(
       }
     }
 
-    // Boost score for festival matches when edition year matches
-    if (entityType === "festival" && proposed.edition_year && result.edition_year) {
-      if (String(proposed.edition_year) === String(result.edition_year)) {
-        score = Math.min(1.0, score + 0.1);
-      }
-    }
-
     if (score > bestScore) {
       bestScore = score;
       bestMatch = result;
@@ -651,18 +643,51 @@ function findBestMatch(
 }
 
 /**
+ * The stored edition a submitted festival is. Series and year decide, because
+ * the editions of a series share their name and the API holds one edition per
+ * series and year. Failing that, the very same dates with one name whole inside
+ * the other ("Riot Fest", "Riot Fest Chicago 2026") are the same edition under
+ * another series slug or year. A similarity score cannot decide that: "Boise
+ * Music Festival" scores high against "Miami Music Festival".
+ */
+function findStoredEdition(
+  proposed: Record<string, unknown>,
+  stored: EntitySearchResult[],
+): EntitySearchResult | undefined {
+  const same = (field: string) => (f: EntitySearchResult) =>
+    f[field] !== "" && f[field] === String(proposed[field] ?? "");
+  const edition = stored.filter(same("series_slug")).find(same("edition_year"));
+  if (edition) return edition;
+
+  const words = (name: unknown) => ` ${normalizeForComparison(String(name)).replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+  const name = words(proposed.name);
+  if (name.trim() === "") return undefined;
+  // How many letters one name has beyond the other; 0 is the same name, which wins over any longer or shorter one.
+  const beyond = (f: EntitySearchResult) => Math.abs(words(f.name).length - name.length);
+  return stored
+    .filter(same("start_date"))
+    .filter(same("end_date"))
+    .filter((f) => words(f.name).trim() !== "" && (name.includes(words(f.name)) || words(f.name).includes(name)))
+    .sort((a, b) => beyond(a) - beyond(b))[0];
+}
+
+/**
  * Check for duplicates by searching the API and comparing with the proposed entity.
  *
  * For each entity type:
  * 1. Extracts the name/title from the proposed entity
  * 2. Calls the appropriate search endpoint via the API client
- * 3. Fuzzy-matches results against the proposed entity
+ * 3. Fuzzy-matches results against the proposed entity (a festival by its edition)
  * 4. If a match is found, compares all fields to classify the action
+ *
+ * `accept` limits which search results may match. Throws a LookupError when the
+ * search fails.
  */
 export async function checkDuplicate(
   client: APIClient,
   entityType: EntityType,
   proposed: Record<string, unknown>,
+  accept: (result: EntitySearchResult) => boolean = () => true,
 ): Promise<DuplicateCheckResult> {
   const noMatch: DuplicateCheckResult = {
     action: "create",
@@ -679,33 +704,23 @@ export async function checkDuplicate(
   const name = getEntityName(entityType, proposed);
   if (!name) return noMatch;
 
-  let results: EntitySearchResult[];
-  try {
-    switch (entityType) {
-      case "artist":
-        results = resolvableByName(name, await searchArtists(client, name));
-        break;
-      case "venue":
-        results = await searchVenues(client, name);
-        break;
-      case "release":
-        results = await searchReleases(client, name);
-        break;
-      case "label":
-        results = await searchLabels(client, name);
-        break;
-      case "festival":
-        results = await searchFestivals(client, name);
-        break;
-      default:
-        return noMatch;
-    }
-  } catch {
-    // If search fails, default to create
-    return noMatch;
-  }
+  const search = {
+    artist: async (c: APIClient, n: string) => resolvableByName(n, await searchArtists(c, n)),
+    venue: searchVenues,
+    release: searchReleases,
+    label: searchLabels,
+    festival: searchFestivals,
+  }[entityType];
+  if (!search) return noMatch;
 
-  const best = findBestMatch(entityType, proposed, results);
+  const results = await lookup(`${entityType} "${name}"`, () => search(client, name));
+
+  const candidates = results.filter(accept);
+  const edition = entityType === "festival" ? findStoredEdition(proposed, candidates) : undefined;
+  const best =
+    entityType === "festival"
+      ? edition && { entity: edition, confidence: 1 }
+      : findBestMatch(entityType, proposed, candidates);
   if (!best) return noMatch;
 
   let fieldsToCompare = getFieldsForType(entityType);
@@ -735,6 +750,7 @@ export async function checkDuplicate(
     existingId: best.entity.id,
     existingSlug: best.entity.slug,
     existingName: best.entity.name,
+    creditsNoArtist: best.entity.credits_no_artist === true,
     fields,
     confidence: best.confidence,
   };
@@ -840,13 +856,21 @@ export function showDedupWindow(
 }
 
 /**
+ * The name score from which two acts make two shows of one night and room the
+ * same show. `ph venue refresh` reads it too, to keep out of its batch file any
+ * show the check below would take for a stored one.
+ */
+export const SAME_SHOW_ACT_SCORE = 0.7;
+
+/**
  * Check if a show is a duplicate by searching for existing shows on the same
  * date with the same venue and at least one overlapping artist.
  *
  * Requires at least one resolved venue ID and one resolved artist ID/name to check.
  * `timezone` (the matched venue's IANA zone) and `state` (its fallback) align
  * the query window with the venue-timezone normalization applied when the show
- * is created. Pass the same pair the writer will.
+ * is created. Pass the same pair the writer will. Throws a LookupError when a
+ * read fails.
  */
 export async function checkShowDuplicate(
   client: APIClient,
@@ -865,74 +889,69 @@ export async function checkShowDuplicate(
   // Need at least one artist identifier to compare
   if (resolvedArtistIds.length === 0 && resolvedArtistNames.length === 0) return noMatch;
 
-  try {
-    // Query shows across the venue-local calendar day (converted to UTC) so the
-    // window matches how event_date is stored. See showDedupWindow.
-    const { fromDate, toDate } = showDedupWindow(eventDate, state, timezone);
+  // Query shows across the venue-local calendar day (converted to UTC) so the
+  // window matches how event_date is stored. See showDedupWindow.
+  const { fromDate, toDate } = showDedupWindow(eventDate, state, timezone);
 
-    // `/shows` answers with an ENVELOPE, `{shows, total, limit, offset}`, and
-    // pages at 50 by default. Reading it as a bare array yielded [] on every
-    // call, so this check reported "not a duplicate" for every show ever put
-    // through it and the 422 from the backend's unique key was the only thing
-    // catching a re-ingest. Both shapes are accepted here because the bare-array
-    // reading is what the code has always claimed the endpoint returns.
-    //
-    // Paging matters as much as the shape: a busy venue-local day easily
-    // exceeds one page, and the duplicate is as likely to be on page two.
-    const shows: ShowResponseForDedup[] = [];
-    let scanTruncated = false;
-    const pageSize = 200;
-    for (let offset = 0; offset < DEDUP_SCAN_CAP; offset += pageSize) {
-      const result = await client.get<
-        ShowResponseForDedup[] | { shows?: ShowResponseForDedup[]; total?: number }
-      >("/shows", {
+  // `/shows` answers with an ENVELOPE, `{shows, total, limit, offset}`, and
+  // pages at 50 by default. Reading it as a bare array yielded [] on every
+  // call, so this check reported "not a duplicate" for every show ever put
+  // through it and the 422 from the backend's unique key was the only thing
+  // catching a re-ingest. Both shapes are accepted here because the bare-array
+  // reading is what the code has always claimed the endpoint returns.
+  //
+  // Paging matters as much as the shape: a busy venue-local day easily
+  // exceeds one page, and the duplicate is as likely to be on page two.
+  const shows: ShowResponseForDedup[] = [];
+  let scanTruncated = false;
+  const pageSize = 200;
+  for (let offset = 0; offset < DEDUP_SCAN_CAP; offset += pageSize) {
+    const result = await lookup(`existing shows on ${eventDate}`, () =>
+      client.get<ShowResponseForDedup[] | { shows?: ShowResponseForDedup[]; total?: number }>("/shows", {
         from_date: fromDate,
         to_date: toDate,
         limit: String(pageSize),
         offset: String(offset),
-      });
+      }),
+    );
 
-      const page = Array.isArray(result) ? result : (result?.shows ?? []);
-      shows.push(...page);
-      if (page.length < pageSize) break;
-      scanTruncated = offset + pageSize >= DEDUP_SCAN_CAP;
+    const page = Array.isArray(result) ? result : (result?.shows ?? []);
+    shows.push(...page);
+    if (page.length < pageSize) break;
+    scanTruncated = offset + pageSize >= DEDUP_SCAN_CAP;
+  }
+
+  if (scanTruncated) {
+    // Say it rather than return a quiet "no duplicate": the caller would
+    // create a show the backend then refuses on its unique key, and the
+    // operator would have no way to tell that from a genuinely new show.
+    display.warn(
+      `Duplicate check read the first ${DEDUP_SCAN_CAP} shows in this date window and stopped; a duplicate beyond that was not seen.`,
+    );
+  }
+
+  for (const show of shows) {
+    // Check if any venue matches
+    const showVenueIds = (show.venues || []).map((v) => v.id);
+    const venueOverlap = resolvedVenueIds.some((vid) => showVenueIds.includes(vid));
+    if (!venueOverlap) continue;
+
+    // Check if any artist matches (by ID or fuzzy name)
+    const showArtistIds = (show.artists || []).map((a) => a.id);
+    const showArtistNames = (show.artists || []).map((a) => a.name);
+
+    const artistIdOverlap = resolvedArtistIds.some((aid) => showArtistIds.includes(aid));
+    const artistNameOverlap = resolvedArtistNames.some((name) =>
+      showArtistNames.some((existingName) => similarityScore(name, existingName) >= SAME_SHOW_ACT_SCORE),
+    );
+
+    if (artistIdOverlap || artistNameOverlap) {
+      return {
+        isDuplicate: true,
+        existingShowId: show.id,
+        existingShowSlug: show.slug,
+      };
     }
-
-    if (scanTruncated) {
-      // Say it rather than return a quiet "no duplicate": the caller would
-      // create a show the backend then refuses on its unique key, and the
-      // operator would have no way to tell that from a genuinely new show.
-      display.warn(
-        `Duplicate check read the first ${DEDUP_SCAN_CAP} shows in this date window and stopped; a duplicate beyond that was not seen.`,
-      );
-    }
-
-    for (const show of shows) {
-      // Check if any venue matches
-      const showVenueIds = (show.venues || []).map((v) => v.id);
-      const venueOverlap = resolvedVenueIds.some((vid) => showVenueIds.includes(vid));
-      if (!venueOverlap) continue;
-
-      // Check if any artist matches (by ID or fuzzy name)
-      const showArtistIds = (show.artists || []).map((a) => a.id);
-      const showArtistNames = (show.artists || []).map((a) => a.name);
-
-      const artistIdOverlap = resolvedArtistIds.some((aid) => showArtistIds.includes(aid));
-      const artistNameOverlap = resolvedArtistNames.some((name) =>
-        showArtistNames.some((existingName) => similarityScore(name, existingName) >= 0.7),
-      );
-
-      if (artistIdOverlap || artistNameOverlap) {
-        return {
-          isDuplicate: true,
-          existingShowId: show.id,
-          existingShowSlug: show.slug,
-        };
-      }
-    }
-  } catch {
-    // If the search fails, don't block creation
-    return noMatch;
   }
 
   return noMatch;
