@@ -89,8 +89,8 @@ describe("validateShow", () => {
       event_date: "2026-03-15",
       city: "Phoenix",
       state: "AZ",
-      artists: ["Radiohead"],
-      venues: ["The Rebel Lounge"],
+      artists: [{ name: "Radiohead" }],
+      venues: [{ name: "The Rebel Lounge" }],
     });
     expect(result.valid).toBe(true);
   });
@@ -99,8 +99,8 @@ describe("validateShow", () => {
     const result = validateShow({
       city: "Phoenix",
       state: "AZ",
-      artists: ["Radiohead"],
-      venues: ["The Rebel Lounge"],
+      artists: [{ name: "Radiohead" }],
+      venues: [{ name: "The Rebel Lounge" }],
     });
     expect(result.valid).toBe(false);
     expect(result.errors.some((e) => e.field === "event_date")).toBe(true);
@@ -110,8 +110,8 @@ describe("validateShow", () => {
     const result = validateShow({
       event_date: "2026-03-15",
       state: "AZ",
-      artists: ["Radiohead"],
-      venues: ["The Rebel Lounge"],
+      artists: [{ name: "Radiohead" }],
+      venues: [{ name: "The Rebel Lounge" }],
     });
     expect(result.valid).toBe(false);
     expect(result.errors.some((e) => e.field === "city")).toBe(true);
@@ -121,8 +121,8 @@ describe("validateShow", () => {
     const result = validateShow({
       event_date: "2026-03-15",
       city: "Phoenix",
-      artists: ["Radiohead"],
-      venues: ["The Rebel Lounge"],
+      artists: [{ name: "Radiohead" }],
+      venues: [{ name: "The Rebel Lounge" }],
     });
     expect(result.valid).toBe(false);
     expect(result.errors.some((e) => e.field === "state")).toBe(true);
@@ -134,7 +134,7 @@ describe("validateShow", () => {
       city: "Phoenix",
       state: "AZ",
       artists: [],
-      venues: ["The Rebel Lounge"],
+      venues: [{ name: "The Rebel Lounge" }],
     });
     expect(result.valid).toBe(false);
     expect(result.errors.some((e) => e.field === "artists")).toBe(true);
@@ -145,7 +145,7 @@ describe("validateShow", () => {
       event_date: "2026-03-15",
       city: "Phoenix",
       state: "AZ",
-      venues: ["The Rebel Lounge"],
+      venues: [{ name: "The Rebel Lounge" }],
     });
     expect(result.valid).toBe(false);
     expect(result.errors.some((e) => e.field === "artists")).toBe(true);
@@ -156,7 +156,7 @@ describe("validateShow", () => {
       event_date: "2026-03-15",
       city: "Phoenix",
       state: "AZ",
-      artists: ["Radiohead"],
+      artists: [{ name: "Radiohead" }],
       venues: [],
     });
     expect(result.valid).toBe(false);
@@ -304,8 +304,8 @@ describe("validateEntity", () => {
         event_date: "2026-03-15",
         city: "Phoenix",
         state: "AZ",
-        artists: ["Test"],
-        venues: ["Test"],
+        artists: [{ name: "Test" }],
+        venues: [{ name: "Test" }],
       }).valid,
     ).toBe(true);
     expect(validateEntity("show", {}).valid).toBe(false);

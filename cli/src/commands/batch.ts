@@ -35,8 +35,6 @@ interface BatchGroupResult {
   updated: number;
   skipped: number;
   errors: number;
-  /** Existing shows whose time backfill failed; kept out of errors, which count failed creates. */
-  backfillErrors: number;
 }
 
 export interface BatchResult {
@@ -46,7 +44,6 @@ export interface BatchResult {
   totalUpdated: number;
   totalSkipped: number;
   totalErrors: number;
-  totalBackfillErrors: number;
 }
 
 // -- Parsing & Validation --
@@ -159,19 +156,31 @@ export async function processBatch(
   confirm: boolean,
   showOptions: SubmitShowsOptions = {},
 ): Promise<BatchResult> {
-  const groups = groupByType(items);
+  const invalid = validateBatchItems(items);
+  const invalidIndices = new Set(invalid.map((ve) => ve.index));
+  const groups = groupByType(items.filter((_, index) => !invalidIndices.has(index)));
   const client = new APIClient(env);
   const result: BatchResult = {
     groups: [],
-    totalProcessed: 0,
+    totalProcessed: invalid.length,
     totalCreated: 0,
     totalUpdated: 0,
     totalSkipped: 0,
-    totalErrors: 0,
-    totalBackfillErrors: 0,
+    totalErrors: invalid.length,
   };
 
+  // An item with no usable entity_type belongs to no group. It may have been
+  // meant as an artist, or as a label with a roster, so nothing that credits
+  // its name or its roster is written.
   const failed = new FailedItems();
+  for (const { index, error } of invalid) {
+    display.error(`Item #${index + 1}: ${error}`);
+    const { name, artists } = items[index] ?? {};
+    if (!name) continue;
+    for (const missing of [name, ...(Array.isArray(artists) ? artists : [])]) {
+      failed.addNotCreated("artist", (missing as { name?: unknown } | null)?.name ?? missing);
+    }
+  }
   for (const type of PROCESSING_ORDER) {
     const groupItems = groups.get(type)!;
     if (groupItems.length === 0) continue;
@@ -185,7 +194,6 @@ export async function processBatch(
     result.totalUpdated += groupResult.updated;
     result.totalSkipped += groupResult.skipped;
     result.totalErrors += groupResult.errors;
-    result.totalBackfillErrors += groupResult.backfillErrors;
   }
 
   // Final summary
@@ -202,12 +210,13 @@ export async function processBatch(
     );
   }
   display.summary(result.totalCreated, result.totalUpdated, result.totalSkipped);
+  if (result.totalErrors > 0) display.error(`${result.totalErrors} error(s)`);
 
   if (!confirm) {
     display.warn("Dry run. Use --confirm to execute.");
   } else if (result.totalCreated > 0 || result.totalUpdated > 0) {
     try {
-      const { artistNames, labelNames } = batchRematchNames(items);
+      const { artistNames, labelNames } = batchRematchNames(items.filter((_, index) => !invalidIndices.has(index)));
       const artistResult =
         artistNames.length > 0
           ? await rematchRadioPlaysChunked(client, { artistNames })
@@ -243,8 +252,7 @@ export async function processBatch(
 
 /**
  * Process a single entity type group using the corresponding submit module.
- * Items naming something in `failed` are errors; lookups that fail here are
- * added to it.
+ * Items `failed` blocks are errors; the names that fail here are added to it.
  */
 async function processGroup(
   client: APIClient,
@@ -264,7 +272,6 @@ async function processGroup(
     updated: 0,
     skipped: 0,
     errors: 0,
-    backfillErrors: 0,
   };
   if (items.length === 0) return { ...groupResult, errors: blocked };
 
@@ -273,7 +280,8 @@ async function processGroup(
       const { submitArtists } = await import("./submit-artist");
       const results = await submitArtists(client, items, { confirm });
       for (const r of results) {
-        if (r.lookupFailed) failed.add("artist", r.name);
+        if (r.lookupFailed) failed.addFailedLookup("artist", r.name);
+        if (r.notCreated) failed.addNotCreated("artist", r.name);
         switch (r.action) {
           case "created":
             groupResult.created++;
@@ -296,7 +304,7 @@ async function processGroup(
       const { submitVenues } = await import("./submit-venue");
       const result = await submitVenues(client, items, confirm);
       for (const r of result.results) {
-        if (r.lookupFailed) failed.add("venue", r.venue.name);
+        if (r.lookupFailed) failed.addFailedLookup("venue", r.venue.name);
       }
       groupResult.created = result.creates;
       groupResult.updated = result.updates;
@@ -312,7 +320,6 @@ async function processGroup(
       groupResult.created = result.created;
       groupResult.skipped = result.skipped;
       groupResult.errors = result.failed;
-      groupResult.backfillErrors = result.backfillFailed;
       break;
     }
 
@@ -330,7 +337,7 @@ async function processGroup(
     case "label": {
       const { submitLabels } = await import("./submit-label");
       const result = await submitLabels(items, client, confirm);
-      for (const name of result.failedLookups) failed.add("label", name);
+      for (const name of result.failedLookups) failed.addFailedLookup("label", name);
       groupResult.created = result.created;
       groupResult.updated = result.updated;
       groupResult.skipped = result.skipped;
@@ -339,14 +346,14 @@ async function processGroup(
     }
 
     case "festival": {
-      const { submitFestivals, lineupErrorCount } = await import("./submit-festival");
+      const { submitFestivals, linkErrorCount } = await import("./submit-festival");
       const results = await submitFestivals(
         items as unknown as Parameters<typeof submitFestivals>[0],
         env,
         confirm,
       );
       for (const r of results) {
-        groupResult.errors += lineupErrorCount(r);
+        groupResult.errors += linkErrorCount(r);
         switch (r.action) {
           case "created":
             groupResult.created++;
@@ -420,19 +427,11 @@ export async function runBatch(
     );
   }
 
-  // Validate
-  const validationErrors = validateBatchItems(items);
-  if (validationErrors.length > 0) {
-    for (const ve of validationErrors) {
-      display.error(`Item #${ve.index + 1}: ${ve.error}`);
-    }
-    process.exit(1);
-  }
-
   display.info(`Batch file contains ${items.length} item(s).`);
 
   // Show what will be processed in which order
-  const groups = groupByType(items);
+  const invalidIndices = new Set(validateBatchItems(items).map((ve) => ve.index));
+  const groups = groupByType(items.filter((_, index) => !invalidIndices.has(index)));
   const activeGroups: string[] = [];
   for (const type of PROCESSING_ORDER) {
     const count = groups.get(type)!.length;
@@ -440,7 +439,7 @@ export async function runBatch(
       activeGroups.push(`${count} ${type}(s)`);
     }
   }
-  display.info(`Processing order: ${activeGroups.join(" -> ")}`);
+  if (activeGroups.length > 0) display.info(`Processing order: ${activeGroups.join(" -> ")}`);
 
   // Process
   const result = await processBatch(items, env, confirm, showOptions);
