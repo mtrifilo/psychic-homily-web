@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { ImageResponse } from 'next/og'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SLOW_IMAGE_SECONDS, createCardDrawer, drawCard, type DrawerConfig } from './drawCard'
+import { SLOW_CARD_SECONDS, createCardDrawer, drawCard, type DrawerConfig } from './drawCard'
 import { isPng } from './test-helpers'
 
 /**
@@ -43,8 +43,8 @@ function setup(worker: URL, limits: Partial<DrawerConfig> = {}) {
   })
   return {
     count: new Int32Array(shared),
-    draw: (imageKey = 'https://example.com/a.jpg', ms = 100) =>
-      draw(createElement('div', { shared, ms } as object), OPTIONS, imageKey),
+    draw: (cardKey = 'https://example.com/a.jpg', ms = 100) =>
+      draw(createElement('div', { shared, ms } as object), OPTIONS, cardKey),
   }
 }
 
@@ -58,7 +58,7 @@ describe('drawCard limits', () => {
   it('stops a draw that never finishes, and the thread with it', async () => {
     const { draw, count } = setup(NEVER_ENDS, { limitMs: 400 })
     const startedAt = performance.now()
-    expect(await draw()).toEqual({ status: 'slow' })
+    expect(await draw()).toMatchObject({ status: 'slow' })
     expect(performance.now() - startedAt).toBeLessThan(2000)
 
     const atStop = count[0]
@@ -67,16 +67,19 @@ describe('drawCard limits', () => {
     expect(count[0]).toBe(atStop)
   })
 
-  it('does not try a slow image again until its time is up', async () => {
+  it('does not try a slow card again until its time is up', async () => {
     const { draw, count } = setup(NEVER_ENDS, { limitMs: 400 })
     await draw('https://example.com/slow.jpg')
     const afterFirst = count[0]
 
-    expect(await draw('https://example.com/slow.jpg')).toEqual({ status: 'slow' })
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + (SLOW_CARD_SECONDS - 10) * 1000)
+    const again = await draw('https://example.com/slow.jpg')
+    // What is left of the time, so a cache cannot start it over.
+    expect(again.status === 'slow' && again.retryInSeconds).toBeLessThanOrEqual(10)
     expect(count[0]).toBe(afterFirst)
 
-    const later = Date.now() + SLOW_IMAGE_SECONDS * 1000 + 1
-    vi.spyOn(Date, 'now').mockReturnValue(later)
+    clock.mockReturnValue(now + SLOW_CARD_SECONDS * 1000 + 1)
     await draw('https://example.com/slow.jpg')
     expect(count[0]).toBeGreaterThan(afterFirst)
   })
@@ -88,6 +91,18 @@ describe('drawCard limits', () => {
       expect(await draw()).toMatchObject({ status: 'failed' })
       expect(await draw()).toMatchObject({ status: 'failed' })
     }
+  })
+
+  it('leaves no timer behind', async () => {
+    const set = vi.spyOn(globalThis, 'setTimeout')
+    const cleared = vi.spyOn(globalThis, 'clearTimeout')
+    const { draw } = setup(TAKES_A_WHILE, { maxThreads: 1 })
+    await Promise.all([draw('a', 10), draw('b', 10)])
+
+    // The drawer's own, told by their length: two limits and one wait.
+    const timers = set.mock.results.filter((_, i) => (set.mock.calls[i][1] ?? 0) > 3000)
+    expect(timers).toHaveLength(3)
+    for (const timer of timers) expect(cleared).toHaveBeenCalledWith(timer.value)
   })
 
   it('never runs more threads than the cap, and draws the ones that waited', async () => {

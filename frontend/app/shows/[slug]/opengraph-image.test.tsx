@@ -31,6 +31,7 @@ vi.mock('@/lib/og/drawCard', async importOriginal => {
 })
 
 const BASE_SHOW = {
+  id: 1,
   title: 'Militarie Gun at Sleeping Village',
   event_date: '2026-09-30T02:00:00Z',
   is_sold_out: false,
@@ -344,15 +345,24 @@ describe('how long a card may be cached', () => {
   // The text card stands in for a while: long enough that one slow file is not
   // drawn again on every request, short enough that a good flyer comes back.
   it.each([
-    ['slow', 's-maxage=300'],
-    ['busy', 's-maxage=60'],
-  ] as const)('serves the text card for a %s draw, with %s', async (status, window) => {
+    [{ status: 'slow', retryInSeconds: 240 }, 's-maxage=240'],
+    [{ status: 'busy' }, 's-maxage=60'],
+  ] as const)('serves the text card for %o, with %s', async (outcome, window) => {
     const { bytes: textOnly } = await render(BASE_SHOW)
-    vi.mocked(drawCard).mockResolvedValueOnce({ status })
+    vi.mocked(drawCard).mockResolvedValueOnce(outcome)
     const { res, bytes } = await render(flyerShow, png(200, 300))
     expect(res.status).toBe(200)
     expect(bytes).toEqual(textOnly)
     expect(ttl(res)).toContain(window)
+  }, 30000)
+
+  // Anyone can put another show's image address on a show of their own.
+  it('remembers a slow card by its show, not by the image alone', async () => {
+    vi.mocked(drawCard).mockClear()
+    await render(flyerShow, png(200, 300))
+    await render({ ...flyerShow, id: 2 }, png(200, 300))
+    const keys = vi.mocked(drawCard).mock.calls.map(call => call[2])
+    expect(new Set(keys).size).toBe(2)
   }, 30000)
 
   it('caches a rendered flyer exactly like a flyer-less show', async () => {

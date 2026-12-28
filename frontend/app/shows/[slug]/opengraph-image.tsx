@@ -17,7 +17,7 @@ import {
   ogCacheControl,
   ogFallbackCard,
 } from '@/lib/og/response'
-import { SLOW_IMAGE_SECONDS, drawCard } from '@/lib/og/drawCard'
+import { drawCard } from '@/lib/og/drawCard'
 import { isShowCardSettled } from '@/lib/og/settled'
 import { getShowLifecycleState } from '@/lib/utils/showTiming'
 import { saysSoldOut } from '@/features/shows/components/showSaleState'
@@ -69,6 +69,7 @@ export const contentType = OG_CONTENT_TYPE
  * budgets can be unit-tested against the values the card actually uses.
  */
 interface ShowData {
+  id: number
   title?: string
   event_date: string
   /**
@@ -130,7 +131,7 @@ export default async function Image({ params }: { params: Promise<{ slug: string
     // the renderer or keep it busy. So this card is drawn on a thread that can
     // be stopped, and the answer to any failure is the card without the flyer.
     const card = buildCard(show, plate, degraded, holdSeconds)
-    const drawn = await drawCard(card.element, { ...OG_SIZE, fonts }, show.image_url ?? '')
+    const drawn = await drawCard(card.element, { ...OG_SIZE, fonts }, `${show.id} ${show.image_url}`)
     if (drawn.status === 'drawn') {
       return new Response(drawn.png, {
         status: 200,
@@ -151,7 +152,7 @@ export default async function Image({ params }: { params: Promise<{ slug: string
         ...(drawn.status === 'failed' ? { error: String(drawn.error) } : {}),
       },
     })
-    holdSeconds = drawn.status === 'slow' ? SLOW_IMAGE_SECONDS : OG_FALLBACK_CACHE_SECONDS
+    holdSeconds = drawn.status === 'slow' ? drawn.retryInSeconds : OG_FALLBACK_CACHE_SECONDS
   }
 
   const card = buildCard(show, null, degraded, holdSeconds)

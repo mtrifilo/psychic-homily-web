@@ -26,16 +26,16 @@ const MAX_THREADS = 2
 const WAIT_LIMIT_MS = 500
 
 /**
- * How long an image that hit the limit is not tried again.
+ * How long a card that hit the limit is not tried again.
  *
  * The response cache cannot do this alone: it is keyed on the whole URL, so a
  * changed query string would buy another full-length draw of the same file. Five
  * minutes, because a slow cold start can put a good flyer here too.
  */
-export const SLOW_IMAGE_SECONDS = 300
+export const SLOW_CARD_SECONDS = 300
 
-/** Bounds the memory of slow images; the oldest goes first. */
-const MAX_SLOW_IMAGES = 200
+/** Bounds the memory of slow cards; the oldest goes first. */
+const MAX_SLOW_CARDS = 200
 
 export interface DrawOptions {
   width: number
@@ -46,9 +46,9 @@ export interface DrawOptions {
 export type DrawOutcome =
   /** `ms` is what the limit is measured against, waiting included. */
   | { status: 'drawn'; png: ArrayBuffer; ms: number }
-  /** Stopped at the limit, now or within the last `SLOW_IMAGE_SECONDS`. */
-  | { status: 'slow' }
-  /** Every thread stayed taken; says nothing about this image. */
+  /** Stopped at the limit, now or lately; not tried again for `retryInSeconds`. */
+  | { status: 'slow'; retryInSeconds: number }
+  /** Every thread stayed taken; says nothing about this card. */
   | { status: 'busy' }
   | { status: 'failed'; error: unknown }
 
@@ -60,11 +60,14 @@ export interface DrawerConfig {
   waitMs: number
 }
 
-/** `imageKey` names the submitted image, so that a slow one is remembered. */
+/**
+ * `cardKey` is what a slow draw is remembered by. It must name the CARD, not
+ * the image alone: anyone can put another show's image on a card of their own.
+ */
 export type DrawCard = (
   card: ReactNode,
   options: DrawOptions,
-  imageKey: string
+  cardKey: string
 ) => Promise<DrawOutcome>
 
 export function createCardDrawer({ worker, limitMs, maxThreads, waitMs }: DrawerConfig): DrawCard {
@@ -96,17 +99,18 @@ export function createCardDrawer({ worker, limitMs, maxThreads, waitMs }: Drawer
     waiting.shift()?.()
   }
 
-  function rememberSlow(imageKey: string): void {
-    slowUntil.delete(imageKey)
-    slowUntil.set(imageKey, Date.now() + SLOW_IMAGE_SECONDS * 1000)
-    if (slowUntil.size > MAX_SLOW_IMAGES) {
+  function rememberSlow(cardKey: string): void {
+    slowUntil.delete(cardKey)
+    slowUntil.set(cardKey, Date.now() + SLOW_CARD_SECONDS * 1000)
+    if (slowUntil.size > MAX_SLOW_CARDS) {
       const oldest = slowUntil.keys().next()
       if (!oldest.done) slowUntil.delete(oldest.value)
     }
   }
 
-  return async function drawCard(card, options, imageKey) {
-    if ((slowUntil.get(imageKey) ?? 0) > Date.now()) return { status: 'slow' }
+  return async function drawCard(card, options, cardKey) {
+    const retryInSeconds = Math.ceil(((slowUntil.get(cardKey) ?? 0) - Date.now()) / 1000)
+    if (retryInSeconds > 0) return { status: 'slow', retryInSeconds }
 
     const startedAt = performance.now()
     if (!(await takeThread())) return { status: 'busy' }
@@ -117,7 +121,7 @@ export function createCardDrawer({ worker, limitMs, maxThreads, waitMs }: Drawer
         startedAt,
         limitMs
       )
-      if (outcome.status === 'slow') rememberSlow(imageKey)
+      if (outcome.status === 'slow') rememberSlow(cardKey)
       return outcome
     } catch (error) {
       return { status: 'failed', error }
@@ -141,7 +145,10 @@ async function runThread(
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await new Promise<DrawOutcome>(resolve => {
-      timer = setTimeout(() => resolve({ status: 'slow' }), limitMs - elapsed())
+      timer = setTimeout(
+        () => resolve({ status: 'slow', retryInSeconds: SLOW_CARD_SECONDS }),
+        limitMs - elapsed()
+      )
       thread.on('message', (png: ArrayBuffer) => resolve({ status: 'drawn', png, ms: elapsed() }))
       // Stays attached after the promise settles: an `error` event without a
       // listener would take the whole server process down.
