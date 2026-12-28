@@ -24,7 +24,7 @@ Flat **catalogue list** pages (often defunct labels) → label + artists + relea
 3. Dry-run → confirm → verify roster `count` + sample `GET /artists/{id}/releases`
 4. **Don't register defunct labels** for refresh (frozen catalog)
 
-**Running a release batch again** normally skips what we have. The duplicate check compares titles, among at most 20 that contain the words, and doesn't look at the artist. So read the dry run for a CREATE of something we hold, and for a SKIP or UPDATE that matches another act's release, above all with short or common titles ("Love", "Demo").
+**Running a release batch again** normally skips what we have. The duplicate check compares titles, among at most 20 that contain the words, and doesn't look at the artist. So read the dry run for a CREATE of something we hold, and for a SKIP or UPDATE that matches another act's release, above all with short or common titles ("Love", "Demo"). **A SKIP still writes:** its tags, label and catalog number go onto the matched release. Take a wrong match out of the batch before `--confirm`.
 
 ## Label registry (discography pages)
 

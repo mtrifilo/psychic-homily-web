@@ -29,9 +29,11 @@ curl -s -X POST "$API/admin/radio-shows/<show_id>/backfill" \
 curl -s "$API/admin/radio/sync-runs/<run_id>" -H "Authorization: Bearer $TOKEN"
 ```
 
-Watch `status`, `episodes_imported`, `plays_imported`, `plays_matched` and `current_episode_date`. `POST /admin/radio/sync-runs/<run_id>/cancel` stops it. Running the same dates again adds nothing twice. For scale: 227 episodes with 9,868 plays took about 2 minutes, and 9% of the plays matched an artist we have.
+Watch `status`, `episodes_imported`, `plays_imported`, `plays_matched` and `current_episode_date`. `POST /admin/radio/sync-runs/<run_id>/cancel` stops it. Running the same dates again adds nothing twice, but it also doesn't repair old gaps: a playlist that failed to load stays an empty episode, and an episode that aired more than a few days ago isn't fetched again. For scale: 227 episodes with 9,868 plays took about 2 minutes, and 9% of the plays matched an artist we have.
 
 ## Check it
+
+The run must end with `success`. `partial` means that some playlists did not load: read the run's errors and report those episodes as missing. The episode count doesn't show it, because an episode without plays counts too.
 
 ```bash
 curl -s "$API/radio-shows/<slug>" | jq .episode_count                      # against the archive's count

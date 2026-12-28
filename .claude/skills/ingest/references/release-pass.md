@@ -8,7 +8,7 @@ After roster ingest + Bandcamp links, pull each artist's Bandcamp discography in
 
 **Proven:** 12XU (133), Feel It (407), Dais (927 / 501 new, 2026-07-03).
 
-Adding tags with a `phk_` token skips the tag rate limit. **Running a release batch again** normally skips what we have. The duplicate check compares titles, among at most 20 that contain the words, and doesn't look at the artist. So read the dry run for a CREATE of something we hold, and for a SKIP or UPDATE that matches another act's release, above all with short or common titles ("Love", "Demo").
+Adding tags with a `phk_` token skips the tag rate limit. **Running a release batch again** normally skips what we have. The duplicate check compares titles, among at most 20 that contain the words, and doesn't look at the artist. So read the dry run for a CREATE of something we hold, and for a SKIP or UPDATE that matches another act's release, above all with short or common titles ("Love", "Demo"). **A SKIP still writes:** its tags, label and catalog number go onto the matched release. Take a wrong match out of the batch before `--confirm`.
 
 ## Per-artist extraction
 
