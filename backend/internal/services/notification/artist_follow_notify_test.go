@@ -314,10 +314,8 @@ func TestInboxVisibleRows(t *testing.T) {
 func TestNotifiedAboutShow(t *testing.T) {
 	pred := notifiedAboutShow("nl")
 
-	assert.Contains(t, pred, "nl.entity_type = 'show'")
-	for _, entityType := range showAlertEntityTypes {
-		assert.Contains(t, pred, "nl.entity_type = '"+entityType+"'")
-	}
+	assert.Contains(t, pred, "'show'")
+	assert.Contains(t, pred, "'artist_show_alert'")
 	// A channel qualifier would miss the in-app-only recipient (the DEFAULT, since
 	// email is opt-in), who would get a second notification.
 	assert.NotContains(t, pred, "nl.channel", "an in-app-only row still means the user was told")

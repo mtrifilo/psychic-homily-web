@@ -274,10 +274,8 @@ type venueAlertRecipient struct {
 	userID uint
 	inApp  bool
 	email  bool
-	// shows are the members new to the user's bell; emailShows are the members
-	// their email lists. They differ only by shows a scene follow put in the bell
-	// (see toldAbout).
-	shows      []venueAlertShow
+	// emailShows are the members the email lists. The bell row stores no list: the
+	// inbox reads its members live.
 	emailShows []venueAlertShow
 }
 
@@ -937,7 +935,6 @@ func resolveVenueAlertRecipients(
 			userID:     f.UserID,
 			inApp:      pref.InApp && hasShowEnteredByOther(forBell, f.UserID),
 			email:      pref.Email && hasShowEnteredByOther(forEmail, f.UserID),
-			shows:      forBell,
 			emailShows: forEmail,
 		}
 		if !r.delivers() {

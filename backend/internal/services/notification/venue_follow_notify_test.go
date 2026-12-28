@@ -80,9 +80,7 @@ func TestResolveVenueAlertRecipients(t *testing.T) {
 		wantUsers   []uint
 		wantInApp   bool
 		wantEmail   bool
-		wantShows   []uint
-		// Nil means the same shows as wantShows.
-		wantEmailShows []uint
+		wantShows   []uint // what the email lists
 	}{
 		{
 			// The shipped default: in-app ON, email OFF. Email is an intentional
@@ -221,10 +219,9 @@ func TestResolveVenueAlertRecipients(t *testing.T) {
 			alreadyTold: map[uint]map[uint]toldAbout{
 				alice: {10: {bellOnly: true}, 11: {bellOnly: true}, 12: {bellOnly: true}},
 			},
-			wantUsers:      []uint{alice},
-			wantEmail:      true,
-			wantShows:      []uint{},
-			wantEmailShows: []uint{10, 11, 12},
+			wantUsers: []uint{alice},
+			wantEmail: true,
+			wantShows: []uint{10, 11, 12},
 		},
 		{
 			name: "each lane lists only what it still owes",
@@ -235,11 +232,10 @@ func TestResolveVenueAlertRecipients(t *testing.T) {
 			alreadyTold: map[uint]map[uint]toldAbout{
 				alice: {10: {bellOnly: true}, 11: {}},
 			},
-			wantUsers:      []uint{alice},
-			wantInApp:      true,
-			wantEmail:      true,
-			wantShows:      []uint{12},
-			wantEmailShows: []uint{10, 12},
+			wantUsers: []uint{alice},
+			wantInApp: true,
+			wantEmail: true,
+			wantShows: []uint{10, 12},
 		},
 		{
 			// Self-exclusion. The artist pass excludes the submitter of THE show;
@@ -287,19 +283,11 @@ func TestResolveVenueAlertRecipients(t *testing.T) {
 			assert.Equal(t, tc.wantInApp, first.inApp)
 			assert.Equal(t, tc.wantEmail, first.email)
 
-			showIDs := func(shows []venueAlertShow) []uint {
-				ids := make([]uint, 0, len(shows))
-				for _, sh := range shows {
-					ids = append(ids, sh.ID)
-				}
-				return ids
+			gotShows := make([]uint, 0, len(first.emailShows))
+			for _, sh := range first.emailShows {
+				gotShows = append(gotShows, sh.ID)
 			}
-			assert.Equal(t, tc.wantShows, showIDs(first.shows))
-			wantEmailShows := tc.wantEmailShows
-			if wantEmailShows == nil {
-				wantEmailShows = tc.wantShows
-			}
-			assert.Equal(t, wantEmailShows, showIDs(first.emailShows))
+			assert.Equal(t, tc.wantShows, gotShows)
 		})
 	}
 }
@@ -1270,7 +1258,7 @@ func (s *NotificationFilterSuite) TestVenueAlert_ClaimFailureIsReportedNotSwallo
 	s.Require().Error(err, "an unwritable claim must report an error")
 
 	batch := &venueAlertBatch{key: badKey, venueName: "Valley Bar", loc: time.UTC}
-	r := venueAlertRecipient{userID: userID, inApp: true, shows: venueAlertShows(1)}
+	r := venueAlertRecipient{userID: userID, inApp: true, emailShows: venueAlertShows(1)}
 	s.Error(s.svc.deliverVenueAlert(r, batch, time.Now().UTC()),
 		"deliverVenueAlert must surface the claim failure so the group is retried")
 }

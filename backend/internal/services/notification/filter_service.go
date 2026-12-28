@@ -1125,9 +1125,6 @@ var emailLaneAlertTypes = []string{
 // showAlertEntityTypes are the entity types that mean "this user has been told
 // about a show", where entity_id is the show id.
 //
-// NotificationEntityShow is deliberately NOT in this list, which holds the types
-// that write one row per lane; notifiedAboutShow names it beside them.
-//
 // NotificationEntityVenueShowAlert MUST NEVER BE ADDED HERE, and it is the one
 // entry that would look like it belongs. Its entity_id is a VENUE id, not a show
 // id, because a venue alert is coalesced over a whole day and has no single show
@@ -1141,6 +1138,7 @@ var emailLaneAlertTypes = []string{
 // entity_id is a USER id, so user 42 would read as "already told about show 42".
 // TestShowAlertEntityTypesExcludeReleaseDigests guards it.
 var showAlertEntityTypes = []string{
+	notificationm.NotificationEntityShow,
 	notificationm.NotificationEntityArtistShowAlert,
 }
 
@@ -1299,12 +1297,10 @@ func entityTypeArm(alias, entityTypeList, gate string, gateArgs []interface{}) (
 // showIDBearingEntityTypeList is the SQL IN-list of notification entity types
 // whose entity_id is a SHOW id, for inboxRowsVisibleTo's direct arm.
 //
-// Spelled here rather than reusing showAlertEntityTypes, which looks like the
-// same set and is not: that one answers "has this user been told about this
-// show" for the types that write one row per lane, and so excludes
-// NotificationEntityShow. A visibility gate wants every row whose entity_id is a
-// show id, so the two lists are genuinely different questions over overlapping
-// members and must not be merged.
+// Spelled here rather than reusing showAlertEntityTypes, whose members it shares
+// today: that one answers "has this user been told about this show", while a
+// visibility gate wants every row whose entity_id is a show id. A type that
+// carries a show id without announcing the show belongs in this list only.
 //
 // NotificationEntityVenueShowAlert is absent and must stay absent: its entity_id
 // is a VENUE id, and listing it would gate venue rows on whether a SHOW with the
@@ -1349,13 +1345,7 @@ func commentNotificationEntityTypeKeys() []string {
 //
 // alias is the table or alias the caller queries through.
 func notifiedAboutShow(alias string) string {
-	clauses := []string{fmt.Sprintf(
-		"%s.entity_type = '%s'", alias, notificationm.NotificationEntityShow)}
-	for _, entityType := range showAlertEntityTypes {
-		clauses = append(clauses, fmt.Sprintf(
-			"%s.entity_type = '%s'", alias, entityType))
-	}
-	return "(" + strings.Join(clauses, " OR ") + ")"
+	return alias + ".entity_type IN (" + shared.SQLQuotedList(showAlertEntityTypes) + ")"
 }
 
 // bellOnlyShowRow is the predicate for a show row that only put a line in the
@@ -2179,8 +2169,7 @@ func ComputeFilterUnsubscribeSignature(filterID uint, secret string) string {
 // Email template
 // ──────────────────────────────────────────────
 
-// buildFilterEmailHTML renders the show-match body shared by the saved-filter
-// alert.
+// buildFilterEmailHTML renders the saved-filter alert's body.
 //
 // Every value here is entity text the platform does not author: show titles,
 // artist and venue names, and a user-chosen filter name, none charset-restricted
