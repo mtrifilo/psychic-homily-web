@@ -16,6 +16,7 @@ import {
 import type {
   LabelCatalogPage,
   LabelDetail as LabelDetailData,
+  LabelProfile,
   LabelRosterPage,
 } from '@/features/labels/types'
 import { API_BASE_URL } from '@/lib/api-base'
@@ -26,6 +27,14 @@ import { queryKeys } from '@/lib/queryClient'
 import { prefetchEntity, seedFirstScreen, type QuerySeed } from '@/lib/query-hydration'
 import { labelDescription } from '@/lib/seo/entitySnippets'
 import { unpadNumericId } from '@/lib/utils/unpadNumericId'
+
+/**
+ * How long the page's HTML may wait for the label profile. Shorter than the
+ * other first-screen reads because everything it feeds is optional and the
+ * browser asks for it on mount anyway: a slow profile must not hold back the
+ * shows, the roster and the catalog.
+ */
+const PROFILE_SEED_TIMEOUT_MS = 1_000
 
 interface LabelPageProps {
   params: Promise<{ slug: string }>
@@ -125,13 +134,14 @@ export default async function LabelPage({ params }: LabelPageProps) {
   // The list reads ask the URLs the page's summary hooks ask: the first ten
   // roster artists, the newest ten releases, and Upcoming with no near city
   // (the visitor's city is a browser-side answer; the section shows these rows
-  // until it arrives). The slug is encoded because route params arrive
+  // until it arrives). The profile's facts and label mates are optional: without
+  // it the page renders whole, minus those lines. The slug is encoded because route params arrive
   // decoded, and a bare `/`, `?` or `#` would re-point a server-side fetch at
   // another backend path; a padded numeric id is unpadded so every padding
   // shares one Data Cache entry. Null on a failed read; a 404 says the label no
   // longer exists, which is an answer rather than a defect.
   const listSlug = encodeURIComponent(unpadNumericId(slug))
-  const [labelData, roster, catalog, upcoming] = await Promise.all([
+  const [labelData, roster, catalog, upcoming, profile] = await Promise.all([
     getLabel(slug),
     fetchListPayload<LabelRosterPage>({
       url: labelEndpoints.ROSTER_PAGE(listSlug, LABEL_SUMMARY_ROWS),
@@ -154,6 +164,14 @@ export default async function LabelPage({ params }: LabelPageProps) {
         limit: LABEL_SUMMARY_ROWS,
       })
     ),
+    fetchListPayload<LabelProfile>({
+      url: labelEndpoints.PROFILE(listSlug),
+      collection: 'label_mates',
+      service: 'label-page-profile',
+      timeoutMs: PROFILE_SEED_TIMEOUT_MS,
+      pathFamily: '/labels/{slug}/profile',
+      notFoundIsAnswer: true,
+    }),
   ])
 
   if (!labelData) {
@@ -171,7 +189,8 @@ export default async function LabelPage({ params }: LabelPageProps) {
   // so a Data Cache entry older than a roster or catalog change is corrected
   // after paint, and a stale stamp never overwrites a fresher entry the client
   // already holds. A failed read seeds nothing, which leaves that section to
-  // its own client fetch behind its loader. The Data Cache serves a stale entry
+  // its own client fetch behind its loader; the profile has no loader, so its
+  // lines are absent until that fetch answers. The Data Cache serves a stale entry
   // however old it is, so shows that have passed since the read are dropped.
   const listSeeds: QuerySeed[] = []
   if (upcoming) {
@@ -179,6 +198,7 @@ export default async function LabelPage({ params }: LabelPageProps) {
   }
   if (roster) listSeeds.push({ queryKey: queryKeys.labels.rosterSummary(slug), data: withoutPassedNextShows(roster) })
   if (catalog) listSeeds.push({ queryKey: queryKeys.labels.catalogSummary(slug), data: catalog })
+  if (profile) listSeeds.push({ queryKey: queryKeys.labels.profile(slug), data: profile })
   const listsState = await seedFirstScreen(listSeeds)
 
   return (

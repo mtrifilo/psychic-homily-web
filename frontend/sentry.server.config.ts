@@ -1,5 +1,5 @@
 import * as Sentry from '@sentry/nextjs'
-import { scrubSecretHeaders } from './lib/sentry-scrub'
+import { scrubSensitiveHeaders } from './lib/sentry-scrub'
 import { serverSentryEnvironment } from './lib/sentry-environment'
 
 Sentry.init({
@@ -17,6 +17,6 @@ Sentry.init({
 
   // Transactions carry request headers as well as errors, and beforeSend
   // sees errors only.
-  beforeSend: scrubSecretHeaders,
-  beforeSendTransaction: scrubSecretHeaders,
+  beforeSend: scrubSensitiveHeaders,
+  beforeSendTransaction: scrubSensitiveHeaders,
 })

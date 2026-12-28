@@ -1369,7 +1369,7 @@ type UnpublishShowResponse struct {
 }
 
 // UnpublishShowHandler handles POST /shows/{show_id}/unpublish
-// Changes an approved show's status back to pending.
+// Changes an approved show's status to private.
 // Only the submitter or an admin can unpublish a show.
 func (h *ShowHandler) UnpublishShowHandler(ctx context.Context, req *UnpublishShowRequest) (*UnpublishShowResponse, error) {
 	requestID := logger.GetRequestID(ctx)
@@ -1432,9 +1432,6 @@ func (h *ShowHandler) UnpublishShowHandler(ctx context.Context, req *UnpublishSh
 		"user_id", user.ID,
 		"request_id", requestID,
 	)
-
-	// Send Discord notification for status change
-	h.discordService.NotifyShowStatusChange(show.Title, show.ID, "approved", "pending")
 
 	return &UnpublishShowResponse{Body: *show}, nil
 }
@@ -1513,9 +1510,6 @@ func (h *ShowHandler) MakePrivateShowHandler(ctx context.Context, req *MakePriva
 		"user_id", user.ID,
 		"request_id", requestID,
 	)
-
-	// Send Discord notification for status change
-	h.discordService.NotifyShowStatusChange(show.Title, show.ID, "pending", "private")
 
 	return &MakePrivateShowResponse{Body: *show}, nil
 }
@@ -1597,9 +1591,6 @@ func (h *ShowHandler) PublishShowHandler(ctx context.Context, req *PublishShowRe
 		"user_id", user.ID,
 		"request_id", requestID,
 	)
-
-	// Send Discord notification for status change
-	h.discordService.NotifyShowStatusChange(show.Title, show.ID, "private", show.Status)
 
 	return &PublishShowResponse{Body: *show}, nil
 }

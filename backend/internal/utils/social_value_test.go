@@ -132,9 +132,9 @@ func TestValidateStoredSocialValue(t *testing.T) {
 	})
 
 	t.Run("the value is judged, not rewritten", func(t *testing.T) {
-		// Nothing here returns a normalized string, so no caller can be tempted
-		// to store the resolved URL in place of what the operator wrote.
-		resolved, ok := resolveStoredSocialValue("instagram", "@calexico")
+		// ValidateStoredSocialValue returns no string, so its caller stores what
+		// the operator wrote and not the resolved URL.
+		resolved, ok := ResolveStoredSocialValue("instagram", "@calexico")
 		assert.True(t, ok)
 		assert.Equal(t, "https://instagram.com/calexico", resolved)
 	})

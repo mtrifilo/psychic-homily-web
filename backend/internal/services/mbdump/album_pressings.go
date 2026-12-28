@@ -200,9 +200,9 @@ func (l *albumLoad) read(t table, row func([][]byte) error) error {
 }
 
 // readKinds reads a table that names statuses or types.
-func (l *albumLoad) readKinds(t table) (map[int32]string, error) {
+func readKinds(read tableReader, t table) (map[int32]string, error) {
 	names := map[int32]string{}
-	err := l.read(t, func(f [][]byte) error {
+	err := read(t, func(f [][]byte) error {
 		id, err := parseID(f[kindID])
 		names[id] = parseText(f[kindName])
 		return err
@@ -212,8 +212,8 @@ func (l *albumLoad) readKinds(t table) (map[int32]string, error) {
 
 // readRedirects reads a table of merged ids and calls found for each with the
 // row that replaced it, which must be one of have, the rows of table of.
-func (l *albumLoad) readRedirects(t, of table, gidColumn, newIDColumn int, have idSet, found func(gid string, row int32)) error {
-	return l.read(t, func(f [][]byte) error {
+func readRedirects(read tableReader, t, of table, gidColumn, newIDColumn int, have idSet, found func(gid string, row int32)) error {
+	return read(t, func(f [][]byte) error {
 		gid, err := parseGID(f[gidColumn])
 		if err != nil {
 			return err
@@ -250,14 +250,14 @@ func (l *albumLoad) readReleases() error {
 	}); err != nil {
 		return err
 	}
-	if err := l.readRedirects(releaseGroupRedirectTable, releaseGroupTable, releaseGroupRedirectGID, releaseGroupRedirectNewID, l.groups, func(gid string, id int32) {
+	if err := readRedirects(l.read, releaseGroupRedirectTable, releaseGroupTable, releaseGroupRedirectGID, releaseGroupRedirectNewID, l.groups, func(gid string, id int32) {
 		if l.out.groups.foundMerged(gid, id) {
 			wanted[id] = append(wanted[id], gid)
 		}
 	}); err != nil {
 		return err
 	}
-	statuses, err := l.readKinds(releaseStatusTable)
+	statuses, err := readKinds(l.read, releaseStatusTable)
 	if err != nil {
 		return err
 	}
@@ -384,7 +384,7 @@ func (l *albumLoad) readCredits() error {
 	if id := l.namedArtists.firstMissing(l.artists); id != 0 {
 		return fmt.Errorf("table %s: %w", artistCreditNameTable.name, missingFrom(artistTable, id))
 	}
-	if err := l.readRedirects(artistRedirectTable, artistTable, artistRedirectGID, artistRedirectNewID, l.artists, func(gid string, id int32) {
+	if err := readRedirects(l.read, artistRedirectTable, artistTable, artistRedirectGID, artistRedirectNewID, l.artists, func(gid string, id int32) {
 		l.out.artists.foundMerged(gid, id)
 	}); err != nil {
 		return err
@@ -435,7 +435,7 @@ func (l *albumLoad) readLabels() error {
 	}); err != nil {
 		return err
 	}
-	types, err := l.readKinds(labelTypeTable)
+	types, err := readKinds(l.read, labelTypeTable)
 	if err != nil {
 		return err
 	}

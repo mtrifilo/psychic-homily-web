@@ -326,7 +326,7 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
         </div>
       )}
       <p className="mt-2 text-xs text-muted-foreground">
-        Get an alert when a {labelName} artist books a show. {alert}
+        Get an alert when an artist on {labelName} books a show. {alert}
       </p>
     </div>
   )

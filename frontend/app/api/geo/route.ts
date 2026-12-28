@@ -43,7 +43,7 @@ export function GET(request: NextRequest): NextResponse<GeoResponse> {
       // proxy, the browser bfcache) could poison a different visitor.
       // `private` forbids shared caches; `no-store` forbids storing at all
       // (incl. the browser's own disk cache) — the client's sessionStorage
-      // layer in `useGeoDefaultCity` provides the intended per-session reuse,
+      // layer in `useVisitorGeo` provides the intended per-session reuse,
       // so we don't rely on HTTP caching at all.
       headers: {
         'Cache-Control': 'private, no-store, max-age=0, must-revalidate',

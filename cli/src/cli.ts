@@ -13,6 +13,7 @@ import { submitReleases } from "./commands/submit-release";
 import { runSubmitLabel } from "./commands/submit-label";
 import { runSubmitFestival } from "./commands/submit-festival";
 import { runBatch } from "./commands/batch";
+import { runBandcampCheck, type CheckOptions } from "./commands/bandcamp";
 import { SHOW_EVENT_DATE_BOUND_MONTHS } from "./lib/dateBound";
 import { runStatus } from "./commands/status";
 import { runFestivalLinkArtists, runFestivalUnlinkArtist } from "./commands/festival";
@@ -49,6 +50,15 @@ program
   .version(version, "-V, --version")
   .option("--env <environment>", "Target environment (default: from config)")
   .option("-v, --verbose", "Log full HTTP request/response details to stderr")
+  .addHelpText(
+    "after",
+    `
+Exit codes (ph submit, ph batch):
+  Each item stands alone: an invalid or failed item is reported and the others
+  are still previewed or written. The exit code is 1 when any item was invalid
+  or failed, in a dry run too, and 0 otherwise. An item that already exists is
+  not a failure. ph status exits 1 unless the API answers and accepts the token.`,
+  )
   .showHelpAfterError();
 
 // ─── ph init ───────────────────────────────────────────────────────────────────
@@ -104,7 +114,7 @@ program
   .command("submit <entity-type> [json]")
   .description("Submit entities for creation/update (artist, venue, show, release, label, festival)")
   .option("--confirm", "Actually submit (default is dry-run)")
-  .option("--force", "Skip duplicate checking (force create)")
+  .option("--force", "Skip duplicate checking and always create (artist only)")
   .option("--overwrite-catalog", "Overwrite existing release↔label catalog numbers (release only; default is write-once)")
   .option("--allow-far-future", `Send the override for shows dated more than ${SHOW_EVENT_DATE_BOUND_MONTHS} months ahead that carry "allow_far_future_date": true (show only; admin)`)
   .action(async (entityType: string, json: string | undefined, opts: { confirm?: boolean; force?: boolean; overwriteCatalog?: boolean; allowFarFuture?: boolean }) => {
@@ -127,9 +137,12 @@ program
       case "show":
         await runSubmitShow(json, env, !!opts.confirm, { allowFarFuture: !!opts.allowFarFuture });
         break;
-      case "release":
-        await submitReleases(json ?? "", env, !!opts.confirm, !!opts.overwriteCatalog);
+      case "release": {
+        const { errors } = await submitReleases(json ?? "", env, !!opts.confirm, !!opts.overwriteCatalog);
+        // `process.exitCode`, not `process.exit()`: revalidation still has to be flushed.
+        if (errors > 0) process.exitCode = 1;
         break;
+      }
       case "label":
         await runSubmitLabel(json, opts, env);
         break;
@@ -154,6 +167,21 @@ program
   .action(async (file: string, opts: { confirm?: boolean; allowFarFuture?: boolean }) => {
     const env = await resolveEnvOrExit(program.opts().env);
     await runBatch(file, env, !!opts.confirm, { allowFarFuture: !!opts.allowFarFuture });
+  });
+
+// ─── ph bandcamp ─────────────────────────────────────────────────────────────
+
+program
+  .command("bandcamp")
+  .description("Work with Bandcamp pages the release pass has saved")
+  .command("check <pages-file>")
+  .description("Check each saved page is the same band as our artist; hold the rest. Reads only, and never requests Bandcamp")
+  .option("--out <file>", "Write the pages that pass to this file, in the shape they were saved in")
+  .option("--allow <artist-ids>", "Comma-separated: pass these artists even when the check holds them (after the owner's yes)")
+  .option("--json", "Print the full result per page as JSON on stdout")
+  .action(async (pagesFile: string, opts: CheckOptions) => {
+    const env = await resolveEnvOrExit(program.opts().env);
+    await runBandcampCheck(pagesFile, env, opts);
   });
 
 // ─── ph sources ──────────────────────────────────────────────────────────────
