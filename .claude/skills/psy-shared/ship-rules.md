@@ -80,7 +80,7 @@ Then, in this order. Fixes from each go in their own commit; rerun the affected 
 - Sub-agents: `subagent_type: "opus-medium"`; for database, sign-in and security work `general-purpose` with `model: "opus"` and `effort: "high"` (owner). Never `fork`: a fork inherits your whole task and can ship on its own. Reviewers get the diff and one line of intent, only read, and run no suites.
 - If no fresh reviewer could run, after one more try, review inline and say so in the PR; that PR is then the owner's to merge.
 - Name only lenses that reported. Write no verdict before the result exists.
-- `gh pr create` is blocked until the review skill has written its pass marker. The marker belongs to the session's directory and branch, so run the skill and the command from your worktree, the skill after your last commit. Never write a marker for a review that did not run, and never set `ADVERSARIAL_REVIEW_SKIP`.
+- `gh pr create` is blocked until the review skill has written its pass marker. The marker belongs to the session's directory and branch, so run the skill and the command from your worktree, the skill after your last commit that needs a review. Never write a marker for a review that did not run, and never set `ADVERSARIAL_REVIEW_SKIP`.
 
 ## 8. The pull request
 
@@ -117,7 +117,7 @@ Read `gh pr checks <n>` row by row; the exit code of `--watch` is not reliable, 
 
 - its required checks pass and no other check failed;
 - the tests it lists cover the change, since no long suite ran on it;
-- its reviews are complete for its tier, cover every commit on the head (a stacked PR's own commits; its parent has its own review), and left nothing blocking, no rejected HIGH and no adversarial review that was only inline;
+- its reviews are complete for its tier, cover every commit on the head (a stacked PR's own commits, since its parent has its own review; except fix commits that section 7 lets through), and left nothing blocking, no rejected HIGH and no adversarial review that was only inline;
 - nothing the owner gated is open: read the ticket, its comments and the memory files that name it or its project (search for the project's name too: the index writes ranges like `PSY-2682..2685`, which a search for one number misses);
 - you settled every item under Coverage gaps that you can settle. One that needs a code change goes back to section 7.
 
@@ -152,4 +152,4 @@ Only if the script itself is broken, merge one PR by hand. Every condition above
 2. **If it goes red,** tell the other sessions and the owner, find the one PR at fault (look at every merge since the last main run that reached a verdict), and fix forward or revert it before anyone merges again. A revert is a PR too: `git revert -m 1 <that PR's merge commit>`, found with `git log origin/main --merges --grep "Merge pull request #N "`. Do not start other work first.
 3. **Check it on stage** if visitors or signed-in users can see the change (owner): as both, once stage serves the merge, with the evidence on the PR. That includes backend routes, notifications and emails; the command itself says when no check is needed. Follow `psy-stage-verify`, one check at a time, since they share test accounts. For now its `post-merge` command takes the batch PR's number, not that of a PR inside the batch.
 4. Check that the tickets moved to Done, and say so if one did not.
-5. **Remove the worktree:** first `stack-down.sh` for it; `git status --porcelain --ignored` in it must show nothing but installed and built files (move notes under `docs/` to the main checkout), its head must be in `origin/main`, and no live agent use it. A lock (`git worktree list --porcelain`) names the session's process, not the agent's: if `ps -p <pid>` finds nothing, `git worktree unlock <path>`; if it finds the session, ask that session. Then leave it and `git worktree remove <path>`, never `--force`; whatever blocks it, somebody should look at. Large sweeps in groups of about ten, counted before and after with `git worktree list | wc -l`.
+5. **Remove the worktree:** first `stack-down.sh` for it; `git status --porcelain --ignored` in it must show nothing but installed and built files (move notes under `docs/` to the main checkout), its head must be in `origin/main`, and no live agent use it. A lock (`git worktree list --porcelain`) names the session's process, not the agent's: if `ps -p <pid>` finds nothing, `git worktree unlock <path>`; if it finds another session, ask that one; if it finds your own, unlock it once the agent has ended. Then leave it and `git worktree remove <path>`, never `--force`; whatever blocks it, somebody should look at. Large sweeps in groups of about ten, counted before and after with `git worktree list | wc -l`.
