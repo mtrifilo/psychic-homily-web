@@ -493,40 +493,74 @@ func (s *WatcherSuite) TestNoErrorTextReachesANoticeOrALog() {
 // Failure
 // ──────────────────────────────────────────────
 
+// failQuietly runs the failed cycles of w that come before a run's notice.
+func (s *WatcherSuite) failQuietly(w *Watcher) {
+	for i := 1; i < failuresBeforeNotice; i++ {
+		stats, err := s.cycle(w)
+		s.Error(err)
+		s.False(stats.unreadableNoticeSent)
+		_, u := s.sent.take()
+		s.Empty(u, "failed read %d in a row", i)
+		s.clock.Advance(interval)
+	}
+}
+
 func (s *WatcherSuite) TestFailedReadsAnnounceOncePerRun() {
 	s.baseline()
-	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusInternalServerError} {
-		s.si.set(func(si *standIn) { si.fail = func(w http.ResponseWriter) { w.WriteHeader(status) } })
-		stats, err := s.cycle(nil)
+	w := s.watcher()
+	for _, tc := range []struct {
+		status string
+		fail   func(http.ResponseWriter)
+	}{
+		{"401", func(rw http.ResponseWriter) { rw.WriteHeader(http.StatusUnauthorized) }},
+		{"403", func(rw http.ResponseWriter) { rw.WriteHeader(http.StatusForbidden) }},
+		{"500", func(rw http.ResponseWriter) { rw.WriteHeader(http.StatusInternalServerError) }},
+		{"unreadable answer", func(rw http.ResponseWriter) { _, _ = rw.Write([]byte("<html>maintenance</html>")) }},
+	} {
+		s.si.set(func(si *standIn) { si.fail = tc.fail })
+		since := dbTime(s.clock.Now()).Format(time.RFC3339)
+		s.failQuietly(w)
+		stats, err := s.cycle(w)
 		s.Error(err)
 		s.True(stats.unreadableNoticeSent)
 		_, u := s.sent.take()
-		s.Equal([]string{strconv.Itoa(status) + " since " + dbTime(s.clock.Now()).Format(time.RFC3339)}, u)
+		s.Equal([]string{tc.status + " since " + since}, u, "Since is the run's first failure")
 
 		s.clock.Advance(interval)
-		stats, err = s.cycle(nil)
+		stats, err = s.cycle(w)
 		s.Error(err)
 		s.False(stats.unreadableNoticeSent)
+		s.clock.Advance(interval)
+		s.failQuietly(nil)
+		_, err = s.cycle(nil)
+		s.Error(err)
 		_, u = s.sent.take()
-		s.Empty(u, "no second notice until a read succeeds")
+		s.Empty(u, "no second notice until a read succeeds, by this watcher or one after a restart")
 
 		s.si.set(func(si *standIn) { si.fail = nil })
 		s.clock.Advance(interval)
-		s.mustCycle(nil)
+		s.mustCycle(w)
 	}
-
-	s.si.set(func(si *standIn) {
-		si.fail = func(w http.ResponseWriter) { _, _ = w.Write([]byte("<html>maintenance</html>")) }
-	})
-	_, err := s.cycle(nil)
-	s.Error(err)
-	_, u := s.sent.take()
-	s.Require().Len(u, 1)
-	s.Equal("unreadable answer since "+dbTime(s.clock.Now()).Format(time.RFC3339), u[0])
 }
 
-// A read that gets no answer in time sends the notice with Status "no
-// answer", and nothing else.
+// Reads that fail now and then, never failuresBeforeNotice in a row, send
+// nothing however many there are.
+func (s *WatcherSuite) TestShortRunsOfFailedReadsStayQuiet() {
+	s.baseline()
+	w := s.watcher()
+	for range 4 {
+		s.si.set(func(si *standIn) { si.fail = func(rw http.ResponseWriter) { rw.WriteHeader(http.StatusBadGateway) } })
+		s.failQuietly(w)
+		s.si.set(func(si *standIn) { si.fail = nil })
+		s.mustCycle(w)
+		s.clock.Advance(interval)
+	}
+	_, u := s.sent.take()
+	s.Empty(u)
+}
+
+// Reads that get no answer in time send the notice with Status "no answer",
+// and nothing else.
 func (s *WatcherSuite) TestTimedOutReadAnnouncesNoAnswer() {
 	s.baseline()
 	release := make(chan struct{})
@@ -535,11 +569,13 @@ func (s *WatcherSuite) TestTimedOutReadAnnouncesNoAnswer() {
 	w := s.watcher()
 	w.client.http.Timeout = 20 * time.Millisecond
 
+	since := dbTime(s.clock.Now()).Format(time.RFC3339)
+	s.failQuietly(w)
 	_, err := s.cycle(w)
 	s.Error(err)
 	p, u := s.sent.take()
 	s.Empty(p)
-	s.Equal([]string{"no answer since " + dbTime(s.clock.Now()).Format(time.RFC3339)}, u)
+	s.Equal([]string{"no answer since " + since}, u)
 }
 
 // A failed read stops neither the server nor the notices: the cycle returns,
@@ -547,7 +583,9 @@ func (s *WatcherSuite) TestTimedOutReadAnnouncesNoAnswer() {
 func (s *WatcherSuite) TestFailureThenRecovery() {
 	s.baseline()
 	s.si.set(func(si *standIn) { si.fail = func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) } })
-	_, err := s.cycle(nil)
+	w := s.watcher()
+	s.failQuietly(w)
+	_, err := s.cycle(w)
 	s.Error(err)
 
 	fresh := goIssue("4100000050", "GO-HTTP-Z", time.Minute)
@@ -557,7 +595,7 @@ func (s *WatcherSuite) TestFailureThenRecovery() {
 		si.counts = map[string]int{"GO-HTTP-Z": 5}
 	})
 	s.clock.Advance(interval)
-	s.mustCycle(nil)
+	s.mustCycle(w)
 	p, u := s.sent.take()
 	s.Equal([]notification.SentryProblem{problemOf(notification.SentryProblemNew, fresh, 5)}, p)
 	s.Len(u, 1, "only the failure's own notice")
@@ -581,9 +619,6 @@ func (s *WatcherSuite) Test429HonoursTheRetryTime() {
 	})
 	_, err := s.cycle(w)
 	s.Error(err)
-	_, u := s.sent.take()
-	s.Require().Len(u, 1)
-	s.True(strings.HasPrefix(u[0], "429 since "), u[0])
 
 	s.si.set(func(si *standIn) { si.fail = nil })
 	s.clock.Advance(time.Minute)
