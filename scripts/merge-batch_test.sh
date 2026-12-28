@@ -211,7 +211,7 @@ expect_nothing_merged
 [ ! -e "$GH_STATE/pr-900.json" ] || fail "a dry run opened a PR"
 
 begin "PRs that may not merge are left out, each with its reason"
-for n in 11 12 13 14 15 16 17 18 19; do make_pr "$n"; done
+for n in 11 12 13 14 15 16 17 18 19 20; do make_pr "$n"; done
 edit_pr 11 '.isDraft=true'
 edit_pr 12 '.isCrossRepository=true'
 edit_pr 13 '.baseRefName="b11"'
@@ -219,8 +219,9 @@ edit_pr 14 '.body="see ## Adversarial review"'
 edit_pr 15 '.title="tidy [skip ci]"'
 echo '[{"name":"Lint","bucket":"pass"},{"name":"Build","bucket":"pending"}]' >"$GH_STATE/checks-16.json"
 echo '[{"name":"Lint","bucket":"pass"},{"name":"Build","bucket":"pass"},{"name":"Extra","bucket":"fail"}]' >"$GH_STATE/checks-17.json"
+echo '[{"name":"Lint","bucket":"pass"},{"name":"Build","bucket":"pass"},{"name":"Extra","bucket":"cancel"}]' >"$GH_STATE/checks-20.json"
 echo '[{"name":"Lint","bucket":"pass"},{"name":"Build","bucket":"pass"},{"name":"Preview","bucket":"pending"}]' >"$GH_STATE/checks-19.json"
-run 11 12 13 14 15 16 17 18 19 99
+run 11 12 13 14 15 16 17 18 19 20 99
 expect_status 0
 expect_output "#11 left out: it is a draft"
 expect_output "#12 left out: it comes from a fork"
@@ -230,6 +231,7 @@ expect_output "#15 left out: its title has a marker that skips CI"
 expect_output "#16 left out: waiting for: Build;"
 expect_output "#19 left out: waiting for: Preview;"
 expect_output "#17 left out: failed: Extra"
+expect_output "#20 left out: failed: Extra"
 expect_output "#99 left out: GitHub did not return it"
 expect_in_main 18
 expect_not_in_main 11
@@ -292,6 +294,22 @@ for draft in 11 12; do
     expect_output "note: #11 and the later #12 share commits"
   fi
 done
+
+begin "a PR stacked on one from a fork is left out"
+make_pr 11
+make_pr 12 f12.txt x b11
+edit_pr 11 '.isCrossRepository=true'
+run --dry-run 12
+expect_output "#12 left out: it is stacked on open #11"
+
+begin "an open PR whose head cannot be read stops the run"
+make_pr 11
+make_pr 12 f12.txt x b11
+edit_pr 11 '.headRefOid="0123456789012345678901234567890123456789"'
+run 12
+expect_status 1
+expect_output "#11 got new commits while it was read"
+expect_nothing_merged
 
 begin "a PR that moved on since its review is left out"
 make_pr 11
@@ -361,6 +379,22 @@ main_runs in_progress/
 run 11
 expect_status 1
 expect_output "main is untested: no CI run with a verdict"
+
+begin "an unreadable run list is no green main"
+make_pr 11
+mv "$GH_STATE/runs.json" "$GH_STATE/runs.gone"
+run 11
+expect_status 1
+expect_output "main is unknown"
+expect_nothing_merged
+
+begin "a repository without required checks merges nothing"
+make_pr 11
+echo '{"required_status_checks":{"contexts":[]}}' >"$GH_STATE/protection.json"
+run 11
+expect_status 1
+expect_output "no required checks"
+expect_nothing_merged
 
 begin "main turning red during the checks stops the batch"
 make_pr 11
@@ -465,10 +499,27 @@ expect_output "#11 is in main, but GitHub still shows it as unknown"
 
 begin "a stop signal after the merge does not cut the run short"
 make_pr 11
-echo "pkill -TERM -f \"$WORK/scripts/merge-batch.sh\"" >"$GH_STATE/after-merge"
+# The outermost process running the script, found from here: a subshell of it
+# would not do, and pkill skips its own ancestors.
+cat >"$GH_STATE/after-merge" <<EOF
+pid=\$\$ target=""
+while [ "\$pid" -gt 1 ]; do
+  case "\$(ps -o command= -p "\$pid")" in "bash $WORK/scripts/merge-batch.sh"*) target=\$pid ;; esac
+  pid="\$(ps -o ppid= -p "\$pid" | tr -d ' ')"
+done
+kill -TERM "\$target" && : >"$GH_STATE/signalled"
+EOF
 run 11
+[ -e "$GH_STATE/signalled" ] || fail "the signal was never sent"
 expect_status 0
 expect_output "#11 merged"
+[ "$(git -C "$WORK" rev-parse main)" = "$(remote_main)" ] || fail "the main checkout was not brought up to date"
+
+begin "a reader that goes away does not cut the run short after the merge"
+make_pr 11
+OUTPUT="$(cd "$ROOT" && set +o pipefail && bash "$WORK/scripts/merge-batch.sh" 11 2>/dev/null | head -2; echo "exit ${PIPESTATUS[0]}")"
+expect_output "exit 0"
+expect_in_main 11
 [ "$(git -C "$WORK" rev-parse main)" = "$(remote_main)" ] || fail "the main checkout was not brought up to date"
 
 begin "origin going away during the merge is neither a success nor a failure"
@@ -571,6 +622,9 @@ for bad in "" "abc" "11;ls" "11@" "11@xyz" "--fixes-main"; do
   expect_status 1
   expect_output "usage:"
 done
+run 11 12 11@0123456
+expect_status 1
+expect_output "given twice: 11"
 
 if [ "$FAILURES" -gt 0 ]; then
   echo "$FAILURES failure(s)"

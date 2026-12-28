@@ -44,7 +44,8 @@
 # read the lines). 1: nothing was merged; the reason is printed. 2: origin stopped
 # answering during the merge, so look at the batch PR before anything else. Takes
 # 2 to 15 minutes plus any wait for another batch. A stop signal ends the run
-# cleanly until the merge begins, and is ignored from then on.
+# cleanly until the merge begins, and is ignored from then on; a run that hangs
+# after that needs kill -9, which also frees the lock.
 #
 # Self-test: bash scripts/merge-batch_test.sh (macOS only, as lockf is).
 
@@ -79,6 +80,8 @@ esac
 for arg in "$@"; do
   [[ "$arg" =~ ^[1-9][0-9]*(@[0-9a-f]{7,40})?$ ]] || usage
 done
+TWICE="$(printf '%s\n' "${@%%@*}" | sort | uniq -d | paste -sd, -)"
+[ -z "$TWICE" ] || die "given twice: $TWICE"
 if [ "$FIXES_MAIN" -eq 1 ] && [ $# -ne 1 ]; then
   die "--fixes-main takes exactly one PR: the one that fixes main"
 fi
@@ -179,15 +182,21 @@ require_green_main
 BASE="$(git ls-remote origin refs/heads/main | cut -f1)"
 [ -n "$BASE" ] || die "could not read main from origin"
 
-# Open PRs of this repository, one "number<TAB>head" per line, with their heads
-# fetched. FETCH_HEAD is left alone: other sessions share it.
-OPEN_PRS="$(gh pr list --state open --limit 1000 --json number,headRefOid,isCrossRepository \
-  --jq '.[]|select(.isCrossRepository|not)|"\(.number)\t\(.headRefOid)"')"
+# Open PRs, one "number<TAB>head" per line, with their heads fetched; those from
+# forks too, since a PR can be stacked on one. FETCH_HEAD is left alone: other
+# sessions share it.
+OPEN_PRS="$(gh pr list --state open --limit 1000 --json number,headRefOid \
+  --jq '.[]|"\(.number)\t\(.headRefOid)"')"
 REFS=(refs/heads/main)
 while IFS=$'\t' read -r number _; do
   [ -z "$number" ] || REFS+=("refs/pull/$number/head")
 done <<<"$OPEN_PRS"
 git fetch -q --no-write-fetch-head origin "${REFS[@]}"
+# Without its head, a PR could not be recognised as another one's parent.
+while IFS=$'\t' read -r number head; do
+  [ -z "$number" ] || git cat-file -e "$head^{commit}" 2>/dev/null \
+    || die "#$number got new commits while it was read, run it again"
+done <<<"$OPEN_PRS"
 
 TIP="$BASE"
 IN=()
@@ -243,7 +252,6 @@ add_to_batch() {
 
 for arg in "$@"; do
   pr="${arg%%@*}"
-  case " ${IN[*]-} " in *" $pr "*) continue ;; esac
   read_pr "$pr"
   if [ -z "$PROBLEM" ] && [ "$pr" != "$arg" ]; then
     case "$PR_HEAD" in
@@ -295,7 +303,7 @@ cleanup() {
   git push -q origin --delete "refs/heads/$BRANCH" 2>/dev/null || true
 }
 trap cleanup EXIT
-trap 'exit 1' HUP INT TERM
+trap 'exit 1' HUP INT TERM PIPE
 
 git push -q origin "$TIP:refs/heads/$BRANCH"
 
@@ -360,7 +368,8 @@ read_outcome() {
 # GitHub can take a few seconds to count the last check, so a refusal is tried
 # again. Main is read before every try: the merge pins the batch's head only,
 # and a merge onto a main that moved would land a combination nobody checked.
-trap '' HUP INT TERM
+# PIPE too: whoever reads this script's output can be gone by now.
+trap '' HUP INT TERM PIPE
 MERGE_ERROR=""
 read_outcome
 for _ in 1 2 3 4 5 6; do
@@ -378,17 +387,21 @@ case "$OUTCOME" in
   waiting) die "GitHub did not merge batch #$BATCH_PR: ${MERGE_ERROR:-no reason given}" ;;
   *)
     trap - EXIT
-    echo "origin does not answer, so batch #$BATCH_PR may or may not have merged: look at it"
+    echo "origin does not answer, so batch #$BATCH_PR may or may not have merged: look at it" || true
     exit 2 ;;
 esac
 
 # From here on main has the batch, so nothing below may fail the run.
 set +e
+# Prints, or goes quiet for good once nobody reads any more. After a failed
+# write bash keeps the text and puts it into the next command substitution, so
+# it has to be flushed somewhere.
+say() { echo "$1" 2>/dev/null || { exec >/dev/null 2>&1; echo; }; }
 read -r MERGE_SHA MERGED_ONTO _ < <(git rev-list --first-parent --parents "$BASE..$MAIN_NOW" \
   | awk -v tip="$TIP" '$3==tip')
-echo "MERGED batch #$BATCH_PR as ${MERGE_SHA:=$MAIN_NOW}"
+say "MERGED batch #$BATCH_PR as ${MERGE_SHA:=$MAIN_NOW}"
 if [ "$MERGED_ONTO" != "$BASE" ]; then
-  echo "WARNING: main moved in the moment of the merge, so this combination was never checked; main's CI decides"
+  say "WARNING: main moved in the moment of the merge, so this combination was never checked; main's CI decides"
 fi
 
 for pr in "${IN[@]}"; do
@@ -399,9 +412,9 @@ for pr in "${IN[@]}"; do
     sleep 5
   done
   if [ "$state" = MERGED ]; then
-    echo "#$pr merged"
+    say "#$pr merged"
   else
-    echo "#$pr is in main, but GitHub still shows it as ${state:-unknown}: check it"
+    say "#$pr is in main, but GitHub still shows it as ${state:-unknown}: check it"
   fi
 done
 
@@ -409,21 +422,21 @@ update_main_checkout() {
   local checkout
   checkout="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
   if [ "$(git -C "$checkout" branch --show-current)" != main ]; then
-    echo "main checkout not updated: it is not on main"; return
+    say "main checkout not updated: it is not on main"; return
   fi
   if [ -n "$(git -C "$checkout" status --porcelain --untracked-files=no)" ]; then
-    echo "main checkout not updated: it has unsaved edits"; return
+    say "main checkout not updated: it has unsaved edits"; return
   fi
   # Git refuses to overwrite an untracked file, but by default replaces an
   # ignored one without a word.
   if git -C "$checkout" fetch -q --no-write-fetch-head origin refs/heads/main:refs/remotes/origin/main \
     && git -C "$checkout" merge -q --ff-only --no-overwrite-ignore refs/remotes/origin/main; then
-    echo "main checkout is at $(git -C "$checkout" rev-parse --short HEAD)"
+    say "main checkout is at $(git -C "$checkout" rev-parse --short HEAD)"
   else
-    echo "main checkout not updated: git's reason is above"
+    say "main checkout not updated: git's reason is above"
   fi
 }
 update_main_checkout 2>&1
 
-echo "next: watch main's CI for $MERGE_SHA; if it goes red, clear it before anyone merges"
+say "next: watch main's CI for $MERGE_SHA; if it goes red, clear it before anyone merges"
 exit 0
