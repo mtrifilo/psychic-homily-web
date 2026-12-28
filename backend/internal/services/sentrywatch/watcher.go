@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"os"
 	"regexp"
 	"slices"
@@ -45,9 +46,9 @@ const (
 	// spent.
 	bookkeepingTimeout = 10 * time.Second
 
-	// failuresBeforeNotice is how many reads in a row must fail before the
-	// "could not be read" notice. Sentry's API often misses one or two reads
-	// and answers the next.
+	// failuresBeforeNotice is how many cycles in a row must end without a read
+	// before the "could not be read" notice. Sentry's API often misses one or
+	// two reads and answers the next.
 	failuresBeforeNotice = 3
 
 	// spikeThreshold is the trailing-hour event count a spike must exceed.
@@ -117,12 +118,13 @@ type Watcher struct {
 	// cycle at a time.
 	retryAt time.Time
 
-	// failedReads counts the reads that failed since the last one that
-	// succeeded, and failingSince is when the first of them did. They have
+	// unreadCycles counts the cycles since the last successful read, those
+	// skipped for a 429's retry time included, and failingSince is when the
+	// first of them failed. They have
 	// retryAt's one reader and writer, and live in memory only: a restart in an
 	// unannounced run delays its notice, and an announced run stays claimed in
 	// the store.
-	failedReads  int
+	unreadCycles int
 	failingSince time.Time
 }
 
@@ -270,12 +272,14 @@ func (w *Watcher) runCycle(ctx context.Context) {
 
 // run waits out a 429's retry time when it falls inside the next interval,
 // reads, and announces what the read calls for. A read that fails sends the
-// "could not be read" notice when it is the failuresBeforeNotice-th in a row.
+// "could not be read" notice when its cycle is the failuresBeforeNotice-th in a
+// row without a read, and so does a skipped cycle.
 func (w *Watcher) run(ctx context.Context) (cycleStats, error) {
 	var stats cycleStats
 	if wait := w.retryAt.Sub(w.clock.Now()); wait > 0 {
 		if wait > maxInCycleRetryWait {
 			stats.skipped = true
+			stats.unreadableNoticeSent = w.cycleWithoutRead(ctx, strconv.Itoa(http.StatusTooManyRequests))
 			return stats, nil
 		}
 		select {
@@ -300,7 +304,7 @@ func (w *Watcher) run(ctx context.Context) (cycleStats, error) {
 		stats.unreadableNoticeSent = w.readFailed(ctx, err)
 		return stats, err
 	}
-	w.failedReads = 0
+	w.unreadCycles = 0
 	if reopened, err := w.store.clearFailure(runCtx); err != nil {
 		return stats, err
 	} else if reopened {
@@ -310,19 +314,25 @@ func (w *Watcher) run(ctx context.Context) (cycleStats, error) {
 	return stats, err
 }
 
-// readFailed records a failed read: it keeps a 429's retry time and, once
-// failuresBeforeNotice reads in a row have failed, claims the run's one "could
-// not be read" notice and sends it. It reports whether it sent the notice.
+// readFailed records a failed read, keeping a 429's retry time. It reports
+// whether it sent the "could not be read" notice.
 func (w *Watcher) readFailed(ctx context.Context, err error) bool {
 	var re *readError
 	if errors.As(err, &re) && re.retryAfter > 0 {
 		w.retryAt = w.clock.Now().Add(re.retryAfter)
 	}
-	if w.failedReads == 0 {
+	return w.cycleWithoutRead(ctx, unreadableStatus(err))
+}
+
+// cycleWithoutRead counts a cycle that read nothing and, from the
+// failuresBeforeNotice-th in a row, claims the run's one "could not be read"
+// notice and sends it with status. It reports whether it sent the notice.
+func (w *Watcher) cycleWithoutRead(ctx context.Context, status string) bool {
+	if w.unreadCycles == 0 {
 		w.failingSince = w.clock.Now()
 	}
-	w.failedReads++
-	if w.failedReads < failuresBeforeNotice {
+	w.unreadCycles++
+	if w.unreadCycles < failuresBeforeNotice {
 		return false
 	}
 	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bookkeepingTimeout)
@@ -333,7 +343,7 @@ func (w *Watcher) readFailed(ctx context.Context, err error) bool {
 		return false
 	}
 	if claimed {
-		w.notices.NotifySentryUnreadable(unreadableStatus(err), dbTime(w.failingSince))
+		w.notices.NotifySentryUnreadable(status, dbTime(w.failingSince))
 	}
 	return claimed
 }

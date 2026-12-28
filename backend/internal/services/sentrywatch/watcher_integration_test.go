@@ -531,9 +531,11 @@ func (s *WatcherSuite) TestFailedReadsAnnounceOncePerRun() {
 		s.Error(err)
 		s.False(stats.unreadableNoticeSent)
 		s.clock.Advance(interval)
-		s.failQuietly(nil)
-		_, err = s.cycle(nil)
+		restarted := s.watcher()
+		s.failQuietly(restarted)
+		stats, err = s.cycle(restarted)
 		s.Error(err)
+		s.False(stats.unreadableNoticeSent)
 		_, u = s.sent.take()
 		s.Empty(u, "no second notice until a read succeeds, by this watcher or one after a restart")
 
@@ -607,7 +609,8 @@ func (s *WatcherSuite) TestFailureThenRecovery() {
 
 // A 429 is a failed read, and the watch makes no request before the time it
 // names: a wait inside the next interval is waited out, a longer one skips
-// the cycle.
+// the cycle. Skipped cycles count towards the "could not be read" notice, so a
+// long wait does not delay it.
 func (s *WatcherSuite) Test429HonoursTheRetryTime() {
 	s.baseline()
 	w := s.watcher()
@@ -633,6 +636,7 @@ func (s *WatcherSuite) Test429HonoursTheRetryTime() {
 			rw.WriteHeader(http.StatusTooManyRequests)
 		}
 	})
+	since := dbTime(s.clock.Now()).Format(time.RFC3339)
 	_, err = s.cycle(w)
 	s.Error(err)
 	s.si.set(func(si *standIn) { si.fail = nil })
@@ -640,6 +644,15 @@ func (s *WatcherSuite) Test429HonoursTheRetryTime() {
 	before = len(s.si.recorded())
 	stats := s.mustCycle(w)
 	s.True(stats.skipped)
+	_, u := s.sent.take()
+	s.Empty(u)
+
+	s.clock.Advance(interval)
+	stats = s.mustCycle(w)
+	s.True(stats.skipped)
+	s.True(stats.unreadableNoticeSent)
+	_, u = s.sent.take()
+	s.Equal([]string{"429 since " + since}, u)
 	s.Equal(before, len(s.si.recorded()), "no request before the retry time")
 }
 

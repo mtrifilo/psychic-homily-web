@@ -122,7 +122,8 @@ func (s store) claimSpike(ctx context.Context, issueID int64, at time.Time) (boo
 }
 
 // claimFailure claims the one "could not be read" notice of a run of failed
-// reads that began at since: true only for the run's first caller.
+// reads that began at since: true only for the run's first caller. Until then
+// failing_since stays NULL, so a run too short to announce leaves no trace.
 func (s store) claimFailure(ctx context.Context, since time.Time) (bool, error) {
 	n, err := s.exec(ctx, `INSERT INTO sentry_watch_state (id, failing_since) VALUES (TRUE, ?)
 		ON CONFLICT (id) DO UPDATE SET failing_since = EXCLUDED.failing_since
