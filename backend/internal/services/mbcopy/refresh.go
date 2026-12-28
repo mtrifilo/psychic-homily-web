@@ -76,11 +76,26 @@ func freeSpace(path string) (uint64, error) {
 	return fs.Bavail * uint64(fs.Bsize), nil
 }
 
+// Newest returns the directory and the export of the newest good copy that this
+// program can read, and empty names when there is none.
+func (r *Refresher) Newest() (dir, export string, err error) {
+	s, err := openState(r.dir)
+	if err != nil {
+		return "", "", err
+	}
+	defer s.close()
+	copies, err := s.copies()
+	if err != nil || len(copies) == 0 || copies[0].Reader != readerVersion() {
+		return "", "", err
+	}
+	return filepath.Join(s.path, copies[0].Export), copies[0].Export, nil
+}
+
 // Refresh fetches and publishes the newest export, unless the newest good copy
 // is younger than RefreshAfter and force is not set. force also looks again at
-// an export that was refused before. A run that fails or is
-// stopped keeps the copy there is, and what it downloaded, for the next run.
-// It returns ErrRunning when another run is going.
+// an export that was refused before. A run that fails or is stopped keeps the
+// copy there is, and what it downloaded, for the next run. It returns
+// ErrRunning when another run is going.
 func (r *Refresher) Refresh(ctx context.Context, force bool) error {
 	ctx, cancel := context.WithTimeout(ctx, longestRun)
 	defer cancel()

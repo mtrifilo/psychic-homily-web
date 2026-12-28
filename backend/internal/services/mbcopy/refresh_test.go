@@ -295,11 +295,20 @@ func TestDue(t *testing.T) {
 // an export to make it from.
 func TestRefresh_CopyMadeForOtherTables(t *testing.T) {
 	w := newWorld(t)
+	wantNewest := func(want string) {
+		t.Helper()
+		if dir, export, err := w.refresher().Newest(); err != nil || export != want || want != "" && filepath.Base(dir) != want {
+			t.Errorf("Newest = %q, %q, %v, want %q", dir, export, err, want)
+		}
+	}
+	wantNewest("")
 	w.mustRun()
+	wantNewest(newExport)
 	s := openTestState(t, w.dir)
 	if err := s.mark(newExport, marker{Job: markerJob, Published: start, Reader: "other"}); err != nil {
 		t.Fatal(err)
 	}
+	wantNewest("")
 	w.wantFailure("was made for another list of tables")
 	w.wantDirs(newExport)
 	w.add("20261219-002810", entries("31"))
