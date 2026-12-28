@@ -38,6 +38,9 @@ type ShowHandler struct {
 	// showVisibility gates the markdown export on the same rule GET /shows/{id}
 	// enforces (PSY-1939). Required; see shared.ShowSubResourceVisible.
 	showVisibility contracts.ShowVisibilityInterface
+	// auditLogService records who changed a show's visibility. May be nil in
+	// tests.
+	auditLogService contracts.AuditLogServiceInterface
 }
 
 // NewShowHandler creates a new show handler
@@ -50,6 +53,7 @@ func NewShowHandler(
 	extractionService contracts.ExtractionServiceInterface,
 	revisionService contracts.RevisionServiceInterface,
 	showVisibility contracts.ShowVisibilityInterface,
+	auditLogService contracts.AuditLogServiceInterface,
 ) *ShowHandler {
 	return &ShowHandler{
 		showService:       showService,
@@ -60,6 +64,7 @@ func NewShowHandler(
 		extractionService: extractionService,
 		revisionService:   revisionService,
 		showVisibility:    showVisibility,
+		auditLogService:   auditLogService,
 	}
 }
 
@@ -1433,6 +1438,16 @@ func (h *ShowHandler) UnpublishShowHandler(ctx context.Context, req *UnpublishSh
 		"request_id", requestID,
 	)
 
+	// Audit log (fire and forget). The service refuses any other starting status.
+	if h.auditLogService != nil {
+		servicesshared.SubmitAuditWrite("audit_log", func() {
+			h.auditLogService.LogAction(user.ID, "unpublish_show", "show", uint(showID), map[string]interface{}{
+				"old_status": catalogm.ShowStatusApproved,
+				"new_status": show.Status,
+			})
+		})
+	}
+
 	return &UnpublishShowResponse{Body: *show}, nil
 }
 
@@ -1510,6 +1525,16 @@ func (h *ShowHandler) MakePrivateShowHandler(ctx context.Context, req *MakePriva
 		"user_id", user.ID,
 		"request_id", requestID,
 	)
+
+	// Audit log (fire and forget). The service refuses any other starting status.
+	if h.auditLogService != nil {
+		servicesshared.SubmitAuditWrite("audit_log", func() {
+			h.auditLogService.LogAction(user.ID, "make_show_private", "show", uint(showID), map[string]interface{}{
+				"old_status": catalogm.ShowStatusPending,
+				"new_status": show.Status,
+			})
+		})
+	}
 
 	return &MakePrivateShowResponse{Body: *show}, nil
 }
@@ -1591,6 +1616,16 @@ func (h *ShowHandler) PublishShowHandler(ctx context.Context, req *PublishShowRe
 		"user_id", user.ID,
 		"request_id", requestID,
 	)
+
+	// Audit log (fire and forget). The service refuses any other starting status.
+	if h.auditLogService != nil {
+		servicesshared.SubmitAuditWrite("audit_log", func() {
+			h.auditLogService.LogAction(user.ID, "publish_show", "show", uint(showID), map[string]interface{}{
+				"old_status": catalogm.ShowStatusPrivate,
+				"new_status": show.Status,
+			})
+		})
+	}
 
 	return &PublishShowResponse{Body: *show}, nil
 }

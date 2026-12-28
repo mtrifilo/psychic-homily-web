@@ -4,6 +4,8 @@ import {
   CheckCircle,
   XCircle,
   BadgeCheck,
+  Eye,
+  EyeOff,
   FileEdit,
   Flag,
   ShieldAlert,
@@ -20,7 +22,7 @@ interface AuditLogEntryProps {
  * Audit-log action → icon color, bound to the DS palette (PSY-943). Semantics
  * drive the hue: approvals/resolutions = chart-2 (green), rejections =
  * destructive (red), verify = chart-6 (denim), flagged-resolution = chart-3
- * (gold, a warning tone), dismissals = muted. The token colors track
+ * (gold, a warning tone), dismissals and hiding a show = muted. The token colors track
  * light/dark via the CSS cascade, so the prior hand-tuned `dark:` pairs are
  * gone. These are icon tints only (no badge background).
  */
@@ -37,6 +39,21 @@ const ACTION_CONFIG: Record<
     label: 'Rejected show',
     icon: <XCircle className="h-4 w-4" />,
     color: 'text-destructive',
+  },
+  unpublish_show: {
+    label: 'Unpublished show',
+    icon: <EyeOff className="h-4 w-4" />,
+    color: 'text-muted-foreground',
+  },
+  make_show_private: {
+    label: 'Made show private',
+    icon: <EyeOff className="h-4 w-4" />,
+    color: 'text-muted-foreground',
+  },
+  publish_show: {
+    label: 'Published show',
+    icon: <Eye className="h-4 w-4" />,
+    color: 'text-chart-2',
   },
   verify_venue: {
     label: 'Verified venue',
