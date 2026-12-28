@@ -35,10 +35,10 @@ type sceneFollower struct {
 }
 
 // notifySceneFollowers fans a newly approved show out to followers of its
-// scene(s). Every error up to a user's log row is logged here and returned:
-// the followers query error ends the pass, and a failed check or insert for
-// one user skips only that user. The email sent after the row reports
-// nothing. MatchAndNotify runs after the approval write it announces, so an
+// scene(s), in the app only: it sends no email, because nobody has a way to
+// opt in to one. Every error is logged here and returned: the followers query
+// error ends the pass, and a failed check or insert for one user skips only
+// that user. MatchAndNotify runs after the approval write it announces, so an
 // error here never fails that write; it makes the outbox retry, and a retry's
 // dedup skips every user this run already logged.
 func (s *NotificationFilterService) notifySceneFollowers(show *catalogm.Show, showArtistIDs pq.Int64Array) error {
@@ -88,7 +88,7 @@ func (s *NotificationFilterService) notifySceneFollowers(show *catalogm.Show, sh
 	}
 
 	// Self-exclusion: the submitter following their own scene shouldn't be
-	// emailed about the show they entered.
+	// notified about the show they entered.
 	var submitter uint
 	if show.SubmittedBy != nil {
 		submitter = *show.SubmittedBy
@@ -145,22 +145,15 @@ func (s *NotificationFilterService) notifySceneFollowers(show *catalogm.Show, sh
 			FilterID:   nil, // scene follows have no filter row
 			EntityType: notificationm.NotificationEntityShow,
 			EntityID:   show.ID,
-			Channel:    notificationm.NotificationChannelEmail,
-			SentAt:     now,
+			// The channel notifiedAboutShow counts for show rows, not a record of
+			// mail: this row is the bell entry.
+			Channel: notificationm.NotificationChannelEmail,
+			SentAt:  now,
 		}
 		if err := s.db.Create(&logEntry).Error; err != nil {
 			log.Printf("scene-follow notify: log insert for user %d, show %d: %v", f.UserID, show.ID, err)
 			errs = append(errs, fmt.Errorf("log insert for user %d, show %d: %w", f.UserID, show.ID, err))
 			continue
-		}
-
-		// Log row first, email best-effort — the same order as the filter
-		// path: the row is the durable in-app record (the bell reads it), and
-		// a rate-limited or failed email doesn't erase that the user was
-		// notified in-app.
-		if s.emailService != nil && s.emailService.IsConfigured() {
-			sceneName := fmt.Sprintf("%s, %s", f.SceneCity, f.SceneSt)
-			s.sendSceneFollowEmail(f.UserID, sceneName, show)
 		}
 	}
 	return errors.Join(errs...)

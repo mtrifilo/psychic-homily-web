@@ -848,11 +848,14 @@ func pickDeliveryMatch(matches []filterMatch) filterMatch {
 // sendFilterEmail sends a notification email for a matched filter.
 // Rate limited to maxFilterEmailsPerDay per user per day.
 func (s *NotificationFilterService) sendFilterEmail(userID uint, filterID uint, filterName string, show *catalogm.Show) {
-	// Check rate limit: max emails per user per day
+	// Check rate limit: max emails per user per day. Show rows without a filter
+	// are scene-follow bell entries, which never send mail, so they must not
+	// spend the allowance of an alert the user asked to be emailed.
 	var emailCount int64
 	dayAgo := time.Now().UTC().Add(-24 * time.Hour)
 	s.db.Model(&notificationm.NotificationLog{}).
-		Where("user_id = ? AND channel = ? AND sent_at > ?", userID, "email", dayAgo).
+		Where("user_id = ? AND channel = ? AND sent_at > ?", userID, notificationm.NotificationChannelEmail, dayAgo).
+		Where("NOT (entity_type = ? AND filter_id IS NULL)", notificationm.NotificationEntityShow).
 		Count(&emailCount)
 
 	if emailCount >= int64(maxFilterEmailsPerDay) {
@@ -898,7 +901,7 @@ func (s *NotificationFilterService) sendFilterEmail(userID uint, filterID uint, 
 }
 
 // showEmailContentParts is the show-derived content shared by the filter and
-// scene-follow notification emails.
+// artist-follow notification emails.
 type showEmailContentParts struct {
 	date       string
 	venueText  string
@@ -907,9 +910,8 @@ type showEmailContentParts struct {
 	showURL    string
 }
 
-// showEmailContent builds the show-derived email fields (extracted from
-// sendFilterEmail for reuse by the scene-follow email, PSY-1341). Venue
-// timezone rendering per PSY-996.
+// showEmailContent builds the show-derived email fields, with the date in the
+// venue's timezone.
 func (s *NotificationFilterService) showEmailContent(show *catalogm.Show) showEmailContentParts {
 	type venueRow struct {
 		Name     string
@@ -953,10 +955,9 @@ func (s *NotificationFilterService) showEmailContent(show *catalogm.Show) showEm
 	}
 
 	// Through the shared derivation, like every other read surface (PSY-1962).
-	// This one line feeds THREE emails -- the filter alert, the scene-follow
-	// alert and the artist-follow alert -- and it used to render show.Price
-	// alone with "$%.0f", so a door-only show emailed no price at all, a
-	// $35/$40 show emailed "$35", and a FREE show emailed "$0".
+	// This one line feeds both the filter alert and the artist-follow alert
+	// emails. Rendering show.Price alone would email no price for a door-only
+	// show, "$35" for a $35/$40 show, and "$0" for a FREE one.
 	//
 	// An email is the ICS feed's twin for the reason that made this urgent: it
 	// lands in an inbox and stays there, so the number in it outlives the page
@@ -969,54 +970,6 @@ func (s *NotificationFilterService) showEmailContent(show *catalogm.Show) showEm
 		artistText: strings.Join(artistNames, ", "),
 		priceText:  priceText,
 		showURL:    showURL,
-	}
-}
-
-// sendSceneFollowEmail mirrors sendFilterEmail for a scene follow (PSY-1341):
-// same per-user daily rate limit, scene name in place of the filter name, and
-// the manage page in place of a filter-scoped one-click unsubscribe (scene
-// follows have no filter row to sign; the weekly-digest ticket owns richer
-// unsubscribe scoping).
-func (s *NotificationFilterService) sendSceneFollowEmail(userID uint, sceneName string, show *catalogm.Show) {
-	var emailCount int64
-	dayAgo := time.Now().UTC().Add(-24 * time.Hour)
-	s.db.Model(&notificationm.NotificationLog{}).
-		Where("user_id = ? AND channel = ? AND sent_at > ?", userID, "email", dayAgo).
-		Count(&emailCount)
-	if emailCount >= int64(maxFilterEmailsPerDay) {
-		log.Printf("rate limit: skipping scene-follow email for user %d (sent %d today)", userID, emailCount)
-		return
-	}
-
-	var email string
-	if err := s.db.Table("users").Where("id = ?", userID).Pluck("email", &email).Error; err != nil || email == "" {
-		log.Printf("failed to get email for user %d: %v", userID, err)
-		return
-	}
-
-	c := s.showEmailContent(show)
-	manageURL := fmt.Sprintf("%s/following?tab=scene", s.frontendURL)
-	html, err := buildFilterEmailHTML(
-		fmt.Sprintf("%s scene", sceneName),
-		show.Title, c.date, c.venueText, c.artistText, c.priceText, c.showURL, manageURL,
-	)
-	if err != nil {
-		sentry.WithScope(func(scope *sentry.Scope) {
-			scope.SetTag("service", "notification_filter")
-			scope.SetTag("email_type", "scene_follow")
-			sentry.CaptureException(err)
-		})
-		log.Printf("failed to render scene-follow email for user %d: %v", userID, err)
-		return
-	}
-	subject := fmt.Sprintf("New show in %s", entityNameForSubject(sceneName))
-	if err := s.sendEmail(email, subject, html, manageURL); err != nil {
-		sentry.WithScope(func(scope *sentry.Scope) {
-			scope.SetTag("service", "notification_filter")
-			scope.SetTag("email_type", "scene_follow")
-			sentry.CaptureException(err)
-		})
-		log.Printf("failed to send scene-follow email to %s: %v", email, err)
 	}
 }
 

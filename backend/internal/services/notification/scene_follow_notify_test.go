@@ -1,6 +1,8 @@
 package notification
 
 import (
+	"time"
+
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	notificationm "psychic-homily-backend/internal/models/notification"
 	"psychic-homily-backend/internal/services/contracts"
@@ -74,6 +76,54 @@ func (s *NotificationFilterSuite) TestSceneFollow_DefaultModeNotifiesAllShows() 
 	// (filter_id NULLs compare distinct), prevents a second row.
 	s.Require().NoError(s.svc.MatchAndNotify(s.loadShow(showID)))
 	s.Equal(int64(1), s.sceneLogCount(userID, showID))
+}
+
+// No notify mode sends an email: a follower has no way to opt in to one. The
+// in-app row must still be written.
+func (s *NotificationFilterSuite) TestSceneFollow_NeverSendsEmail() {
+	for _, mode := range []string{"", "all", "followed_bands_only"} {
+		s.Run("mode="+mode, func() {
+			capture := s.withCapturedEmail()
+			userID := s.createTestUser()
+			s.seedSceneFollow(userID, mode)
+			artistID := s.createTestArtist("Quiet Band " + mode)
+			if mode == "followed_bands_only" {
+				// Followed with its own alerts off, so only the scene pass can
+				// reach the user.
+				s.followArtistWithAlerts(userID, artistID, `{"alerts":{"shows":{"in_app":false,"email":false}}}`)
+			}
+			venueID := s.createTestVenue("The Rebel Lounge " + mode)
+			showID := s.createTestShow("Quiet Show "+mode, []uint{artistID}, []uint{venueID})
+
+			s.Require().NoError(s.svc.MatchAndNotify(s.loadShow(showID)))
+			s.Equal(int64(1), s.sceneLogCount(userID, showID))
+			s.Empty(capture.sent)
+		})
+	}
+}
+
+// Scene rows are bell entries on the email channel. A busy scene must not use
+// up the daily allowance of a custom alert whose email the user asked for.
+func (s *NotificationFilterSuite) TestSceneFollow_RowsDoNotSpendFilterEmailAllowance() {
+	capture := s.withCapturedEmail()
+	userID := s.createTestUser()
+	for i := 0; i < maxFilterEmailsPerDay+5; i++ {
+		s.Require().NoError(s.db.Create(&notificationm.NotificationLog{
+			UserID: userID, EntityType: notificationm.NotificationEntityShow,
+			EntityID: uint(900000 + i), Channel: notificationm.NotificationChannelEmail, SentAt: time.Now().UTC(),
+		}).Error)
+	}
+
+	artistID := s.createTestArtist("Wanted Band")
+	_, err := s.svc.CreateFilter(userID, contracts.CreateFilterInput{
+		Name: "Wanted Band shows", ArtistIDs: []int64{int64(artistID)}, NotifyEmail: true, NotifyInApp: true,
+	})
+	s.Require().NoError(err)
+	venueID := s.createTestVenue("The Rebel Lounge")
+	showID := s.createTestShow("Wanted Show", []uint{artistID}, []uint{venueID})
+
+	s.Require().NoError(s.svc.MatchAndNotify(s.loadShow(showID)))
+	s.Len(capture.sent, 1)
 }
 
 // PSY-1466: "off" must suppress the immediate new-show notification entirely

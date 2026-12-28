@@ -145,7 +145,7 @@ const (
 //   - CONCURRENT calls are NOT idempotent for scene-follow delivery.
 //     notifySceneFollowers dedups with a Count-then-Create, and its log rows carry
 //     filter_id = NULL — NULLs compare distinct in the notification_log UNIQUE, so
-//     the constraint does not catch the race and both runs send. (The filter path
+//     the constraint does not catch the race and the bell shows the show twice. (The filter path
 //     is accidentally safe: pickDeliveryMatch is deterministic, so the second
 //     Create violates the UNIQUE and no second email goes out.) Closing this needs
 //     a partial UNIQUE ... WHERE filter_id IS NULL plus ON CONFLICT DO NOTHING in
@@ -600,8 +600,8 @@ func (p *ShowNotifyOutboxPoller) finalize(ctx context.Context, ids []uint, updat
 //
 // The honest position on the 30 minute default: it is NOT measured. A tick is
 // batch (5) times one MatchAndNotify, and MatchAndNotify's cost is dominated by
-// one synchronous provider request per matching recipient (filter matches and
-// scene-follow fanout both send inline), which no cap in this package bounds —
+// one synchronous provider request per emailed recipient (filter matches and
+// artist-follow alerts both send inline), which no cap in this package bounds —
 // the 10/day limit is per RECIPIENT. A show matching 200 subscribers is 200
 // sequential sends. Five such shows in one claim could plausibly approach the
 // window. The image-enrich outbox made exactly this mistake in the other

@@ -585,17 +585,12 @@ describe('AlertSettings', () => {
     expect(screen.queryByText(/one-click unsubscribe/i)).not.toBeInTheDocument()
   })
 
-  // A settings card that lists what reaches you cannot omit the one stream
-  // that arrives without being switched on.
-  it('names the scene-follow email it does not govern, and where it is set', () => {
+  // Following a scene sends no per-show email, so the card must not warn of one.
+  it('does not claim that following a scene sends an email per show', () => {
     renderWithProviders(<AlertSettings />)
 
-    expect(
-      screen.getByText(/One email is not in the table/i)
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole('link', { name: /scenes you follow/i })
-    ).toHaveAttribute('href', '/library?tab=scenes')
+    expect(screen.queryByText(/One email is not in the table/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/following a scene starts sending/i)).not.toBeInTheDocument()
   })
 
   // The custom-alerts row breaks BOTH halves of the footnote, and only the
