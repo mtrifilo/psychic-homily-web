@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -467,14 +467,21 @@ describe('FilterForm', () => {
 
   it('goes back to email off when reopened for a new alert', async () => {
     const user = userEvent.setup()
-    const { rerender } = renderWithProviders(
-      <FilterForm open={true} onOpenChange={mockOnOpenChange} />
-    )
+    function Harness() {
+      const [open, setOpen] = useState(true)
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>Reopen</button>
+          <FilterForm open={open} onOpenChange={setOpen} />
+        </>
+      )
+    }
+    renderWithProviders(<Harness />)
     await user.click(getEmailSwitch())
     expect(getEmailSwitch()).toBeChecked()
 
-    rerender(<FilterForm open={false} onOpenChange={mockOnOpenChange} />)
-    rerender(<FilterForm open={true} onOpenChange={mockOnOpenChange} />)
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await user.click(screen.getByRole('button', { name: 'Reopen' }))
 
     expect(getEmailSwitch()).not.toBeChecked()
   })
