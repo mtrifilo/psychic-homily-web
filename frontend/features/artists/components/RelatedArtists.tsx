@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
+import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams, usePathname } from 'next/navigation'
 import {
@@ -21,6 +21,9 @@ import {
 } from '@/components/ui/dialog'
 import { BracketLink, SectionHeader } from '@/components/shared'
 import { ENTITY_LINK_CLASS } from '@/components/shared/entityLink'
+import { focusListRow } from '@/components/shared/focusListRow'
+import { PHONE_TAP_TARGET_CLASS, SHOW_ALL_LINK_CLASS } from '@/components/shared/showAllLink'
+import { pluralize } from '@/lib/pagedList'
 import { cn } from '@/lib/utils'
 import { useDismissTimer } from '@/lib/hooks/common'
 import { useIsAuthenticated } from '@/features/auth'
@@ -163,6 +166,13 @@ const SORT_MODE_BIAS: Record<Exclude<SidebarSortMode, 'relevant'>, number> = {
 // empty expansion set. Module const → stable identity for the DOI useMemo dep.
 const NO_EXPANSIONS: ReadonlyMap<number, ArtistGraph> = new Map()
 
+/** Rows of the Similar artists list before "Show all", from `sm` up. */
+const SIMILAR_SUMMARY_ROWS = 10
+
+/** Of those, the rows a phone shows. The server cannot know the width, so it
+ *  renders `SIMILAR_SUMMARY_ROWS` and CSS drops the rest below `sm`. */
+const SIMILAR_PHONE_SUMMARY_ROWS = 5
+
 export function ArtistSimilarSidebar({
   artistId,
   onOpenGraph,
@@ -177,11 +187,21 @@ export function ArtistSimilarSidebar({
   // aria-live announcement that's empty until the user changes it (so mount stays silent).
   const [sortMode, setSortMode] = useState<SidebarSortMode>('relevant')
   const [sortAnnouncement, setSortAnnouncement] = useState('')
+  const [expanded, setExpanded] = useState(false)
+  const listRef = useRef<HTMLDivElement>(null)
+  const expandControlRef = useRef<HTMLDivElement>(null)
+  // What a press on the list's control does once the list has changed length.
+  const afterResize = useRef<(() => void) | null>(null)
+  useLayoutEffect(() => {
+    afterResize.current?.()
+    afterResize.current = null
+  }, [expanded])
 
   // DOI scores for the active Discovery mode, over the base ego graph — the SAME computeGraphDoi
   // the canvas uses (incl. the per-node edge cap), so the sidebar order matches the canvas's.
   // Null for 'relevant' (no DOI needed) or before the graph loads. Used ONLY to re-order the
-  // already-built shown list below, never to change WHICH artists appear (keeps default opt-in).
+  // whole list below, never to change WHICH artists are in it (keeps default opt-in); the short
+  // list is the top of whichever order is active.
   // Note: the shown list is the center-adjacent subset, while DOI's degree/relevance terms are
   // min-max-normalized over the WHOLE drawn graph (a superset). In the base ego graph these
   // coincide (every node is center-adjacent), so the ranking is faithful; a future payload that
@@ -235,8 +255,8 @@ export function ArtistSimilarSidebar({
       .filter(a => a.links.length > 0)
       .sort((a, b) => {
         // DOI order when a Discovery mode is active; otherwise the default max-edge-score order.
-        // DOI is only a re-order key over this already-filtered shown set — the artists shown are
-        // identical across modes, only the order changes (so the default ordering stays opt-in).
+        // DOI is only a re-order key over this already-filtered set: the whole list is identical
+        // across modes, only the order changes (so the default ordering stays opt-in).
         if (sidebarDoi) {
           const ad = sidebarDoi.get(a.node.id) ?? -Infinity
           const bd = sidebarDoi.get(b.node.id) ?? -Infinity
@@ -244,6 +264,29 @@ export function ArtistSimilarSidebar({
         }
         return byCenterEdgeScore(a.node, b.node)
       })
+  }
+
+  const shownArtists = expanded ? sortedArtists : sortedArtists.slice(0, SIMILAR_SUMMARY_ROWS)
+
+  const showAll = () => {
+    const list = listRef.current
+    // The first row this width had not shown yet.
+    const hiddenRow = Array.from(list?.children ?? []).findIndex(
+      row => getComputedStyle(row).display === 'none'
+    )
+    const firstNew = hiddenRow === -1 ? shownArtists.length : hiddenRow
+    afterResize.current = () => focusListRow(list, firstNew)
+    setExpanded(true)
+  }
+
+  // The control keeps its place on the screen while the rows above it go, so
+  // the reader is left at the end of the short list and not far below it.
+  const showFewer = () => {
+    const topOfControl = () => expandControlRef.current?.getBoundingClientRect().top ?? 0
+    const before = topOfControl()
+    afterResize.current = () =>
+      window.scrollBy({ top: topOfControl() - before, behavior: 'instant' })
+    setExpanded(false)
   }
 
   return (
@@ -293,18 +336,40 @@ export function ArtistSimilarSidebar({
         {sortAnnouncement}
       </div>
       {sortedArtists.length > 0 ? (
-        <div className="space-y-1">
-          {sortedArtists.map(({ node, links }) => (
-            <RelatedArtistRow
-              key={node.id}
-              node={node}
-              links={links}
-              centerArtistId={artistId}
-              isAuthenticated={isAuthenticated}
-              userVotes={graph?.user_votes}
-            />
-          ))}
-        </div>
+        <>
+          <div ref={listRef} className="space-y-1">
+            {shownArtists.map(({ node, links }, index) => (
+              <div
+                key={node.id}
+                className={cn(!expanded && index >= SIMILAR_PHONE_SUMMARY_ROWS && 'max-sm:hidden')}
+              >
+                <RelatedArtistRow
+                  node={node}
+                  links={links}
+                  centerArtistId={artistId}
+                  isAuthenticated={isAuthenticated}
+                  userVotes={graph?.user_votes}
+                />
+              </div>
+            ))}
+          </div>
+          {sortedArtists.length > SIMILAR_PHONE_SUMMARY_ROWS && (
+            // One button for both directions, so focus stays on it after "Show fewer".
+            <div
+              ref={expandControlRef}
+              className={cn('sm:mt-2', sortedArtists.length <= SIMILAR_SUMMARY_ROWS && 'sm:hidden')}
+            >
+              <button
+                {...replayOnHydrate}
+                type="button"
+                onClick={expanded ? showFewer : showAll}
+                className={cn(PHONE_TAP_TARGET_CLASS, SHOW_ALL_LINK_CLASS)}
+              >
+                {expanded ? 'Show fewer' : `Show all ${pluralize(sortedArtists.length, 'artist', 'artists')} →`}
+              </button>
+            </div>
+          )}
+        </>
       ) : (
         // Empty + authenticated: render an explanatory line above the suggest
         // affordance, matching the pre-PSY-645 "Be the first to suggest one"

@@ -410,6 +410,124 @@ describe('ArtistSimilarSidebar', () => {
     ).toBeInTheDocument()
   })
 
+  describe('short list', () => {
+    /** `count` neighbours, "Artist 1" the strongest tie, then down in order. */
+    function graphOf(count: number): ArtistGraph {
+      const ids = Array.from({ length: count }, (_, i) => i + 1)
+      return {
+        ...mockGraphData,
+        nodes: ids.map(n => ({
+          id: 100 + n, name: `Artist ${n}`, slug: `artist-${n}`, city: '', state: '', upcoming_show_count: 0,
+        })),
+        links: ids.map(n => ({
+          source_id: 1, target_id: 100 + n, type: 'similar', score: 1 - n / 100, votes_up: 0, votes_down: 0,
+        })),
+        user_votes: {},
+      }
+    }
+    const names = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, i) => `Artist ${from + i}`)
+    const links = () => screen.queryAllByRole('link', { name: /^Artist \d+$/ })
+    const shown = () => links().map(link => link.textContent)
+    /** The rows CSS drops below `sm`; jsdom applies no stylesheet. */
+    const offPhone = () => links().filter(link => link.closest('.max-sm\\:hidden')).map(link => link.textContent)
+    const control = (name: string) => screen.queryByRole('button', { name })
+
+    function renderCount(count: number) {
+      mockUseArtistGraph.mockReturnValue({ data: graphOf(count), isLoading: false, error: null })
+      return renderWithProviders(<ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />)
+    }
+
+    it('holds ten rows, five of them on a phone, and names the whole count', () => {
+      renderCount(24)
+      expect(shown()).toEqual(names(1, 10))
+      expect(offPhone()).toEqual(names(6, 10))
+      expect(control('Show all 24 artists →')).toBeInTheDocument()
+      expect(control('Show fewer')).toBeNull()
+    })
+
+    it('opens the rest in place and puts focus on the first new artist', async () => {
+      const user = userEvent.setup()
+      renderCount(24)
+      await user.click(control('Show all 24 artists →')!)
+      expect(shown()).toEqual(names(1, 24))
+      expect(offPhone()).toEqual([])
+      expect(screen.getByRole('link', { name: 'Artist 11' })).toHaveFocus()
+    })
+
+    it('puts focus on the sixth artist where only five were on screen', async () => {
+      const user = userEvent.setup()
+      const style = document.createElement('style')
+      style.textContent = '.max-sm\\:hidden { display: none }'
+      document.head.append(style)
+      try {
+        renderCount(24)
+        await user.click(control('Show all 24 artists →')!)
+        expect(screen.getByRole('link', { name: 'Artist 6' })).toHaveFocus()
+      } finally {
+        style.remove()
+      }
+    })
+
+    it('closes with "Show fewer", keeping focus on the control and its place on the screen', async () => {
+      const user = userEvent.setup()
+      const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {})
+      renderCount(24)
+      await user.click(control('Show all 24 artists →')!)
+      const box = control('Show fewer')!.parentElement!
+      // Below 24 rows the control is at 600; with the rows gone it is at -100.
+      vi.spyOn(box, 'getBoundingClientRect').mockImplementation(
+        () => ({ top: shown().length === 24 ? 600 : -100 }) as DOMRect
+      )
+      await user.click(control('Show fewer')!)
+      expect(shown()).toEqual(names(1, 10))
+      expect(offPhone()).toEqual(names(6, 10))
+      expect(control('Show all 24 artists →')).toHaveFocus()
+      expect(scrollBy).toHaveBeenCalledWith({ top: -700, behavior: 'instant' })
+      scrollBy.mockRestore()
+    })
+
+    it('has no control for five artists, and one only phones see for six to ten', () => {
+      const { unmount } = renderCount(5)
+      expect(shown()).toHaveLength(5)
+      expect(screen.queryByRole('button', { name: /Show all/ })).toBeNull()
+      unmount()
+
+      renderCount(10)
+      expect(control('Show all 10 artists →')!.closest('.sm\\:hidden')).not.toBeNull()
+    })
+
+    it('takes the short list from the top of the chosen order, and keeps an opened list open', async () => {
+      const user = userEvent.setup()
+      const graph = graphOf(24)
+      // Artist 24 is tied to many others: last by score, first by popularity.
+      graph.links.push(
+        ...graph.nodes.slice(0, 12).map(node => ({
+          source_id: 124, target_id: node.id, type: 'radio_cooccurrence', score: 0.5, votes_up: 0, votes_down: 0,
+        }))
+      )
+      mockUseArtistGraph.mockReturnValue({ data: graph, isLoading: false, error: null })
+      renderWithProviders(<ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />)
+
+      expect(shown()).not.toContain('Artist 24')
+      await user.selectOptions(screen.getByLabelText('Sort'), 'popular')
+      expect(shown()).toHaveLength(10)
+      const popularFirst = shown()[0]
+      expect(popularFirst).not.toBe('Artist 1')
+
+      await user.click(control('Show all 24 artists →')!)
+      expect(shown()).toHaveLength(24)
+      expect(shown()[0]).toBe(popularFirst)
+      await user.selectOptions(screen.getByLabelText('Sort'), 'relevant')
+      expect(shown()).toEqual(names(1, 24))
+    })
+
+    it('marks the control for click replay', () => {
+      renderCount(24)
+      expect(control('Show all 24 artists →')).toHaveAttribute(REPLAY_ATTR)
+    })
+  })
+
   it('hides the sort control when there is at most one related artist', () => {
     mockUseArtistGraph.mockReturnValue({
       data: {

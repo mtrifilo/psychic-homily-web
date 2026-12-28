@@ -60,8 +60,8 @@ export {
   useRadioEpisode,
   useRadioTopArtists,
   useRadioTopLabels,
-  useArtistRadioPlays,
-  useReleaseRadioPlays,
+  useAsHeardOnExpanded,
+  useAsHeardOnSummary,
   useNewReleaseRadar,
   useRadioStats,
   // PSY-1022: live now-playing (with latest-archive fallback)

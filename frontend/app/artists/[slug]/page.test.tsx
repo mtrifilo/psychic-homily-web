@@ -927,6 +927,28 @@ describe('ArtistPage similar artists', () => {
     expect(aside).toContain('Shared Bills')
   })
 
+  // The server cannot know the width: it sends the desktop's ten rows, and the
+  // five a phone leaves out are already marked, so neither width redraws.
+  it('server-renders ten rows of a long list, the last five off phones, and the control', async () => {
+    const nodes = Array.from({ length: 24 }, (_, i) => graphNode(60 + i, `Neighbour ${i + 1}.`, `neighbour-${i + 1}`))
+    stubGraph(
+      reply(
+        graphBody(
+          nodes.map((node, i) => ({
+            source_id: ARTIST_ID, target_id: node.id, type: 'similar', score: 0.9 - i / 100, votes_up: 0, votes_down: 0,
+          })),
+          nodes,
+        ),
+      ),
+    )
+
+    const aside = asideOf(serverRenderArtistDetail(await renderPage()))
+
+    expect(occurrences(aside, 'href="/artists/neighbour-')).toBe(10)
+    expect(occurrences(aside, 'class="max-sm:hidden"')).toBe(5)
+    expect(aside).toContain('Show all 24 artists →')
+  })
+
   it('still renders the page, without the list, when the graph read fails', async () => {
     stubGraph(reply({}, 500))
 

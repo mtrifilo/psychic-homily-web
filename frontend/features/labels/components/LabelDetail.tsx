@@ -25,6 +25,7 @@ import { NotifyMeButton } from '@/features/notifications'
 import { useIsAuthenticated } from '@/features/auth'
 import { AttributionLine, EntityEditDrawer, EntitySaveSuccessBanner, ReportEntityDialog, useEntitySaveSuccessBanner } from '@/features/contributions'
 import { Button } from '@/components/ui/button'
+import { pluralize } from '@/lib/pagedList'
 import { queryKeys } from '@/lib/queryClient'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
 import { hasRenderableSocialLink } from '@/lib/socialLinks'
@@ -40,7 +41,6 @@ import {
   basedInName,
   missingFactsSentence,
   missingLabelFacts,
-  pluralize,
 } from '../labelPage'
 import { LabelPlayer } from './LabelPlayer'
 import { LabelUpcoming } from './LabelUpcoming'

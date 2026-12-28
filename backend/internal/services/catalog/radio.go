@@ -1556,6 +1556,20 @@ func asHeardOnPlays(database *gorm.DB, scope playsScope) *gorm.DB {
 		Scopes(scope)
 }
 
+// artistPlaysScope keeps the plays matched to the artist.
+func artistPlaysScope(artistID uint) playsScope {
+	return func(q *gorm.DB) *gorm.DB {
+		return q.Where("rp.artist_id = ?", artistID)
+	}
+}
+
+// releasePlaysScope keeps the plays matched to the release.
+func releasePlaysScope(releaseID uint) playsScope {
+	return func(q *gorm.DB) *gorm.DB {
+		return q.Where("rp.release_id = ?", releaseID)
+	}
+}
+
 // labelPlaysScope keeps the plays matched to the label.
 func labelPlaysScope(labelID uint) playsScope {
 	return func(q *gorm.DB) *gorm.DB {
@@ -1582,16 +1596,61 @@ func heardOnStations(database *gorm.DB, scope playsScope, minPlays, limit int) (
 
 // GetAsHeardOnForArtist returns stations/shows where an artist has been played
 func (s *RadioService) GetAsHeardOnForArtist(artistID uint) ([]*contracts.RadioAsHeardOnResponse, error) {
-	return s.getAsHeardOn("artist", func(q *gorm.DB) *gorm.DB {
-		return q.Where("rp.artist_id = ?", artistID)
-	})
+	return s.getAsHeardOn("artist", artistPlaysScope(artistID))
+}
+
+// GetAsHeardOnForArtistPage returns one page of GetAsHeardOnForArtist's rows
+// and how many rows the whole list has.
+func (s *RadioService) GetAsHeardOnForArtistPage(artistID uint, limit, offset int) ([]*contracts.RadioAsHeardOnResponse, int64, error) {
+	return s.getAsHeardOnPage("artist", artistPlaysScope(artistID), limit, offset)
 }
 
 // GetAsHeardOnForRelease returns stations/shows where a release has been played
 func (s *RadioService) GetAsHeardOnForRelease(releaseID uint) ([]*contracts.RadioAsHeardOnResponse, error) {
-	return s.getAsHeardOn("release", func(q *gorm.DB) *gorm.DB {
-		return q.Where("rp.release_id = ?", releaseID)
+	return s.getAsHeardOn("release", releasePlaysScope(releaseID))
+}
+
+// GetAsHeardOnForReleasePage returns one page of GetAsHeardOnForRelease's rows
+// and how many rows the whole list has.
+func (s *RadioService) GetAsHeardOnForReleasePage(releaseID uint, limit, offset int) ([]*contracts.RadioAsHeardOnResponse, int64, error) {
+	return s.getAsHeardOnPage("release", releasePlaysScope(releaseID), limit, offset)
+}
+
+// getAsHeardOnPage picks the page's shows first, in getAsHeardOn's order, and
+// reads the rows of those shows alone, so the per-episode work is done for the
+// page and not for the whole list.
+func (s *RadioService) getAsHeardOnPage(entity string, scope playsScope, limit, offset int) ([]*contracts.RadioAsHeardOnResponse, int64, error) {
+	if s.db == nil {
+		return nil, 0, fmt.Errorf("database not initialized")
+	}
+
+	var total int64
+	if err := asHeardOnPlays(s.db, scope).Distinct("rsh.id").Count(&total).Error; err != nil {
+		return nil, 0, fmt.Errorf("failed to count as-heard-on for %s: %w", entity, err)
+	}
+
+	var showIDs []uint
+	err := asHeardOnPlays(s.db, scope).
+		Select("rsh.id").
+		Group("rsh.id").
+		Order("COUNT(*) DESC, rsh.id").
+		Limit(limit).
+		Offset(offset).
+		Scan(&showIDs).Error
+	if err != nil {
+		return nil, 0, fmt.Errorf("failed to page as-heard-on for %s: %w", entity, err)
+	}
+	if len(showIDs) == 0 {
+		return []*contracts.RadioAsHeardOnResponse{}, total, nil
+	}
+
+	rows, err := s.getAsHeardOn(entity, func(q *gorm.DB) *gorm.DB {
+		return scope(q).Where("rsh.id IN ?", showIDs)
 	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return rows, total, nil
 }
 
 // getAsHeardOn returns one row per (station, show) whose plays match scope,

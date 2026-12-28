@@ -59,6 +59,8 @@ type RadioAggregationReader interface {
 	GetTopLabelsForStation(stationID uint, periodDays, limit int) ([]*contracts.RadioTopLabelResponse, error)
 	GetAsHeardOnForArtist(artistID uint) ([]*contracts.RadioAsHeardOnResponse, error)
 	GetAsHeardOnForRelease(releaseID uint) ([]*contracts.RadioAsHeardOnResponse, error)
+	GetAsHeardOnForArtistPage(artistID uint, limit, offset int) ([]*contracts.RadioAsHeardOnResponse, int64, error)
+	GetAsHeardOnForReleasePage(releaseID uint, limit, offset int) ([]*contracts.RadioAsHeardOnResponse, int64, error)
 	GetNewReleaseRadar(stationID uint, limit int) ([]*contracts.RadioNewReleaseRadarEntry, error)
 	GetStationGraph(stationID uint, window string, limit int) (*contracts.RadioStationGraphResponse, error)
 	GetRadioStats() (*contracts.RadioStatsResponse, error)
@@ -713,36 +715,72 @@ func (h *RadioHandler) GetRadioShowTopLabelsHandler(ctx context.Context, req *Ge
 // Public: Artist Radio Plays ("As Heard On")
 // ============================================================================
 
+// RadioPlaysPageParams pages an "as heard on" read. Limit 0 (omitted) is the
+// unpaged read: every row.
+type RadioPlaysPageParams struct {
+	Limit  int `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Page size (max 100). Omit for every row." example:"10"`
+	Offset int `query:"offset" required:"false" default:"0" minimum:"0" doc:"Rows to skip; only valid with limit. Rows are ordered by play count, which moves as plays are imported, so a client appending pages should drop shows it already holds." example:"0"`
+}
+
+// readRadioPlays answers the unpaged or the paged "as heard on" read of one
+// entity, with the number of rows in the whole list.
+func readRadioPlays(
+	id uint,
+	params RadioPlaysPageParams,
+	all func(uint) ([]*contracts.RadioAsHeardOnResponse, error),
+	page func(uint, int, int) ([]*contracts.RadioAsHeardOnResponse, int64, error),
+) ([]*contracts.RadioAsHeardOnResponse, int64, error) {
+	if params.Limit == 0 {
+		rows, err := all(id)
+		return rows, int64(len(rows)), err
+	}
+	return page(id, params.Limit, params.Offset)
+}
+
+// validate rejects an offset the unpaged read would ignore.
+func (p RadioPlaysPageParams) validate() error {
+	if p.Limit == 0 && p.Offset != 0 {
+		return huma.Error400BadRequest("offset requires limit")
+	}
+	return nil
+}
+
 // GetArtistRadioPlaysRequest represents the request for an artist's radio plays.
 type GetArtistRadioPlaysRequest struct {
 	Slug string `path:"slug" doc:"Artist slug or numeric ID" example:"radiohead"`
+	RadioPlaysPageParams
 }
 
 // GetArtistRadioPlaysResponse represents the response for an artist's radio plays.
 type GetArtistRadioPlaysResponse struct {
 	Body struct {
 		Stations []*contracts.RadioAsHeardOnResponse `json:"stations" doc:"Stations/shows where artist was played"`
-		Count    int                                 `json:"count" doc:"Number of results"`
+		Count    int                                 `json:"count" doc:"Number of rows in this response"`
+		Total    int64                               `json:"total" doc:"Number of rows in the whole list"`
 	}
 }
 
 // GetArtistRadioPlaysHandler handles GET /artists/{slug}/radio-plays
 func (h *RadioHandler) GetArtistRadioPlaysHandler(ctx context.Context, req *GetArtistRadioPlaysRequest) (*GetArtistRadioPlaysResponse, error) {
+	if err := req.validate(); err != nil {
+		return nil, err
+	}
+
 	artistID, err := h.resolveArtistID(req.Slug)
 	if err != nil {
 		return nil, err
 	}
 
-	stations, err := h.aggregationReader.GetAsHeardOnForArtist(artistID)
+	stations, total, err := readRadioPlays(artistID, req.RadioPlaysPageParams,
+		h.aggregationReader.GetAsHeardOnForArtist, h.aggregationReader.GetAsHeardOnForArtistPage)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("Failed to fetch radio plays for artist", err)
 	}
 
 	resp := &GetArtistRadioPlaysResponse{}
 	resp.Body.Stations = stations
-	if stations != nil {
-		resp.Body.Count = len(stations)
-	}
+	resp.Body.Count = len(stations)
+	resp.Body.Total = total
 	return resp, nil
 }
 
@@ -753,33 +791,39 @@ func (h *RadioHandler) GetArtistRadioPlaysHandler(ctx context.Context, req *GetA
 // GetReleaseRadioPlaysRequest represents the request for a release's radio plays.
 type GetReleaseRadioPlaysRequest struct {
 	Slug string `path:"slug" doc:"Release slug or numeric ID" example:"ok-computer"`
+	RadioPlaysPageParams
 }
 
 // GetReleaseRadioPlaysResponse represents the response for a release's radio plays.
 type GetReleaseRadioPlaysResponse struct {
 	Body struct {
 		Stations []*contracts.RadioAsHeardOnResponse `json:"stations" doc:"Stations/shows where release was played"`
-		Count    int                                 `json:"count" doc:"Number of results"`
+		Count    int                                 `json:"count" doc:"Number of rows in this response"`
+		Total    int64                               `json:"total" doc:"Number of rows in the whole list"`
 	}
 }
 
 // GetReleaseRadioPlaysHandler handles GET /releases/{slug}/radio-plays
 func (h *RadioHandler) GetReleaseRadioPlaysHandler(ctx context.Context, req *GetReleaseRadioPlaysRequest) (*GetReleaseRadioPlaysResponse, error) {
+	if err := req.validate(); err != nil {
+		return nil, err
+	}
+
 	releaseID, err := h.resolveReleaseID(req.Slug)
 	if err != nil {
 		return nil, err
 	}
 
-	stations, err := h.aggregationReader.GetAsHeardOnForRelease(releaseID)
+	stations, total, err := readRadioPlays(releaseID, req.RadioPlaysPageParams,
+		h.aggregationReader.GetAsHeardOnForRelease, h.aggregationReader.GetAsHeardOnForReleasePage)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("Failed to fetch radio plays for release", err)
 	}
 
 	resp := &GetReleaseRadioPlaysResponse{}
 	resp.Body.Stations = stations
-	if stations != nil {
-		resp.Body.Count = len(stations)
-	}
+	resp.Body.Count = len(stations)
+	resp.Body.Total = total
 	return resp, nil
 }
 

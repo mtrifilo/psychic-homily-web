@@ -12,9 +12,9 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { apiRequest } from '@/lib/api'
+import { EXPANDED_PAGE_SIZE, nextPageOffset } from '@/lib/pagedList'
 import { labelEndpoints, labelQueryKeys } from '../api'
 import {
-  LABEL_EXPANDED_PAGE_SIZE,
   LABEL_SUMMARY_ROWS,
   LABEL_UPCOMING_NEAR_LIMIT,
   NO_NEAR_CITIES,
@@ -38,19 +38,16 @@ export function useLabelRosterSummary({ labelIdOrSlug, enabled = true }: LabelRe
   })
 }
 
-/** The roster opened in place, `LABEL_EXPANDED_PAGE_SIZE` artists a page. */
+/** The roster opened in place, `EXPANDED_PAGE_SIZE` artists a page. */
 export function useLabelRosterExpanded({ labelIdOrSlug, enabled = true }: LabelReadOptions) {
   return useInfiniteQuery({
     queryKey: labelQueryKeys.rosterExpanded(labelIdOrSlug),
     queryFn: ({ pageParam }) =>
       apiRequest<LabelRosterPage>(
-        labelEndpoints.ROSTER_PAGE(labelIdOrSlug, LABEL_EXPANDED_PAGE_SIZE, pageParam)
+        labelEndpoints.ROSTER_PAGE(labelIdOrSlug, EXPANDED_PAGE_SIZE, pageParam)
       ),
     initialPageParam: 0,
-    getNextPageParam: (lastPage, _pages, lastOffset) => {
-      const next = lastOffset + LABEL_EXPANDED_PAGE_SIZE
-      return next < lastPage.total ? next : undefined
-    },
+    getNextPageParam: (lastPage, _pages, lastOffset) => nextPageOffset(lastOffset, lastPage.total),
     enabled,
   })
 }
@@ -152,16 +149,13 @@ export function useLabelUpcomingExpanded({
       apiRequest<LabelShowsPage>(
         labelEndpoints.SHOWS(labelIdOrSlug, {
           cities,
-          nearLimit: LABEL_EXPANDED_PAGE_SIZE,
-          limit: LABEL_EXPANDED_PAGE_SIZE,
+          nearLimit: EXPANDED_PAGE_SIZE,
+          limit: EXPANDED_PAGE_SIZE,
           offset: pageParam,
         })
       ),
     initialPageParam: 0,
-    getNextPageParam: (lastPage, _pages, lastOffset) => {
-      const next = lastOffset + LABEL_EXPANDED_PAGE_SIZE
-      return next < lastPage.everywhere.total ? next : undefined
-    },
+    getNextPageParam: (lastPage, _pages, lastOffset) => nextPageOffset(lastOffset, lastPage.everywhere.total),
     placeholderData: keepPreviousData,
     enabled,
   })
