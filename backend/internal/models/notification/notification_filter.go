@@ -39,8 +39,10 @@ type NotificationFilter struct {
 	Cities        *json.RawMessage `gorm:"type:jsonb" json:"cities,omitempty"`
 	PriceMaxCents *int             `gorm:"column:price_max_cents" json:"price_max_cents,omitempty"`
 
-	// Delivery preferences
-	NotifyEmail bool `gorm:"not null;default:true" json:"notify_email"`
+	// Delivery preferences. NotifyEmail carries no gorm default on purpose: with
+	// `default:true`, GORM's Create replaces an explicit false with true, and
+	// alert email must be off unless the person turned it on.
+	NotifyEmail bool `gorm:"not null" json:"notify_email"`
 	NotifyInApp bool `gorm:"not null;default:true" json:"notify_in_app"`
 	NotifyPush  bool `gorm:"not null;default:false" json:"notify_push"`
 

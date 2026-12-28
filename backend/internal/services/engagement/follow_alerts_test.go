@@ -398,9 +398,7 @@ func TestFollowAlertHasScopeAxis(t *testing.T) {
 // INTEGRATION TESTS (With Real Database)
 // =============================================================================
 
-// createTestFilter inserts a notification filter for a user. Column values are
-// set explicitly rather than left to GORM zero-values, which the DB defaults
-// would otherwise win.
+// createTestFilter inserts a notification filter for a user.
 func (suite *FollowServiceIntegrationTestSuite) createTestFilter(
 	userID uint, name, source string, artistID uint, notifyEmail bool,
 ) *notificationm.NotificationFilter {
@@ -414,11 +412,6 @@ func (suite *FollowServiceIntegrationTestSuite) createTestFilter(
 		NotifyInApp: true,
 	}
 	suite.Require().NoError(suite.db.Create(filter).Error)
-	// GORM omits false booleans on Create, so the DB default (TRUE) wins;
-	// re-assert the intended value.
-	suite.Require().NoError(suite.db.Model(filter).
-		Update("notify_email", notifyEmail).Error)
-	filter.NotifyEmail = notifyEmail
 	return filter
 }
 

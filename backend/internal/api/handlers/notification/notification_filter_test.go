@@ -110,6 +110,44 @@ func TestCreateFilterHandler_Success(t *testing.T) {
 	}
 }
 
+func TestCreateFilterHandler_EmailIsOffUnlessAsked(t *testing.T) {
+	on, off := true, false
+	for name, tc := range map[string]struct {
+		sent *bool
+		want bool
+	}{
+		"omitted": {nil, false},
+		"off":     {&off, false},
+		"on":      {&on, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got contracts.CreateFilterInput
+			mock := &testhelpers.MockNotificationFilterService{
+				CreateFilterFn: func(_ uint, input contracts.CreateFilterInput) (*notificationm.NotificationFilter, error) {
+					got = input
+					return &notificationm.NotificationFilter{ID: 1}, nil
+				},
+			}
+			req := &CreateFilterRequest{}
+			req.Body.Name = "PHX punk"
+			req.Body.ArtistIDs = []int64{1}
+			req.Body.NotifyEmail = tc.sent
+
+			_, err := NewNotificationFilterHandler(mock, "test-secret").
+				CreateFilterHandler(testhelpers.CtxWithUser(&authm.User{ID: 1}), req)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got.NotifyEmail != tc.want {
+				t.Errorf("NotifyEmail = %t, want %t", got.NotifyEmail, tc.want)
+			}
+			if !got.NotifyInApp {
+				t.Error("NotifyInApp should default to true")
+			}
+		})
+	}
+}
+
 func TestCreateFilterHandler_ValidationError(t *testing.T) {
 	mock := &testhelpers.MockNotificationFilterService{
 		CreateFilterFn: func(_ uint, _ contracts.CreateFilterInput) (*notificationm.NotificationFilter, error) {

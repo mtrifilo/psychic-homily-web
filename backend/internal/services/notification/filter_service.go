@@ -279,7 +279,7 @@ func (s *NotificationFilterService) QuickCreateFilter(userID uint, entityType st
 	}
 
 	input := contracts.CreateFilterInput{
-		NotifyEmail: true,
+		NotifyEmail: false,
 		NotifyInApp: true,
 	}
 
@@ -754,8 +754,7 @@ func (s *NotificationFilterService) findMatchingFilters(
 // processUserMatches handles matched filters for a single user: bumps match
 // metadata on every matching filter, then delivers at most one user-visible
 // notification for the show (PSY-1467 — managed + advanced overlap must not
-// spam). Delivery prefers a managed match when present so the log attributes
-// to the quick subscription; otherwise the first match wins.
+// spam). pickDeliveryMatch decides which match that notification belongs to.
 //
 // It returns an error when a dedup check or the log insert fails, so nothing
 // was delivered. A duplicate-key insert is not an error: another run logged
@@ -824,8 +823,10 @@ func (s *NotificationFilterService) processUserMatches(userID uint, show *catalo
 }
 
 // pickDeliveryMatch chooses which matched filter owns the single user-visible
-// notification. Prefer managed+email, then any managed, then any email-enabled
-// user filter, then the lowest-id match (query is ORDER BY nf.id).
+// notification. Prefer managed+email, then any email-enabled filter, then any
+// managed, then the lowest-id match (query is ORDER BY nf.id). An email-enabled
+// filter outranks a managed one without email because only the chosen match can
+// send: a quick alert must not swallow an email another alert was set to send.
 func pickDeliveryMatch(matches []filterMatch) filterMatch {
 	for _, m := range matches {
 		if m.Source == notificationm.FilterSourceManaged && m.NotifyEmail {
@@ -833,12 +834,12 @@ func pickDeliveryMatch(matches []filterMatch) filterMatch {
 		}
 	}
 	for _, m := range matches {
-		if m.Source == notificationm.FilterSourceManaged {
+		if m.NotifyEmail {
 			return m
 		}
 	}
 	for _, m := range matches {
-		if m.NotifyEmail {
+		if m.Source == notificationm.FilterSourceManaged {
 			return m
 		}
 	}
