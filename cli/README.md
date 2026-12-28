@@ -369,7 +369,7 @@ bun run eval:view    # browse results in the promptfoo UI
 ```
 
 - **Source of truth:** `eval/extraction-prompt.md` (the extraction prompt, shared
-  with `.claude/skills/ingest/SKILL.md`) + `eval/batch-schema.json` (output schema).
+  with `.claude/skills/ingest/references/screenshot-batch.md`) + `eval/batch-schema.json` (output schema).
 - **Scoring:** per-entity accuracy — artists found/missed/hallucinated, venue
   correctness, festival fields, billing-tier agreement, show recall, show price
   and bill-role agreement (both compared INCLUDING absence), overall (in

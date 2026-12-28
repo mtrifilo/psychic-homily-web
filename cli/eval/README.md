@@ -13,7 +13,7 @@ you change the extraction prompt, the skill's rules, or the model.
 
 | File                       | Role                                                                 |
 | -------------------------- | -------------------------------------------------------------------- |
-| `extraction-prompt.md`     | The extraction prompt — **single source of truth**, shared with `.claude/skills/ingest/SKILL.md`. Edit extraction rules HERE. |
+| `extraction-prompt.md`     | The extraction prompt — **single source of truth**, shared with `.claude/skills/ingest/references/screenshot-batch.md`. Edit extraction rules HERE. |
 | `batch-schema.json`        | JSON Schema for the batch output (mirrors what `ph batch` consumes). |
 | `prompt.ts`                | promptfoo prompt function: injects `extraction-prompt.md` text + the fixture image into an Anthropic multimodal message. |
 | `scoring.ts`               | Pure, unit-tested scoring logic (artists found/missed/hallucinated, venue, festival fields, billing-tier agreement, show recall, show price + bill-role agreement). |
