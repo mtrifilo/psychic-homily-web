@@ -309,6 +309,18 @@ func (s *NotificationFilterSuite) createTestLabel(name string) uint {
 	return label.ID
 }
 
+// createEmailFilter creates a custom alert for one artist with email on.
+func (s *NotificationFilterSuite) createEmailFilter(userID uint, name string, artistID uint) uint {
+	filter, err := s.svc.CreateFilter(userID, contracts.CreateFilterInput{
+		Name:        name,
+		ArtistIDs:   []int64{int64(artistID)},
+		NotifyEmail: true,
+		NotifyInApp: true,
+	})
+	s.Require().NoError(err)
+	return filter.ID
+}
+
 func (s *NotificationFilterSuite) createTestTag(name string) uint {
 	tag := catalogm.Tag{Name: name, Slug: name}
 	s.Require().NoError(s.db.Create(&tag).Error)
@@ -814,6 +826,64 @@ func (s *NotificationFilterSuite) TestMatchAndNotify_QuickAlertDoesNotSwallowCus
 
 	s.Require().Len(email.sent, 1)
 	s.Assert().Contains(email.sent[0].subject, "Overlap custom")
+}
+
+// The daily limit is on emails, so shows that only reached the inbox leave room
+// for the alert whose email is on.
+func (s *NotificationFilterSuite) TestDailyEmailCap_InboxOnlyMatchesDoNotSpendIt() {
+	email := s.withCapturedEmail()
+	userID := s.createTestUser()
+	venueID := s.createTestVenue("cap-room")
+	quiet := s.createTestArtist("Quiet Cap Band")
+	loud := s.createTestArtist("Loud Cap Band")
+	_, err := s.svc.QuickCreateFilter(userID, "artist", quiet)
+	s.Require().NoError(err)
+	s.createEmailFilter(userID, "Loud", loud)
+
+	for i := 0; i < maxFilterEmailsPerDay+1; i++ {
+		s.announce(s.createTestShow(fmt.Sprintf("Quiet %d", i), []uint{quiet}, []uint{venueID}))
+	}
+	s.Require().Empty(email.sent)
+
+	s.announce(s.createTestShow("Loud show", []uint{loud}, []uint{venueID}))
+	s.Require().Len(email.sent, 1)
+
+	// The scene sender shares the limit and must see the same room.
+	s.seedSceneFollow(userID, "")
+	s.announce(s.createTestShow("Scene only", []uint{s.createTestArtist("Neither")}, []uint{venueID}))
+	s.Assert().Len(email.sent, 2)
+}
+
+func (s *NotificationFilterSuite) TestDailyEmailCap_StopsAfterTheLimitAndAfterSwitchingOneOff() {
+	email := s.withCapturedEmail()
+	userID := s.createTestUser()
+	venueID := s.createTestVenue("limit-room")
+	first := s.createTestArtist("First Limit Band")
+	second := s.createTestArtist("Second Limit Band")
+	firstFilter := s.createEmailFilter(userID, "First", first)
+	s.createEmailFilter(userID, "Second", second)
+
+	announceMany := func(name string, artistID uint) {
+		for i := 0; i < maxFilterEmailsPerDay+2; i++ {
+			s.announce(s.createTestShow(fmt.Sprintf("%s %d", name, i), []uint{artistID}, []uint{venueID}))
+		}
+	}
+
+	announceMany("First", first)
+	s.Require().Len(email.sent, maxFilterEmailsPerDay)
+
+	// A sender that shares the limit is stopped too.
+	s.seedSceneFollow(userID, "")
+	s.announce(s.createTestShow("Scene over limit", []uint{s.createTestArtist("Neither")}, []uint{venueID}))
+	s.Require().Len(email.sent, maxFilterEmailsPerDay)
+
+	// Switching the first alert's email off frees at most one more limit's worth.
+	off := false
+	_, err := s.svc.UpdateFilter(userID, firstFilter, contracts.UpdateFilterInput{NotifyEmail: &off})
+	s.Require().NoError(err)
+	announceMany("Second", second)
+	s.Assert().Greater(len(email.sent), maxFilterEmailsPerDay)
+	s.Assert().LessOrEqual(len(email.sent), 2*maxFilterEmailsPerDay)
 }
 
 func (s *NotificationFilterSuite) TestMatchAndNotify_VenueMatch() {
