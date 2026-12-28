@@ -159,15 +159,15 @@ func (d *Dump) LoadArtistLinks(ctx context.Context, mbids []string) (*ArtistLink
 		return nil, err
 	}
 	if err := read(artistArtistTable, func(f [][]byte) error {
-		link, err := parseID(f[artistArtistLink])
+		link, err := parseID(f[pairLink])
 		if err != nil {
 			return err
 		}
-		a, err := parseID(f[artistArtistEntity0])
+		a, err := parseID(f[pairEntity0])
 		if err != nil {
 			return err
 		}
-		b, err := parseID(f[artistArtistEntity1])
+		b, err := parseID(f[pairEntity1])
 		if err != nil {
 			return err
 		}

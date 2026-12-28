@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'
 import { useGeoDefaultScene } from './useGeoDefaultScene'
+import { createWrapper } from '@/test/utils'
 import { GEO_CACHE_KEY } from '@/lib/geo-client'
 
 const captureException = vi.fn()
@@ -24,7 +25,9 @@ describe('useGeoDefaultScene', () => {
       JSON.stringify({ geo: { city: 'Phoenix', state: 'AZ' } }),
     )
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
-    const { result } = renderHook(() => useGeoDefaultScene())
+    const { result } = renderHook(() => useGeoDefaultScene(), {
+      wrapper: createWrapper(),
+    })
     expect(result.current).toEqual({ city: 'Phoenix', state: 'AZ' })
     expect(fetchSpy).not.toHaveBeenCalled()
   })
@@ -32,7 +35,9 @@ describe('useGeoDefaultScene', () => {
   it('does not re-fetch when the cache holds an explicit "no geo"', () => {
     window.sessionStorage.setItem(GEO_CACHE_KEY, JSON.stringify({ geo: null }))
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
-    const { result } = renderHook(() => useGeoDefaultScene())
+    const { result } = renderHook(() => useGeoDefaultScene(), {
+      wrapper: createWrapper(),
+    })
     expect(result.current).toBeNull()
     expect(fetchSpy).not.toHaveBeenCalled()
   })
@@ -44,14 +49,16 @@ describe('useGeoDefaultScene', () => {
         headers: { 'content-type': 'application/json' },
       }),
     )
-    const { result } = renderHook(() => useGeoDefaultScene())
+    const { result } = renderHook(() => useGeoDefaultScene(), {
+      wrapper: createWrapper(),
+    })
     // Cold cache: null until the fetch resolves (non-blocking — the section
     // shows its liveliest default meanwhile).
     expect(result.current).toBeNull()
     await waitFor(() =>
       expect(result.current).toEqual({ city: 'Chicago', state: 'IL' }),
     )
-    expect(fetchSpy).toHaveBeenCalledWith('/api/geo')
+    expect(fetchSpy).toHaveBeenCalledWith('/api/geo', expect.any(Object))
     expect(
       JSON.parse(window.sessionStorage.getItem(GEO_CACHE_KEY) as string),
     ).toEqual({ geo: { city: 'Chicago', state: 'IL' } })
@@ -61,7 +68,9 @@ describe('useGeoDefaultScene', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response('nope', { status: 500 }),
     )
-    const { result } = renderHook(() => useGeoDefaultScene())
+    const { result } = renderHook(() => useGeoDefaultScene(), {
+      wrapper: createWrapper(),
+    })
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled())
     expect(result.current).toBeNull()
     expect(captureException).not.toHaveBeenCalled()
@@ -69,12 +78,14 @@ describe('useGeoDefaultScene', () => {
 
   it('captures to Sentry and stays null on a network error', async () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'))
-    const { result } = renderHook(() => useGeoDefaultScene())
+    const { result } = renderHook(() => useGeoDefaultScene(), {
+      wrapper: createWrapper(),
+    })
     await waitFor(() => expect(captureException).toHaveBeenCalled())
     expect(result.current).toBeNull()
     expect(captureException).toHaveBeenCalledWith(
       expect.any(Error),
-      expect.objectContaining({ tags: { service: 'geo-default-scene' } }),
+      expect.objectContaining({ tags: { service: 'visitor-geo' } }),
     )
   })
 })

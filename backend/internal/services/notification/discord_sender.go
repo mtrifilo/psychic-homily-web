@@ -96,8 +96,6 @@ const (
 	kindNewUser          noticeKind = "new_user"
 	kindNewShow          noticeKind = "new_show"
 	kindShowSummary      noticeKind = "new_show_summary"
-	kindShowStatusChange noticeKind = "show_status_change"
-	kindShowApproved     noticeKind = "show_approved"
 	kindShowRejected     noticeKind = "show_rejected"
 	kindShowReport       noticeKind = "show_report"
 	kindNewVenue         noticeKind = "new_venue"

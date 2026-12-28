@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  basedInName,
   nextPageCount,
   formatVenueDay,
   catalogYear,
@@ -7,8 +8,30 @@ import {
   missingLabelFacts,
   nearGroupTitle,
   pluralize,
+  sharedArtistsLine,
   uniqueById,
 } from './labelPage'
+
+describe('basedInName', () => {
+  it.each([
+    [{ city: 'Portland', state: 'ME', shares_name: true }, 'Portland, ME'],
+    [{ city: 'Phoenix', state: 'AZ', shares_name: false }, 'Phoenix'],
+    [{ city: 'London', shares_name: true }, 'London'],
+  ])('%j prints as "%s"', (place, printed) => {
+    expect(basedInName({ ...place, artist_count: 2 })).toBe(printed)
+  })
+})
+
+describe('sharedArtistsLine', () => {
+  it.each([
+    [['Bassholes', 'Jay Reatard'], 8, 'Bassholes, Jay Reatard and 6 more'],
+    [['Bassholes', 'Jay Reatard'], 3, 'Bassholes, Jay Reatard and 1 more'],
+    [['Cold Cave', 'Iceage'], 2, 'Cold Cave and Iceage'],
+    [[], 2, ''],
+  ])('%j of %i reads "%s"', (names, count, line) => {
+    expect(sharedArtistsLine(names, count)).toBe(line)
+  })
+})
 
 describe('catalogYear', () => {
   it('reads the year from the release date when there is one', () => {

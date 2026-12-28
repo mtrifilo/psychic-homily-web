@@ -59,7 +59,10 @@ import {
 import { suggestAlternativeCities } from '../suggestCities'
 import type { ShowMonthCount } from '../types'
 
-/** A histogram that has not arrived. Stable, so the strip sees one identity. */
+/**
+ * A histogram that has not arrived or is being withheld. Stable, so the memos
+ * that read it see one identity.
+ */
 const NO_MONTHS: ShowMonthCount[] = []
 
 export interface ShowListProps {
@@ -218,7 +221,9 @@ export function ShowList({ window: calendarWindow }: ShowListProps) {
   // one dropped. A stale histogram would go on labelling every OTHER page in
   // the window with the wrong months. Handing it no buckets is what makes the
   // family's rule hold here: a label is verified or absent.
-  const labelBuckets = monthsArePlaceholder ? [] : (monthsData?.months ?? [])
+  const labelBuckets = monthsArePlaceholder
+    ? NO_MONTHS
+    : (monthsData?.months ?? NO_MONTHS)
 
   // The URL named a page this list does not have. Distinguished from a genuinely
   // empty list, which is the same zero rows and a very different sentence.
