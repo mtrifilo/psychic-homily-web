@@ -89,7 +89,7 @@ describe('HomeMetroSelect', () => {
     mockScenes = []
     renderWithProviders(<HomeMetroSelect metro={null} />)
 
-    expect(screen.queryByRole('combobox')).toBeNull()
+    expect(screen.queryByRole('button')).toBeNull()
     expect(
       screen.getByText(/No metros are available to choose from yet/)
     ).toBeInTheDocument()
@@ -100,12 +100,15 @@ describe('HomeMetroSelect', () => {
     mockScenesLoading = true
     renderWithProviders(<HomeMetroSelect metro={null} />)
 
-    expect(screen.getByRole('combobox', { name: 'Your area' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /^Your area:/ })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    )
   })
 
   it('shows the stored area as the current value', () => {
     renderWithProviders(<HomeMetroSelect metro="38060" />)
-    expect(screen.getByRole('combobox', { name: 'Your area' })).toHaveTextContent(
+    expect(screen.getByRole('button', { name: /^Your area:/ })).toHaveTextContent(
       'Phoenix-Mesa-Chandler, AZ'
     )
   })
@@ -114,7 +117,7 @@ describe('HomeMetroSelect', () => {
     const user = userEvent.setup()
     renderWithProviders(<HomeMetroSelect metro="38060" />)
 
-    await user.click(screen.getByRole('combobox', { name: 'Your area' }))
+    await user.click(screen.getByRole('button', { name: /^Your area:/ }))
     await user.click(
       screen.getByRole('option', { name: 'Chicago-Naperville-Elgin, IL' })
     )
@@ -128,7 +131,7 @@ describe('HomeMetroSelect', () => {
     const user = userEvent.setup()
     renderWithProviders(<HomeMetroSelect metro="38060" />)
 
-    await user.click(screen.getByRole('combobox', { name: 'Your area' }))
+    await user.click(screen.getByRole('button', { name: /^Your area:/ }))
     await user.click(screen.getByRole('option', { name: 'No home area' }))
 
     expect(mockSetHomeMetro).toHaveBeenCalledWith(null, expect.anything())
@@ -138,7 +141,7 @@ describe('HomeMetroSelect', () => {
     const user = userEvent.setup()
     renderWithProviders(<HomeMetroSelect metro="38060" />)
 
-    await user.click(screen.getByRole('combobox', { name: 'Your area' }))
+    await user.click(screen.getByRole('button', { name: /^Your area:/ }))
     await user.click(
       screen.getByRole('option', { name: 'Phoenix-Mesa-Chandler, AZ' })
     )
@@ -146,10 +149,31 @@ describe('HomeMetroSelect', () => {
     expect(mockSetHomeMetro).not.toHaveBeenCalled()
   })
 
+  it('invites a choice when no area is set', () => {
+    renderWithProviders(<HomeMetroSelect metro={null} />)
+    expect(
+      screen.getByRole('button', { name: 'Your area: Choose your area' })
+    ).toHaveTextContent('Choose your area')
+  })
+
+  // The offered list is narrower than what the server accepts.
+  it('lists a stored metro the scenes list lacks, marked as the current choice', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<HomeMetroSelect metro="99999" />)
+
+    await user.click(screen.getByRole('button', { name: 'Your area: 99999' }))
+    expect(screen.getByRole('option', { current: true })).toHaveTextContent(
+      '99999'
+    )
+  })
+
   it('parks the control while the write is in flight', () => {
     mockSetState = { isPending: true, isError: false }
     renderWithProviders(<HomeMetroSelect metro="38060" />)
-    expect(screen.getByRole('combobox', { name: 'Your area' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /^Your area:/ })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    )
   })
 
   it('surfaces a rejected metro rather than looking saved', () => {
@@ -162,6 +186,6 @@ describe('HomeMetroSelect', () => {
 
   it('takes an accessible-name override for the second call site', () => {
     renderWithProviders(<HomeMetroSelect metro={null} ariaLabel="Home area" />)
-    expect(screen.getByRole('combobox', { name: 'Home area' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Home area: Choose your area' })).toBeInTheDocument()
   })
 })

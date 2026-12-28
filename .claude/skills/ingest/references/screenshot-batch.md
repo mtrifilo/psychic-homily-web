@@ -183,6 +183,10 @@ index in the array free, so that index is its position.
 **An act that played several days is listed once per day**, each entry with its
 own `"day_date": "YYYY-MM-DD"`. Set `day_date` only when the source says which
 day; omit it otherwise. Never list an act both with and without a day.
+A day before `start_date` or after `end_date` is allowed, because it can be a
+pre-party: the CLI warns and saves it. Check the day against the source, and keep
+it when the source gives it. A pre-party at a real venue is still a separate
+`show` (see [troubleshooting](troubleshooting.md)).
 
 **Non-music people are text rows: listed by name, with no artist page and no
 link.** Comedians, visual artists, speakers and the like go in the festival's
@@ -197,7 +201,7 @@ link.** Comedians, visual artists, speakers and the like go in the festival's
   none.
 - **Never add a top-level `artist` item for a text row**: that would create the
   page the row exists to avoid. The CLI looks up no artist for it.
-- The source decides, for example with its own "Comedy" heading. When it does
+- For a person the source decides, for example with its own "Comedy" heading. When it does
   not say, the person entering the edition decides; never guess from a name.
 - Everything else works as for a music act: day, order, stage, set time, and a
   `billing_tier` only when stated. Two text rows with one name on one day are
@@ -207,8 +211,10 @@ link.** Comedians, visual artists, speakers and the like go in the festival's
   lineup lists the name twice.
 - Text rows are not in the festival's artist count, its graph, or the similar
   festivals.
-- Which row an entry that is not one person gets (a superjam, a film) is not
-  settled: ask before listing one.
+- **Superjams, talks and films are text rows too**, under the title the source
+  gives, with `act_kind` when the source states one. Musicians named as playing in
+  a superjam are not linked from it: give them an entry and an `artist` item only
+  when the source also lists them as acts of their own.
 
 **A cancellation needs a cited source and is never inferred.** Mark an act, a day
 or a whole edition only when a page says in words that it was cancelled, with that
@@ -251,7 +257,7 @@ CLI processes: labels → artists → releases → venues → festivals → show
 
 - Exact spelling from source; don't normalize artist names
 - Release types: `lp`, `ep`, `single`, `compilation`, `live`
-- Skip non-music: DJ interludes, commercials, trivia nights (a non-music person on a festival lineup is a [text row](#festival-lineups))
+- Skip non-music: DJ interludes, commercials, trivia nights (a non-music person, a superjam, a talk or a film on a festival lineup is a [text row](#festival-lineups))
 - Festival billing tiers: `headliner`, `dj`, `host` only as [stated](#festival-lineups); omit the key otherwise (`not_stated`)
 
 ## Steps 3–5: Dry-run, confirm, fix-ups

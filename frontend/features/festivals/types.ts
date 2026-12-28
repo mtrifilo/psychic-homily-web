@@ -301,6 +301,14 @@ export function formatFestivalLocation(festival: {
   return parts.length > 0 ? parts.join(' · ') : null
 }
 
+/** Whether a day is before or after a festival's dates. All are YYYY-MM-DD, whose text order is date order. */
+export function isOutsideFestivalDates(
+  day: string,
+  festival: { start_date: string; end_date: string }
+): boolean {
+  return day < festival.start_date || day > festival.end_date
+}
+
 /**
  * Format festival date range for display
  */

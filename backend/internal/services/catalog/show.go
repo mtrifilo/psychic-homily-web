@@ -2193,9 +2193,9 @@ func (s *ShowService) UnpublishShow(showID uint, userID uint, isAdmin bool) (*co
 
 	var response *contracts.ShowResponse
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		// Get the show
+		// Locked so an overlapping change is judged against the committed status.
 		var show catalogm.Show
-		if err := tx.First(&show, showID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&show, showID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return apperrors.ErrShowNotFound(showID)
 			}
@@ -2244,9 +2244,9 @@ func (s *ShowService) MakePrivateShow(showID uint, userID uint, isAdmin bool) (*
 
 	var response *contracts.ShowResponse
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		// Get the show
+		// Locked so an overlapping change is judged against the committed status.
 		var show catalogm.Show
-		if err := tx.First(&show, showID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&show, showID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return apperrors.ErrShowNotFound(showID)
 			}
@@ -2297,9 +2297,9 @@ func (s *ShowService) PublishShow(showID uint, userID uint, isAdmin bool) (*cont
 
 	var response *contracts.ShowResponse
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		// Get the show with venues preloaded
+		// Locked so an overlapping change is judged against the committed status.
 		var show catalogm.Show
-		if err := tx.Preload("Venues").First(&show, showID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Venues").First(&show, showID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return apperrors.ErrShowNotFound(showID)
 			}

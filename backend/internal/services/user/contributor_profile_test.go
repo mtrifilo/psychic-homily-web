@@ -2774,6 +2774,36 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionS
 			"lists disagree, so one of them is counting a row the other withholds")
 }
 
+// The show is public again, so its own gate passes every row. Only the action
+// says that a row records the show having been hidden.
+func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_WithholdShowVisibilityChanges() {
+	moderator := suite.createTestUser("visibilitymod")
+	submitter := suite.createTestUser("visibilitysubmitter")
+	show := suite.createShow(submitter.ID, "Republished Show")
+
+	suite.auditLog.LogAction(moderator.ID, "approve_show", "show", show.ID, nil)
+	for _, action := range contributionAdminHistoryOnlyActions {
+		suite.auditLog.LogAction(moderator.ID, action, "show", show.ID, nil)
+	}
+
+	for name, viewer := range map[string]contracts.ShowViewer{
+		"anonymous": {},
+		"actor":     {UserID: moderator.ID},
+		"admin":     {UserID: moderator.ID, IsAdmin: true},
+	} {
+		entries, total, err := suite.profileService.GetContributionHistory(moderator.ID, 50, 0, "", viewer)
+		suite.Require().NoError(err)
+		suite.Equal(int64(1), total, name)
+		suite.Require().Len(entries, 1, name)
+		suite.Equal("approve_show", entries[0].Action, name)
+
+		heatmap, err := suite.profileService.GetActivityHeatmap(moderator.ID, viewer)
+		suite.Require().NoError(err)
+		suite.Require().Len(heatmap.Days, 1, name)
+		suite.Equal(1, heatmap.Days[0].Count, name)
+	}
+}
+
 // tags_applied IS THE PUBLIC-TIER COUNT, on the value as well as the position.
 //
 // entity_tags is polymorphic, so a row can name a gated show or a private

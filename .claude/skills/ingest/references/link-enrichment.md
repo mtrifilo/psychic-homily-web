@@ -25,10 +25,13 @@ Full on-platform URLs (same host rules as [screenshot-batch.md](screenshot-batch
 Cards link to `/collections/<slug>` with **no external socials**:
 
 1. **Label Bandcamp hub** — scrape `labelname.bandcamp.com/music` for `https://<sub>.bandcamp.com/album/…`; subdomain = artist root. Map via JSON-LD `byArtist` or normalize-and-match. (Dais: 53/83 gaps filled.)
-2. **MusicBrainz url-rels** — `inc=url-rels`; **skip ambiguous short names** (DIY, Coil, Prurient, Iceage, Link, RAC…).
-3. Manual subdomain checks for hub misses (`littleannieanxiety.bandcamp.com`, `youmusic.bandcamp.com`).
+2. Manual subdomain checks for hub misses (`littleannieanxiety.bandcamp.com`, `youmusic.bandcamp.com`).
 
 Collection pages rarely expose artist socials — don't bother scraping them.
+
+**Never call the MusicBrainz API** (owner, 2026-12-23), and don't run `sweep-link-suggestions`, which does. The project reads a downloaded copy instead; its own commands (`propose-musicbrainz-ids`, `apply-musicbrainz-ids`) write only what the owner has seen. If a link can only come from there, list the artist for that work.
+
+**Skip ambiguous short names** (DIY, Coil, Prurient, Iceage, Link, RAC…) wherever you search, unless a second signal settles it.
 
 ## Verify before applying
 

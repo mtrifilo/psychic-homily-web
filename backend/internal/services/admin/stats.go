@@ -203,6 +203,9 @@ func mapActionToEventType(action string) string {
 	mapping := map[string]string{
 		"approve_show":               "show_approved",
 		"reject_show":                "show_rejected",
+		"unpublish_show":             "show_unpublished",
+		"make_show_private":          "show_made_private",
+		"publish_show":               "show_published",
 		"verify_venue":               "venue_verified",
 		"create_artist":              "artist_created",
 		"edit_artist":                "artist_edited",
@@ -255,6 +258,9 @@ func buildDescription(action, entityType string, entityID uint) string {
 	actionDescriptions := map[string]string{
 		"approve_show":               "Show #%d was approved",
 		"reject_show":                "Show #%d was rejected",
+		"unpublish_show":             "Show #%d was unpublished",
+		"make_show_private":          "Show #%d was made private",
+		"publish_show":               "Show #%d was published",
 		"verify_venue":               "Venue #%d was verified",
 		"create_artist":              "Artist #%d was created",
 		"edit_artist":                "Artist #%d was edited",

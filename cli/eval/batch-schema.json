@@ -243,7 +243,7 @@
               "name": { "type": "string", "minLength": 1 },
               "text_only": {
                 "type": "boolean",
-                "description": "True for a non-music person on the lineup (a comedian, a speaker) that the source lists as such. The act is listed by name as text: no artist is looked up or created, so it must NOT also be a top-level artist item. Omit for every music act."
+                "description": "True for a non-music person on the lineup (a comedian, a speaker) that the source lists as such, and for a superjam, a talk or a film. The act is listed by name as text: no artist is looked up or created, so it must NOT also be a top-level artist item. Omit for every other music act."
               },
               "act_kind": {
                 "type": "string",

@@ -549,6 +549,31 @@ describe('ChartDrilldownPage', () => {
     expect(mockSetScene).toHaveBeenCalledWith('46060')
   })
 
+  it('lists scenes with show counts and drops the page when one is picked', async () => {
+    const user = userEvent.setup()
+    render(<ChartDrilldownPage module="most-active-artists" />)
+
+    await user.click(
+      screen.getByRole('button', { name: 'Chart scene: Phoenix' })
+    )
+    await user.click(
+      await screen.findByRole('option', { name: 'Tucson, AZ 17 shows' })
+    )
+    expect(mockSetPage).toHaveBeenCalledWith(null)
+    expect(mockSetScene).toHaveBeenCalledWith('46060')
+  })
+
+  it('clears the scene param through All scenes', async () => {
+    const user = userEvent.setup()
+    render(<ChartDrilldownPage module="most-active-artists" />)
+
+    await user.click(
+      screen.getByRole('button', { name: 'Chart scene: Phoenix' })
+    )
+    await user.click(await screen.findByRole('option', { name: 'All scenes' }))
+    expect(mockSetScene).toHaveBeenCalledWith(null)
+  })
+
   it('paginates the unranked most-anticipated fallback without repeating page one', () => {
     queryPage = 2
     payloads['most-anticipated'].mode = 'soonest_upcoming'

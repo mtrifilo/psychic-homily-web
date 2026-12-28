@@ -16,6 +16,7 @@ import {
   lineupInputProblem,
   lineupEntryBody,
   lineupEntryRef,
+  outsideDatesWarning,
   textOnlyLabel,
 } from "../lib/festivalLineup";
 import { actMark, carryActMarks, planActMarks, storedSourceKept, type ActEntry, type CancelledDay } from "../lib/festivalCancellations";
@@ -433,6 +434,9 @@ export async function linkArtistsToFestival(
         actMark(row.artist_name, null, row.cancelled_source_url),
     );
   }
+
+  const dayWarning = outsideDatesWarning(festival, artists);
+  if (dayWarning) display.warn(dayWarning);
 
   if (festival.lineup_order === "set_time") {
     const placedByApi = resolutions
