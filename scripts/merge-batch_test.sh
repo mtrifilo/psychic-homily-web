@@ -295,12 +295,17 @@ for draft in 11 12; do
   fi
 done
 
-begin "a PR stacked on one from a fork is left out"
+begin "a PR from a fork is pointed out but cannot hold up a batch"
 make_pr 11
 make_pr 12 f12.txt x b11
 edit_pr 11 '.isCrossRepository=true'
 run --dry-run 12
-expect_output "#12 left out: it is stacked on open #11"
+expect_status 0
+expect_output "note: #12 shares commits with #11, which comes from a fork"
+edit_pr 11 '.headRefOid="0123456789012345678901234567890123456789"'
+run 12
+expect_status 0
+expect_in_main 12
 
 begin "an open PR whose head cannot be read stops the run"
 make_pr 11
@@ -520,6 +525,7 @@ make_pr 11
 OUTPUT="$(cd "$ROOT" && set +o pipefail && bash "$WORK/scripts/merge-batch.sh" 11 2>/dev/null | head -2; echo "exit ${PIPESTATUS[0]}")"
 expect_output "exit 0"
 expect_in_main 11
+[ "$(grep -c '^pr view 11 --json state --jq' "$GH_STATE/calls")" -eq 1 ] || fail "unsent text spoiled what was read after it"
 [ "$(git -C "$WORK" rev-parse main)" = "$(remote_main)" ] || fail "the main checkout was not brought up to date"
 
 begin "origin going away during the merge is neither a success nor a failure"

@@ -182,19 +182,19 @@ require_green_main
 BASE="$(git ls-remote origin refs/heads/main | cut -f1)"
 [ -n "$BASE" ] || die "could not read main from origin"
 
-# Open PRs, one "number<TAB>head" per line, with their heads fetched; those from
-# forks too, since a PR can be stacked on one. FETCH_HEAD is left alone: other
-# sessions share it.
-OPEN_PRS="$(gh pr list --state open --limit 1000 --json number,headRefOid \
-  --jq '.[]|"\(.number)\t\(.headRefOid)"')"
+# Open PRs, one "number<TAB>head<TAB>from a fork" per line, with their heads
+# fetched. FETCH_HEAD is left alone: other sessions share it. Anyone can open a PR
+# from a fork, so one may cause a note but never hold up a batch.
+OPEN_PRS="$(gh pr list --state open --limit 1000 --json number,headRefOid,isCrossRepository \
+  --jq '.[]|"\(.number)\t\(.headRefOid)\t\(.isCrossRepository)"')"
 REFS=(refs/heads/main)
 while IFS=$'\t' read -r number _; do
   [ -z "$number" ] || REFS+=("refs/pull/$number/head")
 done <<<"$OPEN_PRS"
 git fetch -q --no-write-fetch-head origin "${REFS[@]}"
 # Without its head, a PR could not be recognised as another one's parent.
-while IFS=$'\t' read -r number head; do
-  [ -z "$number" ] || git cat-file -e "$head^{commit}" 2>/dev/null \
+while IFS=$'\t' read -r number head fork; do
+  [ -z "$number" ] || [ "$fork" = true ] || git cat-file -e "$head^{commit}" 2>/dev/null \
     || die "#$number got new commits while it was read, run it again"
 done <<<"$OPEN_PRS"
 
@@ -208,12 +208,16 @@ HEADS=()
 # the one opened first. A pair can have several merge bases, once both have
 # merged main, and any of them can be the shared commit.
 parent_outside_batch() {
-  local number head bases shared
-  while IFS=$'\t' read -r number head; do
+  local number head fork bases shared
+  while IFS=$'\t' read -r number head fork; do
     if [ -z "$number" ] || [ "$number" = "$1" ]; then continue; fi
     bases="$(git merge-base --all "$2" "$head" 2>/dev/null)" || continue
     while IFS= read -r shared; do
       if git merge-base --is-ancestor "$shared" "$TIP" || [ "$shared" = "$2" ]; then continue; fi
+      if [ "$fork" = true ]; then
+        echo "note: #$1 shares commits with #$number, which comes from a fork; if #$1 is built on it, stop this run" >&2
+        continue 2
+      fi
       if [ "$shared" = "$head" ] || [ "$number" -lt "$1" ]; then echo "$number"; return 0; fi
       echo "note: #$1 and the later #$number share commits; if #$1 is built on #$number, stop this run" >&2
     done <<<"$bases"
@@ -303,7 +307,7 @@ cleanup() {
   git push -q origin --delete "refs/heads/$BRANCH" 2>/dev/null || true
 }
 trap cleanup EXIT
-trap 'exit 1' HUP INT TERM PIPE
+trap 'exit 1' HUP INT TERM
 
 git push -q origin "$TIP:refs/heads/$BRANCH"
 
