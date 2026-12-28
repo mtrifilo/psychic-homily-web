@@ -30,9 +30,11 @@ The `--out` folder holds `facts.json`, the screenshots and any videos. `facts.js
 - `steps`: every step with `pass`, `fail` or `skipped` and a detail; `invariants`: the checks every run gets;
 - `screenshots`, `addressesMasked` (how many address boxes the in-page mask drew), `video`, `error`.
 
-Read every screenshot before relying on it: confirm it shows what its name says.
+`facts.json` is rewritten after every run (`"finished": false` until the end), so a run that was killed still leaves a record. `shoot` names the runs of each path `p1-<slug>`, `p2-<slug>` in the order given, and the driver refuses to overwrite a screenshot.
 
 ## What `post-merge` does, in order
+
+The entries, the path rule and `stage-seed` are read from the checkout it runs in. It and `promote-gate` recognise a batch by its history, not by its branch name: the first commit on the merged branch's own line is a `Merge pull request #N` merge (`broughtInBy` in `frontend/stage-verify/repo.ts`). A pull request that has main or a stacked pull request merged into it is still one pull request.
 
 1. Reads the pull request with `gh` (it must be merged), fetches main, refuses unless this checkout contains the merge commit, and diffs the pull request's own merge commit against its first parent, so for a pull request merged in a batch only its own paths count. With no user-facing path it says so and exits 0: no check is needed.
 2. Picks the entries that cover the user-facing paths, and lists the paths none covers. When no entry covers any of them it stops with exit 1 and writes no comment: check the change by hand with `shoot` or `steps`, write the comment yourself under the heading ([SKILL.md](../SKILL.md#after-a-user-facing-merge)), and add an entry that covers it.
@@ -40,7 +42,7 @@ Read every screenshot before relying on it: confirm it shows what its name says.
 4. Takes a lock on the seed instance (a second `post-merge` on the same instance refuses until the first ends), then seeds each scenario those entries need with `stage-seed <scenario> --instance <instance> --confirm` (default `--instance a`, which re-seeds the standing instance for today), and passes each confirmed result line to the entries that need it.
 5. Runs each entry, in its own process, as all its roles (light and dark, 1440 and 390, transitions, refusals) into `<out>/entries/<name>/`. An entry that has not finished after 12 minutes is stopped (SIGTERM, so it records its partial facts and closes its browser; SIGKILL only if it is still running 20 s later) and recorded as failed with the runs it finished, and the next one runs.
 6. Cleans the instance afterwards when it is not `a` (unless `--keep-seed`), also when the command is interrupted with SIGINT or SIGTERM.
-7. Copies the facts files and the screenshots of runs that passed into `<out>/publish/` (names `<entry, dots as dashes>--<file>`, for example `venues-alert-arrival--visitor-checks-light-1440-new-tags.png`); a failed run's screenshots stay in `<out>/entries/` only, since a failed check may have stopped on a page it exists to rule out. It writes `<out>/comment.md`, prints the comment, and prints the two commands below. It publishes nothing and posts nothing. If any facts file shows a location other than the test one (the `publish-check` rule), it stops instead: it deletes `<out>/publish/`, writes no comment and exits 1; publish nothing from that folder.
+7. Copies the facts files and the screenshots of runs that passed into `<out>/publish/` (names `<entry, dots as dashes>--<file>`, for example `venues-alert-arrival--visitor-checks-light-1440-new-tags.png`); a failed run's screenshots stay in `<out>/entries/` only, since a failed check may have stopped on a page it exists to rule out. It writes `<out>/comment.md`, prints the comment, and prints the commands to publish and post it. It publishes nothing and posts nothing. If any facts file shows a location other than the test one (the `publish-check` rule), it stops instead: it deletes `<out>/publish/`, writes no comment and exits 1; publish nothing from that folder.
 
 ## Local stacks
 

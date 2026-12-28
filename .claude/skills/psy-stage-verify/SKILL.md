@@ -17,7 +17,7 @@ One driver, `frontend/stage-verify/`, run by Bun with the repo's Playwright. Sta
 
 ## When
 
-- **After every user-facing merge** (owner, 2026-12-06), once stage serves it: as visitor and as signed-in user, with screenshots and findings on the pull request.
+- **After every user-facing merge** (owner, 2026-12-06), once stage serves it: as visitor, as signed-in user and as any other role that sees it, with screenshots and findings on the pull request.
 - Before you say that a signed-in or admin page works on stage. Unit tests and a local stack don't prove it.
 - When a feature has navigation state (a fragment, a list that opens, scroll): run arrive, leave, Back, arrive again.
 
@@ -65,6 +65,8 @@ bun stage-verify/cli.ts publish-check /abs/ev-4              # before publishing
 - `--deadline-s` (540) ends the whole command. For a large matrix raise it and run in the background; what didn't run is recorded as skipped.
 - `--pace-ms` (1500) is the gap between page loads. Don't lower it: stage answers bursts with 429.
 
+The driver ignores `DEBUG`, `DEBUG_FILE` and `PWDEBUG`, because Playwright's logs would print the sign-in link and cookies. Don't work around it.
+
 **Exit:** `0` all passed. `1` a check failed, or the deadline passed. `2` nothing could be checked: a refusal, a failed sign-in, or a Vercel firewall challenge. `3` the driver crashed. The last line of output names the evidence folder.
 
 **A firewall challenge** (`429` with `x-vercel-mitigated: challenge`): report it to the owner with the facts file. Don't retry, change the user agent, imitate a browser or touch the firewall.
@@ -86,8 +88,10 @@ It picks the entries that cover the changed paths, runs them, and writes `<out>/
 
 Exit: `0` every entry passed and every changed user-facing path is covered; `1` an entry failed or did not run, the evidence shows a location other than the test one, a changed user-facing path has no entry (PARTIAL), or no entry covers the change; `2` nothing could be checked (refused, a CLI failing, or stage never served the merge).
 
-- **No entry covers the change** (it writes no comment then): check by hand with `shoot` or `steps` as each role that sees it, write the comment yourself in the form below, and add an entry that covers it, in the same or a follow-up PR.
+- **No entry covers any of the change** (exit 1 and no `comment.md`): it stopped before it waited for stage, so first confirm that stage serves the merge, or the batch's merge, on each side that changed ([how](references/driver-behaviour.md#what-post-merge-does-in-order), step 3). Then check by hand with `shoot` or `steps` as each role that sees it, write the comment yourself in the form below, and add an entry that covers it, in the same or a follow-up PR.
 - **Stage never served the merge:** nothing was seeded or run. Read the log's last `stage:` line and the deployment's build log.
+- **The evidence shows another location than Tucson** (it says STOPPED and there is no `publish/`): publish nothing from that folder.
+- **Evidence from your own checks:** copy each folder's screenshots and its `facts.json` into `<out>/publish/` under one prefix per folder (`<prefix>--<file>`), run `publish-check` on `<out>/publish/`, and publish it all on the one release named in step 3, also when there was no `comment.md`.
 
 Then, by hand, in this order:
 1. Read every PNG in `<out>/publish/` and run the checks under [Redaction](#redaction-what-must-never-be-published) on that folder. Write down what you saw that the checks do not say (a layout fault, a wrong word). Read a failed run's screenshots in `<out>/entries/` too, and say in the comment what failed.
@@ -125,7 +129,7 @@ Embed `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>` URLs on
 
 ## The test accounts
 
-Four plus-addresses of the owner's mailbox: `user`, `user2` (a second ordinary person), `unverified` and `admin`. **Agents write on stage only through these accounts.** Refer to them by role or tag, never by address: not in a PR, ticket, comment, commit, file or screenshot. A sign-in link is a credential for 15 minutes: never print, paste or keep one.
+Four plus-addresses of the owner's mailbox: `user`, `user2` (a second ordinary person), `unverified` and `admin`. **Agents write on stage only through these accounts.** Clicking a control that sends mail is a write: do it only as one of them, and only when the check is about that mail. Refer to them by role or tag, never by address: not in a PR, ticket, comment, commit, file or screenshot. A sign-in link is a credential for 15 minutes: never print, paste or keep one.
 
 Read [references/accounts.md](references/accounts.md) before you create or verify an account, end sessions, mint a link by hand or read stage's email. Each has limits set by the owner.
 
