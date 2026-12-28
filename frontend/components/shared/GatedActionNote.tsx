@@ -1,11 +1,16 @@
 'use client'
 
-import type { ReactNode, RefObject } from 'react'
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import Link from 'next/link'
 import { AlertCircle } from 'lucide-react'
 import type { GatedActionNoteState } from '@/lib/hooks/common/useAuthGatedAction'
 import { cn } from '@/lib/utils'
-import { ControlNote, NOTE_ACTION_CLASS, useDismissNote } from './ControlNote'
+import {
+  ControlNote,
+  NOTE_ACTION_CLASS,
+  controlWithin,
+  useDismissNote,
+} from './ControlNote'
 
 // How long a "done" note stays up before it closes itself.
 const DONE_NOTE_MS = 6000
@@ -38,6 +43,19 @@ export function GatedActionNote({
   done,
   failed,
 }: GatedActionNoteProps) {
+  // A Try again that works removes the button that was pressed. Its focus is
+  // owed to the control, which can still be disabled by the request that just
+  // ended, so it is paid on the first commit that finds the control usable,
+  // and not at all once the viewer has put focus somewhere themselves.
+  const owesFocus = useRef(false)
+  useLayoutEffect(() => {
+    if (!owesFocus.current) return
+    const control = controlWithin((focusRef ?? anchorRef).current)
+    if (control === null || control.matches(':disabled')) return
+    owesFocus.current = false
+    if (document.activeElement === document.body) control.focus()
+  })
+
   if (note === null) return null
 
   if (note.status === 'done') {
@@ -66,6 +84,9 @@ export function GatedActionNote({
       align={align}
       onClose={note.close}
       tone="failure"
+      onFocusLost={() => {
+        owesFocus.current = true
+      }}
       testId="gated-action-failed"
     >
       <AlertCircle

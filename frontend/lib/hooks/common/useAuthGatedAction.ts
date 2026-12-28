@@ -9,6 +9,7 @@ import {
   type RefObject,
 } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
+import { bottomTabBarHeight } from '@/components/layout/nav/bottomTabBarHeight'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import {
   buildAuthHref,
@@ -79,6 +80,8 @@ export interface GatedReplay {
    * the one the viewer can see.
    */
   anchorRef?: RefObject<HTMLElement | null>
+  /** What the note hangs from, when that is not `anchorRef`. */
+  noteAnchorRef?: RefObject<HTMLElement | null>
 }
 
 /** What to tell a returning viewer about the action that was finished. */
@@ -137,18 +140,21 @@ export interface AuthGatedAction {
  *
  * ## Finishing the action on return
  *
- * The remembered action runs at most once: on the page it was pressed on, for
- * a viewer who is settled `authenticated`, within PENDING_ACTION_WINDOW_MS. It
- * runs for whichever account signed in, as a click would. Three facts hold
- * that up:
+ * The remembered action runs at most once: on the first arrival back from
+ * `/auth` at the page it was pressed on, for a viewer who is settled
+ * `authenticated`, within PENDING_ACTION_WINDOW_MS. It runs for whichever
+ * account signed in, as a click would. Four facts hold that up:
  *
  *   - It is claimed by `takePendingAction`, which removes it before `run` is
  *     called. A second effect run, a remount and a second control for the same
  *     entity all find nothing.
  *   - The claim is scheduled by an effect, and a page kept mounted but hidden
  *     after a navigation has no live effects, so it cannot claim anything.
- *   - A press by a signed-in viewer drops it. Once they act for themselves
- *     there is nothing left to finish.
+ *   - `<PendingActionTrip>` forgets it at any other page, and on the page
+ *     itself if the viewer comes back still signed out.
+ *   - A signed-in press on the SAME control drops it. A press on another
+ *     control leaves it: a viewer who came back to save a show and follows its
+ *     venue first still wants the show saved.
  */
 export function useAuthGatedAction(
   intent: AuthIntent,
@@ -178,17 +184,24 @@ export function useAuthGatedAction(
   // Set synchronously, because two clicks can land before a disabled Try again
   // paints.
   const isRunning = useRef(false)
+  // Counts the viewer's own presses here. An outcome that settles after one
+  // describes a state they have already changed.
+  const presses = useRef(0)
 
   const finish = async () => {
     if (isRunning.current) return
     isRunning.current = true
     const viewerId = user?.id
+    const pressesAtStart = presses.current
+    const isSuperseded = () => presses.current !== pressesAtStart
     try {
       const result = replay.isDone ? 'done' : await replay.run()
+      if (isSuperseded()) return
       setOutcome(
         result === 'shown' ? null : { status: 'done', attempt: 0, viewerId }
       )
     } catch {
+      if (isSuperseded()) return
       setOutcome(previous => ({
         status: 'failed',
         attempt: (previous?.attempt ?? 0) + 1,
@@ -204,7 +217,7 @@ export function useAuthGatedAction(
     const control = replay.anchorRef?.current ?? null
     if (control && !isDisplayed(control)) return
     if (!takePendingAction(reference)) return
-    if (control) bringIntoView(control)
+    if (control) makeRoomForNote(control, replay.noteAnchorRef?.current ?? control)
     void finish()
   })
   const isActionPending = useEffectEvent(() => hasPendingAction(reference))
@@ -253,6 +266,7 @@ export function useAuthGatedAction(
     }
 
     if (hasPendingAction(reference)) clearPendingAction()
+    presses.current += 1
     setOutcome(null)
     action()
   }
@@ -282,12 +296,21 @@ function isDisplayed(element: HTMLElement): boolean {
 }
 
 /**
- * Scrolls to a control that is outside the viewport. Signing in lands the
- * viewer at the top of the page, and an outcome shown beside a control further
- * down would go unseen.
+ * Room for the tallest note under its anchor, with slack for a row that opens
+ * beneath the control once the action is done (the alert choices after a
+ * follow).
  */
-function bringIntoView(element: HTMLElement): void {
-  const { top, bottom } = element.getBoundingClientRect()
-  if (top >= 0 && bottom <= window.innerHeight) return
-  element.scrollIntoView({ block: 'center' })
+const NOTE_ROOM_PX = 160
+
+/**
+ * Scrolls so that the control is in view with room for its note below. Signing
+ * in lands the viewer at the top of the page, so an outcome further down would
+ * go unseen, and a note with no room below is drawn above, over other content.
+ */
+function makeRoomForNote(control: HTMLElement, noteAnchor: HTMLElement): void {
+  const { top } = control.getBoundingClientRect()
+  const { bottom } = noteAnchor.getBoundingClientRect()
+  const usableHeight = window.innerHeight - bottomTabBarHeight()
+  if (top >= 0 && bottom + NOTE_ROOM_PX <= usableHeight) return
+  control.scrollIntoView({ block: 'center' })
 }

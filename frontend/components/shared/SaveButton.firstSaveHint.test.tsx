@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient } from '@tanstack/react-query'
 import { createWrapperWithClient } from '@/test/utils'
+import { followPendingAction } from '@/lib/hooks/common/pendingGatedAction'
 import { queryKeys } from '@/lib/queryClient'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { SaveButton } from './SaveButton'
@@ -664,6 +665,7 @@ describe('a save finished for a viewer coming back from sign-up', () => {
     const { unmount } = renderSave(client)
     await userEvent.click(screen.getByRole('button', { name: /^Sign in to save/ }))
     unmount()
+    followPendingAction('/auth', authStatus)
     authStatus = 'authenticated'
     renderSave(client)
   }

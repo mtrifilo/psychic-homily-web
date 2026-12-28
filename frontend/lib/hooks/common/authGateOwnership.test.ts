@@ -51,7 +51,15 @@ import { join, relative, sep } from 'node:path'
  *   - `recordPendingAction` and `takePendingAction`: `pendingGatedAction.ts`
  *     and `useAuthGatedAction`
  *   - `clearPendingAction`: those two and `useAuth.ts`, where a session ends
+ *   - `followPendingAction`, which forgets an abandoned one:
+ *     `pendingGatedAction.ts` and `PendingActionTrip`, which the root layout's
+ *     providers mount once
  *   - the storage key spelled out: `pendingGatedAction.ts`
+ *
+ * What became of it reaches the viewer only through the hook's `note`, and a
+ * control that ignores it hides a refusal without anything failing. So every
+ * file that calls the hook is listed below by how it tells them, and is
+ * covered, control by control, in `gatedActionReplay.test.tsx`.
  *
  * Every file outside the owners that names a sign-in href (a builder, a hook's
  * href, `AUTH_PATH` or `SIGN_IN_HREF` as an `href`) also names
@@ -115,11 +123,10 @@ const AUTH_HREF_COMPOSERS = new Set(
 // Prose is not code. Both halves of this contract are described in doc
 // comments that quote the very spellings under test, and a scan that counted
 // those would be a scan nobody could keep green. The `:` guard keeps a `//`
-// inside a URL literal from swallowing the rest of its line.
+// inside a URL literal from swallowing the rest of its line. One pass over both
+// kinds, so a `/*` inside a line comment does not open a block.
 function stripComments(source: string): string {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^|[^:])\/\/.*$/gm, '$1')
+  return source.replace(/\/\*[\s\S]*?\*\/|(^|[^:])\/\/.*$/gm, '$1')
 }
 
 function sourceFiles(dir: string): string[] {
@@ -171,6 +178,24 @@ const GATED_INTENT_SETTERS = [
 const SIGNUP_TAB_SETTERS = [
   'features/home/components/HomeHero.tsx',
   'lib/auth-href.ts',
+].map(p => p.split('/').join(sep))
+
+// Controls that render the hook's `note` with `<GatedActionNote>`.
+const CONTROLS_WITH_NOTE = [
+  'components/shared/FollowButton.tsx',
+  'components/shared/ReleaseSaveButton.tsx',
+  'components/shared/SaveButton.tsx',
+  'features/collections/components/CollectionDetail.tsx',
+  'features/notifications/components/NotifyMeButton.tsx',
+  'features/profile/components/UserFollowButton.tsx',
+  'features/scenes/components/VenuePanel.tsx',
+].map(p => p.split('/').join(sep))
+
+// Controls whose action opens a dialog or a list. Opening it is the outcome,
+// and it cannot be refused, so there is nothing for a note to say.
+const CONTROLS_THAT_OPEN = [
+  'components/shared/AddToCollectionButton.tsx',
+  'features/shows/components/ReportShowButton.tsx',
 ].map(p => p.split('/').join(sep))
 
 describe('auth gate ownership', () => {
@@ -258,5 +283,39 @@ describe('auth gate ownership', () => {
       ...mechanism,
     ])
     expect(filesMatching(/ph-pending-gated-action/)).toEqual([mechanism[0]])
+    expect(filesMatching(/\bfollowPendingAction\b/)).toEqual([
+      ['components', 'layout', 'PendingActionTrip.tsx'].join(sep),
+      mechanism[0],
+    ])
+    expect(filesMatching(/<PendingActionTrip\b/)).toEqual([
+      ['components', 'layout', 'providers.tsx'].join(sep),
+    ])
+  })
+
+  it('covers every control that uses the hook, and shows each one its outcome', () => {
+    const callers = filesMatching(/\buseAuthGatedAction\(/).filter(
+      rel => !OWNERS.has(rel)
+    )
+    expect(callers).toEqual([...CONTROLS_WITH_NOTE, ...CONTROLS_THAT_OPEN].sort())
+
+    const withoutNote = callers.filter(
+      rel =>
+        !SOURCES.some(
+          s =>
+            s.rel === rel &&
+            /<GatedActionNote\b/.test(s.code) &&
+            /\bnote\b[^=]*\}\s*=\s*useAuthGatedAction\(/.test(s.code)
+        )
+    )
+    expect(withoutNote).toEqual(CONTROLS_THAT_OPEN)
+
+    const replayTest = readFileSync(
+      join(ROOT, 'components', 'shared', 'gatedActionReplay.test.tsx'),
+      'utf8'
+    )
+    const uncovered = callers.filter(
+      rel => !replayTest.includes(`<${rel.split(sep).at(-1)!.replace('.tsx', '')}`)
+    )
+    expect(uncovered).toEqual([])
   })
 })

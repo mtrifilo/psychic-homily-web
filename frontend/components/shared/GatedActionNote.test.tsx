@@ -7,11 +7,20 @@ import { GatedActionNote } from './GatedActionNote'
 const close = vi.fn()
 const retry = vi.fn()
 
-function Harness({ note }: { note: Partial<GatedActionNoteState> | null }) {
+function Harness({
+  note,
+  disabled,
+}: {
+  note: Partial<GatedActionNoteState> | null
+  disabled?: boolean
+}) {
   const anchorRef = useRef<HTMLButtonElement>(null)
   return (
     <>
-      <button ref={anchorRef}>Follow</button>
+      <button ref={anchorRef} disabled={disabled}>
+        Follow
+      </button>
+      <input aria-label="Search" />
       <GatedActionNote
         note={
           note && {
@@ -57,6 +66,30 @@ describe('GatedActionNote', () => {
     expect(close).toHaveBeenCalledTimes(1)
   })
 
+  it('does not close when the pointer leaves while focus is still inside', () => {
+    render(<Harness note={{}} />)
+    const note = screen.getByTestId('gated-action-done')
+    fireEvent.pointerEnter(note)
+    act(() => screen.getByLabelText('Dismiss').focus())
+    fireEvent.pointerLeave(note)
+    act(() => vi.advanceTimersByTime(60_000))
+    expect(close).not.toHaveBeenCalled()
+
+    act(() => screen.getByLabelText('Dismiss').blur())
+    act(() => vi.advanceTimersByTime(6000))
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not close when focus leaves while the pointer is still inside', () => {
+    render(<Harness note={{}} />)
+    const note = screen.getByTestId('gated-action-done')
+    act(() => screen.getByLabelText('Dismiss').focus())
+    fireEvent.pointerEnter(note)
+    act(() => screen.getByLabelText('Dismiss').blur())
+    act(() => vi.advanceTimersByTime(60_000))
+    expect(close).not.toHaveBeenCalled()
+  })
+
   it('keeps a refusal up until it is closed', () => {
     render(<Harness note={{ status: 'failed', attempt: 1 }} />)
     act(() => vi.advanceTimersByTime(600_000))
@@ -86,6 +119,25 @@ describe('GatedActionNote', () => {
     expect(retry).toHaveBeenCalledTimes(1)
     expect(again).toHaveFocus()
     expect(again).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('moves focus to the control when Try again works, once it can take it', () => {
+    const { rerender } = render(<Harness note={{ status: 'failed', attempt: 1 }} />)
+    act(() => screen.getByText('Try again').focus())
+    rerender(<Harness note={{ status: 'done' }} disabled />)
+    expect(document.body).toHaveFocus()
+
+    rerender(<Harness note={{ status: 'done' }} />)
+    expect(screen.getByText('Follow')).toHaveFocus()
+  })
+
+  it('leaves focus where the viewer has put it since', () => {
+    const { rerender } = render(<Harness note={{ status: 'failed', attempt: 1 }} />)
+    act(() => screen.getByText('Try again').focus())
+    rerender(<Harness note={{ status: 'done' }} disabled />)
+    act(() => screen.getByLabelText('Search').focus())
+    rerender(<Harness note={{ status: 'done' }} />)
+    expect(screen.getByLabelText('Search')).toHaveFocus()
   })
 
   it('announces a repeated refusal as a new message', () => {

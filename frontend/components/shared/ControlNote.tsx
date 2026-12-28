@@ -5,7 +5,9 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
+  useRef,
   type ReactNode,
   type RefObject,
 } from 'react'
@@ -55,12 +57,26 @@ interface ControlNoteProps {
   /** `failure` is announced at once and drawn in the destructive border. */
   tone?: 'default' | 'failure'
   /**
-   * Close by itself after this long. The wait starts over when the pointer or
-   * focus leaves the note, so it never closes under someone using it.
+   * Close by itself after this long. The wait starts over once neither the
+   * pointer nor focus is in the note, so it never closes under someone using
+   * it.
    */
   closeAfterMs?: number
+  /**
+   * Called as the note is removed by something other than its own dismiss
+   * while focus is inside it, which drops the focus to `<body>`.
+   */
+  onFocusLost?: () => void
   testId: string
   children: ReactNode
+}
+
+/** The control `focusRef` names: itself if a button or link, else its first. */
+export function controlWithin(
+  element: HTMLElement | null
+): HTMLElement | null {
+  if (element === null || element.matches('button, a')) return element
+  return element.querySelector<HTMLElement>('button, a')
 }
 
 /**
@@ -80,6 +96,7 @@ export function ControlNote({
   focusRef = anchorRef,
   tone = 'default',
   closeAfterMs,
+  onFocusLost,
   testId,
   children,
 }: ControlNoteProps) {
@@ -120,14 +137,18 @@ export function ControlNote({
     onClose()
     // The focused control is about to unmount; without this the keyboard
     // user's place in the page drops to <body>.
-    if (focusWasInside) {
-      const target = focusRef.current
-      const control = target?.matches('button, a')
-        ? target
-        : target?.querySelector<HTMLElement>('button, a')
-      control?.focus()
-    }
+    if (focusWasInside) controlWithin(focusRef.current)?.focus()
   }, [focusRef, onClose, noteRef])
+
+  // A layout effect's cleanup runs before the element leaves the document, so
+  // it can still tell where the focus was.
+  const reportFocusLost = useEffectEvent(() => onFocusLost?.())
+  useLayoutEffect(() => {
+    const note = noteRef.current
+    return () => {
+      if (note?.contains(document.activeElement)) reportFocusLost()
+    }
+  }, [noteRef])
 
   // Bubble phase on purpose: a Radix menu or popover handles its Escape in the
   // capture phase and marks it defaultPrevented, so an Escape that closed one
@@ -141,9 +162,12 @@ export function ControlNote({
   }, [dismiss])
 
   const { schedule, cancel } = useDismissTimer(dismiss, closeAfterMs ?? 0)
+  const isPointerInside = useRef(false)
   const startClosing = useCallback(() => {
-    if (closeAfterMs !== undefined) schedule()
-  }, [closeAfterMs, schedule])
+    if (closeAfterMs === undefined || isPointerInside.current) return
+    if (noteRef.current?.contains(document.activeElement)) return
+    schedule()
+  }, [closeAfterMs, schedule, noteRef])
   useEffect(() => {
     startClosing()
     return cancel
@@ -155,8 +179,14 @@ export function ControlNote({
       role={tone === 'failure' ? 'alert' : 'status'}
       data-testid={testId}
       data-placement={placement}
-      onPointerEnter={cancel}
-      onPointerLeave={startClosing}
+      onPointerEnter={() => {
+        isPointerInside.current = true
+        cancel()
+      }}
+      onPointerLeave={() => {
+        isPointerInside.current = false
+        startClosing()
+      }}
       onFocus={cancel}
       onBlur={startClosing}
       style={{

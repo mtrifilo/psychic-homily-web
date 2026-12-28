@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  PENDING_ACTION_WINDOW_MS,
   clearPendingAction,
+  followPendingAction,
   hasPendingAction,
   recordPendingAction,
   takePendingAction,
@@ -14,6 +14,12 @@ const SAVE: GatedActionReference = {
   entityType: 'show',
   entityId: 7,
   path: '/shows/quiet-meridian',
+}
+
+/** Records a press and carries it to `/auth`. */
+function pressAndLeave(action = SAVE) {
+  recordPendingAction(action)
+  followPendingAction('/auth', 'anonymous')
 }
 
 function store(value: unknown) {
@@ -33,7 +39,7 @@ describe('pendingGatedAction', () => {
     vi.restoreAllMocks()
   })
 
-  it('stores the verb, the entity, the path and the time, and nothing else', () => {
+  it('stores the verb, the entity, the path, the time and the trip, and nothing else', () => {
     recordPendingAction(SAVE)
     expect(JSON.parse(window.sessionStorage.getItem(KEY)!)).toEqual({
       verb: 'save',
@@ -41,11 +47,12 @@ describe('pendingGatedAction', () => {
       entityId: '7',
       path: '/shows/quiet-meridian',
       at: Date.now(),
+      reachedAuth: false,
     })
   })
 
   it('is taken once, and is out of storage by the time it is', () => {
-    recordPendingAction(SAVE)
+    pressAndLeave()
     expect(takePendingAction(SAVE)).toBe(true)
     expect(window.sessionStorage.getItem(KEY)).toBeNull()
     expect(takePendingAction(SAVE)).toBe(false)
@@ -57,21 +64,21 @@ describe('pendingGatedAction', () => {
     ['another entity', { entityId: 8 }],
     ['another page', { path: '/shows' }],
   ] as const)('leaves the entry for its own control when asked for %s', (_, other) => {
-    recordPendingAction(SAVE)
+    pressAndLeave()
     expect(takePendingAction({ ...SAVE, ...other })).toBe(false)
     expect(hasPendingAction(SAVE)).toBe(true)
   })
 
   it('keeps only the last press', () => {
     recordPendingAction(SAVE)
-    recordPendingAction({ ...SAVE, entityId: 8 })
+    pressAndLeave({ ...SAVE, entityId: 8 })
     expect(takePendingAction(SAVE)).toBe(false)
     expect(takePendingAction({ ...SAVE, entityId: 8 })).toBe(true)
   })
 
-  it('expires at the end of the window and is removed', () => {
-    recordPendingAction(SAVE)
-    vi.advanceTimersByTime(PENDING_ACTION_WINDOW_MS - 1)
+  it('expires after 15 minutes and is removed', () => {
+    pressAndLeave()
+    vi.advanceTimersByTime(15 * 60 * 1000 - 1)
     expect(hasPendingAction(SAVE)).toBe(true)
     vi.advanceTimersByTime(1)
     expect(hasPendingAction(SAVE)).toBe(false)
@@ -85,20 +92,21 @@ describe('pendingGatedAction', () => {
     ['a verb no control has', { verb: 'delete' }],
     ['an object for the entity', { entityId: { id: 7 } }],
     ['no time', { at: undefined }],
+    ['a trip that is not a boolean', { reachedAuth: 'yes' }],
     ['a time that is not a number', { at: '0' }],
     ['a time in the future', { at: 8.64e15 }],
   ])('refuses and removes an edited entry: %s', (_, edit) => {
     store(
       typeof edit === 'string'
         ? edit
-        : { ...SAVE, entityId: '7', at: Date.now(), ...edit }
+        : { ...SAVE, entityId: '7', at: Date.now(), reachedAuth: true, ...edit }
     )
     expect(takePendingAction(SAVE)).toBe(false)
     expect(window.sessionStorage.getItem(KEY)).toBeNull()
   })
 
   it('does not hand out an entry it could not remove', () => {
-    recordPendingAction(SAVE)
+    pressAndLeave()
     vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
       throw new Error('denied')
     })
@@ -115,5 +123,61 @@ describe('pendingGatedAction', () => {
     })
     expect(() => recordPendingAction(SAVE)).not.toThrow()
     expect(takePendingAction(SAVE)).toBe(false)
+  })
+})
+
+describe('the trip a pending action belongs to', () => {
+  const isStored = () => window.sessionStorage.getItem(KEY) !== null
+
+  beforeEach(() => window.sessionStorage.clear())
+
+  it('is not handed out before the viewer has been to sign in', () => {
+    recordPendingAction(SAVE)
+    expect(takePendingAction(SAVE)).toBe(false)
+    followPendingAction('/auth', 'anonymous')
+    expect(takePendingAction(SAVE)).toBe(true)
+  })
+
+  it('lasts through every step under /auth, and the return', () => {
+    pressAndLeave()
+    followPendingAction('/auth/complete', 'pending')
+    followPendingAction('/auth/complete', 'anonymous')
+    followPendingAction('/auth', 'authenticated')
+    followPendingAction(SAVE.path, 'pending')
+    followPendingAction(SAVE.path, 'authenticated')
+    expect(takePendingAction(SAVE)).toBe(true)
+  })
+
+  it('ends at the page itself for a viewer who comes back signed out', () => {
+    pressAndLeave()
+    followPendingAction(SAVE.path, 'pending')
+    expect(isStored()).toBe(true)
+    followPendingAction(SAVE.path, 'anonymous')
+    expect(isStored()).toBe(false)
+  })
+
+  it.each(['anonymous', 'authenticated'] as const)(
+    'ends at any other page for an %s viewer',
+    authStatus => {
+      pressAndLeave()
+      followPendingAction('/terms', authStatus)
+      expect(isStored()).toBe(false)
+    }
+  )
+
+  // A click made before hydration is replayed as its control hydrates, before
+  // the root layout's first effect.
+  it('has not ended while the press is still on its way to /auth', () => {
+    recordPendingAction(SAVE)
+    followPendingAction(SAVE.path, 'anonymous')
+    expect(isStored()).toBe(true)
+    followPendingAction('/shows', 'anonymous')
+    expect(isStored()).toBe(false)
+  })
+
+  it('ends for a viewer who was signed in without it', () => {
+    recordPendingAction(SAVE)
+    followPendingAction(SAVE.path, 'authenticated')
+    expect(isStored()).toBe(false)
   })
 })

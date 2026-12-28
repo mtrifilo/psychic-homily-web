@@ -11,10 +11,12 @@ import type { VenueWithShowCount } from '@/features/venues/types'
 // coming back signed in. The controls and their data hooks are real; only the
 // network, the viewer and the router are stood in for.
 
+const PAGE = '/shows/quiet-meridian'
+let pathname = PAGE
 const push = vi.fn()
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push, replace: vi.fn(), prefetch: vi.fn() }),
-  usePathname: () => '/shows/quiet-meridian',
+  usePathname: () => pathname,
 }))
 vi.mock('next/link', () => import('@/test/mocks/nextLink'))
 
@@ -47,6 +49,7 @@ vi.mock('@/features/collections/components/CreateCollectionDrawer', () => ({
   useCreateCollectionDrawer: () => ({ openCreateDrawer: vi.fn() }),
 }))
 
+import { PendingActionTrip } from '@/components/layout/PendingActionTrip'
 import { SaveButton } from './SaveButton'
 import { ReleaseSaveButton } from './ReleaseSaveButton'
 import { FollowButton } from './FollowButton'
@@ -257,18 +260,33 @@ function pathOf(url: string): string {
   return new URL(url, 'http://site.test').pathname.replace(/^\/api(?=\/)/, '')
 }
 
+/** Settles on a page, under the root layout that every page shares. */
+function visit(path: string, status: AuthStatus, page: ReactElement | null) {
+  pathname = path
+  authStatus = status
+  return render(
+    <>
+      <PendingActionTrip />
+      {page}
+    </>,
+    { wrapper: createWrapper() }
+  )
+}
+
+/** Presses the control signed out. Returns the walk to `/auth`. */
 async function pressSignedOut(control: Pick<GatedControl, 'element' | 'press'>) {
-  authStatus = 'anonymous'
-  const { unmount } = render(control.element, { wrapper: createWrapper() })
+  const { unmount } = visit(PAGE, 'anonymous', control.element)
   await waitFor(() => expect(control.press()).toBeEnabled())
   await userEvent.click(control.press())
-  return unmount
+  return () => {
+    unmount()
+    visit('/auth', 'anonymous', null).unmount()
+  }
 }
 
 async function comeBackSignedIn(control: Pick<GatedControl, 'element'>) {
   apiRequest.mockClear()
-  authStatus = 'authenticated'
-  const rendered = render(control.element, { wrapper: createWrapper() })
+  const rendered = visit(PAGE, 'authenticated', control.element)
   await act(async () => {})
   return rendered
 }
@@ -333,12 +351,36 @@ describe.each(CONTROLS)('$name', control => {
     expect(writes()).toEqual([control.write])
 
     refusal = null
+    const pressable = control.press()
     await userEvent.click(within(note).getByRole('button', { name: 'Try again' }))
     expect(await screen.findByTestId('gated-action-done')).toHaveTextContent(
       control.done
     )
     expect(writes()).toEqual([control.write, control.write])
+    // The Try again that had focus is gone; the keyboard's place is not.
+    await waitFor(() => expect(pressable).toHaveFocus())
   })
+})
+
+describe('a press that was given up', () => {
+  const control = CONTROLS[0]
+
+  it.each([
+    ['came back signed out', PAGE, 'anonymous'],
+    ['went elsewhere signed out', '/shows', 'anonymous'],
+    ['signed in and landed elsewhere', '/library', 'authenticated'],
+  ] as const)(
+    'is not finished by a later sign-in for a viewer who %s',
+    async (_, path, status) => {
+      ;(await pressSignedOut(control))()
+      visit(path, status, null).unmount()
+      visit('/auth', 'anonymous', null).unmount()
+
+      await comeBackSignedIn(control)
+      expect(writes()).toEqual([])
+      expect(screen.queryByTestId('gated-action-done')).toBeNull()
+    }
+  )
 })
 
 describe('Add to collection', () => {

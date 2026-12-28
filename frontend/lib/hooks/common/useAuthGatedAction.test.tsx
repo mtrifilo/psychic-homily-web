@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, renderHook, act } from '@testing-library/react'
 import type { AuthStatus } from '@/lib/context/AuthContext'
 import { useAuthGatedAction, type GatedReplay } from './useAuthGatedAction'
-import { PENDING_ACTION_WINDOW_MS } from './pendingGatedAction'
+import { PENDING_ACTION_WINDOW_MS, followPendingAction } from './pendingGatedAction'
 
 const STORAGE_KEY = 'ph-pending-gated-action'
 
@@ -205,12 +205,13 @@ describe('finishing a signed-out press on return', () => {
     return useAuthGatedAction('follow', action, { ...REPLAY, run, ...overrides })
   }
 
-  /** Presses the control signed out and leaves the page. */
+  /** Presses the control signed out and leaves for `/auth`. */
   function pressSignedOut() {
     const { result, unmount } = renderHook(() => useControl())
     act(() => result.current.onClick())
     expect(window.sessionStorage.getItem(STORAGE_KEY)).not.toBeNull()
     unmount()
+    followPendingAction('/auth', 'anonymous')
   }
 
   async function comeBack(overrides: Partial<GatedReplay> = {}) {
@@ -317,6 +318,7 @@ describe('finishing a signed-out press on return', () => {
     const { rerender } = render(view('visible'))
     act(() => press())
     rerender(view('hidden'))
+    followPendingAction('/auth', 'anonymous')
     mockAuthStatus = 'authenticated'
     rerender(view('hidden'))
     await act(async () => vi.advanceTimersByTimeAsync(0))
@@ -403,7 +405,7 @@ describe('finishing a signed-out press on return', () => {
     expect(run).toHaveBeenCalledTimes(1)
   })
 
-  it('is dropped by a press the viewer makes signed in', async () => {
+  it('is dropped by a signed-in press on the same control', async () => {
     pressSignedOut()
     const { result, rerender } = renderHook(
       (props: { isReady: boolean }) => useControl(props),
@@ -417,6 +419,45 @@ describe('finishing a signed-out press on return', () => {
 
     expect(action).toHaveBeenCalledTimes(1)
     expect(run).not.toHaveBeenCalled()
+  })
+
+  it('survives a signed-in press on another control', async () => {
+    pressSignedOut()
+    mockAuthStatus = 'authenticated'
+    const { result, rerender } = renderHook(
+      (props: { isReady: boolean }) => ({
+        pressed: useControl(props),
+        other: useControl({ target: { entityType: 'venues', entityId: 9 } }),
+      }),
+      { initialProps: { isReady: false } }
+    )
+    act(() => result.current.other.onClick())
+    rerender({ isReady: true })
+    await act(async () => vi.advanceTimersByTimeAsync(0))
+
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(result.current.pressed.note).toMatchObject({ status: 'done' })
+  })
+
+  it.each([
+    ['success', () => Promise.resolve()],
+    ['refusal', () => Promise.reject(new Error('500'))],
+  ])('says nothing about a %s a later press has overtaken', async (_, settle) => {
+    let release = () => {}
+    run.mockImplementation(async () => {
+      await new Promise<void>(resolve => {
+        release = resolve
+      })
+      return settle()
+    })
+    pressSignedOut()
+    const { result } = await comeBack()
+    expect(run).toHaveBeenCalledTimes(1)
+
+    act(() => result.current.onClick())
+    await act(async () => release())
+
+    expect(result.current.note).toBeNull()
   })
 
   // An edited entry is only ever compared with what a mounted control already
@@ -489,6 +530,43 @@ describe('finishing a signed-out press on return', () => {
     mockViewerId = '2'
     rerender()
     expect(result.current.note).toBeNull()
+  })
+
+  describe('room for the note', () => {
+    const WINDOW_HEIGHT = 800
+
+    /** Comes back to a control whose edges are at these heights. */
+    async function comeBackTo(top: number, bottom: number) {
+      vi.stubGlobal('innerHeight', WINDOW_HEIGHT)
+      const scrollIntoView = vi.fn()
+      const control = document.createElement('button')
+      control.scrollIntoView = scrollIntoView
+      control.getBoundingClientRect = () => ({ top, bottom }) as DOMRect
+      pressSignedOut()
+      await comeBack({ anchorRef: { current: control } })
+      expect(run).toHaveBeenCalledTimes(1)
+      return scrollIntoView
+    }
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    it('scrolls for a control above or below the window', async () => {
+      expect(await comeBackTo(-60, -20)).toHaveBeenCalled()
+      run.mockClear()
+      mockAuthStatus = 'anonymous'
+      expect(await comeBackTo(2000, 2040)).toHaveBeenCalled()
+    })
+
+    it('scrolls for a control in view too low for a note beneath it', async () => {
+      expect(await comeBackTo(700, 740)).toHaveBeenCalledWith({
+        block: 'center',
+      })
+    })
+
+    it('leaves the page alone when the note fits', async () => {
+      expect(await comeBackTo(300, 340)).not.toHaveBeenCalled()
+    })
   })
 
   // The dialog offers a choice, and a viewer who cancels it has not asked for

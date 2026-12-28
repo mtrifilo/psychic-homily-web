@@ -136,6 +136,7 @@ export function FollowButton({
       isDone: isFollowing,
       run: () => follow.mutateAsync({ entityType, entityId }),
       anchorRef: controlRef,
+      noteAnchorRef,
     }
   )
   // `position: fixed`, so it takes no room in the row it renders in.

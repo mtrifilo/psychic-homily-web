@@ -1,9 +1,16 @@
-import { AUTH_INTENTS, type AuthIntent } from '@/lib/auth-href'
+import { AUTH_INTENTS, isAuthPath, type AuthIntent } from '@/lib/auth-href'
+import type { AuthStatus } from '@/lib/context/AuthContext'
 
 /**
  * The one action a signed-out viewer pressed and has not yet had finished for
- * them. `useAuthGatedAction` is the only module that records or takes one;
- * ending a session clears it.
+ * them. `useAuthGatedAction` is the only module that records or takes one.
+ *
+ * It belongs to one trip through `/auth`: pressed on a page, carried while the
+ * viewer signs in (off the site too, for Google), and finished on the first
+ * arrival back. `followPendingAction` watches the trip from the root layout
+ * and forgets the entry at any other page, so a trip that was given up cannot
+ * be finished by a later sign-in, perhaps another person's. Ending a session
+ * forgets it as well.
  *
  * The entry is a REFERENCE, never a request. Reading it back answers one
  * question, "is this the action this mounted control was pressed for?", by
@@ -12,17 +19,15 @@ import { AUTH_INTENTS, type AuthIntent } from '@/lib/auth-href'
  * on a control that page already shows.
  *
  * sessionStorage, because the entry has to survive a sign-in that leaves the
- * site and must not be seen by another tab. A sign-in finished in a different
- * tab (an emailed link) therefore finishes nothing there.
+ * site. A tab opened by an emailed link has none of its own, so nothing is
+ * finished there. A DUPLICATED tab starts with a copy, so an entry carried
+ * into one can be finished once in each. That is accepted: every action can be
+ * repeated harmlessly, and a control that already shows it done sends nothing.
  */
 const STORAGE_KEY = 'ph-pending-gated-action'
 
-/**
- * How long after the press the action may still be finished. The slowest
- * sign-in is an emailed link, which lives 15 minutes from when it is asked
- * for; this leaves room to choose it and come back.
- */
-export const PENDING_ACTION_WINDOW_MS = 30 * 60 * 1000
+/** How long after the press the action may still be finished. */
+export const PENDING_ACTION_WINDOW_MS = 15 * 60 * 1000
 
 /** What a gated control acts on. */
 export interface GatedActionTarget {
@@ -45,6 +50,8 @@ interface StoredAction {
   path: string
   /** `Date.now()` at the press. */
   at: number
+  /** Whether the viewer has been on `/auth` since. */
+  reachedAuth: boolean
 }
 
 /**
@@ -58,7 +65,12 @@ export function recordPendingAction(action: GatedActionReference): void {
     entityId: String(action.entityId),
     path: action.path,
     at: Date.now(),
+    reachedAuth: false,
   }
+  write(stored)
+}
+
+function write(stored: StoredAction): void {
   try {
     window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(stored))
   } catch {
@@ -66,11 +78,44 @@ export function recordPendingAction(action: GatedActionReference): void {
   }
 }
 
-/** Is the remembered action this one? Leaves it in place. */
+/**
+ * Follows the trip the remembered action belongs to. Called with every page
+ * the viewer settles on; what it does depends on the page and the viewer:
+ *
+ *   an `/auth` page          marks the entry as carried there
+ *   viewer unknown           nothing, until the status settles
+ *   signed out, any page     forgets it: they came back without signing in, or
+ *                            went elsewhere. Except on the page of a press that
+ *                            has not reached `/auth` yet, whose navigation is
+ *                            still under way: a click made before hydration is
+ *                            replayed, and recorded, before this first runs.
+ *   signed in, its own page  nothing, if it has been to `/auth`: the control
+ *                            there takes it
+ *   signed in, otherwise     forgets it
+ */
+export function followPendingAction(
+  pathname: string,
+  authStatus: AuthStatus
+): void {
+  const stored = readStoredAction()
+  if (stored === null) return
+  if (isAuthPath(pathname)) {
+    if (!stored.reachedAuth) write({ ...stored, reachedAuth: true })
+    return
+  }
+  if (authStatus === 'pending') return
+  const isLeaving = authStatus === 'anonymous' && !stored.reachedAuth
+  const isBack = authStatus === 'authenticated' && stored.reachedAuth
+  if (stored.path === pathname && (isLeaving || isBack)) return
+  clearPendingAction()
+}
+
+/** Is this the remembered action, back from `/auth`? Leaves it in place. */
 export function hasPendingAction(action: GatedActionReference): boolean {
   const stored = readStoredAction()
   return (
     stored !== null &&
+    stored.reachedAuth &&
     stored.verb === action.verb &&
     stored.entityType === action.entityType &&
     stored.entityId === String(action.entityId) &&
@@ -123,16 +168,15 @@ function parseStoredAction(raw: string): StoredAction | null {
     return null
   }
   if (typeof value !== 'object' || value === null) return null
-  const { verb, entityType, entityId, path, at } = value as Record<
-    string,
-    unknown
-  >
+  const { verb, entityType, entityId, path, at, reachedAuth } =
+    value as Record<string, unknown>
   if (
     !(AUTH_INTENTS as readonly unknown[]).includes(verb) ||
     typeof entityType !== 'string' ||
     typeof entityId !== 'string' ||
     typeof path !== 'string' ||
-    typeof at !== 'number'
+    typeof at !== 'number' ||
+    typeof reachedAuth !== 'boolean'
   ) {
     return null
   }
@@ -140,5 +184,12 @@ function parseStoredAction(raw: string): StoredAction | null {
   // expire. Written so that NaN fails it.
   const age = Date.now() - at
   if (!(age >= 0 && age < PENDING_ACTION_WINDOW_MS)) return null
-  return { verb: verb as AuthIntent, entityType, entityId, path, at }
+  return {
+    verb: verb as AuthIntent,
+    entityType,
+    entityId,
+    path,
+    at,
+    reachedAuth,
+  }
 }
