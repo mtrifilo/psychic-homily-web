@@ -13,6 +13,7 @@ import { submitReleases } from "./commands/submit-release";
 import { runSubmitLabel } from "./commands/submit-label";
 import { runSubmitFestival } from "./commands/submit-festival";
 import { runBatch } from "./commands/batch";
+import { runBandcampCheck, type CheckOptions } from "./commands/bandcamp";
 import { SHOW_EVENT_DATE_BOUND_MONTHS } from "./lib/dateBound";
 import { runStatus } from "./commands/status";
 import { runFestivalLinkArtists, runFestivalUnlinkArtist } from "./commands/festival";
@@ -179,6 +180,21 @@ program
   .action(async (file: string, opts: { confirm?: boolean; allowFarFuture?: boolean; allowLabel?: string[] }) => {
     const env = await resolveEnvOrExit(program.opts().env);
     await runBatch(file, env, !!opts.confirm, { allowFarFuture: !!opts.allowFarFuture }, opts.allowLabel);
+  });
+
+// ─── ph bandcamp ─────────────────────────────────────────────────────────────
+
+program
+  .command("bandcamp")
+  .description("Work with Bandcamp pages the release pass has saved")
+  .command("check <pages-file>")
+  .description("Check each saved page is the same band as our artist; hold the rest. Reads only, and never requests Bandcamp")
+  .option("--out <file>", "Write the pages that pass to this file, in the shape they were saved in")
+  .option("--allow <artist-ids>", "Comma-separated: pass these artists even when the check holds them (after the owner's yes)")
+  .option("--json", "Print the full result per page as JSON on stdout")
+  .action(async (pagesFile: string, opts: CheckOptions) => {
+    const env = await resolveEnvOrExit(program.opts().env);
+    await runBandcampCheck(pagesFile, env, opts);
   });
 
 // ─── ph sources ──────────────────────────────────────────────────────────────

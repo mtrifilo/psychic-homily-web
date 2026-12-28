@@ -324,6 +324,11 @@ export function validateRelease(data: unknown): ValidationResult {
     errors.push({ field: "external_links", message: "external_links must be an array of objects with a platform and a url" });
   }
 
+  const { labels } = d;
+  if (labels != null && !(Array.isArray(labels) && labels.every((l) => typeof l === "string"))) {
+    errors.push({ field: "labels", message: "labels must be an array of names" });
+  }
+
   return { valid: errors.length === 0, errors };
 }
 

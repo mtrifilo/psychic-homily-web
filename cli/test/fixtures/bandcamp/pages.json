@@ -1,0 +1,21 @@
+[
+  {
+    "artist_id": 146,
+    "artist_name": "The Spits",
+    "page_url": "https://thespits.bandcamp.com/music",
+    "page_name": "The Spits",
+    "page_location": "Austin, Texas",
+    "releases": [{ "title": "The Womb", "url": "https://thespits.bandcamp.com/track/the-womb" }]
+  },
+  {
+    "artist_id": 2414,
+    "artist_name": "Spahn Ranch",
+    "page_url": "https://spahnranch.bandcamp.com/music",
+    "page_name": "Spahn Ranch",
+    "page_location": "Detroit, Michigan",
+    "releases": [
+      { "title": "Back to the Wood", "url": "https://spahnranch.bandcamp.com/album/back-to-the-wood", "year": 2016 },
+      { "title": "So Be It (C&S Cover)", "url": "https://spahnranch.bandcamp.com/track/so-be-it", "year": 2020 }
+    ]
+  }
+]
