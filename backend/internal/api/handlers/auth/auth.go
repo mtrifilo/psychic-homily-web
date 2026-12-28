@@ -1803,7 +1803,10 @@ type DeletionSummaryResponse struct {
 		SavedShowsCount    int64  `json:"saved_shows_count" example:"12" doc:"Number of saved shows"`
 		SavedReleasesCount int64  `json:"saved_releases_count" example:"4" doc:"Number of saved releases"`
 		PasskeysCount      int64  `json:"passkeys_count" example:"2" doc:"Number of registered passkeys"`
+		CommentsCount      int64  `json:"comments_count" example:"3" doc:"Number of the user's comments anyone can read, field notes not included"`
+		HasEdits           bool   `json:"has_edits" example:"true" doc:"Whether the user has made or submitted an edit"`
 		HasPassword        bool   `json:"has_password" example:"true" doc:"Whether user has a password set"`
+		RecentSignIn       bool   `json:"recent_sign_in" example:"true" doc:"Whether this session signed in recently enough to delete an account that has no password. The delete route decides again when it is called."`
 		ErrorCode          string `json:"error_code,omitempty" example:"UNAUTHORIZED" doc:"Error code for programmatic handling"`
 		RequestID          string `json:"request_id,omitempty" example:"550e8400-e29b-41d4-a716-446655440000" doc:"Request ID for debugging"`
 	}
@@ -1853,7 +1856,10 @@ func (h *AuthHandler) GetDeletionSummaryHandler(ctx context.Context, input *stru
 	resp.Body.SavedShowsCount = summary.SavedShowsCount
 	resp.Body.SavedReleasesCount = summary.SavedReleasesCount
 	resp.Body.PasskeysCount = summary.PasskeysCount
+	resp.Body.CommentsCount = summary.CommentsCount
+	resp.Body.HasEdits = summary.HasEdits
 	resp.Body.HasPassword = contextUser.HasPassword()
+	resp.Body.RecentSignIn = middleware.HasRecentSessionAuth(ctx)
 
 	logger.AuthDebug(ctx, "deletion_summary_success",
 		"user_id", contextUser.ID,

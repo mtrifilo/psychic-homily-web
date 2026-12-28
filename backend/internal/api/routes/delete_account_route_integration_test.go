@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -197,4 +198,51 @@ func TestDeleteAccountRoute_PasswordlessSpendsThePasswordConfirmBudget(t *testin
 	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "60" {
 		t.Fatalf("past the budget: %d, Retry-After %q, want 429 and 60", w.Code, w.Header().Get("Retry-After"))
 	}
+}
+
+// The summary answers for the session that asks, and for nobody without one.
+func TestDeletionSummaryRoute_AnswersTheSessionsOwnAccount(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode")
+	}
+	t.Setenv(DisableAuthRateLimitsEnvVar, "1")
+	f := newSetPasswordFixture(t, "deletion-summary-route@test.com")
+	const path = "/auth/account/deletion-summary"
+	const ip = "203.0.113.195:1234"
+
+	for name, tc := range map[string]struct {
+		authAt time.Time
+		want   bool
+	}{
+		"fresh": {time.Now(), true},
+		"stale": {time.Now().Add(-2 * time.Hour), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := sendAuthed(t, f.router, http.MethodGet, path, "", ip, f.session(t, tc.authAt))
+			var body struct {
+				RecentSignIn  *bool  `json:"recent_sign_in"`
+				CommentsCount *int64 `json:"comments_count"`
+				HasEdits      *bool  `json:"has_edits"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != http.StatusOK {
+				t.Fatalf("got %d %s (%v)", w.Code, w.Body.String(), err)
+			}
+			if body.RecentSignIn == nil || *body.RecentSignIn != tc.want {
+				t.Errorf("recent_sign_in in %s, want %v", w.Body.String(), tc.want)
+			}
+			if body.CommentsCount == nil || body.HasEdits == nil {
+				t.Errorf("comments_count or has_edits missing from %s", w.Body.String())
+			}
+		})
+	}
+
+	t.Run("no session", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.RemoteAddr = ip
+		w := httptest.NewRecorder()
+		f.router.ServeHTTP(w, req)
+		if w.Code != http.StatusUnauthorized || strings.Contains(w.Body.String(), "comments_count") {
+			t.Fatalf("got %d %s, want 401 and no counts", w.Code, w.Body.String())
+		}
+	})
 }

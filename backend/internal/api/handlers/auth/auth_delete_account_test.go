@@ -16,6 +16,7 @@ import (
 	"psychic-homily-backend/internal/config"
 	autherrors "psychic-homily-backend/internal/errors"
 	authm "psychic-homily-backend/internal/models/auth"
+	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/shared"
 )
 
@@ -290,4 +291,42 @@ func TestDeleteAccountHandler_PasswordlessServiceRefusals(t *testing.T) {
 		}
 		assertDeleteRefused(t, resp, autherrors.CodeServiceUnavailable, autherrors.ToExternalMessage(autherrors.CodeServiceUnavailable))
 	})
+}
+
+// The summary tells the person beforehand what the delete route will say about
+// the age of their sign-in, so each session is put to both.
+func TestGetDeletionSummaryHandler_RecentSignInMatchesTheDeleteRoute(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		want bool
+	}{
+		"fresh session":                      {freshCookieSession(passwordlessUser()), true},
+		"stale session":                      {testhelpers.CtxWithCookieSession(passwordlessUser(), time.Now().Add(-middleware.RecentSessionWindow-time.Minute), time.Now()), false},
+		"renewed session of unknown sign-in": {testhelpers.CtxWithCookieSession(passwordlessUser(), time.Time{}, time.Now()), false},
+		"API token":                          {testhelpers.CtxWithAPIToken(passwordlessUser()), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &deleteAccountRecorder{}
+			h := rec.handler()
+			h.userService.(*testhelpers.MockUserService).GetDeletionSummaryFn = func(uint) (*contracts.DeletionSummary, error) {
+				return &contracts.DeletionSummary{CommentsCount: 3, HasEdits: true}, nil
+			}
+
+			summary, err := h.GetDeletionSummaryHandler(tc.ctx, &struct{}{})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if summary.Body.RecentSignIn != tc.want {
+				t.Errorf("recent_sign_in = %v, want %v", summary.Body.RecentSignIn, tc.want)
+			}
+			if summary.Body.CommentsCount != 3 || !summary.Body.HasEdits {
+				t.Errorf("comments_count = %d, has_edits = %v, want the service's 3 and true", summary.Body.CommentsCount, summary.Body.HasEdits)
+			}
+
+			_, err = h.DeleteAccountHandler(tc.ctx, deleteFromFrontend())
+			if deleted := err == nil && rec.passwordless == 1; deleted != tc.want {
+				t.Errorf("the delete route deleted = %v (err %v), but the summary said %v", deleted, err, tc.want)
+			}
+		})
+	}
 }

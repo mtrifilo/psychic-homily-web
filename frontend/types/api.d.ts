@@ -10574,10 +10574,21 @@ export interface components {
         };
         DeletionSummaryResponseBody: {
             /**
+             * Format: int64
+             * @description Number of the user's comments anyone can read, field notes not included
+             * @example 3
+             */
+            comments_count: number;
+            /**
              * @description Error code for programmatic handling
              * @example UNAUTHORIZED
              */
             error_code?: string;
+            /**
+             * @description Whether the user has made or submitted an edit
+             * @example true
+             */
+            has_edits: boolean;
             /**
              * @description Whether user has a password set
              * @example true
@@ -10594,6 +10605,11 @@ export interface components {
              * @example 2
              */
             passkeys_count: number;
+            /**
+             * @description Whether this session signed in recently enough to delete an account that has no password. The delete route decides again when it is called.
+             * @example true
+             */
+            recent_sign_in: boolean;
             /**
              * @description Request ID for debugging
              * @example 550e8400-e29b-41d4-a716-446655440000

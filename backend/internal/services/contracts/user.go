@@ -49,6 +49,12 @@ type DeletionSummary struct {
 	SavedShowsCount    int64 `json:"saved_shows_count"`
 	SavedReleasesCount int64 `json:"saved_releases_count"`
 	PasskeysCount      int64 `json:"passkeys_count"`
+	// CommentsCount is how many of the account's comments a signed-out visitor
+	// can read. Field notes are not in it.
+	CommentsCount int64 `json:"comments_count"`
+	// HasEdits is whether the account has a revision, or an edit it submitted
+	// for review whatever became of it.
+	HasEdits bool `json:"has_edits"`
 }
 
 // UserDataExport represents all user data in a portable format (GDPR compliance)

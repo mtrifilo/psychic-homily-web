@@ -132,6 +132,26 @@ func (e *ReauthRequiredError) Error() string { return e.Message }
 // this value as the response body rather than wrapping it in an ErrorModel.
 func (e *ReauthRequiredError) GetStatus() int { return http.StatusForbidden }
 
+// reauthFactorFromContext is ReauthFactorFor asked of the request's principal
+// and session, now.
+func reauthFactorFromContext(ctx context.Context) ReauthFactor {
+	// hasPasskey is false: see the KNOWN GAP on ReauthFactorFor.
+	return ReauthFactorFor(
+		GetUserFromContext(ctx).HasPassword(),
+		false,
+		GetSessionAuthTimeFromContext(ctx),
+		time.Now(),
+	)
+}
+
+// HasRecentSessionAuth reports whether RequireRecentSessionAuth would let the
+// request through at this moment. It is for telling a person in advance that
+// they will have to sign in again; it refuses nothing, so an operation that
+// needs a recent sign-in still calls RequireRecentSessionAuth.
+func HasRecentSessionAuth(ctx context.Context) bool {
+	return reauthFactorFromContext(ctx) == ReauthAlreadySatisfied
+}
+
 // RequireRecentSessionAuth returns nil when the request's session authenticated
 // recently enough to add a credential to the account, or to delete an account
 // that has no password, and a *ReauthRequiredError when it did not.
@@ -139,26 +159,18 @@ func (e *ReauthRequiredError) GetStatus() int { return http.StatusForbidden }
 // A recent session satisfies it whether or not the account has a password, so
 // an operation that must have the password checks that itself.
 //
-// It reads the principal and the authentication time from the request context,
-// so every gated operation asks the same question of the same facts. operation
-// names the one that was refused, in the log, whose event name says credential
-// mint for all of them.
+// It reads the principal and the authentication time from the request context
+// (reauthFactorFromContext), so every gated operation asks the same question
+// of the same facts. operation names the one that was refused, in the log,
+// whose event name says credential mint for all of them.
 func RequireRecentSessionAuth(ctx context.Context, operation string) error {
-	user := GetUserFromContext(ctx)
-
-	// hasPasskey is false: see the KNOWN GAP on ReauthFactorFor.
-	factor := ReauthFactorFor(
-		user.HasPassword(),
-		false,
-		GetSessionAuthTimeFromContext(ctx),
-		time.Now(),
-	)
+	factor := reauthFactorFromContext(ctx)
 	if factor == ReauthAlreadySatisfied {
 		return nil
 	}
 
 	var userID uint
-	if user != nil {
+	if user := GetUserFromContext(ctx); user != nil {
 		userID = user.ID
 	}
 	logger.AuthWarn(ctx, "credential_mint_refused_stale_session",

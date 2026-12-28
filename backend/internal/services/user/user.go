@@ -17,6 +17,7 @@ import (
 	apperrors "psychic-homily-backend/internal/errors"
 	"psychic-homily-backend/internal/legal"
 	"psychic-homily-backend/internal/logger"
+	adminm "psychic-homily-backend/internal/models/admin"
 	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	engagementm "psychic-homily-backend/internal/models/engagement"
@@ -1185,6 +1186,23 @@ func (s *UserService) GetDeletionSummary(userID uint) (*contracts.DeletionSummar
 	// Count passkeys
 	if err := s.db.Model(&authm.WebAuthnCredential{}).Where("user_id = ?", userID).Count(&summary.PasskeysCount).Error; err != nil {
 		return nil, fmt.Errorf("failed to count passkeys: %w", err)
+	}
+
+	// The zero viewer is the signed-out visitor.
+	entityVisible, entityVisibleArgs := shared.VisibleCommentEntitySQL("comments.entity_type", "comments.entity_id", contracts.ShowViewer{})
+	if err := s.db.Model(&engagementm.Comment{}).
+		Where("user_id = ? AND kind = ? AND visibility = ?", userID, engagementm.CommentKindComment, engagementm.CommentVisibilityVisible).
+		Where(entityVisible, entityVisibleArgs...).
+		Count(&summary.CommentsCount).Error; err != nil {
+		return nil, fmt.Errorf("failed to count comments: %w", err)
+	}
+
+	if err := s.db.Raw(
+		"SELECT EXISTS (?) OR EXISTS (?)",
+		s.db.Model(&adminm.Revision{}).Select("1").Where("user_id = ?", userID),
+		s.db.Model(&adminm.PendingEntityEdit{}).Select("1").Where("submitted_by = ?", userID),
+	).Scan(&summary.HasEdits).Error; err != nil {
+		return nil, fmt.Errorf("failed to look for edits: %w", err)
 	}
 
 	return summary, nil
