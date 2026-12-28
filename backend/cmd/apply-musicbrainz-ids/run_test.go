@@ -39,7 +39,8 @@ type ApplySuite struct {
 	target string
 	dump   string
 
-	report proposals.Report
+	report  proposals.Report
+	verdict string // of the first artist in the sample
 }
 
 func TestApplySuite(t *testing.T) {
@@ -66,7 +67,7 @@ func (s *ApplySuite) SetupTest() {
 	s.Require().NoError(err)
 	s.report = proposals.Report{DryRun: true, GeneratedAt: time.Now(), Database: s.target}
 	s.report.Download.ExportedAt = dump.ExportedAt
-	s.report.Sample.Entries = []proposals.SampledEntry{}
+	s.verdict = ""
 
 	shared.OnArtistMBIDStamped = func(id uint) { s.Failf("the import hook was called", "artist %d", id) }
 }
@@ -105,6 +106,7 @@ func (s *ApplySuite) propose(artist uint, name string, tier int, id string, agai
 
 func (s *ApplySuite) writeReport() string {
 	s.report.Counts = proposals.Counts{Artists: len(s.report.Artists), Tiers: []proposals.TierCount{{Tier: 1}, {Tier: 2}, {Tier: 3}}}
+	s.report.Sample.Entries = nil
 	for _, e := range s.report.Artists {
 		if e.Tier == 0 {
 			continue
@@ -114,6 +116,12 @@ func (s *ApplySuite) writeReport() string {
 		if len(e.Proposed.Against) > 0 {
 			t.WithAgainst++
 		}
+		if e.Tier != proposals.TierName {
+			s.report.Sample.Entries = append(s.report.Sample.Entries, proposals.SampledEntry{Entry: e})
+		}
+	}
+	if s.verdict != "" {
+		s.report.Sample.Entries[0].Verdict = s.verdict
 	}
 	raw, err := json.Marshal(s.report)
 	s.Require().NoError(err)
@@ -387,14 +395,51 @@ func (s *ApplySuite) TestConfirmGivesUpWhileAnotherWriterIsOpen() {
 	s.Nil(s.idOf(sun))
 }
 
+// What another writer commits while this waits for the lock is in the plan.
+func (s *ApplySuite) TestConfirmPlansOnlyOnceItHasTheLock() {
+	sun, bystander := s.artist("Sun", nil), s.artist("Bystander", nil)
+	s.propose(sun, "Sun", proposals.TierLink, mbid(1))
+	opts := s.saveOptions()
+	_, digest := s.dryRun(opts)
+	opts = s.confirmed(opts, digest)
+
+	writer := s.db.Begin()
+	s.Require().NoError(writer.Error)
+	defer writer.Rollback()
+	s.Require().NoError(writer.Exec("UPDATE artists SET musicbrainz_artist_id = ? WHERE id = ?", mbid(1), bystander).Error)
+
+	confirmed := make(chan error, 1)
+	go func() {
+		var out bytes.Buffer
+		confirmed <- run(context.Background(), s.db, environment, opts, &out)
+	}()
+	s.Require().Eventually(func() bool {
+		var waiting bool
+		err := s.db.Raw("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation = 'artists'::regclass AND NOT granted)").Scan(&waiting).Error
+		return err == nil && waiting
+	}, 10*time.Second, 20*time.Millisecond, "the run waits for the writer")
+	s.Require().NoError(writer.Commit().Error)
+
+	s.Require().ErrorContains(<-confirmed, "the plan is now save0-skip1-")
+	s.Nil(s.idOf(sun))
+	s.NoFileExists(opts.recordPath)
+}
+
 func (s *ApplySuite) TestTimeoutsLastForTheTransaction() {
-	s.Require().NoError(s.db.Transaction(func(tx *gorm.DB) error {
-		s.Require().NoError(setTimeouts(tx))
-		for setting, want := range map[string]string{"lock_timeout": "5s", "statement_timeout": "15s", "idle_in_transaction_session_timeout": "15s"} {
-			var got string
-			s.Require().NoError(tx.Raw("SELECT current_setting(?)", setting).Scan(&got).Error)
-			s.Equal(want, got, setting)
+	s.Require().NoError(s.db.Connection(func(conn *gorm.DB) error {
+		timeouts := func(on *gorm.DB) (got [3]string) {
+			for i, setting := range []string{"lock_timeout", "statement_timeout", "idle_in_transaction_session_timeout"} {
+				s.Require().NoError(on.Raw("SELECT current_setting(?)", setting).Scan(&got[i]).Error)
+			}
+			return got
 		}
+		before := timeouts(conn)
+		s.Require().NoError(conn.Transaction(func(tx *gorm.DB) error {
+			s.Require().NoError(setTimeouts(tx))
+			s.Equal([3]string{"5s", "15s", "15s"}, timeouts(tx))
+			return nil
+		}))
+		s.Equal(before, timeouts(conn))
 		return nil
 	}))
 }
@@ -436,7 +481,7 @@ func (s *ApplySuite) TestCountsThePlaysARematchCouldLink() {
 	out, digest := s.dryRun(opts)
 	s.Contains(out, `Radio plays that carry a planned id and are not linked to its artist: 5, of 1 artists
   no artist yet, and the next scheduled rematch tries them: 2
-  no artist after an earlier try, tried again only with a waiting play of the same credit: 2
+  no artist after an earlier try; the scheduled rematch tries them only with a waiting play of the same credit: 2
   linked to another artist, which the scheduled rematch leaves: 1
 Already linked to its artist: 1
 `)
@@ -471,10 +516,10 @@ func (s *ApplySuite) TestRefusesASourceItCannotTrust() {
 	s.ErrorContains(run(context.Background(), s.db, "production", s.saveOptions(), &out), "not from this database")
 	s.ErrorContains(run(context.Background(), s.db, "production", options{undoPath: recordPath}, &out), "not on this database")
 
-	s.report.Sample.Entries = []proposals.SampledEntry{{Verdict: "wrong", Entry: s.report.Artists[0]}}
+	s.verdict = "wrong"
 	_, err := s.run(s.saveOptions())
 	s.ErrorContains(err, "cannot weigh verdicts")
-	s.report.Sample.Entries = []proposals.SampledEntry{}
+	s.verdict = ""
 
 	s.report.Download.ExportedAt = s.report.Download.ExportedAt.Add(time.Hour)
 	_, err = s.run(s.saveOptions())

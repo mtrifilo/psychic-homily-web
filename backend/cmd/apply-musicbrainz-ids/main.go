@@ -427,12 +427,13 @@ func printPlays(out *bytes.Buffer, p plan, perArtist map[uint]plays) {
 	}
 	fmt.Fprintf(out, `Radio plays that carry a planned id and are not linked to its artist: %d, of %d artists
   no artist yet, and the next scheduled rematch tries them: %d
-  no artist after an earlier try, tried again only with a waiting play of the same credit: %d
+  no artist after an earlier try; the scheduled rematch tries them only with a waiting play of the same credit: %d
   linked to another artist, which the scheduled rematch leaves: %d
 Already linked to its artist: %d
 
-Before --confirm, check the server's switches. It asks MusicBrainz about every artist with an id
-unless %s=1, or if a sweep of discographies or artist links is on.
+Before --confirm, check the server's switches. Its nightly job asks MusicBrainz about every artist
+with an id unless %s=1 or DISABLE_RELATIONSHIP_DERIVATION=1. The sweeps
+ENABLE_ARTIST_DISCOGRAPHY_SWEEP=1 and ENABLE_ARTIST_LINKS_SWEEP=1 ask it about such artists too.
 
 `, sum.Waiting+sum.SetAside+sum.Elsewhere, artists, sum.Waiting, sum.SetAside, sum.Elsewhere, sum.Linked,
 		contracts.MusicBrainzArtistLinksDisableFlag)

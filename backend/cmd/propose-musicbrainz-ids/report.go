@@ -22,7 +22,7 @@ import (
 const (
 	// sampleSeed is fixed so that the same proposals give the same sample.
 	sampleSeed = 1
-	sampleSize = 50
+	sampleSize = proposals.SampleSize
 	// printedProposals is how many proposals of a tier the summary prints.
 	printedProposals = 20
 )

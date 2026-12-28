@@ -130,12 +130,18 @@ func (r *Report) validate() error {
 			}
 		}
 	}
-	// The sample is what a person checks, so a correction made there alone must
-	// not pass unseen.
-	if r.Sample.Entries == nil {
-		return errors.New("it has no sample")
+	// The sample is what a person checks, so a correction made there alone, or
+	// an entry taken out of it, must not pass unseen.
+	want := min(SampleSize, tiers[TierLink].Artists+tiers[TierFact].Artists)
+	if len(r.Sample.Entries) != want {
+		return fmt.Errorf("its sample has %d entries, not %d", len(r.Sample.Entries), want)
 	}
+	sampled := map[uint]bool{}
 	for _, e := range r.Sample.Entries {
+		if sampled[e.ArtistID] {
+			return fmt.Errorf("artist %d is in the sample twice", e.ArtistID)
+		}
+		sampled[e.ArtistID] = true
 		if !reflect.DeepEqual(e.Entry, byArtist[e.ArtistID]) {
 			return fmt.Errorf("artist %d is not the same in the sample and in the list", e.ArtistID)
 		}

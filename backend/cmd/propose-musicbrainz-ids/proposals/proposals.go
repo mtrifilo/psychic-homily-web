@@ -130,6 +130,10 @@ type TierCount struct {
 	NotCounted map[string]int `json:"evidence_not_counted"`
 }
 
+// SampleSize is how many proposals of tiers 1 and 2 the sample holds, or all of
+// them when there are fewer.
+const SampleSize = 50
+
 // Sample is for a check by hand, which fills in each verdict in a copy:
 // apply-musicbrainz-ids refuses a report with a verdict in it.
 type Sample struct {
