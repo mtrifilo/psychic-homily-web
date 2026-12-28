@@ -2,7 +2,6 @@
 
 import { useState } from 'react'
 import { queryOptions, useQuery } from '@tanstack/react-query'
-import * as Sentry from '@sentry/nextjs'
 import type { GeoLocation } from '@/lib/geo-default'
 import {
   readCachedGeoAnswer,
@@ -24,27 +23,17 @@ const GEO_FETCH_TIMEOUT_MS = 5_000
  * the session. Everything else is a failed read, so a surface mounted later
  * asks again: one refusal must not cost the visitor their city on every page
  * until they close the tab.
+ *
+ * A failed read is not reported to Sentry: a visitor leaving the page mid-read
+ * looks the same as a lost connection, and every caller has a default.
  */
 async function fetchVisitorGeo(): Promise<GeoLocation | null> {
-  let res: Response
-  let body: { geo?: unknown } | null
-  try {
-    res = await fetch('/api/geo', {
-      signal: AbortSignal.timeout(GEO_FETCH_TIMEOUT_MS),
-    })
-    body = res.ok ? ((await res.json()) as { geo?: unknown } | null) : null
-  } catch (error) {
-    // Every caller has a default to fall back on, so this is a warning; it is
-    // reported at all so that a broken edge route is visible.
-    Sentry.captureException(error, {
-      level: 'warning',
-      tags: { service: 'visitor-geo' },
-    })
-    throw error
-  }
-  // Not reported: only a request that got no readable response is.
+  const res = await fetch('/api/geo', {
+    signal: AbortSignal.timeout(GEO_FETCH_TIMEOUT_MS),
+  })
   if (!res.ok) throw new Error(`/api/geo answered ${res.status}`)
 
+  const body = (await res.json()) as { geo?: unknown } | null
   const geo = toGeoLocation(body?.geo)
   writeCachedGeoAnswer(geo)
   return geo
