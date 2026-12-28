@@ -1,6 +1,6 @@
 # Scripted venue readers: what each one needs
 
-Read this when you write or fix a venue's stored recipe, when a check fails, or when you change a reader. The refresh itself is in [catalog-refresh.md](catalog-refresh.md). The readers are in `cli/src/lib/feeds/`; the list in `index.ts` there is the full set of kinds, and a kind with no section here has no note beyond its code.
+Read this when you write or fix a venue's stored recipe, when a room or date check fails, or when you change a reader. How to handle a failed check, step by step, is in [The loop](catalog-refresh.md#the-loop): never import while the venue check fails, and report a venue check that names another venue to the owner. The readers are in `cli/src/lib/feeds/`; the list in `index.ts` there is the full set of kinds, and a kind with no section here has no note beyond its code.
 
 ## Rooms
 

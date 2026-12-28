@@ -28,7 +28,7 @@ Same Plot fields + title-authoritative-lineup rule as the [Sleeping Village page
 
 5. **Per-id overrides** for event-name titles whose acts aren't in the title — `Labor Daze: The Second Dose`→5 bands, `Queer Rodeo 2`→Sparkle Carcass/Goatroper (Goatroper from the description).
 
-6. Normalize stylization `BIG ‡ BRAVE`→`BIG|BRAVE`.
+6. Normalize stylization, after the title-casing in 1: `BIG ‡ BRAVE`→`BIG|BRAVE`.
 
 **Exclude** Pride/rave/DJ dance parties (Sweet Spot Pride, B-Valley, Metroschock) + student showcase (School of Rock Allstars).
 

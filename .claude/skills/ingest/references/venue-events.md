@@ -16,16 +16,20 @@ Always dry-run + two QA scans + explicit OK before `--confirm`. Only when the ow
 1. **Call the documented feed with curl.** Fetch what the stored recipe names, else what the venue's page names, and do not open the public calendar to rediscover it. With neither, grep the page and its JS for an upstream feed (Plot, WordPress REST, DICE, SeeTickets, Ticketmaster) or read the cards when the page is server-rendered. Use a browser only when the calendar is drawn by JS, no feed is found and the host is not behind a Cloudflare challenge.
 2. **A Cloudflare challenge page is a stop.** It is the page titled `Just a moment...`, usually with HTTP 403. Do not open a browser, headed or headless, and do not click the checkbox. Use the fallback feed when the venue's page names one; otherwise do not import from an older saved copy and do not stamp the source: record it with `ph sources fail`. Go by the title: a page that has its events can still name `challenges.cloudflare.com` or load a `/cdn-cgi/challenge-platform/` script (Baby's All Right does both). For any other 403 or 406, try once with the script's User-Agent (`curl -A "calendar-check/1.0"`) and any header the recipe names, since some hosts refuse curl's default or a bare `Mozilla/5.0`; if that fails too, record the failure and report it.
 3. **Discover structure once** — card selector, pagination, date format.
-4. **Extract all pages** — loop pagination; infer year when month rolls Dec→Jan. Stop when a page repeats the one before it: Rockhouse Partners `/events/page/N/` often serves page 1 again. Save scratch to workspace path (not `/tmp` for MCP `filePath`); **delete before commit**. Parallel refreshes need a different batch file name each, not the skeleton's shared `/tmp/ph-ingest.json`, or they overwrite each other.
-5. **Transform programmatically** — skeleton below; room→city map; music-only filters; don't auto-split `and`/`&` in band names, nor `with` inside one (Sleeping With Sirens). The skeleton's `\bdrag\b` exclusion also drops the band Drag the River: keep it. A source's own genre/category/tag field is a **hint, not a clean filter** — cross-check per title (Pabst `Category` files a jazz fest and a wine tasting under the same codes; LH-ST `data-tags`). Titles carrying no identifiable artist (battle-of-the-bands, a bare festival name) → **skip, don't invent an artist**.
+4. **Extract all pages** — loop pagination; infer the year when the month rolls Dec→Jan, check it against a printed weekday, and drop dates already past. Stop when a page repeats the one before it: Rockhouse Partners `/events/page/N/` often serves page 1 again. Save scratch to workspace path (not `/tmp` for MCP `filePath`); **delete before commit**. Parallel refreshes need a different batch file name each, not the skeleton's shared `/tmp/ph-ingest.json`, or they overwrite each other.
+5. **Transform programmatically** — skeleton below; the show item's fields and the bill-role rule are in [screenshot-batch.md](screenshot-batch.md#entity-schemas); room→city map; music-only filters; don't auto-split `and`/`&` in band names, nor `with` inside one (Sleeping With Sirens). The skeleton's `\bdrag\b` exclusion also drops the band Drag the River: keep it. A source's own genre/category/tag field is a **hint, not a clean filter** — cross-check per title (Pabst `Category` files a jazz fest and a wine tasting under the same codes; LH-ST `data-tags`). Titles carrying no identifiable artist (battle-of-the-bands, a bare festival name) → **skip, don't invent an artist**.
 6. **Dry-run + two QA scans:** (a) artist-skip false-positives — pre-create via `POST /admin/artists` (also when the *existing* match is itself a malformed co-bill mashup, e.g. "Blimey and Tommy Oeffling and The B-Team" — pre-create the clean act, flag the mashup for split); (b) headliner sanity — grep for `presents|featuring| with |aftershow|pass$|hosted by`.
 7. **Confirm + ingest.** 0-show → site changed, re-inspect.
 8. **Register + stamp:**
    ```bash
    bun run src/entry.ts --env <env> search venue "<name>"
    bun run src/entry.ts --env <env> sources register venue <id> "<events_url>"
+   # the recipe, when the real fetch differs from the public URL or a scripted reader fits the feed:
+   bun run src/entry.ts --env <env> sources recipe venue <id> --kind <kind> --config-file <file>
+   # stamp a source no script reads:
    bun run src/entry.ts --env <env> sources refresh venue <id>
    ```
+   What goes in a recipe: [catalog-refresh.md](catalog-refresh.md#fetch-recipes). A source with a scripted reader is stamped with `sources run venue <id> --json`, then `--mark-refreshed <content_hash>`, as [The loop](catalog-refresh.md#the-loop) says.
    Multi-room org: register each **core** venue entity against the shared URL. **Off-site co-promotions** — a show the org presents at a venue whose own calendar lives elsewhere (Cactus Club→Anodyne, Pabst→Mo's Irish Pub/Fiserv Forum) — create the venue but do **not** register it against this URL.
 
 Manual fix-ups: `PATCH /admin/artists/{id}`, `PUT /shows/{id}`, `POST /admin/artists`, `DELETE /artists/{id}`.
@@ -41,9 +45,9 @@ See [troubleshooting.md](troubleshooting.md) for show dedup, timezone, verify en
 - **Door / music times**, emit `doors_at` / `music_at` on the show item when the source NAMES which time it is. Two ways it can name one: a visible `Doors` / `Show` label, or a field that publishes the event's START (`doors`, `.start-time`, `dates.start.localTime`, `StartDateTime`, `.eventTime`, a Plot `dateTime`'s first half). **Owner decision 2026-09-04: a published event START time IS `music_at`.** PSY-1699's explicit-only rule forbids DERIVING a time, not reading one the source states; a start field states one. Read the START half only, never a range's end, and leave `doors_at` absent unless a doors field exists. A clock with no label AND no field naming its role stays unemitted. Values are the venue-LOCAL wall clock as printed (`"7:30PM"`, `"19:00"`), never an instant and never a date. The parser reads `H:MM AM/PM` and an unambiguous 24-hour `HH:MM` (hour `00` or `13`-`23`); it refuses hours `1`-`12` with no meridiem, because a bare `11:30` names either half of the day. So a 24-hour feed needs its seconds trimmed (`20:00:00` to `20:00`) and only its 1-12 hours re-rendered `H:MM AM/PM`. A source printing a labelled hour with no minutes (`Show: 8 pm`) needs them (`8:00 pm`): that states nothing the source did not. `music_at` is the show's start and anchors `event_date`, EXCEPT below 06:00 venue-local on a date-only listing, where the day it belongs to is not stated and both times are refused. Doors alone is never stored. Each venue's page says what its source states and what to emit.
 
 ```js
-// node: reads <venue>-raw.json [{date, acts:[...]}] -> /tmp/ph-ingest.json
+// The rules only: read <venue>-raw.json [{date, acts:[...]}] and write your own batch file around them.
 const VENUE = {name:'', city:'', state:'', address:'', website:''};
-const reExclude = /private event|karaoke|trivia|sing-?along|dance party|\bdrag\b|burlesque|pride (party|edition)|wrestling|comedy|zine fest|two day pass|\*moved to/i;
+const reExclude = /private event|karaoke|trivia|bingo|sing-?along|dance party|\bdrag\b|burlesque|pride (party|edition)|wrestling|comedy|zine fest|two day pass|\*moved to|cancelled/i;
 const cleanAct = s => s.replace(/^\*[^*]+\*\s*/,'').replace(/^:\s*/,'')
   .replace(/\s*\((album release|record release|ep release|of [^)]+|[^)]*afterparty|sold out)\)\s*$/ig,'')
   .replace(/\s*\+\s*more\s*$/i,'').replace(/\s+/g,' ').trim();
@@ -79,8 +83,8 @@ One page per venue org: its feed, pagination, rooms, how to read and filter the 
 
 "None stated" means the page does not say; `ph sources show venue <id>` gives the stored kind. Most registered venues have no page here: their stored recipe is the whole record.
 
-The pages are hints: on refresh, check that the documented feed still returns this venue's events, and work it out again only when it does not. Where a page and the stored recipe differ, the recipe is what the script uses; fix whichever is wrong. Entity ids in a page belong to the environment its first run names; look an id up with `ph search venue` before you use it.
+The pages are hints: on refresh, check that the documented feed still returns this venue's events, and work it out again only when it does not. Where a page and the stored recipe differ, the recipe is what the script uses; fix whichever is wrong. Entity ids in a page belong to the environment its first run names, or to one the page does not state; look an id up with `ph search venue` before you use it.
 
 Door and music times were surveyed 2026-09-04, later where a page says so; check them again on refresh like the rest.
 
-A new venue gets a new page with the same headings and a row in this table.
+A new venue whose feed needs more than its recipe can say gets a page with the same headings and a row in this table. These pages are tracked files: change them in a worktree and a PR, after the ingest.

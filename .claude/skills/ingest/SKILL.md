@@ -44,8 +44,8 @@ cd /Users/mtrifilo/dev/psychic-homily-web/cli && bun run src/entry.ts status
 | Bandcamp discography → releases (+ release tags), band check, embed verification | [references/release-pass.md](references/release-pass.md) |
 | Roll release keywords up to artist tags | [references/artist-tag-rollup.md](references/artist-tag-rollup.md) |
 | Flat catalogue/discography page (defunct labels) | [references/label-discography.md](references/label-discography.md) |
-| A venue recipe or a scripted reader: write, fix, or a failed check | [references/venue-readers.md](references/venue-readers.md) |
-| Refresh N stalest registered sources, or named venues with `ph venue refresh` | [references/catalog-refresh.md](references/catalog-refresh.md) |
+| Write or fix a venue's recipe or a scripted reader | [references/venue-readers.md](references/venue-readers.md) |
+| Refresh N stalest registered sources, or named venues with `ph venue refresh`; handle a failed check | [references/catalog-refresh.md](references/catalog-refresh.md) |
 | Radio station historical playlists / archive backfill | [references/radio-playlist.md](references/radio-playlist.md) — **admin backfill API**, not `ph batch` |
 | Gotchas (show dedup, timezone, verify endpoints, 422s) | [references/troubleshooting.md](references/troubleshooting.md) |
 | Tag allowlist for release-pass / rollup | [references/tag-allowlist.md](references/tag-allowlist.md) |
@@ -73,7 +73,7 @@ roster ingest → link enrichment → release-pass → artist tag rollup
    **Exit 1 means some items failed, not that nothing happened.** `submit` and `batch` report each invalid or failed item, still preview or write the others, and exit 1, in a dry run too. Fix or drop the reported items, then run those again. An item that already exists is not a failure.
 2. **Social URLs must be full on-platform URLs** — bare `@handles` are rejected. Bluesky does **not** go on `twitter` (422).
 3. **Verify via detail endpoints** — list/roster projections omit `social`/`bandcamp`/`bandcamp_embed_url` (and release list omits `external_links`); use `GET /artists/{id}` and `GET /releases/{id}`, not `GET /labels/{id}/artists`, for link + embed checks.
-4. **Artist-skip QA scan** on large rosters/calendars. A near name counts as a match from **0.6** for an entity item of its own (an `artist` in the batch, a label's roster) and from **0.7** for a name inside another item (a show's acts and venues, a festival lineup), so a different band can be skipped or linked. Map every SKIP to the name you proposed, and pre-create each distinct artist via `POST /admin/artists` (not `ph submit artist`, which runs the same match) so its exact match wins.
+4. **Artist-skip QA scan** on large rosters/calendars. A near name counts as a match from **0.6** for an entity item of its own (an `artist` in the batch, a label's roster) and from **0.7** for a name inside another item (a show's acts and venues, a festival's acts). A festival's venue matches from 0.5, and a release's artist credit links with no score when one name contains the other. So a different band can be skipped or linked. Map every SKIP to the name you proposed, and pre-create each distinct artist via `POST /admin/artists` (not `ph submit artist`, which runs the same match) so its exact match wins.
 5. **Don't auto-split `and`/`&`/`,` in band names** unless the source clearly lists separate acts.
 6. **Register + stamp sources** after successful venue/label ingests so [catalog-refresh](references/catalog-refresh.md) can pick them up.
 7. **Radio playlist linking** — playlist orange ● requires `radio_plays.artist_id`. `batch --confirm` auto-runs `ph radio rematch` (chunked); artist/label create also rematch async. See [troubleshooting.md](references/troubleshooting.md#radio-playlist-linking) and [radio-playlist.md](references/radio-playlist.md).

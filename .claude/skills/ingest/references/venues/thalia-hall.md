@@ -6,6 +6,8 @@
 
 **Upstream API, not DOM** (2026-06-07, 64 shows) — Squarespace shell injects events via `/s/event-feed-widget.js`
 
+Tack Room is scripted: its stored kind is `squarespace-events` (seen in the run of 2026-12-28), so refresh it with `ph venue refresh`.
+
 ## Pages
 
 Single Ticketmaster call, `size=200`, one page
