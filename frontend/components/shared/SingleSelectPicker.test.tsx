@@ -108,11 +108,14 @@ describe('SingleSelectPicker popover', () => {
     expect(trigger()).toHaveFocus()
   })
 
-  it('puts the highlight back on the current choice when the search is erased', async () => {
+  it.each([
+    ['another option', 'ap'],
+    ['the current choice', 'ki'],
+  ])('puts the highlight back on the current choice when a search that matched %s is erased', async (_, query) => {
     const onChange = vi.fn()
     const { user } = await open({ initial: 'kiwi', onChange })
 
-    await user.keyboard('ap{Backspace}{Backspace}')
+    await user.keyboard(`${query}{Backspace}{Backspace}`)
     expect(screen.getAllByRole('option')[0]).toHaveTextContent('Any fruit')
     expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Kiwi')
 
@@ -139,13 +142,13 @@ describe('SingleSelectPicker popover', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
-  it('has no search at 12 options, and arrow keys still work', async () => {
+  it.each(['{Enter}', ' '])('has no search at 12 options, and arrow keys and "%s" still pick', async key => {
     const onChange = vi.fn()
     const { user } = await open({ options: FRUIT.slice(0, 12), onChange })
 
     expect(screen.queryByRole('combobox')).toBeNull()
     expect(screen.getByRole('listbox', { name: 'Pick a fruit' })).toHaveFocus()
-    await user.keyboard('{ArrowDown}{ArrowDown}{Enter}')
+    await user.keyboard(`{ArrowDown}{ArrowDown}${key}`)
     expect(onChange).toHaveBeenCalledExactlyOnceWith('banana')
   })
 

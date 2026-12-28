@@ -213,12 +213,11 @@ function PickerCommandList({
 
   // The primitive highlights the first row after every change of the query.
   // Once the query is erased that row is the "no choice" one, and Enter would
-  // clear the choice, so the highlight goes back to the current choice instead.
-  const changeHighlight = (next: string) => {
-    if (!searchErasedRef.current) {
-      setHighlighted(next)
-      return
-    }
+  // clear the choice, so the highlight goes back to the current choice. That
+  // has to be a second commit: the primitive takes `value` over its own store
+  // only when the prop changes, so the first row must be accepted first.
+  useLayoutEffect(() => {
+    if (!searchErasedRef.current || highlighted !== NO_CHOICE_ITEM) return
     searchErasedRef.current = false
     setHighlighted(itemValue(value))
     requestAnimationFrame(() =>
@@ -226,14 +225,22 @@ function PickerCommandList({
         ?.querySelector('[aria-current="true"]')
         ?.scrollIntoView({ block: 'nearest' })
     )
-  }
+  }, [highlighted, value, listRef])
 
   return (
     <Command
       label={search.placeholder}
       shouldFilter={false}
       value={highlighted}
-      onValueChange={changeHighlight}
+      onValueChange={setHighlighted}
+      onKeyDown={event => {
+        // Space picks, as in a select, where there is no field to type it into.
+        if (search.hasSearch || event.key !== ' ') return
+        event.preventDefault()
+        listRef.current
+          ?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')
+          ?.click()
+      }}
     >
       {search.hasSearch && (
         <CommandInput
@@ -491,6 +498,8 @@ export function SingleSelectPicker({
   }
 
   const handlePick = (next: string | null) => {
+    // Rows stay clickable through the exit animation, before `value` catches up.
+    if (!open || disabled) return
     setOpen(false)
     if (next !== listProps.value) onChange(next)
   }
