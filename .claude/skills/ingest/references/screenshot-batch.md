@@ -153,6 +153,11 @@ Positions are stored the same way as for `source`, and stated headliners still
 come first. A set after midnight (before 06:00) keeps the day the source's
 schedule lists it under, and goes last in it.
 
+A festival item adds to a stored edition only when `series_slug` and
+`edition_year` are both the stored ones (`ph search festival` prints them), or
+when both dates are the same and one name is whole inside the other. Any other
+item creates a new edition.
+
 `lineup_order` and the positions apply only when the batch creates the festival.
 For a festival that already exists the CLI warns, keeps the festival's stored
 `lineup_order` and the positions of acts it already lists, and adds each new act

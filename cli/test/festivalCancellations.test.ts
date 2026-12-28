@@ -300,10 +300,10 @@ describe("ph submit festival", () => {
   });
 
   test.each([
-    [{ edition_year: 2025 }, "another edition"],
-    [{ series_slug: "other" }, 'use that series_slug'],
+    [{ edition_year: 2025 }, 'series_slug "m3f" and edition_year 2025'],
+    [{ series_slug: "other" }, 'series_slug "other" and edition_year 2026'],
   ] as [Partial<Stored>, string][])(
-    "marks never land on another festival matched by name: %p",
+    "marks never land on another festival matched by name and dates: %p",
     async (other: Partial<Stored>, message: string) => {
       store(other);
       const [result] = await submit(festival({ status: "cancelled", cancelled_source_url: SOURCE }));
