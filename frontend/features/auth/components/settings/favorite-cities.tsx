@@ -167,6 +167,16 @@ function FavoriteCitiesCard() {
   const handleToggle = (city: CityState) =>
     change(current => toggleCitySelection(current, city))
 
+  // The picked chips sit above the results and can gain or lose a row, which
+  // would put another city under the finger for the next tap.
+  const handleResultToggle = (city: CityState) => {
+    const top = () => resultsRef.current?.getBoundingClientRect().top ?? 0
+    const before = top()
+    flushSync(() => handleToggle(city))
+    const moved = top() - before
+    if (moved !== 0) window.scrollBy({ top: moved, behavior: 'instant' })
+  }
+
   const handleRemove = (city: CityState, index: number) => {
     const removeButtons = pickedRef.current?.querySelectorAll<HTMLElement>(
       '[data-remove-city] button'
@@ -391,7 +401,7 @@ function FavoriteCitiesCard() {
                     listRef={resultsRef}
                     cities={shownResults}
                     pickedKeys={pickedKeys}
-                    onToggle={handleToggle}
+                    onToggle={handleResultToggle}
                   />
                 )}
 

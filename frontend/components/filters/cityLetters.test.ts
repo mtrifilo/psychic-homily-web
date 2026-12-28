@@ -111,6 +111,9 @@ describe('searchCities', () => {
     ['tempe, a', 'Tempe', 'AZ'],
     ['st louis', 'St. Louis', 'MO'],
     ['Coeur d’Al', "Coeur d'Alene", 'ID'],
+    ['winston salem', 'Winston-Salem', 'NC'],
+    ['wilkes-barre', 'Wilkes–Barre', 'PA'],
+    ['kaneohe', 'Kāneʻohe', 'HI'],
   ])('finds by %s whatever the punctuation', (query, name, state) => {
     expect(names(searchCities([city(name, state)], query))).toEqual([name])
   })

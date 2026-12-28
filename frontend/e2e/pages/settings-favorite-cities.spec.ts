@@ -108,6 +108,33 @@ test.describe('Settings: favorite cities', () => {
     }
   })
 
+  // Not every browser keeps the view still by itself, so the card has to.
+  for (const anchoring of ['auto', 'none']) {
+    test(`keeps the results in place on a pick, scroll anchoring ${anchoring}`, async ({
+      authenticatedPage: page,
+    }) => {
+      await setFavoriteCities(workerUserId, MANY_CITIES.slice(1, 3))
+      await openCard(page)
+      await page.addStyleTag({
+        content: `html { overflow-anchor: ${anchoring}; }`,
+      })
+      await page.getByRole('button', { name: 'P', exact: true }).click()
+      const result = page
+        .getByRole('region', { name: 'Cities starting with P' })
+        .getByRole('button', { name: /^Phoenix, AZ/ })
+      await result.scrollIntoViewIfNeeded()
+      const before = (await result.boundingBox())!.y
+      const rows = (await pickedCities(page).boundingBox())!.height
+
+      await result.click()
+      await expect(pickedCities(page).getByText('Saved')).toBeVisible()
+
+      // Without a new row of chips the check would prove nothing.
+      expect((await pickedCities(page).boundingBox())!.height).toBeGreaterThan(rows)
+      expect(Math.abs((await result.boundingBox())!.y - before)).toBeLessThan(2)
+    })
+  }
+
   test('finds a city by search', async ({ authenticatedPage: page }) => {
     await openCard(page)
 

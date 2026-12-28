@@ -35,12 +35,13 @@ export function foldCityText(text: string): string {
 
 /**
  * The same, with punctuation evened out, so "portland or" finds
- * "Portland, OR" and a phone's curly apostrophe matches a straight one.
+ * "Portland, OR", "winston salem" finds "Winston-Salem", and a phone's curly
+ * apostrophe matches a straight one.
  */
 function foldForSearch(text: string): string {
   return foldCityText(text)
-    .replace(/['’‘.]/g, '')
-    .replace(/[\s,]+/g, ' ')
+    .replace(/['’‘ʻʼ.]/g, '')
+    .replace(/[\s,\p{Pd}]+/gu, ' ')
     .trim()
 }
 
