@@ -293,6 +293,8 @@ describe('useSetFavoriteCities', () => {
 
   it('puts the stored list into the cached profile at once, for the same viewer only', async () => {
     const queryClient = createTestQueryClient()
+    // The test client drops an entry nothing observes.
+    queryClient.setQueryDefaults(['auth', 'profile'], { gcTime: Infinity })
     const profile = (id: number) => ({
       user: { id, preferences: { favorite_cities: [], show_reminders: true } },
     })

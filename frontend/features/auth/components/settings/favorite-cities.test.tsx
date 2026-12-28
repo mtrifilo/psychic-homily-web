@@ -356,6 +356,8 @@ describe('FavoriteCitiesSettings', () => {
         queryClient.setQueryData(queryKeys.auth.profile, mockProfileData)
       }
       const queryClient = createTestQueryClient()
+      // The test client drops an entry nothing observes.
+      queryClient.setQueryDefaults(queryKeys.auth.profile, { gcTime: Infinity })
       account(1)
       const { rerender } = render(<FavoriteCitiesSettings />, {
         wrapper: createWrapperWithClient(queryClient),
