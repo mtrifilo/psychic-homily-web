@@ -13,9 +13,47 @@ After roster ingest + Bandcamp links, pull each artist's Bandcamp discography in
 ## Per-artist extraction
 
 1. **Discography = `#music-grid` ONLY.** Fetch `<artist>/music`. Parse `<ol id="music-grid">` `/album/` + `/track/` hrefs. **Do NOT regex whole page** — `*label` redirects explode tracklists into fake singles. No grid → single album from redirect/`og:url`.
-2. **Fields from JSON-LD** `MusicAlbum`/`MusicRecording`: name, `datePublished` year, `numTracks`, `keywords`.
+2. **Fields from JSON-LD** `MusicAlbum`/`MusicRecording`: name, `byArtist` (credited artist), `datePublished` year, `numTracks`, `keywords`.
 3. **`release_type`:** `/track` or ≤2 tracks → `single`; 3–6 → `ep`; 7+ → `lp`.
 4. **Artist name must match stage entity exactly** — patch roster display vs stage form on `Unresolved artists:`.
+5. **Band name and place, as the page shows them** — both are in the page's sidebar. The band check needs them.
+
+## Band check (required before the dry run)
+
+A stored Bandcamp address can belong to another band with the same name, and importing from it puts that band's releases, tags and player on our artist. Save the extracted pages as one JSON array, one entry per artist:
+
+```json
+[
+  {
+    "artist_id": 2414,
+    "artist_name": "Spahn Ranch",
+    "page_url": "https://spahnranch.bandcamp.com",
+    "page_name": "Spahn Ranch",
+    "page_location": "Detroit, Michigan",
+    "releases": [
+      { "title": "Back to the Wood", "url": "https://spahnranch.bandcamp.com/album/back-to-the-wood", "artist": "Spahn Ranch" }
+    ]
+  }
+]
+```
+
+- `artist_name` is our name for the artist, `page_name` the page's. `page_url` is the address the page was finally served from, after any redirect.
+- `page_location` is the place exactly as shown ("City, Region"), or `null` when the page shows none. Do not fill it from anywhere else.
+- Every release needs `url`, its full address, and `artist`, the credited artist. The addresses let the check tell which of our releases came from this page. The command refuses a release without `url`; it does not read `artist`.
+- Any other field (year, type, keywords) is allowed and is kept in the output.
+
+```bash
+bun run src/entry.ts --env <env> bandcamp check /tmp/releases-raw.json --out /tmp/releases-confirmed.json
+```
+
+The command only reads our API and never requests Bandcamp. A page passes when a title on it equals a title we hold from another source, or when its city is the artist's home city. Generic titles (demo, live, EP, a bare number), self-titled releases, and a state or country alone confirm nothing. The same city name in a state or country that contradicts ours is a different city; when we hold no state or country, the city name is enough and the report says "we hold no state or country". Everything else is **held**.
+
+- **A confirmed page with "note: the page is named …"** may be a label's page. The output keeps every release on it, so build the batch and the tags only from releases whose `artist` is our artist.
+- **Build the batch from `/tmp/releases-confirmed.json` only.** Write no releases, tags or links for a held artist.
+- **Give the owner the held list** as printed: it carries both sides' name, place and titles. After an explicit yes for an artist, rerun with `--allow <artist-id>[,<artist-id>…]`. Never allow an artist on your own judgment.
+- Exit code 1 means some artists could not be checked. They are not in the output; fix the cause and rerun.
+- A city we hold may itself have been copied from the same Bandcamp page, and the command cannot see that. The report prints both sides' titles for a page confirmed by city alone: compare them, and if they do not fit the artist, treat the artist as held.
+- "no link to show its source" on a title match means our release may have come from anywhere, this page included. Look at that release before importing.
 
 ## Multi-label
 
@@ -29,17 +67,20 @@ Allowlist + promotion loop — see [tag-allowlist.md](tag-allowlist.md).
 
 1. Re-derive Bandcamp roots (roster list omits `bandcamp`) — re-parse hub or read artist detail
 2. **Sample 3–5 artists first** (single-release `*label` page + own-domain)
-3. Extract all → cache raw + batch + dropped-keyword report. **≥600ms between requests**, retry empty grids, **resume file** for interrupted runs
-4. Promote tags, rebuild from cache
-5. Dry-run → fix unresolved → 0 unresolved
-6. Confirm (PSY-1173 for tags)
-7. Verify tags via `GET /entities/release/{id}/tags`; verify Bandcamp links + artist embeds via the checklist below (artist releases *list* omits `external_links`)
-8. **Embed verification** (below) — sample artists until embeds look right
-9. Optional: [artist-tag-rollup.md](artist-tag-rollup.md)
+3. Extract all → cache raw pages (with band name and place) + dropped-keyword report. **≥600ms between requests**, retry empty grids, **resume file** for interrupted runs
+4. **Band check** (above) → held list to the owner; everything below uses the confirmed pages only
+5. Promote tags, build the batch from the confirmed pages
+6. Dry-run → fix unresolved → 0 unresolved
+7. Confirm (PSY-1173 for tags)
+8. Verify tags via `GET /entities/release/{id}/tags`; verify Bandcamp links + artist embeds via the checklist below (artist releases *list* omits `external_links`)
+9. **Embed verification** (below) — sample artists until embeds look right
+10. Optional: [artist-tag-rollup.md](artist-tag-rollup.md)
 
 See [troubleshooting.md](troubleshooting.md) for PSY-1184 release dedup requirement on re-runs.
 
 ## Embed verification (after roster + release-pass)
+
+Leave out artists the band check held: having no release links and no embed is correct for them, not a sign the pass is still needed.
 
 Lightweight checklist so a newly ingested label roster is confirmed to feed the playable-embed pipeline. Run steps 2–4 only after release-pass (or after you knowingly skipped it and accept no-player). List/roster projections omit `social`, `bandcamp`, `bandcamp_embed_url`, and release `external_links` — **always use detail endpoints**.
 

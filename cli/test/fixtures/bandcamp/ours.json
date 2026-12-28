@@ -1,0 +1,46 @@
+{
+  "/artists/146": {
+    "id": 146,
+    "name": "The Spits",
+    "city": null,
+    "state": null,
+    "social": { "bandcamp": "https://thespits.bandcamp.com" }
+  },
+  "/artists/146/releases": {
+    "releases": [
+      { "id": 1, "title": "VI" },
+      { "id": 2, "title": "V" },
+      { "id": 3, "title": "Kill the Kool" },
+      { "id": 4, "title": "The Womb" }
+    ]
+  },
+  "/releases/4": {
+    "external_links": [{ "platform": "bandcamp", "url": "https://thespits.bandcamp.com/track/the-womb" }]
+  },
+  "/artists/2414": {
+    "id": 2414,
+    "name": "Spahn Ranch",
+    "city": "Los Angeles",
+    "state": null,
+    "country": "United States",
+    "social": { "bandcamp": "https://spahnranch.bandcamp.com" }
+  },
+  "/artists/2414/releases": {
+    "releases": [
+      { "id": 10, "title": "Closure" },
+      { "id": 11, "title": "Beat Noir" },
+      { "id": 12, "title": "Architecture" },
+      { "id": 13, "title": "The Coiled One" },
+      { "id": 14, "title": "Collateral Damage" },
+      { "id": 15, "title": "Spahn Ranch" },
+      { "id": 16, "title": "Back to the Wood" },
+      { "id": 17, "title": "So Be It (C&S Cover)" }
+    ]
+  },
+  "/releases/16": {
+    "external_links": [{ "platform": "bandcamp", "url": "https://spahnranch.bandcamp.com/album/back-to-the-wood" }]
+  },
+  "/releases/17": {
+    "external_links": [{ "platform": "bandcamp", "url": "https://spahnranch.bandcamp.com/track/so-be-it" }]
+  }
+}

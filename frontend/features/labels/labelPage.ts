@@ -6,13 +6,16 @@
 import type { CityState } from '@/components/filters/CityFilters'
 // The one calendar-date rule; a second copy could date the same show apart.
 import { isCalendarDate, parseCalendarDate } from '@/features/scenes/sceneWeek'
-import type { LabelCatalogRelease, LabelDetail } from './types'
+import type { LabelBasedInCity, LabelCatalogRelease, LabelDetail } from './types'
 
 /** Rows a summary shows before its "Show all" control. */
 export const LABEL_SUMMARY_ROWS = 10
 
 /** Rows per page once a list has been opened in place (the endpoints' cap). */
 export const LABEL_EXPANDED_PAGE_SIZE = 100
+
+/** Labels that share artists shown before "Show all". */
+export const LABEL_MATES_SUMMARY_ROWS = 5
 
 /**
  * Upcoming rows a phone shows before "Show all". Desktop shows
@@ -39,6 +42,15 @@ export const NO_NEAR_CITIES = ''
 /** The words of the alert control wherever this page offers it, unset and set. */
 export const LABEL_ALERT_LABEL = 'Alert me to shows'
 export const LABEL_ALERT_ACTIVE_LABEL = 'Alerts on'
+
+/**
+ * How "Artists based in" prints a city: its name, with the state only when
+ * another city in the list has the same name. The server says which do, since
+ * it reads "St. Louis" and "Saint Louis" as one name.
+ */
+export function basedInName(place: LabelBasedInCity): string {
+  return place.shares_name && place.state ? `${place.city}, ${place.state}` : place.city
+}
 
 /**
  * The year a catalog row shows: the release date's year when there is a date,
@@ -105,6 +117,18 @@ export function nearGroupTitle(cities: CityState[]): string {
 
 export function pluralize(count: number, one: string, many: string): string {
   return `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`
+}
+
+/**
+ * "Bassholes, Jay Reatard and 6 more", or "Cold Cave and Iceage" when the names
+ * are the whole set: the shared artists behind a label mate's count.
+ */
+export function sharedArtistsLine(names: readonly string[], count: number): string {
+  if (names.length === 0) return ''
+  const more = count - names.length
+  if (more > 0) return `${names.join(', ')} and ${more.toLocaleString('en-US')} more`
+  if (names.length === 1) return names[0]
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
 
 /**
