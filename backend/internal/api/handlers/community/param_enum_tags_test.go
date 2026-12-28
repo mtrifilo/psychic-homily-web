@@ -11,6 +11,29 @@ import (
 func TestParameterEnumTagsMatchAcceptedValues(t *testing.T) {
 	testhelpers.AssertEnumTag(t, GetUserCollectionsContainingHandlerRequest{}, "EntityType", communitym.AllCollectionEntityTypes)
 	testhelpers.AssertEnumTag(t, GetEntityCollectionsHandlerRequest{}, "EntityType", communitym.AllCollectionEntityTypes)
+	testhelpers.AssertEnumTag(t, ListCollectionsHandlerRequest{}, "EntityType", communitym.AllCollectionEntityTypes)
+	testhelpers.AssertEnumTag(t, ListRequestsHandlerRequest{}, "EntityType", []string{
+		communitym.RequestEntityArtist,
+		communitym.RequestEntityRelease,
+		communitym.RequestEntityLabel,
+		communitym.RequestEntityShow,
+		communitym.RequestEntityVenue,
+		communitym.RequestEntityFestival,
+	})
+	testhelpers.AssertEnumTag(t, ListRequestsHandlerRequest{}, "Status", []string{
+		communitym.RequestStatusPending,
+		communitym.RequestStatusInProgress,
+		communitym.RequestStatusPendingFulfillment,
+		communitym.RequestStatusFulfilled,
+		communitym.RequestStatusRejected,
+		communitym.RequestStatusCancelled,
+	})
+	testhelpers.AssertEnumTag(t, AdminListEntityReportsRequest{}, "EntityType", communitym.ValidEntityReportEntityTypes())
+	testhelpers.AssertEnumTag(t, AdminListEntityReportsRequest{}, "Status", []string{
+		string(communitym.EntityReportStatusPending),
+		string(communitym.EntityReportStatusResolved),
+		string(communitym.EntityReportStatusDismissed),
+	})
 	testhelpers.AssertEnumTag(t, AdminListEntityRequestsRequest{}, "EntityType", []string{
 		communitym.EntityRequestArtist,
 		communitym.EntityRequestRelease,

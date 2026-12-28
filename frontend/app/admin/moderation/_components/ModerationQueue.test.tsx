@@ -317,6 +317,79 @@ describe('ModerationQueue', () => {
     expect(card).toHaveTextContent('Withdrawn')
   })
 
+  // Each queue's route refuses an entity type the queue never holds, and one
+  // refused read replaces the whole page with an error.
+  it.each([
+    ['show', false, true],
+    ['collection', false, false],
+    ['release', true, true],
+  ])(
+    'filtering by %s asks the edits queue: %s, the requests queue: %s',
+    async (entityType, asksEdits, asksRequests) => {
+      const user = userEvent.setup()
+      setDefaultMocks()
+      render(<ModerationQueue />)
+
+      await user.selectOptions(screen.getByDisplayValue('All entity types'), entityType)
+
+      expect(mockUseAdminPendingEdits).toHaveBeenLastCalledWith({
+        status: 'pending',
+        entity_type: asksEdits ? entityType : undefined,
+        enabled: asksEdits,
+      })
+      expect(mockUseAdminEntityReports).toHaveBeenLastCalledWith({
+        status: 'pending',
+        entity_type: entityType,
+      })
+      for (const state of ['pending', 'approved']) {
+        const lastCall = mockUseAdminEntityRequests.mock.calls.findLast(
+          ([filters]) => filters.state === state
+        )
+        expect(lastCall?.[0]).toMatchObject({
+          entity_type: asksRequests ? entityType : undefined,
+          enabled: asksRequests,
+        })
+      }
+    }
+  )
+
+  // A skipped queue shares the unfiltered queue's cache entry, so its read can
+  // still answer with that entry's rows or its error.
+  it('shows no rows from a queue that never holds the chosen type', async () => {
+    const user = userEvent.setup()
+    const answered = (data: unknown) => ({ data, isLoading: false, error: null as Error | null })
+    setDefaultMocks()
+    mockUseAdminPendingEdits.mockReturnValue(answered({ edits: [mockPendingEdit], total: 1 }))
+    mockUseAdminEntityRequests.mockReturnValue(answered({ requests: [mockEntityRequest], total: 1 }))
+    render(<ModerationQueue />)
+    await user.click(screen.getByRole('button', { name: /^Needs attention/i }))
+
+    await user.selectOptions(screen.getByDisplayValue('All entity types'), 'collection')
+
+    expect(screen.queryByRole('button', { name: /^Withdrawn.*1/ })).not.toBeInTheDocument()
+    expect(screen.getByText(/^0 items? needing attention/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Withdrawn/ }))
+    expect(screen.queryByTestId('moderation-withdrawn-card')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^All/ }))
+    expect(screen.getByText('Queue Clear')).toBeInTheDocument()
+  })
+
+  it('stays up when a queue that never holds the chosen type has failed', async () => {
+    const user = userEvent.setup()
+    setDefaultMocks()
+    mockUseAdminPendingEdits.mockImplementation((filters: { enabled: boolean }) => ({
+      data: undefined as unknown,
+      isLoading: false,
+      error: filters.enabled ? null : new Error('edits refetch failed'),
+    }))
+    render(<ModerationQueue />)
+
+    await user.selectOptions(screen.getByDisplayValue('All entity types'), 'show')
+
+    expect(screen.queryByText('edits refetch failed')).not.toBeInTheDocument()
+    expect(screen.getByText('Queue Clear')).toBeInTheDocument()
+  })
+
   it('renders empty state when no items', () => {
     setDefaultMocks()
 

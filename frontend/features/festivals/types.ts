@@ -5,7 +5,12 @@
  * for festival endpoints.
  */
 
-export type FestivalStatus = 'announced' | 'confirmed' | 'cancelled' | 'completed'
+import type { operations } from '@/types/api'
+
+/** The values `GET /festivals` accepts as its status filter. */
+export type FestivalStatus = NonNullable<
+  NonNullable<operations['get-festivals']['parameters']['query']>['status']
+>
 
 /** Labels for display */
 export const FESTIVAL_STATUS_LABELS: Record<FestivalStatus, string> = {
@@ -22,6 +27,14 @@ export const FESTIVAL_STATUSES: FestivalStatus[] = [
   'cancelled',
   'completed',
 ]
+
+/**
+ * The status filter a page address asks for, or null for none. The API refuses
+ * an unknown status, so an old or mistyped link must read as unfiltered.
+ */
+export function parseFestivalStatus(raw: string | null): FestivalStatus | null {
+  return FESTIVAL_STATUSES.find(status => status === raw) ?? null
+}
 
 /** Badge variant mapping for festival statuses */
 export function getFestivalStatusVariant(

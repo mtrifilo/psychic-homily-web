@@ -10,15 +10,18 @@ import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tansta
 import { apiRequest, API_ENDPOINTS } from '@/lib/api'
 import { queryKeys } from '@/lib/queryClient'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
+import type { operations } from '@/types/api'
 import type { Request, RequestListResponse } from '../types'
 
 // ──────────────────────────────────────────────
 // Queries
 // ──────────────────────────────────────────────
 
+type RequestListQuery = NonNullable<operations['get-requests']['parameters']['query']>
+
 interface UseRequestsParams {
-  status?: string
-  entity_type?: string
+  status?: RequestListQuery['status']
+  entity_type?: RequestListQuery['entity_type']
   sort_by?: string
   limit?: number
   offset?: number

@@ -20,7 +20,7 @@ import { queryKeys, createInvalidateQueries } from '../../queryClient'
 // the committed types drift from the backend. Exported names are kept stable
 // for callers.
 
-import type { components } from '../../../types/api'
+import type { components, operations } from '../../../types/api'
 
 /**
  * Optional AI-extraction source context attached to a request (PSY-1008).
@@ -60,7 +60,9 @@ export type AdminEntityRequestsListResponse = Omit<
 
 export interface AdminEntityRequestsFilters {
   state?: string
-  entity_type?: string
+  entity_type?: NonNullable<
+    operations['get-admin-entity-requests']['parameters']['query']
+  >['entity_type']
   source_context?: string
   /**
    * PSY-1088: narrow to approved-but-unfulfilled rows (created_entity_id IS

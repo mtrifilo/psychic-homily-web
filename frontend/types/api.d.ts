@@ -18770,9 +18770,9 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Filter by status (pending, resolved, dismissed) */
-                status?: string;
-                /** @description Filter by entity type (artist, venue, festival, show) */
-                entity_type?: string;
+                status?: "pending" | "resolved" | "dismissed";
+                /** @description Filter by entity type (artist, venue, festival, show, comment, collection, release, label) */
+                entity_type?: "artist" | "venue" | "festival" | "show" | "comment" | "collection" | "release" | "label";
                 /** @description Max results (default 20, max 100) */
                 limit?: number;
                 /** @description Offset for pagination */
@@ -19065,8 +19065,8 @@ export interface operations {
                 limit?: number;
                 /** @description Offset for pagination */
                 offset?: number;
-                /** @description Filter by status: approved, pending, rejected, all */
-                status?: string;
+                /** @description Filter by status: approved, pending, rejected, private, all. Empty means all. */
+                status?: "approved" | "pending" | "rejected" | "private" | "all";
                 /** @description Filter shows from this date (YYYY-MM-DD) */
                 from_date?: string;
                 /** @description Filter by city */
@@ -19322,9 +19322,9 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Filter by status (pending, approved, rejected) */
-                status?: string;
+                status?: "pending" | "approved" | "rejected";
                 /** @description Filter by entity type (artist, venue, festival, release, label) */
-                entity_type?: string;
+                entity_type?: "artist" | "venue" | "festival" | "release" | "label";
                 /** @description Max results (default 20, max 100) */
                 limit?: number;
                 /** @description Offset for pagination */
@@ -20564,7 +20564,7 @@ export interface operations {
                 /** @description Offset for pagination */
                 offset?: number;
                 /** @description Filter by status (pending, approved, rejected, private) */
-                status?: string;
+                status?: "pending" | "approved" | "rejected" | "private";
                 /** @description Filter shows from this date (RFC3339 format) */
                 from_date?: string;
                 /** @description Filter shows until this date (RFC3339 format) */
@@ -22588,8 +22588,8 @@ export interface operations {
     "get-artists-by-artist-id-related": {
         parameters: {
             query?: {
-                /** @description Filter by relationship type (similar, shared_bills, shared_label, side_project, member_of) */
-                type?: string;
+                /** @description Filter by relationship type (similar, shared_bills, shared_label, side_project, member_of, radio_cooccurrence) */
+                type?: "similar" | "shared_bills" | "shared_label" | "side_project" | "member_of" | "radio_cooccurrence";
                 /**
                  * @description Max results (default 30)
                  * @example 30
@@ -26201,7 +26201,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Filter by entity type (artist, release, label, show, venue, festival) */
-                entity_type?: string;
+                entity_type?: "artist" | "release" | "label" | "show" | "venue" | "festival";
                 /**
                  * @description Filter featured collections (1=featured only)
                  * @example 0
@@ -27608,7 +27608,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Filter by entity type (artist, release, label, show, venue, festival) */
-                entity_type?: string;
+                entity_type?: "artist" | "release" | "label" | "show" | "venue" | "festival";
                 /**
                  * @description Filter featured collections (1=featured only)
                  * @example 0
@@ -28777,10 +28777,10 @@ export interface operations {
             header?: never;
             path: {
                 /**
-                 * @description Entity type (artist, release, label, show, venue, festival)
+                 * @description Entity type (artist, release, label, show, venue, festival, collection)
                  * @example artist
                  */
-                entity_type: string;
+                entity_type: "artist" | "release" | "label" | "show" | "venue" | "festival" | "collection";
                 /**
                  * @description Entity ID
                  * @example 1
@@ -29081,7 +29081,7 @@ export interface operations {
                  * @description Filter by status (announced, confirmed, cancelled, completed)
                  * @example confirmed
                  */
-                status?: string;
+                status?: "announced" | "confirmed" | "cancelled" | "completed";
                 /**
                  * @description Filter by festival series slug
                  * @example m3f
@@ -30050,7 +30050,7 @@ export interface operations {
                  * @description Filter by status (active, inactive, defunct)
                  * @example active
                  */
-                status?: string;
+                status?: "active" | "inactive" | "defunct";
                 /**
                  * @description Filter by city
                  * @example Phoenix
@@ -32365,9 +32365,9 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Filter by status (pending, in_progress, pending_fulfillment, fulfilled, rejected, cancelled) */
-                status?: string;
+                status?: "pending" | "in_progress" | "pending_fulfillment" | "fulfilled" | "rejected" | "cancelled";
                 /** @description Filter by entity type (artist, release, label, show, venue, festival) */
-                entity_type?: string;
+                entity_type?: "artist" | "release" | "label" | "show" | "venue" | "festival";
                 /**
                  * @description Sort by: newest, votes, oldest (default: votes)
                  * @example votes
@@ -35361,8 +35361,8 @@ export interface operations {
     "get-tags-by-tag-id-entities": {
         parameters: {
             query?: {
-                /** @description Filter by entity type (artist, release, label, show, venue, festival) */
-                entity_type?: string;
+                /** @description Filter by entity type (artist, release, label, show, venue, festival, collection) */
+                entity_type?: "artist" | "release" | "label" | "show" | "venue" | "festival" | "collection";
                 /**
                  * @description Max results (default 50)
                  * @example 50

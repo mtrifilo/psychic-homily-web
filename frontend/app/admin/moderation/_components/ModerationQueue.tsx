@@ -33,6 +33,7 @@ import {
   useAdminPendingEdits,
   useApprovePendingEdit,
   useRejectPendingEdit,
+  type PendingEditsFilters,
 } from '@/lib/hooks/admin/useAdminPendingEdits'
 import {
   useAdminEntityReports,
@@ -50,6 +51,7 @@ import {
   useAdminEntityRequests,
   useDecideEntityRequest,
   useRescueEntityRequest,
+  type AdminEntityRequestsFilters,
   type ShowArtistInput,
   type ShowVenueInput,
 } from '@/lib/hooks/admin/useAdminEntityRequests'
@@ -184,6 +186,45 @@ type ItemTypeFilter =
   | 'needs_attention'
   | 'withdrawn'
 type EntityTypeFilter = '' | 'artist' | 'venue' | 'festival' | 'show' | 'collection' | 'release' | 'label'
+
+// Keyed by the type each route accepts, so a value added to the route and
+// missing here fails to compile.
+const PENDING_EDIT_ENTITY_TYPES: Record<
+  NonNullable<PendingEditsFilters['entity_type']>,
+  true
+> = { artist: true, venue: true, festival: true, release: true, label: true }
+const ENTITY_REQUEST_ENTITY_TYPES: Record<
+  NonNullable<AdminEntityRequestsFilters['entity_type']>,
+  true
+> = { artist: true, venue: true, festival: true, show: true, release: true, label: true }
+
+/**
+ * One entity-type select drives several queues, and a queue's route refuses a
+ * type it never holds. Such a queue is not asked, because its refusal would
+ * replace the whole page with an error.
+ *
+ * With `enabled` false the filters carry no type, which is the cache key of the
+ * unfiltered queue, and a disabled query still returns what that key holds.
+ * Pass its result through `heldQueue`.
+ */
+function queueEntityType<T extends EntityTypeFilter>(
+  held: Record<T, true>,
+  filter: EntityTypeFilter
+): { entity_type: T | undefined; enabled: boolean } {
+  const isHeld = Object.hasOwn(held, filter)
+  return {
+    entity_type: isHeld ? (filter as T) : undefined,
+    enabled: filter === '' || isHeld,
+  }
+}
+
+/** A queue's read, or an empty one when the queue never holds the chosen type. */
+function heldQueue<T>(
+  read: { data: T | undefined; isLoading: boolean; error: Error | null },
+  isHeld: boolean
+) {
+  return isHeld ? read : { data: undefined, isLoading: false, error: null }
+}
 
 // ─── Unified Item Type ───────────────────────────────────────────────────────
 
@@ -1933,15 +1974,21 @@ export function ModerationQueue() {
     setLastAction(null)
   }
 
+  const editsFilter = queueEntityType(PENDING_EDIT_ENTITY_TYPES, entityTypeFilter)
+  const requestsFilter = queueEntityType(
+    ENTITY_REQUEST_ENTITY_TYPES,
+    entityTypeFilter
+  )
+
   // Fetch pending edits
   const {
     data: editsData,
     isLoading: editsLoading,
     error: editsError,
-  } = useAdminPendingEdits({
-    status: 'pending',
-    entity_type: entityTypeFilter || undefined,
-  })
+  } = heldQueue(
+    useAdminPendingEdits({ status: 'pending', ...editsFilter }),
+    editsFilter.enabled
+  )
 
   // Fetch pending entity reports
   const {
@@ -1966,10 +2013,10 @@ export function ModerationQueue() {
     data: requestsData,
     isLoading: requestsLoading,
     error: requestsError,
-  } = useAdminEntityRequests({
-    state: 'pending',
-    entity_type: entityTypeFilter || undefined,
-  })
+  } = heldQueue(
+    useAdminEntityRequests({ state: 'pending', ...requestsFilter }),
+    requestsFilter.enabled
+  )
 
   // PSY-1088: approved-but-unfulfilled rescue queue ("needs attention"). A
   // SEPARATE fetch from the pending queue above — these rows are approved, not
@@ -1979,11 +2026,14 @@ export function ModerationQueue() {
     data: rescueData,
     isLoading: rescueLoading,
     error: rescueError,
-  } = useAdminEntityRequests({
-    state: 'approved',
-    unfulfilled: true,
-    entity_type: entityTypeFilter || undefined,
-  })
+  } = heldQueue(
+    useAdminEntityRequests({
+      state: 'approved',
+      unfulfilled: true,
+      ...requestsFilter,
+    }),
+    requestsFilter.enabled
+  )
 
   // PSY-1992: requests their requester retracted while they were pending. A
   // SEPARATE fetch, and not part of any pending view: nobody is being asked to
@@ -1998,11 +2048,14 @@ export function ModerationQueue() {
     data: withdrawnData,
     isLoading: withdrawnLoading,
     error: withdrawnError,
-  } = useAdminEntityRequests({
-    state: 'withdrawn',
-    entity_type: entityTypeFilter || undefined,
-    enabled: itemTypeFilter === 'withdrawn',
-  })
+  } = heldQueue(
+    useAdminEntityRequests({
+      state: 'withdrawn',
+      entity_type: requestsFilter.entity_type,
+      enabled: itemTypeFilter === 'withdrawn' && requestsFilter.enabled,
+    }),
+    requestsFilter.enabled
+  )
 
   const isLoading =
     editsLoading ||
