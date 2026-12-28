@@ -1,6 +1,7 @@
 import { APIClient } from "../lib/api";
 import type { EnvironmentConfig } from "../lib/types";
 import * as display from "../lib/display";
+import { FailedItems } from "../lib/failedItems";
 import { rematchRadioPlaysChunked, rematchRadioPlays, dedupeArtistNames, aggregateRematchResults } from "../lib/radio";
 import { expandInlineRosters, type RosterItem } from "../lib/roster";
 import { green, yellow, gray, dim } from "../lib/ansi";
@@ -170,13 +171,14 @@ export async function processBatch(
     totalBackfillErrors: 0,
   };
 
+  const failed = new FailedItems();
   for (const type of PROCESSING_ORDER) {
     const groupItems = groups.get(type)!;
     if (groupItems.length === 0) continue;
 
     display.header(`Processing ${groupItems.length} ${type}(s)...`);
 
-    const groupResult = await processGroup(client, type, groupItems, env, confirm, showOptions);
+    const groupResult = await processGroup(client, type, groupItems, env, confirm, showOptions, failed);
     result.groups.push(groupResult);
     result.totalProcessed += groupResult.total;
     result.totalCreated += groupResult.created;
@@ -241,30 +243,37 @@ export async function processBatch(
 
 /**
  * Process a single entity type group using the corresponding submit module.
+ * Items naming something in `failed` are errors; lookups that fail here are
+ * added to it.
  */
 async function processGroup(
   client: APIClient,
   type: BatchEntityType,
-  items: Record<string, unknown>[],
+  groupItems: Record<string, unknown>[],
   env: EnvironmentConfig,
   confirm: boolean,
   showOptions: SubmitShowsOptions,
+  failed: FailedItems,
 ): Promise<BatchGroupResult> {
+  const items = failed.clear(type, groupItems);
+  const blocked = groupItems.length - items.length;
   const groupResult: BatchGroupResult = {
     type,
-    total: items.length,
+    total: groupItems.length,
     created: 0,
     updated: 0,
     skipped: 0,
     errors: 0,
     backfillErrors: 0,
   };
+  if (items.length === 0) return { ...groupResult, errors: blocked };
 
   switch (type) {
     case "artist": {
       const { submitArtists } = await import("./submit-artist");
       const results = await submitArtists(client, items, { confirm });
       for (const r of results) {
+        if (r.lookupFailed) failed.add("artist", r.name);
         switch (r.action) {
           case "created":
             groupResult.created++;
@@ -286,6 +295,9 @@ async function processGroup(
     case "venue": {
       const { submitVenues } = await import("./submit-venue");
       const result = await submitVenues(client, items, confirm);
+      for (const r of result.results) {
+        if (r.lookupFailed) failed.add("venue", r.venue.name);
+      }
       groupResult.created = result.creates;
       groupResult.updated = result.updates;
       groupResult.skipped = result.skips;
@@ -318,6 +330,7 @@ async function processGroup(
     case "label": {
       const { submitLabels } = await import("./submit-label");
       const result = await submitLabels(items, client, confirm);
+      for (const name of result.failedLookups) failed.add("label", name);
       groupResult.created = result.created;
       groupResult.updated = result.updated;
       groupResult.skipped = result.skipped;
@@ -353,6 +366,7 @@ async function processGroup(
     }
   }
 
+  groupResult.errors += blocked;
   return groupResult;
 }
 

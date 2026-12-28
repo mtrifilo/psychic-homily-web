@@ -3,6 +3,7 @@ import type { EnvironmentConfig } from "../lib/types";
 import * as display from "../lib/display";
 import { green, yellow, gray, dim } from "../lib/ansi";
 import { resolveArtistId } from "./festival";
+import { lookupFailure } from "../lib/lookup";
 import {
   roundTrippableRole,
   isUnroundtrippableSetType,
@@ -10,7 +11,7 @@ import {
   SET_TYPE_VOCABULARY_CSV,
 } from "../lib/setType";
 import type { SetType } from "../lib/setType";
-import { findOrCreateAct, isPlaceholderArtistName } from "../lib/placeholderArtists";
+import { isPlaceholderArtistName, placeholderCreator } from "../lib/placeholderArtists";
 
 /** Show artist entry from the input JSON. */
 export interface ShowArtistInput {
@@ -293,7 +294,7 @@ function previewKeptBill(kept: ShowArtistResponse[]): void {
  * @param env - API environment config
  * @param confirm - Whether to execute (default: dry-run)
  * @param defaultRole - Bill role for added acts that state none of their own
- * @returns Array of add results
+ * @returns Array of add results; a dry run returns only errors
  */
 export async function addArtistsToShow(
   showId: string,
@@ -358,12 +359,24 @@ export async function addArtistsToShow(
   }> = [];
 
   for (const artist of artists) {
-    const match = await resolveArtistId(client, artist.name);
-    resolutions.push({
-      input: artist,
-      resolved: match,
-      role: requestedRole(artist, defaultRole),
-    });
+    try {
+      const match = await resolveArtistId(client, artist.name);
+      resolutions.push({
+        input: artist,
+        resolved: match,
+        role: requestedRole(artist, defaultRole),
+      });
+    } catch (err) {
+      const message = lookupFailure(err);
+      display.error(message);
+      results.push({ name: artist.name, action: "error", error: message });
+    }
+  }
+  // The bill is written whole and in order, so an act left out now would come
+  // last when it is added later.
+  if (results.length > 0) {
+    display.error(`${results.length} artist lookup(s) failed, nothing changed. Run the command again.`);
+    return results;
   }
 
   // --- Step 3: Check which are already linked ---
@@ -475,10 +488,11 @@ export async function addArtistsToShow(
   const billArtistIds = new Set(existingArtistIds);
 
   // Add new artists
+  const createPlaceholder = placeholderCreator(client, resolveArtistId);
   for (const r of resolutions) {
     if (!r.resolved && isPlaceholderArtistName(r.input.name)) {
       try {
-        r.resolved = await findOrCreateAct(client, r.input.name, resolveArtistId);
+        r.resolved = await createPlaceholder(r.input.name);
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
         display.error(`  Failed to create "${r.input.name}": ${message}`);
@@ -639,7 +653,14 @@ export async function removeArtistFromShow(
     display.info(`Using artist ID: ${numericId}`);
   } else {
     // Resolve by name
-    const resolved = await resolveArtistId(client, artistRef);
+    let resolved: Awaited<ReturnType<typeof resolveArtistId>>;
+    try {
+      resolved = await resolveArtistId(client, artistRef);
+    } catch (err) {
+      const message = lookupFailure(err);
+      display.error(message);
+      return { name: artistRef, action: "error", error: message };
+    }
     if (!resolved) {
       display.error(`Artist "${artistRef}" not found in database.`);
       return { name: artistRef, action: "not_found" };
