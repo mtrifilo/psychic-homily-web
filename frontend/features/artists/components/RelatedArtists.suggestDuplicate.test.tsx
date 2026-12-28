@@ -74,7 +74,7 @@ describe('Suggest similar artist: an already-linked pair', () => {
 
     const user = userEvent.setup()
     renderWithProviders(
-      <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+      <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
     )
     await user.click(screen.getByRole('button', { name: 'Suggest similar' }))
     await user.type(screen.getByPlaceholderText('Search for a similar artist...'), 'Und')

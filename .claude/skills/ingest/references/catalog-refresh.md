@@ -6,7 +6,7 @@ Once sources are registered (PSY-1149), refresh the **stalest first** instead of
 
 > `/ingest <env> — refresh the N stalest registered sources`
 
-Agent runs: `ph sources run --stale N --confirm` to detect changes by script → matching ingest for each source the run reports as changed or failed, plus up to N it cannot read → stamp. Pause for OK at each dry-run.
+Agent runs: `ph sources run --stale N --confirm` to detect changes by script → matching ingest for each source the run reports as changed or failed, plus up to N it cannot read → stamp. Pause for OK at each dry-run. Only when the owner explicitly says to auto-confirm may `--confirm` follow without a pause, and only after the dry run and its QA scans were checked. Agents refreshing in parallel each use their own batch file name in `/tmp`.
 
 ## The loop
 
@@ -48,7 +48,7 @@ For each of those sources:
 
 1. **Run matching workflow.** Read the stored recipe first (`sources show <venue|label> <id>`) and fetch the way it says instead of working it out again:
    - venue whose kind has an adapter → [Refresh with `ph venue refresh`](#refresh-with-ph-venue-refresh) below
-   - any other venue → [venue-events.md](venue-events.md)
+   - any other venue → [venue-events.md](venue-events.md). A Cloudflare challenge page (`Just a moment...`) is a stop: no browser. If the venue row names a fallback feed, import from it and stamp as in step 2; else do not stamp, and record the failure (unless the run already did).
    - label → [label-roster.md](label-roster.md)
    Dry-run + QA scans, OK, `--confirm` (idempotent). For a failed venue, deal with the failed check first. If the recipe is the cause, fix it (`sources recipe`), rerun `sources run venue <id> --json` until it reports changed or unchanged with a `content_hash`, and only then import. If a recipe cannot fix it (the feed is down or truncated, or the venue check names another venue), leave it: the failure is recorded, the source drops out after `--max-failures` runs, and it does not block the next run. Report a venue check that names another venue to the owner. Never import while the venue check fails: the import would match a different venue by name.
 2. **Stamp refresh**, only once the import in step 1 succeeded:

@@ -4,12 +4,8 @@
  *
  * These live here — not inside a specific feature hook — so all client geo
  * consumers agree on ONE sessionStorage cache key and ONE response validator.
- * A homepage renders more than one geo consumer at once (the shows city filter
- * and the scene-graph default); sharing the cache means that once one consumer
- * has warmed the cache this session, the others read it instead of re-fetching.
- * (This is a shared cache, NOT a single-flight lock: on a cold cache, consumers
- * that mount before any write lands can each fire `/api/geo` once — an extra
- * idempotent edge hit, not a correctness issue.)
+ * `useVisitorGeo` is the one place the route is requested and the cache is
+ * written.
  *
  * Client-safe by construction: nothing here touches server-only APIs, so it's
  * importable from any 'use client' module.
@@ -49,8 +45,8 @@ export function toGeoLocation(value: unknown): GeoLocation | null {
 /**
  * The `/api/geo` answer cached this session: a location, `null` for an answer
  * of "no city", or `undefined` when nothing usable is cached (no answer yet,
- * storage unavailable, or an entry that does not parse). Parsed the way
- * `useGeoDefaultCity` restores the entry. Makes no request. Browser only.
+ * storage unavailable, or an entry that does not parse). Makes no request.
+ * `undefined` on the server, which has no storage.
  */
 export function readCachedGeoAnswer(): GeoLocation | null | undefined {
   try {
@@ -60,6 +56,16 @@ export function readCachedGeoAnswer(): GeoLocation | null | undefined {
     return toGeoLocation(parsed?.geo)
   } catch {
     return undefined
+  }
+}
+
+/** Keep an answer for the session, in the form `readCachedGeoAnswer` reads. */
+export function writeCachedGeoAnswer(geo: GeoLocation | null): void {
+  try {
+    window.sessionStorage.setItem(GEO_CACHE_KEY, JSON.stringify({ geo }))
+  } catch {
+    // Storage unavailable (private mode, quota): the answer still serves this
+    // page load from the query cache.
   }
 }
 

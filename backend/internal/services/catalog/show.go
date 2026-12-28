@@ -2182,7 +2182,7 @@ func (s *ShowService) BatchRejectShows(showIDs []uint, reason string, category s
 	return result, nil
 }
 
-// UnpublishShow changes an approved show's status back to pending.
+// UnpublishShow changes an approved show's status to private.
 // Only the submitter or an admin can unpublish a show.
 func (s *ShowService) UnpublishShow(showID uint, userID uint, isAdmin bool) (*contracts.ShowResponse, error) {
 	if s.db == nil {
