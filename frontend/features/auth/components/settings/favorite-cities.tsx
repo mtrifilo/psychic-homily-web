@@ -6,6 +6,7 @@ import { Loader2, Check, AlertCircle, Search, X } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { BracketLink } from '@/components/shared/BracketLink'
 import { formatCount } from '@/components/shared/paginationChrome'
+import { useProfile } from '@/features/auth'
 import { useShowCities } from '@/features/shows'
 import { FilterChip } from '@/components/filters/FilterChip'
 import { RemovableFilterChip } from '@/components/filters/RemovableFilterChip'
@@ -95,7 +96,16 @@ function SaveStatus({ status }: { status: FavoriteCitySaveStatus }) {
   )
 }
 
+/**
+ * One card per account. The page can outlive a sign-out while hidden, and an
+ * unsaved list left in it must not be shown to, or saved for, the next account.
+ */
 export function FavoriteCitiesSettings() {
+  const { data: profileData } = useProfile()
+  return <FavoriteCitiesCard key={profileData?.user?.id} />
+}
+
+function FavoriteCitiesCard() {
   const { picked, isLoaded, status, change } = useFavoriteCityPicks()
   const { data: citiesData, isLoading: citiesLoading } = useShowCities()
 

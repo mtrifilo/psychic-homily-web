@@ -8,7 +8,7 @@ type City = { city: string; state: string }
 
 const mockSave = vi.fn<(cities: City[]) => Promise<unknown>>()
 let mockProfileData:
-  | { user?: { preferences?: { favorite_cities?: City[] } } }
+  | { user?: { id?: number; preferences?: { favorite_cities?: City[] } } }
   | undefined
 let mockCitiesData:
   | { cities?: (City & { show_count: number })[] }
@@ -342,6 +342,22 @@ describe('FavoriteCitiesSettings', () => {
 
       await userEvent.click(cityChip(/^Tempe, AZ/))
       expect(mockSave).toHaveBeenLastCalledWith([PHOENIX, TEMPE])
+    })
+
+    it("does not carry one account's unsaved list over to the next", async () => {
+      const save = heldSave()
+      mockProfileData = { user: { id: 1, preferences: { favorite_cities: [] } } }
+      const { rerender } = renderWithProviders(<FavoriteCitiesSettings />)
+      await userEvent.click(cityChip(/^Phoenix, AZ/))
+
+      mockProfileData = {
+        user: { id: 2, preferences: { favorite_cities: [TUCSON] } },
+      }
+      rerender(<FavoriteCitiesSettings />)
+      await save.resolve()
+
+      expect(pickedNames()).toEqual(['Tucson, AZ'])
+      expect(screen.queryByText('Saved')).not.toBeInTheDocument()
     })
 
     it('follows the profile when the stored list changes elsewhere', async () => {

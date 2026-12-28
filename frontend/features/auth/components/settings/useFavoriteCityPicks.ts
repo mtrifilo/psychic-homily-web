@@ -27,6 +27,8 @@ const NO_CITIES: CityState[] = []
  * The status is kept here and not read from the mutation, because a page left
  * mid-save stays mounted but hidden, and its mutation observer never hears
  * the save finish.
+ *
+ * Holds one account's unsaved list: mount it afresh for another account.
  */
 export function useFavoriteCityPicks() {
   const queryClient = useQueryClient()
@@ -59,10 +61,7 @@ export function useFavoriteCityPicks() {
     try {
       while (unsavedRef.current && unsavedRef.current !== sent) {
         // A list still waiting belongs to the account it was picked on.
-        if (readViewerId() !== viewerId) {
-          setDraft(null)
-          break
-        }
+        if (readViewerId() !== viewerId) return
         sent = unsavedRef.current
         await mutateAsync(sent)
       }
