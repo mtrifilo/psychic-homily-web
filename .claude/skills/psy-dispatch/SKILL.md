@@ -12,7 +12,7 @@ Read `.claude/skills/psy-shared/ship-rules.md` first, all of it. It has the rule
 
 ## 1. Main is healthy
 
-`gh run list --branch main --event push --workflow CI --limit 15 --json status,conclusion,headSha,displayTitle`. Read the newest finished run (ship rules 9 for a cancelled one). Red: do not dispatch, because every agent would inherit it. Get it fixed first; dispatching anyway needs the owner's word.
+`gh run list --branch main --event push --workflow CI --limit 15 --json databaseId,status,conclusion,headSha,displayTitle`. Read the newest finished run (ship rules 9 for a cancelled one). Red: do not dispatch, because every agent would inherit it. Get it fixed first; dispatching anyway needs the owner's word.
 
 ## 2. Read every ticket
 
@@ -77,10 +77,10 @@ You are told when each one ends; do not poll. Write the next briefs, or answer t
 
 ## 6. When one reports
 
-1. A blocker or question comes first. A stopped agent that is resumed can come back in the wrong directory, so for more work start a fresh one that continues the branch, with the answer in its brief: remove the clean old worktree first, since it holds the branch. Resume with `SendMessage` only an agent that broke off in the middle.
+1. A blocker or question comes first. A stopped agent that is resumed can come back in the wrong directory, so for more work start a fresh one that continues the branch, with the answer in its brief (section 7 says how to hand the branch over). Resume with `SendMessage` only an agent that broke off in the middle.
 2. Compare the report with the PR. `gh pr view <n> --json files,body,headRefOid`: the files fit the ticket; the body has a Test plan, one Tested commit line, Coverage gaps and Adversarial review; every claimed test and lens is there. A claim the PR does not show is not a result. Read the check rows (ship rules 8).
 3. `git status` in the main checkout shows no edits from an agent. `bash scripts/dispatch/stack-cleanup.sh --dry-run` lists stacks, also ones in use. Never run it without `--dry-run`: it removes all of them. Take down one, when nobody uses it, with `stack-down.sh <its worktree>`.
-4. The same finding from two agents is one audit ticket. Everything else outside scope goes in the follow-ups document. Never widen a running PR.
+4. The same finding from two agents is one audit ticket. Other findings outside scope: ship rules 3. You file the ticket or write the follow-up, since agents may not. Never widen a running PR.
 5. Put proposed memory entries in yourself, after reading the current file. Upload screenshots an agent was not allowed to.
 6. Comment on the ticket: what shipped, corrections to its premise, what is left.
 
@@ -88,7 +88,7 @@ You are told when each one ends; do not poll. Write the next briefs, or answer t
 
 No report is not proof that it stopped: a review panel is silent for a long time. It is dead when you were told it ended or failed, or when neither its commits (`git -C <worktree> log -1 --format=%cI`) nor its transcript file (`ls -l` on it, in the session's `tasks/` folder; do not read it) has moved for an hour. Until then leave it alone.
 
-Then look at `git -C <worktree> log --oneline origin/main..HEAD` and `status`. Work worth keeping: a fresh agent or you finish it in that worktree, going through every step that is not proven done, the real review panel included, and the PR says it was taken over. The pass marker belongs to the directory and branch: a fresh agent checks the branch out in its own worktree after you removed the clean old one. You enter an old worktree with `EnterWorktree` only while no agent is running, because that locks running agents out of theirs. Work that is thin or wrong: ask the owner before discarding it. Asking an agent about a running job, write "check your suite's result", never "your suite has finished": it will believe you.
+Then look at `git -C <worktree> log --oneline origin/main..HEAD` and `status`. Work worth keeping: a fresh agent finishes it in a worktree of its own, going through every step that is not proven done, the real review panel included, and the PR says it was taken over. **To hand the branch over:** commit and push everything in the old worktree, move its notes (`git status --porcelain --ignored`, `docs/` above all) to the main checkout, then `git worktree remove` it, since it holds the branch. The pass marker belongs to the directory and branch, so the new agent earns its own. You enter an old worktree with `EnterWorktree` only while no agent is running, because that locks running agents out of theirs. Work that is thin or wrong: ask the owner before discarding it. Asking an agent about a running job, write "check your suite's result", never "your suite has finished": it will believe you.
 
 ## 8. Merge the batch
 

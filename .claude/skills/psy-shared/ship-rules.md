@@ -74,7 +74,7 @@ Then, in this order. Fixes from each go in their own commit; rerun the affected 
 
 1. `/simplify`.
 2. `/code-review` at medium. If the skill refuses to start for you, review the diff yourself and write that: ``- [x] `/code-review`: the skill did not start; reviewed the diff by hand, <outcome>``.
-3. `/adversarial-review`, by the stakes (owner): **P2, security, sign-in, database or data integrity**: the full fresh panel, up to 3 rounds. **P3**: one round with all lenses. **P4**: one fresh reviewer with one lens (he said one inline check; this is stricter until he decides). For P4 take the Saboteur for logic and the Future-Maintainer for documents. An unfixed CRITICAL or HIGH blocks. Fix a MEDIUM when it is cheap, otherwise state it in the PR. You may reject a finding with a technical reason, but a rejected HIGH leaves the merge to the owner. Still blocked after 3 rounds: stop and report.
+3. `/adversarial-review`, by the stakes (owner): **P2, security, sign-in, database or data integrity**: the full fresh panel, up to 3 rounds. **P3**: one round with all lenses. **P4**: one fresh reviewer with one lens (he said one inline check; this is stricter until he decides). For P4 take the Saboteur for logic and the Future-Maintainer for documents. An unfixed CRITICAL or HIGH blocks. Fix a MEDIUM when it is cheap, otherwise state it in the PR. You may reject a finding with a technical reason, but a rejected HIGH leaves the merge to the owner. Still blocked after 3 rounds: stop and report. The commit that fixes a P3 or P4 round needs your tests and your own reading, not another round, unless it fixes a CRITICAL or HIGH.
 4. `/psy-self-review` on the drafted PR text, when the change is one that people can see, in a page or an email.
 
 - Sub-agents: `subagent_type: "opus-medium"`; for database, sign-in and security work `general-purpose` with `model: "opus"` and `effort: "high"` (owner). Never `fork`: a fork inherits your whole task and can ship on its own. Reviewers get the diff and one line of intent, only read, and run no suites.
@@ -84,7 +84,7 @@ Then, in this order. Fixes from each go in their own commit; rerun the affected 
 
 ## 8. The pull request
 
-1. Do not rebase again, unless the branch conflicts with main or its migration timestamp is too old. If you must: the commits get new SHAs, so rerun your tests for the `Tested commit:` line, and the review if the rebase changed a file it covered.
+1. Do not rebase again, unless the branch conflicts with main or its migration timestamp is too old. Never while another open PR is stacked on yours: merge main in instead, or the batch script no longer sees that it is your child. If you must rebase, the commits get new SHAs, so rerun your tests for the `Tested commit:` line, and the review if the rebase changed a file it covered.
 2. Write the text to a file and check it against `git log origin/main..HEAD`. Read the file again just before you use it.
 3. Push (`--force-with-lease` if you rewrote pushed commits, never `--force`), then run `gh pr create --base main --head <branch> --title "PSY-N: ..." --body-file <file>` as a command of its own. Title under 70 characters. A message or text with backticks goes through a file (`git commit -F`), or the shell runs them.
 
@@ -117,7 +117,7 @@ Read `gh pr checks <n>` row by row; the exit code of `--watch` is not reliable, 
 
 - its required checks pass and no other check failed;
 - the tests it lists cover the change, since no long suite ran on it;
-- its reviews are complete for its tier, cover every commit on the head (a stacked PR's own commits; its parent has its own review), and left nothing blocking, no rejected HIGH and no inline-only review;
+- its reviews are complete for its tier, cover every commit on the head (a stacked PR's own commits; its parent has its own review), and left nothing blocking, no rejected HIGH and no adversarial review that was only inline;
 - nothing the owner gated is open: read the ticket, its comments and the memory files that name it or its project (search for the project's name too: the index writes ranges like `PSY-2682..2685`, which a search for one number misses);
 - you settled every item under Coverage gaps that you can settle. One that needs a code change goes back to section 7.
 
@@ -144,7 +144,7 @@ scripts/merge-batch.sh --fixes-main 103@<sha>          # main is red and this PR
 
 `<sha>` is the head you reviewed (7 or more characters); a PR that has moved on since is left out. The script leaves out any PR that is not ready, says why, and goes on with the rest, so read its output to the end. It prints the batch PR's number and the merge commit; you need both afterwards. Exit 1: nothing merged. Fix the reason it gives and run it again. If checks failed on the combined code, read the failed job, leave out the PR at fault and send it back; after a second failure stop and report. Exit 2: origin stopped answering during the merge, so look whether the batch PR merged before you do anything else.
 
-Only if the script itself is broken, merge one PR by hand. Every condition above holds here too, and no batch may be running (`gh pr list --search "Batch in:title"` is empty and the other sessions know): `gh pr update-branch <n>`; wait until `gh pr view <n> --json headRefOid` shows a new head, because until then the old head's green rows are listed; read its checks; then `gh pr merge <n> --merge --match-head-commit <the new head>`.
+Only if the script itself is broken, merge one PR by hand. Every condition above holds here too, and no batch may be running (`gh pr list --json number,headRefName --jq '.[]|select(.headRefName|startswith("batch/"))'` prints nothing, and the other sessions know): `gh pr update-branch <n>`; wait until `gh pr view <n> --json headRefOid` shows a new head, because until then the old head's green rows are listed; read its checks; then `gh pr merge <n> --merge --match-head-commit <the new head>`.
 
 ### After the merge, whoever merged
 
@@ -152,4 +152,4 @@ Only if the script itself is broken, merge one PR by hand. Every condition above
 2. **If it goes red,** tell the other sessions and the owner, find the one PR at fault (look at every merge since the last main run that reached a verdict), and fix forward or revert it before anyone merges again. A revert is a PR too: `git revert -m 1 <that PR's merge commit>`, found with `git log origin/main --merges --grep "Merge pull request #N "`. Do not start other work first.
 3. **Check it on stage** if visitors or signed-in users can see the change (owner): as both, once stage serves the merge, with the evidence on the PR. That includes backend routes, notifications and emails; the command itself says when no check is needed. Follow `psy-stage-verify`, one check at a time, since they share test accounts. For now its `post-merge` command takes the batch PR's number, not that of a PR inside the batch.
 4. Check that the tickets moved to Done, and say so if one did not.
-5. **Remove the worktree:** first `stack-down.sh` for it; `git status --porcelain --ignored` in it must show nothing but installed and built files (move notes under `docs/` to the main checkout), its head must be in `origin/main`, and no live agent use it (a lock names a process: `ps -p <pid>`). Then leave it and `git worktree remove <path>`, never `--force`; whatever blocks it, somebody should look at. Large sweeps in groups of about ten, counted before and after with `git worktree list | wc -l`.
+5. **Remove the worktree:** first `stack-down.sh` for it; `git status --porcelain --ignored` in it must show nothing but installed and built files (move notes under `docs/` to the main checkout), its head must be in `origin/main`, and no live agent use it. A lock (`git worktree list --porcelain`) names the session's process, not the agent's: if `ps -p <pid>` finds nothing, `git worktree unlock <path>`; if it finds the session, ask that session. Then leave it and `git worktree remove <path>`, never `--force`; whatever blocks it, somebody should look at. Large sweeps in groups of about ten, counted before and after with `git worktree list | wc -l`.
