@@ -38,6 +38,7 @@ import {
   runRadioRematch,
   runRadioTrackCandidates,
 } from "./commands/radio";
+import { LabelRules } from "./lib/labels";
 import { flushRevalidation } from "./lib/revalidate";
 import { SET_TYPE_VOCABULARY_CSV } from "./lib/setType";
 
@@ -107,6 +108,10 @@ program
 
 // ─── ph submit ────────────────────────────────────────────────────────────────
 
+const ALLOW_LABEL_HELP =
+  "Accept this label although an artist has the same name (repeatable; exact name). A distributor placeholder is never accepted";
+const collect = (value: string, prev: string[] | undefined) => [...(prev ?? []), value];
+
 const SUBMIT_TYPES = ["artist", "venue", "show", "release", "label", "festival"];
 
 program
@@ -116,7 +121,8 @@ program
   .option("--force", "Skip duplicate checking and always create (artist only)")
   .option("--overwrite-catalog", "Overwrite existing release↔label catalog numbers (release only; default is write-once)")
   .option("--allow-far-future", `Send the override for shows dated more than ${SHOW_EVENT_DATE_BOUND_MONTHS} months ahead that carry "allow_far_future_date": true (show only; admin)`)
-  .action(async (entityType: string, json: string | undefined, opts: { confirm?: boolean; force?: boolean; overwriteCatalog?: boolean; allowFarFuture?: boolean }) => {
+  .option("--allow-label <name>", `${ALLOW_LABEL_HELP} (artist, release and label only)`, collect)
+  .action(async (entityType: string, json: string | undefined, opts: { confirm?: boolean; force?: boolean; overwriteCatalog?: boolean; allowFarFuture?: boolean; allowLabel?: string[] }) => {
     if (!SUBMIT_TYPES.includes(entityType)) {
       display.error(
         `Invalid entity type "${entityType}". Must be one of: ${SUBMIT_TYPES.join(", ")}`,
@@ -128,7 +134,11 @@ program
 
     switch (entityType) {
       case "artist":
-        await runSubmitArtist(json, env, { confirm: opts.confirm, force: opts.force });
+        await runSubmitArtist(json, env, {
+          confirm: opts.confirm,
+          force: opts.force,
+          labelRules: new LabelRules(opts.allowLabel),
+        });
         break;
       case "venue":
         await runSubmitVenue(json, opts, env);
@@ -137,7 +147,9 @@ program
         await runSubmitShow(json, env, !!opts.confirm, { allowFarFuture: !!opts.allowFarFuture });
         break;
       case "release": {
-        const { errors } = await submitReleases(json ?? "", env, !!opts.confirm, !!opts.overwriteCatalog);
+        const { errors } = await submitReleases(
+          json ?? "", env, !!opts.confirm, !!opts.overwriteCatalog, new LabelRules(opts.allowLabel),
+        );
         // `process.exitCode`, not `process.exit()`: revalidation still has to be flushed.
         if (errors > 0) process.exitCode = 1;
         break;
@@ -163,9 +175,10 @@ program
   .description("Submit a mixed-entity JSON file for batch creation/update")
   .option("--confirm", "Actually submit (default is dry-run)")
   .option("--allow-far-future", `Send the override for shows dated more than ${SHOW_EVENT_DATE_BOUND_MONTHS} months ahead that carry "allow_far_future_date": true (admin)`)
-  .action(async (file: string, opts: { confirm?: boolean; allowFarFuture?: boolean }) => {
+  .option("--allow-label <name>", ALLOW_LABEL_HELP, collect)
+  .action(async (file: string, opts: { confirm?: boolean; allowFarFuture?: boolean; allowLabel?: string[] }) => {
     const env = await resolveEnvOrExit(program.opts().env);
-    await runBatch(file, env, !!opts.confirm, { allowFarFuture: !!opts.allowFarFuture });
+    await runBatch(file, env, !!opts.confirm, { allowFarFuture: !!opts.allowFarFuture }, opts.allowLabel);
   });
 
 // ─── ph sources ──────────────────────────────────────────────────────────────

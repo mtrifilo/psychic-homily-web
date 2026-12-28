@@ -46,16 +46,16 @@ describe("submitLabels", () => {
     expect((client.post as ReturnType<typeof mock>).mock.calls.length).toBe(0);
   });
 
-  test("warns on a placeholder-shaped label name in the dry run and still plans the create", async () => {
+  test("refuses a placeholder-shaped label name", async () => {
     const client = createMockClient();
 
     const result = await submitLabels([{ name: "3245973 Records DK" }], client, false);
 
-    expect(stderrOutput).toContain('Label "3245973 Records DK" looks like a distributor placeholder');
-    expect(result.created).toBe(1);
+    expect(stderrOutput).toContain('Label "3245973 Records DK" refused: it is a distributor placeholder');
+    expect(result).toMatchObject({ created: 0, errors: 1 });
   });
 
-  test("does not warn on a real label name", async () => {
+  test("does not refuse a real label name", async () => {
     const client = createMockClient();
 
     await submitLabels([{ name: "4AD" }], client, false);

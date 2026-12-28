@@ -1,8 +1,8 @@
 import { describe, test, expect, mock } from "bun:test";
 import {
   isPlaceholderLabelName,
+  LabelRules,
   linkReleaseToLabel,
-  placeholderLabelWarning,
   resolveAndLinkReleaseLabel,
 } from "../src/lib/labels";
 import { APIClient } from "../src/lib/api";
@@ -78,18 +78,41 @@ describe("isPlaceholderLabelName", () => {
   });
 });
 
-describe("placeholderLabelWarning", () => {
-  test("names the label and the reason for a placeholder", () => {
-    const warning = placeholderLabelWarning("3245973 Records DK");
-    expect(warning).toContain('"3245973 Records DK"');
-    expect(warning).toContain("distributor placeholder");
-    expect(warning).toContain('five or more digits, then "Records"');
+describe("LabelRules", () => {
+  test("drops a label with the name of an artist on the entry, ignoring case, accents and extra spaces", () => {
+    const rules = new LabelRules();
+    expect(rules.dropReason(" CÉS  Cadaveres", ["Other", "Ces Cadaveres"])).toContain("name of an artist on this entry");
+    expect(rules.dropReason("Pixel Grip", ["Boy Harsher"])).toBeNull();
   });
 
-  test("returns null for a real label or a non-string", () => {
-    expect(placeholderLabelWarning("4AD")).toBeNull();
-    expect(placeholderLabelWarning(12345)).toBeNull();
-    expect(placeholderLabelWarning(undefined)).toBeNull();
+  test("keeps a label that only contains the artist's name", () => {
+    expect(new LabelRules().dropReason("Pixel Grip Records", ["Pixel Grip"])).toBeNull();
+    expect(new LabelRules().refuseEntry("Pixel Grip Records", ["Pixel Grip"])).toBeNull();
+  });
+
+  test("allows one name only, and says how in the reason", () => {
+    const rules = new LabelRules(["Numero"]);
+    expect(rules.dropReason("Numero", ["Numero"])).toBeNull();
+    expect(rules.refuseEntry("Numero", ["Numero"])).toBeNull();
+    expect(rules.dropReason("Pixel Grip", ["Pixel Grip"])).toContain('--allow-label "Pixel Grip"');
+  });
+
+  test("never allows a placeholder, and does not offer to", () => {
+    const rules = new LabelRules(["3245973 Records DK"]);
+    for (const reason of [
+      rules.dropReason("3245973 Records DK", []),
+      rules.refuseEntry("3245973 Records DK", []),
+    ]) {
+      expect(reason).toContain("distributor placeholder");
+      expect(reason).not.toContain("--allow-label");
+    }
+  });
+
+  test("drops a label the run refused as an entry from every other entry", () => {
+    const rules = new LabelRules();
+    expect(rules.dropReason("Twin Tribes", ["Broadcast"])).toBeNull();
+    rules.refuseEntry("Twin Tribes", ["Twin Tribes"]);
+    expect(rules.dropReason("twin tribes", ["Broadcast"])).toContain("refused earlier in this run");
   });
 });
 

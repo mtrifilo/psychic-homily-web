@@ -11,7 +11,7 @@ Flat **catalogue list** pages (often defunct labels) → label + artists + relea
 ## Fields
 
 - **`release_type`:** page framing (Creation `CRE` = singles → default `single`). Re-type `\bEP\b` titles → `ep` via `PUT /releases/{id}`.
-- **`catalog_number`:** set `labels: ["<label>"]` + `catalog_number: "<CAT>"` (PSY-1183). Single-label only.
+- **`catalog_number`:** set `labels: ["<label>"]` + `catalog_number: "<CAT>"` (PSY-1183). Single-label only. A self-release has no label: leave `labels` out, never the band's own name.
   - **Write-once default;** `--overwrite-catalog` or per-item `"overwrite_catalog_number": true` to correct (PSY-1194).
 - **No year** when page omits it.
 - **Label metadata** from known history (flag as such). Don't set `website` to fan-archive URL.

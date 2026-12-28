@@ -8,7 +8,7 @@ import {
 } from "../lib/duplicates";
 import { TagResolver, formatTagsPreview, formatFuzzyWarning } from "../lib/tags";
 import type { TagInput, ResolvedTag } from "../lib/tags";
-import { resolveAndLinkReleaseLabel, resolveLabelByName, warnIfPlaceholderLabel, type LabelFinder } from "../lib/labels";
+import { LabelRules, resolveAndLinkReleaseLabel, resolveLabelByName, type LabelFinder } from "../lib/labels";
 import { isPlaceholderArtistName, resolvableByName } from "../lib/placeholderArtists";
 import * as display from "../lib/display";
 import { lookup, lookupFailure, once } from "../lib/lookup";
@@ -64,6 +64,8 @@ interface ReleaseAction {
   dupCheck: DuplicateCheckResult;
   resolvedArtists: ResolvedArtist[];
   unresolvedArtists: string[];
+  /** What the label rules left off the release, and why. */
+  labelNotes?: string[];
   validationErrors?: string[];
   /** A lookup failed: the release is an error and nothing is written for it. */
   lookupError?: string;
@@ -133,6 +135,28 @@ async function resolveArtist(
 }
 
 /**
+ * Take the labels the rules drop off a release and return one note per change.
+ * A catalog number goes with them: it was given for all the labels named, so it
+ * cannot be known to belong to one that is left.
+ */
+function dropFalseLabels(release: ReleaseInput, artistNames: string[], rules: LabelRules): string[] {
+  const notes: string[] = [];
+  const kept = distinctLabels(release.labels).filter((label) => {
+    const reason = rules.dropReason(label, artistNames);
+    if (reason) notes.push(reason);
+    return !reason;
+  });
+  if (notes.length === 0) return notes;
+
+  release.labels = kept;
+  if (isNonEmptyString(release.catalog_number)) {
+    notes.push(`Catalog number "${release.catalog_number.trim()}" left off with the label`);
+    delete release.catalog_number;
+  }
+  return notes;
+}
+
+/**
  * Plan release actions: validate, check duplicates, resolve artists and labels.
  *
  * Pass the same `findLabel` to the writes: it remembers what was found here, so
@@ -142,6 +166,7 @@ export async function planReleases(
   client: APIClient,
   releases: ReleaseInput[],
   findLabel: LabelFinder = once((name) => resolveLabelByName(client, name)),
+  rules: LabelRules = new LabelRules(),
 ): Promise<ReleaseAction[]> {
   const actions: ReleaseAction[] = [];
 
@@ -166,6 +191,7 @@ export async function planReleases(
     let dupCheck: DuplicateCheckResult;
     const resolvedArtists: ResolvedArtist[] = [];
     const unresolvedArtists: string[] = [];
+    let labelNotes: string[] = [];
     try {
       // Check for duplicates using release title
       dupCheck = await checkDuplicate(
@@ -188,6 +214,7 @@ export async function planReleases(
         }
       }
 
+      labelNotes = dropFalseLabels(release, release.artists.map((artist) => artist.name), rules);
       for (const label of distinctLabels(release.labels)) await findLabel(label);
     } catch (err) {
       actions.push({
@@ -205,7 +232,6 @@ export async function planReleases(
     if (release.labels?.length) {
       for (const label of release.labels) {
         display.info(`Label "${label}" will be linked after create/resolve`);
-        warnIfPlaceholderLabel(label);
       }
     }
 
@@ -215,6 +241,7 @@ export async function planReleases(
       dupCheck,
       resolvedArtists,
       unresolvedArtists,
+      labelNotes,
     });
   }
 
@@ -331,6 +358,8 @@ export function displayPreview(actions: ReleaseAction[], resolvedTags?: Resolved
         break;
       }
     }
+
+    for (const note of action.labelNotes ?? []) display.warn(note);
 
     // Catalog number applies on every action that links labels (create/update/
     // skip — backfill re-ingests hit the skip path), so show it for all three.
@@ -599,6 +628,7 @@ export async function submitReleases(
   env: EnvironmentConfig,
   confirm: boolean,
   overwriteCatalog?: boolean,
+  labelRules?: LabelRules,
 ): Promise<SubmitResult> {
   // Parse input
   let releases: ReleaseInput[];
@@ -620,7 +650,7 @@ export async function submitReleases(
 
   // Plan
   const findLabel: LabelFinder = once((name) => resolveLabelByName(client, name));
-  const actions = await planReleases(client, releases, findLabel);
+  const actions = await planReleases(client, releases, findLabel, labelRules);
 
   // Resolve tags for all releases
   const tagResolver = new TagResolver(client);

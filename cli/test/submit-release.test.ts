@@ -8,6 +8,7 @@ import {
   type SubmitResult,
 } from "../src/commands/submit-release";
 import { APIClient } from "../src/lib/api";
+import { LabelRules } from "../src/lib/labels";
 
 // -- Helpers --
 
@@ -326,26 +327,47 @@ describe("planReleases", () => {
     expect(actions[0].resolvedArtists[0].role).toBe("main");
   });
 
-  describe("placeholder label warning", () => {
-    async function planAndCaptureStderr(labels: string[]): Promise<string> {
-      const client = createMockClient({});
-      const { output } = await captureStderr(() =>
-        planReleases(client, [
-          { title: "Some Release", artists: [{ name: "Some Artist" }], labels },
-        ]),
+  describe("labels that are not labels", () => {
+    const plan = (release: object, rules?: LabelRules) =>
+      planReleases(
+        createMockClient({ "artist:The Pixel Grip": { artists: [{ id: 9, name: "Pixel Grip", slug: "pg" }] } }),
+        [{ title: "Some Release", artists: [{ name: "Some Artist" }], ...release }],
+        undefined,
+        rules,
       );
-      return output;
-    }
 
-    test("warns when a release names a placeholder-shaped label", async () => {
-      const stderr = await planAndCaptureStderr(["3245973 Records DK"]);
-      expect(stderr).toContain('Label "3245973 Records DK" looks like a distributor placeholder');
+    test.each([
+      ["a placeholder", { labels: ["3245973 Records DK"] }, "distributor placeholder"],
+      ["the credited name", { labels: ["some artist"] }, "name of an artist on this entry"],
+    ])("leaves off a label that is %s and still plans the release", async (_what: string, release: object, reason: string) => {
+      const { result } = await captureStderr(() => plan(release));
+      expect(result[0]).toMatchObject({ action: "create", release: { labels: [] } });
+      expect(result[0].labelNotes).toEqual([expect.stringContaining(reason)]);
     });
 
-    test("does not warn for a real label", async () => {
-      const stderr = await planAndCaptureStderr(["Sub Pop"]);
-      expect(stderr).toContain('Label "Sub Pop" will be linked');
-      expect(stderr).not.toContain("distributor placeholder");
+    test("keeps the other labels, and leaves the catalog number off", async () => {
+      const { result } = await captureStderr(() =>
+        plan({ labels: ["Some Artist", "Sub Pop"], catalog_number: "SP1" }),
+      );
+      expect(result[0].release.labels).toEqual(["Sub Pop"]);
+      expect(result[0].release.catalog_number).toBeUndefined();
+      expect(result[0].labelNotes?.[1]).toContain('Catalog number "SP1" left off');
+    });
+
+    test("keeps a label named after an artist the credit only loosely matched", async () => {
+      const { result } = await captureStderr(() =>
+        plan({ labels: ["Pixel Grip"], artists: [{ name: "The Pixel Grip" }] }),
+      );
+      expect(result[0].resolvedArtists[0].name).toBe("Pixel Grip");
+      expect(result[0].release.labels).toEqual(["Pixel Grip"]);
+    });
+
+    test("keeps an allowed label and a real label, catalog number included", async () => {
+      const { result } = await captureStderr(() =>
+        plan({ labels: ["Some Artist"], catalog_number: "SA1" }, new LabelRules(["Some Artist"])),
+      );
+      expect(result[0].release).toMatchObject({ labels: ["Some Artist"], catalog_number: "SA1" });
+      expect(result[0].labelNotes).toEqual([]);
     });
   });
 });
