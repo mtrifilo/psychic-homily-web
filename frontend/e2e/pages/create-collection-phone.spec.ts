@@ -1,0 +1,83 @@
+import { test, expect } from '../fixtures/signed-in-only'
+import type { Page } from '@playwright/test'
+
+/**
+ * The collections page and its Create form fit a phone.
+ *
+ * On a phone, content wider than the screen widens the layout viewport, and
+ * every fixed element (the Create sheet, the bottom tab bar) is laid out at
+ * that wider size and runs off the screen. Only a context with `isMobile` does
+ * this: a desktop context at the same width keeps its viewport and lays the
+ * sheet out correctly over a page that overflows.
+ */
+test.use({
+  isMobile: true,
+  hasTouch: true,
+  viewport: { width: 390, height: 844 },
+})
+
+const PHONE_WIDTHS = [320, 360, 390] as const
+
+/** The laid-out width of the page. Equals the screen width when it fits. */
+function pageWidth(page: Page) {
+  return page.evaluate(() =>
+    Math.max(document.documentElement.scrollWidth, window.innerWidth)
+  )
+}
+
+test('the page and the whole Create form fit a phone', async ({
+  authenticatedPage: page,
+}) => {
+  // Three page loads, the first of them a cold compile on the dev server.
+  test.setTimeout(60_000)
+
+  for (const width of PHONE_WIDTHS) {
+    await test.step(`${width}px`, async () => {
+      await page.setViewportSize({ width, height: 844 })
+      await page.goto('/collections')
+      // The last tab renders only once the session is known, and it is the one
+      // that makes the row its widest.
+      await expect(page.getByRole('tab', { name: 'Yours' })).toBeAttached({
+        timeout: 15_000,
+      })
+      expect(await pageWidth(page), 'the page is wider than the phone').toBe(width)
+
+      await page
+        .getByRole('button', { name: 'Create Collection' })
+        .first()
+        .tap()
+      const sheet = page.getByRole('dialog', { name: 'Create Collection' })
+      const create = sheet.getByRole('button', { name: 'Create', exact: true })
+      await expect(create).toBeVisible({ timeout: 15_000 })
+
+      // Polled: the sheet slides in from the right edge.
+      await expect
+        .poll(async () => {
+          const box = await sheet.boundingBox()
+          return box && [Math.round(box.x), Math.round(box.width)]
+        })
+        .toEqual([0, width])
+      expect(await pageWidth(page), 'the open form widens the page').toBe(width)
+      expect(
+        await sheet.evaluate(el => el.scrollWidth - el.clientWidth),
+        'the form scrolls sideways'
+      ).toBeLessThanOrEqual(0)
+
+      await sheet.getByLabel('Title', { exact: true }).fill('Phone width check')
+      // A trial tap runs every hit test of a real one and creates nothing.
+      await create.tap({ trial: true })
+    })
+  }
+})
+
+test('a link to the last collections tab shows that tab', async ({
+  authenticatedPage: page,
+}) => {
+  await page.goto('/collections?tab=yours')
+  const yours = page.getByRole('tab', { name: 'Yours' })
+  await expect(yours).toHaveAttribute('data-state', 'active', {
+    timeout: 15_000,
+  })
+  // Not a ratio of 1: fractional tab widths leave a sliver past the edge.
+  await expect(yours).toBeInViewport({ ratio: 0.9 })
+})

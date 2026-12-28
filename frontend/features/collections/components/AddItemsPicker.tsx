@@ -1185,9 +1185,11 @@ export function AddItemsPicker({
               as "From text (AI) ⓘ". The info trigger is a sibling button,
               not a child of the tab trigger — nesting a focusable element
               inside the trigger <button> would be invalid. See
-              AiTabInfoTooltip. */}
-          <div className="inline-flex min-w-0 flex-1 items-center justify-center gap-1">
-            <TabsTrigger value="ai" className="flex-none">
+              AiTabInfoTooltip. The slot has no min-w-0: shrunk below its
+              content it overlaps the tab before it and pushes the info button
+              past the row. The narrowest phones need tighter spacing to fit. */}
+          <div className="inline-flex flex-1 items-center justify-center gap-1 max-[359px]:gap-0">
+            <TabsTrigger value="ai" className="flex-none max-[359px]:px-1">
               From text (AI)
             </TabsTrigger>
             <AiTabInfoTooltip />
