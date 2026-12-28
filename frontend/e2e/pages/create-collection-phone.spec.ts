@@ -44,18 +44,24 @@ test('the page and the whole Create form fit a phone', async ({
     await test.step(`${width}px`, async () => {
       await page.setViewportSize({ width, height: 844 })
       await page.goto('/collections')
-      // The last tab renders only once the session is known, and it is the one
-      // that makes the row its widest.
+      // Yours shows only to a signed-in viewer, and it makes the row its widest.
       await expect(page.getByRole('tab', { name: 'Yours' })).toBeAttached({
         timeout: 15_000,
       })
       expect(await pageWidth(page), 'the page is wider than the phone').toBe(width)
 
-      await page
-        .getByRole('button', { name: 'Create Collection' })
-        .first()
-        .tap()
       const sheet = page.getByRole('dialog', { name: 'Create Collection' })
+      // Retried: the button is in the server HTML, and a tap before React
+      // attaches its handler is lost.
+      await expect(async () => {
+        if (!(await sheet.isVisible())) {
+          await page
+            .getByRole('button', { name: 'Create Collection' })
+            .first()
+            .tap({ timeout: 1_000 })
+        }
+        await expect(sheet).toBeVisible({ timeout: 1_000 })
+      }).toPass({ timeout: 15_000 })
       const create = sheet.getByRole('button', { name: 'Create', exact: true })
       await expect(create).toBeVisible({ timeout: 15_000 })
 
