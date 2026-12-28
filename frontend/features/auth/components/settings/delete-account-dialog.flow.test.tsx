@@ -38,7 +38,10 @@ function summaryWith(showsCount: number) {
     saved_shows_count: 0,
     saved_releases_count: 0,
     passkeys_count: 0,
+    comments_count: 0,
+    has_edits: false,
     has_password: true,
+    recent_sign_in: false,
   }
 }
 

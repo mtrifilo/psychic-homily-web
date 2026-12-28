@@ -19,6 +19,8 @@ export const PASSWORD_CONFIRM_THROTTLED_SENTENCE = 'Too many password attempts.'
  */
 interface PasswordConfirmErrorCopy {
   fallback: string
+  /** Replaces the throttle sentence for a request that carries no password. */
+  throttled?: string
 }
 
 /**
@@ -38,11 +40,12 @@ export function formatPasswordConfirmError(
   copy: PasswordConfirmErrorCopy
 ): string {
   if (getErrorStatus(error) === 429) {
+    const throttled = copy.throttled ?? PASSWORD_CONFIRM_THROTTLED_SENTENCE
     const retryAfter = getRetryAfterSeconds(error)
     if (retryAfter !== undefined) {
-      return `${PASSWORD_CONFIRM_THROTTLED_SENTENCE} Try again in ${retryAfter}s.`
+      return `${throttled} Try again in ${retryAfter}s.`
     }
-    return `${PASSWORD_CONFIRM_THROTTLED_SENTENCE} Try again in a minute.`
+    return `${throttled} Try again in a minute.`
   }
   return (error instanceof Error && error.message) || copy.fallback
 }

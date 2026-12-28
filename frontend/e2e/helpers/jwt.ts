@@ -95,3 +95,28 @@ export async function createAccountRecoveryToken(
     .setExpirationTime('1h')
     .sign(JWT_SECRET)
 }
+
+/**
+ * A session JWT as RenewSessionToken mints it (internal/services/auth/jwt.go):
+ * issued now, for an account that last authenticated at `authenticatedAt` and
+ * has never had its sessions revoked. It is how a spec holds a live session
+ * whose sign-in is old without waiting for it to age.
+ */
+export async function createSessionToken(
+  userId: number,
+  email: string,
+  authenticatedAt: Date
+): Promise<string> {
+  return new SignJWT({
+    user_id: userId,
+    email,
+    auth_at: Math.floor(authenticatedAt.getTime() / 1000),
+  })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuedAt()
+    .setIssuer('psychic-homily-backend')
+    .setAudience('psychic-homily-users')
+    .setSubject('session')
+    .setExpirationTime('1h')
+    .sign(JWT_SECRET)
+}

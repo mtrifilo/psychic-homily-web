@@ -1192,13 +1192,22 @@ interface DeletionSummaryResponse {
   saved_shows_count: number
   saved_releases_count: number
   passkeys_count: number
+  /** Comments anyone can still read; field notes are not counted. */
+  comments_count: number
+  has_edits: boolean
   has_password: boolean
+  /**
+   * Whether this session signed in recently enough to delete an account that
+   * has no password. True only at the moment of the answer.
+   */
+  recent_sign_in: boolean
   error_code?: string
   request_id?: string
 }
 
 interface DeleteAccountRequest {
-  password: string
+  /** Left out for an account that has none. */
+  password?: string
   reason?: string
 }
 

@@ -255,8 +255,8 @@ export function isAuthError(error: unknown): error is AuthError {
 /**
  * Copy for the re-authentication refusal, in one place because every surface
  * whose credential operation is gated on a recent sign-in renders it: the
- * API-token dialog, the CLI-token card, the passkey card, and the set-password
- * card.
+ * API-token dialog, the CLI-token card, the passkey card, the set-password
+ * card, and the delete-account dialog.
  *
  * It names the remedy rather than the rule, names no particular operation so
  * that Set password and Add a passkey read as truly as Create token, and it is
