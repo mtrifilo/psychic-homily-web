@@ -20,7 +20,7 @@ import type { OgFont } from './brand'
  * From the call to the finished image: waiting, thread start and drawing.
  *
  * Measured on Vercel, where a draw takes about six times as long as on a laptop:
- * a flyer takes 0.6 to 0.9 s alone and up to 2.2 s when several are asked for
+ * a flyer takes 0.6 to 0.9 s alone and up to 2.5 s when several are asked for
  * at once. Too low a limit costs good shows their flyer for `SLOW_CARD_SECONDS`.
  */
 export const DRAW_LIMIT_MS = 4000
