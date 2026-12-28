@@ -40,7 +40,7 @@ return { vars, styles };
 - **One writing call per message.** Never send a write together with another write, or with the read that depends on it. Bursts have cost us the connection, and a session that resumed half-way ran calls again and left duplicates. `figma-use` allows parallel calls for separate pages: for reads that is fine.
 - **Never type a node id you haven't read back.** Create the container, take its id from the answer, then fill it, or find it again by name.
 - Return child counts, and compare them with what you meant to build.
-- **After an error or a lost connection, read the node first,** then decide whether to repeat. Three failures of the same kind in a row: stop, and ask the owner to reconnect.
+- **After a lost connection or a resumed session, read the node first,** then decide whether to repeat. After an error, do what its `safeToRetryWithoutCanvasRead` says. Three failures of the same kind in a row: stop, and ask the owner to reconnect.
 
 ## A cloned paint keeps the wrong colour
 
@@ -99,7 +99,7 @@ return { mismatchCount: mismatches.length, mismatches };
 
 ## White boxes in dark mode
 
-`createAutoLayout()` and `createFrame()` give a white fill that isn't bound to anything. On paper nobody sees it; in dark mode it is a white box, and text on it looks washed out. Set `frame.fills = []` on everything that only holds other things. If text looks faint but its colour value is right, look for this. To clear a page:
+`createAutoLayout()` and `createFrame()` give a white fill that isn't bound to anything. On paper nobody sees it; in dark mode it is a white box, and text on it looks washed out. Set `frame.fills = []` on everything that only holds other things. If text looks faint but its colour value is right, look for this. To clear a page, make `await figma.setCurrentPageAsync(await figma.getNodeByIdAsync('<page id>'))` the first line: every call starts on the file's first page. And look at what it would clear before you run it on a page others drew on:
 
 ```js
 const inInstance = (n) => { let p = n.parent; while (p) { if (p.type === "INSTANCE") return true; p = p.parent; } return false; };
