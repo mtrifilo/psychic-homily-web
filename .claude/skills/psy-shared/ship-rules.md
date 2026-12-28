@@ -130,8 +130,8 @@ PRs merge in batches (owner): several ready PRs go onto one temporary branch, th
 - **One batch at a time across all sessions** (owner). The script waits its turn by a lock. Tell the other live sessions before a merge, and the merge commit after it. One that is testing on stage gets to finish first, since a merge redeploys stage; if it does not answer within a few minutes, go on and say so in your report.
 - **Main must be green,** by its newest finished CI run: `gh run list --branch main --event push --workflow CI --limit 15`. A cancelled run needs a second look, `gh run view <id> --json jobs --jq '[.jobs[]|select((.steps|length)>0)]|length'`: `0` with a newer run after it means a newer push replaced it, no verdict, so read the next older run. `0` with no newer run means main is untested: `gh run rerun <id>`. Above `0`, a job ran out of time or somebody stopped it, and it counts as red: read its jobs. If no code is at fault, `gh run rerun <id>` and wait for its result. While main is red, only the one PR that fixes it merges, without asking first (owner). Every other condition above still holds for it.
 - Never `--admin`, `--auto`, the merge API or a push to main (owner).
-- **A PR from a fork goes to the owner first** (owner). Do not merge it, and do not put it in a batch, before they have answered.
-- **A Dependabot PR may merge without asking once it is tested and reviewed** (owner). It arrives with neither: run what `tests:for-change` prints for it, review it, and add both to its text.
+- **A PR from a fork goes to the owner first** (owner). Do not merge it before they have answered. The batch script leaves fork PRs out even after a yes, so ask in the same question how it should merge.
+- **A Dependabot PR may merge without asking once it is tested and reviewed** (owner). It arrives with neither: run what `tests:for-change` prints for it, review it, and add both to its text, the review under `## Adversarial review`.
 
 ### How a PR gets into a batch
 

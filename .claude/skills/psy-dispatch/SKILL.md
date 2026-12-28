@@ -41,7 +41,7 @@ Tickets that share files, or build on something an open PR changes, wait or go i
 
 ## 4. Decide, then dispatch
 
-1. Settle every open decision with the owner in one round before any agent starts (ship rules 1). An agent cannot ask him.
+1. Settle every open decision with the owner in one round before any agent starts (ship rules 1). An agent cannot ask them.
 2. Check each premise against `origin/main` (ship rules 3).
 3. Move the tickets to "In Progress".
 4. Start all agents in one message: `Agent` with `subagent_type: "opus-medium"`, `isolation: "worktree"`, `run_in_background: true`. For database, sign-in or security work use `general-purpose`, `model: "opus"`, `effort: "high"`. Never `fork`.
@@ -98,4 +98,4 @@ You merge PRs that have earned it, without asking the owner. Ship rules 9 has th
 - Leave waiting PRs as they are; do not press Update branch or rebase them. Only a conflict the script names sends a PR back to an agent (as in section 6, step 1): "#M caused it; read its diff for these files, keep both intents, rerun your tests, have the review look at anything beyond a mechanical merge, update the Tested commit line".
 - Afterwards watch main's full run, clear a red one before anyone merges again, run the stage check for visible changes, remove the merged worktrees.
 
-Then tell the owner, in one message: what merged, what was left out and why, what needs him.
+Then tell the owner, in one message: what merged, what was left out and why, what needs them.
