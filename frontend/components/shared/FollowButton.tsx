@@ -31,13 +31,13 @@ interface FollowButtonProps {
    */
   variant?: 'button' | 'bracket'
   /**
-   * Bracket-variant label for the NOT-following state, when the surrounding
-   * context does not already say what would be followed (the show page's
-   * venue module renders `[Follow venue]` so it cannot be read as following
-   * the show). The followed state stays `[Following]` — by then the toggle
-   * itself is the antecedent. Ignored by the button variant.
+   * Label for the NOT-following state, when the surrounding context does not
+   * already say what would be followed (the show page's venue module renders
+   * `[Follow venue]` so it cannot be read as following the show). The followed
+   * state stays "Following": by then the toggle itself is the antecedent.
+   * `compact` renders no label and ignores it.
    */
-  bracketLabel?: string
+  label?: string
   className?: string
   disabled?: boolean
 }
@@ -48,7 +48,7 @@ export function FollowButton({
   compact = false,
   followData,
   variant = 'button',
-  bracketLabel = 'Follow',
+  label = 'Follow',
   className,
   disabled = false,
 }: FollowButtonProps) {
@@ -119,11 +119,11 @@ export function FollowButton({
     // while their batch query is disabled, so `statusLoading` is false there
     // and this is the only clause that covers that path.
     if (authStatus === 'pending' || (!followData && statusLoading)) {
-      return <BracketLink label={bracketLabel} disabled className={className} />
+      return <BracketLink label={label} disabled className={className} />
     }
     return (
       <BracketLink
-        label={isFollowing ? 'Following' : bracketLabel}
+        label={isFollowing ? 'Following' : label}
         active={isFollowing}
         onClick={handleClick}
         disabled={isDisabled}
@@ -142,9 +142,9 @@ export function FollowButton({
       )
     }
     return (
-      <Button variant="outline" size="sm" disabled className="gap-1.5">
+      <Button variant="outline" size="sm" disabled className={cn('gap-1.5', className)}>
         <Loader2 className="h-4 w-4 animate-spin" />
-        <span>Follow</span>
+        <span>{label}</span>
       </Button>
     )
   }
@@ -209,7 +209,7 @@ export function FollowButton({
         <UserPlus className="h-4 w-4" />
       )}
       <span>
-        {showUnfollow ? 'Unfollow' : isFollowing ? 'Following' : 'Follow'}
+        {showUnfollow ? 'Unfollow' : isFollowing ? 'Following' : label}
       </span>
       {followerCount > 0 && (
         <span className={cn('text-muted-foreground', tabularNumsIfDigitsOnly(followerCount))}>

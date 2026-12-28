@@ -61,13 +61,13 @@ vi.mock('@/components/shared', async importOriginal => ({
 vi.mock('@/components/shared/FollowButton', () => ({
   FollowButton: ({
     entityType,
-    bracketLabel,
+    label,
   }: {
     entityType: string
-    bracketLabel?: string
+    label?: string
   }) => (
     <button data-testid="follow-venue" data-entity-type={entityType}>
-      [{bracketLabel ?? 'Follow'}]
+      [{label ?? 'Follow'}]
     </button>
   ),
 }))

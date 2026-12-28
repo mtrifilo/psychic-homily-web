@@ -1,8 +1,4 @@
 import Link from 'next/link'
-// Imported directly, not through the `components/shared` barrel: this page had
-// no dependency on that barrel at all, and going through it would pull all ~30
-// shared components into this route's module graph to use one of them.
-import { ShareButton } from '@/components/shared/ShareButton'
 import { ShowPrice } from '@/components/shared/ShowPrice'
 import { looksLikeISOWeek, showDisplayTitle, showHref } from '../sceneWeek'
 import {
@@ -25,6 +21,7 @@ import {
   ShowStatusBadge,
   TrackedRoomsFooter,
 } from './sceneChrome'
+import { SceneWindowActions } from './SceneWindowActions'
 import { SceneWindowNav } from './SceneWindowNav'
 import { formatMonthDay, sceneDayTitle } from '../sceneWindow'
 
@@ -267,15 +264,18 @@ export function SceneDayView({
             {'   ·   '}
             {formatDayCountLine(total)}
           </p>
-          {/* Always the DATED permalink, even when this renders at the rolling
-              `/scenes/{slug}/tonight` URL. Sharing the rolling URL would hand a
-              friend a page whose contents change out from under the message
-              tomorrow, the same rule the weekly page's control follows. */}
-          <ShareButton
-            path={`/scenes/${day.slug}/${day.date}`}
+          {/* Share always hands out the DATED permalink, even when this renders
+              at the rolling `/scenes/{slug}/tonight` URL. Sharing the rolling
+              URL would hand a friend a page whose contents change out from
+              under the message tomorrow, the same rule the weekly page's
+              control follows. */}
+          <SceneWindowActions
+            slug={day.slug}
+            city={day.city}
+            sharePath={`/scenes/${day.slug}/${day.date}`}
             // Names the night it shares. "This night" on a permalink to last
             // March is the tense the week's control had and no longer does.
-            ariaLabel={isRollingRoute ? 'Share tonight' : `Share ${formatMonthDay(day.date)}`}
+            shareLabel={isRollingRoute ? 'Share tonight' : `Share ${formatMonthDay(day.date)}`}
           />
         </div>
 

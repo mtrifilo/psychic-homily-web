@@ -218,6 +218,37 @@ describe('FollowButton', () => {
     expect(screen.getByText('Follow')).toBeInTheDocument()
   })
 
+  // The name and the caller's sizing must hold from the loading state on, or
+  // the control changes size when the status lands.
+  it('keeps a custom label and className through every not-following state', () => {
+    mockFollowStatusData = undefined
+    const ui = (
+      <FollowButton entityType="scenes" entityId="chicago-il" label="Follow Chicago" className="h-11" />
+    )
+    const { rerender } = render(ui, { wrapper: createWrapper() })
+    const button = () => screen.getByRole('button', { name: 'Follow Chicago' })
+    expect(button()).toBeDisabled()
+    expect(button()).toHaveClass('h-11')
+
+    mockFollowStatusData = { follower_count: 0, is_following: false }
+    rerender(
+      <FollowButton entityType="scenes" entityId="chicago-il" label="Follow Chicago" className="h-11" />
+    )
+    expect(button()).toBeEnabled()
+    expect(button()).toHaveClass('h-11')
+  })
+
+  it('says "Following" once followed, whatever the label', () => {
+    mockFollowStatusData = { follower_count: 0, is_following: true }
+
+    render(
+      <FollowButton entityType="scenes" entityId="chicago-il" label="Follow Chicago" />,
+      { wrapper: createWrapper() }
+    )
+
+    expect(screen.getByRole('button', { name: 'Following' })).toBeInTheDocument()
+  })
+
   it('does not show loading spinner when followData is provided', () => {
     mockFollowStatusData = undefined
 
@@ -316,7 +347,7 @@ describe('FollowButton — bracket variant (PSY-641)', () => {
         entityType="venues"
         entityId={1}
         variant="bracket"
-        bracketLabel="Follow venue"
+        label="Follow venue"
       />,
       { wrapper: createWrapper() }
     )
@@ -330,7 +361,7 @@ describe('FollowButton — bracket variant (PSY-641)', () => {
         entityType="venues"
         entityId={1}
         variant="bracket"
-        bracketLabel="Follow venue"
+        label="Follow venue"
       />
     )
     expect(

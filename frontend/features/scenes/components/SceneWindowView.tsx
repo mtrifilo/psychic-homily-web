@@ -1,8 +1,4 @@
 import Link from 'next/link'
-// Imported directly, not through the `components/shared` barrel: this page has
-// no other dependency on that barrel, and going through it would pull all ~30
-// shared components into this route's module graph to use one of them.
-import { ShareButton } from '@/components/shared/ShareButton'
 import { formatDayHeading, type SceneWeekDay } from '../sceneWeek'
 import {
   SCENE_WINDOW_LABEL,
@@ -14,6 +10,7 @@ import {
 } from '../sceneWindow'
 import { SceneWeekShowRow } from './SceneWeekView'
 import { SceneBreadcrumb, SceneWindowHeading, TrackedRoomsFooter } from './sceneChrome'
+import { SceneWindowActions } from './SceneWindowActions'
 import { SceneWindowNav } from './SceneWindowNav'
 
 /**
@@ -160,9 +157,11 @@ export function SceneWindowView({ data }: { data: SceneWindowData }) {
             {data.trackedVenues.length > 0 &&
               `   ·   ${data.trackedVenues.length} rooms tracked`}
           </p>
-          <ShareButton
-            path={sceneWindowHref(data.slug, data.window)}
-            ariaLabel={`Share ${SCENE_WINDOW_LABEL[data.window].toLowerCase()}`}
+          <SceneWindowActions
+            slug={data.slug}
+            city={data.city}
+            sharePath={sceneWindowHref(data.slug, data.window)}
+            shareLabel={`Share ${SCENE_WINDOW_LABEL[data.window].toLowerCase()}`}
           />
         </div>
 

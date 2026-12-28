@@ -205,8 +205,8 @@ vi.mock('@/features/collections', () => ({
 // Venue-module affordances whose hooks would otherwise fetch; behaviour is
 // covered in their own test files (same convention as VenueDetail.test).
 vi.mock('@/components/shared/FollowButton', () => ({
-  FollowButton: ({ bracketLabel }: { bracketLabel?: string }) => (
-    <button data-testid="follow-venue">[{bracketLabel ?? 'Follow'}]</button>
+  FollowButton: ({ label }: { label?: string }) => (
+    <button data-testid="follow-venue">[{label ?? 'Follow'}]</button>
   ),
 }))
 
