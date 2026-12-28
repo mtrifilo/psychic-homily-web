@@ -3,6 +3,7 @@ import { renderHook, waitFor, act } from '@testing-library/react'
 import { createWrapper, createWrapperWithClient, createTestQueryClient } from '@/test/utils'
 import { ApiError, AuthErrorCode, AuthError } from '@/lib/errors'
 import {
+  followPendingAction,
   hasPendingAction,
   recordPendingAction,
 } from '@/lib/hooks/common/pendingGatedAction'
@@ -579,7 +580,9 @@ describe('useAuth hooks', () => {
         entityId: 7,
         path: '/shows/quiet-meridian',
       } as const
-      recordPendingAction(action)
+      recordPendingAction(action, action.path)
+      followPendingAction('/auth', 'anonymous')
+      expect(hasPendingAction(action)).toBe(true)
       mockApiRequest.mockResolvedValueOnce({ success: true, message: '' })
       const { result } = renderHook(() => useLogout(), {
         wrapper: createWrapper(),

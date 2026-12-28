@@ -1313,11 +1313,11 @@ function AuthPageContent() {
         {/* Footer */}
         <p className="mt-6 text-center text-xs text-muted-foreground">
           By continuing, you agree to the{' '}
-          <Link href="/terms" className="underline underline-offset-4 hover:text-link">
+          <Link href="/terms" target="_blank" className="underline underline-offset-4 hover:text-link">
             Terms of Service
           </Link>{' '}
           and acknowledge the{' '}
-          <Link href="/privacy" className="underline underline-offset-4 hover:text-link">
+          <Link href="/privacy" target="_blank" className="underline underline-offset-4 hover:text-link">
             Privacy Policy
           </Link>
           .
