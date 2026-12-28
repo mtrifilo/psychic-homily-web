@@ -8,6 +8,7 @@ import {
   type SubmitResult,
 } from "../src/commands/submit-release";
 import { APIClient } from "../src/lib/api";
+import { LabelRules } from "../src/lib/labels";
 
 // -- Helpers --
 
@@ -326,26 +327,47 @@ describe("planReleases", () => {
     expect(actions[0].resolvedArtists[0].role).toBe("main");
   });
 
-  describe("placeholder label warning", () => {
-    async function planAndCaptureStderr(labels: string[]): Promise<string> {
-      const client = createMockClient({});
-      const { output } = await captureStderr(() =>
-        planReleases(client, [
-          { title: "Some Release", artists: [{ name: "Some Artist" }], labels },
-        ]),
+  describe("labels that are not labels", () => {
+    const plan = (release: object, rules?: LabelRules) =>
+      planReleases(
+        createMockClient({ "artist:The Pixel Grip": { artists: [{ id: 9, name: "Pixel Grip", slug: "pg" }] } }),
+        [{ title: "Some Release", artists: [{ name: "Some Artist" }], ...release }],
+        undefined,
+        rules,
       );
-      return output;
-    }
 
-    test("warns when a release names a placeholder-shaped label", async () => {
-      const stderr = await planAndCaptureStderr(["3245973 Records DK"]);
-      expect(stderr).toContain('Label "3245973 Records DK" looks like a distributor placeholder');
+    test.each([
+      ["a placeholder", { labels: ["3245973 Records DK"] }, "distributor placeholder"],
+      ["the credited name", { labels: ["some artist"] }, "name of an artist on this entry"],
+    ])("leaves off a label that is %s and still plans the release", async (_what: string, release: object, reason: string) => {
+      const { result } = await captureStderr(() => plan(release));
+      expect(result[0]).toMatchObject({ action: "create", release: { labels: [] } });
+      expect(result[0].labelNotes).toEqual([expect.stringContaining(reason)]);
     });
 
-    test("does not warn for a real label", async () => {
-      const stderr = await planAndCaptureStderr(["Sub Pop"]);
-      expect(stderr).toContain('Label "Sub Pop" will be linked');
-      expect(stderr).not.toContain("distributor placeholder");
+    test("keeps the other labels, and leaves the catalog number off", async () => {
+      const { result } = await captureStderr(() =>
+        plan({ labels: ["Some Artist", "Sub Pop"], catalog_number: "SP1" }),
+      );
+      expect(result[0].release.labels).toEqual(["Sub Pop"]);
+      expect(result[0].release.catalog_number).toBeUndefined();
+      expect(result[0].labelNotes?.[1]).toContain('Catalog number "SP1" left off');
+    });
+
+    test("keeps a label named after an artist the credit only loosely matched", async () => {
+      const { result } = await captureStderr(() =>
+        plan({ labels: ["Pixel Grip"], artists: [{ name: "The Pixel Grip" }] }),
+      );
+      expect(result[0].resolvedArtists[0].name).toBe("Pixel Grip");
+      expect(result[0].release.labels).toEqual(["Pixel Grip"]);
+    });
+
+    test("keeps an allowed label and a real label, catalog number included", async () => {
+      const { result } = await captureStderr(() =>
+        plan({ labels: ["Some Artist"], catalog_number: "SA1" }, new LabelRules(["Some Artist"])),
+      );
+      expect(result[0].release).toMatchObject({ labels: ["Some Artist"], catalog_number: "SA1" });
+      expect(result[0].labelNotes).toEqual([]);
     });
   });
 });
@@ -1059,6 +1081,93 @@ describe("a release credited only to placeholders", () => {
 
       const { output } = await submit(CREDITED, false);
       expect(output).toContain("ID: 51");
+    });
+  });
+
+  describe("with a label that is not a label", () => {
+    const PLACEHOLDER = "3245973 Records DK";
+    const SELF = { ...SAMPLER, artists: ["Beat Happening"] };
+    const LEFT_OFF = /Label "[^"]+" left off/;
+
+    /** The dry-run plan of a release, and what it printed, against the same catalog. */
+    const planned = async (release: object) => {
+      const { result, output } = await submit(release, false);
+      const { action, refusal, dupCheck } = result.actions[0];
+      return { plan: { action, refusal, dupCheck }, output };
+    };
+
+    const catalogs: Array<[string, Partial<StoredRelease>[]]> = [
+      ["an empty catalog", []],
+      ["a release with no artist", [{ release_year: 1995 }]],
+      ["a release with no artist on another label", [{ release_year: 1995, labels: [{ name: "K Records" }] }]],
+      ["a release with no artist and another year", [{ release_year: 1996 }]],
+      ["a named artist's release", [{ release_year: 1995, artists: [{ name: "Beat Happening" }] }]],
+    ];
+    test.each(catalogs)("plans as if no label were given, against %s", async (_what: string, releases: Partial<StoredRelease>[]) => {
+      releases.forEach(store);
+      for (const [labeled, labels] of [
+        [SELF, ["Beat Happening"]],
+        [{ ...SAMPLER, artists: ["V/A"] }, [PLACEHOLDER]],
+      ] as const) {
+        const { labels: _none, ...bare } = labeled;
+        const dropped = await planned({ ...labeled, labels });
+        expect(dropped.plan).toEqual((await planned(bare)).plan);
+        expect(dropped.output).toMatch(LEFT_OFF);
+      }
+    });
+
+    test("is never looked up", async () => {
+      const searched: string[] = [];
+      const serve = globalThis.fetch;
+      globalThis.fetch = ((input: string, init?: RequestInit) => {
+        searched.push(new URL(input).pathname);
+        return serve(input, init);
+      }) as unknown as typeof fetch;
+      await submit({ ...SELF, labels: ["Beat Happening", PLACEHOLDER] });
+
+      expect(searched).toContain("/releases/search");
+      expect(searched).not.toContain("/labels/search");
+      expect(creates()).toHaveLength(1);
+    });
+
+    test("a placeholder label on a release with no artist is left off when it is created", async () => {
+      const { result, output } = await submit({ ...SAMPLER, labels: [PLACEHOLDER] });
+
+      expect(result).toMatchObject({ created: 1, errors: 0 });
+      expect(output).toMatch(LEFT_OFF);
+      expect(writes.map((w) => w.path)).toEqual(["/releases"]);
+    });
+
+    test("two releases with no artist that share only a dropped label are compared without it", async () => {
+      const first = { ...SAMPLER, labels: [PLACEHOLDER] };
+      const other = { ...first, title: "Another Sampler" };
+      expect((await submit([first, other], false)).result.actions.map((a) => a.action)).toEqual(["create", "create"]);
+
+      const { result, output } = await submit([first, { ...first, release_year: undefined }]);
+      expect(result).toMatchObject({ created: 1, errors: 1 });
+      expect(output).toContain("possible duplicate of an earlier release in this input");
+      expect(output).not.toContain("Not compared");
+    });
+
+    test("the note is printed for a refusal, a skip, an update and a failed lookup", async () => {
+      store({ release_year: 1995 });
+      const refused = await planned({ ...SAMPLER, labels: [PLACEHOLDER] });
+      expect(refused.plan.refusal).toContain("possible duplicate");
+      expect(refused.output).toMatch(LEFT_OFF);
+
+      store({ release_year: 1995, artists: [{ name: "Beat Happening" }] });
+      const skipped = await planned({ ...SELF, labels: ["Beat Happening"] });
+      expect(skipped.plan).toMatchObject({ action: "skip", refusal: undefined });
+      expect(skipped.output).toMatch(LEFT_OFF);
+
+      const updated = await planned({ ...SELF, labels: ["Beat Happening"], release_type: "ep" });
+      expect(updated.plan.action).toBe("update");
+      expect(updated.output).toMatch(LEFT_OFF);
+
+      listFails = true;
+      const failed = await submit({ ...SAMPLER, labels: [PLACEHOLDER] }, false);
+      expect(failed.output).toContain("lookup failed");
+      expect(failed.output).toMatch(LEFT_OFF);
     });
   });
 

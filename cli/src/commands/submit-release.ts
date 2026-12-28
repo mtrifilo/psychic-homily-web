@@ -10,7 +10,7 @@ import {
 } from "../lib/duplicates";
 import { TagResolver, formatTagsPreview, formatFuzzyWarning } from "../lib/tags";
 import type { TagInput, ResolvedTag } from "../lib/tags";
-import { resolveAndLinkReleaseLabel, resolveLabelByName, warnIfPlaceholderLabel, type LabelFinder } from "../lib/labels";
+import { LabelRules, resolveAndLinkReleaseLabel, resolveLabelByName, type LabelFinder } from "../lib/labels";
 import { isPlaceholderArtistName, resolvableByName } from "../lib/placeholderArtists";
 import {
   findUncreditedMatch,
@@ -73,6 +73,8 @@ interface ReleaseAction {
   dupCheck: DuplicateCheckResult;
   resolvedArtists: ResolvedArtist[];
   unresolvedArtists: string[];
+  /** What the label rules left off the release, and why. */
+  labelNotes?: string[];
   validationErrors?: string[];
   /** Why a valid release is not submitted. Set only with action "skip". */
   refusal?: string;
@@ -197,6 +199,28 @@ function refuse(refusal: string): Plan {
 }
 
 /**
+ * Take the labels the rules drop off a release and return one note per change.
+ * A catalog number goes with them: it was given for all the labels named, so it
+ * cannot be known to belong to one that is left.
+ */
+function dropFalseLabels(release: ReleaseInput, artistNames: string[], rules: LabelRules): string[] {
+  const notes: string[] = [];
+  const kept = distinctLabels(release.labels).filter((label) => {
+    const reason = rules.dropReason(label, artistNames);
+    if (reason) notes.push(reason);
+    return !reason;
+  });
+  if (notes.length === 0) return notes;
+
+  release.labels = kept;
+  if (isNonEmptyString(release.catalog_number)) {
+    notes.push(`Catalog number "${release.catalog_number.trim()}" left off with the label`);
+    delete release.catalog_number;
+  }
+  return notes;
+}
+
+/**
  * Plan a release by title, label and year, for when it or the release it may
  * duplicate has no artist. `credited` says whether it names an artist itself:
  * then only releases without one are compared here.
@@ -274,6 +298,7 @@ export async function planReleases(
   client: APIClient,
   releases: ReleaseInput[],
   findLabel: LabelFinder = once((name) => resolveLabelByName(client, name)),
+  rules: LabelRules = new LabelRules(),
 ): Promise<ReleaseAction[]> {
   const actions: ReleaseAction[] = [];
   const plannedCreates: PlannedCreate[] = [];
@@ -295,6 +320,8 @@ export async function planReleases(
       continue;
     }
     release.artists = normalizeArtists(release.artists);
+    // Before any lookup: a label identifies a release, and a false one must not.
+    const labelNotes = dropFalseLabels(release, release.artists.map((artist) => artist.name), rules);
 
     let plan: Plan;
     const resolvedArtists: ResolvedArtist[] = [];
@@ -337,6 +364,7 @@ export async function planReleases(
         dupCheck: { action: "skip", match: "none", fields: [], confidence: 0 },
         resolvedArtists: [],
         unresolvedArtists: [],
+        labelNotes,
         lookupError: lookupFailure(err),
       });
       continue;
@@ -346,7 +374,6 @@ export async function planReleases(
     if (release.labels?.length && !plan.refusal) {
       for (const label of release.labels) {
         display.info(`Label "${label}" will be linked after create/resolve`);
-        warnIfPlaceholderLabel(label);
       }
     }
 
@@ -355,6 +382,7 @@ export async function planReleases(
       ...plan,
       resolvedArtists,
       unresolvedArtists,
+      labelNotes,
     });
   }
 
@@ -389,8 +417,13 @@ export function displayPreview(actions: ReleaseAction[], resolvedTags?: Resolved
     const action = actions[i];
     const title = action.release?.title || "(untitled)";
 
+    const showLabelNotes = () => {
+      for (const note of action.labelNotes ?? []) display.warn(note);
+    };
+
     if (action.lookupError) {
       display.error(`${title} - ${action.lookupError}`);
+      showLabelNotes();
       errors++;
       continue;
     }
@@ -406,6 +439,7 @@ export function displayPreview(actions: ReleaseAction[], resolvedTags?: Resolved
 
     if (action.refusal) {
       display.error(`${title} - will not be created: ${action.refusal}`);
+      showLabelNotes();
       skips++;
       continue;
     }
@@ -474,6 +508,8 @@ export function displayPreview(actions: ReleaseAction[], resolvedTags?: Resolved
         break;
       }
     }
+
+    showLabelNotes();
 
     // Catalog number applies on every action that links labels (create/update/
     // skip — backfill re-ingests hit the skip path), so show it for all three.
@@ -748,6 +784,7 @@ export async function submitReleases(
   env: EnvironmentConfig,
   confirm: boolean,
   overwriteCatalog?: boolean,
+  labelRules?: LabelRules,
 ): Promise<SubmitResult> {
   // Parse input
   let releases: ReleaseInput[];
@@ -769,7 +806,7 @@ export async function submitReleases(
 
   // Plan
   const findLabel: LabelFinder = once((name) => resolveLabelByName(client, name));
-  const actions = await planReleases(client, releases, findLabel);
+  const actions = await planReleases(client, releases, findLabel, labelRules);
 
   // Resolve tags for all releases
   const tagResolver = new TagResolver(client);

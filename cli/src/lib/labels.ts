@@ -1,5 +1,6 @@
 import type { APIClient } from "./api";
 import * as display from "./display";
+import { normalizeForComparison } from "./duplicates";
 import { lookup } from "./lookup";
 
 /**
@@ -16,18 +17,73 @@ export function isPlaceholderLabelName(name: string): boolean {
 }
 
 /**
- * Dry-run warning for a placeholder-shaped label name, or null for any other
- * name. A warning only: the name is still submitted if the run is confirmed.
+ * Decides which label names are not labels: a distributor placeholder, and a
+ * name that is also the name of an artist concerned, which is a self-release.
+ * Names are equal under `normalizeForComparison`; part of a name never counts,
+ * so "Pixel Grip Records" by Pixel Grip is a label.
+ *
+ * Use one instance for a whole run: it remembers the label entries the run
+ * refused, so no later entry is linked to one of them.
  */
-export function placeholderLabelWarning(name: unknown): string | null {
-  if (typeof name !== "string" || !isPlaceholderLabelName(name)) return null;
-  return `Label "${name}" looks like a distributor placeholder, not a real label: five or more digits, then "Records"`;
+export class LabelRules {
+  private allowed: Set<string>;
+  private refused = new Set<string>();
+
+  /** `allowed` names pass the artist-name check. A placeholder is never allowed. */
+  constructor(allowed: string[] = []) {
+    this.allowed = new Set(allowed.map(normalizeForComparison));
+  }
+
+  /**
+   * Why an entry by `artistNames` must not carry the label `name`, or null when
+   * it may. Pass the names the entry states, not the artists they matched: a
+   * loose match to another artist would cost the entry its real label.
+   */
+  dropReason(name: string, artistNames: string[]): string | null {
+    if (isPlaceholderLabelName(name)) return `Label "${name}" left off: ${PLACEHOLDER_REASON}`;
+    if (this.wasRefused(name)) return `Label "${name}" left off: the label was refused earlier in this run`;
+    if (!this.isArtistName(name, artistNames)) return null;
+    return `Label "${name}" left off: it is the name of an artist on this entry, so this is a self-release. ${howToAllow(name)}`;
+  }
+
+  /** Why the label entry `name` must not be submitted, or null when it may. A refusal is remembered. */
+  refuseEntry(name: string, artistNames: string[]): string | null {
+    let reason: string;
+    if (isPlaceholderLabelName(name)) {
+      reason = PLACEHOLDER_REASON;
+    } else if (this.isArtistName(name, artistNames)) {
+      reason = `an artist has this name, so it is probably a self-release. ${howToAllow(name)}`;
+    } else {
+      return null;
+    }
+    this.refused.add(normalizeForComparison(name));
+    return `Label "${name}" refused: ${reason}`;
+  }
+
+  /** Whether this run refused a label entry with this name. */
+  wasRefused(name: string): boolean {
+    return this.refused.has(normalizeForComparison(name));
+  }
+
+  private isArtistName(name: string, artistNames: string[]): boolean {
+    const key = normalizeForComparison(name);
+    return !this.allowed.has(key) && artistNames.some((artist) => normalizeForComparison(artist) === key);
+  }
 }
 
-/** Print the placeholder warning for `name` when it has the placeholder shape. */
-export function warnIfPlaceholderLabel(name: unknown): void {
-  const warning = placeholderLabelWarning(name);
-  if (warning) display.warn(warning);
+const PLACEHOLDER_REASON = 'it is a distributor placeholder, not a real label (five or more digits, then "Records")';
+
+/** The name is quoted for a shell: `$` and backticks in it must not be expanded. */
+function howToAllow(name: string): string {
+  return `If it is a real label, rerun with --allow-label '${name.replaceAll("'", "'\\''")}'`;
+}
+
+/** Names of the artists we have that a search for `name` finds. Throws a LookupError when the search fails. */
+export async function searchArtistNames(client: APIClient, name: string): Promise<string[]> {
+  return lookup(`artist "${name}"`, async () => {
+    const result = await client.get<{ artists?: Array<{ name: string }> }>("/artists/search", { q: name });
+    return (result.artists ?? []).map((artist) => artist.name);
+  });
 }
 
 /**

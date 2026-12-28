@@ -253,7 +253,7 @@ describe("submitArtists", () => {
     expect(postFn).not.toHaveBeenCalled();
   });
 
-  test("warns in the dry run when an artist names a placeholder-shaped label", async () => {
+  test("leaves a placeholder-shaped label off an artist in the dry run", async () => {
     const client = createMockClient({
       get: mock((path: string) => {
         if (path === "/labels/search") return Promise.resolve({ labels: [] });
@@ -272,7 +272,8 @@ describe("submitArtists", () => {
       process.stderr.write = origWrite;
     }
 
-    expect(stderr).toContain('Label "3245973 Records DK" looks like a distributor placeholder');
+    expect(stderr).toContain('Label "3245973 Records DK" left off: it is a distributor placeholder');
+    expect(stderr).not.toContain("will link");
   });
 
   test("single artist update — duplicate found with new info", async () => {
