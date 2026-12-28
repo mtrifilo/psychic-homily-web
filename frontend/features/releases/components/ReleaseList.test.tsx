@@ -268,6 +268,8 @@ describe('ReleaseList', () => {
     }))
     const trigger = () =>
       screen.getByRole('button', { name: /^Filter by label:/ })
+    const queryTrigger = () =>
+      screen.queryByRole('button', { name: /^Filter by label:/ })
     const setUrl = (params: Record<string, string>) =>
       mockGet.mockImplementation((key: string) => params[key] ?? null)
 
@@ -346,16 +348,17 @@ describe('ReleaseList', () => {
       expect(trigger()).toHaveTextContent('All labels')
     })
 
-    it.each([
-      ['there are no labels', { labels: [] }, {}],
-      ['the labels have not loaded', undefined, { label_id: '2' }],
-    ])('is absent while %s', (_, data, params) => {
-      mockUseLabels.mockReturnValue({ data })
-      setUrl(params as Record<string, string>)
+    it('is absent when there are no labels', () => {
+      mockUseLabels.mockReturnValue({ data: { labels: [] } })
       renderWithProviders(<ReleaseList />)
-      expect(
-        screen.queryByRole('button', { name: /^Filter by label:/ })
-      ).not.toBeInTheDocument()
+      expect(queryTrigger()).not.toBeInTheDocument()
+    })
+
+    it('is absent until the labels have loaded', () => {
+      mockUseLabels.mockReturnValue({ data: undefined })
+      setUrl({ label_id: '2' })
+      renderWithProviders(<ReleaseList />)
+      expect(queryTrigger()).not.toBeInTheDocument()
     })
   })
 

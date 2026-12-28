@@ -113,14 +113,12 @@ export function ReleaseList() {
   // `useReleases` sends no filter for an id that is NaN or 0, so neither may
   // show as a choice.
   const chosenLabel = labelId ? String(labelId) : null
+  let chosenOption = labelOptions.find(option => option.value === chosenLabel)
   // An id the loaded list does not hold still filters the releases, so it is
   // listed as itself instead of leaving "All labels" as the current choice.
-  if (
-    labelsData &&
-    chosenLabel &&
-    !labelOptions.some(option => option.value === chosenLabel)
-  ) {
-    labelOptions.unshift({ value: chosenLabel, label: chosenLabel })
+  if (labelsData && chosenLabel && !chosenOption) {
+    chosenOption = { value: chosenLabel, label: chosenLabel }
+    labelOptions.unshift(chosenOption)
   }
   const releases = data?.releases ?? []
   // Resolved here rather than beside the render that uses them: the
@@ -370,11 +368,8 @@ export function ReleaseList() {
               {/* On phones it takes the rest of the row beside the sort. */}
               <PickerFieldTrigger
                 name={LABEL_FILTER_TITLE}
-                choice={
-                  labelOptions.find(option => option.value === chosenLabel)
-                    ?.label ?? NO_LABEL_CHOICE
-                }
-                data-size="default"
+                choice={chosenOption?.label ?? NO_LABEL_CHOICE}
+                size="default"
                 className="min-w-0 grow basis-40 sm:grow-0 sm:basis-[200px]"
               />
             </SingleSelectPicker>
