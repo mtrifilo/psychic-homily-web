@@ -5,20 +5,12 @@
  *
  *   bun run lib/not-found-prerender/cli.ts
  */
-import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { prerenderedFiles } from '@/lib/prerendered-file'
-import { notFoundPrerenderProblem, type RouteMetaLike } from './check'
+import { notFoundPrerenderProblem } from './check'
+import { readNotFoundPrerender } from './read'
 
-const BUILD_DIR = join(import.meta.dirname, '..', '..', '.next')
-const candidates = prerenderedFiles('/_not-found', 'APP_PAGE', '/_not-found/page').map(file =>
-  join(BUILD_DIR, file)
-)
-const PRERENDER = candidates.find(file => existsSync(`${file}.meta`)) ?? candidates[0]
-
-// An unreadable artifact throws, which fails the build: it is never a skip.
-const meta = JSON.parse(readFileSync(`${PRERENDER}.meta`, 'utf8')) as RouteMetaLike
-const problem = notFoundPrerenderProblem(meta, readFileSync(`${PRERENDER}.html`, 'utf8'))
+const { meta, html } = readNotFoundPrerender(join(import.meta.dirname, '..', '..', '.next'))
+const problem = notFoundPrerenderProblem(meta, html)
 if (problem) {
   console.error(`\n${problem}\n`)
   process.exit(1)

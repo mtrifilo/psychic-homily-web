@@ -1,3 +1,5 @@
+import { statSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   getRouteCacheKey,
   type ResponseCacheOwner,
@@ -20,4 +22,12 @@ export function prerenderedFiles(
   // Next declares the kind as a const enum, whose values are these strings.
   const kind = routeKind as ResponseCacheOwner['kind']
   return [`server/app${pathname}`, `server${getRouteCacheKey(pathname, { kind, sourceRoute })}`]
+}
+
+/**
+ * Whether the build wrote `file` (relative to `.next`) with something in it. An
+ * empty file is a rendered-but-empty document, which cannot be served either.
+ */
+export function hasContent(buildDir: string, file: string): boolean {
+  return (statSync(join(buildDir, file), { throwIfNoEntry: false })?.size ?? 0) > 0
 }
