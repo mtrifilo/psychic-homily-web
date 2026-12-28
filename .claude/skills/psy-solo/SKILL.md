@@ -19,11 +19,11 @@ Use `psy-dispatch` for two or more backend tickets at once, `psy-loop` to work a
 5. **Build.** Reuse the shared components in `frontend/components/shared/`. Commit and push early.
 6. **Test** what you changed (section 5).
 7. **See it work,** with light and dark screenshots for UI (section 6). If a tool fails, repair it and go on; a crashed browser or server is not a reason to stop checking.
-8. **Review:** `/simplify`, `/code-review`, `/adversarial-review`, then `/psy-self-review` for UI work (section 7). If a later fix changes code, review that too.
+8. **Review:** `/simplify`, `/code-review`, `/adversarial-review`, `/psy-self-review` (section 7 says when). If a later fix changes code, review that too.
 9. **Follow-ups.** Findings outside the ticket go in the follow-ups document (section 3). Work the owner agreed to leave out is named in the PR under Scope deviation.
 10. **Open the PR** (section 8) and read its checks. A failed check: fix it and push again.
 11. **Merge it once it has earned it,** without asking (section 9: the conditions, then "How a PR gets into a batch"). Another session's PR goes along only if that session agrees. A PR that is behind main is fine: do not press Update branch or rebase to catch up. If a condition does not hold, leave the PR open and say which one.
-12. **Afterwards** (section 9): watch main's full run on the merge commit, clear a red main before anything else, run the stage check for a visible change with the batch PR's number, close servers and browsers, remove the worktree.
+12. **Afterwards** (section 9): watch main's full run on the merge commit, clear a red main before anything else, run the stage check for a visible change, close servers and browsers, remove the worktree.
 13. **Tell the owner** what shipped, what you could not check, and what waits for him.
 
 If the owner dispatched this work through another agent that said "do not merge", stop after step 10.

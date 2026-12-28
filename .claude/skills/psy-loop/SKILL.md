@@ -23,12 +23,12 @@ Read `.claude/skills/psy-shared/ship-rules.md` and `.claude/skills/psy-dispatch/
 
 ## Each turn
 
-1. **List what is left:** `linear issue list --project "<name>" --team PSY --all-assignees --all-states --limit 0 --no-pager`. This command has no `--json`; with it, it prints help and exits 0.
+1. **List what is left:** `linear issue list --project "<full name>" --team PSY --sort priority --all-assignees --all-states --limit 0 --no-pager`. This command has no `--json`; with it, it prints help and exits 0.
 2. **Pick** the highest priority whose files no running agent and no open PR touches. Tickets that wait for the owner (a decision, wording, a design) stay out. UI tickets go one at a time through `psy-solo`. Join small siblings into a family PR (ship rules 3).
 3. **Bring the owner's questions together** in one round while other slots run. Write his answers on the tickets, dated.
 4. **Dispatch** as in `psy-dispatch` sections 3 and 4, with the review tier in the brief. Note the agent's name next to the ticket.
-5. **On a report,** follow `psy-dispatch` section 6. Then run what the agent could not: read-only counts on stage or production that a migration depends on (`cd backend && railway variables --json -s Postgres -e <env> | jq -er .DATABASE_PUBLIC_URL` into a variable, never printed), posted on the PR before the merge. If a permission check refuses, give the owner the query; do not guess the number.
-6. **Merge what is ready** as a batch (`psy-dispatch` section 8), several PRs together, in order. Waiting PRs are not updated to main. One that conflicts goes back to its agent, or to a fresh one with the conflict in the brief; when several conflict, the one with the largest change to the shared files goes first.
+5. **On a report,** follow `psy-dispatch` section 6. Then run what the agent could not: read-only counts on stage or production that a migration depends on (`cd backend && railway variables --json -s Postgres -e <env> | jq -er .DATABASE_PUBLIC_URL` into a variable, never printed; with `PGOPTIONS='-c default_transaction_read_only=on'` in front of `psql`), posted on the PR before the merge. If a permission check refuses, give the owner the query; do not guess the number.
+6. **Merge what is ready** as a batch (`psy-dispatch` section 8), several PRs together, in order. Waiting PRs are not updated to main. One that conflicts goes to a fresh agent with the conflict in the brief; when several conflict, the one with the largest change to the shared files goes first.
 7. **Tell the owner** in one message: merged, running, waiting for him.
 8. **Between rounds** remove merged worktrees (ship rules 9). They and the Go build cache fill the disk. `go clean -cache` only when nothing is building.
 

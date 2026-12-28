@@ -230,7 +230,7 @@ go run ./cmd/stage-seed clean --instance b --confirm
 
 The owner's rule (2026-12-06): after EACH user-facing merge, once stage serves the merged code, the orchestrator verifies the affected features on stage as visitor and as signed-in user and posts screenshots and findings on the pull request. A promote lists any merged pull request that lacks this evidence. "User-facing" is the path rule above.
 
-**Pull requests merged by `scripts/merge-batch.sh`: use the BATCH pull request's number** everywhere below, and post there. A batch is one merge commit on main's first-parent line; `post-merge` refuses the number of a pull request inside it, and the promote gate lists only the batch. One run covers every pull request in the batch. Then put a comment with a link to the evidence on each one that visitors or signed-in users can see.
+**A pull request that merged in a batch:** for now, use the batch pull request's number below, not its own; `post-merge` and the promote gate do not know the ones inside.
 
 From `frontend/` of a checkout that contains the merge (your own worktree at `origin/main`, or the main checkout, which the batch script brings up to date; deps installed), with the bypass read in the same command (Before the first run). The entries, the path rule and `stage-seed` are read from this checkout, so the command refuses one that does not contain the merge. It writes to stage (it seeds), so run it in the background with output to a log; it waits up to `--wait-min` minutes and then runs several entries:
 

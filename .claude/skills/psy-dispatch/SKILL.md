@@ -12,7 +12,7 @@ Read `.claude/skills/psy-shared/ship-rules.md` first, all of it. It has the rule
 
 ## 1. Main is healthy
 
-`gh run list --branch main --event push --workflow CI --limit 5 --json status,conclusion,headSha,displayTitle`. Read the newest finished run (ship rules 9 for a cancelled one). Red: do not dispatch, because every agent would inherit it. Get it fixed first; dispatching anyway needs the owner's word.
+`gh run list --branch main --event push --workflow CI --limit 15 --json status,conclusion,headSha,displayTitle`. Read the newest finished run (ship rules 9 for a cancelled one). Red: do not dispatch, because every agent would inherit it. Get it fixed first; dispatching anyway needs the owner's word.
 
 ## 2. Read every ticket
 
@@ -27,10 +27,10 @@ git worktree list | grep -iE "PSY-N([^0-9]|$)"
 gh pr list --search "PSY-N" --state all --json number,state,title,url
 gh pr list --search "<two or three title words> in:title" --state all --json number,state,title,url
 gh pr list --state open --limit 50 --json number,title,headRefName
-linear issue list --team PSY --state "In Progress" --all-assignees
+linear issue list --team PSY --state started --sort priority --all-assignees --no-pager
 ```
 
-A hit for the ticket means it is not fresh work. All sessions commit under one name, so judge whose it is by the age of the last commit, who holds the worktree, and the live sessions.
+A command that prints an error or its help has found nothing out: fix it and run it again. A hit for the ticket means it is not fresh work. All sessions commit under one name, so judge whose it is by the age of the last commit, who holds the worktree, and the live sessions.
 
 - **Merged PR,** also under another ticket number: compare it with the acceptance criteria. Done: say so on the ticket, dispatch nothing. Partly done: cut the ticket down to the rest.
 - **Unfinished branch or worktree of an agent that has stopped:** continue it (section 7).
@@ -57,16 +57,16 @@ Build PSY-N: <title>, from a fresh branch to an open, reviewed pull request. Do 
 
 First read `.claude/skills/psy-shared/ship-rules.md` in your worktree, sections 1 to 8. They bind you. Then CLAUDE.md in the main checkout (<absolute path>), these memory files: <absolute paths that bear on this work>, and the ticket with its comments.
 
-- Branch `PSY-N/<short-name>` from `origin/main`. If `git rev-parse --show-toplevel` is not under `.claude/worktrees/`, stop.
+- Branch `PSY-N/<short-name>` from `origin/main`. <To continue earlier work instead: "Continue branch X at <sha>: check it out, do not start over. Done so far: ... Left: ..."> If `git rev-parse --show-toplevel` is not under `.claude/worktrees/`, stop.
 - Review tier: <P2 full panel | P3 one round | P4 one fresh lens>.
 - Decided already, do not choose differently: <the owner's answers, or "nothing was open">.
 - Scope: <what to build, with paths checked on main; what to leave alone, and who has it>.
 - Tests: <the ones you know of>. How to see it work: <what to try, stack mode>.
 - Private: no email address, token or real visitor data in the commit, PR or ticket.
 
-You cannot ask the owner. If something is undecided, the premise is wrong, or a test fails that you cannot explain, commit what you have and stop with a report.
+You cannot ask the owner. If something is undecided, the premise is wrong, or a test fails (section 5 has the one exception), commit and push what you have and stop with a report.
 
-Run commands in the foreground, each under 10 minutes; a silent wait of 10 minutes kills you. A longer one goes to the background with its output in a file. Commit as you go. Close every browser, server and stack you started.
+A silent wait of 10 minutes kills you. So a command that takes minutes or waits for the heavy lock runs in the background with its output in a file, and you look at the file every two minutes or so (`sleep 120; tail -3 <file>`) until it is done; the rest runs in the foreground. Commit as you go. Close every browser, server and stack you started.
 
 Report, short: PR and head sha; what changed; every test command with its result; what you did to see it work and what you saw; reviews, each finding and what became of it; differences from the ticket; findings outside its scope (do not file tickets); proposed memory entries (do not edit memory files); anything you could not check.
 ```
@@ -77,9 +77,9 @@ You are told when each one ends; do not poll. Write the next briefs, or answer t
 
 ## 6. When one reports
 
-1. A blocker or question comes first. If the agent had stopped, start a fresh one with the answer in the brief: a resumed agent can come back in the wrong directory. Resume with `SendMessage` only one that broke off in the middle.
+1. A blocker or question comes first. A stopped agent that is resumed can come back in the wrong directory, so for more work start a fresh one that continues the branch, with the answer in its brief: remove the clean old worktree first, since it holds the branch. Resume with `SendMessage` only an agent that broke off in the middle.
 2. Compare the report with the PR. `gh pr view <n> --json files,body,headRefOid`: the files fit the ticket; the body has a Test plan, one Tested commit line, Coverage gaps and Adversarial review; every claimed test and lens is there. A claim the PR does not show is not a result. Read the check rows (ship rules 8).
-3. `git status` in the main checkout shows no edits from an agent. `bash scripts/dispatch/stack-cleanup.sh --dry-run` lists stacks left behind; check the age and owner of each before cleaning, because it also lists ones in use.
+3. `git status` in the main checkout shows no edits from an agent. `bash scripts/dispatch/stack-cleanup.sh --dry-run` lists stacks, also ones in use. Never run it without `--dry-run`: it removes all of them. Take down one, when nobody uses it, with `stack-down.sh <its worktree>`.
 4. The same finding from two agents is one audit ticket. Everything else outside scope goes in the follow-ups document. Never widen a running PR.
 5. Put proposed memory entries in yourself, after reading the current file. Upload screenshots an agent was not allowed to.
 6. Comment on the ticket: what shipped, corrections to its premise, what is left.
@@ -95,7 +95,7 @@ Then look at `git -C <worktree> log --oneline origin/main..HEAD` and `status`. W
 You merge PRs that have earned it, without asking the owner. Ship rules 9 has the conditions, "How a PR gets into a batch", and what a merge owes afterwards.
 
 - Order them: a stacked one after its parent, one with a migration before any with a newer migration timestamp.
-- Leave waiting PRs as they are; do not press Update branch or rebase them. Only a conflict the script names sends a PR back to its agent: "#M caused it; read its diff for these files, keep both intents, rerun your tests, have the review look at anything beyond a mechanical merge, update the Tested commit line".
+- Leave waiting PRs as they are; do not press Update branch or rebase them. Only a conflict the script names sends a PR back to an agent (as in section 6, step 1): "#M caused it; read its diff for these files, keep both intents, rerun your tests, have the review look at anything beyond a mechanical merge, update the Tested commit line".
 - Afterwards watch main's full run, clear a red one before anyone merges again, run the stage check for visible changes, remove the merged worktrees.
 
 Then tell the owner, in one message: what merged, what was left out and why, what needs him.

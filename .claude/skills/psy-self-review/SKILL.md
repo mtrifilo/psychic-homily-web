@@ -6,7 +6,7 @@ argument-hint: "[path to the drafted PR text, or a PR number]"
 
 # psy-self-review: is the PR text true?
 
-`- [x]` in a PR says "I did this and saw it". This checks that, before the PR opens. It does not look for bugs in the code; `/code-review` and `/adversarial-review` do. Skip it for backend, docs or config changes. Run it again if a rebase or a late fix changed what the text claims.
+`- [x]` in a PR says "I did this and saw it". This checks that, before the PR opens. It does not look for bugs in the code; `/code-review` and `/adversarial-review` do. Run it again if a rebase or a late fix changed what the text claims.
 
 ## Run it
 
