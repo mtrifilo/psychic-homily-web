@@ -109,6 +109,11 @@ const (
 	// Distinct from CodeReauthRequired: signing in again does not help the
 	// caller, which has to use the website instead of the token.
 	CodeSessionCredentialRequired = "SESSION_CREDENTIAL_REQUIRED"
+	// CodeAccountMismatch indicates an operation refused because the account it
+	// names is not the one the request's session belongs to, or because it had
+	// to name one and did not. The session is valid: the surface that sent the
+	// request was showing another account.
+	CodeAccountMismatch = "ACCOUNT_MISMATCH"
 	// CodeEmailVerificationRequired indicates that an operation for the
 	// signed-in account was refused because the account has no verified
 	// address. It carries two refusals: connecting a provider identity
@@ -190,6 +195,7 @@ var authCodeHTTPStatus = map[string]int{
 	CodeOAuthLinkPendingExpired:    http.StatusBadRequest,
 	CodeReauthRequired:             http.StatusForbidden,
 	CodeSessionCredentialRequired:  http.StatusForbidden,
+	CodeAccountMismatch:            http.StatusForbidden,
 	CodeEmailVerificationRequired:  http.StatusForbidden,
 	CodeUnknownHomeMetro:           http.StatusUnprocessableEntity,
 }
@@ -328,6 +334,9 @@ const (
 	// Only an API-token caller is refused this way, so no browser surface
 	// renders it; this string is what a script or a curl reader sees.
 	sessionCredentialRequiredMessage = "This change can only be made from a signed-in session, not with an API token."
+	// The delete-account dialog renders this string. It answers a request that
+	// names no account too, so it does not claim that another one was named.
+	accountMismatchMessage = "Nothing was deleted, because this request was not for the account you're signed in to. Reload the page and try again."
 	// The browser auth pages render their own copy for ACCOUNT_RECOVERABLE
 	// with a link to account recovery
 	// (frontend/app/auth/_components/account-recoverable-message.tsx), so this
@@ -614,6 +623,8 @@ func ToExternalMessage(code string) string {
 		return reauthRequiredMessage
 	case CodeSessionCredentialRequired:
 		return sessionCredentialRequiredMessage
+	case CodeAccountMismatch:
+		return accountMismatchMessage
 	case CodeEmailVerificationRequired:
 		// The provider refusal's copy. The calendar steps refusal carries
 		// its own (ErrCalendarStepsAddressUnverified).

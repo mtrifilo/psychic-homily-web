@@ -216,7 +216,7 @@ export async function refreshCachesForNewSession(queryClient: QueryClient) {
  * `resetViewerTierQueries` for why `clear()` alone leaves a still-mounted
  * panel painting the payload the signed-in viewer could see.
  */
-function dropSignedInCaches(queryClient: QueryClient) {
+export function dropSignedInCaches(queryClient: QueryClient) {
   forgetAccountCreatedThisSession()
   // Pressed before this session, so not the next viewer's to finish.
   clearPendingAction()
@@ -1186,6 +1186,10 @@ export const useCompletePasswordReset = () => {
 
 // Account deletion types
 interface DeletionSummaryResponse {
+  /** The account the rest of the summary is about; a delete names it. */
+  account_id: number
+  /** Absent for an account that has none. */
+  email?: string
   success: boolean
   message: string
   shows_count: number
@@ -1206,6 +1210,8 @@ interface DeletionSummaryResponse {
 }
 
 interface DeleteAccountRequest {
+  /** From the summary the person confirmed; the server refuses any other. */
+  account_id: number
   /** Left out for an account that has none. */
   password?: string
   reason?: string
@@ -1227,9 +1233,16 @@ interface DeleteAccountResponse {
  * asks only when enabled, not on reconnect, so a summary being read is not
  * replaced by a failed refresh.
  */
-export const useDeletionSummary = ({ enabled }: { enabled: boolean }) => {
+export const useDeletionSummary = ({
+  enabled,
+  viewerId,
+}: {
+  enabled: boolean
+  /** Keeps one account's cached summary from being shown to the next. */
+  viewerId: string | undefined
+}) => {
   return useQuery({
-    queryKey: ['auth', 'deletion-summary'],
+    queryKey: ['auth', 'deletion-summary', viewerId ?? null],
     queryFn: async (): Promise<DeletionSummaryResponse> => {
       authLogger.debug('Fetching deletion summary')
 
@@ -1312,8 +1325,7 @@ export const useDeleteAccount = () => {
         },
         data.request_id
       )
-      // Clear all cached data (user is now logged out)
-      queryClient.clear()
+      dropSignedInCaches(queryClient)
     },
   })
 }

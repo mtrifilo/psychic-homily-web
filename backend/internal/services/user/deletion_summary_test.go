@@ -53,13 +53,23 @@ func (suite *UserServiceIntegrationTestSuite) TestGetDeletionSummary_CountsOnlyC
 func (suite *UserServiceIntegrationTestSuite) TestGetDeletionSummary_HasEditsFromEitherTable() {
 	none := suite.summaryAccount("summary-no-edits@example.com")
 	revised := suite.summaryAccount("summary-revision@example.com")
-	submitted := suite.summaryAccount("summary-pending-edit@example.com")
 	suite.Require().NoError(suite.db.Exec(
 		`INSERT INTO revisions (entity_type, entity_id, user_id, field_changes) VALUES ('artist', 1, ?, '[]')`, revised).Error)
-	suite.Require().NoError(suite.db.Exec(
-		`INSERT INTO pending_entity_edits (entity_type, entity_id, submitted_by, field_changes, summary) VALUES ('artist', 1, ?, '[]', 'fix')`, submitted).Error)
+	submitted := func(status string) uint {
+		account := suite.summaryAccount("summary-" + status + "-edit@example.com")
+		suite.Require().NoError(suite.db.Exec(
+			`INSERT INTO pending_entity_edits (entity_type, entity_id, submitted_by, field_changes, summary, status) VALUES ('artist', 1, ?, '[]', 'fix', ?)`,
+			account, status).Error)
+		return account
+	}
 
-	for userID, want := range map[uint]bool{none: false, revised: true, submitted: true} {
+	for userID, want := range map[uint]bool{
+		none:                  false,
+		revised:               true,
+		submitted("pending"):  true,
+		submitted("approved"): true,
+		submitted("rejected"): false,
+	} {
 		summary, err := suite.userService.GetDeletionSummary(userID)
 		suite.Require().NoError(err)
 		suite.Equal(want, summary.HasEdits, "account %d", userID)

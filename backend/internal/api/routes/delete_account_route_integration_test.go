@@ -2,6 +2,7 @@ package routes
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -35,6 +36,11 @@ func (f *setPasswordFixture) sendCookieDelete(body, origin, ip, session string) 
 	w := httptest.NewRecorder()
 	f.router.ServeHTTP(w, req)
 	return w
+}
+
+// passwordlessDelete is the body that asks for the fixture account's deletion.
+func (f *setPasswordFixture) passwordlessDelete() string {
+	return fmt.Sprintf(`{"account_id":%d}`, f.user.ID)
 }
 
 func (f *setPasswordFixture) requireAccountOpen(t *testing.T) {
@@ -73,12 +79,12 @@ func TestDeleteAccountRoute_PasswordlessAccount(t *testing.T) {
 
 	t.Run("a stale session is asked to sign in again", func(t *testing.T) {
 		stale := f.session(t, time.Now().Add(-2*time.Hour))
-		requireForbidden(t, f.sendCookieDelete(`{}`, setPasswordFrontend, ip, stale), autherrors.CodeReauthRequired)
+		requireForbidden(t, f.sendCookieDelete(f.passwordlessDelete(), setPasswordFrontend, ip, stale), autherrors.CodeReauthRequired)
 	})
 
 	for name, origin := range map[string]string{"foreign Origin": "https://evil.example", "no Origin": ""} {
 		t.Run("a cookie request with "+name+" is refused", func(t *testing.T) {
-			w := f.sendCookieDelete(`{}`, origin, ip, fresh)
+			w := f.sendCookieDelete(f.passwordlessDelete(), origin, ip, fresh)
 			if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "Delete your account from Settings") {
 				t.Fatalf("got %d %s, want the 403 origin refusal", w.Code, w.Body.String())
 			}
@@ -86,8 +92,18 @@ func TestDeleteAccountRoute_PasswordlessAccount(t *testing.T) {
 		})
 	}
 
+	// The empty body is what a client that predates account_id sends.
+	for name, body := range map[string]string{
+		"another account":  fmt.Sprintf(`{"account_id":%d}`, f.user.ID+1),
+		"no account named": `{}`,
+	} {
+		t.Run("a request for "+name+" is refused", func(t *testing.T) {
+			requireForbidden(t, f.sendCookieDelete(body, setPasswordFrontend, ip, fresh), autherrors.CodeAccountMismatch)
+		})
+	}
+
 	t.Run("a fresh session closes the account and clears the cookie", func(t *testing.T) {
-		w := f.sendCookieDelete(`{}`, setPasswordFrontend, ip, fresh)
+		w := f.sendCookieDelete(f.passwordlessDelete(), setPasswordFrontend, ip, fresh)
 		if reply := decodeSetPasswordReply(t, w.Body.String()); w.Code != http.StatusOK || !reply.Success {
 			t.Fatalf("got %d %s, want success", w.Code, w.Body.String())
 		}
@@ -102,7 +118,7 @@ func TestDeleteAccountRoute_PasswordlessAccount(t *testing.T) {
 		if stored.IsActive || stored.DeletedAt == nil {
 			t.Error("the account is still open")
 		}
-		if w := f.sendCookieDelete(`{}`, setPasswordFrontend, ip, fresh); w.Code != http.StatusUnauthorized {
+		if w := f.sendCookieDelete(f.passwordlessDelete(), setPasswordFrontend, ip, fresh); w.Code != http.StatusUnauthorized {
 			t.Errorf("the closed account's session answered %d, want 401", w.Code)
 		}
 	})
@@ -135,7 +151,7 @@ func TestDeleteAccountRoute_PasswordlessAPITokenRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint API token: %v", err)
 	}
-	w := sendAuthed(t, router, http.MethodPost, deleteAccountPath, `{}`, ip, apiToken.Token)
+	w := sendAuthed(t, router, http.MethodPost, deleteAccountPath, f.passwordlessDelete(), ip, apiToken.Token)
 	reply := decodeSetPasswordReply(t, w.Body.String())
 	if w.Code != http.StatusForbidden || reply.ErrorCode != autherrors.CodeSessionCredentialRequired {
 		t.Fatalf("got %d %s, want 403 %s", w.Code, w.Body.String(), autherrors.CodeSessionCredentialRequired)
@@ -143,7 +159,7 @@ func TestDeleteAccountRoute_PasswordlessAPITokenRefused(t *testing.T) {
 	f.requireAccountOpen(t)
 
 	// In the Authorization header, so no Origin is asked for.
-	w = sendAuthed(t, router, http.MethodPost, deleteAccountPath, `{}`, ip, f.session(t, time.Now()))
+	w = sendAuthed(t, router, http.MethodPost, deleteAccountPath, f.passwordlessDelete(), ip, f.session(t, time.Now()))
 	if reply := decodeSetPasswordReply(t, w.Body.String()); w.Code != http.StatusOK || !reply.Success {
 		t.Fatalf("a bearer session: got %d %s, want success", w.Code, w.Body.String())
 	}
@@ -190,11 +206,11 @@ func TestDeleteAccountRoute_PasswordlessSpendsThePasswordConfirmBudget(t *testin
 	stale := f.session(t, time.Now().Add(-2*time.Hour))
 
 	for i := 0; i < PasswordConfirmAttemptsPerMinute; i++ {
-		if w := f.sendCookieDelete(`{}`, setPasswordFrontend, ip, stale); w.Code != http.StatusForbidden {
+		if w := f.sendCookieDelete(f.passwordlessDelete(), setPasswordFrontend, ip, stale); w.Code != http.StatusForbidden {
 			t.Fatalf("attempt %d = %d %s, want 403", i+1, w.Code, w.Body.String())
 		}
 	}
-	w := f.sendCookieDelete(`{}`, setPasswordFrontend, ip, stale)
+	w := f.sendCookieDelete(f.passwordlessDelete(), setPasswordFrontend, ip, stale)
 	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "60" {
 		t.Fatalf("past the budget: %d, Retry-After %q, want 429 and 60", w.Code, w.Header().Get("Retry-After"))
 	}
@@ -223,12 +239,17 @@ func TestDeletionSummaryRoute_AnswersTheSessionsOwnAccount(t *testing.T) {
 				RecentSignIn  *bool  `json:"recent_sign_in"`
 				CommentsCount *int64 `json:"comments_count"`
 				HasEdits      *bool  `json:"has_edits"`
+				AccountID     uint   `json:"account_id"`
+				Email         string `json:"email"`
 			}
 			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != http.StatusOK {
 				t.Fatalf("got %d %s (%v)", w.Code, w.Body.String(), err)
 			}
 			if body.RecentSignIn == nil || *body.RecentSignIn != tc.want {
 				t.Errorf("recent_sign_in in %s, want %v", w.Body.String(), tc.want)
+			}
+			if body.AccountID != f.user.ID || body.Email != "deletion-summary-route@test.com" {
+				t.Errorf("the summary names another account: %s", w.Body.String())
 			}
 			if body.CommentsCount == nil || body.HasEdits == nil {
 				t.Errorf("comments_count or has_edits missing from %s", w.Body.String())

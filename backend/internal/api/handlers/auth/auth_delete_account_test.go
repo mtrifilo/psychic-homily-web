@@ -62,9 +62,12 @@ func (r *deleteAccountRecorder) requireNothingDeleted(t *testing.T) {
 	}
 }
 
-// deleteFromFrontend is a deletion request from the frontend, with no password.
+// deleteFromFrontend is a deletion request from the frontend for
+// passwordlessUser's account, with no password.
 func deleteFromFrontend() *DeleteAccountRequest {
-	return &DeleteAccountRequest{Origin: setPasswordFrontend}
+	input := &DeleteAccountRequest{Origin: setPasswordFrontend}
+	input.Body.AccountID = passwordlessUser().ID
+	return input
 }
 
 func freshCookieSession(user *authm.User) context.Context {
@@ -184,7 +187,9 @@ func TestDeleteAccountHandler_PasswordlessOriginGate(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := &deleteAccountRecorder{}
-			resp, err := rec.handler().DeleteAccountHandler(tc.ctx, &DeleteAccountRequest{Origin: tc.origin, Referer: tc.referer})
+			input := deleteFromFrontend()
+			input.Origin, input.Referer = tc.origin, tc.referer
+			resp, err := rec.handler().DeleteAccountHandler(tc.ctx, input)
 			if tc.wantDeleted {
 				if err != nil || !resp.Body.Success || rec.passwordless != 1 {
 					t.Fatalf("want the account deleted: resp=%+v err=%v calls=%d", resp, err, rec.passwordless)
@@ -326,6 +331,74 @@ func TestGetDeletionSummaryHandler_RecentSignInMatchesTheDeleteRoute(t *testing.
 			_, err = h.DeleteAccountHandler(tc.ctx, deleteFromFrontend())
 			if deleted := err == nil && rec.passwordless == 1; deleted != tc.want {
 				t.Errorf("the delete route deleted = %v (err %v), but the summary said %v", deleted, err, tc.want)
+			}
+		})
+	}
+}
+
+// A confirmation given for one account must not delete the one the browser has
+// signed in to since. The password is right in every case, so nothing but the
+// account id refuses.
+func TestDeleteAccountHandler_RefusesAnotherAccount(t *testing.T) {
+	hash := "$2a$not-a-real-hash"
+	withPassword := passwordlessUser()
+	withPassword.PasswordHash = &hash
+
+	for name, tc := range map[string]struct {
+		user      *authm.User
+		accountID uint
+		refused   bool
+	}{
+		"no password, its own account":  {passwordlessUser(), passwordlessUser().ID, false},
+		"no password, another account":  {passwordlessUser(), passwordlessUser().ID + 1, true},
+		"no password, no account named": {passwordlessUser(), 0, true},
+		"password, its own account":     {withPassword, withPassword.ID, false},
+		"password, another account":     {withPassword, withPassword.ID + 1, true},
+		"password, no account named":    {withPassword, 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &deleteAccountRecorder{}
+			input := deleteFromFrontend()
+			input.Body.AccountID = tc.accountID
+			input.Body.Password = "correct-password"
+
+			resp, err := rec.handler().DeleteAccountHandler(freshCookieSession(tc.user), input)
+			if !tc.refused {
+				if err != nil || !resp.Body.Success || rec.userID != tc.user.ID {
+					t.Fatalf("want account %d deleted: resp=%+v err=%v service got %d", tc.user.ID, resp, err, rec.userID)
+				}
+				return
+			}
+			var refusal *middleware.AccountMismatchError
+			if !errors.As(err, &refusal) || refusal.GetStatus() != http.StatusForbidden || refusal.ErrorCode != autherrors.CodeAccountMismatch {
+				t.Fatalf("got %v, want a 403 %s", err, autherrors.CodeAccountMismatch)
+			}
+			rec.requireNothingDeleted(t)
+		})
+	}
+}
+
+// The id the dialog sends back and the address it shows come from one answer.
+func TestGetDeletionSummaryHandler_NamesTheAccount(t *testing.T) {
+	for name, email := range map[string]*string{"with an address": strPtr("me@example.com"), "with none": nil} {
+		t.Run(name, func(t *testing.T) {
+			h := (&deleteAccountRecorder{}).handler()
+			h.userService.(*testhelpers.MockUserService).GetDeletionSummaryFn = func(uint) (*contracts.DeletionSummary, error) {
+				return &contracts.DeletionSummary{}, nil
+			}
+			user := passwordlessUser()
+			user.Email = email
+			want := ""
+			if email != nil {
+				want = *email
+			}
+
+			summary, err := h.GetDeletionSummaryHandler(freshCookieSession(user), &struct{}{})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if summary.Body.AccountID != user.ID || summary.Body.Email != want {
+				t.Errorf("summary names account %d %q, want %d %q", summary.Body.AccountID, summary.Body.Email, user.ID, want)
 			}
 		})
 	}

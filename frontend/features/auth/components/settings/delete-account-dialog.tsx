@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as Sentry from '@sentry/nextjs'
 import { useRouter } from 'next/navigation'
 import {
@@ -24,16 +24,19 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { useAuthContext } from '@/lib/context/AuthContext'
 import { useDismissTimer } from '@/lib/hooks/common/useDismissTimer'
 import {
   DeleteAccountForm,
   ErrorLine,
+  LOST_REPLY_MESSAGE,
   needsSignInAgain,
   PasswordlessConfirmStep,
   SignInAgainStep,
-  SUMMARY_FAILED_MESSAGE,
+  summaryFailedLine,
 } from './delete-account-confirm'
 import { DeleteAccountNotice } from './delete-account-notice'
+import { rememberDeleteAccountReturn } from './delete-account-return'
 import { formatPasswordConfirmError } from './password-confirm-errors'
 import { AuthErrorCode, getErrorStatus, isAuthError } from '@/lib/errors'
 
@@ -41,14 +44,12 @@ interface DeleteAccountDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   /**
-   * The address asks for the dialog at its confirm step, as it does on the way
-   * back from signing in again. Not proof of that sign-in: anyone can write
-   * the address.
+   * The account this tab left to sign in again for, on the way back from it.
+   * The dialog then starts at that account's confirm step. Not proof of the
+   * sign-in, which may have been to another account.
    */
-  reopened?: boolean
+  returningAccount?: number | null
 }
-
-type Step = 'warning' | 'confirm' | 'success'
 
 const SUCCESS_REDIRECT_MS = 3000
 
@@ -61,6 +62,8 @@ export function formatDeleteAccountError(
   error: unknown,
   hasPassword = true
 ): string {
+  // Every answer the server gave carries a status.
+  if (error && getErrorStatus(error) === undefined) return LOST_REPLY_MESSAGE
   return formatPasswordConfirmError(error, {
     fallback: 'Failed to delete account. Please try again.',
     throttled: hasPassword ? undefined : 'Too many attempts.',
@@ -86,13 +89,13 @@ function WhatStays({
     <div className="mt-3 flex items-start gap-2 border-t border-border pt-3 text-sm text-muted-foreground">
       <Icon aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
       <p>
-        {hasComments &&
-          'Your comments stay up and will show [deleted] in place of your name. '}
-        Edits you made to the site stay too, without your name.
-        {hasComments && (
+        {!hasComments ? (
+          'Edits you made to the site stay up, without your name.'
+        ) : (
           <>
-            {' '}
-            To have your comments removed, email{' '}
+            Your comments stay up and will show [deleted] in place of your name.
+            Edits you made to the site stay too, without your name. To have your
+            comments removed, email{' '}
             <a
               href={`mailto:${SUPPORT_EMAIL}`}
               className="text-link underline underline-offset-2"
@@ -110,28 +113,45 @@ function WhatStays({
 export function DeleteAccountDialog({
   open,
   onOpenChange,
-  reopened = false,
+  returningAccount = null,
 }: DeleteAccountDialogProps) {
   const router = useRouter()
-  // Null until the person moves to a step: until then the address decides,
-  // and it can start asking for the confirm step after this mounted.
-  const [chosenStep, setStep] = useState<Step | null>(null)
-  const step = chosenStep ?? (reopened ? 'confirm' : 'warning')
+  const { user, forgetSession } = useAuthContext()
+  // Whose confirm step the person asked for: null for the first step,
+  // undefined until they move, when the account they came back for decides.
+  const [chosenAccount, setChosenAccount] = useState<number | null>()
+  const [deleted, setDeleted] = useState(false)
   const [password, setPassword] = useState('')
   const [reason, setReason] = useState('')
   const [confirmed, setConfirmed] = useState(false)
   const [deletionDate, setDeletionDate] = useState<string | null>(null)
+  const [lostReply, setLostReply] = useState(false)
 
+  const [accountClosed, setAccountClosed] = useState(false)
+
+  const confirming =
+    chosenAccount === undefined ? returningAccount : chosenAccount
+  const viewerId = user?.id
+  // The confirm step asks for its own summary (PasswordlessConfirmStep).
   const deletionSummary = useDeletionSummary({
-    enabled: open && step === 'warning',
+    enabled: open && !deleted && confirming === null,
+    viewerId,
   })
   const deleteAccount = useDeleteAccount()
   const summary = deletionSummary.data
+  // The confirm step belongs to one account, and so does its tick. When the
+  // browser turns out to be signed in to another, that one's first step shows.
+  const step = deleted
+    ? 'success'
+    : confirming !== null && (!summary || summary.account_id === confirming)
+      ? 'confirm'
+      : 'warning'
   // Unknown reads as none: that path asks the server before it shows a form.
   const hasPassword = summary?.has_password === true
 
   const resetDialogState = () => {
-    setStep(null)
+    setChosenAccount(undefined)
+    setDeleted(false)
     setPassword('')
     setReason('')
     setConfirmed(false)
@@ -139,16 +159,21 @@ export function DeleteAccountDialog({
     deleteAccount.reset()
   }
 
-  const handleDialogOpenChange = (nextOpen: boolean) => {
-    if (!nextOpen) {
-      resetDialogState()
-    }
-    onOpenChange(nextOpen)
+  const close = () => {
+    resetDialogState()
+    onOpenChange(false)
   }
 
   const goHome = () => {
-    handleDialogOpenChange(false)
+    close()
     router.push('/')
+  }
+
+  const handleDialogOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) onOpenChange(true)
+    // Settings has nothing to show a closed account.
+    else if (deleted) goHome()
+    else close()
   }
 
   const { schedule: scheduleGoHome, cancel: cancelGoHome } = useDismissTimer(
@@ -165,17 +190,38 @@ export function DeleteAccountDialog({
     return cancelGoHome
   }, [step, scheduleGoHome, cancelGoHome])
 
+  // The tab forgets the closed account when this page is left, not before: the
+  // page is only for a signed-in viewer, so forgetting would take the outcome
+  // off the screen. The router hides the page or unmounts it; both clean up.
+  useEffect(() => {
+    if (!accountClosed) return
+    return forgetSession
+  }, [accountClosed, forgetSession])
+
+  const pageShown = useRef(false)
+  useEffect(() => {
+    pageShown.current = true
+    return () => {
+      pageShown.current = false
+    }
+  }, [])
+
   const handleDelete = async () => {
+    if (!summary) return
     try {
       // Resolves only for a deleted account: the hook throws a 200 that
       // carries a refusal.
       const result = await deleteAccount.mutateAsync({
+        account_id: summary.account_id,
         ...(hasPassword && { password }),
         reason: reason || undefined,
       })
       setDeletionDate(result.deletion_date ?? null)
-      setStep('success')
+      setDeleted(true)
+      if (pageShown.current) setAccountClosed(true)
+      else forgetSession()
     } catch (error) {
+      if (getErrorStatus(error) === undefined) setLostReply(true)
       if (needsSignInAgain(error)) {
         // The next confirmation comes after another sign-in, so it is a new one.
         setConfirmed(false)
@@ -203,21 +249,47 @@ export function DeleteAccountDialog({
     }
   }
 
+  // Each visit to the confirm step starts with an empty password and no tick:
+  // the last one may have been another account's.
+  const goToConfirm = () => {
+    if (!summary) return
+    setPassword('')
+    setConfirmed(false)
+    deleteAccount.reset()
+    setChosenAccount(summary.account_id)
+  }
+
   const goBack = () => {
     setConfirmed(false)
     deleteAccount.reset()
-    setStep('warning')
+    setChosenAccount(null)
+  }
+
+  const leaveToSignIn = () => {
+    const accountId = summary?.account_id ?? confirming
+    if (accountId !== null) rememberDeleteAccountReturn(accountId)
+    close()
   }
 
   const confirmStep = () => {
-    const leave = () => handleDialogOpenChange(false)
-    if (needsSignInAgain(deleteAccount.error)) {
-      return <SignInAgainStep onBack={goBack} onLeave={leave} />
+    const email = summary?.email
+    const deleteError = deleteAccount.error
+    // After a lost reply a dead session is what a finished delete looks like.
+    const mayBeClosed = lostReply && getErrorStatus(deleteError) === 401
+    if (!mayBeClosed && needsSignInAgain(deleteError)) {
+      return (
+        <SignInAgainStep email={email} onBack={goBack} onLeave={leaveToSignIn} />
+      )
     }
     const form = (
       <DeleteAccountForm
+        email={email}
         hasPassword={hasPassword}
-        signedInAgain={reopened && !hasPassword}
+        signedInAgain={
+          returningAccount !== null &&
+          chosenAccount === undefined &&
+          !hasPassword
+        }
         password={password}
         onPasswordChange={setPassword}
         reason={reason}
@@ -226,9 +298,11 @@ export function DeleteAccountDialog({
         onConfirmedChange={setConfirmed}
         isDeleting={deleteAccount.isPending}
         errorMessage={
-          deleteAccount.isError
-            ? formatDeleteAccountError(deleteAccount.error, hasPassword)
-            : null
+          !deleteAccount.isError
+            ? null
+            : mayBeClosed
+              ? LOST_REPLY_MESSAGE
+              : formatDeleteAccountError(deleteError, hasPassword)
         }
         onBack={goBack}
         onDelete={handleDelete}
@@ -236,7 +310,12 @@ export function DeleteAccountDialog({
     )
     if (hasPassword) return form
     return (
-      <PasswordlessConfirmStep onBack={goBack} onLeave={leave}>
+      <PasswordlessConfirmStep
+        viewerId={viewerId}
+        lostReply={lostReply}
+        onBack={goBack}
+        onLeave={leaveToSignIn}
+      >
         {form}
       </PasswordlessConfirmStep>
     )
@@ -267,7 +346,9 @@ export function DeleteAccountDialog({
                   <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                 </div>
               ) : deletionSummary.isError ? (
-                <ErrorLine>{SUMMARY_FAILED_MESSAGE}</ErrorLine>
+                <ErrorLine>
+                  {summaryFailedLine(deletionSummary.error, lostReply)}
+                </ErrorLine>
               ) : (
                 <>
                   <div className="rounded-lg border border-border/50 bg-muted/30 p-4">
@@ -339,7 +420,7 @@ export function DeleteAccountDialog({
               </Button>
               <Button
                 variant="destructive"
-                onClick={() => setStep('confirm')}
+                onClick={goToConfirm}
                 disabled={deletionSummary.isLoading || deletionSummary.isError}
               >
                 Continue

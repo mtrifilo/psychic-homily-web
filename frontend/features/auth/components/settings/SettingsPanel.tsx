@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import * as Sentry from '@sentry/nextjs'
 import { useAuthContext } from '@/lib/context/AuthContext'
@@ -32,6 +32,7 @@ import { DeleteAccountDialog } from './delete-account-dialog'
 import {
   asksToReopenDeleteAccount,
   forgetDeleteAccountReturn,
+  takeDeleteAccountReturn,
 } from './delete-account-return'
 import { OAuthAccounts } from './oauth-accounts'
 import { PasskeyManagement } from './passkey-management'
@@ -43,6 +44,7 @@ import { NotificationSettings } from './notification-settings'
 import { ReplyPermissionSettings } from './reply-permission-settings'
 import { SettingsCalendarCard } from '@/features/collections/components/saved-shows-calendar/SettingsCalendarCard'
 import { CALENDAR_FEED_SETTINGS_ANCHOR } from './calendar-feed-anchor'
+import { cn } from '@/lib/utils'
 import { SETTINGS_ANCHOR_SCROLL_MT, useAnchorScroll } from './useAnchorScroll'
 import { useAutoDismissBanner } from '@/lib/hooks/common'
 import { anyCommentsEnabled } from '@/lib/featureSwitches'
@@ -97,15 +99,27 @@ export function SettingsPanel() {
   // that state, the backdrop is added after the box and covers it.
   const [reopenWasAsked, setReopenWasAsked] = useState(reopenAsked)
   const [arrivals, setArrivals] = useState(0)
+  const [returningAccount, setReturningAccount] = useState<number | null>(null)
   if (reopenAsked !== reopenWasAsked) {
     setReopenWasAsked(reopenAsked)
     setReopenClosed(false)
+    setReturningAccount(null)
     if (reopenAsked) setArrivals(arrivals + 1)
   }
   const deleteDialogReopened = reopenAsked && !reopenClosed
 
+  const dangerZoneRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!reopenAsked) return
+    // Taking the record removes it, and React may run an effect twice.
+    const account = takeDeleteAccountReturn()
+    if (account !== null) setReturningAccount(account)
+    dangerZoneRef.current?.scrollIntoView({ block: 'start' })
+  }, [reopenAsked])
+
   const handleDeleteDialogOpenChange = (open: boolean) => {
     setDeleteDialogOpen(open)
+    if (!open) setReturningAccount(null)
     if (!open && reopenAsked) {
       setReopenClosed(true)
       forgetDeleteAccountReturn()
@@ -375,7 +389,10 @@ export function SettingsPanel() {
         </CardContent>
       </Card>
 
-      <Card className="border-destructive">
+      <Card
+        ref={dangerZoneRef}
+        className={cn('border-destructive', SETTINGS_ANCHOR_SCROLL_MT)}
+      >
         <CardHeader>
           <CardTitle className="text-base text-destructive">Danger zone</CardTitle>
           <CardDescription>
@@ -399,7 +416,7 @@ export function SettingsPanel() {
       <DeleteAccountDialog
         key={arrivals}
         open={deleteDialogOpen || deleteDialogReopened}
-        reopened={deleteDialogReopened}
+        returningAccount={deleteDialogReopened ? returningAccount : null}
         onOpenChange={handleDeleteDialogOpenChange}
       />
     </div>

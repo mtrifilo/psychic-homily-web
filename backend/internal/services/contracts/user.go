@@ -53,7 +53,8 @@ type DeletionSummary struct {
 	// can read. Field notes are not in it.
 	CommentsCount int64 `json:"comments_count"`
 	// HasEdits is whether the account has a revision, or an edit it submitted
-	// for review whatever became of it.
+	// that is approved or still waiting for review. A rejected one changed
+	// nothing on the site.
 	HasEdits bool `json:"has_edits"`
 }
 

@@ -228,6 +228,38 @@ func RequireSessionCredential(ctx context.Context, operation string) error {
 	}}
 }
 
+// AccountMismatchError is the body and status of the refusal
+// RefuseAccountMismatch returns: 403 ACCOUNT_MISMATCH in the JWTErrorResponse
+// envelope.
+type AccountMismatchError struct {
+	JWTErrorResponse
+}
+
+func (e *AccountMismatchError) Error() string { return e.Message }
+
+// GetStatus satisfies huma.StatusError, so huma writes this value as the body.
+func (e *AccountMismatchError) GetStatus() int { return http.StatusForbidden }
+
+// RefuseAccountMismatch is the answer to a request that names an account other
+// than its session's, or names none where one is required. It leaves the
+// session and its cookie alone. operation names the one that was refused, in
+// the log.
+func RefuseAccountMismatch(ctx context.Context, operation string) error {
+	var userID uint
+	if user := GetUserFromContext(ctx); user != nil {
+		userID = user.ID
+	}
+	logger.AuthWarn(ctx, "operation_refused_account_mismatch",
+		"operation", operation,
+		"user_id", userID,
+	)
+	return &AccountMismatchError{JWTErrorResponse: JWTErrorResponse{
+		Message:   autherrors.ToExternalMessage(autherrors.CodeAccountMismatch),
+		ErrorCode: autherrors.CodeAccountMismatch,
+		RequestID: logger.GetRequestID(ctx),
+	}}
+}
+
 // SessionRefusedError is the body and status of the refusal RefuseSession
 // returns: 401 TOKEN_INVALID in the JWTErrorResponse envelope.
 type SessionRefusedError struct {

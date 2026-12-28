@@ -33,14 +33,33 @@ export function needsSignInAgain(error: unknown): boolean {
 export const SUMMARY_FAILED_MESSAGE =
   'Failed to load account data. Please try again.'
 
-const PASSWORDLESS_DESCRIPTION = 'Confirm that you want to delete your account.'
+/**
+ * For a request that got no answer. The server may have closed the account
+ * before the connection went, so it must not say that nothing was deleted.
+ */
+export const LOST_REPLY_MESSAGE =
+  'The connection dropped before we heard back. Your account may already be closed. Reload the page to check.'
+
+/** The line for a summary that failed to load. */
+export function summaryFailedLine(error: unknown, lostReply: boolean): string {
+  return lostReply && getErrorStatus(error) === 401
+    ? LOST_REPLY_MESSAGE
+    : SUMMARY_FAILED_MESSAGE
+}
+
+/** An account with no address, or not loaded yet, is not named. */
+function confirmLine(email: string | undefined): string {
+  return email
+    ? `Confirm that you want to delete the account for ${email}.`
+    : 'Confirm that you want to delete your account.'
+}
 
 function ConfirmStep({
-  description,
+  email,
   footer,
   children,
 }: {
-  description: string
+  email: string | undefined
   footer: ReactNode
   children: ReactNode
 }) {
@@ -51,7 +70,9 @@ function ConfirmStep({
           <AlertTriangle className="h-5 w-5" />
           Confirm Account Deletion
         </DialogTitle>
-        <DialogDescription>{description}</DialogDescription>
+        <DialogDescription className="wrap-anywhere">
+          {confirmLine(email)}
+        </DialogDescription>
       </DialogHeader>
       <div className="space-y-4 py-4">{children}</div>
       <DialogFooter className="gap-2 sm:gap-0">{footer}</DialogFooter>
@@ -65,15 +86,17 @@ function ConfirmStep({
  * dialog left open would come back with the reader's earlier tick.
  */
 export function SignInAgainStep({
+  email,
   onBack,
   onLeave,
 }: {
+  email: string | undefined
   onBack: () => void
   onLeave: () => void
 }) {
   return (
     <ConfirmStep
-      description={PASSWORDLESS_DESCRIPTION}
+      email={email}
       footer={
         <>
           <Button variant="outline" onClick={onBack}>
@@ -112,23 +135,32 @@ export function SignInAgainStep({
  * answer only picks the screen; the delete route decides for itself.
  */
 export function PasswordlessConfirmStep({
+  viewerId,
+  lostReply,
   onBack,
   onLeave,
   children,
 }: {
+  viewerId: string | undefined
+  /** An earlier delete got no answer, so a 401 may mean it went through. */
+  lostReply: boolean
   onBack: () => void
   onLeave: () => void
   /** The form, shown to a sign-in recent enough to delete the account. */
   children: ReactNode
 }) {
-  const summary = useDeletionSummary({ enabled: true })
+  const summary = useDeletionSummary({ enabled: true, viewerId })
+  const email = summary.data?.email
 
   const asking =
     !summary.isFetchedAfterMount || (summary.isError && summary.isFetching)
-  if (asking || (summary.isError && !needsSignInAgain(summary.error))) {
+  if (
+    asking ||
+    (summary.isError && (lostReply || !needsSignInAgain(summary.error)))
+  ) {
     return (
       <ConfirmStep
-        description={PASSWORDLESS_DESCRIPTION}
+        email={email}
         footer={
           <>
             <Button variant="outline" onClick={onBack}>
@@ -148,14 +180,16 @@ export function PasswordlessConfirmStep({
             />
           </div>
         ) : (
-          <ErrorLine>{SUMMARY_FAILED_MESSAGE}</ErrorLine>
+          <ErrorLine>
+            {summaryFailedLine(summary.error, lostReply)}
+          </ErrorLine>
         )}
       </ConfirmStep>
     )
   }
 
   if (summary.isError || !summary.data?.recent_sign_in) {
-    return <SignInAgainStep onBack={onBack} onLeave={onLeave} />
+    return <SignInAgainStep email={email} onBack={onBack} onLeave={onLeave} />
   }
   return <>{children}</>
 }
@@ -172,6 +206,7 @@ export function ErrorLine({ children }: { children: ReactNode }) {
 }
 
 export interface DeleteAccountFormProps {
+  email: string | undefined
   hasPassword: boolean
   /** The reader came back from the sign-in this dialog asked for. */
   signedInAgain?: boolean
@@ -189,6 +224,7 @@ export interface DeleteAccountFormProps {
 
 /** The confirm step's form: the password when there is one, and the tick. */
 export function DeleteAccountForm({
+  email,
   hasPassword,
   signedInAgain = false,
   password,
@@ -206,11 +242,7 @@ export function DeleteAccountForm({
 
   return (
     <ConfirmStep
-      description={
-        hasPassword
-          ? 'Enter your password to confirm deletion.'
-          : PASSWORDLESS_DESCRIPTION
-      }
+      email={email}
       footer={
         <>
           <Button variant="outline" onClick={onBack} disabled={isDeleting}>

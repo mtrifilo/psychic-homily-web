@@ -12,12 +12,17 @@ import {
 } from '@/lib/errors'
 import { clientWithAppDefaults, deferred } from '@/test/inflightOrdering'
 import { DeleteAccountDialog } from './delete-account-dialog'
+import { takeDeleteAccountReturn } from './delete-account-return'
 
 // An account with no password, through the real query and mutation hooks: which
 // confirm step the server's answers lead to, and what every refusal leaves the
 // person able to do.
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+
+vi.mock('@/lib/context/AuthContext', () => ({
+  useAuthContext: () => ({ user: { id: '7' }, forgetSession: () => {} }),
+}))
 
 const mockApiRequest = vi.fn()
 vi.mock('@/lib/api', async () => {
@@ -36,6 +41,8 @@ function summary(overrides: Record<string, unknown> = {}) {
   return {
     success: true,
     message: '',
+    account_id: 7,
+    email: 'me@example.com',
     shows_count: 0,
     saved_shows_count: 0,
     saved_releases_count: 0,
@@ -58,12 +65,12 @@ const deleteCalls = () => callsTo(API_ENDPOINTS.AUTH.DELETE_ACCOUNT)
 
 const onClosed = vi.fn()
 
-function Page({ reopened }: { reopened: boolean }) {
+function Page({ returningAccount }: { returningAccount: number | null }) {
   const [open, setOpen] = useState(true)
   return (
     <DeleteAccountDialog
       open={open}
-      reopened={reopened && open}
+      returningAccount={open ? returningAccount : null}
       onOpenChange={next => {
         setOpen(next)
         if (!next) onClosed()
@@ -72,10 +79,10 @@ function Page({ reopened }: { reopened: boolean }) {
   )
 }
 
-function renderPage({ reopened = false } = {}) {
+function renderPage({ returningAccount = null as number | null } = {}) {
   return render(
     <QueryClientProvider client={clientWithAppDefaults()}>
-      <Page reopened={reopened} />
+      <Page returningAccount={returningAccount} />
     </QueryClientProvider>
   )
 }
@@ -111,6 +118,13 @@ function expectSignInAgainStep() {
   expect(screen.getByRole('button', { name: 'Back' })).toBeEnabled()
 }
 
+const LOST_REPLY =
+  'The connection dropped before we heard back. Your account may already be closed. Reload the page to check.'
+const sessionGone = () =>
+  Promise.reject(
+    new AuthError('Invalid token', AuthErrorCode.TOKEN_INVALID, { status: 401 })
+  )
+
 let testDone: AbortController
 afterEach(() => testDone.abort())
 
@@ -132,7 +146,9 @@ describe('DeleteAccountDialog, no password, signed in recently', () => {
     await openForm()
 
     expect(
-      screen.getByText('Confirm that you want to delete your account.')
+      screen.getByText(
+        'Confirm that you want to delete the account for me@example.com.'
+      )
     ).toBeInTheDocument()
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
     expect(screen.queryByText("You're signed in again.")).not.toBeInTheDocument()
@@ -148,7 +164,19 @@ describe('DeleteAccountDialog, no password, signed in recently', () => {
       await screen.findByText('Account Scheduled for Deletion')
     ).toBeInTheDocument()
     expect(deleteCalls()).toHaveLength(1)
-    expect(JSON.parse(deleteCalls()[0][1].body)).toEqual({ reason: 'moving on' })
+    expect(JSON.parse(deleteCalls()[0][1].body)).toEqual({
+      account_id: 7,
+      reason: 'moving on',
+    })
+  })
+
+  it('names no account that has no address', async () => {
+    summaryReply = () => Promise.resolve(summary({ email: undefined }))
+    await openForm()
+
+    expect(
+      screen.getByText('Confirm that you want to delete your account.')
+    ).toBeInTheDocument()
   })
 
   it('shows the outcome of a success that names no date', async () => {
@@ -200,7 +228,7 @@ describe('DeleteAccountDialog, no password, signed in a while ago', () => {
 
   it('closes on the way to the sign-in page, and stays for a new tab', async () => {
     summaryReply = STALE
-    renderPage({ reopened: true })
+    renderPage({ returningAccount: 7 })
     const link = await screen.findByRole('link', { name: 'Sign in again' })
     // jsdom cannot navigate. On window, so it runs after React's handlers.
     window.addEventListener('click', event => event.preventDefault(), {
@@ -209,15 +237,17 @@ describe('DeleteAccountDialog, no password, signed in a while ago', () => {
 
     fireEvent.click(link, { metaKey: true })
     expect(onClosed).not.toHaveBeenCalled()
+    expect(takeDeleteAccountReturn()).toBeNull()
 
     fireEvent.click(link)
     expect(onClosed).toHaveBeenCalledOnce()
+    expect(takeDeleteAccountReturn()).toBe(7)
   })
 })
 
-describe('DeleteAccountDialog reopened from the address', () => {
+describe('DeleteAccountDialog back from signing in again', () => {
   it('opens at the form with nothing ticked and sends nothing', async () => {
-    renderPage({ reopened: true })
+    renderPage({ returningAccount: 7 })
 
     expect(await tick()).not.toBeChecked()
     expect(screen.getByRole('status')).toHaveTextContent(
@@ -230,7 +260,7 @@ describe('DeleteAccountDialog reopened from the address', () => {
 
   it('does not say signed in again when the sign-in is old', async () => {
     summaryReply = STALE
-    renderPage({ reopened: true })
+    renderPage({ returningAccount: 7 })
 
     await screen.findByRole('link', { name: 'Sign in again' })
     expectSignInAgainStep()
@@ -239,7 +269,7 @@ describe('DeleteAccountDialog reopened from the address', () => {
 
   it('asks an account that has a password for it', async () => {
     summaryReply = () => Promise.resolve(summary({ has_password: true }))
-    renderPage({ reopened: true })
+    renderPage({ returningAccount: 7 })
 
     expect(await screen.findByLabelText('Password')).toHaveValue('')
     expect(screen.queryByText("You're signed in again.")).not.toBeInTheDocument()
@@ -248,7 +278,7 @@ describe('DeleteAccountDialog reopened from the address', () => {
   })
 
   it('goes back to the first step', async () => {
-    renderPage({ reopened: true })
+    renderPage({ returningAccount: 7 })
     await tick()
 
     await press('Back')
@@ -260,7 +290,7 @@ describe('DeleteAccountDialog reopened from the address', () => {
 describe('DeleteAccountDialog when the sign-in cannot be checked', () => {
   it('offers another try and a way back', async () => {
     summaryReply = () => Promise.reject(new ApiError('down', { status: 503 }))
-    renderPage({ reopened: true })
+    renderPage({ returningAccount: 7 })
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Failed to load account data. Please try again.'
@@ -280,7 +310,7 @@ describe('DeleteAccountDialog when the sign-in cannot be checked', () => {
           status: 401,
         })
       )
-    renderPage({ reopened: true })
+    renderPage({ returningAccount: 7 })
 
     await screen.findByRole('link', { name: 'Sign in again' })
     expectSignInAgainStep()
@@ -364,9 +394,19 @@ describe('DeleteAccountDialog when the delete is refused', () => {
       'Service temporarily unavailable.',
     ],
     [
-      'no connection',
-      () => Promise.reject(new TypeError('')),
-      'Failed to delete account. Please try again.',
+      'a lost reply',
+      () => Promise.reject(new TypeError('Failed to fetch')),
+      LOST_REPLY,
+    ],
+    [
+      'a different account signed in',
+      () =>
+        Promise.reject(
+          new AuthError('Nothing was deleted.', 'ACCOUNT_MISMATCH' as never, {
+            status: 403,
+          })
+        ),
+      'Nothing was deleted.',
     ],
   ])('shows %s and can be tried again', async (_, reply, line) => {
     deleteReply = reply
@@ -400,6 +440,82 @@ describe('DeleteAccountDialog when the delete is refused', () => {
         'Password is incorrect'
       )
     )
-    expect(JSON.parse(deleteCalls()[1][1].body)).toEqual({ password: 'pw' })
+    expect(JSON.parse(deleteCalls()[1][1].body)).toEqual({
+      account_id: 7,
+      password: 'pw',
+    })
+  })
+})
+
+// A confirmation belongs to the account it was given for. Signing in again can
+// be to another one, in this tab or in the next.
+describe('DeleteAccountDialog when another account is signed in', () => {
+  const OTHER = () =>
+    Promise.resolve(
+      summary({ account_id: 8, email: 'other@example.com', shows_count: 31 })
+    )
+  async function expectOthersFirstStep() {
+    expect(await screen.findByText('31')).toBeInTheDocument()
+    expect(screen.getByText('Delete Account')).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(screen.queryByText("You're signed in again.")).not.toBeInTheDocument()
+  }
+
+  it('comes back to that account\u2019s own first step', async () => {
+    summaryReply = OTHER
+    renderPage({ returningAccount: 7 })
+
+    await expectOthersFirstStep()
+    await press('Continue')
+    expect(await tick()).not.toBeChecked()
+    expect(
+      screen.getByText(
+        'Confirm that you want to delete the account for other@example.com.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText("You're signed in again.")).not.toBeInTheDocument()
+  })
+
+  it('does not carry a tick over to it', async () => {
+    // This refusal makes the dialog read the summary again.
+    deleteReply = () =>
+      Promise.resolve({
+        success: false,
+        message: 'Password is required',
+        error_code: 'VALIDATION_FAILED',
+      })
+    await openForm()
+    summaryReply = OTHER
+    await confirmAndDelete()
+
+    await expectOthersFirstStep()
+    await press('Continue')
+    expect(await tick()).not.toBeChecked()
+    expect(deleteCalls()).toHaveLength(1)
+  })
+})
+
+describe('DeleteAccountDialog after a lost reply', () => {
+  it('does not claim that nothing was deleted when the session is gone', async () => {
+    deleteReply = () => Promise.reject(new TypeError('Failed to fetch'))
+    await openForm()
+    await confirmAndDelete()
+    expect(await screen.findByRole('alert')).toHaveTextContent(LOST_REPLY)
+    expect(screen.queryByText(/Failed to fetch/)).not.toBeInTheDocument()
+
+    deleteReply = sessionGone
+    summaryReply = sessionGone
+    fireEvent.click(deleteButton())
+    await waitFor(() => expect(deleteCalls()).toHaveLength(2))
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(LOST_REPLY)
+    )
+    expect(await tick()).not.toBeChecked()
+    expect(screen.queryByText(/Nothing is deleted/)).not.toBeInTheDocument()
+
+    await press('Back')
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(LOST_REPLY)
+    )
   })
 })

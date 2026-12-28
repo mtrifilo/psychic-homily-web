@@ -4,7 +4,7 @@ import { runE2ESql } from '../e2e-db'
 import { fillDateOfBirth } from '../helpers/date-of-birth'
 import { createSessionToken } from '../helpers/jwt'
 
-// Deletes the account it signs up, so nothing here touches the seeded users.
+// Every account here is made by its own test, so nothing touches the seeded users.
 
 async function addPlatformAuthenticator(page: Page) {
   const cdp = await page.context().newCDPSession(page)
@@ -65,6 +65,8 @@ test('an account with no password signs in again and deletes itself', async ({ p
 
   // Back at the confirm step, with the confirmation still to give.
   await expect(dialog.getByText("You're signed in again.")).toBeVisible({ timeout: 15_000 })
+  await expect(dialog.getByText(`Confirm that you want to delete the account for ${email}.`)).toBeVisible()
+  await expect(page.getByText('Danger zone')).toBeInViewport()
   const confirm = dialog.getByRole('checkbox')
   await expect(confirm).not.toBeChecked()
   const deleteButton = dialog.getByRole('button', { name: 'Delete My Account' })
@@ -77,8 +79,39 @@ test('an account with no password signs in again and deletes itself', async ({ p
   expect(isOpen()).toBe('f')
 
   await page.waitForURL('/', { timeout: 15_000 })
+  // Without a reload: the tab itself stops showing the closed account.
+  await expect(page.getByRole('link', { name: /login/i })).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByRole('button', { name: 'User menu' })).toHaveCount(0)
+  await expect(page).toHaveURL('/')
   const sessions = (await page.context().cookies()).filter(({ name, value }) => name === 'auth_token' && value !== '')
   expect(sessions).toEqual([])
-  await page.reload()
-  await expect(page.getByRole('link', { name: /login/i })).toBeVisible({ timeout: 15_000 })
+})
+
+test('signing in again as another account asks about that account from the start', async ({ page }) => {
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const [first, second] = [`e2e-delete-first-${id}@test.local`, `e2e-delete-second-${id}@test.local`]
+  runE2ESql(`INSERT INTO users (email, is_active, email_verified, created_at, updated_at) VALUES ('${first}', true, true, NOW(), NOW()), ('${second}', true, true, NOW(), NOW())`)
+  const idOf = (email: string) => Number(runE2ESql(`SELECT id FROM users WHERE email = '${email}'`))
+  const signInAs = async (email: string, at: Date) =>
+    page.context().addCookies([
+      { name: 'auth_token', value: await createSessionToken(idOf(email), email, at), url: new URL(page.url()).origin, httpOnly: true, sameSite: 'Lax' },
+    ])
+  await page.goto('/')
+  await signInAs(first, new Date(Date.now() - 60 * 60 * 1000))
+
+  await page.goto('/profile?tab=settings')
+  await page.getByRole('button', { name: 'Delete account' }).click({ timeout: 15_000 })
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Continue' }).click()
+  await expect(dialog.getByText(`Confirm that you want to delete the account for ${first}.`)).toBeVisible()
+  await dialog.getByRole('link', { name: 'Sign in again' }).click()
+  await expect(page.getByRole('heading', { name: "Confirm it's you" })).toBeVisible({ timeout: 15_000 })
+
+  await signInAs(second, new Date())
+  await page.goto('/profile?tab=settings&reopen=delete-account')
+  await expect(dialog.getByText('The following data will be affected:')).toBeVisible({ timeout: 15_000 })
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Continue' }).click()
+  await expect(dialog.getByText(`Confirm that you want to delete the account for ${second}.`)).toBeVisible()
+  await expect(dialog.getByRole('checkbox')).not.toBeChecked()
 })

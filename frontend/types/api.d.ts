@@ -10508,6 +10508,11 @@ export interface components {
             slug: string;
         };
         DeleteAccountRequestBody: {
+            /**
+             * Format: int64
+             * @description The account to delete, from the deletion summary. Refused when it is not the signed-in account. Required when the account has no password
+             */
+            account_id?: number;
             /** @description Current password. Required when the account has one; ignored when it has none, which needs a recent sign-in instead */
             password?: string;
             /** @description Optional reason for leaving */
@@ -10575,10 +10580,21 @@ export interface components {
         DeletionSummaryResponseBody: {
             /**
              * Format: int64
+             * @description The account this summary describes. Send it back as account_id to delete that account.
+             * @example 42
+             */
+            account_id?: number;
+            /**
+             * Format: int64
              * @description Number of the user's comments anyone can read, field notes not included
              * @example 3
              */
             comments_count: number;
+            /**
+             * @description The account's email address. Absent when it has none.
+             * @example user@example.com
+             */
+            email?: string;
             /**
              * @description Error code for programmatic handling
              * @example UNAUTHORIZED

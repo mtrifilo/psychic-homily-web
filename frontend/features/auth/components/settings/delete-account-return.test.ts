@@ -1,9 +1,12 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { sanitizeReturnTo } from '@/app/auth/auth-redirect-utils'
 import {
   asksToReopenDeleteAccount,
   DELETE_ACCOUNT_RETURN_HREF,
+  DELETE_ACCOUNT_RETURN_KEY,
   forgetDeleteAccountReturn,
+  rememberDeleteAccountReturn,
+  takeDeleteAccountReturn,
 } from './delete-account-return'
 
 const asks = (search: string) =>
@@ -35,4 +38,38 @@ describe('the address that reopens the delete dialog', () => {
     )
     expect(window.location.hash).toBe('#api')
   })
+})
+
+describe('the record of who left to sign in again', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    window.sessionStorage.clear()
+  })
+
+  it('names the account once', () => {
+    expect(takeDeleteAccountReturn()).toBeNull()
+
+    rememberDeleteAccountReturn(7)
+    expect(takeDeleteAccountReturn()).toBe(7)
+    expect(takeDeleteAccountReturn()).toBeNull()
+  })
+
+  it('lapses after ten minutes', () => {
+    vi.useFakeTimers()
+    rememberDeleteAccountReturn(7)
+    vi.advanceTimersByTime(10 * 60 * 1000 - 1)
+    expect(takeDeleteAccountReturn()).toBe(7)
+
+    rememberDeleteAccountReturn(7)
+    vi.advanceTimersByTime(10 * 60 * 1000)
+    expect(takeDeleteAccountReturn()).toBeNull()
+  })
+
+  it.each(['not json', 'null', '{}', '{"accountId":"7","expires":9e15}'])(
+    'reads %s as no record',
+    stored => {
+      window.sessionStorage.setItem(DELETE_ACCOUNT_RETURN_KEY, stored)
+      expect(takeDeleteAccountReturn()).toBeNull()
+    }
+  )
 })

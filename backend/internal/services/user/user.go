@@ -1200,7 +1200,7 @@ func (s *UserService) GetDeletionSummary(userID uint) (*contracts.DeletionSummar
 	if err := s.db.Raw(
 		"SELECT EXISTS (?) OR EXISTS (?)",
 		s.db.Model(&adminm.Revision{}).Select("1").Where("user_id = ?", userID),
-		s.db.Model(&adminm.PendingEntityEdit{}).Select("1").Where("submitted_by = ?", userID),
+		s.db.Model(&adminm.PendingEntityEdit{}).Select("1").Where("submitted_by = ? AND status <> ?", userID, adminm.PendingEditStatusRejected),
 	).Scan(&summary.HasEdits).Error; err != nil {
 		return nil, fmt.Errorf("failed to look for edits: %w", err)
 	}
