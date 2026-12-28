@@ -237,6 +237,11 @@ const nextConfig: NextConfig = {
   // a separate, measured change. The next Next major removes this option and
   // turns the feature on.
   partialPrefetching: false,
+  // The thread that draws a flyer card is started from disk, not bundled, so
+  // file tracing does not see it (`lib/og/drawCard.ts`).
+  outputFileTracingIncludes: {
+    '/shows/*/opengraph-image*': ['./lib/og/drawCard.worker.mjs'],
+  },
   // `next dev` writes and restores managed blocks in AGENTS.md unless both
   // switches are off; the project keeps its agent instructions elsewhere.
   agentRules: false,

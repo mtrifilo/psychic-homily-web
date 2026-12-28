@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { deflateSync } from 'node:zlib'
 
 import { PAD_X, PLATE_BOX_WIDTH } from '@/features/shows/showOgLayout'
+import { drawCard } from '@/lib/og/drawCard'
 import { countPixelsNear, isPng, rightmostContentColumn } from '@/lib/og/test-helpers'
 
 /**
@@ -23,6 +24,11 @@ vi.mock('@sentry/nextjs', () => ({
   captureException: vi.fn(),
   captureMessage: vi.fn(),
 }))
+
+vi.mock('@/lib/og/drawCard', async importOriginal => {
+  const real = await importOriginal<typeof import('@/lib/og/drawCard')>()
+  return { ...real, drawCard: vi.fn(real.drawCard) }
+})
 
 const BASE_SHOW = {
   title: 'Militarie Gun at Sleeping Village',
@@ -333,6 +339,20 @@ describe('how long a card may be cached', () => {
     const { res: rejected } = await render(httpFlyer)
     const { res: plain } = await render(BASE_SHOW)
     expect(ttl(rejected)).toBe(ttl(plain))
+  }, 30000)
+
+  // The text card stands in for a while: long enough that one slow file is not
+  // drawn again on every request, short enough that a good flyer comes back.
+  it.each([
+    ['slow', 's-maxage=300'],
+    ['busy', 's-maxage=60'],
+  ] as const)('serves the text card for a %s draw, with %s', async (status, window) => {
+    const { bytes: textOnly } = await render(BASE_SHOW)
+    vi.mocked(drawCard).mockResolvedValueOnce({ status })
+    const { res, bytes } = await render(flyerShow, png(200, 300))
+    expect(res.status).toBe(200)
+    expect(bytes).toEqual(textOnly)
+    expect(ttl(res)).toContain(window)
   }, 30000)
 
   it('caches a rendered flyer exactly like a flyer-less show', async () => {
