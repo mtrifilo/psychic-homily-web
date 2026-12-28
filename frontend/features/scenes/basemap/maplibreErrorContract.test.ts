@@ -25,10 +25,10 @@ import { PH_BASEMAP_SOURCE_ID } from './phBasemap'
  *
  * On failure: re-verify that a source error still reaches `map.on('error')`
  * with `sourceId` (`Style.addSource` → `setEventedParent`, and `Evented.fire`
- * → `extend(event, eventedParentData)`), then bump the version below.
+ * → `setEventData(event, eventedParentData)`), then bump the version below.
  */
 
-const VERIFIED_MAPLIBRE_VERSION = '6.0.0'
+const VERIFIED_MAPLIBRE_VERSION = '6.23.1'
 
 describe('maplibre error-event contract', () => {
   it('is pinned to the verified maplibre-gl version', () => {

@@ -15,7 +15,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import './maplibreWorker'
 import { handleBasemapError } from '@/features/scenes/basemap/basemapTelemetry'
 import { AtlasMapUnrecoverableError } from '@/features/scenes/atlasViewport'
-import { atlasMapContextRefused, watchAtlasMapHealth } from './atlasMapHealth'
+import { buildAtlasMap, watchAtlasMapHealth } from './atlasMapHealth'
 import { circleMarkAt } from './mapTapTarget'
 import type { AtlasTheme } from '@/features/scenes/basemap/phBasemap'
 import {
@@ -223,7 +223,7 @@ export function RoomsMapCanvas({
       )
     }
 
-    const instance = new maplibregl.Map({
+    const instance = buildAtlasMap(() => new maplibregl.Map({
       container,
       // Built per map: MapLibre keeps the style object it is handed, so a
       // remount (a hide and show, a development double mount) must not hand
@@ -238,12 +238,7 @@ export function RoomsMapCanvas({
       // under the reader.
       cooperativeGestures: true,
       attributionControl: false,
-    })
-
-    // The half-built map is left alone (see atlasMapContextRefused).
-    if (atlasMapContextRefused(instance)) {
-      throw new AtlasMapUnrecoverableError('context-refused')
-    }
+    }))
 
     // Registered first, so the style's own TileJSON fetch, the earliest thing
     // that can fail, is already covered.

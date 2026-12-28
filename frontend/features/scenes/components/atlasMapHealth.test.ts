@@ -1,13 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { GPUInitializationError, type Map as MapLibreMap } from 'maplibre-gl'
+import { GPUInitializationError, Map as MapLibreMap } from 'maplibre-gl'
 import maplibrePackage from 'maplibre-gl/package.json'
 import {
   type AtlasMapHealth,
   ATLAS_CONTEXT_RESTORE_DEADLINE_MS,
   ATLAS_FIRST_RENDER_DEADLINE_MS,
   atlasMapBoundaryReporting,
-  atlasMapContextRefused,
   atlasMapSectionFailedThisPage,
+  buildAtlasMap,
   latchAtlasMapFailure,
   resetAtlasMapLatchesForTest,
   watchAtlasMapHealth,
@@ -147,8 +147,6 @@ describe('watchAtlasMapHealth', () => {
     it('fails as context-restore-refused when the restore gets no WebGL2 context', () => {
       map.fire('webglcontextlost')
       map.fire('error', { error: gpuInitializationError() })
-      // MapLibre still fires the restored event after a refused restore.
-      map.fire('webglcontextrestored')
       expect(failureClasses()).toEqual(['context-restore-refused'])
       // Reported once: the deadline that was running does not report again.
       vi.advanceTimersByTime(ATLAS_CONTEXT_RESTORE_DEADLINE_MS)
@@ -333,13 +331,28 @@ describe('watchAtlasMapHealth style-live callback', () => {
   })
 })
 
-describe('atlasMapContextRefused', () => {
-  it('is true for a map MapLibre built without a painter', () => {
-    expect(atlasMapContextRefused({} as unknown as MapLibreMap)).toBe(true)
+describe('buildAtlasMap', () => {
+  it('returns the map it built', () => {
+    const map = {}
+    expect(buildAtlasMap(() => map)).toBe(map)
   })
 
-  it('is false for a map with a painter', () => {
-    expect(atlasMapContextRefused({ painter: {} } as unknown as MapLibreMap)).toBe(false)
+  it('classes a refused WebGL2 context', () => {
+    const build = () =>
+      buildAtlasMap(() => {
+        throw new GPUInitializationError({}, null)
+      })
+    expect(build).toThrow(AtlasMapUnrecoverableError)
+    expect(build).toThrow(expect.objectContaining({ failureClass: 'context-refused' }))
+  })
+
+  it('passes any other error through unchanged', () => {
+    const error = new TypeError('Invalid type: container')
+    expect(() =>
+      buildAtlasMap(() => {
+        throw error
+      }),
+    ).toThrow(error)
   })
 })
 
@@ -527,13 +540,13 @@ describe('latchAtlasMapFailure', () => {
 
 /**
  * The MapLibre behaviour watchAtlasMapHealth relies on (see its doc): the
- * context events fire after MapLibre has acted on them, a style lost before it
- * loaded is not saved for the restore, a restore re-sets the saved style, a
- * refused context is a GPUInitializationError by name, `render` fires at the
+ * context events fire after MapLibre has acted on them, a restore re-sets the
+ * saved style, a refused context is a GPUInitializationError by name that the
+ * constructor throws and a restore fires as an error event, `render` fires at the
  * end of a frame, and asking for an unregistered source fires an error event.
  * On a version change, re-read `_contextLost`, `_contextRestored`,
- * `_setupPainter`, the constructor's painter check, `_render`,
- * `triggerRepaint` and `isSourceLoaded` in src/ui/map.ts, `serialize` and
+ * `_handleWorkersRestarted`, `_setupPainter` and its call in the constructor,
+ * `_render`, `triggerRepaint` and `isSourceLoaded` in src/ui/map.ts, `serialize` and
  * `loadJSON` (the style loads a frame after construction at the earliest) in
  * src/style/style.ts, `loaded` in src/tile/tile_manager.ts and
  * src/source/geojson_source.ts, and the e2e first-render stall in
@@ -544,10 +557,19 @@ describe('maplibre context-loss contract', () => {
     expect(
       maplibrePackage.version,
       're-verify the context-loss behaviour atlasMapHealth.ts documents, then bump this',
-    ).toBe('6.0.0')
+    ).toBe('6.23.1')
   })
 
   it('names a refused context GPUInitializationError', () => {
     expect(new GPUInitializationError({}, null).name).toBe('GPUInitializationError')
+  })
+
+  it('throws a refused context from the Map constructor and leaves the container empty', () => {
+    // jsdom's canvas hands out no WebGL2 context.
+    const container = document.createElement('div')
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    expect(() => new MapLibreMap({ container })).toThrow(GPUInitializationError)
+    expect(container.childElementCount).toBe(0)
+    vi.restoreAllMocks()
   })
 })

@@ -80,9 +80,9 @@
 //     what a phone downloads to see the map.
 //   - Bytes in the first AFTER_MAP_WINDOW_MS after first map: the requests
 //     that finished in that window, counted the same way. Reported, never
-//     gated. Playwright under-reports dedicated-worker module scripts (the
-//     vendored maplibre-gl-worker.mjs, about 6 KiB on the wire, reports under
-//     1 KiB). Requests to
+//     gated. Playwright under-reports dedicated-worker module scripts: the
+//     vendored maplibre-gl-worker.mjs, about 141 KiB of gzipped body, reports
+//     about 1 KiB, so the entry bytes read low by the difference. Requests to
 //     Vercel's preview toolbar are listed but excluded from the total: they
 //     do not exist in production.
 //   - City view: after the after-map window, jump the camera to --city at

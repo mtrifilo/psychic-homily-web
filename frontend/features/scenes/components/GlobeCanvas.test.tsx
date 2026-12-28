@@ -36,8 +36,8 @@ const stub = vi.hoisted(() => {
   const state = {
     maps: [] as InstanceType<typeof StubMap>[],
     markers: [] as StubMarker[],
-    // MapLibre 6 builds a map with no painter when WebGL2 is refused.
-    painterless: false,
+    // MapLibre's Map constructor throws when WebGL2 is refused.
+    contextRefused: false,
     // Each map fires style.load in a microtask its constructor queues: after
     // the task that built it, and sooner than MapLibre's next frame.
     styleLoadAfterConstruction: false,
@@ -52,7 +52,6 @@ const stub = vi.hoisted(() => {
     controls: { control: StubControl; position: string }[] = []
     container: HTMLElement
     canvas = document.createElement('canvas')
-    painter: object | undefined = state.painterless ? undefined : {}
     touchZoomRotate = { disableRotation: vi.fn() }
     keyboard = { disableRotation: vi.fn() }
     remove = vi.fn()
@@ -95,6 +94,11 @@ const stub = vi.hoisted(() => {
     setPaintProperty = vi.fn()
     constructor(public options: { container: HTMLElement }) {
       this.container = options.container
+      if (state.contextRefused) {
+        throw Object.assign(new Error('WebGL2 is required to display this map.'), {
+          name: 'GPUInitializationError',
+        })
+      }
       state.maps.push(this)
       if (state.styleLoadAfterConstruction) {
         queueMicrotask(() => this.fire('style.load'))
@@ -960,15 +964,15 @@ describe('GlobeCanvas without a WebGL2 context', () => {
   beforeEach(() => {
     stub.state.maps = []
     stub.state.markers = []
-    stub.state.painterless = true
+    stub.state.contextRefused = true
     sessionStorage.clear()
   })
   afterEach(() => {
-    stub.state.painterless = false
+    stub.state.contextRefused = false
     vi.restoreAllMocks()
   })
 
-  it('throws to its error boundary when MapLibre comes up without a painter', () => {
+  it('throws to its error boundary, classed, when MapLibre is refused a context', () => {
     const { onError } = renderInBoundary({ styleLoaded: false })
     expectFellBack(onError, 'context-refused')
   })
@@ -1071,8 +1075,6 @@ describe('GlobeCanvas failures MapLibre reports outside React', () => {
     const refused = new Error('WebGL2 is required to display this map.')
     refused.name = 'GPUInitializationError'
     act(() => map.fire('error', { error: refused }))
-    // MapLibre still fires the restored event after a refused restore.
-    act(() => map.fire('webglcontextrestored'))
     expectFellBack(onError, 'context-restore-refused')
   })
 

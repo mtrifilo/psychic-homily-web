@@ -60,7 +60,6 @@ vi.mock('maplibre-gl', () => {
     // An unpadded camera at rest, as the canvas reads it when the map goes.
     getPadding = () => ({ top: 0, right: 0, bottom: 0, left: 0 })
     isMoving = () => false
-    painter: object | undefined = {}
     touchZoomRotate = { disableRotation: vi.fn() }
     keyboard = { disableRotation: vi.fn() }
     canvas = document.createElement('canvas')

@@ -93,7 +93,7 @@ describe('VenueMiniAtlasPane when its map cannot draw', () => {
 
     await screen.findByTestId('venue-mini-atlas-unavailable')
     expectContainedFailure(reachedRoute, 'context-refused')
-    // MapLibre's remove() needs the painter this map never got.
+    // MapLibre threw from its constructor, so there is no map to remove.
     expect(stubMaps[0].remove).not.toHaveBeenCalled()
   })
 

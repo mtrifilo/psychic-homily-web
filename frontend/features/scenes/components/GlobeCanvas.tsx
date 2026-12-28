@@ -60,7 +60,7 @@ import {
 import { readAtlasCamera, saveAtlasCamera } from './atlasCamera'
 import { circleMarkAt } from './mapTapTarget'
 import { AtlasMapUnrecoverableError } from '../atlasViewport'
-import { atlasMapContextRefused, watchAtlasMapHealth } from './atlasMapHealth'
+import { buildAtlasMap, watchAtlasMapHealth } from './atlasMapHealth'
 import {
   ATLAS_TOP_CREDIT_OFFSET_PX,
   CITY_VIEW_MIN_ZOOM,
@@ -1105,7 +1105,9 @@ function GlobeMap({
       theme,
     )
 
-    const map = new maplibregl.Map({
+    // A refused context throws, which reaches the error boundary AtlasGlobe
+    // wraps around this canvas, and AtlasGlobe swaps in the scene list.
+    const map = buildAtlasMap(() => new maplibregl.Map({
       container,
       center,
       zoom,
@@ -1254,14 +1256,7 @@ function GlobeMap({
           },
         ],
       },
-    })
-
-    // Throwing reaches the error boundary AtlasGlobe wraps around this canvas,
-    // and AtlasGlobe swaps in the scene list. The half-built map is left alone
-    // (see atlasMapContextRefused).
-    if (atlasMapContextRefused(map)) {
-      throw new AtlasMapUnrecoverableError('context-refused')
-    }
+    }))
 
     // Basemap failure signal (PSY-1568, PSY-1936), registered FIRST so the
     // style's own TileJSON fetch — the earliest thing that can fail — is

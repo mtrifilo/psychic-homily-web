@@ -81,9 +81,9 @@ export function atlasSceneListReason({
  * - `context-lost`: the context was lost and not restored within
  *   ATLAS_CONTEXT_RESTORE_DEADLINE_MS of continuously visible time.
  * - `context-lost-during-restore`: the context was lost again while a
- *   restored style was still loading, which MapLibre cannot restore either.
+ *   restored style was still loading.
  * - `context-lost-before-style`: the context was lost before the first style
- *   loaded, which MapLibre cannot restore (it saves only a loaded style).
+ *   loaded.
  * - `context-restore-refused`: the browser restored the context but MapLibre
  *   got no WebGL2 context back.
  * - `style-load-failed`: the style errored before it loaded.
@@ -174,10 +174,7 @@ export function clearAtlasMapFailure(): void {
  *   browser refuses fails as `context-refused`, which offers no retry, so a
  *   GPU that keeps refusing costs one more attempt at most.
  * - `context-refused`: MapLibre was refused a context after the WebGL2 probe
- *   passed, so a passing probe predicts nothing for it. A refused map also
- *   stays behind for the page load: maplibre-gl registers a module-global
- *   image-request throttle control before its painter check, and only
- *   `remove()`, which needs the painter, unregisters it.
+ *   passed, so a passing probe predicts nothing for it.
  * - `style-load-failed`: the style is inline, so a new map gets the same
  *   style and fails the same way.
  * - `first-render-timeout`: the timed-out map had a context and is removed

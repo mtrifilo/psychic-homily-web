@@ -6,7 +6,7 @@ import * as maplibregl from 'maplibre-gl'
 // `import.meta.url` to a file://…node_modules… URL, so v6's runtime worker
 // resolution returns "" and the map hangs FOREVER with no error: the raster
 // earth renders but GeoJSON sources never parse and `idle` never fires. The
-// fix is the vendored worker + shared modules in public/maplibre/ (pinned
+// fix is the vendored, self-contained worker in public/maplibre/ (pinned
 // byte-identical by maplibreVendored.test.ts), pointed at BEFORE any Map is
 // constructed: the worker pool is a module-global singleton, so a late
 // setWorkerUrl is ignored by maps that already spun the pool.
