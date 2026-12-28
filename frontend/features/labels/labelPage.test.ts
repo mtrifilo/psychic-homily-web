@@ -7,8 +7,20 @@ import {
   missingLabelFacts,
   nearGroupTitle,
   pluralize,
+  sharedArtistsLine,
   uniqueById,
 } from './labelPage'
+
+describe('sharedArtistsLine', () => {
+  it.each([
+    [['Bassholes', 'Jay Reatard'], 8, 'Bassholes, Jay Reatard and 6 more'],
+    [['Bassholes', 'Jay Reatard'], 3, 'Bassholes, Jay Reatard and 1 more'],
+    [['Cold Cave', 'Iceage'], 2, 'Cold Cave and Iceage'],
+    [[], 2, ''],
+  ])('%j of %i reads "%s"', (names, count, line) => {
+    expect(sharedArtistsLine(names, count)).toBe(line)
+  })
+})
 
 describe('catalogYear', () => {
   it('reads the year from the release date when there is one', () => {
