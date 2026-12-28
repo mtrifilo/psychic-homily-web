@@ -131,6 +131,10 @@ const ANCHOR_SECTIONS_WITHOUT_DISCUSSION = ANCHOR_SECTIONS.filter(
  * text, the spare height falls below the text and not between its blocks. The
  * text column stops at its content width, so a rule or code block in a short
  * description does not stretch to the actions.
+ *
+ * The three text rows are counted in four places: `grid-rows` here,
+ * `row-span-3` on the cover and on the actions, and `row-start-4` on the
+ * feedback. Change them together.
  */
 const HEADER_GRID_CLASS =
   'grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 max-md:wrap-anywhere md:grid-cols-[auto_minmax(0,max-content)_1fr] md:grid-rows-[auto_auto_1fr] md:gap-x-4'
