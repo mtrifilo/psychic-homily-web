@@ -279,7 +279,6 @@ func (s *NotificationFilterSuite) createTestVenue(name string) uint {
 	return venue.ID
 }
 
-// createTestLabel creates a label for testing.
 func (s *NotificationFilterSuite) createTestLabel(name string) uint {
 	slug := name
 	label := catalogm.Label{Name: name, Slug: &slug}
@@ -287,7 +286,6 @@ func (s *NotificationFilterSuite) createTestLabel(name string) uint {
 	return label.ID
 }
 
-// createTestTag creates a tag for testing.
 func (s *NotificationFilterSuite) createTestTag(name string) uint {
 	tag := catalogm.Tag{Name: name, Slug: name}
 	s.Require().NoError(s.db.Create(&tag).Error)
@@ -763,9 +761,7 @@ func (s *NotificationFilterSuite) TestMatchAndNotify_QuickAlertReachesInboxWitho
 	s.Require().NoError(err)
 
 	showID := s.createTestShow("Inbox show", []uint{artistID}, []uint{venueID})
-	var show catalogm.Show
-	s.Require().NoError(s.db.First(&show, showID).Error)
-	s.Require().NoError(s.svc.MatchAndNotify(&show))
+	s.announce(showID)
 
 	unread, err := s.svc.GetUnreadCount(inboxViewer(userID))
 	s.Require().NoError(err)
@@ -791,9 +787,7 @@ func (s *NotificationFilterSuite) TestMatchAndNotify_QuickAlertDoesNotSwallowCus
 	s.Require().NoError(err)
 
 	showID := s.createTestShow("Overlap show", []uint{artistID}, []uint{venueID})
-	var show catalogm.Show
-	s.Require().NoError(s.db.First(&show, showID).Error)
-	s.Require().NoError(s.svc.MatchAndNotify(&show))
+	s.announce(showID)
 
 	s.Require().Len(email.sent, 1)
 	s.Assert().Contains(email.sent[0].subject, "Overlap custom")

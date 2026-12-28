@@ -111,14 +111,13 @@ func TestCreateFilterHandler_Success(t *testing.T) {
 }
 
 func TestCreateFilterHandler_EmailIsOffUnlessAsked(t *testing.T) {
-	on, off := true, false
 	for name, tc := range map[string]struct {
 		sent *bool
 		want bool
 	}{
 		"omitted": {nil, false},
-		"off":     {&off, false},
-		"on":      {&on, true},
+		"off":     {testhelpers.BoolPtr(false), false},
+		"on":      {testhelpers.BoolPtr(true), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got contracts.CreateFilterInput

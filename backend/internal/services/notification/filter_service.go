@@ -823,10 +823,10 @@ func (s *NotificationFilterService) processUserMatches(userID uint, show *catalo
 }
 
 // pickDeliveryMatch chooses which matched filter owns the single user-visible
-// notification. Prefer managed+email, then any email-enabled filter, then any
-// managed, then the lowest-id match (query is ORDER BY nf.id). An email-enabled
-// filter outranks a managed one without email because only the chosen match can
-// send: a quick alert must not swallow an email another alert was set to send.
+// notification. Only the chosen match can send an email, so an email-enabled
+// filter outranks a managed one without email: a quick alert must not swallow an
+// email another alert was set to send. Managed wins within each of those groups,
+// then the lowest id (the query is ORDER BY nf.id).
 func pickDeliveryMatch(matches []filterMatch) filterMatch {
 	for _, m := range matches {
 		if m.Source == notificationm.FilterSourceManaged && m.NotifyEmail {
