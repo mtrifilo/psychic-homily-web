@@ -1,16 +1,17 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useState, useMemo } from 'react'
 import { Plus, Search, Library, Star, Clock, TrendingUp, User, X } from 'lucide-react'
 import { useDebounce } from 'use-debounce'
 import { useCollections, useMyCollections } from '../hooks'
 import { CollectionCard } from './CollectionCard'
 import { useCreateCollectionDrawer } from './CreateCollectionDrawer'
 import { LoadingSpinner } from '@/components/shared'
+import { ScrollingTabsList } from '@/components/shared/ScrollingTabsList'
 import { badgeVariants } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent, TabsTrigger } from '@/components/ui/tabs'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
@@ -194,23 +195,6 @@ export function CollectionList() {
       : []),
   ]
 
-  // A link straight to a trailing tab can select one that starts outside the
-  // phone tab row. Only the row scrolls, so the page's own position is kept.
-  const tabListRef = useRef<HTMLDivElement | null>(null)
-  useEffect(() => {
-    const tabList = tabListRef.current
-    const activeTrigger = tabList?.querySelector('[data-state="active"]')
-    if (!tabList || !activeTrigger) return
-
-    const listBounds = tabList.getBoundingClientRect()
-    const triggerBounds = activeTrigger.getBoundingClientRect()
-    if (triggerBounds.right > listBounds.right) {
-      tabList.scrollLeft += triggerBounds.right - listBounds.right
-    } else if (triggerBounds.left < listBounds.left) {
-      tabList.scrollLeft -= listBounds.left - triggerBounds.left
-    }
-  }, [activeTab, isAuthenticated])
-
   return (
     <section className="w-full max-w-6xl">
       {/* Actions bar */}
@@ -252,13 +236,12 @@ export function CollectionList() {
         onValueChange={handleTabChange}
         className="w-full"
       >
-        {/* The five tabs are wider than a phone, so below sm the row scrolls
-            inside itself. Without that the page grows to the row's width, and
-            everything fixed to the viewport (the Create sheet, the bottom tab
-            bar) is laid out at that width and runs off the screen. */}
-        <TabsList
-          ref={tabListRef}
-          className="mb-4 h-auto w-full justify-start gap-1 rounded-none border-b border-border/50 bg-transparent p-0 text-muted-foreground max-sm:overflow-x-auto"
+        {/* Keyed on the session: signing in adds the Yours tab. */}
+        <ScrollingTabsList
+          key={isAuthenticated ? 'signed-in' : 'visitor'}
+          activeTab={activeTab}
+          className="mb-4 border-border/50"
+          listClassName="text-muted-foreground sm:overflow-x-visible"
         >
           {/* border-0 drops the primitive's selected boundary box; border-b-2
               keeps the underline. */}
@@ -272,7 +255,7 @@ export function CollectionList() {
               {tab.label}
             </TabsTrigger>
           ))}
-        </TabsList>
+        </ScrollingTabsList>
 
         {/* Entity type filter chips */}
         <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Filter by entity type">

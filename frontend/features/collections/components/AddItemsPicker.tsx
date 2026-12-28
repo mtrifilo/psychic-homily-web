@@ -1178,22 +1178,27 @@ export function AddItemsPicker({
         onValueChange={(v) => setTab(v as typeof tab)}
         className="w-full"
       >
-        <TabsList className="w-full justify-start">
-          <TabsTrigger value="search">Search</TabsTrigger>
-          <TabsTrigger value="paste">Paste URLs</TabsTrigger>
-          {/* The AI tab + its ⓘ explainer share one flex slot so they read
-              as "From text (AI) ⓘ". The info trigger is a sibling button,
-              not a child of the tab trigger — nesting a focusable element
-              inside the trigger <button> would be invalid. See
-              AiTabInfoTooltip. No min-w-0: the slot would shrink below its
-              content and overlap its neighbours. */}
-          <div className="inline-flex flex-1 items-center justify-center gap-1 max-[359px]:gap-0">
-            <TabsTrigger value="ai" className="flex-none max-[359px]:px-1">
-              From text (AI)
-            </TabsTrigger>
-            <AiTabInfoTooltip />
-          </div>
-        </TabsList>
+        {/* Below 19rem of its own width (a narrow phone; the inline panel on a
+            collection page is narrower than the Create sheet) the row cannot
+            hold all three tabs, so it wraps. */}
+        <div className="@container">
+          <TabsList className="w-full justify-start @max-[19rem]:h-auto @max-[19rem]:flex-wrap">
+            <TabsTrigger value="search">Search</TabsTrigger>
+            <TabsTrigger value="paste">Paste URLs</TabsTrigger>
+            {/* The AI tab + its ⓘ explainer share one flex slot so they read
+                as "From text (AI) ⓘ". The info trigger is a sibling button,
+                not a child of the tab trigger — nesting a focusable element
+                inside the trigger <button> would be invalid. See
+                AiTabInfoTooltip. No min-w-0: the slot would shrink below its
+                content and overlap its neighbours. */}
+            <div className="inline-flex flex-1 items-center justify-center gap-1">
+              <TabsTrigger value="ai" className="flex-none">
+                From text (AI)
+              </TabsTrigger>
+              <AiTabInfoTooltip />
+            </div>
+          </TabsList>
+        </div>
 
         {tab === 'search' && (
           <SearchModePane

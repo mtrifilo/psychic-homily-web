@@ -1,5 +1,7 @@
 import { test, expect } from '../fixtures/signed-in-only'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
+import { lookupWorkerUserId } from '../fixtures/test-fixtures-reset'
+import { workerAuthFile } from '../fixtures/auth'
 
 // `isMobile` is required: only a phone widens its layout viewport to fit wide
 // content, which is what pushes fixed elements off the screen. A desktop
@@ -17,6 +19,19 @@ function pageWidth(page: Page) {
   return page.evaluate(() =>
     Math.max(document.documentElement.scrollWidth, window.innerWidth)
   )
+}
+
+/**
+ * The add-items tab row holds its tabs. Padding around the row can absorb a
+ * spill, so the row is measured itself, not only the form around it.
+ */
+async function expectPickerTabsFit(container: Locator) {
+  const tabs = container.getByTestId('add-items-picker').getByRole('tablist')
+  await expect(tabs).toBeVisible({ timeout: 15_000 })
+  expect(
+    await tabs.evaluate(el => el.scrollWidth - el.clientWidth),
+    'the add-items tabs spill out of their row'
+  ).toBeLessThanOrEqual(0)
 }
 
 test('the page and the whole Create form fit a phone', async ({
@@ -57,6 +72,8 @@ test('the page and the whole Create form fit a phone', async ({
         'the form scrolls sideways'
       ).toBeLessThanOrEqual(0)
 
+      await expectPickerTabsFit(sheet)
+
       await sheet.getByLabel('Title', { exact: true }).fill('Phone width check')
       // A trial tap runs every hit test of a real one and creates nothing.
       await create.tap({ trial: true })
@@ -74,4 +91,20 @@ test('a link to the last collections tab shows that tab', async ({
   })
   // Not a ratio of 1: fractional tab widths leave a sliver past the edge.
   await expect(yours).toBeInViewport({ ratio: 0.9 })
+})
+
+// The panel on a collection page is narrower than the Create sheet.
+test('the add-items tabs fit the panel on a collection page', async ({
+  authenticatedPage: page,
+}, testInfo) => {
+  const userId = await lookupWorkerUserId(workerAuthFile(testInfo.workerIndex))
+  await page.setViewportSize({ width: 320, height: 844 })
+  await page.goto(`/collections/e2e-worker-collection-${userId}`)
+  // Open from the start on an empty collection, closed on one with items.
+  const toggle = page.getByTestId('add-items-toggle')
+  await expect(toggle).toBeVisible({ timeout: 15_000 })
+  if ((await toggle.getAttribute('aria-expanded')) === 'false') {
+    await toggle.tap()
+  }
+  await expectPickerTabsFit(page.getByRole('main'))
 })

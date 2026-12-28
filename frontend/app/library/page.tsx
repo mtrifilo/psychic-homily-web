@@ -1,6 +1,6 @@
 'use client'
 
-import { Suspense, useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { redirect } from 'next/navigation'
@@ -27,8 +27,9 @@ import {
 import type { FollowingEntity } from '@/lib/types/follow'
 import { formatRelativeTime } from '@/lib/formatRelativeTime'
 import { Button } from '@/components/ui/button'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent, TabsTrigger } from '@/components/ui/tabs'
 import { BracketLink, ReleaseSaveButton } from '@/components/shared'
+import { ScrollingTabsList } from '@/components/shared/ScrollingTabsList'
 import { FollowAlertsMenu } from '@/components/shared/FollowAlertsMenu'
 import { LibraryAlertsBar } from '@/components/shared/LibraryAlertsBar'
 import {
@@ -44,10 +45,8 @@ import {
   LibraryViewToggle,
   LibraryWallGrid,
   useLibraryView,
-  useTrailingOverflow,
   type LibraryView,
 } from '@/features/library'
-import { cn } from '@/lib/utils'
 import { SavedShowRow } from '@/features/shows/components/SavedShowRow'
 import { unsaveShowMutationKey } from '@/features/shows/hooks/useSavedShows'
 
@@ -775,17 +774,6 @@ function useFollowingTabCounts(): Partial<Record<LibraryTab, number>> {
   }
 }
 
-// Fades the strip's last TAB_STRIP_FADE_WIDTH_PX while tabs remain past its
-// right edge. A mask fades the tabs themselves, so it needs no colour token,
-// works on any background, and leaves every tab's hit area intact. The class
-// stays a literal for Tailwind's scanner, so its width must match the
-// constant.
-const TAB_STRIP_FADE_WIDTH_PX = 48
-const TAB_STRIP_TRAILING_FADE =
-  '[mask-image:linear-gradient(to_right,black_calc(100%_-_48px),transparent)]'
-
-// The strip's bottom rule lives on the wrapper, outside the mask, so it runs
-// the full width while the tabs above it fade.
 function LibraryTabStrip({
   currentTab,
   tabCounts,
@@ -793,76 +781,41 @@ function LibraryTabStrip({
   currentTab: LibraryTab
   tabCounts: Partial<Record<LibraryTab, number>>
 }) {
-  const tabListRef = useRef<HTMLDivElement | null>(null)
-  const activeTabTriggerRef = useRef<HTMLButtonElement | null>(null)
-  const hasTrailingOverflow = useTrailingOverflow(tabListRef)
   const tabCountSignature = LIBRARY_TABS.map(tab => tabCounts[tab] ?? '').join(
     ':'
   )
 
-  // A deep-linked trailing tab can begin outside the mobile scroll viewport.
-  // Move only the horizontal tab scroller so page scroll restoration is intact.
-  useEffect(() => {
-    const tabList = tabListRef.current
-    const activeTrigger = activeTabTriggerRef.current
-    if (!tabList || !activeTrigger) return
-
-    const listBounds = tabList.getBoundingClientRect()
-    const triggerBounds = activeTrigger.getBoundingClientRect()
-    // While the strip overflows, an active tab under the trailing fade reads
-    // as cut off, so it clears the fade; scrollTo clamps at the scroll end,
-    // where the fade is gone.
-    const fadeReserve =
-      tabList.scrollWidth > tabList.clientWidth ? TAB_STRIP_FADE_WIDTH_PX : 0
-    let left = tabList.scrollLeft
-
-    if (triggerBounds.left < listBounds.left) {
-      left -= listBounds.left - triggerBounds.left
-    } else if (triggerBounds.right > listBounds.right - fadeReserve) {
-      left += triggerBounds.right - listBounds.right + fadeReserve
-    } else {
-      return
-    }
-
-    tabList.scrollTo({ left, behavior: 'instant' })
-  }, [currentTab, tabCountSignature])
-
   return (
-    <div className="mb-6 border-b border-border">
-      <TabsList
-        ref={tabListRef}
-        className={cn(
-          'h-auto w-full flex-nowrap justify-start gap-1 overflow-x-auto rounded-none bg-transparent p-0',
-          hasTrailingOverflow && TAB_STRIP_TRAILING_FADE
-        )}
-      >
-        {LIBRARY_TABS.map(tab => {
-          const count = tabCounts[tab]
-          return (
-            <TabsTrigger
-              key={tab}
-              ref={tab === currentTab ? activeTabTriggerRef : undefined}
-              value={tab}
-              aria-label={
-                count === undefined
-                  ? TAB_LABELS[tab]
-                  : tab === 'releases'
-                    ? `${TAB_LABELS[tab]}, ${count} saved`
-                    : `${TAB_LABELS[tab]}, ${count} followed`
-              }
-              className="flex-none rounded-none border-0 border-b-2 border-b-transparent bg-transparent px-3 py-2 text-muted-foreground shadow-none data-[state=active]:border-b-primary data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none dark:data-[state=active]:border-b-primary dark:data-[state=active]:bg-transparent"
-            >
-              {TAB_LABELS[tab]}
-              {/* The visible count is dropped at zero; the accessible name
-                  above still states it. */}
-              {count !== undefined && count > 0 && (
-                <span aria-hidden> · {count}</span>
-              )}
-            </TabsTrigger>
-          )
-        })}
-      </TabsList>
-    </div>
+    <ScrollingTabsList
+      activeTab={currentTab}
+      labelSignature={tabCountSignature}
+      className="mb-6 border-border"
+    >
+      {LIBRARY_TABS.map(tab => {
+        const count = tabCounts[tab]
+        return (
+          <TabsTrigger
+            key={tab}
+            value={tab}
+            aria-label={
+              count === undefined
+                ? TAB_LABELS[tab]
+                : tab === 'releases'
+                  ? `${TAB_LABELS[tab]}, ${count} saved`
+                  : `${TAB_LABELS[tab]}, ${count} followed`
+            }
+            className="flex-none rounded-none border-0 border-b-2 border-b-transparent bg-transparent px-3 py-2 text-muted-foreground shadow-none data-[state=active]:border-b-primary data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none dark:data-[state=active]:border-b-primary dark:data-[state=active]:bg-transparent"
+          >
+            {TAB_LABELS[tab]}
+            {/* The visible count is dropped at zero; the accessible name
+                above still states it. */}
+            {count !== undefined && count > 0 && (
+              <span aria-hidden> · {count}</span>
+            )}
+          </TabsTrigger>
+        )
+      })}
+    </ScrollingTabsList>
   )
 }
 
