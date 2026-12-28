@@ -25,8 +25,6 @@
 
 - **Verify artist links via `GET /artists/{id}` detail** — roster/list projections omit `social`/`bandcamp`.
 
-- **Release re-runs are NOT idempotent until PSY-1184 is deployed** — confirm PR #1210 is live before re-running release batches on large datasets.
-
 - **SeeTickets calendars** (e.g. Walter Studios) — list page 1 is SSR; later pages come from `admin-ajax.php?action=get_seetickets_events` with the page-local `seetickets_ajax_obj.nonce`. Don't expect a useful `/wp-json/seetickets` events API. Re-read nonce each run (it rotates).
 
 
@@ -40,7 +38,7 @@
     -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
     -d '{"alias":"Worlds Worst"}'
   ```
-- **Collab strings** (`Astrid Sonne, Smerz`, `zzzahara, Winter`) — combined artist entity, alias, or collab matcher (PSY-1353). Skip DJ markers (`Music behind DJ: …`).
+- **Collab strings** (`Astrid Sonne, Smerz`, `zzzahara, Winter`) — combined artist entity, alias, or the matcher, which splits such names itself. Skip DJ markers (`Music behind DJ: …`).
 - **Chunked rematch** (ops / post-backfill) — paginates `/admin/radio/unmatched` and rematches per `artist_name` (stays under gateway timeout):
   ```bash
   cd cli && bun run src/entry.ts --env stage radio rematch
@@ -48,4 +46,4 @@
   bun run src/entry.ts --env stage radio rematch --station 8 --dry-run
   ```
   Scoped single-name API still works: `POST /admin/radio/rematch` with `{"artist_name":"…"}`.
-- **WFMU plays have no MusicBrainz artist IDs** — MBID matching (PSY-1354) helps KEXP etc., not WFMU.
+- **WFMU plays have no MusicBrainz artist IDs** — matching by that ID helps KEXP and others, not WFMU.

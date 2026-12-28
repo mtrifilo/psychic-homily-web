@@ -13,7 +13,7 @@ Read `.claude/skills/psy-shared/ship-rules.md` and `.claude/skills/psy-dispatch/
 **You:** keep the slots full, check premises, write briefs, check reports, merge what has earned it, watch main, check stage, keep the follow-ups document.
 **The owner:** decisions, designs, wording, every promote to production, the number of slots, and when to stop.
 
-**Slots:** three agents at a time (owner), or the number he gives. An agent's reviewers count inside its slot. A slot is free when its agent reports, not when the PR merges. Fill it at once instead of waiting for a round to end, so keep the next briefs written.
+**Slots:** three agents at a time (owner), or the number they give. An agent's reviewers count inside its slot. A slot is free when its agent reports, not when the PR merges. Fill it at once instead of waiting for a round to end, so keep the next briefs written.
 
 ## Start
 
@@ -25,11 +25,11 @@ Read `.claude/skills/psy-shared/ship-rules.md` and `.claude/skills/psy-dispatch/
 
 1. **List what is left:** `linear issue list --project "<full name>" --team PSY --sort priority --all-assignees --all-states --limit 0 --no-pager`. This command has no `--json`; with it, it prints help and exits 0.
 2. **Pick** the highest priority whose files no running agent and no open PR touches. Tickets that wait for the owner (a decision, wording, a design) stay out. UI tickets go one at a time through `psy-solo`. Join small siblings into a family PR (ship rules 3).
-3. **Bring the owner's questions together** in one round while other slots run. Write his answers on the tickets, dated.
+3. **Bring the owner's questions together** in one round while other slots run. Write their answers on the tickets, dated.
 4. **Dispatch** as in `psy-dispatch` sections 3 and 4, with the review tier in the brief. Note the agent's name next to the ticket.
 5. **On a report,** follow `psy-dispatch` section 6. Then run what the agent could not: read-only counts on stage or production that a migration depends on (`cd backend && railway variables --json -s Postgres -e <env> | jq -er .DATABASE_PUBLIC_URL` into a variable, never printed; with `PGOPTIONS='-c default_transaction_read_only=on'` in front of `psql`), posted on the PR before the merge. If a permission check refuses, give the owner the query; do not guess the number.
 6. **Merge what is ready** as a batch (`psy-dispatch` section 8), several PRs together, in order. Waiting PRs are not updated to main. One that conflicts goes to a fresh agent with the conflict in the brief; when several conflict, the one with the largest change to the shared files goes first.
-7. **Tell the owner** in one message: merged, running, waiting for him.
+7. **Tell the owner** in one message: merged, running, waiting for them.
 8. **Between rounds** remove merged worktrees (ship rules 9). They and the Go build cache fill the disk. `go clean -cache` only when nothing is building.
 
 ## Production
@@ -38,5 +38,5 @@ Only on the owner's word, each time, with `psy-deploy-prod` in full.
 
 ## The end
 
-- When the review rounds find no real harm any more and only polish is left, say so with a reason per ticket and recommend stopping. If he says to go on, finish all of them.
-- At zero: what shipped, for a reader who was not there; the follow-ups document for him to go through; open decisions; what he asked for next.
+- When the review rounds find no real harm any more and only polish is left, say so with a reason per ticket and recommend stopping. If they say to go on, finish all of them.
+- At zero: what shipped, for a reader who was not there; the follow-ups document for them to go through; open decisions; what they asked for next.
