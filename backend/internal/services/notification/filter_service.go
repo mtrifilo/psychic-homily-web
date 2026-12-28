@@ -690,8 +690,9 @@ func (s *NotificationFilterService) findMatchingFilters(
 	// The NOT EXISTS arm is the filter pass's half of the one-notification-per-
 	// (user, show) rule, and it consults the SHARED shape predicate: a user the
 	// artist-follow pass already reached must not also be matched here on a later
-	// run (an outbox re-process, or an edit followed by a re-approve). The last
-	// arm does the same for a user whose in-app venue alert already lists the
+	// run (an outbox re-process, or an edit followed by a re-approve). A row that
+	// only reached the bell does not settle a filter that emails. The last arm
+	// does the same for a user whose in-app venue alert already lists the
 	// show.
 	query := fmt.Sprintf(`
 		SELECT nf.id as filter_id, nf.user_id, nf.name, nf.source, nf.notify_email, nf.notify_in_app
@@ -709,10 +710,11 @@ func (s *NotificationFilterService) findMatchingFilters(
 		      WHERE nl.user_id = nf.user_id
 		        AND nl.entity_id = ?
 		        AND %s
+		        AND NOT (nf.notify_email AND %s)
 		  )
 		  AND NOT %s
 		ORDER BY nf.id ASC
-	`, notifiedAboutShow("nl"), listedByInAppVenueAlert("nf.user_id"))
+	`, notifiedAboutShow("nl"), bellOnlyShowRow("nl"), listedByInAppVenueAlert("nf.user_id"))
 
 	// Handle nil arrays — PostgreSQL needs empty arrays, not NULL
 	if showArtistIDs == nil {
@@ -757,8 +759,8 @@ func (s *NotificationFilterService) findMatchingFilters(
 // spam). Delivery prefers a managed match when present so the log attributes
 // to the quick subscription; otherwise the first match wins.
 //
-// It returns an error when a dedup check or the log insert fails, so nothing
-// was delivered. A duplicate-key insert is not an error: another run logged
+// It returns an error when a dedup check or the log write fails, so nothing
+// was delivered. A duplicate-key write is not an error: another run logged
 // this user's notification first. The match metadata update and the email send
 // report nothing.
 func (s *NotificationFilterService) processUserMatches(userID uint, show *catalogm.Show, matches []filterMatch) error {
@@ -778,15 +780,14 @@ func (s *NotificationFilterService) processUserMatches(userID uint, show *catalo
 
 	// Cross-filter + cross-system dedup: one user-visible notification per
 	// (user, show), across filters, artist follows and scene follows.
-	var existing int64
-	if err := s.db.Model(&notificationm.NotificationLog{}).
-		Where("user_id = ? AND entity_id = ?", userID, show.ID).
-		Where(notifiedAboutShow("notification_log")).
-		Count(&existing).Error; err != nil {
+	alreadyTold, err := s.showsAlreadyNotified([]uint{userID}, []uint{show.ID})
+	if err != nil {
 		log.Printf("failed to dedup notification for user %d, show %d: %v", userID, show.ID, err)
 		return fmt.Errorf("dedup for user %d, show %d: %w", userID, show.ID, err)
 	}
-	if existing > 0 {
+	about, inBell := alreadyTold[userID][show.ID]
+	delivery := pickDeliveryMatch(matches)
+	if inBell && (!about.bellOnly || !delivery.NotifyEmail) {
 		return nil
 	}
 	var listedByVenueAlert bool
@@ -799,7 +800,6 @@ func (s *NotificationFilterService) processUserMatches(userID uint, show *catalo
 		return nil
 	}
 
-	delivery := pickDeliveryMatch(matches)
 	logEntry := notificationm.NotificationLog{
 		UserID:     userID,
 		FilterID:   &delivery.FilterID,
@@ -808,13 +808,28 @@ func (s *NotificationFilterService) processUserMatches(userID uint, show *catalo
 		Channel:    notificationm.NotificationChannelEmail,
 		SentAt:     now,
 	}
-	if err := s.db.Create(&logEntry).Error; err != nil {
-		log.Printf("failed to insert notification log for user %d, filter %d, show %d: %v",
+	write := s.db.Create
+	if inBell {
+		// A scene follow reached the bell in an earlier run, whose filter pass
+		// failed for this user. The filter takes that row over, so the show stays
+		// one bell entry and the email is sent once.
+		write = s.db.Model(&notificationm.NotificationLog{}).
+			Where("user_id = ? AND entity_id = ?", userID, show.ID).
+			Where(bellOnlyShowRow("notification_log")).
+			Select("filter_id", "channel").
+			Updates
+	}
+	res := write(&logEntry)
+	if err := res.Error; err != nil {
+		log.Printf("failed to write notification log for user %d, filter %d, show %d: %v",
 			userID, delivery.FilterID, show.ID, err)
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
 			return nil
 		}
 		return fmt.Errorf("log insert for user %d, filter %d, show %d: %w", userID, delivery.FilterID, show.ID, err)
+	}
+	if res.RowsAffected == 0 {
+		return nil // another run took the bell row over first
 	}
 
 	if delivery.NotifyEmail && s.emailService != nil && s.emailService.IsConfigured() {
@@ -1351,6 +1366,9 @@ func notifiedAboutShow(alias string) string {
 // bellOnlyShowRow is the predicate for a show row that only put a line in the
 // bell, which is what a scene follow writes. A subset of notifiedAboutShow, for
 // a reader that must tell "told" from "emailed".
+//
+// An artist alert that only reached the bell is not covered: it settles both
+// lanes for the other passes.
 //
 // alias is the table or alias the caller queries through.
 func bellOnlyShowRow(alias string) string {

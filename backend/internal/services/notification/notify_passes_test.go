@@ -364,16 +364,9 @@ func (s *NotificationFilterSuite) TestMatchAndNotify_ShowJoiningADeliveredVenueA
 	s.Equal(int64(1), s.filterLogRows(userID, showID))
 }
 
-// A failed log insert in the filter pass is returned, so the outbox retries,
-// and the retry delivers the missing filter notification once.
-func (s *NotificationFilterSuite) TestMatchAndNotify_FilterLogInsertFailureIsReturnedAndRetryDeliversOnce() {
-	userID := s.createTestUser()
-	artistID := s.createTestArtist("Oneida")
-	s.subscribeToArtist(userID, artistID)
-	venueID := s.createTestVenue("Valley Bar")
-	showID := s.createTestShow("Oneida at Valley Bar", []uint{artistID}, []uint{venueID})
-
-	// Rejects only filter rows; every other writer stores a NULL filter_id.
+// rejectFilterRows makes every filter row insert fail until the returned func
+// runs. Every other writer stores a NULL filter_id.
+func (s *NotificationFilterSuite) rejectFilterRows() func() {
 	s.Require().NoError(s.db.Exec(
 		`ALTER TABLE notification_log ADD CONSTRAINT ck_test_no_filter_rows CHECK (filter_id IS NULL) NOT VALID`).Error)
 	dropped := false
@@ -386,6 +379,57 @@ func (s *NotificationFilterSuite) TestMatchAndNotify_FilterLogInsertFailureIsRet
 			`ALTER TABLE notification_log DROP CONSTRAINT ck_test_no_filter_rows`).Error)
 	}
 	s.T().Cleanup(drop)
+	return drop
+}
+
+// The scene pass reaches a user's bell in the same run in which their filter
+// pass failed. The retry must still send the filter's email, once, and leave the
+// show as one bell entry. A filter without email has nothing left to deliver.
+func (s *NotificationFilterSuite) TestMatchAndNotify_SceneRowLeavesTheFilterEmailOwed() {
+	for _, tc := range []struct {
+		name       string
+		email      bool
+		wantEmails int
+	}{{"email on", true, 1}, {"email off", false, 0}} {
+		s.Run(tc.name, func() {
+			capture := s.withCapturedEmail()
+			userID := s.createTestUser()
+			s.seedSceneFollow(userID, "")
+			artistID := s.createTestArtist("Oneida " + tc.name)
+			_, err := s.svc.CreateFilter(userID, contracts.CreateFilterInput{
+				Name: "Oneida shows", ArtistIDs: []int64{int64(artistID)}, NotifyEmail: tc.email, NotifyInApp: true,
+			})
+			s.Require().NoError(err)
+			venueID := s.createTestVenue("Valley Bar " + tc.name)
+			showID := s.createTestShow("Oneida at Valley Bar "+tc.name, []uint{artistID}, []uint{venueID})
+
+			drop := s.rejectFilterRows()
+			s.Require().Error(s.svc.MatchAndNotify(s.loadShow(showID)))
+			s.Require().Equal(int64(1), s.sceneLogCount(userID, showID))
+			s.Require().Empty(capture.sent)
+			drop()
+
+			s.announce(showID)
+			s.announce(showID)
+
+			s.Len(capture.sent, tc.wantEmails)
+			entries, err := s.svc.GetUserNotifications(inboxViewer(userID), 20, 0)
+			s.Require().NoError(err)
+			s.Len(entries, 1)
+		})
+	}
+}
+
+// A failed log insert in the filter pass is returned, so the outbox retries,
+// and the retry delivers the missing filter notification once.
+func (s *NotificationFilterSuite) TestMatchAndNotify_FilterLogInsertFailureIsReturnedAndRetryDeliversOnce() {
+	userID := s.createTestUser()
+	artistID := s.createTestArtist("Oneida")
+	s.subscribeToArtist(userID, artistID)
+	venueID := s.createTestVenue("Valley Bar")
+	showID := s.createTestShow("Oneida at Valley Bar", []uint{artistID}, []uint{venueID})
+
+	drop := s.rejectFilterRows()
 
 	err := s.svc.MatchAndNotify(s.loadShow(showID))
 	s.Require().Error(err)

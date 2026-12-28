@@ -815,7 +815,7 @@ func (s *NotificationFilterService) alertPrefsForUserIDs(userIDs []uint) (map[ui
 // showsAlreadyNotified returns, per user, the shows some other system has
 // already told them about.
 //
-// The artist pass reads it for its one show. For the venue flush it is PER SHOW
+// The filter and artist passes read it for their one show. For the venue flush it is PER SHOW
 // rather than per batch, and that is the only shape that fits a coalesced
 // alert. A user told about one date by an artist follow should still
 // hear about the other eight; suppressing the whole batch would lose eight
