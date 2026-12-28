@@ -9,7 +9,7 @@ Stage only (or a local dispatch stack). Nothing here may be pointed at productio
 
 ## When to run a stage check
 
-- After a user-facing PR merges and stage serves it: look at what the diff touched, as every role that sees it, and post the evidence on the PR. One command does the looking (`post-merge`, see After a user-facing merge below).
+- After a user-facing PR merges and stage serves it: look at what the diff touched, as every role that sees it, and post the evidence on the PR (the batch PR, when it merged in a batch). One command does the looking (`post-merge`, see After a user-facing merge below).
 - Before claiming a signed-in or admin surface works on stage (unit tests and a local stack do not prove it).
 - When a feature has navigation state (a fragment, a list that opens, scroll): run its transitions (arrive, leave, Back, arrive again). Both late defects of the venue-alert work were on those transitions.
 
@@ -230,7 +230,9 @@ go run ./cmd/stage-seed clean --instance b --confirm
 
 The owner's rule (2026-12-06): after EACH user-facing merge, once stage serves the merged code, the orchestrator verifies the affected features on stage as visitor and as signed-in user and posts screenshots and findings on the pull request. A promote lists any merged pull request that lacks this evidence. "User-facing" is the path rule above.
 
-From `frontend/` of a checkout that contains the merge (pull main first; deps installed), with the bypass read in the same command (Before the first run). The entries, the path rule and `stage-seed` are read from this checkout, so the command refuses one that does not contain the merge. It writes to stage (it seeds), so run it in the background with output to a log; it waits up to `--wait-min` minutes and then runs several entries:
+**A pull request that merged in a batch:** for now, use the batch pull request's number below, not its own; `post-merge` and the promote gate do not know the ones inside.
+
+From `frontend/` of a checkout that contains the merge (your own worktree at `origin/main`, or the main checkout, which the batch script brings up to date; deps installed), with the bypass read in the same command (Before the first run). The entries, the path rule and `stage-seed` are read from this checkout, so the command refuses one that does not contain the merge. It writes to stage (it seeds), so run it in the background with output to a log; it waits up to `--wait-min` minutes and then runs several entries:
 
 ```bash
 VERCEL_PROTECTION_BYPASS="$(zsh -c 'source ~/.zshrc >/dev/null 2>&1; printf %s "$VERCEL_PROTECTION_BYPASS"')" \
