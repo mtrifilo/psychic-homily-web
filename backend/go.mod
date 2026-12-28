@@ -1,6 +1,6 @@
 module psychic-homily-backend
 
-go 1.24.5
+go 1.27.5
 
 require (
 	github.com/arran4/golang-ical v0.3.4

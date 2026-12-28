@@ -29,7 +29,7 @@ A Go-based REST API for the Psychic Homily music website, built with Huma framew
 ### Prerequisites
 
 - Docker and Docker Compose
-- Go 1.24+ (for local development)
+- Go 1.27.5+ (for local development)
 
 ### Using Docker (Recommended)
 

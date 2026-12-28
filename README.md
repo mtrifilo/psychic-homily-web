@@ -28,7 +28,7 @@ A music discovery platform for Arizona and beyond — upcoming shows, venues, an
 
 ## Prerequisites
 
-- [Go](https://go.dev/) 1.24+
+- [Go](https://go.dev/) 1.27.5+
 - [Bun](https://bun.sh/) 1.2+
 - [Docker](https://www.docker.com/) (for PostgreSQL)
 - PostgreSQL 18
