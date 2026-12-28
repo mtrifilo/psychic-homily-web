@@ -853,10 +853,12 @@ func pickDeliveryMatch(matches []filterMatch) filterMatch {
 // Every filter row carries channel='email', also when the filter only reaches
 // the inbox, so rows whose filter has email off now are left out. "Now" makes the
 // count approximate, because a row does not record whether it was emailed:
-//   - switching a filter's email off drops its sent emails from the count, which
-//     allows at most one more cap's worth from the user's other alerts;
+//   - switching a filter's email off drops its sent emails from the count, so
+//     each switch allows at most one more cap's worth from the other alerts;
 //   - switching it on, or deleting the filter, counts its inbox-only rows for up
-//     to a day, which sends too little rather than too much.
+//     to a day, which sends too little rather than too much;
+//   - rows the cap itself refused still count, so a user with more than a cap's
+//     worth of matches in every 24 hours gets no email until the matches slow.
 func (s *NotificationFilterService) withinDailyShowEmailCap(userID uint) bool {
 	var emailCount int64
 	dayAgo := time.Now().UTC().Add(-24 * time.Hour)
