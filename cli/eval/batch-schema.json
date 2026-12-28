@@ -40,7 +40,8 @@
         "entity_type": { "const": "artist" },
         "name": { "type": "string", "minLength": 1 },
         "city": { "type": "string" },
-        "state": { "type": "string" },
+        "state": { "type": "string", "maxLength": 10 },
+        "country": { "type": "string", "maxLength": 100 },
         "instagram": { "type": "string" },
         "bandcamp": { "type": "string" },
         "spotify": { "type": "string" },
@@ -56,7 +57,8 @@
         "entity_type": { "const": "venue" },
         "name": { "type": "string", "minLength": 1 },
         "city": { "type": "string", "minLength": 1 },
-        "state": { "type": "string", "minLength": 1 },
+        "state": { "type": "string", "maxLength": 10, "description": "A short region code (AZ, NSW, ON), or empty for a place outside the US that has none. A country name goes in country. `ph` refuses an empty state without a country; the schema allows it, because extraction never infers a country the source does not name." },
+        "country": { "type": "string", "maxLength": 100 },
         "address": { "type": "string" },
         "instagram": { "type": "string" },
         "website": { "type": "string" },
@@ -71,11 +73,13 @@
         "entity_type": { "const": "show" },
         "event_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
         "city": { "type": "string", "minLength": 1 },
-        "state": { "type": "string", "minLength": 1 },
+        "state": { "type": "string", "maxLength": 10 },
         "title": { "type": "string" },
-        "price": { "type": ["number", "string"] },
+        "price": { "type": "number", "minimum": 0, "maximum": 10000 },
         "door_price": {
-          "type": ["number", "string"],
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000,
           "description": "Price at the door. Present ONLY when the source states a separate door / day-of-show price alongside the advance price in `price`; never derived from `price`."
         },
         "doors_at": {
@@ -114,7 +118,7 @@
             "properties": {
               "name": { "type": "string", "minLength": 1 },
               "city": { "type": "string" },
-              "state": { "type": "string" },
+              "state": { "type": "string", "maxLength": 10 },
               "address": {
                 "type": "string",
                 "description": "The venue's street line (house number and street) exactly as the source prints it. State it only when the source prints it. `ph batch` writes it onto a matched venue only when the match is by the same name, in the same city (and state), the venue is verified and has no address, and the value reads as a street line; it never replaces a stored address, and a new venue is created with it. An address an editor removed earlier can be written again by a later batch."
@@ -197,7 +201,7 @@
         "ticket_url": { "type": "string" },
         "flyer_url": { "type": "string" },
         "status": { "type": "string" },
-        "lineup_order": { "type": "string", "enum": ["source", "unknown"] },
+        "lineup_order": { "type": "string", "enum": ["source", "set_time", "unknown"] },
         "artists": {
           "type": "array",
           "items": {
@@ -205,6 +209,15 @@
             "required": ["name"],
             "properties": {
               "name": { "type": "string", "minLength": 1 },
+              "text_only": {
+                "type": "boolean",
+                "description": "True for a non-music person on the lineup (a comedian, a speaker) that the source lists as such. The act is listed by name as text: no artist is looked up or created, so it must NOT also be a top-level artist item. Omit for every music act."
+              },
+              "act_kind": {
+                "type": "string",
+                "maxLength": 255,
+                "description": "What the source calls a text_only act, in the source's own words (for example its section heading, \"Comedy\"). Omit when the source states none. Refused without text_only."
+              },
               "billing_tier": {
                 "type": "string",
                 "enum": ["headliner", "not_stated", "dj", "host"]

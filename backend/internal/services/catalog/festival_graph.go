@@ -25,8 +25,8 @@ import (
 // lineup-complete (no 30-node cap like the artist graph) per the PSY-1080
 // decision, but a runaway lineup must not produce an unbounded payload.
 // When the cap bites, the lineup ordering (festivalLineupOrderSQL: headliners,
-// then source position, then name) decides who stays, so headliners are never the
-// ones dropped.
+// then position when the edition's order is known, then name) decides who stays,
+// so headliners are never the ones dropped.
 const festivalGraphMaxNodes = 150
 
 // festivalGraphClusterOtherID / Label are the fallback bucket for any lineup
@@ -267,7 +267,8 @@ func splitFestivalEdgeTypes(resolved []string) (stored []string, wantCobill bool
 }
 
 // queryFestivalLineup lists the festival's bill in lineup order
-// (festivalLineupOrderSQL), one row per artist, capped at
+// (festivalLineupOrderSQL), one row per artist and none for a text-only act (the
+// inner join on artists leaves those out), capped at
 // festivalGraphMaxNodes. An act has a lineup row per day played; it keeps its
 // first place on the bill and its highest tier. The cap applies after that, so
 // extra days never push another artist out.

@@ -1,3 +1,4 @@
+import { Activity } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, screen } from '@testing-library/react'
 import { renderWithProviders } from '@/test/utils'
@@ -439,5 +440,63 @@ describe('ArtistGraphVisualization — edge click notifies onConnectionInspectOp
     )
     act(() => forceGraphProps.onLinkClick({ source: 1, target: 2, type: 'similar' }))
     expect(onConnectionInspectOpen).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('ArtistGraphVisualization: inspected pair across data changes', () => {
+  afterEach(() => { forceGraphProps = null })
+
+  const activeTypes = new Set(['similar', 'shared_bills'])
+  const viz = (data: ArtistGraph, types = activeTypes) => (
+    <ArtistGraphVisualization data={data} activeTypes={types} containerWidth={1024} />
+  )
+  const panel = () => screen.queryByRole('region', { name: /connected/ })
+  const openPanel = () => {
+    act(() => forceGraphProps.onLinkClick({ source: 1, target: 2, type: 'similar' }))
+    expect(panel()).toBeInTheDocument()
+  }
+
+  it('closes when the pair leaves the data and stays closed when it returns', () => {
+    const { rerender } = renderWithProviders(viz(graphData))
+    openPanel()
+    rerender(viz({ ...graphData, links: [] }))
+    expect(panel()).not.toBeInTheDocument()
+    rerender(viz({ ...graphData }))
+    expect(panel()).not.toBeInTheDocument()
+
+    // The pair can be inspected again by asking for it.
+    openPanel()
+  })
+
+  it('closes on a move to another artist and stays closed on the way back', () => {
+    const { rerender } = renderWithProviders(viz(graphData))
+    openPanel()
+    rerender(viz(graphData2))
+    expect(panel()).not.toBeInTheDocument()
+    rerender(viz(graphData))
+    expect(panel()).not.toBeInTheDocument()
+  })
+
+  // A page the router keeps hidden renders with the address of the page in
+  // front of it, so its graph falls back to the page artist until the return.
+  it('is still open after the page was left and came back', () => {
+    const page = (mode: 'visible' | 'hidden', data: ArtistGraph) => (
+      <Activity mode={mode}>{viz(data)}</Activity>
+    )
+    const { rerender } = renderWithProviders(page('visible', graphData))
+    openPanel()
+    rerender(page('hidden', graphData))
+    rerender(page('hidden', graphData2))
+    rerender(page('visible', graphData))
+    expect(panel()).toBeInTheDocument()
+  })
+
+  it('stays open through a refetch that keeps the pair and through a filter change', () => {
+    const { rerender } = renderWithProviders(viz(graphData))
+    openPanel()
+    rerender(viz({ ...graphData, links: [...graphData.links] }))
+    expect(panel()).toBeInTheDocument()
+    rerender(viz(graphData, new Set(['shared_bills'])))
+    expect(panel()).toBeInTheDocument()
   })
 })

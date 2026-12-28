@@ -640,6 +640,8 @@ func TestGetAdminStatsHandler_ServiceError(t *testing.T) {
 func TestApproveShowHandler_Success(t *testing.T) {
 	var auditCalled bool
 	h := adminShowHandler(func(ah *AdminShowHandler) {
+		// Any notice sent would panic.
+		ah.discordService = nil
 		ah.showAdminService = &testhelpers.MockShowAdminService{
 			ApproveShowFn: func(showID uint, verifyVenues bool) (*contracts.ShowResponse, error) {
 				if showID != 42 {
@@ -686,7 +688,13 @@ func TestApproveShowHandler_ServiceError(t *testing.T) {
 
 func TestRejectShowHandler_Success(t *testing.T) {
 	var auditCalled bool
+	var notices []string
 	h := adminShowHandler(func(ah *AdminShowHandler) {
+		ah.discordService = &testhelpers.MockDiscordService{
+			NotifyShowRejectedFn: func(show *contracts.ShowResponse, reason string) {
+				notices = append(notices, fmt.Sprintf("%d %s", show.ID, reason))
+			},
+		}
 		ah.showAdminService = &testhelpers.MockShowAdminService{
 			RejectShowFn: func(showID uint, reason string) (*contracts.ShowResponse, error) {
 				if showID != 42 {
@@ -721,6 +729,9 @@ func TestRejectShowHandler_Success(t *testing.T) {
 	}
 	if !auditCalled {
 		t.Error("expected audit log to be called")
+	}
+	if len(notices) != 1 || notices[0] != "42 duplicate" {
+		t.Errorf("expected one rejection notice for show 42, got %v", notices)
 	}
 }
 

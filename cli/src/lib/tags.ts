@@ -27,6 +27,21 @@ interface APITag {
   slug: string;
   category: string;
   usage_count?: number;
+  /** The alias the search matched, when the tag's own name did not. */
+  matched_via_alias?: string;
+}
+
+/**
+ * Whether two spellings mean one name to the server's tag lookup, which ignores
+ * spacing and punctuation. A name that is nearly all punctuation is compared as
+ * written: "c++" is not "c".
+ */
+function sameTagSpelling(a: string, b: string): boolean {
+  const [plainA, plainB] = [normalizeForComparison(a), normalizeForComparison(b)];
+  if (plainA === plainB) return true;
+  const fold = (s: string) => s.replace(/[\s\p{P}\p{S}]/gu, "");
+  const folded = fold(plainA);
+  return folded.length >= 2 && folded === fold(plainB);
 }
 
 /**
@@ -96,10 +111,14 @@ export class TagResolver {
         // Ensure tag exists (create if needed)
         await this.ensureTagExists(tag);
 
-        // Apply tag to entity by name (server resolves aliases automatically)
+        // A tag matched to an existing one is applied as that one, which is what
+        // the preview named. Otherwise by name, so the server resolves aliases.
+        const known = this.cache.get(normalizeForComparison(tag.name));
         await this.client.post(
           `/entities/${entityType}/${entityId}/tags`,
-          { tag_name: tag.name },
+          known && known.status !== "created"
+            ? { tag_id: known.id }
+            : { tag_name: tag.name, category: tag.category },
         );
         applied++;
       } catch (err) {
@@ -117,13 +136,13 @@ export class TagResolver {
     return { applied, skipped, errors };
   }
 
-  /** Search for an existing tag, create if not found. Idempotent. */
-  private async ensureTagExists(tag: ParsedTag): Promise<number> {
+  /** Create the tag unless it is known to exist. Idempotent. */
+  private async ensureTagExists(tag: ParsedTag): Promise<void> {
     const cacheKey = normalizeForComparison(tag.name);
     const cached = this.cache.get(cacheKey);
     if (cached && cached.status !== "created") {
       // Already exists in DB, no need to create
-      return cached.id;
+      return;
     }
 
     // Try to create — 409 means it already exists
@@ -139,10 +158,10 @@ export class TagResolver {
         status: "created",
       };
       this.cache.set(cacheKey, resolved);
-      return result.id;
     } catch (err) {
       if (err instanceof APIError && err.status === 409) {
-        // Tag already exists — search for it to get the ID
+        // The tag exists. The search only spares later items this request; when
+        // it finds nothing the tag can still be applied by name.
         const existing = await this.searchExact(tag.name);
         if (existing) {
           const resolved: ResolvedTag = {
@@ -152,8 +171,8 @@ export class TagResolver {
             status: "exists",
           };
           this.cache.set(cacheKey, resolved);
-          return existing.id;
         }
+        return;
       }
       throw err;
     }
@@ -179,10 +198,15 @@ export class TagResolver {
       };
     }
 
-    // Check for fuzzy matches (similar but not exact)
-    const fuzzyMatch = searchResults.find(
-      (t) => similarityScore(t.name, tag.name) >= 0.7,
-    );
+    // An alias, such as the old name of a renamed or merged tag, means its tag.
+    // It has to be caught here: POST /tags does not look at aliases and would
+    // create a second tag under that name.
+    const aliasMatch = await this.findByAlias(searchResults, tag.name);
+
+    // Otherwise a name that is similar but not exact
+    const fuzzyMatch =
+      aliasMatch ??
+      searchResults.find((t) => similarityScore(t.name, tag.name) >= 0.7);
 
     if (fuzzyMatch) {
       return {
@@ -203,6 +227,45 @@ export class TagResolver {
     };
   }
 
+  /** The search result that has name as an alias, if any. */
+  private async findByAlias(
+    results: APITag[],
+    name: string,
+  ): Promise<APITag | undefined> {
+    const credited = results.find(
+      (t) =>
+        t.matched_via_alias !== undefined &&
+        sameTagSpelling(t.matched_via_alias, name),
+    );
+    if (credited) return credited;
+
+    // The search names no alias for a tag whose own name also matches, so
+    // "noise", an alias of "noise rock", has to be looked up.
+    for (const result of results) {
+      if (result.matched_via_alias !== undefined) continue;
+      const aliases = await this.listAliases(result.id);
+      if (aliases.some((alias) => sameTagSpelling(alias, name))) return result;
+    }
+    return undefined;
+  }
+
+  private async listAliases(tagId: number): Promise<string[]> {
+    try {
+      const result = await this.client.get<{ aliases: { alias: string }[] }>(
+        `/tags/${tagId}/aliases`,
+      );
+      return (result.aliases || []).map((a) => a.alias);
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * A failed search reads as "no matches", unlike every other lookup. POST /tags
+   * is then tried first: it refuses a name that exists, and the tag is applied
+   * by name. It does not look at aliases, so a name that is only an alias
+   * becomes a second tag when its search fails.
+   */
   private async searchTags(query: string): Promise<APITag[]> {
     try {
       const result = await this.client.get<{ tags: APITag[] }>(

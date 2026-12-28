@@ -1020,7 +1020,7 @@ describe("a release credited only to placeholders", () => {
   test("labels that are not a list of names fail that release alone", async () => {
     const { result } = await submit([{ ...SAMPLER, labels: "Sub Pop" }, SAMPLER]);
 
-    expect(result).toMatchObject({ created: 1, skipped: 1, errors: 0 });
+    expect(result).toMatchObject({ created: 1, skipped: 0, errors: 1 });
   });
 
   describe("against a named artist's release of the same title", () => {
@@ -1067,7 +1067,7 @@ describe("a release credited only to placeholders", () => {
     const { result, output } = await submit(SAMPLER);
 
     expect(result).toMatchObject({ created: 0, errors: 1 });
-    expect(output).toContain("could not check for duplicates");
+    expect(output).toContain('duplicates of "Label Sampler" lookup failed');
   });
 });
 

@@ -48,6 +48,34 @@ describe('ArtistTrajectoryChart', () => {
     expect(screen.getByText('Pitchfork 2023')).toBeInTheDocument()
   })
 
+  it('follows the festival name with a stated level, and says nothing when none is stated', () => {
+    mockUseTrajectory.mockReturnValue({
+      data: makeTrajectory({
+        appearances: [
+          { festival_slug: 'a-2022', festival_name: 'A 2022', year: 2022, tier: 'opener' },
+          { festival_slug: 'b-2023', festival_name: 'B 2023', year: 2023, tier: 'dj' },
+          { festival_slug: 'c-2024', festival_name: 'C 2024', year: 2024, tier: 'not_stated' },
+          { festival_slug: 'd-2025', festival_name: 'D 2025', year: 2025, tier: 'headliner' },
+        ],
+        total_appearances: 4,
+      }),
+      isLoading: false,
+    })
+    renderWithProviders(<ArtistTrajectoryChart artistIdOrSlug={1} />)
+
+    expect(screen.queryByText('Billed as')).not.toBeInTheDocument()
+    expect(screen.queryByText(/not stated/i)).not.toBeInTheDocument()
+    // Newest first.
+    const cells = screen
+      .getAllByRole('link')
+      .map((link) => link.parentElement?.textContent)
+    expect(cells).toEqual(['D 2025 Headliner', 'C 2024', 'B 2023 DJ', 'A 2022'])
+    expect(screen.getByRole('link', { name: 'D 2025' })).toHaveAttribute(
+      'href',
+      '/festivals/d-2025'
+    )
+  })
+
   it('renders the header with a [Show] toggle when defaultCollapsed and body is hidden', () => {
     mockUseTrajectory.mockReturnValue({
       data: makeTrajectory(),

@@ -7872,10 +7872,20 @@ export interface components {
         };
         AddFestivalArtistHandlerRequestBody: {
             /**
-             * Format: int64
-             * @description Artist ID
+             * @description What the source calls the text-only act, in the source's words. Omit when it states none. Only with act_name.
+             * @example comedy
              */
-            artist_id: number;
+            act_kind?: string;
+            /**
+             * @description Name of a text-only act, for a non-music act on the lineup (a comedian, a speaker): listed as text, with no artist page and no link. Creates no artist and matches none. The same name on the same day, whatever its case, is a 409.
+             * @example Jane Doe
+             */
+            act_name?: string;
+            /**
+             * Format: int64
+             * @description Artist ID. Give exactly one of artist_id and act_name.
+             */
+            artist_id?: number;
             /**
              * @description The level the source states. 'headliner' only for the official poster's top line, the separate top line on the festival's own lineup page, or a source saying 'headlined by'; 'dj' / 'host' when the source names the act as one; otherwise 'not_stated' (the default).
              * @example not_stated
@@ -7889,7 +7899,7 @@ export interface components {
             day_date?: string;
             /**
              * Format: int64
-             * @description Place in the source's order (0-based); see the festival's lineup_order. Omitted: after the current last act when lineup_order is 'source', else 0.
+             * @description Place in the order the festival's lineup_order names (0-based). Omitted: 0 when lineup_order is 'unknown'. When it is 'set_time' and the entry has a set_time, its place among the acts of its day, and later entries move down if there is no free position there. Otherwise after the current last act.
              * @example 0
              */
             position?: number;
@@ -9995,11 +10005,11 @@ export interface components {
             /** @description Flyer URL */
             flyer_url?: string;
             /**
-             * @description What lineup positions mean: 'source' (the order on the poster or the festival's lineup page) or 'unknown' (no order known; the lineup reads A to Z). Defaults to 'unknown'.
+             * @description What lineup positions mean: 'source' (the order on the poster or the festival's lineup page), 'set_time' (the published set times, earliest to latest within each day) or 'unknown' (no order known; the lineup reads A to Z). Defaults to 'unknown'.
              * @example source
              * @enum {string}
              */
-            lineup_order?: "source" | "unknown";
+            lineup_order?: "source" | "set_time" | "unknown";
             /**
              * @description Location name
              * @example Margaret T. Hance Park
@@ -11038,9 +11048,16 @@ export interface components {
             unfeatured_at: string | null;
         };
         FestivalArtistResponse: {
-            /** Format: int64 */
-            artist_id: number;
+            /** @description What the source calls a text-only act, in its own words (for example 'comedy'); null when it states none, and for artists */
+            act_kind: string | null;
+            /**
+             * Format: int64
+             * @description The artist's ID; null for a text-only act
+             */
+            artist_id: number | null;
+            /** @description The act's name, whether or not it has an artist page */
             artist_name: string;
+            /** @description The artist's slug; empty for a text-only act */
             artist_slug: string;
             billing_tier: string;
             day_date: string | null;
@@ -11050,6 +11067,8 @@ export interface components {
             position: number;
             set_time: string | null;
             stage: string | null;
+            /** @description True for a non-music act listed as text: it has no artist page and must not be linked */
+            text_only: boolean;
             /** Format: int64 */
             venue_id: number | null;
         };
@@ -11682,7 +11701,7 @@ export interface components {
             featured: components["schemas"]["FeaturedCollectionRunResponse"];
         };
         GetFestivalArtistsResponseBody: {
-            /** @description Lineup entries: one per artist per day played, so an artist can repeat */
+            /** @description Lineup entries in lineup order: one per act per day played, so an artist can repeat. An entry with text_only true is a non-music act with no artist page. */
             artists: components["schemas"]["FestivalArtistResponse"][] | null;
             /**
              * Format: int64
@@ -16639,10 +16658,10 @@ export interface components {
             /** @description Flyer URL */
             flyer_url?: string;
             /**
-             * @description What lineup positions mean: 'source' (the order on the poster or the festival's lineup page) or 'unknown' (no order known; the lineup reads A to Z)
+             * @description What lineup positions mean: 'source' (the order on the poster or the festival's lineup page), 'set_time' (the published set times, earliest to latest within each day) or 'unknown' (no order known; the lineup reads A to Z)
              * @enum {string}
              */
-            lineup_order?: "source" | "unknown";
+            lineup_order?: "source" | "set_time" | "unknown";
             /** @description Location name */
             location_name?: string;
             /** @description Festival name */
@@ -16744,11 +16763,11 @@ export interface components {
              * @enum {string}
              */
             billing_tier?: "headliner" | "not_stated" | "dj" | "host";
-            /** @description Day date (YYYY-MM-DD). 409 when the artist already has an entry for that day, 422 when it is not a date. */
+            /** @description Day date (YYYY-MM-DD). 409 when the act already has an entry for that day, 422 when it is not a date. */
             day_date?: string;
             /**
              * Format: int64
-             * @description Place in the source's order (0-based)
+             * @description Place in the order the festival's lineup_order names (0-based)
              */
             position?: number;
             /** @description Set time (HH:MM:SS) */
@@ -18788,9 +18807,9 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Filter by decision state (pending, approved, rejected, withdrawn); defaults to pending. 'withdrawn' rows were retracted by their own requester and are waiting on nobody, which is why the default excludes them. */
-                state?: string;
+                state?: "pending" | "approved" | "rejected" | "withdrawn";
                 /** @description Filter by entity type (artist, venue, label, release, show, festival) */
-                entity_type?: string;
+                entity_type?: "artist" | "venue" | "label" | "release" | "show" | "festival";
                 /** @description Filter by source context (ai_extraction, paste_mode, manual) */
                 source_context?: string;
                 /** @description Narrow to approved-but-unfulfilled rows (pair with state=approved) */
@@ -19238,7 +19257,7 @@ export interface operations {
             header?: never;
             path: {
                 /** @description Entity type (artist, venue, festival, release, label) */
-                entity_type: string;
+                entity_type: "artist" | "venue" | "festival" | "release" | "label";
                 /** @description Entity ID */
                 entity_id: string;
             };
@@ -21120,7 +21139,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Optional non-terminal status filter: 'unreviewed' or 'candidates_pending'. Empty means both. */
-                status?: string;
+                status?: "unreviewed" | "candidates_pending";
                 /** @description Number of artists to return (1–200; default 50) */
                 limit?: number;
                 /** @description Pagination offset */
@@ -23093,7 +23112,7 @@ export interface operations {
                  * @description Entity type (artist, release, label, show, venue, festival)
                  * @example artist
                  */
-                entity_type: string;
+                entity_type: "artist" | "release" | "label" | "show" | "venue" | "festival";
                 /**
                  * @description Entity ID
                  * @example 42
@@ -23175,7 +23194,7 @@ export interface operations {
                  * @description Entity type (artist, release, label, show, venue, festival)
                  * @example artist
                  */
-                entity_type: string;
+                entity_type: "artist" | "release" | "label" | "show" | "venue" | "festival";
                 /**
                  * @description Entity ID
                  * @example 42
@@ -25901,7 +25920,7 @@ export interface operations {
         parameters: {
             query: {
                 /** @description Entity type: show, artist, venue, or release */
-                entity_type: string;
+                entity_type: "show" | "artist" | "venue" | "release";
                 /** @description Entity id */
                 entity_id: number;
                 /** @description Chart window: rolling month/quarter, all_time, UTC calendar YYYY, or YYYY-q1..q4 (default quarter) */
@@ -26177,7 +26196,7 @@ export interface operations {
                  * @description Entity type (artist, release, label, show, venue, festival)
                  * @example artist
                  */
-                entity_type: string;
+                entity_type: "artist" | "release" | "label" | "show" | "venue" | "festival";
                 /**
                  * @description Entity ID
                  * @example 42
@@ -27584,7 +27603,7 @@ export interface operations {
                  * @description Entity type (artist, release, label, show, venue, festival)
                  * @example artist
                  */
-                entity_type: string;
+                entity_type: "artist" | "release" | "label" | "show" | "venue" | "festival";
                 /**
                  * @description Entity ID
                  * @example 42
@@ -28578,7 +28597,7 @@ export interface operations {
                  * @description Entity type (artist, venue, show, release, label, festival, collection)
                  * @example show
                  */
-                entity_type: string;
+                entity_type: "artist" | "venue" | "show" | "release" | "label" | "festival" | "collection";
                 /**
                  * @description Entity ID
                  * @example 1
@@ -30428,7 +30447,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Entity type filter: artist, venue, label, festival, tag, scene, radio_show, or all */
-                type?: string;
+                type?: "artist" | "venue" | "label" | "festival" | "tag" | "scene" | "radio_show" | "all";
                 /** @description Number of items per page */
                 limit?: number;
                 /** @description Offset for pagination */
@@ -32608,7 +32627,7 @@ export interface operations {
             header?: never;
             path: {
                 /** @description Entity type (artist, venue, show, release, label, festival) */
-                entity_type: string;
+                entity_type: "artist" | "venue" | "show" | "release" | "label" | "festival";
                 /** @description Entity ID */
                 entity_id: string;
             };
@@ -34775,11 +34794,11 @@ export interface operations {
             query?: {
                 /** @description Filter by category (genre, locale, other, crew) */
                 category?: string;
-                /** @description Search tags by name */
+                /** @description Search tag names and aliases, ignoring spacing and punctuation */
                 search?: string;
                 /** @description Filter by parent tag ID */
                 parent_id?: number;
-                /** @description Sort by: usage, name, created (default: usage) */
+                /** @description Sort by: usage, name, created (default: usage). With a search, closer matches come first. */
                 sort?: string;
                 /**
                  * @description Max results (default 50)
@@ -34791,8 +34810,8 @@ export interface operations {
                  * @example 0
                  */
                 offset?: number;
-                /** @description Scope usage_count to a single entity type (artist, release, label, show, venue, festival) */
-                entity_type?: string;
+                /** @description Scope usage_count to a single entity type. For show, only upcoming shows are counted. */
+                entity_type?: "artist" | "release" | "label" | "show" | "venue" | "festival" | "collection";
                 /** @description Scope show facet counts to these cities (entity_type=show only). Pipe-delimited 'Phoenix,AZ|Mesa,AZ'. */
                 cities?: string;
             };
@@ -35808,7 +35827,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Entity type filter: artist, venue, label, festival, tag, scene, or all */
-                type?: string;
+                type?: "artist" | "venue" | "label" | "festival" | "tag" | "scene" | "all";
                 /** @description Number of items per page (max 100) */
                 limit?: number;
                 /** @description Offset for pagination */
@@ -36634,7 +36653,7 @@ export interface operations {
             header?: never;
             path: {
                 /** @description Entity type (artists, venues, labels, festivals, tags, radio-shows) */
-                entity_type: string;
+                entity_type: "artists" | "venues" | "labels" | "festivals" | "tags" | "radio-shows";
                 /** @description Entity ID */
                 entity_id: string;
             };
@@ -36668,7 +36687,7 @@ export interface operations {
             header?: never;
             path: {
                 /** @description Entity type (artists, venues, labels, festivals, tags, radio-shows) */
-                entity_type: string;
+                entity_type: "artists" | "venues" | "labels" | "festivals" | "tags" | "radio-shows";
                 /** @description Entity ID */
                 entity_id: string;
             };
@@ -36702,7 +36721,7 @@ export interface operations {
             header?: never;
             path: {
                 /** @description Entity type (artists, venues) */
-                entity_type: string;
+                entity_type: "artists" | "venues";
                 /** @description Entity ID */
                 entity_id: string;
             };
@@ -36737,7 +36756,7 @@ export interface operations {
             header?: never;
             path: {
                 /** @description Entity type (artists, venues) */
-                entity_type: string;
+                entity_type: "artists" | "venues";
                 /** @description Entity ID */
                 entity_id: string;
             };
@@ -36776,7 +36795,7 @@ export interface operations {
             header?: never;
             path: {
                 /** @description Entity type (artists, venues, labels, festivals, tags, radio-shows) */
-                entity_type: string;
+                entity_type: "artists" | "venues" | "labels" | "festivals" | "tags" | "radio-shows";
                 /** @description Entity ID */
                 entity_id: string;
             };
@@ -36815,7 +36834,7 @@ export interface operations {
             header?: never;
             path: {
                 /** @description Entity type (artists, venues, labels, festivals, tags, radio-shows) */
-                entity_type: string;
+                entity_type: "artists" | "venues" | "labels" | "festivals" | "tags" | "radio-shows";
                 /** @description Entity ID */
                 entity_id: string;
             };

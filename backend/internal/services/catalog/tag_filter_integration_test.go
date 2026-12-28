@@ -571,7 +571,7 @@ func (s *TagFilterIntegrationTestSuite) seedFestival(name string) uint {
 func (s *TagFilterIntegrationTestSuite) addArtistToFestival(festivalID, artistID uint) {
 	for _, day := range []string{"2026-06-12", "2026-06-14"} {
 		s.Require().NoError(s.db.Create(&catalogm.FestivalArtist{
-			FestivalID: festivalID, ArtistID: artistID, DayDate: &day,
+			FestivalID: festivalID, ArtistID: &artistID, DayDate: &day,
 		}).Error)
 	}
 }

@@ -330,5 +330,13 @@ describe('ForceGraphView connection panel', () => {
       />,
     )
     expect(screen.queryByRole('region', { name: /connected/ })).not.toBeInTheDocument()
+
+    // A later refresh that brings the pair back must not reopen the panel.
+    rerender(<ForceGraphView {...baseProps} />)
+    expect(screen.queryByRole('region', { name: /connected/ })).not.toBeInTheDocument()
+
+    // The release is not sticky: the same pair can be inspected again.
+    clickLink(1, 2)
+    expect(screen.getByRole('region', { name: /Dehd and Lifeguard/ })).toBeInTheDocument()
   })
 })

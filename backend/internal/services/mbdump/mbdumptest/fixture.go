@@ -1,0 +1,302 @@
+// Package mbdumptest writes small MusicBrainz downloads for tests.
+package mbdumptest
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// Kinds of link a fixture can hold, by their row in link_type.
+const (
+	MemberOfBand = 103
+	Married      = 104
+	IsPerson     = 108
+)
+
+// Dump is the content of a small download.
+type Dump struct {
+	// Artists maps an artist's row id to its MusicBrainz id.
+	Artists map[int]string
+	// Merged maps an old MusicBrainz id to the row that replaced it.
+	Merged map[string]int
+	Links  []Link
+
+	// Names gives artists a name other than the default, by row, as COPY
+	// writes it.
+	Names map[int]string
+	// Albums maps a release group's row id to its MusicBrainz id.
+	Albums map[int]string
+	// MergedAlbums maps an old release group id to the row that replaced it.
+	MergedAlbums map[string]int
+	Labels       []Label
+	Releases     []Release
+
+	// Details gives artists a disambiguation, areas or an end, by row.
+	Details map[int]Detail
+	// OtherNames gives artists other names, by row, as COPY writes them.
+	OtherNames map[int][]string
+	Areas      []Area
+	URLs       []URL
+}
+
+// Kinds of area a fixture can hold, by row.
+const (
+	Country     = 1
+	Subdivision = 2
+	City        = 3
+	District    = 5
+)
+
+// Detail is what else an artist's row holds; 0 is none.
+type Detail struct {
+	Comment                  string
+	Area, BeginArea, EndYear int
+	Ended                    bool
+}
+
+// Area is one area inside the area in row Within; 0 is none.
+type Area struct {
+	ID     int
+	Name   string
+	Type   int
+	Within int
+}
+
+// URL is one web link of the artist in row Artist.
+type URL struct {
+	Artist int
+	URL    string
+	Ended  bool
+}
+
+// Kinds of label and release status a fixture can hold, by row.
+const (
+	OriginalProduction = 4
+	BootlegProduction  = 5
+
+	Official  = 1
+	Promotion = 2
+	Bootleg   = 3
+)
+
+// Label is one label; Type 0 is none. Name is as COPY writes it.
+type Label struct {
+	ID         int
+	MBID, Name string
+	Type       int
+	Comment    string
+}
+
+// Release is one pressing of the release group in row Album; Status 0 is none.
+type Release struct {
+	ID          int
+	MBID, Title string
+	Album       int
+	Status      int
+	// Credits are the credited artists' rows, in order. Each is credited as
+	// "credited <row>".
+	Credits []int
+	Labels  []ReleaseLabel
+}
+
+// ReleaseLabel is one label entry; Label 0 is an entry without a label.
+type ReleaseLabel struct {
+	Label         int
+	CatalogNumber string
+}
+
+// Link joins two artist rows.
+type Link struct {
+	Kind int
+	A, B int
+	// Ended is the link's own flag.
+	Ended bool
+}
+
+// Write writes d as an unpacked download into a new directory.
+func Write(t testing.TB, d Dump) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "mbdump"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tables := map[string]*strings.Builder{}
+	row := func(table string, columns int, set map[int]string) {
+		fields := make([]string, columns)
+		for i := range fields {
+			fields[i] = `\N`
+			if v, ok := set[i]; ok {
+				fields[i] = v
+			}
+		}
+		if tables[table] == nil {
+			tables[table] = &strings.Builder{}
+		}
+		tables[table].WriteString(strings.Join(fields, "\t") + "\n")
+	}
+	for id, gid := range d.Artists {
+		// A name with a tab, a newline and a backslash, as COPY writes them.
+		name := `A\tname\nwith \\ in it`
+		if n, ok := d.Names[id]; ok {
+			name = n
+		}
+		detail := d.Details[id]
+		row("artist", 19, map[int]string{0: strconv.Itoa(id), 1: gid, 2: name, 7: optional(detail.EndYear), 11: optional(detail.Area),
+			13: detail.Comment, 16: flag(detail.Ended), 17: optional(detail.BeginArea)})
+	}
+	// A merge into an artist no fixture asks for, so the table is never empty.
+	row("artist", 19, map[int]string{0: "900001", 1: "99999999-0000-4000-8000-000000000001", 16: "f"})
+	row("artist_gid_redirect", 3, map[int]string{0: "99999999-0000-4000-8000-000000000002", 1: "900001"})
+	for gid, id := range d.Merged {
+		row("artist_gid_redirect", 3, map[int]string{0: gid, 1: strconv.Itoa(id)})
+	}
+	for id, kind := range map[int][2]string{
+		MemberOfBand: {"5be4c609-9afa-4ea0-910b-12ffb71e3821", "member of band"},
+		Married:      {"b2bf7a5d-2da6-4742-baf4-e38d8a7ad029", "married"},
+		IsPerson:     {"dd9886f2-1dfe-4270-97db-283f6839a666", "is person"},
+	} {
+		row("link_type", 16, map[int]string{0: strconv.Itoa(id), 3: kind[0], 6: kind[1]})
+	}
+	links := append([]Link{{Kind: Married, A: 900001, B: 900001}}, d.Links...)
+	for i, l := range links {
+		id := strconv.Itoa(i + 1)
+		row("link", 11, map[int]string{0: id, 1: strconv.Itoa(l.Kind), 10: flag(l.Ended)})
+		row("l_artist_artist", 9, map[int]string{0: id, 1: id, 2: strconv.Itoa(l.A), 3: strconv.Itoa(l.B)})
+	}
+	writeAlbums(d, row)
+	writePlacesAndURLs(d, row)
+	for name, content := range tables {
+		WriteTable(t, dir, name, content.String())
+	}
+	for name, content := range map[string]string{"SCHEMA_SEQUENCE": "31\n", "TIMESTAMP": "2026-12-16 00:28:11.465666+00\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// writeAlbums writes the rows of the album tables. Row 900001 of each is there
+// so that no table is empty, and no fixture asks for it.
+func writeAlbums(d Dump, row func(table string, columns int, set map[int]string)) {
+	for id, name := range map[int]string{OriginalProduction: "Original Production", BootlegProduction: "Bootleg Production"} {
+		row("label_type", 6, map[int]string{0: strconv.Itoa(id), 1: name})
+	}
+	for id, name := range map[int]string{Official: "Official", Promotion: "Promotion", Bootleg: "Bootleg"} {
+		row("release_status", 6, map[int]string{0: strconv.Itoa(id), 1: name})
+	}
+	row("release_group", 8, map[int]string{0: "900001", 1: "99999999-0000-4000-8000-000000000003"})
+	for id, gid := range d.Albums {
+		row("release_group", 8, map[int]string{0: strconv.Itoa(id), 1: gid})
+	}
+	row("release_group_gid_redirect", 3, map[int]string{0: "99999999-0000-4000-8000-000000000006", 1: "900001"})
+	for gid, id := range d.MergedAlbums {
+		row("release_group_gid_redirect", 3, map[int]string{0: gid, 1: strconv.Itoa(id)})
+	}
+	for _, l := range append([]Label{{ID: 900001, MBID: "99999999-0000-4000-8000-000000000004"}}, d.Labels...) {
+		row("label", 16, map[int]string{0: strconv.Itoa(l.ID), 1: l.MBID, 2: l.Name, 10: optional(l.Type), 12: l.Comment})
+	}
+	stranger := Release{ID: 900001, MBID: "99999999-0000-4000-8000-000000000005", Album: 900001, Credits: []int{900001}, Labels: []ReleaseLabel{{Label: 900001}}}
+	entries := 0
+	for _, r := range append([]Release{stranger}, d.Releases...) {
+		id := strconv.Itoa(r.ID)
+		// Each release has an artist credit of its own, with the same row id.
+		row("release", 14, map[int]string{0: id, 1: r.MBID, 2: r.Title, 3: id, 4: strconv.Itoa(r.Album), 5: optional(r.Status)})
+		row("artist_credit", 7, map[int]string{0: id, 1: "credit", 2: strconv.Itoa(len(r.Credits))})
+		// Written last to first: the export keeps no order.
+		for i := len(r.Credits) - 1; i >= 0; i-- {
+			artist := strconv.Itoa(r.Credits[i])
+			row("artist_credit_name", 5, map[int]string{0: id, 1: strconv.Itoa(i), 2: artist, 3: "credited " + artist})
+		}
+		for _, l := range r.Labels {
+			entries++
+			row("release_label", 5, map[int]string{0: strconv.Itoa(entries), 1: id, 2: optional(l.Label), 3: l.CatalogNumber})
+		}
+	}
+}
+
+// Rows of link and link_type that a fixture with places or web links has.
+const (
+	partOf       = 356
+	homepage     = 183
+	areaLink     = 800001
+	urlLink      = 800002
+	urlLinkEnded = 800003
+)
+
+// writePlacesAndURLs writes the other names, areas and web links of a fixture
+// that has any. A fixture without them keeps the tables other readers use as
+// they are.
+func writePlacesAndURLs(d Dump, row func(table string, columns int, set map[int]string)) {
+	if len(d.OtherNames) == 0 && len(d.Areas) == 0 && len(d.URLs) == 0 {
+		return
+	}
+	row("link_type", 16, map[int]string{0: strconv.Itoa(partOf), 3: "de7cc874-8b1b-3a05-8272-f3834c968fb7", 6: "part of"})
+	row("link_type", 16, map[int]string{0: strconv.Itoa(homepage), 3: "fe33d22f-c3b0-4d68-bd53-a856badf2b15", 6: "official homepage"})
+	row("link", 11, map[int]string{0: strconv.Itoa(areaLink), 1: strconv.Itoa(partOf), 10: "f"})
+	row("link", 11, map[int]string{0: strconv.Itoa(urlLink), 1: strconv.Itoa(homepage), 10: "f"})
+	row("link", 11, map[int]string{0: strconv.Itoa(urlLinkEnded), 1: strconv.Itoa(homepage), 10: "t"})
+
+	alias := func(artist int, name string) {
+		row("artist_alias", 16, map[int]string{0: "1", 1: strconv.Itoa(artist), 2: name})
+	}
+	alias(900001, "stranger")
+	for artist, names := range d.OtherNames {
+		for _, name := range names {
+			alias(artist, name)
+		}
+	}
+	for id, name := range map[int]string{Country: "Country", Subdivision: "Subdivision", City: "City", District: "District"} {
+		row("area_type", 6, map[int]string{0: strconv.Itoa(id), 1: name})
+	}
+	for _, a := range append([]Area{{ID: 900001, Name: "Elsewhere", Within: 900002}, {ID: 900002, Name: "Far away"}}, d.Areas...) {
+		row("area", 14, map[int]string{0: strconv.Itoa(a.ID), 2: a.Name, 3: optional(a.Type)})
+		if a.Within != 0 {
+			row("l_area_area", 9, map[int]string{0: "1", 1: strconv.Itoa(areaLink), 2: strconv.Itoa(a.Within), 3: strconv.Itoa(a.ID)})
+		}
+	}
+	for i, u := range append([]URL{{Artist: 900001, URL: "https://stranger.example/"}}, d.URLs...) {
+		id, link := strconv.Itoa(i+1), urlLink
+		if u.Ended {
+			link = urlLinkEnded
+		}
+		row("url", 5, map[int]string{0: id, 2: u.URL})
+		row("l_artist_url", 9, map[int]string{0: id, 1: strconv.Itoa(link), 2: strconv.Itoa(u.Artist), 3: id})
+	}
+}
+
+// optional is a number as COPY writes it, 0 being none.
+func optional(n int) string {
+	if n == 0 {
+		return `\N`
+	}
+	return strconv.Itoa(n)
+}
+
+func flag(on bool) string {
+	if on {
+		return "t"
+	}
+	return "f"
+}
+
+// ReadTable returns the content of one table of a download.
+func ReadTable(t testing.TB, dir, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, "mbdump", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// WriteTable replaces one table of a download.
+func WriteTable(t testing.TB, dir, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "mbdump", name), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

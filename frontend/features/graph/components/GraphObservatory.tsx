@@ -44,7 +44,7 @@ import {
   truncateTrail,
   type TraversalEntry,
 } from '@/components/graph/graphTraversalHistory'
-import type { ApiError } from '@/lib/api'
+import { getErrorStatus } from '@/lib/errors'
 import { useRandomArtistTarget } from '@/features/discovery/useRandomArtistTarget'
 import { useSceneDetail, useScenes } from '@/features/scenes/hooks/useScenes'
 import { useGeoDefaultScene } from '@/lib/hooks/common/useGeoDefaultScene'
@@ -81,7 +81,7 @@ const TRAIL_CHIP_CLASS =
 
 /** A lookup that failed because the catalog has no such artist. */
 function isNotFound(error: unknown): boolean {
-  return (error as ApiError | null)?.status === 404
+  return getErrorStatus(error) === 404
 }
 
 function anchorFromArtist(artist: Artist): GraphAnchor {
@@ -141,9 +141,15 @@ function RotatingExample({
   const [fallback, setFallback] = useState<GraphAnchor | null>(null)
   const [isFallbackSettled, setIsFallbackSettled] = useState(false)
 
-  // Fetching IS the effect here — the fallback name comes from the network,
+  // Fetching IS the effect here: the fallback name comes from the network,
   // not from anything derivable during render. `cancelled` drops a late
   // result if the surface unmounts or the pool arrives after all.
+  //
+  // The answer is COPIED out of the query because the shuffle pills refetch
+  // the same one: rendering its `data` would swap the offered name on every
+  // shuffle. Sharing it is also what holds the pills busy during this lookup.
+  // Coming back to a page the router kept hidden runs this again, so the
+  // offered name can change then.
   useEffect(() => {
     if (!needsFallback) return
     let cancelled = false
@@ -634,7 +640,10 @@ function TonightShowsLink() {
   const hydrated = useHydrated()
   const geo = useGeoDefaultScene()
   const scenesQuery = useScenes()
-  const scenes = scenesQuery.data?.scenes ?? []
+  const scenes = useMemo(
+    () => scenesQuery.data?.scenes ?? [],
+    [scenesQuery.data?.scenes],
+  )
   const exact = useMemo(() => pickVisitorScene(scenes, geo), [scenes, geo])
   // Member-slug resolve only when the list is in and exact city+state missed:
   // GET /scenes/{slug} is how ParseSceneSlug maps tempe-az onto Phoenix. Skip
@@ -952,6 +961,9 @@ export function GraphObservatory() {
     listTriggerRef.current = null
   }, [])
 
+  // An effect rather than a step in handleListSelect: the router keeps a page
+  // the visitor left mounted but hidden, and effects run again when it is
+  // shown, so Back from the artist page returns focus to the open panel.
   useEffect(() => {
     if (!selectedNode || selectionSource !== 'list') return
     const frame = window.requestAnimationFrame(() => {

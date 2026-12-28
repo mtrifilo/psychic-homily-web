@@ -10,7 +10,7 @@ import {
 } from "../lib/duplicates";
 import { TagResolver, formatTagsPreview, formatFuzzyWarning } from "../lib/tags";
 import type { TagInput, ResolvedTag } from "../lib/tags";
-import { resolveAndLinkReleaseLabel, resolveLabelByName, warnIfPlaceholderLabel } from "../lib/labels";
+import { resolveAndLinkReleaseLabel, resolveLabelByName, warnIfPlaceholderLabel, type LabelFinder } from "../lib/labels";
 import { isPlaceholderArtistName, resolvableByName } from "../lib/placeholderArtists";
 import {
   findUncreditedMatch,
@@ -20,6 +20,7 @@ import {
   type IdentifiedRelease,
 } from "../lib/uncreditedReleaseDuplicates";
 import * as display from "../lib/display";
+import { lookup, lookupFailure, once } from "../lib/lookup";
 import { dim } from "../lib/ansi";
 
 // -- Types --
@@ -75,6 +76,8 @@ interface ReleaseAction {
   validationErrors?: string[];
   /** Why a valid release is not submitted. Set only with action "skip". */
   refusal?: string;
+  /** A lookup failed: the release is an error and nothing is written for it. */
+  lookupError?: string;
 }
 
 export interface SubmitResult {
@@ -98,21 +101,15 @@ export function parseReleaseInput(json: string): ReleaseInput[] {
   return [parsed];
 }
 
-/** Normalize the artists field: accept array of strings or array of objects. */
-function normalizeArtists(
-  artists: unknown,
-): ReleaseArtistInput[] {
-  if (!Array.isArray(artists)) return [];
-
-  return artists.map((a) => {
-    if (typeof a === "string") {
-      return { name: a, role: "main" };
-    }
-    if (a && typeof a === "object" && "name" in a) {
-      return { name: String(a.name), role: String(a.role || "main") };
-    }
-    return { name: String(a), role: "main" };
-  });
+/**
+ * Give every artist of a release the object form. Only for a list that
+ * `validateRelease` accepted: turned into text, an entry with no name would be
+ * looked up as an artist called "null".
+ */
+function normalizeArtists(artists: (string | ReleaseArtistInput)[]): ReleaseArtistInput[] {
+  return artists.map((a) =>
+    typeof a === "string" ? { name: a, role: "main" } : { name: a.name, role: String(a.role || "main") },
+  );
 }
 
 /** Resolve an artist name to an ID via the search API. */
@@ -120,7 +117,7 @@ async function resolveArtist(
   client: APIClient,
   name: string,
 ): Promise<{ id: number; name: string } | null> {
-  try {
+  return lookup(`artist "${name}"`, async () => {
     const result = await client.get<{
       artists: Array<{ id: number; name: string; slug: string }>;
     }>("/artists/search", { q: name });
@@ -143,9 +140,7 @@ async function resolveArtist(
     }
 
     return null;
-  } catch {
-    return null;
-  }
+  });
 }
 
 /** Whether every credit is a placeholder, so the release is created with no artist. */
@@ -212,13 +207,9 @@ async function planByLabelAndYear(
   identity: IdentifiedRelease,
   credited: boolean,
 ): Promise<Plan> {
-  let match;
-  try {
-    match = await findUncreditedMatch(client, identity, credited ? "uncredited" : "all");
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Unknown error";
-    return refuse(`could not check for duplicates: ${message}`);
-  }
+  const match = await lookup(`duplicates of "${release.title}"`, () =>
+    findUncreditedMatch(client, identity, credited ? "uncredited" : "all"),
+  );
 
   switch (match.kind) {
     case "none":
@@ -273,25 +264,21 @@ async function planCredited(
   return planByLabelAndYear(client, release, identity, true);
 }
 
-/** Plan release actions: validate, resolve artists, check duplicates. */
+/**
+ * Plan release actions: validate, resolve artists and labels, check duplicates.
+ *
+ * Pass the same `findLabel` to the writes: it remembers what was found here, so
+ * a label lookup cannot fail once the release exists.
+ */
 export async function planReleases(
   client: APIClient,
   releases: ReleaseInput[],
+  findLabel: LabelFinder = once((name) => resolveLabelByName(client, name)),
 ): Promise<ReleaseAction[]> {
   const actions: ReleaseAction[] = [];
   const plannedCreates: PlannedCreate[] = [];
-  // A batch names the same few labels over and over.
-  const labelLookups = new Map<string, ReturnType<typeof resolveLabelByName>>();
-  const findLabel = (name: string) => {
-    const lookup = labelLookups.get(name) ?? resolveLabelByName(client, name);
-    labelLookups.set(name, lookup);
-    return lookup;
-  };
 
   for (const release of releases) {
-    // Normalize artists field
-    release.artists = normalizeArtists(release.artists);
-
     // Validate
     const validation = validateRelease(release);
     if (!validation.valid) {
@@ -307,40 +294,52 @@ export async function planReleases(
       });
       continue;
     }
+    release.artists = normalizeArtists(release.artists);
 
-    // Resolve artists
+    let plan: Plan;
     const resolvedArtists: ResolvedArtist[] = [];
     const unresolvedArtists: string[] = [];
-
-    for (const artist of release.artists) {
-      const resolved = await resolveArtist(client, artist.name);
-      if (resolved) {
-        resolvedArtists.push({
-          artist_id: resolved.id,
-          name: resolved.name,
-          role: artist.role || "main",
-        });
-      } else {
-        unresolvedArtists.push(artist.name);
+    try {
+      // Resolve artists
+      for (const artist of release.artists) {
+        const resolved = await resolveArtist(client, artist.name);
+        if (resolved) {
+          resolvedArtists.push({
+            artist_id: resolved.id,
+            name: resolved.name,
+            role: artist.role || "main",
+          });
+        } else {
+          unresolvedArtists.push(artist.name);
+        }
       }
-    }
 
-    const placeholdersOnly = creditsOnlyPlaceholders({ resolvedArtists, unresolvedArtists });
-    const identity = await identifyRelease(release, findLabel);
-    const inThisRun = plannedCreates.some(
-      (other) =>
-        !(other.credited && !placeholdersOnly) && mayBeSameRelease(identity, other.identity),
-    );
-    let plan: Plan;
-    if (inThisRun) {
-      plan = refuseAsPossibleDuplicate("an earlier release in this input", identity);
-    } else if (placeholdersOnly) {
-      plan = await planByLabelAndYear(client, release, identity, false);
-    } else {
-      plan = await planCredited(client, release, identity);
-    }
-    if (plan.action === "create" && (placeholdersOnly || resolvedArtists.length > 0)) {
-      plannedCreates.push({ identity, credited: !placeholdersOnly });
+      const placeholdersOnly = creditsOnlyPlaceholders({ resolvedArtists, unresolvedArtists });
+      const identity = await identifyRelease(release, findLabel);
+      const inThisRun = plannedCreates.some(
+        (other) =>
+          !(other.credited && !placeholdersOnly) && mayBeSameRelease(identity, other.identity),
+      );
+      if (inThisRun) {
+        plan = refuseAsPossibleDuplicate("an earlier release in this input", identity);
+      } else if (placeholdersOnly) {
+        plan = await planByLabelAndYear(client, release, identity, false);
+      } else {
+        plan = await planCredited(client, release, identity);
+      }
+      if (plan.action === "create" && (placeholdersOnly || resolvedArtists.length > 0)) {
+        plannedCreates.push({ identity, credited: !placeholdersOnly });
+      }
+    } catch (err) {
+      actions.push({
+        release,
+        action: "skip",
+        dupCheck: { action: "skip", match: "none", fields: [], confidence: 0 },
+        resolvedArtists: [],
+        unresolvedArtists: [],
+        lookupError: lookupFailure(err),
+      });
+      continue;
     }
 
     // Show labels that will be linked
@@ -374,22 +373,34 @@ function shouldOverwriteCatalog(
   return (overwriteAll ?? false) || !!release.overwrite_catalog_number;
 }
 
+/** An invalid release, or one whose lookup failed: nothing is written for it. */
+function isPlanError(action: ReleaseAction): boolean {
+  return !!action.lookupError || !!action.validationErrors?.length;
+}
+
 /** Display the planned actions as a preview. */
 export function displayPreview(actions: ReleaseAction[], resolvedTags?: ResolvedTag[][], overwriteAll?: boolean): void {
   let creates = 0;
   let updates = 0;
   let skips = 0;
+  let errors = 0;
 
   for (let i = 0; i < actions.length; i++) {
     const action = actions[i];
-    const title = action.release.title || "(untitled)";
+    const title = action.release?.title || "(untitled)";
+
+    if (action.lookupError) {
+      display.error(`${title} - ${action.lookupError}`);
+      errors++;
+      continue;
+    }
 
     if (action.validationErrors?.length) {
       display.error(`${title} - validation failed`);
       for (const err of action.validationErrors) {
         display.kv("  Error", err);
       }
-      skips++;
+      errors++;
       continue;
     }
 
@@ -484,6 +495,18 @@ export function displayPreview(actions: ReleaseAction[], resolvedTags?: Resolved
   }
 
   display.summary(creates, updates, skips);
+  if (errors > 0) display.error(`${errors} release(s) not submitted, see the errors above`);
+}
+
+/** Label names once each, ignoring case and surrounding space, blanks dropped. */
+function distinctLabels(labels: string[] | undefined): string[] {
+  const seen = new Set<string>();
+  return (labels ?? []).filter((name) => {
+    const key = name.trim().toLowerCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /**
@@ -503,21 +526,14 @@ export async function linkReleaseLabels(
   artistIds: number[],
   catalogNumber?: string,
   overwrite?: boolean,
+  findLabel?: LabelFinder,
 ): Promise<void> {
-  if (!labels?.length) return;
-
   // Dedup label names case-insensitively + trimmed. Label resolution is itself
   // case-insensitive exact-match (resolveLabelByName), so "Sub Pop"/"sub pop"/
   // " Sub Pop " all resolve to one label — counting raw array entries would
   // mis-classify a single label named twice as "multiple labels" and wrongly
   // drop its catalog number. Empty/whitespace-only entries are dropped too.
-  const seen = new Set<string>();
-  const uniqueLabels = labels.filter((name) => {
-    const key = name.trim().toLowerCase();
-    if (!key || seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const uniqueLabels = distinctLabels(labels);
   if (uniqueLabels.length === 0) return;
 
   // Trim + require a genuinely non-empty string (matches the repo's
@@ -541,6 +557,7 @@ export async function linkReleaseLabels(
       artistIds,
       catalogForLink,
       overwrite,
+      findLabel,
     );
   }
 }
@@ -549,6 +566,7 @@ export async function linkReleaseLabels(
 async function executeActions(
   client: APIClient,
   actions: ReleaseAction[],
+  findLabel: LabelFinder,
   tagResolver?: TagResolver,
   overwriteAll?: boolean,
 ): Promise<SubmitResult> {
@@ -558,8 +576,8 @@ async function executeActions(
   let errors = 0;
 
   for (const action of actions) {
-    if (action.validationErrors?.length) {
-      skipped++;
+    if (isPlanError(action)) {
+      errors++;
       continue;
     }
 
@@ -587,7 +605,7 @@ async function executeActions(
       }
       // Still link labels even on skip (idempotent)
       if (action.dupCheck.existingId) {
-        await linkReleaseLabels(client, action.dupCheck.existingId, action.release.labels, artistIds, action.release.catalog_number, overwriteCatalog);
+        await linkReleaseLabels(client, action.dupCheck.existingId, action.release.labels, artistIds, action.release.catalog_number, overwriteCatalog, findLabel);
       }
       skipped++;
       continue;
@@ -645,7 +663,7 @@ async function executeActions(
         }
         // Link release and its artists to labels
         if (releaseId) {
-          await linkReleaseLabels(client, releaseId, action.release.labels, artistIds, action.release.catalog_number, overwriteCatalog);
+          await linkReleaseLabels(client, releaseId, action.release.labels, artistIds, action.release.catalog_number, overwriteCatalog, findLabel);
         }
         created++;
       } catch (err) {
@@ -674,7 +692,7 @@ async function executeActions(
         }
         // Still link labels even when no field updates (idempotent)
         if (action.dupCheck.existingId) {
-          await linkReleaseLabels(client, action.dupCheck.existingId, action.release.labels, artistIds, action.release.catalog_number, overwriteCatalog);
+          await linkReleaseLabels(client, action.dupCheck.existingId, action.release.labels, artistIds, action.release.catalog_number, overwriteCatalog, findLabel);
         }
         skipped++;
         continue;
@@ -707,7 +725,7 @@ async function executeActions(
         }
         // Link release and its artists to labels
         if (action.dupCheck.existingId) {
-          await linkReleaseLabels(client, action.dupCheck.existingId, action.release.labels, artistIds, action.release.catalog_number, overwriteCatalog);
+          await linkReleaseLabels(client, action.dupCheck.existingId, action.release.labels, artistIds, action.release.catalog_number, overwriteCatalog, findLabel);
         }
         updated++;
       } catch (err) {
@@ -750,14 +768,15 @@ export async function submitReleases(
   const client = new APIClient(env);
 
   // Plan
-  const actions = await planReleases(client, releases);
+  const findLabel: LabelFinder = once((name) => resolveLabelByName(client, name));
+  const actions = await planReleases(client, releases, findLabel);
 
   // Resolve tags for all releases
   const tagResolver = new TagResolver(client);
   const resolvedTags: ResolvedTag[][] = [];
   for (const action of actions) {
-    const tags = TagResolver.parseTags(action.release.tags as TagInput[] | undefined);
-    if (tags.length > 0 && !action.validationErrors?.length) {
+    const tags = isPlanError(action) ? [] : TagResolver.parseTags(action.release.tags as TagInput[] | undefined);
+    if (tags.length > 0) {
       resolvedTags.push(await tagResolver.resolveAll(tags));
     } else {
       resolvedTags.push([]);
@@ -772,15 +791,13 @@ export async function submitReleases(
     return {
       created: 0,
       updated: 0,
-      skipped: actions.filter(
-        (a) => a.action === "skip" || a.validationErrors?.length,
-      ).length,
-      errors: 0,
+      skipped: actions.filter((a) => a.action === "skip" && !isPlanError(a)).length,
+      errors: actions.filter(isPlanError).length,
       actions,
     };
   }
 
   // Execute
   display.header("Submitting...");
-  return executeActions(client, actions, tagResolver, overwriteCatalog);
+  return executeActions(client, actions, findLabel, tagResolver, overwriteCatalog);
 }

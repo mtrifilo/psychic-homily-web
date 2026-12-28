@@ -121,6 +121,25 @@ The app automatically loads the correct environment file:
 
 The database connection is configured for Docker networking (`db:5432`) when running in containers.
 
+## Fuzz tests
+
+Some of the code that reads text written by other people (names, dates, links, prices) has Go fuzz tests, in a `fuzz_test.go` beside it. `grep -rn "^func Fuzz" internal` lists them. `go test` runs only their seeds and the saved inputs under `testdata/fuzz/`, so they cost the normal suite almost nothing.
+
+To mine for new failures, run one target at a time:
+
+```bash
+go test -run '^$' -fuzz '^FuzzParseClockTime$' -fuzztime 35s -fuzzminimizetime 10x -parallel 4 ./internal/services/pipeline
+```
+
+`-fuzzminimizetime 10x` matters: without it Go can spend most of the run shrinking inputs, which shows as `(0/sec)`.
+
+To add a target:
+
+- Check a rule the function's comment or its callers state, not only that it does not crash. Write the rule above the target.
+- Seed it from the existing table tests, plus other scripts, combining marks, emoji and invalid UTF-8.
+- Never send a network request from a target.
+- When mining fails, Go saves the input under `testdata/fuzz/<Target>/`. Commit that file with the fix.
+
 ## Test-only env flags
 
 - **`ENABLE_TEST_FIXTURES=1`** (PSY-432): registers the admin-only `POST /admin/test-fixtures/reset` endpoint used by Playwright worker teardown to wipe a test user's mutable rows. The server **refuses to boot** with this flag set unless `ENVIRONMENT` is `test`, `ci`, or `development` (default-deny — any other value including unset, `production`, `staging`, `preview` causes startup to fail). The endpoint itself also requires an admin JWT, the `X-Test-Fixtures: 1` header, and a target user whose email ends in `@test.local`. Local dev normally leaves this flag unset; E2E global-setup enables it when spawning its private backend.

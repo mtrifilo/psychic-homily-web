@@ -137,7 +137,6 @@ const DEPTH_2_TOP_K = 8
 
 interface ArtistSimilarSidebarProps {
   artistId: number
-  artistSlug: string
   /** Fires when the user clicks the `[Explore graph]` affordance. Parent
    *  opens the graph Dialog. */
   onOpenGraph: () => void
@@ -166,7 +165,6 @@ const NO_EXPANSIONS: ReadonlyMap<number, ArtistGraph> = new Map()
 
 export function ArtistSimilarSidebar({
   artistId,
-  artistSlug,
   onOpenGraph,
 }: ArtistSimilarSidebarProps) {
   const { data: graph, isLoading } = useArtistGraph({
@@ -321,7 +319,6 @@ export function ArtistSimilarSidebar({
           {showSuggest ? (
             <SuggestSimilarArtist
               centerArtistId={artistId}
-              centerArtistSlug={artistSlug}
               onClose={() => setShowSuggest(false)}
             />
           ) : (
@@ -372,9 +369,9 @@ export function ArtistGraphDialog({
   open,
   onOpenChange,
 }: ArtistGraphDialogProps) {
-  // Filter + traversal state lives per-viewing-session in the Dialog.
-  // Trail / slug→id cache are reset each time the parent unmounts the
-  // Dialog (Radix lazy-mounts DialogContent under `open`).
+  // This component stays mounted while the dialog is closed, so the filters,
+  // trail and slug→id cache outlive a close: reopening shows the same trail.
+  // Moving them into RecenteringGraph, which unmounts on close, would lose that.
   // PSY-954: default-active set excludes festival_cobill (opt-in). Turning the
   // festival toggle on lazy-fetches the festival edges (see RecenteringGraph).
   const [activeTypes, setActiveTypes] = useState<Set<string>>(new Set(DEFAULT_ACTIVE_TYPES))
@@ -519,22 +516,15 @@ function RecenteringGraph({
 
   // Resolve slug → id. Three sources, in priority order:
   //   1. Original artist (always known) — no fetch
-  //   2. slugToIdCache populated by clicks — no fetch
-  //   3. useArtist({ artistId: slug }) — one fetch per uncached slug
+  //   2. slugToIdCache populated by re-centers — no fetch
+  //   3. useArtist({ artistId: slug }): answered from the query
+  //      cache while it holds the slug, refreshed in the background once stale
   const cachedId = slugToIdCache[centerSlug]
   const needsResolve = !isOriginalCenter && cachedId === undefined
   const { data: resolvedArtist, isLoading: resolvingArtist } = useArtist({
     artistId: centerSlug,
     enabled: needsResolve,
   })
-
-  // Cache the slug→id once the resolution lands so we don't refetch on
-  // back-navigation through this same slug.
-  useEffect(() => {
-    if (resolvedArtist && resolvedArtist.id && !slugToIdCache[resolvedArtist.slug]) {
-      setSlugToIdCache(prev => ({ ...prev, [resolvedArtist.slug]: resolvedArtist.id }))
-    }
-  }, [resolvedArtist, slugToIdCache, setSlugToIdCache])
 
   const centerId = isOriginalCenter
     ? originalArtistId
@@ -884,11 +874,13 @@ function RecenteringGraph({
     setAnnouncement(buildCollapseAllAnnouncement())
   }, [setAnnouncement])
 
-  // PSY-361: announce each re-center to assistive tech, after the new payload
-  // renders (keyed on the graph's actual center.id, never a stale center while
-  // a fetch is in flight). PSY-1304: fire ONLY when the center actually changes
-  // — a same-center refetch (e.g. toggling festival_cobill, which has its own
-  // filter announcement) must not double-announce (AC3: exactly one per action).
+  // Announce each re-center once its graph has rendered, and only when the
+  // center changes: a same-center refetch (the festival toggle) already has its
+  // own filter announcement. This has to stay an effect. The live region mounts
+  // together with the graph, and screen readers speak a change to a region that
+  // is already on the page, not the text it mounts with. For the same reason a
+  // reopen on the last announced center, or a filter message that waited out the
+  // loader, may go unspoken.
   const announcedCenterIdRef = useRef<number | null>(null)
   useEffect(() => {
     if (!graph) return
@@ -897,26 +889,19 @@ function RecenteringGraph({
     setAnnouncement(buildRecenterAnnouncement(graph.center.name, graph.nodes.length))
   }, [graph, setAnnouncement])
 
-  // PSY-361: sync the trail with browser back/forward. When the URL's
-  // center matches a slug already in the trail, the user has walked
-  // back via the browser — truncate the trail at that point so the
-  // breadcrumb stays consistent with the URL. When the URL goes back
-  // to the original artist (no ?center=), the entire trail clears.
+  // Browser back/forward moves the URL without a click handler, so trim the
+  // trail to it: the page artist clears the trail, and an artist already in the
+  // trail drops itself and everything after it. This has to stay an effect. The
+  // router keeps a page the reader left rendering, hidden, with the address of
+  // the page in front of it. Effects do not run while hidden; trimming during
+  // render would read that address as the page artist and lose the trail.
   useEffect(() => {
-    if (isOriginalCenter) {
-      if (trail.length > 0) setTrail(resetTrail())
-      return
-    }
-    const idx = trail.findIndex(e => e.slug === centerSlug)
-    if (idx >= 0) {
-      setTrail(prev => truncateTrail(prev, idx))
-    }
-    // We deliberately key only on `centerSlug` so this fires on URL
-    // changes (forward/back navigation), not on every trail mutation —
-    // that would loop. Trail mutations from click/jump/reset already
-    // sync forward via updateUrl().
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [centerSlug])
+    setTrail(prev => {
+      if (isOriginalCenter) return prev.length > 0 ? resetTrail() : prev
+      const idx = prev.findIndex(e => e.slug === centerSlug)
+      return idx >= 0 ? truncateTrail(prev, idx) : prev
+    })
+  }, [centerSlug, isOriginalCenter, setTrail])
 
   const updateUrl = useCallback(
     (newCenterSlug: string | null, mode: 'push' | 'replace') => {
@@ -960,11 +945,14 @@ function RecenteringGraph({
         name: graph.center.name,
       }
       setTrail(prev => pushTrail(prev, outgoing))
-      // Pre-populate the slug→id cache for the click target so the next
-      // graph fetch doesn't need a slug→id round-trip.
-      setSlugToIdCache(prev =>
-        prev[node.slug] !== undefined ? prev : { ...prev, [node.slug]: node.id }
-      )
+      // Record both ends of the move so neither needs a slug→id round-trip. The
+      // outgoing center matters when ?center= named it by number: the query
+      // cache then holds it under the number, and its chip asks by slug.
+      setSlugToIdCache(prev => ({
+        ...prev,
+        [outgoing.slug]: outgoing.id,
+        [node.slug]: node.id,
+      }))
       updateUrl(node.slug, 'push')
     },
     [graph, setTrail, setSlugToIdCache, updateUrl]
@@ -1509,7 +1497,6 @@ function VoteButton({ link, direction, userVotes, onVote, isPending }: VoteButto
 
 interface SuggestSimilarArtistProps {
   centerArtistId: number
-  centerArtistSlug: string
   onClose: () => void
 }
 
@@ -1519,7 +1506,7 @@ const SUGGEST_BLUR_CLOSE_DELAY_MS = 150
 // How long the "suggested" confirmation shows before the panel closes itself.
 const SUGGEST_SUCCESS_DISMISS_MS = 2000
 
-function SuggestSimilarArtist({ centerArtistId, centerArtistSlug, onClose }: SuggestSimilarArtistProps) {
+function SuggestSimilarArtist({ centerArtistId, onClose }: SuggestSimilarArtistProps) {
   const [query, setQuery] = useState('')
   const [isOpen, setIsOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
@@ -1570,7 +1557,7 @@ function SuggestSimilarArtist({ centerArtistId, centerArtistSlug, onClose }: Sug
         }
       )
     },
-    [centerArtistId, centerArtistSlug, createRelationship, scheduleSuccessClose]
+    [centerArtistId, createRelationship, scheduleSuccessClose]
   )
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {

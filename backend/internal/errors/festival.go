@@ -14,7 +14,7 @@ const (
 	// CodeFestivalArtistNotInLineup indicates the lineup row to update or remove
 	// is not on this festival.
 	CodeFestivalArtistNotInLineup = "FESTIVAL_ARTIST_NOT_IN_LINEUP"
-	// CodeFestivalArtistAlreadyInLineup indicates the artist already has a
+	// CodeFestivalArtistAlreadyInLineup indicates the act already has a
 	// lineup row for that day, or that one of the two rows has no day. It must
 	// surface as 409, not 500.
 	CodeFestivalArtistAlreadyInLineup = "FESTIVAL_ARTIST_ALREADY_IN_LINEUP"
@@ -34,11 +34,14 @@ const (
 	// YYYY-MM-DD calendar date.
 	CodeFestivalInvalidDayDate = "FESTIVAL_INVALID_DAY_DATE"
 	// CodeFestivalArtistDayNotSet indicates a dated lineup row refused because
-	// the artist's existing row has no day. Not a duplicate: nothing the caller
+	// the act's existing row has no day. Not a duplicate: nothing the caller
 	// sent is stored, so it must not read as "already in the lineup".
 	CodeFestivalArtistDayNotSet = "FESTIVAL_ARTIST_DAY_NOT_SET"
+	// CodeFestivalInvalidLineupAct indicates a lineup row that is not exactly one
+	// of an artist and a text-only act.
+	CodeFestivalInvalidLineupAct = "FESTIVAL_INVALID_LINEUP_ACT"
 	// CodeFestivalInvalidLineupOrder indicates a festival lineup_order that is
-	// neither "source" nor "unknown".
+	// not "source", "set_time" or "unknown".
 	CodeFestivalInvalidLineupOrder = "FESTIVAL_INVALID_LINEUP_ORDER"
 )
 
@@ -154,10 +157,19 @@ func ErrFestivalInvalidDayDate(day string) *FestivalError {
 	}
 }
 
+// ErrFestivalInvalidLineupAct creates the error for a lineup row that is not
+// exactly one of an artist and a text-only act.
+func ErrFestivalInvalidLineupAct(reason string) *FestivalError {
+	return &FestivalError{
+		Code:    CodeFestivalInvalidLineupAct,
+		Message: "invalid lineup entry: " + reason,
+	}
+}
+
 // ErrFestivalInvalidLineupOrder creates an unknown-lineup-order error.
 func ErrFestivalInvalidLineupOrder(order string) *FestivalError {
 	return &FestivalError{
 		Code:    CodeFestivalInvalidLineupOrder,
-		Message: fmt.Sprintf("invalid lineup_order %q: must be source or unknown", order),
+		Message: fmt.Sprintf("invalid lineup_order %q: must be source, set_time or unknown", order),
 	}
 }

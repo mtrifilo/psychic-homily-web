@@ -396,7 +396,7 @@ func (s *FestivalGraphIntegrationSuite) TestGetFestivalGraph_NodeCapKeepsTopOfBi
 		for _, day := range []string{"2026-10-01", "2026-10-02"} {
 			lineupRows = append(lineupRows, catalogm.FestivalArtist{
 				FestivalID:  fest.ID,
-				ArtistID:    unranked[i].ID,
+				ArtistID:    &unranked[i].ID,
 				BillingTier: catalogm.BillingTierNotStated,
 				DayDate:     &day,
 			})

@@ -284,7 +284,7 @@ describe('accessible connections tree + announcements (PSY-1304)', () => {
     expect(screen.getByText('Festival co-lineup connections shown.')).toBeInTheDocument()
     // The initial open already announced the re-center; it must not re-fire for
     // the same center.
-    expect(screen.queryByText(/Graph now centered on A1/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Graph now centered on a1/)).not.toBeInTheDocument()
   })
 })
 

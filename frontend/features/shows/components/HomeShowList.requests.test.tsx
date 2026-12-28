@@ -3,6 +3,7 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import type { ShowResponse } from '../types'
 import { clientWithAppDefaults, deferred } from '@/test/inflightOrdering'
+import { queryKeys } from '@/lib/queryClient'
 import { shouldRetryQuery } from '@/lib/query-retry-policy'
 
 vi.mock('@/lib/context/AuthContext', async () => {
@@ -210,9 +211,16 @@ function renderHomeList({
   return queryClient
 }
 
-/** Waits until no query is in flight, then lets the renders that follow land. */
+/** Waits until no query but the geo read, which a test may be holding open, is
+ *  in flight, then lets the renders that follow land. */
 async function settle(queryClient: QueryClient) {
-  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  await waitFor(() =>
+    expect(
+      queryClient.isFetching({
+        predicate: query => query.queryKey[0] !== queryKeys.geo.visitor[0],
+      })
+    ).toBe(0)
+  )
   await act(async () => {})
 }
 
