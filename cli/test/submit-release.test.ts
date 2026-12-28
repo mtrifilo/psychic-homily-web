@@ -1149,7 +1149,7 @@ describe("a release credited only to placeholders", () => {
       expect(output).not.toContain("Not compared");
     });
 
-    test("the note is printed for a refusal, a skip and a failed lookup", async () => {
+    test("the note is printed for a refusal, a skip, an update and a failed lookup", async () => {
       store({ release_year: 1995 });
       const refused = await planned({ ...SAMPLER, labels: [PLACEHOLDER] });
       expect(refused.plan.refusal).toContain("possible duplicate");
@@ -1159,6 +1159,10 @@ describe("a release credited only to placeholders", () => {
       const skipped = await planned({ ...SELF, labels: ["Beat Happening"] });
       expect(skipped.plan).toMatchObject({ action: "skip", refusal: undefined });
       expect(skipped.output).toMatch(LEFT_OFF);
+
+      const updated = await planned({ ...SELF, labels: ["Beat Happening"], release_type: "ep" });
+      expect(updated.plan.action).toBe("update");
+      expect(updated.output).toMatch(LEFT_OFF);
 
       listFails = true;
       const failed = await submit({ ...SAMPLER, labels: [PLACEHOLDER] }, false);
