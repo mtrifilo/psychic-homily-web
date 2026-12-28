@@ -6,6 +6,7 @@ import {
   isValidLineupOrder,
   lineupInputProblem,
   lineupPosition,
+  outsideDatesWarning,
 } from "../src/lib/festivalLineup";
 
 async function festivalSchema() {
@@ -94,5 +95,30 @@ describe("lineupInputProblem", () => {
         { name: "jane doe", text_only: true, day_date: "2026-06-12" },
       ]),
     ).toContain("both with and without");
+  });
+});
+
+describe("outsideDatesWarning", () => {
+  const fest = { name: "Fest", start_date: "2026-11-07", end_date: "2026-11-08" };
+  const act = (day_date?: string) => [{ name: "Devo", day_date }];
+
+  test("names the act, the day and the dates for a day before or after them", () => {
+    for (const day of ["2026-11-06", "2026-11-09", "2025-11-07"]) {
+      expect(outsideDatesWarning(fest, act(day))).toBe(
+        `Outside the dates of "Fest" (2026-11-07 to 2026-11-08), check for a typo (allowed): "Devo" on ${day}`,
+      );
+    }
+  });
+
+  test("says nothing for the first day, the last day or no day", () => {
+    for (const day of ["2026-11-07", "2026-11-08", undefined, ""]) {
+      expect(outsideDatesWarning(fest, act(day))).toBeNull();
+    }
+  });
+
+  test("says nothing when a date of the festival is not known", () => {
+    for (const dates of [{ start_date: undefined }, { end_date: "" }, { start_date: "Nov 7" }]) {
+      expect(outsideDatesWarning({ ...fest, ...dates }, act("2026-12-25"))).toBeNull();
+    }
   });
 });

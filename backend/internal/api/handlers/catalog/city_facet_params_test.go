@@ -226,7 +226,7 @@ func TestGetShowCitiesHandler_ThreadsTheTagFilterAndWindow(t *testing.T) {
 			return nil, nil
 		},
 	}
-	h := NewShowHandler(mock, nil, nil, nil, nil, nil, nil, testhelpers.AllShowsVisible())
+	h := NewShowHandler(mock, nil, nil, nil, nil, nil, nil, testhelpers.AllShowsVisible(), nil)
 
 	_, err := h.GetShowCitiesHandler(context.Background(), &GetShowCitiesRequest{
 		Year: 2026, Month: 9, Day: 15, Days: 3, Tags: "post-punk",
@@ -254,7 +254,7 @@ func TestGetShowCitiesHandler_RefusesAHalfStatedWindow(t *testing.T) {
 			return nil, nil
 		},
 	}
-	h := NewShowHandler(mock, nil, nil, nil, nil, nil, nil, testhelpers.AllShowsVisible())
+	h := NewShowHandler(mock, nil, nil, nil, nil, nil, nil, testhelpers.AllShowsVisible(), nil)
 
 	_, err := h.GetShowCitiesHandler(context.Background(), &GetShowCitiesRequest{Month: 9})
 	testhelpers.AssertHumaError(t, err, 422)

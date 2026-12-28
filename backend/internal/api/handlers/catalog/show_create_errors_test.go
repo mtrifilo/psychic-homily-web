@@ -37,7 +37,7 @@ func createShowFailure(t *testing.T, err error) (*huma.ErrorModel, []*sentry.Eve
 
 	h := NewShowHandler(&testhelpers.MockShowService{
 		CreateShowFn: func(*contracts.CreateShowRequest) (*contracts.ShowResponse, error) { return nil, err },
-	}, nil, nil, nil, nil, nil, nil, testhelpers.AllShowsVisible())
+	}, nil, nil, nil, nil, nil, nil, testhelpers.AllShowsVisible(), nil)
 	_, got := h.CreateShowHandler(ctx, &CreateShowRequest{})
 
 	var model *huma.ErrorModel

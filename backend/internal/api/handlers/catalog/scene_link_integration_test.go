@@ -35,6 +35,7 @@ func (s *SceneLinkHandlerIntegrationSuite) SetupSuite() {
 		s.deps.ExtractionService,
 		nil,
 		testhelpers.AllShowsVisible(),
+		nil,
 	)
 }
 
