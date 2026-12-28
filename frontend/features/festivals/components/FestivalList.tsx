@@ -222,7 +222,7 @@ export function FestivalList() {
             <div
               className={
                 density === 'compact'
-                  ? 'flex flex-col gap-px'
+                  ? 'flex flex-col gap-px max-sm:gap-0 max-sm:border-t max-sm:border-border'
                   : density === 'expanded'
                     ? 'grid grid-cols-1 gap-5'
                     : 'grid grid-cols-1 @sm:grid-cols-2 @2xl:grid-cols-3 gap-3'

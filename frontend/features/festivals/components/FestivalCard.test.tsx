@@ -54,10 +54,9 @@ describe('FestivalCard', () => {
       const dates = screen.getByText('May 9–11, 2025')
       expect(dates.tagName).toBe('S')
       expect(dates.parentElement).toHaveTextContent(/^May 9–11, 2025 \(cancelled\)$/)
-
+      // getByText throws on a second copy, which would be read out twice.
       const word = screen.getByText('(cancelled)')
-      if (density === 'compact') expect(word).toHaveClass('max-sm:sr-only')
-      else expect(word).not.toHaveClass('max-sm:sr-only')
+      expect(word.closest('[class*="sr-only"], [aria-hidden="true"]')).toBeNull()
 
       rerender(<FestivalCard festival={makeFestival({ status: 'completed' })} density={density} />)
       expect(screen.getByText('May 9–11, 2025').tagName).toBe('SPAN')
@@ -88,6 +87,50 @@ describe('FestivalCard', () => {
       const link = screen.getByRole('link', { name: 'FORM Arcosanti' })
       expect(link).toHaveAttribute('href', '/festivals/form-arcosanti-2025')
       expect(screen.getByText('12 artists')).toBeInTheDocument()
+    })
+
+    // jsdom applies no stylesheet, so the phone-only and wide-only parts are
+    // told apart by their breakpoint classes.
+    const phoneFacts = () =>
+      Array.from(screen.getByText('12 artists').parentElement!.children)
+        .sort(
+          (a, b) =>
+            Number(b.classList.contains('max-sm:order-first')) -
+            Number(a.classList.contains('max-sm:order-first'))
+        )
+        .map((fact) => fact.textContent)
+
+    it('wraps the name on a phone and cuts it only from sm up', () => {
+      render(<FestivalCard festival={makeFestival()} density="compact" />)
+      const link = screen.getByRole('link', { name: 'FORM Arcosanti' })
+      expect(link).toHaveClass('sm:truncate', 'max-sm:break-words')
+      expect(link).not.toHaveClass('truncate')
+    })
+
+    it('lists dates, place and artist count on a phone, without the year column', () => {
+      render(<FestivalCard festival={makeFestival()} density="compact" />)
+      expect(phoneFacts()).toEqual(['May 9–11, 2025 ·', 'Mayer, AZ ·', '12 artists'])
+      expect(screen.getByText('2025')).toHaveClass('max-sm:hidden')
+      for (const dot of screen.getAllByText('·')) {
+        expect(dot).toHaveClass('sm:hidden')
+        expect(dot).toHaveAttribute('aria-hidden', 'true')
+      }
+    })
+
+    it('lists two facts for a festival with no place', () => {
+      render(
+        <FestivalCard festival={makeFestival({ city: null, state: null })} density="compact" />
+      )
+      expect(phoneFacts()).toEqual(['May 9–11, 2025 ·', '12 artists'])
+    })
+
+    it('puts the cancelled word with the dates in the phone facts', () => {
+      render(<FestivalCard festival={makeFestival({ status: 'cancelled' })} density="compact" />)
+      expect(phoneFacts()).toEqual([
+        'May 9–11, 2025 (cancelled) ·',
+        'Mayer, AZ ·',
+        '12 artists',
+      ])
     })
   })
 
