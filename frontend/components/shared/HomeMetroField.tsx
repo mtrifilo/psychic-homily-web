@@ -3,13 +3,7 @@
 import { useMemo } from 'react'
 import { Loader2 } from 'lucide-react'
 import { BracketLink } from './BracketLink'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { PickerFieldTrigger, SingleSelectPicker } from './SingleSelectPicker'
 // Subpath, not the feature barrel: Turbopack does not tree-shake a
 // `'use client'` barrel per-export, so importing one from a widely-reachable
 // shared component drags the whole charts surface into the global shared
@@ -29,8 +23,7 @@ import { cn } from '@/lib/utils'
  */
 const HOME_METRO_WINDOW = 'all_time'
 
-/** Sentinel for the "no home area" row: Radix Select forbids an empty value. */
-const NO_METRO = '__none__'
+const METRO_NOUN = { singular: 'metro', plural: 'metros' }
 
 /**
  * Resolve a stored CBSA code to something a person recognises.
@@ -55,7 +48,7 @@ interface HomeMetroSelectProps {
   metro: string | null | undefined
   className?: string
   /**
-   * Accessible name. Both call sites take the default today; the override
+   * Accessible name, read before the current choice. Both call sites take the default today; the override
    * exists for a caller whose surrounding copy already says "your area", where
    * repeating it would be redundant to a screen reader.
    */
@@ -103,8 +96,8 @@ export function HomeMetroSelect({
   // The offered list is NARROWER than what the server accepts: it is metros
   // with past shows above a floor, while the backend validates against the
   // whole CBSA dataset. So a legitimately stored area can be missing from it,
-  // and without this row the Select would fall back to its placeholder and
-  // show a SET area as unset, inviting the user to overwrite it by accident.
+  // and without this row the open list would mark nothing as the current
+  // choice, inviting the user to overwrite a SET area by accident.
   const storedIsListed = !metro || scenes.some(scene => scene.metro === metro)
 
   // The list can also come back empty (a brand-new index, or an outage). Say
@@ -119,36 +112,35 @@ export function HomeMetroSelect({
     )
   }
 
+  const options = [
+    ...(!storedIsListed && metro ? [{ value: metro, label: metro }] : []),
+    ...scenes.map(scene => ({ value: scene.metro, label: scene.name })),
+  ]
+  const currentLabel = metro
+    ? options.find(option => option.value === metro)?.label
+    : null
+
   return (
     <div className={cn('flex flex-wrap items-center gap-2', className)}>
-      <Select
-        value={metro ?? NO_METRO}
+      <SingleSelectPicker
+        options={options}
+        value={metro ?? null}
         disabled={isLoading || setHomeMetro.isPending}
-        onValueChange={value => {
-          const next = value === NO_METRO ? null : value
-          if (next === (metro ?? null)) return
+        onChange={next =>
           setHomeMetro.mutate(next, { onSuccess: () => onSaved?.() })
-        }}
+        }
+        noChoiceLabel="No home area"
+        title="Your area"
+        noun={METRO_NOUN}
+        popoverClassName="w-[360px]"
       >
-        <SelectTrigger
-          size="sm"
+        <PickerFieldTrigger
           className="w-[280px]"
-          aria-label={ariaLabel}
+          aria-label={`${ariaLabel}: ${currentLabel ?? 'Choose your area'}`}
         >
-          <SelectValue placeholder="Choose your area" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={NO_METRO}>No home area</SelectItem>
-          {!storedIsListed && metro && (
-            <SelectItem value={metro}>{metro}</SelectItem>
-          )}
-          {scenes.map(scene => (
-            <SelectItem key={scene.metro} value={scene.metro}>
-              {scene.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+          {currentLabel ?? 'Choose your area'}
+        </PickerFieldTrigger>
+      </SingleSelectPicker>
 
       {setHomeMetro.isPending && (
         <Loader2

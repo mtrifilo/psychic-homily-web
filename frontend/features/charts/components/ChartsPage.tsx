@@ -1,17 +1,9 @@
 'use client'
 
-import { useEffect, useMemo, useTransition, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useTransition, type ReactNode } from 'react'
 import Link from 'next/link'
-import { ChevronDown } from 'lucide-react'
 import { parseAsString, parseAsStringLiteral, useQueryState } from 'nuqs'
 import { Badge } from '@/components/ui/badge'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
 import {
   FollowButton,
   ReleaseSaveButton,
@@ -63,6 +55,7 @@ import { ChartModule, ChartRow } from './ChartModule'
 import { FeaturedCollectionCard } from './FeaturedCollectionCard'
 import { PersonalStatsStrip } from './PersonalStatsStrip'
 import { SaveChartDefaultsButton } from './SaveChartDefaultsButton'
+import { SceneSwitcher } from './SceneSwitcher'
 import { ZeroResultSceneSuggestions } from './ZeroResultSceneSuggestions'
 
 /** Explicit "all scenes" URL sentinel — mirrors `?cities=all` on /shows. */
@@ -192,87 +185,6 @@ function EntityReferenceList({
       </Link>
     </span>
   ))
-}
-
-function SceneSwitcher({
-  scenes,
-  selectedScene,
-  isLoading,
-  isError,
-  onChange,
-  onRetry,
-  treatment = 'chip',
-}: {
-  scenes: ChartScene[]
-  selectedScene: ChartScene | undefined
-  isLoading: boolean
-  isError: boolean
-  onChange: (scene: string | null) => void
-  onRetry: () => void
-  treatment?: 'chip' | 'masthead'
-}) {
-  const triggerLabel = selectedScene?.city ?? 'All scenes'
-  const displayedLabel = isLoading
-    ? 'Loading scenes'
-    : isError
-      ? 'Scenes unavailable'
-      : triggerLabel
-  const triggerClassName = cn(
-    'inline-flex items-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60',
-    treatment === 'chip'
-      ? 'gap-1 rounded-sm border border-border px-2 py-1 font-data text-xs hover:border-foreground/50'
-      : 'gap-2 text-left font-display text-3xl font-bold leading-none text-primary hover:underline'
-  )
-
-  if (isError) {
-    return (
-      <button
-        type="button"
-        onClick={onRetry}
-        className={triggerClassName}
-        aria-label="Retry chart scenes"
-      >
-        Scenes unavailable · Retry
-      </button>
-    )
-  }
-
-  return (
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger
-        disabled={isLoading}
-        className={triggerClassName}
-        aria-label={`Chart scene: ${displayedLabel}`}
-      >
-        {displayedLabel}
-        <ChevronDown
-          className={treatment === 'chip' ? 'size-3' : 'size-5'}
-          aria-hidden
-        />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align={treatment === 'chip' ? 'end' : 'start'}
-        className="min-w-64 font-data"
-      >
-        <DropdownMenuRadioGroup
-          value={selectedScene?.metro ?? 'all'}
-          onValueChange={value => onChange(value === 'all' ? null : value)}
-        >
-          <DropdownMenuRadioItem value="all">All scenes</DropdownMenuRadioItem>
-          {scenes.map(scene => (
-            <DropdownMenuRadioItem key={scene.metro} value={scene.metro}>
-              <span className="min-w-0 flex-1 truncate">
-                {location(scene.city, scene.state)}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {scene.show_count} shows
-              </span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
 }
 
 function StatStrip({
@@ -578,6 +490,14 @@ export function ChartsPage({
     void setScene(next)
   }
 
+  // Choosing or clearing the scene moves the switcher between the page title
+  // and the controls row, which unmounts the trigger focus would return to.
+  const focusMovedSwitcherRef = useRef(false)
+  const changeSceneFromHeader = (next: string | null) => {
+    focusMovedSwitcherRef.current = (next === null) !== !selectedScene
+    changeScene(next)
+  }
+
   return (
     <div
       className={cn('space-y-6', isPending && 'opacity-75 transition-opacity')}
@@ -594,8 +514,9 @@ export function ChartsPage({
                   selectedScene={selectedScene}
                   isLoading={sceneList.isLoading}
                   isError={sceneList.isError && !selectedScene}
-                  onChange={changeScene}
+                  onChange={changeSceneFromHeader}
                   onRetry={() => void sceneList.refetch()}
+                  focusOnMountRef={focusMovedSwitcherRef}
                   treatment="masthead"
                 />
               ) : (
@@ -668,8 +589,9 @@ export function ChartsPage({
                 selectedScene={selectedScene}
                 isLoading={sceneList.isLoading}
                 isError={sceneList.isError && !selectedScene}
-                onChange={changeScene}
+                onChange={changeSceneFromHeader}
                 onRetry={() => void sceneList.refetch()}
+                focusOnMountRef={focusMovedSwitcherRef}
               />
             ) : null}
             {isAuthenticated &&

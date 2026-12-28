@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ChartsPage } from './ChartsPage'
 
@@ -661,7 +661,7 @@ describe('ChartsPage', () => {
     await user.click(
       screen.getByRole('button', { name: 'Chart scene: Phoenix' })
     )
-    await user.click(screen.getByRole('menuitemradio', { name: 'All scenes' }))
+    await user.click(screen.getByRole('option', { name: 'All scenes' }))
     expect(mockSetScene).toHaveBeenCalledWith('all')
   })
 
@@ -694,14 +694,32 @@ describe('ChartsPage', () => {
       screen.getByRole('button', { name: 'Chart scene: All scenes' })
     )
     expect(
-      screen.getByRole('menuitemradio', { name: /Phoenix, AZ/ })
+      screen.getByRole('option', { name: /Phoenix, AZ/ })
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('menuitemradio', { name: /Tucson, AZ/ })
+      screen.getByRole('option', { name: /Tucson, AZ/ })
     ).toBeInTheDocument()
 
-    await user.click(screen.getByRole('menuitemradio', { name: /Phoenix, AZ/ }))
+    await user.click(screen.getByRole('option', { name: /Phoenix, AZ/ }))
     expect(mockSetScene).toHaveBeenCalledWith('38060')
+  })
+
+  it('moves focus to the page title trigger when a scene is chosen', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<ChartsPage />)
+
+    await user.click(
+      screen.getByRole('button', { name: 'Chart scene: All scenes' })
+    )
+    await user.click(screen.getByRole('option', { name: /Phoenix, AZ/ }))
+    queryScene = '38060'
+    rerender(<ChartsPage />)
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Chart scene: Phoenix' })
+      ).toHaveFocus()
+    )
   })
 
   it('clears a selected scene through the All scenes option', async () => {
@@ -712,7 +730,7 @@ describe('ChartsPage', () => {
     await user.click(
       screen.getByRole('button', { name: 'Chart scene: Phoenix' })
     )
-    await user.click(screen.getByRole('menuitemradio', { name: 'All scenes' }))
+    await user.click(screen.getByRole('option', { name: 'All scenes' }))
     expect(mockSetScene).toHaveBeenCalledWith(null)
   })
 
