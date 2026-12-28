@@ -94,8 +94,8 @@ func (suite *ChartsServiceIntegrationTestSuite) TestGetFeaturedCollectionHistory
 	c3 := suite.createCollection(user.ID, "Run Three", "run-three")
 
 	// Give c3 two items so item_count enrichment is exercised.
-	suite.Require().NoError(suite.db.Create(&communitym.CollectionItem{CollectionID: c3.ID, EntityType: communitym.CollectionEntityArtist, EntityID: 1, AddedByUserID: user.ID}).Error)
-	suite.Require().NoError(suite.db.Create(&communitym.CollectionItem{CollectionID: c3.ID, EntityType: communitym.CollectionEntityArtist, EntityID: 2, AddedByUserID: user.ID}).Error)
+	suite.Require().NoError(suite.db.Create(&communitym.CollectionItem{CollectionID: c3.ID, EntityType: communitym.CollectionEntityArtist, EntityID: 1, AddedByUserID: &user.ID}).Error)
+	suite.Require().NoError(suite.db.Create(&communitym.CollectionItem{CollectionID: c3.ID, EntityType: communitym.CollectionEntityArtist, EntityID: 2, AddedByUserID: &user.ID}).Error)
 
 	now := time.Now().UTC()
 	suite.insertRun(c1.ID, now.Add(-100*time.Hour), featTimePtr(now.Add(-90*time.Hour)), true) // oldest, closed, estimated

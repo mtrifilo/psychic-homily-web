@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -37,15 +38,15 @@ func TestHasPublicName(t *testing.T) {
 	}{
 		{"nil user", nil, false},
 		{"zero id", &authm.User{}, false},
-		{"display name", &authm.User{ID: 1, DisplayName: strptr("Matt T")}, true},
-		{"username", &authm.User{ID: 1, Username: strptr("mtrifilo")}, true},
-		{"first name", &authm.User{ID: 1, FirstName: strptr("Jane")}, true},
+		{"display name", &authm.User{IsActive: true, ID: 1, DisplayName: strptr("Matt T")}, true},
+		{"username", &authm.User{IsActive: true, ID: 1, Username: strptr("mtrifilo")}, true},
+		{"first name", &authm.User{IsActive: true, ID: 1, FirstName: strptr("Jane")}, true},
 		// Last name alone is NOT a public name: the chain never renders it on
 		// its own, so treating it as one would promise a name the resolver
 		// cannot produce.
-		{"last name only", &authm.User{ID: 1, LastName: strptr("Doe")}, false},
-		{"email only", &authm.User{ID: 1, Email: strptr("asdf@example.com")}, false},
-		{"empty strings", &authm.User{ID: 1, DisplayName: strptr(""), Username: strptr(""), FirstName: strptr("")}, false},
+		{"last name only", &authm.User{IsActive: true, ID: 1, LastName: strptr("Doe")}, false},
+		{"email only", &authm.User{IsActive: true, ID: 1, Email: strptr("asdf@example.com")}, false},
+		{"empty strings", &authm.User{IsActive: true, ID: 1, DisplayName: strptr(""), Username: strptr(""), FirstName: strptr("")}, false},
 		// Whitespace is not a name. Untrimmed, each of these is a non-empty
 		// string that satisfies every `!= ""` gate above and every `name &&`
 		// guard on the frontend, producing a byline that reads "added Jul 12
@@ -57,10 +58,10 @@ func TestHasPublicName(t *testing.T) {
 		// writer of that column and now trims and refuses control characters.
 		// It stays as a resolver-level regression guard: this primitive must
 		// keep returning "no name" for such a value however it got stored.
-		{"space", &authm.User{ID: 1, FirstName: strptr(" ")}, false},
-		{"tab", &authm.User{ID: 1, FirstName: strptr("\t")}, false},
-		{"newline", &authm.User{ID: 1, DisplayName: strptr("\n")}, false},
-		{"padded name is still a name", &authm.User{ID: 1, FirstName: strptr("  Jane  ")}, true},
+		{"space", &authm.User{IsActive: true, ID: 1, FirstName: strptr(" ")}, false},
+		{"tab", &authm.User{IsActive: true, ID: 1, FirstName: strptr("\t")}, false},
+		{"newline", &authm.User{IsActive: true, ID: 1, DisplayName: strptr("\n")}, false},
+		{"padded name is still a name", &authm.User{IsActive: true, ID: 1, FirstName: strptr("  Jane  ")}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -78,9 +79,9 @@ func TestResolvePublicUserName_MatchesCanonicalChainOnPublicTiers(t *testing.T) 
 	// agree exactly — the narrowing is a cut at the bottom, not a different
 	// ordering. Asserted against ResolveUserName itself so the two cannot drift.
 	users := []*authm.User{
-		{ID: 1, DisplayName: strptr("Matt T"), Username: strptr("mtrifilo")},
-		{ID: 1, Username: strptr("mtrifilo"), FirstName: strptr("Matt")},
-		{ID: 1, FirstName: strptr("Jane"), LastName: strptr("Doe")},
+		{IsActive: true, ID: 1, DisplayName: strptr("Matt T"), Username: strptr("mtrifilo")},
+		{IsActive: true, ID: 1, Username: strptr("mtrifilo"), FirstName: strptr("Matt")},
+		{IsActive: true, ID: 1, FirstName: strptr("Jane"), LastName: strptr("Doe")},
 	}
 	for _, u := range users {
 		assert.Equal(t, ResolveUserName(u), ResolvePublicUserName(u))
@@ -88,7 +89,7 @@ func TestResolvePublicUserName_MatchesCanonicalChainOnPublicTiers(t *testing.T) 
 }
 
 func TestResolvePublicUserName_DropsEmailTier(t *testing.T) {
-	u := &authm.User{ID: 1, Email: strptr("asdf@example.com")}
+	u := &authm.User{IsActive: true, ID: 1, Email: strptr("asdf@example.com")}
 
 	assert.Equal(t, "asdf", ResolveUserName(u), "canonical chain still exposes the local part")
 	got := ResolvePublicUserName(u)
@@ -96,10 +97,43 @@ func TestResolvePublicUserName_DropsEmailTier(t *testing.T) {
 	assert.False(t, strings.Contains(got, "asdf"), "email local-part leaked: %q", got)
 }
 
+// A closed account is not named, linked or credited on any public surface, and
+// is again once it is reopened. Either field alone closes it.
+func TestPublicResolvers_ClosedAccount(t *testing.T) {
+	named := func() *authm.User {
+		return &authm.User{
+			IsActive: true, ID: 5,
+			DisplayName: strptr("Matt T"), Username: strptr("mtrifilo"),
+			FirstName: strptr("Matt"), Email: strptr("asdf@example.com"),
+		}
+	}
+	now := time.Now()
+	for name, closeAccount := range map[string]func(*authm.User){
+		"deactivated":  func(u *authm.User) { u.IsActive = false },
+		"soft deleted": func(u *authm.User) { u.IsActive = false; u.DeletedAt = &now },
+		"deleted_at":   func(u *authm.User) { u.DeletedAt = &now },
+	} {
+		t.Run(name, func(t *testing.T) {
+			u := named()
+			closeAccount(u)
+			assert.Equal(t, DeletedUserName, ResolvePublicUserName(u))
+			assert.Nil(t, ResolveUserUsername(u))
+			assert.Nil(t, ContributorProfileLink(u))
+			assert.Equal(t, PublicContributorCredit{}, ResolvePublicContributorCredit(u))
+			assert.Equal(t, "Matt T", ResolveUserName(u), "admin views still tell people apart")
+
+			u.IsActive, u.DeletedAt = true, nil
+			assert.Equal(t, "Matt T", ResolvePublicUserName(u))
+			assert.Equal(t, "mtrifilo", *ResolveUserUsername(u))
+			assert.True(t, ResolvePublicContributorCredit(u).Renderable())
+		})
+	}
+}
+
 func TestResolvePublicUserName_NilAndNameless(t *testing.T) {
-	assert.Equal(t, AnonymousUserName, ResolvePublicUserName(nil))
-	assert.Equal(t, AnonymousUserName, ResolvePublicUserName(&authm.User{}))
-	assert.Equal(t, AnonymousUserName, ResolvePublicUserName(&authm.User{ID: 7}))
+	assert.Equal(t, DeletedUserName, ResolvePublicUserName(nil))
+	assert.Equal(t, DeletedUserName, ResolvePublicUserName(&authm.User{}))
+	assert.Equal(t, AnonymousUserName, ResolvePublicUserName(&authm.User{IsActive: true, ID: 7}))
 }
 
 // ---------------------------------------------------------------------------
@@ -108,6 +142,7 @@ func TestResolvePublicUserName_NilAndNameless(t *testing.T) {
 
 func TestResolvePublicContributorCredit_CreditsAPublicContributor(t *testing.T) {
 	credit := ResolvePublicContributorCredit(&authm.User{
+		IsActive:    true,
 		ID:          5,
 		DisplayName: strptr("Matt T"),
 		Username:    strptr("mtrifilo"),
@@ -123,6 +158,7 @@ func TestResolvePublicContributorCredit_CreditsAPublicContributor(t *testing.T) 
 
 func TestResolvePublicContributorCredit_HiddenContributionsSuppressesEverything(t *testing.T) {
 	credit := ResolvePublicContributorCredit(&authm.User{
+		IsActive:        true,
 		ID:              5,
 		DisplayName:     strptr("Matt T"),
 		Username:        strptr("mtrifilo"),
@@ -147,6 +183,7 @@ func TestResolvePublicContributorCredit_HiddenContributionsSuppressesEverything(
 // as prior approval.
 func TestResolvePublicContributorCredit_CountOnlyStillCredits(t *testing.T) {
 	credit := ResolvePublicContributorCredit(&authm.User{
+		IsActive:        true,
 		ID:              5,
 		Username:        strptr("mtrifilo"),
 		PrivacySettings: privacyWithContributions(t, contracts.PrivacyCountOnly),
@@ -158,8 +195,9 @@ func TestResolvePublicContributorCredit_CountOnlyStillCredits(t *testing.T) {
 
 func TestResolvePublicContributorCredit_EmailOnlyContributorIsUncredited(t *testing.T) {
 	credit := ResolvePublicContributorCredit(&authm.User{
-		ID:    5,
-		Email: strptr("asdf@example.com"),
+		IsActive: true,
+		ID:       5,
+		Email:    strptr("asdf@example.com"),
 	})
 
 	assert.False(t, credit.Renderable())
@@ -169,7 +207,7 @@ func TestResolvePublicContributorCredit_EmailOnlyContributorIsUncredited(t *test
 // The terminal of the canonical chain is swallowed too: "added Jul 12 by
 // Anonymous" asserts a person where the honest rendering is no byline at all.
 func TestResolvePublicContributorCredit_NamelessContributorIsUncredited(t *testing.T) {
-	credit := ResolvePublicContributorCredit(&authm.User{ID: 5})
+	credit := ResolvePublicContributorCredit(&authm.User{IsActive: true, ID: 5})
 
 	assert.False(t, credit.Renderable())
 	assert.NotEqual(t, AnonymousUserName, credit.Name)
@@ -178,6 +216,7 @@ func TestResolvePublicContributorCredit_NamelessContributorIsUncredited(t *testi
 
 func TestResolvePublicContributorCredit_PrivateProfileKeepsNameDropsLink(t *testing.T) {
 	credit := ResolvePublicContributorCredit(&authm.User{
+		IsActive:          true,
 		ID:                5,
 		Username:          strptr("mtrifilo"),
 		ProfileVisibility: "private",
@@ -212,6 +251,7 @@ func TestResolvePublicContributorCredit_MalformedPrivacyFallsBackToDefaults(t *t
 	} {
 		t.Run(name, func(t *testing.T) {
 			credit := ResolvePublicContributorCredit(&authm.User{
+				IsActive:        true,
 				ID:              5,
 				Username:        strptr("mtrifilo"),
 				PrivacySettings: settings,
@@ -243,14 +283,14 @@ func TestResolvePublicContributorCredit_WhitespaceNameIsNotAName(t *testing.T) {
 		"mixed":   " \t\n ",
 	} {
 		t.Run(name, func(t *testing.T) {
-			credit := ResolvePublicContributorCredit(&authm.User{ID: 5, DisplayName: strptr(value)})
+			credit := ResolvePublicContributorCredit(&authm.User{IsActive: true, ID: 5, DisplayName: strptr(value)})
 			assert.False(t, credit.Renderable(), "whitespace is not a name")
 			assert.Equal(t, "", credit.Name)
 		})
 	}
 
 	t.Run("padded name is trimmed", func(t *testing.T) {
-		credit := ResolvePublicContributorCredit(&authm.User{ID: 5, DisplayName: strptr("  Matt T  ")})
+		credit := ResolvePublicContributorCredit(&authm.User{IsActive: true, ID: 5, DisplayName: strptr("  Matt T  ")})
 		assert.True(t, credit.Renderable())
 		assert.Equal(t, "Matt T", credit.Name)
 	})
@@ -270,15 +310,15 @@ func TestResolvePublicContributorCredit_NilAndZeroUser(t *testing.T) {
 // unmasking tier that reaches for ResolveUserUsername directly has something to
 // fail against.
 func TestContributorProfileLink(t *testing.T) {
-	linked := ContributorProfileLink(&authm.User{ID: 1, Username: strptr("mtrifilo")})
+	linked := ContributorProfileLink(&authm.User{IsActive: true, ID: 1, Username: strptr("mtrifilo")})
 	require.NotNil(t, linked)
 	assert.Equal(t, "mtrifilo", *linked)
 
 	assert.Nil(t, ContributorProfileLink(nil))
-	assert.Nil(t, ContributorProfileLink(&authm.User{ID: 1}), "no username, no link")
-	assert.Nil(t, ContributorProfileLink(&authm.User{ID: 1, Username: strptr("")}), "empty username is unset")
+	assert.Nil(t, ContributorProfileLink(&authm.User{IsActive: true, ID: 1}), "no username, no link")
+	assert.Nil(t, ContributorProfileLink(&authm.User{IsActive: true, ID: 1, Username: strptr("")}), "empty username is unset")
 	assert.Nil(t,
-		ContributorProfileLink(&authm.User{ID: 1, Username: strptr("mtrifilo"), ProfileVisibility: "private"}),
+		ContributorProfileLink(&authm.User{IsActive: true, ID: 1, Username: strptr("mtrifilo"), ProfileVisibility: "private"}),
 		"a private profile 404s, so the link would be dead")
 }
 
@@ -293,13 +333,13 @@ func TestPublicChainIsCanonicalChainMinusEmailTier(t *testing.T) {
 		name string
 		user *authm.User
 	}{
-		{"display name", &authm.User{ID: 1, DisplayName: strptr("Matt T"), Username: strptr("mtrifilo"), Email: strptr("m@example.com")}},
-		{"username", &authm.User{ID: 1, Username: strptr("mtrifilo"), FirstName: strptr("Matt"), Email: strptr("m@example.com")}},
-		{"first name", &authm.User{ID: 1, FirstName: strptr("Jane"), Email: strptr("j@example.com")}},
-		{"first and last", &authm.User{ID: 1, FirstName: strptr("Jane"), LastName: strptr("Doe"), Email: strptr("j@example.com")}},
-		{"blank tiers fall through", &authm.User{ID: 1, DisplayName: strptr(""), Username: strptr(""), FirstName: strptr("Jane")}},
-		{"email only", &authm.User{ID: 1, Email: strptr("asdf@example.com")}},
-		{"nothing at all", &authm.User{ID: 1}},
+		{"display name", &authm.User{IsActive: true, ID: 1, DisplayName: strptr("Matt T"), Username: strptr("mtrifilo"), Email: strptr("m@example.com")}},
+		{"username", &authm.User{IsActive: true, ID: 1, Username: strptr("mtrifilo"), FirstName: strptr("Matt"), Email: strptr("m@example.com")}},
+		{"first name", &authm.User{IsActive: true, ID: 1, FirstName: strptr("Jane"), Email: strptr("j@example.com")}},
+		{"first and last", &authm.User{IsActive: true, ID: 1, FirstName: strptr("Jane"), LastName: strptr("Doe"), Email: strptr("j@example.com")}},
+		{"blank tiers fall through", &authm.User{IsActive: true, ID: 1, DisplayName: strptr(""), Username: strptr(""), FirstName: strptr("Jane")}},
+		{"email only", &authm.User{IsActive: true, ID: 1, Email: strptr("asdf@example.com")}},
+		{"nothing at all", &authm.User{IsActive: true, ID: 1}},
 		{"zero id", &authm.User{}},
 		{"nil", nil},
 	}
@@ -315,7 +355,11 @@ func TestPublicChainIsCanonicalChainMinusEmailTier(t *testing.T) {
 				assert.NotEqual(t, AnonymousUserName, public)
 				return
 			}
-			assert.Equal(t, AnonymousUserName, public,
+			terminal := AnonymousUserName
+			if tc.user == nil || tc.user.ID == 0 {
+				terminal = DeletedUserName
+			}
+			assert.Equal(t, terminal, public,
 				"a user with no public tier must not reach the canonical chain's answer")
 			if tc.user != nil && tc.user.Email != nil && *tc.user.Email != "" && tc.user.ID != 0 {
 				assert.NotEqual(t, canonical, public,
@@ -323,4 +367,25 @@ func TestPublicChainIsCanonicalChainMinusEmailTier(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ---------------------------------------------------------------------------
+// PublicUserID
+// ---------------------------------------------------------------------------
+
+func TestPublicUserID(t *testing.T) {
+	now := time.Now()
+	assert.Nil(t, PublicUserID(nil))
+	assert.Nil(t, PublicUserID(&authm.User{IsActive: true}), "not loaded")
+	assert.Nil(t, PublicUserID(&authm.User{ID: 4}), "deactivated")
+	assert.Nil(t, PublicUserID(&authm.User{ID: 4, IsActive: true, DeletedAt: &now}), "deleted")
+	if id := PublicUserID(&authm.User{ID: 4, IsActive: true}); assert.NotNil(t, id) {
+		assert.Equal(t, uint(4), *id)
+	}
+}
+
+// Ids that need no lookup make none: a nil handle would panic.
+func TestBatchPublicUserIDs_NoStoredIDs(t *testing.T) {
+	assert.Empty(t, BatchPublicUserIDs(nil, nil))
+	assert.Empty(t, BatchPublicUserIDs(nil, []uint{0, 0}))
 }

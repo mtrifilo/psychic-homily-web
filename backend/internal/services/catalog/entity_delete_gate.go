@@ -182,12 +182,12 @@ func tablesWithOtherUsersEngagement(
 		// planner stop at the first matching row.
 		//
 		// IS DISTINCT FROM rather than <>, and the difference is the whole
-		// fail-closed posture in one operator. Every recorded actor column is NOT
-		// NULL today, so the two are equivalent right now. If one ever becomes
-		// nullable, `col <> $1` evaluates to NULL for that row, EXISTS says false,
-		// and the gate reports an artist as inert while holding a row it cannot
-		// attribute to anybody. IS DISTINCT FROM counts it instead, which is the
-		// direction that refuses rather than destroys.
+		// fail-closed posture in one operator. added_by_user_id on entity_tags and
+		// collection_items is NULL once the person deletes their account. For such a row `col <> $1`
+		// evaluates to NULL, EXISTS says false, and the gate reports an artist as
+		// inert while holding a contribution it cannot attribute to anybody.
+		// IS DISTINCT FROM counts it instead, which is the direction that refuses
+		// rather than destroys.
 		//
 		// #nosec G201 -- table and both column names come from the hardcoded
 		// inventory and the hardcoded map above, never from caller input; the

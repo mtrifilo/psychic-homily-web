@@ -63,7 +63,7 @@ func (suite *SceneServiceIntegrationTestSuite) addItems(
 			EntityType:    entityType,
 			EntityID:      id,
 			Position:      i,
-			AddedByUserID: addedBy,
+			AddedByUserID: &addedBy,
 		}).Error)
 	}
 }

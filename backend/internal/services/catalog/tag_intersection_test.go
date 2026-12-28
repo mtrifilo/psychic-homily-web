@@ -82,7 +82,7 @@ func (s *TagIntersectionIntegrationTestSuite) tag(entityType string, entityID ui
 	t, ok := s.tags[slug]
 	s.Require().Truef(ok, "unseeded tag %q", slug)
 	s.Require().NoError(s.db.Create(&catalogm.EntityTag{
-		TagID: t.ID, EntityType: entityType, EntityID: entityID, AddedByUserID: s.user.ID,
+		TagID: t.ID, EntityType: entityType, EntityID: entityID, AddedByUserID: &s.user.ID,
 	}).Error)
 }
 

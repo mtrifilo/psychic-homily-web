@@ -239,7 +239,7 @@ func (s *ArtistDeleteRefsSuite) seedArtistPendingEdit(artistID, userID uint) {
 	edit := &adminm.PendingEntityEdit{
 		EntityType:   adminm.PendingEditEntityArtist,
 		EntityID:     artistID,
-		SubmittedBy:  userID,
+		SubmittedBy:  &userID,
 		FieldChanges: &changes,
 		Summary:      "name fix",
 		Status:       adminm.PendingEditStatusPending,

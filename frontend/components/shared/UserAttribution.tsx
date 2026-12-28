@@ -10,7 +10,8 @@ export interface UserAttributionProps {
    *
    * - AUTHORED-CONTENT surfaces (comments, collections, the request board)
    *   resolve through `shared.ResolvePublicUserName`, which is never empty and
-   *   bottoms out at "Anonymous". Their author slot has to say something, so
+   *   bottoms out at "Anonymous", or at "[deleted]" with no username for a
+   *   closed or deleted account. Their author slot has to say something, so
    *   {@link fallback} is a real terminal for them.
    * - CONTRIBUTION bylines (the show submitter credit, revision attribution)
    *   resolve through `shared.ResolvePublicContributorCredit`, which returns

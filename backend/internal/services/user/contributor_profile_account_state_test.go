@@ -65,15 +65,15 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestPercentileRankin
 	tag := &catalogm.Tag{Name: "cohort tag", Slug: "cohort-tag", Category: catalogm.TagCategoryGenre}
 	suite.Require().NoError(suite.db.Create(tag).Error)
 	suite.Require().NoError(suite.db.Create(&catalogm.EntityTag{
-		TagID: tag.ID, EntityType: "show", EntityID: show.ID, AddedByUserID: subject.ID,
+		TagID: tag.ID, EntityType: "show", EntityID: show.ID, AddedByUserID: &subject.ID,
 	}).Error)
 	changes := json.RawMessage(`[{"field":"name","old_value":"Old","new_value":"New"}]`)
 	suite.Require().NoError(suite.db.Create(&adminm.PendingEntityEdit{
-		EntityType: "artist", EntityID: 1, SubmittedBy: subject.ID, FieldChanges: &changes,
+		EntityType: "artist", EntityID: 1, SubmittedBy: &subject.ID, FieldChanges: &changes,
 		Summary: "Cohort edit", Status: adminm.PendingEditStatusApproved,
 	}).Error)
 	suite.Require().NoError(suite.db.Create(&communitym.Request{
-		Title: "Cohort request", EntityType: "artist", RequesterID: live[1].ID,
+		Title: "Cohort request", EntityType: "artist", RequesterID: &live[1].ID,
 		FulfillerID: &subject.ID, Status: communitym.RequestStatusFulfilled,
 	}).Error)
 

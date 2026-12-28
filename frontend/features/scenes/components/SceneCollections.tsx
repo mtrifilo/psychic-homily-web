@@ -23,10 +23,9 @@ import type { SceneCollectionSummary, SceneDetail } from '../types'
  * touch it. The clause therefore dates the collection's own record, which is
  * what it says, and is not a claim about curation activity.
  *
- * `collection_items.added_by_user_id` is NOT NULL, so a collection with any
- * member has at least one contributor and the wire should never carry a zero.
- * The clause drops at zero anyway: `Built by 0` is a claim about who assembled
- * the collection that would be false however it arrived.
+ * The count is of open accounts, so it is zero when everyone who added an item
+ * closed theirs. The clause drops at zero: `Built by 0` is a claim about who
+ * assembled the collection, and it would be false.
  */
 function collectionMeta(collection: SceneCollectionSummary): string {
   const clauses: string[] = []

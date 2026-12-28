@@ -42,7 +42,8 @@ export interface Request {
   requested_entity_slug?: string | null
   requested_entity_name?: string | null
   status: string
-  requester_id: number
+  /** Null when the requester's account is closed or deleted. */
+  requester_id: number | null
   requester_name: string
   /**
    * PSY-619: requester's username when set, null otherwise. Pass to

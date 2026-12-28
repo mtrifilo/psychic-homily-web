@@ -1346,3 +1346,27 @@ func TestArtistRelationshipServiceIntegration(t *testing.T) {
 	}
 	suite.Run(t, new(ArtistRelationshipServiceIntegrationTestSuite))
 }
+
+func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestRecalculateScore_CountsAConcurrentVote() {
+	src, tgt := catalogm.CanonicalOrder(suite.createArtist("race-a"), suite.createArtist("race-b"))
+	suite.Require().NoError(suite.db.Create(&catalogm.ArtistRelationship{
+		SourceArtistID: src, TargetArtistID: tgt, RelationshipType: catalogm.RelationshipTypeSimilar,
+	}).Error)
+	vote := func() func(tx *gorm.DB) error {
+		voter := suite.createUser("race-voter")
+		return func(tx *gorm.DB) error {
+			return tx.Create(&catalogm.ArtistRelationshipVote{
+				SourceArtistID: src, TargetArtistID: tgt, RelationshipType: catalogm.RelationshipTypeSimilar,
+				UserID: voter.ID, Direction: 1,
+			}).Error
+		}
+	}
+
+	testutil.RecountAcrossTwoOpenVotes(suite.T(), suite.db, vote(), vote(), func(tx *gorm.DB) error {
+		return recalculateScore(tx, src, tgt, catalogm.RelationshipTypeSimilar)
+	})
+
+	rel, err := suite.svc.GetRelationship(src, tgt, catalogm.RelationshipTypeSimilar)
+	suite.Require().NoError(err)
+	suite.InDelta(rel.WilsonScore(2, 0), rel.Score, 1e-6)
+}

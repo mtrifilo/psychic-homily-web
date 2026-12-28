@@ -133,7 +133,7 @@ func (suite *ShowServiceIntegrationTestSuite) createTaggedArtist(name, slug stri
 		TagID:         tag.ID,
 		EntityType:    catalogm.TagEntityArtist,
 		EntityID:      artist.ID,
-		AddedByUserID: suite.createTestUser().ID,
+		AddedByUserID: &suite.createTestUser().ID,
 	}).Error)
 	return artist
 }

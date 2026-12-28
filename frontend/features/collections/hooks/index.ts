@@ -427,7 +427,7 @@ export interface BulkAddedItem {
   entity_name: string
   entity_slug: string
   position: number
-  added_by_user_id: number
+  added_by_user_id: number | null
   added_by_name: string
   notes: string | null
   created_at: string

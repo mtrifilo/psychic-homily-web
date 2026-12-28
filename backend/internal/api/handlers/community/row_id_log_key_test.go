@@ -16,6 +16,7 @@ import (
 	communitym "psychic-homily-backend/internal/models/community"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/testlog"
+	"psychic-homily-backend/internal/testutil"
 )
 
 // In a structured log line, request_id is the HTTP correlation id the request
@@ -128,7 +129,7 @@ func TestDataRequestLogKey_EntityRefResolveFailure(t *testing.T) {
 				EntityType:        "artist",
 				RequestedEntityID: &referenced,
 				Status:            communitym.RequestStatusPending,
-				RequesterID:       1,
+				RequesterID:       testutil.Ptr[uint](1),
 			}, nil
 		},
 		ResolveEntityRefFn: func(string, uint) (*contracts.EntityRef, error) {
