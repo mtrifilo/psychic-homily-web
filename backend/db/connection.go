@@ -140,7 +140,8 @@ func withJITOff(dsn string) string {
 // sets key, which is kept. It accepts both DSN forms pgx does: a postgres://
 // or postgresql:// URL, and keyword/value; key and value must need no quoting
 // or escaping in either form. pgx reads '#' in a URL as data, not as the start
-// of a fragment, so the setting always goes at the end.
+// of a fragment, so the setting always goes at the end; a '?' in the user or
+// password is data too, so the query is looked for after them.
 func withDefaultSetting(dsn, key, value string) string {
 	setting := key + "=" + value
 
@@ -152,7 +153,11 @@ func withDefaultSetting(dsn, key, value string) string {
 		return setting + " " + dsn
 	}
 
-	_, query, hasQuery := strings.Cut(dsn, "?")
+	_, afterUserinfo, _ := strings.Cut(dsn, "://")
+	if i := strings.IndexAny(afterUserinfo, "@/"); i >= 0 && afterUserinfo[i] == '@' {
+		afterUserinfo = afterUserinfo[i+1:]
+	}
+	_, query, hasQuery := strings.Cut(afterUserinfo, "?")
 	if values, _ := url.ParseQuery(query); values.Has(key) {
 		return dsn
 	}

@@ -117,6 +117,8 @@ func TestWithDefaultConnectTimeout(t *testing.T) {
 		{"postgresql scheme", "postgresql://u:p@db/app", "postgresql://u:p@db/app?connect_timeout=10", 10 * time.Second},
 		{"url with a hash in the password", "postgres://u:p#w@db/app", "postgres://u:p#w@db/app?connect_timeout=10", 10 * time.Second},
 		{"url with a hash in a query value", "postgres://u:p@db/app?application_name=a#b", "postgres://u:p@db/app?application_name=a#b&connect_timeout=10", 10 * time.Second},
+		{"url with a question mark in the password", "postgres://u:p?w@db/app", "postgres://u:p?w@db/app?connect_timeout=10", 10 * time.Second},
+		{"url with a question mark in the password and a query", "postgres://u:p?w@db/app?sslmode=disable", "postgres://u:p?w@db/app?sslmode=disable&connect_timeout=10", 10 * time.Second},
 		{"multi-host url", "postgres://u:p@a:5432,b:5432/app", "postgres://u:p@a:5432,b:5432/app?connect_timeout=10", 10 * time.Second},
 	}
 	for _, tc := range cases {
@@ -180,6 +182,8 @@ func TestWithJITOff(t *testing.T) {
 		{"postgresql scheme", "postgresql://u:p@db/app", "postgresql://u:p@db/app?jit=off", "off"},
 		{"url with a hash in the password", "postgres://u:p#w@db/app", "postgres://u:p#w@db/app?jit=off", "off"},
 		{"url with a hash in a query value", "postgres://u:p@db/app?application_name=a#b", "postgres://u:p@db/app?application_name=a#b&jit=off", "off"},
+		{"url with a question mark in the password", "postgres://u:p?w@db/app", "postgres://u:p?w@db/app?jit=off", "off"},
+		{"url with the key's text in the password", "postgres://u:p?jit=on@db/app", "postgres://u:p?jit=on@db/app?jit=off", "off"},
 		{"multi-host url", "postgres://u:p@a:5432,b:5432/app", "postgres://u:p@a:5432,b:5432/app?jit=off", "off"},
 	}
 	for _, tc := range cases {
