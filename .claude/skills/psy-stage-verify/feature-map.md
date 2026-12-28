@@ -2,7 +2,7 @@
 
 Generated from `frontend/stage-verify/features/*.json` by `cd frontend && bun stage-verify/cli.ts map`. Do not edit this page: change the entries and run `map` again (a unit test fails while the two differ). The manual is `SKILL.md` in this folder.
 
-18 features in 10 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
+19 features in 11 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
 
 Each step is written the way the driver reports it. `{seed.<key>}` is a value from the seed scenario's result line, filled in when the entry runs.
 
@@ -182,6 +182,62 @@ Notes: The section's city comes from the account's favourites, else its location
 **Covers** `frontend/components/layout/TopBar.tsx`, `frontend/features/home/components/HomeBarMark.tsx`, `frontend/features/home/hooks/useNameplatePreferences.ts`, `frontend/features/home/nameplatePreferences.ts`, `frontend/features/home/components/scrying-grid/**`
 
 Notes: Phones only: from sm the bar is as shipped and the nameplate carries the rig (home.nameplate-rig). The driver cannot see motion, so it checks what it can: signed in on / at 390 the bar's home link holds the mark, the link goes home, and no pause or play control shows anywhere on the page; a visitor's bar holds no mark. Checked by hand, headed (a headless run may have no WebGL2 and draws the Canvas 2D fallback): the arrival chase and its strike once per tab, then only the breath with no strike over a minute; a tap strikes where it lands and the page stays on home; leaving home and coming back, and a reload, play no second arrival; with motion off in Settings (the Home page motion card) the mark is still and a tap still strikes; under reduced motion the mark is still and a tap does not strike. It changes no account state. The account must have motion on for the hand checks of the breath; the driver's checks pass either way.
+
+## labels
+
+### A label's page: profile lines, roster opened in place, catalog
+
+`labels.label-page` · roles: visitor, user · seed: none · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /labels`
+2. `click role=link name~/^Matador Records/ nth=0`
+3. `expect url path=/labels/matador-records`
+4. `expect visible role=heading name="Matador Records"`
+
+**What is checked** (every role, theme and width)
+
+- `expect text of testId="label-identity-line" ~/\b\d{3} artists/`
+- `expect href of within(role=definition) role=link name="New York City" ~/^/scenes/[a-z-]+$/`
+- `expect text of role=definition has(role=link name="New York City") ~/New York City · London( ·|$)/`
+- `expect absent role=link name="London"`
+- `expect count of css="a[href*='/scenes/undefined']" = 0`
+- `screenshot top`
+- `expect count of within(role=table name="Roster") css="tbody tr" = 10`
+- `scroll role=button name~/^Show all \d+ artists/`
+- `screenshot roster-summary`
+- `click role=button name~/^Show all \d+ artists/`
+- `expect visible text~/^Showing 100 of \d{3} artists$/`
+- `expect count of within(role=table name="Roster") css="tbody tr" = 100`
+- `scroll text~/^Showing 100 of \d{3} artists$/`
+- `screenshot roster-open`
+- `goto /labels/dais-records`
+- `expect visible role=heading name="Dais Records"`
+- `expect count of within(role=table name="Catalog") css="tbody tr" = 10`
+- `expect href of role=link name~/^Show all \d+ releases/ ~/^/releases\?label_id=\d+$/`
+- `scroll role=link name~/^Show all \d+ releases/`
+- `screenshot catalog`
+
+**Transition `city-and-back`** (after reaching it; once, first theme, first width)
+
+1. `click within(role=definition) role=link name="New York City"`
+2. `expect url path~/^/scenes/[a-z-]+$/`
+3. `expect visible role=heading name~/New York City/`
+4. `back`
+5. `expect url path=/labels/matador-records`
+6. `expect visible role=heading name="Matador Records"`
+
+**Transition `roster-next-page`** (after reaching it; once, first theme, 390)
+
+1. `click role=button name~/^Show all \d+ artists/`
+2. `click role=button name~/Show next 100/`
+3. `expect visible text~/^Showing 200 of \d{3} artists$/`
+4. `expect count of within(role=table name="Roster") css="tbody tr" = 200`
+
+**Covers** `frontend/app/labels/**`, `frontend/features/labels/api.ts`, `frontend/features/labels/labelPage.ts`, `frontend/features/labels/types.ts`, `frontend/features/labels/hooks/useLabelPage.ts`, `frontend/features/labels/components/Label{Detail,Profile,Upcoming,Roster,Catalog}.tsx`, `frontend/features/labels/components/showAllLink.ts`, `backend/internal/api/handlers/catalog/label_profile.go`, `backend/internal/api/routes/labels.go`, `backend/internal/services/contracts/label_profile.go`
+
+Notes: Two catalogue labels on stage. Matador Records (271 artists, no releases) has linked cities and one without a scene page (London), so the line shows both kinds, and its roster takes three pages. Dais Records (921 releases) has the catalog. If London gets a scene page, or a stage restore changes the rosters, pick another label. Upcoming with shows is not checked: which label has any moves with the calendar. The Bandcamp player is not checked: Bandcamp challenges stage.
 
 ## library
 

@@ -3,10 +3,10 @@ import { join } from 'node:path'
 import { affectedEntries, type Affected } from './coverage'
 import { entryRoles, loadEntries, type Entry } from './entry'
 import { STOP_GRACE_MS } from './entryProcess'
-import { allPassed, describeWait, releaseTag, renderComment, type EntryOutcome, type RunRecord } from './postMergeComment'
+import { allPassed, describeBatch, describeWait, releaseTag, renderComment, type EntryOutcome, type RunRecord } from './postMergeComment'
 import { Redactor } from './redact'
 import { Refusal } from './refusal'
-import { filesOfMerge, hasCommit, headSha, isAncestor, mainLineSince, mergedPr, repoSlug, type MergedPr } from './repo'
+import { filesOfMerge, hasCommit, headSha, isAncestor, mainCommitCarrying, mainLineSince, mergedPr, repoSlug } from './repo'
 import { parseSeedResult, SEED_KEYS } from './seedValues'
 import { ShellError, type Shell } from './shell'
 import { stageServes, type StageWait } from './stageServes'
@@ -90,10 +90,11 @@ const ENTRY_STOP_GRACE_MS = STOP_GRACE_MS + 10_000
 const MAX_POLL_ERRORS = 5
 
 /**
- * Polls until stage serves the merge on each side the pull request changed,
- * or the wait runs out (null).
+ * Polls until stage serves the commit that brought the pull request to main,
+ * or a later one, on each side the pull request changed, or the wait runs out
+ * (null).
  */
-async function waitForStage(pr: MergedPr, repo: string, changed: readonly string[], o: PostMergeOptions, d: PostMergeDeps, say: Say): Promise<StageWait | null> {
+async function waitForStage(onMain: string, repo: string, changed: readonly string[], o: PostMergeOptions, d: PostMergeDeps, say: Say): Promise<StageWait | null> {
   const needBackend = changed.some(p => p.startsWith('backend/'))
   const needFrontend = changed.some(p => p.startsWith('frontend/'))
   const deadline = d.now().getTime() + o.waitMinutes * 60_000
@@ -103,7 +104,7 @@ async function waitForStage(pr: MergedPr, repo: string, changed: readonly string
     let seen: string
     try {
       const fetchProblem = fetchMain(d)
-      const candidates = mainLineSince(d.shell, pr.mergeSha, MAIN_REF, d.repoRoot)
+      const candidates = mainLineSince(d.shell, onMain, MAIN_REF, d.repoRoot)
       const wait = stageServes(d.shell, { repoRoot: d.repoRoot, backendDir: d.backendDir, repo, candidates, needBackend, needFrontend })
       seen = [describeWait(wait), fetchProblem].filter(Boolean).join('; ')
       errors = 0
@@ -260,9 +261,13 @@ export async function postMerge(o: PostMergeOptions, d: PostMergeDeps): Promise<
   }
 
   const repo = repoSlug(d.shell, d.repoRoot)
-  const served = await waitForStage(pr, repo, changed, o, d, say)
+  // Stage deploys main's own commits, never a merge inside a batch.
+  const carrier = mainCommitCarrying(d.shell, pr.mergeSha, MAIN_REF, d.repoRoot)
+  const batch = carrier.sha === pr.mergeSha ? null : carrier
+  if (batch) say(`reached main in ${describeBatch(batch)}; waiting for stage to serve that or a later commit`)
+  const served = await waitForStage(carrier.sha, repo, changed, o, d, say)
   if (!served) {
-    say(`stage did not serve ${pr.mergeSha.slice(0, 9)} within ${o.waitMinutes} minute(s); nothing was seeded or run`)
+    say(`stage did not serve ${carrier.sha.slice(0, 9)} within ${o.waitMinutes} minute(s); nothing was seeded or run`)
     return { exit: 2, comment: null }
   }
 
@@ -309,7 +314,7 @@ export async function postMerge(o: PostMergeOptions, d: PostMergeDeps): Promise<
     return { exit: 1, comment: null }
   }
 
-  const comment = renderComment({ pr, repo, date: d.now(), served, instance: o.instance, seeds, outcomes, uncovered: affected.uncovered })
+  const comment = renderComment({ pr, batch, repo, date: d.now(), served, instance: o.instance, seeds, outcomes, uncovered: affected.uncovered })
   writeFileSync(join(o.outDir, 'comment.md'), comment)
   const pass = allPassed(outcomes) && !affected.uncovered.length
   say(`${pass ? 'PASS' : allPassed(outcomes) ? 'PARTIAL' : 'FAIL'}: ${outcomes.filter(x => x.exit !== null).length} of ${outcomes.length} entr${outcomes.length === 1 ? 'y' : 'ies'} ran, ${affected.uncovered.length} user-facing path(s) unchecked; evidence in ${o.outDir}`)
