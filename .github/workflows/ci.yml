@@ -23,11 +23,28 @@ permissions:
 # nothing reads a run for a head that has moved (a fixup push or an
 # update-branch merge). A cancelled run closes as soon as its running jobs
 # stop, since no job-level `if:` here uses `always()` and no job waits for a
-# runner after the cancel; the newer run starts then. Every other run (each
-# push to main) gets a group of its own commit SHA, so main runs are never
-# cancelled and never queue behind each other.
+# runner after the cancel; the newer run starts then.
+#
+# Pushes to main share one group. A push never cancels the run in progress. At
+# most one run waits behind it, and a newer push replaces the waiting one
+# (GitHub's default `queue: single`). GitHub does not guarantee the order of two
+# pushes that arrive almost together.
+#
+# A replaced run ends as `cancelled` and none of its jobs runs a step: it is no
+# verdict on its commit, neither red nor green, and the newer run covers its
+# changes. `cancelled` alone does not prove that. A run in which a job hit its
+# `timeout-minutes` and nothing else failed also ends as `cancelled`, and that
+# one is red. A reader of main's runs must tell the two apart by whether any job
+# ran a step.
+#
+# A job that hangs holds back every later main run until its own
+# `timeout-minutes` ends it, so a job without one can block main for GitHub's
+# default of 6 hours.
+#
+# The attempt number keeps a re-run out of the shared group, where re-running an
+# older commit would replace the newest commit's waiting run.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_attempt == 1 && 'main' || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # CI runs on the runner image release and the Bun version the suite was last
@@ -48,6 +65,7 @@ jobs:
   migration-lint:
     name: Migration Lint
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -219,6 +237,7 @@ jobs:
   migration-reversibility:
     name: Migration Reversibility
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:18
@@ -442,6 +461,7 @@ jobs:
   backend-lint:
     name: Backend Lint
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -469,6 +489,7 @@ jobs:
   mocks-gen-check:
     name: Mocks Generator Drift
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -506,6 +527,7 @@ jobs:
   api-types-check:
     name: API Types Drift
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -567,6 +589,7 @@ jobs:
     name: Frontend Unit Shard ${{ matrix.shardIndex }}/${{ matrix.shardTotal }}
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     strategy:
       # One shard's failure must not cancel the others: a green sibling is how
       # you tell "this shard's tests broke" from "the whole suite is broken".
@@ -615,6 +638,7 @@ jobs:
   frontend-unit-tests:
     name: Frontend Unit Tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     needs: [frontend-unit-shards]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     # No checkout, no install, no API call, so no scope. Safe on a status
@@ -639,6 +663,7 @@ jobs:
   frontend-lint:
     name: Frontend Lint
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -661,6 +686,7 @@ jobs:
   frontend-typecheck:
     name: Frontend Typecheck
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -745,7 +771,8 @@ jobs:
     # Shard count chosen from the PSY-417 baseline (93s test phase,
     # 372s cumulative test-time) — 4 shards roughly quarters the test phase.
     # Changing the shard count also requires updating EXPECTED_SHARDS in the
-    # e2e-report job's env, which drives its blob-count guard.
+    # e2e-report job's env, which drives its blob-count guard, and
+    # PWTEST_SHARD_WEIGHTS on the test step below.
     strategy:
       fail-fast: false
       matrix:
@@ -821,6 +848,18 @@ jobs:
         run: bunx playwright test --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }}
         env:
           CI: true
+          # Shares of the test COUNT per shard, one number per shard. Playwright
+          # cuts one ordered list into consecutive parts, and the specs with
+          # their own browser flags (the Atlas ones and a few more, 2 to 3 times
+          # slower a test than the rest) sort to its end, so equal counts give
+          # the last shard about twice the work of each other one. The weights
+          # only move the cuts: each test is in exactly one shard, and a new
+          # spec needs no entry. To rebalance, compare this step's duration
+          # across the shards on a few main runs and move a point or two from
+          # the slowest to the fastest. Playwright does not document this
+          # variable: a wrong number of weights fails the run, and a version
+          # that dropped it would go back to equal counts.
+          PWTEST_SHARD_WEIGHTS: '31:35:21:13'
           # Pin the blob filename. Playwright's default name inserts a
           # command hash whenever any CLI filter is used (--grep, --project,
           # --only-changed, a positional path) and zero-pads the shard index
@@ -992,19 +1031,21 @@ jobs:
   notify-main-failure:
     name: Notify on main CI failure
     # `!cancelled()` (not `always()`): still runs when upstream `needs:`
-    # failed — the whole point — but a human cancelling the RUN no longer
-    # files a spurious issue. A job killed by its own `timeout-minutes` does
+    # failed — the whole point — but a cancelled RUN files no issue, whether
+    # a person cancelled it or a newer push to main replaced it while it
+    # waited. A job killed by its own `timeout-minutes` does
     # NOT set the RUN-level cancelled() flag this job-level `if:` reads, so
     # timeout-cancelled jobs still page via the `!= 'success'` clauses
     # (which also sidestep any assumption about how a 4-leg matrix
     # aggregates one cancelled shard). Every job that carries a
     # `timeout-minutes` of its own needs that form, because a cap kill
     # resolves to 'cancelled', not 'failure'. 'skipped' is not a reachable
-    # false positive for any of them: graph-layout-tests has neither
-    # `needs:` nor an `if:`, backend-tests and e2e-tests have no needs and share
-    # this job's push+main gate, and e2e-report skips only under the same
-    # `!cancelled()` guard this job carries, so the two skip together. Scoped to main-branch pushes.
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && (needs.migration-lint.result == 'failure' || needs.migration-reversibility.result == 'failure' || needs.backend-tests.result != 'success' || needs.graph-layout-tests.result != 'success' || needs.backend-lint.result == 'failure' || needs.mocks-gen-check.result == 'failure' || needs.api-types-check.result == 'failure' || needs.frontend-unit-tests.result == 'failure' || needs.frontend-lint.result == 'failure' || needs.frontend-typecheck.result == 'failure' || needs.cli-tests.result == 'failure' || needs.e2e-tests.result != 'success' || needs.e2e-report.result != 'success') }}
+    # false positive for any of them: backend-tests and e2e-tests have no needs
+    # and share this job's push+main gate; frontend-unit-tests and e2e-report
+    # skip only under the same `!cancelled()` guard this job carries, so they
+    # skip together with it; the rest have neither `needs:` nor an `if:`.
+    # Scoped to main-branch pushes.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && (needs.migration-lint.result != 'success' || needs.migration-reversibility.result != 'success' || needs.backend-tests.result != 'success' || needs.graph-layout-tests.result != 'success' || needs.backend-lint.result != 'success' || needs.mocks-gen-check.result != 'success' || needs.api-types-check.result != 'success' || needs.frontend-unit-tests.result != 'success' || needs.frontend-lint.result != 'success' || needs.frontend-typecheck.result != 'success' || needs.cli-tests.result != 'success' || needs.e2e-tests.result != 'success' || needs.e2e-report.result != 'success') }}
     needs:
       - migration-lint
       - migration-reversibility
@@ -1036,6 +1077,7 @@ jobs:
           RES_MIGRATION_REVERSIBILITY: ${{ needs.migration-reversibility.result }}
           RES_BACKEND_TESTS: ${{ needs.backend-tests.result }}
           RES_GRAPH_LAYOUT: ${{ needs.graph-layout-tests.result }}
+          RES_CLI_TESTS: ${{ needs.cli-tests.result }}
           RES_BACKEND_LINT: ${{ needs.backend-lint.result }}
           RES_MOCKS_GEN_CHECK: ${{ needs.mocks-gen-check.result }}
           RES_API_TYPES_CHECK: ${{ needs.api-types-check.result }}
@@ -1069,6 +1111,7 @@ jobs:
               'Migration Reversibility': process.env.RES_MIGRATION_REVERSIBILITY,
               'Backend Tests': process.env.RES_BACKEND_TESTS,
               'Graph Layout Tests': process.env.RES_GRAPH_LAYOUT,
+              'CLI Tests': process.env.RES_CLI_TESTS,
               'Backend Lint': process.env.RES_BACKEND_LINT,
               'Mocks Generator Drift': process.env.RES_MOCKS_GEN_CHECK,
               'API Types Drift': process.env.RES_API_TYPES_CHECK,
@@ -1112,6 +1155,8 @@ jobs:
               `**Run:** ${runUrl}`,
               `**Commit:** ${commitUrl}`,
               authorLine,
+              '',
+              'This run may cover more than one merge: a commit whose own run was replaced while it waited was first tested here. Check every commit since the last main run that tested one.',
               '',
               '---',
               '',

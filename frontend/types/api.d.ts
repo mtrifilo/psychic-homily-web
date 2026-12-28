@@ -5300,6 +5300,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/labels/{label_id}/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get labels by label ID profile */
+        get: operations["get-labels-by-label-id-profile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/labels/{label_id}/releases": {
         parameters: {
             query?: never;
@@ -12582,6 +12599,28 @@ export interface components {
             /** Format: int64 */
             upcoming_show_count: number;
         };
+        LabelBasedInCity: {
+            /**
+             * Format: int64
+             * @description Roster artists based in the city, or anywhere in its metro
+             * @example 12
+             */
+            artist_count: number;
+            /** @example Phoenix */
+            city: string;
+            /** @description Another city in the list has the same name, in any spelling, so this one needs its state printed if it has one */
+            shares_name: boolean;
+            /**
+             * @description Scene slug, the /scenes/{slug} path segment. Absent when the city has no scene page.
+             * @example phoenix-az
+             */
+            slug?: string;
+            /**
+             * @description US state code. Absent for a city outside the US or with no state stored.
+             * @example AZ
+             */
+            state?: string;
+        };
         LabelDetailResponse: {
             /** Format: int64 */
             artist_count: number;
@@ -12604,6 +12643,23 @@ export interface components {
             status: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        LabelHeardOnStation: {
+            /**
+             * Format: int64
+             * @description Plays of the label on this station
+             * @example 41
+             */
+            play_count: number;
+            /** Format: int64 */
+            station_id: number;
+            /** @example KEXP */
+            station_name: string;
+            /**
+             * @description The /radio/{station_slug} path segment
+             * @example kexp
+             */
+            station_slug: string;
         };
         LabelListResponse: {
             /** Format: int64 */
@@ -12630,6 +12686,22 @@ export interface components {
             website: string | null;
             youtube: string | null;
         };
+        LabelMate: {
+            /** Format: int64 */
+            id: number;
+            /** @example Sub Pop */
+            name: string;
+            /**
+             * Format: int64
+             * @description Artists on both rosters
+             * @example 3
+             */
+            shared_artist_count: number;
+            /** @description The first 2 shared artists, A to Z */
+            shared_artist_names: string[] | null;
+            /** @example sub-pop */
+            slug: string;
+        };
         LabelPlayerArtist: {
             bandcamp_embed_url: string;
             /** Format: int64 */
@@ -12637,6 +12709,22 @@ export interface components {
             name: string;
             next_show?: components["schemas"]["LabelArtistNextShow"];
             slug: string;
+        };
+        LabelProfile: {
+            /** @description Home cities of the roster with at least 2 roster artists, most artists first, at most 3. A US metro counts as its principal city. Two cities can share a name when their states differ; at most one of them has no state. */
+            based_in: components["schemas"]["LabelBasedInCity"][] | null;
+            /** @description Radio stations with at least 2 plays of the label, most plays first, at most 3 */
+            heard_on: components["schemas"]["LabelHeardOnStation"][] | null;
+            /**
+             * Format: int64
+             * @description How many labels share at least 2 roster artists with this one, including any past the label_mates cap
+             * @example 7
+             */
+            label_mate_total: number;
+            /** @description Other labels sharing at least 2 roster artists with this one, most shared first, at most 100 */
+            label_mates: components["schemas"]["LabelMate"][] | null;
+            /** @description Genre tags carried by at least 2 roster artists, most artists first, at most 5. Empty when the label has a genre tag of its own: its own tags replace these. */
+            sound: components["schemas"]["LabelSoundTag"][] | null;
         };
         LabelReleaseResponse: {
             artists: components["schemas"]["ReleaseListArtist"][] | null;
@@ -12660,6 +12748,23 @@ export interface components {
              * @description Size of the set the rows are drawn from
              */
             total: number;
+        };
+        LabelSoundTag: {
+            /**
+             * Format: int64
+             * @description Roster artists carrying the tag
+             * @example 9
+             */
+            artist_count: number;
+            /** @example post-punk */
+            name: string;
+            /**
+             * @description The /tags/{slug} path segment
+             * @example post-punk
+             */
+            slug: string;
+            /** Format: int64 */
+            tag_id: number;
         };
         LeaderboardEntryResponse: {
             avatar_url?: string;
@@ -30430,6 +30535,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GetLabelRosterResponseBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-labels-by-label-id-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description Label ID or slug
+                 * @example sub-pop
+                 */
+                label_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelProfile"];
                 };
             };
             /** @description Error */

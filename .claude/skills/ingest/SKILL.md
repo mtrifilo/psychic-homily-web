@@ -29,7 +29,7 @@ cd /Users/mtrifilo/dev/psychic-homily-web/cli && bun run src/entry.ts config sho
 cd /Users/mtrifilo/dev/psychic-homily-web/cli && bun run src/entry.ts status
 ```
 
-If not configured: `go run ./cmd/gen-api-token --make-admin` in `backend/`, then `ph init --url … --token phk_…`.
+`status` exits 1 unless the API answers and accepts the token; don't start until it exits 0. If not configured: `go run ./cmd/gen-api-token --make-admin` in `backend/`, then `ph init --url … --token phk_…`.
 
 ## Workflow router
 
@@ -69,6 +69,7 @@ roster ingest → link enrichment → release-pass → artist tag rollup
 ## Shared rules (all workflows)
 
 1. **Dry-run → explicit user OK → `--confirm`** — never skip confirmation on bulk writes.
+   **Exit 1 means some items failed, not that nothing happened.** `submit` and `batch` report each invalid or failed item, still preview or write the others, and exit 1, in a dry run too. Fix or drop the reported items, then run those again. An item that already exists is not a failure.
 2. **Social URLs must be full on-platform URLs** — bare `@handles` are rejected. Bluesky does **not** go on `twitter` (422).
 3. **Verify via detail endpoints** — list/roster projections omit `social`/`bandcamp`/`bandcamp_embed_url` (and release list omits `external_links`); use `GET /artists/{id}` and `GET /releases/{id}`, not `GET /labels/{id}/artists`, for link + embed checks.
 4. **Artist-skip QA scan** on large rosters/calendars — map SKIPs to proposed names; pre-create distinct artists via `POST /admin/artists` (not `ph submit artist`) to beat 0.6 fuzzy false-matches.

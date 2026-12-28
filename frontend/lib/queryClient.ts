@@ -388,6 +388,12 @@ export const queryKeys = {
     passwordResetCheck: (token: string) => ['auth', 'password-reset-check', token] as const,
   },
 
+  // Where this browser's request comes from (`/api/geo`). One visitor per
+  // browser, so the key has no viewer dimension.
+  geo: {
+    visitor: ['geo', 'visitor'] as const,
+  },
+
   // Show queries (defined in features/shows/api.ts)
   shows: showQueryKeys,
 

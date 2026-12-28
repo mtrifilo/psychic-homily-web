@@ -96,9 +96,9 @@ export default function PendingShowsPage() {
     })
   }, [])
 
-  const selectAll = useCallback(() => {
+  const selectAll = () => {
     setSelectedIds(new Set(filteredShows.map(s => s.id)))
-  }, [filteredShows])
+  }
 
   const selectNone = useCallback(() => {
     setSelectedIds(new Set())
