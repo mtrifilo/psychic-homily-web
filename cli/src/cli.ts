@@ -34,6 +34,8 @@ import {
   MAX_FETCH_CONFIG_BYTES,
 } from "./commands/sources";
 import { runSourcesRun, type RunOptions } from "./commands/sources-run";
+import { runVenueRefresh } from "./commands/venue-refresh";
+import { runVenueApply } from "./commands/venue-apply";
 import {
   runRadioArtistCandidates,
   runRadioLabelCandidates,
@@ -370,6 +372,34 @@ showCmd
   .action(async (showId: string, state: string, opts: { confirm?: boolean }) => {
     const env = await resolveEnvOrExit(program.opts().env);
     await runShowTicketLink(showId, state, env, !!opts.confirm);
+  });
+
+// ─── ph venue ────────────────────────────────────────────────────────────────
+
+const venueCmd = program
+  .command("venue")
+  .description("Bring a registered venue's stored shows up to date with its calendar");
+
+venueCmd
+  .command("refresh <venue-id...>")
+  .description(
+    "Compare venues' calendars with their stored shows and write files to review: a batch file of new shows, " +
+      "a changes file for stored shows, and a report. Writes nothing to the site",
+  )
+  .requiredOption("--out <dir>", "Folder for the files; a venue's older files there are replaced")
+  .option("--decisions <file>", "JSON file with your answers to the questions in an earlier report")
+  .action(async (venueIds: string[], opts: { out: string; decisions?: string }) => {
+    const env = await resolveEnvOrExit(program.opts().env);
+    await runVenueRefresh(venueIds, env, opts);
+  });
+
+venueCmd
+  .command("apply <changes-file>")
+  .description("Add acts and correct or fill times on stored shows, from a reviewed changes file")
+  .option("--confirm", "Execute changes (default is dry-run)")
+  .action(async (file: string, opts: { confirm?: boolean }) => {
+    const env = await resolveEnvOrExit(program.opts().env);
+    await runVenueApply(file, env, !!opts.confirm);
   });
 
 // ─── ph radio ────────────────────────────────────────────────────────────────
