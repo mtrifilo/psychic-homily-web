@@ -771,7 +771,8 @@ jobs:
     # Shard count chosen from the PSY-417 baseline (93s test phase,
     # 372s cumulative test-time) — 4 shards roughly quarters the test phase.
     # Changing the shard count also requires updating EXPECTED_SHARDS in the
-    # e2e-report job's env, which drives its blob-count guard.
+    # e2e-report job's env, which drives its blob-count guard, and
+    # PWTEST_SHARD_WEIGHTS on the test step below.
     strategy:
       fail-fast: false
       matrix:
@@ -847,6 +848,18 @@ jobs:
         run: bunx playwright test --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }}
         env:
           CI: true
+          # Shares of the test COUNT per shard, one number per shard. Playwright
+          # cuts one ordered list into consecutive parts, and the specs with
+          # their own browser flags (the Atlas ones and a few more, 2 to 3 times
+          # slower a test than the rest) sort to its end, so equal counts give
+          # the last shard about twice the work of each other one. The weights
+          # only move the cuts: each test is in exactly one shard, and a new
+          # spec needs no entry. To rebalance, compare this step's duration
+          # across the shards on a few main runs and move a point or two from
+          # the slowest to the fastest. Playwright does not document this
+          # variable: a wrong number of weights fails the run, and a version
+          # that dropped it would go back to equal counts.
+          PWTEST_SHARD_WEIGHTS: '31:35:21:13'
           # Pin the blob filename. Playwright's default name inserts a
           # command hash whenever any CLI filter is used (--grep, --project,
           # --only-changed, a positional path) and zero-pads the shard index
