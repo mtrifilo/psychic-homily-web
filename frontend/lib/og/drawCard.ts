@@ -16,14 +16,23 @@ import type { OgFont } from './brand'
  * works in WebAssembly memory, which is outside it.
  */
 
-/** From the call to the finished image: waiting, thread start and drawing. */
-export const DRAW_LIMIT_MS = 2000
+/**
+ * From the call to the finished image: waiting, thread start and drawing.
+ *
+ * Measured on Vercel, where a draw takes about six times as long as on a laptop:
+ * a flyer takes 0.6 to 0.9 s alone and up to 1.9 s when several are asked for
+ * at once. Too low a limit costs good shows their flyer for `SLOW_CARD_SECONDS`.
+ */
+export const DRAW_LIMIT_MS = 4000
 
 /** Threads at once in one server process. */
 const MAX_THREADS = 2
 
-/** How long a draw may wait for a thread, out of `DRAW_LIMIT_MS`. */
-const WAIT_LIMIT_MS = 500
+/**
+ * How long a draw may wait for a thread, out of `DRAW_LIMIT_MS`. Longer than
+ * one ordinary draw, or a third card asked for at the same time never gets one.
+ */
+const WAIT_LIMIT_MS = 1500
 
 /**
  * How long a card that hit the limit is not tried again.
