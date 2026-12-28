@@ -93,9 +93,9 @@ describe("submitVenues", () => {
         name: "Test Venue",
         city: "Phoenix",
         state: "AZ",
-        instagram: "@testvenue",
+        instagram: "https://instagram.com/testvenue",
         facebook: "https://facebook.com/testvenue",
-        twitter: "@testvenue",
+        twitter: "https://twitter.com/testvenue",
         youtube: "https://youtube.com/testvenue",
         spotify: "https://open.spotify.com/testvenue",
         soundcloud: "https://soundcloud.com/testvenue",
@@ -115,9 +115,9 @@ describe("submitVenues", () => {
       name: "Test Venue",
       city: "Phoenix",
       state: "AZ",
-      instagram: "@testvenue",
+      instagram: "https://instagram.com/testvenue",
       facebook: "https://facebook.com/testvenue",
-      twitter: "@testvenue",
+      twitter: "https://twitter.com/testvenue",
       youtube: "https://youtube.com/testvenue",
       spotify: "https://open.spotify.com/testvenue",
       soundcloud: "https://soundcloud.com/testvenue",
@@ -229,7 +229,7 @@ describe("submitVenues", () => {
         city: "Phoenix",
         state: "AZ",
         website: "https://crescentphx.com", // already set (different value) → not sent
-        instagram: "@crescentphx", // new → sent
+        instagram: "https://instagram.com/crescentphx", // new → sent
       },
     ];
 
@@ -239,7 +239,7 @@ describe("submitVenues", () => {
     expect(putMock).toHaveBeenCalledTimes(1);
     // Only new_info is sent: instagram is new; website is already_set (read from
     // the nested `social` object — PSY-1171) so it is excluded.
-    expect(putMock).toHaveBeenCalledWith("/venues/42", { instagram: "@crescentphx" });
+    expect(putMock).toHaveBeenCalledWith("/venues/42", { instagram: "https://instagram.com/crescentphx" });
   });
 
   test("single venue update — a fresh social link is enriched via PUT under its canonical key (PSY-1171)", async () => {
@@ -272,14 +272,14 @@ describe("submitVenues", () => {
     });
 
     const venues = [
-      { name: "Crescent Ballroom", city: "Phoenix", state: "AZ", instagram: "@crescentphx" },
+      { name: "Crescent Ballroom", city: "Phoenix", state: "AZ", instagram: "https://instagram.com/crescentphx" },
     ];
 
     const result = await submitVenues(client, venues, true);
 
     expect(result.updates).toBe(1);
     expect(putMock).toHaveBeenCalledTimes(1);
-    expect(putMock).toHaveBeenCalledWith("/venues/42", { instagram: "@crescentphx" });
+    expect(putMock).toHaveBeenCalledWith("/venues/42", { instagram: "https://instagram.com/crescentphx" });
   });
 
   test("single venue skip — exact duplicate, no new info", async () => {

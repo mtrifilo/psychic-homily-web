@@ -258,6 +258,8 @@ export interface ShowPlan {
    * --allow-far-future: the payload then carries the API's override.
    */
   allowFarFuture?: boolean;
+  /** The first venue has no state and is not created yet, so no zone is known for the show. */
+  zonePending?: boolean;
   /** Other shows at the same room on another date with this ticket URL. */
   ticketReuse?: TicketURLReuse[];
   /** Why the ticket URL check could not be completed, when it could not. */
@@ -272,6 +274,8 @@ export interface SubmitShowsOptions {
    * whose input also carries "allow_far_future_date": true.
    */
   allowFarFuture?: boolean;
+  /** Venues a confirmed run creates before its shows; they answer no lookup in a dry run. */
+  plannedVenues?: { name: string; city: string }[];
   /** The instant the bound is measured from; tests pin it. */
   now?: Date;
 }
@@ -536,9 +540,9 @@ export function buildShowPayload(plan: ShowPlan): Record<string, unknown> {
   };
 
   if (plan.input.title) payload.title = plan.input.title;
-  // `!== undefined`, not truthiness: zero is a price the site prints as "Free".
-  if (plan.input.price !== undefined) payload.price = plan.input.price;
-  if (plan.input.door_price !== undefined) {
+  // Absence, not truthiness: zero is a price the site prints as "Free".
+  if (plan.input.price != null) payload.price = plan.input.price;
+  if (plan.input.door_price != null) {
     payload.door_price = plan.input.door_price;
   }
   if (times.doorsAt !== undefined) payload.doors_at = times.doorsAt;
@@ -777,6 +781,33 @@ async function planShow(client: APIClient, show: ShowInput): Promise<ShowPlan> {
   };
 }
 
+/**
+ * Refuse a show that would create a venue with no state. The API needs one to
+ * create a venue from a show, and such a venue's country has no field there.
+ * A planned venue passes; its zone is known only once it is created.
+ */
+function refuseStatelessNewVenues(plans: ShowPlan[], planned: { name: string; city: string }[]): void {
+  const isPlanned = (venue: ResolvedVenue) =>
+    planned.some((p) => similarityScore(p.name, venue.name) >= 0.7 && placeKey(p.city) === placeKey(venue.city));
+  for (const plan of plans) {
+    if (!plan.valid) continue;
+    const errors = plan.venues.flatMap((venue, index) =>
+      venue.status === "new" && !venue.state && !isPlanned(venue)
+        ? [
+            `venues[${index}].state: "${quoteLineValue(venue.name)}" is not in the catalogue, and a show cannot create a venue with an empty state. ` +
+              "Add it as a venue item with its country, before the show or in the same batch file. If that item matched another venue, create this one on the site first",
+          ]
+        : [],
+    );
+    if (errors.length === 0) {
+      plan.zonePending = plan.venues[0].status === "new" && !plan.venues[0].state;
+      continue;
+    }
+    plan.valid = false;
+    plan.errors = errors;
+  }
+}
+
 /** Main entry point: validate, resolve, preview, and optionally submit shows. */
 export async function submitShows(
   client: APIClient,
@@ -816,6 +847,8 @@ export async function submitShows(
       });
     }
   }
+
+  refuseStatelessNewVenues(plans, options.plannedVenues ?? []);
 
   // 2a. The far-future bound refuses here, in the plan, before any write; the
   // ticket URL check only flags.
@@ -1048,10 +1081,8 @@ async function applyVenueAddressFills(
  * test is the part that drifts: rendering everything as whole dollars turns
  * $12.50 into `$12` and a fifty-cent door into `$0`.
  *
- * Anything that is not a finite number prints VERBATIM. The batch schema types
- * both price fields as number-or-string and nothing coerces them, so the
- * preview's job is to show the value that is about to be sent -- which the API
- * will reject -- rather than to throw and take the rest of the run with it.
+ * Anything that is not a finite number prints VERBATIM rather than throwing;
+ * validation refuses such a price before it is previewed.
  */
 function formatAmount(amount: number): string {
   if (typeof amount !== "number" || !Number.isFinite(amount)) {
@@ -1070,7 +1101,7 @@ function formatAmount(amount: number): string {
  * duplicated number from the one reader who can still fix it before it is
  * written.
  *
- * Zero is a price, not silence, which is why the guards test `!== undefined`.
+ * Zero is a price, not silence, which is why the guards test for absence.
  * Neither half is ever inferred from the other.
  */
 export function showPriceLine(input: {
@@ -1078,8 +1109,8 @@ export function showPriceLine(input: {
   door_price?: number;
 }): string | null {
   const parts: string[] = [];
-  if (input.price !== undefined) parts.push(formatAmount(input.price));
-  if (input.door_price !== undefined) {
+  if (input.price != null) parts.push(formatAmount(input.price));
+  if (input.door_price != null) {
     parts.push(`${formatAmount(input.door_price)} door`);
   }
   return parts.length > 0 ? parts.join(" / ") : null;
@@ -1154,6 +1185,10 @@ export function describeShowTimeRefusal(refusal: ShowTimesRefusal): string {
   }
 }
 
+function placeLine(place: { city: string; state: string }): string {
+  return [place.city, place.state].filter(Boolean).join(", ");
+}
+
 function displayPreview(plans: ShowPlan[], resolvedTags?: ResolvedTag[][]): void {
   for (let i = 0; i < plans.length; i++) {
     const plan = plans[i];
@@ -1167,7 +1202,7 @@ function displayPreview(plans: ShowPlan[], resolvedTags?: ResolvedTag[][]): void
       continue;
     }
 
-    const label = plan.input.title || `${plan.input.event_date} in ${plan.input.city}, ${plan.input.state}`;
+    const label = plan.input.title || `${plan.input.event_date} in ${placeLine(plan.input)}`;
     const dupTag = plan.duplicate?.isDuplicate
       ? ` ${green(`DUPLICATE (ID: ${plan.duplicate.existingShowId})`)}`
       : "";
@@ -1192,9 +1227,11 @@ function displayPreview(plans: ShowPlan[], resolvedTags?: ResolvedTag[][]): void
     display.kv("Date", quoteSourceValue(String(plan.input.event_date)));
     display.kv(
       "Anchored",
-      `${quoteSourceValue(String(payload.event_date))} ${gray(`(${previewZone}, ${zoneSource})`)}`
+      plan.zonePending
+        ? "in the venue's timezone, which is set when the venue is created; doors and music times too"
+        : `${quoteSourceValue(String(payload.event_date))} ${gray(`(${previewZone}, ${zoneSource})`)}`
     );
-    display.kv("Location", `${plan.input.city}, ${plan.input.state}`);
+    display.kv("Location", placeLine(plan.input));
 
     // The stated wall clock next to the instant it becomes, for the same reason
     // the Anchored line prints both: the zone is what decides, and a wrong one
@@ -1226,6 +1263,7 @@ function displayPreview(plans: ShowPlan[], resolvedTags?: ResolvedTag[][]): void
       );
     }
     for (const refusal of times.refusals) {
+      if (plan.zonePending && refusal.reason === "no-timezone") continue;
       display.warn(describeShowTimeRefusal(refusal));
     }
     // event_date only yields to music_at when it states no time of its own, so

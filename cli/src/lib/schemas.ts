@@ -1,5 +1,64 @@
 import type { EntityType } from "./types";
 import { isValidSetType, SET_TYPE_VOCABULARY_CSV } from "./setType";
+import { readEventDate } from "./showTimes";
+
+/**
+ * The most characters `state` holds on shows, venues and artists: the columns
+ * are VARCHAR(10) (backend/db/migrations/000001_create_initial_schema.up.sql).
+ * Labels and festivals have wider columns.
+ */
+export const STATE_MAX_LENGTH = 10;
+
+/** Prices the API accepts: MinShowPrice and MaxShowPrice in backend/internal/services/contracts/catalog.go. */
+export const MIN_SHOW_PRICE = 0;
+export const MAX_SHOW_PRICE = 10000;
+
+/** maxShowArtists and maxShowVenues in backend/internal/api/handlers/catalog/show.go. */
+export const MAX_SHOW_ARTISTS = 50;
+export const MAX_SHOW_VENUES = 10;
+
+/** A plain number counts characters; where the API's handler counts UTF-8 bytes, so does the limit. */
+type TextLimit = number | { bytes: number };
+
+const SOCIAL_LIMITS = {
+  instagram: 255,
+  facebook: 255,
+  twitter: 255,
+  youtube: 255,
+  spotify: 255,
+  soundcloud: 255,
+  bandcamp: 255,
+  website: 255,
+};
+
+/**
+ * The longest text the API or its column accepts, per field, from the create
+ * bodies in backend/internal/api/handlers/catalog (artist.go, venue.go,
+ * show.go). Tests compare them with that code.
+ */
+export const ARTIST_LIMITS = {
+  name: 255,
+  city: 100,
+  state: STATE_MAX_LENGTH,
+  country: 100,
+  description: { bytes: 5000 },
+  ...SOCIAL_LIMITS,
+};
+export const VENUE_LIMITS = { ...ARTIST_LIMITS, address: 500, zipcode: 20 };
+export const SHOW_LIMITS = {
+  title: { bytes: 255 },
+  city: 255,
+  state: STATE_MAX_LENGTH,
+  age_requirement: { bytes: 50 },
+  description: { bytes: 5000 },
+  ticket_url: { bytes: 500 },
+};
+export const SHOW_ARTIST_LIMITS = { name: { bytes: 255 } };
+export const SHOW_VENUE_LIMITS = { name: { bytes: 255 }, city: 255, state: STATE_MAX_LENGTH, address: 500 };
+
+const STATE_RULE =
+  'state holds a short region code (AZ, NSW, ON), or "" for a place outside the US that has none; ' +
+  "a country name goes in the venue's or artist's country";
 
 export interface ValidationError {
   field: string;
@@ -54,6 +113,60 @@ function checkNamedList(
   });
 }
 
+/** The entries of a list that are objects, with their index; the others are reported elsewhere. */
+function listOfObjects(list: unknown): [number, Record<string, unknown>][] {
+  if (!Array.isArray(list)) return [];
+  return [...list.entries()].filter(([, entry]) => entry && typeof entry === "object");
+}
+
+/** Refuse text the API would: a value that is not text, or one over its limit. */
+function checkTextLimits(
+  data: Record<string, unknown>,
+  limits: Record<string, TextLimit>,
+  errors: ValidationError[],
+  prefix = "",
+): void {
+  for (const [name, limit] of Object.entries(limits)) {
+    const value = data[name];
+    if (value === undefined || value === null) continue;
+    const field = prefix + name;
+    if (typeof value !== "string") {
+      errors.push({ field, message: `must be text, got ${JSON.stringify(value)}` });
+      continue;
+    }
+    const [length, max, unit] =
+      typeof limit === "number"
+        ? [[...value].length, limit, "characters"]
+        : [Buffer.byteLength(value), limit.bytes, "bytes"];
+    if (length <= max) continue;
+    const shown = value.length > 60 ? `${value.slice(0, 60)}...` : value;
+    const rule = name === "state" ? `. ${STATE_RULE}` : "";
+    errors.push({ field, message: `"${shown}" is ${length} ${unit}, the limit is ${max}${rule}` });
+  }
+}
+
+/** The API refuses a social link without its scheme, such as a bare "@handle". */
+function checkSocialLinks(data: Record<string, unknown>, errors: ValidationError[]): void {
+  for (const field of Object.keys(SOCIAL_LIMITS)) {
+    const value = data[field];
+    if (typeof value !== "string" || value === "" || /^https?:\/\//i.test(value)) continue;
+    errors.push({ field, message: `"${value.slice(0, 60)}" must be a full URL (http:// or https://)` });
+  }
+}
+
+/**
+ * `state` has to be stated, and "" states that the place has no region code.
+ * A missing key says nothing, so it is refused.
+ */
+function requireState(data: Record<string, unknown>, errors: ValidationError[], prefix = ""): void {
+  const { state } = data;
+  if (state === "" || isNonEmptyString(state)) return;
+  if (state !== undefined && state !== null && typeof state !== "string") return; // checkTextLimits reports it
+  errors.push({ field: `${prefix}state`, message: `state is required. ${STATE_RULE}` });
+}
+
+const US_COUNTRY = /^(us|usa|u\.s\.(a\.)?|(the )?united states( of america)?)$/i;
+
 /** Each entry of a list of artists must be a name or an object with one, never blank. */
 function checkArtistNames(list: unknown[], errors: ValidationError[], message: string): void {
   list.forEach((entry, index) => {
@@ -78,11 +191,13 @@ export function validateArtist(data: unknown): ValidationResult {
   const d = data as Record<string, unknown>;
   checkTags(d, errors);
   requireField(d, "name", errors);
+  checkTextLimits(d, ARTIST_LIMITS, errors);
+  checkSocialLinks(d, errors);
 
   return { valid: errors.length === 0, errors };
 }
 
-/** Validate venue data. Required: name, city, state. */
+/** Validate venue data. Required: name, city, state; a venue with an empty state needs its non-US country. */
 export function validateVenue(data: unknown): ValidationResult {
   const errors: ValidationError[] = [];
 
@@ -94,7 +209,12 @@ export function validateVenue(data: unknown): ValidationResult {
   checkTags(d, errors);
   requireField(d, "name", errors);
   requireField(d, "city", errors);
-  requireField(d, "state", errors);
+  requireState(d, errors);
+  if (d.state === "" && (!isNonEmptyString(d.country) || US_COUNTRY.test(d.country.trim()))) {
+    errors.push({ field: "state", message: `state is empty and country names no place outside the US. ${STATE_RULE}` });
+  }
+  checkTextLimits(d, VENUE_LIMITS, errors);
+  checkSocialLinks(d, errors);
 
   return { valid: errors.length === 0, errors };
 }
@@ -110,8 +230,23 @@ export function validateShow(data: unknown): ValidationResult {
   const d = data as Record<string, unknown>;
   checkTags(d, errors);
   requireField(d, "event_date", errors);
+  // The zone does not decide whether a date can be read.
+  if (isNonEmptyString(d.event_date) && readEventDate(d.event_date, "UTC") === null) {
+    errors.push({ field: "event_date", message: `"${d.event_date.slice(0, 60)}" is not a date; use YYYY-MM-DD` });
+  }
   requireField(d, "city", errors);
-  requireField(d, "state", errors);
+  requireState(d, errors);
+  checkTextLimits(d, SHOW_LIMITS, errors);
+  for (const field of ["price", "door_price"]) {
+    const price = d[field];
+    if (price === undefined || price === null) continue;
+    if (typeof price !== "number" || !(price >= MIN_SHOW_PRICE && price <= MAX_SHOW_PRICE)) {
+      errors.push({
+        field,
+        message: `must be a number from ${MIN_SHOW_PRICE} to ${MAX_SHOW_PRICE}, got ${JSON.stringify(price)}; leave it out when the source states none`,
+      });
+    }
+  }
 
   if (!isNonEmptyArray(d.artists)) {
     errors.push({ field: "artists", message: "At least one artist is required" });
@@ -122,6 +257,19 @@ export function validateShow(data: unknown): ValidationResult {
   }
   checkNamedList(d, "artists", errors, { bareNames: false });
   checkNamedList(d, "venues", errors, { bareNames: false });
+  for (const [field, max] of [["artists", MAX_SHOW_ARTISTS], ["venues", MAX_SHOW_VENUES]] as const) {
+    const list = d[field];
+    if (Array.isArray(list) && list.length > max) {
+      errors.push({ field, message: `${list.length} ${field}, the limit is ${max}` });
+    }
+  }
+  for (const [index, act] of listOfObjects(d.artists)) checkTextLimits(act, SHOW_ARTIST_LIMITS, errors, `artists[${index}].`);
+  for (const [index, venue] of listOfObjects(d.venues)) {
+    const prefix = `venues[${index}].`;
+    if (!isNonEmptyString(venue.city)) errors.push({ field: `${prefix}city`, message: "city is required" });
+    requireState(venue, errors, prefix);
+    checkTextLimits(venue, SHOW_VENUE_LIMITS, errors, prefix);
+  }
 
   // Optional ticket_url validation
   if (d.ticket_url !== undefined && d.ticket_url !== null && d.ticket_url !== "") {

@@ -211,7 +211,7 @@ export async function submitVenues(
   for (let planIdx = 0; planIdx < plans.length; planIdx++) {
     const { venue, index, dupResult } = plans[planIdx];
     const venueName = String(venue.name);
-    const venueLocation = `${venue.city}, ${venue.state}`;
+    const venueLocation = [venue.city, venue.state || venue.country].filter(Boolean).join(", ");
 
     if (dupResult.action === "create") {
       display.info(`#${index + 1} CREATE: ${venueName} (${venueLocation})`);
