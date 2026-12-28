@@ -96,6 +96,18 @@ bun run src/entry.ts festival unlink-artist viva-phx-2026 "Two Day Act" --day 20
 bun run src/entry.ts festival unlink-artist viva-phx-2026 "Jane Doe" --confirm
 ```
 
+### Venue calendar refresh
+
+```bash
+# Compare registered venues' calendars with their stored shows; writes files to review, never to the site
+bun run src/entry.ts venue refresh 34 131 --out /tmp/refresh
+
+# Add acts and correct or fill times from a reviewed file (dry run without --confirm)
+bun run src/entry.ts venue apply /tmp/refresh/34.changes.json --confirm
+```
+
+The whole flow, with the decisions file, is in `.claude/skills/ingest/references/catalog-refresh.md`.
+
 ### Verbose debugging
 
 ```bash
@@ -195,6 +207,7 @@ A dry run refuses these for artists, venues and shows, as the API would: text ov
 - `event_date` accepts `YYYY-MM-DD`, anchored at 20:00 in the venue's timezone unless `music_at` states a time, which anchors it instead
 - `doors_at` / `music_at` are the venue-LOCAL wall clock the source printed (`"7:30PM"`, `"19:00"`), not instants. They are stored only when the source states a readable music time, only when a timezone is known for the venue, and never as a pair whose music time precedes its doors. The dry run names every stated time it is not storing
 - Artists and venues are resolved by name search — existing entities use their ID, new ones are created automatically
+- **Settled acts**: an artist entry may carry `id` (the stored artist, whose name must match) or `"new": true` (no similar name is this act). Either one turns off the closest-name match for that act.
 
 ### Release
 ```json

@@ -24,6 +24,10 @@ describe("field readers", () => {
     expect(cleanHtmlText(" A &nbsp; B ")).toBe("A B");
   });
 
+  test("decodeEntities reads accented letters in the case they are written in", () => {
+    expect(decodeEntities("JOS&Eacute; Jos&eacute; &Agrave;&yuml;&szlig;")).toBe("JOS\u00c9 Jos\u00e9 \u00c0\u00ff\u00df");
+  });
+
   test("splitLocalDateTime splits the day from the clock, and TBD has no day", () => {
     expect(splitLocalDateTime("2026-12-21T19:30:00")).toEqual({ day: "2026-12-21", clock: "7:30 PM" });
     expect(splitLocalDateTime("2027-01-23 13:00:00")).toEqual({ day: "2027-01-23", clock: "1:00 PM" });

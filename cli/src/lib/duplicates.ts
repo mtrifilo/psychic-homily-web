@@ -835,6 +835,13 @@ export function showDedupWindow(
 }
 
 /**
+ * The name score from which two acts make two shows of one night and room the
+ * same show. `ph venue refresh` reads it too, to keep out of its batch file any
+ * show the check below would take for a stored one.
+ */
+export const SAME_SHOW_ACT_SCORE = 0.7;
+
+/**
  * Check if a show is a duplicate by searching for existing shows on the same
  * date with the same venue and at least one overlapping artist.
  *
@@ -914,7 +921,7 @@ export async function checkShowDuplicate(
 
     const artistIdOverlap = resolvedArtistIds.some((aid) => showArtistIds.includes(aid));
     const artistNameOverlap = resolvedArtistNames.some((name) =>
-      showArtistNames.some((existingName) => similarityScore(name, existingName) >= 0.7),
+      showArtistNames.some((existingName) => similarityScore(name, existingName) >= SAME_SHOW_ACT_SCORE),
     );
 
     if (artistIdOverlap || artistNameOverlap) {
