@@ -183,6 +183,9 @@ index in the array free, so that index is its position.
 **An act that played several days is listed once per day**, each entry with its
 own `"day_date": "YYYY-MM-DD"`. Set `day_date` only when the source says which
 day; omit it otherwise. Never list an act both with and without a day.
+A day before `start_date` or after `end_date` is allowed, because it can be a
+pre-party: the CLI warns and saves it. Check the day against the source, and keep
+it when the source gives it.
 
 **Non-music people are text rows: listed by name, with no artist page and no
 link.** Comedians, visual artists, speakers and the like go in the festival's
@@ -207,8 +210,10 @@ link.** Comedians, visual artists, speakers and the like go in the festival's
   lineup lists the name twice.
 - Text rows are not in the festival's artist count, its graph, or the similar
   festivals.
-- Which row an entry that is not one person gets (a superjam, a film) is not
-  settled: ask before listing one.
+- **Superjams, talks and films are text rows too**, under the title the source
+  gives, with `act_kind` when the source states one. Musicians named as playing in
+  a superjam are not linked from it: give them an entry and an `artist` item only
+  when the source also lists them as acts of their own.
 
 **A cancellation needs a cited source and is never inferred.** Mark an act, a day
 or a whole edition only when a page says in words that it was cancelled, with that

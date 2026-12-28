@@ -12,6 +12,8 @@ import {
   getLineupOrderLine,
   formatFestivalDateRange,
   formatFestivalDates,
+  formatFestivalDaySpan,
+  isOutsideFestivalDates,
 } from './types'
 
 describe('status constants', () => {
@@ -135,6 +137,29 @@ describe('formatFestivalLocation', () => {
         state: 'AZ',
       })
     ).toBe('Hance Park · Phoenix, AZ')
+  })
+})
+
+describe('formatFestivalDaySpan', () => {
+  it.each([
+    ['2026-11-07', '2026-11-07', 'Nov 7'],
+    ['2026-11-07', '2026-11-08', 'Nov 7-8'],
+    ['2026-10-31', '2026-11-02', 'Oct 31 - Nov 2'],
+  ])('writes %s to %s as %s', (start, end, span) => {
+    expect(formatFestivalDaySpan(start, end)).toBe(span)
+  })
+})
+
+describe('isOutsideFestivalDates', () => {
+  const festival = { start_date: '2026-11-07', end_date: '2026-11-08' }
+  it.each([
+    ['2026-11-06', true],
+    ['2026-11-07', false],
+    ['2026-11-08', false],
+    ['2026-11-09', true],
+    ['2025-11-07', true],
+  ])('%s: %s', (day, outside) => {
+    expect(isOutsideFestivalDates(day, festival)).toBe(outside)
   })
 })
 

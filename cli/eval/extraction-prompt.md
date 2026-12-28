@@ -93,7 +93,9 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
      When no order is known, list them A to Z and set `"lineup_order": "unknown"`.
 5. **Dates**: festival `start_date`/`end_date` and show `event_date` are
    `YYYY-MM-DD`. Infer the year from the source. A date range like
-   "September 18-19-20" → `start_date` first day, `end_date` last day.
+   "September 18-19-20" → `start_date` first day, `end_date` last day. A lineup
+   act's `day_date` is the day the source gives, even when it is outside those
+   dates (a pre-party): never move it to fit.
 6. **Show times, LABELLED ONLY.** A show's `doors_at` / `music_at` are the
    venue-local wall clocks the source prints, copied as shown ("7:00 PM",
    "19:00"): not dates, not converted, never derived from each other, never
@@ -168,7 +170,8 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
     a full street address); label `founded_year` (e.g. "est. 1998" → `1998`);
     `description` (a short bio / about blurb ONLY if one is literally present —
     do not summarize, paraphrase, or invent).
-16. **Non-music people on a festival lineup are text only.** When the source
+16. **Non-music people, superjams, talks and films on a festival lineup are text
+    only.** When the source
     lists a person on the lineup as something other than a music act (a
     comedian, a visual artist, a speaker), for example under its own "Comedy"
     heading, put them in the festival's `artists` array in their place in the
@@ -177,6 +180,10 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
     (`"act_kind": "Comedy"`); omit `act_kind` when it states none. Mark an act
     `text_only` only when the source says it is not a music act, never from its
     name or from what you know about it.
+    - A superjam, a talk or a film the source lists goes in the same way, under
+      the title the source gives it. Musicians named as playing in a superjam
+      are not listed or emitted as `artist` items because of it, only when the
+      source also lists them as acts of their own.
 17. **Festival cancellations: only with a cited source, never inferred.** Mark an
     act, a day or a whole edition as cancelled ONLY when the source says in words
     that it was cancelled (or did not play, or did not take place) AND you were

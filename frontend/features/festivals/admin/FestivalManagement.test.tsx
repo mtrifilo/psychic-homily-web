@@ -664,6 +664,67 @@ describe('FestivalManagement', () => {
     })
   })
 
+  describe("lineup panel: a day outside the festival's dates", () => {
+    const HINT = "Outside the festival's dates (May 9-11). You can still save it."
+    const row = {
+      id: 901, artist_id: 9, artist_slug: 'phish', artist_name: 'Phish', text_only: false,
+      act_kind: null, billing_tier: 'not_stated', position: 0, day_date: null, stage: null,
+      set_time: null, venue_id: null,
+    }
+
+    async function openLineup() {
+      const user = userEvent.setup()
+      mockUseFestivals.mockReturnValue({
+        data: { festivals: [makeFestival()], count: 1 },
+        isLoading: false,
+        error: null,
+      })
+      mockUseFestival.mockReturnValue({ data: makeFestivalDetail(), isLoading: false })
+      mockUseFestivalLineup.mockReturnValue({ data: { artists: [row], count: 1 }, isLoading: false })
+      const view = renderWithProviders(<FestivalManagement />)
+      await user.click(screen.getByTitle('Manage lineup'))
+      return { user, container: view.container }
+    }
+
+    function expectHintOnlyOutside(place: HTMLElement) {
+      const day = place.querySelector('input[type="date"]') as HTMLInputElement
+      const hint = () => within(place).queryByText(HINT)
+      expect(hint()).not.toBeInTheDocument()
+      for (const [value, outside] of [
+        ['2025-05-08', true],
+        ['2025-05-09', false],
+        ['2025-05-12', true],
+        ['2025-05-11', false],
+        ['2025-05-08', true],
+        ['', false],
+        ['2025-05-12', true],
+      ] as const) {
+        fireEvent.change(day, { target: { value } })
+        expect(hint() !== null, value).toBe(outside)
+      }
+    }
+
+    it('is hinted at in the add form, and the act is still added', async () => {
+      searchArtists.current = [{ id: 12, name: 'Devo', city: null }]
+      const { user, container } = await openLineup()
+      expectHintOnlyOutside(container)
+
+      await user.type(screen.getByPlaceholderText('Search artists to add...'), 'Devo')
+      await user.click(screen.getByRole('button', { name: 'Devo' }))
+      expect(addEntry.mock.calls[0][0].data.day_date).toBe('2025-05-12')
+    })
+
+    it('is hinted at in the edit dialog, and still saved', async () => {
+      const { user } = await openLineup()
+      await user.click(screen.getByRole('button', { name: 'Edit lineup entry for Phish' }))
+      const dialog = screen.getByRole('dialog')
+      expectHintOnlyOutside(dialog)
+
+      await user.click(within(dialog).getByRole('button', { name: 'Save Changes' }))
+      expect(updateEntry.mock.calls[0][0].data.day_date).toBe('2025-05-12')
+    })
+  })
+
   it('navigates into the venue management panel', async () => {
     const user = userEvent.setup()
     mockUseFestivals.mockReturnValue({
