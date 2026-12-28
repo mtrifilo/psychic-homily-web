@@ -665,21 +665,21 @@ describe('FestivalManagement', () => {
   })
 
   describe("lineup panel: a day outside the festival's dates", () => {
-    const HINT = "Outside the festival's dates (May 9-11). You can still save it."
+    const HINT = "Outside the festival's dates (May 9–11, 2025). You can still save it."
     const row = {
       id: 901, artist_id: 9, artist_slug: 'phish', artist_name: 'Phish', text_only: false,
       act_kind: null, billing_tier: 'not_stated', position: 0, day_date: null, stage: null,
       set_time: null, venue_id: null,
     }
 
-    async function openLineup() {
+    async function openLineup(dates: Partial<FestivalDetail> = {}) {
       const user = userEvent.setup()
       mockUseFestivals.mockReturnValue({
         data: { festivals: [makeFestival()], count: 1 },
         isLoading: false,
         error: null,
       })
-      mockUseFestival.mockReturnValue({ data: makeFestivalDetail(), isLoading: false })
+      mockUseFestival.mockReturnValue({ data: makeFestivalDetail(dates), isLoading: false })
       mockUseFestivalLineup.mockReturnValue({ data: { artists: [row], count: 1 }, isLoading: false })
       const view = renderWithProviders(<FestivalManagement />)
       await user.click(screen.getByTitle('Manage lineup'))
@@ -712,6 +712,20 @@ describe('FestivalManagement', () => {
       await user.type(screen.getByPlaceholderText('Search artists to add...'), 'Devo')
       await user.click(screen.getByRole('button', { name: 'Devo' }))
       expect(addEntry.mock.calls[0][0].data.day_date).toBe('2025-05-12')
+    })
+
+    it('names dates in two months as the festival pages print them', async () => {
+      const { user, container } = await openLineup({ start_date: '2025-05-30', end_date: '2025-06-01' })
+      await user.click(screen.getByRole('button', { name: 'Edit lineup entry for Phish' }))
+      for (const place of [container, screen.getByRole('dialog')]) {
+        const day = place.querySelector('input[type="date"]') as HTMLInputElement
+        fireEvent.change(day, { target: { value: '2025-06-02' } })
+        expect(
+          within(place).getByText(
+            "Outside the festival's dates (May 30 – Jun 1, 2025). You can still save it."
+          )
+        ).toBeInTheDocument()
+      }
     })
 
     it('is hinted at in the edit dialog, and still saved', async () => {

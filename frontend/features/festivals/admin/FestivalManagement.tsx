@@ -67,7 +67,6 @@ import {
   getFestivalStatusVariant,
   formatFestivalLocation,
   formatFestivalDates,
-  formatFestivalDaySpan,
   isOutsideFestivalDates,
   BILLING_TIERS,
   BILLING_TIER_LABELS,
@@ -897,7 +896,7 @@ function OutsideDatesHint({
   return (
     <p className="text-xs text-muted-foreground">
       Outside the festival&apos;s dates (
-      {formatFestivalDaySpan(festival.start_date, festival.end_date)}). You can
+      {formatFestivalDates(festival.start_date, festival.end_date)}). You can
       still save it.
     </p>
   )

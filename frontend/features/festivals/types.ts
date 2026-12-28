@@ -296,26 +296,28 @@ export function isOutsideFestivalDates(
   return day < festival.start_date || day > festival.end_date
 }
 
-/** A festival's days without the year: "Nov 7-8". */
-export function formatFestivalDaySpan(startDate: string, endDate: string, dash = '-'): string {
-  const start = new Date(startDate + 'T00:00:00')
-  const end = new Date(endDate + 'T00:00:00')
-
-  const startMonth = start.toLocaleDateString('en-US', { month: 'short' })
-  const endMonth = end.toLocaleDateString('en-US', { month: 'short' })
-  const first = `${startMonth} ${start.getDate()}`
-
-  if (startDate === endDate) return first
-  if (startMonth === endMonth) return `${first}${dash}${end.getDate()}`
-  return `${first} ${dash} ${endMonth} ${end.getDate()}`
-}
-
 /**
  * Format festival date range for display
  */
 export function formatFestivalDateRange(startDate: string, endDate: string): string {
-  const year = new Date(startDate + 'T00:00:00').getFullYear()
-  return `${formatFestivalDaySpan(startDate, endDate, '–')}, ${year}`
+  const start = new Date(startDate + 'T00:00:00')
+  const end = new Date(endDate + 'T00:00:00')
+
+  const startMonth = start.toLocaleDateString('en-US', { month: 'short' })
+  const startDay = start.getDate()
+  const endMonth = end.toLocaleDateString('en-US', { month: 'short' })
+  const endDay = end.getDate()
+  const year = start.getFullYear()
+
+  if (startDate === endDate) {
+    return `${startMonth} ${startDay}, ${year}`
+  }
+
+  if (startMonth === endMonth) {
+    return `${startMonth} ${startDay}–${endDay}, ${year}`
+  }
+
+  return `${startMonth} ${startDay} – ${endMonth} ${endDay}, ${year}`
 }
 
 /** A festival day as a heading: "Friday, June 13". */
