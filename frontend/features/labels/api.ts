@@ -29,6 +29,8 @@ export const labelEndpoints = {
   /** The newest `limit` releases, by release date then year. */
   CATALOG_PAGE: (idOrSlug: string | number, limit: number, offset = 0) =>
     `${API_BASE_URL}/labels/${idOrSlug}/releases?${pageParams(limit, offset)}`,
+  /** Roster-derived sound, home metros and stations, and the label's mates. */
+  PROFILE: (idOrSlug: string | number) => `${API_BASE_URL}/labels/${idOrSlug}/profile`,
   /**
    * The roster's upcoming shows, split into Near (the given cities) and
    * Everywhere. Every page of one list must send the same `cities` and
@@ -83,4 +85,5 @@ export const labelQueryKeys = {
     ['labels', 'upcoming-summary', String(idOrSlug), cities] as const,
   upcomingExpanded: (idOrSlug: string | number, cities: string) =>
     ['labels', 'upcoming-expanded', String(idOrSlug), cities] as const,
+  profile: (idOrSlug: string | number) => ['labels', 'profile', String(idOrSlug)] as const,
 } as const

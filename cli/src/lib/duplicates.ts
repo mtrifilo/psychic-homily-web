@@ -22,6 +22,8 @@ export interface DuplicateCheckResult {
   existingId?: number;
   existingSlug?: string;
   existingName?: string;
+  /** Set for a release match that credits no artist, so only the title matched. */
+  creditsNoArtist?: boolean;
   fields: FieldComparison[];
   confidence: number;
 }
@@ -490,6 +492,7 @@ async function searchReleases(
       bandcamp_url?: string;
       spotify_url?: string;
       description?: string;
+      artists?: Array<{ name: string }>;
     }>;
   }>("/releases/search", { q: title });
 
@@ -498,6 +501,7 @@ async function searchReleases(
     name: r.title,
     slug: r.slug,
     title: r.title,
+    credits_no_artist: r.artists?.length === 0,
     release_type: r.release_type || "",
     release_year: r.release_year ? String(r.release_year) : "",
     release_date: r.release_date || "",
@@ -676,12 +680,14 @@ function findStoredEdition(
  * 3. Fuzzy-matches results against the proposed entity (a festival by its edition)
  * 4. If a match is found, compares all fields to classify the action
  *
- * Throws a LookupError when the search fails.
+ * `accept` limits which search results may match. Throws a LookupError when the
+ * search fails.
  */
 export async function checkDuplicate(
   client: APIClient,
   entityType: EntityType,
   proposed: Record<string, unknown>,
+  accept: (result: EntitySearchResult) => boolean = () => true,
 ): Promise<DuplicateCheckResult> {
   const noMatch: DuplicateCheckResult = {
     action: "create",
@@ -709,11 +715,12 @@ export async function checkDuplicate(
 
   const results = await lookup(`${entityType} "${name}"`, () => search(client, name));
 
-  const edition = entityType === "festival" ? findStoredEdition(proposed, results) : undefined;
+  const candidates = results.filter(accept);
+  const edition = entityType === "festival" ? findStoredEdition(proposed, candidates) : undefined;
   const best =
     entityType === "festival"
       ? edition && { entity: edition, confidence: 1 }
-      : findBestMatch(entityType, proposed, results);
+      : findBestMatch(entityType, proposed, candidates);
   if (!best) return noMatch;
 
   let fieldsToCompare = getFieldsForType(entityType);
@@ -743,6 +750,7 @@ export async function checkDuplicate(
     existingId: best.entity.id,
     existingSlug: best.entity.slug,
     existingName: best.entity.name,
+    creditsNoArtist: best.entity.credits_no_artist === true,
     fields,
     confidence: best.confidence,
   };
@@ -848,6 +856,13 @@ export function showDedupWindow(
 }
 
 /**
+ * The name score from which two acts make two shows of one night and room the
+ * same show. `ph venue refresh` reads it too, to keep out of its batch file any
+ * show the check below would take for a stored one.
+ */
+export const SAME_SHOW_ACT_SCORE = 0.7;
+
+/**
  * Check if a show is a duplicate by searching for existing shows on the same
  * date with the same venue and at least one overlapping artist.
  *
@@ -927,7 +942,7 @@ export async function checkShowDuplicate(
 
     const artistIdOverlap = resolvedArtistIds.some((aid) => showArtistIds.includes(aid));
     const artistNameOverlap = resolvedArtistNames.some((name) =>
-      showArtistNames.some((existingName) => similarityScore(name, existingName) >= 0.7),
+      showArtistNames.some((existingName) => similarityScore(name, existingName) >= SAME_SHOW_ACT_SCORE),
     );
 
     if (artistIdOverlap || artistNameOverlap) {

@@ -121,6 +121,18 @@ bun run src/entry.ts festival uncancel viva-phx-2026 --status confirmed --confir
 
 `cancel` on something already marked replaces its source.
 
+### Venue calendar refresh
+
+```bash
+# Compare registered venues' calendars with their stored shows; writes files to review, never to the site
+bun run src/entry.ts venue refresh 34 131 --out /tmp/refresh
+
+# Add acts and correct or fill times from a reviewed file (dry run without --confirm)
+bun run src/entry.ts venue apply /tmp/refresh/34.changes.json --confirm
+```
+
+The whole flow, with the decisions file, is in `.claude/skills/ingest/references/catalog-refresh.md`.
+
 ### Verbose debugging
 
 ```bash
@@ -220,12 +232,14 @@ A dry run refuses these for artists, venues and shows, as the API would: text ov
 - `event_date` accepts `YYYY-MM-DD`, anchored at 20:00 in the venue's timezone unless `music_at` states a time, which anchors it instead
 - `doors_at` / `music_at` are the venue-LOCAL wall clock the source printed (`"7:30PM"`, `"19:00"`), not instants. They are stored only when the source states a readable music time, only when a timezone is known for the venue, and never as a pair whose music time precedes its doors. The dry run names every stated time it is not storing
 - Artists and venues are resolved by name search — existing entities use their ID, new ones are created automatically
+- **Settled acts**: an artist entry may carry `id` (the stored artist, whose name must match) or `"new": true` (no similar name is this act). Either one turns off the closest-name match for that act.
 
 ### Release
 ```json
 {"title": "Required", "release_type": "lp", "release_year": 2025, "artists": [{"name": "Artist"}], "external_links": [{"platform": "bandcamp", "url": "https://..."}], "tags": ["genre"]}
 ```
 - `release_type`: `lp`, `ep`, `single`, `compilation`, `live`, `remix`, `demo`
+- A release credited only to a placeholder ("Various Artists", "V/A", "Unknown") is created with no artist. Give its `labels` and `release_year`: without an artist, they are what tells it from another release with the same title, and the CLI refuses to create a possible duplicate. A label the catalog does not have yet does not count. A credit that also names real artists keeps those.
 
 ### Label
 ```json
@@ -274,6 +288,8 @@ The CLI searches for existing entities before creating. For each entity it class
 - **CREATE** — no match found, will create new entity
 - **UPDATE** — match found, proposed data has new fields to add (never overwrites existing values)
 - **SKIP** — match found, no new information to add
+
+A release can also be refused as a possible duplicate, with the reason on its line. That happens when it, or the release it may duplicate, has no artist, and neither label nor year tells the two apart. A refusal counts as a skip in the dry run and as an error with `--confirm`.
 
 ### Show deduplication
 

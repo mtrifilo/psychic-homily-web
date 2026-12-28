@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 import { useLabel } from '../hooks/useLabels'
+import { useLabelProfile } from '../hooks/useLabelPage'
 import {
   EntityDetailLayout,
   EntityDetailContainer,
@@ -35,6 +36,7 @@ import {
 import {
   LABEL_ALERT_ACTIVE_LABEL,
   LABEL_ALERT_LABEL,
+  basedInName,
   missingFactsSentence,
   missingLabelFacts,
   pluralize,
@@ -45,7 +47,7 @@ import { LabelRoster } from './LabelRoster'
 import { LabelCatalog } from './LabelCatalog'
 import { LabelMates, LabelProfileFacts, presentFacts, type LabelProfileFact } from './LabelProfile'
 
-/** The Sound line holds at most this many of the label's own tags. */
+/** The Sound line holds at most this many of the label's own tags, the cap the roster's come with. */
 const SOUND_TAG_LIMIT = 5
 
 interface LabelDetailProps {
@@ -98,6 +100,9 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
     user?.user_tier === 'local_ambassador'
   )
   const { data: tagsData } = useEntityTags('label', label?.id ?? 0)
+  // Only `data` is read: with the profile missing or failed its lines and the
+  // label mates are absent and the rest of the page stands.
+  const { data: profile } = useLabelProfile({ labelIdOrSlug: idOrSlug })
   const [isEditing, setIsEditing] = useState(false)
   const [editFocusField, setEditFocusField] = useState<string | undefined>()
   const [addTagDialogOpen, setAddTagDialogOpen] = useState(false)
@@ -105,24 +110,40 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
   const saveBanner = useEntitySaveSuccessBanner()
 
   // The label's own genre tags fill the Sound line, in the server's order: best
-  // first, and the same five on every read. Place, crew and catch-all
-  // tags say nothing about the sound, so they never land here. Artists based in and
-  // Heard on are read from the roster and from radio plays, which this page does
-  // not read yet, so those lines stay empty and hidden.
-  const facts: LabelProfileFact[] = useMemo(
-    () => [
+  // first, and the same five on every read; without any, the genre tags its
+  // roster shares do. Place, crew and catch-all tags say nothing about the
+  // sound, so they never land here. The profile sends no roster tags for a label
+  // with its own, but a cached profile can predate the label's first tag, so the
+  // own tags must win here too.
+  const facts: LabelProfileFact[] = useMemo(() => {
+    const ownSound = (tagsData?.tags ?? [])
+      .filter(tag => isGenreTagCategory(tag.category))
+      .slice(0, SOUND_TAG_LIMIT)
+    const sound = ownSound.length > 0 ? ownSound : (profile?.sound ?? [])
+    return [
       {
         label: 'Sound',
-        links: (tagsData?.tags ?? [])
-          .filter(tag => isGenreTagCategory(tag.category))
-          .slice(0, SOUND_TAG_LIMIT)
-          .map(tag => ({ key: tag.tag_id, name: tag.name, href: `/tags/${tag.slug}` })),
+        values: sound.map(tag => ({ key: tag.tag_id, name: tag.name, href: `/tags/${tag.slug}` })),
       },
-      { label: 'Artists based in', links: [] },
-      { label: 'Heard on', links: [] },
-    ],
-    [tagsData?.tags]
-  )
+      {
+        label: 'Artists based in',
+        // Cities that share a name differ in state, so the two are a key.
+        values: (profile?.based_in ?? []).map(place => ({
+          key: `${place.city}|${place.state ?? ''}`,
+          name: basedInName(place),
+          href: place.slug ? `/scenes/${place.slug}` : undefined,
+        })),
+      },
+      {
+        label: 'Heard on',
+        values: (profile?.heard_on ?? []).map(station => ({
+          key: station.station_id,
+          name: station.station_name,
+          href: `/radio/${station.station_slug}`,
+        })),
+      },
+    ]
+  }, [tagsData?.tags, profile])
 
   if (isLoading) {
     return (
@@ -184,38 +205,51 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
     setIsEditing(true)
   }
 
-  // On phones the profile lines sit under the header and About holds only the
-  // description; on desktop About holds both. So About exists on a phone only
-  // when there is a description or a prompt to write one.
   const showDescriptionPrompt = isAuthenticated && !hasDescription
-  const aboutOnPhone = hasDescription || showDescriptionPrompt
-  const aboutOnDesktop = aboutOnPhone || presentFacts(facts).length > 0
+  const description = hasDescription ? (
+    <p className="text-sm leading-relaxed text-muted-foreground whitespace-pre-line">
+      {label.description}
+    </p>
+  ) : showDescriptionPrompt ? (
+    <p className="text-sm text-muted-foreground">
+      Nobody has written about {label.name} yet. Know the story?{' '}
+      <BracketLink label="Suggest description" onClick={() => openEditor('description')} />
+    </p>
+  ) : null
 
-  const about = aboutOnDesktop ? (
-    <section className={aboutOnPhone ? undefined : 'hidden lg:block'} data-testid="label-about">
+  // About and the label mates each have two places: the right column on desktop,
+  // and between Catalog and Links on phones, where the right column would put
+  // them below Links. The other copy is display:none, so one is ever read out.
+  // The phone's About holds only the description: its profile lines are the
+  // strip under the header.
+  const desktopAbout = (description || presentFacts(facts).length > 0) && (
+    <section className="hidden lg:block" data-testid="label-about">
       <SectionHeader title="About" as="h2" size="md" />
       <div className="space-y-3">
-        {hasDescription ? (
-          <p className="text-sm leading-relaxed text-muted-foreground whitespace-pre-line">
-            {label.description}
-          </p>
-        ) : (
-          showDescriptionPrompt && (
-            <p className="text-sm text-muted-foreground">
-              Nobody has written about {label.name} yet. Know the story?{' '}
-              <BracketLink label="Suggest description" onClick={() => openEditor('description')} />
-            </p>
-          )
-        )}
-        <LabelProfileFacts facts={facts} layout="column" className="hidden lg:block" />
+        {description}
+        <LabelProfileFacts facts={facts} layout="column" />
       </div>
     </section>
-  ) : null
+  )
+  const phoneAbout = description && (
+    <section className="lg:hidden" data-testid="label-about-phone">
+      <SectionHeader title="About" as="h2" size="md" />
+      {description}
+    </section>
+  )
+  const labelMates = (className: string) => (
+    <LabelMates
+      key={label.id}
+      mates={profile?.label_mates ?? []}
+      total={profile?.label_mate_total ?? 0}
+      className={className}
+    />
+  )
 
   const sidebar = (
     <div className="space-y-7">
-      {about}
-      <LabelMates mates={[]} />
+      {desktopAbout}
+      {labelMates('hidden lg:block')}
       <EntityCollections entityType="label" entityId={label.id} />
     </div>
   )
@@ -301,6 +335,8 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
         </div>
         <LabelRoster labelIdOrSlug={idOrSlug} />
         <LabelCatalog labelIdOrSlug={idOrSlug} labelId={label.id} />
+        {labelMates('lg:hidden')}
+        {phoneAbout}
         {hasSocialLinks && (
           <section>
             <SectionHeader title="Links" as="h2" size="md" />

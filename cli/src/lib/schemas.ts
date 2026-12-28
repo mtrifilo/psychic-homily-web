@@ -1,4 +1,5 @@
 import type { EntityType } from "./types";
+import { settledActProblem } from "./settledAct";
 import { isValidSetType, SET_TYPE_VOCABULARY_CSV } from "./setType";
 import { readEventDate } from "./showTimes";
 
@@ -285,6 +286,8 @@ export function validateShow(data: unknown): ValidationResult {
   if (Array.isArray(d.artists)) {
     d.artists.forEach((artist, index) => {
       if (!artist || typeof artist !== "object") return;
+      const unsettled = settledActProblem(artist as Record<string, unknown>);
+      if (unsettled) errors.push({ field: `artists[${index}]`, message: unsettled });
       const stated = (artist as Record<string, unknown>).set_type;
       if (stated === undefined || stated === null || stated === "") return;
       if (typeof stated === "string" && isValidSetType(stated)) return;
@@ -322,6 +325,11 @@ export function validateRelease(data: unknown): ValidationResult {
     isNonEmptyString((link as Record<string, unknown> | null)?.url);
   if (links !== undefined && !(Array.isArray(links) && links.every(isLink))) {
     errors.push({ field: "external_links", message: "external_links must be an array of objects with a platform and a url" });
+  }
+
+  const { labels } = d;
+  if (labels != null && !(Array.isArray(labels) && labels.every((l) => typeof l === "string"))) {
+    errors.push({ field: "labels", message: "labels must be an array of names" });
   }
 
   return { valid: errors.length === 0, errors };

@@ -35,6 +35,7 @@ Collection pages rarely expose artist socials — don't bother scraping them.
 Apply only when **name matches AND second signal corroborates**:
 
 - **artist:** genre/hometown/release fits roster label context. Same-name collisions are rife — the dedup section's "Fan Club → Yot Club" lesson applies to web search too.
+- **artist, Bandcamp address:** also run the release pass's [band check](release-pass.md#band-check-required-before-the-dry-run) on the candidate page before saving it. Save the page in that shape and run `ph bandcamp check <file>`: it must be confirmed by a title we hold from another source or by the artist's home city. A held page is not saved; list it for the owner, and save it only after an explicit yes.
 - **venue:** city **plus** independent signal on the candidate page — venue's own site stating city+state, capacity/booking, or cross-link from calendar source. `address`/`zipcode` redacted for unverified venues. **City alone does NOT clear the bar** for ambiguous names ("The Echo", "Lincoln Hall") → SKIP.
 
 **Open the candidate page and confirm the corroborating signal on that page** — search snippets are not corroboration. Can't corroborate → **SKIP**.

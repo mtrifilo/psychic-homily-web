@@ -112,7 +112,7 @@ describe('ArtistSimilarSidebar', () => {
   it('returns null while loading', () => {
     mockUseArtistGraph.mockReturnValue({ data: undefined, isLoading: true, error: null })
     const { container } = renderWithProviders(
-      <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+      <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
     )
     expect(container.firstChild).toBeNull()
   })
@@ -125,7 +125,7 @@ describe('ArtistSimilarSidebar', () => {
     })
     mockUseIsAuthenticated.mockReturnValue({ user: null, isAuthenticated: false })
     const { container } = renderWithProviders(
-      <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+      <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
     )
     expect(container.firstChild).toBeNull()
   })
@@ -135,7 +135,7 @@ describe('ArtistSimilarSidebar', () => {
     // Connections canvas's aria-label points screen-reader users at this list
     // by name, so the anchor has to land somewhere.
     const { container } = renderWithProviders(
-      <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+      <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
     )
     expect(
       container.querySelector(`#${SIMILAR_ARTISTS_ANCHOR}`)
@@ -144,14 +144,14 @@ describe('ArtistSimilarSidebar', () => {
 
   it('renders the Similar artists section header', () => {
     renderWithProviders(
-      <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+      <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
     )
     expect(screen.getByText('Similar artists')).toBeInTheDocument()
   })
 
   it('renders related artist names from the graph', () => {
     renderWithProviders(
-      <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+      <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
     )
     expect(screen.getByText('Frozen Soul')).toBeInTheDocument()
     expect(screen.getByText('Undeath')).toBeInTheDocument()
@@ -162,7 +162,7 @@ describe('ArtistSimilarSidebar', () => {
   // definition, so it reads as a link at rest rather than only on hover.
   it('gives each similar-artist name the accent entity-link treatment', () => {
     renderWithProviders(
-      <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+      <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
     )
     const link = screen.getByText('Frozen Soul').closest('a')
     expect(link).not.toBeNull()
@@ -185,7 +185,7 @@ describe('ArtistSimilarSidebar', () => {
 
     it('renders the badges and score text of each row on a line of its own below sm', () => {
       renderWithProviders(
-        <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+        <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
       )
       const similarLine = reasonLineFor('Frozen Soul')
       expect(within(similarLine).getByText('Similar')).toBeInTheDocument()
@@ -219,7 +219,7 @@ describe('ArtistSimilarSidebar', () => {
         error: null,
       })
       renderWithProviders(
-        <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+        <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
       )
       const line = reasonLineFor('Frozen Soul')
       expect(Array.from(line.children).map(el => el.textContent)).toEqual([
@@ -233,7 +233,7 @@ describe('ArtistSimilarSidebar', () => {
 
     it('draws the chips as untinted outline badges and the score in the muted data face', () => {
       renderWithProviders(
-        <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+        <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
       )
       const line = reasonLineFor('Creeping Death')
       const chip = within(line).getByText('Shared Bills')
@@ -257,7 +257,7 @@ describe('ArtistSimilarSidebar', () => {
         error: null,
       })
       renderWithProviders(
-        <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+        <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
       )
       expect(screen.getByText('Frozen Soul')).toBeInTheDocument()
       expect(screen.queryByTestId('similar-artist-reason')).not.toBeInTheDocument()
@@ -267,7 +267,7 @@ describe('ArtistSimilarSidebar', () => {
   it('reopens an Escape-closed suggest form empty', async () => {
     const user = userEvent.setup()
     renderWithProviders(
-      <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+      <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
     )
     await user.click(screen.getByRole('button', { name: 'Suggest similar' }))
     const search = screen.getByPlaceholderText('Search for a similar artist...')
@@ -283,7 +283,7 @@ describe('ArtistSimilarSidebar', () => {
   // hydration; the replay marker is what keeps such a tap from being dropped.
   it('marks every vote button for click replay', () => {
     renderWithProviders(
-      <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+      <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
     )
     const votes = [
       ...screen.getAllByTitle('Upvote similarity'),
@@ -295,7 +295,7 @@ describe('ArtistSimilarSidebar', () => {
 
   it('renders an [Explore graph] link when relationships exist', () => {
     renderWithProviders(
-      <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+      <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
     )
     expect(screen.getByRole('button', { name: 'Explore graph' })).toBeInTheDocument()
   })
@@ -307,7 +307,7 @@ describe('ArtistSimilarSidebar', () => {
       error: null,
     })
     renderWithProviders(
-      <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+      <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
     )
     expect(screen.queryByRole('button', { name: 'Explore graph' })).not.toBeInTheDocument()
   })
@@ -316,7 +316,7 @@ describe('ArtistSimilarSidebar', () => {
     const user = userEvent.setup()
     const onOpenGraph = vi.fn()
     renderWithProviders(
-      <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={onOpenGraph} />
+      <ArtistSimilarSidebar artistId={1} onOpenGraph={onOpenGraph} />
     )
     await user.click(screen.getByRole('button', { name: 'Explore graph' }))
     expect(onOpenGraph).toHaveBeenCalledOnce()
@@ -324,7 +324,7 @@ describe('ArtistSimilarSidebar', () => {
 
   it('shows a [Suggest similar] affordance for authenticated users', () => {
     renderWithProviders(
-      <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+      <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
     )
     expect(screen.getByRole('button', { name: 'Suggest similar' })).toBeInTheDocument()
   })
@@ -332,7 +332,7 @@ describe('ArtistSimilarSidebar', () => {
   it('does not show [Suggest similar] for unauthenticated users', () => {
     mockUseIsAuthenticated.mockReturnValue({ user: null, isAuthenticated: false })
     renderWithProviders(
-      <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+      <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
     )
     expect(screen.queryByRole('button', { name: 'Suggest similar' })).not.toBeInTheDocument()
   })
@@ -343,7 +343,7 @@ describe('ArtistSimilarSidebar', () => {
   it('fetches the default graph with no types filter (stored types only)', () => {
     mockUseArtistGraph.mockClear()
     renderWithProviders(
-      <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+      <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
     )
     const opts = mockUseArtistGraph.mock.calls[0]?.[0] as { types?: unknown } | undefined
     expect(opts?.types).toBeUndefined()
@@ -365,7 +365,7 @@ describe('ArtistSimilarSidebar', () => {
 
   it('defaults to the max-edge-score order with the sort control set to Most relevant', () => {
     renderWithProviders(
-      <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+      <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
     )
     // Score order: 0.85 > 0.68 > 0.6.
     expect(artistOrder()).toEqual(['Frozen Soul', 'Undeath', 'Creeping Death'])
@@ -375,7 +375,7 @@ describe('ArtistSimilarSidebar', () => {
   it('re-orders by DOI and announces it when a Discovery mode is chosen', async () => {
     const user = userEvent.setup()
     renderWithProviders(
-      <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+      <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
     )
     await user.selectOptions(screen.getByLabelText('Sort'), 'niche')
 
@@ -399,7 +399,7 @@ describe('ArtistSimilarSidebar', () => {
   it('restores the default order when switched back to Most relevant', async () => {
     const user = userEvent.setup()
     renderWithProviders(
-      <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+      <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
     )
     await user.selectOptions(screen.getByLabelText('Sort'), 'popular')
     expect(artistOrder()).toEqual(['Frozen Soul', 'Creeping Death', 'Undeath'])
@@ -421,7 +421,7 @@ describe('ArtistSimilarSidebar', () => {
       error: null,
     })
     renderWithProviders(
-      <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+      <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
     )
     expect(screen.queryByLabelText('Sort')).not.toBeInTheDocument()
   })
@@ -459,7 +459,7 @@ describe('ArtistSimilarSidebar', () => {
     const user = userEvent.setup()
     mockUseArtistGraph.mockReturnValue({ data: hubGraphData, isLoading: false, error: null })
     renderWithProviders(
-      <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+      <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
     )
     const isBefore = (a: string, b: string) =>
       Boolean(
@@ -482,7 +482,7 @@ describe('ArtistSimilarSidebar', () => {
     vi.useFakeTimers()
     try {
       const { unmount } = renderWithProviders(
-        <ArtistSimilarSidebar artistId={1} artistSlug="gatecreeper" onOpenGraph={() => {}} />
+        <ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />
       )
       fireEvent.click(screen.getByRole('button', { name: 'Suggest similar' }))
       // Baseline-delta rather than an absolute 0: react-query keeps its own
