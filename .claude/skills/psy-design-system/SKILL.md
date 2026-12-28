@@ -18,7 +18,7 @@ description: Design work for Psychic Homily in Figma, and the visual rules the c
 
 - **Every change that people can see gets a Figma design and the owner's approval before anyone builds it** (owner, 2026-08-22): pages, emails, notification rows, copy-only changes (a before/after board). Emails use the shared layout: "Email suite exemplars", node `1534:28` on the `Auth` page. The owner can exempt a ticket by name.
 - **Designs and sketches are drawn by a sub-agent on Fable** (owner, 2026-12-21): `subagent_type: "general-purpose"`, `model: "fable"`. Research, inventories, decision notes, code and reviews stay on Opus. If you are not that agent, write its brief: directions in words, no ASCII wireframes.
-- **Anything new goes to Figma first** (owner): a new badge style, a new use of a colour, a new layout. Using an existing token or component as it stands needs no design.
+- **Anything new goes to Figma first** (owner): a new badge style, a new use of a colour, a new layout. An existing token or component used as it stands needs no new part in the DS file, but a change people can see still needs its mock and the approval above.
 - **Never decide WHAT to show on your own.** Mark each idea as taken from a named source or as a guess (owner). Guesses wait for the owner.
 - **No ticket yet?** The mock's heading and decisions need its number, so get one filed first (`psy-ticket`).
 - **Stop and show** a screenshot after each component, or each main section of a mock, and wait for an explicit yes. File build tickets only after the final yes.
@@ -64,7 +64,7 @@ Give the owner the link to the frame (`?node-id=<id with a dash>`) and the scree
 
 1. Settle the variants, the tokens each part uses and the properties. More than about 30 variants means the axes are wrong. Unclear what to build: ask.
 2. A page per component. On it a doc frame with name, description and the line `maps to components/ui/<name>.tsx`. That line is our link from design to code: Code Connect needs a plan this team doesn't have, so don't try it.
-3. Build one variant with every fill, stroke, padding, radius and text bound to a token. Clone it for the others (see the first trap), then `combineAsVariants`.
+3. Build one variant with every fill, stroke, padding, radius and text bound to a token. Clone it for the others ([a clone keeps the wrong colour](references/figma-traps.md#a-cloned-paint-keeps-the-wrong-colour)), then `combineAsVariants`.
 4. Expose text as a TEXT property, so mocks can set it.
 5. Run the paint audit, look at a screenshot in light and dark, and stop for the owner's yes.
 6. **Publishing the library is done by hand in Figma,** by the owner. Until then other files get the old version. Files that already use a component don't update by themselves either; the traps file says how to move them.
