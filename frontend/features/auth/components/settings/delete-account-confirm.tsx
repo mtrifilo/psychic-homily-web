@@ -30,11 +30,27 @@ export function needsSignInAgain(error: unknown): boolean {
   return isReauthRequired(error) || getErrorStatus(error) === 401
 }
 
+/**
+ * Did this delete fail without the server's own answer reaching us? The account
+ * may then be closed. An error with a 2xx status is a success whose body could
+ * not be read; a 502 or 504 is a proxy speaking for a server it lost.
+ */
+export function isLostReply(error: unknown): boolean {
+  if (!error) return false
+  const status = getErrorStatus(error)
+  return (
+    status === undefined ||
+    (status >= 200 && status < 300) ||
+    status === 502 ||
+    status === 504
+  )
+}
+
 export const SUMMARY_FAILED_MESSAGE =
   'Failed to load account data. Please try again.'
 
 /**
- * For a request that got no answer. The server may have closed the account
+ * For a delete that is a lost reply ({@link isLostReply}). The server may have closed the account
  * before the connection went, so it must not say that nothing was deleted.
  */
 export const LOST_REPLY_MESSAGE =

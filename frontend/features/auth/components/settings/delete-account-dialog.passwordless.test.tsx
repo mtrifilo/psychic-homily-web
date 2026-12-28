@@ -496,26 +496,58 @@ describe('DeleteAccountDialog when another account is signed in', () => {
 })
 
 describe('DeleteAccountDialog after a lost reply', () => {
-  it('does not claim that nothing was deleted when the session is gone', async () => {
-    deleteReply = () => Promise.reject(new TypeError('Failed to fetch'))
-    await openForm()
-    await confirmAndDelete()
-    expect(await screen.findByRole('alert')).toHaveTextContent(LOST_REPLY)
-    expect(screen.queryByText(/Failed to fetch/)).not.toBeInTheDocument()
+  // Through the real apiRequest, which decides what each of these throws.
+  const answered = (body: string, status: number) => async () => {
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response(body, { status })))
+    const { apiRequest } =
+      await vi.importActual<typeof import('@/lib/api')>('@/lib/api')
+    return apiRequest(API_ENDPOINTS.AUTH.DELETE_ACCOUNT, { method: 'POST' })
+  }
+  afterEach(() => vi.unstubAllGlobals())
 
-    deleteReply = sessionGone
-    summaryReply = sessionGone
-    fireEvent.click(deleteButton())
-    await waitFor(() => expect(deleteCalls()).toHaveLength(2))
-    await waitFor(() =>
-      expect(screen.getByRole('alert')).toHaveTextContent(LOST_REPLY)
-    )
-    expect(await tick()).not.toBeChecked()
-    expect(screen.queryByText(/Nothing is deleted/)).not.toBeInTheDocument()
+  it.each<[string, Reply]>([
+    ['no answer', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['a success cut short', answered('{"success":tr', 200)],
+    ['a 502', answered('{"message":"Bad gateway"}', 502)],
+    ['a 504', answered('{"message":"Gateway timeout"}', 504)],
+  ])(
+    'does not claim after %s that nothing was deleted',
+    async (_, lostReply) => {
+      deleteReply = lostReply
+      await openForm()
+      await confirmAndDelete()
+      expect((await screen.findByRole('alert')).textContent).toBe(LOST_REPLY)
 
-    await press('Back')
-    await waitFor(() =>
-      expect(screen.getByRole('alert')).toHaveTextContent(LOST_REPLY)
+      deleteReply = sessionGone
+      summaryReply = sessionGone
+      fireEvent.click(deleteButton())
+      await waitFor(() => expect(deleteCalls()).toHaveLength(2))
+      await waitFor(() =>
+        expect(screen.getByRole('alert')).toHaveTextContent(LOST_REPLY)
+      )
+      expect(await tick()).not.toBeChecked()
+      expect(screen.queryByText(/Nothing is deleted/)).not.toBeInTheDocument()
+
+      await press('Back')
+      await waitFor(() =>
+        expect(screen.getByRole('alert')).toHaveTextContent(LOST_REPLY)
+      )
+    }
+  )
+})
+
+describe('DeleteAccountDialog with a summary that names no account', () => {
+  it.each([
+    ['opened by a click', null],
+    ['back from signing in again', 7],
+  ])('says it failed to load, %s', async (_, returningAccount) => {
+    summaryReply = () => Promise.resolve(summary({ account_id: undefined }))
+    renderPage({ returningAccount })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Failed to load account data. Please try again.'
     )
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
   })
 })

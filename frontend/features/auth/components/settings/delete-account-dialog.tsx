@@ -29,6 +29,7 @@ import { useDismissTimer } from '@/lib/hooks/common/useDismissTimer'
 import {
   DeleteAccountForm,
   ErrorLine,
+  isLostReply,
   LOST_REPLY_MESSAGE,
   needsSignInAgain,
   PasswordlessConfirmStep,
@@ -62,8 +63,7 @@ export function formatDeleteAccountError(
   error: unknown,
   hasPassword = true
 ): string {
-  // Every answer the server gave carries a status.
-  if (error && getErrorStatus(error) === undefined) return LOST_REPLY_MESSAGE
+  if (isLostReply(error)) return LOST_REPLY_MESSAGE
   return formatPasswordConfirmError(error, {
     fallback: 'Failed to delete account. Please try again.',
     throttled: hasPassword ? undefined : 'Too many attempts.',
@@ -146,6 +146,9 @@ export function DeleteAccountDialog({
     : confirming !== null && (!summary || summary.account_id === confirming)
       ? 'confirm'
       : 'warning'
+  // A summary that names no account cannot lead to the confirm step.
+  const summaryFailed =
+    deletionSummary.isError || (open && !summary?.account_id)
   // Unknown reads as none: that path asks the server before it shows a form.
   const hasPassword = summary?.has_password === true
 
@@ -221,7 +224,7 @@ export function DeleteAccountDialog({
       if (pageShown.current) setAccountClosed(true)
       else forgetSession()
     } catch (error) {
-      if (getErrorStatus(error) === undefined) setLostReply(true)
+      if (isLostReply(error)) setLostReply(true)
       if (needsSignInAgain(error)) {
         // The next confirmation comes after another sign-in, so it is a new one.
         setConfirmed(false)
@@ -345,7 +348,7 @@ export function DeleteAccountDialog({
                 <div className="flex items-center justify-center py-4">
                   <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                 </div>
-              ) : deletionSummary.isError ? (
+              ) : summaryFailed ? (
                 <ErrorLine>
                   {summaryFailedLine(deletionSummary.error, lostReply)}
                 </ErrorLine>
@@ -421,7 +424,7 @@ export function DeleteAccountDialog({
               <Button
                 variant="destructive"
                 onClick={goToConfirm}
-                disabled={deletionSummary.isLoading || deletionSummary.isError}
+                disabled={deletionSummary.isLoading || summaryFailed}
               >
                 Continue
               </Button>
