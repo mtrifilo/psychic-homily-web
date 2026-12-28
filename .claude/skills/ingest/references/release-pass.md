@@ -8,7 +8,7 @@ After roster ingest + Bandcamp links, pull each artist's Bandcamp discography in
 
 **Proven:** 12XU (133), Feel It (407), Dais (927 / 501 new, 2026-07-03).
 
-**Gate — tags need PSY-1173** (`phk_` rate-limit bypass) on target env. Releases apply without it; tags 429 without bypass.
+Adding tags with a `phk_` token skips the tag rate limit. Release batches are safe to run again: the duplicate check searches the whole catalog.
 
 ## Per-artist extraction
 
@@ -71,12 +71,10 @@ Allowlist + promotion loop — see [tag-allowlist.md](tag-allowlist.md).
 4. **Band check** (above) → held list to the owner; everything below uses the confirmed pages only
 5. Promote tags, build the batch from the confirmed pages
 6. Dry-run → fix unresolved → 0 unresolved
-7. Confirm (PSY-1173 for tags)
+7. Confirm
 8. Verify tags via `GET /entities/release/{id}/tags`; verify Bandcamp links + artist embeds via the checklist below (artist releases *list* omits `external_links`)
 9. **Embed verification** (below) — sample artists until embeds look right
 10. Optional: [artist-tag-rollup.md](artist-tag-rollup.md)
-
-See [troubleshooting.md](troubleshooting.md) for PSY-1184 release dedup requirement on re-runs.
 
 ## Embed verification (after roster + release-pass)
 
@@ -86,7 +84,7 @@ Lightweight checklist so a newly ingested label roster is confirmed to feed the 
 
 1. **Roster landed roots where the source had them** (post-roster / post-link-enrichment) — for a sample of artists: `GET /artists/{id}` → `social.bandcamp` is a profile root (`https://<slug>.bandcamp.com`) when the roster/hub exposed one. Names-only Shopify rosters (Sacred Bones, Dais) need [link-enrichment](link-enrichment.md) first.
 2. **Release-pass wrote playable links** — discover release IDs via `GET /artists/{id}/releases`, then for each sampled ID: `GET /releases/{id}` → `external_links` includes an embeddable `/album/` or `/track/` URL (release-pass writes these as `platform: "bandcamp"`; the embed gate is URL shape, not the platform label). Prefer confirming at least one such release per sampled artist that has a Bandcamp discography.
-3. **Artist embed filled** — same `GET /artists/{id}` → `bandcamp_embed_url` is a non-null `/album` or `/track` URL (any valid release link is fine — **first fill wins**, not necessarily the newest). Empty embed + present embeddable release link ⇒ check URL path is `/album|/track`, confirm the artist is credited on that release; if links predate the keep-fresh hooks, run `BackfillArtistBandcampEmbeds` (or add the link once via the release links endpoint) — do **not** recreate releases. Empty embed + no embeddable release links ⇒ release-pass still needed (profile resolver may fill asynchronously from the root; treat that as a fallback, not the primary path).
+3. **Artist embed filled** — same `GET /artists/{id}` → `bandcamp_embed_url` is a non-null `/album` or `/track` URL (any valid release link is fine — **first fill wins**, not necessarily the newest). Empty embed + present embeddable release link ⇒ check URL path is `/album|/track`, confirm the artist is credited on that release; if the links are older than that automatic fill, add the link once through the release links endpoint, or fill many with `go run ./cmd/backfill-artist-bandcamp-embeds` from `backend/` (dry run first, then `--confirm` after the owner's yes) — do **not** recreate releases. Empty embed + no embeddable release links ⇒ release-pass still needed (profile resolver may fill asynchronously from the root; treat that as a fallback, not the primary path).
 4. **Coverage sanity** — spot-check ~5–10 roster artists (mix of single-release and deep discographies). If many have roots but zero embeds and zero release Bandcamp links, the release-pass did not run or skipped that artist.
 
 Do **not** treat label/venue Bandcamp fields as embed sources — artist embeds only.
