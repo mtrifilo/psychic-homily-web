@@ -41,7 +41,8 @@ type NotificationFilter struct {
 
 	// Delivery preferences. NotifyEmail carries no gorm default on purpose: with
 	// `default:true`, GORM's Create replaces an explicit false with true, and
-	// alert email must be off unless the person turned it on.
+	// alert email must be off unless the person turned it on. The database column
+	// still defaults to TRUE, so a raw INSERT has to name it.
 	NotifyEmail bool `gorm:"not null" json:"notify_email"`
 	NotifyInApp bool `gorm:"not null;default:true" json:"notify_in_app"`
 	NotifyPush  bool `gorm:"not null;default:false" json:"notify_push"`

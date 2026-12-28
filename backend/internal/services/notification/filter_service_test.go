@@ -124,6 +124,29 @@ func TestFilterUnsubscribeSignature(t *testing.T) {
 	assert.False(t, VerifyFilterUnsubscribeSignature(99, sig, secret))
 }
 
+func TestPickDeliveryMatch(t *testing.T) {
+	const managed, user = notificationm.FilterSourceManaged, notificationm.FilterSourceUser
+	for name, tc := range map[string]struct {
+		matches []filterMatch
+		want    uint
+	}{
+		"managed with email beats an earlier custom one with email": {
+			[]filterMatch{{FilterID: 1, Source: user, NotifyEmail: true}, {FilterID: 2, Source: managed, NotifyEmail: true}}, 2},
+		"custom with email beats an earlier managed one without": {
+			[]filterMatch{{FilterID: 1, Source: managed}, {FilterID: 2, Source: user, NotifyEmail: true}}, 2},
+		"managed wins when none has email": {
+			[]filterMatch{{FilterID: 1, Source: user}, {FilterID: 2, Source: managed}}, 2},
+		"first of the custom ones otherwise": {
+			[]filterMatch{{FilterID: 1, Source: user}, {FilterID: 2, Source: user}}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := pickDeliveryMatch(tc.matches).FilterID; got != tc.want {
+				t.Errorf("picked filter %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestGenerateFilterUnsubscribeURL(t *testing.T) {
 	url := GenerateFilterUnsubscribeURL("https://example.com", 42, "secret")
 	assert.Contains(t, url, "https://example.com/unsubscribe/filter/42")
