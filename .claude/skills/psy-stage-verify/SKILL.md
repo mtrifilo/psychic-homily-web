@@ -9,7 +9,7 @@ Stage only (or a local dispatch stack). Nothing here may be pointed at productio
 
 ## When to run a stage check
 
-- After a user-facing PR merges and stage serves it: look at what the diff touched, as every role that sees it, and post the evidence on the PR (the batch PR, when it merged in a batch). One command does the looking (`post-merge`, see After a user-facing merge below).
+- After a user-facing PR merges and stage serves it: look at what the diff touched, as every role that sees it, and post the evidence on the PR. One command does the looking (`post-merge`, see After a user-facing merge below).
 - Before claiming a signed-in or admin surface works on stage (unit tests and a local stack do not prove it).
 - When a feature has navigation state (a fragment, a list that opens, scroll): run its transitions (arrive, leave, Back, arrive again). Both late defects of the venue-alert work were on those transitions.
 
@@ -230,7 +230,7 @@ go run ./cmd/stage-seed clean --instance b --confirm
 
 The owner's rule (2026-12-06): after EACH user-facing merge, once stage serves the merged code, the orchestrator verifies the affected features on stage as visitor and as signed-in user and posts screenshots and findings on the pull request. A promote lists any merged pull request that lacks this evidence. "User-facing" is the path rule above.
 
-**A pull request that merged in a batch:** for now, use the batch pull request's number below, not its own; `post-merge` and the promote gate do not know the ones inside.
+**Batches.** Several pull requests can reach main as one merge. Give `post-merge` the number of the pull request, not of the batch, and post its comment there; a comment on the batch's pull request counts for every pull request in it that has none of its own. Both commands recognise a batch by its history, not by its branch name: the first commit on the merged branch's own line is a `Merge pull request #N` merge. A pull request's branch starts with its own work, so one with main or a stacked pull request merged into it is still one pull request. The rule is `broughtInBy` in `frontend/stage-verify/repo.ts`.
 
 From `frontend/` of a checkout that contains the merge (your own worktree at `origin/main`, or the main checkout, which the batch script brings up to date; deps installed), with the bypass read in the same command (Before the first run). The entries, the path rule and `stage-seed` are read from this checkout, so the command refuses one that does not contain the merge. It writes to stage (it seeds), so run it in the background with output to a log; it waits up to `--wait-min` minutes and then runs several entries:
 
@@ -257,8 +257,6 @@ Then, by hand, in this order:
 4. Post it: `gh pr comment <N> --body-file <out>/comment.md`.
 
 The comment's first line is exactly `## Stage check after merge`, and it has a line that starts `Result: **PASS**`, `Result: **PARTIAL**` (every entry passed; some changed user-facing paths are not checked yet) or `Result: **FAIL**`; the promote gate reads that line. A comment written by hand uses the same heading (a date after it in parentheses is fine), says what was checked, as which role, against which commit, with the screenshots, and has the same result line. One without it shows at the gate as "by hand (no result line)".
-
-**Batches.** Several pull requests can reach main as one merge. Give `post-merge` the number of the pull request, not of the batch, and post its comment there; a comment on the batch's pull request counts for every pull request in it that has none of its own. Both commands recognise a batch by its history, not by its branch name: the first commit on the merged branch's own line is a `Merge pull request #N` merge. A pull request's branch starts with its own work, so one with main or a stacked pull request merged into it is still one pull request. The rule is `broughtInBy` in `frontend/stage-verify/repo.ts`.
 
 **The promote gate.** `bun stage-verify/cli.ts promote-gate origin/production..<sha>` (after `git fetch origin main production`) lists every pull request merged on the range's first-parent line, whether it is user-facing, and what its newest stage check comment says (PASS, PARTIAL, FAIL, by hand, or NONE), counting only comments from the repository's owner, members or collaborators. A batch is listed as the pull requests inside it, each marked `[batch #N]`; one with no stage check of its own takes the one on the batch's pull request, shown as `PASS on batch #N`, and a FAIL or PARTIAL on the batch is reported even when every pull request in it has its own check. Then it lists the user-facing pull requests lacking a stage check, those whose check reported FAIL or PARTIAL, any first-parent commit that names no pull request, and any commit in a batch that belongs to none (a conflict fix). It exits 0 either way: it informs the promote, it does not block it. Run it in the promote's preflight (`psy-deploy-prod`) and verify the listed pull requests, or tell the owner which are unverified or failed.
 
