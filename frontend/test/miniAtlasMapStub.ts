@@ -156,5 +156,6 @@ export function maplibreStubModule() {
     AttributionControl: StubAttributionControl,
     NavigationControl: StubNavigationControl,
     setWorkerUrl: vi.fn(),
+    getVersion: () => 'stub',
   }
 }

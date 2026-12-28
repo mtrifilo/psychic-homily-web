@@ -247,6 +247,7 @@ vi.mock('maplibre-gl', () => ({
   AttributionControl: stub.AttributionControl,
   NavigationControl: stub.NavigationControl,
   setWorkerUrl: vi.fn(),
+  getVersion: () => 'stub',
 }))
 vi.mock('maplibre-gl/dist/maplibre-gl.css', () => ({}))
 
@@ -1078,9 +1079,9 @@ describe('GlobeCanvas failures MapLibre reports outside React', () => {
     expectFellBack(onError, 'context-restore-refused')
   })
 
-  it('falls back when the context is lost before the style loads', () => {
+  it('falls back when the context is lost before the style loads', async () => {
     const { map, onError } = renderInBoundary({ styleLoaded: false })
-    act(() => map.fire('webglcontextlost'))
+    await act(async () => map.fire('webglcontextlost'))
     expectFellBack(onError, 'context-lost-before-style')
   })
 

@@ -93,8 +93,8 @@ describe('VenueMiniAtlasPane when its map cannot draw', () => {
 
     await screen.findByTestId('venue-mini-atlas-unavailable')
     expectContainedFailure(reachedRoute, 'context-refused')
-    // MapLibre threw from its constructor, so there is no map to remove.
-    expect(stubMaps[0].remove).not.toHaveBeenCalled()
+    // The refused constructor is not called again on the way to the fallback.
+    expect(stubMaps).toHaveLength(1)
   })
 
   it('builds no second map after a refused context, and reports once', async () => {

@@ -170,17 +170,50 @@ describe('watchAtlasMapHealth', () => {
     })
   })
 
-  it('fails as context-lost-before-style at once when the style had not loaded', () => {
+  it('fails as context-lost-before-style at once when the style had not loaded', async () => {
     map.fire('webglcontextlost')
+    await Promise.resolve()
     expect(failureClasses()).toEqual(['context-lost-before-style'])
   })
 
-  it('fails as context-lost-during-restore at once when a restored style is lost again before it loads', () => {
+  it('fails as context-lost-during-restore at once when a restored style is lost again before it loads', async () => {
     map.fire('style.load')
     map.fire('webglcontextlost')
     map.fire('webglcontextrestored')
     map.fire('webglcontextlost')
+    await Promise.resolve()
     expect(failureClasses()).toEqual(['context-lost-during-restore'])
+  })
+
+  describe('workers restarted while a style loads (lost and restored in one call)', () => {
+    async function restartWorkers() {
+      map.fire('webglcontextlost')
+      map.fire('webglcontextrestored')
+      await Promise.resolve()
+    }
+
+    it('keeps the map before the first style.load', async () => {
+      await restartWorkers()
+      map.fire('style.load')
+      expect(onUnrecoverable).not.toHaveBeenCalled()
+      expect(health.styleLive()).toBe(true)
+    })
+
+    it('keeps the map while a restored style loads', async () => {
+      map.fire('style.load')
+      map.fire('webglcontextlost')
+      map.fire('webglcontextrestored')
+      await restartWorkers()
+      map.fire('style.load')
+      expect(onUnrecoverable).not.toHaveBeenCalled()
+      expect(health.styleLive()).toBe(true)
+    })
+
+    it('still fails when the rebuilt style errors before it loads', async () => {
+      await restartWorkers()
+      map.fire('error', { error: new Error('style is not valid') })
+      expect(failureClasses()).toEqual(['style-load-failed'])
+    })
   })
 
   describe('an error event', () => {
@@ -297,10 +330,11 @@ describe('watchAtlasMapHealth style-live callback', () => {
     expect(onUnrecoverable).not.toHaveBeenCalled()
   })
 
-  it('stays quiet for an event that leaves the answer unchanged', () => {
+  it('stays quiet for an event that leaves the answer unchanged', async () => {
     watch()
     // Lost before any style loaded: a failure, with the style still down.
     map.fire('webglcontextlost')
+    await Promise.resolve()
     expect(calls).toEqual([])
     expect(onUnrecoverable).toHaveBeenCalledTimes(1)
   })

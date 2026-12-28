@@ -22,7 +22,7 @@ Quick wins that don't require major refactors. Based on Vercel's React Best Prac
 
 ## `/atlas` map: who gets it, and the phone perf gate
 
-The Atlas map is MapLibre GL (`maplibre-gl` 6.0.0), lazy-loaded via
+The Atlas map is MapLibre GL (`maplibre-gl`), lazy-loaded via
 `dynamic(() => import('./GlobeCanvas'), { ssr: false })` in
 `features/scenes/components/AtlasGlobe.tsx`, so the canvas module loads only
 on `/atlas` and the map never server-renders. `preloadAtlasMap`

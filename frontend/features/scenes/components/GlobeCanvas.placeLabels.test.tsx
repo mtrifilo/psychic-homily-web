@@ -159,6 +159,7 @@ vi.mock('maplibre-gl', () => {
     NavigationControl: StubControl,
     Marker: StubMarker,
     setWorkerUrl: vi.fn(),
+    getVersion: () => 'stub',
   }
 })
 

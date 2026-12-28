@@ -237,6 +237,10 @@ export interface AtlasMapHealth {
  *   waiting for a restore, although MapLibre would load that style again after
  *   one. That covers a loss before the first style loaded and a second loss
  *   while a restored style is still loading (classed apart for triage).
+ * - The exception is a loss whose `webglcontextrestored` fires in the same
+ *   call. MapLibre reports restarted workers that way, with the GPU context
+ *   intact, and when the restart lands on a loading style both events arrive
+ *   before that style's `style.load`. The map is recovering, so it is kept.
  *
  * Not visible to those events: an exception thrown inside MapLibre's render
  * frame (it propagates out of the animation-frame callback, not as an `error`
@@ -268,6 +272,7 @@ export function watchAtlasMapHealth(
   let styleLive = false
   let styleEverLoaded = false
   let contextLost = false
+  let lossWithoutStyle: AtlasMapFailureClass | undefined
   let settled = false
   // Cleared by stop() and by a failure, so a settled watch reports nothing.
   let reportStyleLive = onStyleLiveChange
@@ -329,7 +334,14 @@ export function watchAtlasMapHealth(
 
   map.on('webglcontextlost', () => {
     if (!styleLive) {
-      fail(styleEverLoaded ? 'context-lost-during-restore' : 'context-lost-before-style')
+      lossWithoutStyle = styleEverLoaded
+        ? 'context-lost-during-restore'
+        : 'context-lost-before-style'
+      // Runs once MapLibre's current call has returned: a restarted worker's
+      // restored event has cleared the loss by then, a browser's has not.
+      queueMicrotask(() => {
+        if (lossWithoutStyle) fail(lossWithoutStyle)
+      })
       return
     }
     // MapLibre destroyed the style; a restore re-creates it and fires
@@ -339,6 +351,7 @@ export function watchAtlasMapHealth(
   })
 
   map.on('webglcontextrestored', () => {
+    lossWithoutStyle = undefined
     endLoss()
   })
 
