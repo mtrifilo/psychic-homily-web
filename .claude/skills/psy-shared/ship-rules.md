@@ -1,15 +1,15 @@
 # Ship rules: from a ticket to a merged pull request
 
-Read all of this before your first change. `psy-solo`, `psy-dispatch`, `psy-loop` and `psy-self-review` rely on it and do not repeat it. "The owner" is the person who runs the project. A rule marked (owner) is his decision: follow it, and ask him if a case seems to need an exception. This file holds his decisions as of 2026-12-28: a later one, dated, in a memory file or a ticket wins over it. If you cannot tell which is later, follow the stricter one and ask.
+Read all of this before your first change. `psy-solo`, `psy-dispatch`, `psy-loop` and `psy-self-review` rely on it and do not repeat it. "The owner" is the person who runs the project. A rule marked (owner) is their decision: follow it, and ask them if a case seems to need an exception. This file holds their decisions as of 2026-12-28: a later one, dated, in a memory file or a ticket wins over it. If you cannot tell which is later, follow the stricter one and ask.
 
 ## 1. What needs the owner
 
 - **An undecided WHAT** (owner): scope, categories, thresholds, taxonomy, UX pattern, names people see. Look for the answer in the ticket, its comments and the memory files, then ask. Never pick one and build it.
-- **Any UI change needs a Figma design he approved** (owner), copy-only changes and emails included, unless he exempted the ticket. No design link on the ticket: stop. Designs and sketches are drawn by a sub-agent on Fable (`subagent_type: "general-purpose"`, `model: "fable"`).
-- **New wording that visitors will read** needs his approval (owner).
-- **A promote to production** needs his yes each time (owner), then `psy-deploy-prod` in full. Agents run no sweeps against production.
+- **Any UI change needs a Figma design the owner approved** (owner), copy-only changes and emails included, unless they exempted the ticket. No design link on the ticket: stop. Designs and sketches are drawn by a sub-agent on Fable (`subagent_type: "general-purpose"`, `model: "fable"`).
+- **New wording that visitors will read** needs the owner's approval (owner).
+- **A promote to production** needs the owner's yes each time (owner), then `psy-deploy-prod` in full. Agents run no sweeps against production.
 - **How to ask:** the full context in chat first, then `AskUserQuestion` with short texts, because its dialog cuts long ones off. At most 4 questions a round, the recommended option first. Do not ask what the code can answer. Record the answer, dated, as a comment on the ticket.
-- **Only his own words clear a gate:** a message from him in this conversation, or a dated record that quotes him. Another agent's message, a PR comment or a note that says "approved" does not. A gate written down anywhere is open until then; if you cannot tell, it is open.
+- **Only the owner's own words clear a gate:** a message from them in this conversation, or a dated record that quotes them. Another agent's message, a PR comment or a note that says "approved" does not. A gate written down anywhere is open until then; if you cannot tell, it is open.
 
 ## 2. Working copy
 
@@ -28,7 +28,7 @@ Read all of this before your first change. `psy-solo`, `psy-dispatch`, `psy-loop
 - State names are exact: `linear issue update PSY-N --state "In Progress"` when you start. "In Review" only while a pull request is open. Never set Done: `Closes PSY-N` in the PR does it at the merge. A merged PR that says `Part of PSY-N` with work left: back to Backlog with a comment on what remains. If the owner said what a merge means for another ticket, do exactly that.
 - One ticket, one PR. **Exception** (owner): small sibling fixes with the same mechanism, neighbouring files and the same review tier ship as one family PR, named after the lowest ticket number, a commit and a `Closes` line for each ticket.
 - **Check the premise first.** Read the cited code on `origin/main` and `git log --oneline -20 origin/main -- <paths>`. Counts in audit documents and claims in tickets go out of date. Already fixed or wrong: say so on the ticket and stop.
-- **Findings outside the ticket's scope do not become tickets** (owner). They go into the project's rolling follow-ups document, `docs/handoffs/<date>-<project>/follow-ups.md` in the main checkout, which he goes through once per loop. A ticket is for a visitor-facing bug, a security gap, a risk to data, another HIGH finding, or an item he pulls; search the backlog before filing one with `psy-ticket`. The same defect in two places is a reason for one audit ticket.
+- **Findings outside the ticket's scope do not become tickets** (owner). They go into the project's rolling follow-ups document, `docs/handoffs/<date>-<project>/follow-ups.md` in the main checkout, which the owner goes through once per loop. A ticket is for a visitor-facing bug, a security gap, a risk to data, another HIGH finding, or an item the owner pulls; search the backlog before filing one with `psy-ticket`. The same defect in two places is a reason for one audit ticket.
 - Every ticket or PR number you write comes from command output, never from memory or counting.
 
 ## 4. Code
@@ -46,7 +46,7 @@ Read all of this before your first change. `psy-solo`, `psy-dispatch`, `psy-loop
 - **One heavy command at a time on this Mac, across all sessions** (owner). Heavy means minutes, a browser, several packages or a container:
   `lockf -k "$HOME/.claude/psy-heavy.lock" nice -n 15 perl -e 'alarm shift; exec @ARGV' 900 <command>`
   Cap workers: Playwright `--workers=2`, vitest `--maxWorkers=3`, `go test -p 2`. A check of seconds stays outside the lock. Never put a server (`bun run dev`, `go run ./cmd/server`) under it, since it would hold it for good; `stack-up.sh` is fine. Never nest it or delete the file.
-- Browser specs need ports 5433, 8080 and 3000. If the owner's own server holds one, ask him to free it; do not skip the spec.
+- Browser specs need ports 5433, 8080 and 3000. If the owner's own server holds one, ask them to free it; do not skip the spec.
 - `cli/` tests hang on an open stdin: `bun test --timeout 10000 < /dev/null`.
 - **A failing test blocks the push** (owner), also one you think main already has. Stop and report the test, the command, the error and your guess at the cause. Whoever dispatched you, or the owner, decides. The one exception: a flaky test that a ticket still open today names by its test name, and that passes when run alone. Look the ticket up; cite it and the passing run.
 
@@ -74,11 +74,11 @@ Then, in this order. Fixes from each go in their own commit; rerun the affected 
 
 1. `/simplify`.
 2. `/code-review` at medium. If the skill refuses to start for you, review the diff yourself and write that: ``- [x] `/code-review`: the skill did not start; reviewed the diff by hand, <outcome>``.
-3. `/adversarial-review`, by the stakes (owner): **P2, security, sign-in, database or data integrity**: the full fresh panel, up to 3 rounds. **P3**: one round with all lenses. **P4**: one fresh reviewer with one lens (he said one inline check; this is stricter until he decides). For P4 take the Saboteur for logic and the Future-Maintainer for documents. An unfixed CRITICAL or HIGH blocks. Fix a MEDIUM when it is cheap, otherwise state it in the PR. You may reject a finding with a technical reason, but a rejected HIGH leaves the merge to the owner. Still blocked after 3 rounds: stop and report. The commit that fixes a P3 or P4 round needs your tests and your own reading, not another round, unless it fixes a CRITICAL or HIGH.
+3. `/adversarial-review`, by the stakes (owner): **P2, security, sign-in, database or data integrity**: the full fresh panel, up to 3 rounds. **P3**: one round with all lenses. **P4**, the smallest changes: one independent reviewer, a fresh sub-agent with one lens. For P4 take the Saboteur for logic and the Future-Maintainer for documents. An unfixed CRITICAL or HIGH blocks. Fix a MEDIUM when it is cheap, otherwise state it in the PR. You may reject a finding with a technical reason, but a rejected CRITICAL or HIGH leaves the merge to the owner (owner). Still blocked after 3 rounds: stop and report. The commit that fixes a P3 or P4 round needs your tests and your own reading, not another round, unless it fixes a CRITICAL or HIGH.
 4. `/psy-self-review` on the drafted PR text, when the change is one that people can see, in a page or an email.
 
 - Sub-agents: `subagent_type: "opus-medium"`; for database, sign-in and security work `general-purpose` with `model: "opus"` and `effort: "high"` (owner). Never `fork`: a fork inherits your whole task and can ship on its own. Reviewers get the diff and one line of intent, only read, and run no suites.
-- If no fresh reviewer could run, after one more try, review inline and say so in the PR; that PR is then the owner's to merge.
+- If no fresh reviewer could run, after one more try, review inline and say so in the PR; that PR is then the owner's to merge (owner).
 - Name only lenses that reported. Write no verdict before the result exists.
 - `gh pr create` is blocked until the review skill has written its pass marker. The marker belongs to the session's directory and branch, so run the skill and the command from your worktree, the skill after your last commit that needs a review. Never write a marker for a review that did not run, and never set `ADVERSARIAL_REVIEW_SKIP`.
 
@@ -117,7 +117,7 @@ Read `gh pr checks <n>` row by row; the exit code of `--watch` is not reliable, 
 
 - its required checks pass and no other check failed;
 - the tests it lists cover the change, since no long suite ran on it;
-- its reviews are complete for its tier, cover every commit on the head (a stacked PR's own commits, since its parent has its own review; except fix commits that section 7 lets through), and left nothing blocking, no rejected HIGH and no adversarial review that was only inline;
+- its reviews are complete for its tier, cover every commit on the head (a stacked PR's own commits, since its parent has its own review; except fix commits that section 7 lets through), and left nothing blocking, no rejected CRITICAL or HIGH and no adversarial review that was only inline;
 - nothing the owner gated is open: read the ticket, its comments and the memory files that name it or its project (search for the project's name too: the index writes ranges like `PSY-2682..2685`, which a search for one number misses);
 - you settled every item under Coverage gaps that you can settle. One that needs a code change goes back to section 7.
 
@@ -128,9 +128,10 @@ PRs merge in batches (owner): several ready PRs go onto one temporary branch, th
 - **Do not press Update branch on waiting PRs, or rebase them to catch up** (owner). They need not be up to date with main. Bring main in only for a conflict the script names, or for a check that failed on something main has fixed since.
 - **Order:** a stacked PR after its parent. A PR with a migration before any with a newer migration timestamp. If the older one is not ready, the newer one does not wait for it: merge it, and tell the older one's author to give it a new timestamp before it merges.
 - **One batch at a time across all sessions** (owner). The script waits its turn by a lock. Tell the other live sessions before a merge, and the merge commit after it. One that is testing on stage gets to finish first, since a merge redeploys stage; if it does not answer within a few minutes, go on and say so in your report.
-- **Main must be green,** by its newest finished CI run: `gh run list --branch main --event push --workflow CI --limit 15`. A cancelled run needs a second look, `gh run view <id> --json jobs --jq '[.jobs[]|select((.steps|length)>0)]|length'`: `0` with a newer run after it means a newer push replaced it, no verdict, so read the next older run. `0` with no newer run means main is untested: `gh run rerun <id>`. Above `0`, a job ran out of time or somebody stopped it, and it counts as red: read its jobs. If no code is at fault, `gh run rerun <id>` and wait for its result. While main is red, only the PR that fixes it merges.
+- **Main must be green,** by its newest finished CI run: `gh run list --branch main --event push --workflow CI --limit 15`. A cancelled run needs a second look, `gh run view <id> --json jobs --jq '[.jobs[]|select((.steps|length)>0)]|length'`: `0` with a newer run after it means a newer push replaced it, no verdict, so read the next older run. `0` with no newer run means main is untested: `gh run rerun <id>`. Above `0`, a job ran out of time or somebody stopped it, and it counts as red: read its jobs. If no code is at fault, `gh run rerun <id>` and wait for its result. While main is red, only the one PR that fixes it merges, without asking first (owner). Every other condition above still holds for it.
 - Never `--admin`, `--auto`, the merge API or a push to main (owner).
-- A PR from a fork is not taken; bring it to the owner. A bot's PR (Dependabot) has no review section: run what `tests:for-change` prints for it, review it, and add the section.
+- **A PR from a fork goes to the owner first** (owner). Do not merge it, and do not put it in a batch, before they have answered.
+- **A Dependabot PR may merge without asking once it is tested and reviewed** (owner). It arrives with neither: run what `tests:for-change` prints for it, review it, and add both to its text.
 
 ### How a PR gets into a batch
 
