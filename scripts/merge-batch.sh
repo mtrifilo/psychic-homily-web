@@ -70,6 +70,20 @@ usage() {
 # (background maintenance) would keep the lock.
 git() { command git "$@" 9>&-; }
 
+# Fetches refs from origin. Other sessions fetch into this repository too, and
+# git fails when two update one ref. So only refs named with a destination are
+# written (the empty refmap stops git from updating refs/remotes/origin/* as
+# well), FETCH_HEAD is left alone, and a failure is tried again.
+fetch() {
+  local error=""
+  for _ in 1 2 3 4 5; do
+    if error="$(git fetch -q --no-write-fetch-head --refmap= origin "$@" 2>&1)"; then return 0; fi
+    sleep 2
+  done
+  printf '%s\n' "$error" >&2
+  return 1
+}
+
 DRY=0
 FIXES_MAIN=0
 case "${1:-}" in
@@ -183,15 +197,15 @@ BASE="$(git ls-remote origin refs/heads/main | cut -f1)"
 [ -n "$BASE" ] || die "could not read main from origin"
 
 # Open PRs, one "number<TAB>head<TAB>from a fork" per line, with their heads
-# fetched. FETCH_HEAD is left alone: other sessions share it. Anyone can open a PR
-# from a fork, so one may cause a note but never hold up a batch.
+# fetched. Anyone can open a PR from a fork, so one may cause a note but never
+# hold up a batch.
 OPEN_PRS="$(gh pr list --state open --limit 1000 --json number,headRefOid,isCrossRepository \
   --jq '.[]|"\(.number)\t\(.headRefOid)\t\(.isCrossRepository)"')"
 REFS=(refs/heads/main)
 while IFS=$'\t' read -r number _; do
   [ -z "$number" ] || REFS+=("refs/pull/$number/head")
 done <<<"$OPEN_PRS"
-git fetch -q --no-write-fetch-head origin "${REFS[@]}"
+fetch "${REFS[@]}" || die "could not fetch from origin"
 # Without its head, a PR could not be recognised as another one's parent.
 while IFS=$'\t' read -r number head fork; do
   [ -z "$number" ] || [ "$fork" = true ] || git cat-file -e "$head^{commit}" 2>/dev/null \
@@ -365,7 +379,7 @@ read_outcome() {
   MAIN_NOW="$(git ls-remote origin refs/heads/main | cut -f1)" || return 0
   [ -n "$MAIN_NOW" ] || return 0
   if [ "$MAIN_NOW" = "$BASE" ]; then OUTCOME=waiting; return 0; fi
-  git fetch -q --no-write-fetch-head origin refs/heads/main || return 0
+  fetch refs/heads/main || return 0
   if git merge-base --is-ancestor "$TIP" "$MAIN_NOW"; then OUTCOME=merged; else OUTCOME=moved; fi
 }
 
@@ -423,7 +437,7 @@ for pr in "${IN[@]}"; do
 done
 
 update_main_checkout() {
-  local checkout
+  local checkout target="$MAIN_NOW"
   checkout="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
   if [ "$(git -C "$checkout" branch --show-current)" != main ]; then
     say "main checkout not updated: it is not on main"; return
@@ -431,10 +445,11 @@ update_main_checkout() {
   if [ -n "$(git -C "$checkout" status --porcelain --untracked-files=no)" ]; then
     say "main checkout not updated: it has unsaved edits"; return
   fi
+  # Something newer may have landed since; without it, the merge is here already.
+  if fetch refs/heads/main:refs/remotes/origin/main 2>/dev/null; then target=refs/remotes/origin/main; fi
   # Git refuses to overwrite an untracked file, but by default replaces an
   # ignored one without a word.
-  if git -C "$checkout" fetch -q --no-write-fetch-head origin refs/heads/main:refs/remotes/origin/main \
-    && git -C "$checkout" merge -q --ff-only --no-overwrite-ignore refs/remotes/origin/main; then
+  if git -C "$checkout" merge -q --ff-only --no-overwrite-ignore "$target"; then
     say "main checkout is at $(git -C "$checkout" rev-parse --short HEAD)"
   else
     say "main checkout not updated: git's reason is above"

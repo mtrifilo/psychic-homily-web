@@ -593,6 +593,39 @@ expect_status 0
 [ "$(git -C "$WORK" rev-parse main)" = "$(remote_main)" ] || fail "the main checkout was not brought up to date"
 [ "$(git -C "$ROOT/linked" rev-parse HEAD)" = "$START" ] || fail "the linked worktree moved"
 
+begin "another session holding origin/main's ref does not matter, at the start or at the end"
+make_pr 11
+: >"$WORK/.git/refs/remotes/origin/main.lock"
+run 11
+expect_status 0
+expect_output "#11 merged"
+[ "$(git -C "$WORK" rev-parse main)" = "$(remote_main)" ] || fail "the main checkout was not brought up to date"
+[ "$(git -C "$WORK" rev-parse origin/main)" = "$START" ] || fail "the lock was not in the way, so this case tests nothing"
+
+begin "a fetch that fails is tried again"
+make_pr 11
+# Reading origin: the first call lists main, the second is the first fetch.
+cat >"$ROOT/upload-pack" <<EOF
+#!/usr/bin/env bash
+echo x >>"$ROOT/reads"
+[ "\$(wc -l <"$ROOT/reads")" -ne 2 ] || exit 1
+exec git upload-pack "\$@"
+EOF
+chmod +x "$ROOT/upload-pack"
+git -C "$WORK" config remote.origin.uploadpack "$ROOT/upload-pack"
+run 11
+expect_status 0
+expect_output "#11 merged"
+[ "$(wc -l <"$ROOT/reads")" -gt 2 ] || fail "no fetch failed, so this case tests nothing"
+
+begin "a main checkout that cannot be updated does not make the merge look failed"
+make_pr 11
+: >"$WORK/.git/index.lock"
+run 11
+expect_status 0
+expect_output "#11 merged"
+expect_output "main checkout not updated"
+
 begin "unsaved edits keep the main checkout where it is"
 make_pr 11
 echo edited >"$WORK/shared.txt"
