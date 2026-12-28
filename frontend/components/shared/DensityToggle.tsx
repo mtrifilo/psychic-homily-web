@@ -77,7 +77,9 @@ export function DensityToggle({
           onClick={() => onDensityChange(option.value)}
           data-testid={`density-${option.value}`}
           className={cn(
-            'px-2.5 py-1 text-xs font-medium rounded-md transition-colors duration-100 disabled:cursor-not-allowed disabled:hover:text-current',
+            // Tighter below 390px, so the toggle still shares a 360px phone's
+            // row with a Tags button that shows no selected count.
+            'px-2 min-[390px]:px-2.5 py-1 text-xs font-medium rounded-md transition-colors duration-100 disabled:cursor-not-allowed disabled:hover:text-current',
             density === option.value
               ? 'bg-background text-foreground border border-border'
               : 'text-muted-foreground hover:text-foreground'
