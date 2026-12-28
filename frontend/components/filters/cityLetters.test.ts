@@ -106,6 +106,15 @@ describe('searchCities', () => {
     expect(names(searchCities(cities, 'az'))).toEqual(['Tempe'])
   })
 
+  it.each([
+    ['tempe az', 'Tempe', 'AZ'],
+    ['tempe, a', 'Tempe', 'AZ'],
+    ['st louis', 'St. Louis', 'MO'],
+    ['Coeur d’Al', "Coeur d'Alene", 'ID'],
+  ])('finds by %s whatever the punctuation', (query, name, state) => {
+    expect(names(searchCities([city(name, state)], query))).toEqual([name])
+  })
+
   it('matches nothing for blank text', () => {
     expect(searchCities(cities, '   ')).toEqual([])
   })

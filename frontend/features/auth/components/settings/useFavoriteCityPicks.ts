@@ -4,10 +4,13 @@ import { useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useProfile, useSetFavoriteCities } from '@/features/auth'
 import { readProfileViewerId } from '@/features/auth/hooks/profilePreferenceCache'
-import { queryKeys } from '@/lib/queryClient'
+import { queryKeys, refetchSignedInProfile } from '@/lib/queryClient'
 import type { CityState } from '@/components/filters/CityFilters'
 
 export type FavoriteCitySaveStatus = 'idle' | 'saving' | 'saved' | 'error'
+
+/** The most cities the server stores; it refuses a whole list that is longer. */
+export const MAX_FAVORITE_CITIES = 20
 
 const NO_CITIES: CityState[] = []
 
@@ -21,8 +24,11 @@ const NO_CITIES: CityState[] = []
  * - One request is out at a time, and changes made meanwhile go out together
  *   after it, so the server cannot end on an earlier list that arrived late.
  *
- * A failed save drops every change the server has not confirmed: the list
- * goes back to what is stored.
+ * A failed save drops every change the server has not confirmed. The profile
+ * is then read again, since a save whose answer was lost may still be stored.
+ *
+ * A pick past the server's limit is refused here: sent, it would take the
+ * picks waiting with it down too. It reads as a failed save.
  *
  * The status is kept here and not read from the mutation, because a page left
  * mid-save stays mounted but hidden, and its mutation observer never hears
@@ -41,6 +47,9 @@ export function useFavoriteCityPicks() {
   const [status, setStatus] = useState<FavoriteCitySaveStatus>('idle')
   /** The newest list while a save is running; null when none is. */
   const unsavedRef = useRef<CityState[] | null>(null)
+
+  /** The newest change was a pick past the limit. */
+  const refusedRef = useRef(false)
 
   // The draft gives way to the profile once the profile moves on, which
   // includes a save made on another page.
@@ -65,10 +74,11 @@ export function useFavoriteCityPicks() {
         sent = unsavedRef.current
         await mutateAsync(sent)
       }
-      setStatus('saved')
+      setStatus(refusedRef.current ? 'error' : 'saved')
     } catch {
       setDraft(null)
       setStatus('error')
+      if (readViewerId() === viewerId) void refetchSignedInProfile(queryClient)
     } finally {
       unsavedRef.current = null
     }
@@ -76,7 +86,15 @@ export function useFavoriteCityPicks() {
 
   const change = (edit: (cities: CityState[]) => CityState[]) => {
     const isSaving = unsavedRef.current !== null
-    const next = edit(unsavedRef.current ?? picked)
+    const current = unsavedRef.current ?? picked
+    const next = edit(current)
+    refusedRef.current =
+      next.length > MAX_FAVORITE_CITIES && next.length > current.length
+    if (refusedRef.current) {
+      // A running save reports the refusal when it ends.
+      if (!isSaving) setStatus('error')
+      return
+    }
     unsavedRef.current = next
     setDraft(next)
     setStatus('saving')

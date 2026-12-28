@@ -1,7 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { act, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { renderWithProviders } from '@/test/utils'
+import {
+  createTestQueryClient,
+  createWrapperWithClient,
+  renderWithProviders,
+} from '@/test/utils'
+import { queryKeys } from '@/lib/queryClient'
 import { FavoriteCitiesSettings } from './favorite-cities'
 
 type City = { city: string; state: string }
@@ -344,20 +349,62 @@ describe('FavoriteCitiesSettings', () => {
       expect(mockSave).toHaveBeenLastCalledWith([PHOENIX, TEMPE])
     })
 
-    it("does not carry one account's unsaved list over to the next", async () => {
+    it("neither shows nor sends one account's unsaved list to the next", async () => {
       const save = heldSave()
-      mockProfileData = { user: { id: 1, preferences: { favorite_cities: [] } } }
-      const { rerender } = renderWithProviders(<FavoriteCitiesSettings />)
-      await userEvent.click(cityChip(/^Phoenix, AZ/))
-
-      mockProfileData = {
-        user: { id: 2, preferences: { favorite_cities: [TUCSON] } },
+      const account = (id: number, ...cities: City[]) => {
+        mockProfileData = { user: { id, preferences: { favorite_cities: cities } } }
+        queryClient.setQueryData(queryKeys.auth.profile, mockProfileData)
       }
+      const queryClient = createTestQueryClient()
+      account(1)
+      const { rerender } = render(<FavoriteCitiesSettings />, {
+        wrapper: createWrapperWithClient(queryClient),
+      })
+      await userEvent.click(letter('T'))
+      await userEvent.click(cityChip(/^Tempe, AZ/))
+      await userEvent.click(cityChip(/^Taos, NM/))
+
+      account(2, TUCSON)
       rerender(<FavoriteCitiesSettings />)
       await save.resolve()
 
       expect(pickedNames()).toEqual(['Tucson, AZ'])
       expect(screen.queryByText('Saved')).not.toBeInTheDocument()
+      expect(mockSave).toHaveBeenCalledTimes(1)
+    })
+
+    it('refuses a pick past the limit without losing the ones before it', async () => {
+      favorites(...numbered(18))
+      const first = heldSave()
+      renderWithProviders(<FavoriteCitiesSettings />)
+      await userEvent.click(letter('T'))
+      await userEvent.click(cityChip(/^Tempe, AZ/))
+      await userEvent.click(cityChip(/^Tucson, AZ/))
+      await userEvent.click(cityChip(/^Taos, NM/))
+      await first.resolve()
+
+      expect(mockSave).toHaveBeenLastCalledWith([...numbered(18), TEMPE, TUCSON])
+      expect(screen.getByText('20 cities selected')).toBeInTheDocument()
+      expect(cityChip(/^Taos, NM/)).toHaveAttribute('aria-pressed', 'false')
+      expect(screen.getByText('Failed to save. Please try again.')).toBeInTheDocument()
+
+      await userEvent.click(cityChip(/^Tempe, AZ/))
+      expect(screen.getByText('19 cities selected')).toBeInTheDocument()
+      expect(screen.getByText('Saved')).toBeInTheDocument()
+    })
+
+    it('reads the profile again after a failed save', async () => {
+      const queryClient = createTestQueryClient()
+      const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+      mockSave.mockRejectedValueOnce(new Error('answer lost'))
+      render(<FavoriteCitiesSettings />, {
+        wrapper: createWrapperWithClient(queryClient),
+      })
+      await userEvent.click(cityChip(/^Phoenix, AZ/))
+
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: queryKeys.auth.profile,
+      })
     })
 
     it('follows the profile when the stored list changes elsewhere', async () => {

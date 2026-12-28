@@ -33,6 +33,17 @@ export function foldCityText(text: string): string {
     .replace(/[æœøłđðħıßþ]/g, letter => UNDECOMPOSED[letter])
 }
 
+/**
+ * The same, with punctuation evened out, so "portland or" finds
+ * "Portland, OR" and a phone's curly apostrophe matches a straight one.
+ */
+function foldForSearch(text: string): string {
+  return foldCityText(text)
+    .replace(/['’‘.]/g, '')
+    .replace(/[\s,]+/g, ' ')
+    .trim()
+}
+
 /** The strip cell a city files under. Every city has exactly one. */
 export function cityLetter(city: { city: string }): string {
   const first = foldCityText(city.city).charAt(0).toUpperCase()
@@ -80,12 +91,12 @@ export function searchCities(
   cities: CityWithCount[],
   query: string
 ): CityWithCount[] {
-  const needle = foldCityText(query)
+  const needle = foldForSearch(query)
   if (!needle) return []
   const starts: CityWithCount[] = []
   const contains: CityWithCount[] = []
   for (const city of cities) {
-    const at = foldCityText(cityLabel(city)).indexOf(needle)
+    const at = foldForSearch(cityLabel(city)).indexOf(needle)
     if (at === 0) starts.push(city)
     else if (at > 0) contains.push(city)
   }

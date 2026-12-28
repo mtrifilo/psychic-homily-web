@@ -9,9 +9,31 @@ import { runE2ESql } from '../e2e-db'
 
 const PHONE_VIEWPORT = { width: 390, height: 844 }
 
-async function clearFavoriteCities(userId: number) {
+/** Room for the card on the phone screen: its top bar and tab bar are 56 each. */
+const PHONE_CARD_ROOM = PHONE_VIEWPORT.height - 2 * 56
+
+/** More picked cities than the card shows at once; only Phoenix has shows. */
+const MANY_CITIES = [
+  'Phoenix',
+  'Bisbee',
+  'Flagstaff',
+  'Yuma',
+  'Prescott',
+  'Sedona',
+  'Kingman',
+  'Page',
+  'Globe',
+  'Ajo',
+  'Lake Havasu City',
+  'Sierra Vista',
+  'Show Low',
+  'Winslow',
+]
+
+async function setFavoriteCities(userId: number, cities: string[]) {
+  const stored = JSON.stringify(cities.map(city => ({ city, state: 'AZ' })))
   runE2ESql(
-    `UPDATE user_preferences SET favorite_cities = '[]' WHERE user_id = ${userId}`
+    `UPDATE user_preferences SET favorite_cities = '${stored}' WHERE user_id = ${userId}`
   )
 }
 
@@ -33,26 +55,17 @@ test.describe('Settings: favorite cities', () => {
 
   test.beforeEach(async ({}, testInfo) => {
     workerUserId = await lookupWorkerUserId(workerAuthFile(testInfo.workerIndex))
-    await clearFavoriteCities(workerUserId)
+    await setFavoriteCities(workerUserId, [])
   })
 
   test.afterEach(async () => {
-    await clearFavoriteCities(workerUserId)
+    await setFavoriteCities(workerUserId, [])
   })
 
   test('picks a city from its letter and removes it from its chip', async ({
     authenticatedPage: page,
   }) => {
     await openCard(page)
-
-    // Closed, the card fits one phone screen and the page is no wider than it.
-    const card = page
-      .locator('[data-slot="card"]')
-      .filter({ has: pickedCities(page) })
-    expect((await card.boundingBox())!.height).toBeLessThan(PHONE_VIEWPORT.height)
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth)
-    ).toBeLessThanOrEqual(PHONE_VIEWPORT.width)
 
     await page.getByRole('button', { name: 'P', exact: true }).click()
     await page
@@ -73,6 +86,26 @@ test.describe('Settings: favorite cities', () => {
     await expect(
       pickedCities(page).getByText(/^No favorite cities yet/)
     ).toBeVisible()
+  })
+
+  test('fits one phone screen until a letter or a search opens', async ({
+    authenticatedPage: page,
+  }) => {
+    for (const cities of [[], MANY_CITIES]) {
+      await setFavoriteCities(workerUserId, cities)
+      await openCard(page)
+
+      const card = page
+        .locator('[data-slot="card"]')
+        .filter({ has: pickedCities(page) })
+      await expect(
+        pickedCities(page).getByRole('button', { name: /^Remove / })
+      ).toHaveCount(Math.min(cities.length, 10))
+      expect((await card.boundingBox())!.height).toBeLessThan(PHONE_CARD_ROOM)
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth)
+      ).toBeLessThanOrEqual(PHONE_VIEWPORT.width)
+    }
   })
 
   test('finds a city by search', async ({ authenticatedPage: page }) => {
