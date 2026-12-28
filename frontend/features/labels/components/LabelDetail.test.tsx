@@ -228,8 +228,9 @@ function tag(id: number, name: string, wilson: number, category = 'genre') {
 const PROFILE: LabelProfile = {
   sound: [{ tag_id: 40, name: 'slowcore', slug: 'slowcore', artist_count: 3 }],
   based_in: [
-    { slug: 'phoenix-az', city: 'Phoenix', state: 'AZ', artist_count: 4 },
-    { slug: 'chicago-il', city: 'Chicago', state: 'IL', artist_count: 2 },
+    { slug: 'phoenix-az', city: 'Phoenix', state: 'AZ', shares_name: false, artist_count: 4 },
+    { city: 'London', shares_name: false, artist_count: 3 },
+    { slug: 'chicago-il', city: 'Chicago', state: 'IL', shares_name: false, artist_count: 2 },
   ],
   heard_on: [{ station_id: 3, station_name: 'KEXP', station_slug: 'kexp', play_count: 9 }],
   label_mates: [
@@ -480,10 +481,42 @@ describe('LabelDetail', () => {
           ['Phoenix', '/scenes/phoenix-az'],
           ['Chicago', '/scenes/chicago-il'],
         ])
+        // A city with no scene page keeps its place in the line, as text.
+        expect(within(place).getByText('Artists based in').nextElementSibling).toHaveTextContent(
+          'Phoenix · London · Chicago'
+        )
         expect(factLinks(place, 'Heard on')).toEqual([['KEXP', '/radio/kexp']])
       }
       expect(within(screen.getByTestId('sidebar-slot')).getByTestId('label-mates')).toHaveClass('hidden', 'lg:block')
       expect(within(screen.getByTestId('content-slot')).getByTestId('label-mates')).toHaveClass('lg:hidden')
+    })
+
+    it('prints the state on two cities that share a name, and links each by its own scene page', () => {
+      mockUseLabelProfile.mockReturnValue({
+        data: {
+          ...PROFILE,
+          based_in: [
+            { city: 'Portland', state: 'ME', shares_name: true, artist_count: 4 },
+            { slug: 'phoenix-az', city: 'Phoenix', state: 'AZ', shares_name: false, artist_count: 3 },
+            { slug: 'portland-or', city: 'Portland', state: 'OR', shares_name: true, artist_count: 2 },
+          ],
+        },
+      })
+      mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+      renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
+      // React reports a repeated key here and nowhere else.
+      expect(consoleError).not.toHaveBeenCalled()
+      consoleError.mockRestore()
+      for (const place of [screen.getByTestId('header-slot'), screen.getByTestId('label-about')]) {
+        expect(within(place).getByText('Artists based in').nextElementSibling).toHaveTextContent(
+          'Portland, ME · Phoenix · Portland, OR'
+        )
+        expect(factLinks(place, 'Artists based in')).toEqual([
+          ['Phoenix', '/scenes/phoenix-az'],
+          ['Portland, OR', '/scenes/portland-or'],
+        ])
+      }
     })
 
     it("lets the label's own genre tags replace the roster's", () => {

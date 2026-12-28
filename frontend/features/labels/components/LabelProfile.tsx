@@ -10,36 +10,43 @@ import { LABEL_MATES_SUMMARY_ROWS, pluralize, sharedArtistsLine } from '../label
 import { SHOW_ALL_LINK_CLASS } from './showAllLink'
 import type { LabelMate } from '../types'
 
-/** One linked value on a profile line: a tag, a city, a station. */
-export interface LabelProfileLink {
+/**
+ * One value on a profile line: a tag, a city, a station. With no `href` there is
+ * no page to open, and it prints as text.
+ */
+export interface LabelProfileValue {
   key: string | number
   name: string
-  href: string
+  href?: string
 }
 
 /** One profile line: "Sound", "Artists based in", "Heard on". */
 export interface LabelProfileFact {
   label: string
-  links: LabelProfileLink[]
+  values: LabelProfileValue[]
 }
 
 /** The profile lines that have something to say, in the order given. */
 export function presentFacts(facts: LabelProfileFact[]): LabelProfileFact[] {
-  return facts.filter(fact => fact.links.length > 0)
+  return facts.filter(fact => fact.values.length > 0)
 }
 
-function FactLinks({ links }: { links: LabelProfileLink[] }) {
+function FactValues({ values }: { values: LabelProfileValue[] }) {
   return (
     <>
-      {links.map((link, index) => (
-        <Fragment key={link.key}>
+      {values.map((value, index) => (
+        <Fragment key={value.key}>
           {index > 0 && <span className="text-muted-foreground">{' · '}</span>}
-          <Link
-            href={link.href}
-            className="underline underline-offset-2 transition-colors hover:text-link"
-          >
-            {link.name}
-          </Link>
+          {value.href ? (
+            <Link
+              href={value.href}
+              className="underline underline-offset-2 transition-colors hover:text-link"
+            >
+              {value.name}
+            </Link>
+          ) : (
+            value.name
+          )}
         </Fragment>
       ))}
     </>
@@ -78,7 +85,7 @@ export function LabelProfileFacts({
           <Fragment key={fact.label}>
             <dt className="text-xs leading-[18px] text-muted-foreground">{fact.label}</dt>
             <dd>
-              <FactLinks links={fact.links} />
+              <FactValues values={fact.values} />
             </dd>
           </Fragment>
         ))}
@@ -92,7 +99,7 @@ export function LabelProfileFacts({
         <div key={fact.label}>
           <dt className="text-xs text-muted-foreground">{fact.label}</dt>
           <dd className="mt-0.5 text-[13px]">
-            <FactLinks links={fact.links} />
+            <FactValues values={fact.values} />
           </dd>
         </div>
       ))}

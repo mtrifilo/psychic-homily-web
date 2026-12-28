@@ -6,7 +6,7 @@
 import type { CityState } from '@/components/filters/CityFilters'
 // The one calendar-date rule; a second copy could date the same show apart.
 import { isCalendarDate, parseCalendarDate } from '@/features/scenes/sceneWeek'
-import type { LabelCatalogRelease, LabelDetail } from './types'
+import type { LabelBasedInCity, LabelCatalogRelease, LabelDetail } from './types'
 
 /** Rows a summary shows before its "Show all" control. */
 export const LABEL_SUMMARY_ROWS = 10
@@ -42,6 +42,15 @@ export const NO_NEAR_CITIES = ''
 /** The words of the alert control wherever this page offers it, unset and set. */
 export const LABEL_ALERT_LABEL = 'Alert me to shows'
 export const LABEL_ALERT_ACTIVE_LABEL = 'Alerts on'
+
+/**
+ * How "Artists based in" prints a city: its name, with the state only when
+ * another city in the list has the same name. The server says which do, since
+ * it reads "St. Louis" and "Saint Louis" as one name.
+ */
+export function basedInName(place: LabelBasedInCity): string {
+  return place.shares_name && place.state ? `${place.city}, ${place.state}` : place.city
+}
 
 /**
  * The year a catalog row shows: the release date's year when there is a date,

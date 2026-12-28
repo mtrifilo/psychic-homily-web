@@ -16,6 +16,7 @@ export type LabelCatalogPage = components['schemas']['GetLabelCatalogResponseBod
 export type LabelCatalogRelease = components['schemas']['LabelReleaseResponse']
 export type LabelShowsPage = components['schemas']['GetLabelShowsResponseBody']
 export type LabelProfile = components['schemas']['LabelProfile']
+export type LabelBasedInCity = components['schemas']['LabelBasedInCity']
 export type LabelMate = components['schemas']['LabelMate']
 export type LabelShow = components['schemas']['ShowResponse']
 

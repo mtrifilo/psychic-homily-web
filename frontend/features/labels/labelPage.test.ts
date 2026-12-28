@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  basedInName,
   nextPageCount,
   formatVenueDay,
   catalogYear,
@@ -10,6 +11,16 @@ import {
   sharedArtistsLine,
   uniqueById,
 } from './labelPage'
+
+describe('basedInName', () => {
+  it.each([
+    [{ city: 'Portland', state: 'ME', shares_name: true }, 'Portland, ME'],
+    [{ city: 'Phoenix', state: 'AZ', shares_name: false }, 'Phoenix'],
+    [{ city: 'London', shares_name: true }, 'London'],
+  ])('%j prints as "%s"', (place, printed) => {
+    expect(basedInName({ ...place, artist_count: 2 })).toBe(printed)
+  })
+})
 
 describe('sharedArtistsLine', () => {
   it.each([
