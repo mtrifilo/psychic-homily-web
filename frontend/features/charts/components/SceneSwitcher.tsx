@@ -47,7 +47,7 @@ export function SceneSwitcher({
     ? 'Loading scenes'
     : (selectedScene?.city ?? 'All scenes')
   const triggerClassName = cn(
-    'inline-flex items-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60',
+    'inline-flex items-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-disabled:cursor-not-allowed aria-disabled:opacity-60',
     pickerTouchTarget,
     treatment === 'chip'
       ? 'gap-1 rounded-sm border border-border px-2 py-1 font-data text-xs hover:border-foreground/50'
@@ -77,6 +77,7 @@ export function SceneSwitcher({
       }))}
       value={selectedScene?.metro ?? null}
       onChange={onChange}
+      disabled={isLoading}
       noChoiceLabel="All scenes"
       title="Chart scene"
       noun={SCENE_NOUN}
@@ -86,7 +87,6 @@ export function SceneSwitcher({
       <button
         ref={triggerRef}
         type="button"
-        disabled={isLoading}
         className={triggerClassName}
         aria-label={`Chart scene: ${label}`}
       >

@@ -814,7 +814,7 @@ describe('ChartsPage', () => {
 
     expect(
       screen.getByRole('button', { name: 'Chart scene: Loading scenes' })
-    ).toBeDisabled()
+    ).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('revalidates the selected scene when the chart window changes', () => {

@@ -494,7 +494,7 @@ export function ChartsPage({
   // and the controls row, which unmounts the trigger focus would return to.
   const focusMovedSwitcherRef = useRef(false)
   const changeSceneFromHeader = (next: string | null) => {
-    focusMovedSwitcherRef.current = (next === null) !== !selectedScene
+    focusMovedSwitcherRef.current = next === null || !selectedScene
     changeScene(next)
   }
 

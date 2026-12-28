@@ -1,6 +1,7 @@
 'use client'
 
 import {
+  Fragment,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -42,6 +43,8 @@ import { cn } from '@/lib/utils'
 
 /** Lists longer than this get a search field. */
 const SEARCH_THRESHOLD = 12
+const hasSearchField = (options: PickerOption[]) =>
+  options.length > SEARCH_THRESHOLD
 
 /** Share of the screen the sheet may occupy. */
 const SHEET_MAX_HEIGHT = '66dvh'
@@ -84,8 +87,8 @@ export interface SingleSelectPickerProps {
   /** Carries the popover's width. */
   popoverClassName?: string
   /**
-   * The trigger: one `button`, or a component that forwards its ref and props
-   * to one. Its accessible name has to include the current choice.
+   * The trigger: {@link PickerFieldTrigger}, or any one `button`. Its
+   * accessible name has to include the current choice.
    */
   children: ReactElement
 }
@@ -94,6 +97,9 @@ type ListProps = Pick<
   SingleSelectPickerProps,
   'options' | 'value' | 'noChoiceLabel' | 'title' | 'noun'
 > & { onPick: (value: string | null) => void }
+
+/** An option, or the "no choice" row, whose value is null. */
+type PickerRow = Omit<PickerOption, 'value'> & { value: string | null }
 
 function foldForSearch(text: string): string {
   return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
@@ -107,16 +113,17 @@ function foldForSearch(text: string): string {
  */
 function useOptionSearch(
   options: PickerOption[],
+  noChoiceLabel: string,
   noun: SingleSelectPickerProps['noun']
 ) {
   const [query, setQuery] = useState('')
   const needle = foldForSearch(query.trim())
-  const rows = useMemo(
+  const rows = useMemo<PickerRow[]>(
     () =>
       needle
         ? options.filter(o => foldForSearch(o.label).includes(needle))
-        : options,
-    [options, needle]
+        : [{ value: null, label: noChoiceLabel }, ...options],
+    [options, noChoiceLabel, needle]
   )
   const emptyText = `No ${noun.plural} found.`
   const status = !needle
@@ -129,8 +136,7 @@ function useOptionSearch(
     query,
     setQuery,
     rows,
-    isSearching: needle !== '',
-    hasSearch: options.length > SEARCH_THRESHOLD,
+    hasSearch: hasSearchField(options),
     placeholder: `Search ${noun.plural}...`,
     emptyText,
     /** Typing changes the list without moving focus, so it is announced. */
@@ -139,12 +145,10 @@ function useOptionSearch(
 }
 
 function RowContent({
-  label,
-  detail,
+  row: { label, detail },
   isCurrent,
 }: {
-  label: string
-  detail?: string
+  row: PickerRow
   isCurrent: boolean
 }) {
   return (
@@ -162,7 +166,14 @@ function RowContent({
       {detail && (
         <>
           {/* Separates the two in the row's accessible name. */}{' '}
-          <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
+          <span
+            className={cn(
+              'shrink-0 text-xs text-muted-foreground',
+              // The body face draws a gap before punctuation under tabular
+              // figures, so "1,204" keeps proportional ones.
+              !/[.,:;]/.test(detail) && 'tabular-nums'
+            )}
+          >
             {detail}
           </span>
         </>
@@ -185,24 +196,7 @@ function PickerCommandList({
   onPick,
   listRef,
 }: ListProps & { listRef: RefObject<HTMLDivElement | null> }) {
-  const search = useOptionSearch(options, noun)
-
-  // `aria-selected` on a command item follows the highlight, so the current
-  // choice is carried by `aria-current`.
-  const item = (rowValue: string | null, label: string, detail?: string) => (
-    <CommandItem
-      key={itemValue(rowValue)}
-      value={itemValue(rowValue)}
-      onSelect={() => onPick(rowValue)}
-      aria-current={rowValue === value ? 'true' : undefined}
-    >
-      <RowContent
-        label={label}
-        detail={detail}
-        isCurrent={rowValue === value}
-      />
-    </CommandItem>
-  )
+  const search = useOptionSearch(options, noChoiceLabel, noun)
 
   return (
     // The default value is highlighted and scrolled into view on mount.
@@ -225,13 +219,24 @@ function PickerCommandList({
         <CommandEmpty>{search.emptyText}</CommandEmpty>
         {search.rows.length > 0 && (
           <CommandGroup>
-            {!search.isSearching && (
-              <>
-                {item(null, noChoiceLabel)}
-                <CommandSeparator className="mx-0 my-1" />
-              </>
-            )}
-            {search.rows.map(o => item(o.value, o.label, o.detail))}
+            {search.rows.map(row => {
+              const isCurrent = row.value === value
+              return (
+                <Fragment key={itemValue(row.value)}>
+                  <CommandItem
+                    value={itemValue(row.value)}
+                    onSelect={() => onPick(row.value)}
+                    // `aria-selected` follows the highlight, not the choice.
+                    aria-current={isCurrent ? 'true' : undefined}
+                  >
+                    <RowContent row={row} isCurrent={isCurrent} />
+                  </CommandItem>
+                  {row.value === null && (
+                    <CommandSeparator className="mx-0 my-1" />
+                  )}
+                </Fragment>
+              )
+            })}
           </CommandGroup>
         )}
       </CommandList>
@@ -247,7 +252,7 @@ function PickerSheetBody({
   noun,
   onPick,
 }: ListProps) {
-  const search = useOptionSearch(options, noun)
+  const search = useOptionSearch(options, noChoiceLabel, noun)
   const listRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
 
@@ -265,26 +270,6 @@ function PickerSheetBody({
     search.setQuery(next)
     if (listRef.current) listRef.current.scrollTop = 0
   }
-
-  const row = (rowValue: string | null, label: string, detail?: string) => (
-    <button
-      key={itemValue(rowValue)}
-      type="button"
-      onClick={() => onPick(rowValue)}
-      aria-current={rowValue === value ? 'true' : undefined}
-      className={cn(
-        'flex h-11 w-full shrink-0 items-center gap-2 rounded-sm px-2 text-left text-sm',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
-        rowValue === value && 'bg-secondary'
-      )}
-    >
-      <RowContent
-        label={label}
-        detail={detail}
-        isCurrent={rowValue === value}
-      />
-    </button>
-  )
 
   return (
     <>
@@ -358,15 +343,28 @@ function PickerSheetBody({
             {search.emptyText}
           </p>
         ) : (
-          <>
-            {!search.isSearching && (
-              <>
-                {row(null, noChoiceLabel)}
-                <div className="my-1 h-px bg-border" aria-hidden />
-              </>
-            )}
-            {search.rows.map(o => row(o.value, o.label, o.detail))}
-          </>
+          search.rows.map(row => {
+            const isCurrent = row.value === value
+            return (
+              <Fragment key={itemValue(row.value)}>
+                <button
+                  type="button"
+                  onClick={() => onPick(row.value)}
+                  aria-current={isCurrent ? 'true' : undefined}
+                  className={cn(
+                    'flex h-11 w-full items-center gap-2 rounded-sm px-2 text-left text-sm',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+                    isCurrent && 'bg-secondary'
+                  )}
+                >
+                  <RowContent row={row} isCurrent={isCurrent} />
+                </button>
+                {row.value === null && (
+                  <div className="my-1 h-px bg-border" aria-hidden />
+                )}
+              </Fragment>
+            )
+          })
         )}
       </div>
     </>
@@ -490,7 +488,7 @@ export function SingleSelectPicker({
           onOpenAutoFocus={event => {
             // Without a search field there is nothing tabbable inside, and the
             // popover itself sits outside the element that handles arrow keys.
-            if (listProps.options.length > SEARCH_THRESHOLD) return
+            if (hasSearchField(listProps.options)) return
             event.preventDefault()
             commandListRef.current?.focus()
           }}
@@ -518,15 +516,23 @@ export function SingleSelectPicker({
   )
 }
 
-/** The form-field look for a picker trigger, matching a small `SelectTrigger`. */
+/**
+ * The form-field look for a picker trigger, matching a small `SelectTrigger`.
+ * Shows `choice`, and is announced as "`name`: `choice`".
+ */
 export function PickerFieldTrigger({
+  name,
+  choice,
   className,
-  children,
   ...props
-}: ComponentProps<'button'>) {
+}: Omit<ComponentProps<'button'>, 'name' | 'children'> & {
+  name: string
+  choice: string
+}) {
   return (
     <button
       type="button"
+      aria-label={`${name}: ${choice}`}
       data-size="sm"
       className={cn(
         selectTriggerClassName,
@@ -536,7 +542,7 @@ export function PickerFieldTrigger({
       )}
       {...props}
     >
-      <span className="min-w-0 truncate">{children}</span>
+      <span className="min-w-0 truncate">{choice}</span>
       <ChevronDown className="size-4 opacity-50" aria-hidden />
     </button>
   )

@@ -63,9 +63,7 @@ function Harness({
       noun={{ singular: 'fruit', plural: 'fruits' }}
       {...props}
     >
-      <PickerFieldTrigger aria-label={`Fruit: ${value ?? 'any'}`}>
-        {value ?? 'any'}
-      </PickerFieldTrigger>
+      <PickerFieldTrigger name="Fruit" choice={value ?? 'any'} />
     </SingleSelectPicker>
   )
 }

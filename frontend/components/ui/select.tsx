@@ -190,5 +190,6 @@ export {
   SelectScrollUpButton,
   SelectSeparator,
   SelectTrigger,
+  selectTriggerClassName,
   SelectValue,
 }

@@ -116,9 +116,8 @@ export function HomeMetroSelect({
     ...(!storedIsListed && metro ? [{ value: metro, label: metro }] : []),
     ...scenes.map(scene => ({ value: scene.metro, label: scene.name })),
   ]
-  const currentLabel = metro
-    ? options.find(option => option.value === metro)?.label
-    : null
+  const choice =
+    options.find(option => option.value === metro)?.label ?? 'Choose your area'
 
   return (
     <div className={cn('flex flex-wrap items-center gap-2', className)}>
@@ -135,11 +134,10 @@ export function HomeMetroSelect({
         popoverClassName="w-[360px]"
       >
         <PickerFieldTrigger
+          name={ariaLabel}
+          choice={choice}
           className="w-[280px]"
-          aria-label={`${ariaLabel}: ${currentLabel ?? 'Choose your area'}`}
-        >
-          {currentLabel ?? 'Choose your area'}
-        </PickerFieldTrigger>
+        />
       </SingleSelectPicker>
 
       {setHomeMetro.isPending && (
