@@ -31,6 +31,9 @@ vi.mock('@sentry/nextjs', () => ({
   captureMessage: vi.fn(),
 }))
 
+const connection = vi.hoisted(() => vi.fn(async () => {}))
+vi.mock('next/server', () => ({ connection }))
+
 const QUANT = 32767
 
 function encodeBytes(bytes: number[]): string {
@@ -145,6 +148,21 @@ describe('graph this-week OG card', () => {
     const { width, height } = decodeRgba(bytes)
     expect(width).toBe(1200)
     expect(height).toBe(630)
+  })
+
+  it('waits for a request before it reads the snapshot, so a build never stores the card', async () => {
+    let release = () => {}
+    connection.mockImplementationOnce(() => new Promise<void>(resolve => (release = resolve)))
+    stubBackend(overviewFixture())
+    const { default: Image } = await import('./opengraph-image')
+
+    const pending = Image()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(fetch).not.toHaveBeenCalled()
+
+    release()
+    expect((await pending).status).toBe(200)
+    expect(fetch).toHaveBeenCalled()
   })
 
   it('actually rasterises the inline SVG motif', async () => {
