@@ -1148,9 +1148,9 @@ var showAlertEntityTypes = []string{
 // NOT bell entries, for a table alias.
 //
 // The bell is otherwise channel-agnostic, deliberately: the show-filter writer
-// stamps channel='email' on rows that are a user's only in-app record, so a `channel = 'in_app'` read would empty the inbox. Adding
-// one is a standing trap, and this predicate is narrow precisely so it does not
-// become that read. It excludes only the email LANE of a two-lane alert type
+// stamps channel='email' on rows that are a user's only in-app record, so a
+// `channel = 'in_app'` read would hide them. Adding one is a standing trap, and
+// this predicate is narrow precisely so it does not become that read. It excludes only the email LANE of a two-lane alert type
 // (PSY-1896), whose in-app sibling is the bell entry.
 //
 // Applied to every read of the log: the list, the unread count, and mark-all.
@@ -1660,8 +1660,9 @@ func (s *NotificationFilterService) enrichVenueShowAlertNotifications(
 		  -- shows leave the batch on their own, so without this a show pulled by
 		  -- moderation keeps its title in every follower's inbox.
 		  AND s.status = ? AND s.is_cancelled = false
-		  -- ...and the reader's own dedup, so this count cannot disagree with the
-		  -- email the same flush sent.
+		  -- ...and the reader's own dedup, so this lists what the flush put in this
+		  -- bell row. The email of the same flush can list more: it also carries the
+		  -- shows a scene follow had already put in the bell.
 		  --
 		  -- Bounded by own.sent_at: only alerts that existed WHEN THIS ROW WAS
 		  -- DELIVERED count. Without that bound the dedup is re-evaluated on every

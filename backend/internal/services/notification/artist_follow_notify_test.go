@@ -5,6 +5,7 @@ import (
 	"html"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 
@@ -723,6 +724,30 @@ func (s *NotificationFilterSuite) TestArtistAlert_EachChannelLaneIsDelivered() {
 	s.Require().NoError(err)
 	s.Require().Len(entries, 1)
 	s.Equal("Headliner", entries[0].AlertArtistName)
+}
+
+// A scene row from an earlier run (its artist pass failed for this user, and the
+// scene pass did not) must not cancel the artist email the user switched on, and
+// the show must not reach their bell twice.
+func (s *NotificationFilterSuite) TestArtistAlert_EarlierSceneRowLeavesTheEmailOwed() {
+	capture := s.withCapturedEmail()
+	userID := s.createTestUser()
+	artistID := s.createTestArtist("Oneida")
+	s.followArtistWithAlerts(userID, artistID, `{"alerts":{"shows":{"scope":"everywhere","email":true}}}`)
+	venueID := s.createTestVenue("Valley Bar")
+	showID := s.createTestShow("Oneida at Valley Bar", []uint{artistID}, []uint{venueID})
+	s.Require().NoError(s.db.Create(&notificationm.NotificationLog{
+		UserID: userID, EntityType: notificationm.NotificationEntityShow, EntityID: showID,
+		Channel: notificationm.NotificationChannelInApp, SentAt: time.Now().UTC(),
+	}).Error)
+
+	s.announce(showID)
+	s.announce(showID)
+
+	s.Len(capture.sent, 1)
+	entries, err := s.svc.GetUserNotifications(inboxViewer(userID), 20, 0)
+	s.Require().NoError(err)
+	s.Len(entries, 1, "the scene entry stays the only bell entry for this show")
 }
 
 // The daily email budget must count EMAILS, not rows. The filter
