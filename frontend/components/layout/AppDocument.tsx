@@ -1,7 +1,7 @@
 import { Golos_Text, Hanken_Grotesk, Schibsted_Grotesk } from 'next/font/google'
-import { SpeedInsights } from '@vercel/speed-insights/next'
 import '@/app/globals.css'
 import InternalTrafficAnalytics from '@/components/analytics/InternalTrafficAnalytics'
+import InternalTrafficSpeedInsights from '@/components/analytics/InternalTrafficSpeedInsights'
 import VisitorActionLinks from '@/components/analytics/VisitorActionLinks'
 import { ClickReplayScript } from '@/components/layout/ClickReplayScript'
 import { CookieConsentBanner } from '@/components/layout/CookieConsentBanner'
@@ -85,7 +85,7 @@ export function AppDocument({ children }: { children: React.ReactNode }) {
                 <CookieConsentBanner />
                 <InternalTrafficAnalytics />
                 <VisitorActionLinks />
-                <SpeedInsights />
+                <InternalTrafficSpeedInsights />
               </PostHogProvider>
             </CookieConsentProvider>
           </ThemeProvider>

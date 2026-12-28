@@ -12,8 +12,8 @@ import { pageviewWithinDailyCap } from '@/lib/analytics/pageviewDailyCap'
  * Vercel Web Analytics with an opt-in "internal traffic" suppressor (PSY-1546).
  *
  * Vercel Analytics is cookieless and has no identity concept, so it cannot
- * exclude the maintainer's own visits by account the way PostHog can (which
- * filters on the `is_admin` person property). Without this, every development
+ * exclude the maintainer's own visits by account. The same mark keeps a browser
+ * out of Speed Insights, PostHog and the visitor action counts. Without this, every development
  * and smoke-test visit inflates the production numbers — which matters most
  * right now, when real traffic is small enough to be drowned out by it.
  *
