@@ -48,8 +48,9 @@ const MAX_BYTES = 3 * 1024 * 1024
  * is ~48MB against the Edge runtime's 128MB) is wrong by about 5×, because it
  * counts only the RGBA decode and ignores what `@vercel/og` allocates around
  * it: the base64 string it builds internally, the `atob` copy, and resvg's
- * resample intermediate. Rendering real PNGs through this exact bundle and
- * watching peak RSS gives the delta over a 1×1 baseline:
+ * resample intermediate. Rendering real PNGs through the Edge build of the
+ * renderer and watching peak RSS gave this delta over a 1×1 baseline (not
+ * repeated on the Node build the cards use now):
  *
  *     1080×1350  (1.46MP)  →  +66MB
  *     2550×3300  (8.41MP)  →  +236MB
@@ -74,11 +75,11 @@ export interface RemoteImage {
    * The raw bytes, handed to Satori as-is.
    *
    * Deliberately NOT a `data:` URI. Satori's resolver takes either, but the
-   * data-URI branch ends in `Re.set(uri, …)` — a module-scoped, 100-entry LRU
-   * keyed by the URI STRING. Flyer URIs are unique per show, so they are never
-   * cache hits, and a warm isolate serving a crawler sweep would retain up to
-   * 100 multi-megabyte strings it can never reuse. The object branch returns
-   * before that `set` and retains nothing.
+   * data-URI branch stores every URI in a module-scoped LRU of hundreds of
+   * entries, keyed by the URI STRING. Flyer URIs are unique per show, so they
+   * are never cache hits, and a warm process serving a crawler sweep would
+   * retain that many multi-megabyte strings it can never reuse. The object
+   * branch returns before that store and retains nothing.
    *
    * An `ArrayBuffer` specifically: Satori reads dimensions via `new DataView(e)`,
    * which rejects a typed-array view.

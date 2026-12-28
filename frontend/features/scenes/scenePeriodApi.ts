@@ -229,7 +229,7 @@ async function fetchPayload<T>(
  *
  * Both asks address the same URL and therefore share ONE data-cache entry. Next
  * decides staleness against the window the CALLER passes, not the one the entry
- * was stored with (verified against Next 16.1.4's incremental cache), so the
+ * was stored with (verified against Next 16.5.3's incremental cache), so the
  * short ask re-reads the backend once that shared entry passes 15 minutes while
  * the long ask goes on hitting it. Net effect: a live period refreshes on the
  * 15-minute cadence whichever URL it is served from, an ended one on the daily

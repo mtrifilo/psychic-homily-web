@@ -4,7 +4,7 @@ The frontend for [psychichomily.com](https://psychichomily.com) - a platform for
 
 ## Tech Stack
 
-- **Framework:** Next.js 16.1 (App Router, Turbopack)
+- **Framework:** Next.js 16.5 (App Router, Turbopack)
 - **Runtime:** React 19.2
 - **Styling:** Tailwind CSS 4, Geist font
 - **UI Components:** Radix UI, shadcn/ui patterns

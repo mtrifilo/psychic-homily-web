@@ -225,11 +225,17 @@ const nextConfig: NextConfig = {
   //     conflate (PSY-1621 / PSY-1644 / PSY-1652).
   //
   //   • A deploy does NOT refresh entity pages. The Data Cache survives a
-  //     rebuild via `.next/cache/fetch-cache` (measured PSY-1650). Only
+  //     rebuild via `.next/cache/fetch-cache` (measured PSY-1650), except
+  //     across a Next upgrade that changes its key prefix (`MAIN_KEY_PREFIX`
+  //     in incremental-cache), which starts it empty. Otherwise only
   //     the timer or an on-demand `revalidatePath` busts it (see
   //     `lib/proxy-revalidation.ts`, which works with no `cacheTag`).
   cacheComponents: true,
-  // Keeps the pre-16.5 prefetch behaviour on purpose; adopting `true` is a separate, measured change.
+  // Links prefetch as they did before this option existed. It is one of a set:
+  // the four router switches under `experimental` below change prefetching and
+  // the browser's router cache too, and default to on. Adopting any of them is
+  // a separate, measured change. The next Next major removes this option and
+  // turns the feature on.
   partialPrefetching: false,
   // `next dev` writes and restores managed blocks in AGENTS.md unless both
   // switches are off; the project keeps its agent instructions elsewhere.
@@ -240,6 +246,12 @@ const nextConfig: NextConfig = {
     // partial shell, and Vercel serves that file without completing it.
     globalNotFound: true,
     agentUpgrade: false,
+    // See `partialPrefetching`. `cachedNavigations` has to be set explicitly:
+    // `cacheComponents` turns it on, silently, whenever it is left unset.
+    cachedNavigations: false,
+    optimisticRouting: false,
+    prefetchInlining: false,
+    varyParams: false,
     // Optimize barrel imports for common libraries
     // Only list packages that are actually installed
     optimizePackageImports: [

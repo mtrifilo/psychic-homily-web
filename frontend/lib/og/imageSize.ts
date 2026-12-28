@@ -32,18 +32,18 @@ export interface ImageHeader {
  * including a truncated file of a format we do support.
  *
  * The accepted set is exactly what the card's rasteriser can draw, and that is
- * load-bearing rather than incidental. Satori's supported list is
- * `[png, apng, jpeg, gif, svg]`; handed anything else it THROWS
- * `Unsupported image type` from inside `ImageResponse`, which would 500 the
- * route — destroying the fail-open guarantee this whole path exists to
- * provide. So a format this parser accepts but the renderer cannot draw is
- * strictly worse than one it rejects: rejecting yields the text-only card,
- * accepting yields a broken share preview.
+ * load-bearing rather than incidental. A format this parser accepts but the
+ * renderer cannot draw is strictly worse than one it rejects: rejecting yields
+ * the text-only card, accepting yields a broken share preview.
  *
- * That rules out WebP and AVIF, which the rasteriser genuinely cannot draw.
- * WebP is common on the web, so a WebP flyer silently getting the text card is
- * a real (if minor) product gap — the fix is to transcode at the write
- * boundary, not to widen this.
+ * That rules out AVIF and WebP, which fail differently. Satori throws
+ * `Unsupported image type` on AVIF from inside `ImageResponse`, which would 500
+ * the route. It accepts and sizes WebP, but resvg then draws nothing and
+ * reports no error, so the card would ship an empty plate at 200 with the full
+ * cache window. Satori listing WebP as supported is therefore not a reason to
+ * accept it here. WebP is common on the web, so a WebP flyer silently getting
+ * the text card is a real (if minor) product gap; the fix is to transcode at
+ * the write boundary, not to widen this.
  *
  * SVG is excluded too, and for a different reason: the rasteriser DOES draw it,
  * but the bytes here come from a URL any email-verified user can set, and an
