@@ -30,11 +30,9 @@ const SETTLED_MARGIN_MS = 24 * 60 * 60 * 1000
 /**
  * Whether a show's card can never change again, and so may cache hard.
  *
- * Exported rather than inlined at the route so it can be tested at all: the
- * brand fonts are route assets that do not resolve under vitest, so every card
- * rendered there is `degraded` and takes the short window before this branch is
- * reached. A copy of the rule living in a test would pin the copy, not the
- * route, so this is the one definition both use.
+ * Exported rather than inlined at the route so the rule can be tested directly.
+ * A copy of it living in a test would pin the copy, not the route, so this is
+ * the one definition both use.
  *
  * Not behaviourally identical to the rule it replaced, which settled at START
  * + 24h in UTC. This settles at the end of the venue-local DAY + 24h: never

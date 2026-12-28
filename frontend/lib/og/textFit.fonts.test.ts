@@ -345,9 +345,9 @@ describe('fallback face script coverage', () => {
       ['Thai', 0x0e01],
       ['Devanagari', 0x0905],
       ['Misc Symbols (★)', 0x2605],
-      // Dropped to fit the edge limit, not because it is unwanted -- `Đà Nẵng`
-      // draws Đ and à from the brand face but fetches ẵ. Cheapest thing to add
-      // back if the limit ever rises; see the gap section of brand.ts.
+      // Left out for its size, not because it is unwanted: `Đà Nẵng` draws Đ
+      // and à from the brand face but fetches ẵ. The cheapest gap to close; see
+      // the gap section of brand.ts.
       ['Vietnamese (Latin Ext Additional)', 0x1eb5],
     ]
     for (const [label, cp] of uncovered) {

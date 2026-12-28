@@ -178,7 +178,7 @@ const CANONICAL_LINK_HEADER_RULES = SELF_CANONICAL_ROUTES.map(({ source, path, m
  * it. Every other environment, production included, gets the directive
  * without it.
  */
-export function scriptSrcDirective(nodeEnv: string | undefined): string {
+function scriptSrcDirective(nodeEnv: string | undefined): string {
   const devServerEval = nodeEnv === 'development' ? " 'unsafe-eval'" : ''
   return `script-src 'self' 'unsafe-inline'${devServerEval} https://vercel.live https://va.vercel-scripts.com https://us-assets.i.posthog.com`
 }

@@ -36,7 +36,7 @@ let fallbackMissingReported = false
  * Load the brand fonts, degrading to Satori's bundled default instead of
  * throwing.
  *
- * The fonts are route assets, so this only fails if a deployment is broken —
+ * The fonts ship with the deployment, so this only fails if one is broken,
  * but an unhandled rejection here would take the whole card down with a 500,
  * losing the branded fallback the failure path exists to guarantee. An
  * off-brand card still beats a broken link preview.
