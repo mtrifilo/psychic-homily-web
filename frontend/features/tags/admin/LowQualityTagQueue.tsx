@@ -148,7 +148,7 @@ export function LowQualityTagQueue() {
     })
   }, [selectedTagId, deleteMutation, closeDialog])
 
-  const tags = data?.tags ?? []
+  const tags = useMemo(() => data?.tags ?? [], [data?.tags])
   const total = data?.total ?? 0
   const hasPrev = offset > 0
   const hasNext = offset + PAGE_SIZE < total

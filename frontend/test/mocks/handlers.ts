@@ -327,7 +327,7 @@ export const showReportHandlers = [
 export const nextRouteHandlers = [
   /**
    * IP-geo default-city route (PSY-946). ShowList / HomeShowList fire
-   * `fetch('/api/geo')` on mount via useGeoDefaultCity for anonymous visitors,
+   * `fetch('/api/geo')` on mount via useVisitorGeo for anonymous visitors,
    * so EVERY test that renders them hits this route. Default: geolocation
    * unavailable (`geo: null`) → no city is seeded, preserving pre-PSY-946
    * behavior for tests that don't exercise geo. The PSY-946-specific tests

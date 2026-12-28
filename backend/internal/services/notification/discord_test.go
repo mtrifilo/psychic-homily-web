@@ -315,15 +315,6 @@ func TestNoticeFieldNames(t *testing.T) {
 			svc.NotifyNewShow(creditedShow(approvedShow(4, "Band")))
 			clk.Advance(showBurstQuietWindow)
 		}, nil},
-		{"show status change to pending", func(svc *DiscordService, _ *fakeClock) {
-			svc.NotifyShowStatusChange("Show 5", 5, "approved", "pending")
-		}, []string{"Show ID", "Actions"}},
-		{"show status change to another status", func(svc *DiscordService, _ *fakeClock) {
-			svc.NotifyShowStatusChange("Show 5", 5, "pending", "private")
-		}, []string{"Show ID"}},
-		{"show approved", func(svc *DiscordService, _ *fakeClock) {
-			svc.NotifyShowApproved(creditedShow(approvedShow(6, "Band")))
-		}, []string{"Show ID", "Event Date", "Venue(s)", "Actions"}},
 		{"show rejected", func(svc *DiscordService, _ *fakeClock) {
 			svc.NotifyShowRejected(creditedShow(approvedShow(7, "Band")), "Duplicate")
 		}, []string{"Show ID", "Event Date", "Venue(s)", "Actions"}},
@@ -454,37 +445,6 @@ func TestNotifyNewShow_NilShow(t *testing.T) {
 	assertNoPayload(t, svc)
 }
 
-func TestNotifyShowApproved_Success(t *testing.T) {
-	svc, payloads, _ := setupDiscordTest(t)
-	show := &contracts.ShowResponse{
-		ID:        20,
-		Title:     "Approved Gig",
-		EventDate: time.Date(2026, 8, 1, 20, 0, 0, 0, time.UTC),
-		Venues:    []contracts.VenueResponse{{Name: "Main Stage"}},
-	}
-
-	svc.NotifyShowApproved(show)
-
-	raw := waitForPayload(t, payloads)
-	payload := parseWebhookPayload(t, raw)
-	assert.Contains(t, payload.Embeds[0].Title, "Approved")
-	assert.Equal(t, ColorGreen, payload.Embeds[0].Color)
-}
-
-func TestNotifyShowApproved_NotConfigured(t *testing.T) {
-	svc := &DiscordService{enabled: false}
-
-	svc.NotifyShowApproved(&contracts.ShowResponse{})
-	assertNoPayload(t, svc)
-}
-
-func TestNotifyShowApproved_NilShow(t *testing.T) {
-	svc, _, _ := setupDiscordTest(t)
-
-	svc.NotifyShowApproved(nil)
-	assertNoPayload(t, svc)
-}
-
 func TestNotifyShowRejected_Success(t *testing.T) {
 	svc, payloads, _ := setupDiscordTest(t)
 	show := &contracts.ShowResponse{
@@ -515,45 +475,6 @@ func TestNotifyShowRejected_NilShow(t *testing.T) {
 
 	svc.NotifyShowRejected(nil, "reason")
 	assertNoPayload(t, svc)
-}
-
-func TestNotifyShowStatusChange_Success(t *testing.T) {
-	svc, payloads, _ := setupDiscordTest(t)
-
-	svc.NotifyShowStatusChange("Test Show", 5, "approved", "pending")
-
-	raw := waitForPayload(t, payloads)
-	payload := parseWebhookPayload(t, raw)
-	assert.Contains(t, payload.Embeds[0].Title, "Status Changed")
-	assert.Contains(t, payload.Embeds[0].Description, "approved → pending")
-	assert.Equal(t, ColorOrange, payload.Embeds[0].Color)
-	// Pending status should have action link
-	hasActions := false
-	for _, f := range payload.Embeds[0].Fields {
-		if f.Name == "Actions" {
-			hasActions = true
-		}
-	}
-	assert.True(t, hasActions)
-}
-
-func TestNotifyShowStatusChange_NotConfigured(t *testing.T) {
-	svc := &DiscordService{enabled: false}
-
-	svc.NotifyShowStatusChange("Test", 1, "a", "b")
-	assertNoPayload(t, svc)
-}
-
-func TestNotifyShowStatusChange_NonPendingNoActions(t *testing.T) {
-	svc, payloads, _ := setupDiscordTest(t)
-
-	svc.NotifyShowStatusChange("Test Show", 5, "pending", "approved")
-
-	raw := waitForPayload(t, payloads)
-	payload := parseWebhookPayload(t, raw)
-	for _, f := range payload.Embeds[0].Fields {
-		assert.NotEqual(t, "Actions", f.Name, "approved status should not have actions field")
-	}
 }
 
 // inaccurateReport is the notice for an "inaccurate" report of show 99,

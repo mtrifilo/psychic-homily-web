@@ -33,6 +33,43 @@ type Dump struct {
 	MergedAlbums map[string]int
 	Labels       []Label
 	Releases     []Release
+
+	// Details gives artists a disambiguation, areas or an end, by row.
+	Details map[int]Detail
+	// OtherNames gives artists other names, by row, as COPY writes them.
+	OtherNames map[int][]string
+	Areas      []Area
+	URLs       []URL
+}
+
+// Kinds of area a fixture can hold, by row.
+const (
+	Country     = 1
+	Subdivision = 2
+	City        = 3
+	District    = 5
+)
+
+// Detail is what else an artist's row holds; 0 is none.
+type Detail struct {
+	Comment                  string
+	Area, BeginArea, EndYear int
+	Ended                    bool
+}
+
+// Area is one area inside the area in row Within; 0 is none.
+type Area struct {
+	ID     int
+	Name   string
+	Type   int
+	Within int
+}
+
+// URL is one web link of the artist in row Artist.
+type URL struct {
+	Artist int
+	URL    string
+	Ended  bool
 }
 
 // Kinds of label and release status a fixture can hold, by row.
@@ -106,32 +143,31 @@ func Write(t testing.TB, d Dump) string {
 		if n, ok := d.Names[id]; ok {
 			name = n
 		}
-		row("artist", 19, map[int]string{0: strconv.Itoa(id), 1: gid, 2: name})
+		detail := d.Details[id]
+		row("artist", 19, map[int]string{0: strconv.Itoa(id), 1: gid, 2: name, 7: optional(detail.EndYear), 11: optional(detail.Area),
+			13: detail.Comment, 16: flag(detail.Ended), 17: optional(detail.BeginArea)})
 	}
 	// A merge into an artist no fixture asks for, so the table is never empty.
-	row("artist", 19, map[int]string{0: "900001", 1: "99999999-0000-4000-8000-000000000001"})
+	row("artist", 19, map[int]string{0: "900001", 1: "99999999-0000-4000-8000-000000000001", 16: "f"})
 	row("artist_gid_redirect", 3, map[int]string{0: "99999999-0000-4000-8000-000000000002", 1: "900001"})
 	for gid, id := range d.Merged {
 		row("artist_gid_redirect", 3, map[int]string{0: gid, 1: strconv.Itoa(id)})
 	}
-	for id, gid := range map[int]string{
-		MemberOfBand: "5be4c609-9afa-4ea0-910b-12ffb71e3821",
-		Married:      "b2bf7a5d-2da6-4742-baf4-e38d8a7ad029",
-		IsPerson:     "dd9886f2-1dfe-4270-97db-283f6839a666",
+	for id, kind := range map[int][2]string{
+		MemberOfBand: {"5be4c609-9afa-4ea0-910b-12ffb71e3821", "member of band"},
+		Married:      {"b2bf7a5d-2da6-4742-baf4-e38d8a7ad029", "married"},
+		IsPerson:     {"dd9886f2-1dfe-4270-97db-283f6839a666", "is person"},
 	} {
-		row("link_type", 16, map[int]string{0: strconv.Itoa(id), 3: gid})
+		row("link_type", 16, map[int]string{0: strconv.Itoa(id), 3: kind[0], 6: kind[1]})
 	}
 	links := append([]Link{{Kind: Married, A: 900001, B: 900001}}, d.Links...)
 	for i, l := range links {
 		id := strconv.Itoa(i + 1)
-		ended := "f"
-		if l.Ended {
-			ended = "t"
-		}
-		row("link", 11, map[int]string{0: id, 1: strconv.Itoa(l.Kind), 10: ended})
+		row("link", 11, map[int]string{0: id, 1: strconv.Itoa(l.Kind), 10: flag(l.Ended)})
 		row("l_artist_artist", 9, map[int]string{0: id, 1: id, 2: strconv.Itoa(l.A), 3: strconv.Itoa(l.B)})
 	}
 	writeAlbums(d, row)
+	writePlacesAndURLs(d, row)
 	for name, content := range tables {
 		WriteTable(t, dir, name, content.String())
 	}
@@ -146,12 +182,6 @@ func Write(t testing.TB, d Dump) string {
 // writeAlbums writes the rows of the album tables. Row 900001 of each is there
 // so that no table is empty, and no fixture asks for it.
 func writeAlbums(d Dump, row func(table string, columns int, set map[int]string)) {
-	optional := func(id int) string {
-		if id == 0 {
-			return `\N`
-		}
-		return strconv.Itoa(id)
-	}
 	for id, name := range map[int]string{OriginalProduction: "Original Production", BootlegProduction: "Bootleg Production"} {
 		row("label_type", 6, map[int]string{0: strconv.Itoa(id), 1: name})
 	}
@@ -186,6 +216,71 @@ func writeAlbums(d Dump, row func(table string, columns int, set map[int]string)
 			row("release_label", 5, map[int]string{0: strconv.Itoa(entries), 1: id, 2: optional(l.Label), 3: l.CatalogNumber})
 		}
 	}
+}
+
+// Rows of link and link_type that a fixture with places or web links has.
+const (
+	partOf       = 356
+	homepage     = 183
+	areaLink     = 800001
+	urlLink      = 800002
+	urlLinkEnded = 800003
+)
+
+// writePlacesAndURLs writes the other names, areas and web links of a fixture
+// that has any. A fixture without them keeps the tables other readers use as
+// they are.
+func writePlacesAndURLs(d Dump, row func(table string, columns int, set map[int]string)) {
+	if len(d.OtherNames) == 0 && len(d.Areas) == 0 && len(d.URLs) == 0 {
+		return
+	}
+	row("link_type", 16, map[int]string{0: strconv.Itoa(partOf), 3: "de7cc874-8b1b-3a05-8272-f3834c968fb7", 6: "part of"})
+	row("link_type", 16, map[int]string{0: strconv.Itoa(homepage), 3: "fe33d22f-c3b0-4d68-bd53-a856badf2b15", 6: "official homepage"})
+	row("link", 11, map[int]string{0: strconv.Itoa(areaLink), 1: strconv.Itoa(partOf), 10: "f"})
+	row("link", 11, map[int]string{0: strconv.Itoa(urlLink), 1: strconv.Itoa(homepage), 10: "f"})
+	row("link", 11, map[int]string{0: strconv.Itoa(urlLinkEnded), 1: strconv.Itoa(homepage), 10: "t"})
+
+	alias := func(artist int, name string) {
+		row("artist_alias", 16, map[int]string{0: "1", 1: strconv.Itoa(artist), 2: name})
+	}
+	alias(900001, "stranger")
+	for artist, names := range d.OtherNames {
+		for _, name := range names {
+			alias(artist, name)
+		}
+	}
+	for id, name := range map[int]string{Country: "Country", Subdivision: "Subdivision", City: "City", District: "District"} {
+		row("area_type", 6, map[int]string{0: strconv.Itoa(id), 1: name})
+	}
+	for _, a := range append([]Area{{ID: 900001, Name: "Elsewhere", Within: 900002}, {ID: 900002, Name: "Far away"}}, d.Areas...) {
+		row("area", 14, map[int]string{0: strconv.Itoa(a.ID), 2: a.Name, 3: optional(a.Type)})
+		if a.Within != 0 {
+			row("l_area_area", 9, map[int]string{0: "1", 1: strconv.Itoa(areaLink), 2: strconv.Itoa(a.Within), 3: strconv.Itoa(a.ID)})
+		}
+	}
+	for i, u := range append([]URL{{Artist: 900001, URL: "https://stranger.example/"}}, d.URLs...) {
+		id, link := strconv.Itoa(i+1), urlLink
+		if u.Ended {
+			link = urlLinkEnded
+		}
+		row("url", 5, map[int]string{0: id, 2: u.URL})
+		row("l_artist_url", 9, map[int]string{0: id, 1: strconv.Itoa(link), 2: strconv.Itoa(u.Artist), 3: id})
+	}
+}
+
+// optional is a number as COPY writes it, 0 being none.
+func optional(n int) string {
+	if n == 0 {
+		return `\N`
+	}
+	return strconv.Itoa(n)
+}
+
+func flag(on bool) string {
+	if on {
+		return "t"
+	}
+	return "f"
 }
 
 // ReadTable returns the content of one table of a download.
