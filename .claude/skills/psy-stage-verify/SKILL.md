@@ -31,6 +31,8 @@ From `frontend/` of your worktree:
 test -d node_modules || lockf -k "$HOME/.claude/psy-heavy.lock" nice -n 15 bun install --frozen-lockfile
 ```
 
+It can wait minutes for the lock, so run it in the background, once.
+
 The Vercel bypass lives in the owner's `~/.zshrc`. Read it in the SAME command that runs the driver, since your environment doesn't carry over between calls. Never print it; check only its length:
 
 ```bash
@@ -39,7 +41,7 @@ VERCEL_PROTECTION_BYPASS="$(zsh -c 'source ~/.zshrc >/dev/null 2>&1; printf %s "
 zsh -c 'source ~/.zshrc >/dev/null 2>&1; printf %s "$VERCEL_PROTECTION_BYPASS"' | wc -c   # 32
 ```
 
-Every stage command below needs that prefix. Signed-in roles also need the Railway CLI (it finds the project from any worktree under the repo root) and a `backend/` whose code matches the commit stage runs; `--backend-dir` names another checkout's.
+`shoot`, `steps`, `entry` and `post-merge` need that prefix on stage; the other commands don't. Signed-in roles also need the Railway CLI (it finds the project from any worktree under the repo root) and a `backend/` whose code matches the commit stage runs; `--backend-dir` names another checkout's.
 
 ## Commands
 
@@ -58,6 +60,8 @@ bun stage-verify/cli.ts promote-gate origin/production..origin/main
 bun stage-verify/cli.ts publish-check /abs/ev-4              # before publishing by hand
 ```
 
+- `shoot` takes the first screen of each path. For anything further down use `steps` with `scroll` ([entries.md](references/entries.md)).
+- `affected` with `entries to run (0)` and an uncovered path means that nobody has written down how to check it: look at it by hand, and add an entry.
 - `--role`: `visitor`, `user`, `user2`, `unverified`, `admin`.
 - `--out`: absolute, new or empty, outside every git checkout.
 - `--themes light,dark` and `--viewports 1440,390` narrow the default, which is both of each.
@@ -67,7 +71,7 @@ bun stage-verify/cli.ts publish-check /abs/ev-4              # before publishing
 
 The driver ignores `DEBUG`, `DEBUG_FILE` and `PWDEBUG`, because Playwright's logs would print the sign-in link and cookies. Don't work around it.
 
-**Exit:** `0` all passed. `1` a check failed, or the deadline passed. `2` nothing could be checked: a refusal, a failed sign-in, or a Vercel firewall challenge. `3` the driver crashed. The last line of output names the evidence folder.
+**Exit** of the commands that open pages: `0` all passed. `1` a check failed, or the deadline passed. `2` nothing could be checked: a refusal, a failed sign-in, or a Vercel firewall challenge. `3` the driver crashed. The last line of output names the evidence folder.
 
 **A firewall challenge** (`429` with `x-vercel-mitigated: challenge`): report it to the owner with the facts file. Don't retry, change the user agent, imitate a browser or touch the firewall.
 
@@ -91,7 +95,7 @@ Exit: `0` every entry passed and every changed user-facing path is covered; `1` 
 - **No entry covers any of the change** (exit 1 and no `comment.md`): it stopped before it waited for stage, so first confirm that stage serves the merge, or the batch's merge, on each side that changed ([how](references/driver-behaviour.md#what-post-merge-does-in-order), step 3). Then check by hand with `shoot` or `steps` as each role that sees it, write the comment yourself in the form below, and add an entry that covers it, in the same or a follow-up PR.
 - **Stage never served the merge:** nothing was seeded or run. Read the log's last `stage:` line and the deployment's build log.
 - **The evidence shows another location than Tucson** (it says STOPPED and there is no `publish/`): publish nothing from that folder.
-- **Evidence from your own checks:** copy each folder's screenshots and its `facts.json` into `<out>/publish/` under one prefix per folder (`<prefix>--<file>`), run `publish-check` on `<out>/publish/`, and publish it all on the one release named in step 3, also when there was no `comment.md`.
+- **Evidence from your own checks:** copy the screenshots of runs that passed, and each folder's `facts.json`, into `<out>/publish/` under one prefix per folder (`<prefix>--<file>`), run `publish-check` on `<out>/publish/`, and do step 1 again for what you added: `publish-check` reads the facts, not the pictures. A failed run's pictures stay out; say in the comment what failed. It all goes on the one release named in step 3, also when there was no `comment.md`.
 
 Then, by hand, in this order:
 1. Read every PNG in `<out>/publish/` and run the checks under [Redaction](#redaction-what-must-never-be-published) on that folder. Write down what you saw that the checks do not say (a layout fault, a wrong word). Read a failed run's screenshots in `<out>/entries/` too, and say in the comment what failed.
@@ -117,7 +121,7 @@ gh release create psy-{N}-stage-evidence --latest=false \
 curl -sI "https://github.com/<owner>/<repo>/releases/download/psy-{N}-stage-evidence/<file>.png" | head -1   # expect 302
 ```
 
-Embed `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>` URLs only (not the API URL from `gh release view`). Say in the PR which commit stage was serving. Keep the release after merge; the PR depends on it.
+Embed `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>` URLs only (not the API URL from `gh release view`). Say in the PR which commit stage was serving; the driver doesn't record it, except in `post-merge`'s comment ([how to read it](references/driver-behaviour.md#what-post-merge-does-in-order), step 3). Keep the release after merge; the PR depends on it.
 
 ## Redaction: what must never be published
 
