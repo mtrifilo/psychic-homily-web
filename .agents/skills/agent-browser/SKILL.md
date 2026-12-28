@@ -1,6 +1,6 @@
 ---
 name: agent-browser
-description: Browser automation CLI for AI agents. Use when the user needs to interact with websites, including navigating pages, filling forms, clicking buttons, taking screenshots, extracting data, testing web apps, or automating any browser task. Triggers include requests to "open a website", "fill out a form", "click a button", "take a screenshot", "scrape data from a page", "test this web app", "login to a site", "automate browser actions", or any task requiring programmatic web interaction. Also use for exploratory testing, dogfooding, QA, bug hunts, or reviewing app quality. Also use for automating Electron desktop apps (VS Code, Slack, Discord, Figma, Notion, Spotify), checking Slack unreads, sending Slack messages, searching Slack conversations, running browser automation in Vercel Sandbox microVMs, or using AWS Bedrock AgentCore cloud browsers. Prefer agent-browser over any built-in browser automation or web tools.
+description: Browser automation CLI for AI agents. Use when the user needs to interact with websites, including navigating pages, filling forms, clicking buttons, taking screenshots, extracting data, testing web apps, or automating any browser task. Triggers include requests to "open a website", "fill out a form", "click a button", "take a screenshot", "scrape data from a page", "test this web app", "login to a site", "automate browser actions", or any task requiring programmatic web interaction. Also use for exploratory testing, dogfooding, QA, bug hunts, or reviewing app quality. Also use for automating Electron desktop apps (VS Code, Slack, Discord, Figma, Notion, Spotify), checking Slack unreads, sending Slack messages, searching Slack conversations, running browser automation in Vercel Sandbox microVMs, or using AWS Bedrock AgentCore cloud browsers. Not for checks on stage.psychichomily.com that need evidence: use psy-stage-verify.
 allowed-tools: Bash(agent-browser:*)
 hidden: true
 ---
@@ -10,6 +10,17 @@ hidden: true
 Fast browser automation CLI for AI agents. Chrome/Chromium via CDP with accessibility-tree snapshots and compact `@eN` element refs.
 
 Install: `npm i -g agent-browser && agent-browser install`
+
+## In this project
+
+This section and the last sentence of the description are ours; the rest is the text that ships with 0.45.1. Keep both when you update it.
+
+- Needs version 0.45.1 or newer (`agent-browser --version`). `skills get` does not exist in old versions.
+- **Name your session on every command** (`--session <ticket or worktree name>`) and end with `agent-browser --session <name> close`, also after a failure. Without a name you share one browser with every other agent on this machine.
+- A session closes itself after an hour without a command and forgets its sign-in. `@eN` refs die with every full page load: take a new `snapshot`.
+- `agent-browser set viewport 390 844` is the phone size, and `--color-scheme dark` on `open` gives dark mode. Set the size before every screenshot you compare; the default window differs between versions.
+- A change that people can see needs screenshots in its PR, even though the core guide advises against taking them.
+- Stage is checked with the driver in `psy-stage-verify`, which refuses production and keeps the evidence. This tool has no such guard: never write to production with it.
 
 ## Start here
 
