@@ -32,7 +32,7 @@ For each of those sources:
 
 1. **Run matching workflow.** Read the stored recipe first (`sources show <venue|label> <id>`) and fetch the way it says instead of working it out again:
    - venue whose kind has an adapter → [Refresh with `ph venue refresh`](#refresh-with-ph-venue-refresh) below
-   - any other venue → [venue-events.md](venue-events.md). A Cloudflare challenge page (`Just a moment...`) is a stop: no browser. If the venue's page names a fallback feed, import from it and stamp as in step 2; else do not stamp, and record the failure (unless the run already did).
+   - any other venue → [venue-events.md](venue-events.md). A Cloudflare challenge page (`Just a moment...`) is a stop: no retry, no browser. If the venue's page names a fallback feed, import from it and stamp as in step 2; else do not stamp, and record the failure (unless the run already did). Any other 403 or 406 gets the one retry that venue-events.md allows, then the same: no stamp, record it, report it.
    - label → [label-roster.md](label-roster.md)
    Dry-run + QA scans, OK, `--confirm` (idempotent). For a failed venue, deal with the failed check first. If the recipe is the cause, fix it (`sources recipe`), rerun `sources run venue <id> --json` until it reports changed or unchanged with a `content_hash`, and only then import. If a recipe cannot fix it (the feed is down or truncated, or the venue check names another venue), leave it: the failure is recorded, the source drops out after `--max-failures` runs, and it does not block the next run. Report a venue check that names another venue to the owner. Never import while the venue check fails: the import would match a different venue by name.
 2. **Stamp refresh**, only once the import in step 1 succeeded:

@@ -8,6 +8,8 @@
 
 Rechecked 2026-12-26: the homepage is a JS shell with no cards, and its `/s/event-feed-widget.js` calls Ticketmaster (that API was not called in the recheck; on 2026-10-11 it gave 76 shows).
 
+By owner decision (2026-12-28) an agent may call this Ticketmaster feed by hand in a refresh the owner asked for. No script reads it, and no scheduled refresh calls it.
+
 ## Pages
 
 Two requests, in the widget's `getEvents()` branch `venue === 'empty-bottle'`: `discovery/v2/events.json?size=200&venueId=rZ7HnEZ178gfg,KovZpZAId16A,rZ7HnEZ17aJ47&source=ticketmaster,ticketweb`, and `promoterId=6084` (add `size=200`).

@@ -6,7 +6,9 @@
 
 **Upstream API, not DOM** (2026-06-07, 64 shows) — Squarespace shell injects events via `/s/event-feed-widget.js`
 
-Tack Room is scripted: its stored kind is `squarespace-events` (seen in the run of 2026-12-28), so refresh it with `ph venue refresh`.
+By owner decision (2026-12-28) an agent may call this Ticketmaster feed by hand in a refresh the owner asked for. No script reads it, and no scheduled refresh calls it. This covers Thalia Hall and Tack Room.
+
+Tack Room also has a scripted source that does not use Ticketmaster: its stored kind is `squarespace-events` (seen in the run of 2026-12-28), so refresh it with `ph venue refresh`.
 
 ## Pages
 
@@ -28,7 +30,7 @@ Fields: `_embedded.attractions` ([0]=headliner, pre-split & cased — **but some
 
 Filter `dates.status.code==='cancelled'`; exclude comedy/podcast/variety/camp/`TWO DAY PASS`.
 
-The apikey is a public widget key and may rotate: read it from the JS each time (again on a 403), and do not write it down here.
+The apikey is a public widget key and may rotate: read it from the JS each time, and do not write it down here. A 403 can mean an old key: read it again and use the new one for the one retry that step 2 of [venue-events.md](../venue-events.md#workflow) allows, then stop.
 
 ## Door and music times
 

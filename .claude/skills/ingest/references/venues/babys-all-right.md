@@ -6,7 +6,7 @@
 
 **Eventim / See Tickets white-label**, kind `eventim-storefront`: no script reads it.
 
-Rechecked 2026-12-26: plain `curl` answered 200 with 12 cards, Dec 31 to Jan 21, no challenge page. It answered 403 on 2026-10-11, so if it does again, stop as step 2 of [venue-events.md](../venue-events.md#workflow) says.
+Rechecked 2026-12-26: plain `curl` answered 200 with 12 cards, Dec 31 to Jan 21, no challenge page. It answered 403 on 2026-10-11, so if it does again, do what step 2 of [venue-events.md](../venue-events.md#workflow) says.
 
 ## Pages
 
