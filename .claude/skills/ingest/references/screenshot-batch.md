@@ -185,7 +185,8 @@ own `"day_date": "YYYY-MM-DD"`. Set `day_date` only when the source says which
 day; omit it otherwise. Never list an act both with and without a day.
 A day before `start_date` or after `end_date` is allowed, because it can be a
 pre-party: the CLI warns and saves it. Check the day against the source, and keep
-it when the source gives it.
+it when the source gives it. A pre-party at a real venue is still a separate
+`show` (see [troubleshooting](troubleshooting.md)).
 
 **Non-music people are text rows: listed by name, with no artist page and no
 link.** Comedians, visual artists, speakers and the like go in the festival's
@@ -200,7 +201,7 @@ link.** Comedians, visual artists, speakers and the like go in the festival's
   none.
 - **Never add a top-level `artist` item for a text row**: that would create the
   page the row exists to avoid. The CLI looks up no artist for it.
-- The source decides, for example with its own "Comedy" heading. When it does
+- For a person the source decides, for example with its own "Comedy" heading. When it does
   not say, the person entering the edition decides; never guess from a name.
 - Everything else works as for a music act: day, order, stage, set time, and a
   `billing_tier` only when stated. Two text rows with one name on one day are
@@ -256,7 +257,7 @@ CLI processes: labels → artists → releases → venues → festivals → show
 
 - Exact spelling from source; don't normalize artist names
 - Release types: `lp`, `ep`, `single`, `compilation`, `live`
-- Skip non-music: DJ interludes, commercials, trivia nights (a non-music person on a festival lineup is a [text row](#festival-lineups))
+- Skip non-music: DJ interludes, commercials, trivia nights (a non-music person, a superjam, a talk or a film on a festival lineup is a [text row](#festival-lineups))
 - Festival billing tiers: `headliner`, `dj`, `host` only as [stated](#festival-lineups); omit the key otherwise (`not_stated`)
 
 ## Steps 3–5: Dry-run, confirm, fix-ups

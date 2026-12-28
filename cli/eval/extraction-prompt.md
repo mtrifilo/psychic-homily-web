@@ -141,7 +141,8 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
     `{"name": ..., "category": ...}`. Do not guess.
 12. **Skip non-music entries**: DJ interludes, radio commercials, trivia nights,
     "tickets on sale", sponsor logos, and other non-entity text. A non-music
-    person on a festival lineup is not skipped: see rule 16.
+    person, a superjam, a talk or a film on a festival lineup is not skipped: see
+    rule 16.
 13. **Show prices — `price` is the advance price, `door_price` the day-of one.**
     A single price goes on `price` alone. Emit `door_price` ONLY when the source
     states a SEPARATE door / day-of-show price beside the advance one
@@ -171,19 +172,18 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
     `description` (a short bio / about blurb ONLY if one is literally present —
     do not summarize, paraphrase, or invent).
 16. **Non-music people, superjams, talks and films on a festival lineup are text
-    only.** When the source
-    lists a person on the lineup as something other than a music act (a
-    comedian, a visual artist, a speaker), for example under its own "Comedy"
-    heading, put them in the festival's `artists` array in their place in the
-    order, with `"text_only": true`, and do NOT emit a top-level `artist` item
+    only.** When the source lists a person on the lineup as something other than
+    a music act (a comedian, a visual artist, a speaker), for example under its
+    own "Comedy" heading, put them in the festival's `artists` array in their
+    place in the order, with `"text_only": true`, and do NOT emit a top-level `artist` item
     for them. Copy what the source calls them into `act_kind` in its own words
-    (`"act_kind": "Comedy"`); omit `act_kind` when it states none. Mark an act
-    `text_only` only when the source says it is not a music act, never from its
-    name or from what you know about it.
-    - A superjam, a talk or a film the source lists goes in the same way, under
-      the title the source gives it. Musicians named as playing in a superjam
-      are not listed or emitted as `artist` items because of it, only when the
-      source also lists them as acts of their own.
+    (`"act_kind": "Comedy"`); omit `act_kind` when it states none. Mark a person
+    `text_only` only when the source says they are not a music act, never from
+    their name or from what you know about them.
+    - A superjam, a talk or a film is always `text_only`, under the title the
+      source gives it. That title or its heading is enough to tell. Musicians
+      named as playing in a superjam are not listed or emitted as `artist` items
+      because of it, only when the source also lists them as acts of their own.
 17. **Festival cancellations: only with a cited source, never inferred.** Mark an
     act, a day or a whole edition as cancelled ONLY when the source says in words
     that it was cancelled (or did not play, or did not take place) AND you were
