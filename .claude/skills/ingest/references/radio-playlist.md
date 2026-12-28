@@ -1,5 +1,7 @@
 # Radio playlists: import past episodes
 
+Written for WFMU. KEXP and NTS use the same backfill route, but what their archives hold isn't described here.
+
 Fills `radio_episodes` and `radio_plays` for a show we already have in `radio_shows`. This goes through the backend's own importer, **not** `ph batch`. For a single playlist from a screenshot, use [screenshot-batch.md](screenshot-batch.md).
 
 There is no dry run: a backfill writes as it goes. Say which show, which dates and which environment, and get a yes before you start one (the shared dry-run rule, applied to a command that has none).
@@ -14,7 +16,7 @@ curl -s "$API/radio-shows/<slug>" | jq '{id, slug, archive_url, episode_count}'
 curl -s -A "Mozilla/5.0" "https://wfmu.org/playlists/<CODE>" | grep -o 'playlists/shows/[0-9]*' | sort -u | wc -l
 ```
 
-The archive is one page without pagination. The importer (`parseWFMUArchivePage` in `radio_provider_wfmu.go`) leaves out rows without a playlist link and episodes from before 2009, whose pages have another format. It asks WFMU for at most one page a second.
+The archive is one page without pagination. The importer (`parseWFMUArchivePage` in `radio_provider_wfmu.go`) leaves out rows without a playlist link and episodes from before 2009, whose pages have another format. It asks WFMU for at most one page a second. An `until` after today counts as today, so pages for coming shows stay out.
 
 ## Run it
 
