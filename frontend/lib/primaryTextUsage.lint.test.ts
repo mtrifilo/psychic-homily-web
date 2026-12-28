@@ -35,7 +35,7 @@ const ALLOWED: Record<string, { tokens: string[]; reason: string }> = {
   'features/scenes/components/GlobeCanvas.tsx': { tokens: ['hover:text-primary'], reason: 'aria-hidden chevron glyph button hover' },
   'features/shows/components/DayGroupedShowRow.tsx': { tokens: ['hover:text-primary'], reason: 'icon-only details button hover' },
   'features/shows/components/ShowCard.tsx': { tokens: ['hover:text-primary', 'hover:text-primary'], reason: 'icon-only details button hover' },
-  'features/charts/components/ChartsPage.tsx': { tokens: ['text-primary'], reason: 'text-3xl bold scene picker trigger, large text' },
+  'features/charts/components/SceneSwitcher.tsx': { tokens: ['text-primary'], reason: 'text-3xl bold scene picker trigger, large text' },
   'features/shows/components/ShowHeader.tsx': { tokens: ['text-primary/60'], reason: 'aria-hidden middot separator' },
   'features/festivals/components/FestivalLineup.tsx': { tokens: ['text-primary/30'], reason: 'select-none middot separator' },
   'components/shared/EntityCardTitle.tsx': { tokens: ['group-hover:text-primary'], reason: 'expanded density is 20px bold, large text' },
