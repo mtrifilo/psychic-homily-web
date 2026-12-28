@@ -33,8 +33,22 @@ const NAMED_ENTITIES: Record<string, string> = {
 };
 
 /**
+ * The entities for U+00C0 to U+00FF in code point order, the block that holds
+ * the accented letters of names ("JOS&Eacute;"). These are case-sensitive:
+ * &Eacute; and &eacute; are two letters.
+ */
+const LATIN_LETTER_ENTITIES = (
+  "Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml " +
+  "ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig " +
+  "agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml " +
+  "eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml"
+).split(" ");
+
+const LATIN_LETTERS = new Map(LATIN_LETTER_ENTITIES.map((name, i) => [name, String.fromCharCode(0xc0 + i)]));
+
+/**
  * Decode the HTML entities WordPress writes into REST titles (&#8211;, &#038;,
- * &amp;). An entity this table does not know is left as written.
+ * &amp;, &Eacute;). An entity this table does not know is left as written.
  */
 export function decodeEntities(value: string): string {
   return value.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (whole, body: string) => {
@@ -43,7 +57,7 @@ export function decodeEntities(value: string): string {
       if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff) return whole;
       return String.fromCodePoint(code);
     }
-    return NAMED_ENTITIES[body.toLowerCase()] ?? whole;
+    return LATIN_LETTERS.get(body) ?? NAMED_ENTITIES[body.toLowerCase()] ?? whole;
   });
 }
 

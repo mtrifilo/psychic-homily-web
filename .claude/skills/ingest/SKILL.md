@@ -44,7 +44,7 @@ cd /Users/mtrifilo/dev/psychic-homily-web/cli && bun run src/entry.ts status
 | Bandcamp discography → releases (+ release tags) | [references/release-pass.md](references/release-pass.md) |
 | Roll release keywords up to artist tags | [references/artist-tag-rollup.md](references/artist-tag-rollup.md) |
 | Flat catalogue/discography page (defunct labels) | [references/label-discography.md](references/label-discography.md) |
-| Refresh N stalest registered sources | [references/catalog-refresh.md](references/catalog-refresh.md) |
+| Refresh N stalest registered sources, or named venues with `ph venue refresh` | [references/catalog-refresh.md](references/catalog-refresh.md) |
 | Radio station historical playlists / archive backfill | [references/radio-playlist.md](references/radio-playlist.md) — **admin backfill API**, not `ph batch` |
 | Gotchas (show dedup, timezone, verify endpoints, 422s) | [references/troubleshooting.md](references/troubleshooting.md) |
 | Tag allowlist for release-pass / rollup | [references/tag-allowlist.md](references/tag-allowlist.md) |

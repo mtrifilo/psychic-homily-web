@@ -23,11 +23,11 @@ import { searchVenuesByName } from "../lib/duplicates";
 import { printable, printableJSON } from "../lib/radio";
 import { dayInZone } from "../lib/showTimes";
 import { resolveVenueTimezone } from "../lib/timezone";
-import { adapterFor, parseRecipe, readFeed, scriptedKinds, FeedError, type ContextFeedAdapter, type FeedFetcher } from "../lib/feeds";
+import { adapterFor, parseRecipe, readFeed, scriptedKinds, FeedError, type ContextFeedAdapter, type FeedEvent, type FeedFetcher } from "../lib/feeds";
 import { contentHash } from "../lib/feeds/contentHash";
 import { compareEvents, eventEntries, hasChanges, MAX_STORED_EVENTS, type EventChanges } from "../lib/feeds/eventList";
 import { createFeedFetcher, shareFeedFetches } from "../lib/feeds/fetchFeed";
-import { countCheck, roomMoveCheck, screenEvents, upcomingCheck, type CheckResult, type DroppedCounts } from "../lib/feeds/screen";
+import { countCheck, roomMoveCheck, screenEvents, upcomingCheck, type CheckResult, type DateWindow, type DroppedCounts } from "../lib/feeds/screen";
 import { bestVenueMatch } from "./submit-show";
 import {
   getSource,
@@ -195,9 +195,10 @@ function blankReport(source: SourceConfigInfo): SourceReport {
 }
 
 /** The venue fields a run reads (from GET /venues/{id}). */
-interface VenueRow {
+export interface VenueRow {
   id: number;
   name: string;
+  city: string;
   state: string;
   timezone?: string | null;
 }
@@ -280,6 +281,39 @@ function failedChecksReason(checks: CheckResult[]): string {
  * records a failure. Writes go only to the source's own row.
  */
 export async function checkSource(source: SourceDetail, deps: RunDeps, mode: WriteMode): Promise<SourceReport> {
+  return checkAndRead(source, deps, mode, () => {});
+}
+
+/** The events a check read, and what it read them for. */
+export interface SourceRead {
+  venue: VenueRow;
+  zone: string;
+  window: DateWindow;
+  roomNames?: string[];
+  /** Every event the feed gave. */
+  events: FeedEvent[];
+  /** The ones the content hash covers. */
+  upcoming: FeedEvent[];
+}
+
+/**
+ * Check a source as checkSource's dry run does and hand back the events it
+ * read, so an import works from exactly the events that passed. `read` is
+ * absent when any check failed.
+ */
+export async function readCheckedSource(source: SourceDetail, deps: RunDeps): Promise<{ report: SourceReport; read?: SourceRead }> {
+  let read: SourceRead | undefined;
+  const report = await checkAndRead(source, deps, { kind: "dry-run" }, (r) => void (read = r));
+  const passed = report.outcome === "changed" || report.outcome === "unchanged";
+  return passed && read ? { report, read } : { report };
+}
+
+async function checkAndRead(
+  source: SourceDetail,
+  deps: RunDeps,
+  mode: WriteMode,
+  onRead: (read: SourceRead) => void,
+): Promise<SourceReport> {
   const report = blankReport(source);
   const label = `scripted check (${source.fetch_kind ?? "no kind"})`;
   const fail = async (reason: string): Promise<SourceReport> => {
@@ -313,6 +347,7 @@ export async function checkSource(source: SourceDetail, deps: RunDeps, mode: Wri
     report.checks.push({ name: "fetch", passed: true, measured: `${events.length} events on ${pages} page(s)` });
 
     const { upcoming, otherRoomUpcoming, dropped, checks } = screenEvents(events, recipe.roomNames, zone, window);
+    onRead({ venue, zone, window, roomNames: recipe.roomNames, events, upcoming });
     report.dropped = dropped;
     report.events_kept = upcoming.length;
     report.checks.push(...checks);

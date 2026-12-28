@@ -201,6 +201,7 @@ async function searchFestivals(
       id: number;
       name: string;
       slug: string;
+      series_slug?: string;
       edition_year?: number;
       city?: string;
       state?: string;
@@ -221,10 +222,11 @@ async function searchFestivals(
   }
 
   display.table([
-    ["ID", "Name", "Year", "Location"],
+    ["ID", "Name", "Series", "Year", "Location"],
     ...filtered.slice(0, 20).map((f) => [
       String(f.id),
       f.name,
+      f.series_slug || dim("—"),
       f.edition_year ? String(f.edition_year) : dim("—"),
       f.city ? `${f.city}, ${f.state || ""}`.trim() : dim("—"),
     ]),

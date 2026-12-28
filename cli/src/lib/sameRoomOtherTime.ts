@@ -61,7 +61,7 @@ const CONCURRENT_DAY_READS = 4;
 export const SAME_SHOW_SPAN_MINUTES = 90;
 
 /** The venue-local hour a show listed with a date and no start is stored at. */
-const DATE_ONLY_CLOCK = "20:00";
+export const DATE_ONLY_CLOCK = "20:00";
 
 /**
  * The stored show's headliner: role first, then bill position, then id, the
