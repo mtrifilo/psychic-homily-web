@@ -6,6 +6,7 @@ import type { AuthStatus } from '@/lib/context/AuthContext'
 import { ApiError } from '@/lib/errors'
 import { createWrapper } from '@/test/utils'
 import type { VenueWithShowCount } from '@/features/venues/types'
+import type { ShowResponse } from '@/features/shows/types'
 
 // Every gated control, from a signed-out press to what the viewer finds on
 // coming back signed in. The controls and their data hooks are real; only the
@@ -56,6 +57,7 @@ import { FollowButton } from './FollowButton'
 import { AddToCollectionButton } from './AddToCollectionButton'
 import { UserFollowButton } from '@/features/profile/components/UserFollowButton'
 import { NotifyMeButton } from '@/features/notifications/components/NotifyMeButton'
+import { ShowCard } from '@/features/shows/components/ShowCard'
 import { ReportShowButton } from '@/features/shows/components/ReportShowButton'
 import { VenuePanel } from '@/features/scenes/components/VenuePanel'
 import { CollectionDetail } from '@/features/collections/components/CollectionDetail'
@@ -274,8 +276,11 @@ function visit(path: string, status: AuthStatus, page: ReactElement | null) {
 }
 
 /** Presses the control signed out. Returns the walk to `/auth`. */
-async function pressSignedOut(control: Pick<GatedControl, 'element' | 'press'>) {
-  const { unmount } = visit(PAGE, 'anonymous', control.element)
+async function pressSignedOut(
+  control: Pick<GatedControl, 'element' | 'press'>,
+  path = PAGE
+) {
+  const { unmount } = visit(path, 'anonymous', control.element)
   await waitFor(() => expect(control.press()).toBeEnabled())
   await userEvent.click(control.press())
   return () => {
@@ -381,6 +386,49 @@ describe('a press that was given up', () => {
       expect(screen.queryByTestId('gated-action-done')).toBeNull()
     }
   )
+})
+
+describe('Save on a signed-out home row', () => {
+  const show = {
+    id: 7,
+    slug: 'quiet-meridian',
+    title: 'Quiet Meridian',
+    event_date: '2027-01-15T03:00:00Z',
+    status: 'approved',
+    venues: [],
+    artists: [],
+  } as unknown as ShowResponse
+  const row = {
+    element: (
+      <ShowCard
+        show={show}
+        isAdmin={false}
+        saveData={{ save_count: 1, is_saved: false }}
+        saveReturnPath={PAGE}
+      />
+    ),
+    press: () => screen.getAllByRole('button', { name: /save/i })[0],
+  }
+
+  it("is finished once, on the show's own page", async () => {
+    ;(await pressSignedOut(row, '/'))()
+    expect(push).toHaveBeenCalledWith(
+      `/auth?returnTo=${encodeURIComponent(PAGE)}&intent=save`
+    )
+
+    await comeBackSignedIn(CONTROLS[0])
+    expect(await screen.findByTestId('gated-action-done')).toHaveTextContent(
+      'Saved. Find it in your Library.'
+    )
+    expect(writes()).toEqual(['POST /saved-shows/7'])
+  })
+
+  it('is not finished by a home that still lists the show', async () => {
+    ;(await pressSignedOut(row, '/'))()
+    visit('/', 'authenticated', row.element)
+    await act(async () => {})
+    expect(writes()).toEqual([])
+  })
 })
 
 describe('Add to collection', () => {

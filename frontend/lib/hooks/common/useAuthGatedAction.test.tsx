@@ -113,6 +113,25 @@ describe('useAuthGatedAction', () => {
     )
   })
 
+  it('returns to the page the control names instead of the current one', () => {
+    mockAuthStatus = 'anonymous'
+    mockPathname = '/'
+    setLocation('/?city=phoenix')
+    const { result } = renderHook(() =>
+      useAuthGatedAction('save', vi.fn(), { ...REPLAY, returnPath: '/shows/example' })
+    )
+
+    act(() => result.current.onClick())
+
+    expect(mockPush).toHaveBeenCalledWith(
+      '/auth?returnTo=%2Fshows%2Fexample&intent=save'
+    )
+    expect(JSON.parse(window.sessionStorage.getItem(STORAGE_KEY)!)).toMatchObject({
+      path: '/shows/example',
+      pressedOn: '/',
+    })
+  })
+
   it('leaves an OAuth link result out of returnTo', () => {
     mockAuthStatus = 'anonymous'
     mockPathname = '/profile'

@@ -117,9 +117,11 @@ export interface ShowCardProps {
   /** Forwarded to SaveButton; `'pending'` while the list's batch is in flight. */
   saveData?: BatchedSaveData
   density?: ShowCardDensity
+  /** Forwarded to SaveButton. */
+  saveReturnPath?: string
 }
 
-export function ShowCard({ show, isAdmin, userId, saveData, density = 'comfortable' }: ShowCardProps) {
+export function ShowCard({ show, isAdmin, userId, saveData, density = 'comfortable', saveReturnPath }: ShowCardProps) {
   const { user } = useAuthContext()
   const [isEditing, setIsEditing] = useState(false)
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
@@ -360,6 +362,7 @@ export function ShowCard({ show, isAdmin, userId, saveData, density = 'comfortab
                       variant="ghost"
                       size="sm"
                       saveData={saveData}
+                      returnPath={saveReturnPath}
                     />
                   )}
 
@@ -562,6 +565,7 @@ export function ShowCard({ show, isAdmin, userId, saveData, density = 'comfortab
                     variant="ghost"
                     size="sm"
                     saveData={saveData}
+                    returnPath={saveReturnPath}
                   />
                 )}
 

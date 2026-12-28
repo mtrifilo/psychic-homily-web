@@ -80,6 +80,12 @@ export interface GatedReplay {
    * the one the viewer can see.
    */
   anchorRef?: RefObject<HTMLElement | null>
+  /**
+   * The page to come back to and finish on, as a pathname, when it is not the
+   * one the control is on. For a list whose signed-in version may not show the
+   * entity: the page named must render a control for the same action.
+   */
+  returnPath?: string
   /** What the note hangs from, when that is not `anchorRef`. */
   noteAnchorRef?: RefObject<HTMLElement | null>
 }
@@ -121,7 +127,7 @@ export interface AuthGatedAction {
  *                 flight", so acting on it sends a signed-in viewer to the
  *                 sign-in form
  *   anonymous     remember the action, then route to `/auth` with the
- *                 canonical returnTo and `intent`, which opens the page on
+ *                 canonical returnTo (or `returnPath`) and `intent`, which opens the page on
  *                 Create account
  *   authenticated run `action`
  *
@@ -141,9 +147,10 @@ export interface AuthGatedAction {
  * ## Finishing the action on return
  *
  * The remembered action runs at most once: on the first arrival back from
- * `/auth` at the page it was pressed on, for a viewer who is settled
- * `authenticated`, within PENDING_ACTION_WINDOW_MS. It runs for whichever
- * account signed in, as a click would. Four facts hold that up:
+ * `/auth` at the page it was pressed on, or at `returnPath` when the control
+ * names one, for a viewer who is settled `authenticated`, within
+ * PENDING_ACTION_WINDOW_MS. It runs for whichever account signed in, as a click
+ * would. Four facts hold that up:
  *
  *   - It is claimed by `takePendingAction`, which removes it before `run` is
  *     called. A second effect run, a remount and a second control for the same
@@ -249,8 +256,13 @@ export function useAuthGatedAction(
     if (authStatus === 'pending') return
 
     if (authStatus === 'anonymous') {
-      const rememberAction = () => recordPendingAction(reference)
-      const returnTo = currentLocationReturnTo(pathname)
+      const { returnPath } = replay
+      const rememberAction = () =>
+        recordPendingAction(
+          { ...reference, path: returnPath ?? pathname },
+          pathname
+        )
+      const returnTo = returnPath ?? currentLocationReturnTo(pathname)
       const createAccountHref = buildGatedAuthHref(returnTo, intent)
       if (onAnonymous) {
         onAnonymous({

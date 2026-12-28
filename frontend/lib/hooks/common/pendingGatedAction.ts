@@ -6,8 +6,9 @@ import type { AuthStatus } from '@/lib/context/AuthContext'
  * them. `useAuthGatedAction` is the only module that records or takes one.
  *
  * It belongs to one trip through `/auth`: pressed on a page, carried while the
- * viewer signs in (off the site too, for Google), and finished on the first
- * arrival back. `followPendingAction` watches the trip from the root layout
+ * viewer signs in (off the site too, for Google), and finished on arrival at
+ * the page it names, which is the one it was pressed on unless the control
+ * says otherwise. `followPendingAction` watches the trip from the root layout
  * and forgets the entry at any other page, so a trip that was given up cannot
  * be finished by a later sign-in, perhaps another person's. Ending a session
  * forgets it as well.
@@ -36,7 +37,7 @@ export interface GatedActionTarget {
   entityId: number | string
 }
 
-/** One gated control's action, on the page it was pressed on. */
+/** One gated control's action, on the page it is to be finished on. */
 export interface GatedActionReference extends GatedActionTarget {
   verb: AuthIntent
   /** The pathname, without its query string or fragment. */
@@ -48,6 +49,8 @@ interface StoredAction {
   entityType: string
   entityId: string
   path: string
+  /** The page the press was made on. */
+  pressedOn: string
   /** `Date.now()` at the press. */
   at: number
   /** Whether the viewer has been on `/auth` since. */
@@ -58,12 +61,16 @@ interface StoredAction {
  * Remembers one pressed action, replacing any earlier one. Storage that cannot
  * be written costs the viewer a second click and nothing else.
  */
-export function recordPendingAction(action: GatedActionReference): void {
+export function recordPendingAction(
+  action: GatedActionReference,
+  pressedOn: string
+): void {
   const stored: StoredAction = {
     verb: action.verb,
     entityType: action.entityType,
     entityId: String(action.entityId),
     path: action.path,
+    pressedOn,
     at: Date.now(),
     reachedAuth: false,
   }
@@ -89,8 +96,8 @@ function write(stored: StoredAction): void {
  *                            has not reached `/auth` yet, whose navigation is
  *                            still under way: a click made before hydration is
  *                            replayed, and recorded, before this first runs.
- *   signed in, its own page  nothing, if it has been to `/auth`: the control
- *                            there takes it
+ *   signed in, at the page   nothing, if it has been to `/auth`: the control
+ *   it is to be finished on  there takes it
  *   signed in, otherwise     forgets it
  */
 export function followPendingAction(
@@ -104,10 +111,15 @@ export function followPendingAction(
     return
   }
   if (authStatus === 'pending') return
-  const isLeaving = authStatus === 'anonymous' && !stored.reachedAuth
-  const isBack = authStatus === 'authenticated' && stored.reachedAuth
-  if (stored.path === pathname && (isLeaving || isBack)) return
-  clearPendingAction()
+  const isLeaving =
+    authStatus === 'anonymous' &&
+    !stored.reachedAuth &&
+    stored.pressedOn === pathname
+  const isBack =
+    authStatus === 'authenticated' &&
+    stored.reachedAuth &&
+    stored.path === pathname
+  if (!isLeaving && !isBack) clearPendingAction()
 }
 
 /** Is this the remembered action, back from `/auth`? Leaves it in place. */
@@ -168,13 +180,14 @@ function parseStoredAction(raw: string): StoredAction | null {
     return null
   }
   if (typeof value !== 'object' || value === null) return null
-  const { verb, entityType, entityId, path, at, reachedAuth } =
+  const { verb, entityType, entityId, path, pressedOn, at, reachedAuth } =
     value as Record<string, unknown>
   if (
     !(AUTH_INTENTS as readonly unknown[]).includes(verb) ||
     typeof entityType !== 'string' ||
     typeof entityId !== 'string' ||
     typeof path !== 'string' ||
+    typeof pressedOn !== 'string' ||
     typeof at !== 'number' ||
     typeof reachedAuth !== 'boolean'
   ) {
@@ -189,6 +202,7 @@ function parseStoredAction(raw: string): StoredAction | null {
     entityType,
     entityId,
     path,
+    pressedOn,
     at,
     reachedAuth,
   }

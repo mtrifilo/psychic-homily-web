@@ -68,6 +68,12 @@ interface SaveButtonProps {
    */
   unsaveSync?: UnsaveSyncMode
   /**
+   * Where a signed-out viewer who presses this comes back to, when it is not
+   * the page they are on: a page that renders this show's Save as well. See
+   * `GatedReplay.returnPath`.
+   */
+  returnPath?: string
+  /**
    * The filled heart's colour. `red` everywhere unless a surface's own design
    * says otherwise; the shared show row passes `primary`.
    */
@@ -97,6 +103,7 @@ export function SaveButton({
   hintAlign = 'end',
   unsaveSync = 'invalidate',
   savedTone = 'red',
+  returnPath,
 }: SaveButtonProps) {
   const { isAuthenticated, authStatus, user } = useAuthContext()
   const shouldOpenFirstSaveHint = useShouldOpenFirstSaveHint()
@@ -209,6 +216,7 @@ export function SaveButton({
         return (await openFirstSaveHintIfDue(click)) ? 'shown' : 'done'
       },
       anchorRef: wrapperRef,
+      returnPath,
     }
   )
 
