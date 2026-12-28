@@ -15,8 +15,8 @@ import type { FestivalListItem } from '../types'
 export type FestivalCardDensity = 'compact' | 'comfortable' | 'expanded'
 
 /**
- * A festival's dates. A cancelled edition is marked as the year strip marks a
- * cancelled year: struck through, with the word after it.
+ * A festival's dates. A cancelled edition's are struck through, with the word
+ * after them at every width (the year strip drops the word on a phone).
  */
 function FestivalDates({ festival }: { festival: FestivalListItem }) {
   const dates = formatFestivalDateRange(festival.start_date, festival.end_date)
@@ -69,18 +69,23 @@ export function FestivalCard({
           {festival.name}
         </Link>
         {/* One line of facts under the name on a phone; from `sm` the wrapper
-            has no box and the facts are columns of the row. */}
+            has no box and the facts are columns of the row. The place is
+            written twice, one copy per width, so that it is read out in the
+            order it is shown: after the dates on a phone, before them wider. */}
         <div className="mt-0.5 flex flex-wrap gap-x-1 text-xs text-muted-foreground sm:contents">
           {location && (
-            <span className="sm:shrink-0">
+            <span className="shrink-0 max-sm:hidden">{location}</span>
+          )}
+          <span className="sm:shrink-0">
+            <FestivalDates festival={festival} />
+            <PhoneFactDot />
+          </span>
+          {location && (
+            <span className="sm:hidden">
               {location}
               <PhoneFactDot />
             </span>
           )}
-          <span className="max-sm:order-first sm:shrink-0">
-            <FestivalDates festival={festival} />
-            <PhoneFactDot />
-          </span>
           <span className="sm:shrink-0">{festival.artist_count} artists</span>
         </div>
       </article>

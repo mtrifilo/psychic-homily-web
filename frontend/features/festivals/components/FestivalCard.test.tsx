@@ -91,14 +91,12 @@ describe('FestivalCard', () => {
 
     // jsdom applies no stylesheet, so the phone-only and wide-only parts are
     // told apart by their breakpoint classes.
-    const phoneFacts = () =>
-      Array.from(screen.getByText('12 artists').parentElement!.children)
-        .sort(
-          (a, b) =>
-            Number(b.classList.contains('max-sm:order-first')) -
-            Number(a.classList.contains('max-sm:order-first'))
-        )
+    const facts = () => screen.getByText('12 artists').parentElement!
+    const factsWithout = (hiddenClass: string) =>
+      Array.from(facts().children)
+        .filter((fact) => !fact.classList.contains(hiddenClass))
         .map((fact) => fact.textContent)
+    const phoneFacts = () => factsWithout('max-sm:hidden')
 
     it('wraps the name on a phone and cuts it only from sm up', () => {
       render(<FestivalCard festival={makeFestival()} density="compact" />)
@@ -115,6 +113,13 @@ describe('FestivalCard', () => {
         expect(dot).toHaveClass('sm:hidden')
         expect(dot).toHaveAttribute('aria-hidden', 'true')
       }
+    })
+
+    it('keeps the facts as columns of the row from sm up, the place before the dates', () => {
+      render(<FestivalCard festival={makeFestival()} density="compact" />)
+      expect(facts()).toHaveClass('flex', 'flex-wrap', 'sm:contents')
+      // The dots are text here; `sm:hidden` on each is asserted above.
+      expect(factsWithout('sm:hidden')).toEqual(['Mayer, AZ', 'May 9–11, 2025 ·', '12 artists'])
     })
 
     it('lists two facts for a festival with no place', () => {
