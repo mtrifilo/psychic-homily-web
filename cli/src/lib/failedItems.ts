@@ -32,6 +32,11 @@ export class FailedItems {
     this.failed.push({ type, name: String(name ?? ""), creditsOnly: true });
   }
 
+  /** Whether an item of this type with this name failed. */
+  has(type: string, name: string): boolean {
+    return this.failed.some((f) => f.type === type && key(type, f.name) === key(type, name));
+  }
+
   /** The items that name nothing that failed; each of the others is reported as an error. */
   clear(type: string, items: Record<string, unknown>[]): Record<string, unknown>[] {
     for (const item of items) if (item.name) this.named.add(key(type, item.name));
