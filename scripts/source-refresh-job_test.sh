@@ -745,15 +745,17 @@ expect_one_notification
 expect_clean_after_run
 rm -f "$CONTROL/mv-fails"
 
+# The limits below leave the stubs seconds to start: CI runs other self-tests at
+# the same moment, and a stub stopped before it logs its pid fails the case.
 begin "a step that runs past its limit is stopped and fails" hang
 rm -f "$CONTROL/slow-started" "$CONTROL/release" "$CONTROL/slow-finished"
 env -i HOME="$HOME" PATH="$BIN:$JOB_PATH" TMPDIR="$TMPDIR" \
-  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 SOURCE_REFRESH_JOB_FETCH_WAIT=0 SOURCE_REFRESH_JOB_STEP_LIMIT=2 \
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 SOURCE_REFRESH_JOB_FETCH_WAIT=0 SOURCE_REFRESH_JOB_STEP_LIMIT=4 \
   /bin/bash "$STATE/bootstrap.sh" "$MAIN" "$OUT" >"$TMP/bootstrap.out" 2>&1
 STATUS=$?
 collect
 expect_status 1
-expect_entry "commit=$C2 outcome=failed $NOC reason=the CLI ran past 2 seconds and was stopped \\(it may have stamped and recorded some sources\\); the end of its error output is below"
+expect_entry "commit=$C2 outcome=failed $NOC reason=the CLI ran past 4 seconds and was stopped \\(it may have stamped and recorded some sources\\); the end of its error output is below"
 expect_one_notification
 [ -e "$CONTROL/slow-started" ] || fail "ph never started"
 touch "$CONTROL/release"
@@ -766,12 +768,12 @@ expect_clean_after_run
 touch "$CONTROL/zsh-hangs"
 begin "a login profile that hangs is stopped at the step's limit, with its output logged" mixed
 env -i HOME="$HOME" PATH="$BIN:$JOB_PATH" TMPDIR="$TMPDIR" \
-  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 SOURCE_REFRESH_JOB_FETCH_WAIT=0 SOURCE_REFRESH_JOB_STEP_LIMIT=2 \
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 SOURCE_REFRESH_JOB_FETCH_WAIT=0 SOURCE_REFRESH_JOB_STEP_LIMIT=4 \
   /bin/bash "$STATE/bootstrap.sh" "$MAIN" "$OUT" >"$TMP/bootstrap.out" 2>&1
 STATUS=$?
 collect
 expect_status 1
-expect_entry "commit=$C2 outcome=failed $NOC reason=the login shell did not reach the refresh step within 2 seconds and was stopped; the end of its error output is below"
+expect_entry "commit=$C2 outcome=failed $NOC reason=the login shell did not reach the refresh step within 4 seconds and was stopped; the end of its error output is below"
 expect_log_text "    | stub zsh: the profile is waiting on a prompt"
 expect_one_notification
 expect_gone "$(cat "$CONTROL/zsh-pid")" "the login shell"
@@ -782,12 +784,12 @@ rm -f "$CONTROL/zsh-hangs"
 touch "$CONTROL/install-hangs"
 begin "a bun install that hangs is stopped at the step's limit, with its output logged" mixed
 env -i HOME="$HOME" PATH="$BIN:$JOB_PATH" TMPDIR="$TMPDIR" \
-  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 SOURCE_REFRESH_JOB_FETCH_WAIT=0 SOURCE_REFRESH_JOB_STEP_LIMIT=2 \
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 SOURCE_REFRESH_JOB_FETCH_WAIT=0 SOURCE_REFRESH_JOB_STEP_LIMIT=4 \
   /bin/bash "$STATE/bootstrap.sh" "$MAIN" "$OUT" >"$TMP/bootstrap.out" 2>&1
 STATUS=$?
 collect
 expect_status 1
-expect_entry "commit=$C2 outcome=failed $NOC reason=bun install ran past 2 seconds and was stopped; nothing ran; the end of its output is below"
+expect_entry "commit=$C2 outcome=failed $NOC reason=bun install ran past 4 seconds and was stopped; nothing ran; the end of its output is below"
 expect_log_text "    | stub bun: resolving packages"
 expect_one_notification
 expect_gone "$(cat "$CONTROL/install-pid")" "bun install"
@@ -848,7 +850,7 @@ git -C "$MAIN" config remote.origin.uploadpack "$TMP/hung-upload-pack"
 rm -f "$CONTROL/upload-pack-pids" "$CONTROL/fetch-git-pids"
 begin "a fetch that hangs is stopped at each try's limit, and git leaves no lock" mixed
 env -i HOME="$HOME" PATH="$BIN:$JOB_PATH" TMPDIR="$TMPDIR" \
-  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 SOURCE_REFRESH_JOB_FETCH_WAIT=0 SOURCE_REFRESH_JOB_FETCH_TRY=1 \
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 SOURCE_REFRESH_JOB_FETCH_WAIT=0 SOURCE_REFRESH_JOB_FETCH_TRY=2 \
   /bin/bash "$STATE/bootstrap.sh" "$MAIN" "$OUT" >"$TMP/bootstrap.out" 2>&1
 STATUS=$?
 [ -s "$TMP/bootstrap.out" ] && fail "the bootstrap printed: $(cat "$TMP/bootstrap.out")"

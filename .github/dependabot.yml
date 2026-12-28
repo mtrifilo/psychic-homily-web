@@ -46,8 +46,8 @@ updates:
     ignore:
       # The builder's `golang:1.24-alpine` floats ON PURPOSE (see the "Scope"
       # paragraph of the NODE PIN comment in backend/Dockerfile). A Go bump is
-      # not a base-image bump: it has to move six `go-version` lines in the CI
-      # workflow in the same change, so an automated PR touching only the
+      # not a base-image bump: it has to move every `go-version` under
+      # .github/ in the same change, so an automated PR touching only the
       # Dockerfile would be actively misleading. Bump Go as its own deliberate
       # ticket.
       - dependency-name: "golang"

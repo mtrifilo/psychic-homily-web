@@ -547,10 +547,10 @@ expect_no_secret_anywhere
 
 echo hang >"$CONTROL/accounts-mode"
 begin "an accounts read that hangs is stopped at its limit, children included" write
-ACCOUNTS_LIMIT=2 finish
+ACCOUNTS_LIMIT=4 finish
 expect_status 1
-expect_entry "commit=${COMMIT_TWO:0:12} outcome=failed reason=the accounts figures were not read \\(it was stopped after 2 seconds; the end of its error output is below\\); the read itself: wrote path=$OUT/$DOC_NAME"
-expect_log_text "    | growth-read-job: stopped after 2 seconds"
+expect_entry "commit=${COMMIT_TWO:0:12} outcome=failed reason=the accounts figures were not read \\(it was stopped after 4 seconds; the end of its error output is below\\); the read itself: wrote path=$OUT/$DOC_NAME"
+expect_log_text "    | growth-read-job: stopped after 4 seconds"
 expect_one_notification
 [ -f "$OUT/$DOC_NAME" ] || fail "the read was lost with the accounts figures"
 kill -0 "$(cat "$CONTROL/accounts-child")" 2>/dev/null && fail "the hung read's child is still running"
