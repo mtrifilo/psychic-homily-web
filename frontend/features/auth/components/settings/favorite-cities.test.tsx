@@ -1,304 +1,356 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen } from '@testing-library/react'
+import { act, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
 import { FavoriteCitiesSettings } from './favorite-cities'
 
-// --- Mocks ---
+type City = { city: string; state: string }
 
-const mockMutate = vi.fn()
-let mockMutationState = {
-  isPending: false,
-  isError: false,
-  isSuccess: false,
-}
-
-let mockProfileData: {
-  user?: {
-    preferences?: {
-      favorite_cities?: { city: string; state: string }[]
-    }
-  }
-} = {}
-
-let mockCitiesData: {
-  cities?: { city: string; state: string; show_count: number }[]
-} | undefined = undefined
-
+const mockSave = vi.fn<(cities: City[]) => Promise<unknown>>()
+let mockProfileData:
+  | { user?: { preferences?: { favorite_cities?: City[] } } }
+  | undefined
+let mockCitiesData:
+  | { cities?: (City & { show_count: number })[] }
+  | undefined
 let mockCitiesLoading = false
 
 vi.mock('@/features/auth', () => ({
-  useProfile: () => ({
-    data: mockProfileData,
-  }),
-  useSetFavoriteCities: () => ({
-    mutate: mockMutate,
-    ...mockMutationState,
-  }),
+  useProfile: () => ({ data: mockProfileData }),
+  useSetFavoriteCities: () => ({ mutateAsync: mockSave }),
 }))
 
 vi.mock('@/features/shows', () => ({
-  useShowCities: () => ({
-    data: mockCitiesData,
-    isLoading: mockCitiesLoading,
-  }),
+  useShowCities: () => ({ data: mockCitiesData, isLoading: mockCitiesLoading }),
 }))
 
-// --- Tests ---
+const PHOENIX = { city: 'Phoenix', state: 'AZ' }
+const TEMPE = { city: 'Tempe', state: 'AZ' }
+const TUCSON = { city: 'Tucson', state: 'AZ' }
+const BISBEE = { city: 'Bisbee', state: 'AZ' }
+
+const favorites = (...cities: City[]) => {
+  mockProfileData = { user: { preferences: { favorite_cities: cities } } }
+}
+const numbered = (count: number, prefix = 'Sampleton') =>
+  Array.from({ length: count }, (_, i) => ({
+    city: `${prefix} ${String(i).padStart(3, '0')}`,
+    state: 'AZ',
+  }))
+
+const pickedArea = () =>
+  within(screen.getByRole('group', { name: 'Your favorite cities' }))
+const pickedNames = () =>
+  pickedArea()
+    .queryAllByRole('button', { name: /^Remove / })
+    .map(b => b.getAttribute('aria-label')!.replace('Remove ', ''))
+const letter = (name: string) => screen.getByRole('button', { name })
+const search = () => screen.getByRole('searchbox', { name: 'Search cities' })
+const cityChip = (name: RegExp) => screen.getByRole('button', { name })
+
+/** A save the test settles by hand. */
+function heldSave() {
+  let resolve!: () => void
+  let reject!: () => void
+  mockSave.mockImplementationOnce(
+    () =>
+      new Promise((res, rej) => {
+        resolve = () => res({})
+        reject = () => rej(new Error('save failed'))
+      })
+  )
+  return {
+    resolve: () => act(async () => resolve()),
+    reject: () => act(async () => reject()),
+  }
+}
 
 describe('FavoriteCitiesSettings', () => {
   beforeEach(() => {
-    mockMutate.mockReset()
-    mockMutationState = { isPending: false, isError: false, isSuccess: false }
-    mockProfileData = {}
-    mockCitiesData = undefined
+    mockSave.mockReset()
+    mockSave.mockResolvedValue({})
+    favorites()
     mockCitiesLoading = false
-  })
-
-  it('renders the card title and description', () => {
-    renderWithProviders(<FavoriteCitiesSettings />)
-
-    expect(screen.getByText('Favorite cities')).toBeInTheDocument()
-    expect(
-      screen.getByText(/Cities pinned first in show filters and digests/)
-    ).toBeInTheDocument()
-  })
-
-  it('shows loading state when cities are loading', () => {
-    mockCitiesLoading = true
-    renderWithProviders(<FavoriteCitiesSettings />)
-
-    expect(screen.getByText('Loading cities...')).toBeInTheDocument()
-  })
-
-  it('shows empty state when no cities available', () => {
-    mockCitiesData = { cities: [] }
-    renderWithProviders(<FavoriteCitiesSettings />)
-
-    expect(
-      screen.getByText('No cities with upcoming shows found.')
-    ).toBeInTheDocument()
-  })
-
-  it('renders city chips when cities are available', () => {
     mockCitiesData = {
       cities: [
-        { city: 'Phoenix', state: 'AZ', show_count: 8 },
-        { city: 'Tempe', state: 'AZ', show_count: 3 },
+        { ...PHOENIX, show_count: 8 },
+        { ...TEMPE, show_count: 3 },
+        { ...TUCSON, show_count: 5 },
+        { city: 'Taos', state: 'NM', show_count: 1 },
       ],
     }
-    renderWithProviders(<FavoriteCitiesSettings />)
-
-    expect(screen.getByText('Phoenix, AZ')).toBeInTheDocument()
-    expect(screen.getByText('Tempe, AZ')).toBeInTheDocument()
   })
 
-  it('toggles a city when chip is clicked', async () => {
-    mockCitiesData = {
-      cities: [
-        { city: 'Phoenix', state: 'AZ', show_count: 8 },
-        { city: 'Tempe', state: 'AZ', show_count: 3 },
-      ],
-    }
-    mockProfileData = { user: { preferences: { favorite_cities: [] } } }
+  describe('before a letter or a search', () => {
+    it('lists no cities beyond the Popular row', () => {
+      renderWithProviders(<FavoriteCitiesSettings />)
 
-    const user = userEvent.setup()
-    renderWithProviders(<FavoriteCitiesSettings />)
+      const popular = within(screen.getByRole('group', { name: 'Popular cities' }))
+      expect(popular.getAllByRole('button').map(b => b.textContent)).toEqual([
+        'Phoenix, AZ(8)',
+        'Tucson, AZ(5)',
+        'Tempe, AZ(3)',
+      ])
+      expect(screen.queryByText(/Taos/)).not.toBeInTheDocument()
+      expect(
+        screen.getByText(
+          'No favorite cities yet. Search or pick a letter to add one.'
+        )
+      ).toBeInTheDocument()
+    })
 
-    await user.click(screen.getByText('Phoenix, AZ'))
+    it('drops the Popular row once a city is picked', async () => {
+      renderWithProviders(<FavoriteCitiesSettings />)
+      await userEvent.click(cityChip(/^Phoenix, AZ/))
 
-    expect(mockMutate).toHaveBeenCalledWith([{ city: 'Phoenix', state: 'AZ' }])
+      expect(mockSave).toHaveBeenCalledWith([PHOENIX])
+      expect(pickedNames()).toEqual(['Phoenix, AZ'])
+      expect(screen.queryByText('Popular')).not.toBeInTheDocument()
+      // The tapped chip is gone, so the focus moved off it and not to the page.
+      expect(
+        screen.getByRole('group', { name: 'Your favorite cities' })
+      ).toHaveFocus()
+    })
+
+    it('shows picked cities while the city list loads, none of them outlined', () => {
+      favorites(PHOENIX, BISBEE)
+      mockCitiesData = undefined
+      mockCitiesLoading = true
+      renderWithProviders(<FavoriteCitiesSettings />)
+
+      expect(pickedNames()).toEqual(['Phoenix, AZ', 'Bisbee, AZ'])
+      expect(screen.getByText('Loading cities...')).toBeInTheDocument()
+      expect(screen.queryByText(/^Outlined cities/)).not.toBeInTheDocument()
+      expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
+    })
+
+    it('offers nothing to tap until the stored list is known', () => {
+      mockProfileData = undefined
+      renderWithProviders(<FavoriteCitiesSettings />)
+
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    })
+
+    it('says so when no city has upcoming shows', () => {
+      mockCitiesData = { cities: [] }
+      renderWithProviders(<FavoriteCitiesSettings />)
+
+      expect(
+        screen.getByText('No cities with upcoming shows found.')
+      ).toBeInTheDocument()
+    })
   })
 
-  it('removes a city when already-selected chip is clicked', async () => {
-    mockCitiesData = {
-      cities: [
-        { city: 'Phoenix', state: 'AZ', show_count: 8 },
-        { city: 'Tempe', state: 'AZ', show_count: 3 },
-      ],
-    }
-    mockProfileData = {
-      user: {
-        preferences: {
-          favorite_cities: [{ city: 'Phoenix', state: 'AZ' }],
-        },
-      },
-    }
+  describe('letters', () => {
+    it('opens a letter A to Z and folds it away on a second tap', async () => {
+      renderWithProviders(<FavoriteCitiesSettings />)
+      await userEvent.click(letter('T'))
 
-    const user = userEvent.setup()
-    renderWithProviders(<FavoriteCitiesSettings />)
+      expect(letter('T')).toHaveAttribute('aria-pressed', 'true')
+      const results = within(
+        screen.getByRole('region', { name: 'Cities starting with T' })
+      )
+      expect(
+        results.getAllByRole('button', { name: /, / }).map(b => b.textContent)
+      ).toEqual(['Taos, NM(1)', 'Tempe, AZ(3)', 'Tucson, AZ(5)'])
 
-    await user.click(screen.getByText('Phoenix, AZ'))
+      await userEvent.click(letter('T'))
+      expect(screen.queryByRole('region')).not.toBeInTheDocument()
+    })
 
-    expect(mockMutate).toHaveBeenCalledWith([])
+    it('returns the focus to the letter on Close', async () => {
+      renderWithProviders(<FavoriteCitiesSettings />)
+      await userEvent.click(letter('T'))
+      await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+
+      expect(screen.queryByRole('region')).not.toBeInTheDocument()
+      expect(letter('T')).toHaveFocus()
+    })
+
+    it('disables a letter with no cities', () => {
+      renderWithProviders(<FavoriteCitiesSettings />)
+
+      expect(letter('X')).toBeDisabled()
+      expect(letter('P')).toBeEnabled()
+    })
+
+    it('has a # cell only when a city needs one', async () => {
+      const { unmount } = renderWithProviders(<FavoriteCitiesSettings />)
+      const name = 'Cities starting with a number or symbol'
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+      unmount()
+
+      mockCitiesData!.cities!.push({
+        city: '29 Palms',
+        state: 'CA',
+        show_count: 1,
+      })
+      renderWithProviders(<FavoriteCitiesSettings />)
+      await userEvent.click(screen.getByRole('button', { name }))
+      expect(cityChip(/^29 Palms, CA/)).toBeInTheDocument()
+    })
+
+    it('shows a long letter 100 at a time', async () => {
+      mockCitiesData = {
+        cities: numbered(150).map(c => ({ ...c, show_count: 1 })),
+      }
+      renderWithProviders(<FavoriteCitiesSettings />)
+      await userEvent.click(letter('S'))
+
+      expect(screen.getAllByRole('button', { name: /^Sampleton/ })).toHaveLength(100)
+      expect(screen.getByText('Showing 100 of 150')).toBeInTheDocument()
+
+      await userEvent.click(screen.getByRole('button', { name: /^Show next 50/ }))
+      expect(screen.getAllByRole('button', { name: /^Sampleton/ })).toHaveLength(150)
+      expect(screen.queryByText(/^Showing/)).not.toBeInTheDocument()
+      expect(cityChip(/^Sampleton 100/)).toHaveFocus()
+    })
   })
 
-  it('shows selected count and Clear all button when cities are selected', () => {
-    mockCitiesData = {
-      cities: [
-        { city: 'Phoenix', state: 'AZ', show_count: 8 },
-        { city: 'Tempe', state: 'AZ', show_count: 3 },
-      ],
-    }
-    mockProfileData = {
-      user: {
-        preferences: {
-          favorite_cities: [
-            { city: 'Phoenix', state: 'AZ' },
-            { city: 'Tempe', state: 'AZ' },
-          ],
-        },
-      },
-    }
+  describe('search', () => {
+    it('replaces an open letter, and a letter replaces the text', async () => {
+      renderWithProviders(<FavoriteCitiesSettings />)
+      await userEvent.click(letter('P'))
+      await userEvent.type(search(), 'tem')
 
-    renderWithProviders(<FavoriteCitiesSettings />)
+      expect(letter('P')).toHaveAttribute('aria-pressed', 'false')
+      expect(
+        screen.getByRole('region', { name: 'Cities matching "tem"' })
+      ).toBeInTheDocument()
+      expect(cityChip(/^Tempe, AZ/)).toBeInTheDocument()
 
-    expect(screen.getByText('2 cities selected')).toBeInTheDocument()
-    expect(screen.getByText('Clear all')).toBeInTheDocument()
+      await userEvent.click(letter('P'))
+      expect(search()).toHaveValue('')
+      expect(
+        screen.getByRole('region', { name: 'Cities starting with P' })
+      ).toBeInTheDocument()
+    })
+
+    it('says when nothing matches, and Clear search returns to the box', async () => {
+      renderWithProviders(<FavoriteCitiesSettings />)
+      await userEvent.type(search(), 'xq')
+
+      expect(
+        screen.getByText('Only cities with upcoming shows can be added.')
+      ).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+      expect(search()).toHaveValue('')
+      expect(search()).toHaveFocus()
+      expect(screen.queryByRole('region')).not.toBeInTheDocument()
+    })
   })
 
-  it('shows singular "city" when 1 city is selected', () => {
-    mockCitiesData = {
-      cities: [{ city: 'Phoenix', state: 'AZ', show_count: 8 }],
-    }
-    mockProfileData = {
-      user: {
-        preferences: {
-          favorite_cities: [{ city: 'Phoenix', state: 'AZ' }],
-        },
-      },
-    }
+  describe('picked cities', () => {
+    it('keeps a picked city with no upcoming shows, outlined and removable', async () => {
+      favorites(PHOENIX, BISBEE)
+      renderWithProviders(<FavoriteCitiesSettings />)
 
-    renderWithProviders(<FavoriteCitiesSettings />)
+      expect(screen.getByText(/^Outlined cities have no upcoming shows/)).toBeInTheDocument()
+      expect(pickedArea().getByText('Bisbee, AZ')).toHaveClass('border-separator')
+      expect(pickedArea().getByText('Phoenix, AZ')).not.toHaveClass('border-separator')
 
-    expect(screen.getByText('1 city selected')).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Remove Bisbee, AZ' }))
+      expect(mockSave).toHaveBeenCalledWith([PHOENIX])
+      expect(screen.queryByText(/^Outlined cities/)).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Remove Phoenix, AZ' })).toHaveFocus()
+    })
+
+    it('removes a picked city from its lit chip in a letter', async () => {
+      favorites(PHOENIX, TEMPE)
+      renderWithProviders(<FavoriteCitiesSettings />)
+      await userEvent.click(letter('P'))
+      const chip = cityChip(/^Phoenix, AZ/)
+      expect(chip).toHaveAttribute('aria-pressed', 'true')
+
+      await userEvent.click(chip)
+      expect(mockSave).toHaveBeenCalledWith([TEMPE])
+      expect(chip).toHaveAttribute('aria-pressed', 'false')
+    })
+
+    it('folds past ten and opens in place', async () => {
+      favorites(...numbered(14))
+      renderWithProviders(<FavoriteCitiesSettings />)
+
+      expect(pickedNames()).toHaveLength(10)
+      expect(screen.getByText('14 cities selected')).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Show all 14' }))
+      expect(pickedNames()).toHaveLength(14)
+      await userEvent.click(screen.getByRole('button', { name: 'Show fewer' }))
+      expect(pickedNames()).toHaveLength(10)
+    })
+
+    it('counts one city in the singular and clears it', async () => {
+      favorites(PHOENIX)
+      renderWithProviders(<FavoriteCitiesSettings />)
+
+      expect(screen.getByText('1 city selected')).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Clear all' }))
+      expect(mockSave).toHaveBeenCalledWith([])
+      expect(screen.queryByText(/selected/)).not.toBeInTheDocument()
+    })
   })
 
-  it('does not show selected count or Clear all when no cities are selected', () => {
-    mockCitiesData = {
-      cities: [{ city: 'Phoenix', state: 'AZ', show_count: 8 }],
-    }
-    mockProfileData = { user: { preferences: { favorite_cities: [] } } }
+  describe('saving', () => {
+    it('says Saving, then Saved', async () => {
+      const save = heldSave()
+      renderWithProviders(<FavoriteCitiesSettings />)
+      await userEvent.click(cityChip(/^Phoenix, AZ/))
+      expect(screen.getByText('Saving...')).toBeInTheDocument()
 
-    renderWithProviders(<FavoriteCitiesSettings />)
+      await save.resolve()
+      expect(screen.getByText('Saved')).toBeInTheDocument()
+      expect(screen.queryByText('Saving...')).not.toBeInTheDocument()
+    })
 
-    expect(screen.queryByText(/selected/)).not.toBeInTheDocument()
-    expect(screen.queryByText('Clear all')).not.toBeInTheDocument()
-  })
+    it('keeps both of two quick taps, one request at a time', async () => {
+      const first = heldSave()
+      const second = heldSave()
+      renderWithProviders(<FavoriteCitiesSettings />)
+      await userEvent.click(letter('T'))
+      await userEvent.click(cityChip(/^Tempe, AZ/))
+      await userEvent.click(cityChip(/^Tucson, AZ/))
+      await userEvent.click(cityChip(/^Taos, NM/))
 
-  it('calls mutate with empty array when Clear all is clicked', async () => {
-    mockCitiesData = {
-      cities: [{ city: 'Phoenix', state: 'AZ', show_count: 8 }],
-    }
-    mockProfileData = {
-      user: {
-        preferences: {
-          favorite_cities: [{ city: 'Phoenix', state: 'AZ' }],
-        },
-      },
-    }
+      expect(pickedNames()).toEqual(['Tempe, AZ', 'Tucson, AZ', 'Taos, NM'])
+      expect(mockSave.mock.calls).toEqual([[[TEMPE]]])
 
-    const user = userEvent.setup()
-    renderWithProviders(<FavoriteCitiesSettings />)
+      await first.resolve()
+      expect(mockSave).toHaveBeenCalledTimes(2)
+      expect(mockSave).toHaveBeenLastCalledWith([
+        TEMPE,
+        TUCSON,
+        { city: 'Taos', state: 'NM' },
+      ])
+      expect(screen.queryByText('Saved')).not.toBeInTheDocument()
+      await second.resolve()
+      expect(screen.getByText('Saved')).toBeInTheDocument()
+    })
 
-    await user.click(screen.getByText('Clear all'))
+    it('goes back to the stored list when a save fails', async () => {
+      favorites(PHOENIX)
+      const save = heldSave()
+      renderWithProviders(<FavoriteCitiesSettings />)
+      await userEvent.click(letter('T'))
+      await userEvent.click(cityChip(/^Tempe, AZ/))
+      await userEvent.click(cityChip(/^Tucson, AZ/))
+      await save.reject()
 
-    expect(mockMutate).toHaveBeenCalledWith([])
-  })
+      expect(screen.getByText('Failed to save. Please try again.')).toBeInTheDocument()
+      expect(pickedNames()).toEqual(['Phoenix, AZ'])
+      expect(cityChip(/^Tempe, AZ/)).toHaveAttribute('aria-pressed', 'false')
+      expect(mockSave).toHaveBeenCalledTimes(1)
 
-  it('shows Saving indicator when mutation is pending', () => {
-    mockCitiesData = {
-      cities: [{ city: 'Phoenix', state: 'AZ', show_count: 8 }],
-    }
-    mockMutationState = { isPending: true, isError: false, isSuccess: false }
+      await userEvent.click(cityChip(/^Tempe, AZ/))
+      expect(mockSave).toHaveBeenLastCalledWith([PHOENIX, TEMPE])
+    })
 
-    renderWithProviders(<FavoriteCitiesSettings />)
+    it('follows the profile when the stored list changes elsewhere', async () => {
+      const { rerender } = renderWithProviders(<FavoriteCitiesSettings />)
+      await userEvent.click(cityChip(/^Phoenix, AZ/))
+      favorites(TUCSON)
+      rerender(<FavoriteCitiesSettings />)
 
-    expect(screen.getByText('Saving...')).toBeInTheDocument()
-  })
-
-  it('shows Saved indicator when mutation succeeds', () => {
-    mockCitiesData = {
-      cities: [{ city: 'Phoenix', state: 'AZ', show_count: 8 }],
-    }
-    mockMutationState = { isPending: false, isError: false, isSuccess: true }
-
-    renderWithProviders(<FavoriteCitiesSettings />)
-
-    expect(screen.getByText('Saved')).toBeInTheDocument()
-  })
-
-  it('shows error message when mutation fails', () => {
-    mockCitiesData = {
-      cities: [{ city: 'Phoenix', state: 'AZ', show_count: 8 }],
-    }
-    mockMutationState = { isPending: false, isError: true, isSuccess: false }
-
-    renderWithProviders(<FavoriteCitiesSettings />)
-
-    expect(
-      screen.getByText('Failed to save. Please try again.')
-    ).toBeInTheDocument()
-  })
-
-  it('disables Clear all button while the mutation is pending', () => {
-    mockCitiesData = {
-      cities: [{ city: 'Phoenix', state: 'AZ', show_count: 8 }],
-    }
-    mockProfileData = {
-      user: {
-        preferences: {
-          favorite_cities: [{ city: 'Phoenix', state: 'AZ' }],
-        },
-      },
-    }
-    mockMutationState = { isPending: true, isError: false, isSuccess: false }
-
-    renderWithProviders(<FavoriteCitiesSettings />)
-
-    // Clear all is rendered as a <button>; it should be disabled while pending.
-    const clearAllBtn = screen.getByText('Clear all').closest('button')
-    expect(clearAllBtn).toBeDisabled()
-  })
-
-  it('appends a new city to existing favorites rather than replacing the list', async () => {
-    mockCitiesData = {
-      cities: [
-        { city: 'Phoenix', state: 'AZ', show_count: 8 },
-        { city: 'Tempe', state: 'AZ', show_count: 3 },
-      ],
-    }
-    mockProfileData = {
-      user: {
-        preferences: {
-          favorite_cities: [{ city: 'Phoenix', state: 'AZ' }],
-        },
-      },
-    }
-
-    const user = userEvent.setup()
-    renderWithProviders(<FavoriteCitiesSettings />)
-
-    // Phoenix already selected; toggling Tempe should send BOTH.
-    await user.click(screen.getByText('Tempe, AZ'))
-
-    expect(mockMutate).toHaveBeenCalledWith([
-      { city: 'Phoenix', state: 'AZ' },
-      { city: 'Tempe', state: 'AZ' },
-    ])
-  })
-
-  it('does not show Saved indicator while a fresh mutation is still pending', () => {
-    mockCitiesData = {
-      cities: [{ city: 'Phoenix', state: 'AZ', show_count: 8 }],
-    }
-    // isPending+isSuccess together happens briefly during a re-trigger; the
-    // UI should NOT show "Saved" until pending clears.
-    mockMutationState = { isPending: true, isError: false, isSuccess: true }
-
-    renderWithProviders(<FavoriteCitiesSettings />)
-
-    expect(screen.queryByText('Saved')).not.toBeInTheDocument()
-    expect(screen.getByText('Saving...')).toBeInTheDocument()
+      expect(pickedNames()).toEqual(['Tucson, AZ'])
+    })
   })
 })
