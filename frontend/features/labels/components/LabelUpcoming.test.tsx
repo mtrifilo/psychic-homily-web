@@ -144,6 +144,7 @@ describe('LabelUpcoming', () => {
     expect(screen.getByText('Near Phoenix')).toBeInTheDocument()
     expect(screen.getByText('2 shows')).toBeInTheDocument()
     expect(screen.getByText('116 shows in 56 cities')).toBeInTheDocument()
+    expect(screen.getByText(/Get an alert when an artist on Matador Records books a show\./)).toBeInTheDocument()
 
     const rows = upcomingRows()
     // Two Near rows and eight Everywhere rows make the desktop's ten.

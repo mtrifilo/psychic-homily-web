@@ -41,4 +41,4 @@ LOCALES = {
 1. Cache raw keywords per release (`/tmp/releases-raw.json`)
 2. Report top non-allowlist keywords by frequency
 3. Promote high-value genres/cities (ask user); drop noise
-4. Rebuild batch from cache with expanded allowlist
+4. Rebuild batch from the pages that passed the [band check](release-pass.md#band-check-required-before-the-dry-run), with the expanded allowlist
