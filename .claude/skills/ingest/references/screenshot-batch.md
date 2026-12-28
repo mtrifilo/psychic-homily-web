@@ -68,7 +68,7 @@ Write `/tmp/ph-ingest.json`:
 **show**: `event_date`, `city`, `state`, `title`, `price`, `door_price`, `doors_at`, `music_at`, `ticket_url`, `artists`, `venues` — see [show prices](#show-prices) and [bill roles](#bill-roles). `doors_at`/`music_at` are venue-local wall clocks, and on THIS path only when the image LABELS which time it is. The venue-calendar transform path is looser, because a named source field states the role a rendered card does not: see the door/music rule in [venue-events.md](venue-events.md).  
 **release**: `title`, `release_type`, `release_year`, `artists`, `labels` (real record labels only; leave out for a self-release), `external_links`, `tags`  
 **label**: `name`, location fields, social fields, `founded_year`, `description`, `tags`, `artists` (inline roster — see [label-roster.md](label-roster.md))  
-**festival**: `name`, `series_slug`, `edition_year`, `start_date`, `end_date`, `city`, `state`, `lineup_order`, `artists`, `tags`; see [festival lineups](#festival-lineups)
+**festival**: `name`, `series_slug`, `edition_year`, `start_date`, `end_date`, `city`, `state`, `lineup_order`, `artists`, `tags`, and for cancellations `status`, `cancelled_source_url`, `cancelled_days`; see [festival lineups](#festival-lineups)
 
 ### Show prices
 
@@ -205,6 +205,31 @@ link.** Comedians, visual artists, speakers and the like go in the festival's
 - Which row an entry that is not one person gets (a superjam, a film) is not
   settled: ask before listing one.
 
+**A cancellation needs a cited source and is never inferred.** Mark an act, a day
+or a whole edition only when a page says in words that it was cancelled, with that
+page's full `http(s)` URL as the source. Open the page and read it there first: a
+URL printed on a poster or in a post is a claim, not a source. An act missing from a later poster, a
+crossed-out name or an old date is not a cancellation. With no page to cite, add
+no mark and tell the person.
+
+```json
+{"entity_type": "festival", "name": "Fest Name 2026", "series_slug": "fest-name",
+ "edition_year": 2026, "start_date": "2026-06-01", "end_date": "2026-06-03",
+ "cancelled_days": [{"day_date": "2026-06-02", "source_url": "https://example.com/storm"}],
+ "artists": [{"name": "Act That Played"},
+             {"name": "Act That Dropped Out", "cancelled_source_url": "https://example.com/news"}]}
+```
+
+- **An act** stays in its place in `artists`, with `cancelled_source_url`. An act
+  that filled the place is listed as any other act.
+- **A day** goes in `cancelled_days`. Do not mark that day's acts one by one. When
+  every day was cancelled, or the festival lasts one day, mark the edition instead.
+- **A whole edition** gets `"status": "cancelled"` and `cancelled_source_url` on
+  the festival. The CLI refuses one without the other.
+- Leaving a mark out of a later batch never removes a stored one, and a stored
+  mark keeps its source. To change or remove one, use `festival cancel` and
+  `festival uncancel` (see `cli/README.md`).
+
 ### Tag format
 
 ```json
@@ -232,7 +257,7 @@ cd /Users/mtrifilo/dev/psychic-homily-web/cli && bun run src/entry.ts --env <env
 bun run src/entry.ts --env <env> batch --confirm /tmp/ph-ingest.json
 ```
 
-Present dry-run: counts per type, fuzzy tag matches, unresolved artists, validation errors.
+Present dry-run: counts per type, fuzzy tag matches, unresolved artists, validation errors, and every cancelled mark with its source URL.
 
 Fix-ups: `submit artist --confirm`, then retry failed releases/shows.
 

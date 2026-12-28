@@ -15,6 +15,7 @@ import { festivalEndpoints } from '@/features/festivals/api'
 import type {
   FestivalDetail,
   FestivalArtist,
+  FestivalCancelledDay,
   FestivalVenue,
 } from '../types'
 
@@ -77,6 +78,11 @@ export interface UpdateLineupEntryInput {
   stage?: string | null
   set_time?: string | null
   venue_id?: number | null
+  /**
+   * The page that says the act was cancelled. Left out, the stored mark stays;
+   * empty, it is removed.
+   */
+  cancelled_source_url?: string
 }
 
 export interface AddFestivalVenueInput {
@@ -232,6 +238,67 @@ export function useRemoveLineupEntry() {
     }): Promise<void> => {
       return apiRequest<void>(
         festivalEndpoints.LINEUP_ENTRY(festivalId, entryId),
+        { method: 'DELETE' }
+      )
+    },
+    onSuccess: () => {
+      void refetchAfterMutation(queryClient, queryKeys.festivals.all)
+    },
+  })
+}
+
+// ============================================================================
+// Cancelled Day Mutations
+// ============================================================================
+
+/**
+ * Hook for marking a festival day cancelled, or replacing the source of a day
+ * already marked (admin only)
+ */
+export function useCancelFestivalDay() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async ({
+      festivalId,
+      dayDate,
+      sourceUrl,
+    }: {
+      festivalId: number
+      dayDate: string
+      sourceUrl: string
+    }): Promise<FestivalCancelledDay> => {
+      return apiRequest<FestivalCancelledDay>(
+        festivalEndpoints.CANCELLED_DAY(festivalId, dayDate),
+        {
+          method: 'PUT',
+          body: JSON.stringify({ source_url: sourceUrl }),
+        }
+      )
+    },
+    onSuccess: () => {
+      void refetchAfterMutation(queryClient, queryKeys.festivals.all)
+    },
+  })
+}
+
+/**
+ * Hook for removing a day's cancelled mark (admin only). Marks on that day's
+ * acts are their own and stay.
+ */
+export function useRestoreFestivalDay() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async ({
+      festivalId,
+      dayDate,
+    }: {
+      festivalId: number
+      dayDate: string
+    }): Promise<void> => {
+      return apiRequest<void>(
+        festivalEndpoints.CANCELLED_DAY(festivalId, dayDate),
         { method: 'DELETE' }
       )
     },

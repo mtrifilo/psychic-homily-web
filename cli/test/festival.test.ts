@@ -191,7 +191,7 @@ describe("resolveFestival", () => {
     const { APIClient } = await import("../src/lib/api");
     const client = new APIClient(TEST_ENV);
     const result = await resolveFestival(client, "viva-phx-2026");
-    expect(result).toEqual({ id: 42, name: "Viva PHX 2026", slug: "viva-phx-2026" });
+    expect(result).toMatchObject({ id: 42, name: "Viva PHX 2026", slug: "viva-phx-2026" });
   });
 
   test("returns null for unknown festival", async () => {

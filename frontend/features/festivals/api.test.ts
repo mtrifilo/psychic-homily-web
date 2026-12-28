@@ -26,6 +26,12 @@ describe('festivalEndpoints', () => {
     )
   })
 
+  it('builds the cancelled-day endpoint', () => {
+    expect(festivalEndpoints.CANCELLED_DAY(1, '2026-03-07')).toBe(
+      `${API_BASE_URL}/festivals/1/cancelled-days/2026-03-07`
+    )
+  })
+
   it('builds venue endpoints', () => {
     expect(festivalEndpoints.VENUES(1)).toBe(`${API_BASE_URL}/festivals/1/venues`)
     expect(festivalEndpoints.ADD_VENUE(1)).toBe(`${API_BASE_URL}/festivals/1/venues`)
