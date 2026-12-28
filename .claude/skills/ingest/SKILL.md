@@ -68,7 +68,7 @@ roster ingest → link enrichment → release-pass → artist tag rollup
 
 ## Shared rules (all workflows)
 
-1. **Dry-run → explicit user OK → `--confirm`** — never skip confirmation on bulk writes.
+1. **Dry-run → explicit user OK → `--confirm`** — never skip confirmation on bulk writes. Only when the owner explicitly says to auto-confirm may `--confirm` follow without a pause, and only after the dry run and both QA scans were checked.
    **Exit 1 means some items failed, not that nothing happened.** `submit` and `batch` report each invalid or failed item, still preview or write the others, and exit 1, in a dry run too. Fix or drop the reported items, then run those again. An item that already exists is not a failure.
 2. **Social URLs must be full on-platform URLs** — bare `@handles` are rejected. Bluesky does **not** go on `twitter` (422).
 3. **Verify via detail endpoints** — list/roster projections omit `social`/`bandcamp`/`bandcamp_embed_url` (and release list omits `external_links`); use `GET /artists/{id}` and `GET /releases/{id}`, not `GET /labels/{id}/artists`, for link + embed checks.
