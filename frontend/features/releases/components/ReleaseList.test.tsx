@@ -282,7 +282,10 @@ describe('ReleaseList', () => {
 
       await user.click(trigger())
       expect(
-        screen.getAllByRole('option').map(option => option.textContent)
+        // Scoped: the native sort select holds options too.
+        within(screen.getByRole('listbox', { name: 'Filter by label' }))
+          .getAllByRole('option')
+          .map(option => option.textContent)
       ).toEqual(['All labels', ...LABELS.map(label => label.name)])
       expect(screen.getByRole('option', { name: 'All labels' })).toHaveAttribute(
         'aria-current',
