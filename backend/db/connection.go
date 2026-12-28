@@ -139,7 +139,8 @@ func withJITOff(dsn string) string {
 // withDefaultSetting returns dsn with key set to value, unless dsn already
 // sets key, which is kept. It accepts both DSN forms pgx does: a postgres://
 // or postgresql:// URL, and keyword/value; key and value must need no quoting
-// or escaping in either form.
+// or escaping in either form. pgx reads '#' in a URL as data, not as the start
+// of a fragment, so the setting always goes at the end.
 func withDefaultSetting(dsn, key, value string) string {
 	setting := key + "=" + value
 
@@ -151,8 +152,7 @@ func withDefaultSetting(dsn, key, value string) string {
 		return setting + " " + dsn
 	}
 
-	beforeFragment, fragment, hasFragment := strings.Cut(dsn, "#")
-	_, query, hasQuery := strings.Cut(beforeFragment, "?")
+	_, query, hasQuery := strings.Cut(dsn, "?")
 	if values, _ := url.ParseQuery(query); values.Has(key) {
 		return dsn
 	}
@@ -163,11 +163,7 @@ func withDefaultSetting(dsn, key, value string) string {
 			separator = ""
 		}
 	}
-	withSetting := beforeFragment + separator + setting
-	if hasFragment {
-		withSetting += "#" + fragment
-	}
-	return withSetting
+	return dsn + separator + setting
 }
 
 // effectiveConnectTimeout is the connect timeout pgx applies to dsn, with

@@ -62,10 +62,9 @@ const compressionLevel = 5
 // `application/json` (every Huma read) and `application/atom+xml` (the follows
 // activity feed). Deliberately NOT enumerated here: an explicit list would be a
 // second place to forget a content type. The set is a floor rather than a
-// perfect fit — `text/calendar` (the ICS feeds) and `text/markdown` (the show
-// export) are both outside it and would compress well — but both are
-// low-traffic attachment downloads, and widening the set is a separate decision
-// from establishing that compression happens at all.
+// perfect fit: `text/calendar` (the ICS feeds) is outside it and would compress
+// well, but it is a low-traffic attachment download, and widening the set is a
+// separate decision from establishing that compression happens at all.
 //
 // NO `ENABLE_*` FLAG, which is a deviation from the rollout convention its
 // neighbours in the mounting chain follow (see routes.PublicReadRateLimiter) and

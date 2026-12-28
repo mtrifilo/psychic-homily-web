@@ -115,7 +115,8 @@ func TestWithDefaultConnectTimeout(t *testing.T) {
 		{"url with a trailing ampersand", "postgres://u:p@db/app?sslmode=disable&", "postgres://u:p@db/app?sslmode=disable&connect_timeout=10", 10 * time.Second},
 		{"url with one", "postgres://u:p@db/app?connect_timeout=3&sslmode=disable", "postgres://u:p@db/app?connect_timeout=3&sslmode=disable", 3 * time.Second},
 		{"postgresql scheme", "postgresql://u:p@db/app", "postgresql://u:p@db/app?connect_timeout=10", 10 * time.Second},
-		{"url with a fragment", "postgres://u:p@db/app?sslmode=disable#x", "postgres://u:p@db/app?sslmode=disable&connect_timeout=10#x", 10 * time.Second},
+		{"url with a hash in the password", "postgres://u:p#w@db/app", "postgres://u:p#w@db/app?connect_timeout=10", 10 * time.Second},
+		{"url with a hash in a query value", "postgres://u:p@db/app?application_name=a#b", "postgres://u:p@db/app?application_name=a#b&connect_timeout=10", 10 * time.Second},
 		{"multi-host url", "postgres://u:p@a:5432,b:5432/app", "postgres://u:p@a:5432,b:5432/app?connect_timeout=10", 10 * time.Second},
 	}
 	for _, tc := range cases {
@@ -177,7 +178,8 @@ func TestWithJITOff(t *testing.T) {
 		{"url with a trailing ampersand", "postgres://u:p@db/app?sslmode=disable&", "postgres://u:p@db/app?sslmode=disable&jit=off", "off"},
 		{"url with one", "postgres://u:p@db/app?jit=on&sslmode=disable", "postgres://u:p@db/app?jit=on&sslmode=disable", "on"},
 		{"postgresql scheme", "postgresql://u:p@db/app", "postgresql://u:p@db/app?jit=off", "off"},
-		{"url with a fragment", "postgres://u:p@db/app?sslmode=disable#x", "postgres://u:p@db/app?sslmode=disable&jit=off#x", "off"},
+		{"url with a hash in the password", "postgres://u:p#w@db/app", "postgres://u:p#w@db/app?jit=off", "off"},
+		{"url with a hash in a query value", "postgres://u:p@db/app?application_name=a#b", "postgres://u:p@db/app?application_name=a#b&jit=off", "off"},
 		{"multi-host url", "postgres://u:p@a:5432,b:5432/app", "postgres://u:p@a:5432,b:5432/app?jit=off", "off"},
 	}
 	for _, tc := range cases {
@@ -197,6 +199,7 @@ func TestWithJITOff(t *testing.T) {
 		for _, dsn := range []string{
 			"postgres://u:p@db:6543/app?sslmode=disable&application_name=api&connect_timeout=3&statement_timeout=5000",
 			"postgres://u:p@db/app?sslmode=require&search_path=public",
+			"postgres://u:p#w@db/app?application_name=a#b",
 			"host=db port=6543 user=u password='a jit=on b' dbname=app sslmode=disable application_name=api connect_timeout=3",
 			"host=db user=app dbname=",
 			"",

@@ -260,26 +260,43 @@ var customDefaults = map[string]methodDefault{
 // Populated at parse time.
 var contractsTypes = map[string]bool{}
 
+// parsePackageFiles parses every Go file in dir that declares package name, in
+// file name order. Build tags are not considered.
+func parsePackageFiles(fset *token.FileSet, dir, name string) ([]*ast.File, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		return nil, err
+	}
+	var files []*ast.File
+	for _, path := range paths {
+		file, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
+		if err != nil {
+			return nil, err
+		}
+		if file.Name.Name == name {
+			files = append(files, file)
+		}
+	}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("package %q not found in %s", name, dir)
+	}
+	return files, nil
+}
+
 func main() {
 	root := moduleRoot()
 	contractsDir := filepath.Join(root, "internal", "services", "contracts")
 	outPath := filepath.Join(root, "internal", "api", "handlers", "shared", "testhelpers", "mocks_gen.go")
 
 	fset := token.NewFileSet()
-	pkgs, err := parser.ParseDir(fset, contractsDir, nil, parser.ParseComments)
+	contractsFiles, err := parsePackageFiles(fset, contractsDir, "contracts")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error parsing contracts: %v\n", err)
 		os.Exit(1)
 	}
 
-	pkg, ok := pkgs["contracts"]
-	if !ok {
-		fmt.Fprintf(os.Stderr, "Package 'contracts' not found in %s\n", contractsDir)
-		os.Exit(1)
-	}
-
 	// First pass: collect all type names defined in contracts package
-	for _, file := range pkg.Files {
+	for _, file := range contractsFiles {
 		for _, decl := range file.Decls {
 			genDecl, ok := decl.(*ast.GenDecl)
 			if !ok || genDecl.Tok != token.TYPE {
@@ -298,7 +315,7 @@ func main() {
 	// Second pass: extract interfaces
 	var ifaces []ifaceData
 
-	for _, file := range pkg.Files {
+	for _, file := range contractsFiles {
 		for _, decl := range file.Decls {
 			genDecl, ok := decl.(*ast.GenDecl)
 			if !ok || genDecl.Tok != token.TYPE {

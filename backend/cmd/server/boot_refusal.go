@@ -46,8 +46,8 @@ const (
 	reportBootError bootRefusalReport = iota
 	// reportBootStageOnly captures an error naming only the stage, for a stage
 	// whose error text can carry a credential the Sentry scrub does not
-	// recognise: the driver echoes a DATABASE_URL it cannot parse, password
-	// included. The full error stays on the log line.
+	// recognise: the driver echoes a DATABASE_URL it cannot use, and masks the
+	// password only on a best-effort basis. The full error stays on the log line.
 	reportBootStageOnly
 	// reportBootNothing captures nothing, for a stage whose check has already
 	// captured its own event for this error.
