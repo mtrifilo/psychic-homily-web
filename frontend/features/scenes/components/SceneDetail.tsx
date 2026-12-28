@@ -215,7 +215,11 @@ export function SceneDetailView({
         {/* Follow-a-scene (PSY-1340) + notify mode (PSY-1341), plus share and
             the scene .ics feed (PSY-1785 / locked P6). */}
         <div className="mt-3 flex flex-wrap items-center gap-3">
-          <FollowButton entityType="scenes" entityId={slug} />
+          <FollowButton
+            entityType="scenes"
+            entityId={slug}
+            entityName={`${scene.city}, ${scene.state}`}
+          />
           <SceneNotifyModeToggle slug={slug} />
           <ShareButton
             path={`/scenes/${scene.slug}`}

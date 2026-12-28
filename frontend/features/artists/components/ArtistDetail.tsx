@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { Fragment, useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Loader2,
@@ -1095,6 +1095,7 @@ export function ArtistDetail({ artistId }: ArtistDetailProps) {
   const updateArtist = useArtistUpdate()
   const suggestArtistEdit = useSuggestEdit()
 
+  const artistActionsRef = useRef<HTMLDivElement>(null)
   const [isEditing, setIsEditing] = useState(false)
   const [isReportOpen, setIsReportOpen] = useState(false)
   const [addTagDialogOpen, setAddTagDialogOpen] = useState(false)
@@ -1234,6 +1235,7 @@ export function ArtistDetail({ artistId }: ArtistDetailProps) {
   // than sitting beside it (PSY-1905).
   const artistActions = (
     <div
+      ref={artistActionsRef}
       className="flex flex-col items-start gap-1.5"
       data-testid="artist-actions"
     >
@@ -1241,7 +1243,10 @@ export function ArtistDetail({ artistId }: ArtistDetailProps) {
         <FollowButton
           entityType="artists"
           entityId={artist.id}
+          entityName={artist.name}
           variant="bracket"
+          // Under the whole block: the alert row opens below this control.
+          noteAnchorRef={artistActionsRef}
         />
         <AddToCollectionButton
           entityType="artist"

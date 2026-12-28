@@ -45,6 +45,14 @@ import { join, relative, sep } from 'node:path'
  *     `?tab=` values are not caught, and neither is a value split across two
  *     statements or assembled from a variable.
  *
+ * The action a signed-out press leaves to be finished after sign-in has one
+ * recorder and one taker, so a control cannot grow a second mechanism beside
+ * the first and finish the same press twice:
+ *   - `recordPendingAction` and `takePendingAction`: `pendingGatedAction.ts`
+ *     and `useAuthGatedAction`
+ *   - `clearPendingAction`: those two and `useAuth.ts`, where a session ends
+ *   - the storage key spelled out: `pendingGatedAction.ts`
+ *
  * Every file outside the owners that names a sign-in href (a builder, a hook's
  * href, `AUTH_PATH` or `SIGN_IN_HREF` as an `href`) also names
  * `AUTH_LINK_REL`, the `rel` those anchors carry. The check is per file, so a
@@ -235,5 +243,20 @@ describe('auth gate ownership', () => {
     expect(filesMatching(/[?&]intent=|['"`]intent['"`]/)).toEqual([
       ['lib', 'auth-href.ts'].join(sep),
     ])
+  })
+
+  it('records and takes a pending action in the gated-action hook alone', () => {
+    const mechanism = [
+      'lib/hooks/common/pendingGatedAction.ts',
+      'lib/hooks/common/useAuthGatedAction.ts',
+    ].map(p => p.split('/').join(sep))
+
+    expect(filesMatching(/\brecordPendingAction\b/)).toEqual(mechanism)
+    expect(filesMatching(/\btakePendingAction\b/)).toEqual(mechanism)
+    expect(filesMatching(/\bclearPendingAction\b/)).toEqual([
+      ['features', 'auth', 'hooks', 'useAuth.ts'].join(sep),
+      ...mechanism,
+    ])
+    expect(filesMatching(/ph-pending-gated-action/)).toEqual([mechanism[0]])
   })
 })

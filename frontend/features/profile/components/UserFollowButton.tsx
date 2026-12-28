@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { UserPlus, UserCheck, UserMinus, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useAuthContext } from '@/lib/context/AuthContext'
@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils'
 import { replayOnHydrate } from '@/lib/hydration/clickReplay'
 import { useAutoDismissBanner } from '@/lib/hooks/common'
 import { useAuthGatedAction } from '@/lib/hooks/common/useAuthGatedAction'
+import { GatedActionNote } from '@/components/shared/GatedActionNote'
 
 // How long a follow/unfollow failure stays on screen before auto-hiding.
 const ERROR_DISMISS_MS = 3000
@@ -63,21 +64,32 @@ export function UserFollowButton({
   // AuthStatus in lib/context/AuthContext.
   const isDisabled = isMutating || authStatus === 'pending'
 
-  const { onClick: handleClick } = useAuthGatedAction('follow', () => {
-    if (isDisabled) return
+  const wrapperRef = useRef<HTMLDivElement>(null)
+  const { onClick: handleClick, note } = useAuthGatedAction(
+    'follow',
+    () => {
+      if (isDisabled) return
 
-    clearErrorAction()
-    const action = isFollowing ? 'unfollow' : 'follow'
-    const onError = () => {
-      showErrorAction(action)
-    }
+      clearErrorAction()
+      const action = isFollowing ? 'unfollow' : 'follow'
+      const onError = () => {
+        showErrorAction(action)
+      }
 
-    if (isFollowing) {
-      unfollow.mutate(username, { onError })
-    } else {
-      follow.mutate(username, { onError })
+      if (isFollowing) {
+        unfollow.mutate(username, { onError })
+      } else {
+        follow.mutate(username, { onError })
+      }
+    },
+    {
+      target: { entityType: 'user', entityId: username },
+      isReady: data !== undefined && !isDisabled,
+      isDone: isFollowing,
+      run: () => follow.mutateAsync(username),
+      anchorRef: wrapperRef,
     }
-  })
+  )
 
   if (statusLoading) {
     return (
@@ -91,7 +103,7 @@ export function UserFollowButton({
   const showUnfollow = isFollowing && isHovering
 
   return (
-    <div className="relative">
+    <div ref={wrapperRef} className="relative">
       <Button
         {...replayOnHydrate}
         type="button"
@@ -135,6 +147,12 @@ export function UserFollowButton({
           Failed to {errorAction}
         </div>
       ) : null}
+      <GatedActionNote
+        note={note}
+        anchorRef={wrapperRef}
+        done={`Following ${username}.`}
+        failed={`Couldn't follow ${username}.`}
+      />
     </div>
   )
 }

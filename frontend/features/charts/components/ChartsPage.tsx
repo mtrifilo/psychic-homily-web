@@ -765,6 +765,7 @@ export function ChartsPage({
                 <FollowButton
                   entityType="artists"
                   entityId={artist.artist_id}
+                  entityName={artist.name}
                   variant="bracket"
                   followData={
                     artistFollows.isError
@@ -815,6 +816,7 @@ export function ChartsPage({
                 <FollowButton
                   entityType="artists"
                   entityId={artist.artist_id}
+                  entityName={artist.name}
                   variant="bracket"
                   followData={
                     artistFollows.isError
@@ -927,6 +929,7 @@ export function ChartsPage({
                 <FollowButton
                   entityType="venues"
                   entityId={venue.venue_id}
+                  entityName={venue.name}
                   variant="bracket"
                   followData={
                     venueFollows.isError
@@ -1046,6 +1049,7 @@ export function ChartsPage({
                 <FollowButton
                   entityType="artists"
                   entityId={artist.artist_id}
+                  entityName={artist.name}
                   variant="bracket"
                   followData={
                     artistFollows.isError

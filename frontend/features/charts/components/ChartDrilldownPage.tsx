@@ -350,6 +350,7 @@ export function ChartDrilldownPage({ module }: { module: ChartModuleSlug }) {
           <FollowButton
             entityType="artists"
             entityId={artist.artist_id}
+            entityName={artist.name}
             variant="bracket"
             followData={
               artistFollows.isError
@@ -391,6 +392,7 @@ export function ChartDrilldownPage({ module }: { module: ChartModuleSlug }) {
           <FollowButton
             entityType="artists"
             entityId={artist.artist_id}
+            entityName={artist.name}
             variant="bracket"
             followData={
               artistFollows.isError
@@ -485,6 +487,7 @@ export function ChartDrilldownPage({ module }: { module: ChartModuleSlug }) {
           <FollowButton
             entityType="venues"
             entityId={venue.venue_id}
+            entityName={venue.name}
             variant="bracket"
             followData={
               venueFollows.isError
@@ -568,6 +571,7 @@ export function ChartDrilldownPage({ module }: { module: ChartModuleSlug }) {
           <FollowButton
             entityType="artists"
             entityId={artist.artist_id}
+            entityName={artist.name}
             variant="bracket"
             followData={
               artistFollows.isError

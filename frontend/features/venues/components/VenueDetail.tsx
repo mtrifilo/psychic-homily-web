@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { ArrowLeft, BadgeCheck, Pencil, Tag, Trash2, Loader2, ExternalLink, Flag } from 'lucide-react'
@@ -85,6 +85,7 @@ function VenueGenreProfile({ venueId }: { venueId: number }) {
 }
 
 export function VenueDetail({ venueId, initialPastYears }: VenueDetailProps) {
+  const alertRowRef = useRef<HTMLDivElement>(null)
   const [isEditingVenue, setIsEditingVenue] = useState(false)
   const [isDeleteVenueOpen, setIsDeleteVenueOpen] = useState(false)
   const [isReportOpen, setIsReportOpen] = useState(false)
@@ -213,7 +214,12 @@ export function VenueDetail({ venueId, initialPastYears }: VenueDetailProps) {
               }
               actions={
                 <>
-                  <FollowButton entityType="venues" entityId={venue.id} />
+                  <FollowButton
+                    entityType="venues"
+                    entityId={venue.id}
+                    entityName={venue.name}
+                    noteAnchorRef={alertRowRef}
+                  />
                   <AddToCollectionButton entityType="venue" entityId={venue.id} entityName={venue.name} />
                   {/* No Notify-me control: following a venue IS subscribing to
                       its alerts (PSY-1893). The on/off axis is revealed after
@@ -262,13 +268,17 @@ export function VenueDetail({ venueId, initialPastYears }: VenueDetailProps) {
               }
             />
 
-            {/* Renders nothing until the venue is followed. */}
-            <FollowAlertsReveal
-              entityType="venues"
-              entityId={venue.id}
-              entityName={venue.name}
-              className="mt-2"
-            />
+            {/* Renders nothing until the venue is followed. The wrapper marks
+                where the row ends, so the Follow control's note opens below it
+                rather than on top of it. */}
+            <div ref={alertRowRef}>
+              <FollowAlertsReveal
+                entityType="venues"
+                entityId={venue.id}
+                entityName={venue.name}
+                className="mt-2"
+              />
+            </div>
 
             {websiteHref && (
               <a

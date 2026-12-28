@@ -1,9 +1,10 @@
 'use client'
 
-import { useState } from 'react'
+import { useCallback, useRef, useState, type RefObject } from 'react'
 import { UserPlus, UserCheck, UserMinus, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { BracketLink } from './BracketLink'
+import { GatedActionNote } from './GatedActionNote'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { useAuthGatedAction } from '@/lib/hooks/common/useAuthGatedAction'
 import {
@@ -20,6 +21,8 @@ interface FollowButtonProps {
   entityType: string
   /** Numeric id, or the scene SLUG for entityType "scenes" (PSY-1340). */
   entityId: number | string
+  /** Names the entity to a viewer told what their follow came to. */
+  entityName: string
   /** true for cards (icon + count only), false for detail pages (icon + text + count) */
   compact?: boolean
   /** Pre-fetched data from batch endpoint, avoids extra request */
@@ -40,20 +43,35 @@ interface FollowButtonProps {
   bracketLabel?: string
   className?: string
   disabled?: boolean
+  /**
+   * The element that note is placed under, for a page that opens something
+   * below this control when the follow lands and must not have it covered.
+   * Defaults to the control.
+   */
+  noteAnchorRef?: RefObject<HTMLElement | null>
 }
 
 export function FollowButton({
   entityType,
   entityId,
+  entityName,
   compact = false,
   followData,
   variant = 'button',
   bracketLabel = 'Follow',
   className,
   disabled = false,
+  noteAnchorRef,
 }: FollowButtonProps) {
   const { authStatus } = useAuthContext()
   const [isHovering, setIsHovering] = useState(false)
+  const controlRef = useRef<HTMLButtonElement>(null)
+  // Replaces the ref `replayOnHydrate` spreads, so it has to call it. The
+  // bracket composes the two itself.
+  const attachControl = useCallback((node: HTMLButtonElement | null) => {
+    replayOnHydrate.ref(node)
+    controlRef.current = node
+  }, [])
 
   // The bracket paints no follower count, and a settled-anonymous viewer's
   // `is_following` is false by definition, so the whole response is discarded.
@@ -101,15 +119,35 @@ export function FollowButton({
   //                 to /auth. Intended: that is what Follow does for them.
   //   pending    -> disabled (see `isDisabled`).
 
-  const { onClick: handleClick } = useAuthGatedAction('follow', () => {
-    if (isDisabled) return
+  const { onClick: handleClick, note } = useAuthGatedAction(
+    'follow',
+    () => {
+      if (isDisabled) return
 
-    if (isFollowing) {
-      unfollow.mutate({ entityType, entityId })
-    } else {
-      follow.mutate({ entityType, entityId })
+      if (isFollowing) {
+        unfollow.mutate({ entityType, entityId })
+      } else {
+        follow.mutate({ entityType, entityId })
+      }
+    },
+    {
+      target: { entityType, entityId },
+      isReady: data !== undefined && !isDisabled,
+      isDone: isFollowing,
+      run: () => follow.mutateAsync({ entityType, entityId }),
+      anchorRef: controlRef,
     }
-  })
+  )
+  // `position: fixed`, so it takes no room in the row it renders in.
+  const followNote = (
+    <GatedActionNote
+      note={note}
+      anchorRef={noteAnchorRef ?? controlRef}
+      focusRef={controlRef}
+      done={`Following ${entityName}.`}
+      failed={`Couldn't follow ${entityName}.`}
+    />
+  )
 
   // Bracket variant — dense header linkbox. Toggles [Follow] ↔ [Following];
   // ignores `compact` (brackets are already maximally compact).
@@ -122,13 +160,17 @@ export function FollowButton({
       return <BracketLink label={bracketLabel} disabled className={className} />
     }
     return (
-      <BracketLink
-        label={isFollowing ? 'Following' : bracketLabel}
-        active={isFollowing}
-        onClick={handleClick}
-        disabled={isDisabled}
-        className={className}
-      />
+      <>
+        <BracketLink
+          ref={controlRef}
+          label={isFollowing ? 'Following' : bracketLabel}
+          active={isFollowing}
+          onClick={handleClick}
+          disabled={isDisabled}
+          className={className}
+        />
+        {followNote}
+      </>
     )
   }
 
@@ -154,68 +196,76 @@ export function FollowButton({
 
   if (compact) {
     return (
+      <>
+        <Button
+          {...replayOnHydrate}
+          ref={attachControl}
+          variant={isFollowing ? 'secondary' : 'ghost'}
+          size="sm"
+          onClick={handleClick}
+          onMouseEnter={() => setIsHovering(true)}
+          onMouseLeave={() => setIsHovering(false)}
+          disabled={isDisabled}
+          className={cn(
+            'h-7 px-2 gap-1 text-xs',
+            showUnfollow && 'text-destructive hover:text-destructive',
+            className
+          )}
+          title={isFollowing ? 'Unfollow' : 'Follow'}
+          aria-label={isFollowing ? 'Unfollow' : 'Follow'}
+        >
+          {isMutating ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : showUnfollow ? (
+            <UserMinus className="h-3.5 w-3.5" />
+          ) : isFollowing ? (
+            <UserCheck className="h-3.5 w-3.5" />
+          ) : (
+            <UserPlus className="h-3.5 w-3.5" />
+          )}
+          {followerCount > 0 && (
+            <span className={tabularNumsIfDigitsOnly(followerCount)}>{followerCount}</span>
+          )}
+        </Button>
+        {followNote}
+      </>
+    )
+  }
+
+  return (
+    <>
       <Button
         {...replayOnHydrate}
-        variant={isFollowing ? 'secondary' : 'ghost'}
+        ref={attachControl}
+        variant={
+          isFollowing ? (showUnfollow ? 'destructive' : 'secondary') : 'outline'
+        }
         size="sm"
         onClick={handleClick}
         onMouseEnter={() => setIsHovering(true)}
         onMouseLeave={() => setIsHovering(false)}
         disabled={isDisabled}
-        className={cn(
-          'h-7 px-2 gap-1 text-xs',
-          showUnfollow && 'text-destructive hover:text-destructive',
-          className
-        )}
-        title={isFollowing ? 'Unfollow' : 'Follow'}
-        aria-label={isFollowing ? 'Unfollow' : 'Follow'}
+        className={cn('gap-1.5', className)}
       >
         {isMutating ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <Loader2 className="h-4 w-4 animate-spin" />
         ) : showUnfollow ? (
-          <UserMinus className="h-3.5 w-3.5" />
+          <UserMinus className="h-4 w-4" />
         ) : isFollowing ? (
-          <UserCheck className="h-3.5 w-3.5" />
+          <UserCheck className="h-4 w-4" />
         ) : (
-          <UserPlus className="h-3.5 w-3.5" />
+          <UserPlus className="h-4 w-4" />
         )}
+        <span>
+          {showUnfollow ? 'Unfollow' : isFollowing ? 'Following' : 'Follow'}
+        </span>
         {followerCount > 0 && (
-          <span className={tabularNumsIfDigitsOnly(followerCount)}>{followerCount}</span>
+          <span className={cn('text-muted-foreground', tabularNumsIfDigitsOnly(followerCount))}>
+            {followerCount}
+          </span>
         )}
       </Button>
-    )
-  }
-
-  return (
-    <Button
-      {...replayOnHydrate}
-      variant={
-        isFollowing ? (showUnfollow ? 'destructive' : 'secondary') : 'outline'
-      }
-      size="sm"
-      onClick={handleClick}
-      onMouseEnter={() => setIsHovering(true)}
-      onMouseLeave={() => setIsHovering(false)}
-      disabled={isDisabled}
-      className={cn('gap-1.5', className)}
-    >
-      {isMutating ? (
-        <Loader2 className="h-4 w-4 animate-spin" />
-      ) : showUnfollow ? (
-        <UserMinus className="h-4 w-4" />
-      ) : isFollowing ? (
-        <UserCheck className="h-4 w-4" />
-      ) : (
-        <UserPlus className="h-4 w-4" />
-      )}
-      <span>
-        {showUnfollow ? 'Unfollow' : isFollowing ? 'Following' : 'Follow'}
-      </span>
-      {followerCount > 0 && (
-        <span className={cn('text-muted-foreground', tabularNumsIfDigitsOnly(followerCount))}>
-          {followerCount}
-        </span>
-      )}
-    </Button>
+      {followNote}
+    </>
   )
 }

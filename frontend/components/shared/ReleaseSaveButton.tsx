@@ -1,8 +1,10 @@
 'use client'
 
+import { useRef } from 'react'
 import { Bookmark, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { BracketLink } from './BracketLink'
+import { GatedActionNote, SavedToLibrary } from './GatedActionNote'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { useReleaseSaveCount, useReleaseSaveToggle } from '@/features/releases'
 import { cn } from '@/lib/utils'
@@ -80,21 +82,34 @@ export function ReleaseSaveButton({
   const isDisabled =
     disabled || statusLoading || isLoading || authStatus === 'pending'
 
-  const { onClick: handleClick } = useAuthGatedAction('save', async () => {
-    if (isDisabled) return
-    try {
-      clearSaveError()
-      await toggle()
-    } catch {
-      showSaveError(true)
+  const wrapperRef = useRef<HTMLDivElement>(null)
+  const { onClick: handleClick, note } = useAuthGatedAction(
+    'save',
+    async () => {
+      if (isDisabled) return
+      try {
+        clearSaveError()
+        await toggle()
+      } catch {
+        showSaveError(true)
+      }
+    },
+    {
+      target: { entityType: 'release', entityId: releaseId },
+      isReady: data !== undefined && !isDisabled,
+      isDone: isSaved,
+      // `toggle` can only save here: `run` is never called while `isDone`,
+      // which is the same `isSaved` this `toggle` was built from.
+      run: toggle,
+      anchorRef: wrapperRef,
     }
-  })
+  )
 
   const label = isSaved ? 'Saved' : 'Save'
   const ariaLabel =
     actionAriaLabel ?? (isSaved ? 'Remove saved release' : 'Save release')
   return (
-    <div className="relative inline-flex">
+    <div ref={wrapperRef} className="relative inline-flex">
       {variant === 'bracket' ? (
         <BracketLink
           label={actionLabel ?? label}
@@ -147,6 +162,12 @@ export function ReleaseSaveButton({
           Failed to {isSaved ? 'remove' : 'save'} release
         </div>
       ) : null}
+      <GatedActionNote
+        note={note}
+        anchorRef={wrapperRef}
+        done={<SavedToLibrary />}
+        failed="Couldn't save this release."
+      />
     </div>
   )
 }
