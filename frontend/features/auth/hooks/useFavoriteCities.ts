@@ -25,6 +25,9 @@ export const useSetFavoriteCities = () => {
   const queryClient = useQueryClient()
 
   return useMutation({
+    // Each save carries the whole list, so saves from two controls go out in
+    // order and the server ends on the last one.
+    scope: { id: 'favorite_cities' },
     mutationFn: async (cities: FavoriteCity[]): Promise<SetFavoriteCitiesResponse> => {
       return apiRequest<SetFavoriteCitiesResponse>(
         API_ENDPOINTS.AUTH.FAVORITE_CITIES,

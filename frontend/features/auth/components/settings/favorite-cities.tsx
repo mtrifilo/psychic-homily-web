@@ -316,7 +316,7 @@ export function FavoriteCitiesSettings() {
 
               <CityLetterStrip
                 groups={letterGroups}
-                selected={searchText ? null : letter}
+                selected={letter}
                 onSelect={handleLetter}
               />
 

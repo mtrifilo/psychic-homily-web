@@ -50,27 +50,25 @@ export interface CityLetterGroup {
  * needs it.
  */
 export function groupCitiesByLetter(cities: CityWithCount[]): CityLetterGroup[] {
-  const byLetter = new Map<string, { city: CityWithCount; sortKey: string }[]>()
-  for (const city of cities) {
+  // The separator sorts before any printable character, so a name comes before
+  // every longer name it starts.
+  const sorted = cities
+    .map(city => ({
+      city,
+      sortKey: `${foldCityText(city.city)}\u0000${foldCityText(city.state)}`,
+    }))
+    .sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0))
+  const byLetter = new Map<string, CityWithCount[]>()
+  for (const { city } of sorted) {
     const letter = cityLetter(city)
-    // The separator sorts before any printable character, so a name comes
-    // before every longer name it starts.
-    const sortKey = `${foldCityText(city.city)}\u0000${foldCityText(city.state)}`
     const group = byLetter.get(letter)
-    if (group) group.push({ city, sortKey })
-    else byLetter.set(letter, [{ city, sortKey }])
+    if (group) group.push(city)
+    else byLetter.set(letter, [city])
   }
   const letters = byLetter.has(OTHER_LETTER)
     ? [...ALPHABET, OTHER_LETTER]
     : ALPHABET
-  return letters.map(letter => ({
-    letter,
-    cities: (byLetter.get(letter) ?? [])
-      .sort((a, b) =>
-        a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0
-      )
-      .map(entry => entry.city),
-  }))
+  return letters.map(letter => ({ letter, cities: byLetter.get(letter) ?? [] }))
 }
 
 /**
