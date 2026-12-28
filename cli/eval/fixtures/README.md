@@ -79,8 +79,8 @@ The two venue-listing fixtures are a matched positive/negative case for
   one of the two cards scores 0.5 and labelling both scores 0; either way the
   value it invented is named in the assertion's reason.
 
-Empty Bottle appears in the registry's own per-source table as a `music_at`
-source, and that is not a contradiction. There the transform reads the DOM, whose
+Empty Bottle's page (`venues/empty-bottle.md` beside the registry) names it a
+`music_at` source, and that is not a contradiction. There the transform reads the DOM, whose
 `.start-time` class publishes the event's start; the owner's 2026-09-04 decision
 is that a published start time IS `music_at`. This fixture is a CAPTURE of the
 rendered card, where no field name and no label are on screen and all a reader
