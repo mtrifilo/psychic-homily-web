@@ -174,6 +174,11 @@ export interface FestivalDetail {
   ticket_url: string | null
   flyer_url: string | null
   status: string
+  /**
+   * The page that says the edition was cancelled. Set only with status
+   * `cancelled`, and null there when none was recorded.
+   */
+  cancelled_source_url: string | null
   social: FestivalSocial | null
   /** What the lineup's order means. Read through {@link getLineupOrderLine}. */
   lineup_order: string
@@ -349,12 +354,15 @@ export interface TrajectoryEntry {
   festival_slug: string
   year: number
   tier: string
+  /** Every day the artist was announced for was cancelled. */
+  cancelled: boolean
 }
 
 export interface ArtistTrajectory {
   artist: ArtistSummary
   appearances: TrajectoryEntry[]
   best_tier: string
+  /** Appearances that were not cancelled. */
   total_appearances: number
 }
 
@@ -364,6 +372,8 @@ export interface SeriesEdition {
   slug: string
   year: number
   artist_count: number
+  /** The edition was cancelled, so it is compared with nothing. */
+  cancelled: boolean
 }
 
 export interface ReturningArtist {
@@ -380,6 +390,12 @@ export interface SeriesNewcomer {
 export interface SeriesComparison {
   series_slug: string
   editions: SeriesEdition[]
+  /**
+   * The year the newcomers, retention and growth are about: the latest whose
+   * edition was not cancelled. Null when there was no earlier one to compare
+   * it with, and those figures then mean nothing.
+   */
+  compared_year: number | null
   returning_artists: ReturningArtist[]
   newcomers: SeriesNewcomer[]
   retention_rate: number

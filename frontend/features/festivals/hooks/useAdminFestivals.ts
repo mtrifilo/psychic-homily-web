@@ -37,6 +37,8 @@ export interface CreateFestivalInput {
   ticket_url?: string | null
   flyer_url?: string | null
   status?: string
+  /** The page that says the edition was cancelled. Only with status `cancelled`. */
+  cancelled_source_url?: string
 }
 
 export interface UpdateFestivalInput {
@@ -54,6 +56,8 @@ export interface UpdateFestivalInput {
   ticket_url?: string | null
   flyer_url?: string | null
   status?: string
+  /** The page that says the edition was cancelled. Only with status `cancelled`. */
+  cancelled_source_url?: string
 }
 
 export interface AddFestivalArtistInput {

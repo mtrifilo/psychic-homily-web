@@ -145,6 +145,8 @@ var contributionStatActions = map[string]contributionStatCounter{
 	"update_festival_artist": festivalsCreatedCounter,
 	"add_festival_venue":     festivalsCreatedCounter,
 	"remove_festival_venue":  festivalsCreatedCounter,
+	"cancel_festival_day":    festivalsCreatedCounter,
+	"restore_festival_day":   festivalsCreatedCounter,
 }
 
 // contributionStatActionNames is the map's keys, sorted so the emitted statement
@@ -892,6 +894,8 @@ var contributionMetadataKeys = map[string][]string{
 	"remove_festival_artist":      nil,
 	"add_festival_venue":          nil,
 	"remove_festival_venue":       nil,
+	"cancel_festival_day":         nil,
+	"restore_festival_day":        nil,
 	"create_label":                nil,
 	"delete_label":                nil,
 	"add_artist_to_label":         nil,

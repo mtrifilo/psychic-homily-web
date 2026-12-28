@@ -508,6 +508,8 @@ var rollbackURLFields = map[string]string{
 	"cover_image_url": "Cover image URL",
 	"flyer_url":       "Flyer URL",
 	"image_url":       "Image URL",
+
+	"cancelled_source_url": "Cancellation source URL",
 }
 
 // validateRollbackURLField re-runs the forward paths' URL rules over ONE value a

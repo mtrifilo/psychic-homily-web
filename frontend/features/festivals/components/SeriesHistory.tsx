@@ -65,7 +65,7 @@ export function SeriesHistory({ seriesSlug, editions, enabled = true }: SeriesHi
     return null
   }
 
-  const latestYear = years[years.length - 1]
+  const comparedYear = data.compared_year ?? null
 
   return (
     <div className="space-y-6">
@@ -88,19 +88,21 @@ export function SeriesHistory({ seriesSlug, editions, enabled = true }: SeriesHi
       </div>
 
       {/* Metrics */}
-      <div className="flex flex-wrap gap-6 text-sm">
-        <div>
-          <span className="text-muted-foreground">Retention:</span>{' '}
-          <span className="font-medium">{(data.retention_rate * 100).toFixed(0)}%</span>
+      {comparedYear !== null && (
+        <div className="flex flex-wrap gap-6 text-sm">
+          <div>
+            <span className="text-muted-foreground">Retention:</span>{' '}
+            <span className="font-medium">{(data.retention_rate * 100).toFixed(0)}%</span>
+          </div>
+          <div>
+            <span className="text-muted-foreground">Lineup Growth:</span>{' '}
+            <span className="font-medium">
+              {data.lineup_growth > 0 ? '+' : ''}
+              {(data.lineup_growth * 100).toFixed(0)}%
+            </span>
+          </div>
         </div>
-        <div>
-          <span className="text-muted-foreground">Lineup Growth:</span>{' '}
-          <span className="font-medium">
-            {data.lineup_growth > 0 ? '+' : ''}
-            {(data.lineup_growth * 100).toFixed(0)}%
-          </span>
-        </div>
-      </div>
+      )}
 
       {/* Returning Artists */}
       {data.returning_artists.length > 0 && (
@@ -128,10 +130,10 @@ export function SeriesHistory({ seriesSlug, editions, enabled = true }: SeriesHi
       )}
 
       {/* Newcomers */}
-      {data.newcomers.length > 0 && (
+      {comparedYear !== null && data.newcomers.length > 0 && (
         <div>
           <h3 className="text-sm font-semibold text-muted-foreground mb-3">
-            {latestYear} newcomers ({data.newcomers.length})
+            {comparedYear} newcomers ({data.newcomers.length})
           </h3>
           <div className="flex flex-wrap gap-1.5">
             {data.newcomers.map((n) => {

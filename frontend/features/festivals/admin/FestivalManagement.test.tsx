@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
 import type { FestivalDetail, FestivalListItem } from '../types'
@@ -16,7 +16,11 @@ vi.mock('../hooks/useFestivals', () => ({
   useFestivalVenues: (opts: unknown) => mockUseFestivalVenues(opts),
 }))
 
-const { addEntry, removeEntry, updateEntry, searchArtists } = vi.hoisted(() => ({
+const {
+  createFestival, updateFestival, addEntry, removeEntry, updateEntry, searchArtists,
+} = vi.hoisted(() => ({
+  createFestival: vi.fn(),
+  updateFestival: vi.fn(),
   addEntry: vi.fn(),
   removeEntry: vi.fn(),
   updateEntry: vi.fn(),
@@ -28,8 +32,8 @@ const { addEntry, removeEntry, updateEntry, searchArtists } = vi.hoisted(() => (
 vi.mock('../hooks/useAdminFestivals', () => {
   const noopMutation = () => ({ mutate: vi.fn(), isPending: false })
   return {
-    useCreateFestival: noopMutation,
-    useUpdateFestival: noopMutation,
+    useCreateFestival: () => ({ mutate: createFestival, isPending: false }),
+    useUpdateFestival: () => ({ mutate: updateFestival, isPending: false }),
     useDeleteFestival: noopMutation,
     useAddFestivalArtist: () => ({ mutate: addEntry, isPending: false }),
     useUpdateLineupEntry: () => ({ mutate: updateEntry, isPending: false }),
@@ -91,6 +95,7 @@ function makeFestivalDetail(
     ticket_url: null,
     flyer_url: null,
     status: 'confirmed',
+    cancelled_source_url: null,
     social: null,
     lineup_order: 'unknown',
     artist_count: 0,
@@ -654,6 +659,91 @@ describe('FestivalManagement', () => {
         <CreateFestivalForm open onOpenChange={vi.fn()} onSuccess={vi.fn()} />
       )
       expect(screen.getByLabelText('Name *')).toHaveValue('')
+    })
+  })
+
+  describe('the source of a cancelled edition', () => {
+    const SOURCE = 'https://example.com/news'
+    const FIELD = /Cancellation Source/
+
+    async function chooseStatus(name: string) {
+      fireEvent.click(screen.getByLabelText('Status'))
+      fireEvent.click(await screen.findByRole('option', { name }))
+    }
+    function renderEdit(overrides: Partial<FestivalDetail>) {
+      renderWithProviders(
+        <EditFestivalFormFields
+          festival={makeFestivalDetail(overrides)}
+          open
+          onOpenChange={vi.fn()}
+          onSuccess={vi.fn()}
+        />
+      )
+    }
+    const save = () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    const sent = () => updateFestival.mock.calls[0][0].data
+
+    it('is asked for only when the status is cancelled, and is then required', async () => {
+      renderEdit({ status: 'confirmed' })
+      expect(screen.queryByLabelText(FIELD)).not.toBeInTheDocument()
+
+      await chooseStatus('Cancelled')
+      save()
+      expect(screen.getByText(/Cancellation source is required/)).toBeInTheDocument()
+      expect(updateFestival).not.toHaveBeenCalled()
+
+      fireEvent.change(screen.getByLabelText(FIELD), { target: { value: ` ${SOURCE} ` } })
+      save()
+      expect(sent()).toMatchObject({ status: 'cancelled', cancelled_source_url: SOURCE })
+    })
+
+    it('is not sent once the status is no longer cancelled', async () => {
+      renderEdit({ status: 'cancelled', cancelled_source_url: SOURCE })
+      expect(screen.getByLabelText(FIELD)).toHaveValue(SOURCE)
+      await chooseStatus('Completed')
+      expect(screen.queryByLabelText(FIELD)).not.toBeInTheDocument()
+      save()
+      expect(sent().status).toBe('completed')
+      expect(sent().cancelled_source_url).toBeUndefined()
+    })
+
+    it('cannot be blanked, but does not block an edition stored without one', () => {
+      renderEdit({ status: 'cancelled', cancelled_source_url: SOURCE })
+      fireEvent.change(screen.getByLabelText(FIELD), { target: { value: '' } })
+      save()
+      expect(updateFestival).not.toHaveBeenCalled()
+
+      cleanup()
+      renderEdit({ status: 'cancelled', cancelled_source_url: null })
+      expect(screen.getByLabelText('Cancellation Source')).toHaveValue('')
+      save()
+      expect(sent().status).toBe('cancelled')
+      expect(sent().cancelled_source_url).toBeUndefined()
+    })
+
+    it('is sent when a festival is created as cancelled', async () => {
+      renderWithProviders(
+        <CreateFestivalForm open onOpenChange={vi.fn()} onSuccess={vi.fn()} />
+      )
+      const fill = (label: string, value: string) =>
+        fireEvent.change(screen.getByLabelText(label), { target: { value } })
+      fill('Name *', 'Off Fest')
+      fill('Series Slug *', 'off-fest')
+      fill('Edition Year *', '2020')
+      fill('Start Date *', '2020-06-12')
+      fill('End Date *', '2020-06-14')
+      await chooseStatus('Cancelled')
+      const create = () =>
+        fireEvent.click(screen.getByRole('button', { name: 'Create Festival' }))
+      create()
+      expect(createFestival).not.toHaveBeenCalled()
+      fill('Cancellation Source *', SOURCE)
+      create()
+      expect(createFestival.mock.calls[0][0]).toMatchObject({
+        status: 'cancelled',
+        cancelled_source_url: SOURCE,
+      })
     })
   })
 })

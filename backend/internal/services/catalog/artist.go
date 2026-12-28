@@ -1111,7 +1111,8 @@ func (s *ArtistService) GetArtistCities(filters map[string]interface{}) ([]*cont
 //     target in others; DISTINCT on the *other* side collapses multiple
 //     relationship_type rows between the same pair.
 //   - festival_appearances: DISTINCT festival_id. An artist has one
-//     festival_artists row per day played, and a festival counts once.
+//     festival_artists row per day played, and a festival counts once. The
+//     view leaves out cancelled appearances, which do not count.
 func (s *ArtistService) buildArtistStats(artistID uint) *contracts.ArtistStatsResponse {
 	stats := &contracts.ArtistStatsResponse{}
 	if s.db == nil {
@@ -1128,7 +1129,7 @@ func (s *ArtistService) buildArtistStats(artistID uint) *contracts.ArtistStatsRe
 				ELSE source_artist_id
 			END) FROM artist_relationships
 			WHERE source_artist_id = @id OR target_artist_id = @id) AS similar_artists,
-			(SELECT COUNT(DISTINCT festival_id) FROM festival_artists WHERE artist_id = @id) AS festival_appearances
+			(SELECT COUNT(DISTINCT festival_id) FROM festival_artists_not_cancelled WHERE artist_id = @id) AS festival_appearances
 	`, map[string]interface{}{"id": artistID}).Scan(stats).Error
 	if err != nil {
 		log.Printf("WARN buildArtistStats: failed to count stats for artist_id=%d: %v", artistID, err)
