@@ -136,7 +136,7 @@ const HEADER_GRID_CLASS =
   'grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 max-md:wrap-anywhere md:grid-cols-[auto_minmax(0,max-content)_1fr] md:grid-rows-[auto_auto_1fr] md:gap-x-4'
 
 /** At least a 44px touch target in both directions wherever the header stacks. */
-const HEADER_BUTTON_CLASS = 'min-h-11 min-w-11 md:min-h-0 md:min-w-0'
+const HEADER_BUTTON_CLASS = 'max-md:min-h-11 max-md:min-w-11'
 
 export function CollectionDetail({ slug }: CollectionDetailProps) {
   const router = useRouter()
@@ -387,7 +387,7 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
           />
         ) : (
           <div className={HEADER_GRID_CLASS}>
-            <div className="col-span-full mb-3 flex flex-wrap items-center gap-3 md:col-span-1 md:col-start-2 md:row-start-1 md:mb-1">
+            <div className="mb-3 flex flex-wrap items-center gap-3 max-md:col-span-full md:col-start-2 md:row-start-1 md:mb-1">
               <h1 className="text-2xl font-bold tracking-tight md:text-3xl">
                 {collection.title}
               </h1>
@@ -419,7 +419,7 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
               }
             />
 
-            <div className="min-w-0 self-center md:col-start-2 md:row-start-2 md:self-auto">
+            <div className="min-w-0 max-md:self-center md:col-start-2 md:row-start-2">
               <p className="text-sm text-muted-foreground">
                 by{' '}
                 <UserAttribution
@@ -477,7 +477,7 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
                 - Owner:            Like · Edit · Delete  |  ⋯ Share · Explore graph
                 - Non-owner (auth): Like · Subscribe      |  ⋯ Share · Explore graph · Fork · Report
                 - Logged out:       Like (sign-in prompt) |  ⋯ Share · Explore graph */}
-            <div className="col-span-full mt-4 flex flex-wrap items-center gap-2 md:col-span-1 md:col-start-3 md:row-span-3 md:row-start-1 md:mt-0 md:flex-nowrap md:self-start md:justify-self-end">
+            <div className="flex items-center gap-2 max-md:col-span-full max-md:mt-4 max-md:flex-wrap md:col-start-3 md:row-span-3 md:row-start-1 md:self-start md:justify-self-end">
               {/* PSY-352: Like toggle. Primary in every viewer state.
                   Authenticated viewers toggle; anonymous viewers are routed
                   to sign-in on click (D4 — same returnTo redirect as
@@ -729,7 +729,7 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
               )}
             </div>
 
-            <div className="col-span-full mt-4 min-w-0 md:col-span-1 md:col-start-2 md:row-start-3 md:mt-3">
+            <div className="mt-4 min-w-0 max-md:col-span-full md:col-start-2 md:row-start-3 md:mt-3">
               {/* PSY-349: description rendered as markdown by the backend
                   (goldmark + bluemonday). Always trust description_html when
                   present; fall back to nothing rather than rendering raw

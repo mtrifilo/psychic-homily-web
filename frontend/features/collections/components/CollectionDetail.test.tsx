@@ -2631,7 +2631,7 @@ describe('CollectionDetail', () => {
           const buttons = within(header).getAllByRole('button')
           expect(buttons).toHaveLength(count)
           for (const button of buttons) {
-            expect(button).toHaveClass('min-h-11', 'min-w-11')
+            expect(button).toHaveClass('max-md:min-h-11', 'max-md:min-w-11')
           }
         }
       )
