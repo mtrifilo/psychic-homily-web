@@ -2,6 +2,7 @@
   "comment": "Pairs of venues that are, or are not, the same room by name and place. Read by the tests of the API and of the ph CLI, whose rules have to agree.",
   "same": [
     {"why": "a Greek final sigma", "a": {"name": "ΟΔΟΣ", "city": "Athens", "country": "Greece"}, "b": {"name": "Οδός", "city": "Athens", "country": "GR"}},
+    {"why": "a nation's code that is also a country's", "a": {"name": "Limelight", "city": "Belfast", "state": "NI"}, "b": {"name": "Limelight Belfast", "city": "Belfast", "state": "England"}},
     {"why": "two names of one country", "a": {"name": "Pansodan", "city": "Yangon", "state": "Burma"}, "b": {"name": "Pansodan", "city": "Yangon", "state": "Myanmar"}},
     {"why": "a leading article", "a": {"name": "Casbah", "city": "San Diego", "state": "CA"}, "b": {"name": "The Casbah", "city": "San Diego", "state": "CA"}},
     {"why": "its city after the name", "a": {"name": "TX Tea Room", "city": "Dallas", "state": "TX"}, "b": {"name": "TX Tea Room Dallas", "city": "Dallas", "state": "TX"}},

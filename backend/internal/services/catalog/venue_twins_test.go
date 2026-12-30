@@ -85,9 +85,17 @@ func (suite *VenueServiceIntegrationTestSuite) TestSameNameInASameNamedCityElsew
 	suite.Equal(apperrors.CodeShowValidationFailed, showErr.Code)
 
 	// A state is another region than a country it is not in.
-	paris := suite.storeVenue("The Garage", "Paris", "France", "")
-	_, _, err = suite.venueService.FindOrCreateVenue(paris.Name, "Paris", "TX", nil, nil, nil, true)
-	suite.True(errors.As(err, &venueErr))
+	for _, tc := range []struct{ city, stored, stated string }{
+		{"Paris", "France", "TX"},
+		{"Venice", "Italy", "CA"},
+		{"Florence", "AL", "Italy"},
+		{"Valencia", "Spain", "VE"},
+	} {
+		suite.storeVenue("The Garage", tc.city, tc.stored, "")
+		_, _, err = suite.venueService.FindOrCreateVenue("The Garage", tc.city, tc.stated, nil, nil, nil, true)
+		venueErr = nil
+		suite.True(errors.As(err, &venueErr), tc.city)
+	}
 
 	// The room itself, stored under another spelling, is still found.
 	here := suite.storeVenue("The Crystal Ballroom", "Portland", "ME", "")
@@ -111,6 +119,8 @@ func (suite *VenueServiceIntegrationTestSuite) TestAnExactNameInAnUnclearRegionI
 	backstage := suite.storeVenue("Backstage", "Munich", "Germany", "")
 	magazzini := suite.storeVenue("Magazzini Generali", "Milan", "Italy", "")
 	tijuana := suite.storeVenue("Black Box", "Tijuana", "Mexico", "")
+	bern := suite.storeVenue("Dachstock", "Bern", "CH", "")
+	barcelona := suite.storeVenue("Razzmatazz", "Barcelona", "Spain", "")
 	unstated := suite.storeVenue("Mohawk", "Austin", "", "")
 	unknown := suite.storeVenue("Valley Bar", "Phoenix", "XX", "")
 
@@ -124,6 +134,8 @@ func (suite *VenueServiceIntegrationTestSuite) TestAnExactNameInAnUnclearRegionI
 		{"Backstage", "Munich", "BY", backstage.ID},
 		{"Magazzini Generali", "Milan", "MI", magazzini.ID},
 		{"Black Box", "Tijuana", "BC", tijuana.ID},
+		{"Dachstock", "Bern", "BE", bern.ID},
+		{"Razzmatazz", "Barcelona", "CT", barcelona.ID},
 		{"Mohawk", "Austin", "TX", unstated.ID},
 		{"Valley Bar", "Phoenix", "AZ", unknown.ID},
 		{"Muffathalle", "Munich", "Bavaria", munich.ID},

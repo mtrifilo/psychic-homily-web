@@ -109,11 +109,13 @@ var regionStates = map[string]map[string]string{
 		"act": "australian capital territory", "nsw": "new south wales", "nt": "northern territory",
 		"qld": "queensland", "sa": "south australia", "tas": "tasmania", "vic": "victoria", "wa": "western australia",
 	},
-	"gb": {"eng": "england", "sct": "scotland", "wls": "wales", "nir": "northern ireland"},
+	"gb": {"eng": "england", "sct": "scotland", "wls": "wales", "nir": "northern ireland", "ni": "northern ireland"},
 }
 
-// provinceCodes are region codes of other countries that people write as a state.
-// Many are also a US state or a country: "MI" is Milan, "BE" is Berlin.
+// provinceCodes are region codes that people write as a state, for the countries
+// most venues abroad are in. Many are also the code of a country: "BE" is Berlin
+// and Belgium. A code of a country that is not here is read as that other
+// country, and so is one that is also a state: see cityProvinces.
 var provinceCodes = map[string][]string{
 	"de": strings.Fields("bb be bw by hb he hh mv ni nw rp sh sl sn st th"),
 	"it": strings.Fields("ag al an ao ap aq ar at av ba bg bi bl bn bo br bs bt bz ca cb ce ch cl cn co cr cs ct cz en " +
@@ -122,6 +124,18 @@ var provinceCodes = map[string][]string{
 		"vc ve vi vr vt vv"),
 	"mx": strings.Fields("ag bc bs ch cl cm co cs df dg gr gt hg ja mi mo mx na nl oa pu qr qt si sl so tb tl tm ve yu za"),
 	"nl": strings.Fields("dr fl fr ge gr li nb nh ov ut ze zh"),
+	"ch": strings.Fields("ag ai ar be bl bs fr ge gl gr ju lu ne nw ow sg sh so sz tg ti ur vd vs zg zh"),
+	"es": strings.Fields("an ar as cn cb cl cm ct ex ga ib ri md mc nc pv vc"),
+}
+
+// cityProvinces has the cities whose province code is also the code of a state.
+// Only the city itself is meant by it: "CA" is Cagliari, but Venice, CA is in
+// California.
+var cityProvinces = map[string]venueRegion{
+	"milan": {country: "it", state: "mi"}, "milano": {country: "it", state: "mi"}, "palermo": {country: "it", state: "pa"},
+	"modena": {country: "it", state: "mo"}, "tijuana": {country: "mx", state: "bc"}, "mexicali": {country: "mx", state: "bc"},
+	"monterrey": {country: "mx", state: "nl"}, "barcelona": {country: "es", state: "ct"}, "madrid": {country: "es", state: "md"},
+	"amsterdam": {country: "nl", state: "nh"}, "haarlem": {country: "nl", state: "nh"},
 }
 
 // countryAliases are country names in use that differ from the display names.
@@ -389,7 +403,7 @@ func (v VenueIdentity) SameCity(o VenueIdentity) bool {
 // InAnotherRegion reports whether two venues are known to be in different states
 // or countries. It is narrower than !SameRegion: a region that is not stated or
 // not recognised ("Mass.") is not known to be another one, and nor is a province
-// code of the other's country ("MI" beside Italy).
+// code of the other's country ("BE" beside Germany).
 func (v VenueIdentity) InAnotherRegion(o VenueIdentity) bool {
 	if v.mayBeProvinceOf(o) || o.mayBeProvinceOf(v) {
 		return false
@@ -403,6 +417,9 @@ func (v VenueIdentity) InAnotherRegion(o VenueIdentity) bool {
 
 func (v VenueIdentity) mayBeProvinceOf(o VenueIdentity) bool {
 	return v.country == "" && slices.ContainsFunc(o.regions, func(r venueRegion) bool {
+		if v.mayBeState() {
+			return r.country != "" && cityProvinces[v.city] == venueRegion{country: r.country, state: v.state}
+		}
 		return slices.Contains(provinceCodes[r.country], v.state)
 	})
 }

@@ -29,7 +29,7 @@ const STATES: Record<string, Record<string, string>> = {
     qld: "Queensland", sa: "South Australia", tas: "Tasmania", vic: "Victoria",
     wa: "Western Australia",
   },
-  GB: { eng: "England", sct: "Scotland", wls: "Wales", nir: "Northern Ireland" },
+  GB: { eng: "England", sct: "Scotland", wls: "Wales", nir: "Northern Ireland", ni: "Northern Ireland" },
 };
 
 /** One meaning of a region's name: a country, or a state, province or nation within one. */
