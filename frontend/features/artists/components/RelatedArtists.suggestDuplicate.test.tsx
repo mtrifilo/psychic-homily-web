@@ -101,14 +101,13 @@ describe('Suggest similar artist', () => {
 
     const user = userEvent.setup()
     renderWithProviders(<ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />)
-    expect(screen.queryByText('Neighbour 12')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Neighbour 12' })).toBeNull()
 
     await user.click(screen.getByRole('button', { name: 'Suggest similar' }))
     await user.type(screen.getByPlaceholderText('Search for a similar artist...'), 'Und')
     fireEvent.mouseDown(screen.getByRole('button', { name: /Undeath/ }))
 
-    // The form shows its confirmation for two seconds first.
-    expect(await screen.findByText('Neighbour 12', {}, { timeout: 4000 })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'Neighbour 12' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Show fewer' })).toBeInTheDocument()
   })
 })

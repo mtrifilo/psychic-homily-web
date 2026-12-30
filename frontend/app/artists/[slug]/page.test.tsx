@@ -927,9 +927,10 @@ describe('ArtistPage similar artists', () => {
     expect(aside).toContain('Shared Bills')
   })
 
-  // The server cannot know the width: it sends the desktop's ten rows, and the
-  // five a phone leaves out are already marked, so neither width redraws.
-  it('server-renders ten rows of a long list, the last five off phones, and the control', async () => {
+  // The server cannot know the width: the five rows a phone leaves out of the
+  // ten are already marked, so neither width redraws. The rows past the cut are
+  // hidden but sent, so a crawler still finds a link to every similar artist.
+  it('server-renders a link to every similar artist, all but the short list hidden, and the control', async () => {
     const nodes = Array.from({ length: 24 }, (_, i) => graphNode(60 + i, `Neighbour ${i + 1}.`, `neighbour-${i + 1}`))
     stubGraph(
       reply(
@@ -944,8 +945,11 @@ describe('ArtistPage similar artists', () => {
 
     const aside = asideOf(serverRenderArtistDetail(await renderPage()))
 
-    expect(occurrences(aside, 'href="/artists/neighbour-')).toBe(10)
-    expect(occurrences(aside, 'class="max-sm:hidden"')).toBe(5)
+    expect(occurrences(aside, 'href="/artists/neighbour-')).toBe(24)
+    const rows = [...new DOMParser().parseFromString(aside, 'text/html').querySelectorAll('a[href^="/artists/neighbour-"]')]
+    const inShortList = rows.filter(row => !row.closest('[hidden]'))
+    expect(inShortList).toHaveLength(10)
+    expect(inShortList.filter(row => row.closest('.max-sm\\:hidden'))).toHaveLength(5)
     expect(aside).toContain('Show all 24 artists →')
   })
 

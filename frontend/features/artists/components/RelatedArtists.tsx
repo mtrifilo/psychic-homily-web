@@ -169,8 +169,8 @@ const NO_EXPANSIONS: ReadonlyMap<number, ArtistGraph> = new Map()
 /** Rows of the Similar artists list before "Show all", from `sm` up. */
 const SIMILAR_SUMMARY_ROWS = 10
 
-/** Of those, the rows a phone shows. The server cannot know the width, so it
- *  renders `SIMILAR_SUMMARY_ROWS` and CSS drops the rest below `sm`. */
+/** Of those, the rows a phone shows. The server cannot know the width, so CSS
+ *  drops the difference below `sm`. */
 const SIMILAR_PHONE_SUMMARY_ROWS = 5
 
 /**
@@ -201,6 +201,9 @@ export function ArtistSimilarSidebar({
   const [sortMode, setSortMode] = useState<SidebarSortMode>('relevant')
   const [sortAnnouncement, setSortAnnouncement] = useState('')
   const [expanded, setExpanded] = useState(false)
+  // Artists voted on in this visit. A vote can rank a row below the short
+  // list's cut, and the vote button is also its undo, so the row stays.
+  const [votedIds, setVotedIds] = useState<ReadonlySet<number>>(new Set())
   const listRef = useRef<HTMLDivElement>(null)
   const expandControlRef = useRef<HTMLDivElement>(null)
   // What a press on the list's control does once the list has changed length.
@@ -279,29 +282,30 @@ export function ArtistSimilarSidebar({
       })
   }
 
-  const shownArtists = expanded ? sortedArtists : sortedArtists.slice(0, SIMILAR_SUMMARY_ROWS)
+  // Every row is rendered and the ones past the cut are hidden, so the server
+  // HTML links every similar artist.
+  const cutAt = (limit: number, rank: number, id: number) =>
+    !expanded && rank >= limit && !votedIds.has(id)
 
   const showAll = () => {
     const list = listRef.current
-    // The first row this width had not shown yet.
-    const hiddenRow = Array.from(list?.children ?? []).findIndex(
+    const firstNew = Array.from(list?.children ?? []).findIndex(
       row => getComputedStyle(row).display === 'none'
     )
-    const firstNew = hiddenRow === -1 ? shownArtists.length : hiddenRow
     afterResize.current = () => focusListRow(list, firstNew)
     suspendScrollAnchoring()
     setExpanded(true)
   }
 
-  // The control keeps its place on the screen while the rows above it go, so
-  // the reader is left at the end of the short list and not far below it.
-  const showFewer = () => {
+  // The control under the list keeps its place on the screen while the rows
+  // above it come or go, so the reader is not moved.
+  const resizeInPlace = (nextExpanded: boolean) => {
     const topOfControl = () => expandControlRef.current?.getBoundingClientRect().top ?? 0
     const before = topOfControl()
     afterResize.current = () =>
       window.scrollBy({ top: topOfControl() - before, behavior: 'instant' })
     suspendScrollAnchoring()
-    setExpanded(false)
+    setExpanded(nextExpanded)
   }
 
   return (
@@ -353,10 +357,11 @@ export function ArtistSimilarSidebar({
       {sortedArtists.length > 0 ? (
         <>
           <div ref={listRef} className="space-y-1">
-            {shownArtists.map(({ node, links }, index) => (
+            {sortedArtists.map(({ node, links }, rank) => (
               <div
                 key={node.id}
-                className={cn(!expanded && index >= SIMILAR_PHONE_SUMMARY_ROWS && 'max-sm:hidden')}
+                hidden={cutAt(SIMILAR_SUMMARY_ROWS, rank, node.id)}
+                className={cn(cutAt(SIMILAR_PHONE_SUMMARY_ROWS, rank, node.id) && 'max-sm:hidden')}
               >
                 <RelatedArtistRow
                   node={node}
@@ -364,6 +369,7 @@ export function ArtistSimilarSidebar({
                   centerArtistId={artistId}
                   isAuthenticated={isAuthenticated}
                   userVotes={graph?.user_votes}
+                  onVoted={() => setVotedIds(ids => new Set(ids).add(node.id))}
                 />
               </div>
             ))}
@@ -377,7 +383,7 @@ export function ArtistSimilarSidebar({
               <button
                 {...replayOnHydrate}
                 type="button"
-                onClick={expanded ? showFewer : showAll}
+                onClick={expanded ? () => resizeInPlace(false) : showAll}
                 className={cn(PHONE_TAP_TARGET_CLASS, SHOW_ALL_LINK_CLASS)}
               >
                 {expanded ? 'Show fewer' : `Show all ${pluralize(sortedArtists.length, 'artist', 'artists')} →`}
@@ -402,7 +408,9 @@ export function ArtistSimilarSidebar({
               onClose={() => setShowSuggest(false)}
               // A new link can rank below the short list's cut, where the
               // person who made it would not see it.
-              onSuggested={() => setExpanded(true)}
+              onSuggested={() => {
+                if (!expanded) resizeInPlace(true)
+              }}
             />
           ) : (
             <BracketLink
@@ -1372,6 +1380,7 @@ interface RelatedArtistRowProps {
   centerArtistId: number
   isAuthenticated: boolean
   userVotes?: Record<string, string>
+  onVoted: () => void
 }
 
 function RelatedArtistRow({
@@ -1380,10 +1389,12 @@ function RelatedArtistRow({
   centerArtistId,
   isAuthenticated,
   userVotes,
+  onVoted,
 }: RelatedArtistRowProps) {
   const voteMutation = useArtistRelationshipVote()
 
   const handleVote = (link: ArtistGraphLink, isUpvote: boolean) => {
+    onVoted()
     voteMutation.mutate({
       sourceId: link.source_id,
       targetId: link.target_id,
@@ -1581,7 +1592,7 @@ function VoteButton({ link, direction, userVotes, onVote, isPending }: VoteButto
 interface SuggestSimilarArtistProps {
   centerArtistId: number
   onClose: () => void
-  /** The artist was linked and the confirmation has been shown. */
+  /** The artist was linked. The form stays open to confirm it. */
   onSuggested: () => void
 }
 
@@ -1611,7 +1622,6 @@ function SuggestSimilarArtist({ centerArtistId, onClose, onSuggested }: SuggestS
   )
   const { schedule: scheduleSuccessClose } = useDismissTimer(() => {
     setSuccess(false)
-    onSuggested()
     onClose()
   }, SUGGEST_SUCCESS_DISMISS_MS)
 
@@ -1628,6 +1638,7 @@ function SuggestSimilarArtist({ centerArtistId, onClose, onSuggested }: SuggestS
         {
           onSuccess: () => {
             setSuccess(true)
+            onSuggested()
             setQuery('')
             setIsOpen(false)
             scheduleSuccessClose()
@@ -1643,7 +1654,7 @@ function SuggestSimilarArtist({ centerArtistId, onClose, onSuggested }: SuggestS
         }
       )
     },
-    [centerArtistId, createRelationship, scheduleSuccessClose]
+    [centerArtistId, createRelationship, onSuggested, scheduleSuccessClose]
   )
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {

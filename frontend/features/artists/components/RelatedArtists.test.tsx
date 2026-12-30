@@ -522,6 +522,23 @@ describe('ArtistSimilarSidebar', () => {
       expect(shown()).toEqual(names(1, 24))
     })
 
+    it('keeps a row the visitor voted on when the vote ranks it below the cut', async () => {
+      const user = userEvent.setup()
+      const { rerender } = renderCount(24)
+      const row = screen.getByRole('link', { name: 'Artist 3' }).closest<HTMLElement>('div:has(button)')!
+      await user.click(within(row).getAllByRole('button')[1])
+
+      const voted = graphOf(24)
+      voted.links[2].score = 0
+      mockUseArtistGraph.mockReturnValue({ data: voted, isLoading: false, error: null })
+      rerender(<ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />)
+      expect(shown()).toEqual([...names(1, 2), ...names(4, 11), 'Artist 3'])
+      expect(offPhone()).not.toContain('Artist 3')
+
+      await user.click(control('Show all 24 artists →')!)
+      expect(screen.getByRole('link', { name: 'Artist 12' })).toHaveFocus()
+    })
+
     it('marks the control for click replay', () => {
       renderCount(24)
       expect(control('Show all 24 artists →')).toHaveAttribute(REPLAY_ATTR)

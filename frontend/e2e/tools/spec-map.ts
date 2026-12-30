@@ -81,7 +81,9 @@ export const SPEC_MAP: Record<string, readonly string[]> = {
   'pages/artist-short-lists.spec.ts': [
     'frontend/features/artists/components/RelatedArtists.tsx',
     'frontend/features/radio/{components/AsHeardOn,hooks/useAsHeardOn}*',
-    'frontend/components/shared/{ShowNextPage,focusListRow}*',
+    'frontend/features/artists/components/ArtistDetail.tsx',
+    'frontend/components/shared/{ShowNextPage,focusListRow,showAllLink}*',
+    'frontend/lib/pagedList.ts',
   ],
   'pages/atlas-credit.spec.ts': ATLAS,
   'pages/atlas-sheets.spec.ts': ATLAS,

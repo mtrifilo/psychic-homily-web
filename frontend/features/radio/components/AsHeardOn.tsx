@@ -146,7 +146,8 @@ export function AsHeardOn({ entityType, entitySlug, enabled = true }: AsHeardOnP
   if (!summary.data || rows.length === 0) return null
 
   const total = (showingOpened ? opened.data?.pages.at(-1)?.total : undefined) ?? summary.data.total
-  const isOpening = expanded && opened.isLoading
+  // Pending, not loading: offline, the read waits for the connection.
+  const isOpening = expanded && opened.isPending
   // A failed open puts "Show all" back, which retries.
   const openFailed = expanded && opened.isLoadingError
 

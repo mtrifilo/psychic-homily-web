@@ -1,6 +1,6 @@
 import { test } from '../fixtures/error-detection'
 import { expect } from '@playwright/test'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { SEEDED_DETAIL_PATHS, warmRoutes } from '../helpers/navigation'
 
 /**
@@ -59,6 +59,12 @@ async function serveLongLists(page: Page) {
   })
 }
 
+/** On a phone a control under a list is a 44px tall tap target. */
+async function expectTapTarget(control: Locator, width: number) {
+  if (width >= 640) return
+  expect((await control.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+}
+
 test.describe('Artist page short lists', () => {
   test.beforeAll(async ({ browser }, testInfo) => {
     await warmRoutes(browser, testInfo, [SEEDED_DETAIL_PATHS.artist])
@@ -83,6 +89,7 @@ test.describe('Artist page short lists', () => {
       // Mid-screen, so on a phone the section under the list is on screen too
       // and the browser could hold that one in place instead of the list.
       await showAll.evaluate(el => el.scrollIntoView({ block: 'center' }))
+      await expectTapTarget(showAll, width)
       await showAll.click()
       await expect(neighbours).toHaveCount(SIMILAR)
       await expect(neighbours.nth(rows)).toBeFocused()
@@ -90,6 +97,7 @@ test.describe('Artist page short lists', () => {
 
       const showFewer = similar.getByRole('button', { name: 'Show fewer' })
       await showFewer.scrollIntoViewIfNeeded()
+      await expectTapTarget(showFewer, width)
       await showFewer.click()
       await expect(neighbours).toHaveCount(rows)
       await expect(showAll).toBeFocused()
@@ -98,11 +106,15 @@ test.describe('Artist page short lists', () => {
       const programs = page.getByRole('link', { name: /^Program \d+/ })
       await expect(page.getByRole('heading', { name: `As heard on ${RADIO_SHOWS}` })).toBeVisible()
       await expect(programs).toHaveCount(10)
-      await page.getByRole('button', { name: `Show all ${RADIO_SHOWS} radio shows` }).click()
+      const allPrograms = page.getByRole('button', { name: `Show all ${RADIO_SHOWS} radio shows` })
+      await expectTapTarget(allPrograms, width)
+      await allPrograms.click()
       await expect(programs).toHaveCount(100)
       await expect(programs.nth(10)).toBeFocused()
       await expect(page.getByText(`Showing 100 of ${RADIO_SHOWS} radio shows`)).toBeVisible()
-      await page.getByRole('button', { name: 'Show next 43' }).click()
+      const nextPrograms = page.getByRole('button', { name: 'Show next 43' })
+      await expectTapTarget(nextPrograms, width)
+      await nextPrograms.click()
       await expect(programs).toHaveCount(RADIO_SHOWS)
       await expect(page.getByRole('button', { name: /Show next/ })).toHaveCount(0)
 
