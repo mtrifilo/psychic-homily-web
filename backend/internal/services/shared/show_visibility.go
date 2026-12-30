@@ -3,6 +3,7 @@ package shared
 import (
 	"errors"
 	"fmt"
+	"math"
 
 	"gorm.io/gorm"
 
@@ -191,13 +192,21 @@ func ShowVisibleTo(db *gorm.DB, showID uint, viewer contracts.ShowViewer) bool {
 // apart. A failed lookup is returned, for the caller to refuse or withhold on.
 func VisibleShowIDs(db *gorm.DB, showIDs []uint, viewer contracts.ShowViewer) (map[uint]bool, error) {
 	visible := make(map[uint]bool, len(showIDs))
-	if len(showIDs) == 0 {
+	// shows.id is a 4 byte integer. The driver refuses the whole statement over a
+	// larger value, which names no show, so it is left out as missing.
+	lookup := make([]uint, 0, len(showIDs))
+	for _, id := range showIDs {
+		if id <= math.MaxInt32 {
+			lookup = append(lookup, id)
+		}
+	}
+	if len(lookup) == 0 {
 		return visible, nil
 	}
 	cond, args := VisibleShowPredicateSQL("shows", viewer)
 	var ids []uint
 	if err := db.Table("shows").
-		Where("id IN ?", showIDs).
+		Where("id IN ?", lookup).
 		Where(cond, args...).
 		Pluck("id", &ids).Error; err != nil {
 		return nil, fmt.Errorf("failed to look up visible shows: %w", err)

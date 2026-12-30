@@ -72,6 +72,9 @@ func wantVisible(c showCase, viewerIsSubmitter bool, isAdmin bool) bool {
 // absentShowID names no show in any fixture here.
 const absentShowID = uint(99999999)
 
+// unstorableShowID is past the range of the shows.id column.
+const unstorableShowID = uint(3000000000)
+
 // emptyFieldChanges satisfies the revisions.field_changes NOT NULL column. The
 // matrix decides visibility from the show, never from the revision's contents.
 var emptyFieldChanges = json.RawMessage(`[]`)
@@ -178,11 +181,11 @@ func TestShowVisibilitySpellingsAgree(t *testing.T) {
 					t.Errorf("VisibleShowPredicateSQL for %s matched %d rows, want visible=%v", v.name, got, want)
 				}
 
-				ids, err := shared.VisibleShowIDs(td.DB, []uint{show.ID, absentShowID}, v.viewer)
+				ids, err := shared.VisibleShowIDs(td.DB, []uint{show.ID, absentShowID, unstorableShowID}, v.viewer)
 				if err != nil {
 					t.Fatalf("VisibleShowIDs for %s: %v", v.name, err)
 				}
-				if ids[show.ID] != want || ids[absentShowID] {
+				if ids[show.ID] != want || ids[absentShowID] || ids[unstorableShowID] {
 					t.Errorf("VisibleShowIDs for %s = %v, want visible=%v and no missing show", v.name, ids, want)
 				}
 

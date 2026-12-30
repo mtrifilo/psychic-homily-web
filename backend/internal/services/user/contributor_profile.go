@@ -661,12 +661,13 @@ const (
 // line here plus the judgement it forces.
 //
 // A ROW WHOSE COLLECTION NO LONGER EXISTS is withheld from everyone, including
-// its own author, and so is a removed item's row that recorded no parent id.
-// Collections and collection_items are both hard-deleted and neither the id nor the recorded slug resolves afterwards, so
-// deleting your own collection erases its rows from your own timeline. That is
-// the same answer the show arm gives for a deleted show, and it is the
-// recoverable direction: the alternative reads a slug out of a private
-// collection.
+// its own author. A removed item's row is decided by the parent id it recorded,
+// or by its slug when it recorded none, and is withheld when neither resolves.
+// Collections are hard-deleted and neither the id nor the recorded slug
+// resolves afterwards, so deleting your own collection erases its rows from your
+// own timeline. That is the same answer the show arm gives for a deleted show,
+// and it is the recoverable direction: the alternative reads a slug out of a
+// private collection.
 var contributionCollectionActions = map[string]contributionCollectionIDKind{
 	"create_collection":         collectionIDIsCollection,
 	"update_collection":         collectionIDIsCollection,
