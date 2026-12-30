@@ -8,6 +8,7 @@ package catalog
 import (
 	"time"
 
+	catalogm "psychic-homily-backend/internal/models/catalog"
 	communitym "psychic-homily-backend/internal/models/community"
 )
 
@@ -42,6 +43,45 @@ func (suite *ChartsServiceIntegrationTestSuite) subscribe(collectionID, userID u
 		CollectionID: collectionID,
 		UserID:       userID,
 	}).Error)
+}
+
+// item_count matches the collection page, which leaves out a hidden show, on
+// the live card and in the archive.
+func (suite *ChartsServiceIntegrationTestSuite) TestFeaturedReads_ItemCountCountsVisibleItemsOnly() {
+	user := suite.createUser("featcount@test.com")
+	c := suite.createCollection(user.ID, "Mixed Pick", "mixed-pick")
+	for i, status := range []catalogm.ShowStatus{
+		catalogm.ShowStatusApproved,
+		catalogm.ShowStatusPending,
+		catalogm.ShowStatusRejected,
+		catalogm.ShowStatusPrivate,
+	} {
+		show := &catalogm.Show{Title: string(status), EventDate: time.Now().UTC(), Status: status}
+		suite.Require().NoError(suite.db.Create(show).Error)
+		suite.Require().NoError(suite.db.Create(&communitym.CollectionItem{
+			CollectionID:  c.ID,
+			EntityType:    communitym.CollectionEntityShow,
+			EntityID:      show.ID,
+			Position:      i,
+			AddedByUserID: &user.ID,
+		}).Error)
+	}
+	suite.insertRun(c.ID, time.Now().UTC().Add(-time.Hour), nil, false)
+
+	pick, err := suite.chartsService.GetFeaturedCollection()
+	suite.Require().NoError(err)
+	suite.Require().NotNil(pick)
+	suite.Equal(1, pick.ItemCount)
+
+	// A second collection gives offset something to skip, so the page is right
+	// only if the item rule's arguments come before limit and offset.
+	later := suite.createCollection(user.ID, "Later Pick", "later-pick")
+	suite.insertRun(later.ID, time.Now().UTC(), nil, false)
+	history, _, err := suite.chartsService.GetFeaturedCollectionHistory(1, 1)
+	suite.Require().NoError(err)
+	suite.Require().Len(history, 1)
+	suite.Equal(c.ID, history[0].CollectionID)
+	suite.Equal(1, history[0].ItemCount)
 }
 
 // Live pick = the open run with the newest featured_at, even when several
@@ -100,7 +140,7 @@ func (suite *ChartsServiceIntegrationTestSuite) TestGetFeaturedCollectionHistory
 	now := time.Now().UTC()
 	suite.insertRun(c1.ID, now.Add(-100*time.Hour), featTimePtr(now.Add(-90*time.Hour)), true) // oldest, closed, estimated
 	suite.insertRun(c2.ID, now.Add(-50*time.Hour), featTimePtr(now.Add(-40*time.Hour)), false) // middle, closed
-	suite.insertRun(c3.ID, now.Add(-1*time.Hour), nil, false)                          // newest, open
+	suite.insertRun(c3.ID, now.Add(-1*time.Hour), nil, false)                                  // newest, open
 
 	// Page 1 (limit 2): newest two, newest-first.
 	page1, total, err := suite.chartsService.GetFeaturedCollectionHistory(2, 0)
