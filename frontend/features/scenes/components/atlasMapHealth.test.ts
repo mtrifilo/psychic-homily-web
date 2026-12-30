@@ -1,13 +1,18 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { GPUInitializationError, type Map as MapLibreMap } from 'maplibre-gl'
+import {
+  getGlobalDispatcher,
+  GPUInitializationError,
+  Map as MapLibreMap,
+  setWorkerUrl,
+} from 'maplibre-gl'
 import maplibrePackage from 'maplibre-gl/package.json'
 import {
   type AtlasMapHealth,
   ATLAS_CONTEXT_RESTORE_DEADLINE_MS,
   ATLAS_FIRST_RENDER_DEADLINE_MS,
   atlasMapBoundaryReporting,
-  atlasMapContextRefused,
   atlasMapSectionFailedThisPage,
+  buildAtlasMap,
   latchAtlasMapFailure,
   resetAtlasMapLatchesForTest,
   watchAtlasMapHealth,
@@ -147,8 +152,6 @@ describe('watchAtlasMapHealth', () => {
     it('fails as context-restore-refused when the restore gets no WebGL2 context', () => {
       map.fire('webglcontextlost')
       map.fire('error', { error: gpuInitializationError() })
-      // MapLibre still fires the restored event after a refused restore.
-      map.fire('webglcontextrestored')
       expect(failureClasses()).toEqual(['context-restore-refused'])
       // Reported once: the deadline that was running does not report again.
       vi.advanceTimersByTime(ATLAS_CONTEXT_RESTORE_DEADLINE_MS)
@@ -172,17 +175,50 @@ describe('watchAtlasMapHealth', () => {
     })
   })
 
-  it('fails as context-lost-before-style at once when the style had not loaded', () => {
+  it('fails as context-lost-before-style at once when the style had not loaded', async () => {
     map.fire('webglcontextlost')
+    await Promise.resolve()
     expect(failureClasses()).toEqual(['context-lost-before-style'])
   })
 
-  it('fails as context-lost-during-restore at once when a restored style is lost again before it loads', () => {
+  it('fails as context-lost-during-restore at once when a restored style is lost again before it loads', async () => {
     map.fire('style.load')
     map.fire('webglcontextlost')
     map.fire('webglcontextrestored')
     map.fire('webglcontextlost')
+    await Promise.resolve()
     expect(failureClasses()).toEqual(['context-lost-during-restore'])
+  })
+
+  describe('workers restarted while a style loads (lost and restored in one call)', () => {
+    async function restartWorkers() {
+      map.fire('webglcontextlost')
+      map.fire('webglcontextrestored')
+      await Promise.resolve()
+    }
+
+    it('keeps the map before the first style.load', async () => {
+      await restartWorkers()
+      map.fire('style.load')
+      expect(onUnrecoverable).not.toHaveBeenCalled()
+      expect(health.styleLive()).toBe(true)
+    })
+
+    it('keeps the map while a restored style loads', async () => {
+      map.fire('style.load')
+      map.fire('webglcontextlost')
+      map.fire('webglcontextrestored')
+      await restartWorkers()
+      map.fire('style.load')
+      expect(onUnrecoverable).not.toHaveBeenCalled()
+      expect(health.styleLive()).toBe(true)
+    })
+
+    it('still fails when the rebuilt style errors before it loads', async () => {
+      await restartWorkers()
+      map.fire('error', { error: new Error('style is not valid') })
+      expect(failureClasses()).toEqual(['style-load-failed'])
+    })
   })
 
   describe('an error event', () => {
@@ -199,6 +235,50 @@ describe('watchAtlasMapHealth', () => {
       expect(failureClasses()).toEqual(['style-load-failed'])
     })
 
+    // The error is MapLibre's own: its dispatcher reports a worker whose script
+    // did not load, here a stand-in worker that fires the browser's event.
+    it('fails as worker-load-failed for the error the installed MapLibre fires', async () => {
+      const workers: EventTarget[] = []
+      vi.stubGlobal(
+        'Worker',
+        class extends EventTarget {
+          constructor() {
+            super()
+            workers.push(this)
+          }
+          postMessage() {}
+          terminate() {}
+        },
+      )
+      try {
+        setWorkerUrl('/missing-worker.mjs')
+        const reported = new Promise<unknown>((resolve) => {
+          getGlobalDispatcher().once('error', resolve)
+        })
+        const created = new Promise((resolve) => {
+          getGlobalDispatcher().once('workerscreate', resolve)
+        })
+        // Any message starts the workers; this one is never answered.
+        getGlobalDispatcher().broadcast('PI', undefined).catch(() => {})
+        await created
+        workers[0].dispatchEvent(new Event('error'))
+
+        map.fire('error', await reported)
+        expect(failureClasses()).toEqual(['worker-load-failed'])
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    })
+
+    it('fails as worker-load-failed when restarted workers fail before the rebuilt style loads', async () => {
+      map.fire('style.load')
+      map.fire('webglcontextlost')
+      map.fire('webglcontextrestored')
+      await Promise.resolve()
+      map.fire('error', { error: new Error('Worker failed to load.') })
+      expect(failureClasses()).toEqual(['worker-load-failed'])
+    })
+
     it('keeps the map for a source error during the first render', () => {
       map.fire('error', { error: new Error('AJAXError: 503'), sourceId: 'openmaptiles' })
       expect(onUnrecoverable).not.toHaveBeenCalled()
@@ -209,6 +289,7 @@ describe('watchAtlasMapHealth', () => {
       map.fire('error', { error: new Error('Cannot style non-existing layer') })
       map.fire('error', { error: new Error('AJAXError: 503'), sourceId: 'nightEarth' })
       map.fire('error', { error: { message: 'no name at all' } })
+      map.fire('error', { error: new Error('Worker failed to load.') })
       vi.advanceTimersByTime(ATLAS_CONTEXT_RESTORE_DEADLINE_MS * 10)
       expect(onUnrecoverable).not.toHaveBeenCalled()
     })
@@ -299,10 +380,11 @@ describe('watchAtlasMapHealth style-live callback', () => {
     expect(onUnrecoverable).not.toHaveBeenCalled()
   })
 
-  it('stays quiet for an event that leaves the answer unchanged', () => {
+  it('stays quiet for an event that leaves the answer unchanged', async () => {
     watch()
     // Lost before any style loaded: a failure, with the style still down.
     map.fire('webglcontextlost')
+    await Promise.resolve()
     expect(calls).toEqual([])
     expect(onUnrecoverable).toHaveBeenCalledTimes(1)
   })
@@ -333,13 +415,28 @@ describe('watchAtlasMapHealth style-live callback', () => {
   })
 })
 
-describe('atlasMapContextRefused', () => {
-  it('is true for a map MapLibre built without a painter', () => {
-    expect(atlasMapContextRefused({} as unknown as MapLibreMap)).toBe(true)
+describe('buildAtlasMap', () => {
+  it('returns the map it built', () => {
+    const map = {}
+    expect(buildAtlasMap(() => map)).toBe(map)
   })
 
-  it('is false for a map with a painter', () => {
-    expect(atlasMapContextRefused({ painter: {} } as unknown as MapLibreMap)).toBe(false)
+  it('classes a refused WebGL2 context', () => {
+    const build = () =>
+      buildAtlasMap(() => {
+        throw new GPUInitializationError({}, null)
+      })
+    expect(build).toThrow(AtlasMapUnrecoverableError)
+    expect(build).toThrow(expect.objectContaining({ failureClass: 'context-refused' }))
+  })
+
+  it('passes any other error through unchanged', () => {
+    const error = new TypeError('Invalid type: container')
+    expect(() =>
+      buildAtlasMap(() => {
+        throw error
+      }),
+    ).toThrow(error)
   })
 })
 
@@ -527,13 +624,13 @@ describe('latchAtlasMapFailure', () => {
 
 /**
  * The MapLibre behaviour watchAtlasMapHealth relies on (see its doc): the
- * context events fire after MapLibre has acted on them, a style lost before it
- * loaded is not saved for the restore, a restore re-sets the saved style, a
- * refused context is a GPUInitializationError by name, `render` fires at the
+ * context events fire after MapLibre has acted on them, a restore re-sets the
+ * saved style, a refused context is a GPUInitializationError by name that the
+ * constructor throws and a restore fires as an error event, `render` fires at the
  * end of a frame, and asking for an unregistered source fires an error event.
  * On a version change, re-read `_contextLost`, `_contextRestored`,
- * `_setupPainter`, the constructor's painter check, `_render`,
- * `triggerRepaint` and `isSourceLoaded` in src/ui/map.ts, `serialize` and
+ * `_handleWorkersRestarted`, `_setupPainter` and its call in the constructor,
+ * `_render`, `triggerRepaint` and `isSourceLoaded` in src/ui/map.ts, `serialize` and
  * `loadJSON` (the style loads a frame after construction at the earliest) in
  * src/style/style.ts, `loaded` in src/tile/tile_manager.ts and
  * src/source/geojson_source.ts, and the e2e first-render stall in
@@ -544,10 +641,19 @@ describe('maplibre context-loss contract', () => {
     expect(
       maplibrePackage.version,
       're-verify the context-loss behaviour atlasMapHealth.ts documents, then bump this',
-    ).toBe('6.0.0')
+    ).toBe('6.23.1')
   })
 
   it('names a refused context GPUInitializationError', () => {
     expect(new GPUInitializationError({}, null).name).toBe('GPUInitializationError')
+  })
+
+  it('throws a refused context from the Map constructor and leaves the container empty', () => {
+    // jsdom's canvas hands out no WebGL2 context.
+    const container = document.createElement('div')
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    expect(() => new MapLibreMap({ container })).toThrow(GPUInitializationError)
+    expect(container.childElementCount).toBe(0)
+    vi.restoreAllMocks()
   })
 })

@@ -4,10 +4,11 @@ import { Fragment, useCallback, useRef, useState } from 'react'
 import Link from 'next/link'
 import { ENTITY_LINK_CLASS } from '@/components/shared/entityLink'
 import { SectionHeader } from '@/components/shared/SectionHeader'
+import { SHOW_ALL_LINK_CLASS } from '@/components/shared/showAllLink'
 import { replayOnHydrate } from '@/lib/hydration/clickReplay'
+import { pluralize } from '@/lib/pagedList'
 import { cn } from '@/lib/utils'
-import { LABEL_MATES_SUMMARY_ROWS, pluralize, sharedArtistsLine } from '../labelPage'
-import { SHOW_ALL_LINK_CLASS } from './showAllLink'
+import { LABEL_MATES_SUMMARY_ROWS, sharedArtistsLine } from '../labelPage'
 import type { LabelMate } from '../types'
 
 /**

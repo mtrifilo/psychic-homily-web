@@ -260,13 +260,13 @@ func (s *VenueService) CreateVenue(req *contracts.CreateVenueRequest, isAdmin bo
 		return nil, fmt.Errorf("database not initialized")
 	}
 
-	// Check if venue already exists (same name in same city)
-	var existingVenue catalogm.Venue
-	err := s.db.Where("LOWER(name) = LOWER(?) AND LOWER(city) = LOWER(?)", req.Name, req.City).First(&existingVenue).Error
-	if err == nil {
-		return nil, apperrors.ErrVenueExists(req.Name, req.City)
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, fmt.Errorf("failed to check existing venue: %w", err)
+	place := utils.VenuePlace{City: req.City, State: req.State, Country: derefString(req.Country)}
+	existing, err := findSameVenue(s.db, req.Name, place)
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil {
+		return nil, apperrors.ErrVenueExists(existing.Name, existing.City)
 	}
 
 	// Generate unique slug
@@ -718,7 +718,7 @@ func (venueService *VenueService) SearchVenues(query string) ([]*contracts.Venue
 	return responses, nil
 }
 
-// FindOrCreateVenue finds an existing venue by name and city or creates a new one.
+// FindOrCreateVenue returns the stored venue that findSameVenue says this one is, or creates it.
 // This method can be used within a transaction context by passing a *gorm.DB.
 // If tx is nil, it uses the service's default database connection.
 // City and state are required - this function will return an error if they're empty.
@@ -747,70 +747,22 @@ func (s *VenueService) FindOrCreateVenue(name, city, state string, address, zipc
 		return nil, false, fmt.Errorf("venue state is required")
 	}
 
-	// Check if venue already exists by name and city
-	var venue catalogm.Venue
-	err := query.Where("LOWER(name) = LOWER(?) AND LOWER(city) = LOWER(?)", name, city).First(&venue).Error
-
-	if err == nil {
-		// Venue exists — backfill slug if missing
-		if venue.Slug == nil {
-			baseSlug := utils.GenerateVenueSlug(venue.Name, venue.City, venue.State)
+	existing, err := findSameVenue(query, name, utils.VenuePlace{City: city, State: state})
+	if err != nil {
+		return nil, false, err
+	}
+	if existing != nil {
+		if existing.Slug == nil {
+			baseSlug := utils.GenerateVenueSlug(existing.Name, existing.City, existing.State)
 			slug := utils.GenerateUniqueSlug(baseSlug, func(candidate string) bool {
 				var count int64
 				query.Model(&catalogm.Venue{}).Where("slug = ?", candidate).Count(&count)
 				return count > 0
 			})
-			venue.Slug = &slug
-			query.Model(&venue).Update("slug", slug)
+			existing.Slug = &slug
+			query.Model(existing).Update("slug", slug)
 		}
-		return &venue, false, nil
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, false, fmt.Errorf("failed to check existing venue: %w", err)
-	}
-
-	// No EXACT name match. Before creating, retry on a normalized name.
-	//
-	// The exact-match lookup above (and the matching unique index on
-	// (lower(name), lower(city))) did not stop "7th St Entry" being created
-	// alongside "7th Street Entry" in Minneapolis — the two lowercase strings
-	// genuinely differ. That duplicate then silently duplicated ~90 shows,
-	// because show dedup keys on (artist_id, venue_id, event_date) and a second
-	// venue row means a second venue_id. Matching here RESOLVES to the existing
-	// room instead of rejecting the write, which is what ingest needs.
-	//
-	// Scoped by city name only, not state, so two rooms of one name in
-	// same-named cities of different states (Portland, ME and Portland, OR) can
-	// still meet here.
-	//
-	// The same scan then looks for a city-suffixed twin: a name that is an
-	// existing room's name followed by its own city ("Rialto Theatre Tucson" in
-	// Tucson is "Rialto Theatre" in Tucson). That match is taken only when no
-	// normalized match exists, so it adds a match but never changes one. Unlike
-	// the normalized match, which is scoped by city alone, it also requires the
-	// state, because it joins two DIFFERENT names and a city name alone does not
-	// place a room. A name whose city is part of the room's real name is created
-	// as named when no twin exists: "House of Blues Chicago" stays itself unless
-	// Chicago already has a "House of Blues".
-	if normalized := utils.NormalizeVenueName(name); normalized != "" {
-		var candidates []catalogm.Venue
-		if err := query.Where("LOWER(city) = LOWER(?)", city).Order("id").Find(&candidates).Error; err != nil {
-			return nil, false, fmt.Errorf("failed to check existing venue by normalized name: %w", err)
-		}
-		stripped, hasCitySuffix := utils.VenueNameWithoutTrailingCity(name, city)
-		place := VenuePlaceKey(&catalogm.Venue{City: city, State: state})
-		var twin *catalogm.Venue
-		for i := range candidates {
-			key := utils.NormalizeVenueName(candidates[i].Name)
-			if key == normalized {
-				return &candidates[i], false, nil
-			}
-			if twin == nil && hasCitySuffix && key == stripped && VenuePlaceKey(&candidates[i]) == place {
-				twin = &candidates[i]
-			}
-		}
-		if twin != nil {
-			return twin, false, nil
-		}
+		return existing, false, nil
 	}
 
 	// Venue doesn't exist, create it - verified if created by admin, unverified otherwise
@@ -822,7 +774,7 @@ func (s *VenueService) FindOrCreateVenue(name, city, state string, address, zipc
 		return count > 0
 	})
 
-	venue = catalogm.Venue{
+	venue := catalogm.Venue{
 		Name:     name,
 		Slug:     &slug,
 		Address:  address,

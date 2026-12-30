@@ -22,7 +22,7 @@ Quick wins that don't require major refactors. Based on Vercel's React Best Prac
 
 ## `/atlas` map: who gets it, and the phone perf gate
 
-The Atlas map is MapLibre GL (`maplibre-gl` 6.0.0), lazy-loaded via
+The Atlas map is MapLibre GL (`maplibre-gl`), lazy-loaded via
 `dynamic(() => import('./GlobeCanvas'), { ssr: false })` in
 `features/scenes/components/AtlasGlobe.tsx`, so the canvas module loads only
 on `/atlas` and the map never server-renders. `preloadAtlasMap`
@@ -54,10 +54,11 @@ first, then reduced motion, then a failed map:
    | --- | --- |
    | `context-refused` | MapLibre got no WebGL2 context at construction, though the probe passed |
    | `context-lost` | the context was lost and not restored within `ATLAS_CONTEXT_RESTORE_DEADLINE_MS` (3000 ms) of continuously visible time |
-   | `context-lost-before-style` | the context was lost before the first style loaded (MapLibre saves only a loaded style, so a restore cannot bring it back) |
+   | `context-lost-before-style` | the context was lost before the first style loaded |
    | `context-lost-during-restore` | the context was lost again while a restored style was still loading |
    | `context-restore-refused` | the restore got no WebGL2 context back |
    | `style-load-failed` | an error with no source before the style loaded |
+   | `worker-load-failed` | MapLibre reported before the style loaded that its worker script failed to load |
    | `first-render-timeout` | no frame rendered after the `scenes` source loaded within `ATLAS_FIRST_RENDER_DEADLINE_MS` (16000 ms) of continuously visible time after construction: a render frame that throws, or a worker that never starts |
 
    `watchAtlasMapHealth` classifies the context and style events, and on the
@@ -71,15 +72,15 @@ first, then reduced motion, then a failed map:
    Every class latches the scene list for the rest of the page load
    (`markAtlasMapFailed`, which records the class): no further map is built
    on its own. After `context-lost`, `context-lost-before-style`,
-   `context-lost-during-restore`, `context-restore-refused` or
-   `first-render-timeout` the list offers "Try the map again"
+   `context-lost-during-restore`, `context-restore-refused`,
+   `worker-load-failed` or `first-render-timeout` the list offers "Try the map again"
    (`atlasMapRetryCanSucceed`). A press probes WebGL2 again
    (`reprobeAtlasWebGL2`); when the probe passes it clears the latch and
    builds one new map, and a new failure is reported and latched like the
    first. A failed probe changes nothing. `context-refused`,
    `style-load-failed` and errors without a class offer no retry: a refused
-   map stays behind for the page load (MapLibre's module-global image
-   throttle control), and an inline style fails the same way again.
+   map stays in memory for the page load (its listener on MapLibre's
+   module-global worker pool), and an inline style fails the same way again.
    Any other error React sees from the canvas falls back for that mount: a
    throwing effect is tried again on the next mount, but a failed canvas
    chunk is not refetched (`React.lazy` keeps the rejected import), so every

@@ -127,11 +127,14 @@ bun run src/entry.ts festival uncancel viva-phx-2026 --status confirmed --confir
 # Compare registered venues' calendars with their stored shows; writes files to review, never to the site
 bun run src/entry.ts venue refresh 34 131 --out /tmp/refresh
 
+# The same for a venue whose calendar no script reads, from a file with its events
+bun run src/entry.ts venue refresh 34 --listings /tmp/listings/34.json --out /tmp/refresh
+
 # Add acts and correct or fill times from a reviewed file (dry run without --confirm)
 bun run src/entry.ts venue apply /tmp/refresh/34.changes.json --confirm
 ```
 
-The whole flow, with the decisions file, is in `.claude/skills/ingest/references/catalog-refresh.md`.
+The whole flow, with the decisions and listings files, is in `.claude/skills/ingest/references/catalog-refresh.md`.
 
 ### Verbose debugging
 
@@ -308,10 +311,12 @@ Before creating a show, the CLI checks if one already exists with the same date 
 Shows, festivals and venue entries find a stored venue by one rule: the same city and region, and the same name. A leading "The", punctuation, accents, common abbreviations ("St" and "Street") and the venue's own city at the end of the name make no difference, so "Tulips Fort Worth" in Fort Worth is the stored "Tulips".
 
 - A venue in another city is never a match, whatever its name, and a venue entry never updates one.
-- The catalogue holds one venue per name and city name, whatever the state. A show or venue entry whose name is stored in a same-named city elsewhere (Portland, ME and Portland, OR) is an error. With another spelling of the name ("The Crystal Ballroom"), a show is still an error, and a venue entry creates the venue.
+- The catalogue holds one venue per name and city name, whatever the state. A show or venue entry whose name is stored in a same-named city elsewhere (Portland, ME and Portland, OR) is an error. With another spelling of the name ("The Crystal Ballroom"), a show is still an error, because an older API would file it in the other city, and a venue entry creates the venue.
 - Two venue entries in one file that are the same room are an error too.
 - A similar name is not a match either, because rooms of one building have similar names. The dry run prints it as `Possible twin`. If it is the same room, use the stored name and city in the file.
 - A festival's venue is looked for in the festival's `city` and `state`. Give a venue its own `city` and `state` when it is elsewhere. Without any city it is not linked.
+
+The API applies the same rule when a show or a venue is created, so a venue the search missed is still found. `ph venue twins` (admin only, `--json` for the raw pairs) lists the stored venues that may be one room: the same name spelled differently, an equal address, a similar name, or the same name or address in another city of the state. It changes nothing.
 
 ### Fuzzy matching rules
 

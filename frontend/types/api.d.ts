@@ -1895,6 +1895,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/venues/possible-twins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get admin venues possible twins */
+        get: operations["get-admin-venues-possible-twins"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/venues/unverified": {
         parameters: {
             query?: never;
@@ -11582,11 +11599,16 @@ export interface components {
         GetArtistRadioPlaysResponseBody: {
             /**
              * Format: int64
-             * @description Number of results
+             * @description Number of rows in this response
              */
             count: number;
             /** @description Stations/shows where artist was played */
             stations: components["schemas"]["RadioAsHeardOnResponse"][] | null;
+            /**
+             * Format: int64
+             * @description Number of rows in the whole list
+             */
+            total: number;
         };
         GetArtistReleasesResponseBody: {
             /**
@@ -12140,11 +12162,16 @@ export interface components {
         GetReleaseRadioPlaysResponseBody: {
             /**
              * Format: int64
-             * @description Number of results
+             * @description Number of rows in this response
              */
             count: number;
             /** @description Stations/shows where release was played */
             stations: components["schemas"]["RadioAsHeardOnResponse"][] | null;
+            /**
+             * Format: int64
+             * @description Number of rows in the whole list
+             */
+            total: number;
         };
         GetReleaseSaveCountResponseBody: {
             is_saved: boolean;
@@ -13742,6 +13769,32 @@ export interface components {
             slug: string;
             /** Format: int64 */
             upcoming_show_count: number;
+        };
+        PossibleTwinVenue: {
+            address: string;
+            city: string;
+            /** @description A calendar source is registered for this venue */
+            has_calendar_source: boolean;
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /**
+             * Format: int64
+             * @description Shows stored at this venue, past ones included
+             */
+            show_count: number;
+            state: string;
+            verified: boolean;
+        };
+        PossibleVenueTwins: {
+            /** @description The older row */
+            first: components["schemas"]["PossibleTwinVenue"];
+            /** @enum {string} */
+            reason: "same_name" | "same_address" | "similar_name" | "same_name_other_city" | "same_address_other_city";
+            second: components["schemas"]["PossibleTwinVenue"];
+        };
+        PossibleVenueTwinsResponseBody: {
+            pairs: components["schemas"]["PossibleVenueTwins"][] | null;
         };
         PrivacySettings: {
             collections: string;
@@ -21916,6 +21969,35 @@ export interface operations {
             };
         };
     };
+    "get-admin-venues-possible-twins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PossibleVenueTwinsResponseBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "get-admin-venues-unverified": {
         parameters: {
             query?: {
@@ -23028,7 +23110,18 @@ export interface operations {
     };
     "get-artists-by-slug-radio-plays": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Page size (max 100). Omit for every row.
+                 * @example 10
+                 */
+                limit?: number;
+                /**
+                 * @description Rows to skip; only valid with limit. Rows are ordered by play count, which moves as plays are imported, so a client appending pages should drop shows it already holds.
+                 * @example 0
+                 */
+                offset?: number;
+            };
             header?: never;
             path: {
                 /**
@@ -32497,7 +32590,18 @@ export interface operations {
     };
     "get-releases-by-slug-radio-plays": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Page size (max 100). Omit for every row.
+                 * @example 10
+                 */
+                limit?: number;
+                /**
+                 * @description Rows to skip; only valid with limit. Rows are ordered by play count, which moves as plays are imported, so a client appending pages should drop shows it already holds.
+                 * @example 0
+                 */
+                offset?: number;
+            };
             header?: never;
             path: {
                 /**

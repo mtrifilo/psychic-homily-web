@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { useState } from 'react'
 import { render, screen } from '@testing-library/react'
 import { STATION_PLAYLISTS_ANCHOR } from '@/features/radio/components/StationGraph'
 
@@ -11,7 +12,11 @@ vi.mock('@/features/radio', () => ({
   StationOnAirBox: () => <div data-testid="on-air" />,
   StationGraph: () => <div data-testid="station-graph" />,
   StationPlaylistsFeed: () => <div data-testid="station-playlists" />,
-  StationShowsDirectory: () => <div data-testid="station-shows" />,
+  // Prints the slug it mounted with, so a test can see a remount.
+  StationShowsDirectory: function ShowsDirectoryStub({ stationSlug }: { stationSlug: string }) {
+    const [mountedWith] = useState(stationSlug)
+    return <div data-testid="station-shows">{mountedWith}</div>
+  },
   StationSidebar: () => <div data-testid="station-sidebar" />,
   getBroadcastTypeLabel: () => 'Terrestrial',
 }))
@@ -89,6 +94,17 @@ describe('StationDetail (PSY-1472)', () => {
     })
     rerender(<StationDetail stationSlug="kexp-2" />)
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(2)
+  })
+
+  it('starts the shows directory afresh for a sibling station', () => {
+    const { rerender } = render(<StationDetail stationSlug="kexp" />)
+    mockUseRadioStation.mockReturnValue({
+      data: makeStation({ slug: 'kexp-2', name: 'KEXP 2' }),
+      isLoading: false,
+      error: null,
+    })
+    rerender(<StationDetail stationSlug="kexp-2" />)
+    expect(screen.getByTestId('station-shows')).toHaveTextContent('kexp-2')
   })
 })
 

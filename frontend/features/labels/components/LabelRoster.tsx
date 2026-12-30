@@ -3,16 +3,17 @@
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Loader2 } from 'lucide-react'
-import { BracketLink } from '@/components/shared/BracketLink'
 import { DenseTable } from '@/components/shared/DenseTable'
 import { SectionHeader } from '@/components/shared/SectionHeader'
+import { SHOW_ALL_LINK_CLASS } from '@/components/shared/showAllLink'
+import { ShowNextPage } from '@/components/shared/ShowNextPage'
 import { ENTITY_LINK_CLASS } from '@/components/shared/entityLink'
 import { STACKED_OFF_LINE, stackedTableLayout } from '@/components/shared/stackedTable'
 import { formatLocation, LOCATION_UNKNOWN } from '@/lib/formatLocation'
+import { nextPageCount, pluralize, uniqueById } from '@/lib/pagedList'
 import { cn } from '@/lib/utils'
 import { useLabelRosterExpanded, useLabelRosterSummary } from '../hooks/useLabelPage'
-import { formatVenueDay, nextPageCount, pluralize, uniqueById } from '../labelPage'
-import { SHOW_ALL_LINK_CLASS } from './showAllLink'
+import { formatVenueDay } from '../labelPage'
 import type { LabelRosterArtist } from '../types'
 
 /** Below `sm` a row is the name and home city on one line, the next show under. */
@@ -175,21 +176,15 @@ export function LabelRoster({ labelIdOrSlug, mapHref }: LabelRosterProps) {
         )}
         {expanded && !openedRows && !openFailed && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
         {expanded && openedRows && opened.hasNextPage && (
-          <>
-            <p className="font-data text-xs text-muted-foreground">
-              Showing {openedRows.length.toLocaleString('en-US')} of {openedTotal.toLocaleString('en-US')} artists
-            </p>
-            <BracketLink
-              label={`Show next ${nextCount} →`}
-              onClick={() => void opened.fetchNextPage()}
-              disabled={opened.isFetchingNextPage}
-            />
-            <p role="status" className="text-xs text-muted-foreground">
-              {opened.isFetchNextPageError && !opened.isFetchingNextPage
-                ? "Couldn't load more artists. Try again."
-                : null}
-            </p>
-          </>
+          <ShowNextPage
+            shown={openedRows.length}
+            totalLabel={pluralize(openedTotal, 'artist', 'artists')}
+            noun="artists"
+            nextCount={nextCount}
+            onShowNext={() => void opened.fetchNextPage()}
+            isFetching={opened.isFetchingNextPage}
+            isError={opened.isFetchNextPageError}
+          />
         )}
       </div>
     </section>

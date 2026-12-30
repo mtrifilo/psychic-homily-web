@@ -407,9 +407,7 @@ function ArtistSidebar({
         <EntityChartRankBadge entityType="artist" entityId={artist.id} />
 
         {/* Links and As heard on sit ABOVE Similar artists in the sidebar's
-            DOM order, the order wide viewports paint: both are short,
-            fixed-height blocks, while Similar artists is unbounded and pushes
-            them off-screen on well-connected artists. The phone layout lifts
+            DOM order, the order wide viewports paint. The phone layout lifts
             the list above them (ARTIST_LAYOUT_CLASSES). */}
         {hasSocialLinks && (
           <section>

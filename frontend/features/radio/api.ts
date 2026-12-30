@@ -6,6 +6,7 @@
  */
 
 import { API_BASE_URL } from '@/lib/api-base'
+import type { RadioPlayedEntityType } from './types'
 
 // ============================================================================
 // Endpoints
@@ -39,8 +40,9 @@ export const radioEndpoints = {
   SHOW_TOP_LABELS: (slug: string) => `${API_BASE_URL}/radio-shows/${slug}/top-labels`,
 
   // Cross-entity
-  ARTIST_RADIO_PLAYS: (slug: string) => `${API_BASE_URL}/artists/${slug}/radio-plays`,
-  RELEASE_RADIO_PLAYS: (slug: string) => `${API_BASE_URL}/releases/${slug}/radio-plays`,
+  /** One page of the radio shows that played an artist or a release, most plays first. */
+  AS_HEARD_ON_PAGE: (entityType: RadioPlayedEntityType, slug: string, limit: number, offset = 0) =>
+    `${API_BASE_URL}/${entityType}s/${slug}/radio-plays?limit=${limit}${offset > 0 ? `&offset=${offset}` : ''}`,
 
   // Aggregation
   NEW_RELEASES: `${API_BASE_URL}/radio/new-releases`,
@@ -99,8 +101,10 @@ export const radioQueryKeys = {
     ['radio-shows', showSlug, 'top-artists', params] as const,
   topLabels: (showSlug: string, params?: object) =>
     ['radio-shows', showSlug, 'top-labels', params] as const,
-  artistPlays: (artistSlug: string) => ['artists', artistSlug, 'radio-plays'] as const,
-  releasePlays: (releaseSlug: string) => ['releases', releaseSlug, 'radio-plays'] as const,
+  asHeardOnSummary: (entityType: RadioPlayedEntityType, slug: string) =>
+    [`${entityType}s`, slug, 'radio-plays', 'summary'] as const,
+  asHeardOnExpanded: (entityType: RadioPlayedEntityType, slug: string) =>
+    [`${entityType}s`, slug, 'radio-plays', 'expanded'] as const,
   newReleases: (params?: object) => ['radio', 'new-releases', params] as const,
   stats: () => ['radio', 'stats'] as const,
   recentEpisodes: (params?: object) => ['radio', 'episodes', 'recent', params] as const,

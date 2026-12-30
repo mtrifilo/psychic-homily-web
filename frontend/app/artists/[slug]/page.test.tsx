@@ -927,6 +927,32 @@ describe('ArtistPage similar artists', () => {
     expect(aside).toContain('Shared Bills')
   })
 
+  // The server cannot know the width: the five rows a phone leaves out of the
+  // ten are already marked, so neither width redraws. The rows past the cut are
+  // hidden but sent, so a crawler still finds a link to every similar artist.
+  it('server-renders a link to every similar artist, all but the short list hidden, and the control', async () => {
+    const nodes = Array.from({ length: 24 }, (_, i) => graphNode(60 + i, `Neighbour ${i + 1}.`, `neighbour-${i + 1}`))
+    stubGraph(
+      reply(
+        graphBody(
+          nodes.map((node, i) => ({
+            source_id: ARTIST_ID, target_id: node.id, type: 'similar', score: 0.9 - i / 100, votes_up: 0, votes_down: 0,
+          })),
+          nodes,
+        ),
+      ),
+    )
+
+    const aside = asideOf(serverRenderArtistDetail(await renderPage()))
+
+    expect(occurrences(aside, 'href="/artists/neighbour-')).toBe(24)
+    const rows = [...new DOMParser().parseFromString(aside, 'text/html').querySelectorAll('a[href^="/artists/neighbour-"]')]
+    const inShortList = rows.filter(row => !row.closest('[hidden]'))
+    expect(inShortList).toHaveLength(10)
+    expect(inShortList.filter(row => row.closest('.max-sm\\:hidden'))).toHaveLength(5)
+    expect(aside).toContain('Show all 24 artists →')
+  })
+
   it('still renders the page, without the list, when the graph read fails', async () => {
     stubGraph(reply({}, 500))
 

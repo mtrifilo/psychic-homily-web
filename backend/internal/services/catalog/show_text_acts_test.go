@@ -844,6 +844,23 @@ func (s *ShowTextActsTestSuite) TestPartyNight_ListedOnTheShowsListAndItsVenueOn
 	assertConcerts("a marked show with an artist")
 }
 
+// A search by a text-only name finds approved shows only, as one by a title or an
+// artist does.
+func (s *ShowTextActsTestSuite) TestSearch_ATextNameFindsApprovedShowsOnly() {
+	req := s.party("Tribute Night", textAct("Tribute Band", "", 0))
+	req.IsPartyNight = false
+	show := s.create(req)
+	for status, want := range map[catalogm.ShowStatus]int{
+		catalogm.ShowStatusApproved: 1, catalogm.ShowStatusPrivate: 0,
+		catalogm.ShowStatusPending: 0, catalogm.ShowStatusRejected: 0,
+	} {
+		s.Require().NoError(s.db.Exec("UPDATE shows SET status = ? WHERE id = ?", status, show.ID).Error)
+		found, err := s.shows.SearchShows("tribute band")
+		s.Require().NoError(err)
+		s.Len(found, want, "%s", status)
+	}
+}
+
 // A concert with no artist is named by its title on a scene page, and by its
 // text-only names when it has no title.
 func (s *ShowTextActsTestSuite) TestSceneShows_NameAConcertWithNoArtist() {

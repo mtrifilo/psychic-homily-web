@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { Loader2 } from 'lucide-react'
 import { DenseTable } from '@/components/shared/DenseTable'
 import { SectionHeader } from '@/components/shared/SectionHeader'
+import { SHOW_ALL_LINK_CLASS } from '@/components/shared/showAllLink'
 import { ENTITY_LINK_CLASS } from '@/components/shared/entityLink'
 import { STACKED_OFF_LINE, stackedTableLayout } from '@/components/shared/stackedTable'
 import { getReleaseTypeLabel } from '@/features/releases/types'
@@ -11,7 +12,6 @@ import { cn } from '@/lib/utils'
 import { useLabelCatalogSummary } from '../hooks/useLabelPage'
 import { catalogYear } from '../labelPage'
 import type { LabelCatalogRelease } from '../types'
-import { SHOW_ALL_LINK_CLASS } from './showAllLink'
 
 /** Below `sm` a row is the title and year, then the artist and type. */
 const LAYOUT = stackedTableLayout('max-sm:grid-cols-[minmax(0,1fr)_auto]')

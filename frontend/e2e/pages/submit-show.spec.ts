@@ -49,6 +49,8 @@ test.describe('Submit a show', () => {
     authenticatedPage,
     cleanBetweenRetries: _cleanup,
   }) => {
+    test.slow()
+
     await authenticatedPage.goto('/shows/submit')
 
     await expect(
@@ -111,8 +113,10 @@ test.describe('Submit a show', () => {
 
     // PSY-1438: approved submissions land on the Contribute console
     // (not Library). PSY-1469: keep this assertion in sync with ShowForm.
+    // The wait covers the form's own 2 s pause and, on a cold `next dev`, the
+    // first compile of the target page. The URL changes only once that is done.
     await authenticatedPage.waitForURL(/\/contribute\/submissions/, {
-      timeout: 10_000,
+      timeout: 30_000,
     })
 
     await expect(

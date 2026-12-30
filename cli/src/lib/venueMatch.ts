@@ -35,7 +35,7 @@ export interface PossibleVenue<T> {
 
 export interface VenueMatch<T> {
   venue?: T;
-  /** The matched name is the stated one, ignoring only case, accents and punctuation. */
+  /** The matched name is the stated one, ignoring only case and outer spaces. */
   sameName: boolean;
   /** Without a match: stored venues that may still be the room. */
   possible: PossibleVenue<T>[];
@@ -47,8 +47,9 @@ export interface VenueMatch<T> {
   nameTakenBy?: T;
   /**
    * Without a match: a stored venue in a same-named city elsewhere whose name is
-   * this one in some spelling. The API's own lookup leaves the state out, so it
-   * may put a show that names the wanted venue there.
+   * this one in some spelling. An API that still looks a venue up without its
+   * state would put a show that names the wanted venue there. Can go once
+   * production compares the place too.
    */
   sameNameElsewhere?: T;
 }
@@ -62,6 +63,7 @@ function words(value: unknown): string[] {
     .replace(/([\p{Script=Latin}\p{Script=Greek}])\p{M}+/gu, "$1")
     .normalize("NFC")
     .toLowerCase()
+    .replace(/ς/g, "σ")
     .replace(/&/g, " and ")
     .replace(/['‘’ʼ`]+/gu, "")
     .replace(/(\p{L}\p{M}*)|\p{M}+/gu, "$1")
@@ -127,8 +129,16 @@ function regionsFit(a: Region, b: Region): boolean {
 }
 
 function sameRegion(a: VenuePlace, b: VenuePlace): boolean {
-  const theirs = regionsOf(b);
-  return regionsOf(a).some((x) => theirs.some((y) => regionsFit(x, y)));
+  const [text, country] = [regionName(a.state), regionName(a.country)];
+  // One text means one region, even when only one side states the country that
+  // settles it: "MI" is Milan's province beside Italy and Michigan alone.
+  if (text && text === regionName(b.state) && (!country || !regionName(b.country))) return true;
+  // "GA" is Georgia and Gabon. Beside a place that states no region only the
+  // state is meant, and a state does not fit there.
+  const [ours, theirs] = [regionsOf(a), regionsOf(b)];
+  const unplaced = (place: VenuePlace) => !regionName(place.state) && !regionName(place.country);
+  if ((unplaced(a) && theirs.some((r) => r.state)) || (unplaced(b) && ours.some((r) => r.state))) return false;
+  return ours.some((x) => theirs.some((y) => regionsFit(x, y)));
 }
 
 /** The ways a venue's name may write its state: as the row does, and as each code and name of it. */
@@ -216,7 +226,9 @@ function whyPossible(wanted: WantedVenue, stored: EntitySearchResult): string | 
   }
   const address = nameKey(words(wanted.address));
   if (address !== "" && address === nameKey(words(stored.address))) return "is at this address";
-  const [a, b] = [wanted, stored].map((v) => withoutArticle(roomWords(v.name, v)));
+  const [a, b] = [wanted, stored].map((v) =>
+    withoutArticle(roomWords(v.name, v)).map((w) => NAME_ABBREVIATIONS.get(w) ?? w),
+  );
   return contains(a, b) || similarityScore(a.join(" "), b.join(" ")) >= 0.7 ? "has a similar name in this city" : null;
 }
 
@@ -226,8 +238,9 @@ export function takesName(a: WantedVenue, b: WantedVenue): boolean {
 }
 
 /**
- * Whether the API may take one of two different rooms for the other when a show
- * names it. Slightly wider than the API's rule, which keeps the spacing of names.
+ * Whether an API that does not compare states takes one of two different rooms
+ * for the other when a show names it. Wider than what it matches, so that it is
+ * never asked.
  */
 export function isSameNameElsewhere(a: WantedVenue, b: WantedVenue): boolean {
   const key = nameKey(words(a.name));
@@ -241,9 +254,8 @@ export function placeLabel(place: VenuePlace): string {
 
 /** Decides among search results. The stated name itself wins over another spelling of it, then the oldest row. */
 export function matchVenue<T extends EntitySearchResult>(wanted: WantedVenue, stored: T[]): VenueMatch<T> {
-  const plain = plainName(wanted.name);
   const spelled = nameKey(words(wanted.name));
-  const rank = (v: T): number => (plainName(v.name) === plain ? 0 : nameKey(words(v.name)) === spelled ? 1 : 2);
+  const rank = (v: T): number => (sameText(v.name, wanted.name) ? 0 : nameKey(words(v.name)) === spelled ? 1 : 2);
   const venue = stored
     .filter((v) => sameRoom(wanted, v))
     .sort((a, b) => rank(a) - rank(b) || a.id - b.id)[0];
