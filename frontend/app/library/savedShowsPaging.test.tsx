@@ -42,8 +42,8 @@ type TimeFilter = 'upcoming' | 'past'
 let saved: Record<TimeFilter, number[]>
 let answerPage: (offset: number) => Promise<unknown> | undefined
 
-const range = (count: number, from = 1) =>
-  Array.from({ length: count }, (_, index) => index + from)
+const range = (count: number) =>
+  Array.from({ length: count }, (_, index) => index + 1)
 
 function savedShow(id: number) {
   return {
@@ -136,6 +136,19 @@ describe('Library saved shows, a page at a time', () => {
     expect(upcoming().getByText('Showing 4 of 137')).toBeTruthy()
 
     await loadMoreTo(50)
+    expect(listRequests()).toHaveLength(2)
+  })
+
+  it('reopens on the loaded rows after an unsave, without a request', async () => {
+    await renderLibrary()
+    await loadMoreTo(50)
+    fireEvent.click(
+      upcoming().getAllByRole('button', { name: 'Remove from saved shows' })[0]
+    )
+    await waitFor(() => expect(rowCount()).toBe(49))
+    fireEvent.click(button('Show fewer'))
+    await waitFor(() => expect(button('Load more').disabled).toBe(false))
+    await loadMoreTo(49)
     expect(listRequests()).toHaveLength(2)
   })
 

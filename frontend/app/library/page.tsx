@@ -31,6 +31,7 @@ import { formatRelativeTime } from '@/lib/formatRelativeTime'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsTrigger } from '@/components/ui/tabs'
 import { BracketLink, ReleaseSaveButton } from '@/components/shared'
+import { focusListRow } from '@/components/shared/focusListRow'
 import { ScrollingTabsList } from '@/components/shared/ScrollingTabsList'
 import { FollowAlertsMenu } from '@/components/shared/FollowAlertsMenu'
 import { LibraryAlertsBar } from '@/components/shared/LibraryAlertsBar'
@@ -51,6 +52,7 @@ import {
 } from '@/features/library'
 import { SavedShowRow } from '@/features/shows/components/SavedShowRow'
 import { unsaveShowMutationKey } from '@/features/shows/hooks/useSavedShows'
+import { uniqueById } from '@/lib/pagedList'
 import { cn } from '@/lib/utils'
 
 // ---------------------------------------------------------------------------
@@ -135,10 +137,7 @@ function SavedShowsSection({
   view,
   onViewChange,
   showHeaderControls,
-  hasNextPage,
-  isFetchingNextPage,
-  isFetchNextPageError,
-  onLoadNextPage,
+  query,
   onRemove,
   removingShowId,
   isRemovalPending,
@@ -151,15 +150,19 @@ function SavedShowsSection({
   onViewChange: (view: LibraryView) => void
   /** The view toggle and the calendar link, which govern the whole tab. */
   showHeaderControls: boolean
-  hasNextPage: boolean
-  isFetchingNextPage: boolean
-  isFetchNextPageError: boolean
-  /** Fetches one more page; resolves to whether it arrived. */
-  onLoadNextPage: () => Promise<boolean>
+  /** The bucket's query, for its next page. */
+  query: Pick<
+    ReturnType<typeof useInfiniteSavedShows>,
+    | 'hasNextPage'
+    | 'isFetchingNextPage'
+    | 'isFetchNextPageError'
+    | 'fetchNextPage'
+  >
   onRemove: (showId: number) => void
   removingShowId?: number
   isRemovalPending: boolean
 }) {
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError } = query
   const [rowLimit, setRowLimit] = useState(SAVED_SHOWS_COLLAPSED_COUNT)
   const wallMode = view === 'wall'
   const visibleShows = shows.slice(0, rowLimit)
@@ -191,10 +194,9 @@ function SavedShowsSection({
     ) {
       return
     }
-    sectionRef.current
-      ?.querySelectorAll('article')
-      [firstNew]?.querySelector<HTMLElement>('a[href]')
-      ?.focus({ preventScroll: true })
+    // The rows and the wall's tiles are both articles, siblings in one list.
+    const list = sectionRef.current?.querySelector('article')?.parentElement
+    focusListRow(list ?? null, firstNew)
   }, [visibleShows.length])
 
   const loadMore = async () => {
@@ -204,9 +206,13 @@ function SavedShowsSection({
         ? SAVED_SHOWS_PAGE_SIZE
         : rowLimit + SAVED_SHOWS_PAGE_SIZE
     rowsBeforeLoad.current = visibleShows.length
-    if (shows.length < nextLimit && hasNextPage && !(await onLoadNextPage())) {
-      rowsBeforeLoad.current = null
-      return
+    const allLoadedShown = visibleShows.length === shows.length
+    if (allLoadedShown) {
+      const result = await query.fetchNextPage()
+      if (result.isFetchNextPageError) {
+        rowsBeforeLoad.current = null
+        return
+      }
     }
     setRowLimit(nextLimit)
   }
@@ -322,20 +328,6 @@ function SavedShowsSection({
   )
 }
 
-/**
- * The rows of every loaded page, each show once: the list can move between two
- * requests (a date passes, a save in another tab), so a later page can repeat
- * a row.
- */
-function loadedSavedShows(
-  pages: { shows: SavedShowResponse[] }[] = []
-): SavedShowResponse[] {
-  const byId = new Map(
-    pages.flatMap(page => page.shows).map(show => [show.id, show])
-  )
-  return [...byId.values()]
-}
-
 function ShowsTab({ currentUserId }: { currentUserId?: string }) {
   const { view, setView } = useLibraryView()
   const upcoming = useInfiniteSavedShows(
@@ -357,8 +349,12 @@ function ShowsTab({ currentUserId }: { currentUserId?: string }) {
     userId: currentUserId,
   })
 
-  const upcomingShows = loadedSavedShows(upcoming.data?.pages)
-  const pastShows = loadedSavedShows(past.data?.pages)
+  // Each show once: the list can move between two requests (a date passes, a
+  // save in another tab), so a later page can repeat a row.
+  const upcomingShows = uniqueById(
+    upcoming.data?.pages.map(page => page.shows) ?? []
+  )
+  const pastShows = uniqueById(past.data?.pages.map(page => page.shows) ?? [])
   const upcomingTotal = upcoming.data?.pages.at(-1)?.total ?? 0
   const pastTotal = past.data?.pages.at(-1)?.total ?? 0
   const isInitialLoading =
@@ -378,10 +374,6 @@ function ShowsTab({ currentUserId }: { currentUserId?: string }) {
   const isSavedShowActionPending =
     isUnsavePending || upcoming.isFetching || past.isFetching
 
-  const loadNextPage = async (
-    query: typeof upcoming | typeof past
-  ): Promise<boolean> => !(await query.fetchNextPage()).isFetchNextPageError
-
   return (
     <div className="space-y-7">
       {hasShowBuckets ? (
@@ -393,10 +385,7 @@ function ShowsTab({ currentUserId }: { currentUserId?: string }) {
           view={view}
           onViewChange={setView}
           showHeaderControls
-          hasNextPage={upcoming.hasNextPage}
-          isFetchingNextPage={upcoming.isFetchingNextPage}
-          isFetchNextPageError={upcoming.isFetchNextPageError}
-          onLoadNextPage={() => loadNextPage(upcoming)}
+          query={upcoming}
           onRemove={unsaveShow.mutate}
           removingShowId={
             unsaveShow.isPending ? unsaveShow.variables : undefined
@@ -434,10 +423,7 @@ function ShowsTab({ currentUserId }: { currentUserId?: string }) {
           view={view}
           onViewChange={setView}
           showHeaderControls={false}
-          hasNextPage={past.hasNextPage}
-          isFetchingNextPage={past.isFetchingNextPage}
-          isFetchNextPageError={past.isFetchNextPageError}
-          onLoadNextPage={() => loadNextPage(past)}
+          query={past}
           onRemove={unsaveShow.mutate}
           removingShowId={
             unsaveShow.isPending ? unsaveShow.variables : undefined
