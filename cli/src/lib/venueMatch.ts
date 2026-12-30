@@ -48,7 +48,7 @@ export interface VenueMatch<T> {
   /**
    * Without a match: a stored venue in a same-named city elsewhere whose name is
    * this one in some spelling. The API's own lookup leaves the state out, so it
-   * would put a show that names the wanted venue there.
+   * may put a show that names the wanted venue there.
    */
   sameNameElsewhere?: T;
 }
@@ -104,10 +104,11 @@ const nationAsCountry = ({ country, state }: Reading): Region => (country === UK
 function regionsOf(place: VenuePlace): Region[] {
   const text = regionName(place.state);
   const country = regionName(place.country);
-  // A country that is not recognised is still a different one from any other.
-  const countries = (COUNTRY_READINGS.get(country) ?? STATE_READINGS.get(country) ?? (country ? [{ country }] : [])).map((r) => r.country);
   const stated: Region[] = [...(STATE_READINGS.get(text) ?? []), ...(COUNTRY_READINGS.get(text) ?? [])].map(nationAsCountry);
   const regions = stated.length > 0 ? stated : [text && text !== regionName(place.city) ? { other: text } : {}];
+  const countries = (COUNTRY_READINGS.get(country) ?? STATE_READINGS.get(country) ?? []).map((r) => r.country);
+  // A country that is not recognised is still a different one from any other, unless the state already settles it.
+  if (countries.length === 0 && country && stated.length === 0) countries.push(country);
   if (countries.length === 0) return regions;
   const settled = regions.filter((r) => !r.country || countries.includes(r.country));
   return (settled.length > 0 ? settled : [{}]).map((r) => ({ ...r, country: countries[0] }));
@@ -208,7 +209,7 @@ function contains(a: string[], b: string[]): boolean {
 }
 
 function whyPossible(wanted: WantedVenue, stored: EntitySearchResult): string | null {
-  const place = [stored.city, stored.state].filter(Boolean).join(", ");
+  const place = placeLabel(stored);
   if (!samePlace(wanted, stored)) {
     const near = placeKey(wanted.city) === placeKey(stored.city) || sameRegion(wanted, stored);
     return near && roomKey(wanted.name, wanted) === roomKey(stored.name, stored) ? `has this name in ${place}` : null;
@@ -224,9 +225,18 @@ export function takesName(a: WantedVenue, b: WantedVenue): boolean {
   return !sameRoom(a, b) && sameText(a.name, b.name) && sameText(a.city, b.city);
 }
 
-/** Whether the API would take one of two different rooms for the other when a show names it. */
+/**
+ * Whether the API may take one of two different rooms for the other when a show
+ * names it. Slightly wider than the API's rule, which keeps the spacing of names.
+ */
 export function isSameNameElsewhere(a: WantedVenue, b: WantedVenue): boolean {
-  return !sameRoom(a, b) && sameText(a.city, b.city) && nameKey(words(a.name)) === nameKey(words(b.name));
+  const key = nameKey(words(a.name));
+  return key !== "" && !sameRoom(a, b) && sameText(a.city, b.city) && key === nameKey(words(b.name));
+}
+
+/** A venue's place for a message: its country stands in for a state it does not have. */
+export function placeLabel(place: VenuePlace): string {
+  return [place.city, place.state || place.country].filter(Boolean).join(", ");
 }
 
 /** Decides among search results. The stated name itself wins over another spelling of it, then the oldest row. */
@@ -253,9 +263,8 @@ export function matchVenue<T extends EntitySearchResult>(wanted: WantedVenue, st
 
 /** Why a venue whose name is taken cannot be created, for the item's error. */
 export function nameTakenError(venue: EntitySearchResult): string {
-  const place = [venue.city, venue.state || venue.country].filter(Boolean).join(", ");
   return printable(
-    `"${venue.name}" is stored in ${place} (ID ${venue.id}). If that is the venue, state its place as stored; ` +
+    `"${venue.name}" is stored in ${placeLabel(venue)} (ID ${venue.id}). If that is the venue, state its place as stored; ` +
       "if not, it cannot be created, because the catalogue holds one venue per name and city name, whatever the state",
   );
 }

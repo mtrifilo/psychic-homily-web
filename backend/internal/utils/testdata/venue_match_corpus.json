@@ -25,6 +25,7 @@
     {"why": "a country field that is a state's code too", "a": {"name": "Barby", "city": "Tel Aviv", "state": "", "country": "IL"}, "b": {"name": "Barby", "city": "Tel Aviv", "state": "Israel"}},
     {"why": "a name of symbols only", "a": {"name": "!!!", "city": "Berlin", "state": "Germany"}, "b": {"name": "!!!", "city": "Berlin", "state": ""}},
     {"why": "a district and an unstated region", "a": {"name": "The Cluny", "city": "Newcastle", "state": "Tyne and Wear", "country": "England"}, "b": {"name": "The Cluny", "city": "Newcastle", "state": ""}},
+    {"why": "a state with a country spelled in an unknown way", "a": {"name": "Mohawk", "city": "Austin", "state": "TX", "country": "The United States"}, "b": {"name": "Mohawk", "city": "Austin", "state": "TX"}},
     {"why": "a country and its code", "a": {"name": "Berghain", "city": "Berlin", "state": "DE"}, "b": {"name": "Berghain", "city": "Berlin", "state": "Germany"}},
     {"why": "a city stored as its own state", "a": {"name": "Lido", "city": "Berlin", "state": "Berlin"}, "b": {"name": "Lido", "city": "Berlin", "state": "Germany"}},
     {"why": "an empty state and its country", "a": {"name": "Village Underground", "city": "London", "state": "", "country": "England"}, "b": {"name": "Village Underground", "city": "London", "state": "England"}},

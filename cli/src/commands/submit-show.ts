@@ -1,6 +1,6 @@
 import { APIClient, APIError } from "../lib/api";
 import { lookup, lookupFailure } from "../lib/lookup";
-import { findVenue, isSameNameElsewhere, nameTakenError, possibleVenueNotes, samePlace, sameRoom, type WantedVenue } from "../lib/venueMatch";
+import { findVenue, isSameNameElsewhere, nameTakenError, placeLabel, possibleVenueNotes, samePlace, sameRoom, takesName, type WantedVenue } from "../lib/venueMatch";
 import type { EnvironmentConfig } from "../lib/types";
 import { validateShow } from "../lib/schemas";
 import { searchArtistsByName, similarityScore, checkShowDuplicate, compareFields } from "../lib/duplicates";
@@ -400,7 +400,7 @@ export async function resolveVenues(
         address: venue.address,
         ...(possible.length > 0 ? { possible: possibleVenueNotes(possible) } : {}),
         ...(nameTakenBy ? { refused: nameTakenError(nameTakenBy) } : {}),
-        ...(sameNameElsewhere ? { elsewhere: possibleVenueNotes([{ venue: sameNameElsewhere, why: "is in a same-named city" }])[0] } : {}),
+        ...(sameNameElsewhere ? { elsewhere: `"${quoteLineValue(sameNameElsewhere.name)}" (ID ${sameNameElsewhere.id}) in ${quoteLineValue(placeLabel(sameNameElsewhere))}` } : {}),
         status: "new",
       });
     }
@@ -782,19 +782,22 @@ function refuseUncreatableVenues(plans: ShowPlan[], planned: PlannedVenue[]): vo
   const created: WantedVenue[] = [...planned];
   const refusal = (venue: ResolvedVenue): string | undefined => {
     if (venue.status !== "new") return undefined;
-    if (venue.refused) return `: ${venue.refused}`;
     if (planned.some((p) => sameRoom(p, venue))) return undefined;
+    if (venue.refused) return `: ${venue.refused}`;
     const asItem = "Add it as a venue item, before the show or in the same batch file";
     const name = quoteLineValue(venue.name);
     if (!venue.state) {
       return `.state: "${name}" is not in the catalogue, and a show cannot create a venue with an empty state. ${asItem}, with its country`;
     }
-    const rival = created.find((c) => isSameNameElsewhere(c, venue));
-    if (venue.elsewhere || rival) {
-      const other = venue.elsewhere ?? `this run creates "${quoteLineValue(rival!.name)}" in ${quoteLineValue(`${rival!.city}, ${rival!.state}`)}`;
-      return `: a show cannot create "${name}", because the API would take it for another venue: ${other}. If it is another room, ${asItem.toLowerCase()}`;
+    const inRun = (rival: WantedVenue) => `"${quoteLineValue(rival.name)}" in ${quoteLineValue(placeLabel(rival))}, which this run creates`;
+    const taker = created.find((c) => takesName(c, venue));
+    if (taker) {
+      return `: "${name}" cannot be created beside ${inRun(taker)}: the catalogue holds one venue per name and city name, whatever the state`;
     }
-    return undefined;
+    const rival = created.find((c) => isSameNameElsewhere(c, venue));
+    const other = venue.elsewhere ?? (rival && inRun(rival));
+    if (!other) return undefined;
+    return `: a show cannot create "${name}", because the API may take it for ${other}. If it is that room, state its name and place; if not, ${asItem[0].toLowerCase()}${asItem.slice(1)}`;
   };
   for (const plan of plans) {
     if (!plan.valid) continue;
@@ -852,11 +855,11 @@ export async function submitShows(
     }
   }
 
-  refuseUncreatableVenues(plans, options.plannedVenues ?? []);
-
   // 2a. The far-future bound refuses here, in the plan, before any write; the
   // ticket URL check only flags.
   applyEventDateBound(plans, options);
+  // After it, since a show refused for its date creates no venue.
+  refuseUncreatableVenues(plans, options.plannedVenues ?? []);
   await flagTicketURLReuse(client, plans);
 
   // 2b. Resolve tags for all shows

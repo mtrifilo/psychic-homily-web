@@ -191,7 +191,7 @@ export async function submitVenues(
       const rival = plans.find((p) => p.dupResult.action === "create" && takesName(p.venue as unknown as VenueInput, wanted));
       const refusal =
         dupResult.refused ??
-        (rival ? `the catalogue holds one venue per name and city name, whatever the state, and venue ${rival.index + 1} takes this one` : undefined) ??
+        (rival && dupResult.action === "create" ? `the catalogue holds one venue per name and city name, whatever the state, and venue ${rival.index + 1} takes this one` : undefined) ??
         (twin && dupResult.action === "create" ? printable(`it is the same room as venue ${twin.index + 1}, "${twin.venue.name}"`) : undefined);
       if (refusal) {
         display.error(`Venue ${index + 1}: ${refusal}`);

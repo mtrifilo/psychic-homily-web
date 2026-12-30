@@ -3,7 +3,7 @@ import type { EnvironmentConfig } from "../lib/types";
 import * as display from "../lib/display";
 import { printable } from "../lib/radio";
 import { lookup, lookupFailure, once } from "../lib/lookup";
-import { findVenue, listedVenue, possibleVenueNotes, sameRoom, type VenueMatch, type WantedVenue } from "../lib/venueMatch";
+import { findVenue, listedVenue, placeLabel, possibleVenueNotes, sameRoom, type VenueMatch, type WantedVenue } from "../lib/venueMatch";
 import { green, yellow, gray, dim, cyan } from "../lib/ansi";
 import { validateFestival } from "../lib/schemas";
 import {
@@ -294,9 +294,8 @@ type VenueFinder = (venue: WantedVenue) => Promise<VenueMatch<EntitySearchResult
 /** Says, before anything is written, that a venue will not be linked and what to state instead. */
 function warnUnlinkedVenue(venue: WantedVenue, { venue: stored, possible }: VenueMatch<EntitySearchResult>): void {
   if (stored) return;
-  const place = [venue.city, venue.state || venue.country].filter(Boolean).join(", ");
   const reason = venue.city
-    ? `no stored venue matches it in ${place}. If the place is wrong or has no state, give the venue its own city and state`
+    ? `no stored venue matches it in ${placeLabel(venue)}. If the place is wrong or has no state, give the venue its own city and state`
     : "neither it nor the festival states a city";
   display.warn(printable(`  Venue "${venue.name}" will not be linked: ${reason}`));
   for (const note of possibleVenueNotes(possible)) display.warn(`  Possible twin: ${note}`);

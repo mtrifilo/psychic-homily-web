@@ -229,10 +229,18 @@ describe("a name stored in a same-named city elsewhere", () => {
   test("under another spelling, only a venue item can create the room", async () => {
     const the = { ...maine, name: "The Crystal Ballroom" };
     expect(await submitShows(new APIClient(ENV), JSON.stringify(showAt(the)), true)).toMatchObject({ created: 0, failed: 1 });
-    expect(stderr).toContain("the API would take it for another venue");
+    expect(stderr).toContain('the API may take it for "Crystal Ballroom" (ID 7) in Portland, OR');
     expect(writes).toEqual([]);
     const batch = [{ entity_type: "venue", ...the }, { entity_type: "show", ...showAt(the) }] as Parameters<typeof processBatch>[0];
     expect(await processBatch(batch, ENV, false)).toMatchObject({ totalCreated: 2, totalErrors: 0 });
+  });
+
+  test("does not stop an update of the stored room, whichever item comes first", async () => {
+    catalogue = [stored({ ...maine, name: "The Crystal Ballroom" }, 5)];
+    const items = [{ ...maine, state: "OR" }, { ...maine, website: "https://room.example" }];
+    for (const order of [items, [...items].reverse()]) {
+      expect(await submitVenues(new APIClient(ENV), order, false)).toMatchObject({ creates: 1, updates: 1, errors: 0 });
+    }
   });
 
   test("is an error between two new venues of one run too", async () => {
@@ -240,6 +248,10 @@ describe("a name stored in a same-named city elsewhere", () => {
     const oregon = { ...maine, state: "OR" };
     const shows = JSON.stringify([showAt(oregon), { ...showAt(maine), event_date: "2027-03-07" }]);
     expect(await submitShows(new APIClient(ENV), shows, false)).toMatchObject({ created: 1, failed: 1 });
+    expect(stderr).toContain('"Crystal Ballroom" cannot be created beside "Crystal Ballroom" in Portland, OR, which this run creates');
+    const respelled = JSON.stringify([showAt(oregon), { ...showAt({ ...maine, name: "The Crystal Ballroom" }), event_date: "2027-03-07" }]);
+    expect(await submitShows(new APIClient(ENV), respelled, false)).toMatchObject({ created: 1, failed: 1 });
+    expect(stderr).toContain('the API may take it for "Crystal Ballroom" in Portland, OR, which this run creates');
     expect(await submitVenues(new APIClient(ENV), [oregon, maine], false)).toMatchObject({ creates: 1, errors: 1 });
   });
 });
