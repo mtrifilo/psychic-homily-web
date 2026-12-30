@@ -49,6 +49,7 @@ export function StationShowsDirectory({
   const { data, isLoading } = useRadioShows(stationId, { sort: 'latest' })
 
   const shows = data?.shows ?? []
+  const opensInSteps = shows.length > COLLAPSED_ROW_COUNT
   const visible = shows.slice(0, rowLimit)
   const nextCount = Math.min(ROWS_PER_STEP, shows.length - visible.length)
   // lifecycle_state, NOT the legacy is_active flag: is_active stays true for
@@ -129,7 +130,7 @@ export function StationShowsDirectory({
 
           <div className="mt-2 flex flex-col gap-0.5 sm:flex-row sm:flex-wrap sm:items-baseline sm:gap-x-2">
             <p className="font-data text-xs text-muted-foreground">
-              {shows.length > COLLAPSED_ROW_COUNT && (
+              {opensInSteps && (
                 <>
                   <span className="max-sm:block">
                     {nextCount > 0 && `Showing ${formatCount(visible.length)} of `}
@@ -138,12 +139,10 @@ export function StationShowsDirectory({
                   <span className="max-sm:hidden"> · </span>
                 </>
               )}
-              <span>
-                {formatCount(activeCount)} active
-                {archivedCount > 0 && ` · ${formatCount(archivedCount)} inactive`}
-              </span>
+              {formatCount(activeCount)} active
+              {archivedCount > 0 && ` · ${formatCount(archivedCount)} inactive`}
             </p>
-            {shows.length > COLLAPSED_ROW_COUNT && (
+            {opensInSteps && (
               <div className="flex gap-5 sm:gap-2">
                 {nextCount > 0 && (
                   <BracketLink
