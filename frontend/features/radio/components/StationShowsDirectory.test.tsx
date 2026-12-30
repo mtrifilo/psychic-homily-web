@@ -134,22 +134,67 @@ describe('StationShowsDirectory', () => {
     expect(rows.find(r => within(r).queryByText('Toggled'))).not.toHaveClass('opacity-60')
   })
 
-  it('collapses to 10 rows and expands in place via View all', () => {
-    const shows = Array.from({ length: 14 }, (_, i) =>
-      makeShow({ id: i + 1, name: `Show ${i + 1}`, slug: `show-${i + 1}` })
-    )
-    setShows(shows)
-    render(<StationShowsDirectory stationId={1} stationSlug="wfmu" />)
+  describe('opening the list in steps', () => {
+    const region = () => screen.getByRole('region', { name: 'Shows' })
+    const showLinks = () => within(region()).getAllByRole('link')
+    const button = (name: string) => screen.getByRole('button', { name })
+    const buttonNames = () =>
+      screen.queryAllByRole('button').map(b => b.getAttribute('aria-label'))
 
-    expect(screen.getAllByRole('row')).toHaveLength(11) // header + 10
-    expect(screen.queryByText('Show 11')).not.toBeInTheDocument()
+    function renderShows(count: number) {
+      setShows(
+        Array.from({ length: count }, (_, i) =>
+          makeShow({ id: i + 1, name: `Show ${i + 1}`, slug: `show-${i + 1}` })
+        )
+      )
+      render(<StationShowsDirectory stationId={1} stationSlug="wfmu" />)
+    }
 
-    fireEvent.click(screen.getByRole('button', { name: 'View all 14' }))
-    expect(screen.getAllByRole('row')).toHaveLength(15)
-    expect(screen.getByText('Show 14')).toBeInTheDocument()
+    it('adds 50 rows a step, names what is left, then drops "Showing"', () => {
+      renderShows(88)
+      expect(showLinks()).toHaveLength(10)
+      expect(region()).toHaveTextContent('Showing 10 of 88 shows · 88 active')
+      expect(buttonNames()).toEqual(['Show next 50 →'])
 
-    fireEvent.click(screen.getByRole('button', { name: 'Show fewer' }))
-    expect(screen.getAllByRole('row')).toHaveLength(11)
+      fireEvent.click(button('Show next 50 →'))
+      expect(showLinks()).toHaveLength(60)
+      expect(region()).toHaveTextContent('Showing 60 of 88 shows · 88 active')
+      expect(buttonNames()).toEqual(['Show next 28 →', 'Show fewer'])
+
+      fireEvent.click(button('Show next 28 →'))
+      expect(showLinks()).toHaveLength(88)
+      expect(region()).toHaveTextContent('88 shows · 88 active')
+      expect(region()).not.toHaveTextContent('Showing')
+      expect(buttonNames()).toEqual(['Show fewer'])
+    })
+
+    it('returns to 10 rows from any step', () => {
+      renderShows(130)
+      fireEvent.click(button('Show next 50 →'))
+      fireEvent.click(button('Show next 50 →'))
+      expect(showLinks()).toHaveLength(110)
+
+      fireEvent.click(button('Show fewer'))
+      expect(showLinks()).toHaveLength(10)
+      expect(buttonNames()).toEqual(['Show next 50 →'])
+    })
+
+    it('moves focus to the first new row, and back to "Show next" on close', () => {
+      renderShows(14)
+      fireEvent.click(button('Show next 4 →'))
+      expect(screen.getByRole('link', { name: 'Show 11' })).toHaveFocus()
+
+      fireEvent.click(button('Show fewer'))
+      expect(button('Show next 4 →')).toHaveFocus()
+    })
+
+    it('has no control and no count line at 10 shows', () => {
+      renderShows(10)
+      expect(showLinks()).toHaveLength(10)
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      expect(region()).not.toHaveTextContent('10 shows')
+      expect(screen.getByText('10 active')).toBeInTheDocument()
+    })
   })
 
   it('renders the empty state when a station has no shows', () => {
