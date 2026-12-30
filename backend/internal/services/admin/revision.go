@@ -17,6 +17,7 @@ import (
 	"psychic-homily-backend/internal/logger"
 	adminm "psychic-homily-backend/internal/models/admin"
 	catalogm "psychic-homily-backend/internal/models/catalog"
+	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/services/shared/revisiondiff"
@@ -581,29 +582,67 @@ func pairCancellationSource(tx *gorm.DB, festivalID uint, updates map[string]int
 // back to blank.
 const untitledShowReason = "the show has no artist, and a show with no artist needs a title"
 
-// fitShowRollback fits a show rollback to two rules of its table's writers. An
+// repeatedNightReason is the sentence for a title or a date that would list one
+// night twice.
+const repeatedNightReason = "another show with this title is already listed at this venue on this date"
+
+// fitShowRollback fits a show rollback to the rules of its table's writers. An
 // absent kind of night is NULL, never "", which the column refuses. A show with
-// no artist keeps its title: the bill is not in revision history, so a revision
-// that took the artists off beside giving the title cannot put them back.
+// no artist keeps its title, since the bill is not in revision history: a
+// revision that took the artists off beside giving the title cannot put them
+// back. Nor does it go back to a night that was listed again since.
 //
 // tx must hold the show's row lock.
 func fitShowRollback(tx *gorm.DB, showID uint, updates map[string]interface{}, refusals map[string]string) error {
 	if kind, restored := updates["night_kind"].(string); restored {
 		updates["night_kind"] = utils.NilIfBlank(kind)
 	}
-	title, restored := updates["title"].(string)
-	if !restored || strings.TrimSpace(title) != "" {
+	title, titled := updates["title"].(string)
+	date, dated := updates["event_date"].(string)
+	if !titled && !dated {
 		return nil
 	}
 	var artists int64
 	if err := tx.Model(&catalogm.ShowArtist{}).Where("show_id = ?", showID).Count(&artists).Error; err != nil {
 		return fmt.Errorf("failed to count the show's artists: %w", err)
 	}
-	if artists == 0 {
-		delete(updates, "title")
-		refusals["title"] = untitledShowReason
+	if artists > 0 {
+		return nil
 	}
-	return nil
+	refuse := func(field, reason string) {
+		if _, restored := updates[field]; restored {
+			delete(updates, field)
+			refusals[field] = reason
+		}
+	}
+	var show catalogm.Show
+	if err := tx.First(&show, showID).Error; err != nil {
+		return fmt.Errorf("failed to read the show: %w", err)
+	}
+	if titled {
+		if strings.TrimSpace(title) == "" {
+			refuse("title", untitledShowReason)
+		} else {
+			show.Title = title
+		}
+	}
+	if dated {
+		eventDate, err := time.Parse(time.RFC3339, date)
+		if err != nil {
+			return fmt.Errorf("failed to read the recorded event date: %w", err)
+		}
+		show.EventDate = eventDate
+	}
+	if strings.TrimSpace(show.Title) == "" {
+		return nil
+	}
+	err := catalog.CheckDuplicateTitleAtVenues(tx, &show)
+	if _, repeated := apperrors.AsShowDuplicate(err); repeated {
+		refuse("title", repeatedNightReason)
+		refuse("event_date", repeatedNightReason)
+		return nil
+	}
+	return err
 }
 
 // changedSinceReason is the sentence an admin reads beside a field the entity no

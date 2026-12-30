@@ -287,6 +287,9 @@ func (h *AdminShowHandler) ApproveShowHandler(ctx context.Context, req *ApproveS
 			"error", err.Error(),
 			"request_id", requestID,
 		)
+		if dupErr, ok := apperrors.AsShowDuplicate(err); ok {
+			return nil, shared.ShowDuplicateHTTPError(dupErr, dupErr.ShowID)
+		}
 		return nil, huma.Error422UnprocessableEntity(
 			fmt.Sprintf("Failed to approve show (request_id: %s)", requestID),
 		)

@@ -18,6 +18,7 @@ import (
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/testutil"
+	"psychic-homily-backend/internal/utils"
 )
 
 // Shows whose bill holds text-only names, or nobody: what a save accepts, what
@@ -273,16 +274,85 @@ func (s *ShowTextActsTestSuite) TestDuplicate_AHiddenShowDoesNotCount() {
 	setStatus(catalogm.ShowStatusRejected)
 	listed := s.create(s.party("Emo Night"))
 
-	setStatus(catalogm.ShowStatusPrivate)
-	_, err := s.shows.PublishShow(hidden.ID, 0, true)
-	refusal, ok := apperrors.AsShowDuplicate(err)
-	s.Require().True(ok, "%v", err)
-	s.Equal(listed.ID, refusal.ShowID)
+	publish := func() (*contracts.ShowResponse, error) { return s.shows.PublishShow(hidden.ID, 0, true) }
+	approve := func() (*contracts.ShowResponse, error) { return s.shows.ApproveShow(hidden.ID, false) }
+	for status, goPublic := range map[catalogm.ShowStatus]func() (*contracts.ShowResponse, error){
+		catalogm.ShowStatusPrivate: publish, catalogm.ShowStatusRejected: approve,
+	} {
+		s.Require().NoError(s.db.Exec("UPDATE shows SET title = 'Emo Night' WHERE id = ?", hidden.ID).Error)
+		setStatus(status)
+		_, err := goPublic()
+		refusal, ok := apperrors.AsShowDuplicate(err)
+		s.Require().True(ok, "%s: %v", status, err)
+		s.Equal(listed.ID, refusal.ShowID)
 
-	s.Require().NoError(s.db.Exec("UPDATE shows SET title = 'Goth Night' WHERE id = ?", hidden.ID).Error)
-	published, err := s.shows.PublishShow(hidden.ID, 0, true)
+		s.Require().NoError(s.db.Exec("UPDATE shows SET title = 'Goth Night' WHERE id = ?", hidden.ID).Error)
+		public, err := goPublic()
+		s.Require().NoError(err)
+		s.Equal(string(catalogm.ShowStatusApproved), public.Status)
+	}
+}
+
+// A person's own private copy does count, so sending one form twice stores one
+// show.
+func (s *ShowTextActsTestSuite) TestDuplicate_OwnPrivateShowCounts() {
+	users := make([]uint, 2)
+	for i := range users {
+		email := fmt.Sprintf("owner-%d@test.com", i)
+		user := authm.User{Email: &email, IsActive: true, EmailVerified: true}
+		s.Require().NoError(s.db.Create(&user).Error)
+		users[i] = user.ID
+	}
+	private := func(user uint) error {
+		req := s.party("Emo Night")
+		req.SubmittedByUserID, req.IsPrivate = &user, true
+		_, err := s.shows.CreateShow(req)
+		return err
+	}
+	s.Require().NoError(private(users[0]))
+	_, repeated := apperrors.AsShowDuplicate(private(users[0]))
+	s.True(repeated)
+	s.NoError(private(users[1]))
+}
+
+// The first artist is not first on a bill a text-only name opens, so no headliner
+// is read from its place.
+func (s *ShowTextActsTestSuite) TestBillRole_NoHeadlinerUnderATextAct() {
+	role := func(resp *contracts.ShowResponse) string {
+		s.Require().Len(resp.Artists, 1)
+		return resp.Artists[0].SetType
+	}
+	band := []contracts.CreateShowArtist{{Name: "Band A"}}
+	req := s.party("Mixed Bill", textAct("DJ Example", "", 0))
+	req.Artists = band
+	show := s.create(req)
+	s.Equal(contracts.SetTypeDefault, role(show))
+
+	save := func(acts *[]contracts.CreateShowTextAct) *contracts.ShowResponse {
+		resp, _, err := s.shows.UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{TextActs: acts}, nil, band, true)
+		s.Require().NoError(err)
+		return resp
+	}
+	s.Equal(contracts.SetTypeDefault, role(save(nil)), "the stored text act still opens the bill")
+	s.Equal(contracts.SetTypeHeadliner, role(save(&[]contracts.CreateShowTextAct{textAct("DJ Example", "", 1)})))
+	s.Equal(contracts.SetTypeDefault, role(save(&[]contracts.CreateShowTextAct{textAct("DJ Example", "", 0)})))
+	band[0].SetType = utils.NilIfEmpty(contracts.SetTypeHeadliner)
+	s.Equal(contracts.SetTypeHeadliner, role(save(nil)), "a stated role stands")
+}
+
+func (s *ShowTextActsTestSuite) TestMergeArtists_TheArtistReplacesItsTextName() {
+	req := s.party("Mixed Bill", textAct("Band Two", "", 1), textAct("DJ Example", "", 2))
+	req.Artists = []contracts.CreateShowArtist{{Name: "Band 2"}}
+	show := s.create(req)
+	canonical := catalogm.Artist{Name: "band two"}
+	s.Require().NoError(s.db.Create(&canonical).Error)
+
+	_, err := NewArtistService(s.db).MergeArtists(canonical.ID, show.Artists[0].ID)
 	s.Require().NoError(err)
-	s.Equal(string(catalogm.ShowStatusApproved), published.Status)
+	merged, err := s.shows.GetShow(show.ID)
+	s.Require().NoError(err)
+	s.Equal(canonical.ID, merged.Artists[0].ID)
+	s.Equal([]contracts.ShowTextActResponse{billedText("DJ Example", "", 1)}, merged.TextActs)
 }
 
 func (s *ShowTextActsTestSuite) TestUpdate_TextActsChangeOnlyWhenNamed() {

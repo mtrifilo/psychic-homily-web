@@ -183,13 +183,17 @@ func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse) {
 	}
 
 	venues := buildVenueList(show.Venues)
-	artists := buildArtistList(show.Artists, show.TextActs)
+	artists := buildArtistList(show.Artists)
+	textActs := buildTextActList(show.TextActs)
 
 	fields := []DiscordEmbedField{
 		{Name: "Show ID", Value: fmt.Sprintf("%d", show.ID), Inline: true},
 		{Name: "Status", Value: show.Status, Inline: true},
 		{Name: "Venue(s)", Value: venues, Inline: false},
-		{Name: "Artist(s)", Value: truncateRunes(artists, discordFieldMaxRunes), Inline: false},
+		{Name: "Artist(s)", Value: artists, Inline: false},
+	}
+	if textActs != "" {
+		fields = append(fields, DiscordEmbedField{Name: "Text-only names", Value: truncateRunes(textActs, discordFieldMaxRunes), Inline: false})
 	}
 	if show.NightKind != nil {
 		fields = append(fields, DiscordEmbedField{Name: "Kind of night", Value: *show.NightKind, Inline: false})
@@ -218,9 +222,9 @@ func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse) {
 	name := artists
 	if len(show.Artists) == 0 && show.Title != "" {
 		name = show.Title
-		if len(show.TextActs) > 0 {
-			name += ", " + artists
-		}
+	}
+	if textActs != "" {
+		name += ", " + textActs
 	}
 	s.hold(embed, showSummaryLine(name, venues, when))
 }
@@ -408,25 +412,30 @@ func buildVenueList(venues []contracts.VenueResponse) string {
 	return strings.Join(names, ", ")
 }
 
-// buildArtistList builds a comma-separated list of the names on a bill, the
-// artists first. A text-only name is marked: it is public text a submitter typed,
-// with no artist entry for a moderator to look at.
-func buildArtistList(artists []contracts.ArtistResponse, textActs []contracts.ShowTextActResponse) string {
-	if len(artists)+len(textActs) == 0 {
+// buildArtistList builds a comma-separated list of artist names
+func buildArtistList(artists []contracts.ArtistResponse) string {
+	if len(artists) == 0 {
 		return "N/A"
 	}
 
-	names := make([]string, 0, len(artists)+len(textActs))
-	for _, a := range artists {
+	names := make([]string, len(artists))
+	for i, a := range artists {
 		name := a.Name
 		if a.IsHeadliner != nil && *a.IsHeadliner {
 			name += " (headliner)"
 		}
-		names = append(names, name)
-	}
-	for _, act := range textActs {
-		names = append(names, act.Name+" (text only)")
+		names[i] = name
 	}
 
+	return strings.Join(names, ", ")
+}
+
+// buildTextActList lists a bill's text-only names, "" for none. They are public
+// text a submitter typed, with no artist entry for a moderator to look at.
+func buildTextActList(acts []contracts.ShowTextActResponse) string {
+	names := make([]string, len(acts))
+	for i, act := range acts {
+		names[i] = act.Name
+	}
 	return strings.Join(names, ", ")
 }

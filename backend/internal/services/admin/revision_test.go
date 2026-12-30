@@ -594,6 +594,43 @@ func (s *RevisionServiceIntegrationTestSuite) TestRollback_KeepsTheTitleOfAShowW
 	}
 }
 
+// A show with no artist does not go back to a title listed again since.
+func (s *RevisionServiceIntegrationTestSuite) TestRollback_DoesNotListANightTwice() {
+	user := s.createTestUser()
+	zone := "America/Phoenix"
+	venue := catalogm.Venue{Name: "Rollback Room", City: "Phoenix", State: "AZ", Timezone: &zone}
+	s.Require().NoError(s.db.Create(&venue).Error)
+	at := time.Now().UTC().AddDate(0, 0, 14).Truncate(time.Second)
+	night := func(title string, when time.Time) *catalogm.Show {
+		show := &catalogm.Show{Title: title, EventDate: when, Status: catalogm.ShowStatusApproved}
+		s.Require().NoError(s.db.Create(show).Error)
+		s.Require().NoError(s.db.Exec("INSERT INTO show_venues (show_id, venue_id) VALUES (?, ?)", show.ID, venue.ID).Error)
+		return show
+	}
+	night("Emo Night", at)
+	for name, tc := range map[string]struct {
+		show   *catalogm.Show
+		change adminm.FieldChange
+	}{
+		"title": {night("Goth Night", at), adminm.FieldChange{Field: "title", OldValue: "Emo Night", NewValue: "Goth Night"}},
+		"date": {night("Emo Night", at.AddDate(0, 0, 7)), adminm.FieldChange{Field: "event_date",
+			OldValue: at.Format(time.RFC3339), NewValue: at.AddDate(0, 0, 7).Format(time.RFC3339)}},
+	} {
+		s.Require().NoError(s.db.Exec("UPDATE shows SET description = 'after' WHERE id = ?", tc.show.ID).Error)
+		s.Require().NoError(s.svc.RecordRevision("show", tc.show.ID, user.ID, []adminm.FieldChange{
+			tc.change, {Field: "description", OldValue: "before", NewValue: "after"},
+		}, ""))
+		var revision adminm.Revision
+		s.Require().NoError(s.db.Where("entity_type = ? AND entity_id = ?", "show", tc.show.ID).First(&revision).Error)
+		s.Require().NoError(s.rollbackErr(revision.ID, user.ID), name)
+		var restored catalogm.Show
+		s.Require().NoError(s.db.First(&restored, tc.show.ID).Error)
+		s.Equal("before", *restored.Description, name)
+		s.Equal(tc.show.Title, restored.Title, name)
+		s.True(tc.show.EventDate.Equal(restored.EventDate), name)
+	}
+}
+
 // TestRollback_NullablePriceBackToNull is the timestamp test's twin for a
 // nullable NUMBER, and the difference between them is the whole point (PSY-1960).
 //

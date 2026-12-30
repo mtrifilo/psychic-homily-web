@@ -121,19 +121,48 @@ func insertShowTextActs(tx *gorm.DB, showID uint, acts []contracts.CreateShowTex
 	return byShow[showID], err
 }
 
+// opensWithTextAct reports whether one of acts, normalized, is billed first.
+func opensWithTextAct(acts []contracts.CreateShowTextAct) bool {
+	return slices.ContainsFunc(acts, func(act contracts.CreateShowTextAct) bool {
+		return act.Position != nil && *act.Position == 0
+	})
+}
+
+// storedBillOpensWithTextAct is opensWithTextAct for the names a show has stored.
+func storedBillOpensWithTextAct(tx *gorm.DB, showID uint) (bool, error) {
+	var count int64
+	if err := tx.Model(&catalogm.ShowTextAct{}).Where("show_id = ? AND position = 0", showID).Count(&count).Error; err != nil {
+		return false, fmt.Errorf("failed to read the first act: %w", err)
+	}
+	return count > 0, nil
+}
+
 // dropTextActsBilledAsArtists removes the text-only names a show also bills as
 // artists, whatever their case. The artist wins: one performer is on the bill
 // once, and as the entry that links.
 //
-// A create, an update, an import and a show merge run it.
+// A create, an update, an import and a show merge run it. An artist merge runs
+// dropTextActsNamingArtist.
 func dropTextActsBilledAsArtists(tx *gorm.DB, showID uint) (int64, error) {
+	return dropTextActsWhere(tx, "t.show_id = ?", showID)
+}
+
+// dropTextActsNamingArtist is dropTextActsBilledAsArtists for every show that
+// bills one artist.
+func dropTextActsNamingArtist(tx *gorm.DB, artistID uint) error {
+	_, err := dropTextActsWhere(tx, "sa.artist_id = ?", artistID)
+	return err
+}
+
+// dropTextActsWhere takes a condition the calling code writes as a literal.
+func dropTextActsWhere(tx *gorm.DB, condition string, id uint) (int64, error) {
 	res := tx.Exec(`
 		DELETE FROM show_text_acts t
 		USING show_artists sa
 		JOIN artists a ON a.id = sa.artist_id
-		WHERE t.show_id = @show AND sa.show_id = @show
+		WHERE sa.show_id = t.show_id AND `+condition+`
 		  AND LOWER(a.name) = LOWER(t.act_name)
-	`, sql.Named("show", showID))
+	`, id)
 	if res.Error != nil {
 		return 0, fmt.Errorf("failed to drop text acts billed as artists: %w", res.Error)
 	}
@@ -187,30 +216,32 @@ func requireArtistOrTitle(artistCount int, title string) error {
 	return nil
 }
 
-// checkDuplicateTitleAtVenues refuses a show with no artist that repeats a night
+// CheckDuplicateTitleAtVenues refuses a show with no artist that repeats a night
 // already listed: same venue, same venue-local date, same title whatever its
-// case. The show it repeats can have artists. A private or rejected one is not
-// listed, so it does not count: nobody else can see what blocks them.
+// case. The show it repeats can have artists. A rejected one is not listed, so it
+// does not count, and a private one counts only against its own submitter: nobody
+// else can see what blocks them.
 //
 // No constraint backs this rule, so the locks are what serialize two saves of
 // one night. They are held to the end of the transaction, and the check runs
 // after them, so the second save sees the first.
 //
 // It runs after the show's venues are written, because only then is every venue
-// an id.
-func checkDuplicateTitleAtVenues(tx *gorm.DB, showID uint, title string, eventDate time.Time) error {
-	venues, err := showRooms(tx, showID)
+// an id. Of show it reads the id, the title, the date and the submitter, which a
+// caller may set to values not stored yet.
+func CheckDuplicateTitleAtVenues(tx *gorm.DB, show *catalogm.Show) error {
+	venues, err := showRooms(tx, show.ID)
 	if err != nil {
 		return err
 	}
 	keys := make([]int64, 0, len(venues))
 	for _, venue := range venues {
-		keys = append(keys, fnvHash(fmt.Sprintf("show-title|%d|%s", venue.ID, foldShowTitle(title))))
+		keys = append(keys, fnvHash(fmt.Sprintf("show-title|%d|%s", venue.ID, foldShowTitle(show.Title))))
 	}
 	if err := takeAdvisoryLocks(tx, keys); err != nil {
 		return err
 	}
-	message, existingShowID, err := duplicateTitleAtVenues(tx, showID, title, eventDate, venues)
+	message, existingShowID, err := duplicateTitleAtVenues(tx, show, venues)
 	if err != nil {
 		return err
 	}
@@ -220,10 +251,10 @@ func checkDuplicateTitleAtVenues(tx *gorm.DB, showID uint, title string, eventDa
 	return nil
 }
 
-// FindDuplicateTitle asks what checkDuplicateTitleAtVenues does for a show with
+// FindDuplicateTitle asks what CheckDuplicateTitleAtVenues does for a show with
 // no artist that is not stored yet, at the venues a create request names. The
-// import preview and the data sync read it, so they answer as a create does. It
-// returns a finished message and the id of the show the title repeats, "" and 0
+// import preview and the data sync read it, so they answer as a create does, but
+// for a private copy of the person asking, which they do not know of. It returns a finished message and the id of the show the title repeats, "" and 0
 // for none.
 func FindDuplicateTitle(db *gorm.DB, title string, eventDate time.Time, requested []contracts.CreateShowVenue) (string, uint, error) {
 	var venues []catalogm.Venue
@@ -243,12 +274,13 @@ func FindDuplicateTitle(db *gorm.DB, title string, eventDate time.Time, requeste
 		}
 		venues = append(venues, found...)
 	}
-	return duplicateTitleAtVenues(db, 0, title, eventDate, venues)
+	return duplicateTitleAtVenues(db, &catalogm.Show{Title: title, EventDate: eventDate}, venues)
 }
 
-// duplicateTitleAtVenues is the predicate behind both. showID is the show being
-// saved, which is not a duplicate of itself, or 0.
-func duplicateTitleAtVenues(db *gorm.DB, showID uint, title string, eventDate time.Time, venues []catalogm.Venue) (string, uint, error) {
+// duplicateTitleAtVenues is the predicate behind both. show is the one being
+// saved, which is not a duplicate of itself. Its id is 0 before it is stored.
+func duplicateTitleAtVenues(db *gorm.DB, show *catalogm.Show, venues []catalogm.Venue) (string, uint, error) {
+	title, eventDate := strings.TrimSpace(show.Title), show.EventDate
 	for _, venue := range venues {
 		var rows []struct {
 			ID        uint
@@ -259,11 +291,13 @@ func duplicateTitleAtVenues(db *gorm.DB, showID uint, title string, eventDate ti
 		if err := db.Table("shows").
 			Select("shows.id, shows.event_date").
 			Joins("JOIN show_venues ON show_venues.show_id = shows.id").
-			Where("show_venues.venue_id = ? AND shows.id <> ?", venue.ID, showID).
+			Where("show_venues.venue_id = ? AND shows.id <> ?", venue.ID, show.ID).
 			Where("shows.event_date > ? AND shows.event_date < ?",
 				eventDate.Add(-26*time.Hour), eventDate.Add(26*time.Hour)).
-			Where("LOWER(TRIM(shows.title)) = LOWER(?)", strings.TrimSpace(title)).
-			Where("shows.status NOT IN ?", []catalogm.ShowStatus{catalogm.ShowStatusPrivate, catalogm.ShowStatusRejected}).
+			Where("LOWER(TRIM(shows.title)) = LOWER(?)", title).
+			Where("(shows.status NOT IN ? OR (shows.status = ? AND shows.submitted_by = ?))",
+				[]catalogm.ShowStatus{catalogm.ShowStatusPrivate, catalogm.ShowStatusRejected},
+				catalogm.ShowStatusPrivate, show.SubmittedBy).
 			Order("shows.id").
 			Scan(&rows).Error; err != nil {
 			return "", 0, fmt.Errorf("failed to check for a show with the same title: %w", err)
@@ -272,7 +306,7 @@ func duplicateTitleAtVenues(db *gorm.DB, showID uint, title string, eventDate ti
 		for _, row := range rows {
 			if venueRowLocalDate(row.EventDate, venue.Timezone, venue.State) == localDate {
 				return fmt.Sprintf("'%s' is already listed at venue '%s' on %s",
-					strings.TrimSpace(title), venue.Name, localDate), row.ID, nil
+					title, venue.Name, localDate), row.ID, nil
 			}
 		}
 	}
@@ -288,7 +322,7 @@ func duplicateTitleAtVenues(db *gorm.DB, showID uint, title string, eventDate ti
 // sends every field back with one edited must not be refused for it.
 //
 // nameChanged is a change of the title or the bill, nightChanged one of the date
-// or the venues, or a private show going public.
+// or the venues, or a hidden show going public.
 func checkShowIdentity(tx *gorm.DB, show *catalogm.Show, nameChanged, nightChanged bool) error {
 	untitled := strings.TrimSpace(show.Title) == ""
 	if !nameChanged && (!nightChanged || untitled) {
@@ -304,7 +338,7 @@ func checkShowIdentity(tx *gorm.DB, show *catalogm.Show, nameChanged, nightChang
 	if untitled {
 		return apperrors.ErrShowArtistOrTitleRequired()
 	}
-	return checkDuplicateTitleAtVenues(tx, show.ID, show.Title, show.EventDate)
+	return CheckDuplicateTitleAtVenues(tx, show)
 }
 
 func foldShowTitle(title string) string {

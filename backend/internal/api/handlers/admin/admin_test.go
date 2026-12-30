@@ -3,8 +3,10 @@ package admin
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -684,6 +686,22 @@ func TestApproveShowHandler_ServiceError(t *testing.T) {
 	})
 	_, err := h.ApproveShowHandler(adminCtx(), &ApproveShowRequest{ShowID: "42"})
 	testhelpers.AssertHumaError(t, err, 422)
+}
+
+func TestApproveShowHandler_Duplicate(t *testing.T) {
+	h := adminShowHandler(func(ah *AdminShowHandler) {
+		ah.showAdminService = &testhelpers.MockShowAdminService{
+			ApproveShowFn: func(_ uint, _ bool) (*contracts.ShowResponse, error) {
+				return nil, apperrors.ErrShowDuplicate(7, fmt.Errorf("already listed"))
+			},
+		}
+	})
+	_, err := h.ApproveShowHandler(adminCtx(), &ApproveShowRequest{ShowID: "42"})
+	testhelpers.AssertHumaError(t, err, 422)
+	body, _ := json.Marshal(err)
+	if !strings.Contains(string(body), `"existing_show_id":7`) {
+		t.Errorf("the refusal does not name the listed show: %s", body)
+	}
 }
 
 func TestRejectShowHandler_Success(t *testing.T) {

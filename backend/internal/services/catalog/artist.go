@@ -1857,6 +1857,9 @@ func (s *ArtistService) MergeArtists(canonicalID, mergeFromID uint) (*contracts.
 			return fmt.Errorf("failed to move show_artists rows: %w", r.Error)
 		}
 		result.ShowsMoved = r.RowsAffected
+		if err := dropTextActsNamingArtist(tx, canonicalID); err != nil {
+			return err
+		}
 
 		// 2. artist_releases: delete conflicts, then update remaining
 		tx.Exec("DELETE FROM artist_releases WHERE artist_id = ? AND (release_id, role) IN (SELECT release_id, role FROM artist_releases WHERE artist_id = ?)", mergeFromID, canonicalID)

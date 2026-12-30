@@ -137,6 +137,9 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 	// assigned onto req, which the caller owns and may still read.
 	createReq := *req
 	createReq.Artists = suppressPositionInferenceWhenHeadlinerNamed(req.Artists)
+	if opensWithTextAct(textActs) {
+		createReq.Artists = suppressPositionInference(createReq.Artists)
+	}
 	req = &createReq
 
 	// Use transaction for data consistency
@@ -194,7 +197,7 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 		// Every duplicate rule above names an artist, so a show with none needs
 		// its own.
 		if len(artists) == 0 {
-			if err := checkDuplicateTitleAtVenues(tx, show.ID, show.Title, show.EventDate); err != nil {
+			if err := CheckDuplicateTitleAtVenues(tx, show); err != nil {
 				return err
 			}
 		}
@@ -1153,6 +1156,17 @@ func (s *ShowService) UpdateShowWithRelations(
 			return err
 		}
 
+		if artists != nil {
+			textFirst := opensWithTextAct(textActs)
+			if !replaceTextActs {
+				if textFirst, err = storedBillOpensWithTextAct(tx, showID); err != nil {
+					return err
+				}
+			}
+			if textFirst {
+				artists = suppressPositionInference(artists)
+			}
+		}
 		artistResponses, orphaned, err := s.replaceShowArtists(tx, showID, artists)
 		if err != nil {
 			return err
@@ -2122,9 +2136,9 @@ func (s *ShowService) ApproveShow(showID uint, verifyVenues bool) (*contracts.Sh
 
 	var response *contracts.ShowResponse
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		// Get the show
+		// Locked so an overlapping change is judged against the committed status.
 		var show catalogm.Show
-		if err := tx.Preload("Venues").First(&show, showID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Venues").First(&show, showID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return apperrors.ErrShowNotFound(showID)
 			}
@@ -2134,6 +2148,13 @@ func (s *ShowService) ApproveShow(showID uint, verifyVenues bool) (*contracts.Sh
 		// Verify the show is pending or rejected
 		if show.Status != catalogm.ShowStatusPending && show.Status != catalogm.ShowStatusRejected {
 			return fmt.Errorf("show cannot be approved (current status: %s)", show.Status)
+		}
+		// The duplicate rule for a show with no artist leaves rejected shows out, so
+		// the night can have been listed again since.
+		if show.Status == catalogm.ShowStatusRejected {
+			if err := checkShowIdentity(tx, &show, false, true); err != nil {
+				return err
+			}
 		}
 
 		// Update show status to approved (clear rejection reason if previously rejected)
@@ -2699,7 +2720,13 @@ func suppressPositionInferenceWhenHeadlinerNamed(artists []contracts.CreateShowA
 	if !headlinerNamed || !anySilent {
 		return artists
 	}
+	return suppressPositionInference(artists)
+}
 
+// suppressPositionInference pins every act that stated no role as not the
+// headliner. A bill whose first act is a text-only name needs it too: its first
+// artist is not first on the bill (opensWithTextAct).
+func suppressPositionInference(artists []contracts.CreateShowArtist) []contracts.CreateShowArtist {
 	suppressed := make([]contracts.CreateShowArtist, len(artists))
 	copy(suppressed, artists)
 	for i := range suppressed {

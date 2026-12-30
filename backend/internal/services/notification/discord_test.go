@@ -166,7 +166,7 @@ func TestBuildArtistList(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, buildArtistList(tt.artists, nil))
+			assert.Equal(t, tt.want, buildArtistList(tt.artists))
 		})
 	}
 }
@@ -391,7 +391,8 @@ func TestNotifyNewShow_NoArtist(t *testing.T) {
 	for _, field := range parseWebhookPayload(t, waitForPayload(t, payloads)).Embeds[0].Fields {
 		fields[field.Name] = field.Value
 	}
-	assert.Equal(t, "DJ Example (text only)", fields["Artist(s)"])
+	assert.Equal(t, "N/A", fields["Artist(s)"])
+	assert.Equal(t, "DJ Example", fields["Text-only names"])
 	assert.Equal(t, kind, fields["Kind of night"])
 
 	long := show(11)
@@ -407,7 +408,7 @@ func TestNotifyNewShow_NoArtist(t *testing.T) {
 	svc.NotifyNewShow(show(9))
 	svc.NotifyNewShow(show(10))
 	clk.Advance(showBurstQuietWindow)
-	assert.Contains(t, string(waitForPayload(t, payloads)), "Show 9, DJ Example (text only) at ")
+	assert.Contains(t, string(waitForPayload(t, payloads)), "Show 9, DJ Example at ")
 }
 
 // The new-show embed is the one Discord surface that names an hour, so it is
