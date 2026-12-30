@@ -1,6 +1,7 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 import * as Sentry from '@sentry/nextjs'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { useExportData, useGenerateCLIToken } from '@/features/auth'
@@ -28,6 +29,11 @@ import {
 import { PasswordSettings } from './password-settings'
 import { SessionsSettings } from './sessions'
 import { DeleteAccountDialog } from './delete-account-dialog'
+import {
+  asksToReopenDeleteAccount,
+  forgetDeleteAccountReturn,
+  takeDeleteAccountReturn,
+} from './delete-account-return'
 import { OAuthAccounts } from './oauth-accounts'
 import { PasskeyManagement } from './passkey-management'
 import { APITokenManagement } from './api-token-management'
@@ -38,6 +44,7 @@ import { NotificationSettings } from './notification-settings'
 import { ReplyPermissionSettings } from './reply-permission-settings'
 import { SettingsCalendarCard } from '@/features/collections/components/saved-shows-calendar/SettingsCalendarCard'
 import { CALENDAR_FEED_SETTINGS_ANCHOR } from './calendar-feed-anchor'
+import { cn } from '@/lib/utils'
 import { SETTINGS_ANCHOR_SCROLL_MT, useAnchorScroll } from './useAnchorScroll'
 import { useAutoDismissBanner } from '@/lib/hooks/common'
 import { anyCommentsEnabled } from '@/lib/featureSwitches'
@@ -81,6 +88,47 @@ export function SettingsPanel() {
   const exportData = useExportData()
   const generateCLIToken = useGenerateCLIToken()
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
+  // The address opens the delete dialog too, for a reader back from signing in
+  // again. The address catches up with a close a moment later, so the close is
+  // remembered until it does; the next arrival then opens the dialog again.
+  const reopenAsked = asksToReopenDeleteAccount(useSearchParams())
+  const [reopenClosed, setReopenClosed] = useState(false)
+  // Each arrival gets a newly mounted dialog. The router keeps this page
+  // mounted while the reader signs in, which can cut the closing animation
+  // short with the box still in the document and its backdrop gone. Opened from
+  // that state, the backdrop is added after the box and covers it.
+  const [reopenWasAsked, setReopenWasAsked] = useState(reopenAsked)
+  const [arrivals, setArrivals] = useState(0)
+  const [returningAccount, setReturningAccount] = useState<number | null>(null)
+  if (reopenAsked !== reopenWasAsked) {
+    setReopenWasAsked(reopenAsked)
+    setReopenClosed(false)
+    setReturningAccount(null)
+    if (reopenAsked) setArrivals(arrivals + 1)
+  }
+  const deleteDialogReopened = reopenAsked && !reopenClosed
+
+  const dangerZoneRef = useRef<HTMLDivElement>(null)
+  const deleteButtonRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!reopenAsked) return
+    // Taking the record removes it, so it cannot happen during render, and
+    // React may run an effect twice. Set at once: a later update would show the
+    // first step for a moment.
+    const account = takeDeleteAccountReturn()
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (account !== null) setReturningAccount(account)
+    dangerZoneRef.current?.scrollIntoView({ block: 'start' })
+  }, [reopenAsked])
+
+  const handleDeleteDialogOpenChange = (open: boolean) => {
+    setDeleteDialogOpen(open)
+    if (!open) setReturningAccount(null)
+    if (!open && reopenAsked) {
+      setReopenClosed(true)
+      forgetDeleteAccountReturn()
+    }
+  }
   const calendarFeedAnchorRef = useAnchorScroll(CALENDAR_FEED_SETTINGS_ANCHOR)
   const [cliToken, setCLIToken] = useState<string | null>(null)
   const [cliTokenLifetimeSeconds, setCLITokenLifetimeSeconds] = useState<number | null>(null)
@@ -345,17 +393,21 @@ export function SettingsPanel() {
         </CardContent>
       </Card>
 
-      <Card className="border-destructive">
+      <Card
+        ref={dangerZoneRef}
+        className={cn('border-destructive', SETTINGS_ANCHOR_SCROLL_MT)}
+      >
         <CardHeader>
           <CardTitle className="text-base text-destructive">Danger zone</CardTitle>
           <CardDescription>
             Deleting your account removes your profile and sign-in. Attributed
-            contributions remain, re-attributed to &ldquo;Deleted user&rdquo;.
+            contributions remain, re-attributed to &ldquo;[deleted]&rdquo;.
             Recoverable for 30 days.
           </CardDescription>
         </CardHeader>
         <CardContent>
           <Button
+            ref={deleteButtonRef}
             variant="destructive"
             size="sm"
             onClick={() => setDeleteDialogOpen(true)}
@@ -367,8 +419,11 @@ export function SettingsPanel() {
       </Card>
 
       <DeleteAccountDialog
-        open={deleteDialogOpen}
-        onOpenChange={setDeleteDialogOpen}
+        key={arrivals}
+        open={deleteDialogOpen || deleteDialogReopened}
+        returningAccount={deleteDialogReopened ? returningAccount : null}
+        returnFocusRef={deleteButtonRef}
+        onOpenChange={handleDeleteDialogOpenChange}
       />
     </div>
   )

@@ -55,7 +55,8 @@ const SHEET_MAX_HEIGHT = '66dvh'
 /**
  * Raises a picker trigger to a 44px touch target. The condition is
  * `SOFT_KEYBOARD_VIEWPORT_QUERY` written as CSS, so a trigger is tall exactly
- * where it opens the sheet, and the server renders the right height.
+ * where it opens the sheet, and the server renders the right height. Controls
+ * in one row with a trigger take it too, so the row lines up.
  */
 export const pickerTouchTarget = 'max-md:min-h-11 pointer-coarse:min-h-11'
 
@@ -562,23 +563,26 @@ export function SingleSelectPicker({
 }
 
 /**
- * The form-field look for a picker trigger, matching a small `SelectTrigger`.
+ * The form-field look for a picker trigger, matching a `SelectTrigger` of the
+ * same `size`.
  * Shows `choice`, and is announced as "`name`: `choice`".
  */
 export function PickerFieldTrigger({
   name,
   choice,
+  size = 'sm',
   className,
   ...props
 }: Omit<ComponentProps<'button'>, 'name' | 'children'> & {
   name: string
   choice: string
+  size?: 'sm' | 'default'
 }) {
   return (
     <button
       type="button"
       aria-label={`${name}: ${choice}`}
-      data-size="sm"
+      data-size={size}
       className={cn(
         selectTriggerClassName,
         pickerTouchTarget,

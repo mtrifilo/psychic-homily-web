@@ -23,8 +23,9 @@ export const AuthErrorCode = {
   UNAUTHORIZED: 'UNAUTHORIZED',
   UNKNOWN: 'UNKNOWN',
   /**
-   * A credential mint (API token, CLI token, passkey, password) refused because
-   * the session did not authenticate recently enough. The session is still
+   * A credential mint (API token, CLI token, passkey, password), or deleting an
+   * account that has no password, refused because the session did not
+   * authenticate recently enough. The session is still
    * valid and the caller is still the owner, so the remedy is a fresh sign-in,
    * never a sign-out or a permission message.
    */
@@ -254,8 +255,8 @@ export function isAuthError(error: unknown): error is AuthError {
 /**
  * Copy for the re-authentication refusal, in one place because every surface
  * whose credential operation is gated on a recent sign-in renders it: the
- * API-token dialog, the CLI-token card, the passkey card, and the set-password
- * card.
+ * API-token dialog, the CLI-token card, the passkey card, the set-password
+ * card, and the delete-account dialog.
  *
  * It names the remedy rather than the rule, names no particular operation so
  * that Set password and Add a passkey read as truly as Create token, and it is

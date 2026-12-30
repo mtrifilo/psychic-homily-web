@@ -17,6 +17,7 @@ import (
 	engagementm "psychic-homily-backend/internal/models/engagement"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/engagement"
+	servicesshared "psychic-homily-backend/internal/services/shared"
 )
 
 // UserPreferencesHandler handles user preferences endpoints
@@ -560,7 +561,9 @@ func (h *UserPreferencesHandler) UnsubscribeShowRemindersHandler(ctx context.Con
 		return nil, huma.Error403Forbidden("Invalid unsubscribe link")
 	}
 
-	if err := h.userService.SetShowReminders(req.Body.UID, false); err != nil {
+	// A foreign key violation means the account has been deleted for good, so no
+	// reminder will be sent: the same rule as the other unsubscribe pages.
+	if err := h.userService.SetShowReminders(req.Body.UID, false); err != nil && !servicesshared.IsForeignKeyViolation(err) {
 		logger.FromContext(ctx).Error("unsubscribe_show_reminders_failed",
 			"error", err.Error(),
 			"user_id", req.Body.UID,
@@ -735,111 +738,6 @@ func (h *UserPreferencesHandler) SetCommentNotificationsHandler(ctx context.Cont
 	return resp, nil
 }
 
-// UnsubscribeCommentSubscriptionRequest is the public one-click unsubscribe
-// payload sent from the email "Unsubscribe" link. All fields required.
-type UnsubscribeCommentSubscriptionRequest struct {
-	Body struct {
-		UID        uint   `json:"uid" doc:"User ID"`
-		EntityType string `json:"entity_type" doc:"Entity type the user was subscribed to"`
-		EntityID   uint   `json:"entity_id" doc:"Entity ID the user was subscribed to"`
-		Sig        string `json:"sig" doc:"HMAC signature"`
-	}
-}
-
-// UnsubscribeCommentSubscriptionResponse is the confirmation shape.
-type UnsubscribeCommentSubscriptionResponse struct {
-	Body struct {
-		Success bool   `json:"success"`
-		Message string `json:"message"`
-	}
-}
-
-// UnsubscribeCommentSubscriptionHandler handles POST /unsubscribe/comment-subscription.
-// Verifies HMAC then flips the user's notify_on_comment_subscription preference
-// to false. Public endpoint — no auth required.
-//
-// Note: the unsubscribe is account-wide (flips the preference flag), not
-// per-entity. That matches the ticket ("flip the relevant preference off")
-// and What.cd behavior. We still bind the signature to (user, entity_type,
-// entity_id) so a link leaked from one email can't be mutated to target
-// other users or resources.
-func (h *UserPreferencesHandler) UnsubscribeCommentSubscriptionHandler(ctx context.Context, req *UnsubscribeCommentSubscriptionRequest) (*UnsubscribeCommentSubscriptionResponse, error) {
-	if !engagement.VerifyCommentSubscriptionUnsubscribeSignature(
-		req.Body.UID, req.Body.EntityType, req.Body.EntityID, req.Body.Sig, h.jwtSecret,
-	) {
-		return nil, huma.Error403Forbidden("Invalid unsubscribe link")
-	}
-
-	if err := h.userService.SetNotifyOnCommentSubscription(req.Body.UID, false); err != nil {
-		logger.FromContext(ctx).Error("unsubscribe_comment_subscription_failed",
-			"error", err.Error(),
-			"user_id", req.Body.UID,
-		)
-		return nil, huma.Error500InternalServerError("Failed to unsubscribe")
-	}
-
-	logger.FromContext(ctx).Info("unsubscribe_comment_subscription_success",
-		"user_id", req.Body.UID,
-	)
-
-	return &UnsubscribeCommentSubscriptionResponse{
-		Body: struct {
-			Success bool   `json:"success"`
-			Message string `json:"message"`
-		}{
-			Success: true,
-			Message: "Comment notifications disabled",
-		},
-	}, nil
-}
-
-// UnsubscribeMentionRequest is the public one-click unsubscribe payload for
-// mention emails.
-type UnsubscribeMentionRequest struct {
-	Body struct {
-		UID uint   `json:"uid" doc:"User ID"`
-		Sig string `json:"sig" doc:"HMAC signature"`
-	}
-}
-
-// UnsubscribeMentionResponse is the confirmation shape.
-type UnsubscribeMentionResponse struct {
-	Body struct {
-		Success bool   `json:"success"`
-		Message string `json:"message"`
-	}
-}
-
-// UnsubscribeMentionHandler handles POST /unsubscribe/mention. Flips the
-// user's notify_on_mention preference to false. Public — HMAC-signed.
-func (h *UserPreferencesHandler) UnsubscribeMentionHandler(ctx context.Context, req *UnsubscribeMentionRequest) (*UnsubscribeMentionResponse, error) {
-	if !engagement.VerifyScopedUnsubscribeSignature(req.Body.UID, engagement.UnsubscribeScopeMention, req.Body.Sig, h.jwtSecret) {
-		return nil, huma.Error403Forbidden("Invalid unsubscribe link")
-	}
-
-	if err := h.userService.SetNotifyOnMention(req.Body.UID, false); err != nil {
-		logger.FromContext(ctx).Error("unsubscribe_mention_failed",
-			"error", err.Error(),
-			"user_id", req.Body.UID,
-		)
-		return nil, huma.Error500InternalServerError("Failed to unsubscribe")
-	}
-
-	logger.FromContext(ctx).Info("unsubscribe_mention_success",
-		"user_id", req.Body.UID,
-	)
-
-	return &UnsubscribeMentionResponse{
-		Body: struct {
-			Success bool   `json:"success"`
-			Message string `json:"message"`
-		}{
-			Success: true,
-			Message: "Mention notifications disabled",
-		},
-	}, nil
-}
-
 // ──────────────────────────────────────────────
 // PSY-350: collection digest preference (weekly cadence; opt-IN by default)
 // ──────────────────────────────────────────────
@@ -934,16 +832,6 @@ func (h *UserPreferencesHandler) SetSceneDigestHandler(ctx context.Context, req 
 	return resp, nil
 }
 
-// PSY-350: collection digest unsubscribe handler is registered as a chi
-// route (not Huma) so the same path can serve:
-//   - GET (manual link click from the email body): renders an HTML
-//     confirmation page so the user has visible feedback that the
-//     unsubscribe succeeded (and a path back to settings to re-enable).
-//   - POST (RFC 8058 / RFC 2369 one-click from Gmail/Yahoo's bulk-sender
-//     unsubscribe button): returns 200 with a small JSON body.
-// See UnsubscribeCollectionDigestPageHandler in this package and the
-// route registration in routes.go.
-
 // ──────────────────────────────────────────────
 // Tier-change + edit-review notification preferences (opt-OUT)
 // ──────────────────────────────────────────────
@@ -1019,8 +907,3 @@ func (h *UserPreferencesHandler) SetTierEditNotificationsHandler(ctx context.Con
 	}
 	return resp, nil
 }
-
-// The tier-notifications + edit-notifications unsubscribe handlers are
-// registered as chi routes (not Huma), same dual GET/POST shape as the
-// collection-digest handler. See UnsubscribeTierNotificationsPageHandler and
-// UnsubscribeEditNotificationsPageHandler in this package.

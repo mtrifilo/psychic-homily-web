@@ -17,6 +17,7 @@ import (
 	apperrors "psychic-homily-backend/internal/errors"
 	"psychic-homily-backend/internal/legal"
 	"psychic-homily-backend/internal/logger"
+	adminm "psychic-homily-backend/internal/models/admin"
 	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	engagementm "psychic-homily-backend/internal/models/engagement"
@@ -1187,6 +1188,23 @@ func (s *UserService) GetDeletionSummary(userID uint) (*contracts.DeletionSummar
 		return nil, fmt.Errorf("failed to count passkeys: %w", err)
 	}
 
+	// The zero viewer is the signed-out visitor.
+	entityVisible, entityVisibleArgs := shared.VisibleCommentEntitySQL("comments.entity_type", "comments.entity_id", contracts.ShowViewer{})
+	if err := s.db.Model(&engagementm.Comment{}).
+		Where("user_id = ? AND kind = ? AND visibility = ?", userID, engagementm.CommentKindComment, engagementm.CommentVisibilityVisible).
+		Where(entityVisible, entityVisibleArgs...).
+		Count(&summary.CommentsCount).Error; err != nil {
+		return nil, fmt.Errorf("failed to count comments: %w", err)
+	}
+
+	if err := s.db.Raw(
+		"SELECT EXISTS (?) OR EXISTS (?)",
+		s.db.Model(&adminm.Revision{}).Select("1").Where("user_id = ?", userID),
+		s.db.Model(&adminm.PendingEntityEdit{}).Select("1").Where("submitted_by = ? AND status <> ?", userID, adminm.PendingEditStatusRejected),
+	).Scan(&summary.HasEdits).Error; err != nil {
+		return nil, fmt.Errorf("failed to look for edits: %w", err)
+	}
+
 	return summary, nil
 }
 
@@ -1206,6 +1224,43 @@ func (s *UserService) SoftDeleteAccount(userID uint, reason *string) error {
 		return fmt.Errorf("database not initialized")
 	}
 
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		return closeAccount(tx, userID, reason)
+	})
+}
+
+// SoftDeletePasswordlessAccount closes the account userID as SoftDeleteAccount
+// does, on the strength of the caller's session alone. The account and that
+// session are therefore judged under the row lock of the transaction that
+// writes (shared.CheckSessionAccount), and an account that holds a password by
+// then is refused with apperrors.ErrPasswordRequired: a concurrent SetPassword
+// either commits first and is seen here, or waits and finds the account
+// closed.
+func (s *UserService) SoftDeletePasswordlessAccount(userID uint, reason *string, sessionsValidAfter *time.Time) error {
+	if s.db == nil {
+		return fmt.Errorf("database not initialized")
+	}
+
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		// FOR UPDATE rather than shared.LockSessionAccount's FOR SHARE, as in
+		// SetPassword: this transaction writes the users row itself.
+		var account authm.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&account, userID).Error; err != nil {
+			return fmt.Errorf("failed to load user %d: %w", userID, err)
+		}
+		if err := shared.CheckSessionAccount(&account, sessionsValidAfter); err != nil {
+			return err
+		}
+		if account.HasPassword() {
+			return apperrors.ErrPasswordRequired()
+		}
+		return closeAccount(tx, userID, reason)
+	})
+}
+
+// closeAccount is the write SoftDeleteAccount describes, inside the caller's
+// transaction.
+func closeAccount(tx *gorm.DB, userID uint, reason *string) error {
 	now := time.Now()
 	updates := map[string]interface{}{
 		"is_active":  false,
@@ -1216,21 +1271,19 @@ func (s *UserService) SoftDeleteAccount(userID uint, reason *string) error {
 		updates["deletion_reason"] = *reason
 	}
 
-	return s.db.Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&authm.User{}).
-			Where("id = ?", userID).
-			Updates(updates)
+	result := tx.Model(&authm.User{}).
+		Where("id = ?", userID).
+		Updates(updates)
 
-		if result.Error != nil {
-			return fmt.Errorf("failed to soft delete user: %w", result.Error)
-		}
+	if result.Error != nil {
+		return fmt.Errorf("failed to soft delete user: %w", result.Error)
+	}
 
-		if result.RowsAffected == 0 {
-			return fmt.Errorf("user not found")
-		}
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("user not found")
+	}
 
-		return shared.RevokeAllSessions(tx, &authm.User{ID: userID}, now)
-	})
+	return shared.RevokeAllSessions(tx, &authm.User{ID: userID}, now)
 }
 
 // ExportUserData exports all user data in a portable JSON format
@@ -1678,32 +1731,20 @@ func (s *UserService) SetNotifyOnEditNotifications(userID uint, enabled bool) er
 	return s.setNotificationFlagPref(userID, "notify_on_edit_notifications", enabled)
 }
 
-// setCommentNotificationPref updates one or both of the PSY-289 preference
-// flags on the user_preferences row, creating the row if it doesn't exist.
+// setCommentNotificationPref updates one or both of the comment and mention
+// flags, creating the preferences row first when there is none.
+//
+// The row is created at its column defaults and then updated, never created
+// with the flags on it: both columns default to TRUE, and GORM leaves a false
+// out of an INSERT for such a column, so the person would stay subscribed.
 func (s *UserService) setCommentNotificationPref(userID uint, updates map[string]interface{}) error {
-	result := s.db.Model(&authm.UserPreferences{}).
-		Where("user_id = ?", userID).
-		Updates(updates)
-	if result.Error != nil {
-		return fmt.Errorf("failed to update notification preferences: %w", result.Error)
+	if err := ensureUserPreferencesRow(s.db, userID); err != nil {
+		return err
 	}
-	if result.RowsAffected == 0 {
-		// No preferences row yet — create one. Both prefs default to TRUE,
-		// then apply the incoming override(s).
-		prefs := &authm.UserPreferences{
-			UserID:                      userID,
-			NotifyOnCommentSubscription: true,
-			NotifyOnMention:             true,
-		}
-		if v, ok := updates["notify_on_comment_subscription"].(bool); ok {
-			prefs.NotifyOnCommentSubscription = v
-		}
-		if v, ok := updates["notify_on_mention"].(bool); ok {
-			prefs.NotifyOnMention = v
-		}
-		if err := s.db.Create(prefs).Error; err != nil {
-			return fmt.Errorf("failed to create user preferences: %w", err)
-		}
+	if err := s.db.Model(&authm.UserPreferences{}).
+		Where("user_id = ?", userID).
+		Updates(updates).Error; err != nil {
+		return fmt.Errorf("failed to update notification preferences: %w", err)
 	}
 	return nil
 }

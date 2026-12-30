@@ -1,21 +1,18 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import * as Sentry from '@sentry/nextjs'
 import { useRouter } from 'next/navigation'
 import {
   AlertTriangle,
   Loader2,
-  Eye,
-  EyeOff,
-  Lock,
   CheckCircle2,
   Calendar,
   Bookmark,
   Disc3,
   Key,
-  ArrowLeft,
-  ArrowRight,
+  MessageSquare,
+  PenLine,
 } from 'lucide-react'
 import { useDeletionSummary, useDeleteAccount } from '@/features/auth'
 import {
@@ -27,70 +24,165 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
-import { Checkbox } from '@/components/ui/checkbox'
+import { useAuthContext } from '@/lib/context/AuthContext'
 import { useDismissTimer } from '@/lib/hooks/common/useDismissTimer'
+import {
+  DeleteAccountForm,
+  ErrorLine,
+  isLostReply,
+  LOST_REPLY_MESSAGE,
+  needsSignInAgain,
+  PasswordlessConfirmStep,
+  SignInAgainStep,
+  summaryFailedLine,
+} from './delete-account-confirm'
+import { DeleteAccountNotice } from './delete-account-notice'
+import { rememberDeleteAccountReturn } from './delete-account-return'
 import { formatPasswordConfirmError } from './password-confirm-errors'
-import { getErrorStatus } from '@/lib/errors'
+import { AuthErrorCode, getErrorStatus, isAuthError } from '@/lib/errors'
 
 interface DeleteAccountDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /**
+   * The account this tab left to sign in again for, on the way back from it.
+   * The dialog then starts at that account's confirm step. Not proof of the
+   * sign-in, which may have been to another account.
+   */
+  returningAccount?: number | null
+  /**
+   * Gets the keyboard focus when the dialog closes. The dialog has no trigger
+   * of its own to give it back to, and would leave it on the page's body.
+   */
+  returnFocusRef?: RefObject<HTMLElement | null>
 }
-
-type Step = 'warning' | 'confirm' | 'success'
 
 const SUCCESS_REDIRECT_MS = 3000
 
 /**
- * This dialog's spelling of the shared password-confirm copy. The throttle
- * sentence is the shared one; only the fallback is this dialog's own.
+ * This dialog's spelling of the shared password-confirm copy. An account with
+ * no password spends the same budget, so its throttle sentence names no
+ * password.
  */
-export function formatDeleteAccountError(error: unknown): string {
+export function formatDeleteAccountError(
+  error: unknown,
+  hasPassword = true
+): string {
+  if (isLostReply(error)) return LOST_REPLY_MESSAGE
   return formatPasswordConfirmError(error, {
     fallback: 'Failed to delete account. Please try again.',
+    throttled: hasPassword ? undefined : 'Too many attempts.',
   })
+}
+
+const SUPPORT_EMAIL = 'hello@psychichomily.com'
+
+/**
+ * What stays on the site after the account closes. Nothing for an account
+ * that leaves neither comments nor edits behind.
+ */
+function WhatStays({
+  hasComments,
+  hasEdits,
+}: {
+  hasComments: boolean
+  hasEdits: boolean
+}) {
+  if (!hasComments && !hasEdits) return null
+  const Icon = hasComments ? MessageSquare : PenLine
+  return (
+    <div className="mt-3 flex items-start gap-2 border-t border-border pt-3 text-sm text-muted-foreground">
+      <Icon aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
+      <p>
+        {!hasComments ? (
+          'Edits you made to the site stay up, without your name.'
+        ) : (
+          <>
+            Your comments stay up and will show [deleted] in place of your name.
+            Edits you made to the site stay too, without your name. To have your
+            comments removed, email{' '}
+            <a
+              href={`mailto:${SUPPORT_EMAIL}`}
+              className="text-link underline underline-offset-2"
+            >
+              {SUPPORT_EMAIL}
+            </a>
+            .
+          </>
+        )}
+      </p>
+    </div>
+  )
 }
 
 export function DeleteAccountDialog({
   open,
   onOpenChange,
+  returningAccount = null,
+  returnFocusRef,
 }: DeleteAccountDialogProps) {
   const router = useRouter()
-  const [step, setStep] = useState<Step>('warning')
+  const { user, forgetSession } = useAuthContext()
+  // Whose confirm step the person asked for: null for the first step,
+  // undefined until they move, when the account they came back for decides.
+  const [chosenAccount, setChosenAccount] = useState<number | null>()
+  const [deleted, setDeleted] = useState(false)
   const [password, setPassword] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
   const [reason, setReason] = useState('')
   const [confirmed, setConfirmed] = useState(false)
   const [deletionDate, setDeletionDate] = useState<string | null>(null)
+  const [lostReply, setLostReply] = useState(false)
 
+  const [accountClosed, setAccountClosed] = useState(false)
+
+  const confirming =
+    chosenAccount === undefined ? returningAccount : chosenAccount
+  const viewerId = user?.id
+  // The confirm step asks for its own summary (PasswordlessConfirmStep).
   const deletionSummary = useDeletionSummary({
-    enabled: open && step === 'warning',
+    enabled: open && !deleted && confirming === null,
+    viewerId,
   })
   const deleteAccount = useDeleteAccount()
+  const summary = deletionSummary.data
+  // The confirm step belongs to one account, and so does its tick. When the
+  // browser turns out to be signed in to another, that one's first step shows.
+  const step = deleted
+    ? 'success'
+    : confirming !== null && (!summary || summary.account_id === confirming)
+      ? 'confirm'
+      : 'warning'
+  // A summary that names no account cannot lead to the confirm step.
+  const summaryFailed =
+    deletionSummary.isError || (open && !summary?.account_id)
+  // Unknown reads as none: that path asks the server before it shows a form.
+  const hasPassword = summary?.has_password === true
 
   const resetDialogState = () => {
-    setStep('warning')
+    setChosenAccount(undefined)
+    setDeleted(false)
     setPassword('')
-    setShowPassword(false)
     setReason('')
     setConfirmed(false)
     setDeletionDate(null)
     deleteAccount.reset()
   }
 
-  const handleDialogOpenChange = (nextOpen: boolean) => {
-    if (!nextOpen) {
-      resetDialogState()
-    }
-    onOpenChange(nextOpen)
+  const close = () => {
+    resetDialogState()
+    onOpenChange(false)
   }
 
   const goHome = () => {
-    handleDialogOpenChange(false)
+    close()
     router.push('/')
+  }
+
+  const handleDialogOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) onOpenChange(true)
+    // Settings has nothing to show a closed account.
+    else if (deleted) goHome()
+    else close()
   }
 
   const { schedule: scheduleGoHome, cancel: cancelGoHome } = useDismissTimer(
@@ -107,17 +199,52 @@ export function DeleteAccountDialog({
     return cancelGoHome
   }, [step, scheduleGoHome, cancelGoHome])
 
+  // The tab forgets the closed account when this page is left, not before: the
+  // page is only for a signed-in viewer, so forgetting would take the outcome
+  // off the screen. The router hides the page or unmounts it; both clean up.
+  useEffect(() => {
+    if (!accountClosed) return
+    return forgetSession
+  }, [accountClosed, forgetSession])
+
+  const pageShown = useRef(false)
+  useEffect(() => {
+    pageShown.current = true
+    return () => {
+      pageShown.current = false
+    }
+  }, [])
+
   const handleDelete = async () => {
+    if (!summary) return
     try {
+      // Resolves only for a deleted account: the hook throws a 200 that
+      // carries a refusal.
       const result = await deleteAccount.mutateAsync({
-        password,
+        account_id: summary.account_id,
+        ...(hasPassword && { password }),
         reason: reason || undefined,
       })
-      if (result.success && result.deletion_date) {
-        setDeletionDate(result.deletion_date)
-        setStep('success')
-      }
+      setDeletionDate(result.deletion_date ?? null)
+      setDeleted(true)
+      if (pageShown.current) setAccountClosed(true)
+      else forgetSession()
     } catch (error) {
+      if (isLostReply(error)) setLostReply(true)
+      if (needsSignInAgain(error)) {
+        // The next confirmation comes after another sign-in, so it is a new one.
+        setConfirmed(false)
+        return
+      }
+      if (
+        !hasPassword &&
+        isAuthError(error) &&
+        error.code === AuthErrorCode.VALIDATION_FAILED
+      ) {
+        // The account gained a password since the summary was read. A fresh
+        // summary says so, and the form then asks for it.
+        void deletionSummary.refetch()
+      }
       // A 429 is the limiter working, not an account-deletion fault. It is
       // still reported: lib/api.ts records every 429 through
       // recordRateLimitHit, which breadcrumbs each one and promotes a sampled
@@ -131,12 +258,87 @@ export function DeleteAccountDialog({
     }
   }
 
-  const summary = deletionSummary.data
-  const hasPassword = summary?.has_password ?? true
+  // Each visit to the confirm step starts with an empty password and no tick:
+  // the last one may have been another account's.
+  const goToConfirm = () => {
+    if (!summary) return
+    setPassword('')
+    setConfirmed(false)
+    deleteAccount.reset()
+    setChosenAccount(summary.account_id)
+  }
+
+  const goBack = () => {
+    setConfirmed(false)
+    deleteAccount.reset()
+    setChosenAccount(null)
+  }
+
+  const leaveToSignIn = () => {
+    const accountId = summary?.account_id ?? confirming
+    if (accountId !== null) rememberDeleteAccountReturn(accountId)
+    close()
+  }
+
+  const confirmStep = () => {
+    const email = summary?.email
+    const deleteError = deleteAccount.error
+    // After a lost reply a dead session is what a finished delete looks like.
+    const mayBeClosed = lostReply && getErrorStatus(deleteError) === 401
+    if (!mayBeClosed && needsSignInAgain(deleteError)) {
+      return (
+        <SignInAgainStep email={email} onBack={goBack} onLeave={leaveToSignIn} />
+      )
+    }
+    const form = (
+      <DeleteAccountForm
+        email={email}
+        hasPassword={hasPassword}
+        signedInAgain={
+          returningAccount !== null &&
+          chosenAccount === undefined &&
+          !hasPassword
+        }
+        password={password}
+        onPasswordChange={setPassword}
+        reason={reason}
+        onReasonChange={setReason}
+        confirmed={confirmed}
+        onConfirmedChange={setConfirmed}
+        isDeleting={deleteAccount.isPending}
+        errorMessage={
+          !deleteAccount.isError
+            ? null
+            : mayBeClosed
+              ? LOST_REPLY_MESSAGE
+              : formatDeleteAccountError(deleteError, hasPassword)
+        }
+        onBack={goBack}
+        onDelete={handleDelete}
+      />
+    )
+    if (hasPassword) return form
+    return (
+      <PasswordlessConfirmStep
+        viewerId={viewerId}
+        lostReply={lostReply}
+        onBack={goBack}
+        onLeave={leaveToSignIn}
+      >
+        {form}
+      </PasswordlessConfirmStep>
+    )
+  }
 
   return (
     <Dialog open={open} onOpenChange={handleDialogOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      {/* Focus falls to the box itself when a step replaces the button that
+          had it, and the box is not a control, so it draws no ring. The first
+          step can be taller than a small phone, so the box scrolls. */}
+      <DialogContent
+        className="max-h-dvh overflow-y-auto focus:outline-none sm:max-w-md"
+        onCloseAutoFocus={() => returnFocusRef?.current?.focus()}
+      >
         {step === 'warning' && (
           <>
             <DialogHeader>
@@ -155,13 +357,10 @@ export function DeleteAccountDialog({
                 <div className="flex items-center justify-center py-4">
                   <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                 </div>
-              ) : deletionSummary.isError ? (
-                <div
-                  role="alert"
-                  className="rounded-md bg-destructive/10 p-3 text-sm text-destructive"
-                >
-                  Failed to load account data. Please try again.
-                </div>
+              ) : summaryFailed ? (
+                <ErrorLine>
+                  {summaryFailedLine(deletionSummary.error, lostReply)}
+                </ErrorLine>
               ) : (
                 <>
                   <div className="rounded-lg border border-border/50 bg-muted/30 p-4">
@@ -206,23 +405,20 @@ export function DeleteAccountDialog({
                         </span>
                       </li>
                     </ul>
+                    <WhatStays
+                      hasComments={(summary?.comments_count ?? 0) > 0}
+                      hasEdits={summary?.has_edits === true}
+                    />
                   </div>
 
-                  <div className="rounded-lg border border-pending-foreground bg-pending p-4">
-                    <div className="flex items-start gap-3">
-                      <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-pending-foreground" />
-                      <div className="space-y-1 text-sm">
-                        <p className="font-medium text-foreground">
-                          30-Day Grace Period
-                        </p>
-                        <p className="text-muted-foreground">
-                          Your account will be deactivated immediately, but not
-                          permanently deleted for 30 days. You can recover your
-                          account by contacting support during this period.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
+                  <DeleteAccountNotice
+                    tone="pending"
+                    title="30-Day Grace Period"
+                  >
+                    Your account will be deactivated immediately, but not
+                    permanently deleted for 30 days. You can recover your
+                    account by contacting support during this period.
+                  </DeleteAccountNotice>
                 </>
               )}
             </div>
@@ -236,147 +432,16 @@ export function DeleteAccountDialog({
               </Button>
               <Button
                 variant="destructive"
-                onClick={() => setStep('confirm')}
-                disabled={deletionSummary.isLoading || deletionSummary.isError}
+                onClick={goToConfirm}
+                disabled={deletionSummary.isLoading || summaryFailed}
               >
                 Continue
-                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </DialogFooter>
           </>
         )}
 
-        {step === 'confirm' && (
-          <>
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2 text-destructive">
-                <AlertTriangle className="h-5 w-5" />
-                Confirm Account Deletion
-              </DialogTitle>
-              <DialogDescription>
-                {hasPassword
-                  ? 'Enter your password to confirm deletion.'
-                  : 'Confirm that you want to delete your account.'}
-              </DialogDescription>
-            </DialogHeader>
-
-            <div className="space-y-4 py-4">
-              {/* OAuth-only user notice */}
-              {!hasPassword && (
-                <div className="rounded-md bg-pending p-3 text-sm text-pending-foreground">
-                  OAuth accounts require email confirmation for deletion. This
-                  feature is coming soon. Please contact support to delete your
-                  account.
-                </div>
-              )}
-
-              {/* Password Input */}
-              {hasPassword && (
-                <div className="space-y-2">
-                  <Label htmlFor="delete-password">Password</Label>
-                  <div className="relative">
-                    <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      id="delete-password"
-                      type={showPassword ? 'text' : 'password'}
-                      value={password}
-                      onChange={e => setPassword(e.target.value)}
-                      className="pl-10 pr-10"
-                      disabled={deleteAccount.isPending}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                      aria-label={
-                        showPassword ? 'Hide password' : 'Show password'
-                      }
-                    >
-                      {showPassword ? (
-                        <EyeOff className="h-4 w-4" />
-                      ) : (
-                        <Eye className="h-4 w-4" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Optional Reason */}
-              <div className="space-y-2">
-                <Label htmlFor="delete-reason">
-                  Why are you leaving? (optional)
-                </Label>
-                <Textarea
-                  id="delete-reason"
-                  placeholder="Your feedback helps us improve..."
-                  value={reason}
-                  onChange={e => setReason(e.target.value)}
-                  rows={3}
-                  disabled={deleteAccount.isPending}
-                  className="resize-none"
-                />
-              </div>
-
-              {/* Confirmation Checkbox */}
-              <div className="flex items-start space-x-3">
-                <Checkbox
-                  id="confirm-delete"
-                  checked={confirmed}
-                  onCheckedChange={checked => setConfirmed(checked === true)}
-                  disabled={deleteAccount.isPending}
-                />
-                <Label
-                  htmlFor="confirm-delete"
-                  className="text-sm leading-relaxed text-muted-foreground"
-                >
-                  I understand that my account will be deactivated and scheduled
-                  for permanent deletion after 30 days.
-                </Label>
-              </div>
-
-              {/* Error Message */}
-              {deleteAccount.isError && (
-                <div
-                  role="alert"
-                  className="rounded-md bg-destructive/10 p-3 text-sm text-destructive"
-                >
-                  {formatDeleteAccountError(deleteAccount.error)}
-                </div>
-              )}
-            </div>
-
-            <DialogFooter className="gap-2 sm:gap-0">
-              <Button
-                variant="outline"
-                onClick={() => setStep('warning')}
-                disabled={deleteAccount.isPending}
-              >
-                <ArrowLeft className="mr-2 h-4 w-4" />
-                Back
-              </Button>
-              <Button
-                variant="destructive"
-                onClick={handleDelete}
-                disabled={
-                  !confirmed ||
-                  (hasPassword && !password) ||
-                  !hasPassword ||
-                  deleteAccount.isPending
-                }
-              >
-                {deleteAccount.isPending ? (
-                  <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Deleting...
-                  </>
-                ) : (
-                  'Delete My Account'
-                )}
-              </Button>
-            </DialogFooter>
-          </>
-        )}
+        {step === 'confirm' && confirmStep()}
 
         {step === 'success' && (
           <>

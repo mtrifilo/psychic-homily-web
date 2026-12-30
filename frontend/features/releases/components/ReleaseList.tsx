@@ -15,11 +15,17 @@ import { useLabels } from '@/features/labels/hooks/useLabels'
 import { ReleaseCard } from './ReleaseCard'
 import { RELEASE_LIST_DEFAULT_SORT, RELEASE_LIST_PAGE_LIMIT } from '../listFirstScreen'
 import { LoadingSpinner, DensityToggle, Pagination } from '@/components/shared'
+import {
+  PickerFieldTrigger,
+  SingleSelectPicker,
+  pickerTouchTarget,
+} from '@/components/shared/SingleSelectPicker'
 import { useDensity } from '@/lib/hooks/common/useDensity'
 import { useDismissTimer } from '@/lib/hooks/common'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { cn } from '@/lib/utils'
 import {
   RELEASE_TYPES,
   RELEASE_TYPE_LABELS,
@@ -35,6 +41,10 @@ import {
 
 // How long typing settles before the search filter is pushed to the URL.
 const SEARCH_DEBOUNCE_MS = 300
+
+const LABEL_NOUN = { singular: 'label', plural: 'labels' }
+const LABEL_FILTER_TITLE = 'Filter by label'
+const NO_LABEL_CHOICE = 'All labels'
 
 export function ReleaseList() {
   const router = useRouter()
@@ -54,6 +64,7 @@ export function ReleaseList() {
   const sortParam = (searchParams.get('sort') ||
     RELEASE_LIST_DEFAULT_SORT) as ReleaseSortOption
   const labelIdParam = searchParams.get('label_id')
+  const labelId = labelIdParam ? parseInt(labelIdParam, 10) : undefined
   const pageParam = searchParams.get('page')
 
   // Non-finite input collapses to page one rather than propagating: `?page=abc`
@@ -86,16 +97,29 @@ export function ReleaseList() {
     year: yearParam ? parseInt(yearParam, 10) : undefined,
     search: searchParam || undefined,
     sort: sortParam,
-    labelId: labelIdParam ? parseInt(labelIdParam, 10) : undefined,
+    labelId,
     tags: selectedTags.length > 0 ? selectedTags : undefined,
     tagMatch,
     limit: RELEASE_LIST_PAGE_LIMIT,
     offset,
   })
 
-  // Fetch labels for filter dropdown
+  // Labels for the filter: every label, sorted by name by the API.
   const { data: labelsData } = useLabels()
-  const labels = labelsData?.labels ?? []
+  const labelOptions = (labelsData?.labels ?? []).map(label => ({
+    value: String(label.id),
+    label: label.name,
+  }))
+  // `useReleases` sends no filter for an id that is NaN or 0, so neither may
+  // show as a choice.
+  const chosenLabel = labelId ? String(labelId) : null
+  let chosenOption = labelOptions.find(option => option.value === chosenLabel)
+  // An id the loaded list does not hold still filters the releases, so it is
+  // listed as itself instead of leaving "All labels" as the current choice.
+  if (labelsData && chosenLabel && !chosenOption) {
+    chosenOption = { value: chosenLabel, label: chosenLabel }
+    labelOptions.unshift(chosenOption)
+  }
   const releases = data?.releases ?? []
   // Resolved here rather than beside the render that uses them: the
   // out-of-range snap-back below is an effect, so it has to run before the
@@ -239,8 +263,8 @@ export function ReleaseList() {
     updateFilters({ sort: e.target.value || null, page: null })
   }
 
-  const handleLabelChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    updateFilters({ label_id: e.target.value || null, page: null })
+  const handleLabelChange = (next: string | null) => {
+    updateFilters({ label_id: next, page: null })
   }
 
   const handleYearSubmit = (e: React.FormEvent) => {
@@ -310,7 +334,7 @@ export function ReleaseList() {
               onChange={handleSearchChange}
               placeholder="Search by title or artist..."
               autoComplete="off"
-              className="pl-8"
+              className={cn('pl-8', pickerTouchTarget)}
             />
           </div>
 
@@ -318,7 +342,10 @@ export function ReleaseList() {
           <select
             value={sortParam}
             onChange={handleSortChange}
-            className="h-9 rounded-md border border-border bg-background px-3 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
+            className={cn(
+              'h-9 rounded-md border border-border bg-background px-3 text-sm focus:outline-none focus:ring-1 focus:ring-ring',
+              pickerTouchTarget
+            )}
           >
             {RELEASE_SORT_OPTIONS.map(opt => (
               <option key={opt.value} value={opt.value}>
@@ -328,19 +355,24 @@ export function ReleaseList() {
           </select>
 
           {/* Label filter */}
-          {labels.length > 0 && (
-            <select
-              value={labelIdParam ?? ''}
+          {labelOptions.length > 0 && (
+            <SingleSelectPicker
+              options={labelOptions}
+              value={chosenLabel}
               onChange={handleLabelChange}
-              className="h-9 rounded-md border border-border bg-background px-3 text-sm focus:outline-none focus:ring-1 focus:ring-ring max-w-[200px]"
+              noChoiceLabel={NO_LABEL_CHOICE}
+              title={LABEL_FILTER_TITLE}
+              noun={LABEL_NOUN}
+              popoverClassName="w-[280px]"
             >
-              <option value="">All Labels</option>
-              {labels.map(label => (
-                <option key={label.id} value={label.id}>
-                  {label.name}
-                </option>
-              ))}
-            </select>
+              {/* On phones it takes the rest of the row beside the sort. */}
+              <PickerFieldTrigger
+                name={LABEL_FILTER_TITLE}
+                choice={chosenOption?.label ?? NO_LABEL_CHOICE}
+                size="default"
+                className="min-w-0 grow basis-40 sm:grow-0 sm:basis-[200px]"
+              />
+            </SingleSelectPicker>
           )}
         </div>
 

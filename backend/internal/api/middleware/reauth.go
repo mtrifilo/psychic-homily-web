@@ -29,10 +29,14 @@ import (
 // that take this exception are listed in sessionCredentialMints
 // (api/handlers/shared/mint_gate_test.go).
 //
-// ADDING is the whole of what this covers. Removing a credential (a passkey, a
-// provider identity, a feed token, an API token) is not gated: revocation has
-// to stay available to someone who has just realised a credential leaked, and
-// whether the downgrade side deserves its own rule is a separate decision.
+// Deleting an account that has no password asks the same question, because
+// nothing else in that request proves the account. An account that has one
+// confirms with it, and a recent session does not stand in for it.
+//
+// Removing a credential (a passkey, a provider identity, a feed token, an API
+// token) is not gated: revocation has to stay available to someone who has
+// just realised a credential leaked, and whether the downgrade side deserves
+// its own rule is a separate decision.
 //
 // RecentSessionWindow is what "recently" means. A user who just signed in and
 // walked to Settings is inside it; a week-old cookie riding in a browser
@@ -60,10 +64,11 @@ const (
 )
 
 // ReauthFactorFor decides what a caller must present to add a credential to an
-// account. It is the one place that DECISION is made: RequireRecentSessionAuth
-// asks it for every API mint, and the OAuth link path asks it directly because
-// its refusal is a browser redirect rather than a 403. Two refusals, one rule;
-// a third caller answers the question here or it is a second rule.
+// account, or to delete one that has no password. It is the one place that
+// DECISION is made: RequireRecentSessionAuth asks it for every gated API call,
+// and the OAuth link path asks it directly because its refusal is a browser
+// redirect rather than a 403. Two refusals, one rule; a third caller answers
+// the question here or it is a second rule.
 //
 // The rule:
 //
@@ -106,7 +111,7 @@ func ReauthFactorFor(hasPassword, hasPasskey bool, sessionAuthenticatedAt, now t
 	return ReauthMagicLink
 }
 
-// ReauthRequiredError is the refusal a credential mint answers with when the
+// ReauthRequiredError is the refusal a gated operation answers with when the
 // request's session did not authenticate recently enough.
 //
 // 403 rather than the browser redirect the OAuth link path uses: these are API
@@ -127,28 +132,45 @@ func (e *ReauthRequiredError) Error() string { return e.Message }
 // this value as the response body rather than wrapping it in an ErrorModel.
 func (e *ReauthRequiredError) GetStatus() int { return http.StatusForbidden }
 
-// RequireRecentSessionAuth returns nil when the request may add a credential to
-// the account, and a *ReauthRequiredError when it may not.
-//
-// It reads the principal and the authentication time from the request context,
-// so every gated operation asks the same question of the same facts. operation
-// names the one that was refused, in the log.
-func RequireRecentSessionAuth(ctx context.Context, operation string) error {
-	user := GetUserFromContext(ctx)
-
+// reauthFactorFromContext is ReauthFactorFor asked of the request's principal
+// and session, now.
+func reauthFactorFromContext(ctx context.Context) ReauthFactor {
 	// hasPasskey is false: see the KNOWN GAP on ReauthFactorFor.
-	factor := ReauthFactorFor(
-		user.HasPassword(),
+	return ReauthFactorFor(
+		GetUserFromContext(ctx).HasPassword(),
 		false,
 		GetSessionAuthTimeFromContext(ctx),
 		time.Now(),
 	)
+}
+
+// HasRecentSessionAuth reports whether RequireRecentSessionAuth would let the
+// request through at this moment. It is for telling a person in advance that
+// they will have to sign in again; it refuses nothing, so an operation that
+// needs a recent sign-in still calls RequireRecentSessionAuth.
+func HasRecentSessionAuth(ctx context.Context) bool {
+	return reauthFactorFromContext(ctx) == ReauthAlreadySatisfied
+}
+
+// RequireRecentSessionAuth returns nil when the request's session authenticated
+// recently enough to add a credential to the account, or to delete an account
+// that has no password, and a *ReauthRequiredError when it did not.
+//
+// A recent session satisfies it whether or not the account has a password, so
+// an operation that must have the password checks that itself.
+//
+// It reads the principal and the authentication time from the request context
+// (reauthFactorFromContext), so every gated operation asks the same question
+// of the same facts. operation names the one that was refused, in the log,
+// whose event name says credential mint for all of them.
+func RequireRecentSessionAuth(ctx context.Context, operation string) error {
+	factor := reauthFactorFromContext(ctx)
 	if factor == ReauthAlreadySatisfied {
 		return nil
 	}
 
 	var userID uint
-	if user != nil {
+	if user := GetUserFromContext(ctx); user != nil {
 		userID = user.ID
 	}
 	logger.AuthWarn(ctx, "credential_mint_refused_stale_session",
@@ -206,6 +228,38 @@ func RequireSessionCredential(ctx context.Context, operation string) error {
 	}}
 }
 
+// AccountMismatchError is the body and status of the refusal
+// RefuseAccountMismatch returns: 403 ACCOUNT_MISMATCH in the JWTErrorResponse
+// envelope.
+type AccountMismatchError struct {
+	JWTErrorResponse
+}
+
+func (e *AccountMismatchError) Error() string { return e.Message }
+
+// GetStatus satisfies huma.StatusError, so huma writes this value as the body.
+func (e *AccountMismatchError) GetStatus() int { return http.StatusForbidden }
+
+// RefuseAccountMismatch is the answer to a request that names an account other
+// than its session's, or names none where one is required. It leaves the
+// session and its cookie alone. operation names the one that was refused, in
+// the log.
+func RefuseAccountMismatch(ctx context.Context, operation string) error {
+	var userID uint
+	if user := GetUserFromContext(ctx); user != nil {
+		userID = user.ID
+	}
+	logger.AuthWarn(ctx, "operation_refused_account_mismatch",
+		"operation", operation,
+		"user_id", userID,
+	)
+	return &AccountMismatchError{JWTErrorResponse: JWTErrorResponse{
+		Message:   autherrors.ToExternalMessage(autherrors.CodeAccountMismatch),
+		ErrorCode: autherrors.CodeAccountMismatch,
+		RequestID: logger.GetRequestID(ctx),
+	}}
+}
+
 // SessionRefusedError is the body and status of the refusal RefuseSession
 // returns: 401 TOKEN_INVALID in the JWTErrorResponse envelope.
 type SessionRefusedError struct {
@@ -218,17 +272,18 @@ func (e *SessionRefusedError) Error() string { return e.Message }
 func (e *SessionRefusedError) GetStatus() int { return http.StatusUnauthorized }
 
 // RefuseSession is the answer of a JSON credential mint (a write, or the
-// session refresh) whose read of the account, locked or not, found the
-// request's session revoked after session validation (HumaJWTMiddleware, or
-// LenientHumaJWTMiddleware for the refresh) accepted it
+// session refresh), or of a passwordless account deletion, whose read of the
+// account, locked or not, found the request's session revoked after session
+// validation (HumaJWTMiddleware, or LenientHumaJWTMiddleware for the refresh)
+// accepted it
 // (shared.ErrSessionRevoked): the code and message validation gives that
 // session next, as a 401 TOKEN_INVALID that also clears the auth cookie
 // session describes, as HumaJWTMiddleware does. It logs the refusal of
 // operation for the request's principal, with cause.
 //
-// A mint whose response already has its own envelope for a closed account
+// An operation whose response already has its own envelope for a closed account
 // (ACCOUNT_INACTIVE) keeps it; RefuseSession is for the revoked session, and
-// for a closed account only where the mint has no such envelope.
+// for a closed account only where the operation has no such envelope.
 func RefuseSession(ctx context.Context, operation string, cause error, session config.SessionConfig) error {
 	var userID uint
 	if user := GetUserFromContext(ctx); user != nil {

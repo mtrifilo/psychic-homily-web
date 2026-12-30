@@ -6,12 +6,18 @@ import {
   useState,
   useMemo,
   useCallback,
+  useReducer,
   ReactNode,
 } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 // Concrete module paths, not the `@/features/auth` barrel. `useIsAuthenticated`
 // lives in that barrel and reads this context, so the barrel import would close
 // a cycle through it.
-import { useProfile, useLogout } from '@/features/auth/hooks/useAuth'
+import {
+  dropSignedInCaches,
+  useProfile,
+  useLogout,
+} from '@/features/auth/hooks/useAuth'
 import { toAuthUser, type AuthApiUser, type User } from '@/features/auth/authUser'
 import { AuthError, isDefinitiveUnauthenticated } from '@/lib/errors'
 
@@ -119,8 +125,8 @@ interface AuthContextType extends AuthState {
    *
    * The claim is read while the profile names no viewer, and while it names a
    * different one; for the same viewer the profile wins, and a definitive
-   * failure outranks it entirely. Only `logout()` and `null` remove it, so a
-   * claim outlives a session expiry that is later healed by a profile naming
+   * failure outranks it entirely. Only `logout()`, `forgetSession()` and
+   * `null` remove it, so a claim outlives a session expiry that is later healed by a profile naming
    * someone else. Telling that apart wants a recency signal rather than the id
    * comparison below.
    */
@@ -128,6 +134,12 @@ interface AuthContextType extends AuthState {
   setError: (error: string | null) => void
   clearError: () => void
   logout: () => void
+  /**
+   * Everything `logout()` clears in this tab, for a session the server has
+   * already ended. Stable across renders. A guarded page sends the viewer to
+   * sign in as soon as this runs.
+   */
+  forgetSession: () => void
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
@@ -158,6 +170,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
     error: profileError,
   } = useProfile()
   const logoutMutation = useLogout()
+  const queryClient = useQueryClient()
+  const [, renderAgain] = useReducer((count: number) => count + 1, 0)
 
   // Is the profile query's failure itself the answer?
   //
@@ -294,17 +308,29 @@ export function AuthProvider({ children }: AuthProviderProps) {
     setErrorOverride(newError)
   }, [])
 
+  const clearOverrides = useCallback(() => {
+    setErrorOverride(null)
+    setUserOverride(null)
+  }, [])
+
+  const forgetSession = useCallback(() => {
+    clearOverrides()
+    dropSignedInCaches(queryClient)
+    // Clearing the cache does not tell `useProfile` that its data is gone, and
+    // clearing an override that was not set renders nothing.
+    renderAgain()
+  }, [clearOverrides, queryClient])
+
   const logout = useCallback(async () => {
     try {
-      setErrorOverride(null)
-      setUserOverride(null)
+      clearOverrides()
       // The useProfile hook will automatically handle the logout state
       // when the server clears the HTTP-only cookie
       await logoutMutation.mutateAsync()
     } catch {
       // Logout failure is non-critical — cookie will expire naturally
     }
-  }, [logoutMutation])
+  }, [clearOverrides, logoutMutation])
 
   const clearError = useCallback(() => {
     setErrorOverride(null)
@@ -324,6 +350,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       setError,
       clearError,
       logout,
+      forgetSession,
     }),
     [
       user,
@@ -336,6 +363,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       setError,
       clearError,
       logout,
+      forgetSession,
     ]
   )
 

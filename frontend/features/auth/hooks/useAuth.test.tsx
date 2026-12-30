@@ -1584,6 +1584,7 @@ describe('useAuth hooks', () => {
 
       await act(async () => {
         await result.current.mutateAsync({
+          account_id: 7,
           password: 'pw',
           reason: 'no longer needed',
         })
@@ -1593,7 +1594,7 @@ describe('useAuth hooks', () => {
         '/auth/account/delete',
         expect.objectContaining({
           method: 'POST',
-          body: JSON.stringify({ password: 'pw', reason: 'no longer needed' }),
+          body: JSON.stringify({ account_id: 7, password: 'pw', reason: 'no longer needed' }),
         })
       )
     })
@@ -1612,7 +1613,7 @@ describe('useAuth hooks', () => {
       })
 
       await act(async () => {
-        await result.current.mutateAsync({ password: 'pw' })
+        await result.current.mutateAsync({ account_id: 7, password: 'pw' })
       })
 
       expect(clearSpy).toHaveBeenCalled()
@@ -1630,7 +1631,7 @@ describe('useAuth hooks', () => {
       })
 
       await act(async () => {
-        result.current.mutate({ password: 'wrong' })
+        result.current.mutate({ account_id: 7, password: 'wrong' })
       })
 
       await waitFor(() => expect(result.current.isError).toBe(true))
@@ -1655,7 +1656,7 @@ describe('useAuth hooks', () => {
       })
 
       await act(async () => {
-        result.current.mutate({ password: 'wrong' })
+        result.current.mutate({ account_id: 7, password: 'wrong' })
       })
 
       await waitFor(() => expect(result.current.isError).toBe(true))

@@ -290,4 +290,39 @@ describe('useSetFavoriteCities', () => {
     expect(firstBody.cities).toEqual([{ city: 'A', state: 'AA' }])
     expect(secondBody.cities).toEqual([{ city: 'B', state: 'BB' }])
   })
+
+  it('puts the stored list into the cached profile at once, for the same viewer only', async () => {
+    const queryClient = createTestQueryClient()
+    // The test client drops an entry nothing observes.
+    queryClient.setQueryDefaults(['auth', 'profile'], { gcTime: Infinity })
+    const profile = (id: number) => ({
+      user: { id, preferences: { favorite_cities: [], show_reminders: true } },
+    })
+    const cities = [{ city: 'Phoenix', state: 'AZ' }]
+    const { result } = renderHook(() => useSetFavoriteCities(), {
+      wrapper: createWrapperWithClient(queryClient),
+    })
+
+    queryClient.setQueryData(['auth', 'profile'], profile(1))
+    mockApiRequest.mockResolvedValueOnce({ success: true, message: '', cities })
+    await act(async () => {
+      await result.current.mutateAsync(cities)
+    })
+    expect(queryClient.getQueryData(['auth', 'profile'])).toEqual({
+      user: {
+        id: 1,
+        preferences: { favorite_cities: cities, show_reminders: true },
+      },
+    })
+
+    queryClient.setQueryData(['auth', 'profile'], profile(1))
+    mockApiRequest.mockImplementationOnce(async () => {
+      queryClient.setQueryData(['auth', 'profile'], profile(2))
+      return { success: true, message: '', cities }
+    })
+    await act(async () => {
+      await result.current.mutateAsync(cities)
+    })
+    expect(queryClient.getQueryData(['auth', 'profile'])).toEqual(profile(2))
+  })
 })

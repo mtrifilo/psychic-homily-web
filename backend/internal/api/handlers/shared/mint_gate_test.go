@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// Issuing a credential to whoever presents a session is the operation
+// Issuing a credential to whoever presents a session is an operation
 // RequireRecentSessionAuth guards, and a handler that forgets to call it is not
 // a compile error. This test is what catches that: it parses every non-test .go
 // file under the handler tree, finds every function that names a
@@ -24,6 +24,10 @@ import (
 // before the issuance, so a site that reached for it and dropped the result
 // passes. Read as a spelling check on a list of names, not as proof that the
 // gate runs.
+//
+// It covers issuance only. Deleting an account that has no password asks the
+// same gate and issues nothing, so this walk does not see it: the handler tests
+// in api/handlers/auth hold that call.
 //
 // The sibling walk in internal/services/auth/session_mint_allowlist_test.go
 // asks a different question about the same method names: whether a mint claims

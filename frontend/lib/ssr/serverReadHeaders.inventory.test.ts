@@ -23,6 +23,8 @@ const EXEMPT: Record<string, string> = {
   'lib/admin-artist-route.ts': 'PATCH, which the exemption never covers',
   'lib/ai-extraction-throttle.ts': 'POST, which the exemption never covers',
   'lib/api.ts': 'the browser request helper (credentials: include); server reads do not use it',
+  'lib/unsubscribe-forward.ts':
+    "passes on a mail app's POST, which the exemption never covers, and must not lend the secret to its sender",
   'lib/ssr/serverReadFetch.ts':
     'a transport wrapper that sends the headers its caller passes; each caller is counted here by its serverReadFetch( call',
 }

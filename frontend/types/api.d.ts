@@ -7195,57 +7195,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/unsubscribe/comment-subscription": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post unsubscribe comment subscription */
-        post: operations["post-unsubscribe-comment-subscription"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/unsubscribe/filter/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post unsubscribe filter by ID */
-        post: operations["post-unsubscribe-filter-by-id"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/unsubscribe/mention": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post unsubscribe mention */
-        post: operations["post-unsubscribe-mention"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/users/{user_id}/revisions": {
         parameters: {
             query?: never;
@@ -10156,7 +10105,7 @@ export interface components {
             name: string;
             /** @description Send email notifications */
             notify_email?: boolean;
-            /** @description Send in-app notifications */
+            /** @description Stored but not acted on: a match always reaches the inbox */
             notify_in_app?: boolean;
             /**
              * Format: int64
@@ -10508,8 +10457,13 @@ export interface components {
             slug: string;
         };
         DeleteAccountRequestBody: {
-            /** @description Current password for re-authentication */
-            password: string;
+            /**
+             * Format: int64
+             * @description The account to delete, from the deletion summary. Refused when it is not the signed-in account. Required when the account has no password
+             */
+            account_id?: number;
+            /** @description Current password. Required when the account has one; ignored when it has none, which needs a recent sign-in instead */
+            password?: string;
             /** @description Optional reason for leaving */
             reason?: string;
         };
@@ -10574,10 +10528,32 @@ export interface components {
         };
         DeletionSummaryResponseBody: {
             /**
+             * Format: int64
+             * @description The account this summary describes. Send it back as account_id to delete that account.
+             * @example 42
+             */
+            account_id?: number;
+            /**
+             * Format: int64
+             * @description Number of the user's comments anyone can read, field notes not included
+             * @example 3
+             */
+            comments_count: number;
+            /**
+             * @description The account's email address. Absent when it has none.
+             * @example user@example.com
+             */
+            email?: string;
+            /**
              * @description Error code for programmatic handling
              * @example UNAUTHORIZED
              */
             error_code?: string;
+            /**
+             * @description Whether the user has made or submitted an edit
+             * @example true
+             */
+            has_edits: boolean;
             /**
              * @description Whether user has a password set
              * @example true
@@ -10594,6 +10570,11 @@ export interface components {
              * @example 2
              */
             passkeys_count: number;
+            /**
+             * @description Whether this session signed in recently enough to delete an account that has no password. The delete route decides again when it is called.
+             * @example true
+             */
+            recent_sign_in: boolean;
             /**
              * @description Request ID for debugging
              * @example 550e8400-e29b-41d4-a716-446655440000
@@ -16713,47 +16694,6 @@ export interface components {
             message: string;
             success: boolean;
         };
-        UnsubscribeCommentSubscriptionRequestBody: {
-            /**
-             * Format: int64
-             * @description Entity ID the user was subscribed to
-             */
-            entity_id: number;
-            /** @description Entity type the user was subscribed to */
-            entity_type: string;
-            /** @description HMAC signature */
-            sig: string;
-            /**
-             * Format: int64
-             * @description User ID
-             */
-            uid: number;
-        };
-        UnsubscribeCommentSubscriptionResponseBody: {
-            message: string;
-            success: boolean;
-        };
-        UnsubscribeFilterRequestBody: {
-            /** @description HMAC signature */
-            sig: string;
-        };
-        UnsubscribeFilterResponseBody: {
-            message: string;
-            success: boolean;
-        };
-        UnsubscribeMentionRequestBody: {
-            /** @description HMAC signature */
-            sig: string;
-            /**
-             * Format: int64
-             * @description User ID
-             */
-            uid: number;
-        };
-        UnsubscribeMentionResponseBody: {
-            message: string;
-            success: boolean;
-        };
         UnsubscribeShowRemindersRequestBody: {
             /** @description HMAC signature */
             sig: string;
@@ -16874,7 +16814,7 @@ export interface components {
             name?: string;
             /** @description Send email notifications */
             notify_email?: boolean;
-            /** @description Send in-app notifications */
+            /** @description Stored but not acted on: a match always reaches the inbox */
             notify_in_app?: boolean;
             /**
              * Format: int64
@@ -23055,7 +22995,10 @@ export interface operations {
     "post-auth-account-delete": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                Origin?: string;
+                Referer?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -35641,108 +35584,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-        };
-    };
-    "post-unsubscribe-comment-subscription": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UnsubscribeCommentSubscriptionRequestBody"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UnsubscribeCommentSubscriptionResponseBody"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-        };
-    };
-    "post-unsubscribe-filter-by-id": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Filter ID */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UnsubscribeFilterRequestBody"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UnsubscribeFilterResponseBody"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-        };
-    };
-    "post-unsubscribe-mention": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UnsubscribeMentionRequestBody"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UnsubscribeMentionResponseBody"];
-                };
             };
             /** @description Error */
             default: {

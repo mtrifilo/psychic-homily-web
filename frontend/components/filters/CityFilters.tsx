@@ -88,11 +88,11 @@ interface CityFiltersProps {
 }
 
 /** Minimum number of cities with 2+ items to show the popular row */
-const MIN_POPULAR_CITIES = 3
+export const MIN_POPULAR_CITIES = 3
 /** Maximum popular cities to show */
-const MAX_POPULAR_CITIES = 5
+export const MAX_POPULAR_CITIES = 5
 /** Minimum count for a city to be "popular" */
-const MIN_POPULAR_COUNT = 2
+export const MIN_POPULAR_COUNT = 2
 
 export function CityFilters({
   cities,

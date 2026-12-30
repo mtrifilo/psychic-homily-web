@@ -375,6 +375,7 @@ export interface NotificationFilter {
   cities?: FilterCity[] | null
   price_max_cents?: number | null
   notify_email: boolean
+  /** Stored but not acted on: a match always reaches the inbox. */
   notify_in_app: boolean
   notify_push: boolean
   match_count: number
@@ -394,7 +395,6 @@ export interface CreateFilterInput {
   cities?: FilterCity[]
   price_max_cents?: number | null
   notify_email?: boolean
-  notify_in_app?: boolean
 }
 
 /** Update filter request body (all fields optional) */
@@ -409,7 +409,6 @@ export interface UpdateFilterInput {
   cities?: FilterCity[]
   price_max_cents?: number | null
   notify_email?: boolean
-  notify_in_app?: boolean
 }
 
 /** Entity types that support quick-create notification filters */

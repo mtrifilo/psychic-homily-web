@@ -1,7 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
+import { rememberDeleteAccountReturn } from './delete-account-return'
 import { SettingsPanel } from './SettingsPanel'
 import {
   CALENDAR_FEED_SETTINGS_ANCHOR,
@@ -89,8 +90,26 @@ vi.mock('./change-password', () => ({
 }))
 
 vi.mock('./delete-account-dialog', () => ({
-  DeleteAccountDialog: ({ open }: { open: boolean }) =>
-    open ? <div data-testid="delete-dialog">DeleteAccountDialog</div> : null,
+  DeleteAccountDialog: ({
+    open,
+    returningAccount,
+    onOpenChange,
+  }: {
+    open: boolean
+    returningAccount: number | null
+    onOpenChange: (open: boolean) => void
+  }) =>
+    open ? (
+      <div data-testid="delete-dialog" data-returning={String(returningAccount)}>
+        <button onClick={() => onOpenChange(false)}>Close delete dialog</button>
+      </div>
+    ) : null,
+}))
+
+let mockSearchParams = new URLSearchParams('tab=settings')
+vi.mock('next/navigation', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  useSearchParams: () => mockSearchParams,
 }))
 
 vi.mock('./oauth-accounts', () => ({
@@ -603,6 +622,107 @@ describe('SettingsPanel', () => {
 
     expect(
       screen.getByRole('button', { name: /Delete account/ })
+    ).toBeInTheDocument()
+  })
+
+  describe('reopened from the address', () => {
+    const REOPEN = 'tab=settings&reopen=delete-account'
+
+    const scrolledTo = vi.fn()
+    beforeEach(() => {
+      scrolledTo.mockReset()
+      Element.prototype.scrollIntoView = function () {
+        scrolledTo(this)
+      }
+    })
+    afterEach(() => {
+      window.sessionStorage.clear()
+      mockSearchParams = new URLSearchParams('tab=settings')
+      window.history.replaceState(null, '', '/')
+    })
+
+    it('opens the delete dialog for nobody in particular when only the address asks', () => {
+      mockSearchParams = new URLSearchParams(REOPEN)
+      renderWithProviders(<SettingsPanel />)
+
+      expect(screen.getByTestId('delete-dialog')).toHaveAttribute(
+        'data-returning',
+        'null'
+      )
+    })
+
+    it('names the account this tab left to sign in again for, once', () => {
+      rememberDeleteAccountReturn(7)
+      mockSearchParams = new URLSearchParams(REOPEN)
+      const { rerender } = renderWithProviders(<SettingsPanel />)
+      const returning = () =>
+        screen.getByTestId('delete-dialog').getAttribute('data-returning')
+      expect(returning()).toBe('7')
+
+      fireEvent.click(screen.getByText('Close delete dialog'))
+      mockSearchParams = new URLSearchParams('tab=settings')
+      rerender(<SettingsPanel />)
+      mockSearchParams = new URLSearchParams(REOPEN)
+      rerender(<SettingsPanel />)
+      expect(returning()).toBe('null')
+    })
+
+    it('leaves the record alone when the dialog is opened by a click', () => {
+      rememberDeleteAccountReturn(7)
+      renderWithProviders(<SettingsPanel />)
+      fireEvent.click(screen.getByRole('button', { name: /Delete account/ }))
+
+      expect(screen.getByTestId('delete-dialog')).toHaveAttribute(
+        'data-returning',
+        'null'
+      )
+      expect(scrolledTo).not.toHaveBeenCalled()
+    })
+
+    it('scrolls to the danger zone behind the dialog', () => {
+      mockSearchParams = new URLSearchParams(REOPEN)
+      renderWithProviders(<SettingsPanel />)
+
+      expect(scrolledTo).toHaveBeenCalledOnce()
+      expect(scrolledTo.mock.calls[0][0]).toHaveTextContent(/^Danger zone/)
+    })
+
+    it('closes at once, clears the address, and opens on the next arrival', () => {
+      window.history.replaceState(null, '', `/profile?${REOPEN}`)
+      mockSearchParams = new URLSearchParams(REOPEN)
+      const { rerender } = renderWithProviders(<SettingsPanel />)
+
+      // useSearchParams still holds the old address here, as it does until the
+      // router catches up.
+      fireEvent.click(screen.getByText('Close delete dialog'))
+      expect(screen.queryByTestId('delete-dialog')).not.toBeInTheDocument()
+      expect(window.location.search).toBe('?tab=settings')
+
+      mockSearchParams = new URLSearchParams('tab=settings')
+      rerender(<SettingsPanel />)
+      expect(screen.queryByTestId('delete-dialog')).not.toBeInTheDocument()
+
+      mockSearchParams = new URLSearchParams(REOPEN)
+      rerender(<SettingsPanel />)
+      expect(screen.getByTestId('delete-dialog')).toBeInTheDocument()
+    })
+
+    it('mounts a new dialog on arrival instead of reusing the one left open', () => {
+      const { rerender } = renderWithProviders(<SettingsPanel />)
+      fireEvent.click(screen.getByRole('button', { name: /Delete account/ }))
+      const left = screen.getByTestId('delete-dialog')
+
+      mockSearchParams = new URLSearchParams(REOPEN)
+      rerender(<SettingsPanel />)
+      expect(screen.getByTestId('delete-dialog')).not.toBe(left)
+      expect(left).not.toBeInTheDocument()
+    })
+  })
+
+  it('names the author of what stays as [deleted]', () => {
+    renderWithProviders(<SettingsPanel />)
+    expect(
+      screen.getByText(/re-attributed to \u201c\[deleted\]\u201d/)
     ).toBeInTheDocument()
   })
 

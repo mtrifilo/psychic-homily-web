@@ -32,17 +32,14 @@ var hiddenFeatureRouteShape = regexp.MustCompile(`comment|field-notes|reply-perm
 // hiddenFeatureUngatedRoutes stay reachable while both features are off.
 var hiddenFeatureUngatedRoutes = map[string]string{
 	// Moderation stays, so an admin can act on what was written before.
-	"GET /admin/comments/pending":                 "moderation",
-	"POST /admin/comments/{comment_id}/hide":      "moderation",
-	"POST /admin/comments/{comment_id}/restore":   "moderation",
-	"POST /admin/comments/{comment_id}/approve":   "moderation",
-	"POST /admin/comments/{comment_id}/reject":    "moderation",
-	"GET /admin/comments/{comment_id}/edits":      "moderation",
+	"GET /admin/comments/pending":                      "moderation",
+	"POST /admin/comments/{comment_id}/hide":           "moderation",
+	"POST /admin/comments/{comment_id}/restore":        "moderation",
+	"POST /admin/comments/{comment_id}/approve":        "moderation",
+	"POST /admin/comments/{comment_id}/reject":         "moderation",
+	"GET /admin/comments/{comment_id}/edits":           "moderation",
 	"PATCH /auth/preferences/comment-notifications":    "a preference on the account, writes no comment",
 	"PATCH /auth/preferences/default-reply-permission": "a preference on the account, writes no comment",
-	// An unsubscribe link already sent by email must keep working.
-	"POST /unsubscribe/comment-subscription": "unsubscribe link in sent email",
-	"POST /unsubscribe/mention":              "unsubscribe link in sent email",
 }
 
 // Every route of the comment and field-note shape is either gated (carries

@@ -261,24 +261,105 @@ describe('ReleaseList', () => {
     expect(refetch).toHaveBeenCalledOnce()
   })
 
-  it('renders the label dropdown when labels are available', () => {
-    mockUseLabels.mockReturnValue({
-      data: {
-        labels: [
-          { id: 1, name: 'XL Recordings' },
-          { id: 2, name: 'Sub Pop' },
-        ],
-      },
-    })
-    renderWithProviders(<ReleaseList />)
-    expect(screen.getByText('All Labels')).toBeInTheDocument()
-    expect(screen.getByText('Sub Pop')).toBeInTheDocument()
-  })
+  describe('label filter', () => {
+    const LABELS = Array.from({ length: 13 }, (_, i) => ({
+      id: i + 1,
+      name: `Label ${String(i + 1).padStart(2, '0')}`,
+    }))
+    const trigger = () =>
+      screen.getByRole('button', { name: /^Filter by label:/ })
+    const queryTrigger = () =>
+      screen.queryByRole('button', { name: /^Filter by label:/ })
+    const setUrl = (params: Record<string, string>) =>
+      mockGet.mockImplementation((key: string) => params[key] ?? null)
 
-  it('does not render the label dropdown when there are no labels', () => {
-    mockUseLabels.mockReturnValue({ data: { labels: [] } })
-    renderWithProviders(<ReleaseList />)
-    expect(screen.queryByText('All Labels')).not.toBeInTheDocument()
+    beforeEach(() => {
+      mockUseLabels.mockReturnValue({ data: { labels: LABELS } })
+    })
+
+    it('lists "All labels" first, then the labels in the order given', async () => {
+      const user = userEvent.setup()
+      renderWithProviders(<ReleaseList />)
+      expect(trigger()).toHaveTextContent('All labels')
+
+      await user.click(trigger())
+      expect(
+        // Scoped: the native sort select holds options too.
+        within(screen.getByRole('listbox', { name: 'Filter by label' }))
+          .getAllByRole('option')
+          .map(option => option.textContent)
+      ).toEqual(['All labels', ...LABELS.map(label => label.name)])
+      expect(screen.getByRole('option', { name: 'All labels' })).toHaveAttribute(
+        'aria-current',
+        'true'
+      )
+    })
+
+    it('writes a searched label into the URL, keeping other filters and dropping the page', async () => {
+      const user = userEvent.setup()
+      setUrl({ type: 'lp', sort: 'oldest', tags: 'punk', page: '3' })
+      mockReleasesTotal(200)
+      renderWithProviders(<ReleaseList />)
+
+      await user.click(trigger())
+      await user.type(screen.getByPlaceholderText('Search labels...'), '12')
+      await user.click(screen.getByRole('option', { name: 'Label 12' }))
+
+      expect(mockPush).toHaveBeenCalledOnce()
+      expect(mockPush).toHaveBeenCalledWith(
+        '/releases?type=lp&sort=oldest&label_id=12&tags=punk',
+        { scroll: false }
+      )
+    })
+
+    it('shows the label in the URL and clears it with "All labels"', async () => {
+      const user = userEvent.setup()
+      setUrl({ type: 'lp', label_id: '2' })
+      renderWithProviders(<ReleaseList />)
+      expect(trigger()).toHaveAccessibleName('Filter by label: Label 02')
+
+      await user.click(trigger())
+      await user.click(screen.getByRole('option', { name: 'All labels' }))
+      expect(mockPush).toHaveBeenCalledWith('/releases?type=lp', {
+        scroll: false,
+      })
+    })
+
+    it.each([
+      ['a list without it', LABELS],
+      ['an empty list', []],
+    ])('keeps a label from the URL as the current choice with %s', async (_, labels) => {
+      const user = userEvent.setup()
+      mockUseLabels.mockReturnValue({ data: { labels } })
+      setUrl({ label_id: '999' })
+      renderWithProviders(<ReleaseList />)
+      expect(trigger()).toHaveTextContent('999')
+
+      await user.click(trigger())
+      expect(screen.getByRole('option', { name: '999' })).toHaveAttribute(
+        'aria-current',
+        'true'
+      )
+    })
+
+    it('shows no choice for an id that filters nothing', () => {
+      setUrl({ label_id: 'abc' })
+      renderWithProviders(<ReleaseList />)
+      expect(trigger()).toHaveTextContent('All labels')
+    })
+
+    it('is absent when there are no labels', () => {
+      mockUseLabels.mockReturnValue({ data: { labels: [] } })
+      renderWithProviders(<ReleaseList />)
+      expect(queryTrigger()).not.toBeInTheDocument()
+    })
+
+    it('is absent until the labels have loaded', () => {
+      mockUseLabels.mockReturnValue({ data: undefined })
+      setUrl({ label_id: '2' })
+      renderWithProviders(<ReleaseList />)
+      expect(queryTrigger()).not.toBeInTheDocument()
+    })
   })
 
   it('passes URL filters through to useReleases', () => {

@@ -3,7 +3,10 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
+
+	"gorm.io/gorm"
 
 	"psychic-homily-backend/internal/api/handlers/shared/testhelpers"
 	autherrors "psychic-homily-backend/internal/errors"
@@ -265,6 +268,25 @@ func TestUnsubscribeShowRemindersHandler_ServiceError(t *testing.T) {
 	testhelpers.AssertHumaError(t, err, 500)
 }
 
+func TestUnsubscribeShowRemindersHandler_DeletedAccountIsSuccess(t *testing.T) {
+	h := NewUserPreferencesHandler(&testhelpers.MockUserService{
+		SetShowRemindersFn: func(uint, bool) error {
+			return fmt.Errorf("failed to create user preferences: %w", gorm.ErrForeignKeyViolated)
+		},
+	}, "test-jwt-secret")
+	req := &UnsubscribeShowRemindersRequest{}
+	req.Body.UID = 42
+	req.Body.Sig = computeTestUnsubscribeSig(42, "test-jwt-secret")
+
+	resp, err := h.UnsubscribeShowRemindersHandler(context.Background(), req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !resp.Body.Success {
+		t.Error("a deleted account gets no reminders, so its link must answer success")
+	}
+}
+
 // computeTestUnsubscribeSig generates a valid HMAC signature for testing
 func computeTestUnsubscribeSig(uid uint, secret string) string {
 	return engagement.ComputeScopedUnsubscribeSignature(uid, engagement.UnsubscribeScopeShowReminders, secret)
@@ -343,94 +365,6 @@ func TestSetCommentNotificationsHandler_Success(t *testing.T) {
 	}
 	if !resp.Body.NotifyOnMention {
 		t.Fatal("expected response to reflect DB state (true)")
-	}
-}
-
-func TestUnsubscribeCommentSubscriptionHandler_InvalidSignature(t *testing.T) {
-	h := NewUserPreferencesHandler(&testhelpers.MockUserService{}, "secret")
-	req := &UnsubscribeCommentSubscriptionRequest{}
-	req.Body.UID = 1
-	req.Body.EntityType = "artist"
-	req.Body.EntityID = 1
-	req.Body.Sig = "nope"
-	_, err := h.UnsubscribeCommentSubscriptionHandler(context.Background(), req)
-	testhelpers.AssertHumaError(t, err, 403)
-}
-
-func TestUnsubscribeCommentSubscriptionHandler_Success(t *testing.T) {
-	secret := "hmac-secret"
-	uid := uint(7)
-	entityType := "release"
-	entityID := uint(999)
-	sig := engagement.ComputeCommentSubscriptionUnsubscribeSignature(uid, entityType, entityID, secret)
-
-	var called bool
-	var receivedEnabled *bool
-	mock := &testhelpers.MockUserService{
-		SetNotifyOnCommentSubscriptionFn: func(userID uint, enabled bool) error {
-			called = true
-			e := enabled
-			receivedEnabled = &e
-			return nil
-		},
-	}
-	h := NewUserPreferencesHandler(mock, secret)
-	req := &UnsubscribeCommentSubscriptionRequest{}
-	req.Body.UID = uid
-	req.Body.EntityType = entityType
-	req.Body.EntityID = entityID
-	req.Body.Sig = sig
-
-	resp, err := h.UnsubscribeCommentSubscriptionHandler(context.Background(), req)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !resp.Body.Success {
-		t.Fatal("expected success=true")
-	}
-	if !called || receivedEnabled == nil || *receivedEnabled {
-		t.Fatalf("expected SetNotifyOnCommentSubscription(false); called=%v got=%v", called, receivedEnabled)
-	}
-}
-
-func TestUnsubscribeMentionHandler_InvalidSignature(t *testing.T) {
-	h := NewUserPreferencesHandler(&testhelpers.MockUserService{}, "secret")
-	req := &UnsubscribeMentionRequest{}
-	req.Body.UID = 1
-	req.Body.Sig = "bad"
-	_, err := h.UnsubscribeMentionHandler(context.Background(), req)
-	testhelpers.AssertHumaError(t, err, 403)
-}
-
-func TestUnsubscribeMentionHandler_Success(t *testing.T) {
-	secret := "hmac-secret"
-	uid := uint(8)
-	sig := engagement.ComputeScopedUnsubscribeSignature(uid, engagement.UnsubscribeScopeMention, secret)
-
-	var called bool
-	mock := &testhelpers.MockUserService{
-		SetNotifyOnMentionFn: func(userID uint, enabled bool) error {
-			if enabled {
-				t.Fatalf("expected enabled=false, got true")
-			}
-			called = true
-			return nil
-		},
-	}
-	h := NewUserPreferencesHandler(mock, secret)
-	req := &UnsubscribeMentionRequest{}
-	req.Body.UID = uid
-	req.Body.Sig = sig
-
-	resp, err := h.UnsubscribeMentionHandler(context.Background(), req)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !resp.Body.Success {
-		t.Fatal("expected success=true")
-	}
-	if !called {
-		t.Fatal("expected SetNotifyOnMention to be called")
 	}
 }
 

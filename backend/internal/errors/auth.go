@@ -97,9 +97,10 @@ const (
 	// expired, already used by the other proof, or never issued to this
 	// browser. One code for all three, as with CodeOAuthSignupExpired.
 	CodeOAuthLinkPendingExpired = "OAUTH_LINK_PENDING_EXPIRED"
-	// CodeReauthRequired indicates that adding a credential to the account was
-	// refused because the request's session did not authenticate recently
-	// enough. Distinct from CodeUnauthorized: the caller IS the account owner
+	// CodeReauthRequired indicates that a change the session alone would
+	// authorize (adding a credential to the account, or deleting an account
+	// that has no password) was refused because the request's session did not
+	// authenticate recently enough. Distinct from CodeUnauthorized: the caller IS the account owner
 	// and the session IS valid, so a surface that reads this must offer a fresh
 	// sign-in rather than report a permission failure or clear the session.
 	CodeReauthRequired = "REAUTH_REQUIRED"
@@ -108,6 +109,11 @@ const (
 	// Distinct from CodeReauthRequired: signing in again does not help the
 	// caller, which has to use the website instead of the token.
 	CodeSessionCredentialRequired = "SESSION_CREDENTIAL_REQUIRED"
+	// CodeAccountMismatch indicates an operation refused because the account it
+	// names is not the one the request's session belongs to, or because it had
+	// to name one and did not. The session is valid: the surface that sent the
+	// request was showing another account.
+	CodeAccountMismatch = "ACCOUNT_MISMATCH"
 	// CodeEmailVerificationRequired indicates that an operation for the
 	// signed-in account was refused because the account has no verified
 	// address. It carries two refusals: connecting a provider identity
@@ -189,6 +195,7 @@ var authCodeHTTPStatus = map[string]int{
 	CodeOAuthLinkPendingExpired:    http.StatusBadRequest,
 	CodeReauthRequired:             http.StatusForbidden,
 	CodeSessionCredentialRequired:  http.StatusForbidden,
+	CodeAccountMismatch:            http.StatusForbidden,
 	CodeEmailVerificationRequired:  http.StatusForbidden,
 	CodeUnknownHomeMetro:           http.StatusUnprocessableEntity,
 }
@@ -316,7 +323,8 @@ const (
 	// The refusal is about the age of the sign-in, not about permission, and
 	// the remedy is the one challenge every account shape holds. Names no
 	// particular operation: the same refusal answers a token mint, setting a
-	// password and a passkey registration.
+	// password, a passkey registration and deleting an account that has no
+	// password.
 	//
 	// The browser surfaces render REAUTH_REQUIRED_MESSAGE
 	// (frontend/lib/errors/authErrors.ts) rather than this string, so a copy
@@ -326,6 +334,9 @@ const (
 	// Only an API-token caller is refused this way, so no browser surface
 	// renders it; this string is what a script or a curl reader sees.
 	sessionCredentialRequiredMessage = "This change can only be made from a signed-in session, not with an API token."
+	// The delete-account dialog renders this string. It answers a request that
+	// names no account too, so it does not claim that another one was named.
+	accountMismatchMessage = "Nothing was deleted, because this request was not for the account you're signed in to. Reload the page and try again."
 	// The browser auth pages render their own copy for ACCOUNT_RECOVERABLE
 	// with a link to account recovery
 	// (frontend/app/auth/_components/account-recoverable-message.tsx), so this
@@ -513,6 +524,12 @@ func ErrPasswordTooLong() *AuthError {
 	return ErrValidationFailed("Password is too long. Try a shorter one.")
 }
 
+// ErrPasswordRequired creates the refusal for an operation an account confirms
+// with its password when none was given (CodeValidationFailed).
+func ErrPasswordRequired() *AuthError {
+	return ErrValidationFailed("Password is required")
+}
+
 // ErrPasswordAlreadySet creates the refusal for setting a first password on an
 // account that already holds one (CodePasswordAlreadySet).
 func ErrPasswordAlreadySet() *AuthError {
@@ -606,6 +623,8 @@ func ToExternalMessage(code string) string {
 		return reauthRequiredMessage
 	case CodeSessionCredentialRequired:
 		return sessionCredentialRequiredMessage
+	case CodeAccountMismatch:
+		return accountMismatchMessage
 	case CodeEmailVerificationRequired:
 		// The provider refusal's copy. The calendar steps refusal carries
 		// its own (ErrCalendarStepsAddressUnverified).

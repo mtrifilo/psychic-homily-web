@@ -135,12 +135,12 @@ const VerificationResendPerMinute = 5
 
 // PasswordConfirmAttemptsPerMinute is the per-IP budget shared by the routes on
 // passwordConfirmGroup, each of which takes the account password as
-// confirmation. It matches the resend budget on its own counter, so tuning one
-// does not tune the other.
+// confirmation from an account that has one. It matches the resend budget on
+// its own counter, so tuning one does not tune the other.
 //
 // The counter meters requests, not guesses. A new password the server rejects
 // on policy spends one on change-password, and an account with no password
-// spends one on the delete route before anything is compared. Sharing means one
+// spends one on the delete route, where nothing is compared. Sharing means one
 // of those surfaces can refuse the other, per source address, for a window.
 const PasswordConfirmAttemptsPerMinute = 5
 
@@ -230,12 +230,13 @@ func setupProtectedAuthRoutes(rc RouteContext) {
 	useAuthBudget(verifyEmailGroup, authScopedRateLimiter(middleware.LimiterVerificationResend, VerificationResendPerMinute))
 	huma.Post(verifyEmailGroup, "/auth/verify-email/send", authHandler.SendVerificationEmailHandler)
 
-	// Every route on this group takes the account password as confirmation, and
-	// one group means one counter: a wrong guess at any of them spends from the
-	// same per-IP budget. That counter is separate from the public auth budget,
-	// so attempts here cannot lock the same person out of /auth/login. The group
-	// hangs off rc.Protected, so HumaJWTMiddleware runs first and an
-	// unauthenticated caller is refused before reaching the counter.
+	// Every route on this group takes the account password as confirmation
+	// from an account that has one, and one group means one counter: a wrong
+	// guess at any of them spends from the same per-IP budget. That counter is
+	// separate from the public auth budget, so attempts here cannot lock the
+	// same person out of /auth/login. The group hangs off rc.Protected, so
+	// HumaJWTMiddleware runs first and an unauthenticated caller is refused
+	// before reaching the counter.
 	//
 	// A route registered on rc.Protected instead of here carries no budget of
 	// its own. The route inventory guard requires every mutating route under
@@ -280,8 +281,11 @@ func setupProtectedAuthRoutes(rc RouteContext) {
 	lenientGroup.UseMiddleware(middleware.LenientHumaJWTMiddleware(rc.SC.JWT, 7*24*time.Hour))
 	huma.Post(lenientGroup, "/auth/refresh", authHandler.RefreshTokenHandler)
 
-	// Account deletion endpoints. The delete route takes the account password,
-	// so it is on passwordConfirmGroup; the summary read takes none, so putting
+	// Account deletion endpoints. The delete route answers a password guess for
+	// an account that has a password, so it is on passwordConfirmGroup. The
+	// counter runs before the handler knows which kind of account is asking, so
+	// an account with none, which the handler asks for a recent session
+	// instead, is metered by it too. The summary read takes none, so putting
 	// it there would spend a password guess on opening the dialog.
 	huma.Get(rc.Protected, "/auth/account/deletion-summary", authHandler.GetDeletionSummaryHandler)
 	huma.Post(passwordConfirmGroup, "/auth/account/delete", authHandler.DeleteAccountHandler)
@@ -343,39 +347,9 @@ func setupProtectedAuthRoutes(rc RouteContext) {
 	// in the /auth/profile preferences payload.
 	huma.Patch(rc.Protected, "/auth/preferences/nameplate", userPrefsHandler.SetNameplatePreferencesHandler)
 
-	// Public unsubscribe endpoint (HMAC-signed, no auth required)
+	// HMAC-signed, no auth: the JSON call the site's show-reminders unsubscribe
+	// page makes. Every address an email carries is in unsubscribe.go.
 	huma.Post(rc.API, "/auth/unsubscribe/show-reminders", userPrefsHandler.UnsubscribeShowRemindersHandler)
-	// PSY-289: public one-click unsubscribe for comment + mention emails.
-	huma.Post(rc.API, "/unsubscribe/comment-subscription", userPrefsHandler.UnsubscribeCommentSubscriptionHandler)
-	huma.Post(rc.API, "/unsubscribe/mention", userPrefsHandler.UnsubscribeMentionHandler)
-	// PSY-350: public unsubscribe for collection digest emails. Registered as
-	// chi routes (NOT Huma) so the same path serves both a manual GET (HTML
-	// confirmation page) and an RFC 8058 / RFC 2369 one-click POST. Mailbox
-	// providers (Gmail, Yahoo) send the POST when a user clicks the native
-	// "Unsubscribe" button next to the sender name; the GET is the link in
-	// the email body. Both verify the same HMAC signature.
-	rc.Router.Get("/unsubscribe/collection-digest", userPrefsHandler.UnsubscribeCollectionDigestPageHandler)
-	rc.Router.Post("/unsubscribe/collection-digest", userPrefsHandler.UnsubscribeCollectionDigestPageHandler)
-	// Tier-change + edit-review unsubscribe (same chi GET+POST shape).
-	rc.Router.Get("/unsubscribe/tier-notifications", userPrefsHandler.UnsubscribeTierNotificationsPageHandler)
-	rc.Router.Post("/unsubscribe/tier-notifications", userPrefsHandler.UnsubscribeTierNotificationsPageHandler)
-	rc.Router.Get("/unsubscribe/edit-notifications", userPrefsHandler.UnsubscribeEditNotificationsPageHandler)
-	rc.Router.Post("/unsubscribe/edit-notifications", userPrefsHandler.UnsubscribeEditNotificationsPageHandler)
-	// PSY-1342: weekly scene digest unsubscribe (same chi GET+POST shape).
-	rc.Router.Get("/unsubscribe/scene-digest", userPrefsHandler.UnsubscribeSceneDigestPageHandler)
-	rc.Router.Post("/unsubscribe/scene-digest", userPrefsHandler.UnsubscribeSceneDigestPageHandler)
-	// PSY-1896: artist new-show alert emails (same chi GET+POST shape). The
-	// path segment IS the signed scope, so it must stay in step with
-	// engagement.UnsubscribeScopeArtistShowAlerts or every link already in an
-	// inbox 404s.
-	rc.Router.Get("/unsubscribe/artist-show-alerts", userPrefsHandler.UnsubscribeArtistShowAlertsPageHandler)
-	rc.Router.Post("/unsubscribe/artist-show-alerts", userPrefsHandler.UnsubscribeArtistShowAlertsPageHandler)
-	// Weekly artist new-release roundup emails (same chi GET+POST shape). Its own
-	// route because the two setters write different alert_defaults keys. The path
-	// segment is the signed scope and must stay in step with
-	// engagement.UnsubscribeScopeArtistReleaseAlerts.
-	rc.Router.Get("/unsubscribe/artist-release-alerts", userPrefsHandler.UnsubscribeArtistReleaseAlertsPageHandler)
-	rc.Router.Post("/unsubscribe/artist-release-alerts", userPrefsHandler.UnsubscribeArtistReleaseAlertsPageHandler)
 
 	// Public email verification confirm endpoint (user clicks link from email)
 	huma.Post(rc.API, "/auth/verify-email/confirm", authHandler.ConfirmVerificationHandler)

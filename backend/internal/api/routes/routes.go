@@ -111,6 +111,7 @@ func SetupRoutes(router *chi.Mux, sc *services.ServiceContainer, cfg *config.Con
 	setupSceneRoutes(rc)
 	setupFollowRoutes(rc)
 	setupNotificationFilterRoutes(rc)
+	setupUnsubscribeRoutes(rc)
 	setupChartsRoutes(rc)
 	setupPendingEditRoutes(rc)
 	setupEntityReportRoutes(rc)

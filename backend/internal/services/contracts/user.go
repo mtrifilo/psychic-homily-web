@@ -49,6 +49,13 @@ type DeletionSummary struct {
 	SavedShowsCount    int64 `json:"saved_shows_count"`
 	SavedReleasesCount int64 `json:"saved_releases_count"`
 	PasskeysCount      int64 `json:"passkeys_count"`
+	// CommentsCount is how many of the account's comments a signed-out visitor
+	// can read. Field notes are not in it.
+	CommentsCount int64 `json:"comments_count"`
+	// HasEdits is whether the account has a revision, or an edit it submitted
+	// that is approved or still waiting for review. A rejected one changed
+	// nothing on the site.
+	HasEdits bool `json:"has_edits"`
 }
 
 // UserDataExport represents all user data in a portable format (GDPR compliance)
@@ -392,7 +399,17 @@ type UserServiceInterface interface {
 	// concurrent calls that verify one account exactly one gets true.
 	SetEmailVerified(userID uint, verified bool) (changed bool, err error)
 	GetDeletionSummary(userID uint) (*DeletionSummary, error)
+	// SoftDeleteAccount closes the account and revokes its sessions. The caller
+	// has confirmed the deletion with the account's password.
 	SoftDeleteAccount(userID uint, reason *string) error
+	// SoftDeletePasswordlessAccount is SoftDeleteAccount for an account that
+	// has no password (authm.User.HasPassword false), confirmed by the
+	// caller's session. sessionsValidAfter is that session's revocation stamp,
+	// as for LinkOAuthAccountToUser. Closes nothing and refuses with
+	// shared.CheckSessionAccount's refusals when the account may not sign in or
+	// that session has been revoked, and with apperrors.ErrPasswordRequired
+	// (CodeValidationFailed) when the account holds a password.
+	SoftDeletePasswordlessAccount(userID uint, reason *string, sessionsValidAfter *time.Time) error
 	ExportUserData(userID uint) (*UserDataExport, error)
 	ExportUserDataJSON(userID uint) ([]byte, error)
 	GetOAuthAccounts(userID uint) ([]authm.OAuthAccount, error)

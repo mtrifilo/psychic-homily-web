@@ -815,7 +815,7 @@ describe("submitFestivals", () => {
       const q = urlObj.searchParams.get("q") || "";
       if (q.toLowerCase().includes("hance park")) {
         return {
-          venues: [{ id: 5, name: "Margaret T. Hance Park", slug: "hance-park" }],
+          venues: [{ id: 5, name: "Hance Park", slug: "hance-park", city: "Phoenix", state: "AZ" }],
         };
       }
       return { venues: [] };
@@ -904,7 +904,7 @@ describe("submitFestivals", () => {
       const q = urlObj.searchParams.get("q") || "";
       if (q.toLowerCase().includes("hance park")) {
         return {
-          venues: [{ id: 5, name: "Margaret T. Hance Park", slug: "hance-park" }],
+          venues: [{ id: 5, name: "Hance Park", slug: "hance-park", city: "Phoenix", state: "AZ" }],
         };
       }
       return { venues: [] };

@@ -46,6 +46,13 @@ func IsDuplicateKey(err error) bool {
 	return errors.Is(err, gorm.ErrDuplicatedKey)
 }
 
+// IsForeignKeyViolation reports whether err is a write that names a row which
+// does not exist, such as a deleted account. It has IsDuplicateKey's
+// TranslateError requirement.
+func IsForeignKeyViolation(err error) bool {
+	return errors.Is(err, gorm.ErrForeignKeyViolated)
+}
+
 // WithDriverErrors returns a session of db whose errors reach the caller as the
 // driver raised them, for a statement whose caller must tell one constraint
 // from another.

@@ -7,9 +7,10 @@ import (
 )
 
 // setupNotificationFilterRoutes configures notification filter and notification log endpoints.
-// CRUD and notifications require authentication. Unsubscribe is public (HMAC-signed).
+// All of them require authentication; the public unsubscribe address of a filter's
+// emails is in unsubscribe.go.
 func setupNotificationFilterRoutes(rc RouteContext) {
-	filterHandler := notificationh.NewNotificationFilterHandler(rc.SC.NotificationFilter, rc.Cfg.JWT.SecretKey)
+	filterHandler := notificationh.NewNotificationFilterHandler(rc.SC.NotificationFilter)
 
 	// Protected: filter CRUD
 	huma.Get(rc.Protected, "/me/notification-filters", filterHandler.ListFiltersHandler)
@@ -21,7 +22,4 @@ func setupNotificationFilterRoutes(rc RouteContext) {
 	// Protected: notification log
 	huma.Get(rc.Protected, "/me/notifications", filterHandler.GetNotificationsHandler)
 	huma.Post(rc.Protected, "/me/notifications/mark-read", filterHandler.MarkNotificationsReadHandler)
-
-	// Public: HMAC-signed unsubscribe
-	huma.Post(rc.API, "/unsubscribe/filter/{id}", filterHandler.UnsubscribeFilterHandler)
 }
