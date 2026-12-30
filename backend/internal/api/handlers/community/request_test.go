@@ -21,6 +21,16 @@ func testRequestHandler() *RequestHandler {
 	return NewRequestHandler(&testhelpers.MockRequestService{}, nil)
 }
 
+// publishEveryEntityID stubs PublishableEntityIDs for requests whose entity
+// everyone may see.
+func publishEveryEntityID(requests []communitym.Request, _ contracts.ShowViewer) map[uint]*uint {
+	ids := make(map[uint]*uint, len(requests))
+	for _, r := range requests {
+		ids[r.ID] = r.RequestedEntityID
+	}
+	return ids
+}
+
 func requestUserCtx() context.Context {
 	return testhelpers.CtxWithUser(&authm.User{IsActive: true, ID: 1, IsAdmin: false})
 }
@@ -243,7 +253,8 @@ func TestRequestHandler_Get_ResolvesProposedEntity(t *testing.T) {
 				RequesterID:       testutil.Ptr[uint](1),
 			}, nil
 		},
-		ResolveEntityRefFn: func(entityType string, id uint) (*contracts.EntityRef, error) {
+		PublishableEntityIDsFn: publishEveryEntityID,
+		ResolveEntityRefFn: func(entityType string, id uint, _ contracts.ShowViewer) (*contracts.EntityRef, error) {
 			resolveCalls++
 			if entityType != "artist" || id != entityID {
 				t.Errorf("expected ResolveEntityRef(artist, %d), got (%s, %d)", entityID, entityType, id)
@@ -282,7 +293,8 @@ func TestRequestHandler_Get_ProposedEntityNullSlug(t *testing.T) {
 				RequesterID:       testutil.Ptr[uint](1),
 			}, nil
 		},
-		ResolveEntityRefFn: func(entityType string, id uint) (*contracts.EntityRef, error) {
+		PublishableEntityIDsFn: publishEveryEntityID,
+		ResolveEntityRefFn: func(entityType string, id uint, _ contracts.ShowViewer) (*contracts.EntityRef, error) {
 			return &contracts.EntityRef{Slug: nil, Name: "No Slug Artist"}, nil
 		},
 	}, nil)
@@ -313,7 +325,8 @@ func TestRequestHandler_Get_ProposedEntityResolveFailureNonFatal(t *testing.T) {
 				RequesterID:       testutil.Ptr[uint](1),
 			}, nil
 		},
-		ResolveEntityRefFn: func(entityType string, id uint) (*contracts.EntityRef, error) {
+		PublishableEntityIDsFn: publishEveryEntityID,
+		ResolveEntityRefFn: func(entityType string, id uint, _ contracts.ShowViewer) (*contracts.EntityRef, error) {
 			return nil, fmt.Errorf("db blew up")
 		},
 	}, nil)
@@ -603,12 +616,12 @@ func TestRequestHandler_RemoveVote_InvalidID(t *testing.T) {
 
 func TestRequestHandler_Fulfill_Success(t *testing.T) {
 	h := NewRequestHandler(&testhelpers.MockRequestService{
-		FulfillRequestFn: func(requestID, fulfillerID uint, fulfilledEntityID *uint) error {
+		FulfillRequestFn: func(requestID uint, fulfiller contracts.ShowViewer, fulfilledEntityID *uint) error {
 			if requestID != 15 {
 				t.Errorf("expected requestID=15, got %d", requestID)
 			}
-			if fulfillerID != 1 {
-				t.Errorf("expected fulfillerID=1, got %d", fulfillerID)
+			if fulfiller != (contracts.ShowViewer{UserID: 1}) {
+				t.Errorf("expected the caller as fulfiller, got %+v", fulfiller)
 			}
 			return nil
 		},
@@ -629,7 +642,7 @@ func TestRequestHandler_Fulfill_InvalidID(t *testing.T) {
 
 func TestRequestHandler_Fulfill_ServiceError(t *testing.T) {
 	h := NewRequestHandler(&testhelpers.MockRequestService{
-		FulfillRequestFn: func(requestID, fulfillerID uint, fulfilledEntityID *uint) error {
+		FulfillRequestFn: func(requestID uint, fulfiller contracts.ShowViewer, fulfilledEntityID *uint) error {
 			return fmt.Errorf("db error")
 		},
 	}, nil)
@@ -643,7 +656,7 @@ func TestRequestHandler_Fulfill_ServiceError(t *testing.T) {
 // problem); the request itself is fine and still exists.
 func TestRequestHandler_Fulfill_EntityTypeMismatch_400(t *testing.T) {
 	h := NewRequestHandler(&testhelpers.MockRequestService{
-		FulfillRequestFn: func(requestID, fulfillerID uint, fulfilledEntityID *uint) error {
+		FulfillRequestFn: func(requestID uint, fulfiller contracts.ShowViewer, fulfilledEntityID *uint) error {
 			return apperrors.ErrRequestEntityTypeMismatch(requestID, "artist", "venue")
 		},
 	}, nil)
@@ -654,7 +667,7 @@ func TestRequestHandler_Fulfill_EntityTypeMismatch_400(t *testing.T) {
 
 func TestRequestHandler_Fulfill_EntityNotFound_400(t *testing.T) {
 	h := NewRequestHandler(&testhelpers.MockRequestService{
-		FulfillRequestFn: func(requestID, fulfillerID uint, fulfilledEntityID *uint) error {
+		FulfillRequestFn: func(requestID uint, fulfiller contracts.ShowViewer, fulfilledEntityID *uint) error {
 			return apperrors.ErrRequestEntityNotFound(requestID, "artist", 9999)
 		},
 	}, nil)
@@ -947,7 +960,7 @@ func TestBuildRequestResponse(t *testing.T) {
 	}
 
 	userVote := 1
-	resp := buildRequestResponse(request, &userVote)
+	resp := buildRequestResponse(request, nil, &userVote)
 
 	if resp.ID != 1 {
 		t.Errorf("expected id=1, got %d", resp.ID)
@@ -987,7 +1000,7 @@ func TestBuildRequestResponse_NoUsername(t *testing.T) {
 		Requester:   authm.User{IsActive: true, ID: 10, FirstName: &firstName},
 	}
 
-	resp := buildRequestResponse(request, nil)
+	resp := buildRequestResponse(request, nil, nil)
 	if resp.RequesterName != "Jane" {
 		t.Errorf("expected requester_name=Jane (first-name fallback), got %s", resp.RequesterName)
 	}
@@ -1005,7 +1018,7 @@ func TestBuildRequestResponse_NoVote(t *testing.T) {
 		RequesterID: testutil.Ptr[uint](10),
 	}
 
-	resp := buildRequestResponse(request, nil)
+	resp := buildRequestResponse(request, nil, nil)
 	if resp.UserVote != nil {
 		t.Errorf("expected user_vote=nil, got %v", resp.UserVote)
 	}
@@ -1022,7 +1035,7 @@ func TestBuildRequestResponse_ClosedAndPurgedPeople(t *testing.T) {
 		"purged": {ID: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
-			resp := buildRequestResponse(request, nil)
+			resp := buildRequestResponse(request, nil, nil)
 			if resp.RequesterID != nil || resp.RequesterUsername != nil || resp.RequesterName != "[deleted]" {
 				t.Errorf("requester = %v %v %q, want nobody named", resp.RequesterID, resp.RequesterUsername, resp.RequesterName)
 			}
