@@ -1739,9 +1739,8 @@ func (s *ShowService) GetShowCities(
 //
 // Empty query returns []*ShowSearchResult{}, not all shows.
 //
-// Approved shows only, for every caller: the results are a shared listing, so
-// they do not vary by who asks (see shared/show_visibility.go). LIMIT 20, no
-// relevance ranking.
+// The results are a shared listing, so they do not vary by who asks, admins and
+// submitters included (see shared/show_visibility.go). No relevance ranking.
 func (s *ShowService) SearchShows(query string) ([]*contracts.ShowSearchResult, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
