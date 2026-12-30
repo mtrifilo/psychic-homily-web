@@ -3217,13 +3217,13 @@ type SceneServiceInterface interface {
 	// Collections have no scene field, so relevance is derived per-member: an
 	// artist member counts as scene-local when it is BASED in the scene
 	// (artistPredicate — the same roster rule as GetActiveArtists), a venue
-	// member when it sits in the scene's scope, a show member when it is
-	// booked at a scene venue. Release, label and festival members can never
+	// member when it sits in the scene's scope, a show member when it is a
+	// public show booked at a scene venue. Release, label and festival members can never
 	// be scene-local; they still count toward the total, so a collection is
 	// never credited for members the rule cannot vouch for.
 	//
-	// A collection qualifies when at least half its members are scene-local OR
-	// at least sceneCollectionAbsoluteThreshold of them are — the absolute arm
+	// A collection qualifies when at least half the members its page shows are
+	// scene-local OR at least sceneCollectionAbsoluteThreshold of them are — the absolute arm
 	// exists so a large, genuinely city-heavy collection is not shut out by a
 	// long tail of releases, and the ratio arm exists so a small focused
 	// collection is not shut out by having few members at all.

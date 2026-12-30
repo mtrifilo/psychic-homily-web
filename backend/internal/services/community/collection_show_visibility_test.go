@@ -206,3 +206,41 @@ func (suite *CollectionServiceIntegrationTestSuite) TestGetCollectionGraph_Ignor
 		suite.False(graph.Collection.NodesTruncated, name)
 	}
 }
+
+// A hidden show takes none of the places the graph build allows, so the last
+// visible item that fits keeps its edge.
+func (suite *CollectionServiceIntegrationTestSuite) TestGetCollectionGraph_HiddenShowTakesNoBuildSlot() {
+	owner := suite.createTestUser("SlotOwner")
+	coll := suite.createPublicCollection(owner, "Full Build")
+
+	hidden := suite.createTestShowWithStatus("Unseen Bill", catalogm.ShowStatusPending)
+	artists := make([]catalogm.Artist, collectionGraphBuildMaxItems)
+	for i := range artists {
+		artists[i] = catalogm.Artist{Name: fmt.Sprintf("Slot Artist %04d", i)}
+	}
+	suite.Require().NoError(suite.db.Create(&artists).Error)
+
+	items := []communitym.CollectionItem{{
+		CollectionID:  coll.ID,
+		EntityType:    communitym.CollectionEntityShow,
+		EntityID:      hidden.ID,
+		AddedByUserID: &owner.ID,
+		Position:      0,
+	}}
+	for i, artist := range artists {
+		items = append(items, communitym.CollectionItem{
+			CollectionID:  coll.ID,
+			EntityType:    communitym.CollectionEntityArtist,
+			EntityID:      artist.ID,
+			AddedByUserID: &owner.ID,
+			Position:      i + 1,
+		})
+	}
+	suite.Require().NoError(suite.db.Create(&items).Error)
+	suite.seedArtistRelationship(&artists[0], &artists[len(artists)-1], catalogm.RelationshipTypeSharedBills, 5.0)
+
+	graph, err := suite.collectionService.GetCollectionGraph(coll.Slug, owner.ID, nil)
+	suite.Require().NoError(err)
+	suite.Equal(collectionGraphBuildMaxItems, graph.Collection.NodeTotal)
+	suite.Equal(1, graph.Collection.EdgeCount)
+}

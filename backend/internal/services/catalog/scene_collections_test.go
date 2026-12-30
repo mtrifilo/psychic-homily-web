@@ -230,7 +230,8 @@ func (suite *SceneServiceIntegrationTestSuite) TestGetSceneCollections_OnlyAppro
 	suite.addItems(withApproved, curator.ID, communitym.CollectionEntityShow, approved.ID)
 	suite.addItems(withApproved, curator.ID, communitym.CollectionEntityRelease, 1)
 
-	// Identical shape, but the show is PENDING: 1 of 4 local, so it falls out.
+	// Identical shape, but the show is PENDING: 1 of 3 visible items is local,
+	// so it falls out.
 	// The only difference between the two fixtures is the show's status.
 	withPending := suite.createCollection("Ignores The Pending Show", curator.ID, true)
 	suite.addItems(withPending, curator.ID, communitym.CollectionEntityArtist, band, austin)
