@@ -573,8 +573,10 @@ export const queryKeys = {
       ['contributor', 'activityHeatmap', username] as const,
     rankings: (username: string) =>
       ['contributor', 'rankings', username] as const,
-    following: (username: string, type?: string) =>
-      ['contributor', 'following', username, type ?? 'all'] as const,
+    followingSummary: (username: string) =>
+      ['contributor', 'following', username, 'summary'] as const,
+    followingExpanded: (username: string, type: string) =>
+      ['contributor', 'following', username, 'expanded', type] as const,
     // NOTE: limit is deliberately NOT in these keys — the profile sections
     // fetch one fixed page (API max 100) and slice client-side. A second
     // consumer with a different limit would get the first-mounted page

@@ -6,6 +6,8 @@
  * Auth types are used by the auth hooks.
  */
 
+import type { components, operations } from '@/types/api'
+
 // ============================================================================
 // Contributor Profile Types
 // ============================================================================
@@ -190,20 +192,19 @@ export interface APIToken {
 // Public Profile List Types (PSY-1046 endpoints, consumed by PSY-1045)
 // ============================================================================
 
-export interface FollowingEntity {
-  entity_type: 'artist' | 'venue' | 'label' | 'festival' | 'tag' | 'scene' | string
-  entity_id: number
-  name: string
-  slug?: string
-  followed_at: string
-}
+// Straight from the generated contract, so a backend field change is a compile
+// error here.
+export type UserFollowingByType = components['schemas']['GetUserFollowingByTypeResponseBody']
+export type FollowingTypeGroup = components['schemas']['FollowingTypeGroup']
+export type FollowingEntity = components['schemas']['FollowingEntityResponse']
 
-export interface UserFollowingResponse {
-  following: FollowingEntity[]
-  total: number
-  limit: number
-  offset: number
-}
+/** The entity types a profile's Following section lists. */
+export type ProfileFollowingType = Exclude<
+  NonNullable<
+    NonNullable<operations['get-users-by-username-following-by-type']['parameters']['query']>['type']
+  >,
+  'all'
+>
 
 // A field note on the author's profile: the comment fields are flattened
 // (Go struct embedding) with show_title/show_slug enriched server-side.

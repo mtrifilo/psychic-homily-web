@@ -1,0 +1,223 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithProviders } from '@/test/utils'
+import type {
+  FollowingEntity,
+  FollowingTypeGroup,
+  ProfileFollowingType,
+  UserFollowingByType,
+} from '@/features/auth'
+
+vi.mock('next/link', () => ({
+  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}))
+
+const mockApiRequest = vi.fn()
+vi.mock('@/lib/api', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  apiRequest: (...args: unknown[]) => mockApiRequest(...args),
+}))
+
+import { ProfileFollowing } from './ProfileFollowing'
+
+function names(type: ProfileFollowingType, from: number, to: number): FollowingEntity[] {
+  return Array.from({ length: to - from + 1 }, (_, i) => ({
+    entity_type: type,
+    entity_id: from + i,
+    name: `${type} ${from + i}`,
+    slug: `${type}-${from + i}`,
+    followed_at: '2026-01-01T00:00:00Z',
+  }))
+}
+
+function group(type: ProfileFollowingType, total: number, following: FollowingEntity[]): FollowingTypeGroup {
+  return { entity_type: type, total, following }
+}
+
+function visible(...types: FollowingTypeGroup[]): UserFollowingByType {
+  return { names_hidden: false, total: types.reduce((sum, t) => sum + t.total, 0), types }
+}
+
+type Answer = UserFollowingByType | Error | Promise<UserFollowingByType>
+
+/** Answers by the request's type, limit and offset. */
+function serve(answers: Record<string, Answer>) {
+  mockApiRequest.mockImplementation(async (url: string) => {
+    const search = new URL(url, 'http://test.local').searchParams
+    const key = `${search.get('type')}:${search.get('limit')}:${search.get('offset')}`
+    const answer = answers[key]
+    if (!answer) throw new Error(`unexpected following read ${url}`)
+    if (answer instanceof Error) throw answer
+    return answer
+  })
+}
+
+function artistNames(): string[] {
+  return screen
+    .getAllByRole('link')
+    .filter(link => link.getAttribute('href')?.startsWith('/artists/artist-'))
+    .map(link => link.textContent ?? '')
+}
+
+describe('ProfileFollowing', () => {
+  beforeEach(() => {
+    mockApiRequest.mockReset()
+  })
+
+  it('groups names by type, links them, and offers nothing more at 10 or fewer', async () => {
+    serve({
+      'all:10:0': visible(
+        group('artist', 10, names('artist', 1, 10)),
+        group('venue', 1, names('venue', 1, 1)),
+        group('tag', 2, names('tag', 1, 2))
+      ),
+    })
+    renderWithProviders(<ProfileFollowing username="alice" />)
+
+    expect(await screen.findByRole('link', { name: 'artist 10' })).toHaveAttribute('href', '/artists/artist-10')
+    expect(screen.getByRole('link', { name: 'venue 1' })).toHaveAttribute('href', '/venues/venue-1')
+    expect(screen.getByRole('link', { name: 'tag 2' })).toHaveAttribute('href', '/tags/tag-2')
+    expect(screen.queryByText('Labels')).toBeNull()
+    expect(screen.queryByText('Festivals')).toBeNull()
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.queryByText(/^Showing/)).toBeNull()
+    expect(mockApiRequest).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens 100 in place, pages on, drops repeats and moves focus to the first new name', async () => {
+    serve({
+      'all:10:0': visible(group('artist', 212, names('artist', 1, 10)), group('venue', 12, names('venue', 1, 10))),
+      'artist:100:0': visible(group('artist', 212, names('artist', 1, 100))),
+      // A follow made since the first page: artist 100 comes back.
+      'artist:100:100': visible(group('artist', 213, names('artist', 100, 199))),
+      'artist:100:200': visible(group('artist', 213, names('artist', 200, 212))),
+    })
+    renderWithProviders(<ProfileFollowing username="alice" />)
+
+    const showAll = await screen.findByRole('button', { name: 'Show all 212 artists →' })
+    expect(artistNames()).toHaveLength(10)
+    expect(screen.getByText('212')).toBeInTheDocument()
+
+    showAll.focus()
+    fireEvent.click(showAll)
+    expect(await screen.findByText('Showing 100 of 212 artists')).toBeInTheDocument()
+    expect(artistNames()).toHaveLength(100)
+    expect(screen.getByRole('link', { name: 'artist 11' })).toHaveFocus()
+    // The other types stay as they were.
+    expect(screen.getByRole('button', { name: 'Show all 12 venues →' })).toBeInTheDocument()
+
+    const next = screen.getByRole('button', { name: 'Show next 100 →' })
+    next.focus()
+    fireEvent.click(next)
+    expect(await screen.findByText('Showing 199 of 213 artists')).toBeInTheDocument()
+    expect(artistNames().filter(name => name === 'artist 100')).toHaveLength(1)
+    expect(screen.getByRole('link', { name: 'artist 101' })).toHaveFocus()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show next 13 →' }))
+    await screen.findByRole('link', { name: 'artist 212' })
+    expect(screen.queryByText(/^Showing/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /Show next/ })).toBeNull()
+  })
+
+  it('leaves no control or count line once a list of 100 or fewer is open', async () => {
+    serve({
+      'all:10:0': visible(group('tag', 14, names('tag', 1, 10))),
+      'tag:100:0': visible(group('tag', 14, names('tag', 1, 14))),
+    })
+    renderWithProviders(<ProfileFollowing username="alice" />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Show all 14 tags →' }))
+    await screen.findByRole('link', { name: 'tag 14' })
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.queryByText(/^Showing/)).toBeNull()
+  })
+
+  it('holds focus on one button through the wait, and asks once', async () => {
+    let arrive!: (body: UserFollowingByType) => void
+    serve({
+      'all:10:0': visible(group('artist', 12, names('artist', 1, 10))),
+      'artist:100:0': new Promise<UserFollowingByType>(resolve => { arrive = resolve }),
+    })
+    renderWithProviders(<ProfileFollowing username="alice" />)
+
+    const button = await screen.findByRole('button', { name: 'Show all 12 artists →' })
+    button.focus()
+    fireEvent.click(button)
+    const waiting = await screen.findByRole('button', { name: 'Loading artists' })
+    expect(waiting).toBe(button)
+    expect(waiting).toHaveFocus()
+    expect(waiting).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(waiting)
+    expect(mockApiRequest).toHaveBeenCalledTimes(2)
+
+    await act(async () => arrive(visible(group('artist', 12, names('artist', 1, 12)))))
+    expect(await screen.findByRole('link', { name: 'artist 11' })).toHaveFocus()
+  })
+
+  it('puts "Show all" back after a failed open, and a press retries', async () => {
+    const summary = visible(group('artist', 12, names('artist', 1, 10)))
+    serve({ 'all:10:0': summary, 'artist:100:0': new Error('offline') })
+    renderWithProviders(<ProfileFollowing username="alice" />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Show all 12 artists →' }))
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent("Couldn't load more artists. Try again.")
+    )
+    expect(artistNames()).toHaveLength(10)
+
+    serve({ 'all:10:0': summary, 'artist:100:0': visible(group('artist', 12, names('artist', 1, 12))) })
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 12 artists →' }))
+    await screen.findByRole('link', { name: 'artist 12' })
+    expect(artistNames()).toHaveLength(12)
+  })
+
+  it('renders a count line and no names when the member hides them', async () => {
+    serve({ 'all:10:0': { names_hidden: true, total: 42, types: [] } })
+    renderWithProviders(<ProfileFollowing username="alice" />)
+
+    expect(await screen.findByText('42')).toBeInTheDocument()
+    expect(screen.getByText(/lists hidden by this member/)).toBeInTheDocument()
+    expect(screen.queryByRole('link')).toBeNull()
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it.each([
+    ['a 404', Object.assign(new Error('Not found'), { status: 404 })],
+    ['a visitor and nothing followed', visible()],
+    ['a hidden list of nothing', { names_hidden: true, total: 0, types: [] }],
+    // Radio shows are followed but not listed here.
+    ['a visitor and only unlisted follows', { names_hidden: false, total: 3, types: [] }],
+  ])('renders nothing for %s', async (_case, answer) => {
+    serve({ 'all:10:0': answer })
+    const { container } = renderWithProviders(<ProfileFollowing username="alice" />)
+    await waitFor(() => expect(mockApiRequest).toHaveBeenCalled())
+    await act(async () => {})
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it('shows Manage to the owner only', async () => {
+    serve({ 'all:10:0': visible(group('artist', 1, names('artist', 1, 1))) })
+    const { unmount } = renderWithProviders(<ProfileFollowing username="alice" isOwner />)
+    expect(await screen.findByRole('link', { name: /manage who you follow/i })).toHaveAttribute(
+      'href',
+      '/library?tab=artists'
+    )
+    unmount()
+
+    renderWithProviders(<ProfileFollowing username="alice" />)
+    await screen.findByRole('link', { name: 'artist 1' })
+    expect(screen.queryByRole('link', { name: /manage who you follow/i })).toBeNull()
+  })
+
+  it('prompts an owner who follows nothing to browse', async () => {
+    serve({ 'all:10:0': visible() })
+    renderWithProviders(<ProfileFollowing username="alice" isOwner />)
+    expect(await screen.findByText(/Shape your taste graph and get show alerts/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^browse$/i })).toHaveAttribute('href', '/artists')
+    expect(screen.queryByRole('link', { name: /manage who you follow/i })).toBeNull()
+  })
+})
