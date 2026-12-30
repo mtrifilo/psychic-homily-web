@@ -15,7 +15,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import './maplibreWorker'
 import { handleBasemapError } from '@/features/scenes/basemap/basemapTelemetry'
 import { AtlasMapUnrecoverableError } from '@/features/scenes/atlasViewport'
-import { buildAtlasMap, watchAtlasMapHealth } from './atlasMapHealth'
+import { buildAtlasMap, type LiveMapStyle, watchAtlasMapHealth } from './atlasMapHealth'
 import { circleMarkAt } from './mapTapTarget'
 import type { AtlasTheme } from '@/features/scenes/basemap/phBasemap'
 import {
@@ -151,11 +151,11 @@ export function RoomsMapCanvas({
 }: RoomsMapCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [map, setMap] = useState<maplibregl.Map | null>(null)
-  // Whether the map's style exists. A lost context destroys it, and until the
-  // restored style loads, feature-state writes throw and getSource answers
-  // undefined; every effect that writes to the style waits on this, and runs
-  // again with the current data when it turns true.
-  const [styleLive, setStyleLive] = useState(false)
+  // The map's live style, null while there is none. A lost context destroys
+  // it, and until the restored style loads, feature-state writes throw and
+  // getSource answers undefined; every effect that writes to the style waits on
+  // this, and runs again with the current data for each new style.
+  const [liveStyle, setLiveStyle] = useState<LiveMapStyle | null>(null)
   // A failure MapLibre reports from outside React, rethrown from render.
   const [unrecoverable, setUnrecoverable] =
     useState<AtlasMapUnrecoverableError | null>(null)
@@ -249,7 +249,7 @@ export function RoomsMapCanvas({
     const health = watchAtlasMapHealth(instance, setUnrecoverable, (live) => {
       // A lost style took the feature state with it.
       if (!live) appliedHoverRef.current = null
-      setStyleLive(live)
+      setLiveStyle(live ? { map: instance } : null)
     })
 
     // Bottom-LEFT and never covered: the OpenStreetMap credit is an ODbL
@@ -350,19 +350,19 @@ export function RoomsMapCanvas({
       // no feature-state, so a carried id would describe a map that never had
       // it set.
       appliedHoverRef.current = null
-      setStyleLive(false)
+      setLiveStyle(null)
       setMap((prev) => (prev === instance ? null : prev))
       instance.remove()
     }
   }, [setup])
 
   useEffect(() => {
-    if (!map || !styleLive) return
+    if (!map || !liveStyle) return
     const source = map.getSource(sourceId) as
       | maplibregl.GeoJSONSource
       | undefined
     source?.setData(features)
-  }, [map, styleLive, sourceId, features])
+  }, [map, liveStyle, sourceId, features])
 
   useEffect(() => {
     if (!map || !camera.bounds) return
@@ -399,7 +399,7 @@ export function RoomsMapCanvas({
   // from a pointer event: it reports the room and waits to be told, so a list
   // hover and a map hover cannot light different rooms.
   useEffect(() => {
-    if (!map || !styleLive) return
+    if (!map || !liveStyle) return
     const previous = appliedHoverRef.current
     if (previous !== null) {
       map.removeFeatureState({ source: sourceId, id: previous }, 'hover')
@@ -408,7 +408,7 @@ export function RoomsMapCanvas({
       map.setFeatureState({ source: sourceId, id: hoveredId }, { hover: true })
     }
     appliedHoverRef.current = hoveredId
-  }, [map, styleLive, sourceId, hoveredId])
+  }, [map, liveStyle, sourceId, hoveredId])
 
   if (unrecoverable) throw unrecoverable
 

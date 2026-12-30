@@ -1483,6 +1483,38 @@ describe('GlobeCanvas preview camera', () => {
     expect(map.easeTo).not.toHaveBeenCalled()
   })
 
+  it('keeps the camera, the markers and the controls when workers restart before React commits', () => {
+    const { map, rerender, props } = selectChicago()
+    // Street view of the selected city, so every kind of marker and control is up.
+    rerender(
+      <GlobeCanvas
+        {...props}
+        selected={CHICAGO}
+        scenePreviewSheetDetent="half"
+        venues={PINS}
+        venueStacks={[STACK]}
+        cityLabel="Chicago, IL"
+      />,
+    )
+    map.easeTo.mockClear()
+    map.center = ELSEWHERE
+    const markers = [...stub.state.markers]
+    const controls = [...map.controls]
+    // One act, so nothing commits between the events.
+    act(() => {
+      map.fire('webglcontextlost')
+      map.fire('webglcontextrestored')
+      map.fire('style.load')
+    })
+    runFrame()
+
+    expect(map.easeTo).not.toHaveBeenCalled()
+    expect(controls.length).toBeGreaterThan(0)
+    expect(map.controls).toEqual(controls)
+    expect(stub.state.markers.some((m) => !m.removed)).toBe(true)
+    expect(stub.state.markers).toEqual(markers)
+  })
+
   /**
    * Builds a new map in the same canvas, as showing the page again does: a
    * new pov object re-runs the map's effect, and the component keeps its

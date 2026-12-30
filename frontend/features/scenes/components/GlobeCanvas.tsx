@@ -60,7 +60,12 @@ import {
 import { readAtlasCamera, saveAtlasCamera } from './atlasCamera'
 import { circleMarkAt } from './mapTapTarget'
 import { AtlasMapUnrecoverableError } from '../atlasViewport'
-import { type AtlasMapHealth, buildAtlasMap, watchAtlasMapHealth } from './atlasMapHealth'
+import {
+  type AtlasMapHealth,
+  buildAtlasMap,
+  type LiveMapStyle,
+  watchAtlasMapHealth,
+} from './atlasMapHealth'
 import {
   ATLAS_TOP_CREDIT_OFFSET_PX,
   CITY_VIEW_MIN_ZOOM,
@@ -411,17 +416,20 @@ function GlobeMap({
   // pin's, for a change to the pin set that leaves the dots as they are. Both
   // are set by the map effect and nulled in its cleanup.
   const clearPointerHoverRef = useRef<(() => void) | null>(null)
-  // The style-loaded map instance, in STATE so the data/label/ring effects
-  // below re-run against each fresh map after a hide/show cycle, and against
-  // the re-created style after a restored WebGL context. Null while the
-  // context is lost.
-  const [mapReady, setMapReady] = useState<maplibregl.Map | null>(null)
+  // The current map's live style, in STATE so the effects below re-run against
+  // each fresh map after a hide/show cycle, and against each style re-created
+  // on the same map. Null while the context is lost. An effect that writes to
+  // the style keys on liveStyle. One that only adds markers, controls or
+  // listeners to the map, or moves its camera, keys on mapReady, which stays
+  // the same through a restart React sees no loss for: those need no redo.
+  const [liveStyle, setLiveStyle] = useState<LiveMapStyle | null>(null)
+  const mapReady = liveStyle?.map ?? null
   // The current map's health watch, for code that runs between commits.
   const healthRef = useRef<AtlasMapHealth | null>(null)
   // The same map once its first full render is in: style and every visible
   // source loaded. The light globe's overlays wait for it, so their downloads
   // never hold up that first frame. It stays set through a lost context, so an
-  // effect that writes to the style also requires mapReady.
+  // effect that writes to the style also requires liveStyle.
   const [mapLoaded, setMapLoaded] = useState<maplibregl.Map | null>(null)
   // A failure MapLibre reports from outside React (see atlasMapHealth.ts).
   // Rethrown from render, so it reaches the same error boundary as a failure
@@ -439,13 +447,11 @@ function GlobeMap({
     lightGlobeRef.current = lightGlobe
   }, [lightGlobe])
   useEffect(() => {
-    if (mapReady) showGlobeSurface(mapReady, lightGlobe)
-  }, [mapReady, lightGlobe])
-  // Keyed on mapReady as well, so a restored style (whose sources are new)
-  // gets its boundary data again.
+    if (liveStyle) showGlobeSurface(liveStyle.map, lightGlobe)
+  }, [liveStyle, lightGlobe])
   useEffect(() => {
-    if (mapReady && mapLoaded && lightGlobe) loadGlobeBoundaries(mapReady)
-  }, [mapReady, mapLoaded, lightGlobe])
+    if (liveStyle && mapLoaded && lightGlobe) loadGlobeBoundaries(liveStyle.map)
+  }, [liveStyle, mapLoaded, lightGlobe])
 
   // The light globe's place-label data, loaded the first time a loaded map
   // shows the light look and kept for this canvas's lifetime. The page-load
@@ -609,11 +615,11 @@ function GlobeMap({
   )
 
   useEffect(() => {
-    const src = mapReady?.getSource('scenes') as
+    const src = liveStyle?.map.getSource('scenes') as
       | maplibregl.GeoJSONSource
       | undefined
     src?.setData(sceneFeatures)
-  }, [mapReady, sceneFeatures])
+  }, [liveStyle, sceneFeatures])
 
   // ── City-view venue pins (PSY-1539) ───────────────────────────────────────
   // Same division of labour as the scene dots: slow-changing state is baked
@@ -625,7 +631,7 @@ function GlobeMap({
   )
 
   useEffect(() => {
-    const src = mapReady?.getSource('venues') as
+    const src = liveStyle?.map.getSource('venues') as
       | maplibregl.GeoJSONSource
       | undefined
     src?.setData(venueFeatures)
@@ -635,7 +641,7 @@ function GlobeMap({
     // on the map, over a pointer cursor pointing at nothing, until the user
     // happened to move the mouse. Clear the hover whenever the pin set changes.
     clearVenueHoverRef.current?.()
-  }, [mapReady, venueFeatures])
+  }, [liveStyle, venueFeatures])
 
   // Live id → pin lookup for the map handlers (feature properties carry only
   // the id, same contract the scene dots use with their slug).
@@ -802,14 +808,15 @@ function GlobeMap({
   // with neither layer drawn. Tying both sides to the same state means the
   // dots hand over exactly when the rail appears.
   useEffect(() => {
-    if (!mapReady) return
+    if (!liveStyle) return
+    const { map } = liveStyle
     const visibility = cityViewActive ? 'none' : 'visible'
     for (const layer of ['scene-dots', 'scene-rings']) {
-      if (mapReady.getLayer(layer)) {
-        mapReady.setLayoutProperty(layer, 'visibility', visibility)
+      if (map.getLayer(layer)) {
+        map.setLayoutProperty(layer, 'visibility', visibility)
       }
     }
-  }, [mapReady, cityViewActive])
+  }, [liveStyle, cityViewActive])
 
   // PSY-1309 pulse rings. prefers-reduced-motion suppresses the animation
   // entirely (no ring features, no rAF loop) rather than freezing a ring frame,
@@ -822,8 +829,9 @@ function GlobeMap({
   )
 
   useEffect(() => {
-    if (!mapReady || pulseScenes.length === 0) return
-    const src = mapReady.getSource('scene-rings') as
+    if (!liveStyle || pulseScenes.length === 0) return
+    const { map } = liveStyle
+    const src = map.getSource('scene-rings') as
       | maplibregl.GeoJSONSource
       | undefined
     if (!src) return
@@ -841,20 +849,20 @@ function GlobeMap({
     // settles afterwards.
     // validate:false — these are trusted constants; skip per-frame style
     // validation on the animation hot path.
-    // A frame can run between a lost style and the commit that ends this loop,
-    // when a write would throw and stop it for good. It skips the writes and
-    // keeps going, since that commit may never come (see the health watch).
+    // A frame can run while the style is lost or loading, before a commit ends
+    // this loop, and a write would throw then. It skips the writes; the next
+    // live style starts a loop of its own.
     let raf = requestAnimationFrame(function tick(now: number) {
       raf = requestAnimationFrame(tick)
       if (!healthRef.current?.styleLive()) return
       const t = (now % RING_PERIOD_MS) / RING_PERIOD_MS
-      mapReady.setPaintProperty(
+      map.setPaintProperty(
         'scene-rings',
         'circle-radius',
         RING_MAX_RADIUS_PX * t,
         { validate: false },
       )
-      mapReady.setPaintProperty(
+      map.setPaintProperty(
         'scene-rings',
         'circle-stroke-opacity',
         RING_MAX_OPACITY * (1 - t),
@@ -863,13 +871,13 @@ function GlobeMap({
     })
     return () => {
       cancelAnimationFrame(raf)
-      // Read again: after a lost context the captured source belongs to a
-      // destroyed style, and the live map has none until the restore.
-      ;(mapReady.getSource('scene-rings') as maplibregl.GeoJSONSource | undefined)?.setData(
+      // Read again: the captured source may belong to a destroyed style, and
+      // the map has none until the next style loads.
+      ;(map.getSource('scene-rings') as maplibregl.GeoJSONSource | undefined)?.setData(
         EMPTY_FC,
       )
     }
-  }, [mapReady, pulseScenes])
+  }, [liveStyle, pulseScenes])
 
   // Zoom-gated + decluttered labels as DOM markers: crisp text in the app
   // font with no glyph-server dependency, and MapLibre's globe pipeline
@@ -1280,22 +1288,19 @@ function GlobeMap({
     // While it is gone some style writes throw (feature state, layout), and
     // until the style MapLibre re-creates on restore has loaded every checked
     // write throws; reads such as getSource answer undefined. Clearing
-    // mapReady pauses every effect that writes to the style; the restored
-    // style sets it again, and they write the current data to it. mapReady
-    // holds the same map object before and after, so those effects run again
-    // only if the null in between is committed. A lost context leaves React
-    // time for that. Restarted workers may not: their style.load comes on the
-    // next frame, and React can fold both updates into no change. MapLibre
-    // then rebuilds the style with its sources' data, layers and images, so
-    // only feature state is lost, and the ring loop runs on.
+    // liveStyle pauses every effect that writes to the style, and each
+    // style.load sets a new one, so they write the current data to that style.
+    // MapLibre rebuilds a style with the data its sources held; what was on
+    // its way to a source of the lost style is dropped, so it is asked for
+    // again.
     // The scenes source is the first-render watchdog's: a map that renders no
     // frame once that source has loaded is given up.
     const health = watchAtlasMapHealth(
       map,
       setUnrecoverable,
       (live) => {
-        if (live) setMapReady(map)
-        else setMapReady((prev) => (prev === map ? null : prev))
+        if (live) setLiveStyle({ map })
+        else setLiveStyle((prev) => (prev?.map === map ? null : prev))
       },
       'scenes',
     )
@@ -1380,7 +1385,7 @@ function GlobeMap({
     w.__atlasMap = map
     w.__atlasMapLoaded = false
 
-    // Dots/labels/rings mount once the style is live (mapReady, set from
+    // Dots/labels/rings mount once the style is live (liveStyle, set from
     // the health watch on 'style.load': style parsed, sources registered),
     // NOT on 'load': 'load' additionally waits for every in-view GIBS raster
     // tile, and a hanging third-party tile response would hold the page's
@@ -1736,7 +1741,7 @@ function GlobeMap({
       redrawStatusChipRef.current = null
       clearVenueHoverRef.current = null
       clearPointerHoverRef.current = null
-      setMapReady((prev) => (prev === map ? null : prev))
+      setLiveStyle((prev) => (prev?.map === map ? null : prev))
       setMapLoaded((prev) => (prev === map ? null : prev))
       cancelAnimationFrame(paddingFrame)
       health.stop()

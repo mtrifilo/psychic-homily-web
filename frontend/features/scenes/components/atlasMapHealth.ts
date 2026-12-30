@@ -191,6 +191,18 @@ function visibleTimeDeadline(ms: number, onExpire: () => void) {
  */
 type HealthMap = Pick<MapLibreMap, 'on' | 'off' | 'isSourceLoaded'>
 
+/**
+ * The live style of a map, for a canvas to hold in state: a NEW object at each
+ * `style.load`, null while no style is live. A restored context or restarted
+ * workers give the same map a new style with new sources, and React can fold
+ * the null in between into no change (restarted workers lose the style and
+ * start the next in one call, a frame before its `style.load`). An effect that
+ * writes to the style keys on this object, so it runs again for every style.
+ */
+export interface LiveMapStyle {
+  readonly map: MapLibreMap
+}
+
 export interface AtlasMapHealth {
   /**
    * Whether the map's style can be written: true from a `style.load` until the
