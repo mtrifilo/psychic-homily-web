@@ -274,7 +274,7 @@ func createCollectionItem(t *testing.T, db *gorm.DB, collectionID, addedByUserID
 		CollectionID:  collectionID,
 		EntityType:    "artist",
 		EntityID:      1,
-		AddedByUserID: addedByUserID,
+		AddedByUserID: &addedByUserID,
 		CreatedAt:     time.Now().UTC(),
 	}
 	if err := db.Create(&item).Error; err != nil {

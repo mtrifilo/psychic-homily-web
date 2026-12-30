@@ -272,6 +272,7 @@ export function SceneDayView({
           <SceneWindowActions
             slug={day.slug}
             city={day.city}
+            state={day.state}
             sharePath={`/scenes/${day.slug}/${day.date}`}
             // Names the night it shares. "This night" on a permalink to last
             // March is the tense the week's control had and no longer does.

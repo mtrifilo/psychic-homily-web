@@ -245,6 +245,7 @@ function VenueAction({
         <FollowButton
           entityType="venues"
           entityId={venue.id}
+          entityName={venue.name}
           variant="bracket"
           subject="venue"
           className={ACTION_TARGET_CLASS}

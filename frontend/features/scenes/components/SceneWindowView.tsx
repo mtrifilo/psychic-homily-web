@@ -160,6 +160,7 @@ export function SceneWindowView({ data }: { data: SceneWindowData }) {
           <SceneWindowActions
             slug={data.slug}
             city={data.city}
+            state={data.state}
             sharePath={sceneWindowHref(data.slug, data.window)}
             shareLabel={`Share ${SCENE_WINDOW_LABEL[data.window].toLowerCase()}`}
           />

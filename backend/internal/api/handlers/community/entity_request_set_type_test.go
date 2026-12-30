@@ -447,7 +447,7 @@ func (s *EntityRequestSetTypeIntegrationSuite) showOrphan(title string, artists 
 	payload := showRequestPayload(s.T(), title, artists...)
 	orphan := approvedUnfulfilledRequest(1, communitym.EntityRequestShow)
 	orphan.Payload = &payload
-	orphan.RequesterID = requester.ID
+	orphan.RequesterID = &requester.ID
 	return orphan
 }
 

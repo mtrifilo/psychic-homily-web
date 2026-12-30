@@ -1,5 +1,5 @@
 import { venueLocalDateKey } from '@/lib/utils/showTiming'
-import type { FestivalCancelledDay, FestivalDetail } from './types'
+import { isOutsideFestivalDates, type FestivalCancelledDay, type FestivalDetail } from './types'
 
 const WEEK = 7
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -32,7 +32,7 @@ function knownLength(
   cancelledDays: readonly FestivalCancelledDay[]
 ): number | null {
   const { start_date: start, end_date: end } = festival
-  if (cancelledDays.some(({ day_date }) => day_date < start || day_date > end)) {
+  if (cancelledDays.some(({ day_date }) => isOutsideFestivalDates(day_date, festival))) {
     return null
   }
   const days = Math.round((Date.parse(end) - Date.parse(start)) / DAY_MS) + 1

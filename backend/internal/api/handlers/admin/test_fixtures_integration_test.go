@@ -82,7 +82,7 @@ func (s *TestFixturesSuite) seedUserData(userID uint) map[string]int {
 			CollectionID:  col.ID,
 			EntityType:    "show",
 			EntityID:      uint(100 + i),
-			AddedByUserID: userID,
+			AddedByUserID: &userID,
 		}
 		s.Require().NoError(s.deps.DB.Create(item).Error)
 		counts["collection_items"]++
@@ -170,7 +170,7 @@ func (s *TestFixturesSuite) TestReset_CollectionsScope_PreservesReservedWorkerCo
 		CollectionID:  reserved.ID,
 		EntityType:    "show",
 		EntityID:      123,
-		AddedByUserID: target.ID,
+		AddedByUserID: &target.ID,
 	}
 	s.Require().NoError(s.deps.DB.Create(item).Error)
 
@@ -279,7 +279,7 @@ func (s *TestFixturesSuite) TestReset_CommentVotesScope_OnlyTargetUsersVotes() {
 		EntityType:      engagementm.CommentEntityVenue,
 		EntityID:        1,
 		Kind:            engagementm.CommentKindComment,
-		UserID:          admin.ID,
+		UserID:          &admin.ID,
 		Body:            "vote target",
 		BodyHTML:        "<p>vote target</p>",
 		Visibility:      engagementm.CommentVisibilityVisible,

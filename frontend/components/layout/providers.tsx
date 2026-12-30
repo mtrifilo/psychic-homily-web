@@ -5,6 +5,7 @@ import { NuqsAdapter } from 'nuqs/adapters/next/app'
 import { getQueryClient } from '@/lib/queryClient'
 import { AuthProvider } from '@/lib/context/AuthContext'
 import { SessionRenewal } from '@/features/auth/components/SessionRenewal'
+import { PendingActionTrip } from './PendingActionTrip'
 // PSY-961: app-level Create-collection drawer, openable from any surface
 // (the /collections button + the AddToCollectionButton "Create … with
 // {entity}" CTA). Its heavy form is lazy-loaded inside the provider, so this
@@ -66,6 +67,8 @@ export function SessionProviders({ children }: ProvidersProps) {
             {/* Not a provider: the once-per-load session renewal lives here
                 because it needs the seeded profile and must mount once. */}
             <SessionRenewal />
+            {/* Not a provider either: it must see every page, once. */}
+            <PendingActionTrip />
             <CreateCollectionDrawerProvider>
                 {children}
             </CreateCollectionDrawerProvider>

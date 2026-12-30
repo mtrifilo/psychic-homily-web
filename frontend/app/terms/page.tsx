@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 }
 
 export default function TermsOfServicePage() {
-  const lastUpdated = 'January 31, 2026'
+  const lastUpdated = 'December 26, 2026'
   const effectiveDate = 'January 31, 2026'
 
   return (
@@ -152,8 +152,9 @@ export default function TermsOfServicePage() {
               You may delete your account at any time through your account
               settings. Upon deletion, your account will enter a 30-day grace
               period during which you may request account recovery. After this
-              period, your account and associated data will be permanently
-              deleted in accordance with the{' '}
+              period, your account and personal data will be permanently
+              deleted. Comments and other contributions stay on the site
+              without your name, as described in the{' '}
               <Link
                 href="/privacy"
                 className="underline hover:text-muted-foreground"

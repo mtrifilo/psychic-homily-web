@@ -856,6 +856,7 @@ function TagAttributionContent({
           provenance — even seed/system-applied tags get a visible footnote.
           - Real user with username  → "Added by @user · 5m ago"
           - User with null username  → "Source: system seed"
+          - Closed or deleted account (null user id) → "Added by [deleted]"
           The data-testid lets the EntityTagList test suite assert presence
           without coupling to copy. */}
       <p
@@ -871,6 +872,16 @@ function TagAttributionContent({
             >
               @{tag.added_by_username}
             </Link>
+            {tag.added_at && (
+              <>
+                {' · '}
+                <span>{formatRelativeTime(tag.added_at)}</span>
+              </>
+            )}
+          </>
+        ) : tag.added_by_user_id === null ? (
+          <>
+            Added by [deleted]
             {tag.added_at && (
               <>
                 {' · '}

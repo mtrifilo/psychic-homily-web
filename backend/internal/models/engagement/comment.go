@@ -110,11 +110,12 @@ const MinCommentBodyLength = 1
 
 // Comment represents a comment or field note on any entity
 type Comment struct {
-	ID              uint              `gorm:"primaryKey;column:id"`
-	EntityType      CommentEntityType `gorm:"not null;column:entity_type"`
-	EntityID        uint              `gorm:"not null;column:entity_id"`
-	Kind            CommentKind       `gorm:"not null;column:kind;default:'comment'"`
-	UserID          uint              `gorm:"not null;column:user_id"`
+	ID         uint              `gorm:"primaryKey;column:id"`
+	EntityType CommentEntityType `gorm:"not null;column:entity_type"`
+	EntityID   uint              `gorm:"not null;column:entity_id"`
+	Kind       CommentKind       `gorm:"not null;column:kind;default:'comment'"`
+	// nil once the author deletes their account; the row stays.
+	UserID          *uint             `gorm:"column:user_id"`
 	ParentID        *uint             `gorm:"column:parent_id"`
 	RootID          *uint             `gorm:"column:root_id"`
 	Depth           int               `gorm:"not null;column:depth;default:0"`

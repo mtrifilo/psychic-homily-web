@@ -166,11 +166,13 @@ export function ShowRowSaveButton({
   saveData,
   unsaveSync,
   disabled,
+  returnPath,
 }: {
   showId: number
   saveData?: BatchedSaveData
   unsaveSync?: UnsaveSyncMode
   disabled?: boolean
+  returnPath?: string
 }) {
   return (
     <SaveButton
@@ -178,6 +180,7 @@ export function ShowRowSaveButton({
       saveData={saveData}
       unsaveSync={unsaveSync}
       disabled={disabled}
+      returnPath={returnPath}
       showCount={false}
       // The row's board fills the saved heart in primary; other surfaces keep
       // SaveButton's red.

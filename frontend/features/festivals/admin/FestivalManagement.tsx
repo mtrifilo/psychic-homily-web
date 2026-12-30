@@ -67,6 +67,7 @@ import {
   formatFestivalLocation,
   parseFestivalStatus,
   formatFestivalDates,
+  isOutsideFestivalDates,
   BILLING_TIERS,
   BILLING_TIER_LABELS,
   displayBillingTier,
@@ -883,6 +884,25 @@ function DeleteConfirmation({
 // Lineup Management Panel
 // ============================================================================
 
+/** The hint for a day outside the festival's dates, which can still be saved. */
+function OutsideDatesHint({
+  day,
+  festival,
+}: {
+  day: string
+  festival: FestivalDetail | undefined
+}) {
+  if (!day || !festival?.start_date || !festival.end_date) return null
+  if (!isOutsideFestivalDates(day, festival)) return null
+  return (
+    <p className="text-xs text-muted-foreground">
+      Outside the festival&apos;s dates (
+      {formatFestivalDates(festival.start_date, festival.end_date)}). You can
+      still save it.
+    </p>
+  )
+}
+
 function LineupManagement({ festivalId }: { festivalId: number }) {
   const { data: lineupData, isLoading } = useFestivalLineup({
     festivalId,
@@ -1118,6 +1138,7 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
           </div>
         </div>
 
+        <OutsideDatesHint day={addDayDate} festival={festival} />
         {willBeListedLast && (
           <p className="text-xs text-muted-foreground">
             No set time: this act will be listed last.
@@ -1322,6 +1343,7 @@ function LineupManagement({ festivalId }: { festivalId: number }) {
                 />
               </div>
             </div>
+            <OutsideDatesHint day={editDayDate} festival={festival} />
             <div className="flex items-center gap-2">
               <Checkbox
                 id="edit-act-cancelled"

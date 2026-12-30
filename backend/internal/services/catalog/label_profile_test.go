@@ -184,7 +184,7 @@ func (suite *LabelProfileIntegrationTestSuite) tag(name, category, entityType st
 	suite.Require().NoError(suite.db.Create(user).Error)
 	for _, id := range entityIDs {
 		suite.Require().NoError(suite.db.Create(&catalogm.EntityTag{
-			TagID: t.ID, EntityType: entityType, EntityID: id, AddedByUserID: user.ID,
+			TagID: t.ID, EntityType: entityType, EntityID: id, AddedByUserID: &user.ID,
 		}).Error)
 	}
 }

@@ -169,7 +169,7 @@ func (suite *TagServiceIntegrationTestSuite) TestRemoveTagFromEntity_SparesAppli
 		suite.tagApplicationState(tag.ID, "artist", artistID))
 	var survivor catalogm.EntityTag
 	suite.Require().NoError(suite.db.Where("tag_id = ? AND entity_id = ?", tag.ID, artistID).First(&survivor).Error)
-	suite.Assert().Equal(successor.ID, survivor.AddedByUserID)
+	suite.Assert().Equal(&successor.ID, survivor.AddedByUserID)
 }
 
 // A merge keeps the application's row id and moves it to another tag, so the id

@@ -27,7 +27,7 @@ Dry-run reports link plan; confirm reports outcomes.
 
 ## Workflow
 
-1. **Render — `curl` first, browser only if names absent.** Feel It (Shopify) server-renders; Sacred Bones needs JS. Inspect markup each run.
+1. **Render — `curl` first, browser only if the page answers but the names are absent.** A site that refuses is handled as step 2 of [venue-events.md](venue-events.md#workflow) says: no browser. Feel It (Shopify) server-renders; Sacred Bones needs JS. Inspect markup each run.
 2. **Honor page sections** — don't guess music vs non-music (Sacred Bones: Artists + Alumni kept, Books excluded).
 3. **Build programmatically** — one label + inline `artists`. Trust slug over display typos. Capture per-artist Bandcamp when cards link externally (Feel It); internal `/collections/` = names only (Sacred Bones, Dais).
    Labels are established record labels only. The CLI refuses distributor placeholders (never allowed) and labels named after an artist; for the second kind, ask the owner, and pass `--allow-label "<name>"` only after a yes.

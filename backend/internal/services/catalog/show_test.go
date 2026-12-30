@@ -1033,12 +1033,9 @@ func (suite *ShowServiceIntegrationTestSuite) TestGetShow_SubmitterWithoutUserna
 		"an unlinkable submitter drops the key rather than sending null")
 }
 
-// Mirrors the revisions byline's policy EXACTLY, including what it does not do:
-// it applies no is_active / deleted_at filter, so a deactivated contributor
-// keeps their credit here too. Both halves of "added by X · updated by Y" must
-// agree about who a person is; crediting on one line and not the other is the
-// drift this pins.
-func (suite *ShowServiceIntegrationTestSuite) TestGetShow_DeactivatedSubmitterKeepsCredit() {
+// A closed submitter is not credited, as on the revisions byline beside it, and
+// is credited again once the account is recovered.
+func (suite *ShowServiceIntegrationTestSuite) TestGetShow_ClosedSubmitterLosesCreditUntilRecovered() {
 	user := suite.createTestUser()
 	suite.setUserIdentity(user.ID, map[string]interface{}{"username": "retired"})
 	created := suite.showSubmittedBy(user)
@@ -1049,6 +1046,12 @@ func (suite *ShowServiceIntegrationTestSuite) TestGetShow_DeactivatedSubmitterKe
 
 	resp, err := suite.showService.GetShow(created.ID)
 
+	suite.Require().NoError(err)
+	suite.Nil(resp.SubmittedByName)
+	suite.Nil(resp.SubmittedByUsername)
+
+	suite.setUserIdentity(user.ID, map[string]interface{}{"is_active": true, "deleted_at": nil})
+	resp, err = suite.showService.GetShow(created.ID)
 	suite.Require().NoError(err)
 	suite.Require().NotNil(resp.SubmittedByName)
 	suite.Equal("retired", *resp.SubmittedByName)

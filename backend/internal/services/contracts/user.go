@@ -402,7 +402,9 @@ type UserServiceInterface interface {
 	GetDaysUntilPermanentDeletion(user *authm.User) int
 	RestoreAccount(userID uint) error
 	GetExpiredDeletedAccounts() ([]authm.User, error)
-	PermanentlyDeleteUser(userID uint) error
+	// PermanentlyDeleteUser reports false, with no error, when the account is
+	// no longer one GetExpiredDeletedAccounts would list.
+	PermanentlyDeleteUser(userID uint) (bool, error)
 	CanUnlinkOAuthAccount(userID uint, provider string) (bool, string, error)
 	UnlinkOAuthAccount(userID uint, provider string) error
 	GetFavoriteCities(userID uint) ([]authm.FavoriteCity, error)

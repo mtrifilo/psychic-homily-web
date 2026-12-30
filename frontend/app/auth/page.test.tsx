@@ -1046,7 +1046,10 @@ describe('AuthPage', () => {
         'By continuing, you agree to the Terms of Service and acknowledge the Privacy Policy.'
       )
       expect(within(notice).getByRole('link', { name: 'Terms of Service' })).toHaveAttribute('href', '/terms')
+      // A new tab: leaving this one gives up the action waiting on the sign-in.
+      expect(within(notice).getByRole('link', { name: 'Terms of Service' })).toHaveAttribute('target', '_blank')
       expect(within(notice).getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute('href', '/privacy')
+      expect(within(notice).getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute('target', '_blank')
     })
   })
 

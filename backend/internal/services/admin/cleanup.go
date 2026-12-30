@@ -3,12 +3,15 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"strconv"
 	"sync"
 	"time"
 
+	"github.com/getsentry/sentry-go"
 	"gorm.io/gorm"
 
 	"psychic-homily-backend/db"
@@ -16,7 +19,6 @@ import (
 	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	engagementsvc "psychic-homily-backend/internal/services/engagement"
-	"psychic-homily-backend/internal/services/notification"
 	"psychic-homily-backend/internal/services/shared"
 )
 
@@ -36,7 +38,9 @@ const AuditActionPruneDownvotedTags = "prune_downvoted_tags"
 // cleanupUserService is the minimal interface CleanupService needs from UserService.
 type cleanupUserService interface {
 	GetExpiredDeletedAccounts() ([]authm.User, error)
-	PermanentlyDeleteUser(userID uint) error
+	// PermanentlyDeleteUser reports false, with no error, for an account that is
+	// no longer due.
+	PermanentlyDeleteUser(userID uint) (bool, error)
 }
 
 // CleanupService handles background cleanup tasks
@@ -133,28 +137,30 @@ func (s *CleanupService) runCleanupLoop(ctx context.Context) {
 		StopCh:    s.stopCh,
 		RunAtBoot: true,
 	}, func(c context.Context) {
-		s.runCleanupCycle()
-		s.runRetiredCalendarLinkSweep(c)
+		purged, purgeErr := s.runCleanupCycle()
+		sweepErr := s.runRetiredCalendarLinkSweep(c)
+		// One report for both halves: the last ReportCycle call wins, so two
+		// calls would let one half's outcome hide the other's. The count is
+		// the accounts.
+		shared.ReportCycle(c, purged, errors.Join(purgeErr, sweepErr))
 	})
 }
 
 // runRetiredCalendarLinkSweep deletes the retired calendar links no longer
 // remembered (engagementsvc.ForgetExpiredRetiredLinks). It runs here, on the
 // daily loop, so the deletion never runs inside the transactions that retire
-// links, which include signing out everywhere and password resets. A failure
-// is reported as the cycle's outcome, so the loop's run record shows it.
-func (s *CleanupService) runRetiredCalendarLinkSweep(ctx context.Context) {
+// links, which include signing out everywhere and password resets.
+func (s *CleanupService) runRetiredCalendarLinkSweep(ctx context.Context) error {
 	if s.db == nil {
-		return
+		return nil
 	}
 	deleted, err := engagementsvc.ForgetExpiredRetiredLinks(ctx, s.db, time.Now())
 	if err != nil {
 		shared.LogCycleFailure(s.logger, "retired calendar link sweep failed", err, "deleted", deleted)
-		// No row count: the loop's count is its accounts, not these rows.
-		shared.ReportCycle(ctx, 0, err)
-		return
+		return fmt.Errorf("retired calendar link sweep: %w", err)
 	}
 	s.logger.Info("retired calendar link sweep completed", "deleted", deleted)
+	return nil
 }
 
 // runTagPruneLoop runs the entity-tags prune cycle on its own ticker.
@@ -170,8 +176,13 @@ func (s *CleanupService) runTagPruneLoop(ctx context.Context) {
 	})
 }
 
-// runCleanupCycle performs a single cleanup cycle
-func (s *CleanupService) runCleanupCycle() {
+// runCleanupCycle purges every account past the recovery grace period and
+// returns how many it purged. One account that fails does not stop the others.
+//
+// A failure means an account the privacy policy promises to delete is still
+// here, so it goes to Sentry on the first cycle rather than waiting for the
+// loop's failure streak.
+func (s *CleanupService) runCleanupCycle() (int, error) {
 	s.logger.Info("starting account cleanup cycle")
 
 	expiredAccounts, err := s.userService.GetExpiredDeletedAccounts()
@@ -179,25 +190,24 @@ func (s *CleanupService) runCleanupCycle() {
 		s.logger.Error("failed to get expired deleted accounts",
 			"error", err,
 		)
-		return
+		err = fmt.Errorf("list accounts to purge: %w", err)
+		captureAccountPurgeFailure("list-failed", err, nil)
+		return 0, err
 	}
 
 	if len(expiredAccounts) == 0 {
 		s.logger.Info("no expired accounts to purge")
-		return
+		return 0, nil
 	}
 
 	s.logger.Info("found expired accounts to purge",
 		"count", len(expiredAccounts),
 	)
 
-	purgedCount := 0
+	purgedCount, skippedCount := 0, 0
+	var failedIDs []uint
+	var failures []error
 	for _, account := range expiredAccounts {
-		// Log before purging
-		email := ""
-		if account.Email != nil {
-			email = *account.Email
-		}
 		deletedAt := ""
 		if account.DeletedAt != nil {
 			deletedAt = account.DeletedAt.Format(time.RFC3339)
@@ -205,14 +215,23 @@ func (s *CleanupService) runCleanupCycle() {
 
 		s.logger.Info("purging expired account",
 			"user_id", account.ID,
-			"email_hash", notification.HashEmail(email),
 			"deleted_at", deletedAt,
 		)
 
-		if err := s.userService.PermanentlyDeleteUser(account.ID); err != nil {
+		purged, err := s.userService.PermanentlyDeleteUser(account.ID)
+		if err != nil {
 			s.logger.Error("failed to permanently delete user",
 				"user_id", account.ID,
 				"error", err,
+			)
+			failedIDs = append(failedIDs, account.ID)
+			failures = append(failures, fmt.Errorf("purge account %d: %w", account.ID, err))
+			continue
+		}
+		if !purged {
+			skippedCount++
+			s.logger.Info("account no longer due for purge",
+				"user_id", account.ID,
 			)
 			continue
 		}
@@ -226,13 +245,34 @@ func (s *CleanupService) runCleanupCycle() {
 	s.logger.Info("account cleanup cycle completed",
 		"total_expired", len(expiredAccounts),
 		"purged", purgedCount,
-		"failed", len(expiredAccounts)-purgedCount,
+		"skipped", skippedCount,
+		"failed", len(failures),
 	)
+
+	err = errors.Join(failures...)
+	if err != nil {
+		captureAccountPurgeFailure("purge-failed", err, failedIDs)
+	}
+	return purgedCount, err
+}
+
+// captureAccountPurgeFailure sends one Sentry event for a cleanup cycle that
+// left accounts behind. It names accounts by id only: an event must never carry
+// the email address of a person who asked to be deleted.
+func captureAccountPurgeFailure(kind string, err error, accountIDs []uint) {
+	sentry.WithScope(func(scope *sentry.Scope) {
+		scope.SetTag("service", "account_cleanup")
+		scope.SetFingerprint([]string{"account-cleanup", kind})
+		if len(accountIDs) > 0 {
+			scope.SetExtra("account_ids", fmt.Sprint(accountIDs))
+		}
+		sentry.CaptureException(err)
+	})
 }
 
 // RunCleanupNow triggers an immediate cleanup cycle (useful for testing)
 func (s *CleanupService) RunCleanupNow() {
-	s.runCleanupCycle()
+	_, _ = s.runCleanupCycle()
 }
 
 // RunTagPruneNow triggers an immediate tag prune cycle (useful for testing).

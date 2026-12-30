@@ -480,7 +480,7 @@ func (suite *TagServiceIntegrationTestSuite) TestAddTagToEntity_ByID() {
 	suite.Assert().Equal(tag.ID, et.TagID)
 	suite.Assert().Equal("artist", et.EntityType)
 	suite.Assert().Equal(artistID, et.EntityID)
-	suite.Assert().Equal(user.ID, et.AddedByUserID)
+	suite.Assert().Equal(&user.ID, et.AddedByUserID)
 
 	// Verify usage count incremented
 	updated, _ := suite.tagService.GetTag(tag.ID)
@@ -2249,4 +2249,55 @@ func (suite *TagServiceIntegrationTestSuite) TestUsageCountAgreesAcrossEveryPubl
 	suite.Require().NoError(err)
 	suite.Require().Len(reopenedList, 1)
 	suite.Assert().Equal(2, reopenedList[0].UsageCount)
+}
+
+// A closed or purged account's tags stay applied and counted, and name nobody:
+// not on the entity, not as the tag's creator, not among its top contributors.
+func (suite *TagServiceIntegrationTestSuite) TestTagAttribution_ClosedRecoveredPurged() {
+	leaver := suite.createTestUserWithUsername("leaver", "leaver")
+	stayer := suite.createTestUserWithUsername("stayer", "stayer")
+	tag := suite.createTag("closed-account-tag", "genre")
+	suite.Require().NoError(suite.db.Model(&catalogm.Tag{}).Where("id = ?", tag.ID).
+		Update("created_by_user_id", leaver.ID).Error)
+	artistID := suite.createArtist("Tagged By Leaver")
+	otherID := suite.createArtist("Tagged By Stayer")
+	_, err := suite.tagService.AddTagToEntity(tag.ID, "", "artist", artistID, leaver.ID, "")
+	suite.Require().NoError(err)
+	_, err = suite.tagService.AddTagToEntity(tag.ID, "", "artist", otherID, stayer.ID, "")
+	suite.Require().NoError(err)
+
+	check := func(named bool) {
+		tags, err := suite.tagService.ListEntityTags("artist", artistID, 0)
+		suite.Require().NoError(err)
+		suite.Require().Len(tags, 1)
+		suite.NotNil(tags[0].AddedAt)
+		detail, err := suite.tagService.GetTagDetail(tag.ID)
+		suite.Require().NoError(err)
+		suite.Equal(2, detail.UsageCount)
+		var contributors []string
+		for _, c := range detail.TopContributors {
+			contributors = append(contributors, c.User.Username)
+		}
+		if named {
+			suite.Equal(&leaver.ID, tags[0].AddedByUserID)
+			suite.Equal(leaver.Username, tags[0].AddedByUsername)
+			suite.Require().NotNil(detail.CreatedBy)
+			suite.Equal(*leaver.Username, detail.CreatedBy.Username)
+			suite.ElementsMatch([]string{*leaver.Username, *stayer.Username}, contributors)
+			return
+		}
+		suite.Nil(tags[0].AddedByUserID)
+		suite.Nil(tags[0].AddedByUsername)
+		suite.Nil(detail.CreatedBy)
+		suite.Nil(detail.CreatedByUsername)
+		suite.Equal([]string{*stayer.Username}, contributors)
+	}
+
+	check(true)
+	testutil.SoftDeleteAccount(suite.T(), suite.db, leaver.ID)
+	check(false)
+	testutil.ReopenAccount(suite.T(), suite.db, leaver.ID)
+	check(true)
+	suite.Require().NoError(suite.db.Exec(`DELETE FROM users WHERE id = ?`, leaver.ID).Error)
+	check(false)
 }

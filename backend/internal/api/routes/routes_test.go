@@ -1029,7 +1029,7 @@ func seedEntityTag(t *testing.T, db *gorm.DB, entityType string, entityID uint, 
 		TagID:         tag.ID,
 		EntityType:    entityType,
 		EntityID:      entityID,
-		AddedByUserID: addedBy,
+		AddedByUserID: &addedBy,
 	}
 	if err := db.Create(&link).Error; err != nil {
 		t.Fatalf("tag %s %d with %q: %v", entityType, entityID, tagName, err)
