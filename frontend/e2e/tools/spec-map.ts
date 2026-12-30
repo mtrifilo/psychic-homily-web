@@ -78,6 +78,11 @@ export const SPEC_MAP: Record<string, readonly string[]> = {
   'pages/add-to-collection.spec.ts': [...COLLECTIONS, 'frontend/components/shared/AddToCollectionButton.tsx'],
   'pages/app-icons.spec.ts': ['frontend/app/{manifest.ts,layout.tsx,apple-icon.png}', 'frontend/next.config.ts', 'frontend/public/**/*icon*'],
   'pages/artist-detail.spec.ts': [...ARTIST_DETAIL, ...SHOW_LIST, 'frontend/app/shows/[slug]/page.tsx'],
+  'pages/artist-short-lists.spec.ts': [
+    'frontend/features/artists/components/RelatedArtists.tsx',
+    'frontend/features/radio/{components/AsHeardOn,hooks/useAsHeardOn}*',
+    'frontend/components/shared/{ShowNextPage,focusListRow}*',
+  ],
   'pages/atlas-credit.spec.ts': ATLAS,
   'pages/atlas-sheets.spec.ts': ATLAS,
   'pages/atlas.spec.ts': [...ATLAS, 'frontend/components/layout/nav/**'],

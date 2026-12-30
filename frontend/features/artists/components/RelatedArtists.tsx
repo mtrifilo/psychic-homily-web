@@ -173,6 +173,19 @@ const SIMILAR_SUMMARY_ROWS = 10
  *  renders `SIMILAR_SUMMARY_ROWS` and CSS drops the rest below `sm`. */
 const SIMILAR_PHONE_SUMMARY_ROWS = 5
 
+/**
+ * Turns off the browser's scroll anchoring until the coming change of the
+ * list's length is painted. The browser anchors to the first visible element in
+ * DOM order, which on the phone layout is the discography drawn UNDER this
+ * list: opening the list would scroll the new rows away above the reader.
+ */
+function suspendScrollAnchoring() {
+  const { style } = document.documentElement
+  style.overflowAnchor = 'none'
+  // The first frame lays the change out; the second starts after it is painted.
+  requestAnimationFrame(() => requestAnimationFrame(() => { style.overflowAnchor = '' }))
+}
+
 export function ArtistSimilarSidebar({
   artistId,
   onOpenGraph,
@@ -276,6 +289,7 @@ export function ArtistSimilarSidebar({
     )
     const firstNew = hiddenRow === -1 ? shownArtists.length : hiddenRow
     afterResize.current = () => focusListRow(list, firstNew)
+    suspendScrollAnchoring()
     setExpanded(true)
   }
 
@@ -286,6 +300,7 @@ export function ArtistSimilarSidebar({
     const before = topOfControl()
     afterResize.current = () =>
       window.scrollBy({ top: topOfControl() - before, behavior: 'instant' })
+    suspendScrollAnchoring()
     setExpanded(false)
   }
 

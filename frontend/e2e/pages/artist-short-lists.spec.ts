@@ -80,9 +80,13 @@ test.describe('Artist page short lists', () => {
       // By role, so a row that is only out of sight would still be counted.
       await expect(neighbours).toHaveCount(rows)
 
+      // Mid-screen, so on a phone the section under the list is on screen too
+      // and the browser could hold that one in place instead of the list.
+      await showAll.evaluate(el => el.scrollIntoView({ block: 'center' }))
       await showAll.click()
       await expect(neighbours).toHaveCount(SIMILAR)
       await expect(neighbours.nth(rows)).toBeFocused()
+      await expect(neighbours.nth(rows)).toBeInViewport()
 
       const showFewer = similar.getByRole('button', { name: 'Show fewer' })
       await showFewer.scrollIntoViewIfNeeded()

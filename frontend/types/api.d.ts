@@ -11565,11 +11565,16 @@ export interface components {
         GetArtistRadioPlaysResponseBody: {
             /**
              * Format: int64
-             * @description Number of results
+             * @description Number of rows in this response
              */
             count: number;
             /** @description Stations/shows where artist was played */
             stations: components["schemas"]["RadioAsHeardOnResponse"][] | null;
+            /**
+             * Format: int64
+             * @description Number of rows in the whole list
+             */
+            total: number;
         };
         GetArtistReleasesResponseBody: {
             /**
@@ -12123,11 +12128,16 @@ export interface components {
         GetReleaseRadioPlaysResponseBody: {
             /**
              * Format: int64
-             * @description Number of results
+             * @description Number of rows in this response
              */
             count: number;
             /** @description Stations/shows where release was played */
             stations: components["schemas"]["RadioAsHeardOnResponse"][] | null;
+            /**
+             * Format: int64
+             * @description Number of rows in the whole list
+             */
+            total: number;
         };
         GetReleaseSaveCountResponseBody: {
             is_saved: boolean;
@@ -22959,7 +22969,18 @@ export interface operations {
     };
     "get-artists-by-slug-radio-plays": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Page size (max 100). Omit for every row.
+                 * @example 10
+                 */
+                limit?: number;
+                /**
+                 * @description Rows to skip; only valid with limit. Rows are ordered by play count, which moves as plays are imported, so a client appending pages should drop shows it already holds.
+                 * @example 0
+                 */
+                offset?: number;
+            };
             header?: never;
             path: {
                 /**
@@ -32428,7 +32449,18 @@ export interface operations {
     };
     "get-releases-by-slug-radio-plays": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Page size (max 100). Omit for every row.
+                 * @example 10
+                 */
+                limit?: number;
+                /**
+                 * @description Rows to skip; only valid with limit. Rows are ordered by play count, which moves as plays are imported, so a client appending pages should drop shows it already holds.
+                 * @example 0
+                 */
+                offset?: number;
+            };
             header?: never;
             path: {
                 /**
