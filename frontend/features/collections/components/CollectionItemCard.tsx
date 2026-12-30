@@ -103,8 +103,9 @@ const ICON_SIZE_CLASSES: Record<CollectionItemCardDensity, string> = {
 }
 
 /**
- * About how wide the square is drawn in each density's column grid, on the
- * phone and desktop widths where it is largest.
+ * About how wide the square is drawn in each density, on the phone and desktop
+ * widths where it is largest. Follows `GRID_COLUMN_CLASSES` in
+ * CollectionItemsList.
  */
 const IMAGE_DRAWN_PX: Record<CollectionItemCardDensity, number> = {
   compact: 180,
@@ -129,11 +130,9 @@ export function CollectionItemCard({
   const Icon = ENTITY_ICONS[item.entity_type] ?? Library
   const entityUrl = getEntityUrl(item.entity_type, item.entity_slug)
   const typeLabel = getEntityTypeLabel(item.entity_type)
-  const hasImage = Boolean(item.image_url)
-  const imageSrc = coverArtUrlForSize(
-    item.image_url ?? '',
-    IMAGE_DRAWN_PX[density]
-  )
+  const imageSrc = item.image_url
+    ? coverArtUrlForSize(item.image_url, IMAGE_DRAWN_PX[density])
+    : null
   const canReorder = Boolean(reorder)
 
   const {
@@ -181,13 +180,11 @@ export function CollectionItemCard({
             'transition-shadow group-hover:shadow-sm'
           )}
         >
-          {hasImage ? (
+          {imageSrc ? (
             /* eslint-disable-next-line @next/next/no-img-element */
             <img
-              // Keyed on the address: a density change can ask for another size,
-              // and a reused lazy image fetches it at once even far below the
-              // screen, because the old layout had it near. A new element is
-              // judged in the new layout.
+              // Keyed so a density change makes a new element: a reused lazy
+              // image fetches its new size at once, even far off screen.
               key={imageSrc}
               loading="lazy"
               src={imageSrc}
