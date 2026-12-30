@@ -95,6 +95,27 @@ describe('CollectionItemCard', () => {
       ).not.toBeInTheDocument()
     })
 
+    it.each([
+      ['compact', 500],
+      ['comfortable', 500],
+      ['expanded', 1200],
+    ] as const)(
+      'lazy-loads an archive thumbnail sized for %s density',
+      (density, size) => {
+        const stored =
+          'https://coverartarchive.org/release-group/14c330e3-3445-42af-a0c8-3a91fae3b788/front'
+        render(
+          <CollectionItemCard
+            item={makeItem({ image_url: stored })}
+            density={density}
+          />
+        )
+        const img = screen.getByTestId('collection-item-card-image')
+        expect(img).toHaveAttribute('src', `${stored}-${size}`)
+        expect(img).toHaveAttribute('loading', 'lazy')
+      }
+    )
+
     it('renders typed icon fallback when image_url is null', () => {
       render(
         <CollectionItemCard

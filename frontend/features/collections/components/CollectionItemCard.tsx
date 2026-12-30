@@ -43,6 +43,7 @@ import type { LucideIcon } from 'lucide-react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { cn } from '@/lib/utils'
+import { coverArtUrlForSize } from '@/lib/coverArtSize'
 import { getEntityUrl, getEntityTypeLabel, type CollectionItem } from '../types'
 import { MarkdownContent } from './MarkdownContent'
 import { Button } from '@/components/ui/button'
@@ -101,6 +102,17 @@ const ICON_SIZE_CLASSES: Record<CollectionItemCardDensity, string> = {
   expanded: 'h-16 w-16',
 }
 
+/**
+ * About how wide the square is drawn in each density, on the phone and desktop
+ * widths where it is largest. Follows `GRID_COLUMN_CLASSES` in
+ * CollectionItemsList.
+ */
+const IMAGE_DRAWN_PX: Record<CollectionItemCardDensity, number> = {
+  compact: 180,
+  comfortable: 240,
+  expanded: 360,
+}
+
 const TITLE_SIZE_CLASSES: Record<CollectionItemCardDensity, string> = {
   compact: 'text-xs',
   comfortable: 'text-sm',
@@ -118,7 +130,9 @@ export function CollectionItemCard({
   const Icon = ENTITY_ICONS[item.entity_type] ?? Library
   const entityUrl = getEntityUrl(item.entity_type, item.entity_slug)
   const typeLabel = getEntityTypeLabel(item.entity_type)
-  const hasImage = Boolean(item.image_url)
+  const imageSrc = item.image_url
+    ? coverArtUrlForSize(item.image_url, IMAGE_DRAWN_PX[density])
+    : null
   const canReorder = Boolean(reorder)
 
   const {
@@ -166,10 +180,14 @@ export function CollectionItemCard({
             'transition-shadow group-hover:shadow-sm'
           )}
         >
-          {hasImage ? (
+          {imageSrc ? (
             /* eslint-disable-next-line @next/next/no-img-element */
             <img
-              src={item.image_url ?? ''}
+              // Keyed so a density change makes a new element: a reused lazy
+              // image fetches its new size at once, even far off screen.
+              key={imageSrc}
+              loading="lazy"
+              src={imageSrc}
               alt=""
               className="h-full w-full object-cover transition-transform group-hover:scale-[1.02]"
               data-testid="collection-item-card-image"
