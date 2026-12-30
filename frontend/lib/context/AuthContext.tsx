@@ -96,6 +96,17 @@ interface AuthState {
   isAuthenticated: boolean
   /** Settled-auth signal. See {@link AuthStatus} before gating behavior on it. */
   authStatus: AuthStatus
+  /**
+   * `authStatus` is 'anonymous' while the profile is being read again, so the
+   * answer may be about to change: after a session expired in this tab, its 401
+   * outranks a new sign-in until that read lands. For a consumer that discards
+   * something on 'anonymous' and cannot get it back.
+   *
+   * Taken from the same query result as `authStatus`, so the two change in one
+   * commit. A separate `useIsFetching` clears one commit before the new status
+   * arrives.
+   */
+  isAnonymousProvisional: boolean
   isLoading: boolean
   error: string | null
 }
@@ -143,6 +154,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     data: profileData,
     isPending: isProfilePending,
     isLoading,
+    isFetching,
     error: profileError,
   } = useProfile()
   const logoutMutation = useLogout()
@@ -258,6 +270,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
     profileErrorIsDefinitive,
   ])
 
+  // False for a signed-in viewer whatever the query does, so a background
+  // refetch does not re-render every consumer of this context.
+  const isAnonymousProvisional = authStatus === 'anonymous' && isFetching
+
   // Derive error from profile error or override
   const error = useMemo(() => {
     if (errorOverride !== null) {
@@ -301,6 +317,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       // two can never disagree about the same viewer.
       isAuthenticated: authStatus === 'authenticated',
       authStatus,
+      isAnonymousProvisional,
       isLoading: isLoading || logoutMutation.isPending,
       error,
       setUser,
@@ -311,6 +328,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     [
       user,
       authStatus,
+      isAnonymousProvisional,
       isLoading,
       logoutMutation.isPending,
       error,

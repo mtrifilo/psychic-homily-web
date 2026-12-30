@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { cleanup, render, screen, within, waitFor } from '@testing-library/react'
 import { fireEvent } from '@testing-library/dom'
+
+// The control's own behaviour is covered in its own suite; these views only
+// decide which scene it follows and what it says.
+vi.mock('@/components/shared/FollowButton', () => import('@/test/mocks/followButton'))
+
 import { SceneDayView } from './SceneDayView'
 import type { SceneDayResponse, SceneDayShow, SceneTrackedVenue } from '../sceneDay'
 
@@ -631,5 +636,16 @@ describe('SceneDayView — live-night ordering', () => {
     expect(bills[0]).toContain('Doors Eight')
     expect(bills[1]).toContain('Doors Nine')
     expect(bills[2]).toContain('Doors Ten')
+  })
+})
+
+describe('SceneDayView follow', () => {
+  it.each([true, false])('offers to follow the city (rolling route: %s)', rolling => {
+    render(<SceneDayView day={day()} isRollingRoute={rolling} />)
+
+    expect(screen.getByRole('button', { name: 'Follow Phoenix' })).toHaveAttribute(
+      'data-follows',
+      'scenes/phoenix-az'
+    )
   })
 })

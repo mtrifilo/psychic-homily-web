@@ -5,6 +5,7 @@ import (
 	"html"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 
@@ -304,7 +305,7 @@ func TestInboxVisibleRows(t *testing.T) {
 	assert.True(t, strings.HasPrefix(pred, "NOT "),
 		"it must EXCLUDE shapes, never restrict the read to one channel")
 	assert.NotContains(t, pred, "= 'in_app'",
-		"a channel='in_app' read would empty the inbox of every filter and scene row")
+		"a channel='in_app' read would empty the inbox of every filter row, and of scene rows from before they became in_app")
 }
 
 // TestNotifiedAboutShow pins the shared cross-system dedup predicate. All three
@@ -313,19 +314,11 @@ func TestInboxVisibleRows(t *testing.T) {
 func TestNotifiedAboutShow(t *testing.T) {
 	pred := notifiedAboutShow("nl")
 
-	assert.Contains(t, pred, "nl.entity_type = 'show'")
-	assert.Contains(t, pred, "nl.channel = 'email'",
-		"filter and scene rows are only 'delivered' on the email channel")
-
-	for _, entityType := range showAlertEntityTypes {
-		assert.Contains(t, pred, "nl.entity_type = '"+entityType+"'")
-		// The asymmetry that matters: a two-lane alert type must NOT carry a
-		// channel qualifier, or the in-app-only recipient (the DEFAULT, since
-		// email is opt-in) is missed and gets a second notification.
-		assert.NotContains(t, pred,
-			"nl.entity_type = '"+entityType+"' AND nl.channel",
-			"an in-app-only alert still means the user was told")
-	}
+	assert.Contains(t, pred, "'show'")
+	assert.Contains(t, pred, "'artist_show_alert'")
+	// A channel qualifier would miss the in-app-only recipient (the DEFAULT, since
+	// email is opt-in), who would get a second notification.
+	assert.NotContains(t, pred, "nl.channel", "an in-app-only row still means the user was told")
 }
 
 // =============================================================================
@@ -731,10 +724,34 @@ func (s *NotificationFilterSuite) TestArtistAlert_EachChannelLaneIsDelivered() {
 	s.Equal("Headliner", entries[0].AlertArtistName)
 }
 
-// The daily email budget must count EMAILS, not rows. The filter and scene
-// writers stamp channel='email' on rows that were only ever in-app records, so
-// a shared whole-channel count would let a busy scene follow starve an opt-in
-// alert email, permanently: the in-app lane is already claimed, so no later pass
+// A scene row from an earlier run (its artist pass failed for this user, and the
+// scene pass did not) must not cancel the artist email the user switched on, and
+// the show must not reach their bell twice.
+func (s *NotificationFilterSuite) TestArtistAlert_EarlierSceneRowLeavesTheEmailOwed() {
+	capture := s.withCapturedEmail()
+	userID := s.createTestUser()
+	artistID := s.createTestArtist("Oneida")
+	s.followArtistWithAlerts(userID, artistID, `{"alerts":{"shows":{"scope":"everywhere","email":true}}}`)
+	venueID := s.createTestVenue("Valley Bar")
+	showID := s.createTestShow("Oneida at Valley Bar", []uint{artistID}, []uint{venueID})
+	s.Require().NoError(s.db.Create(&notificationm.NotificationLog{
+		UserID: userID, EntityType: notificationm.NotificationEntityShow, EntityID: showID,
+		Channel: notificationm.NotificationChannelInApp, SentAt: time.Now().UTC(),
+	}).Error)
+
+	s.announce(showID)
+	s.announce(showID)
+
+	s.Len(capture.sent, 1)
+	entries, err := s.svc.GetUserNotifications(inboxViewer(userID), 20, 0)
+	s.Require().NoError(err)
+	s.Len(entries, 1, "the scene entry stays the only bell entry for this show")
+}
+
+// The daily email budget must count EMAILS, not rows. The filter
+// writer stamps channel='email' on rows that were only ever in-app records, so
+// a shared whole-channel count would let a busy filter starve an opt-in alert
+// email, permanently: the in-app lane is already claimed, so no later pass
 // retries it.
 func (s *NotificationFilterSuite) TestArtistAlert_EmailBudgetIgnoresRowsThatWereNeverEmails() {
 	capture := s.withCapturedEmail()
@@ -743,7 +760,7 @@ func (s *NotificationFilterSuite) TestArtistAlert_EmailBudgetIgnoresRowsThatWere
 	artistID := s.createTestArtist("Oneida")
 	s.followArtistWithAlerts(userID, artistID, `{"alerts":{"shows":{"email":true}}}`)
 
-	// A day's worth of scene/filter rows: channel='email', no mail sent.
+	// A day's worth of filter rows: channel='email', no mail sent.
 	for i := 0; i < maxFilterEmailsPerDay+5; i++ {
 		s.Require().NoError(s.db.Exec(`
 			INSERT INTO notification_log (user_id, entity_type, entity_id, channel, sent_at)

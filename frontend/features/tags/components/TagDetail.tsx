@@ -226,7 +226,11 @@ function TagDetailContent({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <FollowButton entityType="tags" entityId={tag.id} />
+            <FollowButton
+              entityType="tags"
+              entityId={tag.id}
+              entityName={tag.name}
+            />
             <NotifyMeButton
               entityType="tag"
               entityId={tag.id}

@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
+
+// The control's own behaviour is covered in its own suite; these views only
+// decide which scene it follows and what it says.
+vi.mock('@/components/shared/FollowButton', () => import('@/test/mocks/followButton'))
+
 import { SceneWindowView } from './SceneWindowView'
 import type { SceneWindowData } from '../sceneWindow'
 import type { SceneWeekDay, SceneWeekShow } from '../sceneWeek'
@@ -33,6 +38,17 @@ const data = (over: Partial<SceneWindowData> = {}): SceneWindowData => ({
   trackedVenues: [{ name: 'Valley Bar', slug: 'valley-bar' }],
   widerWindow: 'next-4-weeks',
   ...over,
+})
+
+describe('SceneWindowView — follow', () => {
+  it('offers to follow the city, not the window', () => {
+    render(<SceneWindowView data={data()} />)
+
+    expect(screen.getByRole('button', { name: 'Follow Phoenix' })).toHaveAttribute(
+      'data-follows',
+      'scenes/phoenix-az'
+    )
+  })
 })
 
 describe('SceneWindowView — window nav', () => {

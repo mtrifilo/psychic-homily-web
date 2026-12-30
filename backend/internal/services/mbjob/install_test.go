@@ -75,7 +75,7 @@ func TestInstall(t *testing.T) {
 	if err := s.Install(o); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(s.plist())
+	raw, err := os.ReadFile(s.agent().Plist())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestInstall(t *testing.T) {
 		t.Errorf("reports are on without being asked for: %s", s.Status())
 	}
 	if _, err := exec.LookPath("plutil"); err == nil {
-		if out, err := exec.Command("plutil", "-lint", s.plist()).CombinedOutput(); err != nil {
+		if out, err := exec.Command("plutil", "-lint", s.agent().Plist()).CombinedOutput(); err != nil {
 			t.Errorf("plutil: %s", out)
 		}
 	}
@@ -101,7 +101,7 @@ func TestInstall(t *testing.T) {
 	if err := s.Install(o); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"print " + s.service(), "bootout " + s.service(), "print " + s.service(), "bootstrap gui/501 " + s.plist()}; !slices.Equal(*calls, want) {
+	if want := []string{"print " + s.agent().Service(), "bootout " + s.agent().Service(), "print " + s.agent().Service(), "bootstrap gui/501 " + s.agent().Plist()}; !slices.Equal(*calls, want) {
 		t.Errorf("launchctl calls %q, want %q", *calls, want)
 	}
 	if !strings.Contains(s.Status(), "with reports from production; loaded") {
@@ -127,7 +127,7 @@ func TestUnload_WaitsForTheRunToEnd(t *testing.T) {
 				}
 				return "", nil
 			}
-			if err := s.unload(); (err == nil) != tc.ok {
+			if err := s.agent().Unload(); (err == nil) != tc.ok {
 				t.Errorf("err = %v", err)
 			}
 		})
@@ -182,7 +182,7 @@ func TestUninstall(t *testing.T) {
 	if err := s.Uninstall(); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"print " + s.service(), "bootout " + s.service(), "print " + s.service(), "git -C " + source + " worktree remove " + source}
+	want := []string{"print " + s.agent().Service(), "bootout " + s.agent().Service(), "print " + s.agent().Service(), "git -C " + source + " worktree remove " + source}
 	if !slices.Equal(*calls, want) {
 		t.Errorf("calls %q, want %q", *calls, want)
 	}

@@ -45,14 +45,22 @@ export function LoginPromptDialog({
 
         <div className="flex flex-col gap-3 pt-4">
           <Button asChild>
-            <Link href={hrefs.signInHref} rel={AUTH_LINK_REL}>
+            <Link
+              href={hrefs.signInHref}
+              rel={AUTH_LINK_REL}
+              onClick={hrefs.rememberAction}
+            >
               <LogIn className="h-4 w-4 mr-2" />
               Sign in
             </Link>
           </Button>
 
           <Button variant="outline" asChild>
-            <Link href={hrefs.createAccountHref} rel={AUTH_LINK_REL}>
+            <Link
+              href={hrefs.createAccountHref}
+              rel={AUTH_LINK_REL}
+              onClick={hrefs.rememberAction}
+            >
               <UserPlus className="h-4 w-4 mr-2" />
               Create account
             </Link>

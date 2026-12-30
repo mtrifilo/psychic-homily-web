@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { cleanup, render, screen, within, waitFor } from '@testing-library/react'
 import { fireEvent } from '@testing-library/dom'
+
+// The control's own behaviour is covered in its own suite; these views only
+// decide which scene it follows and what it says.
+vi.mock('@/components/shared/FollowButton', () => import('@/test/mocks/followButton'))
+
 import { SceneWeekView } from './SceneWeekView'
 import type { SceneWeekResponse, SceneWeekShow } from '../sceneWeek'
 import type { SceneTrackedVenue } from '../sceneDay'
@@ -411,5 +416,16 @@ describe('SceneWeekView', () => {
     // The `0` in the heading says it; a sentence per quiet day would be most of
     // the page in a sparse scene.
     expect(screen.queryByText(/No shows at the rooms we track\./)).not.toBeInTheDocument()
+  })
+})
+
+describe('SceneWeekView follow', () => {
+  it.each([true, false])('offers to follow the city (rolling route: %s)', rolling => {
+    render(<SceneWeekView week={week()} isRollingRoute={rolling} />)
+
+    expect(screen.getByRole('button', { name: 'Follow Chicago' })).toHaveAttribute(
+      'data-follows',
+      'scenes/chicago-il'
+    )
   })
 })

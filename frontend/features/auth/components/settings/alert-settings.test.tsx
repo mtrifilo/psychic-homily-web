@@ -559,10 +559,8 @@ describe('AlertSettings', () => {
   // (saying every unsubscribe "flips the same box you see here", which is
   // false for the custom-alerts row, whose link pauses one filter and whose
   // cell is deliberately not a box).
-  // Scoped to the TABLE, not to "this card". The wider phrasing was read as a
-  // claim about every email the index sends, and scene follows falsify that:
-  // they email immediately on each new show with no opt-in anywhere and are
-  // not a row here. The claim now covers exactly the rows it can keep.
+  // Scoped to the TABLE, not to "this card", which reads as a claim about every
+  // email the index sends. The claim covers exactly the rows it can keep.
   it('scopes the opt-in promise to the rows in the table', () => {
     renderWithProviders(<AlertSettings />)
 
@@ -574,17 +572,12 @@ describe('AlertSettings', () => {
     expect(screen.queryByText(/governed by this card/i)).not.toBeInTheDocument()
   })
 
-  // A settings card that lists what reaches you cannot omit the one stream
-  // that arrives without being switched on.
-  it('names the scene-follow email it does not govern, and where it is set', () => {
+  // Following a scene sends no per-show email, so the card must not warn of one.
+  it('does not claim that following a scene sends an email per show', () => {
     renderWithProviders(<AlertSettings />)
 
-    expect(
-      screen.getByText(/One email is not in the table/i)
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole('link', { name: /scenes you follow/i })
-    ).toHaveAttribute('href', '/library?tab=scenes')
+    expect(screen.queryByText(/One email is not in the table/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/following a scene starts sending/i)).not.toBeInTheDocument()
   })
 
   // The custom-alerts row has no box in the table, and its email's unsubscribe

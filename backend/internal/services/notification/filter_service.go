@@ -520,11 +520,12 @@ func (s *NotificationFilterService) MatchAndNotify(show *catalogm.Show) error {
 	// A sequential retry repeats no notification the log or a UNIQUE claim
 	// records for this show, and accrues no show twice. The filter pass also
 	// skips a user whose in-app venue alert already lists the show
-	// (listedByInAppVenueAlert). The artist and scene passes do not: a pass of
+	// (listedByVenueAlert). The artist and scene passes do not: a pass of
 	// theirs that first succeeds after the venue batch has flushed can tell a
-	// user that batch already told. Concurrent runs keep only the UNIQUE claims
-	// and accrual's ON CONFLICT; the filter and scene log-count dedups race. See
-	// ShowNotifyOutboxPoller.
+	// user that batch already told. The artist pass does skip the email when a
+	// scene follow reached the bell and the venue's email listed the show.
+	// Concurrent runs keep only the UNIQUE claims and accrual's ON CONFLICT; the
+	// filter and scene log-count dedups race. See ShowNotifyOutboxPoller.
 	return runNotifyPasses(show.ID, []notifyPass{
 		{name: notifyPassFilter, run: func() error {
 			return s.notifyFilterSubscribers(show, showArtistIDs, showVenueIDs, artistLabelIDs, artistTagIDs)
@@ -551,7 +552,9 @@ func (s *NotificationFilterService) MatchAndNotify(show *catalogm.Show) error {
 // It returns the matching query's error, or every user's processUserMatches
 // error joined. A retry matches only users who still have no notification for
 // the show and no in-app venue alert listing it, so a user whose delivery
-// failed is retried unless another pass reached them first.
+// failed is retried unless another pass reached them first. A row that only
+// reached the bell (bellOnlyShowRow) does not count for a filter that emails:
+// the retry takes that row over and sends the email.
 func (s *NotificationFilterService) notifyFilterSubscribers(
 	show *catalogm.Show,
 	showArtistIDs, showVenueIDs, artistLabelIDs, artistTagIDs pq.Int64Array,
@@ -689,8 +692,9 @@ func (s *NotificationFilterService) findMatchingFilters(
 	// The NOT EXISTS arm is the filter pass's half of the one-notification-per-
 	// (user, show) rule, and it consults the SHARED shape predicate: a user the
 	// artist-follow pass already reached must not also be matched here on a later
-	// run (an outbox re-process, or an edit followed by a re-approve). The last
-	// arm does the same for a user whose in-app venue alert already lists the
+	// run (an outbox re-process, or an edit followed by a re-approve). A row that
+	// only reached the bell does not settle a filter that emails. The last arm
+	// does the same for a user whose in-app venue alert already lists the
 	// show.
 	query := fmt.Sprintf(`
 		SELECT nf.id as filter_id, nf.user_id, nf.name, nf.source, nf.notify_email
@@ -708,10 +712,11 @@ func (s *NotificationFilterService) findMatchingFilters(
 		      WHERE nl.user_id = nf.user_id
 		        AND nl.entity_id = ?
 		        AND %s
+		        AND NOT (nf.notify_email AND %s)
 		  )
 		  AND NOT %s
 		ORDER BY nf.id ASC
-	`, notifiedAboutShow("nl"), listedByInAppVenueAlert("nf.user_id"))
+	`, notifiedAboutShow("nl"), bellOnlyShowRow("nl"), listedByVenueAlert("nf.user_id", "?", notificationm.NotificationChannelInApp))
 
 	// Handle nil arrays — PostgreSQL needs empty arrays, not NULL
 	if showArtistIDs == nil {
@@ -755,8 +760,8 @@ func (s *NotificationFilterService) findMatchingFilters(
 // notification for the show (PSY-1467 — managed + advanced overlap must not
 // spam). pickDeliveryMatch decides which match that notification belongs to.
 //
-// It returns an error when a dedup check or the log insert fails, so nothing
-// was delivered. A duplicate-key insert is not an error: another run logged
+// It returns an error when a dedup check or the log write fails, so nothing
+// was delivered. A duplicate-key write is not an error: another run logged
 // this user's notification first. The match metadata update and the email send
 // report nothing.
 func (s *NotificationFilterService) processUserMatches(userID uint, show *catalogm.Show, matches []filterMatch) error {
@@ -776,28 +781,26 @@ func (s *NotificationFilterService) processUserMatches(userID uint, show *catalo
 
 	// Cross-filter + cross-system dedup: one user-visible notification per
 	// (user, show), across filters, artist follows and scene follows.
-	var existing int64
-	if err := s.db.Model(&notificationm.NotificationLog{}).
-		Where("user_id = ? AND entity_id = ?", userID, show.ID).
-		Where(notifiedAboutShow("notification_log")).
-		Count(&existing).Error; err != nil {
+	alreadyTold, err := s.showsAlreadyNotified([]uint{userID}, []uint{show.ID})
+	if err != nil {
 		log.Printf("failed to dedup notification for user %d, show %d: %v", userID, show.ID, err)
 		return fmt.Errorf("dedup for user %d, show %d: %w", userID, show.ID, err)
 	}
-	if existing > 0 {
+	about, inBell := alreadyTold[userID][show.ID]
+	delivery := pickDeliveryMatch(matches)
+	if inBell && (!about.bellOnly || !delivery.NotifyEmail) {
 		return nil
 	}
-	var listedByVenueAlert bool
-	if err := s.db.Raw("SELECT "+listedByInAppVenueAlert("?"), userID, show.ID).
-		Scan(&listedByVenueAlert).Error; err != nil {
+	var inVenueAlert bool
+	if err := s.db.Raw("SELECT "+listedByVenueAlert("?", "?", notificationm.NotificationChannelInApp), userID, show.ID).
+		Scan(&inVenueAlert).Error; err != nil {
 		log.Printf("failed to dedup notification against venue alerts for user %d, show %d: %v", userID, show.ID, err)
 		return fmt.Errorf("venue alert dedup for user %d, show %d: %w", userID, show.ID, err)
 	}
-	if listedByVenueAlert {
+	if inVenueAlert {
 		return nil
 	}
 
-	delivery := pickDeliveryMatch(matches)
 	logEntry := notificationm.NotificationLog{
 		UserID:     userID,
 		FilterID:   &delivery.FilterID,
@@ -806,13 +809,33 @@ func (s *NotificationFilterService) processUserMatches(userID uint, show *catalo
 		Channel:    notificationm.NotificationChannelEmail,
 		SentAt:     now,
 	}
-	if err := s.db.Create(&logEntry).Error; err != nil {
-		log.Printf("failed to insert notification log for user %d, filter %d, show %d: %v",
+	write := s.db.Create
+	if inBell {
+		// A scene follow reached the bell in an earlier run, whose filter pass
+		// failed for this user. The filter takes that row over, so the show stays
+		// one bell entry and the email is sent once. It takes ONE row: merged
+		// shows can leave two, and giving both this filter_id breaks the UNIQUE.
+		oldest := s.db.Model(&notificationm.NotificationLog{}).
+			Select("MIN(id)").
+			Where("user_id = ? AND entity_id = ?", userID, show.ID).
+			Where(bellOnlyShowRow("notification_log"))
+		write = s.db.Model(&notificationm.NotificationLog{}).
+			Where("id = (?)", oldest).
+			Where("channel = ?", notificationm.NotificationChannelInApp).
+			Select("filter_id", "channel").
+			Updates
+	}
+	res := write(&logEntry)
+	if err := res.Error; err != nil {
+		log.Printf("failed to write notification log for user %d, filter %d, show %d: %v",
 			userID, delivery.FilterID, show.ID, err)
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
 			return nil
 		}
 		return fmt.Errorf("log insert for user %d, filter %d, show %d: %w", userID, delivery.FilterID, show.ID, err)
+	}
+	if res.RowsAffected == 0 {
+		return nil // another run took the bell row over first
 	}
 
 	if delivery.NotifyEmail && s.emailService != nil && s.emailService.IsConfigured() {
@@ -845,9 +868,9 @@ func pickDeliveryMatch(matches []filterMatch) filterMatch {
 	return matches[0]
 }
 
-// withinDailyShowEmailCap reports whether the filter and scene senders may email
-// this user once more today. Both write the current show's log row before they
-// ask, so that row is part of the count.
+// withinDailyShowEmailCap reports whether the filter sender may email this user
+// once more today. The current show's log row is written before it asks, so that
+// row is part of the count.
 //
 // Every filter row carries channel='email', also when the filter only reaches
 // the inbox, so rows whose filter has email off now are left out. "Now" makes the
@@ -920,7 +943,7 @@ func (s *NotificationFilterService) sendFilterEmail(userID uint, filterID uint, 
 }
 
 // showEmailContentParts is the show-derived content shared by the filter and
-// scene-follow notification emails.
+// artist-follow notification emails.
 type showEmailContentParts struct {
 	date       string
 	venueText  string
@@ -929,9 +952,8 @@ type showEmailContentParts struct {
 	showURL    string
 }
 
-// showEmailContent builds the show-derived email fields (extracted from
-// sendFilterEmail for reuse by the scene-follow email, PSY-1341). Venue
-// timezone rendering per PSY-996.
+// showEmailContent builds the show-derived email fields, with the date in the
+// venue's timezone.
 func (s *NotificationFilterService) showEmailContent(show *catalogm.Show) showEmailContentParts {
 	type venueRow struct {
 		Name     string
@@ -975,10 +997,9 @@ func (s *NotificationFilterService) showEmailContent(show *catalogm.Show) showEm
 	}
 
 	// Through the shared derivation, like every other read surface (PSY-1962).
-	// This one line feeds THREE emails -- the filter alert, the scene-follow
-	// alert and the artist-follow alert -- and it used to render show.Price
-	// alone with "$%.0f", so a door-only show emailed no price at all, a
-	// $35/$40 show emailed "$35", and a FREE show emailed "$0".
+	// This one line feeds both the filter alert and the artist-follow alert
+	// emails. Rendering show.Price alone would email no price for a door-only
+	// show, "$35" for a $35/$40 show, and "$0" for a FREE one.
 	//
 	// An email is the ICS feed's twin for the reason that made this urgent: it
 	// lands in an inbox and stays there, so the number in it outlives the page
@@ -991,49 +1012,6 @@ func (s *NotificationFilterService) showEmailContent(show *catalogm.Show) showEm
 		artistText: strings.Join(artistNames, ", "),
 		priceText:  priceText,
 		showURL:    showURL,
-	}
-}
-
-// sendSceneFollowEmail mirrors sendFilterEmail for a scene follow (PSY-1341):
-// same per-user daily rate limit, scene name in place of the filter name, and
-// the manage page in place of a filter-scoped one-click unsubscribe (scene
-// follows have no filter row to sign; the weekly-digest ticket owns richer
-// unsubscribe scoping).
-func (s *NotificationFilterService) sendSceneFollowEmail(userID uint, sceneName string, show *catalogm.Show) {
-	if !s.withinDailyShowEmailCap(userID) {
-		log.Printf("rate limit: skipping scene-follow email for user %d", userID)
-		return
-	}
-
-	var email string
-	if err := s.db.Table("users").Where("id = ?", userID).Pluck("email", &email).Error; err != nil || email == "" {
-		log.Printf("failed to get email for user %d: %v", userID, err)
-		return
-	}
-
-	c := s.showEmailContent(show)
-	manageURL := fmt.Sprintf("%s/following?tab=scene", s.frontendURL)
-	html, err := buildFilterEmailHTML(
-		fmt.Sprintf("%s scene", sceneName),
-		show.Title, c.date, c.venueText, c.artistText, c.priceText, c.showURL, manageURL,
-	)
-	if err != nil {
-		sentry.WithScope(func(scope *sentry.Scope) {
-			scope.SetTag("service", "notification_filter")
-			scope.SetTag("email_type", "scene_follow")
-			sentry.CaptureException(err)
-		})
-		log.Printf("failed to render scene-follow email for user %d: %v", userID, err)
-		return
-	}
-	subject := fmt.Sprintf("New show in %s", entityNameForSubject(sceneName))
-	if err := s.sendEmail(email, subject, html, manageURL); err != nil {
-		sentry.WithScope(func(scope *sentry.Scope) {
-			scope.SetTag("service", "notification_filter")
-			scope.SetTag("email_type", "scene_follow")
-			sentry.CaptureException(err)
-		})
-		log.Printf("failed to send scene-follow email to %s: %v", email, err)
 	}
 }
 
@@ -1192,9 +1170,6 @@ var emailLaneAlertTypes = []string{
 // showAlertEntityTypes are the entity types that mean "this user has been told
 // about a show", where entity_id is the show id.
 //
-// NotificationEntityShow is deliberately NOT in this list: it needs a channel
-// qualifier the others do not (see notifiedAboutShow), so it is spelled there.
-//
 // NotificationEntityVenueShowAlert MUST NEVER BE ADDED HERE, and it is the one
 // entry that would look like it belongs. Its entity_id is a VENUE id, not a show
 // id, because a venue alert is coalesced over a whole day and has no single show
@@ -1208,17 +1183,17 @@ var emailLaneAlertTypes = []string{
 // entity_id is a USER id, so user 42 would read as "already told about show 42".
 // TestShowAlertEntityTypesExcludeReleaseDigests guards it.
 var showAlertEntityTypes = []string{
+	notificationm.NotificationEntityShow,
 	notificationm.NotificationEntityArtistShowAlert,
 }
 
 // inboxVisibleRows is the predicate that hides notification_log rows which are
 // NOT bell entries, for a table alias.
 //
-// The bell is otherwise channel-agnostic, deliberately: the show-filter and
-// scene-follow writers stamp channel='email' on rows that are a user's only
-// in-app record, so a `channel = 'in_app'` read would empty the inbox. Adding
-// one is a standing trap, and this predicate is narrow precisely so it does not
-// become that read. It excludes only the email LANE of a two-lane alert type
+// The bell is otherwise channel-agnostic, deliberately: the show-filter writer
+// stamps channel='email' on rows that are a user's only in-app record, so a
+// `channel = 'in_app'` read would hide them. Adding one is a standing trap, and
+// this predicate is narrow precisely so it does not become that read. It excludes only the email LANE of a two-lane alert type
 // (PSY-1896), whose in-app sibling is the bell entry.
 //
 // Applied to every read of the log: the list, the unread count, and mark-all.
@@ -1367,12 +1342,10 @@ func entityTypeArm(alias, entityTypeList, gate string, gateArgs []interface{}) (
 // showIDBearingEntityTypeList is the SQL IN-list of notification entity types
 // whose entity_id is a SHOW id, for inboxRowsVisibleTo's direct arm.
 //
-// Spelled here rather than reusing showAlertEntityTypes, which looks like the
-// same set and is not: that one answers "has this user been told about this
-// show" and excludes NotificationEntityShow because that family needs a channel
-// qualifier it does not. A visibility gate wants every row whose entity_id is a
-// show id, qualifier or no qualifier, so the two lists are genuinely different
-// questions over overlapping members and must not be merged.
+// Spelled here rather than reusing showAlertEntityTypes, whose members it shares
+// today: that one answers "has this user been told about this show", while a
+// visibility gate wants every row whose entity_id is a show id. A type that
+// carries a show id without announcing the show belongs in this list only.
 //
 // NotificationEntityVenueShowAlert is absent and must stay absent: its entity_id
 // is a VENUE id, and listing it would gate venue rows on whether a SHOW with the
@@ -1411,35 +1384,49 @@ func commentNotificationEntityTypeKeys() []string {
 // The scene pass drifting from the filter pass is exactly how a user ends up
 // told twice about one show.
 //
-// The two arms are asymmetric on purpose. Filter and scene rows share
-// entity_type='show' and are distinguished from nothing else, so they need the
-// channel='email' qualifier that has always marked "delivered" on that path.
-// The two-lane alert types need NO channel qualifier: either lane means the
-// user was reached, and requiring 'email' there would miss the in-app-only
-// recipient, who is the DEFAULT (email is opt-in).
+// No type carries a channel qualifier: any lane means the user was reached, and
+// requiring 'email' would miss every in-app-only recipient, who is the DEFAULT
+// (email is opt-in) and the only kind a scene follow has.
 //
 // alias is the table or alias the caller queries through.
 func notifiedAboutShow(alias string) string {
-	clauses := []string{fmt.Sprintf(
-		"(%[1]s.entity_type = '%[2]s' AND %[1]s.channel = '%[3]s')",
-		alias, notificationm.NotificationEntityShow, notificationm.NotificationChannelEmail)}
-	for _, entityType := range showAlertEntityTypes {
-		clauses = append(clauses, fmt.Sprintf(
-			"%s.entity_type = '%s'", alias, entityType))
-	}
-	return "(" + strings.Join(clauses, " OR ") + ")"
+	return alias + ".entity_type IN (" + shared.SQLQuotedList(showAlertEntityTypes) + ")"
 }
 
-// listedByInAppVenueAlert is the SQL predicate for "this user's in-app venue
-// alert already lists this show". userExpr is the SQL expression for the user
-// id, and the predicate binds one parameter after any in userExpr: the show id.
+// bellOnlyShowRow is the predicate for a show row that only put a line in the
+// bell, which is what a scene follow writes, while no venue email has listed the
+// show for that user either. A subset of notifiedAboutShow, for a reader that
+// must tell "told" from "emailed".
+//
+// The venue half matters because the scene row empties the venue alert's bell
+// lane: the flush can then email the show and leave no in-app venue row for a
+// later retry to defer to.
+//
+// An artist alert that only reached the bell is not covered: it settles both
+// lanes for the other passes.
+//
+// alias is the table or alias the caller queries through.
+func bellOnlyShowRow(alias string) string {
+	return fmt.Sprintf("(%[1]s.entity_type = '%[2]s' AND %[1]s.channel = '%[3]s' AND NOT %[4]s)",
+		alias, notificationm.NotificationEntityShow, notificationm.NotificationChannelInApp,
+		listedByVenueAlert(alias+".user_id", alias+".entity_id", notificationm.NotificationChannelEmail))
+}
+
+// listedByVenueAlert is the SQL predicate for "this user's venue alert in this
+// channel already lists this show". userExpr and showExpr are the SQL
+// expressions for the two ids, bound in that order when they are placeholders.
 //
 // notifiedAboutShow cannot see venue alerts, because their entity_id is a venue
 // id. The inbox lists a venue alert's shows by reading the venue-day batch live,
 // joined to the reader's in-app row for that venue-day and to the show's current
-// venues, so this predicate is that same join narrowed to one show. Only the
-// in-app lane counts: an email lists the members its flush resolved, and which
-// members those were is not recorded.
+// venues, so this predicate is that same join narrowed to one show.
+//
+// The email lane is an approximation: an email lists the members its flush
+// resolved, and which members those were is not recorded. A show the email left
+// out because it was edited counts as listed too, which errs towards no second
+// email. Only bellOnlyShowRow
+// asks about it. A user no scene follow reached is judged by the in-app lane
+// alone, so an email-only venue alert does not stop a filter retry.
 //
 // The show must also have joined the batch no later than the row's sent_at,
 // which the flush takes after reading the batch: the delivered alert could list
@@ -1450,10 +1437,10 @@ func notifiedAboutShow(alias string) string {
 // sent_at, and one the flush dropped as unannounceable and that was approved
 // again later.
 //
-// The filter pass is its only reader, and that pass runs before venue accrual
-// in MatchAndNotify, so it matches only a show accrued by an earlier run: a
-// retry or a re-approval.
-func listedByInAppVenueAlert(userExpr string) string {
+// The filter pass is the in-app lane's only reader, and that pass runs before
+// venue accrual in MatchAndNotify, so it matches only a show accrued by an
+// earlier run: a retry or a re-approval.
+func listedByVenueAlert(userExpr, showExpr, channel string) string {
 	return fmt.Sprintf(`EXISTS (
 		SELECT 1
 		FROM venue_show_alert_batch vab
@@ -1464,9 +1451,9 @@ func listedByInAppVenueAlert(userExpr string) string {
 		 AND val.entity_id = vab.venue_id
 		 AND val.alert_bucket = vab.alert_day
 		 AND val.channel = '%s'
-		WHERE vab.show_id = ?
+		WHERE vab.show_id = %s
 		  AND vab.created_at <= val.sent_at
-	)`, userExpr, notificationm.NotificationEntityVenueShowAlert, notificationm.NotificationChannelInApp)
+	)`, userExpr, notificationm.NotificationEntityVenueShowAlert, channel, showExpr)
 }
 
 // enrichArtistShowAlertNotifications populates the artist name, show title and
@@ -1722,8 +1709,9 @@ func (s *NotificationFilterService) enrichVenueShowAlertNotifications(
 		  -- shows leave the batch on their own, so without this a show pulled by
 		  -- moderation keeps its title in every follower's inbox.
 		  AND s.status = ? AND s.is_cancelled = false
-		  -- ...and the reader's own dedup, so this count cannot disagree with the
-		  -- email the same flush sent.
+		  -- ...and the reader's own dedup, so this lists what the flush put in this
+		  -- bell row. The email of the same flush can list more: it also carries the
+		  -- shows a scene follow had already put in the bell.
 		  --
 		  -- Bounded by own.sent_at: only alerts that existed WHEN THIS ROW WAS
 		  -- DELIVERED count. Without that bound the dedup is re-evaluated on every
@@ -2243,8 +2231,7 @@ func ComputeFilterUnsubscribeSignature(filterID uint, secret string) string {
 // Email template
 // ──────────────────────────────────────────────
 
-// buildFilterEmailHTML renders the show-match body shared by the saved-filter
-// and scene-follow alerts.
+// buildFilterEmailHTML renders the saved-filter alert's body.
 //
 // Every value here is entity text the platform does not author: show titles,
 // artist and venue names, and a user-chosen filter name, none charset-restricted

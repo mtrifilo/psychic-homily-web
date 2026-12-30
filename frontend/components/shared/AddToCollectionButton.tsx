@@ -106,12 +106,26 @@ export function AddToCollectionButton({
   const queryClient = useQueryClient()
   const { openCreateDrawer } = useCreateCollectionDrawer()
   const [open, setOpen] = useState(false)
+  const bracketRef = useRef<HTMLButtonElement>(null)
   // The public bracket below renders only while the viewer is not
   // settled-authenticated, so the hook's authenticated branch is unreachable
   // through it; opening the popover is what that branch would do, and what the
-  // authenticated render at the foot of this component does.
-  const { onClick: handlePublicBracketClick } = useAuthGatedAction('collect', () =>
-    setOpen(true)
+  // authenticated render at the foot of this component does. A viewer who
+  // comes back signed in finds that popover open, with nothing ticked.
+  const openPopover = () => setOpen(true)
+  const { onClick: handlePublicBracketClick } = useAuthGatedAction(
+    'collect',
+    openPopover,
+    {
+      target: { entityType, entityId },
+      isReady: true,
+      isDone: false,
+      run: () => {
+        openPopover()
+        return 'shown'
+      },
+      anchorRef: bracketRef,
+    }
   )
 
   // PSY-961 / PSY-893 D4: close the popover and open the app-level Create
@@ -605,6 +619,7 @@ export function AddToCollectionButton({
       <PopoverTrigger asChild>
         {variant === 'bracket' ? (
           <BracketLink
+            ref={bracketRef}
             label="Add to collection"
             title={`Add "${entityName}" to a collection`}
             aria-label="Add to Collection"

@@ -183,7 +183,7 @@ func (s *ShowNotifyEnqueueSuite) TestPastShowIsNotEnqueued() {
 // TestSelfServeSubmissionDoesNotEnqueue is the abuse gate. POST /shows is a public
 // endpoint any email-verified user can call, and determineShowStatus makes every
 // non-private submission `approved`. Without this split, one user could email every
-// matching subscriber and scene follower with an unmoderated title. Untrusted
+// matching subscriber and notify every scene follower with an unmoderated title. Untrusted
 // submissions keep their pre-ticket behaviour: visible on the site, notifying
 // nobody until a human approves them.
 func (s *ShowNotifyEnqueueSuite) TestSelfServeSubmissionDoesNotEnqueue() {

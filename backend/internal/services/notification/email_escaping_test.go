@@ -263,9 +263,8 @@ func TestEmailTemplatesEscapeContributorText(t *testing.T) {
 			"sceneName", "displayTitle", "date", "venueName", "artistName")
 	})
 
-	// The saved-filter and scene-follow alerts share one body, built in this
-	// package and handed to the generic transport, so the builder's output is
-	// the payload.
+	// The saved-filter alert's body is built in this package and handed to the
+	// generic transport, so the builder's output is the payload.
 	t.Run("filter match", func(t *testing.T) {
 		body, err := buildFilterEmailHTML(
 			hostile("filterName"), hostile("showTitle"), hostile("showDate"), hostile("venueText"),

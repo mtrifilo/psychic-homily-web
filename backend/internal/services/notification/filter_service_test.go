@@ -356,9 +356,8 @@ func (s *NotificationFilterSuite) createTestShow(title string, artistIDs []uint,
 	return show.ID
 }
 
-// The price line in an ALERT EMAIL, which one function feeds to three of them:
-// the filter alert, the scene-follow alert and the artist-follow alert
-// (PSY-1962).
+// The price line in an ALERT EMAIL, which one function feeds to two of them:
+// the filter alert and the artist-follow alert.
 //
 // It used to render show.Price alone with "$%.0f", so a $35/$40 show emailed
 // "$35", a door-only show emailed no price at all, and a FREE show emailed "$0".
@@ -884,11 +883,6 @@ func (s *NotificationFilterSuite) TestDailyEmailCap_InboxOnlyMatchesDoNotSpendIt
 
 	s.announce(s.createTestShow("Loud show", []uint{loud}, []uint{venueID}))
 	s.Require().Len(email.sent, 1)
-
-	// The scene sender shares the limit and must see the same room.
-	s.seedSceneFollow(userID, "")
-	s.announce(s.createTestShow("Scene only", []uint{s.createTestArtist("Neither")}, []uint{venueID}))
-	s.Assert().Len(email.sent, 2)
 }
 
 func (s *NotificationFilterSuite) TestDailyEmailCap_StopsAfterTheLimitAndAfterSwitchingOneOff() {
@@ -909,9 +903,8 @@ func (s *NotificationFilterSuite) TestDailyEmailCap_StopsAfterTheLimitAndAfterSw
 	announceMany("First", first)
 	s.Require().Len(email.sent, maxFilterEmailsPerDay)
 
-	// A sender that shares the limit is stopped too.
-	s.seedSceneFollow(userID, "")
-	s.announce(s.createTestShow("Scene over limit", []uint{s.createTestArtist("Neither")}, []uint{venueID}))
+	// Another alert shares the limit and is stopped too.
+	s.announce(s.createTestShow("Second over limit", []uint{second}, []uint{venueID}))
 	s.Require().Len(email.sent, maxFilterEmailsPerDay)
 
 	// Switching the first alert's email off frees at most one more limit's worth.
