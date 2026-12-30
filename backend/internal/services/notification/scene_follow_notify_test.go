@@ -2,6 +2,7 @@ package notification
 
 import (
 	"fmt"
+	"time"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	notificationm "psychic-homily-backend/internal/models/notification"
 	"psychic-homily-backend/internal/services/contracts"
@@ -99,6 +100,22 @@ func (s *NotificationFilterSuite) TestSceneFollow_NeverSendsEmail() {
 			s.Empty(capture.sent)
 		})
 	}
+}
+
+// A scene row written when these notices also went out by email carries that
+// channel. It still means the follower was told.
+func (s *NotificationFilterSuite) TestSceneFollow_EarlierEmailRowStillCountsAsTold() {
+	userID := s.createTestUser()
+	s.seedSceneFollow(userID, "")
+	venueID := s.createTestVenue("The Rebel Lounge")
+	showID := s.createTestShow("Told Before", nil, []uint{venueID})
+	s.Require().NoError(s.db.Create(&notificationm.NotificationLog{
+		UserID: userID, EntityType: "show", EntityID: showID,
+		Channel: notificationm.NotificationChannelEmail, SentAt: time.Now().UTC(),
+	}).Error)
+
+	s.Require().NoError(s.svc.MatchAndNotify(s.loadShow(showID)))
+	s.Equal(int64(1), s.sceneLogCount(userID, showID))
 }
 
 // A busy scene must not use up the daily allowance of a custom alert whose
