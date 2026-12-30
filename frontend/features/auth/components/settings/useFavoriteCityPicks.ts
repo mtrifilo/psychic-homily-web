@@ -80,7 +80,12 @@ export function useFavoriteCityPicks() {
     try {
       while (unsavedRef.current && unsavedRef.current !== sent) {
         // A list still waiting belongs to the account it was picked on.
-        if (readViewerId() !== viewerId) return
+        if (readViewerId() !== viewerId) {
+          setDraft(null)
+          setWasRefused(false)
+          setSaveStatus('idle')
+          return
+        }
         sent = unsavedRef.current
         await mutateAsync(sent)
       }

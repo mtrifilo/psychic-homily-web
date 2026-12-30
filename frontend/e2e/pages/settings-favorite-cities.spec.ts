@@ -72,7 +72,7 @@ test.describe('Settings: favorite cities', () => {
       .getByRole('region', { name: 'Cities starting with P' })
       .getByRole('button', { name: /^Phoenix, AZ/ })
       .click()
-    await expect(pickedCities(page).getByText('Saved')).toBeVisible()
+    await expect(pickedCities(page).getByText('Saved', { exact: true })).toBeVisible()
 
     await openCard(page)
     const remove = pickedCities(page).getByRole('button', {
@@ -80,7 +80,7 @@ test.describe('Settings: favorite cities', () => {
     })
     await expect(remove).toBeVisible()
     await remove.click()
-    await expect(pickedCities(page).getByText('Saved')).toBeVisible()
+    await expect(pickedCities(page).getByText('Saved', { exact: true })).toBeVisible()
 
     await openCard(page)
     await expect(
@@ -127,7 +127,7 @@ test.describe('Settings: favorite cities', () => {
       const rows = (await pickedCities(page).boundingBox())!.height
 
       await result.click()
-      await expect(pickedCities(page).getByText('Saved')).toBeVisible()
+      await expect(pickedCities(page).getByText('Saved', { exact: true })).toBeVisible()
 
       // Without a new row of chips the check would prove nothing.
       expect((await pickedCities(page).boundingBox())!.height).toBeGreaterThan(rows)
@@ -146,6 +146,6 @@ test.describe('Settings: favorite cities', () => {
     await expect(
       pickedCities(page).getByRole('button', { name: 'Remove Phoenix, AZ' })
     ).toBeVisible()
-    await expect(pickedCities(page).getByText('Saved')).toBeVisible()
+    await expect(pickedCities(page).getByText('Saved', { exact: true })).toBeVisible()
   })
 })
