@@ -19,8 +19,8 @@
  */
 import { cleanHtmlText, feedId, splitLocalDateTime, titleBeyondAct } from "./fields";
 import { isObject, mapFeedEvents, objectOrEmpty, parseFeedJSON } from "./json";
-import { splitBill, textBeforeSubtitle } from "./lineup";
-import { FeedError, type FeedAct, type FeedAdapter, type FeedEvent, type FeedPage, type Recipe } from "./types";
+import { titleActs } from "./lineup";
+import { FeedError, type FeedAdapter, type FeedEvent, type FeedPage, type Recipe } from "./types";
 
 const KIND = "tribe-events-rest";
 
@@ -49,9 +49,7 @@ export const tribeEventsRestAdapter: FeedAdapter = {
 
 function toEvent(raw: Record<string, unknown>): FeedEvent {
   const title = cleanHtmlText(raw.title);
-  const acts: FeedAct[] = splitBill(textBeforeSubtitle(title)).map((part) =>
-    part.role === "special_guest" ? { name: part.name, setType: "special_guest" } : { name: part.name },
-  );
+  const acts = titleActs(title);
   const start = splitLocalDateTime(raw.start_date);
 
   const event: FeedEvent = { date: start.day, acts };

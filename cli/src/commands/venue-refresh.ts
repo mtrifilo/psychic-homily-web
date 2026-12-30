@@ -1,6 +1,6 @@
 /**
- * `ph venue refresh`: read registered venues' calendars, compare them with the
- * stored shows, and write what to review. It never writes to the API: new
+ * `ph venue refresh`: read registered venues' calendars, or lists somebody made
+ * of them (--listings), compare them with the stored shows, and write what to review. It never writes to the API: new
  * shows go in a `ph batch` file, edits to stored shows in a `ph venue apply`
  * file, and everything else in the report.
  */
@@ -13,6 +13,7 @@ import { lookup } from "../lib/lookup";
 import { printable } from "../lib/radio";
 import { compareNights, type StoredShow } from "../lib/refresh/compare";
 import { noDecisions, parseDecisions, type VenueDecisions } from "../lib/refresh/decisions";
+import { parseListings, preparedList, type PreparedList } from "../lib/refresh/listings";
 import { batchItem, changesFile, groupCounts, report } from "../lib/refresh/output";
 import { planRefresh, type RefreshPlan } from "../lib/refresh/plan";
 import type { EnvironmentConfig } from "../lib/types";
@@ -22,6 +23,8 @@ import type { SourceDetail } from "./sources";
 export interface VenueRefreshOptions {
   out: string;
   decisions?: string;
+  /** A listings file: its events are compared, and no calendar is fetched. */
+  listings?: string;
 }
 
 /** The most rows GET /venues/{id}/shows returns at once. */
@@ -58,8 +61,8 @@ async function writeJSON(path: string, value: unknown): Promise<void> {
 }
 
 /** Refresh one venue and write its files. Throws, having written none of them, when any read fails or a check does. */
-async function refreshVenue(source: SourceDetail, deps: RunDeps, decisions: VenueDecisions, dir: string): Promise<RefreshPlan> {
-  const { report: check, read } = await readCheckedSource(source, deps);
+async function refreshVenue(source: SourceDetail, deps: RunDeps, decisions: VenueDecisions, dir: string, prepared?: PreparedList): Promise<RefreshPlan> {
+  const { report: check, read } = await readCheckedSource(source, deps, prepared?.events);
   if (!read || check.content_hash === null) throw new Error(check.reason ?? "the feed could not be checked");
   const { venue, zone, window, roomNames } = read;
   const stored = await storedShows(deps.client, venue.id);
@@ -71,9 +74,10 @@ async function refreshVenue(source: SourceDetail, deps: RunDeps, decisions: Venu
   const paths = outputPaths(dir, venue.id);
   await writeJSON(paths.batch, plan.newShows.map((show) => batchItem(show, venue)));
   await writeJSON(paths.changes, changesFile(plan, venue));
-  await Bun.write(paths.report, report(plan, { venue, zone, readAt: deps.now, contentHash: check.content_hash, inFeed: read.upcoming.length, dropped: check.dropped, files: paths }));
+  await Bun.write(paths.report, report(plan, { venue, zone, readAt: deps.now, contentHash: check.content_hash, prepared, inFeed: read.upcoming.length, dropped: check.dropped, files: paths }));
 
   display.header(`${printable(venue.name)} (venue ${venue.id})`);
+  if (prepared) display.info(`From a prepared list, read ${prepared.readAt.toISOString()}`);
   display.info(`${read.upcoming.length} in the feed: ${groupCounts(plan).filter(([, n]) => n > 0).map(([name, n]) => `${n} ${name}`).join(", ")}`);
   if (plan.unusedDecisions.length > 0) display.warn(`Decisions that matched nothing: ${plan.unusedDecisions.map(printable).join(", ")}`);
   if (plan.questions.length > 0) display.warn(`${plan.questions.length} need a decision and are left out of the files`);
@@ -111,6 +115,15 @@ export async function runVenueRefresh(
   const deps = makeDeps(env);
   const dir = resolve(options.out);
   await mkdir(dir, { recursive: true });
+  let prepared: Map<number, unknown> | undefined;
+  if (options.listings !== undefined) {
+    try {
+      prepared = parseListings(await Bun.file(options.listings).text());
+    } catch (err) {
+      for (const id of ids) await clearOutput(dir, id, err instanceof Error ? err.message : String(err));
+      throw err;
+    }
+  }
 
   const failures: number[] = [];
   const fail = async (id: number, err: unknown) => {
@@ -124,8 +137,8 @@ export async function runVenueRefresh(
   for (const id of ids) {
     try {
       const { run, noAdapter } = await selectSources(deps.client, { entityType: "venue", entityId: String(id) });
-      if (run.length === 0) throw new Error(`no script reads its calendar (kind: ${noAdapter[0]?.fetch_kind ?? "none"})`);
-      sources.push(run[0]);
+      if (run.length === 0 && !prepared) throw new Error(`no script reads its calendar (kind: ${noAdapter[0]?.fetch_kind ?? "none"})`);
+      sources.push(run[0] ?? noAdapter[0]);
     } catch (err) {
       await fail(id, err);
     }
@@ -134,7 +147,8 @@ export async function runVenueRefresh(
   for (const [index, source] of sources.entries()) {
     const fetchText = fetcherFor(index);
     try {
-      await refreshVenue(source, { ...deps, fetchText }, decisions.get(source.entity_id) ?? noDecisions(), dir);
+      const list = prepared && preparedList(prepared, source.entity_id, source.source_url, deps.now);
+      await refreshVenue(source, { ...deps, fetchText }, decisions.get(source.entity_id) ?? noDecisions(), dir, list);
     } catch (err) {
       await fail(source.entity_id, err);
     }

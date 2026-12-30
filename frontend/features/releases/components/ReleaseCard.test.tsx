@@ -75,6 +75,23 @@ describe('ReleaseCard', () => {
     expect(img).toHaveAttribute('src', 'https://example.com/in-rainbows.jpg')
   })
 
+  it.each(['compact', 'comfortable', 'expanded'] as const)(
+    'lazy-loads a small archive thumbnail at %s density',
+    density => {
+      const stored =
+        'https://coverartarchive.org/release-group/14c330e3-3445-42af-a0c8-3a91fae3b788/front'
+      render(
+        <ReleaseCard
+          release={makeRelease({ cover_art_url: stored })}
+          density={density}
+        />
+      )
+      const img = screen.getByAltText('In Rainbows cover art')
+      expect(img).toHaveAttribute('src', `${stored}-250`)
+      expect(img).toHaveAttribute('loading', 'lazy')
+    }
+  )
+
   it('renders the release type label, not the raw type', () => {
     render(<ReleaseCard release={makeRelease({ release_type: 'ep' })} />)
     expect(screen.getByText('EP')).toBeInTheDocument()
