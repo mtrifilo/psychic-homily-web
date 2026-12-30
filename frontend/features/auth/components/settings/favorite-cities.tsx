@@ -88,7 +88,8 @@ function SaveStatus({ status }: { status: FavoriteCitySaveStatus }) {
         </span>
       )}
       {(status === 'error' || status === 'limit') && (
-        <span className="flex items-center gap-1.5 text-destructive">
+        // The padding keeps three lines on a phone clear of the rows around it.
+        <span className="flex items-center gap-1.5 text-destructive max-md:py-1.5">
           <AlertCircle className="h-3 w-3 shrink-0" aria-hidden />
           {status === 'error'
             ? 'Failed to save. Please try again.'
