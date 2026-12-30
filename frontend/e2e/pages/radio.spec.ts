@@ -564,7 +564,19 @@ test.describe('Radio station show search', () => {
       await shows.getByRole('button', { name: 'Clear search' }).last().click()
       await expect(rows).toHaveCount(60)
       await expect(field).toBeFocused()
-      await expect(field).toBeInViewport()
+
+      // The sticky top bar covers the field: clearing brings it out again.
+      await field.fill('signal 9')
+      await expect(rows).toHaveCount(11)
+      await field.evaluate(input =>
+        window.scrollBy({ top: input.getBoundingClientRect().top - 10, behavior: 'instant' })
+      )
+      await shows.getByRole('button', { name: 'Clear search' }).last().click()
+      await expect(field).toBeFocused()
+      const bar = await page.getByRole('banner').first().boundingBox()
+      const box = await field.boundingBox()
+      expect(box!.y).toBeGreaterThanOrEqual(bar!.y + bar!.height)
+      expect(box!.y + box!.height).toBeLessThanOrEqual(height)
     })
   }
 })

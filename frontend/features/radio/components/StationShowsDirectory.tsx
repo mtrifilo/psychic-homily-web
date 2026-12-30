@@ -5,6 +5,7 @@ import { flushSync } from 'react-dom'
 import Link from 'next/link'
 import { Loader2 } from 'lucide-react'
 import { foldForSearch } from '@/lib/foldForSearch'
+import { pluralize } from '@/lib/pagedList'
 import { cn } from '@/lib/utils'
 import { BracketLink, DenseTable, SectionHeader, formatCount } from '@/components/shared'
 import { SearchField } from '@/components/shared/SearchField'
@@ -54,9 +55,7 @@ function searchSummary(term: string, shown: number, total: number): string {
   if (shown < total) {
     return `Showing ${formatCount(shown)} of ${formatCount(total)} shows that match ${quoted}`
   }
-  return total === 1
-    ? `1 show matches ${quoted}`
-    : `${formatCount(total)} shows match ${quoted}`
+  return `${pluralize(total, 'show matches', 'shows match')} ${quoted}`
 }
 
 interface StationShowsDirectoryProps {
@@ -111,32 +110,18 @@ export function StationShowsDirectory({
   // (seasonal churn, PSY-1152) — "archived" would claim these shows ended.
   const archivedCount = shows.length - activeCount
 
-  // The counts of the whole list, which a search does not change.
-  const wholeListSummary = (
-    <>
-      {opensInSteps && (
-        <>
-          <span className="max-sm:block">
-            {nextCount > 0 && `Showing ${formatCount(visible.length)} of `}
-            {formatCount(shows.length)} shows
-          </span>
-          <span className="max-sm:hidden"> · </span>
-        </>
-      )}
-      {formatCount(activeCount)} active
-      {archivedCount > 0 && ` · ${formatCount(archivedCount)} inactive`}
-    </>
-  )
-
   const changeQuery = (next: string) => {
     setQuery(next)
     setMatchLimit(ROWS_PER_STEP)
   }
 
-  // The control that clears leaves the page with the search.
+  // The control that clears leaves the page with the search, so the field takes
+  // the focus. A field under the sticky top bar counts as in view for `focus`;
+  // `scrollIntoView` heeds its scroll margin.
   const clearSearch = () => {
-    changeQuery('')
-    searchRef.current?.focus()
+    flushSync(() => changeQuery(''))
+    searchRef.current?.focus({ preventScroll: true })
+    searchRef.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
   }
 
   // Focus goes to the first new row, which appears where the control was: a
@@ -196,7 +181,7 @@ export function StationShowsDirectory({
             label="Find a show or host"
             inputRef={searchRef}
             className="mt-3 mb-1 sm:h-9 sm:w-80"
-            inputClassName="max-sm:text-base"
+            inputClassName="scroll-mt-[calc(var(--topbar-height)+1rem)] max-sm:text-base"
           />
           {/* Typing changes the rows without moving focus, so the result is
               announced; its visible copies are hidden from assistive tech. */}
@@ -246,7 +231,23 @@ export function StationShowsDirectory({
               className="font-data text-xs text-muted-foreground wrap-anywhere"
               aria-hidden={isSearching || undefined}
             >
-              {isSearching ? summary : wholeListSummary}
+              {isSearching ? (
+                summary
+              ) : (
+                <>
+                  {opensInSteps && (
+                    <>
+                      <span className="max-sm:block">
+                        {nextCount > 0 && `Showing ${formatCount(visible.length)} of `}
+                        {formatCount(shows.length)} shows
+                      </span>
+                      <span className="max-sm:hidden"> · </span>
+                    </>
+                  )}
+                  {formatCount(activeCount)} active
+                  {archivedCount > 0 && ` · ${formatCount(archivedCount)} inactive`}
+                </>
+              )}
             </p>
             {opensInSteps && (
               <div className="flex gap-5 sm:gap-2">

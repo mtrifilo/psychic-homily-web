@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, type Ref } from 'react'
+import { useRef, type RefObject } from 'react'
 import { Search, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -10,7 +10,7 @@ interface SearchFieldProps {
   /** The placeholder, and the field's accessible name. */
   label: string
   /** The input, for a caller that has to focus it. */
-  inputRef?: Ref<HTMLInputElement>
+  inputRef?: RefObject<HTMLInputElement | null>
   /** Carries the field's width and height. */
   className?: string
   inputClassName?: string
@@ -30,11 +30,11 @@ export function SearchField({
   inputClassName,
   iconClassName,
 }: SearchFieldProps) {
-  const fieldRef = useRef<HTMLDivElement>(null)
+  const ownRef = useRef<HTMLInputElement>(null)
+  const fieldRef = inputRef ?? ownRef
 
   return (
     <div
-      ref={fieldRef}
       className={cn(
         'flex h-11 items-center gap-2 rounded-md border border-border/50 bg-muted pl-3 focus-within:border-ring',
         className
@@ -44,7 +44,7 @@ export function SearchField({
       {/* 16px under a coarse pointer: iOS Safari zooms the page into a focused
           field whose text is smaller. */}
       <input
-        ref={inputRef}
+        ref={fieldRef}
         type="text"
         enterKeyHint="search"
         autoComplete="off"
@@ -65,7 +65,7 @@ export function SearchField({
           aria-label="Clear search"
           onClick={() => {
             onChange('')
-            fieldRef.current?.querySelector('input')?.focus()
+            fieldRef.current?.focus()
           }}
           className="flex h-full w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
