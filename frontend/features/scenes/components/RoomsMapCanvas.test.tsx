@@ -317,6 +317,34 @@ describe('RoomsMapCanvas', () => {
     expect(onHover).toHaveBeenLastCalledWith(null, null)
   })
 
+  it('lights the hovered room and writes the rooms again when workers restart before React commits, with the camera left alone', () => {
+    const reveal = { key: 'a', lng: 100, lat: 200, insets: { top: 0, right: 0, bottom: 0, left: 0 } }
+    render(<RoomsMapCanvas {...props({ hoveredId: 5, reveal })} />)
+    const map = theMap()
+    loadMap(map)
+    const cameraMoves = () => map.fitBounds.mock.calls.length + map.panBy.mock.calls.length
+    const movesBefore = cameraMoves()
+    map.setFeatureState.mockClear()
+    map.removeFeatureState.mockClear()
+    map.setData.mockClear()
+
+    // One act, so nothing commits between the events.
+    act(() => {
+      map.fire('webglcontextlost')
+      map.fire('webglcontextrestored')
+      map.fire('style.load')
+    })
+
+    expect(map.setFeatureState).toHaveBeenCalledExactlyOnceWith(
+      { source: SOURCE_ID, id: 5 },
+      { hover: true },
+    )
+    // The new style never had the state.
+    expect(map.removeFeatureState).not.toHaveBeenCalled()
+    expect(map.setData).toHaveBeenCalledExactlyOnceWith(FEATURES)
+    expect(cameraMoves()).toBe(movesBefore)
+  })
+
   describe('a reveal request', () => {
     const SIZE = { clientWidth: 358, clientHeight: 280 }
     const UNDER_CARD = { top: 0, right: 0, bottom: 120, left: 0 }

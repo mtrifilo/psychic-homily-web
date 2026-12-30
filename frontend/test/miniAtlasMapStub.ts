@@ -6,9 +6,9 @@ import { queryRenderedCircles, type RenderedCircle } from './renderedCircles'
  * maplibre-gl stubbed down to the seams a rooms map (RoomsMapCanvas) drives: the
  * listeners it binds (per layer or map-wide, several per event), the GeoJSON
  * source it feeds, the feature-state it sets for a hover, the camera fit, the
- * pins a click hit-tests (`rendered`), and the painter whose absence means a
- * refused WebGL2 context. WebGL is out of scope: the E2E spec is what proves
- * the canvas paints.
+ * pins a click hit-tests (`rendered`), and the constructor's throw on a refused
+ * WebGL2 context. WebGL is out of scope: the E2E spec is what proves the canvas
+ * paints.
  *
  * Use from a test file as
  * `vi.mock('maplibre-gl', async () => (await import('@/test/miniAtlasMapStub')).maplibreStubModule())`.
@@ -28,18 +28,20 @@ export interface StubMap {
   canvas: HTMLCanvasElement
   options: Record<string, unknown>
   controls: { control: unknown; position: string }[]
-  painter: unknown
   /** The marks each layer draws, top of draw first. */
   rendered: Record<string, RenderedCircle[]>
 }
 
-/** Every map constructed since the last {@link resetStubMaps}, in order. */
+/**
+ * Every map construction since the last {@link resetStubMaps}, in order,
+ * including one that threw on a refused context.
+ */
 export const stubMaps: StubMap[] = []
 
 /**
- * While `grantContext` is false, every map constructed has no painter (a
- * refused context), until {@link resetStubMaps}. Such a map's `remove()`
- * throws, as maplibre-gl's does. While `styleLoadAfterConstruction` is true,
+ * While `grantContext` is false, every map construction throws the error
+ * maplibre-gl's constructor throws on a refused context, until
+ * {@link resetStubMaps}. While `styleLoadAfterConstruction` is true,
  * every map constructed fires `style.load` in a microtask queued by its
  * constructor: sooner than maplibre-gl, which loads a style a frame after
  * construction at the earliest, and after the task that built the map.
@@ -80,16 +82,11 @@ export function maplibreStubModule() {
     removeFeatureState = vi.fn()
     fitBounds = vi.fn()
     panBy = vi.fn()
-    remove = vi.fn(() => {
-      if (!this.painter) {
-        throw new TypeError("Cannot read properties of undefined (reading 'destroy')")
-      }
-    })
+    remove = vi.fn()
     canvas = document.createElement('canvas')
     controls: { control: unknown; position: string }[] = []
     touchZoomRotate = { disableRotation: vi.fn() }
     keyboard = { disable: vi.fn() }
-    painter: unknown = stubMapOptions.grantContext ? {} : undefined
 
     on = vi.fn(
       (
@@ -114,6 +111,11 @@ export function maplibreStubModule() {
 
     constructor(public options: Record<string, unknown>) {
       stubMaps.push(this as unknown as StubMap)
+      if (!stubMapOptions.grantContext) {
+        throw Object.assign(new Error('WebGL2 is required to display this map.'), {
+          name: 'GPUInitializationError',
+        })
+      }
       if (stubMapOptions.styleLoadAfterConstruction) {
         queueMicrotask(() => this.fire('style.load'))
       }
@@ -154,5 +156,6 @@ export function maplibreStubModule() {
     AttributionControl: StubAttributionControl,
     NavigationControl: StubNavigationControl,
     setWorkerUrl: vi.fn(),
+    getVersion: () => 'stub',
   }
 }

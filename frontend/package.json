@@ -58,7 +58,7 @@
     "dompurify": "^3.4.5",
     "gray-matter": "^4.0.3",
     "lucide-react": "^0.554.0",
-    "maplibre-gl": "6.0.0",
+    "maplibre-gl": "6.23.1",
     "marked": "^18.0.2",
     "next": "^16.5.3",
     "next-mdx-remote": "^6.0.0",
@@ -78,7 +78,7 @@
   },
   "devDependencies": {
     "@lhci/cli": "^0.15.1",
-    "@maplibre/maplibre-gl-style-spec": "26.2.1",
+    "@maplibre/maplibre-gl-style-spec": "27.7.0",
     "@next/bundle-analyzer": "^16.5.3",
     "@playwright/test": "^1.58.2",
     "@tailwindcss/postcss": "^4",

@@ -42,15 +42,40 @@ export const ATLAS_CONTEXT_RESTORE_DEADLINE_MS = 3000
 export const ATLAS_FIRST_RENDER_DEADLINE_MS = 16_000
 
 /**
- * Whether MapLibre built this map without a WebGL2 context. maplibre-gl 6.0.0
- * reports a refused context as an `error` event during construction and
- * returns a map with no painter and no input handlers (`painter` is typed
- * non-optional, but it is unset on that path). Such a map never loads, and its
- * `remove()` needs the painter, so the half-built map is left alone rather
- * than removed.
+ * Whether `error` is MapLibre's report that the browser gave it no WebGL2
+ * context. Matched by name, which MapLibre sets in the class's constructor, so
+ * that this module needs MapLibre's types only.
  */
-export function atlasMapContextRefused(map: MapLibreMap): boolean {
-  return !(map as { painter?: unknown }).painter
+function isGpuInitializationError(error: unknown): boolean {
+  return (error as { name?: unknown } | null | undefined)?.name === 'GPUInitializationError'
+}
+
+/**
+ * Whether `error` is MapLibre's report that a worker script failed to load.
+ * MapLibre builds it as a plain Error, so the message is all there is to match;
+ * atlasMapHealth.test.ts pins it against the installed library.
+ */
+function isWorkerLoadError(error: unknown): boolean {
+  const message = (error as { message?: unknown } | null | undefined)?.message
+  return typeof message === 'string' && message.startsWith('Worker failed to load')
+}
+
+/**
+ * Runs `build`, which constructs one map, and returns that map. MapLibre
+ * throws from the `Map` constructor when the browser refuses it a WebGL2
+ * context, and takes what it had added to the container out again first, so
+ * there is no map to remove. That refusal is rethrown as an
+ * {@link AtlasMapUnrecoverableError} classed `context-refused`, the class the
+ * boundary around the map tags, latches and falls back on. Any other error
+ * passes through unchanged.
+ */
+export function buildAtlasMap<M>(build: () => M): M {
+  try {
+    return build()
+  } catch (error) {
+    if (isGpuInitializationError(error)) throw new AtlasMapUnrecoverableError('context-refused')
+    throw error
+  }
 }
 
 /** A Sentry tag value per failure class; a fixed vocabulary, never error text. */
@@ -156,14 +181,27 @@ function visibleTimeDeadline(ms: number, onExpire: () => void) {
  * The map surface this module reads. The events are MapLibre's own, so each
  * one arrives after MapLibre has acted on it: `webglcontextlost` after the
  * style has been saved (or not) and destroyed, `webglcontextrestored` after
- * the restore asked for a context. That event also follows a refused restore,
- * right after the error event: the refusal leaves the destroyed painter in
- * place, so MapLibre's no-painter guard before the event passes.
+ * the restore got a context. A refused restore fires the error event alone.
+ * MapLibre also fires the lost and restored pair, with no context lost, when
+ * it replaces workers the browser killed: it rebuilds the style between the
+ * two, so the rebuilt style's `style.load` follows as after a real restore.
  * `isSourceLoaded` is read only for the first-render watchdog, and only while
  * the style is live: for a source the style has not registered it fires an
  * `error` event without a source.
  */
 type HealthMap = Pick<MapLibreMap, 'on' | 'off' | 'isSourceLoaded'>
+
+/**
+ * The live style of a map, for a canvas to hold in state: a NEW object at each
+ * `style.load`, null while no style is live. A restored context or restarted
+ * workers give the same map a new style with new sources, and React can fold
+ * the null in between into no change (restarted workers lose the style and
+ * start the next in one call, a frame before its `style.load`). An effect that
+ * writes to the style keys on this object, so it runs again for every style.
+ */
+export interface LiveMapStyle {
+  readonly map: MapLibreMap
+}
 
 export interface AtlasMapHealth {
   /**
@@ -190,7 +228,7 @@ export interface AtlasMapHealth {
  *
  * Attach it in the same task that constructs the map, before the map can fire
  * `style.load`: the watch learns that the style is live only from that event.
- * MapLibre 6.0.0 fires it a frame after construction at the earliest (an
+ * MapLibre fires it a frame after construction at the earliest (an
  * inline style loads behind `browser.frameAsync`, a style URL behind its
  * fetch), so a watch attached right after `new Map()` sees every style.
  *
@@ -201,30 +239,40 @@ export interface AtlasMapHealth {
  * `firstRenderSourceId`, when given, turns on the first-render watchdog
  * described below; it names a GeoJSON source the map owns.
  *
- * MapLibre 6.0.0's behaviour this relies on:
+ * MapLibre's behaviour this relies on, for the version atlasMapHealth.test.ts
+ * pins:
  * - A lost context after the style loaded comes back with the style when the
  *   browser restores it: MapLibre sets the saved style again, which fires
  *   `style.load` a frame later. Only a restore that never arrives is a
  *   failure.
- * - A lost context while no style is loaded cannot come back: MapLibre saves
- *   only a loaded style, so a restore would leave a map with no style. That
- *   covers a loss before the first style loaded and a second loss while a
- *   restored style is still loading (classed apart for triage).
- * - `GPUInitializationError` on a constructed map can only come from a
- *   restore that got no context (construction reports it before any listener
- *   exists).
+ * - `GPUInitializationError` as an event can only come from a restore that got
+ *   no context (construction throws it, see {@link buildAtlasMap}).
  * - An error that names a source is isolated to that source; the rest of the
  *   map draws. An error without a source while no style is loaded (before the
  *   first `style.load`, or between a restore and its `style.load`) means that
- *   style never loads.
+ *   style never loads, with one exception: the report that a worker script
+ *   failed to load. That style still loads, but no source its workers parse
+ *   (vector tiles, GeoJSON) does.
  *
- * This module's own rule: while a style is live, the only `error` event that
- * gives up the map is a `GPUInitializationError`.
+ * This module's own rules:
+ * - While a style is live, the only `error` event that gives up the map is a
+ *   `GPUInitializationError`.
+ * - A context lost while no style is loaded gives up the map at once, without
+ *   waiting for a restore, although MapLibre would load that style again after
+ *   one. That covers a loss before the first style loaded and a second loss
+ *   while a restored style is still loading (classed apart for triage).
+ * - The exception is a loss whose `webglcontextrestored` fires in the same
+ *   call. MapLibre reports restarted workers that way, with the GPU context
+ *   intact, and when the restart lands on a loading style both events arrive
+ *   before that style's `style.load`. The map is recovering, so it is kept.
  *
  * Not visible to those events: an exception thrown inside MapLibre's render
  * frame (it propagates out of the animation-frame callback, not as an `error`
- * event) and a worker that never starts (MapLibre reports nothing). With
- * `firstRenderSourceId`, the first-render watchdog covers both: the map is
+ * event) and a worker that starts and never answers. A worker script that
+ * fails to load fires an `error` event without a source: before the style is
+ * live it gives up the map at once, as `worker-load-failed`, and after that
+ * the rule above ignores it. With `firstRenderSourceId`, the first-render
+ * watchdog covers what is left of all three (without it, nothing does): the map is
  * given up as `first-render-timeout` when no `render` event has found the
  * style live and that source loaded within ATLAS_FIRST_RENDER_DEADLINE_MS of
  * continuously visible time after the watch began. `render` fires at the end
@@ -249,6 +297,7 @@ export function watchAtlasMapHealth(
   let styleLive = false
   let styleEverLoaded = false
   let contextLost = false
+  let lossWithoutStyle: AtlasMapFailureClass | undefined
   let settled = false
   // Cleared by stop() and by a failure, so a settled watch reports nothing.
   let reportStyleLive = onStyleLiveChange
@@ -310,7 +359,14 @@ export function watchAtlasMapHealth(
 
   map.on('webglcontextlost', () => {
     if (!styleLive) {
-      fail(styleEverLoaded ? 'context-lost-during-restore' : 'context-lost-before-style')
+      lossWithoutStyle = styleEverLoaded
+        ? 'context-lost-during-restore'
+        : 'context-lost-before-style'
+      // Runs once MapLibre's current call has returned: a restarted worker's
+      // restored event has cleared the loss by then, a browser's has not.
+      queueMicrotask(() => {
+        if (lossWithoutStyle) fail(lossWithoutStyle)
+      })
       return
     }
     // MapLibre destroyed the style; a restore re-creates it and fires
@@ -320,19 +376,17 @@ export function watchAtlasMapHealth(
   })
 
   map.on('webglcontextrestored', () => {
+    lossWithoutStyle = undefined
     endLoss()
   })
 
   map.on('error', (event: ErrorEvent & { sourceId?: unknown }) => {
-    // Matched by name, which MapLibre sets in the class's constructor (the
-    // published type of `event.error` carries only a message).
-    const name = (event.error as { name?: unknown } | undefined)?.name
-    if (name === 'GPUInitializationError') {
+    if (isGpuInitializationError(event.error)) {
       fail('context-restore-refused')
       return
     }
     if (!styleLive && !contextLost && event.sourceId === undefined) {
-      fail('style-load-failed')
+      fail(isWorkerLoadError(event.error) ? 'worker-load-failed' : 'style-load-failed')
     }
   })
 
