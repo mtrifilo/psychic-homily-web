@@ -1740,7 +1740,7 @@ describe("planVenueAddress", () => {
 
   test("folds abbreviations and accents when comparing cities", () => {
     expect(planVenueAddress("1 Main St", { city: "St. Paul", state: "MN" }, { verified: true, address: "", city: "Saint Paul", state: "MN", exactName: true }).addressFill).toBe("1 Main St");
-    expect(planVenueAddress("1 Rue X", { city: "Montreal" }, { verified: true, address: "", city: "Montréal", state: "QC", exactName: true }).addressFill).toBe("1 Rue X");
+    expect(planVenueAddress("1 Rue X", { city: "Montreal", state: "QC" }, { verified: true, address: "", city: "Montréal", state: "QC", exactName: true }).addressFill).toBe("1 Rue X");
   });
 
   test("fills a verified venue whose address is empty", () => {

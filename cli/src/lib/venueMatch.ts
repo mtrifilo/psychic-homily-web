@@ -13,6 +13,8 @@
 import type { APIClient } from "./api";
 import { searchVenuesByName, similarityScore, type EntitySearchResult } from "./duplicates";
 import { lookup } from "./lookup";
+import { printable } from "./radio";
+import { STATES } from "./regions";
 
 export interface VenuePlace {
   city?: unknown;
@@ -71,21 +73,13 @@ const NAME_ABBREVIATIONS = new Map([
   ["hwy", "highway"], ["sq", "square"], ["theatre", "theater"], ["amphitheatre", "amphitheater"], ["bros", "brothers"],
 ]);
 
-// Codes of the countries whose venues always carry a state code. DE and NL are
-// left out because they are also how Germany and the Netherlands are stored.
-const STATE_NAMES: Record<string, string> = {
-  al: "alabama", ak: "alaska", az: "arizona", ar: "arkansas", ca: "california", co: "colorado", ct: "connecticut",
-  dc: "district of columbia", fl: "florida", ga: "georgia", hi: "hawaii", id: "idaho", il: "illinois", in: "indiana",
-  ia: "iowa", ks: "kansas", ky: "kentucky", la: "louisiana", me: "maine", md: "maryland", ma: "massachusetts",
-  mi: "michigan", mn: "minnesota", ms: "mississippi", mo: "missouri", mt: "montana", ne: "nebraska", nv: "nevada",
-  nh: "new hampshire", nj: "new jersey", nm: "new mexico", ny: "new york", nc: "north carolina", nd: "north dakota",
-  oh: "ohio", ok: "oklahoma", or: "oregon", pa: "pennsylvania", pr: "puerto rico", ri: "rhode island",
-  sc: "south carolina", sd: "south dakota", tn: "tennessee", tx: "texas", ut: "utah", vt: "vermont", va: "virginia",
-  wa: "washington", wv: "west virginia", wi: "wisconsin", wy: "wyoming",
-  ab: "alberta", bc: "british columbia", mb: "manitoba", nb: "new brunswick", ns: "nova scotia", on: "ontario",
-  pe: "prince edward island", qc: "quebec", sk: "saskatchewan",
-  nsw: "new south wales", qld: "queensland", sa: "south australia", tas: "tasmania", vic: "victoria",
-};
+/** The country a code or name of a venue's region stands for more often than for a state: Berlin's DE, Amsterdam's NL. */
+const COUNTRY_FIRST = new Set(["de", "nl"]);
+
+/** Codes and names of the states of the countries whose venues always carry one. */
+const STATE_ENTRIES = [STATES.US, STATES.CA, STATES.AU]
+  .flatMap((states) => Object.entries(states))
+  .filter(([code]) => !COUNTRY_FIRST.has(code));
 
 // The nations of the UK are one region: stored rows name Glasgow in England.
 const COUNTRY_NAMES: Record<string, string[]> = {
@@ -97,11 +91,11 @@ const COUNTRY_NAMES: Record<string, string[]> = {
 };
 
 const REGION_CODES = new Map<string, string>([
-  ...Object.entries(STATE_NAMES).map(([code, name]): [string, string] => [name, code]),
+  ...STATE_ENTRIES.map(([code, name]): [string, string] => [name.toLowerCase(), code]),
   ...Object.entries(COUNTRY_NAMES).flatMap(([code, names]) => names.map((name): [string, string] => [name, code])),
 ]);
 
-const STATE_CODES = new Set(Object.keys(STATE_NAMES));
+const STATE_CODES = new Set(STATE_ENTRIES.map(([code]) => code));
 const COUNTRY_CODES = new Set(Object.keys(COUNTRY_NAMES));
 
 function regionKey(place: VenuePlace): string {
@@ -139,9 +133,9 @@ function withoutTail(name: string[], tail: string[]): string[] | null {
 function roomWords(name: string, place: VenuePlace): string[] {
   const all = words(name);
   const city = placeKey(place.city).split(" ").filter(Boolean);
-  const state = words(place.state);
-  const inCity = state.length > 0 ? withoutTail(all, [...city, ...state.map(placeWord)]) : null;
-  return (city.length > 0 && (inCity ?? withoutTail(all, city))) || all;
+  if (city.length === 0) return all;
+  const state = words(place.state).map(placeWord);
+  return withoutTail(all, [...city, ...state]) ?? withoutTail(all, city) ?? all;
 }
 
 /** Spacing is left out of the key, so "HiFi Annex" and "Hi-Fi Annex" agree. */
@@ -155,6 +149,12 @@ export function roomKey(name: string, place: VenuePlace): string {
   return nameKey(roomWords(name, place));
 }
 
+/** Whether two venues are the same room, by the rule above. */
+export function sameRoom(a: WantedVenue, b: WantedVenue): boolean {
+  const key = roomKey(a.name, a);
+  return key !== "" && samePlace(a, b) && key === roomKey(b.name, b);
+}
+
 const plainName = (name: string): string => words(name).join(" ");
 
 /** Whether every word of the shorter name is in the longer one. */
@@ -166,8 +166,8 @@ function contains(a: string[], b: string[]): boolean {
 function whyPossible(wanted: WantedVenue, stored: EntitySearchResult): string | null {
   const place = [stored.city, stored.state].filter(Boolean).join(", ");
   if (!samePlace(wanted, stored)) {
-    const sameRoom = roomKey(wanted.name, wanted) === roomKey(stored.name, stored);
-    return sameRoom && regionKey(wanted) === regionKey(stored) ? `has this name in ${place}` : null;
+    const near = placeKey(wanted.city) === placeKey(stored.city) || regionKey(wanted) === regionKey(stored);
+    return near && roomKey(wanted.name, wanted) === roomKey(stored.name, stored) ? `has this name in ${place}` : null;
   }
   const address = nameKey(words(wanted.address));
   if (address !== "" && address === nameKey(words(stored.address))) return "is at this address";
@@ -177,12 +177,11 @@ function whyPossible(wanted: WantedVenue, stored: EntitySearchResult): string | 
 
 /** Decides among search results. The stated name itself wins over another spelling of it, then the oldest row. */
 export function matchVenue<T extends EntitySearchResult>(wanted: WantedVenue, stored: T[]): VenueMatch<T> {
-  const key = roomKey(wanted.name, wanted);
   const plain = plainName(wanted.name);
   const spelled = nameKey(words(wanted.name));
   const rank = (v: T): number => (plainName(v.name) === plain ? 0 : nameKey(words(v.name)) === spelled ? 1 : 2);
   const venue = stored
-    .filter((v) => key !== "" && samePlace(wanted, v) && roomKey(v.name, v) === key)
+    .filter((v) => sameRoom(wanted, v))
     .sort((a, b) => rank(a) - rank(b) || a.id - b.id)[0];
   if (venue) return { venue, sameName: rank(venue) === 0, possible: [] };
 
@@ -196,7 +195,7 @@ export function matchVenue<T extends EntitySearchResult>(wanted: WantedVenue, st
 /** One line per possible venue, for a preview that is about to call the venue new. */
 export function possibleVenueNotes(possible: PossibleVenue<EntitySearchResult>[]): string[] {
   return possible.map(
-    ({ venue, why }) => `"${venue.name}" (ID ${venue.id}) ${why}; if it is the same room, use that name and city`,
+    ({ venue, why }) => printable(`"${venue.name}" (ID ${venue.id}) ${why}; if it is the same room, use that name and city`),
   );
 }
 
@@ -207,12 +206,12 @@ export function possibleVenueNotes(possible: PossibleVenue<EntitySearchResult>[]
  */
 export async function findVenue(client: APIClient, wanted: WantedVenue): Promise<VenueMatch<EntitySearchResult>> {
   const short = roomWords(wanted.name, wanted).join(" ");
-  const queries = short === plainName(wanted.name) ? [wanted.name] : [wanted.name, short];
   return lookup(`venue "${wanted.name}"`, async () => {
-    const found = new Map<number, EntitySearchResult>();
-    for (const query of queries) {
-      for (const venue of await searchVenuesByName(client, query)) found.set(venue.id, venue);
-    }
-    return matchVenue(wanted, [...found.values()]);
+    const found = await searchVenuesByName(client, wanted.name);
+    const match = matchVenue(wanted, found);
+    if (match.sameName || short === plainName(wanted.name)) return match;
+    const seen = new Set(found.map((v) => v.id));
+    const more = await searchVenuesByName(client, short);
+    return matchVenue(wanted, [...found, ...more.filter((v) => !seen.has(v.id))]);
   });
 }

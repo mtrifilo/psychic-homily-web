@@ -292,8 +292,9 @@ type VenueFinder = (venue: WantedVenue) => Promise<VenueMatch<EntitySearchResult
 
 /** A festival's venue is in the festival's place, unless it states its own city. */
 function venueOf(festival: FestivalInput, venue: FestivalVenueInput): WantedVenue {
-  const { city, state, country } = venue.city ? { ...venue, country: undefined } : festival;
-  return { name: venue.name, city, state, country };
+  const { name } = venue;
+  if (venue.city) return { name, city: venue.city, state: venue.state };
+  return { name, city: festival.city, state: festival.state, country: festival.country };
 }
 
 /** Says, before anything is written, why a venue with likely matches or no city will not be linked. */

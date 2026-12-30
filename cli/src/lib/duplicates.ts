@@ -410,7 +410,8 @@ async function searchArtists(
   }));
 }
 
-async function searchVenues(
+/** Search for venues by name. Returns matching results from the API. */
+export async function searchVenuesByName(
   client: APIClient,
   name: string,
 ): Promise<EntitySearchResult[]> {
@@ -485,7 +486,7 @@ async function searchReleases(
   // dataset) instead of GET /releases (first page only) + a client-side filter.
   // The old approach silently missed any release past page 1, so re-running a
   // release batch at scale re-created existing releases as duplicates. Mirrors
-  // searchArtists/searchVenues. findBestMatch applies the fuzzy score, so no
+  // searchArtists/searchVenuesByName. findBestMatch applies the fuzzy score, so no
   // client-side pre-filter is needed.
   const result = await client.get<{
     releases: Array<{
@@ -772,14 +773,6 @@ export async function searchArtistsByName(
   name: string,
 ): Promise<EntitySearchResult[]> {
   return searchArtists(client, name);
-}
-
-/** Search for venues by name. Returns matching results from the API. */
-export async function searchVenuesByName(
-  client: APIClient,
-  name: string,
-): Promise<EntitySearchResult[]> {
-  return searchVenues(client, name);
 }
 
 // -- Show deduplication -------------------------------------------------------

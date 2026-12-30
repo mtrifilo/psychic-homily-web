@@ -1,6 +1,6 @@
 import { APIClient, APIError } from "../lib/api";
 import { lookup, lookupFailure } from "../lib/lookup";
-import { findVenue, placeKey, possibleVenueNotes, roomKey, samePlace } from "../lib/venueMatch";
+import { findVenue, placeKey, possibleVenueNotes, roomKey, samePlace, sameRoom } from "../lib/venueMatch";
 import type { EnvironmentConfig } from "../lib/types";
 import { validateShow } from "../lib/schemas";
 import { searchArtistsByName, similarityScore, checkShowDuplicate, compareFields } from "../lib/duplicates";
@@ -181,10 +181,9 @@ export function usableStreet(value: string): boolean {
  * Decides whether a batch address may fill a matched venue's address.
  *
  * Only an EMPTY address is ever filled, so a venue's stored address is never
- * replaced by an ingest. The venue match must be exact (`exactName`: a fuzzy
- * name match can be another venue), and the matched venue must be in the
- * batch venue's city (and state, when both state one), since chains share
- * names across cities. The address must read as a street line. The search API
+ * replaced by an ingest. The stored name must be the stated one (`exactName`),
+ * not another spelling of it, and the matched venue must be in the batch
+ * venue's place, since chains share names across cities. The address must read as a street line. The search API
  * withholds the address of an unverified venue, which makes "empty"
  * unknowable there, so an unverified match is never written either. Each
  * refusal comes back as a note.
@@ -197,19 +196,12 @@ export function planVenueAddress(
   const address = typeof proposed === "string" ? proposed.trim() : "";
   if (!address) return {};
   if (match.exactName !== true) {
-    return { addressNote: "address not written: the venue matched by a similar name, not the same name" };
+    return { addressNote: "address not written: the venue is stored under another spelling of its name" };
   }
   if (!usableStreet(address)) {
     return { addressNote: `address not written: "${address}" is not a street line` };
   }
-  const batchCity = placeKey(batch.city);
-  const batchState = placeKey(batch.state);
-  const matchState = placeKey(match.state);
-  if (
-    !batchCity ||
-    batchCity !== placeKey(match.city) ||
-    (batchState && matchState && batchState !== matchState)
-  ) {
+  if (!samePlace(batch, match)) {
     return {
       addressNote: `address not written: the matched venue is in ${String(match.city ?? "?")}, ${String(match.state ?? "?")}, not ${String(batch.city ?? "?")}, ${String(batch.state ?? "?")}`,
     };
@@ -776,7 +768,7 @@ async function planShow(client: APIClient, show: ShowInput): Promise<ShowPlan> {
  */
 function refuseStatelessNewVenues(plans: ShowPlan[], planned: PlannedVenue[]): void {
   const isPlanned = (venue: ResolvedVenue) =>
-    planned.some((p) => samePlace(p, venue) && roomKey(p.name, p) === roomKey(venue.name, venue));
+    planned.some((p) => sameRoom(p, venue));
   for (const plan of plans) {
     if (!plan.valid) continue;
     const errors = plan.venues.flatMap((venue, index) =>
@@ -1310,7 +1302,7 @@ function displayPreview(plans: ShowPlan[], resolvedTags?: ResolvedTag[][]): void
     for (const venue of plan.venues) {
       const tag = venue.status === "existing" ? green(`EXISTING (ID: ${venue.id})`) : yellow("NEW");
       process.stderr.write(`    ${venue.name} ${tag}\n`);
-      for (const note of venue.possible ?? []) display.warn(`    Possible twin: ${quoteLineValue(note)}`);
+      for (const note of venue.possible ?? []) display.warn(`    Possible twin: ${note}`);
     }
 
     // Tags

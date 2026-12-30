@@ -96,10 +96,12 @@ afterEach(() => {
   process.stderr.write = realWrite;
 });
 
-test("a name that carries its city is searched for without it as well", async () => {
+test("a name that carries its city is searched for without it as well, unless it is stored as stated", async () => {
   await findVenue(new APIClient(ENV), { name: "AM/FM Dallas", city: "Dallas", state: "TX" });
   await findVenue(new APIClient(ENV), { name: "AM/FM", city: "Dallas", state: "TX" });
-  expect(searched).toEqual(["AM/FM Dallas", "am fm", "AM/FM"]);
+  catalogue = [stored({ name: "Tulips Fort Worth", city: "Fort Worth", state: "TX" })];
+  await findVenue(new APIClient(ENV), { name: "Tulips Fort Worth", city: "Fort Worth", state: "TX" });
+  expect(searched).toEqual(["AM/FM Dallas", "am fm", "AM/FM", "Tulips Fort Worth"]);
 });
 
 /** What each path does with a venue: the stored id it uses, or null when it takes the venue for a new one. */
