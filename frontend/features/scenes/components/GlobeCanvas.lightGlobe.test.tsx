@@ -13,6 +13,7 @@ import {
   GLOBE_STATE_LINES_LAYER_ID,
   GLOBE_STATE_LINES_SOURCE_ID,
   NIGHT_EARTH_LAYER_ID,
+  prefetchGlobeLand,
 } from '../basemap/globeSurface'
 
 /**
@@ -60,7 +61,6 @@ vi.mock('maplibre-gl', () => {
     // An unpadded camera at rest, as the canvas reads it when the map goes.
     getPadding = () => ({ top: 0, right: 0, bottom: 0, left: 0 })
     isMoving = () => false
-    painter: object | undefined = {}
     touchZoomRotate = { disableRotation: vi.fn() }
     keyboard = { disableRotation: vi.fn() }
     canvas = document.createElement('canvas')
@@ -129,6 +129,7 @@ vi.mock('maplibre-gl', () => {
     NavigationControl: StubControl,
     Marker: StubControl,
     setWorkerUrl: vi.fn(),
+    getVersion: () => 'stub',
   }
 })
 
@@ -164,6 +165,39 @@ function constructedVisibility(map: StubMap, layer: string) {
 
 function lastVisibilitySet(map: StubMap, layer: string) {
   return map.setLayoutProperty.mock.calls.filter((c) => c[0] === layer).at(-1)?.[2]
+}
+
+/**
+ * Restarts the map's workers as MapLibre does, with the rebuilt style loaded
+ * before React commits the loss: one act, and new source objects.
+ */
+function restartWorkersBeforeCommit(map: StubMap) {
+  act(() => {
+    map.fire('webglcontextlost')
+    ;(map as unknown as { sources: Map<string, unknown> }).sources.clear()
+    map.fire('webglcontextrestored')
+    map.fire('style.load')
+  })
+}
+
+const DATA: GeoJSON.FeatureCollection = {
+  type: 'FeatureCollection',
+  features: [
+    { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [0, 0] } },
+  ],
+}
+
+/** Holds every fetch until `answer`, which gives each one DATA. */
+function holdFetches() {
+  let answer = () => {}
+  const gate = new Promise<void>((resolve) => {
+    answer = resolve
+  })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => gate.then(() => ({ ok: true, status: 200, json: () => Promise.resolve(DATA) }))),
+  )
+  return { answer: () => answer() }
 }
 
 describe('GlobeCanvas globe surface', () => {
@@ -256,6 +290,24 @@ describe('GlobeCanvas globe surface', () => {
     )
   })
 
+  it('gives the boundary data in flight across a worker restart to the new sources, once', async () => {
+    const files = holdFetches()
+    renderCanvas(true)
+    const map = theMap()
+    act(() => map.fire('style.load'))
+    act(() => map.fire('render'))
+    const lost = map.sourceSetData(GLOBE_STATE_LINES_SOURCE_ID)
+
+    restartWorkersBeforeCommit(map)
+    files.answer()
+
+    await vi.waitFor(() => {
+      expect(map.sourceSetData(GLOBE_STATE_LINES_SOURCE_ID)).toHaveBeenCalledExactlyOnceWith(DATA)
+      expect(map.sourceSetData(GLOBE_COUNTRY_LINES_SOURCE_ID)).toHaveBeenCalledExactlyOnceWith(DATA)
+    })
+    expect(lost).not.toHaveBeenCalled()
+  })
+
   it('builds a full-globe map with the boundary layers hidden and never loads them', () => {
     renderCanvas(false)
     const map = theMap()
@@ -306,5 +358,31 @@ describe('GlobeCanvas globe surface', () => {
     act(() => globe.set(false))
     expect(lastVisibilitySet(map, GLOBE_STATE_LINES_LAYER_ID)).toBe('none')
     expect(maps).toHaveLength(1)
+  })
+})
+
+// Last in the file: a prefetch lasts for the page load, which here is the file.
+describe('GlobeCanvas with the land prefetch in flight', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('gives the land to the new source when workers restart before it arrives, once', async () => {
+    maps = []
+    sessionStorage.clear()
+    const files = holdFetches()
+    prefetchGlobeLand()
+    renderCanvas(true)
+    const map = theMap()
+    act(() => map.fire('style.load'))
+    const lost = map.sourceSetData(GLOBE_LAND_SOURCE_ID)
+
+    restartWorkersBeforeCommit(map)
+    files.answer()
+
+    await vi.waitFor(() =>
+      expect(map.sourceSetData(GLOBE_LAND_SOURCE_ID)).toHaveBeenCalledExactlyOnceWith(DATA),
+    )
+    expect(lost).not.toHaveBeenCalled()
   })
 })

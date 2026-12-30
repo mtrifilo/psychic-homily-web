@@ -87,14 +87,24 @@ describe('VenueMiniAtlasPane when its map cannot draw', () => {
     expectContainedFailure(reachedRoute, 'style-load-failed')
   })
 
+  it('replaces a map whose worker fails to load before its style', async () => {
+    const { map, reachedRoute } = await renderPane()
+
+    act(() => {
+      map.fire('error', { error: new Error('Worker failed to load.') })
+    })
+
+    expectContainedFailure(reachedRoute, 'worker-load-failed')
+  })
+
   it('replaces a map that was refused a WebGL2 context', async () => {
     stubMapOptions.grantContext = false
     const { reachedRoute } = mountPaneInProbe()
 
     await screen.findByTestId('venue-mini-atlas-unavailable')
     expectContainedFailure(reachedRoute, 'context-refused')
-    // MapLibre's remove() needs the painter this map never got.
-    expect(stubMaps[0].remove).not.toHaveBeenCalled()
+    // The refused constructor is not called again on the way to the fallback.
+    expect(stubMaps).toHaveLength(1)
   })
 
   it('builds no second map after a refused context, and reports once', async () => {

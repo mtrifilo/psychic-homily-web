@@ -36,8 +36,8 @@ const stub = vi.hoisted(() => {
   const state = {
     maps: [] as InstanceType<typeof StubMap>[],
     markers: [] as StubMarker[],
-    // MapLibre 6 builds a map with no painter when WebGL2 is refused.
-    painterless: false,
+    // MapLibre's Map constructor throws when WebGL2 is refused.
+    contextRefused: false,
     // Each map fires style.load in a microtask its constructor queues: after
     // the task that built it, and sooner than MapLibre's next frame.
     styleLoadAfterConstruction: false,
@@ -52,7 +52,6 @@ const stub = vi.hoisted(() => {
     controls: { control: StubControl; position: string }[] = []
     container: HTMLElement
     canvas = document.createElement('canvas')
-    painter: object | undefined = state.painterless ? undefined : {}
     touchZoomRotate = { disableRotation: vi.fn() }
     keyboard = { disableRotation: vi.fn() }
     remove = vi.fn()
@@ -95,6 +94,11 @@ const stub = vi.hoisted(() => {
     setPaintProperty = vi.fn()
     constructor(public options: { container: HTMLElement }) {
       this.container = options.container
+      if (state.contextRefused) {
+        throw Object.assign(new Error('WebGL2 is required to display this map.'), {
+          name: 'GPUInitializationError',
+        })
+      }
       state.maps.push(this)
       if (state.styleLoadAfterConstruction) {
         queueMicrotask(() => this.fire('style.load'))
@@ -243,6 +247,7 @@ vi.mock('maplibre-gl', () => ({
   AttributionControl: stub.AttributionControl,
   NavigationControl: stub.NavigationControl,
   setWorkerUrl: vi.fn(),
+  getVersion: () => 'stub',
 }))
 vi.mock('maplibre-gl/dist/maplibre-gl.css', () => ({}))
 
@@ -894,6 +899,48 @@ describe('GlobeCanvas pulse rings', () => {
     expect(featureCounts.filter((n) => n === 1).length).toBeGreaterThanOrEqual(2)
   })
 
+  it('keeps the rings running when workers restart faster than React commits', () => {
+    matchMedia = installMatchMedia({ [REDUCED_MOTION_QUERY]: false })
+    vi.spyOn(stub.StubMap.prototype, 'getSource').mockReturnValue({ setData: vi.fn() })
+    let nextFrame: FrameRequestCallback | null = null
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((frame) => {
+      nextFrame = frame
+      return 7
+    })
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {
+      nextFrame = null
+    })
+    const runFrame = () => {
+      const frame = nextFrame
+      nextFrame = null
+      frame?.(500)
+    }
+    const { map } = renderCanvas({ scenes: [{ ...CHICAGO, shows_this_week: 2 }] })
+    runFrame()
+    expect(map.setPaintProperty).toHaveBeenCalled()
+
+    // One act, so nothing commits between the events and the frame.
+    act(() => {
+      map.fire('webglcontextlost')
+      map.fire('webglcontextrestored')
+      // As MapLibre does until the rebuilt style has loaded.
+      map.setPaintProperty.mockImplementation(() => {
+        throw new Error('Style is not done loading.')
+      })
+      runFrame()
+      map.setPaintProperty.mockReset()
+      map.fire('style.load')
+    })
+
+    runFrame()
+    expect(map.setPaintProperty).toHaveBeenCalledWith(
+      'scene-rings',
+      'circle-radius',
+      expect.any(Number),
+      { validate: false },
+    )
+  })
+
   it('starts the rings again when reduced motion is turned off', () => {
     matchMedia = installMatchMedia({ [REDUCED_MOTION_QUERY]: true })
     const setData = vi.fn()
@@ -960,15 +1007,15 @@ describe('GlobeCanvas without a WebGL2 context', () => {
   beforeEach(() => {
     stub.state.maps = []
     stub.state.markers = []
-    stub.state.painterless = true
+    stub.state.contextRefused = true
     sessionStorage.clear()
   })
   afterEach(() => {
-    stub.state.painterless = false
+    stub.state.contextRefused = false
     vi.restoreAllMocks()
   })
 
-  it('throws to its error boundary when MapLibre comes up without a painter', () => {
+  it('throws to its error boundary, classed, when MapLibre is refused a context', () => {
     const { onError } = renderInBoundary({ styleLoaded: false })
     expectFellBack(onError, 'context-refused')
   })
@@ -1071,15 +1118,19 @@ describe('GlobeCanvas failures MapLibre reports outside React', () => {
     const refused = new Error('WebGL2 is required to display this map.')
     refused.name = 'GPUInitializationError'
     act(() => map.fire('error', { error: refused }))
-    // MapLibre still fires the restored event after a refused restore.
-    act(() => map.fire('webglcontextrestored'))
     expectFellBack(onError, 'context-restore-refused')
   })
 
-  it('falls back when the context is lost before the style loads', () => {
+  it('falls back when the context is lost before the style loads', async () => {
     const { map, onError } = renderInBoundary({ styleLoaded: false })
-    act(() => map.fire('webglcontextlost'))
+    await act(async () => map.fire('webglcontextlost'))
     expectFellBack(onError, 'context-lost-before-style')
+  })
+
+  it('falls back when the worker fails to load before the style', () => {
+    const { map, onError } = renderInBoundary({ styleLoaded: false })
+    act(() => map.fire('error', { error: new Error('Worker failed to load.') }))
+    expectFellBack(onError, 'worker-load-failed')
   })
 
   it('falls back on an error event during the first render, before the style loads', () => {
@@ -1430,6 +1481,38 @@ describe('GlobeCanvas preview camera', () => {
     act(() => map.fire('webglcontextrestored'))
     act(() => map.fire('style.load'))
     expect(map.easeTo).not.toHaveBeenCalled()
+  })
+
+  it('keeps the camera, the markers and the controls when workers restart before React commits', () => {
+    const { map, rerender, props } = selectChicago()
+    // Street view of the selected city, so every kind of marker and control is up.
+    rerender(
+      <GlobeCanvas
+        {...props}
+        selected={CHICAGO}
+        scenePreviewSheetDetent="half"
+        venues={PINS}
+        venueStacks={[STACK]}
+        cityLabel="Chicago, IL"
+      />,
+    )
+    map.easeTo.mockClear()
+    map.center = ELSEWHERE
+    const markers = [...stub.state.markers]
+    const controls = [...map.controls]
+    // One act, so nothing commits between the events.
+    act(() => {
+      map.fire('webglcontextlost')
+      map.fire('webglcontextrestored')
+      map.fire('style.load')
+    })
+    runFrame()
+
+    expect(map.easeTo).not.toHaveBeenCalled()
+    expect(controls.length).toBeGreaterThan(0)
+    expect(map.controls).toEqual(controls)
+    expect(stub.state.markers.some((m) => !m.removed)).toBe(true)
+    expect(stub.state.markers).toEqual(markers)
   })
 
   /**

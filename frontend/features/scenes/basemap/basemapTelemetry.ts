@@ -19,7 +19,7 @@
  * WHAT THIS DOES AND DOES NOT CATCH
  *
  * This is an `error`-EVENT listener, so it sees exactly what MapLibre chooses
- * to fire. Verified against maplibre-gl 6.0.0:
+ * to fire, for the version maplibreErrorContract.test.ts pins:
  *
  *   CAUGHT — the TileJSON fetch failing (`/planet` 5xx, DNS failure, blocked,
  *   CORS), and any tile response whose status is not 404.
