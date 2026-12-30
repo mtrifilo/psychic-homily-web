@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"psychic-homily-backend/internal/testutil/netguard"
 )
 
 // The tests run the real scripts/merge-batch.sh and the real git against a
@@ -33,7 +35,7 @@ func TestMain(m *testing.M) {
 	case "lockf":
 		os.Exit(fakeLockf(os.Args[1:]))
 	}
-	os.Exit(m.Run())
+	os.Exit(netguard.RefuseNonLoopbackNetwork(m))
 }
 
 const fakeOwner = "example"
@@ -117,7 +119,13 @@ func withHub(change func(h *fakeHub) error) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(result, os.WriteFile(hubPath(), raw, 0o600))
+	// The queue kills what hangs, and that can be this process. A rename leaves
+	// the old file or the new one, never half of it.
+	next := hubPath() + ".next"
+	if err := os.WriteFile(next, raw, 0o600); err != nil {
+		return err
+	}
+	return errors.Join(result, os.Rename(next, hubPath()))
 }
 
 func fakeLockf(args []string) int {
