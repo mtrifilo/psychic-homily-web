@@ -36,6 +36,7 @@ import {
 import {
   LABEL_ALERT_ACTIVE_LABEL,
   LABEL_ALERT_LABEL,
+  LABEL_ALERT_NOUN,
   basedInName,
   missingFactsSentence,
   missingLabelFacts,
@@ -287,10 +288,12 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
                   variant="bracket"
                   bracketLabel={LABEL_ALERT_LABEL}
                   bracketActiveLabel={LABEL_ALERT_ACTIVE_LABEL}
+                  noun={LABEL_ALERT_NOUN}
                 />
                 <FollowButton
                   entityType="labels"
                   entityId={label.id}
+                  entityName={label.name}
                   variant="bracket"
                 />
                 <AddToCollectionButton

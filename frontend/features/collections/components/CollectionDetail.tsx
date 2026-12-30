@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useCallback } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import {
@@ -100,6 +100,7 @@ import { formatRelativeTime } from '@/lib/formatRelativeTime'
 import { CommentThread } from '@/features/comments'
 import { discussionsEnabled } from '@/lib/featureSwitches'
 import { EntityTagList } from '@/features/tags'
+import { GatedActionNote } from '@/components/shared/GatedActionNote'
 import { ReportEntityDialog } from '@/features/contributions'
 
 interface CollectionDetailProps {
@@ -159,13 +160,29 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
   // sits after. The optional read is what makes that placement legal rather
   // than merely safe: the closure is built on every render, including the ones
   // that return before `collection` exists.
-  const { onClick: handleToggleLike } = useAuthGatedAction('like', () => {
-    if (collection?.user_likes_this) {
-      unlikeMutation.mutate({ slug })
-    } else {
-      likeMutation.mutate({ slug })
+  const likeButtonRef = useRef<HTMLButtonElement>(null)
+  const { onClick: handleToggleLike, note: likeNote } = useAuthGatedAction(
+    'like',
+    () => {
+      if (collection?.user_likes_this) {
+        unlikeMutation.mutate({ slug })
+      } else {
+        likeMutation.mutate({ slug })
+      }
+    },
+    {
+      target: { entityType: 'collection', entityId: slug },
+      isReady: collection !== undefined && !likeMutation.isPending,
+      isDone: collection?.user_likes_this ?? false,
+      // Reset on a refusal: the note reports it, so the banner must not.
+      run: () =>
+        likeMutation.mutateAsync({ slug }).catch(error => {
+          likeMutation.reset()
+          throw error
+        }),
+      anchorRef: likeButtonRef,
     }
-  })
+  )
 
   const [isEditing, setIsEditing] = useState(false)
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
@@ -489,6 +506,7 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
                   after signing in). Aggregate count only — privacy
                   decision: no list of likers exposed. */}
               <Button
+                ref={likeButtonRef}
                 variant="outline"
                 size="sm"
                 onClick={handleToggleLike}
@@ -517,6 +535,12 @@ export function CollectionDetail({ slug }: CollectionDetailProps) {
                 />
                 {collection.like_count}
               </Button>
+              <GatedActionNote
+                note={likeNote}
+                anchorRef={likeButtonRef}
+                done={`Liked ${collection.title}.`}
+                failed={`Couldn't like ${collection.title}.`}
+              />
 
               {canSubscribe && (
                 <Button

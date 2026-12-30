@@ -18,6 +18,7 @@ import { useAutoDismissBanner } from '@/lib/hooks/common'
 import { useAuthGatedAction } from '@/lib/hooks/common/useAuthGatedAction'
 import { useShouldOpenFirstSaveHint } from '@/features/shows/hooks/useFirstSaveHint'
 import { FirstSaveHint } from './FirstSaveHint'
+import { GatedActionNote, SavedToLibrary } from './GatedActionNote'
 
 // Loaded when the one-time hint opens, so it is usually ready by the time the
 // hint's link is chosen; every list row renders a SaveButton, and none pays
@@ -67,6 +68,12 @@ interface SaveButtonProps {
    */
   unsaveSync?: UnsaveSyncMode
   /**
+   * Where a signed-out viewer who presses this comes back to, when it is not
+   * the page they are on: a page that renders this show's Save as well. See
+   * `GatedReplay.returnPath`.
+   */
+  returnPath?: string
+  /**
    * The filled heart's colour. `red` everywhere unless a surface's own design
    * says otherwise; the shared show row passes `primary`.
    */
@@ -96,6 +103,7 @@ export function SaveButton({
   hintAlign = 'end',
   unsaveSync = 'invalidate',
   savedTone = 'red',
+  returnPath,
 }: SaveButtonProps) {
   const { isAuthenticated, authStatus, user } = useAuthContext()
   const shouldOpenFirstSaveHint = useShouldOpenFirstSaveHint()
@@ -162,38 +170,67 @@ export function SaveButton({
     clear: clearSaveError,
   } = useAutoDismissBanner<true>(ERROR_DISMISS_MS)
 
-  // Rendered for anonymous visitors so the public save count stays visible,
-  // which is why the hook's anonymous branch is reachable here at all.
-  const { onClick: handleClick } = useAuthGatedAction('save', async () => {
-    if (isDisabled) return
-
-    const click = ++latestClick.current
-    const isSaving = !isSaved
-    if (!isSaving) setIsHintOpen(false)
-    try {
-      clearSaveError()
-      await toggle()
-    } catch {
-      showSaveError(true)
-      return
-    }
-    if (!isSaving) return
-
-    // The hint is an extra, never part of the save: a failed check shows
-    // nothing and must not read as a failed save.
+  // Opens the first-save hint when the save `click` made calls for it, and
+  // says whether it did. The hint is an extra, never part of the save: a
+  // failed check shows nothing and must not read as a failed save.
+  const openFirstSaveHintIfDue = async (click: number): Promise<boolean> => {
     try {
       const isStillCurrent = () => click === latestClick.current
-      if (await shouldOpenFirstSaveHint(isStillCurrent)) {
-        setIsHintOpen(true)
-        preloadSavedShowsCalendarPanel()
+      if (!(await shouldOpenFirstSaveHint(isStillCurrent))) return false
+    } catch {
+      return false
+    }
+    setIsHintOpen(true)
+    preloadSavedShowsCalendarPanel()
+    return true
+  }
+
+  // Rendered for anonymous visitors so the public save count stays visible,
+  // which is why the hook's anonymous branch is reachable here at all.
+  const { onClick: handleClick, note } = useAuthGatedAction(
+    'save',
+    async () => {
+      if (isDisabled) return
+
+      const click = ++latestClick.current
+      const isSaving = !isSaved
+      if (!isSaving) setIsHintOpen(false)
+      try {
+        clearSaveError()
+        await toggle()
+      } catch {
+        showSaveError(true)
+        return
       }
-    } catch {}
-  })
+      if (isSaving) await openFirstSaveHintIfDue(click)
+    },
+    {
+      target: { entityType: 'show', entityId: showId },
+      isReady: data !== undefined && !isDisabled,
+      isDone: isSaved,
+      // `toggle` can only save here: `run` is never called while `isDone`,
+      // which is the same `isSaved` this `toggle` was built from.
+      run: async () => {
+        const click = ++latestClick.current
+        await toggle()
+        return (await openFirstSaveHintIfDue(click)) ? 'shown' : 'done'
+      },
+      anchorRef: wrapperRef,
+      returnPath,
+    }
+  )
 
   // Gated on `isSaved` as well: the hint opens with "Saved.", which stops
   // being true the moment the show is unsaved.
-  const firstSaveFollowUps = (
+  const saveFollowUps = (
     <>
+      <GatedActionNote
+        note={note}
+        anchorRef={wrapperRef}
+        align={hintAlign}
+        done={<SavedToLibrary />}
+        failed="Couldn't save this show."
+      />
       {isHintOpen && isSaved ? (
         <FirstSaveHint
           anchorRef={wrapperRef}
@@ -251,7 +288,7 @@ export function SaveButton({
             Failed to {isSaved ? 'remove' : 'save'} show
           </div>
         ) : null}
-        {firstSaveFollowUps}
+        {saveFollowUps}
       </div>
     )
   }
@@ -311,7 +348,7 @@ export function SaveButton({
           Failed to {isSaved ? 'remove' : 'save'} show
         </div>
       )}
-      {firstSaveFollowUps}
+      {saveFollowUps}
     </div>
   )
 }

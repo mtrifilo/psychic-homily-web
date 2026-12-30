@@ -25,8 +25,16 @@ vi.mock('@/lib/context/AuthContext', () => ({
   }),
 }))
 vi.mock('./ShowCard', () => ({
-  ShowCard: ({ show }: { show: { id: number; title: string } }) => (
-    <div data-testid="show-card">{show.title}</div>
+  ShowCard: ({
+    show,
+    saveReturnPath,
+  }: {
+    show: { id: number; title: string }
+    saveReturnPath?: string
+  }) => (
+    <div data-testid="show-card" data-return-path={saveReturnPath}>
+      {show.title}
+    </div>
   ),
 }))
 vi.mock('./ShowRow', () => ({
@@ -44,10 +52,12 @@ vi.mock('./ShowRow', () => ({
   ),
   ShowRowSaveButton: ({
     saveData,
+    returnPath,
   }: {
     saveData?: { is_saved: boolean } | 'pending'
+    returnPath?: string
   }) => (
-    <span data-testid="row-heart">
+    <span data-testid="row-heart" data-return-path={returnPath}>
       {saveData === 'pending' ? 'pending' : String(saveData?.is_saved)}
     </span>
   ),
@@ -120,6 +130,23 @@ describe('HomeShowListView', () => {
       'true',
       'false',
     ])
+  })
+
+  it.each([
+    ['cards', 'show-card'],
+    ['rows', 'row-heart'],
+  ] as const)('sends a signed-out Save in %s to the show\'s own page', (layout, testId) => {
+    mockUseUpcomingShows.mockReturnValue({
+      data: { shows: [{ ...shows[0], slug: 'saved-one' }, shows[1]] },
+      isLoading: false,
+      isFetching: false,
+      error: null,
+    })
+    render(<HomeShowListView selection={selection} layout={layout} />)
+
+    expect(
+      screen.getAllByTestId(testId).map(el => el.dataset.returnPath)
+    ).toEqual(['/shows/saved-one', '/shows/2'])
   })
 
   it('keeps the filter bar at every width unless the caller owns a phone control', () => {

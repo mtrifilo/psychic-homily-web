@@ -1,9 +1,10 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { AlertCircle, Bell, BellRing, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { BracketLink } from '@/components/shared/BracketLink'
+import { GatedActionNote } from '@/components/shared/GatedActionNote'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { useAuthGatedAction } from '@/lib/hooks/common/useAuthGatedAction'
 import {
@@ -33,6 +34,11 @@ interface NotifyMeButtonProps {
   bracketLabel?: string
   /** The bracket variant's words once the alert is set; pairs with `bracketLabel`. */
   bracketActiveLabel?: string
+  /**
+   * What the control's words call the thing it turns on, for the note that
+   * reports a refusal; pairs with `bracketActiveLabel`.
+   */
+  noun?: string
 }
 
 const entityLabels: Record<NotifyEntityType, string> = {
@@ -50,6 +56,7 @@ export function NotifyMeButton({
   variant = 'button',
   bracketLabel = 'Notify me',
   bracketActiveLabel = 'Notifications on',
+  noun = 'notifications',
 }: NotifyMeButtonProps) {
   const { isAuthenticated, authStatus } = useAuthContext()
   const [isHovering, setIsHovering] = useState(false)
@@ -57,8 +64,12 @@ export function NotifyMeButton({
   // No fetch-side guard is needed here: `useNotificationFilters` enables on
   // `isAuthenticated`, which is true only for a SETTLED authenticated viewer,
   // so neither an anonymous viewer nor the unsettled window issues a request.
-  const { data: matchingFilter, hasFilter, isLoading: checkLoading } =
-    useNotificationFilterCheck(entityType, entityId)
+  const {
+    data: matchingFilter,
+    hasFilter,
+    isLoading: checkLoading,
+    isSuccess: filtersKnown,
+  } = useNotificationFilterCheck(entityType, entityId)
 
   const quickCreate = useQuickCreateFilter()
   const deleteFilter = useDeleteFilter()
@@ -68,15 +79,40 @@ export function NotifyMeButton({
 
   // Both renders below route through this one handler, so the sign-in
   // affordance and the toggle cannot drift into two destinations.
-  const { onClick: handleClick } = useAuthGatedAction('notify', () => {
-    if (isMutating) return
+  const controlRef = useRef<HTMLButtonElement>(null)
+  const { onClick: handleClick, note } = useAuthGatedAction(
+    'notify',
+    () => {
+      if (isMutating) return
 
-    if (hasFilter && matchingFilter) {
-      deleteFilter.mutate(matchingFilter.id)
-    } else {
-      quickCreate.mutate({ entityType, entityId })
+      if (hasFilter && matchingFilter) {
+        deleteFilter.mutate(matchingFilter.id)
+      } else {
+        quickCreate.mutate({ entityType, entityId })
+      }
+    },
+    {
+      target: { entityType, entityId },
+      isReady: isAuthenticated && filtersKnown && !isMutating,
+      isDone: hasFilter,
+      // Reset on a refusal: the note reports it, so the inline error must not.
+      run: () =>
+        quickCreate.mutateAsync({ entityType, entityId }).catch(error => {
+          quickCreate.reset()
+          throw error
+        }),
+      anchorRef: controlRef,
     }
-  })
+  )
+  // `position: fixed`, so it takes no room in the row it renders in.
+  const notifyNote = (
+    <GatedActionNote
+      note={note}
+      anchorRef={controlRef}
+      done={`${bracketActiveLabel} for ${entityName}.`}
+      failed={`Couldn't turn on ${noun} for ${entityName}.`}
+    />
+  )
 
   // Bracket variant — dense header linkbox. handleClick already handles the
   // unauthenticated → /auth redirect, so a single BracketLink covers all states.
@@ -88,12 +124,16 @@ export function NotifyMeButton({
       return <BracketLink label={bracketLabel} disabled />
     }
     return (
-      <BracketLink
-        label={hasFilter ? bracketActiveLabel : bracketLabel}
-        active={hasFilter}
-        onClick={handleClick}
-        disabled={isMutating}
-      />
+      <>
+        <BracketLink
+          ref={controlRef}
+          label={hasFilter ? bracketActiveLabel : bracketLabel}
+          active={hasFilter}
+          onClick={handleClick}
+          disabled={isMutating}
+        />
+        {notifyNote}
+      </>
     )
   }
 
@@ -159,6 +199,7 @@ export function NotifyMeButton({
     return (
       <div className="inline-flex flex-col items-start gap-1">
         <Button
+          ref={controlRef}
           variant={hasFilter ? 'secondary' : 'ghost'}
           size="sm"
           onClick={handleClick}
@@ -190,6 +231,7 @@ export function NotifyMeButton({
             {errorMessage}
           </span>
         )}
+        {notifyNote}
       </div>
     )
   }
@@ -197,6 +239,7 @@ export function NotifyMeButton({
   return (
     <div className="inline-flex flex-col items-start gap-1">
       <Button
+        ref={controlRef}
         variant={hasFilter ? (showRemove ? 'destructive' : 'secondary') : 'outline'}
         size="sm"
         onClick={handleClick}
@@ -226,6 +269,7 @@ export function NotifyMeButton({
           {errorMessage}
         </span>
       )}
+      {notifyNote}
     </div>
   )
 }

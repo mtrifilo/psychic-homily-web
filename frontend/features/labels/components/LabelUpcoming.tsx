@@ -26,6 +26,7 @@ import {
 import {
   LABEL_ALERT_ACTIVE_LABEL,
   LABEL_ALERT_LABEL,
+  LABEL_ALERT_NOUN,
   LABEL_SUMMARY_ROWS,
   LABEL_UPCOMING_PHONE_ROWS,
   NO_NEAR_CITIES,
@@ -246,6 +247,7 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
       variant="bracket"
       bracketLabel={LABEL_ALERT_LABEL}
       bracketActiveLabel={LABEL_ALERT_ACTIVE_LABEL}
+      noun={LABEL_ALERT_NOUN}
     />
   )
 

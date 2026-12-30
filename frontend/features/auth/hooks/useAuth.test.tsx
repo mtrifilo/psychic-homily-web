@@ -2,6 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
 import { createWrapper, createWrapperWithClient, createTestQueryClient } from '@/test/utils'
 import { ApiError, AuthErrorCode, AuthError } from '@/lib/errors'
+import {
+  followPendingAction,
+  hasPendingAction,
+  recordPendingAction,
+} from '@/lib/hooks/common/pendingGatedAction'
 import { queryKeys } from '@/lib/queryClient'
 import { SESSION_CHANGE_MUTATION_KEY } from './useAuth'
 import {
@@ -564,6 +569,31 @@ describe('useAuth hooks', () => {
           credentials: 'include',
         })
       )
+    })
+
+    // Pressed before this session, so the next account to sign in on this tab
+    // must not have it done for them.
+    it('forgets an action still waiting to be finished', async () => {
+      const action = {
+        verb: 'save',
+        entityType: 'show',
+        entityId: 7,
+        path: '/shows/quiet-meridian',
+      } as const
+      recordPendingAction(action, action.path)
+      followPendingAction('/auth', 'anonymous')
+      expect(hasPendingAction(action)).toBe(true)
+      mockApiRequest.mockResolvedValueOnce({ success: true, message: '' })
+      const { result } = renderHook(() => useLogout(), {
+        wrapper: createWrapper(),
+      })
+
+      await act(async () => {
+        result.current.mutate()
+      })
+      await waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+      expect(hasPendingAction(action)).toBe(false)
     })
 
     it('clears query cache on success', async () => {
