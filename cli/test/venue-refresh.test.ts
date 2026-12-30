@@ -756,6 +756,7 @@ describe("ph venue refresh --listings", () => {
     ["an unknown key beside the events", list([good], { venue: "The Hall" }), 'venue 7: "venue" is not one of'],
     ["events that are no list", list({}), "venue 7: events must be a list"],
     ["a read time with no zone", list([good], { read_at: "2026-12-26T09:30:00" }), "venue 7: read_at must be an ISO time"],
+    ["a read time on a day that does not exist", list([good], { read_at: "2026-02-30T10:00:00Z" }), "venue 7: read_at must be an ISO time"],
     ["a read time still to come", list([good], { read_at: "2026-12-27T09:30:00Z" }), "venue 7: read_at is in the future"],
     ["no source address", list([good], { source_url: undefined }), "venue 7: source_url must be"],
     ["another site's list", list([good], { source_url: "https://other.example/calendar" }), "source_url is on other.example, but the venue is registered on hall.example"],
@@ -776,6 +777,13 @@ describe("ph venue refresh --listings", () => {
     expect((await run({ "7": list([good], { source_url: "https://www.hall.example/shows" }) })).batch).toHaveLength(1);
   });
 
+  test("a venue registered without an address stops and says what to do", async () => {
+    unread();
+    server.source.source_url = null;
+    expect((await run({ "7": list([good]) })).report).toContain("register its calendar's address");
+    expect(process.exitCode).toBe(1);
+  });
+
   test("a venue missing from the file, or not registered, stops alone", async () => {
     unread();
     server.act(1, "Moon");
@@ -787,14 +795,19 @@ describe("ph venue refresh --listings", () => {
     expect(process.exitCode).toBe(1);
   });
 
-  test("a file that is not JSON, or not keyed by venue id, is refused whole", () => {
+  test("a file that is not JSON, or not keyed by venue id, is refused whole and leaves nothing to apply", async () => {
+    unread();
+    server.act(1, "Moon");
+    expect((await run({ "7": list([good]) })).batch).toHaveLength(1);
+    await expect(run({ "7": list([good]), "The Hall": {} })).rejects.toThrow('"The Hall" is not a venue id');
+    expect(await Bun.file(join(dir, "7.batch.json")).json()).toEqual([]);
+    expect(await Bun.file(join(dir, "7.report.md")).text()).toContain("The refresh stopped");
     expect(() => parseListings("{")).toThrow("the listings file is not JSON");
-    expect(() => parseListings('{"The Hall": {}}')).toThrow('"The Hall" is not a venue id');
   });
 
   test("text is cleaned and a clock is written the one way, as a reader does", () => {
-    const events = [{ date: "2027-01-10", acts: [{ name: " Moon\u00a0 &amp; Jos&eacute;\n" }], doorsAt: "19:00", musicAt: "8:00pm" }];
-    expect(preparedList(new Map([[7, list(events)]]), 7, PAGE, new Date(READ_AT)).events).toEqual([{ date: "2027-01-10", acts: [{ name: "Moon & José" }], doorsAt: "7:00 PM", musicAt: "8:00 PM" }]);
+    const events = [{ date: "2027-01-10", acts: [{ name: " Moon\u00a0 &amp; Jos&eacute;\n" }], doorsAt: "19:00", musicAt: "8:00pm", ticketUrl: "https://tix.example/1?a=1&amp;b=2" }];
+    expect(preparedList(new Map([[7, list(events)]]), 7, PAGE, new Date(READ_AT)).events).toEqual([{ date: "2027-01-10", acts: [{ name: "Moon & José" }], doorsAt: "7:00 PM", musicAt: "8:00 PM", ticketUrl: "https://tix.example/1?a=1&b=2" }]);
   });
 
   test("without --listings a venue with no reader still stops", async () => {

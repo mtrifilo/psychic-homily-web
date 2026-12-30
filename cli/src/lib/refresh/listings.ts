@@ -14,7 +14,7 @@
  * reader would have cleaned or refused has been checked yet, so everything is
  * checked here, and a value that does not read is refused, never dropped.
  */
-import { cleanHtmlText, httpUrl, twelveHourClock } from "../feeds/fields";
+import { cleanHtmlText, decodeEntities, httpUrl, twelveHourClock } from "../feeds/fields";
 import type { FeedAct, FeedEvent } from "../feeds/types";
 import { MAX_SHOW_PRICE, MIN_SHOW_PRICE } from "../schemas";
 import { parseClockTime, readEventDate } from "../showTimes";
@@ -56,7 +56,7 @@ function date(value: unknown): string | null {
 }
 
 function link(value: unknown): string {
-  const url = httpUrl(value);
+  const url = typeof value === "string" ? httpUrl(decodeEntities(value)) : undefined;
   if (url === undefined) throw new Error("must be an http or https address");
   return url;
 }
@@ -146,11 +146,13 @@ export function preparedList(venues: Map<number, unknown>, venueId: number, regi
   const sourceUrl = httpUrl(entry.source_url);
   if (sourceUrl === undefined) throw new Error(`${where}: source_url must be an http or https address`);
   const registered = siteHost(registeredUrl);
-  if (registered === undefined) throw new Error(`${where} has no registered address to compare source_url with`);
+  if (registered === undefined) throw new Error(`${where} is registered without an http or https address to compare source_url with: register its calendar's address`);
   if (siteHost(sourceUrl) !== registered) {
     throw new Error(`${where}: source_url is on ${siteHost(sourceUrl)}, but the venue is registered on ${registered}: is it this venue's list?`);
   }
-  if (readEventDate(entry.read_at, "UTC")?.kind !== "instant") throw new Error(`${where}: read_at must be an ISO time with its zone, such as 2026-12-30T18:00:00Z`);
+  // An instant on a day that does not exist reads as a later one, so its day is read on its own too.
+  const day = typeof entry.read_at === "string" ? entry.read_at.slice(0, 10) : undefined;
+  if (readEventDate(entry.read_at, "UTC")?.kind !== "instant" || readEventDate(day, "UTC")?.kind !== "day") throw new Error(`${where}: read_at must be an ISO time with its zone, such as 2026-12-30T18:00:00Z`);
   const readAt = new Date(entry.read_at as string);
   if (readAt > now) throw new Error(`${where}: read_at is in the future`);
   if (!Array.isArray(entry.events)) throw new Error(`${where}: events must be a list`);

@@ -112,10 +112,18 @@ export async function runVenueRefresh(
   if (badId !== undefined) throw new Error(`"${badId}" is not a venue id`);
   const ids = [...new Set(venueIds.map(Number))];
   const decisions = options.decisions === undefined ? new Map<number, VenueDecisions>() : parseDecisions(await Bun.file(options.decisions).text());
-  const prepared = options.listings === undefined ? undefined : parseListings(await Bun.file(options.listings).text());
   const deps = makeDeps(env);
   const dir = resolve(options.out);
   await mkdir(dir, { recursive: true });
+  let prepared: Map<number, unknown> | undefined;
+  if (options.listings !== undefined) {
+    try {
+      prepared = parseListings(await Bun.file(options.listings).text());
+    } catch (err) {
+      for (const id of ids) await clearOutput(dir, id, err instanceof Error ? err.message : String(err));
+      throw err;
+    }
+  }
 
   const failures: number[] = [];
   const fail = async (id: number, err: unknown) => {

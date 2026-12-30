@@ -7,7 +7,7 @@ Keep a venue's whole calendar current (re-run every few weeks).
 ## Invoking
 
 - **Add venue:** `/ingest <env> — add a new venue from its events page: <URL>. Extract all upcoming months, music only, dry-run + both QA scans, pause for OK, write, registry page, register source.`
-- **Refresh:** `/ingest <env> — refresh <venue name>'s listings using its registry page.` If its registered kind has an adapter, use `ph venue refresh` ([catalog-refresh.md](catalog-refresh.md#refresh-with-ph-venue-refresh)) instead of the workflow below. If it has none, read the calendar as below, then compare it with [a prepared list](catalog-refresh.md#refresh-from-a-prepared-list) instead of writing the batch by hand.
+- **Refresh:** `/ingest <env> — refresh <venue name>'s listings using its registry page.` If its registered kind has an adapter, use `ph venue refresh` ([catalog-refresh.md](catalog-refresh.md#refresh-with-ph-venue-refresh)) instead of the workflow below. If it has none, read the calendar by steps 1 to 4 below, then compare it with [a prepared list](catalog-refresh.md#refresh-from-a-prepared-list) instead of steps 5 to 7. Leave none of the excluded kinds of event out of that list: the refresh asks about them.
 
 Always dry-run + two QA scans + explicit OK before `--confirm`. Only when the owner explicitly says to auto-confirm may `--confirm` follow without a pause, and only after the dry run and both QA scans were checked.
 
