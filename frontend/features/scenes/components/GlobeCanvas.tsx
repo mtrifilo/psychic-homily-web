@@ -60,7 +60,7 @@ import {
 import { readAtlasCamera, saveAtlasCamera } from './atlasCamera'
 import { circleMarkAt } from './mapTapTarget'
 import { AtlasMapUnrecoverableError } from '../atlasViewport'
-import { buildAtlasMap, watchAtlasMapHealth } from './atlasMapHealth'
+import { type AtlasMapHealth, buildAtlasMap, watchAtlasMapHealth } from './atlasMapHealth'
 import {
   ATLAS_TOP_CREDIT_OFFSET_PX,
   CITY_VIEW_MIN_ZOOM,
@@ -416,6 +416,8 @@ function GlobeMap({
   // the re-created style after a restored WebGL context. Null while the
   // context is lost.
   const [mapReady, setMapReady] = useState<maplibregl.Map | null>(null)
+  // The current map's health watch, for code that runs between commits.
+  const healthRef = useRef<AtlasMapHealth | null>(null)
   // The same map once its first full render is in: style and every visible
   // source loaded. The light globe's overlays wait for it, so their downloads
   // never hold up that first frame. It stays set through a lost context, so an
@@ -839,7 +841,12 @@ function GlobeMap({
     // settles afterwards.
     // validate:false — these are trusted constants; skip per-frame style
     // validation on the animation hot path.
+    // A frame can run between a lost style and the commit that ends this loop,
+    // when a write would throw and stop it for good. It skips the writes and
+    // keeps going, since that commit may never come (see the health watch).
     let raf = requestAnimationFrame(function tick(now: number) {
+      raf = requestAnimationFrame(tick)
+      if (!healthRef.current?.styleLive()) return
       const t = (now % RING_PERIOD_MS) / RING_PERIOD_MS
       mapReady.setPaintProperty(
         'scene-rings',
@@ -853,7 +860,6 @@ function GlobeMap({
         RING_MAX_OPACITY * (1 - t),
         { validate: false },
       )
-      raf = requestAnimationFrame(tick)
     })
     return () => {
       cancelAnimationFrame(raf)
@@ -1275,11 +1281,13 @@ function GlobeMap({
     // until the style MapLibre re-creates on restore has loaded every checked
     // write throws; reads such as getSource answer undefined. Clearing
     // mapReady pauses every effect that writes to the style; the restored
-    // style sets it again, and they write the current data to it. The null is
-    // load-bearing: mapReady holds the same map object before and after, so
-    // only the committed null in between (the loss and the restored style.load
-    // are separate events, a frame or more apart) makes those effects run
-    // again.
+    // style sets it again, and they write the current data to it. mapReady
+    // holds the same map object before and after, so those effects run again
+    // only if the null in between is committed. A lost context leaves React
+    // time for that. Restarted workers may not: their style.load comes on the
+    // next frame, and React can fold both updates into no change. MapLibre
+    // then rebuilds the style with its sources' data, layers and images, so
+    // only feature state is lost, and the ring loop runs on.
     // The scenes source is the first-render watchdog's: a map that renders no
     // frame once that source has loaded is given up.
     const health = watchAtlasMapHealth(
@@ -1291,6 +1299,7 @@ function GlobeMap({
       },
       'scenes',
     )
+    healthRef.current = health
 
     // See the constructor options: bearing/pitch must stay locked at 0 on
     // every input path (the saved camera persists only center/zoom).
@@ -1731,6 +1740,7 @@ function GlobeMap({
       setMapLoaded((prev) => (prev === map ? null : prev))
       cancelAnimationFrame(paddingFrame)
       health.stop()
+      healthRef.current = null
       map.remove()
     }
     // pov is resolved once before this canvas mounts, flyToRef is a stable

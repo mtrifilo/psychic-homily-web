@@ -899,6 +899,48 @@ describe('GlobeCanvas pulse rings', () => {
     expect(featureCounts.filter((n) => n === 1).length).toBeGreaterThanOrEqual(2)
   })
 
+  it('keeps the rings running when workers restart faster than React commits', () => {
+    matchMedia = installMatchMedia({ [REDUCED_MOTION_QUERY]: false })
+    vi.spyOn(stub.StubMap.prototype, 'getSource').mockReturnValue({ setData: vi.fn() })
+    let nextFrame: FrameRequestCallback | null = null
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((frame) => {
+      nextFrame = frame
+      return 7
+    })
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {
+      nextFrame = null
+    })
+    const runFrame = () => {
+      const frame = nextFrame
+      nextFrame = null
+      frame?.(500)
+    }
+    const { map } = renderCanvas({ scenes: [{ ...CHICAGO, shows_this_week: 2 }] })
+    runFrame()
+    expect(map.setPaintProperty).toHaveBeenCalled()
+
+    // One act, so nothing commits between the events and the frame.
+    act(() => {
+      map.fire('webglcontextlost')
+      map.fire('webglcontextrestored')
+      // As MapLibre does until the rebuilt style has loaded.
+      map.setPaintProperty.mockImplementation(() => {
+        throw new Error('Style is not done loading.')
+      })
+      runFrame()
+      map.setPaintProperty.mockReset()
+      map.fire('style.load')
+    })
+
+    runFrame()
+    expect(map.setPaintProperty).toHaveBeenCalledWith(
+      'scene-rings',
+      'circle-radius',
+      expect.any(Number),
+      { validate: false },
+    )
+  })
+
   it('starts the rings again when reduced motion is turned off', () => {
     matchMedia = installMatchMedia({ [REDUCED_MOTION_QUERY]: true })
     const setData = vi.fn()
@@ -1083,6 +1125,12 @@ describe('GlobeCanvas failures MapLibre reports outside React', () => {
     const { map, onError } = renderInBoundary({ styleLoaded: false })
     await act(async () => map.fire('webglcontextlost'))
     expectFellBack(onError, 'context-lost-before-style')
+  })
+
+  it('falls back when the worker fails to load before the style', () => {
+    const { map, onError } = renderInBoundary({ styleLoaded: false })
+    act(() => map.fire('error', { error: new Error('Worker failed to load.') }))
+    expectFellBack(onError, 'worker-load-failed')
   })
 
   it('falls back on an error event during the first render, before the style loads', () => {

@@ -87,6 +87,16 @@ describe('VenueMiniAtlasPane when its map cannot draw', () => {
     expectContainedFailure(reachedRoute, 'style-load-failed')
   })
 
+  it('replaces a map whose worker fails to load before its style', async () => {
+    const { map, reachedRoute } = await renderPane()
+
+    act(() => {
+      map.fire('error', { error: new Error('Worker failed to load.') })
+    })
+
+    expectContainedFailure(reachedRoute, 'worker-load-failed')
+  })
+
   it('replaces a map that was refused a WebGL2 context', async () => {
     stubMapOptions.grantContext = false
     const { reachedRoute } = mountPaneInProbe()

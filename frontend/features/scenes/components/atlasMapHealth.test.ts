@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { GPUInitializationError, Map as MapLibreMap } from 'maplibre-gl'
+import {
+  getGlobalDispatcher,
+  GPUInitializationError,
+  Map as MapLibreMap,
+  setWorkerUrl,
+} from 'maplibre-gl'
 import maplibrePackage from 'maplibre-gl/package.json'
 import {
   type AtlasMapHealth,
@@ -230,6 +235,50 @@ describe('watchAtlasMapHealth', () => {
       expect(failureClasses()).toEqual(['style-load-failed'])
     })
 
+    // The error is MapLibre's own: its dispatcher reports a worker whose script
+    // did not load, here a stand-in worker that fires the browser's event.
+    it('fails as worker-load-failed for the error the installed MapLibre fires', async () => {
+      const workers: EventTarget[] = []
+      vi.stubGlobal(
+        'Worker',
+        class extends EventTarget {
+          constructor() {
+            super()
+            workers.push(this)
+          }
+          postMessage() {}
+          terminate() {}
+        },
+      )
+      try {
+        setWorkerUrl('/missing-worker.mjs')
+        const reported = new Promise<unknown>((resolve) => {
+          getGlobalDispatcher().once('error', resolve)
+        })
+        const created = new Promise((resolve) => {
+          getGlobalDispatcher().once('workerscreate', resolve)
+        })
+        // Any message starts the workers; this one is never answered.
+        getGlobalDispatcher().broadcast('PI', undefined).catch(() => {})
+        await created
+        workers[0].dispatchEvent(new Event('error'))
+
+        map.fire('error', await reported)
+        expect(failureClasses()).toEqual(['worker-load-failed'])
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    })
+
+    it('fails as worker-load-failed when restarted workers fail before the rebuilt style loads', async () => {
+      map.fire('style.load')
+      map.fire('webglcontextlost')
+      map.fire('webglcontextrestored')
+      await Promise.resolve()
+      map.fire('error', { error: new Error('Worker failed to load.') })
+      expect(failureClasses()).toEqual(['worker-load-failed'])
+    })
+
     it('keeps the map for a source error during the first render', () => {
       map.fire('error', { error: new Error('AJAXError: 503'), sourceId: 'openmaptiles' })
       expect(onUnrecoverable).not.toHaveBeenCalled()
@@ -240,6 +289,7 @@ describe('watchAtlasMapHealth', () => {
       map.fire('error', { error: new Error('Cannot style non-existing layer') })
       map.fire('error', { error: new Error('AJAXError: 503'), sourceId: 'nightEarth' })
       map.fire('error', { error: { message: 'no name at all' } })
+      map.fire('error', { error: new Error('Worker failed to load.') })
       vi.advanceTimersByTime(ATLAS_CONTEXT_RESTORE_DEADLINE_MS * 10)
       expect(onUnrecoverable).not.toHaveBeenCalled()
     })

@@ -51,6 +51,16 @@ function isGpuInitializationError(error: unknown): boolean {
 }
 
 /**
+ * Whether `error` is MapLibre's report that a worker script failed to load.
+ * MapLibre builds it as a plain Error, so the message is all there is to match;
+ * atlasMapHealth.test.ts pins it against the installed library.
+ */
+function isWorkerLoadError(error: unknown): boolean {
+  const message = (error as { message?: unknown } | null | undefined)?.message
+  return typeof message === 'string' && message.startsWith('Worker failed to load')
+}
+
+/**
  * Runs `build`, which constructs one map, and returns that map. MapLibre
  * throws from the `Map` constructor when the browser refuses it a WebGL2
  * context, and takes what it had added to the container out again first, so
@@ -228,7 +238,9 @@ export interface AtlasMapHealth {
  * - An error that names a source is isolated to that source; the rest of the
  *   map draws. An error without a source while no style is loaded (before the
  *   first `style.load`, or between a restore and its `style.load`) means that
- *   style never loads.
+ *   style never loads, with one exception: the report that a worker script
+ *   failed to load. That style still loads, but no source its workers parse
+ *   (vector tiles, GeoJSON) does.
  *
  * This module's own rules:
  * - While a style is live, the only `error` event that gives up the map is a
@@ -245,9 +257,10 @@ export interface AtlasMapHealth {
  * Not visible to those events: an exception thrown inside MapLibre's render
  * frame (it propagates out of the animation-frame callback, not as an `error`
  * event) and a worker that starts and never answers. A worker script that
- * fails to load does fire an `error` event without a source, which the rule
- * above ignores once a style is live, so it ends the same way. With
- * `firstRenderSourceId`, the first-render watchdog covers all three: the map is
+ * fails to load fires an `error` event without a source: before the style is
+ * live it gives up the map at once, as `worker-load-failed`, and after that
+ * the rule above ignores it. With `firstRenderSourceId`, the first-render
+ * watchdog covers what is left of all three (without it, nothing does): the map is
  * given up as `first-render-timeout` when no `render` event has found the
  * style live and that source loaded within ATLAS_FIRST_RENDER_DEADLINE_MS of
  * continuously visible time after the watch began. `render` fires at the end
@@ -361,7 +374,7 @@ export function watchAtlasMapHealth(
       return
     }
     if (!styleLive && !contextLost && event.sourceId === undefined) {
-      fail('style-load-failed')
+      fail(isWorkerLoadError(event.error) ? 'worker-load-failed' : 'style-load-failed')
     }
   })
 

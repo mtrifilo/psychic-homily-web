@@ -87,6 +87,8 @@ export function atlasSceneListReason({
  * - `context-restore-refused`: the browser restored the context but MapLibre
  *   got no WebGL2 context back.
  * - `style-load-failed`: the style errored before it loaded.
+ * - `worker-load-failed`: MapLibre reported that its worker script failed to
+ *   load before the style loaded.
  * - `first-render-timeout`: the map rendered no frame after its scenes
  *   source loaded within ATLAS_FIRST_RENDER_DEADLINE_MS of continuously
  *   visible time after it was built (a render frame that throws, a worker
@@ -99,6 +101,7 @@ export type AtlasMapFailureClass =
   | 'context-lost-before-style'
   | 'context-restore-refused'
   | 'style-load-failed'
+  | 'worker-load-failed'
   | 'first-render-timeout'
 
 const FAILURE_MESSAGES: Record<AtlasMapFailureClass, string> = {
@@ -108,6 +111,7 @@ const FAILURE_MESSAGES: Record<AtlasMapFailureClass, string> = {
   'context-lost-before-style': 'the WebGL context was lost before the style loaded',
   'context-restore-refused': 'MapLibre could not get a WebGL2 context back after a restore',
   'style-load-failed': 'the map style failed to load',
+  'worker-load-failed': 'the map worker failed to load',
   'first-render-timeout': 'the map rendered no frame of its data in time',
 }
 
@@ -167,16 +171,22 @@ export function clearAtlasMapFailure(): void {
  * scene list offers the visitor a retry. Null is a failure that carries no
  * class. Each press builds one map, and a retried map that fails again is
  * reported to Sentry like the first; the visitor's presses are the only
- * bound on the loss classes and `first-render-timeout`.
+ * bound on the loss classes, `worker-load-failed` and
+ * `first-render-timeout`.
  * - The loss classes and `context-restore-refused`: the browser took the
  *   context away from a map that had one, and a new map asks for a new
  *   context on a new canvas, which a recovered GPU gives. A new map the
  *   browser refuses fails as `context-refused`, which offers no retry, so a
  *   GPU that keeps refusing costs one more attempt at most.
  * - `context-refused`: MapLibre was refused a context after the WebGL2 probe
- *   passed, so a passing probe predicts nothing for it.
+ *   passed, so a passing probe predicts nothing for it. A refused map also
+ *   stays in memory for the page load: the constructor adds a listener to
+ *   MapLibre's module-global worker pool before it asks for the context, and
+ *   only `remove()` takes it off, on a map the throw never hands back.
  * - `style-load-failed`: the style is inline, so a new map gets the same
  *   style and fails the same way.
+ * - `worker-load-failed`: a new map starts on new workers, as below, and the
+ *   browser requests their script again.
  * - `first-render-timeout`: the timed-out map had a context and is removed
  *   like any other, and MapLibre terminates its workers once no map holds
  *   them, so a new map starts on new workers. A render frame that throws on
@@ -196,6 +206,7 @@ const RETRY_CAN_SUCCEED: Record<AtlasMapFailureClass, boolean> = {
   'context-lost-before-style': true,
   'context-restore-refused': true,
   'style-load-failed': false,
+  'worker-load-failed': true,
   'first-render-timeout': true,
 }
 
