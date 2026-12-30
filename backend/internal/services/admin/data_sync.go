@@ -221,11 +221,7 @@ func (s *DataSyncService) ExportShows(params contracts.ExportShowsParams) (*cont
 		}
 
 		for _, act := range shared.ShowTextActResponses(textActs[show.ID], len(show.Artists)) {
-			exported[i].TextActs = append(exported[i].TextActs, contracts.ExportedShowTextAct{
-				Name:     act.Name,
-				Kind:     act.Kind,
-				Position: act.Position,
-			})
+			exported[i].TextActs = append(exported[i].TextActs, contracts.ExportedShowTextAct(act))
 		}
 	}
 
@@ -756,11 +752,11 @@ func (s *DataSyncService) importShow(show *contracts.ExportedShow, dryRun bool) 
 			return fmt.Sprintf("ERROR: Show at %s on %s: %s", venueName, eventDate.Format("2006-01-02"),
 				apperrors.ErrShowArtistOrTitleRequired().Message), "error"
 		}
-		venues, err := existingVenues(s.db, show.Venues)
-		if err != nil {
-			return fmt.Sprintf("ERROR: Failed to check show '%s': %v", show.Title, err), "error"
+		venues := make([]contracts.CreateShowVenue, len(show.Venues))
+		for i, venue := range show.Venues {
+			venues[i] = contracts.CreateShowVenue{Name: venue.Name, City: venue.City}
 		}
-		message, existingID, err := catalog.FindDuplicateTitle(s.db, 0, show.Title, eventDate, venues)
+		message, existingID, err := catalog.FindDuplicateTitle(s.db, show.Title, eventDate, venues)
 		if err != nil {
 			return fmt.Sprintf("ERROR: Failed to check show '%s': %v", show.Title, err), "error"
 		}
@@ -949,28 +945,12 @@ func (s *DataSyncService) importShow(show *contracts.ExportedShow, dryRun bool) 
 	return fmt.Sprintf("IMPORTED: Show '%s' at %s on %s", show.Title, venueName, eventDate.Format("2006-01-02")), "imported"
 }
 
-// existingVenues reads the venues an export payload names that this environment
-// already has.
-func existingVenues(db *gorm.DB, exported []contracts.ExportedVenue) ([]catalogm.Venue, error) {
-	var venues []catalogm.Venue
-	for _, venue := range exported {
-		var found []catalogm.Venue
-		if err := db.Where("LOWER(name) = LOWER(?) AND LOWER(city) = LOWER(?)", venue.Name, venue.City).
-			Find(&found).Error; err != nil {
-			return nil, err
-		}
-		venues = append(venues, found...)
-	}
-	return venues, nil
-}
-
 // importedTextActs maps an export payload's text-only names onto a create's.
 func importedTextActs(acts []contracts.ExportedShowTextAct) []contracts.CreateShowTextAct {
 	out := make([]contracts.CreateShowTextAct, len(acts))
 	for i, act := range acts {
-		position := act.Position
 		out[i] = contracts.CreateShowTextAct{
-			Name: act.Name, Kind: shared.DerefOrEmpty(act.Kind), Position: &position,
+			Name: act.Name, Kind: shared.DerefOrEmpty(act.Kind), Position: &act.Position,
 		}
 	}
 	return out

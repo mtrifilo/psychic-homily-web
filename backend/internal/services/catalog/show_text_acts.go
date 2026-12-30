@@ -78,8 +78,16 @@ func replaceShowTextActs(tx *gorm.DB, showID uint, acts []contracts.CreateShowTe
 	if err := tx.Where("show_id = ?", showID).Delete(&catalogm.ShowTextAct{}).Error; err != nil {
 		return fmt.Errorf("failed to delete existing show text acts: %w", err)
 	}
+	_, err := insertShowTextActs(tx, showID, acts, artistCount)
+	return err
+}
+
+// insertShowTextActs puts acts, already normalized, on the bill of a show that
+// has no text-only names yet, beside artistCount artists. It returns the rows in
+// bill order.
+func insertShowTextActs(tx *gorm.DB, showID uint, acts []contracts.CreateShowTextAct, artistCount int) ([]catalogm.ShowTextAct, error) {
 	if len(acts) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	rows := make([]catalogm.ShowTextAct, len(acts))
@@ -101,9 +109,9 @@ func replaceShowTextActs(tx *gorm.DB, showID uint, acts []contracts.CreateShowTe
 	rows = shared.PlaceShowTextActs(rows, artistCount)
 
 	if err := tx.Create(&rows).Error; err != nil {
-		return fmt.Errorf("failed to create show text acts: %w", err)
+		return nil, fmt.Errorf("failed to create show text acts: %w", err)
 	}
-	return nil
+	return rows, nil
 }
 
 // loadShowTextActResponses reads one show's text acts for a response that lists
@@ -157,25 +165,20 @@ func requireArtistOrTitle(artistCount int, title string) error {
 // after them, so the second save sees the first.
 //
 // It runs after the show's venues are written, because only then is every venue
-// an id. showID is the show being saved, which is not a duplicate of itself.
-func checkDuplicateTitleAtVenues(tx *gorm.DB, showID uint, title string, eventDate time.Time, venueIDs []uint) error {
-	keys := make([]int64, 0, len(venueIDs))
-	for _, venueID := range venueIDs {
-		keys = append(keys, fnvHash(fmt.Sprintf("show-title|%d|%s", venueID, foldShowTitle(title))))
+// an id.
+func checkDuplicateTitleAtVenues(tx *gorm.DB, showID uint, title string, eventDate time.Time) error {
+	venues, err := showRooms(tx, showID)
+	if err != nil {
+		return err
 	}
-	// One order for every save, so two saves at the same venues cannot deadlock.
-	slices.Sort(keys)
-	for _, key := range slices.Compact(keys) {
-		if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", key).Error; err != nil {
-			return fmt.Errorf("failed to acquire advisory lock: %w", err)
-		}
+	keys := make([]int64, 0, len(venues))
+	for _, venue := range venues {
+		keys = append(keys, fnvHash(fmt.Sprintf("show-title|%d|%s", venue.ID, foldShowTitle(title))))
 	}
-
-	var venues []catalogm.Venue
-	if err := tx.Where("id IN ?", venueIDs).Order("id").Find(&venues).Error; err != nil {
-		return fmt.Errorf("failed to load venues for duplicate check: %w", err)
+	if err := takeAdvisoryLocks(tx, keys); err != nil {
+		return err
 	}
-	message, existingShowID, err := FindDuplicateTitle(tx, showID, title, eventDate, venues)
+	message, existingShowID, err := duplicateTitleAtVenues(tx, showID, title, eventDate, venues)
 	if err != nil {
 		return err
 	}
@@ -185,10 +188,31 @@ func checkDuplicateTitleAtVenues(tx *gorm.DB, showID uint, title string, eventDa
 	return nil
 }
 
-// FindDuplicateTitle is checkDuplicateTitleAtVenues' predicate, from the show to
-// a finished message and the id of the show it repeats ("" and 0 for none). The
-// import preview and the data sync read it too, so they answer as a create does.
-func FindDuplicateTitle(db *gorm.DB, showID uint, title string, eventDate time.Time, venues []catalogm.Venue) (string, uint, error) {
+// FindDuplicateTitle asks what checkDuplicateTitleAtVenues does for a show with
+// no artist that is not stored yet, at the venues a create request names. The
+// import preview and the data sync read it, so they answer as a create does. It
+// returns a finished message and the id of the show the title repeats, "" and 0
+// for none.
+func FindDuplicateTitle(db *gorm.DB, title string, eventDate time.Time, requested []contracts.CreateShowVenue) (string, uint, error) {
+	var venues []catalogm.Venue
+	for _, target := range venueDedupTargets(requested) {
+		query := db.Where("LOWER(name) = LOWER(?) AND LOWER(city) = LOWER(?)", target.name, target.city)
+		if target.id != nil {
+			query = db.Where("id = ?", *target.id)
+		}
+		// A venue the create would add has no shows, so finding none is no error.
+		var found []catalogm.Venue
+		if err := query.Find(&found).Error; err != nil {
+			return "", 0, fmt.Errorf("failed to load venues for duplicate check: %w", err)
+		}
+		venues = append(venues, found...)
+	}
+	return duplicateTitleAtVenues(db, 0, title, eventDate, venues)
+}
+
+// duplicateTitleAtVenues is the predicate behind both. showID is the show being
+// saved, which is not a duplicate of itself, or 0.
+func duplicateTitleAtVenues(db *gorm.DB, showID uint, title string, eventDate time.Time, venues []catalogm.Venue) (string, uint, error) {
 	for _, venue := range venues {
 		var rows []struct {
 			ID        uint
@@ -218,11 +242,6 @@ func FindDuplicateTitle(db *gorm.DB, showID uint, title string, eventDate time.T
 	return "", 0, nil
 }
 
-// showIdentityChange says which parts of what identifies a show a save changed.
-type showIdentityChange struct {
-	title, when, bill, venues bool
-}
-
 // checkShowIdentity applies to an updated show, inside the update's transaction
 // and after its writes, the two rules a create applies to one with no artist: it
 // needs a title, and that title is listed once per venue and night.
@@ -230,60 +249,40 @@ type showIdentityChange struct {
 // Each rule runs only when the save changed what it reads. A stored show can
 // break either (an import or a merge writes below this service), and a form that
 // sends every field back with one edited must not be refused for it.
-func checkShowIdentity(tx *gorm.DB, show *catalogm.Show, change showIdentityChange) error {
-	if change == (showIdentityChange{}) {
+//
+// nameChanged is a change of the title or the bill, nightChanged one of the date
+// or the venues.
+func checkShowIdentity(tx *gorm.DB, show *catalogm.Show, nameChanged, nightChanged bool) error {
+	untitled := strings.TrimSpace(show.Title) == ""
+	if !nameChanged && (!nightChanged || untitled) {
 		return nil
 	}
 	var artistCount int64
 	if err := tx.Model(&catalogm.ShowArtist{}).Where("show_id = ?", show.ID).Count(&artistCount).Error; err != nil {
 		return fmt.Errorf("failed to count show artists: %w", err)
 	}
-	if change.title || change.bill {
-		if err := requireArtistOrTitle(int(artistCount), show.Title); err != nil {
-			return err
-		}
-	}
-	if artistCount > 0 || strings.TrimSpace(show.Title) == "" {
+	if artistCount > 0 {
 		return nil
 	}
-	var venueIDs []uint
-	if err := tx.Model(&catalogm.ShowVenue{}).
-		Where("show_id = ?", show.ID).Pluck("venue_id", &venueIDs).Error; err != nil {
-		return fmt.Errorf("failed to read show venues: %w", err)
+	if untitled {
+		return apperrors.ErrShowArtistOrTitleRequired()
 	}
-	return checkDuplicateTitleAtVenues(tx, show.ID, show.Title, show.EventDate, venueIDs)
-}
-
-// venuesOfTargets reads the existing venues a create request names. A venue the
-// create would add has no shows, so it is absent rather than an error.
-func venuesOfTargets(db *gorm.DB, targets []venueDedupTarget) ([]catalogm.Venue, error) {
-	var venues []catalogm.Venue
-	for _, target := range targets {
-		query := db.Where("LOWER(name) = LOWER(?) AND LOWER(city) = LOWER(?)", target.name, target.city)
-		if target.id != nil {
-			query = db.Where("id = ?", *target.id)
-		}
-		var found []catalogm.Venue
-		if err := query.Find(&found).Error; err != nil {
-			return nil, fmt.Errorf("failed to load venues for duplicate check: %w", err)
-		}
-		venues = append(venues, found...)
-	}
-	return venues, nil
+	return checkDuplicateTitleAtVenues(tx, show.ID, show.Title, show.EventDate)
 }
 
 func foldShowTitle(title string) string {
 	return strings.ToLower(strings.TrimSpace(title))
 }
 
-// WriteShowTextActsTx puts the text-only names on the bill of a show written
-// outside ShowService, under the same rules a create applies.
+// WriteShowTextActsTx puts the text-only names on the bill of a show just
+// inserted outside ShowService, under the same rules a create applies.
 func WriteShowTextActsTx(tx *gorm.DB, showID uint, acts []contracts.CreateShowTextAct, artistCount int) error {
 	normalized, err := NormalizeShowTextActs(acts)
 	if err != nil {
 		return err
 	}
-	return replaceShowTextActs(tx, showID, normalized, artistCount)
+	_, err = insertShowTextActs(tx, showID, normalized, artistCount)
+	return err
 }
 
 // moveShowTextActs moves the text-only names on one show's bill to the end of

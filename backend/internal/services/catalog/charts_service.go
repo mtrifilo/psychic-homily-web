@@ -573,16 +573,17 @@ func chartWindowBounds(window contracts.ChartWindow, now time.Time) chartBounds 
 }
 
 // appendChartShowWindow appends the shared chart-eligibility fragment for
-// shows aliased `s` — non-cancelled, played on/before now (event dates are
-// midnight timestamps, so a show later today already counts as played), and
-// inside the optional window lower bound — plus the matching args. Every
+// shows aliased `s` — non-cancelled, with an artist on the bill, played
+// on/before now (event dates are midnight timestamps, so a show later today
+// already counts as played), and inside the optional window lower bound — plus the matching args. Every
 // windowed SHOW chart query in this file builds its WHERE clause through this
 // helper so eligibility rules can't drift between modules; radio-backed
 // modules (GetOnTheRadioArtists) window on radio_episodes.air_date instead
 // and pair it with the shared aired gate (airedEpisodeVisibleSQL).
 func appendChartShowWindow(query string, args []any, bounds chartBounds) (string, []any) {
 	query += `
-			AND s.is_cancelled = FALSE`
+			AND s.is_cancelled = FALSE
+			AND ` + shared.ShowHasArtistSQL("s.id")
 	// The bounds themselves are the shared appendWindowBounds logic over a
 	// different column — one definition of "on/before now, inside the
 	// optional window" for every chart surface.
@@ -881,8 +882,7 @@ func (s *ChartsService) getBusiestVenuesUncached(window contracts.ChartWindow, s
 		FROM show_venues sv
 		JOIN venues v ON v.id = sv.venue_id
 		JOIN shows s ON s.id = sv.show_id
-		WHERE s.status = ?
-		  AND ` + shared.ShowHasArtistSQL("s.id")
+		WHERE s.status = ?`
 	// COUNT(*) == COUNT(DISTINCT s.id) here: show_venues' composite PK
 	// (show_id, venue_id) guarantees one row per show within a venue group.
 	coreArgs := []any{catalogm.ShowStatusApproved}
@@ -1939,7 +1939,6 @@ func (s *ChartsService) activeSceneCount(bounds chartBounds, scene string) (int,
 		JOIN show_venues sv ON sv.show_id = s.id
 		JOIN venues v ON v.id = sv.venue_id
 		WHERE s.status = ?
-		  AND ` + shared.ShowHasArtistSQL("s.id") + `
 		  ` + sceneVenueEligibilitySQL
 	args := []any{catalogm.ShowStatusApproved}
 	query, args = appendChartShowWindow(query, args, bounds)
@@ -2213,7 +2212,6 @@ func (s *ChartsService) getChartScenesUncached(window contracts.ChartWindow) ([]
 		JOIN show_venues sv ON sv.venue_id = v.id
 		JOIN shows s ON s.id = sv.show_id
 		WHERE s.status = ?
-		  AND ` + shared.ShowHasArtistSQL("s.id") + `
 		  AND v.metro IS NOT NULL
 		  ` + sceneVenueEligibilitySQL
 	args := []any{catalogm.ShowStatusApproved}

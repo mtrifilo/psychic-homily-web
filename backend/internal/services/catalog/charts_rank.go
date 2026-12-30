@@ -7,7 +7,6 @@ import (
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	engagementm "psychic-homily-backend/internal/models/engagement"
 	"psychic-homily-backend/internal/services/contracts"
-	"psychic-homily-backend/internal/services/shared"
 )
 
 // GetChartEntityRank returns the entity's global-scope placement in its
@@ -194,8 +193,7 @@ func (s *ChartsService) busiestVenueRank(venueID uint, window contracts.ChartWin
 		FROM show_venues sv
 		JOIN venues v ON v.id = sv.venue_id
 		JOIN shows s ON s.id = sv.show_id
-		WHERE s.status = ?
-		  AND ` + shared.ShowHasArtistSQL("s.id")
+		WHERE s.status = ?`
 	coreArgs := []any{catalogm.ShowStatusApproved}
 	coreSQL, coreArgs = appendChartShowWindow(coreSQL, coreArgs, bounds)
 	coreSQL += `
