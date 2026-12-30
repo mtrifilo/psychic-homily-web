@@ -501,7 +501,7 @@ test.describe('Radio station tables at phone width', () => {
 
       // The whole row opens the show, not only its name.
       const box = (await row.boundingBox())!
-      await page.mouse.click(box.x + box.width - 4, box.y + box.height - 4)
+      await row.click({ position: { x: box.width - 4, y: box.height - 4 } })
       await page.waitForURL(new RegExp(`/radio/${KEXP_SLUG}/[^/]+$`), {
         timeout: 10_000,
       })
