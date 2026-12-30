@@ -522,9 +522,8 @@ describe('AlertSettings', () => {
   })
 
   // Custom alerts always reach the inbox: the matcher writes the notification
-  // row unconditionally and branches only on the email flag, and the builder's
-  // own in-app switch is labelled "coming soon". "Per filter" would send
-  // someone to a control that cannot turn this off.
+  // row unconditionally and branches only on the email flag. "Per filter" would
+  // send someone to a control that does not exist.
   it('does not claim the custom-alert in-app channel is per filter', () => {
     renderWithProviders(<AlertSettings />)
 
@@ -575,16 +574,6 @@ describe('AlertSettings', () => {
     expect(screen.queryByText(/governed by this card/i)).not.toBeInTheDocument()
   })
 
-  // The show-reminder email mints its unsubscribe URL at the frontend origin,
-  // where the route is a client page that runs its mutation from an effect, so
-  // the RFC 8058 POST a mailbox provider sends silently does nothing. Claiming
-  // one-click for every row was therefore a promise one row does not keep.
-  it('does not claim one-click unsubscribe for rows that do not honour it', () => {
-    renderWithProviders(<AlertSettings />)
-
-    expect(screen.queryByText(/one-click unsubscribe/i)).not.toBeInTheDocument()
-  })
-
   // A settings card that lists what reaches you cannot omit the one stream
   // that arrives without being switched on.
   it('names the scene-follow email it does not govern, and where it is set', () => {
@@ -599,8 +588,8 @@ describe('AlertSettings', () => {
   })
 
   // The custom-alerts row has no box in the table, and its email's unsubscribe
-  // link leads to no page, so the text names the switch that works and makes no
-  // unsubscribe promise for it.
+  // link pauses the whole alert, so the text names the switch that stops only
+  // the emails.
   it('says a custom alert has its own email switch, which starts off', () => {
     renderWithProviders(<AlertSettings />)
 

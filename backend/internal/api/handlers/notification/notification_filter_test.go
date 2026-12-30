@@ -2,9 +2,6 @@ package notification
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -22,7 +19,7 @@ import (
 )
 
 func testNotificationFilterHandler() *NotificationFilterHandler {
-	return NewNotificationFilterHandler(nil, "test-secret")
+	return NewNotificationFilterHandler(nil)
 }
 
 // --- ListFiltersHandler ---
@@ -41,7 +38,7 @@ func TestListFiltersHandler_Success(t *testing.T) {
 			}, nil
 		},
 	}
-	h := NewNotificationFilterHandler(mock, "test-secret")
+	h := NewNotificationFilterHandler(mock)
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	resp, err := h.ListFiltersHandler(ctx, &ListFiltersRequest{})
@@ -62,7 +59,7 @@ func TestListFiltersHandler_ServiceError(t *testing.T) {
 			return nil, fmt.Errorf("db error")
 		},
 	}
-	h := NewNotificationFilterHandler(mock, "test-secret")
+	h := NewNotificationFilterHandler(mock)
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	_, err := h.ListFiltersHandler(ctx, &ListFiltersRequest{})
@@ -94,7 +91,7 @@ func TestCreateFilterHandler_Success(t *testing.T) {
 			}, nil
 		},
 	}
-	h := NewNotificationFilterHandler(mock, "test-secret")
+	h := NewNotificationFilterHandler(mock)
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	req := &CreateFilterRequest{}
@@ -132,7 +129,7 @@ func TestCreateFilterHandler_EmailIsOffUnlessAsked(t *testing.T) {
 			req.Body.ArtistIDs = []int64{1}
 			req.Body.NotifyEmail = tc.sent
 
-			_, err := NewNotificationFilterHandler(mock, "test-secret").
+			_, err := NewNotificationFilterHandler(mock).
 				CreateFilterHandler(testhelpers.CtxWithUser(&authm.User{ID: 1}), req)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
@@ -153,7 +150,7 @@ func TestCreateFilterHandler_ValidationError(t *testing.T) {
 			return nil, apperrors.ErrFilterValidation("at least one filter criteria is required")
 		},
 	}
-	h := NewNotificationFilterHandler(mock, "test-secret")
+	h := NewNotificationFilterHandler(mock)
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	req := &CreateFilterRequest{}
@@ -169,7 +166,7 @@ func TestCreateFilterHandler_ServiceError(t *testing.T) {
 			return nil, apperrors.ErrFilterInternal(fmt.Errorf("db down"))
 		},
 	}
-	h := NewNotificationFilterHandler(mock, "test-secret")
+	h := NewNotificationFilterHandler(mock)
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	req := &CreateFilterRequest{}
@@ -189,7 +186,7 @@ func TestUpdateFilterHandler_NoAuth(t *testing.T) {
 }
 
 func TestUpdateFilterHandler_InvalidID(t *testing.T) {
-	h := NewNotificationFilterHandler(&testhelpers.MockNotificationFilterService{}, "test-secret")
+	h := NewNotificationFilterHandler(&testhelpers.MockNotificationFilterService{})
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	_, err := h.UpdateFilterHandler(ctx, &UpdateFilterRequest{ID: "abc"})
@@ -202,7 +199,7 @@ func TestUpdateFilterHandler_NotFound(t *testing.T) {
 			return nil, apperrors.ErrFilterNotFound()
 		},
 	}
-	h := NewNotificationFilterHandler(mock, "test-secret")
+	h := NewNotificationFilterHandler(mock)
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	_, err := h.UpdateFilterHandler(ctx, &UpdateFilterRequest{ID: "99"})
@@ -215,7 +212,7 @@ func TestUpdateFilterHandler_ServiceError(t *testing.T) {
 			return nil, apperrors.ErrFilterInternal(fmt.Errorf("db down"))
 		},
 	}
-	h := NewNotificationFilterHandler(mock, "test-secret")
+	h := NewNotificationFilterHandler(mock)
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	_, err := h.UpdateFilterHandler(ctx, &UpdateFilterRequest{ID: "42"})
@@ -232,7 +229,7 @@ func TestUpdateFilterHandler_Success(t *testing.T) {
 			}, nil
 		},
 	}
-	h := NewNotificationFilterHandler(mock, "test-secret")
+	h := NewNotificationFilterHandler(mock)
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	req := &UpdateFilterRequest{ID: "42"}
@@ -257,7 +254,7 @@ func TestDeleteFilterHandler_NoAuth(t *testing.T) {
 }
 
 func TestDeleteFilterHandler_InvalidID(t *testing.T) {
-	h := NewNotificationFilterHandler(&testhelpers.MockNotificationFilterService{}, "test-secret")
+	h := NewNotificationFilterHandler(&testhelpers.MockNotificationFilterService{})
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	_, err := h.DeleteFilterHandler(ctx, &DeleteFilterRequest{ID: "abc"})
@@ -273,7 +270,7 @@ func TestDeleteFilterHandler_Success(t *testing.T) {
 			return nil
 		},
 	}
-	h := NewNotificationFilterHandler(mock, "test-secret")
+	h := NewNotificationFilterHandler(mock)
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	resp, err := h.DeleteFilterHandler(ctx, &DeleteFilterRequest{ID: "42"})
@@ -291,7 +288,7 @@ func TestDeleteFilterHandler_NotFound(t *testing.T) {
 			return apperrors.ErrFilterNotFound()
 		},
 	}
-	h := NewNotificationFilterHandler(mock, "test-secret")
+	h := NewNotificationFilterHandler(mock)
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	_, err := h.DeleteFilterHandler(ctx, &DeleteFilterRequest{ID: "99"})
@@ -304,7 +301,7 @@ func TestDeleteFilterHandler_ServiceError(t *testing.T) {
 			return apperrors.ErrFilterInternal(fmt.Errorf("db down"))
 		},
 	}
-	h := NewNotificationFilterHandler(mock, "test-secret")
+	h := NewNotificationFilterHandler(mock)
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	_, err := h.DeleteFilterHandler(ctx, &DeleteFilterRequest{ID: "42"})
@@ -320,7 +317,7 @@ func TestQuickCreateFilterHandler_NoAuth(t *testing.T) {
 }
 
 func TestQuickCreateFilterHandler_InvalidEntityID(t *testing.T) {
-	h := NewNotificationFilterHandler(&testhelpers.MockNotificationFilterService{}, "test-secret")
+	h := NewNotificationFilterHandler(&testhelpers.MockNotificationFilterService{})
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	req := &QuickCreateFilterRequest{}
@@ -341,7 +338,7 @@ func TestQuickCreateFilterHandler_Success(t *testing.T) {
 			}, nil
 		},
 	}
-	h := NewNotificationFilterHandler(mock, "test-secret")
+	h := NewNotificationFilterHandler(mock)
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	req := &QuickCreateFilterRequest{}
@@ -379,7 +376,7 @@ func TestGetNotificationsHandler_Success(t *testing.T) {
 			return 3, nil
 		},
 	}
-	h := NewNotificationFilterHandler(mock, "test-secret")
+	h := NewNotificationFilterHandler(mock)
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	resp, err := h.GetNotificationsHandler(ctx, &GetNotificationsRequest{Limit: 20, Offset: 0})
@@ -409,7 +406,7 @@ func TestGetNotificationsHandler_TypesNarrowsListButNotUnreadCount(t *testing.T)
 			return 11, nil
 		},
 	}
-	h := NewNotificationFilterHandler(mock, "test-secret")
+	h := NewNotificationFilterHandler(mock)
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	resp, err := h.GetNotificationsHandler(ctx, &GetNotificationsRequest{
@@ -449,7 +446,7 @@ func TestGetNotificationsHandler_VenueAlertCarriesItsShowListAndSummary(t *testi
 		},
 		GetUnreadCountFn: func(_ contracts.ShowViewer) (int64, error) { return 1, nil },
 	}
-	h := NewNotificationFilterHandler(mock, "test-secret")
+	h := NewNotificationFilterHandler(mock)
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	resp, err := h.GetNotificationsHandler(ctx, &GetNotificationsRequest{Limit: 20})
@@ -500,57 +497,12 @@ func TestGetNotificationsHandler_UnknownTypeIs422(t *testing.T) {
 					return nil, nil
 				},
 			}
-			h := NewNotificationFilterHandler(mock, "test-secret")
+			h := NewNotificationFilterHandler(mock)
 			ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 			_, err := h.GetNotificationsHandler(ctx, &GetNotificationsRequest{Limit: 5, Types: types})
 			testhelpers.AssertHumaError(t, err, 422)
 		})
-	}
-}
-
-// --- UnsubscribeFilterHandler ---
-
-func TestUnsubscribeFilterHandler_InvalidID(t *testing.T) {
-	h := testNotificationFilterHandler()
-	req := &UnsubscribeFilterRequest{ID: "abc"}
-	req.Body.Sig = "something"
-
-	_, err := h.UnsubscribeFilterHandler(context.Background(), req)
-	testhelpers.AssertHumaError(t, err, 400)
-}
-
-func TestUnsubscribeFilterHandler_InvalidSignature(t *testing.T) {
-	h := NewNotificationFilterHandler(&testhelpers.MockNotificationFilterService{}, "test-secret")
-	req := &UnsubscribeFilterRequest{ID: "42"}
-	req.Body.Sig = "bad-signature"
-
-	_, err := h.UnsubscribeFilterHandler(context.Background(), req)
-	testhelpers.AssertHumaError(t, err, 403)
-}
-
-func TestUnsubscribeFilterHandler_Success(t *testing.T) {
-	mock := &testhelpers.MockNotificationFilterService{
-		PauseFilterFn: func(filterID uint) error {
-			if filterID != 42 {
-				return fmt.Errorf("wrong filter ID: %d", filterID)
-			}
-			return nil
-		},
-	}
-	h := NewNotificationFilterHandler(mock, "test-secret")
-
-	// Compute valid HMAC signature — mirrors ComputeFilterUnsubscribeSignature
-	sig := computeTestFilterSig(42, "test-secret")
-	req := &UnsubscribeFilterRequest{ID: "42"}
-	req.Body.Sig = sig
-
-	resp, err := h.UnsubscribeFilterHandler(context.Background(), req)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !resp.Body.Success {
-		t.Error("expected success=true")
 	}
 }
 
@@ -571,7 +523,7 @@ func TestMarkNotificationsReadHandler_MarkAll(t *testing.T) {
 		},
 		GetUnreadCountFn: func(_ contracts.ShowViewer) (int64, error) { return 0, nil },
 	}
-	h := NewNotificationFilterHandler(mock, "test-secret")
+	h := NewNotificationFilterHandler(mock)
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 99})
 
 	req := &MarkNotificationsReadRequest{}
@@ -599,7 +551,7 @@ func TestMarkNotificationsReadHandler_MarkSpecific(t *testing.T) {
 		},
 		GetUnreadCountFn: func(_ contracts.ShowViewer) (int64, error) { return 2, nil },
 	}
-	h := NewNotificationFilterHandler(mock, "test-secret")
+	h := NewNotificationFilterHandler(mock)
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	req := &MarkNotificationsReadRequest{}
@@ -625,7 +577,7 @@ func TestMarkNotificationsReadHandler_ServiceError(t *testing.T) {
 			return 0, fmt.Errorf("db down")
 		},
 	}
-	h := NewNotificationFilterHandler(mock, "test-secret")
+	h := NewNotificationFilterHandler(mock)
 	ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
 
 	_, err := h.MarkNotificationsReadHandler(ctx, &MarkNotificationsReadRequest{})
@@ -684,13 +636,3 @@ func TestInt64ArrayToSlice(t *testing.T) {
 // =============================================================================
 // Mock service and helper
 // =============================================================================
-
-// computeTestFilterSig mirrors notification.ComputeFilterUnsubscribeSignature.
-// We recompute it here to avoid importing the notification package (which would
-// create a circular dependency in test setup).
-func computeTestFilterSig(filterID uint, secret string) string {
-	mac := hmac.New(sha256.New, []byte(secret))
-	// hash.Hash.Write never returns an error; the drop is intentional.
-	_, _ = fmt.Fprintf(mac, "unsubscribe:filter:%d", filterID)
-	return hex.EncodeToString(mac.Sum(nil))
-}

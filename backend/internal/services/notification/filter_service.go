@@ -35,7 +35,7 @@ type NotificationFilterService struct {
 	jwtSecret    string // for HMAC unsubscribe URLs
 	frontendURL  string
 	// backendURL is this backend's public origin, the base of the
-	// backend-hosted show-alert unsubscribe URLs.
+	// unsubscribe URLs.
 	backendURL string
 
 	// venueAlertFailures records, per venue-day batch, when its flush FIRST
@@ -893,7 +893,7 @@ func (s *NotificationFilterService) sendFilterEmail(userID uint, filterID uint, 
 	c := s.showEmailContent(show)
 
 	// Unsubscribe URL (HMAC-signed)
-	unsubscribeURL := GenerateFilterUnsubscribeURL(s.frontendURL, filterID, s.jwtSecret)
+	unsubscribeURL := GenerateFilterUnsubscribeURL(s.backendURL, filterID, s.jwtSecret)
 
 	html, err := buildFilterEmailHTML(filterName, show.Title, c.date, c.venueText, c.artistText, c.priceText, c.showURL, unsubscribeURL)
 	if err != nil {
@@ -2194,7 +2194,8 @@ func (s *NotificationFilterService) MarkAllNotificationsRead(viewer contracts.Sh
 // Unsubscribe
 // ──────────────────────────────────────────────
 
-// PauseFilter pauses a filter (sets is_active = false).
+// PauseFilter pauses a filter (sets is_active = false), or returns
+// apperrors.ErrFilterNotFound when no filter has that ID.
 // Used by HMAC-signed unsubscribe link in emails.
 func (s *NotificationFilterService) PauseFilter(filterID uint) error {
 	if s.db == nil {
@@ -2208,7 +2209,7 @@ func (s *NotificationFilterService) PauseFilter(filterID uint) error {
 		return fmt.Errorf("failed to pause filter: %w", result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("filter not found")
+		return apperrors.ErrFilterNotFound()
 	}
 	return nil
 }
@@ -2218,6 +2219,7 @@ func (s *NotificationFilterService) PauseFilter(filterID uint) error {
 // ──────────────────────────────────────────────
 
 // GenerateFilterUnsubscribeURL generates an HMAC-signed URL for pausing a filter.
+// baseURL is the public backend origin.
 func GenerateFilterUnsubscribeURL(baseURL string, filterID uint, secret string) string {
 	sig := ComputeFilterUnsubscribeSignature(filterID, secret)
 	return fmt.Sprintf("%s/unsubscribe/filter/%d?sig=%s", baseURL, filterID, sig)

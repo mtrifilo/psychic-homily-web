@@ -347,7 +347,7 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	// PSY-289: wire the comment notifier into the comment service so new
 	// comments fan out notification emails fire-and-forget.
 	commentSvc := engagement.NewCommentService(database, utils.NewMarkdownRenderer())
-	commentNotificationSvc := engagement.NewCommentNotificationService(database, email, cfg.JWT.SecretKey, cfg.Email.FrontendURL)
+	commentNotificationSvc := engagement.NewCommentNotificationService(database, email, cfg.JWT.SecretKey, cfg.Email.FrontendURL, cfg.BackendOrigin())
 	commentSvc.SetNotifier(commentNotificationSvc)
 
 	// PSY-354: collections get tag support via the polymorphic entity_tags

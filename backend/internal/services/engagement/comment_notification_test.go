@@ -96,7 +96,7 @@ func TestParseMentions(t *testing.T) {
 }
 
 func TestCommentNotificationService_NilDB(t *testing.T) {
-	svc := NewCommentNotificationService(nil, nil, "secret", "http://localhost:3000")
+	svc := NewCommentNotificationService(nil, nil, "secret", "http://localhost:3000", "http://localhost:8080")
 
 	t.Run("NotifySubscribers_NilDB", func(t *testing.T) {
 		err := svc.NotifySubscribers(1)
@@ -342,7 +342,7 @@ func (s *CommentNotificationServiceIntegrationSuite) TearDownSuite() {
 
 func (s *CommentNotificationServiceIntegrationSuite) SetupTest() {
 	s.mock = &captureEmailService{configured: true}
-	s.svc = NewCommentNotificationService(s.db, s.mock, "test-secret", "http://localhost:3000")
+	s.svc = NewCommentNotificationService(s.db, s.mock, "test-secret", "http://localhost:3000", "http://localhost:8080")
 	s.comment = NewCommentService(s.db, utils.NewMarkdownRenderer())
 }
 
@@ -460,7 +460,7 @@ func (s *CommentNotificationServiceIntegrationSuite) TestNotifySubscribers_Happy
 	s.Assert().Equal("author", calls[0].CommenterName)
 	s.Assert().Equal("The Band", calls[0].EntityName)
 	s.Assert().Contains(calls[0].EntityURL, "/artists/")
-	s.Assert().Contains(calls[0].UnsubscribeURL, "/unsubscribe/comment-subscription")
+	s.Assert().Contains(calls[0].UnsubscribeURL, "http://localhost:8080/unsubscribe/comment-subscription")
 
 	// last_notified_at should be set on the two non-author subscribers but
 	// NOT on the author's own subscription.
@@ -565,7 +565,7 @@ func (s *CommentNotificationServiceIntegrationSuite) TestNotifyMentioned_HappyPa
 	s.Assert().Equal(*bob.Email, calls[1].ToEmail)
 	s.Assert().Equal("author", calls[0].MentionerName)
 	s.Assert().Contains(calls[0].CommentURL, "#comment-")
-	s.Assert().Contains(calls[0].UnsubscribeURL, "/unsubscribe/mention")
+	s.Assert().Contains(calls[0].UnsubscribeURL, "http://localhost:8080/unsubscribe/mention")
 }
 
 func (s *CommentNotificationServiceIntegrationSuite) TestNotifyMentioned_SkipsInactiveAndDeletedUsers() {

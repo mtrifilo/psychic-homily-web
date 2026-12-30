@@ -7177,57 +7177,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/unsubscribe/comment-subscription": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post unsubscribe comment subscription */
-        post: operations["post-unsubscribe-comment-subscription"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/unsubscribe/filter/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post unsubscribe filter by ID */
-        post: operations["post-unsubscribe-filter-by-id"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/unsubscribe/mention": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post unsubscribe mention */
-        post: operations["post-unsubscribe-mention"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/users/{user_id}/revisions": {
         parameters: {
             query?: never;
@@ -10116,7 +10065,7 @@ export interface components {
             name: string;
             /** @description Send email notifications */
             notify_email?: boolean;
-            /** @description Send in-app notifications */
+            /** @description Stored but not acted on: a match always reaches the inbox */
             notify_in_app?: boolean;
             /**
              * Format: int64
@@ -16642,47 +16591,6 @@ export interface components {
             message: string;
             success: boolean;
         };
-        UnsubscribeCommentSubscriptionRequestBody: {
-            /**
-             * Format: int64
-             * @description Entity ID the user was subscribed to
-             */
-            entity_id: number;
-            /** @description Entity type the user was subscribed to */
-            entity_type: string;
-            /** @description HMAC signature */
-            sig: string;
-            /**
-             * Format: int64
-             * @description User ID
-             */
-            uid: number;
-        };
-        UnsubscribeCommentSubscriptionResponseBody: {
-            message: string;
-            success: boolean;
-        };
-        UnsubscribeFilterRequestBody: {
-            /** @description HMAC signature */
-            sig: string;
-        };
-        UnsubscribeFilterResponseBody: {
-            message: string;
-            success: boolean;
-        };
-        UnsubscribeMentionRequestBody: {
-            /** @description HMAC signature */
-            sig: string;
-            /**
-             * Format: int64
-             * @description User ID
-             */
-            uid: number;
-        };
-        UnsubscribeMentionResponseBody: {
-            message: string;
-            success: boolean;
-        };
         UnsubscribeShowRemindersRequestBody: {
             /** @description HMAC signature */
             sig: string;
@@ -16801,7 +16709,7 @@ export interface components {
             name?: string;
             /** @description Send email notifications */
             notify_email?: boolean;
-            /** @description Send in-app notifications */
+            /** @description Stored but not acted on: a match always reaches the inbox */
             notify_in_app?: boolean;
             /**
              * Format: int64
@@ -35484,108 +35392,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-        };
-    };
-    "post-unsubscribe-comment-subscription": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UnsubscribeCommentSubscriptionRequestBody"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UnsubscribeCommentSubscriptionResponseBody"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-        };
-    };
-    "post-unsubscribe-filter-by-id": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Filter ID */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UnsubscribeFilterRequestBody"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UnsubscribeFilterResponseBody"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-        };
-    };
-    "post-unsubscribe-mention": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UnsubscribeMentionRequestBody"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UnsubscribeMentionResponseBody"];
-                };
             };
             /** @description Error */
             default: {

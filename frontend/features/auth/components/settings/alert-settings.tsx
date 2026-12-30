@@ -402,12 +402,10 @@ export function AlertSettings() {
           .
         </>
       ),
-      // In-app is NOT per filter, however the builder draws it. The matcher
-      // writes the notification row unconditionally and branches only on
-      // `NotifyEmail`, so a custom alert always lands in the inbox and the
-      // builder's own in-app switch is labelled "coming soon". Saying "per
-      // filter" here would send someone to a control that cannot turn this
-      // off. Email genuinely is per filter.
+      // In-app is NOT per filter. The matcher writes the notification row
+      // unconditionally and branches only on `NotifyEmail`, so a custom alert
+      // always lands in the inbox. Saying "per filter" here would send someone
+      // to a control that does not exist. Email genuinely is per filter.
       inApp: { kind: 'always-on' },
       email: { kind: 'per-filter' },
     },
@@ -504,19 +502,9 @@ export function AlertSettings() {
           <div className="mt-4 space-y-1 border-t border-border pt-3.5">
             {/* The custom-alerts row has no box in this table, so the text
                 names its own switch, which starts off for a one-click alert
-                and in the builder alike. It promises nothing about that
-                email's unsubscribe link: the link points at
-                `/unsubscribe/filter/{id}` on the site, where no page exists,
-                so the switch on the alert is the control that works.
-
-                "One-click" was dropped from the claim on purpose. The
-                show-reminder email mints its unsubscribe URL at the FRONTEND
-                origin, where the route is a client page that runs its
-                mutation from an effect, so the RFC 8058 POST a mailbox
-                provider sends silently does nothing; the human-clicked link
-                still works. Every sibling stream targets the backend route
-                and honours both. Restore the stronger word when that lane is
-                fixed (PSY-1925). */}
+                and in the builder alike. That email's unsubscribe link pauses
+                the whole alert, in-app included, so the switch is the way to
+                stop only the emails. */}
             <p className="text-xs text-muted-foreground">
               Every email in the table above stays off until you switch it on,
               row by row, and carries an unsubscribe link that flips the

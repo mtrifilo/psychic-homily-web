@@ -54,21 +54,25 @@ type CommentNotificationService struct {
 	emailService contracts.EmailServiceInterface
 	jwtSecret    string
 	frontendURL  string
+	// backendURL is this backend's public origin, which serves the unsubscribe
+	// addresses.
+	backendURL string
 }
 
 // NewCommentNotificationService constructs the service. All args required
-// except jwtSecret/frontendURL, which must be non-empty in production (used
-// to mint HMAC unsubscribe URLs).
+// except jwtSecret/frontendURL/backendURL, which must be non-empty in
+// production (used to mint the links in the emails).
 func NewCommentNotificationService(
 	db *gorm.DB,
 	emailService contracts.EmailServiceInterface,
-	jwtSecret, frontendURL string,
+	jwtSecret, frontendURL, backendURL string,
 ) *CommentNotificationService {
 	return &CommentNotificationService{
 		db:           db,
 		emailService: emailService,
 		jwtSecret:    jwtSecret,
 		frontendURL:  frontendURL,
+		backendURL:   backendURL,
 	}
 }
 
@@ -377,7 +381,7 @@ func (s *CommentNotificationService) NotifySubscribers(commentID uint) error {
 		}
 
 		unsubURL := GenerateCommentSubscriptionUnsubscribeURL(
-			s.frontendURL, r.UserID, entityType, comment.EntityID, s.jwtSecret,
+			s.backendURL, r.UserID, entityType, comment.EntityID, s.jwtSecret,
 		)
 
 		if s.emailService != nil && s.emailService.IsConfigured() {
@@ -559,7 +563,7 @@ func (s *CommentNotificationService) NotifyMentioned(commentID uint) error {
 			continue
 		}
 
-		unsubURL := GenerateMentionUnsubscribeURL(s.frontendURL, r.UserID, s.jwtSecret)
+		unsubURL := GenerateMentionUnsubscribeURL(s.backendURL, r.UserID, s.jwtSecret)
 
 		if s.emailService != nil && s.emailService.IsConfigured() {
 			if sendErr := s.emailService.SendMentionNotification(
@@ -592,7 +596,8 @@ func (s *CommentNotificationService) NotifyMentioned(commentID uint) error {
 // GenerateCommentSubscriptionUnsubscribeURL mints an HMAC-signed URL that,
 // when visited, flips the recipient's `notify_on_comment_subscription`
 // preference off. Bound to (userID, entityType, entityID) so the link
-// can't be replayed against a different user.
+// can't be replayed against a different user. baseURL is the public backend
+// origin.
 func GenerateCommentSubscriptionUnsubscribeURL(baseURL string, userID uint, entityType string, entityID uint, secret string) string {
 	sig := ComputeCommentSubscriptionUnsubscribeSignature(userID, entityType, entityID, secret)
 	return fmt.Sprintf(
@@ -620,8 +625,7 @@ func ComputeCommentSubscriptionUnsubscribeSignature(userID uint, entityType stri
 
 // GenerateMentionUnsubscribeURL mints an HMAC-signed URL that flips the
 // recipient's `notify_on_mention` preference off. Keyed by userID only —
-// the preference is account-wide.
+// the preference is account-wide. baseURL is the public backend origin.
 func GenerateMentionUnsubscribeURL(baseURL string, userID uint, secret string) string {
-	sig := ComputeScopedUnsubscribeSignature(userID, UnsubscribeScopeMention, secret)
-	return fmt.Sprintf("%s/unsubscribe/mention?uid=%d&sig=%s", baseURL, userID, sig)
+	return GenerateScopedUnsubscribeURL(baseURL, userID, UnsubscribeScopeMention, secret)
 }

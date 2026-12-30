@@ -41,7 +41,10 @@ type ReminderService struct {
 	wg           sync.WaitGroup
 	logger       *slog.Logger
 	frontendURL  string
-	jwtSecret    string
+	// backendURL is this backend's public origin, which serves the unsubscribe
+	// address.
+	backendURL string
+	jwtSecret  string
 }
 
 // NewReminderService creates a new reminder service
@@ -65,6 +68,7 @@ func NewReminderService(database *gorm.DB, emailService contracts.EmailServiceIn
 		stopCh:       make(chan struct{}),
 		logger:       slog.Default(),
 		frontendURL:  cfg.Email.FrontendURL,
+		backendURL:   cfg.BackendOrigin(),
 		jwtSecret:    cfg.JWT.SecretKey,
 	}
 }
@@ -193,7 +197,7 @@ func (s *ReminderService) runReminderCycle() {
 		}
 
 		showURL := fmt.Sprintf("%s/shows/%s", s.frontendURL, row.ShowSlug)
-		unsubscribeURL := GenerateUnsubscribeURL(s.frontendURL, row.UserID, s.jwtSecret)
+		unsubscribeURL := GenerateScopedUnsubscribeURL(s.backendURL, row.UserID, UnsubscribeScopeShowReminders, s.jwtSecret)
 
 		err := s.emailService.SendShowReminderEmail(
 			row.Email,
@@ -238,12 +242,4 @@ func (s *ReminderService) runReminderCycle() {
 // RunReminderCycleNow triggers an immediate reminder cycle (useful for testing)
 func (s *ReminderService) RunReminderCycleNow() {
 	s.runReminderCycle()
-}
-
-// GenerateUnsubscribeURL creates an HMAC-signed URL for one-click unsubscribe
-// from show reminder emails. Thin wrapper over the generic scoped helper —
-// keeps the call sites in the email send path readable.
-func GenerateUnsubscribeURL(baseURL string, userID uint, secret string) string {
-	sig := ComputeScopedUnsubscribeSignature(userID, UnsubscribeScopeShowReminders, secret)
-	return fmt.Sprintf("%s/unsubscribe/show-reminders?uid=%d&sig=%s", baseURL, userID, sig)
 }

@@ -4,11 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
 	"gorm.io/gorm"
 
@@ -20,60 +18,7 @@ import (
 	"psychic-homily-backend/internal/testutil"
 )
 
-// =============================================================================
-// UNIT TESTS — HMAC Functions (No Database Required)
-// =============================================================================
-
 const testSecret = "test-jwt-secret-key-for-hmac"
-
-// Generic HMAC property tests (determinism, different-users-different-sigs,
-// different-secrets-different-sigs, hex output, tampering rejection) live in
-// unsubscribe_scope_test.go — exercising the shared compute/verify helpers.
-// The tests below only assert the show-reminders URL shape and round-trip.
-
-func TestGenerateUnsubscribeURL_Format(t *testing.T) {
-	result := GenerateUnsubscribeURL("https://example.com", 42, testSecret)
-
-	parsed, err := url.Parse(result)
-	assert.NoError(t, err)
-	assert.Equal(t, "https", parsed.Scheme)
-	assert.Equal(t, "example.com", parsed.Host)
-	assert.Equal(t, "/unsubscribe/show-reminders", parsed.Path)
-	assert.Equal(t, "42", parsed.Query().Get("uid"))
-	assert.NotEmpty(t, parsed.Query().Get("sig"))
-}
-
-func TestGenerateUnsubscribeURL_EmbeddedSignature(t *testing.T) {
-	result := GenerateUnsubscribeURL("https://example.com", 99, testSecret)
-
-	parsed, err := url.Parse(result)
-	assert.NoError(t, err)
-
-	expectedSig := ComputeScopedUnsubscribeSignature(99, UnsubscribeScopeShowReminders, testSecret)
-	assert.Equal(t, expectedSig, parsed.Query().Get("sig"))
-}
-
-func TestHMACRoundTrip(t *testing.T) {
-	// Generate URL → extract signature → verify
-	userID := uint(777)
-	secret := "round-trip-secret"
-	baseURL := "https://psychichomily.com"
-
-	generatedURL := GenerateUnsubscribeURL(baseURL, userID, secret)
-
-	parsed, err := url.Parse(generatedURL)
-	assert.NoError(t, err)
-
-	extractedSig := parsed.Query().Get("sig")
-	assert.NotEmpty(t, extractedSig)
-
-	assert.True(t, VerifyScopedUnsubscribeSignature(userID, UnsubscribeScopeShowReminders, extractedSig, secret),
-		"round-trip: signature generated in URL should verify successfully")
-
-	// Also verify it fails for a different user
-	assert.False(t, VerifyScopedUnsubscribeSignature(userID+1, UnsubscribeScopeShowReminders, extractedSig, secret),
-		"round-trip: signature should not verify for a different user ID")
-}
 
 // =============================================================================
 // INTEGRATION TESTS (With Real Database)
@@ -170,6 +115,7 @@ func (s *ReminderServiceIntegrationTestSuite) SetupSuite() {
 		Email: config.EmailConfig{
 			FrontendURL: "https://test.psychichomily.com",
 		},
+		Server: config.ServerConfig{BackendPublicURL: "https://api.test.psychichomily.com"},
 		JWT: config.JWTConfig{
 			SecretKey: testSecret,
 		},
@@ -185,6 +131,7 @@ func (s *ReminderServiceIntegrationTestSuite) SetupTest() {
 		stopCh:       make(chan struct{}),
 		logger:       testLogger(),
 		frontendURL:  s.cfg.Email.FrontendURL,
+		backendURL:   s.cfg.BackendOrigin(),
 		jwtSecret:    s.cfg.JWT.SecretKey,
 	}
 }
@@ -303,7 +250,7 @@ func (s *ReminderServiceIntegrationTestSuite) TestRunReminderCycle_SendsReminder
 	s.Equal(*user.Email, call.ToEmail)
 	s.Equal("Tomorrow Concert", call.ShowTitle)
 	s.Contains(call.ShowURL, *show.Slug)
-	s.Contains(call.UnsubscribeURL, "/unsubscribe/show-reminders")
+	s.Equal(GenerateScopedUnsubscribeURL("https://api.test.psychichomily.com", user.ID, UnsubscribeScopeShowReminders, testSecret), call.UnsubscribeURL)
 	s.Require().Len(call.Venues, 1)
 	s.Equal(venue.Name, call.Venues[0])
 	s.True(call.ZoneResolved, "an Arizona room's zone is nameable, so the email may print an hour")
@@ -523,6 +470,7 @@ func (s *ReminderServiceIntegrationTestSuite) TestStartStop_NoError() {
 		stopCh:       make(chan struct{}),
 		logger:       testLogger(),
 		frontendURL:  s.cfg.Email.FrontendURL,
+		backendURL:   s.cfg.BackendOrigin(),
 		jwtSecret:    s.cfg.JWT.SecretKey,
 	}
 
@@ -556,6 +504,7 @@ func (s *ReminderServiceIntegrationTestSuite) TestStartStop_ContextCancellation(
 		stopCh:       make(chan struct{}),
 		logger:       testLogger(),
 		frontendURL:  s.cfg.Email.FrontendURL,
+		backendURL:   s.cfg.BackendOrigin(),
 		jwtSecret:    s.cfg.JWT.SecretKey,
 	}
 
@@ -587,6 +536,7 @@ func (s *ReminderServiceIntegrationTestSuite) TestNewReminderService_DefaultInte
 func (s *ReminderServiceIntegrationTestSuite) TestNewReminderService_StoresConfig() {
 	svc := NewReminderService(s.db, s.emailMock, s.cfg)
 	s.Equal(s.cfg.Email.FrontendURL, svc.frontendURL)
+	s.Equal("https://api.test.psychichomily.com", svc.backendURL)
 	s.Equal(s.cfg.JWT.SecretKey, svc.jwtSecret)
 	s.NotNil(svc.stopCh)
 	s.NotNil(svc.logger)
