@@ -3274,12 +3274,13 @@ type MockRequestService struct {
 	DeleteRequestFn                      func(uint, uint, bool) error
 	VoteFn                               func(uint, uint, bool) error
 	RemoveVoteFn                         func(uint, uint) error
-	FulfillRequestFn                     func(uint, uint, *uint) error
+	FulfillRequestFn                     func(uint, contracts.ShowViewer, *uint) error
 	ApproveFulfillmentFn                 func(uint, uint, bool) error
 	RejectFulfillmentFn                  func(uint, uint, bool) error
 	NotifyRequesterFulfillmentProposedFn func(uint, uint, uint) error
 	CloseRequestFn                       func(uint, uint, bool) error
 	GetUserVoteFn                        func(uint, uint) (*communitym.RequestVote, error)
+	PublishableEntityIDsFn               func([]communitym.Request, contracts.ShowViewer) map[uint]*uint
 	ResolveEntityRefFn                   func(string, uint) (*contracts.EntityRef, error)
 }
 
@@ -3344,9 +3345,9 @@ func (m *MockRequestService) RemoveVote(requestID uint, userID uint) error {
 	}
 	return nil
 }
-func (m *MockRequestService) FulfillRequest(requestID uint, fulfillerID uint, fulfilledEntityID *uint) error {
+func (m *MockRequestService) FulfillRequest(requestID uint, fulfiller contracts.ShowViewer, fulfilledEntityID *uint) error {
 	if m.FulfillRequestFn != nil {
-		return m.FulfillRequestFn(requestID, fulfillerID, fulfilledEntityID)
+		return m.FulfillRequestFn(requestID, fulfiller, fulfilledEntityID)
 	}
 	return nil
 }
@@ -3379,6 +3380,12 @@ func (m *MockRequestService) GetUserVote(requestID uint, userID uint) (*communit
 		return m.GetUserVoteFn(requestID, userID)
 	}
 	return nil, nil
+}
+func (m *MockRequestService) PublishableEntityIDs(requests []communitym.Request, viewer contracts.ShowViewer) map[uint]*uint {
+	if m.PublishableEntityIDsFn != nil {
+		return m.PublishableEntityIDsFn(requests, viewer)
+	}
+	return nil
 }
 func (m *MockRequestService) ResolveEntityRef(entityType string, entityID uint) (*contracts.EntityRef, error) {
 	if m.ResolveEntityRefFn != nil {

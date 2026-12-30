@@ -1105,7 +1105,8 @@ func (s *ArtistService) GetArtistCities(filters map[string]interface{}) ([]*cont
 //   - releases: DISTINCT release_id — the (artist_id, release_id, role) PK
 //     lets one artist have multiple rows per release (composer + performer).
 //   - shows_tracked: plain COUNT — (show_id, artist_id) PK is one row per
-//     show; includes past + future.
+//     show; includes past + future. Public tier for every caller. The inlined
+//     form of the rule, because this statement binds by name.
 //   - similar_artists: artist_relationships has a CHECK source_artist_id <
 //     target_artist_id, so this artist is the source in some rows and the
 //     target in others; DISTINCT on the *other* side collapses multiple
@@ -1123,7 +1124,10 @@ func (s *ArtistService) buildArtistStats(artistID uint) *contracts.ArtistStatsRe
 		SELECT
 			(SELECT COUNT(DISTINCT release_id) FROM artist_releases WHERE artist_id = @id) AS releases,
 			(SELECT COUNT(*) FROM artist_labels WHERE artist_id = @id) AS labels,
-			(SELECT COUNT(*) FROM show_artists WHERE artist_id = @id) AS shows_tracked,
+			(SELECT COUNT(*) FROM show_artists
+				JOIN shows ON shows.id = show_artists.show_id
+				WHERE show_artists.artist_id = @id
+				AND `+shared.PublicShowPredicateSQL("shows")+`) AS shows_tracked,
 			(SELECT COUNT(DISTINCT CASE
 				WHEN source_artist_id = @id THEN target_artist_id
 				ELSE source_artist_id

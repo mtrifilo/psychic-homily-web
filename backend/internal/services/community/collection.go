@@ -510,8 +510,8 @@ func (s *CollectionService) loadCollectionBySlug(q *gorm.DB, slug string) (*comm
 //
 // A collection whose creator is closed answers as a slug nobody has used
 // (loadLiveCreatorCollectionBySlug). Its people counts (subscribers,
-// contributors, likes) count live accounts only; its item count counts every
-// item.
+// contributors, likes) count live accounts only; its item count counts the
+// items it returns.
 func (s *CollectionService) GetBySlug(slug string, viewerID uint) (*contracts.CollectionDetailResponse, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -724,7 +724,7 @@ func (s *CollectionService) ListCollections(filters contracts.CollectionFilters,
 	// PSY-355: expand search beyond title-only. We OR across four tiers:
 	//   1. collections.title           (exact field on the row)
 	//   2. collections.description     (raw markdown source on the row)
-	//   3. any item's notes            (correlated EXISTS over collection_items)
+	//   3. any visible item's notes    (correlated EXISTS over collection_items)
 	//   4. any applied tag name/alias  (correlated EXISTS over entity_tags +
 	//                                  tags + tag_aliases for the polymorphic
 	//                                  collection entity)
@@ -743,10 +743,12 @@ func (s *CollectionService) ListCollections(filters contracts.CollectionFilters,
 		query = applyCollectionSearchWhere(query, searchTerm)
 	}
 	if filters.EntityType != "" {
+		itemVisible, itemVisibleArgs := visibleCollectionItemSQL("collection_items")
 		query = query.Where("id IN (?)",
 			s.db.Model(&communitym.CollectionItem{}).
 				Select("DISTINCT collection_id").
-				Where("entity_type = ?", filters.EntityType),
+				Where("entity_type = ?", filters.EntityType).
+				Where(itemVisible, itemVisibleArgs...),
 		)
 	}
 	// PSY-354: filter by a single tag slug when requested. Subquery joins
@@ -939,12 +941,21 @@ func applyCollectionSort(query *gorm.DB, sort string) *gorm.DB {
 	return query.Order("updated_at DESC")
 }
 
+// collectionSearchBinds returns what the four search tiers share between the
+// WHERE and the ORDER BY below: the visibility condition for the note tier,
+// over the alias ci, and the bind arguments of all four in statement order.
+func collectionSearchBinds(pattern string) (string, []interface{}) {
+	itemVisible, itemVisibleArgs := visibleCollectionItemSQL("ci")
+	args := append([]interface{}{pattern, pattern, pattern}, itemVisibleArgs...)
+	return itemVisible, append(args, catalogm.TagEntityCollection, pattern, pattern)
+}
+
 // applyCollectionSearchWhere appends the PSY-355 expanded-search OR clause
 // to the query, matching across:
 //
 //  1. collections.title           (exact field on the row)
 //  2. collections.description     (raw markdown source on the row)
-//  3. any item's notes            (correlated EXISTS over collection_items)
+//  3. any visible item's notes    (correlated EXISTS over collection_items)
 //  4. any applied tag name/alias  (correlated EXISTS over entity_tags +
 //     tags + tag_aliases for the polymorphic
 //     collection entity)
@@ -958,6 +969,7 @@ func applyCollectionSort(query *gorm.DB, sort string) *gorm.DB {
 // matching tier rank ORDER BY.
 func applyCollectionSearchWhere(query *gorm.DB, searchTerm string) *gorm.DB {
 	pattern := shared.LikePattern(searchTerm)
+	itemVisible, args := collectionSearchBinds(pattern)
 	return query.Where(`
 		collections.title ILIKE ?
 		OR collections.description ILIKE ?
@@ -965,6 +977,7 @@ func applyCollectionSearchWhere(query *gorm.DB, searchTerm string) *gorm.DB {
 			SELECT 1 FROM collection_items ci
 			WHERE ci.collection_id = collections.id
 			  AND ci.notes ILIKE ?
+			  AND `+itemVisible+`
 		)
 		OR EXISTS (
 			SELECT 1 FROM entity_tags et
@@ -974,10 +987,7 @@ func applyCollectionSearchWhere(query *gorm.DB, searchTerm string) *gorm.DB {
 			  AND et.entity_id = collections.id
 			  AND (t.name ILIKE ? OR ta.alias ILIKE ?)
 		)
-	`,
-		pattern, pattern, pattern,
-		catalogm.TagEntityCollection, pattern, pattern,
-	)
+	`, args...)
 }
 
 // applySearchRelevanceOrder is the search-rank ORDER BY clause used when
@@ -985,7 +995,7 @@ func applyCollectionSearchWhere(query *gorm.DB, searchTerm string) *gorm.DB {
 //
 //	1 — title matches the query
 //	2 — description matches
-//	3 — any item's notes match
+//	3 — any visible item's notes match
 //	4 — any applied tag name (or alias) matches
 //
 // Tiebreaker is updated_at DESC so the most-recently-edited collection in
@@ -994,6 +1004,7 @@ func applyCollectionSearchWhere(query *gorm.DB, searchTerm string) *gorm.DB {
 // with the WHERE clause in ListCollections — adjusting one without the
 // other would silently mis-rank rows. PSY-355.
 func applySearchRelevanceOrder(query *gorm.DB, pattern string) *gorm.DB {
+	itemVisible, args := collectionSearchBinds(pattern)
 	return query.Order(gorm.Expr(`
 		CASE
 			WHEN collections.title ILIKE ? THEN 1
@@ -1002,6 +1013,7 @@ func applySearchRelevanceOrder(query *gorm.DB, pattern string) *gorm.DB {
 				SELECT 1 FROM collection_items ci
 				WHERE ci.collection_id = collections.id
 				  AND ci.notes ILIKE ?
+				  AND `+itemVisible+`
 			) THEN 3
 			WHEN EXISTS (
 				SELECT 1 FROM entity_tags et
@@ -1013,7 +1025,7 @@ func applySearchRelevanceOrder(query *gorm.DB, pattern string) *gorm.DB {
 			) THEN 4
 			ELSE 5
 		END ASC
-	`, pattern, pattern, pattern, catalogm.TagEntityCollection, pattern, pattern)).
+	`, args...)).
 		Order("collections.updated_at DESC")
 }
 
@@ -1516,6 +1528,22 @@ func (s *CollectionService) ResolveCollectionItems(req *contracts.ResolveCollect
 func (s *CollectionService) scopeToVisibleShows(q *gorm.DB, alias string) *gorm.DB {
 	cond, args := shared.VisibleShowPredicateSQL(alias, contracts.ShowViewer{})
 	return q.Where(cond, args...)
+}
+
+// visibleCollectionItemSQL is scopeToVisibleShows' rule for a query over
+// collection_items: a condition, true for the items the collection page shows,
+// plus its bind arguments. An item of any other type passes, because only shows
+// have a read-time visibility rule.
+//
+// Every count, filter and search this service publishes over a collection's
+// items carries it. The page drops such an item (buildItemResponses), so a
+// number that kept it would tell the reader, by subtraction, that something is
+// hidden.
+//
+// alias is the collection_items alias the query uses, a literal in calling code.
+func visibleCollectionItemSQL(alias string) (string, []interface{}) {
+	visible, args := shared.VisibleShowExistsSQL(alias+".entity_id", contracts.ShowViewer{})
+	return "(" + alias + ".entity_type <> '" + communitym.CollectionEntityShow + "' OR " + visible + ")", args
 }
 
 // fillResolvedBySlug runs the per-entity-type slug-IN query and builds each
@@ -2066,7 +2094,7 @@ func (s *CollectionService) MarkVisited(slug string, userID uint) error {
 // people watch it, how many have contributed. A private collection answers the
 // not-found error a slug nobody has used gets, so the pair is one response, and
 // so does a collection whose creator is closed. The people counts count live
-// accounts only; the item counts count every item.
+// accounts only; the item counts count the items the page shows.
 func (s *CollectionService) GetStats(slug string, viewerID uint) (*contracts.CollectionStatsResponse, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -2081,35 +2109,16 @@ func (s *CollectionService) GetStats(slug string, viewerID uint) (*contracts.Col
 		return nil, apperrors.ErrCollectionNotFound(slug)
 	}
 
-	// Item count
-	var itemCount int64
-	s.db.Model(&communitym.CollectionItem{}).Where("collection_id = ?", collection.ID).Count(&itemCount)
-
 	collectionIDs := []uint{collection.ID}
-	subscriberCount := s.batchCountSubscribers(collectionIDs)[collection.ID]
-	contributorCount := s.batchCountContributors(collectionIDs)[collection.ID]
-
-	// Entity type counts
-	type TypeCount struct {
-		EntityType string
-		Count      int
-	}
-	var typeCounts []TypeCount
-	s.db.Model(&communitym.CollectionItem{}).
-		Select("entity_type, COUNT(*) as count").
-		Where("collection_id = ?", collection.ID).
-		Group("entity_type").
-		Find(&typeCounts)
-
-	entityTypeCounts := make(map[string]int)
-	for _, tc := range typeCounts {
-		entityTypeCounts[tc.EntityType] = tc.Count
+	entityTypeCounts := s.batchEntityTypeCounts(collectionIDs)[collection.ID]
+	if entityTypeCounts == nil {
+		entityTypeCounts = map[string]int{}
 	}
 
 	return &contracts.CollectionStatsResponse{
-		ItemCount:        int(itemCount),
-		SubscriberCount:  subscriberCount,
-		ContributorCount: contributorCount,
+		ItemCount:        s.batchCountItems(collectionIDs)[collection.ID],
+		SubscriberCount:  s.batchCountSubscribers(collectionIDs)[collection.ID],
+		ContributorCount: s.batchCountContributors(collectionIDs)[collection.ID],
 		EntityTypeCounts: entityTypeCounts,
 	}, nil
 }
@@ -2960,7 +2969,7 @@ func nonEmptyImageURL(src *string) *string {
 	return &trimmed
 }
 
-// batchCountItems returns item counts per collection ID
+// batchCountItems returns counts of the visible items per collection ID
 func (s *CollectionService) batchCountItems(collectionIDs []uint) map[uint]int {
 	counts := make(map[uint]int)
 	if len(collectionIDs) == 0 {
@@ -2971,10 +2980,12 @@ func (s *CollectionService) batchCountItems(collectionIDs []uint) map[uint]int {
 		CollectionID uint
 		Count        int
 	}
+	itemVisible, itemVisibleArgs := visibleCollectionItemSQL("collection_items")
 	var results []CountResult
 	s.db.Model(&communitym.CollectionItem{}).
 		Select("collection_id, COUNT(*) as count").
 		Where("collection_id IN ?", collectionIDs).
+		Where(itemVisible, itemVisibleArgs...).
 		Group("collection_id").
 		Find(&results)
 
@@ -2984,7 +2995,7 @@ func (s *CollectionService) batchCountItems(collectionIDs []uint) map[uint]int {
 	return counts
 }
 
-// batchEntityTypeCounts returns a breakdown of item counts by entity type per collection ID.
+// batchEntityTypeCounts returns a breakdown of visible item counts by entity type per collection ID.
 // Used to surface entity type badges on collection cards.
 func (s *CollectionService) batchEntityTypeCounts(collectionIDs []uint) map[uint]map[string]int {
 	result := make(map[uint]map[string]int)
@@ -2997,10 +3008,12 @@ func (s *CollectionService) batchEntityTypeCounts(collectionIDs []uint) map[uint
 		EntityType   string
 		Count        int
 	}
+	itemVisible, itemVisibleArgs := visibleCollectionItemSQL("collection_items")
 	var rows []Row
 	s.db.Model(&communitym.CollectionItem{}).
 		Select("collection_id, entity_type, COUNT(*) as count").
 		Where("collection_id IN ?", collectionIDs).
+		Where(itemVisible, itemVisibleArgs...).
 		Group("collection_id, entity_type").
 		Find(&rows)
 
@@ -3018,9 +3031,10 @@ func (s *CollectionService) batchEntityTypeCounts(collectionIDs []uint) map[uint
 // (batchCountSubscribers), contributors (batchCountContributors) and likes
 // (batchCountLikes, buildLikeResponse). The detail and stats readers call the
 // batch helpers with one id rather than keeping copies. Counts of THINGS
-// (items, the per-type breakdown, new-since-visit) count every row. Forks are
-// collections, so the fork count counts the forks the public is served
-// (batchCountForks).
+// (items, the per-type breakdown, new-since-visit) count the rows the page shows
+// (visibleCollectionItemSQL), and a contributor is somebody who added one of
+// those. Forks are collections, so the fork count counts the forks the public is
+// served (batchCountForks).
 
 // batchCountSubscribers returns live-account subscriber counts per collection ID
 func (s *CollectionService) batchCountSubscribers(collectionIDs []uint) map[uint]int {
@@ -3048,7 +3062,7 @@ func (s *CollectionService) batchCountSubscribers(collectionIDs []uint) map[uint
 }
 
 // batchCountNewSinceLastVisit returns, per collection in `collectionIDs`, the
-// number of items added after the user's `last_visited_at` cursor on the
+// number of visible items added after the user's `last_visited_at` cursor on the
 // subscription. PSY-350.
 //
 // Only populated for collections the user is actually subscribed to —
@@ -3072,6 +3086,8 @@ func (s *CollectionService) batchCountNewSinceLastVisit(userID uint, collectionI
 	// the viewer's own additions because seeing your own work as "new" is
 	// noise. IS DISTINCT FROM: an item whose adder deleted their account has no
 	// added_by_user_id and is somebody else's.
+	itemVisible, itemVisibleArgs := visibleCollectionItemSQL("ci")
+	args := append(itemVisibleArgs, userID, collectionIDs)
 	err := s.db.Raw(`
 		SELECT cs.collection_id, COUNT(*) AS count
 		FROM collection_subscribers cs
@@ -3079,10 +3095,11 @@ func (s *CollectionService) batchCountNewSinceLastVisit(userID uint, collectionI
 			ON ci.collection_id = cs.collection_id
 			AND ci.added_by_user_id IS DISTINCT FROM cs.user_id
 			AND ci.created_at > COALESCE(cs.last_visited_at, cs.created_at)
+			AND `+itemVisible+`
 		WHERE cs.user_id = ?
 			AND cs.collection_id IN ?
 		GROUP BY cs.collection_id
-	`, userID, collectionIDs).Scan(&results).Error
+	`, args...).Scan(&results).Error
 	if err != nil {
 		// Non-fatal — surface as zero counts in the response.
 		return counts
@@ -3095,7 +3112,7 @@ func (s *CollectionService) batchCountNewSinceLastVisit(userID uint, collectionI
 }
 
 // batchCountContributors returns distinct live-account contributor counts per
-// collection ID
+// collection ID, over the visible items
 func (s *CollectionService) batchCountContributors(collectionIDs []uint) map[uint]int {
 	counts := make(map[uint]int)
 	if len(collectionIDs) == 0 {
@@ -3106,10 +3123,12 @@ func (s *CollectionService) batchCountContributors(collectionIDs []uint) map[uin
 		CollectionID uint
 		Count        int
 	}
+	itemVisible, itemVisibleArgs := visibleCollectionItemSQL("collection_items")
 	var results []CountResult
 	s.db.Model(&communitym.CollectionItem{}).
 		Select("collection_id, COUNT(DISTINCT added_by_user_id) as count").
 		Where("collection_id IN ?", collectionIDs).
+		Where(itemVisible, itemVisibleArgs...).
 		Where(authm.LiveAccountExistsSQL("collection_items.added_by_user_id")).
 		Group("collection_id").
 		Find(&results)
@@ -3704,7 +3723,8 @@ func capCollectionGraphNodes(
 // Edge derivation rules:
 //   - artist ↔ artist  : stored artist_relationships rows (subject to type
 //     filter via the original PSY-366 allowlist)
-//   - artist ↔ venue   : artist played the venue (via show_artists ⋈ show_venues)
+//   - artist ↔ venue   : artist played the venue (via show_artists ⋈ show_venues,
+//     over the shows scopeToVisibleShows admits)
 //   - artist ↔ release : artist made the release (via artist_releases)
 //   - artist ↔ label   : artist signed to the label (via artist_labels)
 //   - artist ↔ festival: artist played the festival (via festival_artists;
@@ -3747,12 +3767,14 @@ func (s *CollectionService) GetCollectionGraph(slug string, viewerID uint, types
 		Links: []contracts.CollectionGraphLink{},
 	}
 
-	// Full item count for disclosure (NodeTotal). The build below only
+	// Full visible item count for disclosure (NodeTotal). The build below only
 	// loads the first collectionGraphBuildMaxItems by position so
 	// detail/relationship work stays bounded (PSY-1477).
+	itemVisible, itemVisibleArgs := visibleCollectionItemSQL("collection_items")
 	var itemTotal int64
 	if err := s.db.Model(&communitym.CollectionItem{}).
 		Where("collection_id = ?", collection.ID).
+		Where(itemVisible, itemVisibleArgs...).
 		Count(&itemTotal).Error; err != nil {
 		return nil, fmt.Errorf("failed to count collection items: %w", err)
 	}
@@ -3764,6 +3786,7 @@ func (s *CollectionService) GetCollectionGraph(slug string, viewerID uint, types
 	var items []communitym.CollectionItem
 	if err := s.db.
 		Where("collection_id = ?", collection.ID).
+		Where(itemVisible, itemVisibleArgs...).
 		Order("position ASC, created_at ASC").
 		Limit(collectionGraphBuildMaxItems).
 		Find(&items).Error; err != nil {
@@ -4171,9 +4194,10 @@ func lookupNodeIDs(
 
 func (s *CollectionService) queryArtistVenuePairs(artistIDs, venueIDs []uint) ([]derivedEdgePair, error) {
 	var rows []derivedEdgePair
-	if err := s.db.Table("show_artists").
+	if err := s.scopeToVisibleShows(s.db.Table("show_artists"), "shows").
 		Select("DISTINCT show_artists.artist_id AS src_id, show_venues.venue_id AS tgt_id").
 		Joins("JOIN show_venues ON show_venues.show_id = show_artists.show_id").
+		Joins("JOIN shows ON shows.id = show_artists.show_id").
 		Where("show_artists.artist_id IN ? AND show_venues.venue_id IN ?", artistIDs, venueIDs).
 		Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("failed to query artist-venue pairs: %w", err)

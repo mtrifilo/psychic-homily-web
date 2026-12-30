@@ -457,7 +457,7 @@ type CollectionGraphInfo struct {
 	ArtistCount    int            `json:"artist_count"` // distinct artist nodes in the response (includes isolates)
 	EdgeCount      int            `json:"edge_count"`   // total edges in the response (post type-filter, post cap)
 	EntityCounts   map[string]int `json:"entity_counts"`
-	NodeTotal      int            `json:"node_total"`      // full collection item count (pre any graph ceiling)
+	NodeTotal      int            `json:"node_total"`      // full visible item count (pre any graph ceiling)
 	NodesTruncated bool           `json:"nodes_truncated"` // true when node_total > returned node count
 }
 
