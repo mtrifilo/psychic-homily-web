@@ -84,6 +84,11 @@ func (suite *VenueServiceIntegrationTestSuite) TestSameNameInASameNamedCityElsew
 	suite.Require().True(errors.As(asShowVenueError(err), &showErr), "a submitted show answers it as a refusal, not a fault")
 	suite.Equal(apperrors.CodeShowValidationFailed, showErr.Code)
 
+	// A state is another region than a country it is not in.
+	paris := suite.storeVenue("The Garage", "Paris", "France", "")
+	_, _, err = suite.venueService.FindOrCreateVenue(paris.Name, "Paris", "TX", nil, nil, nil, true)
+	suite.True(errors.As(err, &venueErr))
+
 	// The room itself, stored under another spelling, is still found.
 	here := suite.storeVenue("The Crystal Ballroom", "Portland", "ME", "")
 	venue, created, err := suite.venueService.FindOrCreateVenue("Crystal Ballroom", "Portland", "ME", nil, nil, nil, true)
@@ -102,6 +107,10 @@ func (suite *VenueServiceIntegrationTestSuite) TestAnExactNameInAnUnclearRegionI
 
 	boston := suite.storeVenue("Paradise Rock Club", "Boston", "MA", "")
 	toronto := suite.storeVenue("The Garrison", "Toronto", "ON", "")
+	berlin := suite.storeVenue("SO36", "Berlin", "Germany", "")
+	backstage := suite.storeVenue("Backstage", "Munich", "Germany", "")
+	magazzini := suite.storeVenue("Magazzini Generali", "Milan", "Italy", "")
+	tijuana := suite.storeVenue("Black Box", "Tijuana", "Mexico", "")
 	unstated := suite.storeVenue("Mohawk", "Austin", "", "")
 	unknown := suite.storeVenue("Valley Bar", "Phoenix", "XX", "")
 
@@ -111,6 +120,10 @@ func (suite *VenueServiceIntegrationTestSuite) TestAnExactNameInAnUnclearRegionI
 	}{
 		{"Paradise Rock Club", "Boston", "Mass.", boston.ID},
 		{"The Garrison", "Toronto", "Canada", toronto.ID},
+		{"SO36", "Berlin", "BE", berlin.ID},
+		{"Backstage", "Munich", "BY", backstage.ID},
+		{"Magazzini Generali", "Milan", "MI", magazzini.ID},
+		{"Black Box", "Tijuana", "BC", tijuana.ID},
 		{"Mohawk", "Austin", "TX", unstated.ID},
 		{"Valley Bar", "Phoenix", "AZ", unknown.ID},
 		{"Muffathalle", "Munich", "Bavaria", munich.ID},
@@ -152,6 +165,8 @@ func (suite *VenueServiceIntegrationTestSuite) TestPossibleVenueTwins() {
 	rialtoRoom := suite.storeVenue("Rialto Theatre Main Room", "Tucson", "AZ", "")
 	garrison := suite.storeVenue("The Garrison", "Toronto", "ON", "")
 	garrisonToo := suite.storeVenue("Garrison", "Toronto", "Canada", "")
+	drake := suite.storeVenue("Drake Hotel", "Toronto", "ON", "1150 Queen St W")
+	underground := suite.storeVenue("The Underground", "Toronto", "Canada", "1150 Queen Street W")
 
 	user := suite.createTestUser()
 	suite.createApprovedShow(twin.ID, user.ID)
@@ -175,6 +190,7 @@ func (suite *VenueServiceIntegrationTestSuite) TestPossibleVenueTwins() {
 		{contracts.VenueTwinSameName, casbah.ID, twin.ID},
 		{contracts.VenueTwinSameName, garrison.ID, garrisonToo.ID}, // a region that is not clear
 		{contracts.VenueTwinSameAddress, oak.ID, lawn.ID},
+		{contracts.VenueTwinSameAddress, drake.ID, underground.ID},
 		{contracts.VenueTwinSimilarName, oak.ID, upstairs.ID},
 		{contracts.VenueTwinSimilarName, rialto.ID, rialtoRoom.ID},
 		{contracts.VenueTwinOtherCity, eye.ID, eyeToo.ID},
@@ -188,7 +204,7 @@ func (suite *VenueServiceIntegrationTestSuite) TestPossibleVenueTwins() {
 		ID: twin.ID, Name: "Casbah", City: "San Diego", State: "CA", Address: "2501 Kettner Boulevard",
 		Verified: true, HasCalendarSource: true, ShowCount: 1,
 	}, pairs[0].Second)
-	suite.assertVenueCount(15)
+	suite.assertVenueCount(17)
 }
 
 func (suite *VenueServiceIntegrationTestSuite) TestPossibleVenueTwins_EmptyCatalogueIsAnEmptyList() {

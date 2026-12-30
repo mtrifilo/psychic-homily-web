@@ -2331,7 +2331,8 @@ func (s *ShowService) PublishShow(showID uint, userID uint, isAdmin bool) (*cont
 	return response, nil
 }
 
-// asShowVenueError words a refused venue for the client that submitted a show.
+// asShowVenueError makes a refused venue a refused show, not a fault. The
+// show form answers every refusal with one general text.
 func asShowVenueError(err error) error {
 	if taken := venueNameTaken(err); taken != nil {
 		return apperrors.ErrShowValidationFailed(taken.Message)

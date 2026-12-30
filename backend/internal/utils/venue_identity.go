@@ -112,6 +112,18 @@ var regionStates = map[string]map[string]string{
 	"gb": {"eng": "england", "sct": "scotland", "wls": "wales", "nir": "northern ireland"},
 }
 
+// provinceCodes are region codes of other countries that people write as a state.
+// Many are also a US state or a country: "MI" is Milan, "BE" is Berlin.
+var provinceCodes = map[string][]string{
+	"de": strings.Fields("bb be bw by hb he hh mv ni nw rp sh sl sn st th"),
+	"it": strings.Fields("ag al an ao ap aq ar at av ba bg bi bl bn bo br bs bt bz ca cb ce ch cl cn co cr cs ct cz en " +
+		"fc fe fg fi fm fr ge go gr im is kr lc le li lo lt lu mb mc me mi mn mo ms mt na no nu or pa pc pd pe pg " +
+		"pi pn po pr pt pu pv pz ra rc re rg ri rm rn ro sa si so sp sr ss su sv ta te tn to tp tr ts tv ud va vb " +
+		"vc ve vi vr vt vv"),
+	"mx": strings.Fields("ag bc bs ch cl cm co cs df dg gr gt hg ja mi mo mx na nl oa pu qr qt si sl so tb tl tm ve yu za"),
+	"nl": strings.Fields("dr fl fr ge gr li nb nh ov ut ze zh"),
+}
+
 // countryAliases are country names in use that differ from the display names.
 var countryAliases = map[string]string{
 	"uk": "gb", "great britain": "gb", "usa": "us", "united states of america": "us", "the netherlands": "nl",
@@ -376,12 +388,22 @@ func (v VenueIdentity) SameCity(o VenueIdentity) bool {
 
 // InAnotherRegion reports whether two venues are known to be in different states
 // or countries. It is narrower than !SameRegion: a region that is not stated or
-// not recognised ("Mass.") is not known to be another one.
+// not recognised ("Mass.") is not known to be another one, and nor is a province
+// code of the other's country ("MI" beside Italy).
 func (v VenueIdentity) InAnotherRegion(o VenueIdentity) bool {
+	if v.mayBeProvinceOf(o) || o.mayBeProvinceOf(v) {
+		return false
+	}
 	return !anyPair(v.regions, o.regions, func(a, b venueRegion) bool {
 		sameState := a.state == "" || b.state == "" || a.state == b.state
 		sameCountry := a.country == "" || b.country == "" || a.country == b.country
 		return sameState && sameCountry
+	})
+}
+
+func (v VenueIdentity) mayBeProvinceOf(o VenueIdentity) bool {
+	return v.country == "" && slices.ContainsFunc(o.regions, func(r venueRegion) bool {
+		return slices.Contains(provinceCodes[r.country], v.state)
 	})
 }
 

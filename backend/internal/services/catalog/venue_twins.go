@@ -122,25 +122,24 @@ func (s *VenueService) PossibleVenueTwins() ([]contracts.PossibleVenueTwins, err
 }
 
 func twinReason(a, b *twinRow) string {
+	// Two regions that cannot be compared are the pairs only a person can decide.
+	oneCity := a.id.SamePlace(b.id) || a.id.SameCity(b.id) && !a.id.InAnotherRegion(b.id)
+	oneAddress := a.address != "" && a.address == b.address
 	switch {
+	case a.id.SameName(b.id) && oneCity:
+		return contracts.VenueTwinSameName
+	case oneAddress && oneCity:
+		return contracts.VenueTwinSameAddress
+	case a.id.SimilarName(b.id) && oneCity:
+		return contracts.VenueTwinSimilarName
+	case !a.id.SameRegion(b.id):
+		return ""
 	case a.id.SameName(b.id):
-		// Two regions that cannot be compared are the pairs only a person can decide.
-		if a.id.SamePlace(b.id) || a.id.SameCity(b.id) && !a.id.InAnotherRegion(b.id) {
-			return contracts.VenueTwinSameName
-		}
-		if a.id.SameRegion(b.id) {
-			return contracts.VenueTwinOtherCity
-		}
-	case !a.id.SamePlace(b.id):
+		return contracts.VenueTwinOtherCity
+	case oneAddress && strings.ContainsAny(a.address, "0123456789"):
 		// Listed under a district and under its city. A street name alone, with
 		// no number, is found in many towns.
-		if a.address != "" && a.address == b.address && strings.ContainsAny(a.address, "0123456789") && a.id.SameRegion(b.id) {
-			return contracts.VenueTwinAddressOtherCity
-		}
-	case a.address != "" && a.address == b.address:
-		return contracts.VenueTwinSameAddress
-	case a.id.SimilarName(b.id):
-		return contracts.VenueTwinSimilarName
+		return contracts.VenueTwinAddressOtherCity
 	}
 	return ""
 }
