@@ -168,7 +168,7 @@ export function FollowButton({
         size="sm"
         onClick={handleClick}
         onPointerEnter={handlePointerEnter}
-        onMouseLeave={() => setIsHovering(false)}
+        onPointerLeave={() => setIsHovering(false)}
         disabled={isDisabled}
         className={cn(
           'h-7 px-2 gap-1 text-xs',
@@ -203,7 +203,7 @@ export function FollowButton({
       size="sm"
       onClick={handleClick}
       onPointerEnter={handlePointerEnter}
-      onMouseLeave={() => setIsHovering(false)}
+      onPointerLeave={() => setIsHovering(false)}
       disabled={isDisabled}
       className={cn('gap-1.5', className)}
     >
