@@ -22,6 +22,7 @@ func (s *ShowHandlerIntegrationSuite) handlerWithRevisions() *ShowHandler {
 		s.deps.ExtractionService,
 		admin.NewRevisionService(s.deps.DB),
 		testhelpers.AllShowsVisible(),
+		nil,
 	)
 }
 

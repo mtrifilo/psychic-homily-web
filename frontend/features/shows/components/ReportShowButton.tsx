@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Flag, Check } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { BracketLink } from '@/components/shared/BracketLink'
@@ -59,9 +59,22 @@ export function ReportShowButton({
   // part that matters: `!isAuthenticated` reads true for a signed-in viewer
   // whose profile has not arrived, and offering them a sign-in dialog is the
   // same misread the redirect makes elsewhere.
+  // A viewer who comes back signed in finds the report dialog open and empty.
+  // One who has already reported the show finds "Reported" and no dialog.
+  const controlRef = useRef<HTMLButtonElement>(null)
   const { onClick: handleClick } = useAuthGatedAction(
     'report',
     () => setIsReportDialogOpen(true),
+    {
+      target: { entityType: 'show', entityId: showId },
+      isReady: !isLoading,
+      isDone: false,
+      run: () => {
+        if (!hasReported) setIsReportDialogOpen(true)
+        return 'shown'
+      },
+      anchorRef: controlRef,
+    },
     hrefs => {
       setLoginPromptHrefs(hrefs)
       setIsLoginPromptOpen(true)
@@ -95,6 +108,7 @@ export function ReportShowButton({
     <>
       {variant === 'bracket' ? (
         <BracketLink
+          ref={controlRef}
           label="Report issue"
           onClick={handleClick}
           disabled={isLoading || authStatus === 'pending'}
@@ -103,6 +117,7 @@ export function ReportShowButton({
         />
       ) : (
         <Button
+          ref={controlRef}
           variant={variant}
           size={size}
           onClick={handleClick}

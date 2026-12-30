@@ -272,14 +272,14 @@ func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestRecalculateScore
 	src, tgt := suite.seedRelationship(a1, a2, catalogm.RelationshipTypeSharedBills, 0.42, true)
 	before := suite.relationshipStateOf(src, tgt, catalogm.RelationshipTypeSharedBills)
 
-	err := suite.svc.recalculateScore(suite.db, src, tgt, catalogm.RelationshipTypeSharedBills)
+	err := recalculateScore(suite.db, src, tgt, catalogm.RelationshipTypeSharedBills)
 	suite.assertArtistErrCode(err, apperrors.CodeArtistRelationshipComputed)
 
 	suite.Assert().Equal(before, suite.relationshipStateOf(src, tgt, catalogm.RelationshipTypeSharedBills))
 }
 
 func (suite *ArtistRelationshipServiceIntegrationTestSuite) TestRecalculateScore_MissingRelationshipIsNotFound() {
-	err := suite.svc.recalculateScore(suite.db, 99998, 99999, catalogm.RelationshipTypeSimilar)
+	err := recalculateScore(suite.db, 99998, 99999, catalogm.RelationshipTypeSimilar)
 	suite.assertArtistErrCode(err, apperrors.CodeArtistRelationshipNotFound)
 }
 

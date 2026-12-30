@@ -105,6 +105,7 @@ import { FollowButton } from './FollowButton'
 
 describe('FollowButton', () => {
   beforeEach(() => {
+    window.sessionStorage.clear()
     window.history.replaceState({}, '', '/')
     vi.clearAllMocks()
     useMockedFollowHooks.value = true
@@ -113,7 +114,7 @@ describe('FollowButton', () => {
   })
 
   it('renders "Follow" text in non-compact mode when not following', () => {
-    render(<FollowButton entityType="artists" entityId={1} />, {
+    render(<FollowButton entityType="artists" entityId={1} entityName="Calexico" />, {
       wrapper: createWrapper(),
     })
 
@@ -123,7 +124,7 @@ describe('FollowButton', () => {
   it('renders "Following" text when following', () => {
     mockFollowStatusData = { follower_count: 10, is_following: true }
 
-    render(<FollowButton entityType="artists" entityId={1} />, {
+    render(<FollowButton entityType="artists" entityId={1} entityName="Calexico" />, {
       wrapper: createWrapper(),
     })
 
@@ -131,7 +132,7 @@ describe('FollowButton', () => {
   })
 
   it('renders follower count when > 0', () => {
-    render(<FollowButton entityType="artists" entityId={1} />, {
+    render(<FollowButton entityType="artists" entityId={1} entityName="Calexico" />, {
       wrapper: createWrapper(),
     })
 
@@ -140,7 +141,7 @@ describe('FollowButton', () => {
 
   it('calls follow.mutate when clicking while not following', async () => {
     const user = userEvent.setup()
-    render(<FollowButton entityType="artists" entityId={1} />, {
+    render(<FollowButton entityType="artists" entityId={1} entityName="Calexico" />, {
       wrapper: createWrapper(),
     })
 
@@ -155,7 +156,7 @@ describe('FollowButton', () => {
     const user = userEvent.setup()
     mockFollowStatusData = { follower_count: 10, is_following: true }
 
-    render(<FollowButton entityType="artists" entityId={1} />, {
+    render(<FollowButton entityType="artists" entityId={1} entityName="Calexico" />, {
       wrapper: createWrapper(),
     })
 
@@ -171,7 +172,7 @@ describe('FollowButton', () => {
     mockAuthStatus = 'anonymous'
     window.history.replaceState({}, '', '/?window=all_time')
 
-    render(<FollowButton entityType="artists" entityId={1} />, {
+    render(<FollowButton entityType="artists" entityId={1} entityName="Calexico" />, {
       wrapper: createWrapper(),
     })
 
@@ -189,6 +190,7 @@ describe('FollowButton', () => {
       <FollowButton
         entityType="artists"
         entityId={1}
+        entityName="Calexico"
         followData={{ follower_count: 42, is_following: true }}
       />,
       { wrapper: createWrapper() }
@@ -199,7 +201,7 @@ describe('FollowButton', () => {
   })
 
   it('renders compact mode with aria-label', () => {
-    render(<FollowButton entityType="artists" entityId={1} compact />, {
+    render(<FollowButton entityType="artists" entityId={1} entityName="Calexico" compact />, {
       wrapper: createWrapper(),
     })
 
@@ -210,7 +212,7 @@ describe('FollowButton', () => {
   it('renders loading spinner when status is loading and no followData', () => {
     mockFollowStatusData = undefined
 
-    render(<FollowButton entityType="artists" entityId={1} />, {
+    render(<FollowButton entityType="artists" entityId={1} entityName="Calexico" />, {
       wrapper: createWrapper(),
     })
 
@@ -225,6 +227,7 @@ describe('FollowButton', () => {
       <FollowButton
         entityType="artists"
         entityId={1}
+        entityName="Calexico"
         followData={{ follower_count: 5, is_following: false }}
       />,
       { wrapper: createWrapper() }
@@ -238,7 +241,7 @@ describe('FollowButton', () => {
     const user = userEvent.setup()
     mockFollowStatusData = { follower_count: 10, is_following: true }
 
-    render(<FollowButton entityType="artists" entityId={1} />, {
+    render(<FollowButton entityType="artists" entityId={1} entityName="Calexico" />, {
       wrapper: createWrapper(),
     })
 
@@ -259,6 +262,7 @@ describe('FollowButton', () => {
 
 describe('FollowButton — bracket variant (PSY-641)', () => {
   beforeEach(() => {
+    window.sessionStorage.clear()
     vi.clearAllMocks()
     useMockedFollowHooks.value = true
     mockAuthStatus = 'authenticated'
@@ -267,7 +271,7 @@ describe('FollowButton — bracket variant (PSY-641)', () => {
 
   it('renders [Follow] as a bracket link when not following', () => {
     render(
-      <FollowButton entityType="artists" entityId={1} variant="bracket" />,
+      <FollowButton entityType="artists" entityId={1} entityName="Calexico" variant="bracket" />,
       { wrapper: createWrapper() }
     )
     const btn = screen.getByRole('button', { name: 'Follow' })
@@ -278,7 +282,7 @@ describe('FollowButton — bracket variant (PSY-641)', () => {
   it('renders [Following] with aria-pressed when following', () => {
     mockFollowStatusData = { follower_count: 10, is_following: true }
     render(
-      <FollowButton entityType="artists" entityId={1} variant="bracket" />,
+      <FollowButton entityType="artists" entityId={1} entityName="Calexico" variant="bracket" />,
       { wrapper: createWrapper() }
     )
     const btn = screen.getByRole('button', { name: 'Following' })
@@ -288,7 +292,7 @@ describe('FollowButton — bracket variant (PSY-641)', () => {
   it('calls follow mutation when the bracket link is clicked', async () => {
     const user = userEvent.setup()
     render(
-      <FollowButton entityType="artists" entityId={1} variant="bracket" />,
+      <FollowButton entityType="artists" entityId={1} entityName="Calexico" variant="bracket" />,
       { wrapper: createWrapper() }
     )
     await user.click(screen.getByRole('button', { name: 'Follow' }))
@@ -301,7 +305,7 @@ describe('FollowButton — bracket variant (PSY-641)', () => {
   it('renders a disabled [Follow] while follow status is loading', () => {
     mockFollowStatusData = undefined
     render(
-      <FollowButton entityType="artists" entityId={1} variant="bracket" />,
+      <FollowButton entityType="artists" entityId={1} entityName="Calexico" variant="bracket" />,
       { wrapper: createWrapper() }
     )
     expect(screen.getByRole('button', { name: 'Follow' })).toBeDisabled()
@@ -315,6 +319,7 @@ describe('FollowButton — bracket variant (PSY-641)', () => {
       <FollowButton
         entityType="venues"
         entityId={1}
+        entityName="Calexico"
         variant="bracket"
         bracketLabel="Follow venue"
       />,
@@ -329,6 +334,7 @@ describe('FollowButton — bracket variant (PSY-641)', () => {
       <FollowButton
         entityType="venues"
         entityId={1}
+        entityName="Calexico"
         variant="bracket"
         bracketLabel="Follow venue"
       />
@@ -356,7 +362,7 @@ describe('FollowButton — bracket variant (PSY-641)', () => {
     mockFollowStatusData = undefined
 
     render(
-      <FollowButton entityType="venues" entityId={1} variant="bracket" />,
+      <FollowButton entityType="venues" entityId={1} entityName="Calexico" variant="bracket" />,
       { wrapper: createWrapper() }
     )
 
@@ -389,6 +395,7 @@ describe('FollowButton — bracket variant (PSY-641)', () => {
         <FollowButton
           entityType="venues"
           entityId={1}
+          entityName="Calexico"
           variant={variant}
           followData={{ follower_count: 3, is_following: false }}
         />,
@@ -420,6 +427,7 @@ describe('FollowButton — bracket variant (PSY-641)', () => {
       <FollowButton
         entityType="venues"
         entityId={1}
+        entityName="Calexico"
         variant="bracket"
         followData={{ follower_count: 0, is_following: false }}
       />,
@@ -440,7 +448,7 @@ describe('FollowButton — bracket variant (PSY-641)', () => {
     mockFollowStatusData = { follower_count: 7, is_following: false }
 
     render(
-      <FollowButton entityType="venues" entityId={1} variant="bracket" />,
+      <FollowButton entityType="venues" entityId={1} entityName="Calexico" variant="bracket" />,
       { wrapper: createWrapper() }
     )
 
@@ -455,7 +463,7 @@ describe('FollowButton — bracket variant (PSY-641)', () => {
     mockAuthStatus = 'anonymous'
 
     render(
-      <FollowButton entityType="venues" entityId={1} variant="bracket" />,
+      <FollowButton entityType="venues" entityId={1} entityName="Calexico" variant="bracket" />,
       { wrapper: createWrapper() }
     )
 
@@ -468,7 +476,7 @@ describe('FollowButton — bracket variant (PSY-641)', () => {
     window.history.replaceState({}, '', '/')
 
     render(
-      <FollowButton entityType="venues" entityId={1} variant="bracket" />,
+      <FollowButton entityType="venues" entityId={1} entityName="Calexico" variant="bracket" />,
       { wrapper: createWrapper() }
     )
 
@@ -488,7 +496,7 @@ describe('FollowButton — bracket variant (PSY-641)', () => {
   it('still fetches for a settled anonymous viewer on the button variant', () => {
     mockAuthStatus = 'anonymous'
 
-    render(<FollowButton entityType="venues" entityId={1} />, {
+    render(<FollowButton entityType="venues" entityId={1} entityName="Calexico" />, {
       wrapper: createWrapper(),
     })
 
@@ -512,6 +520,7 @@ describe('FollowButton — bracket variant (PSY-641)', () => {
         <FollowButton
           entityType="venues"
           entityId={1}
+          entityName="Calexico"
           variant="bracket"
           followData={{ follower_count: 3, is_following: true }}
         />,
@@ -576,6 +585,7 @@ describe('FollowButton — optimistic update + rollback (real hooks)', () => {
   }
 
   beforeEach(() => {
+    window.sessionStorage.clear()
     vi.clearAllMocks()
     useMockedFollowHooks.value = false
     mockAuthStatus = 'authenticated'
@@ -626,7 +636,7 @@ describe('FollowButton — optimistic update + rollback (real hooks)', () => {
 
     render(
       <Wrapper client={client}>
-        <FollowButton entityType={ENTITY_TYPE} entityId={ENTITY_ID} compact />
+        <FollowButton entityType={ENTITY_TYPE} entityId={ENTITY_ID} entityName="Calexico" compact />
       </Wrapper>
     )
 
@@ -661,7 +671,7 @@ describe('FollowButton — optimistic update + rollback (real hooks)', () => {
 
     render(
       <Wrapper client={client}>
-        <FollowButton entityType={ENTITY_TYPE} entityId={ENTITY_ID} compact />
+        <FollowButton entityType={ENTITY_TYPE} entityId={ENTITY_ID} entityName="Calexico" compact />
       </Wrapper>
     )
 
@@ -697,7 +707,7 @@ describe('FollowButton — optimistic update + rollback (real hooks)', () => {
 
     render(
       <Wrapper client={client}>
-        <FollowButton entityType={ENTITY_TYPE} entityId={ENTITY_ID} compact />
+        <FollowButton entityType={ENTITY_TYPE} entityId={ENTITY_ID} entityName="Calexico" compact />
       </Wrapper>
     )
 

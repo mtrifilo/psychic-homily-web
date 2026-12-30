@@ -108,12 +108,14 @@ func (c *Collection) TagsEditableBy(userID uint) bool {
 
 // CollectionItem represents an entity added to a collection
 type CollectionItem struct {
-	ID            uint      `gorm:"primaryKey"`
-	CollectionID  uint      `gorm:"column:collection_id;not null"`
-	EntityType    string    `gorm:"column:entity_type;not null"`
-	EntityID      uint      `gorm:"column:entity_id;not null"`
-	Position      int       `gorm:"not null;default:0"`
-	AddedByUserID uint      `gorm:"column:added_by_user_id;not null"`
+	ID           uint   `gorm:"primaryKey"`
+	CollectionID uint   `gorm:"column:collection_id;not null"`
+	EntityType   string `gorm:"column:entity_type;not null"`
+	EntityID     uint   `gorm:"column:entity_id;not null"`
+	Position     int    `gorm:"not null;default:0"`
+	// AddedByUserID is nil when the person who added the item deleted their
+	// account.
+	AddedByUserID *uint     `gorm:"column:added_by_user_id"`
 	Notes         *string   `gorm:"column:notes"`
 	CreatedAt     time.Time `gorm:"not null"`
 

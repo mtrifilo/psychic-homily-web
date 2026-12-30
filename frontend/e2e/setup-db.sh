@@ -706,8 +706,8 @@ echo "==> Seeding representative tags + entity_tags so facet panels render non-e
 # than tagging shows/festivals directly (a direct tag would never surface in the
 # transitive facet count).
 #
-# Tags are authored by the admin user (entity_tags.added_by_user_id is NOT NULL),
-# which is seeded in the users block above. Idempotent via ON CONFLICT so a
+# Tags are authored by the admin user (a NULL entity_tags.added_by_user_id would
+# read as a deleted account), which is seeded in the users block above. Idempotent via ON CONFLICT so a
 # dispatch stack that re-runs setup-db.sh neither duplicates nor errors.
 psql -v ON_ERROR_STOP=1 "$E2E_DB_URL" <<'SQL'
 -- Small representative tag vocabulary. Genre tags drive cross-entity discovery;

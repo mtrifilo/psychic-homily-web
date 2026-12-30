@@ -35,6 +35,7 @@ import type { NavMode } from '@/lib/nav-mode'
 import { FALLBACK_RETURN_TO, withPromptingPage } from '@/lib/auth-href'
 import { personSeenToday } from '@/lib/personPresence'
 import { forgetAccountCreatedThisSession } from '../accountCreatedMarker'
+import { clearPendingAction } from '@/lib/hooks/common/pendingGatedAction'
 import { forgetRevokedCalendarLink } from './useCalendarFeed'
 import type { AuthApiUser } from '../authUser'
 import type { APIToken } from '../types'
@@ -217,6 +218,8 @@ export async function refreshCachesForNewSession(queryClient: QueryClient) {
  */
 function dropSignedInCaches(queryClient: QueryClient) {
   forgetAccountCreatedThisSession()
+  // Pressed before this session, so not the next viewer's to finish.
+  clearPendingAction()
   void resetViewerTierQueries(queryClient)
   // HTTP-only cookie is cleared by the server; drop everything else the
   // signed-in viewer could see.

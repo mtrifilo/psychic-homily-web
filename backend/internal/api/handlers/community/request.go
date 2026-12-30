@@ -89,6 +89,7 @@ func (h *RequestHandler) CreateRequestHandler(ctx context.Context, req *CreateRe
 		})
 	}
 
+	request.Requester = *user
 	resp := buildRequestResponse(request, nil)
 	return &CreateRequestHandlerResponse{Body: resp}, nil
 }
@@ -406,7 +407,7 @@ func (h *RequestHandler) FulfillRequestHandler(ctx context.Context, req *Fulfill
 	var requesterID uint
 	var entityType string
 	if r, getErr := h.requestService.GetRequest(uint(id)); getErr == nil && r != nil {
-		requesterID = r.RequesterID
+		requesterID = shared.UserIDOrZero(r.RequesterID)
 		entityType = r.EntityType
 	}
 
@@ -488,7 +489,7 @@ func (h *RequestHandler) ApproveFulfillmentHandler(ctx context.Context, req *App
 	if r, getErr := h.requestService.GetRequest(uint(id)); getErr == nil && r != nil {
 		fulfillerID = r.FulfillerID
 		entityType = r.EntityType
-		requesterID = r.RequesterID
+		requesterID = shared.UserIDOrZero(r.RequesterID)
 		fulfilledEntityID = r.RequestedEntityID
 	}
 
@@ -553,7 +554,7 @@ func (h *RequestHandler) RejectFulfillmentHandler(ctx context.Context, req *Reje
 	if r, getErr := h.requestService.GetRequest(uint(id)); getErr == nil && r != nil {
 		fulfillerID = r.FulfillerID
 		entityType = r.EntityType
-		requesterID = r.RequesterID
+		requesterID = shared.UserIDOrZero(r.RequesterID)
 		fulfilledEntityID = r.RequestedEntityID
 	}
 
@@ -638,8 +639,8 @@ func buildRequestResponse(request *communitym.Request, userVote *int) *contracts
 		EntityType:        request.EntityType,
 		RequestedEntityID: request.RequestedEntityID,
 		Status:            request.Status,
-		RequesterID:       request.RequesterID,
-		FulfillerID:       request.FulfillerID,
+		RequesterID:       shared.PublicUserID(&request.Requester),
+		FulfillerID:       shared.PublicUserID(request.Fulfiller),
 		VoteScore:         request.VoteScore,
 		Upvotes:           request.Upvotes,
 		Downvotes:         request.Downvotes,
@@ -656,7 +657,12 @@ func buildRequestResponse(request *communitym.Request, userVote *int) *contracts
 	// person's email address. Someone with no public name tier reads
 	// "Anonymous" — a request board row needs a requester slot, so this is a
 	// narrowing of the name, not an omission of the row.
-	if request.Requester.ID > 0 {
+	//
+	// A person whose account is closed or purged reads "[deleted]", with no id
+	// and no username. The ids come from the loaded accounts, so a caller that
+	// loads neither publishes neither. A requester that was not loaded leaves the
+	// name empty.
+	if request.Requester.ID > 0 || request.RequesterID == nil {
 		resp.RequesterName = shared.ResolvePublicUserName(&request.Requester)
 		resp.RequesterUsername = shared.ResolveUserUsername(&request.Requester)
 	}

@@ -32,7 +32,7 @@ func makeFieldNoteResponse(id uint, showID uint, userID uint) *contracts.Comment
 		EntityType:      "show",
 		EntityID:        showID,
 		Kind:            "field_note",
-		UserID:          userID,
+		UserID:          &userID,
 		Depth:           0,
 		Body:            "Great show!",
 		BodyHTML:        "<p>Great show!</p>",

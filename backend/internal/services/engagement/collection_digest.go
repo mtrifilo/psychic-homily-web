@@ -128,13 +128,13 @@ type digestCandidate struct {
 	ItemCreatedAt   time.Time
 	// The adder's identity, in the shape shared.ResolvePublicContributorCredit
 	// reads (PSY-1940). The name below belongs to a THIRD PARTY — the query's
-	// `ci.added_by_user_id <> cs.user_id` join means the person named is never
-	// the recipient — and adding a collection item COUNTS as a contribution on
+	// `ci.added_by_user_id IS DISTINCT FROM cs.user_id` join means the person
+	// named is never the recipient — and adding a collection item COUNTS as a contribution on
 	// the profile (user/contributor_profile.go folds CollectionItemsAdded into
 	// TotalContributions), so this byline is under the contributions setting.
 	//
 	// AddedByUserID is nil when the LEFT JOIN found no row, which it also finds
-	// for an adder whose account is closed. It is carried rather
+	// for an adder whose account is closed or deleted. It is carried rather
 	// than faked because the resolver's nil/ID-0 guard is what turns a missing
 	// adder into the empty-state label, and privacy_settings is what the gate
 	// reads: a fabricated id with no privacy blob would unmarshal to the
@@ -169,6 +169,8 @@ func (c digestCandidate) adderUser() *authm.User {
 		DisplayName: c.AddedByDisplayName,
 		FirstName:   c.AddedByFirst,
 		LastName:    c.AddedByLast,
+		// The candidate query joins live adders only, so a matched row is live.
+		IsActive: true,
 	}
 	if c.AddedByPrivacy != nil {
 		raw := json.RawMessage(*c.AddedByPrivacy)
@@ -182,7 +184,7 @@ func (c digestCandidate) adderUser() *authm.User {
 //
 // Algorithm:
 //  1. Query candidates: for each (subscriber, item) pair where
-//     item.created_at > effective_cursor AND item.added_by_user_id <> subscriber.user_id.
+//     item.created_at > effective_cursor AND item.added_by_user_id IS DISTINCT FROM subscriber.user_id.
 //     The effective cursor is COALESCE(last_digest_sent_at, last_visited_at,
 //     subscription.created_at) — so a user who's never been digested still
 //     gets the items they haven't seen yet.
@@ -384,7 +386,9 @@ func (s *CollectionDigestService) queryCandidates(now time.Time) ([]digestCandid
 	//
 	// A closed ADDER matches no added_by row, so the item goes out under the
 	// label digestDisplayName gives a missing adder and no closed account is
-	// named.
+	// named. An item whose adder's account was deleted has no added_by_user_id
+	// and goes out the same way. It cannot be the subscriber's own: deleting an
+	// account deletes its subscriptions.
 	servedToSubscriber := shared.ServedCollectionRecipientPredicateSQL("c", "cs.user_id")
 	err := s.db.Raw(`
 		SELECT
@@ -407,7 +411,7 @@ func (s *CollectionDigestService) queryCandidates(now time.Time) ([]digestCandid
 		JOIN collections c ON c.id = cs.collection_id
 		JOIN collection_items ci
 			ON ci.collection_id = cs.collection_id
-			AND ci.added_by_user_id <> cs.user_id
+			AND ci.added_by_user_id IS DISTINCT FROM cs.user_id
 			AND ci.created_at > GREATEST(COALESCE(cs.last_digest_sent_at, cs.created_at), cs.created_at)
 			AND ci.created_at <= ?
 		LEFT JOIN users added_by ON added_by.id = ci.added_by_user_id

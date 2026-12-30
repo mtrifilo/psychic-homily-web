@@ -137,7 +137,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestCreateRequest_Success() {
 	suite.Assert().Equal("They play shows frequently", *request.Description)
 	suite.Assert().Equal("artist", request.EntityType)
 	suite.Assert().Equal(communitym.RequestStatusPending, request.Status)
-	suite.Assert().Equal(user.ID, request.RequesterID)
+	suite.Assert().Equal(&user.ID, request.RequesterID)
 	suite.Assert().Equal(0, request.VoteScore)
 	suite.Assert().Equal(0, request.Upvotes)
 	suite.Assert().Equal(0, request.Downvotes)
@@ -1085,4 +1085,37 @@ func TestRequestServiceIntegrationTestSuite(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 	suite.Run(t, new(RequestServiceIntegrationTestSuite))
+}
+
+func (suite *RequestServiceIntegrationTestSuite) TestRecount_CountsAConcurrentVote() {
+	request, err := suite.requestService.CreateRequest(suite.createTestUser("owner").ID, "Raced", "", "artist", nil)
+	suite.Require().NoError(err)
+	vote := func(value int) func(tx *gorm.DB) error {
+		voter := suite.createTestUser("racer")
+		return func(tx *gorm.DB) error {
+			return tx.Create(&communitym.RequestVote{RequestID: request.ID, UserID: voter.ID, Vote: value}).Error
+		}
+	}
+
+	testutil.RecountAcrossTwoOpenVotes(suite.T(), suite.db, vote(1), vote(-1),
+		func(tx *gorm.DB) error { return RecountRequestVotes(tx, request.ID) })
+
+	after, err := suite.requestService.GetRequest(request.ID)
+	suite.Require().NoError(err)
+	suite.Equal([]int{1, 1, 0}, []int{after.Upvotes, after.Downvotes, after.VoteScore})
+}
+
+// The list loads both people, so the response can tell whether each account is
+// open before it publishes an id.
+func (suite *RequestServiceIntegrationTestSuite) TestListRequests_LoadsTheFulfiller() {
+	fulfiller := suite.createTestUser("fulfiller")
+	request, err := suite.requestService.CreateRequest(suite.createTestUser("owner").ID, "Listed", "", "artist", nil)
+	suite.Require().NoError(err)
+	suite.Require().NoError(suite.requestService.FulfillRequest(request.ID, fulfiller.ID, nil))
+
+	listed, _, err := suite.requestService.ListRequests("", "", "", 20, 0)
+	suite.Require().NoError(err)
+	suite.Require().Len(listed, 1)
+	suite.Require().NotNil(listed[0].Fulfiller)
+	suite.Equal(fulfiller.ID, listed[0].Fulfiller.ID)
 }

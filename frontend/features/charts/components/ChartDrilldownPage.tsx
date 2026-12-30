@@ -51,6 +51,7 @@ import {
   type RollingChartWindow,
 } from '../types'
 import { suggestAlternativeScenes } from '../suggestScenes'
+import { SceneSwitcher } from './SceneSwitcher'
 import { ZeroResultSceneSuggestions } from './ZeroResultSceneSuggestions'
 
 const PAGE_SIZE = 50
@@ -350,6 +351,7 @@ export function ChartDrilldownPage({ module }: { module: ChartModuleSlug }) {
           <FollowButton
             entityType="artists"
             entityId={artist.artist_id}
+            entityName={artist.name}
             variant="bracket"
             followData={
               artistFollows.isError
@@ -391,6 +393,7 @@ export function ChartDrilldownPage({ module }: { module: ChartModuleSlug }) {
           <FollowButton
             entityType="artists"
             entityId={artist.artist_id}
+            entityName={artist.name}
             variant="bracket"
             followData={
               artistFollows.isError
@@ -485,6 +488,7 @@ export function ChartDrilldownPage({ module }: { module: ChartModuleSlug }) {
           <FollowButton
             entityType="venues"
             entityId={venue.venue_id}
+            entityName={venue.name}
             variant="bracket"
             followData={
               venueFollows.isError
@@ -568,6 +572,7 @@ export function ChartDrilldownPage({ module }: { module: ChartModuleSlug }) {
           <FollowButton
             entityType="artists"
             entityId={artist.artist_id}
+            entityName={artist.name}
             variant="bracket"
             followData={
               artistFollows.isError
@@ -608,9 +613,9 @@ export function ChartDrilldownPage({ module }: { module: ChartModuleSlug }) {
     void setPage(null)
     void setWindow(nextWindow === 'quarter' ? null : nextWindow)
   }
-  const changeScene = (nextScene: string) => {
+  const changeScene = (nextScene: string | null) => {
     void setPage(null)
-    void setScene(nextScene || null)
+    void setScene(nextScene)
   }
   const showingStart = total === 0 || rows.length === 0 ? 0 : offset + 1
   const showingEnd =
@@ -689,23 +694,14 @@ export function ChartDrilldownPage({ module }: { module: ChartModuleSlug }) {
                 ))}
               </div>
             )}
-            <label className="rounded-sm border border-border px-2 py-1 font-data text-xs">
-              <span className="sr-only">Chart scene</span>
-              <select
-                value={selectedScene?.metro ?? ''}
-                disabled={sceneList.isLoading}
-                onChange={event => changeScene(event.target.value)}
-                className="bg-transparent focus:outline-none"
-                aria-label="Chart scene"
-              >
-                <option value="">All scenes</option>
-                {(sceneList.data?.scenes ?? []).map(option => (
-                  <option key={option.metro} value={option.metro}>
-                    {location(option.city, option.state)}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <SceneSwitcher
+              scenes={sceneList.data?.scenes ?? []}
+              selectedScene={selectedScene}
+              isLoading={sceneList.isLoading}
+              isError={sceneList.isError && !selectedScene}
+              onChange={changeScene}
+              onRetry={() => void sceneList.refetch()}
+            />
           </div>
         </div>
       </header>

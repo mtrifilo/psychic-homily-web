@@ -150,7 +150,7 @@ func (s *EntityRequestService) CreateRequest(
 	req := &communitym.EntityRequest{
 		EntityType:    entityType,
 		Payload:       &raw,
-		RequesterID:   user.ID,
+		RequesterID:   &user.ID,
 		SourceContext: sourceContext,
 		DecisionState: communitym.EntityRequestStatePending,
 	}
@@ -783,7 +783,7 @@ func (s *EntityRequestService) Withdraw(requestID, requesterID uint) (*community
 		if err != nil {
 			return nil, err
 		}
-		if existing == nil || existing.RequesterID != requesterID {
+		if existing == nil || !servicesshared.IsSameUser(existing.RequesterID, requesterID) {
 			return nil, apperrors.ErrEntityRequestNotFound(requestID)
 		}
 		return nil, apperrors.ErrEntityRequestInvalidState(requestID, string(existing.DecisionState))

@@ -15,6 +15,7 @@ import { useAuthGatedAction } from '@/lib/hooks/common/useAuthGatedAction'
 // shared component (and their AuthContext/router dependencies) for one button,
 // and it is the path the Atlas suites already mock.
 import { FollowButton } from '@/components/shared/FollowButton'
+import { GatedActionNote } from '@/components/shared/GatedActionNote'
 // Deep imports for the same reason as FollowButton above: the teaser needs one
 // byline renderer and one hook, not every shared component or the whole
 // comments feature barrel (which drags in the field-note editor and its
@@ -215,8 +216,23 @@ export function VenuePanel({
   // issues, and the expired-session link under the error below. Only the
   // redirect names the intent that opens Create account; the expired-session
   // link opens Sign in, since a 401 there means the viewer had a session.
-  const { onClick: gatedConfirm, buildSignInHrefForHere: signInHref } =
-    useAuthGatedAction('confirm', () => confirm.mutate(venue.id))
+  const confirmRef = useRef<HTMLButtonElement>(null)
+  const {
+    onClick: gatedConfirm,
+    buildSignInHrefForHere: signInHref,
+    note: confirmNote,
+  } = useAuthGatedAction('confirm', () => confirm.mutate(venue.id), {
+    target: { entityType: 'venue', entityId: venue.id },
+    isReady: !confirmInert,
+    isDone: hasConfirmed,
+    // Reset on a refusal: the note reports it, so the inline error must not.
+    run: () =>
+      confirm.mutateAsync(venue.id).catch(error => {
+        confirm.reset()
+        throw error
+      }),
+    anchorRef: confirmRef,
+  })
 
   // Inert outranks the auth branch, and the order is load-bearing HERE and
   // nowhere else in this class: every sibling control renders natively
@@ -244,7 +260,11 @@ export function VenuePanel({
   const actions = (
     <>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <FollowButton entityType="venues" entityId={venue.id} />
+        <FollowButton
+          entityType="venues"
+          entityId={venue.id}
+          entityName={venue.name}
+        />
         {/* `aria-disabled`, NOT the native `disabled` attribute — the same
             rule ArtistPanel's stepper follows (PSY-1540's review): the
             native attribute drops the control out of the tab order, so a
@@ -254,6 +274,7 @@ export function VenuePanel({
             accessible name; the click is inert on our side (handleConfirm
             returns early) rather than the browser's. */}
         <Button
+          ref={confirmRef}
           type="button"
           variant="outline"
           size="sm"
@@ -275,6 +296,12 @@ export function VenuePanel({
               ? 'Confirming…'
               : '✓ Confirm info'}
         </Button>
+        <GatedActionNote
+          note={confirmNote}
+          anchorRef={confirmRef}
+          done={`You confirmed ${venue.name}'s info is current.`}
+          failed={`Couldn't confirm ${venue.name}'s info.`}
+        />
       </div>
 
       {/* Inline, beside the control that failed — there is no toast

@@ -24,6 +24,6 @@ Use `psy-dispatch` for two or more backend tickets at once, `psy-loop` to work a
 10. **Open the PR** (section 8) and read its checks. A failed check: fix it and push again.
 11. **Merge it once it has earned it,** without asking (section 9: the conditions, then "How a PR gets into a batch"). Another session's PR goes along only if that session agrees. A PR that is behind main is fine: do not press Update branch or rebase to catch up. If a condition does not hold, leave the PR open and say which one.
 12. **Afterwards** (section 9): watch main's full run on the merge commit, clear a red main before anything else, run the stage check for a visible change, close servers and browsers, remove the worktree.
-13. **Tell the owner** what shipped, what you could not check, and what waits for him.
+13. **Tell the owner** what shipped, what you could not check, and what waits for them.
 
 If the owner dispatched this work through another agent that said "do not merge", stop after step 10.

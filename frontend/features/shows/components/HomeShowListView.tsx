@@ -30,6 +30,14 @@ import { SaveDefaultsButton } from '@/components/filters/SaveDefaultsButton'
  */
 const HOME_SHOW_EXCLUSION_HEADROOM = 4
 
+/**
+ * A signed-out Save here is finished on the show's own page. The home a viewer
+ * signs in to chooses its shows by other rules, and drops the saved ones, so
+ * the row that was pressed may not be there to come back to.
+ */
+const showPagePath = (show: { id: number; slug?: string }) =>
+  `/shows/${show.slug || show.id}`
+
 const DAY_MS = 24 * 60 * 60 * 1000
 
 interface HomeShowListViewProps {
@@ -299,6 +307,7 @@ export function HomeShowListView({
                   <ShowRowSaveButton
                     showId={show.id}
                     saveData={batchedSaveFor(saveCounts, show.id)}
+                    returnPath={showPagePath(show)}
                   />
                 }
               />
@@ -312,6 +321,7 @@ export function HomeShowListView({
                 show={show}
                 isAdmin={isAdmin}
                 saveData={batchedSaveFor(saveCounts, show.id)}
+                saveReturnPath={showPagePath(show)}
               />
             ))}
           </div>

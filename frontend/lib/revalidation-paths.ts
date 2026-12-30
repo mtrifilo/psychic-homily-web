@@ -206,8 +206,13 @@ export function releasePages(
 // ---------------------------------------------------------------------------
 
 /** Entity types the internal revalidate endpoint accepts, → URL segment. */
-export const OUT_OF_BAND_SEGMENTS: Readonly<Record<string, string>> =
-  SINGULAR_TO_SEGMENT
+export const OUT_OF_BAND_SEGMENTS: Readonly<Record<string, string>> = {
+  ...SINGULAR_TO_SEGMENT,
+  // Not an entity the proxy rules address by type, so it is only here. A tag
+  // page names its creator and top contributors, and the backend sends it when
+  // one of those accounts closes or reopens.
+  tag: 'tags',
+}
 
 /**
  * Pages made stale by an out-of-band write to one entity.

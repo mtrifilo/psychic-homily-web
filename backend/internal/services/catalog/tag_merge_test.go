@@ -77,7 +77,7 @@ func (s *TagMergeIntegrationSuite) applyTag(tagID uint, entityType string, entit
 		TagID:         tagID,
 		EntityType:    entityType,
 		EntityID:      entityID,
-		AddedByUserID: userID,
+		AddedByUserID: &userID,
 	}
 	s.Require().NoError(s.db.Create(et).Error)
 	// Mirror usage_count increment used by AddTagToEntity so counts stay sane.

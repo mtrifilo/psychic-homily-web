@@ -78,11 +78,13 @@ type CommentResponse struct {
 	EntityType string `json:"entity_type"`
 	EntityID   uint   `json:"entity_id"`
 	Kind       string `json:"kind"`
-	UserID     uint   `json:"user_id"`
+	// UserID is the author, or null when their account is closed or deleted.
+	UserID *uint `json:"user_id"`
 	// AuthorName is the resolved display name for the comment's author, and is
 	// never empty: a comment's author slot has to say something, so this
 	// surface bottoms out at "Anonymous" rather than omitting the byline the
-	// way a CONTRIBUTION credit does.
+	// way a CONTRIBUTION credit does. It is "[deleted]" while the author's
+	// account is closed and after it is deleted.
 	//
 	// Chain: display_name → username → first/last → "Anonymous"
 	// (shared.ResolvePublicUserName). There is NO email tier: comments are
@@ -93,9 +95,8 @@ type CommentResponse struct {
 	AuthorName string `json:"author_name"`
 	// AuthorUsername is the author's username when set — used by the
 	// frontend to link the byline to /users/:username. Pointer so the JSON
-	// encodes null (not "") for accounts that never set a username, the
-	// same shape PSY-353 standardized for collection contributor
-	// attribution. PSY-552.
+	// encodes null (not "") for accounts that never set a username and for
+	// closed or deleted ones.
 	AuthorUsername  *string          `json:"author_username"`
 	ParentID        *uint            `json:"parent_id,omitempty"`
 	RootID          *uint            `json:"root_id,omitempty"`

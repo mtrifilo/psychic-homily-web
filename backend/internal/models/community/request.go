@@ -35,7 +35,8 @@ type Request struct {
 	EntityType        string     `json:"entity_type" gorm:"column:entity_type;not null;size:50"`
 	RequestedEntityID *uint      `json:"requested_entity_id,omitempty" gorm:"column:requested_entity_id"`
 	Status            string     `json:"status" gorm:"column:status;not null;default:'pending';size:20"`
-	RequesterID       uint       `json:"requester_id" gorm:"column:requester_id;not null"`
+	// nil once the requester deletes their account; the row stays.
+	RequesterID       *uint      `json:"requester_id" gorm:"column:requester_id"`
 	FulfillerID       *uint      `json:"fulfiller_id,omitempty" gorm:"column:fulfiller_id"`
 	VoteScore         int        `json:"vote_score" gorm:"column:vote_score;not null;default:0"`
 	Upvotes           int        `json:"upvotes" gorm:"column:upvotes;not null;default:0"`

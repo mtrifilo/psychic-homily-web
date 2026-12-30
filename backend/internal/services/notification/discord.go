@@ -378,27 +378,6 @@ func (s *DiscordService) NotifyNewRadioShows(stationName string, newShowNames []
 	s.enqueue(discordNotice{kind: kindNewRadioShows, embed: embed})
 }
 
-// HashEmail masks an email for privacy (e.g., "jo***@example.com")
-func HashEmail(email string) string {
-	if email == "" {
-		return "N/A"
-	}
-
-	parts := strings.Split(email, "@")
-	if len(parts) != 2 {
-		return "N/A"
-	}
-
-	local := parts[0]
-	domain := parts[1]
-
-	if len(local) <= 2 {
-		return local[:1] + "***@" + domain
-	}
-
-	return local[:2] + "***@" + domain
-}
-
 // buildVenueList builds a comma-separated list of venue names
 func buildVenueList(venues []contracts.VenueResponse) string {
 	if len(venues) == 0 {

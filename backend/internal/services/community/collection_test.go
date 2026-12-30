@@ -1157,7 +1157,7 @@ func (suite *CollectionServiceIntegrationTestSuite) TestAddItem_Artist() {
 	suite.Equal(artist.ID, resp.EntityID)
 	suite.Equal("Test Artist", resp.EntityName)
 	suite.Equal(0, resp.Position)
-	suite.Equal(user.ID, resp.AddedByUserID)
+	suite.Equal(&user.ID, resp.AddedByUserID)
 }
 
 func (suite *CollectionServiceIntegrationTestSuite) TestAddItem_Venue() {
@@ -1328,7 +1328,7 @@ func (suite *CollectionServiceIntegrationTestSuite) TestAddItem_CollaborativeByO
 	})
 
 	suite.Require().NoError(err)
-	suite.Equal(collaborator.ID, resp.AddedByUserID)
+	suite.Equal(&collaborator.ID, resp.AddedByUserID)
 }
 
 func (suite *CollectionServiceIntegrationTestSuite) TestAddItem_NonCollaborativeForbidden() {
@@ -1489,6 +1489,36 @@ func (suite *CollectionServiceIntegrationTestSuite) TestReorderItems_Success() {
 	suite.Equal("Reorder Third", detail.Items[0].EntityName)
 	suite.Equal("Reorder Second", detail.Items[1].EntityName)
 	suite.Equal("Reorder First", detail.Items[2].EntityName)
+}
+
+// Items are locked in ascending id whatever order the client lists them in, and
+// an item listed twice takes its last position. While the lowest is held
+// elsewhere the reorder waits for it without holding a higher one.
+func (suite *CollectionServiceIntegrationTestSuite) TestReorderItems_LocksInAscendingID() {
+	user := suite.createTestUser("LockOrder")
+	coll := suite.createBasicCollection(user, "Lock Order")
+	var ids []uint
+	for _, name := range []string{"Lock A", "Lock B", "Lock C"} {
+		item, _, err := suite.collectionService.AddItem(coll.Slug, user.ID, &contracts.AddCollectionItemRequest{
+			EntityType: communitym.CollectionEntityArtist, EntityID: suite.createTestArtist(name).ID,
+		})
+		suite.Require().NoError(err)
+		ids = append(ids, item.ID)
+	}
+
+	testutil.RequireLocksAscending(suite.T(), suite.db, "collection_items", ids[0], ids[2], func() error {
+		return suite.collectionService.ReorderItems(coll.Slug, user.ID, &contracts.ReorderCollectionItemsRequest{
+			Items: []contracts.ReorderItem{
+				{ItemID: ids[2], Position: 9}, {ItemID: ids[1], Position: 1},
+				{ItemID: ids[0], Position: 2}, {ItemID: ids[2], Position: 0},
+			},
+		})
+	})
+
+	var positions []int
+	suite.Require().NoError(suite.db.Model(&communitym.CollectionItem{}).
+		Where("collection_id = ?", coll.ID).Order("id").Pluck("position", &positions).Error)
+	suite.Equal([]int{2, 1, 0}, positions)
 }
 
 func (suite *CollectionServiceIntegrationTestSuite) TestReorderItems_Forbidden() {
@@ -2131,11 +2161,18 @@ func (suite *CollectionServiceIntegrationTestSuite) TestGetUserCollections_NewSi
 		Where("id = ?", item3.ID).
 		Update("created_at", visitedAt.Add(45*time.Minute)).Error)
 
+	// Item 4 added AFTER visit by somebody whose account is deleted since:
+	// it has no adder, and should count.
+	suite.Require().NoError(suite.db.Create(&communitym.CollectionItem{
+		CollectionID: coll.ID, EntityType: communitym.CollectionEntityArtist,
+		EntityID: suite.createTestArtist("A4").ID,
+	}).Error)
+
 	// Fetch via the user-collections endpoint.
 	resp, _, err := suite.collectionService.GetUserCollections(subscriber.ID, "", 20, 0)
 	suite.Require().NoError(err)
 	suite.Require().Len(resp, 1)
-	suite.Equal(1, resp[0].NewSinceLastVisit, "expected exactly one new item since visit (excluding self-add)")
+	suite.Equal(2, resp[0].NewSinceLastVisit, "items 2 and 4: after the visit and not the viewer's own")
 }
 
 // TestGetUserCollections_NewSinceLastVisit_NeverVisited_FallsBackToSubscriptionStart
@@ -3879,4 +3916,55 @@ func (suite *CollectionServiceIntegrationTestSuite) TestCollectionShowHydration_
 	suite.Require().NoError(err)
 	suite.NotEmpty(containingGated,
 		"the owner must still see their own collection holding a gated show, or they cannot curate it")
+}
+
+// Tags name a collection with no foreign key, so deleting one releases them.
+func (suite *CollectionServiceIntegrationTestSuite) TestDeleteCollection_ReleasesItsTags() {
+	user := suite.createTestUser("TagOwner")
+	doomed := suite.createPublicCollection(user, "Doomed Tags")
+	kept := suite.createPublicCollection(user, "Kept Tags")
+	tag := &catalogm.Tag{Name: "delete-collection-tag", Slug: "delete-collection-tag", Category: "other", UsageCount: 2}
+	suite.Require().NoError(suite.db.Create(tag).Error)
+	for _, c := range []uint{doomed.ID, kept.ID} {
+		suite.Require().NoError(suite.db.Create(&catalogm.EntityTag{
+			TagID: tag.ID, EntityType: catalogm.TagEntityCollection, EntityID: c, AddedByUserID: &user.ID,
+		}).Error)
+		suite.Require().NoError(suite.db.Create(&catalogm.TagVote{
+			TagID: tag.ID, EntityType: catalogm.TagEntityCollection, EntityID: c, UserID: user.ID, Vote: 1,
+		}).Error)
+	}
+
+	_, err := suite.collectionService.DeleteCollection(doomed.Slug, user.ID, false)
+	suite.Require().NoError(err)
+
+	var tagged, voted []uint
+	suite.Require().NoError(suite.db.Model(&catalogm.EntityTag{}).Where("tag_id = ?", tag.ID).Pluck("entity_id", &tagged).Error)
+	suite.Require().NoError(suite.db.Model(&catalogm.TagVote{}).Where("tag_id = ?", tag.ID).Pluck("entity_id", &voted).Error)
+	suite.Equal([]uint{kept.ID}, tagged)
+	suite.Equal([]uint{kept.ID}, voted)
+	suite.Require().NoError(suite.db.First(tag, tag.ID).Error)
+	suite.Equal(1, tag.UsageCount)
+}
+
+// The id of whoever added an item is withheld while their account is closed.
+func (suite *CollectionServiceIntegrationTestSuite) TestItems_WithholdTheIDOfAClosedAdder() {
+	creator := suite.createTestUser("ItemOwner")
+	adder := suite.createTestUser("ItemAdder")
+	coll := suite.createPublicCollection(creator, "Closed Adder")
+	artist := suite.createTestArtist("Closed Adder Artist")
+	suite.Require().NoError(suite.db.Create(&communitym.CollectionItem{
+		CollectionID: coll.ID, EntityType: communitym.CollectionEntityArtist, EntityID: artist.ID, AddedByUserID: &adder.ID,
+	}).Error)
+	addedBy := func() *uint {
+		got, err := suite.collectionService.GetBySlug(coll.Slug, 0)
+		suite.Require().NoError(err)
+		suite.Require().Len(got.Items, 1)
+		return got.Items[0].AddedByUserID
+	}
+
+	suite.Equal(&adder.ID, addedBy())
+	testutil.SoftDeleteAccount(suite.T(), suite.db, adder.ID)
+	suite.Nil(addedBy())
+	testutil.ReopenAccount(suite.T(), suite.db, adder.ID)
+	suite.Equal(&adder.ID, addedBy())
 }

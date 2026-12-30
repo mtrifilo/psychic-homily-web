@@ -1296,6 +1296,8 @@ func (s *ShowService) buildUpdatedShowResponse(
 		artistResponses = loaded
 	}
 
+	publicIDs := shared.BatchPublicUserIDs(tx, []uint{shared.UserIDOrZero(show.SubmittedBy)})
+
 	// The frontend refreshes the cached show page by this slug after an edit.
 	slug := ""
 	if show.Slug != nil {
@@ -1318,7 +1320,7 @@ func (s *ShowService) buildUpdatedShowResponse(
 		ShowTicketLink:  show.ShowsTicketLink(),
 		ImageURL:        show.ImageURL,
 		Status:          string(show.Status),
-		SubmittedBy:     show.SubmittedBy,
+		SubmittedBy:     publicIDs[shared.UserIDOrZero(show.SubmittedBy)],
 		RejectionReason: show.RejectionReason,
 		Venues:          venueResponses,
 		Artists:         artistResponses,
@@ -2191,9 +2193,9 @@ func (s *ShowService) UnpublishShow(showID uint, userID uint, isAdmin bool) (*co
 
 	var response *contracts.ShowResponse
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		// Get the show
+		// Locked so an overlapping change is judged against the committed status.
 		var show catalogm.Show
-		if err := tx.First(&show, showID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&show, showID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return apperrors.ErrShowNotFound(showID)
 			}
@@ -2242,9 +2244,9 @@ func (s *ShowService) MakePrivateShow(showID uint, userID uint, isAdmin bool) (*
 
 	var response *contracts.ShowResponse
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		// Get the show
+		// Locked so an overlapping change is judged against the committed status.
 		var show catalogm.Show
-		if err := tx.First(&show, showID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&show, showID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return apperrors.ErrShowNotFound(showID)
 			}
@@ -2295,9 +2297,9 @@ func (s *ShowService) PublishShow(showID uint, userID uint, isAdmin bool) (*cont
 
 	var response *contracts.ShowResponse
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		// Get the show with venues preloaded
+		// Locked so an overlapping change is judged against the committed status.
 		var show catalogm.Show
-		if err := tx.Preload("Venues").First(&show, showID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Venues").First(&show, showID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return apperrors.ErrShowNotFound(showID)
 			}
@@ -2913,7 +2915,9 @@ func (s *ShowService) attachSceneLink(resp *contracts.ShowResponse, show *catalo
 // response even if the helper's name gate were later removed. Structural, not
 // incidental — keep it that way. Every OTHER chain column must stay listed, and
 // so must privacy_settings and profile_visibility: a missing privacy column
-// unmarshals as the DEFAULTS, which have contributions VISIBLE.
+// unmarshals as the DEFAULTS, which have contributions VISIBLE. is_active and
+// deleted_at must stay too: without them every submitter reads as closed and no
+// show has a byline.
 //
 // Nothing here decides WHO may see the byline; the route does. A show the
 // caller may not see is 404'd before the response is serialized
@@ -2925,7 +2929,7 @@ func (s *ShowService) attachSubmitterAttribution(resp *contracts.ShowResponse) {
 	}
 
 	var user authm.User
-	if err := s.db.Select("id, username, display_name, first_name, last_name, privacy_settings, profile_visibility").
+	if err := s.db.Select("id, username, display_name, first_name, last_name, privacy_settings, profile_visibility, is_active, deleted_at").
 		First(&user, *resp.SubmittedBy).Error; err != nil {
 		// Logged, never fatal: a byline is not worth failing a page read over.
 		// Both arms are genuinely unexpected here — a query error, or the
@@ -3058,7 +3062,8 @@ func (s *ShowService) fetchBillsForShows(showIDs []uint) map[uint][]contracts.Ar
 // buildShowResponses instead, or they pay those two queries per row.
 func (s *ShowService) buildShowResponse(show *catalogm.Show) *contracts.ShowResponse {
 	bills := s.fetchBillsForShows([]uint{show.ID})
-	return assembleShowResponse(show, bills[show.ID])
+	publicIDs := shared.BatchPublicUserIDs(s.db, []uint{shared.UserIDOrZero(show.SubmittedBy)})
+	return assembleShowResponse(show, bills[show.ID], publicIDs)
 }
 
 // buildShowResponses converts a page of Show models to responses, resolving the
@@ -3078,14 +3083,17 @@ func (s *ShowService) buildShowResponse(show *catalogm.Show) *contracts.ShowResp
 // reckon with this.
 func (s *ShowService) buildShowResponses(shows []catalogm.Show) []*contracts.ShowResponse {
 	showIDs := make([]uint, len(shows))
+	submitterIDs := make([]uint, len(shows))
 	for i := range shows {
 		showIDs[i] = shows[i].ID
+		submitterIDs[i] = shared.UserIDOrZero(shows[i].SubmittedBy)
 	}
 	bills := s.fetchBillsForShows(showIDs)
+	publicIDs := shared.BatchPublicUserIDs(s.db, submitterIDs)
 
 	responses := make([]*contracts.ShowResponse, len(shows))
 	for i := range shows {
-		responses[i] = assembleShowResponse(&shows[i], bills[shows[i].ID])
+		responses[i] = assembleShowResponse(&shows[i], bills[shows[i].ID], publicIDs)
 	}
 	return responses
 }
@@ -3093,8 +3101,9 @@ func (s *ShowService) buildShowResponses(shows []catalogm.Show) []*contracts.Sho
 // assembleShowResponse builds the response for one show from data already in
 // hand. No queries: the bill arrives pre-resolved from fetchBillsForShows, which
 // is what lets the list paths batch. This is the single definition of the
-// ShowResponse shape — every producer on ShowService ends here.
-func assembleShowResponse(show *catalogm.Show, artists []contracts.ArtistResponse) *contracts.ShowResponse {
+// ShowResponse shape: every producer on ShowService ends here. publicIDs is
+// shared.BatchPublicUserIDs over the submitters.
+func assembleShowResponse(show *catalogm.Show, artists []contracts.ArtistResponse, publicIDs map[uint]*uint) *contracts.ShowResponse {
 	// A show with no billed artists must serialize as [], not null: the field
 	// carries no omitempty, so a nil slice would tell the client the bill is
 	// unknown rather than empty.
@@ -3149,7 +3158,7 @@ func assembleShowResponse(show *catalogm.Show, artists []contracts.ArtistRespons
 		ShowTicketLink:    show.ShowsTicketLink(),
 		ImageURL:          show.ImageURL,
 		Status:            string(show.Status),
-		SubmittedBy:       show.SubmittedBy,
+		SubmittedBy:       publicIDs[shared.UserIDOrZero(show.SubmittedBy)],
 		RejectionReason:   show.RejectionReason,
 		RejectionCategory: show.RejectionCategory,
 		Venues:            venues,

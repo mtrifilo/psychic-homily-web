@@ -279,7 +279,7 @@ func (s *NotificationFilterService) QuickCreateFilter(userID uint, entityType st
 	}
 
 	input := contracts.CreateFilterInput{
-		NotifyEmail: true,
+		NotifyEmail: false,
 		NotifyInApp: true,
 	}
 
@@ -754,8 +754,7 @@ func (s *NotificationFilterService) findMatchingFilters(
 // processUserMatches handles matched filters for a single user: bumps match
 // metadata on every matching filter, then delivers at most one user-visible
 // notification for the show (PSY-1467 — managed + advanced overlap must not
-// spam). Delivery prefers a managed match when present so the log attributes
-// to the quick subscription; otherwise the first match wins.
+// spam). pickDeliveryMatch decides which match that notification belongs to.
 //
 // It returns an error when a dedup check or the log insert fails, so nothing
 // was delivered. A duplicate-key insert is not an error: another run logged
@@ -824,16 +823,13 @@ func (s *NotificationFilterService) processUserMatches(userID uint, show *catalo
 }
 
 // pickDeliveryMatch chooses which matched filter owns the single user-visible
-// notification. Prefer managed+email, then any managed, then any email-enabled
-// user filter, then the lowest-id match (query is ORDER BY nf.id).
+// notification. Only the chosen match can send an email, so an email-enabled
+// filter outranks a managed one without email: a quick alert must not swallow an
+// email another alert was set to send. Managed wins within each of those groups,
+// then the lowest id (the query is ORDER BY nf.id).
 func pickDeliveryMatch(matches []filterMatch) filterMatch {
 	for _, m := range matches {
 		if m.Source == notificationm.FilterSourceManaged && m.NotifyEmail {
-			return m
-		}
-	}
-	for _, m := range matches {
-		if m.Source == notificationm.FilterSourceManaged {
 			return m
 		}
 	}
@@ -842,21 +838,48 @@ func pickDeliveryMatch(matches []filterMatch) filterMatch {
 			return m
 		}
 	}
+	for _, m := range matches {
+		if m.Source == notificationm.FilterSourceManaged {
+			return m
+		}
+	}
 	return matches[0]
+}
+
+// withinDailyShowEmailCap reports whether the filter and scene senders may email
+// this user once more today. Both write the current show's log row before they
+// ask, so that row is part of the count.
+//
+// Every filter row carries channel='email', also when the filter only reaches
+// the inbox, so rows whose filter has email off now are left out. "Now" makes the
+// count approximate, because a row does not record whether it was emailed:
+//   - switching a filter's email off drops its sent emails from the count, so
+//     each switch allows at most one more cap's worth from the other alerts;
+//   - switching it on, or deleting the filter, counts its inbox-only rows for up
+//     to a day, which sends too little rather than too much;
+//   - rows the cap itself refused still count, so a user with more than a cap's
+//     worth of matches in every 24 hours gets no email until the matches slow.
+func (s *NotificationFilterService) withinDailyShowEmailCap(userID uint) bool {
+	var emailCount int64
+	dayAgo := time.Now().UTC().Add(-24 * time.Hour)
+	if err := s.db.Table("notification_log AS nl").
+		Joins("LEFT JOIN notification_filters nf ON nf.id = nl.filter_id").
+		Where("nl.user_id = ? AND nl.channel = ? AND nl.sent_at > ?",
+			userID, notificationm.NotificationChannelEmail, dayAgo).
+		Where("(nl.filter_id IS NULL OR nf.notify_email)").
+		Count(&emailCount).Error; err != nil {
+		// An unreadable cap is not permission to send.
+		log.Printf("daily email cap check for user %d: %v", userID, err)
+		return false
+	}
+	return emailCount <= int64(maxFilterEmailsPerDay)
 }
 
 // sendFilterEmail sends a notification email for a matched filter.
 // Rate limited to maxFilterEmailsPerDay per user per day.
 func (s *NotificationFilterService) sendFilterEmail(userID uint, filterID uint, filterName string, show *catalogm.Show) {
-	// Check rate limit: max emails per user per day
-	var emailCount int64
-	dayAgo := time.Now().UTC().Add(-24 * time.Hour)
-	s.db.Model(&notificationm.NotificationLog{}).
-		Where("user_id = ? AND channel = ? AND sent_at > ?", userID, "email", dayAgo).
-		Count(&emailCount)
-
-	if emailCount >= int64(maxFilterEmailsPerDay) {
-		log.Printf("rate limit: skipping filter email for user %d (sent %d today)", userID, emailCount)
+	if !s.withinDailyShowEmailCap(userID) {
+		log.Printf("rate limit: skipping filter email for user %d", userID)
 		return
 	}
 
@@ -978,13 +1001,8 @@ func (s *NotificationFilterService) showEmailContent(show *catalogm.Show) showEm
 // follows have no filter row to sign; the weekly-digest ticket owns richer
 // unsubscribe scoping).
 func (s *NotificationFilterService) sendSceneFollowEmail(userID uint, sceneName string, show *catalogm.Show) {
-	var emailCount int64
-	dayAgo := time.Now().UTC().Add(-24 * time.Hour)
-	s.db.Model(&notificationm.NotificationLog{}).
-		Where("user_id = ? AND channel = ? AND sent_at > ?", userID, "email", dayAgo).
-		Count(&emailCount)
-	if emailCount >= int64(maxFilterEmailsPerDay) {
-		log.Printf("rate limit: skipping scene-follow email for user %d (sent %d today)", userID, emailCount)
+	if !s.withinDailyShowEmailCap(userID) {
+		log.Printf("rate limit: skipping scene-follow email for user %d", userID)
 		return
 	}
 
@@ -1926,7 +1944,7 @@ type commentRow struct {
 	EntityType string
 	EntityID   uint
 	Body       string
-	UserID     uint
+	UserID     *uint
 }
 
 // entityNameRow projects the (id, name|title, slug) tuple from a parent
@@ -1957,7 +1975,7 @@ func (s *NotificationFilterService) enrichCommentNotifications(entries []contrac
 
 	userIDs := make([]uint, 0, len(commentsByID))
 	for _, c := range commentsByID {
-		userIDs = append(userIDs, c.UserID)
+		userIDs = append(userIDs, shared.UserIDOrZero(c.UserID))
 	}
 	// Public chain (PSY-1940). The notification feed is private to its
 	// recipient, but the name it carries is a THIRD PARTY's — the commenter —
@@ -1978,8 +1996,9 @@ func (s *NotificationFilterService) enrichCommentNotifications(entries []contrac
 		if !found {
 			continue
 		}
-		e.CommenterName = names[c.UserID]
-		if u, hasUsername := usernames[c.UserID]; hasUsername && u != nil {
+		authorID := shared.UserIDOrZero(c.UserID)
+		e.CommenterName = names[authorID]
+		if u, hasUsername := usernames[authorID]; hasUsername && u != nil {
 			e.CommenterUsername = *u
 		}
 		e.CommentExcerpt = engagement.BuildExcerpt(c.Body, commentInboxExcerptMaxRunes)

@@ -31,8 +31,9 @@ type RequestResponse struct {
 	RequestedEntitySlug *string `json:"requested_entity_slug,omitempty"`
 	RequestedEntityName *string `json:"requested_entity_name,omitempty"`
 	Status              string  `json:"status"`
-	RequesterID         uint    `json:"requester_id"`
-	RequesterName       string  `json:"requester_name"`
+	// RequesterID is null when the requester's account is closed or deleted.
+	RequesterID   *uint  `json:"requester_id"`
+	RequesterName string `json:"requester_name"`
 	// RequesterUsername is the requester's username when set — pointer so
 	// the JSON encodes null (not "") for accounts that never set a username.
 	// Frontend uses this to render the byline as a link to /users/:username

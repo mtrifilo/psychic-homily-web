@@ -1,6 +1,7 @@
 import {
   cancellationSourceProblem,
   isCalendarDate,
+  isOutsideDates,
   isRowOfAct,
   onDay,
   type FestivalArtistInput,
@@ -41,7 +42,7 @@ export interface CancellationInput {
  */
 export function cancelledDaysProblem(startDate: string, endDate: string, cancelled: readonly string[]): string | null {
   if (cancelled.length === 0) return null;
-  const outside = cancelled.find((day) => day < startDate || day > endDate);
+  const outside = cancelled.find((day) => isOutsideDates(day, startDate, endDate));
   if (outside) return `cancelled day ${outside} is outside the festival's dates, ${startDate} to ${endDate}`;
   const length = Math.round((Date.parse(endDate) - Date.parse(startDate)) / 86_400_000) + 1;
   return new Set(cancelled).size >= length

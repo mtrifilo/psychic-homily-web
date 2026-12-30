@@ -55,7 +55,7 @@ export function lineupPosition(
 export interface FestivalArtistInput {
   name: string;
   /**
-   * A non-music act (a comedian, a speaker), listed as text: `name` is sent as
+   * A non-music act (a comedian, a speaker), a superjam, a talk or a film, listed as text: `name` is sent as
    * written, is never looked up, and gets no artist page.
    */
   text_only?: boolean;
@@ -144,6 +144,30 @@ export function isCalendarDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+/** Whether a day is before or after a festival's dates. All are YYYY-MM-DD, whose text order is date order. */
+export function isOutsideDates(day: string, startDate: string, endDate: string): boolean {
+  return day < startDate || day > endDate;
+}
+
+/**
+ * The warning that names the acts whose day is outside the festival's dates, or
+ * null. Such a day is allowed: it may be a pre-party. Null too when either date
+ * is not known.
+ */
+export function outsideDatesWarning(
+  festival: { name: string; start_date?: string; end_date?: string },
+  artists: ReadonlyArray<Pick<FestivalArtistInput, "name" | "day_date">>,
+): string | null {
+  const { name, start_date: start, end_date: end } = festival;
+  if (!start || !end || !isCalendarDate(start) || !isCalendarDate(end)) return null;
+  const outside = artists.filter((a) => a.day_date && isOutsideDates(a.day_date, start, end));
+  if (outside.length === 0) return null;
+  return (
+    `Outside the dates of "${name}" (${start} to ${end}), check for a typo (allowed): ` +
+    outside.map((a) => `"${a.name}"${onDay(a.day_date)}`).join(", ")
+  );
 }
 
 /** The most characters the API takes for a source URL. */
