@@ -19,7 +19,7 @@ import { APIClient, APIError } from "../lib/api";
 import type { EnvironmentConfig } from "../lib/types";
 import * as display from "../lib/display";
 import { showEventDateBound } from "../lib/dateBound";
-import { searchVenuesByName } from "../lib/duplicates";
+import { findVenue } from "../lib/venueMatch";
 import { printable, printableJSON } from "../lib/radio";
 import { dayInZone } from "../lib/showTimes";
 import { resolveVenueTimezone } from "../lib/timezone";
@@ -28,7 +28,6 @@ import { contentHash } from "../lib/feeds/contentHash";
 import { compareEvents, eventEntries, hasChanges, MAX_STORED_EVENTS, type EventChanges } from "../lib/feeds/eventList";
 import { createFeedFetcher, shareFeedFetches } from "../lib/feeds/fetchFeed";
 import { countCheck, roomMoveCheck, screenEvents, upcomingCheck, type CheckResult, type DateWindow, type DroppedCounts } from "../lib/feeds/screen";
-import { bestVenueMatch } from "./submit-show";
 import {
   getSource,
   listStale,
@@ -226,13 +225,13 @@ async function storedUpcomingCount(client: APIClient, id: number): Promise<numbe
 }
 
 /**
- * `ph batch`, which an agent's refresh imports through, finds a venue by name,
- * so the source's venue must resolve, by that same match, to itself rather
- * than to a similarly named venue. A failed search throws (our API's error)
+ * `ph batch`, which an agent's refresh imports through, finds a venue by name
+ * and place, so the source's venue must resolve, by that same match, to itself
+ * rather than to a twin of it. A failed search throws (our API's error)
  * instead of reading as "no such venue".
  */
 async function venueCheck(client: APIClient, venue: VenueRow): Promise<CheckResult> {
-  const resolved = bestVenueMatch(venue.name, await searchVenuesByName(client, venue.name));
+  const { venue: resolved } = await findVenue(client, venue);
   let measured: string;
   if (resolved?.id === venue.id) measured = `"${venue.name}" resolves to venue ${venue.id}`;
   else if (resolved?.id !== undefined) measured = `"${venue.name}" resolves to venue ${resolved.id} ("${resolved.name}"), not ${venue.id}`;

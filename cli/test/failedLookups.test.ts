@@ -188,7 +188,7 @@ describe("submit commands fail only the item whose lookup failed", () => {
       };
     reads["/artists/search"] = onlyOnce(knownArtists);
     reads["/venues/search"] = onlyOnce(knownRoom);
-    const item = festival({ artists: [{ name: "Act" }], venues: [{ name: "Room" }] });
+    const item = festival({ city: "Phoenix", state: "AZ", artists: [{ name: "Act" }], venues: [{ name: "Room" }] });
     const results = await submitFestivals([item] as Parameters<typeof submitFestivals>[0], ENV, true);
     expect(results).toMatchObject([{ action: "created" }]);
     expect(writes).toEqual(["POST /festivals", "POST /festivals/900/artists", "POST /festivals/900/venues"]);

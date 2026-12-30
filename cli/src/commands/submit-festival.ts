@@ -1,12 +1,15 @@
 import { APIClient, APIError } from "../lib/api";
 import type { EnvironmentConfig } from "../lib/types";
 import * as display from "../lib/display";
+import { printable } from "../lib/radio";
 import { lookup, lookupFailure, once } from "../lib/lookup";
+import { findVenue, listedVenue, placeLabel, possibleVenueNotes, sameRoom, type VenueMatch, type WantedVenue } from "../lib/venueMatch";
 import { green, yellow, gray, dim, cyan } from "../lib/ansi";
 import { validateFestival } from "../lib/schemas";
 import {
   checkDuplicate,
   similarityScore,
+  type EntitySearchResult,
   type DuplicateCheckResult,
   type FieldComparison,
 } from "../lib/duplicates";
@@ -40,6 +43,9 @@ import { isPlaceholderArtistName, placeholderCreator, type PlaceholderCreator, t
 /** Festival venue entry from the input JSON. */
 interface FestivalVenueInput {
   name: string;
+  /** The venue's own place, when it is not in the festival's city. */
+  city?: string;
+  state?: string;
   is_primary?: boolean;
 }
 
@@ -283,6 +289,18 @@ async function cancelDays(client: APIClient, festivalId: number, days: Cancelled
   return results;
 }
 
+type VenueFinder = (venue: WantedVenue) => Promise<VenueMatch<EntitySearchResult>>;
+
+/** Says, before anything is written, that a venue will not be linked and what to state instead. */
+function warnUnlinkedVenue(venue: WantedVenue, { venue: stored, possible }: VenueMatch<EntitySearchResult>): void {
+  if (stored) return;
+  const reason = venue.city
+    ? `no stored venue matches it in ${placeLabel(venue)}. If the place is wrong or has no state, give the venue its own city and state`
+    : "neither it nor the festival states a city";
+  display.warn(printable(`  Venue "${venue.name}" will not be linked: ${reason}`));
+  for (const note of possibleVenueNotes(possible)) display.warn(`  Possible twin: ${note}`);
+}
+
 /** The best catalogue match for a name, or null when there is none. */
 type Finder = (name: string) => Promise<{ id: number; name: string; confidence: number } | null>;
 
@@ -313,43 +331,6 @@ async function resolveArtistId(
     const scored = result.artists
       .map((a) => ({ ...a, score: similarityScore(name, a.name) }))
       .filter((a) => a.score >= 0.7)
-      .sort((a, b) => b.score - a.score);
-
-    if (scored.length > 0) {
-      return { id: scored[0].id, name: scored[0].name, confidence: scored[0].score };
-    }
-
-    return null;
-  });
-}
-
-/**
- * Resolve a venue name to an ID via GET /venues/search.
- * Returns the best match's ID and confidence score, or null if not found.
- * Uses similarityScore to prevent false positives. Throws a LookupError when
- * the search fails.
- */
-async function resolveVenueId(
-  client: APIClient,
-  name: string,
-): Promise<{ id: number; name: string; confidence: number } | null> {
-  return lookup(`venue "${name}"`, async () => {
-    const result = await client.get<{
-      venues: Array<{ id: number; name: string; slug: string }>;
-    }>("/venues/search", { q: name });
-
-    if (!result.venues?.length) return null;
-
-    const exact = result.venues.find(
-      (v) => v.name.toLowerCase() === name.toLowerCase(),
-    );
-    if (exact) return { id: exact.id, name: exact.name, confidence: 1.0 };
-
-    // Find best match by similarity score, require >= 0.5
-    // (lower threshold for venues since formal names often include prefixes like "Margaret T.")
-    const scored = result.venues
-      .map((v) => ({ ...v, score: similarityScore(name, v.name) }))
-      .filter((v) => v.score >= 0.5)
       .sort((a, b) => b.score - a.score);
 
     if (scored.length > 0) {
@@ -403,6 +384,8 @@ export async function submitFestivals(
   festivals: FestivalInput[],
   env: EnvironmentConfig,
   confirm: boolean,
+  /** Venues the same batch creates before its festivals; only a dry run needs them. */
+  plannedVenues: WantedVenue[] = [],
 ): Promise<FestivalResult[]> {
   const client = new APIClient(env);
 
@@ -493,7 +476,10 @@ export async function submitFestivals(
   // wrong positions.
   const findArtist: Finder = once((name) => resolveArtistId(client, name));
   const createPlaceholder = placeholderCreator(client, resolveArtistId);
-  const findVenue: Finder = once((name) => resolveVenueId(client, name));
+  const findStoredVenue: VenueFinder = once(
+    (venue: WantedVenue) => findVenue(client, venue),
+    (venue) => JSON.stringify([venue.name, venue.city, venue.state, venue.country]),
+  );
   let lookupErrors = 0;
 
   for (const festival of validFestivals) {
@@ -509,7 +495,11 @@ export async function submitFestivals(
       }
       const marks = await planMarks(client, dupResult.existingId, festival, artists, confirm);
       if (dupResult.action === "skip" && (marks.edition || marks.days.length > 0)) dupResult.action = "update";
-      for (const venue of festival.venues ?? []) await findVenue(venue.name);
+      for (const input of festival.venues ?? []) {
+        const venue = listedVenue(festival, input);
+        const match = await findStoredVenue(venue);
+        if (!plannedVenues.some((p) => sameRoom(p, venue))) warnUnlinkedVenue(venue, match);
+      }
       planned.push({ input: festival, dupResult, artists, marks });
     } catch (err) {
       const message = lookupFailure(err);
@@ -665,7 +655,7 @@ export async function submitFestivals(
 
     // Link venues
     if (f.venues?.length) {
-      result.venueResults = await linkVenues(client, festivalId, f.venues, findVenue);
+      result.venueResults = await linkVenues(client, festivalId, f, findStoredVenue);
     }
 
     // Apply tags
@@ -730,7 +720,7 @@ export async function submitFestivals(
 
       // Link venues
       if (f.venues?.length) {
-        result.venueResults = await linkVenues(client, festivalId, f.venues, findVenue);
+        result.venueResults = await linkVenues(client, festivalId, f, findStoredVenue);
       }
 
       // Apply tags if any
@@ -789,7 +779,7 @@ export async function submitFestivals(
 
       // Link venues
       if (f.venues?.length) {
-        result.venueResults = await linkVenues(client, festivalId, f.venues, findVenue);
+        result.venueResults = await linkVenues(client, festivalId, f, findStoredVenue);
       }
 
       // Apply tags if any
@@ -957,18 +947,18 @@ async function linkArtists(
 }
 
 /**
- * Resolve venue names and link them to a festival.
+ * Resolve a festival's venues and link them to it.
  */
 async function linkVenues(
   client: APIClient,
   festivalId: number,
-  venues: FestivalVenueInput[],
-  findVenue: Finder,
+  festival: FestivalInput,
+  findStoredVenue: VenueFinder,
 ): Promise<VenueLinkResult[]> {
   const linkResults: VenueLinkResult[] = [];
 
-  for (const venue of venues) {
-    const resolved = await findVenue(venue.name);
+  for (const venue of festival.venues ?? []) {
+    const { venue: resolved } = await findStoredVenue(listedVenue(festival, venue));
     if (!resolved) {
       display.warn(
         `Venue "${venue.name}" not found in database — skipping`,

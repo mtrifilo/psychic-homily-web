@@ -247,9 +247,9 @@ describe("a fill on an existing show", () => {
 });
 
 test("a venue a festival could not be linked to is counted", async () => {
-  reads["/venues/search"] = { venues: [{ id: 7, name: "Good Room", slug: "good-room" }] };
+  reads["/venues/search"] = { venues: [{ id: 7, name: "Good Room", slug: "good-room", city: "Phoenix", state: "AZ" }] };
   refused = (request) => request.startsWith("POST /festivals/900/venues");
-  const input = [festival({ venues: [{ name: "Good Room" }] })] as Parameters<typeof submitFestivals>[0];
+  const input = [festival({ city: "Phoenix", state: "AZ", venues: [{ name: "Good Room" }] })] as Parameters<typeof submitFestivals>[0];
   const [result] = await submitFestivals(input, ENV, true);
   expect([result.action, linkErrorCount(result)]).toEqual(["created", 1]);
 });
@@ -320,15 +320,16 @@ describe("a venue with an empty state", () => {
     expect(await processBatch(batch({ ...room, city: "Leeds", country: "England" }), ENV, false)).toMatchObject({ totalErrors: 1 });
   });
 
-  test.each([false, true])("is refused when its venue item matched another venue (confirm %p)", async (confirm) => {
+  test.each([false, true])("is created by its venue item, though another room there has a similar name (confirm %p)", async (confirm) => {
     reads["/venues/search"] = { venues: [{ id: 7, name: "O2 Academy Islington", city: "London", state: "", country: "England" }] };
     const brixton = { name: "O2 Academy Brixton", city: "London", state: "" };
     const items = [
       { entity_type: "venue", ...brixton, country: "England" },
       { entity_type: "show", ...show("Act", { city: "London", state: "", venues: [brixton] }) },
     ] as Items;
-    expect(await processBatch(items, ENV, confirm)).toMatchObject({ totalCreated: 0, totalSkipped: 1, totalErrors: 1 });
-    expect(writes).toEqual([]);
+    // The confirmed show still finds no Brixton: this mock's search never returns the new row.
+    expect(await processBatch(items, ENV, confirm)).toMatchObject(confirm ? { totalCreated: 1, totalErrors: 1 } : { totalCreated: 2, totalErrors: 0 });
+    expect(writes).toEqual(confirm ? ["POST /admin/venues O2 Academy Brixton"] : []);
   });
 
   test("a dry run does not guess the timezone of a venue still to be created", async () => {
