@@ -343,6 +343,43 @@ describe('Library saved shows, a page at a time', () => {
     expect(listRequests()).toHaveLength(2)
   })
 
+  it('pages and closes the Past list on its own', async () => {
+    saved.past = range(62).map(id => id + 200)
+    await renderLibrary()
+    await loadMoreReady()
+    const past = within(screen.getByRole('region', { name: 'Past' }))
+    expect(past.getByText('Showing 4 of 62')).toBeTruthy()
+    fireEvent.click(past.getByRole('button', { name: 'Load more' }))
+    await waitFor(() => expect(past.getAllByRole('article')).toHaveLength(50))
+    expect(rowCount()).toBe(4)
+    fireEvent.click(past.getByRole('button', { name: 'Show fewer' }))
+    expect(past.getAllByRole('article')).toHaveLength(4)
+  })
+
+  it('offers a retry when the refill after an unsave fails', async () => {
+    await renderLibrary()
+    answerPage = () => Promise.reject(new Error('offline'))
+    fireEvent.click(
+      upcoming().getAllByRole('button', { name: 'Remove from saved shows' })[0]
+    )
+    expect(
+      await upcoming().findByText("Couldn't load more. Try again.")
+    ).toBeTruthy()
+    expect(rowCount()).toBe(3)
+    answerPage = () => undefined
+    await loadMoreTo(50)
+  })
+
+  it('reads as empty once the last show is unsaved', async () => {
+    saved = { upcoming: [1], past: [200] }
+    await renderLibrary()
+    fireEvent.click(button('Remove from saved shows'))
+    expect(
+      await upcoming().findByText('No upcoming saved shows.')
+    ).toBeTruthy()
+    expect(upcoming().queryByRole('button', { name: 'Load more' })).toBeNull()
+  })
+
   it('puts the same footer under the wall', async () => {
     await renderLibrary()
     fireEvent.click(screen.getByRole('radio', { name: 'Wall view' }))
@@ -350,5 +387,7 @@ describe('Library saved shows, a page at a time', () => {
     expect(upcoming().getByText('Showing 4 of 137')).toBeTruthy()
     await loadMoreTo(50)
     expect(screen.getAllByTestId('library-wall-tile')).toHaveLength(50)
+    fireEvent.click(button('Show fewer'))
+    expect(screen.getAllByTestId('library-wall-tile')).toHaveLength(4)
   })
 })
