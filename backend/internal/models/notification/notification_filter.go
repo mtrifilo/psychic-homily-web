@@ -120,7 +120,8 @@ func (NotificationLog) TableName() string {
 const (
 	// NotificationChannelInApp is the channel value for in-app notification_log
 	// rows surfaced by the bell/inbox (vs the "email" channel used by the
-	// show-filter matcher).
+	// show-filter matcher). On a show row it means a scene follow, which sends no
+	// email.
 	NotificationChannelInApp = "in_app"
 
 	// NotificationChannelEmail is the channel value for rows that stand for an
@@ -130,9 +131,8 @@ const (
 	//
 	// Read the column honestly: it says WHICH LANE a row belongs to, not which
 	// lanes the user has enabled. The bell renders rows of either channel today
-	// (the show-filter and scene-follow writers stamp "email" on rows that are
-	// the user's only in-app record), so it is NOT a visibility switch for those
-	// writers. PSY-1896's rows are the exception and say so at their own read
+	// (the show-filter writer stamps "email" on rows that are the user's only
+	// in-app record), so it is NOT a visibility switch for that writer. PSY-1896's rows are the exception and say so at their own read
 	// site: they use one row per lane, and the email lane is not a bell entry.
 	NotificationChannelEmail = "email"
 

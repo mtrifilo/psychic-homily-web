@@ -266,22 +266,29 @@ type venueFollowerRow struct {
 	Settings *json.RawMessage `gorm:"column:settings"`
 }
 
-// venueAlertRecipient is what one user receives for one batch: the channels
-// their single follow enables, and the members they have not already been told
-// about by another system.
+// venueAlertRecipient is what one user receives for one batch. A lane is on when
+// their single follow enables it AND it has members left that they have not
+// already been told about by another system: an alert that names nothing is
+// worse than no alert.
 type venueAlertRecipient struct {
 	userID uint
 	inApp  bool
 	email  bool
-	shows  []venueAlertShow
+	// emailShows are the members the email lists. The bell row stores no list: the
+	// inbox reads its members live.
+	emailShows []venueAlertShow
 }
 
-// delivers reports whether this recipient has anything to receive. A recipient
-// with no remaining shows delivers NOTHING even with both channels on: every
-// show in the batch already reached them by a more specific route, and an alert
-// that names nothing is worse than no alert.
-func (r venueAlertRecipient) delivers() bool {
-	return len(r.shows) > 0 && (r.inApp || r.email)
+// delivers reports whether this recipient has anything to receive.
+func (r venueAlertRecipient) delivers() bool { return r.inApp || r.email }
+
+// toldAbout says how another system already told a user about a show. The zero
+// value settles both lanes.
+type toldAbout struct {
+	// bellOnly marks a show that only a scene follow has announced and no venue
+	// email has listed (bellOnlyShowRow). The scene follow never sends mail, so it
+	// must not cancel an email the user switched on.
+	bellOnly bool
 }
 
 // FlushVenueShowAlerts resolves and delivers every batch that has gone quiet,
@@ -808,7 +815,8 @@ func (s *NotificationFilterService) alertPrefsForUserIDs(userIDs []uint) (map[ui
 // showsAlreadyNotified returns, per user, the shows some other system has
 // already told them about.
 //
-// PER SHOW rather than per batch, and that is the only shape that fits a
+// The filter and artist passes read it for their one show. For the venue flush
+// it is PER SHOW rather than per batch, and that is the only shape that fits a
 // coalesced alert. A user told about one date by an artist follow should still
 // hear about the other eight; suppressing the whole batch would lose eight
 // announcements to one overlap, and suppressing nothing would repeat the one.
@@ -823,10 +831,14 @@ func (s *NotificationFilterService) alertPrefsForUserIDs(userIDs []uint) (map[ui
 // MatchAndNotify passes for these shows have written by then, and nothing
 // else. A pass that failed before reaching a user wrote no row for that user,
 // so this cannot see what that pass would have sent.
+//
+// bellOnly is the exception to that one direction: it also asks whether a venue
+// email listed the show (bellOnlyShowRow). So for a scene follower, a show at two
+// venues is mailed by the first venue's flush and not again by the second's.
 func (s *NotificationFilterService) showsAlreadyNotified(
 	userIDs, showIDs []uint,
-) (map[uint]map[uint]struct{}, error) {
-	out := map[uint]map[uint]struct{}{}
+) (map[uint]map[uint]toldAbout, error) {
+	out := map[uint]map[uint]toldAbout{}
 	if len(userIDs) == 0 || len(showIDs) == 0 {
 		return out, nil
 	}
@@ -834,6 +846,7 @@ func (s *NotificationFilterService) showsAlreadyNotified(
 	var rows []struct {
 		UserID   uint `gorm:"column:user_id"`
 		EntityID uint `gorm:"column:entity_id"`
+		BellOnly bool `gorm:"column:bell_only"`
 	}
 	// = ANY(array) rather than IN ?, which GORM expands into one bind parameter
 	// PER ELEMENT. This query is the product of a venue's whole follower list and
@@ -842,9 +855,10 @@ func (s *NotificationFilterService) showsAlreadyNotified(
 	// group that is retried at the head of the queue forever. Two array
 	// parameters have no such ceiling, and it matches fillVenueAlertBills.
 	err := s.db.Table("notification_log").
-		Select("DISTINCT user_id, entity_id").
+		Select("user_id, entity_id, bool_and("+bellOnlyShowRow("notification_log")+") AS bell_only").
 		Where("user_id = ANY(?) AND entity_id = ANY(?)", pq.Array(userIDs), pq.Array(showIDs)).
 		Where(notifiedAboutShow("notification_log")).
+		Group("user_id, entity_id").
 		Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("cross-system dedup for %d shows: %w", len(showIDs), err)
@@ -852,9 +866,9 @@ func (s *NotificationFilterService) showsAlreadyNotified(
 
 	for _, r := range rows {
 		if out[r.UserID] == nil {
-			out[r.UserID] = map[uint]struct{}{}
+			out[r.UserID] = map[uint]toldAbout{}
 		}
-		out[r.UserID][r.EntityID] = struct{}{}
+		out[r.UserID][r.EntityID] = toldAbout{bellOnly: r.BellOnly}
 	}
 	return out, nil
 }
@@ -873,7 +887,7 @@ func resolveVenueAlertRecipients(
 	followers []venueFollowerRow,
 	prefs map[uint]recipientAlertPrefs,
 	shows []venueAlertShow,
-	alreadyTold map[uint]map[uint]struct{},
+	alreadyTold map[uint]map[uint]toldAbout,
 ) []venueAlertRecipient {
 	// Deterministic output order from a query with no ORDER BY.
 	ordered := make([]venueFollowerRow, len(followers))
@@ -903,35 +917,47 @@ func resolveVenueAlertRecipients(
 		// Members this user has already heard about elsewhere drop out of THEIR
 		// copy of the batch. Everyone else's copy is unaffected.
 		told := alreadyTold[f.UserID]
-		mine := make([]venueAlertShow, 0, len(shows))
-		submittedEverything := true
+		forBell := make([]venueAlertShow, 0, len(shows))
+		forEmail := make([]venueAlertShow, 0, len(shows))
 		for _, sh := range shows {
-			if _, done := told[sh.ID]; done {
-				continue
+			about, done := told[sh.ID]
+			if !done {
+				forBell = append(forBell, sh)
 			}
-			if sh.SubmittedBy == nil || *sh.SubmittedBy != f.UserID {
-				submittedEverything = false
+			if !done || about.bellOnly {
+				forEmail = append(forEmail, sh)
 			}
-			mine = append(mine, sh)
 		}
 
 		// Self-exclusion, matching the artist and scene passes in intent but not
 		// in shape. Those exclude the submitter of THE show; a batch has many,
-		// with possibly many submitters. A user is excluded only when they
-		// entered EVERY remaining member — that degrades to the per-show
+		// with possibly many submitters. A lane is dropped only when the user
+		// entered EVERY member left in it — that degrades to the per-show
 		// behaviour for a batch of one, and it never silences someone about the
 		// eight dates they did not type in.
-		if len(mine) > 0 && submittedEverything {
-			continue
+		r := venueAlertRecipient{
+			userID:     f.UserID,
+			inApp:      pref.InApp && hasShowEnteredByOther(forBell, f.UserID),
+			email:      pref.Email && hasShowEnteredByOther(forEmail, f.UserID),
+			emailShows: forEmail,
 		}
-
-		r := venueAlertRecipient{userID: f.UserID, inApp: pref.InApp, email: pref.Email, shows: mine}
 		if !r.delivers() {
 			continue
 		}
 		out = append(out, r)
 	}
 	return out
+}
+
+// hasShowEnteredByOther reports whether any of the shows was submitted by
+// someone other than userID. It is false for an empty list.
+func hasShowEnteredByOther(shows []venueAlertShow, userID uint) bool {
+	for _, sh := range shows {
+		if sh.SubmittedBy == nil || *sh.SubmittedBy != userID {
+			return true
+		}
+	}
+	return false
 }
 
 // deliverVenueAlert writes this recipient's rows and, when the email lane is on
@@ -1094,11 +1120,12 @@ func (s *NotificationFilterService) sendVenueShowAlertEmail(
 	batch *venueAlertBatch,
 ) {
 	// The email carries only members whose content is still the content we
-	// decided to announce. The in-app row, which the caller has already claimed,
-	// keeps all of them: it is in-product, attributable and revocable, whereas a
-	// message from the platform's DKIM-aligned sender is none of those.
-	mailable := make([]venueAlertShow, 0, len(r.shows))
-	for _, sh := range r.shows {
+	// decided to announce. The bell keeps all of them, in the in-app row the caller
+	// claimed or in the rows of a scene follow that told them first: it is
+	// in-product, attributable and revocable, whereas a message from the
+	// platform's DKIM-aligned sender is none of those.
+	mailable := make([]venueAlertShow, 0, len(r.emailShows))
+	for _, sh := range r.emailShows {
 		if sh.EditedAfterAccrual {
 			continue
 		}
@@ -1106,8 +1133,8 @@ func (s *NotificationFilterService) sendVenueShowAlertEmail(
 	}
 	if len(mailable) == 0 {
 		// Nothing left to say honestly. The lane is already claimed, so this
-		// recipient simply gets no mail for this batch — they still have the
-		// inbox row, which names every member.
+		// recipient simply gets no mail for this batch. A recipient with in-app
+		// on still has every member in the bell.
 		return
 	}
 

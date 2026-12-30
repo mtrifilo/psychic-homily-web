@@ -76,11 +76,11 @@ func TestResolveVenueAlertRecipients(t *testing.T) {
 		name        string
 		followers   []venueFollowerRow
 		shows       []venueAlertShow
-		alreadyTold map[uint]map[uint]struct{}
+		alreadyTold map[uint]map[uint]toldAbout
 		wantUsers   []uint
 		wantInApp   bool
 		wantEmail   bool
-		wantShows   []uint
+		wantShows   []uint // what the email lists
 	}{
 		{
 			// The shipped default: in-app ON, email OFF. Email is an intentional
@@ -189,7 +189,7 @@ func TestResolveVenueAlertRecipients(t *testing.T) {
 			name:      "a show already announced elsewhere drops from that user's copy",
 			followers: []venueFollowerRow{{UserID: alice}},
 			shows:     shows,
-			alreadyTold: map[uint]map[uint]struct{}{
+			alreadyTold: map[uint]map[uint]toldAbout{
 				alice: {11: {}},
 			},
 			wantUsers: []uint{alice},
@@ -202,10 +202,53 @@ func TestResolveVenueAlertRecipients(t *testing.T) {
 			name:      "a batch entirely covered elsewhere delivers nothing",
 			followers: []venueFollowerRow{{UserID: alice}},
 			shows:     shows,
-			alreadyTold: map[uint]map[uint]struct{}{
+			alreadyTold: map[uint]map[uint]toldAbout{
 				alice: {10: {}, 11: {}, 12: {}},
 			},
 			wantUsers: nil,
+		},
+		{
+			// A scene follow put all three in the bell and sent no mail, so the
+			// email the user switched on still lists them, and the bell does not
+			// repeat them.
+			name: "shows only a scene follow announced still go in the email",
+			followers: []venueFollowerRow{
+				{UserID: alice, Settings: venueSettings(`{"alerts":{"shows":{"email":true}}}`)},
+			},
+			shows: shows,
+			alreadyTold: map[uint]map[uint]toldAbout{
+				alice: {10: {bellOnly: true}, 11: {bellOnly: true}, 12: {bellOnly: true}},
+			},
+			wantUsers: []uint{alice},
+			wantEmail: true,
+			wantShows: []uint{10, 11, 12},
+		},
+		{
+			name: "each lane lists only what it still owes",
+			followers: []venueFollowerRow{
+				{UserID: alice, Settings: venueSettings(`{"alerts":{"shows":{"email":true}}}`)},
+			},
+			shows: shows,
+			alreadyTold: map[uint]map[uint]toldAbout{
+				alice: {10: {bellOnly: true}, 11: {}},
+			},
+			wantUsers: []uint{alice},
+			wantInApp: true,
+			wantEmail: true,
+			wantShows: []uint{10, 12},
+		},
+		{
+			name: "self-exclusion is judged on what each lane still lists",
+			followers: []venueFollowerRow{
+				{UserID: alice, Settings: venueSettings(`{"alerts":{"shows":{"email":true}}}`)},
+			},
+			shows: submittedBy(shows, alice, 12),
+			alreadyTold: map[uint]map[uint]toldAbout{
+				alice: {10: {bellOnly: true}, 11: {bellOnly: true}},
+			},
+			wantUsers: []uint{alice},
+			wantEmail: true,
+			wantShows: []uint{10, 11, 12},
 		},
 		{
 			// Self-exclusion. The artist pass excludes the submitter of THE show;
@@ -253,8 +296,8 @@ func TestResolveVenueAlertRecipients(t *testing.T) {
 			assert.Equal(t, tc.wantInApp, first.inApp)
 			assert.Equal(t, tc.wantEmail, first.email)
 
-			gotShows := make([]uint, 0, len(first.shows))
-			for _, sh := range first.shows {
+			gotShows := make([]uint, 0, len(first.emailShows))
+			for _, sh := range first.emailShows {
 				gotShows = append(gotShows, sh.ID)
 			}
 			assert.Equal(t, tc.wantShows, gotShows)
@@ -1070,6 +1113,49 @@ func (s *NotificationFilterSuite) TestVenueAlert_AlreadyAnnouncedShowDropsFromTh
 	s.Equal(1, venueRows, "the other two shows still earn a venue alert")
 }
 
+// TestVenueAlert_SceneFollowDoesNotCancelTheVenueEmail: following the venue's
+// city as well puts the show in the bell first and sends no mail, so the venue
+// email the user switched on must still go out, once, without a second bell
+// entry for the same show.
+func (s *NotificationFilterSuite) TestVenueAlert_SceneFollowDoesNotCancelTheVenueEmail() {
+	capture := s.withCapturedEmail()
+	userID := s.createTestUser()
+	s.seedSceneFollow(userID, "")
+	venueID := s.createTestVenue("Valley Bar")
+	s.followVenueWithAlerts(userID, venueID, `{"alerts":{"shows":{"email":true}}}`)
+
+	showID := s.createTestShow("Someone at Valley Bar", nil, []uint{venueID})
+	s.announce(showID)
+	s.Equal(int64(1), s.sceneLogCount(userID, showID))
+	s.Empty(capture.sent)
+
+	s.Equal(1, s.flushNow())
+
+	s.Len(capture.sent, 1)
+	entries, err := s.svc.GetUserNotifications(inboxViewer(userID), 20, 0)
+	s.Require().NoError(err)
+	s.Len(entries, 1, "the scene entry is the only bell entry for this show")
+}
+
+// TestVenueAlert_OneVenueEmailSettlesTheOtherForASceneFollower: a show at two
+// followed venues, already in the bell from the scene, is mailed once.
+func (s *NotificationFilterSuite) TestVenueAlert_OneVenueEmailSettlesTheOtherForASceneFollower() {
+	capture := s.withCapturedEmail()
+	userID := s.createTestUser()
+	s.seedSceneFollow(userID, "")
+	venueIDs := []uint{s.createTestVenue("Valley Bar"), s.createTestVenue("Crescent Ballroom")}
+	for _, venueID := range venueIDs {
+		s.followVenueWithAlerts(userID, venueID, `{"alerts":{"shows":{"email":true}}}`)
+	}
+	showID := s.createTestShow("Someone at two rooms", nil, venueIDs)
+	s.announce(showID)
+	s.Require().Equal(int64(1), s.sceneLogCount(userID, showID))
+
+	s.Equal(2, s.flushNow())
+
+	s.Len(capture.sent, 1)
+}
+
 // TestVenueAlert_UnannounceableMembersAreNotAnnounced covers the delivery-time
 // re-check. A show pulled between accrual and flush must not be announced, and
 // a batch with nothing left must not send an empty message.
@@ -1204,7 +1290,7 @@ func (s *NotificationFilterSuite) TestVenueAlert_ClaimFailureIsReportedNotSwallo
 	s.Require().Error(err, "an unwritable claim must report an error")
 
 	batch := &venueAlertBatch{key: badKey, venueName: "Valley Bar", loc: time.UTC}
-	r := venueAlertRecipient{userID: userID, inApp: true, shows: venueAlertShows(1)}
+	r := venueAlertRecipient{userID: userID, inApp: true, emailShows: venueAlertShows(1)}
 	s.Error(s.svc.deliverVenueAlert(r, batch, time.Now().UTC()),
 		"deliverVenueAlert must surface the claim failure so the group is retried")
 }
