@@ -517,8 +517,7 @@ func (s *ContributorProfileService) GetContributionStats(userID uint, viewer con
 	// An added item whose show viewer may not see is left out of both the count
 	// and the timeline.
 	collectionsServed, collectionsServedArgs := shared.ServedCollectionPredicateSQL("collections", viewer)
-	itemsVisible, itemsVisibleArgs := shared.VisibleShowCommentEntitySQL(
-		"collection_items.entity_type", "collection_items.entity_id", viewer)
+	itemsVisible, itemsVisibleArgs := shared.CollectionItemVisibleToSQL("collection_items", viewer)
 	s.db.Model(&communitym.CollectionItem{}).
 		Joins("JOIN collections ON collections.id = collection_items.collection_id").
 		Where("collection_items.added_by_user_id = ?", userID).

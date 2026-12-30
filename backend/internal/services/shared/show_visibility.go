@@ -2,6 +2,7 @@ package shared
 
 import (
 	"errors"
+	"fmt"
 
 	"gorm.io/gorm"
 
@@ -176,6 +177,28 @@ func ShowVisibleTo(db *gorm.DB, showID uint, viewer contracts.ShowViewer) bool {
 	return LoadedShowVisibleTo(row.Status, row.SubmittedBy, viewer)
 }
 
+// VisibleShowIDs returns which of showIDs exist and viewer may see, as a set. An
+// id that is not in it is hidden or missing, and a caller must not tell the two
+// apart. A failed lookup is returned, for the caller to refuse or withhold on.
+func VisibleShowIDs(db *gorm.DB, showIDs []uint, viewer contracts.ShowViewer) (map[uint]bool, error) {
+	visible := make(map[uint]bool, len(showIDs))
+	if len(showIDs) == 0 {
+		return visible, nil
+	}
+	cond, args := VisibleShowPredicateSQL("shows", viewer)
+	var ids []uint
+	if err := db.Table("shows").
+		Where("id IN ?", showIDs).
+		Where(cond, args...).
+		Pluck("id", &ids).Error; err != nil {
+		return nil, fmt.Errorf("failed to look up visible shows: %w", err)
+	}
+	for _, id := range ids {
+		visible[id] = true
+	}
+	return visible, nil
+}
+
 // VisibleShowPredicateSQL returns a SQL condition, true for the rows of a shows
 // table alias that viewer may see, plus its bind arguments.
 //
@@ -282,7 +305,13 @@ func VisibleShowCommentEntitySQL(entityTypeExpr, entityIDExpr string, viewer con
 //
 // alias is the collection_items alias the query uses, a literal in calling code.
 func VisibleCollectionItemSQL(alias string) (string, []interface{}) {
-	return VisibleShowCommentEntitySQL(alias+".entity_type", alias+".entity_id", contracts.ShowViewer{})
+	return CollectionItemVisibleToSQL(alias, contracts.ShowViewer{})
+}
+
+// CollectionItemVisibleToSQL is VisibleCollectionItemSQL for the real viewer, for
+// a surface that already varies by who reads it, such as a contributor's profile.
+func CollectionItemVisibleToSQL(alias string, viewer contracts.ShowViewer) (string, []interface{}) {
+	return VisibleShowCommentEntitySQL(alias+".entity_type", alias+".entity_id", viewer)
 }
 
 // visibleCollectionItemByIDAlias is the alias CollectionItemNotHiddenSQL binds
@@ -303,8 +332,7 @@ func CollectionItemNotHiddenSQL(itemIDExpr string, viewer contracts.ShowViewer) 
 	if viewer.IsAdmin {
 		return "TRUE", nil
 	}
-	visible, args := VisibleShowCommentEntitySQL(
-		visibleCollectionItemByIDAlias+".entity_type", visibleCollectionItemByIDAlias+".entity_id", viewer)
+	visible, args := CollectionItemVisibleToSQL(visibleCollectionItemByIDAlias, viewer)
 	return "NOT EXISTS (SELECT 1 FROM collection_items " + visibleCollectionItemByIDAlias +
 		" WHERE " + visibleCollectionItemByIDAlias + ".id = " + itemIDExpr +
 		" AND NOT " + visible + ")", args

@@ -474,7 +474,7 @@ func (s *DataQualityService) getFollowedArtistsMissingLinks(viewerID uint, limit
 		SELECT a.id, a.name, a.slug, COUNT(s.id) as show_count
 		FROM artists a
 		LEFT JOIN show_artists sa ON sa.artist_id = a.id
-		LEFT JOIN shows s ON s.id = sa.show_id AND s.status = 'approved'
+		LEFT JOIN shows s ON s.id = sa.show_id AND `+shared.PublicShowPredicateSQL("s")+`
 		WHERE `+looseEndsMissingLinksSQL+`
 		  AND EXISTS (
 		    SELECT 1 FROM user_bookmarks ub
@@ -566,11 +566,6 @@ func (s *DataQualityService) getChartingArtistsMissingLinks(viewerID *uint, limi
 // Every show count here and in the item lists counts the shows the public may
 // see: the contribute page serves both without a sign-in.
 
-// artistPublicShowCountSQL counts the public shows of the artists row aliased a.
-var artistPublicShowCountSQL = `(SELECT COUNT(*) FROM show_artists sa
-			  JOIN shows s ON s.id = sa.show_id AND ` + shared.PublicShowPredicateSQL("s") + `
-			  WHERE sa.artist_id = a.id)`
-
 func (s *DataQualityService) getCategoryCount(category string) (int, error) {
 	var count int64
 	var err error
@@ -592,9 +587,14 @@ func (s *DataQualityService) getCategoryCount(category string) (int, error) {
 
 	case "artists_no_aliases":
 		err = s.db.Raw(`
-			SELECT COUNT(*) FROM artists a
-			WHERE ` + artistPublicShowCountSQL + ` >= 5
-			  AND (SELECT COUNT(*) FROM artist_aliases WHERE artist_id = a.id) = 0
+			SELECT COUNT(*) FROM (
+				SELECT sa.artist_id
+				FROM show_artists sa
+				JOIN shows s ON s.id = sa.show_id AND ` + shared.PublicShowPredicateSQL("s") + `
+				WHERE NOT EXISTS (SELECT 1 FROM artist_aliases al WHERE al.artist_id = sa.artist_id)
+				GROUP BY sa.artist_id
+				HAVING COUNT(*) >= 5
+			) prolific
 		`).Scan(&count).Error
 
 	case "venues_missing_social":
@@ -685,7 +685,7 @@ func (s *DataQualityService) getArtistsMissingLinks(limit, offset int) ([]*contr
 		SELECT a.id, a.name, a.slug, COUNT(s.id) as show_count
 		FROM artists a
 		LEFT JOIN show_artists sa ON sa.artist_id = a.id
-		LEFT JOIN shows s ON s.id = sa.show_id AND s.status = 'approved'
+		LEFT JOIN shows s ON s.id = sa.show_id AND `+shared.PublicShowPredicateSQL("s")+`
 		WHERE a.instagram IS NULL AND a.facebook IS NULL AND a.twitter IS NULL
 		  AND a.youtube IS NULL AND a.spotify IS NULL AND a.soundcloud IS NULL
 		  AND a.bandcamp IS NULL AND a.website IS NULL
@@ -736,7 +736,7 @@ func (s *DataQualityService) getArtistsMissingLocation(limit, offset int) ([]*co
 		SELECT a.id, a.name, a.slug, COUNT(s.id) as show_count
 		FROM artists a
 		LEFT JOIN show_artists sa ON sa.artist_id = a.id
-		LEFT JOIN shows s ON s.id = sa.show_id AND s.status = 'approved'
+		LEFT JOIN shows s ON s.id = sa.show_id AND `+shared.PublicShowPredicateSQL("s")+`
 		WHERE a.city IS NULL AND a.state IS NULL
 		GROUP BY a.id
 		ORDER BY show_count DESC, a.name ASC
@@ -765,12 +765,7 @@ func (s *DataQualityService) getArtistsMissingLocation(limit, offset int) ([]*co
 }
 
 func (s *DataQualityService) getArtistsNoAliases(limit, offset int) ([]*contracts.DataQualityItem, int64, error) {
-	var total int64
-	err := s.db.Raw(`
-		SELECT COUNT(*) FROM artists a
-		WHERE ` + artistPublicShowCountSQL + ` >= 5
-		  AND (SELECT COUNT(*) FROM artist_aliases WHERE artist_id = a.id) = 0
-	`).Scan(&total).Error
+	total, err := s.getCategoryCount("artists_no_aliases")
 	if err != nil {
 		return nil, 0, err
 	}
@@ -812,7 +807,7 @@ func (s *DataQualityService) getArtistsNoAliases(limit, offset int) ([]*contract
 			ShowCount:  r.ShowCount,
 		})
 	}
-	return items, total, nil
+	return items, int64(total), nil
 }
 
 func (s *DataQualityService) getVenuesMissingSocial(limit, offset int) ([]*contracts.DataQualityItem, int64, error) {
@@ -838,7 +833,7 @@ func (s *DataQualityService) getVenuesMissingSocial(limit, offset int) ([]*contr
 		SELECT v.id, v.name, v.slug, COUNT(s.id) as show_count
 		FROM venues v
 		LEFT JOIN show_venues sv ON sv.venue_id = v.id
-		LEFT JOIN shows s ON s.id = sv.show_id AND s.status = 'approved'
+		LEFT JOIN shows s ON s.id = sv.show_id AND `+shared.PublicShowPredicateSQL("s")+`
 		WHERE v.instagram IS NULL AND v.facebook IS NULL AND v.twitter IS NULL
 		  AND v.youtube IS NULL AND v.spotify IS NULL AND v.soundcloud IS NULL
 		  AND v.bandcamp IS NULL AND v.website IS NULL

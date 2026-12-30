@@ -258,7 +258,7 @@ func (suite *CollectionServiceIntegrationTestSuite) TestCloneCollection_LeavesOu
 	coll := suite.createCollectionWithHiddenShows()
 
 	for name, clonerID := range map[string]uint{
-		"stranger": suite.createMember("CopyStranger").ID,
+		"stranger": suite.createTierUser("CopyStranger", "new_user").ID,
 		"owner":    coll.owner.ID,
 		"admin":    suite.createTestUser("CopyAdmin").ID,
 	} {
@@ -278,13 +278,6 @@ func (suite *CollectionServiceIntegrationTestSuite) TestCloneCollection_LeavesOu
 	}
 }
 
-// createMember seeds an account without the admin role createTestUser gives.
-func (suite *CollectionServiceIntegrationTestSuite) createMember(name string) *authm.User {
-	member := suite.createTestUser(name)
-	suite.Require().NoError(suite.db.Model(member).Update("is_admin", false).Error)
-	return member
-}
-
 // hiddenShowMembership is one public collection holding a hidden show, seen by
 // four callers who all may add to it and all subscribe to it.
 type hiddenShowMembership struct {
@@ -302,10 +295,10 @@ const missingShowID = uint(8_999_999)
 
 func (suite *CollectionServiceIntegrationTestSuite) createHiddenShowMembership(status catalogm.ShowStatus) hiddenShowMembership {
 	m := hiddenShowMembership{
-		owner:      suite.createMember("MemberOwner"),
-		submitter:  suite.createMember("MemberSubmitter"),
+		owner:      suite.createTierUser("MemberOwner", "new_user"),
+		submitter:  suite.createTierUser("MemberSubmitter", "new_user"),
 		admin:      suite.createTestUser("MemberAdmin"),
-		subscriber: suite.createMember("MemberSubscriber"),
+		subscriber: suite.createTierUser("MemberSubscriber", "new_user"),
 	}
 	m.coll = suite.createPublicCollection(m.owner, fmt.Sprintf("Membership %s", status))
 	show := suite.createTestShowWithStatus(fmt.Sprintf("Member Bill %s", status), status)

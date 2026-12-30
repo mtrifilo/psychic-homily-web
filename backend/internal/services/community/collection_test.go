@@ -3875,7 +3875,7 @@ func (suite *CollectionServiceIntegrationTestSuite) TestCollectionShowHydration_
 	// show's submitter may add it, and its name is still the ("Unknown", "")
 	// every unresolvable entity takes: the response is a collection item, on the
 	// collection's public tier.
-	submitter := suite.createMember("ShowGateSubmitter")
+	submitter := suite.createTierUser("ShowGateSubmitter", "new_user")
 	suite.Require().NoError(suite.db.Model(gated).Update("submitted_by", submitter.ID).Error)
 	other := suite.createPublicCollection(submitter, "Show Gate Second")
 	addedApproved, _, err := suite.collectionService.AddItem(other.Slug, submitter.ID, &contracts.AddCollectionItemRequest{

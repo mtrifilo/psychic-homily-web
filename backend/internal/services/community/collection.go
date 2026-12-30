@@ -111,7 +111,7 @@ func (s *CollectionService) renderNotes(notes *string) string {
 	return s.renderMarkdown(*notes)
 }
 
-// loadUserForLimitCheck loads (User.IsAdmin, User.UserTier) for the given
+// loadUserRoleAndTier loads (User.IsAdmin, User.UserTier) for the given
 // userID. Returns (nil, nil) when the user is not found — the caller treats
 // "no user" as "not admin, default tier" and lets the limit check run, since
 // silently letting orphan creator IDs through would defeat the cap. Any
@@ -120,7 +120,7 @@ func (s *CollectionService) renderNotes(notes *string) string {
 // We deliberately re-query rather than relying on a cached User pulled from
 // JWT claims so a tier upgrade applied between login and Create takes effect
 // immediately (one of the AC's for PSY-358).
-func (s *CollectionService) loadUserForLimitCheck(userID uint) (*authm.User, error) {
+func (s *CollectionService) loadUserRoleAndTier(userID uint) (*authm.User, error) {
 	if userID == 0 {
 		return nil, nil
 	}
@@ -132,7 +132,7 @@ func (s *CollectionService) loadUserForLimitCheck(userID uint) (*authm.User, err
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("failed to load user for limit check: %w", err)
+		return nil, fmt.Errorf("failed to load user role and tier: %w", err)
 	}
 	return &u, nil
 }
@@ -173,7 +173,7 @@ func (s *CollectionService) countOwnedByForkStatus(userID uint, forked bool) (in
 // silently widen the gate. Returns nil when the user is allowed to create
 // another collection. PSY-358.
 func (s *CollectionService) enforceOwnedCollectionLimit(userID uint) error {
-	user, err := s.loadUserForLimitCheck(userID)
+	user, err := s.loadUserRoleAndTier(userID)
 	if err != nil {
 		return err
 	}
@@ -209,7 +209,7 @@ func (s *CollectionService) enforceOwnedCollectionLimit(userID uint) error {
 // fork soft cap. Forks have their own bucket — they do NOT count toward
 // the per-tier owned cap. Admins bypass. PSY-358.
 func (s *CollectionService) enforceForkLimit(userID uint) error {
-	user, err := s.loadUserForLimitCheck(userID)
+	user, err := s.loadUserRoleAndTier(userID)
 	if err != nil {
 		return err
 	}
@@ -316,8 +316,8 @@ func (s *CollectionService) CreateCollection(creatorID uint, req *contracts.Crea
 
 // CloneCollection creates a new collection owned by callerID by copying
 // title (suffixed with " (fork)"), description, and the items the source's page
-// shows (including per-item notes and positions) from the source collection.
-// Sets `forked_from_collection_id` to the source ID. PSY-351.
+// shows (including per-item notes and positions). Sets
+// `forked_from_collection_id` to the source ID. PSY-351.
 //
 // Visibility: matches GetBySlug. Source must be public OR owned by the caller,
 // and a source the caller may not see is refused as MISSING, not as forbidden,
@@ -1215,43 +1215,25 @@ func (s *CollectionService) DeleteCollection(slug string, userID uint, isAdmin b
 // see.
 const collectionShowNotFound = "Show not found"
 
-// showsVisibleToCaller returns which of showIDs exist and may be seen by userID,
-// on the detail route's rule: approved, the caller's own, or any for an admin.
-//
-// The REAL viewer, unlike scopeToVisibleShows: these are answers to one caller
-// about a show they named, not contents of a shared listing. An id that is not in
-// the result is hidden or missing, and callers must not tell the two apart.
-func (s *CollectionService) showsVisibleToCaller(showIDs []uint, userID uint) (map[uint]bool, error) {
-	visible := make(map[uint]bool, len(showIDs))
-	if len(showIDs) == 0 {
-		return visible, nil
-	}
-	user, err := s.loadUserForLimitCheck(userID)
+// callerViewer is userID as a viewer of shows, for a method that is not handed
+// the caller's role. Answers to one caller about a show they named take the REAL
+// viewer, unlike scopeToVisibleShows, which decides the contents of a shared
+// listing.
+func (s *CollectionService) callerViewer(userID uint) (contracts.ShowViewer, error) {
+	user, err := s.loadUserRoleAndTier(userID)
 	if err != nil {
-		return nil, err
+		return contracts.ShowViewer{}, err
 	}
-	viewer := contracts.ShowViewer{UserID: userID, IsAdmin: user != nil && user.IsAdmin}
-	cond, args := shared.VisibleShowPredicateSQL("shows", viewer)
-	var ids []uint
-	if err := s.db.Model(&catalogm.Show{}).
-		Where("id IN ?", showIDs).
-		Where(cond, args...).
-		Pluck("id", &ids).Error; err != nil {
-		return nil, fmt.Errorf("failed to look up shows: %w", err)
-	}
-	for _, id := range ids {
-		visible[id] = true
-	}
-	return visible, nil
+	return contracts.ShowViewer{UserID: userID, IsAdmin: user != nil && user.IsAdmin}, nil
 }
 
-// entityHiddenFromCaller reports whether an entity is a show that does not exist
-// or that userID may not see. Every other entity type answers false.
-func (s *CollectionService) entityHiddenFromCaller(entityType string, entityID, userID uint) (bool, error) {
+// entityHiddenFrom reports whether an entity is a show that does not exist or
+// that viewer may not see. Every other entity type answers false.
+func (s *CollectionService) entityHiddenFrom(viewer contracts.ShowViewer, entityType string, entityID uint) (bool, error) {
 	if entityType != communitym.CollectionEntityShow {
 		return false, nil
 	}
-	visible, err := s.showsVisibleToCaller([]uint{entityID}, userID)
+	visible, err := shared.VisibleShowIDs(s.db, []uint{entityID}, viewer)
 	if err != nil {
 		return false, err
 	}
@@ -1302,7 +1284,11 @@ func (s *CollectionService) AddItem(slug string, userID uint, req *contracts.Add
 		return nil, 0, fmt.Errorf("notes exceed maximum length of %d characters", contracts.MaxCollectionItemNotesLength)
 	}
 
-	hidden, err := s.entityHiddenFromCaller(req.EntityType, req.EntityID, userID)
+	viewer, err := s.callerViewer(userID)
+	if err != nil {
+		return nil, 0, err
+	}
+	hidden, err := s.entityHiddenFrom(viewer, req.EntityType, req.EntityID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1431,7 +1417,11 @@ func (s *CollectionService) BulkAddItems(slug string, userID uint, req *contract
 			showIDs = append(showIDs, in.EntityID)
 		}
 	}
-	visibleShows, err := s.showsVisibleToCaller(showIDs, userID)
+	viewer, err := s.callerViewer(userID)
+	if err != nil {
+		return nil, 0, err
+	}
+	visibleShows, err := shared.VisibleShowIDs(s.db, showIDs, viewer)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1857,7 +1847,7 @@ func (s *CollectionService) UpdateItem(slug string, itemID uint, userID uint, is
 		return nil, 0, fmt.Errorf("failed to get collection item: %w", err)
 	}
 
-	hidden, err := s.entityHiddenFromCaller(item.EntityType, item.EntityID, userID)
+	hidden, err := s.entityHiddenFrom(contracts.ShowViewer{UserID: userID, IsAdmin: isAdmin}, item.EntityType, item.EntityID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1936,7 +1926,7 @@ func (s *CollectionService) RemoveItem(slug string, itemID uint, userID uint, is
 
 	// Check permission: collection creator, item adder, or admin
 	if collection.CreatorID != userID && !shared.IsSameUser(item.AddedByUserID, userID) && !isAdmin {
-		hidden, err := s.entityHiddenFromCaller(item.EntityType, item.EntityID, userID)
+		hidden, err := s.entityHiddenFrom(contracts.ShowViewer{UserID: userID, IsAdmin: isAdmin}, item.EntityType, item.EntityID)
 		if err != nil {
 			return 0, err
 		}
@@ -2369,7 +2359,7 @@ func (s *CollectionService) GetUserCollections(userID uint, search string, limit
 // id so the popover's uncheck→remove affordance can DELETE by item id without
 // a second round-trip.
 //
-// Single round-trip; one indexed lookup. The UNIQUE(collection_id,
+// One indexed lookup for the memberships. The UNIQUE(collection_id,
 // entity_type, entity_id) constraint guarantees one row per collection, so no
 // Distinct is needed. Caller scopes the result to the candidate collections
 // shown in the popover by intersecting with the user's own collection list
@@ -2385,9 +2375,12 @@ func (s *CollectionService) GetUserCollectionsContainingEntity(userID uint, enti
 
 	// A show the caller may not see is in no collection, the answer a show that
 	// does not exist gets. The caller's subscriptions are in scope here, so an
-	// item may be somebody else's. The popover that asks opens from the show's own
-	// page, which such a caller does not reach.
-	hidden, err := s.entityHiddenFromCaller(entityType, entityID, userID)
+	// item may be somebody else's.
+	viewer, err := s.callerViewer(userID)
+	if err != nil {
+		return nil, err
+	}
+	hidden, err := s.entityHiddenFrom(viewer, entityType, entityID)
 	if err != nil {
 		return nil, err
 	}
