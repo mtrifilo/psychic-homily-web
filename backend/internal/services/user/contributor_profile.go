@@ -517,7 +517,7 @@ func (s *ContributorProfileService) GetContributionStats(userID uint, viewer con
 	// An added item whose show viewer may not see is left out of both the count
 	// and the timeline.
 	collectionsServed, collectionsServedArgs := shared.ServedCollectionPredicateSQL("collections", viewer)
-	itemsVisible, itemsVisibleArgs := shared.CollectionItemVisibleToSQL("collection_items", viewer)
+	itemsVisible, itemsVisibleArgs := shared.VisibleCollectionItemForViewerSQL("collection_items", viewer)
 	s.db.Model(&communitym.CollectionItem{}).
 		Joins("JOIN collections ON collections.id = collection_items.collection_id").
 		Where("collection_items.added_by_user_id = ?", userID).
@@ -660,9 +660,9 @@ const (
 // default the entity registry in services/shared uses. Adding a writer is one
 // line here plus the judgement it forces.
 //
-// A ROW WHOSE COLLECTION OR ITEM NO LONGER EXISTS is withheld from everyone,
-// including its own author. Collections and collection_items are both
-// hard-deleted and neither the id nor the recorded slug resolves afterwards, so
+// A ROW WHOSE COLLECTION NO LONGER EXISTS is withheld from everyone, including
+// its own author, and so is a removed item's row that recorded no parent id.
+// Collections and collection_items are both hard-deleted and neither the id nor the recorded slug resolves afterwards, so
 // deleting your own collection erases its rows from your own timeline. That is
 // the same answer the show arm gives for a deleted show, and it is the
 // recoverable direction: the alternative reads a slug out of a private
@@ -1098,9 +1098,12 @@ var contributionAdminHistoryOnlyActions = []string{
 // against the other's table, and an action with NO disposition answers FALSE
 // rather than falling into whichever branch is written last.
 //
-// An item row is also decided against the item's show, while the item exists:
-// the row carries no show id, but the collection's page leaves the item out, so
-// the row alone would report it.
+// An item row is also decided against the item's show, because the collection's
+// page leaves the item out and the row alone would report it. That holds while
+// the item exists. Once it is removed its rows are served again, whatever its
+// show's status: only the add row records the show, so gating that one would
+// leave the update and remove rows beside it. The timeline serves neither the
+// show's id nor its name.
 //
 // Parentheses written out rather than left to the driver: the binding this pins
 // is `IF a request THEN visible ELSE (not a show OR visible) AND (not a

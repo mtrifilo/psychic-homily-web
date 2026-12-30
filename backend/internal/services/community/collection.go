@@ -112,10 +112,10 @@ func (s *CollectionService) renderNotes(notes *string) string {
 }
 
 // loadUserRoleAndTier loads (User.IsAdmin, User.UserTier) for the given
-// userID. Returns (nil, nil) when the user is not found — the caller treats
-// "no user" as "not admin, default tier" and lets the limit check run, since
-// silently letting orphan creator IDs through would defeat the cap. Any
-// other DB error is wrapped and returned. PSY-358.
+// userID. Returns (nil, nil) when the user is not found, which every caller
+// treats as "not admin, default tier": a limit check still runs, since letting
+// orphan creator IDs through would defeat the cap, and a show is seen as a
+// stranger sees it. Any other DB error is wrapped and returned. PSY-358.
 //
 // We deliberately re-query rather than relying on a cached User pulled from
 // JWT claims so a tier upgrade applied between login and Create takes effect
@@ -1210,9 +1210,9 @@ func (s *CollectionService) DeleteCollection(slug string, userID uint, isAdmin b
 	return collection.ID, nil
 }
 
-// collectionShowNotFound refuses a show id. It is the detail route's own answer,
-// and it is one text for a show that does not exist and one the caller may not
-// see.
+// collectionShowNotFound refuses a show id, with one text for a show that does
+// not exist and one the caller may not see. The words are the detail route's;
+// here they travel as an invalid request, or as a row error of a bulk add.
 const collectionShowNotFound = "Show not found"
 
 // callerViewer is userID as a viewer of shows, for a method that is not handed
@@ -1899,8 +1899,9 @@ func (s *CollectionService) UpdateItem(slug string, itemID uint, userID uint, is
 //
 // Gated on UpdateItem's terms: before the item lookup, and with no isAdmin term.
 // Whoever may remove an item may remove one whose show is hidden from them, since
-// the answer carries nothing about it. Everyone else is told the item does not
-// exist.
+// the answer carries nothing about it. That needs an item id they already hold:
+// neither the collection's page nor GetUserCollectionsContainingEntity gives it
+// out while the show is hidden. Everyone else is told the item does not exist.
 func (s *CollectionService) RemoveItem(slug string, itemID uint, userID uint, isAdmin bool) (uint, error) {
 	if s.db == nil {
 		return 0, fmt.Errorf("database not initialized")
@@ -2375,7 +2376,8 @@ func (s *CollectionService) GetUserCollectionsContainingEntity(userID uint, enti
 
 	// A show the caller may not see is in no collection, the answer a show that
 	// does not exist gets. The caller's subscriptions are in scope here, so an
-	// item may be somebody else's.
+	// item may be somebody else's. The cost is that an owner cannot find such an
+	// item in their own collection until the show is visible to them again.
 	viewer, err := s.callerViewer(userID)
 	if err != nil {
 		return nil, err

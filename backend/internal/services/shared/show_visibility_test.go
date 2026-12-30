@@ -11,19 +11,20 @@ import (
 	"psychic-homily-backend/internal/api/handlers/shared/testhelpers"
 	adminm "psychic-homily-backend/internal/models/admin"
 	catalogm "psychic-homily-backend/internal/models/catalog"
+	communitym "psychic-homily-backend/internal/models/community"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/testutil"
 )
 
-// The rule has eight spellings: one in Go and seven in SQL. They are only useful
+// The rule has one spelling in Go and the rest in SQL. They are only useful
 // if they agree, and reading alike is not agreeing — the SQL forms are strings
 // assembled by concatenation, and the one that decides a security boundary is
 // the one Postgres parses, not the one a reviewer reads.
 //
 // So these tests enumerate the whole viewer x status matrix and run every
-// spelling against a real database. The six viewer-taking forms are checked
-// against every viewer; the two inlined public-tier forms take no viewer and are
+// spelling against a real database. The viewer-taking forms are checked
+// against every viewer; the public-tier forms take no viewer and are
 // checked against the anonymous row only, which is exactly what they claim to
 // be; the recipient form takes its viewer from a row and is checked against the
 // no-admin half of the table, which is what it claims to be. A change to one
@@ -68,6 +69,9 @@ func wantVisible(c showCase, viewerIsSubmitter bool, isAdmin bool) bool {
 	return c.bySubmitter && viewerIsSubmitter
 }
 
+// absentShowID names no show in any fixture here.
+const absentShowID = uint(99999999)
+
 // emptyFieldChanges satisfies the revisions.field_changes NOT NULL column. The
 // matrix decides visibility from the show, never from the revision's contents.
 var emptyFieldChanges = json.RawMessage(`[]`)
@@ -93,6 +97,8 @@ func TestShowVisibilitySpellingsAgree(t *testing.T) {
 	// users table rather than from a ShowViewer, so a viewer struct claiming
 	// IsAdmin cannot exercise that branch — only a row with is_admin set can.
 	adminID := testhelpers.CreateAdminUser(td.DB).ID
+
+	collection := testhelpers.CreateCollection(t, td.DB, otherID, "Matrix", "matrix", true)
 
 	viewers := []struct {
 		name   string
@@ -135,6 +141,14 @@ func TestShowVisibilitySpellingsAgree(t *testing.T) {
 				t.Fatalf("create revision: %v", err)
 			}
 
+			item := &communitym.CollectionItem{
+				CollectionID: collection.ID, EntityType: communitym.CollectionEntityShow, EntityID: show.ID,
+				AddedByUserID: &otherID,
+			}
+			if err := td.DB.Create(item).Error; err != nil {
+				t.Fatalf("create collection item: %v", err)
+			}
+
 			// Read back what the database actually STORED, rather than what the
 			// fixture asked for, so a column default or a hook that rewrites
 			// either fact is exercised by the row-holding spelling below. Read
@@ -162,6 +176,30 @@ func TestShowVisibilitySpellingsAgree(t *testing.T) {
 				predSQL, predArgs := shared.VisibleShowPredicateSQL("shows", v.viewer)
 				if got := countShowsMatching(t, td.DB, show.ID, predSQL, predArgs); (got > 0) != want {
 					t.Errorf("VisibleShowPredicateSQL for %s matched %d rows, want visible=%v", v.name, got, want)
+				}
+
+				ids, err := shared.VisibleShowIDs(td.DB, []uint{show.ID, absentShowID}, v.viewer)
+				if err != nil {
+					t.Fatalf("VisibleShowIDs for %s: %v", v.name, err)
+				}
+				if ids[show.ID] != want || ids[absentShowID] {
+					t.Errorf("VisibleShowIDs for %s = %v, want visible=%v and no missing show", v.name, ids, want)
+				}
+
+				itemSQL, itemArgs := shared.VisibleCollectionItemForViewerSQL("collection_items", v.viewer)
+				if got := countItemsMatching(t, td.DB, item.ID, itemSQL, itemArgs); (got > 0) != want {
+					t.Errorf("VisibleCollectionItemForViewerSQL for %s matched %d rows, want visible=%v", v.name, got, want)
+				}
+
+				// Asked from the collections table, which holds no item, so the
+				// id is all the condition has.
+				notHiddenSQL, notHiddenArgs := shared.CollectionItemNotHiddenSQL(fmt.Sprint(item.ID), v.viewer)
+				if got := countCollectionsMatching(t, td.DB, collection.ID, notHiddenSQL, notHiddenArgs); (got > 0) != want {
+					t.Errorf("CollectionItemNotHiddenSQL for %s matched %d rows, want visible=%v", v.name, got, want)
+				}
+				goneSQL, goneArgs := shared.CollectionItemNotHiddenSQL("99999999", v.viewer)
+				if got := countCollectionsMatching(t, td.DB, collection.ID, goneSQL, goneArgs); got != 1 {
+					t.Errorf("CollectionItemNotHiddenSQL refused a missing item for %s", v.name)
 				}
 
 				existsSQL, existsArgs := shared.VisibleShowExistsSQL("revisions.entity_id", v.viewer)
@@ -223,7 +261,7 @@ func TestShowVisibilitySpellingsAgree(t *testing.T) {
 				t.Errorf("VisibleShowRecipientsSQL with no admin expression matched %d rows for %s", got, c.name)
 			}
 
-			// The two inlined public-tier forms take no viewer, so they are
+			// The public-tier forms take no viewer, so they are
 			// compared against the anonymous answer only. That IS what they claim
 			// to be: the public tier, for every caller.
 			publicWant := wantVisible(c, false, false)
@@ -234,6 +272,10 @@ func TestShowVisibilitySpellingsAgree(t *testing.T) {
 			if got := countRevisionsMatching(t, td.DB, revision.ID,
 				shared.PublicShowRevisionsSQL(shared.RevisionsTable), nil); (got > 0) != publicWant {
 				t.Errorf("PublicShowRevisionsSQL matched %d rows, want visible=%v", got, publicWant)
+			}
+			publicItemSQL, publicItemArgs := shared.VisibleCollectionItemSQL("collection_items")
+			if got := countItemsMatching(t, td.DB, item.ID, publicItemSQL, publicItemArgs); (got > 0) != publicWant {
+				t.Errorf("VisibleCollectionItemSQL matched %d rows, want visible=%v", got, publicWant)
 			}
 		})
 	}
@@ -298,7 +340,6 @@ func TestShowVisibilityFailsClosedOnAMissingShow(t *testing.T) {
 	td := testutil.SetupTestPostgres(t)
 	defer td.Cleanup()
 
-	const absent = uint(99999999)
 	for _, v := range []struct {
 		name   string
 		viewer contracts.ShowViewer
@@ -306,11 +347,11 @@ func TestShowVisibilityFailsClosedOnAMissingShow(t *testing.T) {
 		{"anonymous", contracts.ShowViewer{}},
 		{"an authenticated caller", contracts.ShowViewer{UserID: 7}},
 	} {
-		if shared.ShowVisibleTo(td.DB, absent, v.viewer) {
+		if shared.ShowVisibleTo(td.DB, absentShowID, v.viewer) {
 			t.Errorf("a show id that does not exist is visible to %s", v.name)
 		}
 		predSQL, predArgs := shared.VisibleShowPredicateSQL("shows", v.viewer)
-		if got := countShowsMatching(t, td.DB, absent, predSQL, predArgs); got != 0 {
+		if got := countShowsMatching(t, td.DB, absentShowID, predSQL, predArgs); got != 0 {
 			t.Errorf("VisibleShowPredicateSQL matched %d rows for a missing show as %s", got, v.name)
 		}
 	}
@@ -392,6 +433,16 @@ func countRevisionsMatching(t *testing.T, db *gorm.DB, revisionID uint, cond str
 	q := db.Model(&adminm.Revision{}).Where("revisions.id = ?", revisionID)
 	if err := q.Where(cond, args...).Count(&count).Error; err != nil {
 		t.Fatalf("count revisions with %q: %v", cond, err)
+	}
+	return count
+}
+
+func countItemsMatching(t *testing.T, db *gorm.DB, itemID uint, cond string, args []interface{}) int64 {
+	t.Helper()
+	var count int64
+	q := db.Model(&communitym.CollectionItem{}).Where("collection_items.id = ?", itemID)
+	if err := q.Where(cond, args...).Count(&count).Error; err != nil {
+		t.Fatalf("count collection items with %q: %v", cond, err)
 	}
 	return count
 }

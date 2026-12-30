@@ -35,6 +35,7 @@ import (
 //     one, through handlers/shared.ShowRowVisible.
 //   - ShowVisibleTo is that same predicate with a LOOKUP in front, for a caller
 //     holding only an id. It is not a second spelling of the rule.
+//   - VisibleShowIDs asks VisibleShowPredicateSQL about many ids at once.
 //   - VisibleShowPredicateSQL is the same rule over a shows-table alias, for a
 //     query already reading shows.
 //   - VisibleShowExistsSQL wraps that in a correlated EXISTS, for a query
@@ -44,6 +45,11 @@ import (
 //     (entity_type, entity_id) predicate. It is not a gate on its own: it lets
 //     every non-show row through, and shared.VisibleCommentEntitySQL is what
 //     composes it with the other arms and the allowlist.
+//   - VisibleCollectionItemForViewerSQL is that show arm over collection_items,
+//     and VisibleCollectionItemSQL is its public tier, for what a collection's
+//     page shows and counts.
+//   - CollectionItemNotHiddenSQL is the same rule for a query holding only a
+//     collection item's id, such as an audit row.
 //   - VisibleShowRecipientsSQL decides ONE show for MANY viewers at once,
 //     reading the viewer id from a COLUMN, for a fan-out choosing recipients.
 //   - PublicShowPredicateSQL and PublicShowRevisionsSQL are the public tier of
@@ -58,8 +64,11 @@ import (
 // GET /shows/{id} is INSIDE that matrix rather than beside it, because the
 // handler evaluates one of the forms above instead of restating the rule.
 //
-// EVERY spelling fails closed. A missing show row, a nil db, a zero id and a
-// failed lookup all resolve to "not visible" for a non-admin. Withholding a
+// EVERY spelling fails closed on the SHOW. A missing show row, a nil db, a zero
+// id and a failed lookup all resolve to "not visible" for a non-admin, except
+// that VisibleShowIDs returns a failed lookup for its caller to refuse on.
+// CollectionItemNotHiddenSQL passes a missing ITEM, as its comment says, and so
+// is never the only gate on a row. Withholding a
 // publishable show's field notes is recoverable; publishing an unpublished
 // show's address is not.
 //
@@ -305,12 +314,12 @@ func VisibleShowCommentEntitySQL(entityTypeExpr, entityIDExpr string, viewer con
 //
 // alias is the collection_items alias the query uses, a literal in calling code.
 func VisibleCollectionItemSQL(alias string) (string, []interface{}) {
-	return CollectionItemVisibleToSQL(alias, contracts.ShowViewer{})
+	return VisibleCollectionItemForViewerSQL(alias, contracts.ShowViewer{})
 }
 
-// CollectionItemVisibleToSQL is VisibleCollectionItemSQL for the real viewer, for
+// VisibleCollectionItemForViewerSQL is VisibleCollectionItemSQL for the real viewer, for
 // a surface that already varies by who reads it, such as a contributor's profile.
-func CollectionItemVisibleToSQL(alias string, viewer contracts.ShowViewer) (string, []interface{}) {
+func VisibleCollectionItemForViewerSQL(alias string, viewer contracts.ShowViewer) (string, []interface{}) {
 	return VisibleShowCommentEntitySQL(alias+".entity_type", alias+".entity_id", viewer)
 }
 
@@ -323,8 +332,8 @@ const visibleCollectionItemByIDAlias = "gated_collection_item"
 // live collection item whose show viewer may not see, plus its bind arguments.
 //
 // For a query holding a collection_items id, such as an audit row. It is not a
-// gate on its own: an item that no longer exists passes, because there is
-// nothing left to decide it by.
+// gate on its own: an item that no longer exists passes, because its show is
+// not known from the id alone.
 //
 // itemIDExpr is SQL the CALLER controls and must be a literal in the calling
 // code.
@@ -332,7 +341,7 @@ func CollectionItemNotHiddenSQL(itemIDExpr string, viewer contracts.ShowViewer) 
 	if viewer.IsAdmin {
 		return "TRUE", nil
 	}
-	visible, args := CollectionItemVisibleToSQL(visibleCollectionItemByIDAlias, viewer)
+	visible, args := VisibleCollectionItemForViewerSQL(visibleCollectionItemByIDAlias, viewer)
 	return "NOT EXISTS (SELECT 1 FROM collection_items " + visibleCollectionItemByIDAlias +
 		" WHERE " + visibleCollectionItemByIDAlias + ".id = " + itemIDExpr +
 		" AND NOT " + visible + ")", args

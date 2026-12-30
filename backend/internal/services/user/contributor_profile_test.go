@@ -2426,7 +2426,10 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestCollectionItems_
 		}
 		suite.Require().NoError(suite.db.Create(item).Error)
 		suite.auditLog.LogAction(actor.ID, "add_collection_item", "collection", item.ID,
-			map[string]interface{}{"slug": coll.Slug, "collection_id": coll.ID})
+			map[string]interface{}{
+				"slug": coll.Slug, "collection_id": coll.ID,
+				"entity_type": communitym.CollectionEntityShow, "entity_id": show.ID,
+			})
 	}
 	addShow(catalogm.ShowStatusApproved)
 	addShow(catalogm.ShowStatusPending)

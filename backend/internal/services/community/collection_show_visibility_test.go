@@ -405,6 +405,12 @@ func (suite *CollectionServiceIntegrationTestSuite) TestMembershipAnswers_KeptFo
 
 			batch := suite.createPublicCollection(caller, fmt.Sprintf("Batch %s %s", status, name))
 			suite.Empty(suite.bulkAddShows(batch.Slug, caller.ID, m.showID).Errors, label)
+			var stored int64
+			suite.Require().NoError(suite.db.Model(&communitym.CollectionItem{}).
+				Where("collection_id = ? AND entity_type = ? AND entity_id = ?",
+					batch.ID, communitym.CollectionEntityShow, m.showID).
+				Count(&stored).Error)
+			suite.EqualValues(1, stored, label)
 		}
 	}
 }
