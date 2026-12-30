@@ -27,7 +27,7 @@ const ROWS_PER_STEP = 50
  * what their two lines need.
  */
 const LAYOUT = stackedLayout(
-  'max-sm:relative max-sm:block max-sm:min-h-[52px] max-sm:pr-22 max-sm:leading-5 max-sm:wrap-anywhere'
+  'max-sm:relative max-sm:isolate max-sm:block max-sm:min-h-[52px] max-sm:pr-22 max-sm:leading-5 max-sm:wrap-anywhere'
 )
 
 /** The directory's one definition of "active" (count, dimming): the
@@ -209,10 +209,11 @@ function ShowRow({
       )}
     >
       <td {...LAYOUT.cell} className="max-sm:block">
-        {/* Stacked, the link's overlay makes the whole row its tap area. */}
+        {/* Stacked, the link's overlay makes the whole row its tap area. The
+            z-index puts it above the positioned date and count. */}
         <Link
           href={`/radio/${stationSlug}/${show.slug}`}
-          className="font-medium text-foreground hover:text-link transition-colors max-sm:after:absolute max-sm:after:inset-0"
+          className="font-medium text-foreground hover:text-link transition-colors max-sm:after:absolute max-sm:after:inset-0 max-sm:after:z-10"
         >
           {show.name}
         </Link>

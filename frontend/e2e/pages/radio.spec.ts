@@ -499,9 +499,14 @@ test.describe('Radio station tables at phone width', () => {
       })
       expect(host).toBeLessThanOrEqual(count!.x)
 
-      // The whole row opens the show, not only its name.
+      // The whole row opens the show, the count at its right edge included.
       const box = (await row.boundingBox())!
-      await row.click({ position: { x: box.width - 4, y: box.height - 4 } })
+      await row.click({
+        position: {
+          x: count!.x + count!.width / 2 - box.x,
+          y: count!.y + count!.height / 2 - box.y,
+        },
+      })
       await page.waitForURL(new RegExp(`/radio/${KEXP_SLUG}/[^/]+$`), {
         timeout: 10_000,
       })
