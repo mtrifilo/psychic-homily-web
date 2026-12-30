@@ -134,10 +134,17 @@ func (q *Queue) SetHold(ctx context.Context, by, reason string) error {
 		if err != nil {
 			return err
 		}
-		if !running {
+		left, err := q.leftBehind()
+		if err != nil {
+			return err
+		}
+		if !running && len(left) == 0 {
 			break
 		}
 		if time.Now().After(deadline) {
+			if len(left) > 0 {
+				return fmt.Errorf("the switch is on, but a run died and left merge-batch.sh going, which can still merge %s; it ends by itself, so set the hold again in a while", numbers(left))
+			}
 			return errors.New("the switch is on, but a run is still going; see the status")
 		}
 		select {
@@ -157,6 +164,20 @@ func (q *Queue) SetHold(ctx context.Context, by, reason string) error {
 	return nil
 }
 
+// leftBehind names the batch of a run that died while its merge-batch.sh goes
+// on, as after a kill that the script did not get.
+func (q *Queue) leftBehind() ([]int, error) {
+	going, err := isLocked(q.mergeLock)
+	if err != nil || !going {
+		return nil, err
+	}
+	state, err := loadState(q.statePath())
+	if err != nil {
+		return nil, err
+	}
+	return state.Merging, nil
+}
+
 // Resume turns the switch off for the one who turned it on.
 func (q *Queue) Resume(by string) error {
 	held := q.hold.read()
@@ -174,8 +195,8 @@ func (q *Queue) Resume(by string) error {
 	return nil
 }
 
-// Status prints what is ready, what waits and why, the switch and main's
-// verdict. It changes nothing. What this machine knows comes first,
+// Status prints what is ready, what waits and why, the switch, main's verdict
+// and the last run. It changes nothing. What this machine knows comes first,
 // so it also shows while GitHub does not answer.
 func (q *Queue) Status(ctx context.Context) error {
 	line := func(format string, args ...any) { _, _ = fmt.Fprintln(q.out, clean(fmt.Sprintf(format, args...))) }
@@ -190,16 +211,27 @@ func (q *Queue) Status(ctx context.Context) error {
 	if merging, err := isLocked(q.mergeLock); err == nil && merging {
 		line("merging:  merge-batch.sh is running")
 	}
-	s, err := q.survey(ctx, nil)
+	state, err := loadState(q.statePath())
 	if err != nil {
 		return err
 	}
+	if !state.LastRun.IsZero() {
+		line("last run: %s, %d minutes ago", state.LastRun.Format(time.RFC3339), int(q.now().Sub(state.LastRun).Minutes()))
+	}
+	if state.LastNews != "" {
+		line("last news: %s", state.LastNews)
+	}
+	s, err := q.survey(ctx, state.obstacles())
+	if err != nil {
+		return err
+	}
+	state.forget(s.snap.ready())
 	line("main:     %s", s.main.Text)
 	title := func(n int) string {
 		pr, _ := s.pr(n)
 		return cut(clean(pr.Title), 80)
 	}
-	next := s.plan.Batch
+	next := state.next(s.plan)
 	section(q.out, "goes in next", next, title)
 	section(q.out, "goes in after that", slices.DeleteFunc(slices.Clone(s.plan.Order), func(n int) bool { return slices.Contains(next, n) }), title)
 	section(q.out, "marked, and waits", slices.Sorted(maps.Keys(s.plan.Waits)), func(n int) string { return clean(s.plan.Waits[n].Text) })
@@ -212,6 +244,15 @@ func (q *Queue) Status(ctx context.Context) error {
 	section(q.out, "mark taken back", back, func(n int) string { pr, _ := s.pr(n); return clean(pr.TakenBack) })
 	for _, text := range s.plan.Behind {
 		line("note: %s", text)
+	}
+	for _, skip := range state.Skipped {
+		line("note: merge-batch.sh left #%d out %d time(s), last because: %s", skip.PR, skip.Count, skip.Reason)
+	}
+	if len(state.Suspects) > 0 {
+		line("note: a batch did not pass, and the search for the reason goes on among %s", numbers(prsOf(state.Suspects)))
+	}
+	if state.Stall.Count >= stallsInARow {
+		line("note: a batch ended %d times with nobody at fault, so it is tried less often or not at all", state.Stall.Count)
 	}
 	line("%d open pull request(s), %d marked ready", len(s.snap.Open), len(s.snap.ready()))
 	return nil

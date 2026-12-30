@@ -3,15 +3,14 @@ package mbjob
 import (
 	"bytes"
 	_ "embed" // starter.sh
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
-	"strings"
 	"time"
+
+	"psychic-homily-backend/internal/launchagent"
 )
 
 const label = "local.psychic-homily.musicbrainz-copy"
@@ -37,16 +36,7 @@ func NewSchedule() (*Schedule, error) {
 	if err != nil {
 		return nil, err
 	}
-	output := func(name string) func(args ...string) (string, error) {
-		return func(args ...string) (string, error) {
-			out, err := exec.Command(name, args...).CombinedOutput()
-			if err != nil {
-				err = fmt.Errorf("%s %s: %w: %s", name, args[0], err, bytes.TrimSpace(out))
-			}
-			return string(out), err
-		}
-	}
-	return &Schedule{home: home, uid: os.Getuid(), launchctl: output("launchctl"), git: output("git"), sleep: time.Sleep, find: exec.LookPath}, nil
+	return &Schedule{home: home, uid: os.Getuid(), launchctl: launchagent.Program("launchctl"), git: launchagent.Program("git"), sleep: time.Sleep, find: exec.LookPath}, nil
 }
 
 // dir is the job's folder: starter.sh, the worktree source, and what is built.
@@ -55,12 +45,9 @@ func (s *Schedule) dir() string {
 	return filepath.Join(s.home, "Library", "Application Support", "psychic-homily-musicbrainz-job")
 }
 
-func (s *Schedule) plist() string {
-	return filepath.Join(s.home, "Library", "LaunchAgents", label+".plist")
+func (s *Schedule) agent() launchagent.Agent {
+	return launchagent.Agent{Label: label, Home: s.home, UID: s.uid, Launchctl: s.launchctl, Sleep: s.sleep, Patience: 60}
 }
-
-func (s *Schedule) domain() string  { return fmt.Sprintf("gui/%d", s.uid) }
-func (s *Schedule) service() string { return s.domain() + "/" + label }
 
 // Options are the choices of an install.
 type Options struct {
@@ -90,99 +77,41 @@ func (s *Schedule) Install(o Options) error {
 	if info, err := os.Stat(o.Out); err != nil || !info.IsDir() {
 		return fmt.Errorf("the output directory %s does not exist", o.Out)
 	}
-	path, err := s.path(o.Reports)
+	programs, optional := []string{"go", "git"}, []string(nil)
+	if o.Reports {
+		// The Railway CLI can be a node script.
+		programs, optional = append(programs, "railway"), []string{"node"}
+	}
+	path, err := launchagent.Path(s.find, programs, optional...)
 	if err != nil {
 		return err
 	}
-	for _, dir := range []string{s.dir(), filepath.Dir(s.plist())} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return err
-		}
+	if err := os.MkdirAll(s.dir(), 0o700); err != nil {
+		return err
 	}
 	script := filepath.Join(s.dir(), "starter.sh")
 	args := []string{"/bin/bash", script, o.Repo, o.Out}
 	if o.Reports {
 		args = append(args, "--reports")
 	}
-	if err := replaceFile(script, starter, 0o700); err != nil {
+	if err := launchagent.ReplaceFile(script, starter, 0o700); err != nil {
 		return err
 	}
-	if err := replaceFile(s.plist(), plistXML(args, path, filepath.Join(s.dir(), "launchd-output.log"), at), 0o600); err != nil {
-		return err
-	}
-	// launchd reads a changed entry only when it is loaded again.
-	if err := s.unload(); err != nil {
-		return err
-	}
-	_, err = s.launchctl("bootstrap", s.domain(), s.plist())
-	return err
-}
-
-// path is the PATH of the job: the directories of the programs it starts, as
-// they are found now. launchd's own PATH has none of them, and a login shell
-// would load secrets that the job does not need.
-func (s *Schedule) path(reports bool) (string, error) {
-	programs := []string{"go", "git"}
-	if reports {
-		// The Railway CLI can be a node script.
-		programs = append(programs, "railway", "node")
-	}
-	var dirs []string
-	for _, name := range programs {
-		file, err := s.find(name)
-		if err != nil && name == "node" {
-			continue
-		}
-		if err != nil {
-			return "", fmt.Errorf("the job needs %s: %w", name, err)
-		}
-		dirs = append(dirs, filepath.Dir(file))
-	}
-	// The first two help when a directory found now is gone after an upgrade.
-	dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
-	var once []string
-	for _, dir := range dirs {
-		if !slices.Contains(once, dir) {
-			once = append(once, dir)
-		}
-	}
-	return strings.Join(once, ":"), nil
-}
-
-func (s *Schedule) loaded() bool {
-	_, err := s.launchctl("print", s.service())
-	return err == nil
-}
-
-// unload also stops a run that is going; the next one goes on where it was.
-// launchctl can return, even with an error, while such a run is still ending,
-// so the result is whether the entry is gone within a minute.
-func (s *Schedule) unload() error {
-	if !s.loaded() {
-		return nil
-	}
-	_, err := s.launchctl("bootout", s.service())
-	for range 60 {
-		if !s.loaded() {
-			return nil
-		}
-		s.sleep(time.Second)
-	}
-	return errors.Join(errors.New("the job is still loaded; run this again in a minute"), err)
+	return s.agent().Load(launchagent.Entry{Args: args, Path: path, Output: filepath.Join(s.dir(), "launchd-output.log"), At: at})
 }
 
 // Status says what is installed.
 func (s *Schedule) Status() string {
 	installed := "not installed"
-	if raw, err := os.ReadFile(s.plist()); err == nil {
-		installed = "installed in " + s.plist()
+	if raw, err := os.ReadFile(s.agent().Plist()); err == nil {
+		installed = "installed in " + s.agent().Plist()
 		if bytes.Contains(raw, []byte("<string>--reports</string>")) {
 			installed += ", with reports from production"
 		} else {
 			installed += ", without reports"
 		}
 	}
-	if s.loaded() {
+	if s.agent().Loaded() {
 		return installed + "; loaded"
 	}
 	return installed + "; not loaded"
@@ -191,10 +120,10 @@ func (s *Schedule) Status() string {
 // Uninstall unloads the job and deletes the files Install wrote and the job's
 // worktree. The copy, the log, the reports and what was built stay.
 func (s *Schedule) Uninstall() error {
-	if err := s.unload(); err != nil {
+	if err := s.agent().Unload(); err != nil {
 		return err
 	}
-	for _, file := range []string{s.plist(), filepath.Join(s.dir(), "starter.sh")} {
+	for _, file := range []string{s.agent().Plist(), filepath.Join(s.dir(), "starter.sh")} {
 		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -208,35 +137,4 @@ func (s *Schedule) Uninstall() error {
 		return fmt.Errorf("the job is gone, but not its worktree %s, which can be deleted by hand: %w", source, err)
 	}
 	return nil
-}
-
-func replaceFile(path string, content []byte, mode os.FileMode) error {
-	fresh := path + ".new"
-	if err := os.WriteFile(fresh, content, mode); err != nil {
-		return err
-	}
-	return os.Rename(fresh, path)
-}
-
-func plistXML(args []string, path, output string, at time.Time) []byte {
-	var b bytes.Buffer
-	text := func(s string) string {
-		var escaped bytes.Buffer
-		// A bytes.Buffer returns no error.
-		_ = xml.EscapeText(&escaped, []byte(s))
-		return "<string>" + escaped.String() + "</string>"
-	}
-	b.WriteString(xml.Header)
-	b.WriteString(`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">` + "\n<plist version=\"1.0\">\n<dict>\n")
-	fmt.Fprintf(&b, "\t<key>Label</key>%s\n", text(label))
-	b.WriteString("\t<key>ProgramArguments</key><array>\n")
-	for _, arg := range args {
-		fmt.Fprintf(&b, "\t\t%s\n", text(arg))
-	}
-	b.WriteString("\t</array>\n")
-	fmt.Fprintf(&b, "\t<key>EnvironmentVariables</key><dict><key>PATH</key>%s</dict>\n", text(path))
-	fmt.Fprintf(&b, "\t<key>StandardOutPath</key>%s\n\t<key>StandardErrorPath</key>%s\n", text(output), text(output))
-	fmt.Fprintf(&b, "\t<key>StartCalendarInterval</key><dict><key>Hour</key><integer>%d</integer><key>Minute</key><integer>%d</integer></dict>\n", at.Hour(), at.Minute())
-	b.WriteString("\t<key>ProcessType</key><string>Background</string>\n\t<key>RunAtLoad</key><false/>\n</dict>\n</plist>\n")
-	return b.Bytes()
 }
