@@ -76,7 +76,12 @@ func TestRun_AForkHoldsNothingUp(t *testing.T) {
 	w.edit(9, func(p *fakePR) { p.Fork = true })
 	w.pull(11, "f11.txt", 9)
 	w.mark(11, Mark{})
+	// Nor does it get the mark of a commit that it shares.
+	w.pull(10, "f10.txt")
+	head := w.pr(11).Head
+	w.edit(10, func(p *fakePR) { p.Fork, p.Head = true, head })
 	w.pass()
+	w.wantBatches([]int{11})
 	w.wantMerged(11)
 }
 
@@ -234,21 +239,25 @@ func TestRun_FindsTheOneAtFault(t *testing.T) {
 	w.simple(11, 12, 13, 14, 15, 16, 17, 18)
 	w.hub(func(h *fakeHub) { h.Bad = [][]int{{15}} })
 	w.pass()
-	w.wantBatches([]int{11, 12, 13, 14, 15, 16, 17, 18}, []int{11, 12, 13, 14}, []int{15, 16}, []int{15}, []int{16, 17, 18})
+	if got := w.pr(15).History; len(got) != 1 {
+		t.Errorf("one failure alone took its mark: %q", got)
+	}
+	w.pass()
+	w.wantBatches([]int{11, 12, 13, 14, 15, 16, 17, 18}, []int{11, 12, 13, 14}, []int{15, 16}, []int{15}, []int{15}, []int{16, 17, 18})
 	w.wantMerged(11, 12, 13, 14, 16, 17, 18)
 	w.wantOpen(15)
 	bad := w.pr(15)
-	if len(bad.History) != 2 || !strings.HasPrefix(bad.History[1], "not ready: checks failed on main with only this added (batch #9004: Lint)") {
+	if len(bad.History) != 2 || !strings.HasPrefix(bad.History[1], "not ready: checks failed on main with only this added (batch #9005: Lint)") {
 		t.Errorf("its marks: %q", bad.History)
 	}
-	if len(bad.Said) != 1 || !strings.Contains(bad.Said[0], "batch #9004: Lint") {
+	if len(bad.Said) != 1 || !strings.Contains(bad.Said[0], "batch #9005: Lint") {
 		t.Errorf("the comments on it: %q", bad.Said)
 	}
 	if len(w.notices) != 1 {
 		t.Errorf("notifications: %q", w.notices)
 	}
 	w.pass()
-	if got := len(w.batches()); got != 5 {
+	if got := len(w.batches()); got != 6 {
 		t.Errorf("the next run started batch %d", got)
 	}
 }
@@ -258,7 +267,8 @@ func TestRun_FindsACombination(t *testing.T) {
 	w.simple(11, 12, 13, 14)
 	w.hub(func(h *fakeHub) { h.Bad = [][]int{{11, 13}} })
 	w.pass()
-	w.wantBatches([]int{11, 12, 13, 14}, []int{11, 12}, []int{13}, []int{14})
+	w.pass()
+	w.wantBatches([]int{11, 12, 13, 14}, []int{11, 12}, []int{13}, []int{13}, []int{14})
 	w.wantMerged(11, 12, 14)
 	w.wantOpen(13)
 	if said := w.pr(13).Said; len(said) != 1 || !strings.Contains(said[0], "had #11 #12 from the same batch") {
@@ -287,7 +297,60 @@ func TestRun_OneAloneIsTriedAgainByTheNextRun(t *testing.T) {
 	w.wantMerged(11)
 }
 
-// When every check is broken, one pull request at most loses its mark.
+// A check that fails once, also right after a batch failed, costs no mark.
+func TestRun_AFlakeBlamesNobody(t *testing.T) {
+	w := newWorld(t)
+	w.simple(11, 12)
+	w.hub(func(h *fakeHub) { h.Bad = [][]int{{11}} })
+	w.pass()
+	w.wantBatches([]int{11, 12}, []int{11})
+	w.hub(func(h *fakeHub) { h.Bad = nil })
+	w.pass()
+	w.pass()
+	w.wantMerged(11, 12)
+	if a, b := w.pr(11), w.pr(12); len(a.History)+len(b.History) != 2 || len(a.Said)+len(b.Said) != 0 {
+		t.Errorf("marks %q %q, comments %q %q", a.History, b.History, a.Said, b.Said)
+	}
+}
+
+// The child still carries the old copy of a commit that its parent brought to
+// main after a rebase, with a migration in it.
+func TestRun_TheParentWasRebasedAndMerged(t *testing.T) {
+	w := newWorld(t)
+	w.pull(11, migrationsPath+"/20260202000000_new.up.sql")
+	w.pull(12, "f12.txt", 11)
+	w.run("checkout", "-q", branch(11))
+	w.run("commit", "-q", "--amend", "-m", "PSY-11: rebased")
+	w.publish(11)
+	w.mark(11, Mark{})
+	w.pass()
+	w.wantMerged(11)
+	w.mark(12, Mark{})
+	w.pass()
+	w.wantMerged(12)
+	if got := w.pr(12); len(got.History) != 1 {
+		t.Errorf("marks %q", got.History)
+	}
+}
+
+func TestRun_ALeftoverBatchBlocksNobody(t *testing.T) {
+	w := newWorld(t)
+	w.simple(11)
+	w.pull(40, "f40.txt", 11)
+	w.edit(40, func(p *fakePR) { p.Branch = "batch/20261228-100000" })
+	w.run("checkout", "-q", branch(11))
+	w.write("more.txt", "more\n")
+	w.run("add", "-A")
+	w.run("commit", "-q", "--amend", "-m", "WIP")
+	w.publish(11)
+	w.mark(11, Mark{})
+	if got := w.status(); !strings.Contains(got, "goes in next:\n  #11") {
+		t.Error(got)
+	}
+}
+
+// When every check is broken, one pull request at most loses its mark, and the
+// others go in once the checks work again.
 func TestRun_BrokenChecksDoNotEmptyTheQueue(t *testing.T) {
 	w := newWorld(t)
 	w.simple(11, 12, 13)
@@ -300,18 +363,28 @@ func TestRun_BrokenChecksDoNotEmptyTheQueue(t *testing.T) {
 	if got := len(w.batches()); got != tried {
 		t.Errorf("it goes on trying: %v", w.batches())
 	}
-	if a, b, c := len(w.pr(11).History), len(w.pr(12).History), len(w.pr(13).History); a != 2 || b != 1 || c != 1 {
-		t.Errorf("marks were set %d, %d and %d times", a, b, c)
-	}
 	if !slices.ContainsFunc(w.notices, func(n string) bool { return strings.Contains(n, "the checks themselves may be broken") }) {
 		t.Errorf("notifications: %q", w.notices)
 	}
-	// Once a batch merges, the ones set aside are at fault after all.
-	w.simple(14)
-	w.pass()
-	w.wantMerged(14)
-	if b, c := len(w.pr(12).History), len(w.pr(13).History); b != 2 || c != 2 {
-		t.Errorf("marks were set %d and %d times", b, c)
+	w.hub(func(h *fakeHub) { h.Bad = nil })
+	w.hours(2)
+	w.wantMerged(12, 13)
+	if a, b, c := len(w.pr(11).History), len(w.pr(12).History), len(w.pr(13).History); a != 2 || b != 1 || c != 1 {
+		t.Errorf("marks were set %d, %d and %d times", a, b, c)
+	}
+}
+
+// The second one that is really bad loses its mark too, after a merge.
+func TestRun_TwoAtFault(t *testing.T) {
+	w := newWorld(t)
+	w.simple(11, 12, 13)
+	w.hub(func(h *fakeHub) { h.Bad = [][]int{{11}, {12}} })
+	for range 6 {
+		w.pass()
+	}
+	w.wantMerged(13)
+	if a, b := len(w.pr(11).History), len(w.pr(12).History); a != 2 || b != 2 {
+		t.Errorf("marks were set %d and %d times\n%s", a, b, w.out)
 	}
 }
 
@@ -372,7 +445,7 @@ func TestRun_OneThatHangsIsPassedOver(t *testing.T) {
 	all, one := []int{11, 12, 13}, []int{11}
 	w.wantBatches(all, all, all, one, one, []int{12, 13})
 	w.wantMerged(12, 13)
-	if len(w.notices) != 1 || !strings.Contains(w.notices[0], "#11 waits, because its batch got no verdict, also alone. It is tried again after the next merge") {
+	if len(w.notices) != 1 || !strings.Contains(w.notices[0], "#11 is put aside: its batch got no verdict, also alone: ") {
 		t.Errorf("notifications %q", w.notices)
 	}
 	w.simple(14)
@@ -385,11 +458,37 @@ func TestRun_OneThatHangsIsPassedOver(t *testing.T) {
 	if got := len(w.batches()); got != tried {
 		t.Errorf("it goes on trying: %v", w.batches())
 	}
-	if got := w.status(); !strings.Contains(got, "#11 its batch got no verdict, also alone: ") {
+	if got := w.status(); !strings.Contains(got, "#11 it is put aside: its batch got no verdict, also alone: ") {
 		t.Error(got)
 	}
 	if len(w.notices) != 2 || !strings.Contains(w.notices[1], "It stays out until") || len(w.pr(11).History) != 1 {
 		t.Errorf("notifications %q, marks %q", w.notices, w.pr(11).History)
+	}
+}
+
+// What the queue gave up on must not hold up what is marked later.
+func TestRun_GivenUpHoldsNothingUp(t *testing.T) {
+	for name, mark := range map[string]Mark{"alone": {Alone: true}, "with one that needs it": {}} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.pull(11, "f11.txt")
+			w.mark(11, mark)
+			w.pull(12, "f12.txt", 11)
+			w.mark(12, Mark{})
+			w.hub(func(h *fakeHub) { h.Bad, h.FailWith = [][]int{{11}}, "CANCELLED" })
+			w.hours(stallsInAll + 6)
+			tried := len(w.batches())
+			w.pass()
+			if got := len(w.batches()); got != tried {
+				t.Errorf("it goes on trying: %v", w.batches())
+			}
+			w.simple(14)
+			w.pass()
+			w.wantMerged(14)
+			if len(w.pr(11).History) != 1 {
+				t.Errorf("marks %q", w.pr(11).History)
+			}
+		})
 	}
 }
 
@@ -405,6 +504,27 @@ func TestRun_AnOutageEnds(t *testing.T) {
 	w.hub(func(h *fakeHub) { h.Bad = nil })
 	w.hours(2)
 	w.wantMerged(11, 12, 13)
+}
+
+// Also one so long that the queue gave up on the batch it could still try.
+func TestRun_ALongOutageEnds(t *testing.T) {
+	w := newWorld(t)
+	w.simple(11, 12)
+	w.hub(func(h *fakeHub) { h.Bad, h.FailWith = [][]int{{11}, {12}}, "CANCELLED" })
+	for range 6 {
+		w.pass()
+	}
+	tried := len(w.batches())
+	for range 2 {
+		w.hours(1)
+		w.pass()
+	}
+	if got := w.batches()[tried:]; !slices.ContainsFunc(got, func(b []int) bool { return slices.Contains(b, 11) }) {
+		t.Errorf("the one put aside was not tried again: %v", w.batches())
+	}
+	if a, b := len(w.pr(11).History), len(w.pr(12).History); a != 1 || b != 1 {
+		t.Errorf("marks were set %d and %d times", a, b)
+	}
 }
 
 // A fault is delivered by the next run when GitHub does not take it.
@@ -424,6 +544,195 @@ func TestRun_AFaultIsNotLost(t *testing.T) {
 	w.wantBatches([]int{11}, []int{11})
 	if got := w.pr(11); len(got.History) != 2 || len(got.Said) != 1 {
 		t.Errorf("marks %q, comments %q", got.History, got.Said)
+	}
+}
+
+// GitHub took the mark away, but its answer got lost.
+func TestRun_AFaultWithALostAnswerIsStillTold(t *testing.T) {
+	w := newWorld(t)
+	w.simple(11)
+	w.hub(func(h *fakeHub) { h.Bad = [][]int{{11}} })
+	w.pass()
+	w.hub(func(h *fakeHub) { h.LostAnswers = 1 })
+	if err := w.q.Run(t.Context()); err == nil {
+		t.Error("a lost call is no error")
+	}
+	w.pass()
+	w.pass()
+	if got := w.pr(11); len(got.History) != 2 || len(got.Said) != 1 || len(w.notices) != 1 {
+		t.Errorf("marks %q, comments %q, notifications %q", got.History, got.Said, w.notices)
+	}
+}
+
+func TestRun_ARedMainIsToldBehindTheSwitch(t *testing.T) {
+	w := newWorld(t)
+	if err := w.q.SetHold(t.Context(), "release", "promote"); err != nil {
+		t.Fatal(err)
+	}
+	w.mainRuns(fakeRun{ID: 91, Status: "completed", Conclusion: "failure", Commit: w.start})
+	w.pass()
+	w.pass()
+	if len(w.notices) != 1 || !strings.Contains(w.notices[0], "Nothing merges: main is red") {
+		t.Errorf("notifications %q", w.notices)
+	}
+}
+
+// The author can act while a batch runs. A fault counts for the mark it was
+// found with, not for a later one.
+func TestRun_AFaultIsNotForALaterMark(t *testing.T) {
+	w := newWorld(t)
+	w.simple(11)
+	w.hub(func(h *fakeHub) { h.Bad = [][]int{{11}} })
+	w.pass()
+	w.hub(func(h *fakeHub) { h.LostMarks = 1 })
+	if err := w.q.Run(t.Context()); err == nil {
+		t.Error("a lost call is no error")
+	}
+	w.hub(func(h *fakeHub) { h.Bad = nil })
+	w.pull(11, "again.txt")
+	w.mark(11, Mark{})
+	w.pass()
+	w.wantMerged(11)
+	if got := w.pr(11).Said; len(got) != 0 {
+		t.Errorf("comments %q", got)
+	}
+}
+
+func TestRun_ALostLookAtChecksKeepsTheSearch(t *testing.T) {
+	w := newWorld(t)
+	w.simple(11, 12, 13, 14)
+	w.hub(func(h *fakeHub) { h.Bad, h.LostChecks = [][]int{{12}}, 0 })
+	state, err := loadState(w.q.statePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{11, 12} {
+		p, err := w.q.github.Pulls(t.Context(), []int{n})
+		if err != nil {
+			t.Fatal(err)
+		}
+		state.Suspects = append(state.Suspects, p[n].member())
+	}
+	if err := errors.Join(os.MkdirAll(w.q.dir, 0o700), state.save(w.q.statePath())); err != nil {
+		t.Fatal(err)
+	}
+	w.hub(func(h *fakeHub) { h.LostChecks = 1 })
+	if err := w.q.Run(t.Context()); err == nil {
+		t.Error("checks that could not be read are no error")
+	}
+	w.wantBatches()
+	w.pass()
+	if got := w.batches(); len(got) == 0 || !slices.Equal(got[0], []int{11}) {
+		t.Errorf("the search was dropped: %v", got)
+	}
+}
+
+// Anyone can open a pull request on the batch's own commit, and what fails
+// there shows as the batch's.
+func TestRun_AStrangerOnTheBatchBlamesNobody(t *testing.T) {
+	w := newWorld(t)
+	w.simple(11)
+	for range 3 {
+		w.hub(func(h *fakeHub) { h.AtPoll, h.Bad = "stranger 99", [][]int{{11}} })
+		w.pass()
+	}
+	if got := w.pr(11); len(got.History) != 1 || len(got.Said) != 0 {
+		t.Errorf("marks %q, comments %q", got.History, got.Said)
+	}
+	if len(w.notices) == 0 || !strings.Contains(w.notices[0], "is the head of #99 from a fork") {
+		t.Errorf("notifications %q", w.notices)
+	}
+}
+
+// Nobody looks at a pull request after it was marked.
+func TestRun_TellsWhatStopsAMarkedOne(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(p *fakePR)
+		why    string
+	}{
+		"a check fails":    {func(p *fakePR) { p.Checks = []Check{{"Lint", "fail", "FAILURE"}} }, "failed checks: Lint"},
+		"it is a draft":    {func(p *fakePR) { p.Draft = true }, "it is a draft"},
+		"checks never end": {func(p *fakePR) { p.Checks = nil }, "still no result"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.simple(11)
+			w.edit(11, tc.change)
+			w.hours(4)
+			w.wantBatches()
+			if len(w.notices) != 1 || !strings.Contains(w.notices[0], "#11 is marked ready, but cannot go in: "+tc.why) {
+				t.Errorf("notifications %q", w.notices)
+			}
+		})
+	}
+}
+
+func TestRun_TellsWhatBlocksForLong(t *testing.T) {
+	w := newWorld(t)
+	w.simple(11)
+	w.mainRuns(fakeRun{ID: 91, Status: "completed", Conclusion: "cancelled"})
+	w.pass()
+	if len(w.notices) != 0 {
+		t.Errorf("at once: %q", w.notices)
+	}
+	w.hours(4)
+	if len(w.notices) != 1 || !strings.Contains(w.notices[0], "main is untested") {
+		t.Errorf("notifications %q", w.notices)
+	}
+	w.mainRuns(fakeRun{ID: 92, Status: "completed", Conclusion: "success", Commit: w.start})
+	script, err := lock(w.q.mergeLock)
+	if err != nil || script == nil {
+		t.Fatal(script, err)
+	}
+	defer func() { _ = script.Close() }()
+	w.hours(4)
+	if len(w.notices) != 2 || !strings.Contains(w.notices[1], "holds the merge lock") {
+		t.Errorf("notifications %q", w.notices)
+	}
+	if got := w.status(); !strings.Contains(got, "merge-batch.sh is running") {
+		t.Error(got)
+	}
+}
+
+// batchScript replaces what the script does after its dry run.
+func (w *world) batchScript(lines string) {
+	w.write("scripts/merge-batch.sh", "[ \"$1\" != --dry-run ] || exit 0\n"+lines)
+}
+
+func TestRun_FindsOutWhetherItMerged(t *testing.T) {
+	for state, merged := range map[string]bool{"MERGED": true, "OPEN": false} {
+		t.Run(state, func(t *testing.T) {
+			w := newWorld(t)
+			w.simple(11)
+			w.batchScript("echo 'batch PR #12, waiting for its checks'\necho 'origin does not answer, so batch #12 may or may not have merged: look at it'\nexit 2\n")
+			w.pass()
+			if !strings.Contains(w.out.String(), "may or may not have merged") || strings.Contains(w.out.String(), "did not merge") {
+				t.Error(w.out)
+			}
+			w.pull(12, "f12.txt")
+			w.edit(12, func(p *fakePR) { p.State = state })
+			w.edit(11, func(p *fakePR) { p.State = "MERGED" })
+			w.pass()
+			if got := strings.Contains(w.out.String(), "merged #11 as batch #12 after all"); got != merged || len(w.notices) != map[bool]int{true: 0, false: 1}[merged] {
+				t.Errorf("notifications %q\n%s", w.notices, w.out)
+			}
+		})
+	}
+}
+
+func TestRun_PassesWarningsOn(t *testing.T) {
+	w := newWorld(t)
+	w.simple(11)
+	w.batchScript("echo 'batch PR #12, waiting for its checks'\necho 'MERGED batch #12 as abc123'\necho 'WARNING: main moved in the moment of the merge'\necho 'main checkout not updated: it has unsaved edits'\n")
+	w.pass()
+	if len(w.notices) != 2 || !strings.Contains(w.notices[0], "After batch #12: WARNING: main moved") || !strings.Contains(w.notices[1], "unsaved edits") {
+		t.Errorf("notifications %q", w.notices)
+	}
+	if !strings.Contains(w.out.String(), "merged #11 as batch #12 abc123") {
+		t.Error(w.out)
+	}
+	if got := w.file(w.q.batchLogPath()); strings.Count(got, "\n") != 4 {
+		t.Errorf("the output of the batch: %q", got)
 	}
 }
 

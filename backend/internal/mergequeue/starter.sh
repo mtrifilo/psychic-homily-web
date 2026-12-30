@@ -22,7 +22,7 @@ repo="$1"
 exec >"$job/last-output.log" 2>&1
 
 # fail <reason>: one failure can be a lost connection. The first in a row is
-# logged, and the sixth, after an hour, is told.
+# logged. The sixth, after an hour, is told, and then one a day.
 fail() {
   local count
   count="$(cat "$job/failures" 2>/dev/null)"
@@ -30,12 +30,12 @@ fail() {
   count=$((count + 1))
   echo "$count" >"$job/failures"
   echo "$1"
-  if [ "$count" -eq 1 ] || [ "$count" -eq 6 ]; then
+  if [ "$count" -eq 1 ] || [ $((count % 144)) -eq 6 ]; then
     printf '%s run failed, %s in a row: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$count" "$1" >>"$job/merge-queue.log"
   fi
-  if [ "$count" -eq 6 ]; then
+  if [ $((count % 144)) -eq 6 ]; then
     osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Merge queue"' -e 'end run' \
-      "Nothing has merged for an hour, because the job fails. See $job/merge-queue.log"
+      "Nothing merges, because the job has failed $count times in a row. See $job/merge-queue.log"
   fi
   exit 1
 }

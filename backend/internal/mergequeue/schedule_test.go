@@ -66,6 +66,14 @@ func TestSchedule(t *testing.T) {
 	if got := s.Status(); got != "runs every 10 minutes" {
 		t.Error(got)
 	}
+	for text, want := range map[string]string{"3\n": "FAILING, 3 run(s) in a row", "0\n": "runs every 10 minutes"} {
+		if err := os.WriteFile(filepath.Join(s.dir, "failures"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Status(); !strings.HasPrefix(got, want) {
+			t.Errorf("after %q: %s", text, got)
+		}
+	}
 	source := filepath.Join(s.dir, "source")
 	if err := os.Mkdir(source, 0o700); err != nil {
 		t.Fatal(err)
@@ -153,7 +161,7 @@ func TestStarter_RunsTheLatestMain(t *testing.T) {
 	}
 }
 
-func TestStarter_FailuresAreToldOnce(t *testing.T) {
+func TestStarter_FailuresAreToldOnceADay(t *testing.T) {
 	w := newWorld(t)
 	w.installed()
 	broken := filepath.Join(os.Getenv("FAKE_DIR"), "broken")
@@ -171,6 +179,13 @@ func TestStarter_FailuresAreToldOnce(t *testing.T) {
 	}
 	if got := w.file(told); got != "notice\n" {
 		t.Errorf("notifications: %q", got)
+	}
+	// A day later it is said again.
+	if err := os.WriteFile(filepath.Join(w.q.dir, "failures"), []byte("149\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if w.starter().Run() == nil || w.file(told) != "notice\nnotice\n" {
+		t.Errorf("notifications: %q", w.file(told))
 	}
 	if err := os.Remove(broken); err != nil {
 		t.Fatal(err)

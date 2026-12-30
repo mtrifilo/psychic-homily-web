@@ -1,6 +1,7 @@
 package mergequeue
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,9 +20,13 @@ const (
 	// batchesARun bounds one run; the next one goes on.
 	batchesARun = 12
 	logLimit    = 1 << 20
+	// blockLimit is more than any wait that ends by itself: a full CI run on
+	// main, or a batch that someone merges by hand.
+	blockLimit = 2 * time.Hour
 )
 
-func (q *Queue) logPath() string { return filepath.Join(q.dir, "merge-queue.log") }
+func (q *Queue) logPath() string      { return filepath.Join(q.dir, "merge-queue.log") }
+func (q *Queue) batchLogPath() string { return filepath.Join(q.dir, "last-batch.log") }
 
 // pass is one run.
 type pass struct {
@@ -104,6 +109,9 @@ func (q *Queue) Run(ctx context.Context) error {
 	p := &pass{Queue: q, state: state, excluded: map[string]Obstacle{}}
 	state.LastRun = q.now().UTC()
 	p.postLate()
+	if err := p.forgetMerging(); err != nil {
+		return err
+	}
 	for goOn, batches := true, 0; goOn && err == nil && batches < batchesARun; {
 		var ran bool
 		goOn, ran, err = p.step(ctx)
@@ -115,28 +123,42 @@ func (q *Queue) Run(ctx context.Context) error {
 	return err
 }
 
+// forgetMerging clears Merging once no merge-batch.sh runs any more. A script
+// that was killed can leave a gh behind that still merges.
+func (p *pass) forgetMerging() error {
+	busy, err := isLocked(p.mergeLock)
+	if err == nil && !busy {
+		p.state.Merging = nil
+	}
+	return err
+}
+
 // step reads the queue afresh and runs at most one batch. It returns whether
 // this run goes on, and whether merge-batch.sh ran.
 func (p *pass) step(ctx context.Context) (goOn, ran bool, err error) {
 	if h := p.hold.read(); h != nil {
 		return false, false, p.held(ctx, *h)
 	}
-	extra := p.state.aside()
+	extra := p.state.obstacles()
 	maps.Copy(extra, p.excluded)
 	s, err := p.survey(ctx, extra)
 	if err != nil {
 		return false, false, err
 	}
 	p.state.forget(s.snap.ready())
+	if p.state.Unsure != nil {
+		return true, false, p.settleUnsure(ctx)
+	}
 	if len(p.state.Owed) > 0 {
 		return true, false, p.settleDebts(ctx, s)
 	}
-	// Also with nothing ready: nobody else may be watching the run of a batch
-	// that this queue merged.
-	if s.main.State == "red" {
-		p.tell(Notice{Key: "red:" + s.main.Commit, Text: "Nothing merges: main is " + s.main.Text})
-	}
-	if len(s.snap.ready()) == 0 || s.main.State != "green" {
+	p.tellRed(s.main)
+	switch {
+	case len(s.snap.ready()) == 0 || s.main.State == "red":
+		p.state.Block = Block{}
+		return false, false, nil
+	case s.main.State != "green":
+		p.blocked("main is " + s.main.Text)
 		return false, false, nil
 	}
 	p.tell(s.plan.Notices...)
@@ -145,16 +167,29 @@ func (p *pass) step(ctx context.Context) (goOn, ran bool, err error) {
 	}
 	numbersNow := p.state.next(s.plan)
 	if len(numbersNow) == 0 {
-		return false, false, nil
+		p.state.Block = Block{}
+		return p.state.letOut(p.now()), false, nil
 	}
 	batch := s.members(numbersNow)
 	key := stallKey(batch, s.history.Main)
 	if !p.state.mayTry(key, p.now()) {
-		return false, false, nil
+		p.state.Block = Block{}
+		// Others may have come since it was last tried.
+		if len(batch) == 1 && p.state.Stall.Count >= stallsInARow && s.plan.Without(batch[0].PR) {
+			p.tell(*p.state.park(batch[0], noVerdict+p.state.Stall.Why, p.now()))
+			return true, false, nil
+		}
+		return p.state.letOut(p.now()), false, nil
 	}
-	if busy, err := isLocked(p.mergeLock); err != nil || busy {
+	busy, err := isLocked(p.mergeLock)
+	if err != nil {
 		return false, false, err
 	}
+	if busy {
+		p.blocked("a merge-batch.sh that this run did not start holds the merge lock")
+		return false, false, nil
+	}
+	p.state.Block = Block{}
 	tried, err := p.try(ctx, batch)
 	if err != nil {
 		p.news("%v", err)
@@ -173,16 +208,53 @@ func (p *pass) step(ctx context.Context) (goOn, ran bool, err error) {
 		return false, false, err
 	}
 	outcome, err := p.merge(ctx, batch)
-	p.state.Merging = nil
-	if err != nil {
+	if err = errors.Join(err, p.forgetMerging()); err != nil {
 		return false, true, err
 	}
-	goOn, err = p.settleBatch(ctx, s, batch, outcome, key)
-	return goOn, true, err
+	return p.settleBatch(ctx, s, batch, outcome, key), true, nil
 }
 
-// held says when the switch looks forgotten.
+// blocked tells a person when nothing has merged for long for one reason that
+// should have passed.
+func (p *pass) blocked(why string) {
+	if p.state.blockedFor(why, blockLimit, p.now()) {
+		p.tell(Notice{Key: "block:" + p.state.Block.Since.UTC().Format(time.RFC3339) + why, Text: "Ready pull requests have waited for more than two hours: " + why})
+	}
+}
+
+// settleUnsure finds out what became of a batch whose merge nobody saw end.
+func (p *pass) settleUnsure(ctx context.Context) error {
+	u := p.state.Unsure
+	found, err := p.github.Pulls(ctx, []int{u.BatchPR})
+	if err != nil {
+		return err
+	}
+	p.state.Unsure = nil
+	if found[u.BatchPR].State == "MERGED" {
+		p.state.merged(u.Members)
+		p.news("merged %s as batch #%d after all", numbers(prsOf(u.Members)), u.BatchPR)
+		return nil
+	}
+	p.tell(Notice{Key: fmt.Sprintf("unsure:%d", u.BatchPR), Text: fmt.Sprintf("Origin stopped answering while batch #%d merged, and it is not merged now. Close it if it is still open", u.BatchPR)})
+	return nil
+}
+
+// tellRed gives each red commit of main one notice, also with nothing ready:
+// nobody else may be watching the run of a batch that this queue merged.
+func (p *pass) tellRed(main Verdict) {
+	if main.State == "red" {
+		p.tell(Notice{Key: "red:" + main.Commit, Text: "Nothing merges: main is " + main.Text})
+	}
+}
+
+// held says when main turns red behind the switch, and when the switch looks
+// forgotten.
 func (p *pass) held(ctx context.Context, h Hold) error {
+	main, err := p.github.Main(ctx)
+	if err != nil {
+		return err
+	}
+	p.tellRed(main)
 	key := "hold:" + h.At.UTC().Format(time.RFC3339)
 	if _, told := p.state.Told[key]; told || p.now().Sub(h.At) < holdLimit {
 		return nil
@@ -215,31 +287,47 @@ func (p *pass) leftOut(ctx context.Context, s survey, batch []Member, reasons ma
 	return p.blame(ctx, s, faults)
 }
 
-func (p *pass) settleBatch(ctx context.Context, s survey, batch []Member, o Outcome, key string) (goOn bool, err error) {
-	if o.Merged {
-		faults := p.state.merged(batch)
-		p.news("merged %s as batch #%d", numbers(prsOf(batch)), o.BatchPR)
-		// The marks of those are read again by the next step.
-		return len(p.state.Suspects) > 0, p.blame(ctx, s, faults)
+// settleBatch takes in how a batch ended and returns whether this run goes on.
+// It only notes a fault: the next step reads the marks again before one goes,
+// since a batch takes long enough for its author to act.
+func (p *pass) settleBatch(ctx context.Context, s survey, batch []Member, o Outcome, key string) (goOn bool) {
+	names := numbers(prsOf(batch))
+	for i, text := range o.Warnings {
+		notice := Notice{Key: fmt.Sprintf("warning:%d:%d", o.BatchPR, i), Text: fmt.Sprintf("After batch #%d: %s", o.BatchPR, text)}
+		// This one comes back with every batch until someone acts.
+		if strings.HasPrefix(text, "main checkout ") {
+			notice.Key = "checkout:" + p.now().UTC().Format(time.DateOnly)
+		}
+		p.tell(notice)
 	}
-	if o.Failed == "" || !p.checksSay(ctx, o.BatchPR) {
-		p.news("%s did not merge, and no pull request is at fault: %s", numbers(prsOf(batch)), o.Why)
+	switch {
+	case o.Merged:
+		p.state.merged(batch)
+		p.news("merged %s as batch #%d %s", names, o.BatchPR, o.Commit)
+		return len(p.state.Suspects) > 0
+	case o.Unsure:
+		p.state.Unsure = &Unsure{BatchPR: o.BatchPR, Members: batch}
+		p.news("%s: %s", names, o.Why)
+		return false
+	}
+	why, failed := o.Why, false
+	if o.Failed != "" {
+		why, failed = p.verdict(ctx, o)
+	}
+	if !failed {
+		p.news("%s did not merge, and no pull request is at fault: %s", names, why)
 		if ctx.Err() == nil && p.hold.read() == nil {
-			p.tellStall(p.state.stalled(batch, s.plan.Without(batch[0].PR), key, o.Why, p.now()))
+			p.tellStall(p.state.stalled(batch, s.plan.Without(batch[0].PR), key, why, p.now()))
 		}
-		return false, nil
+		return false
 	}
-	p.news("%s failed as batch #%d: %s", numbers(prsOf(batch)), o.BatchPR, o.Failed)
-	fault, goOn := p.state.failed(batch, o.BatchPR, o.Failed)
+	p.news("%s failed as batch #%d: %s", names, o.BatchPR, o.Failed)
+	fault, aside, goOn := p.state.failed(batch, o.BatchPR, o.Failed, p.now())
 	if fault != nil {
-		return goOn, p.blame(ctx, s, []Fault{*fault})
+		p.state.Owed[batch[0].key()] = *fault
 	}
-	for _, m := range batch {
-		if aside, ok := p.state.Aside[m.key()]; ok {
-			p.tell(Notice{Key: "aside:" + m.key(), Text: fmt.Sprintf("Two pull requests in a row failed alone, so the checks themselves may be broken. #%d waits until a batch merges: %s", m.PR, aside.Reason)})
-		}
-	}
-	return goOn, nil
+	p.tellStall(aside)
+	return goOn
 }
 
 func (p *pass) tellStall(n *Notice) {
@@ -248,10 +336,29 @@ func (p *pass) tellStall(n *Notice) {
 	}
 }
 
-// checksSay tells a check that ran and failed from one that was cancelled or
-// ran out of time.
-func (p *pass) checksSay(ctx context.Context, batchPR int) bool {
-	return slices.ContainsFunc(p.github.Checks(ctx, batchPR), func(c Check) bool { return c.State == "FAILURE" })
+// verdict says whether the checks of a batch are evidence against its members.
+// One that was cancelled or ran out of time is none, and neither is one that a
+// pull request from a fork on the same commit can have failed.
+func (p *pass) verdict(ctx context.Context, o Outcome) (why string, failed bool) {
+	snap, err := p.github.Snapshot(ctx)
+	if err != nil {
+		return "whose checks failed could not be read: " + err.Error(), false
+	}
+	closed, err := p.github.Pulls(ctx, []int{o.BatchPR})
+	if err != nil {
+		return "whose checks failed could not be read: " + err.Error(), false
+	}
+	strangers := cmp.Or(o.Strangers, snap.strangers(closed[o.BatchPR].Head))
+	if strangers != "" {
+		text := fmt.Sprintf("batch #%d failed: %s%s", o.BatchPR, o.Failed, strangers)
+		p.tell(Notice{Key: fmt.Sprintf("strangers:%d", o.BatchPR), Text: "Someone else's pull request can have stopped the queue: " + text})
+		return text, false
+	}
+	checks, err := p.github.Checks(ctx, o.BatchPR)
+	if err != nil {
+		return "its checks could not be read: " + err.Error(), false
+	}
+	return o.Why, slices.ContainsFunc(checks, func(c Check) bool { return c.State == "FAILURE" })
 }
 
 // blame takes the ready marks away, says why on each pull request, and tells a
@@ -266,18 +373,21 @@ func (p *pass) blame(ctx context.Context, s survey, faults []Fault) error {
 }
 
 // settleDebts delivers every fault that is owed. One whose call to GitHub fails
-// stays owed, for the next run. The mark goes first: with it gone, nothing is
-// said twice.
+// stays owed, for the next run. Then the mark may be gone already, if only the
+// answer was lost.
 func (p *pass) settleDebts(ctx context.Context, s survey) error {
 	for _, key := range slices.Sorted(maps.Keys(p.state.Owed)) {
 		f := p.state.Owed[key]
 		pr, ok := s.pr(f.PR)
-		if !ok || pr.member().key() != key {
+		text := notReadyDescription(f.Reason)
+		switch {
+		case ok && pr.member().key() == key:
+			if _, err := p.github.SetMark(ctx, pr.Head, text); err != nil {
+				return err
+			}
+		case !ok || notReadyPrefix+pr.TakenBack != text:
 			delete(p.state.Owed, key)
 			continue
-		}
-		if _, err := p.github.SetMark(ctx, pr.Head, notReadyDescription(f.Reason)); err != nil {
-			return err
 		}
 		delete(p.state.Owed, key)
 		p.excluded[key] = Obstacle{Text: "its mark was taken back: " + f.Reason}

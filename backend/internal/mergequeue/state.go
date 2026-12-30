@@ -21,6 +21,7 @@ const (
 	stallsInAll  = 8
 	stallWait    = time.Hour
 	parksInAll   = 2
+	noVerdict    = "its batch got no verdict, also alone: "
 	skipsTold    = 6
 	// noticeMemory is how long a notice that was given is remembered.
 	noticeMemory = 30 * 24 * time.Hour
@@ -39,20 +40,23 @@ type State struct {
 	Suspects []Member `json:"suspects,omitempty"`
 	// WentIn are the members of the failed batch that have merged since.
 	WentIn []int `json:"went_in,omitempty"`
-	// Failures counts, by Member.key, the failed batches a mark was in.
+	// Failures counts, by Member.key, how often a mark failed alone. A failure
+	// in company is no evidence against it.
 	Failures map[string]int `json:"failures,omitempty"`
-	// Blamed is set from the moment a pull request lost its mark over its
-	// checks until a batch merges. Meanwhile there is no proof that the checks
-	// can pass at all, so the next one found is put in Aside with its reason
-	// and keeps its mark.
-	Blamed bool             `json:"blamed,omitempty"`
-	Aside  map[string]Fault `json:"aside,omitempty"`
+	// Blamed is the pull request that last lost its mark over its checks, until
+	// a batch merges. Meanwhile there is no proof that the checks can pass at
+	// all, so another one found is parked and keeps its mark.
+	Blamed int `json:"blamed,omitempty"`
 	// Owed are faults whose mark is still to be taken away, by Member.key. They
 	// are saved before GitHub is asked, so a lost call loses none.
 	Owed map[string]Fault `json:"owed,omitempty"`
-	// Parked are the marks whose batch never got a verdict on its own while
-	// others could go in, by Member.key.
+	// Parked are the marks that could not go in on their own, though nothing
+	// shows that they are at fault, by Member.key.
 	Parked map[string]Park `json:"parked,omitempty"`
+	// Unsure is a batch of which nobody knows whether it merged.
+	Unsure *Unsure `json:"unsure,omitempty"`
+	// Block is what keeps everything from merging, and since when.
+	Block Block `json:"block"`
 	// Merging are the members of the batch that merge-batch.sh runs for. If
 	// the run died, they show that the script may still be going.
 	Merging []int `json:"merging,omitempty"`
@@ -69,13 +73,26 @@ type State struct {
 }
 
 // Park keeps a mark out of the batches. It says nothing about fault: a time
-// limit or an outage can be the reason. So the next merge, which shows that
-// checks work, lets it out, but only once.
+// limit, an outage or broken checks can be the reason. So the next merge, or
+// some time with nothing else to try, lets it out, but only once.
 type Park struct {
-	PR     int    `json:"pr"`
-	Reason string `json:"reason"`
-	Times  int    `json:"times"`
-	Out    bool   `json:"out,omitempty"` // let out again
+	PR     int       `json:"pr"`
+	Reason string    `json:"reason"`
+	Times  int       `json:"times"`
+	Since  time.Time `json:"since"`
+	Out    bool      `json:"out,omitempty"` // let out again
+}
+
+// Unsure is a batch whose merge began while origin stopped answering.
+type Unsure struct {
+	BatchPR int      `json:"batch_pr"`
+	Members []Member `json:"members"`
+}
+
+// Block is a reason why nothing merges that ends without a person, or should.
+type Block struct {
+	Key   string    `json:"key,omitempty"`
+	Since time.Time `json:"since"`
 }
 
 // Unposted is a notice with the time it was due.
@@ -96,6 +113,9 @@ type Stall struct {
 	Key   string    `json:"key,omitempty"`
 	Count int       `json:"count,omitempty"`
 	Last  time.Time `json:"last"`
+	Why   string    `json:"why,omitempty"`
+	// Unstarted counts how often merge-batch.sh did not even begin.
+	Unstarted int `json:"unstarted,omitempty"`
 }
 
 func loadState(path string) (*State, error) {
@@ -111,9 +131,6 @@ func loadState(path string) (*State, error) {
 	}
 	if s.Failures == nil {
 		s.Failures = map[string]int{}
-	}
-	if s.Aside == nil {
-		s.Aside = map[string]Fault{}
 	}
 	if s.Owed == nil {
 		s.Owed = map[string]Fault{}
@@ -138,14 +155,13 @@ func (s *State) save(path string) error {
 	return launchagent.ReplaceFile(path, raw, 0o600)
 }
 
-// forget drops what is known about marks that are gone.
+// forget drops what is known about marks that are gone. What is owed stays: the
+// mark can be gone because GitHub took the call and its answer was lost.
 func (s *State) forget(ready []PR) {
 	gone := func(key string) bool {
 		return !slices.ContainsFunc(ready, func(p PR) bool { return p.member().key() == key })
 	}
 	maps.DeleteFunc(s.Failures, func(key string, _ int) bool { return gone(key) })
-	maps.DeleteFunc(s.Aside, func(key string, _ Fault) bool { return gone(key) })
-	maps.DeleteFunc(s.Owed, func(key string, _ Fault) bool { return gone(key) })
 	maps.DeleteFunc(s.Parked, func(key string, _ Park) bool { return gone(key) })
 	maps.DeleteFunc(s.Skipped, func(key string, _ Skip) bool { return gone(key) })
 	if slices.ContainsFunc(s.Suspects, func(m Member) bool { return gone(m.key()) }) {
@@ -183,9 +199,9 @@ func (s *State) next(plan Plan) []int {
 	return order[:max(1, len(order)/2)]
 }
 
-// merged records a batch that went in. It returns those set aside before,
-// which are at fault now that checks are known to pass.
-func (s *State) merged(batch []Member) []Fault {
+// merged records a batch that went in. It shows that checks can pass, so the
+// parked ones get another try.
+func (s *State) merged(batch []Member) {
 	if len(s.Suspects) > 0 {
 		for _, m := range batch {
 			s.WentIn = append(s.WentIn, m.PR)
@@ -195,62 +211,87 @@ func (s *State) merged(batch []Member) []Fault {
 			s.clearSuspects()
 		}
 	}
-	faults := slices.SortedFunc(maps.Values(s.Aside), func(a, b Fault) int { return a.PR - b.PR })
-	s.Blamed, s.Aside, s.Stall = false, map[string]Fault{}, Stall{}
+	s.Blamed, s.Stall = 0, Stall{}
 	for key, park := range s.Parked {
 		park.Out = park.Times < parksInAll
 		s.Parked[key] = park
 	}
-	return faults
 }
 
-// aside gives the ones set aside or parked as obstacles, by Member.key.
-func (s *State) aside() map[string]Obstacle {
+// obstacles gives the parked ones, by Member.key.
+func (s *State) obstacles() map[string]Obstacle {
 	found := map[string]Obstacle{}
-	for key, f := range s.Aside {
-		found[key] = Obstacle{Text: "set aside until another batch merges: " + f.Reason}
-	}
 	for key, park := range s.Parked {
 		if !park.Out {
-			found[key] = Obstacle{Text: "its batch got no verdict, also alone: " + park.Reason}
+			found[key] = Obstacle{Text: "it is put aside: " + park.Reason}
 		}
 	}
 	return found
 }
 
-// failed records a batch whose checks failed. It returns the pull request at
-// fault, if this shows it, and whether to go on in this run.
-//
-// One that failed alone is at fault only if it failed before too. When this
-// was its first failure the next run tries again, so a short outage passes in
-// between.
-func (s *State) failed(batch []Member, batchPR int, checks string) (fault *Fault, goOn bool) {
-	for _, m := range batch {
-		s.Failures[m.key()]++
+// park puts a mark aside and returns the notice for a person.
+func (s *State) park(m Member, reason string, now time.Time) *Notice {
+	s.clearSuspects()
+	s.Stall = Stall{}
+	park := Park{PR: m.PR, Reason: reason, Times: s.Parked[m.key()].Times + 1, Since: now}
+	s.Parked[m.key()] = park
+	next := "It is tried again after the next merge, or in an hour when nothing else is ready"
+	if park.Times >= parksInAll {
+		next = fmt.Sprintf("It stays out until someone pushes to it, or runs not-ready %d and then ready %d", m.PR, m.PR)
 	}
+	return &Notice{Key: fmt.Sprintf("park:%d:%s", park.Times, m.key()), Text: fmt.Sprintf("#%d is put aside: %s. %s", m.PR, reason, next)}
+}
+
+// letOut frees one parked mark for a try when nothing else is there to show
+// that checks work again.
+func (s *State) letOut(now time.Time) bool {
+	for _, key := range slices.Sorted(maps.Keys(s.Parked)) {
+		if park := s.Parked[key]; !park.Out && park.Times < parksInAll && now.Sub(park.Since) >= stallWait {
+			park.Out = true
+			s.Parked[key] = park
+			return true
+		}
+	}
+	return false
+}
+
+// blockedFor says whether one reason has kept everything from merging for
+// longer than the limit.
+func (s *State) blockedFor(key string, limit time.Duration, now time.Time) bool {
+	if s.Block.Key != key {
+		s.Block = Block{Key: key, Since: now}
+	}
+	return now.Sub(s.Block.Since) >= limit
+}
+
+// failed records a batch whose checks failed. It returns the pull request at
+// fault, if this shows it, or the notice for one that was put aside, and
+// whether to go on in this run.
+//
+// One is at fault only after it failed alone twice. The next run tries it again
+// and not this one, so a short outage passes in between.
+func (s *State) failed(batch []Member, batchPR int, checks string, now time.Time) (fault *Fault, aside *Notice, goOn bool) {
 	if len(batch) > 1 {
 		s.Suspects = batch
-		return nil, true
+		return nil, nil, true
 	}
 	one := batch[0]
+	s.Failures[one.key()]++
 	if s.Failures[one.key()] < 2 {
 		s.Suspects = batch
-		return nil, false
+		return nil, nil, false
 	}
 	reason := fmt.Sprintf("checks failed on main with only this added (batch #%d: %s)", batchPR, clean(checks))
 	if len(s.WentIn) > 0 {
 		reason += fmt.Sprintf("; main then had %s from the same batch, so the cause can be the combination", numbers(s.WentIn))
 	}
 	s.clearSuspects()
-	// The others failed in its company, which is no evidence against them.
-	clear(s.Failures)
-	found := Fault{PR: one.PR, Reason: reason}
-	if s.Blamed {
-		s.Aside[one.key()] = found
-		return nil, false
+	delete(s.Failures, one.key())
+	if s.Blamed != 0 && s.Blamed != one.PR {
+		return nil, s.park(one, "two pull requests in a row failed alone, so the checks themselves may be broken: "+reason, now), false
 	}
-	s.Blamed = true
-	return &found, true
+	s.Blamed = one.PR
+	return &Fault{PR: one.PR, Reason: reason}, nil, true
 }
 
 // skipped counts a mark that merge-batch.sh left out for a reason the plan does
@@ -275,12 +316,14 @@ func stallKey(batch []Member, main string) string {
 // mayTry says whether a batch that stalled before may be tried again now.
 func (s *State) mayTry(key string, now time.Time) bool {
 	switch {
-	case s.Stall.Key != key || s.Stall.Count < stallsInARow:
+	case s.Stall.Key != key:
 		return true
-	case s.Stall.Count < stallsInAll:
+	case s.Stall.Count >= stallsInAll:
+		return false
+	case max(s.Stall.Count, s.Stall.Unstarted) >= stallsInARow:
 		return now.Sub(s.Stall.Last) >= stallWait
 	}
-	return false
+	return true
 }
 
 // stalled counts a batch that ended with nobody at fault, and returns the
@@ -291,7 +334,8 @@ func (s *State) mayTry(key string, now time.Time) bool {
 // on like this is split as after a failure, and one that does it alone is
 // parked while others can go in. Nobody loses a mark over it.
 func (s *State) stalled(batch []Member, others bool, key, why string, now time.Time) *Notice {
-	s.countStall(key, now)
+	s.stallOn(key, now)
+	s.Stall.Count, s.Stall.Unstarted, s.Stall.Why = s.Stall.Count+1, 0, why
 	limit := stallsInARow
 	switch searching := len(s.Suspects) > 0; {
 	case searching && len(batch) > 1:
@@ -304,25 +348,15 @@ func (s *State) stalled(batch []Member, others bool, key, why string, now time.T
 		return nil
 	}
 	if s.Stall.Count >= limit && others {
-		one := batch[0]
-		s.clearSuspects()
-		s.Stall = Stall{}
-		park := Park{PR: one.PR, Reason: why, Times: s.Parked[one.key()].Times + 1}
-		s.Parked[one.key()] = park
-		text := "It is tried again after the next merge"
-		if park.Times >= parksInAll {
-			text = fmt.Sprintf("It stays out until someone pushes to it, or runs not-ready %d and ready %d", one.PR, one.PR)
-		}
-		return &Notice{Key: fmt.Sprintf("park:%d:%s", park.Times, one.key()), Text: fmt.Sprintf("#%d waits, because its batch got no verdict, also alone. %s: %s", one.PR, text, why)}
+		return s.park(batch[0], noVerdict+why, now)
 	}
 	return s.stuck(key, why)
 }
 
-func (s *State) countStall(key string, now time.Time) {
+func (s *State) stallOn(key string, now time.Time) {
 	if s.Stall.Key != key {
 		s.Stall = Stall{Key: key}
 	}
-	s.Stall.Count++
 	s.Stall.Last = now
 }
 
@@ -338,10 +372,14 @@ func (s *State) stuck(key, why string) *Notice {
 }
 
 // notStarted counts a batch that merge-batch.sh did not even begin, which says
-// nothing about its members.
+// nothing about its members. Asking again costs no checks, so it never stops.
 func (s *State) notStarted(key, why string, now time.Time) *Notice {
-	s.countStall(key, now)
-	return s.stuck(key, why)
+	s.stallOn(key, now)
+	s.Stall.Unstarted++
+	if s.Stall.Unstarted != stallsInARow {
+		return nil
+	}
+	return &Notice{Key: "unstarted:" + key, Text: "The same batch could not be started three times: " + why}
 }
 
 // tell reports whether a notice is new, and remembers it.

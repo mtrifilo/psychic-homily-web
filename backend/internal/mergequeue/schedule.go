@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"psychic-homily-backend/internal/launchagent"
@@ -63,10 +65,14 @@ func (s *Schedule) Install(repo string) error {
 	return s.agent.Load(launchagent.Entry{Args: []string{"/bin/bash", script, repo}, Path: path, Output: "/dev/null", Every: every, StopTime: int(stopLimit.Seconds())})
 }
 
-// Status says whether the job is installed.
+// Status says whether the job is installed, and whether its last runs failed. A
+// terminal can have a sign-in and tools that launchd's runs lack, so nothing
+// else that a person sees there shows it.
 func (s *Schedule) Status() string {
 	_, err := os.Stat(s.agent.Plist())
 	switch installed, loaded := err == nil, s.agent.Loaded(); {
+	case installed && loaded && s.failures() > 1:
+		return fmt.Sprintf("FAILING, %d run(s) in a row ended with an error, so nothing merges: see %s", s.failures(), filepath.Join(s.dir, "merge-queue.log"))
 	case installed && loaded:
 		return fmt.Sprintf("runs every %d minutes", int(every.Minutes()))
 	case installed:
@@ -75,6 +81,19 @@ func (s *Schedule) Status() string {
 		return "launchd runs it, but its file is gone; install it again, or uninstall it"
 	}
 	return "not installed"
+}
+
+// failures is how many runs in a row failed, as starter.sh counts them.
+func (s *Schedule) failures() int {
+	raw, err := os.ReadFile(filepath.Join(s.dir, "failures"))
+	if err != nil {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 // Uninstall unloads the job, which first stops a batch that is running, and

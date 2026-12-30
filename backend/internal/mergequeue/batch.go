@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -32,19 +33,35 @@ var (
 	leftOutLine = regexp.MustCompile(`^#([0-9]+) left out: (.*)$`)
 	batchLine   = regexp.MustCompile(`^batch PR #([0-9]+), waiting for its checks$`)
 	failedLine  = regexp.MustCompile(`^batch #[0-9]+ failed: (.*)$`)
-	mergedLine  = regexp.MustCompile(`^(?:MERGED batch #[0-9]+ as |batch #[0-9]+ did merge; the run stopped after it)`)
+	mergedLine  = regexp.MustCompile(`^(?:MERGED batch #[0-9]+ as ([0-9a-f]+)|batch #[0-9]+ did merge; the run stopped after it)`)
+	warningLine = regexp.MustCompile(`^(?:WARNING: |main checkout not updated: |#[0-9]+ is in main, but GitHub still shows it as )`)
+	// gh says this after the reason, when the script closes its batch.
+	closedLine = regexp.MustCompile(`^\S+ Closed pull request `)
 )
+
+// exitUnsure is the script's exit code when origin stopped answering while it
+// merged.
+const exitUnsure = 2
 
 // Outcome is what one run of merge-batch.sh did.
 type Outcome struct {
 	Merged bool
+	// Commit is the merge commit, empty when the script did not name it.
+	Commit string
+	// Unsure says that nobody knows whether it merged.
+	Unsure bool
 	// BatchPR is the number of the batch's own pull request, 0 before it has
 	// one.
 	BatchPR int
 	// Failed names the failed checks, empty when none was the reason.
 	Failed  string
 	LeftOut map[int]string
-	// Why is its last line, or why it was stopped.
+	// Warnings are for a person, after a merge.
+	Warnings []string
+	// Strangers names pull requests from forks on the batch's own commit, or is
+	// empty. Then a failed check can be theirs.
+	Strangers string
+	// Why is its last line of its own, or why it was stopped.
 	Why string
 }
 
@@ -56,10 +73,12 @@ func (o *Outcome) read(line string) {
 		o.BatchPR, _ = strconv.Atoi(m[1])
 	} else if m := failedLine.FindStringSubmatch(line); m != nil {
 		o.Failed = m[1]
-	} else if mergedLine.MatchString(line) {
-		o.Merged = true
+	} else if m := mergedLine.FindStringSubmatch(line); m != nil {
+		o.Merged, o.Commit = true, m[1]
+	} else if warningLine.MatchString(line) {
+		o.Warnings = append(o.Warnings, line)
 	}
-	if line != "" {
+	if line != "" && !closedLine.MatchString(line) {
 		o.Why = line
 	}
 }
@@ -111,6 +130,12 @@ func (q *Queue) merge(ctx context.Context, batch []Member) (Outcome, error) {
 	defer cancel()
 
 	o := Outcome{LeftOut: map[int]string{}}
+	// The whole output of the last batch, for a person who looks into it.
+	record, err := os.OpenFile(q.batchLogPath(), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return o, err
+	}
+	defer func() { _ = record.Close() }()
 	cmd := q.script(ctx, batchArgs(batch)...)
 	output, input := io.Pipe()
 	cmd.Stdout, cmd.Stderr = input, input
@@ -125,9 +150,10 @@ func (q *Queue) merge(ctx context.Context, batch []Member) (Outcome, error) {
 		defer watchers.Done()
 		q.watchSwitch(ctx, stop)
 	}()
+	var seen []Snapshot
 	go func() {
 		defer watchers.Done()
-		q.watchMarks(ctx, batch, begun, stop)
+		q.watchMarks(ctx, batch, begun, stop, func(s Snapshot) { seen = append(seen, s) })
 	}()
 	read := make(chan struct{})
 	go func() {
@@ -135,6 +161,7 @@ func (q *Queue) merge(ctx context.Context, batch []Member) (Outcome, error) {
 		lines := bufio.NewScanner(output)
 		for lines.Scan() {
 			line := clean(lines.Text())
+			_, _ = fmt.Fprintln(record, line)
 			o.read(line)
 			if leftOutLine.MatchString(line) {
 				stop(errors.New("the batch was not the planned one: " + line))
@@ -146,7 +173,7 @@ func (q *Queue) merge(ctx context.Context, batch []Member) (Outcome, error) {
 		// A line too long to scan must not block the script.
 		_, _ = io.Copy(io.Discard, output)
 	}()
-	err := cmd.Wait()
+	err = cmd.Wait()
 	_ = input.Close()
 	<-read
 	cause := context.Cause(ctx)
@@ -154,6 +181,15 @@ func (q *Queue) merge(ctx context.Context, batch []Member) (Outcome, error) {
 	watchers.Wait()
 	if o.Merged {
 		return o, nil
+	}
+	if cmd.ProcessState.ExitCode() == exitUnsure {
+		o.Unsure = true
+		return o, nil
+	}
+	for _, s := range seen {
+		if i := slices.IndexFunc(s.Open, func(p PR) bool { return p.Number == o.BatchPR }); i >= 0 && o.Strangers == "" {
+			o.Strangers = s.strangers(s.Open[i].Head)
+		}
 	}
 	if cause != nil {
 		o.Failed, o.Why = "", cause.Error()
@@ -182,7 +218,7 @@ func (q *Queue) watchSwitch(ctx context.Context, stop context.CancelCauseFunc) {
 
 // watchMarks calls stop when a member of the batch is not marked any more. It
 // looks when the batch begins, and then again and again.
-func (q *Queue) watchMarks(ctx context.Context, batch []Member, begun <-chan struct{}, stop context.CancelCauseFunc) {
+func (q *Queue) watchMarks(ctx context.Context, batch []Member, begun <-chan struct{}, stop context.CancelCauseFunc, saw func(Snapshot)) {
 	select {
 	case <-ctx.Done():
 		return
@@ -191,7 +227,7 @@ func (q *Queue) watchMarks(ctx context.Context, batch []Member, begun <-chan str
 	tick := time.NewTicker(q.marksEvery)
 	defer tick.Stop()
 	for {
-		if err := q.stillMarked(ctx, batch); err != nil {
+		if err := q.stillMarked(ctx, batch, saw); err != nil {
 			stop(err)
 			return
 		}
@@ -203,7 +239,7 @@ func (q *Queue) watchMarks(ctx context.Context, batch []Member, begun <-chan str
 	}
 }
 
-func (q *Queue) stillMarked(ctx context.Context, batch []Member) error {
+func (q *Queue) stillMarked(ctx context.Context, batch []Member, saw func(Snapshot)) error {
 	read := func() (Snapshot, error) {
 		ctx, cancel := context.WithTimeout(ctx, marksLimit)
 		defer cancel()
@@ -216,6 +252,7 @@ func (q *Queue) stillMarked(ctx context.Context, batch []Member) error {
 	if err != nil {
 		return fmt.Errorf("the marks could not be read again: %w", err)
 	}
+	saw(snap)
 	for _, m := range batch {
 		if !slices.ContainsFunc(snap.ready(), func(p PR) bool { return p.member().key() == m.key() }) {
 			return fmt.Errorf("#%d is not marked ready any more", m.PR)
