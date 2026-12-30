@@ -539,6 +539,33 @@ describe('ArtistSimilarSidebar', () => {
       expect(screen.getByRole('link', { name: 'Artist 12' })).toHaveFocus()
     })
 
+    it('has no control once a vote leaves nothing past the cut', async () => {
+      const user = userEvent.setup()
+      const { rerender } = renderCount(11)
+      const desktopControl = () => control('Show all 11 artists →')?.closest('.sm\\:hidden')
+      expect(desktopControl()).toBeNull()
+
+      const row = screen.getByRole('link', { name: 'Artist 3' }).closest<HTMLElement>('div:has(button)')!
+      await user.click(within(row).getAllByRole('button')[1])
+      const voted = graphOf(11)
+      voted.links[2].score = 0
+      mockUseArtistGraph.mockReturnValue({ data: voted, isLoading: false, error: null })
+      rerender(<ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />)
+
+      expect(shown()).toHaveLength(11)
+      expect(desktopControl()).toBeInTheDocument()
+    })
+
+    it('goes back to the plain short list on "Show fewer" after votes', async () => {
+      const user = userEvent.setup()
+      renderCount(24)
+      await user.click(control('Show all 24 artists →')!)
+      const row = screen.getByRole('link', { name: 'Artist 20' }).closest<HTMLElement>('div:has(button)')!
+      await user.click(within(row).getAllByRole('button')[0])
+      await user.click(control('Show fewer')!)
+      expect(shown()).toEqual(names(1, 10))
+    })
+
     it('marks the control for click replay', () => {
       renderCount(24)
       expect(control('Show all 24 artists →')).toHaveAttribute(REPLAY_ATTR)

@@ -99,6 +99,13 @@ describe('Suggest similar artist', () => {
     }
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ success: true })))
 
+    // The control under the list sits 300px lower once the list is open.
+    const scrollBy = vi.fn()
+    vi.stubGlobal('scrollBy', scrollBy)
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
+      () => new DOMRect(0, screen.queryByRole('button', { name: 'Show fewer' }) ? 800 : 500, 300, 40)
+    )
+
     const user = userEvent.setup()
     renderWithProviders(<ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />)
     expect(screen.queryByRole('link', { name: 'Neighbour 12' })).toBeNull()
@@ -109,5 +116,7 @@ describe('Suggest similar artist', () => {
 
     expect(await screen.findByRole('link', { name: 'Neighbour 12' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Show fewer' })).toBeInTheDocument()
+    expect(scrollBy).toHaveBeenCalledWith({ top: 300, behavior: 'instant' })
+    rect.mockRestore()
   })
 })

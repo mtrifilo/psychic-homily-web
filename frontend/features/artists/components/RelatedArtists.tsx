@@ -201,7 +201,7 @@ export function ArtistSimilarSidebar({
   const [sortMode, setSortMode] = useState<SidebarSortMode>('relevant')
   const [sortAnnouncement, setSortAnnouncement] = useState('')
   const [expanded, setExpanded] = useState(false)
-  // Artists voted on in this visit. A vote can rank a row below the short
+  // Artists voted on since the list was last closed. A vote can rank a row below the short
   // list's cut, and the vote button is also its undo, so the row stays.
   const [votedIds, setVotedIds] = useState<ReadonlySet<number>>(new Set())
   const listRef = useRef<HTMLDivElement>(null)
@@ -284,8 +284,9 @@ export function ArtistSimilarSidebar({
 
   // Every row is rendered and the ones past the cut are hidden, so the server
   // HTML links every similar artist.
-  const cutAt = (limit: number, rank: number, id: number) =>
-    !expanded && rank >= limit && !votedIds.has(id)
+  const isPastCut = (limit: number, rank: number, id: number) => rank >= limit && !votedIds.has(id)
+  const hasRowsPastCut = (limit: number) =>
+    sortedArtists.some(({ node }, rank) => isPastCut(limit, rank, node.id))
 
   const showAll = () => {
     const list = listRef.current
@@ -306,6 +307,11 @@ export function ArtistSimilarSidebar({
       window.scrollBy({ top: topOfControl() - before, behavior: 'instant' })
     suspendScrollAnchoring()
     setExpanded(nextExpanded)
+  }
+
+  const showFewer = () => {
+    setVotedIds(new Set())
+    resizeInPlace(false)
   }
 
   return (
@@ -360,8 +366,8 @@ export function ArtistSimilarSidebar({
             {sortedArtists.map(({ node, links }, rank) => (
               <div
                 key={node.id}
-                hidden={cutAt(SIMILAR_SUMMARY_ROWS, rank, node.id)}
-                className={cn(cutAt(SIMILAR_PHONE_SUMMARY_ROWS, rank, node.id) && 'max-sm:hidden')}
+                hidden={!expanded && isPastCut(SIMILAR_SUMMARY_ROWS, rank, node.id)}
+                className={cn(!expanded && isPastCut(SIMILAR_PHONE_SUMMARY_ROWS, rank, node.id) && 'max-sm:hidden')}
               >
                 <RelatedArtistRow
                   node={node}
@@ -374,16 +380,16 @@ export function ArtistSimilarSidebar({
               </div>
             ))}
           </div>
-          {sortedArtists.length > SIMILAR_PHONE_SUMMARY_ROWS && (
+          {hasRowsPastCut(SIMILAR_PHONE_SUMMARY_ROWS) && (
             // One button for both directions, so focus stays on it after "Show fewer".
             <div
               ref={expandControlRef}
-              className={cn('sm:mt-2', sortedArtists.length <= SIMILAR_SUMMARY_ROWS && 'sm:hidden')}
+              className={cn('sm:mt-2', !hasRowsPastCut(SIMILAR_SUMMARY_ROWS) && 'sm:hidden')}
             >
               <button
                 {...replayOnHydrate}
                 type="button"
-                onClick={expanded ? () => resizeInPlace(false) : showAll}
+                onClick={expanded ? showFewer : showAll}
                 className={cn(PHONE_TAP_TARGET_CLASS, SHOW_ALL_LINK_CLASS)}
               >
                 {expanded ? 'Show fewer' : `Show all ${pluralize(sortedArtists.length, 'artist', 'artists')} →`}

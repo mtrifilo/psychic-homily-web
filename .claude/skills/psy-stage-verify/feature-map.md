@@ -235,7 +235,7 @@ Notes: Phones only: from sm the bar is as shipped and the nameplate carries the 
 3. `expect visible text~/^Showing 200 of \d{3} artists$/`
 4. `expect count of within(role=table name="Roster") css="tbody tr" = 200`
 
-**Covers** `frontend/app/labels/**`, `frontend/features/labels/api.ts`, `frontend/features/labels/labelPage.ts`, `frontend/features/labels/types.ts`, `frontend/features/labels/hooks/useLabelPage.ts`, `frontend/features/labels/components/Label{Detail,Profile,Roster,Catalog}.tsx`, `frontend/components/shared/{showAllLink.ts,ShowNextPage.tsx}`, `backend/internal/api/handlers/catalog/label_profile.go`, `backend/internal/api/routes/labels.go`, `backend/internal/services/contracts/label_profile.go`
+**Covers** `frontend/app/labels/**`, `frontend/features/labels/api.ts`, `frontend/features/labels/labelPage.ts`, `frontend/features/labels/types.ts`, `frontend/features/labels/hooks/useLabelPage.ts`, `frontend/features/labels/components/Label{Detail,Profile,Roster,Catalog}.tsx`, `frontend/components/shared/{showAllLink.ts,ShowNextPage.tsx}`, `frontend/lib/pagedList.ts`, `backend/internal/api/handlers/catalog/label_profile.go`, `backend/internal/api/routes/labels.go`, `backend/internal/services/contracts/label_profile.go`
 
 Notes: Two catalogue labels on stage. Matador Records (271 artists, no releases) has linked cities and one without a scene page (London), so the line shows both kinds, and its roster takes three pages. Dais Records (921 releases) has the catalog. If London gets a scene page, or a stage restore changes the rosters, pick another label. Upcoming is not checked, so its component is not in covers: which label has shows moves with the calendar. The Bandcamp player is not checked: Bandcamp challenges stage.
 
