@@ -4,14 +4,15 @@ import { Fragment, useState } from 'react'
 import Link from 'next/link'
 import { Loader2 } from 'lucide-react'
 import { BracketLink, DenseTable, SectionHeader } from '@/components/shared'
+import { formatCount } from '@/components/shared/paginationChrome'
 import { useStationEpisodes } from '../hooks/useStationEpisodes'
 import { AirDateCellContent, airDateCellText } from './AirDateCell'
 import type { RadioStationDetail, RadioStationEpisodeRow } from '../types'
 
 const INITIAL_LIMIT = 10
 const LOAD_MORE_STEP = 20
-// The episodes endpoint caps limit at 100; past that the feed points readers
-// at the per-show episode pages instead of paginating further in place.
+// The most rows the feed shows (the endpoint's limit cap). A station with more
+// keeps the rest on its shows' own pages, and the line under the table says so.
 const MAX_LIMIT = 100
 
 interface StationPlaylistsFeedProps {
@@ -39,6 +40,7 @@ export function StationPlaylistsFeed({ station }: StationPlaylistsFeedProps) {
   const total = data?.total ?? 0
 
   const canLoadMore = episodes.length < total && limit < MAX_LIMIT
+  const stopsShort = episodes.length >= MAX_LIMIT && total > episodes.length
 
   return (
     <section aria-label="Latest playlists">
@@ -81,7 +83,9 @@ export function StationPlaylistsFeed({ station }: StationPlaylistsFeedProps) {
               />
             )}
             <span className="font-data text-xs text-muted-foreground">
-              showing {episodes.length} of {total} playlists
+              {stopsShort
+                ? `Showing the latest ${episodes.length} of ${formatCount(total)} playlists. Older playlists are on each show's page.`
+                : `showing ${episodes.length} of ${total} playlists`}
             </span>
           </div>
         </>

@@ -1088,7 +1088,9 @@ func (s *NotificationFilterService) GetUserNotifications(viewer contracts.ShowVi
 		query = query.Where("nl.entity_type IN ?", entityTypes)
 	}
 	err := query.
-		Order("nl.sent_at DESC").
+		// Rows written in one pass can share sent_at; the id keeps pages from
+		// repeating or dropping them.
+		Order("nl.sent_at DESC, nl.id DESC").
 		Limit(limit).
 		Offset(offset).
 		Find(&logs).Error

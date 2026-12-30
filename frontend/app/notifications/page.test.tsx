@@ -6,7 +6,7 @@ import type { NotificationLogEntry } from '@/features/notifications'
 
 // ─── Mocks ─────────────────────────────────────────────
 
-const mockUseUserNotifications = vi.fn()
+const mockUseNotificationInbox = vi.fn()
 const mockMarkReadMutate = vi.fn()
 const mockRefetch = vi.fn()
 const mockUseMarkRead = vi.fn(() => ({
@@ -38,7 +38,7 @@ vi.mock('next/navigation', async importOriginal => ({
 
 vi.mock('@/features/notifications/hooks', async importOriginal => ({
   ...(await importOriginal<object>()),
-  useUserNotifications: () => mockUseUserNotifications(),
+  useNotificationInbox: () => mockUseNotificationInbox(),
   useMarkNotificationsRead: () => mockUseMarkRead(),
 }))
 
@@ -68,10 +68,10 @@ function mockData(
   notifications: NotificationLogEntry[],
   unread_count: number
 ) {
-  mockUseUserNotifications.mockReturnValue({
+  mockUseNotificationInbox.mockReturnValue({
     data: { notifications, unread_count },
     isLoading: false,
-    isError: false,
+    isLoadingError: false,
     error: null,
     refetch: mockRefetch,
   })
@@ -563,6 +563,13 @@ describe('NotificationInboxPage', () => {
     expect(screen.getByText('Earlier')).toBeInTheDocument()
   })
 
+  it('does not claim to be caught up while the unread rows are older than the loaded ones', () => {
+    mockData([commentEntry({ read_at: new Date().toISOString() })], 2)
+    render(<NotificationInboxPage />)
+    expect(screen.queryByText(/all caught up/i)).not.toBeInTheDocument()
+    expect(screen.getByText('Earlier')).toBeInTheDocument()
+  })
+
   // Two empty states, told apart by whether any row exists at all.
   describe('empty states', () => {
     it('shows the never-received state with follow links when nothing has arrived', () => {
@@ -602,10 +609,10 @@ describe('NotificationInboxPage', () => {
     })
 
     it('shows neither empty state while the first load is in flight', () => {
-      mockUseUserNotifications.mockReturnValue({
+      mockUseNotificationInbox.mockReturnValue({
         data: undefined,
         isLoading: true,
-        isError: false,
+        isLoadingError: false,
         error: null,
       })
       render(<NotificationInboxPage />)
@@ -617,10 +624,10 @@ describe('NotificationInboxPage', () => {
     })
 
     it('claims nothing about history when the load failed', () => {
-      mockUseUserNotifications.mockReturnValue({
+      mockUseNotificationInbox.mockReturnValue({
         data: undefined,
         isLoading: false,
-        isError: true,
+        isLoadingError: true,
         error: new Error('boom'),
       })
       render(<NotificationInboxPage />)
@@ -653,7 +660,7 @@ describe('NotificationInboxPage', () => {
       authStatus: 'anonymous',
       user: null as never,
     })
-    mockUseUserNotifications.mockReturnValue({
+    mockUseNotificationInbox.mockReturnValue({
       data: undefined,
       isLoading: false,
       isError: false,
@@ -675,7 +682,7 @@ describe('NotificationInboxPage', () => {
       user: null as never,
       isLoading: false,
     })
-    mockUseUserNotifications.mockReturnValue({
+    mockUseNotificationInbox.mockReturnValue({
       data: undefined,
       isLoading: false,
       isError: false,

@@ -163,7 +163,9 @@ describe('NewReleaseRadarPage', () => {
       expect.objectContaining({ limit: 100 })
     )
 
-    expect(screen.getByText('showing 100 releases')).toBeInTheDocument()
+    expect(
+      screen.getByText('Showing the first 100 releases. The radar lists 100 at most.')
+    ).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'More releases' })
     ).not.toBeInTheDocument()

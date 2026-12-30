@@ -1,11 +1,19 @@
 'use client'
 
+import { useLayoutEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Loader2 } from 'lucide-react'
 import { useSeriesComparison } from '../hooks/useFestivals'
 import { getStatedLevelLabel } from '../types'
 import type { ReturningArtist } from '../types'
 import { Badge } from '@/components/ui/badge'
+import { focusListRow } from '@/components/shared/focusListRow'
+import { PHONE_TAP_TARGET_CLASS, SHOW_ALL_LINK_CLASS } from '@/components/shared/showAllLink'
+import { pluralize } from '@/lib/pagedList'
+import { cn } from '@/lib/utils'
+
+/** Returning artists shown before "Show all". */
+const RETURNING_SUMMARY_COUNT = 20
 
 interface SeriesHistoryProps {
   seriesSlug: string
@@ -36,6 +44,49 @@ function StatedLevels({ returning }: { returning: ReturningArtist }) {
           <span>{namesYears ? `${label} in ${year}` : label}</span>
         </span>
       ))}
+    </div>
+  )
+}
+
+/** The artists who came back, the first 20 until "Show all" opens the rest in place. */
+function ReturningArtists({ artists }: { artists: ReturningArtist[] }) {
+  const [showAll, setShowAll] = useState(false)
+  const listRef = useRef<HTMLDivElement>(null)
+  // Only the button sets `showAll`, and it is gone once the rows are here, so
+  // a keyboard reader goes on at the first new one.
+  useLayoutEffect(() => {
+    if (showAll) focusListRow(listRef.current, RETURNING_SUMMARY_COUNT)
+  }, [showAll])
+
+  const shown = showAll ? artists : artists.slice(0, RETURNING_SUMMARY_COUNT)
+
+  return (
+    <div>
+      <h3 className="text-sm font-semibold text-muted-foreground mb-3">
+        Returning artists ({artists.length})
+      </h3>
+      <div ref={listRef} className="space-y-2">
+        {shown.map((ra) => (
+          <div key={ra.artist.id} className="flex items-center gap-3 text-sm">
+            <Link
+              href={`/artists/${ra.artist.slug}`}
+              className="font-medium text-foreground hover:text-link transition-colors min-w-[120px]"
+            >
+              {ra.artist.name}
+            </Link>
+            <StatedLevels returning={ra} />
+          </div>
+        ))}
+      </div>
+      {shown.length < artists.length && (
+        <button
+          type="button"
+          onClick={() => setShowAll(true)}
+          className={cn('mt-2 sm:mt-2.5', PHONE_TAP_TARGET_CLASS, SHOW_ALL_LINK_CLASS)}
+        >
+          Show all {pluralize(artists.length, 'artist', 'artists')} →
+        </button>
+      )}
     </div>
   )
 }
@@ -108,27 +159,8 @@ export function SeriesHistory({ seriesSlug, editions, enabled = true }: SeriesHi
 
       {/* Returning Artists */}
       {data.returning_artists.length > 0 && (
-        <div>
-          <h3 className="text-sm font-semibold text-muted-foreground mb-3">
-            Returning artists ({data.returning_artists.length})
-          </h3>
-          <div className="space-y-2">
-            {data.returning_artists.slice(0, 20).map((ra) => (
-              <div
-                key={ra.artist.id}
-                className="flex items-center gap-3 text-sm"
-              >
-                <Link
-                  href={`/artists/${ra.artist.slug}`}
-                  className="font-medium text-foreground hover:text-link transition-colors min-w-[120px]"
-                >
-                  {ra.artist.name}
-                </Link>
-                <StatedLevels returning={ra} />
-              </div>
-            ))}
-          </div>
-        </div>
+        // Keyed on the series: another one's list starts closed.
+        <ReturningArtists key={seriesSlug} artists={data.returning_artists} />
       )}
 
       {/* Newcomers */}

@@ -129,6 +129,7 @@ type GetNotificationsResponse struct {
 	Body struct {
 		Notifications []contracts.NotificationLogEntry `json:"notifications"`
 		UnreadCount   int64                            `json:"unread_count"`
+		HasMore       bool                             `json:"has_more" doc:"Whether rows follow this page, at offset + limit."`
 	}
 }
 
@@ -386,7 +387,8 @@ func (h *NotificationFilterHandler) GetNotificationsHandler(ctx context.Context,
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
 
-	notifications, err := h.filterService.GetUserNotifications(middleware.GetShowViewerFromContext(ctx), limit, offset, entityTypes...)
+	// One row past the page says whether another page follows.
+	notifications, err := h.filterService.GetUserNotifications(middleware.GetShowViewerFromContext(ctx), limit+1, offset, entityTypes...)
 	if err != nil {
 		requestID := logger.GetRequestID(ctx)
 		logger.FromContext(ctx).Error("get_notifications_failed",
@@ -412,6 +414,10 @@ func (h *NotificationFilterHandler) GetNotificationsHandler(ctx context.Context,
 	}
 
 	resp := &GetNotificationsResponse{}
+	if len(notifications) > limit {
+		notifications = notifications[:limit]
+		resp.Body.HasMore = true
+	}
 	resp.Body.Notifications = notifications
 	resp.Body.UnreadCount = unreadCount
 	return resp, nil

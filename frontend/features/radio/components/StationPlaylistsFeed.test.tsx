@@ -225,6 +225,28 @@ describe('StationPlaylistsFeed', () => {
     )
   })
 
+  it('says that it stops at 100, and where the older playlists are', () => {
+    setEpisodes(Array.from({ length: 100 }, (_, i) => makeRow({ id: i + 1 })), 4812)
+    render(<StationPlaylistsFeed station={makeStation()} />)
+    // 10, 30, 50, 70, 90, 100: five clicks reach the cap.
+    for (let i = 0; i < 5; i++) {
+      fireEvent.click(screen.getByRole('button', { name: 'More playlists' }))
+    }
+
+    expect(
+      screen.getByText(
+        "Showing the latest 100 of 4,812 playlists. Older playlists are on each show's page."
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'More playlists' })).not.toBeInTheDocument()
+  })
+
+  it('claims no older playlists when 100 is all there is', () => {
+    setEpisodes(Array.from({ length: 100 }, (_, i) => makeRow({ id: i + 1 })), 100)
+    render(<StationPlaylistsFeed station={makeStation()} />)
+    expect(screen.getByText('showing 100 of 100 playlists')).toBeInTheDocument()
+  })
+
   it('hides the load-more control once every playlist is shown', () => {
     setEpisodes([makeRow()], 1)
     render(<StationPlaylistsFeed station={makeStation()} />)
