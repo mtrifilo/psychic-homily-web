@@ -123,6 +123,43 @@ describe('ProfileFollowing', () => {
     expect(screen.queryByRole('button', { name: /Show next/ })).toBeNull()
   })
 
+  it('reads the pages again when an unfollow between two of them skipped a name', async () => {
+    const all = names('artist', 1, 150)
+    const before = {
+      'all:10:0': visible(group('artist', 150, all.slice(0, 10))),
+      'artist:100:0': visible(group('artist', 150, all.slice(0, 100))),
+    }
+    serve(before)
+    renderWithProviders(<ProfileFollowing username="alice" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Show all 150 artists →' }))
+    await screen.findByText('Showing 100 of 150 artists')
+
+    // Artist 1 is unfollowed: offset 100 now starts at artist 102.
+    const left = all.slice(1)
+    serve({
+      'artist:100:0': visible(group('artist', 149, left.slice(0, 100))),
+      'artist:100:100': visible(group('artist', 149, left.slice(100))),
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Show next 50 →' }))
+    expect(await screen.findByRole('link', { name: 'artist 101' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'artist 1' })).toBeNull()
+    expect(artistNames()).toHaveLength(149)
+  })
+
+  it('keeps the names on screen when a refresh fails, and drops them once the member hides them', async () => {
+    serve({ 'all:10:0': visible(group('artist', 1, names('artist', 1, 1))) })
+    const { queryClient } = renderWithProviders(<ProfileFollowing username="alice" />)
+    await screen.findByRole('link', { name: 'artist 1' })
+
+    serve({ 'all:10:0': Object.assign(new Error('Server error'), { status: 500 }) })
+    await act(() => queryClient.refetchQueries())
+    expect(screen.getByRole('link', { name: 'artist 1' })).toBeInTheDocument()
+
+    serve({ 'all:10:0': Object.assign(new Error('Not found'), { status: 404 }) })
+    await act(() => queryClient.refetchQueries())
+    await waitFor(() => expect(screen.queryByText('Following')).toBeNull())
+  })
+
   it('leaves no control or count line once a list of 100 or fewer is open', async () => {
     serve({
       'all:10:0': visible(group('tag', 14, names('tag', 1, 10))),

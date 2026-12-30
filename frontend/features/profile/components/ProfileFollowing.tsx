@@ -13,6 +13,7 @@ import { ProfileSectionAction } from './ProfileSectionAction'
 import { useUserFollowingExpanded, useUserFollowingSummary } from '@/features/auth'
 import type { FollowingTypeGroup, ProfileFollowingType } from '@/features/auth'
 import { entityHref } from '@/lib/entity-slug'
+import { getErrorStatus } from '@/lib/errors'
 import { nextPageCount, pluralize, uniqueBy } from '@/lib/pagedList'
 import { cn } from '@/lib/utils'
 
@@ -95,9 +96,14 @@ function FollowingTypeNames({
     if (expanded) void opened.refetch()
     else setExpanded(true)
   }
-  const showNext = () => {
+  const showNext = async () => {
     namesBeforeRequest.current = names.length
-    void opened.fetchNextPage()
+    const result = await opened.fetchNextPage()
+    // Totals that differ mean the list changed between two reads, and after an
+    // unfollow the offset has passed over a name. Reading the pages again
+    // closes the gap.
+    const totals = new Set(result.data?.pages.map(page => page.total))
+    if (!result.isError && totals.size > 1) void opened.refetch()
   }
 
   const canOpen = !showingOpened && total > names.length
@@ -158,7 +164,7 @@ function FollowingTypeNames({
                 totalLabel={totalLabel}
                 noun={row.plural}
                 nextCount={nextPageCount(opened.data?.pages.length ?? 0, total)}
-                onShowNext={showNext}
+                onShowNext={() => void showNext()}
                 isFetching={opened.isFetchingNextPage}
                 isError={opened.isFetchNextPageError}
                 controlClassName="max-sm:min-h-11 max-sm:items-center"
@@ -186,8 +192,9 @@ export function ProfileFollowing({
 }: ProfileFollowingProps) {
   const { data, error } = useUserFollowingSummary(username)
 
-  // hidden (404) or nothing loaded → omit; loading → omit (section pops in).
-  if (error || !data) return null
+  // Nothing loaded → omit (the section pops in). A failed refresh keeps the
+  // names on screen, unless it is the 404 of a member who has now hidden them.
+  if (!data || getErrorStatus(error) === 404) return null
 
   const isCountOnly = data.names_hidden && data.total > 0
   const groups = new Map((data.types ?? []).map(group => [group.entity_type, group]))
