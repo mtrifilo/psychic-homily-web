@@ -449,6 +449,12 @@ linters:
       - linters: [forbidigo]
         text: 'read settings through internal/config'
         path: '^internal/services/shared/env\.go$'
+      # TESTCONTAINERS_SESSION_ID, which testcontainers reads for itself. It is an
+      # input of the test run: a child test process must keep the session that it
+      # inherits.
+      - linters: [forbidigo]
+        text: 'read settings through internal/config'
+        path: '^internal/testutil/postgres_server\.go$'
 
   # The PSY-760 placeholder. `settings.forbidigo.forbid` and
   # `exclusions.rules` are live blocks above, so this appends to them. A second
