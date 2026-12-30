@@ -1624,24 +1624,35 @@ func (s *RadioService) getAsHeardOnPage(entity string, scope playsScope, limit, 
 		return nil, 0, fmt.Errorf("database not initialized")
 	}
 
-	var total int64
-	if err := asHeardOnPlays(s.db, scope).Distinct("rsh.id").Count(&total).Error; err != nil {
-		return nil, 0, fmt.Errorf("failed to count as-heard-on for %s: %w", entity, err)
+	type pageRow struct {
+		ShowID uint  `gorm:"column:show_id"`
+		Total  int64 `gorm:"column:total"`
 	}
-
-	var showIDs []uint
+	var page []pageRow
+	// The window counts the groups, one per show, before LIMIT applies.
 	err := asHeardOnPlays(s.db, scope).
-		Select("rsh.id").
+		Select("rsh.id AS show_id, COUNT(*) OVER () AS total").
 		Group("rsh.id").
 		Order("COUNT(*) DESC, rsh.id").
 		Limit(limit).
 		Offset(offset).
-		Scan(&showIDs).Error
+		Scan(&page).Error
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to page as-heard-on for %s: %w", entity, err)
 	}
-	if len(showIDs) == 0 {
+	if len(page) == 0 {
+		var total int64
+		// A page past the end carries no row to read the total from.
+		if offset > 0 {
+			if err := asHeardOnPlays(s.db, scope).Distinct("rsh.id").Count(&total).Error; err != nil {
+				return nil, 0, fmt.Errorf("failed to count as-heard-on for %s: %w", entity, err)
+			}
+		}
 		return []*contracts.RadioAsHeardOnResponse{}, total, nil
+	}
+	showIDs := make([]uint, len(page))
+	for i, row := range page {
+		showIDs[i] = row.ShowID
 	}
 
 	rows, err := s.getAsHeardOn(entity, func(q *gorm.DB) *gorm.DB {
@@ -1650,7 +1661,7 @@ func (s *RadioService) getAsHeardOnPage(entity string, scope playsScope, limit, 
 	if err != nil {
 		return nil, 0, err
 	}
-	return rows, total, nil
+	return rows, page[0].Total, nil
 }
 
 // getAsHeardOn returns one row per (station, show) whose plays match scope,

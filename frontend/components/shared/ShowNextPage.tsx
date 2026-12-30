@@ -2,6 +2,7 @@
 
 import { cn } from '@/lib/utils'
 import { BracketLink } from './BracketLink'
+import { formatCount } from './paginationChrome'
 
 interface ShowNextPageProps {
   /** Rows on screen. */
@@ -39,7 +40,7 @@ export function ShowNextPage({
   return (
     <>
       <p className="font-data text-xs text-muted-foreground">
-        Showing {shown.toLocaleString('en-US')} of {totalLabel}
+        Showing {formatCount(shown)} of {totalLabel}
       </p>
       <BracketLink
         label={`Show next ${nextCount} →`}

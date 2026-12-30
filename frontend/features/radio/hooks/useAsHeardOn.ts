@@ -12,7 +12,7 @@ import { radioEndpoints, radioQueryKeys } from '../api'
 import type { RadioAsHeardOnResponse, RadioPlayedEntityType } from '../types'
 
 /** Radio shows the summary holds, at every width. */
-export const AS_HEARD_ON_SUMMARY_ROWS = 10
+const AS_HEARD_ON_SUMMARY_ROWS = 10
 
 const STALE_TIME_MS = 5 * 60 * 1000
 
