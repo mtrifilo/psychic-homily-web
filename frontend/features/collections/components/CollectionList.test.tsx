@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { CollectionList } from './CollectionList'
 import type { Collection } from '../types'
@@ -27,15 +27,42 @@ vi.mock('@/lib/context/AuthContext', () => ({
 const mockPush = vi.fn()
 const mockReplace = vi.fn()
 const mockSearchParams = new URLSearchParams()
-vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: mockPush, replace: mockReplace }),
-  useSearchParams: () => mockSearchParams,
-}))
-
-// Mock use-debounce to fire immediately
-vi.mock('use-debounce', () => ({
-  useDebounce: (value: unknown) => [value],
-}))
+// The address bar: a navigation writes `mockSearchParams` and re-renders.
+const address = { version: 0, listeners: new Set<() => void>() }
+const goTo = (href: string) => {
+  for (const name of [...mockSearchParams.keys()]) mockSearchParams.delete(name)
+  new URL(href, 'http://x').searchParams.forEach((value, name) =>
+    mockSearchParams.set(name, value)
+  )
+  address.version++
+  address.listeners.forEach(notify => notify())
+}
+const mockRouter = {
+  push: (href: string, options: unknown) => {
+    mockPush(href, options)
+    goTo(href)
+  },
+  replace: (href: string, options: unknown) => {
+    mockReplace(href, options)
+    goTo(href)
+  },
+}
+vi.mock('next/navigation', async () => {
+  const { useSyncExternalStore } = await import('react')
+  return {
+    useRouter: () => mockRouter,
+    useSearchParams: () => {
+      useSyncExternalStore(
+        notify => {
+          address.listeners.add(notify)
+          return () => address.listeners.delete(notify)
+        },
+        () => address.version
+      )
+      return mockSearchParams
+    },
+  }
+})
 
 // Mock collection hooks
 const mockUseCollections = vi.fn()
@@ -156,8 +183,7 @@ describe('CollectionList', () => {
     // PSY-586: clear tab/tag state between tests so the URL-driven
     // active-tab/tag derivation doesn't leak across cases. (URLSearchParams
     // is module-scoped and shared.)
-    mockSearchParams.delete('tab')
-    mockSearchParams.delete('tag')
+    for (const name of [...mockSearchParams.keys()]) mockSearchParams.delete(name)
     mockAuthContext.mockReturnValue({
       user: null,
       isAuthenticated: false,
@@ -341,7 +367,7 @@ describe('CollectionList', () => {
       render(<CollectionList />)
       const searchInput = screen.getByPlaceholderText('Search collections...')
       await user.type(searchInput, 'nonexistent')
-      expect(screen.getByText('No collections found')).toBeInTheDocument()
+      expect(await screen.findByText('No collections found')).toBeInTheDocument()
     })
 
     // PSY-580 regression: previously the Yours tab silently ignored the
@@ -379,6 +405,7 @@ describe('CollectionList', () => {
       render(<CollectionList />)
       const searchInput = screen.getByPlaceholderText('Search collections...')
       await user.type(searchInput, 'shoegaze')
+      await waitFor(() => expect(mockSearchParams.get('search')).toBe('shoegaze'))
 
       // CreateCollectionForm also invokes useMyCollections() with no args —
       // filter to the list view's call (the one that carries the search arg).
@@ -416,6 +443,7 @@ describe('CollectionList', () => {
       render(<CollectionList />)
       const searchInput = screen.getByPlaceholderText('Search collections...')
       await user.type(searchInput, 'shoegaze')
+      await waitFor(() => expect(mockSearchParams.get('search')).toBe('shoegaze'))
 
       const searchCalls = mockUseMyCollections.mock.calls.filter(
         (args: unknown[]) => args[0] !== undefined
@@ -523,6 +551,105 @@ describe('CollectionList', () => {
       )
       expect(listViewCall).toBeDefined()
       expect(listViewCall![0]).toEqual({ search: undefined })
+    })
+  })
+
+  describe('pages', () => {
+    const publicPage = (total: number, overrides: object = {}) =>
+      mockUseCollections.mockReturnValue({
+        data: { collections: [makeCollection()], total },
+        isLoading: false,
+        error: null,
+        refetch: vi.fn(),
+        ...overrides,
+      })
+
+    it('asks for 50 and links the other pages, filters included', () => {
+      publicPage(124)
+      goTo('/collections?tab=popular&type=artist&search=doom')
+      render(<CollectionList />)
+
+      expect(mockUseCollections).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          limit: 50,
+          offset: 0,
+          sort: 'popular',
+          entityType: 'artist',
+          search: 'doom',
+        })
+      )
+      expect(screen.getByText('Showing 1–50 of 124 · Page 1 of 3')).toBeInTheDocument()
+      expect(screen.getAllByRole('link', { name: 'Next' })[0]).toHaveAttribute(
+        'href',
+        '/collections?tab=popular&type=artist&search=doom&page=2'
+      )
+    })
+
+    it('shows no control when everything fits on one page', () => {
+      publicPage(50)
+      render(<CollectionList />)
+      expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+    })
+
+    it('leaves the newest-first order of the Recent tab to the server', () => {
+      publicPage(124)
+      goTo('/collections?tab=recent&page=2')
+      render(<CollectionList />)
+      expect(mockUseCollections).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sort: 'recent', offset: 50 })
+      )
+    })
+
+    it('starts over at page one when a tab, a type or the search changes', async () => {
+      const user = userEvent.setup()
+      publicPage(124)
+      goTo('/collections?page=3')
+      render(<CollectionList />)
+
+      await user.click(screen.getByRole('button', { name: 'Artists' }))
+      expect(mockPush).toHaveBeenLastCalledWith('/collections?type=artist', { scroll: false })
+
+      act(() => goTo('/collections?type=artist&page=2'))
+      await user.click(screen.getByTestId('tab-popular'))
+      expect(mockPush).toHaveBeenLastCalledWith('/collections?type=artist&tab=popular', {
+        scroll: false,
+      })
+
+      act(() => goTo('/collections?page=2'))
+      await user.type(screen.getByLabelText('Search collections'), 'doom')
+      await waitFor(() =>
+        expect(mockReplace).toHaveBeenLastCalledWith('/collections?search=doom', { scroll: false })
+      )
+    })
+
+    it('follows a search that Back or a link brings', () => {
+      publicPage(1)
+      render(<CollectionList />)
+      act(() => goTo('/collections?search=doom'))
+      expect(screen.getByLabelText('Search collections')).toHaveValue('doom')
+      act(() => goTo('/collections'))
+      expect(screen.getByLabelText('Search collections')).toHaveValue('')
+    })
+
+    it('sends a page past the end to the last page, claiming nothing on the way', () => {
+      publicPage(124, { data: { collections: [], total: 124 } })
+      goTo('/collections?page=999')
+      render(<CollectionList />)
+      expect(mockReplace).toHaveBeenCalledWith('/collections?page=3', { scroll: false })
+    })
+
+    it('does not page the Yours tab', () => {
+      mockAuthContext.mockReturnValue({
+        user: { id: '1' },
+        isAuthenticated: true,
+        isLoading: false,
+        logout: vi.fn(),
+      })
+      publicPage(124)
+      goTo('/collections?tab=yours&page=9')
+      render(<CollectionList />)
+      expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+      expect(mockReplace).not.toHaveBeenCalled()
     })
   })
 

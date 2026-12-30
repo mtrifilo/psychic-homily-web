@@ -18,9 +18,8 @@ interface UseRecentRadioEpisodesOptions {
  * table on the /radio hub (PSY-1049) and the /radio/playlists full feed
  * (PSY-1076).
  *
- * `keepPreviousData` so a "more playlists" limit bump re-renders the table in
- * place instead of flashing back to a loading state (matches
- * useStationEpisodes' PSY-1050 behavior; harmless for the fixed-limit hub).
+ * `keepPreviousData` so a page change re-renders the table in place instead of
+ * flashing back to a loading state (harmless for the fixed-limit hub).
  */
 export function useRecentRadioEpisodes({
   limit = 20,

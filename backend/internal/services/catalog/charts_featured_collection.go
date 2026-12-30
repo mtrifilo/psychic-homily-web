@@ -48,7 +48,7 @@ func (s *ChartsService) GetFeaturedCollection() (*contracts.FeaturedCollectionRu
 }
 
 func (s *ChartsService) getFeaturedCollectionUncached() (*contracts.FeaturedCollectionRun, error) {
-	runs, err := s.queryFeaturedRuns(true, 1, 0)
+	runs, err := s.queryFeaturedRuns(openFeaturedRuns, 1, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -63,11 +63,52 @@ func (s *ChartsService) getFeaturedCollectionUncached() (*contracts.FeaturedColl
 // (PSY-1500). Cached in the capped module tier because limit/offset are
 // client-controlled, matching the other paginated chart pages.
 func (s *ChartsService) GetFeaturedCollectionHistory(limit, offset int) ([]contracts.FeaturedCollectionRun, int, error) {
+	return s.featuredRunsPage(allFeaturedRuns, limit, offset)
+}
+
+// GetPreviousFeaturedCollections returns the closed stints other than the
+// archive's newest one, newest-first, paginated, plus their total. The newest
+// stint is the archive page's lead card, open or closed.
+func (s *ChartsService) GetPreviousFeaturedCollections(limit, offset int) ([]contracts.FeaturedCollectionRun, int, error) {
+	return s.featuredRunsPage(previousFeaturedRuns, limit, offset)
+}
+
+// featuredRunSet names a set of feature runs; it is part of the cache key.
+type featuredRunSet string
+
+const (
+	allFeaturedRuns      featuredRunSet = "all"
+	openFeaturedRuns     featuredRunSet = "open"
+	previousFeaturedRuns featuredRunSet = "previous"
+)
+
+// where is the set's condition over collection_feature_runs r joined to
+// collections c. Every set carries the public-listing rule.
+func (set featuredRunSet) where() string {
+	listed := shared.PublicListedCollectionSQL("c")
+	switch set {
+	case openFeaturedRuns:
+		return listed + " AND r.unfeatured_at IS NULL"
+	case previousFeaturedRuns:
+		return listed + ` AND r.unfeatured_at IS NOT NULL AND r.id <> (
+			SELECT nr.id
+			FROM collection_feature_runs nr
+			JOIN collections nc ON nc.id = nr.collection_id
+			WHERE ` + shared.PublicListedCollectionSQL("nc") + `
+			ORDER BY nr.featured_at DESC, nr.id DESC
+			LIMIT 1
+		)`
+	default:
+		return listed
+	}
+}
+
+func (s *ChartsService) featuredRunsPage(set featuredRunSet, limit, offset int) ([]contracts.FeaturedCollectionRun, int, error) {
 	if s.db == nil {
 		return nil, 0, fmt.Errorf("database not initialized")
 	}
-	return cachedFeaturedHistory(s.cache, limit, offset, func() ([]contracts.FeaturedCollectionRun, int, error) {
-		runs, err := s.queryFeaturedRuns(false, limit, offset)
+	return cachedFeaturedHistory(s.cache, string(set), limit, offset, func() ([]contracts.FeaturedCollectionRun, int, error) {
+		runs, err := s.queryFeaturedRuns(set, limit, offset)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -75,7 +116,7 @@ func (s *ChartsService) GetFeaturedCollectionHistory(limit, offset int) ([]contr
 		if err := s.db.
 			Table("collection_feature_runs AS r").
 			Joins("JOIN collections c ON c.id = r.collection_id").
-			Where(shared.PublicListedCollectionSQL("c")).
+			Where(set.where()).
 			Count(&total).Error; err != nil {
 			return nil, 0, fmt.Errorf("failed to count feature runs: %w", err)
 		}
@@ -86,10 +127,8 @@ func (s *ChartsService) GetFeaturedCollectionHistory(limit, offset int) ([]contr
 // queryFeaturedRuns runs the feature-run + collection join, ordered
 // featured_at DESC (id DESC tiebreaker for a stable order when two runs share
 // a timestamp — the backfill can stamp many rows with the same NOW()), and
-// enriches each row with its curator's display name/username. openOnly narrows
-// to the currently-featured set (unfeatured_at IS NULL); false returns the
-// full archive.
-func (s *ChartsService) queryFeaturedRuns(openOnly bool, limit, offset int) ([]contracts.FeaturedCollectionRun, error) {
+// enriches each row with its curator's display name/username.
+func (s *ChartsService) queryFeaturedRuns(set featuredRunSet, limit, offset int) ([]contracts.FeaturedCollectionRun, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
 	}
@@ -104,10 +143,7 @@ func (s *ChartsService) queryFeaturedRuns(openOnly bool, limit, offset int) ([]c
 	//
 	// subscriber_count counts live accounts, as the collection detail does;
 	// item_count counts every item.
-	where := "WHERE " + shared.PublicListedCollectionSQL("c")
-	if openOnly {
-		where += " AND r.unfeatured_at IS NULL"
-	}
+	where := "WHERE " + set.where()
 
 	query := fmt.Sprintf(`
 		SELECT

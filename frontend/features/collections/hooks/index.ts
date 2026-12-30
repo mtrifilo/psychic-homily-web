@@ -32,7 +32,7 @@ import type {
 // ──────────────────────────────────────────────
 
 /** Sort values understood by the public collections list endpoint. PSY-352. */
-export type CollectionListSort = 'popular'
+export type CollectionListSort = 'popular' | 'recent'
 
 /** Filter params for the public collections list */
 export interface CollectionListParams {
@@ -41,7 +41,8 @@ export interface CollectionListParams {
   entityType?: CollectionEntityType
   /**
    * PSY-352: when set to "popular", the server orders results by
-   * HN gravity (likes / age^1.8). Omit for default (recently-updated).
+   * HN gravity (likes / age^1.8); "recent" is newest created first. Omit
+   * for default (recently-updated).
    */
   sort?: CollectionListSort
   /**
@@ -49,6 +50,9 @@ export interface CollectionListParams {
    * the MVP — multi-tag intersection isn't supported yet on the server.
    */
   tag?: string
+  /** Rows per page. Omitted, the server returns 20. */
+  limit?: number
+  offset?: number
 }
 
 /** Fetch public collections list with optional filters */
@@ -62,6 +66,8 @@ export function useCollections(params?: CollectionListParams) {
       if (params?.entityType) searchParams.set('entity_type', params.entityType)
       if (params?.sort) searchParams.set('sort', params.sort)
       if (params?.tag) searchParams.set('tag', params.tag)
+      if (params?.limit) searchParams.set('limit', String(params.limit))
+      if (params?.offset) searchParams.set('offset', String(params.offset))
 
       const qs = searchParams.toString()
       const url = qs

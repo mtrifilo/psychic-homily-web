@@ -13,4 +13,5 @@ export {
   useChartEntityRank,
   useFeaturedCollection,
   useFeaturedCollectionHistory,
+  usePreviousFeaturedCollections,
 } from './useCharts'

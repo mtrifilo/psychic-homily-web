@@ -60,6 +60,7 @@ export type ListPayloadCollection =
   | 'labels'
   | 'festivals'
   | 'stations'
+  | 'episodes'
   | 'tags'
   | 'nodes'
   | 'label_mates'

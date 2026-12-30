@@ -11774,7 +11774,7 @@ export interface components {
             runs: components["schemas"]["FeaturedCollectionRunResponse"][] | null;
             /**
              * Format: int64
-             * @description Total count of feature runs (full archive size)
+             * @description Total count of feature runs (full archive size, or the closed runs before the newest one when previous is set)
              */
             total: number;
         };
@@ -25753,6 +25753,8 @@ export interface operations {
                 limit?: number;
                 /** @description Offset into the full archive (default 0) */
                 offset?: number;
+                /** @description Only the closed runs, without the newest run of the archive. total, limit and offset then count these runs alone. */
+                previous?: boolean;
             };
             header?: never;
             path?: never;
@@ -26322,8 +26324,8 @@ export interface operations {
                 featured?: number;
                 /** @description Search across collection title, description, item notes, and tag names/aliases (case-insensitive substring) */
                 search?: string;
-                /** @description Sort order: 'popular' for HN-gravity ranking. Defaults to recently-updated. */
-                sort?: "popular";
+                /** @description Sort order: 'popular' for HN-gravity ranking, 'recent' for newest created first. Defaults to recently-updated. */
+                sort?: "popular" | "recent";
                 /**
                  * @description Filter to collections tagged with this slug
                  * @example phoenix
@@ -27729,8 +27731,8 @@ export interface operations {
                 featured?: number;
                 /** @description Search across collection title, description, item notes, and tag names/aliases (case-insensitive substring) */
                 search?: string;
-                /** @description Sort order: 'popular' for HN-gravity ranking. Defaults to recently-updated. */
-                sort?: "popular";
+                /** @description Sort order: 'popular' for HN-gravity ranking, 'recent' for newest created first. Defaults to recently-updated. */
+                sort?: "popular" | "recent";
                 /**
                  * @description Filter to collections tagged with this slug
                  * @example phoenix

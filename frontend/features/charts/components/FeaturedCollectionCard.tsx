@@ -56,8 +56,7 @@ export function FeaturedCollectionCard() {
   // History is only consulted to decide whether the archive link is warranted,
   // so it's skipped entirely until a pick actually renders (no extra request on
   // the far-more-common nothing-featured path).
-  // Gate the archive link off history once a pick exists. Limit 100 matches the
-  // archive page default and covers every realistic concurrent-open set (manual
+  // Gate the archive link off history once a pick exists. Limit 100 covers every realistic concurrent-open set (manual
   // unfeature, lock 2A). Wait for success before painting the link so a slow or
   // failed history fetch does not flash / hide "previously featured →".
   const history = useFeaturedCollectionHistory(100, 0, {

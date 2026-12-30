@@ -73,4 +73,6 @@ export const chartQueryKeys = {
   featuredCollection: ['charts', 'featured-collection'] as const,
   featuredCollectionHistory: (limit: number, offset = 0) =>
     ['charts', 'featured-collection', 'history', limit, offset] as const,
+  previousFeaturedCollections: (limit: number, offset = 0) =>
+    ['charts', 'featured-collection', 'previous', limit, offset] as const,
 } as const

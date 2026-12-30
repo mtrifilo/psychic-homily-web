@@ -543,4 +543,8 @@ type ChartsServiceInterface interface {
 	// newest-first, paginated, for the /charts/featured-collection/history
 	// archive (PSY-1500). Returns the page plus the full-set total.
 	GetFeaturedCollectionHistory(limit, offset int) ([]FeaturedCollectionRun, int, error)
+	// GetPreviousFeaturedCollections returns the closed stints of that archive
+	// without its newest stint, newest-first and paginated, plus their total:
+	// the ledger under the archive page's lead card.
+	GetPreviousFeaturedCollections(limit, offset int) ([]FeaturedCollectionRun, int, error)
 }
