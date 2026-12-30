@@ -608,16 +608,9 @@ func (s *CollectionDigestService) RunDigestCycleNow() {
 // unsubscribe HTTP handler).
 // ─────────────────────────────────────────────────────────────
 
-// GenerateCollectionDigestUnsubscribeURL mints an HMAC-signed URL that flips
-// the recipient's `notify_on_collection_digest` preference off when visited.
-// Account-wide (preference flag, not per-collection) — same shape as
-// GenerateMentionUnsubscribeURL.
-//
-// `baseURL` should be the public API/backend URL (NOT the frontend) — the
-// chi route at /unsubscribe/collection-digest serves an HTML confirmation
-// page on GET and accepts an RFC 8058 one-click POST. See
-// handlers.UnsubscribeCollectionDigestPageHandler.
+// GenerateCollectionDigestUnsubscribeURL mints the signed address that turns off
+// the recipient's `notify_on_collection_digest` preference, which is
+// account-wide. baseURL is the public backend origin.
 func GenerateCollectionDigestUnsubscribeURL(baseURL string, userID uint, secret string) string {
-	sig := ComputeScopedUnsubscribeSignature(userID, UnsubscribeScopeCollectionDigest, secret)
-	return fmt.Sprintf("%s/unsubscribe/collection-digest?uid=%d&sig=%s", baseURL, userID, sig)
+	return GenerateScopedUnsubscribeURL(baseURL, userID, UnsubscribeScopeCollectionDigest, secret)
 }

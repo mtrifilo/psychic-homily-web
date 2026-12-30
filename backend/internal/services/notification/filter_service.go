@@ -35,7 +35,7 @@ type NotificationFilterService struct {
 	jwtSecret    string // for HMAC unsubscribe URLs
 	frontendURL  string
 	// backendURL is this backend's public origin, the base of the
-	// backend-hosted show-alert unsubscribe URLs.
+	// unsubscribe URLs.
 	backendURL string
 
 	// venueAlertFailures records, per venue-day batch, when its flush FIRST
@@ -416,7 +416,6 @@ type filterMatch struct {
 	FilterName  string `gorm:"column:name"`
 	Source      string `gorm:"column:source"`
 	NotifyEmail bool   `gorm:"column:notify_email"`
-	NotifyInApp bool   `gorm:"column:notify_in_app"`
 }
 
 // effectiveShowPriceCents is the single price a price_max_cents filter judges a
@@ -698,7 +697,7 @@ func (s *NotificationFilterService) findMatchingFilters(
 	// does the same for a user whose in-app venue alert already lists the
 	// show.
 	query := fmt.Sprintf(`
-		SELECT nf.id as filter_id, nf.user_id, nf.name, nf.source, nf.notify_email, nf.notify_in_app
+		SELECT nf.id as filter_id, nf.user_id, nf.name, nf.source, nf.notify_email
 		FROM notification_filters nf
 		WHERE nf.is_active = TRUE
 		  AND (nf.artist_ids IS NULL OR nf.artist_ids && ?::bigint[])
@@ -916,7 +915,7 @@ func (s *NotificationFilterService) sendFilterEmail(userID uint, filterID uint, 
 	c := s.showEmailContent(show)
 
 	// Unsubscribe URL (HMAC-signed)
-	unsubscribeURL := GenerateFilterUnsubscribeURL(s.frontendURL, filterID, s.jwtSecret)
+	unsubscribeURL := GenerateFilterUnsubscribeURL(s.backendURL, filterID, s.jwtSecret)
 
 	html, err := buildFilterEmailHTML(filterName, show.Title, c.date, c.venueText, c.artistText, c.priceText, c.showURL, unsubscribeURL)
 	if err != nil {
@@ -2183,7 +2182,8 @@ func (s *NotificationFilterService) MarkAllNotificationsRead(viewer contracts.Sh
 // Unsubscribe
 // ──────────────────────────────────────────────
 
-// PauseFilter pauses a filter (sets is_active = false).
+// PauseFilter pauses a filter (sets is_active = false), or returns
+// apperrors.ErrFilterNotFound when no filter has that ID.
 // Used by HMAC-signed unsubscribe link in emails.
 func (s *NotificationFilterService) PauseFilter(filterID uint) error {
 	if s.db == nil {
@@ -2197,7 +2197,7 @@ func (s *NotificationFilterService) PauseFilter(filterID uint) error {
 		return fmt.Errorf("failed to pause filter: %w", result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("filter not found")
+		return apperrors.ErrFilterNotFound()
 	}
 	return nil
 }
@@ -2207,6 +2207,7 @@ func (s *NotificationFilterService) PauseFilter(filterID uint) error {
 // ──────────────────────────────────────────────
 
 // GenerateFilterUnsubscribeURL generates an HMAC-signed URL for pausing a filter.
+// baseURL is the public backend origin.
 func GenerateFilterUnsubscribeURL(baseURL string, filterID uint, secret string) string {
 	sig := ComputeFilterUnsubscribeSignature(filterID, secret)
 	return fmt.Sprintf("%s/unsubscribe/filter/%d?sig=%s", baseURL, filterID, sig)

@@ -5,6 +5,7 @@ import { createPositiveVerdictCache } from '@/lib/positive-verdict-cache'
 import { channelStationSlug } from '@/lib/radio/channelStationSlug'
 import { serverReadHeaders } from '@/lib/ssr/serverReadHeaders'
 import { SITE_URL } from '@/lib/seo/siteMetadata'
+import { forwardOneClickUnsubscribe } from '@/lib/unsubscribe-forward'
 import {
   isNumericShowSegment,
   showSlugRedirectPath,
@@ -333,6 +334,13 @@ function notFoundResponse(request: NextRequest): NextResponse {
 
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   const { pathname } = request.nextUrl
+
+  // The page here needs a browser; a mail app's one-click POST has none.
+  if (pathname === '/unsubscribe/show-reminders') {
+    if (request.method !== 'POST') return NextResponse.next()
+    const answer = await forwardOneClickUnsubscribe(request)
+    return new NextResponse(answer.body, answer)
+  }
 
   // pathname is `/<entity>/<slug>` (matcher guarantees one of the enumerated
   // entity prefixes). Split into ["", "<entity>", "<slug>", ...optional
@@ -1432,10 +1440,17 @@ export const config = {
    * Keep entity sources in lockstep with `ENTITY_CHECKS` above: a source here with
    * no matching `ENTITY_CHECKS` entry would intercept the route only to fall
    * through `NextResponse.next()` (wasted match), and an `ENTITY_CHECKS` entry
-   * with no source here would never run. Charts, radio and collections are the
-   * intentional exceptions: each is a branch of its own in `proxy()`.
+   * with no source here would never run. Charts, radio, collections and the
+   * unsubscribe page are the intentional exceptions: each is a branch of its
+   * own in `proxy()`.
    */
   matcher: [
+    {
+      // A matcher cannot name a method. Only a request with a body has this
+      // header, so opening the page never runs the proxy.
+      source: '/unsubscribe/show-reminders',
+      has: [{ type: 'header', key: 'content-type' }],
+    },
     {
       source: '/shows/:path*',
       missing: [

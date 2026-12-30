@@ -33,8 +33,8 @@ import (
 //     were still there passes here; what catches that is
 //     TestPasswordConfirmRoutesThrottledThroughRouter, which drives every
 //     member through the router and needs a database.
-//   - It sweeps /auth/ only. The public /unsubscribe/ family registered in
-//     auth.go on rc.API and on the chi router is invisible to it.
+//   - It sweeps /auth/ only. The public /unsubscribe/ family has its own
+//     inventory, TestUnsubscribeRouteInventory.
 //   - It names per-route budgets only. Every GET here except the
 //     oauthRedirectRoutes also passes the globally mounted public-read limiter
 //     when ENABLE_PUBLIC_READ_RATE_LIMITS is on, which no row here records

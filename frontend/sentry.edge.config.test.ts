@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import * as Sentry from '@sentry/nextjs'
-import { scrubSensitiveHeaders } from './lib/sentry-scrub'
+import { scrubServerEvent } from './lib/sentry-scrub'
 import './sentry.edge.config'
 
 // @sentry/nextjs is mocked globally in test/setup.ts, and the setup clears
@@ -9,8 +9,8 @@ const options = vi.mocked(Sentry.init).mock.calls[0]?.[0]
 
 describe('sentry.edge.config', () => {
   it('scrubs errors and transactions with the shared scrubber', () => {
-    expect(options?.beforeSend).toBe(scrubSensitiveHeaders)
-    expect(options?.beforeSendTransaction).toBe(scrubSensitiveHeaders)
+    expect(options?.beforeSend).toBe(scrubServerEvent)
+    expect(options?.beforeSendTransaction).toBe(scrubServerEvent)
   })
 
   describe('environment', () => {

@@ -62,24 +62,49 @@
  * Names are compared with case ignored and dashes and underscores treated as
  * the same character, so neither a differently-cased key nor an attribute
  * spelled with the header's own dashes can slip past.
+ *
+ * The `sig` query parameter is removed too, wherever an address appears: the
+ * request and its `referer`, the path Next.js reports with a server error, the
+ * span attributes and descriptions, and the breadcrumbs. It signs
+ * an unsubscribe link and does not expire, so whoever reads it in an event could
+ * change that person's notification settings.
  */
-export function scrubSensitiveHeaders<T extends ScrubbableEvent>(event: T): T {
+export function scrubServerEvent<T extends ScrubbableEvent>(event: T): T {
   const request = event.request
   if (request) {
     filterKeys(request.headers, isSensitiveHeader)
     filterKeys(request.cookies, () => true)
+    filterSignatures(request)
+    filterSignatures(request.headers)
   }
   filterKeys(event.contexts?.trace?.data, isSensitiveHeaderAttribute)
+  filterSignatures(event.contexts?.trace?.data)
+  filterSignatures(event.contexts?.nextjs)
   for (const span of event.spans ?? []) {
     filterKeys(span.data, isSensitiveHeaderAttribute)
+    filterSignatures(span.data)
+    filterSignatures(span)
+  }
+  for (const breadcrumb of event.breadcrumbs ?? []) {
+    filterSignatures(breadcrumb.data)
   }
   return event
 }
 
 interface ScrubbableEvent {
-  request?: { headers?: Record<string, string>; cookies?: Record<string, string> }
-  contexts?: { trace?: { data?: Record<string, unknown> } }
-  spans?: { data?: Record<string, unknown> }[]
+  request?: {
+    headers?: Record<string, string>
+    cookies?: Record<string, string>
+    url?: string
+    query_string?: unknown
+  }
+  contexts?: {
+    trace?: { data?: Record<string, unknown> }
+    /** Set by captureRequestError; its `request_path` holds the query string. */
+    nextjs?: Record<string, unknown>
+  }
+  spans?: { data?: Record<string, unknown>; description?: string }[]
+  breadcrumbs?: { data?: Record<string, unknown> }[]
 }
 
 const FILTERED = '[Filtered]'
@@ -151,6 +176,21 @@ function filterKeys(
   for (const key of Object.keys(record)) {
     if (isSensitive(key)) {
       record[key] = FILTERED
+    }
+  }
+}
+
+/** Matches in a whole address and in a bare query string. */
+const SIGNATURE_PARAMETER = /(^|[?&])sig=[^&#\s]*/gi
+
+/** Removes the `sig` parameter's value from every string directly in `record`. */
+function filterSignatures(record: object | undefined): void {
+  if (!record) return
+
+  const fields = record as Record<string, unknown>
+  for (const [key, value] of Object.entries(fields)) {
+    if (typeof value === 'string') {
+      fields[key] = value.replace(SIGNATURE_PARAMETER, `$1sig=${FILTERED}`)
     }
   }
 }

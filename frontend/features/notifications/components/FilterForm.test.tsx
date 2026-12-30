@@ -97,13 +97,10 @@ function makeFilter(overrides: Partial<NotificationFilter> = {}): NotificationFi
   }
 }
 
-// The switches carry no accessible name, so the row's text identifies them.
+// Email is the form's only switch: a match always reaches the inbox, so there
+// is no in-app one.
 function getEmailSwitch(): HTMLElement {
-  const match = screen
-    .getAllByRole('switch')
-    .find(s => s.closest('.flex')?.querySelector('span')?.textContent === 'Email')
-  if (!match) throw new Error('Email switch not found')
-  return match
+  return screen.getByRole('switch')
 }
 
 describe('FilterForm', () => {
@@ -398,7 +395,6 @@ describe('FilterForm', () => {
         name: 'Free Shows',
         price_max_cents: 0,
         notify_email: false,
-        notify_in_app: true,
       }),
       expect.objectContaining({ onSuccess: expect.any(Function) })
     )
@@ -484,6 +480,24 @@ describe('FilterForm', () => {
     await user.click(screen.getByRole('button', { name: 'Reopen' }))
 
     expect(getEmailSwitch()).not.toBeChecked()
+  })
+
+  // Saving an alert whose stored in-app flag is off must not change that row.
+  it('offers no in-app switch and leaves the stored in-app flag alone', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(
+      <FilterForm
+        open={true}
+        onOpenChange={mockOnOpenChange}
+        filter={makeFilter({ notify_in_app: false })}
+      />
+    )
+
+    expect(screen.queryByText(/in-app/i)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    expect(mockUpdateMutate).toHaveBeenCalledTimes(1)
+    expect(mockUpdateMutate.mock.calls[0][0]).not.toHaveProperty('notify_in_app')
   })
 
   it('shows the stored email choice when editing', () => {

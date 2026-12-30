@@ -315,7 +315,6 @@ export function FilterForm({ open, onOpenChange, filter }: FilterFormProps) {
   const [excludeTagIds, setExcludeTagIds] = useState<number[]>([])
   const [priceMaxCents, setPriceMaxCents] = useState<string>('')
   const [notifyEmail, setNotifyEmail] = useState(false)
-  const [notifyInApp, setNotifyInApp] = useState(true)
 
   const createFilter = useCreateFilter()
   const updateFilter = useUpdateFilter()
@@ -355,7 +354,6 @@ export function FilterForm({ open, onOpenChange, filter }: FilterFormProps) {
           : ''
       )
       setNotifyEmail(filter.notify_email)
-      setNotifyInApp(filter.notify_in_app)
     } else {
       // Reset for create
       setName('')
@@ -366,7 +364,6 @@ export function FilterForm({ open, onOpenChange, filter }: FilterFormProps) {
       setExcludeTagIds([])
       setPriceMaxCents('')
       setNotifyEmail(false)
-      setNotifyInApp(true)
     }
   }
 
@@ -399,7 +396,6 @@ export function FilterForm({ open, onOpenChange, filter }: FilterFormProps) {
           exclude_tag_ids: excludeTagIds.length > 0 ? excludeTagIds : undefined,
           price_max_cents: priceValue ?? null,
           notify_email: notifyEmail,
-          notify_in_app: notifyInApp,
         },
         {
           onSuccess: () => onOpenChange(false),
@@ -409,7 +405,6 @@ export function FilterForm({ open, onOpenChange, filter }: FilterFormProps) {
       const input: CreateFilterInput = {
         name: name.trim(),
         notify_email: notifyEmail,
-        notify_in_app: notifyInApp,
       }
       if (artistIds.length > 0) input.artist_ids = artistIds
       if (venueIds.length > 0) input.venue_ids = venueIds
@@ -534,15 +529,6 @@ export function FilterForm({ open, onOpenChange, filter }: FilterFormProps) {
               <Switch
                 checked={notifyEmail}
                 onCheckedChange={setNotifyEmail}
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-sm text-muted-foreground">
-                In-app <span className="text-xs">(coming soon)</span>
-              </span>
-              <Switch
-                checked={notifyInApp}
-                onCheckedChange={setNotifyInApp}
               />
             </div>
           </div>

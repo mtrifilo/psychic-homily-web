@@ -20,6 +20,8 @@
  *                      connecting an account one to `/auth/link/google`; that
  *                      redirect chain does not survive the Next proxy, so it
  *                      needs a DIRECT backend origin, never `/api`.
+ *                      Unsubscribe links in emails delivered before they named
+ *                      the backend are sent on to this origin too.
  *
  * PSY-1649: those two requirements were both being read off
  * `NEXT_PUBLIC_API_URL`. On a stack whose backend is not on :8080 (which is
@@ -41,7 +43,7 @@
  *                                  the /api proxy and, now, by SSR.
  *   NEXT_PUBLIC_API_URL            Overrides the data base outright. Unset is
  *                                  the norm locally.
- *   NEXT_PUBLIC_OAUTH_BACKEND_URL  Overrides the OAuth base only.
+ *   NEXT_PUBLIC_OAUTH_BACKEND_URL  Overrides OAUTH_BACKEND_URL only.
  */
 
 /**
@@ -195,7 +197,7 @@ export const API_BASE_URL = getApiBaseUrl()
 /**
  * Direct backend origin for OAuth full-page redirects. See
  * getOAuthBackendUrl. Import this, not API_BASE_URL, anywhere the browser is
- * about to leave the app for the backend's `/auth/login/...` or
- * `/auth/link/...` endpoints.
+ * about to leave the app for the backend's `/auth/login/...`,
+ * `/auth/link/...` or `/unsubscribe/...` endpoints.
  */
 export const OAUTH_BACKEND_URL = getOAuthBackendUrl()

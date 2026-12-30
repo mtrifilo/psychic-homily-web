@@ -13,23 +13,19 @@ import (
 	"psychic-homily-backend/internal/logger"
 	notificationm "psychic-homily-backend/internal/models/notification"
 	"psychic-homily-backend/internal/services/contracts"
-	"psychic-homily-backend/internal/services/notification"
 )
 
 // NotificationFilterHandler handles notification filter HTTP requests.
 type NotificationFilterHandler struct {
 	filterService contracts.NotificationFilterServiceInterface
-	jwtSecret     string
 }
 
 // NewNotificationFilterHandler creates a new notification filter handler.
 func NewNotificationFilterHandler(
 	filterService contracts.NotificationFilterServiceInterface,
-	jwtSecret string,
 ) *NotificationFilterHandler {
 	return &NotificationFilterHandler{
 		filterService: filterService,
-		jwtSecret:     jwtSecret,
 	}
 }
 
@@ -59,7 +55,7 @@ type CreateFilterRequest struct {
 		Cities        *json.RawMessage `json:"cities,omitempty" required:"false" doc:"Cities to match [{city, state}]"`
 		PriceMaxCents *int             `json:"price_max_cents,omitempty" required:"false" doc:"Max price in cents (0 = free only)"`
 		NotifyEmail   *bool            `json:"notify_email,omitempty" required:"false" doc:"Send email notifications"`
-		NotifyInApp   *bool            `json:"notify_in_app,omitempty" required:"false" doc:"Send in-app notifications"`
+		NotifyInApp   *bool            `json:"notify_in_app,omitempty" required:"false" doc:"Stored but not acted on: a match always reaches the inbox"`
 	}
 }
 
@@ -82,7 +78,7 @@ type UpdateFilterRequest struct {
 		Cities        *json.RawMessage `json:"cities,omitempty" required:"false" doc:"Cities to match [{city, state}]"`
 		PriceMaxCents *int             `json:"price_max_cents,omitempty" required:"false" doc:"Max price in cents"`
 		NotifyEmail   *bool            `json:"notify_email,omitempty" required:"false" doc:"Send email notifications"`
-		NotifyInApp   *bool            `json:"notify_in_app,omitempty" required:"false" doc:"Send in-app notifications"`
+		NotifyInApp   *bool            `json:"notify_in_app,omitempty" required:"false" doc:"Stored but not acted on: a match always reaches the inbox"`
 	}
 }
 
@@ -151,22 +147,6 @@ type MarkNotificationsReadResponse struct {
 	Body struct {
 		UpdatedCount int64 `json:"updated_count"`
 		UnreadCount  int64 `json:"unread_count"`
-	}
-}
-
-// UnsubscribeFilterRequest is the request for POST /unsubscribe/filter/{id}
-type UnsubscribeFilterRequest struct {
-	ID   string `path:"id" doc:"Filter ID"`
-	Body struct {
-		Sig string `json:"sig" doc:"HMAC signature"`
-	}
-}
-
-// UnsubscribeFilterResponse is the response for POST /unsubscribe/filter/{id}
-type UnsubscribeFilterResponse struct {
-	Body struct {
-		Success bool   `json:"success"`
-		Message string `json:"message"`
 	}
 }
 
@@ -472,41 +452,6 @@ func (h *NotificationFilterHandler) MarkNotificationsReadHandler(ctx context.Con
 	resp.Body.UpdatedCount = updated
 	resp.Body.UnreadCount = unread
 	return resp, nil
-}
-
-// UnsubscribeFilterHandler handles POST /unsubscribe/filter/{id}
-// Public endpoint, HMAC-signed (no auth required).
-func (h *NotificationFilterHandler) UnsubscribeFilterHandler(ctx context.Context, req *UnsubscribeFilterRequest) (*UnsubscribeFilterResponse, error) {
-	filterID, err := strconv.ParseUint(req.ID, 10, 32)
-	if err != nil {
-		return nil, huma.Error400BadRequest("Invalid filter ID")
-	}
-
-	if !notification.VerifyFilterUnsubscribeSignature(uint(filterID), req.Body.Sig, h.jwtSecret) {
-		return nil, huma.Error403Forbidden("Invalid unsubscribe link")
-	}
-
-	if err := h.filterService.PauseFilter(uint(filterID)); err != nil {
-		logger.FromContext(ctx).Error("unsubscribe_filter_failed",
-			"filter_id", filterID,
-			"error", err.Error(),
-		)
-		return nil, huma.Error500InternalServerError("Failed to pause filter")
-	}
-
-	logger.FromContext(ctx).Info("unsubscribe_filter_success",
-		"filter_id", filterID,
-	)
-
-	return &UnsubscribeFilterResponse{
-		Body: struct {
-			Success bool   `json:"success"`
-			Message string `json:"message"`
-		}{
-			Success: true,
-			Message: "Filter paused",
-		},
-	}, nil
 }
 
 // ──────────────────────────────────────────────

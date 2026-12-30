@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/suite"
 	"gorm.io/gorm"
 
+	apperrors "psychic-homily-backend/internal/errors"
 	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	communitym "psychic-homily-backend/internal/models/community"
@@ -804,6 +805,41 @@ func (s *NotificationFilterSuite) TestMatchAndNotify_QuickAlertReachesInboxWitho
 	s.Assert().Empty(email.sent)
 }
 
+// The stored in-app flag is not read: an alert whose row has it off reaches the
+// inbox like any other.
+func (s *NotificationFilterSuite) TestMatchAndNotify_StoredInAppOffStillReachesInbox() {
+	userID := s.createTestUser()
+	artistID := s.createTestArtist("In-app Off Band")
+	venueID := s.createTestVenue("in-app-off-room")
+	filterID := s.createEmailFilter(userID, "In-app off", artistID)
+	off := false
+	stored, err := s.svc.UpdateFilter(userID, filterID, contracts.UpdateFilterInput{NotifyInApp: &off})
+	s.Require().NoError(err)
+	s.Require().False(stored.NotifyInApp)
+
+	s.announce(s.createTestShow("In-app off show", []uint{artistID}, []uint{venueID}))
+
+	unread, err := s.svc.GetUnreadCount(inboxViewer(userID))
+	s.Require().NoError(err)
+	s.Assert().Equal(int64(1), unread)
+}
+
+// The API host serves the unsubscribe address; the site only forwards it.
+func (s *NotificationFilterSuite) TestFilterEmail_UnsubscribeAddressIsOnTheAPIHost() {
+	email := s.withCapturedEmail()
+	userID := s.createTestUser()
+	artistID := s.createTestArtist("Unsub Host Band")
+	venueID := s.createTestVenue("unsub-host-room")
+	filterID := s.createEmailFilter(userID, "Unsub host", artistID)
+
+	s.announce(s.createTestShow("Unsub host show", []uint{artistID}, []uint{venueID}))
+
+	s.Require().Len(email.sent, 1)
+	want := GenerateFilterUnsubscribeURL(testBackendURL, filterID, "test-secret")
+	s.Assert().Equal(want, email.sent[0].unsubscribeURL)
+	s.Assert().Contains(email.sent[0].html, `href="`+want+`"`)
+}
+
 // Both alerts match one show and only one notification goes out, so the quick
 // alert must not swallow the email the custom alert was set to send.
 func (s *NotificationFilterSuite) TestMatchAndNotify_QuickAlertDoesNotSwallowCustomAlertEmail() {
@@ -1374,9 +1410,9 @@ func (s *NotificationFilterSuite) TestPauseFilter() {
 }
 
 func (s *NotificationFilterSuite) TestPauseFilter_NotFound() {
-	err := s.svc.PauseFilter(99999)
-	s.Assert().Error(err)
-	s.Assert().Contains(err.Error(), "filter not found")
+	var filterErr *apperrors.NotificationFilterError
+	s.Require().ErrorAs(s.svc.PauseFilter(99999), &filterErr)
+	s.Assert().Equal(apperrors.CodeFilterNotFound, filterErr.Code)
 }
 
 // =============================================================================

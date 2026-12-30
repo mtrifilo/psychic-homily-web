@@ -1,5 +1,5 @@
 import * as Sentry from '@sentry/nextjs'
-import { scrubSensitiveHeaders } from './lib/sentry-scrub'
+import { scrubServerEvent } from './lib/sentry-scrub'
 import { serverSentryEnvironment } from './lib/sentry-environment'
 
 Sentry.init({
@@ -18,6 +18,6 @@ Sentry.init({
   // The edge SDK can attach request headers to transactions as root span
   // attributes, and to errors only if requestDataIntegration is added
   // (sendDefaultPii). beforeSend sees errors only, so both hooks are set.
-  beforeSend: scrubSensitiveHeaders,
-  beforeSendTransaction: scrubSensitiveHeaders,
+  beforeSend: scrubServerEvent,
+  beforeSendTransaction: scrubServerEvent,
 })

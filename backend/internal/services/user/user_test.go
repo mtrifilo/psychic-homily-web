@@ -17,6 +17,7 @@ import (
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	engagementm "psychic-homily-backend/internal/models/engagement"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/testutil"
 	"psychic-homily-backend/internal/testutil/signupconsent"
 )
@@ -363,6 +364,46 @@ func (suite *UserServiceIntegrationTestSuite) TestSetNotifyOnTierNotifications_D
 	// The other notification flags should be created at their TRUE defaults.
 	suite.True(prefs.NotifyOnEditNotifications)
 	suite.True(prefs.NotifyOnCommentSubscription)
+}
+
+// The comment and mention emails go to people without a preferences row too, so
+// their unsubscribe links have to store a false on a row that is not there yet.
+func (suite *UserServiceIntegrationTestSuite) TestCommentAndMentionOff_WithoutAPreferencesRow() {
+	for name, tc := range map[string]struct {
+		off  func(uint, bool) error
+		want [2]bool // comment subscription, mention
+	}{
+		"comment": {suite.userService.SetNotifyOnCommentSubscription, [2]bool{false, true}},
+		"mention": {suite.userService.SetNotifyOnMention, [2]bool{true, false}},
+	} {
+		user := &authm.User{Email: stringPtr(name + "-off-no-row@example.com"), IsActive: true}
+		suite.Require().NoError(suite.db.Create(user).Error)
+
+		suite.Require().NoError(tc.off(user.ID, false))
+
+		var prefs authm.UserPreferences
+		suite.Require().NoError(suite.db.Where("user_id = ?", user.ID).First(&prefs).Error)
+		suite.Equal(tc.want, [2]bool{prefs.NotifyOnCommentSubscription, prefs.NotifyOnMention}, name)
+	}
+}
+
+// The unsubscribe pages answer success for an account that no longer exists,
+// and tell that case by this error.
+func (suite *UserServiceIntegrationTestSuite) TestUnsubscribeSetters_NameAMissingAccount() {
+	const gone = uint(4_000_000)
+	for name, err := range map[string]error{
+		"show reminders":        suite.userService.SetShowReminders(gone, false),
+		"mention":               suite.userService.SetNotifyOnMention(gone, false),
+		"comment":               suite.userService.SetNotifyOnCommentSubscription(gone, false),
+		"collection digest":     suite.userService.SetNotifyOnCollectionDigest(gone, false),
+		"scene digest":          suite.userService.SetNotifyOnSceneDigest(gone, false),
+		"tier":                  suite.userService.SetNotifyOnTierNotifications(gone, false),
+		"edit":                  suite.userService.SetNotifyOnEditNotifications(gone, false),
+		"artist show alerts":    suite.userService.UnsubscribeArtistShowAlertEmails(gone),
+		"artist release alerts": suite.userService.UnsubscribeArtistReleaseAlertEmails(gone),
+	} {
+		suite.True(shared.IsForeignKeyViolation(err), "%s: %v", name, err)
+	}
 }
 
 func (suite *UserServiceIntegrationTestSuite) TestSetNotifyOnEditNotifications_ToggleExistingRow() {
