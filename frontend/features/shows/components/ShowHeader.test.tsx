@@ -54,8 +54,8 @@ vi.mock('next/navigation', () => ({
 // VenueDetail.test / ArtistDetail.test; each primitive's own behaviour is
 // covered in its own test file.
 vi.mock('@/components/shared/FollowButton', () => ({
-  FollowButton: ({ label }: { label?: string }) => (
-    <button data-testid="follow-venue">[{label ?? 'Follow'}]</button>
+  FollowButton: ({ subject }: { subject?: string }) => (
+    <button data-testid="follow-venue">[Follow{subject ? ` ${subject}` : ''}]</button>
   ),
 }))
 

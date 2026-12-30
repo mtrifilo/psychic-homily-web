@@ -220,10 +220,10 @@ describe('FollowButton', () => {
 
   // The name and the caller's sizing must hold from the loading state on, or
   // the control changes size when the status lands.
-  it('keeps a custom label and className through every not-following state', () => {
+  it('keeps the subject and className through every not-following state', () => {
     mockFollowStatusData = undefined
     const ui = (
-      <FollowButton entityType="scenes" entityId="chicago-il" label="Follow Chicago" className="h-11" />
+      <FollowButton entityType="scenes" entityId="chicago-il" subject="Chicago" className="h-11" />
     )
     const { rerender } = render(ui, { wrapper: createWrapper() })
     const button = () => screen.getByRole('button', { name: 'Follow Chicago' })
@@ -232,21 +232,22 @@ describe('FollowButton', () => {
 
     mockFollowStatusData = { follower_count: 0, is_following: false }
     rerender(
-      <FollowButton entityType="scenes" entityId="chicago-il" label="Follow Chicago" className="h-11" />
+      <FollowButton entityType="scenes" entityId="chicago-il" subject="Chicago" className="h-11" />
     )
     expect(button()).toBeEnabled()
     expect(button()).toHaveClass('h-11')
   })
 
-  it('says "Following" once followed, whatever the label', () => {
+  it('shows only "Following" once followed, and still names the subject', () => {
     mockFollowStatusData = { follower_count: 0, is_following: true }
 
     render(
-      <FollowButton entityType="scenes" entityId="chicago-il" label="Follow Chicago" />,
+      <FollowButton entityType="scenes" entityId="chicago-il" subject="Chicago" />,
       { wrapper: createWrapper() }
     )
 
-    expect(screen.getByRole('button', { name: 'Following' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Following Chicago' })).toBeInTheDocument()
+    expect(screen.getByText('Chicago')).toHaveClass('sr-only')
   })
 
   it('does not show loading spinner when followData is provided', () => {
@@ -339,15 +340,15 @@ describe('FollowButton — bracket variant (PSY-641)', () => {
   })
 
   // The show page's venue module renders [Follow venue] so the bracket
-  // cannot be read as following the show; the followed state stays
-  // [Following] — by then the toggle itself is the antecedent.
-  it('renders the caller-supplied bracket label for the not-following state only', () => {
+  // cannot be read as following the show; the followed state shows
+  // [Following] and keeps the subject in its accessible name.
+  it('names the subject in both bracket states and shows it in the first', () => {
     const { rerender } = render(
       <FollowButton
         entityType="venues"
         entityId={1}
         variant="bracket"
-        label="Follow venue"
+        subject="venue"
       />,
       { wrapper: createWrapper() }
     )
@@ -361,12 +362,12 @@ describe('FollowButton — bracket variant (PSY-641)', () => {
         entityType="venues"
         entityId={1}
         variant="bracket"
-        label="Follow venue"
+        subject="venue"
       />
     )
     expect(
-      screen.getByRole('button', { name: 'Following' })
-    ).toBeInTheDocument()
+      screen.getByRole('button', { name: 'Following venue' })
+    ).toHaveTextContent(/^\[Following\]$/)
   })
 
   // ── Anonymous fetch skip + the window it must not touch (PSY-1867) ──

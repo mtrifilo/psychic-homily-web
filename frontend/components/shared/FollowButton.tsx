@@ -31,13 +31,12 @@ interface FollowButtonProps {
    */
   variant?: 'button' | 'bracket'
   /**
-   * Label for the NOT-following state, when the surrounding context does not
-   * already say what would be followed (the show page's venue module renders
-   * `[Follow venue]` so it cannot be read as following the show). The followed
-   * state stays "Following": by then the toggle itself is the antecedent.
-   * `compact` renders no label and ignores it.
+   * What is followed, when the surrounding context does not already say it: the
+   * show page's venue module passes "venue" so `[Follow venue]` cannot be read
+   * as following the show. The followed state shows only "Following", and its
+   * accessible name still carries the subject. `compact` ignores it.
    */
-  label?: string
+  subject?: string
   className?: string
   disabled?: boolean
 }
@@ -48,12 +47,13 @@ export function FollowButton({
   compact = false,
   followData,
   variant = 'button',
-  label = 'Follow',
+  subject,
   className,
   disabled = false,
 }: FollowButtonProps) {
   const { authStatus } = useAuthContext()
   const [isHovering, setIsHovering] = useState(false)
+  const followLabel = subject ? `Follow ${subject}` : 'Follow'
 
   // The bracket paints no follower count, and a settled-anonymous viewer's
   // `is_following` is false by definition, so the whole response is discarded.
@@ -119,11 +119,12 @@ export function FollowButton({
     // while their batch query is disabled, so `statusLoading` is false there
     // and this is the only clause that covers that path.
     if (authStatus === 'pending' || (!followData && statusLoading)) {
-      return <BracketLink label={label} disabled className={className} />
+      return <BracketLink label={followLabel} disabled className={className} />
     }
     return (
       <BracketLink
-        label={isFollowing ? 'Following' : label}
+        label={isFollowing ? 'Following' : followLabel}
+        ariaLabel={isFollowing && subject ? `Following ${subject}` : undefined}
         active={isFollowing}
         onClick={handleClick}
         disabled={isDisabled}
@@ -144,7 +145,7 @@ export function FollowButton({
     return (
       <Button variant="outline" size="sm" disabled className={cn('gap-1.5', className)}>
         <Loader2 className="h-4 w-4 animate-spin" />
-        <span>{label}</span>
+        <span>{followLabel}</span>
       </Button>
     )
   }
@@ -209,7 +210,13 @@ export function FollowButton({
         <UserPlus className="h-4 w-4" />
       )}
       <span>
-        {showUnfollow ? 'Unfollow' : isFollowing ? 'Following' : label}
+        {showUnfollow ? 'Unfollow' : isFollowing ? 'Following' : followLabel}
+        {isFollowing && subject && (
+          <>
+            {' '}
+            <span className="sr-only">{subject}</span>
+          </>
+        )}
       </span>
       {followerCount > 0 && (
         <span className={cn('text-muted-foreground', tabularNumsIfDigitsOnly(followerCount))}>

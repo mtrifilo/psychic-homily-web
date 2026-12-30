@@ -35,7 +35,7 @@ export function SceneWindowActions({
       <FollowButton
         entityType="scenes"
         entityId={slug}
-        label={`Follow ${city}`}
+        subject={city}
         className={TARGET_CLASS}
       />
       <ShareButton path={sharePath} ariaLabel={shareLabel} className={TARGET_CLASS} />

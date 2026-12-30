@@ -246,7 +246,7 @@ function VenueAction({
           entityType="venues"
           entityId={venue.id}
           variant="bracket"
-          label="Follow venue"
+          subject="venue"
           className={ACTION_TARGET_CLASS}
         />
       )
