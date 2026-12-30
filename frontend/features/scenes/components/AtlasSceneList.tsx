@@ -21,7 +21,7 @@ const REASON_LINES: Record<AtlasSceneListReason, string> = {
  * geographic-discovery payoff, just not spatial. The line under the heading
  * states the reason. Lists ALL scenes (incl. ones the globe can't
  * place), liveliest first. Each row expands in place (the app expands in
- * place rather than modally, cf. StationShowsDirectory's in-place view-all;
+ * place rather than modally, cf. StationShowsDirectory, which opens in steps;
  * the only Sheet primitive is modal and would bury the list) into the same
  * payoff the map's scene preview shows: playable embed, next-7-days shows,
  * top local artists, scene link.

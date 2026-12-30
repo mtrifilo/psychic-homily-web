@@ -215,7 +215,11 @@ export default function StationDetail({ stationSlug }: StationDetailProps) {
             <div id={STATION_PLAYLISTS_ANCHOR} className="scroll-mt-20">
               <StationPlaylistsFeed station={station} />
             </div>
+            {/* Keyed by slug so a sibling station, reached through NetworkTabBar,
+                starts at the short list again. The prefix keeps the key apart
+                from StationGraph's below. */}
             <StationShowsDirectory
+              key={`shows-${station.slug}`}
               stationId={station.id}
               stationSlug={station.slug}
             />
