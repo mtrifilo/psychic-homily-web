@@ -314,7 +314,7 @@ export function FilterForm({ open, onOpenChange, filter }: FilterFormProps) {
   const [tagIds, setTagIds] = useState<number[]>([])
   const [excludeTagIds, setExcludeTagIds] = useState<number[]>([])
   const [priceMaxCents, setPriceMaxCents] = useState<string>('')
-  const [notifyEmail, setNotifyEmail] = useState(true)
+  const [notifyEmail, setNotifyEmail] = useState(false)
   const [notifyInApp, setNotifyInApp] = useState(true)
 
   const createFilter = useCreateFilter()
@@ -365,7 +365,7 @@ export function FilterForm({ open, onOpenChange, filter }: FilterFormProps) {
       setTagIds([])
       setExcludeTagIds([])
       setPriceMaxCents('')
-      setNotifyEmail(true)
+      setNotifyEmail(false)
       setNotifyInApp(true)
     }
   }

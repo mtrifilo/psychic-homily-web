@@ -32,7 +32,7 @@ func Deref[T any](p *T) T {
 // is genuinely non-zero, e.g. boolean preferences that default to
 // true:
 //
-//	notifyEmail := shared.DerefOr(req.Body.NotifyEmail, true)
+//	notifyInApp := shared.DerefOr(req.Body.NotifyInApp, true)
 func DerefOr[T any](p *T, fallback T) T {
 	if p == nil {
 		return fallback
