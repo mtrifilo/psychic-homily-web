@@ -22,7 +22,7 @@ describe("ph venue twins", () => {
       CASBAH,
       { reason: "same_address", first: venue(1, "Belly Up"), second: venue(2, "Upstairs") },
     ]);
-    expect(text).toContain("Same place and the same name, spelled differently: 1");
+    expect(text).toContain("Same city and the same name, spelled differently: 1");
     expect(text).toContain("10  The Casbah | San Diego, CA | 2501 Kettner Blvd | 40 shows | verified | calendar registered");
     expect(text).toContain("20  Casbah | San Diego, CA | no address | 1 show | not verified");
     expect(text.indexOf("The Casbah")).toBeLessThan(text.indexOf("Belly Up"));
@@ -37,14 +37,16 @@ describe("ph venue twins", () => {
   });
 
   test("it only reads, and --json prints the pairs as they came", async () => {
-    const get = spyOn(APIClient.prototype, "get").mockResolvedValue({ pairs: [CASBAH] } as never);
+    const hostile = { ...CASBAH, second: venue(20, "Cas\u009b2J\u202ebah") };
+    const get = spyOn(APIClient.prototype, "get").mockResolvedValue({ pairs: [hostile] } as never);
     const post = spyOn(APIClient.prototype, "post");
     const log = spyOn(console, "log").mockImplementation(() => {});
     spies.push(get, post, log);
     await runVenueTwins(ENV, { json: true });
     expect(get.mock.calls.map(([path]) => path)).toEqual(["/admin/venues/possible-twins"]);
     expect(post).not.toHaveBeenCalled();
-    expect(JSON.parse(String(log.mock.calls[0][0]))).toEqual([CASBAH]);
+    expect(JSON.parse(String(log.mock.calls[0][0]))).toEqual([hostile]);
+    expect(String(log.mock.calls[0][0])).not.toMatch(/[\u009b\u202e]/);
   });
 
   test("a failed read is an error, not an empty report", async () => {

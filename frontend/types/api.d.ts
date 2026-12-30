@@ -13782,7 +13782,7 @@ export interface components {
             /** @description The older row */
             first: components["schemas"]["PossibleTwinVenue"];
             /** @enum {string} */
-            reason: "same_name" | "same_address" | "similar_name" | "same_name_other_city";
+            reason: "same_name" | "same_address" | "similar_name" | "same_name_other_city" | "same_address_other_city";
             second: components["schemas"]["PossibleTwinVenue"];
         };
         PossibleVenueTwinsResponseBody: {

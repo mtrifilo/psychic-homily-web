@@ -44,7 +44,7 @@ export interface Reading {
 const COUNTRY_ALIASES: Record<string, string> = {
   usa: "US", "united states of america": "US", "great britain": "GB", "the netherlands": "NL",
   holland: "NL", "czech republic": "CZ", turkey: "TR", "hong kong": "HK", macau: "MO",
-  myanmar: "MM", palestine: "PS", "ivory coast": "CI", "republic of ireland": "IE", korea: "KR",
+  myanmar: "MM", burma: "MM", palestine: "PS", "ivory coast": "CI", "republic of ireland": "IE", korea: "KR",
   "viet nam": "VN", "the bahamas": "BS", bosnia: "BA", macedonia: "MK", china: "CN", swaziland: "SZ",
 };
 

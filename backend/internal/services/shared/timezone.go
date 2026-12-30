@@ -149,9 +149,9 @@ func NormalizedGeocodedTimezoneOrNull(db *gorm.DB, tz *string, logCtx ...any) *s
 }
 
 // VenueTimezoneByNameCity reads the IANA zone already stored on a venue,
-// looked up the way every name-keyed writer in this tree identifies a venue:
-// case-insensitively on (name, city), which is what the venues uniqueness index
-// is on.
+// looked up case-insensitively on (name, city), which is what the venues
+// uniqueness index is on. That is narrower than the lookup that creates venues
+// (catalog's findSameVenue): "The Casbah" does not find the zone of "Casbah".
 //
 // It exists because a WRITER that anchors a show's wall-clock time needs the
 // venue's real zone, and several writers hold only a venue NAME and CITY at the

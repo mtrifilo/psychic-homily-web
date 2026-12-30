@@ -6,7 +6,7 @@
 import { APIClient } from "../lib/api";
 import * as display from "../lib/display";
 import { lookup } from "../lib/lookup";
-import { printable } from "../lib/radio";
+import { printable, printableJSON } from "../lib/radio";
 import type { EnvironmentConfig } from "../lib/types";
 import { placeLabel } from "../lib/venueMatch";
 
@@ -29,10 +29,11 @@ interface TwinPair {
 
 /** What each reason is headed by. The API lists the pairs by reason, surest first. */
 const HEADINGS: Record<string, string> = {
-  same_name: "Same place and the same name, spelled differently",
+  same_name: "Same city and the same name, spelled differently",
   same_address: "Same address under another name (often two rooms of one building)",
   similar_name: "Same place and a similar name",
   same_name_other_city: "Same name in another city of the state",
+  same_address_other_city: "Same address under another name and city of the state",
 };
 
 function venueLine(v: TwinVenue): string {
@@ -62,7 +63,7 @@ export async function runVenueTwins(env: EnvironmentConfig, opts: { json?: boole
     client.get<{ pairs: TwinPair[] }>("/admin/venues/possible-twins"),
   );
   if (opts.json) {
-    console.log(JSON.stringify(pairs, null, 2));
+    console.log(printableJSON(pairs));
     return;
   }
   if (pairs.length === 0) {

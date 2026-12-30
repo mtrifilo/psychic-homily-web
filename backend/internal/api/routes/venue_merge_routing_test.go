@@ -126,4 +126,13 @@ func TestVenueMergeRejectsNonAdmin(t *testing.T) {
 				"admin-gated; body: %s", path, w.Code, w.Body.String())
 		}
 	}
+
+	// The report holds addresses of unverified venues, which the public API withholds.
+	req := httptest.NewRequest(http.MethodGet, "/admin/venues/possible-twins", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("GET /admin/venues/possible-twins as a non-admin = %d, want 403; body: %s", w.Code, w.Body.String())
+	}
 }

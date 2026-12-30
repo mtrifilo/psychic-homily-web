@@ -54,7 +54,7 @@ type CreateShowArtist struct {
 
 // CreateShowRequest represents the data needed to create a new show.
 // The service will prevent duplicate headliners at the same venue on the same date/time
-// and reuse existing venues by name and city (venues are unique by name within a city).
+// and reuse a stored venue that is the same room (utils.VenueIdentity.SameRoom).
 //
 // Price / DoorPrice carry the advance/door split; see catalog.Show for what the
 // pair means and why neither is derived from the other.
@@ -3041,14 +3041,15 @@ type VenueMergeServiceInterface interface {
 
 // Why two stored venues may be one room.
 const (
-	VenueTwinSameName    = "same_name"
-	VenueTwinSameAddress = "same_address"
-	VenueTwinSimilarName = "similar_name"
-	VenueTwinOtherCity   = "same_name_other_city"
+	VenueTwinSameName         = "same_name"
+	VenueTwinSameAddress      = "same_address"
+	VenueTwinSimilarName      = "similar_name"
+	VenueTwinOtherCity        = "same_name_other_city"
+	VenueTwinAddressOtherCity = "same_address_other_city"
 )
 
 // VenueTwinReasons is the order the report lists its reasons in, surest first.
-var VenueTwinReasons = []string{VenueTwinSameName, VenueTwinSameAddress, VenueTwinSimilarName, VenueTwinOtherCity}
+var VenueTwinReasons = []string{VenueTwinSameName, VenueTwinSameAddress, VenueTwinSimilarName, VenueTwinOtherCity, VenueTwinAddressOtherCity}
 
 // PossibleTwinVenue is one side of a possible twin pair, with what decides which
 // of the two to keep.
@@ -3065,7 +3066,7 @@ type PossibleTwinVenue struct {
 
 // PossibleVenueTwins is a pair of stored venues that may be one room.
 type PossibleVenueTwins struct {
-	Reason string            `json:"reason" enum:"same_name,same_address,similar_name,same_name_other_city"`
+	Reason string            `json:"reason" enum:"same_name,same_address,similar_name,same_name_other_city,same_address_other_city"`
 	First  PossibleTwinVenue `json:"first" doc:"The older row"`
 	Second PossibleTwinVenue `json:"second"`
 }

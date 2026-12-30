@@ -24,9 +24,10 @@ type VenuePlace struct {
 // wrong match puts shows in the wrong room while a missed one only leaves a
 // twin to merge.
 //
-// The ph CLI applies the same rule (cli/src/lib/venueMatch.ts), so that its dry
-// run says what this API will do. testdata/venue_match_corpus.json is read by
-// the tests of both.
+// The ph CLI has the same SameRoom (cli/src/lib/venueMatch.ts), and
+// testdata/venue_match_corpus.json is read by the tests of both. What each does
+// with an exact name in a region that cannot be compared differs: this API takes
+// the stored venue, the CLI asks for the place as stored.
 
 var venueWordBreaks = regexp.MustCompile(`[^\p{L}\p{N}\p{M}]+`)
 
@@ -47,7 +48,7 @@ func venueWords(s string) []string {
 		out.WriteRune(r)
 	}
 	s = strings.ToLower(norm.NFC.String(out.String()))
-	s = strings.ReplaceAll(s, "&", " and ")
+	s = strings.NewReplacer("&", " and ", "ς", "σ").Replace(s)
 	s = venueNameApostrophes.ReplaceAllString(s, "")
 	return strings.Fields(venueWordBreaks.ReplaceAllString(s, " "))
 }
@@ -153,8 +154,9 @@ var regionLookup = sync.OnceValue(func() regionTables {
 		t.countries[alias] = code
 		t.spellings[alias] = append(t.spellings[alias], t.spellings[code]...)
 	}
-	for country, byCode := range regionStates {
-		for code, name := range byCode {
+	// In a fixed order: a country field of "WA" is read as the first.
+	for _, country := range []string{"us", "ca", "au", "gb"} {
+		for code, name := range regionStates[country] {
 			region := venueRegion{country: country, state: name}
 			if country == "gb" {
 				region.state = ""
@@ -314,10 +316,10 @@ func IdentifyVenue(name string, p VenuePlace) VenueIdentity {
 		state:    regionName(p.State),
 		country:  regionName(p.Country),
 		regions:  venueRegions(p),
-		words:    withoutArticle(roomWords(name, p)),
+		words:    expandWords(withoutArticle(roomWords(name, p)), venueNameAbbreviations),
 		spelling: nameKey(venueWords(name)),
 	}
-	v.key = nameKey(v.words)
+	v.key = nameKey(roomWords(name, p))
 	if v.key == "" {
 		// A name of symbols only ("!!!") is compared as written.
 		v.key = strings.ToLower(strings.TrimSpace(name))
@@ -343,7 +345,7 @@ func (v VenueIdentity) SameSpelling(o VenueIdentity) bool {
 // SamePlace reports whether two venues are in the same city. An unstated city is
 // never the same as another.
 func (v VenueIdentity) SamePlace(o VenueIdentity) bool {
-	return v.city != "" && v.city == o.city && v.SameRegion(o)
+	return v.SameCity(o) && v.SameRegion(o)
 }
 
 // SameRegion reports whether two venues can be in one state or country.
@@ -353,15 +355,33 @@ func (v VenueIdentity) SameRegion(o VenueIdentity) bool {
 	if v.state != "" && v.state == o.state && (v.country == "" || o.country == "") {
 		return true
 	}
+	// "GA" is Georgia and Gabon. Beside a place that states no region only the
+	// state is meant, and a state does not fit there.
+	if v.unplaced() && o.mayBeState() || o.unplaced() && v.mayBeState() {
+		return false
+	}
 	return anyPair(v.regions, o.regions, venueRegion.fits)
 }
 
+func (v VenueIdentity) unplaced() bool { return v.state == "" && v.country == "" }
+
+func (v VenueIdentity) mayBeState() bool {
+	return slices.ContainsFunc(v.regions, func(r venueRegion) bool { return r.state != "" })
+}
+
+// SameCity compares the names of the cities alone.
+func (v VenueIdentity) SameCity(o VenueIdentity) bool {
+	return v.city != "" && v.city == o.city
+}
+
 // InAnotherRegion reports whether two venues are known to be in different states
-// or countries. It is narrower than !SameRegion, which is also true when a
-// region is not recognised.
+// or countries. It is narrower than !SameRegion: a region that is not stated or
+// not recognised ("Mass.") is not known to be another one.
 func (v VenueIdentity) InAnotherRegion(o VenueIdentity) bool {
-	return !v.SameRegion(o) && !anyPair(v.regions, o.regions, func(a, b venueRegion) bool {
-		return a.state == b.state && (a.country == "" || b.country == "" || a.country == b.country)
+	return !anyPair(v.regions, o.regions, func(a, b venueRegion) bool {
+		sameState := a.state == "" || b.state == "" || a.state == b.state
+		sameCountry := a.country == "" || b.country == "" || a.country == b.country
+		return sameState && sameCountry
 	})
 }
 

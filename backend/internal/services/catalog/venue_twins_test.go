@@ -5,6 +5,7 @@ import (
 	"time"
 
 	apperrors "psychic-homily-backend/internal/errors"
+	adminm "psychic-homily-backend/internal/models/admin"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/utils"
@@ -99,10 +100,19 @@ func (suite *VenueServiceIntegrationTestSuite) TestAnExactNameInAnUnclearRegionI
 	milan := suite.storeVenue("Santeria Toscana 31", "Milan", "MI", "")
 	suite.Require().NoError(suite.db.Model(milan).Update("country", "Italy").Error)
 
+	boston := suite.storeVenue("Paradise Rock Club", "Boston", "MA", "")
+	toronto := suite.storeVenue("The Garrison", "Toronto", "ON", "")
+	unstated := suite.storeVenue("Mohawk", "Austin", "", "")
+	unknown := suite.storeVenue("Valley Bar", "Phoenix", "XX", "")
+
 	for _, tc := range []struct {
 		name, city, state string
 		want              uint
 	}{
+		{"Paradise Rock Club", "Boston", "Mass.", boston.ID},
+		{"The Garrison", "Toronto", "Canada", toronto.ID},
+		{"Mohawk", "Austin", "TX", unstated.ID},
+		{"Valley Bar", "Phoenix", "AZ", unknown.ID},
 		{"Muffathalle", "Munich", "Bavaria", munich.ID},
 		{"Santeria Toscana 31", "Milan", "MI", milan.ID},
 	} {
@@ -136,6 +146,20 @@ func (suite *VenueServiceIntegrationTestSuite) TestPossibleVenueTwins() {
 	suite.storeVenue("House of Blues", "Dallas", "TX", "")
 	suite.storeVenue("House of Blues", "Chicago", "IL", "")
 
+	fonda := suite.storeVenue("Fonda", "Hollywood", "CA", "6126 Hollywood Blvd")
+	fondaToo := suite.storeVenue("The Fonda Theatre", "Los Angeles", "CA", "6126 Hollywood Boulevard")
+	rialto := suite.storeVenue("Rialto Theater", "Tucson", "AZ", "")
+	rialtoRoom := suite.storeVenue("Rialto Theatre Main Room", "Tucson", "AZ", "")
+	garrison := suite.storeVenue("The Garrison", "Toronto", "ON", "")
+	garrisonToo := suite.storeVenue("Garrison", "Toronto", "Canada", "")
+
+	user := suite.createTestUser()
+	suite.createApprovedShow(twin.ID, user.ID)
+	source := &adminm.SourceConfig{EntityType: adminm.SourceEntityVenue, EntityID: twin.ID}
+	suite.Require().NoError(suite.db.Create(source).Error)
+	defer suite.db.Delete(source)
+	suite.Require().NoError(suite.db.Model(twin).Update("verified", true).Error)
+
 	pairs, err := suite.venueService.PossibleVenueTwins()
 
 	suite.Require().NoError(err)
@@ -149,12 +173,22 @@ func (suite *VenueServiceIntegrationTestSuite) TestPossibleVenueTwins() {
 	}
 	suite.Equal([]row{
 		{contracts.VenueTwinSameName, casbah.ID, twin.ID},
+		{contracts.VenueTwinSameName, garrison.ID, garrisonToo.ID}, // a region that is not clear
 		{contracts.VenueTwinSameAddress, oak.ID, lawn.ID},
 		{contracts.VenueTwinSimilarName, oak.ID, upstairs.ID},
+		{contracts.VenueTwinSimilarName, rialto.ID, rialtoRoom.ID},
 		{contracts.VenueTwinOtherCity, eye.ID, eyeToo.ID},
+		{contracts.VenueTwinAddressOtherCity, fonda.ID, fondaToo.ID},
 	}, got)
-	suite.Equal("2501 Kettner Blvd", pairs[0].First.Address)
-	suite.assertVenueCount(9)
+	// What decides which of the two is kept.
+	suite.Equal(contracts.PossibleTwinVenue{
+		ID: casbah.ID, Name: "The Casbah", City: "San Diego", State: "CA", Address: "2501 Kettner Blvd",
+	}, pairs[0].First)
+	suite.Equal(contracts.PossibleTwinVenue{
+		ID: twin.ID, Name: "Casbah", City: "San Diego", State: "CA", Address: "2501 Kettner Boulevard",
+		Verified: true, HasCalendarSource: true, ShowCount: 1,
+	}, pairs[0].Second)
+	suite.assertVenueCount(15)
 }
 
 func (suite *VenueServiceIntegrationTestSuite) TestPossibleVenueTwins_EmptyCatalogueIsAnEmptyList() {

@@ -26,7 +26,8 @@ func identifyVenue(v *catalogm.Venue) utils.VenueIdentity {
 // venues is unique on (LOWER(name), LOWER(city)) with no state, so a venue of
 // this very name in a same-named city elsewhere (Portland, ME and Portland, OR)
 // is refused with ErrVenueExists: it is not this room, and a second row cannot
-// be stored.
+// be stored. An exact name whose region cannot be compared with the stored one
+// is the stored venue.
 func findSameVenue(db *gorm.DB, name string, place utils.VenuePlace) (*catalogm.Venue, error) {
 	wanted := utils.IdentifyVenue(name, place)
 
@@ -56,8 +57,8 @@ func findSameVenue(db *gorm.DB, name string, place utils.VenuePlace) (*catalogm.
 		}
 	}
 	if otherSpelling == nil && len(exact) > 0 {
-		// Refusing is for a region known to be another one. A district beside a
-		// country is not, and the person who names the show cannot settle it.
+		// "Mass." beside MA is not known to be another region, and the person who
+		// names the show cannot settle it.
 		if !wanted.InAnotherRegion(identifyVenue(&exact[0])) {
 			return &exact[0], nil
 		}
@@ -123,13 +124,19 @@ func (s *VenueService) PossibleVenueTwins() ([]contracts.PossibleVenueTwins, err
 func twinReason(a, b *twinRow) string {
 	switch {
 	case a.id.SameName(b.id):
-		if a.id.SamePlace(b.id) {
+		// Two regions that cannot be compared are the pairs only a person can decide.
+		if a.id.SamePlace(b.id) || a.id.SameCity(b.id) && !a.id.InAnotherRegion(b.id) {
 			return contracts.VenueTwinSameName
 		}
 		if a.id.SameRegion(b.id) {
 			return contracts.VenueTwinOtherCity
 		}
 	case !a.id.SamePlace(b.id):
+		// Listed under a district and under its city. A street name alone, with
+		// no number, is found in many towns.
+		if a.address != "" && a.address == b.address && strings.ContainsAny(a.address, "0123456789") && a.id.SameRegion(b.id) {
+			return contracts.VenueTwinAddressOtherCity
+		}
 	case a.address != "" && a.address == b.address:
 		return contracts.VenueTwinSameAddress
 	case a.id.SimilarName(b.id):

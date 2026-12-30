@@ -313,7 +313,7 @@ Shows, festivals and venue entries find a stored venue by one rule: the same cit
 - A similar name is not a match either, because rooms of one building have similar names. The dry run prints it as `Possible twin`. If it is the same room, use the stored name and city in the file.
 - A festival's venue is looked for in the festival's `city` and `state`. Give a venue its own `city` and `state` when it is elsewhere. Without any city it is not linked.
 
-The API applies the same rule when a show or a venue is created, so a venue the search missed is still found. `ph venue twins` (admin only, `--json` for the raw pairs) lists the stored venues that may be one room: the same name spelled differently, an equal address, a similar name, or the same name in another city of the state. It changes nothing.
+The API applies the same rule when a show or a venue is created, so a venue the search missed is still found. `ph venue twins` (admin only, `--json` for the raw pairs) lists the stored venues that may be one room: the same name spelled differently, an equal address, a similar name, or the same name or address in another city of the state. It changes nothing.
 
 ### Fuzzy matching rules
 
