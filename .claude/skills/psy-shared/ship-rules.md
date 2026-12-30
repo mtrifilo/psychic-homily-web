@@ -135,15 +135,38 @@ PRs merge in batches (owner): several ready PRs go onto one temporary branch, th
 
 ### How a PR gets into a batch
 
-Either give the session that runs the batches each PR's number and reviewed head SHA, the order, and anything it must wait for; or run the script yourself:
+Mark it ready, and a job on this Mac merges it. Every 10 minutes the job takes all marked PRs whose checks pass, puts them in order and runs `scripts/merge-batch.sh` on them. From a checkout of current main:
+
+```bash
+scripts/merge-queue.sh ready 101 --head <sha>      # the head you reviewed; more: --after 99,100, --before 102, --alone
+scripts/merge-queue.sh not-ready 101 "<reason>"    # take the mark back
+scripts/merge-queue.sh status                      # what goes next, what waits and why, the stop switch, main
+```
+
+- **The mark belongs to that commit.** A push takes it away: review the new head, then mark it again. Mark a PR only when every condition above holds, since nobody looks at it after that.
+- The job sees by itself that a PR is stacked on another and which migration is older. Name anything else that must go in first with `--after`. `--alone` gives a PR a batch of its own. If `status` says that a PR shares commits with a later one and the later one is built on it, mark it with `--before <later>`.
+- **Whoever marks a PR stays responsible for it.** Look at `status` until it has merged, then do everything under "After the merge". The job tells no session before it merges.
+- **If a batch fails,** the job finds the PR at fault, merges the rest, takes that PR's mark away and writes the reason on it. Fix it and mark it again. A PR counts as at fault once it failed alone in two runs. If a second one does so before anything merged, the checks themselves may be broken: that one keeps its mark, is put aside and gets another try; `status` shows it.
+- **To stop the job** (a promote, a test on stage): `scripts/merge-queue.sh hold --by "<who>" --reason "<why>"`, and afterwards `resume --by "<who>"` with the same name. Put your ticket or release into `<who>`: a hold belongs to one session. If yours is refused, you are not covered: agree with the holder, or wait and set your own before you go on. Never leave a hold behind.
+- It takes no PR from a fork, and a bot's PR only once it is marked like any other.
+- If `status` says `job: not installed` or `job: FAILING`, marks are kept but nothing merges them: run the script yourself, and tell the owner about a job that fails. The job belongs on one Mac only, because its lock and its switch are files on that Mac.
+
+By hand, for a PR that repairs a red main, or while the job is not installed:
 
 ```bash
 scripts/merge-batch.sh --dry-run 101@<sha> 102@<sha>   # says which go in, changes nothing
 scripts/merge-batch.sh 101@<sha> 102@<sha>             # in the background: 2 to 15 minutes
-scripts/merge-batch.sh --fixes-main 103@<sha>          # main is red and this PR repairs it
+scripts/merge-batch.sh --fixes-main 103@<sha>          # main is red and this PR repairs it; exactly one PR
 ```
 
-`<sha>` is the head you reviewed (7 or more characters); a PR that has moved on since is left out. The script leaves out any PR that is not ready, says why, and goes on with the rest, so read its output to the end. It prints the batch PR's number and the merge commit; you need both afterwards. Exit 1: nothing merged. Fix the reason it gives and run it again. If checks failed on the combined code, read the failed job, leave out the PR at fault and send it back; after a second failure stop and report. Exit 2: origin stopped answering during the merge, so look whether the batch PR merged before you do anything else.
+It waits its turn behind the job, but does not look at the job's stop switch: check `status` first. `<sha>` is the head you reviewed (7 or more characters); a PR that has moved on since is left out. The script leaves out any PR that is not ready, says why, and goes on with the rest, so read its output to the end. Exit 1: nothing merged. Fix the reason it gives and run it again. If checks failed on the combined code, read the failed job, leave out the PR at fault and send it back; after a second failure stop and report. Exit 2: origin stopped answering during the merge, so look whether the batch PR merged before you do anything else.
+
+The script prints the batch PR's number and the merge commit, which you need to watch main afterwards. When the job merged your PR, look them up:
+
+```bash
+git fetch origin main
+git log --merges --ancestry-path --reverse --format='%H %s' "$(gh pr view 101 --json mergeCommit --jq .mergeCommit.oid)..origin/main" | grep -m1 batch/
+```
 
 Only if the script itself is broken, merge one PR by hand. Every condition above holds here too, and no batch may be running (`gh pr list --json number,headRefName --jq '.[]|select(.headRefName|startswith("batch/"))'` prints nothing, and the other sessions know): `gh pr update-branch <n>`; wait until `gh pr view <n> --json headRefOid` shows a new head, because until then the old head's green rows are listed; read its checks; then `gh pr merge <n> --merge --match-head-commit <the new head>`.
 
