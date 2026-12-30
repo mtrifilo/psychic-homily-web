@@ -3,15 +3,10 @@ import { isShowPast, type ShowTimingInput } from '@/lib/utils/showTiming'
 /**
  * When a show's share card stops being able to change.
  *
- * Its own module, NOT part of `lib/og/response`, and that is a size decision
- * rather than a taste one. `response.tsx` is imported by `sceneWeekOgCard`,
- * which is the body of both scene OG routes, and those are Edge Functions.
- * `lib/og/brand.ts` records that route family shipping at 0.977 MiB against a
- * hard 1 MiB cap, with a prior revision REJECTED AT DEPLOY at 1.067 MiB and
- * nothing in `next build` warning about it. Putting this in `response.tsx`
- * would pull the whole `showTiming -> formatters -> timeUtils` chain into two
- * bundles that can never call it, for about 2 KB minified out of roughly 36 KiB
- * of remaining headroom. Only the show card imports this.
+ * Its own module, NOT part of `lib/og/response`. `response.tsx` is imported by
+ * `sceneWeekOgCard`, the body of the scene OG routes, and putting this there
+ * would pull the whole `showTiming -> formatters -> timeUtils` chain into
+ * routes that can never call it. Only the show card imports this.
  */
 
 /**
@@ -35,11 +30,9 @@ const SETTLED_MARGIN_MS = 24 * 60 * 60 * 1000
 /**
  * Whether a show's card can never change again, and so may cache hard.
  *
- * Exported rather than inlined at the route so it can be tested at all: the
- * brand fonts are route assets that do not resolve under vitest, so every card
- * rendered there is `degraded` and takes the short window before this branch is
- * reached. A copy of the rule living in a test would pin the copy, not the
- * route, so this is the one definition both use.
+ * Exported rather than inlined at the route so the rule can be tested directly.
+ * A copy of it living in a test would pin the copy, not the route, so this is
+ * the one definition both use.
  *
  * Not behaviourally identical to the rule it replaced, which settled at START
  * + 24h in UTC. This settles at the end of the venue-local DAY + 24h: never

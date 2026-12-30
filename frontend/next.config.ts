@@ -171,6 +171,18 @@ const CANONICAL_LINK_HEADER_RULES = SELF_CANONICAL_ROUTES.map(({ source, path, m
   headers: [{ key: 'Link', value: `<https://psychichomily.com${path}>; rel="canonical"` }],
 }))
 
+/**
+ * The CSP `script-src` directive. Only the dev server (`NODE_ENV` exactly
+ * `development`) adds 'unsafe-eval': React's development build uses eval() to
+ * rebuild server call stacks and logs a console error when the policy refuses
+ * it. Every other environment, production included, gets the directive
+ * without it.
+ */
+function scriptSrcDirective(nodeEnv: string | undefined): string {
+  const devServerEval = nodeEnv === 'development' ? " 'unsafe-eval'" : ''
+  return `script-src 'self' 'unsafe-inline'${devServerEval} https://vercel.live https://va.vercel-scripts.com https://us-assets.i.posthog.com`
+}
+
 // `htmlLimitedBots` stays unset; next.config.canonical-link.test.ts says why.
 const nextConfig: NextConfig = {
   // Cache Components is Next 16's successor to `experimental.ppr` and
@@ -213,15 +225,38 @@ const nextConfig: NextConfig = {
   //     conflate (PSY-1621 / PSY-1644 / PSY-1652).
   //
   //   • A deploy does NOT refresh entity pages. The Data Cache survives a
-  //     rebuild via `.next/cache/fetch-cache` (measured PSY-1650). Only
+  //     rebuild via `.next/cache/fetch-cache` (measured PSY-1650), except
+  //     across a Next upgrade that changes its key prefix (`MAIN_KEY_PREFIX`
+  //     in incremental-cache), which starts it empty. Otherwise only
   //     the timer or an on-demand `revalidatePath` busts it (see
   //     `lib/proxy-revalidation.ts`, which works with no `cacheTag`).
   cacheComponents: true,
+  // Links prefetch as they did before this option existed. It is one of a set:
+  // the four router switches under `experimental` below change prefetching and
+  // the browser's router cache too, and default to on. Adopting any of them is
+  // a separate, measured change. The next Next major removes this option and
+  // turns the feature on.
+  partialPrefetching: false,
+  // The thread that draws a flyer card is started from disk, not bundled, so
+  // file tracing does not see it (`lib/og/drawCard.ts`).
+  outputFileTracingIncludes: {
+    '/shows/*/opengraph-image*': ['./lib/og/drawCard.worker.mjs'],
+  },
+  // `next dev` writes and restores managed blocks in AGENTS.md unless both
+  // switches are off; the project keeps its agent instructions elsewhere.
+  agentRules: false,
   experimental: {
     // Renders `app/global-not-found.tsx` for a URL that matches no route. The
     // root layout cannot: its session read leaves the prerendered 404 a
     // partial shell, and Vercel serves that file without completing it.
     globalNotFound: true,
+    agentUpgrade: false,
+    // See `partialPrefetching`. `cachedNavigations` has to be set explicitly:
+    // `cacheComponents` turns it on, silently, whenever it is left unset.
+    cachedNavigations: false,
+    optimisticRouting: false,
+    prefetchInlining: false,
+    varyParams: false,
     // Optimize barrel imports for common libraries
     // Only list packages that are actually installed
     optimizePackageImports: [
@@ -441,7 +476,7 @@ const nextConfig: NextConfig = {
             key: 'Content-Security-Policy',
             value: [
               "default-src 'self'",
-              "script-src 'self' 'unsafe-inline' https://vercel.live https://va.vercel-scripts.com https://us-assets.i.posthog.com",
+              scriptSrcDirective(process.env.NODE_ENV),
               "style-src 'self' 'unsafe-inline'",
               // img-src permits any HTTPS source so release cover art, station
               // logos, venue photos, and other user-contributed URLs render

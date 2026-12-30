@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { deflateSync } from 'node:zlib'
 
 import { PAD_X, PLATE_BOX_WIDTH } from '@/features/shows/showOgLayout'
+import { drawCard } from '@/lib/og/drawCard'
 import { countPixelsNear, isPng, rightmostContentColumn } from '@/lib/og/test-helpers'
 
 /**
@@ -24,7 +25,13 @@ vi.mock('@sentry/nextjs', () => ({
   captureMessage: vi.fn(),
 }))
 
+vi.mock('@/lib/og/drawCard', async importOriginal => {
+  const real = await importOriginal<typeof import('@/lib/og/drawCard')>()
+  return { ...real, drawCard: vi.fn(real.drawCard) }
+})
+
 const BASE_SHOW = {
+  id: 1,
   title: 'Militarie Gun at Sleeping Village',
   event_date: '2026-09-30T02:00:00Z',
   is_sold_out: false,
@@ -88,12 +95,18 @@ function crc32(buf: Buffer): number {
   return ~c >>> 0
 }
 
-/** Serves the show JSON on the API host and `flyer` on anything else. */
+/**
+ * Serves the show JSON on the API host and `flyer` on anything else, except
+ * `data:` URLs: `next/og` loads Satori's layout wasm through the global `fetch`
+ * from one, and answering it with the flyer would hand the wasm compiler a PNG.
+ */
 function stubBackend(show: object, flyer?: Uint8Array | { status: number }) {
+  const realFetch = globalThis.fetch
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: string | URL | Request) => {
+    vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input)
+      if (url.startsWith('data:')) return realFetch(input as RequestInfo, init)
       if (url.includes('/shows/')) {
         return new Response(JSON.stringify(show), {
           status: 200,
@@ -305,9 +318,8 @@ describe('the show OG route', () => {
 
 /**
  * Asserted RELATIVE to a flyer-less render rather than against literal seconds:
- * the brand fonts are route assets that do not resolve under vitest, so every
- * card here is `degraded` and already on the short window. The invariant these
- * protect is the classification, not the number.
+ * the windows belong to `settled.ts` and `response.tsx`, which test them. The
+ * invariant these protect is the classification, not the number.
  */
 describe('how long a card may be cached', () => {
   const flyerShow = { ...BASE_SHOW, image_url: 'https://cdn.example.com/flyer.png' }
@@ -328,6 +340,29 @@ describe('how long a card may be cached', () => {
     const { res: rejected } = await render(httpFlyer)
     const { res: plain } = await render(BASE_SHOW)
     expect(ttl(rejected)).toBe(ttl(plain))
+  }, 30000)
+
+  // The text card stands in for a while: long enough that one slow file is not
+  // drawn again on every request, short enough that a good flyer comes back.
+  it.each([
+    [{ status: 'slow', retryInSeconds: 240 }, 's-maxage=240'],
+    [{ status: 'busy' }, 's-maxage=60'],
+  ] as const)('serves the text card for %o, with %s', async (outcome, window) => {
+    const { bytes: textOnly } = await render(BASE_SHOW)
+    vi.mocked(drawCard).mockResolvedValueOnce(outcome)
+    const { res, bytes } = await render(flyerShow, png(200, 300))
+    expect(res.status).toBe(200)
+    expect(bytes).toEqual(textOnly)
+    expect(ttl(res)).toContain(window)
+  }, 30000)
+
+  // Anyone can put another show's image address on a show of their own.
+  it('remembers a slow card by its show, not by the image alone', async () => {
+    vi.mocked(drawCard).mockClear()
+    await render(flyerShow, png(200, 300))
+    await render({ ...flyerShow, id: 2 }, png(200, 300))
+    const keys = vi.mocked(drawCard).mock.calls.map(call => call[2])
+    expect(new Set(keys).size).toBe(2)
   }, 30000)
 
   it('caches a rendered flyer exactly like a flyer-less show', async () => {

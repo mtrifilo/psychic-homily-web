@@ -10,8 +10,8 @@
  * the other.
  *
  * TEST-ONLY, and it must stay that way: nothing here may be imported by a route.
- * These functions are cheap, but the OG routes are edge functions at ~96% of
- * Vercel's 1 MB limit, and an accidental import would be paid for at deploy.
+ * These functions are cheap, but they are test scaffolding, and a route that
+ * imported one would ship it.
  * The filename is the guard — `*.test.{ts,tsx}` is what vitest collects, so this
  * is a plain module that only tests reference.
  *

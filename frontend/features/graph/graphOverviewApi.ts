@@ -2,10 +2,9 @@
  * Reading the nightly overview snapshot from the SERVER — the share surface's
  * fetch, and nothing else.
  *
- * A leaf module by design: the share card renders on the edge runtime, which
- * already sits at ~96.5% of Vercel's 1 MB per-function limit, so this must not
- * reach into anything that drags a page view, React Query or the app's `lib/api`
- * client into that bundle. See `pattern_og_edge_size_and_font_hermeticity`.
+ * A leaf module by design: the share card imports it, so this must not reach
+ * into anything that drags a page view, React Query or the app's `lib/api`
+ * client into that card's bundle.
  *
  * Separate from `hooks/useGraphOverview` on purpose. That hook is the CLIENT's
  * read: it needs a query key, a stale time and a retry policy. This is one

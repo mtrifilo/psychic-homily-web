@@ -44,8 +44,7 @@ export async function readJsonWithinDataCacheBudget<T>(
   // UTF-16 code unit, making `length * 3` a safe upper bound that costs a
   // property read. `Buffer.byteLength` over `TextEncoder` for the real
   // measurement — same number, without allocating a copy of the body. Every
-  // call site is Node runtime (the only `runtime = 'edge'` routes are the OG
-  // images, which do not import this module).
+  // call site is Node runtime: Cache Components refuses a `runtime` export.
   //
   // Content-Length is NOT usable here: the API gzips compressible bodies, so
   // the header carries the compressed transfer size, several-fold under the

@@ -5,7 +5,9 @@
  * 16.1.4 with `cacheComponents: true`. Do not reason about it from the Next
  * docs; three confident readings were wrong before this was measured, and the
  * first two measurements were themselves wrong because they only tested ONE of
- * the two cases below. Re-measure BOTH after any Next upgrade.
+ * the two cases below. Re-measure BOTH after any Next upgrade. Last re-measured
+ * on Next 16.5.3: row 1 of the table below in full, and what row 2's build
+ * prerenders. Both unchanged.
  *
  * With `generateSitemaps()` (PSY-1622) the route shards by family, and three
  * families are sharded further still: `shows`, `artists` and `releases` are
@@ -99,10 +101,13 @@
  * of the Next document). Hourly revalidate still works when the feed is
  * healthy (stage probe: held inside the 1h window, appeared after ≥1h).
  *
- * DO NOT try to bound that expire. It cannot be done from the cache layer —
- * disproven on BOTH runtimes (PSY-1652, which shipped no code; PR #1759 was
- * closed unmerged). `"use cache"` + `cacheLife` moves the manifest number and
- * bounds nothing:
+ * DO NOT shorten that expire. On Next 16.1.4 it bounded nothing on either
+ * runtime (PSY-1652, which shipped no code; PR #1759 was closed unmerged). On
+ * 16.5.3 `next start` enforces it: an entry past `expire` is no longer served
+ * stale, the request waits for a fresh render, and a dead backend turns that
+ * into a 500, the outcome this route exists to avoid. That is read from
+ * `incremental-cache/index.js` (`expireAfter`), not measured. Vercel has not
+ * been probed since. Measured on 16.1.4 with `"use cache"` + `cacheLife`:
  *
  *   build   ● 1h 1y / initialExpireSeconds 31536000  →  ● 1h 1d / 86400
  *   runtime `next start`, expire 960: served the stale body at 1043s — 83s PAST
@@ -118,15 +123,16 @@
  *           measured serving shards via the same Prerender path and emit
  *           identical build artifacts, but that is inference, not measurement.
  *
- * Consequence: there is NO upper bound on how long a stale sitemap serves while
- * revalidation keeps failing. That is a deliberate, ACCEPTED posture rather
+ * Consequence: with the one-year expire there is no practical upper bound on
+ * how long a stale sitemap serves while revalidation keeps failing. That is a
+ * deliberate, ACCEPTED posture rather
  * than an open defect — stale wins over a 500, because repeated 5xx is what
  * makes Search Console mark a sitemap "Couldn't fetch" whereas a stale
  * document keeps the known URLs discoverable. PSY-1629's
  * freshness monitor is not a compensating control — it is the only one. If a
  * bound is ever wanted it has to be something this route owns: an age check
  * against a feed timestamp, or on-demand revalidation driven by a health
- * signal. Not a cache-layer knob; that was tried and disproven above.
+ * signal. Not a cache-layer knob, for the reasons above.
  *
  * Fail-closed is unchanged and orthogonal: `fetchShard` still throws on
  * a bad answer, so a WRONG document is never published. Fail-closed governs

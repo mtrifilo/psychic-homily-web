@@ -36,9 +36,9 @@ function daySpec(slug: string) {
     // the last day this route serves names a week the week route refuses, and
     // bounding here would 404 the day rather than drop the link. `date` is
     // unbounded for a different reason: the day route already applies the bound
-    // to the SEGMENT it serves, and this module is reached from the
-    // edge-runtime share card, where importing the bounded rule from `sceneDay`
-    // pulls the formatting stack in behind it.
+    // to the SEGMENT it serves, and this module is reached from the share
+    // card, where importing the bounded rule from `sceneDay` pulls the
+    // formatting stack in behind it.
     identityFields: [
       ['date', isCalendarDate],
       ['city', anyName],

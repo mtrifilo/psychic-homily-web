@@ -88,10 +88,13 @@ import {
   shardFamily,
   shardRoutePath,
 } from '@/app/sitemap-shards'
+import { prerenderedFiles } from '@/lib/prerendered-file'
 
-/** The build artifact holding shard `id`'s rendered XML, relative to `.next`. */
-export function shardBodyPath(id: string): string {
-  return `server/app/sitemap/${id}.xml.body`
+/** The places shard `id`'s rendered XML may be, relative to `.next`. */
+export function shardBodyPaths(id: string): string[] {
+  return prerenderedFiles(shardRoutePath(id), 'APP_ROUTE', '/sitemap/[__metadata_id__]/route').map(
+    file => `${file}.body`
+  )
 }
 
 /** The slice of `prerender-manifest.json` this check reads. */
@@ -141,10 +144,11 @@ export function findShardsWithoutFallback(
       })
       continue
     }
-    if (!hasBody(shardBodyPath(id))) {
+    const bodyPaths = shardBodyPaths(id)
+    if (!bodyPaths.some(hasBody)) {
       failures.push({
         route,
-        reason: `no rendered body at .next/${shardBodyPath(id)}`,
+        reason: `no rendered body in .next at ${bodyPaths.join(' or ')}`,
       })
     }
   }

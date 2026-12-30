@@ -22,10 +22,11 @@
  * The policy, the measurements behind it, and why existence is the whole
  * assertion live in ./check.ts. This file is only the I/O.
  */
-import { readFileSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ALL_SHARD_IDS } from '@/app/sitemap-shards'
 import { API_BASE_URL } from '@/lib/api-base'
+import { hasContent } from '@/lib/prerendered-file'
 import { serverReadHeaders } from '@/lib/ssr/serverReadHeaders'
 import {
   findShardsWithoutFallback,
@@ -57,11 +58,6 @@ function readManifest(): PrerenderManifestLike {
     fail(`Sitemap prerender check could not read ${MANIFEST_PATH}.\n${hint}`)
   }
 }
-
-// An empty file is a rendered-but-empty document, which is not a usable
-// fallback, so size is part of "has a body" rather than a separate check.
-const hasBody = (bodyPath: string): boolean =>
-  (statSync(join(BUILD_DIR, bodyPath), { throwIfNoEntry: false })?.size ?? 0) > 0
 
 /**
  * How long the gate will wait for the backend to explain a missing shard.
@@ -108,7 +104,7 @@ async function probeFamily(shardId: string): Promise<FamilyVerdict> {
 }
 
 const manifest = readManifest()
-const failures = findShardsWithoutFallback(manifest, hasBody)
+const failures = findShardsWithoutFallback(manifest, file => hasContent(BUILD_DIR, file))
 
 const { blocking, pending } = await partitionShardFailures(failures, probeFamily)
 
