@@ -112,8 +112,11 @@ export function SettingsPanel() {
   const deleteButtonRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (!reopenAsked) return
-    // Taking the record removes it, and React may run an effect twice.
+    // Taking the record removes it, so it cannot happen during render, and
+    // React may run an effect twice. Set at once: a later update would show the
+    // first step for a moment.
     const account = takeDeleteAccountReturn()
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (account !== null) setReturningAccount(account)
     dangerZoneRef.current?.scrollIntoView({ block: 'start' })
   }, [reopenAsked])
