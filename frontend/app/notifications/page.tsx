@@ -52,6 +52,9 @@ import { InlineErrorBanner } from '@/components/shared/InlineErrorBanner'
 
 type InboxView = 'unread' | 'all'
 
+/** Reads one press of [Load more] makes when mark-reads keep dropping them. */
+const LOAD_MORE_ATTEMPTS = 3
+
 // `overflow-clip`, not `overflow-hidden`: both clip the rows to the rounded
 // corners, but `hidden` makes the card a scroll container, and scrolling the
 // arrival row into view then spends its scroll margin inside the card and
@@ -78,9 +81,9 @@ export default function NotificationInboxPage() {
     isLoadingError,
     error,
     refetch,
+    isFetching,
     hasNextPage,
     fetchNextPage,
-    isFetchingNextPage,
     isFetchNextPageError,
   } = useNotificationInbox()
   const markRead = useMarkNotificationsRead()
@@ -155,17 +158,30 @@ export default function NotificationInboxPage() {
   const lastListRef = useRef<HTMLDivElement>(null)
   const loadMoreRef = useRef<HTMLDivElement>(null)
   const rowsBeforeLoad = useRef<{ loaded: number; inLastList: number } | null>(null)
+  const [isLoadingMore, setIsLoadingMore] = useState(false)
+  // A mark-read reads the loaded pages again, and the log runs one read at a
+  // time: a load started over that read would drop it and leave read rows
+  // shown as unread, and a mark-read drops a load that is running. So a load
+  // lets the read finish first, and one that was dropped is asked for again.
   const loadMore = async () => {
-    if (isFetchingNextPage) return
+    if (isLoadingMore) return
+    setIsLoadingMore(true)
     const loaded = entries.length
-    rowsBeforeLoad.current = {
-      loaded,
-      inLastList: lastListRef.current?.querySelector('ul')?.children.length ?? 0,
+    let readRunning = isFetching
+    for (let attempt = 0; attempt < LOAD_MORE_ATTEMPTS; attempt++) {
+      if (readRunning) await refetch({ cancelRefetch: false })
+      rowsBeforeLoad.current = {
+        loaded,
+        inLastList: lastListRef.current?.querySelector('ul')?.children.length ?? 0,
+      }
+      const result = await fetchNextPage()
+      if ((result.data?.notifications.length ?? 0) > loaded) break
+      // Rows the poll brings later are not the ones asked for here.
+      rowsBeforeLoad.current = null
+      if (result.isError || !result.hasNextPage) break
+      readRunning = true
     }
-    const result = await fetchNextPage()
-    // Failed, or dropped by a mark-read: rows the poll brings later are not
-    // the ones asked for here.
-    if ((result.data?.notifications.length ?? 0) <= loaded) rowsBeforeLoad.current = null
+    setIsLoadingMore(false)
   }
   // A keyboard reader goes on at the first new row above the control, which
   // has moved below all of them or is gone. In the unread view the new rows
@@ -339,18 +355,18 @@ export default function NotificationInboxPage() {
           className="mt-2 flex min-h-11 flex-wrap items-center gap-x-3 sm:mt-2.5 sm:min-h-0"
         >
           <BracketLink
-            label={isFetchingNextPage ? 'Loading…' : 'Load more'}
+            label={isLoadingMore ? 'Loading…' : 'Load more'}
             // Stays focusable through its own load, so a keyboard reader's
             // place survives the wait and a failure.
-            aria-disabled={isFetchingNextPage || undefined}
+            aria-disabled={isLoadingMore || undefined}
             onClick={loadMore}
             className={cn(
               'min-h-11 items-center sm:min-h-0',
-              isFetchingNextPage && 'opacity-50'
+              isLoadingMore && 'opacity-50'
             )}
           />
           <span role="status" className="font-data text-xs text-destructive">
-            {isFetchNextPageError && !isFetchingNextPage
+            {isFetchNextPageError && !isLoadingMore
               ? "Couldn't load more. Try again."
               : null}
           </span>

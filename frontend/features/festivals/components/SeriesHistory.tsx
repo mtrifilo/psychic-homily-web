@@ -52,10 +52,14 @@ function StatedLevels({ returning }: { returning: ReturningArtist }) {
 function ReturningArtists({ artists }: { artists: ReturningArtist[] }) {
   const [showAll, setShowAll] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
-  // Only the button sets `showAll`, and it is gone once the rows are here, so
-  // a keyboard reader goes on at the first new one.
+  // The button is gone once the rows are here, so a keyboard reader goes on at
+  // the first new one. Once per press: the router keeps a left page mounted, and
+  // its effects run again on return with `showAll` still set.
+  const justOpened = useRef(false)
   useLayoutEffect(() => {
-    if (showAll) focusListRow(listRef.current, RETURNING_SUMMARY_COUNT)
+    if (!justOpened.current) return
+    justOpened.current = false
+    focusListRow(listRef.current, RETURNING_SUMMARY_COUNT)
   }, [showAll])
 
   const shown = showAll ? artists : artists.slice(0, RETURNING_SUMMARY_COUNT)
@@ -81,7 +85,10 @@ function ReturningArtists({ artists }: { artists: ReturningArtist[] }) {
       {shown.length < artists.length && (
         <button
           type="button"
-          onClick={() => setShowAll(true)}
+          onClick={() => {
+            justOpened.current = true
+            setShowAll(true)
+          }}
           className={cn('mt-2 sm:mt-2.5', PHONE_TAP_TARGET_CLASS, SHOW_ALL_LINK_CLASS)}
         >
           Show all {pluralize(artists.length, 'artist', 'artists')} →

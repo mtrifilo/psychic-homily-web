@@ -104,7 +104,7 @@ export default function NewReleaseRadarPage() {
               </tbody>
             </DenseTable>
 
-            <div className="flex items-baseline gap-2 mt-2">
+            <div className="flex items-center gap-2 mt-2 sm:items-baseline">
               {canLoadMore && (
                 <BracketLink
                   label={isFetching ? 'Loading…' : 'More releases'}
@@ -112,6 +112,7 @@ export default function NewReleaseRadarPage() {
                     setLimit(l => Math.min(l + LOAD_MORE_STEP, MAX_LIMIT))
                   }
                   disabled={isFetching}
+                  className="min-h-11 items-center sm:min-h-0"
                 />
               )}
               <span className="font-data text-xs text-muted-foreground">

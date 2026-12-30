@@ -165,4 +165,54 @@ describe('/notifications [Load more]', () => {
     expect(listedRow(1)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '[mark read]' })).not.toBeInTheDocument()
   })
+
+  /** Holds back log reads that `hold` picks, until `release()`. */
+  function holdReads(hold: (offset: number) => boolean) {
+    const waiting: Array<() => void> = []
+    let open = false
+    mockApiRequest.mockImplementation((url: string, init?: { body?: string }) => {
+      const offset = Number(new URL(url, 'http://x').searchParams.get('offset'))
+      if (open || url.includes('mark-read') || !hold(offset)) return serve(url, init)
+      return new Promise((resolve, reject) =>
+        waiting.push(() => serve(url, init).then(resolve, reject))
+      )
+    })
+    return {
+      waiting,
+      release: () =>
+        act(async () => {
+          open = true
+          waiting.forEach(answer => answer())
+        }),
+    }
+  }
+
+  it('still brings the rows when a mark-read drops the load', async () => {
+    fillInbox(60, id => id === 55)
+    await openInbox()
+    const reads = holdReads(offset => offset === 50)
+    await userEvent.click(loadMoreButton()!)
+    await waitFor(() => expect(reads.waiting).toHaveLength(1))
+
+    await userEvent.click(within(listedRow(55)!).getByRole('button', { name: '[mark read]' }))
+    await waitFor(() => expect(screen.queryByText('1 unread')).not.toBeInTheDocument())
+    await reads.release()
+
+    await waitFor(() => expect(listedRow(1)).toBeInTheDocument())
+  })
+
+  it('lets the read after a mark-read finish before it loads', async () => {
+    fillInbox(60, id => id === 55)
+    await openInbox()
+    const reads = holdReads(offset => offset === 0)
+    await userEvent.click(within(listedRow(55)!).getByRole('button', { name: '[mark read]' }))
+    await waitFor(() => expect(reads.waiting).toHaveLength(1))
+
+    await userEvent.click(loadMoreButton()!)
+    expect(screen.getByRole('button', { name: 'Loading…' })).toBeInTheDocument()
+    await reads.release()
+
+    await waitFor(() => expect(listedRow(1)).toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: '[mark read]' })).not.toBeInTheDocument()
+  })
 })
