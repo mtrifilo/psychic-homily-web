@@ -98,12 +98,14 @@ afterEach(() => {
   process.stderr.write = realWrite;
 });
 
-test("a name that carries its city is searched for without it as well, unless it is stored as stated", async () => {
+test("a name with its city or a leading The is searched for without them as well, unless it is stored as stated", async () => {
   await findVenue(new APIClient(ENV), { name: "AM/FM Dallas", city: "Dallas", state: "TX" });
   await findVenue(new APIClient(ENV), { name: "AM/FM", city: "Dallas", state: "TX" });
   catalogue = [stored({ name: "Tulips Fort Worth", city: "Fort Worth", state: "TX" })];
   await findVenue(new APIClient(ENV), { name: "Tulips Fort Worth", city: "Fort Worth", state: "TX" });
-  expect(searched).toEqual(["AM/FM Dallas", "am fm", "AM/FM", "Tulips Fort Worth"]);
+  catalogue = [];
+  await findVenue(new APIClient(ENV), { name: "The Echo", city: "Los Angeles", state: "CA" });
+  expect(searched).toEqual(["AM/FM Dallas", "am fm", "AM/FM", "Tulips Fort Worth", "The Echo", "echo"]);
 });
 
 /** What each path does with a venue: the stored id it uses, or null when it takes the venue for a new one. */
@@ -171,4 +173,15 @@ describe("a festival's venue", () => {
     expect(result.venueResults?.map((v) => v.action)).toEqual(["not_found"]);
     expect(stderr).toContain("neither it nor the festival states a city");
   });
+});
+
+test("a festival's dry run names every venue it will not link", async () => {
+  catalogue = [stored({ name: "Southgate House", city: "Newport", state: "KY" })];
+  const festival = {
+    name: "River Fest", series_slug: "river-fest", edition_year: 2027, start_date: "2027-07-01", end_date: "2027-07-02",
+    city: "Cincinnati", state: "OH", venues: [{ name: "Southgate House" }],
+  };
+  await submitFestivals([festival], ENV, false);
+  expect(stderr).toContain('"Southgate House" will not be linked: none of that name is stored in Cincinnati, OH');
+  expect(writes).toEqual([]);
 });

@@ -98,9 +98,20 @@ const REGION_CODES = new Map<string, string>([
 const STATE_CODES = new Set(STATE_ENTRIES.map(([code]) => code));
 const COUNTRY_CODES = new Set(Object.keys(COUNTRY_NAMES));
 
+/** The words of a region, with the dots of "D.C." taken out. */
+const regionWords = (region: unknown): string[] => words(typeof region === "string" ? region.replaceAll(".", "") : region);
+
 function regionKey(place: VenuePlace): string {
-  const region = words(place.state).join(" ") || words(place.country).join(" ");
+  const region = regionWords(place.state).join(" ") || regionWords(place.country).join(" ");
   return REGION_CODES.get(region) ?? region;
+}
+
+/** The ways a venue's name may write its state: as the row does, as the code, and as each name of it. */
+function stateSpellings(place: VenuePlace): string[][] {
+  if (words(place.state).length === 0) return [];
+  const code = regionKey({ state: place.state });
+  const names = [...REGION_CODES].filter(([, c]) => c === code).map(([name]) => name);
+  return [words(place.state), ...[code, ...names].map((s) => s.split(" "))];
 }
 
 /**
@@ -134,14 +145,23 @@ function roomWords(name: string, place: VenuePlace): string[] {
   const all = words(name);
   const city = placeKey(place.city).split(" ").filter(Boolean);
   if (city.length === 0) return all;
-  const state = words(place.state).map(placeWord);
-  return withoutTail(all, [...city, ...state]) ?? withoutTail(all, city) ?? all;
+  for (const state of [...stateSpellings(place), []]) {
+    const head = withoutTail(all, [...city, ...state.map(placeWord)]);
+    if (head) return head;
+  }
+  return all;
 }
 
-/** Spacing is left out of the key, so "HiFi Annex" and "Hi-Fi Annex" agree. */
+const withoutArticle = (name: string[]): string[] => (name.length > 1 && name[0] === "the" ? name.slice(1) : name);
+
+/**
+ * Spacing is left out of the key, so "HiFi Annex" and "Hi-Fi Annex" agree. "St"
+ * is "Saint" at the start of a name (St. Vitus) and "Street" after it (7th St Entry).
+ */
 function nameKey(name: string[]): string {
-  const rest = name.length > 1 && name[0] === "the" ? name.slice(1) : name;
-  return rest.map((w) => NAME_ABBREVIATIONS.get(w) ?? w).join("");
+  return withoutArticle(name)
+    .map((w, i) => (i === 0 && w === "st" ? "saint" : (NAME_ABBREVIATIONS.get(w) ?? w)))
+    .join("");
 }
 
 /** The name a venue is compared by: equal keys in the same place are the same room. */
@@ -195,17 +215,18 @@ export function matchVenue<T extends EntitySearchResult>(wanted: WantedVenue, st
 /** One line per possible venue, for a preview that is about to call the venue new. */
 export function possibleVenueNotes(possible: PossibleVenue<EntitySearchResult>[]): string[] {
   return possible.map(
-    ({ venue, why }) => printable(`"${venue.name}" (ID ${venue.id}) ${why}; if it is the same room, use that name and city`),
+    ({ venue, why }) => printable(`"${venue.name}" (ID ${venue.id}) ${why}; if it is the same room, use that name, city and state`),
   );
 }
 
 /**
  * Finds the stored venue a batch entry is. The search ranks by the whole name,
- * so a name that carries its city is searched for without it as well. Throws a
+ * so one with a leading "The" or its city at the end is searched for without them
+ * as well. Throws a
  * LookupError when a search fails: nothing is then known about the venue.
  */
 export async function findVenue(client: APIClient, wanted: WantedVenue): Promise<VenueMatch<EntitySearchResult>> {
-  const short = roomWords(wanted.name, wanted).join(" ");
+  const short = withoutArticle(roomWords(wanted.name, wanted)).join(" ");
   return lookup(`venue "${wanted.name}"`, async () => {
     const found = await searchVenuesByName(client, wanted.name);
     const match = matchVenue(wanted, found);

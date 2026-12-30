@@ -297,11 +297,16 @@ function venueOf(festival: FestivalInput, venue: FestivalVenueInput): WantedVenu
   return { name, city: festival.city, state: festival.state, country: festival.country };
 }
 
-/** Says, before anything is written, why a venue with likely matches or no city will not be linked. */
+/** Says, before anything is written, that a venue will not be linked and what to state instead. */
 function warnUnlinkedVenue(venue: WantedVenue, { venue: stored, possible }: VenueMatch<EntitySearchResult>): void {
   if (stored) return;
-  if (!venue.city) display.warn(`  Venue "${venue.name}" cannot be linked: neither it nor the festival states a city`);
-  for (const note of possibleVenueNotes(possible)) display.warn(`  Venue "${venue.name}" is not linked. Possible twin: ${note}`);
+  const place = [venue.city, venue.state || venue.country].filter(Boolean).join(", ");
+  display.warn(
+    place && venue.city
+      ? `  Venue "${venue.name}" will not be linked: none of that name is stored in ${place}. If it is elsewhere, state its own city and state`
+      : `  Venue "${venue.name}" will not be linked: neither it nor the festival states a city`,
+  );
+  for (const note of possibleVenueNotes(possible)) display.warn(`  Possible twin: ${note}`);
 }
 
 /** The best catalogue match for a name, or null when there is none. */
