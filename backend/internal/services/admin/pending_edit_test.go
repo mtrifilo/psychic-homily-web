@@ -16,6 +16,7 @@ import (
 	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/testutil"
 )
 
@@ -401,7 +402,7 @@ func (s *PendingEditServiceIntegrationTestSuite) insertCorruptPendingEdit(entity
 	edit := &adminm.PendingEntityEdit{
 		EntityType:   entityType,
 		EntityID:     entityID,
-		SubmittedBy:  userID,
+		SubmittedBy:  &userID,
 		FieldChanges: &msg,
 		Summary:      summary,
 		Status:       adminm.PendingEditStatusPending,
@@ -445,7 +446,7 @@ func (s *PendingEditServiceIntegrationTestSuite) TestCreatePendingEdit_ArtistSuc
 	s.Require().NotNil(resp)
 	s.Equal("artist", resp.EntityType)
 	s.Equal(artist.ID, resp.EntityID)
-	s.Equal(user.ID, resp.SubmittedBy)
+	s.Equal(&user.ID, resp.SubmittedBy)
 	s.Equal(adminm.PendingEditStatusPending, resp.Status)
 	s.Equal("Fix artist name", resp.Summary)
 	s.Len(resp.FieldChanges, 1)
@@ -1059,6 +1060,42 @@ func (s *PendingEditServiceIntegrationTestSuite) TestGetUserPendingEdits_Success
 	s.Len(edits, 2)
 }
 
+// The submitter is not an admin: the reviewer is named by the public rule, and
+// the id goes when the reviewer closes their account. The admin read keeps both.
+func (s *PendingEditServiceIntegrationTestSuite) TestGetUserPendingEdits_ReviewerIsPublicIdentityOnly() {
+	submitter, reviewer := s.createTestUser(), s.createTestUser()
+	s.Require().NoError(s.db.Model(reviewer).Updates(map[string]any{
+		"email": "secret-localpart@example.com", "username": nil, "display_name": nil, "first_name": nil, "last_name": nil,
+	}).Error)
+	created, err := s.svc.CreatePendingEdit(&contracts.CreatePendingEditRequest{
+		EntityType: "artist", EntityID: s.createTestArtist("Reviewed Artist").ID, UserID: submitter.ID,
+		Changes: makeChanges("name", "Reviewed Artist", "R"), Summary: "s",
+	})
+	s.Require().NoError(err)
+	_, err = s.svc.RejectPendingEdit(created.ID, reviewer.ID, "no")
+	s.Require().NoError(err)
+	mine := func() contracts.PendingEditResponse {
+		edits, _, err := s.svc.GetUserPendingEdits(submitter.ID, 10, 0)
+		s.Require().NoError(err)
+		s.Require().Len(edits, 1)
+		return edits[0]
+	}
+
+	open := mine()
+	s.Equal(&reviewer.ID, open.ReviewedBy)
+	s.Equal("Anonymous", open.ReviewerName)
+
+	testutil.SoftDeleteAccount(s.T(), s.db, reviewer.ID)
+	closed := mine()
+	s.Nil(closed.ReviewedBy)
+	s.Nil(closed.ReviewerUsername)
+	s.Equal(shared.DeletedUserName, closed.ReviewerName)
+
+	admin, err := s.svc.GetPendingEdit(created.ID)
+	s.Require().NoError(err)
+	s.Equal(&reviewer.ID, admin.ReviewedBy)
+}
+
 func (s *PendingEditServiceIntegrationTestSuite) TestGetUserPendingEdits_Pagination() {
 	user := s.createTestUser()
 	for i := 0; i < 5; i++ {
@@ -1103,14 +1140,14 @@ func (s *PendingEditServiceIntegrationTestSuite) TestGetUserPendingEdits_OnlyOwn
 	s.NoError(err)
 	s.Equal(int64(1), aliceTotal)
 	s.Len(aliceEdits, 1)
-	s.Equal(alice.ID, aliceEdits[0].SubmittedBy, "alice must only see her own pending edit")
+	s.Equal(&alice.ID, aliceEdits[0].SubmittedBy, "alice must only see her own pending edit")
 	s.Equal("alice edit", aliceEdits[0].Summary)
 
 	bobEdits, bobTotal, err := s.svc.GetUserPendingEdits(bob.ID, 20, 0)
 	s.NoError(err)
 	s.Equal(int64(1), bobTotal)
 	s.Len(bobEdits, 1)
-	s.Equal(bob.ID, bobEdits[0].SubmittedBy, "bob must only see his own pending edit")
+	s.Equal(&bob.ID, bobEdits[0].SubmittedBy, "bob must only see his own pending edit")
 	s.Equal("bob edit", bobEdits[0].Summary)
 }
 
@@ -1277,7 +1314,7 @@ func (s *PendingEditServiceIntegrationTestSuite) TestApprovePendingEdit_RecordsR
 	var revision adminm.Revision
 	err = s.db.Where("entity_type = ? AND entity_id = ?", "artist", artist.ID).First(&revision).Error
 	s.NoError(err)
-	s.Equal(user.ID, revision.UserID) // Attributed to submitter, not reviewer
+	s.Equal(&user.ID, revision.UserID) // Attributed to submitter, not reviewer
 	s.Require().NotNil(revision.Summary)
 	s.Equal("Update name", *revision.Summary)
 
@@ -1790,8 +1827,8 @@ func TestPendingEditService_NilEmailServiceDoesNotPanic(t *testing.T) {
 	assert.NotNil(t, svc)
 
 	// sendApprovalEmail and sendRejectionEmail should not panic with nil email service
-	svc.sendApprovalEmail(&adminm.PendingEntityEdit{SubmittedBy: 1, EntityType: "artist", EntityID: 1})
-	svc.sendRejectionEmail(&adminm.PendingEntityEdit{SubmittedBy: 1, EntityType: "artist", EntityID: 1}, "reason")
+	svc.sendApprovalEmail(&adminm.PendingEntityEdit{SubmittedBy: testutil.Ptr[uint](1), EntityType: "artist", EntityID: 1})
+	svc.sendRejectionEmail(&adminm.PendingEntityEdit{SubmittedBy: testutil.Ptr[uint](1), EntityType: "artist", EntityID: 1}, "reason")
 }
 
 func TestPendingEditService_UnconfiguredEmailServiceDoesNotPanic(t *testing.T) {
@@ -1799,9 +1836,37 @@ func TestPendingEditService_UnconfiguredEmailServiceDoesNotPanic(t *testing.T) {
 	svc := NewPendingEditService(nil, nil, mockEmail, "http://localhost:3000", "http://localhost:8080", "test-jwt-secret")
 
 	// Should return early without attempting to send
-	svc.sendApprovalEmail(&adminm.PendingEntityEdit{SubmittedBy: 1, EntityType: "artist", EntityID: 1})
-	svc.sendRejectionEmail(&adminm.PendingEntityEdit{SubmittedBy: 1, EntityType: "artist", EntityID: 1}, "reason")
+	svc.sendApprovalEmail(&adminm.PendingEntityEdit{SubmittedBy: testutil.Ptr[uint](1), EntityType: "artist", EntityID: 1})
+	svc.sendRejectionEmail(&adminm.PendingEntityEdit{SubmittedBy: testutil.Ptr[uint](1), EntityType: "artist", EntityID: 1}, "reason")
 
 	assert.Len(t, mockEmail.editApprovedCalls, 0)
 	assert.Len(t, mockEmail.editRejectedCalls, 0)
+}
+
+// An edit whose submitter was purged is still reviewable. Approving it applies
+// the change under no author, and neither decision mails anybody.
+func (s *PendingEditServiceIntegrationTestSuite) TestReviewPendingEdit_PurgedSubmitter() {
+	// A live account sorts first, so a lookup with no key would find it.
+	reviewer := s.createTestUser()
+	submitter := s.createTestUser()
+	toApprove := s.createTestArtist("Approve Me")
+	toReject := s.createTestArtist("Reject Me")
+	approve := s.insertCorruptPendingEdit("artist", toApprove.ID, submitter.ID, makeChanges("name", "Approve Me", "Approved"), "x")
+	reject := s.insertCorruptPendingEdit("artist", toReject.ID, submitter.ID, makeChanges("name", "Reject Me", "Rejected"), "x")
+	s.Require().NoError(s.db.Exec(`DELETE FROM users WHERE id = ?`, submitter.ID).Error)
+
+	resp, err := s.svc.ApprovePendingEdit(context.Background(), approve.ID, reviewer.ID)
+	s.Require().NoError(err)
+	s.Nil(resp.SubmittedBy)
+	s.Equal("[deleted]", resp.SubmitterName)
+	s.Nil(resp.SubmitterUsername)
+
+	var revision adminm.Revision
+	s.Require().NoError(s.db.Where("entity_type = 'artist' AND entity_id = ?", toApprove.ID).First(&revision).Error)
+	s.Nil(revision.UserID)
+
+	_, err = s.svc.RejectPendingEdit(reject.ID, reviewer.ID, "no")
+	s.Require().NoError(err)
+	s.Empty(s.mockEmail.editApprovedCalls)
+	s.Empty(s.mockEmail.editRejectedCalls)
 }

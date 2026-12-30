@@ -106,8 +106,8 @@ func fullSocial(handle string) catalogm.Social {
 }
 
 // seedRichExemplars is the entry point invoked from main() after users exist
-// (entity_tags.added_by_user_id and collections.creator_id are NOT NULL FKs to
-// users). Each helper is independently idempotent.
+// (collections.creator_id is a NOT NULL FK to users, and an entity_tags row with
+// no added_by_user_id reads as a deleted account's). Each helper is independently idempotent.
 func seedRichExemplars(db *gorm.DB) {
 	fmt.Println("Seeding rich exemplars (PSY-665)...")
 
@@ -172,7 +172,7 @@ func applyTags(db *gorm.DB, entityType string, entityID, userID uint, tags []tag
 			TagID:         tag.ID,
 			EntityType:    entityType,
 			EntityID:      entityID,
-			AddedByUserID: userID,
+			AddedByUserID: &userID,
 		}
 		res := db.Where("tag_id = ? AND entity_type = ? AND entity_id = ?", tag.ID, entityType, entityID).
 			FirstOrCreate(&et)
@@ -986,7 +986,7 @@ func seedExemplarCollection(db *gorm.DB, userID, artistID, venueID, labelID, sho
 			EntityType:    it.EntityType,
 			EntityID:      it.EntityID,
 			Position:      pos,
-			AddedByUserID: userID,
+			AddedByUserID: &userID,
 			Notes:         strptr(it.Notes),
 		}
 		if err := db.Create(&ci).Error; err != nil {

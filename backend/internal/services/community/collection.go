@@ -1,11 +1,13 @@
 package community
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,6 +21,7 @@ import (
 	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	communitym "psychic-homily-backend/internal/models/community"
+	catalogsvc "psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/utils"
@@ -404,7 +407,7 @@ func (s *CollectionService) CloneCollection(srcSlug string, callerID uint) (*con
 					EntityType:    item.EntityType,
 					EntityID:      item.EntityID,
 					Position:      item.Position,
-					AddedByUserID: callerID, // attributed to the cloner.
+					AddedByUserID: &callerID, // attributed to the cloner.
 					Notes:         item.Notes,
 				})
 			}
@@ -1179,8 +1182,13 @@ func (s *CollectionService) DeleteCollection(slug string, userID uint, isAdmin b
 		return 0, apperrors.ErrCollectionForbidden(slug)
 	}
 
-	// Delete collection (FK cascades handle items and subscribers)
-	if err := s.db.Delete(collection).Error; err != nil {
+	// FK cascades handle items and subscribers; tags have no FK to a collection.
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := catalogsvc.DropCollectionTags(tx, []uint{collection.ID}); err != nil {
+			return err
+		}
+		return tx.Delete(collection).Error
+	}); err != nil {
 		return 0, fmt.Errorf("failed to delete collection: %w", err)
 	}
 
@@ -1253,7 +1261,7 @@ func (s *CollectionService) AddItem(slug string, userID uint, req *contracts.Add
 		EntityType:    req.EntityType,
 		EntityID:      req.EntityID,
 		Position:      maxPosition + 1,
-		AddedByUserID: userID,
+		AddedByUserID: &userID,
 		Notes:         req.Notes,
 	}
 
@@ -1271,6 +1279,7 @@ func (s *CollectionService) AddItem(slug string, userID uint, req *contracts.Add
 	// Resolve entity name and slug
 	entityName, entitySlug := s.resolveEntityNameAndSlug(req.EntityType, req.EntityID)
 	addedByName := s.resolveUserName(userID)
+	addedByIDs := shared.BatchPublicUserIDs(s.db, []uint{userID})
 
 	return &contracts.CollectionItemResponse{
 		ID:            item.ID,
@@ -1279,7 +1288,7 @@ func (s *CollectionService) AddItem(slug string, userID uint, req *contracts.Add
 		EntityName:    entityName,
 		EntitySlug:    entitySlug,
 		Position:      item.Position,
-		AddedByUserID: item.AddedByUserID,
+		AddedByUserID: addedByIDs[userID],
 		AddedByName:   addedByName,
 		Notes:         item.Notes,
 		NotesHTML:     s.renderNotes(item.Notes),
@@ -1400,7 +1409,7 @@ func (s *CollectionService) BulkAddItems(slug string, userID uint, req *contract
 			EntityType:    in.EntityType,
 			EntityID:      in.EntityID,
 			Position:      nextPosition,
-			AddedByUserID: userID,
+			AddedByUserID: &userID,
 			Notes:         in.Notes,
 		}
 		nextPosition++
@@ -1743,7 +1752,7 @@ func (s *CollectionService) UpdateItem(slug string, itemID uint, userID uint, is
 	}
 
 	// Check permission: collection creator, item adder, or admin
-	if collection.CreatorID != userID && item.AddedByUserID != userID && !isAdmin {
+	if collection.CreatorID != userID && !shared.IsSameUser(item.AddedByUserID, userID) && !isAdmin {
 		return nil, 0, apperrors.ErrCollectionForbidden(slug)
 	}
 
@@ -1763,7 +1772,9 @@ func (s *CollectionService) UpdateItem(slug string, itemID uint, userID uint, is
 
 	// Resolve entity name and slug
 	entityName, entitySlug := s.resolveEntityNameAndSlug(item.EntityType, item.EntityID)
-	addedByName := s.resolveUserName(item.AddedByUserID)
+	adderID := shared.UserIDOrZero(item.AddedByUserID)
+	addedByName := s.batchResolveUserNames([]uint{adderID})[adderID]
+	addedByIDs := shared.BatchPublicUserIDs(s.db, []uint{adderID})
 
 	return &contracts.CollectionItemResponse{
 		ID:            item.ID,
@@ -1772,7 +1783,7 @@ func (s *CollectionService) UpdateItem(slug string, itemID uint, userID uint, is
 		EntityName:    entityName,
 		EntitySlug:    entitySlug,
 		Position:      item.Position,
-		AddedByUserID: item.AddedByUserID,
+		AddedByUserID: addedByIDs[adderID],
 		AddedByName:   addedByName,
 		Notes:         item.Notes,
 		NotesHTML:     s.renderNotes(item.Notes),
@@ -1807,7 +1818,7 @@ func (s *CollectionService) RemoveItem(slug string, itemID uint, userID uint, is
 	}
 
 	// Check permission: collection creator, item adder, or admin
-	if collection.CreatorID != userID && item.AddedByUserID != userID && !isAdmin {
+	if collection.CreatorID != userID && !shared.IsSameUser(item.AddedByUserID, userID) && !isAdmin {
 		return 0, apperrors.ErrCollectionForbidden(slug)
 	}
 
@@ -1839,9 +1850,17 @@ func (s *CollectionService) ReorderItems(slug string, userID uint, req *contract
 		return apperrors.ErrCollectionForbidden(slug)
 	}
 
+	// Rows are locked in ascending item id, the order the account purge locks
+	// them in, so the two cannot deadlock. The sort is stable because an item
+	// listed twice takes its last position.
+	items := slices.Clone(req.Items)
+	slices.SortStableFunc(items, func(a, b contracts.ReorderItem) int {
+		return cmp.Compare(a.ItemID, b.ItemID)
+	})
+
 	// Update positions in a transaction
 	return s.db.Transaction(func(tx *gorm.DB) error {
-		for _, item := range req.Items {
+		for _, item := range items {
 			err := tx.Model(&communitym.CollectionItem{}).
 				Where("id = ? AND collection_id = ?", item.ItemID, collection.ID).
 				Update("position", item.Position).Error
@@ -2647,7 +2666,7 @@ func (s *CollectionService) SetFeatured(slug string, featured bool, actorID uint
 // caller can render the byline unlinked.
 func (s *CollectionService) resolveUserUsername(userID uint) *string {
 	var user authm.User
-	if err := s.db.Select("id, username").First(&user, userID).Error; err != nil {
+	if err := s.db.Select("id, username, is_active, deleted_at").First(&user, userID).Error; err != nil {
 		return nil
 	}
 	return shared.ResolveUserUsername(&user)
@@ -2676,10 +2695,11 @@ func (s *CollectionService) batchResolveUserUsernames(userIDs []uint) map[uint]*
 //
 // The Select drops `email` to match: the tier is disabled by policy above, and
 // not loading the column means an address cannot reach a response even if that
-// policy were later loosened. Every OTHER chain column must stay listed.
+// policy were later loosened. Every OTHER chain column must stay listed, and so
+// must is_active and deleted_at, which decide whether the account is closed.
 func (s *CollectionService) resolveUserName(userID uint) string {
 	var user authm.User
-	if err := s.db.Select("id, username, display_name, first_name, last_name").First(&user, userID).Error; err != nil {
+	if err := s.db.Select("id, username, display_name, first_name, last_name, is_active, deleted_at").First(&user, userID).Error; err != nil {
 		return "Anonymous"
 	}
 	return shared.ResolvePublicUserName(&user)
@@ -2771,9 +2791,9 @@ func (s *CollectionService) buildItemResponses(items []communitym.CollectionItem
 
 	for _, item := range items {
 		entityIDsByType[item.EntityType] = append(entityIDsByType[item.EntityType], item.EntityID)
-		if !userIDSet[item.AddedByUserID] {
-			userIDs = append(userIDs, item.AddedByUserID)
-			userIDSet[item.AddedByUserID] = true
+		if adderID := shared.UserIDOrZero(item.AddedByUserID); !userIDSet[adderID] {
+			userIDs = append(userIDs, adderID)
+			userIDSet[adderID] = true
 		}
 	}
 
@@ -2785,6 +2805,7 @@ func (s *CollectionService) buildItemResponses(items []communitym.CollectionItem
 
 	// Batch-resolve user names
 	userNames := s.batchResolveUserNames(userIDs)
+	publicUserIDs := shared.BatchPublicUserIDs(s.db, userIDs)
 
 	// Build responses.
 	//
@@ -2815,8 +2836,8 @@ func (s *CollectionService) buildItemResponses(items []communitym.CollectionItem
 			EntitySlug:    entitySlugs[key],
 			ImageURL:      entityImages[key],
 			Position:      item.Position,
-			AddedByUserID: item.AddedByUserID,
-			AddedByName:   userNames[item.AddedByUserID],
+			AddedByUserID: publicUserIDs[shared.UserIDOrZero(item.AddedByUserID)],
+			AddedByName:   userNames[shared.UserIDOrZero(item.AddedByUserID)],
 			Notes:         item.Notes,
 			NotesHTML:     s.renderNotes(item.Notes),
 			CreatedAt:     item.CreatedAt,
@@ -3049,13 +3070,14 @@ func (s *CollectionService) batchCountNewSinceLastVisit(userID uint, collectionI
 	// Items added by *other* users since the viewer last visited (or, when
 	// the viewer has never visited, since they subscribed). We exclude
 	// the viewer's own additions because seeing your own work as "new" is
-	// noise.
+	// noise. IS DISTINCT FROM: an item whose adder deleted their account has no
+	// added_by_user_id and is somebody else's.
 	err := s.db.Raw(`
 		SELECT cs.collection_id, COUNT(*) AS count
 		FROM collection_subscribers cs
 		JOIN collection_items ci
 			ON ci.collection_id = cs.collection_id
-			AND ci.added_by_user_id <> cs.user_id
+			AND ci.added_by_user_id IS DISTINCT FROM cs.user_id
 			AND ci.created_at > COALESCE(cs.last_visited_at, cs.created_at)
 		WHERE cs.user_id = ?
 			AND cs.collection_id IN ?

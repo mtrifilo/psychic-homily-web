@@ -982,7 +982,7 @@ func (h *EntityRequestHandler) fulfillEntity(ctx context.Context, req *community
 			Artists:        showAssoc.artists,
 			// Attribution goes to the requester; the approving admin makes the
 			// show land approved (and any new venue admin-verified).
-			SubmittedByUserID: &req.RequesterID,
+			SubmittedByUserID: req.RequesterID,
 			SubmitterIsAdmin:  true,
 		})
 		if err != nil {

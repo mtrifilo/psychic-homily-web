@@ -37,7 +37,8 @@ const (
 
 	// claimBatch is how many facts one run claims. Facts collapse per entity
 	// and each entity sends one entry per slug, so a full claim is a handful
-	// of requests.
+	// of requests; an account sends one entry per page that names it, up to
+	// maxAccountPagesPerKind of each kind.
 	claimBatch = 500
 
 	// retryBackoff is the wait before a fact's second attempt; each later
@@ -54,8 +55,8 @@ const (
 	// deleted.
 	retention = 7 * 24 * time.Hour
 
-	// runTimeout bounds one run. A run is a few queries and at most
-	// claimBatch*2/maxEntriesPerRequest requests of requestTimeout each.
+	// runTimeout bounds one run: a few queries, and requests of requestTimeout
+	// each. The facts of requests it does not reach go back to pending.
 	runTimeout = 5 * time.Minute
 
 	// runLease is how long a run's claim on the loop stays valid; it exceeds
@@ -323,14 +324,24 @@ func (s *Sender) deliver(ctx context.Context, stats *runStats) error {
 		s.returnUntried(ctx, items)
 		return fmt.Errorf("read current slugs: %w", err)
 	}
+	accountPages, err := s.accountEntries(ctx, changes)
+	if err != nil {
+		stats.returned = len(items)
+		s.returnUntried(ctx, items)
+		return fmt.Errorf("find account pages: %w", err)
+	}
 
 	// Each change's entries sit in consecutive requests, first[i] through
-	// last[i]. A change with no usable slug is in none and is skipped.
+	// last[i]. A change with no usable slug, or an account no cached page names,
+	// is in none and is skipped.
 	var requests [][]entry
 	first := make([]int, len(changes))
 	last := make([]int, len(changes))
 	for i, change := range changes {
-		entries := entriesFor(change, slugs[change.key])
+		entries := accountPages[change.key]
+		if change.key.entityType != catalogm.PageRefreshEntityUser {
+			entries = entriesFor(change, slugs[change.key])
+		}
 		if len(entries) == 0 {
 			first[i] = -1
 			continue

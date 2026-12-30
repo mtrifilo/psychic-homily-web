@@ -20,8 +20,16 @@ import (
 	authm "psychic-homily-backend/internal/models/auth"
 )
 
-// AnonymousUserName is the terminal label ResolveUserName returns when a user
-// has no username, name, or email to resolve (and for nil / ID-0 users).
+// DeletedUserName stands in for a person whose account is gone or closed. It is
+// the only thing a public surface may say about them: no name, no profile link,
+// no avatar.
+//
+// It differs from AnonymousUserName on purpose. "Anonymous" is a live account
+// that set no public name; DeletedUserName is a person who left.
+const DeletedUserName = "[deleted]"
+
+// AnonymousUserName is the terminal label ResolveUserName returns when an
+// account has no username, name, or email to resolve.
 //
 // Exported so a surface that layers its own empty-state copy can detect "the
 // chain bottomed out" without re-deriving the chain or hardcoding the sentinel
@@ -37,7 +45,10 @@ const AnonymousUserName = "Anonymous"
 //  4. local-part of user.Email (before "@")    (last-resort handle)
 //  5. AnonymousUserName                        (terminal fallback)
 //
-// nil-safe: returns AnonymousUserName when the user is nil or has ID 0.
+// Returns DeletedUserName when the user is nil or has ID 0: the row's author
+// column was emptied when the account was purged. A CLOSED account that still
+// has its row keeps its name here, because the admin views this serves need to
+// tell people apart until the purge.
 //
 // NOT FOR PUBLIC RESPONSES. Tier 4 publishes a fragment of the account's email
 // address, which no logged-out surface may render (owner decision 2026-08-29).
@@ -55,10 +66,13 @@ const AnonymousUserName = "Anonymous"
 // silently disables that branch (the field scans as nil) — this bit two
 // call sites when display_name was added (PSY-1063).
 func ResolveUserName(user *authm.User) string {
+	if user == nil || user.ID == 0 {
+		return DeletedUserName
+	}
 	if name := resolvePublicNameTiers(user); name != "" {
 		return name
 	}
-	if user != nil && user.ID != 0 && user.Email != nil && *user.Email != "" {
+	if user.Email != nil && *user.Email != "" {
 		if idx := strings.Index(*user.Email, "@"); idx > 0 {
 			return (*user.Email)[:idx]
 		}
@@ -130,16 +144,20 @@ func trimmedDeref(value *string) string {
 }
 
 // ResolveUserUsername returns the user's username for /users/:username links,
-// or nil when the user has no username set. Distinct from ResolveUserName,
+// or nil when the user has no username set or the account is closed: a closed
+// account's profile answers 404 to everyone, and its username is a name. Distinct from ResolveUserName,
 // which falls back to first/last/email and so cannot be safely used in a URL
 // slug.
 //
 // nil-safe: returns nil when the user is nil or has ID 0.
 //
+// CALLERS USING A COLUMN-RESTRICTED Select MUST LOAD id, username, is_active,
+// deleted_at. Without is_active every account reads as closed.
+//
 // Callers should treat nil as "render unlinked" — emit plain text with no
 // anchor — and a non-nil pointer as "render <Link href={'/users/' + *u}>".
 func ResolveUserUsername(user *authm.User) *string {
-	if user == nil || user.ID == 0 {
+	if user == nil || user.ID == 0 || !user.CanSignIn() {
 		return nil
 	}
 	if user.Username == nil || *user.Username == "" {
@@ -158,8 +176,8 @@ func ResolveUserUsername(user *authm.User) *string {
 // named caller.
 
 // BatchResolveUserUsernames resolves usernames for multiple user IDs in a
-// single query. Map values are nil-pointer when the user has no username —
-// callers should treat that as "render unlinked".
+// single query. Map values are nil-pointer when the user has no username or a
+// closed account: callers should treat that as "render unlinked".
 //
 // Returns an empty map (not nil) when userIDs is empty so callers can index
 // without nil-check guards.
@@ -170,7 +188,7 @@ func BatchResolveUserUsernames(db *gorm.DB, userIDs []uint) (map[uint]*string, e
 	}
 
 	var users []authm.User
-	if err := db.Select("id, username").
+	if err := db.Select("id, username, is_active, deleted_at").
 		Where("id IN ?", userIDs).
 		Find(&users).Error; err != nil {
 		return nil, err
@@ -259,4 +277,20 @@ func BatchResolveShowArtistNames(db *gorm.DB, showIDs []uint) (map[uint][]string
 		byShowID[showID] = names
 	}
 	return byShowID, nil
+}
+
+// IsSameUser reports whether a row's nullable user column names userID. A nil
+// column belongs to nobody, so it matches no user.
+func IsSameUser(stored *uint, userID uint) bool {
+	return stored != nil && *stored == userID
+}
+
+// UserIDOrZero is a row's nullable user column as a key for the batch
+// resolvers. No account has id 0, so an emptied column resolves to
+// DeletedUserName there, as a purged account's id does.
+func UserIDOrZero(stored *uint) uint {
+	if stored == nil {
+		return 0
+	}
+	return *stored
 }

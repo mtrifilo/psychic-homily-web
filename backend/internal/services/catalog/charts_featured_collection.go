@@ -150,7 +150,7 @@ func (s *ChartsService) queryFeaturedRuns(openOnly bool, limit, offset int) ([]c
 	// Public chain (PSY-1940): the featured-collection card is a logged-out
 	// surface, and the canonical chain's last-resort tier would publish the
 	// local part of the curator's email address. A curator with no public name
-	// tier is credited "Anonymous".
+	// tier is credited "Anonymous", and one with a closed account "[deleted]".
 	names, err := shared.BatchResolvePublicUserNames(s.db, creatorIDs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve curator names: %w", err)

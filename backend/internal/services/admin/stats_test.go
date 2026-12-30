@@ -186,7 +186,7 @@ func (suite *AdminStatsServiceIntegrationTestSuite) TestGetDashboardStats_Pendin
 	edit := &adminm.PendingEntityEdit{
 		EntityType:   adminm.PendingEditEntityVenue,
 		EntityID:     venue.ID,
-		SubmittedBy:  user.ID,
+		SubmittedBy:  &user.ID,
 		FieldChanges: &changesJSON,
 		Summary:      "test",
 		Status:       adminm.PendingEditStatusPending,
@@ -547,7 +547,7 @@ func (suite *AdminStatsServiceIntegrationTestSuite) TestGetDashboardStats_FullSc
 	edit := &adminm.PendingEntityEdit{
 		EntityType:   adminm.PendingEditEntityVenue,
 		EntityID:     venue.ID,
-		SubmittedBy:  user.ID,
+		SubmittedBy:  &user.ID,
 		FieldChanges: &changesJSON,
 		Summary:      "test",
 		Status:       adminm.PendingEditStatusPending,

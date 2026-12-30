@@ -9,10 +9,11 @@ import (
 
 // Revision tracks a single edit to an entity with field-level diffs.
 type Revision struct {
-	ID           uint             `json:"id" gorm:"primaryKey"`
-	EntityType   string           `json:"entity_type" gorm:"column:entity_type;not null;size:50"`
-	EntityID     uint             `json:"entity_id" gorm:"column:entity_id;not null"`
-	UserID       uint             `json:"user_id" gorm:"column:user_id;not null"`
+	ID         uint   `json:"id" gorm:"primaryKey"`
+	EntityType string `json:"entity_type" gorm:"column:entity_type;not null;size:50"`
+	EntityID   uint   `json:"entity_id" gorm:"column:entity_id;not null"`
+	// nil once the editor deletes their account; the row stays.
+	UserID       *uint            `json:"user_id" gorm:"column:user_id"`
 	FieldChanges *json.RawMessage `json:"field_changes" gorm:"column:field_changes;type:jsonb;not null"`
 	Summary      *string          `json:"summary,omitempty" gorm:"column:summary"`
 	CreatedAt    time.Time        `json:"created_at"`

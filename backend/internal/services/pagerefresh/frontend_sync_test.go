@@ -27,6 +27,7 @@ var (
 	frontendMinSecretLength = regexp.MustCompile(`(?m)^export const MIN_PAGE_REFRESH_SECRET_LENGTH = (\d+)$`)
 	frontendMaxBodyBytes    = regexp.MustCompile(`(?m)^export const MAX_BODY_BYTES = (\d+) \* (\d+)$`)
 	frontendSegmentTable    = regexp.MustCompile(`(?s)export const SINGULAR_TO_SEGMENT[^=]*= \{(.*?)\}`)
+	frontendOutOfBandTable  = regexp.MustCompile(`(?s)export const OUT_OF_BAND_SEGMENTS[^=]*= \{(.*?)\}`)
 	frontendSegmentKey      = regexp.MustCompile(`(?m)^\s*(\w+):`)
 )
 
@@ -77,19 +78,26 @@ func TestContractMatchesTheFrontendReceiver(t *testing.T) {
 		t.Errorf("the largest request is %d bytes, over the receiver's MAX_BODY_BYTES of %d", len(payload), a*b)
 	}
 
-	table := frontendSegmentTable.FindSubmatch(readFrontend(t, frontendPathsPath))
-	if table == nil {
-		t.Fatalf("no SINGULAR_TO_SEGMENT table found in %s", frontendPathsPath)
-	}
+	paths := readFrontend(t, frontendPathsPath)
 	keys := map[string]bool{}
-	for _, key := range frontendSegmentKey.FindAllSubmatch(table[1], -1) {
-		keys[string(key[1])] = true
+	for _, pattern := range []*regexp.Regexp{frontendSegmentTable, frontendOutOfBandTable} {
+		table := pattern.FindSubmatch(paths)
+		if table == nil {
+			t.Fatalf("no table matching %s found in %s", pattern, frontendPathsPath)
+		}
+		for _, key := range frontendSegmentKey.FindAllSubmatch(table[1], -1) {
+			keys[string(key[1])] = true
+		}
 	}
-	for _, entityType := range []string{
+	sent := []string{
 		catalogm.PageRefreshEntityRelease, catalogm.PageRefreshEntityArtist, catalogm.PageRefreshEntityLabel,
-	} {
+	}
+	for _, pages := range accountPageQueries {
+		sent = append(sent, pages.entryType)
+	}
+	for _, entityType := range sent {
 		if !keys[entityType] {
-			t.Errorf("entity type %q is not a key of SINGULAR_TO_SEGMENT", entityType)
+			t.Errorf("entity type %q is not a key of OUT_OF_BAND_SEGMENTS", entityType)
 		}
 	}
 
@@ -98,8 +106,9 @@ func TestContractMatchesTheFrontendReceiver(t *testing.T) {
 	}
 }
 
-// Every entity type the queue records has a table to read its current slug
-// from; one without would finish every fact unsent as "no usable slug".
+// Every catalog entity type the queue records has a table to read its current
+// slug from; one without would finish every fact unsent as "no usable slug". An
+// account has no page of its own and is not one of them.
 func TestEveryQueueEntityTypeHasASlugTable(t *testing.T) {
 	for _, entityType := range []string{
 		catalogm.PageRefreshEntityRelease, catalogm.PageRefreshEntityArtist, catalogm.PageRefreshEntityLabel,

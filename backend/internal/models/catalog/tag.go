@@ -251,11 +251,12 @@ func (Tag) TableName() string { return "tags" }
 
 // EntityTag represents a tag applied to an entity (junction table).
 type EntityTag struct {
-	ID            uint      `json:"id" gorm:"primaryKey"`
-	TagID         uint      `json:"tag_id" gorm:"column:tag_id;not null"`
-	EntityType    string    `json:"entity_type" gorm:"column:entity_type;not null;size:50"`
-	EntityID      uint      `json:"entity_id" gorm:"column:entity_id;not null"`
-	AddedByUserID uint      `json:"added_by_user_id" gorm:"column:added_by_user_id;not null"`
+	ID         uint   `json:"id" gorm:"primaryKey"`
+	TagID      uint   `json:"tag_id" gorm:"column:tag_id;not null"`
+	EntityType string `json:"entity_type" gorm:"column:entity_type;not null;size:50"`
+	EntityID   uint   `json:"entity_id" gorm:"column:entity_id;not null"`
+	// nil once the person deletes their account; the row stays.
+	AddedByUserID *uint     `json:"added_by_user_id" gorm:"column:added_by_user_id"`
 	CreatedAt     time.Time `json:"created_at"`
 
 	// Relationships

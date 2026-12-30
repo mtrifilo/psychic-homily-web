@@ -125,6 +125,10 @@ func (s *RevisionService) requireEntityVisible(entityType string, entityID uint,
 // display name. Withholding user_id from the response raises that cost; only
 // refusing the listing removes it.
 //
+// A CLOSED account's listing is refused on the same terms, as its profile is:
+// the listing groups contributions under one person, which is what closing the
+// account ends.
+//
 // The OWNER always sees their own, and so does an admin. Fails closed on
 // everything else, including a lookup error: a user row we cannot read is one we
 // cannot clear.
@@ -137,7 +141,7 @@ func (s *RevisionService) requireAuthorContributionsVisible(userID uint, viewer 
 	}
 
 	var author authm.User
-	if err := s.db.Select("id, privacy_settings").First(&author, userID).Error; err != nil {
+	if err := s.db.Select("id, privacy_settings, is_active, deleted_at").First(&author, userID).Error; err != nil {
 		// A missing author has no contributions to list, and a failed read is
 		// not a clearance. Both answer the same 404 the caller would get for a
 		// user id that never existed.
@@ -147,6 +151,10 @@ func (s *RevisionService) requireAuthorContributionsVisible(userID uint, viewer 
 				"error", err.Error(),
 			)
 		}
+		return contracts.ErrRevisionEntityHidden
+	}
+
+	if !author.CanSignIn() {
 		return contracts.ErrRevisionEntityHidden
 	}
 

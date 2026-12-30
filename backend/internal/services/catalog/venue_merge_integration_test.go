@@ -468,7 +468,7 @@ func (s *VenueMergeIntegrationSuite) TestMergeRepointsPolymorphicReferences() {
 	tag := &catalogm.Tag{Name: "diy-space", Slug: "diy-space", Category: catalogm.TagCategoryGenre}
 	s.Require().NoError(s.db.Create(tag).Error)
 	s.Require().NoError(s.db.Create(&catalogm.EntityTag{
-		TagID: tag.ID, EntityType: "venue", EntityID: loser.ID, AddedByUserID: user.ID,
+		TagID: tag.ID, EntityType: "venue", EntityID: loser.ID, AddedByUserID: &user.ID,
 	}).Error)
 
 	s.Require().NoError(s.db.Exec(
@@ -1126,7 +1126,7 @@ func (s *VenueMergeIntegrationSuite) createVenueRevision(venueID, userID uint) u
 	rev := &adminm.Revision{
 		EntityType:   "venue",
 		EntityID:     venueID,
-		UserID:       userID,
+		UserID:       &userID,
 		FieldChanges: &changes,
 	}
 	s.Require().NoError(s.db.Create(rev).Error)
@@ -1240,7 +1240,7 @@ func (s *VenueMergeIntegrationSuite) seedPendingEdit(
 	edit := &adminm.PendingEntityEdit{
 		EntityType:   adminm.PendingEditEntityVenue,
 		EntityID:     venueID,
-		SubmittedBy:  userID,
+		SubmittedBy:  &userID,
 		FieldChanges: &changes,
 		Summary:      "address fix",
 		Status:       status,

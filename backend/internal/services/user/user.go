@@ -1821,52 +1821,14 @@ func (s *UserService) GetExpiredDeletedAccounts() ([]authm.User, error) {
 		return nil, fmt.Errorf("database not initialized")
 	}
 
-	cutoffDate := time.Now().Add(-shared.AccountRecoveryGracePeriod)
-
 	var users []authm.User
-	result := s.db.
-		Where("is_active = ? AND deleted_at IS NOT NULL AND deleted_at < ?", false, cutoffDate).
-		Find(&users)
+	result := s.db.Scopes(dueForPurge).Find(&users)
 
 	if result.Error != nil {
 		return nil, fmt.Errorf("failed to get expired deleted accounts: %w", result.Error)
 	}
 
 	return users, nil
-}
-
-// PermanentlyDeleteUser hard-deletes a user and all associated data
-// This should only be called for accounts that have exceeded the grace period
-func (s *UserService) PermanentlyDeleteUser(userID uint) error {
-	if s.db == nil {
-		return fmt.Errorf("database not initialized")
-	}
-
-	// Outside the transaction below, so the days are gone even when it rolls
-	// back: a table that references users with no ON DELETE action (revisions,
-	// comments, tag votes and others) blocks the delete of an account that has
-	// rows there, and the privacy policy says the days go with the account.
-	if err := forgetActiveDays(s.db, userID); err != nil {
-		return fmt.Errorf("failed to delete active days: %w", err)
-	}
-
-	return s.db.Transaction(func(tx *gorm.DB) error {
-		// Set shows.submitted_by to NULL for shows submitted by this user
-		// (this is already handled by ON DELETE SET NULL in the FK, but being explicit)
-		if err := tx.Model(&catalogm.Show{}).
-			Where("submitted_by = ?", userID).
-			Update("submitted_by", nil).Error; err != nil {
-			return fmt.Errorf("failed to nullify show submissions: %w", err)
-		}
-
-		// Hard delete the user (cascades will handle related data like OAuth accounts,
-		// preferences, passkeys, saved shows, favorite venues)
-		if err := tx.Unscoped().Delete(&authm.User{}, userID).Error; err != nil {
-			return fmt.Errorf("failed to permanently delete user: %w", err)
-		}
-
-		return nil
-	})
 }
 
 // CanUnlinkOAuthAccount checks if a user can safely unlink an OAuth account

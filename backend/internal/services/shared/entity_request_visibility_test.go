@@ -142,7 +142,7 @@ func createEntityRequest(
 	request := &communitym.EntityRequest{
 		EntityType:      entityType,
 		Payload:         &payload,
-		RequesterID:     requesterID,
+		RequesterID:     &requesterID,
 		SourceContext:   communitym.EntityRequestSourceManual,
 		DecisionState:   state,
 		CreatedEntityID: createdEntityID,

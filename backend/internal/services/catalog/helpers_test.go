@@ -32,7 +32,7 @@ func seedRevision(t *testing.T, db *gorm.DB, entityType string, entityID, userID
 	rev := &adminm.Revision{
 		EntityType:   entityType,
 		EntityID:     entityID,
-		UserID:       userID,
+		UserID:       &userID,
 		FieldChanges: &changes,
 		Summary:      &summary,
 	}

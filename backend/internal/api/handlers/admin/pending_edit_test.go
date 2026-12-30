@@ -12,6 +12,7 @@ import (
 	adminm "psychic-homily-backend/internal/models/admin"
 	authm "psychic-homily-backend/internal/models/auth"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/testutil"
 )
 
 // ============================================================================
@@ -48,7 +49,7 @@ func makePendingEditResponse(id uint) *contracts.PendingEditResponse {
 		ID:            id,
 		EntityType:    "artist",
 		EntityID:      10,
-		SubmittedBy:   3,
+		SubmittedBy:   testutil.Ptr[uint](3),
 		SubmitterName: "testuser",
 		FieldChanges: []adminm.FieldChange{
 			{Field: "name", OldValue: "Old", NewValue: "New"},
@@ -325,7 +326,7 @@ func TestSuggestEdit_NewUser_CreatesPending(t *testing.T) {
 
 func TestSuggestEdit_Contributor_CreatesPending(t *testing.T) {
 	expected := makePendingEditResponse(2)
-	expected.SubmittedBy = 4
+	expected.SubmittedBy = testutil.Ptr[uint](4)
 	h := NewPendingEditHandler(
 		&testhelpers.MockPendingEditService{
 			CreatePendingEditFn: func(req *contracts.CreatePendingEditRequest) (*contracts.PendingEditResponse, error) {

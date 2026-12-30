@@ -41,11 +41,12 @@ const (
 // *json.RawMessage (project convention for JSONB — datatypes.JSON is not in
 // go.mod; mirrors admin.AuditLog / admin.PendingEntityEdit).
 type EntityRequest struct {
-	ID            uint             `json:"id" gorm:"primaryKey"`
-	EntityType    string           `json:"entity_type" gorm:"column:entity_type;not null"`
-	Payload       *json.RawMessage `json:"payload" gorm:"column:payload;type:jsonb;not null"`
-	RequesterID   uint             `json:"requester_id" gorm:"column:requester_id;not null"`
-	SourceContext string           `json:"source_context" gorm:"column:source_context;not null;default:'manual'"`
+	ID         uint             `json:"id" gorm:"primaryKey"`
+	EntityType string           `json:"entity_type" gorm:"column:entity_type;not null"`
+	Payload    *json.RawMessage `json:"payload" gorm:"column:payload;type:jsonb;not null"`
+	// nil once the requester deletes their account; the row stays.
+	RequesterID   *uint  `json:"requester_id" gorm:"column:requester_id"`
+	SourceContext string `json:"source_context" gorm:"column:source_context;not null;default:'manual'"`
 	// SourceDetail (PSY-1008) is optional structured origin context — chiefly
 	// the AI source article URL + excerpt — stored opaquely as JSONB and typed
 	// in Go via EntityRequestSourceDetail. NULL for requests with no source

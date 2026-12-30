@@ -779,7 +779,10 @@ window passes.
 
 The `page_refresh` loop drains `page_refresh_queue`, whose database triggers
 record "this release, artist or label changed" facts, and posts them to the
-frontend's `POST /api/internal/revalidate`. It runs every 30 seconds and claims
+frontend's `POST /api/internal/revalidate`. An account that closes or reopens
+records one fact too; the loop turns it into the collection, tag and show pages
+that name the person, at most 500 of each, and any beyond that show the change
+when their own one-hour cache lifetime ends. It runs every 30 seconds and claims
 facts at least 15 seconds old, so a committed write reaches the frontend in
 under a minute. Its first run is at process start. It keeps a
 `background_service_runs` row so the overdue check reports it if it stops

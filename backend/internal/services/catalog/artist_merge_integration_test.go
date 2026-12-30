@@ -120,7 +120,7 @@ func (s *ArtistMergeIntegrationSuite) seedPendingEdit(
 	edit := &adminm.PendingEntityEdit{
 		EntityType:   adminm.PendingEditEntityArtist,
 		EntityID:     artistID,
-		SubmittedBy:  userID,
+		SubmittedBy:  &userID,
 		FieldChanges: &changes,
 		Summary:      "name fix",
 		Status:       status,

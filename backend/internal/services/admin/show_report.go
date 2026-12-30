@@ -11,6 +11,7 @@ import (
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	communitym "psychic-homily-backend/internal/models/community"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/shared"
 )
 
 // ShowReportService handles show report business logic
@@ -97,7 +98,12 @@ func (s *ShowReportService) GetUserReportForShow(userID, showID uint) (*contract
 		return nil, fmt.Errorf("failed to get report: %w", err)
 	}
 
-	return s.buildReportResponse(&report, nil), nil
+	// The reporter reads this, not an admin, so the id of a reviewer whose
+	// account is closed is withheld.
+	resp := s.buildReportResponse(&report, nil)
+	reviewerID := shared.UserIDOrZero(report.ReviewedBy)
+	resp.ReviewedBy = shared.BatchPublicUserIDs(s.db, []uint{reviewerID})[reviewerID]
+	return resp, nil
 }
 
 // GetPendingReports returns pending reports for admin review
