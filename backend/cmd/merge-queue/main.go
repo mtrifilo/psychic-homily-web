@@ -1,6 +1,6 @@
-// Command merge-queue marks pull requests ready to merge, shows in which order
-// they would go in, and holds the switch that stops the queue.
-// scripts/merge-queue.sh runs it from any directory of a checkout.
+// Command merge-queue marks pull requests ready and merges the ready ones in
+// batches, through scripts/merge-batch.sh. scripts/merge-queue.sh runs it from
+// any directory of a checkout.
 package main
 
 import (
@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -34,8 +35,15 @@ const usage = `usage: scripts/merge-queue.sh <command>
       Stop the queue. Returns when nothing is being merged by it any more.
   resume --by <who>
       Let it go on. <who> must be the one who set the hold.
+  run
+      One run of the queue, for the scheduled job. By hand, use
+      scripts/merge-batch.sh.
+  install, uninstall
+      The scheduled job of this Mac: a run every 10 minutes, with the code of
+      origin/main. Install again after a change to its starter.sh.
 
-The queue and the stop switch are this Mac's alone.
+The queue, its lock and the stop switch are this Mac's alone. Install the job on
+one machine only.
 `
 
 // usageError is the help text, for a command that cannot be read.
@@ -73,7 +81,7 @@ func command(ctx context.Context, args []string) error {
 		flags.StringVar(&reason, "reason", "", "")
 	case "resume":
 		flags.StringVar(&by, "by", "", "")
-	case "not-ready", "status":
+	case "not-ready", "status", "run", "install", "uninstall":
 	default:
 		return usageError{}
 	}
@@ -104,6 +112,10 @@ func command(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	schedule, err := q.Schedule()
+	if err != nil {
+		return err
+	}
 	switch name {
 	case "ready":
 		mark := mergequeue.Mark{Alone: alone}
@@ -121,13 +133,30 @@ func command(ctx context.Context, args []string) error {
 		}
 		return q.NotReady(ctx, pr, text)
 	case "status":
+		fmt.Println("job:     ", schedule.Status())
 		return q.Status(ctx)
+	case "install":
+		main, err := mainCheckout()
+		if err != nil {
+			return err
+		}
+		if err := schedule.Install(main); err != nil {
+			return err
+		}
+		fmt.Println("job:     ", schedule.Status())
+		return nil
+	case "uninstall":
+		if err := schedule.Uninstall(); err != nil {
+			return err
+		}
+		fmt.Println("job:     ", schedule.Status())
+		return nil
 	case "hold":
 		return q.SetHold(ctx, by, reason)
 	case "resume":
 		return q.Resume(by)
 	default:
-		return usageError{}
+		return q.Run(ctx)
 	}
 }
 
@@ -166,6 +195,11 @@ func number(text string) (int, error) {
 }
 
 func checkout() (string, error) { return revParse("--show-toplevel") }
+
+func mainCheckout() (string, error) {
+	common, err := revParse("--path-format=absolute", "--git-common-dir")
+	return filepath.Dir(common), err
+}
 
 func revParse(args ...string) (string, error) {
 	out, err := exec.Command("git", append([]string{"rev-parse"}, args...)...).Output()

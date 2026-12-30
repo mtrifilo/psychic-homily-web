@@ -400,10 +400,11 @@ func remoteGit(args ...string) string {
 // world is one test's repository, GitHub and queue.
 type world struct {
 	*testing.T
-	q     *Queue
-	work  string
-	start string
-	out   *bytes.Buffer
+	q       *Queue
+	work    string
+	start   string
+	out     *bytes.Buffer
+	notices []string
 }
 
 func newWorld(t *testing.T) *world {
@@ -466,6 +467,10 @@ func newWorld(t *testing.T) *world {
 	t.Setenv("FAKE_SWITCH", w.q.hold.path)
 	w.q.holdEvery, w.q.marksEvery = 10*time.Millisecond, 50*time.Millisecond
 	w.q.now = func() time.Time { return time.Date(2026, 12, 28, 12, 30, 0, 0, time.UTC) }
+	w.q.notify = func(text string) error {
+		w.notices = append(w.notices, text)
+		return nil
+	}
 	w.mainRuns(fakeRun{ID: 100, Status: "completed", Conclusion: "success", Commit: w.start})
 	return w
 }

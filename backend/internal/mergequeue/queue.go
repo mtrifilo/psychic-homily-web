@@ -3,6 +3,7 @@ package mergequeue
 import (
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"time"
 )
@@ -22,6 +23,7 @@ type Queue struct {
 	github    GitHub
 	git       Git
 	out       io.Writer
+	notify    func(text string) error
 	now       func() time.Time
 
 	holdEvery, marksEvery time.Duration
@@ -40,9 +42,16 @@ func New(repo string, out io.Writer) (*Queue, error) {
 		mergeLock: filepath.Join(home, ".claude", "psy-merge.lock"),
 		hold:      stopSwitch{path: filepath.Join(dir, "hold.json")},
 		github:    GitHub{dir: repo}, git: Git{dir: repo},
-		out: out, now: time.Now,
+		out: out, notify: postNotification, now: time.Now,
 		holdEvery: 2 * time.Second, marksEvery: time.Minute,
 	}, nil
 }
 
-func (q *Queue) runLock() string { return filepath.Join(q.dir, "run.lock") }
+func (q *Queue) statePath() string { return filepath.Join(q.dir, "state.json") }
+func (q *Queue) runLock() string   { return filepath.Join(q.dir, "run.lock") }
+
+// postNotification passes the text as an argument, never as script.
+func postNotification(text string) error {
+	return exec.Command("osascript", "-e", "on run argv",
+		"-e", `display notification (item 1 of argv) with title "Merge queue"`, "-e", "end run", text).Run()
+}
