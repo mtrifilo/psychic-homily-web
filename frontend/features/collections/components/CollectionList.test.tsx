@@ -26,40 +26,42 @@ vi.mock('@/lib/context/AuthContext', () => ({
 // Mock next/navigation
 const mockPush = vi.fn()
 const mockReplace = vi.fn()
-const mockSearchParams = new URLSearchParams()
-// The address bar: a navigation writes `mockSearchParams` and re-renders.
-const address = { version: 0, listeners: new Set<() => void>() }
+// The address bar is jsdom's own; every write to it re-renders the readers of
+// `useSearchParams`, as Next's patched history does.
+const addressListeners = new Set<() => void>()
+const writeHistory = {
+  pushState: window.history.pushState.bind(window.history),
+  replaceState: window.history.replaceState.bind(window.history),
+}
 const goTo = (href: string) => {
-  for (const name of [...mockSearchParams.keys()]) mockSearchParams.delete(name)
-  new URL(href, 'http://x').searchParams.forEach((value, name) =>
-    mockSearchParams.set(name, value)
-  )
-  address.version++
-  address.listeners.forEach(notify => notify())
+  writeHistory.replaceState(null, '', href)
+  addressListeners.forEach(notify => notify())
+}
+const setParam = (name: string, value: string) => {
+  const params = new URLSearchParams(window.location.search)
+  params.set(name, value)
+  goTo(`/collections?${params}`)
 }
 const mockRouter = {
-  push: (href: string, options: unknown) => {
-    mockPush(href, options)
-    goTo(href)
-  },
+  push: vi.fn(),
   replace: (href: string, options: unknown) => {
     mockReplace(href, options)
     goTo(href)
   },
 }
 vi.mock('next/navigation', async () => {
-  const { useSyncExternalStore } = await import('react')
+  const { useMemo, useSyncExternalStore } = await import('react')
   return {
     useRouter: () => mockRouter,
     useSearchParams: () => {
-      useSyncExternalStore(
+      const search = useSyncExternalStore(
         notify => {
-          address.listeners.add(notify)
-          return () => address.listeners.delete(notify)
+          addressListeners.add(notify)
+          return () => addressListeners.delete(notify)
         },
-        () => address.version
+        () => window.location.search
       )
-      return mockSearchParams
+      return useMemo(() => new URLSearchParams(search), [search])
     },
   }
 })
@@ -187,7 +189,15 @@ describe('CollectionList', () => {
     // PSY-586: clear tab/tag state between tests so the URL-driven
     // active-tab/tag derivation doesn't leak across cases. (URLSearchParams
     // is module-scoped and shared.)
-    for (const name of [...mockSearchParams.keys()]) mockSearchParams.delete(name)
+    goTo('/collections')
+    window.history.pushState = (_state, _unused, href) => {
+      mockPush(href)
+      goTo(String(href))
+    }
+    window.history.replaceState = (_state, _unused, href) => {
+      mockReplace(href)
+      goTo(String(href))
+    }
     mockAuthContext.mockReturnValue({
       user: null,
       isAuthenticated: false,
@@ -405,11 +415,11 @@ describe('CollectionList', () => {
       // It previously rendered the default (All) tab and asserted the search
       // term was forwarded anyway — codifying the wasted request PSY-1779
       // removed.
-      mockSearchParams.set('tab', 'yours')
+      setParam('tab', 'yours')
       render(<CollectionList />)
       const searchInput = screen.getByPlaceholderText('Search collections...')
       await user.type(searchInput, 'shoegaze')
-      await waitFor(() => expect(mockSearchParams.get('search')).toBe('shoegaze'))
+      await waitFor(() => expect(new URLSearchParams(window.location.search).get('search')).toBe('shoegaze'))
 
       // CreateCollectionForm also invokes useMyCollections() with no args —
       // filter to the list view's call (the one that carries the search arg).
@@ -447,7 +457,7 @@ describe('CollectionList', () => {
       render(<CollectionList />)
       const searchInput = screen.getByPlaceholderText('Search collections...')
       await user.type(searchInput, 'shoegaze')
-      await waitFor(() => expect(mockSearchParams.get('search')).toBe('shoegaze'))
+      await waitFor(() => expect(new URLSearchParams(window.location.search).get('search')).toBe('shoegaze'))
 
       const searchCalls = mockUseMyCollections.mock.calls.filter(
         (args: unknown[]) => args[0] !== undefined
@@ -468,7 +478,7 @@ describe('CollectionList', () => {
     // VenueList, ArtistList) — apply it rather than presenting stale rows as
     // the answer.
     it('dims the Yours grid while showing placeholder data for a new search', () => {
-      mockSearchParams.set('tab', 'yours')
+      setParam('tab', 'yours')
       mockAuthContext.mockReturnValue({
         user: { id: '1' },
         isAuthenticated: true,
@@ -498,7 +508,7 @@ describe('CollectionList', () => {
     // A same-key background revalidation must NOT dim — that is the bug the
     // `isPlaceholderData` term (rather than raw `isFetching`) exists to avoid.
     it('does not dim the Yours grid during a same-key refetch', () => {
-      mockSearchParams.set('tab', 'yours')
+      setParam('tab', 'yours')
       mockAuthContext.mockReturnValue({
         user: { id: '1' },
         isAuthenticated: true,
@@ -611,19 +621,26 @@ describe('CollectionList', () => {
       render(<CollectionList />)
 
       await user.click(screen.getByRole('button', { name: 'Artists' }))
-      expect(mockPush).toHaveBeenLastCalledWith('/collections?type=artist', { scroll: false })
+      expect(mockPush).toHaveBeenLastCalledWith('/collections?type=artist')
 
       act(() => goTo('/collections?type=artist&page=2'))
       await user.click(screen.getByTestId('tab-popular'))
-      expect(mockPush).toHaveBeenLastCalledWith('/collections?type=artist&tab=popular', {
-        scroll: false,
-      })
+      expect(mockPush).toHaveBeenLastCalledWith('/collections?type=artist&tab=popular')
 
       act(() => goTo('/collections?page=2'))
       await user.type(screen.getByLabelText('Search collections'), 'doom')
       await waitFor(() =>
-        expect(mockReplace).toHaveBeenLastCalledWith('/collections?search=doom', { scroll: false })
+        expect(mockReplace).toHaveBeenLastCalledWith('/collections?search=doom')
       )
+    })
+
+    it('keeps a search typed just before a tab is clicked', async () => {
+      const user = userEvent.setup()
+      publicPage(124)
+      render(<CollectionList />)
+      await user.type(screen.getByLabelText('Search collections'), 'doom')
+      await user.click(screen.getByTestId('tab-popular'))
+      expect(window.location.search).toBe('?search=doom&tab=popular')
     })
 
     it('follows a search that Back or a link brings', () => {
@@ -727,7 +744,7 @@ describe('CollectionList', () => {
   // PSY-354: tag-filter URL plumbing.
   describe('tag filter (PSY-354)', () => {
     it('does not render the active-filter pill when ?tag is absent', () => {
-      mockSearchParams.delete('tag')
+      goTo('/collections')
       mockUseCollections.mockReturnValue({
         data: { collections: [] },
         isLoading: false,
@@ -741,7 +758,7 @@ describe('CollectionList', () => {
     })
 
     it('renders the active-filter pill with tag slug when ?tag is set', () => {
-      mockSearchParams.set('tag', 'phoenix')
+      setParam('tag', 'phoenix')
       mockUseCollections.mockReturnValue({
         data: { collections: [] },
         isLoading: false,
@@ -752,11 +769,11 @@ describe('CollectionList', () => {
       const pill = screen.getByTestId('collection-tag-filter-pill')
       expect(pill).toBeInTheDocument()
       expect(pill.textContent).toContain('phoenix')
-      mockSearchParams.delete('tag')
+      goTo('/collections')
     })
 
     it('passes tag from URL into useCollections params', () => {
-      mockSearchParams.set('tag', 'best-of-2026')
+      setParam('tag', 'best-of-2026')
       mockUseCollections.mockReturnValue({
         data: { collections: [] },
         isLoading: false,
@@ -768,12 +785,12 @@ describe('CollectionList', () => {
       expect(mockUseCollections).toHaveBeenCalledWith(
         expect.objectContaining({ tag: 'best-of-2026' })
       )
-      mockSearchParams.delete('tag')
+      goTo('/collections')
     })
 
-    it('clears the filter via router.replace when X is clicked', async () => {
+    it('clears the filter without a history entry when X is clicked', async () => {
       const user = userEvent.setup()
-      mockSearchParams.set('tag', 'phoenix')
+      setParam('tag', 'phoenix')
       mockUseCollections.mockReturnValue({
         data: { collections: [] },
         isLoading: false,
@@ -784,7 +801,7 @@ describe('CollectionList', () => {
       const clearBtn = screen.getByTestId('collection-tag-filter-clear')
       await user.click(clearBtn)
       expect(mockReplace).toHaveBeenCalled()
-      mockSearchParams.delete('tag')
+      goTo('/collections')
     })
   })
 
@@ -805,7 +822,7 @@ describe('CollectionList', () => {
     })
 
     it('lands on All when ?tab=all is explicit', () => {
-      mockSearchParams.set('tab', 'all')
+      setParam('tab', 'all')
       mockUseCollections.mockReturnValue({
         data: { collections: [] },
         isLoading: false,
@@ -817,7 +834,7 @@ describe('CollectionList', () => {
     })
 
     it('lands on Popular when ?tab=popular', () => {
-      mockSearchParams.set('tab', 'popular')
+      setParam('tab', 'popular')
       mockUseCollections.mockReturnValue({
         data: { collections: [] },
         isLoading: false,
@@ -829,7 +846,7 @@ describe('CollectionList', () => {
     })
 
     it('lands on Recent when ?tab=recent', () => {
-      mockSearchParams.set('tab', 'recent')
+      setParam('tab', 'recent')
       mockUseCollections.mockReturnValue({
         data: { collections: [] },
         isLoading: false,
@@ -841,7 +858,7 @@ describe('CollectionList', () => {
     })
 
     it('lands on Featured when ?tab=featured', () => {
-      mockSearchParams.set('tab', 'featured')
+      setParam('tab', 'featured')
       mockUseCollections.mockReturnValue({
         data: { collections: [] },
         isLoading: false,
@@ -859,7 +876,7 @@ describe('CollectionList', () => {
         isLoading: false,
         logout: vi.fn(),
       })
-      mockSearchParams.set('tab', 'yours')
+      setParam('tab', 'yours')
       mockUseCollections.mockReturnValue({
         data: { collections: [] },
         isLoading: false,
@@ -873,7 +890,7 @@ describe('CollectionList', () => {
     // Auth-gate edge case: ?tab=yours for a logged-out user. The Yours tab
     // isn't rendered, so Radix would highlight nothing. Coerce to All.
     it('falls back to All when ?tab=yours but user is unauthenticated', () => {
-      mockSearchParams.set('tab', 'yours')
+      setParam('tab', 'yours')
       mockUseCollections.mockReturnValue({
         data: { collections: [] },
         isLoading: false,
@@ -885,7 +902,7 @@ describe('CollectionList', () => {
     })
 
     it('falls back to All silently when ?tab= is an unknown value', () => {
-      mockSearchParams.set('tab', 'garbage')
+      setParam('tab', 'garbage')
       mockUseCollections.mockReturnValue({
         data: { collections: [] },
         isLoading: false,
@@ -914,8 +931,7 @@ describe('CollectionList', () => {
       render(<CollectionList />)
       await user.click(screen.getByTestId('tab-popular'))
       expect(mockPush).toHaveBeenCalledWith(
-        '/collections?tab=popular',
-        expect.objectContaining({ scroll: false })
+        '/collections?tab=popular'
       )
       // Push, not replace, so back/forward restores the previous tab.
       expect(mockReplace).not.toHaveBeenCalled()
@@ -923,7 +939,7 @@ describe('CollectionList', () => {
 
     it('omits tab=all from the URL when the All tab is clicked from another tab', async () => {
       const user = userEvent.setup()
-      mockSearchParams.set('tab', 'popular')
+      setParam('tab', 'popular')
       mockUseCollections.mockReturnValue({
         data: { collections: [] },
         isLoading: false,
@@ -935,14 +951,13 @@ describe('CollectionList', () => {
       // All is the default, so we drop the param entirely instead of
       // emitting `?tab=all`. Cleaner URLs; back-button still works.
       expect(mockPush).toHaveBeenCalledWith(
-        '/collections',
-        expect.objectContaining({ scroll: false })
+        '/collections'
       )
     })
 
     it('preserves unrelated query params (e.g. ?tag=) when pushing tab change', async () => {
       const user = userEvent.setup()
-      mockSearchParams.set('tag', 'phoenix')
+      setParam('tag', 'phoenix')
       mockUseCollections.mockReturnValue({
         data: { collections: [] },
         isLoading: false,
@@ -955,8 +970,7 @@ describe('CollectionList', () => {
       // independent URL state, so the user's filter shouldn't reset just
       // because they switched tabs.
       expect(mockPush).toHaveBeenCalledWith(
-        expect.stringMatching(/^\/collections\?/),
-        expect.objectContaining({ scroll: false })
+        expect.stringMatching(/^\/collections\?/)
       )
       const pushedUrl = mockPush.mock.calls[0]?.[0] as string
       expect(pushedUrl).toContain('tab=recent')

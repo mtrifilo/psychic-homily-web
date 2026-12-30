@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { LIST_PAGE_SIZE, listPageHref } from '@/components/shared/paginationChrome'
 
@@ -44,9 +44,14 @@ export function useLastPageRedirect(
   const total = query?.isPlaceholderData ? undefined : query?.data?.total
   const lastPage = Math.max(1, Math.ceil((total ?? 0) / LIST_PAGE_SIZE))
   const pastTheEnd = total !== undefined && page > lastPage
+  // The empty answer goes on as the last page's placeholder until that page
+  // is read, so the correction lasts until the query answers for itself.
+  const [correcting, setCorrecting] = useState(false)
+  if (pastTheEnd && !correcting) setCorrecting(true)
+  if (correcting && !pastTheEnd && !query?.isPlaceholderData) setCorrecting(false)
   const lastPageHref = pageHref(lastPage)
   useEffect(() => {
     if (pastTheEnd) router.replace(lastPageHref, { scroll: false })
   }, [pastTheEnd, lastPageHref, router])
-  return pastTheEnd
+  return pastTheEnd || (correcting && Boolean(query?.isPlaceholderData))
 }

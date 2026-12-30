@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsTrigger } from '@/components/ui/tabs'
 import { useAuthContext } from '@/lib/context/AuthContext'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
 import { useDismissTimer } from '@/lib/hooks/common'
 import { useLastPageRedirect, useListPage } from '@/lib/hooks/common/useListPage'
 import {
@@ -54,7 +54,6 @@ function resolveActiveTab(
 
 export function CollectionList() {
   const { isAuthenticated } = useAuthContext()
-  const router = useRouter()
   const searchParams = useSearchParams()
   const { openCreateDrawer } = useCreateCollectionDrawer()
 
@@ -64,23 +63,28 @@ export function CollectionList() {
 
   // Every filter lives in the URL, so a page link carries the list it pages
   // through. Changing one starts that list over, so it drops `page`; every
-  // param this function is not asked about survives.
-  const filteredHref = (changes: Record<string, string | null>) => {
-    const params = new URLSearchParams(searchParams.toString())
+  // param this function is not asked about survives. The history API and the
+  // address bar, not the router and the rendered params: the write is done when
+  // this returns, so quick changes add up and none lands late over another.
+  const changeFilters = (
+    method: 'pushState' | 'replaceState',
+    changes: Record<string, string | null>
+  ) => {
+    const params = new URLSearchParams(window.location.search)
     params.delete('page')
     for (const [name, value] of Object.entries(changes)) {
       if (value) params.set(name, value)
       else params.delete(name)
     }
     const qs = params.toString()
-    return qs ? `/collections?${qs}` : '/collections'
+    window.history[method](null, '', qs ? `/collections?${qs}` : '/collections')
   }
 
   const handleTabChange = (next: string) => {
     if (!isBrowseTab(next)) return
     // PSY-586: push (not replace) so back/forward restores the previous
     // tab. Omit `tab=all` from the URL since it's the default.
-    router.push(filteredHref({ tab: next === 'all' ? null : next }), { scroll: false })
+    changeFilters('pushState', { tab: next === 'all' ? null : next })
   }
 
   const searchTerm = (searchParams.get('search') ?? '').trim()
@@ -96,18 +100,23 @@ export function CollectionList() {
       setSearchInput(searchTerm)
     }
   }
-  const { schedule: scheduleSearch } = useDismissTimer(() => {
+  const writeSearch = () => {
     const term = searchInput.trim()
-    if (term === searchTerm) return
+    const current = new URLSearchParams(window.location.search).get('search') ?? ''
+    if (term === current.trim()) return
     setWrittenSearch(term)
     // Replace: a history entry for every pause in typing helps nobody.
-    router.replace(filteredHref({ search: term }), { scroll: false })
-  }, SEARCH_DEBOUNCE_MS)
+    changeFilters('replaceState', { search: term })
+  }
+  const { schedule: scheduleSearch, cancel: cancelSearch } = useDismissTimer(
+    writeSearch,
+    SEARCH_DEBOUNCE_MS
+  )
 
   const typeParam = searchParams.get('type')
   const entityTypeFilter = isEntityType(typeParam) ? typeParam : 'all'
   const setEntityTypeFilter = (type: CollectionEntityType | 'all') =>
-    router.push(filteredHref({ type: type === 'all' ? null : type }), { scroll: false })
+    changeFilters('pushState', { type: type === 'all' ? null : type })
 
   // Determine whether to filter featured on the backend
   const isFeaturedTab = activeTab === 'featured'
@@ -117,12 +126,12 @@ export function CollectionList() {
   // shareable + back-button-restorable. Single-tag for the MVP.
   const tagFilter = searchParams.get('tag') ?? ''
 
-  // Clear the active tag pill — pushes a URL without `tag=`. Use
-  // router.replace so the back button doesn't bounce back into the
+  // Clear the active tag pill: rewrite the URL without `tag=`. Replace, so
+  // the back button doesn't bounce back into the
   // filtered view (the filter clear is part of the same navigation
   // intent, not a separate history entry).
   const handleClearTag = () => {
-    router.replace(filteredHref({ tag: null }), { scroll: false })
+    changeFilters('replaceState', { tag: null })
   }
 
   // Fetch public collections (with search + featured + entity-type filters)
@@ -232,6 +241,12 @@ export function CollectionList() {
             onChange={(e) => {
               setSearchInput(e.target.value)
               scheduleSearch()
+            }}
+            // Leaving the box ends the wait, so the search is in the URL
+            // before whatever is clicked next navigates.
+            onBlur={() => {
+              cancelSearch()
+              writeSearch()
             }}
             className="pl-9"
             aria-label="Search collections"

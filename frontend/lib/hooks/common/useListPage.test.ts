@@ -73,6 +73,24 @@ describe('useLastPageRedirect', () => {
     expect(replace).not.toHaveBeenCalled()
   })
 
+  it('holds until the last page has been read, not only until its address is set', () => {
+    type Props = { page: number; isPlaceholderData: boolean }
+    const { result, rerender } = renderHook(
+      ({ page, isPlaceholderData }: Props) =>
+        useLastPageRedirect(page, { data: { total: 124 }, isPlaceholderData }, href),
+      { initialProps: { page: 9, isPlaceholderData: false } }
+    )
+    expect(result.current).toBe(true)
+    // Page 3 is on its way; the rows on screen are still page 9's none.
+    rerender({ page: 3, isPlaceholderData: true })
+    expect(result.current).toBe(true)
+    rerender({ page: 3, isPlaceholderData: false })
+    expect(result.current).toBe(false)
+    // An ordinary page change afterwards is no correction.
+    rerender({ page: 2, isPlaceholderData: true })
+    expect(result.current).toBe(false)
+  })
+
   it("never acts on another query's total", () => {
     expect(redirect(9, 124, true)).toBe(false)
     expect(replace).not.toHaveBeenCalled()
