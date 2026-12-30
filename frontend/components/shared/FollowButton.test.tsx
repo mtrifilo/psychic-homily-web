@@ -189,7 +189,7 @@ describe('FollowButton', () => {
     mockAuthStatus = 'anonymous'
     mockFollowStatusData = undefined
 
-    render(<FollowButton entityType="artists" entityId={1} />, {
+    render(<FollowButton entityType="artists" entityId={1} entityName="Calexico" />, {
       wrapper: createWrapper(),
     })
 
@@ -241,7 +241,7 @@ describe('FollowButton', () => {
   it('keeps the subject and className through every not-following state', () => {
     mockFollowStatusData = undefined
     const ui = (
-      <FollowButton entityType="scenes" entityId="chicago-il" subject="Chicago" className="h-11" />
+      <FollowButton entityType="scenes" entityId="chicago-il" entityName="Chicago, IL" subject="Chicago" className="h-11" />
     )
     const { rerender } = render(ui, { wrapper: createWrapper() })
     const button = () => screen.getByRole('button', { name: 'Follow Chicago' })
@@ -250,7 +250,7 @@ describe('FollowButton', () => {
 
     mockFollowStatusData = { follower_count: 0, is_following: false }
     rerender(
-      <FollowButton entityType="scenes" entityId="chicago-il" subject="Chicago" className="h-11" />
+      <FollowButton entityType="scenes" entityId="chicago-il" entityName="Chicago, IL" subject="Chicago" className="h-11" />
     )
     expect(button()).toBeEnabled()
     expect(button()).toHaveClass('h-11')
@@ -260,7 +260,7 @@ describe('FollowButton', () => {
     mockFollowStatusData = { follower_count: 0, is_following: true }
 
     render(
-      <FollowButton entityType="scenes" entityId="chicago-il" subject="Chicago" />,
+      <FollowButton entityType="scenes" entityId="chicago-il" entityName="Chicago, IL" subject="Chicago" />,
       { wrapper: createWrapper() }
     )
 
@@ -310,7 +310,7 @@ describe('FollowButton', () => {
   it('keeps the subject for screen readers only while the mouse is over it', async () => {
     const user = userEvent.setup()
     mockFollowStatusData = { follower_count: 0, is_following: true }
-    render(<FollowButton entityType="scenes" entityId="chicago-il" subject="Chicago" />, {
+    render(<FollowButton entityType="scenes" entityId="chicago-il" entityName="Chicago, IL" subject="Chicago" />, {
       wrapper: createWrapper(),
     })
 
@@ -323,7 +323,7 @@ describe('FollowButton', () => {
   it('still says "Following" after a tap, which never leaves the button', async () => {
     const user = userEvent.setup()
     mockFollowStatusData = { follower_count: 0, is_following: true }
-    render(<FollowButton entityType="artists" entityId={1} />, { wrapper: createWrapper() })
+    render(<FollowButton entityType="artists" entityId={1} entityName="Calexico" />, { wrapper: createWrapper() })
 
     await user.pointer({ keys: '[TouchA]', target: screen.getByRole('button') })
 
