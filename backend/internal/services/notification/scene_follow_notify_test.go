@@ -2,10 +2,10 @@ package notification
 
 import (
 	"fmt"
-	"time"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	notificationm "psychic-homily-backend/internal/models/notification"
 	"psychic-homily-backend/internal/services/contracts"
+	"time"
 )
 
 // Scene-follow fan-out tests (PSY-1341) — run inside NotificationFilterSuite
