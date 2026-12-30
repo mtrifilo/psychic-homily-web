@@ -385,6 +385,27 @@ describe('RequestDetail', () => {
       expect(screen.getAllByText(/View proposed Slowdive/i)).toHaveLength(1)
     })
 
+    it('keeps the review panel usable when the proposed entity is withheld', () => {
+      mockUseRequest.mockReturnValue(
+        queryResult({
+          data: makeRequest({
+            entity_type: 'show',
+            status: 'pending_fulfillment',
+            fulfiller_name: 'contributor-cara',
+            requested_entity_id: undefined,
+            requested_entity_slug: undefined,
+            requested_entity_name: undefined,
+          }),
+        })
+      )
+      render(<RequestDetail requestId={42} />)
+      expect(
+        screen.getByRole('button', { name: /Approve fulfillment/i })
+      ).toBeEnabled()
+      expect(screen.getByRole('button', { name: /^Reject$/i })).toBeEnabled()
+      expect(screen.queryByText(/View proposed/i)).not.toBeInTheDocument()
+    })
+
     it('shows the proposed link in the main block for a non-reviewer (PSY-917)', () => {
       // A viewer who is NOT the requester/admin sees the proposed entity via
       // the main block (no review panel for them).

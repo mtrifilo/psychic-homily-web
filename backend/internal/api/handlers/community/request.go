@@ -90,7 +90,7 @@ func (h *RequestHandler) CreateRequestHandler(ctx context.Context, req *CreateRe
 	}
 
 	request.Requester = *user
-	resp := buildRequestResponse(request, nil)
+	resp := h.buildViewerResponse(ctx, request, nil)
 	return &CreateRequestHandlerResponse{Body: resp}, nil
 }
 
@@ -130,6 +130,10 @@ func (h *RequestHandler) ListRequestsHandler(ctx context.Context, req *ListReque
 	// Check if user is authenticated for including their votes
 	user := middleware.GetUserFromContext(ctx)
 
+	// The public tier for every caller: a list that merely contains shows does
+	// not vary by who reads it.
+	entityIDs := h.requestService.PublishableEntityIDs(requests, contracts.ShowViewer{})
+
 	responses := make([]*contracts.RequestResponse, len(requests))
 	for i := range requests {
 		var userVote *int
@@ -139,7 +143,7 @@ func (h *RequestHandler) ListRequestsHandler(ctx context.Context, req *ListReque
 				userVote = &vote.Vote
 			}
 		}
-		responses[i] = buildRequestResponse(&requests[i], userVote)
+		responses[i] = buildRequestResponse(&requests[i], entityIDs[requests[i].ID], userVote)
 	}
 
 	resp := &ListRequestsHandlerResponse{}
@@ -188,18 +192,19 @@ func (h *RequestHandler) GetRequestHandler(ctx context.Context, req *GetRequestH
 		}
 	}
 
-	resp := buildRequestResponse(request, userVote)
+	resp := h.buildViewerResponse(ctx, request, userVote)
 
 	// PSY-917: resolve the referenced entity to a linkable slug + name so the
 	// pending-fulfillment review panel can render a "View proposed {entity}"
 	// link. Detail-path only — list responses skip this to avoid an N+1
 	// resolve. Resolution failure is non-fatal: the request still renders,
-	// just without the entity link.
-	if request.RequestedEntityID != nil {
-		if ref, refErr := h.requestService.ResolveEntityRef(request.EntityType, *request.RequestedEntityID); refErr != nil {
+	// just without the entity link. resp carries the id only when this viewer
+	// may see the entity.
+	if resp.RequestedEntityID != nil {
+		if ref, refErr := h.requestService.ResolveEntityRef(request.EntityType, *resp.RequestedEntityID, middleware.GetShowViewerFromContext(ctx)); refErr != nil {
 			logger.FromContext(ctx).Warn("request_entity_ref_resolve_failed",
 				"data_request_id", request.ID, "entity_type", request.EntityType,
-				"entity_id", *request.RequestedEntityID, "error", refErr.Error())
+				"entity_id", *resp.RequestedEntityID, "error", refErr.Error())
 		} else if ref != nil {
 			resp.RequestedEntitySlug = ref.Slug
 			if ref.Name != "" {
@@ -257,7 +262,7 @@ func (h *RequestHandler) UpdateRequestHandler(ctx context.Context, req *UpdateRe
 		})
 	}
 
-	resp := buildRequestResponse(request, nil)
+	resp := h.buildViewerResponse(ctx, request, nil)
 	return &UpdateRequestHandlerResponse{Body: resp}, nil
 }
 
@@ -411,7 +416,7 @@ func (h *RequestHandler) FulfillRequestHandler(ctx context.Context, req *Fulfill
 		entityType = r.EntityType
 	}
 
-	err = h.requestService.FulfillRequest(uint(id), user.ID, req.Body.FulfilledEntityID)
+	err = h.requestService.FulfillRequest(uint(id), middleware.GetShowViewerFromContext(ctx), req.Body.FulfilledEntityID)
 	if err != nil {
 		mappedErr := mapRequestError(err)
 		if mappedErr != nil {
@@ -630,14 +635,26 @@ func (h *RequestHandler) CloseRequestHandler(ctx context.Context, req *CloseRequ
 // Helpers
 // ============================================================================
 
+// buildViewerResponse is buildRequestResponse for one request, answered for the
+// caller of ctx.
+func (h *RequestHandler) buildViewerResponse(ctx context.Context, request *communitym.Request, userVote *int) *contracts.RequestResponse {
+	entityIDs := h.requestService.PublishableEntityIDs(
+		[]communitym.Request{*request}, middleware.GetShowViewerFromContext(ctx))
+	return buildRequestResponse(request, entityIDs[request.ID], userVote)
+}
+
 // buildRequestResponse converts a communitym.Request to a RequestResponse.
-func buildRequestResponse(request *communitym.Request, userVote *int) *contracts.RequestResponse {
+//
+// entityID is the requested_entity_id to publish, from PublishableEntityIDs. It
+// is a parameter so the row's own column, which may name a hidden show, is never
+// copied by default.
+func buildRequestResponse(request *communitym.Request, entityID *uint, userVote *int) *contracts.RequestResponse {
 	resp := &contracts.RequestResponse{
 		ID:                request.ID,
 		Title:             request.Title,
 		Description:       request.Description,
 		EntityType:        request.EntityType,
-		RequestedEntityID: request.RequestedEntityID,
+		RequestedEntityID: entityID,
 		Status:            request.Status,
 		RequesterID:       shared.PublicUserID(&request.Requester),
 		FulfillerID:       shared.PublicUserID(request.Fulfiller),

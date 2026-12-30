@@ -1556,3 +1556,26 @@ func (suite *ArtistServiceIntegrationTestSuite) TestGetArtistBySlug_PopulatesSta
 	suite.Require().NotNil(resp.Stats, "Stats must be populated on GetArtistBySlug responses too")
 	suite.Equal(1, resp.Stats.ShowsTracked)
 }
+
+// The stat is public and cached, so it counts the shows everyone may see.
+func (suite *ArtistServiceIntegrationTestSuite) TestGetArtist_ShowsTrackedCountsVisibleShowsOnly() {
+	artist, err := suite.artistService.CreateArtist(&contracts.CreateArtistRequest{Name: "Visible Shows Artist"})
+	suite.Require().NoError(err)
+	user := suite.createTestUser()
+	venue := suite.createTestVenue("Visible Shows Venue", "Phoenix", "AZ")
+	suite.createApprovedShowWithArtist(artist.ID, venue.ID, user.ID, time.Now().AddDate(0, 1, 0))
+	for i, status := range []catalogm.ShowStatus{
+		catalogm.ShowStatusPending, catalogm.ShowStatusPrivate, catalogm.ShowStatusRejected,
+	} {
+		show := suite.createApprovedShowWithArtist(artist.ID, venue.ID, user.ID, time.Now().AddDate(0, 2+i, 0))
+		suite.Require().NoError(suite.db.Model(show).Update("status", status).Error)
+	}
+
+	byID, err := suite.artistService.GetArtist(artist.ID)
+	suite.Require().NoError(err)
+	suite.Equal(1, byID.Stats.ShowsTracked)
+
+	bySlug, err := suite.artistService.GetArtistBySlug(artist.Slug)
+	suite.Require().NoError(err)
+	suite.Equal(1, bySlug.Stats.ShowsTracked)
+}

@@ -1,6 +1,7 @@
 package community
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	communitym "psychic-homily-backend/internal/models/community"
 	notificationm "psychic-homily-backend/internal/models/notification"
+	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/testutil"
 )
 
@@ -103,6 +105,7 @@ func (suite *RequestServiceIntegrationTestSuite) SetupTest() {
 	// PSY-917: ResolveEntityRef tests seed releases; purge them too so IDs
 	// don't drift across runs.
 	_, _ = sqlDB.Exec("DELETE FROM releases")
+	_, _ = sqlDB.Exec("DELETE FROM shows")
 	_, _ = sqlDB.Exec("DELETE FROM notification_log")
 	_, _ = sqlDB.Exec("DELETE FROM users")
 }
@@ -227,7 +230,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestListRequests_FilterByStatus
 	_, _ = suite.requestService.CreateRequest(user.ID, "Also Pending", "", "venue", nil)
 
 	// Fulfill one request
-	_ = suite.requestService.FulfillRequest(r1.ID, user.ID, nil)
+	_ = suite.requestService.FulfillRequest(r1.ID, contracts.ShowViewer{UserID: user.ID}, nil)
 
 	requests, total, err := suite.requestService.ListRequests("pending", "", "newest", 20, 0)
 	suite.Require().NoError(err)
@@ -544,7 +547,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestFulfillRequest_SubmitsForAp
 	fulfiller := suite.createTestUser("fulfiller")
 	created, _ := suite.requestService.CreateRequest(user.ID, "To Fulfill", "desc", "artist", nil)
 
-	err := suite.requestService.FulfillRequest(created.ID, fulfiller.ID, nil)
+	err := suite.requestService.FulfillRequest(created.ID, contracts.ShowViewer{UserID: fulfiller.ID}, nil)
 	suite.Require().NoError(err)
 
 	request, _ := suite.requestService.GetRequest(created.ID)
@@ -565,7 +568,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestFulfillRequest_WithEntityID
 	// Seed a real artist so the entity-existence + type-match check
 	// passes — pre-748 the service blindly accepted any ID.
 	artistID := createTestArtist(suite.db)
-	err := suite.requestService.FulfillRequest(created.ID, fulfiller.ID, &artistID)
+	err := suite.requestService.FulfillRequest(created.ID, contracts.ShowViewer{UserID: fulfiller.ID}, &artistID)
 	suite.Require().NoError(err)
 
 	request, _ := suite.requestService.GetRequest(created.ID)
@@ -584,7 +587,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestFulfillRequest_EntityTypeMi
 
 	// venueID exists in venues — but the request expects an artist.
 	venueID := createTestVenue(suite.db)
-	err := suite.requestService.FulfillRequest(created.ID, fulfiller.ID, &venueID)
+	err := suite.requestService.FulfillRequest(created.ID, contracts.ShowViewer{UserID: fulfiller.ID}, &venueID)
 	suite.Assert().Error(err)
 
 	var requestErr *apperrors.RequestError
@@ -611,7 +614,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestFulfillRequest_EntityNotFou
 	created, _ := suite.requestService.CreateRequest(user.ID, "Artist Request", "desc", "artist", nil)
 
 	nonExistentID := uint(999999)
-	err := suite.requestService.FulfillRequest(created.ID, fulfiller.ID, &nonExistentID)
+	err := suite.requestService.FulfillRequest(created.ID, contracts.ShowViewer{UserID: fulfiller.ID}, &nonExistentID)
 	suite.Assert().Error(err)
 
 	var requestErr *apperrors.RequestError
@@ -628,9 +631,9 @@ func (suite *RequestServiceIntegrationTestSuite) TestFulfillRequest_AlreadyPendi
 	fulfiller2 := suite.createTestUser("fulfiller2")
 	created, _ := suite.requestService.CreateRequest(user.ID, "To Fulfill", "desc", "artist", nil)
 
-	_ = suite.requestService.FulfillRequest(created.ID, fulfiller1.ID, nil)
+	_ = suite.requestService.FulfillRequest(created.ID, contracts.ShowViewer{UserID: fulfiller1.ID}, nil)
 
-	err := suite.requestService.FulfillRequest(created.ID, fulfiller2.ID, nil)
+	err := suite.requestService.FulfillRequest(created.ID, contracts.ShowViewer{UserID: fulfiller2.ID}, nil)
 	suite.Assert().Error(err)
 
 	var requestErr *apperrors.RequestError
@@ -640,7 +643,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestFulfillRequest_AlreadyPendi
 
 func (suite *RequestServiceIntegrationTestSuite) TestFulfillRequest_NotFound() {
 	user := suite.createTestUser("fulfiller")
-	err := suite.requestService.FulfillRequest(99999, user.ID, nil)
+	err := suite.requestService.FulfillRequest(99999, contracts.ShowViewer{UserID: user.ID}, nil)
 	suite.Assert().Error(err)
 
 	var requestErr *apperrors.RequestError
@@ -658,7 +661,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestApproveFulfillment_ByReques
 	created, _ := suite.requestService.CreateRequest(user.ID, "To Fulfill", "desc", "artist", nil)
 
 	// Submitter lands the request in pending_fulfillment.
-	_ = suite.requestService.FulfillRequest(created.ID, fulfiller.ID, nil)
+	_ = suite.requestService.FulfillRequest(created.ID, contracts.ShowViewer{UserID: fulfiller.ID}, nil)
 
 	// Requester approves → terminal fulfilled.
 	err := suite.requestService.ApproveFulfillment(created.ID, user.ID, false)
@@ -678,7 +681,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestApproveFulfillment_ByAdmin(
 	admin := suite.createTestUser("admin")
 	created, _ := suite.requestService.CreateRequest(user.ID, "To Fulfill", "desc", "artist", nil)
 
-	_ = suite.requestService.FulfillRequest(created.ID, fulfiller.ID, nil)
+	_ = suite.requestService.FulfillRequest(created.ID, contracts.ShowViewer{UserID: fulfiller.ID}, nil)
 
 	// Admin can approve on behalf of the requester (e.g. requester
 	// went inactive).
@@ -697,7 +700,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestApproveFulfillment_NonReque
 	stranger := suite.createTestUser("stranger")
 	created, _ := suite.requestService.CreateRequest(user.ID, "To Fulfill", "desc", "artist", nil)
 
-	_ = suite.requestService.FulfillRequest(created.ID, fulfiller.ID, nil)
+	_ = suite.requestService.FulfillRequest(created.ID, contracts.ShowViewer{UserID: fulfiller.ID}, nil)
 
 	err := suite.requestService.ApproveFulfillment(created.ID, stranger.ID, false)
 	suite.Assert().Error(err)
@@ -721,7 +724,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestApproveFulfillment_Fulfille
 	fulfiller := suite.createTestUser("fulfiller")
 	created, _ := suite.requestService.CreateRequest(user.ID, "To Fulfill", "desc", "artist", nil)
 
-	_ = suite.requestService.FulfillRequest(created.ID, fulfiller.ID, nil)
+	_ = suite.requestService.FulfillRequest(created.ID, contracts.ShowViewer{UserID: fulfiller.ID}, nil)
 
 	err := suite.requestService.ApproveFulfillment(created.ID, fulfiller.ID, false)
 	suite.Assert().Error(err)
@@ -764,7 +767,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestRejectFulfillment_ByRequest
 	created, _ := suite.requestService.CreateRequest(user.ID, "To Fulfill", "desc", "artist", nil)
 
 	artistID := createTestArtist(suite.db)
-	_ = suite.requestService.FulfillRequest(created.ID, fulfiller.ID, &artistID)
+	_ = suite.requestService.FulfillRequest(created.ID, contracts.ShowViewer{UserID: fulfiller.ID}, &artistID)
 
 	// Requester sees the proposal, decides it's wrong, rejects.
 	err := suite.requestService.RejectFulfillment(created.ID, user.ID, false)
@@ -784,7 +787,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestRejectFulfillment_ByAdmin()
 	admin := suite.createTestUser("admin")
 	created, _ := suite.requestService.CreateRequest(user.ID, "To Fulfill", "desc", "artist", nil)
 
-	_ = suite.requestService.FulfillRequest(created.ID, fulfiller.ID, nil)
+	_ = suite.requestService.FulfillRequest(created.ID, contracts.ShowViewer{UserID: fulfiller.ID}, nil)
 
 	err := suite.requestService.RejectFulfillment(created.ID, admin.ID, true)
 	suite.Require().NoError(err)
@@ -799,7 +802,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestRejectFulfillment_NonReques
 	stranger := suite.createTestUser("stranger")
 	created, _ := suite.requestService.CreateRequest(user.ID, "To Fulfill", "desc", "artist", nil)
 
-	_ = suite.requestService.FulfillRequest(created.ID, fulfiller.ID, nil)
+	_ = suite.requestService.FulfillRequest(created.ID, contracts.ShowViewer{UserID: fulfiller.ID}, nil)
 
 	err := suite.requestService.RejectFulfillment(created.ID, stranger.ID, false)
 	suite.Assert().Error(err)
@@ -839,11 +842,11 @@ func (suite *RequestServiceIntegrationTestSuite) TestRejectFulfillment_AllowsRes
 	fulfiller2 := suite.createTestUser("fulfiller2")
 	created, _ := suite.requestService.CreateRequest(user.ID, "To Fulfill", "desc", "artist", nil)
 
-	_ = suite.requestService.FulfillRequest(created.ID, fulfiller1.ID, nil)
+	_ = suite.requestService.FulfillRequest(created.ID, contracts.ShowViewer{UserID: fulfiller1.ID}, nil)
 	_ = suite.requestService.RejectFulfillment(created.ID, user.ID, false)
 
 	// Second fulfiller succeeds now.
-	err := suite.requestService.FulfillRequest(created.ID, fulfiller2.ID, nil)
+	err := suite.requestService.FulfillRequest(created.ID, contracts.ShowViewer{UserID: fulfiller2.ID}, nil)
 	suite.Require().NoError(err)
 
 	request, _ := suite.requestService.GetRequest(created.ID)
@@ -1026,7 +1029,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestNotifyRequesterFulfillmentP
 func (suite *RequestServiceIntegrationTestSuite) TestResolveEntityRef_ArtistWithSlug() {
 	artistID, name, slug := createTestArtistWithSlug(suite.db)
 
-	ref, err := suite.requestService.ResolveEntityRef("artist", artistID)
+	ref, err := suite.requestService.ResolveEntityRef("artist", artistID, contracts.ShowViewer{})
 	suite.Require().NoError(err)
 	suite.Require().NotNil(ref)
 	suite.Require().NotNil(ref.Slug)
@@ -1039,7 +1042,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestResolveEntityRef_ReleaseUse
 	// per-type name-column map resolves the right column.
 	releaseID, title, slug := createTestReleaseWithSlug(suite.db)
 
-	ref, err := suite.requestService.ResolveEntityRef("release", releaseID)
+	ref, err := suite.requestService.ResolveEntityRef("release", releaseID, contracts.ShowViewer{})
 	suite.Require().NoError(err)
 	suite.Require().NotNil(ref)
 	suite.Require().NotNil(ref.Slug)
@@ -1053,7 +1056,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestResolveEntityRef_NullSlugSu
 	// name but a nil Slug so the frontend omits the broken link.
 	artistID := createTestArtist(suite.db)
 
-	ref, err := suite.requestService.ResolveEntityRef("artist", artistID)
+	ref, err := suite.requestService.ResolveEntityRef("artist", artistID, contracts.ShowViewer{})
 	suite.Require().NoError(err)
 	suite.Require().NotNil(ref)
 	suite.Assert().Nil(ref.Slug)
@@ -1063,15 +1066,31 @@ func (suite *RequestServiceIntegrationTestSuite) TestResolveEntityRef_NullSlugSu
 func (suite *RequestServiceIntegrationTestSuite) TestResolveEntityRef_MissingRowReturnsNil() {
 	// A stale RequestedEntityID (entity since deleted) degrades to "no link"
 	// rather than an error.
-	ref, err := suite.requestService.ResolveEntityRef("artist", 999999)
+	ref, err := suite.requestService.ResolveEntityRef("artist", 999999, contracts.ShowViewer{})
 	suite.Require().NoError(err)
 	suite.Assert().Nil(ref)
+}
+
+// The lookup carries the show visibility rule itself, so a caller that skips
+// PublishableEntityIDs still resolves nothing it may not publish.
+func (suite *RequestServiceIntegrationTestSuite) TestResolveEntityRef_HiddenShowReturnsNil() {
+	show := &catalogm.Show{Title: "Hidden Ref", EventDate: time.Now().UTC(), Status: catalogm.ShowStatusPrivate}
+	suite.Require().NoError(suite.db.Create(show).Error)
+
+	ref, err := suite.requestService.ResolveEntityRef("show", show.ID, contracts.ShowViewer{})
+	suite.Require().NoError(err)
+	suite.Nil(ref)
+
+	ref, err = suite.requestService.ResolveEntityRef("show", show.ID, contracts.ShowViewer{IsAdmin: true})
+	suite.Require().NoError(err)
+	suite.Require().NotNil(ref)
+	suite.Equal("Hidden Ref", ref.Name)
 }
 
 func (suite *RequestServiceIntegrationTestSuite) TestResolveEntityRef_UnknownTypeReturnsNil() {
 	// Defensive: an unsupported entity_type can't be resolved, but it must
 	// not error — CreateRequest already gates the type.
-	ref, err := suite.requestService.ResolveEntityRef("mixtape", 1)
+	ref, err := suite.requestService.ResolveEntityRef("mixtape", 1, contracts.ShowViewer{})
 	suite.Require().NoError(err)
 	suite.Assert().Nil(ref)
 }
@@ -1111,11 +1130,33 @@ func (suite *RequestServiceIntegrationTestSuite) TestListRequests_LoadsTheFulfil
 	fulfiller := suite.createTestUser("fulfiller")
 	request, err := suite.requestService.CreateRequest(suite.createTestUser("owner").ID, "Listed", "", "artist", nil)
 	suite.Require().NoError(err)
-	suite.Require().NoError(suite.requestService.FulfillRequest(request.ID, fulfiller.ID, nil))
+	suite.Require().NoError(suite.requestService.FulfillRequest(request.ID, contracts.ShowViewer{UserID: fulfiller.ID}, nil))
 
 	listed, _, err := suite.requestService.ListRequests("", "", "", 20, 0)
 	suite.Require().NoError(err)
 	suite.Require().Len(listed, 1)
 	suite.Require().NotNil(listed[0].Fulfiller)
 	suite.Equal(fulfiller.ID, listed[0].Fulfiller.ID)
+}
+
+// A lookup that fails must not publish a show it could not check. The artist
+// needs no lookup, so its id stays.
+func (suite *RequestServiceIntegrationTestSuite) TestPublishableEntityIDs_FailedLookupWithholdsShows() {
+	show := &catalogm.Show{Title: "Approved", EventDate: time.Now().UTC(), Status: catalogm.ShowStatusApproved}
+	suite.Require().NoError(suite.db.Create(show).Error)
+	artistID := uint(7)
+	requests := []communitym.Request{
+		{ID: 1, EntityType: communitym.RequestEntityShow, RequestedEntityID: &show.ID},
+		{ID: 2, EntityType: communitym.RequestEntityArtist, RequestedEntityID: &artistID},
+	}
+
+	working := suite.requestService.PublishableEntityIDs(requests, contracts.ShowViewer{})
+	suite.Require().Contains(working, uint(1))
+	suite.Contains(working, uint(2))
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	failing := NewRequestService(suite.db.WithContext(cancelled)).PublishableEntityIDs(requests, contracts.ShowViewer{})
+	suite.NotContains(failing, uint(1))
+	suite.Contains(failing, uint(2))
 }

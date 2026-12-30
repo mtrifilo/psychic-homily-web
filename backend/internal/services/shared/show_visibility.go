@@ -269,6 +269,22 @@ func VisibleShowCommentEntitySQL(entityTypeExpr, entityIDExpr string, viewer con
 	return commentEntityArmSQL(entityTypeExpr, CommentEntityTypeShow, visible), args
 }
 
+// VisibleCollectionItemSQL returns a condition, true for the collection_items
+// rows the collection page shows, plus its bind arguments.
+//
+// Every count, filter and search published over a collection's items carries
+// it. The page drops an item whose show is not public, so a number that kept it
+// would tell the reader, by subtraction, that something is hidden.
+//
+// The tier is PUBLIC for every caller, as on the page. An item of any other
+// type passes, because shows are the only item type the page drops; a type the
+// page starts to drop needs its arm here too.
+//
+// alias is the collection_items alias the query uses, a literal in calling code.
+func VisibleCollectionItemSQL(alias string) (string, []interface{}) {
+	return VisibleShowCommentEntitySQL(alias+".entity_type", alias+".entity_id", contracts.ShowViewer{})
+}
+
 // VisibleShowRecipientsSQL returns a condition, true for the rows whose
 // recipientIDExpr names a user who may see show showID, plus its bind arguments.
 //
