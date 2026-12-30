@@ -302,6 +302,7 @@ func TestInboxVisibleRows(t *testing.T) {
 			"every two-lane alert type must have its email lane hidden")
 	}
 	assert.Contains(t, pred, "nl.channel = 'email'")
+	assert.Contains(t, pred, "NOT (nl.channel = 'email_only')")
 	assert.True(t, strings.HasPrefix(pred, "NOT "),
 		"it must EXCLUDE shapes, never restrict the read to one channel")
 	assert.NotContains(t, pred, "= 'in_app'",

@@ -907,13 +907,12 @@ func (s *NotificationFilterSuite) TestDailyEmailCap_StopsAfterTheLimitAndAfterSw
 	s.announce(s.createTestShow("Second over limit", []uint{second}, []uint{venueID}))
 	s.Require().Len(email.sent, maxFilterEmailsPerDay)
 
-	// Switching the first alert's email off frees at most one more limit's worth.
+	// Switching the first alert's email off does not take back what it sent today.
 	off := false
 	_, err := s.svc.UpdateFilter(userID, firstFilter, contracts.UpdateFilterInput{NotifyEmail: &off})
 	s.Require().NoError(err)
 	announceMany("Second", second)
-	s.Assert().Greater(len(email.sent), maxFilterEmailsPerDay)
-	s.Assert().LessOrEqual(len(email.sent), 2*maxFilterEmailsPerDay)
+	s.Assert().Len(email.sent, maxFilterEmailsPerDay)
 }
 
 func (s *NotificationFilterSuite) TestMatchAndNotify_VenueMatch() {

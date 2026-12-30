@@ -132,9 +132,9 @@ type recipientAlertPrefs struct {
 // returned: a query error ends the pass, and a failed claim or budget check for
 // one recipient skips only that recipient. MatchAndNotify runs after the
 // approval or ingest write it announces, so an error here never fails that
-// write; it makes the outbox retry. The retry delivers only to recipients with
-// no artist alert row for the show in either lane, so a lane whose claim failed
-// beside a claimed lane stays unclaimed.
+// write; it makes the outbox retry. The retry delivers each lane that is still
+// owed: the bell to a recipient nothing has told about the show, the email to
+// one no email has.
 func (s *NotificationFilterService) notifyArtistFollowers(show *catalogm.Show, showArtistIDs pq.Int64Array) error {
 	if show == nil || len(showArtistIDs) == 0 {
 		return nil
@@ -191,13 +191,15 @@ func (s *NotificationFilterService) notifyArtistFollowers(show *catalogm.Show, s
 	now := time.Now().UTC()
 	var errs []error
 	for _, r := range recipients {
-		if about, done := alreadyTold[r.userID][show.ID]; done {
-			if !about.bellOnly || r.email == nil {
-				continue
-			}
-			// A scene follow reached this user's bell in an earlier run. Only the
-			// email they switched on is still owed.
+		about := alreadyTold[r.userID][show.ID]
+		if about.told {
 			r.inApp = nil
+		}
+		if about.emailed {
+			r.email = nil
+		}
+		if !r.delivers() {
+			continue
 		}
 		if err := s.deliverArtistAlert(r, show, now); err != nil {
 			errs = append(errs, err)
@@ -459,10 +461,9 @@ func resolveArtistAlertRecipients(
 // user with in-app off still gets the email they asked for.
 //
 // The returned error is a failed claim in either lane, or a failed budget check
-// for the email lane: that lane's row was not written. A later run reaches this
-// recipient again only when neither lane has a row, because
-// notifyArtistFollowers skips anyone with an artist alert row for the show. A
-// budget refusal and the send itself return nil.
+// for the email lane: that lane's row was not written. A budget refusal and the
+// send itself return nil. A later run delivers an unwritten email lane; an
+// unwritten in-app lane only when the email lane has no row either.
 func (s *NotificationFilterService) deliverArtistAlert(
 	r artistAlertRecipient,
 	show *catalogm.Show,
@@ -486,7 +487,7 @@ func (s *NotificationFilterService) deliverArtistAlert(
 	}
 
 	// The daily budget is checked BEFORE the lane is claimed. Claiming first
-	// looks safer and is not: the claim is PERMANENT — the partial UNIQUE means a
+	// looks safer and is not: the claim is PERMANENT, because the partial UNIQUE means a
 	// later attempt finds RowsAffected == 0 — so a row claimed and then refused by
 	// the budget is an email that can never be sent, to a user who may have in-app
 	// switched off and would therefore receive nothing at all.
@@ -526,16 +527,9 @@ func (s *NotificationFilterService) deliverArtistAlert(
 // It counts only the email-lane rows of the two-lane alert types, and that
 // narrowness is the point rather than an oversight.
 //
-// The obvious alternative, reusing the filter sender's count
-// (withinDailyShowEmailCap), looks like sharing one budget and is not, because
-// that count is over ROWS and only estimates emails. The filter writer stamps
-// channel='email' unconditionally, including on rows that are a user's only
-// IN-APP record and for which no mail was ever sent. A user with a busy
-// in-app-only filter therefore accumulates a full day's "email"
-// allowance without receiving a single message, and an alert email they
-// explicitly opted into would be refused. Worse, it would be refused
-// PERMANENTLY: the in-app lane for that show is already claimed, so the next
-// outbox pass skips the user entirely and never retries.
+// The filter sender's count (withinDailyShowEmailCap) is a wider one: it adds
+// the filters' own emails. Sharing it would let a busy filter use up the
+// allowance of the alerts a user switched on for a band or a room.
 //
 // Counting this feature's own sent-email rows keeps the cap meaning what it
 // says. maxFilterEmailsPerDay is reused as the threshold so there is one number

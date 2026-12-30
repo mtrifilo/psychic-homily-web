@@ -190,7 +190,7 @@ func TestResolveVenueAlertRecipients(t *testing.T) {
 			followers: []venueFollowerRow{{UserID: alice}},
 			shows:     shows,
 			alreadyTold: map[uint]map[uint]toldAbout{
-				alice: {11: {}},
+				alice: {11: {told: true, emailed: true}},
 			},
 			wantUsers: []uint{alice},
 			wantInApp: true,
@@ -203,7 +203,7 @@ func TestResolveVenueAlertRecipients(t *testing.T) {
 			followers: []venueFollowerRow{{UserID: alice}},
 			shows:     shows,
 			alreadyTold: map[uint]map[uint]toldAbout{
-				alice: {10: {}, 11: {}, 12: {}},
+				alice: {10: {told: true}, 11: {told: true}, 12: {told: true}},
 			},
 			wantUsers: nil,
 		},
@@ -217,7 +217,7 @@ func TestResolveVenueAlertRecipients(t *testing.T) {
 			},
 			shows: shows,
 			alreadyTold: map[uint]map[uint]toldAbout{
-				alice: {10: {bellOnly: true}, 11: {bellOnly: true}, 12: {bellOnly: true}},
+				alice: {10: {told: true}, 11: {told: true}, 12: {told: true}},
 			},
 			wantUsers: []uint{alice},
 			wantEmail: true,
@@ -230,7 +230,7 @@ func TestResolveVenueAlertRecipients(t *testing.T) {
 			},
 			shows: shows,
 			alreadyTold: map[uint]map[uint]toldAbout{
-				alice: {10: {bellOnly: true}, 11: {}},
+				alice: {10: {told: true}, 11: {told: true, emailed: true}},
 			},
 			wantUsers: []uint{alice},
 			wantInApp: true,
@@ -244,7 +244,7 @@ func TestResolveVenueAlertRecipients(t *testing.T) {
 			},
 			shows: submittedBy(shows, alice, 12),
 			alreadyTold: map[uint]map[uint]toldAbout{
-				alice: {10: {bellOnly: true}, 11: {bellOnly: true}},
+				alice: {10: {told: true}, 11: {told: true}},
 			},
 			wantUsers: []uint{alice},
 			wantEmail: true,
@@ -1485,12 +1485,10 @@ func (s *NotificationFilterSuite) TestVenueAlert_VenuePageMarksWhatTheInboxRowLi
 	s.ElementsMatch(inbox, page, "the venue page marks exactly the shows the inbox row lists")
 }
 
-// TestVenueAlert_InboxCountMatchesWhatWasDelivered pins the agreement between
-// the two surfaces one flush produces. The flush strips shows the reader was
-// already told about and sizes the EMAIL from what is left; the bell row has to
-// be sized the same way, or the same flush says "New show" in the mailbox and
-// "3 new shows" in the inbox.
-func (s *NotificationFilterSuite) TestVenueAlert_InboxCountMatchesWhatWasDelivered() {
+// TestVenueAlert_EachLaneCountsWhatItStillOwed pins how one flush sizes its two
+// messages. The bell row leaves out shows the reader already has in the bell.
+// The email leaves out only shows another email covered, so it can list more.
+func (s *NotificationFilterSuite) TestVenueAlert_EachLaneCountsWhatItStillOwed() {
 	capture := s.withCapturedEmail()
 	userID := s.createTestUser()
 	venueID := s.createTestVenue("Valley Bar")
@@ -1506,8 +1504,8 @@ func (s *NotificationFilterSuite) TestVenueAlert_InboxCountMatchesWhatWasDeliver
 	s.Equal(1, s.flushNow())
 
 	s.Require().Len(capture.sent, 1)
-	s.Contains(capture.sent[0].subject, "New show at",
-		"the email is sized from the shows this reader has NOT already been told about")
+	s.Contains(capture.sent[0].subject, "3 new shows at",
+		"no email has covered any of the three")
 
 	entries, err := s.svc.GetUserNotifications(inboxViewer(userID), 20, 0)
 	s.Require().NoError(err)
@@ -1518,7 +1516,7 @@ func (s *NotificationFilterSuite) TestVenueAlert_InboxCountMatchesWhatWasDeliver
 		}
 	}
 	s.Require().NotNil(venueRow)
-	s.Equal(1, venueRow.AlertShowCount, "and the bell row must agree with the email")
+	s.Equal(1, venueRow.AlertShowCount, "the artist alerts already put two in the bell")
 	s.Require().Len(venueRow.AlertShows, 1,
 		"the list leaves out the shows the reader was already alerted about")
 	s.Equal("Someone else", venueRow.AlertShows[0].Title)
