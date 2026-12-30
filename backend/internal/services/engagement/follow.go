@@ -557,6 +557,78 @@ func (s *FollowService) GetLibraryFollowingCounts(userID uint) (*contracts.Libra
 	return counts, nil
 }
 
+// profileFollowEntityTypes are the types a profile's Following section lists,
+// in its order. Radio shows are followed too, but live on the Radio pages.
+var profileFollowEntityTypes = []string{
+	string(engagementm.BookmarkEntityArtist),
+	string(engagementm.BookmarkEntityVenue),
+	string(engagementm.BookmarkEntityLabel),
+	string(engagementm.BookmarkEntityFestival),
+	string(engagementm.BookmarkEntityScene),
+	string(engagementm.BookmarkEntityTag),
+}
+
+// GetFollowingByType returns, per entity type, the total and one page of what
+// a user follows, most recently followed first.
+//
+// Follow rows outlive a deleted entity, so the totals and the pages both join
+// the entity's own table: a total always equals the rows paging can reach.
+func (s *FollowService) GetFollowingByType(userID uint, entityType string, limit, offset int) ([]*contracts.FollowingTypeGroup, error) {
+	if s.db == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+	types := profileFollowEntityTypes
+	if entityType != "" {
+		if !libraryFollowEntityTypes[entityType] {
+			return nil, apperrors.ErrFollowInvalidEntityType(entityType)
+		}
+		types = []string{entityType}
+	}
+
+	counts, err := s.GetLibraryFollowingCounts(userID)
+	if err != nil {
+		return nil, err
+	}
+	totals := map[string]int64{
+		string(engagementm.BookmarkEntityArtist):   counts.Artists,
+		string(engagementm.BookmarkEntityVenue):    counts.Venues,
+		string(engagementm.BookmarkEntityLabel):    counts.Labels,
+		string(engagementm.BookmarkEntityFestival): counts.Festivals,
+		string(engagementm.BookmarkEntityScene):    counts.Scenes,
+		string(engagementm.BookmarkEntityTag):      counts.Tags,
+	}
+
+	groups := make([]*contracts.FollowingTypeGroup, 0, len(types))
+	for _, t := range types {
+		if totals[t] == 0 {
+			continue
+		}
+		source, err := libraryFollowingSourceFor(t)
+		if err != nil {
+			return nil, err
+		}
+		following := []*contracts.FollowingEntityResponse{}
+		// The id breaks ties between follows made at the same moment, so
+		// offset pages neither repeat nor skip a row.
+		if err := s.db.Table("user_bookmarks AS ub").
+			Select(fmt.Sprintf("ub.entity_type, ub.entity_id, %s AS name, %s AS slug, ub.created_at AS followed_at",
+				source.nameExpression, source.slugExpression)).
+			Joins(fmt.Sprintf("JOIN %s AS %s ON %s.id = ub.entity_id", source.table, source.alias, source.alias)).
+			Where("ub.user_id = ? AND ub.action = ? AND ub.entity_type = ?", userID, engagementm.BookmarkActionFollow, t).
+			Order("ub.created_at DESC, ub.id DESC").
+			Limit(limit).Offset(offset).
+			Scan(&following).Error; err != nil {
+			return nil, fmt.Errorf("failed to get %s following: %w", t, err)
+		}
+		groups = append(groups, &contracts.FollowingTypeGroup{
+			EntityType: t,
+			Total:      totals[t],
+			Following:  following,
+		})
+	}
+	return groups, nil
+}
+
 type libraryFollowingSource struct {
 	table          string
 	alias          string

@@ -7383,6 +7383,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/users/{username}/following/by-type": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get users by username following by type */
+        get: operations["get-users-by-username-following-by-type"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/users/{username}/rankings": {
         parameters: {
             query?: never;
@@ -11456,6 +11473,15 @@ export interface components {
             station_name?: string;
             station_slug?: string;
         };
+        FollowingTypeGroup: {
+            entity_type: string;
+            following: components["schemas"]["FollowingEntityResponse"][] | null;
+            /**
+             * Format: int64
+             * @description Follows of this type whose entity still exists
+             */
+            total: number;
+        };
         ForgetCalendarFeedReadResponseBody: {
             message: string;
             success: boolean;
@@ -12344,6 +12370,17 @@ export interface components {
             offset: number;
             /** Format: int64 */
             total: number;
+        };
+        GetUserFollowingByTypeResponseBody: {
+            /** @description The member shows only how many they follow: types is empty */
+            names_hidden: boolean;
+            /**
+             * Format: int64
+             * @description Everything followed, the same number as the profile's following_count
+             */
+            total: number;
+            /** @description Each type with at least one follow, most recently followed first */
+            types: components["schemas"]["FollowingTypeGroup"][] | null;
         };
         GetUserFollowingResponseBody: {
             following: components["schemas"]["FollowingEntityResponse"][] | null;
@@ -36091,6 +36128,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GetUserFollowingResponseBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-users-by-username-following-by-type": {
+        parameters: {
+            query?: {
+                /** @description One entity type to page through, or all */
+                type?: "artist" | "venue" | "label" | "festival" | "tag" | "scene" | "all";
+                /** @description Number of items per type (max 100) */
+                limit?: number;
+                /** @description Offset within each type */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Username of the contributor */
+                username: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetUserFollowingByTypeResponseBody"];
                 };
             };
             /** @description Error */

@@ -194,6 +194,21 @@ type GetUserFollowingResponse struct {
 	}
 }
 
+type GetUserFollowingByTypeRequest struct {
+	Username string `path:"username" doc:"Username of the contributor"`
+	Type     string `query:"type" default:"all" enum:"artist,venue,label,festival,tag,scene,all" doc:"One entity type to page through, or all"`
+	Limit    int    `query:"limit" default:"10" minimum:"1" maximum:"100" doc:"Number of items per type (max 100)"`
+	Offset   int    `query:"offset" default:"0" minimum:"0" doc:"Offset within each type"`
+}
+
+type GetUserFollowingByTypeResponse struct {
+	Body struct {
+		NamesHidden bool                            `json:"names_hidden" doc:"The member shows only how many they follow: types is empty"`
+		Total       int64                           `json:"total" doc:"Everything followed, the same number as the profile's following_count"`
+		Types       []*contracts.FollowingTypeGroup `json:"types" doc:"Each type with at least one follow, most recently followed first"`
+	}
+}
+
 type GetUserFieldNotesRequest struct {
 	Username string `path:"username" doc:"Username of the contributor"`
 	Limit    int    `query:"limit" default:"20" minimum:"1" maximum:"100" doc:"Number of field notes per page (max 100)"`
@@ -869,6 +884,59 @@ func (h *ContributorProfileHandler) GetUserFollowingHandler(ctx context.Context,
 
 	resp := emptyBody(total)
 	resp.Body.Following = following
+	return resp, nil
+}
+
+// GetUserFollowingByTypeHandler handles GET /users/{username}/following/by-type.
+//
+// The profile's `following` privacy setting gates it as it gates
+// GetUserFollowingHandler: hidden is a 404, and count_only answers with the
+// one overall total, without names or per-type totals. The owner sees all.
+func (h *ContributorProfileHandler) GetUserFollowingByTypeHandler(ctx context.Context, req *GetUserFollowingByTypeRequest) (*GetUserFollowingByTypeResponse, error) {
+	targetUser, isOwner, err := h.resolveProfileTarget(ctx, req.Username)
+	if err != nil {
+		return nil, err
+	}
+
+	privacy := contracts.PrivacyVisible
+	if !isOwner {
+		privacy = granularPrivacy(targetUser).Following
+	}
+	if privacy == contracts.PrivacyHidden {
+		return nil, huma.Error404NotFound("User not found")
+	}
+
+	fail := func(err error) error {
+		requestID := logger.GetRequestID(ctx)
+		logger.FromContext(ctx).Error("get_user_following_by_type_failed",
+			"user_id", targetUser.ID,
+			"error", err.Error(),
+			"request_id", requestID,
+		)
+		return huma.Error500InternalServerError(
+			fmt.Sprintf("Failed to get following (request_id: %s)", requestID),
+		)
+	}
+
+	resp := &GetUserFollowingByTypeResponse{}
+	resp.Body.Types = []*contracts.FollowingTypeGroup{}
+	_, resp.Body.Total, err = h.followService.GetUserFollowing(targetUser.ID, "", 1, 0)
+	if err != nil {
+		return nil, fail(err)
+	}
+	if privacy != contracts.PrivacyVisible {
+		resp.Body.NamesHidden = true
+		return resp, nil
+	}
+
+	entityType := req.Type
+	if entityType == "all" {
+		entityType = ""
+	}
+	resp.Body.Types, err = h.followService.GetFollowingByType(targetUser.ID, entityType, req.Limit, req.Offset)
+	if err != nil {
+		return nil, fail(err)
+	}
 	return resp, nil
 }
 
