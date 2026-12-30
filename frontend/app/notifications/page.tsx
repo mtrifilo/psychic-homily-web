@@ -157,7 +157,11 @@ export default function NotificationInboxPage() {
   // held when more were asked for, until they are on screen.
   const lastListRef = useRef<HTMLDivElement>(null)
   const loadMoreRef = useRef<HTMLDivElement>(null)
-  const rowsBeforeLoad = useRef<{ loaded: number; inLastList: number } | null>(null)
+  const rowsBeforeLoad = useRef<{
+    loaded: number
+    list: HTMLUListElement | null
+    inLastList: number
+  } | null>(null)
   const [isLoadingMore, setIsLoadingMore] = useState(false)
   // A mark-read reads the loaded pages again, and the log runs one read at a
   // time: a load started over that read would drop it and leave read rows
@@ -170,10 +174,8 @@ export default function NotificationInboxPage() {
     let readRunning = isFetching
     for (let attempt = 0; attempt < LOAD_MORE_ATTEMPTS; attempt++) {
       if (readRunning) await refetch({ cancelRefetch: false })
-      rowsBeforeLoad.current = {
-        loaded,
-        inLastList: lastListRef.current?.querySelector('ul')?.children.length ?? 0,
-      }
+      const list = lastListRef.current?.querySelector('ul') ?? null
+      rowsBeforeLoad.current = { loaded, list, inLastList: list?.children.length ?? 0 }
       const result = await fetchNextPage()
       if ((result.data?.notifications.length ?? 0) > loaded) break
       // Rows the poll brings later are not the ones asked for here.
@@ -196,7 +198,9 @@ export default function NotificationInboxPage() {
     if (active && active !== document.body && !loadMoreRef.current?.contains(active)) return
     const list = lastListRef.current?.querySelector('ul') ?? null
     const rowCount = list?.children.length ?? 0
-    if (rowCount > before.inLastList) focusListRow(list, before.inLastList)
+    // The load can bring the first Earlier rows: that whole list is new.
+    const firstNew = list === before.list ? before.inLastList : 0
+    if (rowCount > firstNew) focusListRow(list, firstNew)
     else if (!loadMoreRef.current) focusListRow(list, rowCount - 1)
   }, [entries.length])
 

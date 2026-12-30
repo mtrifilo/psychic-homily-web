@@ -104,6 +104,14 @@ describe('/notifications [Load more]', () => {
     expect(listedRow(10)).toContainElement(document.activeElement as HTMLElement)
   })
 
+  it('moves focus to the first Earlier row when the load brings that group', async () => {
+    fillInbox(60, id => id > 10)
+    await openInbox()
+    await userEvent.click(loadMoreButton()!)
+    await waitFor(() => expect(listedRow(10)).toBeInTheDocument())
+    expect(listedRow(10)).toContainElement(document.activeElement as HTMLElement)
+  })
+
   it('reads [Loading…] while it works and keeps focus', async () => {
     fillInbox(60)
     await openInbox()
