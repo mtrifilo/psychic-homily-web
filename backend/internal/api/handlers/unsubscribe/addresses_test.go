@@ -26,13 +26,11 @@ const (
 	jsonType = "application/json"
 )
 
-// address is one unsubscribe address under test: the links the senders' own
-// code mints for it, and the way to its handler.
+// address is one unsubscribe address under test, reached by the link the
+// senders' own code mints for it.
 type address struct {
-	name  string
-	link  func(id uint) string
-	route string
-	serve func(*Handler) http.HandlerFunc
+	name string
+	link func(id uint) string
 	// asksFirst: a GET shows a confirm button and changes nothing.
 	asksFirst bool
 	// noun is what the pages say is being stopped.
@@ -52,36 +50,35 @@ func userJSON(uid uint, sig string) string { return fmt.Sprintf(`{"uid":%d,"sig"
 
 var addresses = []address{
 	{name: "tier notifications", link: scoped(engagement.UnsubscribeScopeTierNotifications),
-		serve: func(h *Handler) http.HandlerFunc { return h.TierNotifications }, noun: "tier-change emails"},
+		noun: "tier-change emails"},
 	{name: "edit notifications", link: scoped(engagement.UnsubscribeScopeEditNotifications),
-		serve: func(h *Handler) http.HandlerFunc { return h.EditNotifications }, noun: "edit-review emails"},
+		noun: "edit-review emails"},
 	{name: "collection digest", link: scoped(engagement.UnsubscribeScopeCollectionDigest),
-		serve: func(h *Handler) http.HandlerFunc { return h.CollectionDigest }, noun: "collection digest emails"},
+		noun: "collection digest emails"},
 	{name: "scene digest", link: scoped(engagement.UnsubscribeScopeSceneDigest),
-		serve: func(h *Handler) http.HandlerFunc { return h.SceneDigest }, noun: "weekly scene digests"},
+		noun: "weekly scene digests"},
 	{name: "artist show alerts", link: scoped(engagement.UnsubscribeScopeArtistShowAlerts),
-		serve: func(h *Handler) http.HandlerFunc { return h.ArtistShowAlerts }, noun: "show-alert emails", asksFirst: true,
+		noun: "show-alert emails", asksFirst: true,
 		confirm: "This turns off show-alert emails, including any you switched on for individual artists. Your in-app alerts are not affected."},
 	{name: "artist release alerts", link: scoped(engagement.UnsubscribeScopeArtistReleaseAlerts),
-		serve: func(h *Handler) http.HandlerFunc { return h.ArtistReleaseAlerts }, noun: "release-alert emails", asksFirst: true,
+		noun: "release-alert emails", asksFirst: true,
 		confirm: "This turns off release-alert emails, including any you switched on for individual artists. Your in-app alerts are not affected."},
 	{name: "mention", link: scoped(engagement.UnsubscribeScopeMention),
-		serve: func(h *Handler) http.HandlerFunc { return h.Mention }, noun: "mention notifications", asksFirst: true,
+		noun: "mention notifications", asksFirst: true,
 		confirm: "This turns off mention notifications, by email and in your inbox on Psychic Homily.",
 		json:    userJSON},
 	{name: "comment subscription",
 		link: func(uid uint) string {
 			return engagement.GenerateCommentSubscriptionUnsubscribeURL("", uid, "artist", 7, testSecret)
 		},
-		serve: func(h *Handler) http.HandlerFunc { return h.CommentSubscription }, noun: "comment notifications", asksFirst: true,
+		noun: "comment notifications", asksFirst: true,
 		confirm: "This turns off comment notifications for everything you subscribed to, by email and in your inbox on Psychic Homily.",
 		json: func(uid uint, sig string) string {
 			return fmt.Sprintf(`{"uid":%d,"entity_type":"artist","entity_id":7,"sig":%q}`, uid, sig)
 		}},
 	{name: "custom alert",
-		link:  func(id uint) string { return notification.GenerateFilterUnsubscribeURL("", id, testSecret) },
-		route: "/unsubscribe/filter/{id}",
-		serve: func(h *Handler) http.HandlerFunc { return h.CustomAlert }, noun: "this custom alert", asksFirst: true,
+		link: func(id uint) string { return notification.GenerateFilterUnsubscribeURL("", id, testSecret) },
+		noun: "this custom alert", asksFirst: true,
 		confirm:    "This pauses the whole custom alert: it stops emailing you, and its matches stop reaching your inbox on Psychic Homily.",
 		managePath: "/settings/notification-filters",
 		json:       func(_ uint, sig string) string { return fmt.Sprintf(`{"sig":%q}`, sig) }},
@@ -109,9 +106,9 @@ func (s *stopped) record(name string) func(uint) error {
 	}
 }
 
-// server serves one address behind the API-wide security headers, as in
+// server serves every address behind the API-wide security headers, as in
 // production.
-func server(a address, s *stopped) http.Handler {
+func server(s *stopped) http.Handler {
 	h := NewHandler(&testhelpers.MockUserService{
 		SetNotifyOnTierNotificationsFn:        s.off("tier notifications"),
 		SetNotifyOnEditNotificationsFn:        s.off("edit notifications"),
@@ -126,14 +123,9 @@ func server(a address, s *stopped) http.Handler {
 		PauseFilterFn: s.record("custom alert"),
 	}, testSecret, testFrontendURL)
 
-	route := a.route
-	if route == "" {
-		route, _, _ = strings.Cut(a.link(1), "?")
-	}
 	router := chi.NewRouter()
 	router.Use(middleware.SecurityHeaders)
-	router.Get(route, a.serve(h))
-	router.Post(route, a.serve(h))
+	h.Register(router)
 	return router
 }
 
@@ -147,6 +139,13 @@ func send(h http.Handler, method, target, contentType, body string) *httptest.Re
 	return w
 }
 
+// splitSig cuts a minted link before its signature.
+func splitSig(t *testing.T, link string) (unsigned, sig string) {
+	unsigned, sig, ok := strings.Cut(link, "sig=")
+	require.True(t, ok, link)
+	return unsigned + "sig=", sig
+}
+
 func forEachAddress(t *testing.T, test func(t *testing.T, a address)) {
 	for _, a := range addresses {
 		t.Run(a.name, func(t *testing.T) { test(t, a) })
@@ -158,7 +157,7 @@ func forEachAddress(t *testing.T, test func(t *testing.T, a address)) {
 func TestAddress_Opened(t *testing.T) {
 	forEachAddress(t, func(t *testing.T, a address) {
 		s := &stopped{}
-		w := send(server(a, s), http.MethodGet, a.link(42), "", "")
+		w := send(server(s), http.MethodGet, a.link(42), "", "")
 
 		require.Equal(t, http.StatusOK, w.Code)
 		assert.Contains(t, w.Header().Get("Content-Type"), "text/html")
@@ -178,7 +177,7 @@ func TestAddress_Opened(t *testing.T) {
 // nothing else.
 func TestAddress_PagePolicyAllowsItsOwnFormAndStyles(t *testing.T) {
 	forEachAddress(t, func(t *testing.T, a address) {
-		csp := send(server(a, &stopped{}), http.MethodGet, a.link(42), "", "").Header().Get("Content-Security-Policy")
+		csp := send(server(&stopped{}), http.MethodGet, a.link(42), "", "").Header().Get("Content-Security-Policy")
 
 		assert.Contains(t, csp, "form-action 'self'")
 		assert.Contains(t, csp, "style-src 'unsafe-inline'")
@@ -191,7 +190,7 @@ func TestAddress_PagePolicyAllowsItsOwnFormAndStyles(t *testing.T) {
 func TestAddress_ConfirmFormUnsubscribesAndAnswersAPage(t *testing.T) {
 	forEachAddress(t, func(t *testing.T, a address) {
 		s := &stopped{}
-		w := send(server(a, s), http.MethodPost, a.link(42), formType, browserConfirmField+"=1")
+		w := send(server(s), http.MethodPost, a.link(42), formType, browserConfirmField+"=1")
 
 		require.Equal(t, http.StatusOK, w.Code)
 		assert.Equal(t, []string{a.name + ":42"}, s.calls)
@@ -215,7 +214,7 @@ func TestAddress_OneClickPost(t *testing.T) {
 			"multipart/form-data; boundary=b": multipartBody,
 		} {
 			s := &stopped{}
-			w := send(server(a, s), http.MethodPost, a.link(42), contentType, body)
+			w := send(server(s), http.MethodPost, a.link(42), contentType, body)
 
 			require.Equal(t, http.StatusOK, w.Code, contentType)
 			assert.JSONEq(t, `{"unsubscribed":true}`, w.Body.String())
@@ -230,18 +229,18 @@ func TestAddress_JSONPost(t *testing.T) {
 		if a.json == nil {
 			t.Skip("no JSON client")
 		}
-		path, query, _ := strings.Cut(a.link(42), "?")
-		sig := query[strings.LastIndex(query, "sig=")+len("sig="):]
+		path, _, _ := strings.Cut(a.link(42), "?")
+		_, sig := splitSig(t, a.link(42))
 
 		s := &stopped{}
-		w := send(server(a, s), http.MethodPost, path, jsonType, a.json(42, sig))
+		w := send(server(s), http.MethodPost, path, jsonType, a.json(42, sig))
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		assert.Equal(t, []string{a.name + ":42"}, s.calls)
 
 		s = &stopped{}
-		w = send(server(a, s), http.MethodPost, path, jsonType, a.json(42, "bogus"))
+		w = send(server(s), http.MethodPost, path, jsonType, a.json(42, "bogus"))
 		assert.Equal(t, http.StatusForbidden, w.Code)
-		w = send(server(a, s), http.MethodPost, path, jsonType, "not json")
+		w = send(server(s), http.MethodPost, path, jsonType, "not json")
 		assert.Equal(t, http.StatusBadRequest, w.Code)
 		assert.Empty(t, s.calls)
 	})
@@ -251,32 +250,31 @@ func TestAddress_JSONPost(t *testing.T) {
 // address and this user or alert.
 func TestAddress_RefusesWhatWasNotSigned(t *testing.T) {
 	forEachAddress(t, func(t *testing.T, a address) {
-		path, query, _ := strings.Cut(a.link(42), "?")
-		bogus := path + "?" + query[:strings.LastIndex(query, "sig=")] + "sig=bogus"
-		// The signature of 43's link on 42's address: 43 is the attacker's own.
-		_, foreignQuery, _ := strings.Cut(a.link(43), "?")
-		foreignSig := foreignQuery[strings.LastIndex(foreignQuery, "sig="):]
-		anotherID := path + "?" + query[:strings.LastIndex(query, "sig=")] + foreignSig
+		path, _, _ := strings.Cut(a.link(42), "?")
+		unsigned, _ := splitSig(t, a.link(42))
+		_, sigOf43 := splitSig(t, a.link(43))
+		bogus := unsigned + "bogus"
+		// 43 is the sender's own account or alert, 42 somebody else's.
+		anotherID := unsigned + sigOf43
 		// A valid signature for the same ID, minted for another category.
-		otherScope := path + "?" + query[:strings.LastIndex(query, "sig=")] +
-			"sig=" + engagement.ComputeScopedUnsubscribeSignature(42, engagement.UnsubscribeScopeShowReminders, testSecret)
+		otherScope := unsigned + engagement.ComputeScopedUnsubscribeSignature(42, engagement.UnsubscribeScopeShowReminders, testSecret)
 
 		for name, target := range map[string]string{"bad signature": bogus, "another's signature": anotherID, "another scope": otherScope} {
 			for _, body := range []string{"List-Unsubscribe=One-Click", browserConfirmField + "=1"} {
 				s := &stopped{}
-				w := send(server(a, s), http.MethodPost, target, formType, body)
+				w := send(server(s), http.MethodPost, target, formType, body)
 				assert.Equal(t, http.StatusForbidden, w.Code, name)
 				assert.Empty(t, s.calls, name)
 			}
 			s := &stopped{}
-			w := send(server(a, s), http.MethodGet, target, "", "")
+			w := send(server(s), http.MethodGet, target, "", "")
 			assert.Equal(t, http.StatusForbidden, w.Code, name)
 			assert.NotContains(t, w.Body.String(), "<form", "a refused link gets no button")
 			assert.Empty(t, s.calls, name)
 		}
 
 		s := &stopped{}
-		assert.Equal(t, http.StatusBadRequest, send(server(a, s), http.MethodGet, path, "", "").Code)
+		assert.Equal(t, http.StatusBadRequest, send(server(s), http.MethodGet, path, "", "").Code)
 		assert.Empty(t, s.calls)
 	})
 }
@@ -284,18 +282,12 @@ func TestAddress_RefusesWhatWasNotSigned(t *testing.T) {
 // The comment signature also binds the entity the email was about.
 func TestCommentSubscription_RefusesAnotherEntity(t *testing.T) {
 	link := engagement.GenerateCommentSubscriptionUnsubscribeURL("", 42, "artist", 7, testSecret)
-	var a address
-	for _, candidate := range addresses {
-		if candidate.name == "comment subscription" {
-			a = candidate
-		}
-	}
 	for _, target := range []string{
 		strings.Replace(link, "entity_id=7", "entity_id=8", 1),
 		strings.Replace(link, "entity_type=artist", "entity_type=venue", 1),
 	} {
 		s := &stopped{}
-		assert.Equal(t, http.StatusForbidden, send(server(a, s), http.MethodPost, target, formType, "").Code)
+		assert.Equal(t, http.StatusForbidden, send(server(s), http.MethodPost, target, formType, "").Code)
 		assert.Empty(t, s.calls)
 	}
 }
@@ -303,12 +295,12 @@ func TestCommentSubscription_RefusesAnotherEntity(t *testing.T) {
 func TestAddress_FailureIsNotReportedAsSuccess(t *testing.T) {
 	forEachAddress(t, func(t *testing.T, a address) {
 		s := &stopped{err: assert.AnError}
-		w := send(server(a, s), http.MethodPost, a.link(42), formType, "List-Unsubscribe=One-Click")
+		w := send(server(s), http.MethodPost, a.link(42), formType, "List-Unsubscribe=One-Click")
 		assert.Equal(t, http.StatusInternalServerError, w.Code)
 		assert.Contains(t, w.Body.String(), `"unsubscribed":false`)
 		assert.NotContains(t, w.Body.String(), assert.AnError.Error())
 
-		w = send(server(a, s), http.MethodPost, a.link(42), formType, browserConfirmField+"=1")
+		w = send(server(s), http.MethodPost, a.link(42), formType, browserConfirmField+"=1")
 		assert.Equal(t, http.StatusInternalServerError, w.Code)
 		assert.Contains(t, w.Body.String(), "Unsubscribe failed")
 	})
@@ -316,40 +308,37 @@ func TestAddress_FailureIsNotReportedAsSuccess(t *testing.T) {
 
 // A deleted alert sends nothing any more, so its old links answer success.
 func TestCustomAlert_DeletedAlertAnswersSuccess(t *testing.T) {
-	a := addresses[len(addresses)-1]
-	require.Equal(t, "custom alert", a.name)
-	w := send(server(a, &stopped{err: apperrors.ErrFilterNotFound()}), http.MethodPost, a.link(42), formType, "List-Unsubscribe=One-Click")
+	w := send(server(&stopped{err: apperrors.ErrFilterNotFound()}), http.MethodPost, notification.GenerateFilterUnsubscribeURL("", 42, testSecret), formType, "List-Unsubscribe=One-Click")
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.JSONEq(t, `{"unsubscribed":true}`, w.Body.String())
 }
 
-var reminders = address{name: "show reminders", link: scoped(engagement.UnsubscribeScopeShowReminders),
-	serve: func(h *Handler) http.HandlerFunc { return h.ShowReminders }, json: userJSON}
+var remindersLink = scoped(engagement.UnsubscribeScopeShowReminders)
 
 // A person goes on to the site's own page; nothing in the request can change
 // where that is.
 func TestShowReminders_OpenedGoesToTheSitesPage(t *testing.T) {
 	s := &stopped{}
-	w := send(server(reminders, s), http.MethodGet, reminders.link(42)+"&next=https://evil.test&uid=43", "", "")
+	w := send(server(s), http.MethodGet, remindersLink(42)+"&next=https://evil.test&uid=43", "", "")
 
 	assert.Equal(t, http.StatusFound, w.Code)
-	assert.Equal(t, testFrontendURL+reminders.link(42), w.Header().Get("Location"))
+	assert.Equal(t, testFrontendURL+remindersLink(42), w.Header().Get("Location"))
 	assert.Empty(t, s.calls)
 
-	w = send(server(reminders, s), http.MethodGet, "/unsubscribe/show-reminders?uid=42&sig=bogus", "", "")
+	w = send(server(s), http.MethodGet, "/unsubscribe/show-reminders?uid=42&sig=bogus", "", "")
 	assert.Equal(t, http.StatusForbidden, w.Code)
 	assert.Empty(t, w.Header().Get("Location"))
 }
 
 func TestShowReminders_OneClickPost(t *testing.T) {
 	s := &stopped{}
-	w := send(server(reminders, s), http.MethodPost, reminders.link(42), formType, "List-Unsubscribe=One-Click")
+	w := send(server(s), http.MethodPost, remindersLink(42), formType, "List-Unsubscribe=One-Click")
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.JSONEq(t, `{"unsubscribed":true}`, w.Body.String())
 	assert.Equal(t, []string{"show reminders:42"}, s.calls)
 
 	s = &stopped{}
-	w = send(server(reminders, s), http.MethodPost, "/unsubscribe/show-reminders?uid=42&sig=bogus", formType, "")
+	w = send(server(s), http.MethodPost, "/unsubscribe/show-reminders?uid=42&sig=bogus", formType, "")
 	assert.Equal(t, http.StatusForbidden, w.Code)
 	assert.Empty(t, s.calls)
 }

@@ -31,14 +31,12 @@ func TestUnsubscribeRouteInventory(t *testing.T) {
 	}
 
 	methods := map[string][]string{}
-	err := chi.Walk(newTestRouter(t), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		if strings.HasPrefix(route, "/unsubscribe") {
-			methods[route] = append(methods[route], method)
+	for method, patterns := range chiRoutes(t, newTestRouter(t)) {
+		for _, route := range patterns {
+			if strings.HasPrefix(route, "/unsubscribe") {
+				methods[route] = append(methods[route], method)
+			}
 		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 	var got []string
 	for route, served := range methods {
@@ -58,9 +56,7 @@ func TestUnsubscribeRouteInventory(t *testing.T) {
 func TestMintedUnsubscribeLinksAreRouted(t *testing.T) {
 	router := newTestRouter(t)
 	links := []string{
-		engagement.GenerateCollectionDigestUnsubscribeURL("", 42, "secret"),
 		engagement.GenerateCommentSubscriptionUnsubscribeURL("", 42, "artist", 7, "secret"),
-		engagement.GenerateMentionUnsubscribeURL("", 42, "secret"),
 		notification.GenerateFilterUnsubscribeURL("", 42, "secret"),
 	}
 	for _, scope := range []string{

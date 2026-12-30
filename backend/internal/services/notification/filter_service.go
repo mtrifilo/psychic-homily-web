@@ -416,7 +416,6 @@ type filterMatch struct {
 	FilterName  string `gorm:"column:name"`
 	Source      string `gorm:"column:source"`
 	NotifyEmail bool   `gorm:"column:notify_email"`
-	NotifyInApp bool   `gorm:"column:notify_in_app"`
 }
 
 // effectiveShowPriceCents is the single price a price_max_cents filter judges a
@@ -694,7 +693,7 @@ func (s *NotificationFilterService) findMatchingFilters(
 	// arm does the same for a user whose in-app venue alert already lists the
 	// show.
 	query := fmt.Sprintf(`
-		SELECT nf.id as filter_id, nf.user_id, nf.name, nf.source, nf.notify_email, nf.notify_in_app
+		SELECT nf.id as filter_id, nf.user_id, nf.name, nf.source, nf.notify_email
 		FROM notification_filters nf
 		WHERE nf.is_active = TRUE
 		  AND (nf.artist_ids IS NULL OR nf.artist_ids && ?::bigint[])

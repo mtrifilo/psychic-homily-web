@@ -563,7 +563,7 @@ func (s *CommentNotificationService) NotifyMentioned(commentID uint) error {
 			continue
 		}
 
-		unsubURL := GenerateMentionUnsubscribeURL(s.backendURL, r.UserID, s.jwtSecret)
+		unsubURL := GenerateScopedUnsubscribeURL(s.backendURL, r.UserID, UnsubscribeScopeMention, s.jwtSecret)
 
 		if s.emailService != nil && s.emailService.IsConfigured() {
 			if sendErr := s.emailService.SendMentionNotification(
@@ -621,11 +621,4 @@ func ComputeCommentSubscriptionUnsubscribeSignature(userID uint, entityType stri
 	// hash.Hash.Write never returns an error; the drop is intentional.
 	_, _ = fmt.Fprintf(mac, "unsubscribe:comment-subscription:%d:%s:%d", userID, entityType, entityID)
 	return hex.EncodeToString(mac.Sum(nil))
-}
-
-// GenerateMentionUnsubscribeURL mints an HMAC-signed URL that flips the
-// recipient's `notify_on_mention` preference off. Keyed by userID only —
-// the preference is account-wide. baseURL is the public backend origin.
-func GenerateMentionUnsubscribeURL(baseURL string, userID uint, secret string) string {
-	return GenerateScopedUnsubscribeURL(baseURL, userID, UnsubscribeScopeMention, secret)
 }

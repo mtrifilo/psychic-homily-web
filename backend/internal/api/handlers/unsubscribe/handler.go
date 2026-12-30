@@ -14,6 +14,7 @@
 package unsubscribe
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"mime"
@@ -65,72 +66,82 @@ type category struct {
 	logEvent string
 	// noun completes "You've been unsubscribed from ...".
 	noun string
-	// confirm is what the page says before it asks. Set, a GET changes nothing
-	// and shows a button that POSTs. Empty, a GET unsubscribes.
-	//
-	// A GET is also what mail scanners and link previews send, with nobody
-	// there, so a category whose setter does more than flip one email flag, and
-	// every new category, asks first. The categories that leave it empty have
-	// always unsubscribed on the click.
+	// confirm is what the page a GET opens says above its button.
 	confirm string
-	// managePath is the site page where the choice can be changed back.
+	// unsubscribesOnOpen makes a GET unsubscribe without asking. A GET is also
+	// what mail scanners and link previews send, with nobody there, so this is
+	// only for the categories that have always done it: a new one asks.
+	unsubscribesOnOpen bool
+	// managePath is the site page where the choice can be changed back; empty
+	// means settingsPath.
 	managePath string
 }
 
-// TierNotifications serves /unsubscribe/tier-notifications.
-func (h *Handler) TierNotifications(w http.ResponseWriter, r *http.Request) {
-	h.serveUserScope(w, r, engagement.UnsubscribeScopeTierNotifications,
-		category{logEvent: "unsubscribe_tier_notifications", noun: "tier-change emails"},
-		func(uid uint) error { return h.users.SetNotifyOnTierNotifications(uid, false) })
+// userScope is a category whose signature binds a scope and a user. The scope
+// is also the last segment of its address.
+type userScope struct {
+	category
+	scope string
+	off   func(uid uint) error
 }
 
-// EditNotifications serves /unsubscribe/edit-notifications.
-func (h *Handler) EditNotifications(w http.ResponseWriter, r *http.Request) {
-	h.serveUserScope(w, r, engagement.UnsubscribeScopeEditNotifications,
-		category{logEvent: "unsubscribe_edit_notifications", noun: "edit-review emails"},
-		func(uid uint) error { return h.users.SetNotifyOnEditNotifications(uid, false) })
-}
-
-// CollectionDigest serves /unsubscribe/collection-digest.
-func (h *Handler) CollectionDigest(w http.ResponseWriter, r *http.Request) {
-	h.serveUserScope(w, r, engagement.UnsubscribeScopeCollectionDigest,
-		category{logEvent: "unsubscribe_collection_digest", noun: "collection digest emails"},
-		func(uid uint) error { return h.users.SetNotifyOnCollectionDigest(uid, false) })
-}
-
-// SceneDigest serves /unsubscribe/scene-digest.
-func (h *Handler) SceneDigest(w http.ResponseWriter, r *http.Request) {
-	h.serveUserScope(w, r, engagement.UnsubscribeScopeSceneDigest,
-		category{logEvent: "unsubscribe_scene_digest", noun: "weekly scene digests"},
-		func(uid uint) error { return h.users.SetNotifyOnSceneDigest(uid, false) })
-}
-
-// ArtistShowAlerts serves /unsubscribe/artist-show-alerts, the address of the
-// artist and the venue show-alert emails.
-//
-// The noun is "show-alert emails", not "artist show-alert emails", because the
-// setter is that wide: one account key covers artist and venue alerts, and it
-// clears the per-follow overrides of both.
-func (h *Handler) ArtistShowAlerts(w http.ResponseWriter, r *http.Request) {
-	h.serveUserScope(w, r, engagement.UnsubscribeScopeArtistShowAlerts,
-		category{
-			logEvent: "unsubscribe_artist_show_alerts",
-			noun:     "show-alert emails",
-			confirm:  followAlertsConfirm("show-alert emails"),
+func (h *Handler) userScopes() []userScope {
+	return []userScope{
+		{
+			scope:    engagement.UnsubscribeScopeTierNotifications,
+			category: category{logEvent: "unsubscribe_tier_notifications", noun: "tier-change emails", unsubscribesOnOpen: true},
+			off:      func(uid uint) error { return h.users.SetNotifyOnTierNotifications(uid, false) },
 		},
-		h.users.UnsubscribeArtistShowAlertEmails)
-}
-
-// ArtistReleaseAlerts serves /unsubscribe/artist-release-alerts. Releases have
-// their own account key, so show alerts keep arriving.
-func (h *Handler) ArtistReleaseAlerts(w http.ResponseWriter, r *http.Request) {
-	h.serveUserScope(w, r, engagement.UnsubscribeScopeArtistReleaseAlerts,
-		category{
-			logEvent: "unsubscribe_artist_release_alerts",
-			noun:     "release-alert emails",
-			confirm:  followAlertsConfirm("release-alert emails"),
+		{
+			scope:    engagement.UnsubscribeScopeEditNotifications,
+			category: category{logEvent: "unsubscribe_edit_notifications", noun: "edit-review emails", unsubscribesOnOpen: true},
+			off:      func(uid uint) error { return h.users.SetNotifyOnEditNotifications(uid, false) },
 		},
-		h.users.UnsubscribeArtistReleaseAlertEmails)
+		{
+			scope:    engagement.UnsubscribeScopeCollectionDigest,
+			category: category{logEvent: "unsubscribe_collection_digest", noun: "collection digest emails", unsubscribesOnOpen: true},
+			off:      func(uid uint) error { return h.users.SetNotifyOnCollectionDigest(uid, false) },
+		},
+		{
+			scope:    engagement.UnsubscribeScopeSceneDigest,
+			category: category{logEvent: "unsubscribe_scene_digest", noun: "weekly scene digests", unsubscribesOnOpen: true},
+			off:      func(uid uint) error { return h.users.SetNotifyOnSceneDigest(uid, false) },
+		},
+		{
+			// The address of the artist and the venue show-alert emails. The
+			// noun names no kind of alert because the setter is that wide: one
+			// account key covers both, and it clears the per-follow overrides
+			// of both.
+			scope: engagement.UnsubscribeScopeArtistShowAlerts,
+			category: category{
+				logEvent: "unsubscribe_artist_show_alerts",
+				noun:     "show-alert emails",
+				confirm:  followAlertsConfirm("show-alert emails"),
+			},
+			off: h.users.UnsubscribeArtistShowAlertEmails,
+		},
+		{
+			// Releases have their own account key, so show alerts keep arriving.
+			scope: engagement.UnsubscribeScopeArtistReleaseAlerts,
+			category: category{
+				logEvent: "unsubscribe_artist_release_alerts",
+				noun:     "release-alert emails",
+				confirm:  followAlertsConfirm("release-alert emails"),
+			},
+			off: h.users.UnsubscribeArtistReleaseAlertEmails,
+		},
+		{
+			// The preference governs the in-app notification as well as the
+			// email, so the page says both.
+			scope: engagement.UnsubscribeScopeMention,
+			category: category{
+				logEvent: "unsubscribe_mention",
+				noun:     "mention notifications",
+				confirm:  "This turns off mention notifications, by email and in your inbox on Psychic Homily.",
+			},
+			off: func(uid uint) error { return h.users.SetNotifyOnMention(uid, false) },
+		},
+	}
 }
 
 func followAlertsConfirm(noun string) string {
@@ -138,34 +149,43 @@ func followAlertsConfirm(noun string) string {
 		"Your in-app alerts are not affected."
 }
 
-// Mention serves /unsubscribe/mention. The preference it clears governs the
-// in-app notification as well as the email, which the page says.
-func (h *Handler) Mention(w http.ResponseWriter, r *http.Request) {
-	h.serveUserScope(w, r, engagement.UnsubscribeScopeMention,
-		category{
-			logEvent: "unsubscribe_mention",
-			noun:     "mention notifications",
-			confirm:  "This turns off mention notifications, by email and in your inbox on Psychic Homily.",
-		},
-		func(uid uint) error { return h.users.SetNotifyOnMention(uid, false) })
+// Register adds every unsubscribe address an email can carry. Each answers GET
+// and POST.
+func (h *Handler) Register(router chi.Router) {
+	add := func(path string, serve http.HandlerFunc) {
+		capped := func(w http.ResponseWriter, r *http.Request) {
+			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+			serve(w, r)
+		}
+		router.Get(path, capped)
+		router.Post(path, capped)
+	}
+	for _, s := range h.userScopes() {
+		add("/unsubscribe/"+s.scope, func(w http.ResponseWriter, r *http.Request) {
+			if uid, ok := h.verifiedUser(w, r, s.scope); ok {
+				h.serve(w, r, s.category, "user_id", uid, s.off)
+			}
+		})
+	}
+	add("/unsubscribe/"+engagement.UnsubscribeScopeShowReminders, h.showReminders)
+	add("/unsubscribe/comment-subscription", h.commentSubscription)
+	add("/unsubscribe/filter/{id}", h.customAlert)
 }
 
-// CommentSubscription serves /unsubscribe/comment-subscription.
-//
-// The signature binds the entity the email was about, but the preference it
-// clears is account-wide and covers the in-app notification too, so the page
-// says both.
-func (h *Handler) CommentSubscription(w http.ResponseWriter, r *http.Request) {
-	params := linkParams(w, r)
+// commentSubscription serves an address whose signature binds the entity the
+// email was about. The preference it clears is account-wide and covers the
+// in-app notification too, so the page says both.
+func (h *Handler) commentSubscription(w http.ResponseWriter, r *http.Request) {
+	params := linkParams(r)
 	uid, uidOK := parseID(params.Get("uid"))
 	entityID, entityOK := parseID(params.Get("entity_id"))
 	entityType, sig := params.Get("entity_type"), params.Get("sig")
 	if !uidOK || !entityOK || entityType == "" || sig == "" {
-		writeBadLink(w, r, h.manageURL(settingsPath))
+		writeBadLink(w, r, h.frontendURL+settingsPath)
 		return
 	}
 	if !engagement.VerifyCommentSubscriptionUnsubscribeSignature(uid, entityType, entityID, sig, h.jwtSecret) {
-		writeRefusedLink(w, r, h.manageURL(settingsPath))
+		writeRefusedLink(w, r, h.frontendURL+settingsPath)
 		return
 	}
 	h.serve(w, r, category{
@@ -173,23 +193,23 @@ func (h *Handler) CommentSubscription(w http.ResponseWriter, r *http.Request) {
 		noun:     "comment notifications",
 		confirm: "This turns off comment notifications for everything you subscribed to, " +
 			"by email and in your inbox on Psychic Homily.",
-	}, "user_id", uid, func() error { return h.users.SetNotifyOnCommentSubscription(uid, false) })
+	}, "user_id", uid, func(uid uint) error { return h.users.SetNotifyOnCommentSubscription(uid, false) })
 }
 
-// CustomAlert serves /unsubscribe/filter/{id}, the address of one custom
-// alert's emails. It pauses the alert, which stops its in-app matches too.
+// customAlert serves the address of one custom alert's emails. It pauses the
+// alert, which stops its in-app matches too.
 //
 // An alert its owner has deleted answers success: it sends nothing any more,
 // which is what the reader asked for.
-func (h *Handler) CustomAlert(w http.ResponseWriter, r *http.Request) {
-	sig := linkParams(w, r).Get("sig")
+func (h *Handler) customAlert(w http.ResponseWriter, r *http.Request) {
+	sig := linkParams(r).Get("sig")
 	filterID, ok := parseID(chi.URLParam(r, "id"))
 	if !ok || sig == "" {
-		writeBadLink(w, r, h.manageURL(customAlertsPath))
+		writeBadLink(w, r, h.frontendURL+customAlertsPath)
 		return
 	}
 	if !notification.VerifyFilterUnsubscribeSignature(filterID, sig, h.jwtSecret) {
-		writeRefusedLink(w, r, h.manageURL(customAlertsPath))
+		writeRefusedLink(w, r, h.frontendURL+customAlertsPath)
 		return
 	}
 	h.serve(w, r, category{
@@ -198,7 +218,7 @@ func (h *Handler) CustomAlert(w http.ResponseWriter, r *http.Request) {
 		confirm: "This pauses the whole custom alert: it stops emailing you, " +
 			"and its matches stop reaching your inbox on Psychic Homily.",
 		managePath: customAlertsPath,
-	}, "filter_id", filterID, func() error {
+	}, "filter_id", filterID, func(filterID uint) error {
 		err := h.filters.PauseFilter(filterID)
 		var filterErr *apperrors.NotificationFilterError
 		if errors.As(err, &filterErr) && filterErr.Code == apperrors.CodeFilterNotFound {
@@ -208,10 +228,10 @@ func (h *Handler) CustomAlert(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// ShowReminders serves /unsubscribe/show-reminders. A person is sent on to the
-// site's page for it, which finishes the job; a POST unsubscribes here, because
-// the site's page needs a browser and a mail app's request has none.
-func (h *Handler) ShowReminders(w http.ResponseWriter, r *http.Request) {
+// showReminders sends a person on to the site's page for it, which finishes the
+// job. A POST unsubscribes here, because the site's page needs a browser and a
+// mail app's request has none.
+func (h *Handler) showReminders(w http.ResponseWriter, r *http.Request) {
 	uid, ok := h.verifiedUser(w, r, engagement.UnsubscribeScopeShowReminders)
 	if !ok {
 		return
@@ -225,52 +245,39 @@ func (h *Handler) ShowReminders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.serve(w, r, category{logEvent: "unsubscribe_show_reminders", noun: "show reminders"},
-		"user_id", uid, func() error { return h.users.SetShowReminders(uid, false) })
-}
-
-// serveUserScope serves a category whose signature binds a scope and a user.
-func (h *Handler) serveUserScope(w http.ResponseWriter, r *http.Request, scope string, c category, unsubscribe func(uid uint) error) {
-	uid, ok := h.verifiedUser(w, r, scope)
-	if !ok {
-		return
-	}
-	h.serve(w, r, c, "user_id", uid, func() error { return unsubscribe(uid) })
+		"user_id", uid, func(uid uint) error { return h.users.SetShowReminders(uid, false) })
 }
 
 // verifiedUser returns the user a scope's link was signed for. When the link is
 // incomplete or its signature does not match, it answers the request and
 // returns false.
 func (h *Handler) verifiedUser(w http.ResponseWriter, r *http.Request, scope string) (uint, bool) {
-	params := linkParams(w, r)
+	params := linkParams(r)
 	uid, ok := parseID(params.Get("uid"))
 	sig := params.Get("sig")
 	if !ok || sig == "" {
-		writeBadLink(w, r, h.manageURL(settingsPath))
+		writeBadLink(w, r, h.frontendURL+settingsPath)
 		return 0, false
 	}
 	if !engagement.VerifyScopedUnsubscribeSignature(uid, scope, sig, h.jwtSecret) {
-		writeRefusedLink(w, r, h.manageURL(settingsPath))
+		writeRefusedLink(w, r, h.frontendURL+settingsPath)
 		return 0, false
 	}
 	return uid, true
 }
 
 // serve answers a request whose signature the caller has verified: the confirm
-// page for a GET of a category that asks first, otherwise unsubscribe and its
-// result. idKey and id name the user or the alert in the log.
-func (h *Handler) serve(w http.ResponseWriter, r *http.Request, c category, idKey string, id uint, unsubscribe func() error) {
-	manageURL := h.manageURL(settingsPath)
-	if c.managePath != "" {
-		manageURL = h.manageURL(c.managePath)
-	}
-
-	if c.confirm != "" && r.Method != http.MethodPost {
+// page for a GET of a category that asks first, otherwise off(id) and its
+// result. idKey names the ID in the log.
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request, c category, idKey string, id uint, off func(id uint) error) {
+	if r.Method != http.MethodPost && !c.unsubscribesOnOpen {
 		writeConfirmPage(w, r, c.confirm)
 		return
 	}
 
+	manageURL := h.frontendURL + cmp.Or(c.managePath, settingsPath)
 	log := logger.FromContext(r.Context())
-	if err := unsubscribe(); err != nil {
+	if err := off(id); err != nil {
 		log.Error(c.logEvent+"_failed", "error", err.Error(), idKey, id, "method", r.Method)
 		writeFailure(w, r, http.StatusInternalServerError, manageURL,
 			"We couldn't process your unsubscribe right now. Please try again, or open your notification settings to disable these emails directly.")
@@ -280,12 +287,9 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, c category, idKe
 	writeSuccess(w, r, c.noun, manageURL)
 }
 
-func (h *Handler) manageURL(path string) string { return h.frontendURL + path }
-
 // linkParams returns the signed parameters: from the address, or from the body
 // of a JSON POST whose address carries no signature.
-func linkParams(w http.ResponseWriter, r *http.Request) url.Values {
-	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+func linkParams(r *http.Request) url.Values {
 	query := r.URL.Query()
 	if r.Method != http.MethodPost || query.Has("sig") || !hasJSONBody(r) {
 		return query

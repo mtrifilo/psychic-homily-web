@@ -148,7 +148,7 @@ func TestHMAC_MentionRoundTrip(t *testing.T) {
 		userID  = uint(42)
 	)
 
-	urlStr := GenerateMentionUnsubscribeURL(baseURL, userID, secret)
+	urlStr := GenerateScopedUnsubscribeURL(baseURL, userID, UnsubscribeScopeMention, secret)
 	assert.Contains(t, urlStr, "/unsubscribe/mention")
 	assert.Contains(t, urlStr, "uid=42")
 

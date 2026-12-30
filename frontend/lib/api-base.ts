@@ -195,7 +195,7 @@ export const API_BASE_URL = getApiBaseUrl()
 /**
  * Direct backend origin for OAuth full-page redirects. See
  * getOAuthBackendUrl. Import this, not API_BASE_URL, anywhere the browser is
- * about to leave the app for the backend's `/auth/login/...` or
- * `/auth/link/...` endpoints.
+ * about to leave the app for the backend's `/auth/login/...`,
+ * `/auth/link/...` or `/unsubscribe/...` endpoints.
  */
 export const OAUTH_BACKEND_URL = getOAuthBackendUrl()

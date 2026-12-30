@@ -10,8 +10,8 @@ import * as mention from './mention/route'
 const addresses = [
   {
     link: '/unsubscribe/filter/42?sig=ab12',
-    get: (r: Request) => customAlert.GET(r, { params: Promise.resolve({ id: '42' }) }),
-    post: (r: Request) => customAlert.POST(r, { params: Promise.resolve({ id: '42' }) }),
+    get: customAlert.GET,
+    post: customAlert.POST,
   },
   { link: '/unsubscribe/mention?uid=7&sig=ab12', get: mention.GET, post: mention.POST },
   {
@@ -69,10 +69,11 @@ describe.each(addresses)('the old site address $link', ({ link, get, post }) => 
   })
 })
 
-it('keeps the target on the API host whatever the path and query say', async () => {
-  const answer = await customAlert.GET(
-    new Request('https://site.test/unsubscribe/filter/x?sig=1&next=https://evil.test'),
-    { params: Promise.resolve({ id: '..//evil.test/@' }) }
-  )
+it.each([
+  'https://site.test/unsubscribe/filter/x?sig=1&next=https://evil.test',
+  'https://site.test//evil.test/unsubscribe/mention?sig=1',
+  'https://site.test/%2F%2Fevil.test/@evil.test',
+])('keeps the target on the API host for %s', async url => {
+  const answer = await customAlert.GET(new Request(url))
   expect(new URL(answer.headers.get('location')!).origin).toBe('https://api.site.test')
 })

@@ -829,16 +829,6 @@ func (h *UserPreferencesHandler) SetSceneDigestHandler(ctx context.Context, req 
 	return resp, nil
 }
 
-// PSY-350: collection digest unsubscribe handler is registered as a chi
-// route (not Huma) so the same path can serve:
-//   - GET (manual link click from the email body): renders an HTML
-//     confirmation page so the user has visible feedback that the
-//     unsubscribe succeeded (and a path back to settings to re-enable).
-//   - POST (RFC 8058 / RFC 2369 one-click from Gmail/Yahoo's bulk-sender
-//     unsubscribe button): returns 200 with a small JSON body.
-// See UnsubscribeCollectionDigestPageHandler in this package and the
-// route registration in routes.go.
-
 // ──────────────────────────────────────────────
 // Tier-change + edit-review notification preferences (opt-OUT)
 // ──────────────────────────────────────────────
