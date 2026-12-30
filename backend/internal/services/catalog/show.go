@@ -1755,6 +1755,8 @@ func (s *ShowService) SearchShows(query string) ([]*contracts.ShowSearchResult, 
 	}
 
 	pattern := shared.LikePattern(query)
+	visible, visibleArgs := shared.VisibleShowPredicateSQL("shows", contracts.ShowViewer{})
+	args := append([]interface{}{pattern, pattern}, visibleArgs...)
 
 	// Single query: select shows whose title matches OR any artist on the
 	// bill matches, then resolve headliner/venue via correlated subqueries.
@@ -1802,8 +1804,8 @@ func (s *ShowService) SearchShows(query string) ([]*contracts.ShowSearchResult, 
 		LEFT JOIN show_artists sa_match ON sa_match.show_id = shows.id
 		LEFT JOIN artists a_match ON a_match.id = sa_match.artist_id
 		WHERE (shows.title ILIKE ? OR a_match.name ILIKE ?)
-		  AND `+shared.PublicShowPredicateSQL("shows")+`
-	`, pattern, pattern).Rows()
+		  AND `+visible+`
+	`, args...).Rows()
 
 	if err != nil {
 		return nil, fmt.Errorf("failed to search shows: %w", err)
