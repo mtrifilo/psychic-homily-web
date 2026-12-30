@@ -92,7 +92,7 @@ function source(overrides: Partial<SourceDetail> = {}): SourceDetail {
 interface World {
   venue?: Venue | "missing" | "broken";
   /** Venues the name search returns; defaults to the venue itself. */
-  searchHits?: Array<{ id: number; name: string }>;
+  searchHits?: Array<{ id: number; name: string; city: string; state: string }>;
   storedUpcoming?: number;
   /** Replaces the stored-count response body. */
   storedBody?: unknown;
@@ -119,7 +119,7 @@ function mockClient(world: World) {
     get: mock(async (path: string) => {
       if (path === "/venues/search") {
         if (world.searchBroken) throw new APIError(500, undefined, "search failed");
-        const hits = world.searchHits ?? (typeof venue === "object" ? [{ id: venue.id, name: venue.name }] : []);
+        const hits = world.searchHits ?? (typeof venue === "object" ? [venue] : []);
         return { venues: hits };
       }
       if (/^\/venues\/\d+\/shows$/.test(path)) return world.storedBody ?? { total: world.storedUpcoming ?? 0 };
@@ -459,12 +459,18 @@ describe("checkSource: checks", () => {
   });
 
   test("the venue check fails when the venue name resolves to another venue", async () => {
-    const { deps: d } = deps({ searchHits: [{ id: 999, name: "Texas Trust CU Theatre" }] });
+    const { deps: d } = deps({ searchHits: [{ ...AEG_VENUE, id: 999 }] });
     const r = await checkSource(source(), d, DRY_RUN);
     const venue = r.checks.find((c) => c.name === "venue")!;
     expect(venue.passed).toBe(false);
     expect(venue.measured).toContain("resolves to venue 999");
     expect(r.outcome).toBe("failed");
+  });
+
+  test("the venue check fails when only another city has a venue of this name", async () => {
+    const { deps: d } = deps({ searchHits: [{ ...AEG_VENUE, city: "Dallas" }] });
+    const venue = (await checkSource(source(), d, DRY_RUN)).checks.find((c) => c.name === "venue")!;
+    expect(venue).toMatchObject({ passed: false, measured: '"Texas Trust CU Theatre" does not resolve to any venue' });
   });
 
   test("a missing venue is the source's failure", async () => {
@@ -1166,7 +1172,7 @@ describe("checkSource: the stored event list", () => {
     const gone = deps({});
     (gone.deps.client.get as ReturnType<typeof mock>).mockImplementation(async (path: string) => {
       if (path === "/admin/sources/venue/1486") throw new APIError(404, undefined, "Source config not registered for this entity");
-      if (path === "/venues/search") return { venues: [{ id: AEG_VENUE.id, name: AEG_VENUE.name }] };
+      if (path === "/venues/search") return { venues: [AEG_VENUE] };
       if (/^\/venues\/\d+\/shows$/.test(path)) return { total: 0 };
       if (/^\/venues\/\d+$/.test(path)) return AEG_VENUE;
       throw new Error(`unexpected GET ${path}`);

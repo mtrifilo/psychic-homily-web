@@ -5,6 +5,7 @@ import * as display from "./display";
 import { lookup } from "./lookup";
 import { readEventDate } from "./showTimes";
 import { resolvableByName } from "./placeholderArtists";
+import { findVenue, possibleVenueNotes, type WantedVenue } from "./venueMatch";
 
 export type MatchResult = "exact" | "fuzzy" | "none";
 export type ActionType = "create" | "update" | "skip";
@@ -26,12 +27,17 @@ export interface DuplicateCheckResult {
   creditsNoArtist?: boolean;
   fields: FieldComparison[];
   confidence: number;
+  /** For a venue without a match: stored venues that may still be it. */
+  possibleVenues?: string[];
 }
 
 export interface EntitySearchResult {
   id: number;
   name: string;
   slug: string;
+  city?: unknown;
+  state?: unknown;
+  country?: unknown;
   [key: string]: unknown;
 }
 
@@ -603,7 +609,7 @@ async function searchFestivals(client: APIClient): Promise<EntitySearchResult[]>
     }));
 }
 
-/** Find the best matching entity from search results. */
+/** Find the best matching entity from search results, by name alone. */
 function findBestMatch(
   entityType: EntityType,
   proposed: Record<string, unknown>,
@@ -618,18 +624,7 @@ function findBestMatch(
   let bestScore = 0;
 
   for (const result of results) {
-    let score = similarityScore(proposedName, result.name);
-
-    // Boost score for venue matches when city also matches
-    if (entityType === "venue" && proposed.city && result.city) {
-      const cityScore = similarityScore(
-        String(proposed.city),
-        String(result.city),
-      );
-      if (cityScore >= 0.8) {
-        score = Math.min(1.0, score + 0.1);
-      }
-    }
+    const score = similarityScore(proposedName, result.name);
 
     if (score > bestScore) {
       bestScore = score;
@@ -677,7 +672,8 @@ function findStoredEdition(
  * For each entity type:
  * 1. Extracts the name/title from the proposed entity
  * 2. Calls the appropriate search endpoint via the API client
- * 3. Fuzzy-matches results against the proposed entity (a festival by its edition)
+ * 3. Fuzzy-matches results against the proposed entity (a festival by its
+ *    edition, a venue by findVenue: never one in another city)
  * 4. If a match is found, compares all fields to classify the action
  *
  * `accept` limits which search results may match. Throws a LookupError when the
@@ -704,9 +700,14 @@ export async function checkDuplicate(
   const name = getEntityName(entityType, proposed);
   if (!name) return noMatch;
 
+  if (entityType === "venue") {
+    const { venue, sameName, possible } = await findVenue(client, { ...proposed, name } as WantedVenue);
+    if (!venue) return possible.length > 0 ? { ...noMatch, possibleVenues: possibleVenueNotes(possible) } : noMatch;
+    return compareWithStored(entityType, proposed, { entity: venue, confidence: sameName ? 1 : 0.9 });
+  }
+
   const search = {
     artist: async (c: APIClient, n: string) => resolvableByName(n, await searchArtists(c, n)),
-    venue: searchVenues,
     release: searchReleases,
     label: searchLabels,
     festival: searchFestivals,
@@ -721,8 +722,15 @@ export async function checkDuplicate(
     entityType === "festival"
       ? edition && { entity: edition, confidence: 1 }
       : findBestMatch(entityType, proposed, candidates);
-  if (!best) return noMatch;
+  return best ? compareWithStored(entityType, proposed, best) : noMatch;
+}
 
+/** What a run would do to the stored entity a proposed one matched. */
+function compareWithStored(
+  entityType: EntityType,
+  proposed: Record<string, unknown>,
+  best: { entity: EntitySearchResult; confidence: number },
+): DuplicateCheckResult {
   let fieldsToCompare = getFieldsForType(entityType);
   // The API redacts address/zipcode for UNVERIFIED venues (buildVenueResponse),
   // so the search response reads empty for them — comparing would falsely flag an

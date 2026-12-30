@@ -231,7 +231,7 @@ A dry run refuses these for artists, venues and shows, as the API would: text ov
 ```
 - `event_date` accepts `YYYY-MM-DD`, anchored at 20:00 in the venue's timezone unless `music_at` states a time, which anchors it instead
 - `doors_at` / `music_at` are the venue-LOCAL wall clock the source printed (`"7:30PM"`, `"19:00"`), not instants. They are stored only when the source states a readable music time, only when a timezone is known for the venue, and never as a pair whose music time precedes its doors. The dry run names every stated time it is not storing
-- Artists and venues are resolved by name search — existing entities use their ID, new ones are created automatically
+- Artists and venues are resolved by name search — existing entities use their ID, new ones are created automatically. A venue must also be in the same place: see [Venue matching](#venue-matching)
 - **Settled acts**: an artist entry may carry `id` (the stored artist, whose name must match) or `"new": true` (no similar name is this act). Either one turns off the closest-name match for that act.
 
 ### Release
@@ -301,12 +301,22 @@ A release can also be refused as a possible duplicate, with the reason on its li
 
 Before creating a show, the CLI checks if one already exists with the same date + venue + at least one overlapping artist. Duplicates show as `EXISTING (ID: N)` in preview and are skipped during creation. This prevents double-imports when ingesting the same flyer twice.
 
+### Venue matching
+
+Shows, festivals and venue entries find a stored venue by one rule: the same city and region, and the same name. A leading "The", punctuation, accents, common abbreviations ("St" and "Street") and the venue's own city at the end of the name make no difference, so "Tulips Fort Worth" in Fort Worth is the stored "Tulips".
+
+- A venue in another city is never a match, whatever its name, and a venue entry never updates one.
+- A similar name is not a match either, because rooms of one building have similar names. The dry run prints it as `Possible twin`. If it is the same room, use the stored name and city in the file.
+- A festival's venue is looked for in the festival's `city` and `state`. Give a venue its own `city` and `state` when it is elsewhere. Without any city it is not linked.
+
 ### Fuzzy matching rules
+
+These apply to artists, releases and labels.
 
 - Short names (≤3 chars) require exact case-insensitive match
 - Short names (4 chars) require word-boundary alignment
 - Substring traps are detected (e.g., "DRAM" won't match "DREAM")
-- Match confidence is shown in dry-run output for artist and venue resolution
+- Match confidence is shown in dry-run output for artist resolution
 
 ## Agent Usage Guide
 

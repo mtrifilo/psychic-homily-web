@@ -6,7 +6,7 @@ import { LabelRules } from "../lib/labels";
 import { rematchRadioPlaysChunked, rematchRadioPlays, dedupeArtistNames, aggregateRematchResults } from "../lib/radio";
 import { artistNamesIn, expandInlineRosters, type RosterItem } from "../lib/roster";
 import { green, yellow, gray, dim } from "../lib/ansi";
-import type { SubmitShowsOptions } from "./submit-show";
+import type { PlannedVenue, SubmitShowsOptions } from "./submit-show";
 
 // -- Types --
 
@@ -185,7 +185,7 @@ export async function processBatch(
       failed.addNotCreated("artist", (missing as { name?: unknown } | null)?.name ?? missing);
     }
   }
-  const plannedVenues: { name: string; city: string }[] = [];
+  const plannedVenues: PlannedVenue[] = [];
   for (const type of PROCESSING_ORDER) {
     const groupItems = groups.get(type)!;
     if (groupItems.length === 0) continue;
@@ -271,7 +271,7 @@ async function processGroup(
   confirm: boolean,
   showOptions: SubmitShowsOptions,
   failed: FailedItems,
-  plannedVenues: { name: string; city: string }[],
+  plannedVenues: PlannedVenue[],
   labelRules: LabelRules,
   runArtists: string[],
 ): Promise<BatchGroupResult> {

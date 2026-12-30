@@ -1459,12 +1459,12 @@ describe("venueZone", () => {
     });
 
     const resolved = await resolveVenues(client, [
-      { name: "Lincoln Hall", city: "Chicago", state: "NY" },
+      { name: "Lincoln Hall", city: "Chicago", state: "Illinois" },
     ]);
     expect(resolved[0].matchedState).toBe("IL");
     expect(resolved[0].timezone).toBe("America/Chicago");
 
-    expect(venueZone(resolved, { state: "NY", venues: [{ name: "Lincoln Hall", state: "NY" }] })).toEqual({
+    expect(venueZone(resolved, { state: "Illinois", venues: [{ name: "Lincoln Hall", state: "Illinois" }] })).toEqual({
       state: "IL",
       timezone: "America/Chicago",
     });
@@ -1473,15 +1473,15 @@ describe("venueZone", () => {
   test("a stored empty state is an answer, and it is carried as one", async () => {
     const client = createMockClient({
       get: async () => ({
-        venues: [{ id: 7, name: "Lincoln Hall", slug: "lincoln-hall", city: "Chicago", state: "" }],
+        venues: [{ id: 7, name: "Village Underground", slug: "village-underground", city: "London", state: "" }],
       }),
     });
 
     const resolved = await resolveVenues(client, [
-      { name: "Lincoln Hall", city: "Chicago", state: "IL" },
+      { name: "Village Underground", city: "London", state: "England" },
     ]);
     expect(resolved[0].matchedState).toBe("");
-    expect(venueZone(resolved, { state: "IL", venues: [{ name: "Lincoln Hall", state: "IL" }] })).toEqual({
+    expect(venueZone(resolved, { state: "England", venues: [{ name: "Village Underground", state: "England" }] })).toEqual({
       state: "",
       timezone: undefined,
     });

@@ -1,9 +1,10 @@
 import { APIClient, APIError } from "../lib/api";
 import { lookup, lookupFailure } from "../lib/lookup";
+import { findVenue, placeKey, possibleVenueNotes, roomKey, samePlace } from "../lib/venueMatch";
 import type { EnvironmentConfig } from "../lib/types";
 import { validateShow } from "../lib/schemas";
-import { searchArtistsByName, searchVenuesByName, similarityScore, checkShowDuplicate, compareFields } from "../lib/duplicates";
-import type { EntitySearchResult, ShowDuplicateResult } from "../lib/duplicates";
+import { searchArtistsByName, similarityScore, checkShowDuplicate, compareFields } from "../lib/duplicates";
+import type { ShowDuplicateResult } from "../lib/duplicates";
 import { TagResolver, formatTagsPreview, formatFuzzyWarning } from "../lib/tags";
 import type { TagInput, ResolvedTag } from "../lib/tags";
 import * as display from "../lib/display";
@@ -157,26 +158,9 @@ interface ResolvedVenue {
    */
   addressFill?: string;
   addressNote?: string;
+  /** For a venue the catalogue does not have: stored venues that may still be it. */
+  possible?: string[];
   status: "existing" | "new";
-  confidence?: number;
-}
-
-/**
- * A place name reduced for comparison: case, accents, punctuation, and the
- * St./Ft./Mt. abbreviations folded, so "St. Paul" and "Saint Paul" agree.
- */
-function placeKey(name: unknown): string {
-  if (typeof name !== "string") return "";
-  const words = name
-    .normalize("NFD")
-    .replace(/\p{M}+/gu, "")
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim()
-    .split(" ")
-    .filter(Boolean);
-  const expand: Record<string, string> = { st: "saint", ft: "fort", mt: "mount" };
-  return words.map((w) => expand[w] ?? w).join(" ");
 }
 
 /**
@@ -272,6 +256,14 @@ export interface ShowPlan {
   batchTicketReuse?: number[];
 }
 
+/** A venue item of the same run that is not in the catalogue yet. */
+export interface PlannedVenue {
+  name: string;
+  city: string;
+  state?: string;
+  country?: string;
+}
+
 export interface SubmitShowsOptions {
   /**
    * Permit the far-future override. It is sent only for a show past the bound
@@ -279,7 +271,7 @@ export interface SubmitShowsOptions {
    */
   allowFarFuture?: boolean;
   /** Venues a confirmed run creates before its shows; they answer no lookup in a dry run. */
-  plannedVenues?: { name: string; city: string }[];
+  plannedVenues?: PlannedVenue[];
   /** The instant the bound is measured from; tests pin it. */
   now?: Date;
 }
@@ -367,24 +359,6 @@ export async function resolveArtists(
   return resolved;
 }
 
-/** The venue search result a name resolves to: the best similarity score, at least 0.7. */
-export function bestVenueMatch(
-  name: string,
-  results: EntitySearchResult[],
-): (EntitySearchResult & { score: number }) | undefined {
-  // The annotation keeps EntitySearchResult's index signature, which a bare
-  // object spread would drop. `timezone` is only reachable through it.
-  return results
-    .map(
-      (r): EntitySearchResult & { score: number } => ({
-        ...r,
-        score: similarityScore(name, r.name),
-      }),
-    )
-    .filter((r) => r.score >= 0.7)
-    .sort((a, b) => b.score - a.score)[0];
-}
-
 /**
  * Resolve venues against the API, returning resolved entries with IDs when
  * found. Throws a LookupError when a search fails.
@@ -396,8 +370,7 @@ export async function resolveVenues(
   const resolved: ResolvedVenue[] = [];
 
   for (const venue of venues) {
-    const results = await lookup(`venue "${venue.name}"`, () => searchVenuesByName(client, venue.name));
-    const best = bestVenueMatch(venue.name, results);
+    const { venue: best, sameName, possible } = await findVenue(client, venue);
 
     if (best) {
       resolved.push({
@@ -418,11 +391,10 @@ export async function resolveVenues(
             address: best.address,
             city: best.city,
             state: best.state,
-            exactName: best.score === 1,
+            exactName: sameName,
           },
         ),
         status: "existing",
-        confidence: best.score,
       });
     } else {
       resolved.push({
@@ -430,6 +402,7 @@ export async function resolveVenues(
         city: venue.city,
         state: venue.state,
         address: venue.address,
+        ...(possible.length > 0 ? { possible: possibleVenueNotes(possible) } : {}),
         status: "new",
       });
     }
@@ -615,11 +588,10 @@ export function farFutureRefusalHint(err: unknown): string | null {
 
 /** How a venue is matched across shows in one run: its id, else its name and city. */
 function venueKeys(plan: ShowPlan): string[] {
-  return plan.venues.map((v, i) =>
-    v.id !== undefined
-      ? `id:${v.id}`
-      : `name:${placeKey(v.name)}|${placeKey(plan.input.venues[i]?.city ?? plan.input.city)}`,
-  );
+  return plan.venues.map((v, i) => {
+    const city = plan.input.venues[i]?.city ?? plan.input.city;
+    return v.id !== undefined ? `id:${v.id}` : `name:${roomKey(v.name, { city, state: v.state })}|${placeKey(city)}`;
+  });
 }
 
 /** The venue-local calendar day a plan's show lands on. */
@@ -802,16 +774,16 @@ async function planShow(client: APIClient, show: ShowInput): Promise<ShowPlan> {
  * create a venue from a show, and such a venue's country has no field there.
  * A planned venue passes; its zone is known only once it is created.
  */
-function refuseStatelessNewVenues(plans: ShowPlan[], planned: { name: string; city: string }[]): void {
+function refuseStatelessNewVenues(plans: ShowPlan[], planned: PlannedVenue[]): void {
   const isPlanned = (venue: ResolvedVenue) =>
-    planned.some((p) => similarityScore(p.name, venue.name) >= 0.7 && placeKey(p.city) === placeKey(venue.city));
+    planned.some((p) => samePlace(p, venue) && roomKey(p.name, p) === roomKey(venue.name, venue));
   for (const plan of plans) {
     if (!plan.valid) continue;
     const errors = plan.venues.flatMap((venue, index) =>
       venue.status === "new" && !venue.state && !isPlanned(venue)
         ? [
             `venues[${index}].state: "${quoteLineValue(venue.name)}" is not in the catalogue, and a show cannot create a venue with an empty state. ` +
-              "Add it as a venue item with its country, before the show or in the same batch file. If that item matched another venue, create this one on the site first",
+              "Add it as a venue item with its country, before the show or in the same batch file",
           ]
         : [],
     );
@@ -1336,13 +1308,9 @@ function displayPreview(plans: ShowPlan[], resolvedTags?: ResolvedTag[][]): void
     // Venues
     process.stderr.write(`\n  ${gray("Venues:")}\n`);
     for (const venue of plan.venues) {
-      const confidenceStr = venue.confidence !== undefined && venue.confidence < 1.0
-        ? ` ${(venue.confidence * 100).toFixed(0)}%`
-        : "";
-      const tag = venue.status === "existing"
-        ? green(`EXISTING (ID: ${venue.id})${confidenceStr ? yellow(` [${confidenceStr} match]`) : ""}`)
-        : yellow("NEW");
+      const tag = venue.status === "existing" ? green(`EXISTING (ID: ${venue.id})`) : yellow("NEW");
       process.stderr.write(`    ${venue.name} ${tag}\n`);
+      for (const note of venue.possible ?? []) display.warn(`    Possible twin: ${quoteLineValue(note)}`);
     }
 
     // Tags

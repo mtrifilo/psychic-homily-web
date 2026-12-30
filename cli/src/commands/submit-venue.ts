@@ -215,6 +215,7 @@ export async function submitVenues(
 
     if (dupResult.action === "create") {
       display.info(`#${index + 1} CREATE: ${venueName} (${venueLocation})`);
+      for (const note of dupResult.possibleVenues ?? []) display.warn(`  Possible twin: ${note}`);
     } else if (dupResult.action === "update") {
       display.info(
         `#${index + 1} UPDATE: ${venueName} → existing "${dupResult.existingName}" (ID ${dupResult.existingId})`,
