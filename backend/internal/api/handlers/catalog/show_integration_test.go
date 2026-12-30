@@ -1281,6 +1281,55 @@ func (s *ShowHandlerIntegrationSuite) TestSearchShows_SupportArtistMatch() {
 	s.Equal("Headliner Tour", resp.Body.Shows[0].Title)
 }
 
+// One matching show per status: only the approved one comes back, whichever
+// side of the match finds it and whoever asks. An unapproved show is also asked
+// for by its own name, because a search that names it must answer like a search
+// that matches nothing.
+func (s *ShowHandlerIntegrationSuite) TestSearchShows_ApprovedOnly() {
+	eventDate := time.Now().UTC().AddDate(0, 0, 7)
+	statuses := []catalogm.ShowStatus{
+		catalogm.ShowStatusApproved,
+		catalogm.ShowStatusPending,
+		catalogm.ShowStatusRejected,
+		catalogm.ShowStatusPrivate,
+	}
+	callers := map[string]context.Context{
+		"anonymous": s.deps.Ctx,
+		"admin":     testhelpers.CtxWithUser(testhelpers.CreateAdminUser(s.deps.DB)),
+	}
+	shows := map[catalogm.ShowStatus]*catalogm.Show{}
+	for _, status := range statuses {
+		name := string(status)
+		show := s.createShowForSearch(
+			"Tidepool "+name, "Lanternfish "+name, []string{"Driftwood " + name}, "Venue "+name, eventDate,
+		)
+		s.Require().NoError(s.deps.DB.Model(show).Update("status", status).Error)
+		shows[status] = show
+
+		var submitter authm.User
+		s.Require().NoError(s.deps.DB.First(&submitter, *show.SubmittedBy).Error)
+		callers["submitter of "+name] = testhelpers.CtxWithUser(&submitter)
+	}
+
+	for caller, ctx := range callers {
+		for _, term := range []string{"Tidepool", "Lanternfish", "Driftwood"} {
+			resp, err := s.handler.SearchShowsHandler(ctx, &SearchShowsRequest{Query: term})
+			s.Require().NoError(err)
+			s.Equal(1, resp.Body.Count, "%s searching %q", caller, term)
+			s.Require().Len(resp.Body.Shows, 1, "%s searching %q", caller, term)
+			s.Equal(shows[catalogm.ShowStatusApproved].ID, resp.Body.Shows[0].ID)
+
+			for _, status := range statuses[1:] {
+				query := term + " " + string(status)
+				resp, err := s.handler.SearchShowsHandler(ctx, &SearchShowsRequest{Query: query})
+				s.Require().NoError(err)
+				s.Zero(resp.Body.Count, "%s searching %q", caller, query)
+				s.Empty(resp.Body.Shows, "%s searching %q", caller, query)
+			}
+		}
+	}
+}
+
 func (s *ShowHandlerIntegrationSuite) TestSearchShows_NoMatch() {
 	now := time.Now().UTC()
 	s.createShowForSearch("Some Show", "Some Band", nil, "Some Venue", now.AddDate(0, 0, 7))
