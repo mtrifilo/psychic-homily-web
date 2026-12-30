@@ -1120,9 +1120,10 @@ func (s *NotificationFilterService) sendVenueShowAlertEmail(
 	batch *venueAlertBatch,
 ) {
 	// The email carries only members whose content is still the content we
-	// decided to announce. The in-app row, which the caller has already claimed,
-	// keeps all of them: it is in-product, attributable and revocable, whereas a
-	// message from the platform's DKIM-aligned sender is none of those.
+	// decided to announce. The bell keeps all of them, in the in-app row the caller
+	// claimed or in the rows of a scene follow that told them first: it is
+	// in-product, attributable and revocable, whereas a message from the
+	// platform's DKIM-aligned sender is none of those.
 	mailable := make([]venueAlertShow, 0, len(r.emailShows))
 	for _, sh := range r.emailShows {
 		if sh.EditedAfterAccrual {
@@ -1132,8 +1133,8 @@ func (s *NotificationFilterService) sendVenueShowAlertEmail(
 	}
 	if len(mailable) == 0 {
 		// Nothing left to say honestly. The lane is already claimed, so this
-		// recipient simply gets no mail for this batch — they still have the
-		// inbox row, which names every member.
+		// recipient simply gets no mail for this batch. A recipient with in-app
+		// on still has every member in the bell.
 		return
 	}
 

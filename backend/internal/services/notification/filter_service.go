@@ -1423,7 +1423,9 @@ func bellOnlyShowRow(alias string) string {
 // venues, so this predicate is that same join narrowed to one show.
 //
 // The email lane is an approximation: an email lists the members its flush
-// resolved, and which members those were is not recorded. Only bellOnlyShowRow
+// resolved, and which members those were is not recorded. A show the email left
+// out because it was edited counts as listed too, which errs towards no second
+// email. Only bellOnlyShowRow
 // asks about it. A user no scene follow reached is judged by the in-app lane
 // alone, so an email-only venue alert does not stop a filter retry.
 //
