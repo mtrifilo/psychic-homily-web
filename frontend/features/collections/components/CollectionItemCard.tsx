@@ -130,6 +130,10 @@ export function CollectionItemCard({
   const entityUrl = getEntityUrl(item.entity_type, item.entity_slug)
   const typeLabel = getEntityTypeLabel(item.entity_type)
   const hasImage = Boolean(item.image_url)
+  const imageSrc = coverArtUrlForSize(
+    item.image_url ?? '',
+    IMAGE_DRAWN_PX[density]
+  )
   const canReorder = Boolean(reorder)
 
   const {
@@ -180,11 +184,13 @@ export function CollectionItemCard({
           {hasImage ? (
             /* eslint-disable-next-line @next/next/no-img-element */
             <img
+              // Keyed on the address: a density change can ask for another size,
+              // and a reused lazy image fetches it at once even far below the
+              // screen, because the old layout had it near. A new element is
+              // judged in the new layout.
+              key={imageSrc}
               loading="lazy"
-              src={coverArtUrlForSize(
-                item.image_url ?? '',
-                IMAGE_DRAWN_PX[density]
-              )}
+              src={imageSrc}
               alt=""
               className="h-full w-full object-cover transition-transform group-hover:scale-[1.02]"
               data-testid="collection-item-card-image"
