@@ -11,8 +11,7 @@
  * reading is kept, and two regions contradict each other only when no reading
  * of one fits any reading of the other.
  */
-import { normalizeForComparison } from "./duplicates";
-import { STATES } from "./regions";
+import { COUNTRY_READINGS, regionName, STATE_READINGS, type Reading } from "./regions";
 
 export interface HomePlace {
   city?: string | null;
@@ -24,57 +23,6 @@ export interface CityComparison {
   same: boolean;
   /** Why, in words a reviewer can check against both sides. */
   detail: string;
-}
-
-/** One meaning of a region's name: a country, or a state, province or nation within one. */
-interface Reading {
-  country: string;
-  state?: string;
-}
-
-/** Country names in use that differ from the ones Intl gives. */
-const COUNTRY_ALIASES: Record<string, string> = {
-  usa: "US", "united states of america": "US", "great britain": "GB", "the netherlands": "NL",
-  holland: "NL", "czech republic": "CZ", turkey: "TR", "hong kong": "HK", macau: "MO",
-  myanmar: "MM", palestine: "PS", "ivory coast": "CI",
-};
-
-/** Lower case, no accents, dots dropped ("D.C."), no "and", other punctuation as one space. */
-function placeKey(s: string | null | undefined): string {
-  return normalizeForComparison(s ?? "")
-    .replace(/\./g, "")
-    .replace(/[^\p{L}\p{N}\p{M}]+/gu, " ")
-    .replace(/\band\b/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-const COUNTRY_READINGS = new Map<string, Reading[]>();
-const STATE_READINGS = new Map<string, Reading[]>();
-
-function addReading(map: Map<string, Reading[]>, key: string, reading: Reading): void {
-  map.set(key, [...(map.get(key) ?? []), reading]);
-}
-
-const countryNames = new Intl.DisplayNames(["en"], { type: "region", fallback: "none" });
-const LETTERS = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
-for (const code of LETTERS.flatMap((a) => LETTERS.map((b) => a + b))) {
-  const name = countryNames.of(code);
-  if (!name) continue;
-  const country = placeKey(name);
-  addReading(COUNTRY_READINGS, code.toLowerCase(), { country });
-  if (!COUNTRY_READINGS.has(country)) addReading(COUNTRY_READINGS, country, { country });
-}
-for (const [alias, code] of Object.entries(COUNTRY_ALIASES)) {
-  addReading(COUNTRY_READINGS, alias, { country: placeKey(countryNames.of(code)) });
-}
-for (const [countryCode, states] of Object.entries(STATES)) {
-  const country = placeKey(countryNames.of(countryCode));
-  for (const [code, name] of Object.entries(states)) {
-    const reading = { country, state: placeKey(name) };
-    addReading(STATE_READINGS, code, reading);
-    addReading(STATE_READINGS, reading.state, reading);
-  }
 }
 
 /** Every meaning of a region that may be a state or a country; none when it is not recognised. */
@@ -96,8 +44,8 @@ export function placeText(place: HomePlace): string {
 }
 
 export function compareCity(pageLocation: string | null, home: HomePlace): CityComparison {
-  const parts = (pageLocation ?? "").split(",").map(placeKey).filter((p) => p !== "");
-  const ourCity = placeKey(home.city);
+  const parts = (pageLocation ?? "").split(",").map(regionName).filter((p) => p !== "");
+  const ourCity = regionName(home.city);
   if (parts.length === 0) return { same: false, detail: "the page shows no place" };
   if (ourCity === "") return { same: false, detail: "we have no home city" };
   const theirs = `the page says ${pageLocation}, we have ${placeText(home)}`;
@@ -108,8 +56,8 @@ export function compareCity(pageLocation: string | null, home: HomePlace): CityC
   const [pageCity, ...pageRegions] = parts;
   if (pageCity !== ourCity) return { same: false, detail: `different city: ${theirs}` };
 
-  const state = placeKey(home.state);
-  const country = placeKey(home.country);
+  const state = regionName(home.state);
+  const country = regionName(home.country);
   if (!state && !country) {
     return { same: true, detail: `same city, and we hold no state or country: ${theirs}` };
   }

@@ -316,7 +316,7 @@ async function processGroup(
       const { submitVenues } = await import("./submit-venue");
       const result = await submitVenues(client, items, confirm);
       for (const r of result.results) {
-        if (r.lookupFailed) failed.addFailedLookup("venue", r.venue.name);
+        if (r.lookupFailed) failed.addFailedVenue(r.venue);
         if (r.action === "create") plannedVenues.push(r.venue);
       }
       groupResult.created = result.creates;
@@ -364,6 +364,7 @@ async function processGroup(
         items as unknown as Parameters<typeof submitFestivals>[0],
         env,
         confirm,
+        confirm ? [] : plannedVenues,
       );
       for (const r of results) {
         groupResult.errors += linkErrorCount(r);

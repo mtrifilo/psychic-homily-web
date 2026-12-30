@@ -1,5 +1,6 @@
 import * as display from "./display";
 import { normalizeForComparison, similarityScore } from "./duplicates";
+import { listedVenue, sameRoom, type WantedVenue } from "./venueMatch";
 
 type NamedType = "label" | "artist" | "venue";
 
@@ -21,11 +22,16 @@ const CREDITING_TYPES = ["release", "festival"];
  * how those names are known.
  */
 export class FailedItems {
-  private failed: { type: string; name: string; creditsOnly: boolean }[] = [];
+  private failed: { type: string; name: string; creditsOnly: boolean; venue?: WantedVenue }[] = [];
   private named = new Set<string>();
 
   addFailedLookup(type: string, name: unknown): void {
     this.failed.push({ type, name: String(name ?? ""), creditsOnly: false });
+  }
+
+  /** A venue blocks by its room, not by its name: other cities have venues of the same name. */
+  addFailedVenue(venue: WantedVenue): void {
+    this.failed.push({ type: "venue", name: venue.name, creditsOnly: false, venue });
   }
 
   addNotCreated(type: string, name: unknown): void {
@@ -41,17 +47,25 @@ export class FailedItems {
   clear(type: string, items: Record<string, unknown>[]): Record<string, unknown>[] {
     for (const item of items) if (item.name) this.named.add(key(type, item.name));
     return items.filter((item) => {
-      for (const [refType, ref] of references(item)) {
-        const failedName = this.failedNameOf(type, refType, ref);
+      for (const [refType, ref, venue] of references(item)) {
+        const failedName = venue ? this.failedVenueNameOf(venue) : this.failedNameOf(type, refType, ref);
         if (failedName === undefined) continue;
         const name = item.name ?? item.title ?? item.event_date ?? "(unnamed)";
         const failure = failedName === ref ? "it names" : `it names may be "${failedName}", which`;
         display.error(`${type} "${name}" not submitted: the ${refType} "${ref}" ${failure} failed earlier in this run`);
-        this.addFailedLookup(type, name);
+        if (type === "venue") this.addFailedVenue({ ...item, name: String(name) });
+        else this.addFailedLookup(type, name);
         return false;
       }
       return true;
     });
+  }
+
+  /** The failed venue that is this room; a venue listed with no city is judged by its name. */
+  private failedVenueNameOf(venue: WantedVenue): string | undefined {
+    const same = (failed: WantedVenue) =>
+      venue.city ? sameRoom(failed, venue) : key("venue", failed.name) === key("venue", venue.name);
+    return this.failed.find((f) => f.venue && same(f.venue))?.name;
   }
 
   /** The failed name that `ref` states or may mean, if it blocks this type of item. */
@@ -79,8 +93,8 @@ function maySpellSameName(a: string, b: string): boolean {
   return x.includes(y) || y.includes(x) || similarityScore(a, b) >= 0.7;
 }
 
-/** Every label, artist and venue an item names. A text-only act is not an artist. */
-function references(item: Record<string, unknown>): [NamedType, string][] {
+/** Every label, artist and venue an item names, a venue with its place. A text-only act is not an artist. */
+function references(item: Record<string, unknown>): [NamedType, string, WantedVenue?][] {
   const list = (type: NamedType, value: unknown): [NamedType, string][] =>
     (Array.isArray(value) ? value : [value]).flatMap((entry): [NamedType, string][] => {
       const named = entry as { name?: unknown; text_only?: unknown } | null | undefined;
@@ -91,6 +105,9 @@ function references(item: Record<string, unknown>): [NamedType, string][] {
     ...list("label", item.label),
     ...list("label", item.labels),
     ...list("artist", item.artists),
-    ...list("venue", item.venues),
+    ...(Array.isArray(item.venues) ? item.venues : []).flatMap((entry): [NamedType, string, WantedVenue][] => {
+      const name = (entry as { name?: unknown } | null)?.name;
+      return name ? [["venue", String(name), listedVenue(item, { ...(entry as object), name: String(name) })]] : [];
+    }),
   ];
 }

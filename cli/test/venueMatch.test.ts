@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { processBatch } from "../src/commands/batch";
 import { submitFestivals } from "../src/commands/submit-festival";
 import { submitShows } from "../src/commands/submit-show";
 import { submitVenues } from "../src/commands/submit-venue";
 import { APIClient } from "../src/lib/api";
+import { FailedItems } from "../src/lib/failedItems";
 import { findVenue, matchVenue } from "../src/lib/venueMatch";
 
 interface Room {
@@ -98,14 +100,35 @@ afterEach(() => {
   process.stderr.write = realWrite;
 });
 
-test("a name with its city or a leading The is searched for without them as well, unless it is stored as stated", async () => {
-  await findVenue(new APIClient(ENV), { name: "AM/FM Dallas", city: "Dallas", state: "TX" });
-  await findVenue(new APIClient(ENV), { name: "AM/FM", city: "Dallas", state: "TX" });
-  catalogue = [stored({ name: "Tulips Fort Worth", city: "Fort Worth", state: "TX" })];
-  await findVenue(new APIClient(ENV), { name: "Tulips Fort Worth", city: "Fort Worth", state: "TX" });
-  catalogue = [];
-  await findVenue(new APIClient(ENV), { name: "The Echo", city: "Los Angeles", state: "CA" });
-  expect(searched).toEqual(["AM/FM Dallas", "am fm", "AM/FM", "Tulips Fort Worth", "The Echo", "echo"]);
+/** Makes the search answer as given, by query. */
+const answer = (rows: Record<string, object[]>) => {
+  globalThis.fetch = (async (input: string) => {
+    const query = new URL(input).searchParams.get("q")!;
+    searched.push(query);
+    return Response.json({ venues: rows[query] ?? [] });
+  }) as unknown as typeof fetch;
+};
+
+test.each([
+  ["the bare name", { name: "The Tulips Fort Worth" }, "tulips", { name: "Tulips" }],
+  ["the bare name with its city", { name: "House of Blues" }, "house of blues fort worth", { name: "House of Blues Fort Worth" }],
+])("a room the search returns only for %s is found", async (_what, wanted, query, room) => {
+  const at = { city: "Fort Worth", state: "TX" };
+  answer({ [query]: [stored({ ...room, ...at })] });
+  expect((await findVenue(new APIClient(ENV), { ...wanted, ...at })).venue?.id).toBe(7);
+});
+
+test("a venue stored under the stated name takes one search", async () => {
+  answer({ Tulips: [stored({ name: "Tulips", city: "Fort Worth", state: "TX" })] });
+  await findVenue(new APIClient(ENV), { name: "Tulips", city: "Fort Worth", state: "TX" });
+  expect(searched).toEqual(["Tulips"]);
+});
+
+test("a row returned by two searches is one possible twin", async () => {
+  const lawn = stored({ name: "Tulips Lawn", city: "Fort Worth", state: "TX" });
+  answer({ "The Tulips": [lawn], tulips: [lawn] });
+  const match = await findVenue(new APIClient(ENV), { name: "The Tulips", city: "Fort Worth", state: "TX" });
+  expect(match.possible).toHaveLength(1);
 });
 
 /** What each path does with a venue: the stored id it uses, or null when it takes the venue for a new one. */
@@ -131,7 +154,7 @@ const paths: [string, (room: Room) => Promise<number | null>][] = [
     return Number(writes[0].request.replace("PUT /venues/", ""));
   }],
 ];
-const texas = corpus.same.slice(1, 6);
+const texas = corpus.same.filter(({ a }) => a.state === "TX");
 
 describe.each(paths)("the %s path", (_path, use) => {
   test.each(texas.map(({ a, b }): [string, Room, Room][][number] => [b.name, a, b]))("takes %s for the stored room", async (_name, a, b) => {
@@ -182,6 +205,54 @@ test("a festival's dry run names every venue it will not link", async () => {
     city: "Cincinnati", state: "OH", venues: [{ name: "Southgate House" }],
   };
   await submitFestivals([festival], ENV, false);
-  expect(stderr).toContain('"Southgate House" will not be linked: none of that name is stored in Cincinnati, OH');
+  expect(stderr).toContain('"Southgate House" will not be linked: no stored venue matches it in Cincinnati, OH');
   expect(writes).toEqual([]);
+});
+
+describe("a name stored in a same-named city elsewhere", () => {
+  const maine = { name: "Crystal Ballroom", city: "Portland", state: "ME" };
+  beforeEach(() => {
+    catalogue = [stored({ name: "Crystal Ballroom", city: "Portland", state: "OR" })];
+  });
+
+  test("is an error on a show and on a venue item, and nothing is written", async () => {
+    const show = { event_date: "2027-03-06", city: "Portland", state: "ME", artists: [{ name: "Act" }], venues: [maine] };
+    expect(await submitShows(new APIClient(ENV), JSON.stringify(show), true)).toMatchObject({ created: 0, failed: 1 });
+    expect(await submitVenues(new APIClient(ENV), [maine], true)).toMatchObject({ creates: 0, updates: 0, errors: 1 });
+    expect(stderr).toContain('"Crystal Ballroom" is stored in Portland, OR (ID 7)');
+    expect(writes).toEqual([]);
+  });
+});
+
+test("two spellings of one new room in a file are not both created", async () => {
+  const at = { city: "Fort Worth", state: "TX" };
+  const result = await submitVenues(new APIClient(ENV), [{ name: "Tulips", ...at }, { name: "Tulips Fort Worth", ...at }], true);
+  expect(result).toMatchObject({ creates: 1, errors: 1 });
+  expect(stderr).toContain('it is the same room as venue 1, "Tulips"');
+});
+
+test("a batch dry run does not warn about a festival's venue that the batch creates", async () => {
+  const at = { city: "Phoenix", state: "AZ" };
+  const fest = { name: "Fest", series_slug: "fest", edition_year: 2027, start_date: "2027-03-06", end_date: "2027-03-08", ...at };
+  const items = [
+    { entity_type: "venue", name: "New Park", ...at },
+    { entity_type: "festival", ...fest, venues: [{ name: "The New Park" }, { name: "Old Park" }] },
+  ] as Parameters<typeof processBatch>[0];
+  await processBatch(items, ENV, false);
+  expect(stderr).not.toContain('"The New Park" will not be linked');
+  expect(stderr).toContain('"Old Park" will not be linked');
+});
+
+test("a failed venue blocks the items at its room under any spelling, and no other room", () => {
+  const failed = new FailedItems();
+  failed.addFailedVenue({ name: "House of Blues", city: "Dallas", state: "TX" });
+  const show = (name: string, city: string, state: string) => ({ event_date: "2027-03-06", venues: [{ name, city, state }] });
+  const kept = failed.clear("show", [
+    show("House of Blues Dallas", "Dallas", "TX"),
+    show("House of Blues", "Chicago", "IL"),
+    show("House of Blues Lawn", "Dallas", "TX"),
+  ]);
+  expect(kept.map((s) => (s.venues as { name: string }[])[0].name)).toEqual(["House of Blues", "House of Blues Lawn"]);
+  const at = { city: "Dallas", state: "TX" };
+  expect(failed.clear("festival", [{ name: "Fest", ...at, venues: [{ name: "The House of Blues" }] }])).toEqual([]);
 });

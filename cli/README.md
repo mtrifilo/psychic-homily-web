@@ -254,8 +254,10 @@ A release or artist that names one is imported without the label and without its
 
 ### Festival
 ```json
-{"name": "Required", "series_slug": "required-slug", "edition_year": 2026, "start_date": "2026-06-01", "end_date": "2026-06-03", "city": "Optional", "state": "Optional", "lineup_order": "source", "artists": [{"name": "Artist", "billing_tier": "headliner"}, {"name": "Second Act"}]}
+{"name": "Required", "series_slug": "required-slug", "edition_year": 2026, "start_date": "2026-06-01", "end_date": "2026-06-03", "city": "Optional", "state": "Optional", "lineup_order": "source", "artists": [{"name": "Artist", "billing_tier": "headliner"}, {"name": "Second Act"}], "venues": [{"name": "Venue"}, {"name": "Venue Across Town", "city": "Its city", "state": "ST"}]}
 ```
+- `venues`: linked only when stored, by the rule in [Venue matching](#venue-matching). State the festival's `city` and `state`, or the venue's own.
+
 A festival is taken for a stored one only when `series_slug` and `edition_year` are both the same, or when both dates are the same and one name is whole inside the other ("Riot Fest", "Riot Fest Chicago 2026"). Anything else is a new edition, however close the name. `ph search festival` prints the stored series slug and year. The preview says which edition was matched, why, and what the input says differently.
 - `billing_tier`: `headliner`, `not_stated`, `dj`, `host`. Omit it (the API stores `not_stated`) unless the source states the level: `headliner` only for the official poster's top line, the separate top line on the festival's own lineup page, or the festival or press saying "headlined by" / "headlining"; `dj` / `host` only when the source names the act as one. Never read a level off type size.
 - `lineup_order`: `source` when `artists` is listed in the poster's or the festival lineup page's order (each act without an explicit `position` then takes its index in the array), `set_time` when the source publishes set times but no billing order and `artists` is listed day by day, earliest to latest within each day (a set after midnight, before 06:00, keeps the day the schedule lists it under and goes last in it; positions as for `source`), `unknown` (the default) when no order is known, in which case list the artists A to Z. It applies only when the CLI creates the festival; on an existing festival with a stored `source` or `set_time` order, a new act without a `position` goes after the current last act, except that in a `set_time` lineup an act with a `set_time` goes among the acts of its `day_date` by that time and the later acts move down.
@@ -306,6 +308,8 @@ Before creating a show, the CLI checks if one already exists with the same date 
 Shows, festivals and venue entries find a stored venue by one rule: the same city and region, and the same name. A leading "The", punctuation, accents, common abbreviations ("St" and "Street") and the venue's own city at the end of the name make no difference, so "Tulips Fort Worth" in Fort Worth is the stored "Tulips".
 
 - A venue in another city is never a match, whatever its name, and a venue entry never updates one.
+- The catalogue holds one venue per name and city name, whatever the state. A show or venue entry whose name is stored in a same-named city elsewhere (Portland, ME and Portland, OR) is an error.
+- Two venue entries in one file that are the same room are an error too.
 - A similar name is not a match either, because rooms of one building have similar names. The dry run prints it as `Possible twin`. If it is the same room, use the stored name and city in the file.
 - A festival's venue is looked for in the festival's `city` and `state`. Give a venue its own `city` and `state` when it is elsewhere. Without any city it is not linked.
 

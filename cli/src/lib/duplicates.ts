@@ -5,7 +5,7 @@ import * as display from "./display";
 import { lookup } from "./lookup";
 import { readEventDate } from "./showTimes";
 import { resolvableByName } from "./placeholderArtists";
-import { findVenue, possibleVenueNotes, type WantedVenue } from "./venueMatch";
+import { findVenue, nameTakenError, possibleVenueNotes, type WantedVenue } from "./venueMatch";
 
 export type MatchResult = "exact" | "fuzzy" | "none";
 export type ActionType = "create" | "update" | "skip";
@@ -29,6 +29,8 @@ export interface DuplicateCheckResult {
   confidence: number;
   /** For a venue without a match: stored venues that may still be it. */
   possibleVenues?: string[];
+  /** For a venue that cannot be created: why. */
+  refused?: string;
 }
 
 export interface EntitySearchResult {
@@ -702,8 +704,14 @@ export async function checkDuplicate(
   if (!name) return noMatch;
 
   if (entityType === "venue") {
-    const { venue, sameName, possible } = await findVenue(client, { ...proposed, name } as WantedVenue);
-    if (!venue) return possible.length > 0 ? { ...noMatch, possibleVenues: possibleVenueNotes(possible) } : noMatch;
+    const { venue, sameName, possible, nameTakenBy } = await findVenue(client, { ...proposed, name } as WantedVenue);
+    if (!venue) {
+      return {
+        ...noMatch,
+        ...(possible.length > 0 ? { possibleVenues: possibleVenueNotes(possible) } : {}),
+        ...(nameTakenBy ? { refused: nameTakenError(nameTakenBy) } : {}),
+      };
+    }
     return compareWithStored(entityType, proposed, { entity: venue, confidence: sameName ? 1 : 0.9 });
   }
 

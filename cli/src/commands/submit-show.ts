@@ -1,6 +1,6 @@
 import { APIClient, APIError } from "../lib/api";
 import { lookup, lookupFailure } from "../lib/lookup";
-import { findVenue, placeKey, possibleVenueNotes, roomKey, samePlace, sameRoom } from "../lib/venueMatch";
+import { findVenue, nameTakenError, possibleVenueNotes, samePlace, sameRoom, type WantedVenue } from "../lib/venueMatch";
 import type { EnvironmentConfig } from "../lib/types";
 import { validateShow } from "../lib/schemas";
 import { searchArtistsByName, similarityScore, checkShowDuplicate, compareFields } from "../lib/duplicates";
@@ -160,6 +160,8 @@ interface ResolvedVenue {
   addressNote?: string;
   /** For a venue the catalogue does not have: stored venues that may still be it. */
   possible?: string[];
+  /** For a venue that cannot be created: why. */
+  refused?: string;
   status: "existing" | "new";
 }
 
@@ -362,7 +364,7 @@ export async function resolveVenues(
   const resolved: ResolvedVenue[] = [];
 
   for (const venue of venues) {
-    const { venue: best, sameName, possible } = await findVenue(client, venue);
+    const { venue: best, sameName, possible, nameTakenBy } = await findVenue(client, venue);
 
     if (best) {
       resolved.push({
@@ -395,6 +397,7 @@ export async function resolveVenues(
         state: venue.state,
         address: venue.address,
         ...(possible.length > 0 ? { possible: possibleVenueNotes(possible) } : {}),
+        ...(nameTakenBy ? { refused: nameTakenError(nameTakenBy) } : {}),
         status: "new",
       });
     }
@@ -578,12 +581,16 @@ export function farFutureRefusalHint(err: unknown): string | null {
   return `if the date is confirmed, add "allow_far_future_date": true to this show and re-run with --allow-far-future`;
 }
 
-/** How a venue is matched across shows in one run: its id, else its name and city. */
-function venueKeys(plan: ShowPlan): string[] {
-  return plan.venues.map((v, i) => {
-    const city = plan.input.venues[i]?.city ?? plan.input.city;
-    return v.id !== undefined ? `id:${v.id}` : `name:${roomKey(v.name, { city, state: v.state })}|${placeKey(city)}`;
-  });
+/** How venues are told apart across the shows of one run: by id, and new ones by the first show that names the room. */
+function venueKeyer(): (plan: ShowPlan) => string[] {
+  const rooms: WantedVenue[] = [];
+  return (plan) =>
+    plan.venues.map((v, i) => {
+      if (v.id !== undefined) return `id:${v.id}`;
+      const room = { name: v.name, city: plan.input.venues[i]?.city ?? plan.input.city, state: v.state };
+      const known = rooms.findIndex((r) => sameRoom(r, room));
+      return `new:${known >= 0 ? known : rooms.push(room) - 1}`;
+    });
 }
 
 /** The venue-local calendar day a plan's show lands on. */
@@ -604,6 +611,7 @@ function planDay(plan: ShowPlan): string {
 export async function flagTicketURLReuse(client: APIClient, plans: ShowPlan[]): Promise<void> {
   const creatable = plans.filter((p) => p.valid && !p.duplicate?.isDuplicate);
 
+  const venueKeys = venueKeyer();
   const inRun = batchTicketURLReuse(
     creatable.map((p) => ({
       ticketUrl: p.input.ticket_url,
@@ -762,17 +770,20 @@ async function planShow(client: APIClient, show: ShowInput): Promise<ShowPlan> {
 }
 
 /**
- * Refuse a show that would create a venue with no state. The API needs one to
- * create a venue from a show, and such a venue's country has no field there.
- * A planned venue passes; its zone is known only once it is created.
+ * Refuse a show whose venue cannot be created: its name is taken in a
+ * same-named city, or it has no state. The API needs a state to create a venue
+ * from a show, and such a venue's country has no field there. A planned venue
+ * needs none; its zone is known only once it is created.
  */
-function refuseStatelessNewVenues(plans: ShowPlan[], planned: PlannedVenue[]): void {
+function refuseUncreatableVenues(plans: ShowPlan[], planned: PlannedVenue[]): void {
   const isPlanned = (venue: ResolvedVenue) =>
     planned.some((p) => sameRoom(p, venue));
   for (const plan of plans) {
     if (!plan.valid) continue;
     const errors = plan.venues.flatMap((venue, index) =>
-      venue.status === "new" && !venue.state && !isPlanned(venue)
+      venue.refused
+        ? [`venues[${index}]: ${venue.refused}`]
+        : venue.status === "new" && !venue.state && !isPlanned(venue)
         ? [
             `venues[${index}].state: "${quoteLineValue(venue.name)}" is not in the catalogue, and a show cannot create a venue with an empty state. ` +
               "Add it as a venue item with its country, before the show or in the same batch file",
@@ -828,7 +839,7 @@ export async function submitShows(
     }
   }
 
-  refuseStatelessNewVenues(plans, options.plannedVenues ?? []);
+  refuseUncreatableVenues(plans, options.plannedVenues ?? []);
 
   // 2a. The far-future bound refuses here, in the plan, before any write; the
   // ticket URL check only flags.

@@ -1,8 +1,9 @@
 import { APIClient, APIError } from "../lib/api";
 import type { EnvironmentConfig } from "../lib/types";
 import * as display from "../lib/display";
+import { printable } from "../lib/radio";
 import { lookup, lookupFailure, once } from "../lib/lookup";
-import { findVenue, possibleVenueNotes, type VenueMatch, type WantedVenue } from "../lib/venueMatch";
+import { findVenue, listedVenue, possibleVenueNotes, sameRoom, type VenueMatch, type WantedVenue } from "../lib/venueMatch";
 import { green, yellow, gray, dim, cyan } from "../lib/ansi";
 import { validateFestival } from "../lib/schemas";
 import {
@@ -290,22 +291,14 @@ async function cancelDays(client: APIClient, festivalId: number, days: Cancelled
 
 type VenueFinder = (venue: WantedVenue) => Promise<VenueMatch<EntitySearchResult>>;
 
-/** A festival's venue is in the festival's place, unless it states its own city. */
-function venueOf(festival: FestivalInput, venue: FestivalVenueInput): WantedVenue {
-  const { name } = venue;
-  if (venue.city) return { name, city: venue.city, state: venue.state };
-  return { name, city: festival.city, state: festival.state, country: festival.country };
-}
-
 /** Says, before anything is written, that a venue will not be linked and what to state instead. */
 function warnUnlinkedVenue(venue: WantedVenue, { venue: stored, possible }: VenueMatch<EntitySearchResult>): void {
   if (stored) return;
   const place = [venue.city, venue.state || venue.country].filter(Boolean).join(", ");
-  display.warn(
-    place && venue.city
-      ? `  Venue "${venue.name}" will not be linked: none of that name is stored in ${place}. If it is elsewhere, state its own city and state`
-      : `  Venue "${venue.name}" will not be linked: neither it nor the festival states a city`,
-  );
+  const reason = venue.city
+    ? `no stored venue matches it in ${place}. If the place is wrong or has no state, give the venue its own city and state`
+    : "neither it nor the festival states a city";
+  display.warn(printable(`  Venue "${venue.name}" will not be linked: ${reason}`));
   for (const note of possibleVenueNotes(possible)) display.warn(`  Possible twin: ${note}`);
 }
 
@@ -392,6 +385,8 @@ export async function submitFestivals(
   festivals: FestivalInput[],
   env: EnvironmentConfig,
   confirm: boolean,
+  /** Venues the same batch creates before its festivals; only a dry run needs them. */
+  plannedVenues: WantedVenue[] = [],
 ): Promise<FestivalResult[]> {
   const client = new APIClient(env);
 
@@ -502,8 +497,9 @@ export async function submitFestivals(
       const marks = await planMarks(client, dupResult.existingId, festival, artists, confirm);
       if (dupResult.action === "skip" && (marks.edition || marks.days.length > 0)) dupResult.action = "update";
       for (const input of festival.venues ?? []) {
-        const venue = venueOf(festival, input);
-        warnUnlinkedVenue(venue, await findStoredVenue(venue));
+        const venue = listedVenue(festival, input);
+        const match = await findStoredVenue(venue);
+        if (!plannedVenues.some((p) => sameRoom(p, venue))) warnUnlinkedVenue(venue, match);
       }
       planned.push({ input: festival, dupResult, artists, marks });
     } catch (err) {
@@ -963,7 +959,7 @@ async function linkVenues(
   const linkResults: VenueLinkResult[] = [];
 
   for (const venue of festival.venues ?? []) {
-    const { venue: resolved } = await findStoredVenue(venueOf(festival, venue));
+    const { venue: resolved } = await findStoredVenue(listedVenue(festival, venue));
     if (!resolved) {
       display.warn(
         `Venue "${venue.name}" not found in database — skipping`,
