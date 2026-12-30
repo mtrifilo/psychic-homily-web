@@ -23,8 +23,9 @@ const (
 	// 10/day cap bounds mail per RECIPIENT, not the number of recipients, so a
 	// popular show is an unbounded number of sequential sends. And a bulk ingest
 	// (a `discovery-import` glob across a season of venue calendars) can enqueue
-	// hundreds of shows at once, so the drain rate is what decides whether a scene
-	// follower meets their whole daily allowance in five minutes or over an hour.
+	// hundreds of shows at once, so the drain rate is what decides whether someone
+	// with email alerts meets their whole daily allowance in five minutes or over
+	// an hour.
 	// Five a minute is still 7,200/day of headroom.
 	defaultShowNotifyBatch = 5
 

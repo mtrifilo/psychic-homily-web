@@ -285,9 +285,9 @@ func (r venueAlertRecipient) delivers() bool { return r.inApp || r.email }
 // toldAbout says how another system already told a user about a show. The zero
 // value settles both lanes.
 type toldAbout struct {
-	// bellOnly marks a show that only a scene follow has announced. That puts a
-	// line in the bell and never sends mail, so it must not cancel a venue email
-	// the user switched on.
+	// bellOnly marks a show that only a scene follow has announced and no venue
+	// email has listed (bellOnlyShowRow). The scene follow never sends mail, so it
+	// must not cancel an email the user switched on.
 	bellOnly bool
 }
 
@@ -815,9 +815,9 @@ func (s *NotificationFilterService) alertPrefsForUserIDs(userIDs []uint) (map[ui
 // showsAlreadyNotified returns, per user, the shows some other system has
 // already told them about.
 //
-// The filter and artist passes read it for their one show. For the venue flush it is PER SHOW
-// rather than per batch, and that is the only shape that fits a coalesced
-// alert. A user told about one date by an artist follow should still
+// The filter and artist passes read it for their one show. For the venue flush
+// it is PER SHOW rather than per batch, and that is the only shape that fits a
+// coalesced alert. A user told about one date by an artist follow should still
 // hear about the other eight; suppressing the whole batch would lose eight
 // announcements to one overlap, and suppressing nothing would repeat the one.
 //

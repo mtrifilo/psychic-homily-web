@@ -238,6 +238,19 @@ func TestResolveVenueAlertRecipients(t *testing.T) {
 			wantShows: []uint{10, 12},
 		},
 		{
+			name: "self-exclusion is judged on what each lane still lists",
+			followers: []venueFollowerRow{
+				{UserID: alice, Settings: venueSettings(`{"alerts":{"shows":{"email":true}}}`)},
+			},
+			shows: submittedBy(shows, alice, 12),
+			alreadyTold: map[uint]map[uint]toldAbout{
+				alice: {10: {bellOnly: true}, 11: {bellOnly: true}},
+			},
+			wantUsers: []uint{alice},
+			wantEmail: true,
+			wantShows: []uint{10, 11, 12},
+		},
+		{
 			// Self-exclusion. The artist pass excludes the submitter of THE show;
 			// a batch has many, so the honest rule is "you entered all of these".
 			name:      "a user who entered every show in the batch is excluded",
