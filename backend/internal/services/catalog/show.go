@@ -624,21 +624,13 @@ func canonicalArtistNames(db *gorm.DB, artists []contracts.CreateShowArtist) (ma
 // are unique on. Matching a name alone would reach same-named rooms in other
 // cities and refuse saves that collide with none of them.
 //
-// NARROWER than VenueService.FindOrCreateVenue, which will additionally resolve
-// a request name to an existing room by utils.NormalizeVenueName within the same
-// city ("7th St Entry" to "7th Street Entry"). A request spelled that way is
-// therefore not refused here and falls through to
+// NARROWER than VenueService.FindOrCreateVenue, which also resolves another
+// spelling of a room's name or city to the stored venue (findSameVenue). A
+// request spelled that way is not refused here and falls through to
 // shows_artist_venue_eventdate_uniq, which CreateShow answers as a duplicate
-// naming no show where the index reaches, and not at all where it does not.
-//
-// Both halves of the name branch are EXACT lower-cased matches, so this is a
-// guard against accidental resubmission rather than an integrity boundary. What
-// a missed match falls through to depends on which half missed. A name that
-// misses here but NORMALIZES equal within the same city resolves to the existing
-// venue row, so the index refuses the write. A name that
-// does not, or any city that differs at all (the normalized branch is city-exact
-// too), resolves to a fresh venue row, and an id-keyed index cannot collide
-// across two venue ids.
+// naming no show where the index reaches, and not at all where it does not. So
+// this is a guard against accidental resubmission rather than an integrity
+// boundary.
 //
 // A venue carrying neither an id nor a name is dropped: associateVenues cannot
 // resolve one either, and it would otherwise match every venue whose name is
@@ -2339,6 +2331,24 @@ func (s *ShowService) PublishShow(showID uint, userID uint, isAdmin bool) (*cont
 	return response, nil
 }
 
+// asShowVenueError makes a refused venue a refused show, not a fault. The
+// show form answers every refusal with one general text.
+func asShowVenueError(err error) error {
+	if taken := venueNameTaken(err); taken != nil {
+		return apperrors.ErrShowValidationFailed(taken.Message)
+	}
+	return fmt.Errorf("failed to find or create venue: %w", err)
+}
+
+// venueNameTaken returns findSameVenue's refusal, or nil for any other error.
+func venueNameTaken(err error) *apperrors.VenueError {
+	var venueErr *apperrors.VenueError
+	if errors.As(err, &venueErr) && venueErr.Code == apperrors.CodeVenueExists {
+		return venueErr
+	}
+	return nil
+}
+
 // associateVenues associates venues with a show, creating new venues if needed.
 // Uses VenueService to ensure consistent venue creation logic.
 // If isAdmin is true, new venues are automatically verified.
@@ -2390,7 +2400,7 @@ func (s *ShowService) associateVenues(tx *gorm.DB, showID uint, requestVenues []
 				isAdmin, // pass admin status for venue verification
 			)
 			if err != nil {
-				return nil, fmt.Errorf("failed to find or create venue: %w", err)
+				return nil, asShowVenueError(err)
 			}
 		}
 
@@ -3476,20 +3486,19 @@ func (s *ShowService) PreviewShowImport(content []byte) (*contracts.ImportPrevie
 			}
 		}
 
-		// Match by LOWER(name) = ? AND LOWER(city) = ?
-		var venue catalogm.Venue
-		err := s.db.Where("LOWER(name) = ? AND LOWER(city) = ?",
-			strings.ToLower(venueData.Name),
-			strings.ToLower(venueData.City),
-		).First(&venue).Error
-
-		if err == nil {
-			result.ExistingID = &venue.ID
-			result.WillCreate = false
-		} else if errors.Is(err, gorm.ErrRecordNotFound) {
-			result.WillCreate = true
-		} else {
+		// The lookup the confirm path creates by, so the two agree on what is new.
+		existing, err := findSameVenue(s.db, venueData.Name, utils.VenuePlace{City: venueData.City, State: venueData.State})
+		taken := venueNameTaken(err)
+		switch {
+		case taken != nil:
+			response.Warnings = append(response.Warnings, taken.Message)
+			response.CanImport = false
+		case err != nil:
 			return nil, fmt.Errorf("failed to check venue: %w", err)
+		case existing != nil:
+			result.ExistingID = &existing.ID
+		default:
+			result.WillCreate = true
 		}
 
 		response.Venues = append(response.Venues, result)

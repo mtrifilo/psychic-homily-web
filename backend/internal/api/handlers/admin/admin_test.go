@@ -27,7 +27,7 @@ func testAdminShowHandler() *AdminShowHandler {
 }
 
 func testAdminVenueHandler() *AdminVenueHandler {
-	return NewAdminVenueHandler(nil, nil, nil)
+	return NewAdminVenueHandler(nil, nil, nil, nil)
 }
 
 func testAdminTokenHandler() *AdminTokenHandler {
@@ -388,6 +388,23 @@ func TestGetUnverifiedVenuesHandler_Success(t *testing.T) {
 	if resp.Body.Total != 1 {
 		t.Errorf("expected total=1, got %d", resp.Body.Total)
 	}
+}
+
+func TestPossibleVenueTwinsHandler(t *testing.T) {
+	pairs, err := []contracts.PossibleVenueTwins{{Reason: contracts.VenueTwinSameName}}, error(nil)
+	h := adminVenueHandler(func(ah *AdminVenueHandler) {
+		ah.venueTwinService = &testhelpers.MockVenueTwinService{
+			PossibleVenueTwinsFn: func() ([]contracts.PossibleVenueTwins, error) { return pairs, err },
+		}
+	})
+	resp, got := h.PossibleVenueTwinsHandler(adminCtx(), nil)
+	if got != nil || len(resp.Body.Pairs) != 1 || resp.Body.Pairs[0].Reason != contracts.VenueTwinSameName {
+		t.Fatalf("resp = %+v, err = %v", resp, got)
+	}
+
+	err = fmt.Errorf("db error")
+	_, got = h.PossibleVenueTwinsHandler(adminCtx(), nil)
+	testhelpers.AssertHumaError(t, got, 500)
 }
 
 func TestGetUnverifiedVenuesHandler_ServiceError(t *testing.T) {

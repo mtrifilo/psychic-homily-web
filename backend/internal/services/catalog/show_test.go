@@ -4108,6 +4108,31 @@ artists:
 	suite.Equal(0, suite.storedHeadlinerCount(created.ID))
 }
 
+// The preview and the confirm path decide by one lookup whether a venue is new.
+func (suite *ShowServiceIntegrationTestSuite) TestPreviewShowImport_FindsAVenueStoredUnderAnotherSpelling() {
+	oregon := "crystal-ballroom-portland-or"
+	stored := catalogm.Venue{Name: "Crystal Ballroom", City: "Portland", State: "OR", Slug: &oregon}
+	suite.Require().NoError(suite.db.Create(&stored).Error)
+	preview := func(name, state string) *contracts.ImportPreviewResponse {
+		content := "---\nversion: \"1.0\"\nshow:\n  title: \"T\"\n  event_date: \"2027-03-06T20:00:00Z\"\n" +
+			"venues:\n  - name: \"" + name + "\"\n    city: \"Portland\"\n    state: \"" + state + "\"\n" +
+			"artists:\n  - name: \"Act\"\n    position: 0\n---\n"
+		resp, err := suite.showService.PreviewShowImport([]byte(content))
+		suite.Require().NoError(err)
+		suite.Require().Len(resp.Venues, 1)
+		return resp
+	}
+
+	same := preview("The Crystal Ballroom Portland", "OR")
+	suite.False(same.Venues[0].WillCreate)
+	suite.Require().NotNil(same.Venues[0].ExistingID)
+	suite.Equal(stored.ID, *same.Venues[0].ExistingID)
+
+	elsewhere := preview("Crystal Ballroom", "ME")
+	suite.False(elsewhere.CanImport)
+	suite.Contains(elsewhere.Warnings, "venue with name 'Crystal Ballroom' already exists in Portland, OR")
+}
+
 // A file the confirm path cannot accept must not preview as importable.
 // FindOrCreateVenue requires name, city and state, so a venue missing any of
 // them 422s on confirm however the duplicate predicate answers.
