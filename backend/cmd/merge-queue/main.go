@@ -20,13 +20,14 @@ import (
 
 const usage = `usage: scripts/merge-queue.sh <command>
 
-  ready <pr> [--after <pr>,...] [--before <pr>,...] [--alone] [--head <sha>]
-      Mark the pull request's head ready. The queue merges it once its checks
-      pass. A push takes the mark away. --after names pull requests that must go
-      in before it; one whose commits it carries is found without that. --alone
-      gives it a batch of its own. --head refuses another head than this one.
-      --before names later pull requests that are built on this one; it is
-      asked for when shared commits do not show which one owns them.
+  ready <pr> --head <sha> [--after <pr>,...] [--before <pr>,...] [--alone]
+      Mark the pull request ready at the commit you reviewed, given by at least
+      the first 7 characters of its sha. It must be the pull request's head. The
+      queue merges it once its checks pass. A push takes the mark away.
+      --after names pull requests that must go in before it; one whose commits
+      it carries is found without that. --before names later ones that are built
+      on it, which is asked for when shared commits do not show whose they are.
+      --alone gives it a batch of its own.
   not-ready <pr> [<reason>]
       Take the mark back.
   status

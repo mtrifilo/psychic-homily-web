@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -17,11 +18,18 @@ import (
 // batch.
 const stopLimit = endLimit + time.Minute
 
-// Ready marks the head of a pull request ready. expected, when not empty, is
-// the start of the commit that the caller means. It refuses what
+var commitStart = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+
+// Ready marks the head of a pull request ready. reviewed is the start of the
+// commit that was reviewed: nobody looks at the pull request after this, so a
+// commit pushed since the review must not get the mark. It refuses what
 // merge-batch.sh would leave out until someone changes it; checks that still
 // run are fine, because the queue waits for them.
-func (q *Queue) Ready(ctx context.Context, n int, mark Mark, expected string) error {
+func (q *Queue) Ready(ctx context.Context, n int, mark Mark, reviewed string) error {
+	reviewed = strings.ToLower(reviewed)
+	if !commitStart.MatchString(reviewed) {
+		return fmt.Errorf("#%d is not marked: pass --head with the commit you reviewed, at least the first 7 characters of its sha", n)
+	}
 	description, err := mark.Description()
 	if err != nil {
 		return err
@@ -40,8 +48,8 @@ func (q *Queue) Ready(ctx context.Context, n int, mark Mark, expected string) er
 	if problem := lastingProblem(pr); problem != "" {
 		return fmt.Errorf("#%d is not marked: %s", n, problem)
 	}
-	if expected != "" && !strings.HasPrefix(pr.Head, strings.ToLower(expected)) {
-		return fmt.Errorf("#%d is not marked: its head is %s, not %s", n, pr.Head, clean(expected))
+	if !strings.HasPrefix(pr.Head, reviewed) {
+		return fmt.Errorf("#%d is not marked: its head is %s, not %s; review what is new, then pass --head with the new head", n, pr.Head, reviewed)
 	}
 	for _, first := range mark.After {
 		switch other, ok := found[first]; {

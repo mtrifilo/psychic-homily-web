@@ -1,6 +1,7 @@
 package mergequeue
 
 import (
+	"cmp"
 	"os"
 	"strings"
 	"testing"
@@ -18,7 +19,7 @@ func TestReady_RefusesWhatTheScriptWouldLeaveOut(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change func(p *fakePR)
 		mark   Mark
-		head   string
+		head   string // the pull request's own when empty
 		why    string
 	}{
 		"a draft":                              {change: func(p *fakePR) { p.Draft = true }, why: "it is a draft"},
@@ -28,7 +29,7 @@ func TestReady_RefusesWhatTheScriptWouldLeaveOut(t *testing.T) {
 		"a skip marker":                        {change: func(p *fakePR) { p.Title = "tidy [skip ci]" }, why: "skips CI"},
 		"merged":                               {change: func(p *fakePR) { p.State = "MERGED" }, why: "it is merged"},
 		"a failed check":                       {change: func(p *fakePR) { p.Checks = []Check{{"Extra", "fail", "FAILURE"}} }, why: "failed checks: Extra"},
-		"another head":                         {head: "abc", why: "not abc"},
+		"a head from before a push":            {head: "0123456789", why: "not 0123456789; review what is new"},
 		"itself first":                         {mark: Mark{After: []int{11}}, why: "after or before itself"},
 		"after a closed one":                   {mark: Mark{After: []int{12}}, why: "#12 was closed and not merged"},
 		"after one merged into another branch": {mark: Mark{After: []int{13}}, why: "#13 was merged into PSY-9/other, not into main"},
@@ -40,7 +41,7 @@ func TestReady_RefusesWhatTheScriptWouldLeaveOut(t *testing.T) {
 				tc.change(p)
 			}
 		})
-		err := w.q.Ready(t.Context(), 11, tc.mark, tc.head)
+		err := w.q.Ready(t.Context(), 11, tc.mark, cmp.Or(tc.head, fine.Head))
 		if err == nil || !strings.Contains(err.Error(), tc.why) {
 			t.Errorf("%s: %v, want %q", name, err, tc.why)
 		}
@@ -54,6 +55,34 @@ func TestReady_RefusesWhatTheScriptWouldLeaveOut(t *testing.T) {
 	}
 	if got := w.status(); !strings.Contains(got, "#11 waiting for checks: Lint, Build") {
 		t.Error(got)
+	}
+}
+
+// Nothing is asked of GitHub before the reviewed commit is named.
+func TestReady_NeedsTheReviewedHead(t *testing.T) {
+	w := newWorld(t)
+	w.pull(11, "f11.txt")
+	head := w.pr(11).Head
+	w.hub(func(h *fakeHub) { h.Calls = nil })
+	for name, given := range map[string]string{"missing": "", "too short": head[:6], "too long": head + "0", "no sha": "HEAD~1", "a branch": "feature"} {
+		if err := w.q.Ready(t.Context(), 11, Mark{}, given); err == nil || !strings.Contains(err.Error(), "pass --head with the commit you reviewed, at least the first 7 characters") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	w.hub(func(h *fakeHub) {
+		if len(h.Calls) != 0 {
+			t.Errorf("calls: %q", h.Calls)
+		}
+	})
+	w.pull(11, "again.txt")
+	if err := w.q.Ready(t.Context(), 11, Mark{}, head); err == nil || !strings.Contains(err.Error(), "its head is "+w.pr(11).Head+", not "+head) {
+		t.Errorf("a push since the review: %v", err)
+	}
+	if got := w.pr(11).History; len(got) != 0 {
+		t.Errorf("it was marked: %q", got)
+	}
+	if err := w.q.Ready(t.Context(), 11, Mark{}, strings.ToUpper(w.pr(11).Head[:7])); err != nil {
+		t.Error(err)
 	}
 }
 
