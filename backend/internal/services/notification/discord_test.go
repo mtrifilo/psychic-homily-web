@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -165,7 +166,7 @@ func TestBuildArtistList(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, buildArtistList(tt.artists))
+			assert.Equal(t, tt.want, buildArtistList(tt.artists, nil))
 		})
 	}
 }
@@ -370,6 +371,43 @@ func TestNotifyNewShow_Success(t *testing.T) {
 		}
 	}
 	assert.True(t, hasActions, "pending show should have actions field")
+}
+
+// A show with no artist is told apart by its title, and its text-only names and
+// its kind of night are public text a moderator has to see.
+func TestNotifyNewShow_NoArtist(t *testing.T) {
+	svc, payloads, clk := setupDiscordTest(t)
+	kind := "dance party"
+	show := func(id uint) *contracts.ShowResponse {
+		show := approvedShow(id, "")
+		show.Artists, show.NightKind = nil, &kind
+		show.TextActs = []contracts.ShowTextActResponse{{Name: "DJ Example"}}
+		return show
+	}
+	pending := show(8)
+	pending.Status = "pending"
+	svc.NotifyNewShow(pending)
+	fields := map[string]string{}
+	for _, field := range parseWebhookPayload(t, waitForPayload(t, payloads)).Embeds[0].Fields {
+		fields[field.Name] = field.Value
+	}
+	assert.Equal(t, "DJ Example (text only)", fields["Artist(s)"])
+	assert.Equal(t, kind, fields["Kind of night"])
+
+	long := show(11)
+	long.Status = "pending"
+	for range 50 {
+		long.TextActs = append(long.TextActs, contracts.ShowTextActResponse{Name: strings.Repeat("x", 255)})
+	}
+	svc.NotifyNewShow(long)
+	for _, field := range parseWebhookPayload(t, waitForPayload(t, payloads)).Embeds[0].Fields {
+		assert.LessOrEqual(t, utf8.RuneCountInString(field.Value), 512, field.Name)
+	}
+
+	svc.NotifyNewShow(show(9))
+	svc.NotifyNewShow(show(10))
+	clk.Advance(showBurstQuietWindow)
+	assert.Contains(t, string(waitForPayload(t, payloads)), "Show 9, DJ Example (text only) at ")
 }
 
 // The new-show embed is the one Discord surface that names an hour, so it is

@@ -166,7 +166,7 @@ export interface VenueWithShowCount extends Venue {
   /**
    * The soonest show inside `upcoming_show_count`'s set, and the most recent
    * one outside it. Both are drawn on ONE boundary, so they partition the
-   * room's approved shows: `next_show` is present exactly when
+   * room's approved shows, party nights left out: `next_show` is present exactly when
    * `upcoming_show_count` is above zero, and no show is ever both.
    *
    * Served on every list response, unlike the rail fields below, which need

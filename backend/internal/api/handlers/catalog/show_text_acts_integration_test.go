@@ -90,6 +90,61 @@ func (s *ShowHandlerIntegrationSuite) TestTextActs_CreateAndUpdateOverHTTP() {
 
 	code, raw = put(party.ID, map[string]any{"title": ""})
 	s.assertArtistOrTitleRefusal(code, raw)
+
+	res = api.Post("/shows", partyBody("Goth Night"))
+	s.Require().Equal(http.StatusOK, res.Code, res.Body.String())
+	code, raw = put(party.ID, map[string]any{"title": "goth night"})
+	s.Equal(http.StatusUnprocessableEntity, code)
+	s.Contains(string(raw), "SHOW_DUPLICATE")
+}
+
+// The artists and the text-only names share one cap, whichever of the two a
+// request sends.
+func (s *ShowHandlerIntegrationSuite) TestTextActs_UpdateCountsTheWholeBill() {
+	api := s.createErrorsAPI(testhelpers.CreateAdminUser(s.deps.DB))
+	names := func(prefix string, n int) []map[string]any {
+		out := make([]map[string]any, n)
+		for i := range out {
+			out[i] = map[string]any{"name": fmt.Sprintf("%s %d", prefix, i)}
+		}
+		return out
+	}
+	body := partyBody("Emo Night")
+	body["artists"], body["text_acts"] = names("Band", 2), names("DJ", maxShowArtists-2)
+	res := api.Post("/shows", body)
+	s.Require().Equal(http.StatusOK, res.Code, res.Body.String())
+	var show textActShow
+	s.Require().NoError(json.Unmarshal(res.Body.Bytes(), &show))
+
+	for name, change := range map[string]map[string]any{
+		"artists alone":   {"artists": names("Band", 3)},
+		"text acts alone": {"text_acts": names("DJ", maxShowArtists-1)},
+	} {
+		res := api.Put(fmt.Sprintf("/shows/%d", show.ID), change)
+		s.Equal(http.StatusUnprocessableEntity, res.Code, name)
+		s.Contains(res.Body.String(), `"location":"body.text_acts"`, name)
+	}
+	res = api.Put(fmt.Sprintf("/shows/%d", show.ID), map[string]any{"artists": names("Band", 3), "text_acts": names("DJ", 1)})
+	s.Equal(http.StatusOK, res.Code, res.Body.String())
+}
+
+func (s *VenueHandlerIntegrationSuite) TestGetVenueShows_ExcludePartyNights() {
+	user := testhelpers.CreateTestUser(s.deps.DB)
+	venue := testhelpers.CreateVerifiedVenue(s.deps.DB, "Party Bar", "Phoenix", "AZ")
+	for i, title := range []string{"Emo Night", "Film Music Live"} {
+		show := testhelpers.CreateFutureApprovedShow(s.deps.DB, user.ID, title, 7+i)
+		s.Require().NoError(s.deps.DB.Exec("INSERT INTO show_venues (show_id, venue_id) VALUES (?, ?)", show.ID, venue.ID).Error)
+		s.Require().NoError(s.deps.DB.Exec("UPDATE shows SET is_party_night = ? WHERE id = ?", i == 0, show.ID).Error)
+		s.Require().NoError(s.deps.DB.Exec("DELETE FROM show_artists WHERE show_id = ?", show.ID).Error)
+	}
+	for exclude, want := range map[bool]int64{false: 2, true: 1} {
+		resp, err := s.handler.GetVenueShowsHandler(s.deps.Ctx, &GetVenueShowsRequest{
+			VenueID: fmt.Sprint(venue.ID), TimeFilter: "upcoming", ExcludePartyNights: exclude,
+		})
+		s.Require().NoError(err)
+		s.Equal(want, resp.Body.Total)
+		s.Len(resp.Body.Shows, int(want))
+	}
 }
 
 func (s *ShowHandlerIntegrationSuite) assertArtistOrTitleRefusal(code int, raw []byte) {

@@ -20,6 +20,7 @@ import (
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/services/shared/revisiondiff"
+	"psychic-homily-backend/internal/utils"
 )
 
 // AUTHOR COLUMN CONTRACT — why all three reads below Preload the WHOLE user
@@ -434,6 +435,11 @@ func (s *RevisionService) Rollback(ctx context.Context, revisionID uint, adminUs
 				return err
 			}
 		}
+		if revision.EntityType == "show" {
+			if err := fitShowRollback(tx, revision.EntityID, updates, refusals); err != nil {
+				return err
+			}
+		}
 		if len(refusals) == len(fieldOrder) {
 			return errNothingRestorable(fieldOrder, refusals)
 		}
@@ -569,6 +575,35 @@ func pairCancellationSource(tx *gorm.DB, festivalID uint, updates map[string]int
 	updates[cancelledSourceField] = nil
 	delete(refusals, cancelledSourceField)
 	return &adminm.FieldChange{Field: cancelledSourceField, OldValue: *held.CancelledSourceURL, NewValue: ""}, nil
+}
+
+// untitledShowReason is the sentence an admin reads beside a title that cannot go
+// back to blank.
+const untitledShowReason = "the show has no artist, and a show with no artist needs a title"
+
+// fitShowRollback fits a show rollback to two rules of its table's writers. An
+// absent kind of night is NULL, never "", which the column refuses. A show with
+// no artist keeps its title: the bill is not in revision history, so a revision
+// that took the artists off beside giving the title cannot put them back.
+//
+// tx must hold the show's row lock.
+func fitShowRollback(tx *gorm.DB, showID uint, updates map[string]interface{}, refusals map[string]string) error {
+	if kind, restored := updates["night_kind"].(string); restored {
+		updates["night_kind"] = utils.NilIfBlank(kind)
+	}
+	title, restored := updates["title"].(string)
+	if !restored || strings.TrimSpace(title) != "" {
+		return nil
+	}
+	var artists int64
+	if err := tx.Model(&catalogm.ShowArtist{}).Where("show_id = ?", showID).Count(&artists).Error; err != nil {
+		return fmt.Errorf("failed to count the show's artists: %w", err)
+	}
+	if artists == 0 {
+		delete(updates, "title")
+		refusals["title"] = untitledShowReason
+	}
+	return nil
 }
 
 // changedSinceReason is the sentence an admin reads beside a field the entity no

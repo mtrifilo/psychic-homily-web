@@ -877,4 +877,5 @@ func (suite *SavedShowServiceIntegrationTestSuite) TestGetUserSavedShows_PartyNi
 	feed, err := NewCalendarService(suite.db, suite.savedShowService).RenderSavedShowsCalendar(user.ID, "https://example.com")
 	suite.Require().NoError(err)
 	suite.Contains(string(feed), "SUMMARY:Emo Night")
+	suite.Contains(string(feed), "DJ Example")
 }

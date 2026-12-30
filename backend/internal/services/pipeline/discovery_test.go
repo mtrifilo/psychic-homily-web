@@ -731,6 +731,16 @@ func (suite *DiscoveryIntegrationTestSuite) TestImportEvents_Success() {
 	suite.NotNil(show.Slug)
 }
 
+func (suite *DiscoveryIntegrationTestSuite) TestImportEvents_NamelessBillTakesItsSlugFromTheTitle() {
+	event := suite.makeEvent("evt-nameless", "Film Music Live", "valley-bar", "2026-06-15", []string{" "})
+	result, err := suite.svc.ImportEvents([]contracts.DiscoveredEvent{event}, false, false, catalogm.ShowStatusApproved)
+	suite.Require().NoError(err)
+	suite.Require().Equal(1, result.Imported, "%v", result.Messages)
+	var show catalogm.Show
+	suite.Require().NoError(suite.db.Where("source_event_id = ?", event.ID).First(&show).Error)
+	suite.Contains(*show.Slug, "film-music-live")
+}
+
 // =============================================================================
 // ImportEvents — doors / music times (PSY-1699)
 // =============================================================================

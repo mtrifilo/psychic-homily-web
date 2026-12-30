@@ -1142,8 +1142,20 @@ func (suite *DataSyncServiceIntegrationTestSuite) TestImportShow_NoArtistRoundTr
 	noCity.Venues[0].City = ""
 	untitled := exported.Shows[0]
 	untitled.Title = ""
-	result, err = suite.service.ImportData(contracts.DataImportRequest{Shows: []contracts.ExportedShow{again, noCity, untitled}, DryRun: true})
+	badKind, badAct := exported.Shows[0], exported.Shows[0]
+	badKind.Title, badAct.Title = "Bad Kind", "Bad Act"
+	long := strings.Repeat("x", 300)
+	badKind.NightKind = &long
+	badAct.TextActs = []contracts.ExportedShowTextAct{{Name: " "}}
+	result, err = suite.service.ImportData(contracts.DataImportRequest{Shows: []contracts.ExportedShow{again, noCity, untitled, badKind, badAct}, DryRun: true})
 	suite.Require().NoError(err)
 	suite.Equal(2, result.Shows.Duplicates, "%v", result.Shows.Messages)
-	suite.Equal(1, result.Shows.Errors, "a show with neither an artist nor a title")
+	suite.Equal(3, result.Shows.Errors, "no name at all, a kind too long, a nameless text act: %v", result.Shows.Messages)
+
+	blankKind := exported.Shows[0]
+	blank := " "
+	blankKind.Title, blankKind.NightKind = "Blank Kind", &blank
+	result, err = suite.service.ImportData(contracts.DataImportRequest{Shows: []contracts.ExportedShow{blankKind}})
+	suite.Require().NoError(err)
+	suite.Equal(1, result.Shows.Imported, "%v", result.Shows.Messages)
 }

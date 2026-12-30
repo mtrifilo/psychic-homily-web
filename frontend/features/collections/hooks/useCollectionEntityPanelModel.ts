@@ -94,6 +94,7 @@ export function useCollectionEntityPanelModel(opts: {
     venueId: slug,
     limit: 20,
     timeFilter: 'upcoming',
+    excludePartyNights: true,
     enabled: enabledType === 'venue' && slug.length > 0,
   })
 

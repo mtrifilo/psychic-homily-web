@@ -17674,14 +17674,14 @@ export interface components {
             /** Format: int64 */
             id: number;
             image_url: string | null;
-            /** @description The most recent past approved show at this venue that is not cancelled. Cancelled shows are never picked, so its is_cancelled is always false. Absent when the venue has none. Drawn on the exact complement of the boundary upcoming_show_count uses, so no show is both. */
+            /** @description The most recent past approved show at this venue that is not cancelled. Cancelled shows are never picked, so its is_cancelled is always false, and party nights are left out. Absent when the venue has none. Drawn on the exact complement of the boundary upcoming_show_count uses, so no show is both. */
             last_show?: components["schemas"]["VenueListShowRef"];
             /** Format: double */
             latitude?: number;
             /** Format: double */
             longitude?: number;
             name: string;
-            /** @description The soonest upcoming approved show at this venue that is not cancelled. Cancelled shows are never picked, so its is_cancelled is always false. Absent when the venue has none, which is exactly when upcoming_show_count is zero. */
+            /** @description The soonest upcoming approved show at this venue that is not cancelled. Cancelled shows are never picked, so its is_cancelled is always false, and party nights are left out. Absent when the venue has none, which is exactly when upcoming_show_count is zero. */
             next_show?: components["schemas"]["VenueListShowRef"];
             next_show_artists?: string[] | null;
             next_show_date?: string;
@@ -36633,6 +36633,8 @@ export interface operations {
                 time_filter?: "upcoming" | "past" | "all";
                 /** @description Filter to a single venue-local calendar year. 0 (default) returns every year. Use /venues/{venue_id}/shows/years to discover which years have shows. */
                 year?: number;
+                /** @description If true, leave out party nights: shows marked is_party_night with no artist on the bill */
+                exclude_party_nights?: boolean;
             };
             header?: never;
             path: {

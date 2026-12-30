@@ -161,6 +161,7 @@ export function VenuePanel({
     venueId: venue.id,
     timeFilter: 'upcoming',
     limit: VENUE_SHOWS_PAGE_LIMIT,
+    excludePartyNights: true,
   })
 
   const fetched = data?.shows

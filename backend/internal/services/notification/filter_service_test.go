@@ -356,6 +356,14 @@ func (s *NotificationFilterSuite) createTestShow(title string, artistIDs []uint,
 	return show.ID
 }
 
+func (s *NotificationFilterSuite) TestShowEmailContent_NamesTheTextOnlyBill() {
+	showID := s.createTestShow("Film Music Live", nil, []uint{s.createTestVenue("Valley Bar")})
+	s.Require().NoError(s.db.Create(&catalogm.ShowTextAct{ShowID: showID, ActName: "Tribute Band"}).Error)
+	var show catalogm.Show
+	s.Require().NoError(s.db.First(&show, showID).Error)
+	s.Equal("Tribute Band", s.svc.showEmailContent(&show).artistText)
+}
+
 // The price line in an ALERT EMAIL, which one function feeds to two of them:
 // the filter alert and the artist-follow alert.
 //

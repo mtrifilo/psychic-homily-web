@@ -178,6 +178,8 @@ export const venueQueryKeys = {
       year?: number
       /** Rows skipped. Omit for the first page (PSY-1753). */
       offset?: number
+      /** Party nights left out. Omit where they are listed. */
+      excludePartyNights?: boolean
     },
   ) =>
     [
@@ -189,6 +191,7 @@ export const venueQueryKeys = {
       params.limit ?? null,
       params.year ?? null,
       params.offset ?? null,
+      params.excludePartyNights ?? false,
     ] as const,
   /**
    * The year histogram behind the past-shows year strip (PSY-1753).

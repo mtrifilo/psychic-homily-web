@@ -352,6 +352,11 @@ func lockMergeVenues(tx *gorm.DB, canonicalID, mergeFromID uint) (*catalogm.Venu
 // DISTINCT ON picks one winner deterministically when the canonical venue has
 // more than one show on the same date.
 //
+// A show with no artist holds no key, so it never maps: a night that both venues
+// list under one title stays twice on the canonical venue. Nothing forces a
+// choice there, and the delete below strands the bookmarks of the show it drops,
+// so somebody who saved that copy keeps it.
+//
 // The `w.show_id <> l.show_id` guard is load-bearing rather than defensive: a
 // show listed at BOTH venues holds a key row at each, so without it that show
 // maps as its own duplicate and is DELETED as the loser while also being treated

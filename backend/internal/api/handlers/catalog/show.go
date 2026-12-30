@@ -190,11 +190,7 @@ func showTextActErrors(acts []ShowTextActInput, artistCount int) []error {
 		return nil
 	}
 	if len(acts)+artistCount > maxShowArtists {
-		return []error{&huma.ErrorDetail{
-			Location: "body.text_acts",
-			Message:  fmt.Sprintf("A show may have at most %d artists and text-only names together", maxShowArtists),
-			Value:    len(acts) + artistCount,
-		}}
+		return []error{billTooLongError(len(acts) + artistCount)}
 	}
 	var errs []error
 	seen := make(map[string]bool, len(acts))
@@ -217,6 +213,14 @@ func showTextActErrors(acts []ShowTextActInput, artistCount int) []error {
 		seen[name] = true
 	}
 	return errs
+}
+
+func billTooLongError(billed int) error {
+	return &huma.ErrorDetail{
+		Location: "body.text_acts",
+		Message:  fmt.Sprintf("A show may have at most %d artists and text-only names together", maxShowArtists),
+		Value:    billed,
+	}
 }
 
 func toServiceTextActs(acts []ShowTextActInput) []contracts.CreateShowTextAct {
@@ -1312,6 +1316,23 @@ func (h *ShowHandler) UpdateShowHandler(ctx context.Context, req *UpdateShowRequ
 		}
 	}
 
+	// The artists and the text-only names share one cap, and a request can send
+	// either without the other, so the bill is counted as it will be stored.
+	if serviceArtists != nil || req.Body.TextActs != nil {
+		billed := len(existingShow.Artists)
+		if serviceArtists != nil {
+			billed = len(serviceArtists)
+		}
+		if req.Body.TextActs != nil {
+			billed += len(*req.Body.TextActs)
+		} else {
+			billed += len(existingShow.TextActs)
+		}
+		if billed > maxShowArtists {
+			return nil, huma.Error422UnprocessableEntity("validation failed", billTooLongError(billed))
+		}
+	}
+
 	logger.FromContext(ctx).Debug("show_update_attempt",
 		"show_id", showID,
 		"has_venues", serviceVenues != nil,
@@ -1722,6 +1743,10 @@ func (h *ShowHandler) PublishShowHandler(ctx context.Context, req *PublishShowRe
 				return nil, huma.Error403Forbidden(
 					fmt.Sprintf("Not authorized to publish this show (request_id: %s)", requestID),
 				)
+			case apperrors.CodeShowDuplicate:
+				if refusal := h.duplicateRefusalFor(ctx, showErr); refusal != nil {
+					return nil, refusal
+				}
 			}
 		}
 		return nil, huma.Error422UnprocessableEntity(

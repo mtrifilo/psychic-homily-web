@@ -1123,32 +1123,33 @@ type VenueListShowRef struct {
 type VenueWithShowCountResponse struct {
 	VenueDetailResponse
 	// UpcomingShowCount is the room's approved, uncancelled shows still to come,
-	// bounded by shared.VenueLocalNightDateCondition, which owns what that
-	// means: a set already under way still counts.
+	// party nights left out (shared.NotPartyNightSQL). It is bounded by
+	// shared.VenueLocalNightDateCondition, which owns what that means: a set
+	// already under way still counts.
 	//
 	// The same boundary and the same rooms as a scene page's leaderboard entry
 	// for this room (catalog/scene_venues.go), but NOT the same number when the
 	// room has a cancelled night in the window: that leaderboard counts
 	// cancelled shows and this does not. Also not the venue page's own upcoming
-	// list, which is bounded at venue-local MIDNIGHT and is the narrower set
-	// between midnight and shared.NightStartHour.
+	// list, which lists party nights, and which is bounded at venue-local MIDNIGHT
+	// and is the narrower set between midnight and shared.NightStartHour.
 	UpcomingShowCount int `json:"upcoming_show_count"`
 	// NextShow is the soonest show inside UpcomingShowCount's set, and LastShow
 	// the most recent one outside it.
 	//
-	// Both are drawn from ONE boundary and the same cancelled filter, so they
-	// partition the room's approved, uncancelled shows: NextShow is present
+	// Both are drawn from ONE boundary and the same filters, so they partition the
+	// room's approved, uncancelled shows, party nights left out: NextShow is present
 	// exactly when UpcomingShowCount is above zero, and no show is ever both.
 	//
 	// ABSENT rather than null when the room has none. That is the shape this
 	// file already uses for an optional object, such as Provenance on the
 	// embedded venue, and it is the shape the generated client types can state
 	// truthfully.
-	NextShow *VenueListShowRef `json:"next_show,omitempty" doc:"The soonest upcoming approved show at this venue that is not cancelled. Cancelled shows are never picked, so its is_cancelled is always false. Absent when the venue has none, which is exactly when upcoming_show_count is zero."`
-	LastShow *VenueListShowRef `json:"last_show,omitempty" doc:"The most recent past approved show at this venue that is not cancelled. Cancelled shows are never picked, so its is_cancelled is always false. Absent when the venue has none. Drawn on the exact complement of the boundary upcoming_show_count uses, so no show is both."`
+	NextShow *VenueListShowRef `json:"next_show,omitempty" doc:"The soonest upcoming approved show at this venue that is not cancelled. Cancelled shows are never picked, so its is_cancelled is always false, and party nights are left out. Absent when the venue has none, which is exactly when upcoming_show_count is zero."`
+	LastShow *VenueListShowRef `json:"last_show,omitempty" doc:"The most recent past approved show at this venue that is not cancelled. Cancelled shows are never picked, so its is_cancelled is always false, and party nights are left out. Absent when the venue has none. Drawn on the exact complement of the boundary upcoming_show_count uses, so no show is both."`
 	// ShowsThisWeek counts the venue's approved, uncancelled shows in the next
 	// seven days, driving the rail's "Next 7 days" filter chip and its header
-	// stat. Cancelled shows are outside it, as they are outside
+	// stat. Cancelled shows and party nights are outside it, as they are outside
 	// UpcomingShowCount and both picks.
 	//
 	// ROLLING FROM THE REQUEST INSTANT, so it is NOT a subset of
@@ -1342,6 +1343,10 @@ type VenueShowsQuery struct {
 	// Year narrows to a single VENUE-LOCAL calendar year, and is reflected in
 	// the total. Zero means every year.
 	Year int
+	// ExcludePartyNights leaves party nights (shared.NotPartyNightSQL) out of the
+	// rows and the total. The venue's own page lists them; a surface elsewhere
+	// that reads this list sets it.
+	ExcludePartyNights bool
 }
 
 // VenueShowYearCount is one bucket of a venue's show-year histogram: a

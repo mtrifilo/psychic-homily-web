@@ -63,13 +63,15 @@ func NormalizeShowTextActs(acts []contracts.CreateShowTextAct) ([]contracts.Crea
 	return normalized, nil
 }
 
-// ValidateShowNightKind refuses a kind of night too long for its column.
-func ValidateShowNightKind(kind string) error {
-	if utf8.RuneCountInString(strings.TrimSpace(kind)) > maxShowTextLength {
-		return apperrors.ErrShowValidationFailed(
+// NormalizeShowNightKind trims a kind of night to what its column holds, nil for
+// a blank one, and refuses one too long for it.
+func NormalizeShowNightKind(kind string) (*string, error) {
+	kind = strings.TrimSpace(kind)
+	if utf8.RuneCountInString(kind) > maxShowTextLength {
+		return nil, apperrors.ErrShowValidationFailed(
 			fmt.Sprintf("night_kind must be %d characters or fewer", maxShowTextLength))
 	}
-	return nil
+	return utils.NilIfEmpty(kind), nil
 }
 
 // replaceShowTextActs makes acts, already normalized, the text-only names on the
@@ -187,8 +189,8 @@ func requireArtistOrTitle(artistCount int, title string) error {
 
 // checkDuplicateTitleAtVenues refuses a show with no artist that repeats a night
 // already listed: same venue, same venue-local date, same title whatever its
-// case. The show it repeats can be of any status and can have artists, as the
-// headliner guard's can.
+// case. The show it repeats can have artists. A private or rejected one is not
+// listed, so it does not count: nobody else can see what blocks them.
 //
 // No constraint backs this rule, so the locks are what serialize two saves of
 // one night. They are held to the end of the transaction, and the check runs
@@ -261,6 +263,7 @@ func duplicateTitleAtVenues(db *gorm.DB, showID uint, title string, eventDate ti
 			Where("shows.event_date > ? AND shows.event_date < ?",
 				eventDate.Add(-26*time.Hour), eventDate.Add(26*time.Hour)).
 			Where("LOWER(TRIM(shows.title)) = LOWER(?)", strings.TrimSpace(title)).
+			Where("shows.status NOT IN ?", []catalogm.ShowStatus{catalogm.ShowStatusPrivate, catalogm.ShowStatusRejected}).
 			Order("shows.id").
 			Scan(&rows).Error; err != nil {
 			return "", 0, fmt.Errorf("failed to check for a show with the same title: %w", err)
@@ -285,7 +288,7 @@ func duplicateTitleAtVenues(db *gorm.DB, showID uint, title string, eventDate ti
 // sends every field back with one edited must not be refused for it.
 //
 // nameChanged is a change of the title or the bill, nightChanged one of the date
-// or the venues.
+// or the venues, or a private show going public.
 func checkShowIdentity(tx *gorm.DB, show *catalogm.Show, nameChanged, nightChanged bool) error {
 	untitled := strings.TrimSpace(show.Title) == ""
 	if !nameChanged && (!nightChanged || untitled) {

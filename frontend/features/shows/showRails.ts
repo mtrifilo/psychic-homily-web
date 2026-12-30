@@ -121,6 +121,7 @@ export function venueRailShowsUrl(venueId: number): string {
   const params = new URLSearchParams()
   params.set('limit', String(VENUE_RAIL_FETCH_LIMIT))
   params.set('time_filter', VENUE_RAIL_TIME_FILTER)
+  params.set('exclude_party_nights', 'true')
   return `${venueEndpoints.SHOWS(venueId)}?${params.toString()}`
 }
 

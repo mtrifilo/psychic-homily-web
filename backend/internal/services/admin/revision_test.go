@@ -539,6 +539,61 @@ func (s *RevisionServiceIntegrationTestSuite) TestRollback_NullableTimestampBack
 	s.Equal("Rollback Times", restored.Title, "the bundled field must roll back too")
 }
 
+// A kind of night that was never set goes back to NULL, since its column refuses
+// "", and the title in the same revision goes back with it.
+func (s *RevisionServiceIntegrationTestSuite) TestRollback_NightKindBackToNull() {
+	user := s.createTestUser()
+	kind := "dance party"
+	show := &catalogm.Show{Title: "Emo Night Two", NightKind: &kind, EventDate: time.Now().UTC().AddDate(0, 0, 14), Status: catalogm.ShowStatusApproved}
+	s.Require().NoError(s.db.Create(show).Error)
+	changes := revisiondiff.Compare(
+		&contracts.ShowResponse{Title: "Emo Night"},
+		&contracts.ShowResponse{Title: show.Title, NightKind: &kind},
+		revisiondiff.ShowFields,
+	)
+	s.Require().Len(changes, 2)
+	s.Require().NoError(s.svc.RecordRevision("show", show.ID, user.ID, changes, ""))
+	var revision adminm.Revision
+	s.Require().NoError(s.db.Where("entity_type = ? AND entity_id = ?", "show", show.ID).First(&revision).Error)
+
+	s.Require().NoError(s.rollbackErr(revision.ID, user.ID))
+	var restored catalogm.Show
+	s.Require().NoError(s.db.First(&restored, show.ID).Error)
+	s.Nil(restored.NightKind)
+	s.Equal("Emo Night", restored.Title)
+}
+
+// A title goes back to blank only while an artist still names the show.
+func (s *RevisionServiceIntegrationTestSuite) TestRollback_KeepsTheTitleOfAShowWithNoArtist() {
+	user := s.createTestUser()
+	for _, billed := range []bool{false, true} {
+		description := "after"
+		show := &catalogm.Show{Title: "Emo Night", Description: &description, EventDate: time.Now().UTC().AddDate(0, 0, 14), Status: catalogm.ShowStatusApproved}
+		s.Require().NoError(s.db.Create(show).Error)
+		if billed {
+			artist := catalogm.Artist{Name: "Rollback Band"}
+			s.Require().NoError(s.db.Create(&artist).Error)
+			s.Require().NoError(s.db.Create(&catalogm.ShowArtist{ShowID: show.ID, ArtistID: artist.ID}).Error)
+		}
+		s.Require().NoError(s.svc.RecordRevision("show", show.ID, user.ID, []adminm.FieldChange{
+			{Field: "title", OldValue: "", NewValue: "Emo Night"},
+			{Field: "description", OldValue: "before", NewValue: "after"},
+		}, ""))
+		var revision adminm.Revision
+		s.Require().NoError(s.db.Where("entity_type = ? AND entity_id = ?", "show", show.ID).First(&revision).Error)
+
+		s.Require().NoError(s.rollbackErr(revision.ID, user.ID))
+		var restored catalogm.Show
+		s.Require().NoError(s.db.First(&restored, show.ID).Error)
+		s.Equal("before", *restored.Description)
+		if billed {
+			s.Empty(restored.Title)
+		} else {
+			s.Equal("Emo Night", restored.Title)
+		}
+	}
+}
+
 // TestRollback_NullablePriceBackToNull is the timestamp test's twin for a
 // nullable NUMBER, and the difference between them is the whole point (PSY-1960).
 //

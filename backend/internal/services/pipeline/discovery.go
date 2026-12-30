@@ -589,13 +589,9 @@ func (s *DiscoveryService) createShowFromEvent(event *contracts.DiscoveredEvent,
 
 		// Generate slug for the show. Ranked on the curated role first, because
 		// the slug is persisted and does not regenerate when the bill is
-		// curated later. Falls back to the same placeholder CreateShow uses when
-		// every entry was skipped as an empty name, so the slug never carries an
-		// empty artist segment.
-		headlinerName := catalog.ResolveHeadlinerName(billForSlug)
-		if headlinerName == "" {
-			headlinerName = "unknown"
-		}
+		// curated later. When every entry was skipped as an empty name it opens as
+		// CreateShow's does for a show with no artist.
+		headlinerName := catalog.ShowSlugName(catalog.ResolveHeadlinerName(billForSlug), show.Title)
 		// The slug date is read in the venue's own zone (PSY-1873); venueConfig
 		// carries only a state, and the state map answers Phoenix for anything
 		// outside the US.

@@ -263,6 +263,28 @@ func (s *ShowTextActsTestSuite) TestDuplicate_SameVenueNightAndTitle() {
 
 // ── Update ──────────────────────────────────────────────────────────────────
 
+// A private or rejected show blocks nobody, since nobody else can see it.
+// Publishing the private one is what meets the rule.
+func (s *ShowTextActsTestSuite) TestDuplicate_AHiddenShowDoesNotCount() {
+	hidden := s.create(s.party("Emo Night"))
+	setStatus := func(status catalogm.ShowStatus) {
+		s.Require().NoError(s.db.Exec("UPDATE shows SET status = ? WHERE id = ?", status, hidden.ID).Error)
+	}
+	setStatus(catalogm.ShowStatusRejected)
+	listed := s.create(s.party("Emo Night"))
+
+	setStatus(catalogm.ShowStatusPrivate)
+	_, err := s.shows.PublishShow(hidden.ID, 0, true)
+	refusal, ok := apperrors.AsShowDuplicate(err)
+	s.Require().True(ok, "%v", err)
+	s.Equal(listed.ID, refusal.ShowID)
+
+	s.Require().NoError(s.db.Exec("UPDATE shows SET title = 'Goth Night' WHERE id = ?", hidden.ID).Error)
+	published, err := s.shows.PublishShow(hidden.ID, 0, true)
+	s.Require().NoError(err)
+	s.Equal(string(catalogm.ShowStatusApproved), published.Status)
+}
+
 func (s *ShowTextActsTestSuite) TestUpdate_TextActsChangeOnlyWhenNamed() {
 	req := s.party("Mixed Bill", textAct("DJ Example", "DJ set", 1))
 	req.Artists = []contracts.CreateShowArtist{{Name: "Band A"}}
@@ -403,6 +425,25 @@ func (s *ShowTextActsTestSuite) hiddenFrom(rooms []uint, bandShow uint) map[stri
 	return out
 }
 
+// tagged is how many tagged shows the public pages of a tag count and list, and
+// how many upcoming shows its listing of a venue adds to the concerts there.
+func (s *ShowTextActsTestSuite) tagged(tagID, room uint) map[string]int64 {
+	tags := NewTagService(s.db)
+	rows, total, err := tags.GetTagEntities(tagID, catalogm.TagEntityShow, 50, 0)
+	s.Require().NoError(err)
+	detail, err := tags.GetTagDetail(tagID)
+	s.Require().NoError(err)
+	venue := tags.enrichVenues([]uint{room})[room]
+	s.Require().NotNil(venue.UpcomingShowCount)
+	const concerts = 3
+	return map[string]int64{
+		"tagged shows listed":  int64(len(rows)),
+		"tagged shows counted": total,
+		"tag page breakdown":   detail.UsageBreakdown[catalogm.TagEntityShow],
+		"venue's shows":        int64(*venue.UpcomingShowCount) - concerts,
+	}
+}
+
 func (s *ShowTextActsTestSuite) TestPartyNight_ListedOnTheShowsListAndItsVenueOnly() {
 	metro := "38060"
 	rooms := make([]uint, 2)
@@ -467,9 +508,14 @@ func (s *ShowTextActsTestSuite) TestPartyNight_ListedOnTheShowsListAndItsVenueOn
 	for name := range before {
 		s.Equal(before[name], after[name], "%s must not list or count a party night", name)
 	}
-	found, err := s.shows.SearchShows("Emo Night")
-	s.Require().NoError(err)
-	s.Empty(found, "search")
+	for _, term := range []string{"Emo Night", "DJ Example"} {
+		found, err := s.shows.SearchShows(term)
+		s.Require().NoError(err)
+		s.Empty(found, "search")
+	}
+	for name, count := range s.tagged(crew.ID, rooms[0]) {
+		s.Zero(count, name)
+	}
 	tonight, err := NewSceneService(s.db).GetShowAlsoTonight(fmt.Sprint(partyAhead.ID))
 	s.Require().NoError(err)
 	s.Empty(tonight.SceneSlug, "a party's own page links to no scene page")
@@ -494,12 +540,27 @@ func (s *ShowTextActsTestSuite) TestPartyNight_ListedOnTheShowsListAndItsVenueOn
 		for name := range before {
 			s.NotEqual(before[name], seen[name], "%s must list or count %s", name, what)
 		}
-		found, err := s.shows.SearchShows("Emo Night")
-		s.Require().NoError(err)
-		s.Len(found, 1, what)
+		for _, term := range []string{"Emo Night", "dj example"} {
+			found, err := s.shows.SearchShows(term)
+			s.Require().NoError(err)
+			s.Len(found, 1, "%s, searched as %s", what, term)
+		}
+		for name, count := range s.tagged(crew.ID, rooms[0]) {
+			s.EqualValues(1, count, "%s, %s", what, name)
+		}
 	}
 	save(false)
 	assertConcerts("a concert with no artist")
+	anticipated, err := NewChartsService(s.db).GetMostAnticipatedShows(contracts.ChartWindowAllTime, "", 50, 0)
+	s.Require().NoError(err)
+	charted := map[uint][]string{}
+	for _, show := range anticipated.Shows {
+		charted[show.ShowID] = show.ArtistNames
+	}
+	s.Equal([]string{"DJ Example"}, charted[partyAhead.ID], "a chart row prints the text-only names")
+	rail, err := s.venues.venueNextShowBills([]uint{partyAhead.ID, bandShow})
+	s.Require().NoError(err)
+	s.Equal(map[uint][]string{partyAhead.ID: {"DJ Example"}, bandShow: {"Band 0"}}, rail)
 	save(true, "Late Addition")
 	assertConcerts("a marked show with an artist")
 }
@@ -565,6 +626,10 @@ func (s *ShowTextActsTestSuite) assertListed(room uint, ahead, past *contracts.S
 	s.Require().Contains(onVenue, ahead.ID)
 	s.Contains(onVenue, past.ID)
 	s.Equal(ahead.TextActs, onVenue[ahead.ID].TextActs)
+	elsewhere, total, err := s.venues.GetShowsForVenue(room, "", contracts.VenueShowsQuery{TimeFilter: "all", Limit: 50, ExcludePartyNights: true})
+	s.Require().NoError(err)
+	s.Len(elsewhere, len(shows)-2, "a list of the venue's shows on another page")
+	s.EqualValues(len(shows)-2, total)
 
 	own, err := s.shows.GetShowBySlug(ahead.Slug)
 	s.Require().NoError(err)
@@ -676,6 +741,7 @@ func (s *ShowTextActsTestSuite) TestMergeVenues_KeepsTheTextNamesOfADeletedDupli
 	req = s.party("Emo Night", textAct("DJ Moves", "", 0))
 	req.Venues[0].Name = "Text Acts Rm"
 	party := s.create(req)
+	atKept := s.create(s.party("Emo Night"))
 
 	email := "admin@test.com"
 	admin := authm.User{Email: &email, IsActive: true, IsAdmin: true}
@@ -692,4 +758,24 @@ func (s *ShowTextActsTestSuite) TestMergeVenues_KeepsTheTextNamesOfADeletedDupli
 	s.Require().NoError(err)
 	s.Equal(kept.Venues[0].ID, moved.Venues[0].ID)
 	s.Equal(party.TextActs, moved.TextActs)
+	_, err = s.shows.GetShow(atKept.ID)
+	s.NoError(err, "a night both venues list by title stays twice")
+}
+
+func (s *ShowTextActsTestSuite) TestPreview_RefusesAKindOfNightTooLong() {
+	req := s.party("Emo Night")
+	req.NightKind = "dance party"
+	show := s.create(req)
+	file, _, err := s.shows.ExportShowToMarkdown(show.ID)
+	s.Require().NoError(err)
+	s.Require().NoError(s.db.Exec("DELETE FROM shows").Error)
+
+	preview, err := s.shows.PreviewShowImport(file)
+	s.Require().NoError(err)
+	s.True(preview.CanImport, "%v", preview.Warnings)
+	long := strings.Replace(string(file), "dance party", strings.Repeat("x", maxShowTextLength+1), 1)
+	preview, err = s.shows.PreviewShowImport([]byte(long))
+	s.Require().NoError(err)
+	s.False(preview.CanImport)
+	s.Contains(strings.Join(preview.Warnings, "\n"), "Invalid kind of night")
 }

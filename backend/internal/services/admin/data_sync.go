@@ -766,6 +766,15 @@ func (s *DataSyncService) importShow(show *contracts.ExportedShow, dryRun bool) 
 		}
 	}
 
+	nightKind, err := catalog.NormalizeShowNightKind(shared.DerefOrEmpty(show.NightKind))
+	if err != nil {
+		return fmt.Sprintf("ERROR: Show '%s': %v", show.Title, err), "error"
+	}
+	textActs := importedTextActs(show.TextActs)
+	if _, err := catalog.NormalizeShowTextActs(textActs); err != nil {
+		return fmt.Sprintf("ERROR: Show '%s': %v", show.Title, err), "error"
+	}
+
 	if dryRun {
 		return fmt.Sprintf("WOULD IMPORT: Show '%s' at %s on %s", show.Title, venueName, eventDate.Format("2006-01-02")), "imported"
 	}
@@ -825,7 +834,7 @@ func (s *DataSyncService) importShow(show *contracts.ExportedShow, dryRun bool) 
 			AgeRequirement: show.AgeRequirement,
 			Description:    show.Description,
 			Status:         status,
-			NightKind:      show.NightKind,
+			NightKind:      nightKind,
 			IsPartyNight:   show.IsPartyNight,
 			Source:         catalogm.ShowSourceUser,
 			IsSoldOut:      show.IsSoldOut,
@@ -937,7 +946,7 @@ func (s *DataSyncService) importShow(show *contracts.ExportedShow, dryRun bool) 
 			}
 		}
 
-		return catalog.WriteShowTextActsTx(tx, newShow.ID, importedTextActs(show.TextActs), len(show.Artists))
+		return catalog.WriteShowTextActsTx(tx, newShow.ID, textActs, len(show.Artists))
 	})
 
 	if err != nil {

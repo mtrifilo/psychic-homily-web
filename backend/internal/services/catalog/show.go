@@ -121,7 +121,8 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 	if err != nil {
 		return nil, err
 	}
-	if err := ValidateShowNightKind(req.NightKind); err != nil {
+	nightKind, err := NormalizeShowNightKind(req.NightKind)
+	if err != nil {
 		return nil, err
 	}
 
@@ -163,7 +164,7 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 			AgeRequirement: &req.AgeRequirement,
 			Description:    &req.Description,
 			ImageURL:       req.ImageURL,
-			NightKind:      utils.NilIfBlank(req.NightKind),
+			NightKind:      nightKind,
 			IsPartyNight:   req.IsPartyNight,
 			Status:         status,
 			SubmittedBy:    req.SubmittedByUserID,
@@ -1123,7 +1124,7 @@ func (s *ShowService) UpdateShowWithRelations(
 		textActs = normalized
 	}
 	if req != nil && req.NightKind != nil {
-		if err := ValidateShowNightKind(*req.NightKind); err != nil {
+		if _, err := NormalizeShowNightKind(*req.NightKind); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -1839,7 +1840,7 @@ func (s *ShowService) SearchShows(query string) ([]*contracts.ShowSearchResult, 
 
 	pattern := shared.LikePattern(query)
 
-	// Single query: select shows whose title matches OR any artist on the
+	// Single query: select shows whose title matches OR any performer on the
 	// bill matches, then resolve headliner/venue via correlated subqueries.
 	// DISTINCT on shows.id prevents duplicate rows when both title and
 	// multiple artists match.
@@ -1870,6 +1871,13 @@ func (s *ShowService) SearchShows(query string) ([]*contracts.ShowSearchResult, 
 				 WHERE sa.show_id = shows.id
 				 ORDER BY sa.position ASC, sa.artist_id ASC
 				 LIMIT 1),
+				-- A show with neither an artist nor a title is known by its
+				-- first text-only name.
+				(SELECT t.act_name
+				 FROM show_text_acts t
+				 WHERE t.show_id = shows.id AND TRIM(shows.title) = ''
+				 ORDER BY t.position ASC, t.id ASC
+				 LIMIT 1),
 				''
 			) AS headliner_name,
 			COALESCE(
@@ -1884,9 +1892,10 @@ func (s *ShowService) SearchShows(query string) ([]*contracts.ShowSearchResult, 
 		FROM shows
 		LEFT JOIN show_artists sa_match ON sa_match.show_id = shows.id
 		LEFT JOIN artists a_match ON a_match.id = sa_match.artist_id
-		WHERE (shows.title ILIKE ? OR a_match.name ILIKE ?)
+		WHERE (shows.title ILIKE ? OR a_match.name ILIKE ?
+		       OR EXISTS (SELECT 1 FROM show_text_acts t WHERE t.show_id = shows.id AND t.act_name ILIKE ?))
 		  AND `+shared.NotPartyNightSQL("shows")+`
-	`, pattern, pattern).Rows()
+	`, pattern, pattern, pattern).Rows()
 
 	if err != nil {
 		return nil, fmt.Errorf("failed to search shows: %w", err)
@@ -2392,6 +2401,12 @@ func (s *ShowService) PublishShow(showID uint, userID uint, isAdmin bool) (*cont
 			if show.SubmittedBy == nil || *show.SubmittedBy != userID {
 				return apperrors.ErrShowPublishUnauthorized(showID)
 			}
+		}
+
+		// The duplicate rule for a show with no artist leaves private shows out, so
+		// going public counts as a change of night.
+		if err := checkShowIdentity(tx, &show, false, true); err != nil {
+			return err
 		}
 
 		// Always set status to approved - unverified venues show city-only until verified
@@ -3653,6 +3668,11 @@ func (s *ShowService) PreviewShowImport(content []byte) (*contracts.ImportPrevie
 
 	if _, err := NormalizeShowTextActs(importReq.TextActs); err != nil {
 		response.Warnings = append(response.Warnings, "Invalid text act: "+err.Error())
+		response.CanImport = false
+		return response, nil
+	}
+	if _, err := NormalizeShowNightKind(importReq.NightKind); err != nil {
+		response.Warnings = append(response.Warnings, "Invalid kind of night: "+err.Error())
 		response.CanImport = false
 		return response, nil
 	}

@@ -183,13 +183,16 @@ func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse) {
 	}
 
 	venues := buildVenueList(show.Venues)
-	artists := buildArtistList(show.Artists)
+	artists := buildArtistList(show.Artists, show.TextActs)
 
 	fields := []DiscordEmbedField{
 		{Name: "Show ID", Value: fmt.Sprintf("%d", show.ID), Inline: true},
 		{Name: "Status", Value: show.Status, Inline: true},
 		{Name: "Venue(s)", Value: venues, Inline: false},
-		{Name: "Artist(s)", Value: artists, Inline: false},
+		{Name: "Artist(s)", Value: truncateRunes(artists, discordFieldMaxRunes), Inline: false},
+	}
+	if show.NightKind != nil {
+		fields = append(fields, DiscordEmbedField{Name: "Kind of night", Value: *show.NightKind, Inline: false})
 	}
 
 	pending := show.Status == string(catalogm.ShowStatusPending)
@@ -211,20 +214,33 @@ func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse) {
 		s.enqueue(discordNotice{kind: kindNewShow, embed: embed, shows: 1})
 		return
 	}
-	s.hold(embed, showSummaryLine(artists, venues, when))
+	// A show with no artist is known by its title.
+	name := artists
+	if len(show.Artists) == 0 && show.Title != "" {
+		name = show.Title
+		if len(show.TextActs) > 0 {
+			name += ", " + artists
+		}
+	}
+	s.hold(embed, showSummaryLine(name, venues, when))
 }
+
+// discordFieldMaxRunes keeps a field inside Discord's 1024 characters even if
+// every rune counts as two. Discord refuses a longer field with the whole post,
+// and a bill of long text-only names would hide its own notice that way.
+const discordFieldMaxRunes = 500
 
 // showSummaryLine is one show's line in a burst summary. Control characters
 // and the Unicode line and paragraph separators become spaces, so a name
 // cannot start a line of its own, and the line is at most
 // showSummaryLineMaxRunes runes, the ellipsis truncateRunes appends included.
-func showSummaryLine(artists, venues, when string) string {
+func showSummaryLine(name, venues, when string) string {
 	line := strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) {
 			return ' '
 		}
 		return r
-	}, fmt.Sprintf("%s at %s, %s", artists, venues, when))
+	}, fmt.Sprintf("%s at %s, %s", name, venues, when))
 	return truncateRunes(line, showSummaryLineMaxRunes-1)
 }
 
@@ -392,19 +408,24 @@ func buildVenueList(venues []contracts.VenueResponse) string {
 	return strings.Join(names, ", ")
 }
 
-// buildArtistList builds a comma-separated list of artist names
-func buildArtistList(artists []contracts.ArtistResponse) string {
-	if len(artists) == 0 {
+// buildArtistList builds a comma-separated list of the names on a bill, the
+// artists first. A text-only name is marked: it is public text a submitter typed,
+// with no artist entry for a moderator to look at.
+func buildArtistList(artists []contracts.ArtistResponse, textActs []contracts.ShowTextActResponse) string {
+	if len(artists)+len(textActs) == 0 {
 		return "N/A"
 	}
 
-	names := make([]string, len(artists))
-	for i, a := range artists {
+	names := make([]string, 0, len(artists)+len(textActs))
+	for _, a := range artists {
 		name := a.Name
 		if a.IsHeadliner != nil && *a.IsHeadliner {
 			name += " (headliner)"
 		}
-		names[i] = name
+		names = append(names, name)
+	}
+	for _, act := range textActs {
+		names = append(names, act.Name+" (text only)")
 	}
 
 	return strings.Join(names, ", ")

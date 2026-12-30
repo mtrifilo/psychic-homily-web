@@ -431,11 +431,11 @@ func UncancelledShowPredicateSQL(alias string) string {
 // nothing on its own: a concert whose performers have no artist page is a
 // concert, listed and announced as one.
 //
-// A party night has its own page, and the shows list, its venue's page and the
-// library of a person who saved it list it. No other visitor surface does: not
-// the scene pages, home, explore, search, charts, a feed or an alert to
-// followers. Every query behind those that does not already join show_artists
-// needs this fragment.
+// A party night has its own page, and the shows list, its venue's page, the
+// library of a person who saved it and a collection somebody put it in list it.
+// No other visitor surface does: not the scene pages, home, explore, search, tag
+// pages, charts, a feed or an alert to followers. Every query behind those that
+// does not already join show_artists needs this fragment.
 //
 // NOT a visibility gate: the show is public, as UncancelledShowPredicateSQL's
 // rows are. alias is the shows table's in the query. It renders no placeholder,

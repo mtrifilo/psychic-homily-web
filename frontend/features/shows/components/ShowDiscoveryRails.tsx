@@ -115,6 +115,7 @@ export function ShowDiscoveryRails({
     venueId: venue?.id ?? 0,
     timeFilter: VENUE_RAIL_TIME_FILTER,
     limit: VENUE_RAIL_FETCH_LIMIT,
+    excludePartyNights: true,
     enabled: Boolean(venue),
     initialData: venue ? initialVenueShows : undefined,
   })

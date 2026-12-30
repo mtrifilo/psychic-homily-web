@@ -1479,7 +1479,13 @@ func (s *VenueService) GetShowsForVenue(venueID uint, timezone string, query con
 	// show appear on two pages and another on none.
 	orderDirection += ", shows.id ASC"
 
-	baseQuery := s.venueShowsBaseQuery(venueID, query.TimeFilter, query.Year, venueZoneNotNeededBySelect)
+	allShows := s.venueShowsBaseQuery(venueID, query.TimeFilter, query.Year, venueZoneNotNeededBySelect)
+	baseQuery := func() *gorm.DB {
+		if query.ExcludePartyNights {
+			return allShows().Where(shared.NotPartyNightSQL("shows"))
+		}
+		return allShows()
+	}
 
 	// Count total shows matching the filter
 	var total int64
