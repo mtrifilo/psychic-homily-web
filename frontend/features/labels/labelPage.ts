@@ -11,9 +11,6 @@ import type { LabelBasedInCity, LabelCatalogRelease, LabelDetail } from './types
 /** Rows a summary shows before its "Show all" control. */
 export const LABEL_SUMMARY_ROWS = 10
 
-/** Rows per page once a list has been opened in place (the endpoints' cap). */
-export const LABEL_EXPANDED_PAGE_SIZE = 100
-
 /** Labels that share artists shown before "Show all". */
 export const LABEL_MATES_SUMMARY_ROWS = 5
 
@@ -71,28 +68,6 @@ export function catalogYear(release: Pick<LabelCatalogRelease, 'release_date' | 
   return release.release_year ?? null
 }
 
-/**
- * Concatenates pages of rows, keeping the first copy of each id.
- *
- * The paged label reads order by "soonest show first", which moves as shows are
- * added and dates pass, so a row can come back on a later page.
- */
-export function uniqueById<T extends { id: number }>(
-  pages: ReadonlyArray<ReadonlyArray<T> | null | undefined>,
-  alreadyShown: ReadonlySet<number> = new Set()
-): T[] {
-  const seen = new Set(alreadyShown)
-  const rows: T[] = []
-  for (const page of pages) {
-    for (const row of page ?? []) {
-      if (seen.has(row.id)) continue
-      seen.add(row.id)
-      rows.push(row)
-    }
-  }
-  return rows
-}
-
 /** The facts a signed-in visitor is invited to fill in under the header. */
 export type LabelMissingFact = 'city' | 'founded_year'
 
@@ -117,10 +92,6 @@ export function missingFactsSentence(facts: LabelMissingFact[]): string {
 /** The heading of the Near group, naming the city when there is one. */
 export function nearGroupTitle(cities: CityState[]): string {
   return cities.length === 1 ? `Near ${cities[0].city}` : 'Near your cities'
-}
-
-export function pluralize(count: number, one: string, many: string): string {
-  return `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`
 }
 
 /**
@@ -151,13 +122,4 @@ export function formatVenueDay(isoDate: string): string | null {
     month: 'short',
     day: 'numeric',
   })
-}
-
-/**
- * How many rows the next page of an opened list will bring: the latest total
- * less what the pages so far asked for, at most one page. Counted from the
- * server's paging, not from the rows on screen, which drop repeats.
- */
-export function nextPageCount(loadedPages: number, latestTotal: number): number {
-  return Math.min(LABEL_EXPANDED_PAGE_SIZE, Math.max(latestTotal - loadedPages * LABEL_EXPANDED_PAGE_SIZE, 0))
 }

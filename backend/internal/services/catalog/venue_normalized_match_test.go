@@ -136,8 +136,7 @@ func (suite *VenueServiceIntegrationTestSuite) TestFindOrCreateVenue_TwinIsTheRo
 func (suite *VenueServiceIntegrationTestSuite) TestFindOrCreateVenue_NormalizedMatchOutranksTheTwin() {
 	_, err := suite.venueService.CreateVenue(&contracts.CreateVenueRequest{Name: "Rialto Theatre", City: "Tucson", State: "AZ"}, true)
 	suite.Require().NoError(err)
-	suffixed, err := suite.venueService.CreateVenue(&contracts.CreateVenueRequest{Name: "Rialto Theatre Tucson", City: "Tucson", State: "AZ"}, true)
-	suite.Require().NoError(err)
+	suffixed := suite.storeVenue("Rialto Theatre Tucson", "Tucson", "AZ", "")
 
 	venue, created, err := suite.venueService.FindOrCreateVenue("The Rialto Theater Tucson", "Tucson", "AZ", nil, nil, nil, true)
 

@@ -199,10 +199,9 @@ func (s *DiscoveryService) ImportFromJSON(filepath string, dryRun bool) (*contra
 // (name, city) scoping catalog's guard uses. The city here could only come from
 // VenueConfig, which is a compile-time constant, while venues.city is editable
 // from the admin surface. The moment the two disagree this predicate stops
-// matching, the import proceeds, and FindOrCreateVenue -- city-scoped in both its
-// exact and its normalized branch -- forks a SECOND venue row, which the
-// id-keyed shows_artist_venue_eventdate_uniq cannot see either. That is the
-// duplicate-venue failure the normalized branch exists to prevent. No two
+// matching, the import proceeds, and FindOrCreateVenue -- which never matches a
+// venue in another city -- forks a SECOND venue row, which the
+// id-keyed shows_artist_venue_eventdate_uniq cannot see either. No two
 // VenueConfig entries share a name, so scoping would refuse nothing new in
 // exchange.
 //

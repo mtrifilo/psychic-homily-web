@@ -19,7 +19,7 @@ func setupAdminRoutes(rc RouteContext) {
 	showHandler := adminh.NewAdminShowHandler(
 		rc.SC.Show, rc.SC.Show, rc.SC.Show, rc.SC.Discord, rc.SC.AuditLog, rc.SC.NotificationFilter,
 	)
-	venueHandler := adminh.NewAdminVenueHandler(rc.SC.Venue, rc.SC.Venue, rc.SC.AuditLog)
+	venueHandler := adminh.NewAdminVenueHandler(rc.SC.Venue, rc.SC.Venue, rc.SC.Venue, rc.SC.AuditLog)
 	sceneHandler := adminh.NewAdminSceneHandler(rc.SC.Scene, rc.SC.AuditLog)
 	userHandler := adminh.NewAdminUserHandler(rc.SC.User)
 	tokenHandler := adminh.NewAdminTokenHandler(rc.SC.APIToken)
@@ -65,6 +65,7 @@ func setupAdminRoutes(rc RouteContext) {
 	// any future collision would be silently last-wins. See
 	// TestAdminVenueMergeRoutesAreRegisteredOnce.
 	huma.Get(rc.Admin, "/admin/venues/unverified", venueHandler.GetUnverifiedVenuesHandler)
+	huma.Get(rc.Admin, "/admin/venues/possible-twins", venueHandler.PossibleVenueTwinsHandler)
 	huma.Post(rc.Admin, "/admin/venues/merge/preview", venueHandler.PreviewMergeVenuesHandler)
 	huma.Post(rc.Admin, "/admin/venues/merge", venueHandler.MergeVenuesHandler)
 	huma.Post(rc.Admin, "/admin/venues/{venue_id}/verify", venueHandler.VerifyVenueHandler)

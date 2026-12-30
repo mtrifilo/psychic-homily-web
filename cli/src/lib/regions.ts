@@ -29,7 +29,7 @@ const STATES: Record<string, Record<string, string>> = {
     qld: "Queensland", sa: "South Australia", tas: "Tasmania", vic: "Victoria",
     wa: "Western Australia",
   },
-  GB: { eng: "England", sct: "Scotland", wls: "Wales", nir: "Northern Ireland" },
+  GB: { eng: "England", sct: "Scotland", wls: "Wales", nir: "Northern Ireland", ni: "Northern Ireland" },
 };
 
 /** One meaning of a region's name: a country, or a state, province or nation within one. */
@@ -44,8 +44,8 @@ export interface Reading {
 const COUNTRY_ALIASES: Record<string, string> = {
   usa: "US", "united states of america": "US", "great britain": "GB", "the netherlands": "NL",
   holland: "NL", "czech republic": "CZ", turkey: "TR", "hong kong": "HK", macau: "MO",
-  myanmar: "MM", palestine: "PS", "ivory coast": "CI", "republic of ireland": "IE", korea: "KR",
-  "viet nam": "VN", "the bahamas": "BS", bosnia: "BA", macedonia: "MK",
+  myanmar: "MM", burma: "MM", palestine: "PS", "ivory coast": "CI", "republic of ireland": "IE", korea: "KR",
+  "viet nam": "VN", "the bahamas": "BS", bosnia: "BA", macedonia: "MK", china: "CN", swaziland: "SZ",
 };
 
 /** A region's name for lookup: lower case, no accents, dots dropped ("D.C."), no "and", other punctuation as one space. */

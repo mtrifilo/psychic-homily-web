@@ -593,7 +593,8 @@ func TestSplitAndTrim_NoSeparator(t *testing.T) {
 // =============================================================================
 
 // testVenueFinderCreator implements the venueFinderCreator interface using direct
-// GORM queries, replicating the core FindOrCreateVenue behavior from VenueService.
+// GORM queries. It matches a venue by its exact name and city only, which is
+// narrower than VenueService.FindOrCreateVenue.
 type testVenueFinderCreator struct {
 	db *gorm.DB
 }

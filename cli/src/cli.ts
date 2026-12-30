@@ -35,6 +35,7 @@ import {
 } from "./commands/sources";
 import { runSourcesRun, type RunOptions } from "./commands/sources-run";
 import { runVenueRefresh } from "./commands/venue-refresh";
+import { runVenueTwins } from "./commands/venue-twins";
 import { runVenueApply } from "./commands/venue-apply";
 import {
   runRadioArtistCandidates,
@@ -391,7 +392,7 @@ showCmd
 
 const venueCmd = program
   .command("venue")
-  .description("Bring a registered venue's stored shows up to date with its calendar");
+  .description("Bring a registered venue's stored shows up to date with its calendar, and list possible twins");
 
 venueCmd
   .command("refresh <venue-id...>")
@@ -413,6 +414,15 @@ venueCmd
   .action(async (file: string, opts: { confirm?: boolean }) => {
     const env = await resolveEnvOrExit(program.opts().env);
     await runVenueApply(file, env, !!opts.confirm);
+  });
+
+venueCmd
+  .command("twins")
+  .description("List pairs of stored venues that may be one room (admin only). Changes nothing")
+  .option("--json", "Print the pairs as JSON")
+  .action(async (opts: { json?: boolean }) => {
+    const env = await resolveEnvOrExit(program.opts().env);
+    await runVenueTwins(env, opts);
   });
 
 // ─── ph radio ────────────────────────────────────────────────────────────────

@@ -49,7 +49,8 @@ var venueNamePunctuation = regexp.MustCompile(`[^\p{L}\p{N}\s]+`)
 var venueNameWhitespace = regexp.MustCompile(`\s+`)
 
 // NormalizeVenueName reduces a venue name to a comparison key that survives the
-// spelling variance venue calendars actually contain.
+// spelling variance venue calendars actually contain. It knows nothing of the
+// place: whether two venues are one room is decided by IdentifyVenue.
 //
 // This exists because `venues` is already uniquely indexed on
 // (lower(name), lower(city)) — and that constraint did NOT stop
@@ -94,34 +95,4 @@ func NormalizeVenueName(name string) string {
 		out = append(out, f)
 	}
 	return strings.Join(out, " ")
-}
-
-// VenueNameWithoutTrailingCity returns the normalized key of name with the
-// normalized words of city removed from its end, and true when name did end
-// with them. It returns false when name does not end with city, and when name is
-// nothing but the city, so the key is never empty when ok is true.
-//
-// Both sides go through NormalizeVenueName, so "Myth Live St Paul" in
-// "St. Paul" strips to "myth live", a key comparable with NormalizeVenueName of
-// any other room's name. A city's leading "the" is kept, because inside a name
-// it is not leading and NormalizeVenueName keeps it there: "Dosey Doe The
-// Woodlands" in "The Woodlands" strips to "dosey doe". Spellings the
-// normalization does not unify do not match ("Saint Paul" is not "St. Paul"),
-// which leaves a twin for a person to find rather than joining the wrong room.
-func VenueNameWithoutTrailingCity(name, city string) (string, bool) {
-	nameWords := strings.Fields(NormalizeVenueName(name))
-	cityWords := strings.Fields(NormalizeVenueName(city))
-	if raw := strings.Fields(strings.ToLower(city)); len(raw) > 1 && raw[0] == "the" {
-		cityWords = append([]string{"the"}, cityWords...)
-	}
-	if len(cityWords) == 0 || len(nameWords) <= len(cityWords) {
-		return "", false
-	}
-	head := len(nameWords) - len(cityWords)
-	for i, w := range cityWords {
-		if nameWords[head+i] != w {
-			return "", false
-		}
-	}
-	return strings.Join(nameWords[:head], " "), true
 }

@@ -43,15 +43,12 @@ describe('radioEndpoints', () => {
     )
   })
 
-  it('ARTIST_RADIO_PLAYS(slug) nests under the artist', () => {
-    expect(radioEndpoints.ARTIST_RADIO_PLAYS('gatecreeper')).toBe(
-      `${API_BASE_URL}/artists/gatecreeper/radio-plays`
+  it('AS_HEARD_ON_PAGE nests under the entity and sends an offset only past page one', () => {
+    expect(radioEndpoints.AS_HEARD_ON_PAGE('artist', 'gatecreeper', 10)).toBe(
+      `${API_BASE_URL}/artists/gatecreeper/radio-plays?limit=10`
     )
-  })
-
-  it('RELEASE_RADIO_PLAYS(slug) nests under the release', () => {
-    expect(radioEndpoints.RELEASE_RADIO_PLAYS('an-unkindness')).toBe(
-      `${API_BASE_URL}/releases/an-unkindness/radio-plays`
+    expect(radioEndpoints.AS_HEARD_ON_PAGE('release', 'an-unkindness', 100, 200)).toBe(
+      `${API_BASE_URL}/releases/an-unkindness/radio-plays?limit=100&offset=200`
     )
   })
 
@@ -135,19 +132,12 @@ describe('radioQueryKeys', () => {
     ])
   })
 
-  it('artistPlays(slug) scopes under the artist namespace', () => {
-    expect(radioQueryKeys.artistPlays('gatecreeper')).toEqual([
-      'artists',
-      'gatecreeper',
-      'radio-plays',
+  it('scopes the as-heard-on keys under the entity, summary and opened list apart', () => {
+    expect(radioQueryKeys.asHeardOnSummary('artist', 'gatecreeper')).toEqual([
+      'artists', 'gatecreeper', 'radio-plays', 'summary',
     ])
-  })
-
-  it('releasePlays(slug) scopes under the release namespace', () => {
-    expect(radioQueryKeys.releasePlays('an-unkindness')).toEqual([
-      'releases',
-      'an-unkindness',
-      'radio-plays',
+    expect(radioQueryKeys.asHeardOnExpanded('release', 'an-unkindness')).toEqual([
+      'releases', 'an-unkindness', 'radio-plays', 'expanded',
     ])
   })
 
