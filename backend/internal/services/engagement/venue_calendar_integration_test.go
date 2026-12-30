@@ -1,6 +1,7 @@
 package engagement
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	ics "github.com/arran4/golang-ical"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	apperrors "psychic-homily-backend/internal/errors"
 	catalogm "psychic-homily-backend/internal/models/catalog"
@@ -63,6 +65,9 @@ func TestGenerateVenueFeed_SelectsTheRightShows(t *testing.T) {
 		}
 		require.NoError(t, td.DB.Create(show).Error)
 		require.NoError(t, td.DB.Create(&catalogm.ShowVenue{ShowID: show.ID, VenueID: atVenue.ID}).Error)
+		if title != "Upcoming Show" {
+			billStandInArtist(t, td.DB, show.ID, 0)
+		}
 		return show
 	}
 
@@ -162,6 +167,7 @@ func TestGenerateVenueFeed_NeverPublishesAnUnverifiedVenueAddress(t *testing.T) 
 	}
 	require.NoError(t, td.DB.Create(show).Error)
 	require.NoError(t, td.DB.Create(&catalogm.ShowVenue{ShowID: show.ID, VenueID: venue.ID}).Error)
+	billStandInArtist(t, td.DB, show.ID, 0)
 
 	svc := NewVenueCalendarService(td.DB, catalogsvc.NewVenueService(td.DB))
 	feed, err := svc.GenerateVenueFeed(slug, "https://psychichomily.com")
@@ -195,6 +201,7 @@ func TestGenerateVenueFeed_UsesStateFallbackWhenTimezoneNull(t *testing.T) {
 	}
 	require.NoError(t, td.DB.Create(show).Error)
 	require.NoError(t, td.DB.Create(&catalogm.ShowVenue{ShowID: show.ID, VenueID: venue.ID}).Error)
+	billStandInArtist(t, td.DB, show.ID, 0)
 
 	svc := NewVenueCalendarService(td.DB, catalogsvc.NewVenueService(td.DB))
 	feed, err := svc.GenerateVenueFeed(noTzSlug, "https://psychichomily.com")
@@ -222,4 +229,14 @@ func TestGenerateVenueFeed_LeavesOutShowsWithNoArtist(t *testing.T) {
 		GenerateVenueFeed(slug, "https://psychichomily.com")
 	require.NoError(t, err)
 	assert.NotContains(t, string(feed.ICS), "Emo Night")
+}
+
+// billStandInArtist puts one artist of its own on a show's bill, at position.
+// The feeds and digests of concerts leave out a show with no artist, so a
+// fixture that stands for a concert needs one.
+func billStandInArtist(t *testing.T, db *gorm.DB, showID uint, position int) {
+	t.Helper()
+	artist := &catalogm.Artist{Name: fmt.Sprintf("Stand-in %d", showID)}
+	require.NoError(t, db.Create(artist).Error)
+	require.NoError(t, db.Create(&catalogm.ShowArtist{ShowID: showID, ArtistID: artist.ID, Position: position}).Error)
 }

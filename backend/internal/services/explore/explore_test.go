@@ -123,6 +123,20 @@ func (s *ExploreServiceIntegrationSuite) createShowInCity(title string, daysFrom
 	return show
 }
 
+// createBilledShowInCity is createShowInCity with one artist on the bill, which
+// a show needs to be on Explore at all.
+func (s *ExploreServiceIntegrationSuite) createBilledShowInCity(title string, daysFromNow int, city, state string) *catalogm.Show {
+	show := s.createShowInCity(title, daysFromNow, city, state)
+	s.billArtist(show)
+	return show
+}
+
+func (s *ExploreServiceIntegrationSuite) billArtist(show *catalogm.Show) {
+	artist := &catalogm.Artist{Name: show.Title + " Artist"}
+	s.Require().NoError(s.db.Create(artist).Error)
+	s.Require().NoError(s.db.Create(&catalogm.ShowArtist{ShowID: show.ID, ArtistID: artist.ID, Position: 0}).Error)
+}
+
 // ──────────────────────────────────────────────
 // GetUpcomingShows
 // ──────────────────────────────────────────────
@@ -181,6 +195,7 @@ func (s *ExploreServiceIntegrationSuite) TestGetUpcomingShows_ExcludesNonApprove
 			Status:    status,
 		}
 		s.Require().NoError(s.db.Create(show).Error)
+		s.billArtist(show)
 	}
 	visible, _, _ := s.createShow("approved", 5)
 
@@ -200,6 +215,8 @@ func (s *ExploreServiceIntegrationSuite) TestGetUpcomingShows_DeterministicPagin
 	b := &catalogm.Show{Title: "tie-b", EventDate: eventDate, City: &city, State: &state, Status: catalogm.ShowStatusApproved}
 	s.Require().NoError(s.db.Create(a).Error)
 	s.Require().NoError(s.db.Create(b).Error)
+	s.billArtist(a)
+	s.billArtist(b)
 
 	resp, err := s.exploreService.GetUpcomingShows(10, 0, nil)
 	s.Require().NoError(err)
@@ -262,9 +279,9 @@ func (s *ExploreServiceIntegrationSuite) TestGetUpcomingShows_OffsetPaginates() 
 // ──────────────────────────────────────────────
 
 func (s *ExploreServiceIntegrationSuite) TestGetUpcomingShows_FilterByCity() {
-	s.createShowInCity("phx-show", 3, "Phoenix", "AZ")
-	omaha := s.createShowInCity("omaha-show", 4, "Omaha", "NE")
-	s.createShowInCity("austin-show", 5, "Austin", "TX")
+	s.createBilledShowInCity("phx-show", 3, "Phoenix", "AZ")
+	omaha := s.createBilledShowInCity("omaha-show", 4, "Omaha", "NE")
+	s.createBilledShowInCity("austin-show", 5, "Austin", "TX")
 
 	resp, err := s.exploreService.GetUpcomingShows(20, 0,
 		[]contracts.CityStateFilter{{City: "Omaha", State: "NE"}})
@@ -275,9 +292,9 @@ func (s *ExploreServiceIntegrationSuite) TestGetUpcomingShows_FilterByCity() {
 }
 
 func (s *ExploreServiceIntegrationSuite) TestGetUpcomingShows_FilterByMultipleCities() {
-	s.createShowInCity("phx-show", 3, "Phoenix", "AZ")
-	s.createShowInCity("omaha-show", 4, "Omaha", "NE")
-	s.createShowInCity("austin-show", 5, "Austin", "TX")
+	s.createBilledShowInCity("phx-show", 3, "Phoenix", "AZ")
+	s.createBilledShowInCity("omaha-show", 4, "Omaha", "NE")
+	s.createBilledShowInCity("austin-show", 5, "Austin", "TX")
 
 	resp, err := s.exploreService.GetUpcomingShows(20, 0, []contracts.CityStateFilter{
 		{City: "Omaha", State: "NE"},
@@ -299,8 +316,8 @@ func (s *ExploreServiceIntegrationSuite) TestGetUpcomingShows_FilterByMultipleCi
 func (s *ExploreServiceIntegrationSuite) TestGetUpcomingShows_CityFilterRespectsStateDisambiguation() {
 	// Same city name, different states — the filter matches the (city,
 	// state) pair, not city alone (Phoenix AZ vs Phoenix IL).
-	azPhx := s.createShowInCity("phx-az", 3, "Phoenix", "AZ")
-	s.createShowInCity("phx-il", 4, "Phoenix", "IL")
+	azPhx := s.createBilledShowInCity("phx-az", 3, "Phoenix", "AZ")
+	s.createBilledShowInCity("phx-il", 4, "Phoenix", "IL")
 
 	resp, err := s.exploreService.GetUpcomingShows(20, 0,
 		[]contracts.CityStateFilter{{City: "Phoenix", State: "AZ"}})
@@ -310,7 +327,7 @@ func (s *ExploreServiceIntegrationSuite) TestGetUpcomingShows_CityFilterRespects
 }
 
 func (s *ExploreServiceIntegrationSuite) TestGetUpcomingShows_CityFilterNoMatchReturnsEmpty() {
-	s.createShowInCity("phx-show", 3, "Phoenix", "AZ")
+	s.createBilledShowInCity("phx-show", 3, "Phoenix", "AZ")
 
 	resp, err := s.exploreService.GetUpcomingShows(20, 0,
 		[]contracts.CityStateFilter{{City: "Nowhere", State: "ZZ"}})

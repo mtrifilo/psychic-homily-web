@@ -329,7 +329,9 @@ func (s *NotificationFilterSuite) createTestTag(name string) uint {
 	return tag.ID
 }
 
-// createTestShow creates a show for testing.
+// createTestShow creates a show for testing. Nil artistIDs bill one stand-in
+// artist, since a show with no artist alerts nobody; an empty slice leaves the
+// bill empty.
 func (s *NotificationFilterSuite) createTestShow(title string, artistIDs []uint, venueIDs []uint) uint {
 	city := "Phoenix"
 	state := "AZ"
@@ -346,6 +348,9 @@ func (s *NotificationFilterSuite) createTestShow(title string, artistIDs []uint,
 	}
 	s.Require().NoError(s.db.Create(&show).Error)
 
+	if artistIDs == nil {
+		artistIDs = []uint{s.createTestArtist(fmt.Sprintf("Stand-in %d", show.ID))}
+	}
 	for _, id := range artistIDs {
 		s.Require().NoError(s.db.Exec("INSERT INTO show_artists (show_id, artist_id, position) VALUES (?, ?, 0)", show.ID, id).Error)
 	}

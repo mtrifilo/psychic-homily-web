@@ -303,7 +303,7 @@ func (s *ShowTextActsTestSuite) TestUpdate_MustLeaveAnArtistOrATitle() {
 
 func (s *ShowTextActsTestSuite) TestUpdate_ATextActChangeMovesUpdatedAt() {
 	show := s.create(s.party("Emo Night", textAct("DJ Example", "", 0)))
-	s.Require().NoError(s.db.Exec("UPDATE shows SET updated_at = '2020-01-01' WHERE id = ?", show.ID).Error)
+	s.Require().NoError(s.db.Exec("UPDATE shows SET updated_at = '2020-06-01' WHERE id = ?", show.ID).Error)
 	save := func(name string) time.Time {
 		resp, _, err := s.shows.UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{
 			TextActs: &[]contracts.CreateShowTextAct{textAct(name, "", 0)}}, nil, nil, true)
@@ -412,6 +412,18 @@ func (s *ShowTextActsTestSuite) TestPartyNight_ListedOnTheShowsListAndItsVenueOn
 			bandShow = resp.ID
 		}
 	}
+
+	// Enough past concerts for the chart scene list to have a row to count in.
+	s.Require().NoError(s.db.Exec(`
+		WITH past AS (
+			INSERT INTO shows (title, event_date, status)
+			SELECT 'Past ' || n, NOW() - INTERVAL '30 days' + n * INTERVAL '1 minute', 'approved' FROM generate_series(1, ?) n
+			RETURNING id
+		), billed AS (
+			INSERT INTO show_artists (show_id, artist_id, position)
+			SELECT past.id, (SELECT MIN(id) FROM artists), 0 FROM past
+		)
+		INSERT INTO show_venues (show_id, venue_id) SELECT id, ? FROM past`, chartSceneFloor, rooms[1]).Error)
 
 	before := s.hiddenFrom(rooms, bandShow)
 	partyAhead := at(s.party("Emo Night", textAct("DJ Example", "DJ set", 0)), rooms[0], upcoming.Add(10*time.Minute))

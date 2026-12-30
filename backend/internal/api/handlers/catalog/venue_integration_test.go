@@ -106,7 +106,7 @@ func (s *VenueHandlerIntegrationSuite) TestListVenues_MultiCityFilter() {
 	s.Len(resp.Body.Venues, 2)
 }
 
-// bookShow puts one approved show daysFromNow into an EXISTING room, which is
+// bookShow puts one approved show, with one artist, daysFromNow into an EXISTING room, which is
 // what separates it from testhelpers.CreateFutureApprovedShow: that one creates
 // a room per show, so it cannot be used to say how many rooms a city holds.
 func (s *VenueHandlerIntegrationSuite) bookShow(userID, venueID uint, title string, daysFromNow int) {
@@ -121,6 +121,9 @@ func (s *VenueHandlerIntegrationSuite) bookShow(userID, venueID uint, title stri
 	s.Require().NoError(s.deps.DB.Create(show).Error)
 	s.Require().NoError(s.deps.DB.Exec(
 		"INSERT INTO show_venues (show_id, venue_id) VALUES (?, ?)", show.ID, venueID).Error)
+	artist := testhelpers.CreateArtist(s.deps.DB, title+" Artist")
+	s.Require().NoError(s.deps.DB.Exec(
+		"INSERT INTO show_artists (show_id, artist_id, position) VALUES (?, ?, 0)", show.ID, artist.ID).Error)
 }
 
 // TestListVenues_UpcomingTotalSpansEveryPage pins what the /venues heading is

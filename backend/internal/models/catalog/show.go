@@ -195,7 +195,7 @@ func (ShowArtist) TableName() string {
 // Position is the act's 0-based place on the whole bill, artists included, while
 // ShowArtist.Position counts artists only. The two are written independently, so
 // a stored Position can point past the end of a bill that has since lost an
-// artist; catalog.PlaceShowTextActs resolves it for a reader.
+// artist; shared.PlaceShowTextActs resolves it for a reader.
 type ShowTextAct struct {
 	ID      uint    `gorm:"primaryKey"`
 	ShowID  uint    `gorm:"column:show_id;not null"`

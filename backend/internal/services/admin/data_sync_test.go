@@ -781,14 +781,17 @@ func (suite *DataSyncServiceIntegrationTestSuite) TestImportShow_SameNamedVenueI
 }
 
 func (suite *DataSyncServiceIntegrationTestSuite) TestImportShow_SameDayDifferentTime_NotDuplicate() {
-	// A matinee and an evening show with the same title+venue on the same calendar
-	// day differ only in time-of-day. They are distinct shows, not duplicates: the
+	// A matinee and an evening show with the same bill, title and venue on the same
+	// calendar day differ only in time-of-day. They are distinct shows, not duplicates: the
 	// dedup gate keys on the full event_date timestamp, so the second import must be
 	// created rather than skipped.
 	venue := suite.createVenue("Matinee Venue", "NYC", "NY", true)
 	matinee := time.Date(2025, 6, 15, 15, 0, 0, 0, time.UTC)
 	evening := time.Date(2025, 6, 15, 21, 0, 0, 0, time.UTC)
 	existing := suite.createShow("Same Day Show", matinee, catalogm.ShowStatusApproved, venue)
+	artist := &catalogm.Artist{Name: "Matinee Band"}
+	suite.Require().NoError(suite.db.Create(artist).Error)
+	suite.Require().NoError(suite.db.Create(&catalogm.ShowArtist{ShowID: existing.ID, ArtistID: artist.ID, Position: 0}).Error)
 
 	result, err := suite.service.ImportData(contracts.DataImportRequest{
 		Shows: []contracts.ExportedShow{
@@ -797,6 +800,7 @@ func (suite *DataSyncServiceIntegrationTestSuite) TestImportShow_SameDayDifferen
 				EventDate: evening.Format(time.RFC3339),
 				Status:    "approved",
 				Venues:    []contracts.ExportedVenue{{Name: "Matinee Venue", City: "NYC", State: "NY"}},
+				Artists:   []contracts.ExportedShowArtist{{Name: "Matinee Band"}},
 			},
 		},
 	})

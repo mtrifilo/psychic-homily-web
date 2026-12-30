@@ -95,6 +95,7 @@ func (suite *SceneServiceIntegrationTestSuite) createAlsoTonightShowAt(title str
 	for _, venueID := range venueIDs {
 		suite.Require().NoError(suite.db.Create(&catalogm.ShowVenue{ShowID: show.ID, VenueID: venueID}).Error)
 	}
+	billStandInArtist(suite.T(), suite.db, show.ID)
 	return show
 }
 
@@ -896,6 +897,7 @@ func (suite *SceneServiceIntegrationTestSuite) TestGetShowAlsoTonight_NumericAdd
 	}
 	suite.Require().NoError(suite.db.Create(impostor).Error)
 	suite.Require().NoError(suite.db.Create(&catalogm.ShowVenue{ShowID: impostor.ID, VenueID: milwaukeeA.ID}).Error)
+	billStandInArtist(suite.T(), suite.db, impostor.ID)
 
 	rail, err := suite.sceneService.GetShowAlsoTonight(impostorSlug)
 	suite.Require().NoError(err)

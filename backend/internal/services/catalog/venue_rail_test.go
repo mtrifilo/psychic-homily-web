@@ -66,7 +66,8 @@ func TestVenueRowLocalDate(t *testing.T) {
 // =============================================================================
 
 // createRailShow makes one approved show at a venue, on a given date, with the
-// given title and bill (in listed order).
+// given title and bill (in listed order), or one stand-in artist when no name is
+// given.
 //
 // The show gets a unique slug because the /venues row projections link by slug,
 // and an empty one is a real data condition rather than the default.
@@ -88,6 +89,9 @@ func (suite *VenueServiceIntegrationTestSuite) createRailShow(
 		suite.Require().NoError(suite.db.Create(&catalogm.ShowArtist{
 			ShowID: show.ID, ArtistID: a.ID, Position: i,
 		}).Error)
+	}
+	if len(artistNames) == 0 {
+		billStandInArtist(suite.T(), suite.db, show.ID)
 	}
 	return show
 }

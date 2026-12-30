@@ -1,7 +1,6 @@
 package catalog
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -1136,31 +1135,25 @@ func (suite *SceneServiceIntegrationTestSuite) findSceneShow(
 	return contracts.SceneShowSummary{}
 }
 
-// TestGetSceneUpcomingShows_NoBillOmitsBothArtistFields (PSY-1846): a show with
-// no artists leaves BOTH artist fields empty, so `omitempty` keeps them off the
-// wire exactly as artist_names alone did before the pairs were added. Asserted
-// on the marshalled JSON, since that absence — not Go-side nil-ness — is the
-// contract clients see (encoding/json drops a nil and an empty slice alike).
-func (suite *SceneServiceIntegrationTestSuite) TestGetSceneUpcomingShows_NoBillOmitsBothArtistFields() {
+// A show with no artist on its bill is not a scene page's show, also when its
+// last artist was taken off after it was listed.
+func (suite *SceneServiceIntegrationTestSuite) TestGetSceneUpcomingShows_LeavesOutAShowWithNoArtist() {
 	venues, _ := suite.seedSceneData()
 	user := suite.createUser()
-	now := time.Now().UTC()
+	show := suite.createApprovedShow("Open Decks", venues[0].ID, suite.createArtist("Removed").ID, user.ID, time.Now().UTC().AddDate(0, 0, 2))
+	titles := func() []string {
+		shows, err := suite.sceneService.GetSceneUpcomingShows("Phoenix", "AZ", 7, 10)
+		suite.Require().NoError(err)
+		var out []string
+		for _, row := range shows {
+			out = append(out, row.Title)
+		}
+		return out
+	}
+	suite.Contains(titles(), "Open Decks")
 
-	// createApprovedShow always bills one artist, so strip it back off to get
-	// the genuinely empty bill (a venue-only listing).
-	show := suite.createApprovedShow("Open Decks", venues[0].ID, suite.createArtist("Removed").ID, user.ID, now.AddDate(0, 0, 2))
 	suite.Require().NoError(suite.db.Where("show_id = ?", show.ID).Delete(&catalogm.ShowArtist{}).Error)
-
-	shows, err := suite.sceneService.GetSceneUpcomingShows("Phoenix", "AZ", 7, 10)
-	suite.Require().NoError(err)
-	row := suite.findSceneShow(shows, "Open Decks")
-	suite.Empty(row.ArtistNames)
-	suite.Empty(row.Artists)
-
-	encoded, err := json.Marshal(row)
-	suite.Require().NoError(err)
-	suite.NotContains(string(encoded), `"artist_names"`)
-	suite.NotContains(string(encoded), `"artists"`)
+	suite.NotContains(titles(), "Open Decks")
 }
 
 // The weekly city page publishes each show as schema.org MusicEvent, which

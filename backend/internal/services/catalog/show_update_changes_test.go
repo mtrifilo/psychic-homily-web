@@ -95,6 +95,8 @@ func TestChangedShowColumns_CoversEveryColumnShowUpdatesToMapWrites(t *testing.T
 		Description:    stringPtr("Night one"),
 		TicketURL:      stringPtr("https://tickets.example.com/1"),
 		ImageURL:       stringPtr("https://example.com/flyer.jpg"),
+		NightKind:      stringPtr("dance party"),
+		TextActs:       &[]contracts.CreateShowTextAct{},
 	}
 	rv := reflect.ValueOf(req).Elem()
 	for i := 0; i < rv.NumField(); i++ {
@@ -108,6 +110,7 @@ func TestChangedShowColumns_CoversEveryColumnShowUpdatesToMapWrites(t *testing.T
 		Price: &price, DoorPrice: &doorPrice,
 		AgeRequirement: stringPtr("21+"), Description: stringPtr("Night one"),
 		TicketURL: stringPtr("https://tickets.example.com/1"), ImageURL: stringPtr("https://example.com/flyer.jpg"),
+		NightKind: stringPtr("dance party"),
 	}
 	updates := showUpdatesToMap(req)
 	if changed := changedShowColumns(show, updates); len(changed) != 0 {

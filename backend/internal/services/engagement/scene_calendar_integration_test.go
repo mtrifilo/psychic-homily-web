@@ -99,6 +99,7 @@ func (s *SceneCalendarFeedSuite) seedShow(title string, at time.Time, status cat
 	show := &catalogm.Show{Title: title, Slug: &slug, EventDate: at, Status: status, IsCancelled: cancelled}
 	s.Require().NoError(s.db.Create(show).Error)
 	s.Require().NoError(s.db.Create(&catalogm.ShowVenue{ShowID: show.ID, VenueID: venue.ID}).Error)
+	billStandInArtist(s.T(), s.db, show.ID, 9)
 	return show
 }
 

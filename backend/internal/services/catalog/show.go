@@ -1220,8 +1220,8 @@ func (s *ShowService) UpdateShowWithRelations(
 
 // updateShowFields verifies the show exists, applies the scalar-field updates
 // that change the row (changedShowColumns), and returns the (reloaded) show
-// row with the updates it applied. An associations-only edit reaches it with an empty map;
-// UpdateShowWithRelations stamps updated_at itself when the bill or venue rows
+// row with the updates it applied. An associations-only edit reaches it with an
+// empty map; UpdateShowWithRelations stamps updated_at itself when the bill or venue rows
 // change. The show is always loaded so the caller can build the response.
 // Returns ErrShowNotFound when the row is missing so callers map it to a
 // 404/422.
@@ -3655,6 +3655,12 @@ func (s *ShowService) PreviewShowImport(content []byte) (*contracts.ImportPrevie
 			response.Warnings = append(response.Warnings, "Invalid event date")
 			response.CanImport = false
 		}
+		return response, nil
+	}
+
+	if _, err := NormalizeShowTextActs(importReq.TextActs); err != nil {
+		response.Warnings = append(response.Warnings, "Invalid text act: "+err.Error())
+		response.CanImport = false
 		return response, nil
 	}
 

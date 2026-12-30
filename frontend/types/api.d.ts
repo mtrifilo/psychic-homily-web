@@ -10292,8 +10292,8 @@ export interface components {
             age_requirement?: string;
             /** @description Admin only. If true, accept an event_date more than 18 months ahead, which is otherwise refused. */
             allow_far_future_date?: boolean;
-            /** @description List of artists in the show */
-            artists: components["schemas"]["Artist"][] | null;
+            /** @description List of artists in the show. A show needs an artist or a title: without an artist, title is required. */
+            artists?: components["schemas"]["Artist"][] | null;
             /** @description City where the show takes place */
             city: string;
             /** @description Show description */
@@ -10320,6 +10320,8 @@ export interface components {
              * @description When the first set starts (RFC3339)
              */
             music_at?: string;
+            /** @description The kind of night in the source's words, for example dance party. Omit when the source does not say. */
+            night_kind?: string;
             /**
              * Format: double
              * @description Ticket price (advance price when a door price is also given)
@@ -10327,6 +10329,8 @@ export interface components {
             price?: number;
             /** @description State where the show takes place */
             state: string;
+            /** @description Performers on the bill that have no artist page */
+            text_acts?: components["schemas"]["ShowTextActInput"][] | null;
             /** @description Ticket purchase URL */
             ticket_url?: string;
             /** @description Show title (optional) */
@@ -10928,6 +10932,7 @@ export interface components {
             /** Format: double */
             door_price?: number;
             event_date: string;
+            night_kind?: string;
             /** Format: double */
             price?: number;
             state?: string;
@@ -10970,10 +10975,12 @@ export interface components {
             isCancelled: boolean;
             isSoldOut: boolean;
             musicAt?: string;
+            nightKind?: string;
             /** Format: double */
             price?: number;
             state?: string;
             status: string;
+            textActs?: components["schemas"]["ExportedShowTextAct"][] | null;
             title: string;
             venues: components["schemas"]["ExportedVenue"][] | null;
         };
@@ -10982,6 +10989,12 @@ export interface components {
             /** Format: int64 */
             position: number;
             setType: string;
+        };
+        ExportedShowTextAct: {
+            kind?: string;
+            name: string;
+            /** Format: int64 */
+            position: number;
         };
         ExportedVenue: {
             address?: string;
@@ -15329,6 +15342,8 @@ export interface components {
             is_sold_out: boolean;
             /** Format: date-time */
             music_at: string | null;
+            /** @description The kind of night in the source's words, for example dance party. Null when the source does not say. */
+            night_kind: string | null;
             /** Format: double */
             price: number | null;
             rejection_category?: string;
@@ -15349,6 +15364,8 @@ export interface components {
             submitted_by?: number;
             submitted_by_name?: string;
             submitted_by_username?: string;
+            /** @description Performers on the bill that have no artist page, in bill order. Empty when there are none. */
+            text_acts: components["schemas"]["ShowTextActResponse"][] | null;
             ticket_url?: string;
             title: string;
             /** Format: date-time */
@@ -16215,6 +16232,8 @@ export interface components {
             is_sold_out: boolean;
             /** Format: date-time */
             music_at: string | null;
+            /** @description The kind of night in the source's words, for example dance party. Null when the source does not say. */
+            night_kind: string | null;
             /** Format: double */
             price: number | null;
             rejection_category?: string;
@@ -16233,6 +16252,8 @@ export interface components {
             submitted_by?: number;
             submitted_by_name?: string;
             submitted_by_username?: string;
+            /** @description Performers on the bill that have no artist page, in bill order. Empty when there are none. */
+            text_acts: components["schemas"]["ShowTextActResponse"][] | null;
             ticket_url?: string;
             title: string;
             /** Format: date-time */
@@ -16248,6 +16269,28 @@ export interface components {
             slug: string;
             title: string;
             venue_name: string;
+        };
+        ShowTextActInput: {
+            /** @description What the performer is in the source's words, for example DJ set. Omit when the source does not say. */
+            kind?: string;
+            /** @description The performer's name in the source's words. Unique on the bill, whatever its case. */
+            name: string;
+            /**
+             * Format: int64
+             * @description 0-based place on the whole bill, artists included. Omit to bill the performer after everyone else. A place past the end of the bill, or one an earlier text act holds, moves to the nearest free one.
+             */
+            position?: number;
+        };
+        ShowTextActResponse: {
+            /** @description What the source calls the act, in its words. Null when it does not say. */
+            kind: string | null;
+            /** @description The performer's name, in the source's words. No artist page exists for it, so render it without a link. */
+            name: string;
+            /**
+             * Format: int64
+             * @description 0-based place on the whole bill, artists included. To build the bill, take artists in order and insert each text act at its position, lowest position first.
+             */
+            position: number;
         };
         ShowTimelineEntry: {
             city: string;
@@ -16994,7 +17037,7 @@ export interface components {
         UpdateShowRequestBody: {
             /** @description Age requirement */
             age_requirement?: string;
-            /** @description List of artists for the show */
+            /** @description List of artists for the show, replacing the stored ones. Omitted, or empty on its own, it leaves them. An empty list sent together with text_acts takes every artist off the bill, which the show then needs a title for. */
             artists?: components["schemas"]["Artist"][] | null;
             /** @description City where the show takes place */
             city?: string;
@@ -17022,6 +17065,8 @@ export interface components {
              * @description When the first set starts (RFC3339). Null clears it.
              */
             music_at?: string | null;
+            /** @description The kind of night in the source's words. Omitted or null leaves it; an empty string clears it. */
+            night_kind?: string;
             /**
              * Format: double
              * @description Ticket price (advance price when a door price is also set). Null clears it.
@@ -17031,6 +17076,8 @@ export interface components {
             state?: string;
             /** @description Revision summary describing the change */
             summary?: string;
+            /** @description Performers without an artist page, replacing the stored ones. Omitted or null leaves them, so an edit that sends only artists keeps the text-only names. An empty list removes them. */
+            text_acts?: components["schemas"]["ShowTextActInput"][];
             /** @description Ticket purchase URL */
             ticket_url?: string;
             /** @description Show title */
@@ -17060,6 +17107,8 @@ export interface components {
             is_sold_out: boolean;
             /** Format: date-time */
             music_at: string | null;
+            /** @description The kind of night in the source's words, for example dance party. Null when the source does not say. */
+            night_kind: string | null;
             /** @description Artists that became orphaned (0 shows) after this update */
             orphaned_artists?: components["schemas"]["OrphanedArtist"][] | null;
             /** Format: double */
@@ -17080,6 +17129,8 @@ export interface components {
             submitted_by?: number;
             submitted_by_name?: string;
             submitted_by_username?: string;
+            /** @description Performers on the bill that have no artist page, in bill order. Empty when there are none. */
+            text_acts: components["schemas"]["ShowTextActResponse"][] | null;
             ticket_url?: string;
             title: string;
             /** Format: date-time */
@@ -17568,10 +17619,14 @@ export interface components {
             id: number;
             is_cancelled: boolean;
             is_sold_out: boolean;
+            /** @description The kind of night in the source's words, for example dance party. Null when the source does not say. */
+            night_kind: string | null;
             /** Format: double */
             price: number | null;
             slug: string;
             state: string | null;
+            /** @description Performers on the bill that have no artist page, in bill order. Empty when there are none. */
+            text_acts: components["schemas"]["ShowTextActResponse"][] | null;
             title: string;
         };
         VenueShowYearCount: {
@@ -34371,6 +34426,8 @@ export interface operations {
                  * @example all
                  */
                 tag_match?: "all" | "any";
+                /** @description If true, leave out shows with no artist on the bill, such as party nights */
+                with_artist?: boolean;
             };
             header?: never;
             path?: never;
