@@ -107,6 +107,9 @@ func TestReady_NeedsTheOwnersYes(t *testing.T) {
 		"a line break":        {text: "It waits for\r\nthe owner.", why: `"waits for the owner"`},
 		"repeated spaces":     {text: "closes  nothing \t until", why: `"closes nothing until"`},
 		"emphasis":            {text: "Do **not** merge", why: `"do not merge"`},
+		"hyphens":             {title: "DO-NOT-MERGE: a trial", why: `its title says "do not merge"`},
+		"code":                {text: "Do `not` merge", why: `"do not merge"`},
+		"a fixed space":       {text: "Do\u00a0not merge", why: `"do not merge"`},
 		"a break in a quote":  {text: "> It waits for the\n> owner.", why: `"waits for the owner"`},
 		"the title":           {title: "Do not merge: a trial", why: `its title says "do not merge"`},
 		"the title, mid-line": {title: "A trial that Waits  For the Owner", why: `its title says "waits for the owner"`},
@@ -133,11 +136,15 @@ func TestReady_NeedsTheOwnersYes(t *testing.T) {
 	}
 }
 
-// The run goes by the mark: words that arrive after it do not hold it up.
+// The run goes by the mark: words that arrive after it do not hold it up, and a
+// refused second mark must not sound as if they did.
 func TestRun_DoesNotLookForTheOwnersPhrases(t *testing.T) {
 	w := newWorld(t)
 	w.simple(11)
 	w.edit(11, func(p *fakePR) { p.Body += "\r\nDo not merge" })
+	if err := w.q.Ready(t.Context(), 11, Mark{Alone: true}, w.pr(11).Head, false); err == nil || !strings.Contains(err.Error(), "#11 is marked from before and will merge unless you take that back with not-ready") {
+		t.Errorf("a second mark: %v", err)
+	}
 	w.pass()
 	w.wantMerged(11)
 }

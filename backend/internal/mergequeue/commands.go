@@ -21,13 +21,13 @@ const stopLimit = endLimit + time.Minute
 var commitStart = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
 // ownerPhrases are how a pull request says that it needs the owner's yes. Any
-// letter case counts, and any space, line break or Markdown emphasis between
-// the words.
+// letter case counts, and between the words any spaces, line breaks, hyphens and
+// Markdown marks.
 var ownerPhrases = []string{"do not merge", "waits for the owner", "closes nothing until"}
 
 var ownerPatterns = func() (found []*regexp.Regexp) {
 	for _, phrase := range ownerPhrases {
-		found = append(found, regexp.MustCompile(`(?i)`+strings.ReplaceAll(phrase, " ", `[\s*_>]+`)))
+		found = append(found, regexp.MustCompile(`(?i)`+strings.ReplaceAll(phrase, " ", `[\s\pZ*_>~\x60-]+`)))
 	}
 	return found
 }()
@@ -77,7 +77,12 @@ func (q *Queue) Ready(ctx context.Context, n int, mark Mark, reviewed string, ow
 	if !ownerApproved {
 		for _, part := range []struct{ name, text string }{{"title", pr.Title}, {"text", pr.Body}} {
 			if phrase := ownerPhrase(part.text); phrase != "" {
-				return fmt.Errorf("#%d is not marked: its %s says %q; pass --owner-approved only after the owner has said yes to this PR, or remove the line if it is out of date", n, part.name, phrase)
+				state := "is not marked"
+				if pr.Mark != nil {
+					// The run does not look at the words, so the earlier mark stands.
+					state = "is marked from before and will merge unless you take that back with not-ready; it is not marked again"
+				}
+				return fmt.Errorf("#%d %s: its %s says %q; pass --owner-approved only after the owner has said yes to this PR, or remove the line if it is out of date", n, state, part.name, phrase)
 			}
 		}
 	}
