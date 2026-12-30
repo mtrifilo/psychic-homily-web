@@ -3,7 +3,10 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
+
+	"gorm.io/gorm"
 
 	"psychic-homily-backend/internal/api/handlers/shared/testhelpers"
 	autherrors "psychic-homily-backend/internal/errors"
@@ -263,6 +266,25 @@ func TestUnsubscribeShowRemindersHandler_ServiceError(t *testing.T) {
 
 	_, err := h.UnsubscribeShowRemindersHandler(context.Background(), req)
 	testhelpers.AssertHumaError(t, err, 500)
+}
+
+func TestUnsubscribeShowRemindersHandler_DeletedAccountIsSuccess(t *testing.T) {
+	h := NewUserPreferencesHandler(&testhelpers.MockUserService{
+		SetShowRemindersFn: func(uint, bool) error {
+			return fmt.Errorf("failed to create user preferences: %w", gorm.ErrForeignKeyViolated)
+		},
+	}, "test-jwt-secret")
+	req := &UnsubscribeShowRemindersRequest{}
+	req.Body.UID = 42
+	req.Body.Sig = computeTestUnsubscribeSig(42, "test-jwt-secret")
+
+	resp, err := h.UnsubscribeShowRemindersHandler(context.Background(), req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !resp.Body.Success {
+		t.Error("a deleted account gets no reminders, so its link must answer success")
+	}
 }
 
 // computeTestUnsubscribeSig generates a valid HMAC signature for testing

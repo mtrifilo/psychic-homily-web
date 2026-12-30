@@ -17,6 +17,7 @@ import (
 	engagementm "psychic-homily-backend/internal/models/engagement"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/engagement"
+	servicesshared "psychic-homily-backend/internal/services/shared"
 )
 
 // UserPreferencesHandler handles user preferences endpoints
@@ -560,7 +561,9 @@ func (h *UserPreferencesHandler) UnsubscribeShowRemindersHandler(ctx context.Con
 		return nil, huma.Error403Forbidden("Invalid unsubscribe link")
 	}
 
-	if err := h.userService.SetShowReminders(req.Body.UID, false); err != nil {
+	// A foreign key violation means the account has been deleted for good, so no
+	// reminder will be sent: the same rule as the other unsubscribe pages.
+	if err := h.userService.SetShowReminders(req.Body.UID, false); err != nil && !servicesshared.IsForeignKeyViolation(err) {
 		logger.FromContext(ctx).Error("unsubscribe_show_reminders_failed",
 			"error", err.Error(),
 			"user_id", req.Body.UID,

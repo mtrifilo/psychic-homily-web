@@ -168,7 +168,7 @@ func (h *Handler) Register(router chi.Router) {
 	}
 	for _, s := range h.userScopes() {
 		add("/unsubscribe/"+s.scope, func(w http.ResponseWriter, r *http.Request) {
-			if uid, ok := h.verifiedUser(w, r, s.scope); ok {
+			if uid, ok := h.verifiedUser(w, r, s.category, s.scope); ok {
 				h.serve(w, r, s.category, "user_id", uid, s.off)
 			}
 		})
@@ -178,29 +178,39 @@ func (h *Handler) Register(router chi.Router) {
 	add("/unsubscribe/filter/{id}", h.customAlert)
 }
 
+// manageURL is the site page the category's pages link to, or "" when the site
+// has no control for it.
+func (h *Handler) manageURL(c category) string {
+	if c.noSetting {
+		return ""
+	}
+	return h.frontendURL + cmp.Or(c.managePath, settingsPath)
+}
+
 // commentSubscription serves an address whose signature binds the entity the
 // email was about. The preference it clears is account-wide and covers the
 // in-app notification too, so the page says both.
 func (h *Handler) commentSubscription(w http.ResponseWriter, r *http.Request) {
-	params := linkParams(r)
-	uid, uidOK := parseID(params.Get("uid"))
-	entityID, entityOK := parseID(params.Get("entity_id"))
-	entityType, sig := params.Get("entity_type"), params.Get("sig")
-	if !uidOK || !entityOK || entityType == "" || sig == "" {
-		writeBadLink(w, r, h.frontendURL+settingsPath)
-		return
-	}
-	if !engagement.VerifyCommentSubscriptionUnsubscribeSignature(uid, entityType, entityID, sig, h.jwtSecret) {
-		writeRefusedLink(w, r, h.frontendURL+settingsPath)
-		return
-	}
-	h.serve(w, r, category{
+	c := category{
 		logEvent: "unsubscribe_comment_subscription",
 		noun:     "comment notifications",
 		confirm: "This turns off comment notifications for everything you subscribed to, " +
 			"by email and in your inbox on Psychic Homily.",
 		noSetting: true,
-	}, "user_id", uid, func(uid uint) error { return h.users.SetNotifyOnCommentSubscription(uid, false) })
+	}
+	params := linkParams(r)
+	uid, uidOK := parseID(params.Get("uid"))
+	entityID, entityOK := parseID(params.Get("entity_id"))
+	entityType, sig := params.Get("entity_type"), params.Get("sig")
+	if !uidOK || !entityOK || entityType == "" || sig == "" {
+		writeBadLink(w, r, h.manageURL(c))
+		return
+	}
+	if !engagement.VerifyCommentSubscriptionUnsubscribeSignature(uid, entityType, entityID, sig, h.jwtSecret) {
+		writeRefusedLink(w, r, h.manageURL(c))
+		return
+	}
+	h.serve(w, r, c, "user_id", uid, func(uid uint) error { return h.users.SetNotifyOnCommentSubscription(uid, false) })
 }
 
 // customAlert serves the address of one custom alert's emails. It pauses the
@@ -209,23 +219,24 @@ func (h *Handler) commentSubscription(w http.ResponseWriter, r *http.Request) {
 // An alert its owner has deleted answers success: it sends nothing any more,
 // which is what the reader asked for.
 func (h *Handler) customAlert(w http.ResponseWriter, r *http.Request) {
-	sig := linkParams(r).Get("sig")
-	filterID, ok := parseID(chi.URLParam(r, "id"))
-	if !ok || sig == "" {
-		writeBadLink(w, r, h.frontendURL+customAlertsPath)
-		return
-	}
-	if !notification.VerifyFilterUnsubscribeSignature(filterID, sig, h.jwtSecret) {
-		writeRefusedLink(w, r, h.frontendURL+customAlertsPath)
-		return
-	}
-	h.serve(w, r, category{
+	c := category{
 		logEvent: "unsubscribe_filter",
 		noun:     "this custom alert",
 		confirm: "This pauses the whole custom alert: it stops emailing you, " +
 			"and its matches stop reaching your inbox on Psychic Homily.",
 		managePath: customAlertsPath,
-	}, "filter_id", filterID, func(filterID uint) error {
+	}
+	sig := linkParams(r).Get("sig")
+	filterID, ok := parseID(chi.URLParam(r, "id"))
+	if !ok || sig == "" {
+		writeBadLink(w, r, h.manageURL(c))
+		return
+	}
+	if !notification.VerifyFilterUnsubscribeSignature(filterID, sig, h.jwtSecret) {
+		writeRefusedLink(w, r, h.manageURL(c))
+		return
+	}
+	h.serve(w, r, c, "filter_id", filterID, func(filterID uint) error {
 		err := h.filters.PauseFilter(filterID)
 		var filterErr *apperrors.NotificationFilterError
 		if errors.As(err, &filterErr) && filterErr.Code == apperrors.CodeFilterNotFound {
@@ -239,7 +250,8 @@ func (h *Handler) customAlert(w http.ResponseWriter, r *http.Request) {
 // job. A POST unsubscribes here, because the site's page needs a browser and a
 // mail app's request has none.
 func (h *Handler) showReminders(w http.ResponseWriter, r *http.Request) {
-	uid, ok := h.verifiedUser(w, r, engagement.UnsubscribeScopeShowReminders)
+	c := category{logEvent: "unsubscribe_show_reminders", noun: "show reminders"}
+	uid, ok := h.verifiedUser(w, r, c, engagement.UnsubscribeScopeShowReminders)
 	if !ok {
 		return
 	}
@@ -251,23 +263,22 @@ func (h *Handler) showReminders(w http.ResponseWriter, r *http.Request) {
 			h.frontendURL, uid, engagement.UnsubscribeScopeShowReminders, h.jwtSecret), http.StatusFound)
 		return
 	}
-	h.serve(w, r, category{logEvent: "unsubscribe_show_reminders", noun: "show reminders"},
-		"user_id", uid, func(uid uint) error { return h.users.SetShowReminders(uid, false) })
+	h.serve(w, r, c, "user_id", uid, func(uid uint) error { return h.users.SetShowReminders(uid, false) })
 }
 
 // verifiedUser returns the user a scope's link was signed for. When the link is
 // incomplete or its signature does not match, it answers the request and
 // returns false.
-func (h *Handler) verifiedUser(w http.ResponseWriter, r *http.Request, scope string) (uint, bool) {
+func (h *Handler) verifiedUser(w http.ResponseWriter, r *http.Request, c category, scope string) (uint, bool) {
 	params := linkParams(r)
 	uid, ok := parseID(params.Get("uid"))
 	sig := params.Get("sig")
 	if !ok || sig == "" {
-		writeBadLink(w, r, h.frontendURL+settingsPath)
+		writeBadLink(w, r, h.manageURL(c))
 		return 0, false
 	}
 	if !engagement.VerifyScopedUnsubscribeSignature(uid, scope, sig, h.jwtSecret) {
-		writeRefusedLink(w, r, h.frontendURL+settingsPath)
+		writeRefusedLink(w, r, h.manageURL(c))
 		return 0, false
 	}
 	return uid, true
@@ -282,24 +293,20 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, c category, idKe
 		return
 	}
 
-	manageURL := h.frontendURL + cmp.Or(c.managePath, settingsPath)
-	if c.noSetting {
-		manageURL = ""
-	}
 	log := logger.FromContext(r.Context())
 	// A foreign key violation means the account has been deleted for good: it
 	// has no preferences left to change and gets no more email.
 	if err := off(id); err != nil && !shared.IsForeignKeyViolation(err) {
 		log.Error(c.logEvent+"_failed", "error", err.Error(), idKey, id, "method", r.Method)
 		message := "We couldn't process your unsubscribe right now. Please try again."
-		if manageURL != "" {
+		if !c.noSetting {
 			message = "We couldn't process your unsubscribe right now. Please try again, or open your notification settings to disable these emails directly."
 		}
-		writeFailure(w, r, http.StatusInternalServerError, manageURL, message)
+		writeFailure(w, r, http.StatusInternalServerError, h.manageURL(c), message)
 		return
 	}
 	log.Info(c.logEvent+"_success", idKey, id, "method", r.Method)
-	writeSuccess(w, r, c.noun, manageURL)
+	writeSuccess(w, r, c.noun, h.manageURL(c))
 }
 
 // linkParams returns the signed parameters: from the address, or from the body

@@ -278,11 +278,14 @@ func TestAddress_RefusesWhatWasNotSigned(t *testing.T) {
 			w := send(server(s), http.MethodGet, target, "", "")
 			assert.Equal(t, http.StatusForbidden, w.Code, name)
 			assert.NotContains(t, w.Body.String(), "<form", "a refused link gets no button")
+			assert.Equal(t, !a.noSetting, strings.Contains(w.Body.String(), "settings"), name)
 			assert.Empty(t, s.calls, name)
 		}
 
 		s := &stopped{}
-		assert.Equal(t, http.StatusBadRequest, send(server(s), http.MethodGet, path, "", "").Code)
+		w := send(server(s), http.MethodGet, path, "", "")
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+		assert.Equal(t, !a.noSetting, strings.Contains(w.Body.String(), "settings"))
 		assert.Empty(t, s.calls)
 	})
 }

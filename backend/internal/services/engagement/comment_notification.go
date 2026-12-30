@@ -595,9 +595,9 @@ func (s *CommentNotificationService) NotifyMentioned(commentID uint) error {
 // unsubscribe HTTP handlers).
 // ─────────────────────────────────────────────────────────────
 
-// GenerateCommentSubscriptionUnsubscribeURL mints an HMAC-signed URL that,
-// when visited, flips the recipient's `notify_on_comment_subscription`
-// preference off. Bound to (userID, entityType, entityID) so the link
+// GenerateCommentSubscriptionUnsubscribeURL mints the HMAC-signed address that
+// turns off the recipient's `notify_on_comment_subscription` preference: opening
+// it asks first, a POST turns it off. Bound to (userID, entityType, entityID) so the link
 // can't be replayed against a different user. baseURL is the public backend
 // origin.
 func GenerateCommentSubscriptionUnsubscribeURL(baseURL string, userID uint, entityType string, entityID uint, secret string) string {
