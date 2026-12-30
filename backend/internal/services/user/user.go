@@ -1678,32 +1678,20 @@ func (s *UserService) SetNotifyOnEditNotifications(userID uint, enabled bool) er
 	return s.setNotificationFlagPref(userID, "notify_on_edit_notifications", enabled)
 }
 
-// setCommentNotificationPref updates one or both of the PSY-289 preference
-// flags on the user_preferences row, creating the row if it doesn't exist.
+// setCommentNotificationPref updates one or both of the comment and mention
+// flags, creating the preferences row first when there is none.
+//
+// The row is created at its column defaults and then updated, never created
+// with the flags on it: both columns default to TRUE, and GORM leaves a false
+// out of an INSERT for such a column, so the person would stay subscribed.
 func (s *UserService) setCommentNotificationPref(userID uint, updates map[string]interface{}) error {
-	result := s.db.Model(&authm.UserPreferences{}).
-		Where("user_id = ?", userID).
-		Updates(updates)
-	if result.Error != nil {
-		return fmt.Errorf("failed to update notification preferences: %w", result.Error)
+	if err := ensureUserPreferencesRow(s.db, userID); err != nil {
+		return err
 	}
-	if result.RowsAffected == 0 {
-		// No preferences row yet — create one. Both prefs default to TRUE,
-		// then apply the incoming override(s).
-		prefs := &authm.UserPreferences{
-			UserID:                      userID,
-			NotifyOnCommentSubscription: true,
-			NotifyOnMention:             true,
-		}
-		if v, ok := updates["notify_on_comment_subscription"].(bool); ok {
-			prefs.NotifyOnCommentSubscription = v
-		}
-		if v, ok := updates["notify_on_mention"].(bool); ok {
-			prefs.NotifyOnMention = v
-		}
-		if err := s.db.Create(prefs).Error; err != nil {
-			return fmt.Errorf("failed to create user preferences: %w", err)
-		}
+	if err := s.db.Model(&authm.UserPreferences{}).
+		Where("user_id = ?", userID).
+		Updates(updates).Error; err != nil {
+		return fmt.Errorf("failed to update notification preferences: %w", err)
 	}
 	return nil
 }

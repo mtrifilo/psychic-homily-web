@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"psychic-homily-backend/internal/api/handlers/shared/testhelpers"
 	"psychic-homily-backend/internal/api/middleware"
@@ -38,6 +39,8 @@ type address struct {
 	// confirm is the confirm page's sentence.
 	confirm    string
 	managePath string
+	// noSetting: the site has no control to turn it back on.
+	noSetting bool
 	// json builds the JSON body an address accepts in place of a signed query.
 	json func(id uint, sig string) string
 }
@@ -65,14 +68,14 @@ var addresses = []address{
 		confirm: "This turns off release-alert emails, including any you switched on for individual artists. Your in-app alerts are not affected."},
 	{name: "mention", link: scoped(engagement.UnsubscribeScopeMention),
 		noun: "mention notifications", asksFirst: true,
-		confirm: "This turns off mention notifications, by email and in your inbox on Psychic Homily.",
-		json:    userJSON},
+		confirm: "This turns off mention notifications, by email and in your inbox on Psychic Homily.", noSetting: true,
+		json: userJSON},
 	{name: "comment subscription",
 		link: func(uid uint) string {
 			return engagement.GenerateCommentSubscriptionUnsubscribeURL("", uid, "artist", 7, testSecret)
 		},
 		noun: "comment notifications", asksFirst: true,
-		confirm: "This turns off comment notifications for everything you subscribed to, by email and in your inbox on Psychic Homily.",
+		confirm: "This turns off comment notifications for everything you subscribed to, by email and in your inbox on Psychic Homily.", noSetting: true,
 		json: func(uid uint, sig string) string {
 			return fmt.Sprintf(`{"uid":%d,"entity_type":"artist","entity_id":7,"sig":%q}`, uid, sig)
 		}},
@@ -197,10 +200,15 @@ func TestAddress_ConfirmFormUnsubscribesAndAnswersAPage(t *testing.T) {
 		body := w.Body.String()
 		assert.Contains(t, body, "been unsubscribed from "+a.noun+".")
 		assert.NotContains(t, body, "<form", "the question must not come back")
+		if a.noSetting {
+			assert.NotContains(t, body, "settings", "the site has no control to send the reader to")
+			return
+		}
 		managePath := a.managePath
 		if managePath == "" {
 			managePath = "/settings"
 		}
+		assert.Contains(t, body, "You can re-enable this anytime")
 		assert.Contains(t, body, `href="`+testFrontendURL+managePath+`"`, "the API host has no settings page")
 	})
 }
@@ -303,6 +311,18 @@ func TestAddress_FailureIsNotReportedAsSuccess(t *testing.T) {
 		w = send(server(s), http.MethodPost, a.link(42), formType, browserConfirmField+"=1")
 		assert.Equal(t, http.StatusInternalServerError, w.Code)
 		assert.Contains(t, w.Body.String(), "Unsubscribe failed")
+		assert.Equal(t, !a.noSetting, strings.Contains(w.Body.String(), "settings"))
+	})
+}
+
+// An account deleted for good gets no more email, so its old links answer
+// success and not "try again".
+func TestAddress_DeletedAccountAnswersSuccess(t *testing.T) {
+	forEachAddress(t, func(t *testing.T, a address) {
+		s := &stopped{err: fmt.Errorf("failed to create user preferences: %w", gorm.ErrForeignKeyViolated)}
+		w := send(server(s), http.MethodPost, a.link(42), formType, "List-Unsubscribe=One-Click")
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.JSONEq(t, `{"unsubscribed":true}`, w.Body.String())
 	})
 }
 

@@ -59,16 +59,7 @@ func TestMintedUnsubscribeLinksAreRouted(t *testing.T) {
 		engagement.GenerateCommentSubscriptionUnsubscribeURL("", 42, "artist", 7, "secret"),
 		notification.GenerateFilterUnsubscribeURL("", 42, "secret"),
 	}
-	for _, scope := range []string{
-		engagement.UnsubscribeScopeTierNotifications,
-		engagement.UnsubscribeScopeEditNotifications,
-		engagement.UnsubscribeScopeShowReminders,
-		engagement.UnsubscribeScopeMention,
-		engagement.UnsubscribeScopeCollectionDigest,
-		engagement.UnsubscribeScopeSceneDigest,
-		engagement.UnsubscribeScopeArtistShowAlerts,
-		engagement.UnsubscribeScopeArtistReleaseAlerts,
-	} {
+	for _, scope := range engagement.UnsubscribeScopes {
 		links = append(links, engagement.GenerateScopedUnsubscribeURL("", 42, scope, "secret"))
 	}
 	for _, link := range links {

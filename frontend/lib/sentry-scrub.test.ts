@@ -348,7 +348,10 @@ describe('scrubServerEvent', () => {
         query_string: 'sig=ab12&uid=7',
         headers: { referer: link },
       },
-      contexts: { trace: { data: { 'http.target': '/unsubscribe/filter/4?sig=ab12' } } },
+      contexts: {
+        trace: { data: { 'http.target': '/unsubscribe/filter/4?sig=ab12' } },
+        nextjs: { request_path: '/unsubscribe/show-reminders?uid=7&sig=ab12' },
+      },
       spans: [{ description: `POST ${link}`, data: { 'url.full': link, 'url.query': '?sig=ab12' } }],
       breadcrumbs: [{ data: { url: link, status_code: 200 } }],
     }
@@ -359,7 +362,10 @@ describe('scrubServerEvent', () => {
         query_string: 'sig=[Filtered]&uid=7',
         headers: { referer: clean },
       },
-      contexts: { trace: { data: { 'http.target': '/unsubscribe/filter/4?sig=[Filtered]' } } },
+      contexts: {
+        trace: { data: { 'http.target': '/unsubscribe/filter/4?sig=[Filtered]' } },
+        nextjs: { request_path: '/unsubscribe/show-reminders?uid=7&sig=[Filtered]' },
+      },
       spans: [
         { description: `POST ${clean}`, data: { 'url.full': clean, 'url.query': '?sig=[Filtered]' } },
       ],

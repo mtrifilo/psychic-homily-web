@@ -35,7 +35,7 @@ type page struct {
 	BadgeColor template.CSS
 
 	// FormAction is the signed address the confirm button posts to. Set, the
-	// page asks; empty, it links to ManageURL.
+	// page asks; empty, it links to ManageURL if there is one.
 	FormAction  string
 	ManageURL   string
 	ManageLabel string
@@ -52,16 +52,21 @@ func writeConfirmPage(w http.ResponseWriter, r *http.Request, message string) {
 	})
 }
 
-// writeSuccess answers a completed unsubscribe.
+// writeSuccess answers a completed unsubscribe. An empty manageURL means the
+// site has no control to turn the category back on.
 func writeSuccess(w http.ResponseWriter, r *http.Request, noun, manageURL string) {
 	if !wantsPage(r) {
 		writeJSON(w, r, http.StatusOK, map[string]any{"unsubscribed": true})
 		return
 	}
+	message := "You’ve been unsubscribed from " + noun + "."
+	if manageURL != "" {
+		message += " You can re-enable this anytime in your notification settings."
+	}
 	writePage(w, r, http.StatusOK, page{
 		Title:       "Unsubscribed",
 		Heading:     "You’re unsubscribed",
-		Message:     "You’ve been unsubscribed from " + noun + ". You can re-enable this anytime in your notification settings.",
+		Message:     message,
 		Badge:       "✓",
 		BadgeColor:  "#d1fae5",
 		ManageURL:   manageURL,
@@ -137,7 +142,7 @@ var pageTemplate = template.Must(template.New("unsubscribe").Parse(`<!DOCTYPE ht
             <button type="submit" style="display: inline-block; padding: 10px 20px; border: 0; border-radius: 8px; background: #f97316; color: #ffffff; font-size: 15px; font-weight: 600; cursor: pointer;">Yes, unsubscribe</button>
         </form>
         <p style="margin: 20px 0 0; color: #777; font-size: 14px;">Prefer to keep them? Close this page and nothing changes.</p>
-        {{- else}}
+        {{- else if .ManageURL}}
         <p style="margin: 0;">
             <a href="{{.ManageURL}}" style="display: inline-block; padding: 10px 20px; border-radius: 8px; background: #f97316; color: #ffffff; text-decoration: none; font-weight: 600;">{{.ManageLabel}}</a>
         </p>

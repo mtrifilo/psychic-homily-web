@@ -3,8 +3,9 @@ import { OAUTH_BACKEND_URL } from '@/lib/api-base'
 
 /**
  * Emails link to the API host for unsubscribing. Emails delivered before that
- * was so carry the same path and signature on this host, and these two
- * handlers keep them working.
+ * was so carry the same path and signature on this host. These two functions
+ * send them on: the route handlers under app/unsubscribe use both, and proxy.ts
+ * uses the POST one for /unsubscribe/show-reminders, whose GET is a page here.
  *
  * The path and the query are the request's own; the host is configuration, so
  * nothing in a link can send its reader or a POST anywhere else.
@@ -30,7 +31,9 @@ export function openUnsubscribePage(request: Request): Response {
 
 /**
  * POST: a mail app's one-click button. Passed on rather than redirected,
- * because RFC 8058 warns that mail apps do not repeat a POST after a redirect.
+ * because RFC 8058 forbids answering this POST with a redirect. It only runs
+ * for a request that reaches the app: a host redirect or a bot check in front of
+ * the site answers first.
  */
 export async function forwardOneClickUnsubscribe(
   request: Request

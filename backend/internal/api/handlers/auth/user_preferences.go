@@ -904,8 +904,3 @@ func (h *UserPreferencesHandler) SetTierEditNotificationsHandler(ctx context.Con
 	}
 	return resp, nil
 }
-
-// The tier-notifications + edit-notifications unsubscribe handlers are
-// registered as chi routes (not Huma), same dual GET/POST shape as the
-// collection-digest handler. See UnsubscribeTierNotificationsPageHandler and
-// UnsubscribeEditNotificationsPageHandler in this package.

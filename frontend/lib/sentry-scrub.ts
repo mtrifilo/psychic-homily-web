@@ -64,7 +64,8 @@
  * spelled with the header's own dashes can slip past.
  *
  * The `sig` query parameter is removed too, wherever an address appears: the
- * request and its `referer`, the span attributes and descriptions, and the breadcrumbs. It signs
+ * request and its `referer`, the path Next.js reports with a server error, the
+ * span attributes and descriptions, and the breadcrumbs. It signs
  * an unsubscribe link and does not expire, so whoever reads it in an event could
  * change that person's notification settings.
  */
@@ -78,6 +79,7 @@ export function scrubServerEvent<T extends ScrubbableEvent>(event: T): T {
   }
   filterKeys(event.contexts?.trace?.data, isSensitiveHeaderAttribute)
   filterSignatures(event.contexts?.trace?.data)
+  filterSignatures(event.contexts?.nextjs)
   for (const span of event.spans ?? []) {
     filterKeys(span.data, isSensitiveHeaderAttribute)
     filterSignatures(span.data)
@@ -96,7 +98,11 @@ interface ScrubbableEvent {
     url?: string
     query_string?: unknown
   }
-  contexts?: { trace?: { data?: Record<string, unknown> } }
+  contexts?: {
+    trace?: { data?: Record<string, unknown> }
+    /** Set by captureRequestError; its `request_path` holds the query string. */
+    nextjs?: Record<string, unknown>
+  }
   spans?: { data?: Record<string, unknown>; description?: string }[]
   breadcrumbs?: { data?: Record<string, unknown> }[]
 }

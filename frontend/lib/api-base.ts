@@ -20,6 +20,8 @@
  *                      connecting an account one to `/auth/link/google`; that
  *                      redirect chain does not survive the Next proxy, so it
  *                      needs a DIRECT backend origin, never `/api`.
+ *                      Unsubscribe links in emails delivered before they named
+ *                      the backend are sent on to this origin too.
  *
  * PSY-1649: those two requirements were both being read off
  * `NEXT_PUBLIC_API_URL`. On a stack whose backend is not on :8080 (which is
@@ -41,7 +43,7 @@
  *                                  the /api proxy and, now, by SSR.
  *   NEXT_PUBLIC_API_URL            Overrides the data base outright. Unset is
  *                                  the norm locally.
- *   NEXT_PUBLIC_OAUTH_BACKEND_URL  Overrides the OAuth base only.
+ *   NEXT_PUBLIC_OAUTH_BACKEND_URL  Overrides OAUTH_BACKEND_URL only.
  */
 
 /**

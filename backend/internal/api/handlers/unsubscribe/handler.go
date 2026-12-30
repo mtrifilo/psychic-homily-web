@@ -30,6 +30,7 @@ import (
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/engagement"
 	"psychic-homily-backend/internal/services/notification"
+	"psychic-homily-backend/internal/services/shared"
 )
 
 const (
@@ -75,6 +76,9 @@ type category struct {
 	// managePath is the site page where the choice can be changed back; empty
 	// means settingsPath.
 	managePath string
+	// noSetting means the site has no control for this choice, so the pages must
+	// not send the reader to look for one.
+	noSetting bool
 }
 
 // userScope is a category whose signature binds a scope and a user. The scope
@@ -138,6 +142,8 @@ func (h *Handler) userScopes() []userScope {
 				logEvent: "unsubscribe_mention",
 				noun:     "mention notifications",
 				confirm:  "This turns off mention notifications, by email and in your inbox on Psychic Homily.",
+
+				noSetting: true,
 			},
 			off: func(uid uint) error { return h.users.SetNotifyOnMention(uid, false) },
 		},
@@ -193,6 +199,7 @@ func (h *Handler) commentSubscription(w http.ResponseWriter, r *http.Request) {
 		noun:     "comment notifications",
 		confirm: "This turns off comment notifications for everything you subscribed to, " +
 			"by email and in your inbox on Psychic Homily.",
+		noSetting: true,
 	}, "user_id", uid, func(uid uint) error { return h.users.SetNotifyOnCommentSubscription(uid, false) })
 }
 
@@ -276,11 +283,19 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, c category, idKe
 	}
 
 	manageURL := h.frontendURL + cmp.Or(c.managePath, settingsPath)
+	if c.noSetting {
+		manageURL = ""
+	}
 	log := logger.FromContext(r.Context())
-	if err := off(id); err != nil {
+	// A foreign key violation means the account has been deleted for good: it
+	// has no preferences left to change and gets no more email.
+	if err := off(id); err != nil && !shared.IsForeignKeyViolation(err) {
 		log.Error(c.logEvent+"_failed", "error", err.Error(), idKey, id, "method", r.Method)
-		writeFailure(w, r, http.StatusInternalServerError, manageURL,
-			"We couldn't process your unsubscribe right now. Please try again, or open your notification settings to disable these emails directly.")
+		message := "We couldn't process your unsubscribe right now. Please try again."
+		if manageURL != "" {
+			message = "We couldn't process your unsubscribe right now. Please try again, or open your notification settings to disable these emails directly."
+		}
+		writeFailure(w, r, http.StatusInternalServerError, manageURL, message)
 		return
 	}
 	log.Info(c.logEvent+"_success", idKey, id, "method", r.Method)

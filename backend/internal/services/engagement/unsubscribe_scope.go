@@ -47,6 +47,19 @@ const (
 	UnsubscribeScopeArtistReleaseAlerts = "artist-release-alerts"
 )
 
+// UnsubscribeScopes lists every scope above. The route tests walk it, so a scope
+// added here without an address that serves it fails them.
+var UnsubscribeScopes = []string{
+	UnsubscribeScopeTierNotifications,
+	UnsubscribeScopeEditNotifications,
+	UnsubscribeScopeShowReminders,
+	UnsubscribeScopeMention,
+	UnsubscribeScopeCollectionDigest,
+	UnsubscribeScopeSceneDigest,
+	UnsubscribeScopeArtistShowAlerts,
+	UnsubscribeScopeArtistReleaseAlerts,
+}
+
 // ComputeScopedUnsubscribeSignature computes HMAC-SHA256 over
 // "unsubscribe:<scope>:<userID>". The scope discriminates inbox URLs across
 // notification types so a link minted for one category can't be replayed
@@ -66,9 +79,11 @@ func VerifyScopedUnsubscribeSignature(userID uint, scope, signature, secret stri
 }
 
 // GenerateScopedUnsubscribeURL mints the HMAC-signed one-click unsubscribe URL
-// for a notification category. `baseURL` must be the public backend URL (NOT
-// the frontend) — the chi route at /unsubscribe/<scope> serves an HTML
-// confirmation page on GET and accepts an RFC 8058 one-click POST.
+// for a notification category. For an email, `baseURL` must be the public
+// backend URL, whose /unsubscribe/<scope> answers a person's GET and a mail
+// app's one-click POST. The one caller that passes the site's URL is the
+// backend's own show-reminders address, which redirects a person to the site's
+// page.
 func GenerateScopedUnsubscribeURL(baseURL string, userID uint, scope, secret string) string {
 	sig := ComputeScopedUnsubscribeSignature(userID, scope, secret)
 	return fmt.Sprintf("%s/unsubscribe/%s?uid=%d&sig=%s", baseURL, scope, userID, sig)
