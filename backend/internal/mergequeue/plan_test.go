@@ -19,6 +19,7 @@ func candidate(open map[int]*Candidate, n int, on ...int) *Candidate {
 		}
 		c.Stamps = append(c.Stamps, open[other].Stamps...)
 	}
+	c.Named = map[string]bool{c.Head: true}
 	open[n] = c
 	return c
 }
@@ -87,6 +88,61 @@ func TestPlan_ParentThatMovedOn(t *testing.T) {
 	open[11].Mark, open[12].Mark = &Mark{}, nil
 	if got := plan(open, nil); !slices.Equal(got.Batch, []int{11, 13}) {
 		t.Errorf("batch %v, waits %v", got.Batch, got.Waits)
+	}
+}
+
+// A pull request opened after its child is still the parent.
+func TestPlan_SharedWithALaterOne(t *testing.T) {
+	stacked := func() map[int]*Candidate {
+		open := map[int]*Candidate{}
+		parent := candidate(open, 15)
+		candidate(open, 12, 15)
+		parent.Commits["fix"], parent.Head, parent.Mark = true, "fix", nil
+		return open
+	}
+	open := stacked()
+	got := plan(open, nil)
+	if len(got.Batch) != 0 || !strings.Contains(got.Waits[12].Text, "it shares commits with the later #15") || len(got.Notices) != 1 {
+		t.Errorf("batch %v, waits %v, notices %v", got.Batch, got.Waits, got.Notices)
+	}
+	open[12].Mark.Before = []int{15}
+	if got := plan(open, nil); !slices.Equal(got.Batch, []int{12}) {
+		t.Errorf("its mark says that it is the parent: %v", got.Waits)
+	}
+	open = stacked()
+	open[12].Named["h15"] = true
+	if got := plan(open, nil); len(got.Batch) != 0 {
+		t.Errorf("the shared commit is named after both: %v", got.Batch)
+	}
+	open = stacked()
+	open[12].Named["h15"] = true
+	delete(open[15].Named, "h15")
+	if got := plan(open, nil); !slices.Equal(got.Batch, []int{12}) {
+		t.Errorf("the shared commit is named after it: %v", got.Waits)
+	}
+	open = stacked()
+	open[15].Mark = &Mark{}
+	if got := plan(open, nil); !slices.Equal(got.Batch, []int{12, 15}) {
+		t.Errorf("both are ready: %v", got.Waits)
+	}
+	open = stacked()
+	open[15].Mark = &Mark{After: []int{20}}
+	candidate(open, 20).Mark = nil
+	if got := plan(open, nil); len(got.Batch) != 0 {
+		t.Errorf("the later one waits for another: %v", got.Batch)
+	}
+	open = stacked()
+	open[15].Mark, open[15].Stamps = &Mark{}, []string{"20260303000000"}
+	older := candidate(open, 13)
+	older.Stamps, older.Own = []string{"20260202000000"}, &Obstacle{Text: "waiting for checks", Passes: true}
+	got = plan(open, nil)
+	if len(got.Batch) != 0 || !got.Waits[12].Passes || len(got.Notices) != 0 {
+		t.Errorf("the later one waits for an older migration: %v, %+v, %v", got.Batch, got.Waits, got.Notices)
+	}
+	open = stacked()
+	open[15].Fork = true
+	if got := plan(open, nil); !slices.Equal(got.Batch, []int{12}) {
+		t.Errorf("the later one is from a fork: %v", got.Waits)
 	}
 }
 
@@ -177,11 +233,11 @@ func TestPlan_Alone(t *testing.T) {
 
 func TestMark_Description(t *testing.T) {
 	for text, m := range map[string]Mark{
-		"ready": {}, "ready, alone": {Alone: true}, "ready, after #5 #7": {After: []int{5, 7}}, "ready, alone, after #5": {Alone: true, After: []int{5}},
+		"ready": {}, "ready, alone": {Alone: true}, "ready, after #5 #7": {After: []int{5, 7}}, "ready, alone, after #5": {Alone: true, After: []int{5}}, "ready, before #6": {Before: []int{6}}, "ready, after #5, before #6 #7": {After: []int{5}, Before: []int{6, 7}},
 	} {
 		got, err := m.Description()
 		back, ok := ParseMark(got)
-		if err != nil || got != text || !ok || back.Alone != m.Alone || !slices.Equal(back.After, m.After) {
+		if err != nil || got != text || !ok || back.Alone != m.Alone || !slices.Equal(back.After, m.After) || !slices.Equal(back.Before, m.Before) {
 			t.Errorf("%+v is %q, read back as %+v; %v", m, got, back, err)
 		}
 	}

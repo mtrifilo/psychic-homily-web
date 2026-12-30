@@ -51,6 +51,9 @@ type Change struct {
 	// Commits has each commit twice: by its hash, and by the hash of its patch,
 	// which survives a rebase.
 	Commits map[string]bool
+	// Named are those of them whose subject begins with the ticket that the
+	// pull request's branch is named after.
+	Named map[string]bool
 	// Stamps are the timestamps of the migrations it adds.
 	Stamps []string
 }
@@ -97,43 +100,57 @@ func (g Git) Read(ctx context.Context, open []PR) (History, error) {
 		if p.Fork {
 			continue
 		}
-		if h.Changes[p.Number], err = g.change(ctx, h.Main, p.Head); err != nil {
+		if h.Changes[p.Number], err = g.change(ctx, h.Main, p, inMain); err != nil {
 			return h, fmt.Errorf("#%d: %w", p.Number, err)
 		}
 	}
 	return h, nil
 }
 
-func (g Git) change(ctx context.Context, main, head string) (Change, error) {
+var ticket = regexp.MustCompile(`(?i)^[a-z]+-[0-9]+\b`)
+
+func (g Git) change(ctx context.Context, main string, p PR, inMain string) (Change, error) {
+	head := p.Head
 	if _, err := g.out(ctx, "cat-file", "-e", head+"^{commit}"); err != nil {
 		return Change{}, errors.Join(errMoved, err)
 	}
-	hashes, err := g.out(ctx, "rev-list", main+".."+head)
+	commits, err := g.out(ctx, "log", "--format=%H %s", main+".."+head)
 	if err != nil {
 		return Change{}, err
 	}
-	c := Change{Commits: map[string]bool{}}
-	for _, hash := range strings.Fields(hashes) {
+	c := Change{Commits: map[string]bool{}, Named: map[string]bool{}}
+	own := ticket.FindString(p.Branch)
+	for line := range strings.Lines(commits) {
+		hash, subject, _ := strings.Cut(strings.TrimSpace(line), " ")
 		c.Commits[hash] = true
+		if own != "" && strings.EqualFold(ticket.FindString(subject), own) {
+			c.Named[hash] = true
+		}
 	}
 	patches, err := g.patches(ctx, main, head)
 	if err != nil {
 		return Change{}, err
 	}
-	for _, patch := range patches {
+	for hash, patch := range patches {
 		c.Commits["patch "+patch] = true
+		if c.Named[hash] {
+			c.Named["patch "+patch] = true
+		}
 	}
 	// The three dots leave out what main added since the branch began.
 	added, err := g.out(ctx, "diff", "--name-only", "--no-renames", "--diff-filter=A", main+"..."+head, "--", migrationsPath)
 	if err != nil {
 		return Change{}, err
 	}
-	c.Stamps = stampsOf(added)
+	// But they still list a file that main got since from a rebased copy of the
+	// same commit.
+	have := strings.Fields(inMain)
+	c.Stamps = stampsOf(strings.Join(slices.DeleteFunc(strings.Fields(added), func(file string) bool { return slices.Contains(have, file) }), "\n"))
 	return c, nil
 }
 
-// patches are the patch ids of the commits, merges left out.
-func (g Git) patches(ctx context.Context, main, head string) ([]string, error) {
+// patches are the patch ids of the commits by their hashes, merges left out.
+func (g Git) patches(ctx context.Context, main, head string) (map[string]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitLimit)
 	defer cancel()
 	log := g.command(ctx, "log", "-p", "--no-merges", "--no-color", "--no-ext-diff", "--no-textconv", main+".."+head)
@@ -151,10 +168,10 @@ func (g Git) patches(ctx context.Context, main, head string) ([]string, error) {
 	if err := errors.Join(idsErr, log.Wait()); err != nil {
 		return nil, fmt.Errorf("git patch-id: %w", err)
 	}
-	var patches []string
+	patches := map[string]string{}
 	for line := range strings.Lines(out.String()) {
-		patch, _, _ := strings.Cut(line, " ")
-		patches = append(patches, patch)
+		patch, hash, _ := strings.Cut(strings.TrimSpace(line), " ")
+		patches[hash] = patch
 	}
 	return patches, nil
 }

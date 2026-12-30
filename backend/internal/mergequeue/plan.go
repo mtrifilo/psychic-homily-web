@@ -13,6 +13,8 @@ type Obstacle struct {
 	// Passes says that it ends without anyone doing something: checks that
 	// run, or another marked pull request that goes first.
 	Passes bool
+	// Tell names the kind of an obstacle that a person must hear of once.
+	Tell string
 }
 
 // Candidate is an open pull request with what is known about it.
@@ -64,9 +66,11 @@ type planner struct {
 	open      map[int]*Candidate
 	elsewhere map[int]string
 	parents   map[int][]int
-	settled   map[int]bool
-	waits     map[int]*Obstacle
-	notices   []Notice
+	// rest are the commits of each that no parent explains.
+	rest    map[int]map[string]bool
+	settled map[int]bool
+	waits   map[int]*Obstacle
+	notices []Notice
 }
 
 // mergedElsewhere is the state of a pull request that was merged into another
@@ -82,7 +86,7 @@ const mergedElsewhere = "MERGED ELSEWHERE"
 // rest, one with an older migration goes before one with a newer migration;
 // otherwise the lowest number goes first.
 func MakePlan(open []Candidate, elsewhere map[int]string, newest string) Plan {
-	p := planner{open: map[int]*Candidate{}, elsewhere: elsewhere, parents: map[int][]int{}, settled: map[int]bool{}, waits: map[int]*Obstacle{}}
+	p := planner{open: map[int]*Candidate{}, elsewhere: elsewhere, parents: map[int][]int{}, rest: map[int]map[string]bool{}, settled: map[int]bool{}, waits: map[int]*Obstacle{}}
 	for i := range open {
 		p.open[open[i].Number] = &open[i]
 	}
@@ -108,19 +112,46 @@ func MakePlan(open []Candidate, elsewhere map[int]string, newest string) Plan {
 			c.Own = &Obstacle{Text: reason}
 		}
 	}
-	var going []int
-	for _, n := range marked {
-		if o := p.settle(n, nil); o == nil || o.Passes {
-			going = append(going, n)
+	var order []int
+	var before map[int][]int
+	for again := true; again; {
+		again = false
+		p.settled, p.waits, p.notices = map[int]bool{}, map[int]*Obstacle{}, nil
+		for _, n := range marked {
+			p.settle(n, nil)
 		}
-	}
-	before := p.edges(going, stamps)
-	for _, n := range sorted(going, before) {
-		for _, first := range before[n] {
-			if o := p.waits[first]; o != nil && p.waits[n] == nil {
-				p.waits[n] = &Obstacle{Passes: true, Text: cut(fmt.Sprintf("#%d goes first and still waits: %s", first, o.Text), 300)}
+		var going []int
+		for _, n := range marked {
+			if o := p.waits[n]; o == nil || o.Passes {
+				going = append(going, n)
 			}
 		}
+		before = p.edges(going, stamps)
+		order = sorted(going, before)
+		for _, n := range order {
+			for _, first := range before[n] {
+				if o := p.waits[first]; o != nil && p.waits[n] == nil {
+					p.waits[n] = &Obstacle{Passes: true, Text: cut(fmt.Sprintf("#%d goes first and still waits: %s", first, o.Text), 300)}
+				}
+			}
+		}
+		// Whether a later pull request goes in is only known now, and each
+		// answer can stop another one. One that is stopped stays so, so this
+		// ends.
+		for _, n := range marked {
+			if p.waits[n] == nil {
+				if o := p.sharedWithLater(n, all); o != nil {
+					p.open[n].Own, again = o, true
+				}
+			}
+		}
+	}
+	for _, n := range marked {
+		if c := p.open[n]; c.Own != nil && c.Own.Tell != "" {
+			p.notices = append(p.notices, Notice{Key: "own:" + c.Own.Tell + ":" + c.member().key(), Text: fmt.Sprintf("#%d is marked ready, but cannot go in: %s", n, c.Own.Text)})
+		}
+	}
+	for _, n := range order {
 		if p.waits[n] == nil {
 			plan.Order = append(plan.Order, n)
 			plan.Before[n], plan.Needs[n] = before[n], p.hard(n)
@@ -159,18 +190,47 @@ func (p *planner) parentsOf(n int, all []int) []int {
 	}
 	for _, other := range all {
 		o := p.open[other]
-		if other >= n || slices.Contains(parents, other) || o.Commits[own.Head] {
-			continue
-		}
-		for commit := range o.Commits {
-			if rest[commit] {
-				add(other)
-				break
-			}
+		if other < n && !slices.Contains(parents, other) && !o.Commits[own.Head] && len(shared(rest, o.Commits)) > 0 {
+			add(other)
 		}
 	}
+	p.rest[n] = rest
 	slices.Sort(parents)
 	return parents
+}
+
+func shared(some, others map[string]bool) []string {
+	var both []string
+	for commit := range some {
+		if others[commit] {
+			both = append(both, commit)
+		}
+	}
+	return both
+}
+
+// sharedWithLater stops n when it holds commits of a pull request that was
+// opened later and is not going in. Usually that one is built on n, and n got
+// new commits since. But it can be the other way round, and then n would take
+// unfinished work into main. n is taken for the owner when one of the commits
+// is named after its ticket and not after the other's, or when its mark says so.
+func (p *planner) sharedWithLater(n int, all []int) *Obstacle {
+	own := p.open[n]
+	for _, other := range all {
+		o := p.open[other]
+		if other <= n || o.Fork || o.Mark != nil && p.waits[other] == nil || o.Commits[own.Head] || slices.Contains(p.parents[n], other) || slices.Contains(own.Mark.Before, other) {
+			continue
+		}
+		both := shared(p.rest[n], o.Commits)
+		if len(both) == 0 || slices.ContainsFunc(both, func(commit string) bool { return own.Named[commit] && !o.Named[commit] }) {
+			continue
+		}
+		if o.Mark != nil && p.waits[other].Passes {
+			return &Obstacle{Passes: true, Text: fmt.Sprintf("it shares commits with the later #%d, which still waits. If #%d is built on it, mark it with --before %d", other, other, other)}
+		}
+		return &Obstacle{Tell: fmt.Sprintf("shares:%d", other), Text: fmt.Sprintf("it shares commits with the later #%d, which is not ready to go in. If #%d is built on it, mark it with --before %d", other, other, other)}
+	}
+	return nil
 }
 
 func (p *planner) hard(n int) []int {

@@ -29,7 +29,7 @@ func TestReady_RefusesWhatTheScriptWouldLeaveOut(t *testing.T) {
 		"merged":                               {change: func(p *fakePR) { p.State = "MERGED" }, why: "it is merged"},
 		"a failed check":                       {change: func(p *fakePR) { p.Checks = []Check{{"Extra", "fail", "FAILURE"}} }, why: "failed checks: Extra"},
 		"another head":                         {head: "abc", why: "not abc"},
-		"itself first":                         {mark: Mark{After: []int{11}}, why: "after itself"},
+		"itself first":                         {mark: Mark{After: []int{11}}, why: "after or before itself"},
 		"after a closed one":                   {mark: Mark{After: []int{12}}, why: "#12 was closed and not merged"},
 		"after one merged into another branch": {mark: Mark{After: []int{13}}, why: "#13 was merged into PSY-9/other, not into main"},
 		"after one not there":                  {mark: Mark{After: []int{99}}, why: "#99 is not a pull request"},
@@ -76,6 +76,11 @@ func TestNotReady(t *testing.T) {
 	w.simple(11)
 	if err := w.q.NotReady(t.Context(), 11, "found a bug"); err != nil {
 		t.Fatal(err)
+	}
+	// It must not look like a failed check, or like one that still runs.
+	checks, err := w.q.github.Checks(t.Context(), 11)
+	if failed, missing := checkProblems(checks, []string{MarkContext}); err != nil || len(failed)+len(missing) != 0 {
+		t.Errorf("checks %+v, %v", checks, err)
 	}
 	if got := w.status(); !strings.Contains(got, "mark taken back:\n  #11 found a bug") {
 		t.Error(got)
@@ -223,9 +228,19 @@ func TestSwitch(t *testing.T) {
 	if err := w.q.SetHold(t.Context(), "someone", "else"); err == nil || !strings.Contains(err.Error(), "set by release: promote") {
 		t.Errorf("a second hold: %v", err)
 	}
-	if err := w.q.SetHold(t.Context(), "release", "again"); err != nil {
-		t.Errorf("the same holder again: %v", err)
+	if err := w.q.SetHold(t.Context(), "release", "promote"); err != nil {
+		t.Errorf("the same hold again: %v", err)
 	}
+	if err := w.q.SetHold(t.Context(), "release", "stage test"); err == nil {
+		t.Error("another session with the same name believes that it holds the switch")
+	}
+	// The switch is a local matter, so it shows while GitHub is down.
+	w.hub(func(h *fakeHub) { h.Down = true })
+	w.out.Reset()
+	if err := w.q.Status(t.Context()); err == nil || !strings.Contains(w.out.String(), "set by release: promote") {
+		t.Errorf("%v\n%s", err, w.out)
+	}
+	w.hub(func(h *fakeHub) { h.Down = false })
 	if err := w.q.Resume("someone"); err == nil || w.q.hold.read() == nil {
 		t.Errorf("another took it off: %v", err)
 	}

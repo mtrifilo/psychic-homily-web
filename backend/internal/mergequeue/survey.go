@@ -3,6 +3,7 @@ package mergequeue
 import (
 	"context"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -11,6 +12,9 @@ import (
 // checksLimit is how long after its mark a pull request may wait for its own
 // checks and still hold back others behind it.
 const checksLimit = 2 * time.Hour
+
+// batchBranch is how merge-batch.sh names the branch of a batch.
+var batchBranch = regexp.MustCompile(`^batch/[0-9]{8}-[0-9]{6}$`)
 
 // survey is everything a decision rests on, read at one time.
 type survey struct {
@@ -87,33 +91,60 @@ func (q *Queue) candidates(ctx context.Context, s survey, extra map[string]Obsta
 			elsewhere[n] = p.State
 		}
 	}
-	candidates := make([]Candidate, len(s.snap.Open))
-	for i, p := range s.snap.Open {
-		candidates[i] = Candidate{PR: p, Change: s.history.Changes[p.Number]}
+	var candidates []Candidate
+	for _, p := range s.snap.Open {
+		// A batch that a killed run left open holds commits of its members.
+		if !p.Fork && batchBranch.MatchString(p.Branch) {
+			continue
+		}
+		c := Candidate{PR: p, Change: s.history.Changes[p.Number]}
 		if p.Mark != nil {
 			p.Body = read[p.Number].Body
-			candidates[i].Own = q.obstacle(ctx, p, s.snap.Required, extra)
+			if c.Own, err = q.obstacle(ctx, p, s.snap, extra); err != nil {
+				return nil, nil, err
+			}
 		}
+		candidates = append(candidates, c)
 	}
 	return candidates, elsewhere, nil
 }
 
 // obstacle is what stands in a marked pull request's own way.
-func (q *Queue) obstacle(ctx context.Context, p PR, required []string, extra map[string]Obstacle) *Obstacle {
+func (q *Queue) obstacle(ctx context.Context, p PR, snap Snapshot, extra map[string]Obstacle) (*Obstacle, error) {
 	if text := lastingProblem(p); text != "" {
-		return &Obstacle{Text: text}
+		return &Obstacle{Text: text, Tell: "lasting"}, nil
 	}
 	if o, ok := extra[p.member().key()]; ok {
-		return &o
+		return &o, nil
 	}
-	failed, missing := checkProblems(q.github.Checks(ctx, p.Number), required)
+	checks, err := q.github.Checks(ctx, p.Number)
+	if err != nil {
+		return nil, err
+	}
+	failed, missing := checkProblems(checks, snap.Required)
 	switch {
 	case len(failed) > 0:
-		return &Obstacle{Text: "failed checks: " + strings.Join(failed, ", ")}
+		return &Obstacle{Text: "failed checks: " + strings.Join(failed, ", ") + snap.strangers(p.Head), Tell: "failed"}, nil
 	case len(missing) > 0 && q.now().Sub(p.MarkedAt) > checksLimit:
-		return &Obstacle{Text: "still no result, long after it was marked, for: " + strings.Join(missing, ", ")}
+		return &Obstacle{Text: "still no result, long after it was marked, for: " + strings.Join(missing, ", "), Tell: "late"}, nil
 	case len(missing) > 0:
-		return &Obstacle{Text: "waiting for checks: " + strings.Join(missing, ", "), Passes: true}
+		return &Obstacle{Text: "waiting for checks: " + strings.Join(missing, ", "), Passes: true}, nil
 	}
-	return nil
+	return nil, nil
+}
+
+// strangers names the pull requests from forks that have this commit as their
+// head, or is empty. Checks belong to a commit, so what fails on one of those,
+// such as a deployment that a fork may not make, also shows here.
+func (s Snapshot) strangers(head string) string {
+	var found []int
+	for _, p := range s.Open {
+		if p.Fork && p.Head == head {
+			found = append(found, p.Number)
+		}
+	}
+	if len(found) == 0 {
+		return ""
+	}
+	return " (the same commit is the head of " + numbers(found) + " from a fork, whose checks count for both)"
 }

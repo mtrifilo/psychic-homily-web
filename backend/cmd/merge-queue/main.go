@@ -20,11 +20,13 @@ import (
 
 const usage = `usage: scripts/merge-queue.sh <command>
 
-  ready <pr> [--after <pr>[,<pr>...]] [--alone] [--head <sha>]
+  ready <pr> [--after <pr>,...] [--before <pr>,...] [--alone] [--head <sha>]
       Mark the pull request's head ready. The queue merges it once its checks
       pass. A push takes the mark away. --after names pull requests that must go
       in before it; one whose commits it carries is found without that. --alone
       gives it a batch of its own. --head refuses another head than this one.
+      --before names later pull requests that are built on this one; it is
+      asked for when shared commits do not show which one owns them.
   not-ready <pr> [<reason>]
       Take the mark back.
   status
@@ -54,11 +56,12 @@ func command(ctx context.Context, args []string) error {
 	name, args := args[0], args[1:]
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.Usage = func() {}
-	var after, head, by, reason string
+	var after, before, head, by, reason string
 	var alone bool
 	switch name {
 	case "ready":
 		flags.StringVar(&after, "after", "", "")
+		flags.StringVar(&before, "before", "", "")
 		flags.StringVar(&head, "head", "", "")
 		flags.BoolVar(&alone, "alone", false, "")
 	case "hold":
@@ -100,12 +103,11 @@ func command(ctx context.Context, args []string) error {
 	switch name {
 	case "ready":
 		mark := mergequeue.Mark{Alone: alone}
-		for _, field := range strings.FieldsFunc(after, func(r rune) bool { return r == ',' || r == ' ' }) {
-			n, err := number(field)
-			if err != nil {
-				return err
-			}
-			mark.After = append(mark.After, n)
+		if mark.After, err = list(after); err != nil {
+			return err
+		}
+		if mark.Before, err = list(before); err != nil {
+			return err
 		}
 		return q.Ready(ctx, pr, mark, head)
 	case "not-ready":
@@ -137,6 +139,18 @@ func parse(flags *flag.FlagSet, args []string) (words []string, err error) {
 		words = append(words, flags.Arg(0))
 		args = flags.Args()[1:]
 	}
+}
+
+func list(text string) ([]int, error) {
+	var found []int
+	for _, field := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' }) {
+		n, err := number(field)
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, n)
+	}
+	return found, nil
 }
 
 func number(text string) (int, error) {

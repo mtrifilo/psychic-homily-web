@@ -110,7 +110,8 @@ type prNode struct {
 func (n prNode) pr(owner string) PR {
 	p := PR{Number: n.Number, State: n.State, Title: n.Title, Body: n.Body, Branch: n.HeadRefName,
 		Base: n.BaseRefName, Head: n.HeadRefOid, Draft: n.IsDraft, Fork: n.IsCrossRepository}
-	if len(n.Commits.Nodes) != 1 {
+	// Anyone can open a pull request from a fork on a commit that has a mark.
+	if n.IsCrossRepository || len(n.Commits.Nodes) != 1 {
 		return p
 	}
 	commit := n.Commits.Nodes[0].Commit
@@ -238,15 +239,17 @@ type Check struct {
 }
 
 // Checks reads the checks of a pull request, the newest run of each. gh ends
-// with an error for a pending or failed check, so its rows are what counts;
-// with no rows every required check is still missing, as in merge-batch.sh.
-func (g GitHub) Checks(ctx context.Context, pr int) []Check {
-	out, _ := g.gh(ctx, "", "pr", "checks", fmt.Sprint(pr), "--json", "name,bucket,state")
+// with an error for a pending or failed check, so its rows are what counts.
+func (g GitHub) Checks(ctx context.Context, pr int) ([]Check, error) {
+	out, callErr := g.gh(ctx, "", "pr", "checks", fmt.Sprint(pr), "--json", "name,bucket,state")
 	var checks []Check
-	if json.Unmarshal(out, &checks) != nil {
-		return nil
+	if err := json.Unmarshal(out, &checks); err != nil {
+		if callErr != nil && strings.Contains(callErr.Error(), "no checks reported") {
+			return nil, nil
+		}
+		return nil, errors.Join(callErr, err)
 	}
-	return checks
+	return checks, nil
 }
 
 // checkProblems sorts out what keeps checks from allowing a merge, by the rule

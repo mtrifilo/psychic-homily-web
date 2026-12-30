@@ -47,9 +47,12 @@ type Mark struct {
 	// After lists the pull requests that must be in main first, or go in
 	// before it in the same batch.
 	After []int
+	// Before lists later pull requests that are built on this one. It is only
+	// needed for commits that both hold and whose owner cannot be told.
+	Before []int
 }
 
-var markForm = regexp.MustCompile(`^ready(, alone)?(?:, after((?: #[1-9][0-9]{0,8})+))?$`)
+var markForm = regexp.MustCompile(`^ready(, alone)?(?:, after((?: #[1-9][0-9]{0,8})+))?(?:, before((?: #[1-9][0-9]{0,8})+))?$`)
 
 // Description is the status description that ParseMark reads back.
 func (m Mark) Description() (string, error) {
@@ -58,16 +61,16 @@ func (m Mark) Description() (string, error) {
 		text += ", alone"
 	}
 	if len(m.After) > 0 {
-		text += ", after"
-		for _, n := range m.After {
-			text += fmt.Sprintf(" #%d", n)
-		}
+		text += ", after " + numbers(m.After)
+	}
+	if len(m.Before) > 0 {
+		text += ", before " + numbers(m.Before)
 	}
 	if len(text) > maxDescription {
-		return "", errors.New("too many pull requests after --after: they do not fit in a commit status")
+		return "", errors.New("too many pull requests named: they do not fit in a commit status")
 	}
 	if _, ok := ParseMark(text); !ok {
-		return "", errors.New("--after takes pull request numbers")
+		return "", errors.New("--after and --before take pull request numbers")
 	}
 	return text, nil
 }
@@ -79,15 +82,19 @@ func ParseMark(description string) (Mark, bool) {
 	if parts == nil {
 		return Mark{}, false
 	}
-	m := Mark{Alone: parts[1] != ""}
-	for _, field := range strings.Fields(parts[2]) {
-		// The pattern leaves nothing that is not a small number.
-		n, _ := strconv.Atoi(field[1:])
-		if !slices.Contains(m.After, n) {
-			m.After = append(m.After, n)
+	return Mark{Alone: parts[1] != "", After: numbersIn(parts[2]), Before: numbersIn(parts[3])}, true
+}
+
+// numbersIn reads what the pattern of a mark let through: small numbers, each
+// with a # before it.
+func numbersIn(list string) []int {
+	var found []int
+	for _, field := range strings.Fields(list) {
+		if n, err := strconv.Atoi(field[1:]); err == nil && !slices.Contains(found, n) {
+			found = append(found, n)
 		}
 	}
-	return m, true
+	return found
 }
 
 func notReadyDescription(reason string) string {

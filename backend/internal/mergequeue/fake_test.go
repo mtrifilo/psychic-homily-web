@@ -2,6 +2,7 @@ package mergequeue
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,8 +55,8 @@ type fakePR struct {
 }
 
 type fakeStatus struct {
-	Description, Creator string
-	CreatedAt            time.Time
+	State, Description, Creator string
+	CreatedAt                   time.Time
 }
 
 type fakeRun struct {
@@ -81,6 +82,10 @@ type fakeHub struct {
 	// Pending keeps the checks of a batch from ending.
 	Pending bool
 	Down    bool
+	// LostAnswers is how many of the next marks are set, but look failed.
+	LostAnswers int
+	// LostChecks is how many of the next looks at checks fail.
+	LostChecks int
 	// LostMarks is how many of the next marks GitHub fails to take.
 	LostMarks int
 	Batches   [][]int
@@ -173,6 +178,11 @@ func fakeGH(args []string) int {
 			}
 			sha := args[1][strings.LastIndex(args[1], "/")+1:]
 			h.mark(sha, field("description"), fakeOwner)
+			h.Statuses[sha].State = field("state")
+			if h.LostAnswers > 0 {
+				h.LostAnswers--
+				return errors.New("a time out")
+			}
 			answer = map[string]any{"creator": map[string]string{"login": fakeOwner}}
 		case strings.Contains(command, "/ci.yml/runs?"):
 			answer = map[string]any{"workflow_runs": h.Runs}
@@ -199,7 +209,15 @@ func fakeGH(args []string) int {
 			}
 			answer = p.view()
 		case command == "pr checks":
+			if h.LostChecks > 0 {
+				h.LostChecks--
+				return errors.New("a time out")
+			}
 			checks := h.checks(number())
+			if s := h.Statuses[h.PRs[number()].Head]; s != nil {
+				bucket := map[string]string{"success": "pass", "pending": "pending"}[s.State]
+				checks = append(checks, Check{MarkContext, cmp.Or(bucket, "fail"), strings.ToUpper(s.State)})
+			}
 			answer = checks
 			if slices.ContainsFunc(checks, func(c Check) bool { return c.Bucket != "pass" }) {
 				status = 8
@@ -218,6 +236,7 @@ func fakeGH(args []string) int {
 			fmt.Printf("https://github.com/example/fixture/pull/%d\n", h.Next)
 		case command == "pr close":
 			h.PRs[number()].State = "CLOSED"
+			fmt.Fprintf(os.Stderr, "✓ Closed pull request example/fixture#%d (Batch)\n", number())
 		case command == "pr comment":
 			p := h.PRs[number()]
 			p.Said = append(p.Said, stdin)
@@ -262,7 +281,7 @@ func (h *fakeHub) steps(args []string) []any {
 
 func (h *fakeHub) mark(sha, description, creator string) {
 	at := time.Date(2026, 12, 28, 12, 0, len(h.Calls)+len(h.Statuses), 0, time.UTC)
-	h.Statuses[sha] = &fakeStatus{Description: description, Creator: creator, CreatedAt: at}
+	h.Statuses[sha] = &fakeStatus{State: "success", Description: description, Creator: creator, CreatedAt: at}
 	for _, p := range h.PRs {
 		if p.Head == sha {
 			p.History = append(p.History, description)
@@ -285,7 +304,7 @@ func (h *fakeHub) graphql(query string) any {
 		v := p.view()
 		var status any
 		if s := h.Statuses[p.Head]; s != nil {
-			status = map[string]any{"context": map[string]any{"state": "SUCCESS", "description": s.Description, "createdAt": s.CreatedAt, "creator": map[string]string{"login": s.Creator}}}
+			status = map[string]any{"context": map[string]any{"state": strings.ToUpper(s.State), "description": s.Description, "createdAt": s.CreatedAt, "creator": map[string]string{"login": s.Creator}}}
 		}
 		v["commits"] = map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{"oid": p.Head, "status": status}}}}
 		return v
@@ -327,6 +346,8 @@ func (h *fakeHub) checks(n int) []Check {
 		switch word {
 		case "hold":
 			_ = os.WriteFile(os.Getenv("FAKE_SWITCH"), []byte(`{"by":"release","reason":"promote"}`), 0o600)
+		case "stranger":
+			h.PRs[other] = &fakePR{Number: other, State: "OPEN", Fork: true, Base: "main", Branch: "x", Head: p.Head}
 		case "unmark":
 			h.mark(h.PRs[other].Head, "not ready: taken back", fakeOwner)
 		case "main":
@@ -498,7 +519,7 @@ func (w *world) pull(n int, file string, on ...int) {
 	}
 	w.write(file, fmt.Sprintf("change %d\n", n))
 	w.run("add", "-A")
-	w.run("commit", "-q", "-m", fmt.Sprintf("change %d", n))
+	w.run("commit", "-q", "-m", fmt.Sprintf("PSY-%d: change", n))
 	w.publish(n)
 }
 

@@ -26,8 +26,8 @@ func (q *Queue) Ready(ctx context.Context, n int, mark Mark, expected string) er
 	if err != nil {
 		return err
 	}
-	if slices.Contains(mark.After, n) {
-		return fmt.Errorf("#%d cannot go after itself", n)
+	if slices.Contains(mark.After, n) || slices.Contains(mark.Before, n) {
+		return fmt.Errorf("#%d cannot go after or before itself", n)
 	}
 	found, err := q.github.Pulls(ctx, append([]int{n}, mark.After...))
 	if err != nil {
@@ -63,7 +63,11 @@ func (q *Queue) Ready(ctx context.Context, n int, mark Mark, expected string) er
 			return nil
 		}
 	}
-	if failed, _ := checkProblems(q.github.Checks(ctx, n), nil); len(failed) > 0 {
+	checks, err := q.github.Checks(ctx, n)
+	if err != nil {
+		return err
+	}
+	if failed, _ := checkProblems(checks, nil); len(failed) > 0 {
 		return fmt.Errorf("#%d is not marked: failed checks: %s", n, strings.Join(failed, ", "))
 	}
 	snap, err := q.github.Snapshot(ctx)
@@ -107,12 +111,15 @@ func (q *Queue) SetHold(ctx context.Context, by, reason string) error {
 	if clean(by) == "" || clean(reason) == "" {
 		return errors.New("a hold needs --by and --reason")
 	}
+	mine := func(h *Hold) bool { return h != nil && h.By == clean(by) && h.Reason == clean(reason) }
 	held, err := q.hold.set(Hold{By: clean(by), Reason: clean(reason), At: q.now().UTC()})
 	if err != nil {
 		return err
 	}
-	if held != nil && held.By != clean(by) {
-		return fmt.Errorf("the switch was on already, and stays theirs to take off: %s", held)
+	// Two sessions can use one name. The second must not believe that the
+	// switch stays on for it as well.
+	if held != nil && !mine(held) {
+		return fmt.Errorf("you are not covered: someone else holds the switch and will take it off. Agree with them, or wait and set your own hold before you go on: %s", held)
 	}
 	for deadline := time.Now().Add(stopLimit); ; {
 		running, err := isLocked(q.runLock())
@@ -131,7 +138,11 @@ func (q *Queue) SetHold(ctx context.Context, by, reason string) error {
 		case <-time.After(q.holdEvery):
 		}
 	}
-	_, _ = fmt.Fprintln(q.out, "The queue merges nothing now. The switch is", q.hold.read())
+	now := q.hold.read()
+	if !mine(now) {
+		return errors.New("someone took the switch off while this waited; set the hold again")
+	}
+	_, _ = fmt.Fprintln(q.out, "The queue merges nothing now. The switch is", now)
 	if byHand, err := isLocked(q.mergeLock); err != nil || byHand {
 		_, _ = fmt.Fprintln(q.out, "A run of merge-batch.sh that someone started by hand is going. The switch does not stop it.")
 	}
@@ -156,22 +167,26 @@ func (q *Queue) Resume(by string) error {
 }
 
 // Status prints what is ready, what waits and why, the switch and main's
-// verdict. It changes nothing.
+// verdict. It changes nothing. What this machine knows comes first,
+// so it also shows while GitHub does not answer.
 func (q *Queue) Status(ctx context.Context) error {
-	s, err := q.survey(ctx, nil)
-	if err != nil {
-		return err
-	}
 	line := func(format string, args ...any) { _, _ = fmt.Fprintln(q.out, clean(fmt.Sprintf(format, args...))) }
 	if h := q.hold.read(); h != nil {
 		line("switch:   %s", h)
 	} else {
 		line("switch:   off")
 	}
-	line("main:     %s", s.main.Text)
 	if running, err := isLocked(q.runLock()); err == nil && running {
 		line("run:      one is going now")
 	}
+	if merging, err := isLocked(q.mergeLock); err == nil && merging {
+		line("merging:  merge-batch.sh is running")
+	}
+	s, err := q.survey(ctx, nil)
+	if err != nil {
+		return err
+	}
+	line("main:     %s", s.main.Text)
 	title := func(n int) string {
 		pr, _ := s.pr(n)
 		return cut(clean(pr.Title), 80)
