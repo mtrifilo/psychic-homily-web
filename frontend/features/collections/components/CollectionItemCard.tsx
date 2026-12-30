@@ -43,6 +43,7 @@ import type { LucideIcon } from 'lucide-react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { cn } from '@/lib/utils'
+import { coverArtUrlForSize } from '@/lib/coverArtSize'
 import { getEntityUrl, getEntityTypeLabel, type CollectionItem } from '../types'
 import { MarkdownContent } from './MarkdownContent'
 import { Button } from '@/components/ui/button'
@@ -99,6 +100,16 @@ const ICON_SIZE_CLASSES: Record<CollectionItemCardDensity, string> = {
   compact: 'h-8 w-8',
   comfortable: 'h-12 w-12',
   expanded: 'h-16 w-16',
+}
+
+/**
+ * About how wide the square is drawn in each density's column grid, on the
+ * phone and desktop widths where it is largest.
+ */
+const IMAGE_DRAWN_PX: Record<CollectionItemCardDensity, number> = {
+  compact: 180,
+  comfortable: 240,
+  expanded: 360,
 }
 
 const TITLE_SIZE_CLASSES: Record<CollectionItemCardDensity, string> = {
@@ -169,7 +180,11 @@ export function CollectionItemCard({
           {hasImage ? (
             /* eslint-disable-next-line @next/next/no-img-element */
             <img
-              src={item.image_url ?? ''}
+              loading="lazy"
+              src={coverArtUrlForSize(
+                item.image_url ?? '',
+                IMAGE_DRAWN_PX[density]
+              )}
               alt=""
               className="h-full w-full object-cover transition-transform group-hover:scale-[1.02]"
               data-testid="collection-item-card-image"

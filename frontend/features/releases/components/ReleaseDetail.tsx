@@ -38,6 +38,7 @@ import { AsHeardOn } from '@/features/radio'
 import { EntityCollections } from '@/features/collections'
 import { EntityChartRankBadge } from '@/features/charts'
 import { CommentThread } from '@/features/comments'
+import { coverArtUrlForSize } from '@/lib/coverArtSize'
 import { discussionsEnabled } from '@/lib/featureSwitches'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -50,6 +51,12 @@ import {
   renderableReleaseLinks,
 } from '@/lib/releaseLinks'
 import { getReleaseTypeLabel } from '../types'
+
+/**
+ * About how wide the cover is drawn: 320px in the desktop sidebar, and the full
+ * column on a phone, where the sidebar sits under the main content.
+ */
+const COVER_DRAWN_PX = 360
 
 interface ReleaseDetailProps {
   idOrSlug: string | number
@@ -163,7 +170,7 @@ export function ReleaseDetail({ idOrSlug }: ReleaseDetailProps) {
             // per-host remotePatterns churn; CSP already allows img-src https:.
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={release.cover_art_url}
+              src={coverArtUrlForSize(release.cover_art_url, COVER_DRAWN_PX)}
               alt={`${release.title} cover art`}
               loading="lazy"
               className="w-full aspect-square object-cover"
