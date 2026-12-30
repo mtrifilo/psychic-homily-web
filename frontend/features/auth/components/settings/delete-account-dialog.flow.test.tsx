@@ -14,6 +14,12 @@ const mockRouterPush = vi.fn()
 const mockRouter = { push: mockRouterPush }
 vi.mock('next/navigation', () => ({ useRouter: () => mockRouter }))
 
+const forgetSession = vi.fn()
+const mockAuth = { user: { id: '7' }, forgetSession }
+vi.mock('@/lib/context/AuthContext', () => ({
+  useAuthContext: () => mockAuth,
+}))
+
 const mockApiRequest = vi.fn()
 vi.mock('@/lib/api', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api')
@@ -34,11 +40,15 @@ function summaryWith(showsCount: number) {
   return {
     success: true,
     message: '',
+    account_id: 7,
     shows_count: showsCount,
     saved_shows_count: 0,
     saved_releases_count: 0,
     passkeys_count: 0,
+    comments_count: 0,
+    has_edits: false,
     has_password: true,
+    recent_sign_in: false,
   }
 }
 
@@ -105,6 +115,7 @@ const successTitle = () => screen.queryByText('Account Scheduled for Deletion')
 beforeEach(() => {
   vi.useFakeTimers()
   mockRouterPush.mockReset()
+  forgetSession.mockReset()
   mockApiRequest.mockReset()
   summaryReply = () => Promise.resolve(summaryWith(5))
   deleteReply = () => Promise.resolve(DELETED)
@@ -244,14 +255,29 @@ describe('DeleteAccountDialog after the account is deleted', () => {
     expect(summaryRequests()).toBe(1)
   })
 
-  it('does not go home by itself once the person closes the dialog', async () => {
+  it('goes home once when the person closes the dialog', async () => {
     const { click } = await renderDeleted()
 
     await click('Close')
     await advance(REDIRECT_MS * 2)
 
-    expect(mockRouterPush).not.toHaveBeenCalled()
+    expect(mockRouterPush).toHaveBeenCalledExactlyOnceWith('/')
   })
+
+  // Settings turns a signed-out viewer away, so forgetting the session any
+  // earlier would take the outcome off the screen or beat the way home.
+  it.each(['hide', 'unmount'] as const)(
+    'forgets the session when the page is left (%s), not before',
+    async leave => {
+      const page = await renderDeleted()
+      await page.click('Go to Home')
+      expect(mockRouterPush).toHaveBeenCalledOnce()
+      expect(forgetSession).not.toHaveBeenCalled()
+
+      page[leave]()
+      expect(forgetSession).toHaveBeenCalledOnce()
+    }
+  )
 
   it('goes home once when the person does not wait for the redirect', async () => {
     const { click } = await renderDeleted()
@@ -321,10 +347,12 @@ describe('DeleteAccountDialog while the delete is in flight', () => {
     await click('Delete My Account')
 
     unmount()
+    expect(forgetSession).not.toHaveBeenCalled()
     await settle()
     await advance(REDIRECT_MS * 2)
 
     expect(mockRouterPush).not.toHaveBeenCalled()
+    expect(forgetSession).toHaveBeenCalledOnce()
   })
 
   it('shows the outcome and redirects on return when the answer came while hidden', async () => {

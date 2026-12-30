@@ -122,3 +122,38 @@ func TestRequireRecentSessionAuth_FactorFollowsTheAccountsPassword(t *testing.T)
 		})
 	}
 }
+
+// HasRecentSessionAuth promises what RequireRecentSessionAuth then does, so
+// the two answers must match for every session.
+func TestHasRecentSessionAuth_AgreesWithTheGate(t *testing.T) {
+	hash := "$2a$not-a-real-hash"
+	now := time.Now()
+	for name, tc := range map[string]struct {
+		authAt time.Time
+		want   bool
+	}{
+		"just signed in":             {now, true},
+		"inside the window":          {now.Add(-RecentSessionWindow + time.Minute), true},
+		"slightly ahead":             {now.Add(time.Minute), true},
+		"past the window":            {now.Add(-RecentSessionWindow - time.Second), false},
+		"no authentication time":     {time.Time{}, false},
+		"signed in a long while ago": {now.Add(-30 * 24 * time.Hour), false},
+	} {
+		for account, user := range map[string]*authm.User{
+			"passwordless": {ID: 1},
+			"password":     {ID: 2, PasswordHash: &hash},
+		} {
+			t.Run(name+"/"+account, func(t *testing.T) {
+				ctx := context.WithValue(context.Background(), UserContextKey, user)
+				ctx = context.WithValue(ctx, SessionAuthTimeContextKey, tc.authAt)
+
+				if got := HasRecentSessionAuth(ctx); got != tc.want {
+					t.Errorf("HasRecentSessionAuth = %v, want %v", got, tc.want)
+				}
+				if allowed := RequireRecentSessionAuth(ctx, "test") == nil; allowed != tc.want {
+					t.Errorf("RequireRecentSessionAuth allowed = %v, want %v", allowed, tc.want)
+				}
+			})
+		}
+	}
+}

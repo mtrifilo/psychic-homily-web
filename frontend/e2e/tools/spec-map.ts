@@ -64,6 +64,7 @@ export const SPEC_MAP: Record<string, readonly string[]> = {
   'admin/pending-shows.spec.ts': ['frontend/app/admin/pending-shows/**', 'frontend/features/shows/admin/**', 'frontend/lib/hooks/admin/useAdminShows*', `${API}/admin/admin_shows.go`, `${SERVICES}/catalog/show.go`],
   'admin/verify-venue.spec.ts': ['frontend/app/admin/unverified-venues/**', 'frontend/lib/hooks/admin/useAdminVenues*', `${API}/admin/admin_venues.go`, `${SERVICES}/catalog/venue.go`],
 
+  'auth/delete-account.spec.ts': [...AUTH, ...PROFILE_SETTINGS],
   'auth/login.spec.ts': AUTH,
   'auth/magic-link.spec.ts': [...AUTH, 'frontend/lib/magic-link.ts'],
   'auth/oauth-google-new-identity.spec.ts': [...AUTH, ...HOME],

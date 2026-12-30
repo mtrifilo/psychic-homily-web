@@ -99,6 +99,10 @@ func (n *nilDBUserService) SoftDeleteAccount(userID uint, reason *string) error 
 	return fmt.Errorf("database not initialized")
 }
 
+func (n *nilDBUserService) SoftDeletePasswordlessAccount(userID uint, reason *string, sessionsValidAfter *time.Time) error {
+	return fmt.Errorf("database not initialized")
+}
+
 func (n *nilDBUserService) ExportUserData(userID uint) (*contracts.UserDataExport, error) {
 	return nil, fmt.Errorf("database not initialized")
 }

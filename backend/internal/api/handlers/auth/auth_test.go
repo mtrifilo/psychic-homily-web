@@ -830,33 +830,6 @@ func TestDeleteAccountHandler_NoUserContext(t *testing.T) {
 	}
 }
 
-// An absent or empty hash is no password, so deletion asks for the email
-// confirmation rather than a password nothing verifies.
-func TestDeleteAccountHandler_OAuthOnlyUser(t *testing.T) {
-	for name, hash := range map[string]*string{"absent hash": nil, "empty hash": strPtr("")} {
-		t.Run(name, func(t *testing.T) {
-			h := testAuthHandler()
-			ctx := testhelpers.CtxWithUser(&authm.User{ID: 1, PasswordHash: hash, IsActive: true})
-			input := &DeleteAccountRequest{}
-			input.Body.Password = "anything-at-all"
-
-			resp, err := h.DeleteAccountHandler(ctx, input)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if resp.Body.Success {
-				t.Error("expected success=false")
-			}
-			if resp.Body.ErrorCode != autherrors.CodeValidationFailed {
-				t.Errorf("expected error_code=%s, got %s", autherrors.CodeValidationFailed, resp.Body.ErrorCode)
-			}
-			if !strings.Contains(resp.Body.Message, "OAuth") {
-				t.Errorf("expected message about OAuth, got %q", resp.Body.Message)
-			}
-		})
-	}
-}
-
 func TestDeleteAccountHandler_EmptyPassword(t *testing.T) {
 	h := testAuthHandler()
 	hash := "$2a$10$fakehashvalue"

@@ -28,7 +28,7 @@ var ErrSessionAccountClosed = errors.New("the session's account may no longer si
 // not (a proof holds the row FOR UPDATE and judges the account itself); nor
 // does the admin-only API-token mint, which is outside this check's scope. A
 // session-authenticated write to the users row itself (setting a first
-// password) holds the row FOR UPDATE instead and judges it with
+// password, deleting an account that has none) holds the row FOR UPDATE instead and judges it with
 // CheckSessionAccount, since two such writes holding it FOR SHARE would
 // deadlock.
 //

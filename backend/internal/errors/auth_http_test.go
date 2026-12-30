@@ -46,6 +46,7 @@ var wantAuthStatus = map[string]int{
 	CodeOAuthLinkPendingExpired:    http.StatusBadRequest,
 	CodeReauthRequired:             http.StatusForbidden,
 	CodeSessionCredentialRequired:  http.StatusForbidden,
+	CodeAccountMismatch:            http.StatusForbidden,
 	CodeEmailVerificationRequired:  http.StatusForbidden,
 	CodeUnknownHomeMetro:           http.StatusUnprocessableEntity,
 }

@@ -16,13 +16,23 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: mockRouterPush }),
 }))
 
+vi.mock('@/lib/context/AuthContext', () => ({
+  useAuthContext: () => ({ user: { id: '7' }, forgetSession }),
+}))
+const { forgetSession } = vi.hoisted(() => ({ forgetSession: vi.fn() }))
+
 let mockDeletionSummaryState = {
   data: null as {
+    account_id: number
+    email?: string
     shows_count: number
     saved_shows_count: number
     saved_releases_count: number
     passkeys_count: number
+    comments_count: number
+    has_edits: boolean
     has_password: boolean
+    recent_sign_in: boolean
   } | null,
   isLoading: false,
   isError: false,
@@ -64,11 +74,16 @@ describe('DeleteAccountDialog', () => {
     vi.clearAllMocks()
     mockDeletionSummaryState = {
       data: {
+        account_id: 7,
+        email: 'me@example.com',
         shows_count: 5,
         saved_shows_count: 12,
         saved_releases_count: 4,
         passkeys_count: 2,
+        comments_count: 0,
+        has_edits: false,
         has_password: true,
+        recent_sign_in: false,
       },
       isLoading: false,
       isError: false,
@@ -121,6 +136,54 @@ describe('DeleteAccountDialog', () => {
     ).toBeInTheDocument()
   })
 
+  describe('what stays on the site', () => {
+    const COMMENTS =
+      'Your comments stay up and will show [deleted] in place of your name.'
+    const EDITS = 'Edits you made to the site stay too, without your name.'
+    const REMOVAL =
+      'To have your comments removed, email hello@psychichomily.com.'
+
+    it.each([
+      ['comments and edits', 3, true, `${COMMENTS} ${EDITS} ${REMOVAL}`],
+      ['comments alone', 1, false, `${COMMENTS} ${EDITS} ${REMOVAL}`],
+      [
+        'edits alone',
+        0,
+        true,
+        'Edits you made to the site stay up, without your name.',
+      ],
+    ])('says it for %s', (_, comments_count, has_edits, line) => {
+      mockDeletionSummaryState = {
+        ...mockDeletionSummaryState,
+        data: { ...mockDeletionSummaryState.data!, comments_count, has_edits },
+      }
+      renderDialog()
+
+      expect(screen.getByText(/Edits you made/)).toHaveTextContent(line, {
+        normalizeWhitespace: true,
+      })
+      expect(screen.getByText(/Edits you made/).textContent?.trim()).toBe(line)
+      const address = screen.queryByRole('link', {
+        name: 'hello@psychichomily.com',
+      })
+      if (comments_count > 0) {
+        expect(address).toHaveAttribute(
+          'href',
+          'mailto:hello@psychichomily.com'
+        )
+      } else {
+        expect(address).not.toBeInTheDocument()
+      }
+    })
+
+    it('says nothing to an account with neither', () => {
+      renderDialog()
+
+      expect(screen.queryByText(/without your name/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/\[deleted\]/)).not.toBeInTheDocument()
+    })
+  })
+
   it('shows loading state when deletion summary is loading', () => {
     mockDeletionSummaryState = {
       ...mockDeletionSummaryState,
@@ -167,27 +230,9 @@ describe('DeleteAccountDialog', () => {
     // The visible label names the field; it carries no instruction placeholder.
     expect(screen.getByLabelText('Password')).not.toHaveAttribute('placeholder')
     expect(
-      screen.getByText('Enter your password to confirm deletion.')
-    ).toBeInTheDocument()
-  })
-
-  it('shows OAuth notice on confirm step when user has no password', async () => {
-    mockDeletionSummaryState = {
-      ...mockDeletionSummaryState,
-      data: {
-        shows_count: 0,
-        saved_shows_count: 0,
-        saved_releases_count: 0,
-        passkeys_count: 0,
-        has_password: false,
-      },
-    }
-    const { user } = renderDialog()
-
-    await user.click(screen.getByRole('button', { name: /Continue/ }))
-
-    expect(
-      screen.getByText(/OAuth accounts require email confirmation/)
+      screen.getByText(
+        'Confirm that you want to delete the account for me@example.com.'
+      )
     ).toBeInTheDocument()
   })
 
@@ -275,6 +320,7 @@ describe('DeleteAccountDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Delete My Account' }))
 
     expect(mockDeleteMutateAsync).toHaveBeenCalledWith({
+      account_id: 7,
       password: 'mypassword123',
       reason: undefined,
     })
@@ -315,7 +361,11 @@ describe('DeleteAccountDialog', () => {
     mockDeleteMutationState = {
       ...mockDeleteMutationState,
       isError: true,
-      error: new Error('Incorrect password'),
+      error: new AuthError(
+        'Incorrect password',
+        AuthErrorCode.INVALID_CREDENTIALS,
+        { status: 400 }
+      ),
     }
     const { user } = renderDialog()
 
@@ -350,36 +400,10 @@ describe('DeleteAccountDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Delete My Account' }))
 
     expect(mockDeleteMutateAsync).toHaveBeenCalledWith({
+      account_id: 7,
       password: 'mypassword123',
       reason: 'Moving to another service.',
     })
-  })
-
-  it('disables Delete My Account when user has no password (OAuth-only)', async () => {
-    mockDeletionSummaryState = {
-      ...mockDeletionSummaryState,
-      data: {
-        shows_count: 0,
-        saved_shows_count: 0,
-        saved_releases_count: 0,
-        passkeys_count: 0,
-        has_password: false,
-      },
-    }
-    const { user } = renderDialog()
-
-    await user.click(screen.getByRole('button', { name: /Continue/ }))
-
-    // No password field is rendered when has_password=false.
-    expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
-
-    // Checking the confirm box still leaves the Delete button disabled —
-    // OAuth-only accounts are blocked from in-app deletion.
-    await user.click(screen.getByRole('checkbox'))
-    const deleteBtn = screen.getByRole('button', {
-      name: 'Delete My Account',
-    })
-    expect(deleteBtn).toBeDisabled()
   })
 
   it('renders the Go to Home button + auto-redirect copy on the success step', async () => {
@@ -409,7 +433,7 @@ describe('DeleteAccountDialog', () => {
     mockDeleteMutationState = {
       ...mockDeleteMutationState,
       isError: true,
-      error: new Error(''),
+      error: new ApiError('', { status: 500 }),
     }
     const { user } = renderDialog()
 
@@ -512,8 +536,14 @@ describe('formatDeleteAccountError', () => {
     expect(formatDeleteAccountError(throttled)).toBe(
       'Too many password attempts. Try again in a minute.'
     )
+    expect(formatDeleteAccountError(throttled, false)).toBe(
+      'Too many attempts. Try again in a minute.'
+    )
     expect(formatDeleteAccountError(null)).toBe(
       'Failed to delete account. Please try again.'
+    )
+    expect(formatDeleteAccountError(new TypeError('Failed to fetch'))).toBe(
+      'The connection dropped before we heard back. Your account may already be closed. Reload the page to check.'
     )
     // The wrong-password reply, which is what this surface answers most often.
     const wrongPassword = new AuthError('Password is incorrect', AuthErrorCode.INVALID_CREDENTIALS, {

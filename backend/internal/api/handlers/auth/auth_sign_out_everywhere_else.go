@@ -43,7 +43,7 @@ type SignOutEverywhereElseResponse struct {
 // authentication time, and revokes the calendar-feed token. Only a session
 // caller is served, so the renewal replaces a session the caller already held
 // and adds no way in; it is therefore not gated on a recent authentication
-// (middleware.RequireRecentSessionAuth covers adding only).
+// (middleware.RequireRecentSessionAuth).
 func (h *AuthHandler) SignOutEverywhereElseHandler(ctx context.Context, _ *struct{}) (*SignOutEverywhereElseResponse, error) {
 	contextUser := middleware.GetUserFromContext(ctx)
 	if contextUser == nil {

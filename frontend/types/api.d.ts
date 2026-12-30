@@ -10457,8 +10457,13 @@ export interface components {
             slug: string;
         };
         DeleteAccountRequestBody: {
-            /** @description Current password for re-authentication */
-            password: string;
+            /**
+             * Format: int64
+             * @description The account to delete, from the deletion summary. Refused when it is not the signed-in account. Required when the account has no password
+             */
+            account_id?: number;
+            /** @description Current password. Required when the account has one; ignored when it has none, which needs a recent sign-in instead */
+            password?: string;
             /** @description Optional reason for leaving */
             reason?: string;
         };
@@ -10523,10 +10528,32 @@ export interface components {
         };
         DeletionSummaryResponseBody: {
             /**
+             * Format: int64
+             * @description The account this summary describes. Send it back as account_id to delete that account.
+             * @example 42
+             */
+            account_id?: number;
+            /**
+             * Format: int64
+             * @description Number of the user's comments anyone can read, field notes not included
+             * @example 3
+             */
+            comments_count: number;
+            /**
+             * @description The account's email address. Absent when it has none.
+             * @example user@example.com
+             */
+            email?: string;
+            /**
              * @description Error code for programmatic handling
              * @example UNAUTHORIZED
              */
             error_code?: string;
+            /**
+             * @description Whether the user has made or submitted an edit
+             * @example true
+             */
+            has_edits: boolean;
             /**
              * @description Whether user has a password set
              * @example true
@@ -10543,6 +10570,11 @@ export interface components {
              * @example 2
              */
             passkeys_count: number;
+            /**
+             * @description Whether this session signed in recently enough to delete an account that has no password. The delete route decides again when it is called.
+             * @example true
+             */
+            recent_sign_in: boolean;
             /**
              * @description Request ID for debugging
              * @example 550e8400-e29b-41d4-a716-446655440000
@@ -22963,7 +22995,10 @@ export interface operations {
     "post-auth-account-delete": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                Origin?: string;
+                Referer?: string;
+            };
             path?: never;
             cookie?: never;
         };

@@ -4374,6 +4374,7 @@ type MockUserService struct {
 	SetEmailVerifiedFn                    func(uint, bool) (bool, error)
 	GetDeletionSummaryFn                  func(uint) (*contracts.DeletionSummary, error)
 	SoftDeleteAccountFn                   func(uint, *string) error
+	SoftDeletePasswordlessAccountFn       func(uint, *string, *time.Time) error
 	ExportUserDataFn                      func(uint) (*contracts.UserDataExport, error)
 	ExportUserDataJSONFn                  func(uint) ([]byte, error)
 	GetOAuthAccountsFn                    func(uint) ([]authm.OAuthAccount, error)
@@ -4538,6 +4539,12 @@ func (m *MockUserService) GetDeletionSummary(userID uint) (*contracts.DeletionSu
 func (m *MockUserService) SoftDeleteAccount(userID uint, reason *string) error {
 	if m.SoftDeleteAccountFn != nil {
 		return m.SoftDeleteAccountFn(userID, reason)
+	}
+	return nil
+}
+func (m *MockUserService) SoftDeletePasswordlessAccount(userID uint, reason *string, sessionsValidAfter *time.Time) error {
+	if m.SoftDeletePasswordlessAccountFn != nil {
+		return m.SoftDeletePasswordlessAccountFn(userID, reason, sessionsValidAfter)
 	}
 	return nil
 }
