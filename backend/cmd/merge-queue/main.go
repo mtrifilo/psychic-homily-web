@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -39,6 +38,11 @@ const usage = `usage: scripts/merge-queue.sh <command>
 The queue and the stop switch are this Mac's alone.
 `
 
+// usageError is the help text, for a command that cannot be read.
+type usageError struct{}
+
+func (usageError) Error() string { return strings.TrimSpace(usage) }
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	err := command(ctx, os.Args[1:])
@@ -51,7 +55,7 @@ func main() {
 
 func command(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New(usage)
+		return usageError{}
 	}
 	name, args := args[0], args[1:]
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
@@ -71,7 +75,7 @@ func command(ctx context.Context, args []string) error {
 		flags.StringVar(&by, "by", "", "")
 	case "not-ready", "status":
 	default:
-		return errors.New(usage)
+		return usageError{}
 	}
 	words, err := parse(flags, args)
 	if err != nil {
@@ -81,7 +85,7 @@ func command(ctx context.Context, args []string) error {
 	switch name {
 	case "ready", "not-ready":
 		if len(words) == 0 {
-			return errors.New(usage)
+			return usageError{}
 		}
 		if pr, err = number(words[0]); err != nil {
 			return err
@@ -123,7 +127,7 @@ func command(ctx context.Context, args []string) error {
 	case "resume":
 		return q.Resume(by)
 	default:
-		return errors.New(usage)
+		return usageError{}
 	}
 }
 
