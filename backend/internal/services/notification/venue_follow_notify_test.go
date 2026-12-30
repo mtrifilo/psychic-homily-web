@@ -1549,6 +1549,18 @@ func (s *NotificationFilterSuite) TestVenueAlert_PartyNightIsNotAnnounced() {
 	mark(later)
 	s.flushNow()
 	s.Zero(s.venueInAppAlerts(userID, venueID, day))
+
+	// Marked after its alert went out, a show leaves the alert's list.
+	kept := s.createTestShow("Concert", []uint{s.createTestArtist("Band K")}, []uint{venueID})
+	corrected := s.createTestShow("Silent Disco", nil, []uint{venueID})
+	s.announce(kept)
+	s.announce(corrected)
+	s.flushNow()
+	s.Len(s.venueAlertRow(userID).AlertShows, 2)
+	mark(corrected)
+	left := s.venueAlertRow(userID).AlertShows
+	s.Require().Len(left, 1)
+	s.Equal(kept, left[0].ID)
 }
 
 // A concert with no artist is announced, by its title or, untitled, by the

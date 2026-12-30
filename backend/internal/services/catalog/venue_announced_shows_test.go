@@ -70,14 +70,18 @@ func (suite *VenueServiceIntegrationTestSuite) TestGetVenueAnnouncedShowIDs_Leav
 	moved := suite.createApprovedShowAt(venue.ID, user.ID, when)
 	suite.Require().NoError(suite.db.Model(&catalogm.ShowVenue{}).
 		Where("show_id = ?", moved.ID).Update("venue_id", other.ID).Error)
+	partyNight := suite.createApprovedShowAt(venue.ID, user.ID, when)
+	suite.Require().NoError(suite.db.Exec("DELETE FROM show_artists WHERE show_id = ?", partyNight.ID).Error)
+	suite.Require().NoError(suite.db.Model(&catalogm.Show{}).
+		Where("id = ?", partyNight.ID).Update("is_party_night", true).Error)
 
 	suite.accrueAlertDay(venue.ID, "2026-11-19",
-		kept.ID, cancelled.ID, takenDown.ID, madePrivate.ID, moved.ID)
+		kept.ID, cancelled.ID, takenDown.ID, madePrivate.ID, moved.ID, partyNight.ID)
 
 	ids, err := suite.venueService.GetVenueAnnouncedShowIDs(venue.ID, alertDay("2026-11-19"))
 	suite.Require().NoError(err)
 	suite.Equal([]uint{kept.ID}, ids,
-		"a cancelled, taken-down, private or moved show keeps its batch row but is not marked")
+		"a cancelled, taken-down, private or moved show, or a party night, keeps its batch row but is not marked")
 }
 
 // The marks are the venue's, not one reader's: a show a reader already heard

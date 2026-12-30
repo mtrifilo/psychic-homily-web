@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -260,6 +261,46 @@ func (s *ShowTextActsTestSuite) TestDuplicate_SameVenueNightAndTitle() {
 	s.True(ok, "got %v", err)
 	_, _, err = s.shows.UpdateShowWithRelations(existing.ID, &contracts.UpdateShowRequest{Title: strPtr("Emo Night"), Description: strPtr("Doors at nine")}, nil, nil, true)
 	s.NoError(err)
+
+	// Neither may a move to its night, or to its room.
+	for _, move := range []func(*contracts.CreateShowRequest){
+		func(r *contracts.CreateShowRequest) { r.EventDate = s.phoenix(2027, 3, 9, 21) },
+		func(r *contracts.CreateShowRequest) { r.Venues[0].Name = "Third Room" },
+	} {
+		elsewhere := s.party("Emo Night")
+		move(elsewhere)
+		moved := s.create(elsewhere)
+		_, _, err = s.shows.UpdateShowWithRelations(moved.ID, &contracts.UpdateShowRequest{EventDate: &existing.EventDate},
+			[]contracts.CreateShowVenue{{ID: &existing.Venues[0].ID}}, nil, true)
+		_, ok = apperrors.AsShowDuplicate(err)
+		s.True(ok, "got %v", err)
+	}
+}
+
+// Saves of one night at the same moment store one show.
+func (s *ShowTextActsTestSuite) TestDuplicate_ConcurrentSavesStoreOne() {
+	s.create(s.party("Goth Night")) // the room exists, so the saves meet only at the show
+	const savers = 6
+	errs := make([]error, savers)
+	var wg sync.WaitGroup
+	for i := range savers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = s.shows.CreateShow(s.party("Emo Night"))
+		}()
+	}
+	wg.Wait()
+	stored := 0
+	for _, err := range errs {
+		if err == nil {
+			stored++
+			continue
+		}
+		_, ok := apperrors.AsShowDuplicate(err)
+		s.True(ok, "got %v", err)
+	}
+	s.Equal(1, stored)
 }
 
 // ── Update ──────────────────────────────────────────────────────────────────

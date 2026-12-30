@@ -246,7 +246,7 @@ type ShowResponse struct {
 	TextActs  []ShowTextActResponse `json:"text_acts" doc:"Performers on the bill that have no artist page, in bill order. Empty when there are none."`
 	NightKind *string               `json:"night_kind" doc:"The kind of night in the source's words, for example dance party. Null when the source does not say."`
 	// IsPartyNight is the stored mark, which can be true on a show with Artists.
-	IsPartyNight bool      `json:"is_party_night" doc:"True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list and on its venue's page only, and alerts no follower. With an artist on the bill, the show is a concert whatever this says."`
+	IsPartyNight bool      `json:"is_party_night" doc:"True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list, on its venue's page and with the people who saved it, not on scene pages, home, explore, search or charts, and alerts no follower. With an artist on the bill, the show is a concert whatever this says."`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 
@@ -1317,7 +1317,7 @@ type VenueShowResponse struct {
 	TextActs  []ShowTextActResponse `json:"text_acts" doc:"Performers on the bill that have no artist page, in bill order. Empty when there are none."`
 	NightKind *string               `json:"night_kind" doc:"The kind of night in the source's words, for example dance party. Null when the source does not say."`
 	// IsPartyNight is the stored mark, which can be true on a show with Artists.
-	IsPartyNight bool `json:"is_party_night" doc:"True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list and on its venue's page only, and alerts no follower. With an artist on the bill, the show is a concert whatever this says."`
+	IsPartyNight bool `json:"is_party_night" doc:"True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list, on its venue's page and with the people who saved it, not on scene pages, home, explore, search or charts, and alerts no follower. With an artist on the bill, the show is a concert whatever this says."`
 }
 
 // VenueShowsQuery carries the paging and filtering knobs for one venue's show

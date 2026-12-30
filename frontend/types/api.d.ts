@@ -15343,7 +15343,7 @@ export interface components {
             id: number;
             image_url: string | null;
             is_cancelled: boolean;
-            /** @description True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list and on its venue's page only, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. */
+            /** @description True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list, on its venue's page and with the people who saved it, not on scene pages, home, explore, search or charts, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. */
             is_party_night: boolean;
             is_sold_out: boolean;
             /** Format: date-time */
@@ -16235,7 +16235,7 @@ export interface components {
             id: number;
             image_url: string | null;
             is_cancelled: boolean;
-            /** @description True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list and on its venue's page only, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. */
+            /** @description True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list, on its venue's page and with the people who saved it, not on scene pages, home, explore, search or charts, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. */
             is_party_night: boolean;
             is_sold_out: boolean;
             /** Format: date-time */
@@ -17114,7 +17114,7 @@ export interface components {
             id: number;
             image_url: string | null;
             is_cancelled: boolean;
-            /** @description True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list and on its venue's page only, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. */
+            /** @description True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list, on its venue's page and with the people who saved it, not on scene pages, home, explore, search or charts, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. */
             is_party_night: boolean;
             is_sold_out: boolean;
             /** Format: date-time */
@@ -17630,7 +17630,7 @@ export interface components {
             /** Format: int64 */
             id: number;
             is_cancelled: boolean;
-            /** @description True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list and on its venue's page only, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. */
+            /** @description True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list, on its venue's page and with the people who saved it, not on scene pages, home, explore, search or charts, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. */
             is_party_night: boolean;
             is_sold_out: boolean;
             /** @description The kind of night in the source's words, for example dance party. Null when the source does not say. */
