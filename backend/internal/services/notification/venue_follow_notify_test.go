@@ -1180,10 +1180,9 @@ func (s *NotificationFilterSuite) TestVenueAlert_UnannounceableMembersAreNotAnno
 //
 // ON CONFLICT DO NOTHING only covers a re-run on the SAME day, because alert_day
 // is part of the primary key. Unpublish a show and re-approve it tomorrow and
-// MatchAndNotify runs again, accrues under a new day, claims under a new bucket,
-// and mails the follower a second time about the same show. Nothing else catches
-// it: venue alerts key on the VENUE, so they are invisible to the show-keyed
-// cross-system dedup by design.
+// MatchAndNotify runs again, accrues under a new day and claims under a new
+// bucket. The flush's own dedup would stop the second email, but not the second
+// bell entry.
 func (s *NotificationFilterSuite) TestVenueAlert_ReApprovedShowIsNotAnnouncedTwice() {
 	userID := s.createTestUser()
 	venueID := s.createTestVenue("Valley Bar")
