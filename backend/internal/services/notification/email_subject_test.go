@@ -557,7 +557,7 @@ func TestSubjectCopySurvivesAnOverlongName(t *testing.T) {
 	})
 }
 
-// TestFilterSenderSubjectsAreHeaderSafe records the SHAPE of the four subjects
+// TestFilterSenderSubjectsAreHeaderSafe records the SHAPE of the three subjects
 // composed outside EmailService and handed to SendFilterNotificationEmail, and
 // asserts that shape survives the shared sender.
 //
@@ -569,7 +569,6 @@ func TestSubjectCopySurvivesAnOverlongName(t *testing.T) {
 func TestFilterSenderSubjectsAreHeaderSafe(t *testing.T) {
 	upstream := map[string]string{
 		"filter match": `New show matching "` + injectionProbe + `"`,
-		"scene follow": "New show in " + injectionProbe,
 		"artist alert": injectionProbe + " announced a show",
 		"venue alert":  "2 shows at " + injectionProbe,
 	}

@@ -58,8 +58,8 @@ const maxEnqueueShowAge = time.Hour
 // through, ShowService.CreateShow, is also the self-serve `POST /shows` endpoint,
 // and determineShowStatus returns `approved` for EVERY non-private submission
 // regardless of who sent it. Enqueuing unconditionally would therefore hand any
-// email-verified account a button that emails every matching subscriber and scene
-// follower, with an unmoderated title and up to 50 attacker-chosen artist names,
+// email-verified account a button that emails every matching subscriber and
+// notifies every scene follower, with an unmoderated title and up to 50 attacker-chosen artist names,
 // from the platform's own DKIM-aligned sender. Before this ticket a human admin
 // gated every outbound show email; enqueuing unconditionally would remove that
 // gate for the entire self-serve path, which PSY-1894 never asked for.
@@ -109,7 +109,7 @@ const (
 //
 // It is also NOT called from ShowService.PublishShow (private → approved). That
 // is a genuine visibility transition, but "a user un-privating their own show
-// emails the whole scene" is a product decision PSY-1894 does not make; it is
+// notifies the whole scene" is a product decision PSY-1894 does not make; it is
 // left for an explicit follow-up rather than guessed at here.
 //
 // It is NOT called from DiscoveryService.updateShowFromEvent either, and that

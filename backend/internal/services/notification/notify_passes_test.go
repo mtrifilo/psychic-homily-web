@@ -3,6 +3,7 @@ package notification
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/lib/pq"
 	"github.com/stretchr/testify/assert"
@@ -364,16 +365,9 @@ func (s *NotificationFilterSuite) TestMatchAndNotify_ShowJoiningADeliveredVenueA
 	s.Equal(int64(1), s.filterLogRows(userID, showID))
 }
 
-// A failed log insert in the filter pass is returned, so the outbox retries,
-// and the retry delivers the missing filter notification once.
-func (s *NotificationFilterSuite) TestMatchAndNotify_FilterLogInsertFailureIsReturnedAndRetryDeliversOnce() {
-	userID := s.createTestUser()
-	artistID := s.createTestArtist("Oneida")
-	s.subscribeToArtist(userID, artistID)
-	venueID := s.createTestVenue("Valley Bar")
-	showID := s.createTestShow("Oneida at Valley Bar", []uint{artistID}, []uint{venueID})
-
-	// Rejects only filter rows; every other writer stores a NULL filter_id.
+// rejectFilterRows makes every filter row insert fail until the returned func
+// runs. Every other writer stores a NULL filter_id.
+func (s *NotificationFilterSuite) rejectFilterRows() func() {
 	s.Require().NoError(s.db.Exec(
 		`ALTER TABLE notification_log ADD CONSTRAINT ck_test_no_filter_rows CHECK (filter_id IS NULL) NOT VALID`).Error)
 	dropped := false
@@ -386,6 +380,128 @@ func (s *NotificationFilterSuite) TestMatchAndNotify_FilterLogInsertFailureIsRet
 			`ALTER TABLE notification_log DROP CONSTRAINT ck_test_no_filter_rows`).Error)
 	}
 	s.T().Cleanup(drop)
+	return drop
+}
+
+// The scene pass reaches a user's bell in the same run in which their filter
+// pass failed. The retry must still send the filter's email, once, and leave the
+// show as one bell entry. A filter without email has nothing left to deliver.
+func (s *NotificationFilterSuite) TestMatchAndNotify_SceneRowLeavesTheFilterEmailOwed() {
+	for _, tc := range []struct {
+		name       string
+		email      bool
+		wantEmails int
+	}{{"email on", true, 1}, {"email off", false, 0}} {
+		s.Run(tc.name, func() {
+			capture := s.withCapturedEmail()
+			userID := s.createTestUser()
+			s.seedSceneFollow(userID, "")
+			artistID := s.createTestArtist("Oneida " + tc.name)
+			_, err := s.svc.CreateFilter(userID, contracts.CreateFilterInput{
+				Name: "Oneida shows", ArtistIDs: []int64{int64(artistID)}, NotifyEmail: tc.email, NotifyInApp: true,
+			})
+			s.Require().NoError(err)
+			venueID := s.createTestVenue("Valley Bar " + tc.name)
+			showID := s.createTestShow("Oneida at Valley Bar "+tc.name, []uint{artistID}, []uint{venueID})
+
+			drop := s.rejectFilterRows()
+			s.Require().Error(s.svc.MatchAndNotify(s.loadShow(showID)))
+			s.Require().Equal(int64(1), s.sceneLogCount(userID, showID))
+			s.Require().Empty(capture.sent)
+			drop()
+
+			s.announce(showID)
+			s.announce(showID)
+
+			s.Len(capture.sent, tc.wantEmails)
+			entries, err := s.svc.GetUserNotifications(inboxViewer(userID), 20, 0)
+			s.Require().NoError(err)
+			s.Len(entries, 1)
+		})
+	}
+}
+
+// A pass that emails fails, the scene pass reaches the bell, and the venue email
+// goes out before the retry. The scene row leaves no in-app venue row behind, so
+// the retry must see the venue's email or it sends a second one for the show.
+func (s *NotificationFilterSuite) TestMatchAndNotify_VenueEmailSettlesTheRetryOfASceneFollower() {
+	for _, tc := range []struct {
+		name  string
+		setUp func(userID, artistID uint)
+		fail  func() (restore func())
+	}{
+		{"filter", func(userID, artistID uint) {
+			_, err := s.svc.CreateFilter(userID, contracts.CreateFilterInput{
+				Name: "Oneida shows", ArtistIDs: []int64{int64(artistID)}, NotifyEmail: true, NotifyInApp: true,
+			})
+			s.Require().NoError(err)
+		}, s.rejectFilterRows},
+		{"artist", func(userID, artistID uint) {
+			s.followArtistWithAlerts(userID, artistID, `{"alerts":{"shows":{"scope":"everywhere","email":true}}}`)
+		}, s.breakArtistFollowerQuery},
+	} {
+		s.Run(tc.name, func() {
+			capture := s.withCapturedEmail()
+			userID := s.createTestUser()
+			s.seedSceneFollow(userID, "")
+			artistID := s.createTestArtist("Oneida " + tc.name)
+			tc.setUp(userID, artistID)
+			venueID := s.createTestVenue("Valley Bar " + tc.name)
+			s.followVenueWithAlerts(userID, venueID, `{"alerts":{"shows":{"email":true}}}`)
+			showID := s.createTestShow("Oneida at Valley Bar "+tc.name, []uint{artistID}, []uint{venueID})
+
+			restore := tc.fail()
+			s.Require().Error(s.svc.MatchAndNotify(s.loadShow(showID)))
+			restore()
+			s.Require().Equal(int64(1), s.sceneLogCount(userID, showID))
+			s.Require().Equal(1, s.flushNow())
+			s.Require().Len(capture.sent, 1, "the venue email")
+
+			s.announce(showID)
+
+			s.Len(capture.sent, 1)
+			entries, err := s.svc.GetUserNotifications(inboxViewer(userID), 20, 0)
+			s.Require().NoError(err)
+			s.Len(entries, 1)
+		})
+	}
+}
+
+// Merging duplicate shows can leave a scene follower two bell rows for one show.
+// The filter email is still owed, and still sent once.
+func (s *NotificationFilterSuite) TestMatchAndNotify_TwoSceneRowsStillGetTheFilterEmailOnce() {
+	capture := s.withCapturedEmail()
+	userID := s.createTestUser()
+	artistID := s.createTestArtist("Oneida")
+	_, err := s.svc.CreateFilter(userID, contracts.CreateFilterInput{
+		Name: "Oneida shows", ArtistIDs: []int64{int64(artistID)}, NotifyEmail: true, NotifyInApp: true,
+	})
+	s.Require().NoError(err)
+	venueID := s.createTestVenue("Valley Bar")
+	showID := s.createTestShow("Oneida at Valley Bar", []uint{artistID}, []uint{venueID})
+	for range 2 {
+		s.Require().NoError(s.db.Create(&notificationm.NotificationLog{
+			UserID: userID, EntityType: notificationm.NotificationEntityShow, EntityID: showID,
+			Channel: notificationm.NotificationChannelInApp, SentAt: time.Now().UTC(),
+		}).Error)
+	}
+
+	s.announce(showID)
+	s.announce(showID)
+
+	s.Len(capture.sent, 1)
+}
+
+// A failed log insert in the filter pass is returned, so the outbox retries,
+// and the retry delivers the missing filter notification once.
+func (s *NotificationFilterSuite) TestMatchAndNotify_FilterLogInsertFailureIsReturnedAndRetryDeliversOnce() {
+	userID := s.createTestUser()
+	artistID := s.createTestArtist("Oneida")
+	s.subscribeToArtist(userID, artistID)
+	venueID := s.createTestVenue("Valley Bar")
+	showID := s.createTestShow("Oneida at Valley Bar", []uint{artistID}, []uint{venueID})
+
+	drop := s.rejectFilterRows()
 
 	err := s.svc.MatchAndNotify(s.loadShow(showID))
 	s.Require().Error(err)
