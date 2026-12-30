@@ -111,10 +111,10 @@ bun run src/entry.ts --env <env> venue refresh 34 131 --listings <file> --out <d
 ```
 
 - One file may hold one venue or several. Every venue named in the command must be in it; others in it are ignored.
-- `source_url` must be on the host of the venue's registered address (`www.` aside). When the events come from an API on another host, give the calendar page's own address.
-- `read_at` is when the calendar was read, with its zone. The report repeats it.
+- `source_url` must be on the host of the venue's registered address (`www.` aside). When the events come from an API on another host, give the calendar page's own address. Two venues on one site are not told apart by this check: make sure each list is under its own venue's id.
+- `read_at` is when the calendar was read, with its zone. The report repeats it; compare a fresh list, since an old one proposes shows that have been cancelled since.
 - `date` and `acts` are required: `date` is the venue's local day, or `null` when the page states none, and `acts` is `[]` when the page gives only a title. An event needs a title or an act. A title alone matches a stored show, but as a new show it is always a question: answer with `acts`.
-- Optional: `title`, `doorsAt`, `musicAt` (only a stated start), `price`, `doorPrice`, `ticketUrl`, `ageRequirement`, `room`, `feedExcluded` (why the page takes the event off, such as "cancelled") and `feedId`. Leave out what the page does not state: `null` and empty text are refused. Keep cancelled events in, with `feedExcluded`.
+- Optional: `title`, `doorsAt`, `musicAt` (only a stated start), `price`, `doorPrice`, `ticketUrl`, `ageRequirement`, `room` (on every event when the recipe has a `room_name`: an event without it is left out as another room's), `feedExcluded` (why the page takes the event off, such as "cancelled") and `feedId`. Leave out what the page does not state: `null` and empty text are refused. Keep cancelled events in, with `feedExcluded`.
 - List the whole calendar. A stored show the list lacks is reported as gone, and a list with under half as many upcoming events as the venue has stored fails.
 - An unknown key or a value that does not read stops that venue, and the error names the event.
 

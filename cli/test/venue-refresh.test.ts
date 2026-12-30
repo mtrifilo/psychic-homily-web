@@ -756,6 +756,7 @@ describe("ph venue refresh --listings", () => {
     ["an unknown key beside the events", list([good], { venue: "The Hall" }), 'venue 7: "venue" is not one of'],
     ["events that are no list", list({}), "venue 7: events must be a list"],
     ["a read time with no zone", list([good], { read_at: "2026-12-26T09:30:00" }), "venue 7: read_at must be an ISO time"],
+    ["a read time still to come", list([good], { read_at: "2026-12-27T09:30:00Z" }), "venue 7: read_at is in the future"],
     ["no source address", list([good], { source_url: undefined }), "venue 7: source_url must be"],
     ["another site's list", list([good], { source_url: "https://other.example/calendar" }), "source_url is on other.example, but the venue is registered on hall.example"],
   ])("%s is refused, and leaves nothing to apply", async (_what: string, entry: object, reason: string) => {
@@ -792,8 +793,8 @@ describe("ph venue refresh --listings", () => {
   });
 
   test("text is cleaned and a clock is written the one way, as a reader does", () => {
-    const events = [{ date: "2027-01-10", acts: [{ name: " Moon\u00a0 Band\n" }], doorsAt: "19:00", musicAt: "8:00pm" }];
-    expect(preparedList(new Map([[7, list(events)]]), 7, PAGE).events).toEqual([{ date: "2027-01-10", acts: [{ name: "Moon Band" }], doorsAt: "7:00 PM", musicAt: "8:00 PM" }]);
+    const events = [{ date: "2027-01-10", acts: [{ name: " Moon\u00a0 &amp; Jos&eacute;\n" }], doorsAt: "19:00", musicAt: "8:00pm" }];
+    expect(preparedList(new Map([[7, list(events)]]), 7, PAGE, new Date(READ_AT)).events).toEqual([{ date: "2027-01-10", acts: [{ name: "Moon & José" }], doorsAt: "7:00 PM", musicAt: "8:00 PM" }]);
   });
 
   test("without --listings a venue with no reader still stops", async () => {

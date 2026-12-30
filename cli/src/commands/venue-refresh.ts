@@ -77,6 +77,7 @@ async function refreshVenue(source: SourceDetail, deps: RunDeps, decisions: Venu
   await Bun.write(paths.report, report(plan, { venue, zone, readAt: deps.now, contentHash: check.content_hash, prepared, inFeed: read.upcoming.length, dropped: check.dropped, files: paths }));
 
   display.header(`${printable(venue.name)} (venue ${venue.id})`);
+  if (prepared) display.info(`From a prepared list, read ${prepared.readAt.toISOString()}`);
   display.info(`${read.upcoming.length} in the feed: ${groupCounts(plan).filter(([, n]) => n > 0).map(([name, n]) => `${n} ${name}`).join(", ")}`);
   if (plan.unusedDecisions.length > 0) display.warn(`Decisions that matched nothing: ${plan.unusedDecisions.map(printable).join(", ")}`);
   if (plan.questions.length > 0) display.warn(`${plan.questions.length} need a decision and are left out of the files`);
@@ -138,7 +139,7 @@ export async function runVenueRefresh(
   for (const [index, source] of sources.entries()) {
     const fetchText = fetcherFor(index);
     try {
-      const list = prepared && preparedList(prepared, source.entity_id, source.source_url);
+      const list = prepared && preparedList(prepared, source.entity_id, source.source_url, deps.now);
       await refreshVenue(source, { ...deps, fetchText }, decisions.get(source.entity_id) ?? noDecisions(), dir, list);
     } catch (err) {
       await fail(source.entity_id, err);

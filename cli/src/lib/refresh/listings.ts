@@ -14,7 +14,7 @@
  * reader would have cleaned or refused has been checked yet, so everything is
  * checked here, and a value that does not read is refused, never dropped.
  */
-import { cleanText, httpUrl, twelveHourClock } from "../feeds/fields";
+import { cleanHtmlText, httpUrl, twelveHourClock } from "../feeds/fields";
 import type { FeedAct, FeedEvent } from "../feeds/types";
 import { MAX_SHOW_PRICE, MIN_SHOW_PRICE } from "../schemas";
 import { parseClockTime, readEventDate } from "../showTimes";
@@ -29,7 +29,7 @@ export interface PreparedList {
 }
 
 function text(value: unknown): string {
-  const cleaned = cleanText(value);
+  const cleaned = cleanHtmlText(value);
   if (cleaned === "") throw new Error("must be text; leave the key out when the page states none");
   return cleaned;
 }
@@ -134,9 +134,10 @@ function siteHost(url: string | null): string | undefined {
 /**
  * One venue's checked events. Throws, naming the venue and the event, on
  * anything it does not know, and when the list was read on another host than
- * the venue's registered address: it would then be another venue's list.
+ * the venue's registered address: it would then be another venue's list. Two
+ * venues on one site are not told apart here.
  */
-export function preparedList(venues: Map<number, unknown>, venueId: number, registeredUrl: string | null): PreparedList {
+export function preparedList(venues: Map<number, unknown>, venueId: number, registeredUrl: string | null, now: Date): PreparedList {
   const where = `venue ${venueId}`;
   if (!venues.has(venueId)) throw new Error(`${where} is not in the listings file`);
   const entry = object(venues.get(venueId), where);
@@ -150,10 +151,12 @@ export function preparedList(venues: Map<number, unknown>, venueId: number, regi
     throw new Error(`${where}: source_url is on ${siteHost(sourceUrl)}, but the venue is registered on ${registered}: is it this venue's list?`);
   }
   if (readEventDate(entry.read_at, "UTC")?.kind !== "instant") throw new Error(`${where}: read_at must be an ISO time with its zone, such as 2026-12-30T18:00:00Z`);
+  const readAt = new Date(entry.read_at as string);
+  if (readAt > now) throw new Error(`${where}: read_at is in the future`);
   if (!Array.isArray(entry.events)) throw new Error(`${where}: events must be a list`);
   return {
     sourceUrl,
-    readAt: new Date(entry.read_at as string),
+    readAt,
     events: entry.events.map((value, index) => event(value, `${where}, ${eventName(value, index)}`)),
   };
 }
