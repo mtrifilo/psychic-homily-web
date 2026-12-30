@@ -397,9 +397,13 @@ func (s *NotificationFilterSuite) TestMatchAndNotify_SceneRowLeavesTheFilterEmai
 			userID := s.createTestUser()
 			s.seedSceneFollow(userID, "")
 			artistID := s.createTestArtist("Oneida " + tc.name)
-			_, err := s.svc.CreateFilter(userID, contracts.CreateFilterInput{
-				Name: "Oneida shows", ArtistIDs: []int64{int64(artistID)}, NotifyEmail: tc.email, NotifyInApp: true,
+			filter, err := s.svc.CreateFilter(userID, contracts.CreateFilterInput{
+				Name: "Oneida shows", ArtistIDs: []int64{int64(artistID)}, NotifyInApp: true,
 			})
+			s.Require().NoError(err)
+			// Set by an update, because CreateFilter stores a false as the column's
+			// default, which is true.
+			_, err = s.svc.UpdateFilter(userID, filter.ID, contracts.UpdateFilterInput{NotifyEmail: &tc.email})
 			s.Require().NoError(err)
 			venueID := s.createTestVenue("Valley Bar " + tc.name)
 			showID := s.createTestShow("Oneida at Valley Bar "+tc.name, []uint{artistID}, []uint{venueID})
