@@ -109,6 +109,7 @@ export function SettingsPanel() {
   const deleteDialogReopened = reopenAsked && !reopenClosed
 
   const dangerZoneRef = useRef<HTMLDivElement>(null)
+  const deleteButtonRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (!reopenAsked) return
     // Taking the record removes it, and React may run an effect twice.
@@ -403,6 +404,7 @@ export function SettingsPanel() {
         </CardHeader>
         <CardContent>
           <Button
+            ref={deleteButtonRef}
             variant="destructive"
             size="sm"
             onClick={() => setDeleteDialogOpen(true)}
@@ -417,6 +419,7 @@ export function SettingsPanel() {
         key={arrivals}
         open={deleteDialogOpen || deleteDialogReopened}
         returningAccount={deleteDialogReopened ? returningAccount : null}
+        returnFocusRef={deleteButtonRef}
         onOpenChange={handleDeleteDialogOpenChange}
       />
     </div>

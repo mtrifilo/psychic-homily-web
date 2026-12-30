@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import * as Sentry from '@sentry/nextjs'
 import { useRouter } from 'next/navigation'
 import {
@@ -50,6 +50,11 @@ interface DeleteAccountDialogProps {
    * sign-in, which may have been to another account.
    */
   returningAccount?: number | null
+  /**
+   * Gets the keyboard focus when the dialog closes. The dialog has no trigger
+   * of its own to give it back to, and would leave it on the page's body.
+   */
+  returnFocusRef?: RefObject<HTMLElement | null>
 }
 
 const SUCCESS_REDIRECT_MS = 3000
@@ -114,6 +119,7 @@ export function DeleteAccountDialog({
   open,
   onOpenChange,
   returningAccount = null,
+  returnFocusRef,
 }: DeleteAccountDialogProps) {
   const router = useRouter()
   const { user, forgetSession } = useAuthContext()
@@ -329,7 +335,10 @@ export function DeleteAccountDialog({
       {/* Focus falls to the box itself when a step replaces the button that
           had it, and the box is not a control, so it draws no ring. The first
           step can be taller than a small phone, so the box scrolls. */}
-      <DialogContent className="max-h-dvh overflow-y-auto focus:outline-none sm:max-w-md">
+      <DialogContent
+        className="max-h-dvh overflow-y-auto focus:outline-none sm:max-w-md"
+        onCloseAutoFocus={() => returnFocusRef?.current?.focus()}
+      >
         {step === 'warning' && (
           <>
             <DialogHeader>
