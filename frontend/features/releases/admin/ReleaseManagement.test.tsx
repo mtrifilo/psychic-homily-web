@@ -148,6 +148,25 @@ describe('ReleaseManagement', () => {
     expect(screen.getByText('2 releases')).toBeInTheDocument()
   })
 
+  it('lazy-loads a small archive thumbnail for each row', () => {
+    const stored =
+      'https://coverartarchive.org/release-group/14c330e3-3445-42af-a0c8-3a91fae3b788/front'
+    mockUseReleases.mockReturnValue({
+      data: {
+        releases: [makeListItem({ cover_art_url: stored })],
+        total: 1,
+        limit: 50,
+        offset: 0,
+      },
+      isLoading: false,
+      error: null,
+    })
+    const { container } = renderWithProviders(<ReleaseManagement />)
+    const img = container.querySelector('img')
+    expect(img).toHaveAttribute('src', `${stored}-250`)
+    expect(img).toHaveAttribute('loading', 'lazy')
+  })
+
   it('filters the list client-side by the debounced search input', async () => {
     const user = userEvent.setup()
     mockUseReleases.mockReturnValue({

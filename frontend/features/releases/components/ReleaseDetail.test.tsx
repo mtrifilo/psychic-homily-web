@@ -358,6 +358,21 @@ describe('ReleaseDetail', () => {
       expect(img).toHaveAttribute('src', 'https://example.com/in-rainbows.jpg')
     })
 
+    it('asks the archive for its large thumbnail, not the original', () => {
+      const stored =
+        'https://coverartarchive.org/release-group/14c330e3-3445-42af-a0c8-3a91fae3b788/front'
+      mockUseRelease.mockReturnValue({
+        data: makeRelease({ cover_art_url: stored }),
+        isLoading: false,
+        error: null,
+      })
+      render(<ReleaseDetail idOrSlug="in-rainbows" />)
+      expect(screen.getByAltText('In Rainbows cover art')).toHaveAttribute(
+        'src',
+        `${stored}-1200`
+      )
+    })
+
     it('renders the description', () => {
       render(<ReleaseDetail idOrSlug="in-rainbows" />)
       expect(screen.getByText('The seventh studio album.')).toBeInTheDocument()

@@ -36,6 +36,7 @@ import {
   toFilterSelectValue,
   fromFilterSelectValue,
 } from '@/lib/filterSelectValue'
+import { coverArtUrlForSize } from '@/lib/coverArtSize'
 import { useReleases, useRelease } from '../hooks/useReleases'
 import { useArtistSearch } from '@/features/artists'
 import {
@@ -1225,7 +1226,8 @@ export function ReleaseManagement() {
                 <div className="flex h-10 w-10 items-center justify-center rounded bg-muted flex-shrink-0 overflow-hidden">
                   {release.cover_art_url ? (
                     <img
-                      src={release.cover_art_url}
+                      loading="lazy"
+                      src={coverArtUrlForSize(release.cover_art_url, 40)}
                       alt=""
                       className="h-10 w-10 object-cover rounded"
                     />
