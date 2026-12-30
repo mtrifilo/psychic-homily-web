@@ -1840,7 +1840,9 @@ type SceneShowSummary struct {
 	// performers, the digest email's plain-text bill, chart-style meta lines):
 	// those want a name list and would gain nothing from the pairs. Both fields
 	// are built from the SAME resolved bill in the same order, so they cannot
-	// disagree.
+	// disagree. The one difference: a show with no artist and no title carries
+	// its text-only names here and an empty Artists, since they are all that
+	// names it.
 	ArtistNames []string `json:"artist_names,omitempty"`
 	// Artists is the same bill as ArtistNames, in the same order, carrying the
 	// slug each band needs to link to its own page — the linked-bill row grammar

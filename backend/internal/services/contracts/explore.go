@@ -29,8 +29,8 @@ type ExploreUpcomingShowItem struct {
 	// HeadlinerName is the name of the show's headliner artist
 	// (show_artists.set_type = 'headliner'). When the show has no
 	// headliner row, the first artist by position is used. Empty
-	// when the show has no artist, as a concert known by its title has
-	// not.
+	// when a show with a title has no artist; a show with neither carries
+	// its first text-only name.
 	HeadlinerName string `json:"headliner_name"`
 	// VenueName / VenueCity / VenueState carry the first associated
 	// venue. Most shows have exactly one; when there are multiple

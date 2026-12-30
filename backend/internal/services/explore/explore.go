@@ -13,6 +13,7 @@ package explore
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -149,6 +150,21 @@ func (s *ExploreService) GetUpcomingShows(limit, offset int, cities []contracts.
 	// Batch-fetch headliner artist per show. Prefer the row with
 	// set_type='headliner'; fall back to position ASC if none.
 	headlinerByShow := s.headlinerNameByShow(showIDs)
+
+	// A show with neither an artist nor a title is known by its text-only names.
+	var nameless []uint
+	for _, sh := range shows {
+		if headlinerByShow[sh.ID] == "" && strings.TrimSpace(sh.Title) == "" {
+			nameless = append(nameless, sh.ID)
+		}
+	}
+	textNames := make(map[uint][]string, len(nameless))
+	if err := shared.AddTextOnlyBills(s.db, textNames, nameless); err != nil {
+		return nil, fmt.Errorf("failed to get text-only bills: %w", err)
+	}
+	for id, names := range textNames {
+		headlinerByShow[id] = names[0]
+	}
 
 	for _, sh := range shows {
 		item := contracts.ExploreUpcomingShowItem{

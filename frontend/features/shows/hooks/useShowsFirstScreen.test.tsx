@@ -436,7 +436,7 @@ describe('home upcoming first-screen prefetch contract', () => {
     )
     expect(HOME_UPCOMING_FIRST_SCREEN_URL).toMatch(/\/shows\/upcoming\?limit=5&exclude_party_nights=true$/)
     expect(hashKey(HOME_UPCOMING_FIRST_SCREEN_KEY)).toBe(
-      '["shows","list",{"limit":5,"excludePartyNights":true}]',
+      '["shows","list",{"excludePartyNights":true,"limit":5}]',
     )
   })
 
