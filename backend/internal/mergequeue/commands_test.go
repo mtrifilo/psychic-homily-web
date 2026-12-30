@@ -41,7 +41,7 @@ func TestReady_RefusesWhatTheScriptWouldLeaveOut(t *testing.T) {
 				tc.change(p)
 			}
 		})
-		err := w.q.Ready(t.Context(), 11, tc.mark, cmp.Or(tc.head, fine.Head))
+		err := w.q.Ready(t.Context(), 11, tc.mark, cmp.Or(tc.head, fine.Head), false)
 		if err == nil || !strings.Contains(err.Error(), tc.why) {
 			t.Errorf("%s: %v, want %q", name, err, tc.why)
 		}
@@ -50,7 +50,7 @@ func TestReady_RefusesWhatTheScriptWouldLeaveOut(t *testing.T) {
 		}
 	}
 	w.edit(11, func(p *fakePR) { *p = fine; p.Checks = []Check{{"Lint", "pending", "QUEUED"}} })
-	if err := w.q.Ready(t.Context(), 11, Mark{}, fine.Head[:10]); err != nil {
+	if err := w.q.Ready(t.Context(), 11, Mark{}, fine.Head[:10], false); err != nil {
 		t.Errorf("checks that still run: %v", err)
 	}
 	if got := w.status(); !strings.Contains(got, "#11 waiting for checks: Lint, Build") {
@@ -65,7 +65,7 @@ func TestReady_NeedsTheReviewedHead(t *testing.T) {
 	head := w.pr(11).Head
 	w.hub(func(h *fakeHub) { h.Calls = nil })
 	for name, given := range map[string]string{"missing": "", "too short": head[:6], "too long": head + "0", "no sha": "HEAD~1", "a branch": "feature"} {
-		if err := w.q.Ready(t.Context(), 11, Mark{}, given); err == nil || !strings.Contains(err.Error(), "pass --head with the commit you reviewed, at least the first 7 characters") {
+		if err := w.q.Ready(t.Context(), 11, Mark{}, given, false); err == nil || !strings.Contains(err.Error(), "pass --head with the commit you reviewed, at least the first 7 characters") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -75,15 +75,78 @@ func TestReady_NeedsTheReviewedHead(t *testing.T) {
 		}
 	})
 	w.pull(11, "again.txt")
-	if err := w.q.Ready(t.Context(), 11, Mark{}, head); err == nil || !strings.Contains(err.Error(), "its head is "+w.pr(11).Head+", not "+head) {
+	if err := w.q.Ready(t.Context(), 11, Mark{}, head, false); err == nil || !strings.Contains(err.Error(), "its head is "+w.pr(11).Head+", not "+head) {
 		t.Errorf("a push since the review: %v", err)
 	}
 	if got := w.pr(11).History; len(got) != 0 {
 		t.Errorf("it was marked: %q", got)
 	}
-	if err := w.q.Ready(t.Context(), 11, Mark{}, strings.ToUpper(w.pr(11).Head[:7])); err != nil {
+	if err := w.q.Ready(t.Context(), 11, Mark{}, strings.ToUpper(w.pr(11).Head[:7]), false); err != nil {
 		t.Error(err)
 	}
+}
+
+func TestReady_NeedsTheOwnersYes(t *testing.T) {
+	w := newWorld(t)
+	w.pull(11, "f11.txt")
+	fine := w.pr(11)
+	ready := func(title, text string, approved bool) error {
+		w.hub(func(h *fakeHub) {
+			p := h.PRs[11]
+			*p = fine
+			p.Title, p.Body = cmp.Or(title, p.Title), p.Body+"\r\n\r\n"+text
+			delete(h.Statuses, p.Head)
+		})
+		return w.q.Ready(t.Context(), 11, Mark{}, fine.Head, approved)
+	}
+	for name, tc := range map[string]struct{ title, text, why string }{
+		"the first phrase":    {text: "Please do not merge this.", why: `its text says "do not merge"`},
+		"the second phrase":   {text: "This waits for the owner.", why: `its text says "waits for the owner"`},
+		"the third phrase":    {text: "It closes nothing until the switch is on.", why: `its text says "closes nothing until"`},
+		"mixed case":          {text: "DO Not mErge", why: `"do not merge"`},
+		"a line break":        {text: "It waits for\r\nthe owner.", why: `"waits for the owner"`},
+		"repeated spaces":     {text: "closes  nothing \t until", why: `"closes nothing until"`},
+		"emphasis":            {text: "Do **not** merge", why: `"do not merge"`},
+		"hyphens":             {title: "DO-NOT-MERGE: a trial", why: `its title says "do not merge"`},
+		"code":                {text: "Do `not` merge", why: `"do not merge"`},
+		"a fixed space":       {text: "Do\u00a0not merge", why: `"do not merge"`},
+		"a break in a quote":  {text: "> It waits for the\n> owner.", why: `"waits for the owner"`},
+		"the title":           {title: "Do not merge: a trial", why: `its title says "do not merge"`},
+		"the title, mid-line": {title: "A trial that Waits  For the Owner", why: `its title says "waits for the owner"`},
+	} {
+		err := ready(tc.title, tc.text, false)
+		if err == nil || !strings.Contains(err.Error(), tc.why) || !strings.Contains(err.Error(), "pass --owner-approved only after the owner has said yes to this PR, or remove the line if it is out of date") {
+			t.Errorf("%s: %v, want %q", name, err, tc.why)
+		}
+		if got := w.pr(11).History; len(got) != 0 {
+			t.Errorf("%s: it was marked: %q", name, got)
+		}
+		if err := ready(tc.title, tc.text, true); err != nil || len(w.pr(11).History) != 1 {
+			t.Errorf("%s, with the owner's yes: %v, marks %q", name, err, w.pr(11).History)
+		}
+	}
+	// The yes covers the words alone, not what else is wrong.
+	w.edit(11, func(p *fakePR) { *p = fine; p.Draft = true })
+	if err := w.q.Ready(t.Context(), 11, Mark{}, fine.Head, true); err == nil || !strings.Contains(err.Error(), "it is a draft") {
+		t.Errorf("a draft with the owner's yes: %v", err)
+	}
+	// Close to the phrases, but without one of them.
+	if err := ready("Merge the owner list", "Do merge this. It waits for the build, and nothing closes until then.", false); err != nil || len(w.pr(11).History) != 1 {
+		t.Errorf("a pull request without the phrases: %v", err)
+	}
+}
+
+// The run goes by the mark: words that arrive after it do not hold it up, and a
+// refused second mark must not sound as if they did.
+func TestRun_DoesNotLookForTheOwnersPhrases(t *testing.T) {
+	w := newWorld(t)
+	w.simple(11)
+	w.edit(11, func(p *fakePR) { p.Body += "\r\nDo not merge" })
+	if err := w.q.Ready(t.Context(), 11, Mark{Alone: true}, w.pr(11).Head, false); err == nil || !strings.Contains(err.Error(), "#11 is still marked from before and can merge unless you take that back with not-ready") {
+		t.Errorf("a second mark: %v", err)
+	}
+	w.pass()
+	w.wantMerged(11)
 }
 
 // A second mark would end a batch that is running with the first.

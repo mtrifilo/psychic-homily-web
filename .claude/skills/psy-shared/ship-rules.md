@@ -144,6 +144,7 @@ scripts/merge-queue.sh status                      # what goes next, what waits 
 ```
 
 - **The mark belongs to that commit.** A push takes it away: review the new head, then mark it again. Mark a PR only when every condition above holds, since nobody looks at it after that.
+- `ready` refuses a PR whose title or text says "do not merge", "waits for the owner" or "closes nothing until". Pass `--owner-approved` only after the owner has said yes to that PR.
 - The job sees by itself that a PR is stacked on another and which migration is older. Name anything else that must go in first with `--after`. `--alone` gives a PR a batch of its own. If `status` says that a PR shares commits with a later one and the later one is built on it, mark it with `--before <later>`.
 - **Whoever marks a PR stays responsible for it.** Look at `status` until it has merged, then do everything under "After the merge". The job tells no session before it merges.
 - **If a batch fails,** the job finds the PR at fault, merges the rest, takes that PR's mark away and writes the reason on it. Fix it and mark it again. A PR counts as at fault once it failed alone in two runs. If a second one does so before anything merged, the checks themselves may be broken: that one keeps its mark, is put aside and gets another try; `status` shows it.
