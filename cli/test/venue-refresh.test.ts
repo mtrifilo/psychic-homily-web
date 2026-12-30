@@ -691,14 +691,46 @@ describe("ph venue refresh --listings", () => {
     expect(prepared.report).toContain(`prepared list, read 2026-12-26T17:30:00.000Z from \`${PAGE}\``);
   });
 
-  test("an event with only a title matches a stored show, and is a question when it is new", async () => {
-    unread(null);
+  test("an event with only a title gives what a scripted reader of that title gives", async () => {
     server.show(100, at(10), [server.act(1, "Headliner")], { music_at: at(10) });
-    server.act(2, "Moon");
-    const { batch, report } = await run({ "7": list([{ date: "2027-01-10", title: "Headliner", acts: [] }, { date: "2027-01-11", title: "Moon", acts: [] }]) });
+    for (const [id, name] of [[2, "Moon"], [3, "Micky Dolenz"], [4, "Stored Opener"], [5, "Owls"]] as const) server.act(id, name);
+    const titles = [
+      "Headliner with Stored Opener",
+      "Moon",
+      "MICKY DOLENZ \u2013 60 Years Of The Monkees",
+      "Owls with Stored Opener and special guest Brand New",
+      "Moon Dance Party",
+      "Owls & Friends Fest",
+      "Unknown Name",
+    ];
+    titles.forEach((title, i) => server.list(title, at(10 + i)));
+    const scripted = await refresh();
+    unread(null);
+    const prepared = await run({ "7": list(titles.map((title, i) => ({ date: `2027-01-${10 + i}`, title, acts: [], musicAt: "8:00 PM" }))) });
+    expect(prepared.batch).toEqual(scripted.batch);
+    expect(prepared.changes).toEqual(scripted.changes);
+    expect(prepared.batch.map((show: { artists: unknown }) => show.artists)).toEqual([
+      [{ name: "Moon", id: 2 }],
+      [{ name: "Micky Dolenz", id: 3 }],
+      [{ name: "Owls", id: 5 }, { name: "Stored Opener", id: 4 }, { name: "Brand New", new: true, set_type: "special_guest" }],
+    ]);
+    expect(prepared.changes.shows[0].add_artists).toEqual([{ name: "Stored Opener", id: 4 }]);
+    // The keys differ, since only the feed has ids; the questions and their reasons do not.
+    const questions = (report: string) => report.split("## New shows")[0].split("## Needs a decision")[1].replace(/key: `.*`/g, "key");
+    expect(questions(prepared.report)).toBe(questions(scripted.report));
+    expect(questions(prepared.report)).toStartWith(" (3)");
+  });
+
+  test("a title that names nobody stays a question", async () => {
+    unread();
+    const { batch, report } = await run({ "7": list([{ date: "2027-01-10", title: "Special Guests", acts: [] }]) });
     expect(batch).toEqual([]);
-    expect(report).toContain("- 1 already stored");
-    expect(report).toContain("2027-01-11 Moon\n  - key: `2027-01-11 moon`\n  - the feed names no act");
+    expect(report).toContain("2027-01-10 Special Guests\n  - key: `2027-01-10 special guests`\n  - the feed names no act");
+  });
+
+  test("acts the list gives are kept as given, title and all", () => {
+    const events = [{ date: "2027-01-10", title: "Moon with Owls", acts: [{ name: "Moon with Owls" }] }, { date: "2027-01-11", title: "Moon", acts: [{ name: "Moon" }] }];
+    expect(preparedList(new Map([[7, list(events)]]), 7, PAGE, new Date(READ_AT)).events).toEqual(events);
   });
 
   test("a doors time alone is never taken for the start", async () => {

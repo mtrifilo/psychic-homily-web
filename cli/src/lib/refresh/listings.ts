@@ -12,9 +12,11 @@
  *
  * Venues are keyed by id, and events have the FeedEvent shape. Nothing a
  * reader would have cleaned or refused has been checked yet, so everything is
- * checked here, and a value that does not read is refused, never dropped.
+ * checked here, and a value that does not read is refused, never dropped. An
+ * event with no acts gets them from its title, as readEvent says.
  */
-import { cleanHtmlText, decodeEntities, httpUrl, twelveHourClock } from "../feeds/fields";
+import { cleanHtmlText, decodeEntities, httpUrl, titleBeyondAct, twelveHourClock } from "../feeds/fields";
+import { titleActs } from "../feeds/lineup";
 import type { FeedAct, FeedEvent } from "../feeds/types";
 import { MAX_SHOW_PRICE, MIN_SHOW_PRICE } from "../schemas";
 import { parseClockTime, readEventDate } from "../showTimes";
@@ -114,10 +116,20 @@ function eventName(value: unknown, index: number): string {
   return `event ${index + 1}${stated ? ` (${stated})` : ""}`;
 }
 
-function event(value: unknown, where: string): FeedEvent {
+/**
+ * One checked event. When the page gives only a title, that title is the bill,
+ * read as the tribe-events-rest reader reads one: split by the shared rule, and
+ * kept as the title only when it says more than the first act. A title that
+ * names nobody leaves the event without acts. Acts the list gives stay as given.
+ */
+function readEvent(value: unknown, where: string): FeedEvent {
   const checked = read<FeedEvent>(value, EVENT_FIELDS, ["date", "acts"], where);
   if (checked.title === undefined && checked.acts.length === 0) throw new Error(`${where} has neither a title nor acts`);
-  return checked;
+  if (checked.title === undefined || checked.acts.length > 0) return checked;
+  const { title, ...rest } = checked;
+  const acts = titleActs(title);
+  const beyond = titleBeyondAct(title, acts[0]?.name);
+  return { ...rest, acts, ...(beyond ? { title: beyond } : {}) };
 }
 
 /** Parse a listings file into each venue's entry, by venue id. preparedList checks an entry, so a bad one stops its own venue only. */
@@ -159,6 +171,6 @@ export function preparedList(venues: Map<number, unknown>, venueId: number, regi
   return {
     sourceUrl,
     readAt,
-    events: entry.events.map((value, index) => event(value, `${where}, ${eventName(value, index)}`)),
+    events: entry.events.map((value, index) => readEvent(value, `${where}, ${eventName(value, index)}`)),
   };
 }
