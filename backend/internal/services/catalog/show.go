@@ -1718,8 +1718,9 @@ func (s *ShowService) GetShowCities(
 	return results, nil
 }
 
-// SearchShows returns up to 20 shows whose title or any bill artist name matches
-// the query (case-insensitive ILIKE substring), ordered by event_date DESC.
+// SearchShows returns up to 20 approved shows whose title or any bill artist name
+// matches the query (case-insensitive ILIKE substring), ordered by event_date
+// DESC.
 //
 // Match target: shows.title OR any artists.name on the bill (joined through
 // show_artists). User explicitly chose this permissive shape for PSY-372: users
@@ -1738,8 +1739,8 @@ func (s *ShowService) GetShowCities(
 //
 // Empty query returns []*ShowSearchResult{}, not all shows.
 //
-// Mirrors SearchFestivals/SearchReleases: no status filter (those don't
-// constrain to approved either), simple LIMIT 20, no relevance ranking.
+// The results are a shared listing, so they do not vary by who asks, admins and
+// submitters included (see shared/show_visibility.go). No relevance ranking.
 func (s *ShowService) SearchShows(query string) ([]*contracts.ShowSearchResult, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -1754,6 +1755,8 @@ func (s *ShowService) SearchShows(query string) ([]*contracts.ShowSearchResult, 
 	}
 
 	pattern := shared.LikePattern(query)
+	visible, visibleArgs := shared.VisibleShowPredicateSQL("shows", contracts.ShowViewer{})
+	args := append([]interface{}{pattern, pattern}, visibleArgs...)
 
 	// Single query: select shows whose title matches OR any artist on the
 	// bill matches, then resolve headliner/venue via correlated subqueries.
@@ -1800,9 +1803,9 @@ func (s *ShowService) SearchShows(query string) ([]*contracts.ShowSearchResult, 
 		FROM shows
 		LEFT JOIN show_artists sa_match ON sa_match.show_id = shows.id
 		LEFT JOIN artists a_match ON a_match.id = sa_match.artist_id
-		WHERE shows.title ILIKE ?
-		   OR a_match.name ILIKE ?
-	`, pattern, pattern).Rows()
+		WHERE (shows.title ILIKE ? OR a_match.name ILIKE ?)
+		  AND `+visible+`
+	`, args...).Rows()
 
 	if err != nil {
 		return nil, fmt.Errorf("failed to search shows: %w", err)

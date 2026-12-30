@@ -127,11 +127,14 @@ bun run src/entry.ts festival uncancel viva-phx-2026 --status confirmed --confir
 # Compare registered venues' calendars with their stored shows; writes files to review, never to the site
 bun run src/entry.ts venue refresh 34 131 --out /tmp/refresh
 
+# The same for a venue whose calendar no script reads, from a file with its events
+bun run src/entry.ts venue refresh 34 --listings /tmp/listings/34.json --out /tmp/refresh
+
 # Add acts and correct or fill times from a reviewed file (dry run without --confirm)
 bun run src/entry.ts venue apply /tmp/refresh/34.changes.json --confirm
 ```
 
-The whole flow, with the decisions file, is in `.claude/skills/ingest/references/catalog-refresh.md`.
+The whole flow, with the decisions and listings files, is in `.claude/skills/ingest/references/catalog-refresh.md`.
 
 ### Verbose debugging
 

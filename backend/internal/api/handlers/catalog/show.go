@@ -817,8 +817,9 @@ func (h *ShowHandler) GetShowHandler(ctx context.Context, req *GetShowRequest) (
 }
 
 // SearchShowsHandler handles GET /shows/search?q=query.
-// Returns up to 20 shows whose title or any bill artist name matches the
-// query (case-insensitive), ordered by event_date DESC.
+// Returns up to 20 approved shows whose title or any bill artist name matches
+// the query (case-insensitive), ordered by event_date DESC. The results are the
+// same for every caller.
 //
 // Empty / whitespace-only queries short-circuit to []. The service has the
 // same guard for safety; this avoids the round-trip and follows the

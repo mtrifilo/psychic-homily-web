@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { Disc3 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { EntityCardTitle, ReleaseSaveButton } from '@/components/shared'
+import { coverArtUrlForSize } from '@/lib/coverArtSize'
 import type { BatchedSaveData } from '@/components/shared/batchedSaveData'
 import { getReleaseTypeLabel } from '../types'
 import type { ReleaseListItem } from '../types'
@@ -79,7 +80,8 @@ export function ReleaseCard({
       <article className="flex items-center gap-3 px-3 py-1.5 hover:bg-muted/50 rounded-md transition-colors">
         {release.cover_art_url ? (
           <img
-            src={release.cover_art_url}
+            loading="lazy"
+            src={coverArtUrlForSize(release.cover_art_url, 24)}
             alt={`${release.title} cover art`}
             className="h-6 w-6 rounded object-cover shrink-0"
           />
@@ -121,7 +123,8 @@ export function ReleaseCard({
           <div className="shrink-0 rounded-md bg-muted/50 flex items-center justify-center overflow-hidden h-24 w-24">
             {release.cover_art_url ? (
               <img
-                src={release.cover_art_url}
+                loading="lazy"
+                src={coverArtUrlForSize(release.cover_art_url, 96)}
                 alt={`${release.title} cover art`}
                 className="h-full w-full object-cover"
               />
@@ -190,7 +193,8 @@ export function ReleaseCard({
         <div className="shrink-0 rounded-md bg-muted/50 flex items-center justify-center overflow-hidden h-16 w-16">
           {release.cover_art_url ? (
             <img
-              src={release.cover_art_url}
+              loading="lazy"
+              src={coverArtUrlForSize(release.cover_art_url, 64)}
               alt={`${release.title} cover art`}
               className="h-full w-full object-cover"
             />

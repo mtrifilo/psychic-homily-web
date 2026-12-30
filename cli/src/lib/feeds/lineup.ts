@@ -11,6 +11,7 @@
  * its own adapter rule.
  */
 import { cleanText, sameName } from "./fields";
+import type { FeedAct } from "./types";
 
 /** Where an act sits in the billing string. */
 export type BillRole = "lead" | "support" | "special_guest";
@@ -69,6 +70,17 @@ export function splitBill(text: string): BillPart[] {
     });
   }
   return dedupeParts(parts);
+}
+
+/**
+ * The bill of an event whose source gives nothing but a title: the text before
+ * its subtitle, split by the rule above. No slot is stated except a printed
+ * "special guest". Empty when the title names nobody.
+ */
+export function titleActs(title: string): FeedAct[] {
+  return splitBill(textBeforeSubtitle(title)).map((part) =>
+    part.role === "special_guest" ? { name: part.name, setType: "special_guest" } : { name: part.name },
+  );
 }
 
 /** Keep the first of any acts whose names are the same. */
