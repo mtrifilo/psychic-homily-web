@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { CollectionList } from './CollectionList'
 import type { Collection } from '../types'
@@ -632,6 +632,17 @@ describe('CollectionList', () => {
       await waitFor(() =>
         expect(mockReplace).toHaveBeenLastCalledWith('/collections?search=doom')
       )
+    })
+
+    it('writes one history entry when the same tab is reported twice', () => {
+      publicPage(124)
+      render(<CollectionList />)
+      const tab = screen.getByTestId('tab-popular')
+      act(() => {
+        fireEvent.click(tab)
+        fireEvent.click(tab)
+      })
+      expect(mockPush).toHaveBeenCalledExactlyOnceWith('/collections?tab=popular')
     })
 
     it('keeps a search typed just before a tab is clicked', async () => {

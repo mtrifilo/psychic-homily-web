@@ -77,7 +77,10 @@ export function CollectionList() {
       else params.delete(name)
     }
     const qs = params.toString()
-    window.history[method](null, '', qs ? `/collections?${qs}` : '/collections')
+    const search = qs ? `?${qs}` : ''
+    // A tab reports one click twice, on press and on focus: one history entry.
+    if (search === window.location.search) return
+    window.history[method](null, '', `/collections${search}`)
   }
 
   const handleTabChange = (next: string) => {
