@@ -160,7 +160,7 @@ export default function StationDetail({ stationSlug }: StationDetailProps) {
 
             {/* Actions. All three in a row end 384px from the page's left
                 edge, so on a narrower phone they wrap. */}
-            <div className="flex items-center gap-2 shrink-0 max-[383px]:flex-wrap max-[383px]:shrink">
+            <div className="flex items-center gap-2 shrink-0 max-[384px]:flex-wrap max-[384px]:shrink">
               {station.slug === 'wfmu' ? (
                 <Button
                   size="sm"
