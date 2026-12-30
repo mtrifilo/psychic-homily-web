@@ -16,6 +16,7 @@ import { runBatch } from "./commands/batch";
 import { runBandcampCheck, type CheckOptions } from "./commands/bandcamp";
 import { SHOW_EVENT_DATE_BOUND_MONTHS } from "./lib/dateBound";
 import { runStatus } from "./commands/status";
+import { runFestivalCancel, runFestivalUncancel } from "./commands/festival-cancel";
 import { runFestivalLinkArtists, runFestivalUnlinkArtist } from "./commands/festival";
 import {
   runShowAddArtist,
@@ -33,6 +34,8 @@ import {
   MAX_FETCH_CONFIG_BYTES,
 } from "./commands/sources";
 import { runSourcesRun, type RunOptions } from "./commands/sources-run";
+import { runVenueRefresh } from "./commands/venue-refresh";
+import { runVenueApply } from "./commands/venue-apply";
 import {
   runRadioArtistCandidates,
   runRadioLabelCandidates,
@@ -299,7 +302,7 @@ sourcesCmd
 
 const festivalCmd = program
   .command("festival")
-  .description("Manage festival artist links");
+  .description("Manage festival lineups and cancellations");
 
 festivalCmd
   .command("link-artists <festival> [json]")
@@ -320,6 +323,30 @@ festivalCmd
   .action(async (festival: string, artist: string, opts: { day?: string; confirm?: boolean }) => {
     const env = await resolveEnvOrExit(program.opts().env);
     await runFestivalUnlinkArtist(festival, artist, env, !!opts.confirm, opts.day);
+  });
+
+festivalCmd
+  .command("cancel <festival>")
+  .description("Mark an act (--act), a day (--day) or the whole edition as cancelled")
+  .requiredOption("--source <url>", "The page that says so (http or https)")
+  .option("--act <name>", "The act, by its name in the lineup or its artist ID: every day it is listed on, or one with --day")
+  .option("--day <date>", "The day (YYYY-MM-DD)")
+  .option("--confirm", "Execute changes (default is dry-run)")
+  .action(async (festival: string, opts: { source: string; act?: string; day?: string; confirm?: boolean }) => {
+    const env = await resolveEnvOrExit(program.opts().env);
+    await runFestivalCancel(festival, opts.source, { act: opts.act, day: opts.day }, env, !!opts.confirm);
+  });
+
+festivalCmd
+  .command("uncancel <festival>")
+  .description("Remove the cancelled mark of an act (--act), a day (--day) or the whole edition (--status)")
+  .option("--act <name>", "The act, by its name in the lineup or its artist ID: every day it is listed on, or one with --day")
+  .option("--day <date>", "The day (YYYY-MM-DD)")
+  .option("--status <status>", "The edition's new status: announced, confirmed or completed")
+  .option("--confirm", "Execute changes (default is dry-run)")
+  .action(async (festival: string, opts: { act?: string; day?: string; status?: string; confirm?: boolean }) => {
+    const env = await resolveEnvOrExit(program.opts().env);
+    await runFestivalUncancel(festival, { act: opts.act, day: opts.day, status: opts.status }, env, !!opts.confirm);
   });
 
 // ─── ph show ─────────────────────────────────────────────────────────────────
@@ -358,6 +385,34 @@ showCmd
   .action(async (showId: string, state: string, opts: { confirm?: boolean }) => {
     const env = await resolveEnvOrExit(program.opts().env);
     await runShowTicketLink(showId, state, env, !!opts.confirm);
+  });
+
+// ─── ph venue ────────────────────────────────────────────────────────────────
+
+const venueCmd = program
+  .command("venue")
+  .description("Bring a registered venue's stored shows up to date with its calendar");
+
+venueCmd
+  .command("refresh <venue-id...>")
+  .description(
+    "Compare venues' calendars with their stored shows and write files to review: a batch file of new shows, " +
+      "a changes file for stored shows, and a report. Writes nothing to the site",
+  )
+  .requiredOption("--out <dir>", "Folder for the files; a venue's older files there are replaced")
+  .option("--decisions <file>", "JSON file with your answers to the questions in an earlier report")
+  .action(async (venueIds: string[], opts: { out: string; decisions?: string }) => {
+    const env = await resolveEnvOrExit(program.opts().env);
+    await runVenueRefresh(venueIds, env, opts);
+  });
+
+venueCmd
+  .command("apply <changes-file>")
+  .description("Add acts and correct or fill times on stored shows, from a reviewed changes file")
+  .option("--confirm", "Execute changes (default is dry-run)")
+  .action(async (file: string, opts: { confirm?: boolean }) => {
+    const env = await resolveEnvOrExit(program.opts().env);
+    await runVenueApply(file, env, !!opts.confirm);
   });
 
 // ─── ph radio ────────────────────────────────────────────────────────────────

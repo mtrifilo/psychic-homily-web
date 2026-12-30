@@ -96,6 +96,43 @@ bun run src/entry.ts festival unlink-artist viva-phx-2026 "Two Day Act" --day 20
 bun run src/entry.ts festival unlink-artist viva-phx-2026 "Jane Doe" --confirm
 ```
 
+`--replace` keeps the cancelled mark of an act that the new lineup lists for the same day; a mark with no known day goes to every day the act is listed on, unless the input marks some of those days itself (the preview then prints the mark it replaces). When a marked act has no such entry, nothing changes and the run is an error: list the act, or remove its mark first with `festival uncancel`. `unlink-artist` removes the act's mark with it, and prints the source.
+
+### Festival cancellations
+
+An act, a day and a whole edition are marked apart. Every mark needs `--source`, the full `http` or `https` URL of the page that says so. Never infer a cancellation, for example from an act missing from a later poster.
+
+```bash
+# An act: every day it is listed on, or one with --day. The name is the one the
+# lineup shows, or the artist ID; a near match is refused
+bun run src/entry.ts festival cancel viva-phx-2026 --act "Devo" --source https://example.com/news --confirm
+
+# A whole day, whether or not any act is dated to it
+bun run src/entry.ts festival cancel viva-phx-2026 --day 2026-04-12 --source https://example.com/news --confirm
+
+# The whole edition
+bun run src/entry.ts festival cancel viva-phx-2026 --source https://example.com/news --confirm
+
+# Remove a mark. An edition needs the status it goes back to
+bun run src/entry.ts festival uncancel viva-phx-2026 --act "Devo" --confirm
+bun run src/entry.ts festival uncancel viva-phx-2026 --day 2026-04-12 --confirm
+bun run src/entry.ts festival uncancel viva-phx-2026 --status confirmed --confirm
+```
+
+`cancel` on something already marked replaces its source.
+
+### Venue calendar refresh
+
+```bash
+# Compare registered venues' calendars with their stored shows; writes files to review, never to the site
+bun run src/entry.ts venue refresh 34 131 --out /tmp/refresh
+
+# Add acts and correct or fill times from a reviewed file (dry run without --confirm)
+bun run src/entry.ts venue apply /tmp/refresh/34.changes.json --confirm
+```
+
+The whole flow, with the decisions file, is in `.claude/skills/ingest/references/catalog-refresh.md`.
+
 ### Verbose debugging
 
 ```bash
@@ -169,7 +206,7 @@ instead. Failures are logged and never fail an ingest run — the data is alread
 saved either way. Batches over 100 entities are chunked into separate requests.
 
 Not covered yet: mutations whose response carries no slug (label roster links,
-festival lineup links, entity tagging) queue nothing, so those pages keep their
+festival lineup links and cancelled days, entity tagging) queue nothing, so those pages keep their
 previous staleness behaviour.
 
 ## Entity Schemas
@@ -195,6 +232,7 @@ A dry run refuses these for artists, venues and shows, as the API would: text ov
 - `event_date` accepts `YYYY-MM-DD`, anchored at 20:00 in the venue's timezone unless `music_at` states a time, which anchors it instead
 - `doors_at` / `music_at` are the venue-LOCAL wall clock the source printed (`"7:30PM"`, `"19:00"`), not instants. They are stored only when the source states a readable music time, only when a timezone is known for the venue, and never as a pair whose music time precedes its doors. The dry run names every stated time it is not storing
 - Artists and venues are resolved by name search — existing entities use their ID, new ones are created automatically
+- **Settled acts**: an artist entry may carry `id` (the stored artist, whose name must match) or `"new": true` (no similar name is this act). Either one turns off the closest-name match for that act.
 
 ### Release
 ```json
@@ -218,12 +256,21 @@ A release or artist that names one is imported without the label and without its
 ```json
 {"name": "Required", "series_slug": "required-slug", "edition_year": 2026, "start_date": "2026-06-01", "end_date": "2026-06-03", "city": "Optional", "state": "Optional", "lineup_order": "source", "artists": [{"name": "Artist", "billing_tier": "headliner"}, {"name": "Second Act"}]}
 ```
+A festival is taken for a stored one only when `series_slug` and `edition_year` are both the same, or when both dates are the same and one name is whole inside the other ("Riot Fest", "Riot Fest Chicago 2026"). Anything else is a new edition, however close the name. `ph search festival` prints the stored series slug and year. The preview says which edition was matched, why, and what the input says differently.
 - `billing_tier`: `headliner`, `not_stated`, `dj`, `host`. Omit it (the API stores `not_stated`) unless the source states the level: `headliner` only for the official poster's top line, the separate top line on the festival's own lineup page, or the festival or press saying "headlined by" / "headlining"; `dj` / `host` only when the source names the act as one. Never read a level off type size.
 - `lineup_order`: `source` when `artists` is listed in the poster's or the festival lineup page's order (each act without an explicit `position` then takes its index in the array), `set_time` when the source publishes set times but no billing order and `artists` is listed day by day, earliest to latest within each day (a set after midnight, before 06:00, keeps the day the schedule lists it under and goes last in it; positions as for `source`), `unknown` (the default) when no order is known, in which case list the artists A to Z. It applies only when the CLI creates the festival; on an existing festival with a stored `source` or `set_time` order, a new act without a `position` goes after the current last act, except that in a `set_time` lineup an act with a `set_time` goes among the acts of its `day_date` by that time and the later acts move down.
 
-- `artists[].text_only`: `true` for a non-music person on the lineup (a comedian, a speaker). The name is listed as text: no artist is looked up, created or linked. Do not also submit them as an `artist`. A text-only act does not replace a linked artist of the same name, so both would be listed: remove the linked one first with `festival unlink-artist`.
+- `artists[].text_only`: `true` for a non-music person on the lineup (a comedian, a speaker), and for a superjam, a talk or a film. The name is listed as text: no artist is looked up, created or linked. Do not also submit them as an `artist`. A text-only act does not replace a linked artist of the same name, so both would be listed: remove the linked one first with `festival unlink-artist`.
 - `artists[].act_kind`: what the source calls a `text_only` act, in its own words (for example `"Comedy"`). Omit it when the source states none.
-- `artists[].day_date`: the day the act played (`YYYY-MM-DD`). List an act once per day it played, each with its own `day_date`; omit it when the day is not known. The API refuses a second entry for the same day. It also refuses a dated entry when the act is already listed with no day, and the CLI reports that as an error: set the day on the existing entry in the admin lineup editor, or remove it with `festival unlink-artist`, then link the days.
+- `artists[].day_date`: the day the act played (`YYYY-MM-DD`). List an act once per day it played, each with its own `day_date`; omit it when the day is not known. A day outside the festival's dates (a pre-party) is allowed: `submit festival`, `batch` and `festival link-artists` warn about it, compared with the stored dates when the festival exists, and the exit code stays the same. The API refuses a second entry for the same day. It also refuses a dated entry when the act is already listed with no day, and the CLI reports that as an error: set the day on the existing entry in the admin lineup editor, or remove it with `festival unlink-artist`, then link the days. An act marked cancelled loses its mark with the removed entry: give the new entries its `cancelled_source_url`.
+- `status`: `announced` (the default), `confirmed`, `cancelled` or `completed`. It applies when the CLI creates the festival; on an existing one only `cancelled` does.
+- `cancelled_source_url`: the page that says the edition was cancelled. Required with `"status": "cancelled"`, refused with any other status.
+- `cancelled_days`: `[{"day_date": "2026-06-02", "source_url": "https://..."}]`, the days cancelled as a whole. When every day was cancelled, cancel the edition instead.
+- `artists[].cancelled_source_url`: the page that says this act was cancelled. The act stays in the lineup, marked. Do not mark the acts of a cancelled day or edition one by one.
+
+Every source is a full `http` or `https` URL. On an existing festival, marks it does not have are added; a stored mark keeps its source, and leaving a mark out never removes one. Use `festival cancel` and `festival uncancel` to change or remove a mark. The run is an error, with nothing written for the festival, when a marked act's name does not match its artist exactly, or when no artist has that name (a dry run only notes the second, because the same batch may create the artist). When the closest artist is someone else, create the act's artist first with `submit artist --force`.
+
+A festival with marks is also refused when it matches a stored one only by name and dates. The error prints the stored `series_slug` and `edition_year`: use them if it is the same festival. If not, create this one in the admin form.
 
 ## Tags
 
@@ -322,7 +369,7 @@ bun run eval:view    # browse results in the promptfoo UI
 ```
 
 - **Source of truth:** `eval/extraction-prompt.md` (the extraction prompt, shared
-  with `.claude/skills/ingest/SKILL.md`) + `eval/batch-schema.json` (output schema).
+  with `.claude/skills/ingest/references/screenshot-batch.md`) + `eval/batch-schema.json` (output schema).
 - **Scoring:** per-entity accuracy — artists found/missed/hallucinated, venue
   correctness, festival fields, billing-tier agreement, show recall, show price
   and bill-role agreement (both compared INCLUDING absence), overall (in
@@ -353,7 +400,8 @@ cli/
 │   │   ├── submit-release.ts # ph submit release
 │   │   ├── submit-label.ts   # ph submit label
 │   │   ├── submit-festival.ts # ph submit festival
-│   │   └── festival.ts       # ph festival link-artists / unlink-artist
+│   │   ├── festival.ts       # ph festival link-artists / unlink-artist
+│   │   └── festival-cancel.ts # ph festival cancel / uncancel
 │   └── lib/
 │       ├── api.ts            # API client (fetch + auth)
 │       ├── config.ts         # Config file management

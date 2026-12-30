@@ -16,6 +16,7 @@ import (
 	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	communitym "psychic-homily-backend/internal/models/community"
+	engagementm "psychic-homily-backend/internal/models/engagement"
 	notificationm "psychic-homily-backend/internal/models/notification"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/testutil"
@@ -1259,7 +1260,7 @@ func (s *NotificationFilterSuite) TestGetUserNotifications_EnrichesRequestFulfil
 		Title:       "Add Local Band XYZ",
 		EntityType:  "artist",
 		Status:      communitym.RequestStatusPendingFulfillment,
-		RequesterID: userID,
+		RequesterID: &userID,
 	}
 	s.Require().NoError(s.db.Create(&req).Error)
 
@@ -1469,4 +1470,30 @@ func (m *mockEmailService) SendSceneDigestEmail(_ string, _ []contracts.SceneDig
 
 func (m *mockEmailService) SendCollectionDigestEmail(_ string, _ []contracts.CollectionDigestGroup, _ string) error {
 	return nil
+}
+
+// A comment notification names the commenter by the comment's own byline, so a
+// purged commenter is "[deleted]" and unlinked.
+func (s *NotificationFilterSuite) TestGetUserNotifications_PurgedCommenter() {
+	readerID := s.createTestUser()
+	commenterID := s.createTestUser()
+	artist := catalogm.Artist{Name: "Purged Commenter Band"}
+	s.Require().NoError(s.db.Create(&artist).Error)
+	comment := engagementm.Comment{
+		EntityType: engagementm.CommentEntityArtist, EntityID: artist.ID, Kind: engagementm.CommentKindComment,
+		UserID: &commenterID, Body: "hello", BodyHTML: "<p>hello</p>", Visibility: engagementm.CommentVisibilityVisible,
+	}
+	s.Require().NoError(s.db.Create(&comment).Error)
+	s.Require().NoError(s.db.Create(&notificationm.NotificationLog{
+		UserID: readerID, EntityType: "comment_reply", EntityID: comment.ID,
+		Channel: notificationm.NotificationChannelInApp, SentAt: time.Now().UTC(),
+	}).Error)
+	s.Require().NoError(s.db.Exec(`DELETE FROM users WHERE id = ?`, commenterID).Error)
+
+	entries, err := s.svc.GetUserNotifications(inboxViewer(readerID), 10, 0)
+	s.Require().NoError(err)
+	s.Require().Len(entries, 1)
+	s.Equal("[deleted]", entries[0].CommenterName)
+	s.Empty(entries[0].CommenterUsername)
+	s.Equal("hello", entries[0].CommentExcerpt)
 }

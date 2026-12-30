@@ -23,8 +23,7 @@ func withdrawRequest(id string) *WithdrawEntityRequestRequest {
 func withdrawnRequest(id uint) *communitym.EntityRequest {
 	r := pendingRequest(id, "artist")
 	r.DecisionState = communitym.EntityRequestStateWithdrawn
-	requester := r.RequesterID
-	r.DecidedBy = &requester
+	r.DecidedBy = r.RequesterID
 	return r
 }
 

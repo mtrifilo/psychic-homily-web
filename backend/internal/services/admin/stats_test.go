@@ -186,7 +186,7 @@ func (suite *AdminStatsServiceIntegrationTestSuite) TestGetDashboardStats_Pendin
 	edit := &adminm.PendingEntityEdit{
 		EntityType:   adminm.PendingEditEntityVenue,
 		EntityID:     venue.ID,
-		SubmittedBy:  user.ID,
+		SubmittedBy:  &user.ID,
 		FieldChanges: &changesJSON,
 		Summary:      "test",
 		Status:       adminm.PendingEditStatusPending,
@@ -311,6 +311,24 @@ func (suite *AdminStatsServiceIntegrationTestSuite) TestGetRecentActivity_BasicE
 	suite.Contains(event.Description, "approved")
 	suite.Equal("show", event.EntityType)
 	suite.NotEmpty(event.ActorName)
+}
+
+func (suite *AdminStatsServiceIntegrationTestSuite) TestGetRecentActivity_ShowVisibilityChanges() {
+	user := suite.createUser("admin@test.com")
+	suite.createAuditLogWithTime(user.ID, "unpublish_show", "show", 1, time.Now().Add(-3*time.Hour))
+	suite.createAuditLogWithTime(user.ID, "make_show_private", "show", 2, time.Now().Add(-2*time.Hour))
+	suite.createAuditLogWithTime(user.ID, "publish_show", "show", 3, time.Now().Add(-1*time.Hour))
+
+	feed, err := suite.service.GetRecentActivity()
+	suite.Require().NoError(err)
+	suite.Require().Len(feed.Events, 3)
+
+	suite.Equal("show_published", feed.Events[0].EventType)
+	suite.Equal("Show #3 was published", feed.Events[0].Description)
+	suite.Equal("show_made_private", feed.Events[1].EventType)
+	suite.Equal("Show #2 was made private", feed.Events[1].Description)
+	suite.Equal("show_unpublished", feed.Events[2].EventType)
+	suite.Equal("Show #1 was unpublished", feed.Events[2].Description)
 }
 
 func (suite *AdminStatsServiceIntegrationTestSuite) TestGetRecentActivity_WithSlugResolution() {
@@ -529,7 +547,7 @@ func (suite *AdminStatsServiceIntegrationTestSuite) TestGetDashboardStats_FullSc
 	edit := &adminm.PendingEntityEdit{
 		EntityType:   adminm.PendingEditEntityVenue,
 		EntityID:     venue.ID,
-		SubmittedBy:  user.ID,
+		SubmittedBy:  &user.ID,
 		FieldChanges: &changesJSON,
 		Summary:      "test",
 		Status:       adminm.PendingEditStatusPending,

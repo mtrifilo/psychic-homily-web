@@ -5003,6 +5003,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/festivals/{festival_id}/cancelled-days/{day_date}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put festivals by festival ID cancelled days by day date */
+        put: operations["put-festivals-by-festival-id-cancelled-days-by-day-date"];
+        post?: never;
+        /** Delete festivals by festival ID cancelled days by day date */
+        delete: operations["delete-festivals-by-festival-id-cancelled-days-by-day-date"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/festivals/{festival_id}/graph": {
         parameters: {
             query?: never;
@@ -7858,6 +7876,8 @@ export interface components {
              * @enum {string}
              */
             billing_tier?: "headliner" | "not_stated" | "dj" | "host";
+            /** @description The page that says this act was cancelled (http or https). Only with a cited source, never inferred. The act stays on the lineup, marked. When the whole day was cancelled, mark the day instead. */
+            cancelled_source_url?: string;
             /**
              * @description The day this entry is for (YYYY-MM-DD). Omitted: not known. An artist who played several days gets one entry per day; a second entry for the same day is a 409. A dated entry beside one with no day is a 422: set the day on that entry first.
              * @example 2026-03-07
@@ -8190,7 +8210,7 @@ export interface components {
             original_source_context?: string;
             payload: unknown;
             /** Format: int64 */
-            requester_id: number;
+            requester_id: number | null;
             requester_name: string;
             requester_username: string | null;
             source_context: string;
@@ -8637,6 +8657,8 @@ export interface components {
             /** Format: int64 */
             artist_count: number;
             billing_tier: string;
+            /** @description True when every day the artist was announced for was cancelled, by the act, the day or the edition */
+            cancelled: boolean;
             city: string | null;
             day_date: string | null;
             /** Format: int64 */
@@ -8869,10 +8891,19 @@ export interface components {
             slug: string;
         };
         ArtistTrajectory: {
+            /** @description Oldest first, cancelled ones included */
             appearances: components["schemas"]["TrajectoryEntry"][] | null;
             artist: components["schemas"]["ArtistSummary"];
             best_tier: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Appearances that were cancelled; not in total_appearances
+             */
+            cancelled_count: number;
+            /**
+             * Format: int64
+             * @description Appearances that were not cancelled
+             */
             total_appearances: number;
         };
         ArtistWithShowCountResponse: {
@@ -8964,7 +8995,7 @@ export interface components {
             /** Format: int64 */
             ups: number;
             /** Format: int64 */
-            user_id: number;
+            user_id: number | null;
             /** Format: int64 */
             user_vote?: number;
             visibility: string;
@@ -9338,6 +9369,13 @@ export interface components {
             /** @description Whether this response carries the feed URLs. False while has_token is true means the URLs cannot be shown to this caller: the token was minted before its URL was stored (regenerating replaces it with one that is), or the caller is not a signed-in session. */
             url_recoverable: boolean;
         };
+        CancelFestivalDayRequestBody: {
+            /**
+             * @description The page that says the day was cancelled (http or https)
+             * @example https://example.com/news/friday-cancelled
+             */
+            source_url: string;
+        };
         CancelMyPendingEntityEditResponseBody: {
             success: boolean;
         };
@@ -9537,7 +9575,7 @@ export interface components {
         CollectionItemResponse: {
             added_by_name: string;
             /** Format: int64 */
-            added_by_user_id: number;
+            added_by_user_id: number | null;
             /** Format: date-time */
             created_at: string;
             /** Format: int64 */
@@ -9673,7 +9711,7 @@ export interface components {
             /** Format: int64 */
             ups: number;
             /** Format: int64 */
-            user_id: number;
+            user_id: number | null;
             /** Format: int64 */
             user_vote?: number;
             visibility: string;
@@ -9938,13 +9976,15 @@ export interface components {
             /** @description True when this submission replaced the requester's existing pending request (a correction) rather than filing a new one. Matching is per entity_type, and every key starts with the case-folded, trimmed name (or title). For 'show' the key adds the trimmed event_date string, compared byte for byte: a show on a different date files its own row, and two spellings of one moment (a bare date vs a timestamp, or an offset vs the equivalent Z) do NOT match, so resend the event_date string you sent the first time. Two shows sharing a title AND a date still match even if they are at different venues, because the payload has no venue field. For 'venue' the key adds the case-folded city, matching the catalog's own uniqueness, so one name in two cities is two requests but one name and city in two states is one. For 'festival' the key adds the edition year: the stated edition_year, or the year of start_date when none is stated. For 'artist', 'label' and 'release' the name (or title) alone is the whole key, so a second pending request under that name replaces the first; for an artist that matches the catalog, which holds one artist per name, while a label or a release really can be two things sharing a name and the second still replaces the first. The returned id is the queued request's. Only a PENDING request is ever replaced; read decision_state for the row's state, which an admin can decide the moment the replacement lands. */
             replaced: boolean;
             /** Format: int64 */
-            requester_id: number;
+            requester_id: number | null;
             source_context: string;
             source_detail?: unknown;
             /** Format: date-time */
             updated_at: string;
         };
         CreateFestivalRequestBody: {
+            /** @description The page that says the edition was cancelled (http or https). Required with status 'cancelled', refused with any other. */
+            cancelled_source_url?: string;
             /**
              * @description City
              * @example Phoenix
@@ -10689,7 +10729,7 @@ export interface components {
             original_source_context?: string;
             payload: unknown;
             /** Format: int64 */
-            requester_id: number;
+            requester_id: number | null;
             source_context: string;
             source_detail?: unknown;
             /** Format: date-time */
@@ -11026,6 +11066,10 @@ export interface components {
             /** @description The artist's slug; empty for a text-only act */
             artist_slug: string;
             billing_tier: string;
+            /** @description True when the act, its day or the whole edition was cancelled */
+            cancelled: boolean;
+            /** @description The page that says this act was cancelled; null when only its day or the edition was, and when nothing was */
+            cancelled_source_url: string | null;
             day_date: string | null;
             /** Format: int64 */
             id: number;
@@ -11038,9 +11082,27 @@ export interface components {
             /** Format: int64 */
             venue_id: number | null;
         };
+        FestivalCancelledDayResponse: {
+            /** @description The cancelled day (YYYY-MM-DD) */
+            day_date: string;
+            /** @description The page that says the day was cancelled */
+            source_url: string;
+        };
         FestivalDetailResponse: {
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Artists on the lineup, cancelled ones included
+             */
             artist_count: number;
+            /**
+             * Format: int64
+             * @description Artists whose every appearance was cancelled, by the act, its day or the edition. artist_count less this is the number not cancelled.
+             */
+            cancelled_artist_count: number;
+            /** @description The days that were cancelled, first day first. A day is listed whether or not any act is dated to it. */
+            cancelled_days: components["schemas"]["FestivalCancelledDayResponse"][] | null;
+            /** @description The page that says the edition was cancelled. Set only when status is cancelled; null there when none was recorded. */
+            cancelled_source_url: string | null;
             city: string | null;
             country: string | null;
             /** Format: date-time */
@@ -11453,10 +11515,10 @@ export interface components {
         GetArtistFestivalsResponseBody: {
             /**
              * Format: int64
-             * @description Number of festivals
+             * @description Number of festivals listed, cancelled ones included
              */
             count: number;
-            /** @description List of festivals */
+            /** @description List of festivals, with those where the artist's every appearance was cancelled marked */
             festivals: components["schemas"]["ArtistFestivalListResponse"][] | null;
         };
         GetArtistLabelsResponseBody: {
@@ -11667,7 +11729,7 @@ export interface components {
             featured: components["schemas"]["FeaturedCollectionRunResponse"];
         };
         GetFestivalArtistsResponseBody: {
-            /** @description Lineup entries in lineup order: one per act per day played, so an artist can repeat. An entry with text_only true is a non-music act with no artist page. */
+            /** @description Lineup entries in lineup order: one per act per day played, so an artist can repeat. An entry with text_only true is a non-music act with no artist page. Cancelled entries are listed too, with cancelled true. */
             artists: components["schemas"]["FestivalArtistResponse"][] | null;
             /**
              * Format: int64
@@ -13531,7 +13593,7 @@ export interface components {
             reviewer_username: string | null;
             status: string;
             /** Format: int64 */
-            submitted_by: number;
+            submitted_by: number | null;
             submitter_name?: string;
             submitter_username: string | null;
             summary: string;
@@ -15096,7 +15158,7 @@ export interface components {
             requested_entity_name?: string;
             requested_entity_slug?: string;
             /** Format: int64 */
-            requester_id: number;
+            requester_id: number | null;
             requester_name: string;
             requester_username: string | null;
             status: string;
@@ -15745,6 +15807,11 @@ export interface components {
             success: boolean;
         };
         SeriesComparison: {
+            /**
+             * Format: int64
+             * @description The latest year whose edition was not cancelled: the newcomers, retention and growth are this year's. Null when fewer than two such years were asked for, and those figures then mean nothing.
+             */
+            compared_year: number | null;
             editions: components["schemas"]["SeriesEdition"][] | null;
             /** Format: double */
             lineup_growth: number;
@@ -15757,6 +15824,8 @@ export interface components {
         SeriesEdition: {
             /** Format: int64 */
             artist_count: number;
+            /** @description True when the edition did not take place; it is then left out of the newcomers, retention and growth */
+            cancelled: boolean;
             /** Format: int64 */
             festival_id: number;
             name: string;
@@ -16548,6 +16617,8 @@ export interface components {
             weighted_saves: number;
         };
         TrajectoryEntry: {
+            /** @description True when every day the artist was announced for was cancelled, by the act, the day or the edition */
+            cancelled: boolean;
             festival_name: string;
             festival_slug: string;
             tier: string;
@@ -16655,6 +16726,8 @@ export interface components {
             structured_data?: components["schemas"]["FieldNoteStructuredData"];
         };
         UpdateFestivalRequestBody: {
+            /** @description The page that says the edition was cancelled (http or https). Required when status changes to 'cancelled', refused with any other status. Changing the status away from 'cancelled' removes the stored source. */
+            cancelled_source_url?: string;
             /** @description City */
             city?: string;
             /** @description Country */
@@ -16776,6 +16849,8 @@ export interface components {
              * @enum {string}
              */
             billing_tier?: "headliner" | "not_stated" | "dj" | "host";
+            /** @description The page that says this act was cancelled (http or https). Only with a cited source, never inferred. Omitted or null: the mark is left as it is. Empty: the mark is removed. */
+            cancelled_source_url?: string;
             /** @description Day date (YYYY-MM-DD). 409 when the act already has an entry for that day, 422 when it is not a date. */
             day_date?: string;
             /**
@@ -17356,7 +17431,7 @@ export interface components {
             /** Format: int64 */
             ups: number;
             /** Format: int64 */
-            user_id: number;
+            user_id: number | null;
             /** Format: int64 */
             user_vote?: number;
             visibility: string;
@@ -29428,6 +29503,88 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["FestivalArtistResponse"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "put-festivals-by-festival-id-cancelled-days-by-day-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description Festival ID or slug
+                 * @example 1
+                 */
+                festival_id: string;
+                /**
+                 * @description The cancelled day (YYYY-MM-DD), within the festival's dates
+                 * @example 2026-03-07
+                 */
+                day_date: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CancelFestivalDayRequestBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FestivalCancelledDayResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-festivals-by-festival-id-cancelled-days-by-day-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description Festival ID or slug
+                 * @example 1
+                 */
+                festival_id: string;
+                /**
+                 * @description The day marked cancelled (YYYY-MM-DD)
+                 * @example 2026-03-07
+                 */
+                day_date: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {

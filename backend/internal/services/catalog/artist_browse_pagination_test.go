@@ -47,7 +47,7 @@ func (suite *ArtistServiceIntegrationTestSuite) tagArtistForBrowse(artistID uint
 		TagID:         tag.ID,
 		EntityType:    catalogm.TagEntityArtist,
 		EntityID:      artistID,
-		AddedByUserID: suite.createTestUser().ID,
+		AddedByUserID: &suite.createTestUser().ID,
 	}).Error)
 }
 

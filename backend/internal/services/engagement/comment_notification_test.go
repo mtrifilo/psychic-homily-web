@@ -416,7 +416,7 @@ func (s *CommentNotificationServiceIntegrationSuite) insertComment(userID uint, 
 		EntityType: engagementm.CommentEntityArtist,
 		EntityID:   entityID,
 		Kind:       engagementm.CommentKindComment,
-		UserID:     userID,
+		UserID:     &userID,
 		Body:       body,
 		BodyHTML:   "<p>" + body + "</p>",
 		Visibility: engagementm.CommentVisibilityVisible,
@@ -621,7 +621,7 @@ func (s *CommentNotificationServiceIntegrationSuite) TestNotifyMentioned_GatedSh
 		EntityType: engagementm.CommentEntityShow,
 		EntityID:   show.ID,
 		Kind:       engagementm.CommentKindComment,
-		UserID:     submitter.ID,
+		UserID:     &submitter.ID,
 		Body:       "backline notes for @mentionstranger @mentionadmin",
 		BodyHTML:   "<p>backline notes</p>",
 		Visibility: engagementm.CommentVisibilityVisible,
@@ -673,7 +673,7 @@ func (s *CommentNotificationServiceIntegrationSuite) TestNotifyMentioned_Private
 		EntityType: engagementm.CommentEntityCollection,
 		EntityID:   collection.ID,
 		Kind:       engagementm.CommentKindComment,
-		UserID:     creator.ID,
+		UserID:     &creator.ID,
 		Body:       "list notes for @collectionstranger @collectionadmin",
 		BodyHTML:   "<p>list notes</p>",
 		Visibility: engagementm.CommentVisibilityVisible,
@@ -811,4 +811,23 @@ func (s *CommentNotificationServiceIntegrationSuite) TestCreateComment_WiresNoti
 	s.Assert().Equal(*sub.Email, commentCalls[0].ToEmail)
 	s.Require().Len(mentionCalls, 1, "mentioned user should receive mention notification")
 	s.Assert().Equal(*mentioned.Email, mentionCalls[0].ToEmail)
+}
+
+// A comment whose author was purged between the write and the notification
+// still reaches its subscribers, naming nobody.
+func (s *CommentNotificationServiceIntegrationSuite) TestNotifySubscribers_PurgedAuthor() {
+	author := s.createUser("purgedauthor")
+	sub := s.createUser("purgedauthorsub")
+	artistID := s.createArtist("Purged Author Band")
+	s.subscribe(sub.ID, artistID)
+	c := s.insertComment(author.ID, artistID, "hello @purgedauthorsub")
+	s.Require().NoError(s.db.Exec(`DELETE FROM users WHERE id = ?`, author.ID).Error)
+
+	s.Require().NoError(s.svc.NotifySubscribers(c.ID))
+	calls := s.mock.commentCallsSorted()
+	s.Require().Len(calls, 1)
+	s.Equal(*sub.Email, calls[0].ToEmail)
+	s.Equal("[deleted]", calls[0].CommenterName)
+
+	s.Require().NoError(s.svc.NotifyMentioned(c.ID))
 }

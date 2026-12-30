@@ -97,7 +97,7 @@ func (suite *VenueServiceIntegrationTestSuite) createApprovedVenueEdit(venueID, 
 	edit := &adminm.PendingEntityEdit{
 		EntityType:   adminm.PendingEditEntityVenue,
 		EntityID:     venueID,
-		SubmittedBy:  userID,
+		SubmittedBy:  &userID,
 		FieldChanges: &changes,
 		Summary:      "Set capacity",
 		Status:       adminm.PendingEditStatusApproved,
@@ -264,7 +264,7 @@ func (suite *VenueServiceIntegrationTestSuite) TestGetVenueDetail_ProvenanceExcl
 		suite.Require().NoError(suite.db.Create(&adminm.PendingEntityEdit{
 			EntityType:   adminm.PendingEditEntityVenue,
 			EntityID:     venue.ID,
-			SubmittedBy:  user.ID,
+			SubmittedBy:  &user.ID,
 			FieldChanges: &changes,
 			Summary:      "Proposed",
 			Status:       status,
@@ -290,7 +290,7 @@ func (suite *VenueServiceIntegrationTestSuite) TestGetVenueDetail_ProvenanceIgno
 	suite.Require().NoError(suite.db.Create(&adminm.PendingEntityEdit{
 		EntityType:   adminm.PendingEditEntityArtist,
 		EntityID:     venue.ID,
-		SubmittedBy:  user.ID,
+		SubmittedBy:  &user.ID,
 		FieldChanges: &changes,
 		Summary:      "Artist edit with a colliding id",
 		Status:       adminm.PendingEditStatusApproved,

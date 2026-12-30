@@ -57,20 +57,23 @@ type TrajectoryEntry struct {
 	FestivalSlug string `json:"festival_slug"`
 	Year         int    `json:"year"`
 	Tier         string `json:"tier"`
+	Cancelled    bool   `json:"cancelled" doc:"True when every day the artist was announced for was cancelled, by the act, the day or the edition"`
 }
 
 // ArtistTrajectory is the full festival billing history for a single artist.
 type ArtistTrajectory struct {
 	Artist           ArtistSummary     `json:"artist"`
-	Appearances      []TrajectoryEntry `json:"appearances"`
+	Appearances      []TrajectoryEntry `json:"appearances" doc:"Oldest first, cancelled ones included"`
 	BestTier         string            `json:"best_tier"`
-	TotalAppearances int               `json:"total_appearances"`
+	TotalAppearances int               `json:"total_appearances" doc:"Appearances that were not cancelled"`
+	CancelledCount   int               `json:"cancelled_count" doc:"Appearances that were cancelled; not in total_appearances"`
 }
 
 // SeriesComparison shows year-over-year analysis for a recurring festival series.
 type SeriesComparison struct {
 	SeriesSlug       string            `json:"series_slug"`
 	Editions         []SeriesEdition   `json:"editions"`
+	ComparedYear     *int              `json:"compared_year" doc:"The latest year whose edition was not cancelled: the newcomers, retention and growth are this year's. Null when fewer than two such years were asked for, and those figures then mean nothing."`
 	ReturningArtists []ReturningArtist `json:"returning_artists"`
 	Newcomers        []SeriesNewcomer  `json:"newcomers"`
 	RetentionRate    float64           `json:"retention_rate"`
@@ -84,6 +87,7 @@ type SeriesEdition struct {
 	Slug        string `json:"slug"`
 	Year        int    `json:"year"`
 	ArtistCount int    `json:"artist_count"`
+	Cancelled   bool   `json:"cancelled" doc:"True when the edition did not take place; it is then left out of the newcomers, retention and growth"`
 }
 
 // ReturningArtist is an artist who appears in multiple editions with tier changes.

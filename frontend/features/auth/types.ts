@@ -212,7 +212,7 @@ export interface AuthoredFieldNote {
   entity_type: string
   entity_id: number
   kind: string
-  user_id: number
+  user_id: number | null
   author_name: string
   author_username: string | null
   body: string

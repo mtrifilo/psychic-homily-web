@@ -8,6 +8,7 @@ import {
   BILLING_TIER_VOCABULARY,
   isValidBillingTier,
   lineupEntryPath,
+  isRowOfAct,
   onDay,
   type LineupEntry,
   type FestivalArtistInput,
@@ -15,8 +16,10 @@ import {
   lineupInputProblem,
   lineupEntryBody,
   lineupEntryRef,
+  outsideDatesWarning,
   textOnlyLabel,
 } from "../lib/festivalLineup";
+import { actMark, carryActMarks, planActMarks, storedSourceKept, type ActEntry, type CancelledDay } from "../lib/festivalCancellations";
 import { isPlaceholderArtistName, placeholderCreator } from "../lib/placeholderArtists";
 
 /** Result of linking a single artist. */
@@ -72,13 +75,19 @@ export async function resolveArtistId(
   });
 }
 
-interface ResolvedFestival {
+export interface ResolvedFestival {
   id: number;
   name: string;
   slug: string;
   lineup_order?: string;
   start_date?: string;
   end_date?: string;
+  series_slug?: string;
+  edition_year?: number;
+  status?: string;
+  cancelled_source_url?: string | null;
+  /** Undefined when the API does not know cancellations. */
+  cancelled_days?: CancelledDay[];
 }
 
 /**
@@ -100,6 +109,11 @@ export async function resolveFestival(
         lineup_order: result.lineup_order,
         start_date: result.start_date,
         end_date: result.end_date,
+        series_slug: result.series_slug,
+        edition_year: result.edition_year,
+        status: result.status,
+        cancelled_source_url: result.cancelled_source_url,
+        cancelled_days: result.cancelled_days,
       };
     }
     return null;
@@ -122,6 +136,40 @@ export async function getFestivalArtists(
     `/festivals/${festivalId}/artists`,
   );
   return result.artists || [];
+}
+
+/**
+ * Marks an act that is already in the lineup as the input says, on the row for
+ * the input's day. A row that has a mark keeps it, whatever its source. For an
+ * entry that `planActMarks` found no problem with. Throws when no row is for
+ * that day.
+ */
+export async function markListedAct(
+  client: APIClient,
+  festivalId: number,
+  artist: FestivalArtistInput,
+  artistId: number | undefined,
+): Promise<void> {
+  const source = artist.cancelled_source_url;
+  if (!source) return;
+  const row = (await getFestivalArtists(client, festivalId)).find(
+    (entry) => isRowOfAct(entry, artistId, artist.name) && (entry.day_date ?? "") === (artist.day_date ?? ""),
+  );
+  if (!row) throw new Error("not marked cancelled: the lineup lists this act by day, so its entry needs a day_date");
+  if (row.cancelled_source_url) return;
+  await client.put(lineupEntryPath(festivalId, row.id), { cancelled_source_url: source.trim() });
+  display.success(`  Marked cancelled: ${actMark(row.artist_name, row.day_date, source)}`);
+}
+
+/**
+ * Says that a failed replace may have removed an act's stored mark. The next
+ * run cannot carry over a mark that is gone, so the input has to state it.
+ */
+function warnMarkLost(name: string, dayDate: string | null | undefined, source: string | null | undefined): void {
+  display.warn(
+    `  May no longer be marked cancelled: ${actMark(name, dayDate, source)}. ` +
+      "Give its entry this cancelled_source_url before you run the command again.",
+  );
 }
 
 /**
@@ -155,7 +203,12 @@ async function linkSingleArtist(
       display.info(
         `  Already in the lineup: ${label}${onDay(artist.day_date)}: ${err.message}`,
       );
-      return { ...result, action: "already_linked" };
+      try {
+        await markListedAct(client, festivalId, artist, resolved?.id);
+        return { ...result, action: "already_linked" };
+      } catch (markErr) {
+        err = markErr;
+      }
     }
     const message = err instanceof Error ? err.message : "Unknown error";
     display.error(`  Failed to add ${label}: ${message}`);
@@ -232,10 +285,7 @@ export async function linkArtistsToFestival(
 
   // --- Step 3: Resolve artist names ---
   display.header("Resolving artists...");
-  const resolutions: Array<{
-    input: FestivalArtistInput;
-    resolved: { id: number; name: string; confidence: number } | null;
-  }> = [];
+  const resolutions: ActEntry[] = [];
 
   for (const artist of artists) {
     try {
@@ -267,6 +317,7 @@ export async function linkArtistsToFestival(
 
   // --- Step 4: Get existing artists (for replace mode preview) ---
   let existingArtists: LineupEntry[] = [];
+  let superseded: LineupEntry[] = [];
   if (options.replace) {
     try {
       existingArtists = await getFestivalArtists(client, festival.id);
@@ -275,16 +326,50 @@ export async function linkArtistsToFestival(
       display.error(`Failed to read the existing lineup, nothing changed: ${message}`);
       return [{ name: festival.name, action: "error", error: message }];
     }
-    // An API that knows text-only acts marks every row. One that does not would
-    // refuse them only after the old lineup is gone.
-    if (
-      artists.some((a) => a.text_only) &&
-      existingArtists.some((e) => e.text_only === undefined)
-    ) {
-      const message = "this API does not support text-only acts yet, nothing changed";
+    // An API that knows text-only acts and cancelled marks has the field on
+    // every row. One that does not would refuse them only after the old lineup
+    // is gone.
+    const unsupported =
+      artists.some((a) => a.text_only) && existingArtists.some((e) => e.text_only === undefined)
+        ? "text-only acts"
+        : artists.some((a) => a.cancelled_source_url) &&
+            existingArtists.some((e) => e.cancelled_source_url === undefined)
+          ? "cancelled marks"
+          : null;
+    if (unsupported) {
+      const message = `this API does not support ${unsupported} yet, nothing changed`;
       display.error(message);
       return [{ name: festival.name, action: "error", error: message }];
     }
+
+    const { homeless, superseded: replaced } = carryActMarks(existingArtists, resolutions);
+    superseded = replaced;
+    if (homeless.length > 0) {
+      const marks = homeless.map((e) => actMark(e.artist_name, e.day_date, e.cancelled_source_url));
+      const message =
+        "the new lineup has no entry for these acts marked cancelled, nothing changed. " +
+        `List each with the same day, or remove its mark with "ph festival uncancel": ${marks.join("; ")}`;
+      display.error(message);
+      return [{ name: festival.name, action: "error", error: message }];
+    }
+  }
+
+  let lineupNow: LineupEntry[] = [];
+  if (!options.replace && artists.some((a) => a.cancelled_source_url)) {
+    try {
+      lineupNow = await getFestivalArtists(client, festival.id);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unknown error";
+      display.error(`Failed to read the existing lineup, nothing changed: ${message}`);
+      return [{ name: festival.name, action: "error", error: message }];
+    }
+  }
+  const marks = planActMarks(resolutions, lineupNow);
+  const markProblems = [...marks.problems, ...marks.notFound.map((mark) => `${mark}: no artist of that name`)];
+  if (markProblems.length > 0) {
+    const message = `cannot be marked cancelled, nothing changed: ${markProblems.join("; ")}`;
+    display.error(message);
+    return [{ name: festival.name, action: "error", error: message }];
   }
 
   // --- Step 5: Preview ---
@@ -332,6 +417,27 @@ export async function linkArtistsToFestival(
   if (notFoundCount > 0) parts.push(yellow(`${notFoundCount} not found`));
   display.info(`Summary: ${parts.join(", ")}`);
 
+  if (marks.add.length > 0) {
+    display.info(`${yellow("CANCELLED")} ${marks.add.length} marked cancelled:`);
+    for (const mark of marks.add) display.info(`    ${mark}`);
+  }
+  resolutions.forEach(({ input, carriedMark }, i) => {
+    const stated = artists[i].cancelled_source_url?.trim();
+    if (carriedMark && stated && stated !== input.cancelled_source_url) {
+      marks.kept.push(storedSourceKept(actMark(input.name, input.day_date, input.cancelled_source_url)));
+    }
+  });
+  for (const note of marks.kept) display.warn(note);
+  for (const row of superseded) {
+    display.warn(
+      "The days this input marks replace a stored mark with no day: " +
+        actMark(row.artist_name, null, row.cancelled_source_url),
+    );
+  }
+
+  const dayWarning = outsideDatesWarning(festival, artists);
+  if (dayWarning) display.warn(dayWarning);
+
   if (festival.lineup_order === "set_time") {
     const placedByApi = resolutions
       .filter((r) => (r.resolved || r.input.text_only) && r.input.position === undefined)
@@ -363,8 +469,11 @@ export async function linkArtistsToFestival(
   // Replace: remove all existing artists first
   if (options.replace && existingArtists.length > 0) {
     display.header("Removing existing artists...");
+    const removedMarks: LineupEntry[] = [];
     for (const ea of existingArtists) {
       try {
+        // Before the answer: a removal whose answer was lost may be applied.
+        if (ea.cancelled_source_url) removedMarks.push(ea);
         await client.delete(lineupEntryPath(festival.id, ea.id));
         display.success(`  Removed "${ea.artist_name}"${lineupEntryRef(ea)}${onDay(ea.day_date)}`);
       } catch (err) {
@@ -380,6 +489,7 @@ export async function linkArtistsToFestival(
     }
     // Linking now would put the new days beside the ones that should be gone.
     if (results.length > 0) {
+      for (const row of removedMarks) warnMarkLost(row.artist_name, row.day_date, row.cancelled_source_url);
       display.error("Not linking: some existing entries could not be removed. Run the command again.");
       return results;
     }
@@ -409,6 +519,9 @@ export async function linkArtistsToFestival(
     }
 
     const linkResult = await linkSingleArtist(client, festival.id, r.input, r.resolved);
+    if (linkResult.action === "error" && r.carriedMark) {
+      warnMarkLost(r.resolved?.name ?? r.input.name, r.input.day_date, r.input.cancelled_source_url);
+    }
     results.push(linkResult);
   }
 
@@ -548,6 +661,12 @@ export async function unlinkArtistFromFestival(
   display.header("Preview");
   for (const entry of entries) {
     display.info(`Will unlink ${label} from "${festival.name}"${onDay(entry.day_date)}`);
+    if (entry.cancelled_source_url) {
+      display.warn(
+        `  Its cancelled mark goes too: ${actMark(entry.artist_name, entry.day_date, entry.cancelled_source_url)}. ` +
+          "To list the act again as cancelled, give its new entry this cancelled_source_url.",
+      );
+    }
   }
 
   if (!confirm) {

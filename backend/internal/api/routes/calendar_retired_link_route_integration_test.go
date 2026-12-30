@@ -152,8 +152,9 @@ func TestRetiredFeedLinksThroughRouter(t *testing.T) {
 			return ""
 		}},
 		{"account deletion", "", func(t *testing.T, userID uint) string {
-			if err := sc.User.PermanentlyDeleteUser(userID); err != nil {
-				t.Fatalf("delete account: %v", err)
+			testutil.SoftDeleteAccountPastRecovery(t, td.DB, userID)
+			if purged, err := sc.User.PermanentlyDeleteUser(userID); err != nil || !purged {
+				t.Fatalf("delete account: purged %v, %v", purged, err)
 			}
 			return ""
 		}},

@@ -68,7 +68,7 @@ Write `/tmp/ph-ingest.json`:
 **show**: `event_date`, `city`, `state`, `title`, `price`, `door_price`, `doors_at`, `music_at`, `ticket_url`, `artists`, `venues` — see [show prices](#show-prices) and [bill roles](#bill-roles). `doors_at`/`music_at` are venue-local wall clocks, and on THIS path only when the image LABELS which time it is. The venue-calendar transform path is looser, because a named source field states the role a rendered card does not: see the door/music rule in [venue-events.md](venue-events.md).  
 **release**: `title`, `release_type`, `release_year`, `artists`, `labels` (real record labels only; leave out for a self-release), `external_links`, `tags`  
 **label**: `name`, location fields, social fields, `founded_year`, `description`, `tags`, `artists` (inline roster — see [label-roster.md](label-roster.md))  
-**festival**: `name`, `series_slug`, `edition_year`, `start_date`, `end_date`, `city`, `state`, `lineup_order`, `artists`, `tags`; see [festival lineups](#festival-lineups)
+**festival**: `name`, `series_slug`, `edition_year`, `start_date`, `end_date`, `city`, `state`, `lineup_order`, `artists`, `tags`, and for cancellations `status`, `cancelled_source_url`, `cancelled_days`; see [festival lineups](#festival-lineups)
 
 ### Show prices
 
@@ -153,6 +153,11 @@ Positions are stored the same way as for `source`, and stated headliners still
 come first. A set after midnight (before 06:00) keeps the day the source's
 schedule lists it under, and goes last in it.
 
+A festival item adds to a stored edition only when `series_slug` and
+`edition_year` are both the stored ones (`ph search festival` prints them), or
+when both dates are the same and one name is whole inside the other. Any other
+item creates a new edition.
+
 `lineup_order` and the positions apply only when the batch creates the festival.
 For a festival that already exists the CLI warns, keeps the festival's stored
 `lineup_order` and the positions of acts it already lists, and adds each new act
@@ -178,6 +183,10 @@ index in the array free, so that index is its position.
 **An act that played several days is listed once per day**, each entry with its
 own `"day_date": "YYYY-MM-DD"`. Set `day_date` only when the source says which
 day; omit it otherwise. Never list an act both with and without a day.
+A day before `start_date` or after `end_date` is allowed, because it can be a
+pre-party: the CLI warns and saves it. Check the day against the source, and keep
+it when the source gives it. A pre-party at a real venue is still a separate
+`show` (see [troubleshooting](troubleshooting.md)).
 
 **Non-music people are text rows: listed by name, with no artist page and no
 link.** Comedians, visual artists, speakers and the like go in the festival's
@@ -192,7 +201,7 @@ link.** Comedians, visual artists, speakers and the like go in the festival's
   none.
 - **Never add a top-level `artist` item for a text row**: that would create the
   page the row exists to avoid. The CLI looks up no artist for it.
-- The source decides, for example with its own "Comedy" heading. When it does
+- For a person the source decides, for example with its own "Comedy" heading. When it does
   not say, the person entering the edition decides; never guess from a name.
 - Everything else works as for a music act: day, order, stage, set time, and a
   `billing_tier` only when stated. Two text rows with one name on one day are
@@ -202,8 +211,35 @@ link.** Comedians, visual artists, speakers and the like go in the festival's
   lineup lists the name twice.
 - Text rows are not in the festival's artist count, its graph, or the similar
   festivals.
-- Which row an entry that is not one person gets (a superjam, a film) is not
-  settled: ask before listing one.
+- **Superjams, talks and films are text rows too**, under the title the source
+  gives, with `act_kind` when the source states one. Musicians named as playing in
+  a superjam are not linked from it: give them an entry and an `artist` item only
+  when the source also lists them as acts of their own.
+
+**A cancellation needs a cited source and is never inferred.** Mark an act, a day
+or a whole edition only when a page says in words that it was cancelled, with that
+page's full `http(s)` URL as the source. Open the page and read it there first: a
+URL printed on a poster or in a post is a claim, not a source. An act missing from a later poster, a
+crossed-out name or an old date is not a cancellation. With no page to cite, add
+no mark and tell the person.
+
+```json
+{"entity_type": "festival", "name": "Fest Name 2026", "series_slug": "fest-name",
+ "edition_year": 2026, "start_date": "2026-06-01", "end_date": "2026-06-03",
+ "cancelled_days": [{"day_date": "2026-06-02", "source_url": "https://example.com/storm"}],
+ "artists": [{"name": "Act That Played"},
+             {"name": "Act That Dropped Out", "cancelled_source_url": "https://example.com/news"}]}
+```
+
+- **An act** stays in its place in `artists`, with `cancelled_source_url`. An act
+  that filled the place is listed as any other act.
+- **A day** goes in `cancelled_days`. Do not mark that day's acts one by one. When
+  every day was cancelled, or the festival lasts one day, mark the edition instead.
+- **A whole edition** gets `"status": "cancelled"` and `cancelled_source_url` on
+  the festival. The CLI refuses one without the other.
+- Leaving a mark out of a later batch never removes a stored one, and a stored
+  mark keeps its source. To change or remove one, use `festival cancel` and
+  `festival uncancel` (see `cli/README.md`).
 
 ### Tag format
 
@@ -221,7 +257,7 @@ CLI processes: labels → artists → releases → venues → festivals → show
 
 - Exact spelling from source; don't normalize artist names
 - Release types: `lp`, `ep`, `single`, `compilation`, `live`
-- Skip non-music: DJ interludes, commercials, trivia nights (a non-music person on a festival lineup is a [text row](#festival-lineups))
+- Skip non-music: DJ interludes, commercials, trivia nights (a non-music person, a superjam, a talk or a film on a festival lineup is a [text row](#festival-lineups))
 - Festival billing tiers: `headliner`, `dj`, `host` only as [stated](#festival-lineups); omit the key otherwise (`not_stated`)
 
 ## Steps 3–5: Dry-run, confirm, fix-ups
@@ -232,7 +268,7 @@ cd /Users/mtrifilo/dev/psychic-homily-web/cli && bun run src/entry.ts --env <env
 bun run src/entry.ts --env <env> batch --confirm /tmp/ph-ingest.json
 ```
 
-Present dry-run: counts per type, fuzzy tag matches, unresolved artists, validation errors.
+Present dry-run: counts per type, fuzzy tag matches, unresolved artists, validation errors, and every cancelled mark with its source URL.
 
 Fix-ups: `submit artist --confirm`, then retry failed releases/shows.
 

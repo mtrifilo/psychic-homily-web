@@ -380,6 +380,17 @@ describe('revalidateEntities', () => {
     expect(paths.filter((path) => path === '/shows')).toHaveLength(1)
   })
 
+  // The backend sends these when an account closes or reopens: the pages that
+  // name the person, a tag among them, and no other page of the same kind.
+  it('revalidates the pages of a closed account', () => {
+    const result = revalidateEntities([
+      { type: 'tag', slug: 'doom-metal' },
+      { type: 'collection', slug: 'desert-doom' },
+    ])
+    expect(result).toEqual({ accepted: 2, skipped: 0, paths: 2 })
+    expect(revalidated()).toEqual(['/tags/doom-metal', '/collections/desert-doom'])
+  })
+
   it('does nothing for an empty batch', () => {
     expect(revalidateEntities([])).toEqual({
       accepted: 0,

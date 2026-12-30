@@ -10,6 +10,7 @@ import (
 	authm "psychic-homily-backend/internal/models/auth"
 	communitym "psychic-homily-backend/internal/models/community"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/testutil"
 )
 
 // ============================================================================
@@ -21,7 +22,7 @@ func testRequestHandler() *RequestHandler {
 }
 
 func requestUserCtx() context.Context {
-	return testhelpers.CtxWithUser(&authm.User{ID: 1, IsAdmin: false})
+	return testhelpers.CtxWithUser(&authm.User{IsActive: true, ID: 1, IsAdmin: false})
 }
 
 // ============================================================================
@@ -110,7 +111,7 @@ func TestRequestHandler_Create_Success(t *testing.T) {
 				Description: &desc,
 				EntityType:  entityType,
 				Status:      communitym.RequestStatusPending,
-				RequesterID: userID,
+				RequesterID: &userID,
 			}, nil
 		},
 	}, nil)
@@ -182,7 +183,7 @@ func TestRequestHandler_Get_Success(t *testing.T) {
 				Title:       "Test Request",
 				EntityType:  "artist",
 				Status:      communitym.RequestStatusPending,
-				RequesterID: 1,
+				RequesterID: testutil.Ptr[uint](1),
 			}, nil
 		},
 	}, nil)
@@ -239,7 +240,7 @@ func TestRequestHandler_Get_ResolvesProposedEntity(t *testing.T) {
 				EntityType:        "artist",
 				RequestedEntityID: &entityID,
 				Status:            communitym.RequestStatusPendingFulfillment,
-				RequesterID:       1,
+				RequesterID:       testutil.Ptr[uint](1),
 			}, nil
 		},
 		ResolveEntityRefFn: func(entityType string, id uint) (*contracts.EntityRef, error) {
@@ -278,7 +279,7 @@ func TestRequestHandler_Get_ProposedEntityNullSlug(t *testing.T) {
 				EntityType:        "artist",
 				RequestedEntityID: &entityID,
 				Status:            communitym.RequestStatusPendingFulfillment,
-				RequesterID:       1,
+				RequesterID:       testutil.Ptr[uint](1),
 			}, nil
 		},
 		ResolveEntityRefFn: func(entityType string, id uint) (*contracts.EntityRef, error) {
@@ -309,7 +310,7 @@ func TestRequestHandler_Get_ProposedEntityResolveFailureNonFatal(t *testing.T) {
 				EntityType:        "artist",
 				RequestedEntityID: &entityID,
 				Status:            communitym.RequestStatusPendingFulfillment,
-				RequesterID:       1,
+				RequesterID:       testutil.Ptr[uint](1),
 			}, nil
 		},
 		ResolveEntityRefFn: func(entityType string, id uint) (*contracts.EntityRef, error) {
@@ -350,7 +351,7 @@ func TestRequestHandler_List_Success(t *testing.T) {
 				t.Errorf("expected sortBy='votes', got %q", sortBy)
 			}
 			return []communitym.Request{
-				{ID: 1, Title: "Request 1", EntityType: "artist", Status: communitym.RequestStatusPending, RequesterID: 1},
+				{ID: 1, Title: "Request 1", EntityType: "artist", Status: communitym.RequestStatusPending, RequesterID: testutil.Ptr[uint](1)},
 			}, 1, nil
 		},
 	}, nil)
@@ -434,7 +435,7 @@ func TestRequestHandler_Update_Success(t *testing.T) {
 			if description != nil {
 				t.Errorf("expected description=nil, got %v", description)
 			}
-			return &communitym.Request{ID: requestID, Title: *title, EntityType: "artist", Status: communitym.RequestStatusPending, RequesterID: userID}, nil
+			return &communitym.Request{ID: requestID, Title: *title, EntityType: "artist", Status: communitym.RequestStatusPending, RequesterID: &userID}, nil
 		},
 	}, nil)
 
@@ -702,7 +703,7 @@ func TestRequestHandler_ApproveFulfillment_AdminFlagPropagates(t *testing.T) {
 		},
 	}, nil)
 
-	adminCtx := testhelpers.CtxWithUser(&authm.User{ID: 7, IsAdmin: true})
+	adminCtx := testhelpers.CtxWithUser(&authm.User{IsActive: true, ID: 7, IsAdmin: true})
 	_, err := h.ApproveFulfillmentHandler(adminCtx, &ApproveFulfillmentHandlerRequest{RequestID: "1"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -938,11 +939,11 @@ func TestBuildRequestResponse(t *testing.T) {
 		Title:       "Test",
 		EntityType:  "artist",
 		Status:      communitym.RequestStatusPending,
-		RequesterID: 10,
+		RequesterID: testutil.Ptr[uint](10),
 		Upvotes:     3,
 		Downvotes:   1,
 		VoteScore:   2,
-		Requester:   authm.User{ID: 10, Username: &username},
+		Requester:   authm.User{IsActive: true, ID: 10, Username: &username},
 	}
 
 	userVote := 1
@@ -982,8 +983,8 @@ func TestBuildRequestResponse_NoUsername(t *testing.T) {
 		Title:       "Test",
 		EntityType:  "artist",
 		Status:      communitym.RequestStatusPending,
-		RequesterID: 10,
-		Requester:   authm.User{ID: 10, FirstName: &firstName},
+		RequesterID: testutil.Ptr[uint](10),
+		Requester:   authm.User{IsActive: true, ID: 10, FirstName: &firstName},
 	}
 
 	resp := buildRequestResponse(request, nil)
@@ -1001,11 +1002,36 @@ func TestBuildRequestResponse_NoVote(t *testing.T) {
 		Title:       "Test",
 		EntityType:  "artist",
 		Status:      communitym.RequestStatusPending,
-		RequesterID: 10,
+		RequesterID: testutil.Ptr[uint](10),
 	}
 
 	resp := buildRequestResponse(request, nil)
 	if resp.UserVote != nil {
 		t.Errorf("expected user_vote=nil, got %v", resp.UserVote)
+	}
+}
+
+// A closed or purged requester or fulfiller is "[deleted]", with no id and no
+// username.
+func TestBuildRequestResponse_ClosedAndPurgedPeople(t *testing.T) {
+	username := "leaver"
+	closed := authm.User{ID: 10, Username: &username}
+	for name, request := range map[string]*communitym.Request{
+		"closed": {ID: 1, RequesterID: testutil.Ptr[uint](10), Requester: closed,
+			FulfillerID: testutil.Ptr[uint](10), Fulfiller: &closed},
+		"purged": {ID: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resp := buildRequestResponse(request, nil)
+			if resp.RequesterID != nil || resp.RequesterUsername != nil || resp.RequesterName != "[deleted]" {
+				t.Errorf("requester = %v %v %q, want nobody named", resp.RequesterID, resp.RequesterUsername, resp.RequesterName)
+			}
+			if resp.FulfillerID != nil || resp.FulfillerUsername != nil {
+				t.Errorf("fulfiller = %v %v, want nobody named", resp.FulfillerID, resp.FulfillerUsername)
+			}
+			if name == "closed" && resp.FulfillerName != "[deleted]" {
+				t.Errorf("fulfiller_name = %q, want [deleted]", resp.FulfillerName)
+			}
+		})
 	}
 }

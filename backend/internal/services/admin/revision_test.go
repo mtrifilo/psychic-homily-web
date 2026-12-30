@@ -178,7 +178,7 @@ func (s *RevisionServiceIntegrationTestSuite) TestRecordRevision_Success() {
 	s.Require().NoError(err)
 	s.Equal("venue", revision.EntityType)
 	s.Equal(uint(42), revision.EntityID)
-	s.Equal(user.ID, revision.UserID)
+	s.Equal(&user.ID, revision.UserID)
 	s.Require().NotNil(revision.Summary)
 	s.Equal("Updated venue info", *revision.Summary)
 	s.Require().NotNil(revision.FieldChanges)
@@ -392,7 +392,7 @@ func (s *RevisionServiceIntegrationTestSuite) TestGetUserRevisions_Success() {
 
 	// All revisions belong to user1
 	for _, r := range revisions {
-		s.Equal(user1.ID, r.UserID)
+		s.Equal(&user1.ID, r.UserID)
 	}
 
 	// Get user2's revisions
@@ -479,7 +479,7 @@ func (s *RevisionServiceIntegrationTestSuite) TestRollback_Success() {
 	s.Len(allRevisions, 2) // original + rollback
 
 	rollbackRevision := allRevisions[0]
-	s.Equal(adminUser.ID, rollbackRevision.UserID)
+	s.Equal(&adminUser.ID, rollbackRevision.UserID)
 	s.Require().NotNil(rollbackRevision.Summary)
 	s.Contains(*rollbackRevision.Summary, "Rollback of revision #")
 
@@ -971,6 +971,87 @@ func (s *RevisionServiceIntegrationTestSuite) TestRollback_RederivesFestivalMetr
 	s.Require().NotNil(restored.Metro, "rollback must derive a metro for the restored city")
 	s.Equal(metroPhoenix, *restored.Metro,
 		"the restored city must not keep the metro derived for the city it was moved away from")
+}
+
+// A festival holds a cancellation source only while its status is cancelled, so
+// an undo that restores one must leave the other fitting it.
+func (s *RevisionServiceIntegrationTestSuite) TestRollback_FestivalCancellation() {
+	user, admin := s.createTestUser(), s.createTestUser()
+	const first, second = "https://example.com/first", "https://example.com/second"
+	cancelled := func(name, source string) *catalogm.Festival {
+		festival := s.createTestFestival(name, "Phoenix", "AZ", metroPhoenix)
+		s.Require().NoError(s.db.Model(festival).Updates(map[string]interface{}{
+			"status": "cancelled", "cancelled_source_url": source,
+		}).Error)
+		return festival
+	}
+	stored := func(id uint) (string, *string) {
+		var f catalogm.Festival
+		s.Require().NoError(s.db.First(&f, id).Error)
+		return string(f.Status), f.CancelledSourceURL
+	}
+	cancelling := []adminm.FieldChange{
+		{Field: "status", OldValue: "confirmed", NewValue: "cancelled"},
+		{Field: "cancelled_source_url", OldValue: "", NewValue: first},
+	}
+
+	undone := cancelled("Undone Fest", first)
+	s.Require().NoError(s.svc.RecordRevision("festival", undone.ID, user.ID, cancelling, "cancelled"))
+	s.rollbackLatest("festival", undone.ID, admin.ID)
+	status, source := stored(undone.ID)
+	s.Equal("confirmed", status)
+	s.Nil(source)
+
+	latest := func(id uint) adminm.Revision {
+		var recorded adminm.Revision
+		s.Require().NoError(s.db.Where("entity_type = 'festival' AND entity_id = ?", id).Order("id DESC").First(&recorded).Error)
+		return recorded
+	}
+
+	// The source was corrected since. It goes with the status, which is reported
+	// and recorded, so undoing the undo brings the corrected source back.
+	corrected := cancelled("Corrected Fest", second)
+	s.Require().NoError(s.svc.RecordRevision("festival", corrected.ID, user.ID, cancelling, "cancelled"))
+	result, err := s.svc.Rollback(context.Background(), latest(corrected.ID).ID, admin.ID)
+	s.Require().NoError(err)
+	s.ElementsMatch([]string{"status", "cancelled_source_url"}, result.AppliedFields)
+	s.Empty(result.SkippedFields)
+	status, source = stored(corrected.ID)
+	s.Equal("confirmed", status)
+	s.Nil(source)
+	s.rollbackLatest("festival", corrected.ID, admin.ID)
+	status, source = stored(corrected.ID)
+	s.Equal("cancelled", status)
+	s.Require().NotNil(source)
+	s.Equal(second, *source)
+
+	// The status moved on, so the source cannot come back; the rest still does.
+	movedOn := s.createTestFestival("Moved On Fest", "Phoenix", "AZ", metroPhoenix)
+	s.Require().NoError(s.db.Model(movedOn).Updates(map[string]interface{}{"status": "completed", "description": "bad"}).Error)
+	s.Require().NoError(s.svc.RecordRevision("festival", movedOn.ID, user.ID, []adminm.FieldChange{
+		{Field: "description", OldValue: "good", NewValue: "bad"},
+		{Field: "status", OldValue: "cancelled", NewValue: "confirmed"},
+		{Field: "cancelled_source_url", OldValue: first, NewValue: ""},
+	}, "back on"))
+	result, err = s.svc.Rollback(context.Background(), latest(movedOn.ID).ID, admin.ID)
+	s.Require().NoError(err)
+	s.Equal([]string{"description"}, result.AppliedFields)
+	s.ElementsMatch([]string{"status", "cancelled_source_url"}, result.SkippedFieldNames())
+	status, source = stored(movedOn.ID)
+	s.Equal("completed", status)
+	s.Nil(source)
+
+	resumed := s.createTestFestival("Resumed Fest", "Phoenix", "AZ", metroPhoenix)
+	s.Require().NoError(s.db.Model(resumed).Update("status", "confirmed").Error)
+	s.Require().NoError(s.svc.RecordRevision("festival", resumed.ID, user.ID, []adminm.FieldChange{
+		{Field: "status", OldValue: "cancelled", NewValue: "confirmed"},
+		{Field: "cancelled_source_url", OldValue: first, NewValue: ""},
+	}, "back on"))
+	s.rollbackLatest("festival", resumed.ID, admin.ID)
+	status, source = stored(resumed.ID)
+	s.Equal("cancelled", status)
+	s.Require().NotNil(source)
+	s.Equal(first, *source)
 }
 
 // Artists and festivals have NULLABLE location columns, so the common rollback
@@ -1624,4 +1705,37 @@ func (s *RevisionServiceIntegrationTestSuite) TestApplyPrivacyRedaction_AdminTie
 	s.Contains(string(*revisions[0].FieldChanges), secretAddress)
 	s.Require().NotNil(revisions[0].Summary)
 	s.Equal(leakySummary, *revisions[0].Summary)
+}
+
+// A closed account's edits are not listed under it, as its profile is not
+// served, except to an admin. Recovery brings the listing back.
+func (s *RevisionServiceIntegrationTestSuite) TestGetUserRevisions_ClosedAccount() {
+	user := s.createTestUser()
+	changes := []adminm.FieldChange{{Field: "name", OldValue: "a", NewValue: "b"}}
+	s.Require().NoError(s.svc.RecordRevision("artist", 1, user.ID, changes, ""))
+
+	testutil.SoftDeleteAccount(s.T(), s.db, user.ID)
+	_, _, err := s.svc.GetUserRevisions(user.ID, 10, 0, viewerPublic)
+	s.ErrorIs(err, contracts.ErrRevisionEntityHidden)
+	_, total, err := s.svc.GetUserRevisions(user.ID, 10, 0, contracts.RevisionViewer{IsAdmin: true})
+	s.Require().NoError(err)
+	s.Equal(int64(1), total)
+
+	testutil.ReopenAccount(s.T(), s.db, user.ID)
+	_, total, err = s.svc.GetUserRevisions(user.ID, 10, 0, viewerPublic)
+	s.Require().NoError(err)
+	s.Equal(int64(1), total)
+}
+
+// An author is required: only RecordRevisionByDeletedAuthor stores none.
+func (s *RevisionServiceIntegrationTestSuite) TestRecordRevision_AuthorIsExplicit() {
+	changes := []adminm.FieldChange{{Field: "name", OldValue: "a", NewValue: "b"}}
+
+	s.Require().Error(s.svc.RecordRevision("artist", 31, 0, changes, ""))
+	s.Require().NoError(s.svc.RecordRevisionByDeletedAuthor("artist", 31, changes, "kept"))
+
+	var stored []adminm.Revision
+	s.Require().NoError(s.db.Where("entity_type = 'artist' AND entity_id = 31").Find(&stored).Error)
+	s.Require().Len(stored, 1)
+	s.Nil(stored[0].UserID)
 }

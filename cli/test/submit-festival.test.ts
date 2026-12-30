@@ -477,6 +477,58 @@ describe("submitFestivals", () => {
     ]);
   });
 
+  test("a new edition is created beside another year's with the same name, which is left alone", async () => {
+    setupExistingFestivalMock({ name: "Levitation", slug: "levitation", series_slug: "levitation" });
+    addMockRoute("POST", /\/festivals$/, () => ({ id: 99, name: "Levitation", slug: "levitation-2" }));
+    addMockRoute("GET", /\/artists\/search/, () => ({ artists: [{ id: 7, name: "Acid King", slug: "acid-king" }] }));
+    addMockRoute("POST", /\/festivals\/\d+\/artists$/, () => ({}));
+
+    const results = await submitFestivals(
+      [
+        validFestival({
+          name: "Levitation", series_slug: "levitation", edition_year: 2024,
+          start_date: "2024-10-31", end_date: "2024-11-03",
+          website: "https://example.com/2024", artists: [{ name: "Acid King" }],
+        }),
+      ] as never,
+      TEST_ENV,
+      true,
+    );
+
+    expect(results[0].action).toBe("created");
+    const writes = fetchCalls.filter((call) => call.method !== "GET").map((call) => `${call.method} ${new URL(call.url).pathname}`);
+    expect(writes).toEqual(["POST /festivals", "POST /festivals/99/artists"]);
+  });
+
+  test("the preview says which edition was matched, why, and what differs", async () => {
+    setupExistingFestivalMock();
+    const lines: string[] = [];
+    const spies = (["kv", "warn"] as const).map((name) =>
+      spyOn(display, name).mockImplementation((...args: string[]) => void lines.push(args.join(": "))),
+    );
+    try {
+      await submitFestivals([validFestival({ start_date: "2026-03-05" })] as never, TEST_ENV, false);
+      await submitFestivals([validFestival({ series_slug: "m3f-fest", website: "https://example.com" })] as never, TEST_ENV, false);
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
+    expect(lines.filter((line) => !line.startsWith("Dry run"))).toEqual([
+      "Stored edition: m3f 2026, 2026-03-06 to 2026-03-08 (matched by series and year)",
+      'Is it the same edition? The stored one keeps start_date "2026-03-06", not "2026-03-05"',
+      "Stored edition: m3f 2026, 2026-03-06 to 2026-03-08 (matched by name and dates)",
+      'Is it the same edition? The stored one keeps series_slug "m3f", not "m3f-fest"',
+    ]);
+  });
+
+  test("a padded series_slug is matched and stored without the spaces", async () => {
+    setupExistingFestivalMock();
+    const [stored] = await submitFestivals([validFestival({ series_slug: " m3f " })] as never, TEST_ENV, true);
+    expect(stored.action).toBe("skipped");
+    addMockRoute("POST", /\/festivals$/, () => ({ id: 99, name: "Other", slug: "other" }));
+    await submitFestivals([validFestival({ name: "Other", series_slug: " other " })] as never, TEST_ENV, true);
+    expect(fetchCalls.find((call) => call.method === "POST")?.body).toMatchObject({ series_slug: "other" });
+  });
+
   test("an existing festival keeps its lineup_order and gets no index positions", async () => {
     setupExistingFestivalMock();
     addMockRoute("GET", /\/artists\/search/, () => ({
@@ -517,6 +569,86 @@ describe("submitFestivals", () => {
     }
     expect(warnings.some((w) => w.includes('lineup_order "source" is not applied'))).toBe(true);
     expect(fetchCalls.filter((c) => c.method === "POST")).toHaveLength(0);
+  });
+
+  describe("a lineup day outside the dates", () => {
+    // The festival is 2026-03-06 to 2026-03-08, submitted and stored.
+    const acts = (...days: (string | undefined)[]) =>
+      days.map((day_date, i) => ({ name: `Act ${i}`, text_only: true, day_date }));
+    const ALL = acts("2026-03-05", "2026-03-06", "2026-03-08", "2026-03-09", undefined);
+    const warningFor = (outside: string, dates = "2026-03-06 to 2026-03-08") =>
+      `  Outside the dates of "M3F Fest 2026" (${dates}), check for a typo (allowed): ${outside}`;
+    const BOTH = warningFor('"Act 0" on 2026-03-05, "Act 3" on 2026-03-09');
+
+    const dayWarnings = async (run: () => Promise<unknown>) => {
+      const warn = spyOn(display, "warn").mockImplementation(() => {});
+      try {
+        await run();
+        return warn.mock.calls.map(([t]) => t).filter((t) => t.includes("Outside the dates"));
+      } finally {
+        warn.mockRestore();
+      }
+    };
+    const linkRoutes = () => {
+      addMockRoute("POST", /\/festivals$/, () => ({ id: 42 }));
+      addMockRoute("PUT", /\/festivals\/42$/, () => ({ id: 42 }));
+      addMockRoute("POST", /\/festivals\/42\/artists$/, () => ({}));
+    };
+    const linkedDays = () =>
+      fetchCalls
+        .filter((c) => c.method === "POST" && /\/artists$/.test(c.url))
+        .map((c) => (c.body as { day_date?: string }).day_date);
+
+    const cases: [string, () => void, Record<string, unknown>][] = [
+      ["new", setupNoMatchMocks, {}],
+      ["stored, unchanged", setupExistingFestivalMock, {}],
+      ["stored, updated", setupExistingFestivalMock, { website: "https://example.com" }],
+    ];
+    for (const [name, setup, extra] of cases) {
+      test(`submit warns and still saves it, dry and confirmed (${name} festival)`, async () => {
+        setup();
+        linkRoutes();
+        const json = JSON.stringify(validFestival({ ...extra, artists: ALL }));
+        const exitCodeBefore = process.exitCode;
+        process.exitCode = 0;
+        try {
+          expect(await dayWarnings(() => runSubmitFestival(json, TEST_ENV, false))).toEqual([BOTH]);
+          expect(await dayWarnings(() => runSubmitFestival(json, TEST_ENV, true))).toEqual([BOTH]);
+          expect(process.exitCode).toBe(0);
+        } finally {
+          process.exitCode = exitCodeBefore ?? 0;
+        }
+        expect(linkedDays()).toEqual(ALL.map((a) => a.day_date));
+      });
+    }
+
+    test("batch warns, dry and confirmed, and counts no error", async () => {
+      setupNoMatchMocks();
+      linkRoutes();
+      const items = [{ entity_type: "festival", ...validFestival({ artists: ALL }) }] as any[];
+      for (const confirm of [false, true]) {
+        let errors = -1;
+        const warnings = await dayWarnings(async () => {
+          errors = (await processBatch(items, TEST_ENV, confirm)).totalErrors;
+        });
+        expect(warnings).toEqual([BOTH]);
+        expect(errors).toBe(0);
+      }
+    });
+
+    test("does not warn for the first day, the last day or no day", async () => {
+      setupNoMatchMocks();
+      const festival = validFestival({ artists: acts("2026-03-06", "2026-03-08", undefined) });
+      expect(await dayWarnings(() => submitFestivals([festival] as any[], TEST_ENV, false))).toEqual([]);
+    });
+
+    test("compares with the stored dates, which the submitted ones do not replace", async () => {
+      setupExistingFestivalMock();
+      const festival = validFestival({ start_date: "2026-03-05", end_date: "2026-03-07", artists: acts("2026-03-05", "2026-03-08") });
+      expect(await dayWarnings(() => submitFestivals([festival] as any[], TEST_ENV, false))).toEqual([
+        warningFor('"Act 0" on 2026-03-05'),
+      ]);
+    });
   });
 
   test("updates a festival when new info is available", async () => {

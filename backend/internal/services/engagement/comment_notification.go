@@ -332,7 +332,9 @@ func (s *CommentNotificationService) NotifySubscribers(commentID uint) error {
 		Joins("JOIN users u ON u.id = cs.user_id").
 		Joins("LEFT JOIN user_preferences up ON up.user_id = cs.user_id").
 		Where("cs.entity_type = ? AND cs.entity_id = ?", string(comment.EntityType), comment.EntityID).
-		Where("cs.user_id <> ?", comment.UserID).
+		// IS DISTINCT FROM: the author can be NULL, and <> would then match no
+		// subscriber at all.
+		Where("cs.user_id IS DISTINCT FROM ?", comment.UserID).
 		Where(authm.LiveAccountSQL("u"))
 	q = whereRecipientMaySeeCommentParent(q, &comment, "cs.user_id", "u.is_admin")
 	err := q.Scan(&rows).Error
@@ -544,7 +546,7 @@ func (s *CommentNotificationService) NotifyMentioned(commentID uint) error {
 
 	now := time.Now().UTC()
 	for _, r := range rows {
-		if r.UserID == comment.UserID {
+		if shared.IsSameUser(comment.UserID, r.UserID) {
 			continue // self-mention
 		}
 		if r.Username != nil && strings.ToLower(*r.Username) == authorUsername && authorUsername != "" {

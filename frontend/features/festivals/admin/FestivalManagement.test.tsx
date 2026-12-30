@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
 import type { FestivalDetail, FestivalListItem } from '../types'
@@ -16,10 +16,17 @@ vi.mock('../hooks/useFestivals', () => ({
   useFestivalVenues: (opts: unknown) => mockUseFestivalVenues(opts),
 }))
 
-const { addEntry, removeEntry, updateEntry, searchArtists } = vi.hoisted(() => ({
+const {
+  createFestival, updateFestival, addEntry, removeEntry, updateEntry, cancelDay, restoreDay,
+  searchArtists,
+} = vi.hoisted(() => ({
+  createFestival: vi.fn(),
+  updateFestival: vi.fn(),
   addEntry: vi.fn(),
   removeEntry: vi.fn(),
   updateEntry: vi.fn(),
+  cancelDay: vi.fn(),
+  restoreDay: vi.fn(),
   searchArtists: { current: [] as unknown[] },
 }))
 
@@ -28,12 +35,14 @@ const { addEntry, removeEntry, updateEntry, searchArtists } = vi.hoisted(() => (
 vi.mock('../hooks/useAdminFestivals', () => {
   const noopMutation = () => ({ mutate: vi.fn(), isPending: false })
   return {
-    useCreateFestival: noopMutation,
-    useUpdateFestival: noopMutation,
+    useCreateFestival: () => ({ mutate: createFestival, isPending: false }),
+    useUpdateFestival: () => ({ mutate: updateFestival, isPending: false }),
     useDeleteFestival: noopMutation,
     useAddFestivalArtist: () => ({ mutate: addEntry, isPending: false }),
     useUpdateLineupEntry: () => ({ mutate: updateEntry, isPending: false }),
     useRemoveLineupEntry: () => ({ mutate: removeEntry, isPending: false }),
+    useCancelFestivalDay: () => ({ mutate: cancelDay, isPending: false }),
+    useRestoreFestivalDay: () => ({ mutate: restoreDay, isPending: false }),
     useAddFestivalVenue: noopMutation,
     useRemoveFestivalVenue: noopMutation,
   }
@@ -91,6 +100,7 @@ function makeFestivalDetail(
     ticket_url: null,
     flyer_url: null,
     status: 'confirmed',
+    cancelled_source_url: null,
     social: null,
     lineup_order: 'unknown',
     artist_count: 0,
@@ -373,6 +383,137 @@ describe('FestivalManagement', () => {
     })
   })
 
+  describe('cancelled acts and days in the lineup panel', () => {
+    const SOURCE = 'https://example.com/news'
+    const act = (id: number, name: string, source: string | null) => ({
+      id,
+      artist_id: id,
+      artist_slug: name.toLowerCase(),
+      artist_name: name,
+      text_only: false,
+      act_kind: null,
+      billing_tier: 'not_stated',
+      position: id,
+      day_date: null,
+      stage: null,
+      set_time: null,
+      venue_id: null,
+      cancelled: source !== null,
+      cancelled_source_url: source,
+    })
+
+    async function openPanel(festival: Partial<FestivalDetail> = {}) {
+      const user = userEvent.setup()
+      mockUseFestivals.mockReturnValue({
+        data: { festivals: [makeFestival()], count: 1 },
+        isLoading: false,
+        error: null,
+      })
+      mockUseFestival.mockReturnValue({
+        data: makeFestivalDetail({ cancelled_days: [], ...festival }),
+        isLoading: false,
+      })
+      mockUseFestivalLineup.mockReturnValue({
+        data: {
+          artists: [act(1, 'Phish', null), act(2, 'Goose', SOURCE)],
+          count: 2,
+        },
+        isLoading: false,
+      })
+      renderWithProviders(<FestivalManagement />)
+      await user.click(screen.getByTitle('Manage lineup'))
+      return user
+    }
+
+    async function editAct(name: string) {
+      const user = await openPanel()
+      await user.click(
+        screen.getByRole('button', { name: `Edit lineup entry for ${name}` })
+      )
+      const dialog = within(screen.getByRole('dialog'))
+      return {
+        user,
+        dialog,
+        toggle: dialog.getByRole('checkbox', { name: 'Cancelled' }),
+        save: dialog.getByRole('button', { name: 'Save Changes' }),
+      }
+    }
+    const sentSource = () => updateEntry.mock.calls[0][0].data.cancelled_source_url
+
+    it('marks an act only with a source', async () => {
+      const { user, dialog, toggle, save } = await editAct('Phish')
+      expect(dialog.queryByLabelText('Cancellation Source *')).not.toBeInTheDocument()
+      await user.click(toggle)
+      await user.click(save)
+      expect(updateEntry).not.toHaveBeenCalled()
+      expect(
+        dialog.getByText('Cancellation source is required for a cancelled act')
+      ).toBeInTheDocument()
+
+      await user.type(dialog.getByLabelText('Cancellation Source *'), ` ${SOURCE}`)
+      await user.click(save)
+      expect(sentSource()).toBe(SOURCE)
+    })
+
+    it('unmarks an act with an empty source', async () => {
+      const { user, toggle, save } = await editAct('Goose')
+      expect(toggle).toBeChecked()
+      await user.click(toggle)
+      await user.click(save)
+      expect(sentSource()).toBe('')
+    })
+
+    it('does not send the mark when it was not changed', async () => {
+      const { user, save } = await editAct('Goose')
+      await user.click(save)
+      expect(updateEntry).toHaveBeenCalledTimes(1)
+      expect(sentSource()).toBeUndefined()
+    })
+
+    it('marks a day only with its date and a source', async () => {
+      cancelDay.mockImplementationOnce((_vars, { onError }) =>
+        onError(new Error('cancelled day is outside the dates'))
+      )
+      const user = await openPanel()
+      const form = within(screen.getByRole('form', { name: 'Cancelled days' }))
+      const submit = form.getByRole('button', { name: 'Mark Cancelled' })
+      fireEvent.change(form.getByLabelText('Day *'), {
+        target: { value: '2025-05-10' },
+      })
+      await user.click(submit)
+      expect(cancelDay).not.toHaveBeenCalled()
+
+      const source = form.getByLabelText('Cancellation Source *')
+      await user.type(source, SOURCE)
+      await user.click(submit)
+      expect(cancelDay.mock.calls[0][0]).toEqual({
+        festivalId: 1,
+        dayDate: '2025-05-10',
+        sourceUrl: SOURCE,
+      })
+      expect(form.getByText('cancelled day is outside the dates')).toBeInTheDocument()
+      expect(source).toHaveValue(SOURCE)
+    })
+
+    it('unmarks a day', async () => {
+      const user = await openPanel({
+        cancelled_days: [{ day_date: '2025-05-10', source_url: SOURCE }],
+      })
+      await user.click(
+        screen.getByRole('button', { name: 'Remove the cancelled mark of 2025-05-10' })
+      )
+      expect(restoreDay.mock.calls[0][0]).toEqual({
+        festivalId: 1,
+        dayDate: '2025-05-10',
+      })
+    })
+
+    it('offers no day to mark in a one-day festival', async () => {
+      await openPanel({ end_date: '2025-05-09' })
+      expect(screen.queryByRole('form', { name: 'Cancelled days' })).not.toBeInTheDocument()
+    })
+  })
+
   it('opens the create dialog from the New Festival button', async () => {
     const user = userEvent.setup()
     mockUseFestivals.mockReturnValue({
@@ -523,6 +664,81 @@ describe('FestivalManagement', () => {
     })
   })
 
+  describe("lineup panel: a day outside the festival's dates", () => {
+    const HINT = "Outside the festival's dates (May 9–11, 2025). You can still save it."
+    const row = {
+      id: 901, artist_id: 9, artist_slug: 'phish', artist_name: 'Phish', text_only: false,
+      act_kind: null, billing_tier: 'not_stated', position: 0, day_date: null, stage: null,
+      set_time: null, venue_id: null,
+    }
+
+    async function openLineup(dates: Partial<FestivalDetail> = {}) {
+      const user = userEvent.setup()
+      mockUseFestivals.mockReturnValue({
+        data: { festivals: [makeFestival()], count: 1 },
+        isLoading: false,
+        error: null,
+      })
+      mockUseFestival.mockReturnValue({ data: makeFestivalDetail(dates), isLoading: false })
+      mockUseFestivalLineup.mockReturnValue({ data: { artists: [row], count: 1 }, isLoading: false })
+      const view = renderWithProviders(<FestivalManagement />)
+      await user.click(screen.getByTitle('Manage lineup'))
+      return { user, container: view.container }
+    }
+
+    function expectHintOnlyOutside(place: HTMLElement) {
+      const day = place.querySelector('input[type="date"]') as HTMLInputElement
+      const hint = () => within(place).queryByText(HINT)
+      expect(hint()).not.toBeInTheDocument()
+      for (const [value, outside] of [
+        ['2025-05-08', true],
+        ['2025-05-09', false],
+        ['2025-05-12', true],
+        ['2025-05-11', false],
+        ['2025-05-08', true],
+        ['', false],
+        ['2025-05-12', true],
+      ] as const) {
+        fireEvent.change(day, { target: { value } })
+        expect(hint() !== null, value).toBe(outside)
+      }
+    }
+
+    it('is hinted at in the add form, and the act is still added', async () => {
+      searchArtists.current = [{ id: 12, name: 'Devo', city: null }]
+      const { user, container } = await openLineup()
+      expectHintOnlyOutside(container)
+
+      await user.type(screen.getByPlaceholderText('Search artists to add...'), 'Devo')
+      await user.click(screen.getByRole('button', { name: 'Devo' }))
+      expect(addEntry.mock.calls[0][0].data.day_date).toBe('2025-05-12')
+    })
+
+    it('names dates in two months as the festival pages print them', async () => {
+      const { user, container } = await openLineup({ start_date: '2025-05-30', end_date: '2025-06-01' })
+      await user.click(screen.getByRole('button', { name: 'Edit lineup entry for Phish' }))
+      for (const place of [container, screen.getByRole('dialog')]) {
+        const day = place.querySelector('input[type="date"]') as HTMLInputElement
+        fireEvent.change(day, { target: { value: '2025-06-02' } })
+        expect(
+          within(place).getByText(
+            "Outside the festival's dates (May 30 – Jun 1, 2025). You can still save it."
+          )
+        ).toBeInTheDocument()
+      }
+    })
+
+    it('is hinted at in the edit dialog, and still saved', async () => {
+      const { user } = await openLineup()
+      await user.click(screen.getByRole('button', { name: 'Edit lineup entry for Phish' }))
+      const dialog = screen.getByRole('dialog')
+      expectHintOnlyOutside(dialog)
+
+      await user.click(within(dialog).getByRole('button', { name: 'Save Changes' }))
+      expect(updateEntry.mock.calls[0][0].data.day_date).toBe('2025-05-12')
+    })
+  })
+
   it('navigates into the venue management panel', async () => {
     const user = userEvent.setup()
     mockUseFestivals.mockReturnValue({
@@ -654,6 +870,91 @@ describe('FestivalManagement', () => {
         <CreateFestivalForm open onOpenChange={vi.fn()} onSuccess={vi.fn()} />
       )
       expect(screen.getByLabelText('Name *')).toHaveValue('')
+    })
+  })
+
+  describe('the source of a cancelled edition', () => {
+    const SOURCE = 'https://example.com/news'
+    const FIELD = /Cancellation Source/
+
+    async function chooseStatus(name: string) {
+      fireEvent.click(screen.getByLabelText('Status'))
+      fireEvent.click(await screen.findByRole('option', { name }))
+    }
+    function renderEdit(overrides: Partial<FestivalDetail>) {
+      renderWithProviders(
+        <EditFestivalFormFields
+          festival={makeFestivalDetail(overrides)}
+          open
+          onOpenChange={vi.fn()}
+          onSuccess={vi.fn()}
+        />
+      )
+    }
+    const save = () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    const sent = () => updateFestival.mock.calls[0][0].data
+
+    it('is asked for only when the status is cancelled, and is then required', async () => {
+      renderEdit({ status: 'confirmed' })
+      expect(screen.queryByLabelText(FIELD)).not.toBeInTheDocument()
+
+      await chooseStatus('Cancelled')
+      save()
+      expect(screen.getByText(/Cancellation source is required/)).toBeInTheDocument()
+      expect(updateFestival).not.toHaveBeenCalled()
+
+      fireEvent.change(screen.getByLabelText(FIELD), { target: { value: ` ${SOURCE} ` } })
+      save()
+      expect(sent()).toMatchObject({ status: 'cancelled', cancelled_source_url: SOURCE })
+    })
+
+    it('is not sent once the status is no longer cancelled', async () => {
+      renderEdit({ status: 'cancelled', cancelled_source_url: SOURCE })
+      expect(screen.getByLabelText(FIELD)).toHaveValue(SOURCE)
+      await chooseStatus('Completed')
+      expect(screen.queryByLabelText(FIELD)).not.toBeInTheDocument()
+      save()
+      expect(sent().status).toBe('completed')
+      expect(sent().cancelled_source_url).toBeUndefined()
+    })
+
+    it('cannot be blanked, but does not block an edition stored without one', () => {
+      renderEdit({ status: 'cancelled', cancelled_source_url: SOURCE })
+      fireEvent.change(screen.getByLabelText(FIELD), { target: { value: '' } })
+      save()
+      expect(updateFestival).not.toHaveBeenCalled()
+
+      cleanup()
+      renderEdit({ status: 'cancelled', cancelled_source_url: null })
+      expect(screen.getByLabelText('Cancellation Source')).toHaveValue('')
+      save()
+      expect(sent().status).toBe('cancelled')
+      expect(sent().cancelled_source_url).toBeUndefined()
+    })
+
+    it('is sent when a festival is created as cancelled', async () => {
+      renderWithProviders(
+        <CreateFestivalForm open onOpenChange={vi.fn()} onSuccess={vi.fn()} />
+      )
+      const fill = (label: string, value: string) =>
+        fireEvent.change(screen.getByLabelText(label), { target: { value } })
+      fill('Name *', 'Off Fest')
+      fill('Series Slug *', 'off-fest')
+      fill('Edition Year *', '2020')
+      fill('Start Date *', '2020-06-12')
+      fill('End Date *', '2020-06-14')
+      await chooseStatus('Cancelled')
+      const create = () =>
+        fireEvent.click(screen.getByRole('button', { name: 'Create Festival' }))
+      create()
+      expect(createFestival).not.toHaveBeenCalled()
+      fill('Cancellation Source *', SOURCE)
+      create()
+      expect(createFestival.mock.calls[0][0]).toMatchObject({
+        status: 'cancelled',
+        cancelled_source_url: SOURCE,
+      })
     })
   })
 })

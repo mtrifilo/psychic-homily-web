@@ -110,7 +110,7 @@ func (s *TagFilterIntegrationTestSuite) tag(entityType string, entityID uint, sl
 		TagID:         tag.ID,
 		EntityType:    entityType,
 		EntityID:      entityID,
-		AddedByUserID: s.user.ID,
+		AddedByUserID: &s.user.ID,
 	}).Error)
 }
 

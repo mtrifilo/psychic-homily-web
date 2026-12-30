@@ -37,7 +37,9 @@ import { hasRenderableSocialLink, socialLinkHref } from '@/lib/socialLinks'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { FestivalLineup } from './FestivalLineup'
-import { showsDayHeadings } from '../lineupCoverage'
+import { CancellationNotice } from './CancellationNotice'
+import { cancelledDaysNotice, cancelledEditionNotice, hasFestivalEnded } from '../cancellations'
+import { countActs, countPlayedArtists, showsDayHeadings } from '../lineupCoverage'
 import { seriesYearEntries } from '../seriesYears'
 import { SimilarFestivals } from './SimilarFestivals'
 import { SeriesHistory } from './SeriesHistory'
@@ -54,12 +56,21 @@ import { discussionsEnabled } from '@/lib/featureSwitches'
 import { EntityTagList, AddTagDialog } from '@/features/tags'
 import { useQueryClient } from '@tanstack/react-query'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
+import { useHydrated } from '@/lib/hooks/common/useHydrated'
 
 interface FestivalDetailProps {
   idOrSlug: string | number
+  /**
+   * The instant the route rendered at, in ISO form. The server and the
+   * hydration render judge by it, so they agree; after that the browser's own
+   * clock takes over, because the HTML may have been cached before the
+   * festival's last day ended.
+   */
+  renderedAt: string
 }
 
-export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
+export function FestivalDetail({ idOrSlug, renderedAt }: FestivalDetailProps) {
+  const hydrated = useHydrated()
   const { data: festival, isLoading, error } = useFestival({ idOrSlug })
   const { user, isAuthenticated } = useIsAuthenticated()
   const queryClient = useQueryClient()
@@ -188,8 +199,43 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
   const hasTicketRow = !!offer?.linked || !!offer?.vendorName
   const hasLinks = !!websiteHref || hasTicketRow || hasSocialLinks
 
+  const editionCancelled = festival.status === 'cancelled'
+  const ended = hasFestivalEnded(festival, hydrated ? new Date() : new Date(renderedAt))
+  const cancelledDays = festival.cancelled_days ?? []
+  // One number wherever the page says how many acts were announced. The API's
+  // count leaves out text-only acts, so it only stands in for the lineup.
+  const announcedCount = artistsData ? countActs(artists) : festival.artist_count
+  const cancelledDates = new Set(cancelledDays.map((day) => day.day_date))
+  const cancellation = editionCancelled
+    ? cancelledEditionNotice(
+        festival.cancelled_source_url,
+        // The notice says the acts are listed below, so it needs the list, or
+        // one on its way.
+        artistsData || artistsLoading ? announcedCount : 0,
+        ended
+      )
+    : cancelledDays.length > 0
+      ? cancelledDaysNotice(
+          festival,
+          cancelledDays,
+          artists.some((act) => !!act.day_date && cancelledDates.has(act.day_date))
+        )
+      : null
+
+  // Who played is stated only once the festival is over, and only where a day
+  // or the edition was cancelled: elsewhere it would repeat the lineup's size.
+  const playedCount = editionCancelled
+    ? ended ? 0 : null
+    : cancelledDays.length > 0 && festival.status === 'completed' && artistsData
+      ? countPlayedArtists(artists)
+      : null
   const statsItems = [
-    { label: 'Artists', value: festival.artist_count },
+    ...(!editionCancelled
+      ? [{ label: 'Artists', value: festival.artist_count }]
+      : announcedCount > 0
+        ? [{ label: 'Announced', value: announcedCount }]
+        : []),
+    ...(playedCount !== null ? [{ label: 'Played', value: playedCount }] : []),
     { label: 'Venues', value: festival.venue_count },
   ]
 
@@ -302,6 +348,7 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
               className="mt-3"
             />
           )}
+          {cancellation && <CancellationNotice {...cancellation} />}
           <EntitySaveSuccessBanner visible={saveBanner.isVisible} />
           <AttributionLine entityType="festival" entityId={festival.id} />
           <EntityTagList
@@ -318,11 +365,16 @@ export function FestivalDetail({ idOrSlug }: FestivalDetailProps) {
           <div className="flex justify-center py-8">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>
-        ) : (
+        ) : artistsData && (
+          // Not without the read: a cancelled day alone would pass for the
+          // whole lineup.
           <FestivalLineup
             artists={artists}
             multiDay={hasDayHeadings}
             lineupOrder={festival.lineup_order}
+            cancelledDays={festival.cancelled_days ?? undefined}
+            editionCancelled={editionCancelled}
+            ended={ended}
           />
         )}
 

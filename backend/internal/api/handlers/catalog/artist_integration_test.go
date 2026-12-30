@@ -194,7 +194,7 @@ func (s *ArtistHandlerIntegrationSuite) tagArtist(artistID uint, tagSlug string)
 		TagID:         tag.ID,
 		EntityType:    catalogm.TagEntityArtist,
 		EntityID:      artistID,
-		AddedByUserID: adder.ID,
+		AddedByUserID: &adder.ID,
 	}
 	s.Require().NoError(s.deps.DB.Create(&entityTag).Error)
 }

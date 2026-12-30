@@ -12,7 +12,7 @@ import type { FestivalDetail, FestivalListItem } from './types'
 export function seriesYearEntries(
   festival: Pick<
     FestivalDetail,
-    'id' | 'slug' | 'series_slug' | 'edition_year' | 'artist_count'
+    'id' | 'slug' | 'series_slug' | 'edition_year' | 'artist_count' | 'status'
   >,
   editions: readonly FestivalListItem[] | undefined
 ): YearStripEntry[] {
@@ -28,6 +28,7 @@ export function seriesYearEntries(
       year: edition.edition_year,
       count: edition.artist_count,
       href: `/festivals/${edition.slug}`,
+      cancelled: edition.status === 'cancelled',
     }))
     .sort((a, b) => b.year - a.year)
 }

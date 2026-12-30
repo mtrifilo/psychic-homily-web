@@ -182,9 +182,18 @@
       },
       "additionalProperties": true
     },
+    "cancellation_source": {
+      "type": "string",
+      "pattern": "^https?://",
+      "maxLength": 2048,
+      "description": "The full URL of the page that says so. Cited, never inferred, and never a URL that is only printed in the image."
+    },
     "festival": {
       "type": "object",
       "required": ["entity_type", "name", "series_slug", "edition_year", "start_date", "end_date"],
+      "if": { "properties": { "status": { "const": "cancelled" } }, "required": ["status"] },
+      "then": { "required": ["cancelled_source_url"] },
+      "else": { "not": { "required": ["cancelled_source_url"] } },
       "properties": {
         "entity_type": { "const": "festival" },
         "name": { "type": "string", "minLength": 1 },
@@ -200,7 +209,30 @@
         "website": { "type": "string" },
         "ticket_url": { "type": "string" },
         "flyer_url": { "type": "string" },
-        "status": { "type": "string" },
+        "status": {
+          "type": "string",
+          "description": "announced, confirmed, cancelled or completed. \"cancelled\" is for a whole edition that did not take place, and needs cancelled_source_url."
+        },
+        "cancelled_source_url": {
+          "$ref": "#/definitions/cancellation_source",
+          "description": "The page that says the edition was cancelled. Only with status \"cancelled\"."
+        },
+        "cancelled_days": {
+          "type": "array",
+          "description": "Days cancelled as a whole, whether or not an act is dated to them. When every day was cancelled, the edition was: use status instead.",
+          "items": {
+            "type": "object",
+            "required": ["day_date", "source_url"],
+            "properties": {
+              "day_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+              "source_url": {
+                "$ref": "#/definitions/cancellation_source",
+                "description": "The page that says the day was cancelled."
+              }
+            },
+            "additionalProperties": true
+          }
+        },
         "lineup_order": { "type": "string", "enum": ["source", "set_time", "unknown"] },
         "artists": {
           "type": "array",
@@ -211,7 +243,7 @@
               "name": { "type": "string", "minLength": 1 },
               "text_only": {
                 "type": "boolean",
-                "description": "True for a non-music person on the lineup (a comedian, a speaker) that the source lists as such. The act is listed by name as text: no artist is looked up or created, so it must NOT also be a top-level artist item. Omit for every music act."
+                "description": "True for a non-music person on the lineup (a comedian, a speaker) that the source lists as such, and for a superjam, a talk or a film. The act is listed by name as text: no artist is looked up or created, so it must NOT also be a top-level artist item. Omit for every other music act."
               },
               "act_kind": {
                 "type": "string",
@@ -225,7 +257,11 @@
               "position": { "type": "integer" },
               "day_date": { "type": "string" },
               "stage": { "type": "string" },
-              "set_time": { "type": "string" }
+              "set_time": { "type": "string" },
+              "cancelled_source_url": {
+                "$ref": "#/definitions/cancellation_source",
+                "description": "The page that says this act was cancelled. The act keeps its place in the lineup, marked. Omit for an act on a cancelled day or in a cancelled edition: mark the day or the edition."
+              }
             },
             "additionalProperties": true
           }

@@ -35,7 +35,7 @@ func makeCommentResponse(id uint, entityType string, entityID uint, userID uint)
 		EntityType:      entityType,
 		EntityID:        entityID,
 		Kind:            "comment",
-		UserID:          userID,
+		UserID:          &userID,
 		Depth:           0,
 		Body:            "Test comment body",
 		BodyHTML:        "<p>Test comment body</p>",

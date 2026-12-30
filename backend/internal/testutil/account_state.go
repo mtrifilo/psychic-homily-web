@@ -25,6 +25,13 @@ func SoftDeleteAccount(t *testing.T, db *gorm.DB, userID uint) {
 	setAccountState(t, db, userID, map[string]any{"is_active": false, "deleted_at": time.Now()})
 }
 
+// SoftDeleteAccountPastRecovery is SoftDeleteAccount a year ago, longer than any
+// recovery grace period, so the account is due for purge.
+func SoftDeleteAccountPastRecovery(t *testing.T, db *gorm.DB, userID uint) {
+	t.Helper()
+	setAccountState(t, db, userID, map[string]any{"is_active": false, "deleted_at": time.Now().AddDate(-1, 0, 0)})
+}
+
 // ReopenAccount makes the account userID live again from either closed state.
 func ReopenAccount(t *testing.T, db *gorm.DB, userID uint) {
 	t.Helper()

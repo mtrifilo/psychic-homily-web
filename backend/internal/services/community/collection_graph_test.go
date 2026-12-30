@@ -55,7 +55,7 @@ func (suite *CollectionServiceIntegrationTestSuite) addArtistItemToCollection(co
 		CollectionID:  collectionID,
 		EntityType:    communitym.CollectionEntityArtist,
 		EntityID:      artistID,
-		AddedByUserID: addedByUserID,
+		AddedByUserID: &addedByUserID,
 	}
 	suite.Require().NoError(suite.db.Create(item).Error)
 }
@@ -67,7 +67,7 @@ func (suite *CollectionServiceIntegrationTestSuite) addNonArtistItemToCollection
 		CollectionID:  collectionID,
 		EntityType:    entityType,
 		EntityID:      entityID,
-		AddedByUserID: addedByUserID,
+		AddedByUserID: &addedByUserID,
 	}
 	suite.Require().NoError(suite.db.Create(item).Error)
 }
@@ -449,6 +449,17 @@ func (suite *CollectionServiceIntegrationTestSuite) TestGetCollectionGraph_Multi
 	suite.Require().NoError(err)
 	suite.Len(graph.Nodes, 2)
 	suite.Len(graph.Links, 1)
+
+	// With one day cancelled the act still played; with both, it did not.
+	for i, day := range []string{"2026-06-12", "2026-06-14"} {
+		suite.Require().NoError(suite.db.Create(&catalogm.FestivalCancelledDay{
+			FestivalID: festival.ID, DayDate: day, SourceURL: "https://example.com/news",
+		}).Error)
+		graph, err = suite.collectionService.GetCollectionGraph(priv.Slug, creator.ID, nil)
+		suite.Require().NoError(err)
+		suite.Len(graph.Nodes, 2)
+		suite.Len(graph.Links, 1-i)
+	}
 }
 
 // TestGetCollectionGraph_MultiType_NodeIDsAreItemIDs verifies the node-ID
@@ -522,7 +533,7 @@ func (suite *CollectionServiceIntegrationTestSuite) TestGetCollectionGraph_NodeC
 			CollectionID:  priv.ID,
 			EntityType:    communitym.CollectionEntityArtist,
 			EntityID:      a.ID,
-			AddedByUserID: creator.ID,
+			AddedByUserID: &creator.ID,
 		}
 	}
 	suite.Require().NoError(suite.db.Create(&items).Error)
@@ -608,7 +619,7 @@ func (suite *CollectionServiceIntegrationTestSuite) TestGetCollectionGraph_NodeC
 			CollectionID:  priv.ID,
 			EntityType:    communitym.CollectionEntityArtist,
 			EntityID:      a.ID,
-			AddedByUserID: creator.ID,
+			AddedByUserID: &creator.ID,
 		}
 	}
 	suite.Require().NoError(suite.db.Create(&items).Error)
@@ -670,7 +681,7 @@ func (suite *CollectionServiceIntegrationTestSuite) TestGetCollectionGraph_PreBu
 			CollectionID:  priv.ID,
 			EntityType:    communitym.CollectionEntityArtist,
 			EntityID:      a.ID,
-			AddedByUserID: creator.ID,
+			AddedByUserID: &creator.ID,
 			Position:      i,
 		}
 	}

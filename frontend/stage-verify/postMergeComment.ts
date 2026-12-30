@@ -1,5 +1,5 @@
 import type { Entry } from './entry'
-import { STAGE_CHECK_HEADING, type MergedPr } from './repo'
+import { STAGE_CHECK_HEADING, type MainCommit, type MergedPr } from './repo'
 import type { RunFacts } from './session'
 import type { StageWait } from './stageServes'
 
@@ -27,6 +27,11 @@ export interface EntryOutcome {
 /** The release tag the evidence goes on, one per pull request. */
 export function releaseTag(pr: number): string {
   return `pr-${pr}-stage-check`
+}
+
+/** The batch merge that carried a pull request to main, in words. */
+export function describeBatch(batch: MainCommit): string {
+  return `${batch.pr === null ? 'a batch' : `batch #${batch.pr}`} (${batch.sha.slice(0, 9)} on main)`
 }
 
 export function describeWait(w: StageWait): string {
@@ -96,6 +101,8 @@ function renderOutcome(o: EntryOutcome, url: (file: string) => string): string[]
 
 export interface CommentInput {
   pr: MergedPr
+  /** The batch merge that brought the pull request to main; null when it was merged on its own. */
+  batch: MainCommit | null
   repo: string
   date: Date
   served: StageWait
@@ -125,7 +132,7 @@ export function renderComment(c: CommentInput): string {
   const out: string[] = [
     STAGE_CHECK_HEADING,
     '',
-    `Run on ${c.date.toISOString().slice(0, 10)} with the stage driver (\`bun stage-verify/cli.ts post-merge ${c.pr.number}\`) after merge \`${c.pr.mergeSha.slice(0, 9)}\`. Stage: ${describeWait(c.served) || 'not checked'}.${seeded ? ` Seeded with \`stage-seed\` ${seeded}, instance \`${c.instance}\`.` : ''}`,
+    `Run on ${c.date.toISOString().slice(0, 10)} with the stage driver (\`bun stage-verify/cli.ts post-merge ${c.pr.number}\`) after merge \`${c.pr.mergeSha.slice(0, 9)}\`${c.batch ? `, which reached main in ${describeBatch(c.batch)}` : ''}. Stage: ${describeWait(c.served) || 'not checked'}.${seeded ? ` Seeded with \`stage-seed\` ${seeded}, instance \`${c.instance}\`.` : ''}`,
     '',
     verdict,
   ]

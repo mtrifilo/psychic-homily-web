@@ -170,7 +170,7 @@ export function FestivalList() {
 
       {/* Mobile: Sheet trigger + density toggle. Desktop hides the Sheet (the
           bar below takes over) but keeps the density toggle on this row. */}
-      <div className="flex items-center justify-between mb-4 gap-2">
+      <div className="flex flex-wrap items-center justify-between mb-4 gap-2">
         <TagFacetSheet
           selectedSlugs={selectedTags}
           onToggle={handleTagsChange}
@@ -221,7 +221,7 @@ export function FestivalList() {
             <div
               className={
                 density === 'compact'
-                  ? 'flex flex-col gap-px'
+                  ? 'flex flex-col gap-px max-sm:gap-0 max-sm:border-t max-sm:border-border'
                   : density === 'expanded'
                     ? 'grid grid-cols-1 gap-5'
                     : 'grid grid-cols-1 @sm:grid-cols-2 @2xl:grid-cols-3 gap-3'

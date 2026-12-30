@@ -1943,7 +1943,7 @@ type commentRow struct {
 	EntityType string
 	EntityID   uint
 	Body       string
-	UserID     uint
+	UserID     *uint
 }
 
 // entityNameRow projects the (id, name|title, slug) tuple from a parent
@@ -1974,7 +1974,7 @@ func (s *NotificationFilterService) enrichCommentNotifications(entries []contrac
 
 	userIDs := make([]uint, 0, len(commentsByID))
 	for _, c := range commentsByID {
-		userIDs = append(userIDs, c.UserID)
+		userIDs = append(userIDs, shared.UserIDOrZero(c.UserID))
 	}
 	// Public chain (PSY-1940). The notification feed is private to its
 	// recipient, but the name it carries is a THIRD PARTY's — the commenter —
@@ -1995,8 +1995,9 @@ func (s *NotificationFilterService) enrichCommentNotifications(entries []contrac
 		if !found {
 			continue
 		}
-		e.CommenterName = names[c.UserID]
-		if u, hasUsername := usernames[c.UserID]; hasUsername && u != nil {
+		authorID := shared.UserIDOrZero(c.UserID)
+		e.CommenterName = names[authorID]
+		if u, hasUsername := usernames[authorID]; hasUsername && u != nil {
 			e.CommenterUsername = *u
 		}
 		e.CommentExcerpt = engagement.BuildExcerpt(c.Body, commentInboxExcerptMaxRunes)

@@ -117,7 +117,7 @@ func (s *RevisionServiceIntegrationTestSuite) TestRollback_RecordsTheObservedOld
 	// it submitted the year as a string. See NumericEditBounds.LegacyTextEncoding.
 	raw := json.RawMessage(`[{"field":"founded_year","old_value":"1990","new_value":"1985"}]`)
 	revision := &adminm.Revision{
-		EntityType: "label", EntityID: label.ID, UserID: admin.ID, FieldChanges: &raw,
+		EntityType: "label", EntityID: label.ID, UserID: &admin.ID, FieldChanges: &raw,
 	}
 	s.Require().NoError(s.db.Create(revision).Error)
 	s.Require().NoError(s.db.Model(&catalogm.Label{}).Where("id = ?", label.ID).
@@ -157,7 +157,7 @@ func (s *RevisionServiceIntegrationTestSuite) TestRollback_RecordsTheEntitySpell
 	// null is the spelling a stored row can still carry.
 	raw := json.RawMessage(`[{"field":"description","old_value":"restored blurb","new_value":null}]`)
 	revision := &adminm.Revision{
-		EntityType: "artist", EntityID: artist.ID, UserID: admin.ID, FieldChanges: &raw,
+		EntityType: "artist", EntityID: artist.ID, UserID: &admin.ID, FieldChanges: &raw,
 	}
 	s.Require().NoError(s.db.Create(revision).Error)
 
@@ -293,7 +293,7 @@ func (s *RevisionServiceIntegrationTestSuite) TestRollback_PlantedNewValueIsRefu
 	// held, which is exactly why the claim cannot be trusted.
 	raw := json.RawMessage(`[{"field":"description","old_value":"planted old","new_value":"planted new"}]`)
 	revision := &adminm.Revision{
-		EntityType: "artist", EntityID: artist.ID, UserID: admin.ID, FieldChanges: &raw,
+		EntityType: "artist", EntityID: artist.ID, UserID: &admin.ID, FieldChanges: &raw,
 	}
 	s.Require().NoError(s.db.Create(revision).Error)
 

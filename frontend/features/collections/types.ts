@@ -233,7 +233,8 @@ export interface CollectionItem {
    */
   image_url?: string | null
   position: number
-  added_by_user_id: number
+  /** Null when the person who added it closed their account. */
+  added_by_user_id: number | null
   added_by_name: string
   notes?: string | null
   notes_html?: string

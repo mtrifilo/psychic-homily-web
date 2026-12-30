@@ -16,6 +16,7 @@ import (
 	apperrors "psychic-homily-backend/internal/errors"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/shared"
 )
 
 // ArtistRelationshipService handles artist relationship business logic.
@@ -153,7 +154,7 @@ func (s *ArtistRelationshipService) joinComputedRelationship(tx *gorm.DB, src, t
 		Update("auto_derived", false).Error; err != nil {
 		return fmt.Errorf("failed to make relationship hand-made: %w", err)
 	}
-	return s.recalculateScore(tx, src, tgt, relType)
+	return recalculateScore(tx, src, tgt, relType)
 }
 
 // GetRelationship retrieves a relationship between two artists (order-independent).
@@ -290,8 +291,9 @@ func (s *ArtistRelationshipService) DeleteRelationship(artistA, artistB uint, re
 // computed link.
 //
 // It takes no row lock, so a vote locks its vote row before the relationship
-// row, the same order in which relationship deletes remove votes and then the
-// relationship. recalculateScore repeats the auto_derived condition in its
+// row, the order shared.LockForRecount requires and the one in which
+// relationship deletes remove votes and then the relationship.
+// recalculateScore repeats the auto_derived condition in its
 // write, so a row that is computed by then still gets no score from a vote;
 // this check refuses before any vote row is written.
 func requireHandMadeRelationship(tx *gorm.DB, src, tgt uint, relType string) error {
@@ -357,7 +359,7 @@ func (s *ArtistRelationshipService) Vote(artistA, artistB uint, relType string, 
 		}
 
 		// Recalculate score
-		return s.recalculateScore(tx, src, tgt, relType)
+		return recalculateScore(tx, src, tgt, relType)
 	})
 }
 
@@ -386,7 +388,7 @@ func (s *ArtistRelationshipService) RemoveVote(artistA, artistB uint, relType st
 			return apperrors.ErrArtistRelationshipVoteNotFound()
 		}
 
-		return s.recalculateScore(tx, src, tgt, relType)
+		return recalculateScore(tx, src, tgt, relType)
 	})
 }
 
@@ -1638,6 +1640,10 @@ func (s *ArtistRelationshipService) computeFestivalCobillCrossEdges(centerID uin
 //     restricted to pairs where both ends are in relatedIDs.
 //
 // `limit > 0` applies a LIMIT clause; `limit == 0` means no limit.
+//
+// A festival counts only when neither artist's appearance was cancelled, by the
+// act, its day or the edition. queryFestivalCobillNames and
+// sharedFestivalEntities use the same rows, so names and counts agree.
 func (s *ArtistRelationshipService) queryFestivalCobillRows(
 	centerID uint,
 	relatedIDs []uint,
@@ -1661,8 +1667,8 @@ func (s *ArtistRelationshipService) queryFestivalCobillRows(
 				COUNT(DISTINCT fa1.festival_id) AS shared_count,
 				MAX(f.start_date) AS most_recent_start,
 				MAX(EXTRACT(YEAR FROM f.start_date))::int AS most_recent_year
-			FROM festival_artists fa1
-			JOIN festival_artists fa2 ON fa1.festival_id = fa2.festival_id
+			FROM festival_artists_not_cancelled fa1
+			JOIN festival_artists_not_cancelled fa2 ON fa1.festival_id = fa2.festival_id
 				AND fa2.artist_id <> fa1.artist_id
 			JOIN festivals f ON f.id = fa1.festival_id
 			WHERE fa1.artist_id = ?
@@ -1686,8 +1692,8 @@ func (s *ArtistRelationshipService) queryFestivalCobillRows(
 			COUNT(DISTINCT fa1.festival_id) AS shared_count,
 			MAX(f.start_date) AS most_recent_start,
 			MAX(EXTRACT(YEAR FROM f.start_date))::int AS most_recent_year
-		FROM festival_artists fa1
-		JOIN festival_artists fa2 ON fa1.festival_id = fa2.festival_id
+		FROM festival_artists_not_cancelled fa1
+		JOIN festival_artists_not_cancelled fa2 ON fa1.festival_id = fa2.festival_id
 			AND fa1.artist_id < fa2.artist_id
 		JOIN festivals f ON f.id = fa1.festival_id
 		WHERE fa1.artist_id IN ? AND fa2.artist_id IN ?
@@ -1746,8 +1752,8 @@ func (s *ArtistRelationshipService) queryFestivalCobillNames(pairs []festivalCob
 			f.name AS festival_name,
 			f.start_date AS start_date,
 			f.edition_year AS edition_year
-		FROM festival_artists fa1
-		JOIN festival_artists fa2 ON fa1.festival_id = fa2.festival_id
+		FROM festival_artists_not_cancelled fa1
+		JOIN festival_artists_not_cancelled fa2 ON fa1.festival_id = fa2.festival_id
 			AND fa1.artist_id < fa2.artist_id
 		JOIN festivals f ON f.id = fa1.festival_id
 		WHERE fa1.artist_id IN ? AND fa2.artist_id IN ?
@@ -1889,7 +1895,17 @@ func (s *ArtistRelationshipService) getVoteCountsAmong(artistIDs []uint) map[vot
 // limited to rows with auto_derived = false, so it never overwrites a computed
 // link's score. A write that matches no row returns the error that says why
 // (computed or missing), which rolls back the caller's transaction.
-func (s *ArtistRelationshipService) recalculateScore(tx *gorm.DB, sourceID, targetID uint, relType string) error {
+//
+// tx must be a transaction that has already written its vote rows. The
+// relationship row is locked before the count (shared.LockForRecount), so a
+// concurrent recount waits and then counts this transaction's votes too.
+func recalculateScore(tx *gorm.DB, sourceID, targetID uint, relType string) error {
+	if _, err := shared.LockForRecount(tx.Model(&catalogm.ArtistRelationship{}).
+		Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ?",
+			sourceID, targetID, relType)); err != nil {
+		return fmt.Errorf("failed to lock relationship: %w", err)
+	}
+
 	var upvotes, downvotes int64
 	if err := tx.Model(&catalogm.ArtistRelationshipVote{}).
 		Where("source_artist_id = ? AND target_artist_id = ? AND relationship_type = ? AND direction = 1",
@@ -1919,6 +1935,21 @@ func (s *ArtistRelationshipService) recalculateScore(tx *gorm.DB, sourceID, targ
 		return fmt.Errorf("score update matched no hand-made relationship row")
 	}
 	return nil
+}
+
+// RecountRelationshipScoreIfHandMade rewrites a hand-made relationship's score
+// from the votes left on it. A computed (auto_derived) or missing relationship
+// has no vote score, so nothing is written for one.
+func RecountRelationshipScoreIfHandMade(tx *gorm.DB, sourceID, targetID uint, relType string) error {
+	err := requireHandMadeRelationship(tx, sourceID, targetID, relType)
+	var relErr *apperrors.ArtistError
+	if errors.As(err, &relErr) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return recalculateScore(tx, sourceID, targetID, relType)
 }
 
 // CountRelationshipsByType returns the artist's relationship counts grouped

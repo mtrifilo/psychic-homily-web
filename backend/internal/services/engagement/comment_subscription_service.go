@@ -345,7 +345,7 @@ func (s *CommentSubscriptionService) loadLastCommenterNames(rows []watchingRow) 
 
 	type commentAuthorRow struct {
 		ID     uint
-		UserID uint
+		UserID *uint
 	}
 	var authors []commentAuthorRow
 	err := s.db.Table("comments").
@@ -359,7 +359,7 @@ func (s *CommentSubscriptionService) loadLastCommenterNames(rows []watchingRow) 
 
 	userIDs := make([]uint, 0, len(authors))
 	for _, a := range authors {
-		userIDs = append(userIDs, a.UserID)
+		userIDs = append(userIDs, shared.UserIDOrZero(a.UserID))
 	}
 	// Public chain (PSY-1940): these are the names of OTHER people's comments,
 	// rendered on the watching list, and they must read the same as the byline
@@ -372,7 +372,7 @@ func (s *CommentSubscriptionService) loadLastCommenterNames(rows []watchingRow) 
 
 	names := make(map[uint]string, len(authors))
 	for _, a := range authors {
-		if name, ok := namesByUser[a.UserID]; ok {
+		if name, ok := namesByUser[shared.UserIDOrZero(a.UserID)]; ok {
 			names[a.ID] = name
 		}
 	}
