@@ -12,7 +12,7 @@ import {
   formatShardFailures,
   looksLikeManifestShapeChange,
   partitionShardFailures,
-  shardBodyPath,
+  shardBodyPaths,
   shardIdFromRoute,
   type FamilyVerdict,
   type PrerenderManifestLike,
@@ -75,12 +75,22 @@ describe('findShardsWithoutFallback', () => {
   it('rejects a shard whose manifest entry has no rendered body on disk', () => {
     const failures = findShardsWithoutFallback(
       manifestWith(ALL_SHARD_IDS),
-      bodyPath => bodyPath !== shardBodyPath(SAMPLE_SHARD)
+      bodyPath => !shardBodyPaths(SAMPLE_SHARD).includes(bodyPath)
     )
 
     expect(failures).toHaveLength(1)
     expect(failures[0].route).toBe(shardRoutePath(SAMPLE_SHARD))
-    expect(failures[0].reason).toContain(shardBodyPath(SAMPLE_SHARD))
+    for (const path of shardBodyPaths(SAMPLE_SHARD)) expect(failures[0].reason).toContain(path)
+  })
+
+  it.each([
+    ['a plain build', 0],
+    ['a build with a platform adapter', 1],
+  ])('finds the bodies where %s puts them', (_build, place) => {
+    const onDisk = new Set(ALL_SHARD_IDS.map(id => shardBodyPaths(id)[place]))
+    expect(
+      findShardsWithoutFallback(manifestWith(ALL_SHARD_IDS), path => onDisk.has(path))
+    ).toEqual([])
   })
 
   it('treats an empty file as no body — a zero-byte document is not a fallback', () => {
@@ -135,7 +145,12 @@ describe('ALL_SHARD_IDS', () => {
   // two build artifacts it looks up, so that is what is pinned here.
   it('maps ids onto the served route paths and build artifacts', () => {
     expect(shardRoutePath(SAMPLE_SHARD)).toBe(`/sitemap/${SAMPLE_SHARD}.xml`)
-    expect(shardBodyPath(SAMPLE_SHARD)).toBe(`server/app/sitemap/${SAMPLE_SHARD}.xml.body`)
+    expect(shardBodyPaths(SAMPLE_SHARD)).toEqual([
+      `server/app/sitemap/${SAMPLE_SHARD}.xml.body`,
+      expect.stringMatching(
+        new RegExp(`^server/route-cache/APP_ROUTE/[0-9a-f]{64}/\\$/sitemap/${SAMPLE_SHARD}\\.xml\\.body$`)
+      ),
+    ])
   })
 })
 

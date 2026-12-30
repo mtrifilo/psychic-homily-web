@@ -2,9 +2,9 @@
  * Reading scene-weeks from the API — the week surface's binding of the shared
  * period fetch, and nothing else.
  *
- * A leaf module by design: the share card renders on the edge runtime, and
- * reaching this through the page module would drag the page view and its
- * JSON-LD helpers into that bundle for no reason.
+ * A leaf module by design: the share card imports it, and reaching this
+ * through the page module would drag the page view and its JSON-LD helpers into
+ * that card's bundle for no reason.
  */
 import { API_BASE_URL } from '@/lib/api-base'
 import { looksLikeSlug } from '@/lib/entity-slug'

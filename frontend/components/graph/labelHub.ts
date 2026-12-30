@@ -13,14 +13,12 @@
  * out-of-town anchor reads as out-of-town without a fetch.
  *
  * KEEP THIS MODULE DEPENDENCY-FREE. Despite living under `components/graph/`,
- * it is imported by `features/graph/sceneMap.ts`, which is on the EDGE runtime
- * path for the `/graph/this-week` share card (see `graphOverviewApi.ts` — that
- * function already sits near Vercel's 1 MB per-function limit). Today the only
- * import here is `formatLocation`, which imports nothing, and the caption code
- * minifies into that bundle at a few hundred bytes. Adding an import that pulls
- * React, d3, or react-force-graph — all of which sibling modules in this
- * directory do pull — would blow that budget AT DEPLOY, not at build. See
- * `pattern_og_edge_size_and_font_hermeticity`.
+ * it is imported by `features/graph/sceneMap.ts`, which is on the server path
+ * for the `/graph/this-week` share card (see `graphOverviewApi.ts`). Today the
+ * only import here is `formatLocation`, which imports nothing, and the caption
+ * code minifies into that bundle at a few hundred bytes. Adding an import that
+ * pulls React, d3, or react-force-graph (all of which sibling modules in this
+ * directory do pull) would drag a client rendering stack into the card.
  */
 
 import { formatLocation } from '@/lib/formatLocation'

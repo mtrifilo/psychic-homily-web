@@ -64,9 +64,9 @@ export interface MotifSpec {
  * of it. Anchored right and over-sized, it reads as a window onto the map with
  * the text beside it, which is the composition the mock locks.
  *
- * The limits are sized for a RASTERISED PNG: every element is work inside an
- * edge function that already sits at ~96% of Vercel's 1 MB limit and has a CPU
- * budget to keep, but none of it reaches a browser.
+ * The limits are sized for a RASTERISED PNG: every element is render work in
+ * the share-card function, which has a CPU budget to keep, but none of it
+ * reaches a browser.
  */
 export const CARD_MOTIF: MotifSpec = {
   box: { x: 470, y: -60, width: 800, height: 750 },

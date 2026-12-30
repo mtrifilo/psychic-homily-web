@@ -1,8 +1,9 @@
+import { connection } from 'next/server'
+
 import { OG_CONTENT_TYPE, OG_SIZE } from '@/lib/og/brand'
 import { renderGraphWeekOgCard } from '@/features/graph/graphWeekOgCard'
 import { GRAPH_WEEK_OG_ALT } from '@/features/graph/graphWeekOgLayout'
 
-export const runtime = 'edge'
 export const alt = GRAPH_WEEK_OG_ALT
 export const size = OG_SIZE
 export const contentType = OG_CONTENT_TYPE
@@ -34,6 +35,10 @@ export const contentType = OG_CONTENT_TYPE
  * reject its input; here every past date is legitimately reachable, so there is
  * nothing to reject.
  */
-export default function Image() {
+export default async function Image() {
+  // Without params or a request read this route is eligible for a build-time
+  // prerender, and a stored PNG would answer every `?w=` key with the week it
+  // was built in.
+  await connection()
   return renderGraphWeekOgCard()
 }

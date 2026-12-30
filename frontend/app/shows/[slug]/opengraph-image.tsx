@@ -1,3 +1,4 @@
+import type { ReactElement } from 'react'
 import { ImageResponse } from 'next/og'
 import * as Sentry from '@sentry/nextjs'
 import { API_BASE_URL } from '@/lib/api-base'
@@ -9,7 +10,6 @@ import {
   OG_CONTENT_TYPE,
   OG_FONT_FAMILY,
   OG_SIZE,
-  type OgFont,
 } from '@/lib/og/brand'
 import {
   OG_FALLBACK_CACHE_SECONDS,
@@ -17,6 +17,7 @@ import {
   ogCacheControl,
   ogFallbackCard,
 } from '@/lib/og/response'
+import { drawCard } from '@/lib/og/drawCard'
 import { isShowCardSettled } from '@/lib/og/settled'
 import { getShowLifecycleState } from '@/lib/utils/showTiming'
 import { saysSoldOut } from '@/features/shows/components/showSaleState'
@@ -48,7 +49,6 @@ import {
   venueOverflows,
 } from '@/features/shows/showOgLayout'
 
-export const runtime = 'edge'
 export const alt = 'Show details'
 export const size = OG_SIZE
 export const contentType = OG_CONTENT_TYPE
@@ -69,6 +69,7 @@ export const contentType = OG_CONTENT_TYPE
  * budgets can be unit-tested against the values the card actually uses.
  */
 interface ShowData {
+  id: number
   title?: string
   event_date: string
   /**
@@ -108,7 +109,7 @@ export default async function Image({ params }: { params: Promise<{ slug: string
   // `http:` URL, a WebP, an oversized scan — is a permanent fact about the row,
   // and holding those cards at 60s would re-render them forever. See
   // `FlyerOutcome`.
-  const flyerMissing = flyer.status === 'unavailable'
+  let holdSeconds = flyer.status === 'unavailable' ? OG_FALLBACK_CACHE_SECONDS : null
 
   // A rejection is the one flyer outcome worth reporting. Network failures are
   // data quality — a dead Instagram link is not an incident, and reporting them
@@ -124,24 +125,45 @@ export default async function Image({ params }: { params: Promise<{ slug: string
     })
   }
 
-  const card = renderCard(show, plate, fonts, degraded, flyerMissing)
+  if (plate) {
+    // The flyer is a stranger's file: `image_url` is writable by any
+    // email-verified user, and one that sizes cleanly here can still throw in
+    // the renderer or keep it busy. So this card is drawn on a thread that can
+    // be stopped, and the answer to any failure is the card without the flyer.
+    const card = buildCard(show, plate, degraded, holdSeconds)
+    const drawn = await drawCard(card.element, { ...OG_SIZE, fonts }, `${show.id} ${show.image_url}`)
+    if (drawn.status === 'drawn') {
+      return new Response(drawn.png, {
+        status: 200,
+        headers: {
+          'content-type': OG_CONTENT_TYPE,
+          // How close real flyers come to `DRAW_LIMIT_MS` where this runs.
+          'server-timing': `flyer-draw;dur=${Math.round(drawn.ms)}`,
+          ...card.headers,
+        },
+      })
+    }
+    Sentry.captureMessage('Show OG: flyer not drawn, falling back to the text card', {
+      level: drawn.status === 'failed' ? 'error' : 'warning',
+      tags: { service: 'og-image', outcome: drawn.status },
+      extra: {
+        slug,
+        host: hostOf(show.image_url),
+        ...(drawn.status === 'failed' ? { error: String(drawn.error) } : {}),
+      },
+    })
+    holdSeconds = drawn.status === 'slow' ? drawn.retryInSeconds : OG_FALLBACK_CACHE_SECONDS
+  }
+
+  const card = buildCard(show, null, degraded, holdSeconds)
   // Satori can throw while the body is STREAMED, which is after `ImageResponse`
-  // has already been constructed and returned — past every try/catch the route
-  // could wrap around it, and past the fail-open design in `loadRemoteImage`.
-  // Attacker-supplied bytes are the realistic trigger: `image_url` is writable
-  // by any email-verified user, and a JPEG that sizes cleanly here can still
-  // trap the rasteriser. Materialising the body is what turns that into a
-  // catchable error, and the answer to it is the card we know renders.
-  const buffered = await materialize(card)
-  if (buffered) return buffered
-  Sentry.captureMessage('Show OG: render threw, falling back to the text card', {
-    level: 'error',
-    tags: { service: 'og-image' },
-    extra: { slug, hadPlate: Boolean(plate) },
-  })
+  // has already been constructed and returned, past every try/catch the route
+  // could wrap around it. Materialising the body is what turns that into a
+  // catchable error.
   return (
-    (plate && (await materialize(renderCard(show, null, fonts, degraded, true)))) ??
-    ogFallbackCard(fonts)
+    (await materialize(
+      new ImageResponse(card.element, { ...OG_SIZE, fonts, headers: card.headers })
+    )) ?? ogFallbackCard(fonts)
   )
 }
 
@@ -177,13 +199,13 @@ function hostOf(raw: string | null | undefined): string {
   }
 }
 
-function renderCard(
+/** `holdSeconds` is set when the card lacks a flyer it may get back. */
+function buildCard(
   show: ShowData,
   plate: Plate | null,
-  fonts: OgFont[] | undefined,
   degraded: boolean,
-  flyerMissing: boolean
-): ImageResponse {
+  holdSeconds: number | null
+): { element: ReactElement; headers: Record<string, string> } {
   // The text column narrows only when there is actually a plate beside it, so a
   // flyer-less show renders exactly the card it rendered before.
   const textWidth = plate ? TEXT_WIDTH_WITH_PLATE : CONTENT_WIDTH
@@ -283,8 +305,8 @@ function renderCard(
   // short window before this branch is reached.
   const settled = isShowCardSettled(showTiming)
 
-  return new ImageResponse(
-    (
+  return {
+    element: (
       <div
         style={{
           width: '100%',
@@ -454,8 +476,8 @@ function renderCard(
               style={{
                 display: 'flex',
                 fontFamily: OG_FONT_FAMILY.sans,
-                // 400, not the design's Medium: the edge bundle carries no
-                // 500 instance (see the WEIGHTS note in `lib/og/brand.ts`), and
+                // 400, not the design's Medium: no 500 instance ships (see
+                // the WEIGHTS note in `lib/og/brand.ts`), and
                 // `fitVenueSize` measures this line against the 400 table.
                 fontWeight: 400,
                 fontSize: venueSize,
@@ -487,31 +509,25 @@ function renderCard(
         {plate && cancelledOverlay}
       </div>
     ),
-    {
-      ...OG_SIZE,
-      fonts,
-      // Same rule the weekly card writes down: anything that can STILL CHANGE
-      // gets the short window; only genuinely settled content caches hard. A
-      // show that has not happened yet can be cancelled or sell out from the
-      // admin at any moment, and `ogCacheControl` sets stale-while-revalidate
-      // equal to s-maxage — so an hour here would mean up to two hours of
-      // serving a card that says a sold-out show is available.
-      //
-      // A card drawn without the brand fonts is held shorter still: its fit
-      // budgets assumed the brand faces' metrics, so it may be visually wrong. A card
-      // whose flyer failed to load is held on the same footing — it is an
-      // incomplete render, not a settled one.
-      headers: {
-        'cache-control': ogCacheControl(
-          degraded || flyerMissing
-            ? OG_FALLBACK_CACHE_SECONDS
-            : settled
-              ? SETTLED_REVALIDATE
-              : LIVE_REVALIDATE
-        ),
-      },
-    }
-  )
+    // Same rule the weekly card writes down: anything that can STILL CHANGE
+    // gets the short window; only genuinely settled content caches hard. A
+    // show that has not happened yet can be cancelled or sell out from the
+    // admin at any moment, and `ogCacheControl` sets stale-while-revalidate
+    // equal to s-maxage — so an hour here would mean up to two hours of
+    // serving a card that says a sold-out show is available.
+    //
+    // A card drawn without the brand fonts is held shorter still: its fit
+    // budgets assumed the brand faces' metrics, so it may be visually wrong. A card
+    // whose flyer is missing for now is an incomplete render, not a settled one,
+    // and says itself how long it may stand.
+    headers: {
+      'cache-control': ogCacheControl(
+        degraded
+          ? OG_FALLBACK_CACHE_SECONDS
+          : (holdSeconds ?? (settled ? SETTLED_REVALIDATE : LIVE_REVALIDATE))
+      ),
+    },
+  }
 }
 
 /** A show that has not happened yet can be cancelled or sell out at any time. */

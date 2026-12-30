@@ -136,12 +136,10 @@ describe('readImageHeader rejections', () => {
     expect(readImageHeader(b)).toBeNull()
   })
 
-  // The accepted set is deliberately EXACTLY what Satori can rasterise
-  // (`[png, apng, jpeg, gif, svg]`). Anything else throws `Unsupported image
-  // type` from inside `ImageResponse` and 500s the route — so accepting a
-  // format we can size but cannot draw is worse than rejecting it. WebP is the
-  // live case: it parses easily and is common on the web, and it would have
-  // taken the whole card down.
+  // The accepted set is deliberately EXACTLY what the card can rasterise, so
+  // accepting a format we can size but cannot draw is worse than rejecting it.
+  // WebP is the live case: it is common on the web, and Satori sizes it, but
+  // resvg draws nothing for it and raises no error.
   it('rejects a WebP the rasteriser cannot draw, rather than sizing it', () => {
     expect(readImageHeader(webpVp8x(1200, 1600))).toBeNull()
   })

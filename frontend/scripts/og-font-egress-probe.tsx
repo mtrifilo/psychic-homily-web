@@ -13,35 +13,20 @@
  * mean the residual-gap section of `lib/og/brand.ts` has gone stale).
  */
 import { ImageResponse } from 'next/og'
-import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { OG_COLORS, OG_FONT_FAMILY } from '../lib/og/brand'
+import { loadBrandFonts } from '../lib/og/brandFonts'
 
-const FONTS = 'lib/og/fonts'
-const read = (f: string) => {
-  const b = readFileSync(join(FONTS, f))
-  return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
-}
-
-// Mirrors fetchBrandFonts() in lib/og/brand.ts exactly -- same files, same
-// family names, same weights, same order. Rebuilt here rather than imported
-// because the module loads its assets through `fetch(new URL(..., import.meta.url))`,
-// which is a bundler affordance that does not resolve outside a Next build.
+// `--no-fallback` drops the coverage face, so the covered cases below can be
+// shown FAILING without it. A probe that only ever passes proves nothing about
+// whether that face is what is doing the work.
 const brandOnly = process.argv.includes('--no-fallback')
+const brandFamilies: readonly string[] = Object.values(OG_FONT_FAMILY)
 
-const fonts = [
-  { name: OG_FONT_FAMILY.sans, data: read('SchibstedGrotesk-Bold.ttf'), weight: 700 as const, style: 'normal' as const },
-  { name: OG_FONT_FAMILY.sans, data: read('SchibstedGrotesk-Regular.ttf'), weight: 400 as const, style: 'normal' as const },
-  { name: OG_FONT_FAMILY.data, data: read('GolosText-Regular.ttf'), weight: 400 as const, style: 'normal' as const },
-  // `--no-fallback` reproduces the pre-PSY-1640 font set, so the covered cases
-  // below can be shown FAILING without it. A probe that only ever passes proves
-  // nothing about whether the added faces are what is doing the work.
-  ...(brandOnly
-    ? []
-    : [
-        { name: 'PH Fallback', data: read('NotoSans-Regular.ttf'), weight: 400 as const, style: 'normal' as const },
-      ]),
-]
+const { fonts: shipped, fallbackMissing } = await loadBrandFonts()
+if (fallbackMissing) throw new Error('The script-coverage fallback face did not load.')
+const fonts = brandOnly ? shipped.filter(f => brandFamilies.includes(f.name)) : shipped
 
 const THIRD_PARTY = ['fonts.googleapis.com', 'fonts.gstatic.com', 'cdn.jsdelivr.net']
 
@@ -74,7 +59,7 @@ const COVERED: Array<[string, string]> = [
 const UNCOVERED: Array<[string, string]> = [
   ['CJK', '東京'],
   ['Hangul', '서울'],
-  // Dropped to fit the 1 MiB edge limit, not by preference.
+  // A size decision, not a preference; see the gap section of `lib/og/brand.ts`.
   ['Vietnamese', 'Đà Nẵng'],
   ['Emoji', 'Chicago 🔥'],
 ]

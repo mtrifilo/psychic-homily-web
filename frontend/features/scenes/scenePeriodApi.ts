@@ -3,9 +3,8 @@
  * and nothing else.
  *
  * A leaf module by design, importing only leaf helpers: the weekly share card
- * renders on the edge runtime, and reaching this through a page module
- * would drag the page view and its JSON-LD helpers into that bundle for no
- * reason.
+ * imports it, and reaching this through a page module would drag the page view
+ * and its JSON-LD helpers into that card's bundle for no reason.
  *
  * The two-phase freshness probe below is the subtlest thing in this feature,
  * and it rests on an observation about a specific Next version. It lives here,
@@ -230,7 +229,7 @@ async function fetchPayload<T>(
  *
  * Both asks address the same URL and therefore share ONE data-cache entry. Next
  * decides staleness against the window the CALLER passes, not the one the entry
- * was stored with (verified against Next 16.1.4's incremental cache), so the
+ * was stored with (verified against Next 16.5.3's incremental cache), so the
  * short ask re-reads the backend once that shared entry passes 15 minutes while
  * the long ask goes on hitting it. Net effect: a live period refreshes on the
  * 15-minute cadence whichever URL it is served from, an ended one on the daily

@@ -68,9 +68,8 @@ describe('loadRemoteImage', () => {
     expect(new Uint8Array(result!.data)).toEqual(pngBytes(800, 1000))
   })
 
-  // The guard that keeps the route fail-open: Satori draws png/apng/jpeg/gif
-  // and THROWS on anything else, so a WebP flyer must be dropped here rather
-  // than handed on.
+  // A WebP handed on would leave an empty plate on a card that looks healthy:
+  // the renderer accepts it, draws nothing and raises no error.
   it('drops a WebP the rasteriser cannot draw', async () => {
     const webp = new Uint8Array(30)
     webp.set([...'RIFF'].map(c => c.charCodeAt(0)), 0)
@@ -321,13 +320,11 @@ describe('responses that must not reach the renderer', () => {
   })
 
   // Print-resolution and camera-original sources are ABOVE the cap by design,
-  // and this is the measured reason rather than a guess: rendering an 8.41MP
-  // PNG through this bundle costs ~236MB of peak RSS over baseline, against a
-  // 128MB edge budget. An OOM is a platform kill that goes past every
-  // fail-open path, so these degrade to the text card instead.
+  // so they degrade to the text card. `MAX_PIXELS` in `remoteImage.ts` holds the
+  // measurements the cap was sized from.
   it('drops sources whose decode would not fit the runtime', async () => {
     for (const [w, h] of [
-      [2550, 3300], // 8.5×11 at 300dpi — 8.41MP, measured at ~+236MB
+      [2550, 3300], // 8.5×11 at 300dpi — 8.41MP, above the cap
       [4032, 3024], // untouched phone photo — 12.19MP
       [12000, 12000], // the decompression bomb the cap exists for
     ] as const) {
