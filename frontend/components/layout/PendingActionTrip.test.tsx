@@ -1,5 +1,6 @@
+import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, render, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient } from '@tanstack/react-query'
 import { AuthProvider, useAuthContext } from '@/lib/context/AuthContext'
 import { AuthError, AuthErrorCode } from '@/lib/errors'
@@ -38,12 +39,6 @@ const isStored = () => window.sessionStorage.length > 0
 const expired = () =>
   new AuthError('No session', AuthErrorCode.TOKEN_EXPIRED, { status: 401 })
 
-let auth: ReturnType<typeof useAuthContext>
-function Page() {
-  auth = useAuthContext()
-  return <PendingActionTrip />
-}
-
 describe('PendingActionTrip after a session that expired in this tab', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -52,57 +47,58 @@ describe('PendingActionTrip after a session that expired in this tab', () => {
 
   /**
    * Presses Save with an expired session, signs in with a passkey, and arrives
-   * back while the profile is still being read. Returns the answer to that
-   * read.
+   * back while the profile is still being read. Returns the auth context and
+   * the answer to that read.
    */
   async function returnBeforeTheProfile() {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     client.setQueryData(queryKeys.auth.profile, { success: true, user: VIEWER })
     apiRequest.mockRejectedValueOnce(expired())
-    const Wrapper = createWrapperWithClient(client)
-    const tree = () => (
-      <Wrapper>
+    const ClientWrapper = createWrapperWithClient(client)
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <ClientWrapper>
         <AuthProvider>
-          <Page />
+          <PendingActionTrip />
+          {children}
         </AuthProvider>
-      </Wrapper>
+      </ClientWrapper>
     )
     pathname = SAVE.path
-    const { rerender } = render(tree())
+    const { result: auth, rerender } = renderHook(() => useAuthContext(), { wrapper })
     await act(() => client.refetchQueries({ queryKey: queryKeys.auth.profile }))
-    await waitFor(() => expect(auth.authStatus).toBe('anonymous'))
+    await waitFor(() => expect(auth.current.authStatus).toBe('anonymous'))
 
     recordPendingAction(SAVE, SAVE.path)
     pathname = '/auth'
-    rerender(tree())
+    rerender()
 
     const answer = Promise.withResolvers<unknown>()
     apiRequest.mockReturnValueOnce(answer.promise)
     await act(async () => {
-      auth.setUser(VIEWER as Parameters<typeof auth.setUser>[0])
+      auth.current.setUser(VIEWER as Parameters<typeof auth.current.setUser>[0])
       void client.refetchQueries({ queryKey: queryKeys.auth.profile })
     })
     pathname = SAVE.path
-    rerender(tree())
+    rerender()
     await act(async () => {})
-    expect(auth.authStatus).toBe('anonymous')
+    expect(auth.current.authStatus).toBe('anonymous')
     expect(isStored()).toBe(true)
-    return answer
+    return { auth, answer }
   }
 
   it('keeps the action until the profile names the viewer', async () => {
-    const answer = await returnBeforeTheProfile()
+    const { auth, answer } = await returnBeforeTheProfile()
     answer.resolve({ success: true, user: VIEWER })
 
-    await waitFor(() => expect(auth.authStatus).toBe('authenticated'))
+    await waitFor(() => expect(auth.current.authStatus).toBe('authenticated'))
     expect(hasPendingAction(SAVE)).toBe(true)
   })
 
   it('forgets it once the profile says there is no session', async () => {
-    const answer = await returnBeforeTheProfile()
+    const { auth, answer } = await returnBeforeTheProfile()
     answer.reject(expired())
 
     await waitFor(() => expect(isStored()).toBe(false))
-    expect(auth.authStatus).toBe('anonymous')
+    expect(auth.current.authStatus).toBe('anonymous')
   })
 })
