@@ -23,7 +23,7 @@ import { findVenue } from "../lib/venueMatch";
 import { printable, printableJSON } from "../lib/radio";
 import { dayInZone } from "../lib/showTimes";
 import { resolveVenueTimezone } from "../lib/timezone";
-import { adapterFor, parseRecipe, readFeed, scriptedKinds, FeedError, type ContextFeedAdapter, type FeedEvent, type FeedFetcher } from "../lib/feeds";
+import { adapterFor, parseRecipe, parseRoomNames, readFeed, scriptedKinds, FeedError, type ContextFeedAdapter, type FeedEvent, type FeedFetcher, type FeedRun } from "../lib/feeds";
 import { contentHash } from "../lib/feeds/contentHash";
 import { compareEvents, eventEntries, hasChanges, MAX_STORED_EVENTS, type EventChanges } from "../lib/feeds/eventList";
 import { createFeedFetcher, shareFeedFetches } from "../lib/feeds/fetchFeed";
@@ -280,7 +280,48 @@ function failedChecksReason(checks: CheckResult[]): string {
  * records a failure. Writes go only to the source's own row.
  */
 export async function checkSource(source: SourceDetail, deps: RunDeps, mode: WriteMode): Promise<SourceReport> {
-  return checkAndRead(source, deps, mode, () => {});
+  return checkAndRead(source, scriptedFeed(source, deps.fetchText), deps, mode, () => {});
+}
+
+/** Where a check gets a source's events. Everything after that is the same for each. */
+interface EventOrigin {
+  /** How a failure names the check. */
+  label: string;
+  /** What the check needs of the source's recipe, read before anything else. Throws FeedError when the recipe does not give it. */
+  open(): { roomNames?: string[]; read(run: FeedRun): Promise<{ events: FeedEvent[]; measured: string }> };
+}
+
+/** The source's own feed, read by the adapter of its kind. */
+function scriptedFeed(source: SourceConfigInfo, fetchText: FeedFetcher): EventOrigin {
+  return {
+    label: `scripted check (${source.fetch_kind ?? "no kind"})`,
+    open() {
+      const adapter = adapterForSource(source);
+      if (!adapter) throw new FeedError("no adapter for this source");
+      const recipe = parseRecipe(source.fetch_config);
+      return {
+        roomNames: recipe.roomNames,
+        async read(run) {
+          const { events, pages } = await readFeed(adapter, recipe, run, fetchText);
+          return { events, measured: `${events.length} events on ${pages} page(s)` };
+        },
+      };
+    },
+  };
+}
+
+/** Events read beforehand. Of the recipe only room_name counts: the rest says how to fetch, and may be a shape no script reads. */
+function preparedEvents(source: SourceConfigInfo, events: FeedEvent[]): EventOrigin {
+  return {
+    label: "prepared list",
+    open() {
+      const rooms = source.fetch_config?.room_name;
+      return {
+        roomNames: rooms === undefined ? undefined : parseRoomNames(rooms),
+        read: async () => ({ events, measured: `${events.length} events in the prepared list` }),
+      };
+    },
+  };
 }
 
 /** The events a check read, and what it read them for. */
@@ -298,26 +339,28 @@ export interface SourceRead {
 /**
  * Check a source as checkSource's dry run does and hand back the events it
  * read, so an import works from exactly the events that passed. `read` is
- * absent when any check failed.
+ * absent when any check failed. With `prepared` it checks those events and
+ * fetches no feed, so the source's kind needs no adapter.
  */
-export async function readCheckedSource(source: SourceDetail, deps: RunDeps): Promise<{ report: SourceReport; read?: SourceRead }> {
+export async function readCheckedSource(source: SourceDetail, deps: RunDeps, prepared?: FeedEvent[]): Promise<{ report: SourceReport; read?: SourceRead }> {
   let read: SourceRead | undefined;
-  const report = await checkAndRead(source, deps, { kind: "dry-run" }, (r) => void (read = r));
+  const origin = prepared ? preparedEvents(source, prepared) : scriptedFeed(source, deps.fetchText);
+  const report = await checkAndRead(source, origin, deps, { kind: "dry-run" }, (r) => void (read = r));
   const passed = report.outcome === "changed" || report.outcome === "unchanged";
   return passed && read ? { report, read } : { report };
 }
 
 async function checkAndRead(
   source: SourceDetail,
+  origin: EventOrigin,
   deps: RunDeps,
   mode: WriteMode,
   onRead: (read: SourceRead) => void,
 ): Promise<SourceReport> {
   const report = blankReport(source);
-  const label = `scripted check (${source.fetch_kind ?? "no kind"})`;
   const fail = async (reason: string): Promise<SourceReport> => {
     report.outcome = "failed";
-    report.reason = truncateFailureReason(`${label}: ${reason}`);
+    report.reason = truncateFailureReason(`${origin.label}: ${reason}`);
     if (mode.kind === "confirm") {
       try {
         await recordFailure(deps.client, source.entity_type, String(source.entity_id), report.reason);
@@ -331,9 +374,7 @@ async function checkAndRead(
   };
 
   try {
-    const adapter = adapterForSource(source);
-    if (!adapter) throw new FeedError("no adapter for this source");
-    const recipe = parseRecipe(source.fetch_config);
+    const { roomNames, read } = origin.open();
     const venue = await getVenue(deps.client, source.entity_id);
     report.venue_name = venue.name;
     const zone = resolveVenueTimezone(venue.state, venue.timezone ?? undefined);
@@ -341,12 +382,12 @@ async function checkAndRead(
     const boundDay = dayInZone(showEventDateBound(deps.now).getTime(), zone);
     const window = { today, boundDay };
 
-    const { events, pages } = await readFeed(adapter, recipe, { window, zone }, deps.fetchText);
+    const { events, measured } = await read({ window, zone });
     report.events_seen = events.length;
-    report.checks.push({ name: "fetch", passed: true, measured: `${events.length} events on ${pages} page(s)` });
+    report.checks.push({ name: "fetch", passed: true, measured });
 
-    const { upcoming, otherRoomUpcoming, dropped, checks } = screenEvents(events, recipe.roomNames, zone, window);
-    onRead({ venue, zone, window, roomNames: recipe.roomNames, events, upcoming });
+    const { upcoming, otherRoomUpcoming, dropped, checks } = screenEvents(events, roomNames, zone, window);
+    onRead({ venue, zone, window, roomNames, events, upcoming });
     report.dropped = dropped;
     report.events_kept = upcoming.length;
     report.checks.push(...checks);

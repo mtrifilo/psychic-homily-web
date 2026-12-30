@@ -13,7 +13,7 @@
  * Venues are keyed by id, listings by the key the report prints, artists by
  * the name the feed gives.
  */
-import { isId, isObject, parseJSON, unknownKey, type Json } from "./json";
+import { isId, object, onlyKeys, parseJSON } from "./json";
 import { nameKey } from "./names";
 
 export interface ListingDecision {
@@ -40,16 +40,6 @@ export interface VenueDecisions {
 
 export function noDecisions(): VenueDecisions {
   return { listings: new Map(), artists: new Map(), ignoreTimes: false };
-}
-
-function object(value: unknown, where: string): Json {
-  if (!isObject(value)) throw new Error(`${where} must be an object`);
-  return value;
-}
-
-function onlyKeys(value: Json, known: string[], where: string): void {
-  const problem = unknownKey(value, known);
-  if (problem) throw new Error(`${where}: ${problem}`);
 }
 
 const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";

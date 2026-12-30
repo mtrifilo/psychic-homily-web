@@ -6,10 +6,12 @@ import { APIClient } from "../src/lib/api";
 import { resolveArtists } from "../src/commands/submit-show";
 import { runVenueApply } from "../src/commands/venue-apply";
 import { runVenueRefresh } from "../src/commands/venue-refresh";
+import { squarespaceEventsAdapter } from "../src/lib/feeds/squarespaceEvents";
 import { validateShow } from "../src/lib/schemas";
 import { parseChanges } from "../src/lib/refresh/changes";
 import { compareNights, listings, type StoredShow } from "../src/lib/refresh/compare";
 import { parseDecisions } from "../src/lib/refresh/decisions";
+import { parseListings, preparedList } from "../src/lib/refresh/listings";
 import { nameKey, nearName, onlyNames } from "../src/lib/refresh/names";
 import { plainTicketUrl } from "../src/lib/refresh/output";
 import type { FeedEvent } from "../src/lib/feeds/types";
@@ -34,6 +36,8 @@ class Server {
   shows: Show[] = [];
   feed: { id: string; title: string; startDate: number }[] = [];
   aliases: Record<number, string[]> = {};
+  /** What the source row has other than a squarespace recipe for FEED. */
+  source: Record<string, unknown> = {};
   /** Paths that answer 500. */
   broken: RegExp | null = null;
   writes: { method: string; path: string; body: Record<string, unknown> }[] = [];
@@ -85,7 +89,7 @@ class Server {
       return json(this.full(show));
     }
     if (path === "/admin/sources/venue/7") {
-      return json({ id: 1, entity_type: "venue", entity_id: 7, source_url: FEED, last_content_hash: null, last_events: null, consecutive_failures: 0, fetch_kind: "squarespace-events", fetch_config: { fetch: [{ url: FEED }] } });
+      return json({ id: 1, entity_type: "venue", entity_id: 7, source_url: FEED, last_content_hash: null, last_events: null, consecutive_failures: 0, fetch_kind: "squarespace-events", fetch_config: { fetch: [{ url: FEED }] }, ...this.source });
     }
     if (path === "/venues/7") return json(VENUE);
     if (path === "/venues/search") return json({ venues: [VENUE] });
@@ -622,6 +626,180 @@ describe("names", () => {
     expect(onlyNames("Band A, PeZ and Others", ["Band A", "PEZ"])).toBe(false);
     expect(nearName("@", "@ (pronounced 'at')")).toBe(true);
     expect(nearName("Mdou Moctar (solo)", "Mdou Moctar")).toBe(true);
+  });
+});
+
+describe("ph venue refresh --listings", () => {
+  const PAGE = "https://hall.example/calendar";
+  const READ_AT = "2026-12-26T09:30:00-08:00";
+  const list = (events: unknown, more: object = {}) => ({ source_url: PAGE, read_at: READ_AT, events, ...more });
+  /** A kind with no reader, and a recipe parseRecipe refuses. */
+  const unread = (config: object | null = { fetch: [{ url: FEED, method: "POST" }, { url: PAGE }] }) => {
+    server.source = { fetch_kind: "page-by-hand", fetch_config: config };
+  };
+  let fetched: string[];
+
+  async function run(file: unknown, decisions?: unknown, ids = ["7"]) {
+    fetched = [];
+    const paths = { listings: join(dir, "listings.json"), decisions: join(dir, "decisions.json") };
+    await Bun.write(paths.listings, JSON.stringify(file));
+    if (decisions !== undefined) await Bun.write(paths.decisions, JSON.stringify(decisions));
+    await runVenueRefresh(ids, ENV, { out: dir, listings: paths.listings, decisions: decisions === undefined ? undefined : paths.decisions }, (env) => ({
+      client: new APIClient(env),
+      fetchText: async (url) => {
+        fetched.push(url);
+        throw new Error("a prepared list must fetch nothing");
+      },
+      now: new Date("2026-12-26T18:00:00Z"),
+    }));
+    return {
+      batch: await Bun.file(join(dir, "7.batch.json")).json().catch(() => null),
+      changes: await Bun.file(join(dir, "7.changes.json")).json().catch(() => null),
+      report: await Bun.file(join(dir, "7.report.md")).text(),
+    };
+  }
+
+  test("the same events give the same files as a scripted reader, without a reader and without a fetch", async () => {
+    server.show(100, at(10), [server.act(1, "Headliner")]);
+    server.show(101, at(12), [server.act(3, "Later Band")], { music_at: at(12) });
+    server.act(2, "Spare Kid");
+    server.act(4, "Other Band");
+    server.list("Headliner w/ Brand New", at(10));
+    server.list("Later Band", at(12, 5));
+    server.list("Other Band w/ Space Kid", at(14));
+    server.list("Rock Night", at(15));
+    server.list("Other Band", at(20));
+    const decisions = { "7": { artists: { "Space Kid": "new" } } };
+    const scripted = await refresh(decisions);
+    expect(scripted.batch).toHaveLength(2);
+    expect(scripted.changes.shows).toHaveLength(2);
+
+    const body = JSON.stringify({ collection: {}, upcoming: server.feed, past: [] });
+    const { events } = squarespaceEventsAdapter.parsePage(body, { window: WINDOW, zone: ZONE, url: FEED, recipe: { url: FEED } });
+    unread();
+    const prepared = await run({ "7": list(events) }, decisions);
+    expect(prepared.batch).toEqual(scripted.batch);
+    expect(prepared.changes).toEqual(scripted.changes);
+    expect(prepared.report).toContain("Needs a decision (1)");
+    expect(fetched).toEqual([]);
+    expect(server.writes).toEqual([]);
+    expect(process.exitCode).toBe(0);
+
+    expect(scripted.report).toContain("--mark-refreshed");
+    expect(scripted.report).not.toContain("prepared list");
+    expect(prepared.report).not.toContain("--mark-refreshed");
+    expect(prepared.report).toContain(`prepared list, read 2026-12-26T17:30:00.000Z from \`${PAGE}\``);
+  });
+
+  test("an event with only a title matches a stored show, and is a question when it is new", async () => {
+    unread(null);
+    server.show(100, at(10), [server.act(1, "Headliner")], { music_at: at(10) });
+    server.act(2, "Moon");
+    const { batch, report } = await run({ "7": list([{ date: "2027-01-10", title: "Headliner", acts: [] }, { date: "2027-01-11", title: "Moon", acts: [] }]) });
+    expect(batch).toEqual([]);
+    expect(report).toContain("- 1 already stored");
+    expect(report).toContain("2027-01-11 Moon\n  - key: `2027-01-11 moon`\n  - the feed names no act");
+  });
+
+  test("a doors time alone is never taken for the start", async () => {
+    unread();
+    server.show(100, at(10), [server.act(1, "Headliner")]);
+    server.act(2, "Moon");
+    const { batch, changes } = await run({
+      "7": list([
+        { date: "2027-01-10", acts: [{ name: "Headliner" }], doorsAt: "7:00 PM" },
+        { date: "2027-01-11", acts: [{ name: "Moon" }], doorsAt: "7:00 PM" },
+      ]),
+    });
+    expect(changes.shows).toEqual([]);
+    expect(batch).toMatchObject([{ doors_at: "7:00 PM" }]);
+    expect(batch[0].music_at).toBeUndefined();
+  });
+
+  test("the date window, the room and the feed's own marks screen the events", async () => {
+    unread({ room_name: "Main Room" });
+    for (const [id, name] of [[1, "Moon"], [2, "Yesterday"], [3, "Upstairs"], [4, "Off"]] as const) server.act(id, name);
+    const act = (name: string, date: string | null, more: object = {}) => ({ date, acts: [{ name }], room: "main room", ...more });
+    const { batch, report } = await run({
+      "7": list([act("Moon", "2027-01-10"), act("Yesterday", "2026-12-25"), act("Upstairs", "2027-01-10", { room: "Upstairs" }), act("Off", "2027-01-11", { feedExcluded: "cancelled" }), act("Moon", null)]),
+    });
+    expect(batch.map((show: { artists: { name: string }[] }) => show.artists[0].name)).toEqual(["Moon"]);
+    expect(report).toContain("(left out: 1 feed excluded, 1 other room, 1 undated, 1 past)");
+  });
+
+  test("a list that is far too short for what is stored stops, as a feed does", async () => {
+    unread();
+    for (const day of [10, 11, 12]) server.show(100 + day, at(day), [server.act(day, `Band ${day}`)]);
+    const { report } = await run({ "7": list([{ date: "2027-01-10", acts: [{ name: "Band 10" }] }]) });
+    expect(process.exitCode).toBe(1);
+    expect(report).toContain("The refresh stopped: prepared list: count: 1 upcoming in the feed; 3 upcoming stored");
+  });
+
+  const good = { date: "2027-01-10", title: "Moon", acts: [{ name: "Moon" }] };
+  const second = (event: unknown) => list([good, event]);
+  test.each([
+    ["an unknown key", second({ ...good, doors: "7:00 PM" }), 'venue 7, event 2 (2027-01-10 Moon): "doors" is not one of'],
+    ["an unknown key on an act", second({ ...good, acts: [{ name: "Moon", role: "dj" }] }), 'event 2 (2027-01-10 Moon): acts act 1: "role" is not one of'],
+    ["an unknown slot", second({ ...good, acts: [{ name: "Moon", setType: "opener" }] }), 'setType must be "headliner"'],
+    ["an act with no name", second({ ...good, acts: [{ name: " " }] }), "act 1: name must be text"],
+    ["a day that does not exist", second({ ...good, date: "2027-02-30" }), "venue 7, event 2 (2027-02-30 Moon): date must be a day that exists"],
+    ["a date with a time", second({ ...good, date: "2027-01-10T20:00" }), "date must be a day"],
+    ["no date key", second({ title: "Moon", acts: [] }), "venue 7, event 2 (Moon) has no date"],
+    ["a clock with no half of the day", second({ ...good, musicAt: "7:30" }), "venue 7, event 2 (2027-01-10 Moon): musicAt must be a clock"],
+    ["a doors time in words", second({ ...good, doorsAt: "doors at 7" }), "doorsAt must be a clock"],
+    ["neither title nor acts", second({ date: "2027-01-10", acts: [] }), "venue 7, event 2 (2027-01-10) has neither a title nor acts"],
+    ["no acts key", second({ date: "2027-01-10", title: "Moon" }), "has no acts"],
+    ["a price in text", second({ ...good, price: "$25" }), "price must be a number"],
+    ["a ticket link that is no address", second({ ...good, ticketUrl: "tix" }), "ticketUrl must be an http"],
+    ["an empty text", second({ ...good, room: "" }), "room must be text"],
+    ["an event that is no object", second(null), "venue 7, event 2 must be an object"],
+    ["an unknown key beside the events", list([good], { venue: "The Hall" }), 'venue 7: "venue" is not one of'],
+    ["events that are no list", list({}), "venue 7: events must be a list"],
+    ["a read time with no zone", list([good], { read_at: "2026-12-26T09:30:00" }), "venue 7: read_at must be an ISO time"],
+    ["no source address", list([good], { source_url: undefined }), "venue 7: source_url must be"],
+    ["another site's list", list([good], { source_url: "https://other.example/calendar" }), "source_url is on other.example, but the venue is registered on hall.example"],
+  ])("%s is refused, and leaves nothing to apply", async (_what: string, entry: object, reason: string) => {
+    unread();
+    server.act(1, "Moon");
+    expect((await run({ "7": list([good]) })).batch).toHaveLength(1);
+    const { batch, changes, report } = await run({ "7": entry });
+    expect(report).toContain(reason);
+    expect(batch).toEqual([]);
+    expect(changes.shows).toEqual([]);
+    expect(process.exitCode).toBe(1);
+  });
+
+  test("the address may differ in www. only", async () => {
+    unread();
+    server.act(1, "Moon");
+    expect((await run({ "7": list([good], { source_url: "https://www.hall.example/shows" }) })).batch).toHaveLength(1);
+  });
+
+  test("a venue missing from the file, or not registered, stops alone", async () => {
+    unread();
+    server.act(1, "Moon");
+    expect((await run({ "8": list([good]) })).report).toContain("venue 7 is not in the listings file");
+    expect(process.exitCode).toBe(1);
+    const { batch } = await run({ "7": list([good]), "8": list([good]) }, undefined, ["8", "7"]);
+    expect(batch).toHaveLength(1);
+    expect(await Bun.file(join(dir, "8.report.md")).text()).toContain("The refresh stopped");
+    expect(process.exitCode).toBe(1);
+  });
+
+  test("a file that is not JSON, or not keyed by venue id, is refused whole", () => {
+    expect(() => parseListings("{")).toThrow("the listings file is not JSON");
+    expect(() => parseListings('{"The Hall": {}}')).toThrow('"The Hall" is not a venue id');
+  });
+
+  test("text is cleaned and a clock is written the one way, as a reader does", () => {
+    const events = [{ date: "2027-01-10", acts: [{ name: " Moon\u00a0 Band\n" }], doorsAt: "19:00", musicAt: "8:00pm" }];
+    expect(preparedList(new Map([[7, list(events)]]), 7, PAGE).events).toEqual([{ date: "2027-01-10", acts: [{ name: "Moon Band" }], doorsAt: "7:00 PM", musicAt: "8:00 PM" }]);
+  });
+
+  test("without --listings a venue with no reader still stops", async () => {
+    unread();
+    expect((await refresh()).report).toContain("no script reads its calendar (kind: page-by-hand)");
+    expect(process.exitCode).toBe(1);
   });
 });
 

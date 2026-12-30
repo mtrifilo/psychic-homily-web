@@ -32,7 +32,7 @@ For each of those sources:
 
 1. **Run matching workflow.** Read the stored recipe first (`sources show <venue|label> <id>`) and fetch the way it says instead of working it out again:
    - venue whose kind has an adapter → [Refresh with `ph venue refresh`](#refresh-with-ph-venue-refresh) below
-   - any other venue → [venue-events.md](venue-events.md). A Cloudflare challenge page (`Just a moment...`) is a stop: no retry, no browser. If the venue's page names a fallback feed, import from it and stamp as in step 2; else do not stamp, and record the failure (unless the run already did). Any other 403 or 406 gets the one retry that venue-events.md allows, then the same: no stamp, record it, report it.
+   - any other venue → [venue-events.md](venue-events.md) to read its calendar, then [Refresh from a prepared list](#refresh-from-a-prepared-list) to compare it. A Cloudflare challenge page (`Just a moment...`) is a stop: no retry, no browser. If the venue's page names a fallback feed, import from it and stamp as in step 2; else do not stamp, and record the failure (unless the run already did). Any other 403 or 406 gets the one retry that venue-events.md allows, then the same: no stamp, record it, report it.
    - label → [label-roster.md](label-roster.md)
    Dry-run + QA scans, OK, `--confirm` (idempotent). For a failed venue, deal with the failed check first. If the recipe is the cause, fix it (`sources recipe`), rerun `sources run venue <id> --json` until it reports changed or unchanged with a `content_hash`, and only then import. If a recipe cannot fix it (the feed is down or truncated, or the venue check names another venue), leave it: the failure is recorded, the source drops out after `--max-failures` runs, and it does not block the next run. Report a venue check that names another venue to the owner. Never import while the venue check fails: the import would use a different venue, or create a second one.
 2. **Stamp refresh**, only once the import in step 1 succeeded:
@@ -49,7 +49,7 @@ For each of those sources:
 
 ## Refresh with `ph venue refresh`
 
-For registered venues whose kind has an adapter. It reads the calendar with the same reader and checks as `sources run`, compares it night by night with the stored shows, and writes files to review. It never writes to the site.
+For registered venues whose kind has an adapter, and for any other registered venue with [a prepared list](#refresh-from-a-prepared-list). It reads the calendar with the same reader and checks as `sources run`, compares it night by night with the stored shows, and writes files to review. It never writes to the site.
 
 ```bash
 # 1. Read and compare. Rerun after each edit of the decisions file.
@@ -88,6 +88,37 @@ Per venue, `<dir>` gets:
 **Only reported:** shows gone from the feed, moved or cancelled, stored twice, or with names that differ. Fix those by hand.
 
 **Failures:** a failed check or lookup stops that venue, empties its two files and makes the command exit 1. The other venues go on. Run the failed ones again.
+
+### Refresh from a prepared list
+
+For a registered venue whose calendar no script reads: read the calendar as its recipe says, write its events to a file, and give the file with `--listings`. Nothing is fetched from the venue. The checks, the date window, `room_name`, the questions, the decisions file and the three output files are the same as above.
+
+```bash
+bun run src/entry.ts --env <env> venue refresh 34 131 --listings <file> --out <dir> [--decisions <file>]
+```
+
+```json
+{
+  "34": {
+    "source_url": "https://hall.example/calendar",
+    "read_at": "2026-12-30T18:00:00Z",
+    "events": [
+      { "date": "2027-01-15", "title": "Moon Party Night", "acts": [{ "name": "Moon", "setType": "headliner" }, { "name": "Owls" }], "doorsAt": "7:00 PM", "musicAt": "8:00 PM", "price": 25, "ticketUrl": "https://tix.example/1" },
+      { "date": "2027-01-16", "title": "An Evening of Song", "acts": [], "doorsAt": "6:30 PM" }
+    ]
+  }
+}
+```
+
+- One file may hold one venue or several. Every venue named in the command must be in it; others in it are ignored.
+- `source_url` must be on the host of the venue's registered address (`www.` aside). When the events come from an API on another host, give the calendar page's own address.
+- `read_at` is when the calendar was read, with its zone. The report repeats it.
+- `date` and `acts` are required: `date` is the venue's local day, or `null` when the page states none, and `acts` is `[]` when the page gives only a title. An event needs a title or an act. A title alone matches a stored show, but as a new show it is always a question: answer with `acts`.
+- Optional: `title`, `doorsAt`, `musicAt` (only a stated start), `price`, `doorPrice`, `ticketUrl`, `ageRequirement`, `room`, `feedExcluded` (why the page takes the event off, such as "cancelled") and `feedId`. Leave out what the page does not state: `null` and empty text are refused. Keep cancelled events in, with `feedExcluded`.
+- List the whole calendar. A stored show the list lacks is reported as gone, and a list with under half as many upcoming events as the venue has stored fails.
+- An unknown key or a value that does not read stops that venue, and the error names the event.
+
+The report has no `--mark-refreshed` step, because no feed was hashed. When everything is settled, stamp a venue whose kind has no adapter with `sources refresh venue <id>`.
 
 ## Seeding the registry
 

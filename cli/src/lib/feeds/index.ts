@@ -83,7 +83,7 @@ export function parseRecipe(config: Record<string, unknown> | null): Recipe {
  * counts as this venue. Two names that match the same room (roomKey) are
  * refused, so each listed name stands for a distinct room.
  */
-function parseRoomNames(value: unknown): string[] {
+export function parseRoomNames(value: unknown): string[] {
   const names = Array.isArray(value) ? value : [value];
   if (names.length === 0 || !names.every((n) => typeof n === "string" && n.trim() !== "")) {
     throw new FeedError("the recipe's room_name is not a non-empty string or a non-empty list of them");

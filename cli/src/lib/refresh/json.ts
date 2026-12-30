@@ -1,4 +1,4 @@
-/** Reading the JSON files a person edits. */
+/** Reading the JSON files a person or an agent writes. */
 
 export type Json = Record<string, unknown>;
 
@@ -9,6 +9,16 @@ export const isId = (value: unknown): value is number => Number.isSafeInteger(va
 export function unknownKey(value: Json, known: string[]): string | null {
   const unknown = Object.keys(value).find((key) => !known.includes(key));
   return unknown === undefined ? null : `"${unknown}" is not one of ${known.join(", ")}`;
+}
+
+export function object(value: unknown, where: string): Json {
+  if (!isObject(value)) throw new Error(`${where} must be an object`);
+  return value;
+}
+
+export function onlyKeys(value: Json, known: string[], where: string): void {
+  const problem = unknownKey(value, known);
+  if (problem) throw new Error(`${where}: ${problem}`);
 }
 
 export function parseJSON(text: string, what: string): unknown {

@@ -3,6 +3,7 @@ import { basename } from "node:path";
 import type { ChangesFile } from "./changes";
 import type { DroppedCounts } from "../feeds/screen";
 import { listingText, storedClock, type StoredShow } from "./compare";
+import type { PreparedList } from "./listings";
 import { describe, type NewShow, type RefreshPlan, type RefreshVenue } from "./plan";
 
 /** Query parameters that say where a click came from, not which event it is for. */
@@ -73,6 +74,8 @@ export interface ReportContext {
   zone: string;
   readAt: Date;
   contentHash: string;
+  /** The prepared list the events came from, when no feed was read. */
+  prepared?: PreparedList;
   inFeed: number;
   /** Events the feed gave that are not among the upcoming ones. */
   dropped: DroppedCounts | null;
@@ -80,14 +83,15 @@ export interface ReportContext {
 }
 
 export function report(plan: RefreshPlan, context: ReportContext): string {
-  const { venue, zone, files } = context;
+  const { venue, zone, files, prepared } = context;
   const lines: string[] = [];
   const section = (title: string, intro: string, rows: string[]) => {
     if (rows.length > 0) lines.push("", `## ${title} (${rows.length})`, "", ...(intro ? [intro, ""] : []), ...rows.map((row) => `- ${row}`));
   };
   const show = (s: StoredShow) => plain(describe(s));
 
-  lines.push(`# ${plain(venue.name)} (venue ${venue.id})`, "", `Read ${context.readAt.toISOString()}. Nothing was written to the site.`, "");
+  lines.push(`# ${plain(venue.name)} (venue ${venue.id})`, "", `${prepared ? "Compared" : "Read"} ${context.readAt.toISOString()}. Nothing was written to the site.`, "");
+  if (prepared) lines.push(`The events came from a prepared list, read ${prepared.readAt.toISOString()} from ${code(prepared.sourceUrl)}. The feed below means that list.`, "");
   const dropped = Object.entries(context.dropped ?? {}).filter(([, count]) => count > 0);
   const left = dropped.map(([why, count]) => `${count} ${why.replaceAll("_", " ")}`).join(", ");
   lines.push(`- ${context.inFeed} upcoming listings in the feed${left ? ` (left out: ${left})` : ""}`, ...groupCounts(plan).map(([name, count]) => `- ${count} ${name}`));
@@ -151,7 +155,8 @@ export function report(plan: RefreshPlan, context: ReportContext): string {
     "",
     `1. New shows: \`ph batch ${files.batch}\`, then the same with \`--confirm\`.`,
     `2. Changes to stored shows: \`ph venue apply ${files.changes}\`, then the same with \`--confirm\`.`,
-    `3. When everything above is settled: \`ph sources run venue ${venue.id} --mark-refreshed ${context.contentHash}\`. Later checks then report only new changes.`,
+    // The hash is of the feed as its script reads it, which a prepared list is not.
+    ...(prepared ? [] : [`3. When everything above is settled: \`ph sources run venue ${venue.id} --mark-refreshed ${context.contentHash}\`. Later checks then report only new changes.`]),
     "",
   );
   return lines.join("\n");
