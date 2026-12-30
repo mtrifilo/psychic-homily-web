@@ -91,11 +91,17 @@ async function renderLibrary() {
   renderWithProviders(<LibraryPage />)
   await waitFor(() => expect(rowCount()).toBeGreaterThan(0))
   if (upcoming().queryByRole('button', { name: 'Load more' })) {
-    await waitFor(() => expect(button('Load more').disabled).toBe(false))
+    await loadMoreReady()
   }
 }
 
+const loadMoreReady = () =>
+  waitFor(() =>
+    expect(button('Load more').getAttribute('aria-disabled')).toBeNull()
+  )
+
 async function loadMoreTo(count: number) {
+  await loadMoreReady()
   fireEvent.click(button('Load more'))
   await waitFor(() => expect(rowCount()).toBe(count))
 }
@@ -148,7 +154,7 @@ describe('Library saved shows, a page at a time', () => {
     )
     await waitFor(() => expect(rowCount()).toBe(49))
     fireEvent.click(button('Show fewer'))
-    await waitFor(() => expect(button('Load more').disabled).toBe(false))
+    await loadMoreReady()
     await loadMoreTo(49)
     expect(listRequests()).toHaveLength(2)
   })
@@ -182,6 +188,19 @@ describe('Library saved shows, a page at a time', () => {
     )
   })
 
+  it('keeps the count and drops Show fewer while an opened list loads', async () => {
+    const page = deferred<void>()
+    await renderLibrary()
+    await loadMoreTo(50)
+    answerPage = () => page.promise
+    fireEvent.click(button('Load more'))
+    await waitFor(() => expect(button('Loading…')).toBeTruthy())
+    expect(upcoming().getByText('Showing 50 of 137')).toBeTruthy()
+    expect(upcoming().queryByRole('button', { name: 'Show fewer' })).toBeNull()
+    page.resolve()
+    await waitFor(() => expect(rowCount()).toBe(100))
+  })
+
   it('leaves focus alone when the visitor moved on during the load', async () => {
     const page = deferred<void>()
     await renderLibrary()
@@ -202,6 +221,8 @@ describe('Library saved shows, a page at a time', () => {
     fireEvent.click(button('Load more'))
 
     const message = await upcoming().findByText("Couldn't load more. Try again.")
+    expect(upcoming().queryByRole('button', { name: 'Show fewer' })).toBeNull()
+    expect(upcoming().queryByText(/^Showing/)).toBeNull()
     expect(message.getAttribute('role')).toBe('status')
     expect(rowCount()).toBe(50)
     expect(screen.queryByText(/Failed to load your shows/)).toBeNull()
@@ -225,7 +246,7 @@ describe('Library saved shows, a page at a time', () => {
     await waitFor(() => expect(rowCount()).toBe(49))
     expect(upcoming().getByText('Showing 49 of 136')).toBeTruthy()
 
-    await waitFor(() => expect(button('Load more').disabled).toBe(false))
+    await loadMoreReady()
     await loadMoreTo(99)
     const names = upcoming()
       .getAllByRole('article')
@@ -276,18 +297,50 @@ describe('Library saved shows, a page at a time', () => {
     }
   })
 
-  it('holds Show fewer while the other list loads', async () => {
-    const page = deferred<void>()
-    saved.past = range(9).map(id => id + 200)
+  it('reads both lists again when a show moved between them', async () => {
+    saved.past = [300, 301]
     await renderLibrary()
     await loadMoreTo(50)
-    answerPage = () => page.promise
+    saved.upcoming = saved.upcoming.filter(id => id !== 1)
+    saved.past = [1, 300, 301]
+    fireEvent.click(button('Load more'))
     const past = within(screen.getByRole('region', { name: 'Past' }))
-    await waitFor(() => expect(button('Show fewer').disabled).toBe(false))
-    fireEvent.click(past.getByRole('button', { name: 'Load more' }))
-    await waitFor(() => expect(button('Show fewer').disabled).toBe(true))
-    page.resolve()
-    await waitFor(() => expect(button('Show fewer').disabled).toBe(false))
+    expect(await past.findByRole('article', { name: 'Artist 1' })).toBeTruthy()
+    await waitFor(() =>
+      expect(upcoming().queryByRole('article', { name: 'Artist 1' })).toBeNull()
+    )
+  })
+
+  it.each([
+    [5, 'no footer', null],
+    [10, 'the footer', 'Showing 4 of 9'],
+  ])('refills the first view after an unsave from %i shows, with %s', async (count, _, label) => {
+    saved.upcoming = range(count)
+    await renderLibrary()
+    fireEvent.click(
+      upcoming().getAllByRole('button', { name: 'Remove from saved shows' })[0]
+    )
+    await waitFor(() =>
+      expect(upcoming().getByRole('article', { name: 'Artist 5' })).toBeTruthy()
+    )
+    expect(rowCount()).toBe(4)
+    expect(upcoming().queryByText(/^Showing/)?.textContent ?? null).toBe(label)
+  })
+
+  it('asks once when the server counts shows it does not return', async () => {
+    await renderLibrary()
+    mockApiRequest.mockImplementation(async (url: string, init?: RequestInit) =>
+      init?.method === 'DELETE'
+        ? { success: true }
+        : { shows: [], total: 136, limit: 47, offset: 3 }
+    )
+    fireEvent.click(
+      upcoming().getAllByRole('button', { name: 'Remove from saved shows' })[0]
+    )
+    await waitFor(() => expect(listRequests()).toHaveLength(2))
+    await loadMoreReady()
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(listRequests()).toHaveLength(2)
   })
 
   it('puts the same footer under the wall', async () => {

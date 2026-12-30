@@ -1522,9 +1522,10 @@ describe('LibraryPage (PSY-1440, PSY-1435)', () => {
         mutationKey: ['savedShows', 'unsave'],
       })
       expect(
-        (screen.getByRole('button', { name: 'Load more' }) as HTMLButtonElement)
-          .disabled
-      ).toBe(true)
+        screen
+          .getByRole('button', { name: 'Load more' })
+          .getAttribute('aria-disabled')
+      ).toBe('true')
       for (const heart of screen.getAllByRole('button', {
         name: 'Remove from saved shows',
       })) {

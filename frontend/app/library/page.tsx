@@ -138,6 +138,7 @@ function SavedShowsSection({
   onViewChange,
   showHeaderControls,
   query,
+  onLoadNextPage,
   onRemove,
   removingShowId,
   isRemovalPending,
@@ -150,15 +151,13 @@ function SavedShowsSection({
   onViewChange: (view: LibraryView) => void
   /** The view toggle and the calendar link, which govern the whole tab. */
   showHeaderControls: boolean
-  /** The bucket's query, for its next page. */
+  /** The state of the bucket's paging. */
   query: Pick<
     ReturnType<typeof useInfiniteSavedShows>,
-    | 'hasNextPage'
-    | 'isFetchingNextPage'
-    | 'isFetchNextPageError'
-    | 'fetchNextPage'
-    | 'refetch'
+    'hasNextPage' | 'isFetchingNextPage' | 'isFetchNextPageError'
   >
+  /** Fetches one more page; resolves to whether it arrived. */
+  onLoadNextPage: () => Promise<boolean>
   onRemove: (showId: number) => void
   removingShowId?: number
   isRemovalPending: boolean
@@ -200,8 +199,24 @@ function SavedShowsSection({
     focusListRow(list ?? null, firstNew)
   }, [visibleShows.length])
 
+  // Unsaving can leave fewer rows than the first view holds while the server
+  // still has more: refill it, so the list never looks shorter than it is.
+  const needsRefill =
+    shows.length < SAVED_SHOWS_COLLAPSED_COUNT &&
+    hasNextPage &&
+    !isFetchNextPageError &&
+    !isRemovalPending
+  // Once per total, which every unsave lowers, so an answer that brings no
+  // rows cannot make this ask again and again.
+  const refilledAtTotal = useRef<number | null>(null)
+  useEffect(() => {
+    if (!needsRefill || refilledAtTotal.current === total) return
+    refilledAtTotal.current = total
+    void onLoadNextPage()
+  }, [needsRefill, total, onLoadNextPage])
+
   const loadMore = async () => {
-    if (isFetchingNextPage) return
+    if (isRemovalPending) return
     const nextLimit =
       rowLimit < SAVED_SHOWS_PAGE_SIZE
         ? SAVED_SHOWS_PAGE_SIZE
@@ -211,17 +226,8 @@ function SavedShowsSection({
       setRowLimit(nextLimit)
       return
     }
-    const result = await query.fetchNextPage()
-    if (result.isFetchNextPageError) {
-      rowsBeforeLoad.current = null
-      return
-    }
-    setRowLimit(nextLimit)
-    // An unsave here patches every page's total alike, so totals that differ
-    // mean the list changed elsewhere between two requests and the offset may
-    // have passed over a row. Reading the pages again closes the gap.
-    const totals = new Set(result.data?.pages.map(page => page.total))
-    if (totals.size > 1) void query.refetch()
+    if (await onLoadNextPage()) setRowLimit(nextLimit)
+    else rowsBeforeLoad.current = null
   }
 
   const showFewer = () => {
@@ -296,22 +302,19 @@ function SavedShowsSection({
             <BracketLink
               ref={loadMoreRef}
               label={isFetchingNextPage ? 'Loading…' : 'Load more'}
-              // Stays focusable through its own load, so a keyboard user's
-              // place survives the wait and a failure.
-              aria-disabled={isFetchingNextPage || undefined}
-              disabled={isRemovalPending && !isFetchingNextPage}
+              // Held, not `disabled`: it stays focusable, so a keyboard user's
+              // place survives a load, a failure and a refetch.
+              aria-disabled={isRemovalPending || undefined}
               onClick={loadMore}
               className={cn(
                 FOOTER_LINK_CLASS,
-                isFetchingNextPage && 'opacity-50'
+                isRemovalPending && 'opacity-50'
               )}
             />
           )}
           {canCollapse && !isFetchingNextPage && !isLoadMoreError && (
             <BracketLink
               label="Show fewer"
-              // Hands focus to "Load more", which is held in the same cases.
-              disabled={isRemovalPending}
               onClick={showFewer}
               className={FOOTER_LINK_CLASS}
             />
@@ -383,6 +386,23 @@ function ShowsTab({ currentUserId }: { currentUserId?: string }) {
   const isSavedShowActionPending =
     isUnsavePending || upcoming.isFetching || past.isFetching
 
+  const loadNextPage = async (
+    query: typeof upcoming | typeof past
+  ): Promise<boolean> => {
+    const result = await query.fetchNextPage()
+    if (result.isFetchNextPageError) return false
+    // An unsave here patches every page's total alike, so totals that differ
+    // mean the list changed elsewhere between two requests and the offset may
+    // have passed over a row. Reading the pages again closes the gap; both
+    // lists, because a show whose date passed left one for the other.
+    const totals = new Set(result.data?.pages.map(page => page.total))
+    if (totals.size > 1) {
+      void upcoming.refetch()
+      void past.refetch()
+    }
+    return true
+  }
+
   return (
     <div className="space-y-7">
       {hasShowBuckets ? (
@@ -395,6 +415,7 @@ function ShowsTab({ currentUserId }: { currentUserId?: string }) {
           onViewChange={setView}
           showHeaderControls
           query={upcoming}
+          onLoadNextPage={() => loadNextPage(upcoming)}
           onRemove={unsaveShow.mutate}
           removingShowId={
             unsaveShow.isPending ? unsaveShow.variables : undefined
@@ -433,6 +454,7 @@ function ShowsTab({ currentUserId }: { currentUserId?: string }) {
           onViewChange={setView}
           showHeaderControls={false}
           query={past}
+          onLoadNextPage={() => loadNextPage(past)}
           onRemove={unsaveShow.mutate}
           removingShowId={
             unsaveShow.isPending ? unsaveShow.variables : undefined
