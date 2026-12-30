@@ -157,6 +157,7 @@ function SavedShowsSection({
     | 'isFetchingNextPage'
     | 'isFetchNextPageError'
     | 'fetchNextPage'
+    | 'refetch'
   >
   onRemove: (showId: number) => void
   removingShowId?: number
@@ -206,15 +207,21 @@ function SavedShowsSection({
         ? SAVED_SHOWS_PAGE_SIZE
         : rowLimit + SAVED_SHOWS_PAGE_SIZE
     rowsBeforeLoad.current = visibleShows.length
-    const allLoadedShown = visibleShows.length === shows.length
-    if (allLoadedShown) {
-      const result = await query.fetchNextPage()
-      if (result.isFetchNextPageError) {
-        rowsBeforeLoad.current = null
-        return
-      }
+    if (visibleShows.length < shows.length) {
+      setRowLimit(nextLimit)
+      return
+    }
+    const result = await query.fetchNextPage()
+    if (result.isFetchNextPageError) {
+      rowsBeforeLoad.current = null
+      return
     }
     setRowLimit(nextLimit)
+    // An unsave here patches every page's total alike, so totals that differ
+    // mean the list changed elsewhere between two requests and the offset may
+    // have passed over a row. Reading the pages again closes the gap.
+    const totals = new Set(result.data?.pages.map(page => page.total))
+    if (totals.size > 1) void query.refetch()
   }
 
   const showFewer = () => {
@@ -303,6 +310,8 @@ function SavedShowsSection({
           {canCollapse && !isFetchingNextPage && !isLoadMoreError && (
             <BracketLink
               label="Show fewer"
+              // Hands focus to "Load more", which is held in the same cases.
+              disabled={isRemovalPending}
               onClick={showFewer}
               className={FOOTER_LINK_CLASS}
             />

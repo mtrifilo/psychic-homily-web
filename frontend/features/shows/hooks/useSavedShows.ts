@@ -139,6 +139,9 @@ export const useInfiniteSavedShows = (
     },
     enabled,
     staleTime: 5 * 60 * 1000,
+    // Offline, a request fails and says so. The default mode would hold it,
+    // reporting neither a load nor an error, until the connection returned.
+    networkMode: 'always',
   })
 
 /**

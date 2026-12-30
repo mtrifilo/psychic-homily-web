@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, waitFor } from '@testing-library/react'
+import { onlineManager } from '@tanstack/react-query'
 import { renderWithProviders, screen, within } from '@/test/utils'
 import { deferred } from '@/test/inflightOrdering'
 
@@ -239,8 +240,54 @@ describe('Library saved shows, a page at a time', () => {
   it('shows a show once when the list moved between two pages', async () => {
     await renderLibrary()
     saved.upcoming = [500, ...saved.upcoming]
-    await loadMoreTo(49)
+    await loadMoreTo(50)
+    expect(upcoming().getByRole('article', { name: 'Artist 500' })).toBeTruthy()
     expect(upcoming().getAllByRole('article', { name: 'Artist 4' })).toHaveLength(1)
+  })
+
+  it('picks up the row an unsave in another tab moved past the next page', async () => {
+    await renderLibrary()
+    await loadMoreTo(50)
+    saved.upcoming = saved.upcoming.filter(id => id !== 10)
+    fireEvent.click(button('Load more'))
+    await waitFor(() => {
+      const names = upcoming()
+        .getAllByRole('article')
+        .map(row => row.getAttribute('aria-label'))
+      expect(names).toEqual(
+        range(101)
+          .filter(id => id !== 10)
+          .map(id => `Artist ${id}`)
+      )
+    })
+  })
+
+  it('says so when a page is asked for offline', async () => {
+    await renderLibrary()
+    answerPage = () => Promise.reject(new Error('offline'))
+    onlineManager.setOnline(false)
+    try {
+      fireEvent.click(button('Load more'))
+      expect(
+        await upcoming().findByText("Couldn't load more. Try again.")
+      ).toBeTruthy()
+    } finally {
+      onlineManager.setOnline(true)
+    }
+  })
+
+  it('holds Show fewer while the other list loads', async () => {
+    const page = deferred<void>()
+    saved.past = range(9).map(id => id + 200)
+    await renderLibrary()
+    await loadMoreTo(50)
+    answerPage = () => page.promise
+    const past = within(screen.getByRole('region', { name: 'Past' }))
+    await waitFor(() => expect(button('Show fewer').disabled).toBe(false))
+    fireEvent.click(past.getByRole('button', { name: 'Load more' }))
+    await waitFor(() => expect(button('Show fewer').disabled).toBe(true))
+    page.resolve()
+    await waitFor(() => expect(button('Show fewer').disabled).toBe(false))
   })
 
   it('puts the same footer under the wall', async () => {
