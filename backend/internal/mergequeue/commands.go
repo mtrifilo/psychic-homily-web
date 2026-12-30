@@ -80,7 +80,7 @@ func (q *Queue) Ready(ctx context.Context, n int, mark Mark, reviewed string, ow
 				state := "is not marked"
 				if pr.Mark != nil {
 					// The run does not look at the words, so the earlier mark stands.
-					state = "is marked from before and will merge unless you take that back with not-ready; it is not marked again"
+					state = "is still marked from before and can merge unless you take that back with not-ready; it is not marked again"
 				}
 				return fmt.Errorf("#%d %s: its %s says %q; pass --owner-approved only after the owner has said yes to this PR, or remove the line if it is out of date", n, state, part.name, phrase)
 			}

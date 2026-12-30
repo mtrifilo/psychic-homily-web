@@ -142,7 +142,7 @@ func TestRun_DoesNotLookForTheOwnersPhrases(t *testing.T) {
 	w := newWorld(t)
 	w.simple(11)
 	w.edit(11, func(p *fakePR) { p.Body += "\r\nDo not merge" })
-	if err := w.q.Ready(t.Context(), 11, Mark{Alone: true}, w.pr(11).Head, false); err == nil || !strings.Contains(err.Error(), "#11 is marked from before and will merge unless you take that back with not-ready") {
+	if err := w.q.Ready(t.Context(), 11, Mark{Alone: true}, w.pr(11).Head, false); err == nil || !strings.Contains(err.Error(), "#11 is still marked from before and can merge unless you take that back with not-ready") {
 		t.Errorf("a second mark: %v", err)
 	}
 	w.pass()
