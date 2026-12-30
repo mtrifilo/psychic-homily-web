@@ -16,6 +16,7 @@
     {"why": "spacing", "a": {"name": "HiFi Annex", "city": "Indianapolis", "state": "IN"}, "b": {"name": "HI-Fi Annex Indianapolis", "city": "Indianapolis", "state": "IN"}},
     {"why": "a city with an article", "a": {"name": "Dosey Doe", "city": "The Woodlands", "state": "TX"}, "b": {"name": "Dosey Doe The Woodlands", "city": "The Woodlands", "state": "TX"}},
     {"why": "a state written out", "a": {"name": "Lincoln Hall", "city": "Chicago", "state": "IL"}, "b": {"name": "Lincoln Hall", "city": "Chicago", "state": "Illinois"}},
+    {"why": "a state code that two countries use", "a": {"name": "The Bird", "city": "Perth", "state": "WA"}, "b": {"name": "The Bird", "city": "Perth", "state": "Western Australia"}},
     {"why": "a country and its code", "a": {"name": "Berghain", "city": "Berlin", "state": "DE"}, "b": {"name": "Berghain", "city": "Berlin", "state": "Germany"}},
     {"why": "a city stored as its own state", "a": {"name": "Lido", "city": "Berlin", "state": "Berlin"}, "b": {"name": "Lido", "city": "Berlin", "state": "Germany"}},
     {"why": "an empty state and its country", "a": {"name": "Village Underground", "city": "London", "state": "", "country": "England"}, "b": {"name": "Village Underground", "city": "London", "state": "England"}},

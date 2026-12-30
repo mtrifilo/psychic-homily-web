@@ -57,10 +57,12 @@ describe("matchVenue", () => {
       stored({ name: "Fonda Theatre", city: "Hollywood", state: "FL" }, 2),
       stored({ name: "Rooftop at the Fonda Theatre", city: "Los Angeles", state: "CA" }, 3),
       stored({ name: "The Echo", city: "Los Angeles", state: "CA" }, 4),
+      stored({ name: "Fonda Theatre", city: "Los Angeles", state: "TX" }, 5),
     ]);
     expect(result.possible.map((p) => [p.venue.id, p.why])).toEqual([
       [1, "has this name in Hollywood, CA"],
       [3, "has a similar name in this city"],
+      [5, "has this name in Los Angeles, TX"],
     ]);
   });
 });

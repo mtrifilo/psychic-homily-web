@@ -35,7 +35,7 @@ export interface PossibleVenue<T> {
 
 export interface VenueMatch<T> {
   venue?: T;
-  /** The matched name is the stated one, ignoring only case, accents and spacing. */
+  /** The matched name is the stated one, ignoring only case, accents and punctuation. */
   sameName: boolean;
   /** Without a match: stored venues that may still be the room. */
   possible: PossibleVenue<T>[];
