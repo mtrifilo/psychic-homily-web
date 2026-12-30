@@ -87,6 +87,7 @@ func (s *ChartsService) GetTrendingShows(limit int) ([]contracts.TrendingShow, e
 			AND ub.entity_type = ?
 			AND ub.action = ?
 		WHERE s.status = ?
+			AND `+shared.ShowHasArtistSQL("s.id")+`
 			AND s.event_date >= ?
 		GROUP BY s.id, v.name, v.slug, v.city
 		ORDER BY save_count DESC, s.event_date ASC
@@ -285,19 +286,23 @@ const (
 			COALESCE(v.name, '') AS venue_name,
 			COALESCE(v.slug, '') AS venue_slug,
 			COALESCE(v.city, '') AS city`
-
-	// Upcoming + approved + not cancelled: the same non-cancelled rule the
-	// past-window charts enforce via appendChartShowWindow — a cancelled show
-	// must never rank as "anticipated". Binds (status, start-of-today): event
-	// dates are midnight timestamps, so bounding against the current instant
-	// would drop tonight's shows the moment the day starts — the rows users
-	// are most likely to act on. Same start-of-today idea as
-	// GetUpcomingShows, but fixed to UTC (a public chart has no requester
-	// timezone to resolve against).
-	mostAnticipatedEligibilitySQL = `WHERE s.status = ?
-			AND s.is_cancelled = FALSE
-			AND s.event_date >= ?`
 )
+
+// Upcoming + approved + not cancelled: the same non-cancelled rule the
+// past-window charts enforce via appendChartShowWindow — a cancelled show
+// must never rank as "anticipated". Binds (status, start-of-today): event
+// dates are midnight timestamps, so bounding against the current instant
+// would drop tonight's shows the moment the day starts — the rows users
+// are most likely to act on. Same start-of-today idea as
+// GetUpcomingShows, but fixed to UTC (a public chart has no requester
+// timezone to resolve against).
+//
+// A show with no artist on its bill is on no chart. A var only because a const
+// cannot call the fragment's helper.
+var mostAnticipatedEligibilitySQL = `WHERE s.status = ?
+			AND s.is_cancelled = FALSE
+			AND ` + shared.ShowHasArtistSQL("s.id") + `
+			AND s.event_date >= ?`
 
 // primaryVenueLateralSQL renders the repo's primary-venue pick as a LATERAL
 // subquery: at most one deterministic venue per show, lowest venue_id first —
@@ -876,7 +881,8 @@ func (s *ChartsService) getBusiestVenuesUncached(window contracts.ChartWindow, s
 		FROM show_venues sv
 		JOIN venues v ON v.id = sv.venue_id
 		JOIN shows s ON s.id = sv.show_id
-		WHERE s.status = ?`
+		WHERE s.status = ?
+		  AND ` + shared.ShowHasArtistSQL("s.id")
 	// COUNT(*) == COUNT(DISTINCT s.id) here: show_venues' composite PK
 	// (show_id, venue_id) guarantees one row per show within a venue group.
 	coreArgs := []any{catalogm.ShowStatusApproved}
@@ -1373,6 +1379,7 @@ func (s *ChartsService) GetActiveVenues(limit int) ([]contracts.ActiveVenue, err
 			FROM show_venues sv
 			JOIN shows s ON s.id = sv.show_id
 			WHERE s.status = ? AND s.event_date >= ?
+			  AND `+shared.ShowHasArtistSQL("s.id")+`
 			GROUP BY sv.venue_id
 		) show_counts ON show_counts.venue_id = v.id
 		LEFT JOIN (
@@ -1801,7 +1808,8 @@ func (s *ChartsService) getChartsSummaryUncached(window contracts.ChartWindow, s
 		(SELECT COUNT(*)
 			FROM shows s
 			WHERE s.status = ?
-				AND s.is_cancelled = FALSE`
+				AND s.is_cancelled = FALSE
+				AND ` + shared.ShowHasArtistSQL("s.id")
 	args = append(args, catalogm.ShowStatusApproved)
 	query, args = appendWindowBounds(query, args, "s.created_at", bounds)
 	query, args = appendShowSceneScope(query, args, scene)
@@ -1931,6 +1939,7 @@ func (s *ChartsService) activeSceneCount(bounds chartBounds, scene string) (int,
 		JOIN show_venues sv ON sv.show_id = s.id
 		JOIN venues v ON v.id = sv.venue_id
 		WHERE s.status = ?
+		  AND ` + shared.ShowHasArtistSQL("s.id") + `
 		  ` + sceneVenueEligibilitySQL
 	args := []any{catalogm.ShowStatusApproved}
 	query, args = appendChartShowWindow(query, args, bounds)
@@ -1986,13 +1995,14 @@ func (s *ChartsService) getCommunityPulseUncached() (*contracts.CommunityPulse, 
 				FROM shows s
 				WHERE s.status = ?
 					AND s.is_cancelled = FALSE
+					AND `+shared.ShowHasArtistSQL("s.id")+`
 					AND s.event_date >= ?
 					AND s.event_date < ?
 			) AS shows_this_week,
 			(
 				(SELECT COUNT(*) FROM artists) +
 				(SELECT COUNT(*) FROM venues) +
-				(SELECT COUNT(*) FROM shows WHERE status = ?) +
+				(SELECT COUNT(*) FROM shows WHERE status = ? AND `+shared.ShowHasArtistSQL("shows.id")+`) +
 				(SELECT COUNT(*) FROM releases) +
 				(SELECT COUNT(*) FROM labels) +
 				(SELECT COUNT(*) FROM festivals)
@@ -2203,6 +2213,7 @@ func (s *ChartsService) getChartScenesUncached(window contracts.ChartWindow) ([]
 		JOIN show_venues sv ON sv.venue_id = v.id
 		JOIN shows s ON s.id = sv.show_id
 		WHERE s.status = ?
+		  AND ` + shared.ShowHasArtistSQL("s.id") + `
 		  AND v.metro IS NOT NULL
 		  ` + sceneVenueEligibilitySQL
 	args := []any{catalogm.ShowStatusApproved}

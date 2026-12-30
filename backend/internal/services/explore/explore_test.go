@@ -478,3 +478,15 @@ func (s *ExploreServiceIntegrationSuite) TestGetUpcomingShows_TiedBillPicksLowes
 	s.Assert().Equal("Tied Lower ID", resp.Shows[0].HeadlinerName,
 		"a bill tied on rank and position must resolve to the lowest artist_id")
 }
+
+func (s *ExploreServiceIntegrationSuite) TestGetUpcomingShows_LeavesOutShowsWithNoArtist() {
+	concert, _, _ := s.createShow("Concert", 3)
+	party, _, _ := s.createShow("Emo Night", 4)
+	s.Require().NoError(s.db.Exec("DELETE FROM show_artists WHERE show_id = ?", party.ID).Error)
+
+	resp, err := s.exploreService.GetUpcomingShows(10, 0, nil)
+	s.Require().NoError(err)
+	s.EqualValues(1, resp.Total)
+	s.Require().Len(resp.Shows, 1)
+	s.Equal(concert.ID, resp.Shows[0].ID)
+}

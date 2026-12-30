@@ -107,8 +107,8 @@ type GeoBehaviour =
   | { kind: 'deferred' }
 
 const OMAHA = { city: 'Omaha', state: 'NE' }
-const UNFILTERED_LIST = 'GET /shows/upcoming?limit=5'
-const OMAHA_LIST = 'GET /shows/upcoming?limit=5&cities=Omaha%2CNE'
+const UNFILTERED_LIST = 'GET /shows/upcoming?limit=5&with_artist=true'
+const OMAHA_LIST = 'GET /shows/upcoming?limit=5&with_artist=true&cities=Omaha%2CNE'
 const SEEDED_BATCH = 'POST /shows/saves/batch {"show_ids":[1,2,3,4,5]}'
 const OMAHA_BATCH = 'POST /shows/saves/batch {"show_ids":[11,12,13]}'
 

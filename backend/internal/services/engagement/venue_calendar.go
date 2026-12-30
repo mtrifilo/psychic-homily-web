@@ -177,6 +177,7 @@ func (s *VenueCalendarService) upcomingShowsForVenue(venue *contracts.VenueDetai
 		Joins("JOIN shows ON show_venues.show_id = shows.id").
 		Where("show_venues.venue_id = ? AND shows.status = ? AND shows.event_date >= ?",
 			venue.ID, catalogm.ShowStatusApproved, startOfLocalToday).
+		Where(shared.ShowHasArtistSQL("shows.id")).
 		Order("shows.event_date ASC").
 		Limit(venueFeedShowLimit).
 		Pluck("show_venues.show_id", &showIDs).Error

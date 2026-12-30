@@ -89,6 +89,7 @@ func (s *SceneService) GetSceneCrews(city, state string) ([]contracts.SceneCrewS
 		JOIN entity_tags et ON et.tag_id = t.id AND et.entity_type = ?
 		WHERE LOWER(TRIM(t.category)) = ?
 		  AND `+shared.PublicEntityTagsSQL("et")+`
+		  AND `+shared.ShowHasArtistSQL("et.entity_id")+`
 		  AND EXISTS (
 		      SELECT 1
 		      FROM show_venues sv

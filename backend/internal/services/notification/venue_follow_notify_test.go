@@ -1524,3 +1524,25 @@ func (s *NotificationFilterSuite) TestVenueAlert_InboxCountMatchesWhatWasDeliver
 	s.Equal("Someone else", venueRow.AlertShows[0].Title)
 	s.assertListAgreesWithCount(*venueRow)
 }
+
+// A show with no artist on its bill is announced to nobody, also when its last
+// artist leaves between the accrual and the flush.
+func (s *NotificationFilterSuite) TestVenueAlert_ShowWithNoArtistIsNotAnnounced() {
+	userID := s.createTestUser()
+	venueID := s.createTestVenue("Valley Bar")
+	s.followVenueWithAlerts(userID, venueID, `{}`)
+	day := venueLocalToday()
+
+	party := s.createTestShow("Emo Night", nil, []uint{venueID})
+	s.Require().NoError(s.db.Exec(
+		`INSERT INTO show_text_acts (show_id, act_name, position) VALUES (?, 'DJ Example', 0)`, party).Error)
+	s.announce(party)
+	s.Zero(s.batchMembers(venueID, day), "a text-only name is not an artist")
+
+	concert := s.createTestShow("Concert", []uint{s.createTestArtist("Band A")}, []uint{venueID})
+	s.announce(concert)
+	s.EqualValues(1, s.batchMembers(venueID, day))
+	s.Require().NoError(s.db.Exec(`DELETE FROM show_artists WHERE show_id = ?`, concert).Error)
+	s.flushNow()
+	s.Zero(s.venueInAppAlerts(userID, venueID, day))
+}

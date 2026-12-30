@@ -1156,6 +1156,7 @@ func (s *SitemapService) sceneWeekEntries(ctx context.Context, groups []sceneVen
 			JOIN venues v ON v.id = sv.venue_id
 			WHERE `+vp+`
 			  AND s.status = ?
+			  AND `+shared.ShowHasArtistSQL("s.id")+`
 			  AND s.event_date >= ?
 			  AND s.event_date < ?
 		`, args...).Scan(&shows).Error; err != nil {

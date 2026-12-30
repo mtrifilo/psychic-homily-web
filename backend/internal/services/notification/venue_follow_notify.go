@@ -565,10 +565,12 @@ func (s *NotificationFilterService) loadVenueAlertBatch(key venueAlertGroupKey) 
 	type batchMemberRow struct {
 		catalogm.Show
 		AccruedAt time.Time `gorm:"column:accrued_at"`
+		HasArtist bool      `gorm:"column:has_artist"`
 	}
 	var rows []batchMemberRow
 	err = s.db.Raw(`
-		SELECT s.*, b.created_at AS accrued_at
+		SELECT s.*, b.created_at AS accrued_at,
+		       `+shared.ShowHasArtistSQL("s.id")+` AS has_artist
 		FROM shows s
 		JOIN venue_show_alert_batch b ON b.show_id = s.id
 		-- Re-validate the membership against the CURRENT bill. A show's venues
@@ -585,9 +587,11 @@ func (s *NotificationFilterService) loadVenueAlertBatch(key venueAlertGroupKey) 
 
 	shows := make([]catalogm.Show, 0, len(rows))
 	accruedAt := make(map[uint]time.Time, len(rows))
+	hasArtist := make(map[uint]bool, len(rows))
 	for _, r := range rows {
 		shows = append(shows, r.Show)
 		accruedAt[r.ID] = r.AccruedAt
+		hasArtist[r.ID] = r.HasArtist
 	}
 
 	// Re-check announceability at DELIVERY time with the SAME predicate the
@@ -607,6 +611,11 @@ func (s *NotificationFilterService) loadVenueAlertBatch(key venueAlertGroupKey) 
 	for i := range shows {
 		resolved = append(resolved, shows[i].ID)
 		if ok, _ := catalogm.ShowAnnounceable(&shows[i], now); !ok {
+			continue
+		}
+		// An edit can take the last artist off the bill after accrual. A show
+		// with none is not announced (see MatchAndNotify).
+		if !hasArtist[shows[i].ID] {
 			continue
 		}
 		members = append(members, venueAlertShow{
@@ -673,9 +682,9 @@ func (s *NotificationFilterService) loadVenueAlertBatch(key venueAlertGroupKey) 
 // batch, rather than one per show. A season's calendar drop is a large batch and
 // this runs on a poller tick shared with every other pending batch.
 //
-// A show with no artists keeps an empty bill and still appears: an
-// artist-less listing is ordinary during ingest, and dropping it would make the
-// count in the headline disagree with the list under it.
+// Every member has an artist (loadVenueAlertBatch skips the rest), so an empty
+// bill here means this read failed, and the show still appears: dropping it
+// would make the count in the headline disagree with the list under it.
 func (s *NotificationFilterService) fillVenueAlertBills(members []venueAlertShow, showIDs []uint) {
 	if len(showIDs) == 0 {
 		return

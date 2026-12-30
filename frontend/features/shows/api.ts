@@ -307,11 +307,12 @@ export const HOME_SHOW_LIMIT = 5
  * enforce: `useShowsFirstScreen.test.tsx` asserts that `useUpcomingShows`,
  * called as the home list calls it, requests this URL and registers this key.
  */
-export const HOME_UPCOMING_FIRST_SCREEN_URL = `${showEndpoints.UPCOMING}?limit=${HOME_SHOW_LIMIT}`
+export const HOME_UPCOMING_FIRST_SCREEN_URL = `${showEndpoints.UPCOMING}?limit=${HOME_SHOW_LIMIT}&with_artist=true`
 
 export const HOME_UPCOMING_FIRST_SCREEN_KEY = showQueryKeys.list({
   cursor: undefined,
   limit: HOME_SHOW_LIMIT,
+  withArtist: true,
   city: undefined,
   state: undefined,
   cities: undefined,

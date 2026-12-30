@@ -282,6 +282,11 @@ func (s *SavedShowService) hydrateSavedShows(refs []savedShowRef, total int64) (
 		})
 	}
 
+	textActsByShow, err := shared.BatchLoadShowTextActs(s.db, showIDs)
+	if err != nil {
+		return nil, 0, err
+	}
+
 	submitterIDs := make([]uint, len(shows))
 	for i := range shows {
 		submitterIDs[i] = shared.UserIDOrZero(shows[i].SubmittedBy)
@@ -292,7 +297,7 @@ func (s *SavedShowService) hydrateSavedShows(refs []savedShowRef, total int64) (
 	responses := make([]*contracts.SavedShowResponse, 0, len(shows))
 	for _, r := range refs {
 		if show, ok := showMap[r.ShowID]; ok {
-			showResp := s.buildShowResponse(show, artistsByShow, publicIDs)
+			showResp := s.buildShowResponse(show, artistsByShow, textActsByShow[show.ID], publicIDs)
 			responses = append(responses, &contracts.SavedShowResponse{
 				ShowResponse: *showResp,
 				SavedAt:      r.SavedAt,
@@ -306,7 +311,7 @@ func (s *SavedShowService) hydrateSavedShows(refs []savedShowRef, total int64) (
 // buildShowResponse builds a ShowResponse from a catalogm.Show
 // artistsByShow contains pre-loaded artist responses keyed by show ID, and
 // publicIDs is shared.BatchPublicUserIDs over the submitters.
-func (s *SavedShowService) buildShowResponse(show *catalogm.Show, artistsByShow map[uint][]contracts.ArtistResponse, publicIDs map[uint]*uint) *contracts.ShowResponse {
+func (s *SavedShowService) buildShowResponse(show *catalogm.Show, artistsByShow map[uint][]contracts.ArtistResponse, textActs []catalogm.ShowTextAct, publicIDs map[uint]*uint) *contracts.ShowResponse {
 	// Build venue responses
 	venues := make([]contracts.VenueResponse, len(show.Venues))
 	for i := range show.Venues {
@@ -336,6 +341,9 @@ func (s *SavedShowService) buildShowResponse(show *catalogm.Show, artistsByShow 
 	}
 
 	artists := artistsByShow[show.ID]
+	if artists == nil {
+		artists = []contracts.ArtistResponse{}
+	}
 
 	showSlug := ""
 	if show.Slug != nil {
@@ -361,6 +369,8 @@ func (s *SavedShowService) buildShowResponse(show *catalogm.Show, artistsByShow 
 		RejectionReason:   show.RejectionReason,
 		Venues:            venues,
 		Artists:           artists,
+		TextActs:          shared.ShowTextActResponses(textActs, len(artists)),
+		NightKind:         show.NightKind,
 		CreatedAt:         show.CreatedAt,
 		UpdatedAt:         show.UpdatedAt,
 		IsSoldOut:         show.IsSoldOut,

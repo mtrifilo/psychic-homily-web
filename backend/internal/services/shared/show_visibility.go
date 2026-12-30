@@ -423,6 +423,22 @@ func UncancelledShowPredicateSQL(alias string) string {
 	return "(" + alias + ".is_cancelled = false)"
 }
 
+// ShowHasArtistSQL restricts a show set to the nights with an artist on the bill.
+//
+// A show without one is a party night: its bill is empty or holds only text-only
+// names (catalog.ShowTextAct), and its title is what it is called. Its own page,
+// the shows list, its venue's page and the library of a person who saved it list
+// it. No other visitor surface does, and no chart or count on those surfaces
+// includes it, so every query behind them that does not already join
+// show_artists needs this fragment.
+//
+// NOT a visibility gate: the show is public, as UncancelledShowPredicateSQL's
+// rows are. showIDExpr is the show's id as the caller spells it. It renders no
+// placeholder, so the fragment carries no bind parameters.
+func ShowHasArtistSQL(showIDExpr string) string {
+	return "EXISTS (SELECT 1 FROM show_artists billed WHERE billed.show_id = " + showIDExpr + ")"
+}
+
 // PublicShowRevisionsSQL is VisibleShowRevisionsSQL's public tier, inlined.
 //
 // Shares the revision skeleton and the EXISTS shape with the bound form, so the

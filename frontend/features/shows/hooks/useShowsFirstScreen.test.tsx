@@ -392,6 +392,7 @@ describe('home upcoming first-screen prefetch contract', () => {
       () =>
         useUpcomingShows({
           limit: HOME_SHOW_LIMIT,
+          withArtist: true,
           cities: undefined,
           holdUnrefreshedSeed: true,
         }),
@@ -410,9 +411,9 @@ describe('home upcoming first-screen prefetch contract', () => {
 
   // Literals, so the pair cannot agree with each other while both drift.
   it('pins the URL and the key hash character for character', () => {
-    expect(HOME_UPCOMING_FIRST_SCREEN_URL).toMatch(/\/shows\/upcoming\?limit=5$/)
+    expect(HOME_UPCOMING_FIRST_SCREEN_URL).toMatch(/\/shows\/upcoming\?limit=5&with_artist=true$/)
     expect(hashKey(HOME_UPCOMING_FIRST_SCREEN_KEY)).toBe(
-      '["shows","list",{"limit":5}]',
+      '["shows","list",{"limit":5,"withArtist":true}]',
     )
   })
 
@@ -424,6 +425,7 @@ describe('home upcoming first-screen prefetch contract', () => {
       () =>
         useUpcomingShows({
           limit: HOME_SHOW_LIMIT,
+          withArtist: true,
           cities: [{ city: 'Phoenix', state: 'AZ' }],
         }),
       { wrapper: createWrapperWithClient(queryClient) },

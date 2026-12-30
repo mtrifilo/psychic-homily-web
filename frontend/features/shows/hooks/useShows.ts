@@ -109,6 +109,8 @@ function showListFilterKey({
 interface UseUpcomingShowsOptions extends ShowListFilterOptions {
   cursor?: string
   limit?: number
+  /** Leaves out shows with no artist on the bill, such as party nights. */
+  withArtist?: boolean
   /**
    * While true, an entry that still carries a server seed's `updatedAt: 0`
    * stamp (see `seedFirstScreen`) is served as it is, with no request. Any
@@ -151,6 +153,7 @@ export const useUpcomingShows = (options: UseUpcomingShowsOptions = {}) => {
   const {
     cursor,
     limit,
+    withArtist,
     city,
     state,
     cities,
@@ -162,6 +165,7 @@ export const useUpcomingShows = (options: UseUpcomingShowsOptions = {}) => {
   const params = new URLSearchParams()
   if (cursor) params.set('cursor', cursor)
   if (limit) params.set('limit', limit.toString())
+  if (withArtist) params.set('with_artist', 'true')
   appendShowListFilters(params, { city, state, cities, tags, tagMatch })
 
   // The `?` only when there is something to put after it, so a bare call
@@ -175,6 +179,7 @@ export const useUpcomingShows = (options: UseUpcomingShowsOptions = {}) => {
     queryKey: showQueryKeys.list({
       cursor,
       limit,
+      withArtist: withArtist || undefined,
       ...showListFilterKey({ city, state, cities, tags, tagMatch }),
     }),
     queryFn: async (): Promise<UpcomingShowsResponse> => {

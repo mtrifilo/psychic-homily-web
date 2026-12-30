@@ -589,6 +589,9 @@ func (h *AdminShowHandler) ImportShowConfirmHandler(ctx context.Context, req *Im
 		if boundErr, ok := apperrors.AsShowEventDateBeyondBound(err); ok {
 			return nil, shared.ShowEventDateBoundHTTPError(boundErr)
 		}
+		if nameErr, ok := apperrors.AsShowArtistOrTitleRequired(err); ok {
+			return nil, shared.ShowArtistOrTitleHTTPError(nameErr)
+		}
 		if dupErr, ok := apperrors.AsShowDuplicate(err); ok {
 			// The route is admin-only, and an admin may see every show.
 			return nil, shared.ShowDuplicateHTTPError(dupErr, dupErr.ShowID)
@@ -955,6 +958,8 @@ func (h *AdminShowHandler) BulkImportConfirmHandler(ctx context.Context, req *Bu
 			message := "Failed to import show"
 			if boundErr, ok := apperrors.AsShowEventDateBeyondBound(err); ok {
 				message = boundErr.Message
+			} else if nameErr, ok := apperrors.AsShowArtistOrTitleRequired(err); ok {
+				message = nameErr.Message
 			} else if dupErr, ok := apperrors.AsShowDuplicate(err); ok {
 				message = dupErr.Message
 			}

@@ -1094,3 +1094,48 @@ func (suite *DataSyncServiceIntegrationTestSuite) TestImportData_FullRoundTrip()
 	suite.Require().Len(show.Artists, 1)
 	suite.Equal("RT Band", show.Artists[0].Name)
 }
+
+// A show with no artist travels with its text-only names and its kind of night,
+// and a second import finds it by title for the whole venue-local day.
+func (suite *DataSyncServiceIntegrationTestSuite) TestImportShow_NoArtistRoundTrip() {
+	venue := suite.createVenue("Party Room", "NYC", "NY", true)
+	eventDate := time.Date(2025, 8, 2, 1, 0, 0, 0, time.UTC)
+	show := suite.createShow("Emo Night", eventDate, catalogm.ShowStatusApproved, venue)
+	kind := "DJ set"
+	suite.Require().NoError(suite.db.Create(&[]catalogm.ShowTextAct{
+		{ShowID: show.ID, ActName: "DJ Example", ActKind: &kind, Position: 0},
+		{ShowID: show.ID, ActName: "DJ Other", Position: 1},
+	}).Error)
+	suite.Require().NoError(suite.db.Exec("UPDATE shows SET night_kind = 'dance party' WHERE id = ?", show.ID).Error)
+
+	exported, err := suite.service.ExportShows(contracts.ExportShowsParams{Status: "approved"})
+	suite.Require().NoError(err)
+	suite.Require().Len(exported.Shows, 1)
+	suite.Require().NoError(suite.db.Exec("DELETE FROM shows").Error)
+
+	result, err := suite.service.ImportData(contracts.DataImportRequest{Shows: exported.Shows})
+	suite.Require().NoError(err)
+	suite.Equal(1, result.Shows.Imported, "%v", result.Shows.Messages)
+
+	var imported catalogm.Show
+	suite.Require().NoError(suite.db.Where("title = ?", "Emo Night").First(&imported).Error)
+	suite.Require().NotNil(imported.NightKind)
+	suite.Equal("dance party", *imported.NightKind)
+	suite.Contains(*imported.Slug, "emo-night")
+	var acts []catalogm.ShowTextAct
+	suite.Require().NoError(suite.db.Where("show_id = ?", imported.ID).Order("position").Find(&acts).Error)
+	suite.Require().Len(acts, 2)
+	suite.Equal("DJ Example", acts[0].ActName)
+	suite.Equal(kind, *acts[0].ActKind)
+	suite.Equal("DJ Other", acts[1].ActName)
+
+	again := exported.Shows[0]
+	again.Title = "EMO NIGHT"
+	again.EventDate = eventDate.Add(time.Hour).Format(time.RFC3339)
+	untitled := exported.Shows[0]
+	untitled.Title = ""
+	result, err = suite.service.ImportData(contracts.DataImportRequest{Shows: []contracts.ExportedShow{again, untitled}, DryRun: true})
+	suite.Require().NoError(err)
+	suite.Equal(1, result.Shows.Duplicates, "%v", result.Shows.Messages)
+	suite.Equal(1, result.Shows.Errors, "a show with neither an artist nor a title")
+}

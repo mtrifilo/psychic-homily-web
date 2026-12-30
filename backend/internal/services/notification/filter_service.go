@@ -506,6 +506,12 @@ func (s *NotificationFilterService) MatchAndNotify(show *catalogm.Show) error {
 		return fmt.Errorf("failed to gather show relations: %w", err)
 	}
 
+	// A show with no artist on its bill is announced to nobody: it is listed on
+	// the shows list and its venue's page only (shared.ShowHasArtistSQL).
+	if len(showArtistIDs) == 0 {
+		return nil
+	}
+
 	// The passes run most specific first: filters, then the band you follow,
 	// then the room you follow, then your city. Each later pass's cross-system
 	// dedup reads the notification_log rows the earlier passes wrote, so one
@@ -1709,6 +1715,7 @@ func (s *NotificationFilterService) enrichVenueShowAlertNotifications(
 		  -- shows leave the batch on their own, so without this a show pulled by
 		  -- moderation keeps its title in every follower's inbox.
 		  AND s.status = ? AND s.is_cancelled = false
+		  AND `+shared.ShowHasArtistSQL("s.id")+`
 		  -- ...and the reader's own dedup, so this lists what the flush put in this
 		  -- bell row. The email of the same flush can list more: it also carries the
 		  -- shows a scene follow had already put in the bell.

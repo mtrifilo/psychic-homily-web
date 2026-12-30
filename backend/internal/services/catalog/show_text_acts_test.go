@@ -1,0 +1,566 @@
+package catalog
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/suite"
+	"gorm.io/gorm"
+
+	apperrors "psychic-homily-backend/internal/errors"
+	authm "psychic-homily-backend/internal/models/auth"
+	catalogm "psychic-homily-backend/internal/models/catalog"
+	engagementm "psychic-homily-backend/internal/models/engagement"
+	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/shared"
+	"psychic-homily-backend/internal/testutil"
+)
+
+// Shows whose bill holds text-only names, or nobody: what a save accepts, what
+// it refuses, and where such a show is listed.
+type ShowTextActsTestSuite struct {
+	suite.Suite
+	testDB *testutil.TestDatabase
+	db     *gorm.DB
+	shows  *ShowService
+	venues *VenueService
+}
+
+func TestShowTextActsTestSuite(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test")
+	}
+	suite.Run(t, new(ShowTextActsTestSuite))
+}
+
+func (s *ShowTextActsTestSuite) SetupSuite() {
+	s.testDB = testutil.SetupTestPostgres(s.T())
+	s.db = s.testDB.DB
+	s.shows = NewShowService(s.db)
+	s.venues = NewVenueService(s.db)
+}
+
+func (s *ShowTextActsTestSuite) TearDownSuite() { s.testDB.Cleanup() }
+
+func (s *ShowTextActsTestSuite) TearDownTest() {
+	s.Require().NoError(s.db.Exec(
+		"TRUNCATE user_bookmarks, shows, artists, venues, tags, users RESTART IDENTITY CASCADE").Error)
+}
+
+const textActsRoom = "Text Acts Room"
+
+// party is a create with a title and no artist, at 21:00 in Phoenix.
+func (s *ShowTextActsTestSuite) party(title string, acts ...contracts.CreateShowTextAct) *contracts.CreateShowRequest {
+	return &contracts.CreateShowRequest{
+		Title: title, EventDate: s.phoenix(2027, 3, 6, 21), City: "Phoenix", State: "AZ",
+		Venues:           []contracts.CreateShowVenue{{Name: textActsRoom, City: "Phoenix", State: "AZ"}},
+		TextActs:         acts,
+		SubmitterIsAdmin: true, AllowFarFutureDate: true,
+	}
+}
+
+func (s *ShowTextActsTestSuite) phoenix(year int, month time.Month, day, hour int) time.Time {
+	loc, err := time.LoadLocation("America/Phoenix")
+	s.Require().NoError(err)
+	return time.Date(year, month, day, hour, 0, 0, 0, loc)
+}
+
+func (s *ShowTextActsTestSuite) create(req *contracts.CreateShowRequest) *contracts.ShowResponse {
+	resp, err := s.shows.CreateShow(req)
+	s.Require().NoError(err)
+	return resp
+}
+
+func (s *ShowTextActsTestSuite) count(table string) int64 {
+	var n int64
+	s.Require().NoError(s.db.Table(table).Count(&n).Error)
+	return n
+}
+
+func textAct(name, kind string, position int) contracts.CreateShowTextAct {
+	return contracts.CreateShowTextAct{Name: name, Kind: kind, Position: &position}
+}
+
+func billedText(name, kind string, position int) contracts.ShowTextActResponse {
+	act := contracts.ShowTextActResponse{Name: name, Position: position}
+	if kind != "" {
+		act.Kind = &kind
+	}
+	return act
+}
+
+// ── Create and read ─────────────────────────────────────────────────────────
+
+func (s *ShowTextActsTestSuite) TestCreate_TitleAndNoArtist() {
+	req := s.party("Emo Night")
+	req.NightKind = "  dance party "
+	created := s.create(req)
+
+	read, err := s.shows.GetShow(created.ID)
+	s.Require().NoError(err)
+	for name, resp := range map[string]*contracts.ShowResponse{"created": created, "read": read} {
+		s.Equal("Emo Night", resp.Title, name)
+		s.Require().NotNil(resp.NightKind, name)
+		s.Equal("dance party", *resp.NightKind, name)
+		body, err := json.Marshal(resp)
+		s.Require().NoError(err)
+		s.Contains(string(body), `"artists":[]`, name)
+		s.Contains(string(body), `"text_acts":[]`, name)
+	}
+	s.Equal("emo-night-at-text-acts-room-2027-03-06", s.withoutDateOrder(created.Slug))
+	s.Zero(s.count("artists"))
+}
+
+// withoutDateOrder moves a leading date of a slug to its end, so the assertion
+// is about the words and not about the slug format.
+func (s *ShowTextActsTestSuite) withoutDateOrder(slug string) string {
+	const date = "2027-03-06"
+	s.Contains(slug, date)
+	if len(slug) > len(date) && slug[:len(date)] == date {
+		return slug[len(date)+1:] + "-" + date
+	}
+	return slug
+}
+
+func (s *ShowTextActsTestSuite) TestCreate_NeitherArtistNorTitleIsRefused() {
+	for name, req := range map[string]*contracts.CreateShowRequest{
+		"no title":                 s.party(""),
+		"blank title":              s.party("   "),
+		"text-only name, no title": s.party("", textAct("DJ Example", "", 0)),
+	} {
+		_, err := s.shows.CreateShow(req)
+		refusal, ok := apperrors.AsShowArtistOrTitleRequired(err)
+		s.Require().True(ok, "%s: got %v", name, err)
+		s.Equal("Add an artist or a show title.", refusal.Message, name)
+	}
+	s.Zero(s.count("shows"))
+}
+
+func (s *ShowTextActsTestSuite) TestCreate_TextNamesRoundTripInOrder() {
+	req := s.party("Mixed Bill",
+		contracts.CreateShowTextAct{Name: "Closing DJ", Kind: "DJ set"},
+		textAct("  Go-Go Dancers ", " go-go ", 2),
+		textAct("Opening DJ", "", 0),
+	)
+	req.Artists = []contracts.CreateShowArtist{{Name: "Band A"}, {Name: "Band B"}}
+	want := []contracts.ShowTextActResponse{
+		billedText("Opening DJ", "", 0),
+		billedText("Go-Go Dancers", "go-go", 2),
+		billedText("Closing DJ", "DJ set", 4),
+	}
+
+	created := s.create(req)
+	s.Equal(want, created.TextActs)
+
+	read, err := s.shows.GetShow(created.ID)
+	s.Require().NoError(err)
+	s.Equal(want, read.TextActs)
+	s.Equal([]int{0, 1}, []int{read.Artists[0].Position, read.Artists[1].Position},
+		"an artist's position still counts artists only")
+
+	onVenue, _, err := s.venues.GetShowsForVenue(created.Venues[0].ID, "", contracts.VenueShowsQuery{TimeFilter: "all", Limit: 10})
+	s.Require().NoError(err)
+	s.Require().Len(onVenue, 1)
+	s.Equal(want, onVenue[0].TextActs)
+
+	s.EqualValues(2, s.count("artists"), "a text-only name creates no artist")
+}
+
+func (s *ShowTextActsTestSuite) TestCreate_RefusesABadTextAct() {
+	negative := -1
+	for name, act := range map[string]contracts.CreateShowTextAct{
+		"blank name":        {Name: "  "},
+		"negative position": {Name: "DJ", Position: &negative},
+		"billed twice":      {Name: "dj example"},
+	} {
+		_, err := s.shows.CreateShow(s.party("Bad Bill", contracts.CreateShowTextAct{Name: "DJ Example"}, act))
+		s.Error(err, name)
+	}
+	s.Zero(s.count("shows"))
+}
+
+func TestPlaceShowTextActs(t *testing.T) {
+	// Exercised through the service above; these are the clamps.
+	for name, tc := range map[string]struct {
+		positions   []int
+		artistCount int
+		want        []int
+	}{
+		"inside the bill":        {[]int{0, 2}, 3, []int{0, 2}},
+		"past the end":           {[]int{9, 9}, 2, []int{2, 3}},
+		"one place twice":        {[]int{1, 1}, 3, []int{1, 2}},
+		"bill shrank under them": {[]int{4, 5}, 0, []int{0, 1}},
+	} {
+		acts := make([]catalogm.ShowTextAct, len(tc.positions))
+		for i, p := range tc.positions {
+			acts[i].Position = p
+		}
+		for i, act := range shared.PlaceShowTextActs(acts, tc.artistCount) {
+			if act.Position != tc.want[i] {
+				t.Errorf("%s: act %d at %d, want %d", name, i, act.Position, tc.want[i])
+			}
+		}
+	}
+}
+
+// ── Duplicates ──────────────────────────────────────────────────────────────
+
+func (s *ShowTextActsTestSuite) TestDuplicate_SameVenueNightAndTitle() {
+	existing := s.create(s.party("Emo Night"))
+
+	again := s.party(" EMO night ")
+	// 01:00 UTC the next day is still the same evening in Phoenix.
+	again.EventDate = s.phoenix(2027, 3, 6, 18)
+	_, err := s.shows.CreateShow(again)
+	dup, ok := apperrors.AsShowDuplicate(err)
+	s.Require().True(ok, "got %v", err)
+	s.Equal(existing.ID, dup.ShowID)
+
+	nextNight := s.party("Emo Night")
+	nextNight.EventDate = s.phoenix(2027, 3, 7, 1)
+	s.create(nextNight)
+	otherTitle := s.create(s.party("Goth Night"))
+	otherRoom := s.party("Emo Night")
+	otherRoom.Venues[0].Name = "Another Room"
+	s.create(otherRoom)
+	withArtist := s.party("Emo Night")
+	withArtist.Artists = []contracts.CreateShowArtist{{Name: "Band A"}}
+	s.create(withArtist)
+
+	// A rename onto a listed night is refused; saving a show as it is, is not.
+	_, _, err = s.shows.UpdateShowWithRelations(otherTitle.ID, &contracts.UpdateShowRequest{Title: strPtr("emo night")}, nil, nil, true)
+	_, ok = apperrors.AsShowDuplicate(err)
+	s.True(ok, "got %v", err)
+	_, _, err = s.shows.UpdateShowWithRelations(existing.ID, &contracts.UpdateShowRequest{Title: strPtr("Emo Night"), Description: strPtr("Doors at nine")}, nil, nil, true)
+	s.NoError(err)
+}
+
+// ── Update ──────────────────────────────────────────────────────────────────
+
+func (s *ShowTextActsTestSuite) TestUpdate_TextActsChangeOnlyWhenNamed() {
+	req := s.party("Mixed Bill", textAct("DJ Example", "DJ set", 1))
+	req.Artists = []contracts.CreateShowArtist{{Name: "Band A"}}
+	req.NightKind = "dance party"
+	show := s.create(req)
+	stored := show.TextActs
+
+	update := func(req *contracts.UpdateShowRequest, artists []contracts.CreateShowArtist) *contracts.ShowResponse {
+		resp, _, err := s.shows.UpdateShowWithRelations(show.ID, req, nil, artists, true)
+		s.Require().NoError(err)
+		return resp
+	}
+
+	resp := update(&contracts.UpdateShowRequest{Title: strPtr("Renamed")},
+		[]contracts.CreateShowArtist{{Name: "Band B"}, {Name: "Band C"}})
+	s.Equal(stored, resp.TextActs, "a client that sends only artists keeps the text-only names")
+	s.Equal("dance party", *resp.NightKind)
+	s.Len(resp.Artists, 2)
+
+	resp = update(&contracts.UpdateShowRequest{
+		NightKind: strPtr(""), TextActs: &[]contracts.CreateShowTextAct{textAct("New DJ", "", 0)}}, nil)
+	s.Equal([]contracts.ShowTextActResponse{billedText("New DJ", "", 0)}, resp.TextActs)
+	s.Nil(resp.NightKind, "a blank kind of night clears it")
+	s.Len(resp.Artists, 2, "artists are untouched")
+
+	resp = update(&contracts.UpdateShowRequest{TextActs: &[]contracts.CreateShowTextAct{}}, []contracts.CreateShowArtist{})
+	s.Empty(resp.TextActs)
+	s.Empty(resp.Artists)
+}
+
+func (s *ShowTextActsTestSuite) TestUpdate_MustLeaveAnArtistOrATitle() {
+	party := s.create(s.party("Emo Night"))
+	untitled := s.party("")
+	untitled.Artists = []contracts.CreateShowArtist{{Name: "Band A"}}
+	band := s.create(untitled)
+
+	for name, save := range map[string]func() error{
+		"clearing a party's title": func() error {
+			_, _, err := s.shows.UpdateShowWithRelations(party.ID, &contracts.UpdateShowRequest{Title: strPtr(" ")}, nil, nil, true)
+			return err
+		},
+		"clearing it on its own": func() error {
+			_, err := s.shows.UpdateShow(party.ID, &contracts.UpdateShowRequest{Title: strPtr("")})
+			return err
+		},
+		"taking the last artist off an untitled show": func() error {
+			_, _, err := s.shows.UpdateShowWithRelations(band.ID, &contracts.UpdateShowRequest{}, nil, []contracts.CreateShowArtist{}, true)
+			return err
+		},
+	} {
+		_, ok := apperrors.AsShowArtistOrTitleRequired(save())
+		s.True(ok, name)
+	}
+
+	// A stored show that already breaks the rule stays editable.
+	s.Require().NoError(s.db.Exec("UPDATE shows SET title = '' WHERE id = ?", party.ID).Error)
+	_, _, err := s.shows.UpdateShowWithRelations(party.ID, &contracts.UpdateShowRequest{
+		Title: strPtr(""), Description: strPtr("Free entry")}, nil, nil, true)
+	s.NoError(err)
+}
+
+func (s *ShowTextActsTestSuite) TestUpdate_ATextActChangeMovesUpdatedAt() {
+	show := s.create(s.party("Emo Night", textAct("DJ Example", "", 0)))
+	s.Require().NoError(s.db.Exec("UPDATE shows SET updated_at = '2020-01-01' WHERE id = ?", show.ID).Error)
+	save := func(name string) time.Time {
+		resp, _, err := s.shows.UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{
+			TextActs: &[]contracts.CreateShowTextAct{textAct(name, "", 0)}}, nil, nil, true)
+		s.Require().NoError(err)
+		return resp.UpdatedAt
+	}
+	s.Equal(2020, save("DJ Example").Year(), "restating the bill changes nothing")
+	s.NotEqual(2020, save("DJ Other").Year())
+}
+
+// ── Where a party night is listed ───────────────────────────────────────────
+
+// hiddenFrom reads every surface a party night must not change, by name.
+func (s *ShowTextActsTestSuite) hiddenFrom(rooms []uint, bandShow uint) map[string]any {
+	scenes := NewSceneService(s.db)
+	charts := NewChartsService(s.db)
+	sitemap := NewSitemapService(s.db)
+	now := time.Now().UTC()
+	window := contracts.ChartWindowAllTime
+
+	out := map[string]any{}
+	add := func(name string, value any, err error) {
+		s.Require().NoError(err, name)
+		body, err := json.Marshal(value)
+		s.Require().NoError(err, name)
+		out[name] = string(body)
+	}
+
+	sceneList, err := scenes.ListScenes()
+	add("scene list", sceneList, err)
+	detail, err := scenes.GetSceneDetail("Phoenix", "AZ")
+	add("scene page", detail, err)
+	inRange, err := scenes.GetSceneShowsInRange("Phoenix", "AZ", now.AddDate(0, 0, -7), now.AddDate(0, 0, 14), time.UTC, 50)
+	add("scene shows, feed and digest", inRange, err)
+	crews, err := scenes.GetSceneCrews("Phoenix", "AZ")
+	add("scene crews", crews, err)
+	tonight, err := scenes.GetShowAlsoTonight(fmt.Sprint(bandShow))
+	add("also tonight", tonight, err)
+
+	trending, err := charts.GetTrendingShows(50)
+	add("trending shows", trending, err)
+	anticipated, err := charts.GetMostAnticipatedShows(window, "", 50, 0)
+	add("most anticipated", anticipated, err)
+	busiest, _, err := charts.GetBusiestVenues(window, "", 50, 0)
+	add("busiest venues", busiest, err)
+	active, err := charts.GetActiveVenues(50)
+	add("active venues", active, err)
+	summary, err := charts.GetChartsSummary(window, "")
+	add("charts summary", summary, err)
+	pulse, err := charts.GetCommunityPulse()
+	add("community pulse", pulse, err)
+	chartScenes, err := charts.GetChartScenes(window)
+	add("chart scenes", chartScenes, err)
+
+	directory, totals, err := s.venues.GetVenuesWithShowCounts(contracts.VenueListFilters{}, 50, 0)
+	add("venue directory", []any{directory, totals}, err)
+	week, err := s.venues.venueUpcomingWeekCounts(rooms, now)
+	add("venue week counts", week, err)
+
+	groups, err := sitemap.listQualifyingScenes(context.Background())
+	s.Require().NoError(err)
+	weeks, err := sitemap.sceneWeekEntries(context.Background(), groups)
+	add("scene weeks in the sitemap", weeks, err)
+
+	home, _, total, err := s.shows.GetUpcomingShows("", "", 50, false, &contracts.UpcomingShowsFilter{WithArtist: true})
+	add("home list", []any{home, total}, err)
+	return out
+}
+
+func (s *ShowTextActsTestSuite) TestPartyNight_ListedOnTheShowsListAndItsVenueOnly() {
+	metro := "38060"
+	rooms := make([]uint, 2)
+	for i := range rooms {
+		slug := fmt.Sprintf("room-%d", i)
+		room := catalogm.Venue{Name: slug, Slug: &slug, City: "Phoenix", State: "AZ", Verified: true, Metro: &metro}
+		s.Require().NoError(s.db.Create(&room).Error)
+		rooms[i] = room.ID
+	}
+	users := make([]uint, 3)
+	for i := range users {
+		email := fmt.Sprintf("fan-%d@test.com", i)
+		user := authm.User{Email: &email, IsActive: true, EmailVerified: true}
+		s.Require().NoError(s.db.Create(&user).Error)
+		users[i] = user.ID
+	}
+
+	now := time.Now().UTC().Truncate(time.Hour)
+	upcoming, past := now.Add(50*time.Hour), now.Add(-50*time.Hour)
+	at := func(req *contracts.CreateShowRequest, room uint, when time.Time) *contracts.ShowResponse {
+		req.EventDate = when
+		req.Venues = []contracts.CreateShowVenue{{ID: &room}}
+		resp := s.create(req)
+		for _, user := range users {
+			s.Require().NoError(s.db.Create(&engagementm.UserBookmark{
+				UserID: user, EntityType: engagementm.BookmarkEntityShow, EntityID: resp.ID, Action: engagementm.BookmarkActionSave,
+			}).Error)
+		}
+		return resp
+	}
+	var bandShow uint
+	for i := range 6 {
+		req := s.party(fmt.Sprintf("Concert %d", i))
+		req.Artists = []contracts.CreateShowArtist{{Name: fmt.Sprintf("Band %d", i)}}
+		resp := at(req, rooms[i%2], upcoming.Add(time.Duration(i)*time.Minute))
+		if i == 0 {
+			bandShow = resp.ID
+		}
+	}
+
+	before := s.hiddenFrom(rooms, bandShow)
+	partyAhead := at(s.party("Emo Night", textAct("DJ Example", "DJ set", 0)), rooms[0], upcoming.Add(10*time.Minute))
+	partyPast := at(s.party("Goth Night"), rooms[0], past)
+	crew := catalogm.Tag{Name: "Night Crew", Slug: "night-crew", Category: "crew"}
+	s.Require().NoError(s.db.Create(&crew).Error)
+	s.Require().NoError(s.db.Create(&catalogm.EntityTag{
+		TagID: crew.ID, EntityType: "show", EntityID: partyAhead.ID, AddedByUserID: &users[0]}).Error)
+
+	after := s.hiddenFrom(rooms, bandShow)
+	for name := range before {
+		s.Equal(before[name], after[name], "%s must not list or count a party night", name)
+	}
+	found, err := s.shows.SearchShows("Emo Night")
+	s.Require().NoError(err)
+	s.Empty(found, "search")
+	tonight, err := NewSceneService(s.db).GetShowAlsoTonight(fmt.Sprint(partyAhead.ID))
+	s.Require().NoError(err)
+	s.Empty(tonight.SceneSlug, "a party's own page links to no scene page")
+
+	s.assertListed(rooms[0], partyAhead, partyPast)
+
+	// The control: the same two nights with an artist change every surface
+	// above, so none of the comparisons passed by looking at nothing.
+	for i, id := range []uint{partyAhead.ID, partyPast.ID} {
+		_, _, err := s.shows.UpdateShowWithRelations(id, &contracts.UpdateShowRequest{}, nil,
+			[]contracts.CreateShowArtist{{Name: fmt.Sprintf("Late Addition %d", i)}}, true)
+		s.Require().NoError(err)
+	}
+	control := s.hiddenFrom(rooms, bandShow)
+	for name := range before {
+		s.NotEqual(before[name], control[name], "%s: the comparison cannot see a show", name)
+	}
+	found, err = s.shows.SearchShows("Emo Night")
+	s.Require().NoError(err)
+	s.Len(found, 1)
+}
+
+// assertListed checks the surfaces that do list a party night: the shows list
+// with its strips, the venue's page and the show's own page.
+func (s *ShowTextActsTestSuite) assertListed(room uint, ahead, past *contracts.ShowResponse) {
+	ids := func(shows []*contracts.ShowResponse) (out []uint) {
+		for _, show := range shows {
+			out = append(out, show.ID)
+		}
+		return out
+	}
+	list, _, total, err := s.shows.GetUpcomingShows("", "", 50, false, nil)
+	s.Require().NoError(err)
+	s.Contains(ids(list), ahead.ID)
+	s.EqualValues(7, total)
+	page, total, err := s.shows.GetUpcomingShowsPage(contracts.ShowCalendarQuery{Limit: 50}, false, nil)
+	s.Require().NoError(err)
+	s.Contains(ids(page), ahead.ID)
+	s.EqualValues(7, total)
+	cities, err := s.shows.GetShowCities("", nil, contracts.ShowCalendarWindow{})
+	s.Require().NoError(err)
+	s.Require().Len(cities, 1)
+	s.EqualValues(7, cities[0].ShowCount)
+
+	onVenue := map[uint]*contracts.VenueShowResponse{}
+	shows, _, err := s.venues.GetShowsForVenue(room, "", contracts.VenueShowsQuery{TimeFilter: "all", Limit: 50})
+	s.Require().NoError(err)
+	for _, show := range shows {
+		onVenue[show.ID] = show
+	}
+	s.Require().Contains(onVenue, ahead.ID)
+	s.Contains(onVenue, past.ID)
+	s.Equal(ahead.TextActs, onVenue[ahead.ID].TextActs)
+
+	own, err := s.shows.GetShowBySlug(ahead.Slug)
+	s.Require().NoError(err)
+	s.Equal(ahead.ID, own.ID)
+}
+
+// ── Copies and merges ───────────────────────────────────────────────────────
+
+func (s *ShowTextActsTestSuite) TestMarkdown_RoundTrip() {
+	req := s.party("Emo Night", textAct("DJ Example", "DJ set", 0), textAct("Second DJ", "", 1))
+	req.NightKind = "dance party"
+	show := s.create(req)
+
+	content, _, err := s.shows.ExportShowToMarkdown(show.ID)
+	s.Require().NoError(err)
+
+	preview, err := s.shows.PreviewShowImport(content)
+	s.Require().NoError(err)
+	s.False(preview.CanImport, "the preview finds the night that is already listed")
+
+	s.Require().NoError(s.db.Exec("DELETE FROM shows").Error)
+	preview, err = s.shows.PreviewShowImport(content)
+	s.Require().NoError(err)
+	s.True(preview.CanImport, "%v", preview.Warnings)
+	imported, err := s.shows.ConfirmShowImport(content, true)
+	s.Require().NoError(err)
+	s.Equal(show.TextActs, imported.TextActs)
+	s.Equal(show.NightKind, imported.NightKind)
+	s.Empty(imported.Artists)
+}
+
+func (s *ShowTextActsTestSuite) TestMergeDuplicateShow_KeepsTheLosersTextNames() {
+	bill := func(title string, acts ...contracts.CreateShowTextAct) *contracts.ShowResponse {
+		req := s.party(title, acts...)
+		req.Artists = []contracts.CreateShowArtist{{Name: title + " Band"}}
+		return s.create(req)
+	}
+	winner := bill("Winner", textAct("DJ Shared", "", 1))
+	loser := bill("Loser", textAct("dj shared", "", 0), textAct("winner band", "", 1), textAct("DJ Extra", "DJ set", 2))
+
+	summary := &ShowDedupSummary{}
+	s.Require().NoError(s.db.Transaction(func(tx *gorm.DB) error {
+		return MergeDuplicateShow(tx, winner.ID, loser.ID, summary)
+	}))
+	s.EqualValues(1, summary.TextActsMoved)
+	s.EqualValues(2, summary.TextActsSkipped)
+
+	merged, err := s.shows.GetShow(winner.ID)
+	s.Require().NoError(err)
+	s.Len(merged.Artists, 2)
+	s.Equal([]contracts.ShowTextActResponse{
+		billedText("DJ Shared", "", 1), billedText("DJ Extra", "DJ set", 3),
+	}, merged.TextActs)
+}
+
+func (s *ShowTextActsTestSuite) TestMergeVenues_KeepsTheTextNamesOfADeletedDuplicate() {
+	req := s.party("Same Night", textAct("DJ Kept", "", 1))
+	req.Artists = []contracts.CreateShowArtist{{Name: "Band A"}}
+	kept := s.create(req)
+	req = s.party("Same Night", textAct("DJ Rescued", "DJ set", 1))
+	req.Artists = []contracts.CreateShowArtist{{Name: "Band A"}}
+	req.Venues[0].Name = "Text Acts Rm"
+	dropped := s.create(req)
+	req = s.party("Emo Night", textAct("DJ Moves", "", 0))
+	req.Venues[0].Name = "Text Acts Rm"
+	party := s.create(req)
+
+	email := "admin@test.com"
+	admin := authm.User{Email: &email, IsActive: true, IsAdmin: true}
+	s.Require().NoError(s.db.Create(&admin).Error)
+	_, err := s.venues.MergeVenues(kept.Venues[0].ID, dropped.Venues[0].ID, admin.ID)
+	s.Require().NoError(err)
+
+	merged, err := s.shows.GetShow(kept.ID)
+	s.Require().NoError(err)
+	s.Equal([]contracts.ShowTextActResponse{
+		billedText("DJ Kept", "", 1), billedText("DJ Rescued", "DJ set", 2),
+	}, merged.TextActs)
+	moved, err := s.shows.GetShow(party.ID)
+	s.Require().NoError(err)
+	s.Equal(kept.Venues[0].ID, moved.Venues[0].ID)
+	s.Equal(party.TextActs, moved.TextActs)
+}

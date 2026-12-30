@@ -20,6 +20,7 @@ import (
 	"psychic-homily-backend/db"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/shared"
 )
 
 // Upper bound on the upcoming-shows page. Mirrors the bounds we use on
@@ -103,7 +104,8 @@ func (s *ExploreService) GetUpcomingShows(limit, offset int, cities []contracts.
 	var total int64
 	countQuery := s.applyUpcomingCityFilter(
 		s.db.Model(&catalogm.Show{}).
-			Where("event_date >= ? AND status = ?", now, catalogm.ShowStatusApproved),
+			Where("event_date >= ? AND status = ?", now, catalogm.ShowStatusApproved).
+			Where(shared.ShowHasArtistSQL("shows.id")),
 		cities,
 	)
 	if err := countQuery.Count(&total).Error; err != nil {
@@ -112,7 +114,8 @@ func (s *ExploreService) GetUpcomingShows(limit, offset int, cities []contracts.
 
 	var shows []catalogm.Show
 	dataQuery := s.applyUpcomingCityFilter(
-		s.db.Where("event_date >= ? AND status = ?", now, catalogm.ShowStatusApproved),
+		s.db.Where("event_date >= ? AND status = ?", now, catalogm.ShowStatusApproved).
+			Where(shared.ShowHasArtistSQL("shows.id")),
 		cities,
 	)
 	if err := dataQuery.

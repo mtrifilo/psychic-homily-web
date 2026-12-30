@@ -137,6 +137,7 @@ type sameLocalDateRow struct {
 	AgeRequirement *string
 	Description    *string
 	ImageURL       *string
+	NightKind      *string
 	CreatedAt      time.Time
 	Source         string
 	DataSource     *string
@@ -169,6 +170,7 @@ var droppedFields = []struct {
 	{"age requirement", func(r sameLocalDateRow) string { return trimmed(r.AgeRequirement) }},
 	{"description", func(r sameLocalDateRow) string { return trimmed(r.Description) }},
 	{"image", func(r sameLocalDateRow) string { return trimmed(r.ImageURL) }},
+	{"kind of night", func(r sameLocalDateRow) string { return trimmed(r.NightKind) }},
 	{"sold out", func(r sameLocalDateRow) string {
 		if r.IsSoldOut {
 			return "sold out"
@@ -240,7 +242,7 @@ func FindSameLocalDateGroups(db *gorm.DB) ([]SameLocalDateGroup, error) {
 			)
 			SELECT s.id AS show_id, s.slug, s.title, s.source_event_id, s.submitted_by,
 			       s.event_date, s.music_at, s.doors_at, s.is_cancelled, s.is_sold_out,
-			       s.price, s.door_price, s.age_requirement, s.description, s.image_url,
+			       s.price, s.door_price, s.age_requirement, s.description, s.image_url, s.night_kind,
 			       s.created_at, s.source, s.data_source, s.ticket_url,
 			       v.id AS room_id, v.slug AS room_slug, v.name AS room_name, v.city AS room_city,
 			       v.state AS room_state, v.timezone AS room_timezone,

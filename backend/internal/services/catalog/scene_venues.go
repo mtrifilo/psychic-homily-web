@@ -106,6 +106,7 @@ func (s *SceneService) sceneVenueLeaderboard(scope sceneScope) ([]contracts.Scen
 			JOIN venues v2 ON v2.id = sv.venue_id
 			`+shared.VenueTZJoin+`
 			WHERE shows.status = ?
+			  AND `+shared.ShowHasArtistSQL("shows.id")+`
 			  AND `+shared.VenueLocalNightDateCondition+`
 			  AND `+inner+`
 			GROUP BY sv.venue_id

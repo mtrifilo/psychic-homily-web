@@ -124,6 +124,8 @@ export function HomeShowListView({
     error,
   } = useUpcomingShows({
     limit,
+    // Party nights are listed on /shows and on their venue's page, not here.
+    withArtist: true,
     cities: effectiveCities.length > 0 ? effectiveCities : undefined,
     holdUnrefreshedSeed: !isSettled,
   })

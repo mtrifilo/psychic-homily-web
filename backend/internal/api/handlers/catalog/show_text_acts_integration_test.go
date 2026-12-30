@@ -1,0 +1,148 @@
+package catalog
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"time"
+
+	"psychic-homily-backend/internal/api/handlers/shared/testhelpers"
+)
+
+// textActShow is the part of a show response these tests read, off the wire.
+type textActShow struct {
+	ID      uint   `json:"id"`
+	Title   string `json:"title"`
+	Artists []struct {
+		Name string `json:"name"`
+	} `json:"artists"`
+	TextActs []struct {
+		Name     string  `json:"name"`
+		Kind     *string `json:"kind"`
+		Position int     `json:"position"`
+	} `json:"text_acts"`
+	NightKind *string `json:"night_kind"`
+}
+
+// partyBody is a create body that names no artist at all.
+func partyBody(title string) map[string]any {
+	body := showBody(time.Now().UTC().AddDate(0, 0, 20), "AZ", "AZ")
+	delete(body, "artists")
+	body["title"] = title
+	return body
+}
+
+func (s *ShowHandlerIntegrationSuite) TestTextActs_CreateAndUpdateOverHTTP() {
+	api := s.createErrorsAPI(testhelpers.CreateAdminUser(s.deps.DB))
+	decode := func(status, code int, body []byte) textActShow {
+		s.Require().Equal(status, code, string(body))
+		var show textActShow
+		s.Require().NoError(json.Unmarshal(body, &show))
+		return show
+	}
+
+	res := api.Post("/shows", partyBody("Emo Night"))
+	party := decode(http.StatusOK, res.Code, res.Body.Bytes())
+	s.Contains(res.Body.String(), `"artists":[]`)
+	s.Contains(res.Body.String(), `"text_acts":[]`)
+	s.Contains(res.Body.String(), `"night_kind":null`)
+
+	body := partyBody("Mixed Bill")
+	body["night_kind"] = "dance party"
+	body["artists"] = []map[string]any{{"name": "Band A"}}
+	body["text_acts"] = []map[string]any{{"name": "DJ Example", "kind": "DJ set"}, {"name": "Opener", "position": 0}}
+	res = api.Post("/shows", body)
+	mixed := decode(http.StatusOK, res.Code, res.Body.Bytes())
+	s.Require().Len(mixed.TextActs, 2)
+	s.Equal("Opener", mixed.TextActs[0].Name)
+	s.Equal(0, mixed.TextActs[0].Position)
+	s.Nil(mixed.TextActs[0].Kind)
+	s.Equal("DJ set", *mixed.TextActs[1].Kind)
+	s.Equal(2, mixed.TextActs[1].Position)
+
+	put := func(id uint, body map[string]any) (int, []byte) {
+		res := api.Put(fmt.Sprintf("/shows/%d", id), body)
+		return res.Code, res.Body.Bytes()
+	}
+
+	// A client that knows only artists.
+	code, raw := put(mixed.ID, map[string]any{"title": "Renamed", "artists": []map[string]any{{"name": "Band B"}}})
+	show := decode(http.StatusOK, code, raw)
+	s.Equal(mixed.TextActs, show.TextActs)
+	s.Equal("dance party", *show.NightKind)
+
+	code, raw = put(mixed.ID, map[string]any{"artists": []any{}, "text_acts": nil})
+	show = decode(http.StatusOK, code, raw)
+	s.Len(show.Artists, 1, "an empty artist list on its own changes nothing")
+	s.Len(show.TextActs, 2, "a null list changes nothing")
+
+	code, raw = put(mixed.ID, map[string]any{"artists": []any{}, "text_acts": []map[string]any{{"name": "DJ Example"}}, "night_kind": ""})
+	show = decode(http.StatusOK, code, raw)
+	s.Empty(show.Artists)
+	s.Len(show.TextActs, 1)
+	s.Nil(show.NightKind)
+
+	code, raw = put(party.ID, map[string]any{"title": ""})
+	s.assertArtistOrTitleRefusal(code, raw)
+}
+
+func (s *ShowHandlerIntegrationSuite) assertArtistOrTitleRefusal(code int, raw []byte) {
+	s.Equal(http.StatusUnprocessableEntity, code, string(raw))
+	var problem struct {
+		Detail string `json:"detail"`
+		Errors []struct {
+			Message  string         `json:"message"`
+			Location string         `json:"location"`
+			Value    map[string]any `json:"value"`
+		} `json:"errors"`
+	}
+	s.Require().NoError(json.Unmarshal(raw, &problem))
+	s.Equal("Add an artist or a show title.", problem.Detail)
+	s.Require().Len(problem.Errors, 1)
+	s.Equal("Add an artist or a show title.", problem.Errors[0].Message)
+	s.Equal("SHOW_ARTIST_OR_TITLE_REQUIRED", problem.Errors[0].Value["code"])
+}
+
+func (s *ShowHandlerIntegrationSuite) TestTextActs_CreateRefusalsOverHTTP() {
+	api := s.createErrorsAPI(testhelpers.CreateAdminUser(s.deps.DB))
+
+	for name, change := range map[string]func(map[string]any){
+		"no artist, no title":        func(b map[string]any) { delete(b, "title") },
+		"empty artists, blank title": func(b map[string]any) { b["artists"], b["title"] = []any{}, "  " },
+		"only a text-only name": func(b map[string]any) {
+			delete(b, "title")
+			b["text_acts"] = []map[string]any{{"name": "DJ Example"}}
+		},
+	} {
+		body := partyBody("Emo Night")
+		change(body)
+		res := api.Post("/shows", body)
+		s.Run(name, func() { s.assertArtistOrTitleRefusal(res.Code, res.Body.Bytes()) })
+	}
+
+	tooMany := make([]map[string]any, maxShowArtists+1)
+	for i := range tooMany {
+		tooMany[i] = map[string]any{"name": fmt.Sprintf("DJ %d", i)}
+	}
+	for location, acts := range map[string]any{
+		"body.text_acts[1].name":     []map[string]any{{"name": "DJ Example"}, {"name": " dj example "}},
+		"body.text_acts[0].name":     []map[string]any{{"name": "   "}},
+		"body.text_acts":             tooMany,
+		"body.text_acts[0].position": []map[string]any{{"name": "DJ Example", "position": -1}},
+	} {
+		body := partyBody("Emo Night")
+		body["text_acts"] = acts
+		res := api.Post("/shows", body)
+		s.Equal(http.StatusUnprocessableEntity, res.Code, location)
+		s.Contains(res.Body.String(), `"location":"`+location+`"`)
+	}
+
+	var shows int64
+	s.Require().NoError(s.deps.DB.Table("shows").Count(&shows).Error)
+	s.Zero(shows)
+
+	s.Equal(http.StatusOK, api.Post("/shows", partyBody("Emo Night")).Code)
+	res := api.Post("/shows", partyBody("EMO NIGHT"))
+	s.Equal(http.StatusUnprocessableEntity, res.Code)
+	s.Contains(res.Body.String(), "SHOW_DUPLICATE")
+}

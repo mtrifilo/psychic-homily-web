@@ -1085,6 +1085,7 @@ func venueListShowPickLateral(alias, svAlias, dateCondition, order string) strin
 			WHERE ` + svAlias + `.venue_id = venues.id
 			  AND ` + shared.PublicShowPredicateSQL("shows") + `
 			  AND ` + venueListUncancelledSQL + `
+			  AND ` + shared.ShowHasArtistSQL("shows.id") + `
 			  AND ` + dateCondition + `
 			ORDER BY ` + order + `
 			LIMIT 1
@@ -1341,6 +1342,7 @@ func (s *VenueService) GetVenuesWithShowCounts(filters contracts.VenueListFilter
 				applyPredicates(s.db.Table("venues")).Select("venues.id")).
 			Where(shared.PublicShowPredicateSQL("shows")).
 			Where(venueListUncancelledSQL).
+			Where(shared.ShowHasArtistSQL("shows.id")).
 			Where(shared.VenueLocalNightDateCondition).
 			Group("show_venues.venue_id")
 	}
@@ -1533,6 +1535,11 @@ func (s *VenueService) GetShowsForVenue(venueID uint, timezone string, query con
 		}
 	}
 
+	textActs, err := shared.BatchLoadShowTextActs(s.db, showIDs)
+	if err != nil {
+		return nil, 0, err
+	}
+
 	// Build responses using map lookup
 	responses := make([]*contracts.VenueShowResponse, len(shows))
 	for i, show := range shows {
@@ -1591,6 +1598,8 @@ func (s *VenueService) GetShowsForVenue(venueID uint, timezone string, query con
 			IsCancelled:    show.IsCancelled,
 			IsSoldOut:      show.IsSoldOut,
 			Artists:        artists,
+			TextActs:       shared.ShowTextActResponses(textActs[show.ID], len(artists)),
+			NightKind:      show.NightKind,
 		}
 	}
 
@@ -1826,6 +1835,7 @@ func (s *VenueService) GetVenueAnnouncedShowIDs(venueID uint, alertDay time.Time
 		JOIN show_venues sv ON sv.show_id = b.show_id AND sv.venue_id = b.venue_id
 		WHERE b.venue_id = ? AND b.alert_day = ?::date
 		  AND s.status = ? AND s.is_cancelled = false
+		  AND `+shared.ShowHasArtistSQL("s.id")+`
 		ORDER BY s.event_date ASC, s.id ASC
 	`, venueID, alertDay.Format(time.DateOnly), catalogm.ShowStatusApproved).
 		Scan(&ids).Error; err != nil {

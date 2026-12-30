@@ -201,6 +201,7 @@ func sceneQualifyingGroupingSQL(extraJoins string) string {
 		FROM venues v
 		LEFT JOIN show_venues scene_sv ON scene_sv.venue_id = v.id
 		LEFT JOIN shows ON shows.id = scene_sv.show_id AND shows.status = ?
+			AND ` + shared.ShowHasArtistSQL("shows.id") + `
 		` + extraJoins + `
 		WHERE true
 		  ` + sceneVenueEligibilitySQL + `
@@ -650,6 +651,7 @@ func sceneGroupsClearingTheShowFloor(database *gorm.DB, groups []sceneVenueGroup
 			JOIN venues v ON v.id = sv.venue_id
 			WHERE `+vp+`
 			  AND s.status = ?
+			  AND `+shared.ShowHasArtistSQL("s.id")+`
 			  AND true `+sceneVenueEligibilitySQL+`
 		`, append(append([]any{}, args...), catalogm.ShowStatusApproved)...).Scan(&shows).Error; err != nil {
 			return nil, fmt.Errorf("failed to count the approved shows of a contested scene group: %w", err)
@@ -1047,6 +1049,7 @@ func (s *SceneService) GetSceneDetail(city, state string) (*contracts.SceneDetai
 		FROM shows
 		`+shared.VenueTZJoin+`
 		WHERE shows.status = ?
+		  AND `+shared.ShowHasArtistSQL("shows.id")+`
 		  AND `+shared.VenueLocalNightDateCondition+`
 		  AND EXISTS (
 			SELECT 1
@@ -1105,6 +1108,7 @@ func (s *SceneService) GetSceneDetail(city, state string) (*contracts.SceneDetai
 		JOIN venues v ON v.id = sv.venue_id
 		WHERE `+vp+`
 		  AND s.status = ?
+		  AND `+shared.ShowHasArtistSQL("s.id")+`
 		  AND s.event_date >= ? AND s.event_date < ?
 	`, venueArgs(catalogm.ShowStatusApproved, thisMonthStart, nextMonthStart)...).Scan(&showsThisMonth)
 
@@ -1117,6 +1121,7 @@ func (s *SceneService) GetSceneDetail(city, state string) (*contracts.SceneDetai
 		JOIN venues v ON v.id = sv.venue_id
 		WHERE `+vp+`
 		  AND s.status = ?
+		  AND `+shared.ShowHasArtistSQL("s.id")+`
 		  AND s.event_date >= ? AND s.event_date < ?
 	`, venueArgs(catalogm.ShowStatusApproved, prevMonthStart, thisMonthStart)...).Scan(&showsPrevMonth)
 
@@ -1158,6 +1163,7 @@ func (s *SceneService) GetSceneDetail(city, state string) (*contracts.SceneDetai
 		JOIN shows s ON s.id = sv.show_id
 		WHERE `+vp+`
 		  AND s.status = ?
+		  AND `+shared.ShowHasArtistSQL("s.id")+`
 		  AND s.event_date >= ? AND s.event_date < ?
 	`, venueArgs(catalogm.ShowStatusApproved, thisMonthStart, nextMonthStart)...).Scan(&activeVenuesThisMonth)
 
@@ -1174,6 +1180,7 @@ func (s *SceneService) GetSceneDetail(city, state string) (*contracts.SceneDetai
 			JOIN venues v ON v.id = sv.venue_id
 			WHERE `+vp+`
 			  AND s.status = ?
+			  AND `+shared.ShowHasArtistSQL("s.id")+`
 			  AND s.event_date >= ? AND s.event_date < ?
 		`, venueArgs(catalogm.ShowStatusApproved, monthStart, monthEnd)...).Scan(&count)
 		showsByMonth[5-i] = int(count)
@@ -1360,6 +1367,7 @@ func (s *SceneService) sceneShowsInRange(city, state string, from, to time.Time,
 			JOIN venues v ON v.id = sv.venue_id
 			WHERE `+vp+`
 			  AND s.status = ?
+			  AND `+shared.ShowHasArtistSQL("s.id")+`
 			  AND s.event_date >= ?
 			  AND s.event_date < ?
 			ORDER BY s.id, v.name ASC, v.id ASC -- DISTINCT ON needs s.id to lead

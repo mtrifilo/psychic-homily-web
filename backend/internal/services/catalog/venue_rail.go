@@ -55,6 +55,7 @@ func (s *VenueService) venueUpcomingWeekCounts(venueIDs []uint, now time.Time) (
 		WHERE sv.venue_id IN ?
 		  AND s.status = ?
 		  AND `+shared.UncancelledShowPredicateSQL("s")+`
+		  AND `+shared.ShowHasArtistSQL("s.id")+`
 		  AND s.event_date >= ?
 		  AND s.event_date < ?
 		GROUP BY sv.venue_id

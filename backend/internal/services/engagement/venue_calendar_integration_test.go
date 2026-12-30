@@ -203,3 +203,23 @@ func TestGenerateVenueFeed_UsesStateFallbackWhenTimezoneNull(t *testing.T) {
 	assert.Contains(t, string(feed.ICS), "DTSTART;TZID=America/Chicago:",
 		"a NULL venues.timezone must fall back to the state map, not UTC")
 }
+
+func TestGenerateVenueFeed_LeavesOutShowsWithNoArtist(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode")
+	}
+	td := testutil.SetupTestPostgres(t)
+	defer td.Cleanup()
+
+	slug := "party-feed-room"
+	venue := &catalogm.Venue{Name: "Party Feed Room", Slug: &slug, City: "Phoenix", State: "AZ", Verified: true}
+	require.NoError(t, td.DB.Create(venue).Error)
+	party := &catalogm.Show{Title: "Emo Night", EventDate: time.Now().UTC().AddDate(0, 0, 7), Status: catalogm.ShowStatusApproved}
+	require.NoError(t, td.DB.Create(party).Error)
+	require.NoError(t, td.DB.Create(&catalogm.ShowVenue{ShowID: party.ID, VenueID: venue.ID}).Error)
+
+	feed, err := NewVenueCalendarService(td.DB, catalogsvc.NewVenueService(td.DB)).
+		GenerateVenueFeed(slug, "https://psychichomily.com")
+	require.NoError(t, err)
+	assert.NotContains(t, string(feed.ICS), "Emo Night")
+}

@@ -98,6 +98,16 @@ func ShowEventDateBoundHTTPError(boundErr *apperrors.ShowError) error {
 	})
 }
 
+// ShowArtistOrTitleHTTPError is the one HTTP shape of the refusal of a show with
+// neither an artist nor a title, built as ShowEventDateBoundHTTPError is.
+func ShowArtistOrTitleHTTPError(nameErr *apperrors.ShowError) error {
+	return huma.Error422UnprocessableEntity(nameErr.Message, &huma.ErrorDetail{
+		Message:  nameErr.Message,
+		Location: "body.title",
+		Value:    map[string]any{"code": nameErr.Code},
+	})
+}
+
 // ShowDuplicateHTTPError is the one HTTP shape of the duplicate refusal: a 422
 // whose detail is the refusal's sentence, plus one structured error whose value
 // carries the code, and the existing show's id when the caller may be told it.
@@ -332,6 +342,9 @@ func MapShowError(err error) error {
 	// failure, whose message would hide the bound and the override.
 	if boundErr, ok := apperrors.AsShowEventDateBeyondBound(err); ok {
 		return ShowEventDateBoundHTTPError(boundErr)
+	}
+	if nameErr, ok := apperrors.AsShowArtistOrTitleRequired(err); ok {
+		return ShowArtistOrTitleHTTPError(nameErr)
 	}
 	if dupErr, ok := apperrors.AsShowDuplicate(err); ok {
 		return ShowDuplicateHTTPError(dupErr, dupErr.ShowID)

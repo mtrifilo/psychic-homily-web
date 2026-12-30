@@ -852,3 +852,28 @@ func (suite *SavedShowServiceIntegrationTestSuite) TestGetUserSavedShows_Withhol
 	testutil.SoftDeleteAccount(suite.T(), suite.db, submitter.ID)
 	suite.Nil(served())
 }
+
+// A show with no artist is on the lists and calendars of the people who saved
+// it, under its title.
+func (suite *SavedShowServiceIntegrationTestSuite) TestGetUserSavedShows_ShowWithNoArtist() {
+	user := suite.createTestUser()
+	show := suite.createApprovedShow("Emo Night", user.ID)
+	kind := "DJ set"
+	suite.Require().NoError(suite.db.Create(&catalogm.ShowTextAct{ShowID: show.ID, ActName: "DJ Example", ActKind: &kind}).Error)
+	suite.Require().NoError(suite.db.Exec("UPDATE shows SET night_kind = 'dance party' WHERE id = ?", show.ID).Error)
+	suite.Require().NoError(suite.savedShowService.SaveShow(user.ID, show.ID))
+
+	saved, total, err := suite.savedShowService.GetUserSavedShows(user.ID, 10, 0, "")
+	suite.Require().NoError(err)
+	suite.EqualValues(1, total)
+	suite.Require().Len(saved, 1)
+	suite.NotNil(saved[0].Artists, "an empty bill serializes as [], not null")
+	suite.Empty(saved[0].Artists)
+	suite.Equal([]contracts.ShowTextActResponse{{Name: "DJ Example", Kind: &kind}}, saved[0].TextActs)
+	suite.Require().NotNil(saved[0].NightKind)
+	suite.Equal("dance party", *saved[0].NightKind)
+
+	feed, err := NewCalendarService(suite.db, suite.savedShowService).RenderSavedShowsCalendar(user.ID, "https://example.com")
+	suite.Require().NoError(err)
+	suite.Contains(string(feed), "SUMMARY:Emo Night")
+}

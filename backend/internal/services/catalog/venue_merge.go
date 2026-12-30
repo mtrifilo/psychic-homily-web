@@ -241,6 +241,9 @@ func (s *VenueService) mergeVenues(canonicalID, mergeFromID uint, opts mergeOpti
 		if err := rescueSupportActs(tx, canonicalID, result); err != nil {
 			return err
 		}
+		if err := rescueTextActs(tx, result); err != nil {
+			return err
+		}
 		if err := deleteDuplicateShows(tx); err != nil {
 			return err
 		}
@@ -433,9 +436,31 @@ func rescueSupportActs(tx *gorm.DB, canonicalID uint, result *contracts.MergeVen
 	return nil
 }
 
+// rescueTextActs is rescueSupportActs for the text-only names on a doomed bill,
+// which cascade with the show as its artists do. It runs after it, so a name the
+// surviving show now bills as an artist is not billed twice.
+func rescueTextActs(tx *gorm.DB, result *contracts.MergeVenueResult) error {
+	var pairs []struct {
+		LoserShow  uint
+		WinnerShow uint
+	}
+	if err := tx.Raw("SELECT loser_show, winner_show FROM venue_merge_dup ORDER BY loser_show").
+		Scan(&pairs).Error; err != nil {
+		return fmt.Errorf("failed to read duplicate show map: %w", err)
+	}
+	for _, pair := range pairs {
+		moved, _, err := moveShowTextActs(tx, pair.WinnerShow, pair.LoserShow)
+		if err != nil {
+			return fmt.Errorf("failed to rescue text acts: %w", err)
+		}
+		result.SupportActsRescued += moved
+	}
+	return nil
+}
+
 // deleteDuplicateShows removes the losing shows the map identified.
-// show_artists and show_venues both cascade on show_id, so their rows go too —
-// which is exactly why rescueSupportActs has to run first.
+// show_artists, show_text_acts and show_venues all cascade on show_id, so their
+// rows go too, which is why rescueSupportActs and rescueTextActs run first.
 func deleteDuplicateShows(tx *gorm.DB) error {
 	// venue_show_alert_batch memberships have to move off the losing shows FIRST.
 	//

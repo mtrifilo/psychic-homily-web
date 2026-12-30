@@ -36,6 +36,7 @@ var (
 		{Name: "description", Path: "Description"},
 		{Name: "ticket_url", Path: "TicketURL"},
 		{Name: "image_url", Path: "ImageURL"},
+		{Name: "night_kind", Path: "NightKind"},
 	}
 
 	ArtistFields = []Field{

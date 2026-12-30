@@ -102,6 +102,14 @@ type Venue struct {
 	Address *string `json:"address,omitempty"`
 }
 
+// ShowTextActInput is a performer in a show request that has no artist page. No
+// artist is created for it and nothing links to it.
+type ShowTextActInput struct {
+	Name     string  `json:"name" minLength:"1" maxLength:"255" doc:"The performer's name in the source's words. Unique on the bill, whatever its case."`
+	Kind     *string `json:"kind,omitempty" maxLength:"255" doc:"What the performer is in the source's words, for example DJ set. Omit when the source does not say."`
+	Position *int    `json:"position,omitempty" minimum:"0" doc:"0-based place on the whole bill, artists included. Omit to bill the performer after everyone else. A place past the end of the bill, or one an earlier text act holds, moves to the nearest free one."`
+}
+
 // CreateShowRequestBody represents the request body with preprocessing
 type CreateShowRequestBody struct {
 	Title     *string   `json:"title,omitempty" doc:"Show title (optional)"`
@@ -121,9 +129,13 @@ type CreateShowRequestBody struct {
 	// tags (minItems/maxItems/...), not go-playground `validate`, and this repo wires
 	// no validator. The real per-field validation is the Resolve method below, where
 	// the PSY-1267 artist/venue count caps are enforced.
-	Venues    []Venue  `json:"venues" validate:"required,min=1" doc:"List of venues for the show"`
-	Artists   []Artist `json:"artists" validate:"required,min=1" doc:"List of artists in the show"`
-	IsPrivate *bool    `json:"is_private,omitempty" doc:"If true, show is private and only visible to submitter"`
+	Venues  []Venue  `json:"venues" validate:"required,min=1" doc:"List of venues for the show"`
+	Artists []Artist `json:"artists,omitempty" required:"false" doc:"List of artists in the show. A show needs an artist or a title: without an artist, title is required."`
+	// TextActs do not satisfy the artist-or-title rule: a name nobody can open
+	// does not name the show.
+	TextActs  []ShowTextActInput `json:"text_acts,omitempty" required:"false" doc:"Performers on the bill that have no artist page"`
+	NightKind *string            `json:"night_kind,omitempty" required:"false" maxLength:"255" doc:"The kind of night in the source's words, for example dance party. Omit when the source does not say."`
+	IsPrivate *bool              `json:"is_private,omitempty" doc:"If true, show is private and only visible to submitter"`
 	// AllowFarFutureDate is the explicit override for the far-future
 	// event_date bound. Admin-only: any other caller sending true is refused.
 	AllowFarFutureDate *bool `json:"allow_far_future_date,omitempty" required:"false" doc:"Admin only. If true, accept an event_date more than 18 months ahead, which is otherwise refused."`
@@ -165,6 +177,54 @@ func showPriceFields(price, doorPrice *float64) [2]showPriceField {
 // rail. A nil price is absent, not invalid.
 func outOfShowPriceRange(price *float64) bool {
 	return price != nil && (*price < contracts.MinShowPrice || *price > contracts.MaxShowPrice)
+}
+
+// showTextActErrors validates the text-only names of a create or an update.
+// artistCount is how many artists the same request bills: the two share one cap,
+// because they share one bill. The schema bounds each field; this covers what it
+// cannot see, a blank name, one billed twice and the shared cap.
+func showTextActErrors(acts []ShowTextActInput, artistCount int) []error {
+	if len(acts) == 0 {
+		return nil
+	}
+	if len(acts)+artistCount > maxShowArtists {
+		return []error{&huma.ErrorDetail{
+			Location: "body.text_acts",
+			Message:  fmt.Sprintf("A show may have at most %d artists and text-only names together", maxShowArtists),
+			Value:    len(acts) + artistCount,
+		}}
+	}
+	var errs []error
+	seen := make(map[string]bool, len(acts))
+	for i, act := range acts {
+		name := strings.ToLower(strings.TrimSpace(act.Name))
+		message := ""
+		switch {
+		case name == "":
+			message = "Name is required"
+		case seen[name]:
+			message = "This name is already on the bill"
+		}
+		if message != "" {
+			errs = append(errs, &huma.ErrorDetail{
+				Location: fmt.Sprintf("body.text_acts[%d].name", i),
+				Message:  message,
+				Value:    act.Name,
+			})
+		}
+		seen[name] = true
+	}
+	return errs
+}
+
+func toServiceTextActs(acts []ShowTextActInput) []contracts.CreateShowTextAct {
+	out := make([]contracts.CreateShowTextAct, len(acts))
+	for i, act := range acts {
+		out[i] = contracts.CreateShowTextAct{
+			Name: act.Name, Kind: shared.Deref(act.Kind), Position: act.Position,
+		}
+	}
+	return out
 }
 
 func showPriceRangeMessage(label string) string {
@@ -293,6 +353,8 @@ func (r *CreateShowRequestBody) Resolve(ctx huma.Context) []error {
 			}
 		}
 	}
+
+	errors = append(errors, showTextActErrors(r.TextActs, len(r.Artists))...)
 
 	if err := validateShowTimeOrder(r.DoorsAt, r.MusicAt); err != nil {
 		errors = append(errors, err)
@@ -442,6 +504,9 @@ type GetUpcomingShowsRequest struct {
 	Cities   string `query:"cities" doc:"Filter by multiple cities. Pipe-delimited pairs: 'Phoenix,AZ|Mesa,AZ|Tucson,AZ'. Max 10 cities."`
 	Tags     string `query:"tags" doc:"Comma-separated tag slugs. Multi-tag filter (PSY-309): AND by default; set tag_match=any for OR." example:"post-punk,phoenix"`
 	TagMatch string `query:"tag_match" doc:"Tag matching mode: 'all' (default, AND) or 'any' (OR)" example:"all" enum:"all,any"`
+	// WithArtist is opt-in, so a client that does not know the parameter keeps
+	// the whole list.
+	WithArtist bool `query:"with_artist" doc:"If true, leave out shows with no artist on the bill, such as party nights"`
 }
 
 // GetShowCitiesRequest represents the HTTP request for listing show cities.
@@ -516,7 +581,9 @@ type UpdateShowRequest struct {
 		TicketURL      *string                         `json:"ticket_url,omitempty" doc:"Ticket purchase URL" required:"false"`
 		ImageURL       *string                         `json:"image_url,omitempty" doc:"Show flyer image URL" required:"false"`
 		Venues         []Venue                         `json:"venues,omitempty" doc:"List of venues for the show"`
-		Artists        []Artist                        `json:"artists,omitempty" doc:"List of artists for the show"`
+		Artists        []Artist                        `json:"artists,omitempty" doc:"List of artists for the show, replacing the stored ones. Omitted, or empty on its own, it leaves them. An empty list sent together with text_acts takes every artist off the bill, which the show then needs a title for."`
+		TextActs       *[]ShowTextActInput             `json:"text_acts,omitempty" required:"false" doc:"Performers without an artist page, replacing the stored ones. Omitted or null leaves them, so an edit that sends only artists keeps the text-only names. An empty list removes them."`
+		NightKind      *string                         `json:"night_kind,omitempty" required:"false" maxLength:"255" doc:"The kind of night in the source's words. Omitted or null leaves it; an empty string clears it."`
 		// Summary describes the reason for the edit; persisted on the
 		// revision row so the History accordion can display it. Mirrors
 		// AdminUpdateArtistRequest.Body.Summary (PSY-563). Empty string =
@@ -635,6 +702,8 @@ func (h *ShowHandler) CreateShowHandler(ctx context.Context, req *CreateShowRequ
 		TicketURL:          ticketURL,
 		Venues:             serviceVenues,
 		Artists:            serviceArtists,
+		TextActs:           toServiceTextActs(req.Body.TextActs),
+		NightKind:          shared.Deref(req.Body.NightKind),
 		SubmittedByUserID:  submittedByUserID,
 		SubmitterIsAdmin:   submitterIsAdmin,
 		IsPrivate:          isPrivate,
@@ -643,6 +712,9 @@ func (h *ShowHandler) CreateShowHandler(ctx context.Context, req *CreateShowRequ
 
 	// Create show using service
 	show, err := h.showService.CreateShow(serviceReq)
+	if nameErr, ok := apperrors.AsShowArtistOrTitleRequired(err); ok {
+		return nil, shared.ShowArtistOrTitleHTTPError(nameErr)
+	}
 	if boundErr, ok := apperrors.AsShowEventDateBeyondBound(err); ok {
 		logger.FromContext(ctx).Info("show_create_refused_date_bound",
 			"event_date", req.Body.EventDate,
@@ -973,6 +1045,12 @@ func (h *ShowHandler) GetUpcomingShowsHandler(ctx context.Context, req *GetUpcom
 	includeNonApproved := upcomingListIncludesNonApproved(ctx)
 	limit := clampShowListLimit(req.Limit)
 	filters := parseUpcomingShowsFilter(req.Cities, req.City, req.State, req.Tags, req.TagMatch)
+	if req.WithArtist {
+		if filters == nil {
+			filters = &contracts.UpcomingShowsFilter{}
+		}
+		filters.WithArtist = true
+	}
 
 	logger.FromContext(ctx).Debug("shows_upcoming_attempt",
 		"limit", limit,
@@ -1042,6 +1120,11 @@ func (h *ShowHandler) UpdateShowHandler(ctx context.Context, req *UpdateShowRequ
 	if len(req.Body.Venues) > maxShowVenues {
 		return nil, huma.Error422UnprocessableEntity(
 			fmt.Sprintf("A show may have at most %d venues", maxShowVenues))
+	}
+	if req.Body.TextActs != nil {
+		if errs := showTextActErrors(*req.Body.TextActs, len(req.Body.Artists)); len(errs) > 0 {
+			return nil, huma.Error422UnprocessableEntity("validation failed", errs...)
+		}
 	}
 
 	// Early debug log to confirm handler is called
@@ -1174,6 +1257,11 @@ func (h *ShowHandler) UpdateShowHandler(ctx context.Context, req *UpdateShowRequ
 		Description:    req.Body.Description,
 		TicketURL:      req.Body.TicketURL,
 		ImageURL:       req.Body.ImageURL,
+		NightKind:      req.Body.NightKind,
+	}
+	if req.Body.TextActs != nil {
+		textActs := toServiceTextActs(*req.Body.TextActs)
+		serviceUpdates.TextActs = &textActs
 	}
 
 	// Convert venues to service format (nil if not provided)
@@ -1191,9 +1279,11 @@ func (h *ShowHandler) UpdateShowHandler(ctx context.Context, req *UpdateShowRequ
 		}
 	}
 
-	// Convert artists to service format (nil if not provided)
+	// Convert artists to service format (nil leaves the stored ones). An empty
+	// list alone also leaves them: clients that predate text_acts send one
+	// without meaning to clear the bill. Beside text_acts it is deliberate.
 	var serviceArtists []contracts.CreateShowArtist
-	if len(req.Body.Artists) > 0 {
+	if len(req.Body.Artists) > 0 || req.Body.Artists != nil && req.Body.TextActs != nil {
 		serviceArtists = make([]contracts.CreateShowArtist, len(req.Body.Artists))
 		for i, artist := range req.Body.Artists {
 			serviceArtists[i] = contracts.CreateShowArtist{
@@ -1214,6 +1304,19 @@ func (h *ShowHandler) UpdateShowHandler(ctx context.Context, req *UpdateShowRequ
 
 	// Update show using service with relations support (pass admin status for venue verification)
 	show, orphanedArtists, err := h.showService.UpdateShowWithRelations(uint(showID), serviceUpdates, serviceVenues, serviceArtists, isAdmin)
+	if nameErr, ok := apperrors.AsShowArtistOrTitleRequired(err); ok {
+		return nil, shared.ShowArtistOrTitleHTTPError(nameErr)
+	}
+	if dupErr, ok := apperrors.AsShowDuplicate(err); ok {
+		logger.FromContext(ctx).Info("show_update_refused_duplicate",
+			"show_id", showID,
+			"existing_show_id", dupErr.ShowID,
+			"request_id", requestID,
+		)
+		if refusal := h.duplicateRefusalFor(ctx, dupErr); refusal != nil {
+			return nil, refusal
+		}
+	}
 	if err != nil {
 		showErr := apperrors.ErrShowUpdateFailed(uint(showID), err)
 		logger.FromContext(ctx).Error("show_update_failed",
