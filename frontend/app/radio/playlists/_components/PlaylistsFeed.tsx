@@ -28,12 +28,15 @@ export function PlaylistsFeed() {
 
   return (
     <div className={cn('transition-opacity duration-75', isPlaceholderData && 'opacity-60')}>
-      <LatestPlaylistsTable
-        rows={data?.episodes}
-        isLoading={isLoading || pastTheEnd}
-        // A failed re-read of the rows on screen keeps them.
-        error={data && !isPlaceholderData ? null : error}
-      />
+      {/* The table's columns are wider than a phone: it scrolls, not the page. */}
+      <div className="overflow-x-auto">
+        <LatestPlaylistsTable
+          rows={data?.episodes}
+          isLoading={isLoading || pastTheEnd}
+          // A failed re-read of the rows on screen keeps them.
+          error={data && !isPlaceholderData ? null : error}
+        />
+      </div>
       <ListPagination
         page={page}
         total={total}
