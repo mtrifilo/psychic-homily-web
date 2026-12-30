@@ -738,6 +738,43 @@ func (s *ShowDedupTestSuite) TestMergeShow_DropsConflictingArtistShowAlertRows()
 		"the redundant half of a duplicate notification the user already saw is dropped, not stacked")
 }
 
+// One filter can have told a user about both duplicates, once with an email and
+// once without. The merged show stays one bell entry and keeps the record of the
+// email, whichever show had it.
+func (s *ShowDedupTestSuite) TestMergeShow_KeepsOneFilterBellRow() {
+	a := s.seedArtist("Filter Band")
+	v := s.seedVenue("Filter Hall", "Phoenix", "AZ")
+	for i, tc := range []struct{ winnerChannel, loserChannel string }{
+		{"email", "in_app"},
+		{"in_app", "email"},
+	} {
+		s.Run("loser "+tc.loserChannel, func() {
+			u := s.seedUser("filter-rows-" + tc.loserChannel + "@test.local")
+			var filterID uint
+			s.Require().NoError(s.db.Raw(`
+				INSERT INTO notification_filters (user_id, name, notify_email)
+				VALUES (?, 'watchlist', false) RETURNING id`, u.ID).Scan(&filterID).Error)
+			eventDate := time.Date(2026, 6, 1+i, 3, 0, 0, 0, time.UTC)
+			winner := s.seedShow("Winner", eventDate, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), a.ID, v.ID, "AZ")
+			loser := s.seedShow("Loser", eventDate, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), a.ID, v.ID, "AZ")
+			for showID, channel := range map[uint]string{winner: tc.winnerChannel, loser: tc.loserChannel} {
+				s.Require().NoError(s.db.Exec(`
+					INSERT INTO notification_log (user_id, filter_id, entity_type, entity_id, channel, sent_at)
+					VALUES (?, ?, 'show', ?, ?, now())`, u.ID, filterID, showID, channel).Error)
+			}
+
+			s.Require().NoError(s.db.Transaction(func(tx *gorm.DB) error {
+				return MergeDuplicateShow(tx, winner, loser, &ShowDedupSummary{})
+			}))
+
+			var channels []string
+			s.Require().NoError(s.db.Table("notification_log").
+				Where("user_id = ? AND entity_id = ?", u.ID, winner).Pluck("channel", &channels).Error)
+			s.Equal([]string{"email"}, channels)
+		})
+	}
+}
+
 // PSY-1895: venue_show_alert_batch carries a REAL foreign key to shows.id, so
 // unlike the alert rows above it does not merely go stale when a show is merged
 // away — it CASCADES. The venue alert that named the losing show keeps its inbox

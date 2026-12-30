@@ -884,21 +884,20 @@ func (s *NotificationFilterService) showsAlreadyNotified(
 		return nil, fmt.Errorf("venue alert dedup for %d shows: %w", len(showIDs), err)
 	}
 
-	merge := func(userID, showID uint, with toldAbout) {
+	set := func(userID, showID uint, about toldAbout) {
 		if out[userID] == nil {
 			out[userID] = map[uint]toldAbout{}
 		}
-		about := out[userID][showID]
-		about.told = about.told || with.told
-		about.emailed = about.emailed || with.emailed
-		about.inVenueBell = about.inVenueBell || with.inVenueBell
 		out[userID][showID] = about
 	}
 	for _, r := range rows {
-		merge(r.UserID, r.ShowID, toldAbout{told: true, emailed: r.Emailed})
+		set(r.UserID, r.ShowID, toldAbout{told: true, emailed: r.Emailed})
 	}
 	for _, r := range venueRows {
-		merge(r.UserID, r.ShowID, toldAbout{emailed: r.Emailed, inVenueBell: r.InBell})
+		about := out[r.UserID][r.ShowID]
+		about.emailed = about.emailed || r.Emailed
+		about.inVenueBell = r.InBell
+		set(r.UserID, r.ShowID, about)
 	}
 	return out, nil
 }

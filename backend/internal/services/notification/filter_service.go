@@ -688,7 +688,8 @@ func (s *NotificationFilterService) findMatchingFilters(
 	// GORM uses ? for parameter binding.
 	// The last arm keeps a later run (an outbox re-process, or an edit followed by
 	// a re-approve) from matching a user who is owed nothing more. Anything that
-	// told them settles the bell; only an email settles a filter that emails.
+	// told them settles the bell; only an email settles a filter that emails. It
+	// is a pre-filter: processUserMatches applies the same rule and decides.
 	query := fmt.Sprintf(`
 		SELECT nf.id as filter_id, nf.user_id, nf.name, nf.source, nf.notify_email
 		FROM notification_filters nf
@@ -756,9 +757,10 @@ func (s *NotificationFilterService) findMatchingFilters(
 	return matches, nil
 }
 
-// processUserMatches handles matched filters for a single user: bumps match
-// metadata on every matching filter, then delivers at most one bell entry and
-// one email for the show (managed + advanced overlap must not spam).
+// processUserMatches handles matched filters for a single user: it delivers at
+// most one bell entry and one email for the show (managed + advanced overlap
+// must not spam), and bumps match metadata on every matching filter when it
+// delivered something, so a retry inflates no counter.
 // pickDeliveryMatch decides which match they belong to. A user who already has
 // the show in the bell gets only the email, recorded in a row the bell hides.
 //
@@ -771,15 +773,6 @@ func (s *NotificationFilterService) processUserMatches(userID uint, show *catalo
 		return nil
 	}
 	now := time.Now().UTC()
-
-	for _, match := range matches {
-		s.db.Model(&notificationm.NotificationFilter{}).
-			Where("id = ?", match.FilterID).
-			Updates(map[string]interface{}{
-				"last_matched_at": now,
-				"match_count":     gorm.Expr("match_count + 1"),
-			})
-	}
 
 	// Checked again here, right before the write, because the matching query ran
 	// before every other user's delivery.
@@ -823,16 +816,26 @@ func (s *NotificationFilterService) processUserMatches(userID uint, show *catalo
 		return fmt.Errorf("log insert for user %d, filter %d, show %d: %w", userID, delivery.FilterID, show.ID, err)
 	}
 
+	for _, match := range matches {
+		s.db.Model(&notificationm.NotificationFilter{}).
+			Where("id = ?", match.FilterID).
+			Updates(map[string]interface{}{
+				"last_matched_at": now,
+				"match_count":     gorm.Expr("match_count + 1"),
+			})
+	}
+
 	if sendsEmail {
 		s.sendFilterEmail(userID, delivery.FilterID, delivery.FilterName, show)
 	}
 	return nil
 }
 
-// pickDeliveryMatch chooses which matched filter owns the notification. Only the chosen match can send an email, so an email-enabled
-// filter outranks a managed one without email: a quick alert must not swallow an
-// email another alert was set to send. Managed wins within each of those groups,
-// then the lowest id (the query is ORDER BY nf.id).
+// pickDeliveryMatch chooses which matched filter owns the notification. Only the
+// chosen match can send an email, so an email-enabled filter outranks a managed
+// one without email: a quick alert must not swallow an email another alert was
+// set to send. Managed wins within each of those groups, then the lowest id (the
+// query is ORDER BY nf.id).
 func pickDeliveryMatch(matches []filterMatch) filterMatch {
 	for _, m := range matches {
 		if m.Source == notificationm.FilterSourceManaged && m.NotifyEmail {
@@ -1120,7 +1123,7 @@ func formatAlertBucket(bucket *time.Time) string {
 // ──────────────────────────────────────────────
 // notification_log row shapes
 //
-// Three predicates over this table have to agree about which rows mean what.
+// The predicates over this table have to agree about which rows mean what.
 // They are built here, from the model's constants, so that adding a fourth
 // alert type is ONE edit rather than a hunt through five query sites that fail
 // silently when one is missed.
@@ -1596,11 +1599,10 @@ const venueAlertBillCap = 3
 //   - VENUE MEMBERSHIP. An ordinary edit replaces a show's venues wholesale
 //     without touching the batch, so a show that has moved to another venue would
 //     otherwise still be listed under this one.
-//   - THE READER'S OWN DEDUP. The flush strips shows the user was already told
-//     about by a more specific alert and sizes the EMAIL from what is left. This
-//     count and this list have to be sized the same way, or the same flush
-//     produces an email saying "New show at X" beside a bell row saying "5 new
-//     shows" — four of which it deliberately chose not to re-tell them about.
+//   - THE READER'S OWN DEDUP. The flush leaves shows the user was already told
+//     about out of the bell lane, so this count and this list leave them out
+//     too. The email of the same flush can list more, because only another email
+//     takes a show out of it.
 //
 // The count, the first and last dates, the summary and the list are all built
 // from this ONE query's rows, so for one reader they always describe the same
@@ -1689,7 +1691,7 @@ func (s *NotificationFilterService) enrichVenueShowAlertNotifications(
 		  AND s.status = ? AND s.is_cancelled = false
 		  -- ...and the reader's own dedup, so this lists what the flush put in this
 		  -- bell row. The email of the same flush can list more: it also carries the
-		  -- shows a scene follow had already put in the bell.
+		  -- shows another alert had put in the bell without an email.
 		  --
 		  -- Bounded by own.sent_at: only alerts that existed WHEN THIS ROW WAS
 		  -- DELIVERED count. Without that bound the dedup is re-evaluated on every

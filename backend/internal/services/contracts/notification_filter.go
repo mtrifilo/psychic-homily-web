@@ -64,9 +64,8 @@ type NotificationFilterResponse struct {
 
 // NotificationLogEntry represents a notification log entry in API responses.
 //
-// For show-filter rows (entity_type="show", channel="email"), the FilterName,
-// EntityType, and EntityID are the only identifying fields the frontend
-// needs.
+// For show-filter rows (entity_type="show"), the FilterName, EntityType, and
+// EntityID are the only identifying fields the frontend needs.
 //
 // For comment-driven in-app rows (entity_type="comment_reply" or
 // "comment_mention", channel="in_app"), entity_id holds the comment_id. The

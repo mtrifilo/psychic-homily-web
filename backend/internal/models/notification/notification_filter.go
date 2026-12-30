@@ -120,7 +120,7 @@ func (NotificationLog) TableName() string {
 const (
 	// NotificationChannelInApp is the channel value for in-app notification_log
 	// rows surfaced by the bell/inbox. On a show row it means no email went with
-	// it: a scene follow, or a filter whose email is off.
+	// it.
 	NotificationChannelInApp = "in_app"
 
 	// NotificationChannelEmail is the channel value for rows that stand for an

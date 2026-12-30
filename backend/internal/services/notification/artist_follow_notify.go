@@ -51,15 +51,15 @@ var artistFollowEntityType = string(engagementm.BookmarkEntityArtist)
 // # Where it sits in MatchAndNotify, and why there
 //
 // Three systems can tell one user about one show, and the product semantic is
-// ONE notification per (user, show) across all of them. They run most specific
-// first, so the most informative sentence wins the single slot:
+// at most ONE bell entry and ONE email per (user, show) across all of them. They
+// run most specific first, so the most informative sentence wins each slot:
 //
 //	criteria filters  ->  artist follows (here)  ->  scene follows
 //
 // A filter is an explicit query the user wrote, so it outranks an implicit
 // follow. A followed band outranks "something is happening in your city".
-// Each stage skips a user an earlier stage already reached, and the scene stage
-// was taught to count this stage's rows for the same reason.
+// Each stage leaves out the bell for a user an earlier stage told, and the email
+// for a user an earlier stage emailed.
 //
 // # Scope
 //
@@ -487,10 +487,10 @@ func (s *NotificationFilterService) deliverArtistAlert(
 	}
 
 	// The daily budget is checked BEFORE the lane is claimed. Claiming first
-	// looks safer and is not: the claim is PERMANENT, because the partial UNIQUE means a
-	// later attempt finds RowsAffected == 0 — so a row claimed and then refused by
-	// the budget is an email that can never be sent, to a user who may have in-app
-	// switched off and would therefore receive nothing at all.
+	// looks safer and is not: the claim is PERMANENT, because the partial UNIQUE
+	// means a later attempt finds RowsAffected == 0. A row claimed and then refused
+	// by the budget is an email that can never be sent, to a user who may have
+	// in-app switched off and would therefore receive nothing at all.
 	//
 	// Checking first costs the opposite risk, that the count is stale by the time
 	// the send happens. That is the same window every other sender here already

@@ -291,6 +291,28 @@ func repointArtistShowAlertShows(tx *gorm.DB, winnerID, loserID uint) (moved, dr
 	return upd.RowsAffected, del.RowsAffected, nil
 }
 
+// dropRepeatedFilterBellRows removes the in-app row a user's filter wrote for one
+// of two duplicate shows when the same filter's row for the other show carries
+// an email. Both are bell entries, and once they name one show the bell would
+// list it twice. The email row is the one kept, because it also records that the
+// user was emailed.
+func dropRepeatedFilterBellRows(tx *gorm.DB, winnerID, loserID uint) (int64, error) {
+	r := tx.Exec(`
+		DELETE FROM notification_log d
+		USING notification_log kept
+		WHERE d.entity_type = ? AND kept.entity_type = d.entity_type
+		  AND d.channel = ? AND kept.channel = ?
+		  AND kept.user_id = d.user_id AND kept.filter_id = d.filter_id
+		  AND ((d.entity_id = ? AND kept.entity_id = ?) OR (d.entity_id = ? AND kept.entity_id = ?))
+	`, notificationm.NotificationEntityShow,
+		notificationm.NotificationChannelInApp, notificationm.NotificationChannelEmail,
+		winnerID, loserID, loserID, winnerID)
+	if r.Error != nil {
+		return 0, fmt.Errorf("failed to drop repeated filter bell rows: %w", r.Error)
+	}
+	return r.RowsAffected, nil
+}
+
 // repointAlertSubjectEntity moves notification_log.subject_entity_id from a
 // losing entity onto the winner, for the alert types whose subject is that kind
 // of entity.
