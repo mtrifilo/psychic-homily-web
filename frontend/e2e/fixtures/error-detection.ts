@@ -25,6 +25,30 @@ import { test as base, expect } from '@playwright/test'
  * armed spec meets under `next dev` is not yet known.
  */
 
+/**
+ * What `next dev` logs, since Next 16.5, for a page that waits for uncached
+ * data outside `<Suspense>`. `seedFirstScreen` does, through `connection()`. The
+ * message reaches the browser on some visits only, so a spec that opens such a
+ * page would fail now and then. Visitors never get it.
+ *
+ * The whole text is matched. Next has siblings of it for other causes, such as
+ * cookies or metadata, and a new one of those must still fail a spec.
+ */
+const DEV_UNCACHED_DATA_WARNING = [
+  'Next.js encountered uncached data during prerendering or a navigation.',
+  '',
+  '`fetch(...)` or `connection()` accessed outside of `<Suspense>` prevents the route from being prerendered or the navigation from being instant, leading to a slower user experience.',
+  '',
+  'Ways to fix this:',
+  '  - [stream] Provide a placeholder with `<Suspense fallback={...}>` around the data access',
+  '  - [cache] Cache the data access with `"use cache"` (does not apply to `connection()`)',
+  '  - [block] Set `export const instant = false` to allow a blocking route',
+  '',
+  'Learn more: https://nextjs.org/docs/messages/blocking-prerender-dynamic',
+].join('\n')
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
 // Patterns to ignore (expected in normal operation).
 // Keep these narrow: every entry here is an error the gate can never report
 // again, so a pattern broader than the noise it targets silently buys back
@@ -50,6 +74,11 @@ const IGNORED_PATTERNS = [
   // host and one of the two debug paths, so a URL that only names the host in
   // its own path or query still reports.
   /(?:^|[\s('"])https:\/\/va\.vercel-scripts\.com\/v1\/(?:speed-insights\/)?script\.debug\.js(?=$|[\s)'"?#])/,
+  // The stack must name a file of the dev server's own build, so the same text
+  // from a production build still reports.
+  new RegExp(
+    `^Error: Route "/[^"\\n]*": ${escapeRegExp(DEV_UNCACHED_DATA_WARNING)}\\n[^]*/\\.next/dev/server/`
+  ),
 ]
 
 export function shouldIgnore(message: string): boolean {

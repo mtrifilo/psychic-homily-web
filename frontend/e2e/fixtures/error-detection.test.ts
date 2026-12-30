@@ -170,3 +170,50 @@ describe('error-detection ignore patterns for the dev server debug scripts', () 
     ).toBe(false)
   })
 })
+
+/**
+ * Captured from a failing run under `next dev` 16.5.3, with the stack cut to its
+ * first frames and the folder shortened.
+ */
+const DEV_UNCACHED_DATA = `Error: Route "/artists/[slug]": Next.js encountered uncached data during prerendering or a navigation.
+
+\`fetch(...)\` or \`connection()\` accessed outside of \`<Suspense>\` prevents the route from being prerendered or the navigation from being instant, leading to a slower user experience.
+
+Ways to fix this:
+  - [stream] Provide a placeholder with \`<Suspense fallback={...}>\` around the data access
+  - [cache] Cache the data access with \`"use cache"\` (does not apply to \`connection()\`)
+  - [block] Set \`export const instant = false\` to allow a blocking route
+
+Learn more: https://nextjs.org/docs/messages/blocking-prerender-dynamic
+    at seedFirstScreen (about://React/Server/file:///app/frontend/.next/dev/server/chunks/ssr/%5Broot-of-the-server%5D__1n72xmkn0rpv7._.js?107:1285:15)
+    at resolveErrorDev (http://localhost:3000/_next/static/chunks/node_modules_next_dist_compiled_react-server-dom-turbopack_164kp-67asdr9._.js:2047:105) (http://localhost:3000/_next/static/chunks/node_modules_next_dist_0rqjmb9o6jxks._.js)`
+
+describe('error-detection ignore pattern for the dev uncached-data warning', () => {
+  it('ignores the warning, whichever route it names', () => {
+    expect(shouldIgnore(DEV_UNCACHED_DATA)).toBe(true)
+    expect(shouldIgnore(DEV_UNCACHED_DATA.replace('/artists/[slug]', '/shows'))).toBe(true)
+  })
+
+  /** Next's own siblings of the message, and changes to any part of its text. */
+  it.each([
+    ['another cause', 'uncached data during', 'runtime data during'],
+    ['a prerender alone', 'prerendering or a navigation.', 'prerendering.'],
+    ['metadata', 'uncached data during prerendering or a navigation', 'uncached data in `generateMetadata()`'],
+    ['another explanation', '`fetch(...)` or `connection()` accessed', '`cookies()` accessed'],
+    ['another remedy', '[block] Set', '[block] Do not set'],
+    ['another help page', 'blocking-prerender-dynamic', 'blocking-prerender-runtime'],
+  ])('still reports the message for %s', (_what, from, to) => {
+    const other = DEV_UNCACHED_DATA.replace(from, to)
+    expect(other).not.toBe(DEV_UNCACHED_DATA)
+    expect(shouldIgnore(other)).toBe(false)
+  })
+
+  it('still reports it from a production build, or without a stack', () => {
+    expect(shouldIgnore(DEV_UNCACHED_DATA.replace('/.next/dev/server/', '/.next/server/'))).toBe(false)
+    expect(shouldIgnore(DEV_UNCACHED_DATA.split('\n    at ')[0])).toBe(false)
+  })
+
+  it('still reports an error that only quotes it', () => {
+    expect(shouldIgnore(`TypeError: boom, caused by ${DEV_UNCACHED_DATA}`)).toBe(false)
+  })
+})
