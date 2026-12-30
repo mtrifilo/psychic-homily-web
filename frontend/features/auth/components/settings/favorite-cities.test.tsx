@@ -375,24 +375,84 @@ describe('FavoriteCitiesSettings', () => {
       expect(mockSave).toHaveBeenCalledTimes(1)
     })
 
-    it('refuses a pick past the limit without losing the ones before it', async () => {
-      favorites(...numbered(18))
-      const first = heldSave()
-      renderWithProviders(<FavoriteCitiesSettings />)
-      await userEvent.click(letter('T'))
-      await userEvent.click(cityChip(/^Tempe, AZ/))
-      await userEvent.click(cityChip(/^Tucson, AZ/))
-      await userEvent.click(cityChip(/^Taos, NM/))
-      await first.resolve()
+    describe('at 20 cities', () => {
+      const LIMIT = 'You can pick up to 20 cities. Remove one to add another.'
+      const FAILED = 'Failed to save. Please try again.'
 
-      expect(mockSave).toHaveBeenLastCalledWith([...numbered(18), TEMPE, TUCSON])
-      expect(screen.getByText('20 cities selected')).toBeInTheDocument()
-      expect(cityChip(/^Taos, NM/)).toHaveAttribute('aria-pressed', 'false')
-      expect(screen.getByText('Failed to save. Please try again.')).toBeInTheDocument()
+      it('refuses another pick, says why and saves nothing', async () => {
+        favorites(...numbered(20))
+        renderWithProviders(<FavoriteCitiesSettings />)
+        await userEvent.click(letter('T'))
+        await userEvent.click(cityChip(/^Tempe, AZ/))
 
-      await userEvent.click(cityChip(/^Tempe, AZ/))
-      expect(screen.getByText('19 cities selected')).toBeInTheDocument()
-      expect(screen.getByText('Saved')).toBeInTheDocument()
+        expect(screen.getByText(LIMIT)).toBeInTheDocument()
+        expect(screen.queryByText(FAILED)).not.toBeInTheDocument()
+        expect(mockSave).not.toHaveBeenCalled()
+        expect(screen.getByText('20 cities selected')).toBeInTheDocument()
+        expect(cityChip(/^Tempe, AZ/)).toHaveAttribute('aria-pressed', 'false')
+      })
+
+      it('drops the message once a city is removed, and then takes a pick', async () => {
+        favorites(...numbered(20))
+        renderWithProviders(<FavoriteCitiesSettings />)
+        await userEvent.click(letter('T'))
+        await userEvent.click(cityChip(/^Tempe, AZ/))
+        await userEvent.click(
+          screen.getByRole('button', { name: 'Remove Sampleton 000, AZ' })
+        )
+
+        expect(screen.queryByText(LIMIT)).not.toBeInTheDocument()
+        expect(mockSave).toHaveBeenLastCalledWith(numbered(20).slice(1))
+
+        await userEvent.click(cityChip(/^Tempe, AZ/))
+        expect(screen.queryByText(LIMIT)).not.toBeInTheDocument()
+        expect(mockSave).toHaveBeenLastCalledWith([
+          ...numbered(20).slice(1),
+          TEMPE,
+        ])
+      })
+
+      it('still says a save failed when one does', async () => {
+        favorites(...numbered(20))
+        mockSave.mockRejectedValueOnce(new Error('save failed'))
+        renderWithProviders(<FavoriteCitiesSettings />)
+        await userEvent.click(
+          screen.getByRole('button', { name: 'Remove Sampleton 000, AZ' })
+        )
+
+        expect(screen.getByText(FAILED)).toBeInTheDocument()
+        expect(screen.queryByText(LIMIT)).not.toBeInTheDocument()
+        expect(screen.getByText('20 cities selected')).toBeInTheDocument()
+      })
+
+      it('keeps the picks still being saved when one more is refused', async () => {
+        favorites(...numbered(18))
+        const first = heldSave()
+        renderWithProviders(<FavoriteCitiesSettings />)
+        await userEvent.click(letter('T'))
+        await userEvent.click(cityChip(/^Tempe, AZ/))
+        await userEvent.click(cityChip(/^Tucson, AZ/))
+        await userEvent.click(cityChip(/^Taos, NM/))
+        expect(screen.getByText(LIMIT)).toBeInTheDocument()
+        await first.resolve()
+
+        expect(mockSave).toHaveBeenLastCalledWith([...numbered(18), TEMPE, TUCSON])
+        expect(screen.getByText('20 cities selected')).toBeInTheDocument()
+        expect(screen.getByText(LIMIT)).toBeInTheDocument()
+      })
+
+      it('reports the failure when the running save fails after a refusal', async () => {
+        favorites(...numbered(19))
+        const save = heldSave()
+        renderWithProviders(<FavoriteCitiesSettings />)
+        await userEvent.click(letter('T'))
+        await userEvent.click(cityChip(/^Tempe, AZ/))
+        await userEvent.click(cityChip(/^Taos, NM/))
+        await save.reject()
+
+        expect(screen.getByText(FAILED)).toBeInTheDocument()
+        expect(screen.getByText('19 cities selected')).toBeInTheDocument()
+      })
     })
 
     it('reads the profile again after a failed save', async () => {

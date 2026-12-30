@@ -29,6 +29,7 @@ import {
 } from '@/components/filters/CityFilters'
 import { cn } from '@/lib/utils'
 import {
+  MAX_FAVORITE_CITIES,
   useFavoriteCityPicks,
   type FavoriteCitySaveStatus,
 } from './useFavoriteCityPicks'
@@ -86,10 +87,12 @@ function SaveStatus({ status }: { status: FavoriteCitySaveStatus }) {
           Saved
         </span>
       )}
-      {status === 'error' && (
+      {(status === 'error' || status === 'limit') && (
         <span className="flex items-center gap-1.5 text-destructive">
           <AlertCircle className="h-3 w-3 shrink-0" aria-hidden />
-          Failed to save. Please try again.
+          {status === 'error'
+            ? 'Failed to save. Please try again.'
+            : `You can pick up to ${MAX_FAVORITE_CITIES} cities. Remove one to add another.`}
         </span>
       )}
     </span>
