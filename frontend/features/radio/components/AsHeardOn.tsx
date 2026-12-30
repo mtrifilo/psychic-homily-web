@@ -187,9 +187,11 @@ export function AsHeardOn({ entityType, entitySlug, enabled = true }: AsHeardOnP
             )}
           </button>
         )}
-        {openFailed && (
+        {!showingOpened && (
+          // Mounted before it has text: a live region that arrives with its
+          // message is not announced everywhere.
           <p role="status" className="sr-only">
-            Couldn&apos;t load more radio shows. Try again.
+            {openFailed ? "Couldn't load more radio shows. Try again." : null}
           </p>
         )}
         {showingOpened && opened.hasNextPage && (

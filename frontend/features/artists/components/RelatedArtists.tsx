@@ -400,6 +400,9 @@ export function ArtistSimilarSidebar({
             <SuggestSimilarArtist
               centerArtistId={artistId}
               onClose={() => setShowSuggest(false)}
+              // A new link can rank below the short list's cut, where the
+              // person who made it would not see it.
+              onSuggested={() => setExpanded(true)}
             />
           ) : (
             <BracketLink
@@ -1578,6 +1581,8 @@ function VoteButton({ link, direction, userVotes, onVote, isPending }: VoteButto
 interface SuggestSimilarArtistProps {
   centerArtistId: number
   onClose: () => void
+  /** The artist was linked and the confirmation has been shown. */
+  onSuggested: () => void
 }
 
 // Grace period between blur and closing the suggestion dropdown, so a mousedown
@@ -1586,7 +1591,7 @@ const SUGGEST_BLUR_CLOSE_DELAY_MS = 150
 // How long the "suggested" confirmation shows before the panel closes itself.
 const SUGGEST_SUCCESS_DISMISS_MS = 2000
 
-function SuggestSimilarArtist({ centerArtistId, onClose }: SuggestSimilarArtistProps) {
+function SuggestSimilarArtist({ centerArtistId, onClose, onSuggested }: SuggestSimilarArtistProps) {
   const [query, setQuery] = useState('')
   const [isOpen, setIsOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
@@ -1606,6 +1611,7 @@ function SuggestSimilarArtist({ centerArtistId, onClose }: SuggestSimilarArtistP
   )
   const { schedule: scheduleSuccessClose } = useDismissTimer(() => {
     setSuccess(false)
+    onSuggested()
     onClose()
   }, SUGGEST_SUCCESS_DISMISS_MS)
 

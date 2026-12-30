@@ -5,11 +5,13 @@ import { renderWithProviders } from '@/test/utils'
 import { installImmediateResizeObserver } from '@/test/mocks/resizeObserver'
 import type { ArtistGraph } from '../types'
 
-// The suggest form against the API's real refusal of an artist pair that is
-// already linked by hand: the request goes through the real create hook and
+// The suggest form against the API's real answers, a new link and the refusal
+// of a pair that is already linked by hand: the request goes through the real create hook and
 // apiRequest, and only fetch is replaced.
 
-const graph: ArtistGraph = {
+const graph = vi.hoisted(() => ({ current: null as ArtistGraph | null }))
+
+const oneNeighbour: ArtistGraph = {
   center: { id: 1, name: 'Gatecreeper', slug: 'gatecreeper', city: 'Phoenix', state: 'AZ', upcoming_show_count: 0 },
   nodes: [{ id: 2, name: 'Frozen Soul', slug: 'frozen-soul', city: 'Fort Worth', state: 'TX', upcoming_show_count: 0 }],
   links: [{ source_id: 1, target_id: 2, type: 'similar', score: 0.5, votes_up: 1, votes_down: 0 }],
@@ -20,7 +22,7 @@ vi.mock('../hooks/useArtistGraph', async importOriginal => {
   const actual = await importOriginal<typeof import('../hooks/useArtistGraph')>()
   return {
     ...actual,
-    useArtistGraph: () => ({ data: graph, isLoading: false, error: null }),
+    useArtistGraph: () => ({ data: graph.current, isLoading: false, error: null }),
     useFetchArtistGraph: () => vi.fn(),
   }
 })
@@ -47,11 +49,12 @@ vi.mock('./ArtistGraph', () => ({
 
 import { ArtistSimilarSidebar } from './RelatedArtists'
 
-describe('Suggest similar artist: an already-linked pair', () => {
+describe('Suggest similar artist', () => {
   let ro: ReturnType<typeof installImmediateResizeObserver>
 
   beforeEach(() => {
     ro = installImmediateResizeObserver()
+    graph.current = oneNeighbour
   })
 
   afterEach(() => {
@@ -84,5 +87,28 @@ describe('Suggest similar artist: an already-linked pair', () => {
       expect(screen.getByText('This artist pair already has a similarity relationship.')).toBeInTheDocument()
     )
     expect(fetchMock).toHaveBeenCalledOnce()
+  })
+  it('opens the list after a suggestion, so a low-ranked new artist is on screen', async () => {
+    const nodes = Array.from({ length: 12 }, (_, i) => ({
+      ...oneNeighbour.nodes[0], id: 10 + i, name: `Neighbour ${i + 1}`, slug: `neighbour-${i + 1}`,
+    }))
+    graph.current = {
+      ...oneNeighbour,
+      nodes,
+      links: nodes.map((node, i) => ({ ...oneNeighbour.links[0], target_id: node.id, score: 0.9 - i * 0.05 })),
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ success: true })))
+
+    const user = userEvent.setup()
+    renderWithProviders(<ArtistSimilarSidebar artistId={1} onOpenGraph={() => {}} />)
+    expect(screen.queryByText('Neighbour 12')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Suggest similar' }))
+    await user.type(screen.getByPlaceholderText('Search for a similar artist...'), 'Und')
+    fireEvent.mouseDown(screen.getByRole('button', { name: /Undeath/ }))
+
+    // The form shows its confirmation for two seconds first.
+    expect(await screen.findByText('Neighbour 12', {}, { timeout: 4000 })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Show fewer' })).toBeInTheDocument()
   })
 })
