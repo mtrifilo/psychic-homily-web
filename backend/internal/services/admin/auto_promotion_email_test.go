@@ -156,7 +156,7 @@ func (s *AutoPromotionEmailTestSuite) createApprovedEdit(userID uint, entityType
 	edit := &adminm.PendingEntityEdit{
 		EntityType:   entityType,
 		EntityID:     entityID,
-		SubmittedBy:  userID,
+		SubmittedBy:  &userID,
 		FieldChanges: raw,
 		Summary:      "test edit",
 		Status:       adminm.PendingEditStatusApproved,
@@ -170,7 +170,7 @@ func (s *AutoPromotionEmailTestSuite) createRejectedEditWithTime(userID uint, en
 	edit := &adminm.PendingEntityEdit{
 		EntityType:   entityType,
 		EntityID:     entityID,
-		SubmittedBy:  userID,
+		SubmittedBy:  &userID,
 		FieldChanges: raw,
 		Summary:      "test edit",
 		Status:       adminm.PendingEditStatusRejected,
@@ -374,7 +374,8 @@ func (s *AutoPromotionEmailTestSuite) TestAuditLogWrittenOnPromotion() {
 	s.Equal("user", auditLog.EntityType)
 	s.Equal(user.ID, auditLog.EntityID)
 	s.Nil(auditLog.ActorID) // system action
-	s.NotNil(auditLog.Metadata)
+	s.Require().NotNil(auditLog.Metadata)
+	s.NotContains(string(*auditLog.Metadata), "username")
 }
 
 // TestAuditLogWrittenOnDemotion verifies that an audit log entry is created for demotions.

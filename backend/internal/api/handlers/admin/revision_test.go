@@ -12,6 +12,7 @@ import (
 	adminm "psychic-homily-backend/internal/models/admin"
 	authm "psychic-homily-backend/internal/models/auth"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/testutil"
 )
 
 // ============================================================================
@@ -19,7 +20,7 @@ import (
 // ============================================================================
 
 func revisionAdminCtx() context.Context {
-	return testhelpers.CtxWithUser(&authm.User{ID: 1, IsAdmin: true})
+	return testhelpers.CtxWithUser(&authm.User{IsActive: true, ID: 1, IsAdmin: true})
 }
 
 func makeTestRevision(id uint) adminm.Revision {
@@ -35,11 +36,12 @@ func makeTestRevision(id uint) adminm.Revision {
 		ID:           id,
 		EntityType:   "artist",
 		EntityID:     10,
-		UserID:       5,
+		UserID:       testutil.Ptr[uint](5),
 		FieldChanges: &raw,
 		Summary:      &summary,
 		CreatedAt:    time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC),
 		User: authm.User{
+			IsActive: true,
 			ID:       5,
 			Username: &username,
 		},
@@ -552,7 +554,7 @@ func TestMapRevisionToResponse_NilFieldChanges(t *testing.T) {
 		ID:           1,
 		EntityType:   "artist",
 		EntityID:     10,
-		UserID:       5,
+		UserID:       testutil.Ptr[uint](5),
 		FieldChanges: nil,
 		CreatedAt:    time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC),
 	}
@@ -623,9 +625,10 @@ func TestMapRevisionToResponse_Public_PrefersDisplayName(t *testing.T) {
 	username := "mtrifilo"
 	r := adminm.Revision{
 		ID:        1,
-		UserID:    5,
+		UserID:    testutil.Ptr[uint](5),
 		CreatedAt: time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC),
 		User: authm.User{
+			IsActive:    true,
 			ID:          5,
 			DisplayName: &displayName,
 			Username:    &username,
@@ -647,9 +650,10 @@ func TestMapRevisionToResponse_Public_FallbackToUsername(t *testing.T) {
 	firstName := "John"
 	r := adminm.Revision{
 		ID:        1,
-		UserID:    5,
+		UserID:    testutil.Ptr[uint](5),
 		CreatedAt: time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC),
 		User: authm.User{
+			IsActive:  true,
 			ID:        5,
 			Username:  &username,
 			FirstName: &firstName,
@@ -671,10 +675,11 @@ func TestMapRevisionToResponse_Public_FallbackToFirstName(t *testing.T) {
 		ID:           1,
 		EntityType:   "artist",
 		EntityID:     10,
-		UserID:       5,
+		UserID:       testutil.Ptr[uint](5),
 		FieldChanges: nil,
 		CreatedAt:    time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC),
 		User: authm.User{
+			IsActive:  true,
 			ID:        5,
 			Username:  nil,
 			FirstName: &firstName,
@@ -695,9 +700,10 @@ func TestMapRevisionToResponse_Public_FallbackToFirstAndLastName(t *testing.T) {
 	last := "Doe"
 	r := adminm.Revision{
 		ID:        1,
-		UserID:    5,
+		UserID:    testutil.Ptr[uint](5),
 		CreatedAt: time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC),
 		User: authm.User{
+			IsActive:  true,
 			ID:        5,
 			FirstName: &first,
 			LastName:  &last,
@@ -718,9 +724,10 @@ func TestMapRevisionToResponse_Public_EmptyUsernameTreatedAsUnset(t *testing.T) 
 	firstName := "Jane"
 	r := adminm.Revision{
 		ID:        1,
-		UserID:    5,
+		UserID:    testutil.Ptr[uint](5),
 		CreatedAt: time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC),
 		User: authm.User{
+			IsActive:  true,
 			ID:        5,
 			Username:  &emptyUsername,
 			FirstName: &firstName,
@@ -742,11 +749,12 @@ func TestMapRevisionToResponse_Public_EmailOnlyAuthorIsUnnamed(t *testing.T) {
 	email := "asdf@admin.com"
 	r := adminm.Revision{
 		ID:        1,
-		UserID:    5,
+		UserID:    testutil.Ptr[uint](5),
 		CreatedAt: time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC),
 		User: authm.User{
-			ID:    5,
-			Email: &email,
+			IsActive: true,
+			ID:       5,
+			Email:    &email,
 		},
 	}
 
@@ -770,9 +778,9 @@ func TestMapRevisionToResponse_Public_EmailOnlyAuthorIsUnnamed(t *testing.T) {
 func TestMapRevisionToResponse_Public_NamelessAuthorIsUnnamedNotAnonymous(t *testing.T) {
 	r := adminm.Revision{
 		ID:        1,
-		UserID:    5,
+		UserID:    testutil.Ptr[uint](5),
 		CreatedAt: time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC),
-		User:      authm.User{ID: 5},
+		User:      authm.User{IsActive: true, ID: 5},
 	}
 
 	item := mapRevisionToResponse(r, publicViewer())
@@ -788,6 +796,7 @@ func TestMapRevisionToResponse_Public_HiddenContributionsSuppressesAuthor(t *tes
 	displayName := "Matt T"
 	r := makeTestRevision(1)
 	r.User = authm.User{
+		IsActive:        true,
 		ID:              5,
 		Username:        &username,
 		DisplayName:     &displayName,
@@ -817,6 +826,7 @@ func TestMapRevisionToResponse_Public_SuppressedNameOmittedFromPayload(t *testin
 	username := "mtrifilo"
 	r := makeTestRevision(1)
 	r.User = authm.User{
+		IsActive:        true,
 		ID:              5,
 		Username:        &username,
 		PrivacySettings: hiddenContributionsSettings(t),
@@ -844,9 +854,10 @@ func TestMapRevisionToResponse_Public_PrivateProfileKeepsNameDropsLink(t *testin
 	username := "mtrifilo"
 	r := adminm.Revision{
 		ID:        1,
-		UserID:    5,
+		UserID:    testutil.Ptr[uint](5),
 		CreatedAt: time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC),
 		User: authm.User{
+			IsActive:          true,
 			ID:                5,
 			Username:          &username,
 			ProfileVisibility: "private",
@@ -871,9 +882,10 @@ func TestMapRevisionToResponse_Public_NilPrivacySettingsCreditsAuthor(t *testing
 	username := "mtrifilo"
 	r := adminm.Revision{
 		ID:        1,
-		UserID:    5,
+		UserID:    testutil.Ptr[uint](5),
 		CreatedAt: time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC),
 		User: authm.User{
+			IsActive:        true,
 			ID:              5,
 			Username:        &username,
 			PrivacySettings: nil,
@@ -894,9 +906,10 @@ func TestMapRevisionToResponse_Admin_SeesHiddenContributor(t *testing.T) {
 	displayName := "Matt T"
 	r := adminm.Revision{
 		ID:        1,
-		UserID:    5,
+		UserID:    testutil.Ptr[uint](5),
 		CreatedAt: time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC),
 		User: authm.User{
+			IsActive:        true,
 			ID:              5,
 			Username:        &username,
 			DisplayName:     &displayName,
@@ -923,9 +936,10 @@ func TestMapRevisionToResponse_Admin_PrivateProfileStillLosesTheLink(t *testing.
 	username := "mtrifilo"
 	r := adminm.Revision{
 		ID:        1,
-		UserID:    5,
+		UserID:    testutil.Ptr[uint](5),
 		CreatedAt: time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC),
 		User: authm.User{
+			IsActive:          true,
 			ID:                5,
 			Username:          &username,
 			ProfileVisibility: "private",
@@ -948,11 +962,12 @@ func TestMapRevisionToResponse_Admin_SeesEmailDerivedName(t *testing.T) {
 	email := "asdf@admin.com"
 	r := adminm.Revision{
 		ID:        1,
-		UserID:    5,
+		UserID:    testutil.Ptr[uint](5),
 		CreatedAt: time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC),
 		User: authm.User{
-			ID:    5,
-			Email: &email,
+			IsActive: true,
+			ID:       5,
+			Email:    &email,
 		},
 	}
 
@@ -1008,7 +1023,7 @@ var revisionViewerTierCases = []revisionViewerTierCase{
 	// A valid session for an ordinary contributor. Authenticated is NOT admin,
 	// and this is the case a check written as a bare nil test would wrongly
 	// promote.
-	{"authenticated non-admin", testhelpers.CtxWithUser(&authm.User{ID: 7, IsAdmin: false}),
+	{"authenticated non-admin", testhelpers.CtxWithUser(&authm.User{IsActive: true, ID: 7, IsAdmin: false}),
 		contracts.RevisionViewer{UserID: 7}},
 	// A TYPED nil under the user key: GetUserFromContext's type assertion
 	// succeeds on it and returns a nil pointer, so the `user != nil` half of
@@ -1123,6 +1138,7 @@ func revisionWithHiddenAuthor(t *testing.T) adminm.Revision {
 	displayName := "Matt T"
 	r := makeTestRevision(1)
 	r.User = authm.User{
+		IsActive:        true,
 		ID:              5,
 		Username:        &username,
 		DisplayName:     &displayName,

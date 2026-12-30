@@ -128,26 +128,6 @@ func TestIsConfigured(t *testing.T) {
 // Pure Helpers
 // =============================================================================
 
-func TestHashEmail(t *testing.T) {
-	tests := []struct {
-		name  string
-		email string
-		want  string
-	}{
-		{"normal email", "john@example.com", "jo***@example.com"},
-		{"short local part", "ab@example.com", "a***@example.com"},
-		{"single char local", "a@example.com", "a***@example.com"},
-		{"empty string", "", "N/A"},
-		{"no at sign", "invalid", "N/A"},
-		{"long local part", "longname@domain.org", "lo***@domain.org"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, HashEmail(tt.email))
-		})
-	}
-}
-
 func TestBuildVenueList(t *testing.T) {
 	tests := []struct {
 		name   string

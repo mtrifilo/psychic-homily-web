@@ -132,7 +132,7 @@ func (suite *EntityRequestServiceIntegrationTestSuite) TestCreate_NewUser_Pendin
 	suite.Assert().Equal(communitym.EntityRequestStatePending, req.DecisionState)
 	suite.Assert().Nil(req.DecidedBy)
 	suite.Assert().Nil(req.DecidedAt)
-	suite.Assert().Equal(user.ID, req.RequesterID)
+	suite.Assert().Equal(&user.ID, req.RequesterID)
 	suite.Assert().Equal(communitym.EntityRequestArtist, req.EntityType)
 }
 

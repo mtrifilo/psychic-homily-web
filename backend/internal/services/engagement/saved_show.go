@@ -282,11 +282,17 @@ func (s *SavedShowService) hydrateSavedShows(refs []savedShowRef, total int64) (
 		})
 	}
 
+	submitterIDs := make([]uint, len(shows))
+	for i := range shows {
+		submitterIDs[i] = shared.UserIDOrZero(shows[i].SubmittedBy)
+	}
+	publicIDs := shared.BatchPublicUserIDs(s.db, submitterIDs)
+
 	// Build responses in the refs' order
 	responses := make([]*contracts.SavedShowResponse, 0, len(shows))
 	for _, r := range refs {
 		if show, ok := showMap[r.ShowID]; ok {
-			showResp := s.buildShowResponse(show, artistsByShow)
+			showResp := s.buildShowResponse(show, artistsByShow, publicIDs)
 			responses = append(responses, &contracts.SavedShowResponse{
 				ShowResponse: *showResp,
 				SavedAt:      r.SavedAt,
@@ -298,8 +304,9 @@ func (s *SavedShowService) hydrateSavedShows(refs []savedShowRef, total int64) (
 }
 
 // buildShowResponse builds a ShowResponse from a catalogm.Show
-// artistsByShow contains pre-loaded artist responses keyed by show ID
-func (s *SavedShowService) buildShowResponse(show *catalogm.Show, artistsByShow map[uint][]contracts.ArtistResponse) *contracts.ShowResponse {
+// artistsByShow contains pre-loaded artist responses keyed by show ID, and
+// publicIDs is shared.BatchPublicUserIDs over the submitters.
+func (s *SavedShowService) buildShowResponse(show *catalogm.Show, artistsByShow map[uint][]contracts.ArtistResponse, publicIDs map[uint]*uint) *contracts.ShowResponse {
 	// Build venue responses
 	venues := make([]contracts.VenueResponse, len(show.Venues))
 	for i := range show.Venues {
@@ -350,7 +357,7 @@ func (s *SavedShowService) buildShowResponse(show *catalogm.Show, artistsByShow 
 		TicketURL:         show.TicketURL,
 		ShowTicketLink:    show.ShowsTicketLink(),
 		Status:            string(show.Status),
-		SubmittedBy:       show.SubmittedBy,
+		SubmittedBy:       publicIDs[shared.UserIDOrZero(show.SubmittedBy)],
 		RejectionReason:   show.RejectionReason,
 		Venues:            venues,
 		Artists:           artists,

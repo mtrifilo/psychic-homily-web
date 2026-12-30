@@ -127,8 +127,8 @@ func (n *nilDBUserService) GetExpiredDeletedAccounts() ([]authm.User, error) {
 	return nil, fmt.Errorf("database not initialized")
 }
 
-func (n *nilDBUserService) PermanentlyDeleteUser(userID uint) error {
-	return fmt.Errorf("database not initialized")
+func (n *nilDBUserService) PermanentlyDeleteUser(userID uint) (bool, error) {
+	return false, fmt.Errorf("database not initialized")
 }
 
 func (n *nilDBUserService) CanUnlinkOAuthAccount(userID uint, provider string) (bool, string, error) {

@@ -84,7 +84,7 @@ func (suite *CommentSubscriptionServiceIntegrationTestSuite) createTestComment(u
 		Kind:       engagementm.CommentKindComment,
 		EntityType: engagementm.CommentEntityType(entityType),
 		EntityID:   entityID,
-		UserID:     userID,
+		UserID:     &userID,
 		Body:       "Test comment",
 		BodyHTML:   "<p>Test comment</p>",
 		Visibility: engagementm.CommentVisibilityVisible,
@@ -292,7 +292,7 @@ func (suite *CommentSubscriptionServiceIntegrationTestSuite) TestGetUnreadCountE
 		Kind:       engagementm.CommentKindComment,
 		EntityType: "show",
 		EntityID:   1,
-		UserID:     user.ID,
+		UserID:     &user.ID,
 		Body:       "Hidden comment",
 		BodyHTML:   "<p>Hidden comment</p>",
 		Visibility: engagementm.CommentVisibilityHiddenByMod,
@@ -366,7 +366,7 @@ func (suite *CommentSubscriptionServiceIntegrationTestSuite) createTestCommentAt
 		Kind:       engagementm.CommentKindComment,
 		EntityType: engagementm.CommentEntityType(entityType),
 		EntityID:   entityID,
-		UserID:     userID,
+		UserID:     &userID,
 		Body:       "Test comment",
 		BodyHTML:   "<p>Test comment</p>",
 		Visibility: engagementm.CommentVisibilityVisible,
@@ -577,7 +577,7 @@ func (suite *CommentSubscriptionServiceIntegrationTestSuite) TestListWatchingCou
 		Kind:       engagementm.CommentKindComment,
 		EntityType: "show",
 		EntityID:   show.ID,
-		UserID:     user.ID,
+		UserID:     &user.ID,
 		Body:       "Hidden",
 		BodyHTML:   "<p>Hidden</p>",
 		Visibility: engagementm.CommentVisibilityHiddenByMod,
@@ -588,7 +588,7 @@ func (suite *CommentSubscriptionServiceIntegrationTestSuite) TestListWatchingCou
 		Kind:       engagementm.CommentKindFieldNote,
 		EntityType: "show",
 		EntityID:   show.ID,
-		UserID:     user.ID,
+		UserID:     &user.ID,
 		Body:       "Field note",
 		BodyHTML:   "<p>Field note</p>",
 		Visibility: engagementm.CommentVisibilityVisible,
@@ -726,4 +726,19 @@ func (suite *CommentSubscriptionServiceIntegrationTestSuite) TestNilDBGetSubscri
 	_, err := svc.GetSubscribersForEntity("show", 1)
 	suite.Error(err)
 	suite.Contains(err.Error(), "database not initialized")
+}
+
+// The watching list names a last commenter by the comment's own byline.
+func (suite *CommentSubscriptionServiceIntegrationTestSuite) TestLastCommenterNames_ClosedAndPurged() {
+	closed := suite.createTestUser()
+	purged := suite.createTestUser()
+	first := suite.createTestComment(closed.ID, "show", 1)
+	second := suite.createTestComment(purged.ID, "show", 1)
+	testutil.SoftDeleteAccount(suite.T(), suite.db, closed.ID)
+	suite.Require().NoError(suite.db.Exec(`DELETE FROM users WHERE id = ?`, purged.ID).Error)
+
+	names := suite.service.loadLastCommenterNames([]watchingRow{
+		{LastCommentID: &first.ID}, {LastCommentID: &second.ID},
+	})
+	suite.Equal(map[uint]string{first.ID: "[deleted]", second.ID: "[deleted]"}, names)
 }

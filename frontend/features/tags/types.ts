@@ -215,10 +215,9 @@ export interface EntityTag {
   wilson_score: number
   user_vote?: number | null
   /**
-   * Attribution fields (PSY-479). Backend always populates these on
-   * /entities/{type}/{id}/tags responses:
-   * - `added_by_user_id` is the FK on `entity_tags`. Null only for
-   *   pre-attribution legacy rows that don't exist in the current schema.
+   * Attribution fields, present on every /entities/{type}/{id}/tags response:
+   * - `added_by_user_id` is who applied the tag. Null when that person closed
+   *   or deleted their account; the hover card names them "[deleted]".
    * - `added_by_username` is the resolved username (joined from `users`).
    *   Null when the user account has no username (older accounts that never
    *   set one). The hover card renders "Source: system seed" in that case.

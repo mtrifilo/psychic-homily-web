@@ -33,6 +33,15 @@ describe('PrivacyPolicyPage (app/privacy)', () => {
     ).toBeInTheDocument()
   })
 
+  it('says what a deleted account leaves behind, with a way to ask for more', () => {
+    render(<PrivacyPolicyPage />)
+    const link = screen.getByRole('link', { name: 'Email me' })
+    expect(link).toHaveAttribute('href', 'mailto:hello@psychichomily.com')
+    expect(link.closest('li')).toHaveTextContent(
+      'After this grace period, your account and personal data are permanently deleted. Comments you posted stay on the site, shown as from a deleted account, and edits and other contributions stay without your name. Email me if you want your comments removed too.'
+    )
+  })
+
   it('names the label page among the uses of the approximate location', () => {
     render(<PrivacyPolicyPage />)
     expect(screen.getByText('Approximate Location:').closest('li')).toHaveTextContent(

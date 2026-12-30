@@ -80,9 +80,10 @@ type PendingEditResponse struct {
 	// label, collection). nil for types without slugs and for entities
 	// where the slug column is empty. Used by the contributor-facing
 	// /submissions surface (PSY-600) to build functional entity links.
-	EntitySlug    *string `json:"entity_slug,omitempty"`
-	SubmittedBy   uint    `json:"submitted_by"`
-	SubmitterName string  `json:"submitter_name,omitempty"`
+	EntitySlug *string `json:"entity_slug,omitempty"`
+	// SubmittedBy is null when the submitter deleted their account.
+	SubmittedBy   *uint  `json:"submitted_by"`
+	SubmitterName string `json:"submitter_name,omitempty"`
 	// SubmitterUsername is the submitter's username when set — pointer so
 	// the JSON encodes null for accounts that never set a username. Frontend
 	// renders the byline as a link to /users/:username when non-nil; nil

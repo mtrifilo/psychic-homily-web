@@ -13,6 +13,7 @@ import (
 	apperrors "psychic-homily-backend/internal/errors"
 	authm "psychic-homily-backend/internal/models/auth"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/testutil"
 )
 
 // assertRetryAfter asserts that a 429-class error carries the expected
@@ -162,7 +163,7 @@ func TestAdminListPendingComments_Success(t *testing.T) {
 			EntityType: "artist",
 			EntityID:   10,
 			Kind:       "comment",
-			UserID:     5,
+			UserID:     testutil.Ptr[uint](5),
 			Body:       "Pending comment",
 			Visibility: "pending_review",
 			CreatedAt:  time.Now(),

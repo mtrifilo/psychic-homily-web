@@ -200,6 +200,23 @@ func (suite *ShowReportServiceIntegrationTestSuite) TestGetUserReportForShow_Fou
 	suite.Equal("sold_out", resp.ReportType)
 }
 
+func (suite *ShowReportServiceIntegrationTestSuite) TestGetUserReportForShow_WithholdsAClosedReviewersID() {
+	show := suite.createApprovedShow("Reviewed Then Closed")
+	user, admin := suite.createTestUser(), suite.createTestUser()
+	report := suite.createPendingReport(user.ID, show.ID, "cancelled")
+	_, err := suite.reportService.DismissReport(report.ID, admin.ID, nil)
+	suite.Require().NoError(err)
+
+	resp, err := suite.reportService.GetUserReportForShow(user.ID, show.ID)
+	suite.Require().NoError(err)
+	suite.Equal(&admin.ID, resp.ReviewedBy)
+
+	testutil.SoftDeleteAccount(suite.T(), suite.db, admin.ID)
+	resp, err = suite.reportService.GetUserReportForShow(user.ID, show.ID)
+	suite.Require().NoError(err)
+	suite.Nil(resp.ReviewedBy)
+}
+
 func (suite *ShowReportServiceIntegrationTestSuite) TestGetUserReportForShow_NotFound() {
 	show := suite.createApprovedShow("No Report Show")
 	user := suite.createTestUser()

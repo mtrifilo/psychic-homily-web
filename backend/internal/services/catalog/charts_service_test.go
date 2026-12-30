@@ -3657,7 +3657,7 @@ func (suite *ChartsServiceIntegrationTestSuite) applyArtistTag(tagID, artistID, 
 		TagID:         tagID,
 		EntityType:    catalogm.TagEntityArtist,
 		EntityID:      artistID,
-		AddedByUserID: userID,
+		AddedByUserID: &userID,
 	}).Error)
 }
 

@@ -13,6 +13,7 @@ import (
 	authm "psychic-homily-backend/internal/models/auth"
 	communitym "psychic-homily-backend/internal/models/community"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/testutil"
 )
 
 // ============================================================================
@@ -20,11 +21,11 @@ import (
 // ============================================================================
 
 func erAdminCtx() context.Context {
-	return testhelpers.CtxWithUser(&authm.User{ID: 1, IsAdmin: true})
+	return testhelpers.CtxWithUser(&authm.User{IsActive: true, ID: 1, IsAdmin: true})
 }
 
 func erUserCtx() context.Context {
-	return testhelpers.CtxWithUser(&authm.User{ID: 2, IsAdmin: false, UserTier: "contributor"})
+	return testhelpers.CtxWithUser(&authm.User{IsActive: true, ID: 2, IsAdmin: false, UserTier: "contributor"})
 }
 
 func artistPayload(t *testing.T, name string) json.RawMessage {
@@ -42,7 +43,7 @@ func pendingRequest(id uint, entityType string) *communitym.EntityRequest {
 		ID:            id,
 		EntityType:    entityType,
 		Payload:       &raw,
-		RequesterID:   2,
+		RequesterID:   testutil.Ptr[uint](2),
 		SourceContext: communitym.EntityRequestSourceManual,
 		DecisionState: communitym.EntityRequestStatePending,
 	}
@@ -629,8 +630,8 @@ func TestAdminListEntityRequests_Success(t *testing.T) {
 func TestAdminListEntityRequests_ResolvesRequesterAndPayload(t *testing.T) {
 	uname := "alice"
 	row := pendingRequest(3, "artist")
-	row.RequesterID = 42
-	row.Requester = authm.User{ID: 42, Username: &uname}
+	row.RequesterID = testutil.Ptr[uint](42)
+	row.Requester = authm.User{IsActive: true, ID: 42, Username: &uname}
 
 	h := NewEntityRequestHandler(
 		&testhelpers.MockEntityRequestService{
@@ -649,8 +650,8 @@ func TestAdminListEntityRequests_ResolvesRequesterAndPayload(t *testing.T) {
 		t.Fatalf("expected 1 request, got %d", len(resp.Body.Requests))
 	}
 	v := resp.Body.Requests[0]
-	if v.RequesterID != 42 {
-		t.Errorf("expected requester_id 42, got %d", v.RequesterID)
+	if v.RequesterID == nil || *v.RequesterID != 42 {
+		t.Errorf("expected requester_id 42, got %v", v.RequesterID)
 	}
 	if v.RequesterName != "alice" {
 		t.Errorf("expected requester_name alice, got %q", v.RequesterName)
@@ -980,12 +981,12 @@ func TestAdminDecide_ApproveShow_WithAssociations_CreatesShow(t *testing.T) {
 	}
 	decided := pendingRequest(40, "show")
 	decided.Payload = &payload
-	decided.RequesterID = 7
+	decided.RequesterID = testutil.Ptr[uint](7)
 	decided.DecisionState = communitym.EntityRequestStateApproved
 
 	pending := pendingRequest(40, "show")
 	pending.Payload = &payload
-	pending.RequesterID = 7
+	pending.RequesterID = testutil.Ptr[uint](7)
 
 	var got *contracts.CreateShowRequest
 	h := NewEntityRequestHandler(
@@ -1601,7 +1602,7 @@ func TestAdminDecide_ServiceError(t *testing.T) {
 // created_entity_id, owned by requester 7 (so attribution can be asserted).
 func approvedUnfulfilledRequest(id uint, entityType string) *communitym.EntityRequest {
 	r := approvedRequest(id, entityType)
-	r.RequesterID = 7
+	r.RequesterID = testutil.Ptr[uint](7)
 	r.CreatedEntityID = nil
 	return r
 }
