@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useRef, useState, type RefObject } from 'react'
+import { useCallback, useRef, useState, type PointerEvent, type RefObject } from 'react'
 import { UserPlus, UserCheck, UserMinus, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { BracketLink } from './BracketLink'
@@ -34,13 +34,13 @@ interface FollowButtonProps {
    */
   variant?: 'button' | 'bracket'
   /**
-   * Bracket-variant label for the NOT-following state, when the surrounding
-   * context does not already say what would be followed (the show page's
-   * venue module renders `[Follow venue]` so it cannot be read as following
-   * the show). The followed state stays `[Following]` — by then the toggle
-   * itself is the antecedent. Ignored by the button variant.
+   * What is followed, when the surrounding context does not already say it: the
+   * show page's venue module passes "venue" so `[Follow venue]` cannot be read
+   * as following the show. The followed state shows only "Following" (or
+   * "Unfollow" under the mouse), and its accessible name still carries the
+   * subject. `compact` ignores it.
    */
-  bracketLabel?: string
+  subject?: string
   className?: string
   disabled?: boolean
   /**
@@ -58,13 +58,14 @@ export function FollowButton({
   compact = false,
   followData,
   variant = 'button',
-  bracketLabel = 'Follow',
+  subject,
   className,
   disabled = false,
   noteAnchorRef,
 }: FollowButtonProps) {
   const { authStatus } = useAuthContext()
   const [isHovering, setIsHovering] = useState(false)
+  const followLabel = subject ? `Follow ${subject}` : 'Follow'
   const controlRef = useRef<HTMLButtonElement>(null)
   // Replaces the ref `replayOnHydrate` spreads, so it has to call it. The
   // bracket composes the two itself.
@@ -158,13 +159,14 @@ export function FollowButton({
     // while their batch query is disabled, so `statusLoading` is false there
     // and this is the only clause that covers that path.
     if (authStatus === 'pending' || (!followData && statusLoading)) {
-      return <BracketLink label={bracketLabel} disabled className={className} />
+      return <BracketLink label={followLabel} disabled className={className} />
     }
     return (
       <>
         <BracketLink
           ref={controlRef}
-          label={isFollowing ? 'Following' : bracketLabel}
+          label={isFollowing ? 'Following' : followLabel}
+          ariaLabel={isFollowing && subject ? `Following ${subject}` : undefined}
           active={isFollowing}
           onClick={handleClick}
           disabled={isDisabled}
@@ -175,8 +177,9 @@ export function FollowButton({
     )
   }
 
-  // Don't show loading spinner for pre-fetched data
-  if (!followData && statusLoading) {
+  // No spinner for pre-fetched data, nor for a signed-out viewer: their click
+  // goes to /auth and needs nothing from the response, which only adds a count.
+  if (!followData && statusLoading && authStatus !== 'anonymous') {
     if (compact) {
       return (
         <Button variant="ghost" size="sm" disabled className="h-7 px-2 gap-1">
@@ -185,15 +188,20 @@ export function FollowButton({
       )
     }
     return (
-      <Button variant="outline" size="sm" disabled className="gap-1.5">
+      <Button variant="outline" size="sm" disabled className={cn('gap-1.5', className)}>
         <Loader2 className="h-4 w-4 animate-spin" />
-        <span>Follow</span>
+        <span>{followLabel}</span>
       </Button>
     )
   }
 
   // Determine the display state
   const showUnfollow = isFollowing && isHovering
+  // A tap counts as an enter that nothing ends, so a phone would answer a new
+  // follow with "Unfollow".
+  const handlePointerEnter = (event: PointerEvent) => {
+    if (event.pointerType !== 'touch') setIsHovering(true)
+  }
 
   if (compact) {
     return (
@@ -204,8 +212,8 @@ export function FollowButton({
           variant={isFollowing ? 'secondary' : 'ghost'}
           size="sm"
           onClick={handleClick}
-          onMouseEnter={() => setIsHovering(true)}
-          onMouseLeave={() => setIsHovering(false)}
+          onPointerEnter={handlePointerEnter}
+          onPointerLeave={() => setIsHovering(false)}
           disabled={isDisabled}
           className={cn(
             'h-7 px-2 gap-1 text-xs',
@@ -243,8 +251,8 @@ export function FollowButton({
         }
         size="sm"
         onClick={handleClick}
-        onMouseEnter={() => setIsHovering(true)}
-        onMouseLeave={() => setIsHovering(false)}
+        onPointerEnter={handlePointerEnter}
+        onPointerLeave={() => setIsHovering(false)}
         disabled={isDisabled}
         className={cn('gap-1.5', className)}
       >
@@ -258,7 +266,13 @@ export function FollowButton({
           <UserPlus className="h-4 w-4" />
         )}
         <span>
-          {showUnfollow ? 'Unfollow' : isFollowing ? 'Following' : 'Follow'}
+          {showUnfollow ? 'Unfollow' : isFollowing ? 'Following' : followLabel}
+          {isFollowing && subject && (
+            <>
+              {' '}
+              <span className="sr-only">{subject}</span>
+            </>
+          )}
         </span>
         {followerCount > 0 && (
           <span className={cn('text-muted-foreground', tabularNumsIfDigitsOnly(followerCount))}>
