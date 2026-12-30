@@ -4,9 +4,9 @@ import { Fragment, useState } from 'react'
 import Link from 'next/link'
 import { Loader2 } from 'lucide-react'
 import { BracketLink, DenseTable, SectionHeader, formatCount } from '@/components/shared'
+import { BRACKET_TAP_TARGET_CLASS } from '@/components/shared/showAllLink'
 import { cn } from '@/lib/utils'
 import { useStationEpisodes } from '../hooks/useStationEpisodes'
-import { BRACKET_TAP_TARGET_CLASS } from '../lib/phoneTapTarget'
 import { AirDateCellContent, airDateCellText } from './AirDateCell'
 import {
   PlayedCell,

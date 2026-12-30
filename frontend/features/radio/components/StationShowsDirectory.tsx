@@ -6,12 +6,12 @@ import Link from 'next/link'
 import { Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { BracketLink, DenseTable, SectionHeader, formatCount } from '@/components/shared'
+import { BRACKET_TAP_TARGET_CLASS } from '@/components/shared/showAllLink'
 import {
   STACKED_OFF_LINE,
-  stackedFlowTableLayout,
+  stackedLayout,
 } from '@/components/shared/stackedTable'
 import { useRadioShows } from '../hooks/useRadioShows'
-import { BRACKET_TAP_TARGET_CLASS } from '../lib/phoneTapTarget'
 import { airDateCellText } from './AirDateCell'
 import type { RadioShowListItem } from '../types'
 
@@ -20,7 +20,15 @@ const COLLAPSED_ROW_COUNT = 10
 /** Rows each "Show next" adds. */
 const ROWS_PER_STEP = 50
 
-const LAYOUT = stackedFlowTableLayout()
+/**
+ * A stacked row is a block, not a grid, so that host and schedule flow as one
+ * wrapping line of text. The date and the count are positioned against its
+ * right edge: the right padding is their column, and the minimum height is
+ * what their two lines need.
+ */
+const LAYOUT = stackedLayout(
+  'max-sm:relative max-sm:block max-sm:min-h-[52px] max-sm:pr-22 max-sm:leading-5 max-sm:wrap-anywhere'
+)
 
 /** The directory's one definition of "active" (count, dimming): the
  * janitor-maintained lifecycle signal — dormant and retired shows are the
@@ -197,9 +205,6 @@ function ShowRow({
       {...LAYOUT.row}
       className={cn(
         LAYOUT.row.className,
-        // The right padding is the column of the two positioned cells; the
-        // minimum height is what those two lines need.
-        'max-sm:min-h-[52px] max-sm:pr-22 max-sm:leading-5 max-sm:wrap-anywhere',
         !isLifecycleActive(show) && 'opacity-60'
       )}
     >

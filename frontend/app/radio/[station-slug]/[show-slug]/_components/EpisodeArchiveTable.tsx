@@ -34,12 +34,9 @@ interface EpisodeArchiveTableProps {
  * separate episodes sub-page. Episode previews come from the PSY-1048
  * artist_preview extension on the episodes list — no per-row detail fetch.
  *
- * ONE element tree across the breakpoint, reflowed by CSS rather than swapped,
- * so no row's text is in the document twice. From `sm` up it is the
- * five-column table. Below `sm` the header row is visually hidden (it stays
- * for assistive tech) and each row is a three-line grid: date with tracks and
- * archive, then the title, then the played artists at full width, wrapping.
- * A line with nothing to say (no title, no played artists) is dropped there.
+ * Below `sm` the rows stack on `STACKED_PLAYLIST_LAYOUT`, with the archive
+ * status at the end of the first line. A line with nothing to say (no title, no
+ * played artists) is dropped there.
  */
 export function EpisodeArchiveTable({
   episodes,

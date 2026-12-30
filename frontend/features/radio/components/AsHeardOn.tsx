@@ -5,13 +5,16 @@ import Link from 'next/link'
 import { ChevronDown, Loader2, Radio } from 'lucide-react'
 import { focusListRow } from '@/components/shared/focusListRow'
 import { SectionHeader } from '@/components/shared/SectionHeader'
-import { PHONE_TAP_TARGET_CLASS, SHOW_ALL_LINK_CLASS } from '@/components/shared/showAllLink'
+import {
+  BRACKET_TAP_TARGET_CLASS,
+  PHONE_TAP_TARGET_CLASS,
+  SHOW_ALL_LINK_CLASS,
+} from '@/components/shared/showAllLink'
 import { ShowNextPage } from '@/components/shared/ShowNextPage'
 import { nextPageCount, pluralize, uniqueBy } from '@/lib/pagedList'
 import { cn } from '@/lib/utils'
 import { useAsHeardOnExpanded, useAsHeardOnSummary } from '../hooks/useAsHeardOn'
 import { toEpisodeDate } from '../lib/episodeDate'
-import { BRACKET_TAP_TARGET_CLASS } from '../lib/phoneTapTarget'
 import { episodePlayHref } from '../lib/playAnchor'
 import { formatShortAirDate } from '../lib/stationOverview'
 import type { RadioAsHeardOn, RadioPlayedEntityType } from '../types'

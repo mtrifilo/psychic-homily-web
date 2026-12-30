@@ -1,11 +1,6 @@
 import type { ReactNode } from 'react'
-import {
-  STACKED_OFF_LINE,
-  stackedTableLayout,
-} from '@/components/shared/stackedTable'
+import { STACKED_OFF_LINE, stackedLayout } from '@/components/shared/stackedTable'
 import { cn } from '@/lib/utils'
-
-const LAYOUT = stackedTableLayout('max-sm:grid-cols-[minmax(0,1fr)_auto_auto]')
 
 /**
  * The layout of a playlist table (`DenseTable`): a table from `sm` up; below,
@@ -13,13 +8,9 @@ const LAYOUT = stackedTableLayout('max-sm:grid-cols-[minmax(0,1fr)_auto_auto]')
  * the played artists at full width. The stacked text starts at the section
  * heading's left edge.
  */
-export const STACKED_PLAYLIST_LAYOUT = {
-  ...LAYOUT,
-  row: {
-    ...LAYOUT.row,
-    className: cn(LAYOUT.row.className, 'max-sm:gap-x-0 max-sm:px-0'),
-  },
-}
+export const STACKED_PLAYLIST_LAYOUT = stackedLayout(
+  'max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto_auto] max-sm:items-baseline max-sm:gap-y-1'
+)
 
 /** Places the date cell at the start of the stacked row's first line. */
 export const STACKED_DATE_CELL_CLASS = 'max-sm:col-start-1 max-sm:row-start-1'
@@ -42,7 +33,7 @@ export function PlayedCell({
 }) {
   return (
     <td
-      {...LAYOUT.cell}
+      {...STACKED_PLAYLIST_LAYOUT.cell}
       className={cn(
         STACKED_LINE_CELL_CLASS,
         isEmpty && STACKED_OFF_LINE,
@@ -66,7 +57,7 @@ export function PlayedCell({
 export function TracksCell({ count }: { count: number }) {
   return (
     <td
-      {...LAYOUT.cell}
+      {...STACKED_PLAYLIST_LAYOUT.cell}
       className="whitespace-nowrap text-right tabular-nums text-muted-foreground max-sm:col-start-2 max-sm:row-start-1 max-sm:font-data max-sm:text-xs"
     >
       {count}
