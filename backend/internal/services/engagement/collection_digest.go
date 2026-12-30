@@ -384,12 +384,19 @@ func (s *CollectionDigestService) queryCandidates(now time.Time) ([]digestCandid
 	// answers not found, so the link would be dead. Its subscription cursor is
 	// not advanced, so its items go out once the creator is reopened.
 	//
+	// An item whose show the public may not see now is left out, as the
+	// collection's page leaves it out, whatever the show's status was when it was
+	// added. A collection with nothing else new is not mailed and keeps its
+	// cursor.
+	//
 	// A closed ADDER matches no added_by row, so the item goes out under the
 	// label digestDisplayName gives a missing adder and no closed account is
 	// named. An item whose adder's account was deleted has no added_by_user_id
 	// and goes out the same way. It cannot be the subscriber's own: deleting an
 	// account deletes its subscriptions.
 	servedToSubscriber := shared.ServedCollectionRecipientPredicateSQL("c", "cs.user_id")
+	itemVisible, itemVisibleArgs := shared.VisibleCollectionItemSQL("ci")
+	args := append([]interface{}{now}, itemVisibleArgs...)
 	err := s.db.Raw(`
 		SELECT
 			cs.user_id,
@@ -420,8 +427,9 @@ func (s *CollectionDigestService) queryCandidates(now time.Time) ([]digestCandid
 		WHERE `+authm.LiveAccountSQL("u")+`
 			AND COALESCE(up.notify_on_collection_digest, FALSE) = TRUE
 			AND `+servedToSubscriber+`
+			AND `+itemVisible+`
 		ORDER BY cs.user_id ASC, c.id ASC, ci.created_at ASC
-	`, now).Scan(&rows).Error
+	`, args...).Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("digest candidate query: %w", err)
 	}

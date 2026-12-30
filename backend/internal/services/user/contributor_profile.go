@@ -513,11 +513,17 @@ func (s *ContributorProfileService) GetContributionStats(userID uint, viewer con
 	// GET /auth/collections lists. A whole number differenced against a filtered
 	// one is a count of private collections published as arithmetic, which is the
 	// disclosure the timeline's gate exists to prevent.
+	//
+	// An added item whose show viewer may not see is left out of both the count
+	// and the timeline.
 	collectionsServed, collectionsServedArgs := shared.ServedCollectionPredicateSQL("collections", viewer)
+	itemsVisible, itemsVisibleArgs := shared.VisibleShowCommentEntitySQL(
+		"collection_items.entity_type", "collection_items.entity_id", viewer)
 	s.db.Model(&communitym.CollectionItem{}).
 		Joins("JOIN collections ON collections.id = collection_items.collection_id").
 		Where("collection_items.added_by_user_id = ?", userID).
 		Where(collectionsServed, collectionsServedArgs...).
+		Where(itemsVisible, itemsVisibleArgs...).
 		Count(&stats.CollectionItemsAdded)
 	s.db.Model(&communitym.CollectionSubscriber{}).
 		Joins("JOIN collections ON collections.id = collection_subscribers.collection_id").
@@ -1093,6 +1099,10 @@ var contributionAdminHistoryOnlyActions = []string{
 // against the other's table, and an action with NO disposition answers FALSE
 // rather than falling into whichever branch is written last.
 //
+// An item row is also decided against the item's show, while the item exists:
+// the row carries no show id, but the collection's page leaves the item out, so
+// the row alone would report it.
+//
 // Parentheses written out rather than left to the driver: the binding this pins
 // is `IF a request THEN visible ELSE (not a show OR visible) AND (not a
 // collection OR visible)`, never a form where a trailing AND binds inside one of
@@ -1122,6 +1132,7 @@ func contributionVisibilitySQL(alias string, viewer contracts.ShowViewer) (strin
 		contributionEntityRequestMetadataID + "', ''), '0'), " + entityIDExpr + "::text)"
 
 	visibleShows, visibleShowsArgs := shared.VisibleShowExistsSQL(entityIDExpr, viewer)
+	itemNotHidden, itemNotHiddenArgs := shared.CollectionItemNotHiddenSQL(entityIDExpr, viewer)
 	servedItemParents, servedItemParentArgs := shared.ServedCollectionItemExistsSQL(entityIDExpr, viewer)
 	servedByParentID, servedByParentIDArgs := shared.ServedCollectionTextIDExistsSQL(parentIDExpr, viewer)
 	servedByLegacySlug, servedByLegacySlugArgs := shared.ServedCollectionSlugExistsSQL(legacySlugExpr, viewer)
@@ -1139,8 +1150,8 @@ func contributionVisibilitySQL(alias string, viewer contracts.ShowViewer) (strin
 		"(%s.action NOT IN ? AND CASE WHEN %s.action IN ? THEN %s ELSE ("+
 			"(%s.entity_type NOT IN ? OR %s)"+
 			" AND (%s.entity_type <> ?"+
-			" OR (CASE WHEN %s.action IN ? THEN (%s OR %s"+
-			" OR (%s AND %s))"+
+			" OR (CASE WHEN %s.action IN ? THEN (%s AND (%s OR %s"+
+			" OR (%s AND %s)))"+
 			" WHEN %s.action IN ? THEN %s"+
 			" ELSE FALSE END))"+
 			") END)",
@@ -1148,7 +1159,7 @@ func contributionVisibilitySQL(alias string, viewer contracts.ShowViewer) (strin
 		alias, visibleRequests,
 		alias, visibleShows,
 		alias,
-		alias, servedItemParents, servedByParentID,
+		alias, itemNotHidden, servedItemParents, servedByParentID,
 		parentIDAbsent, servedByLegacySlug,
 		alias, servedCollections)
 
@@ -1160,6 +1171,7 @@ func contributionVisibilitySQL(alias string, viewer contracts.ShowViewer) (strin
 	args = append(args, visibleShowsArgs...)
 	args = append(args, contributionCollectionEntityType)
 	args = append(args, contributionCollectionActionsOfKind(collectionIDIsItem))
+	args = append(args, itemNotHiddenArgs...)
 	args = append(args, servedItemParentArgs...)
 	args = append(args, servedByParentIDArgs...)
 	args = append(args, servedByLegacySlugArgs...)

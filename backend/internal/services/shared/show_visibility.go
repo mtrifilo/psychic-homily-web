@@ -285,6 +285,31 @@ func VisibleCollectionItemSQL(alias string) (string, []interface{}) {
 	return VisibleShowCommentEntitySQL(alias+".entity_type", alias+".entity_id", contracts.ShowViewer{})
 }
 
+// visibleCollectionItemByIDAlias is the alias CollectionItemNotHiddenSQL binds
+// collection_items to, distinct from an enclosing query's for the reason
+// visibleShowsAlias gives.
+const visibleCollectionItemByIDAlias = "gated_collection_item"
+
+// CollectionItemNotHiddenSQL returns a condition, false when itemIDExpr names a
+// live collection item whose show viewer may not see, plus its bind arguments.
+//
+// For a query holding a collection_items id, such as an audit row. It is not a
+// gate on its own: an item that no longer exists passes, because there is
+// nothing left to decide it by.
+//
+// itemIDExpr is SQL the CALLER controls and must be a literal in the calling
+// code.
+func CollectionItemNotHiddenSQL(itemIDExpr string, viewer contracts.ShowViewer) (string, []interface{}) {
+	if viewer.IsAdmin {
+		return "TRUE", nil
+	}
+	visible, args := VisibleShowCommentEntitySQL(
+		visibleCollectionItemByIDAlias+".entity_type", visibleCollectionItemByIDAlias+".entity_id", viewer)
+	return "NOT EXISTS (SELECT 1 FROM collection_items " + visibleCollectionItemByIDAlias +
+		" WHERE " + visibleCollectionItemByIDAlias + ".id = " + itemIDExpr +
+		" AND NOT " + visible + ")", args
+}
+
 // VisibleShowRecipientsSQL returns a condition, true for the rows whose
 // recipientIDExpr names a user who may see show showID, plus its bind arguments.
 //

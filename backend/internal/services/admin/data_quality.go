@@ -10,6 +10,7 @@ import (
 	"psychic-homily-backend/db"
 	apperrors "psychic-homily-backend/internal/errors"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/shared"
 )
 
 // DataQualityService handles data quality analysis for the admin dashboard.
@@ -465,12 +466,12 @@ func (s *DataQualityService) getFollowedArtistsMissingLinks(viewerID uint, limit
 		ShowCount int
 	}
 	var rows []row
-	// show_count mirrors getArtistsMissingLinks (all linked show_artists rows)
+	// show_count mirrors getArtistsMissingLinks (the artist's approved shows)
 	// so the item shape is consistent across artist gap categories. The md5
 	// rotation is tiebroken by a.id so pagination is duplicate-free within a
 	// day even in the (astronomically unlikely) event of a digest collision.
 	err = s.db.Raw(`
-		SELECT a.id, a.name, a.slug, COUNT(sa.show_id) as show_count
+		SELECT a.id, a.name, a.slug, COUNT(s.id) as show_count
 		FROM artists a
 		LEFT JOIN show_artists sa ON sa.artist_id = a.id
 		LEFT JOIN shows s ON s.id = sa.show_id AND s.status = 'approved'
@@ -561,6 +562,14 @@ func (s *DataQualityService) getChartingArtistsMissingLinks(viewerID *uint, limi
 }
 
 // --- Count helpers ---
+//
+// Every show count here and in the item lists counts the shows the public may
+// see: the contribute page serves both without a sign-in.
+
+// artistPublicShowCountSQL counts the public shows of the artists row aliased a.
+var artistPublicShowCountSQL = `(SELECT COUNT(*) FROM show_artists sa
+			  JOIN shows s ON s.id = sa.show_id AND ` + shared.PublicShowPredicateSQL("s") + `
+			  WHERE sa.artist_id = a.id)`
 
 func (s *DataQualityService) getCategoryCount(category string) (int, error) {
 	var count int64
@@ -584,7 +593,7 @@ func (s *DataQualityService) getCategoryCount(category string) (int, error) {
 	case "artists_no_aliases":
 		err = s.db.Raw(`
 			SELECT COUNT(*) FROM artists a
-			WHERE (SELECT COUNT(*) FROM show_artists WHERE artist_id = a.id) >= 5
+			WHERE ` + artistPublicShowCountSQL + ` >= 5
 			  AND (SELECT COUNT(*) FROM artist_aliases WHERE artist_id = a.id) = 0
 		`).Scan(&count).Error
 
@@ -673,7 +682,7 @@ func (s *DataQualityService) getArtistsMissingLinks(limit, offset int) ([]*contr
 	}
 	var rows []row
 	err = s.db.Raw(`
-		SELECT a.id, a.name, a.slug, COUNT(sa.show_id) as show_count
+		SELECT a.id, a.name, a.slug, COUNT(s.id) as show_count
 		FROM artists a
 		LEFT JOIN show_artists sa ON sa.artist_id = a.id
 		LEFT JOIN shows s ON s.id = sa.show_id AND s.status = 'approved'
@@ -724,7 +733,7 @@ func (s *DataQualityService) getArtistsMissingLocation(limit, offset int) ([]*co
 	}
 	var rows []row
 	err = s.db.Raw(`
-		SELECT a.id, a.name, a.slug, COUNT(sa.show_id) as show_count
+		SELECT a.id, a.name, a.slug, COUNT(s.id) as show_count
 		FROM artists a
 		LEFT JOIN show_artists sa ON sa.artist_id = a.id
 		LEFT JOIN shows s ON s.id = sa.show_id AND s.status = 'approved'
@@ -759,7 +768,7 @@ func (s *DataQualityService) getArtistsNoAliases(limit, offset int) ([]*contract
 	var total int64
 	err := s.db.Raw(`
 		SELECT COUNT(*) FROM artists a
-		WHERE (SELECT COUNT(*) FROM show_artists WHERE artist_id = a.id) >= 5
+		WHERE ` + artistPublicShowCountSQL + ` >= 5
 		  AND (SELECT COUNT(*) FROM artist_aliases WHERE artist_id = a.id) = 0
 	`).Scan(&total).Error
 	if err != nil {
@@ -774,12 +783,13 @@ func (s *DataQualityService) getArtistsNoAliases(limit, offset int) ([]*contract
 	}
 	var rows []row
 	err = s.db.Raw(`
-		SELECT a.id, a.name, a.slug, COUNT(sa.show_id) as show_count
+		SELECT a.id, a.name, a.slug, COUNT(s.id) as show_count
 		FROM artists a
-		LEFT JOIN show_artists sa ON sa.artist_id = a.id
+		JOIN show_artists sa ON sa.artist_id = a.id
+		JOIN shows s ON s.id = sa.show_id AND `+shared.PublicShowPredicateSQL("s")+`
 		WHERE (SELECT COUNT(*) FROM artist_aliases WHERE artist_id = a.id) = 0
 		GROUP BY a.id
-		HAVING COUNT(sa.show_id) >= 5
+		HAVING COUNT(s.id) >= 5
 		ORDER BY show_count DESC, a.name ASC
 		LIMIT ? OFFSET ?
 	`, limit, offset).Scan(&rows).Error
@@ -825,7 +835,7 @@ func (s *DataQualityService) getVenuesMissingSocial(limit, offset int) ([]*contr
 	}
 	var rows []row
 	err = s.db.Raw(`
-		SELECT v.id, v.name, v.slug, COUNT(sv.show_id) as show_count
+		SELECT v.id, v.name, v.slug, COUNT(s.id) as show_count
 		FROM venues v
 		LEFT JOIN show_venues sv ON sv.venue_id = v.id
 		LEFT JOIN shows s ON s.id = sv.show_id AND s.status = 'approved'

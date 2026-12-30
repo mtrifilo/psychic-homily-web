@@ -2406,6 +2406,62 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionS
 	suite.EqualValues(2, ownStats.CollectionSubscriptions)
 }
 
+// An added item whose show the viewer may not see is in neither the count nor
+// the timeline nor the heatmap, so none of the three reports it by comparison
+// with the others or with the collection's page. Whoever may see the show keeps
+// all three.
+func (suite *ContributorProfileServiceIntegrationTestSuite) TestCollectionItems_HiddenShowsFollowTheViewer() {
+	actor := suite.createTestUser("hiddenitemactor")
+	submitter := suite.createTestUser("hiddenitemsubmitter")
+	stranger := suite.createTestUser("hiddenitemstranger")
+	coll := suite.createCollectionForHistory(actor.ID, "Hidden Items", "hidden-items-history", true)
+
+	addShow := func(status catalogm.ShowStatus) {
+		show := &catalogm.Show{
+			Title: "Item Bill", EventDate: time.Now().UTC(), Status: status, SubmittedBy: &submitter.ID,
+		}
+		suite.Require().NoError(suite.db.Create(show).Error)
+		item := &communitym.CollectionItem{
+			CollectionID: coll.ID, EntityType: communitym.CollectionEntityShow, EntityID: show.ID, AddedByUserID: &actor.ID,
+		}
+		suite.Require().NoError(suite.db.Create(item).Error)
+		suite.auditLog.LogAction(actor.ID, "add_collection_item", "collection", item.ID,
+			map[string]interface{}{"slug": coll.Slug, "collection_id": coll.ID})
+	}
+	addShow(catalogm.ShowStatusApproved)
+	addShow(catalogm.ShowStatusPending)
+	addShow(catalogm.ShowStatusPrivate)
+	addShow(catalogm.ShowStatusRejected)
+
+	for name, tc := range map[string]struct {
+		viewer contracts.ShowViewer
+		want   int
+	}{
+		"anonymous": {contracts.ShowViewer{}, 1},
+		"stranger":  {contracts.ShowViewer{UserID: stranger.ID}, 1},
+		"actor":     {contracts.ShowViewer{UserID: actor.ID}, 1},
+		"submitter": {contracts.ShowViewer{UserID: submitter.ID}, 4},
+		"admin":     {contracts.ShowViewer{UserID: stranger.ID, IsAdmin: true}, 4},
+	} {
+		stats, err := suite.profileService.GetContributionStats(actor.ID, tc.viewer)
+		suite.Require().NoError(err, name)
+		suite.EqualValues(tc.want, stats.CollectionItemsAdded, name)
+
+		entries, total, err := suite.profileService.GetContributionHistory(actor.ID, 50, 0, "", tc.viewer)
+		suite.Require().NoError(err, name)
+		suite.Len(entries, tc.want, name)
+		suite.EqualValues(tc.want, total, name)
+
+		heatmap, err := suite.profileService.GetActivityHeatmap(actor.ID, tc.viewer)
+		suite.Require().NoError(err, name)
+		active := 0
+		for _, day := range heatmap.Days {
+			active += int(day.Count)
+		}
+		suite.Equal(tc.want, active, name)
+	}
+}
+
 // A RENAMED PARENT DOES NOT CHANGE THE ANSWER, and a collection that takes the
 // freed slug does not inherit the old one's rows.
 //
