@@ -13,7 +13,7 @@
  * Venues are keyed by id, listings by the key the report prints, artists by
  * the name the feed gives.
  */
-import { isId, object, onlyKeys, parseJSON } from "./json";
+import { isId, object, onlyKeys, venueEntries } from "./json";
 import { nameKey } from "./names";
 
 export interface ListingDecision {
@@ -72,10 +72,8 @@ function listingDecision(value: unknown, where: string): ListingDecision {
 
 /** Parse a decisions file into each venue's decisions, by venue id. Throws on anything it does not know. */
 export function parseDecisions(text: string): Map<number, VenueDecisions> {
-  const parsed = parseJSON(text, "decisions");
   const venues = new Map<number, VenueDecisions>();
-  for (const [id, value] of Object.entries(object(parsed, "the decisions file"))) {
-    if (!/^[1-9]\d*$/.test(id)) throw new Error(`the decisions file: "${id}" is not a venue id`);
+  for (const [id, value] of venueEntries(text, "decisions")) {
     const venue = object(value, `venue ${id}`);
     onlyKeys(venue, ["listings", "artists", "ignore_times"], `venue ${id}`);
     const decisions = noDecisions();
@@ -88,7 +86,7 @@ export function parseDecisions(text: string): Map<number, VenueDecisions> {
     }
     if (venue.ignore_times !== undefined && typeof venue.ignore_times !== "boolean") throw new Error(`venue ${id}: ignore_times must be true or false`);
     decisions.ignoreTimes = venue.ignore_times === true;
-    venues.set(Number(id), decisions);
+    venues.set(id, decisions);
   }
   return venues;
 }

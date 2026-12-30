@@ -18,7 +18,7 @@ import { cleanText, httpUrl, twelveHourClock } from "../feeds/fields";
 import type { FeedAct, FeedEvent } from "../feeds/types";
 import { MAX_SHOW_PRICE, MIN_SHOW_PRICE } from "../schemas";
 import { parseClockTime, readEventDate } from "../showTimes";
-import { object, onlyKeys, parseJSON } from "./json";
+import { object, onlyKeys, venueEntries } from "./json";
 
 /** One venue's events, checked. */
 export interface PreparedList {
@@ -122,12 +122,7 @@ function event(value: unknown, where: string): FeedEvent {
 
 /** Parse a listings file into each venue's entry, by venue id. preparedList checks an entry, so a bad one stops its own venue only. */
 export function parseListings(contents: string): Map<number, unknown> {
-  const venues = new Map<number, unknown>();
-  for (const [id, value] of Object.entries(object(parseJSON(contents, "listings"), "the listings file"))) {
-    if (!/^[1-9]\d*$/.test(id)) throw new Error(`the listings file: "${id}" is not a venue id`);
-    venues.set(Number(id), value);
-  }
-  return venues;
+  return venueEntries(contents, "listings");
 }
 
 /** A site's host. A site answers with and without "www.", so the two are one host. */

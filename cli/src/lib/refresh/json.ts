@@ -28,3 +28,13 @@ export function parseJSON(text: string, what: string): unknown {
     throw new Error(`the ${what} file is not JSON: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
+
+/** The entries of a JSON file that is keyed by venue id, unchecked. Throws when the file is anything else. */
+export function venueEntries(text: string, what: string): Map<number, unknown> {
+  const venues = new Map<number, unknown>();
+  for (const [id, value] of Object.entries(object(parseJSON(text, what), `the ${what} file`))) {
+    if (!/^[1-9]\d*$/.test(id)) throw new Error(`the ${what} file: "${id}" is not a venue id`);
+    venues.set(Number(id), value);
+  }
+  return venues;
+}

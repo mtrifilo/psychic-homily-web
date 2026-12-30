@@ -68,7 +68,8 @@ export function parseRecipe(config: Record<string, unknown> | null): Recipe {
     throw new FeedError("the recipe's fetch[0].method is not GET");
   }
   const recipe: Recipe = { url: first.url.trim() };
-  if (config.room_name !== undefined) recipe.roomNames = parseRoomNames(config.room_name);
+  const roomNames = recipeRoomNames(config);
+  if (roomNames !== undefined) recipe.roomNames = roomNames;
   if (config.date_format !== undefined) {
     if (typeof config.date_format !== "string" || config.date_format.trim() === "") {
       throw new FeedError("the recipe's date_format is not a non-empty string");
@@ -79,11 +80,14 @@ export function parseRecipe(config: Record<string, unknown> | null): Recipe {
 }
 
 /**
- * room_name is one non-empty name or a non-empty list of them; every name
- * counts as this venue. Two names that match the same room (roomKey) are
- * refused, so each listed name stands for a distinct room.
+ * A recipe's room_name, or undefined when it has none. It is one non-empty
+ * name or a non-empty list of them; every name counts as this venue. Two
+ * names that match the same room (roomKey) are refused, so each listed name
+ * stands for a distinct room.
  */
-export function parseRoomNames(value: unknown): string[] {
+export function recipeRoomNames(config: Record<string, unknown> | null): string[] | undefined {
+  const value = config?.room_name;
+  if (value === undefined) return undefined;
   const names = Array.isArray(value) ? value : [value];
   if (names.length === 0 || !names.every((n) => typeof n === "string" && n.trim() !== "")) {
     throw new FeedError("the recipe's room_name is not a non-empty string or a non-empty list of them");

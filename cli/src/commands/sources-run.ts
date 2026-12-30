@@ -23,7 +23,7 @@ import { findVenue } from "../lib/venueMatch";
 import { printable, printableJSON } from "../lib/radio";
 import { dayInZone } from "../lib/showTimes";
 import { resolveVenueTimezone } from "../lib/timezone";
-import { adapterFor, parseRecipe, parseRoomNames, readFeed, scriptedKinds, FeedError, type ContextFeedAdapter, type FeedEvent, type FeedFetcher, type FeedRun } from "../lib/feeds";
+import { adapterFor, parseRecipe, readFeed, recipeRoomNames, scriptedKinds, FeedError, type ContextFeedAdapter, type FeedEvent, type FeedFetcher, type FeedRun } from "../lib/feeds";
 import { contentHash } from "../lib/feeds/contentHash";
 import { compareEvents, eventEntries, hasChanges, MAX_STORED_EVENTS, type EventChanges } from "../lib/feeds/eventList";
 import { createFeedFetcher, shareFeedFetches } from "../lib/feeds/fetchFeed";
@@ -315,9 +315,8 @@ function preparedEvents(source: SourceConfigInfo, events: FeedEvent[]): EventOri
   return {
     label: "prepared list",
     open() {
-      const rooms = source.fetch_config?.room_name;
       return {
-        roomNames: rooms === undefined ? undefined : parseRoomNames(rooms),
+        roomNames: recipeRoomNames(source.fetch_config),
         read: async () => ({ events, measured: `${events.length} events in the prepared list` }),
       };
     },
