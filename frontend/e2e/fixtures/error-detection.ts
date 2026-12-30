@@ -75,7 +75,7 @@ const IGNORED_PATTERNS = [
   // its own path or query still reports.
   /(?:^|[\s('"])https:\/\/va\.vercel-scripts\.com\/v1\/(?:speed-insights\/)?script\.debug\.js(?=$|[\s)'"?#])/,
   // Only stack lines may follow, and one must name a file of the dev server's
-  // own build: added text, or the same text from a production build, reports.
+  // own build: added lines, or the same text from a production build, reports.
   new RegExp(
     `^Error: Route "/[^"\\n]*": ${escapeRegExp(DEV_UNCACHED_DATA_WARNING)}` +
       `(?=[^]*/\\.next/dev/server/)(?:\\n    at [^\\n]*)+$`
