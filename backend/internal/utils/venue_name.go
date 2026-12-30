@@ -49,7 +49,8 @@ var venueNamePunctuation = regexp.MustCompile(`[^\p{L}\p{N}\s]+`)
 var venueNameWhitespace = regexp.MustCompile(`\s+`)
 
 // NormalizeVenueName reduces a venue name to a comparison key that survives the
-// spelling variance venue calendars actually contain.
+// spelling variance venue calendars actually contain. It knows nothing of the
+// place: whether two venues are one room is decided by IdentifyVenue.
 //
 // This exists because `venues` is already uniquely indexed on
 // (lower(name), lower(city)) — and that constraint did NOT stop

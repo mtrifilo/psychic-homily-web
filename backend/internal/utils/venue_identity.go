@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 
 	"golang.org/x/text/language"
@@ -119,28 +120,38 @@ var countryAliases = map[string]string{
 	"swaziland": "sz", "eswatini": "sz", "china mainland": "cn",
 }
 
-// countryCodes finds a country's code by its code, name or alias, and
-// stateRegions the states a code or name can mean ("wa" is Washington and
-// Western Australia).
-var countryCodes, stateRegions = func() (map[string]string, map[string][]venueRegion) {
-	countries, states := map[string]string{}, map[string][]venueRegion{}
+// regionTables finds a region by its code, name or alias.
+type regionTables struct {
+	countries map[string]string
+	// states has every state a text can mean ("wa" is Washington and Western
+	// Australia).
+	states map[string][]venueRegion
+	// spellings has the other ways to write a region, for the end of a name.
+	spellings map[string][][]string
+}
+
+var regionLookup = sync.OnceValue(func() regionTables {
+	t := regionTables{map[string]string{}, map[string][]venueRegion{}, map[string][][]string{}}
 	names := display.English.Regions()
-	// A withdrawn code (FX, DD) has the name of the country that replaced it, so it is left out.
 	for a := 'A'; a <= 'Z'; a++ {
 		for b := 'A'; b <= 'Z'; b++ {
+			// A withdrawn code (FX, DD) has the name of the country that replaced
+			// it, so it is left out.
 			region, err := language.ParseRegion(string(a) + string(b))
 			if err != nil || !region.IsCountry() || region.Canonicalize().String() != string(a)+string(b) {
 				continue
 			}
-			code := strings.ToLower(region.String())
-			countries[code] = code
-			if name := regionName(names.Name(region)); name != "" {
-				countries[name] = code
+			code, name := strings.ToLower(region.String()), regionName(names.Name(region))
+			t.countries[code] = code
+			if name != "" {
+				t.countries[name] = code
+				t.spellings[code] = append(t.spellings[code], strings.Fields(name))
 			}
 		}
 	}
 	for alias, code := range countryAliases {
-		countries[alias] = code
+		t.countries[alias] = code
+		t.spellings[alias] = append(t.spellings[alias], t.spellings[code]...)
 	}
 	for country, byCode := range regionStates {
 		for code, name := range byCode {
@@ -148,12 +159,14 @@ var countryCodes, stateRegions = func() (map[string]string, map[string][]venueRe
 			if country == "gb" {
 				region.state = ""
 			}
-			states[code] = append(states[code], region)
-			states[name] = append(states[name], region)
+			for _, text := range []string{code, name} {
+				t.states[text] = append(t.states[text], region)
+				t.spellings[text] = append(t.spellings[text], []string{code}, strings.Fields(name))
+			}
 		}
 	}
-	return countries, states
-}()
+	return t
+})
 
 // regionName is a region's name for lookup: folded like a venue's words, with
 // the dots of "D.C." and the word "and" left out, and "d'Ivoire" as two words.
@@ -165,9 +178,10 @@ func regionName(s string) string {
 // venueRegions are the meanings a place's region may have. A country field
 // settles which one it is.
 func venueRegions(p VenuePlace) []venueRegion {
+	lookup := regionLookup()
 	text, country := regionName(p.State), regionName(p.Country)
-	regions := slices.Clone(stateRegions[text])
-	if code, ok := countryCodes[text]; ok {
+	regions := slices.Clone(lookup.states[text])
+	if code, ok := lookup.countries[text]; ok {
 		regions = append(regions, venueRegion{country: code})
 	}
 	recognised := len(regions) > 0
@@ -177,12 +191,12 @@ func venueRegions(p VenuePlace) []venueRegion {
 			regions[0].other = text
 		}
 	}
-	code, ok := countryCodes[country]
+	code, ok := lookup.countries[country]
 	if !ok {
 		if country == "" {
 			return regions
 		}
-		if nations := stateRegions[country]; len(nations) > 0 {
+		if nations := lookup.states[country]; len(nations) > 0 {
 			code = nations[0].country
 		} else if recognised {
 			return regions
@@ -219,14 +233,6 @@ func (a venueRegion) fits(b venueRegion) bool {
 	return !(a.other != "" && a.country == "" && b.country != "") && !(b.other != "" && b.country == "" && a.country != "")
 }
 
-// SameVenueRegion reports whether two places can be in one state or country.
-func SameVenueRegion(a, b VenuePlace) bool {
-	theirs := venueRegions(b)
-	return slices.ContainsFunc(venueRegions(a), func(r venueRegion) bool {
-		return slices.ContainsFunc(theirs, r.fits)
-	})
-}
-
 // stateSpellings are the ways a venue's name may write its state: as the row
 // does, and as each code and name of it.
 func stateSpellings(p VenuePlace) [][]string {
@@ -234,26 +240,7 @@ func stateSpellings(p VenuePlace) [][]string {
 	if text == "" {
 		return nil
 	}
-	spellings := [][]string{venueWords(p.State)}
-	for _, byCode := range regionStates {
-		for code, name := range byCode {
-			if code == text || name == text {
-				spellings = append(spellings, []string{code}, strings.Fields(name))
-			}
-		}
-	}
-	if code, ok := countryCodes[text]; ok {
-		region := language.MustParseRegion(strings.ToUpper(code))
-		spellings = append(spellings, strings.Fields(regionName(display.English.Regions().Name(region))))
-	}
-	return spellings
-}
-
-// SameVenuePlace reports whether two venues are in the same city. An unstated
-// city is never the same as another.
-func SameVenuePlace(a, b VenuePlace) bool {
-	city := VenueCityKey(a.City)
-	return city != "" && city == VenueCityKey(b.City) && SameVenueRegion(a, b)
+	return append([][]string{venueWords(p.State)}, regionLookup().spellings[text]...)
 }
 
 // withoutTail returns name without tail at its end, and nil when it does not
@@ -269,36 +256,34 @@ func withoutTail(name, tail []string) []string {
 	return name[:head]
 }
 
-// VenueRoomWords are the words of a venue's name without its own city, or city
-// and state, at the end.
-func VenueRoomWords(name string, p VenuePlace) []string {
-	words := venueWords(name)
-	city := placeWords(p.City)
-	if len(city) > 0 {
-		for _, state := range append(stateSpellings(p), nil) {
-			tail := slices.Concat(city, expandWords(state, placeAbbreviations))
-			if head := withoutTail(words, tail); head != nil {
-				words = head
-				break
-			}
+// roomWords are the words of a venue's name without its own city, or city and
+// state, at the end.
+func roomWords(name string, p VenuePlace) []string {
+	words, city := venueWords(name), placeWords(p.City)
+	if len(city) == 0 {
+		return words
+	}
+	for _, state := range append(stateSpellings(p), nil) {
+		if head := withoutTail(words, slices.Concat(city, expandWords(state, placeAbbreviations))); head != nil {
+			return head
 		}
 	}
 	return words
 }
 
-// WithoutArticle is words without a leading "the", unless that is all there is.
-func WithoutArticle(words []string) []string {
+// withoutArticle is words without a leading "the", unless that is all there is.
+func withoutArticle(words []string) []string {
 	if len(words) > 1 && words[0] == "the" {
 		return words[1:]
 	}
 	return words
 }
 
-// VenueNameKey is what words are compared by. Spacing is left out of it, so
+// nameKey is what words are compared by. Spacing is left out of it, so
 // "HiFi Annex" and "Hi-Fi Annex" agree. "St" is "Saint" at the start of a name
 // (St. Vitus) and "Street" after it (7th St Entry).
-func VenueNameKey(words []string) string {
-	words = WithoutArticle(words)
+func nameKey(words []string) string {
+	words = withoutArticle(words)
 	key := expandWords(words, venueNameAbbreviations)
 	if len(words) > 0 && words[0] == "st" {
 		key[0] = "saint"
@@ -306,17 +291,92 @@ func VenueNameKey(words []string) string {
 	return strings.Join(key, "")
 }
 
-// VenueSpellingKey is VenueNameKey of a text as written: a name with its city
-// kept, or a street address.
-func VenueSpellingKey(text string) string {
-	return VenueNameKey(venueWords(text))
+// VenueAddressKey is what a street address is compared by.
+func VenueAddressKey(address string) string {
+	return nameKey(venueWords(address))
 }
 
-// VenueRoomKey is the name a venue is compared by: equal keys in the same place
-// are the same room. A name of symbols only ("!!!") is compared as written.
-func VenueRoomKey(name string, p VenuePlace) string {
-	if key := VenueNameKey(VenueRoomWords(name, p)); key != "" {
-		return key
+// VenueIdentity is what a venue is compared by, worked out once.
+type VenueIdentity struct {
+	city     string
+	state    string
+	country  string
+	regions  []venueRegion
+	words    []string
+	key      string
+	spelling string
+}
+
+// IdentifyVenue reduces a venue to what it is compared by.
+func IdentifyVenue(name string, p VenuePlace) VenueIdentity {
+	v := VenueIdentity{
+		city:     VenueCityKey(p.City),
+		state:    regionName(p.State),
+		country:  regionName(p.Country),
+		regions:  venueRegions(p),
+		words:    withoutArticle(roomWords(name, p)),
+		spelling: nameKey(venueWords(name)),
 	}
-	return strings.ToLower(strings.TrimSpace(name))
+	v.key = nameKey(v.words)
+	if v.key == "" {
+		// A name of symbols only ("!!!") is compared as written.
+		v.key = strings.ToLower(strings.TrimSpace(name))
+	}
+	return v
+}
+
+// SameRoom is the rule of this file: the same place and the same name.
+func (v VenueIdentity) SameRoom(o VenueIdentity) bool {
+	return v.SameName(o) && v.SamePlace(o)
+}
+
+// SameName compares the names without the city at their end.
+func (v VenueIdentity) SameName(o VenueIdentity) bool {
+	return v.key != "" && v.key == o.key
+}
+
+// SameSpelling compares the names with everything that follows them.
+func (v VenueIdentity) SameSpelling(o VenueIdentity) bool {
+	return v.spelling == o.spelling
+}
+
+// SamePlace reports whether two venues are in the same city. An unstated city is
+// never the same as another.
+func (v VenueIdentity) SamePlace(o VenueIdentity) bool {
+	return v.city != "" && v.city == o.city && v.SameRegion(o)
+}
+
+// SameRegion reports whether two venues can be in one state or country.
+func (v VenueIdentity) SameRegion(o VenueIdentity) bool {
+	// One text means one region, even when only one side states the country that
+	// settles it: "MI" is Milan's province beside Italy and Michigan alone.
+	if v.state != "" && v.state == o.state && (v.country == "" || o.country == "") {
+		return true
+	}
+	return anyPair(v.regions, o.regions, venueRegion.fits)
+}
+
+// InAnotherRegion reports whether two venues are known to be in different states
+// or countries. It is narrower than !SameRegion, which is also true when a
+// region is not recognised.
+func (v VenueIdentity) InAnotherRegion(o VenueIdentity) bool {
+	return !v.SameRegion(o) && !anyPair(v.regions, o.regions, func(a, b venueRegion) bool {
+		return a.state == b.state && (a.country == "" || b.country == "" || a.country == b.country)
+	})
+}
+
+func anyPair(a, b []venueRegion, match func(a, b venueRegion) bool) bool {
+	return slices.ContainsFunc(a, func(x venueRegion) bool {
+		return slices.ContainsFunc(b, func(y venueRegion) bool { return match(x, y) })
+	})
+}
+
+// SimilarName reports whether every word of one name is in the other: a hall
+// and its lawn, a club and its back room.
+func (v VenueIdentity) SimilarName(o VenueIdentity) bool {
+	short, long := v.words, o.words
+	if len(short) > len(long) {
+		short, long = long, short
+	}
+	return len(short) > 0 && !slices.ContainsFunc(short, func(w string) bool { return !slices.Contains(long, w) })
 }

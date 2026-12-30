@@ -8,6 +8,7 @@ import * as display from "../lib/display";
 import { lookup } from "../lib/lookup";
 import { printable } from "../lib/radio";
 import type { EnvironmentConfig } from "../lib/types";
+import { placeLabel } from "../lib/venueMatch";
 
 interface TwinVenue {
   id: number;
@@ -26,17 +27,17 @@ interface TwinPair {
   second: TwinVenue;
 }
 
-/** What each reason is headed by, in the order they are printed. */
-const REASONS: [reason: string, heading: string][] = [
-  ["same_name", "Same place and the same name, spelled differently"],
-  ["same_address", "Same address under another name (often two rooms of one building)"],
-  ["similar_name", "Same place and a similar name"],
-  ["same_name_other_city", "Same name in another city of the state"],
-];
+/** What each reason is headed by. The API lists the pairs by reason, surest first. */
+const HEADINGS: Record<string, string> = {
+  same_name: "Same place and the same name, spelled differently",
+  same_address: "Same address under another name (often two rooms of one building)",
+  similar_name: "Same place and a similar name",
+  same_name_other_city: "Same name in another city of the state",
+};
 
 function venueLine(v: TwinVenue): string {
   const facts = [
-    [v.city, v.state].filter(Boolean).join(", "),
+    placeLabel(v),
     v.address || "no address",
     `${v.show_count} show${v.show_count === 1 ? "" : "s"}`,
     v.verified ? "verified" : "not verified",
@@ -47,15 +48,11 @@ function venueLine(v: TwinVenue): string {
 
 /** The report as text, one block per pair under a heading per reason. */
 export function twinReport(pairs: TwinPair[]): string {
-  const known = new Set(REASONS.map(([reason]) => reason));
-  const others = [...new Set(pairs.map((p) => p.reason))].filter((reason) => !known.has(reason));
-  const sections = [...REASONS, ...others.map((reason): [string, string] => [reason, printable(reason)])];
-  return sections
-    .map(([reason, heading]) => ({ heading, found: pairs.filter((p) => p.reason === reason) }))
-    .filter(({ found }) => found.length > 0)
-    .map(({ heading, found }) =>
-      [`${heading}: ${found.length}`, ...found.map((p) => `\n  ${venueLine(p.first)}\n  ${venueLine(p.second)}`)].join("\n"),
-    )
+  return [...Map.groupBy(pairs, (p) => p.reason)]
+    .map(([reason, found]) => {
+      const blocks = found.map((p) => `\n  ${venueLine(p.first)}\n  ${venueLine(p.second)}`);
+      return [`${HEADINGS[reason] ?? printable(reason)}: ${found.length}`, ...blocks].join("\n");
+    })
     .join("\n\n");
 }
 

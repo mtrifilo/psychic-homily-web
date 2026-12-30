@@ -19,8 +19,8 @@ afterEach(() => spies.splice(0).forEach((s) => s.mockRestore()));
 describe("ph venue twins", () => {
   test("each pair is under its reason with what decides which row to keep", () => {
     const text = twinReport([
-      { reason: "same_address", first: venue(1, "Belly Up"), second: venue(2, "Upstairs") },
       CASBAH,
+      { reason: "same_address", first: venue(1, "Belly Up"), second: venue(2, "Upstairs") },
     ]);
     expect(text).toContain("Same place and the same name, spelled differently: 1");
     expect(text).toContain("10  The Casbah | San Diego, CA | 2501 Kettner Blvd | 40 shows | verified | calendar registered");

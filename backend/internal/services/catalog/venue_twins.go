@@ -1,7 +1,6 @@
 package catalog
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,55 +13,57 @@ import (
 	"psychic-homily-backend/internal/utils"
 )
 
-func venuePlace(v *catalogm.Venue) utils.VenuePlace {
-	return utils.VenuePlace{City: v.City, State: v.State, Country: derefString(v.Country)}
+func identifyVenue(v *catalogm.Venue) utils.VenueIdentity {
+	return utils.IdentifyVenue(v.Name, utils.VenuePlace{City: v.City, State: v.State, Country: derefString(v.Country)})
 }
 
 // findSameVenue returns the stored venue that a venue about to be created
-// already is, or nil. Every path that creates a venue from a name asks it
-// first. The stated name itself wins over another spelling of it, that over a
-// name that differs by its city, and the oldest row over a newer one.
+// already is, or nil. CreateVenue and FindOrCreateVenue both ask it first; the
+// data sync import does not, and looks up the exact name and city only. The
+// stated name itself wins over another spelling of it, that over a name that
+// differs by its city, and the oldest row over a newer one.
 //
 // venues is unique on (LOWER(name), LOWER(city)) with no state, so a venue of
 // this very name in a same-named city elsewhere (Portland, ME and Portland, OR)
 // is refused with ErrVenueExists: it is not this room, and a second row cannot
 // be stored.
 func findSameVenue(db *gorm.DB, name string, place utils.VenuePlace) (*catalogm.Venue, error) {
+	wanted := utils.IdentifyVenue(name, place)
+
+	var exact []catalogm.Venue
+	if err := db.Where("LOWER(name) = LOWER(?) AND LOWER(city) = LOWER(?)", name, place.City).Limit(1).Find(&exact).Error; err != nil {
+		return nil, fmt.Errorf("failed to check existing venue: %w", err)
+	}
+	if len(exact) > 0 && wanted.SamePlace(identifyVenue(&exact[0])) {
+		return &exact[0], nil
+	}
+
 	stored, err := venuesInCity(db, place.City)
 	if err != nil {
 		return nil, err
 	}
-	roomKey, spelling := utils.VenueRoomKey(name, place), utils.VenueSpellingKey(name)
-	var best, elsewhere *catalogm.Venue
-	bestRank := 0
+	var otherSpelling *catalogm.Venue
 	for i := range stored {
-		v := &stored[i]
-		sameName := strings.EqualFold(v.Name, name) && strings.EqualFold(v.City, place.City)
-		if !utils.SameVenuePlace(venuePlace(v), place) {
-			if sameName {
-				elsewhere = v
-			}
+		id := identifyVenue(&stored[i])
+		if !wanted.SameRoom(id) {
 			continue
 		}
-		rank := 0
-		switch {
-		case sameName:
-			rank = 3
-		case roomKey == "" || utils.VenueRoomKey(v.Name, venuePlace(v)) != roomKey:
-			continue
-		case utils.VenueSpellingKey(v.Name) == spelling:
-			rank = 2
-		default:
-			rank = 1
+		if wanted.SameSpelling(id) {
+			return &stored[i], nil
 		}
-		if rank > bestRank {
-			best, bestRank = v, rank
+		if otherSpelling == nil {
+			otherSpelling = &stored[i]
 		}
 	}
-	if best == nil && elsewhere != nil {
-		return nil, apperrors.ErrVenueExists(elsewhere.Name, strings.TrimSuffix(elsewhere.City+", "+elsewhere.State, ", "))
+	if otherSpelling == nil && len(exact) > 0 {
+		// Refusing is for a region known to be another one. A district beside a
+		// country is not, and the person who names the show cannot settle it.
+		if !wanted.InAnotherRegion(identifyVenue(&exact[0])) {
+			return &exact[0], nil
+		}
+		return nil, apperrors.ErrVenueExists(exact[0].Name, strings.TrimSuffix(exact[0].City+", "+exact[0].State, ", "))
 	}
-	return best, nil
+	return otherSpelling, nil
 }
 
 // venuesInCity reads the venues of a city under every spelling of its name that
@@ -86,22 +87,10 @@ func venuesInCity(db *gorm.DB, city string) ([]catalogm.Venue, error) {
 	return venues, nil
 }
 
-// asShowVenueError words a refused venue for the client that submitted a show.
-func asShowVenueError(err error) error {
-	var venueErr *apperrors.VenueError
-	if errors.As(err, &venueErr) && venueErr.Code == apperrors.CodeVenueExists {
-		return apperrors.ErrShowValidationFailed(venueErr.Message)
-	}
-	return fmt.Errorf("failed to find or create venue: %w", err)
-}
-
-// twinRow is a venue as the twin report reads it, with its comparison keys.
+// twinRow is a venue as the twin report reads it, with what it is compared by.
 type twinRow struct {
 	venue   contracts.PossibleTwinVenue
-	place   utils.VenuePlace
-	city    string
-	words   []string
-	roomKey string
+	id      utils.VenueIdentity
 	address string
 }
 
@@ -132,35 +121,21 @@ func (s *VenueService) PossibleVenueTwins() ([]contracts.PossibleVenueTwins, err
 }
 
 func twinReason(a, b *twinRow) string {
-	sameRoom := a.roomKey != "" && a.roomKey == b.roomKey
-	if a.city != b.city || !utils.SameVenuePlace(a.place, b.place) {
-		if sameRoom && utils.SameVenueRegion(a.place, b.place) {
+	switch {
+	case a.id.SameName(b.id):
+		if a.id.SamePlace(b.id) {
+			return contracts.VenueTwinSameName
+		}
+		if a.id.SameRegion(b.id) {
 			return contracts.VenueTwinOtherCity
 		}
-		return ""
-	}
-	switch {
-	case sameRoom:
-		return contracts.VenueTwinSameName
+	case !a.id.SamePlace(b.id):
 	case a.address != "" && a.address == b.address:
 		return contracts.VenueTwinSameAddress
-	case containsEveryWord(a.words, b.words) || containsEveryWord(b.words, a.words):
+	case a.id.SimilarName(b.id):
 		return contracts.VenueTwinSimilarName
 	}
 	return ""
-}
-
-func containsEveryWord(words, all []string) bool {
-	words = utils.WithoutArticle(words)
-	if len(words) == 0 {
-		return false
-	}
-	for _, w := range words {
-		if !slices.Contains(all, w) {
-			return false
-		}
-	}
-	return true
 }
 
 func (s *VenueService) twinRows() ([]twinRow, error) {
@@ -181,11 +156,10 @@ func (s *VenueService) twinRows() ([]twinRow, error) {
 	}
 	rows := make([]twinRow, len(stored))
 	for i, v := range stored {
-		place := utils.VenuePlace{City: v.City, State: v.State, Country: v.Country}
-		words := utils.VenueRoomWords(v.Name, place)
 		rows[i] = twinRow{
-			venue: v.PossibleTwinVenue, place: place, city: utils.VenueCityKey(v.City),
-			words: words, roomKey: utils.VenueNameKey(words), address: utils.VenueSpellingKey(v.Address),
+			venue:   v.PossibleTwinVenue,
+			id:      utils.IdentifyVenue(v.Name, utils.VenuePlace{City: v.City, State: v.State, Country: v.Country}),
+			address: utils.VenueAddressKey(v.Address),
 		}
 	}
 	return rows, nil

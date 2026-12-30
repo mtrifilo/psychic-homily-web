@@ -8,13 +8,11 @@ import (
 
 type corpusVenue struct{ Name, City, State, Country string }
 
-func (v corpusVenue) place() VenuePlace {
-	return VenuePlace{City: v.City, State: v.State, Country: v.Country}
-}
-
 func sameRoom(a, b corpusVenue) bool {
-	key := VenueRoomKey(a.Name, a.place())
-	return key != "" && SameVenuePlace(a.place(), b.place()) && key == VenueRoomKey(b.Name, b.place())
+	id := func(v corpusVenue) VenueIdentity {
+		return IdentifyVenue(v.Name, VenuePlace{City: v.City, State: v.State, Country: v.Country})
+	}
+	return id(a).SameRoom(id(b))
 }
 
 // The ph CLI's tests read the same file, which is what holds the two rules together.
@@ -45,20 +43,20 @@ func TestVenueMatchCorpus(t *testing.T) {
 	check(corpus.Different, false)
 }
 
-func TestVenueRoomKey_NamesWithoutARoom(t *testing.T) {
+func TestIdentifyVenue_NamesWithoutARoom(t *testing.T) {
 	phoenix := VenuePlace{City: "Phoenix", State: "AZ"}
 	for name, want := range map[string]string{
 		"The Phoenix": "phoenix", "Phoenix": "phoenix", "Phoenix, AZ": "phoenixaz", "The": "the", "???": "???", " ": "",
 	} {
-		if got := VenueRoomKey(name, phoenix); got != want {
-			t.Errorf("VenueRoomKey(%q) = %q, want %q", name, got, want)
+		if got := IdentifyVenue(name, phoenix).key; got != want {
+			t.Errorf("key of %q = %q, want %q", name, got, want)
 		}
 	}
 }
 
 // Rule: the name followed by its own city is the same room as the name, unless
 // the name is nothing but the city or an article.
-func FuzzVenueRoomKey(f *testing.F) {
+func FuzzIdentifyVenue(f *testing.F) {
 	for _, s := range awkwardNames {
 		f.Add(s, "Tucson")
 		f.Add("Hall "+s, s)
@@ -71,8 +69,8 @@ func FuzzVenueRoomKey(f *testing.F) {
 		if len(words) == 0 || (len(words) == 1 && words[0] == "the") || withoutTail(words, placeWords(city)) != nil {
 			return
 		}
-		if got, want := VenueRoomKey(name+" "+city, p), VenueNameKey(words); len(placeWords(city)) > 0 && got != want {
-			t.Fatalf("VenueRoomKey(%q in %q) = %q, want %q", name+" "+city, city, got, want)
+		if got, want := IdentifyVenue(name+" "+city, p).key, nameKey(words); len(placeWords(city)) > 0 && got != want {
+			t.Fatalf("key of %q in %q = %q, want %q", name+" "+city, city, got, want)
 		}
 	})
 }

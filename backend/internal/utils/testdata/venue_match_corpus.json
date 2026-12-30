@@ -29,6 +29,7 @@
     {"why": "France and its code", "a": {"name": "Le Ferrailleur", "city": "Nantes", "state": "FR"}, "b": {"name": "Le Ferrailleur Nantes", "city": "Nantes", "state": "France"}},
     {"why": "a country with an apostrophe", "a": {"name": "Le Bao", "city": "Abidjan", "state": "", "country": "Côte d'Ivoire"}, "b": {"name": "Le Bao", "city": "Abidjan", "state": "Ivory Coast"}},
     {"why": "China and its code", "a": {"name": "Yuyintang", "city": "Shanghai", "state": "China"}, "b": {"name": "Yuyintang", "city": "Shanghai", "state": "", "country": "CN"}},
+    {"why": "a province code that is a US state code too", "a": {"name": "Santeria Toscana 31", "city": "Milan", "state": "MI"}, "b": {"name": "Santeria Toscana 31", "city": "Milan", "state": "MI", "country": "Italy"}},
     {"why": "a country and its code", "a": {"name": "Berghain", "city": "Berlin", "state": "DE"}, "b": {"name": "Berghain", "city": "Berlin", "state": "Germany"}},
     {"why": "a city stored as its own state", "a": {"name": "Lido", "city": "Berlin", "state": "Berlin"}, "b": {"name": "Lido", "city": "Berlin", "state": "Germany"}},
     {"why": "an empty state and its country", "a": {"name": "Village Underground", "city": "London", "state": "", "country": "England"}, "b": {"name": "Village Underground", "city": "London", "state": "England"}},

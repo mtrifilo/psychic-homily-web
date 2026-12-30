@@ -91,6 +91,28 @@ func (suite *VenueServiceIntegrationTestSuite) TestSameNameInASameNamedCityElsew
 	suite.Equal(here.ID, venue.ID)
 }
 
+// A stored place and a stated one that cannot be compared are not a refusal: the
+// person who submits a show cannot settle it.
+func (suite *VenueServiceIntegrationTestSuite) TestAnExactNameInAnUnclearRegionIsTheStoredVenue() {
+	munich := suite.storeVenue("Muffathalle", "Munich", "", "")
+	suite.Require().NoError(suite.db.Model(munich).Update("country", "Germany").Error)
+	milan := suite.storeVenue("Santeria Toscana 31", "Milan", "MI", "")
+	suite.Require().NoError(suite.db.Model(milan).Update("country", "Italy").Error)
+
+	for _, tc := range []struct {
+		name, city, state string
+		want              uint
+	}{
+		{"Muffathalle", "Munich", "Bavaria", munich.ID},
+		{"Santeria Toscana 31", "Milan", "MI", milan.ID},
+	} {
+		venue, created, err := suite.venueService.FindOrCreateVenue(tc.name, tc.city, tc.state, nil, nil, nil, false)
+		suite.Require().NoError(err, tc.name)
+		suite.False(created, tc.name)
+		suite.Equal(tc.want, venue.ID, tc.name)
+	}
+}
+
 func (suite *VenueServiceIntegrationTestSuite) TestTheStatedNameWinsOverAnotherSpelling() {
 	suite.storeVenue("Rialto Theatre", "Tucson", "AZ", "")
 	respelled := suite.storeVenue("The Rialto Theater Tucson", "Tucson", "AZ", "")

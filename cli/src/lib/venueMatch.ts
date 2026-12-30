@@ -47,8 +47,9 @@ export interface VenueMatch<T> {
   nameTakenBy?: T;
   /**
    * Without a match: a stored venue in a same-named city elsewhere whose name is
-   * this one in some spelling. The API's own lookup leaves the state out, so it
-   * may put a show that names the wanted venue there.
+   * this one in some spelling. An API that still looks a venue up without its
+   * state would put a show that names the wanted venue there. Can go once
+   * production compares the place too.
    */
   sameNameElsewhere?: T;
 }
@@ -127,6 +128,10 @@ function regionsFit(a: Region, b: Region): boolean {
 }
 
 function sameRegion(a: VenuePlace, b: VenuePlace): boolean {
+  const [text, country] = [regionName(a.state), regionName(a.country)];
+  // One text means one region, even when only one side states the country that
+  // settles it: "MI" is Milan's province beside Italy and Michigan alone.
+  if (text && text === regionName(b.state) && (!country || !regionName(b.country))) return true;
   const theirs = regionsOf(b);
   return regionsOf(a).some((x) => theirs.some((y) => regionsFit(x, y)));
 }

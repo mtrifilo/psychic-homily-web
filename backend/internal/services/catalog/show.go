@@ -2331,6 +2331,23 @@ func (s *ShowService) PublishShow(showID uint, userID uint, isAdmin bool) (*cont
 	return response, nil
 }
 
+// asShowVenueError words a refused venue for the client that submitted a show.
+func asShowVenueError(err error) error {
+	if taken := venueNameTaken(err); taken != nil {
+		return apperrors.ErrShowValidationFailed(taken.Message)
+	}
+	return fmt.Errorf("failed to find or create venue: %w", err)
+}
+
+// venueNameTaken returns findSameVenue's refusal, or nil for any other error.
+func venueNameTaken(err error) *apperrors.VenueError {
+	var venueErr *apperrors.VenueError
+	if errors.As(err, &venueErr) && venueErr.Code == apperrors.CodeVenueExists {
+		return venueErr
+	}
+	return nil
+}
+
 // associateVenues associates venues with a show, creating new venues if needed.
 // Uses VenueService to ensure consistent venue creation logic.
 // If isAdmin is true, new venues are automatically verified.
@@ -3470,10 +3487,10 @@ func (s *ShowService) PreviewShowImport(content []byte) (*contracts.ImportPrevie
 
 		// The lookup the confirm path creates by, so the two agree on what is new.
 		existing, err := findSameVenue(s.db, venueData.Name, utils.VenuePlace{City: venueData.City, State: venueData.State})
-		var refused *apperrors.VenueError
+		taken := venueNameTaken(err)
 		switch {
-		case errors.As(err, &refused):
-			response.Warnings = append(response.Warnings, refused.Message)
+		case taken != nil:
+			response.Warnings = append(response.Warnings, taken.Message)
 			response.CanImport = false
 		case err != nil:
 			return nil, fmt.Errorf("failed to check venue: %w", err)

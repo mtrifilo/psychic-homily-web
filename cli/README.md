@@ -308,7 +308,7 @@ Before creating a show, the CLI checks if one already exists with the same date 
 Shows, festivals and venue entries find a stored venue by one rule: the same city and region, and the same name. A leading "The", punctuation, accents, common abbreviations ("St" and "Street") and the venue's own city at the end of the name make no difference, so "Tulips Fort Worth" in Fort Worth is the stored "Tulips".
 
 - A venue in another city is never a match, whatever its name, and a venue entry never updates one.
-- The catalogue holds one venue per name and city name, whatever the state. A show or venue entry whose name is stored in a same-named city elsewhere (Portland, ME and Portland, OR) is an error. With another spelling of the name ("The Crystal Ballroom"), a show is still an error, and a venue entry creates the venue.
+- The catalogue holds one venue per name and city name, whatever the state. A show or venue entry whose name is stored in a same-named city elsewhere (Portland, ME and Portland, OR) is an error. With another spelling of the name ("The Crystal Ballroom"), a show is still an error, because an older API would file it in the other city, and a venue entry creates the venue.
 - Two venue entries in one file that are the same room are an error too.
 - A similar name is not a match either, because rooms of one building have similar names. The dry run prints it as `Possible twin`. If it is the same room, use the stored name and city in the file.
 - A festival's venue is looked for in the festival's `city` and `state`. Give a venue its own `city` and `state` when it is elsewhere. Without any city it is not linked.
