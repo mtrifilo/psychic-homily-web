@@ -62,7 +62,7 @@ var addresses = []address{
 		noun: "weekly scene digests"},
 	{name: "artist show alerts", link: scoped(engagement.UnsubscribeScopeArtistShowAlerts),
 		noun: "show-alert emails", asksFirst: true,
-		confirm: "This turns off show-alert emails, including any you switched on for individual artists. Your in-app alerts are not affected."},
+		confirm: "This turns off show-alert emails, including any you switched on for individual artists and venues. Your in-app alerts are not affected."},
 	{name: "artist release alerts", link: scoped(engagement.UnsubscribeScopeArtistReleaseAlerts),
 		noun: "release-alert emails", asksFirst: true,
 		confirm: "This turns off release-alert emails, including any you switched on for individual artists. Your in-app alerts are not affected."},

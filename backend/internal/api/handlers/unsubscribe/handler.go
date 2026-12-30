@@ -120,7 +120,7 @@ func (h *Handler) userScopes() []userScope {
 			category: category{
 				logEvent: "unsubscribe_artist_show_alerts",
 				noun:     "show-alert emails",
-				confirm:  followAlertsConfirm("show-alert emails"),
+				confirm:  followAlertsConfirm("show-alert emails", "artists and venues"),
 			},
 			off: h.users.UnsubscribeArtistShowAlertEmails,
 		},
@@ -130,7 +130,7 @@ func (h *Handler) userScopes() []userScope {
 			category: category{
 				logEvent: "unsubscribe_artist_release_alerts",
 				noun:     "release-alert emails",
-				confirm:  followAlertsConfirm("release-alert emails"),
+				confirm:  followAlertsConfirm("release-alert emails", "artists"),
 			},
 			off: h.users.UnsubscribeArtistReleaseAlertEmails,
 		},
@@ -150,8 +150,10 @@ func (h *Handler) userScopes() []userScope {
 	}
 }
 
-func followAlertsConfirm(noun string) string {
-	return "This turns off " + noun + ", including any you switched on for individual artists. " +
+// followAlertsConfirm says that the choices made for single follows go too.
+// followed names the kinds of follow the category's setter clears.
+func followAlertsConfirm(noun, followed string) string {
+	return "This turns off " + noun + ", including any you switched on for individual " + followed + ". " +
 		"Your in-app alerts are not affected."
 }
 
