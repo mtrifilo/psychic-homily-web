@@ -305,7 +305,7 @@ func TestInboxVisibleRows(t *testing.T) {
 	assert.True(t, strings.HasPrefix(pred, "NOT "),
 		"it must EXCLUDE shapes, never restrict the read to one channel")
 	assert.NotContains(t, pred, "= 'in_app'",
-		"a channel='in_app' read would empty the inbox of every filter and scene row")
+		"a channel='in_app' read would empty the inbox of every filter row, and of scene rows from before they became in_app")
 }
 
 // TestNotifiedAboutShow pins the shared cross-system dedup predicate. All three

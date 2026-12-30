@@ -831,6 +831,10 @@ func (s *NotificationFilterService) alertPrefsForUserIDs(userIDs []uint) (map[ui
 // MatchAndNotify passes for these shows have written by then, and nothing
 // else. A pass that failed before reaching a user wrote no row for that user,
 // so this cannot see what that pass would have sent.
+//
+// bellOnly is the exception to that one direction: it also asks whether a venue
+// email listed the show (bellOnlyShowRow). So for a scene follower, a show at two
+// venues is mailed by the first venue's flush and not again by the second's.
 func (s *NotificationFilterService) showsAlreadyNotified(
 	userIDs, showIDs []uint,
 ) (map[uint]map[uint]toldAbout, error) {

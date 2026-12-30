@@ -1,6 +1,7 @@
 package notification
 
 import (
+	"fmt"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	notificationm "psychic-homily-backend/internal/models/notification"
 	"psychic-homily-backend/internal/services/contracts"
@@ -108,7 +109,7 @@ func (s *NotificationFilterSuite) TestSceneFollow_RowsDoNotSpendFilterEmailAllow
 	s.seedSceneFollow(userID, "")
 	busyVenueID := s.createTestVenue("Busy Room")
 	for i := 0; i < maxFilterEmailsPerDay; i++ {
-		s.announce(s.createTestShow("Busy Show", nil, []uint{busyVenueID}))
+		s.announce(s.createTestShow(fmt.Sprintf("Busy Show %d", i), nil, []uint{busyVenueID}))
 	}
 	s.Require().Empty(capture.sent)
 

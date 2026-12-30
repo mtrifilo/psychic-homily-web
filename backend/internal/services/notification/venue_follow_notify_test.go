@@ -1137,6 +1137,25 @@ func (s *NotificationFilterSuite) TestVenueAlert_SceneFollowDoesNotCancelTheVenu
 	s.Len(entries, 1, "the scene entry is the only bell entry for this show")
 }
 
+// TestVenueAlert_OneVenueEmailSettlesTheOtherForASceneFollower: a show at two
+// followed venues, already in the bell from the scene, is mailed once.
+func (s *NotificationFilterSuite) TestVenueAlert_OneVenueEmailSettlesTheOtherForASceneFollower() {
+	capture := s.withCapturedEmail()
+	userID := s.createTestUser()
+	s.seedSceneFollow(userID, "")
+	venueIDs := []uint{s.createTestVenue("Valley Bar"), s.createTestVenue("Crescent Ballroom")}
+	for _, venueID := range venueIDs {
+		s.followVenueWithAlerts(userID, venueID, `{"alerts":{"shows":{"email":true}}}`)
+	}
+	showID := s.createTestShow("Someone at two rooms", nil, venueIDs)
+	s.announce(showID)
+	s.Require().Equal(int64(1), s.sceneLogCount(userID, showID))
+
+	s.Equal(2, s.flushNow())
+
+	s.Len(capture.sent, 1)
+}
+
 // TestVenueAlert_UnannounceableMembersAreNotAnnounced covers the delivery-time
 // re-check. A show pulled between accrual and flush must not be announced, and
 // a batch with nothing left must not send an empty message.
