@@ -392,7 +392,7 @@ func (p *pass) settleDebts(ctx context.Context, s survey) error {
 		delete(p.state.Owed, key)
 		p.excluded[key] = Obstacle{Text: "its mark was taken back: " + f.Reason}
 		p.tell(Notice{Key: "fault:" + key, Text: fmt.Sprintf("#%d is out of the merge queue: %s", f.PR, f.Reason)})
-		body := fmt.Sprintf("This pull request is out of the merge queue: %s.\n\nFix it, then mark it ready again with `scripts/merge-queue.sh ready %d`. If the cause was not this pull request, marking it again is enough.\n", quoted(f.Reason), f.PR)
+		body := fmt.Sprintf("This pull request is out of the merge queue: %s.\n\nFix it, then mark it ready again with `scripts/merge-queue.sh ready %d --head <reviewed sha>`. If the cause was not this pull request, marking it again is enough.\n", quoted(f.Reason), f.PR)
 		if err := p.github.Comment(ctx, f.PR, body); err != nil {
 			p.news("the reason could not be written on #%d: %v", f.PR, err)
 		}

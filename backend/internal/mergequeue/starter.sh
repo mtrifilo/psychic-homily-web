@@ -89,7 +89,10 @@ else
 fi
 cd "$job/source/backend" || fail "$job/source has no backend"
 export GOTOOLCHAIN=local
-run go build -o "$job/bin/merge-queue" ./cmd/merge-queue || fail "the queue does not build at origin/main; $job/last-output.log has the errors"
+# macOS has no timeout command. The alarm outlives the exec and ends go. A go
+# that cannot start must fail as well, or the queue built last would run.
+run /usr/bin/perl -e 'alarm shift; exec @ARGV; exit 127' 600 go build -o "$job/bin/merge-queue" ./cmd/merge-queue \
+  || fail "the queue does not build at origin/main, or not within 10 minutes; $job/last-output.log has the errors"
 
 caffeinate -i -w $$ &
 run "$job/bin/merge-queue" run || fail "the queue ended with an error: $(tail -n 1 "$job/last-output.log")"

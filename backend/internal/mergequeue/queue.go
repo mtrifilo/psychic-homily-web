@@ -1,6 +1,7 @@
 package mergequeue
 
 import (
+	"context"
 	"io"
 	"os"
 	"os/exec"
@@ -50,8 +51,13 @@ func New(repo string, out io.Writer) (*Queue, error) {
 func (q *Queue) statePath() string { return filepath.Join(q.dir, "state.json") }
 func (q *Queue) runLock() string   { return filepath.Join(q.dir, "run.lock") }
 
-// postNotification passes the text as an argument, never as script.
-func postNotification(text string) error {
-	return exec.Command("osascript", "-e", "on run argv",
+func postNotification(text string) error { return postWithin(10*time.Second, text) }
+
+// postWithin passes the text as an argument, never as script. It needs a limit:
+// the caller holds the run lock, and while that is held nothing merges.
+func postWithin(limit time.Duration, text string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	return exec.CommandContext(ctx, "osascript", "-e", "on run argv",
 		"-e", `display notification (item 1 of argv) with title "Merge queue"`, "-e", "end run", text).Run()
 }

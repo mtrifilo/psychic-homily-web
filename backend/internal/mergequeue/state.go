@@ -237,7 +237,7 @@ func (s *State) park(m Member, reason string, now time.Time) *Notice {
 	s.Parked[m.key()] = park
 	next := "It is tried again after the next merge, or in an hour when nothing else is ready"
 	if park.Times >= parksInAll {
-		next = fmt.Sprintf("It stays out until someone pushes to it, or runs not-ready %d and then ready %d", m.PR, m.PR)
+		next = fmt.Sprintf("It stays out until someone pushes to it, or runs not-ready %d and then ready %d --head <reviewed sha>", m.PR, m.PR)
 	}
 	return &Notice{Key: fmt.Sprintf("park:%d:%s", park.Times, m.key()), Text: fmt.Sprintf("#%d is put aside: %s. %s", m.PR, reason, next)}
 }

@@ -3,6 +3,7 @@ package mergequeue
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -250,7 +251,7 @@ func TestRun_FindsTheOneAtFault(t *testing.T) {
 	if len(bad.History) != 2 || !strings.HasPrefix(bad.History[1], "not ready: checks failed on main with only this added (batch #9005: Lint)") {
 		t.Errorf("its marks: %q", bad.History)
 	}
-	if len(bad.Said) != 1 || !strings.Contains(bad.Said[0], "batch #9005: Lint") {
+	if len(bad.Said) != 1 || !strings.Contains(bad.Said[0], "batch #9005: Lint") || !strings.Contains(bad.Said[0], "ready 15 --head <reviewed sha>`") {
 		t.Errorf("the comments on it: %q", bad.Said)
 	}
 	if len(w.notices) != 1 {
@@ -733,6 +734,19 @@ func TestRun_PassesWarningsOn(t *testing.T) {
 	}
 	if got := w.file(w.q.batchLogPath()); strings.Count(got, "\n") != 4 {
 		t.Errorf("the output of the batch: %q", got)
+	}
+}
+
+// A run that waits for ever would keep its lock, and nothing would merge.
+func TestPostWithin_Ends(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "osascript"), []byte("#!/bin/bash\nexec /bin/sleep 60\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	begun := time.Now()
+	if err := postWithin(200*time.Millisecond, "text"); err == nil || time.Since(begun) > 20*time.Second {
+		t.Errorf("%v after %s", err, time.Since(begun))
 	}
 }
 
