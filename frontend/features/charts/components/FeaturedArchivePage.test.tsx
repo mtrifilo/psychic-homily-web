@@ -82,6 +82,14 @@ describe('FeaturedArchivePage', () => {
       )
     })
 
+    it('keeps the ledger and its pager while the lead card is still read', () => {
+      archive([run({ title: 'Live pick' }), closed(2)], 132)
+      mockHistory.mockReturnValue({ data: undefined, isLoading: true, isError: false })
+      render(<FeaturedArchivePage />)
+      expect(screen.getByRole('link', { name: 'Pick 2' })).toBeInTheDocument()
+      expect(screen.getAllByRole('link', { name: 'Next' }).length).toBeGreaterThan(0)
+    })
+
     it('shows the ledger alone on a later page', () => {
       nav.params = new URLSearchParams('page=3')
       archive([run({ title: 'Live pick' }), closed(2)], 132)

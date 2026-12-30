@@ -225,9 +225,12 @@ export function FeaturedArchivePage() {
   const ledger = previous.data?.runs ?? []
   const total = previous.data?.total ?? 0
   const pastTheEnd = useLastPageRedirect(page, previous, pageHref)
-  const isLoading = (needsLead && newest.isLoading) || previous.isLoading || pastTheEnd
+  // The ledger does not wait for the lead card: its pager keeps the focus of
+  // whoever paged back to page one.
+  const isLeadLoading = needsLead && newest.isLoading
+  const isLoading = previous.isLoading || pastTheEnd
   // A failed re-read of the runs on screen keeps them.
-  const isError = (needsLead && !newest.data) || !previous.data
+  const isError = (needsLead && !isLeadLoading && !newest.data) || !previous.data
 
   return (
     <div className="space-y-[26px]">
@@ -249,7 +252,7 @@ export function FeaturedArchivePage() {
         <p className="border-y border-border py-4 text-[13px] text-destructive">
           Unable to load the featured-collection archive.
         </p>
-      ) : !lead && ledger.length === 0 ? (
+      ) : !isLeadLoading && !lead && ledger.length === 0 ? (
         // Charts empty-state convention: one factual line, no illustration. The
         // route stays valid — it is early, not broken.
         <div className="border-y border-border py-4">
@@ -259,6 +262,9 @@ export function FeaturedArchivePage() {
         </div>
       ) : (
         <>
+          {isLeadLoading ? (
+            <div aria-hidden="true" className="h-[140px] w-full animate-pulse rounded bg-muted" />
+          ) : null}
           {needsLead && lead ? <LeadCard run={lead} /> : null}
 
           {ledger.length > 0 ? (

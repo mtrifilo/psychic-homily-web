@@ -643,6 +643,18 @@ describe('CollectionList', () => {
       expect(window.location.search).toBe('?search=doom&tab=popular')
     })
 
+    it('never writes a search over the address of another page', async () => {
+      const user = userEvent.setup()
+      publicPage(1)
+      render(<CollectionList />)
+      await user.type(screen.getByLabelText('Search collections'), 'doom')
+      // Back: the address is Home's before the list is hidden.
+      writeHistory.replaceState(null, '', '/')
+      await user.tab()
+      await new Promise(resolve => setTimeout(resolve, 350))
+      expect(window.location.pathname + window.location.search).toBe('/')
+    })
+
     it('follows a search that Back or a link brings', () => {
       publicPage(1)
       render(<CollectionList />)

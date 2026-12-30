@@ -101,6 +101,9 @@ export function CollectionList() {
     }
   }
   const writeSearch = () => {
+    // Back moves the address before this page is hidden, and hiding it can blur
+    // the box: the address is another page's by then.
+    if (window.location.pathname !== '/collections') return
     const term = searchInput.trim()
     const current = new URLSearchParams(window.location.search).get('search') ?? ''
     if (term === current.trim()) return
