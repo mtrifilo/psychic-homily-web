@@ -27,7 +27,7 @@ const ROWS_PER_STEP = 50
  * what their two lines need.
  */
 const LAYOUT = stackedLayout(
-  'max-sm:relative max-sm:isolate max-sm:block max-sm:min-h-13 max-sm:pr-22 max-sm:leading-5 max-sm:wrap-anywhere'
+  'max-sm:relative max-sm:isolate max-sm:block max-sm:min-h-13 max-sm:pr-24 max-sm:leading-5 max-sm:wrap-anywhere'
 )
 
 /** The directory's one definition of "active" (count, dimming): the
