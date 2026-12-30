@@ -441,10 +441,11 @@ type AdminEntityRequestView struct {
 	// records and why. The moderation card reads it to say a request was filed
 	// under a source it no longer claims.
 	OriginalSourceContext *string `json:"original_source_context,omitempty" doc:"The source_context this request was originally filed with, present only when a resubmission has since replaced it"`
-	RequesterID           uint    `json:"requester_id"`
-	RequesterName         string  `json:"requester_name"`
-	RequesterUsername     *string `json:"requester_username"`
-	DecisionState         string  `json:"decision_state"`
+	// RequesterID is null when the requester deleted their account.
+	RequesterID       *uint   `json:"requester_id"`
+	RequesterName     string  `json:"requester_name"`
+	RequesterUsername *string `json:"requester_username"`
+	DecisionState     string  `json:"decision_state"`
 	// DecidedAt is when the row stopped being pending, and is the ONLY fact that
 	// says when. created_at is when it was filed, and for a withdrawn row those
 	// are the two different moments a reader needs to tell apart. NULL while the

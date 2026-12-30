@@ -502,15 +502,12 @@ export function AlertSettings() {
           )}
 
           <div className="mt-4 space-y-1 border-t border-border pt-3.5">
-            {/* The custom-alerts row breaks EVERY clause here, so it is
-                excepted from every clause rather than from one of them.
-                `QuickCreateFilter` inserts `NotifyEmail: true` and the
-                builder pre-checks the same switch, so that email starts
-                flowing with no box in this table ever switched on; and its
-                unsubscribe calls `PauseFilter`, which clears `is_active` and
-                stops the alert outright rather than flipping a box here,
-                in-app included. Scoping the sentence to the table had left
-                its own counterexample sitting inside it.
+            {/* The custom-alerts row has no box in this table, so the text
+                names its own switch, which starts off for a one-click alert
+                and in the builder alike. It promises nothing about that
+                email's unsubscribe link: the link points at
+                `/unsubscribe/filter/{id}` on the site, where no page exists,
+                so the switch on the alert is the control that works.
 
                 "One-click" was dropped from the claim on purpose. The
                 show-reminder email mints its unsubscribe URL at the FRONTEND
@@ -523,11 +520,9 @@ export function AlertSettings() {
             <p className="text-xs text-muted-foreground">
               Every email in the table above stays off until you switch it on,
               row by row, and carries an unsubscribe link that flips the
-              matching box above. A custom alert is the exception throughout:
-              it starts emailing as soon as you build it, its email is
-              switched off on the alert itself, and unsubscribing from one of
-              those emails pauses that whole alert rather than flipping a box
-              here.
+              matching box above. A custom alert has its own email switch,
+              which also starts off. To stop its emails, turn that switch off
+              on the alert itself.
             </p>
             <p className="text-xs text-muted-foreground">
               {RELEASE_ALERTS_DELIVERY_NOTE}

@@ -8261,7 +8261,7 @@ export interface components {
             original_source_context?: string;
             payload: unknown;
             /** Format: int64 */
-            requester_id: number;
+            requester_id: number | null;
             requester_name: string;
             requester_username: string | null;
             source_context: string;
@@ -9046,7 +9046,7 @@ export interface components {
             /** Format: int64 */
             ups: number;
             /** Format: int64 */
-            user_id: number;
+            user_id: number | null;
             /** Format: int64 */
             user_vote?: number;
             visibility: string;
@@ -9626,7 +9626,7 @@ export interface components {
         CollectionItemResponse: {
             added_by_name: string;
             /** Format: int64 */
-            added_by_user_id: number;
+            added_by_user_id: number | null;
             /** Format: date-time */
             created_at: string;
             /** Format: int64 */
@@ -9762,7 +9762,7 @@ export interface components {
             /** Format: int64 */
             ups: number;
             /** Format: int64 */
-            user_id: number;
+            user_id: number | null;
             /** Format: int64 */
             user_vote?: number;
             visibility: string;
@@ -10027,7 +10027,7 @@ export interface components {
             /** @description True when this submission replaced the requester's existing pending request (a correction) rather than filing a new one. Matching is per entity_type, and every key starts with the case-folded, trimmed name (or title). For 'show' the key adds the trimmed event_date string, compared byte for byte: a show on a different date files its own row, and two spellings of one moment (a bare date vs a timestamp, or an offset vs the equivalent Z) do NOT match, so resend the event_date string you sent the first time. Two shows sharing a title AND a date still match even if they are at different venues, because the payload has no venue field. For 'venue' the key adds the case-folded city, matching the catalog's own uniqueness, so one name in two cities is two requests but one name and city in two states is one. For 'festival' the key adds the edition year: the stated edition_year, or the year of start_date when none is stated. For 'artist', 'label' and 'release' the name (or title) alone is the whole key, so a second pending request under that name replaces the first; for an artist that matches the catalog, which holds one artist per name, while a label or a release really can be two things sharing a name and the second still replaces the first. The returned id is the queued request's. Only a PENDING request is ever replaced; read decision_state for the row's state, which an admin can decide the moment the replacement lands. */
             replaced: boolean;
             /** Format: int64 */
-            requester_id: number;
+            requester_id: number | null;
             source_context: string;
             source_detail?: unknown;
             /** Format: date-time */
@@ -10780,7 +10780,7 @@ export interface components {
             original_source_context?: string;
             payload: unknown;
             /** Format: int64 */
-            requester_id: number;
+            requester_id: number | null;
             source_context: string;
             source_detail?: unknown;
             /** Format: date-time */
@@ -13644,7 +13644,7 @@ export interface components {
             reviewer_username: string | null;
             status: string;
             /** Format: int64 */
-            submitted_by: number;
+            submitted_by: number | null;
             submitter_name?: string;
             submitter_username: string | null;
             summary: string;
@@ -15209,7 +15209,7 @@ export interface components {
             requested_entity_name?: string;
             requested_entity_slug?: string;
             /** Format: int64 */
-            requester_id: number;
+            requester_id: number | null;
             requester_name: string;
             requester_username: string | null;
             status: string;
@@ -17523,7 +17523,7 @@ export interface components {
             /** Format: int64 */
             ups: number;
             /** Format: int64 */
-            user_id: number;
+            user_id: number | null;
             /** Format: int64 */
             user_vote?: number;
             visibility: string;

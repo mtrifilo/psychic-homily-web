@@ -513,7 +513,7 @@ func (s *ShowDedupTestSuite) seedShowPendingEdit(showID, userID uint) uint {
 	edit := &adminm.PendingEntityEdit{
 		EntityType:   "show",
 		EntityID:     showID,
-		SubmittedBy:  userID,
+		SubmittedBy:  &userID,
 		FieldChanges: &changes,
 		Summary:      "title fix",
 		Status:       adminm.PendingEditStatusPending,

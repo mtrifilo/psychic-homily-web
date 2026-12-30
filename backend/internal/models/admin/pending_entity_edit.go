@@ -28,10 +28,11 @@ const (
 // PendingEntityEdit represents a proposed edit to an entity awaiting review.
 // Uses JSONB field_changes (same format as revisions) instead of per-entity nullable columns.
 type PendingEntityEdit struct {
-	ID              uint              `json:"id" gorm:"primaryKey"`
-	EntityType      string            `json:"entity_type" gorm:"column:entity_type;not null;size:50"`
-	EntityID        uint              `json:"entity_id" gorm:"column:entity_id;not null"`
-	SubmittedBy     uint              `json:"submitted_by" gorm:"column:submitted_by;not null"`
+	ID         uint   `json:"id" gorm:"primaryKey"`
+	EntityType string `json:"entity_type" gorm:"column:entity_type;not null;size:50"`
+	EntityID   uint   `json:"entity_id" gorm:"column:entity_id;not null"`
+	// nil once the submitter deletes their account; the row stays.
+	SubmittedBy     *uint             `json:"submitted_by" gorm:"column:submitted_by"`
 	FieldChanges    *json.RawMessage  `json:"field_changes" gorm:"column:field_changes;type:jsonb;not null"`
 	Summary         string            `json:"summary" gorm:"column:summary;not null"`
 	Status          PendingEditStatus `json:"status" gorm:"column:status;not null;default:'pending'"`

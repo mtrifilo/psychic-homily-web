@@ -835,3 +835,20 @@ func (suite *SavedShowServiceIntegrationTestSuite) TestGetUserSavedShows_NullTim
 	suite.Require().NoError(err)
 	suite.Equal(int64(0), upcomingTotal)
 }
+
+// A saved show withholds the submitter's id while that account is closed.
+func (suite *SavedShowServiceIntegrationTestSuite) TestGetUserSavedShows_WithholdsAClosedSubmittersID() {
+	saver, submitter := suite.createTestUser(), suite.createTestUser()
+	show := suite.createApprovedShow("Saved From A Closed Account", submitter.ID)
+	suite.Require().NoError(suite.savedShowService.SaveShow(saver.ID, show.ID))
+	served := func() *uint {
+		resp, _, err := suite.savedShowService.GetUserSavedShows(saver.ID, 10, 0, "")
+		suite.Require().NoError(err)
+		suite.Require().Len(resp, 1)
+		return resp[0].SubmittedBy
+	}
+
+	suite.Equal(&submitter.ID, served())
+	testutil.SoftDeleteAccount(suite.T(), suite.db, submitter.ID)
+	suite.Nil(served())
+}

@@ -442,8 +442,9 @@ func (s *VenueService) GetVenues(filters map[string]interface{}) ([]*contracts.V
 
 	// Build responses
 	responses := make([]*contracts.VenueDetailResponse, len(venues))
-	for i, venue := range venues {
-		responses[i] = s.buildVenueResponse(&venue)
+	publicIDs := s.publicSubmitterIDs(venues...)
+	for i := range venues {
+		responses[i] = assembleVenueResponse(&venues[i], publicIDs)
 	}
 
 	return responses, nil
@@ -709,8 +710,9 @@ func (venueService *VenueService) SearchVenues(query string) ([]*contracts.Venue
 	}
 
 	responses := make([]*contracts.VenueDetailResponse, len(venues))
-	for i, venue := range venues {
-		responses[i] = venueService.buildVenueResponse(&venue)
+	publicIDs := venueService.publicSubmitterIDs(venues...)
+	for i := range venues {
+		responses[i] = assembleVenueResponse(&venues[i], publicIDs)
 	}
 
 	return responses, nil
@@ -893,6 +895,21 @@ func (s *VenueService) VerifyVenue(venueID uint) (*contracts.VenueDetailResponse
 
 // buildVenueResponse converts a Venue model to contracts.VenueDetailResponse
 func (s *VenueService) buildVenueResponse(venue *catalogm.Venue) *contracts.VenueDetailResponse {
+	return assembleVenueResponse(venue, s.publicSubmitterIDs(*venue))
+}
+
+// publicSubmitterIDs is shared.BatchPublicUserIDs over the submitters of venues.
+func (s *VenueService) publicSubmitterIDs(venues ...catalogm.Venue) map[uint]*uint {
+	ids := make([]uint, len(venues))
+	for i := range venues {
+		ids[i] = shared.UserIDOrZero(venues[i].SubmittedBy)
+	}
+	return shared.BatchPublicUserIDs(s.db, ids)
+}
+
+// assembleVenueResponse is buildVenueResponse without a query, for a list that
+// has resolved publicSubmitterIDs once for the page.
+func assembleVenueResponse(venue *catalogm.Venue, publicIDs map[uint]*uint) *contracts.VenueDetailResponse {
 	slug := ""
 	if venue.Slug != nil {
 		slug = *venue.Slug
@@ -944,7 +961,7 @@ func (s *VenueService) buildVenueResponse(venue *catalogm.Venue) *contracts.Venu
 		Description:      venue.Description,
 		ImageURL:         venue.ImageURL,
 		Verified:         venue.Verified,
-		SubmittedBy:      venue.SubmittedBy,
+		SubmittedBy:      publicIDs[shared.UserIDOrZero(venue.SubmittedBy)],
 		Social: contracts.SocialResponse{
 			Instagram:  venue.Social.Instagram,
 			Facebook:   venue.Social.Facebook,
@@ -1375,9 +1392,14 @@ func (s *VenueService) GetVenuesWithShowCounts(filters contracts.VenueListFilter
 	responses := make([]*contracts.VenueWithShowCountResponse, len(venuesWithCount))
 	dataSources := make(map[uint]*string, len(venuesWithCount))
 	nextShowIDs := make(map[uint]uint, len(venuesWithCount))
+	submitters := make([]uint, len(venuesWithCount))
+	for i := range venuesWithCount {
+		submitters[i] = shared.UserIDOrZero(venuesWithCount[i].SubmittedBy)
+	}
+	publicIDs := shared.BatchPublicUserIDs(s.db, submitters)
 	for i, vc := range venuesWithCount {
 		responses[i] = &contracts.VenueWithShowCountResponse{
-			VenueDetailResponse: *s.buildVenueResponse(&vc.Venue),
+			VenueDetailResponse: *assembleVenueResponse(&vc.Venue, publicIDs),
 			UpcomingShowCount:   int(vc.UpcomingShowCount),
 			NextShow:            venueListShowRef(vc.NextShowEventDate, vc.NextShowSlug, vc.NextShowTitle, vc.NextShowIsCancelled),
 			LastShow:            venueListShowRef(vc.LastShowEventDate, vc.LastShowSlug, vc.LastShowTitle, vc.LastShowIsCancelled),

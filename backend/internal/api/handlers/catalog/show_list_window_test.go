@@ -18,7 +18,7 @@ import (
 // newCalendarShowHandler wires a ShowHandler over a mock show service. Only the
 // show service is exercised by the two calendar handlers, so the rest stay nil.
 func newCalendarShowHandler(mock *testhelpers.MockShowService) *ShowHandler {
-	return NewShowHandler(mock, nil, nil, nil, nil, nil, nil, nil)
+	return NewShowHandler(mock, nil, nil, nil, nil, nil, nil, nil, nil)
 }
 
 // A half-stated window is a client error rather than a wider list. The service's

@@ -108,7 +108,7 @@ func (s *CleanupTagPruneTestSuite) applyTag(tag *catalogm.Tag, entityType string
 		TagID:         tag.ID,
 		EntityType:    entityType,
 		EntityID:      entityID,
-		AddedByUserID: adder.ID,
+		AddedByUserID: &adder.ID,
 	}
 	s.Require().NoError(s.db.Create(et).Error)
 

@@ -178,7 +178,7 @@ func TestEntityTagEndpointGatesCrewMembershipOnTier(t *testing.T) {
 			// collide with whatever the apply above did.
 			target := testhelpers.CreateArtist(td.DB, "Crew Removal Band "+tc.tier)
 			if err := td.DB.Create(&catalogm.EntityTag{
-				TagID: crew.ID, EntityType: catalogm.TagEntityArtist, EntityID: target.ID, AddedByUserID: seeder.ID,
+				TagID: crew.ID, EntityType: catalogm.TagEntityArtist, EntityID: target.ID, AddedByUserID: &seeder.ID,
 			}).Error; err != nil {
 				t.Fatalf("seed crew edge: %v", err)
 			}

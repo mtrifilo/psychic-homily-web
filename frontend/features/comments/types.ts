@@ -31,7 +31,9 @@ export interface Comment {
   // pre-existing test fixtures + cache-write paths predate this field;
   // treat absence as "comment" at use sites.
   kind?: string
-  user_id: number
+  /** Null when the author's account is closed or deleted. */
+  user_id: number | null
+  /** "[deleted]" when the author's account is closed or deleted. */
   author_name: string
   /**
    * Author's username when set, used to link the byline to /users/:username.

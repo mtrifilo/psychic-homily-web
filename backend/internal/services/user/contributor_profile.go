@@ -919,6 +919,9 @@ var contributionMetadataKeys = map[string][]string{
 	"create_radio_show":           nil,
 	"update_radio_show":           nil,
 	"delete_radio_show":           nil,
+	"unpublish_show":              nil,
+	"make_show_private":           nil,
+	"publish_show":                nil,
 	"trigger_radio_station_sync":  nil,
 	"trigger_radio_show_backfill": nil,
 	"link_radio_play":             nil,
@@ -1043,6 +1046,18 @@ func projectContributionMetadata(action string, metadata map[string]interface{})
 	return projected
 }
 
+// contributionAdminHistoryOnlyActions are the audit actions no contribution
+// surface serves to anyone, the actor included.
+//
+// The show gate alone does not cover them: it reads the show's status NOW, so a
+// show that was hidden and then published again would tell every reader it had
+// once been hidden, and who hid it.
+var contributionAdminHistoryOnlyActions = []string{
+	"unpublish_show",
+	"make_show_private",
+	"publish_show",
+}
+
 // contributionVisibilitySQL returns the condition that decides ONE row of an
 // audit-shaped result against viewer, plus its bind arguments.
 //
@@ -1054,6 +1069,8 @@ func projectContributionMetadata(action string, metadata map[string]interface{})
 //
 // alias is the table or subquery alias holding action, entity_type, entity_id
 // and metadata, and is a literal in the calling code.
+//
+// contributionAdminHistoryOnlyActions are refused first, whoever the viewer is.
 //
 // THE ACTION IS READ BEFORE THE ENTITY TYPE, because a row's entity_type does
 // not by itself say which table its entity_id belongs to. The entity request
@@ -1119,7 +1136,7 @@ func contributionVisibilitySQL(alias string, viewer contracts.ShowViewer) (strin
 	parentIDAbsent := "(" + parentIDExpr + " IS NULL OR " + parentIDExpr + " = '0')"
 
 	cond := fmt.Sprintf(
-		"(CASE WHEN %s.action IN ? THEN %s ELSE ("+
+		"(%s.action NOT IN ? AND CASE WHEN %s.action IN ? THEN %s ELSE ("+
 			"(%s.entity_type NOT IN ? OR %s)"+
 			" AND (%s.entity_type <> ?"+
 			" OR (CASE WHEN %s.action IN ? THEN (%s OR %s"+
@@ -1127,6 +1144,7 @@ func contributionVisibilitySQL(alias string, viewer contracts.ShowViewer) (strin
 			" WHEN %s.action IN ? THEN %s"+
 			" ELSE FALSE END))"+
 			") END)",
+		alias,
 		alias, visibleRequests,
 		alias, visibleShows,
 		alias,
@@ -1135,6 +1153,7 @@ func contributionVisibilitySQL(alias string, viewer contracts.ShowViewer) (strin
 		alias, servedCollections)
 
 	var args []interface{}
+	args = append(args, contributionAdminHistoryOnlyActions)
 	args = append(args, contributionEntityRequestActionNames)
 	args = append(args, visibleRequestArgs...)
 	args = append(args, contributionShowEntityTypes)

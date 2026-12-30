@@ -97,7 +97,8 @@ export interface PendingEditResponse {
    * to entity_id alone produces broken URLs (those routes are slug-only).
    */
   entity_slug?: string | null
-  submitted_by: number
+  /** Null when the submitter deleted their account. */
+  submitted_by: number | null
   submitter_name: string
   /**
    * Submitter's username when set, null otherwise. Pass to

@@ -1228,24 +1228,6 @@ func (suite *UserServiceIntegrationTestSuite) TestGetDeletionSummary_Success() {
 	suite.Equal(int64(1), summary.PasskeysCount)
 }
 
-// revisions references users with no ON DELETE action, so an account that made
-// an edit cannot be deleted. Its active days go all the same.
-func (suite *UserServiceIntegrationTestSuite) TestPermanentlyDeleteUser_ActiveDaysGoWhenTheDeleteIsBlocked() {
-	user := &authm.User{Email: stringPtr("permdelete-blocked@example.com"), IsActive: true}
-	suite.Require().NoError(suite.db.Create(user).Error)
-	suite.Require().NoError(suite.db.Exec(
-		`INSERT INTO revisions (entity_type, entity_id, user_id, field_changes) VALUES ('artist', 1, ?, '[]')`, user.ID).Error)
-	suite.Require().NoError(suite.db.Exec(
-		`INSERT INTO user_active_days (user_id, day) VALUES (?, '2026-12-23')`, user.ID).Error)
-
-	suite.Require().Error(suite.userService.PermanentlyDeleteUser(user.ID))
-
-	days, err := activeDaysOf(suite.db, user.ID)
-	suite.Require().NoError(err)
-	suite.Empty(days)
-	suite.Require().NoError(suite.db.Exec(`DELETE FROM revisions WHERE user_id = ?`, user.ID).Error)
-}
-
 func (suite *UserServiceIntegrationTestSuite) TestPermanentlyDeleteUser() {
 	// Create user with related data
 	user := &authm.User{
@@ -1303,8 +1285,7 @@ func (suite *UserServiceIntegrationTestSuite) TestPermanentlyDeleteUser() {
 		`INSERT INTO user_active_days (user_id, day) VALUES (?, '2026-12-22'), (?, '2026-12-23')`,
 		user.ID, user.ID).Error)
 
-	err := suite.userService.PermanentlyDeleteUser(user.ID)
-	suite.Require().NoError(err)
+	suite.purge(suite.db, user.ID)
 
 	var activeDays int64
 	suite.Require().NoError(suite.db.Raw(`SELECT COUNT(*) FROM user_active_days WHERE user_id = ?`, user.ID).Scan(&activeDays).Error)

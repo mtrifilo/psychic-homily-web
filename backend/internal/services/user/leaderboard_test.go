@@ -189,7 +189,7 @@ func (suite *LeaderboardServiceIntegrationTestSuite) createTag(addedByUserID uin
 		TagID:         tag.ID,
 		EntityType:    "artist",
 		EntityID:      1, // doesn't need to exist for count
-		AddedByUserID: addedByUserID,
+		AddedByUserID: &addedByUserID,
 	}
 	err = suite.db.Create(entityTag).Error
 	suite.Require().NoError(err)
@@ -199,7 +199,7 @@ func (suite *LeaderboardServiceIntegrationTestSuite) createRevision(userID uint)
 	rev := &adminm.Revision{
 		EntityType: "artist",
 		EntityID:   1,
-		UserID:     userID,
+		UserID:     &userID,
 		FieldChanges: func() *json.RawMessage {
 			raw := json.RawMessage(`[{"field":"name","old_value":"old","new_value":"new"}]`)
 			return &raw
@@ -338,7 +338,7 @@ func (suite *LeaderboardServiceIntegrationTestSuite) createTagOn(addedByUserID u
 		TagID:         tag.ID,
 		EntityType:    entityType,
 		EntityID:      entityID,
-		AddedByUserID: addedByUserID,
+		AddedByUserID: &addedByUserID,
 	}).Error)
 }
 
@@ -366,7 +366,7 @@ func (suite *LeaderboardServiceIntegrationTestSuite) TestGetLeaderboard_Requests
 		Description: &desc,
 		EntityType:  "show",
 		Status:      "fulfilled",
-		RequesterID: alice.ID,
+		RequesterID: &alice.ID,
 		FulfillerID: &alice.ID,
 	}
 	err := suite.db.Create(req).Error

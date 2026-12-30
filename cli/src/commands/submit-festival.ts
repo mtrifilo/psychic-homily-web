@@ -21,6 +21,7 @@ import {
   onDay,
   lineupInputProblem,
   lineupEntryBody,
+  outsideDatesWarning,
   textOnlyLabel,
   type FestivalArtistInput,
   type LineupEntry,
@@ -240,6 +241,22 @@ function previewEdition({ dupResult }: PlannedFestival): void {
     .filter((f) => f?.status === "already_set")
     .map((f) => `${f!.field} "${f!.existing}", not "${f!.proposed}"`);
   if (kept.length > 0) display.warn(`Is it the same edition? The stored one keeps ${kept.join("; ")}`);
+}
+
+/**
+ * Warns about acts on a day outside the dates the festival has after this run:
+ * a stored date stays, whatever the input says.
+ */
+function warnDaysOutsideDates({ input, dupResult }: PlannedFestival): void {
+  const date = (name: "start_date" | "end_date") => {
+    const field = dupResult.fields.find((f) => f.field === name);
+    return field?.existing || input[name];
+  };
+  const warning = outsideDatesWarning(
+    { name: dupResult.existingName ?? input.name, start_date: date("start_date"), end_date: date("end_date") },
+    input.artists ?? [],
+  );
+  if (warning) display.warn(`  ${warning}`);
 }
 
 function previewCancellations({ marks }: PlannedFestival): void {
@@ -533,6 +550,7 @@ export async function submitFestivals(
     if (p.artists.length > 0) {
       previewArtists(p.artists);
     }
+    warnDaysOutsideDates(p);
     previewCancellations(p);
     if (f.venues?.length) {
       display.kv("Venues", `${f.venues.length} to resolve`);
@@ -565,6 +583,7 @@ export async function submitFestivals(
     if (p.artists.length > 0) {
       previewArtists(p.artists);
     }
+    warnDaysOutsideDates(p);
     previewCancellations(p);
     if (f.venues?.length) {
       display.kv("Venues", `${f.venues.length} to resolve & link`);
@@ -589,6 +608,7 @@ export async function submitFestivals(
     if (p.input.artists?.length) {
       display.kv("Artists", `${p.input.artists.length} to resolve & link`);
     }
+    warnDaysOutsideDates(p);
     previewCancellations(p);
     if (p.input.venues?.length) {
       display.kv("Venues", `${p.input.venues.length} to resolve & link`);

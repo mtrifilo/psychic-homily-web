@@ -169,7 +169,7 @@ func (s *AutoPromotionIntegrationTestSuite) createPendingEditWithStatus(userID u
 	edit := &adminm.PendingEntityEdit{
 		EntityType:   entityType,
 		EntityID:     entityID,
-		SubmittedBy:  userID,
+		SubmittedBy:  &userID,
 		FieldChanges: raw,
 		Summary:      "test edit",
 		Status:       status,
@@ -187,7 +187,7 @@ func (s *AutoPromotionIntegrationTestSuite) createRevision(userID uint, entityTy
 	rev := &adminm.Revision{
 		EntityType:   entityType,
 		EntityID:     entityID,
-		UserID:       userID,
+		UserID:       &userID,
 		FieldChanges: raw,
 	}
 	err := s.db.Create(rev).Error

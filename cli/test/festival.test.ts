@@ -306,6 +306,49 @@ describe("linkArtistsToFestival", () => {
     expect(await warned()).toBe(false);
   });
 
+  describe("a day outside the stored dates", () => {
+    const DATES = { start_date: "2026-03-07", end_date: "2026-03-08" };
+    const run = async (
+      dates: Record<string, string>,
+      days: (string | undefined)[],
+      { confirm = false, replace = false } = {},
+    ) => {
+      setupFestivalMock(dates);
+      setupFestivalArtistsMock([]);
+      addMockRoute("POST", /\/festivals\/42\/artists$/, () => ({}));
+      const acts = days.map((day_date, i) => ({ name: `Act ${i}`, text_only: true, day_date }));
+      const warn = spyOn(display, "warn").mockImplementation(() => {});
+      try {
+        const results = await linkArtistsToFestival("viva-phx-2026", acts, TEST_ENV, { confirm, replace });
+        return { results, warnings: warn.mock.calls.map(([t]) => t).filter((t) => t.startsWith("Outside the dates")) };
+      } finally {
+        warn.mockRestore();
+      }
+    };
+
+    test("warns in the dry run and the confirmed run, and is still linked", async () => {
+      const expected = [
+        'Outside the dates of "Viva PHX 2026" (2026-03-07 to 2026-03-08), check for a typo (allowed): ' +
+          '"Act 0" on 2026-03-06, "Act 3" on 2026-03-09',
+      ];
+      const days = ["2026-03-06", "2026-03-07", "2026-03-08", "2026-03-09", undefined];
+      const dry = await run(DATES, days);
+      expect(dry.warnings).toEqual(expected);
+      expect(dry.results).toEqual([]);
+      for (const replace of [false, true]) {
+        const confirmed = await run(DATES, days, { confirm: true, replace });
+        expect(confirmed.warnings).toEqual(expected);
+        expect(confirmed.results.map((r) => r.action)).toEqual(days.map(() => "linked"));
+      }
+    });
+
+    test("does not warn for the edge days, for no day, or when the dates are not known", async () => {
+      expect((await run(DATES, ["2026-03-07", "2026-03-08", undefined])).warnings).toEqual([]);
+      resetMocks();
+      expect((await run({}, ["2026-03-06"])).warnings).toEqual([]);
+    });
+  });
+
   test("links artists with --confirm", async () => {
     setupFestivalMock();
     setupArtistSearchMock({

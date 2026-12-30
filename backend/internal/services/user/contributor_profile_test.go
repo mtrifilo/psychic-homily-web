@@ -574,7 +574,7 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionS
 	// Create a request
 	request := &communitym.Request{
 		Title: "Add new band", EntityType: "artist",
-		RequesterID: requester.ID, Status: communitym.RequestStatusPending,
+		RequesterID: &requester.ID, Status: communitym.RequestStatusPending,
 	}
 	suite.Require().NoError(suite.db.Create(request).Error)
 
@@ -601,11 +601,11 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionS
 	// Add items
 	suite.Require().NoError(suite.db.Create(&communitym.CollectionItem{
 		CollectionID: collection.ID, EntityType: "artist", EntityID: 1,
-		AddedByUserID: user.ID,
+		AddedByUserID: &user.ID,
 	}).Error)
 	suite.Require().NoError(suite.db.Create(&communitym.CollectionItem{
 		CollectionID: collection.ID, EntityType: "release", EntityID: 2,
-		AddedByUserID: user.ID,
+		AddedByUserID: &user.ID,
 	}).Error)
 
 	stats, err := suite.profileService.GetContributionStats(user.ID, contracts.ShowViewer{UserID: user.ID})
@@ -647,11 +647,11 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionS
 
 	fieldChanges := json.RawMessage(`[{"field":"name","old_value":"Old","new_value":"New"}]`)
 	suite.Require().NoError(suite.db.Create(&adminm.Revision{
-		EntityType: "artist", EntityID: 1, UserID: user.ID,
+		EntityType: "artist", EntityID: 1, UserID: &user.ID,
 		FieldChanges: &fieldChanges,
 	}).Error)
 	suite.Require().NoError(suite.db.Create(&adminm.Revision{
-		EntityType: "venue", EntityID: 2, UserID: user.ID,
+		EntityType: "venue", EntityID: 2, UserID: &user.ID,
 		FieldChanges: &fieldChanges,
 	}).Error)
 
@@ -665,7 +665,7 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionS
 
 	fieldChanges := json.RawMessage(`[{"field":"name","old_value":"Old","new_value":"New"}]`)
 	suite.Require().NoError(suite.db.Create(&adminm.PendingEntityEdit{
-		EntityType: "artist", EntityID: 1, SubmittedBy: user.ID,
+		EntityType: "artist", EntityID: 1, SubmittedBy: &user.ID,
 		FieldChanges: &fieldChanges, Summary: "Fix name",
 		Status: adminm.PendingEditStatusPending,
 	}).Error)
@@ -682,19 +682,19 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionS
 	// 3 approved, 1 rejected = 75% approval rate
 	for i := 0; i < 3; i++ {
 		suite.Require().NoError(suite.db.Create(&adminm.PendingEntityEdit{
-			EntityType: "artist", EntityID: uint(i + 1), SubmittedBy: user.ID,
+			EntityType: "artist", EntityID: uint(i + 1), SubmittedBy: &user.ID,
 			FieldChanges: &fieldChanges, Summary: "Edit",
 			Status: adminm.PendingEditStatusApproved,
 		}).Error)
 	}
 	suite.Require().NoError(suite.db.Create(&adminm.PendingEntityEdit{
-		EntityType: "venue", EntityID: 1, SubmittedBy: user.ID,
+		EntityType: "venue", EntityID: 1, SubmittedBy: &user.ID,
 		FieldChanges: &fieldChanges, Summary: "Edit",
 		Status: adminm.PendingEditStatusRejected,
 	}).Error)
 	// Pending edits should not affect rate
 	suite.Require().NoError(suite.db.Create(&adminm.PendingEntityEdit{
-		EntityType: "venue", EntityID: 2, SubmittedBy: user.ID,
+		EntityType: "venue", EntityID: 2, SubmittedBy: &user.ID,
 		FieldChanges: &fieldChanges, Summary: "Edit",
 		Status: adminm.PendingEditStatusPending,
 	}).Error)
@@ -822,7 +822,7 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionS
 	// Create a revision (1 contribution)
 	fieldChanges := json.RawMessage(`[{"field":"name","old_value":"Old","new_value":"New"}]`)
 	suite.Require().NoError(suite.db.Create(&adminm.Revision{
-		EntityType: "artist", EntityID: 1, UserID: user.ID,
+		EntityType: "artist", EntityID: 1, UserID: &user.ID,
 		FieldChanges: &fieldChanges,
 	}).Error)
 
@@ -1095,7 +1095,7 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionH
 			suite.Require().NoError(suite.db.Create(&adminm.PendingEntityEdit{
 				EntityType:   tc.entityType,
 				EntityID:     entityID,
-				SubmittedBy:  user.ID,
+				SubmittedBy:  &user.ID,
 				FieldChanges: &changes,
 				Summary:      "Fix name",
 				Status:       adminm.PendingEditStatusPending,
@@ -1604,7 +1604,7 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetActivityHeatm
 	user := suite.createTestUser("heatmap_revisions")
 	fieldChanges := json.RawMessage(`[{"field":"name","old_value":"Old","new_value":"New"}]`)
 	suite.Require().NoError(suite.db.Create(&adminm.Revision{
-		EntityType: "artist", EntityID: 1, UserID: user.ID,
+		EntityType: "artist", EntityID: 1, UserID: &user.ID,
 		FieldChanges: &fieldChanges,
 	}).Error)
 
@@ -1622,7 +1622,7 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetActivityHeatm
 	suite.Require().NoError(suite.db.Create(&adminm.PendingEntityEdit{
 		EntityType:   "venue",
 		EntityID:     1,
-		SubmittedBy:  user.ID,
+		SubmittedBy:  &user.ID,
 		Status:       adminm.PendingEditStatusPending,
 		FieldChanges: &fieldChanges,
 	}).Error)
@@ -1645,13 +1645,13 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetActivityHeatm
 	helper.LogAction(user.ID, "edit_artist", "artist", 1, nil)
 	fieldChanges := json.RawMessage(`[{"field":"name","old_value":"Old","new_value":"New"}]`)
 	suite.Require().NoError(suite.db.Create(&adminm.Revision{
-		EntityType: "artist", EntityID: 1, UserID: user.ID,
+		EntityType: "artist", EntityID: 1, UserID: &user.ID,
 		FieldChanges: &fieldChanges,
 	}).Error)
 	suite.Require().NoError(suite.db.Create(&adminm.PendingEntityEdit{
 		EntityType:   "venue",
 		EntityID:     1,
-		SubmittedBy:  user.ID,
+		SubmittedBy:  &user.ID,
 		Status:       adminm.PendingEditStatusPending,
 		FieldChanges: &fieldChanges,
 	}).Error)
@@ -1883,7 +1883,7 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestPercentileRankin
 			TagID:         tag.ID,
 			EntityType:    "artist",
 			EntityID:      artist.ID + uint(i), // different entity IDs to avoid unique constraint
-			AddedByUserID: users[0].ID,
+			AddedByUserID: &users[0].ID,
 		}
 		suite.Require().NoError(suite.db.Create(et).Error)
 	}
@@ -1910,7 +1910,7 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestPercentileRankin
 	rev := &adminm.Revision{
 		EntityType:   "artist",
 		EntityID:     1,
-		UserID:       users[0].ID,
+		UserID:       &users[0].ID,
 		FieldChanges: nil,
 	}
 	// field_changes must be non-nil JSONB
@@ -1923,7 +1923,7 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestPercentileRankin
 	pe := &adminm.PendingEntityEdit{
 		EntityType:   "artist",
 		EntityID:     1,
-		SubmittedBy:  users[0].ID,
+		SubmittedBy:  &users[0].ID,
 		FieldChanges: &changes,
 		Summary:      "Test edit",
 		Status:       adminm.PendingEditStatusApproved,
@@ -1952,7 +1952,7 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestPercentileRankin
 	req := &communitym.Request{
 		Title:       "Find artist info",
 		EntityType:  "artist",
-		RequesterID: users[1].ID,
+		RequesterID: &users[1].ID,
 		FulfillerID: &users[0].ID,
 		Status:      communitym.RequestStatusFulfilled,
 	}
@@ -2059,7 +2059,7 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) createCollectionItem
 		CollectionID:  collectionID,
 		EntityType:    "artist",
 		EntityID:      1,
-		AddedByUserID: addedBy,
+		AddedByUserID: &addedBy,
 		CreatedAt:     time.Now().UTC(),
 	}
 	suite.Require().NoError(suite.db.Create(item).Error)
@@ -2774,6 +2774,36 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionS
 			"lists disagree, so one of them is counting a row the other withholds")
 }
 
+// The show is public again, so its own gate passes every row. Only the action
+// says that a row records the show having been hidden.
+func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_WithholdShowVisibilityChanges() {
+	moderator := suite.createTestUser("visibilitymod")
+	submitter := suite.createTestUser("visibilitysubmitter")
+	show := suite.createShow(submitter.ID, "Republished Show")
+
+	suite.auditLog.LogAction(moderator.ID, "approve_show", "show", show.ID, nil)
+	for _, action := range contributionAdminHistoryOnlyActions {
+		suite.auditLog.LogAction(moderator.ID, action, "show", show.ID, nil)
+	}
+
+	for name, viewer := range map[string]contracts.ShowViewer{
+		"anonymous": {},
+		"actor":     {UserID: moderator.ID},
+		"admin":     {UserID: moderator.ID, IsAdmin: true},
+	} {
+		entries, total, err := suite.profileService.GetContributionHistory(moderator.ID, 50, 0, "", viewer)
+		suite.Require().NoError(err)
+		suite.Equal(int64(1), total, name)
+		suite.Require().Len(entries, 1, name)
+		suite.Equal("approve_show", entries[0].Action, name)
+
+		heatmap, err := suite.profileService.GetActivityHeatmap(moderator.ID, viewer)
+		suite.Require().NoError(err)
+		suite.Require().Len(heatmap.Days, 1, name)
+		suite.Equal(1, heatmap.Days[0].Count, name)
+	}
+}
+
 // tags_applied IS THE PUBLIC-TIER COUNT, on the value as well as the position.
 //
 // entity_tags is polymorphic, so a row can name a gated show or a private
@@ -2797,7 +2827,7 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetPercentileRan
 	suite.Require().NoError(suite.db.Create(tag).Error)
 	for _, showID := range []uint{open.ID, gated.ID} {
 		suite.Require().NoError(suite.db.Create(&catalogm.EntityTag{
-			TagID: tag.ID, EntityType: "show", EntityID: showID, AddedByUserID: tagger.ID,
+			TagID: tag.ID, EntityType: "show", EntityID: showID, AddedByUserID: &tagger.ID,
 		}).Error)
 	}
 
@@ -2812,7 +2842,7 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetPercentileRan
 	peerTag := &catalogm.Tag{Name: "ranked peer tag", Slug: "ranked-peer-tag", Category: "genre"}
 	suite.Require().NoError(suite.db.Create(peerTag).Error)
 	suite.Require().NoError(suite.db.Create(&catalogm.EntityTag{
-		TagID: peerTag.ID, EntityType: "show", EntityID: gated.ID, AddedByUserID: peer.ID,
+		TagID: peerTag.ID, EntityType: "show", EntityID: gated.ID, AddedByUserID: &peer.ID,
 	}).Error)
 
 	result, err := suite.profileService.GetPercentileRankings(tagger.ID)
@@ -2860,7 +2890,7 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) createDecidedEntityR
 	request := &communitym.EntityRequest{
 		EntityType:      entityType,
 		Payload:         &payload,
-		RequesterID:     requesterID,
+		RequesterID:     &requesterID,
 		SourceContext:   communitym.EntityRequestSourceManual,
 		DecisionState:   state,
 		CreatedEntityID: createdEntityID,

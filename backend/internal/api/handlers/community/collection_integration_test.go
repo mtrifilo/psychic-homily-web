@@ -1769,7 +1769,7 @@ func (s *CollectionHandlerIntegrationSuite) TestCollectionTagEndpointsInheritCre
 		TagID:         crew.ID,
 		EntityType:    catalogm.TagEntityCollection,
 		EntityID:      coll.ID,
-		AddedByUserID: user.ID,
+		AddedByUserID: &user.ID,
 	}).Error)
 	_, err = s.handler.RemoveCollectionTagHandler(ctx, &RemoveCollectionTagHandlerRequest{
 		Slug:  coll.Slug,

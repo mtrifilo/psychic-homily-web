@@ -526,12 +526,12 @@ func (s *NotificationFilterService) deliverArtistAlert(
 // It counts only the email-lane rows of the two-lane alert types, and that
 // narrowness is the point rather than an oversight.
 //
-// The obvious alternative — reusing the wider channel count the filter sender
-// does — looked like sharing one budget and is not, because that count is over
-// ROWS, not over emails. The filter writer stamps channel='email'
-// unconditionally, including on rows that are a user's only IN-APP record and
-// for which no mail was ever sent. A user with a busy in-app-only filter
-// therefore accumulates a full day's "email"
+// The obvious alternative, reusing the filter sender's count
+// (withinDailyShowEmailCap), looks like sharing one budget and is not, because
+// that count is over ROWS and only estimates emails. The filter writer stamps
+// channel='email' unconditionally, including on rows that are a user's only
+// IN-APP record and for which no mail was ever sent. A user with a busy
+// in-app-only filter therefore accumulates a full day's "email"
 // allowance without receiving a single message, and an alert email they
 // explicitly opted into would be refused. Worse, it would be refused
 // PERMANENTLY: the in-app lane for that show is already claimed, so the next

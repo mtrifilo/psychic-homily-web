@@ -15,24 +15,24 @@ import type { FestivalListItem } from '../types'
 export type FestivalCardDensity = 'compact' | 'comfortable' | 'expanded'
 
 /**
- * A festival's dates. A cancelled edition is marked as the year strip marks a
- * cancelled year: struck through, with the word after it. In a one-line row
- * (`oneLine`) a phone keeps the strike alone, as the strip does, because the
- * word would take the room of the festival's name; it is still read out.
+ * A festival's dates. A cancelled edition's are struck through, with the word
+ * after them at every width (the year strip drops the word on a phone).
  */
-function FestivalDates({
-  festival,
-  oneLine = false,
-}: {
-  festival: FestivalListItem
-  oneLine?: boolean
-}) {
+function FestivalDates({ festival }: { festival: FestivalListItem }) {
   const dates = formatFestivalDateRange(festival.start_date, festival.end_date)
   if (festival.status !== 'cancelled') return dates
   return (
     <span className="whitespace-nowrap">
-      <s>{dates}</s>
-      <span className={cn(oneLine && 'max-sm:sr-only')}> (cancelled)</span>
+      <s>{dates}</s> (cancelled)
+    </span>
+  )
+}
+
+/** Follows a fact rather than leading one, so a wrapped line never starts with it. */
+function PhoneFactDot() {
+  return (
+    <span aria-hidden="true" className="sm:hidden">
+      {' ·'}
     </span>
   )
 }
@@ -56,27 +56,38 @@ export function FestivalCard({
 
   if (density === 'compact') {
     return (
-      <article className="flex items-center gap-3 px-3 py-1.5 hover:bg-muted/50 rounded-md transition-colors">
+      <article className="flex items-center gap-3 px-3 py-1.5 hover:bg-muted/50 rounded-md transition-colors max-sm:block max-sm:rounded-none max-sm:border-b max-sm:border-border max-sm:px-0">
         {festival.edition_year > 0 && (
-          <span className="text-xs font-semibold text-muted-foreground shrink-0 tabular-nums">
+          <span className="text-xs font-semibold text-muted-foreground shrink-0 tabular-nums max-sm:hidden">
             {festival.edition_year}
           </span>
         )}
         <Link
           href={festivalUrl}
-          className="font-medium text-sm truncate flex-1 hover:text-link"
+          className="block font-medium text-sm hover:text-link max-sm:break-words sm:flex-1 sm:truncate"
         >
           {festival.name}
         </Link>
-        {location && (
-          <span className="text-xs text-muted-foreground shrink-0">{location}</span>
-        )}
-        <span className="text-xs text-muted-foreground shrink-0">
-          <FestivalDates festival={festival} oneLine />
-        </span>
-        <span className="text-xs text-muted-foreground shrink-0">
-          {festival.artist_count} artists
-        </span>
+        {/* One line of facts under the name on a phone; from `sm` the wrapper
+            has no box and the facts are columns of the row. The place is
+            written twice, one copy per width, so that it is read out in the
+            order it is shown: after the dates on a phone, before them wider. */}
+        <div className="mt-0.5 flex flex-wrap gap-x-1 text-xs text-muted-foreground sm:contents">
+          {location && (
+            <span className="shrink-0 max-sm:hidden">{location}</span>
+          )}
+          <span className="sm:shrink-0">
+            <FestivalDates festival={festival} />
+            <PhoneFactDot />
+          </span>
+          {location && (
+            <span className="sm:hidden">
+              {location}
+              <PhoneFactDot />
+            </span>
+          )}
+          <span className="sm:shrink-0">{festival.artist_count} artists</span>
+        </div>
       </article>
     )
   }

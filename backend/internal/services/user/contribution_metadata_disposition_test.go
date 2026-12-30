@@ -654,6 +654,20 @@ func namesAnEntityRequest(w writtenAction) bool {
 	return strings.Contains(w.action, "entity_request")
 }
 
+// A renamed action would leave its old name here and reach public timelines.
+func TestAdminHistoryOnlyActionsAreAllWritten(t *testing.T) {
+	written := map[string]bool{}
+	for _, w := range auditActionsWritten(t) {
+		written[w.action] = true
+	}
+	for _, action := range contributionAdminHistoryOnlyActions {
+		if !written[action] {
+			t.Errorf("contributionAdminHistoryOnlyActions names %q, which no writer produces; "+
+				"if the action was renamed, rename it here too", action)
+		}
+	}
+}
+
 // THE ENTITY REQUEST FAMILY IS THE ONE THE ENTITY-TYPE ARMS MUST NOT JUDGE, and
 // its membership is hand-maintained. This is the tripwire on that: an action
 // naming entity requests that nobody added to the map would be decided against

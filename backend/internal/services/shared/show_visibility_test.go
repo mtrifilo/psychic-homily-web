@@ -128,7 +128,7 @@ func TestShowVisibilitySpellingsAgree(t *testing.T) {
 			revision := &adminm.Revision{
 				EntityType:   shared.RevisionEntityTypeShow,
 				EntityID:     show.ID,
-				UserID:       submitter,
+				UserID:       &submitter,
 				FieldChanges: &emptyFieldChanges,
 			}
 			if err := td.DB.Create(revision).Error; err != nil {

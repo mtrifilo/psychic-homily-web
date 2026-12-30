@@ -143,15 +143,10 @@ type TagSearchResult struct {
 
 // EntityTagResponse represents a tag applied to an entity with vote info.
 //
-// Attribution fields (PSY-479): AddedByUserID, AddedByUsername, and AddedAt
-// are always populated from the entity_tags row. Both AddedByUserID and
-// AddedAt use pointer types so the JSON encodes null (not the zero value)
-// when an association predates user attribution or the FK has been broken
-// by a soft-delete fixup. AddedByUsername is *string for the same reason —
-// older seed rows can have a valid user_id whose user has username=null
-// (e.g. accounts that never set one). The frontend hover card renders a
-// "Source: system seed" line in those null cases instead of suppressing
-// attribution entirely.
+// AddedByUserID null means the person who applied the tag closed or deleted
+// their account; the hover card names them "[deleted]". AddedByUserID set with
+// AddedByUsername null is a live account with no username, which the hover card
+// renders as "Source: system seed".
 type EntityTagResponse struct {
 	TagID           uint       `json:"tag_id"`
 	Name            string     `json:"name"`
