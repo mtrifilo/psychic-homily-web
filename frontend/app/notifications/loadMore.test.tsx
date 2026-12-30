@@ -209,6 +209,24 @@ describe('/notifications [Load more]', () => {
     await waitFor(() => expect(listedRow(1)).toBeInTheDocument())
   })
 
+  it('still brings the rows when a mark-read drops the retry of a failed load', async () => {
+    fillInbox(60, id => id === 55)
+    await openInbox()
+    failOffsets.add(50)
+    await userEvent.click(loadMoreButton()!)
+    await screen.findByText("Couldn't load more. Try again.")
+    failOffsets.clear()
+    const reads = holdReads(offset => offset === 50)
+    await userEvent.click(loadMoreButton()!)
+    await waitFor(() => expect(reads.waiting).toHaveLength(1))
+
+    await userEvent.click(within(listedRow(55)!).getByRole('button', { name: '[mark read]' }))
+    await waitFor(() => expect(screen.queryByText('1 unread')).not.toBeInTheDocument())
+    await reads.release()
+
+    await waitFor(() => expect(listedRow(1)).toBeInTheDocument())
+  })
+
   it('lets the read after a mark-read finish before it loads', async () => {
     fillInbox(60, id => id === 55)
     await openInbox()
@@ -217,10 +235,14 @@ describe('/notifications [Load more]', () => {
     await waitFor(() => expect(reads.waiting).toHaveLength(1))
 
     await userEvent.click(loadMoreButton()!)
-    expect(screen.getByRole('button', { name: 'Loading…' })).toBeInTheDocument()
+    const loadingButton = () => screen.getByRole('button', { name: 'Loading…' })
+    expect(loadingButton()).toBeInTheDocument()
+    // The row it marks joins the Earlier group above the control meanwhile.
+    loadingButton().focus()
     await reads.release()
 
     await waitFor(() => expect(listedRow(1)).toBeInTheDocument())
     expect(screen.queryByRole('button', { name: '[mark read]' })).not.toBeInTheDocument()
+    expect(listedRow(10)).toContainElement(document.activeElement as HTMLElement)
   })
 })

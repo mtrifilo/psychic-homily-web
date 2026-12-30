@@ -85,6 +85,7 @@ export default function NotificationInboxPage() {
     hasNextPage,
     fetchNextPage,
     isFetchNextPageError,
+    errorUpdateCount,
   } = useNotificationInbox()
   const markRead = useMarkNotificationsRead()
   const [view, setView] = useState<InboxView>('unread')
@@ -153,15 +154,12 @@ export default function NotificationInboxPage() {
     void refetch({ cancelRefetch: false })
   }, [arrivalRowMissing, arrivalEntryId, refetch])
 
-  // The last list on the page, the one [Load more] sits under, and the rows it
-  // held when more were asked for, until they are on screen.
+  // The last list on the page is the one [Load more] sits under.
+  const lastListEntries = view === 'all' ? entries : read.length > 0 ? read : unread
   const lastListRef = useRef<HTMLDivElement>(null)
   const loadMoreRef = useRef<HTMLDivElement>(null)
-  const rowsBeforeLoad = useRef<{
-    loaded: number
-    list: HTMLUListElement | null
-    inLastList: number
-  } | null>(null)
+  // The rows held when more were asked for, until the new ones are on screen.
+  const idsBeforeLoad = useRef<Set<number> | null>(null)
   const [isLoadingMore, setIsLoadingMore] = useState(false)
   // A mark-read reads the loaded pages again, and the log runs one read at a
   // time: a load started over that read would drop it and leave read rows
@@ -170,17 +168,23 @@ export default function NotificationInboxPage() {
   const loadMore = async () => {
     if (isLoadingMore) return
     setIsLoadingMore(true)
-    const loaded = entries.length
+    let held = entries
+    let errorsSeen = errorUpdateCount
     let readRunning = isFetching
     for (let attempt = 0; attempt < LOAD_MORE_ATTEMPTS; attempt++) {
-      if (readRunning) await refetch({ cancelRefetch: false })
-      const list = lastListRef.current?.querySelector('ul') ?? null
-      rowsBeforeLoad.current = { loaded, list, inLastList: list?.children.length ?? 0 }
+      if (readRunning) {
+        const reread = await refetch({ cancelRefetch: false })
+        held = reread.data?.notifications ?? held
+        errorsSeen = reread.errorUpdateCount
+      }
+      idsBeforeLoad.current = new Set(held.map(entry => entry.id))
       const result = await fetchNextPage()
-      if ((result.data?.notifications.length ?? 0) > loaded) break
+      if ((result.data?.notifications.length ?? 0) > held.length) break
       // Rows the poll brings later are not the ones asked for here.
-      rowsBeforeLoad.current = null
-      if (result.isError || !result.hasNextPage) break
+      idsBeforeLoad.current = null
+      // A dropped load goes back to the state before it, which can be the
+      // error of an earlier one: only a new error is this load's own.
+      if (result.errorUpdateCount > errorsSeen || !result.hasNextPage) break
       readRunning = true
     }
     setIsLoadingMore(false)
@@ -190,19 +194,17 @@ export default function NotificationInboxPage() {
   // can all join the unread group further up; then focus stays on the control,
   // or moves to the row above it when the control is gone.
   useLayoutEffect(() => {
-    const before = rowsBeforeLoad.current
-    if (before === null || entries.length <= before.loaded) return
-    rowsBeforeLoad.current = null
+    const before = idsBeforeLoad.current
+    if (before === null || entries.length <= before.size) return
+    idsBeforeLoad.current = null
     // A reader who moved on while the rows loaded keeps their place.
     const active = document.activeElement
     if (active && active !== document.body && !loadMoreRef.current?.contains(active)) return
     const list = lastListRef.current?.querySelector('ul') ?? null
-    const rowCount = list?.children.length ?? 0
-    // The load can bring the first Earlier rows: that whole list is new.
-    const firstNew = list === before.list ? before.inLastList : 0
-    if (rowCount > firstNew) focusListRow(list, firstNew)
-    else if (!loadMoreRef.current) focusListRow(list, rowCount - 1)
-  }, [entries.length])
+    const firstNew = lastListEntries.findIndex(entry => !before.has(entry.id))
+    if (firstNew !== -1) focusListRow(list, firstNew)
+    else if (!loadMoreRef.current) focusListRow(list, lastListEntries.length - 1)
+  })
 
   // An empty loaded list means nothing has ever arrived, which is a different
   // empty state from everything-read (rows exist, none unread).
