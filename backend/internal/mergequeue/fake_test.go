@@ -552,7 +552,7 @@ func (w *world) simple(prs ...int) {
 
 func (w *world) mark(n int, m Mark) {
 	w.Helper()
-	if err := w.q.Ready(w.Context(), n, m, w.pr(n).Head); err != nil {
+	if err := w.q.Ready(w.Context(), n, m, w.pr(n).Head, false); err != nil {
 		w.Fatal(err)
 	}
 }

@@ -21,6 +21,7 @@ import (
 const usage = `usage: scripts/merge-queue.sh <command>
 
   ready <pr> --head <sha> [--after <pr>,...] [--before <pr>,...] [--alone]
+        [--owner-approved]
       Mark the pull request ready at the commit you reviewed, given by at least
       the first 7 characters of its sha. It must be the pull request's head. The
       queue merges it once its checks pass. A push takes the mark away.
@@ -28,6 +29,9 @@ const usage = `usage: scripts/merge-queue.sh <command>
       it carries is found without that. --before names later ones that are built
       on it, which is asked for when shared commits do not show whose they are.
       --alone gives it a batch of its own.
+      A title or text that says it needs the owner's yes is refused; the error
+      quotes the words. Pass --owner-approved only after the owner has said yes
+      to this pull request, or remove the line if it is out of date.
   not-ready <pr> [<reason>]
       Take the mark back.
   status
@@ -70,13 +74,14 @@ func command(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.Usage = func() {}
 	var after, before, head, by, reason string
-	var alone bool
+	var alone, ownerApproved bool
 	switch name {
 	case "ready":
 		flags.StringVar(&after, "after", "", "")
 		flags.StringVar(&before, "before", "", "")
 		flags.StringVar(&head, "head", "", "")
 		flags.BoolVar(&alone, "alone", false, "")
+		flags.BoolVar(&ownerApproved, "owner-approved", false, "")
 	case "hold":
 		flags.StringVar(&by, "by", "", "")
 		flags.StringVar(&reason, "reason", "", "")
@@ -126,7 +131,7 @@ func command(ctx context.Context, args []string) error {
 		if mark.Before, err = list(before); err != nil {
 			return err
 		}
-		return q.Ready(ctx, pr, mark, head)
+		return q.Ready(ctx, pr, mark, head, ownerApproved)
 	case "not-ready":
 		text := strings.Join(words, " ")
 		if text == "" {

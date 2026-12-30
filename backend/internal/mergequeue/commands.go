@@ -20,12 +20,35 @@ const stopLimit = endLimit + time.Minute
 
 var commitStart = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
+// ownerPhrases are how a pull request says that it needs the owner's yes. Any
+// letter case counts, and any space, line break or Markdown emphasis between
+// the words.
+var ownerPhrases = []string{"do not merge", "waits for the owner", "closes nothing until"}
+
+var ownerPatterns = func() (found []*regexp.Regexp) {
+	for _, phrase := range ownerPhrases {
+		found = append(found, regexp.MustCompile(`(?i)`+strings.ReplaceAll(phrase, " ", `[\s*_>]+`)))
+	}
+	return found
+}()
+
+// ownerPhrase is the first of ownerPhrases in the text, or empty.
+func ownerPhrase(text string) string {
+	for i, pattern := range ownerPatterns {
+		if pattern.MatchString(text) {
+			return ownerPhrases[i]
+		}
+	}
+	return ""
+}
+
 // Ready marks the head of a pull request ready. reviewed is the start of the
 // commit that was reviewed: nobody looks at the pull request after this, so a
 // commit pushed since the review must not get the mark. It refuses what
 // merge-batch.sh would leave out until someone changes it; checks that still
-// run are fine, because the queue waits for them.
-func (q *Queue) Ready(ctx context.Context, n int, mark Mark, reviewed string) error {
+// run are fine, because the queue waits for them. ownerApproved says that the
+// owner said yes to this pull request, whatever its title and text say.
+func (q *Queue) Ready(ctx context.Context, n int, mark Mark, reviewed string, ownerApproved bool) error {
 	reviewed = strings.ToLower(reviewed)
 	if !commitStart.MatchString(reviewed) {
 		return fmt.Errorf("#%d is not marked: pass --head with the commit you reviewed, at least the first 7 characters of its sha", n)
@@ -50,6 +73,13 @@ func (q *Queue) Ready(ctx context.Context, n int, mark Mark, reviewed string) er
 	}
 	if !strings.HasPrefix(pr.Head, reviewed) {
 		return fmt.Errorf("#%d is not marked: its head is %s, not %s; review what is new, then pass --head with the new head", n, pr.Head, reviewed)
+	}
+	if !ownerApproved {
+		for _, part := range []struct{ name, text string }{{"title", pr.Title}, {"text", pr.Body}} {
+			if phrase := ownerPhrase(part.text); phrase != "" {
+				return fmt.Errorf("#%d is not marked: its %s says %q; pass --owner-approved only after the owner has said yes to this PR, or remove the line if it is out of date", n, part.name, phrase)
+			}
+		}
 	}
 	for _, first := range mark.After {
 		switch other, ok := found[first]; {

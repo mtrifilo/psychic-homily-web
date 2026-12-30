@@ -20,7 +20,7 @@ func TestParse_FlagsAnywhere(t *testing.T) {
 
 // Each of these ends before anything is read or written.
 func TestCommand_Refuses(t *testing.T) {
-	for _, args := range [][]string{nil, {"merge"}, {"ready"}, {"ready", "x"}, {"ready", "-1"}, {"ready", "1", "2"}, {"not-ready"}, {"status", "now"}, {"run", "--fast"}, {"hold", "--by"}} {
+	for _, args := range [][]string{nil, {"merge"}, {"ready"}, {"ready", "x"}, {"ready", "-1"}, {"ready", "1", "2"}, {"not-ready"}, {"status", "now"}, {"run", "--fast"}, {"hold", "--by"}, {"not-ready", "1", "--owner-approved"}} {
 		if err := command(t.Context(), args); err == nil {
 			t.Errorf("%q was accepted", args)
 		}
