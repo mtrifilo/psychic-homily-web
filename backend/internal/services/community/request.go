@@ -389,13 +389,10 @@ func (s *RequestService) validateFulfillmentEntity(requestID uint, requestType s
 		return apperrors.ErrRequestEntityTypeMismatch(requestID, requestType, "<unknown>")
 	}
 
-	query := s.db.Table(table).Where("id = ?", entityID)
-	if requestType == communitym.RequestEntityShow {
-		visible, visibleArgs := shared.VisibleShowPredicateSQL(table, fulfiller)
-		query = query.Where(visible, visibleArgs...)
-	}
+	visible, visibleArgs := shared.EntityIdentityFenceSQL(requestType, table, fulfiller)
 	var count int64
-	if err := query.Count(&count).Error; err != nil {
+	if err := s.db.Table(table).Where("id = ?", entityID).
+		Where(visible, visibleArgs...).Count(&count).Error; err != nil {
 		return fmt.Errorf("failed to validate fulfillment entity: %w", err)
 	}
 	if count == 0 {
@@ -412,37 +409,33 @@ func (s *RequestService) validateFulfillmentEntity(requestID uint, requestType s
 // because a show can be hidden later. A hidden show and a missing one both have
 // no entry. A failed lookup withholds every show in the batch.
 func (s *RequestService) PublishableEntityIDs(requests []communitym.Request, viewer contracts.ShowViewer) map[uint]*uint {
-	publishable := make(map[uint]*uint, len(requests))
 	var showIDs []uint
+	for _, r := range requests {
+		if r.EntityType == communitym.RequestEntityShow && r.RequestedEntityID != nil {
+			showIDs = append(showIDs, *r.RequestedEntityID)
+		}
+	}
+	var visibleShowIDs []uint
+	if len(showIDs) > 0 && s.db != nil {
+		visible, visibleArgs := shared.VisibleShowPredicateSQL("shows", viewer)
+		if err := s.db.Table("shows").
+			Where("id IN ?", showIDs).
+			Where(visible, visibleArgs...).
+			Pluck("id", &visibleShowIDs).Error; err != nil {
+			logger.Default().Error("request_show_visibility_lookup_failed", "error", err.Error())
+			visibleShowIDs = nil
+		}
+	}
+
+	publishable := make(map[uint]*uint, len(requests))
 	for _, r := range requests {
 		if r.RequestedEntityID == nil {
 			continue
 		}
-		if r.EntityType == communitym.RequestEntityShow {
-			showIDs = append(showIDs, *r.RequestedEntityID)
+		if r.EntityType == communitym.RequestEntityShow && !slices.Contains(visibleShowIDs, *r.RequestedEntityID) {
 			continue
 		}
 		publishable[r.ID] = r.RequestedEntityID
-	}
-	if len(showIDs) == 0 || s.db == nil {
-		return publishable
-	}
-
-	visible, visibleArgs := shared.VisibleShowPredicateSQL("shows", viewer)
-	var visibleIDs []uint
-	err := s.db.Table("shows").
-		Where("id IN ?", showIDs).
-		Where(visible, visibleArgs...).
-		Pluck("id", &visibleIDs).Error
-	if err != nil {
-		logger.Default().Error("request_show_visibility_lookup_failed", "error", err.Error())
-		return publishable
-	}
-	for _, r := range requests {
-		if r.EntityType == communitym.RequestEntityShow && r.RequestedEntityID != nil &&
-			slices.Contains(visibleIDs, *r.RequestedEntityID) {
-			publishable[r.ID] = r.RequestedEntityID
-		}
 	}
 	return publishable
 }
@@ -460,9 +453,8 @@ func (s *RequestService) PublishableEntityIDs(requests []communitym.Request, vie
 // nullable); the handler still surfaces the name and the frontend suppresses
 // the link.
 //
-// It applies no visibility rule: call it only with an id PublishableEntityIDs
-// returned for the viewer being answered.
-func (s *RequestService) ResolveEntityRef(entityType string, entityID uint) (*contracts.EntityRef, error) {
+// A show viewer may not see resolves to nothing, as a missing row does.
+func (s *RequestService) ResolveEntityRef(entityType string, entityID uint, viewer contracts.ShowViewer) (*contracts.EntityRef, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
 	}
@@ -479,9 +471,11 @@ func (s *RequestService) ResolveEntityRef(entityType string, entityID uint) (*co
 		Slug *string
 		Name string
 	}
+	visible, visibleArgs := shared.EntityIdentityFenceSQL(entityType, table, viewer)
 	err := s.db.Table(table).
 		Select(fmt.Sprintf("slug AS slug, %s AS name", nameColumn)).
 		Where("id = ?", entityID).
+		Where(visible, visibleArgs...).
 		Take(&row).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

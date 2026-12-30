@@ -743,12 +743,10 @@ func (s *CollectionService) ListCollections(filters contracts.CollectionFilters,
 		query = applyCollectionSearchWhere(query, searchTerm)
 	}
 	if filters.EntityType != "" {
-		itemVisible, itemVisibleArgs := visibleCollectionItemSQL("collection_items")
 		query = query.Where("id IN (?)",
-			s.db.Model(&communitym.CollectionItem{}).
+			s.scopeToVisibleItems(s.db.Model(&communitym.CollectionItem{})).
 				Select("DISTINCT collection_id").
-				Where("entity_type = ?", filters.EntityType).
-				Where(itemVisible, itemVisibleArgs...),
+				Where("entity_type = ?", filters.EntityType),
 		)
 	}
 	// PSY-354: filter by a single tag slug when requested. Subquery joins
@@ -1542,8 +1540,14 @@ func (s *CollectionService) scopeToVisibleShows(q *gorm.DB, alias string) *gorm.
 //
 // alias is the collection_items alias the query uses, a literal in calling code.
 func visibleCollectionItemSQL(alias string) (string, []interface{}) {
-	visible, args := shared.VisibleShowExistsSQL(alias+".entity_id", contracts.ShowViewer{})
-	return "(" + alias + ".entity_type <> '" + communitym.CollectionEntityShow + "' OR " + visible + ")", args
+	return shared.VisibleShowCommentEntitySQL(alias+".entity_type", alias+".entity_id", contracts.ShowViewer{})
+}
+
+// scopeToVisibleItems applies visibleCollectionItemSQL to a query over an
+// unaliased collection_items.
+func (s *CollectionService) scopeToVisibleItems(q *gorm.DB) *gorm.DB {
+	cond, args := visibleCollectionItemSQL("collection_items")
+	return q.Where(cond, args...)
 }
 
 // fillResolvedBySlug runs the per-entity-type slug-IN query and builds each
@@ -2980,12 +2984,10 @@ func (s *CollectionService) batchCountItems(collectionIDs []uint) map[uint]int {
 		CollectionID uint
 		Count        int
 	}
-	itemVisible, itemVisibleArgs := visibleCollectionItemSQL("collection_items")
 	var results []CountResult
-	s.db.Model(&communitym.CollectionItem{}).
+	s.scopeToVisibleItems(s.db.Model(&communitym.CollectionItem{})).
 		Select("collection_id, COUNT(*) as count").
 		Where("collection_id IN ?", collectionIDs).
-		Where(itemVisible, itemVisibleArgs...).
 		Group("collection_id").
 		Find(&results)
 
@@ -3008,12 +3010,10 @@ func (s *CollectionService) batchEntityTypeCounts(collectionIDs []uint) map[uint
 		EntityType   string
 		Count        int
 	}
-	itemVisible, itemVisibleArgs := visibleCollectionItemSQL("collection_items")
 	var rows []Row
-	s.db.Model(&communitym.CollectionItem{}).
+	s.scopeToVisibleItems(s.db.Model(&communitym.CollectionItem{})).
 		Select("collection_id, entity_type, COUNT(*) as count").
 		Where("collection_id IN ?", collectionIDs).
-		Where(itemVisible, itemVisibleArgs...).
 		Group("collection_id, entity_type").
 		Find(&rows)
 
@@ -3123,12 +3123,10 @@ func (s *CollectionService) batchCountContributors(collectionIDs []uint) map[uin
 		CollectionID uint
 		Count        int
 	}
-	itemVisible, itemVisibleArgs := visibleCollectionItemSQL("collection_items")
 	var results []CountResult
-	s.db.Model(&communitym.CollectionItem{}).
+	s.scopeToVisibleItems(s.db.Model(&communitym.CollectionItem{})).
 		Select("collection_id, COUNT(DISTINCT added_by_user_id) as count").
 		Where("collection_id IN ?", collectionIDs).
-		Where(itemVisible, itemVisibleArgs...).
 		Where(authm.LiveAccountExistsSQL("collection_items.added_by_user_id")).
 		Group("collection_id").
 		Find(&results)
@@ -3770,11 +3768,9 @@ func (s *CollectionService) GetCollectionGraph(slug string, viewerID uint, types
 	// Full visible item count for disclosure (NodeTotal). The build below only
 	// loads the first collectionGraphBuildMaxItems by position so
 	// detail/relationship work stays bounded (PSY-1477).
-	itemVisible, itemVisibleArgs := visibleCollectionItemSQL("collection_items")
 	var itemTotal int64
-	if err := s.db.Model(&communitym.CollectionItem{}).
+	if err := s.scopeToVisibleItems(s.db.Model(&communitym.CollectionItem{})).
 		Where("collection_id = ?", collection.ID).
-		Where(itemVisible, itemVisibleArgs...).
 		Count(&itemTotal).Error; err != nil {
 		return nil, fmt.Errorf("failed to count collection items: %w", err)
 	}
@@ -3784,9 +3780,8 @@ func (s *CollectionService) GetCollectionGraph(slug string, viewerID uint, types
 	resp.Collection.NodeTotal = int(itemTotal)
 
 	var items []communitym.CollectionItem
-	if err := s.db.
+	if err := s.scopeToVisibleItems(s.db).
 		Where("collection_id = ?", collection.ID).
-		Where(itemVisible, itemVisibleArgs...).
 		Order("position ASC, created_at ASC").
 		Limit(collectionGraphBuildMaxItems).
 		Find(&items).Error; err != nil {

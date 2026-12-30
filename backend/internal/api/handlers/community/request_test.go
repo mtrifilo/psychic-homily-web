@@ -254,7 +254,7 @@ func TestRequestHandler_Get_ResolvesProposedEntity(t *testing.T) {
 			}, nil
 		},
 		PublishableEntityIDsFn: publishEveryEntityID,
-		ResolveEntityRefFn: func(entityType string, id uint) (*contracts.EntityRef, error) {
+		ResolveEntityRefFn: func(entityType string, id uint, _ contracts.ShowViewer) (*contracts.EntityRef, error) {
 			resolveCalls++
 			if entityType != "artist" || id != entityID {
 				t.Errorf("expected ResolveEntityRef(artist, %d), got (%s, %d)", entityID, entityType, id)
@@ -294,7 +294,7 @@ func TestRequestHandler_Get_ProposedEntityNullSlug(t *testing.T) {
 			}, nil
 		},
 		PublishableEntityIDsFn: publishEveryEntityID,
-		ResolveEntityRefFn: func(entityType string, id uint) (*contracts.EntityRef, error) {
+		ResolveEntityRefFn: func(entityType string, id uint, _ contracts.ShowViewer) (*contracts.EntityRef, error) {
 			return &contracts.EntityRef{Slug: nil, Name: "No Slug Artist"}, nil
 		},
 	}, nil)
@@ -326,7 +326,7 @@ func TestRequestHandler_Get_ProposedEntityResolveFailureNonFatal(t *testing.T) {
 			}, nil
 		},
 		PublishableEntityIDsFn: publishEveryEntityID,
-		ResolveEntityRefFn: func(entityType string, id uint) (*contracts.EntityRef, error) {
+		ResolveEntityRefFn: func(entityType string, id uint, _ contracts.ShowViewer) (*contracts.EntityRef, error) {
 			return nil, fmt.Errorf("db blew up")
 		},
 	}, nil)

@@ -104,6 +104,7 @@ func (suite *RequestServiceIntegrationTestSuite) SetupTest() {
 	// PSY-917: ResolveEntityRef tests seed releases; purge them too so IDs
 	// don't drift across runs.
 	_, _ = sqlDB.Exec("DELETE FROM releases")
+	_, _ = sqlDB.Exec("DELETE FROM shows")
 	_, _ = sqlDB.Exec("DELETE FROM notification_log")
 	_, _ = sqlDB.Exec("DELETE FROM users")
 }
@@ -1027,7 +1028,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestNotifyRequesterFulfillmentP
 func (suite *RequestServiceIntegrationTestSuite) TestResolveEntityRef_ArtistWithSlug() {
 	artistID, name, slug := createTestArtistWithSlug(suite.db)
 
-	ref, err := suite.requestService.ResolveEntityRef("artist", artistID)
+	ref, err := suite.requestService.ResolveEntityRef("artist", artistID, contracts.ShowViewer{})
 	suite.Require().NoError(err)
 	suite.Require().NotNil(ref)
 	suite.Require().NotNil(ref.Slug)
@@ -1040,7 +1041,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestResolveEntityRef_ReleaseUse
 	// per-type name-column map resolves the right column.
 	releaseID, title, slug := createTestReleaseWithSlug(suite.db)
 
-	ref, err := suite.requestService.ResolveEntityRef("release", releaseID)
+	ref, err := suite.requestService.ResolveEntityRef("release", releaseID, contracts.ShowViewer{})
 	suite.Require().NoError(err)
 	suite.Require().NotNil(ref)
 	suite.Require().NotNil(ref.Slug)
@@ -1054,7 +1055,7 @@ func (suite *RequestServiceIntegrationTestSuite) TestResolveEntityRef_NullSlugSu
 	// name but a nil Slug so the frontend omits the broken link.
 	artistID := createTestArtist(suite.db)
 
-	ref, err := suite.requestService.ResolveEntityRef("artist", artistID)
+	ref, err := suite.requestService.ResolveEntityRef("artist", artistID, contracts.ShowViewer{})
 	suite.Require().NoError(err)
 	suite.Require().NotNil(ref)
 	suite.Assert().Nil(ref.Slug)
@@ -1064,15 +1065,31 @@ func (suite *RequestServiceIntegrationTestSuite) TestResolveEntityRef_NullSlugSu
 func (suite *RequestServiceIntegrationTestSuite) TestResolveEntityRef_MissingRowReturnsNil() {
 	// A stale RequestedEntityID (entity since deleted) degrades to "no link"
 	// rather than an error.
-	ref, err := suite.requestService.ResolveEntityRef("artist", 999999)
+	ref, err := suite.requestService.ResolveEntityRef("artist", 999999, contracts.ShowViewer{})
 	suite.Require().NoError(err)
 	suite.Assert().Nil(ref)
+}
+
+// The lookup carries the show visibility rule itself, so a caller that skips
+// PublishableEntityIDs still resolves nothing it may not publish.
+func (suite *RequestServiceIntegrationTestSuite) TestResolveEntityRef_HiddenShowReturnsNil() {
+	show := &catalogm.Show{Title: "Hidden Ref", EventDate: time.Now().UTC(), Status: catalogm.ShowStatusPrivate}
+	suite.Require().NoError(suite.db.Create(show).Error)
+
+	ref, err := suite.requestService.ResolveEntityRef("show", show.ID, contracts.ShowViewer{})
+	suite.Require().NoError(err)
+	suite.Nil(ref)
+
+	ref, err = suite.requestService.ResolveEntityRef("show", show.ID, contracts.ShowViewer{IsAdmin: true})
+	suite.Require().NoError(err)
+	suite.Require().NotNil(ref)
+	suite.Equal("Hidden Ref", ref.Name)
 }
 
 func (suite *RequestServiceIntegrationTestSuite) TestResolveEntityRef_UnknownTypeReturnsNil() {
 	// Defensive: an unsupported entity_type can't be resolved, but it must
 	// not error — CreateRequest already gates the type.
-	ref, err := suite.requestService.ResolveEntityRef("mixtape", 1)
+	ref, err := suite.requestService.ResolveEntityRef("mixtape", 1, contracts.ShowViewer{})
 	suite.Require().NoError(err)
 	suite.Assert().Nil(ref)
 }

@@ -201,7 +201,7 @@ func (h *RequestHandler) GetRequestHandler(ctx context.Context, req *GetRequestH
 	// just without the entity link. resp carries the id only when this viewer
 	// may see the entity.
 	if resp.RequestedEntityID != nil {
-		if ref, refErr := h.requestService.ResolveEntityRef(request.EntityType, *resp.RequestedEntityID); refErr != nil {
+		if ref, refErr := h.requestService.ResolveEntityRef(request.EntityType, *resp.RequestedEntityID, middleware.GetShowViewerFromContext(ctx)); refErr != nil {
 			logger.FromContext(ctx).Warn("request_entity_ref_resolve_failed",
 				"data_request_id", request.ID, "entity_type", request.EntityType,
 				"entity_id", *resp.RequestedEntityID, "error", refErr.Error())

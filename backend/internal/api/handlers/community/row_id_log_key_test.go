@@ -133,7 +133,7 @@ func TestDataRequestLogKey_EntityRefResolveFailure(t *testing.T) {
 			}, nil
 		},
 		PublishableEntityIDsFn: publishEveryEntityID,
-		ResolveEntityRefFn: func(string, uint) (*contracts.EntityRef, error) {
+		ResolveEntityRefFn: func(string, uint, contracts.ShowViewer) (*contracts.EntityRef, error) {
 			return nil, errLogKeyStore
 		},
 	}, nil)

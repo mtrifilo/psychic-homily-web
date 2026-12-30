@@ -108,9 +108,8 @@ type RequestServiceInterface interface {
 	// from here.
 	PublishableEntityIDs(requests []communitym.Request, viewer ShowViewer) map[uint]*uint
 	// ResolveEntityRef looks up the slug + display name of the entity
-	// referenced by a request (entityType + entityID). Pass only an id
-	// PublishableEntityIDs returned. Returns nil (no
-	// error) when the row doesn't exist, so a stale RequestedEntityID
-	// degrades to "no link" rather than a 500. PSY-917.
-	ResolveEntityRef(entityType string, entityID uint) (*EntityRef, error)
+	// referenced by a request (entityType + entityID). Returns nil (no
+	// error) when the row doesn't exist or is a show viewer may not see, so
+	// such a RequestedEntityID degrades to "no link" rather than a 500. PSY-917.
+	ResolveEntityRef(entityType string, entityID uint, viewer ShowViewer) (*EntityRef, error)
 }

@@ -3281,7 +3281,7 @@ type MockRequestService struct {
 	CloseRequestFn                       func(uint, uint, bool) error
 	GetUserVoteFn                        func(uint, uint) (*communitym.RequestVote, error)
 	PublishableEntityIDsFn               func([]communitym.Request, contracts.ShowViewer) map[uint]*uint
-	ResolveEntityRefFn                   func(string, uint) (*contracts.EntityRef, error)
+	ResolveEntityRefFn                   func(string, uint, contracts.ShowViewer) (*contracts.EntityRef, error)
 }
 
 func (m *MockRequestService) CreateRequest(userID uint, title string, description string, entityType string, requestedEntityID *uint) (*communitym.Request, error) {
@@ -3387,9 +3387,9 @@ func (m *MockRequestService) PublishableEntityIDs(requests []communitym.Request,
 	}
 	return nil
 }
-func (m *MockRequestService) ResolveEntityRef(entityType string, entityID uint) (*contracts.EntityRef, error) {
+func (m *MockRequestService) ResolveEntityRef(entityType string, entityID uint, viewer contracts.ShowViewer) (*contracts.EntityRef, error) {
 	if m.ResolveEntityRefFn != nil {
-		return m.ResolveEntityRefFn(entityType, entityID)
+		return m.ResolveEntityRefFn(entityType, entityID, viewer)
 	}
 	return nil, nil
 }

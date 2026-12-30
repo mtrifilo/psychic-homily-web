@@ -2,14 +2,12 @@ package community
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/suite"
 
 	"psychic-homily-backend/internal/api/handlers/shared/testhelpers"
@@ -114,21 +112,17 @@ func (s *RequestShowVisibilitySuite) TestFulfill_HiddenShowAnswersLikeAMissingOn
 	stranger := testhelpers.CreateTestUser(s.deps.DB)
 	requestID := s.createShowRequest(requester, nil)
 
-	refusal := func(showID uint) (int, string) {
-		err := s.fulfill(stranger, requestID, showID)
-		s.Require().Error(err)
-		var statusErr huma.StatusError
-		s.Require().True(errors.As(err, &statusErr))
-		return statusErr.GetStatus(), strings.Replace(err.Error(), fmt.Sprintf("entity %d ", showID), "entity <id> ", 1)
-	}
-	missingStatus, missingMessage := refusal(missingShowID)
-	s.Equal(400, missingStatus)
+	missing := s.fulfill(stranger, requestID, missingShowID)
+	testhelpers.AssertHumaError(s.T(), missing, 400)
 
 	for _, status := range hiddenShowStatuses {
 		show := s.createShow(submitter, status)
-		gotStatus, gotMessage := refusal(show.ID)
-		s.Equal(missingStatus, gotStatus, "%s", status)
-		s.Equal(missingMessage, gotMessage, "%s", status)
+		// The refusal echoes the id the caller supplied.
+		withoutID := strings.NewReplacer(
+			fmt.Sprintf("entity %d ", show.ID), "entity <id> ",
+			fmt.Sprintf("entity %d ", missingShowID), "entity <id> ",
+		).Replace
+		testhelpers.AssertSameRefusal(s.T(), s.fulfill(stranger, requestID, show.ID), missing, withoutID)
 	}
 
 	stored, err := s.deps.RequestService.GetRequest(requestID)
