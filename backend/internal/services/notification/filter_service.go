@@ -509,8 +509,8 @@ func (s *NotificationFilterService) MatchAndNotify(show *catalogm.Show) error {
 	// The passes run most specific first: filters, then the band you follow,
 	// then the room you follow, then your city. Each later pass's cross-system
 	// dedup reads the notification_log rows the earlier passes wrote, so one
-	// user gets one notification per show and the most specific sentence wins
-	// that slot.
+	// user gets at most one bell entry and one email per show, and the most
+	// specific sentence wins each.
 	//
 	// Every pass runs even when an earlier one fails or panics. A failed pass
 	// gives up its precedence for this run: the later passes see only the rows
@@ -519,7 +519,8 @@ func (s *NotificationFilterService) MatchAndNotify(show *catalogm.Show) error {
 	//
 	// A sequential retry repeats no notification the log or a UNIQUE claim
 	// records for this show, and accrues no show twice. No pass emails a user an
-	// email already told about the show, a venue's included. For the bell, only
+	// email already told about the show, a venue's included while the show is
+	// still at that venue. For the bell, only
 	// the filter pass defers to a venue alert that lists the show: an artist or
 	// scene pass that first succeeds after the venue batch has flushed can add a
 	// second bell entry.
@@ -547,7 +548,8 @@ func (s *NotificationFilterService) MatchAndNotify(show *catalogm.Show) error {
 }
 
 // notifyFilterSubscribers is the filter pass: it matches the show against every
-// active notification filter and delivers at most one notification per user.
+// active notification filter and delivers at most one bell entry and one email
+// per user.
 // It returns the matching query's error, or every user's processUserMatches
 // error joined. A retry matches only users who are still owed something: a bell
 // entry, when nothing has told them about the show, or the email of a filter
@@ -1352,9 +1354,10 @@ func commentNotificationEntityTypeKeys() []string {
 // notifiedAboutShow is the predicate for "this user has ALREADY been told about
 // this show, by any of the systems that can tell them".
 //
-// One user gets one notification per show across all three fanouts: criteria
-// filters, artist follows, and scene follows. Each stage consults this before
-// delivering, so the predicate has to name every shape any of them writes, and
+// One user gets at most one bell entry and one email per show across all three
+// fanouts: criteria filters, artist follows, and scene follows. Each stage
+// consults this before adding a bell entry, so the predicate has to name every
+// shape any of them writes, and
 // naming it in one place is what keeps the three stages from drifting apart.
 // The scene pass drifting from the filter pass is exactly how a user ends up
 // told twice about one show.
@@ -1402,8 +1405,8 @@ func emailedAboutShow(userExpr, showExpr string) string {
 // venues, so this predicate is that same join narrowed to one show.
 //
 // The email lane is an approximation: an email lists the members its flush
-// resolved, and which members those were is not recorded. A show the email left
-// out because it was edited counts as listed too, which errs towards no second
+// resolved, and which members those were is not recorded. A show left out of an
+// email that did list others counts as listed too, which errs towards no second
 // email.
 //
 // The show must also have joined the batch no later than the row's sent_at,

@@ -116,9 +116,9 @@ func (s *NotificationFilterService) notifySceneFollowers(show *catalogm.Show, sh
 		// Cross-system dedup: skip anyone already notified about this show (a
 		// filter match — including in-app-only filters, whose log row IS the
 		// bell notification — an ARTIST-follow alert from the pass that runs
-		// immediately before this one, or a prior approval cycle). One
-		// notification per (user, show) across all three systems is the
-		// deliberate semantic, and notifiedAboutShow is the one place that
+		// immediately before this one, or a prior approval cycle). One bell
+		// entry per (user, show) across all three systems is the deliberate
+		// semantic (this pass sends no email), and notifiedAboutShow is the one place that
 		// spells which rows count. The table's UNIQUE includes filter_id — NULLs
 		// compare distinct — so this check, not the constraint, is what prevents
 		// scene-follow duplicates.

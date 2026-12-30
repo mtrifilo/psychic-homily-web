@@ -196,8 +196,9 @@ func (s *NotificationFilterService) accrueVenueShowAlerts(show *catalogm.Show, s
 		// duplicate: unpublish a show and re-approve it tomorrow and
 		// MatchAndNotify runs again, accrues under a new alert_day, claims under a
 		// new alert_bucket, and mails the follower a second time about the same
-		// show. Nothing else would catch it — venue alerts key on the VENUE, so
-		// they are invisible to the show-keyed cross-system dedup by design.
+		// show. The flush's own dedup is no substitute: it stops a repeated email,
+		// but not a repeated bell entry, and it no longer finds the first alert
+		// once the show has moved to another venue.
 		//
 		// The NOT EXISTS is what closes that, and the ON CONFLICT stays for the
 		// same-day race the guard cannot see (two concurrent MatchAndNotify runs
@@ -239,8 +240,9 @@ type venueAlertShow struct {
 	ArtistText  string
 	// EditedAfterAccrual marks a member whose show row was written after we
 	// decided to announce it. Such a member still counts, still claims its in-app
-	// row and still renders in the inbox; it is left out of the EMAIL only. See
-	// where it is set for the argument.
+	// row and still renders in the inbox; it is left out of the EMAIL only, and an
+	// email lane with nothing else in it is never claimed. See where it is set for
+	// the argument.
 	EditedAfterAccrual bool
 }
 
@@ -946,6 +948,13 @@ func resolveVenueAlertRecipients(
 		// Members this user has already heard about elsewhere drop out of THEIR
 		// copy of the batch, lane by lane: anything that told them settles the
 		// bell, only an email settles the email. Everyone else's copy is unaffected.
+		//
+		// The email carries only members whose content is still the content we
+		// decided to announce. The bell keeps the others: it is in-product,
+		// attributable and revocable, whereas a message from the platform's
+		// DKIM-aligned sender is none of those. They drop out here, before the lane
+		// is claimed, because a claimed lane counts as an email about its shows and
+		// cancels the emails of the user's other alerts.
 		told := alreadyTold[f.UserID]
 		forBell := make([]venueAlertShow, 0, len(shows))
 		forEmail := make([]venueAlertShow, 0, len(shows))
@@ -954,7 +963,7 @@ func resolveVenueAlertRecipients(
 			if !about.told {
 				forBell = append(forBell, sh)
 			}
-			if !about.emailed {
+			if !about.emailed && !sh.EditedAfterAccrual {
 				forEmail = append(forEmail, sh)
 			}
 		}
@@ -1149,25 +1158,6 @@ func (s *NotificationFilterService) sendVenueShowAlertEmail(
 	r venueAlertRecipient,
 	batch *venueAlertBatch,
 ) {
-	// The email carries only members whose content is still the content we
-	// decided to announce. The bell keeps all of them, in the in-app row the caller
-	// claimed or in the rows of a scene follow that told them first: it is
-	// in-product, attributable and revocable, whereas a message from the
-	// platform's DKIM-aligned sender is none of those.
-	mailable := make([]venueAlertShow, 0, len(r.emailShows))
-	for _, sh := range r.emailShows {
-		if sh.EditedAfterAccrual {
-			continue
-		}
-		mailable = append(mailable, sh)
-	}
-	if len(mailable) == 0 {
-		// Nothing left to say honestly. The lane is already claimed, so this
-		// recipient simply gets no mail for this batch. A recipient with in-app
-		// on still has every member in the bell.
-		return
-	}
-
 	var email string
 	if err := s.db.Table("users").Where("id = ?", r.userID).Pluck("email", &email).Error; err != nil || email == "" {
 		log.Printf("venue-alert notify: no email for user %d: %v", r.userID, err)
@@ -1191,10 +1181,10 @@ func (s *NotificationFilterService) sendVenueShowAlertEmail(
 	)
 	manageURL := fmt.Sprintf("%s/settings/notifications", s.frontendURL)
 
-	html := buildVenueShowAlertEmailHTML(batch, mailable, unsubscribeURL, manageURL)
+	html := buildVenueShowAlertEmailHTML(batch, r.emailShows, unsubscribeURL, manageURL)
 
 	subject := fmt.Sprintf("%s at %s",
-		venueAlertShowCountPhrase(len(mailable)),
+		venueAlertShowCountPhrase(len(r.emailShows)),
 		entityNameForSubject(batch.venueName))
 
 	if err := s.sendEmail(email, subject, html, unsubscribeURL); err != nil {

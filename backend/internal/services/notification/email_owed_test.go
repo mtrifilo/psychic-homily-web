@@ -176,6 +176,61 @@ func (s *NotificationFilterSuite) TestEmailOwed_VenueEmailCancelsTheEmailOfARetr
 	}
 }
 
+// A venue email that would list only edited shows is never sent, so it cancels
+// nothing.
+func (s *NotificationFilterSuite) TestEmailOwed_WithheldVenueEmailLeavesTheEmailOfARetry() {
+	f := s.newOwedFixture("Oneida")
+	f.followArtistWithAlerts(f.userID, f.artistID, alertsWithEmail)
+	f.followVenueWithAlerts(f.userID, f.venueID, alertsEmailOnly)
+
+	restore := f.breakArtistFollowerQuery()
+	f.Require().Error(f.svc.MatchAndNotify(f.loadShow(f.showID)))
+	restore()
+	f.Require().NoError(f.db.Exec(
+		`UPDATE shows SET updated_at = now() + interval '1 minute' WHERE id = ?`, f.showID).Error)
+	f.Require().Equal(1, f.flushNow())
+	f.Require().Empty(f.capture.sent, "the edited show is left out of the venue email")
+
+	f.announce(f.showID)
+
+	f.requireTold(1, 1)
+}
+
+func (s *NotificationFilterSuite) TestEmailOwed_InAppVenueAlertLeavesTheArtistEmailOfARetry() {
+	f := s.newOwedFixture("Oneida")
+	f.followArtistWithAlerts(f.userID, f.artistID, alertsWithEmail)
+	f.followVenueWithAlerts(f.userID, f.venueID, alertsBellOnly)
+
+	restore := f.breakArtistFollowerQuery()
+	f.Require().Error(f.svc.MatchAndNotify(f.loadShow(f.showID)))
+	restore()
+	f.Require().Equal(1, f.flushNow())
+	f.Require().Empty(f.capture.sent)
+
+	f.announce(f.showID)
+
+	// The artist pass does not defer to the venue's bell entry, so there are two.
+	f.requireTold(1, 2)
+}
+
+type unconfiguredEmailService struct{ mockEmailService }
+
+func (*unconfiguredEmailService) IsConfigured() bool { return false }
+
+// Without an email service nothing is sent, so the row must not claim an email.
+func (s *NotificationFilterSuite) TestEmailOwed_UnconfiguredEmailServiceClaimsNoEmail() {
+	f := s.newOwedFixture("Oneida")
+	f.filterOnArtist(true)
+
+	f.svc.emailService = &unconfiguredEmailService{}
+	f.announce(f.showID)
+	f.svc.emailService = f.capture
+
+	f.announce(f.showID)
+
+	f.requireTold(1, 1)
+}
+
 // A filter row states whether an email went with it.
 func (s *NotificationFilterSuite) TestEmailOwed_FilterRowSaysWhetherItEmailed() {
 	for _, tc := range []struct {

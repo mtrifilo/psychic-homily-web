@@ -609,7 +609,7 @@ func (p *ShowNotifyOutboxPoller) finalize(ctx context.Context, ids []uint, updat
 // What makes the residual risk tolerable rather than merely accepted: an early
 // reclaim here is not a duplicate notification. The re-processed show finds its
 // own notification_log rows from the first pass and delivers nothing, so the cost
-// is a burned attempt and an inflated per-filter match_count, not a second email.
+// is a burned attempt, not a second email.
 func (p *ShowNotifyOutboxPoller) reclaimStale(ctx context.Context) {
 	p.queue.ReclaimStale(ctx, p.staleReclaim, strandedInProcessing)
 }

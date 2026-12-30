@@ -648,7 +648,7 @@ func MergeDuplicateShow(tx *gorm.DB, winnerID, loserID uint, summary *ShowDedupS
 	}
 	summary.RevisionsMoved += revisionsMoved
 
-	// Before the loop below, whose dedupe sees only rows of the same channel.
+	// Before repointEntityRefs, which would keep both rows.
 	filterRowsDropped, err := dropRepeatedFilterBellRows(tx, winnerID, loserID)
 	if err != nil {
 		return err
