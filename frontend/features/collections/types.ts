@@ -313,7 +313,7 @@ export interface CollectionGraphInfo {
    */
   entity_counts?: Record<string, number>
   /**
-   * PSY-1475 / PSY-1477: full collection item count (all entity types),
+   * PSY-1475 / PSY-1477: full visible item count (all entity types),
    * not the post-build or post-payload-cap node count. Mirrors the venue
    * graph's `artist_total` "not a silent cap" disclosure — a pre-build
    * ceiling or the 150-node payload cap both surface via

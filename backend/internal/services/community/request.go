@@ -3,12 +3,14 @@ package community
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
 
 	"psychic-homily-backend/db"
 	apperrors "psychic-homily-backend/internal/errors"
+	"psychic-homily-backend/internal/logger"
 	communitym "psychic-homily-backend/internal/models/community"
 	notificationm "psychic-homily-backend/internal/models/notification"
 	"psychic-homily-backend/internal/services/contracts"
@@ -324,12 +326,13 @@ func (s *RequestService) RemoveVote(requestID, userID uint) error {
 // MUST exist AND its table MUST match the request's declared
 // EntityType. Mismatch → ErrRequestEntityTypeMismatch (400). Missing
 // row → ErrRequestEntityNotFound (400). This stops a caller from
-// pointing an "artist" request at a venue ID.
+// pointing an "artist" request at a venue ID. A show the fulfiller cannot
+// see answers exactly as a missing row does.
 //
 // State transition: pending | in_progress → pending_fulfillment.
 // Already-fulfilled or already-pending-fulfillment requests return
 // ErrRequestAlreadyFulfilled (409).
-func (s *RequestService) FulfillRequest(requestID, fulfillerID uint, fulfilledEntityID *uint) error {
+func (s *RequestService) FulfillRequest(requestID uint, fulfiller contracts.ShowViewer, fulfilledEntityID *uint) error {
 	if s.db == nil {
 		return fmt.Errorf("database not initialized")
 	}
@@ -353,14 +356,14 @@ func (s *RequestService) FulfillRequest(requestID, fulfillerID uint, fulfilledEn
 	// Validate the proposed entity exists AND matches the request's type
 	// before any state mutation, so a bad payload can't poison the row.
 	if fulfilledEntityID != nil {
-		if err := s.validateFulfillmentEntity(requestID, request.EntityType, *fulfilledEntityID); err != nil {
+		if err := s.validateFulfillmentEntity(requestID, request.EntityType, *fulfilledEntityID, fulfiller); err != nil {
 			return err
 		}
 	}
 
 	updates := map[string]interface{}{
 		"status":       communitym.RequestStatusPendingFulfillment,
-		"fulfiller_id": fulfillerID,
+		"fulfiller_id": fulfiller.UserID,
 	}
 	if fulfilledEntityID != nil {
 		updates["requested_entity_id"] = *fulfilledEntityID
@@ -379,21 +382,62 @@ func (s *RequestService) FulfillRequest(requestID, fulfillerID uint, fulfilledEn
 // never trip in production because CreateRequest gates entity_type up
 // front, but the guard keeps the failure mode loud if a new type is
 // added to one map but not the other). Returns ErrRequestEntityNotFound
-// when the row doesn't exist.
-func (s *RequestService) validateFulfillmentEntity(requestID uint, requestType string, entityID uint) error {
+// when the row doesn't exist, or is a show fulfiller may not see.
+func (s *RequestService) validateFulfillmentEntity(requestID uint, requestType string, entityID uint, fulfiller contracts.ShowViewer) error {
 	table, ok := requestEntityTables[requestType]
 	if !ok {
 		return apperrors.ErrRequestEntityTypeMismatch(requestID, requestType, "<unknown>")
 	}
 
+	visible, visibleArgs := shared.EntityIdentityFenceSQL(requestType, table, fulfiller)
 	var count int64
-	if err := s.db.Table(table).Where("id = ?", entityID).Count(&count).Error; err != nil {
+	if err := s.db.Table(table).Where("id = ?", entityID).
+		Where(visible, visibleArgs...).Count(&count).Error; err != nil {
 		return fmt.Errorf("failed to validate fulfillment entity: %w", err)
 	}
 	if count == 0 {
 		return apperrors.ErrRequestEntityNotFound(requestID, requestType, entityID)
 	}
 	return nil
+}
+
+// PublishableEntityIDs answers, per request id, the requested_entity_id a
+// response to viewer may carry: the recorded id, or no entry when the request
+// names no entity or names a show viewer may not see.
+//
+// It decides on the show's status now, not at the time of the fulfillment,
+// because a show can be hidden later. A hidden show and a missing one both have
+// no entry. A failed lookup withholds every show in the batch.
+func (s *RequestService) PublishableEntityIDs(requests []communitym.Request, viewer contracts.ShowViewer) map[uint]*uint {
+	var showIDs []uint
+	for _, r := range requests {
+		if r.EntityType == communitym.RequestEntityShow && r.RequestedEntityID != nil {
+			showIDs = append(showIDs, *r.RequestedEntityID)
+		}
+	}
+	var visibleShowIDs []uint
+	if len(showIDs) > 0 && s.db != nil {
+		visible, visibleArgs := shared.VisibleShowPredicateSQL("shows", viewer)
+		if err := s.db.Table("shows").
+			Where("id IN ?", showIDs).
+			Where(visible, visibleArgs...).
+			Pluck("id", &visibleShowIDs).Error; err != nil {
+			logger.Default().Error("request_show_visibility_lookup_failed", "error", err.Error())
+			visibleShowIDs = nil
+		}
+	}
+
+	publishable := make(map[uint]*uint, len(requests))
+	for _, r := range requests {
+		if r.RequestedEntityID == nil {
+			continue
+		}
+		if r.EntityType == communitym.RequestEntityShow && !slices.Contains(visibleShowIDs, *r.RequestedEntityID) {
+			continue
+		}
+		publishable[r.ID] = r.RequestedEntityID
+	}
+	return publishable
 }
 
 // ResolveEntityRef looks up the slug + display name of the entity a request
@@ -408,7 +452,9 @@ func (s *RequestService) validateFulfillmentEntity(requestID uint, requestType s
 // returned ref signals the row exists but isn't linkable (catalog slug is
 // nullable); the handler still surfaces the name and the frontend suppresses
 // the link.
-func (s *RequestService) ResolveEntityRef(entityType string, entityID uint) (*contracts.EntityRef, error) {
+//
+// A show viewer may not see resolves to nothing, as a missing row does.
+func (s *RequestService) ResolveEntityRef(entityType string, entityID uint, viewer contracts.ShowViewer) (*contracts.EntityRef, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
 	}
@@ -425,9 +471,11 @@ func (s *RequestService) ResolveEntityRef(entityType string, entityID uint) (*co
 		Slug *string
 		Name string
 	}
+	visible, visibleArgs := shared.EntityIdentityFenceSQL(entityType, table, viewer)
 	err := s.db.Table(table).
 		Select(fmt.Sprintf("slug AS slug, %s AS name", nameColumn)).
 		Where("id = ?", entityID).
+		Where(visible, visibleArgs...).
 		Take(&row).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

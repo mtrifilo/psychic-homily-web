@@ -11,11 +11,13 @@ import (
 
 // RequestResponse represents a request returned to clients.
 type RequestResponse struct {
-	ID                uint    `json:"id"`
-	Title             string  `json:"title"`
-	Description       *string `json:"description,omitempty"`
-	EntityType        string  `json:"entity_type"`
-	RequestedEntityID *uint   `json:"requested_entity_id,omitempty"`
+	ID          uint    `json:"id"`
+	Title       string  `json:"title"`
+	Description *string `json:"description,omitempty"`
+	EntityType  string  `json:"entity_type"`
+	// RequestedEntityID is absent when the request names no entity, or names a
+	// show this response may not publish.
+	RequestedEntityID *uint `json:"requested_entity_id,omitempty"`
 	// RequestedEntitySlug / RequestedEntityName resolve RequestedEntityID to
 	// the linkable slug + display name of the referenced entity. Populated
 	// only by the single-request detail path (GetRequestHandler) when
@@ -83,8 +85,9 @@ type RequestServiceInterface interface {
 	RemoveVote(requestID, userID uint) error
 	// FulfillRequest moves a pending/in_progress request into pending_fulfillment
 	// state and records the proposed entity. Open to any authenticated user;
-	// entity-type validation enforced. Approval by requester or admin still required.
-	FulfillRequest(requestID, fulfillerID uint, fulfilledEntityID *uint) error
+	// entity-type validation enforced. A show fulfiller may not see is refused as
+	// a missing one. Approval by requester or admin still required.
+	FulfillRequest(requestID uint, fulfiller ShowViewer, fulfilledEntityID *uint) error
 	// ApproveFulfillment finalizes a pending_fulfillment request as fulfilled.
 	// Only the original requester or an admin may approve.
 	ApproveFulfillment(requestID, userID uint, isAdmin bool) error
@@ -99,9 +102,14 @@ type RequestServiceInterface interface {
 	NotifyRequesterFulfillmentProposed(requestID, requesterID, fulfillerID uint) error
 	CloseRequest(requestID, userID uint, isAdmin bool) error
 	GetUserVote(requestID, userID uint) (*communitym.RequestVote, error)
+	// PublishableEntityIDs answers, per request id, the requested_entity_id a
+	// response to viewer may carry. A request with no entry names no entity, or
+	// a show viewer may not see. Every response that carries the id takes it
+	// from here.
+	PublishableEntityIDs(requests []communitym.Request, viewer ShowViewer) map[uint]*uint
 	// ResolveEntityRef looks up the slug + display name of the entity
 	// referenced by a request (entityType + entityID). Returns nil (no
-	// error) when the row doesn't exist, so a stale RequestedEntityID
-	// degrades to "no link" rather than a 500. PSY-917.
-	ResolveEntityRef(entityType string, entityID uint) (*EntityRef, error)
+	// error) when the row doesn't exist or is a show viewer may not see, so
+	// such a RequestedEntityID degrades to "no link" rather than a 500. PSY-917.
+	ResolveEntityRef(entityType string, entityID uint, viewer ShowViewer) (*EntityRef, error)
 }
