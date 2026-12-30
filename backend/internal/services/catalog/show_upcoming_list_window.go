@@ -80,8 +80,8 @@ func upcomingShowPredicates(
 
 		// Apply city/state filters if provided
 		if filters != nil {
-			if filters.WithArtist {
-				query = query.Where(shared.ShowHasArtistSQL("shows.id"))
+			if filters.ExcludePartyNights {
+				query = query.Where(shared.NotPartyNightSQL("shows"))
 			}
 			if len(filters.Cities) > 0 {
 				// Multi-city filter: (city = ? AND state = ?) OR ...

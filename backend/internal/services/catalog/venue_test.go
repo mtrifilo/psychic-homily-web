@@ -114,7 +114,6 @@ func (suite *VenueServiceIntegrationTestSuite) createApprovedShow(venueID, userI
 	}
 	err = suite.db.Create(showVenue).Error
 	suite.Require().NoError(err)
-	billStandInArtist(suite.T(), suite.db, show.ID)
 
 	return show
 }

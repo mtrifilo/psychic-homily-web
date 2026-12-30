@@ -853,14 +853,14 @@ func (suite *SavedShowServiceIntegrationTestSuite) TestGetUserSavedShows_Withhol
 	suite.Nil(served())
 }
 
-// A show with no artist is on the lists and calendars of the people who saved
-// it, under its title.
-func (suite *SavedShowServiceIntegrationTestSuite) TestGetUserSavedShows_ShowWithNoArtist() {
+// A party night is on the lists and calendars of the people who saved it, under
+// its title.
+func (suite *SavedShowServiceIntegrationTestSuite) TestGetUserSavedShows_PartyNight() {
 	user := suite.createTestUser()
 	show := suite.createApprovedShow("Emo Night", user.ID)
 	kind := "DJ set"
 	suite.Require().NoError(suite.db.Create(&catalogm.ShowTextAct{ShowID: show.ID, ActName: "DJ Example", ActKind: &kind}).Error)
-	suite.Require().NoError(suite.db.Exec("UPDATE shows SET night_kind = 'dance party' WHERE id = ?", show.ID).Error)
+	suite.Require().NoError(suite.db.Exec("UPDATE shows SET night_kind = 'dance party', is_party_night = TRUE WHERE id = ?", show.ID).Error)
 	suite.Require().NoError(suite.savedShowService.SaveShow(user.ID, show.ID))
 
 	saved, total, err := suite.savedShowService.GetUserSavedShows(user.ID, 10, 0, "")
@@ -872,6 +872,7 @@ func (suite *SavedShowServiceIntegrationTestSuite) TestGetUserSavedShows_ShowWit
 	suite.Equal([]contracts.ShowTextActResponse{{Name: "DJ Example", Kind: &kind}}, saved[0].TextActs)
 	suite.Require().NotNil(saved[0].NightKind)
 	suite.Equal("dance party", *saved[0].NightKind)
+	suite.True(saved[0].IsPartyNight)
 
 	feed, err := NewCalendarService(suite.db, suite.savedShowService).RenderSavedShowsCalendar(user.ID, "https://example.com")
 	suite.Require().NoError(err)

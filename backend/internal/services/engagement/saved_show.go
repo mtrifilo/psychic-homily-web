@@ -371,6 +371,7 @@ func (s *SavedShowService) buildShowResponse(show *catalogm.Show, artistsByShow 
 		Artists:           artists,
 		TextActs:          shared.ShowTextActResponses(textActs, len(artists)),
 		NightKind:         show.NightKind,
+		IsPartyNight:      show.IsPartyNight,
 		CreatedAt:         show.CreatedAt,
 		UpdatedAt:         show.UpdatedAt,
 		IsSoldOut:         show.IsSoldOut,

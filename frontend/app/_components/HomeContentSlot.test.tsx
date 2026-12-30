@@ -354,9 +354,9 @@ describe('HomeContentSlot, anonymous viewer', () => {
 
     expect(upcomingFetch).toHaveBeenCalledTimes(1)
     const url = new URL(String(upcomingFetch.mock.calls[0][0]))
-    expect([...url.searchParams.entries()]).toEqual([['limit', '5'], ['with_artist', 'true']])
+    expect([...url.searchParams.entries()]).toEqual([['limit', '5'], ['exclude_party_nights', 'true']])
     expect(citiesFetch).toHaveBeenCalledTimes(1)
-    expect(new URL(String(citiesFetch.mock.calls[0][0])).search).toBe('?with_artist=true')
+    expect(new URL(String(citiesFetch.mock.calls[0][0])).search).toBe('?exclude_party_nights=true')
   })
 
   it('sends both seed reads with the server-read header', async () => {

@@ -499,17 +499,20 @@ func (s *NotificationFilterService) MatchAndNotify(show *catalogm.Show) error {
 	}
 	show = canonical
 
+	// A party night is announced to nobody (shared.NotPartyNightSQL).
+	partyNight, err := shared.IsPartyNight(s.db, show.ID)
+	if err != nil {
+		return fmt.Errorf("failed to check for a party night: %w", err)
+	}
+	if partyNight {
+		return nil
+	}
+
 	// Gather the show's related IDs for matching. Every pass reads them, so a
 	// failure here fails the whole call.
 	showArtistIDs, showVenueIDs, artistLabelIDs, artistTagIDs, err := s.gatherShowRelations(show.ID)
 	if err != nil {
 		return fmt.Errorf("failed to gather show relations: %w", err)
-	}
-
-	// A show with no artist on its bill is announced to nobody: it is listed on
-	// the shows list and its venue's page only (shared.ShowHasArtistSQL).
-	if len(showArtistIDs) == 0 {
-		return nil
 	}
 
 	// The passes run most specific first: filters, then the band you follow,
@@ -986,12 +989,11 @@ func (s *NotificationFilterService) showEmailContent(show *catalogm.Show) showEm
 		}
 	}
 
-	var artistNames []string
-	s.db.Table("show_artists").
-		Joins("JOIN artists ON artists.id = show_artists.artist_id").
-		Where("show_artists.show_id = ?", show.ID).
-		Order("show_artists.position ASC").
-		Pluck("artists.name", &artistNames)
+	bills, err := shared.BatchResolveShowBillNames(s.db, []uint{show.ID})
+	if err != nil {
+		// The email still names the show, its date and its room.
+		log.Printf("show email: bill for show %d: %v", show.ID, err)
+	}
 
 	showSlug := ""
 	if show.Slug != nil {
@@ -1015,7 +1017,7 @@ func (s *NotificationFilterService) showEmailContent(show *catalogm.Show) showEm
 	return showEmailContentParts{
 		date:       show.EventDate.In(utils.EventLocation(venueTZ, venueState)).Format("Monday, January 2, 2006"),
 		venueText:  strings.Join(venueNames, ", "),
-		artistText: strings.Join(artistNames, ", "),
+		artistText: strings.Join(bills[show.ID], ", "),
 		priceText:  priceText,
 		showURL:    showURL,
 	}
@@ -1715,7 +1717,7 @@ func (s *NotificationFilterService) enrichVenueShowAlertNotifications(
 		  -- shows leave the batch on their own, so without this a show pulled by
 		  -- moderation keeps its title in every follower's inbox.
 		  AND s.status = ? AND s.is_cancelled = false
-		  AND `+shared.ShowHasArtistSQL("s.id")+`
+		  AND `+shared.NotPartyNightSQL("s")+`
 		  -- ...and the reader's own dedup, so this lists what the flush put in this
 		  -- bell row. The email of the same flush can list more: it also carries the
 		  -- shows a scene follow had already put in the bell.
@@ -1791,7 +1793,7 @@ func (s *NotificationFilterService) enrichVenueShowAlertNotifications(
 	// failed read leaves the bills empty, and those lines read "Untitled Show"
 	// rather than the row losing its list.
 	slices.Sort(untitled)
-	billByShow, err := shared.BatchResolveShowArtistNames(s.db, slices.Compact(untitled))
+	billByShow, err := shared.BatchResolveShowBillNames(s.db, slices.Compact(untitled))
 	if err != nil {
 		log.Printf("warning: failed to load bills for inbox enrichment: %v", err)
 	}

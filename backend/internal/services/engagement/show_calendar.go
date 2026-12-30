@@ -135,6 +135,11 @@ func applyShowEventContent(event *ics.VEvent, show *contracts.ShowResponse, fron
 	for _, artist := range show.Artists {
 		artistNames = append(artistNames, artist.Name)
 	}
+	if len(artistNames) == 0 {
+		for _, act := range show.TextActs {
+			artistNames = append(artistNames, act.Name)
+		}
+	}
 
 	venueName := ""
 	location := ""

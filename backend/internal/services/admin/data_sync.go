@@ -176,6 +176,7 @@ func (s *DataSyncService) ExportShows(params contracts.ExportShowsParams) (*cont
 			IsSoldOut:      show.IsSoldOut,
 			IsCancelled:    show.IsCancelled,
 			NightKind:      show.NightKind,
+			IsPartyNight:   show.IsPartyNight,
 			Venues:         make([]contracts.ExportedVenue, len(show.Venues)),
 			Artists:        make([]contracts.ExportedShowArtist, 0),
 		}
@@ -825,6 +826,7 @@ func (s *DataSyncService) importShow(show *contracts.ExportedShow, dryRun bool) 
 			Description:    show.Description,
 			Status:         status,
 			NightKind:      show.NightKind,
+			IsPartyNight:   show.IsPartyNight,
 			Source:         catalogm.ShowSourceUser,
 			IsSoldOut:      show.IsSoldOut,
 			IsCancelled:    show.IsCancelled,

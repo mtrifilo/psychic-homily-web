@@ -84,6 +84,8 @@ type CreateShowRequest struct {
 	TextActs []CreateShowTextAct `json:"text_acts"`
 	// NightKind is the kind of night in the source's words, "" when not stated.
 	NightKind string `json:"night_kind"`
+	// IsPartyNight marks a party night; see catalog.Show.IsPartyNight.
+	IsPartyNight bool `json:"is_party_night"`
 
 	// User context for determining show status
 	SubmittedByUserID *uint `json:"-"` // User ID of submitter (set by handler)
@@ -139,6 +141,8 @@ type UpdateShowRequest struct {
 	// NightKind is the kind of night in the source's words. A blank string clears
 	// it to NULL.
 	NightKind *string `json:"night_kind"`
+	// IsPartyNight sets or clears the party night mark. Nil leaves it.
+	IsPartyNight *bool `json:"is_party_night"`
 	// TextActs replaces every text-only name on the bill. Nil leaves them, as nil
 	// artists leaves the artists, and a pointer to an empty slice removes them.
 	TextActs *[]CreateShowTextAct `json:"text_acts"`
@@ -241,8 +245,10 @@ type ShowResponse struct {
 	Artists   []ArtistResponse      `json:"artists"`
 	TextActs  []ShowTextActResponse `json:"text_acts" doc:"Performers on the bill that have no artist page, in bill order. Empty when there are none."`
 	NightKind *string               `json:"night_kind" doc:"The kind of night in the source's words, for example dance party. Null when the source does not say."`
-	CreatedAt time.Time             `json:"created_at"`
-	UpdatedAt time.Time             `json:"updated_at"`
+	// IsPartyNight is the stored mark, which can be true on a show with Artists.
+	IsPartyNight bool      `json:"is_party_night" doc:"True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list and on its venue's page only, and alerts no follower. With an artist on the bill, the show is a concert whatever this says."`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 
 	// Status flags (admin-controlled)
 	IsSoldOut   bool `json:"is_sold_out"`
@@ -394,10 +400,10 @@ type UpcomingShowsFilter struct {
 	// TagMatchAny switches the tag filter to OR semantics. When false
 	// (default) the shows must have every tag in TagSlugs (AND).
 	TagMatchAny bool
-	// WithArtist keeps only shows that have an artist on the bill
-	// (shared.ShowHasArtistSQL). The show lists leave it false and list every
-	// night; a surface that recommends shows sets it.
-	WithArtist bool
+	// ExcludePartyNights leaves out party nights (shared.NotPartyNightSQL). The
+	// show lists leave it false and list every night; a surface that recommends
+	// shows sets it.
+	ExcludePartyNights bool
 }
 
 // ShowCalendarWindow narrows the upcoming partition to one VENUE-LOCAL calendar
@@ -638,6 +644,7 @@ type ExportShowData struct {
 	DoorPrice      *float64 `yaml:"door_price,omitempty" json:"door_price,omitempty"`
 	AgeRequirement string   `yaml:"age_requirement,omitempty" json:"age_requirement,omitempty"`
 	NightKind      string   `yaml:"night_kind,omitempty" json:"night_kind,omitempty"`
+	IsPartyNight   bool     `yaml:"is_party_night,omitempty" json:"is_party_night,omitempty"`
 	Status         string   `yaml:"status" json:"status"`
 }
 
@@ -1304,9 +1311,12 @@ type VenueShowResponse struct {
 	IsCancelled bool             `json:"is_cancelled"`
 	IsSoldOut   bool             `json:"is_sold_out"`
 	Artists     []ArtistResponse `json:"artists"`
-	// TextActs and NightKind are ShowResponse's fields of the same name.
+	// TextActs, NightKind and IsPartyNight are ShowResponse's fields of the same
+	// name.
 	TextActs  []ShowTextActResponse `json:"text_acts" doc:"Performers on the bill that have no artist page, in bill order. Empty when there are none."`
 	NightKind *string               `json:"night_kind" doc:"The kind of night in the source's words, for example dance party. Null when the source does not say."`
+	// IsPartyNight is the stored mark, which can be true on a show with Artists.
+	IsPartyNight bool `json:"is_party_night" doc:"True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list and on its venue's page only, and alerts no follower. With an artist on the bill, the show is a concert whatever this says."`
 }
 
 // VenueShowsQuery carries the paging and filtering knobs for one venue's show

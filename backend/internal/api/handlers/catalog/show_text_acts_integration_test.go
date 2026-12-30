@@ -22,6 +22,8 @@ type textActShow struct {
 		Position int     `json:"position"`
 	} `json:"text_acts"`
 	NightKind *string `json:"night_kind"`
+
+	IsPartyNight bool `json:"is_party_night"`
 }
 
 // partyBody is a create body that names no artist at all.
@@ -46,9 +48,11 @@ func (s *ShowHandlerIntegrationSuite) TestTextActs_CreateAndUpdateOverHTTP() {
 	s.Contains(res.Body.String(), `"artists":[]`)
 	s.Contains(res.Body.String(), `"text_acts":[]`)
 	s.Contains(res.Body.String(), `"night_kind":null`)
+	s.Contains(res.Body.String(), `"is_party_night":false`)
 
 	body := partyBody("Mixed Bill")
 	body["night_kind"] = "dance party"
+	body["is_party_night"] = true
 	body["artists"] = []map[string]any{{"name": "Band A"}}
 	body["text_acts"] = []map[string]any{{"name": "DJ Example", "kind": "DJ set"}, {"name": "Opener", "position": 0}}
 	res = api.Post("/shows", body)
@@ -70,17 +74,19 @@ func (s *ShowHandlerIntegrationSuite) TestTextActs_CreateAndUpdateOverHTTP() {
 	show := decode(http.StatusOK, code, raw)
 	s.Equal(mixed.TextActs, show.TextActs)
 	s.Equal("dance party", *show.NightKind)
+	s.True(show.IsPartyNight)
 
 	code, raw = put(mixed.ID, map[string]any{"artists": []any{}, "text_acts": nil})
 	show = decode(http.StatusOK, code, raw)
 	s.Len(show.Artists, 1, "an empty artist list on its own changes nothing")
 	s.Len(show.TextActs, 2, "a null list changes nothing")
 
-	code, raw = put(mixed.ID, map[string]any{"artists": []any{}, "text_acts": []map[string]any{{"name": "DJ Example"}}, "night_kind": ""})
+	code, raw = put(mixed.ID, map[string]any{"artists": []any{}, "text_acts": []map[string]any{{"name": "DJ Example"}}, "night_kind": "", "is_party_night": false})
 	show = decode(http.StatusOK, code, raw)
 	s.Empty(show.Artists)
 	s.Len(show.TextActs, 1)
 	s.Nil(show.NightKind)
+	s.False(show.IsPartyNight)
 
 	code, raw = put(party.ID, map[string]any{"title": ""})
 	s.assertArtistOrTitleRefusal(code, raw)

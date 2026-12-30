@@ -53,12 +53,14 @@ func (s *ShowTextActsTestSuite) TearDownTest() {
 
 const textActsRoom = "Text Acts Room"
 
-// party is a create with a title and no artist, at 21:00 in Phoenix.
+// party is a create marked as a party night, with a title and no artist, at
+// 21:00 in Phoenix.
 func (s *ShowTextActsTestSuite) party(title string, acts ...contracts.CreateShowTextAct) *contracts.CreateShowRequest {
 	return &contracts.CreateShowRequest{
 		Title: title, EventDate: s.phoenix(2027, 3, 6, 21), City: "Phoenix", State: "AZ",
 		Venues:           []contracts.CreateShowVenue{{Name: textActsRoom, City: "Phoenix", State: "AZ"}},
 		TextActs:         acts,
+		IsPartyNight:     true,
 		SubmitterIsAdmin: true, AllowFarFutureDate: true,
 	}
 }
@@ -106,6 +108,7 @@ func (s *ShowTextActsTestSuite) TestCreate_TitleAndNoArtist() {
 		s.Equal("Emo Night", resp.Title, name)
 		s.Require().NotNil(resp.NightKind, name)
 		s.Equal("dance party", *resp.NightKind, name)
+		s.True(resp.IsPartyNight, name)
 		body, err := json.Marshal(resp)
 		s.Require().NoError(err)
 		s.Contains(string(body), `"artists":[]`, name)
@@ -277,15 +280,17 @@ func (s *ShowTextActsTestSuite) TestUpdate_TextActsChangeOnlyWhenNamed() {
 		[]contracts.CreateShowArtist{{Name: "Band B"}, {Name: "Band C"}})
 	s.Equal(stored, resp.TextActs, "a client that sends only artists keeps the text-only names")
 	s.Equal("dance party", *resp.NightKind)
+	s.True(resp.IsPartyNight, "a client that does not send the mark keeps it")
 	s.Len(resp.Artists, 2)
 
 	resp = update(&contracts.UpdateShowRequest{}, []contracts.CreateShowArtist{{Name: "Band B"}, {Name: "dj example"}})
 	s.Empty(resp.TextActs, "a text-only name that is now an artist is billed once")
 
 	resp = update(&contracts.UpdateShowRequest{
-		NightKind: strPtr(""), TextActs: &[]contracts.CreateShowTextAct{textAct("New DJ", "", 0)}}, nil)
+		NightKind: strPtr(""), IsPartyNight: new(bool), TextActs: &[]contracts.CreateShowTextAct{textAct("New DJ", "", 0)}}, nil)
 	s.Equal([]contracts.ShowTextActResponse{billedText("New DJ", "", 0)}, resp.TextActs)
 	s.Nil(resp.NightKind, "a blank kind of night clears it")
+	s.False(resp.IsPartyNight)
 	s.Len(resp.Artists, 2, "artists are untouched")
 
 	resp = update(&contracts.UpdateShowRequest{TextActs: &[]contracts.CreateShowTextAct{}}, []contracts.CreateShowArtist{})
@@ -391,9 +396,9 @@ func (s *ShowTextActsTestSuite) hiddenFrom(rooms []uint, bandShow uint) map[stri
 	weeks, err := sitemap.sceneWeekEntries(context.Background(), groups)
 	add("scene weeks in the sitemap", weeks, err)
 
-	home, _, total, err := s.shows.GetUpcomingShows("", "", 50, false, &contracts.UpcomingShowsFilter{WithArtist: true})
+	home, _, total, err := s.shows.GetUpcomingShows("", "", 50, false, &contracts.UpcomingShowsFilter{ExcludePartyNights: true})
 	add("home list", []any{home, total}, err)
-	cities, err := s.shows.GetShowCities("", &contracts.UpcomingShowsFilter{WithArtist: true}, contracts.ShowCalendarWindow{})
+	cities, err := s.shows.GetShowCities("", &contracts.UpcomingShowsFilter{ExcludePartyNights: true}, contracts.ShowCalendarWindow{})
 	add("home city counts", cities, err)
 	return out
 }
@@ -471,20 +476,62 @@ func (s *ShowTextActsTestSuite) TestPartyNight_ListedOnTheShowsListAndItsVenueOn
 
 	s.assertListed(rooms[0], partyAhead, partyPast)
 
-	// The control: the same two nights with an artist change every surface
-	// above, so none of the comparisons passed by looking at nothing.
-	for i, id := range []uint{partyAhead.ID, partyPast.ID} {
-		_, _, err := s.shows.UpdateShowWithRelations(id, &contracts.UpdateShowRequest{}, nil,
-			[]contracts.CreateShowArtist{{Name: fmt.Sprintf("Late Addition %d", i)}}, true)
+	// Without the mark the same two nights are concerts known by their titles,
+	// and with the mark and an artist they are concerts too: both change every
+	// surface above, so no comparison passed by looking at nothing.
+	save := func(marked bool, artists ...string) {
+		for _, id := range []uint{partyAhead.ID, partyPast.ID} {
+			var bill []contracts.CreateShowArtist
+			for _, name := range artists {
+				bill = append(bill, contracts.CreateShowArtist{Name: fmt.Sprintf("%s %d", name, id)})
+			}
+			_, _, err := s.shows.UpdateShowWithRelations(id, &contracts.UpdateShowRequest{IsPartyNight: &marked}, nil, bill, true)
+			s.Require().NoError(err)
+		}
+	}
+	assertConcerts := func(what string) {
+		seen := s.hiddenFrom(rooms, bandShow)
+		for name := range before {
+			s.NotEqual(before[name], seen[name], "%s must list or count %s", name, what)
+		}
+		found, err := s.shows.SearchShows("Emo Night")
 		s.Require().NoError(err)
+		s.Len(found, 1, what)
 	}
-	control := s.hiddenFrom(rooms, bandShow)
-	for name := range before {
-		s.NotEqual(before[name], control[name], "%s: the comparison cannot see a show", name)
+	save(false)
+	assertConcerts("a concert with no artist")
+	save(true, "Late Addition")
+	assertConcerts("a marked show with an artist")
+}
+
+// A concert with no artist is named by its title on a scene page, and by its
+// text-only names when it has no title.
+func (s *ShowTextActsTestSuite) TestSceneShows_NameAConcertWithNoArtist() {
+	metro := "38060"
+	var room catalogm.Venue
+	for i := range sceneMinVenues {
+		room = catalogm.Venue{Name: fmt.Sprintf("Scene Room %d", i), City: "Phoenix", State: "AZ", Verified: true, Metro: &metro}
+		s.Require().NoError(s.db.Create(&room).Error)
 	}
-	found, err = s.shows.SearchShows("Emo Night")
+	at := time.Now().UTC().Add(50 * time.Hour)
+	concert := func(title string, when time.Time) uint {
+		req := s.party(title, textAct("Tribute Band", "tribute", 0))
+		req.IsPartyNight, req.EventDate = false, when
+		req.Venues = []contracts.CreateShowVenue{{ID: &room.ID}}
+		return s.create(req).ID
+	}
+	titled := concert("Film Music Live", at)
+	untitled := concert("To Be Cleared", at.Add(time.Hour))
+	s.Require().NoError(s.db.Exec("UPDATE shows SET title = '' WHERE id = ?", untitled).Error)
+
+	shows, err := NewSceneService(s.db).GetSceneShowsInRange("Phoenix", "AZ", at.AddDate(0, 0, -1), at.AddDate(0, 0, 2), time.UTC, 50)
 	s.Require().NoError(err)
-	s.Len(found, 1)
+	s.Require().Len(shows, 2)
+	s.Equal(titled, shows[0].ID)
+	s.Equal("Film Music Live", shows[0].Title)
+	s.Empty(shows[0].ArtistNames, "a scene page prints these before the title")
+	s.Equal([]string{"Tribute Band"}, shows[1].ArtistNames)
+	s.Empty(shows[1].Artists, "a text-only name has no link")
 }
 
 // assertListed checks the surfaces that do list a party night: the shows list
@@ -546,6 +593,7 @@ func (s *ShowTextActsTestSuite) TestMarkdown_RoundTrip() {
 	s.Require().NoError(err)
 	s.Equal(show.TextActs, imported.TextActs)
 	s.Equal(show.NightKind, imported.NightKind)
+	s.True(imported.IsPartyNight)
 	s.Empty(imported.Artists)
 }
 

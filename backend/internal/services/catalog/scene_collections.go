@@ -160,7 +160,7 @@ func (s *SceneService) GetSceneCollections(city, state string, limit int) ([]con
 			JOIN shows s ON s.id = sv.show_id
 			WHERE sv.venue_id IN (SELECT id FROM scene_venues)
 			  AND s.status = ?
-			  AND ` + shared.ShowHasArtistSQL("s.id") + `
+			  AND ` + shared.NotPartyNightSQL("s") + `
 		),
 		local_counts AS (
 			SELECT ci.collection_id, COUNT(*) AS scene_local_item_count

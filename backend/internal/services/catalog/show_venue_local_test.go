@@ -113,16 +113,6 @@ func newApprovedShowAt(t *testing.T, db *gorm.DB, venueID, userID uint, city, st
 	return show
 }
 
-// billStandInArtist puts one artist of its own on a show's bill. The lists and
-// counts of concerts leave out a show with no artist, so a fixture that stands
-// for a concert needs one.
-func billStandInArtist(t *testing.T, db *gorm.DB, showID uint) {
-	t.Helper()
-	artist := &catalogm.Artist{Name: fmt.Sprintf("Stand-in %d", showID)}
-	require.NoError(t, db.Create(artist).Error)
-	require.NoError(t, db.Create(&catalogm.ShowArtist{ShowID: showID, ArtistID: artist.ID, Position: 0}).Error)
-}
-
 // assertSameForEveryCallerZone is the caller-INDEPENDENCE half of the
 // regression, extracted because three tests across two files need exactly it:
 // read something once per caller zone across the whole inhabited offset range,
@@ -508,9 +498,7 @@ func (suite *VenueServiceIntegrationTestSuite) venueShowIDs(venueID uint) listPa
 }
 
 func (suite *VenueServiceIntegrationTestSuite) createApprovedShowAt(venueID, userID uint, at time.Time) *catalogm.Show {
-	show := newApprovedShowAt(suite.T(), suite.db, venueID, userID, "Phoenix", "AZ", at)
-	billStandInArtist(suite.T(), suite.db, show.ID)
-	return show
+	return newApprovedShowAt(suite.T(), suite.db, venueID, userID, "Phoenix", "AZ", at)
 }
 
 func (suite *VenueServiceIntegrationTestSuite) TestGetShowsForVenue_VenueLocalYesterdayIsPast_EvenWhenUTCDateIsToday() {

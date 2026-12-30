@@ -109,8 +109,8 @@ function showListFilterKey({
 interface UseUpcomingShowsOptions extends ShowListFilterOptions {
   cursor?: string
   limit?: number
-  /** Leaves out shows with no artist on the bill, such as party nights. */
-  withArtist?: boolean
+  /** Leaves out party nights: marked as one, with no artist on the bill. */
+  excludePartyNights?: boolean
   /**
    * While true, an entry that still carries a server seed's `updatedAt: 0`
    * stamp (see `seedFirstScreen`) is served as it is, with no request. Any
@@ -153,7 +153,7 @@ export const useUpcomingShows = (options: UseUpcomingShowsOptions = {}) => {
   const {
     cursor,
     limit,
-    withArtist,
+    excludePartyNights,
     city,
     state,
     cities,
@@ -165,7 +165,7 @@ export const useUpcomingShows = (options: UseUpcomingShowsOptions = {}) => {
   const params = new URLSearchParams()
   if (cursor) params.set('cursor', cursor)
   if (limit) params.set('limit', limit.toString())
-  if (withArtist) params.set('with_artist', 'true')
+  if (excludePartyNights) params.set('exclude_party_nights', 'true')
   appendShowListFilters(params, { city, state, cities, tags, tagMatch })
 
   // The `?` only when there is something to put after it, so a bare call
@@ -179,7 +179,7 @@ export const useUpcomingShows = (options: UseUpcomingShowsOptions = {}) => {
     queryKey: showQueryKeys.list({
       cursor,
       limit,
-      withArtist: withArtist || undefined,
+      excludePartyNights: excludePartyNights || undefined,
       ...showListFilterKey({ city, state, cities, tags, tagMatch }),
     }),
     queryFn: async (): Promise<UpcomingShowsResponse> => {
@@ -410,8 +410,8 @@ export const useShowTimeline = (showId: number | undefined) => {
 interface UseShowCitiesOptions extends CityCountScope {
   /** The venue-local window the list is reading, or undefined for all of it. */
   window?: ShowsCalendarWindow
-  /** True counts only shows with an artist, as `useUpcomingShows` lists them. */
-  withArtist?: boolean
+  /** Leaves out party nights, as `useUpcomingShows` does. */
+  excludePartyNights?: boolean
 }
 
 /**
@@ -429,12 +429,12 @@ interface UseShowCitiesOptions extends CityCountScope {
  * than from searchParams and the route already knows it.
  */
 export const useShowCities = (options: UseShowCitiesOptions = {}) => {
-  const { tags, tagMatch, window: calendarWindow, withArtist } = options
+  const { tags, tagMatch, window: calendarWindow, excludePartyNights } = options
 
   const params = new URLSearchParams()
   appendCityCountScope(params, { tags, tagMatch })
   appendShowsCalendarWindow(params, calendarWindow)
-  if (withArtist) params.set('with_artist', 'true')
+  if (excludePartyNights) params.set('exclude_party_nights', 'true')
 
   return useQuery({
     queryKey: cityCountQueryKey(
@@ -442,7 +442,7 @@ export const useShowCities = (options: UseShowCitiesOptions = {}) => {
       { tags, tagMatch },
       {
         ...showsCalendarWindowKey(calendarWindow),
-        withArtist: withArtist || undefined,
+        excludePartyNights: excludePartyNights || undefined,
       }
     ),
     queryFn: async (): Promise<ShowCitiesResponse> => {

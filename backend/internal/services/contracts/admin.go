@@ -186,10 +186,11 @@ type ExportedShow struct {
 	IsCancelled    bool                 `json:"isCancelled"`
 	Venues         []ExportedVenue      `json:"venues"`
 	Artists        []ExportedShowArtist `json:"artists"`
-	// TextActs and NightKind are absent when a show has none, so an export of a
-	// show without them reads as it did before they existed.
-	TextActs  []ExportedShowTextAct `json:"textActs,omitempty"`
-	NightKind *string               `json:"nightKind,omitempty"`
+	// TextActs, NightKind and IsPartyNight are absent when a show has none, so an
+	// export of a show without them reads as it did before they existed.
+	TextActs     []ExportedShowTextAct `json:"textActs,omitempty"`
+	NightKind    *string               `json:"nightKind,omitempty"`
+	IsPartyNight bool                  `json:"isPartyNight,omitempty"`
 }
 
 // ExportShowsParams contains filters for show export

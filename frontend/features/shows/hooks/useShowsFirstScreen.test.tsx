@@ -394,7 +394,7 @@ describe('home upcoming first-screen prefetch contract', () => {
       () =>
         useUpcomingShows({
           limit: HOME_SHOW_LIMIT,
-          withArtist: true,
+          excludePartyNights: true,
           cities: undefined,
           holdUnrefreshedSeed: true,
         }),
@@ -415,7 +415,7 @@ describe('home upcoming first-screen prefetch contract', () => {
     mockApiRequest.mockResolvedValueOnce({ cities: [] })
     const queryClient = createTestQueryClient()
 
-    const { result } = renderHook(() => useShowCities({ withArtist: true }), {
+    const { result } = renderHook(() => useShowCities({ excludePartyNights: true }), {
       wrapper: createWrapperWithClient(queryClient),
     })
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
@@ -430,13 +430,13 @@ describe('home upcoming first-screen prefetch contract', () => {
 
   // Literals, so the pair cannot agree with each other while both drift.
   it('pins the URL and the key hash character for character', () => {
-    expect(HOME_SHOW_CITIES_FIRST_SCREEN_URL).toMatch(/\/shows\/cities\?with_artist=true$/)
+    expect(HOME_SHOW_CITIES_FIRST_SCREEN_URL).toMatch(/\/shows\/cities\?exclude_party_nights=true$/)
     expect(hashKey(HOME_SHOW_CITIES_FIRST_SCREEN_KEY)).toBe(
-      '["shows","cities",{"withArtist":true}]',
+      '["shows","cities",{"excludePartyNights":true}]',
     )
-    expect(HOME_UPCOMING_FIRST_SCREEN_URL).toMatch(/\/shows\/upcoming\?limit=5&with_artist=true$/)
+    expect(HOME_UPCOMING_FIRST_SCREEN_URL).toMatch(/\/shows\/upcoming\?limit=5&exclude_party_nights=true$/)
     expect(hashKey(HOME_UPCOMING_FIRST_SCREEN_KEY)).toBe(
-      '["shows","list",{"limit":5,"withArtist":true}]',
+      '["shows","list",{"limit":5,"excludePartyNights":true}]',
     )
   })
 
@@ -448,7 +448,7 @@ describe('home upcoming first-screen prefetch contract', () => {
       () =>
         useUpcomingShows({
           limit: HOME_SHOW_LIMIT,
-          withArtist: true,
+          excludePartyNights: true,
           cities: [{ city: 'Phoenix', state: 'AZ' }],
         }),
       { wrapper: createWrapperWithClient(queryClient) },

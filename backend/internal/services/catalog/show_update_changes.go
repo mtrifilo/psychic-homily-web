@@ -70,6 +70,9 @@ func showColumnHolds(show *catalogm.Show, column string, value interface{}) bool
 	case "night_kind":
 		v, ok := value.(*string)
 		return ok && strPtrEq(v, show.NightKind)
+	case "is_party_night":
+		v, ok := value.(bool)
+		return ok && v == show.IsPartyNight
 	}
 	return false
 }

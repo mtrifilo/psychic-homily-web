@@ -1085,7 +1085,7 @@ func venueListShowPickLateral(alias, svAlias, dateCondition, order string) strin
 			WHERE ` + svAlias + `.venue_id = venues.id
 			  AND ` + shared.PublicShowPredicateSQL("shows") + `
 			  AND ` + venueListUncancelledSQL + `
-			  AND ` + shared.ShowHasArtistSQL("shows.id") + `
+			  AND ` + shared.NotPartyNightSQL("shows") + `
 			  AND ` + dateCondition + `
 			ORDER BY ` + order + `
 			LIMIT 1
@@ -1342,7 +1342,7 @@ func (s *VenueService) GetVenuesWithShowCounts(filters contracts.VenueListFilter
 				applyPredicates(s.db.Table("venues")).Select("venues.id")).
 			Where(shared.PublicShowPredicateSQL("shows")).
 			Where(venueListUncancelledSQL).
-			Where(shared.ShowHasArtistSQL("shows.id")).
+			Where(shared.NotPartyNightSQL("shows")).
 			Where(shared.VenueLocalNightDateCondition).
 			Group("show_venues.venue_id")
 	}
@@ -1600,6 +1600,7 @@ func (s *VenueService) GetShowsForVenue(venueID uint, timezone string, query con
 			Artists:        artists,
 			TextActs:       shared.ShowTextActResponses(textActs[show.ID], len(artists)),
 			NightKind:      show.NightKind,
+			IsPartyNight: show.IsPartyNight,
 		}
 	}
 
@@ -1835,7 +1836,7 @@ func (s *VenueService) GetVenueAnnouncedShowIDs(venueID uint, alertDay time.Time
 		JOIN show_venues sv ON sv.show_id = b.show_id AND sv.venue_id = b.venue_id
 		WHERE b.venue_id = ? AND b.alert_day = ?::date
 		  AND s.status = ? AND s.is_cancelled = false
-		  AND `+shared.ShowHasArtistSQL("s.id")+`
+		  AND `+shared.NotPartyNightSQL("s")+`
 		ORDER BY s.event_date ASC, s.id ASC
 	`, venueID, alertDay.Format(time.DateOnly), catalogm.ShowStatusApproved).
 		Scan(&ids).Error; err != nil {

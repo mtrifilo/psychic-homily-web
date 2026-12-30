@@ -1110,7 +1110,7 @@ func (suite *DataSyncServiceIntegrationTestSuite) TestImportShow_NoArtistRoundTr
 		{ShowID: show.ID, ActName: "DJ Example", ActKind: &kind, Position: 0},
 		{ShowID: show.ID, ActName: "DJ Other", Position: 1},
 	}).Error)
-	suite.Require().NoError(suite.db.Exec("UPDATE shows SET night_kind = 'dance party' WHERE id = ?", show.ID).Error)
+	suite.Require().NoError(suite.db.Exec("UPDATE shows SET night_kind = 'dance party', is_party_night = TRUE WHERE id = ?", show.ID).Error)
 
 	exported, err := suite.service.ExportShows(contracts.ExportShowsParams{Status: "approved"})
 	suite.Require().NoError(err)
@@ -1125,6 +1125,7 @@ func (suite *DataSyncServiceIntegrationTestSuite) TestImportShow_NoArtistRoundTr
 	suite.Require().NoError(suite.db.Where("title = ?", "Emo Night").First(&imported).Error)
 	suite.Require().NotNil(imported.NightKind)
 	suite.Equal("dance party", *imported.NightKind)
+	suite.True(imported.IsPartyNight)
 	suite.Contains(*imported.Slug, "emo-night")
 	var acts []catalogm.ShowTextAct
 	suite.Require().NoError(suite.db.Where("show_id = ?", imported.ID).Order("position").Find(&acts).Error)

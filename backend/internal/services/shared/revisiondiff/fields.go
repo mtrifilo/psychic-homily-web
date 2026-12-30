@@ -23,6 +23,8 @@ var (
 	// through the API before any control renders them. Venue and artist
 	// association changes are intentionally excluded — relation diffs would
 	// need their own schema.
+	// The show's flags (is_sold_out, is_cancelled, is_party_night) are not
+	// recorded: Compare has no boolean kind.
 	ShowFields = []Field{
 		{Name: "title", Path: "Title"},
 		{Name: "event_date", Path: "EventDate"},

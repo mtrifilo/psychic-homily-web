@@ -96,6 +96,7 @@ func TestChangedShowColumns_CoversEveryColumnShowUpdatesToMapWrites(t *testing.T
 		TicketURL:      stringPtr("https://tickets.example.com/1"),
 		ImageURL:       stringPtr("https://example.com/flyer.jpg"),
 		NightKind:      stringPtr("dance party"),
+		IsPartyNight:   new(bool),
 		TextActs:       &[]contracts.CreateShowTextAct{},
 	}
 	rv := reflect.ValueOf(req).Elem()

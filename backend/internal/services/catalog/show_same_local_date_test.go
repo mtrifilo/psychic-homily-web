@@ -359,7 +359,7 @@ func (s *SameLocalDateTestSuite) TestReadsEveryDroppedFieldFromTheRow() {
 	full := s.show(showSpec{slug: "full", at: evening, doorsAt: &doors, cancelled: true,
 		ticket: "https://tickets.example/full", rooms: []uint{casbah.ID}, acts: []uint{act}})
 	s.Require().NoError(s.db.Exec(`UPDATE shows SET price = 10, door_price = 12, age_requirement = '21+',
-		description = 'a night', night_kind = 'dance party', image_url = 'https://img.example/x.jpg', is_sold_out = true WHERE id = ?`, full).Error)
+		description = 'a night', night_kind = 'dance party', is_party_night = true, image_url = 'https://img.example/x.jpg', is_sold_out = true WHERE id = ?`, full).Error)
 	s.show(showSpec{slug: "empty", at: evening.Add(30 * time.Minute), rooms: []uint{casbah.ID}, acts: []uint{act}})
 
 	groups := s.groups()

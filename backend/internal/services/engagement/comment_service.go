@@ -1374,7 +1374,7 @@ func (s *CommentService) ListFieldNotesForVenue(venueID uint, limit, offset int)
 	// tie-break added for exactly this hazard (PSY-1325).
 	billByShowID := make(map[uint][]string, len(showIDs))
 	if len(showIDs) > 0 {
-		resolved, err := shared.BatchResolveShowArtistNames(s.db, showIDs)
+		resolved, err := shared.BatchResolveShowBillNames(s.db, showIDs)
 		if err != nil {
 			return nil, fmt.Errorf("failed to enrich venue field note bills: %w", err)
 		}

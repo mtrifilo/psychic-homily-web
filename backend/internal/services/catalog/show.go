@@ -164,6 +164,7 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 			Description:    &req.Description,
 			ImageURL:       req.ImageURL,
 			NightKind:      utils.NilIfBlank(req.NightKind),
+			IsPartyNight:   req.IsPartyNight,
 			Status:         status,
 			SubmittedBy:    req.SubmittedByUserID,
 		}
@@ -288,6 +289,7 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 			Artists:         artists,
 			TextActs:        shared.ShowTextActResponses(textActRows, len(artists)),
 			NightKind:       show.NightKind,
+			IsPartyNight:    show.IsPartyNight,
 			CreatedAt:       show.CreatedAt,
 			UpdatedAt:       show.UpdatedAt,
 		}
@@ -1017,6 +1019,9 @@ func showUpdatesToMap(req *contracts.UpdateShowRequest) map[string]interface{} {
 	if req.NightKind != nil {
 		updates["night_kind"] = utils.NilIfBlank(*req.NightKind)
 	}
+	if req.IsPartyNight != nil {
+		updates["is_party_night"] = *req.IsPartyNight
+	}
 	return updates
 }
 
@@ -1392,6 +1397,7 @@ func (s *ShowService) buildUpdatedShowResponse(
 		Artists:         artistResponses,
 		TextActs:        textActResponses,
 		NightKind:       show.NightKind,
+		IsPartyNight:    show.IsPartyNight,
 		CreatedAt:       show.CreatedAt,
 		UpdatedAt:       show.UpdatedAt,
 		IsSoldOut:       show.IsSoldOut,
@@ -1716,13 +1722,13 @@ func (s *ShowService) GetUpcomingShows(timezone string, cursor string, limit int
 // nil in, nil out, so an unfiltered call reaches the applier as an unfiltered
 // read rather than as an empty filter set.
 func showCitiesScope(filters *contracts.UpcomingShowsFilter) *contracts.UpcomingShowsFilter {
-	if filters == nil || len(filters.TagSlugs) == 0 && !filters.WithArtist {
+	if filters == nil || len(filters.TagSlugs) == 0 && !filters.ExcludePartyNights {
 		return nil
 	}
 	return &contracts.UpcomingShowsFilter{
-		WithArtist:  filters.WithArtist,
-		TagSlugs:    filters.TagSlugs,
-		TagMatchAny: filters.TagMatchAny,
+		ExcludePartyNights: filters.ExcludePartyNights,
+		TagSlugs:           filters.TagSlugs,
+		TagMatchAny:        filters.TagMatchAny,
 	}
 }
 
@@ -1836,8 +1842,7 @@ func (s *ShowService) SearchShows(query string) ([]*contracts.ShowSearchResult, 
 	// Single query: select shows whose title matches OR any artist on the
 	// bill matches, then resolve headliner/venue via correlated subqueries.
 	// DISTINCT on shows.id prevents duplicate rows when both title and
-	// multiple artists match. The inner join leaves out a show with no artist
-	// (shared.ShowHasArtistSQL).
+	// multiple artists match.
 	rows, err := s.db.Raw(`
 		SELECT DISTINCT ON (shows.id)
 			shows.id,
@@ -1877,10 +1882,10 @@ func (s *ShowService) SearchShows(query string) ([]*contracts.ShowSearchResult, 
 				''
 			) AS venue_name
 		FROM shows
-		JOIN show_artists sa_match ON sa_match.show_id = shows.id
-		JOIN artists a_match ON a_match.id = sa_match.artist_id
-		WHERE shows.title ILIKE ?
-		   OR a_match.name ILIKE ?
+		LEFT JOIN show_artists sa_match ON sa_match.show_id = shows.id
+		LEFT JOIN artists a_match ON a_match.id = sa_match.artist_id
+		WHERE (shows.title ILIKE ? OR a_match.name ILIKE ?)
+		  AND `+shared.NotPartyNightSQL("shows")+`
 	`, pattern, pattern).Rows()
 
 	if err != nil {
@@ -3239,6 +3244,7 @@ func assembleShowResponse(show *catalogm.Show, artists []contracts.ArtistRespons
 		Artists:           artists,
 		TextActs:          shared.ShowTextActResponses(textActs, len(artists)),
 		NightKind:         show.NightKind,
+		IsPartyNight:      show.IsPartyNight,
 		CreatedAt:         show.CreatedAt,
 		UpdatedAt:         show.UpdatedAt,
 		IsSoldOut:         show.IsSoldOut,
@@ -3307,6 +3313,7 @@ func (s *ShowService) ExportShowToMarkdown(showID uint) ([]byte, string, error) 
 	if show.NightKind != nil {
 		frontmatter.Show.NightKind = *show.NightKind
 	}
+	frontmatter.Show.IsPartyNight = show.IsPartyNight
 
 	// Build venues
 	for _, venue := range show.Venues {
@@ -3839,6 +3846,7 @@ func showImportCreateRequest(parsed *contracts.ParsedShowImport, isAdmin bool) (
 		Artists:          requestArtists,
 		TextActs:         requestTextActs,
 		NightKind:        parsed.Frontmatter.Show.NightKind,
+		IsPartyNight:     parsed.Frontmatter.Show.IsPartyNight,
 		SubmitterIsAdmin: isAdmin,
 	}, nil
 }

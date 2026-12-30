@@ -236,7 +236,7 @@ func (s *SceneService) sceneCalendarWeekCounts(now time.Time, targets []sceneCal
 		JOIN shows s ON s.id = sv.show_id
 		WHERE v.verified = true
 		  AND s.status = ?
-		  AND `+shared.ShowHasArtistSQL("s.id")+`
+		  AND `+shared.NotPartyNightSQL("s")+`
 		  AND s.event_date >= w.wk_start
 		  AND s.event_date < w.wk_end
 		GROUP BY w.scene_key

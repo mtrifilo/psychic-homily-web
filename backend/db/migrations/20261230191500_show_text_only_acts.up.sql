@@ -12,8 +12,11 @@
 -- positions, lowest first. show_artists.position still counts artists only.
 --
 -- shows.night_kind is the source's words for the night ("dance party"), or NULL.
+-- shows.is_party_night marks a night known by its name rather than by who
+-- performs. No existing show is marked, so each is listed as it was. The mark
+-- counts only while the bill has no artist.
 --
--- The foreign key and the new column lock the shows table for a moment.
+-- The foreign key and the new columns lock the shows table for a moment.
 -- lock_timeout bounds the wait for that lock, so a long-running transaction
 -- fails this migration instead of queueing the table's later reads and writes
 -- behind it.
@@ -37,4 +40,5 @@ CREATE UNIQUE INDEX show_text_acts_show_name_key
 
 ALTER TABLE shows
     ADD COLUMN night_kind VARCHAR(255),
+    ADD COLUMN is_party_night BOOLEAN NOT NULL DEFAULT FALSE,
     ADD CONSTRAINT shows_night_kind_check CHECK (btrim(night_kind) <> '');

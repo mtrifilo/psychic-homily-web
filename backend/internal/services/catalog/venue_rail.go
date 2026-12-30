@@ -55,7 +55,7 @@ func (s *VenueService) venueUpcomingWeekCounts(venueIDs []uint, now time.Time) (
 		WHERE sv.venue_id IN ?
 		  AND s.status = ?
 		  AND `+shared.UncancelledShowPredicateSQL("s")+`
-		  AND `+shared.ShowHasArtistSQL("s.id")+`
+		  AND `+shared.NotPartyNightSQL("s")+`
 		  AND s.event_date >= ?
 		  AND s.event_date < ?
 		GROUP BY sv.venue_id
@@ -71,7 +71,8 @@ func (s *VenueService) venueUpcomingWeekCounts(venueIDs []uint, now time.Time) (
 	return out, nil
 }
 
-// venueNextShowBills returns, per show ID, that show's bill in position order.
+// venueNextShowBills returns, per show ID, that show's bill in position order:
+// its artists, or its text-only names when it has none.
 //
 // The shows are the ones GetVenuesWithShowCounts picked for the page's rows, so
 // the rail prints the bill of the SAME show that row's next_show names and that
@@ -101,6 +102,9 @@ func (s *VenueService) venueNextShowBills(showIDs []uint) (map[uint][]string, er
 	bills := make(map[uint][]string, len(showIDs))
 	for _, r := range artistRows {
 		bills[r.ShowID] = append(bills[r.ShowID], r.Name)
+	}
+	if err := shared.AddTextOnlyBills(s.db, bills, showIDs); err != nil {
+		return nil, err
 	}
 	return bills, nil
 }

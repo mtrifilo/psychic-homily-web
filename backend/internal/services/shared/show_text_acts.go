@@ -28,6 +28,28 @@ func BatchLoadShowTextActs(db *gorm.DB, showIDs []uint) (map[uint][]catalogm.Sho
 	return byShow, nil
 }
 
+// AddTextOnlyBills gives each given show that has no names in names the
+// text-only names on its bill, in bill order. names holds artists' names by show
+// id, so a show with an artist keeps those alone.
+func AddTextOnlyBills(db *gorm.DB, names map[uint][]string, showIDs []uint) error {
+	var unnamed []uint
+	for _, id := range showIDs {
+		if len(names[id]) == 0 {
+			unnamed = append(unnamed, id)
+		}
+	}
+	byShow, err := BatchLoadShowTextActs(db, unnamed)
+	if err != nil {
+		return err
+	}
+	for id, acts := range byShow {
+		for _, act := range acts {
+			names[id] = append(names[id], act.ActName)
+		}
+	}
+	return nil
+}
+
 // PlaceShowTextActs resolves the bill positions of text acts, given in bill
 // order, beside artistCount artists. Each act keeps its position when the bill
 // reaches that far and no earlier text act holds it; otherwise it moves to the

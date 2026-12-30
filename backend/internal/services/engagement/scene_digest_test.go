@@ -245,7 +245,6 @@ func (s *SceneDigestSuite) createThisWeekShow(venueID uint) uint {
 	}
 	s.Require().NoError(s.db.Create(&show).Error)
 	s.Require().NoError(s.db.Exec(`INSERT INTO show_venues (show_id, venue_id) VALUES (?, ?)`, show.ID, venueID).Error)
-	billStandInArtist(s.T(), s.db, show.ID, 0)
 	return show.ID
 }
 

@@ -288,14 +288,14 @@ export const SHOWS_MONTHS_FIRST_SCREEN_KEY = showQueryKeys.months({
 
 /**
  * The city facet's pair for the home's city selection. It counts what the home
- * list shows, which leaves out shows with no artist; `/shows` counts them all.
+ * list shows, which leaves out party nights; `/shows` counts them too.
  */
-export const HOME_SHOW_CITIES_FIRST_SCREEN_URL = `${showEndpoints.CITIES}?with_artist=true`
+export const HOME_SHOW_CITIES_FIRST_SCREEN_URL = `${showEndpoints.CITIES}?exclude_party_nights=true`
 
 export const HOME_SHOW_CITIES_FIRST_SCREEN_KEY = cityCountQueryKey(
   showQueryKeys.cities(),
   undefined,
-  { withArtist: true }
+  { excludePartyNights: true }
 )
 
 /** Rows the anonymous home's upcoming-shows list paints. */
@@ -319,12 +319,12 @@ export const HOME_SHOW_LIMIT = 5
  * enforce: `useShowsFirstScreen.test.tsx` asserts that `useUpcomingShows`,
  * called as the home list calls it, requests this URL and registers this key.
  */
-export const HOME_UPCOMING_FIRST_SCREEN_URL = `${showEndpoints.UPCOMING}?limit=${HOME_SHOW_LIMIT}&with_artist=true`
+export const HOME_UPCOMING_FIRST_SCREEN_URL = `${showEndpoints.UPCOMING}?limit=${HOME_SHOW_LIMIT}&exclude_party_nights=true`
 
 export const HOME_UPCOMING_FIRST_SCREEN_KEY = showQueryKeys.list({
   cursor: undefined,
   limit: HOME_SHOW_LIMIT,
-  withArtist: true,
+  excludePartyNights: true,
   city: undefined,
   state: undefined,
   cities: undefined,

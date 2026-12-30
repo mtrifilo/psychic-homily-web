@@ -137,6 +137,12 @@ type Show struct {
 	// party"). NULL when the source does not say; never a blank string.
 	NightKind *string `json:"night_kind,omitempty" gorm:"column:night_kind;type:varchar(255)"`
 
+	// IsPartyNight marks a night known by its name rather than by who performs.
+	// It is what somebody said about the show, never derived from NightKind or an
+	// empty bill, and it decides nothing while the bill has an artist: read it
+	// through shared.NotPartyNightSQL.
+	IsPartyNight bool `json:"is_party_night" gorm:"column:is_party_night;not null;default:false"`
+
 	// Status flags (admin-controlled)
 	IsSoldOut   bool `gorm:"column:is_sold_out;not null;default:false"`
 	IsCancelled bool `gorm:"column:is_cancelled;not null;default:false"`

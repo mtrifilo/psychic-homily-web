@@ -17,6 +17,7 @@ import (
 	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/engagement"
+	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/utils"
 )
 
@@ -970,11 +971,10 @@ func (s *NotificationFilterSuite) TestVenueAlert_InboxRowListsItsShowsSoonestFir
 	s.NotEmpty(e.AlertShowSummary, "the summary stays for clients that predate the list")
 }
 
-// giveBill makes the named acts a show's whole bill, in the order given. They are
+// giveBill bills the named acts on a show, in the order given. They are
 // inserted last act first, so only show_artists.position can put the headliner
 // at the front.
 func (s *NotificationFilterSuite) giveBill(showID uint, acts ...string) {
-	s.Require().NoError(s.db.Exec(`DELETE FROM show_artists WHERE show_id = ?`, showID).Error)
 	for i := len(acts) - 1; i >= 0; i-- {
 		s.Require().NoError(s.db.Exec(
 			`INSERT INTO show_artists (show_id, artist_id, position) VALUES (?, ?, ?)`,
@@ -1008,21 +1008,25 @@ func (s *NotificationFilterSuite) TestVenueAlert_InboxRowNamesAnUntitledShowByIt
 	titled := s.createTestShow("An Evening With", nil, []uint{venueID})
 	s.giveBill(titled, "Support")
 
+	noBill := s.createTestShow("bill-none", nil, []uint{venueID})
+	s.untitle(noBill)
+
 	base := time.Now().Add(72 * time.Hour).Truncate(time.Second)
-	for i, id := range []uint{oneAct, fiveActs, titled} {
+	for i, id := range []uint{oneAct, fiveActs, titled, noBill} {
 		s.setShowDate(id, base.Add(time.Duration(i)*24*time.Hour))
 		s.announce(id)
 	}
 	s.Equal(1, s.flushNow())
 
 	e := s.venueAlertRow(userID)
-	s.Require().Len(e.AlertShows, 3)
-	s.Equal([]uint{oneAct, fiveActs, titled},
-		[]uint{e.AlertShows[0].ID, e.AlertShows[1].ID, e.AlertShows[2].ID})
+	s.Require().Len(e.AlertShows, 4)
+	s.Equal([]uint{oneAct, fiveActs, titled, noBill},
+		[]uint{e.AlertShows[0].ID, e.AlertShows[1].ID, e.AlertShows[2].ID, e.AlertShows[3].ID})
 	s.Equal("Headliner", e.AlertShows[0].Title, "an untitled show reads as its act")
 	s.Equal("Top, Second, Third +2 more", e.AlertShows[1].Title,
 		"a long bill is named in billing order and cut at the cap")
 	s.Equal("An Evening With", e.AlertShows[2].Title, "a show's own title wins over its bill")
+	s.Equal(shared.UntitledShow, e.AlertShows[3].Title, "a line is never blank")
 
 	s.Contains(e.AlertShowSummary, "Headliner", "the summary names the same shows the list does")
 	s.Contains(e.AlertShowSummary, "Top, Second, Third +2 more")
@@ -1521,24 +1525,58 @@ func (s *NotificationFilterSuite) TestVenueAlert_InboxCountMatchesWhatWasDeliver
 	s.assertListAgreesWithCount(*venueRow)
 }
 
-// A show with no artist on its bill is announced to nobody, also when its last
-// artist leaves between the accrual and the flush.
-func (s *NotificationFilterSuite) TestVenueAlert_ShowWithNoArtistIsNotAnnounced() {
+// A party night is announced to nobody, also when an edit makes a show one
+// between the accrual and the flush.
+func (s *NotificationFilterSuite) TestVenueAlert_PartyNightIsNotAnnounced() {
 	userID := s.createTestUser()
 	venueID := s.createTestVenue("Valley Bar")
 	s.followVenueWithAlerts(userID, venueID, `{}`)
 	day := venueLocalToday()
+	mark := func(showID uint) {
+		s.Require().NoError(s.db.Exec(`UPDATE shows SET is_party_night = TRUE WHERE id = ?`, showID).Error)
+	}
 
-	party := s.createTestShow("Emo Night", []uint{}, []uint{venueID})
+	party := s.createTestShow("Emo Night", nil, []uint{venueID})
+	mark(party)
 	s.Require().NoError(s.db.Exec(
 		`INSERT INTO show_text_acts (show_id, act_name, position) VALUES (?, 'DJ Example', 0)`, party).Error)
 	s.announce(party)
 	s.Zero(s.batchMembers(venueID, day), "a text-only name is not an artist")
 
-	concert := s.createTestShow("Concert", []uint{s.createTestArtist("Band A")}, []uint{venueID})
-	s.announce(concert)
+	later := s.createTestShow("Film Music Live", nil, []uint{venueID})
+	s.announce(later)
 	s.EqualValues(1, s.batchMembers(venueID, day))
-	s.Require().NoError(s.db.Exec(`DELETE FROM show_artists WHERE show_id = ?`, concert).Error)
+	mark(later)
 	s.flushNow()
 	s.Zero(s.venueInAppAlerts(userID, venueID, day))
+}
+
+// A concert with no artist is announced, by its title or, untitled, by the
+// text-only names on its bill. So is a marked show that bills an artist.
+func (s *NotificationFilterSuite) TestVenueAlert_NamesAConcertWithNoArtist() {
+	userID := s.createTestUser()
+	venueID := s.createTestVenue("Valley Bar")
+	s.followVenueWithAlerts(userID, venueID, `{}`)
+
+	titled := s.createTestShow("Film Music Live", nil, []uint{venueID})
+	untitled := s.createTestShow("tribute", nil, []uint{venueID})
+	s.untitle(untitled)
+	for _, id := range []uint{titled, untitled} {
+		s.Require().NoError(s.db.Exec(
+			`INSERT INTO show_text_acts (show_id, act_name, position) VALUES (?, 'Tribute Band', 0)`, id).Error)
+	}
+	marked := s.createTestShow("Album Release", []uint{s.createTestArtist("Band A")}, []uint{venueID})
+	s.Require().NoError(s.db.Exec(`UPDATE shows SET is_party_night = TRUE WHERE id = ?`, marked).Error)
+
+	base := time.Now().Add(72 * time.Hour).Truncate(time.Second)
+	for i, id := range []uint{titled, untitled, marked} {
+		s.setShowDate(id, base.Add(time.Duration(i)*24*time.Hour))
+		s.announce(id)
+	}
+	s.Equal(1, s.flushNow())
+
+	e := s.venueAlertRow(userID)
+	s.Require().Len(e.AlertShows, 3)
+	s.Equal([]string{"Film Music Live", "Tribute Band", "Album Release"},
+		[]string{e.AlertShows[0].Title, e.AlertShows[1].Title, e.AlertShows[2].Title})
 }

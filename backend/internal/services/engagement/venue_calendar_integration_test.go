@@ -1,7 +1,6 @@
 package engagement
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +11,6 @@ import (
 	ics "github.com/arran4/golang-ical"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 
 	apperrors "psychic-homily-backend/internal/errors"
 	catalogm "psychic-homily-backend/internal/models/catalog"
@@ -65,9 +63,6 @@ func TestGenerateVenueFeed_SelectsTheRightShows(t *testing.T) {
 		}
 		require.NoError(t, td.DB.Create(show).Error)
 		require.NoError(t, td.DB.Create(&catalogm.ShowVenue{ShowID: show.ID, VenueID: atVenue.ID}).Error)
-		if title != "Upcoming Show" {
-			billStandInArtist(t, td.DB, show.ID, 0)
-		}
 		return show
 	}
 
@@ -167,7 +162,6 @@ func TestGenerateVenueFeed_NeverPublishesAnUnverifiedVenueAddress(t *testing.T) 
 	}
 	require.NoError(t, td.DB.Create(show).Error)
 	require.NoError(t, td.DB.Create(&catalogm.ShowVenue{ShowID: show.ID, VenueID: venue.ID}).Error)
-	billStandInArtist(t, td.DB, show.ID, 0)
 
 	svc := NewVenueCalendarService(td.DB, catalogsvc.NewVenueService(td.DB))
 	feed, err := svc.GenerateVenueFeed(slug, "https://psychichomily.com")
@@ -201,7 +195,6 @@ func TestGenerateVenueFeed_UsesStateFallbackWhenTimezoneNull(t *testing.T) {
 	}
 	require.NoError(t, td.DB.Create(show).Error)
 	require.NoError(t, td.DB.Create(&catalogm.ShowVenue{ShowID: show.ID, VenueID: venue.ID}).Error)
-	billStandInArtist(t, td.DB, show.ID, 0)
 
 	svc := NewVenueCalendarService(td.DB, catalogsvc.NewVenueService(td.DB))
 	feed, err := svc.GenerateVenueFeed(noTzSlug, "https://psychichomily.com")
@@ -211,7 +204,7 @@ func TestGenerateVenueFeed_UsesStateFallbackWhenTimezoneNull(t *testing.T) {
 		"a NULL venues.timezone must fall back to the state map, not UTC")
 }
 
-func TestGenerateVenueFeed_LeavesOutShowsWithNoArtist(t *testing.T) {
+func TestGenerateVenueFeed_ShowsWithNoArtist(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping integration test in short mode")
 	}
@@ -221,22 +214,21 @@ func TestGenerateVenueFeed_LeavesOutShowsWithNoArtist(t *testing.T) {
 	slug := "party-feed-room"
 	venue := &catalogm.Venue{Name: "Party Feed Room", Slug: &slug, City: "Phoenix", State: "AZ", Verified: true}
 	require.NoError(t, td.DB.Create(venue).Error)
-	party := &catalogm.Show{Title: "Emo Night", EventDate: time.Now().UTC().AddDate(0, 0, 7), Status: catalogm.ShowStatusApproved}
-	require.NoError(t, td.DB.Create(party).Error)
-	require.NoError(t, td.DB.Create(&catalogm.ShowVenue{ShowID: party.ID, VenueID: venue.ID}).Error)
+	for _, show := range []*catalogm.Show{
+		{Title: "Emo Night", IsPartyNight: true}, {Title: "Film Music Live"}, {Title: ""},
+	} {
+		show.EventDate, show.Status = time.Now().UTC().AddDate(0, 0, 7), catalogm.ShowStatusApproved
+		require.NoError(t, td.DB.Create(show).Error)
+		require.NoError(t, td.DB.Create(&catalogm.ShowVenue{ShowID: show.ID, VenueID: venue.ID}).Error)
+		if show.Title == "" {
+			require.NoError(t, td.DB.Create(&catalogm.ShowTextAct{ShowID: show.ID, ActName: "Tribute Band"}).Error)
+		}
+	}
 
 	feed, err := NewVenueCalendarService(td.DB, catalogsvc.NewVenueService(td.DB)).
 		GenerateVenueFeed(slug, "https://psychichomily.com")
 	require.NoError(t, err)
-	assert.NotContains(t, string(feed.ICS), "Emo Night")
-}
-
-// billStandInArtist puts one artist of its own on a show's bill, at position.
-// The feeds and digests of concerts leave out a show with no artist, so a
-// fixture that stands for a concert needs one.
-func billStandInArtist(t *testing.T, db *gorm.DB, showID uint, position int) {
-	t.Helper()
-	artist := &catalogm.Artist{Name: fmt.Sprintf("Stand-in %d", showID)}
-	require.NoError(t, db.Create(artist).Error)
-	require.NoError(t, db.Create(&catalogm.ShowArtist{ShowID: showID, ArtistID: artist.ID, Position: position}).Error)
+	assert.NotContains(t, string(feed.ICS), "Emo Night", "a party night")
+	assert.Contains(t, string(feed.ICS), "SUMMARY:Film Music Live")
+	assert.Contains(t, string(feed.ICS), "SUMMARY:Tribute Band", "an untitled show is known by its text-only names")
 }

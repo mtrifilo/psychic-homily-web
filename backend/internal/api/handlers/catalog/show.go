@@ -134,8 +134,10 @@ type CreateShowRequestBody struct {
 	// TextActs do not satisfy the artist-or-title rule: a name nobody can open
 	// does not name the show.
 	TextActs  []ShowTextActInput `json:"text_acts,omitempty" required:"false" doc:"Performers on the bill that have no artist page. A name that is also one of the artists is not kept."`
-	NightKind *string            `json:"night_kind,omitempty" required:"false" maxLength:"255" doc:"The kind of night in the source's words, for example dance party. Omit when the source does not say."`
-	IsPrivate *bool              `json:"is_private,omitempty" doc:"If true, show is private and only visible to submitter"`
+	NightKind *string            `json:"night_kind,omitempty" required:"false" maxLength:"255" doc:"The kind of night in the source's words, for example dance party. Omit when the source does not say. It does not mark a party night; is_party_night does."`
+	// IsPartyNight is stated, not derived: a concert can have no artist page too.
+	IsPartyNight bool  `json:"is_party_night,omitempty" required:"false" doc:"True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list and on its venue's page only, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. Default false."`
+	IsPrivate    *bool `json:"is_private,omitempty" doc:"If true, show is private and only visible to submitter"`
 	// AllowFarFutureDate is the explicit override for the far-future
 	// event_date bound. Admin-only: any other caller sending true is refused.
 	AllowFarFutureDate *bool `json:"allow_far_future_date,omitempty" required:"false" doc:"Admin only. If true, accept an event_date more than 18 months ahead, which is otherwise refused."`
@@ -504,9 +506,9 @@ type GetUpcomingShowsRequest struct {
 	Cities   string `query:"cities" doc:"Filter by multiple cities. Pipe-delimited pairs: 'Phoenix,AZ|Mesa,AZ|Tucson,AZ'. Max 10 cities."`
 	Tags     string `query:"tags" doc:"Comma-separated tag slugs. Multi-tag filter (PSY-309): AND by default; set tag_match=any for OR." example:"post-punk,phoenix"`
 	TagMatch string `query:"tag_match" doc:"Tag matching mode: 'all' (default, AND) or 'any' (OR)" example:"all" enum:"all,any"`
-	// WithArtist is opt-in, so a client that does not know the parameter keeps
-	// the whole list.
-	WithArtist bool `query:"with_artist" doc:"If true, leave out shows with no artist on the bill, such as party nights"`
+	// ExcludePartyNights is opt-in, so a client that does not know the parameter
+	// keeps the whole list.
+	ExcludePartyNights bool `query:"exclude_party_nights" doc:"If true, leave out party nights: shows marked is_party_night with no artist on the bill"`
 }
 
 // GetShowCitiesRequest represents the HTTP request for listing show cities.
@@ -528,9 +530,9 @@ type GetShowCitiesRequest struct {
 	Days     int    `query:"days" minimum:"0" maximum:"14" doc:"Length in venue-local days of a run beginning on the requested day, 1-14. Requires year, month and day; omit (or 0 or 1) for that day alone."`
 	Tags     string `query:"tags" maxLength:"512" doc:"Comma-separated tag slugs. AND by default; set tag_match=any for OR." example:"post-punk,phoenix"`
 	TagMatch string `query:"tag_match" doc:"Tag matching mode: 'all' (default, AND) or 'any' (OR)" example:"all" enum:"all,any"`
-	// WithArtist is GetUpcomingShowsRequest's, so a surface that lists with it
-	// can count with it.
-	WithArtist bool `query:"with_artist" doc:"If true, leave out shows with no artist on the bill, such as party nights"`
+	// ExcludePartyNights is GetUpcomingShowsRequest's, so a surface that lists
+	// with it can count with it.
+	ExcludePartyNights bool `query:"exclude_party_nights" doc:"If true, leave out party nights: shows marked is_party_night with no artist on the bill"`
 }
 
 // GetShowCitiesResponse represents the HTTP response for listing show cities
@@ -587,6 +589,7 @@ type UpdateShowRequest struct {
 		Artists        []Artist                        `json:"artists,omitempty" doc:"List of artists for the show, replacing the stored ones. Omitted, or empty on its own, it leaves them. An empty list sent together with text_acts takes every artist off the bill, which the show then needs a title for."`
 		TextActs       *[]ShowTextActInput             `json:"text_acts,omitempty" required:"false" doc:"Performers without an artist page, replacing the stored ones. Omitted or null leaves them, so an edit that sends only artists keeps the text-only names. An empty list removes them. A name that is also one of the artists is not kept."`
 		NightKind      *string                         `json:"night_kind,omitempty" required:"false" maxLength:"255" doc:"The kind of night in the source's words. Omitted or null leaves it; an empty string clears it."`
+		IsPartyNight   *bool                           `json:"is_party_night,omitempty" required:"false" doc:"True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list and on its venue's page only, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. Omitted or null leaves it."`
 		// Summary describes the reason for the edit; persisted on the
 		// revision row so the History accordion can display it. Mirrors
 		// AdminUpdateArtistRequest.Body.Summary (PSY-563). Empty string =
@@ -707,6 +710,7 @@ func (h *ShowHandler) CreateShowHandler(ctx context.Context, req *CreateShowRequ
 		Artists:            serviceArtists,
 		TextActs:           toServiceTextActs(req.Body.TextActs),
 		NightKind:          shared.Deref(req.Body.NightKind),
+		IsPartyNight:       req.Body.IsPartyNight,
 		SubmittedByUserID:  submittedByUserID,
 		SubmitterIsAdmin:   submitterIsAdmin,
 		IsPrivate:          isPrivate,
@@ -1002,7 +1006,7 @@ func (h *ShowHandler) GetShowCitiesHandler(ctx context.Context, req *GetShowCiti
 	if err != nil {
 		return nil, err
 	}
-	filters := withArtistFilter(parseUpcomingShowsFilter("", "", "", req.Tags, req.TagMatch), req.WithArtist)
+	filters := excludePartyNightsFilter(parseUpcomingShowsFilter("", "", "", req.Tags, req.TagMatch), req.ExcludePartyNights)
 
 	cities, err := h.showService.GetShowCities(req.Timezone, filters, window)
 	if err != nil {
@@ -1031,16 +1035,16 @@ func (h *ShowHandler) GetShowCitiesHandler(ctx context.Context, req *GetShowCiti
 	}, nil
 }
 
-// withArtistFilter adds the with_artist parameter to a parsed filter set, which
-// is nil when the request narrows by nothing else.
-func withArtistFilter(filters *contracts.UpcomingShowsFilter, withArtist bool) *contracts.UpcomingShowsFilter {
-	if !withArtist {
+// excludePartyNightsFilter adds the exclude_party_nights parameter to a parsed
+// filter set, which is nil when the request narrows by nothing else.
+func excludePartyNightsFilter(filters *contracts.UpcomingShowsFilter, exclude bool) *contracts.UpcomingShowsFilter {
+	if !exclude {
 		return filters
 	}
 	if filters == nil {
 		filters = &contracts.UpcomingShowsFilter{}
 	}
-	filters.WithArtist = true
+	filters.ExcludePartyNights = true
 	return filters
 }
 
@@ -1060,8 +1064,8 @@ func (h *ShowHandler) GetUpcomingShowsHandler(ctx context.Context, req *GetUpcom
 
 	includeNonApproved := upcomingListIncludesNonApproved(ctx)
 	limit := clampShowListLimit(req.Limit)
-	filters := withArtistFilter(
-		parseUpcomingShowsFilter(req.Cities, req.City, req.State, req.Tags, req.TagMatch), req.WithArtist)
+	filters := excludePartyNightsFilter(
+		parseUpcomingShowsFilter(req.Cities, req.City, req.State, req.Tags, req.TagMatch), req.ExcludePartyNights)
 
 	logger.FromContext(ctx).Debug("shows_upcoming_attempt",
 		"limit", limit,
@@ -1269,6 +1273,7 @@ func (h *ShowHandler) UpdateShowHandler(ctx context.Context, req *UpdateShowRequ
 		TicketURL:      req.Body.TicketURL,
 		ImageURL:       req.Body.ImageURL,
 		NightKind:      req.Body.NightKind,
+		IsPartyNight:   req.Body.IsPartyNight,
 	}
 	if req.Body.TextActs != nil {
 		textActs := toServiceTextActs(*req.Body.TextActs)

@@ -530,7 +530,6 @@ func seedShowAtRoom(t *testing.T, db *gorm.DB, roomSlug, showSlug string, at tim
 	if err := db.Create(&catalogm.ShowVenue{ShowID: show.ID, VenueID: room.ID}).Error; err != nil {
 		t.Fatalf("seed show_venue %q: %v", showSlug, err)
 	}
-	billStandInArtist(t, db, show.ID)
 }
 
 // TestSitemapEntriesSceneWeeksWindowIsOnePastAndFourAhead pins the window's
@@ -740,7 +739,6 @@ func TestSitemapEntriesSceneWeeksSkipUnverifiedOnlyWeeks(t *testing.T) {
 	if err := td.DB.Create(&catalogm.ShowVenue{ShowID: show.ID, VenueID: house.ID}).Error; err != nil {
 		t.Fatalf("seed show_venue: %v", err)
 	}
-	billStandInArtist(t, td.DB, show.ID)
 
 	entries, err := NewSitemapService(td.DB).Entries(context.Background(), "scene_weeks")
 	if err != nil {
@@ -1056,7 +1054,6 @@ func seedSceneGroupOverRooms(t *testing.T, db *gorm.DB, label, city, state strin
 		if err := db.Create(&catalogm.ShowVenue{ShowID: show.ID, VenueID: rooms[i%roomsHostingShows]}).Error; err != nil {
 			t.Fatalf("seed show_venue %s/%d: %v", label, i, err)
 		}
-		billStandInArtist(t, db, show.ID)
 	}
 }
 

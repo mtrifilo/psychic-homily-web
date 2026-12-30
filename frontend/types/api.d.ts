@@ -10313,6 +10313,8 @@ export interface components {
              * @description Event date and time
              */
             event_date: string;
+            /** @description True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list and on its venue's page only, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. Default false. */
+            is_party_night?: boolean;
             /** @description If true, show is private and only visible to submitter */
             is_private?: boolean;
             /**
@@ -10320,7 +10322,7 @@ export interface components {
              * @description When the first set starts (RFC3339)
              */
             music_at?: string;
-            /** @description The kind of night in the source's words, for example dance party. Omit when the source does not say. */
+            /** @description The kind of night in the source's words, for example dance party. Omit when the source does not say. It does not mark a party night; is_party_night does. */
             night_kind?: string;
             /**
              * Format: double
@@ -10932,6 +10934,7 @@ export interface components {
             /** Format: double */
             door_price?: number;
             event_date: string;
+            is_party_night?: boolean;
             night_kind?: string;
             /** Format: double */
             price?: number;
@@ -10973,6 +10976,7 @@ export interface components {
             doorsAt?: string;
             eventDate: string;
             isCancelled: boolean;
+            isPartyNight?: boolean;
             isSoldOut: boolean;
             musicAt?: string;
             nightKind?: string;
@@ -15339,6 +15343,8 @@ export interface components {
             id: number;
             image_url: string | null;
             is_cancelled: boolean;
+            /** @description True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list and on its venue's page only, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. */
+            is_party_night: boolean;
             is_sold_out: boolean;
             /** Format: date-time */
             music_at: string | null;
@@ -16229,6 +16235,8 @@ export interface components {
             id: number;
             image_url: string | null;
             is_cancelled: boolean;
+            /** @description True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list and on its venue's page only, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. */
+            is_party_night: boolean;
             is_sold_out: boolean;
             /** Format: date-time */
             music_at: string | null;
@@ -17060,6 +17068,8 @@ export interface components {
             event_date?: string;
             /** @description Show flyer image URL */
             image_url?: string;
+            /** @description True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list and on its venue's page only, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. Omitted or null leaves it. */
+            is_party_night?: boolean;
             /**
              * Format: date-time
              * @description When the first set starts (RFC3339). Null clears it.
@@ -17104,6 +17114,8 @@ export interface components {
             id: number;
             image_url: string | null;
             is_cancelled: boolean;
+            /** @description True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list and on its venue's page only, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. */
+            is_party_night: boolean;
             is_sold_out: boolean;
             /** Format: date-time */
             music_at: string | null;
@@ -17618,6 +17630,8 @@ export interface components {
             /** Format: int64 */
             id: number;
             is_cancelled: boolean;
+            /** @description True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list and on its venue's page only, and alerts no follower. With an artist on the bill, the show is a concert whatever this says. */
+            is_party_night: boolean;
             is_sold_out: boolean;
             /** @description The kind of night in the source's words, for example dance party. Null when the source does not say. */
             night_kind: string | null;
@@ -34225,8 +34239,8 @@ export interface operations {
                  * @example all
                  */
                 tag_match?: "all" | "any";
-                /** @description If true, leave out shows with no artist on the bill, such as party nights */
-                with_artist?: boolean;
+                /** @description If true, leave out party nights: shows marked is_party_night with no artist on the bill */
+                exclude_party_nights?: boolean;
             };
             header?: never;
             path?: never;
@@ -34428,8 +34442,8 @@ export interface operations {
                  * @example all
                  */
                 tag_match?: "all" | "any";
-                /** @description If true, leave out shows with no artist on the bill, such as party nights */
-                with_artist?: boolean;
+                /** @description If true, leave out party nights: shows marked is_party_night with no artist on the bill */
+                exclude_party_nights?: boolean;
             };
             header?: never;
             path?: never;

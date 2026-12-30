@@ -105,7 +105,7 @@ func (s *ExploreService) GetUpcomingShows(limit, offset int, cities []contracts.
 	countQuery := s.applyUpcomingCityFilter(
 		s.db.Model(&catalogm.Show{}).
 			Where("event_date >= ? AND status = ?", now, catalogm.ShowStatusApproved).
-			Where(shared.ShowHasArtistSQL("shows.id")),
+			Where(shared.NotPartyNightSQL("shows")),
 		cities,
 	)
 	if err := countQuery.Count(&total).Error; err != nil {
@@ -115,7 +115,7 @@ func (s *ExploreService) GetUpcomingShows(limit, offset int, cities []contracts.
 	var shows []catalogm.Show
 	dataQuery := s.applyUpcomingCityFilter(
 		s.db.Where("event_date >= ? AND status = ?", now, catalogm.ShowStatusApproved).
-			Where(shared.ShowHasArtistSQL("shows.id")),
+			Where(shared.NotPartyNightSQL("shows")),
 		cities,
 	)
 	if err := dataQuery.

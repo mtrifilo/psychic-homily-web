@@ -359,8 +359,8 @@ describe('useEntitySearch', () => {
     })
 
     const show = result.current.data!.shows[0]
-    // Without headliner+venue, label is just the date.
-    expect(show.name).toContain('2026')
+    // With no headliner the title names the show.
+    expect(show.name).toMatch(/^Fallback Title · .*2026/)
     // No orphan "@ " or trailing " · ".
     expect(show.name).not.toMatch(/^@/)
     expect(show.name).not.toMatch(/·\s*$/)

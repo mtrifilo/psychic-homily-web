@@ -565,12 +565,12 @@ func (s *NotificationFilterService) loadVenueAlertBatch(key venueAlertGroupKey) 
 	type batchMemberRow struct {
 		catalogm.Show
 		AccruedAt time.Time `gorm:"column:accrued_at"`
-		HasArtist bool      `gorm:"column:has_artist"`
+		Announced bool      `gorm:"column:announced"`
 	}
 	var rows []batchMemberRow
 	err = s.db.Raw(`
 		SELECT s.*, b.created_at AS accrued_at,
-		       `+shared.ShowHasArtistSQL("s.id")+` AS has_artist
+		       `+shared.NotPartyNightSQL("s")+` AS announced
 		FROM shows s
 		JOIN venue_show_alert_batch b ON b.show_id = s.id
 		-- Re-validate the membership against the CURRENT bill. A show's venues
@@ -604,9 +604,9 @@ func (s *NotificationFilterService) loadVenueAlertBatch(key venueAlertGroupKey) 
 		if ok, _ := catalogm.ShowAnnounceable(&rows[i].Show, now); !ok {
 			continue
 		}
-		// An edit can take the last artist off the bill after accrual. A show
-		// with none is not announced (see MatchAndNotify).
-		if !rows[i].HasArtist {
+		// An edit can turn a show into a party night after accrual, and one is
+		// not announced (see MatchAndNotify).
+		if !rows[i].Announced {
 			continue
 		}
 		members = append(members, venueAlertShow{
@@ -673,32 +673,14 @@ func (s *NotificationFilterService) loadVenueAlertBatch(key venueAlertGroupKey) 
 // batch, rather than one per show. A season's calendar drop is a large batch and
 // this runs on a poller tick shared with every other pending batch.
 //
-// Every member has an artist (loadVenueAlertBatch skips the rest), so an empty
-// bill here means this read failed, and the show still appears: dropping it
-// would make the count in the headline disagree with the list under it.
+// A show with no bill, or whose bill this read could not fetch, still appears:
+// dropping it would make the count in the headline disagree with the list under
+// it.
 func (s *NotificationFilterService) fillVenueAlertBills(members []venueAlertShow, showIDs []uint) {
-	if len(showIDs) == 0 {
-		return
-	}
-	var rows []struct {
-		ShowID uint   `gorm:"column:show_id"`
-		Name   string `gorm:"column:name"`
-	}
-	err := s.db.Raw(`
-		SELECT sa.show_id, a.name
-		FROM show_artists sa
-		JOIN artists a ON a.id = sa.artist_id
-		WHERE sa.show_id = ANY(?)
-		ORDER BY sa.show_id, sa.position ASC, a.id ASC
-	`, pq.Array(showIDs)).Scan(&rows).Error
+	byShow, err := shared.BatchResolveShowBillNames(s.db, showIDs)
 	if err != nil {
 		log.Printf("venue-alert flush: bills for %d shows: %v", len(showIDs), err)
 		return
-	}
-
-	byShow := make(map[uint][]string, len(showIDs))
-	for _, r := range rows {
-		byShow[r.ShowID] = append(byShow[r.ShowID], r.Name)
 	}
 	for i := range members {
 		members[i].ArtistText = strings.Join(byShow[members[i].ID], ", ")

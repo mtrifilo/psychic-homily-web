@@ -423,20 +423,35 @@ func UncancelledShowPredicateSQL(alias string) string {
 	return "(" + alias + ".is_cancelled = false)"
 }
 
-// ShowHasArtistSQL restricts a show set to the nights with an artist on the bill.
+// NotPartyNightSQL leaves party nights out of a show set. It is the one
+// definition of a party night: a show marked as one (shows.is_party_night) with
+// no artist on its bill. Text-only names (catalog.ShowTextAct) are not artists.
 //
-// A show without one is a party night: its bill is empty or holds only text-only
-// names (catalog.ShowTextAct), and its title is what it is called. Its own page,
-// the shows list, its venue's page and the library of a person who saved it list
-// it. No other visitor surface does, and no chart or count on those surfaces
-// includes it, so every query behind them that does not already join
-// show_artists needs this fragment.
+// The mark decides nothing on a show with an artist, and an empty bill decides
+// nothing on its own: a concert whose performers have no artist page is a
+// concert, listed and announced as one.
+//
+// A party night has its own page, and the shows list, its venue's page and the
+// library of a person who saved it list it. No other visitor surface does: not
+// the scene pages, home, explore, search, charts, a feed or an alert to
+// followers. Every query behind those that does not already join show_artists
+// needs this fragment.
 //
 // NOT a visibility gate: the show is public, as UncancelledShowPredicateSQL's
-// rows are. showIDExpr is the show's id as the caller spells it. It renders no
-// placeholder, so the fragment carries no bind parameters.
-func ShowHasArtistSQL(showIDExpr string) string {
-	return "EXISTS (SELECT 1 FROM show_artists billed WHERE billed.show_id = " + showIDExpr + ")"
+// rows are. alias is the shows table's in the query. It renders no placeholder,
+// so the fragment carries no bind parameters.
+func NotPartyNightSQL(alias string) string {
+	return "(NOT " + alias + ".is_party_night OR EXISTS (SELECT 1 FROM show_artists billed WHERE billed.show_id = " + alias + ".id))"
+}
+
+// IsPartyNight asks NotPartyNightSQL about one show. A show that does not exist
+// is not one.
+func IsPartyNight(db *gorm.DB, showID uint) (bool, error) {
+	var ids []uint
+	err := db.Model(&catalogm.Show{}).
+		Where("shows.id = ? AND NOT "+NotPartyNightSQL("shows"), showID).
+		Pluck("shows.id", &ids).Error
+	return len(ids) > 0, err
 }
 
 // PublicShowRevisionsSQL is VisibleShowRevisionsSQL's public tier, inlined.
