@@ -247,6 +247,61 @@ func (suite *SceneServiceIntegrationTestSuite) TestGetSceneCollections_OnlyAppro
 	suite.Equal(4, got[0].ItemCount)
 }
 
+// The 50% rule compares scene_local_item_count with item_count, and item_count
+// is the number of items the collection page shows. Both sides leave a hidden
+// show out, so it neither keeps a collection off the rail nor puts it on.
+func (suite *SceneServiceIntegrationTestSuite) TestGetSceneCollections_RatioCountsVisibleItemsOnly() {
+	roomA, _ := suite.seedPhoenixRooms()
+	curator := suite.createUser()
+	helper := suite.createUser()
+	band := suite.createArtist("Phoenix Band").ID
+	austin := suite.createArtistIn("Austin Band", "Austin", "TX").ID
+	hidden := suite.createPendingShow("unreviewed submission", roomA, band, helper.ID,
+		time.Now().UTC().AddDate(0, 0, 8))
+
+	// 1 of 2 visible items is local. Counting the hidden show in item_count
+	// would make it 1 of 3 and drop the collection.
+	half := suite.createCollection("Half Of What Shows", curator.ID, true)
+	suite.addItems(half, curator.ID, communitym.CollectionEntityArtist, band, austin)
+	suite.addItems(half, helper.ID, communitym.CollectionEntityShow, hidden.ID)
+
+	// 1 of 3 visible items is local. Counting the hidden show as local would
+	// make it 2 of 3 and admit the collection.
+	underHalf := suite.createCollection("Under Half", curator.ID, true)
+	suite.addItems(underHalf, curator.ID, communitym.CollectionEntityArtist, band, austin)
+	suite.addItems(underHalf, curator.ID, communitym.CollectionEntityRelease, 1)
+	suite.addItems(underHalf, helper.ID, communitym.CollectionEntityShow, hidden.ID)
+
+	got, err := suite.sceneService.GetSceneCollections("Phoenix", "AZ", 5)
+	suite.Require().NoError(err)
+	suite.Equal([]string{"Half Of What Shows"}, collectionTitles(got))
+}
+
+// The rail's two published totals match the collection page, which leaves out a
+// hidden show and whoever added nothing else.
+func (suite *SceneServiceIntegrationTestSuite) TestGetSceneCollections_TotalsCountVisibleItemsOnly() {
+	roomA, _ := suite.seedPhoenixRooms()
+	curator := suite.createUser()
+	helper := suite.createUser()
+	band := suite.createArtist("Phoenix Band").ID
+	approved := suite.createApprovedShow("published booking", roomA, band, curator.ID,
+		time.Now().UTC().AddDate(0, 0, 7))
+	hidden := suite.createPendingShow("unreviewed submission", roomA, band, helper.ID,
+		time.Now().UTC().AddDate(0, 0, 8))
+
+	c := suite.createCollection("Mixed", curator.ID, true)
+	suite.addItems(c, curator.ID, communitym.CollectionEntityArtist, band)
+	suite.addItems(c, curator.ID, communitym.CollectionEntityShow, approved.ID)
+	suite.addItems(c, helper.ID, communitym.CollectionEntityShow, hidden.ID)
+
+	got, err := suite.sceneService.GetSceneCollections("Phoenix", "AZ", 5)
+	suite.Require().NoError(err)
+	suite.Require().Len(got, 1)
+	suite.Equal(2, got[0].SceneLocalItemCount)
+	suite.Equal(2, got[0].ItemCount)
+	suite.Equal(1, got[0].ContributorCount)
+}
+
 // The tripwire for a seventh collection entity type. The rule splits every
 // member type into "can be scene-local" and "counts only toward the total",
 // and a new type that nobody classifies would silently join the DENOMINATOR:

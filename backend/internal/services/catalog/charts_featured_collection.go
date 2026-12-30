@@ -103,11 +103,14 @@ func (s *ChartsService) queryFeaturedRuns(openOnly bool, limit, offset int) ([]c
 	// run stays open, so it returns when the collection is listable again.
 	//
 	// subscriber_count counts live accounts, as the collection detail does;
-	// item_count counts every item.
+	// item_count counts the items the collection page shows.
 	where := "WHERE " + shared.PublicListedCollectionSQL("c")
 	if openOnly {
 		where += " AND r.unfeatured_at IS NULL"
 	}
+
+	itemVisible, args := shared.VisibleCollectionItemSQL("ci")
+	args = append(args, limit, offset)
 
 	query := fmt.Sprintf(`
 		SELECT
@@ -118,7 +121,8 @@ func (s *ChartsService) queryFeaturedRuns(openOnly bool, limit, offset int) ([]c
 			c.description,
 			c.cover_image_url,
 			c.creator_id,
-			(SELECT COUNT(*) FROM collection_items ci WHERE ci.collection_id = c.id) AS item_count,
+			(SELECT COUNT(*) FROM collection_items ci WHERE ci.collection_id = c.id
+				AND `+itemVisible+`) AS item_count,
 			(SELECT COUNT(*) FROM collection_subscribers cs WHERE cs.collection_id = c.id
 				AND `+authm.LiveAccountExistsSQL("cs.user_id")+`) AS subscriber_count,
 			r.featured_at,
@@ -132,7 +136,7 @@ func (s *ChartsService) queryFeaturedRuns(openOnly bool, limit, offset int) ([]c
 	`, where)
 
 	var rows []featuredRunRow
-	if err := s.db.Raw(query, limit, offset).Scan(&rows).Error; err != nil {
+	if err := s.db.Raw(query, args...).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("failed to query featured collection runs: %w", err)
 	}
 	if len(rows) == 0 {

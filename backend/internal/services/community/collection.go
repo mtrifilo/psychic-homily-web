@@ -943,7 +943,7 @@ func applyCollectionSort(query *gorm.DB, sort string) *gorm.DB {
 // WHERE and the ORDER BY below: the visibility condition for the note tier,
 // over the alias ci, and the bind arguments of all four in statement order.
 func collectionSearchBinds(pattern string) (string, []interface{}) {
-	itemVisible, itemVisibleArgs := visibleCollectionItemSQL("ci")
+	itemVisible, itemVisibleArgs := shared.VisibleCollectionItemSQL("ci")
 	args := append([]interface{}{pattern, pattern, pattern}, itemVisibleArgs...)
 	return itemVisible, append(args, catalogm.TagEntityCollection, pattern, pattern)
 }
@@ -1507,8 +1507,10 @@ func (s *CollectionService) ResolveCollectionItems(req *contracts.ResolveCollect
 }
 
 // scopeToVisibleShows narrows a query over the shows table to the shows a
-// collection surface may publish, and is the ONE place this file spells that
-// rule (PSY-1939).
+// collection surface may publish. This file spells that rule here, for a query
+// over shows, and in shared.VisibleCollectionItemSQL, for one over
+// collection_items; the two must keep the same tier, or the counts stop
+// matching the page.
 //
 // The tier is PUBLIC for every caller, admins included. A collection is a
 // shared, linkable, cacheable listing that merely CONTAINS shows: what it names
@@ -1528,25 +1530,10 @@ func (s *CollectionService) scopeToVisibleShows(q *gorm.DB, alias string) *gorm.
 	return q.Where(cond, args...)
 }
 
-// visibleCollectionItemSQL is scopeToVisibleShows' rule for a query over
-// collection_items: a condition, true for the items the collection page shows,
-// plus its bind arguments. An item of any other type passes, because only shows
-// have a read-time visibility rule.
-//
-// Every count, filter and search this service publishes over a collection's
-// items carries it. The page drops such an item (buildItemResponses), so a
-// number that kept it would tell the reader, by subtraction, that something is
-// hidden.
-//
-// alias is the collection_items alias the query uses, a literal in calling code.
-func visibleCollectionItemSQL(alias string) (string, []interface{}) {
-	return shared.VisibleShowCommentEntitySQL(alias+".entity_type", alias+".entity_id", contracts.ShowViewer{})
-}
-
-// scopeToVisibleItems applies visibleCollectionItemSQL to a query over an
+// scopeToVisibleItems applies shared.VisibleCollectionItemSQL to a query over an
 // unaliased collection_items.
 func (s *CollectionService) scopeToVisibleItems(q *gorm.DB) *gorm.DB {
-	cond, args := visibleCollectionItemSQL("collection_items")
+	cond, args := shared.VisibleCollectionItemSQL("collection_items")
 	return q.Where(cond, args...)
 }
 
@@ -3032,7 +3019,7 @@ func (s *CollectionService) batchEntityTypeCounts(collectionIDs []uint) map[uint
 // (batchCountLikes, buildLikeResponse). The detail and stats readers call the
 // batch helpers with one id rather than keeping copies. Counts of THINGS
 // (items, the per-type breakdown, new-since-visit) count the rows the page shows
-// (visibleCollectionItemSQL), and a contributor is somebody who added one of
+// (shared.VisibleCollectionItemSQL), and a contributor is somebody who added one of
 // those. Forks are collections, so the fork count counts the forks the public is
 // served (batchCountForks).
 
@@ -3086,7 +3073,7 @@ func (s *CollectionService) batchCountNewSinceLastVisit(userID uint, collectionI
 	// the viewer's own additions because seeing your own work as "new" is
 	// noise. IS DISTINCT FROM: an item whose adder deleted their account has no
 	// added_by_user_id and is somebody else's.
-	itemVisible, itemVisibleArgs := visibleCollectionItemSQL("ci")
+	itemVisible, itemVisibleArgs := shared.VisibleCollectionItemSQL("ci")
 	args := append(itemVisibleArgs, userID, collectionIDs)
 	err := s.db.Raw(`
 		SELECT cs.collection_id, COUNT(*) AS count
@@ -3620,7 +3607,7 @@ const (
 // runs, while bounding per-request DB/CPU cost independent of size.
 // Items beyond the ceiling are omitted from the build in collection
 // position order (same Order as the collection item list). NodeTotal
-// still reports the full item count so NodesTruncated stays truthful.
+// still reports every visible item so NodesTruncated stays truthful.
 const collectionGraphBuildMaxItems = 600
 
 // collectionGraphMaxNodes is the hard ceiling on collection-graph nodes
@@ -3817,7 +3804,7 @@ func (s *CollectionService) GetCollectionGraph(slug string, viewerID uint, types
 	// collectionGraphMaxNodes). Isolate flags and per-type counts below
 	// are derived from the capped slices — a kept node whose only partner
 	// was dropped becomes an isolate again. NodeTotal was set from the
-	// full item count above so pre-build + payload truncation both stay
+	// visible item count above so pre-build + payload truncation both stay
 	// disclosed.
 	nodes, links = capCollectionGraphNodes(nodes, links)
 	resp.Collection.NodesTruncated = resp.Collection.NodeTotal > len(nodes)

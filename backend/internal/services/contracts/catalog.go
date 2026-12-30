@@ -2300,11 +2300,12 @@ type SceneCollectionSummary struct {
 	CoverImageURL *string `json:"cover_image_url"`
 	// SceneLocalItemCount is the rule's numerator and the primary sort key.
 	SceneLocalItemCount int `json:"scene_local_item_count"`
-	// ItemCount is EVERY member, including entity types that can never be
-	// scene-local (releases, labels, festivals) — the rule's denominator.
+	// ItemCount is every member the collection page shows, including entity
+	// types that can never be scene-local (releases, labels, festivals): the
+	// rule's denominator.
 	ItemCount int `json:"item_count"`
 	// ContributorCount is the rail's "Built by N": DISTINCT
-	// collection_items.added_by_user_id, the same live derivation
+	// collection_items.added_by_user_id over those members, the same live derivation
 	// CollectionService.batchCountContributors publishes. There is no builders
 	// table and no counter column to read instead.
 	ContributorCount int `json:"contributor_count"`

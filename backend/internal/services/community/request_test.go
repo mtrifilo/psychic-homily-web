@@ -1,6 +1,7 @@
 package community
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -1136,4 +1137,26 @@ func (suite *RequestServiceIntegrationTestSuite) TestListRequests_LoadsTheFulfil
 	suite.Require().Len(listed, 1)
 	suite.Require().NotNil(listed[0].Fulfiller)
 	suite.Equal(fulfiller.ID, listed[0].Fulfiller.ID)
+}
+
+// A lookup that fails must not publish a show it could not check. The artist
+// needs no lookup, so its id stays.
+func (suite *RequestServiceIntegrationTestSuite) TestPublishableEntityIDs_FailedLookupWithholdsShows() {
+	show := &catalogm.Show{Title: "Approved", EventDate: time.Now().UTC(), Status: catalogm.ShowStatusApproved}
+	suite.Require().NoError(suite.db.Create(show).Error)
+	artistID := uint(7)
+	requests := []communitym.Request{
+		{ID: 1, EntityType: communitym.RequestEntityShow, RequestedEntityID: &show.ID},
+		{ID: 2, EntityType: communitym.RequestEntityArtist, RequestedEntityID: &artistID},
+	}
+
+	working := suite.requestService.PublishableEntityIDs(requests, contracts.ShowViewer{})
+	suite.Require().Contains(working, uint(1))
+	suite.Contains(working, uint(2))
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	failing := NewRequestService(suite.db.WithContext(cancelled)).PublishableEntityIDs(requests, contracts.ShowViewer{})
+	suite.NotContains(failing, uint(1))
+	suite.Contains(failing, uint(2))
 }
