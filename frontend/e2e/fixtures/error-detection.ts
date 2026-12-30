@@ -26,7 +26,7 @@ import { test as base, expect } from '@playwright/test'
  */
 
 /**
- * What `next dev` logs, since Next 16.5, for a page that waits for uncached
+ * What `next dev` logs (Next 16.3 and later) for a page that waits for uncached
  * data outside `<Suspense>`. `seedFirstScreen` does, through `connection()`. The
  * message reaches the browser on some visits only, so a spec that opens such a
  * page would fail now and then. Visitors never get it.
@@ -74,10 +74,11 @@ const IGNORED_PATTERNS = [
   // host and one of the two debug paths, so a URL that only names the host in
   // its own path or query still reports.
   /(?:^|[\s('"])https:\/\/va\.vercel-scripts\.com\/v1\/(?:speed-insights\/)?script\.debug\.js(?=$|[\s)'"?#])/,
-  // The stack must name a file of the dev server's own build, so the same text
-  // from a production build still reports.
+  // Only stack lines may follow, and one must name a file of the dev server's
+  // own build: added text, or the same text from a production build, reports.
   new RegExp(
-    `^Error: Route "/[^"\\n]*": ${escapeRegExp(DEV_UNCACHED_DATA_WARNING)}\\n[^]*/\\.next/dev/server/`
+    `^Error: Route "/[^"\\n]*": ${escapeRegExp(DEV_UNCACHED_DATA_WARNING)}` +
+      `(?=[^]*/\\.next/dev/server/)(?:\\n    at [^\\n]*)+$`
   ),
 ]
 

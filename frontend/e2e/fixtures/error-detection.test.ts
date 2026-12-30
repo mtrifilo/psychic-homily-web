@@ -172,8 +172,8 @@ describe('error-detection ignore patterns for the dev server debug scripts', () 
 })
 
 /**
- * Captured from a failing run under `next dev` 16.5.3, with the stack cut to its
- * first frames and the folder shortened.
+ * From a failing run under `next dev` 16.5.3, with the stack shortened to two
+ * frames and the folder to `/app`.
  */
 const DEV_UNCACHED_DATA = `Error: Route "/artists/[slug]": Next.js encountered uncached data during prerendering or a navigation.
 
@@ -191,7 +191,9 @@ Learn more: https://nextjs.org/docs/messages/blocking-prerender-dynamic
 describe('error-detection ignore pattern for the dev uncached-data warning', () => {
   it('ignores the warning, whichever route it names', () => {
     expect(shouldIgnore(DEV_UNCACHED_DATA)).toBe(true)
-    expect(shouldIgnore(DEV_UNCACHED_DATA.replace('/artists/[slug]', '/shows'))).toBe(true)
+    for (const route of ['/', '/shows', '/scenes/[slug]/[period]']) {
+      expect(shouldIgnore(DEV_UNCACHED_DATA.replace('/artists/[slug]', route))).toBe(true)
+    }
   })
 
   /** Next's own siblings of the message, and changes to any part of its text. */
@@ -211,6 +213,17 @@ describe('error-detection ignore pattern for the dev uncached-data warning', () 
   it('still reports it from a production build, or without a stack', () => {
     expect(shouldIgnore(DEV_UNCACHED_DATA.replace('/.next/dev/server/', '/.next/server/'))).toBe(false)
     expect(shouldIgnore(DEV_UNCACHED_DATA.split('\n    at ')[0])).toBe(false)
+  })
+
+  it.each([
+    ['on its last line', '-prerender-dynamic\n', '-prerender-dynamic and more\n'],
+    ['before the stack', '\n    at seedFirstScreen', '\nTypeError: boom\n    at seedFirstScreen'],
+    ['after the stack', /$/, '\nCaused by: TypeError: boom'],
+    ['in the route', '/artists/[slug]"', '/artists/[slug]" and "/shows"'],
+  ])('still reports it with text added %s', (_where, from, to) => {
+    const added = DEV_UNCACHED_DATA.replace(from, to)
+    expect(added).not.toBe(DEV_UNCACHED_DATA)
+    expect(shouldIgnore(added)).toBe(false)
   })
 
   it('still reports an error that only quotes it', () => {
