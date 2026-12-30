@@ -1,9 +1,11 @@
 package notification
 
 import (
+	"fmt"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	notificationm "psychic-homily-backend/internal/models/notification"
 	"psychic-homily-backend/internal/services/contracts"
+	"time"
 )
 
 // Scene-follow fan-out tests (PSY-1341) — run inside NotificationFilterSuite
@@ -46,7 +48,7 @@ func (s *NotificationFilterSuite) followArtist(userID, artistID uint) {
 func (s *NotificationFilterSuite) sceneLogCount(userID, showID uint) int64 {
 	var n int64
 	s.Require().NoError(s.db.Model(&notificationm.NotificationLog{}).
-		Where("user_id = ? AND entity_type = 'show' AND entity_id = ? AND channel = 'email'", userID, showID).
+		Where("user_id = ? AND entity_type = 'show' AND entity_id = ?", userID, showID).
 		Count(&n).Error)
 	return n
 }
@@ -74,6 +76,70 @@ func (s *NotificationFilterSuite) TestSceneFollow_DefaultModeNotifiesAllShows() 
 	// (filter_id NULLs compare distinct), prevents a second row.
 	s.Require().NoError(s.svc.MatchAndNotify(s.loadShow(showID)))
 	s.Equal(int64(1), s.sceneLogCount(userID, showID))
+}
+
+// No notify mode sends an email: a follower has no way to opt in to one. The
+// in-app row must still be written.
+func (s *NotificationFilterSuite) TestSceneFollow_NeverSendsEmail() {
+	for _, mode := range []string{"", "all", "followed_bands_only"} {
+		s.Run("mode="+mode, func() {
+			capture := s.withCapturedEmail()
+			userID := s.createTestUser()
+			s.seedSceneFollow(userID, mode)
+			artistID := s.createTestArtist("Quiet Band " + mode)
+			if mode == "followed_bands_only" {
+				// Followed with its own alerts off, so only the scene pass can
+				// reach the user.
+				s.followArtistWithAlerts(userID, artistID, `{"alerts":{"shows":{"in_app":false,"email":false}}}`)
+			}
+			venueID := s.createTestVenue("The Rebel Lounge " + mode)
+			showID := s.createTestShow("Quiet Show "+mode, []uint{artistID}, []uint{venueID})
+
+			s.Require().NoError(s.svc.MatchAndNotify(s.loadShow(showID)))
+			s.Equal(int64(1), s.sceneLogCount(userID, showID))
+			s.Empty(capture.sent)
+		})
+	}
+}
+
+// A scene row written when these notices also went out by email carries that
+// channel. It still means the follower was told.
+func (s *NotificationFilterSuite) TestSceneFollow_EarlierEmailRowStillCountsAsTold() {
+	userID := s.createTestUser()
+	s.seedSceneFollow(userID, "")
+	venueID := s.createTestVenue("The Rebel Lounge")
+	showID := s.createTestShow("Told Before", nil, []uint{venueID})
+	s.Require().NoError(s.db.Create(&notificationm.NotificationLog{
+		UserID: userID, EntityType: "show", EntityID: showID,
+		Channel: notificationm.NotificationChannelEmail, SentAt: time.Now().UTC(),
+	}).Error)
+
+	s.Require().NoError(s.svc.MatchAndNotify(s.loadShow(showID)))
+	s.Equal(int64(1), s.sceneLogCount(userID, showID))
+}
+
+// A busy scene must not use up the daily allowance of a custom alert whose
+// email the user asked for.
+func (s *NotificationFilterSuite) TestSceneFollow_RowsDoNotSpendFilterEmailAllowance() {
+	capture := s.withCapturedEmail()
+	userID := s.createTestUser()
+	s.seedSceneFollow(userID, "")
+	busyVenueID := s.createTestVenue("Busy Room")
+	for i := 0; i < maxFilterEmailsPerDay; i++ {
+		s.announce(s.createTestShow(fmt.Sprintf("Busy Show %d", i), nil, []uint{busyVenueID}))
+	}
+	s.Require().Empty(capture.sent)
+
+	artistID := s.createTestArtist("Wanted Band")
+	_, err := s.svc.CreateFilter(userID, contracts.CreateFilterInput{
+		Name: "Wanted Band shows", ArtistIDs: []int64{int64(artistID)}, NotifyEmail: true, NotifyInApp: true,
+	})
+	s.Require().NoError(err)
+	venueID := s.createTestVenue("The Rebel Lounge")
+	showID := s.createTestShow("Wanted Show", []uint{artistID}, []uint{venueID})
+
+	s.Require().NoError(s.svc.MatchAndNotify(s.loadShow(showID)))
+	s.Len(capture.sent, 1)
 }
 
 // PSY-1466: "off" must suppress the immediate new-show notification entirely

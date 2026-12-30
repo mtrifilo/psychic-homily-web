@@ -1,8 +1,4 @@
 import Link from 'next/link'
-// Imported directly, not through the `components/shared` barrel: this page had
-// no dependency on that barrel at all, and going through it would pull all ~30
-// shared components into this route's module graph to use one of them.
-import { ShareButton } from '@/components/shared/ShareButton'
 import {
   countShows,
   formatDayHeading,
@@ -20,6 +16,7 @@ import {
   ShowStatusBadge,
   TrackedRoomsFooter,
 } from './sceneChrome'
+import { SceneWindowActions } from './SceneWindowActions'
 import { SceneWindowNav } from './SceneWindowNav'
 import {
   sceneWeekClause,
@@ -164,13 +161,16 @@ export function SceneWeekView({
             {total} {total === 1 ? 'show' : 'shows'}
             {rooms.length > 0 && `   ·   ${rooms.length} rooms tracked`}
           </p>
-          {/* Always the DATED permalink, even when this renders at the rolling
-              `/scenes/{slug}/week` URL. Sharing the rolling URL would hand a
-              friend a page whose contents change out from under the message
-              next Monday. */}
-          <ShareButton
-            path={`/scenes/${week.slug}/${week.iso_week}`}
-            ariaLabel={`Share ${clause}`}
+          {/* Share always hands out the DATED permalink, even when this renders
+              at the rolling `/scenes/{slug}/week` URL. Sharing the rolling URL
+              would hand a friend a page whose contents change out from under
+              the message next Monday. */}
+          <SceneWindowActions
+            slug={week.slug}
+            city={week.city}
+            sceneName={week.scene_name}
+            sharePath={`/scenes/${week.slug}/${week.iso_week}`}
+            shareLabel={`Share ${clause}`}
           />
         </div>
 

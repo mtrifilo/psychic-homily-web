@@ -178,7 +178,11 @@ func (s *NotificationFilterService) notifyArtistFollowers(show *catalogm.Show, s
 		return nil
 	}
 
-	alreadyNotified, err := s.usersAlreadyNotifiedAboutShow(show.ID, recipients)
+	userIDs := make([]uint, 0, len(recipients))
+	for _, r := range recipients {
+		userIDs = append(userIDs, r.userID)
+	}
+	alreadyTold, err := s.showsAlreadyNotified(userIDs, []uint{show.ID})
 	if err != nil {
 		log.Printf("artist-follow notify: %v", err)
 		return err
@@ -187,8 +191,13 @@ func (s *NotificationFilterService) notifyArtistFollowers(show *catalogm.Show, s
 	now := time.Now().UTC()
 	var errs []error
 	for _, r := range recipients {
-		if _, done := alreadyNotified[r.userID]; done {
-			continue
+		if about, done := alreadyTold[r.userID][show.ID]; done {
+			if !about.bellOnly || r.email == nil {
+				continue
+			}
+			// A scene follow reached this user's bell in an earlier run. Only the
+			// email they switched on is still owed.
+			r.inApp = nil
 		}
 		if err := s.deliverArtistAlert(r, show, now); err != nil {
 			errs = append(errs, err)
@@ -437,38 +446,6 @@ func resolveArtistAlertRecipients(
 	return out
 }
 
-// usersAlreadyNotifiedAboutShow returns the subset of recipients some other
-// system has already told about this show.
-//
-// Shares notifiedAboutShow with the filter and scene passes, so all three agree
-// about which rows count as "already told". One query for the whole set rather
-// than one per user, which is what the filter pass still does.
-func (s *NotificationFilterService) usersAlreadyNotifiedAboutShow(
-	showID uint,
-	recipients []artistAlertRecipient,
-) (map[uint]struct{}, error) {
-	ids := make([]uint, 0, len(recipients))
-	for _, r := range recipients {
-		ids = append(ids, r.userID)
-	}
-
-	var notified []uint
-	err := s.db.Model(&notificationm.NotificationLog{}).
-		Where("user_id IN ? AND entity_id = ?", ids, showID).
-		Where(notifiedAboutShow("notification_log")).
-		Distinct().
-		Pluck("user_id", &notified).Error
-	if err != nil {
-		return nil, fmt.Errorf("cross-system dedup for show %d: %w", showID, err)
-	}
-
-	out := make(map[uint]struct{}, len(notified))
-	for _, id := range notified {
-		out[id] = struct{}{}
-	}
-	return out, nil
-}
-
 // deliverArtistAlert writes this recipient's alert rows and, when the email lane
 // is on and its row was newly claimed, sends the email.
 //
@@ -549,12 +526,12 @@ func (s *NotificationFilterService) deliverArtistAlert(
 // It counts only the email-lane rows of the two-lane alert types, and that
 // narrowness is the point rather than an oversight.
 //
-// The obvious alternative, reusing the filter and scene senders' count
+// The obvious alternative, reusing the filter sender's count
 // (withinDailyShowEmailCap), looks like sharing one budget and is not, because
-// that count is over ROWS and only estimates emails. Both of those writers stamp
+// that count is over ROWS and only estimates emails. The filter writer stamps
 // channel='email' unconditionally, including on rows that are a user's only
-// IN-APP record and for which no mail was ever sent. A user following a busy
-// scene with in-app-only delivery therefore accumulates a full day's "email"
+// IN-APP record and for which no mail was ever sent. A user with a busy
+// in-app-only filter therefore accumulates a full day's "email"
 // allowance without receiving a single message, and an alert email they
 // explicitly opted into would be refused. Worse, it would be refused
 // PERMANENTLY: the in-app lane for that show is already claimed, so the next

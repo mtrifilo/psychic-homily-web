@@ -27,18 +27,15 @@ import (
 
 // sceneFollower is one scene follow joined with its notify mode.
 type sceneFollower struct {
-	UserID    uint    `gorm:"column:user_id"`
-	Mode      *string `gorm:"column:mode"`
-	SceneCity string  `gorm:"column:city"`
-	SceneSt   string  `gorm:"column:state"`
-	SceneSlug string  `gorm:"column:slug"`
+	UserID uint    `gorm:"column:user_id"`
+	Mode   *string `gorm:"column:mode"`
 }
 
 // notifySceneFollowers fans a newly approved show out to followers of its
-// scene(s). Every error up to a user's log row is logged here and returned:
-// the followers query error ends the pass, and a failed check or insert for
-// one user skips only that user. The email sent after the row reports
-// nothing. MatchAndNotify runs after the approval write it announces, so an
+// scene(s), in the app only: it sends no email, because nobody has a way to
+// opt in to one. Every error is logged here and returned: the followers query
+// error ends the pass, and a failed check or insert for one user skips only
+// that user. MatchAndNotify runs after the approval write it announces, so an
 // error here never fails that write; it makes the outbox retry, and a retry's
 // dedup skips every user this run already logged.
 func (s *NotificationFilterService) notifySceneFollowers(show *catalogm.Show, showArtistIDs pq.Int64Array) error {
@@ -62,13 +59,12 @@ func (s *NotificationFilterService) notifySceneFollowers(show *catalogm.Show, sh
 	type userAgg struct {
 		anyAll               bool
 		anyFollowedBandsOnly bool
-		city, st             string
 	}
 	byUser := make(map[uint]*userAgg, len(followers))
 	for _, f := range followers {
 		agg := byUser[f.UserID]
 		if agg == nil {
-			agg = &userAgg{city: f.SceneCity, st: f.SceneSt}
+			agg = &userAgg{}
 			byUser[f.UserID] = agg
 		}
 		mode := engagement.SceneNotifyModeAll
@@ -88,7 +84,7 @@ func (s *NotificationFilterService) notifySceneFollowers(show *catalogm.Show, sh
 	}
 
 	// Self-exclusion: the submitter following their own scene shouldn't be
-	// emailed about the show they entered.
+	// notified about the show they entered.
 	var submitter uint
 	if show.SubmittedBy != nil {
 		submitter = *show.SubmittedBy
@@ -97,7 +93,6 @@ func (s *NotificationFilterService) notifySceneFollowers(show *catalogm.Show, sh
 	now := time.Now().UTC()
 	var errs []error
 	for userID, agg := range byUser {
-		f := sceneFollower{UserID: userID, SceneCity: agg.city, SceneSt: agg.st}
 		if userID == submitter && submitter != 0 {
 			continue
 		}
@@ -107,10 +102,10 @@ func (s *NotificationFilterService) notifySceneFollowers(show *catalogm.Show, sh
 				// qualifying subscription, regardless of artist follows.
 				continue
 			}
-			ok, err := s.userFollowsAnyArtist(f.UserID, showArtistIDs)
+			ok, err := s.userFollowsAnyArtist(userID, showArtistIDs)
 			if err != nil {
-				log.Printf("scene-follow notify: artist intersection for user %d: %v", f.UserID, err)
-				errs = append(errs, fmt.Errorf("artist intersection for user %d, show %d: %w", f.UserID, show.ID, err))
+				log.Printf("scene-follow notify: artist intersection for user %d: %v", userID, err)
+				errs = append(errs, fmt.Errorf("artist intersection for user %d, show %d: %w", userID, show.ID, err))
 				continue
 			}
 			if !ok {
@@ -129,11 +124,11 @@ func (s *NotificationFilterService) notifySceneFollowers(show *catalogm.Show, sh
 		// scene-follow duplicates.
 		var existing int64
 		if err := s.db.Model(&notificationm.NotificationLog{}).
-			Where("user_id = ? AND entity_id = ?", f.UserID, show.ID).
+			Where("user_id = ? AND entity_id = ?", userID, show.ID).
 			Where(notifiedAboutShow("notification_log")).
 			Count(&existing).Error; err != nil {
-			log.Printf("scene-follow notify: dedup check for user %d: %v", f.UserID, err)
-			errs = append(errs, fmt.Errorf("dedup check for user %d, show %d: %w", f.UserID, show.ID, err))
+			log.Printf("scene-follow notify: dedup check for user %d: %v", userID, err)
+			errs = append(errs, fmt.Errorf("dedup check for user %d, show %d: %w", userID, show.ID, err))
 			continue
 		}
 		if existing > 0 {
@@ -141,26 +136,17 @@ func (s *NotificationFilterService) notifySceneFollowers(show *catalogm.Show, sh
 		}
 
 		logEntry := notificationm.NotificationLog{
-			UserID:     f.UserID,
+			UserID:     userID,
 			FilterID:   nil, // scene follows have no filter row
 			EntityType: notificationm.NotificationEntityShow,
 			EntityID:   show.ID,
-			Channel:    notificationm.NotificationChannelEmail,
+			Channel:    notificationm.NotificationChannelInApp,
 			SentAt:     now,
 		}
 		if err := s.db.Create(&logEntry).Error; err != nil {
-			log.Printf("scene-follow notify: log insert for user %d, show %d: %v", f.UserID, show.ID, err)
-			errs = append(errs, fmt.Errorf("log insert for user %d, show %d: %w", f.UserID, show.ID, err))
+			log.Printf("scene-follow notify: log insert for user %d, show %d: %v", userID, show.ID, err)
+			errs = append(errs, fmt.Errorf("log insert for user %d, show %d: %w", userID, show.ID, err))
 			continue
-		}
-
-		// Log row first, email best-effort — the same order as the filter
-		// path: the row is the durable in-app record (the bell reads it), and
-		// a rate-limited or failed email doesn't erase that the user was
-		// notified in-app.
-		if s.emailService != nil && s.emailService.IsConfigured() {
-			sceneName := fmt.Sprintf("%s, %s", f.SceneCity, f.SceneSt)
-			s.sendSceneFollowEmail(f.UserID, sceneName, show)
 		}
 	}
 	return errors.Join(errs...)
@@ -175,7 +161,7 @@ func (s *NotificationFilterService) sceneFollowersForShow(showID uint) ([]sceneF
 	var followers []sceneFollower
 	err := s.db.Raw(`
 		WITH show_scenes AS (
-			SELECT DISTINCT sc.id, sc.city, sc.state, sc.slug
+			SELECT DISTINCT sc.id
 			FROM show_venues sv
 			JOIN venues v ON v.id = sv.venue_id
 			JOIN scenes sc ON (
@@ -192,8 +178,7 @@ func (s *NotificationFilterService) sceneFollowersForShow(showID uint) ([]sceneF
 			WHERE sv.show_id = ?
 		)
 		SELECT b.user_id,
-		       b.settings->>'scene_notify_mode' AS mode,
-		       ss.city, ss.state, ss.slug
+		       b.settings->>'scene_notify_mode' AS mode
 		FROM user_bookmarks b
 		JOIN show_scenes ss ON ss.id = b.entity_id
 		WHERE b.entity_type = 'scene' AND b.action = 'follow'
