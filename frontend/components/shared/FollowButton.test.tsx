@@ -183,6 +183,22 @@ describe('FollowButton', () => {
     expect(mockFollowMutate).not.toHaveBeenCalled()
   })
 
+  // The click only routes to /auth, so a slow or failing count must not hold it.
+  it('is usable signed out while the follow status is still loading', async () => {
+    const user = userEvent.setup()
+    mockAuthStatus = 'anonymous'
+    mockFollowStatusData = undefined
+
+    render(<FollowButton entityType="artists" entityId={1} entityName="Calexico" />, {
+      wrapper: createWrapper(),
+    })
+
+    const button = screen.getByRole('button', { name: 'Follow' })
+    expect(button).toBeEnabled()
+    await user.click(button)
+    expect(mockPush).toHaveBeenCalledWith(expect.stringMatching(/^\/auth\?/))
+  })
+
   it('uses followData prop over fetched data', () => {
     mockFollowStatusData = { follower_count: 10, is_following: false }
 
@@ -218,6 +234,38 @@ describe('FollowButton', () => {
 
     // In non-compact mode, should show "Follow" text with a spinner
     expect(screen.getByText('Follow')).toBeInTheDocument()
+  })
+
+  // The name and the caller's sizing must hold from the loading state on, or
+  // the control changes size when the status lands.
+  it('keeps the subject and className through every not-following state', () => {
+    mockFollowStatusData = undefined
+    const ui = (
+      <FollowButton entityType="scenes" entityId="chicago-il" entityName="Chicago, IL" subject="Chicago" className="h-11" />
+    )
+    const { rerender } = render(ui, { wrapper: createWrapper() })
+    const button = () => screen.getByRole('button', { name: 'Follow Chicago' })
+    expect(button()).toBeDisabled()
+    expect(button()).toHaveClass('h-11')
+
+    mockFollowStatusData = { follower_count: 0, is_following: false }
+    rerender(
+      <FollowButton entityType="scenes" entityId="chicago-il" entityName="Chicago, IL" subject="Chicago" className="h-11" />
+    )
+    expect(button()).toBeEnabled()
+    expect(button()).toHaveClass('h-11')
+  })
+
+  it('shows only "Following" once followed, and still names the subject', () => {
+    mockFollowStatusData = { follower_count: 0, is_following: true }
+
+    render(
+      <FollowButton entityType="scenes" entityId="chicago-il" entityName="Chicago, IL" subject="Chicago" />,
+      { wrapper: createWrapper() }
+    )
+
+    expect(screen.getByRole('button', { name: 'Following Chicago' })).toBeInTheDocument()
+    expect(screen.getByText('Chicago')).toHaveClass('sr-only')
   })
 
   it('does not show loading spinner when followData is provided', () => {
@@ -257,6 +305,29 @@ describe('FollowButton', () => {
     // Unhover — back to "Following".
     await user.unhover(screen.getByRole('button'))
     expect(await screen.findByText('Following')).toBeInTheDocument()
+  })
+
+  it('keeps the subject for screen readers only while the mouse is over it', async () => {
+    const user = userEvent.setup()
+    mockFollowStatusData = { follower_count: 0, is_following: true }
+    render(<FollowButton entityType="scenes" entityId="chicago-il" entityName="Chicago, IL" subject="Chicago" />, {
+      wrapper: createWrapper(),
+    })
+
+    await user.hover(screen.getByRole('button'))
+
+    expect(screen.getByRole('button', { name: 'Unfollow Chicago' })).toBeInTheDocument()
+    expect(screen.getByText('Chicago')).toHaveClass('sr-only')
+  })
+
+  it('still says "Following" after a tap, which never leaves the button', async () => {
+    const user = userEvent.setup()
+    mockFollowStatusData = { follower_count: 0, is_following: true }
+    render(<FollowButton entityType="artists" entityId={1} entityName="Calexico" />, { wrapper: createWrapper() })
+
+    await user.pointer({ keys: '[TouchA]', target: screen.getByRole('button') })
+
+    expect(screen.getByText('Following')).toBeInTheDocument()
   })
 })
 
@@ -312,16 +383,16 @@ describe('FollowButton — bracket variant (PSY-641)', () => {
   })
 
   // The show page's venue module renders [Follow venue] so the bracket
-  // cannot be read as following the show; the followed state stays
-  // [Following] — by then the toggle itself is the antecedent.
-  it('renders the caller-supplied bracket label for the not-following state only', () => {
+  // cannot be read as following the show; the followed state shows
+  // [Following] and keeps the subject in its accessible name.
+  it('names the subject in both bracket states and shows it in the first', () => {
     const { rerender } = render(
       <FollowButton
         entityType="venues"
         entityId={1}
         entityName="Calexico"
         variant="bracket"
-        bracketLabel="Follow venue"
+        subject="venue"
       />,
       { wrapper: createWrapper() }
     )
@@ -336,12 +407,12 @@ describe('FollowButton — bracket variant (PSY-641)', () => {
         entityId={1}
         entityName="Calexico"
         variant="bracket"
-        bracketLabel="Follow venue"
+        subject="venue"
       />
     )
     expect(
-      screen.getByRole('button', { name: 'Following' })
-    ).toBeInTheDocument()
+      screen.getByRole('button', { name: 'Following venue' })
+    ).toHaveTextContent(/^\[Following\]$/)
   })
 
   // ── Anonymous fetch skip + the window it must not touch (PSY-1867) ──

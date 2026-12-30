@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button'
 import { replayOnHydrate } from '@/lib/hydration/clickReplay'
 // Imported by path, not through the `components/shared` barrel: that barrel is
 // ~30 client components and any route reaching it pulls the lot into its module
-// graph (the reason `SceneWeekView` imports `ShareButton` the same way).
+// graph (the reason `SceneWindowActions` imports `ShareButton` the same way).
 import { SaveButton } from '@/components/shared/SaveButton'
 import { ShowPrice } from '@/components/shared/ShowPrice'
 import type { BatchedSaveData } from '@/components/shared/batchedSaveData'
