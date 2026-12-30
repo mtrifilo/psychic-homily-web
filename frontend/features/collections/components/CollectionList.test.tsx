@@ -66,12 +66,16 @@ vi.mock('next/navigation', async () => {
 
 // Mock collection hooks
 const mockUseCollections = vi.fn()
+const mockCollectionsEnabled = vi.fn()
 const mockUseMyCollections = vi.fn()
 
 // PSY-961: CollectionList no longer renders the create form (moved to the
 // app-level CreateCollectionDrawer), so it only needs the browse-list hooks.
 vi.mock('../hooks', () => ({
-  useCollections: (params: unknown) => mockUseCollections(params),
+  useCollections: (params: unknown, options?: { enabled?: boolean }) => {
+    mockCollectionsEnabled(options?.enabled)
+    return mockUseCollections(params)
+  },
   // PSY-580: Yours-tab hook now takes an optional `{ search }` arg. Forward
   // it to the spy so tests can assert the search box is wired through.
   useMyCollections: (params: unknown) => mockUseMyCollections(params),
@@ -650,6 +654,7 @@ describe('CollectionList', () => {
       render(<CollectionList />)
       expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
       expect(mockReplace).not.toHaveBeenCalled()
+      expect(mockCollectionsEnabled).toHaveBeenLastCalledWith(false)
     })
   })
 

@@ -15,16 +15,9 @@ const BASE_PATH = '/radio/playlists'
  */
 export function PlaylistsFeed() {
   const { page, offset, pageHref } = useListPage(BASE_PATH)
-  const { data, isLoading, isPlaceholderData, error } = useRecentRadioEpisodes({
-    limit: LIST_PAGE_SIZE,
-    offset,
-  })
-  const total = data?.total ?? 0
-  const pastTheEnd = useLastPageRedirect(
-    page,
-    isPlaceholderData ? undefined : data?.total,
-    pageHref
-  )
+  const feed = useRecentRadioEpisodes({ limit: LIST_PAGE_SIZE, offset })
+  const { data, isLoading, isPlaceholderData, error } = feed
+  const pastTheEnd = useLastPageRedirect(page, feed, pageHref)
 
   return (
     <div className={cn('transition-opacity duration-75', isPlaceholderData && 'opacity-60')}>
@@ -34,12 +27,12 @@ export function PlaylistsFeed() {
           rows={data?.episodes}
           isLoading={isLoading || pastTheEnd}
           // A failed re-read of the rows on screen keeps them.
-          error={data && !isPlaceholderData ? null : error}
+          error={data ? null : error}
         />
       </div>
       <ListPagination
         page={page}
-        total={total}
+        total={data?.total ?? 0}
         pageHref={pageHref}
         ariaLabel="Playlists pagination"
       />

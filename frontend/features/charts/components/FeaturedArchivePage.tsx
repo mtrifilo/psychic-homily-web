@@ -28,6 +28,7 @@ import { ListPagination } from '@/components/shared/ListPagination'
 import { LIST_PAGE_SIZE } from '@/components/shared/paginationChrome'
 import { useLastPageRedirect, useListPage } from '@/lib/hooks/common/useListPage'
 import { CollectionCoverImage } from '@/features/collections/components/CollectionCoverImage'
+import { CHART_MAX_PAGE } from '../api'
 import { useFeaturedCollectionHistory, usePreviousFeaturedCollections } from '../hooks'
 import type { FeaturedCollectionRun } from '../types'
 
@@ -214,29 +215,19 @@ function PageHeader() {
   )
 }
 
-/** The endpoint refuses offsets past 10,000. */
-const MAX_PAGE = 10_000 / LIST_PAGE_SIZE + 1
-
 export function FeaturedArchivePage() {
-  const { page, offset, pageHref } = useListPage('/charts/featured', MAX_PAGE)
-  const newest = useFeaturedCollectionHistory(1)
+  const { page, offset, pageHref } = useListPage('/charts/featured', CHART_MAX_PAGE)
+  const needsLead = page === 1
+  const newest = useFeaturedCollectionHistory(1, 0, { enabled: needsLead })
   const previous = usePreviousFeaturedCollections(LIST_PAGE_SIZE, offset)
 
   const lead = newest.data?.runs[0]
   const ledger = previous.data?.runs ?? []
   const total = previous.data?.total ?? 0
-  const pastTheEnd = useLastPageRedirect(
-    page,
-    previous.isPlaceholderData ? undefined : previous.data?.total,
-    pageHref
-  )
-  const needsLead = page === 1
+  const pastTheEnd = useLastPageRedirect(page, previous, pageHref)
   const isLoading = (needsLead && newest.isLoading) || previous.isLoading || pastTheEnd
   // A failed re-read of the runs on screen keeps them.
-  const isError =
-    (needsLead && !newest.data) ||
-    !previous.data ||
-    (previous.isError && previous.isPlaceholderData)
+  const isError = (needsLead && !newest.data) || !previous.data
 
   return (
     <div className="space-y-[26px]">

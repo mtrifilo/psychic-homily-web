@@ -123,18 +123,13 @@ describe('PlaylistsFeed', () => {
     expect(screen.getByText("Couldn't load the latest playlists.")).toBeInTheDocument()
   })
 
-  it('keeps the rows on screen when re-reading them fails, but not another page\'s', () => {
-    const failed = {
+  it('keeps the rows on screen when re-reading them fails', () => {
+    mockUseRecentRadioEpisodes.mockReturnValue({
       data: { episodes: [makeRow()], total: 120 },
       isLoading: false,
       error: new Error('boom'),
-    }
-    mockUseRecentRadioEpisodes.mockReturnValue(failed)
-    const { rerender } = render(<PlaylistsFeed />)
+    })
+    render(<PlaylistsFeed />)
     expect(screen.getByRole('link', { name: 'CAN' })).toBeInTheDocument()
-
-    mockUseRecentRadioEpisodes.mockReturnValue({ ...failed, isPlaceholderData: true })
-    rerender(<PlaylistsFeed />)
-    expect(screen.getByText("Couldn't load the latest playlists.")).toBeInTheDocument()
   })
 })

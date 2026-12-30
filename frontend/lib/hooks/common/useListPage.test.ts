@@ -45,8 +45,14 @@ describe('useListPage', () => {
 describe('useLastPageRedirect', () => {
   beforeEach(() => replace.mockClear())
   const href = (page: number) => `/list?page=${page}`
-  const redirect = (page: number, total: number | undefined) =>
-    renderHook(() => useLastPageRedirect(page, total, href)).result.current
+  const redirect = (page: number, total?: number, isPlaceholderData = false) =>
+    renderHook(() =>
+      useLastPageRedirect(
+        page,
+        { data: total === undefined ? undefined : { total }, isPlaceholderData },
+        href
+      )
+    ).result.current
 
   it('sends a page past the end to the last one', () => {
     expect(redirect(9, 124)).toBe(true)
@@ -64,6 +70,11 @@ describe('useLastPageRedirect', () => {
     [9, undefined],
   ])('leaves page %s of %s rows alone', (page, total) => {
     expect(redirect(page, total)).toBe(false)
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it("never acts on another query's total", () => {
+    expect(redirect(9, 124, true)).toBe(false)
     expect(replace).not.toHaveBeenCalled()
   })
 })

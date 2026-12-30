@@ -53,12 +53,9 @@ export function FeaturedCollectionCard() {
   const { data, isLoading, isError } = useFeaturedCollection()
   const run = data?.featured ?? null
 
-  // History is only consulted to decide whether the archive link is warranted,
-  // so it's skipped entirely until a pick actually renders (no extra request on
-  // the far-more-common nothing-featured path).
-  // Gate the archive link off history once a pick exists. Limit 100 covers every realistic concurrent-open set (manual
-  // unfeature, lock 2A). Wait for success before painting the link so a slow or
-  // failed history fetch does not flash / hide "previously featured →".
+  // The archive link shows only once a closed run is known, so history is read
+  // only when a pick renders, and a slow or failed read shows no link. 100 runs
+  // cover every realistic set of picks open at once.
   const history = useFeaturedCollectionHistory(100, 0, {
     enabled: Boolean(run),
   })

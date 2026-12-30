@@ -30,16 +30,18 @@ export function useListPage(basePath: string, maxPage: number = MAX_PAGE) {
  * Sends a page past the end of its list to the last real page, and says while
  * it does so that the empty answer on screen is not the list's.
  *
- * `total` is the current list's own count: undefined while it is unread, or
- * while the rows on screen answer another query. `replace`, because the
- * visitor never chose the address being corrected and Back must not lead to it.
+ * Reads the list's query, so a total that still answers another page or filter
+ * (placeholder data) never moves the visitor; null while the list on screen
+ * does not page. `replace`, because the visitor never chose the address being
+ * corrected and Back must not lead to it.
  */
 export function useLastPageRedirect(
   page: number,
-  total: number | undefined,
+  query: { data?: { total: number }; isPlaceholderData: boolean } | null,
   pageHref: (page: number) => string
 ): boolean {
   const router = useRouter()
+  const total = query?.isPlaceholderData ? undefined : query?.data?.total
   const lastPage = Math.max(1, Math.ceil((total ?? 0) / LIST_PAGE_SIZE))
   const pastTheEnd = total !== undefined && page > lastPage
   const lastPageHref = pageHref(lastPage)

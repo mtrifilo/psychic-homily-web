@@ -51,7 +51,6 @@ export {
   useChartEntityRank,
   useFeaturedCollection,
   useFeaturedCollectionHistory,
-  usePreviousFeaturedCollections,
 } from './hooks'
 
 // Components

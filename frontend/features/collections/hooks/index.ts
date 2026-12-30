@@ -56,7 +56,7 @@ export interface CollectionListParams {
 }
 
 /** Fetch public collections list with optional filters */
-export function useCollections(params?: CollectionListParams) {
+export function useCollections(params?: CollectionListParams, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: queryKeys.collections.list(params ? { ...params } : undefined),
     queryFn: () => {
@@ -81,6 +81,7 @@ export function useCollections(params?: CollectionListParams) {
         })
       )
     },
+    enabled: options?.enabled ?? true,
     staleTime: 5 * 60 * 1000,
     placeholderData: keepPreviousData,
   })

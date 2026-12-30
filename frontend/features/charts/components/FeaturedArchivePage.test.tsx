@@ -72,7 +72,7 @@ describe('FeaturedArchivePage', () => {
       archive([run({ title: 'Live pick' }), closed(2)], 132)
       render(<FeaturedArchivePage />)
 
-      expect(mockHistory).toHaveBeenCalledWith(1)
+      expect(mockHistory).toHaveBeenCalledWith(1, 0, { enabled: true })
       expect(mockPrevious).toHaveBeenCalledWith(50, 0)
       expect(screen.getByText('132 closed runs')).toBeInTheDocument()
       expect(screen.getByText('Showing 1–50 of 132 · Page 1 of 3')).toBeInTheDocument()
@@ -88,6 +88,7 @@ describe('FeaturedArchivePage', () => {
       render(<FeaturedArchivePage />)
 
       expect(mockPrevious).toHaveBeenCalledWith(50, 100)
+      expect(mockHistory).toHaveBeenCalledWith(1, 0, { enabled: false })
       expect(screen.getByRole('link', { name: 'Pick 2' })).toBeInTheDocument()
       expect(screen.queryByRole('link', { name: 'Live pick' })).not.toBeInTheDocument()
     })

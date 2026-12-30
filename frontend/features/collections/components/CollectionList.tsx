@@ -112,12 +112,6 @@ export function CollectionList() {
   // Determine whether to filter featured on the backend
   const isFeaturedTab = activeTab === 'featured'
 
-  // PSY-352: when the Popular tab is active, ask the server to sort by
-  // HN gravity (likes / age^1.8). The client-side `subscriber_count` sort
-  // we used to do here was an approximation; the server-side gravity sort
-  // is the canonical ranking and includes recency-bias.
-  const isPopularTab = activeTab === 'popular'
-
   // PSY-354: URL-driven tag filter. The chip on collection cards links to
   // `/collections?tag=<slug>`; reading from the URL keeps the filter
   // shareable + back-button-restorable. Single-tag for the MVP.
@@ -132,6 +126,16 @@ export function CollectionList() {
   }
 
   // Fetch public collections (with search + featured + entity-type filters)
+  const isYoursTab = activeTab === 'yours'
+  const publicList = useCollections({
+    search: searchTerm || undefined,
+    featured: isFeaturedTab || undefined,
+    entityType: entityTypeFilter === 'all' ? undefined : entityTypeFilter,
+    sort: activeTab === 'popular' || activeTab === 'recent' ? activeTab : undefined,
+    tag: tagFilter || undefined,
+    limit: LIST_PAGE_SIZE,
+    offset,
+  }, { enabled: !isYoursTab })
   const {
     data: publicData,
     isLoading: publicLoading,
@@ -139,25 +143,11 @@ export function CollectionList() {
     refetch: publicRefetch,
     isFetching: publicFetching,
     isPlaceholderData: publicIsPlaceholder,
-  } = useCollections({
-    search: searchTerm || undefined,
-    featured: isFeaturedTab || undefined,
-    entityType: entityTypeFilter === 'all' ? undefined : entityTypeFilter,
-    sort: isPopularTab ? 'popular' : activeTab === 'recent' ? 'recent' : undefined,
-    tag: tagFilter || undefined,
-    limit: LIST_PAGE_SIZE,
-    offset,
-  })
-
-  const isYoursTab = activeTab === 'yours'
+  } = publicList
 
   // `?page=` pages the public tabs; the Yours tab does not read it.
   const total = isYoursTab ? 0 : (publicData?.total ?? 0)
-  const pastTheEnd = useLastPageRedirect(
-    page,
-    isYoursTab || publicIsPlaceholder ? undefined : publicData?.total,
-    pageHref
-  )
+  const pastTheEnd = useLastPageRedirect(page, isYoursTab ? null : publicList, pageHref)
 
   // Fetch the user's own collections. The hook self-gates on authentication,
   // so an anonymous visitor to this public page fires nothing (PSY-1779).
