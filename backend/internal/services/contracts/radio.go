@@ -1007,6 +1007,10 @@ type RadioServiceInterface interface {
 	GetTopLabelsForStation(stationID uint, periodDays, limit int) ([]*RadioTopLabelResponse, error)
 	GetAsHeardOnForArtist(artistID uint) ([]*RadioAsHeardOnResponse, error)
 	GetAsHeardOnForRelease(releaseID uint) ([]*RadioAsHeardOnResponse, error)
+	// The paged reads return the unpaged reads' rows in the same order, limit
+	// at a time, with the number of rows in the whole list.
+	GetAsHeardOnForArtistPage(artistID uint, limit, offset int) ([]*RadioAsHeardOnResponse, int64, error)
+	GetAsHeardOnForReleasePage(releaseID uint, limit, offset int) ([]*RadioAsHeardOnResponse, int64, error)
 	GetNewReleaseRadar(stationID uint, limit int) ([]*RadioNewReleaseRadarEntry, error)
 	GetStationGraph(stationID uint, window string, limit int) (*RadioStationGraphResponse, error)
 

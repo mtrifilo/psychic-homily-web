@@ -378,9 +378,15 @@ export interface RadioTopLabelsResponse {
   count: number
 }
 
+/** What the "as heard on" reads can be asked about. */
+export type RadioPlayedEntityType = 'artist' | 'release'
+
 export interface RadioAsHeardOnResponse {
   stations: RadioAsHeardOn[]
+  /** Rows in this response. */
   count: number
+  /** Rows in the whole list. */
+  total: number
 }
 
 export interface RadioNewReleasesResponse {

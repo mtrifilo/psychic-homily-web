@@ -6,9 +6,10 @@ import { Loader2 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 // Deep imports, not the barrels: `@/components/shared` and `@/features/shows`
 // pull every shared component and the show mutation graph into this route.
-import { BracketLink } from '@/components/shared/BracketLink'
 import { DenseTable, DenseTableGroupHeader } from '@/components/shared/DenseTable'
 import { SectionHeader } from '@/components/shared/SectionHeader'
+import { SHOW_ALL_LINK_CLASS } from '@/components/shared/showAllLink'
+import { ShowNextPage } from '@/components/shared/ShowNextPage'
 import { ENTITY_LINK_CLASS } from '@/components/shared/entityLink'
 import { STACKED_OFF_LINE } from '@/components/shared/stackedTable'
 import { buildCitiesParam } from '@/components/filters/cityParamsFormat'
@@ -16,6 +17,7 @@ import { ShowBill } from '@/features/shows/components/ShowBill'
 import { useHomeShowCitySelection } from '@/features/shows/hooks/useHomeShowCitySelection'
 import { NotifyMeButton } from '@/features/notifications'
 import { formatLocation, LOCATION_UNKNOWN } from '@/lib/formatLocation'
+import { nextPageCount, pluralize, uniqueById } from '@/lib/pagedList'
 import { formatShowDate, formatShowMonthParts } from '@/lib/utils/formatters'
 import { cn } from '@/lib/utils'
 import { labelQueryKeys } from '../api'
@@ -31,12 +33,8 @@ import {
   LABEL_UPCOMING_PHONE_ROWS,
   NO_NEAR_CITIES,
   nearGroupTitle,
-  nextPageCount,
-  pluralize,
-  uniqueById,
 } from '../labelPage'
 import type { LabelShow, LabelShowsPage } from '../types'
-import { SHOW_ALL_LINK_CLASS } from './showAllLink'
 
 /** Date, Artist, Venue, City. Group headings span all four. */
 const COLUMN_COUNT = 4
@@ -311,20 +309,15 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
       )}
       {showingExpanded && opened.hasNextPage && (
         <div className="mt-2 space-y-1">
-          <p className="font-data text-xs text-muted-foreground">
-            Showing {shownCount.toLocaleString('en-US')} of{' '}
-            {pluralize(expandedRows.totalShows, 'show', 'shows')}
-          </p>
-          <BracketLink
-            label={`Show next ${expandedRows.nextCount} →`}
-            onClick={() => void opened.fetchNextPage()}
-            disabled={opened.isFetchingNextPage}
+          <ShowNextPage
+            shown={shownCount}
+            totalLabel={pluralize(expandedRows.totalShows, 'show', 'shows')}
+            noun="shows"
+            nextCount={expandedRows.nextCount}
+            onShowNext={() => void opened.fetchNextPage()}
+            isFetching={opened.isFetchingNextPage}
+            isError={opened.isFetchNextPageError}
           />
-          <p role="status" className="text-xs text-muted-foreground">
-            {opened.isFetchNextPageError && !opened.isFetchingNextPage
-              ? "Couldn't load more shows. Try again."
-              : null}
-          </p>
         </div>
       )}
       <p className="mt-2 text-xs text-muted-foreground">

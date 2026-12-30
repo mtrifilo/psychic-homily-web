@@ -1,15 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   basedInName,
-  nextPageCount,
   formatVenueDay,
   catalogYear,
   missingFactsSentence,
   missingLabelFacts,
   nearGroupTitle,
-  pluralize,
   sharedArtistsLine,
-  uniqueById,
 } from './labelPage'
 
 describe('basedInName', () => {
@@ -47,25 +44,6 @@ describe('catalogYear', () => {
   })
 })
 
-describe('uniqueById', () => {
-  it('keeps page order and drops a row repeated on a later page', () => {
-    const rows = uniqueById([
-      [{ id: 1 }, { id: 2 }],
-      [{ id: 2 }, { id: 3 }],
-    ])
-    expect(rows.map(row => row.id)).toEqual([1, 2, 3])
-  })
-
-  it('drops rows already shown elsewhere', () => {
-    const rows = uniqueById([[{ id: 1 }, { id: 4 }]], new Set([1]))
-    expect(rows.map(row => row.id)).toEqual([4])
-  })
-
-  it('tolerates a null page', () => {
-    expect(uniqueById([null, [{ id: 7 }]]).map(row => row.id)).toEqual([7])
-  })
-})
-
 describe('missingLabelFacts', () => {
   it('names the city and the founded year when both are missing', () => {
     const facts = missingLabelFacts({ city: '  ', founded_year: null })
@@ -93,13 +71,6 @@ describe('nearGroupTitle', () => {
   })
 })
 
-describe('pluralize', () => {
-  it('uses the singular for one and groups thousands', () => {
-    expect(pluralize(1, 'show', 'shows')).toBe('1 show')
-    expect(pluralize(1200, 'show', 'shows')).toBe('1,200 shows')
-  })
-})
-
 describe('formatVenueDay', () => {
   it('prints the venue calendar day as given', () => {
     expect(formatVenueDay('2027-01-09')).toBe('Sat, Jan 9')
@@ -108,13 +79,5 @@ describe('formatVenueDay', () => {
   it('refuses anything that is not a calendar date', () => {
     expect(formatVenueDay('')).toBeNull()
     expect(formatVenueDay('2027-01-09T03:00:00Z')).toBeNull()
-  })
-})
-
-describe('nextPageCount', () => {
-  it('counts what the server has left past the pages asked for, at most a page', () => {
-    expect(nextPageCount(1, 230)).toBe(100)
-    expect(nextPageCount(2, 230)).toBe(30)
-    expect(nextPageCount(3, 230)).toBe(0)
   })
 })

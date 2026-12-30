@@ -76,6 +76,8 @@ func TestRadioService_NilDB_Aggregation(t *testing.T) {
 	assertNilDBError(t, func() error { _, err := svc.GetTopLabelsForShow(1, 90, 10); return err })
 	assertNilDBError(t, func() error { _, err := svc.GetAsHeardOnForArtist(1); return err })
 	assertNilDBError(t, func() error { _, err := svc.GetAsHeardOnForRelease(1); return err })
+	assertNilDBError(t, func() error { _, _, err := svc.GetAsHeardOnForArtistPage(1, 10, 0); return err })
+	assertNilDBError(t, func() error { _, _, err := svc.GetAsHeardOnForReleasePage(1, 10, 0); return err })
 	assertNilDBError(t, func() error { _, err := svc.GetNewReleaseRadar(0, 10); return err })
 	assertNilDBError(t, func() error { _, err := svc.GetRadioStats(); return err })
 }
@@ -1031,6 +1033,64 @@ func (suite *RadioServiceIntegrationTestSuite) TestGetAsHeardOnForArtist_PlayCou
 		suite.Equal(2, row.PlayCount)
 		suite.Equal([]string{"2026-05-08", "2026-05-01"}, episodeTitles(row.Episodes))
 	}
+}
+
+// The pages, joined, are the unpaged read row for row (play_count ties
+// included), and every page names the whole list's total.
+func (suite *RadioServiceIntegrationTestSuite) TestGetAsHeardOnPages_JoinToTheUnpagedRead() {
+	station := suite.createStation("KEXP")
+	artist := suite.createArtist("Low")
+	other := suite.createArtist("Someone Else")
+	release := suite.createRelease("Things We Lost in the Fire")
+	for i, plays := range []int{1, 3, 1, 2, 1} {
+		show := suite.createShow(station.ID, fmt.Sprintf("Show %d", i))
+		for day := 1; day <= plays; day++ {
+			ep := suite.createEpisode(show.ID, fmt.Sprintf("2026-05-%02d", day))
+			suite.createLinkedPlay(ep.ID, 1, "Sunflower", &artist.ID, &release.ID)
+			suite.createLinkedPlay(ep.ID, 2, "Not Theirs", &other.ID, nil)
+		}
+	}
+	elsewhere := suite.createShow(station.ID, "Never Played Them")
+	ep := suite.createEpisode(elsewhere.ID, "2026-05-01")
+	suite.createLinkedPlay(ep.ID, 1, "Not Theirs", &other.ID, nil)
+
+	type pageRead func(uint, int, int) ([]*contracts.RadioAsHeardOnResponse, int64, error)
+	for name, read := range map[string]struct {
+		id   uint
+		all  func(uint) ([]*contracts.RadioAsHeardOnResponse, error)
+		page pageRead
+	}{
+		"artist":  {artist.ID, suite.radioService.GetAsHeardOnForArtist, suite.radioService.GetAsHeardOnForArtistPage},
+		"release": {release.ID, suite.radioService.GetAsHeardOnForRelease, suite.radioService.GetAsHeardOnForReleasePage},
+	} {
+		suite.Run(name, func() {
+			whole, err := read.all(read.id)
+			suite.Require().NoError(err)
+			suite.Require().Len(whole, 5)
+
+			for offset, want := range map[int]int{0: 2, 2: 2, 4: 1, 6: 0} {
+				rows, total, err := read.page(read.id, 2, offset)
+				suite.Require().NoError(err)
+				suite.EqualValues(5, total)
+				suite.NotNil(rows)
+				suite.Require().Len(rows, want)
+				if want > 0 {
+					suite.Equal(whole[offset:offset+want], rows)
+				}
+			}
+		})
+	}
+}
+
+func (suite *RadioServiceIntegrationTestSuite) TestGetAsHeardOnForArtistPage_NoPlays() {
+	artist := suite.createArtist("Unknown")
+
+	rows, total, err := suite.radioService.GetAsHeardOnForArtistPage(artist.ID, 10, 0)
+
+	suite.Require().NoError(err)
+	suite.Zero(total)
+	suite.NotNil(rows)
+	suite.Empty(rows)
 }
 
 func (suite *RadioServiceIntegrationTestSuite) TestGetAsHeardOnForRelease_Episodes() {

@@ -2828,6 +2828,8 @@ type MockRadioService struct {
 	GetTopLabelsForStationFn      func(uint, int, int) ([]*contracts.RadioTopLabelResponse, error)
 	GetAsHeardOnForArtistFn       func(uint) ([]*contracts.RadioAsHeardOnResponse, error)
 	GetAsHeardOnForReleaseFn      func(uint) ([]*contracts.RadioAsHeardOnResponse, error)
+	GetAsHeardOnForArtistPageFn   func(uint, int, int) ([]*contracts.RadioAsHeardOnResponse, int64, error)
+	GetAsHeardOnForReleasePageFn  func(uint, int, int) ([]*contracts.RadioAsHeardOnResponse, int64, error)
 	GetNewReleaseRadarFn          func(uint, int) ([]*contracts.RadioNewReleaseRadarEntry, error)
 	GetStationGraphFn             func(uint, string, int) (*contracts.RadioStationGraphResponse, error)
 	GetRadioStatsFn               func() (*contracts.RadioStatsResponse, error)
@@ -3003,6 +3005,18 @@ func (m *MockRadioService) GetAsHeardOnForRelease(releaseID uint) ([]*contracts.
 		return m.GetAsHeardOnForReleaseFn(releaseID)
 	}
 	return nil, nil
+}
+func (m *MockRadioService) GetAsHeardOnForArtistPage(artistID uint, limit int, offset int) ([]*contracts.RadioAsHeardOnResponse, int64, error) {
+	if m.GetAsHeardOnForArtistPageFn != nil {
+		return m.GetAsHeardOnForArtistPageFn(artistID, limit, offset)
+	}
+	return nil, 0, nil
+}
+func (m *MockRadioService) GetAsHeardOnForReleasePage(releaseID uint, limit int, offset int) ([]*contracts.RadioAsHeardOnResponse, int64, error) {
+	if m.GetAsHeardOnForReleasePageFn != nil {
+		return m.GetAsHeardOnForReleasePageFn(releaseID, limit, offset)
+	}
+	return nil, 0, nil
 }
 func (m *MockRadioService) GetNewReleaseRadar(stationID uint, limit int) ([]*contracts.RadioNewReleaseRadarEntry, error) {
 	if m.GetNewReleaseRadarFn != nil {
