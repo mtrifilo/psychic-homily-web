@@ -40,6 +40,7 @@ export {
 export {
   useInfiniteSavedShows,
   SAVED_SHOWS_COLLAPSED_COUNT,
+  SAVED_SHOWS_PAGE_SIZE,
   useSavedShows,
   useSaveShow,
   useUnsaveShow,

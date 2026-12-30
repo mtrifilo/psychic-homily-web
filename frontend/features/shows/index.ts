@@ -92,6 +92,7 @@ export {
 
 export {
   SAVED_SHOWS_COLLAPSED_COUNT,
+  SAVED_SHOWS_PAGE_SIZE,
   useInfiniteSavedShows,
   useSavedShows,
   useSaveShow,

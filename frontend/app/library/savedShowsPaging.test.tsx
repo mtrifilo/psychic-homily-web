@@ -1,0 +1,241 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, waitFor } from '@testing-library/react'
+import { renderWithProviders, screen, within } from '@/test/utils'
+import { deferred } from '@/test/inflightOrdering'
+
+// The page over the real saved-shows hooks and a list held by a fake server,
+// so what "Load more" asks for and what the rows show are checked together.
+
+const mockApiRequest = vi.fn()
+
+vi.mock('@/lib/api', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  apiRequest: (...args: unknown[]) => mockApiRequest(...args),
+}))
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/library',
+  useRouter: () => ({ replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+  redirect: vi.fn(),
+}))
+vi.mock('@/lib/context/AuthContext', async () => {
+  const { deriveMockAuthSignals } = await import('@/test/authFixture')
+  return {
+    useAuthContext: () =>
+      deriveMockAuthSignals({
+        authStatus: 'authenticated',
+        user: { id: '1', email: 'alice@example.com', is_admin: false },
+      }),
+  }
+})
+vi.mock('@/features/collections/components/saved-shows-calendar/SavedShowsCalendarLink', () => ({
+  SavedShowsCalendarLink: () => null,
+}))
+vi.mock('@/features/library', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/features/library')>()),
+  LibraryTasteSidebar: () => null,
+}))
+
+import LibraryPage from './page'
+
+type TimeFilter = 'upcoming' | 'past'
+let saved: Record<TimeFilter, number[]>
+let answerPage: (offset: number) => Promise<unknown> | undefined
+
+const range = (count: number, from = 1) =>
+  Array.from({ length: count }, (_, index) => index + from)
+
+function savedShow(id: number) {
+  return {
+    id,
+    title: `Artist ${id}`,
+    slug: `show-${id}`,
+    event_date: '2027-07-20T03:00:00Z',
+    saved_at: '2026-07-10T12:00:00Z',
+    city: 'Phoenix',
+    state: 'AZ',
+    artists: [{ id, name: `Artist ${id}`, slug: `artist-${id}` }],
+    venues: [
+      { id: 1, name: 'Hall', slug: 'hall', city: 'Phoenix', state: 'AZ', timezone: 'America/Phoenix' },
+    ],
+  }
+}
+
+async function handleRequest(url: string, init?: RequestInit): Promise<unknown> {
+  const { pathname, searchParams } = new URL(url, 'http://test')
+  if (init?.method === 'DELETE') {
+    const removed = Number(pathname.split('/').pop())
+    saved.upcoming = saved.upcoming.filter(id => id !== removed)
+    return { success: true }
+  }
+  if (pathname.endsWith('/saved-shows') && searchParams.has('time_filter')) {
+    const offset = Number(searchParams.get('offset'))
+    const limit = Number(searchParams.get('limit'))
+    await answerPage(offset)
+    const ids = saved[searchParams.get('time_filter') as TimeFilter]
+    return { shows: ids.slice(offset, offset + limit).map(savedShow), total: ids.length, limit, offset }
+  }
+  return {}
+}
+
+const upcoming = () => within(screen.getByRole('region', { name: 'Upcoming' }))
+const rowCount = () => upcoming().queryAllByRole('article').length
+const button = (name: string) => upcoming().getByRole<HTMLButtonElement>('button', { name })
+const listRequests = () =>
+  mockApiRequest.mock.calls
+    .map(([url]) => String(url))
+    .filter(url => url.includes('time_filter=upcoming'))
+
+async function renderLibrary() {
+  renderWithProviders(<LibraryPage />)
+  await waitFor(() => expect(rowCount()).toBeGreaterThan(0))
+  if (upcoming().queryByRole('button', { name: 'Load more' })) {
+    await waitFor(() => expect(button('Load more').disabled).toBe(false))
+  }
+}
+
+async function loadMoreTo(count: number) {
+  fireEvent.click(button('Load more'))
+  await waitFor(() => expect(rowCount()).toBe(count))
+}
+
+describe('Library saved shows, a page at a time', () => {
+  beforeEach(() => {
+    window.localStorage.removeItem('ph-library-view')
+    saved = { upcoming: range(137), past: [] }
+    answerPage = () => undefined
+    mockApiRequest.mockReset()
+    mockApiRequest.mockImplementation(handleRequest)
+  })
+
+  it('opens on four rows and appends a page per press until the list ends', async () => {
+    await renderLibrary()
+    expect(rowCount()).toBe(4)
+    expect(upcoming().getByText('Showing 4 of 137')).toBeTruthy()
+    expect(upcoming().queryByRole('button', { name: 'Show fewer' })).toBeNull()
+    expect(listRequests()).toHaveLength(1)
+
+    await loadMoreTo(50)
+    expect(upcoming().getByText('Showing 50 of 137')).toBeTruthy()
+    expect(button('Show fewer')).toBeTruthy()
+    expect(listRequests()).toHaveLength(2)
+
+    await loadMoreTo(100)
+    await loadMoreTo(137)
+    expect(upcoming().queryByRole('button', { name: 'Load more' })).toBeNull()
+    expect(upcoming().queryByText(/^Showing/)).toBeNull()
+    expect(button('Show fewer')).toBeTruthy()
+  })
+
+  it('returns to four rows, then shows loaded rows again without a request', async () => {
+    await renderLibrary()
+    await loadMoreTo(50)
+    fireEvent.click(button('Show fewer'))
+    expect(rowCount()).toBe(4)
+    expect(document.activeElement).toBe(button('Load more'))
+    expect(upcoming().getByText('Showing 4 of 137')).toBeTruthy()
+
+    await loadMoreTo(50)
+    expect(listRequests()).toHaveLength(2)
+  })
+
+  it('has no footer for four shows or fewer', async () => {
+    saved.upcoming = range(4)
+    await renderLibrary()
+    expect(upcoming().queryByRole('button', { name: 'Load more' })).toBeNull()
+    expect(upcoming().queryByText(/^Showing/)).toBeNull()
+  })
+
+  it('reads Loading… while a page loads and takes no second press', async () => {
+    const page = deferred<void>()
+    await renderLibrary()
+    answerPage = () => page.promise
+    button('Load more').focus()
+    fireEvent.click(button('Load more'))
+
+    await waitFor(() => expect(button('Loading…')).toBeTruthy())
+    expect(button('Loading…').getAttribute('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(button('Loading…'))
+    expect(rowCount()).toBe(4)
+    fireEvent.click(button('Loading…'))
+    expect(listRequests()).toHaveLength(2)
+
+    page.resolve()
+    await waitFor(() => expect(rowCount()).toBe(50))
+    expect(listRequests()).toHaveLength(2)
+    expect(document.activeElement?.closest('article')).toBe(
+      upcoming().getAllByRole('article')[4]
+    )
+  })
+
+  it('leaves focus alone when the visitor moved on during the load', async () => {
+    const page = deferred<void>()
+    await renderLibrary()
+    answerPage = () => page.promise
+    fireEvent.click(button('Load more'))
+    await waitFor(() => expect(button('Loading…')).toBeTruthy())
+    const tab = screen.getByRole('tab', { name: /^Shows/ })
+    tab.focus()
+    page.resolve()
+    await waitFor(() => expect(rowCount()).toBe(50))
+    expect(document.activeElement).toBe(tab)
+  })
+
+  it('keeps the rows when a page fails and retries only that page', async () => {
+    await renderLibrary()
+    await loadMoreTo(50)
+    answerPage = () => Promise.reject(new Error('offline'))
+    fireEvent.click(button('Load more'))
+
+    const message = await upcoming().findByText("Couldn't load more. Try again.")
+    expect(message.getAttribute('role')).toBe('status')
+    expect(rowCount()).toBe(50)
+    expect(screen.queryByText(/Failed to load your shows/)).toBeNull()
+
+    answerPage = () => undefined
+    const before = listRequests().length
+    await loadMoreTo(100)
+    expect(listRequests().slice(before)).toEqual([
+      expect.stringContaining('limit=50&offset=50'),
+    ])
+  })
+
+  it('neither skips nor repeats a row after an unsave from the first page', async () => {
+    await renderLibrary()
+    await loadMoreTo(50)
+    fireEvent.click(
+      within(upcoming().getAllByRole('article')[1]).getByRole('button', {
+        name: 'Remove from saved shows',
+      })
+    )
+    await waitFor(() => expect(rowCount()).toBe(49))
+    expect(upcoming().getByText('Showing 49 of 136')).toBeTruthy()
+
+    await waitFor(() => expect(button('Load more').disabled).toBe(false))
+    await loadMoreTo(99)
+    const names = upcoming()
+      .getAllByRole('article')
+      .map(row => row.getAttribute('aria-label'))
+    expect(names).toEqual(
+      range(100)
+        .filter(id => id !== 2)
+        .map(id => `Artist ${id}`)
+    )
+  })
+
+  it('shows a show once when the list moved between two pages', async () => {
+    await renderLibrary()
+    saved.upcoming = [500, ...saved.upcoming]
+    await loadMoreTo(49)
+    expect(upcoming().getAllByRole('article', { name: 'Artist 4' })).toHaveLength(1)
+  })
+
+  it('puts the same footer under the wall', async () => {
+    await renderLibrary()
+    fireEvent.click(screen.getByRole('radio', { name: 'Wall view' }))
+    await waitFor(() => expect(screen.getByTestId('library-wall-grid')).toBeTruthy())
+    expect(upcoming().getByText('Showing 4 of 137')).toBeTruthy()
+    await loadMoreTo(50)
+    expect(screen.getAllByTestId('library-wall-tile')).toHaveLength(50)
+  })
+})

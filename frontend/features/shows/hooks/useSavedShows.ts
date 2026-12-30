@@ -10,7 +10,10 @@ import {
 import { apiRequest, API_ENDPOINTS } from '@/lib/api'
 import { queryKeys } from '@/lib/queryClient'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
-import { SAVED_SHOWS_COLLAPSED_COUNT } from '../savedShowsConstants'
+import {
+  SAVED_SHOWS_COLLAPSED_COUNT,
+  SAVED_SHOWS_PAGE_SIZE,
+} from '../savedShowsConstants'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { retryWhileFailed } from '@/lib/retryFailedRead'
 // Note: useSavedShows uses SAVED_SHOWS endpoints from lib/api (not show-specific)
@@ -84,14 +87,19 @@ export const useSavedShows = (options: UseSavedShowsOptions = {}) => {
   })
 }
 
-export { SAVED_SHOWS_COLLAPSED_COUNT } from '../savedShowsConstants'
-const SAVED_SHOWS_NEXT_PAGE_SIZE = 100
+export {
+  SAVED_SHOWS_COLLAPSED_COUNT,
+  SAVED_SHOWS_PAGE_SIZE,
+} from '../savedShowsConstants'
 
 /**
- * Fetch a date-partitioned saved-show list incrementally. The first request is
- * the collapsed row count; expansion then uses the API's maximum page size so
- * large collections remain reachable without making the initial Library load
- * hydrate hundreds of hidden records.
+ * Fetch a date-partitioned saved-show list a page at a time. The first request
+ * is the collapsed row count, the second fills the list to one full page, and
+ * every later one brings a full page.
+ *
+ * The offset is the number of rows held, not the number asked for: an unsave
+ * patched out of the loaded pages has moved the server's later rows up by one
+ * as well.
  */
 export const useInfiniteSavedShows = (
   timeFilter: 'upcoming' | 'past',
@@ -114,14 +122,20 @@ export const useInfiniteSavedShows = (
       )
     },
     getNextPageParam: (lastPage, pages) => {
-      if (lastPage.shows.length === 0) return undefined
+      // Not cut short on a page with no rows: unsaving can empty a loaded page
+      // while the server still holds more.
       const nextOffset = pages.reduce(
         (loaded, page) => loaded + page.shows.length,
         0
       )
-      return nextOffset < lastPage.total
-        ? { offset: nextOffset, limit: SAVED_SHOWS_NEXT_PAGE_SIZE }
-        : undefined
+      if (nextOffset >= lastPage.total) return undefined
+      return {
+        offset: nextOffset,
+        limit:
+          pages.length === 1
+            ? SAVED_SHOWS_PAGE_SIZE - nextOffset
+            : SAVED_SHOWS_PAGE_SIZE,
+      }
     },
     enabled,
     staleTime: 5 * 60 * 1000,
@@ -252,7 +266,7 @@ export type UnsaveSyncMode = 'invalidate' | 'patch-infinite'
  * pages are read (a next page, or a refetch of the loaded ones) shifts the
  * server's list under an offset (a row is skipped) and the read's result
  * overwrites the row-removal patch (the unsaved row comes back). Library
- * holds its unsave and "View all" controls while either is in flight by
+ * holds its unsave and "Load more" controls while either is in flight by
  * reading `useIsMutating({ mutationKey: unsaveShowMutationKey })` beside its
  * queries' `isFetching`; each row's heart owns its own mutation, so a
  * page-level `isPending` cannot see them. A read the page did not start (a

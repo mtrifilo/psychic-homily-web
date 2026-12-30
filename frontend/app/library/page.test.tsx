@@ -44,6 +44,7 @@ vi.mock('@/lib/context/AuthContext', async () => {
 // chrome and the compact saved-show row contract introduced by PSY-1440.
 vi.mock('@/features/shows', () => ({
   SAVED_SHOWS_COLLAPSED_COUNT: 4,
+  SAVED_SHOWS_PAGE_SIZE: 50,
   useInfiniteSavedShows: (
     timeFilter: 'upcoming' | 'past',
     userId: number | undefined,
@@ -1489,7 +1490,7 @@ describe('LibraryPage (PSY-1440, PSY-1435)', () => {
     // unsave through the shared mutation key. While one is in flight the next
     // page must not load (its offset would skip a row) and no other heart may
     // fire.
-    it('holds View all and every heart while any unsave is in flight', () => {
+    it('holds Load more and every heart while any unsave is in flight', () => {
       const shows = Array.from({ length: 5 }, (_, index) =>
         makeSavedShow({
           id: index + 1,
@@ -1521,7 +1522,7 @@ describe('LibraryPage (PSY-1440, PSY-1435)', () => {
         mutationKey: ['savedShows', 'unsave'],
       })
       expect(
-        (screen.getByRole('button', { name: /View all 5/ }) as HTMLButtonElement)
+        (screen.getByRole('button', { name: 'Load more' }) as HTMLButtonElement)
           .disabled
       ).toBe(true)
       for (const heart of screen.getAllByRole('button', {
@@ -1573,79 +1574,6 @@ describe('LibraryPage (PSY-1440, PSY-1435)', () => {
           }) as HTMLButtonElement
         ).disabled
       ).toBe(true)
-    })
-
-    it('loads every page on expansion and re-expands without refetching', async () => {
-      const shows = Array.from({ length: 6 }, (_, index) =>
-        makeSavedShow({
-          id: index + 1,
-          title: `Artist ${index + 1}`,
-          eventDate: `2026-07-${String(index + 20).padStart(2, '0')}T03:00:00Z`,
-          savedAt: '2026-07-10T12:00:00Z',
-        })
-      )
-      const fetchNextPage = vi.fn(async () => {
-        upcomingResult.data.pages.push({
-          shows: shows.slice(4),
-          total: shows.length,
-          limit: 100,
-          offset: 4,
-        })
-        upcomingResult.hasNextPage = false
-        return { hasNextPage: false, isFetchNextPageError: false }
-      })
-      const upcomingResult = {
-        data: {
-          pages: [
-            {
-              shows: shows.slice(0, 4),
-              total: shows.length,
-              limit: 4,
-              offset: 0,
-            },
-          ],
-          pageParams: [{ limit: 4, offset: 0 }],
-        },
-        isLoading: false,
-        error: null,
-        hasNextPage: true,
-        isFetchingNextPage: false,
-        fetchNextPage,
-      }
-      const pastResult = {
-        data: {
-          pages: [
-            {
-              shows: [],
-              total: 0,
-              limit: 4,
-              offset: 0,
-            },
-          ],
-          pageParams: [{ limit: 4, offset: 0 }],
-        },
-        isLoading: false,
-        error: null,
-        hasNextPage: false,
-        isFetchingNextPage: false,
-        fetchNextPage: mockFetchNextPage,
-      }
-      mockUseSavedShows.mockImplementation((timeFilter: 'upcoming' | 'past') =>
-        timeFilter === 'upcoming' ? upcomingResult : pastResult
-      )
-
-      const { rerender } = renderWithProviders(<LibraryPage />)
-
-      expect(screen.getAllByRole('article')).toHaveLength(4)
-      fireEvent.click(screen.getByRole('button', { name: 'View all 6' }))
-      await waitFor(() => expect(fetchNextPage).toHaveBeenCalledTimes(1))
-      rerender(<LibraryPage />)
-      expect(screen.getAllByRole('article')).toHaveLength(6)
-      fireEvent.click(screen.getByRole('button', { name: 'Show fewer' }))
-      expect(screen.getAllByRole('article')).toHaveLength(4)
-      fireEvent.click(screen.getByRole('button', { name: 'View all 6' }))
-      expect(screen.getAllByRole('article')).toHaveLength(6)
-      expect(fetchNextPage).toHaveBeenCalledTimes(1)
     })
   })
 
