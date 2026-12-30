@@ -39,7 +39,7 @@ import { BACKEND_BASE_URL } from '../backend-url'
  * breadcrumb "Radio" is a suffix of three seeded station names, and is the
  * sharpest case in the file because it clicks). The exception is the HEADING
  * locators below, which deliberately match a section-title prefix:
- * `SectionHeader` renders "Shows — active first, sorted by latest playlist",
+ * `SectionHeader` renders "Shows: active first, sorted by latest playlist",
  * so `heading { name: 'Shows' }` with `exact` would match nothing. Do not
  * sweep `exact: true` across this file mechanically.
  *
@@ -418,4 +418,93 @@ test.describe('Radio show archive at phone width', () => {
     )
     expect(pageOverflow).toBeLessThanOrEqual(0)
   })
+})
+
+// The station page's two tables stack below `sm`. Both requests are answered
+// here because the widths that matter come from names longer than any the seed
+// carries: one unbroken artist name, and a long show, host and schedule.
+test.describe('Radio station tables at phone width', () => {
+  const LONG_WORD = 'Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch'
+  const LONG_SHOW =
+    'The Slow Boat Shortwave Listening Hour, with Field Recordings and Friends'
+
+  for (const width of [390, 320]) {
+    test(`neither table widens a ${width}px page`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 })
+      await page.route(/\/radio-stations\/kexp\/episodes/, async route => {
+        const response = await route.fetch()
+        const body = await response.json()
+        const [row] = body.episodes
+        row.show_name = LONG_SHOW
+        row.play_count = 41
+        row.artist_preview = [
+          { artist_name: 'Calexico', artist_id: 1, artist_slug: 'calexico' },
+          { artist_name: LONG_WORD, artist_id: null, artist_slug: null },
+        ]
+        body.total = 1624
+        await route.fulfill({ response, json: body })
+      })
+      await page.route(/\/radio-shows\?/, async route => {
+        const response = await route.fetch()
+        const body = await response.json()
+        Object.assign(body.shows[0], {
+          name: LONG_SHOW,
+          host_name: `Ines Roca and ${LONG_WORD}`,
+          schedule_display: 'Saturdays 9-11 PM ET',
+          genre_tags: ['field recordings', 'musique concrète', 'radio art'],
+          episode_count: 12345,
+        })
+        await route.fulfill({ response, json: body })
+      })
+      await page.goto(`/radio/${KEXP_SLUG}`)
+
+      const main = page.getByRole('main')
+      const playlists = main.getByRole('region', { name: 'Latest playlists', exact: true })
+      const shows = main.getByRole('region', { name: SHOWS_REGION, exact: true })
+
+      await expect(playlists.getByText(LONG_WORD)).toBeVisible({ timeout: 10_000 })
+      await expect(playlists.getByText('41 tracks')).toBeVisible()
+      await expect(playlists.getByText('Showing 1 of 1,624 playlists')).toBeVisible()
+      await expect(shows.getByText('12345 episodes')).toBeVisible({ timeout: 10_000 })
+
+      // Assistive tech still gets a table with its column heads.
+      for (const [region, heads] of [
+        [playlists, ['Date', 'Show', 'Played', 'Tracks']],
+        [shows, ['Show', 'Host', 'Schedule', 'Genres', 'Last', 'Eps']],
+      ] as const) {
+        for (const name of heads) {
+          await expect(
+            region.getByRole('table').getByRole('columnheader', { name, exact: true })
+          ).toBeAttached()
+        }
+      }
+
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth
+      )
+      expect(overflow).toBeLessThanOrEqual(0)
+
+      const tap = await playlists
+        .getByRole('button', { name: 'More playlists' })
+        .boundingBox()
+      expect(tap!.height).toBeGreaterThanOrEqual(44)
+
+      // The left text may not run under the date and count at the right.
+      const row = shows.getByRole('row').nth(1)
+      const count = await shows.getByText('12345 episodes').boundingBox()
+      const host = await row.getByText(/^Ines Roca/).evaluate(cell => {
+        const range = document.createRange()
+        range.selectNodeContents(cell)
+        return Math.max(...[...range.getClientRects()].map(rect => rect.right))
+      })
+      expect(host).toBeLessThanOrEqual(count!.x)
+
+      // The whole row opens the show, not only its name.
+      const box = (await row.boundingBox())!
+      await page.mouse.click(box.x + box.width - 4, box.y + box.height - 4)
+      await page.waitForURL(new RegExp(`/radio/${KEXP_SLUG}/[^/]+$`), {
+        timeout: 10_000,
+      })
+    })
+  }
 })

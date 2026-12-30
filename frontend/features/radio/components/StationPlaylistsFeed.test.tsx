@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, within } from '@testing-library/react'
 import { StationPlaylistsFeed } from './StationPlaylistsFeed'
 import type { RadioStationDetail, RadioStationEpisodeRow } from '../types'
 import { localIso } from '../lib/localIso.testutil'
@@ -158,6 +158,34 @@ describe('StationPlaylistsFeed', () => {
     expect(screen.getByText('—')).toBeInTheDocument()
   })
 
+  it('gives each row its unit and "Played" for the stacked layout, with a cell per column', () => {
+    setEpisodes([
+      makeRow({ id: 1, play_count: 41 }),
+      makeRow({ id: 2, play_count: 1 }),
+      makeRow({ id: 3, play_count: 0, artist_preview: [] }),
+    ])
+    render(<StationPlaylistsFeed station={makeStation()} />)
+
+    expect(
+      screen.getAllByRole('columnheader').map(header => header.textContent)
+    ).toEqual(['Date', 'Show', 'Played', 'Tracks'])
+    const rows = screen
+      .getAllByRole('row')
+      .slice(1)
+      .map(row => within(row).getAllByRole('cell'))
+    expect(rows.map(cells => cells.length)).toEqual([4, 4, 4])
+    expect(rows.map(cells => cells[3].textContent)).toEqual([
+      '41 tracks',
+      '1 track',
+      '0 tracks',
+    ])
+    expect(rows[0][2]).toHaveTextContent('Played')
+    expect(rows[0][2]).not.toHaveClass('max-sm:sr-only')
+    // No logged artists: the stacked row drops the line, not the cell.
+    expect(rows[2][2]).not.toHaveTextContent('Played')
+    expect(rows[2][2]).toHaveClass('max-sm:sr-only')
+  })
+
   it('uses the per-station heading with no channel column on a network flagship (PSY-1074)', () => {
     // The station-scoped endpoint now returns only the requested station's
     // rows, so flagship tabs render the same single-station table as
@@ -211,10 +239,10 @@ describe('StationPlaylistsFeed', () => {
   })
 
   it('grows the in-place limit on "More playlists" and reports the total', () => {
-    setEpisodes([makeRow()], 574)
+    setEpisodes([makeRow()], 1624)
     render(<StationPlaylistsFeed station={makeStation()} />)
 
-    expect(screen.getByText('showing 1 of 574 playlists')).toBeInTheDocument()
+    expect(screen.getByText('Showing 1 of 1,624 playlists')).toBeInTheDocument()
     expect(mockUseStationEpisodes).toHaveBeenLastCalledWith(
       expect.objectContaining({ stationSlug: 'wfmu', limit: 10 })
     )

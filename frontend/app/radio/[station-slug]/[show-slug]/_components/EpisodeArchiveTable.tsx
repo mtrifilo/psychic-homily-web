@@ -4,12 +4,18 @@ import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { BracketLink } from '@/components/shared/BracketLink'
 import { DenseTable } from '@/components/shared/DenseTable'
+import { STACKED_OFF_LINE } from '@/components/shared/stackedTable'
 import {
   AirDateCellContent,
   airDateCellText,
   ArtistHops,
   isLiveNow,
+  PlayedCell,
   previewToHops,
+  STACKED_DATE_CELL_CLASS,
+  STACKED_LINE_CELL_CLASS,
+  STACKED_PLAYLIST_LAYOUT as LAYOUT,
+  TracksCell,
 } from '@/features/radio'
 import type { RadioEpisodeListItem } from '@/features/radio'
 import { unanchoredLinkHref } from '@/lib/socialLinks'
@@ -41,29 +47,27 @@ export function EpisodeArchiveTable({
   showSlug,
 }: EpisodeArchiveTableProps) {
   return (
-    // Explicit roles: below `sm` the display of the table, its groups, rows and
-    // cells is overridden, which strips the implicit table semantics with it.
-    <DenseTable role="table" className="block sm:table">
-      <thead role="rowgroup" className="max-sm:sr-only">
-        <tr role="row">
-          <th role="columnheader" scope="col" className="w-28">
+    <DenseTable {...LAYOUT.table}>
+      <thead {...LAYOUT.head}>
+        <tr {...LAYOUT.headRow}>
+          <th {...LAYOUT.columnHeader} scope="col" className="w-28">
             Date
           </th>
-          <th role="columnheader" scope="col" className="w-48">
+          <th {...LAYOUT.columnHeader} scope="col" className="w-48">
             Episode
           </th>
-          <th role="columnheader" scope="col">
+          <th {...LAYOUT.columnHeader} scope="col">
             Played
           </th>
-          <th role="columnheader" scope="col" className="w-16 text-right">
+          <th {...LAYOUT.columnHeader} scope="col" className="w-16 text-right">
             Tracks
           </th>
-          <th role="columnheader" scope="col" className="w-20 text-right">
+          <th {...LAYOUT.columnHeader} scope="col" className="w-20 text-right">
             <span className="sr-only">Archive</span>
           </th>
         </tr>
       </thead>
-      <tbody role="rowgroup" className="block sm:table-row-group">
+      <tbody {...LAYOUT.body}>
         {episodes.map(episode => {
           // Upcoming rows aren't linkable — there's no playlist yet, so a link
           // would lead to an empty, not-yet-aired page (PSY-1205).
@@ -107,11 +111,11 @@ export function EpisodeArchiveTable({
           ) : null
 
           return (
-            <tr key={episode.id} role="row" className={mobileRowClass}>
+            <tr key={episode.id} {...LAYOUT.row}>
               {/* PSY-1306: viewer-local date (+ air-time block) — the same
                   AirDateCellContent treatment as the playlists feeds, with the
                   year (archives span years). */}
-              <td role="cell" className="col-start-1 row-start-1 whitespace-nowrap">
+              <td {...LAYOUT.cell} className={cn('whitespace-nowrap', STACKED_DATE_CELL_CLASS)}>
                 <MaybeLink
                   href={episodeUrl}
                   linkedClassName="font-data text-xs uppercase text-link hover:underline"
@@ -126,8 +130,12 @@ export function EpisodeArchiveTable({
                 </MaybeLink>
               </td>
               <td
-                role="cell"
-                className={cn('col-span-full wrap-anywhere', !episode.title && collapsedLineClass)}
+                {...LAYOUT.cell}
+                className={cn(
+                  'wrap-anywhere',
+                  STACKED_LINE_CELL_CLASS,
+                  !episode.title && STACKED_OFF_LINE
+                )}
               >
                 {episode.title ? (
                   <MaybeLink
@@ -147,43 +155,20 @@ export function EpisodeArchiveTable({
                   into the artist graph, so they are never clipped.
                   `wrap-anywhere` keeps one unbreakable name from widening the
                   table past its container. */}
-              <td
-                role="cell"
-                className={cn('col-span-full wrap-anywhere', hops.length === 0 && collapsedLineClass)}
-              >
+              <PlayedCell isEmpty={hops.length === 0} className="wrap-anywhere">
                 {hops.length > 0 ? (
-                  <>
-                    {/* The column header is not visible in the stacked row, so
-                        the line labels itself; assistive tech has the header. */}
-                    <span
-                      aria-hidden="true"
-                      className="mr-2 text-xs text-muted-foreground sm:hidden"
-                    >
-                      Played
-                    </span>
-                    <ArtistHops
-                      hops={hops}
-                      className="text-muted-foreground [&_a]:hover:text-link"
-                    />
-                  </>
+                  <ArtistHops
+                    hops={hops}
+                    className="text-muted-foreground [&_a]:hover:text-link"
+                  />
                 ) : (
                   <span className="text-muted-foreground/50">&nbsp;</span>
                 )}
-              </td>
+              </PlayedCell>
+              <TracksCell count={episode.play_count} />
               <td
-                role="cell"
-                className="col-start-2 row-start-1 whitespace-nowrap text-right tabular-nums text-muted-foreground max-sm:font-data max-sm:text-xs"
-              >
-                {episode.play_count}
-                {/* The column header carries the unit at table widths; the
-                    stacked row has no visible header, so the cell carries it. */}
-                <span className="sm:hidden">
-                  {episode.play_count === 1 ? ' track' : ' tracks'}
-                </span>
-              </td>
-              <td
-                role="cell"
-                className="col-start-3 row-start-1 text-right whitespace-nowrap font-data text-xs"
+                {...LAYOUT.cell}
+                className="max-sm:col-start-3 max-sm:row-start-1 text-right whitespace-nowrap font-data text-xs"
               >
                 {/* The gap before the archive status lives on the status, not
                     the grid, so a row without one keeps its tracks flush right. */}
@@ -196,23 +181,6 @@ export function EpisodeArchiveTable({
     </DenseTable>
   )
 }
-
-/**
- * The stacked row's grid below `sm` (see EpisodeArchiveTable); a table row
- * from `sm` up. `[&>td]:p-0` cancels DenseTable's `[&_td]` cell padding: both
- * selectors have the same specificity and this one wins on source order, so
- * the row's `py-2` is the stacked row's only vertical padding.
- */
-const mobileRowClass =
-  'grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-y-1 py-2 max-sm:[&>td]:p-0 sm:table-row'
-
-/**
- * Drops an empty cell's line from the stacked row while keeping the cell in
- * the table, so every row still has one cell per column header for assistive
- * tech. `display: none` would remove the cell and shift the rest under the
- * wrong headers.
- */
-const collapsedLineClass = 'max-sm:sr-only'
 
 /**
  * Renders children inside a Link when `href` is set, else as a plain span. Lets

@@ -117,6 +117,46 @@ describe('StationShowsDirectory', () => {
     expect(within(rows[1]).getAllByText('—')).toHaveLength(4)
   })
 
+  it('leaves missing values out of the stacked row but keeps their cells', () => {
+    setShows([
+      makeShow({ id: 1, episode_count: 412 }),
+      makeShow({ id: 2, host_name: null, genre_tags: [], episode_count: 1 }),
+      makeShow({
+        id: 3,
+        host_name: null,
+        schedule_display: null,
+        genre_tags: null,
+        latest_air_date: null,
+        episode_count: 0,
+      }),
+    ])
+    render(<StationShowsDirectory stationId={1} stationSlug="wfmu" />)
+
+    expect(
+      screen.getAllByRole('columnheader').map(header => header.textContent)
+    ).toEqual(['Show', 'Host', 'Schedule', 'Genres', 'Last', 'Eps'])
+    const rows = screen
+      .getAllByRole('row')
+      .slice(1)
+      .map(row => within(row).getAllByRole('cell'))
+    expect(rows.map(cells => cells.length)).toEqual([6, 6, 6])
+    expect(rows.map(cells => cells[5].textContent)).toEqual([
+      '412 episodes',
+      '1 episode',
+      '0 episodes',
+    ])
+
+    const offLine = (cells: HTMLElement[]) =>
+      cells.map(cell => cell.classList.contains('max-sm:sr-only'))
+    expect(offLine(rows[0])).toEqual([false, false, false, false, false, false])
+    expect(offLine(rows[1])).toEqual([false, true, false, true, false, false])
+    expect(offLine(rows[2])).toEqual([false, true, true, true, true, false])
+
+    // The dot joins host and schedule, so it needs both.
+    expect(rows[0][2]).toHaveTextContent('· Mon 9pm-12am')
+    expect(rows[1][2]).not.toHaveTextContent('·')
+  })
+
   it('summarizes active vs archived counts', () => {
     setShows([
       makeShow({ id: 1 }),

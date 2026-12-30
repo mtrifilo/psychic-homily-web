@@ -11,6 +11,7 @@ import { nextPageCount, pluralize, uniqueBy } from '@/lib/pagedList'
 import { cn } from '@/lib/utils'
 import { useAsHeardOnExpanded, useAsHeardOnSummary } from '../hooks/useAsHeardOn'
 import { toEpisodeDate } from '../lib/episodeDate'
+import { BRACKET_TAP_TARGET_CLASS } from '../lib/phoneTapTarget'
 import { episodePlayHref } from '../lib/playAnchor'
 import { formatShortAirDate } from '../lib/stationOverview'
 import type { RadioAsHeardOn, RadioPlayedEntityType } from '../types'
@@ -205,7 +206,7 @@ export function AsHeardOn({ entityType, entitySlug, enabled = true }: AsHeardOnP
               onShowNext={showNext}
               isFetching={opened.isFetchingNextPage}
               isError={opened.isFetchNextPageError}
-              controlClassName="max-sm:min-h-11 max-sm:items-center"
+              controlClassName={BRACKET_TAP_TARGET_CLASS}
             />
           </div>
         )}

@@ -46,6 +46,25 @@ export function stackedTableLayout(stackedColumns?: string): StackedTableLayout 
       cell: {},
     }
   }
+  return stackedLayout(
+    `max-sm:grid ${stackedColumns} max-sm:items-baseline max-sm:gap-x-2 max-sm:gap-y-1 max-sm:px-2 max-sm:py-2 max-sm:[&>td]:p-0`
+  )
+}
+
+/**
+ * The element props for a `DenseTable` whose rows below `sm` are plain blocks
+ * instead of grids, for a row in which several cells flow as one wrapping line
+ * of text (`max-sm:inline`), which grid cells cannot. Each row is the
+ * containing block for the cells its table positions against its edge. The
+ * semantics are those of `stackedTableLayout`.
+ */
+export function stackedFlowTableLayout(): StackedTableLayout {
+  return stackedLayout(
+    'max-sm:relative max-sm:block max-sm:py-2 max-sm:[&>td]:p-0'
+  )
+}
+
+function stackedLayout(rowClassName: string): StackedTableLayout {
   return {
     table: { role: 'table', className: 'max-sm:block' },
     head: { role: 'rowgroup', className: 'max-sm:sr-only' },
@@ -53,7 +72,7 @@ export function stackedTableLayout(stackedColumns?: string): StackedTableLayout 
     body: { role: 'rowgroup', className: 'max-sm:block' },
     row: {
       role: 'row',
-      className: `max-sm:grid ${stackedColumns} max-sm:items-baseline max-sm:gap-x-2 max-sm:gap-y-1 max-sm:px-2 max-sm:py-2 max-sm:[&>td]:p-0`,
+      className: rowClassName,
     },
     columnHeader: { role: 'columnheader' },
     cell: { role: 'cell' },

@@ -7,6 +7,14 @@ export { ArtistHops } from './ArtistHops'
 // PSY-1298: shared stacked date + viewer-local air-time cell for the
 // latest-playlists tables (station feed + dial-wide hub)
 export { AirDateCellContent } from './AirDateCell'
+// The stacked phone row the playlist tables share
+export {
+  PlayedCell,
+  STACKED_DATE_CELL_CLASS,
+  STACKED_LINE_CELL_CLASS,
+  STACKED_PLAYLIST_LAYOUT,
+  TracksCell,
+} from './StackedPlaylistCells'
 // PSY-1050: station-page rebuild (The Dial, Option A)
 export { StationOnAirBox } from './StationOnAirBox'
 export { StationPlaylistsFeed } from './StationPlaylistsFeed'
