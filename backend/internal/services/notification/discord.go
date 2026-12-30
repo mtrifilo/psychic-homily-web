@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/getsentry/sentry-go"
 
@@ -218,14 +219,18 @@ func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse) {
 		s.enqueue(discordNotice{kind: kindNewShow, embed: embed, shows: 1})
 		return
 	}
-	// A show with no artist is known by its title. A long bill leaves room for the
-	// text-only names, which nothing else in a summary shows.
+	// A show with no artist is known by its title.
 	name := artists
 	if len(show.Artists) == 0 && show.Title != "" {
 		name = show.Title
 	}
 	if textActs != "" {
-		name = truncateRunes(name, showSummaryLineMaxRunes/2) + ", " + textActs
+		// Nothing else in a summary shows the text-only names, so a line too long
+		// for them gives up the end of the artists.
+		if utf8.RuneCountInString(uncutSummaryLine(name+", "+textActs, venues, when)) > showSummaryLineMaxRunes-1 {
+			name = truncateRunes(name, showSummaryLineMaxRunes/2)
+		}
+		name += ", " + textActs
 	}
 	s.hold(embed, showSummaryLine(name, venues, when))
 }
@@ -245,8 +250,12 @@ func showSummaryLine(name, venues, when string) string {
 			return ' '
 		}
 		return r
-	}, fmt.Sprintf("%s at %s, %s", name, venues, when))
+	}, uncutSummaryLine(name, venues, when))
 	return truncateRunes(line, showSummaryLineMaxRunes-1)
+}
+
+func uncutSummaryLine(name, venues, when string) string {
+	return fmt.Sprintf("%s at %s, %s", name, venues, when)
 }
 
 // NotifyShowRejected sends a notification when an admin rejects a show

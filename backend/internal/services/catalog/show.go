@@ -187,7 +187,7 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 		}
 
 		// Associate artists
-		bill, err := billUnderTextAct(tx, req.Artists, openingTextAct(textActs))
+		bill, err := billUnderTextActs(tx, req.Artists, openingTextActs(textActs))
 		if err != nil {
 			return err
 		}
@@ -202,7 +202,7 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 				return err
 			}
 		}
-		textActRows, err := insertShowTextActs(tx, show.ID, textActs, len(artists))
+		textActRows, err := insertShowTextActs(tx, show.ID, textActs)
 		if err != nil {
 			return err
 		}
@@ -1158,13 +1158,13 @@ func (s *ShowService) UpdateShowWithRelations(
 		}
 
 		if artists != nil {
-			opener := openingTextAct(textActs)
+			openers := openingTextActs(textActs)
 			if !replaceTextActs {
-				if opener, err = storedOpeningTextAct(tx, showID); err != nil {
+				if openers, err = storedOpeningTextActs(tx, showID); err != nil {
 					return err
 				}
 			}
-			if artists, err = billUnderTextAct(tx, artists, opener); err != nil {
+			if artists, err = billUnderTextActs(tx, artists, openers); err != nil {
 				return err
 			}
 		}
@@ -1175,11 +1175,7 @@ func (s *ShowService) UpdateShowWithRelations(
 		orphanedArtists = orphaned
 
 		if replaceTextActs {
-			var artistCount int64
-			if err := tx.Model(&catalogm.ShowArtist{}).Where("show_id = ?", showID).Count(&artistCount).Error; err != nil {
-				return fmt.Errorf("failed to count show artists: %w", err)
-			}
-			if err := replaceShowTextActs(tx, showID, textActs, int(artistCount)); err != nil {
+			if err := replaceShowTextActs(tx, showID, textActs); err != nil {
 				return err
 			}
 		} else if artists != nil {
@@ -2728,7 +2724,7 @@ func suppressPositionInferenceWhenHeadlinerNamed(artists []contracts.CreateShowA
 }
 
 // suppressPositionInference pins every act that stated no role as not the
-// headliner. A bill that a text-only name opens needs it too (billUnderTextAct).
+// headliner. A bill that a text-only name opens needs it too (billUnderTextActs).
 func suppressPositionInference(artists []contracts.CreateShowArtist) []contracts.CreateShowArtist {
 	suppressed := make([]contracts.CreateShowArtist, len(artists))
 	copy(suppressed, artists)
@@ -3459,15 +3455,15 @@ func (s *ShowService) ExportShowToMarkdown(showID uint) ([]byte, string, error) 
 		frontmatter.Artists = append(frontmatter.Artists, artistData)
 	}
 
-	textActs, err := loadShowTextActResponses(s.db, show.ID, len(frontmatter.Artists))
+	textActs, err := shared.BatchLoadShowTextActs(s.db, []uint{show.ID})
 	if err != nil {
 		return nil, "", err
 	}
-	for _, act := range textActs {
+	for _, act := range textActs[show.ID] {
 		frontmatter.TextActs = append(frontmatter.TextActs, contracts.ExportTextActData{
-			Name:     act.Name,
-			Kind:     shared.DerefOrEmpty(act.Kind),
-			Position: act.Position,
+			Name:     act.ActName,
+			Kind:     shared.DerefOrEmpty(act.ActKind),
+			Position: act.StatedPosition(),
 		})
 	}
 
@@ -3879,7 +3875,7 @@ func showImportCreateRequest(parsed *contracts.ParsedShowImport, isAdmin bool) (
 	var requestTextActs []contracts.CreateShowTextAct
 	for _, act := range parsed.Frontmatter.TextActs {
 		requestTextActs = append(requestTextActs, contracts.CreateShowTextAct{
-			Name: act.Name, Kind: act.Kind, Position: &act.Position,
+			Name: act.Name, Kind: act.Kind, Position: act.Position,
 		})
 	}
 

@@ -162,11 +162,12 @@ type ExportedShowArtist struct {
 	SetType  string `json:"setType"`
 }
 
-// ExportedShowTextAct is a performer on the bill that has no artist.
+// ExportedShowTextAct is a performer on the bill that has no artist. Position is
+// its stated 0-based place on the whole bill, absent when nobody stated one.
 type ExportedShowTextAct struct {
 	Name     string  `json:"name"`
 	Kind     *string `json:"kind,omitempty"`
-	Position int     `json:"position"`
+	Position *int    `json:"position,omitempty"`
 }
 
 // ExportedShow represents a show for export/import

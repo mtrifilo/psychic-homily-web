@@ -107,7 +107,7 @@ type Venue struct {
 type ShowTextActInput struct {
 	Name     string  `json:"name" minLength:"1" maxLength:"255" doc:"The performer's name in the source's words. Unique on the bill, whatever its case."`
 	Kind     *string `json:"kind,omitempty" maxLength:"255" doc:"What the performer is in the source's words, for example DJ set. Omit when the source does not say."`
-	Position *int    `json:"position,omitempty" minimum:"0" doc:"0-based place on the whole bill, artists included. Omit to bill the performer after everyone else. A place past the end of the bill, or one an earlier text act holds, moves to the nearest free one."`
+	Position *int    `json:"position,omitempty" minimum:"0" doc:"0-based place on the whole bill, artists included. Omit to bill the performer after everyone else. A place past the end of the bill, or one an earlier text act holds, reads as the nearest free one, and counts again when the bill grows."`
 }
 
 // CreateShowRequestBody represents the request body with preprocessing

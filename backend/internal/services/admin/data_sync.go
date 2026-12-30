@@ -221,8 +221,10 @@ func (s *DataSyncService) ExportShows(params contracts.ExportShowsParams) (*cont
 			})
 		}
 
-		for _, act := range shared.ShowTextActResponses(textActs[show.ID], len(show.Artists)) {
-			exported[i].TextActs = append(exported[i].TextActs, contracts.ExportedShowTextAct(act))
+		for _, act := range textActs[show.ID] {
+			exported[i].TextActs = append(exported[i].TextActs, contracts.ExportedShowTextAct{
+				Name: act.ActName, Kind: act.ActKind, Position: act.StatedPosition(),
+			})
 		}
 	}
 
@@ -946,7 +948,7 @@ func (s *DataSyncService) importShow(show *contracts.ExportedShow, dryRun bool) 
 			}
 		}
 
-		return catalog.WriteShowTextActsTx(tx, newShow.ID, textActs, len(show.Artists))
+		return catalog.WriteShowTextActsTx(tx, newShow.ID, textActs)
 	})
 
 	if err != nil {
@@ -961,7 +963,7 @@ func importedTextActs(acts []contracts.ExportedShowTextAct) []contracts.CreateSh
 	out := make([]contracts.CreateShowTextAct, len(acts))
 	for i, act := range acts {
 		out[i] = contracts.CreateShowTextAct{
-			Name: act.Name, Kind: shared.DerefOrEmpty(act.Kind), Position: &act.Position,
+			Name: act.Name, Kind: shared.DerefOrEmpty(act.Kind), Position: act.Position,
 		}
 	}
 	return out

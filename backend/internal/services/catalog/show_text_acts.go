@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/lib/pq"
 	"gorm.io/gorm"
 
 	apperrors "psychic-homily-backend/internal/errors"
@@ -74,19 +75,20 @@ func NormalizeShowNightKind(kind string) (*string, error) {
 }
 
 // replaceShowTextActs makes acts, already normalized, the text-only names on the
-// show's bill, beside artistCount artists.
-func replaceShowTextActs(tx *gorm.DB, showID uint, acts []contracts.CreateShowTextAct, artistCount int) error {
+// show's bill.
+func replaceShowTextActs(tx *gorm.DB, showID uint, acts []contracts.CreateShowTextAct) error {
 	if err := tx.Where("show_id = ?", showID).Delete(&catalogm.ShowTextAct{}).Error; err != nil {
 		return fmt.Errorf("failed to delete existing show text acts: %w", err)
 	}
-	_, err := insertShowTextActs(tx, showID, acts, artistCount)
+	_, err := insertShowTextActs(tx, showID, acts)
 	return err
 }
 
 // insertShowTextActs puts acts, already normalized, on the bill of a show that
-// has no text-only names yet, beside artistCount artists. A name the show bills
-// as an artist is not kept. It returns the stored rows in bill order.
-func insertShowTextActs(tx *gorm.DB, showID uint, acts []contracts.CreateShowTextAct, artistCount int) ([]catalogm.ShowTextAct, error) {
+// has no text-only names yet. A name the show bills as an artist is not kept. A
+// stated place is stored as stated, also past the end of the bill, so it holds
+// when artists are added. It returns the stored rows in bill order.
+func insertShowTextActs(tx *gorm.DB, showID uint, acts []contracts.CreateShowTextAct) ([]catalogm.ShowTextAct, error) {
 	if len(acts) == 0 {
 		return nil, nil
 	}
@@ -106,11 +108,6 @@ func insertShowTextActs(tx *gorm.DB, showID uint, acts []contracts.CreateShowTex
 	}
 	// Stable, so acts that state the same place, or none, keep the order given.
 	slices.SortStableFunc(rows, func(a, b catalogm.ShowTextAct) int { return a.Position - b.Position })
-	for i, placed := range shared.PlaceShowTextActs(slices.Clone(rows), artistCount) {
-		if rows[i].Position != catalogm.ShowTextActLast {
-			rows[i].Position = placed.Position
-		}
-	}
 
 	if err := tx.Create(&rows).Error; err != nil {
 		return nil, fmt.Errorf("failed to create show text acts: %w", err)
@@ -123,54 +120,60 @@ func insertShowTextActs(tx *gorm.DB, showID uint, acts []contracts.CreateShowTex
 	return byShow[showID], err
 }
 
-// openingTextAct is the name of the one of acts, normalized, that is billed first,
-// "" when an artist is.
-func openingTextAct(acts []contracts.CreateShowTextAct) string {
+// openingTextActs are the names among acts, normalized, whose place is first on
+// the bill. More than one can state it: when the first of them leaves the bill as
+// an artist, the next one opens it.
+func openingTextActs(acts []contracts.CreateShowTextAct) []string {
+	var names []string
 	for _, act := range acts {
 		if act.Position != nil && *act.Position == 0 {
-			return act.Name
+			names = append(names, act.Name)
 		}
 	}
-	return ""
+	return names
 }
 
-// storedOpeningTextAct is openingTextAct for the names a show has stored.
-func storedOpeningTextAct(tx *gorm.DB, showID uint) (string, error) {
+// storedOpeningTextActs is openingTextActs for the names a show has stored.
+func storedOpeningTextActs(tx *gorm.DB, showID uint) ([]string, error) {
 	var names []string
 	if err := tx.Model(&catalogm.ShowTextAct{}).Where("show_id = ? AND position = 0", showID).
 		Pluck("act_name", &names).Error; err != nil {
-		return "", fmt.Errorf("failed to read the opening text act: %w", err)
+		return nil, fmt.Errorf("failed to read the opening text acts: %w", err)
 	}
-	if len(names) == 0 {
-		return "", nil
-	}
-	return names[0], nil
+	return names, nil
 }
 
-// billUnderTextAct returns artists as a bill that opener, a text-only name or "",
-// opens: no headliner is inferred, since the first artist is not first on it. An
-// opener that is one of the artists leaves the bill (dropTextActsBilledAsArtists),
-// so it changes nothing.
-func billUnderTextAct(tx *gorm.DB, artists []contracts.CreateShowArtist, opener string) ([]contracts.CreateShowArtist, error) {
-	if opener == "" || len(artists) == 0 {
+// billUnderTextActs returns artists as a bill that one of openers, text-only
+// names, opens: no headliner is inferred, since the first artist is not first on
+// it. An opener that is one of the artists leaves the bill
+// (dropTextActsBilledAsArtists), so it does not count.
+//
+// The database compares the names, as it does where an artist is found by name
+// and where the text-only name is dropped, so the three agree.
+func billUnderTextActs(tx *gorm.DB, artists []contracts.CreateShowArtist, openers []string) ([]contracts.CreateShowArtist, error) {
+	if len(openers) == 0 || len(artists) == 0 {
 		return artists, nil
 	}
-	var ids []uint
+	ids, names := []int64{}, []string{}
 	for _, artist := range artists {
 		if artist.ID != nil {
-			ids = append(ids, *artist.ID)
-		} else if strings.EqualFold(strings.TrimSpace(artist.Name), opener) {
-			return artists, nil
+			ids = append(ids, int64(*artist.ID))
+		} else {
+			names = append(names, artist.Name)
 		}
 	}
-	if len(ids) > 0 {
-		var named int64
-		if err := tx.Model(&catalogm.Artist{}).Where("id IN ? AND LOWER(name) = LOWER(?)", ids, opener).Count(&named).Error; err != nil {
-			return nil, fmt.Errorf("failed to match the opening text act to an artist: %w", err)
-		}
-		if named > 0 {
-			return artists, nil
-		}
+	var opens bool
+	if err := tx.Raw(`
+		SELECT EXISTS (
+			SELECT 1 FROM unnest(?::text[]) AS opener(name)
+			WHERE NOT EXISTS (SELECT 1 FROM artists a WHERE a.id = ANY(?::bigint[]) AND LOWER(a.name) = LOWER(opener.name))
+			  AND NOT EXISTS (SELECT 1 FROM unnest(?::text[]) AS billed(name) WHERE LOWER(billed.name) = LOWER(opener.name))
+		)
+	`, pq.Array(openers), pq.Array(ids), pq.Array(names)).Scan(&opens).Error; err != nil {
+		return nil, fmt.Errorf("failed to match the opening text acts to artists: %w", err)
+	}
+	if !opens {
+		return artists, nil
 	}
 	return suppressPositionInference(artists), nil
 }
@@ -182,29 +185,60 @@ func billUnderTextAct(tx *gorm.DB, artists []contracts.CreateShowArtist, opener 
 // A create, an update, an import and a show merge run it. An artist merge runs
 // dropTextActsNamingArtist.
 func dropTextActsBilledAsArtists(tx *gorm.DB, showID uint) (int64, error) {
-	return dropTextActsWhere(tx, "t.show_id = ?", showID)
+	dropped, err := deleteTextActsWhere(tx, "t.show_id = ?", showID)
+	return int64(len(dropped)), err
 }
 
 // dropTextActsNamingArtist is dropTextActsBilledAsArtists for every show that
-// bills one artist.
+// bills one artist, for an artist merge. Where the dropped name opened the bill,
+// the bill was stored without a headliner (billUnderTextActs). If the artist is
+// now first on it, and it still names no headliner, the artist becomes the
+// headliner. A support role somebody stated for the artist stands.
 func dropTextActsNamingArtist(tx *gorm.DB, artistID uint) error {
-	_, err := dropTextActsWhere(tx, "sa.artist_id = ?", artistID)
-	return err
+	dropped, err := deleteTextActsWhere(tx, "sa.artist_id = ?", artistID)
+	if err != nil {
+		return err
+	}
+	var opened []uint
+	for _, act := range dropped {
+		if act.Position == 0 {
+			opened = append(opened, act.ShowID)
+		}
+	}
+	if len(opened) == 0 {
+		return nil
+	}
+	if err := tx.Exec(`
+		UPDATE show_artists sa
+		SET set_type = ?
+		WHERE sa.artist_id = ? AND sa.show_id IN ? AND sa.set_type = ?
+		  AND NOT EXISTS (
+		        SELECT 1 FROM show_artists o
+		        WHERE o.show_id = sa.show_id
+		          AND (o.set_type = ? OR (o.position, o.artist_id) < (sa.position, sa.artist_id)))
+		  AND NOT EXISTS (
+		        SELECT 1 FROM show_text_acts t WHERE t.show_id = sa.show_id AND t.position = 0)
+	`, contracts.SetTypeHeadliner, artistID, opened, contracts.SetTypeDefault, contracts.SetTypeHeadliner).Error; err != nil {
+		return fmt.Errorf("failed to bill the merged artist as headliner: %w", err)
+	}
+	return nil
 }
 
-// dropTextActsWhere takes a condition the calling code writes as a literal.
-func dropTextActsWhere(tx *gorm.DB, condition string, id uint) (int64, error) {
-	res := tx.Exec(`
+// deleteTextActsWhere removes the text-only names that match an artist on the same
+// bill and returns them. It takes a condition the calling code writes as a literal.
+func deleteTextActsWhere(tx *gorm.DB, condition string, id uint) ([]catalogm.ShowTextAct, error) {
+	var dropped []catalogm.ShowTextAct
+	if err := tx.Raw(`
 		DELETE FROM show_text_acts t
 		USING show_artists sa
 		JOIN artists a ON a.id = sa.artist_id
 		WHERE sa.show_id = t.show_id AND `+condition+`
 		  AND LOWER(a.name) = LOWER(t.act_name)
-	`, id)
-	if res.Error != nil {
-		return 0, fmt.Errorf("failed to drop text acts billed as artists: %w", res.Error)
+		RETURNING t.show_id, t.position
+	`, id).Scan(&dropped).Error; err != nil {
+		return nil, fmt.Errorf("failed to drop text acts billed as artists: %w", err)
 	}
-	return res.RowsAffected, nil
+	return dropped, nil
 }
 
 // loadShowTextActResponses reads one show's text acts for a response that lists
@@ -393,12 +427,12 @@ func foldShowTitle(title string) string {
 
 // WriteShowTextActsTx puts the text-only names on the bill of a show just
 // inserted outside ShowService, under the same rules a create applies.
-func WriteShowTextActsTx(tx *gorm.DB, showID uint, acts []contracts.CreateShowTextAct, artistCount int) error {
+func WriteShowTextActsTx(tx *gorm.DB, showID uint, acts []contracts.CreateShowTextAct) error {
 	normalized, err := NormalizeShowTextActs(acts)
 	if err != nil {
 		return err
 	}
-	_, err = insertShowTextActs(tx, showID, normalized, artistCount)
+	_, err = insertShowTextActs(tx, showID, normalized)
 	return err
 }
 

@@ -705,11 +705,12 @@ type ExportFrontmatter struct {
 }
 
 // ExportTextActData is a performer in the markdown frontmatter that has no
-// artist. Position is its 0-based place on the whole bill.
+// artist. Position is its stated 0-based place on the whole bill, absent when
+// nobody stated one.
 type ExportTextActData struct {
 	Name     string `yaml:"name"`
 	Kind     string `yaml:"kind,omitempty"`
-	Position int    `yaml:"position"`
+	Position *int   `yaml:"position,omitempty"`
 }
 
 // ──────────────────────────────────────────────

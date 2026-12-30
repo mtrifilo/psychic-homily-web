@@ -373,6 +373,24 @@ func TestNotifyNewShow_Success(t *testing.T) {
 	assert.True(t, hasActions, "pending show should have actions field")
 }
 
+// A burst line keeps the whole bill while it fits, and gives up the end of the
+// artists, not the text-only names, when it does not.
+func TestNotifyNewShow_BurstLineKeepsTheTextOnlyNames(t *testing.T) {
+	svc, payloads, clk := setupDiscordTest(t)
+	fits, overflows := strings.Repeat("a", showSummaryLineMaxRunes/2+20), strings.Repeat("b", showSummaryLineMaxRunes)
+	for i, artist := range []string{fits, overflows} {
+		show := approvedShow(uint(i+1), artist)
+		show.TextActs = []contracts.ShowTextActResponse{{Name: "DJ Example"}}
+		svc.NotifyNewShow(show)
+	}
+	clk.Advance(showBurstQuietWindow)
+	lines := strings.Split(parseWebhookPayload(t, waitForPayload(t, payloads)).Embeds[0].Description, "\n")
+	require.Len(t, lines, 2)
+	const tail = ", DJ Example at Valley Bar, Jul 14, 2026 8:00 PM"
+	assert.Equal(t, fits+tail, lines[0])
+	assert.Equal(t, overflows[:showSummaryLineMaxRunes/2]+"…"+tail, lines[1])
+}
+
 // A show with no artist is told apart by its title, and its text-only names and
 // its kind of night are public text a moderator has to see.
 func TestNotifyNewShow_NoArtist(t *testing.T) {

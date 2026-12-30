@@ -10998,7 +10998,7 @@ export interface components {
             kind?: string;
             name: string;
             /** Format: int64 */
-            position: number;
+            position?: number;
         };
         ExportedVenue: {
             address?: string;
@@ -16285,7 +16285,7 @@ export interface components {
             name: string;
             /**
              * Format: int64
-             * @description 0-based place on the whole bill, artists included. Omit to bill the performer after everyone else. A place past the end of the bill, or one an earlier text act holds, moves to the nearest free one.
+             * @description 0-based place on the whole bill, artists included. Omit to bill the performer after everyone else. A place past the end of the bill, or one an earlier text act holds, reads as the nearest free one, and counts again when the bill grows.
              */
             position?: number;
         };

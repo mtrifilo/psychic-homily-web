@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -1108,7 +1109,8 @@ func (suite *DataSyncServiceIntegrationTestSuite) TestImportShow_NoArtistRoundTr
 	kind := "DJ set"
 	suite.Require().NoError(suite.db.Create(&[]catalogm.ShowTextAct{
 		{ShowID: show.ID, ActName: "DJ Example", ActKind: &kind, Position: 0},
-		{ShowID: show.ID, ActName: "DJ Other", Position: 1},
+		{ShowID: show.ID, ActName: "DJ Other", Position: 3},
+		{ShowID: show.ID, ActName: "DJ Unplaced", Position: catalogm.ShowTextActLast},
 	}).Error)
 	suite.Require().NoError(suite.db.Exec("UPDATE shows SET night_kind = 'dance party', is_party_night = TRUE WHERE id = ?", show.ID).Error)
 
@@ -1129,10 +1131,16 @@ func (suite *DataSyncServiceIntegrationTestSuite) TestImportShow_NoArtistRoundTr
 	suite.Contains(*imported.Slug, "emo-night")
 	var acts []catalogm.ShowTextAct
 	suite.Require().NoError(suite.db.Where("show_id = ?", imported.ID).Order("position").Find(&acts).Error)
-	suite.Require().Len(acts, 2)
+	suite.Require().Len(acts, 3)
 	suite.Equal("DJ Example", acts[0].ActName)
 	suite.Equal(kind, *acts[0].ActKind)
 	suite.Equal("DJ Other", acts[1].ActName)
+	suite.Equal("DJ Unplaced", acts[2].ActName)
+	suite.Equal([]int{0, 3, catalogm.ShowTextActLast}, []int{acts[0].Position, acts[1].Position, acts[2].Position},
+		"the copy has the stated places, not the ones this bill resolves them to")
+	payload, err := json.Marshal(exported.Shows[0].TextActs)
+	suite.Require().NoError(err)
+	suite.JSONEq(`[{"name":"DJ Example","kind":"DJ set","position":0},{"name":"DJ Other","position":3},{"name":"DJ Unplaced"}]`, string(payload))
 
 	again := exported.Shows[0]
 	again.Title = "EMO NIGHT"

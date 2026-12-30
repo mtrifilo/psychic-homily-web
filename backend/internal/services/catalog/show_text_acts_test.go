@@ -364,6 +364,34 @@ func (s *ShowTextActsTestSuite) TestDuplicate_OwnPrivateShowCounts() {
 	s.NoError(err, "a private copy lists nothing, so it does not hold up an admin")
 }
 
+// Nor does it hold up an admin's edit, or its own submitter publishing another.
+func (s *ShowTextActsTestSuite) TestDuplicate_PrivateCopyHoldsUpNothingPublic() {
+	email := "owner@test.com"
+	user := authm.User{Email: &email, IsActive: true, EmailVerified: true}
+	s.Require().NoError(s.db.Create(&user).Error)
+	stored := func(title string, private bool) uint {
+		req := s.party(title)
+		req.SubmittedByUserID, req.IsPrivate = &user.ID, private
+		return s.create(req).ID
+	}
+	stored("Emo Night", true)
+	rename := &contracts.UpdateShowRequest{Title: strPtr("Emo Night")}
+
+	listed := stored("Goth Night", false)
+	_, _, err := s.shows.UpdateShowWithRelations(listed, rename, nil, nil, false)
+	_, repeated := apperrors.AsShowDuplicate(err)
+	s.True(repeated, "the submitter's own edit meets their private copy: %v", err)
+	_, _, err = s.shows.UpdateShowWithRelations(listed, rename, nil, nil, true)
+	s.NoError(err)
+	s.Require().NoError(s.db.Exec("DELETE FROM shows WHERE id = ?", listed).Error)
+
+	second := stored("Synth Night", true)
+	s.Require().NoError(s.db.Exec("UPDATE shows SET title = 'Emo Night' WHERE id = ?", second).Error)
+	published, err := s.shows.PublishShow(second, user.ID, false)
+	s.Require().NoError(err)
+	s.Equal(string(catalogm.ShowStatusApproved), published.Status)
+}
+
 // The first artist is not first on a bill a text-only name opens, so no headliner
 // is read from its place.
 func (s *ShowTextActsTestSuite) TestBillRole_NoHeadlinerUnderATextAct() {
@@ -402,6 +430,46 @@ func (s *ShowTextActsTestSuite) TestTextAct_UnplacedStaysLast() {
 		s.Require().NoError(err)
 		s.Equal([]contracts.ShowTextActResponse{billedText("DJ Example", "", count)}, saved.TextActs)
 		s.Equal(contracts.SetTypeHeadliner, saved.Artists[0].SetType)
+	}
+}
+
+// A stated place past the end of the bill waits for the artists that reach it.
+func (s *ShowTextActsTestSuite) TestTextAct_KeepsItsStatedPlace() {
+	show := s.create(s.party("Mixed Bill", textAct("DJ Example", "", 2)))
+	s.Equal([]contracts.ShowTextActResponse{billedText("DJ Example", "", 0)}, show.TextActs)
+	bill := []contracts.CreateShowArtist{{Name: "Band A"}, {Name: "Band B"}, {Name: "Band C"}}
+	saved, _, err := s.shows.UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{}, nil, bill, true)
+	s.Require().NoError(err)
+	s.Equal([]contracts.ShowTextActResponse{billedText("DJ Example", "", 2)}, saved.TextActs)
+	s.Equal(contracts.SetTypeHeadliner, saved.Artists[0].SetType)
+}
+
+// The role follows the name that stays on the bill, so the names are matched as
+// the artist lookup and the drop match them: any case, spaces counted.
+func (s *ShowTextActsTestSuite) TestBillRole_MatchesTheOpenerAsTheBillDoes() {
+	for title, tc := range map[string]struct {
+		artist string
+		acts   []contracts.CreateShowTextAct
+		role   string
+		left   int
+	}{
+		"another case":        {"BÄND A", []contracts.CreateShowTextAct{textAct("bänd a", "", 0)}, contracts.SetTypeHeadliner, 0},
+		"a spaced name":       {" Band B", []contracts.CreateShowTextAct{textAct("Band B", "", 0)}, contracts.SetTypeDefault, 1},
+		"another opens after": {"Band C", []contracts.CreateShowTextAct{textAct("Band C", "", 0), textAct("DJ C", "", 0)}, contracts.SetTypeDefault, 1},
+	} {
+		req := s.party(title, tc.acts...)
+		req.Artists = []contracts.CreateShowArtist{{Name: tc.artist}}
+		created := s.create(req)
+		s.Equal(tc.role, created.Artists[0].SetType, title)
+		s.Len(created.TextActs, tc.left, title)
+
+		stored := s.party(title+" later", tc.acts...)
+		stored.EventDate = stored.EventDate.AddDate(0, 0, 1)
+		show := s.create(stored)
+		saved, _, err := s.shows.UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{}, nil, req.Artists, true)
+		s.Require().NoError(err)
+		s.Equal(tc.role, saved.Artists[0].SetType, title)
+		s.Len(saved.TextActs, tc.left, title)
 	}
 }
 
@@ -447,6 +515,53 @@ func (s *ShowTextActsTestSuite) TestMergeArtists_TheArtistReplacesItsTextName() 
 	s.Require().NoError(err)
 	s.Equal(canonical.ID, merged.Artists[0].ID)
 	s.Equal([]contracts.ShowTextActResponse{billedText("DJ Example", "", 1)}, merged.TextActs)
+}
+
+// A merge that turns the text-only opener into the first artist leaves the bill
+// as if the artist had been on it: the first act headlines, unless the bill says
+// who does.
+func (s *ShowTextActsTestSuite) TestMergeArtists_TheOpenersArtistHeadlines() {
+	role := func(setType string) *string { return &setType }
+	canonical := catalogm.Artist{Name: "Band Two"}
+	s.Require().NoError(s.db.Create(&canonical).Error)
+	duplicate := catalogm.Artist{Name: "Band 2"}
+	s.Require().NoError(s.db.Create(&duplicate).Error)
+	opener := textAct("band two", "", 0)
+
+	cases := map[string]struct {
+		acts    []contracts.CreateShowTextAct
+		artists []contracts.CreateShowArtist
+		want    string
+	}{
+		"first":                    {[]contracts.CreateShowTextAct{opener}, []contracts.CreateShowArtist{{ID: &duplicate.ID}, {Name: "Band B"}}, contracts.SetTypeHeadliner},
+		"another artist is first":  {[]contracts.CreateShowTextAct{opener}, []contracts.CreateShowArtist{{Name: "Band B"}, {ID: &duplicate.ID}}, contracts.SetTypeDefault},
+		"a headliner is named":     {[]contracts.CreateShowTextAct{opener}, []contracts.CreateShowArtist{{ID: &duplicate.ID}, {Name: "Band B", SetType: role(contracts.SetTypeHeadliner)}}, contracts.SetTypeDefault},
+		"a support role is stated": {[]contracts.CreateShowTextAct{opener}, []contracts.CreateShowArtist{{ID: &duplicate.ID, SetType: role(contracts.SetTypeOpener)}, {Name: "Band B"}}, contracts.SetTypeOpener},
+		"a text act still opens":   {[]contracts.CreateShowTextAct{opener, textAct("DJ Example", "", 0)}, []contracts.CreateShowArtist{{ID: &duplicate.ID}}, contracts.SetTypeDefault},
+		"the text act was not first": {[]contracts.CreateShowTextAct{textAct("band two", "", 1)},
+			[]contracts.CreateShowArtist{{ID: &duplicate.ID, SetType: role(contracts.SetTypeDefault)}}, contracts.SetTypeDefault},
+	}
+	shows, day := map[string]uint{}, 0
+	for name, tc := range cases {
+		req := s.party(name, tc.acts...)
+		req.Artists = tc.artists
+		day++
+		req.EventDate = req.EventDate.AddDate(0, 0, day)
+		shows[name] = s.create(req).ID
+	}
+
+	_, err := NewArtistService(s.db).MergeArtists(canonical.ID, duplicate.ID)
+	s.Require().NoError(err)
+	for name, tc := range cases {
+		merged, err := s.shows.GetShow(shows[name])
+		s.Require().NoError(err)
+		for _, artist := range merged.Artists {
+			if artist.ID == canonical.ID {
+				s.Equal(tc.want, artist.SetType, name)
+				s.Equal(tc.want == contracts.SetTypeHeadliner, *artist.IsHeadliner, name)
+			}
+		}
+	}
 }
 
 func (s *ShowTextActsTestSuite) TestUpdate_TextActsChangeOnlyWhenNamed() {
@@ -824,6 +939,21 @@ func (s *ShowTextActsTestSuite) TestMarkdown_RoundTrip() {
 	s.Equal(show.NightKind, imported.NightKind)
 	s.True(imported.IsPartyNight)
 	s.Empty(imported.Artists)
+}
+
+// A file carries the stated places, not the resolved ones: an act nobody placed is
+// still last after the copy, and a stated place still waits.
+func (s *ShowTextActsTestSuite) TestMarkdown_CarriesTheStatedPlaces() {
+	show := s.create(s.party("Emo Night", contracts.CreateShowTextAct{Name: "Closer"}, textAct("Second", "", 1), textAct("Opener", "", 0)))
+	content, _, err := s.shows.ExportShowToMarkdown(show.ID)
+	s.Require().NoError(err)
+	s.Require().NoError(s.db.Exec("DELETE FROM shows").Error)
+	copied, err := s.shows.ConfirmShowImport(content, true)
+	s.Require().NoError(err)
+	saved, _, err := s.shows.UpdateShowWithRelations(copied.ID, &contracts.UpdateShowRequest{}, nil,
+		[]contracts.CreateShowArtist{{Name: "Band A"}, {Name: "Band B"}}, true)
+	s.Require().NoError(err)
+	s.Equal([]contracts.ShowTextActResponse{billedText("Opener", "", 0), billedText("Second", "", 1), billedText("Closer", "", 4)}, saved.TextActs)
 }
 
 func (s *ShowTextActsTestSuite) TestMergeDuplicateShow_KeepsTheLosersTextNames() {

@@ -631,6 +631,32 @@ func (s *RevisionServiceIntegrationTestSuite) TestRollback_DoesNotListANightTwic
 	}
 }
 
+// The submitter's own private copy of the night lists nothing, so it does not hold
+// up the admin who rolls the public show back.
+func (s *RevisionServiceIntegrationTestSuite) TestRollback_APrivateCopyDoesNotCount() {
+	user := s.createTestUser()
+	venue := catalogm.Venue{Name: "Private Copy Room", City: "Phoenix", State: "AZ"}
+	s.Require().NoError(s.db.Create(&venue).Error)
+	night := func(title string, status catalogm.ShowStatus) uint {
+		show := &catalogm.Show{Title: title, EventDate: time.Now().UTC().AddDate(0, 0, 14), Status: status, SubmittedBy: &user.ID}
+		s.Require().NoError(s.db.Create(show).Error)
+		s.Require().NoError(s.db.Exec("INSERT INTO show_venues (show_id, venue_id) VALUES (?, ?)", show.ID, venue.ID).Error)
+		return show.ID
+	}
+	night("Emo Night", catalogm.ShowStatusPrivate)
+	renamed := night("Goth Night", catalogm.ShowStatusApproved)
+	s.Require().NoError(s.svc.RecordRevision("show", renamed, user.ID, []adminm.FieldChange{
+		{Field: "title", OldValue: "Emo Night", NewValue: "Goth Night"},
+	}, ""))
+	var revision adminm.Revision
+	s.Require().NoError(s.db.Where("entity_type = ? AND entity_id = ?", "show", renamed).First(&revision).Error)
+
+	s.Require().NoError(s.rollbackErr(revision.ID, user.ID))
+	var restored catalogm.Show
+	s.Require().NoError(s.db.First(&restored, renamed).Error)
+	s.Equal("Emo Night", restored.Title)
+}
+
 // TestRollback_NullablePriceBackToNull is the timestamp test's twin for a
 // nullable NUMBER, and the difference between them is the whole point (PSY-1960).
 //

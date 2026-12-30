@@ -212,8 +212,19 @@ type ShowTextAct struct {
 }
 
 // ShowTextActLast is the stored Position of an act billed after everyone else. It
-// is past the end of every bill, so the act stays last when artists are added.
+// is past the end of every bill, so the act stays last when artists are added. A
+// show merge can store more than this, which means the same.
 const ShowTextActLast = 1_000_000
+
+// StatedPosition is the place a source or a person gave the act, nil when nobody
+// did. An export carries it and not the resolved place, which an import would take
+// for a stated one.
+func (a ShowTextAct) StatedPosition() *int {
+	if a.Position >= ShowTextActLast {
+		return nil
+	}
+	return &a.Position
+}
 
 // TableName specifies the table name for ShowTextAct
 func (ShowTextAct) TableName() string {
