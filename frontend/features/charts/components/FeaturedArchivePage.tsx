@@ -221,7 +221,7 @@ export function FeaturedArchivePage() {
   const newest = useFeaturedCollectionHistory(1, 0, { enabled: needsLead })
   const previous = usePreviousFeaturedCollections(LIST_PAGE_SIZE, offset)
 
-  const lead = newest.data?.runs[0]
+  const lead = newest.data?.runs?.[0]
   const ledger = previous.data?.runs ?? []
   const total = previous.data?.total ?? 0
   const pastTheEnd = useLastPageRedirect(page, previous, pageHref)

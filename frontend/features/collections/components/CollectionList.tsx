@@ -189,6 +189,7 @@ export function CollectionList() {
     error: myError,
     isFetching: myFetching,
     isPlaceholderData: myIsPlaceholder,
+    refetch: myRefetch,
   } = useMyCollections({
     search: isYoursTab ? searchTerm || undefined : undefined,
   })
@@ -371,7 +372,7 @@ export function CollectionList() {
                 collections={collections}
                 isLoading={isLoading}
                 error={error}
-                onRetry={() => publicRefetch()}
+                onRetry={() => (isYoursTab ? myRefetch() : publicRefetch())}
                 emptyState={
                   <EmptyState
                     tab={tab.value}

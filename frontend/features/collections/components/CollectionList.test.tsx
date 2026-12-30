@@ -249,6 +249,27 @@ describe('CollectionList', () => {
       expect(screen.getByText('Retry')).toBeInTheDocument()
     })
 
+    it('retries the failed list on the Yours tab', async () => {
+      const refetch = vi.fn()
+      mockAuthContext.mockReturnValue({
+        user: { id: '1' },
+        isAuthenticated: true,
+        isLoading: false,
+        logout: vi.fn(),
+      })
+      mockUseMyCollections.mockReturnValue({
+        data: undefined,
+        isLoading: false,
+        error: new Error('fail'),
+        refetch,
+      })
+      setParam('tab', 'yours')
+      const user = userEvent.setup()
+      render(<CollectionList />)
+      await user.click(screen.getByText('Retry'))
+      expect(refetch).toHaveBeenCalledTimes(1)
+    })
+
     it('calls refetch when retry clicked', async () => {
       const user = userEvent.setup()
       const mockRefetch = vi.fn()
