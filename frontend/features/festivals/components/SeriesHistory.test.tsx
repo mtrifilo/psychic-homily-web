@@ -1,3 +1,4 @@
+import { Activity } from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -110,6 +111,24 @@ describe('SeriesHistory', () => {
       expect(screen.getByRole('link', { name: 'Artist 34' })).toBeInTheDocument()
       expect(screen.getByRole('link', { name: 'Artist 21' })).toHaveFocus()
       expect(screen.queryByRole('button', { name: /Show all/ })).not.toBeInTheDocument()
+    })
+
+    it('leaves focus alone when the reader comes back to the opened list', async () => {
+      mockUseSeries.mockReturnValue({
+        data: makeComparison({ returning_artists: returning(34) }),
+        isLoading: false,
+      })
+      const page = (mode: 'visible' | 'hidden') => (
+        <Activity mode={mode}>
+          <SeriesHistory seriesSlug="form-arcosanti" editions={editions} />
+        </Activity>
+      )
+      const { rerender } = render(page('visible'))
+      await userEvent.click(screen.getByRole('button', { name: 'Show all 34 artists →' }))
+      screen.getByRole('link', { name: 'Artist 3' }).focus()
+      rerender(page('hidden'))
+      rerender(page('visible'))
+      expect(screen.getByRole('link', { name: 'Artist 21' })).not.toHaveFocus()
     })
 
     it('has no control at 20', () => {
