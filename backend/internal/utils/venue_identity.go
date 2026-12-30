@@ -258,7 +258,13 @@ func (a venueRegion) fits(b venueRegion) bool {
 	if a.other != "" && b.other != "" {
 		return a.other == b.other
 	}
-	return !(a.other != "" && a.country == "" && b.country != "") && !(b.other != "" && b.country == "" && a.country != "")
+	return !a.isDistrictBeside(b) && !b.isDistrictBeside(a)
+}
+
+// isDistrictBeside reports a district of no stated country beside a place that
+// states its country.
+func (a venueRegion) isDistrictBeside(b venueRegion) bool {
+	return a.other != "" && a.country == "" && b.country != ""
 }
 
 // stateSpellings are the ways a venue's name may write its state: as the row
