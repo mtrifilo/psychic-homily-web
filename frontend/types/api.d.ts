@@ -10329,7 +10329,7 @@ export interface components {
             price?: number;
             /** @description State where the show takes place */
             state: string;
-            /** @description Performers on the bill that have no artist page */
+            /** @description Performers on the bill that have no artist page. A name that is also one of the artists is not kept. */
             text_acts?: components["schemas"]["ShowTextActInput"][] | null;
             /** @description Ticket purchase URL */
             ticket_url?: string;
@@ -17076,7 +17076,7 @@ export interface components {
             state?: string;
             /** @description Revision summary describing the change */
             summary?: string;
-            /** @description Performers without an artist page, replacing the stored ones. Omitted or null leaves them, so an edit that sends only artists keeps the text-only names. An empty list removes them. */
+            /** @description Performers without an artist page, replacing the stored ones. Omitted or null leaves them, so an edit that sends only artists keeps the text-only names. An empty list removes them. A name that is also one of the artists is not kept. */
             text_acts?: components["schemas"]["ShowTextActInput"][];
             /** @description Ticket purchase URL */
             ticket_url?: string;
@@ -34225,6 +34225,8 @@ export interface operations {
                  * @example all
                  */
                 tag_match?: "all" | "any";
+                /** @description If true, leave out shows with no artist on the bill, such as party nights */
+                with_artist?: boolean;
             };
             header?: never;
             path?: never;

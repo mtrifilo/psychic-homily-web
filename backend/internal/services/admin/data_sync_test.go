@@ -1136,10 +1136,13 @@ func (suite *DataSyncServiceIntegrationTestSuite) TestImportShow_NoArtistRoundTr
 	again := exported.Shows[0]
 	again.Title = "EMO NIGHT"
 	again.EventDate = eventDate.Add(time.Hour).Format(time.RFC3339)
+	noCity := again
+	noCity.Venues = append([]contracts.ExportedVenue(nil), again.Venues...)
+	noCity.Venues[0].City = ""
 	untitled := exported.Shows[0]
 	untitled.Title = ""
-	result, err = suite.service.ImportData(contracts.DataImportRequest{Shows: []contracts.ExportedShow{again, untitled}, DryRun: true})
+	result, err = suite.service.ImportData(contracts.DataImportRequest{Shows: []contracts.ExportedShow{again, noCity, untitled}, DryRun: true})
 	suite.Require().NoError(err)
-	suite.Equal(1, result.Shows.Duplicates, "%v", result.Shows.Messages)
+	suite.Equal(2, result.Shows.Duplicates, "%v", result.Shows.Messages)
 	suite.Equal(1, result.Shows.Errors, "a show with neither an artist nor a title")
 }

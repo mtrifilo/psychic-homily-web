@@ -59,8 +59,8 @@ vi.mock('@/components/filters', () => ({
 }))
 
 import {
+  HOME_SHOW_CITIES_FIRST_SCREEN_KEY,
   HOME_UPCOMING_FIRST_SCREEN_KEY,
-  SHOW_CITIES_FIRST_SCREEN_KEY,
 } from '../api'
 import { HomeShowList } from './HomeShowList'
 
@@ -199,7 +199,7 @@ function renderHomeList({
       listPage(seededRows),
       { updatedAt: 0 }
     )
-    queryClient.setQueryData(SHOW_CITIES_FIRST_SCREEN_KEY, citiesPayload, {
+    queryClient.setQueryData(HOME_SHOW_CITIES_FIRST_SCREEN_KEY, citiesPayload, {
       updatedAt: 0,
     })
   }

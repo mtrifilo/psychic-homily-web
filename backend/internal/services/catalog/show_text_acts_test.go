@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -169,6 +170,25 @@ func (s *ShowTextActsTestSuite) TestCreate_TextNamesRoundTripInOrder() {
 	s.EqualValues(2, s.count("artists"), "a text-only name creates no artist")
 }
 
+func (s *ShowTextActsTestSuite) TestCreate_AnArtistIsNotAlsoATextName() {
+	req := s.party("", textAct("band a", "", 0), textAct("DJ Example", "DJ set", 1))
+	req.Artists = []contracts.CreateShowArtist{{Name: "Band A"}}
+	created := s.create(req)
+	read, err := s.shows.GetShow(created.ID)
+	s.Require().NoError(err)
+
+	want := []contracts.ShowTextActResponse{billedText("DJ Example", "DJ set", 1)}
+	s.Equal(want, created.TextActs)
+	s.Equal(want, read.TextActs)
+}
+
+// A title has no length limit, and the slug column does.
+func (s *ShowTextActsTestSuite) TestCreate_LongTitleFitsTheSlug() {
+	created := s.create(s.party(strings.Repeat("Very Long Party Name ", 20)))
+	s.Contains(created.Slug, "very-long-party-name")
+	s.Less(len(created.Slug), 200)
+}
+
 func (s *ShowTextActsTestSuite) TestCreate_RefusesABadTextAct() {
 	negative := -1
 	for name, act := range map[string]contracts.CreateShowTextAct{
@@ -258,6 +278,9 @@ func (s *ShowTextActsTestSuite) TestUpdate_TextActsChangeOnlyWhenNamed() {
 	s.Equal(stored, resp.TextActs, "a client that sends only artists keeps the text-only names")
 	s.Equal("dance party", *resp.NightKind)
 	s.Len(resp.Artists, 2)
+
+	resp = update(&contracts.UpdateShowRequest{}, []contracts.CreateShowArtist{{Name: "Band B"}, {Name: "dj example"}})
+	s.Empty(resp.TextActs, "a text-only name that is now an artist is billed once")
 
 	resp = update(&contracts.UpdateShowRequest{
 		NightKind: strPtr(""), TextActs: &[]contracts.CreateShowTextAct{textAct("New DJ", "", 0)}}, nil)
@@ -370,6 +393,8 @@ func (s *ShowTextActsTestSuite) hiddenFrom(rooms []uint, bandShow uint) map[stri
 
 	home, _, total, err := s.shows.GetUpcomingShows("", "", 50, false, &contracts.UpcomingShowsFilter{WithArtist: true})
 	add("home list", []any{home, total}, err)
+	cities, err := s.shows.GetShowCities("", &contracts.UpcomingShowsFilter{WithArtist: true}, contracts.ShowCalendarWindow{})
+	add("home city counts", cities, err)
 	return out
 }
 
@@ -546,6 +571,50 @@ func (s *ShowTextActsTestSuite) TestMergeDuplicateShow_KeepsTheLosersTextNames()
 	s.Equal([]contracts.ShowTextActResponse{
 		billedText("DJ Shared", "", 1), billedText("DJ Extra", "DJ set", 3),
 	}, merged.TextActs)
+}
+
+// The loser's artist reaches the winner's bill, which names the same performer
+// as text.
+func (s *ShowTextActsTestSuite) TestMergeDuplicateShow_TheLosersArtistReplacesATextName() {
+	withArtist := func(title, artist string, acts ...contracts.CreateShowTextAct) *contracts.ShowResponse {
+		req := s.party(title, acts...)
+		req.Artists = []contracts.CreateShowArtist{{Name: artist}}
+		return s.create(req)
+	}
+	winner := withArtist("Winner", "Band A", textAct("DJ Example", "DJ set", 1))
+	loser := withArtist("Loser", "DJ EXAMPLE")
+
+	summary := &ShowDedupSummary{}
+	s.Require().NoError(s.db.Transaction(func(tx *gorm.DB) error {
+		return MergeDuplicateShow(tx, winner.ID, loser.ID, summary)
+	}))
+	s.EqualValues(1, summary.TextActsSkipped)
+
+	merged, err := s.shows.GetShow(winner.ID)
+	s.Require().NoError(err)
+	s.Len(merged.Artists, 2)
+	s.Empty(merged.TextActs)
+}
+
+// A winner that loses to another show passes on the names it was given.
+func (s *ShowTextActsTestSuite) TestRescueTextActs_FollowsAChainOfWinners() {
+	first := s.create(s.party("First", textAct("DJ First", "", 0)))
+	second := s.create(s.party("Second", textAct("DJ Second", "", 0)))
+	last := s.create(s.party("Last"))
+
+	s.Require().NoError(s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`CREATE TEMP TABLE venue_merge_dup ON COMMIT DROP AS
+			SELECT l.id AS loser_show, w.id AS winner_show FROM shows l, shows w
+			WHERE (l.id, w.id) IN ((?, ?), (?, ?))`,
+			first.ID, second.ID, second.ID, last.ID).Error; err != nil {
+			return err
+		}
+		return rescueTextActs(tx, &contracts.MergeVenueResult{})
+	}))
+
+	kept, err := s.shows.GetShow(last.ID)
+	s.Require().NoError(err)
+	s.Equal([]contracts.ShowTextActResponse{billedText("DJ First", "", 0), billedText("DJ Second", "", 1)}, kept.TextActs)
 }
 
 func (s *ShowTextActsTestSuite) TestMergeVenues_KeepsTheTextNamesOfADeletedDuplicate() {

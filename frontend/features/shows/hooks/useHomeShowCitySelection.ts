@@ -107,7 +107,7 @@ export function useHomeShowCitySelection({
     return prefs.favorite_cities
   }, [profileData?.user?.preferences])
 
-  const showCitiesQuery = useShowCities()
+  const showCitiesQuery = useShowCities({ withArtist: true })
   const citiesData = showCitiesQuery.data
   const citiesAnswered = showCitiesQuery.isSuccess || showCitiesQuery.isError
 

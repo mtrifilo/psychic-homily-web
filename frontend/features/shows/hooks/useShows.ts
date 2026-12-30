@@ -410,6 +410,8 @@ export const useShowTimeline = (showId: number | undefined) => {
 interface UseShowCitiesOptions extends CityCountScope {
   /** The venue-local window the list is reading, or undefined for all of it. */
   window?: ShowsCalendarWindow
+  /** True counts only shows with an artist, as `useUpcomingShows` lists them. */
+  withArtist?: boolean
 }
 
 /**
@@ -427,17 +429,21 @@ interface UseShowCitiesOptions extends CityCountScope {
  * than from searchParams and the route already knows it.
  */
 export const useShowCities = (options: UseShowCitiesOptions = {}) => {
-  const { tags, tagMatch, window: calendarWindow } = options
+  const { tags, tagMatch, window: calendarWindow, withArtist } = options
 
   const params = new URLSearchParams()
   appendCityCountScope(params, { tags, tagMatch })
   appendShowsCalendarWindow(params, calendarWindow)
+  if (withArtist) params.set('with_artist', 'true')
 
   return useQuery({
     queryKey: cityCountQueryKey(
       showQueryKeys.cities(),
       { tags, tagMatch },
-      showsCalendarWindowKey(calendarWindow)
+      {
+        ...showsCalendarWindowKey(calendarWindow),
+        withArtist: withArtist || undefined,
+      }
     ),
     queryFn: async (): Promise<ShowCitiesResponse> => {
       return apiRequest<ShowCitiesResponse>(

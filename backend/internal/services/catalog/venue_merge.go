@@ -439,17 +439,20 @@ func rescueSupportActs(tx *gorm.DB, canonicalID uint, result *contracts.MergeVen
 // rescueTextActs is rescueSupportActs for the text-only names on a doomed bill,
 // which cascade with the show as its artists do. It runs after it, so a name the
 // surviving show now bills as an artist is not billed twice.
+//
+// The names go to the end of the loser's chain (venueMergeSurvivorsCTE), because
+// a winner that is a loser itself is deleted with whatever it holds.
 func rescueTextActs(tx *gorm.DB, result *contracts.MergeVenueResult) error {
 	var pairs []struct {
-		LoserShow  uint
-		WinnerShow uint
+		LoserShow    uint
+		SurvivorShow uint
 	}
-	if err := tx.Raw("SELECT loser_show, winner_show FROM venue_merge_dup ORDER BY loser_show").
+	if err := tx.Raw(venueMergeSurvivorsCTE + " SELECT loser_show, survivor_show FROM survivor ORDER BY loser_show").
 		Scan(&pairs).Error; err != nil {
 		return fmt.Errorf("failed to read duplicate show map: %w", err)
 	}
 	for _, pair := range pairs {
-		moved, _, err := moveShowTextActs(tx, pair.WinnerShow, pair.LoserShow)
+		moved, _, err := moveShowTextActs(tx, pair.SurvivorShow, pair.LoserShow)
 		if err != nil {
 			return fmt.Errorf("failed to rescue text acts: %w", err)
 		}

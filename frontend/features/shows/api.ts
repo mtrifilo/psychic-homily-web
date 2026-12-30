@@ -286,6 +286,18 @@ export const SHOWS_MONTHS_FIRST_SCREEN_KEY = showQueryKeys.months({
   tagMatch: undefined,
 })
 
+/**
+ * The city facet's pair for the home's city selection. It counts what the home
+ * list shows, which leaves out shows with no artist; `/shows` counts them all.
+ */
+export const HOME_SHOW_CITIES_FIRST_SCREEN_URL = `${showEndpoints.CITIES}?with_artist=true`
+
+export const HOME_SHOW_CITIES_FIRST_SCREEN_KEY = cityCountQueryKey(
+  showQueryKeys.cities(),
+  undefined,
+  { withArtist: true }
+)
+
 /** Rows the anonymous home's upcoming-shows list paints. */
 export const HOME_SHOW_LIMIT = 5
 

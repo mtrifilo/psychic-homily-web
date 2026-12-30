@@ -229,13 +229,16 @@ func TestGetShowCitiesHandler_ThreadsTheTagFilterAndWindow(t *testing.T) {
 	h := NewShowHandler(mock, nil, nil, nil, nil, nil, nil, testhelpers.AllShowsVisible(), nil)
 
 	_, err := h.GetShowCitiesHandler(context.Background(), &GetShowCitiesRequest{
-		Year: 2026, Month: 9, Day: 15, Days: 3, Tags: "post-punk",
+		Year: 2026, Month: 9, Day: 15, Days: 3, Tags: "post-punk", WithArtist: true,
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if gotFilters == nil || !reflect.DeepEqual(gotFilters.TagSlugs, []string{"post-punk"}) {
 		t.Fatalf("tag slugs did not reach the service: %+v", gotFilters)
+	}
+	if !gotFilters.WithArtist {
+		t.Error("with_artist did not reach the service")
 	}
 	want := contracts.ShowCalendarWindow{Year: 2026, Month: 9, Day: 15, Days: 3}
 	if gotWindow != want {

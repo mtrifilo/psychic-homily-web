@@ -1078,7 +1078,8 @@ func (s *ShowService) UpdateShow(showID uint, req *contracts.UpdateShowRequest) 
 // UpdateShowWithRelations updates a show including its artist and venue associations.
 // If venues or artists slices are provided (non-nil), they replace the existing associations.
 // If nil, the existing associations are preserved. req.TextActs works the same way
-// for the text-only names on the bill, so replacing the artists alone leaves them.
+// for the text-only names on the bill, so replacing the artists alone leaves them,
+// except a name that is now one of the artists (dropTextActsBilledAsArtists).
 // A request that changes the title or the artists must leave the show with one or
 // the other (checkShowIdentity).
 // If isAdmin is true, new venues created during update are automatically verified.
@@ -1122,6 +1123,9 @@ func (s *ShowService) UpdateShowWithRelations(
 		}
 	}
 
+	// A new artist can take a text-only name off the bill.
+	touchesTextActs := replaceTextActs || artists != nil
+
 	updates := showUpdatesToMap(req)
 	_, eventDateSent := updates["event_date"]
 
@@ -1133,7 +1137,7 @@ func (s *ShowService) UpdateShowWithRelations(
 			return err
 		}
 
-		before, err := loadShowRelations(tx, showID, venues != nil, artists != nil, replaceTextActs)
+		before, err := loadShowRelations(tx, showID, venues != nil, artists != nil, touchesTextActs)
 		if err != nil {
 			return err
 		}
@@ -1157,9 +1161,13 @@ func (s *ShowService) UpdateShowWithRelations(
 			if err := replaceShowTextActs(tx, showID, textActs, int(artistCount)); err != nil {
 				return err
 			}
+		} else if artists != nil {
+			if _, err := dropTextActsBilledAsArtists(tx, showID); err != nil {
+				return err
+			}
 		}
 
-		after, err := loadShowRelations(tx, showID, venues != nil, artists != nil, replaceTextActs)
+		after, err := loadShowRelations(tx, showID, venues != nil, artists != nil, touchesTextActs)
 		if err != nil {
 			return err
 		}
@@ -1708,10 +1716,11 @@ func (s *ShowService) GetUpcomingShows(timezone string, cursor string, limit int
 // nil in, nil out, so an unfiltered call reaches the applier as an unfiltered
 // read rather than as an empty filter set.
 func showCitiesScope(filters *contracts.UpcomingShowsFilter) *contracts.UpcomingShowsFilter {
-	if filters == nil || len(filters.TagSlugs) == 0 {
+	if filters == nil || len(filters.TagSlugs) == 0 && !filters.WithArtist {
 		return nil
 	}
 	return &contracts.UpcomingShowsFilter{
+		WithArtist:  filters.WithArtist,
 		TagSlugs:    filters.TagSlugs,
 		TagMatchAny: filters.TagMatchAny,
 	}

@@ -96,8 +96,8 @@ import { SignedInHome } from '@/features/home/components/SignedInHome'
 import { HomeVariantSwitch } from '@/features/home/components/HomeVariantSwitch'
 import { HomeShowList } from '@/features/shows/components/HomeShowList'
 import {
+  HOME_SHOW_CITIES_FIRST_SCREEN_KEY,
   HOME_UPCOMING_FIRST_SCREEN_KEY,
-  SHOW_CITIES_FIRST_SCREEN_KEY,
 } from '@/features/shows/api'
 
 function show(id: number, slug: string, headliner: string) {
@@ -226,7 +226,7 @@ const LOADER = 'animate-spin'
 // The literal spelling is pinned in useShowsFirstScreen.test.tsx, beside the
 // hook that registers it.
 const UPCOMING_KEY_HASH = hashKey(HOME_UPCOMING_FIRST_SCREEN_KEY)
-const CITIES_KEY_HASH = hashKey(SHOW_CITIES_FIRST_SCREEN_KEY)
+const CITIES_KEY_HASH = hashKey(HOME_SHOW_CITIES_FIRST_SCREEN_KEY)
 
 describe('HomeContentSlot, anonymous viewer', () => {
   it('renders the page without waiting for the seed', async () => {
@@ -356,7 +356,7 @@ describe('HomeContentSlot, anonymous viewer', () => {
     const url = new URL(String(upcomingFetch.mock.calls[0][0]))
     expect([...url.searchParams.entries()]).toEqual([['limit', '5'], ['with_artist', 'true']])
     expect(citiesFetch).toHaveBeenCalledTimes(1)
-    expect(new URL(String(citiesFetch.mock.calls[0][0])).search).toBe('')
+    expect(new URL(String(citiesFetch.mock.calls[0][0])).search).toBe('?with_artist=true')
   })
 
   it('sends both seed reads with the server-read header', async () => {

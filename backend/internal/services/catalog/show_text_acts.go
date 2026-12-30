@@ -83,8 +83,8 @@ func replaceShowTextActs(tx *gorm.DB, showID uint, acts []contracts.CreateShowTe
 }
 
 // insertShowTextActs puts acts, already normalized, on the bill of a show that
-// has no text-only names yet, beside artistCount artists. It returns the rows in
-// bill order.
+// has no text-only names yet, beside artistCount artists. A name the show bills
+// as an artist is not kept. It returns the stored rows in bill order.
 func insertShowTextActs(tx *gorm.DB, showID uint, acts []contracts.CreateShowTextAct, artistCount int) ([]catalogm.ShowTextAct, error) {
 	if len(acts) == 0 {
 		return nil, nil
@@ -111,7 +111,31 @@ func insertShowTextActs(tx *gorm.DB, showID uint, acts []contracts.CreateShowTex
 	if err := tx.Create(&rows).Error; err != nil {
 		return nil, fmt.Errorf("failed to create show text acts: %w", err)
 	}
-	return rows, nil
+	dropped, err := dropTextActsBilledAsArtists(tx, showID)
+	if err != nil || dropped == 0 {
+		return rows, err
+	}
+	byShow, err := shared.BatchLoadShowTextActs(tx, []uint{showID})
+	return byShow[showID], err
+}
+
+// dropTextActsBilledAsArtists removes the text-only names a show also bills as
+// artists, whatever their case. The artist wins: one performer is on the bill
+// once, and as the entry that links.
+//
+// A create, an update, an import and a show merge run it.
+func dropTextActsBilledAsArtists(tx *gorm.DB, showID uint) (int64, error) {
+	res := tx.Exec(`
+		DELETE FROM show_text_acts t
+		USING show_artists sa
+		JOIN artists a ON a.id = sa.artist_id
+		WHERE t.show_id = @show AND sa.show_id = @show
+		  AND LOWER(a.name) = LOWER(t.act_name)
+	`, sql.Named("show", showID))
+	if res.Error != nil {
+		return 0, fmt.Errorf("failed to drop text acts billed as artists: %w", res.Error)
+	}
+	return res.RowsAffected, nil
 }
 
 // loadShowTextActResponses reads one show's text acts for a response that lists
@@ -134,6 +158,11 @@ func (s *ShowService) textActsForShows(showIDs []uint) map[uint][]catalogm.ShowT
 	return byShow
 }
 
+// maxSlugTitleLength bounds the title in a slug, in characters. shows.slug holds
+// 255 bytes, and the date, the venue's name and a counter share them, while a
+// title has no limit of its own.
+const maxSlugTitleLength = 100
+
 // ShowSlugName is the name a show's slug opens with: its headliner, or its title
 // when no artist is on the bill.
 func ShowSlugName(headliner, title string) string {
@@ -141,7 +170,8 @@ func ShowSlugName(headliner, title string) string {
 		return headliner
 	}
 	if title = strings.TrimSpace(title); title != "" {
-		return title
+		runes := []rune(title)
+		return string(runes[:min(len(runes), maxSlugTitleLength)])
 	}
 	return "unknown"
 }
@@ -196,9 +226,13 @@ func checkDuplicateTitleAtVenues(tx *gorm.DB, showID uint, title string, eventDa
 func FindDuplicateTitle(db *gorm.DB, title string, eventDate time.Time, requested []contracts.CreateShowVenue) (string, uint, error) {
 	var venues []catalogm.Venue
 	for _, target := range venueDedupTargets(requested) {
-		query := db.Where("LOWER(name) = LOWER(?) AND LOWER(city) = LOWER(?)", target.name, target.city)
-		if target.id != nil {
+		query := db.Where("LOWER(name) = LOWER(?)", target.name)
+		switch {
+		case target.id != nil:
 			query = db.Where("id = ?", *target.id)
+		case target.city != "":
+			// An imported venue can lack a city, which would match no venue.
+			query = query.Where("LOWER(city) = LOWER(?)", target.city)
 		}
 		// A venue the create would add has no shows, so finding none is no error.
 		var found []catalogm.Venue
@@ -286,15 +320,21 @@ func WriteShowTextActsTx(tx *gorm.DB, showID uint, acts []contracts.CreateShowTe
 }
 
 // moveShowTextActs moves the text-only names on one show's bill to the end of
-// another's, for a merge that is about to delete the first. A name the winner
-// already bills, as text or as an artist, is left to go with the loser.
+// another's, for a merge that is about to delete the first and has moved its
+// artists. A name the winner already bills, as text or as an artist, is left to
+// go with the loser. A name of the winner's that arrived as one of the loser's
+// artists goes too, and counts as skipped.
 func moveShowTextActs(tx *gorm.DB, winnerID, loserID uint) (moved, skipped int64, err error) {
+	replaced, err := dropTextActsBilledAsArtists(tx, winnerID)
+	if err != nil {
+		return 0, 0, err
+	}
 	var onLoser int64
 	if err := tx.Model(&catalogm.ShowTextAct{}).Where("show_id = ?", loserID).Count(&onLoser).Error; err != nil {
 		return 0, 0, fmt.Errorf("show_text_acts: %w", err)
 	}
 	if onLoser == 0 {
-		return 0, 0, nil
+		return 0, replaced, nil
 	}
 	// The winner's bill holds this many acts, so the offset puts every moved name
 	// after it; PlaceShowTextActs closes any gap on read.
@@ -316,5 +356,5 @@ func moveShowTextActs(tx *gorm.DB, winnerID, loserID uint) (moved, skipped int64
 	if res.Error != nil {
 		return 0, 0, fmt.Errorf("show_text_acts: %w", res.Error)
 	}
-	return res.RowsAffected, onLoser - res.RowsAffected, nil
+	return res.RowsAffected, onLoser - res.RowsAffected + replaced, nil
 }

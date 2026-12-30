@@ -15,6 +15,8 @@ vi.mock('@/lib/api', () => ({
 // isolation, which is exactly why it cannot catch the drift below.
 import {
   HOME_SHOW_LIMIT,
+  HOME_SHOW_CITIES_FIRST_SCREEN_KEY,
+  HOME_SHOW_CITIES_FIRST_SCREEN_URL,
   HOME_UPCOMING_FIRST_SCREEN_KEY,
   HOME_UPCOMING_FIRST_SCREEN_URL,
   SHOW_CITIES_FIRST_SCREEN_KEY,
@@ -409,8 +411,29 @@ describe('home upcoming first-screen prefetch contract', () => {
     expect(cached[0].queryHash).toBe(hashKey(HOME_UPCOMING_FIRST_SCREEN_KEY))
   })
 
+  it('useShowCities, called as the home selection calls it, requests the URL and keys on the key', async () => {
+    mockApiRequest.mockResolvedValueOnce({ cities: [] })
+    const queryClient = createTestQueryClient()
+
+    const { result } = renderHook(() => useShowCities({ withArtist: true }), {
+      wrapper: createWrapperWithClient(queryClient),
+    })
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+    expect(mockApiRequest).toHaveBeenCalledWith(
+      HOME_SHOW_CITIES_FIRST_SCREEN_URL,
+      { method: 'GET' }
+    )
+    const cached = queryClient.getQueryCache().getAll()
+    expect(cached[0].queryHash).toBe(hashKey(HOME_SHOW_CITIES_FIRST_SCREEN_KEY))
+  })
+
   // Literals, so the pair cannot agree with each other while both drift.
   it('pins the URL and the key hash character for character', () => {
+    expect(HOME_SHOW_CITIES_FIRST_SCREEN_URL).toMatch(/\/shows\/cities\?with_artist=true$/)
+    expect(hashKey(HOME_SHOW_CITIES_FIRST_SCREEN_KEY)).toBe(
+      '["shows","cities",{"withArtist":true}]',
+    )
     expect(HOME_UPCOMING_FIRST_SCREEN_URL).toMatch(/\/shows\/upcoming\?limit=5&with_artist=true$/)
     expect(hashKey(HOME_UPCOMING_FIRST_SCREEN_KEY)).toBe(
       '["shows","list",{"limit":5,"withArtist":true}]',
