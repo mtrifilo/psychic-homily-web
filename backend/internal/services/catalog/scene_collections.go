@@ -6,7 +6,6 @@ import (
 
 	apperrors "psychic-homily-backend/internal/errors"
 	authm "psychic-homily-backend/internal/models/auth"
-	catalogm "psychic-homily-backend/internal/models/catalog"
 	communitym "psychic-homily-backend/internal/models/community"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/shared"
@@ -84,19 +83,21 @@ func (s *SceneService) GetSceneCollections(city, state string, limit int) ([]con
 	// Bind args go in SQL TEXT order, not logical order — a swap here returns
 	// wrong rows rather than erroring, since most of these bind strings (see
 	// trackedVenuePredicate's warning). Text order is: artist predicate,
-	// venue predicate, the show status, the three entity-type discriminators
-	// inside the FILTER, the absolute threshold, then the limit.
-	args := make([]any, 0, len(aargs)+len(vargs)+6)
+	// venue predicate, the show rule, the three entity-type discriminators of
+	// local_counts, the item rule, the absolute threshold, then the limit.
+	showVisible, showArgs := shared.VisibleShowPredicateSQL("s", contracts.ShowViewer{})
+	itemVisible, itemArgs := shared.VisibleCollectionItemSQL("ci")
+	args := make([]any, 0, len(aargs)+len(vargs)+len(showArgs)+len(itemArgs)+5)
 	args = append(args, aargs...)
 	args = append(args, vargs...)
+	args = append(args, showArgs...)
 	args = append(args,
-		catalogm.ShowStatusApproved,
 		communitym.CollectionEntityArtist,
 		communitym.CollectionEntityVenue,
 		communitym.CollectionEntityShow,
-		sceneCollectionAbsoluteThreshold,
-		limit,
 	)
+	args = append(args, itemArgs...)
+	args = append(args, sceneCollectionAbsoluteThreshold, limit)
 
 	// Notes on the query below:
 	//
@@ -121,8 +122,13 @@ func (s *SceneService) GetSceneCollections(city, state string, limit int) ([]con
 	//   - collection_items.entity_id has NO foreign key (the table is
 	//     polymorphic), so membership is an IN against the scoped id sets
 	//     rather than a join. A member pointing at a deleted entity simply
-	//     never matches, and still counts toward item_count — the honest
-	//     denominator for "how much of this collection is about here".
+	//     never matches. It still counts toward item_count, the honest
+	//     denominator for "how much of this collection is about here", unless
+	//     it is a show: a missing show is treated as a hidden one.
+	//   - both sides of the ratio count visible items only: scene_shows admits
+	//     public shows, and totals carries the item rule the collection page
+	//     follows. A hidden show therefore neither helps nor hurts a
+	//     collection's place on the rail.
 	//   - the listing rule (shared.PublicListedCollectionSQL: public, with a
 	//     live creator whose profile is public) is asserted in exactly ONE
 	//     place: the outer SELECT, the only clause that emits a row. The CTEs
@@ -146,7 +152,7 @@ func (s *SceneService) GetSceneCollections(city, state string, limit int) ([]con
 	//     for counts would be the N+1 the batch-read convention exists to
 	//     prevent, and contributor_count is derived live (COUNT DISTINCT over
 	//     live accounts) rather than from a counter column, matching
-	//     batchCountContributors. item_count counts every item.
+	//     batchCountContributors. item_count matches batchCountItems.
 	sql := `
 		WITH scene_artists AS (
 			SELECT a.id FROM artists a WHERE ` + ap + `
@@ -159,7 +165,7 @@ func (s *SceneService) GetSceneCollections(city, state string, limit int) ([]con
 			FROM show_venues sv
 			JOIN shows s ON s.id = sv.show_id
 			WHERE sv.venue_id IN (SELECT id FROM scene_venues)
-			  AND s.status = ?
+			  AND ` + showVisible + `
 		),
 		local_counts AS (
 			SELECT ci.collection_id, COUNT(*) AS scene_local_item_count
@@ -177,6 +183,7 @@ func (s *SceneService) GetSceneCollections(city, state string, limit int) ([]con
 			LEFT JOIN users live_adder ON live_adder.id = ci.added_by_user_id
 			     AND ` + authm.LiveAccountSQL("live_adder") + `
 			WHERE ci.collection_id IN (SELECT collection_id FROM local_counts)
+			  AND ` + itemVisible + `
 			GROUP BY ci.collection_id
 		)
 		SELECT c.id,
