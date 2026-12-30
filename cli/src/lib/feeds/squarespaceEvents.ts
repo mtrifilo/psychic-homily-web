@@ -30,7 +30,7 @@
 import { dayInZone } from "../showTimes";
 import { cleanHtmlText, feedId, twelveHourClock, titleBeyondAct } from "./fields";
 import { isObject, mapFeedEvents, objectOrEmpty, parseFeedJSON } from "./json";
-import { dedupeParts, splitBill, textBeforeSubtitle } from "./lineup";
+import { dedupeParts, textBeforeSubtitle, titleActs } from "./lineup";
 import { FeedError, type ContextFeedAdapter, type FeedAct, type FeedEvent, type FeedPage, type FeedPageContext, type Recipe } from "./types";
 
 const KIND = "squarespace-events";
@@ -67,7 +67,7 @@ function toEvent(raw: Record<string, unknown>, zone: string): FeedEvent {
     if (dated) event.title = dated;
     event.acts = excerptActs(excerpt);
   } else {
-    event.acts = billActs(title);
+    event.acts = titleActs(title);
     const eventTitle = titleBeyondAct(title, event.acts[0]?.name);
     if (eventTitle) event.title = eventTitle;
   }
@@ -153,12 +153,6 @@ function excerptActs(excerpt: string): FeedAct[] {
 function capped(text: string): string {
   const chars = [...text];
   return chars.length <= MAX_EXCERPT_TITLE_LENGTH ? text : chars.slice(0, MAX_EXCERPT_TITLE_LENGTH).join("").trimEnd();
-}
-
-function billActs(title: string): FeedAct[] {
-  return splitBill(textBeforeSubtitle(title)).map((part) =>
-    part.role === "special_guest" ? { name: part.name, setType: "special_guest" } : { name: part.name },
-  );
 }
 
 /**
