@@ -337,6 +337,7 @@ type FollowServiceInterface interface {
 	GetBatchFollowerCounts(entityType string, entityIDs []uint) (map[uint]int64, error)
 	GetBatchUserFollowing(userID uint, entityType string, entityIDs []uint) (map[uint]bool, error)
 	GetUserFollowing(userID uint, entityType string, limit, offset int) ([]*FollowingEntityResponse, int64, error)
+	CountUserFollowing(userID uint) (int64, error)
 	// GetFollowingByType returns one page of follows per entity type with each
 	// type's true total. An empty entityType means every type a profile lists.
 	// Types with nothing followed are left out.

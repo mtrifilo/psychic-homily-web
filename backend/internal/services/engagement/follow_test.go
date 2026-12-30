@@ -760,6 +760,15 @@ func (suite *FollowServiceIntegrationTestSuite) TestGetFollowingByType_TrueTotal
 	suite.Equal("Phoenix, AZ", groups[2].Following[0].Name)
 	suite.Equal("phoenix-az", groups[2].Following[0].Slug)
 
+	// The overall count is the flat list's: it has the deleted artist and the
+	// radio show, not the person.
+	count, err := suite.followService.CountUserFollowing(user.ID)
+	suite.Require().NoError(err)
+	_, flatTotal, err := suite.followService.GetUserFollowing(user.ID, "", 1, 0)
+	suite.Require().NoError(err)
+	suite.Equal(int64(17), count)
+	suite.Equal(flatTotal, count)
+
 	// Paging one type reaches every counted row once, in the summary's order.
 	seen := []uint{}
 	for offset := 0; offset < 15; offset += 5 {

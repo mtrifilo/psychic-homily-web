@@ -95,7 +95,6 @@ export {
   usePercentileRankings,
   useUserFollowingSummary,
   useUserFollowingExpanded,
-  PROFILE_FOLLOWING_SUMMARY_NAMES,
   useUserFieldNotes,
   useOwnContributorProfile,
   useOwnContributions,

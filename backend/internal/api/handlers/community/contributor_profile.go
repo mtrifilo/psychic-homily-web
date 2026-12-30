@@ -920,7 +920,7 @@ func (h *ContributorProfileHandler) GetUserFollowingByTypeHandler(ctx context.Co
 
 	resp := &GetUserFollowingByTypeResponse{}
 	resp.Body.Types = []*contracts.FollowingTypeGroup{}
-	_, resp.Body.Total, err = h.followService.GetUserFollowing(targetUser.ID, "", 1, 0)
+	resp.Body.Total, err = h.followService.CountUserFollowing(targetUser.ID)
 	if err != nil {
 		return nil, fail(err)
 	}

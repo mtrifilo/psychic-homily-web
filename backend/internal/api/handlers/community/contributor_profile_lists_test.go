@@ -151,9 +151,7 @@ func TestGetUserFollowingByType_ServiceErrors(t *testing.T) {
 	broken := errors.New("query failed")
 	for name, follow := range map[string]*testhelpers.MockFollowService{
 		"total": {
-			GetUserFollowingFn: func(uint, string, int, int) ([]*contracts.FollowingEntityResponse, int64, error) {
-				return nil, 0, broken
-			},
+			CountUserFollowingFn: func(uint) (int64, error) { return 0, broken },
 		},
 		"groups": {
 			GetFollowingByTypeFn: func(uint, string, int, int) ([]*contracts.FollowingTypeGroup, error) {

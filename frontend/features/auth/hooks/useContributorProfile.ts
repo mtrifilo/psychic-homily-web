@@ -132,7 +132,7 @@ export function usePercentileRankings(username: string) {
 // ============================================================================
 
 /** Names per entity type before "Show all N". */
-export const PROFILE_FOLLOWING_SUMMARY_NAMES = 10
+const PROFILE_FOLLOWING_SUMMARY_NAMES = 10
 
 function fetchFollowingByType(
   username: string,

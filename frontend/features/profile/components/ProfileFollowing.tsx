@@ -12,6 +12,7 @@ import { ProfileEmptyPrompt } from './ProfileEmptyPrompt'
 import { ProfileSectionAction } from './ProfileSectionAction'
 import { useUserFollowingExpanded, useUserFollowingSummary } from '@/features/auth'
 import type { FollowingTypeGroup, ProfileFollowingType } from '@/features/auth'
+import { entityHref } from '@/lib/entity-slug'
 import { nextPageCount, pluralize, uniqueBy } from '@/lib/pagedList'
 import { cn } from '@/lib/utils'
 
@@ -24,21 +25,19 @@ interface ProfileFollowingProps {
 interface FollowingTypeRow {
   type: ProfileFollowingType
   label: string
-  /** The type counted in a sentence. */
-  one: string
-  many: string
-  href: (slug: string) => string
+  /** The plural in a sentence, and the first segment of the type's pages. */
+  plural: string
 }
 
 // Following lists artists/venues/labels/festivals/scenes/tags. Shows use the
 // save action rather than follow, so they do not appear here.
 const TYPE_ROWS: FollowingTypeRow[] = [
-  { type: 'artist', label: 'Artists', one: 'artist', many: 'artists', href: slug => `/artists/${slug}` },
-  { type: 'venue', label: 'Venues', one: 'venue', many: 'venues', href: slug => `/venues/${slug}` },
-  { type: 'label', label: 'Labels', one: 'label', many: 'labels', href: slug => `/labels/${slug}` },
-  { type: 'festival', label: 'Festivals', one: 'festival', many: 'festivals', href: slug => `/festivals/${slug}` },
-  { type: 'scene', label: 'Scenes', one: 'scene', many: 'scenes', href: slug => `/scenes/${slug}` },
-  { type: 'tag', label: 'Tags', one: 'tag', many: 'tags', href: slug => `/tags/${slug}` },
+  { type: 'artist', label: 'Artists', plural: 'artists' },
+  { type: 'venue', label: 'Venues', plural: 'venues' },
+  { type: 'label', label: 'Labels', plural: 'labels' },
+  { type: 'festival', label: 'Festivals', plural: 'festivals' },
+  { type: 'scene', label: 'Scenes', plural: 'scenes' },
+  { type: 'tag', label: 'Tags', plural: 'tags' },
 ]
 
 /**
@@ -70,7 +69,7 @@ function FollowingTypeNames({
   const showingOpened = expanded && openedNames !== null
   const names = showingOpened ? openedNames : (group.following ?? [])
   const total = (showingOpened ? opened.data?.pages.at(-1)?.total : undefined) ?? group.total
-  const totalLabel = pluralize(total, row.one, row.many)
+  const totalLabel = pluralize(total, row.type, row.plural)
   // Pending, not loading: offline, the read waits for the connection.
   const isOpening = expanded && opened.isPending
   // A failed open puts "Show all" back, which retries.
@@ -108,18 +107,21 @@ function FollowingTypeNames({
     <div className="flex flex-wrap items-baseline gap-x-3 text-sm">
       <dt className="w-20 shrink-0 text-xs text-muted-foreground">{row.label}</dt>
       <dd ref={namesRef} className="min-w-0 flex-1 leading-relaxed">
-        {names.map((entity, i) => (
-          <span key={entity.entity_id}>
-            {i > 0 && <span className="text-muted-foreground"> · </span>}
-            {entity.slug ? (
-              <Link href={row.href(entity.slug)} className="hover:text-link hover:underline">
-                {entity.name}
-              </Link>
-            ) : (
-              entity.name
-            )}
-          </span>
-        ))}
+        {names.map((entity, i) => {
+          const href = entityHref(`/${row.plural}`, entity.slug)
+          return (
+            <span key={entity.entity_id}>
+              {i > 0 && <span className="text-muted-foreground"> · </span>}
+              {href ? (
+                <Link href={href} className="hover:text-link hover:underline">
+                  {entity.name}
+                </Link>
+              ) : (
+                entity.name
+              )}
+            </span>
+          )
+        })}
       </dd>
       <dd className="shrink-0 text-xs text-muted-foreground tabular-nums">{formatCount(total)}</dd>
       {(canOpen || hasNextPage) && (
@@ -133,7 +135,7 @@ function FollowingTypeNames({
                 type="button"
                 onClick={open}
                 aria-disabled={isOpening || undefined}
-                aria-label={isOpening ? `Loading ${row.many}` : undefined}
+                aria-label={isOpening ? `Loading ${row.plural}` : undefined}
                 className={cn('sm:mt-0.5 sm:mb-1.5 sm:h-5', PHONE_TAP_TARGET_CLASS, SHOW_ALL_LINK_CLASS)}
               >
                 {isOpening ? (
@@ -145,7 +147,7 @@ function FollowingTypeNames({
               {/* Mounted before it has text: a live region that arrives with
                   its message is not announced everywhere. */}
               <p role="status" className="sr-only">
-                {openFailed ? `Couldn't load more ${row.many}. Try again.` : null}
+                {openFailed ? `Couldn't load more ${row.plural}. Try again.` : null}
               </p>
             </>
           )}
@@ -154,7 +156,7 @@ function FollowingTypeNames({
               <ShowNextPage
                 shown={names.length}
                 totalLabel={totalLabel}
-                noun={row.many}
+                noun={row.plural}
                 nextCount={nextPageCount(opened.data?.pages.length ?? 0, total)}
                 onShowNext={showNext}
                 isFetching={opened.isFetchingNextPage}

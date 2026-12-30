@@ -557,19 +557,25 @@ func (s *FollowService) GetLibraryFollowingCounts(userID uint) (*contracts.Libra
 	return counts, nil
 }
 
-// profileFollowEntityTypes are the types a profile's Following section lists,
-// in its order. Radio shows are followed too, but live on the Radio pages.
-var profileFollowEntityTypes = []string{
-	string(engagementm.BookmarkEntityArtist),
-	string(engagementm.BookmarkEntityVenue),
-	string(engagementm.BookmarkEntityLabel),
-	string(engagementm.BookmarkEntityFestival),
-	string(engagementm.BookmarkEntityScene),
-	string(engagementm.BookmarkEntityTag),
+// CountUserFollowing returns how many entities a user follows, over every type
+// GetUserFollowing lists: the same number as its unfiltered total.
+func (s *FollowService) CountUserFollowing(userID uint) (int64, error) {
+	if s.db == nil {
+		return 0, fmt.Errorf("database not initialized")
+	}
+	var total int64
+	if err := s.db.Model(&engagementm.UserBookmark{}).
+		Where("user_id = ? AND action = ? AND entity_type <> ?",
+			userID, engagementm.BookmarkActionFollow, FollowEntityUser).
+		Count(&total).Error; err != nil {
+		return 0, fmt.Errorf("failed to count user following: %w", err)
+	}
+	return total, nil
 }
 
 // GetFollowingByType returns, per entity type, the total and one page of what
-// a user follows, most recently followed first.
+// a user follows, most recently followed first, in the order a profile lists
+// the types. Radio shows are followed too, but live on the Radio pages.
 //
 // Follow rows outlive a deleted entity, so the totals and the pages both join
 // the entity's own table: a total always equals the rows paging can reach.
@@ -577,56 +583,60 @@ func (s *FollowService) GetFollowingByType(userID uint, entityType string, limit
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
 	}
-	types := profileFollowEntityTypes
-	if entityType != "" {
-		if !libraryFollowEntityTypes[entityType] {
-			return nil, apperrors.ErrFollowInvalidEntityType(entityType)
-		}
-		types = []string{entityType}
+	if entityType != "" && !libraryFollowEntityTypes[entityType] {
+		return nil, apperrors.ErrFollowInvalidEntityType(entityType)
 	}
 
 	counts, err := s.GetLibraryFollowingCounts(userID)
 	if err != nil {
 		return nil, err
 	}
-	totals := map[string]int64{
-		string(engagementm.BookmarkEntityArtist):   counts.Artists,
-		string(engagementm.BookmarkEntityVenue):    counts.Venues,
-		string(engagementm.BookmarkEntityLabel):    counts.Labels,
-		string(engagementm.BookmarkEntityFestival): counts.Festivals,
-		string(engagementm.BookmarkEntityScene):    counts.Scenes,
-		string(engagementm.BookmarkEntityTag):      counts.Tags,
-	}
 
-	groups := make([]*contracts.FollowingTypeGroup, 0, len(types))
-	for _, t := range types {
-		if totals[t] == 0 {
+	groups := []*contracts.FollowingTypeGroup{}
+	for _, t := range []struct {
+		entityType string
+		total      int64
+	}{
+		{string(engagementm.BookmarkEntityArtist), counts.Artists},
+		{string(engagementm.BookmarkEntityVenue), counts.Venues},
+		{string(engagementm.BookmarkEntityLabel), counts.Labels},
+		{string(engagementm.BookmarkEntityFestival), counts.Festivals},
+		{string(engagementm.BookmarkEntityScene), counts.Scenes},
+		{string(engagementm.BookmarkEntityTag), counts.Tags},
+	} {
+		if t.total == 0 || (entityType != "" && entityType != t.entityType) {
 			continue
 		}
-		source, err := libraryFollowingSourceFor(t)
+		source, err := libraryFollowingSourceFor(t.entityType)
 		if err != nil {
 			return nil, err
 		}
 		following := []*contracts.FollowingEntityResponse{}
 		// The id breaks ties between follows made at the same moment, so
 		// offset pages neither repeat nor skip a row.
-		if err := s.db.Table("user_bookmarks AS ub").
+		if err := s.libraryFollowRows(userID, t.entityType, source).
 			Select(fmt.Sprintf("ub.entity_type, ub.entity_id, %s AS name, %s AS slug, ub.created_at AS followed_at",
 				source.nameExpression, source.slugExpression)).
-			Joins(fmt.Sprintf("JOIN %s AS %s ON %s.id = ub.entity_id", source.table, source.alias, source.alias)).
-			Where("ub.user_id = ? AND ub.action = ? AND ub.entity_type = ?", userID, engagementm.BookmarkActionFollow, t).
 			Order("ub.created_at DESC, ub.id DESC").
 			Limit(limit).Offset(offset).
 			Scan(&following).Error; err != nil {
-			return nil, fmt.Errorf("failed to get %s following: %w", t, err)
+			return nil, fmt.Errorf("failed to get %s following: %w", t.entityType, err)
 		}
 		groups = append(groups, &contracts.FollowingTypeGroup{
-			EntityType: t,
-			Total:      totals[t],
+			EntityType: t.entityType,
+			Total:      t.total,
 			Following:  following,
 		})
 	}
 	return groups, nil
+}
+
+// libraryFollowRows scopes user_bookmarks (as ub) to a user's follows of one
+// type whose entity still exists, joined to that entity.
+func (s *FollowService) libraryFollowRows(userID uint, entityType string, source libraryFollowingSource) *gorm.DB {
+	return s.db.Table("user_bookmarks AS ub").
+		Joins(fmt.Sprintf("JOIN %s AS %s ON %s.id = ub.entity_id", source.table, source.alias, source.alias)).
+		Where("ub.user_id = ? AND ub.action = ? AND ub.entity_type = ?", userID, engagementm.BookmarkActionFollow, entityType)
 }
 
 type libraryFollowingSource struct {
@@ -674,9 +684,7 @@ func (s *FollowService) GetLibraryFollowing(userID uint, entityType string, limi
 		return nil, nil, err
 	}
 
-	base := s.db.Table("user_bookmarks AS ub").
-		Joins(fmt.Sprintf("JOIN %s AS %s ON %s.id = ub.entity_id", source.table, source.alias, source.alias)).
-		Where("ub.user_id = ? AND ub.action = ? AND ub.entity_type = ?", userID, engagementm.BookmarkActionFollow, entityType)
+	base := s.libraryFollowRows(userID, entityType, source)
 	if cursor != nil {
 		boundarySQL := fmt.Sprintf("(LOWER(%s), %s, ub.entity_id) > (?, ?, ?)", source.nameExpression, source.nameExpression)
 		base = base.Where(boundarySQL, cursor.SortName, cursor.Name, cursor.EntityID)
