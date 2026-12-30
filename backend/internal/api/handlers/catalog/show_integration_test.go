@@ -1281,6 +1281,44 @@ func (s *ShowHandlerIntegrationSuite) TestSearchShows_SupportArtistMatch() {
 	s.Equal("Headliner Tour", resp.Body.Shows[0].Title)
 }
 
+// One matching show per status: only the approved one comes back, whether the
+// title, the headliner or a support act matched, and whoever asks.
+func (s *ShowHandlerIntegrationSuite) TestSearchShows_ApprovedOnly() {
+	eventDate := time.Now().UTC().AddDate(0, 0, 7)
+	shows := map[catalogm.ShowStatus]*catalogm.Show{}
+	for _, status := range []catalogm.ShowStatus{
+		catalogm.ShowStatusApproved,
+		catalogm.ShowStatusPending,
+		catalogm.ShowStatusRejected,
+		catalogm.ShowStatusPrivate,
+	} {
+		name := string(status)
+		show := s.createShowForSearch(
+			"Tidepool "+name, "Lanternfish "+name, []string{"Driftwood " + name}, "Venue "+name, eventDate,
+		)
+		s.Require().NoError(s.deps.DB.Model(show).Update("status", status).Error)
+		shows[status] = show
+	}
+
+	var submitter authm.User
+	s.Require().NoError(s.deps.DB.First(&submitter, *shows[catalogm.ShowStatusPrivate].SubmittedBy).Error)
+	callers := map[string]context.Context{
+		"anonymous":                     s.deps.Ctx,
+		"admin":                         testhelpers.CtxWithUser(testhelpers.CreateAdminUser(s.deps.DB)),
+		"submitter of the private show": testhelpers.CtxWithUser(&submitter),
+	}
+
+	for caller, ctx := range callers {
+		for _, term := range []string{"Tidepool", "Lanternfish", "Driftwood"} {
+			resp, err := s.handler.SearchShowsHandler(ctx, &SearchShowsRequest{Query: term})
+			s.Require().NoError(err)
+			s.Equal(1, resp.Body.Count, "%s searching %q", caller, term)
+			s.Require().Len(resp.Body.Shows, 1, "%s searching %q", caller, term)
+			s.Equal(shows[catalogm.ShowStatusApproved].ID, resp.Body.Shows[0].ID)
+		}
+	}
+}
+
 func (s *ShowHandlerIntegrationSuite) TestSearchShows_NoMatch() {
 	now := time.Now().UTC()
 	s.createShowForSearch("Some Show", "Some Band", nil, "Some Venue", now.AddDate(0, 0, 7))

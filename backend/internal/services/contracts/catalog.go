@@ -2859,7 +2859,7 @@ type ShowServiceInterface interface {
 	// half-stated window is an error, matching GetUpcomingShowsPage.
 	GetShowCities(timezone string, filters *UpcomingShowsFilter, window ShowCalendarWindow) ([]ShowCityResponse, error)
 	DeleteShow(showID uint) error
-	// SearchShows returns up to 20 shows matching the query in show title or
+	// SearchShows returns up to 20 approved shows matching the query in show title or
 	// any bill artist name (case-insensitive), ordered by event_date DESC.
 	// Empty query returns an empty slice. PSY-520.
 	SearchShows(query string) ([]*ShowSearchResult, error)
