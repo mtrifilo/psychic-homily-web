@@ -549,9 +549,9 @@ func (s *NotificationFilterService) deliverArtistAlert(
 // It counts only the email-lane rows of the two-lane alert types, and that
 // narrowness is the point rather than an oversight.
 //
-// The obvious alternative — reusing the whole-channel count the filter and
-// scene senders do — looked like sharing one budget and is not, because that
-// count is over ROWS, not over emails. Both of those writers stamp
+// The obvious alternative, reusing the filter and scene senders' count
+// (withinDailyShowEmailCap), looks like sharing one budget and is not, because
+// that count is over ROWS and only estimates emails. Both of those writers stamp
 // channel='email' unconditionally, including on rows that are a user's only
 // IN-APP record and for which no mail was ever sent. A user following a busy
 // scene with in-app-only delivery therefore accumulates a full day's "email"

@@ -598,17 +598,15 @@ describe('AlertSettings', () => {
     ).toHaveAttribute('href', '/library?tab=scenes')
   })
 
-  // The custom-alerts row breaks BOTH halves of the footnote, and only the
-  // unsubscribe half used to be excepted. `QuickCreateFilter` inserts
-  // `NotifyEmail: true` and the builder pre-checks the same switch, so that
-  // email starts flowing without a box in this table ever being switched on:
-  // scoping the sentence to the table left its own counterexample inside it.
-  it('excepts the custom alert from every clause it breaks, not just one', () => {
+  // The custom-alerts row has no box in the table, and its email's unsubscribe
+  // link leads to no page, so the text names the switch that works and makes no
+  // unsubscribe promise for it.
+  it('says a custom alert has its own email switch, which starts off', () => {
     renderWithProviders(<AlertSettings />)
 
     expect(
       screen.getByText(
-        /carries an unsubscribe link that flips the matching box above\. A custom alert is the exception throughout: it starts emailing as soon as you build it, its email is switched off on the alert itself, and unsubscribing from one of those emails pauses that whole alert rather than flipping a box here/i
+        /carries an unsubscribe link that flips the matching box above\. A custom alert has its own email switch, which also starts off\. To stop its emails, turn that switch off on the alert itself\./i
       )
     ).toBeInTheDocument()
   })

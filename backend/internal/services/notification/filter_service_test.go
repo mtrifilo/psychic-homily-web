@@ -125,6 +125,29 @@ func TestFilterUnsubscribeSignature(t *testing.T) {
 	assert.False(t, VerifyFilterUnsubscribeSignature(99, sig, secret))
 }
 
+func TestPickDeliveryMatch(t *testing.T) {
+	const managed, user = notificationm.FilterSourceManaged, notificationm.FilterSourceUser
+	for name, tc := range map[string]struct {
+		matches []filterMatch
+		want    uint
+	}{
+		"managed with email beats an earlier custom one with email": {
+			[]filterMatch{{FilterID: 1, Source: user, NotifyEmail: true}, {FilterID: 2, Source: managed, NotifyEmail: true}}, 2},
+		"custom with email beats an earlier managed one without": {
+			[]filterMatch{{FilterID: 1, Source: managed}, {FilterID: 2, Source: user, NotifyEmail: true}}, 2},
+		"managed wins when none has email": {
+			[]filterMatch{{FilterID: 1, Source: user}, {FilterID: 2, Source: managed}}, 2},
+		"first of the custom ones otherwise": {
+			[]filterMatch{{FilterID: 1, Source: user}, {FilterID: 2, Source: user}}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := pickDeliveryMatch(tc.matches).FilterID; got != tc.want {
+				t.Errorf("picked filter %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestGenerateFilterUnsubscribeURL(t *testing.T) {
 	url := GenerateFilterUnsubscribeURL("https://example.com", 42, "secret")
 	assert.Contains(t, url, "https://example.com/unsubscribe/filter/42")
@@ -280,6 +303,31 @@ func (s *NotificationFilterSuite) createTestVenue(name string) uint {
 	return venue.ID
 }
 
+func (s *NotificationFilterSuite) createTestLabel(name string) uint {
+	slug := name
+	label := catalogm.Label{Name: name, Slug: &slug}
+	s.Require().NoError(s.db.Create(&label).Error)
+	return label.ID
+}
+
+// createEmailFilter creates a custom alert for one artist with email on.
+func (s *NotificationFilterSuite) createEmailFilter(userID uint, name string, artistID uint) uint {
+	filter, err := s.svc.CreateFilter(userID, contracts.CreateFilterInput{
+		Name:        name,
+		ArtistIDs:   []int64{int64(artistID)},
+		NotifyEmail: true,
+		NotifyInApp: true,
+	})
+	s.Require().NoError(err)
+	return filter.ID
+}
+
+func (s *NotificationFilterSuite) createTestTag(name string) uint {
+	tag := catalogm.Tag{Name: name, Slug: name}
+	s.Require().NoError(s.db.Create(&tag).Error)
+	return tag.ID
+}
+
 // createTestShow creates a show for testing.
 func (s *NotificationFilterSuite) createTestShow(title string, artistIDs []uint, venueIDs []uint) uint {
 	city := "Phoenix"
@@ -368,6 +416,26 @@ func (s *NotificationFilterSuite) TestCreateFilter() {
 	s.Assert().True(filter.NotifyEmail)
 	s.Assert().True(filter.NotifyInApp)
 	s.Assert().False(filter.NotifyPush)
+}
+
+// Reads the row back: Create can rewrite a false boolean on its way in.
+func (s *NotificationFilterSuite) TestCreateFilter_StoresEmailSwitchAsGiven() {
+	userID := s.createTestUser()
+
+	for _, notifyEmail := range []bool{false, true} {
+		created, err := s.svc.CreateFilter(userID, contracts.CreateFilterInput{
+			Name:        fmt.Sprintf("email %t", notifyEmail),
+			ArtistIDs:   []int64{1},
+			NotifyEmail: notifyEmail,
+			NotifyInApp: true,
+		})
+		s.Require().NoError(err)
+
+		stored, err := s.svc.GetFilter(userID, created.ID)
+		s.Require().NoError(err)
+		s.Assert().Equal(notifyEmail, stored.NotifyEmail)
+		s.Assert().True(stored.NotifyInApp)
+	}
 }
 
 func (s *NotificationFilterSuite) TestCreateFilter_NoCriteria() {
@@ -576,6 +644,26 @@ func (s *NotificationFilterSuite) TestQuickCreateFilter_Venue() {
 	s.Assert().Equal(notificationm.FilterSourceManaged, filter.Source)
 }
 
+func (s *NotificationFilterSuite) TestQuickCreateFilter_StartsWithEmailOffAndInAppOn() {
+	userID := s.createTestUser()
+	entities := map[string]uint{
+		"artist": s.createTestArtist("Quiet Band"),
+		"venue":  s.createTestVenue("quiet-room"),
+		"label":  s.createTestLabel("Quiet Records"),
+		"tag":    s.createTestTag("quiet"),
+	}
+
+	for entityType, entityID := range entities {
+		created, err := s.svc.QuickCreateFilter(userID, entityType, entityID)
+		s.Require().NoError(err, entityType)
+
+		stored, err := s.svc.GetFilter(userID, created.ID)
+		s.Require().NoError(err, entityType)
+		s.Assert().False(stored.NotifyEmail, entityType)
+		s.Assert().True(stored.NotifyInApp, entityType)
+	}
+}
+
 func (s *NotificationFilterSuite) TestQuickCreateFilter_Idempotent() {
 	userID := s.createTestUser()
 	artistID := s.createTestArtist("Idempotent Band")
@@ -696,6 +784,107 @@ func (s *NotificationFilterSuite) TestMatchAndNotify_ArtistMatch() {
 		Where("user_id = ? AND entity_type = ? AND entity_id = ?", userID, "show", showID).
 		Count(&count)
 	s.Assert().Equal(int64(1), count)
+}
+
+// A quick alert still writes the inbox row, and sends no email until its
+// switch is on.
+func (s *NotificationFilterSuite) TestMatchAndNotify_QuickAlertReachesInboxWithoutEmail() {
+	email := s.withCapturedEmail()
+	userID := s.createTestUser()
+	artistID := s.createTestArtist("Inbox Band")
+	venueID := s.createTestVenue("inbox-room")
+	_, err := s.svc.QuickCreateFilter(userID, "artist", artistID)
+	s.Require().NoError(err)
+
+	showID := s.createTestShow("Inbox show", []uint{artistID}, []uint{venueID})
+	s.announce(showID)
+
+	unread, err := s.svc.GetUnreadCount(inboxViewer(userID))
+	s.Require().NoError(err)
+	s.Assert().Equal(int64(1), unread)
+	s.Assert().Empty(email.sent)
+}
+
+// Both alerts match one show and only one notification goes out, so the quick
+// alert must not swallow the email the custom alert was set to send.
+func (s *NotificationFilterSuite) TestMatchAndNotify_QuickAlertDoesNotSwallowCustomAlertEmail() {
+	email := s.withCapturedEmail()
+	userID := s.createTestUser()
+	artistID := s.createTestArtist("Overlap Band")
+	venueID := s.createTestVenue("overlap-room")
+	_, err := s.svc.QuickCreateFilter(userID, "artist", artistID)
+	s.Require().NoError(err)
+	_, err = s.svc.CreateFilter(userID, contracts.CreateFilterInput{
+		Name:        "Overlap custom",
+		ArtistIDs:   []int64{int64(artistID)},
+		NotifyEmail: true,
+		NotifyInApp: true,
+	})
+	s.Require().NoError(err)
+
+	showID := s.createTestShow("Overlap show", []uint{artistID}, []uint{venueID})
+	s.announce(showID)
+
+	s.Require().Len(email.sent, 1)
+	s.Assert().Contains(email.sent[0].subject, "Overlap custom")
+}
+
+// The daily limit is on emails, so shows that only reached the inbox leave room
+// for the alert whose email is on.
+func (s *NotificationFilterSuite) TestDailyEmailCap_InboxOnlyMatchesDoNotSpendIt() {
+	email := s.withCapturedEmail()
+	userID := s.createTestUser()
+	venueID := s.createTestVenue("cap-room")
+	quiet := s.createTestArtist("Quiet Cap Band")
+	loud := s.createTestArtist("Loud Cap Band")
+	_, err := s.svc.QuickCreateFilter(userID, "artist", quiet)
+	s.Require().NoError(err)
+	s.createEmailFilter(userID, "Loud", loud)
+
+	for i := 0; i < maxFilterEmailsPerDay+1; i++ {
+		s.announce(s.createTestShow(fmt.Sprintf("Quiet %d", i), []uint{quiet}, []uint{venueID}))
+	}
+	s.Require().Empty(email.sent)
+
+	s.announce(s.createTestShow("Loud show", []uint{loud}, []uint{venueID}))
+	s.Require().Len(email.sent, 1)
+
+	// The scene sender shares the limit and must see the same room.
+	s.seedSceneFollow(userID, "")
+	s.announce(s.createTestShow("Scene only", []uint{s.createTestArtist("Neither")}, []uint{venueID}))
+	s.Assert().Len(email.sent, 2)
+}
+
+func (s *NotificationFilterSuite) TestDailyEmailCap_StopsAfterTheLimitAndAfterSwitchingOneOff() {
+	email := s.withCapturedEmail()
+	userID := s.createTestUser()
+	venueID := s.createTestVenue("limit-room")
+	first := s.createTestArtist("First Limit Band")
+	second := s.createTestArtist("Second Limit Band")
+	firstFilter := s.createEmailFilter(userID, "First", first)
+	s.createEmailFilter(userID, "Second", second)
+
+	announceMany := func(name string, artistID uint) {
+		for i := 0; i < maxFilterEmailsPerDay+2; i++ {
+			s.announce(s.createTestShow(fmt.Sprintf("%s %d", name, i), []uint{artistID}, []uint{venueID}))
+		}
+	}
+
+	announceMany("First", first)
+	s.Require().Len(email.sent, maxFilterEmailsPerDay)
+
+	// A sender that shares the limit is stopped too.
+	s.seedSceneFollow(userID, "")
+	s.announce(s.createTestShow("Scene over limit", []uint{s.createTestArtist("Neither")}, []uint{venueID}))
+	s.Require().Len(email.sent, maxFilterEmailsPerDay)
+
+	// Switching the first alert's email off frees at most one more limit's worth.
+	off := false
+	_, err := s.svc.UpdateFilter(userID, firstFilter, contracts.UpdateFilterInput{NotifyEmail: &off})
+	s.Require().NoError(err)
+	announceMany("Second", second)
+	s.Assert().Greater(len(email.sent), maxFilterEmailsPerDay)
+	s.Assert().LessOrEqual(len(email.sent), 2*maxFilterEmailsPerDay)
 }
 
 func (s *NotificationFilterSuite) TestMatchAndNotify_VenueMatch() {

@@ -217,7 +217,7 @@ func (h *NotificationFilterHandler) CreateFilterHandler(ctx context.Context, req
 		TagIDs:        req.Body.TagIDs,
 		ExcludeTagIDs: req.Body.ExcludeTagIDs,
 		PriceMaxCents: req.Body.PriceMaxCents,
-		NotifyEmail:   shared.DerefOr(req.Body.NotifyEmail, true),
+		NotifyEmail:   shared.Deref(req.Body.NotifyEmail),
 		NotifyInApp:   shared.DerefOr(req.Body.NotifyInApp, true),
 		Cities:        shared.Deref(req.Body.Cities),
 	}

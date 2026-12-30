@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -95,6 +95,15 @@ function makeFilter(overrides: Partial<NotificationFilter> = {}): NotificationFi
     updated_at: '2025-01-01T00:00:00Z',
     ...overrides,
   }
+}
+
+// The switches carry no accessible name, so the row's text identifies them.
+function getEmailSwitch(): HTMLElement {
+  const match = screen
+    .getAllByRole('switch')
+    .find(s => s.closest('.flex')?.querySelector('span')?.textContent === 'Email')
+  if (!match) throw new Error('Email switch not found')
+  return match
 }
 
 describe('FilterForm', () => {
@@ -388,7 +397,7 @@ describe('FilterForm', () => {
       expect.objectContaining({
         name: 'Free Shows',
         price_max_cents: 0,
-        notify_email: true,
+        notify_email: false,
         notify_in_app: true,
       }),
       expect.objectContaining({ onSuccess: expect.any(Function) })
@@ -436,19 +445,57 @@ describe('FilterForm', () => {
 
   // ── Notification channels ──
 
-  it('toggles email notification switch', async () => {
+  it('starts with email off and submits email on once switched on', async () => {
+    const user = userEvent.setup()
     renderWithProviders(
       <FilterForm open={true} onOpenChange={mockOnOpenChange} />
     )
 
-    // The email switch should be checked by default
-    const switches = screen.getAllByRole('switch')
-    // Find the Email switch - it's the first one in the "Notify via" section
-    const emailSwitch = switches.find(s => {
-      const label = s.closest('.flex')?.querySelector('span')
-      return label?.textContent === 'Email'
-    })
-    expect(emailSwitch).toBeTruthy()
+    const emailSwitch = getEmailSwitch()
+    expect(emailSwitch).not.toBeChecked()
+
+    await user.click(emailSwitch)
+    await user.type(screen.getByLabelText('Alert name'), 'Free Shows')
+    await user.type(screen.getByLabelText('Max Price'), '0')
+    await user.click(screen.getByRole('button', { name: 'Create alert' }))
+
+    expect(mockCreateMutate).toHaveBeenCalledWith(
+      expect.objectContaining({ notify_email: true }),
+      expect.anything()
+    )
+  })
+
+  it('goes back to email off when reopened for a new alert', async () => {
+    const user = userEvent.setup()
+    function Harness() {
+      const [open, setOpen] = useState(true)
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>Reopen</button>
+          <FilterForm open={open} onOpenChange={setOpen} />
+        </>
+      )
+    }
+    renderWithProviders(<Harness />)
+    await user.click(getEmailSwitch())
+    expect(getEmailSwitch()).toBeChecked()
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await user.click(screen.getByRole('button', { name: 'Reopen' }))
+
+    expect(getEmailSwitch()).not.toBeChecked()
+  })
+
+  it('shows the stored email choice when editing', () => {
+    renderWithProviders(
+      <FilterForm
+        open={true}
+        onOpenChange={mockOnOpenChange}
+        filter={makeFilter({ notify_email: true })}
+      />
+    )
+
+    expect(getEmailSwitch()).toBeChecked()
   })
 
   // MultiSelectSearch's blur delay used to be an untracked `setTimeout`, so it
