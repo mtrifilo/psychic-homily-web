@@ -387,7 +387,9 @@ func (s *CollectionDigestService) queryCandidates(now time.Time) ([]digestCandid
 	// An item whose show the public may not see now is left out, as the
 	// collection's page leaves it out, whatever the show's status was when it was
 	// added. A collection with nothing else new is not mailed and keeps its
-	// cursor.
+	// cursor, so the item goes out once the show is public again. A collection
+	// mailed for another item moves its cursor past this one, which is then not
+	// mailed later: a cursor per collection cannot hold back one item.
 	//
 	// A closed ADDER matches no added_by row, so the item goes out under the
 	// label digestDisplayName gives a missing adder and no closed account is
