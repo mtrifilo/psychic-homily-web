@@ -1,6 +1,6 @@
 import { APIClient, APIError } from "../lib/api";
 import { lookup, lookupFailure } from "../lib/lookup";
-import { findVenue, nameTakenError, possibleVenueNotes, samePlace, sameRoom, type WantedVenue } from "../lib/venueMatch";
+import { findVenue, isSameNameElsewhere, nameTakenError, possibleVenueNotes, samePlace, sameRoom, type WantedVenue } from "../lib/venueMatch";
 import type { EnvironmentConfig } from "../lib/types";
 import { validateShow } from "../lib/schemas";
 import { searchArtistsByName, similarityScore, checkShowDuplicate, compareFields } from "../lib/duplicates";
@@ -162,6 +162,8 @@ interface ResolvedVenue {
   possible?: string[];
   /** For a venue that cannot be created: why. */
   refused?: string;
+  /** For a new venue the API would take for a stored one in a same-named city: that venue. */
+  elsewhere?: string;
   status: "existing" | "new";
 }
 
@@ -364,7 +366,7 @@ export async function resolveVenues(
   const resolved: ResolvedVenue[] = [];
 
   for (const venue of venues) {
-    const { venue: best, sameName, possible, nameTakenBy } = await findVenue(client, venue);
+    const { venue: best, sameName, possible, nameTakenBy, sameNameElsewhere } = await findVenue(client, venue);
 
     if (best) {
       resolved.push({
@@ -398,6 +400,7 @@ export async function resolveVenues(
         address: venue.address,
         ...(possible.length > 0 ? { possible: possibleVenueNotes(possible) } : {}),
         ...(nameTakenBy ? { refused: nameTakenError(nameTakenBy) } : {}),
+        ...(sameNameElsewhere ? { elsewhere: possibleVenueNotes([{ venue: sameNameElsewhere, why: "is in a same-named city" }])[0] } : {}),
         status: "new",
       });
     }
@@ -776,21 +779,31 @@ async function planShow(client: APIClient, show: ShowInput): Promise<ShowPlan> {
  * needs none; its zone is known only once it is created.
  */
 function refuseUncreatableVenues(plans: ShowPlan[], planned: PlannedVenue[]): void {
-  const isPlanned = (venue: ResolvedVenue) =>
-    planned.some((p) => sameRoom(p, venue));
+  const created: WantedVenue[] = [...planned];
+  const refusal = (venue: ResolvedVenue): string | undefined => {
+    if (venue.status !== "new") return undefined;
+    if (venue.refused) return `: ${venue.refused}`;
+    if (planned.some((p) => sameRoom(p, venue))) return undefined;
+    const asItem = "Add it as a venue item, before the show or in the same batch file";
+    const name = quoteLineValue(venue.name);
+    if (!venue.state) {
+      return `.state: "${name}" is not in the catalogue, and a show cannot create a venue with an empty state. ${asItem}, with its country`;
+    }
+    const rival = created.find((c) => isSameNameElsewhere(c, venue));
+    if (venue.elsewhere || rival) {
+      const other = venue.elsewhere ?? `this run creates "${quoteLineValue(rival!.name)}" in ${quoteLineValue(`${rival!.city}, ${rival!.state}`)}`;
+      return `: a show cannot create "${name}", because the API would take it for another venue: ${other}. If it is another room, ${asItem.toLowerCase()}`;
+    }
+    return undefined;
+  };
   for (const plan of plans) {
     if (!plan.valid) continue;
-    const errors = plan.venues.flatMap((venue, index) =>
-      venue.refused
-        ? [`venues[${index}]: ${venue.refused}`]
-        : venue.status === "new" && !venue.state && !isPlanned(venue)
-        ? [
-            `venues[${index}].state: "${quoteLineValue(venue.name)}" is not in the catalogue, and a show cannot create a venue with an empty state. ` +
-              "Add it as a venue item with its country, before the show or in the same batch file",
-          ]
-        : [],
-    );
+    const errors = plan.venues.flatMap((venue, index) => {
+      const why = refusal(venue);
+      return why ? [`venues[${index}]${why}`] : [];
+    });
     if (errors.length === 0) {
+      created.push(...plan.venues.filter((v) => v.status === "new"));
       plan.zonePending = plan.venues[0].status === "new" && !plan.venues[0].state;
       continue;
     }

@@ -45,6 +45,12 @@ export interface VenueMatch<T> {
    * the state, so the wanted venue cannot be created beside it.
    */
   nameTakenBy?: T;
+  /**
+   * Without a match: a stored venue in a same-named city elsewhere whose name is
+   * this one in some spelling. The API's own lookup leaves the state out, so it
+   * would put a show that names the wanted venue there.
+   */
+  sameNameElsewhere?: T;
 }
 
 /** Lower case, no accents, and every run of other characters as one space. */
@@ -98,7 +104,8 @@ const nationAsCountry = ({ country, state }: Reading): Region => (country === UK
 function regionsOf(place: VenuePlace): Region[] {
   const text = regionName(place.state);
   const country = regionName(place.country);
-  const countries = (COUNTRY_READINGS.get(country) ?? STATE_READINGS.get(country) ?? []).map((r) => r.country);
+  // A country that is not recognised is still a different one from any other.
+  const countries = (COUNTRY_READINGS.get(country) ?? STATE_READINGS.get(country) ?? (country ? [{ country }] : [])).map((r) => r.country);
   const stated: Region[] = [...(STATE_READINGS.get(text) ?? []), ...(COUNTRY_READINGS.get(text) ?? [])].map(nationAsCountry);
   const regions = stated.length > 0 ? stated : [text && text !== regionName(place.city) ? { other: text } : {}];
   if (countries.length === 0) return regions;
@@ -108,12 +115,14 @@ function regionsOf(place: VenuePlace): Region[] {
 
 /**
  * Whether two regions can be one. A state does not fit a place that states
- * none: an empty state means a place that has none.
+ * none: an empty state means a place that has none. Nor does a district fit a
+ * country it does not state, since which country it is in is not known.
  */
 function regionsFit(a: Region, b: Region): boolean {
   if (a.state !== b.state) return false;
-  if (a.country && b.country) return a.country === b.country;
-  return !a.other || !b.other || a.other === b.other;
+  if (a.country && b.country && a.country !== b.country) return false;
+  if (a.other && b.other) return a.other === b.other;
+  return !(a.other && !a.country && b.country) && !(b.other && !b.country && a.country);
 }
 
 function sameRegion(a: VenuePlace, b: VenuePlace): boolean {
@@ -210,6 +219,16 @@ function whyPossible(wanted: WantedVenue, stored: EntitySearchResult): string | 
   return contains(a, b) || similarityScore(a.join(" "), b.join(" ")) >= 0.7 ? "has a similar name in this city" : null;
 }
 
+/** Whether one of two different rooms keeps the other out of the catalogue. */
+export function takesName(a: WantedVenue, b: WantedVenue): boolean {
+  return !sameRoom(a, b) && sameText(a.name, b.name) && sameText(a.city, b.city);
+}
+
+/** Whether the API would take one of two different rooms for the other when a show names it. */
+export function isSameNameElsewhere(a: WantedVenue, b: WantedVenue): boolean {
+  return !sameRoom(a, b) && sameText(a.city, b.city) && nameKey(words(a.name)) === nameKey(words(b.name));
+}
+
 /** Decides among search results. The stated name itself wins over another spelling of it, then the oldest row. */
 export function matchVenue<T extends EntitySearchResult>(wanted: WantedVenue, stored: T[]): VenueMatch<T> {
   const plain = plainName(wanted.name);
@@ -224,8 +243,12 @@ export function matchVenue<T extends EntitySearchResult>(wanted: WantedVenue, st
     const why = whyPossible(wanted, v);
     return why ? [{ venue: v, why }] : [];
   });
-  const nameTakenBy = stored.find((v) => sameText(v.name, wanted.name) && sameText(v.city, wanted.city));
-  return { sameName: false, possible, ...(nameTakenBy ? { nameTakenBy } : {}) };
+  return {
+    sameName: false,
+    possible,
+    nameTakenBy: stored.find((v) => takesName(v, wanted)),
+    sameNameElsewhere: stored.find((v) => isSameNameElsewhere(v, wanted)),
+  };
 }
 
 /** Why a venue whose name is taken cannot be created, for the item's error. */

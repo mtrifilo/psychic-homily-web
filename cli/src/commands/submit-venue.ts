@@ -5,7 +5,7 @@ import { checkDuplicate, type DuplicateCheckResult } from "../lib/duplicates";
 import { TagResolver, formatTagsPreview, formatFuzzyWarning } from "../lib/tags";
 import type { TagInput, ResolvedTag } from "../lib/tags";
 import { printable } from "../lib/radio";
-import { sameRoom } from "../lib/venueMatch";
+import { sameRoom, takesName } from "../lib/venueMatch";
 import * as display from "../lib/display";
 import { lookupFailure } from "../lib/lookup";
 
@@ -188,8 +188,10 @@ export async function submitVenues(
       const dupResult = await checkDuplicate(client, "venue", venue);
       const wanted = venue as unknown as VenueInput;
       const twin = plans.find((p) => p.dupResult.action === "create" && sameRoom(p.venue as unknown as VenueInput, wanted));
+      const rival = plans.find((p) => p.dupResult.action === "create" && takesName(p.venue as unknown as VenueInput, wanted));
       const refusal =
         dupResult.refused ??
+        (rival ? `the catalogue holds one venue per name and city name, whatever the state, and venue ${rival.index + 1} takes this one` : undefined) ??
         (twin && dupResult.action === "create" ? printable(`it is the same room as venue ${twin.index + 1}, "${twin.venue.name}"`) : undefined);
       if (refusal) {
         display.error(`Venue ${index + 1}: ${refusal}`);

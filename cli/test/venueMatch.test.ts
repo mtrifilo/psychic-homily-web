@@ -222,6 +222,26 @@ describe("a name stored in a same-named city elsewhere", () => {
     expect(stderr).toContain('"Crystal Ballroom" is stored in Portland, OR (ID 7)');
     expect(writes).toEqual([]);
   });
+
+  const showAt = (venue: Room) =>
+    ({ event_date: "2027-03-06", city: venue.city, state: venue.state, artists: [{ name: "Act" }], venues: [venue] });
+
+  test("under another spelling, only a venue item can create the room", async () => {
+    const the = { ...maine, name: "The Crystal Ballroom" };
+    expect(await submitShows(new APIClient(ENV), JSON.stringify(showAt(the)), true)).toMatchObject({ created: 0, failed: 1 });
+    expect(stderr).toContain("the API would take it for another venue");
+    expect(writes).toEqual([]);
+    const batch = [{ entity_type: "venue", ...the }, { entity_type: "show", ...showAt(the) }] as Parameters<typeof processBatch>[0];
+    expect(await processBatch(batch, ENV, false)).toMatchObject({ totalCreated: 2, totalErrors: 0 });
+  });
+
+  test("is an error between two new venues of one run too", async () => {
+    catalogue = [];
+    const oregon = { ...maine, state: "OR" };
+    const shows = JSON.stringify([showAt(oregon), { ...showAt(maine), event_date: "2027-03-07" }]);
+    expect(await submitShows(new APIClient(ENV), shows, false)).toMatchObject({ created: 1, failed: 1 });
+    expect(await submitVenues(new APIClient(ENV), [oregon, maine], false)).toMatchObject({ creates: 1, errors: 1 });
+  });
 });
 
 test("two spellings of one new room in a file are not both created", async () => {
