@@ -176,6 +176,19 @@ func (s *NotificationFilterSuite) TestEmailOwed_VenueEmailCancelsTheEmailOfARetr
 	}
 }
 
+func (s *NotificationFilterSuite) TestEmailOwed_OneVenueEmailSettlesTheOther() {
+	capture, userID := s.withCapturedEmail(), s.createTestUser()
+	small, large := s.createTestVenue("Small Room"), s.createTestVenue("Large Room")
+	showID := s.createTestShow("Two rooms", nil, []uint{small, large})
+	s.followVenueWithAlerts(userID, small, alertsEmailOnly)
+	s.followVenueWithAlerts(userID, large, alertsEmailOnly)
+
+	s.announce(showID)
+	s.Require().Equal(2, s.flushNow())
+
+	s.Len(capture.sent, 1)
+}
+
 // A venue email that would list only edited shows is never sent, so it cancels
 // nothing.
 func (s *NotificationFilterSuite) TestEmailOwed_WithheldVenueEmailLeavesTheEmailOfARetry() {

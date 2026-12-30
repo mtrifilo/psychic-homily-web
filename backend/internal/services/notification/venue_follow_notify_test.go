@@ -71,6 +71,13 @@ func TestResolveVenueAlertRecipients(t *testing.T) {
 		}
 		return out
 	}
+	edited := func(ids ...uint) []venueAlertShow {
+		out := venueAlertShows(ids...)
+		for i := range out {
+			out[i].EditedAfterAccrual = true
+		}
+		return out
+	}
 
 	cases := []struct {
 		name        string
@@ -236,6 +243,27 @@ func TestResolveVenueAlertRecipients(t *testing.T) {
 			wantInApp: true,
 			wantEmail: true,
 			wantShows: []uint{10, 12},
+		},
+		{
+			name: "an edited show leaves the email and stays in the bell",
+			followers: []venueFollowerRow{
+				{UserID: alice, Settings: venueSettings(`{"alerts":{"shows":{"email":true}}}`)},
+			},
+			shows:     append(edited(10), venueAlertShows(11, 12)...),
+			wantUsers: []uint{alice},
+			wantInApp: true,
+			wantEmail: true,
+			wantShows: []uint{11, 12},
+		},
+		{
+			name: "only edited shows send no email and keep the bell",
+			followers: []venueFollowerRow{
+				{UserID: alice, Settings: venueSettings(`{"alerts":{"shows":{"email":true}}}`)},
+			},
+			shows:     edited(10, 11),
+			wantUsers: []uint{alice},
+			wantInApp: true,
+			wantShows: []uint{},
 		},
 		{
 			name: "self-exclusion is judged on what each lane still lists",
