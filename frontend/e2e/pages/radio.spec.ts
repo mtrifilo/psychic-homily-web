@@ -513,3 +513,58 @@ test.describe('Radio station tables at phone width', () => {
     })
   }
 })
+
+// A station with more than 12 shows has a search field over its directory. The
+// seed's stations are smaller, so the list is answered here.
+test.describe('Radio station show search', () => {
+  for (const { width, height } of [
+    { width: 1280, height: 800 },
+    { width: 390, height: 844 },
+    { width: 320, height: 568 },
+  ]) {
+    test(`finds a show outside the open rows and returns at ${width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height })
+      await page.route(/\/radio-shows\?/, async route => {
+        const response = await route.fetch()
+        const [seeded] = (await response.json()).shows
+        const shows = Array.from({ length: 100 }, (_, i) => ({
+          ...seeded,
+          id: 1000 + i,
+          name: i === 99 ? 'Overnight Freight' : `Signal ${i + 1}`,
+          slug: `signal-${i + 1}`,
+          host_name: i === 98 ? 'Dee Knight' : null,
+        }))
+        await route.fulfill({ response, json: { shows, count: shows.length } })
+      })
+      await page.goto(`/radio/${KEXP_SLUG}`)
+
+      const shows = page
+        .getByRole('main')
+        .getByRole('region', { name: SHOWS_REGION, exact: true })
+      const field = shows.getByRole('textbox', { name: 'Find a show or host' })
+      const rows = shows.getByRole('link')
+      await expect(rows).toHaveCount(10, { timeout: 10_000 })
+      await shows.getByRole('button', { name: 'Show next 50 →' }).click()
+      await expect(rows).toHaveCount(60)
+
+      await field.fill('NIGHT')
+      await expect(rows).toHaveText(['Signal 99', 'Overnight Freight'])
+      await expect(shows.getByRole('status')).toHaveText('2 shows match “NIGHT”')
+
+      // The message repeats the query, which may be one long word.
+      await field.fill('z'.repeat(120))
+      await expect(rows).toHaveCount(0)
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth
+      )
+      expect(overflow).toBeLessThanOrEqual(0)
+
+      await shows.getByRole('button', { name: 'Clear search' }).last().click()
+      await expect(rows).toHaveCount(60)
+      await expect(field).toBeFocused()
+      await expect(field).toBeInViewport()
+    })
+  }
+})

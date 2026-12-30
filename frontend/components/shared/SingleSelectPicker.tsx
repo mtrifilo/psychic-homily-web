@@ -11,7 +11,7 @@ import {
   type ReactElement,
   type RefObject,
 } from 'react'
-import { Check, ChevronDown, Search, X } from 'lucide-react'
+import { Check, ChevronDown } from 'lucide-react'
 
 import {
   Command,
@@ -42,7 +42,9 @@ import {
   useSoftKeyboardViewport,
 } from '@/lib/hooks/common/useSoftKeyboardViewport'
 import { replayOnHydrate } from '@/lib/hydration/clickReplay'
+import { foldForSearch } from '@/lib/foldForSearch'
 import { cn } from '@/lib/utils'
+import { SearchField } from './SearchField'
 
 /** Lists longer than this get a search field. */
 const SEARCH_THRESHOLD = 12
@@ -104,10 +106,6 @@ type ListProps = Pick<
 
 /** An option, or the "no choice" row, whose value is null. */
 type PickerRow = Omit<PickerOption, 'value'> & { value: string | null }
-
-function foldForSearch(text: string): string {
-  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-}
 
 /**
  * One search for both layouts, so a query finds the same rows in the same order
@@ -292,7 +290,6 @@ function PickerSheetBody({
 }: ListProps) {
   const search = useOptionSearch(options, noChoiceLabel, noun)
   const listRef = useRef<HTMLDivElement | null>(null)
-  const inputRef = useRef<HTMLInputElement | null>(null)
 
   // Scrolls the list itself: `scrollIntoView` would also scroll the page behind
   // a sheet that is still sliding in.
@@ -328,37 +325,12 @@ function PickerSheetBody({
 
       {search.hasSearch && (
         <div className="shrink-0 px-4 pb-2">
-          <div className="flex h-11 items-center gap-2 rounded-md border border-border/50 bg-muted pl-3 focus-within:border-ring">
-            <Search className="size-4 shrink-0 opacity-50" aria-hidden />
-            {/* 16px under a coarse pointer: iOS Safari zooms the page into a
-                focused field whose text is smaller. */}
-            <input
-              ref={inputRef}
-              type="text"
-              enterKeyHint="search"
-              autoComplete="off"
-              autoCorrect="off"
-              spellCheck={false}
-              value={search.query}
-              onChange={e => changeQuery(e.target.value)}
-              placeholder={search.placeholder}
-              aria-label={search.placeholder}
-              className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground pointer-coarse:text-base"
-            />
-            {search.query && (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={() => {
-                  changeQuery('')
-                  inputRef.current?.focus()
-                }}
-                className="flex h-full w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              >
-                <X className="size-3.5" aria-hidden />
-              </button>
-            )}
-          </div>
+          <SearchField
+            value={search.query}
+            onChange={changeQuery}
+            label={search.placeholder}
+            iconClassName="opacity-50"
+          />
         </div>
       )}
 
