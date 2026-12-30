@@ -12,7 +12,7 @@ describe('SceneWindowActions', () => {
       <SceneWindowActions
         slug="chicago-il"
         city="Chicago"
-        state="IL"
+        sceneName="Chicago, IL"
         sharePath="/scenes/chicago-il/2026-W53"
         shareLabel="Share this week"
       />

@@ -168,7 +168,7 @@ export function SceneWeekView({
           <SceneWindowActions
             slug={week.slug}
             city={week.city}
-            state={week.state}
+            sceneName={week.scene_name}
             sharePath={`/scenes/${week.slug}/${week.iso_week}`}
             shareLabel={`Share ${clause}`}
           />

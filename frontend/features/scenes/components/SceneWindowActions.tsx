@@ -20,13 +20,14 @@ const TARGET_CLASS = 'h-11 sm:h-8'
 export function SceneWindowActions({
   slug,
   city,
-  state,
+  sceneName,
   sharePath,
   shareLabel,
 }: {
   slug: string
   city: string
-  state: string
+  /** The scene's full name, "Chicago, IL". */
+  sceneName: string
   /** Site-relative path that Share hands out. */
   sharePath: string
   /** Accessible name for Share, naming the period it shares. */
@@ -37,7 +38,7 @@ export function SceneWindowActions({
       <FollowButton
         entityType="scenes"
         entityId={slug}
-        entityName={`${city}, ${state}`}
+        entityName={sceneName}
         subject={city}
         className={TARGET_CLASS}
       />
