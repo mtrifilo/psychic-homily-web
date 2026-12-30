@@ -1329,7 +1329,7 @@ type UnverifiedVenueResponse struct {
 type CreateArtistRequest struct {
 	// BillAct says the artist is an act on a show bill or festival lineup, which
 	// may be named by a placeholder ("TBA"). Any other create refuses one.
-	BillAct bool `json:"-"`
+	BillAct     bool    `json:"-"`
 	Name        string  `json:"name" validate:"required"`
 	State       *string `json:"state"`
 	City        *string `json:"city"`
@@ -3037,6 +3037,42 @@ type VenueMergeServiceInterface interface {
 	// MergeVenues folds mergeFromID into canonicalID and deletes the former.
 	// actorUserID is recorded in the audit log.
 	MergeVenues(canonicalID, mergeFromID, actorUserID uint) (*MergeVenueResult, error)
+}
+
+// Why two stored venues may be one room.
+const (
+	VenueTwinSameName    = "same_name"
+	VenueTwinSameAddress = "same_address"
+	VenueTwinSimilarName = "similar_name"
+	VenueTwinOtherCity   = "same_name_other_city"
+)
+
+// VenueTwinReasons is the order the report lists its reasons in, surest first.
+var VenueTwinReasons = []string{VenueTwinSameName, VenueTwinSameAddress, VenueTwinSimilarName, VenueTwinOtherCity}
+
+// PossibleTwinVenue is one side of a possible twin pair, with what decides which
+// of the two to keep.
+type PossibleTwinVenue struct {
+	ID                uint   `json:"id"`
+	Name              string `json:"name"`
+	City              string `json:"city"`
+	State             string `json:"state"`
+	Address           string `json:"address"`
+	Verified          bool   `json:"verified"`
+	HasCalendarSource bool   `json:"has_calendar_source" doc:"A calendar source is registered for this venue"`
+	ShowCount         int    `json:"show_count" doc:"Shows stored at this venue, past ones included"`
+}
+
+// PossibleVenueTwins is a pair of stored venues that may be one room.
+type PossibleVenueTwins struct {
+	Reason string            `json:"reason" enum:"same_name,same_address,similar_name,same_name_other_city"`
+	First  PossibleTwinVenue `json:"first" doc:"The older row"`
+	Second PossibleTwinVenue `json:"second"`
+}
+
+// VenueTwinServiceInterface is the read-only report of possible venue twins.
+type VenueTwinServiceInterface interface {
+	PossibleVenueTwins() ([]PossibleVenueTwins, error)
 }
 
 // ──────────────────────────────────────────────

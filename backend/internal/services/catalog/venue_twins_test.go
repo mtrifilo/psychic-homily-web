@@ -1,0 +1,143 @@
+package catalog
+
+import (
+	"errors"
+	"time"
+
+	apperrors "psychic-homily-backend/internal/errors"
+	catalogm "psychic-homily-backend/internal/models/catalog"
+	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/utils"
+)
+
+// storeVenue writes a row as it is, past the check that would refuse a twin.
+func (suite *VenueServiceIntegrationTestSuite) storeVenue(name, city, state, address string) *catalogm.Venue {
+	slug := utils.GenerateArtistSlug(name + " " + city + " " + state + " " + time.Now().Format("150405.000000000"))
+	v := &catalogm.Venue{Name: name, City: city, State: state, Slug: &slug, Address: utils.NilIfBlankPtr(&address)}
+	suite.Require().NoError(suite.db.Create(v).Error)
+	return v
+}
+
+func (suite *VenueServiceIntegrationTestSuite) TestBothCreatePathsRecogniseAStoredRoom() {
+	casbah := suite.storeVenue("Casbah", "San Diego", "CA", "2501 Kettner Blvd")
+	cityInName := suite.storeVenue("House of Blues Dallas", "Dallas", "TX", "2200 N Lamar St")
+	saint := suite.storeVenue("Myth Live", "St. Paul", "MN", "")
+	for _, tc := range []struct {
+		name, city, state string
+		want              *catalogm.Venue
+	}{
+		{"The Casbah", "San Diego", "CA", casbah},
+		{"Casbah San Diego", "san diego", "California", casbah},
+		{"House of Blues", "Dallas", "TX", cityInName},
+		{"Myth Live", "Saint Paul", "MN", saint},
+	} {
+		venue, created, err := suite.venueService.FindOrCreateVenue(tc.name, tc.city, tc.state, nil, nil, nil, true)
+		suite.Require().NoError(err, tc.name)
+		suite.False(created, tc.name)
+		suite.Equal(tc.want.ID, venue.ID, tc.name)
+
+		_, err = suite.venueService.CreateVenue(&contracts.CreateVenueRequest{Name: tc.name, City: tc.city, State: tc.state}, true)
+		var venueErr *apperrors.VenueError
+		suite.Require().True(errors.As(err, &venueErr), tc.name)
+		suite.Equal(apperrors.CodeVenueExists, venueErr.Code)
+		suite.Contains(venueErr.Message, "'"+tc.want.Name+"'", "the refusal names the stored venue")
+	}
+	suite.assertVenueCount(3)
+}
+
+func (suite *VenueServiceIntegrationTestSuite) TestBothCreatePathsKeepDifferentRoomsApart() {
+	suite.storeVenue("House of Blues", "Dallas", "TX", "2200 N Lamar St")
+	suite.storeVenue("Rose Music Hall", "Columbia", "MO", "1013 Park Ave")
+	suite.storeVenue("White Oak Music Hall", "Houston", "TX", "2915 N Main St")
+
+	address := "2915 N Main St"
+	for _, tc := range []struct{ name, city, state string }{
+		{"House of Blues", "Chicago", "IL"},
+		{"Richmond Music Hall", "Richmond", "VA"},
+		{"The Lawn", "Houston", "TX"}, // an equal address is not enough
+	} {
+		venue, created, err := suite.venueService.FindOrCreateVenue(tc.name, tc.city, tc.state, &address, nil, nil, true)
+		suite.Require().NoError(err, tc.name)
+		suite.True(created, tc.name)
+		suite.Equal(tc.name, venue.Name)
+	}
+	_, err := suite.venueService.CreateVenue(&contracts.CreateVenueRequest{
+		Name: "White Oak Music Hall Upstairs", City: "Houston", State: "TX", Address: &address,
+	}, true)
+	suite.Require().NoError(err)
+	suite.assertVenueCount(7)
+}
+
+// The unique index has no state, so the second room can be neither created nor
+// taken for the first.
+func (suite *VenueServiceIntegrationTestSuite) TestSameNameInASameNamedCityElsewhereIsRefused() {
+	suite.storeVenue("Crystal Ballroom", "Portland", "OR", "")
+
+	_, _, err := suite.venueService.FindOrCreateVenue("Crystal Ballroom", "Portland", "ME", nil, nil, nil, true)
+
+	var venueErr *apperrors.VenueError
+	suite.Require().True(errors.As(err, &venueErr))
+	suite.Equal("venue with name 'Crystal Ballroom' already exists in Portland, OR", venueErr.Message)
+
+	var showErr *apperrors.ShowError
+	suite.Require().True(errors.As(asShowVenueError(err), &showErr), "a submitted show answers it as a refusal, not a fault")
+	suite.Equal(apperrors.CodeShowValidationFailed, showErr.Code)
+
+	// The room itself, stored under another spelling, is still found.
+	here := suite.storeVenue("The Crystal Ballroom", "Portland", "ME", "")
+	venue, created, err := suite.venueService.FindOrCreateVenue("Crystal Ballroom", "Portland", "ME", nil, nil, nil, true)
+	suite.Require().NoError(err)
+	suite.False(created)
+	suite.Equal(here.ID, venue.ID)
+}
+
+func (suite *VenueServiceIntegrationTestSuite) TestTheStatedNameWinsOverAnotherSpelling() {
+	suite.storeVenue("Rialto Theatre", "Tucson", "AZ", "")
+	respelled := suite.storeVenue("The Rialto Theater Tucson", "Tucson", "AZ", "")
+	stated := suite.storeVenue("Rialto Theatre Tucson", "Tucson", "AZ", "")
+
+	for name, want := range map[string]uint{"rialto theatre tucson": stated.ID, "Rialto Theater, Tucson": respelled.ID} {
+		venue, _, err := suite.venueService.FindOrCreateVenue(name, "Tucson", "AZ", nil, nil, nil, true)
+		suite.Require().NoError(err)
+		suite.Equal(want, venue.ID, name)
+	}
+}
+
+func (suite *VenueServiceIntegrationTestSuite) TestPossibleVenueTwins() {
+	casbah := suite.storeVenue("The Casbah", "San Diego", "CA", "2501 Kettner Blvd")
+	twin := suite.storeVenue("Casbah", "San Diego", "CA", "2501 Kettner Boulevard")
+	oak := suite.storeVenue("White Oak Music Hall", "Houston", "TX", "2915 N Main St")
+	lawn := suite.storeVenue("The Lawn", "Houston", "TX", "2915 N. Main Street")
+	upstairs := suite.storeVenue("White Oak Music Hall Upstairs", "Houston", "TX", "")
+	eye := suite.storeVenue("TV Eye", "Brooklyn", "NY", "")
+	eyeToo := suite.storeVenue("TV Eye", "Ridgewood", "NY", "")
+	suite.storeVenue("House of Blues", "Dallas", "TX", "")
+	suite.storeVenue("House of Blues", "Chicago", "IL", "")
+
+	pairs, err := suite.venueService.PossibleVenueTwins()
+
+	suite.Require().NoError(err)
+	type row struct {
+		reason        string
+		first, second uint
+	}
+	got := make([]row, len(pairs))
+	for i, p := range pairs {
+		got[i] = row{p.Reason, p.First.ID, p.Second.ID}
+	}
+	suite.Equal([]row{
+		{contracts.VenueTwinSameName, casbah.ID, twin.ID},
+		{contracts.VenueTwinSameAddress, oak.ID, lawn.ID},
+		{contracts.VenueTwinSimilarName, oak.ID, upstairs.ID},
+		{contracts.VenueTwinOtherCity, eye.ID, eyeToo.ID},
+	}, got)
+	suite.Equal("2501 Kettner Blvd", pairs[0].First.Address)
+	suite.assertVenueCount(9)
+}
+
+func (suite *VenueServiceIntegrationTestSuite) TestPossibleVenueTwins_EmptyCatalogueIsAnEmptyList() {
+	pairs, err := suite.venueService.PossibleVenueTwins()
+	suite.Require().NoError(err)
+	suite.NotNil(pairs)
+	suite.Empty(pairs)
+}

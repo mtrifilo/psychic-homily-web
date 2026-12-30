@@ -77,6 +77,14 @@ func TestAdminVenueMergeRoutesRequireAdmin(t *testing.T) {
 	}
 }
 
+func TestPossibleVenueTwinsRouteRequiresAdmin(t *testing.T) {
+	w := httptest.NewRecorder()
+	newTestRouter(t).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/admin/venues/possible-twins", nil))
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("GET /admin/venues/possible-twins unauthenticated = %d, want 401; body: %s", w.Code, w.Body.String())
+	}
+}
+
 // TestVenueMergeRejectsNonAdmin is the other half of the gate: a valid,
 // authenticated, NON-admin token must be refused. Without this, a route
 // accidentally registered on rc.Protected would still pass the 401 test above.

@@ -1895,6 +1895,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/venues/possible-twins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get admin venues possible twins */
+        get: operations["get-admin-venues-possible-twins"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/venues/unverified": {
         parameters: {
             query?: never;
@@ -13745,6 +13762,32 @@ export interface components {
             /** Format: int64 */
             upcoming_show_count: number;
         };
+        PossibleTwinVenue: {
+            address: string;
+            city: string;
+            /** @description A calendar source is registered for this venue */
+            has_calendar_source: boolean;
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /**
+             * Format: int64
+             * @description Shows stored at this venue, past ones included
+             */
+            show_count: number;
+            state: string;
+            verified: boolean;
+        };
+        PossibleVenueTwins: {
+            /** @description The older row */
+            first: components["schemas"]["PossibleTwinVenue"];
+            /** @enum {string} */
+            reason: "same_name" | "same_address" | "similar_name" | "same_name_other_city";
+            second: components["schemas"]["PossibleTwinVenue"];
+        };
+        PossibleVenueTwinsResponseBody: {
+            pairs: components["schemas"]["PossibleVenueTwins"][] | null;
+        };
         PrivacySettings: {
             collections: string;
             contributions: string;
@@ -21894,6 +21937,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MergeVenueResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-admin-venues-possible-twins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PossibleVenueTwinsResponseBody"];
                 };
             };
             /** @description Error */

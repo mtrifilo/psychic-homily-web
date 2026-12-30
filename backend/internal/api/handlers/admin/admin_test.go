@@ -27,7 +27,7 @@ func testAdminShowHandler() *AdminShowHandler {
 }
 
 func testAdminVenueHandler() *AdminVenueHandler {
-	return NewAdminVenueHandler(nil, nil, nil)
+	return NewAdminVenueHandler(nil, nil, nil, nil)
 }
 
 func testAdminTokenHandler() *AdminTokenHandler {

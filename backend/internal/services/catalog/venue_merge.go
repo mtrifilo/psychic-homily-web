@@ -87,9 +87,8 @@ type mergeOptions struct {
 
 // VenuePlaceKey is a venue's city and state compared trimmed and
 // case-insensitively, because rows written by hand and by ingest differ in
-// both. Two venues are in the same place when their keys are equal; the
-// same-place merge and FindOrCreateVenue's city-suffixed twin match decide
-// with it.
+// both. The same-place merge refuses two venues whose keys differ. It is
+// stricter than utils.SameVenuePlace, which reads "IL" and "Illinois" as one.
 func VenuePlaceKey(v *catalogm.Venue) string {
 	return strings.ToLower(strings.TrimSpace(v.City)) + "|" + strings.ToLower(strings.TrimSpace(v.State))
 }

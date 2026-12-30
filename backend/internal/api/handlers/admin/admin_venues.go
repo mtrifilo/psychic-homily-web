@@ -17,6 +17,7 @@ import (
 type AdminVenueHandler struct {
 	venueService      contracts.VenueServiceInterface
 	venueMergeService contracts.VenueMergeServiceInterface
+	venueTwinService  contracts.VenueTwinServiceInterface
 	auditLogService   contracts.AuditLogServiceInterface
 }
 
@@ -24,11 +25,13 @@ type AdminVenueHandler struct {
 func NewAdminVenueHandler(
 	venueService contracts.VenueServiceInterface,
 	venueMergeService contracts.VenueMergeServiceInterface,
+	venueTwinService contracts.VenueTwinServiceInterface,
 	auditLogService contracts.AuditLogServiceInterface,
 ) *AdminVenueHandler {
 	return &AdminVenueHandler{
 		venueService:      venueService,
 		venueMergeService: venueMergeService,
+		venueTwinService:  venueTwinService,
 		auditLogService:   auditLogService,
 	}
 }
@@ -55,6 +58,32 @@ type GetUnverifiedVenuesResponse struct {
 		Venues []*contracts.UnverifiedVenueResponse `json:"venues"`
 		Total  int64                                `json:"total"`
 	}
+}
+
+// PossibleVenueTwinsResponse represents the HTTP response for the twin report
+type PossibleVenueTwinsResponse struct {
+	Body struct {
+		Pairs []contracts.PossibleVenueTwins `json:"pairs"`
+	}
+}
+
+// PossibleVenueTwinsHandler handles GET /admin/venues/possible-twins.
+// Lists pairs of stored venues that may be one room. Changes nothing.
+func (h *AdminVenueHandler) PossibleVenueTwinsHandler(ctx context.Context, _ *struct{}) (*PossibleVenueTwinsResponse, error) {
+	pairs, err := h.venueTwinService.PossibleVenueTwins()
+	if err != nil {
+		requestID := logger.GetRequestID(ctx)
+		logger.FromContext(ctx).Error("admin_possible_venue_twins_failed",
+			"error", err.Error(),
+			"request_id", requestID,
+		)
+		return nil, huma.Error500InternalServerError(
+			fmt.Sprintf("Failed to list possible venue twins (request_id: %s)", requestID),
+		)
+	}
+	resp := &PossibleVenueTwinsResponse{}
+	resp.Body.Pairs = pairs
+	return resp, nil
 }
 
 // MergeVenuesBody is the request body shared by the merge and merge-preview

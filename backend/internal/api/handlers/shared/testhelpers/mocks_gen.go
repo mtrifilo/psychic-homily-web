@@ -4955,6 +4955,21 @@ func (m *MockVenueService) GetVenueBillNetwork(venueID uint, window string, year
 }
 
 // ============================================================================
+// Mock: VenueTwinServiceInterface
+// ============================================================================
+
+type MockVenueTwinService struct {
+	PossibleVenueTwinsFn func() ([]contracts.PossibleVenueTwins, error)
+}
+
+func (m *MockVenueTwinService) PossibleVenueTwins() ([]contracts.PossibleVenueTwins, error) {
+	if m.PossibleVenueTwinsFn != nil {
+		return m.PossibleVenueTwinsFn()
+	}
+	return nil, nil
+}
+
+// ============================================================================
 // Mock: WebAuthnServiceInterface
 // ============================================================================
 
@@ -5142,4 +5157,5 @@ var _ contracts.VenueCalendarServiceInterface = (*MockVenueCalendarService)(nil)
 var _ contracts.VenueConfirmServiceInterface = (*MockVenueConfirmService)(nil)
 var _ contracts.VenueMergeServiceInterface = (*MockVenueMergeService)(nil)
 var _ contracts.VenueServiceInterface = (*MockVenueService)(nil)
+var _ contracts.VenueTwinServiceInterface = (*MockVenueTwinService)(nil)
 var _ contracts.WebAuthnServiceInterface = (*MockWebAuthnService)(nil)
