@@ -93,7 +93,12 @@ export function ScenePreviewContent({
           and the scene list's rows carry the same affordance. Scenes are
           slug-addressed (PSY-1339). */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <FollowButton entityType="scenes" entityId={scene.slug} compact />
+        <FollowButton
+          entityType="scenes"
+          entityId={scene.slug}
+          entityName={`${scene.city}, ${scene.state}`}
+          compact
+        />
         <SceneNotifyModeToggle slug={scene.slug} />
       </div>
       {/* Gated on what MusicEmbed will actually produce, not on the row

@@ -39,9 +39,13 @@ export const LABEL_UPCOMING_NEAR_LIMIT = 2
  */
 export const NO_NEAR_CITIES = ''
 
-/** The words of the alert control wherever this page offers it, unset and set. */
+/**
+ * The words of the alert control wherever this page offers it: unset, set, and
+ * the noun a refusal names it by.
+ */
 export const LABEL_ALERT_LABEL = 'Alert me to shows'
 export const LABEL_ALERT_ACTIVE_LABEL = 'Alerts on'
+export const LABEL_ALERT_NOUN = 'alerts'
 
 /**
  * How "Artists based in" prints a city: its name, with the state only when

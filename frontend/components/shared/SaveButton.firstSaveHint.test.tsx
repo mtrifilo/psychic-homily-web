@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient } from '@tanstack/react-query'
 import { createWrapperWithClient } from '@/test/utils'
+import { followPendingAction } from '@/lib/hooks/common/pendingGatedAction'
 import { queryKeys } from '@/lib/queryClient'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { SaveButton } from './SaveButton'
@@ -117,6 +118,9 @@ async function clickSave(user: ReturnType<typeof userEvent.setup>, showId = 1) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // A signed-out press is remembered here, and the next test's mount would
+  // finish it.
+  window.sessionStorage.clear()
   saved.clear()
   savedTotal = 0
   storedDismissal = null
@@ -652,5 +656,39 @@ describe('SaveButton first-save hint', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     )
     expect(creates()).toBe(before)
+  })
+})
+
+describe('a save finished for a viewer coming back from sign-up', () => {
+  async function pressThenComeBack(client: QueryClient) {
+    authStatus = 'anonymous'
+    const { unmount } = renderSave(client)
+    await userEvent.click(screen.getByRole('button', { name: /^Sign in to save/ }))
+    unmount()
+    followPendingAction('/auth', authStatus)
+    authStatus = 'authenticated'
+    renderSave(client)
+  }
+
+  it('opens the first-save hint for a first save, and no second note', async () => {
+    await pressThenComeBack(createClient(null))
+
+    const hint = await screen.findByTestId('first-save-hint')
+    expect(
+      within(hint).getByRole('button', {
+        name: 'Add saved shows to your calendar',
+      })
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId('gated-action-done')).toBeNull()
+    expect(mockToggle).toHaveBeenCalledExactlyOnceWith(1, false)
+  })
+
+  it('says the same without the calendar line for a later save', async () => {
+    savedTotal = 3
+    await pressThenComeBack(createClient(null))
+
+    const note = await screen.findByTestId('gated-action-done')
+    expect(note).toHaveTextContent('Saved. Find it in your Library.')
+    expect(hintElement()).toBeNull()
   })
 })

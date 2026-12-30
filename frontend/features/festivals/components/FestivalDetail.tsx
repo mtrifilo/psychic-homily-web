@@ -297,6 +297,7 @@ export function FestivalDetail({ idOrSlug, renderedAt }: FestivalDetailProps) {
                 <FollowButton
                   entityType="festivals"
                   entityId={festival.id}
+                  entityName={festival.name}
                   variant="bracket"
                 />
                 <AddToCollectionButton

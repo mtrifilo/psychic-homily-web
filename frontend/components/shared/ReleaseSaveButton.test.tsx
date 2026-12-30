@@ -43,6 +43,7 @@ vi.mock('@/features/releases', () => ({
 
 describe('ReleaseSaveButton', () => {
   beforeEach(() => {
+    window.sessionStorage.clear()
     vi.clearAllMocks()
     window.history.replaceState({}, '', '/releases/the-record')
     mockUseAuthContext.mockReturnValue(authState('authenticated'))
