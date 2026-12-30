@@ -189,9 +189,14 @@ func (suite *CollectionServiceIntegrationTestSuite) TestGetCollectionGraph_Ignor
 		suite.Require().NoError(err)
 
 		names := map[uint]string{}
+		upcoming := map[string]int{}
 		for _, n := range graph.Nodes {
 			names[n.ID] = n.Name
+			if n.UpcomingShowCount > 0 {
+				upcoming[n.Name] = n.UpcomingShowCount
+			}
 		}
+		suite.Equal(map[string]int{approvedArtist.Name: 1}, upcoming, name)
 		playedAt := []string{}
 		for _, l := range graph.Links {
 			if l.Type == CollectionEdgePlayedAt {
