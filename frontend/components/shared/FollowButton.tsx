@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, type PointerEvent } from 'react'
 import { UserPlus, UserCheck, UserMinus, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { BracketLink } from './BracketLink'
@@ -33,8 +33,9 @@ interface FollowButtonProps {
   /**
    * What is followed, when the surrounding context does not already say it: the
    * show page's venue module passes "venue" so `[Follow venue]` cannot be read
-   * as following the show. The followed state shows only "Following", and its
-   * accessible name still carries the subject. `compact` ignores it.
+   * as following the show. The followed state shows only "Following" (or
+   * "Unfollow" under the mouse), and its accessible name still carries the
+   * subject. `compact` ignores it.
    */
   subject?: string
   className?: string
@@ -133,8 +134,9 @@ export function FollowButton({
     )
   }
 
-  // Don't show loading spinner for pre-fetched data
-  if (!followData && statusLoading) {
+  // No spinner for pre-fetched data, nor for a signed-out viewer: their click
+  // goes to /auth and needs nothing from the response, which only adds a count.
+  if (!followData && statusLoading && authStatus !== 'anonymous') {
     if (compact) {
       return (
         <Button variant="ghost" size="sm" disabled className="h-7 px-2 gap-1">
@@ -152,6 +154,11 @@ export function FollowButton({
 
   // Determine the display state
   const showUnfollow = isFollowing && isHovering
+  // A tap counts as an enter that nothing ends, so a phone would answer a new
+  // follow with "Unfollow".
+  const handlePointerEnter = (event: PointerEvent) => {
+    if (event.pointerType !== 'touch') setIsHovering(true)
+  }
 
   if (compact) {
     return (
@@ -160,7 +167,7 @@ export function FollowButton({
         variant={isFollowing ? 'secondary' : 'ghost'}
         size="sm"
         onClick={handleClick}
-        onMouseEnter={() => setIsHovering(true)}
+        onPointerEnter={handlePointerEnter}
         onMouseLeave={() => setIsHovering(false)}
         disabled={isDisabled}
         className={cn(
@@ -195,7 +202,7 @@ export function FollowButton({
       }
       size="sm"
       onClick={handleClick}
-      onMouseEnter={() => setIsHovering(true)}
+      onPointerEnter={handlePointerEnter}
       onMouseLeave={() => setIsHovering(false)}
       disabled={isDisabled}
       className={cn('gap-1.5', className)}

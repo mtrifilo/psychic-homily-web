@@ -14,8 +14,8 @@ const TARGET_CLASS = 'h-11 sm:h-8'
  * Follow names the CITY because the heading above it names a window: a bare
  * "Follow" there could be read as following this week.
  *
- * Viewer state is resolved in the browser, so the server HTML these pages
- * cache stays the same for everyone.
+ * The follow status and count are fetched in the browser, so this adds no
+ * server read to the page.
  */
 export function SceneWindowActions({
   slug,

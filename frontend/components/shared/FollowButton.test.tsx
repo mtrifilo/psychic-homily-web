@@ -182,6 +182,22 @@ describe('FollowButton', () => {
     expect(mockFollowMutate).not.toHaveBeenCalled()
   })
 
+  // The click only routes to /auth, so a slow or failing count must not hold it.
+  it('is usable signed out while the follow status is still loading', async () => {
+    const user = userEvent.setup()
+    mockAuthStatus = 'anonymous'
+    mockFollowStatusData = undefined
+
+    render(<FollowButton entityType="artists" entityId={1} />, {
+      wrapper: createWrapper(),
+    })
+
+    const button = screen.getByRole('button', { name: 'Follow' })
+    expect(button).toBeEnabled()
+    await user.click(button)
+    expect(mockPush).toHaveBeenCalledWith(expect.stringMatching(/^\/auth\?/))
+  })
+
   it('uses followData prop over fetched data', () => {
     mockFollowStatusData = { follower_count: 10, is_following: false }
 
@@ -286,6 +302,29 @@ describe('FollowButton', () => {
     // Unhover — back to "Following".
     await user.unhover(screen.getByRole('button'))
     expect(await screen.findByText('Following')).toBeInTheDocument()
+  })
+
+  it('keeps the subject for screen readers only while the mouse is over it', async () => {
+    const user = userEvent.setup()
+    mockFollowStatusData = { follower_count: 0, is_following: true }
+    render(<FollowButton entityType="scenes" entityId="chicago-il" subject="Chicago" />, {
+      wrapper: createWrapper(),
+    })
+
+    await user.hover(screen.getByRole('button'))
+
+    expect(screen.getByRole('button', { name: 'Unfollow Chicago' })).toBeInTheDocument()
+    expect(screen.getByText('Chicago')).toHaveClass('sr-only')
+  })
+
+  it('still says "Following" after a tap, which never leaves the button', async () => {
+    const user = userEvent.setup()
+    mockFollowStatusData = { follower_count: 0, is_following: true }
+    render(<FollowButton entityType="artists" entityId={1} />, { wrapper: createWrapper() })
+
+    await user.pointer({ keys: '[TouchA]', target: screen.getByRole('button') })
+
+    expect(screen.getByText('Following')).toBeInTheDocument()
   })
 })
 

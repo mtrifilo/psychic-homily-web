@@ -3,13 +3,15 @@ export function FollowButton({
   entityType,
   entityId,
   subject,
+  className,
 }: {
   entityType: string
   entityId: number | string
   subject?: string
+  className?: string
 }) {
   return (
-    <button type="button" data-follows={`${entityType}/${entityId}`}>
+    <button type="button" className={className} data-follows={`${entityType}/${entityId}`}>
       Follow{subject ? ` ${subject}` : ''}
     </button>
   )
