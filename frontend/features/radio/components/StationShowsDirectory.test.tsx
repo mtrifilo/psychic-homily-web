@@ -266,6 +266,8 @@ describe('StationShowsDirectory', () => {
       within(region())
         .queryAllByRole('link')
         .map(link => link.textContent)
+    /** What the page shows, which is not the copy the status element announces. */
+    const seen = (text: string) => screen.getByText(text, { ignore: '[role="status"]' })
     const links = () =>
       within(region())
         .getAllByRole('button')
@@ -306,6 +308,7 @@ describe('StationShowsDirectory', () => {
       type(' night ')
       expect(names()).toEqual(['Second Shift', 'Overnight Freight'])
       expect(screen.getByRole('status')).toHaveTextContent('2 shows match “night”')
+      expect(seen('2 shows match “night”')).toBeInTheDocument()
       expect(region()).not.toHaveTextContent('active ·')
       expect(region()).not.toHaveTextContent('inactive')
     })
@@ -317,6 +320,7 @@ describe('StationShowsDirectory', () => {
         expect(names()).toEqual(['Musique Concrète'])
       }
       expect(screen.getByRole('status')).toHaveTextContent('1 show matches “zoe”')
+      expect(seen('1 show matches “zoe”')).toBeInTheDocument()
       expect(screen.getAllByRole('row')[1]).toHaveClass('opacity-60')
     })
 
@@ -327,6 +331,7 @@ describe('StationShowsDirectory', () => {
       expect(screen.getByRole('status')).toHaveTextContent(
         'Showing 50 of 60 shows that match “the”'
       )
+      expect(seen('Showing 50 of 60 shows that match “the”')).toBeInTheDocument()
       // The field's own clear button has no text.
       expect(links()).toEqual(['', '[Show next 10 →]', '[Clear search]'])
 
@@ -347,7 +352,13 @@ describe('StationShowsDirectory', () => {
       expect(screen.getByRole('status')).toHaveTextContent(
         'No shows match “zzyzx”. The search looks at show names and hosts.'
       )
-      expect(field()).toBeInTheDocument()
+      expect(seen('No shows match “zzyzx”.')).toBeInTheDocument()
+      expect(seen('The search looks at show names and hosts.')).toBeInTheDocument()
+
+      expect(links()).toEqual(['', '[Clear search]'])
+      fireEvent.click(screen.getAllByRole('button', { name: 'Clear search' })[1])
+      expect(names()).toHaveLength(10)
+      expect(field()).toHaveFocus()
     })
 
     it.each(['the field button', 'the link under the rows', 'deleting the text'])(

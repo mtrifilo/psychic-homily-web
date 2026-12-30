@@ -546,6 +546,12 @@ test.describe('Radio station show search', () => {
       const field = shows.getByRole('textbox', { name: 'Find a show or host' })
       const rows = shows.getByRole('link')
       await expect(rows).toHaveCount(10, { timeout: 10_000 })
+      if (width < 640) {
+        // iOS Safari zooms the page into a focused field with smaller text.
+        await expect(field).toHaveCSS('font-size', '16px')
+        const box = await field.locator('..').boundingBox()
+        expect(box!.height).toBeGreaterThanOrEqual(44)
+      }
       await shows.getByRole('button', { name: 'Show next 50 →' }).click()
       await expect(rows).toHaveCount(60)
 
@@ -561,6 +567,8 @@ test.describe('Radio station show search', () => {
       )
       expect(overflow).toBeLessThanOrEqual(0)
 
+      // One in the field, one under the message.
+      await expect(shows.getByRole('button', { name: 'Clear search' })).toHaveCount(2)
       await shows.getByRole('button', { name: 'Clear search' }).last().click()
       await expect(rows).toHaveCount(60)
       await expect(field).toBeFocused()

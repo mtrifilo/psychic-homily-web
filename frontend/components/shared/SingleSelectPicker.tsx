@@ -206,12 +206,13 @@ function PickerCommandList({
   const changeQuery = (next: string) => {
     // A leading space searches for nothing, yet would move the highlight.
     const query = next.trimStart()
-    searchErasedRef.current = query === '' && search.query !== ''
+    // An apostrophe alone searches for nothing too, and shows the whole list.
+    searchErasedRef.current = query !== search.query && !foldForSearch(query)
     search.setQuery(query)
   }
 
   // The primitive highlights the first row after every change of the query.
-  // Once the query is erased that row is the "no choice" one, and Enter would
+  // Once nothing is searched for, that row is the "no choice" one, and Enter would
   // clear the choice, so the highlight goes back to the current choice. That
   // has to be a second commit: the primitive takes `value` over its own store
   // only when the prop changes, so the first row must be accepted first.

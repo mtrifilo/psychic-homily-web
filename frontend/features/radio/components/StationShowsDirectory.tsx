@@ -116,12 +116,18 @@ export function StationShowsDirectory({
   }
 
   // The control that clears leaves the page with the search, so the field takes
-  // the focus. A field under the sticky top bar counts as in view for `focus`;
-  // `scrollIntoView` heeds its scroll margin.
+  // the focus. The browser counts a field under the sticky top bar as in view,
+  // so the page scrolls here, and only when the bar would cover the field: its
+  // scroll margin is the room the bar needs.
   const clearSearch = () => {
     flushSync(() => changeQuery(''))
-    searchRef.current?.focus({ preventScroll: true })
-    searchRef.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+    const field = searchRef.current
+    if (!field) return
+    field.focus({ preventScroll: true })
+    const clearance = parseFloat(getComputedStyle(field).scrollMarginTop)
+    if (field.getBoundingClientRect().top < clearance) {
+      field.scrollIntoView({ block: 'start', behavior: 'instant' })
+    }
   }
 
   // Focus goes to the first new row, which appears where the control was: a
@@ -180,7 +186,7 @@ export function StationShowsDirectory({
             onChange={changeQuery}
             label="Find a show or host"
             inputRef={searchRef}
-            className="mt-3 mb-1 sm:h-9 sm:w-80"
+            className="mt-3 mb-1 sm:mb-2 sm:h-9 sm:w-80"
             inputClassName="scroll-mt-[calc(var(--topbar-height)+1rem)] max-sm:text-base"
           />
           {/* Typing changes the rows without moving focus, so the result is
