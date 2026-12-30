@@ -218,13 +218,14 @@ func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse) {
 		s.enqueue(discordNotice{kind: kindNewShow, embed: embed, shows: 1})
 		return
 	}
-	// A show with no artist is known by its title.
+	// A show with no artist is known by its title. A long bill leaves room for the
+	// text-only names, which nothing else in a summary shows.
 	name := artists
 	if len(show.Artists) == 0 && show.Title != "" {
 		name = show.Title
 	}
 	if textActs != "" {
-		name += ", " + textActs
+		name = truncateRunes(name, showSummaryLineMaxRunes/2) + ", " + textActs
 	}
 	s.hold(embed, showSummaryLine(name, venues, when))
 }

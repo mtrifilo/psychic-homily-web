@@ -619,6 +619,8 @@ func fitShowRollback(tx *gorm.DB, showID uint, updates map[string]interface{}, r
 	if err := tx.First(&show, showID).Error; err != nil {
 		return fmt.Errorf("failed to read the show: %w", err)
 	}
+	// An admin rolls back, so the submitter's private copies do not count.
+	show.SubmittedBy = nil
 	if titled {
 		if strings.TrimSpace(title) == "" {
 			refuse("title", untitledShowReason)

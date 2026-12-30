@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math"
 	"slices"
 	"strings"
 	"time"
@@ -94,10 +93,9 @@ func insertShowTextActs(tx *gorm.DB, showID uint, acts []contracts.CreateShowTex
 
 	rows := make([]catalogm.ShowTextAct, len(acts))
 	for i, act := range acts {
-		// Past every place on the bill, which PlaceShowTextActs reads as last.
-		position := math.MaxInt32
+		position := catalogm.ShowTextActLast
 		if act.Position != nil {
-			position = *act.Position
+			position = min(*act.Position, catalogm.ShowTextActLast-1)
 		}
 		rows[i] = catalogm.ShowTextAct{
 			ShowID:   showID,
@@ -108,7 +106,11 @@ func insertShowTextActs(tx *gorm.DB, showID uint, acts []contracts.CreateShowTex
 	}
 	// Stable, so acts that state the same place, or none, keep the order given.
 	slices.SortStableFunc(rows, func(a, b catalogm.ShowTextAct) int { return a.Position - b.Position })
-	rows = shared.PlaceShowTextActs(rows, artistCount)
+	for i, placed := range shared.PlaceShowTextActs(slices.Clone(rows), artistCount) {
+		if rows[i].Position != catalogm.ShowTextActLast {
+			rows[i].Position = placed.Position
+		}
+	}
 
 	if err := tx.Create(&rows).Error; err != nil {
 		return nil, fmt.Errorf("failed to create show text acts: %w", err)
@@ -121,20 +123,56 @@ func insertShowTextActs(tx *gorm.DB, showID uint, acts []contracts.CreateShowTex
 	return byShow[showID], err
 }
 
-// opensWithTextAct reports whether one of acts, normalized, is billed first.
-func opensWithTextAct(acts []contracts.CreateShowTextAct) bool {
-	return slices.ContainsFunc(acts, func(act contracts.CreateShowTextAct) bool {
-		return act.Position != nil && *act.Position == 0
-	})
+// openingTextAct is the name of the one of acts, normalized, that is billed first,
+// "" when an artist is.
+func openingTextAct(acts []contracts.CreateShowTextAct) string {
+	for _, act := range acts {
+		if act.Position != nil && *act.Position == 0 {
+			return act.Name
+		}
+	}
+	return ""
 }
 
-// storedBillOpensWithTextAct is opensWithTextAct for the names a show has stored.
-func storedBillOpensWithTextAct(tx *gorm.DB, showID uint) (bool, error) {
-	var count int64
-	if err := tx.Model(&catalogm.ShowTextAct{}).Where("show_id = ? AND position = 0", showID).Count(&count).Error; err != nil {
-		return false, fmt.Errorf("failed to read the first act: %w", err)
+// storedOpeningTextAct is openingTextAct for the names a show has stored.
+func storedOpeningTextAct(tx *gorm.DB, showID uint) (string, error) {
+	var names []string
+	if err := tx.Model(&catalogm.ShowTextAct{}).Where("show_id = ? AND position = 0", showID).
+		Pluck("act_name", &names).Error; err != nil {
+		return "", fmt.Errorf("failed to read the opening text act: %w", err)
 	}
-	return count > 0, nil
+	if len(names) == 0 {
+		return "", nil
+	}
+	return names[0], nil
+}
+
+// billUnderTextAct returns artists as a bill that opener, a text-only name or "",
+// opens: no headliner is inferred, since the first artist is not first on it. An
+// opener that is one of the artists leaves the bill (dropTextActsBilledAsArtists),
+// so it changes nothing.
+func billUnderTextAct(tx *gorm.DB, artists []contracts.CreateShowArtist, opener string) ([]contracts.CreateShowArtist, error) {
+	if opener == "" || len(artists) == 0 {
+		return artists, nil
+	}
+	var ids []uint
+	for _, artist := range artists {
+		if artist.ID != nil {
+			ids = append(ids, *artist.ID)
+		} else if strings.EqualFold(strings.TrimSpace(artist.Name), opener) {
+			return artists, nil
+		}
+	}
+	if len(ids) > 0 {
+		var named int64
+		if err := tx.Model(&catalogm.Artist{}).Where("id IN ? AND LOWER(name) = LOWER(?)", ids, opener).Count(&named).Error; err != nil {
+			return nil, fmt.Errorf("failed to match the opening text act to an artist: %w", err)
+		}
+		if named > 0 {
+			return artists, nil
+		}
+	}
+	return suppressPositionInference(artists), nil
 }
 
 // dropTextActsBilledAsArtists removes the text-only names a show also bills as
@@ -219,8 +257,9 @@ func requireArtistOrTitle(artistCount int, title string) error {
 // CheckDuplicateTitleAtVenues refuses a show with no artist that repeats a night
 // already listed: same venue, same venue-local date, same title whatever its
 // case. The show it repeats can have artists. A rejected one is not listed, so it
-// does not count, and a private one counts only against its own submitter: nobody
-// else can see what blocks them.
+// does not count, and a private one counts only against show.SubmittedBy: nobody
+// else can see what blocks them. A caller acting for somebody else than the
+// submitter leaves that field nil.
 //
 // No constraint backs this rule, so the locks are what serialize two saves of
 // one night. They are held to the end of the transaction, and the check runs
@@ -322,7 +361,7 @@ func duplicateTitleAtVenues(db *gorm.DB, show *catalogm.Show, venues []catalogm.
 // sends every field back with one edited must not be refused for it.
 //
 // nameChanged is a change of the title or the bill, nightChanged one of the date
-// or the venues, or a hidden show going public.
+// or the venues.
 func checkShowIdentity(tx *gorm.DB, show *catalogm.Show, nameChanged, nightChanged bool) error {
 	untitled := strings.TrimSpace(show.Title) == ""
 	if !nameChanged && (!nightChanged || untitled) {
@@ -339,6 +378,13 @@ func checkShowIdentity(tx *gorm.DB, show *catalogm.Show, nameChanged, nightChang
 		return apperrors.ErrShowArtistOrTitleRequired()
 	}
 	return CheckDuplicateTitleAtVenues(tx, show)
+}
+
+// checkGoingPublic refuses a hidden show with no artist whose night is listed. No
+// private copy counts, its submitter's included.
+func checkGoingPublic(tx *gorm.DB, show catalogm.Show) error {
+	show.SubmittedBy = nil
+	return checkShowIdentity(tx, &show, false, true)
 }
 
 func foldShowTitle(title string) string {

@@ -137,9 +137,6 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 	// assigned onto req, which the caller owns and may still read.
 	createReq := *req
 	createReq.Artists = suppressPositionInferenceWhenHeadlinerNamed(req.Artists)
-	if opensWithTextAct(textActs) {
-		createReq.Artists = suppressPositionInference(createReq.Artists)
-	}
 	req = &createReq
 
 	// Use transaction for data consistency
@@ -190,7 +187,11 @@ func (s *ShowService) CreateShow(req *contracts.CreateShowRequest) (*contracts.S
 		}
 
 		// Associate artists
-		artists, err := s.associateArtists(tx, show.ID, req.Artists)
+		bill, err := billUnderTextAct(tx, req.Artists, openingTextAct(textActs))
+		if err != nil {
+			return err
+		}
+		artists, err := s.associateArtists(tx, show.ID, bill)
 		if err != nil {
 			return fmt.Errorf("failed to associate artists: %w", err)
 		}
@@ -1157,14 +1158,14 @@ func (s *ShowService) UpdateShowWithRelations(
 		}
 
 		if artists != nil {
-			textFirst := opensWithTextAct(textActs)
+			opener := openingTextAct(textActs)
 			if !replaceTextActs {
-				if textFirst, err = storedBillOpensWithTextAct(tx, showID); err != nil {
+				if opener, err = storedOpeningTextAct(tx, showID); err != nil {
 					return err
 				}
 			}
-			if textFirst {
-				artists = suppressPositionInference(artists)
+			if artists, err = billUnderTextAct(tx, artists, opener); err != nil {
+				return err
 			}
 		}
 		artistResponses, orphaned, err := s.replaceShowArtists(tx, showID, artists)
@@ -1193,7 +1194,11 @@ func (s *ShowService) UpdateShowWithRelations(
 		}
 		nameChanged := changed["title"] != nil || !slices.Equal(before.bill, after.bill)
 		nightChanged := changed["event_date"] != nil || !slices.Equal(before.venueIDs, after.venueIDs)
-		if err := checkShowIdentity(tx, show, nameChanged, nightChanged); err != nil {
+		edited := *show
+		if isAdmin {
+			edited.SubmittedBy = nil
+		}
+		if err := checkShowIdentity(tx, &edited, nameChanged, nightChanged); err != nil {
 			return err
 		}
 		if !before.equal(after) {
@@ -2152,7 +2157,7 @@ func (s *ShowService) ApproveShow(showID uint, verifyVenues bool) (*contracts.Sh
 		// The duplicate rule for a show with no artist leaves rejected shows out, so
 		// the night can have been listed again since.
 		if show.Status == catalogm.ShowStatusRejected {
-			if err := checkShowIdentity(tx, &show, false, true); err != nil {
+			if err := checkGoingPublic(tx, show); err != nil {
 				return err
 			}
 		}
@@ -2424,9 +2429,8 @@ func (s *ShowService) PublishShow(showID uint, userID uint, isAdmin bool) (*cont
 			}
 		}
 
-		// The duplicate rule for a show with no artist leaves private shows out, so
-		// going public counts as a change of night.
-		if err := checkShowIdentity(tx, &show, false, true); err != nil {
+		// The duplicate rule for a show with no artist leaves private shows out.
+		if err := checkGoingPublic(tx, show); err != nil {
 			return err
 		}
 
@@ -2724,8 +2728,7 @@ func suppressPositionInferenceWhenHeadlinerNamed(artists []contracts.CreateShowA
 }
 
 // suppressPositionInference pins every act that stated no role as not the
-// headliner. A bill whose first act is a text-only name needs it too: its first
-// artist is not first on the bill (opensWithTextAct).
+// headliner. A bill that a text-only name opens needs it too (billUnderTextAct).
 func suppressPositionInference(artists []contracts.CreateShowArtist) []contracts.CreateShowArtist {
 	suppressed := make([]contracts.CreateShowArtist, len(artists))
 	copy(suppressed, artists)

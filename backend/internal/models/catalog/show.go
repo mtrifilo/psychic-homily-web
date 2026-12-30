@@ -200,8 +200,8 @@ func (ShowArtist) TableName() string {
 //
 // Position is the act's 0-based place on the whole bill, artists included, while
 // ShowArtist.Position counts artists only. The two are written independently, so
-// a stored Position can point past the end of a bill that has since lost an
-// artist; shared.PlaceShowTextActs resolves it for a reader.
+// a stored Position can point past the end of the bill; shared.PlaceShowTextActs
+// resolves it for a reader. ShowTextActLast is the place of an act nobody placed.
 type ShowTextAct struct {
 	ID      uint    `gorm:"primaryKey"`
 	ShowID  uint    `gorm:"column:show_id;not null"`
@@ -210,6 +210,10 @@ type ShowTextAct struct {
 
 	Position int `gorm:"column:position;not null"`
 }
+
+// ShowTextActLast is the stored Position of an act billed after everyone else. It
+// is past the end of every bill, so the act stays last when artists are added.
+const ShowTextActLast = 1_000_000
 
 // TableName specifies the table name for ShowTextAct
 func (ShowTextAct) TableName() string {

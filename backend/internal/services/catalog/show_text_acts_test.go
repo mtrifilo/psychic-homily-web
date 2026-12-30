@@ -309,10 +309,18 @@ func (s *ShowTextActsTestSuite) TestDuplicate_OwnPrivateShowCounts() {
 		_, err := s.shows.CreateShow(req)
 		return err
 	}
+	rejected := s.create(func() *contracts.CreateShowRequest {
+		req := s.party("Emo Night")
+		req.SubmittedByUserID = &users[0]
+		return req
+	}())
+	s.Require().NoError(s.db.Exec("UPDATE shows SET status = 'rejected' WHERE id = ?", rejected.ID).Error)
 	s.Require().NoError(private(users[0]))
 	_, repeated := apperrors.AsShowDuplicate(private(users[0]))
 	s.True(repeated)
 	s.NoError(private(users[1]))
+	_, err := s.shows.ApproveShow(rejected.ID, false)
+	s.NoError(err, "a private copy lists nothing, so it does not hold up an admin")
 }
 
 // The first artist is not first on a bill a text-only name opens, so no headliner
@@ -338,6 +346,51 @@ func (s *ShowTextActsTestSuite) TestBillRole_NoHeadlinerUnderATextAct() {
 	s.Equal(contracts.SetTypeDefault, role(save(&[]contracts.CreateShowTextAct{textAct("DJ Example", "", 0)})))
 	band[0].SetType = utils.NilIfEmpty(contracts.SetTypeHeadliner)
 	s.Equal(contracts.SetTypeHeadliner, role(save(nil)), "a stated role stands")
+}
+
+// An act nobody placed closes the bill, artists added later included.
+func (s *ShowTextActsTestSuite) TestTextAct_UnplacedStaysLast() {
+	show := s.create(s.party("Mixed Bill", contracts.CreateShowTextAct{Name: "DJ Example"}))
+	s.Equal([]contracts.ShowTextActResponse{billedText("DJ Example", "", 0)}, show.TextActs)
+	for count := 1; count <= 3; count++ {
+		bill := make([]contracts.CreateShowArtist, count)
+		for i := range bill {
+			bill[i].Name = fmt.Sprintf("Band %d", i)
+		}
+		saved, _, err := s.shows.UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{}, nil, bill, true)
+		s.Require().NoError(err)
+		s.Equal([]contracts.ShowTextActResponse{billedText("DJ Example", "", count)}, saved.TextActs)
+		s.Equal(contracts.SetTypeHeadliner, saved.Artists[0].SetType)
+	}
+}
+
+// A text-only opener that gets its artist page is first on the bill as an artist.
+func (s *ShowTextActsTestSuite) TestBillRole_AnOpenerThatIsAnArtistHeadlines() {
+	act := textAct("Band A", "", 0)
+	headliners := func(resp *contracts.ShowResponse) (out []string) {
+		for _, artist := range resp.Artists {
+			if artist.SetType == contracts.SetTypeHeadliner {
+				out = append(out, artist.Name)
+			}
+		}
+		s.Empty(resp.TextActs)
+		return out
+	}
+	req := s.party("Created", act)
+	req.Artists = []contracts.CreateShowArtist{{Name: "band a"}, {Name: "Band B"}}
+	created := s.create(req)
+	s.Equal([]string{"band a"}, headliners(created))
+
+	for title, first := range map[string]contracts.CreateShowArtist{
+		"By name": {Name: "BAND A"}, "By id": {ID: &created.Artists[0].ID},
+	} {
+		show := s.create(s.party(title, act))
+		bill := []contracts.CreateShowArtist{first, {Name: "Band C " + title}}
+		when := show.EventDate.AddDate(0, 0, len(title))
+		saved, _, err := s.shows.UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{EventDate: &when}, nil, bill, true)
+		s.Require().NoError(err)
+		s.Equal([]string{"band a"}, headliners(saved), title)
+	}
 }
 
 func (s *ShowTextActsTestSuite) TestMergeArtists_TheArtistReplacesItsTextName() {

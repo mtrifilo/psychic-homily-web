@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
+	"psychic-homily-backend/internal/services/shared"
 )
 
 // changedShowColumns returns the entries of updates that would change the
@@ -144,13 +145,19 @@ func loadShowRelations(tx *gorm.DB, showID uint, readVenues, readBill, readTextA
 		}
 	}
 	if readTextActs {
-		rel.textActs = []showTextActRow{}
-		if err := tx.Model(&catalogm.ShowTextAct{}).
-			Select("act_name", "COALESCE(act_kind, '') AS act_kind", "position").
-			Where("show_id = ?", showID).
-			Order("position, id").
-			Scan(&rel.textActs).Error; err != nil {
-			return rel, fmt.Errorf("failed to read show text acts: %w", err)
+		var artistCount int64
+		if err := tx.Model(&catalogm.ShowArtist{}).Where("show_id = ?", showID).Count(&artistCount).Error; err != nil {
+			return rel, fmt.Errorf("failed to count show artists: %w", err)
+		}
+		byShow, err := shared.BatchLoadShowTextActs(tx, []uint{showID})
+		if err != nil {
+			return rel, err
+		}
+		// The places a reader sees: a stored one can differ and mean the same.
+		for _, act := range shared.PlaceShowTextActs(byShow[showID], int(artistCount)) {
+			rel.textActs = append(rel.textActs, showTextActRow{
+				ActName: act.ActName, ActKind: shared.DerefOrEmpty(act.ActKind), Position: act.Position,
+			})
 		}
 	}
 	if readVenues {

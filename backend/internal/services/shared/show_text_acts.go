@@ -30,7 +30,8 @@ func BatchLoadShowTextActs(db *gorm.DB, showIDs []uint) (map[uint][]catalogm.Sho
 
 // AddTextOnlyBills gives each given show that has no names in names the
 // text-only names on its bill, in bill order. names holds artists' names by show
-// id, so a show with an artist keeps those alone.
+// id. A show with an artist keeps those alone: it is named by its artists, in an
+// alert or a calendar as on a chart, and its page shows the whole bill.
 func AddTextOnlyBills(db *gorm.DB, names map[uint][]string, showIDs []uint) error {
 	var unnamed []uint
 	for _, id := range showIDs {
