@@ -141,29 +141,34 @@ describe('StationShowsDirectory', () => {
     const buttonNames = () =>
       screen.queryAllByRole('button').map(b => b.getAttribute('aria-label'))
 
-    function renderShows(count: number) {
+    function renderShows(count: number, active = count) {
       setShows(
         Array.from({ length: count }, (_, i) =>
-          makeShow({ id: i + 1, name: `Show ${i + 1}`, slug: `show-${i + 1}` })
+          makeShow({
+            id: i + 1,
+            name: `Show ${i + 1}`,
+            slug: `show-${i + 1}`,
+            lifecycle_state: i < active ? 'active' : 'dormant',
+          })
         )
       )
       render(<StationShowsDirectory stationId={1} stationSlug="wfmu" />)
     }
 
     it('adds 50 rows a step, names what is left, then drops "Showing"', () => {
-      renderShows(88)
+      renderShows(88, 65)
       expect(showLinks()).toHaveLength(10)
-      expect(region()).toHaveTextContent('Showing 10 of 88 shows · 88 active')
+      expect(region()).toHaveTextContent('Showing 10 of 88 shows · 65 active · 23 inactive')
       expect(buttonNames()).toEqual(['Show next 50 →'])
 
       fireEvent.click(button('Show next 50 →'))
       expect(showLinks()).toHaveLength(60)
-      expect(region()).toHaveTextContent('Showing 60 of 88 shows · 88 active')
+      expect(region()).toHaveTextContent('Showing 60 of 88 shows · 65 active · 23 inactive')
       expect(buttonNames()).toEqual(['Show next 28 →', 'Show fewer'])
 
       fireEvent.click(button('Show next 28 →'))
       expect(showLinks()).toHaveLength(88)
-      expect(region()).toHaveTextContent('88 shows · 88 active')
+      expect(region()).toHaveTextContent('88 shows · 65 active · 23 inactive')
       expect(region()).not.toHaveTextContent('Showing')
       expect(buttonNames()).toEqual(['Show fewer'])
     })
@@ -186,6 +191,22 @@ describe('StationShowsDirectory', () => {
 
       fireEvent.click(button('Show fewer'))
       expect(button('Show next 4 →')).toHaveFocus()
+    })
+
+    it('closes with "Show next" at the height where "Show fewer" was', () => {
+      const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {})
+      const rect = vi
+        .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+        .mockImplementation(function (this: HTMLElement) {
+          const top = this.getAttribute('aria-label') === 'Show fewer' ? 600 : -1400
+          return new DOMRect(0, top, 100, 20)
+        })
+      renderShows(70)
+      fireEvent.click(button('Show next 50 →'))
+      fireEvent.click(button('Show fewer'))
+      expect(scrollBy).toHaveBeenCalledExactlyOnceWith({ top: -2000, behavior: 'instant' })
+      rect.mockRestore()
+      scrollBy.mockRestore()
     })
 
     it('has no control and no count line at 10 shows', () => {
