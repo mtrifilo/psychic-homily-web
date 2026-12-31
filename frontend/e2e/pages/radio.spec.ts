@@ -1,5 +1,5 @@
 import { test } from '../fixtures/error-detection'
-import { expect } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { BACKEND_BASE_URL } from '../backend-url'
 
 /**
@@ -420,6 +420,34 @@ test.describe('Radio show archive at phone width', () => {
   })
 })
 
+/**
+ * Runs a layout check at this machine's letter widths and again with wider
+ * text. The same font is a little wider on some systems, so a layout may not
+ * depend on how wide a text happens to be.
+ */
+async function atBothTextWidths(page: Page, check: () => Promise<void>) {
+  await check()
+  // Without the `transition` part a button's letters widen only after a while.
+  const wider = await page.addStyleTag({
+    content: '* { letter-spacing: 0.05em !important; transition: none !important }',
+  })
+  await check()
+  await wider.evaluate(style => (style as Element).remove())
+}
+
+/** Names what reaches past the window's right edge, if the page is too wide. */
+async function expectNoSidewaysScroll(page: Page) {
+  const pastTheEdge = await page.evaluate(() => {
+    const tooWide = document.documentElement.scrollWidth - window.innerWidth
+    if (tooWide <= 0) return []
+    return [...document.querySelectorAll('main *')]
+      .filter(el => el.getBoundingClientRect().right > window.innerWidth)
+      .map(el => `${el.tagName} ${el.textContent?.slice(0, 40)}`)
+      .concat(`page ${tooWide}px too wide`)
+  })
+  expect(pastTheEdge).toEqual([])
+}
+
 // The station page's two tables stack below `sm`. Both requests are answered
 // here because the widths that matter come from names longer than any the seed
 // carries: one unbroken artist name, and a long show, host and schedule.
@@ -428,7 +456,7 @@ test.describe('Radio station tables at phone width', () => {
   const LONG_SHOW =
     'The Slow Boat Shortwave Listening Hour, with Field Recordings and Friends'
 
-  for (const width of [390, 320]) {
+  for (const width of [414, 390, 360, 320]) {
     test(`neither table widens a ${width}px page`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 })
       await page.route(/\/radio-stations\/kexp\/episodes/, async route => {
@@ -479,27 +507,33 @@ test.describe('Radio station tables at phone width', () => {
         }
       }
 
-      const overflow = await page.evaluate(
-        () => document.documentElement.scrollWidth - window.innerWidth
-      )
-      expect(overflow).toBeLessThanOrEqual(0)
+      if (width === 414) {
+        // The header's buttons share a line where there is room for them.
+        const listen = await main.getByRole('link', { name: 'Listen Live' }).boundingBox()
+        const website = await main.getByRole('link', { name: 'Website', exact: true }).boundingBox()
+        expect(website!.y).toBe(listen!.y)
+      }
+
+      const row = shows.getByRole('row').nth(1)
+      const countCell = shows.getByText('12345 episodes')
+      await atBothTextWidths(page, async () => {
+        await expectNoSidewaysScroll(page)
+        // The left text may not run under the date and count at the right.
+        const host = await row.getByText(/^Ines Roca/).evaluate(cell => {
+          const range = document.createRange()
+          range.selectNodeContents(cell)
+          return Math.max(...[...range.getClientRects()].map(rect => rect.right))
+        })
+        expect(host).toBeLessThanOrEqual((await countCell.boundingBox())!.x)
+      })
 
       const tap = await playlists
         .getByRole('button', { name: 'More playlists' })
         .boundingBox()
       expect(tap!.height).toBeGreaterThanOrEqual(44)
 
-      // The left text may not run under the date and count at the right.
-      const row = shows.getByRole('row').nth(1)
-      const count = await shows.getByText('12345 episodes').boundingBox()
-      const host = await row.getByText(/^Ines Roca/).evaluate(cell => {
-        const range = document.createRange()
-        range.selectNodeContents(cell)
-        return Math.max(...[...range.getClientRects()].map(rect => rect.right))
-      })
-      expect(host).toBeLessThanOrEqual(count!.x)
-
       // The whole row opens the show, the count at its right edge included.
+      const count = await countCell.boundingBox()
       const box = (await row.boundingBox())!
       await row.click({
         position: {
@@ -562,10 +596,7 @@ test.describe('Radio station show search', () => {
       // The message repeats the query, which may be one long word.
       await field.fill('z'.repeat(120))
       await expect(rows).toHaveCount(0)
-      const overflow = await page.evaluate(
-        () => document.documentElement.scrollWidth - window.innerWidth
-      )
-      expect(overflow).toBeLessThanOrEqual(0)
+      await atBothTextWidths(page, () => expectNoSidewaysScroll(page))
 
       // One in the field, one under the message.
       await expect(shows.getByRole('button', { name: 'Clear search' })).toHaveCount(2)

@@ -158,9 +158,11 @@ export default function StationDetail({ stationSlug }: StationDetailProps) {
               )}
             </div>
 
-            {/* Actions. All three in a row end 384px from the page's left
-                edge, so on a narrower phone they wrap. */}
-            <div className="flex items-center gap-2 shrink-0 max-[384px]:flex-wrap max-[384px]:shrink">
+            {/* Actions. They wrap when they do not fit one line, which depends
+                on the phone and on how wide its font is. The line may use the
+                page's right padding (`px-4` on main), where the last button's
+                own padding does not show. */}
+            <div className="flex flex-wrap items-center gap-2 max-md:-mr-4">
               {station.slug === 'wfmu' ? (
                 <Button
                   size="sm"
