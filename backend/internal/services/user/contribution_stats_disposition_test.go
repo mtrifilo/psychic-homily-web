@@ -102,8 +102,8 @@ var contributionStatDispositions = map[string]statsDisposition{
 	// Sourced from audit_logs through the timeline's own condition, so a row
 	// counted here is a row that timeline lists for the same actor. The reverse
 	// does not hold: the counters read a list of actions and the timeline reads
-	// every row, so these are a subset of it, which is the direction that
-	// matters. moderation_actions is the one that needed the gate: approve_show
+	// every row the condition passes, so these are a subset of it, which is the
+	// direction that matters. moderation_actions is the one that needed the gate: approve_show
 	// and reject_show name shows, and a rejected show is gated by definition.
 	//
 	// The last three are ALSO fed by a second query, the entity_edit_audit_logs

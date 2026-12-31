@@ -2820,7 +2820,7 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionS
 	//
 	// The comparison is still like-for-like only while every moderation row this
 	// actor has is show-typed, which is what the fixture seeds. Asserted rather
-	// than assumed, so a later fixture that adds a venue or report action fails
+	// than assumed, so a later fixture that adds a venue action fails
 	// with a sentence saying why instead of an unexplained off-by-one.
 	var nonShowModeration int64
 	suite.Require().NoError(suite.db.Model(&adminm.AuditLog{}).

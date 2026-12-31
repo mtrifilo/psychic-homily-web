@@ -369,8 +369,9 @@ func (s *ContributorProfileService) UpdatePrivacySettings(userID uint, settings 
 // for every viewer.
 //
 // The counts therefore differ per caller, and nothing about this response may be
-// cached across credentials. An admin's totals are whole. THE PROFILE OWNER'S
-// ARE NOT, quite: a moderator reading their own profile loses the approve_show
+// cached across credentials. An admin's totals leave out no gated entity, only
+// contributionAdminHistoryOnlyActions and reports_resolved. THE PROFILE OWNER'S
+// LEAVE OUT MORE: a moderator reading their own profile loses the approve_show
 // and reject_show rows naming shows they did not submit, and any tag vote on a
 // collection they can no longer see. The alternative is a per-caller special
 // case on a count whose whole purpose is to be the same rule the timeline
@@ -402,7 +403,8 @@ func (s *ContributorProfileService) GetContributionStats(userID uint, viewer con
 	// Narrowed by the TIMELINE'S OWN condition, from the same builder the
 	// timeline and the activity heatmap use, so the three surfaces cannot
 	// disagree about the same rows. The condition passes every row naming an
-	// entity type with no read-time rule.
+	// entity type with no read-time rule, unless its action is in
+	// contributionAdminHistoryOnlyActions.
 	auditVisible, auditVisibleArgs := contributionVisibilitySQL("audit_logs", viewer)
 	type actionCount struct {
 		Action string
