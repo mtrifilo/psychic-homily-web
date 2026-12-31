@@ -108,11 +108,13 @@ type runOptions struct {
 	// undoPath, when set, names the change list of the live run to undo; the
 	// command then judges nothing.
 	undoPath string
+	// envPath is the --env file main loads; the commands this one tells the
+	// operator to run next name it, so that they reach the same database.
+	envPath string
 }
 
 func main() {
 	var opts runOptions
-	var envFile string
 	flag.BoolVar(&opts.confirm, "confirm", false, "Apply changes (default: dry-run only); requires --plan and --out, except with --undo")
 	flag.BoolVar(&opts.verbose, "verbose", false, "Print every removal and relink, or with --undo every restored link")
 	flag.IntVar(&opts.limit, "limit", 0, "Max plays scanned, lowest id first (0 = all)")
@@ -120,14 +122,14 @@ func main() {
 	flag.StringVar(&opts.planPath, "plan", "", "Reviewed dry-run --out file (required with --confirm): abort unless the live change list equals it")
 	flag.StringVar(&opts.keepPath, "keep", "", "CSV with the header play_id,release_id: reviewed links to keep; a live run needs the list of its dry run")
 	flag.StringVar(&opts.undoPath, "undo", "", "The --out file of a live run: give its plays their earlier links back (dry-run without --confirm)")
-	flag.StringVar(&envFile, "env", "", "Path to a .env file whose values override the shell; without it, .env.development or else .env fills only unset variables")
+	flag.StringVar(&opts.envPath, "env", "", "Path to a .env file whose values override the shell; without it, .env.development or else .env fills only unset variables")
 	flag.Parse()
 
 	if err := errors.Join(validateArguments(flag.CommandLine), validateOptions(opts)); err != nil {
 		log.Fatal(err)
 	}
 
-	loadEnv(envFile)
+	loadEnv(opts.envPath)
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -242,7 +244,7 @@ func run(database *gorm.DB, opts runOptions, out io.Writer) error {
 			rows := changeListRows(r.Changes)
 			if plan != nil {
 				if diff := diffChangeLists(plan, rows); diff != "" {
-					return fmt.Errorf("the change list differs from the reviewed plan %s (%s); nothing was applied; a live run needs the --keep list and the --limit of its dry run", opts.planPath, diff)
+					return fmt.Errorf("the change list differs from the reviewed plan %s (%s); nothing was applied; a live run needs the --env, --keep and --limit of its dry run", opts.planPath, diff)
 				}
 			}
 			if err := writeChangeList(opts.outPath, rows); err != nil {
@@ -255,7 +257,7 @@ func run(database *gorm.DB, opts runOptions, out io.Writer) error {
 	report, err := catalog.BackfillRadioReleaseLinks(database, backfill)
 	if err != nil {
 		if errors.Is(err, catalog.ErrRadioReleaseLinkCommitUnknown) {
-			return fmt.Errorf("%w; %s lists every change the run tried; --undo %s without --confirm shows which of them are on the rows", err, opts.outPath, opts.outPath)
+			return fmt.Errorf("%w; %s lists every change the run tried; a dry run with %s--undo %s shows which of them are on the rows", err, opts.outPath, envFlag(opts), opts.outPath)
 		}
 		if wroteChangeList {
 			return markNotApplied(opts.outPath, err)
@@ -499,7 +501,7 @@ func formatReport(r *catalog.RadioReleaseLinkReport, reviewed int, opts runOptio
 // liveRunFlags is the command line of the live run that applies the plan this
 // dry run wrote.
 func liveRunFlags(opts runOptions) string {
-	flags := "--confirm --plan " + opts.outPath
+	flags := envFlag(opts) + "--confirm --plan " + opts.outPath
 	if opts.keepPath != "" {
 		flags += " --keep " + opts.keepPath
 	}
@@ -507,6 +509,14 @@ func liveRunFlags(opts runOptions) string {
 		flags += fmt.Sprintf(" --limit %d", opts.limit)
 	}
 	return flags + " --out <new file>"
+}
+
+// envFlag is this run's --env option with a space after it, or "" without one.
+func envFlag(opts runOptions) string {
+	if opts.envPath == "" {
+		return ""
+	}
+	return "--env " + opts.envPath + " "
 }
 
 func writeChanges(out *strings.Builder, changes []catalog.RadioReleaseLinkChange) {

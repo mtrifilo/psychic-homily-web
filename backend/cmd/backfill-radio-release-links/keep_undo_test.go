@@ -177,7 +177,7 @@ func TestRun_KeepListThenUndo(t *testing.T) {
 		t.Helper()
 		err := run(db, runOptions{confirm: true, outPath: path(name), planPath: path("plan.csv"), keepPath: keep}, &out)
 		require.ErrorContains(t, err, "0 planned rows absent, 1 rows not in the plan")
-		assert.ErrorContains(t, err, "needs the --keep list")
+		assert.ErrorContains(t, err, "needs the --env, --keep and --limit")
 		assert.NoFileExists(t, path(name))
 		assert.Equal(t, before, linkState(t, db), "a refused run changes no play")
 	}
@@ -208,6 +208,15 @@ func TestRun_KeepListThenUndo(t *testing.T) {
 	for _, stmt := range recorder.Statements() {
 		assert.True(t, strings.HasPrefix(strings.ToUpper(stmt), "SELECT"), "dry run issued a non-SELECT statement: %s", stmt)
 	}
+
+	setArtist := func(artistID uint) {
+		require.NoError(t, db.Exec("UPDATE radio_plays SET artist_id = ? WHERE id = ?", artistID, removed).Error)
+	}
+	setArtist(niceNice.ID)
+	out.Reset()
+	require.NoError(t, runUndo(db, runOptions{undoPath: changesPath}, &out))
+	assert.Contains(t, out.String(), fmt.Sprintf("another linked artist since the run (1) ---\n  play %d: no release (no source) -> release %d (matcher)\n", removed, chrome))
+	setArtist(tySegall.ID)
 
 	require.NoError(t, runUndo(db, runOptions{undoPath: changesPath, confirm: true}, &out))
 	assert.Equal(t, before, linkState(t, db), "the file of a live run gives every link back")
@@ -260,10 +269,10 @@ func TestRun_UnknownCommitKeepsTheChangeList(t *testing.T) {
 		CREATE CONSTRAINT TRIGGER test_refuse_commit AFTER UPDATE ON radio_plays
 			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_refuse_commit()`).Error)
 
-	live := runOptions{confirm: true, planPath: planPath, outPath: changesPath}
+	live := runOptions{envPath: ".env.stage", confirm: true, planPath: planPath, outPath: changesPath}
 	err := run(db, live, &out)
 	require.ErrorIs(t, err, catalog.ErrRadioReleaseLinkCommitUnknown)
-	assert.ErrorContains(t, err, "--undo "+changesPath+" without --confirm")
+	assert.ErrorContains(t, err, "a dry run with --env .env.stage --undo "+changesPath+" shows")
 	assert.FileExists(t, changesPath)
 	assert.NoFileExists(t, changesPath+notAppliedSuffix)
 	assert.Equal(t, before, linkState(t, db))

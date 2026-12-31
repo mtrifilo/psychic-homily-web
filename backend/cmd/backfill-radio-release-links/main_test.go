@@ -353,8 +353,8 @@ func TestFormatReport_DryRunNamesTheLiveRunsFlags(t *testing.T) {
 		Counts:       map[catalog.RadioReleaseLinkOutcome]int{catalog.RadioReleaseLinkKeptReviewed: 1},
 		StaleReviews: []catalog.RadioReleaseLinkStaleReview{{PlayID: 5, ReviewedReleaseID: 6}},
 	}
-	out := formatReport(report, 3, runOptions{outPath: "plan.csv", keepPath: "keep.csv", limit: 9})
-	assert.Contains(t, out, "run with --confirm --plan plan.csv --keep keep.csv --limit 9 --out <new file>.")
+	out := formatReport(report, 3, runOptions{envPath: ".env.stage", outPath: "plan.csv", keepPath: "keep.csv", limit: 9})
+	assert.Contains(t, out, "run with --env .env.stage --confirm --plan plan.csv --keep keep.csv --limit 9 --out <new file>.")
 	assert.Contains(t, out, "3 entries, 1 kept, 1 not applied")
 	assert.Contains(t, out, "1 entries still match but lie beyond --limit")
 	assert.Contains(t, out, "play 5 (reviewed with release 6) has no release now")
