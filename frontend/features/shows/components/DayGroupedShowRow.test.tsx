@@ -783,3 +783,64 @@ describe('DayGroupedShowListHeader', () => {
     )
   })
 })
+
+describe('DayGroupedShowRow without an artist, and with text-only names', () => {
+  const row = (over: Partial<ShowResponse>) =>
+    render(
+      <DayGroupedShowRow
+        show={makeShow(over)}
+        density="comfortable"
+        isAdmin={false}
+        index={0}
+        showCity={false}
+        actionsFootprint="viewer"
+      />
+    )
+
+  it('leads a party night with its title and kind, with no music control', () => {
+    row({
+      title: 'Gimme Gimme Disco',
+      night_kind: 'dance party',
+      is_party_night: true,
+      artists: [],
+    })
+    expect(screen.getByTestId('row-headliner')).toHaveTextContent(
+      /^Gimme Gimme Disco$/
+    )
+    expect(screen.getByText('(dance party)').closest('a')).toBeNull()
+    expect(screen.queryByText('TBA')).toBeNull()
+    expect(screen.queryByRole('button', { name: /artist music/ })).toBeNull()
+  })
+
+  it('prints text-only names as plain text beside the linked artists', () => {
+    row({ text_acts: [{ name: 'Sample Comedian', kind: 'comedy', position: 9 }] })
+    const support = screen.getByTestId('row-support')
+    expect(support).toHaveTextContent(
+      'w/ Low Ceiling, Sample Comedian (comedy)'
+    )
+    expect(
+      within(support)
+        .getAllByRole('link')
+        .map(link => link.textContent)
+    ).toEqual(['Low Ceiling'])
+    expect(screen.getByTestId('row-headliner')).toHaveTextContent('Sunn Amps')
+    expect(screen.queryByText('Desert Doom at Valley Bar')).toBeNull()
+  })
+
+  it('still reads TBA when nothing names the show', () => {
+    row({ title: '', artists: [] })
+    expect(screen.getByTestId('row-headliner')).toHaveTextContent('TBA')
+  })
+
+  it('renders an artists-only row the same whatever the new fields say', () => {
+    const before = row({})
+    const html = before.container.innerHTML
+    before.unmount()
+    const after = row({
+      text_acts: [],
+      night_kind: 'dance party',
+      is_party_night: true,
+    })
+    expect(after.container.innerHTML).toBe(html)
+  })
+})

@@ -9,6 +9,7 @@ export type {
   ShowArtistLabel,
   SetType,
   ArtistResponse,
+  ShowTextAct,
   VenueResponse,
   ShowStatus,
   ShowResponse,

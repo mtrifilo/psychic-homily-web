@@ -181,3 +181,29 @@ describe('LibraryWallGrid', () => {
     ).not.toBeInTheDocument()
   })
 })
+
+describe('a tile without an artist, or with text-only names', () => {
+  const comedian = { name: 'Sample Comedian', kind: 'comedy', position: 1 }
+  const tileName = (over: Partial<SavedShowResponse>) => {
+    render(
+      <LibraryWallGrid
+        shows={[makeShow({ id: 1, title: 'Emo Night', ...over })]}
+        onRemove={vi.fn()}
+        isRemovalPending={false}
+      />
+    )
+    return screen.getByTestId('library-wall-tile').getAttribute('aria-label')
+  }
+
+  it('is named by the title, its kind and the text-only names', () => {
+    expect(
+      tileName({ artists: [], night_kind: 'club night', text_acts: [comedian] })
+    ).toBe('Emo Night (club night) · Sample Comedian (comedy)')
+  })
+
+  it('names everyone on a mixed bill, and not the title', () => {
+    expect(tileName({ text_acts: [comedian] })).toBe(
+      'Militarie Gun · Sample Comedian (comedy)'
+    )
+  })
+})

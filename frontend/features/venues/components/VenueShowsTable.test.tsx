@@ -214,3 +214,21 @@ describe('VenueShowsTable without a Save column', () => {
     expect(within(table).queryByRole('button')).not.toBeInTheDocument()
   })
 })
+
+describe('VenueShowsTable bill of a show without an artist', () => {
+  it('names a party night by its title, kind and text-only names', () => {
+    renderTable(
+      { venueState: 'NY', venueTimezone: null },
+      makeShow({
+        title: 'Emo Night',
+        night_kind: 'club night',
+        is_party_night: true,
+        text_acts: [{ name: 'DJ Bemo Rouge', kind: null, position: 0 }],
+      })
+    )
+    const bill = within(screen.getAllByRole('row')[1]).getAllByRole('cell')[1]
+    expect(bill).toHaveTextContent('Emo Night (club night)')
+    expect(bill).toHaveTextContent('w/ DJ Bemo Rouge')
+    expect(within(bill).queryByRole('link')).toBeNull()
+  })
+})

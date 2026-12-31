@@ -1480,3 +1480,77 @@ describe('ShowHeader information before actions', () => {
     expectInDocumentOrder([screen.getByTestId('show-action-rows'), admin])
   })
 })
+
+describe('ShowHeader without an artist, and with text-only names', () => {
+  const heading = () => screen.getByRole('heading', { level: 1 })
+
+  it('heads the page with the title and the kind of night', () => {
+    render(
+      <ShowHeader
+        show={makeShow({ title: 'Gimme Gimme Disco', night_kind: 'dance party' })}
+        lifecycle="upcoming"
+      />
+    )
+    expect(heading()).toHaveTextContent(/^Gimme Gimme Disco \(dance party\)$/)
+    expect(heading().querySelector('a')).toBeNull()
+    expect(screen.queryByText('w/')).toBeNull()
+  })
+
+  it('lists a text-only name under the title as plain text', () => {
+    render(
+      <ShowHeader
+        show={makeShow({
+          title: 'Emo Night',
+          text_acts: [{ name: 'DJ Bemo Rouge', kind: null, position: 0 }],
+        })}
+        lifecycle="upcoming"
+      />
+    )
+    expect(heading()).toHaveTextContent(/^Emo Night$/)
+    expect(supportLineText()).toBe('w/ DJ Bemo Rouge')
+    expect(screen.getByText('DJ Bemo Rouge').closest('a')).toBeNull()
+  })
+
+  it('lists everyone on a mixed bill, headed by the artist and not the title', () => {
+    render(
+      <ShowHeader
+        show={makeShow({
+          title: 'A Titled Concert',
+          night_kind: 'dance party',
+          artists: [
+            makeArtist({ set_type: 'headliner' }),
+            makeArtist({ id: 2, name: 'Second', slug: 'second', position: 1 }),
+          ],
+          text_acts: [{ name: 'Sample Comedian', kind: 'comedy', position: 9 }],
+        })}
+        lifecycle="upcoming"
+      />
+    )
+    expect(heading()).toHaveTextContent(/^Artist$/)
+    expect(supportLineText()).toBe('w/ SecondSample Comedian (comedy)')
+    expect(screen.getByRole('link', { name: 'Second' })).toBeInTheDocument()
+    expect(screen.getByText('Sample Comedian').closest('a')).toBeNull()
+    expect(screen.queryByText('A Titled Concert')).toBeNull()
+  })
+
+  it('renders an artists-only header the same whatever the new fields say', () => {
+    const artists = [
+      makeArtist({ set_type: 'headliner' }),
+      makeArtist({ id: 2, name: 'Second', slug: 'second', position: 1 }),
+    ]
+    const before = render(
+      <ShowHeader show={makeShow({ artists })} lifecycle="upcoming" />
+    )
+    const bill = () =>
+      heading().outerHTML + heading().nextElementSibling!.outerHTML
+    const html = bill()
+    before.unmount()
+    render(
+      <ShowHeader
+        show={makeShow({ artists, text_acts: [], night_kind: 'dance party' })}
+        lifecycle="upcoming"
+      />
+    )
+    expect(bill()).toBe(html)
+  })
+})
