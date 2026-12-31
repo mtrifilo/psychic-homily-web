@@ -1,17 +1,19 @@
 // Command apply-musicbrainz-fills saves the artist links and places that a
-// reviewed report of propose-musicbrainz-fills proposes, and can undo that.
+// reviewed report of propose-musicbrainz-fills proposes, or replaces a list of
+// wrong ones, and can undo either.
 //
 // Usage:
 //
 //	# Dry run (default): prints what it would write, and the plan's digest.
 //	# --list prints every value, and what is left out, by artist.
 //	go run ./cmd/apply-musicbrainz-fills --env <file> --fills <report.json> --exclude <list.json> --dump <dir>
+//	go run ./cmd/apply-musicbrainz-fills --env <file> --corrections <list.json>
 //	go run ./cmd/apply-musicbrainz-fills --env <file> --undo <record.jsonl>
 //
 //	# Write exactly the reviewed plan: the same command, and
 //	    --confirm --expect-plan <digest> --record <new file.jsonl>
 //
-// It saves every link and place the report proposes, except
+// With --fills it saves every link and place the report proposes, except
 //
 //   - what --exclude names: a JSON list of {"artist_id", "name", "field",
 //     "reason"}, where field is a link field, "place", or "*" for everything of
@@ -33,8 +35,22 @@
 // download the report was made from. The report must be as it was written: one with a
 // verdict in its sample is refused.
 //
-// The undo empties a field only where it still has the value saved. It leaves what
-// a job made from that value, such as a photo or a city.
+// With --corrections, and only then, it replaces stored values: a JSON list of
+// {"artist_id", "name", "field", "before", "after", "part"}, where field is a link
+// field, "city", "state" or "country", before is null for an empty value, and part
+// is a group to count by. A value is replaced only while the artist has that name
+// and the value is still the one before. What is listed of one artist's place goes
+// together or not at all, and what is not listed of it stays as it is stored now.
+// Where a state is stored, a new country needs the state too, with the same value
+// before and after if it stays. No value can be emptied. A link that another of our
+// artists has is refused, also where the same list gives that artist another one:
+// run the list again after that, and undo the later run first. Two artists cannot
+// swap their links. No report and no download is read. An album player and a photo
+// that came from the old link stay; the dry run names those artists.
+//
+// The undo puts back what was there, only where the value is still the one saved,
+// and not a link that another of our artists has got since. It leaves what a job
+// made from that value, such as a photo or a city.
 //
 // --confirm plans again with the artists table closed to other writers, and
 // writes only when the digest equals --expect-plan, in one transaction. Reads go
@@ -53,7 +69,7 @@
 //   - No revision and no audit entry is written: those belong to a user's edit.
 //     The record file is the history.
 //   - A new Bandcamp link makes the API ask Bandcamp for an album to play. This
-//     does not, so the artist's page shows the link and no player.
+//     does not, so an artist without a player gets the link and no player.
 //
 // What the server's own jobs do with the values:
 //
@@ -96,6 +112,7 @@ import (
 	"psychic-homily-backend/internal/config"
 	"psychic-homily-backend/internal/services/mbdump"
 	"psychic-homily-backend/internal/services/mbtool"
+	"psychic-homily-backend/internal/services/shared"
 )
 
 type options struct {
@@ -105,7 +122,9 @@ type options struct {
 	excludePath string
 	dumpDir     string
 	undoPath    string
-	list        bool
+	// correctionsPath stands in place of fillsPath.
+	correctionsPath string
+	list            bool
 }
 
 func parseOptions(args []string) (options, error) {
@@ -115,7 +134,8 @@ func parseOptions(args []string) (options, error) {
 	flags.StringVar(&o.fillsPath, "fills", "", "The reviewed report of propose-musicbrainz-fills to save from")
 	flags.StringVar(&o.excludePath, "exclude", "", "With --fills: a JSON list of the proposals to leave out; [] for none")
 	flags.StringVar(&o.dumpDir, "dump", "", "With --fills: the unpacked MusicBrainz download the report was made from")
-	flags.StringVar(&o.undoPath, "undo", "", "Instead of --fills: the record of the save to undo")
+	flags.StringVar(&o.correctionsPath, "corrections", "", "Instead of --fills: a JSON list of stored values to replace")
+	flags.StringVar(&o.undoPath, "undo", "", "Instead of --fills: the record of the run to undo")
 	flags.BoolVar(&o.list, "list", false, "Print every value of the plan and every one left out, not the counts alone")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
@@ -123,9 +143,10 @@ func parseOptions(args []string) (options, error) {
 	if err := o.Check(flags); err != nil {
 		return options{}, err
 	}
+	sources := slices.DeleteFunc([]string{o.fillsPath, o.correctionsPath, o.undoPath}, func(path string) bool { return path == "" })
 	switch {
-	case (o.fillsPath == "") == (o.undoPath == ""):
-		return options{}, errors.New("give either --fills <report> or --undo <record>")
+	case len(sources) != 1:
+		return options{}, errors.New("give one of --fills <report>, --corrections <list> and --undo <record>")
 	case (o.fillsPath == "") != (o.dumpDir == ""):
 		return options{}, errors.New("--dump <directory> goes with --fills, and --fills needs it")
 	case (o.fillsPath == "") != (o.excludePath == ""):
@@ -152,15 +173,22 @@ func main() {
 	}
 }
 
-// source is what a run plans from: a report to save, or a save to undo.
+// source is what a run plans from: a report to save, a list of corrections, or a
+// run to undo.
 type source struct {
-	intro string
-	plan  func(stored) plan
+	title, intro string
+	// list prints every value without --list, for a source with few that replace
+	// something.
+	list bool
+	plan func(stored) plan
 }
 
 func openSource(ctx context.Context, opts options, target string) (source, error) {
-	if opts.undoPath != "" {
+	switch {
+	case opts.undoPath != "":
 		return openSaved(opts.undoPath, target)
+	case opts.correctionsPath != "":
+		return openCorrections(opts.correctionsPath)
 	}
 	return openFills(ctx, opts, target)
 }
@@ -205,6 +233,7 @@ func openFills(ctx context.Context, opts options, target string) (source, error)
 		}
 	}
 	return source{
+		title: "fill from MusicBrainz",
 		intro: fmt.Sprintf("Report: %s, made %s\n%s", opts.fillsPath, r.GeneratedAt.UTC().Format(time.RFC3339), c.describe(exclusions, opts.list)),
 		plan: func(now stored) plan {
 			p := planSave(c.artists, merged, now)
@@ -255,6 +284,32 @@ func (c chosen) describe(exclusions exclusionList, list bool) string {
 	return b.String()
 }
 
+func openCorrections(path string) (source, error) {
+	list, replacements, err := readCorrections(path)
+	if err != nil {
+		return source{}, err
+	}
+	parts := map[string]int{}
+	for _, c := range list {
+		parts[c.Part]++
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Corrections: %s, %d entries, %d changes with each place as one\n", path, len(list), len(replacements))
+	for _, part := range mbtool.SortedKeys(parts) {
+		fmt.Fprintf(&b, "  %6d  %q\n", parts[part], part)
+	}
+	var inPart []string
+	for _, r := range replacements {
+		if r.field == placeField && len(r.after) < len(placeParts) {
+			inPart = append(inPart, fmt.Sprint(r.artistID))
+		}
+	}
+	if len(inPart) > 0 {
+		fmt.Fprintf(&b, "Places of which the list names a part, so that the rest stays as it is stored now; read the whole below: artists %s\n", strings.Join(inPart, ", "))
+	}
+	return source{title: "corrections", intro: b.String(), list: true, plan: func(now stored) plan { return planCorrections(replacements, now) }}, nil
+}
+
 func openSaved(path, target string) (source, error) {
 	saved, applied, err := mbtool.ReadSaved(path, checkSaved)
 	if err != nil {
@@ -264,7 +319,9 @@ func openSaved(path, target string) (source, error) {
 		return source{}, fmt.Errorf("the save was made on %q, not on this database, %q", saved.Target, target)
 	}
 	s := source{
+		title: "undo",
 		intro: fmt.Sprintf("Record: %s, plan %q, %d saved\n", path, saved.Plan, len(saved.Changes)),
+		list:  saved.Kind == mbtool.KindCorrect,
 		plan:  func(now stored) plan { return planUndo(saved.Changes, now) },
 	}
 	if !applied {
@@ -285,8 +342,9 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	if err != nil {
 		return err
 	}
+	list := opts.list || from.list
 	return mbtool.ApplyRun[change, plan]{
-		Title: "Links and places from MusicBrainz for our artists", Target: target, Intro: from.intro,
+		Title: "Links and places of our artists: " + from.title, Target: target, Intro: from.intro,
 		Make: func(tx *gorm.DB) (plan, error) {
 			now, err := loadStored(tx)
 			if err != nil {
@@ -294,9 +352,9 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 			}
 			return from.plan(now), nil
 		},
-		Print: func(out *bytes.Buffer, p plan) { printPlan(out, p, opts.list) },
+		Print: func(out *bytes.Buffer, p plan) { printPlan(out, p, list) },
 		Preview: func(out *bytes.Buffer, tx *gorm.DB, p plan) error {
-			printPlan(out, p, opts.list)
+			printPlan(out, p, list)
 			return printEffects(out, tx, p)
 		},
 	}.Run(database, opts.ApplyOptions, w)
@@ -309,10 +367,7 @@ var allFields = append(slices.Clone(fills.LinkFields), placeField)
 // artist of each skip. Values and names are quoted, which also escapes
 // characters that could rewrite or reorder the line.
 func printPlan(out *bytes.Buffer, p plan, list bool) {
-	verb := "save"
-	if p.Kind == mbtool.KindUndo {
-		verb = "take back"
-	}
+	verb := map[string]string{mbtool.KindSave: "save", mbtool.KindCorrect: "replace", mbtool.KindUndo: "take back"}[p.Kind]
 	perField := map[string]int{}
 	for _, c := range p.Changes {
 		perField[c.Field]++
@@ -323,7 +378,14 @@ func printPlan(out *bytes.Buffer, p plan, list bool) {
 	}
 	if list {
 		for _, c := range p.Changes {
-			fmt.Fprintf(out, "  artist %d %q, %s: %s -> %s\n", c.ArtistID, c.Name, c.Field, c.Before, c.After)
+			fmt.Fprintf(out, "  artist %d %q, %s: %s -> %s", c.ArtistID, c.Name, c.Field, c.Before, c.After)
+			if was, is := shared.DerefOrEmpty(c.Before["metro"]), shared.DerefOrEmpty(c.After["metro"]); was != is {
+				fmt.Fprintf(out, ", metro %q -> %q", was, is)
+			}
+			if len(c.AlsoHeldBy) > 0 && p.Kind == mbtool.KindCorrect {
+				fmt.Fprintf(out, " (the old link is also at %d)", c.AlsoHeldBy)
+			}
+			fmt.Fprintln(out)
 		}
 	}
 	fmt.Fprintf(out, "\nSkipped now: %d values\n", len(p.Skips))
@@ -385,10 +447,18 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
   No page is refreshed at once: each shows the change when its cached copy has expired, an hour at most.
 `, len(pages))
 	if p.Kind == mbtool.KindUndo {
-		fmt.Fprint(out, "  A photo or a city that a job made from one of these values stays.\n\n")
-		return nil
+		fmt.Fprint(out, "  A photo or a city that a job made from one of these values stays.\n")
+		if !slices.ContainsFunc(p.Changes, func(c change) bool { return !c.After.blank() }) {
+			fmt.Fprintln(out)
+			return nil
+		}
 	}
-	places := artistsOf(p.Changes, func(c change) bool { return c.Field == placeField })
+	if p.Kind == mbtool.KindCorrect {
+		if err := printLeftBehind(out, tx, p); err != nil {
+			return err
+		}
+	}
+	places := artistsOf(p.Changes, func(c change) bool { return c.Field == placeField && !c.After.blank() })
 	inMetro := artistsOf(p.Changes, func(c change) bool { return c.Field == placeField && c.After["metro"] != nil })
 	var recent int64
 	if len(places) > 0 {
@@ -397,16 +467,47 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 			return fmt.Errorf("counting recent artists: %w", err)
 		}
 	}
+	cleared := ""
+	if p.Kind == mbtool.KindSave {
+		cleared = `  A Spotify or Bandcamp link that an admin cleared with its button comes back unless --exclude names it,
+    since that leaves no history.
+`
+	}
 	fmt.Fprintf(out, `  artists that get a place: %d, of them in a US metro, so on its scene page: %d
   of those with a place, added to the site in the last %d days: %d. The next weekly scene email
     can name them as new bands, to followers of the scene who turned that email on.
     A follower who has had no such email yet, or an older one, can see more of them.
-  A Spotify or Bandcamp link that an admin cleared with its button comes back unless --exclude names it,
-    since that leaves no history.
-Before --confirm, check the server's switches. With ENABLE_ARTIST_LOCATION_SWEEP=1 it reads the
+%sBefore --confirm, check the server's switches. With ENABLE_ARTIST_LOCATION_SWEEP=1 it reads the
 Bandcamp page of artists with a Bandcamp link and no city. With ENABLE_IMAGE_ENRICH_SWEEP=1 it looks
 for photos through MusicBrainz, Wikidata and Commons, and compares these links to tell namesakes apart.
 
-`, len(places), len(inMetro), recentDays, recent)
+`, len(places), len(inMetro), recentDays, recent, cleared)
+	return nil
+}
+
+// printLeftBehind names the artists that keep something made from a link that is
+// replaced, which may be another band's. The API leaves it too.
+func printLeftBehind(out *bytes.Buffer, tx *gorm.DB, p plan) error {
+	for _, kept := range []struct{ field, what, condition string }{
+		{"bandcamp", "an album player, which the page goes on showing", "coalesce(btrim(bandcamp_embed_url), '') <> ''"},
+		{"spotify", "a photo from Spotify", "image_source = 'spotify' AND coalesce(btrim(image_url), '') <> ''"},
+	} {
+		ids := artistsOf(p.Changes, func(c change) bool { return c.Field == kept.field && !c.Before.blank() })
+		if len(ids) == 0 {
+			continue
+		}
+		var rows []struct {
+			ID         uint
+			Name, Link string
+		}
+		if err := tx.Raw(`SELECT id, name, CASE WHEN ? = 'bandcamp' THEN bandcamp_embed_url ELSE image_url END AS link
+			FROM artists WHERE id IN ? AND `+kept.condition+` ORDER BY id`, kept.field, ids).Scan(&rows).Error; err != nil {
+			return fmt.Errorf("reading what stays: %w", err)
+		}
+		fmt.Fprintf(out, "  artists with a new %s link that keep %s: %d\n", kept.field, kept.what, len(rows))
+		for _, r := range rows {
+			fmt.Fprintf(out, "    artist %d %q, %q\n", r.ID, r.Name, r.Link)
+		}
+	}
 	return nil
 }
