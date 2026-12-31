@@ -2,6 +2,7 @@
 
 import { cn } from '@/lib/utils'
 import { BracketLink } from './BracketLink'
+import { LoadFailedStatus } from './LoadFailedStatus'
 import { formatCount } from './paginationChrome'
 
 interface ShowNextPageProps {
@@ -9,8 +10,6 @@ interface ShowNextPageProps {
   shown: number
   /** The whole list, counted and named: "143 radio shows". */
   totalLabel: string
-  /** What the rows are, in the plural: "radio shows". */
-  noun: string
   /** How many rows the next page brings. */
   nextCount: number
   onShowNext: () => void
@@ -30,7 +29,6 @@ interface ShowNextPageProps {
 export function ShowNextPage({
   shown,
   totalLabel,
-  noun,
   nextCount,
   onShowNext,
   isFetching,
@@ -50,9 +48,7 @@ export function ShowNextPage({
         aria-disabled={isFetching || undefined}
         className={cn(isFetching && 'opacity-50', controlClassName)}
       />
-      <p role="status" className="text-xs text-muted-foreground">
-        {isError && !isFetching ? `Couldn't load more ${noun}. Try again.` : null}
-      </p>
+      <LoadFailedStatus failed={isError && !isFetching} />
     </>
   )
 }

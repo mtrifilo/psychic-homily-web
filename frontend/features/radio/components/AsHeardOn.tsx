@@ -2,14 +2,11 @@
 
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { ChevronDown, Loader2, Radio } from 'lucide-react'
+import { ChevronDown, Radio } from 'lucide-react'
 import { focusListRow } from '@/components/shared/focusListRow'
 import { SectionHeader } from '@/components/shared/SectionHeader'
-import {
-  BRACKET_TAP_TARGET_CLASS,
-  PHONE_TAP_TARGET_CLASS,
-  SHOW_ALL_LINK_CLASS,
-} from '@/components/shared/showAllLink'
+import { BRACKET_TAP_TARGET_CLASS } from '@/components/shared/showAllLink'
+import { ShowAllInPlace } from '@/components/shared/ShowAllInPlace'
 import { ShowNextPage } from '@/components/shared/ShowNextPage'
 import { nextPageCount, pluralize, uniqueBy } from '@/lib/pagedList'
 import { cn } from '@/lib/utils'
@@ -150,13 +147,13 @@ export function AsHeardOn({ entityType, entitySlug, enabled = true }: AsHeardOnP
   if (!summary.data || rows.length === 0) return null
 
   const total = (showingOpened ? opened.data?.pages.at(-1)?.total : undefined) ?? summary.data.total
+  const totalLabel = pluralize(total, 'radio show', 'radio shows')
   // Pending, not loading: offline, the read waits for the connection.
   const isOpening = expanded && opened.isPending
   // A failed open puts "Show all" back, which retries.
   const openFailed = expanded && opened.isLoadingError
 
   const open = () => {
-    if (isOpening) return
     rowsBeforeRequest.current = rows.length
     if (expanded) void opened.refetch()
     else setExpanded(true)
@@ -176,35 +173,21 @@ export function AsHeardOn({ entityType, entitySlug, enabled = true }: AsHeardOnP
       </div>
       <div ref={controlsRef}>
         {!showingOpened && total > rows.length && (
-          // One button through the wait: the spinner takes the label's place
-          // and a keyboard user's focus stays on it.
-          <button
-            type="button"
-            onClick={open}
-            aria-disabled={isOpening || undefined}
-            aria-label={isOpening ? 'Loading radio shows' : undefined}
-            className={cn('sm:mt-2', PHONE_TAP_TARGET_CLASS, SHOW_ALL_LINK_CLASS)}
-          >
-            {isOpening ? (
-              <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin text-muted-foreground" />
-            ) : (
-              <>Show all {pluralize(total, 'radio show', 'radio shows')} →</>
-            )}
-          </button>
-        )}
-        {!showingOpened && (
-          // Mounted before it has text: a live region that arrives with its
-          // message is not announced everywhere.
-          <p role="status" className="sr-only">
-            {openFailed ? "Couldn't load more radio shows. Try again." : null}
-          </p>
+          <ShowAllInPlace
+            totalLabel={totalLabel}
+            noun="radio shows"
+            onOpen={open}
+            isOpening={isOpening}
+            openFailed={openFailed}
+            phoneTapTarget
+            className="sm:mt-2"
+          />
         )}
         {showingOpened && opened.hasNextPage && (
           <div className="mt-2 space-y-1">
             <ShowNextPage
               shown={rows.length}
-              totalLabel={pluralize(total, 'radio show', 'radio shows')}
-              noun="radio shows"
+              totalLabel={totalLabel}
               nextCount={nextPageCount(opened.data?.pages.length ?? 0, total)}
               onShowNext={showNext}
               isFetching={opened.isFetchingNextPage}

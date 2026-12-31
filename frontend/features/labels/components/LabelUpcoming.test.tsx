@@ -244,7 +244,7 @@ describe('LabelUpcoming', () => {
     renderWithProviders(<LabelUpcoming labelIdOrSlug="matador" labelId={1} labelName="Matador Records" />)
 
     const button = await screen.findByRole('button', { name: 'Show all 5 shows →' })
-    expect(button.className).not.toContain('sm:hidden')
+    expect(button.closest('.sm\\:hidden')).toBeNull()
   })
 
   it('offers "Show all" only on a phone when every show fits the desktop summary', async () => {
@@ -255,7 +255,7 @@ describe('LabelUpcoming', () => {
     renderWithProviders(<LabelUpcoming labelIdOrSlug="matador" labelId={1} labelName="Matador Records" />)
 
     const button = await screen.findByRole('button', { name: 'Show all 7 shows →' })
-    expect(button.className).toContain('sm:hidden')
+    expect(button.closest('.sm\\:hidden')).not.toBeNull()
   })
 
   it('keeps the no-city list on screen when the read for the visitor city fails', async () => {
@@ -294,11 +294,22 @@ describe('LabelUpcoming', () => {
     })
     renderWithProviders(<LabelUpcoming labelIdOrSlug="matador" labelId={1} labelName="Matador Records" />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Show all 12 shows →' }))
-    const retry = await screen.findByRole('button', { name: 'Show all 12 shows →' })
+    const button = await screen.findByRole('button', { name: 'Show all 12 shows →' })
+    button.focus()
+    fireEvent.click(button)
+    const line = await screen.findByText("Couldn't load. Try again.")
+    expect(line).toHaveRole('status')
+    expect(line).not.toHaveClass('sr-only')
     expect(document.querySelector('.animate-spin')).toBeNull()
+    expect(upcomingRows()).toHaveLength(10)
+
+    const retry = screen.getByRole('button', { name: 'Show all 12 shows →' })
+    expect(retry).toHaveFocus()
     fireEvent.click(retry)
+    expect(await screen.findByRole('button', { name: 'Loading shows' })).toHaveFocus()
+    expect(screen.queryByText(/Couldn't load/)).toBeNull()
     await waitFor(() => expect(upcomingRows()).toHaveLength(12))
+    expect(screen.queryByText(/Couldn't load/)).toBeNull()
     expect(openAttempts).toBe(2)
   })
 
@@ -324,7 +335,7 @@ describe('LabelUpcoming', () => {
     expect(await screen.findByText('Showing 100 of 130 shows')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /Show next 30/ }))
-    expect(await screen.findByText("Couldn't load more shows. Try again.")).toBeInTheDocument()
+    expect(await screen.findByText("Couldn't load. Try again.")).toBeInTheDocument()
     expect(upcomingRows()).toHaveLength(100)
 
     fireEvent.click(screen.getByRole('button', { name: /Show next 30/ }))

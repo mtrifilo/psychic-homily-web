@@ -172,11 +172,22 @@ describe('LabelRoster', () => {
     })
     const { container } = renderWithProviders(<LabelRoster labelIdOrSlug="matador" />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Show all 12 artists →' }))
-    const retry = await screen.findByRole('button', { name: 'Show all 12 artists →' })
+    const button = await screen.findByRole('button', { name: 'Show all 12 artists →' })
+    button.focus()
+    fireEvent.click(button)
+    const line = await screen.findByText("Couldn't load. Try again.")
+    expect(line).toHaveRole('status')
+    expect(line).not.toHaveClass('sr-only')
     expect(container.querySelector('.animate-spin')).toBeNull()
+    expect(rosterNames()).toHaveLength(10)
+
+    const retry = screen.getByRole('button', { name: 'Show all 12 artists →' })
+    expect(retry).toHaveFocus()
     fireEvent.click(retry)
+    expect(await screen.findByRole('button', { name: 'Loading artists' })).toHaveFocus()
+    expect(screen.queryByText(/Couldn't load/)).toBeNull()
     await waitFor(() => expect(rosterNames()).toHaveLength(12))
+    expect(screen.queryByText(/Couldn't load/)).toBeNull()
     expect(openAttempts).toBe(2)
   })
 
@@ -191,7 +202,7 @@ describe('LabelRoster', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Show all 230 artists →' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Show next 100 →' }))
-    expect(await screen.findByRole('status')).toHaveTextContent("Couldn't load more artists. Try again.")
+    expect(await screen.findByRole('status')).toHaveTextContent("Couldn't load. Try again.")
     expect(screen.getByRole('button', { name: 'Show next 100 →' })).toBeEnabled()
   })
 
