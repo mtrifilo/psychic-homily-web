@@ -90,6 +90,9 @@ import (
 //     COMPLETENESS list: an unlisted column is indistinguishable from a
 //     forgotten one.
 //
+//   - show_text_acts.show_id is moved by moveShowTextActs, onto the end of the
+//     winner's bill, except for a name the winner already bills.
+//
 //   - enrichment_queue.show_id takes a bare re-point. It has no unique index at
 //     all, so one show legitimately holds several queued jobs.
 //
@@ -141,6 +144,7 @@ var showFKColumns = []string{
 	"show_dedup_keys.show_id",
 	"show_notify_queue.show_id",
 	"show_reports.show_id",
+	"show_text_acts.show_id",
 	"show_venues.show_id",
 	"shows.duplicate_of_show_id",
 	"venue_show_alert_batch.show_id",
@@ -191,9 +195,13 @@ func showFKColumnListed(qualified string) bool {
 //     second move would race the trigger for the same rows and could only
 //     produce a key that contradicts the associations it is supposed to
 //     summarize.
+//   - show_text_acts.show_id IS moved, by moveShowTextActs. Its unique key is
+//     on LOWER(act_name), an expression, where moveShowFKRows compares a plain
+//     column, and a name the winner bills as an artist has to be dropped too.
 var showFKColumnsNeverRepointed = []string{
 	"show_dedup_keys.show_id",
 	"show_notify_queue.show_id",
+	"show_text_acts.show_id",
 	"venue_show_alert_batch.show_id",
 }
 
@@ -267,6 +275,9 @@ type ShowDedupSummary struct {
 	ShowArtistsSkipped int64
 	ShowReportsMoved   int64
 	ShowReportsSkipped int64
+	// Text-only names on the loser's bill; see moveShowTextActs.
+	TextActsMoved      int64
+	TextActsSkipped    int64
 	EnrichmentMoved    int64
 	DuplicateOfRepoint int64
 	// NotifyJobsDropped counts show_notify_queue rows deleted with the loser. It
@@ -329,6 +340,8 @@ func (s *ShowDedupSummary) Add(other *ShowDedupSummary) {
 	s.ShowArtistsSkipped += other.ShowArtistsSkipped
 	s.ShowReportsMoved += other.ShowReportsMoved
 	s.ShowReportsSkipped += other.ShowReportsSkipped
+	s.TextActsMoved += other.TextActsMoved
+	s.TextActsSkipped += other.TextActsSkipped
 	s.EnrichmentMoved += other.EnrichmentMoved
 	s.DuplicateOfRepoint += other.DuplicateOfRepoint
 	s.NotifyJobsDropped += other.NotifyJobsDropped
@@ -552,6 +565,15 @@ func MergeDuplicateShow(tx *gorm.DB, winnerID, loserID uint, summary *ShowDedupS
 	if err := syncShowArtistDedupColumns(tx, winnerID); err != nil {
 		return fmt.Errorf("show_artists dedup-column resync: %w", err)
 	}
+
+	// After show_artists, because a text-only name the winner now bills as an
+	// artist is dropped.
+	textActsMoved, textActsSkipped, err := moveShowTextActs(tx, winnerID, loserID)
+	if err != nil {
+		return err
+	}
+	summary.TextActsMoved += textActsMoved
+	summary.TextActsSkipped += textActsSkipped
 
 	// enrichment_queue has no unique index over show_id, so it takes a bare
 	// re-point.
@@ -951,7 +973,7 @@ func RecanonicaliseShowSlug(tx *gorm.DB, showID uint) (bool, error) {
 		return false, fmt.Errorf("load show venues: %w", err)
 	}
 
-	headlinerName := "unknown"
+	headlinerName := ""
 	if len(artists) > 0 {
 		headlinerName = artists[0].Name
 	}
@@ -967,7 +989,7 @@ func RecanonicaliseShowSlug(tx *gorm.DB, showID uint) (bool, error) {
 		state = *show.State
 	}
 
-	canonical := utils.GenerateShowSlug(show.EventDate, headlinerName, venueName, venueTimezone, state)
+	canonical := utils.GenerateShowSlug(show.EventDate, ShowSlugName(headlinerName, show.Title), venueName, venueTimezone, state)
 	current := ""
 	if show.Slug != nil {
 		current = *show.Slug

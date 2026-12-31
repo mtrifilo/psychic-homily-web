@@ -133,12 +133,24 @@ type Show struct {
 	// release/festival imagery. PSY-521.
 	ImageURL *string `json:"image_url,omitempty" gorm:"column:image_url"`
 
+	// NightKind is what kind of night this is, in the source's words ("dance
+	// party"). NULL when the source does not say; never a blank string.
+	NightKind *string `json:"night_kind,omitempty" gorm:"column:night_kind;type:varchar(255)"`
+
+	// IsPartyNight marks a night known by its name rather than by who performs.
+	// It is what somebody said about the show, never derived from NightKind or an
+	// empty bill, and it decides nothing while the bill has an artist: read it
+	// through shared.NotPartyNightSQL.
+	IsPartyNight bool `json:"is_party_night" gorm:"column:is_party_night;not null;default:false"`
+
 	// Status flags (admin-controlled)
 	IsSoldOut   bool `gorm:"column:is_sold_out;not null;default:false"`
 	IsCancelled bool `gorm:"column:is_cancelled;not null;default:false"`
 
 	// Relationships
-	Venues  []Venue  `gorm:"many2many:show_venues;"`
+	Venues []Venue `gorm:"many2many:show_venues;"`
+	// Artists are the acts that have an artist page. A bill can also hold
+	// text-only names; those are ShowTextAct rows and are not loaded here.
 	Artists []Artist `gorm:"many2many:show_artists;"`
 	// Submitter relationship (optional, for eager loading)
 	Submitter *auth.User `gorm:"foreignKey:SubmittedBy"`
@@ -181,6 +193,42 @@ type ShowArtist struct {
 // TableName specifies the table name for ShowArtist
 func (ShowArtist) TableName() string {
 	return "show_artists"
+}
+
+// ShowTextAct is one performer on a show's bill that is stored as text, because
+// no artist exists for it. Nothing links to it and no artist is created from it.
+//
+// Position is the act's 0-based place on the whole bill, artists included, while
+// ShowArtist.Position counts artists only. The two are written independently, so
+// a stored Position can point past the end of the bill; shared.PlaceShowTextActs
+// resolves it for a reader. ShowTextActLast is the place of an act nobody placed.
+type ShowTextAct struct {
+	ID      uint    `gorm:"primaryKey"`
+	ShowID  uint    `gorm:"column:show_id;not null"`
+	ActName string  `gorm:"column:act_name;not null"`
+	ActKind *string `gorm:"column:act_kind"`
+
+	Position int `gorm:"column:position;not null"`
+}
+
+// ShowTextActLast is the stored Position of an act billed after everyone else. It
+// is past the end of every bill, so the act stays last when artists are added. A
+// show merge can store more than this, which means the same.
+const ShowTextActLast = 1_000_000
+
+// StatedPosition is the place a source or a person gave the act, nil when nobody
+// did. An export carries it and not the resolved place, which an import would take
+// for a stated one.
+func (a ShowTextAct) StatedPosition() *int {
+	if a.Position >= ShowTextActLast {
+		return nil
+	}
+	return &a.Position
+}
+
+// TableName specifies the table name for ShowTextAct
+func (ShowTextAct) TableName() string {
+	return "show_text_acts"
 }
 
 // ShowVenue represents the junction table for shows and venues

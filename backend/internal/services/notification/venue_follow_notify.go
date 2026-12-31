@@ -573,10 +573,12 @@ func (s *NotificationFilterService) loadVenueAlertBatch(key venueAlertGroupKey) 
 	type batchMemberRow struct {
 		catalogm.Show
 		AccruedAt time.Time `gorm:"column:accrued_at"`
+		Announced bool      `gorm:"column:announced"`
 	}
 	var rows []batchMemberRow
 	err = s.db.Raw(`
-		SELECT s.*, b.created_at AS accrued_at
+		SELECT s.*, b.created_at AS accrued_at,
+		       `+shared.NotPartyNightSQL("s")+` AS announced
 		FROM shows s
 		JOIN venue_show_alert_batch b ON b.show_id = s.id
 		-- Re-validate the membership against the CURRENT bill. A show's venues
@@ -591,13 +593,6 @@ func (s *NotificationFilterService) loadVenueAlertBatch(key venueAlertGroupKey) 
 			key.VenueID, key.AlertDay, err)
 	}
 
-	shows := make([]catalogm.Show, 0, len(rows))
-	accruedAt := make(map[uint]time.Time, len(rows))
-	for _, r := range rows {
-		shows = append(shows, r.Show)
-		accruedAt[r.ID] = r.AccruedAt
-	}
-
 	// Re-check announceability at DELIVERY time with the SAME predicate the
 	// show-notify outbox uses at its own delivery. Between accrual and flush a
 	// show can be unpublished, cancelled or deleted, and announcing something
@@ -605,24 +600,29 @@ func (s *NotificationFilterService) loadVenueAlertBatch(key venueAlertGroupKey) 
 	// the quiet window, not a poll interval, so it is minutes rather than
 	// seconds.
 	now := time.Now()
-	members := make([]venueAlertShow, 0, len(shows))
-	ids := make([]uint, 0, len(shows))
+	members := make([]venueAlertShow, 0, len(rows))
+	ids := make([]uint, 0, len(rows))
 	// resolved is EVERY member row this flush read, announceable or not. It is
 	// what the dispatch stamp is bounded by, and it must include the ones being
 	// skipped: they were considered and rejected, so leaving them undispatched
 	// would re-select the group forever.
-	resolved := make([]uint, 0, len(shows))
-	for i := range shows {
-		resolved = append(resolved, shows[i].ID)
-		if ok, _ := catalogm.ShowAnnounceable(&shows[i], now); !ok {
+	resolved := make([]uint, 0, len(rows))
+	for i := range rows {
+		resolved = append(resolved, rows[i].ID)
+		if ok, _ := catalogm.ShowAnnounceable(&rows[i].Show, now); !ok {
+			continue
+		}
+		// An edit can turn a show into a party night after accrual, and one is
+		// not announced (see MatchAndNotify).
+		if !rows[i].Announced {
 			continue
 		}
 		members = append(members, venueAlertShow{
-			ID:          shows[i].ID,
-			Title:       shows[i].Title,
-			Slug:        shows[i].Slug,
-			EventDate:   shows[i].EventDate,
-			SubmittedBy: shows[i].SubmittedBy,
+			ID:          rows[i].ID,
+			Title:       rows[i].Title,
+			Slug:        rows[i].Slug,
+			EventDate:   rows[i].EventDate,
+			SubmittedBy: rows[i].SubmittedBy,
 			// EDITED AFTER ACCRUAL. Not a membership question — an EMAIL question.
 			//
 			// Unlike the artist alert, which sends inside MatchAndNotify with the
@@ -649,9 +649,9 @@ func (s *NotificationFilterService) loadVenueAlertBatch(key venueAlertGroupKey) 
 			// name, which lives on the venue row. Fencing that too would drop
 			// digests every time a geocode or timezone sweep touched a venue row,
 			// which trades a narrow risk for a broad silent loss.
-			EditedAfterAccrual: shows[i].UpdatedAt.After(accruedAt[shows[i].ID]),
+			EditedAfterAccrual: rows[i].UpdatedAt.After(rows[i].AccruedAt),
 		})
-		ids = append(ids, shows[i].ID)
+		ids = append(ids, rows[i].ID)
 	}
 
 	// Deterministic reading order: a digest that shuffled between renders would
@@ -681,32 +681,14 @@ func (s *NotificationFilterService) loadVenueAlertBatch(key venueAlertGroupKey) 
 // batch, rather than one per show. A season's calendar drop is a large batch and
 // this runs on a poller tick shared with every other pending batch.
 //
-// A show with no artists keeps an empty bill and still appears: an
-// artist-less listing is ordinary during ingest, and dropping it would make the
-// count in the headline disagree with the list under it.
+// A show with no bill, or whose bill this read could not fetch, still appears:
+// dropping it would make the count in the headline disagree with the list under
+// it.
 func (s *NotificationFilterService) fillVenueAlertBills(members []venueAlertShow, showIDs []uint) {
-	if len(showIDs) == 0 {
-		return
-	}
-	var rows []struct {
-		ShowID uint   `gorm:"column:show_id"`
-		Name   string `gorm:"column:name"`
-	}
-	err := s.db.Raw(`
-		SELECT sa.show_id, a.name
-		FROM show_artists sa
-		JOIN artists a ON a.id = sa.artist_id
-		WHERE sa.show_id = ANY(?)
-		ORDER BY sa.show_id, sa.position ASC, a.id ASC
-	`, pq.Array(showIDs)).Scan(&rows).Error
+	byShow, err := shared.BatchResolveShowBillNames(s.db, showIDs)
 	if err != nil {
 		log.Printf("venue-alert flush: bills for %d shows: %v", len(showIDs), err)
 		return
-	}
-
-	byShow := make(map[uint][]string, len(showIDs))
-	for _, r := range rows {
-		byShow[r.ShowID] = append(byShow[r.ShowID], r.Name)
 	}
 	for i := range members {
 		members[i].ArtistText = strings.Join(byShow[members[i].ID], ", ")

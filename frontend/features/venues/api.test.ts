@@ -77,7 +77,7 @@ describe('venueQueryKeys', () => {
     // one entry.
     expect(
       venueQueryKeys.showsPage(42, { timeFilter: 'upcoming', limit: 50 }),
-    ).toEqual(['venues', 'shows', '42', 'upcoming', 50, null, null])
+    ).toEqual(['venues', 'shows', '42', 'upcoming', 50, null, null, false])
   })
 
   it('keys a shows page on its year and offset (PSY-1753)', () => {
@@ -151,7 +151,7 @@ describe('venueQueryKeys', () => {
   it('normalizes omitted params to null rather than a key hole', () => {
     expect(
       venueQueryKeys.showsPage(42, { timeFilter: 'upcoming', limit: 20 }),
-    ).toEqual(['venues', 'shows', '42', 'upcoming', 20, null, null])
+    ).toEqual(['venues', 'shows', '42', 'upcoming', 20, null, null, false])
     expect(venueQueryKeys.showsPage(42, { timeFilter: 'upcoming' })).toEqual([
       'venues',
       'shows',
@@ -160,6 +160,7 @@ describe('venueQueryKeys', () => {
       null,
       null,
       null,
+      false,
     ])
   })
 

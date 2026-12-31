@@ -18,7 +18,7 @@ export const ShowErrorCode = {
   SHOW_INVALID_ID: 'SHOW_INVALID_ID',
   SHOW_VALIDATION_FAILED: 'SHOW_VALIDATION_FAILED',
   VENUE_REQUIRED: 'VENUE_REQUIRED',
-  ARTIST_REQUIRED: 'ARTIST_REQUIRED',
+  SHOW_ARTIST_OR_TITLE_REQUIRED: 'SHOW_ARTIST_OR_TITLE_REQUIRED',
   INVALID_EVENT_DATE: 'INVALID_EVENT_DATE',
   SERVICE_UNAVAILABLE: 'SERVICE_UNAVAILABLE',
   UNKNOWN: 'UNKNOWN',
@@ -92,7 +92,7 @@ export class ShowError extends Error {
     return (
       this.code === ShowErrorCode.SHOW_VALIDATION_FAILED ||
       this.code === ShowErrorCode.VENUE_REQUIRED ||
-      this.code === ShowErrorCode.ARTIST_REQUIRED ||
+      this.code === ShowErrorCode.SHOW_ARTIST_OR_TITLE_REQUIRED ||
       this.code === ShowErrorCode.INVALID_EVENT_DATE
     )
   }
@@ -235,8 +235,8 @@ export function getShowErrorMessage(code: ShowErrorCodeType): string {
       return 'Validation failed'
     case ShowErrorCode.VENUE_REQUIRED:
       return 'At least one venue is required'
-    case ShowErrorCode.ARTIST_REQUIRED:
-      return 'At least one artist is required'
+    case ShowErrorCode.SHOW_ARTIST_OR_TITLE_REQUIRED:
+      return 'Add an artist or a show title.'
     case ShowErrorCode.INVALID_EVENT_DATE:
       return 'Invalid event date'
     case ShowErrorCode.SERVICE_UNAVAILABLE:

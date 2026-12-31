@@ -978,6 +978,7 @@ describe('venueRailShowsUrl', () => {
     // restated on the route would seed a page its two filters can empty out.
     expect(venueRailShowsUrl(10)).toContain(`limit=${VENUE_RAIL_FETCH_LIMIT}`)
     expect(venueRailShowsUrl(10)).toContain('time_filter=upcoming')
+    expect(venueRailShowsUrl(10)).toContain('exclude_party_nights=true')
     expect(venueRailShowsUrl(10)).toContain('/venues/10/shows?')
   })
 })

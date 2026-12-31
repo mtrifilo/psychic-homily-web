@@ -231,3 +231,22 @@ func (s *SceneCalendarFeedSuite) TestQuietSceneServesAnEmptyCalendar() {
 	s.Contains(body, "X-WR-CALNAME:Shows in Testville\\, ZZ")
 	s.Contains(body, "END:VCALENDAR")
 }
+
+// A party night is on no scene feed. A concert with no artist is, under its
+// title and with its text-only names, as the venue's feed carries it.
+func (s *SceneCalendarFeedSuite) TestShowsWithNoArtist() {
+	verified, _ := s.seedScene()
+	at := time.Now().UTC().AddDate(0, 0, 7)
+	concert := s.seedShow("Film Music Live", at, catalogm.ShowStatusApproved, false, verified)
+	party := s.seedShow("Emo Night", at, catalogm.ShowStatusApproved, false, verified)
+	s.Require().NoError(s.db.Exec("UPDATE shows SET is_party_night = TRUE WHERE id = ?", party.ID).Error)
+	for _, id := range []uint{concert.ID, party.ID} {
+		s.Require().NoError(s.db.Create(&catalogm.ShowTextAct{ShowID: id, ActName: "Tribute Band"}).Error)
+	}
+
+	wire, _ := s.generate()
+	feed := unfoldICS(wire)
+	s.NotContains(feed, "Emo Night")
+	s.Contains(feed, "SUMMARY:Film Music Live")
+	s.Equal(1, strings.Count(feed, "Tribute Band"), "named in the concert's description")
+}

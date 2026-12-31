@@ -216,6 +216,9 @@ type GetVenueShowsRequest struct {
 	// shared.VenueLocalYearCondition's own, above which it stops emitting the
 	// sargable bounds because the Go timestamps stop round-tripping.
 	Year int `query:"year" default:"0" minimum:"0" maximum:"9999" doc:"Filter to a single venue-local calendar year. 0 (default) returns every year. Use /venues/{venue_id}/shows/years to discover which years have shows."`
+	// ExcludePartyNights is opt-in, so a client that does not know the parameter
+	// keeps the whole list.
+	ExcludePartyNights bool `query:"exclude_party_nights" doc:"If true, leave out party nights: shows marked is_party_night with no artist on the bill"`
 }
 
 // GetVenueShowsResponse represents the response for the venue shows endpoint
@@ -253,6 +256,8 @@ func (h *VenueHandler) GetVenueShowsHandler(ctx context.Context, req *GetVenueSh
 		Limit:      limit,
 		Offset:     req.Offset,
 		Year:       req.Year,
+
+		ExcludePartyNights: req.ExcludePartyNights,
 	})
 	if err != nil {
 		var venueErr *apperrors.VenueError

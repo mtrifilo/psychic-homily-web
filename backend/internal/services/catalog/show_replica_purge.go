@@ -513,6 +513,7 @@ var showFKRefs = []struct {
 	dropped              bool
 }{
 	{"show_reports (cascade)", "show_reports", "show_id", true},
+	{"show_text_acts (cascade)", "show_text_acts", "show_id", true},
 	{"enrichment_queue (cascade)", "enrichment_queue", "show_id", true},
 	{"show_notify_queue (cascade)", "show_notify_queue", "show_id", true},
 	{"venue_show_alert_batch (cascade)", "venue_show_alert_batch", "show_id", true},

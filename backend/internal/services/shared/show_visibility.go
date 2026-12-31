@@ -439,6 +439,37 @@ func UncancelledShowPredicateSQL(alias string) string {
 	return "(" + alias + ".is_cancelled = false)"
 }
 
+// NotPartyNightSQL leaves party nights out of a show set. It is the one
+// definition of a party night: a show marked as one (shows.is_party_night) with
+// no artist on its bill. Text-only names (catalog.ShowTextAct) are not artists.
+//
+// The mark decides nothing on a show with an artist, and an empty bill decides
+// nothing on its own: a concert whose performers have no artist page is a
+// concert, listed and announced as one.
+//
+// A party night has its own page, and the shows list, its venue's page, the
+// library of a person who saved it and a collection somebody put it in list it.
+// No other visitor surface does: not the scene pages, home, explore, search, tag
+// pages, charts, a feed or an alert to followers. Every query behind those that
+// does not already join show_artists needs this fragment.
+//
+// NOT a visibility gate: the show is public, as UncancelledShowPredicateSQL's
+// rows are. alias is the shows table's in the query. It renders no placeholder,
+// so the fragment carries no bind parameters.
+func NotPartyNightSQL(alias string) string {
+	return "(NOT " + alias + ".is_party_night OR EXISTS (SELECT 1 FROM show_artists billed WHERE billed.show_id = " + alias + ".id))"
+}
+
+// IsPartyNight asks NotPartyNightSQL about one show. A show that does not exist
+// is not one.
+func IsPartyNight(db *gorm.DB, showID uint) (bool, error) {
+	var ids []uint
+	err := db.Model(&catalogm.Show{}).
+		Where("shows.id = ? AND NOT "+NotPartyNightSQL("shows"), showID).
+		Pluck("shows.id", &ids).Error
+	return len(ids) > 0, err
+}
+
 // PublicShowRevisionsSQL is VisibleShowRevisionsSQL's public tier, inlined.
 //
 // Shares the revision skeleton and the EXISTS shape with the bound form, so the

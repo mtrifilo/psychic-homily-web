@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -781,14 +782,17 @@ func (suite *DataSyncServiceIntegrationTestSuite) TestImportShow_SameNamedVenueI
 }
 
 func (suite *DataSyncServiceIntegrationTestSuite) TestImportShow_SameDayDifferentTime_NotDuplicate() {
-	// A matinee and an evening show with the same title+venue on the same calendar
-	// day differ only in time-of-day. They are distinct shows, not duplicates: the
+	// A matinee and an evening show with the same bill, title and venue on the same
+	// calendar day differ only in time-of-day. They are distinct shows, not duplicates: the
 	// dedup gate keys on the full event_date timestamp, so the second import must be
 	// created rather than skipped.
 	venue := suite.createVenue("Matinee Venue", "NYC", "NY", true)
 	matinee := time.Date(2025, 6, 15, 15, 0, 0, 0, time.UTC)
 	evening := time.Date(2025, 6, 15, 21, 0, 0, 0, time.UTC)
 	existing := suite.createShow("Same Day Show", matinee, catalogm.ShowStatusApproved, venue)
+	artist := &catalogm.Artist{Name: "Matinee Band"}
+	suite.Require().NoError(suite.db.Create(artist).Error)
+	suite.Require().NoError(suite.db.Create(&catalogm.ShowArtist{ShowID: existing.ID, ArtistID: artist.ID, Position: 0}).Error)
 
 	result, err := suite.service.ImportData(contracts.DataImportRequest{
 		Shows: []contracts.ExportedShow{
@@ -797,6 +801,7 @@ func (suite *DataSyncServiceIntegrationTestSuite) TestImportShow_SameDayDifferen
 				EventDate: evening.Format(time.RFC3339),
 				Status:    "approved",
 				Venues:    []contracts.ExportedVenue{{Name: "Matinee Venue", City: "NYC", State: "NY"}},
+				Artists:   []contracts.ExportedShowArtist{{Name: "Matinee Band"}},
 			},
 		},
 	})
@@ -1093,4 +1098,72 @@ func (suite *DataSyncServiceIntegrationTestSuite) TestImportData_FullRoundTrip()
 	suite.Equal("RT Venue", show.Venues[0].Name)
 	suite.Require().Len(show.Artists, 1)
 	suite.Equal("RT Band", show.Artists[0].Name)
+}
+
+// A show with no artist travels with its text-only names and its kind of night,
+// and a second import finds it by title for the whole venue-local day.
+func (suite *DataSyncServiceIntegrationTestSuite) TestImportShow_NoArtistRoundTrip() {
+	venue := suite.createVenue("Party Room", "NYC", "NY", true)
+	eventDate := time.Date(2025, 8, 2, 1, 0, 0, 0, time.UTC)
+	show := suite.createShow("Emo Night", eventDate, catalogm.ShowStatusApproved, venue)
+	kind := "DJ set"
+	suite.Require().NoError(suite.db.Create(&[]catalogm.ShowTextAct{
+		{ShowID: show.ID, ActName: "DJ Example", ActKind: &kind, Position: 0},
+		{ShowID: show.ID, ActName: "DJ Other", Position: 3},
+		{ShowID: show.ID, ActName: "DJ Unplaced", Position: catalogm.ShowTextActLast},
+	}).Error)
+	suite.Require().NoError(suite.db.Exec("UPDATE shows SET night_kind = 'dance party', is_party_night = TRUE WHERE id = ?", show.ID).Error)
+
+	exported, err := suite.service.ExportShows(contracts.ExportShowsParams{Status: "approved"})
+	suite.Require().NoError(err)
+	suite.Require().Len(exported.Shows, 1)
+	suite.Require().NoError(suite.db.Exec("DELETE FROM shows").Error)
+
+	result, err := suite.service.ImportData(contracts.DataImportRequest{Shows: exported.Shows})
+	suite.Require().NoError(err)
+	suite.Equal(1, result.Shows.Imported, "%v", result.Shows.Messages)
+
+	var imported catalogm.Show
+	suite.Require().NoError(suite.db.Where("title = ?", "Emo Night").First(&imported).Error)
+	suite.Require().NotNil(imported.NightKind)
+	suite.Equal("dance party", *imported.NightKind)
+	suite.True(imported.IsPartyNight)
+	suite.Contains(*imported.Slug, "emo-night")
+	var acts []catalogm.ShowTextAct
+	suite.Require().NoError(suite.db.Where("show_id = ?", imported.ID).Order("position").Find(&acts).Error)
+	suite.Require().Len(acts, 3)
+	suite.Equal("DJ Example", acts[0].ActName)
+	suite.Equal(kind, *acts[0].ActKind)
+	suite.Equal("DJ Other", acts[1].ActName)
+	suite.Equal("DJ Unplaced", acts[2].ActName)
+	suite.Equal([]int{0, 3, catalogm.ShowTextActLast}, []int{acts[0].Position, acts[1].Position, acts[2].Position},
+		"the copy has the stated places, not the ones this bill resolves them to")
+	payload, err := json.Marshal(exported.Shows[0].TextActs)
+	suite.Require().NoError(err)
+	suite.JSONEq(`[{"name":"DJ Example","kind":"DJ set","position":0},{"name":"DJ Other","position":3},{"name":"DJ Unplaced"}]`, string(payload))
+
+	again := exported.Shows[0]
+	again.Title = "EMO NIGHT"
+	again.EventDate = eventDate.Add(time.Hour).Format(time.RFC3339)
+	noCity := again
+	noCity.Venues = append([]contracts.ExportedVenue(nil), again.Venues...)
+	noCity.Venues[0].City = ""
+	untitled := exported.Shows[0]
+	untitled.Title = ""
+	badKind, badAct := exported.Shows[0], exported.Shows[0]
+	badKind.Title, badAct.Title = "Bad Kind", "Bad Act"
+	long := strings.Repeat("x", 300)
+	badKind.NightKind = &long
+	badAct.TextActs = []contracts.ExportedShowTextAct{{Name: " "}}
+	result, err = suite.service.ImportData(contracts.DataImportRequest{Shows: []contracts.ExportedShow{again, noCity, untitled, badKind, badAct}, DryRun: true})
+	suite.Require().NoError(err)
+	suite.Equal(2, result.Shows.Duplicates, "%v", result.Shows.Messages)
+	suite.Equal(3, result.Shows.Errors, "no name at all, a kind too long, a nameless text act: %v", result.Shows.Messages)
+
+	blankKind := exported.Shows[0]
+	blank := " "
+	blankKind.Title, blankKind.NightKind = "Blank Kind", &blank
+	result, err = suite.service.ImportData(contracts.DataImportRequest{Shows: []contracts.ExportedShow{blankKind}})
+	suite.Require().NoError(err)
+	suite.Equal(1, result.Shows.Imported, "%v", result.Shows.Messages)
 }

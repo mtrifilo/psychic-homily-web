@@ -1746,6 +1746,7 @@ func venueLocalUpcomingCountSQL(junction, entityFK, entityRestriction string) st
 	    JOIN shows ON shows.id = j.show_id
 	    ` + shared.VenueTZJoin + `
 	    WHERE ` + shared.PublicShowPredicateSQL("shows") + `
+	      AND ` + shared.NotPartyNightSQL("shows") + `
 	      AND ` + shared.VenueLocalDateCondition("upcoming") + entityRestriction + `
 	    GROUP BY j.` + entityFK + `
 	)`

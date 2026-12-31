@@ -515,6 +515,7 @@ describe('VenuePage upcoming shows', () => {
       200,
       null,
       null,
+      false,
     ])
     expect(seeded?.state.data).toMatchObject({ shows: [futureShow()], venue_id: VENUE_ID })
     expect(seeded?.state.dataUpdatedAt).toBe(0)

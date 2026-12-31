@@ -1,12 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook } from '@testing-library/react'
 import { usePrefetchRoutes } from './usePrefetchRoutes'
-// Deliberately NOT mocked: the show entries must be prefetched under the REAL
+// Deliberately NOT mocked: the rows must be prefetched under the REAL
 // first-screen constants, which is what makes them the entry an arriving
 // `/shows` reads rather than a sibling that merely hashes the same today.
 import {
-  SHOW_CITIES_FIRST_SCREEN_KEY,
-  SHOW_CITIES_FIRST_SCREEN_URL,
   SHOWS_CALENDAR_FIRST_SCREEN_KEY,
   SHOWS_CALENDAR_FIRST_SCREEN_URL,
 } from '@/features/shows/api'
@@ -88,11 +86,11 @@ describe('usePrefetchRoutes', () => {
     expect(cancelSpy).toHaveBeenCalledWith(99)
   })
 
-  // The entries must be warmed under the SAME keys and URLs `/shows` reads on
+  // The entry must be warmed under the SAME key and URL `/shows` reads on
   // arrival (a viewer-specific key, such as one carrying the timezone, would
   // warm an entry that page never reads). The set is pinned exactly because
   // every home load pays for each read.
-  it('pre-loads only the /shows rows and city facet, under their first-screen keys', () => {
+  it('pre-loads only the /shows rows, under their first-screen key', () => {
     window.requestIdleCallback = vi.fn((cb: IdleRequestCallback) => {
       cb({ didTimeout: false, timeRemaining: () => 50 })
       return 1
@@ -102,14 +100,10 @@ describe('usePrefetchRoutes', () => {
     const { unmount } = renderHook(() => usePrefetchRoutes())
 
     const calls = mockPrefetchQuery.mock.calls.map(c => c[0])
-    expect(calls.map(c => c.queryKey)).toEqual([
-      SHOWS_CALENDAR_FIRST_SCREEN_KEY,
-      SHOW_CITIES_FIRST_SCREEN_KEY,
-    ])
+    expect(calls.map(c => c.queryKey)).toEqual([SHOWS_CALENDAR_FIRST_SCREEN_KEY])
     for (const call of calls) call.queryFn()
     expect(mockApiRequest.mock.calls.map(c => c[0])).toEqual([
       SHOWS_CALENDAR_FIRST_SCREEN_URL,
-      SHOW_CITIES_FIRST_SCREEN_URL,
     ])
 
     unmount()

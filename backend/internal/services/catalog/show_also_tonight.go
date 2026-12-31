@@ -191,9 +191,9 @@ func (s *SceneService) GetShowAlsoTonight(idOrSlug string) (*contracts.ShowAlsoT
 }
 
 // sceneScopeIncludesShow answers whether one show sits in the metro's scope: the
-// room predicate (trackedVenuePredicate) and approved-status filter
-// GetSceneShowsInRange applies, asked about a single row. It carries no date
-// term and no clock.
+// room predicate (trackedVenuePredicate), approved-status and not-a-party-night
+// filters GetSceneShowsInRange applies, asked about a single row. It carries no
+// date term and no clock.
 //
 // The room predicate must stay the one that query uses. This gates a LINK to
 // the scene-day page, so a wider rule here promises a reader their show is
@@ -222,6 +222,7 @@ func (s *SceneService) sceneScopeIncludesShow(scope sceneScope, showID uint) (bo
 			WHERE `+vp+`
 			  AND s.id = ?
 			  AND s.status = ?
+			  AND `+shared.NotPartyNightSQL("s")+`
 		)
 	`, args...).Scan(&listed).Error; err != nil {
 		return false, fmt.Errorf("failed to check scene membership: %w", err)

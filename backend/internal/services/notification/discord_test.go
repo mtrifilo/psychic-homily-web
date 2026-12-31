@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -370,6 +371,62 @@ func TestNotifyNewShow_Success(t *testing.T) {
 		}
 	}
 	assert.True(t, hasActions, "pending show should have actions field")
+}
+
+// A burst line keeps the whole bill while it fits, and gives up the end of the
+// artists, not the text-only names, when it does not.
+func TestNotifyNewShow_BurstLineKeepsTheTextOnlyNames(t *testing.T) {
+	svc, payloads, clk := setupDiscordTest(t)
+	fits, overflows := strings.Repeat("a", showSummaryLineMaxRunes/2+20), strings.Repeat("b", showSummaryLineMaxRunes)
+	for i, artist := range []string{fits, overflows} {
+		show := approvedShow(uint(i+1), artist)
+		show.TextActs = []contracts.ShowTextActResponse{{Name: "DJ Example"}}
+		svc.NotifyNewShow(show)
+	}
+	clk.Advance(showBurstQuietWindow)
+	lines := strings.Split(parseWebhookPayload(t, waitForPayload(t, payloads)).Embeds[0].Description, "\n")
+	require.Len(t, lines, 2)
+	const tail = ", DJ Example at Valley Bar, Jul 14, 2026 8:00 PM"
+	assert.Equal(t, fits+tail, lines[0])
+	assert.Equal(t, overflows[:showSummaryLineMaxRunes/2]+"…"+tail, lines[1])
+}
+
+// A show with no artist is told apart by its title, and its text-only names and
+// its kind of night are public text a moderator has to see.
+func TestNotifyNewShow_NoArtist(t *testing.T) {
+	svc, payloads, clk := setupDiscordTest(t)
+	kind := "dance party"
+	show := func(id uint) *contracts.ShowResponse {
+		show := approvedShow(id, "")
+		show.Artists, show.NightKind = nil, &kind
+		show.TextActs = []contracts.ShowTextActResponse{{Name: "DJ Example"}}
+		return show
+	}
+	pending := show(8)
+	pending.Status = "pending"
+	svc.NotifyNewShow(pending)
+	fields := map[string]string{}
+	for _, field := range parseWebhookPayload(t, waitForPayload(t, payloads)).Embeds[0].Fields {
+		fields[field.Name] = field.Value
+	}
+	assert.Equal(t, "N/A", fields["Artist(s)"])
+	assert.Equal(t, "DJ Example", fields["Text-only names"])
+	assert.Equal(t, kind, fields["Kind of night"])
+
+	long := show(11)
+	long.Status = "pending"
+	for range 50 {
+		long.TextActs = append(long.TextActs, contracts.ShowTextActResponse{Name: strings.Repeat("x", 255)})
+	}
+	svc.NotifyNewShow(long)
+	for _, field := range parseWebhookPayload(t, waitForPayload(t, payloads)).Embeds[0].Fields {
+		assert.LessOrEqual(t, utf8.RuneCountInString(field.Value), 512, field.Name)
+	}
+
+	svc.NotifyNewShow(show(9))
+	svc.NotifyNewShow(show(10))
+	clk.Advance(showBurstQuietWindow)
+	assert.Contains(t, string(waitForPayload(t, payloads)), "Show 9, DJ Example at ")
 }
 
 // The new-show embed is the one Discord surface that names an hour, so it is

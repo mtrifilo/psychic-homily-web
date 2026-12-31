@@ -1549,3 +1549,71 @@ func (s *NotificationFilterSuite) TestVenueAlert_EachLaneCountsWhatItStillOwed()
 	s.Equal("Someone else", venueRow.AlertShows[0].Title)
 	s.assertListAgreesWithCount(*venueRow)
 }
+
+// A party night is announced to nobody, also when an edit makes a show one
+// between the accrual and the flush.
+func (s *NotificationFilterSuite) TestVenueAlert_PartyNightIsNotAnnounced() {
+	userID := s.createTestUser()
+	venueID := s.createTestVenue("Valley Bar")
+	s.followVenueWithAlerts(userID, venueID, `{}`)
+	day := venueLocalToday()
+	mark := func(showID uint) {
+		s.Require().NoError(s.db.Exec(`UPDATE shows SET is_party_night = TRUE WHERE id = ?`, showID).Error)
+	}
+
+	party := s.createTestShow("Emo Night", nil, []uint{venueID})
+	mark(party)
+	s.Require().NoError(s.db.Exec(
+		`INSERT INTO show_text_acts (show_id, act_name, position) VALUES (?, 'DJ Example', 0)`, party).Error)
+	s.announce(party)
+	s.Zero(s.batchMembers(venueID, day), "a text-only name is not an artist")
+
+	later := s.createTestShow("Film Music Live", nil, []uint{venueID})
+	s.announce(later)
+	s.EqualValues(1, s.batchMembers(venueID, day))
+	mark(later)
+	s.flushNow()
+	s.Zero(s.venueInAppAlerts(userID, venueID, day))
+
+	// Marked after its alert went out, a show leaves the alert's list.
+	kept := s.createTestShow("Concert", []uint{s.createTestArtist("Band K")}, []uint{venueID})
+	corrected := s.createTestShow("Silent Disco", nil, []uint{venueID})
+	s.announce(kept)
+	s.announce(corrected)
+	s.flushNow()
+	s.Len(s.venueAlertRow(userID).AlertShows, 2)
+	mark(corrected)
+	left := s.venueAlertRow(userID).AlertShows
+	s.Require().Len(left, 1)
+	s.Equal(kept, left[0].ID)
+}
+
+// A concert with no artist is announced, by its title or, untitled, by the
+// text-only names on its bill. So is a marked show that bills an artist.
+func (s *NotificationFilterSuite) TestVenueAlert_NamesAConcertWithNoArtist() {
+	userID := s.createTestUser()
+	venueID := s.createTestVenue("Valley Bar")
+	s.followVenueWithAlerts(userID, venueID, `{}`)
+
+	titled := s.createTestShow("Film Music Live", nil, []uint{venueID})
+	untitled := s.createTestShow("tribute", nil, []uint{venueID})
+	s.untitle(untitled)
+	for _, id := range []uint{titled, untitled} {
+		s.Require().NoError(s.db.Exec(
+			`INSERT INTO show_text_acts (show_id, act_name, position) VALUES (?, 'Tribute Band', 0)`, id).Error)
+	}
+	marked := s.createTestShow("Album Release", []uint{s.createTestArtist("Band A")}, []uint{venueID})
+	s.Require().NoError(s.db.Exec(`UPDATE shows SET is_party_night = TRUE WHERE id = ?`, marked).Error)
+
+	base := time.Now().Add(72 * time.Hour).Truncate(time.Second)
+	for i, id := range []uint{titled, untitled, marked} {
+		s.setShowDate(id, base.Add(time.Duration(i)*24*time.Hour))
+		s.announce(id)
+	}
+	s.Equal(1, s.flushNow())
+
+	e := s.venueAlertRow(userID)
+	s.Require().Len(e.AlertShows, 3)
+	s.Equal([]string{"Film Music Live", "Tribute Band", "Album Release"},
+		[]string{e.AlertShows[0].Title, e.AlertShows[1].Title, e.AlertShows[2].Title})
+}

@@ -201,6 +201,7 @@ func sceneQualifyingGroupingSQL(extraJoins string) string {
 		FROM venues v
 		LEFT JOIN show_venues scene_sv ON scene_sv.venue_id = v.id
 		LEFT JOIN shows ON shows.id = scene_sv.show_id AND shows.status = ?
+			AND ` + shared.NotPartyNightSQL("shows") + `
 		` + extraJoins + `
 		WHERE true
 		  ` + sceneVenueEligibilitySQL + `
@@ -650,6 +651,7 @@ func sceneGroupsClearingTheShowFloor(database *gorm.DB, groups []sceneVenueGroup
 			JOIN venues v ON v.id = sv.venue_id
 			WHERE `+vp+`
 			  AND s.status = ?
+			  AND `+shared.NotPartyNightSQL("s")+`
 			  AND true `+sceneVenueEligibilitySQL+`
 		`, append(append([]any{}, args...), catalogm.ShowStatusApproved)...).Scan(&shows).Error; err != nil {
 			return nil, fmt.Errorf("failed to count the approved shows of a contested scene group: %w", err)
@@ -1047,6 +1049,7 @@ func (s *SceneService) GetSceneDetail(city, state string) (*contracts.SceneDetai
 		FROM shows
 		`+shared.VenueTZJoin+`
 		WHERE shows.status = ?
+		  AND `+shared.NotPartyNightSQL("shows")+`
 		  AND `+shared.VenueLocalNightDateCondition+`
 		  AND EXISTS (
 			SELECT 1
@@ -1105,6 +1108,7 @@ func (s *SceneService) GetSceneDetail(city, state string) (*contracts.SceneDetai
 		JOIN venues v ON v.id = sv.venue_id
 		WHERE `+vp+`
 		  AND s.status = ?
+		  AND `+shared.NotPartyNightSQL("s")+`
 		  AND s.event_date >= ? AND s.event_date < ?
 	`, venueArgs(catalogm.ShowStatusApproved, thisMonthStart, nextMonthStart)...).Scan(&showsThisMonth)
 
@@ -1117,6 +1121,7 @@ func (s *SceneService) GetSceneDetail(city, state string) (*contracts.SceneDetai
 		JOIN venues v ON v.id = sv.venue_id
 		WHERE `+vp+`
 		  AND s.status = ?
+		  AND `+shared.NotPartyNightSQL("s")+`
 		  AND s.event_date >= ? AND s.event_date < ?
 	`, venueArgs(catalogm.ShowStatusApproved, prevMonthStart, thisMonthStart)...).Scan(&showsPrevMonth)
 
@@ -1158,6 +1163,7 @@ func (s *SceneService) GetSceneDetail(city, state string) (*contracts.SceneDetai
 		JOIN shows s ON s.id = sv.show_id
 		WHERE `+vp+`
 		  AND s.status = ?
+		  AND `+shared.NotPartyNightSQL("s")+`
 		  AND s.event_date >= ? AND s.event_date < ?
 	`, venueArgs(catalogm.ShowStatusApproved, thisMonthStart, nextMonthStart)...).Scan(&activeVenuesThisMonth)
 
@@ -1174,6 +1180,7 @@ func (s *SceneService) GetSceneDetail(city, state string) (*contracts.SceneDetai
 			JOIN venues v ON v.id = sv.venue_id
 			WHERE `+vp+`
 			  AND s.status = ?
+			  AND `+shared.NotPartyNightSQL("s")+`
 			  AND s.event_date >= ? AND s.event_date < ?
 		`, venueArgs(catalogm.ShowStatusApproved, monthStart, monthEnd)...).Scan(&count)
 		showsByMonth[5-i] = int(count)
@@ -1360,6 +1367,7 @@ func (s *SceneService) sceneShowsInRange(city, state string, from, to time.Time,
 			JOIN venues v ON v.id = sv.venue_id
 			WHERE `+vp+`
 			  AND s.status = ?
+			  AND `+shared.NotPartyNightSQL("s")+`
 			  AND s.event_date >= ?
 			  AND s.event_date < ?
 			ORDER BY s.id, v.name ASC, v.id ASC -- DISTINCT ON needs s.id to lead
@@ -1394,6 +1402,18 @@ func (s *SceneService) sceneShowsInRange(city, state string, from, to time.Time,
 	if err != nil {
 		return nil, fmt.Errorf("failed to get scene show artists: %w", err)
 	}
+	// A reader of ArtistNames prints it before the title, so the text-only names
+	// go in only when nothing else names the show.
+	var nameless []uint
+	for _, r := range rows {
+		if len(artistsByShow[r.ID]) == 0 && strings.TrimSpace(r.Title) == "" {
+			nameless = append(nameless, r.ID)
+		}
+	}
+	textNames := map[uint][]string{}
+	if err := shared.AddTextOnlyBills(s.db, textNames, nameless); err != nil {
+		return nil, fmt.Errorf("failed to get scene show text acts: %w", err)
+	}
 
 	results := make([]contracts.SceneShowSummary, len(rows))
 	for i, r := range rows {
@@ -1403,6 +1423,9 @@ func (s *SceneService) sceneShowsInRange(city, state string, from, to time.Time,
 		for j, a := range bill {
 			artistNames[j] = a.Name
 			artists[j] = contracts.SceneShowArtist{Name: a.Name, Slug: a.Slug}
+		}
+		if names := textNames[r.ID]; names != nil {
+			artistNames = names
 		}
 
 		results[i] = contracts.SceneShowSummary{

@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/getsentry/sentry-go"
 
@@ -184,12 +185,19 @@ func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse) {
 
 	venues := buildVenueList(show.Venues)
 	artists := buildArtistList(show.Artists)
+	textActs := buildTextActList(show.TextActs)
 
 	fields := []DiscordEmbedField{
 		{Name: "Show ID", Value: fmt.Sprintf("%d", show.ID), Inline: true},
 		{Name: "Status", Value: show.Status, Inline: true},
 		{Name: "Venue(s)", Value: venues, Inline: false},
 		{Name: "Artist(s)", Value: artists, Inline: false},
+	}
+	if textActs != "" {
+		fields = append(fields, DiscordEmbedField{Name: "Text-only names", Value: truncateRunes(textActs, discordFieldMaxRunes), Inline: false})
+	}
+	if show.NightKind != nil {
+		fields = append(fields, DiscordEmbedField{Name: "Kind of night", Value: *show.NightKind, Inline: false})
 	}
 
 	pending := show.Status == string(catalogm.ShowStatusPending)
@@ -211,21 +219,43 @@ func (s *DiscordService) NotifyNewShow(show *contracts.ShowResponse) {
 		s.enqueue(discordNotice{kind: kindNewShow, embed: embed, shows: 1})
 		return
 	}
-	s.hold(embed, showSummaryLine(artists, venues, when))
+	// A show with no artist is known by its title.
+	name := artists
+	if len(show.Artists) == 0 && show.Title != "" {
+		name = show.Title
+	}
+	if textActs != "" {
+		// Nothing else in a summary shows the text-only names, so a line too long
+		// for them gives up the end of the artists.
+		if utf8.RuneCountInString(uncutSummaryLine(name+", "+textActs, venues, when)) > showSummaryLineMaxRunes-1 {
+			name = truncateRunes(name, showSummaryLineMaxRunes/2)
+		}
+		name += ", " + textActs
+	}
+	s.hold(embed, showSummaryLine(name, venues, when))
 }
+
+// discordFieldMaxRunes keeps a field inside Discord's 1024 characters even if
+// every rune counts as two. Discord refuses a longer field with the whole post,
+// and a bill of long text-only names would hide its own notice that way.
+const discordFieldMaxRunes = 500
 
 // showSummaryLine is one show's line in a burst summary. Control characters
 // and the Unicode line and paragraph separators become spaces, so a name
 // cannot start a line of its own, and the line is at most
 // showSummaryLineMaxRunes runes, the ellipsis truncateRunes appends included.
-func showSummaryLine(artists, venues, when string) string {
+func showSummaryLine(name, venues, when string) string {
 	line := strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) {
 			return ' '
 		}
 		return r
-	}, fmt.Sprintf("%s at %s, %s", artists, venues, when))
+	}, uncutSummaryLine(name, venues, when))
 	return truncateRunes(line, showSummaryLineMaxRunes-1)
+}
+
+func uncutSummaryLine(name, venues, when string) string {
+	return fmt.Sprintf("%s at %s, %s", name, venues, when)
 }
 
 // NotifyShowRejected sends a notification when an admin rejects a show
@@ -407,5 +437,15 @@ func buildArtistList(artists []contracts.ArtistResponse) string {
 		names[i] = name
 	}
 
+	return strings.Join(names, ", ")
+}
+
+// buildTextActList lists a bill's text-only names, "" for none. They are public
+// text a submitter typed, with no artist entry for a moderator to look at.
+func buildTextActList(acts []contracts.ShowTextActResponse) string {
+	names := make([]string, len(acts))
+	for i, act := range acts {
+		names[i] = act.Name
+	}
 	return strings.Join(names, ", ")
 }

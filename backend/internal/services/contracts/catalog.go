@@ -75,9 +75,17 @@ type CreateShowRequest struct {
 	// ImageURL is populated by the entity_request fulfiller (PSY-1037, the
 	// payload's flyer). The direct create handler does not expose it yet (set
 	// post-create via the update endpoint), so it leaves it nil here.
-	ImageURL *string            `json:"image_url"`
-	Venues   []CreateShowVenue  `json:"venues" validate:"required,min=1"`
-	Artists  []CreateShowArtist `json:"artists" validate:"required,min=1"`
+	ImageURL *string           `json:"image_url"`
+	Venues   []CreateShowVenue `json:"venues" validate:"required,min=1"`
+	// Artists may be empty when Title is not blank: that is a night known by its
+	// name, with nobody on the bill or only TextActs on it.
+	Artists []CreateShowArtist `json:"artists"`
+	// TextActs are the performers on the bill that have no artist.
+	TextActs []CreateShowTextAct `json:"text_acts"`
+	// NightKind is the kind of night in the source's words, "" when not stated.
+	NightKind string `json:"night_kind"`
+	// IsPartyNight marks a party night; see catalog.Show.IsPartyNight.
+	IsPartyNight bool `json:"is_party_night"`
 
 	// User context for determining show status
 	SubmittedByUserID *uint `json:"-"` // User ID of submitter (set by handler)
@@ -130,6 +138,33 @@ type UpdateShowRequest struct {
 	Description    *string             `json:"description"`
 	TicketURL      *string             `json:"ticket_url"`
 	ImageURL       *string             `json:"image_url"`
+	// NightKind is the kind of night in the source's words. A blank string clears
+	// it to NULL.
+	NightKind *string `json:"night_kind"`
+	// IsPartyNight sets or clears the party night mark. Nil leaves it.
+	IsPartyNight *bool `json:"is_party_night"`
+	// TextActs replaces every text-only name on the bill. Nil leaves them, as nil
+	// artists leaves the artists, and a pointer to an empty slice removes them.
+	TextActs *[]CreateShowTextAct `json:"text_acts"`
+}
+
+// CreateShowTextAct is one performer to put on a show's bill as text, with no
+// artist behind it.
+type CreateShowTextAct struct {
+	Name string `json:"name"`
+	// Kind is what the source calls the act ("dj set"), in its words. "" when it
+	// does not say.
+	Kind string `json:"kind"`
+	// Position is the act's 0-based place on the whole bill, artists included.
+	// Nil puts it after every act that has a place.
+	Position *int `json:"position"`
+}
+
+// ShowTextActResponse is one performer on a show's bill that has no artist page.
+type ShowTextActResponse struct {
+	Name     string  `json:"name" doc:"The performer's name, in the source's words. No artist page exists for it, so render it without a link."`
+	Kind     *string `json:"kind" doc:"What the source calls the act, in its words. Null when it does not say."`
+	Position int     `json:"position" doc:"0-based place on the whole bill, artists included. To build the bill, take artists in order and insert each text act at its position, lowest position first."`
 }
 
 // ShowResponse represents the show data returned to clients.
@@ -201,13 +236,19 @@ type ShowResponse struct {
 	// none AND when the profile is private, both of which the client must
 	// render as unlinked text rather than as a dead link. A present Name with
 	// an absent Username is a normal, expected pair.
-	SubmittedByName     *string          `json:"submitted_by_name,omitempty"`
-	SubmittedByUsername *string          `json:"submitted_by_username,omitempty"`
-	RejectionCategory   *string          `json:"rejection_category,omitempty"`
-	Venues              []VenueResponse  `json:"venues"`
-	Artists             []ArtistResponse `json:"artists"`
-	CreatedAt           time.Time        `json:"created_at"`
-	UpdatedAt           time.Time        `json:"updated_at"`
+	SubmittedByName     *string         `json:"submitted_by_name,omitempty"`
+	SubmittedByUsername *string         `json:"submitted_by_username,omitempty"`
+	RejectionCategory   *string         `json:"rejection_category,omitempty"`
+	Venues              []VenueResponse `json:"venues"`
+	// Artists are the acts that have an artist page, in bill order. TextActs are
+	// the others. A show with no Artists is known by its Title.
+	Artists   []ArtistResponse      `json:"artists"`
+	TextActs  []ShowTextActResponse `json:"text_acts" doc:"Performers on the bill that have no artist page, in bill order. Empty when there are none."`
+	NightKind *string               `json:"night_kind" doc:"The kind of night in the source's words, for example dance party. Null when the source does not say."`
+	// IsPartyNight is the stored mark, which can be true on a show with Artists.
+	IsPartyNight bool      `json:"is_party_night" doc:"True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list, on its venue's page and with the people who saved it, not on scene pages, home, explore, search or charts, and alerts no follower. With an artist on the bill, the show is a concert whatever this says."`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 
 	// Status flags (admin-controlled)
 	IsSoldOut   bool `json:"is_sold_out"`
@@ -359,6 +400,10 @@ type UpcomingShowsFilter struct {
 	// TagMatchAny switches the tag filter to OR semantics. When false
 	// (default) the shows must have every tag in TagSlugs (AND).
 	TagMatchAny bool
+	// ExcludePartyNights leaves out party nights (shared.NotPartyNightSQL). The
+	// show lists leave it false and list every night; a surface that recommends
+	// shows sets it.
+	ExcludePartyNights bool
 }
 
 // ShowCalendarWindow narrows the upcoming partition to one VENUE-LOCAL calendar
@@ -598,6 +643,8 @@ type ExportShowData struct {
 	Price          *float64 `yaml:"price,omitempty" json:"price,omitempty"`
 	DoorPrice      *float64 `yaml:"door_price,omitempty" json:"door_price,omitempty"`
 	AgeRequirement string   `yaml:"age_requirement,omitempty" json:"age_requirement,omitempty"`
+	NightKind      string   `yaml:"night_kind,omitempty" json:"night_kind,omitempty"`
+	IsPartyNight   bool     `yaml:"is_party_night,omitempty" json:"is_party_night,omitempty"`
 	Status         string   `yaml:"status" json:"status"`
 }
 
@@ -652,6 +699,18 @@ type ExportFrontmatter struct {
 	Show       ExportShowData     `yaml:"show"`
 	Venues     []ExportVenueData  `yaml:"venues"`
 	Artists    []ExportArtistData `yaml:"artists"`
+	// TextActs is absent when the bill has none, so the file of a show without
+	// them reads as it did before they existed.
+	TextActs []ExportTextActData `yaml:"text_acts,omitempty"`
+}
+
+// ExportTextActData is a performer in the markdown frontmatter that has no
+// artist. Position is its stated 0-based place on the whole bill, absent when
+// nobody stated one.
+type ExportTextActData struct {
+	Name     string `yaml:"name"`
+	Kind     string `yaml:"kind,omitempty"`
+	Position *int   `yaml:"position,omitempty"`
 }
 
 // ──────────────────────────────────────────────
@@ -1065,32 +1124,33 @@ type VenueListShowRef struct {
 type VenueWithShowCountResponse struct {
 	VenueDetailResponse
 	// UpcomingShowCount is the room's approved, uncancelled shows still to come,
-	// bounded by shared.VenueLocalNightDateCondition, which owns what that
-	// means: a set already under way still counts.
+	// party nights left out (shared.NotPartyNightSQL). It is bounded by
+	// shared.VenueLocalNightDateCondition, which owns what that means: a set
+	// already under way still counts.
 	//
 	// The same boundary and the same rooms as a scene page's leaderboard entry
 	// for this room (catalog/scene_venues.go), but NOT the same number when the
 	// room has a cancelled night in the window: that leaderboard counts
 	// cancelled shows and this does not. Also not the venue page's own upcoming
-	// list, which is bounded at venue-local MIDNIGHT and is the narrower set
-	// between midnight and shared.NightStartHour.
+	// list, which lists party nights, and which is bounded at venue-local MIDNIGHT
+	// and is the narrower set between midnight and shared.NightStartHour.
 	UpcomingShowCount int `json:"upcoming_show_count"`
 	// NextShow is the soonest show inside UpcomingShowCount's set, and LastShow
 	// the most recent one outside it.
 	//
-	// Both are drawn from ONE boundary and the same cancelled filter, so they
-	// partition the room's approved, uncancelled shows: NextShow is present
+	// Both are drawn from ONE boundary and the same filters, so they partition the
+	// room's approved, uncancelled shows, party nights left out: NextShow is present
 	// exactly when UpcomingShowCount is above zero, and no show is ever both.
 	//
 	// ABSENT rather than null when the room has none. That is the shape this
 	// file already uses for an optional object, such as Provenance on the
 	// embedded venue, and it is the shape the generated client types can state
 	// truthfully.
-	NextShow *VenueListShowRef `json:"next_show,omitempty" doc:"The soonest upcoming approved show at this venue that is not cancelled. Cancelled shows are never picked, so its is_cancelled is always false. Absent when the venue has none, which is exactly when upcoming_show_count is zero."`
-	LastShow *VenueListShowRef `json:"last_show,omitempty" doc:"The most recent past approved show at this venue that is not cancelled. Cancelled shows are never picked, so its is_cancelled is always false. Absent when the venue has none. Drawn on the exact complement of the boundary upcoming_show_count uses, so no show is both."`
+	NextShow *VenueListShowRef `json:"next_show,omitempty" doc:"The soonest upcoming approved show at this venue that is not cancelled. Cancelled shows are never picked, so its is_cancelled is always false, and party nights are left out. Absent when the venue has none, which is exactly when upcoming_show_count is zero."`
+	LastShow *VenueListShowRef `json:"last_show,omitempty" doc:"The most recent past approved show at this venue that is not cancelled. Cancelled shows are never picked, so its is_cancelled is always false, and party nights are left out. Absent when the venue has none. Drawn on the exact complement of the boundary upcoming_show_count uses, so no show is both."`
 	// ShowsThisWeek counts the venue's approved, uncancelled shows in the next
 	// seven days, driving the rail's "Next 7 days" filter chip and its header
-	// stat. Cancelled shows are outside it, as they are outside
+	// stat. Cancelled shows and party nights are outside it, as they are outside
 	// UpcomingShowCount and both picks.
 	//
 	// ROLLING FROM THE REQUEST INSTANT, so it is NOT a subset of
@@ -1253,6 +1313,12 @@ type VenueShowResponse struct {
 	IsCancelled bool             `json:"is_cancelled"`
 	IsSoldOut   bool             `json:"is_sold_out"`
 	Artists     []ArtistResponse `json:"artists"`
+	// TextActs, NightKind and IsPartyNight are ShowResponse's fields of the same
+	// name.
+	TextActs  []ShowTextActResponse `json:"text_acts" doc:"Performers on the bill that have no artist page, in bill order. Empty when there are none."`
+	NightKind *string               `json:"night_kind" doc:"The kind of night in the source's words, for example dance party. Null when the source does not say."`
+	// IsPartyNight is the stored mark, which can be true on a show with Artists.
+	IsPartyNight bool `json:"is_party_night" doc:"True for a party night: a night known by its name, not by who performs. It counts only while no artist is on the bill. Such a show is in the shows list, on its venue's page and with the people who saved it, not on scene pages, home, explore, search or charts, and alerts no follower. With an artist on the bill, the show is a concert whatever this says."`
 }
 
 // VenueShowsQuery carries the paging and filtering knobs for one venue's show
@@ -1278,6 +1344,10 @@ type VenueShowsQuery struct {
 	// Year narrows to a single VENUE-LOCAL calendar year, and is reflected in
 	// the total. Zero means every year.
 	Year int
+	// ExcludePartyNights leaves party nights (shared.NotPartyNightSQL) out of the
+	// rows and the total. The venue's own page lists them; a surface elsewhere
+	// that reads this list sets it.
+	ExcludePartyNights bool
 }
 
 // VenueShowYearCount is one bucket of a venue's show-year histogram: a
@@ -1776,7 +1846,9 @@ type SceneShowSummary struct {
 	// performers, the digest email's plain-text bill, chart-style meta lines):
 	// those want a name list and would gain nothing from the pairs. Both fields
 	// are built from the SAME resolved bill in the same order, so they cannot
-	// disagree.
+	// disagree. The one difference: a show with no artist and no title carries
+	// its text-only names here and an empty Artists, since they are all that
+	// names it.
 	ArtistNames []string `json:"artist_names,omitempty"`
 	// Artists is the same bill as ArtistNames, in the same order, carrying the
 	// slug each band needs to link to its own page — the linked-bill row grammar

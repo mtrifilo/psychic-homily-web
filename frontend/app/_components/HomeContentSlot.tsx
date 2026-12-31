@@ -9,10 +9,10 @@ import { HomeVariantSwitch } from '@/features/home/components/HomeVariantSwitch'
 import { SignedInHome } from '@/features/home/components/SignedInHome'
 import { resolveHomeLayout } from '@/features/home/sections'
 import {
+  HOME_SHOW_CITIES_FIRST_SCREEN_KEY,
+  HOME_SHOW_CITIES_FIRST_SCREEN_URL,
   HOME_UPCOMING_FIRST_SCREEN_KEY,
   HOME_UPCOMING_FIRST_SCREEN_URL,
-  SHOW_CITIES_FIRST_SCREEN_KEY,
-  SHOW_CITIES_FIRST_SCREEN_URL,
 } from '@/features/shows/api'
 import { HomeShowList } from '@/features/shows/components/HomeShowList'
 import { HomeShowListSkeleton } from '@/features/shows/components/HomeShowListSkeleton'
@@ -135,7 +135,7 @@ async function seedAnonymousHomeShows() {
       service: 'home-upcoming-first-screen',
     }),
     fetchListPayload<ShowCitiesResponse>({
-      url: SHOW_CITIES_FIRST_SCREEN_URL,
+      url: HOME_SHOW_CITIES_FIRST_SCREEN_URL,
       collection: 'cities',
       service: 'home-show-cities-first-screen',
     }),
@@ -148,7 +148,7 @@ async function seedAnonymousHomeShows() {
       queryKey: HOME_UPCOMING_FIRST_SCREEN_KEY,
       data: emptiedByAge ? null : currentShows,
     },
-    { queryKey: SHOW_CITIES_FIRST_SCREEN_KEY, data: cities },
+    { queryKey: HOME_SHOW_CITIES_FIRST_SCREEN_KEY, data: cities },
   ].filter(seed => seed.data !== null)
   return seeds.length > 0 ? seedFirstScreen(seeds) : undefined
 }
