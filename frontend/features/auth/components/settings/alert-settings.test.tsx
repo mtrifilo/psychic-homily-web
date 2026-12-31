@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
 import { AlertSettings } from './alert-settings'
@@ -258,6 +258,45 @@ describe('AlertSettings', () => {
       'Custom alerts you built',
     ]) {
       expect(screen.getByText(row)).toBeInTheDocument()
+    }
+  })
+
+  it('exposes each alert as one table row: its header, then in-app, then email', () => {
+    renderWithProviders(<AlertSettings />)
+
+    const table = screen.getByRole('table', {
+      name: 'Alert types and the channels each one reaches you on',
+    })
+    const row = within(table)
+      .getByRole('rowheader', { name: new RegExp(`^${RELEASES_ROW}`) })
+      .closest('tr')!
+
+    expect(within(row).getByRole('rowheader')).toHaveTextContent(
+      'A record has no location, so this is never geography-scoped.'
+    )
+    const [inApp, email] = within(row).getAllByRole('cell')
+    expect(
+      within(inApp).getByRole('checkbox', { name: `In-app: ${RELEASES_ROW}` })
+    ).toBeInTheDocument()
+    expect(
+      within(email).getByRole('checkbox', { name: `Email: ${RELEASES_ROW}` })
+    ).toBeInTheDocument()
+  })
+
+  // Another `display` on a table part makes some browsers drop its row, header
+  // or cell role. jsdom does no layout and would still report the roles, so the
+  // classes are what a test can hold.
+  it('sets no display on any table part, at any width', () => {
+    renderWithProviders(<AlertSettings />)
+
+    const table = screen.getByRole('table')
+    const parts = [table, ...table.querySelectorAll('thead, tbody, tr, th, td')]
+    const display =
+      /^(?:[^\s]+:)?(?:block|inline|inline-block|flex|inline-flex|grid|inline-grid|contents|flow-root|hidden|list-item)$/
+
+    expect(parts.length).toBeGreaterThan(20)
+    for (const part of parts) {
+      expect([...part.classList].filter(name => display.test(name))).toEqual([])
     }
   })
 

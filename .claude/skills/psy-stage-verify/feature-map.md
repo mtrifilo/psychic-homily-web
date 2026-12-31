@@ -2,7 +2,7 @@
 
 Generated from `frontend/stage-verify/features/*.json` by `cd frontend && bun stage-verify/cli.ts map`. Do not edit this page: change the entries and run `map` again (a unit test fails while the two differ). The manual is `SKILL.md` in this folder.
 
-20 features in 11 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
+21 features in 11 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
 
 Each step is written the way the driver reports it. `{seed.<key>}` is a value from the seed scenario's result line, filled in when the entry runs.
 
@@ -509,6 +509,43 @@ Notes: Needs the unverified test account on the target: on stage, create it once
 **Covers** `frontend/app/settings/**`, `frontend/features/settings/**`, `frontend/app/profile/**`, `frontend/features/auth/components/settings/**`, `frontend/lib/auth-href.ts`, `frontend/lib/hooks/common/useAuthRouteGuard.ts`
 
 Notes: The page shows the account's address; the driver masks it in every screenshot and video.
+
+### Settings: the Alerts table, its rows, column heads and boxes
+
+`settings.alerts` · roles: user · refused for: visitor · seed: none · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /profile?tab=settings#alerts`
+
+**What is checked** (every role, theme and width)
+
+- `expect visible role=table name="Alert types and the channels each one reaches you on"`
+- `expect count of within(css="#alerts") role=columnheader = 3`
+- `expect count of within(css="#alerts") role=rowheader >= 6`
+- `expect visible role=checkbox name="In-app: An artist or venue you follow announces a show"`
+- `expect visible role=checkbox name="Email: An artist or venue you follow announces a show"`
+- `expect visible role=checkbox name="Email: Weekly digest for collections you follow"`
+- `scroll role=table name="Alert types and the channels each one reaches you on"`
+- `screenshot table`
+- `scroll role=link name="on each alert"`
+- `screenshot last-row`
+
+**Transition `last-row-link-opens-custom-alerts`** (after reaching it; once, first theme, 390)
+
+1. `click role=link name="on each alert"`
+2. `expect url path=/settings/notification-filters`
+3. `expect visible role=main`
+
+**Refused for visitor**
+
+1. `goto /profile?tab=settings#alerts`
+2. `expect url path=/auth`
+3. `expect visible text="Sign in to your account"`
+
+**Covers** `frontend/features/auth/components/settings/alert-settings.tsx`, `frontend/features/auth/components/settings/useAnchorScroll.ts`, `frontend/features/auth/hooks/useAlertPreferences.ts`
+
+Notes: At 390 the boxes stand beside the title and the description runs under both at the card's width; at 1440 the text and the boxes are three columns, with the boxes centred on the row. Look at the screenshots for text over text. No box is clicked: a click saves the account's setting.
 
 ### Settings: the calendar card, from the Settings hub's Feeds section
 

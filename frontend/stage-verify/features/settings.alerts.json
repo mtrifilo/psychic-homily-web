@@ -1,0 +1,48 @@
+{
+  "name": "settings.alerts",
+  "title": "Settings: the Alerts table, its rows, column heads and boxes",
+  "roles": ["user"],
+  "seed": null,
+  "covers": [
+    "frontend/features/auth/components/settings/alert-settings.tsx",
+    "frontend/features/auth/components/settings/useAnchorScroll.ts",
+    "frontend/features/auth/hooks/useAlertPreferences.ts"
+  ],
+  "reach": [
+    { "action": "goto", "path": "/profile?tab=settings#alerts" }
+  ],
+  "checks": [
+    { "action": "expect", "check": "visible", "target": { "role": "table", "name": "Alert types and the channels each one reaches you on", "exact": true }, "timeoutMs": 15000 },
+    { "action": "expect", "check": "count", "target": { "role": "columnheader", "within": { "css": "#alerts" } }, "equals": 3 },
+    { "action": "expect", "check": "count", "target": { "role": "rowheader", "within": { "css": "#alerts" } }, "min": 6 },
+    { "action": "expect", "check": "visible", "target": { "role": "checkbox", "name": "In-app: An artist or venue you follow announces a show", "exact": true }, "timeoutMs": 15000 },
+    { "action": "expect", "check": "visible", "target": { "role": "checkbox", "name": "Email: An artist or venue you follow announces a show", "exact": true } },
+    { "action": "expect", "check": "visible", "target": { "role": "checkbox", "name": "Email: Weekly digest for collections you follow", "exact": true } },
+    { "action": "scroll", "target": { "role": "table", "name": "Alert types and the channels each one reaches you on", "exact": true } },
+    { "action": "screenshot", "name": "table" },
+    { "action": "scroll", "target": { "role": "link", "name": "on each alert", "exact": true } },
+    { "action": "screenshot", "name": "last-row" }
+  ],
+  "transitions": [
+    {
+      "name": "last-row-link-opens-custom-alerts",
+      "viewport": 390,
+      "steps": [
+        { "action": "click", "target": { "role": "link", "name": "on each alert", "exact": true } },
+        { "action": "expect", "check": "url", "path": "/settings/notification-filters" },
+        { "action": "expect", "check": "visible", "target": { "role": "main" } }
+      ]
+    }
+  ],
+  "refusedFor": [
+    {
+      "roles": ["visitor"],
+      "steps": [
+        { "action": "goto", "path": "/profile?tab=settings#alerts" },
+        { "action": "expect", "check": "url", "path": "/auth" },
+        { "action": "expect", "check": "visible", "target": { "text": "Sign in to your account", "exact": true } }
+      ]
+    }
+  ],
+  "notes": "At 390 the boxes stand beside the title and the description runs under both at the card's width; at 1440 the text and the boxes are three columns, with the boxes centred on the row. Look at the screenshots for text over text. No box is clicked: a click saves the account's setting."
+}

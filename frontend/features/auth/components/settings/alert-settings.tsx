@@ -41,6 +41,31 @@ import { cn } from '@/lib/utils'
 const ALERTS_SCROLL_MT = SETTINGS_ANCHOR_SCROLL_MT
 
 /**
+ * Width of one channel column, set on its column head: the table layout is
+ * fixed, so the cells below follow. On a phone it is 56px, and grows with the
+ * text size (`em`) once the reader's larger text would no longer fit in that.
+ */
+const CHANNEL_COLUMN = 'w-[max(3.5rem,4em)] sm:w-[90px]'
+
+/**
+ * On a phone the description runs out of its cell and under both channel
+ * columns, by a negative margin of twice CHANNEL_COLUMN. The two agree only
+ * while the column heads and the description have the same font size.
+ *
+ * No table part changes its `display`: that is what keeps the rows, headers and
+ * cells exposed as a table in every browser. `relative` puts the text above the
+ * empty part of the channel cells, which would otherwise take the taps meant
+ * for a link in it.
+ */
+const DESCRIPTION_SPAN = 'max-sm:relative max-sm:-mr-[max(7rem,8em)]'
+
+/**
+ * A 40 by 40 tap area on phones around the 16px box. The offset is measured
+ * from inside the box's 1px border: 14 + 2 * 13 = 40.
+ */
+const BOX_TAP_AREA = 'max-sm:relative max-sm:after:absolute max-sm:after:-inset-[13px]'
+
+/**
  * One channel cell. Six shapes, and the differences all matter, because a
  * checkbox is the only one of them that means "you can set this, and here is
  * what it is set to". Rendering any of the other five as a disabled checkbox
@@ -154,13 +179,30 @@ function ChannelCellView({
           if (cell.pending) return
           cell.onChange(next === true)
         }}
-        className={cn(cell.pending && 'cursor-not-allowed opacity-60')}
+        className={cn(
+          BOX_TAP_AREA,
+          cell.pending && 'cursor-not-allowed opacity-60'
+        )}
         aria-label={label}
       />
       {cell.pending && (
         <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" aria-hidden />
       )}
     </span>
+  )
+}
+
+/**
+ * On a phone the content sits in a 40px band at the top of the cell, level with
+ * the first line of the row's title.
+ */
+function ChannelTableCell(props: { cell: ChannelCell; label: string }) {
+  return (
+    <td className="pt-1 pb-3 text-center align-top sm:py-3 sm:align-middle">
+      <span className="max-sm:flex max-sm:h-10 max-sm:items-center max-sm:justify-center">
+        <ChannelCellView {...props} />
+      </span>
+    </td>
   )
 }
 
@@ -434,13 +476,19 @@ export function AlertSettings() {
                   </th>
                   <th
                     scope="col"
-                    className="w-[90px] pb-2 text-center font-data text-xs font-normal uppercase tracking-[0.08em] text-muted-foreground"
+                    className={cn(
+                      CHANNEL_COLUMN,
+                      'pb-2 text-center font-data text-xs font-normal uppercase tracking-[0.08em] text-muted-foreground'
+                    )}
                   >
                     In-app
                   </th>
                   <th
                     scope="col"
-                    className="w-[90px] pb-2 text-center font-data text-xs font-normal uppercase tracking-[0.08em] text-muted-foreground"
+                    className={cn(
+                      CHANNEL_COLUMN,
+                      'pb-2 text-center font-data text-xs font-normal uppercase tracking-[0.08em] text-muted-foreground'
+                    )}
                   >
                     Email
                   </th>
@@ -456,27 +504,28 @@ export function AlertSettings() {
                   >
                     <th
                       scope="row"
-                      className="py-3 pr-6 text-left align-middle font-normal"
+                      className="pt-1 pb-3 text-left align-top font-normal sm:py-3 sm:pr-6 sm:align-middle"
                     >
-                      <span className="block text-sm font-medium">
+                      <span className="block text-sm font-medium max-sm:min-h-10 max-sm:pt-2.5 max-sm:pr-3 max-sm:break-words">
                         {row.title}
                       </span>
-                      <span className="mt-0.5 block text-xs text-muted-foreground">
+                      <span
+                        className={cn(
+                          'mt-0.5 block text-xs text-muted-foreground',
+                          DESCRIPTION_SPAN
+                        )}
+                      >
                         {row.description}
                       </span>
                     </th>
-                    <td className="w-[90px] py-3 text-center align-middle">
-                      <ChannelCellView
-                        cell={row.inApp}
-                        label={`In-app: ${row.title}`}
-                      />
-                    </td>
-                    <td className="w-[90px] py-3 text-center align-middle">
-                      <ChannelCellView
-                        cell={row.email}
-                        label={`Email: ${row.title}`}
-                      />
-                    </td>
+                    <ChannelTableCell
+                      cell={row.inApp}
+                      label={`In-app: ${row.title}`}
+                    />
+                    <ChannelTableCell
+                      cell={row.email}
+                      label={`Email: ${row.title}`}
+                    />
                   </tr>
                 ))}
               </tbody>
