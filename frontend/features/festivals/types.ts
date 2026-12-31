@@ -217,7 +217,10 @@ export interface FestivalListItem {
 
 export interface FestivalsListResponse {
   festivals: FestivalListItem[]
+  /** Rows in this response. */
   count: number
+  /** Festivals matching the filters, across every page. */
+  total: number
 }
 
 /**

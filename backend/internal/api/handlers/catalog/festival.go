@@ -69,6 +69,9 @@ func (h *FestivalHandler) SearchFestivalsHandler(ctx context.Context, req *Searc
 // ============================================================================
 
 // ListFestivalsRequest represents the request for listing festivals
+//
+// Omitting limit returns every matching festival. Callers that need the whole
+// set (a festival page's year strip, the admin list, the ph CLI) depend on that.
 type ListFestivalsRequest struct {
 	City       string `query:"city" required:"false" doc:"Filter by city" example:"Phoenix"`
 	State      string `query:"state" required:"false" doc:"Filter by state" example:"AZ"`
@@ -77,13 +80,16 @@ type ListFestivalsRequest struct {
 	SeriesSlug string `query:"series_slug" required:"false" doc:"Filter by festival series slug" example:"m3f"`
 	Tags       string `query:"tags" required:"false" doc:"Comma-separated tag slugs. Multi-tag filter (PSY-309): AND by default; set tag_match=any for OR." example:"electronic,festival"`
 	TagMatch   string `query:"tag_match" required:"false" doc:"Tag matching mode: 'all' (default, AND) or 'any' (OR)" example:"all" enum:"all,any"`
+	Limit      int    `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Page size (max 100). Omit to get every festival from offset on, the whole list when offset is also omitted." example:"50"`
+	Offset     int    `query:"offset" required:"false" minimum:"0" doc:"Number of festivals to skip" example:"0"`
 }
 
 // ListFestivalsResponse represents the response for listing festivals
 type ListFestivalsResponse struct {
 	Body struct {
-		Festivals []*contracts.FestivalListResponse `json:"festivals" doc:"List of festivals"`
-		Count     int                               `json:"count" doc:"Number of festivals"`
+		Festivals []*contracts.FestivalListResponse `json:"festivals" doc:"List of festivals, latest start date first"`
+		Count     int                               `json:"count" doc:"Number of festivals in this response"`
+		Total     int64                             `json:"total" doc:"Number of festivals matching the filters, across every page"`
 	}
 }
 
@@ -110,7 +116,7 @@ func (h *FestivalHandler) ListFestivalsHandler(ctx context.Context, req *ListFes
 		filters["tag_filter"] = tf
 	}
 
-	festivals, err := h.festivalService.ListFestivals(filters)
+	festivals, total, err := h.festivalService.ListFestivals(filters, req.Limit, req.Offset)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("Failed to fetch festivals", err)
 	}
@@ -118,6 +124,7 @@ func (h *FestivalHandler) ListFestivalsHandler(ctx context.Context, req *ListFes
 	resp := &ListFestivalsResponse{}
 	resp.Body.Festivals = festivals
 	resp.Body.Count = len(festivals)
+	resp.Body.Total = total
 
 	return resp, nil
 }

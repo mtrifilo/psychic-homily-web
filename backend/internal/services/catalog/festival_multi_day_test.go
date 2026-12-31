@@ -268,7 +268,7 @@ func (s *FestivalMultiDaySuite) TestFestivalReads_CountArtistOnce() {
 	s.Require().NoError(err)
 	s.Equal(2, detail.ArtistCount)
 
-	list, err := s.svc.ListFestivals(map[string]interface{}{})
+	list, _, err := s.svc.ListFestivals(map[string]interface{}{}, 0, 0)
 	s.Require().NoError(err)
 	s.Require().Len(list, 1)
 	s.Equal(2, list[0].ArtistCount)

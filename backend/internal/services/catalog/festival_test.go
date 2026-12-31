@@ -351,7 +351,7 @@ func (suite *FestivalServiceIntegrationTestSuite) TestListFestivals_All() {
 	suite.createBasicFestival("Festival B")
 	suite.createBasicFestival("Festival C")
 
-	resp, err := suite.festivalService.ListFestivals(map[string]interface{}{})
+	resp, _, err := suite.festivalService.ListFestivals(map[string]interface{}{}, 0, 0)
 
 	suite.Require().NoError(err)
 	suite.Require().Len(resp, 3)
@@ -372,7 +372,7 @@ func (suite *FestivalServiceIntegrationTestSuite) TestListFestivals_FilterByStat
 	})
 	suite.Require().NoError(err)
 
-	resp, err := suite.festivalService.ListFestivals(map[string]interface{}{"status": "confirmed"})
+	resp, _, err := suite.festivalService.ListFestivals(map[string]interface{}{"status": "confirmed"}, 0, 0)
 
 	suite.Require().NoError(err)
 	suite.Require().Len(resp, 1)
@@ -389,7 +389,7 @@ func (suite *FestivalServiceIntegrationTestSuite) TestListFestivals_FilterByYear
 	})
 	suite.Require().NoError(err)
 
-	resp, err := suite.festivalService.ListFestivals(map[string]interface{}{"year": 2026})
+	resp, _, err := suite.festivalService.ListFestivals(map[string]interface{}{"year": 2026}, 0, 0)
 
 	suite.Require().NoError(err)
 	suite.Require().Len(resp, 1)
@@ -408,7 +408,7 @@ func (suite *FestivalServiceIntegrationTestSuite) TestListFestivals_FilterByCity
 	})
 	suite.Require().NoError(err)
 
-	resp, err := suite.festivalService.ListFestivals(map[string]interface{}{"city": "Phoenix"})
+	resp, _, err := suite.festivalService.ListFestivals(map[string]interface{}{"city": "Phoenix"}, 0, 0)
 
 	suite.Require().NoError(err)
 	suite.Require().Len(resp, 1)
@@ -429,10 +429,58 @@ func (suite *FestivalServiceIntegrationTestSuite) TestListFestivals_FilterBySeri
 	})
 	suite.Require().NoError(err)
 
-	resp, err := suite.festivalService.ListFestivals(map[string]interface{}{"series_slug": "m3f"})
+	resp, _, err := suite.festivalService.ListFestivals(map[string]interface{}{"series_slug": "m3f"}, 0, 0)
 
 	suite.Require().NoError(err)
 	suite.Require().Len(resp, 2)
+}
+
+// Two editions share a start date and a name, so only the id tie-break keeps the
+// page boundary between them stable.
+func (suite *FestivalServiceIntegrationTestSuite) TestListFestivals_Pages() {
+	for _, req := range []contracts.CreateFestivalRequest{
+		{Name: "Earlier", SeriesSlug: "earlier", StartDate: "2026-03-01"},
+		{Name: "Same Fest", SeriesSlug: "same-a", StartDate: "2026-06-01"},
+		{Name: "Same Fest", SeriesSlug: "same-b", StartDate: "2026-06-01"},
+		{Name: "Called Off", SeriesSlug: "called-off", StartDate: "2026-06-01", Status: "cancelled"},
+		{Name: "Later", SeriesSlug: "later", StartDate: "2026-09-01"},
+	} {
+		req.EditionYear = 2026
+		req.EndDate = req.StartDate
+		_, err := suite.festivalService.CreateFestival(&req)
+		suite.Require().NoError(err)
+	}
+	list := func(filters map[string]interface{}, limit, offset int) ([]*contracts.FestivalListResponse, int64) {
+		rows, total, err := suite.festivalService.ListFestivals(filters, limit, offset)
+		suite.Require().NoError(err)
+		return rows, total
+	}
+
+	none := map[string]interface{}{}
+	all, total := list(none, 0, 0)
+	names := make([]string, len(all))
+	for i, row := range all {
+		names[i] = row.Name
+	}
+	suite.Equal([]string{"Later", "Called Off", "Same Fest", "Same Fest", "Earlier"}, names)
+	suite.EqualValues(5, total, "a cancelled edition counts")
+	suite.Less(all[2].ID, all[3].ID, "equal dates and names order by id")
+
+	paged := []*contracts.FestivalListResponse{}
+	for offset := 0; offset < 6; offset += 3 {
+		page, total := list(none, 3, offset)
+		suite.EqualValues(5, total)
+		paged = append(paged, page...)
+	}
+	suite.Equal(all, paged)
+
+	past, total := list(none, 2, 50)
+	suite.Empty(past)
+	suite.EqualValues(5, total, "a page past the end still reports the total")
+
+	filtered, total := list(map[string]interface{}{"status": "announced"}, 3, 0)
+	suite.Len(filtered, 3)
+	suite.EqualValues(4, total, "the total counts the filtered set")
 }
 
 // =============================================================================
@@ -1196,7 +1244,7 @@ func (suite *FestivalServiceIntegrationTestSuite) TestFestival_ArtistAndVenueCou
 	suite.Equal(1, detail.VenueCount)
 
 	// Test list response counts
-	list, err := suite.festivalService.ListFestivals(map[string]interface{}{})
+	list, _, err := suite.festivalService.ListFestivals(map[string]interface{}{}, 0, 0)
 	suite.Require().NoError(err)
 	suite.Require().Len(list, 1)
 	suite.Equal(2, list[0].ArtistCount)

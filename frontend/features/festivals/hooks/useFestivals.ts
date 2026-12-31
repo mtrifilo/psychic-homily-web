@@ -32,14 +32,20 @@ interface UseFestivalsOptions {
   tags?: string[]
   /** Set to 'any' to switch the tag filter to OR semantics. */
   tagMatch?: 'all' | 'any'
+  /** Rows per page, at most 100. Omit for every festival. */
+  limit?: number
+  offset?: number
   enabled?: boolean
 }
 
 /**
- * Hook to fetch list of festivals with optional filtering
+ * Hook to fetch the festivals, all of them or one page, with optional filtering
  */
 export function useFestivals(options: UseFestivalsOptions = {}) {
-  const { status, city, state, year, seriesSlug, tags, tagMatch, enabled = true } = options
+  const {
+    status, city, state, year, seriesSlug, tags, tagMatch, limit, offset,
+    enabled = true,
+  } = options
 
   const params = new URLSearchParams()
   if (status) params.set('status', status)
@@ -51,6 +57,8 @@ export function useFestivals(options: UseFestivalsOptions = {}) {
     params.set('tags', tags.join(','))
     if (tagMatch === 'any') params.set('tag_match', 'any')
   }
+  if (limit) params.set('limit', String(limit))
+  if (offset) params.set('offset', String(offset))
 
   const queryString = params.toString()
   const endpoint = queryString
@@ -59,8 +67,8 @@ export function useFestivals(options: UseFestivalsOptions = {}) {
 
   return useQuery({
     queryKey: festivalQueryKeys.list(
-      status || city || state || year || seriesSlug || (tags && tags.length > 0)
-        ? { status, city, state, year, seriesSlug, tags, tagMatch }
+      queryString
+        ? { status, city, state, year, seriesSlug, tags, tagMatch, limit, offset }
         : undefined
     ),
     queryFn: async (): Promise<FestivalsListResponse> => {
