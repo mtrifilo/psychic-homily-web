@@ -102,7 +102,7 @@ type NotificationLogEntry struct {
 	CommenterName     string `json:"commenter_name,omitempty"`
 	CommenterUsername string `json:"commenter_username,omitempty"`
 	CommentExcerpt    string `json:"comment_excerpt,omitempty"`
-	CommentURL        string `json:"comment_url,omitempty"`
+	CommentURL        string `json:"comment_url,omitempty" doc:"Root-relative path of the comment, with its fragment"`
 	CommentEntityType string `json:"comment_entity_type,omitempty"`
 	CommentEntityID   uint   `json:"comment_entity_id,omitempty"`
 	CommentEntityName string `json:"comment_entity_name,omitempty"`
@@ -111,14 +111,14 @@ type NotificationLogEntry struct {
 	// request_fulfillment_proposed rows; entity_id holds the request_id). The
 	// requester is notified that a fulfillment awaits their approval. PSY-890.
 	RequestTitle string `json:"request_title,omitempty"`
-	RequestURL   string `json:"request_url,omitempty"`
+	RequestURL   string `json:"request_url,omitempty" doc:"Root-relative path of the request"`
 
 	// Artist show-alert enrichment fields (populated only for
 	// artist_show_alert rows; entity_id holds the show_id and
 	// subject_entity_id the followed artist). PSY-1896.
 	AlertArtistName string `json:"alert_artist_name,omitempty"`
 	AlertShowTitle  string `json:"alert_show_title,omitempty"`
-	AlertShowURL    string `json:"alert_show_url,omitempty"`
+	AlertShowURL    string `json:"alert_show_url,omitempty" doc:"Root-relative path of the show"`
 	// AlertShowVenueName and AlertShowEventDate name where and when the
 	// announced show happens. A multi-venue show names its primary venue
 	// (shared.PrimaryVenueLateralSQL's pick).
@@ -147,7 +147,7 @@ type NotificationLogEntry struct {
 	// (`#added-YYYY-MM-DD`), which the venue page reads to mark the shows
 	// announced that day.
 	AlertVenueName string `json:"alert_venue_name,omitempty"`
-	AlertVenueURL  string `json:"alert_venue_url,omitempty"`
+	AlertVenueURL  string `json:"alert_venue_url,omitempty" doc:"Root-relative path of the venue, ending in the alert day's fragment"`
 	// AlertShowCount is the batch's FULL size, which is not always the number of
 	// shows named in AlertShowSummary or listed in AlertShows: both are capped.
 	AlertShowCount int `json:"alert_show_count,omitempty"`
@@ -188,7 +188,7 @@ type NotificationLogEntry struct {
 	// AlertReleaseURL is where the row links, set ONLY when the roundup covers
 	// exactly one record. A multi-record roundup has no single page, so it is left empty and
 	// the frontend uses its own fallback.
-	AlertReleaseURL string `json:"alert_release_url,omitempty"`
+	AlertReleaseURL string `json:"alert_release_url,omitempty" doc:"Root-relative path of the release, set only when the roundup covers one"`
 }
 
 // AlertShowItem is one show in a coalesced alert's list.
@@ -199,7 +199,7 @@ type AlertShowItem struct {
 	ID        uint      `json:"id"`
 	Title     string    `json:"title"`
 	EventDate time.Time `json:"event_date"`
-	URL       string    `json:"url"`
+	URL       string    `json:"url" doc:"Root-relative path of the show"`
 }
 
 // NotificationFilterServiceInterface defines the contract for notification filter operations.

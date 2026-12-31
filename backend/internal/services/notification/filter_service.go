@@ -976,15 +976,6 @@ func (s *NotificationFilterService) showEmailContent(show *catalogm.Show) showEm
 		log.Printf("show email: bill for show %d: %v", show.ID, err)
 	}
 
-	showSlug := ""
-	if show.Slug != nil {
-		showSlug = *show.Slug
-	}
-	showURL := fmt.Sprintf("%s/shows/%s", s.frontendURL, showSlug)
-	if showSlug == "" {
-		showURL = fmt.Sprintf("%s/shows/%d", s.frontendURL, show.ID)
-	}
-
 	// Through the shared derivation, like every other read surface (PSY-1962).
 	// This one line feeds both the filter alert and the artist-follow alert
 	// emails. Rendering show.Price alone would email no price for a door-only
@@ -1000,7 +991,7 @@ func (s *NotificationFilterService) showEmailContent(show *catalogm.Show) showEm
 		venueText:  strings.Join(venueNames, ", "),
 		artistText: strings.Join(bills[show.ID], ", "),
 		priceText:  priceText,
-		showURL:    showURL,
+		showURL:    s.frontendURL + entityPath("shows", show.Slug, show.ID),
 	}
 }
 
@@ -2063,15 +2054,10 @@ func formatEntityPath(entityType string, entityID uint, entitiesByTypeID map[str
 	if !ok {
 		return "", ""
 	}
-	byID, hasType := entitiesByTypeID[entityType]
-	row, hasRow := byID[entityID]
-	switch {
-	case hasType && hasRow && row.Slug != "":
-		path = fmt.Sprintf("/%s/%s", pathSegment, row.Slug)
-	default:
-		path = fmt.Sprintf("/%s/%d", pathSegment, entityID)
-	}
-	if hasRow && row.Name != "" {
+	// The zero row of an entity that was not pre-loaded has no slug and no name.
+	row := entitiesByTypeID[entityType][entityID]
+	path = entityPath(pathSegment, &row.Slug, entityID)
+	if row.Name != "" {
 		name = row.Name
 	} else {
 		name = fmt.Sprintf("%s #%d", entityType, entityID)
