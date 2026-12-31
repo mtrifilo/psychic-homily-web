@@ -59,10 +59,10 @@ export function ActRun<T extends { id?: number; name: string }>({
           key={act.artist ? (act.artist.id ?? act.artist.name) : `plain-${index}`}
         >
           {index > 0 && separator}
-          {act.artist ? (
-            renderArtist(act.artist)
-          ) : (
+          {act.plain ? (
             <PlainActName act={act.plain} />
+          ) : (
+            renderArtist(act.artist)
           )}
         </span>
       ))}
