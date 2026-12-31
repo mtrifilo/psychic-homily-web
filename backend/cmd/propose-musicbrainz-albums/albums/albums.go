@@ -1,5 +1,7 @@
-// Package albums is the file propose-musicbrainz-albums writes: which albums and
-// EPs by artists of ours the MusicBrainz download has and we lack.
+// Package albums is what propose-musicbrainz-albums and apply-musicbrainz-albums
+// share: the report of the albums and EPs by artists of ours that the MusicBrainz
+// download has and we lack, its reader, and the rules by which a title is one that
+// we have.
 package albums
 
 import (
@@ -309,7 +311,7 @@ type Release struct {
 	Year      *int   `json:"year"`
 	// Artists are the names of its artists here. Releases are also looked up by
 	// name, so none of them has to be an artist of the album.
-	Artists []string `json:"artists"`
+	Artists []string `json:"artists" gorm:"-"`
 	// ReleaseGroupID is the stored id, which can be an old one, or empty.
 	ReleaseGroupID string `json:"release_group_id"`
 }
