@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { QueryClient } from '@tanstack/react-query'
 import { queryKeys } from '@/lib/queryClient'
-import { createTestQueryClient, renderWithProviders } from '@/test/utils'
+import { renderWithProviders } from '@/test/utils'
 import type {
   FollowingEntity,
   FollowingTypeGroup,
@@ -55,6 +56,11 @@ function serve(answers: Record<string, Answer>) {
     if (answer instanceof Error) throw answer
     return answer
   })
+}
+
+/** Keeps what it is seeded with; the shared test client drops unused data at once. */
+function cachingQueryClient(): QueryClient {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } })
 }
 
 function artistNames(): string[] {
@@ -237,7 +243,7 @@ describe('ProfileFollowing', () => {
   })
 
   it('starts closed on the next profile, also when that one is already loaded', async () => {
-    const queryClient = createTestQueryClient()
+    const queryClient = cachingQueryClient()
     queryClient.setQueryData(
       queryKeys.contributor.followingSummary('bob'),
       visible(group('artist', 20, names('artist', 201, 210)))
@@ -256,7 +262,7 @@ describe('ProfileFollowing', () => {
   })
 
   it('reads a list again on opening, however fresh the cached one is', async () => {
-    const queryClient = createTestQueryClient()
+    const queryClient = cachingQueryClient()
     queryClient.setQueryData(queryKeys.contributor.followingExpanded('alice', 'artist'), {
       pages: [{ following: names('artist', 1, 11), total: 11 }],
       pageParams: [0],
