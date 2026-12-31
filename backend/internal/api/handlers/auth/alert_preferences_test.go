@@ -3,8 +3,11 @@ package auth
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/danielgtaylor/huma/v2"
 
 	"psychic-homily-backend/internal/api/handlers/shared/testhelpers"
 	autherrors "psychic-homily-backend/internal/errors"
@@ -245,6 +248,57 @@ func TestSetAlertDefaultsHandler_ExplicitFalseIsAnOverride(t *testing.T) {
 	}
 }
 
+func TestSetAlertDefaultsHandler_LabelRoundupReachesTheService(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		var got authm.AccountAlertDefaultsUpdate
+		h := userPrefsHandler(&testhelpers.MockUserService{
+			SetAccountAlertDefaultsFn: func(_ uint, update authm.AccountAlertDefaultsUpdate) error {
+				got = update
+				return nil
+			},
+			GetAlertPreferencesFn: func(uint) (*authm.AlertPreferences, error) {
+				prefs := shippedAlertPreferences()
+				prefs.AlertDefaults.LabelRoundup.InApp = on
+				return prefs, nil
+			},
+		})
+		req := &SetAlertDefaultsRequest{}
+		req.Body.LabelRoundup = &InAppAlertDefaultInput{InApp: &on}
+
+		resp, err := h.SetAlertDefaultsHandler(authedPrefsCtx(), req)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.LabelRoundup == nil || *got.LabelRoundup != on {
+			t.Errorf("expected label_roundup=%t to reach the service, got %v", on, got.LabelRoundup)
+		}
+		if got.Shows != nil || got.Releases != nil {
+			t.Error("the alert types the request omitted must stay nil")
+		}
+		if resp.Body.AlertDefaults.LabelRoundup.InApp != on {
+			t.Error("expected the response to carry the saved state")
+		}
+	}
+}
+
+// The label roundup has no email, so a request that asks for one is refused by
+// the schema instead of being accepted and dropped.
+func TestInAppAlertDefaultInput_RefusesAnEmailChannel(t *testing.T) {
+	registry := huma.NewMapRegistry("#/components/schemas/", huma.DefaultSchemaNamer)
+	schema := huma.SchemaFromType(registry, reflect.TypeOf(InAppAlertDefaultInput{}))
+	validate := func(body map[string]any) int {
+		result := &huma.ValidateResult{}
+		huma.Validate(registry, schema, huma.NewPathBuffer([]byte{}, 0), huma.ModeWriteToServer, body, result)
+		return len(result.Errors)
+	}
+	if n := validate(map[string]any{"in_app": true}); n != 0 {
+		t.Errorf("in_app alone must be accepted, got %d errors", n)
+	}
+	if n := validate(map[string]any{"in_app": true, "email": true}); n == 0 {
+		t.Error("an email key must be refused")
+	}
+}
+
 // A body that pins nothing is rejected rather than silently accepted, so a
 // client that mis-serialised its request finds out.
 func TestSetAlertDefaultsHandler_EmptyUpdateIs422(t *testing.T) {
@@ -258,6 +312,7 @@ func TestSetAlertDefaultsHandler_EmptyUpdateIs422(t *testing.T) {
 	everyCellUnset := &SetAlertDefaultsRequest{}
 	everyCellUnset.Body.Shows = &AlertChannelDefaultsInput{}
 	everyCellUnset.Body.Releases = &AlertChannelDefaultsInput{}
+	everyCellUnset.Body.LabelRoundup = &InAppAlertDefaultInput{}
 
 	for name, req := range map[string]*SetAlertDefaultsRequest{
 		"no alert types":               {},

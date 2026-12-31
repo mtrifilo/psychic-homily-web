@@ -49,8 +49,10 @@
 //     label. When it is too long then, it loses the sentence on where to listen. That
 //     of a label's page has its number of albums. The search of the site goes by
 //     titles and artists.
-//   - Nobody is told of the album. The weekly roundup goes by a new album and its
-//     artists, and following a label sends nothing.
+//   - Nobody is told of the album. The weekly roundup of followed artists goes by new
+//     albums, and that of followed labels has only what the writer of a label puts in
+//     label_release_alert_batch, which this command does not. That is for good: a
+//     label that is here already is not news when an editor adds it again.
 //   - A notification filter on a label matches a show when an artist on it has an
 //     album on the label, so it matches later shows of more artists. The dry run
 //     counts those filters.

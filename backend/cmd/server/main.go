@@ -302,6 +302,7 @@ func main() {
 		showNotifyOutboxCancel       context.CancelFunc
 		venueAlertFlushCancel        context.CancelFunc
 		releaseDigestFlushCancel     context.CancelFunc
+		labelDigestFlushCancel       context.CancelFunc
 		artistLocationSweepCancel    context.CancelFunc
 		artistDiscographySweepCancel context.CancelFunc
 		artistLinksSweepCancel       context.CancelFunc
@@ -475,6 +476,18 @@ func main() {
 	} else {
 		log.Printf("artist release alerts disabled (%s=1); artist followers will not be told about new releases",
 			notificationm.ArtistReleaseAlertsDisableFlag)
+	}
+
+	// Start the label-digest flush poller: the same for followed labels, for the
+	// readers who turned that roundup on. Its flag gates accrual too, where a
+	// label is put on a release, and is read per process.
+	if notification.LabelReleaseAlertsEnabled() {
+		var labelDigestFlushCtx context.Context
+		labelDigestFlushCtx, labelDigestFlushCancel = context.WithCancel(context.Background())
+		sc.LabelDigestFlush.Start(labelDigestFlushCtx)
+	} else {
+		log.Printf("label roundup disabled (%s=1); label followers will not be told about new releases",
+			notificationm.LabelReleaseAlertsDisableFlag)
 	}
 
 	// Start artist-location sweep (PSY-1250: Phase-A background job filling missing
@@ -742,6 +755,7 @@ func main() {
 			backgroundService{name: "show_notify_outbox", cancel: showNotifyOutboxCancel, stop: sc.ShowNotifyOutbox.Stop},
 			backgroundService{name: "venue_alert_flush", cancel: venueAlertFlushCancel, stop: sc.VenueAlertFlush.Stop},
 			backgroundService{name: "release_digest_flush", cancel: releaseDigestFlushCancel, stop: sc.ReleaseDigestFlush.Stop},
+			backgroundService{name: "label_digest_flush", cancel: labelDigestFlushCancel, stop: sc.LabelDigestFlush.Stop},
 			backgroundService{name: "artist_location_sweep", cancel: artistLocationSweepCancel, stop: sc.ArtistLocationSweep.Stop},
 			backgroundService{name: "artist_discography_sweep", cancel: artistDiscographySweepCancel, stop: sc.ArtistDiscographySweep.Stop},
 			backgroundService{name: "artist_links_sweep", cancel: artistLinksSweepCancel, stop: sc.ArtistLinksSweep.Stop},

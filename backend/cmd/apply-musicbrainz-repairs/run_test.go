@@ -197,6 +197,7 @@ func (s *RepairSuite) full() (entry, uint) {
 	s.exec(`INSERT INTO release_labels (release_id, label_id, catalog_number) VALUES (?, ?, 'CAT-1')`, first, label)
 	s.exec(`INSERT INTO release_label_assertions (release_id, label_id, source, created_at) VALUES (?, ?, 'musicbrainz', ?) ON CONFLICT DO NOTHING`, first, label, longAgo)
 	s.exec(`INSERT INTO artist_release_alert_batch (artist_id, release_id, alert_week, created_at) VALUES (?, ?, '2025-01-06', ?)`, nimbus, second, longAgo)
+	s.exec(`INSERT INTO label_release_alert_batch (label_id, release_id, alert_week, created_at) VALUES (?, ?, '2025-01-06', ?)`, label, first, longAgo)
 	s.exec(`INSERT INTO image_enrich_queue (entity_type, entity_id, created_at, updated_at) VALUES ('release', @r, @then, @then), ('artist', @r, @then, @then), ('release', @own, @then, @then)`,
 		map[string]any{"r": first, "own": own, "then": longAgo})
 	s.play(nimbus, first, "matcher")
@@ -235,6 +236,7 @@ func (s *RepairSuite) TestRepairsAndPutsEverythingBack() {
 		"players 1, marks 1, members 1\n", "it came from a release, and from none that the plan leaves to the artist", "computed link \"member_of\" of",
 		"plays of 1 artists\n", `"Nimbus": 1 radio plays`,
 		"releases that drop out of the weekly release email: 1, not mailed yet: 1\n",
+		"releases that drop out of the weekly label roundup: 1, not sent yet: 1\n",
 	} {
 		s.Contains(out, want)
 	}

@@ -28,6 +28,7 @@ func TestShowAlertEntityTypesExcludeReleaseDigests(t *testing.T) {
 	assert.NotContains(t, showAlertEntityTypes, notificationm.NotificationEntityArtistReleaseDigest,
 		"artist_release_digest's entity_id is a USER id, not a show id")
 	assert.NotContains(t, notifiedAboutShow("nl"), notificationm.NotificationEntityArtistReleaseDigest)
+	assert.NotContains(t, notifiedAboutShow("nl"), notificationm.NotificationEntityLabelDigest)
 }
 
 // An email-lane row of a two-lane type must never appear as a bell entry.
@@ -219,11 +220,16 @@ func (s *NotificationFilterSuite) flushReleaseDigestsNow() int {
 }
 
 func (s *NotificationFilterSuite) releaseDigestEntries(userID uint) []contracts.NotificationLogEntry {
+	return s.inboxRowsOf(userID, notificationm.NotificationEntityArtistReleaseDigest)
+}
+
+// inboxRowsOf returns the reader's inbox rows of one type, enriched.
+func (s *NotificationFilterSuite) inboxRowsOf(userID uint, entityType string) []contracts.NotificationLogEntry {
 	entries, err := s.svc.GetUserNotifications(contracts.ShowViewer{UserID: userID}, 50, 0)
 	s.Require().NoError(err)
 	var out []contracts.NotificationLogEntry
 	for _, e := range entries {
-		if e.EntityType == notificationm.NotificationEntityArtistReleaseDigest {
+		if e.EntityType == entityType {
 			out = append(out, e)
 		}
 	}
@@ -259,7 +265,7 @@ func (s *NotificationFilterSuite) TestReleaseDigest_OpenWeekIsHeld() {
 	s.followArtistWithAlerts(userID, artistID, `{}`)
 	s.createRelease("Gnosis", releaseDayAgo(1), nil, artistID)
 
-	s.Equal(0, s.svc.FlushArtistReleaseDigests(context.Background(), 50, defaultReleaseDigestWeekHold, 0),
+	s.Equal(0, s.svc.FlushArtistReleaseDigests(context.Background(), 50, defaultWeeklyDigestWeekHold, 0),
 		"the current week has not closed")
 	s.Equal(int64(0), s.releaseDigestRows(userID, notificationm.NotificationChannelInApp))
 }
@@ -441,7 +447,7 @@ func (s *NotificationFilterSuite) TestReleaseDigest_OnlyResolvedMembersAreRetire
 	s.Regexp("^http://localhost:3000/releases/.", batch.releases[0].URL, "an email link names the site")
 
 	s.createRelease("Tenkiller", releaseDayAgo(2), nil, b)
-	s.svc.markReleaseDigestMembersDispatched(week, batch.resolved)
+	artistReleaseBatch.markDispatched(s.db, week, batch.resolved)
 
 	var pending int64
 	s.Require().NoError(s.db.Table("artist_release_alert_batch").

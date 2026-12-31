@@ -22,6 +22,7 @@ import (
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/mbtool"
 	"psychic-homily-backend/internal/services/notification"
+	"psychic-homily-backend/internal/services/user"
 	"psychic-homily-backend/internal/testutil"
 	"psychic-homily-backend/internal/testutil/netguard"
 )
@@ -342,9 +343,12 @@ func (s *ApplySuite) TestNobodyIsToldOfTheAlbum() {
 	}
 	s.propose(album, warp).Year = testutil.Ptr(2026)
 	s.propose(onRoster, warp)
+	on := true
+	s.Require().NoError(user.NewUserService(s.db).SetAccountAlertDefaults(reader, authm.AccountAlertDefaultsUpdate{LabelRoundup: &on}))
 	told := func() (n int64) {
-		notification.NewNotificationFilterService(s.db, nil, "test-secret", "http://localhost:3000", "http://localhost:8080").
-			FlushArtistReleaseDigests(context.Background(), 50, 0, 0)
+		svc := notification.NewNotificationFilterService(s.db, nil, "test-secret", "http://localhost:3000", "http://localhost:8080")
+		svc.FlushArtistReleaseDigests(context.Background(), 50, 0, 0)
+		svc.FlushLabelDigests(context.Background(), 50, 0, 0)
 		s.Require().NoError(s.db.Table("notification_log").Where("user_id = ?", reader).Count(&n).Error)
 		return n
 	}
@@ -357,8 +361,16 @@ func (s *ApplySuite) TestNobodyIsToldOfTheAlbum() {
 	s.Zero(told())
 	// The same reader is told of an album that is made after the follow, so the zero
 	// is not that of a roundup that never sends.
-	s.album("Newer", sun)
+	newer := s.album("Newer", sun)
 	s.EqualValues(1, told())
+
+	// The same for the label: adding one that this command saved is no news, and
+	// adding it to another album is.
+	labels := catalog.NewLabelService(s.db)
+	s.Require().NoError(labels.AddReleaseToLabel(warp, album, nil, false, reader))
+	s.EqualValues(1, told())
+	s.Require().NoError(labels.AddReleaseToLabel(warp, newer, nil, false, reader))
+	s.EqualValues(2, told())
 }
 
 func (s *ApplySuite) TestUndoRemovesOnlyWhatIsAsItWasSaved() {

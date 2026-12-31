@@ -257,6 +257,8 @@ func (s *NotificationFilterSuite) TearDownTest() {
 	// worth depending on.
 	s.db.Exec("DELETE FROM venue_show_alert_batch")
 	s.db.Exec("DELETE FROM artist_release_alert_batch")
+	s.db.Exec("DELETE FROM label_release_alert_batch")
+	s.db.Exec("DELETE FROM labels")
 	s.db.Exec("DELETE FROM artist_releases")
 	s.db.Exec("DELETE FROM release_external_links")
 	s.db.Exec("DELETE FROM releases")

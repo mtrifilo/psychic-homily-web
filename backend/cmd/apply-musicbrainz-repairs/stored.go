@@ -166,6 +166,7 @@ var copiedTables = []copiedTable{
 	{"release_label_assertions", "release_id", "true"},
 	{"release_external_links", "release_id", "true"},
 	{"artist_release_alert_batch", "release_id", "true"},
+	{"label_release_alert_batch", "release_id", "true"},
 	{imageQueue, "entity_id", "entity_type = 'release'"},
 	{tagTable, "entity_id", "entity_type = 'release'"},
 	{voteTable, "entity_id", "entity_type = 'release'"},

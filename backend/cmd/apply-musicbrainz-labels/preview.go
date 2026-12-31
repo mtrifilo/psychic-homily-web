@@ -34,7 +34,7 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan, newFromYear int) error
 			fresh[c.ReleaseID] = true
 		}
 	}
-	fmt.Fprintf(out, "Alerts about an album: none, also not for the %d albums from %d or later. No album is added to a roundup of new releases, and following a label sends nothing.\n", len(fresh), newFromYear)
+	fmt.Fprintf(out, "Alerts about an album: none, also not for the %d albums from %d or later. No album is added to a roundup of new releases, neither that of followed artists nor that of followed labels.\n", len(fresh), newFromYear)
 	if err := printFilters(out, tx, string(doc)); err != nil {
 		return err
 	}

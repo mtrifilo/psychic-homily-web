@@ -25,6 +25,23 @@ func TestResolveAccountAlertDefaults_NullInheritsShippedDefaults(t *testing.T) {
 		assert.True(t, channels.InApp, "%s in-app should default ON", name)
 		assert.False(t, channels.Email, "%s email should default OFF (opt-in)", name)
 	}
+	assert.False(t, resolved.LabelRoundup.InApp, "the label roundup is off until the reader turns it on")
+}
+
+// The label roundup is off for every document that does not turn it on, however
+// much else the user switched on.
+func TestResolveAccountAlertDefaults_LabelRoundupIsOffUntilTurnedOn(t *testing.T) {
+	for doc, on := range map[string]bool{
+		`{}`: false,
+		`{"shows":{"in_app":true,"email":true},"releases":{"in_app":true}}`: false,
+		`{"label_roundup":{}}`:              false,
+		`{"label_roundup":true}`:            false,
+		`{"label_roundup":{"email":true}}`:  false,
+		`{"label_roundup":{"in_app":true}}`: true,
+	} {
+		raw := json.RawMessage(doc)
+		assert.Equal(t, on, ResolveAccountAlertDefaults(&raw).LabelRoundup.InApp, doc)
+	}
 }
 
 // The asymmetry is the whole reason this is JSONB and not two bool columns:
@@ -78,8 +95,9 @@ func TestResolveAccountAlertDefaults_ToleratesUnusableDocuments(t *testing.T) {
 // merge-then-resolve round trip.
 func TestMergeAccountAlertDefaults_EveryChannelRoundTrips(t *testing.T) {
 	merged, err := MergeAccountAlertDefaults(nil, AccountAlertDefaultsUpdate{
-		Shows:    &AlertChannelDefaultsUpdate{InApp: alertBoolPtr(false), Email: alertBoolPtr(true)},
-		Releases: &AlertChannelDefaultsUpdate{InApp: alertBoolPtr(false), Email: alertBoolPtr(true)},
+		Shows:        &AlertChannelDefaultsUpdate{InApp: alertBoolPtr(false), Email: alertBoolPtr(true)},
+		Releases:     &AlertChannelDefaultsUpdate{InApp: alertBoolPtr(false), Email: alertBoolPtr(true)},
+		LabelRoundup: alertBoolPtr(true),
 	})
 	assert.NoError(t, err)
 
@@ -89,6 +107,12 @@ func TestMergeAccountAlertDefaults_EveryChannelRoundTrips(t *testing.T) {
 	assert.True(t, resolved.Shows.Email)
 	assert.False(t, resolved.Releases.InApp)
 	assert.True(t, resolved.Releases.Email)
+	assert.True(t, resolved.LabelRoundup.InApp)
+
+	merged, err = MergeAccountAlertDefaults(&raw, AccountAlertDefaultsUpdate{LabelRoundup: alertBoolPtr(false)})
+	assert.NoError(t, err)
+	assert.JSONEq(t, `{"shows":{"in_app":false,"email":true},"releases":{"in_app":false,"email":true},"label_roundup":{"in_app":false}}`,
+		string(merged), "turning the label roundup off touches nothing else")
 }
 
 // A partial write must leave the cells it does not mention ABSENT, not pinned
