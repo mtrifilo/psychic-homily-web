@@ -167,6 +167,12 @@ func (suite *SavedShowServiceIntegrationTestSuite) TestSavedShowsCalendar_Leaves
 		suite.setShowStatus(saved[i+1].ID, status)
 	}
 
+	// Left out by the query, so a hidden save takes no place in the bounded feed.
+	read, err := calendar.upcomingSavedShows(stranger.ID)
+	suite.Require().NoError(err)
+	suite.Require().Len(read, 1)
+	suite.Equal(visible.ID, read[0].ID)
+
 	for _, userID := range []uint{stranger.ID, submitter.ID} {
 		data, err := calendar.GenerateICSFeed(userID, "https://psychichomily.com")
 		suite.Require().NoError(err)

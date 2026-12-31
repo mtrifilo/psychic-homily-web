@@ -2285,9 +2285,8 @@ const (
 // composite-PK join-table conventions — aggregate queries, no counters).
 // Everything drawn from saved shows reads personalSavedShows, the rows of the
 // saved-shows page, so the count matches that page's total. A cancelled show
-// counts in both. First activity is the MIN(created_at) across ALL the user's
-// bookmark rows (any entity type or action) — the day they first engaged, not
-// just their first show save.
+// counts in both. First activity is the earliest save or follow of any kind,
+// not just their first show save, over the same rows.
 //
 // The top venue attributes each saved show to its primary venue — the
 // lowest-venue_id pick shared with the show page and most-anticipated
@@ -2354,7 +2353,10 @@ func (s *ChartsService) GetPersonalChartsStats(userID uint) (*contracts.Personal
 				COUNT(*) FILTER (WHERE entity_type = ? AND action = ?) AS labels_followed,
 				COUNT(*) FILTER (WHERE entity_type = ? AND action = ?) AS scenes_followed,
 				COUNT(*) FILTER (WHERE entity_type = ? AND action = ?) AS festivals_followed,
-				MIN(created_at) AS first_activity_at
+				LEAST(
+					MIN(created_at) FILTER (WHERE NOT (entity_type = ? AND action = ?)),
+					(SELECT MIN(saved_at) FROM saved)
+				) AS first_activity_at
 			FROM user_bookmarks
 			WHERE user_id = ?
 		) stats
@@ -2377,6 +2379,7 @@ func (s *ChartsService) GetPersonalChartsStats(userID uint) (*contracts.Personal
 		engagementm.BookmarkEntityLabel, engagementm.BookmarkActionFollow,
 		engagementm.BookmarkEntityScene, engagementm.BookmarkActionFollow,
 		engagementm.BookmarkEntityFestival, engagementm.BookmarkActionFollow,
+		engagementm.BookmarkEntityShow, engagementm.BookmarkActionSave,
 		userID).Scan(&row).Error
 	if err != nil {
 		return nil, fmt.Errorf("failed to get personal charts stats: %w", err)
@@ -2425,9 +2428,9 @@ func (s *ChartsService) GetPersonalChartsStats(userID uint) (*contracts.Personal
 }
 
 // personalSavedShows is the subquery the personal stats read saved shows from:
-// one show_id for each show viewer saved and may see.
+// one row, show_id and saved_at, for each show viewer saved and may see.
 func (s *ChartsService) personalSavedShows(viewer contracts.ShowViewer) *gorm.DB {
-	return shared.VisibleSavedShows(s.db, viewer).Select("user_bookmarks.entity_id AS show_id")
+	return shared.VisibleSavedShows(s.db, viewer).Select("user_bookmarks.entity_id AS show_id, user_bookmarks.created_at AS saved_at")
 }
 
 // personalTopScenes ranks metros (and city|state fallbacks from followed

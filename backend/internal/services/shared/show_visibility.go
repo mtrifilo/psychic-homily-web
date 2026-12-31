@@ -97,6 +97,11 @@ import (
 //     public tier, for every caller including admins. They are shared and
 //     cacheable, so their contents must not vary by credential, and every
 //     sibling listing in this codebase already reads approved-only.
+//   - One person's PRIVATE list, served to that person alone: their saved shows,
+//     the numbers drawn from those, their data export. These take the REAL
+//     viewer, so a submitter keeps their own unpublished show, and they must
+//     never be cached for anyone else. What leaves the site from such a list, a
+//     calendar file or a reminder email, carries public shows only.
 //
 // The second tier is why ShowViewer{} is spelled as a value rather than hidden
 // behind a PublicViewer() constructor: a caller passing it is making a choice,
@@ -226,7 +231,7 @@ func VisibleShowIDs(db *gorm.DB, showIDs []uint, viewer contracts.ShowViewer) (m
 
 // ShowExistsAndVisible is VisibleShowIDs for one show. Unlike ShowVisibleTo, it
 // answers false to an admin about a show that does not exist, and it returns a
-// failed lookup, so it is the form for a write.
+// failed lookup, for a caller that must not take one for a hidden show.
 func ShowExistsAndVisible(db *gorm.DB, showID uint, viewer contracts.ShowViewer) (bool, error) {
 	visible, err := VisibleShowIDs(db, []uint{showID}, viewer)
 	return visible[showID], err
@@ -247,6 +252,8 @@ func ShowViewerByUserID(db *gorm.DB, userID uint) (contracts.ShowViewer, error) 
 // viewer has saved and may see, joined to shows. Every list, count and answer
 // about a person's saved shows reads from it, because a show can be hidden after
 // it was saved, and a total that kept it would not match the rows.
+//
+// viewer.UserID also says WHOSE saves are read, so the zero viewer matches none.
 //
 // The save itself stays: it is back in all of them once the show is visible
 // again, and removing it does not go through here.

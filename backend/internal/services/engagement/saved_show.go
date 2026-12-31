@@ -79,7 +79,8 @@ func (s *SavedShowService) saveShow(userID, showID uint) error {
 }
 
 // UnsaveShow removes a show from a user's list, also one the user may no longer
-// see: the answer says only what they saved themselves.
+// see, so a save can always be taken back. Success therefore tells whoever saved
+// it that the show was hidden, not deleted.
 func (s *SavedShowService) UnsaveShow(userID, showID uint) error {
 	if s.db == nil {
 		return fmt.Errorf("database not initialized")
@@ -108,7 +109,7 @@ type savedShowRef struct {
 //
 // timeFilter selects the partition and ordering:
 //   - "" — every saved show, most recently saved first (the original
-//     behavior; the iOS app and the iCal calendar feed rely on it).
+//     behavior; the iOS app relies on it).
 //   - "upcoming" — shows whose venue-local event date is today or later,
 //     soonest first.
 //   - "past" — shows whose venue-local event date has passed, most recent

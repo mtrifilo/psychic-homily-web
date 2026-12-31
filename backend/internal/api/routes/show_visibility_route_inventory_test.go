@@ -177,7 +177,9 @@ var showAddressableRoutes = map[string]showRouteDisposition{
 	"HEAD /venues/{venue_id}/shows/{year}/exists": gated,
 
 	// Self-scoped: authenticated, and only about the caller's own row.
-	// Unsaving works on a show the caller may no longer see.
+	// Unsaving works on a show the caller may no longer see. Only somebody who
+	// saved it can tell it from a missing one, which gating would not change
+	// without leaving them a save they cannot take back.
 	"DELETE /saved-shows/{show_id}":      selfScoped,
 	"GET /shows/{show_id}/my-report":     selfScoped,
 	"PUT /shows/{show_id}":               selfScoped,

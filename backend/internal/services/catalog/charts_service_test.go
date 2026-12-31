@@ -2735,6 +2735,13 @@ func (suite *ChartsServiceIntegrationTestSuite) TestGetPersonalChartsStats_Hidde
 		shows = append(shows, show)
 	}
 
+	onlyHidden := suite.createUser("personal-hidden-only@test.com")
+	suite.createBookmark(onlyHidden.ID, engagementm.BookmarkEntityShow, shows[1].ID, engagementm.BookmarkActionSave)
+	stats, err := suite.chartsService.GetPersonalChartsStats(onlyHidden.ID)
+	suite.Require().NoError(err)
+	suite.Zero(stats.SavedShows)
+	suite.Nil(stats.FirstActivityAt)
+
 	for _, tc := range []struct {
 		name                     string
 		userID                   uint
