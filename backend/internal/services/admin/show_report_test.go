@@ -247,7 +247,7 @@ func (suite *ShowReportServiceIntegrationTestSuite) TestGetUserReportForShow_Fou
 	suite.Equal("sold_out", resp.ReportType)
 }
 
-func (suite *ShowReportServiceIntegrationTestSuite) TestGetUserReportForShow_WithholdsAClosedReviewersID() {
+func (suite *ShowReportServiceIntegrationTestSuite) TestGetUserReportForShow_LeavesOutAnOpenOrClosedReviewer() {
 	show := suite.createApprovedShow("Reviewed Then Closed")
 	user, admin := suite.createTestUser(), suite.createTestUser()
 	report := suite.createPendingReport(user.ID, show.ID, "cancelled")
@@ -256,7 +256,7 @@ func (suite *ShowReportServiceIntegrationTestSuite) TestGetUserReportForShow_Wit
 
 	resp, err := suite.reportService.GetUserReportForShow(user.ID, show.ID)
 	suite.Require().NoError(err)
-	suite.Equal(&admin.ID, resp.ReviewedBy)
+	suite.Nil(resp.ReviewedBy)
 
 	testutil.SoftDeleteAccount(suite.T(), suite.db, admin.ID)
 	resp, err = suite.reportService.GetUserReportForShow(user.ID, show.ID)
@@ -264,7 +264,7 @@ func (suite *ShowReportServiceIntegrationTestSuite) TestGetUserReportForShow_Wit
 	suite.Nil(resp.ReviewedBy)
 }
 
-func (suite *ShowReportServiceIntegrationTestSuite) TestGetUserReportForShow_LeavesOutAdminNotes() {
+func (suite *ShowReportServiceIntegrationTestSuite) TestGetUserReportForShow_LeavesOutNotesAndReviewer() {
 	user, admin := suite.createTestUser(), suite.createTestUser()
 	notes := stringPtr("For the review queue")
 
@@ -277,6 +277,7 @@ func (suite *ShowReportServiceIntegrationTestSuite) TestGetUserReportForShow_Lea
 		reviewed, err := review(report.ID, admin.ID, notes)
 		suite.Require().NoError(err, status)
 		suite.Equal(notes, reviewed.AdminNotes, status)
+		suite.Equal(&admin.ID, reviewed.ReviewedBy, status)
 
 		mine, err := suite.reportService.GetUserReportForShow(user.ID, show.ID)
 		suite.Require().NoError(err, status)
@@ -284,10 +285,12 @@ func (suite *ShowReportServiceIntegrationTestSuite) TestGetUserReportForShow_Lea
 		suite.Equal(status, mine.Status)
 		suite.NotNil(mine.ReviewedAt, status)
 		suite.Nil(mine.AdminNotes, status)
+		suite.Nil(mine.ReviewedBy, status)
 
 		stored, err := suite.reportService.GetReportByID(report.ID)
 		suite.Require().NoError(err, status)
 		suite.Equal(notes, stored.AdminNotes, status)
+		suite.Equal(&admin.ID, stored.ReviewedBy, status)
 	}
 }
 
@@ -327,18 +330,21 @@ func (suite *ShowReportServiceIntegrationTestSuite) TestGetPendingReports_Succes
 	suite.NotNil(resp[1].Show)
 }
 
-// Reviewing a report is what writes its notes, so the row is given some
-// directly: the admin list carries whatever notes a listed report has.
-func (suite *ShowReportServiceIntegrationTestSuite) TestGetPendingReports_KeepsAdminNotes() {
-	user, show := suite.createTestUser(), suite.createApprovedShow("Listed With Notes")
+// Reviewing a report is what writes its notes and reviewer, so the row is given
+// both directly: the admin list carries whatever a listed report has.
+func (suite *ShowReportServiceIntegrationTestSuite) TestGetPendingReports_KeepsNotesAndReviewer() {
+	user, admin := suite.createTestUser(), suite.createTestUser()
+	show := suite.createApprovedShow("Listed With Notes")
 	report := suite.createPendingReport(user.ID, show.ID, "cancelled")
 	notes := stringPtr("For the review queue")
-	suite.Require().NoError(suite.db.Model(report).Update("admin_notes", notes).Error)
+	suite.Require().NoError(suite.db.Model(report).
+		Updates(map[string]any{"admin_notes": notes, "reviewed_by": admin.ID}).Error)
 
 	listed, _, err := suite.reportService.GetPendingReports(10, 0)
 	suite.Require().NoError(err)
 	suite.Require().Len(listed, 1)
 	suite.Equal(notes, listed[0].AdminNotes)
+	suite.Equal(&admin.ID, listed[0].ReviewedBy)
 }
 
 func (suite *ShowReportServiceIntegrationTestSuite) TestGetPendingReports_ExcludesReviewed() {

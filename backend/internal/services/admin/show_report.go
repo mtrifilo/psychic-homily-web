@@ -125,12 +125,11 @@ func (s *ShowReportService) GetUserReportForShow(userID, showID uint) (*contract
 		return nil, nil
 	}
 
-	// The reporter reads this, not an admin, so the notes are left out and the
-	// id of a reviewer whose account is closed is withheld.
+	// The reporter reads this, not an admin, so the notes and the reviewer's id
+	// are left out.
 	resp := s.buildReportResponse(&report, nil)
 	resp.AdminNotes = nil
-	reviewerID := shared.UserIDOrZero(report.ReviewedBy)
-	resp.ReviewedBy = shared.BatchPublicUserIDs(s.db, []uint{reviewerID})[reviewerID]
+	resp.ReviewedBy = nil
 	return resp, nil
 }
 
