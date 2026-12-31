@@ -58,6 +58,12 @@ func TestReadPressings(t *testing.T) {
 	}
 }
 
+func TestReadPressings_CountsUndatedOthers(t *testing.T) {
+	on := func(id string) []mbdump.PressingLabel { return []mbdump.PressingLabel{{MBID: id, Name: id}} }
+	position, e := readPressings([]*mbdump.Pressing{{MBID: "a", Date: mbdump.Date{Year: 2001}, Labels: on("ours")}, {MBID: "b", Labels: on("other")}, {MBID: "c", Labels: on("ours")}}, []string{"ours"})
+	assert.Equal(t, []any{albumlabels.First, 1}, []any{position, e.UndatedOthers})
+}
+
 func TestReadPressings_Evidence(t *testing.T) {
 	on := func(id, number string) mbdump.PressingLabel {
 		return mbdump.PressingLabel{MBID: id, Name: "the " + id, CatalogNumber: number}

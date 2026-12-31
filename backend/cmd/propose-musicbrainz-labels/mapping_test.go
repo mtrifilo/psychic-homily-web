@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-labels/albumlabels"
 	"psychic-homily-backend/internal/services/mbdump"
@@ -35,14 +36,17 @@ func TestChoose(t *testing.T) {
 		ids        []string
 	}{
 		"none":                           {nil, 9, albumlabels.NoCandidate, []string{}},
-		"one with evidence":              {[]*albumlabels.Candidate{c("a", 0, 1)}, 50, albumlabels.OnlyCandidate, []string{"a"}},
-		"one, and too little to compare": {[]*albumlabels.Candidate{c("a", 0, 0)}, 2, albumlabels.OnlyCandidate, []string{"a"}},
+		"one with evidence":              {[]*albumlabels.Candidate{c("a", 0, 5)}, 50, albumlabels.OnlyCandidate, []string{"a"}},
+		"one with less than its share":   {[]*albumlabels.Candidate{c("a", 0, 4)}, 50, albumlabels.Undecided, []string{}},
+		"one, and little to compare":     {[]*albumlabels.Candidate{c("a", 0, 1)}, 1, albumlabels.OnlyCandidate, []string{"a"}},
+		"one, and nothing but the name":  {[]*albumlabels.Candidate{c("a", 0, 0)}, 2, albumlabels.NameAlone, []string{}},
 		"one that nothing of ours is on": {[]*albumlabels.Candidate{c("a", 0, 0)}, 3, albumlabels.Undecided, []string{}},
-		"a company beside one":           {[]*albumlabels.Candidate{c("a", 1, 1), other}, 50, albumlabels.OnlyCandidate, []string{"a"}},
+		"a company beside one":           {[]*albumlabels.Candidate{c("a", 3, 2), other}, 50, albumlabels.OnlyCandidate, []string{"a"}},
 		"only a company":                 {[]*albumlabels.Candidate{other}, 50, albumlabels.Undecided, []string{}},
 		"several and a clear winner":     {[]*albumlabels.Candidate{c("a", 5, 5), c("b", 1, 1)}, 50, albumlabels.ByEvidence, []string{"a"}},
 		"several and no clear winner":    {[]*albumlabels.Candidate{c("a", 5, 4), c("b", 1, 1)}, 50, albumlabels.Undecided, []string{}},
-		"several and little evidence":    {[]*albumlabels.Candidate{c("a", 2, 0), c("b", 0, 0)}, 50, albumlabels.Undecided, []string{}},
+		"several and less than a share":  {[]*albumlabels.Candidate{c("a", 5, 5), c("b", 0, 0)}, 101, albumlabels.Undecided, []string{}},
+		"several and little evidence":    {[]*albumlabels.Candidate{c("a", 2, 0), c("b", 0, 0)}, 2, albumlabels.Undecided, []string{}},
 	} {
 		decision, ids := choose(label(1, "Sun"), test.candidates, test.comparable, albumlabels.Confirmed{2: {"z"}})
 		assert.Equal(t, test.decision, decision, name)
@@ -53,10 +57,27 @@ func TestChoose(t *testing.T) {
 	assert.Empty(t, ids)
 }
 
+func TestHasIndependently(t *testing.T) {
+	r := ourRelease{stored: map[uint][]string{1: {"musicbrainz"}, 2: {"musicbrainz", "unknown"}, 3: {"editor"}}}
+	assert.Equal(t, []bool{false, true, true, false}, []bool{r.hasIndependently(1), r.hasIndependently(2), r.hasIndependently(3), r.hasIndependently(4)})
+}
+
+func TestParseOptions(t *testing.T) {
+	opts, err := parseOptions([]string{"--env", "e", "--dump", "d", "--out", "o", "--labels", "l", "--exclude", "a", "--exclude", "b", "--exclude-releases", "c", "--exclude-albums", "f", "--new-from-year", "2027"})
+	require.NoError(t, err)
+	assert.Equal(t, options{envFile: "e", dumpDir: "d", outPath: "o", mappingPath: "l", newFromYear: 2027, excludePaths: []string{"a", "b"}, excludeReleasePaths: []string{"c"}, excludeAlbumPaths: []string{"f"}}, opts)
+	required := []string{"--env", "e", "--dump", "d", "--out", "o"}
+	for _, args := range [][]string{required[2:], required[:4], append(required[:2:2], required[4:]...),
+		append(required[:6:6], "stray", "--labels", "l"), append(required[:6:6], "--new-from-year", "26")} {
+		_, err := parseOptions(args)
+		assert.Error(t, err, args)
+	}
+}
+
 func TestUndecideShared(t *testing.T) {
 	labels := []albumlabels.Label{{Decision: albumlabels.OnlyCandidate, Theirs: []string{"a"}}, {Decision: albumlabels.OnlyCandidate, Theirs: []string{"a"}},
 		{Decision: albumlabels.FromFile, Theirs: []string{"b"}}, {Decision: albumlabels.ByEvidence, Theirs: []string{"b"}}, {Decision: albumlabels.ByEvidence, Theirs: []string{"c"}}}
 	undecideShared(labels)
-	assert.Equal(t, []albumlabels.Label{{Decision: albumlabels.Undecided, Theirs: []string{}}, {Decision: albumlabels.Undecided, Theirs: []string{}},
-		{Decision: albumlabels.FromFile, Theirs: []string{"b"}}, {Decision: albumlabels.Undecided, Theirs: []string{}}, {Decision: albumlabels.ByEvidence, Theirs: []string{"c"}}}, labels)
+	assert.Equal(t, []albumlabels.Label{{Decision: albumlabels.Shared, Theirs: []string{}}, {Decision: albumlabels.Shared, Theirs: []string{}},
+		{Decision: albumlabels.FromFile, Theirs: []string{"b"}}, {Decision: albumlabels.Shared, Theirs: []string{}}, {Decision: albumlabels.ByEvidence, Theirs: []string{"c"}}}, labels)
 }

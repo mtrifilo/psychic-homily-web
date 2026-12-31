@@ -40,7 +40,7 @@ type decider struct {
 
 func newDecider(r *albumlabels.Report, from ours, theirs *mbdump.AlbumCredits, pressings *mbdump.AlbumPressings, excluded exclusions) *decider {
 	d := &decider{ours: from, theirs: theirs, pressings: pressings, excludedReleases: excluded.releases, blocked: map[credit]bool{}, report: r}
-	r.Labels, r.Mapping = []albumlabels.Label{}, []albumlabels.Mapping{}
+	r.Labels, r.Mapping, r.ToConfirm = []albumlabels.Label{}, []albumlabels.Mapping{}, []albumlabels.Mapping{}
 	r.Proposed, r.Reissues, r.Unclear, r.Held = []albumlabels.Missing{}, []albumlabels.Missing{}, []albumlabels.Missing{}, []albumlabels.Missing{}
 	r.Unsupported = []albumlabels.Unsupported{}
 	var excludedArtists map[uint][]string
@@ -91,7 +91,8 @@ func labelNames(pressings []*mbdump.Pressing) []string {
 }
 
 // weigh fills in the evidence of the candidates and decides on the labels of
-// ours. onLabels are the release groups with a pressing on a candidate.
+// ours. onLabels are the release groups with a pressing on a candidate. A release
+// that is held back is no evidence: its id can be that of another act's album.
 func (d *decider) weigh(candidates map[uint][]*albumlabels.Candidate, onLabels []string, confirmed albumlabels.Confirmed) error {
 	inDownload := map[string]int{}
 	for _, group := range onLabels {
@@ -104,9 +105,19 @@ func (d *decider) weigh(candidates map[uint][]*albumlabels.Candidate, onLabels [
 		}
 	}
 	releasesOn := map[string][]*ourRelease{}
+	stored := map[uint]int{}
 	for _, release := range d.ours.releases {
-		if d.theirs.Albums[release.ReleaseGroupID] == nil {
+		their := d.theirs.Albums[release.ReleaseGroupID]
+		if their == nil {
 			continue
+		}
+		if reasons, _ := d.holdRelease(release, their); len(reasons) > 0 {
+			continue
+		}
+		for label := range release.stored {
+			if release.hasIndependently(label) {
+				stored[label]++
+			}
 		}
 		all, err := d.pressings.OfReleaseGroup(release.ReleaseGroupID)
 		if err != nil {
@@ -117,12 +128,6 @@ func (d *decider) weigh(candidates map[uint][]*albumlabels.Candidate, onLabels [
 		}
 	}
 	for _, l := range d.ours.labels {
-		stored := 0
-		for _, release := range d.ours.releases {
-			if d.theirs.Albums[release.ReleaseGroupID] != nil && release.hasIndependently(l.LabelID) {
-				stored++
-			}
-		}
 		roster, rosterOn, err := d.weighRoster(l.LabelID)
 		if err != nil {
 			return err
@@ -137,7 +142,7 @@ func (d *decider) weigh(candidates map[uint][]*albumlabels.Candidate, onLabels [
 			}
 		}
 		slices.SortFunc(of, stronger)
-		label := albumlabels.Label{OurLabel: l.OurLabel, Place: l.Place.String(), Founded: l.Founded, Roster: roster, Stored: stored, Candidates: []albumlabels.Candidate{}}
+		label := albumlabels.Label{OurLabel: l.OurLabel, Place: l.Place.String(), Founded: l.Founded, Roster: roster, Stored: stored[l.LabelID], Candidates: []albumlabels.Candidate{}}
 		seen := map[*ourRelease]bool{}
 		for _, c := range of {
 			for _, release := range releasesOn[c.MBID] {
@@ -148,13 +153,17 @@ func (d *decider) weigh(candidates map[uint][]*albumlabels.Candidate, onLabels [
 			}
 			label.Candidates = append(label.Candidates, *c)
 		}
-		label.Decision, label.Theirs = choose(l, of, roster+stored, confirmed)
+		label.Decision, label.Theirs = choose(l, of, roster+stored[l.LabelID], confirmed)
 		d.report.Labels = append(d.report.Labels, label)
 	}
 	undecideShared(d.report.Labels)
 	for _, l := range d.report.Labels {
-		if len(l.Theirs) > 0 || l.Decision == albumlabels.FromFile {
-			d.report.Mapping = append(d.report.Mapping, albumlabels.Mapping{LabelID: l.LabelID, Name: l.Name, IDs: l.Theirs})
+		entry := albumlabels.Mapping{LabelID: l.LabelID, Name: l.Name, IDs: l.Theirs}
+		switch {
+		case l.Decision == albumlabels.FromFile:
+			d.report.Mapping = append(d.report.Mapping, entry)
+		case len(l.Theirs) > 0:
+			d.report.ToConfirm = append(d.report.ToConfirm, entry)
 		}
 	}
 	return nil
@@ -231,6 +240,7 @@ func (d *decider) decideRelease(release *ourRelease, their *mbdump.AlbumCredit, 
 	r := d.report
 	counted := counting(all)
 	on, onAny := labelsOn(counted), labelsOn(all)
+	reasons, why := d.holdRelease(release, their)
 	isOn := func(l albumlabels.Label, labels map[string]string) bool {
 		return slices.ContainsFunc(l.Theirs, func(id string) bool { _, ok := labels[id]; return ok })
 	}
@@ -245,7 +255,7 @@ func (d *decider) decideRelease(release *ourRelease, their *mbdump.AlbumCredit, 
 		if sources := release.stored[l.LabelID]; sources != nil {
 			l.Counts.Today++
 			switch {
-			case len(l.Theirs) == 0:
+			case len(l.Theirs) == 0 || len(reasons) > 0:
 				l.Counts.Unchecked++
 			case isOn(*l, on):
 				l.Counts.Supported++
@@ -261,17 +271,16 @@ func (d *decider) decideRelease(release *ourRelease, their *mbdump.AlbumCredit, 
 			}
 			continue
 		}
-		missing := albumlabels.Missing{Release: release.Release, Label: l.OurLabel, Decision: l.Decision, Year: release.year,
+		missing := albumlabels.Missing{Release: release.Release, Label: l.OurLabel, Decision: l.Decision, Year: release.year, Reasons: reasons, Why: why,
 			AlsoOn: slices.DeleteFunc(slices.Clone(also), func(o albumlabels.OurLabel) bool { return o.LabelID == l.LabelID })}
 		missing.Position, missing.Evidence = readPressings(counted, l.Theirs)
 		missing.Evidence.ReleaseGroupID, missing.Evidence.Title, missing.Evidence.Credit = their.MBID, their.Title, mbdump.CreditText(their.Credits)
 		missing.Evidence.TitleDiffers = mbtool.NameKey(release.Title) != mbtool.NameKey(their.Title)
 		if missing.Year == nil {
-			if year := mbtool.ReadAlbumDate(all).First.Year; year != 0 {
+			if year := earliestOf(counted).Year; year != 0 {
 				missing.Year = &year
 			}
 		}
-		missing.Reasons, missing.Why = d.holdRelease(release, their)
 		switch {
 		case len(missing.Reasons) > 0:
 			r.Held = append(r.Held, missing)
@@ -285,19 +294,26 @@ func (d *decider) decideRelease(release *ourRelease, their *mbdump.AlbumCredit, 
 	}
 }
 
+// earliestOf gives the earliest date of the pressings, or none when none has one.
+func earliestOf(pressings []*mbdump.Pressing) (earliest mbdump.Date) {
+	for _, p := range pressings {
+		if p.Date.Before(earliest) {
+			earliest = p.Date
+		}
+	}
+	return earliest
+}
+
 // readPressings says when our label, which is each of ids, first put the album out.
 // At least one of pressings, which all count, is on it.
 func readPressings(pressings []*mbdump.Pressing, ids []string) (albumlabels.Position, albumlabels.Evidence) {
-	var earliest mbdump.Date
+	earliest := earliestOf(pressings)
 	var first *mbdump.Pressing
 	on := map[string]bool{}
 	catalogNumber := ""
 	var dates, others []mbdump.Date
 	e := albumlabels.Evidence{Pressings: len(pressings)}
 	for _, p := range pressings {
-		if p.Date.Before(earliest) {
-			earliest = p.Date
-		}
 		found := false
 		number := ""
 		for _, l := range p.Labels {
@@ -310,6 +326,9 @@ func readPressings(pressings []*mbdump.Pressing, ids []string) (albumlabels.Posi
 		}
 		if !found {
 			others = append(others, p.Date)
+			if p.Date.Year == 0 {
+				e.UndatedOthers++
+			}
 			continue
 		}
 		e.OnLabel++

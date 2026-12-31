@@ -26,13 +26,20 @@ type Mapping struct {
 type Decision string
 
 const (
-	// FromFile: the mapping file names them, or says that there is none.
+	// FromFile: the mapping file names them, or says that there is none. Only this
+	// one can be the word of a person.
 	FromFile Decision = "from_file"
-	// OnlyCandidate: one record label has the name, or nearly, and nothing on our
-	// side speaks against it.
+	// OnlyCandidate: one record label has the name, or nearly, and at least one in
+	// ten of the albums and artists that we can compare are on it.
 	OnlyCandidate Decision = "only_candidate"
-	// ByEvidence: several have the name, and what we have on the label points to one.
+	// ByEvidence: several have the name, and one of them has, beside the same share,
+	// at least three of our albums and artists and five times those of any other.
 	ByEvidence Decision = "by_evidence"
+	// NameAlone: one record label has the name, or nearly, and we have too little on
+	// the label to compare. Nothing is proposed until the mapping file names it.
+	NameAlone Decision = "name_alone"
+	// Shared: the rule or the file gives its MusicBrainz label to another of ours too.
+	Shared Decision = "claimed_by_several_of_ours"
 	// Undecided: there are candidates and none is a clear winner.
 	Undecided Decision = "undecided"
 	// NoCandidate: no MusicBrainz label has the name.
@@ -100,9 +107,12 @@ type Report struct {
 	Counts               Counts              `json:"counts"`
 	// Labels are ours, by id.
 	Labels []Label `json:"labels"`
-	// Mapping has the labels that are decided, in the form of the mapping file.
-	Mapping []Mapping `json:"mapping"`
-	Sample  Sample    `json:"sample"`
+	// Mapping has what the mapping file said, by current ids. ToConfirm has what the
+	// rule chose, in the same form: it is a guess until a person has confirmed it, and
+	// a file of it would pass as their word.
+	Mapping   []Mapping `json:"mapping"`
+	ToConfirm []Mapping `json:"mapping_to_confirm"`
+	Sample    Sample    `json:"sample"`
 
 	// The lists of missing labels are by label, then the newest album first.
 	Proposed []Missing `json:"proposed"`
@@ -125,14 +135,14 @@ type Label struct {
 	Place    string   `json:"place"`
 	Founded  *int     `json:"founded_year"`
 	Decision Decision `json:"decision"`
-	// Theirs are the ids decided on. It is empty for Undecided and NoCandidate.
+	// Theirs are the ids decided on. It is empty for a label that is not decided.
 	Theirs []string `json:"musicbrainz_label_ids"`
 	// Candidates are the strongest first.
 	Candidates []Candidate `json:"candidates"`
 	// Roster counts our artists on the label whose MusicBrainz id is safe.
 	Roster int `json:"roster_artists_with_a_safe_id"`
-	// Stored counts our albums with the label that can be looked up, by a source that
-	// is not known to be MusicBrainz.
+	// Stored counts our albums with the label that can be looked up and are not held
+	// back, by a source that is not known to be MusicBrainz.
 	Stored int         `json:"albums_with_the_label_to_compare"`
 	Counts LabelCounts `json:"counts"`
 }
@@ -156,7 +166,7 @@ type Candidate struct {
 	// AlbumsAgree counts the albums of Label.Stored that are on it, and Roster the artists of Label.Roster with a pressing.
 	AlbumsAgree int `json:"albums_with_our_label_here"`
 	Roster      int `json:"roster_artists_with_a_pressing"`
-	// AlbumsHere counts all our albums on it, AlbumsOnlyHere those of them that no
+	// AlbumsHere counts all our albums on it that are not held back, AlbumsOnlyHere those of them that no
 	// candidate before it has, and Albums all in the download.
 	AlbumsHere     int `json:"our_albums"`
 	AlbumsOnlyHere int `json:"our_albums_on_no_stronger_candidate"`
@@ -169,7 +179,7 @@ func (c Candidate) Evidence() int { return c.AlbumsAgree + c.Roster }
 // LabelCounts counts albums, by our releases.
 type LabelCounts struct {
 	// Today counts the albums that have the label, and the next three are parts of
-	// it. Unchecked have no id to look up, or the label is undecided.
+	// it. Unchecked have no id to look up or are held back, or the label is not decided.
 	Today       int `json:"albums_today"`
 	Supported   int `json:"today_and_in_download"`
 	Unsupported int `json:"today_and_not_in_download"`
@@ -191,6 +201,9 @@ type LabelCounts struct {
 	Held            int `json:"held"`
 	// Several counts the proposed ones that name another label of ours too.
 	Several int `json:"proposed_with_another_of_ours"`
+	// TitleDiffers and Undated count the proposed ones by their Evidence.
+	TitleDiffers int `json:"proposed_title_differs"`
+	Undated      int `json:"proposed_with_an_undated_other_pressing"`
 }
 
 // Missing is one of our labels that the download has on an album of ours, and that
@@ -200,7 +213,7 @@ type Missing struct {
 	Label OurLabel `json:"label"`
 	// Decision is that of the label.
 	Decision Decision `json:"label_decision"`
-	// Year is ours, or the one of the earliest pressing when we have none.
+	// Year is ours, or that of Evidence.Earliest when we have none.
 	Year     *int     `json:"year"`
 	Position Position `json:"position"`
 	// AlsoOn are our other labels that the download has on it, whatever the
@@ -235,6 +248,9 @@ type Evidence struct {
 	// Pressings counts those that count, and OnLabel those of them on our label.
 	Pressings int `json:"pressings"`
 	OnLabel   int `json:"pressings_on_label"`
+	// UndatedOthers counts the pressings without a date that are not on our label. One
+	// of them can be older than Earliest.
+	UndatedOthers int `json:"undated_pressings_not_on_label"`
 	// Earliest is the date of the first pressing, and OnLabelFrom that of the first
 	// one on our label: a day, a month, a year, or empty.
 	Earliest    string `json:"earliest_date"`
@@ -282,6 +298,8 @@ type Counts struct {
 	Albums          int `json:"proposed_albums"`
 	New             int `json:"proposed_new_albums"`
 	SeveralOurs     int `json:"proposed_albums_with_several_of_ours"`
+	TitleDiffers    int `json:"proposed_title_differs"`
+	Undated         int `json:"proposed_with_an_undated_other_pressing"`
 	Reissues        int `json:"later_pressing_only"`
 	SameYear        int `json:"later_pressing_same_year"`
 	Unclear         int `json:"order_unclear"`

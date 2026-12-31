@@ -11,12 +11,14 @@
 //
 // First it finds which MusicBrainz labels are ours. No label of ours has a
 // MusicBrainz id, so every label with the name of one of ours, or nearly, is a
-// candidate. One is taken when it is the only record label among them, or when
-// what we have on the label, our albums and the artists on its roster, points to
-// it and to no other. Else the label is undecided, and nothing is proposed for it.
+// candidate. What we have on the label, our albums and the artists on its roster,
+// decides: one in ten of those must be on the candidate, and if it is not the only
+// record label among them, at least three, and five times those of any other. Else
+// nothing is proposed for the label. The place and the years of both sides are shown
+// and not used.
 // --labels names a file that decides instead of the rule, for the labels it has,
-// in the format that albumlabels.Mapping describes. The report has the decided
-// labels in that format.
+// in the format that albumlabels.Mapping describes. The report has the choices of
+// the rule in that format too, apart, for a person to confirm.
 //
 // Then it looks at the releases with a release group id. An album is on a label
 // when an official or a promotional pressing is: bootlegs, pseudo-releases,
@@ -29,7 +31,7 @@
 // A row is held back when a file excludes the release, the album for an artist it
 // has here, or an artist it has here, when none of its artists here has a
 // MusicBrainz id that is safe to act on, and when MusicBrainz credits none of the
-// safe ones.
+// safe ones. Such an album is no evidence for a label either.
 //
 // A label stored on an album that the download does not have on it is listed and
 // nothing else. The rosters of our labels are read as evidence and never proposed.

@@ -185,6 +185,12 @@ func (s *RunSuite) TestRun() {
 	album(14, "Unclear", 1)
 	pressing(14, 1, mbdumptest.Official, "2013-05-01", sacredRow)
 	pressing(14, 1, mbdumptest.Official, "2013", otherRow)
+	album(15, "Held with it", 3)
+	pressing(15, 3, mbdumptest.Official, "2014", sacredRow)
+	album(16, "By MusicBrainz", 1)
+	pressing(16, 1, mbdumptest.Official, "2015", sacredRow)
+	album(17, "By nobody", 1)
+	pressing(17, 1, mbdumptest.Official, "2016", sacredRow)
 	dump := mbdumptest.Write(s.T(), mbdumptest.Dump{
 		Artists: map[int]string{1: sunID, 2: moonID, 3: "60000000-0000-4000-8000-000000000003"},
 		Names:   map[int]string{1: "Sun", 2: "Moon", 3: "Star"},
@@ -206,7 +212,7 @@ func (s *RunSuite) TestRun() {
 	s.release("Has", albumID(3), 2001, sun, sacred)
 	wrong := s.release("Wrong", albumID(4), 2002, sun, sacred)
 	s.release("Bootleg", albumID(5), 2003, sun)
-	s.release("Promo", albumID(6), 2004, sun)
+	s.release("Promo", albumID(6), 0, sun)
 	s.release("Moon's", albumID(7), 2005, moon)
 	s.release("Star's", albumID(8), 2006, star)
 	s.release("Of another", albumID(9), 2007, sun)
@@ -215,6 +221,12 @@ func (s *RunSuite) TestRun() {
 	s.release("Undated here", albumID(12), 0, sun)
 	s.release("Unclear", albumID(14), 2013, sun)
 	s.release("No id", "", 2012, sun, sacred, lonely)
+	s.release("Held with it", albumID(15), 2014, star, sacred)
+	byMusicBrainz, byNobody := s.release("By MusicBrainz", albumID(16), 2015, sun), s.release("By nobody", albumID(17), 2016, sun)
+	for _, id := range []uint{byMusicBrainz, byNobody} {
+		s.Require().NoError(s.db.Create(&catalogm.ReleaseLabel{ReleaseID: id, LabelID: sacred}).Error)
+	}
+	s.Require().NoError(s.db.Create(&catalogm.ReleaseLabelAssertion{ReleaseID: byMusicBrainz, LabelID: sacred, Source: catalogm.ConnectionFactSourceMusicBrainz}).Error)
 	opts := options{dumpDir: dump, excludePaths: []string{s.file(fmt.Sprintf(`[{"artist_id": %d, "field": "*", "reason": "wrong", "name": "Moon"}]`, moon))},
 		excludeReleasePaths: []string{s.file(fmt.Sprintf(`[{"release_id": %d, "reason": "another act's"}]`, excluded))},
 		excludeAlbumPaths:   []string{s.file(fmt.Sprintf(`[{"artist_id": %d, "release_group_mbid": %q}]`, sun, albumID(10)))}}
@@ -223,11 +235,13 @@ func (s *RunSuite) TestRun() {
 	s.True(r.DryRun)
 	s.Require().Len(r.Labels, 3)
 	s.Equal(albumlabels.OnlyCandidate, r.Labels[0].Decision)
-	s.Equal([]albumlabels.Candidate{{MBID: sacredID, Name: "Sacred", Area: "Brooklyn", BeginYear: 2007, RecordLabel: true, AlbumsAgree: 1, Roster: 1, AlbumsHere: 11, AlbumsOnlyHere: 11, Albums: 12}}, r.Labels[0].Candidates)
-	s.Equal([]int{1, 2}, []int{r.Labels[0].Roster, r.Labels[0].Stored})
+	s.Equal([]albumlabels.Candidate{{MBID: sacredID, Name: "Sacred", Area: "Brooklyn", BeginYear: 2007, RecordLabel: true, AlbumsAgree: 2, Roster: 1, AlbumsHere: 8, AlbumsOnlyHere: 8, Albums: 15}}, r.Labels[0].Candidates,
+		"held albums and what MusicBrainz said are no evidence")
+	s.Equal([]int{1, 3}, []int{r.Labels[0].Roster, r.Labels[0].Stored})
 	s.Equal([]any{albumlabels.Undecided, 0}, []any{r.Labels[1].Decision, r.Labels[1].Roster}, "a roster that can be from MusicBrainz is no evidence")
 	s.Equal(albumlabels.NoCandidate, r.Labels[2].Decision)
-	s.Equal([]albumlabels.Mapping{{LabelID: sacred, Name: "Sacred Records", IDs: []string{sacredID}}}, r.Mapping)
+	s.Equal([]albumlabels.Mapping{{LabelID: sacred, Name: "Sacred Records", IDs: []string{sacredID}}}, r.ToConfirm)
+	s.Empty(r.Mapping, "a choice of the rule is not the word of the file")
 	s.Equal([]string{"New on Sacred Records", "Undated here on Sacred Records", "Promo on Sacred Records"}, titles(r.Proposed))
 	s.Equal([]string{"Reissue on Sacred Records"}, titles(r.Reissues))
 	s.Equal([]string{"1990", "2012-05-01"}, []string{r.Reissues[0].Evidence.Earliest, r.Reissues[0].Evidence.OnLabelFrom}, "found by the old id of a merged album")
@@ -241,15 +255,19 @@ func (s *RunSuite) TestRun() {
 	s.Require().Len(r.Unsupported, 1)
 	s.Equal([]any{wrong, []string{"editor"}, []string{"Other"}}, []any{r.Unsupported[0].ReleaseID, r.Unsupported[0].Sources, r.Unsupported[0].Theirs})
 	s.Equal(1, r.Counts.OtherStatus, "the bootleg")
-	s.Equal(albumlabels.LabelCounts{Today: 3, Supported: 1, Unsupported: 1, Unchecked: 1, Proposed: 3, New: 1, Oldest: testutil.Ptr(2004), Newest: testutil.Ptr(2026), Reissues: 1, Unclear: 1, UnclearSameYear: 1, Held: 5}, r.Labels[0].Counts)
+	s.Equal(albumlabels.LabelCounts{Today: 6, Supported: 3, Unsupported: 1, Unchecked: 2, Proposed: 3, New: 1, Oldest: testutil.Ptr(2004), Newest: testutil.Ptr(2026), Reissues: 1, Unclear: 1, UnclearSameYear: 1, Held: 5}, r.Labels[0].Counts)
 	s.Equal(albumlabels.LabelCounts{Today: 1, Unchecked: 1}, r.Labels[2].Counts)
 	s.Len(r.Sample.Rows, 3)
+	s.Equal(2004, *r.Proposed[2].Year, "the year of a promotional pressing")
 	s.Contains(printed, "Nothing was written to the database.")
+	s.Contains(printed, "Nothing is proposed for Twin, undecided: our albums on its candidates: 2")
 
 	opts.mappingPath = s.file(fmt.Sprintf(`[{"label_id": %d, "name": "Twin", "musicbrainz_label_ids": [%q, %q]}]`, twin, twinUKID, twinUSOldID))
 	r, _ = s.run(opts)
 	s.Equal([]any{albumlabels.FromFile, []string{twinUKID, twinUSID}}, []any{r.Labels[1].Decision, r.Labels[1].Theirs})
 	s.Equal([]string{"New on Sacred Records", "Undated here on Sacred Records", "Promo on Sacred Records", "New on Twin", "Has on Twin"}, titles(r.Proposed))
+	s.Equal([]albumlabels.Mapping{{LabelID: twin, Name: "Twin", IDs: []string{twinUKID, twinUSID}}}, r.Mapping)
+	s.Equal([]albumlabels.Mapping{{LabelID: sacred, Name: "Sacred Records", IDs: []string{sacredID}}}, r.ToConfirm)
 	first, last := r.Proposed[0], r.Proposed[4]
 	s.Equal([]albumlabels.OurLabel{{LabelID: twin, Name: "Twin"}}, first.AlsoOn)
 	s.Equal([]albumlabels.OurLabel{{LabelID: sacred, Name: "Sacred Records"}}, last.AlsoOn, "one that the album has here")
@@ -260,6 +278,45 @@ func (s *RunSuite) TestRun() {
 	again, _ := s.run(opts)
 	again.GeneratedAt = r.GeneratedAt
 	s.Equal(r, again)
+}
+
+func (s *RunSuite) TestRunChoosesBetweenNamesakes() {
+	const ukRow, usRow = 22, 23
+	albums, credits := map[int]string{}, map[int]mbdumptest.AlbumCredit{}
+	var releases []mbdumptest.Release
+	for row := 1; row <= 7; row++ {
+		labels := []mbdumptest.ReleaseLabel{{Label: ukRow}}
+		switch row {
+		case 5:
+			labels = append(labels, mbdumptest.ReleaseLabel{Label: usRow})
+		case 7:
+			labels = []mbdumptest.ReleaseLabel{{Label: usRow}}
+		}
+		albums[row] = albumID(row)
+		credits[row] = mbdumptest.AlbumCredit{Title: fmt.Sprintf("Album %d", row), PrimaryType: mbdumptest.Album, Names: []mbdumptest.CreditName{{Artist: 1, As: "x"}}}
+		releases = append(releases, mbdumptest.Release{ID: 100 + row, MBID: fmt.Sprintf("80000000-0000-4000-8000-%012d", row), Album: row, Status: mbdumptest.Official,
+			Credits: []int{1}, Dates: []string{"2001"}, Labels: labels})
+	}
+	dump := mbdumptest.Write(s.T(), mbdumptest.Dump{Artists: map[int]string{1: sunID}, Names: map[int]string{1: "Sun"}, Areas: []mbdumptest.Area{{ID: 5, Name: "Leeds", Type: mbdumptest.City}}, Albums: albums, AlbumCredits: credits, Releases: releases,
+		Labels: []mbdumptest.Label{{ID: ukRow, MBID: twinUKID, Name: "Twin"}, {ID: usRow, MBID: twinUSID, Name: "Twin Records"}}})
+	twin, sun := s.label("Twin"), s.artist("Sun", sunID)
+	for row := 1; row <= 5; row++ {
+		s.release(fmt.Sprintf("Album %d", row), albumID(row), 2001, sun, twin)
+	}
+	s.release("Album 6", albumID(6), 2001, sun)
+	s.release("Another title", albumID(7), 2001, sun)
+
+	r, _ := s.run(options{dumpDir: dump})
+	s.Require().Len(r.Labels, 1)
+	s.Equal([]any{albumlabels.ByEvidence, []string{twinUKID}}, []any{r.Labels[0].Decision, r.Labels[0].Theirs})
+	s.Equal([]albumlabels.Candidate{{MBID: twinUKID, Name: "Twin", SameName: true, RecordLabel: true, AlbumsAgree: 5, AlbumsHere: 6, AlbumsOnlyHere: 6, Albums: 6},
+		{MBID: twinUSID, Name: "Twin Records", RecordLabel: true, AlbumsAgree: 1, AlbumsHere: 2, AlbumsOnlyHere: 1, Albums: 2}}, r.Labels[0].Candidates)
+	s.Equal([]string{"Album 6 on Twin"}, titles(r.Proposed))
+
+	r, _ = s.run(options{dumpDir: dump, mappingPath: s.file(fmt.Sprintf(`[{"label_id": %d, "name": "Twin", "musicbrainz_label_ids": [%q]}]`, twin, twinUSID))})
+	s.Equal([]string{"Another title on Twin"}, titles(r.Proposed))
+	s.Equal([]int{1, 1}, []int{r.Counts.TitleDiffers, r.Labels[0].Counts.TitleDiffers})
+	s.Equal(4, r.Counts.Unsupported)
 }
 
 func (s *RunSuite) TestRunRefuses() {

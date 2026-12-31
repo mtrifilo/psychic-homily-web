@@ -36,11 +36,15 @@ const (
 	// several needs, and leastEvidence how much it needs at all.
 	clearWin      = 5
 	leastEvidence = 3
+	// oneIn is the least part of what can be compared that any choice needs, as in
+	// one in ten. A few artists of a roster can have a pressing on a namesake.
+	oneIn = 10
 )
 
 // choose decides on the MusicBrainz labels of l. candidates have their evidence and
 // come the strongest first, and comparable is the most evidence that one can have:
-// the roster and the stored albums of albumlabels.Label.
+// the roster and the stored albums of albumlabels.Label. A name is no evidence: a
+// lone candidate with nothing else for it is not chosen.
 func choose(l ourLabel, candidates []*albumlabels.Candidate, comparable int, confirmed albumlabels.Confirmed) (albumlabels.Decision, []string) {
 	if ids, ok := confirmed[l.LabelID]; ok {
 		return albumlabels.FromFile, slices.Clone(ids)
@@ -49,11 +53,17 @@ func choose(l ourLabel, candidates []*albumlabels.Candidate, comparable int, con
 		return albumlabels.NoCandidate, []string{}
 	}
 	able := slices.DeleteFunc(slices.Clone(candidates), func(c *albumlabels.Candidate) bool { return !c.RecordLabel })
+	if len(able) == 0 {
+		return albumlabels.Undecided, []string{}
+	}
+	evidence := able[0].Evidence()
+	enough := evidence > 0 && evidence*oneIn >= comparable
 	switch {
-	case len(able) == 0:
-	case len(able) == 1 && (able[0].Evidence() > 0 || comparable < leastEvidence):
+	case len(able) == 1 && evidence == 0 && comparable < leastEvidence:
+		return albumlabels.NameAlone, []string{}
+	case len(able) == 1 && enough:
 		return albumlabels.OnlyCandidate, []string{able[0].MBID}
-	case len(able) > 1 && able[0].Evidence() >= max(leastEvidence, clearWin*able[1].Evidence()):
+	case len(able) > 1 && enough && evidence >= max(leastEvidence, clearWin*able[1].Evidence()):
 		return albumlabels.ByEvidence, []string{able[0].MBID}
 	}
 	return albumlabels.Undecided, []string{}
@@ -79,7 +89,7 @@ func undecideShared(labels []albumlabels.Label) {
 		}
 		for _, i := range users {
 			if labels[i].Decision != albumlabels.FromFile {
-				labels[i].Decision, labels[i].Theirs = albumlabels.Undecided, []string{}
+				labels[i].Decision, labels[i].Theirs = albumlabels.Shared, []string{}
 			}
 		}
 	}
