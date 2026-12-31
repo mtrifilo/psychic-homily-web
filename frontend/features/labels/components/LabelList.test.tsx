@@ -363,6 +363,14 @@ describe('LabelList pages', () => {
     expect(pager()).toHaveTextContent('Showing 1–50 of 124 · Page 1 of 3')
   })
 
+  it('counts the rows when the API sends no total', () => {
+    answer(1, { data: { labels: [makeLabel()], count: 1 } })
+    renderWithProviders(<LabelList />)
+
+    expect(screen.getByTestId('label-count')).toHaveTextContent(/^1 label$/)
+    expect(mockReplace).not.toHaveBeenCalled()
+  })
+
   it('names the tag filter after the total', () => {
     setUrl('tags=shoegaze')
     answer(7)

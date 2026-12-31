@@ -116,7 +116,9 @@ export function LabelList() {
   }
 
   const labels = data?.labels ?? []
-  const total = data?.total ?? 0
+  // The site and the API deploy separately: an API without paging answers with
+  // every label and no total.
+  const total = data?.total ?? labels.length
   const hasFilters = !!statusParam || selectedTags.length > 0
 
   return (
