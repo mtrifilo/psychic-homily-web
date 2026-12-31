@@ -374,7 +374,7 @@ func (c change) isOnRemovedPage(e entry, artist *storedArtist, link string) bool
 	}
 	theirs, known := pageOfStored("bandcamp", pair[0])
 	ours, keeps := c.pageAfter(artist)
-	return known && theirs == page && !(keeps && ours == page)
+	return known && theirs == page && (!keeps || ours != page)
 }
 
 // wrongPlayer says how the stored data proves that the artist's album player is
