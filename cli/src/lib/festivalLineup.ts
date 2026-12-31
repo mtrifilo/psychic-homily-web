@@ -111,7 +111,7 @@ export function lineupEntryBody(
 }
 
 /** "text only" or "text only, comedy", for messages about a text-only act. */
-export function textOnlyLabel(input: FestivalArtistInput): string {
+export function textOnlyLabel(input: { act_kind?: string }): string {
   return input.act_kind ? `text only, ${input.act_kind}` : "text only";
 }
 
@@ -126,8 +126,8 @@ export function isRowOfAct(entry: LineupEntry, artistId: number | undefined, nam
   return entry.artist_id === null && entry.artist_name.toLowerCase() === name.trim().toLowerCase();
 }
 
-/** The most characters the API takes for a text-only act's name or kind. */
-const TEXT_ACT_MAX_LENGTH = 255;
+/** The most characters the API takes for a text-only act's name or kind, and for a show's kind of night. */
+export const TEXT_ACT_MAX_LENGTH = 255;
 
 /** The API path that updates or removes one lineup row. */
 export function lineupEntryPath(festivalId: number, entryId: number): string {

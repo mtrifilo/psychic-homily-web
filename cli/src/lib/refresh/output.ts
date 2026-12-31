@@ -1,8 +1,9 @@
 /** What a refresh leaves behind for one venue: the batch file, the changes file and the report. */
 import { basename } from "node:path";
-import type { ChangesFile } from "./changes";
+import type { AddedAct, ChangesFile, ShowChange } from "./changes";
 import type { DroppedCounts } from "../feeds/screen";
 import { listingText, storedClock, type StoredShow } from "./compare";
+import { textOnlyLabel } from "../festivalLineup";
 import type { PreparedList } from "./listings";
 import { describe, type NewShow, type RefreshPlan, type RefreshVenue } from "./plan";
 
@@ -19,11 +20,13 @@ export function plainTicketUrl(link: string): string {
 }
 
 /** The `ph batch` item that creates a show. Every act is settled, so the batch does not match names again. */
-export function batchItem({ listing, acts, title, musicAt, doorsAt }: NewShow, venue: RefreshVenue): Record<string, unknown> {
+export function batchItem({ listing, acts, title, isPartyNight, nightKind, musicAt, doorsAt }: NewShow, venue: RefreshVenue): Record<string, unknown> {
   const { event, date } = listing;
   return {
     entity_type: "show",
     ...(title ? { title } : {}),
+    ...(isPartyNight ? { is_party_night: true } : {}),
+    ...(nightKind ? { night_kind: nightKind } : {}),
     event_date: date,
     city: venue.city,
     state: venue.state,
@@ -42,6 +45,8 @@ export function changesFile(plan: RefreshPlan, venue: RefreshVenue): ChangesFile
   return { venue: { id: venue.id, name: venue.name }, shows: plan.changes };
 }
 
+const marksNight = (change: ShowChange) => change.is_party_night !== undefined || change.night_kind !== undefined;
+
 /** The report's groups and how many each holds, in the report's order. */
 export function groupCounts(plan: RefreshPlan): [string, number][] {
   return [
@@ -56,12 +61,19 @@ export function groupCounts(plan: RefreshPlan): [string, number][] {
     ["stored twice", plan.storedTwice.length],
     ["names that differ", plan.differs.length],
     ["skipped", plan.skipped.length],
+    // Counted only when there are any, since few venues have party nights.
+    ...(plan.changes.some(marksNight) ? [["party marks to set", plan.changes.filter(marksNight).length] as [string, number]] : []),
   ];
 }
 
 /** Feed text inside a Markdown line: no line breaks or markup, and a mark where a character would show nothing. */
 function plain(text: string): string {
   return text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").replace(/\p{Cf}/gu, "\uFFFD").replace(/([\\`*_[\]<>|])/g, "\\$1");
+}
+
+/** An act as the report lists it: the stored artist's id, that it is new, or that it is text only. */
+function actText(act: AddedAct): string {
+  return `${plain(act.name)}${act.text_only ? ` (${plain(textOnlyLabel(act))})` : act.id ? ` #${act.id}` : " (new artist)"}`;
 }
 
 /** A decisions-file key as code, so it can be copied whole. */
@@ -104,21 +116,30 @@ export function report(plan: RefreshPlan, context: ReportContext): string {
   section(
     "New shows",
     `In \`${basename(files.batch)}\`. Check that each is a concert: a stored first act does not prove it. An event name is stored only when a decision gives a title.`,
-    plan.newShows.map(({ listing, acts, title, musicAt, doorsAt }) => {
+    plan.newShows.map(({ listing, acts, title, isPartyNight, nightKind, musicAt, doorsAt }) => {
       const { event } = listing;
-      const bill = acts.map((act) => `${plain(act.name)}${act.id ? ` #${act.id}` : " (new artist)"}`).join(", ");
+      const bill = acts.map(actText).join(", ") || "nobody named";
+      const night = `${isPartyNight ? "; party night" : ""}${nightKind ? `; kind "${plain(nightKind)}"` : ""}`;
       const times = [doorsAt && `doors ${doorsAt}`, musicAt ? `music ${musicAt}` : "no start stated"].filter(Boolean).join(", ");
       const link = event.ticketUrl ? `tickets at ${new URL(event.ticketUrl).host}` : "";
       const terms = [event.price !== undefined && `$${event.price}`, event.doorPrice !== undefined && `$${event.doorPrice} at the door`, event.ageRequirement, link].filter(Boolean).join(", ");
-      return `${listing.date} ${bill}; ${times}${terms ? `; ${plain(terms)}` : ""}${title ? `; title "${plain(title)}"` : ""}${event.title ? `; listed as "${plain(event.title)}"` : ""}`;
+      return `${listing.date} ${bill}; ${times}${terms ? `; ${plain(terms)}` : ""}${title ? `; title "${plain(title)}"` : ""}${night}${event.title ? `; listed as "${plain(event.title)}"` : ""}`;
     }),
   );
   section(
     "Support acts missing",
     `In \`${basename(files.changes)}\`.`,
     plan.changes.flatMap((c) =>
-      c.add_artists ? [`${c.date} #${c.show_id} (${plain((c.bill ?? []).join(", "))}): add ${c.add_artists.map((a) => `${plain(a.name)}${a.id ? ` #${a.id}` : " (new artist)"}`).join(", ")}`] : [],
+      c.add_artists ? [`${c.date} #${c.show_id} (${plain((c.bill ?? []).join(", "))}): add ${c.add_artists.map(actText).join(", ")}`] : [],
     ),
+  );
+  section(
+    "Party marks to set",
+    `In \`${basename(files.changes)}\`.`,
+    plan.changes.filter(marksNight).map((c) => {
+      const marks = [c.is_party_night !== undefined && (c.is_party_night ? "a party night" : "not a party night"), c.night_kind !== undefined && `kind "${plain(c.night_kind)}"`];
+      return `${c.date} #${c.show_id} (${plain((c.bill ?? []).join(", "))}): ${marks.filter(Boolean).join(", ")}`;
+    }),
   );
   section(
     "Start time differs",

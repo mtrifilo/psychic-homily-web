@@ -14,10 +14,11 @@ import type { SetType } from "../lib/setType";
 import { printable } from "../lib/radio";
 import { nameKey } from "../lib/refresh/names";
 import { isSettled, resolveSettledAct, settledActProblem } from "../lib/settledAct";
+import type { TextOnlyMark } from "../lib/textActs";
 import { isPlaceholderArtistName, placeholderCreator } from "../lib/placeholderArtists";
 
 /** Show artist entry from the input JSON. */
-export interface ShowArtistInput {
+export interface ShowArtistInput extends TextOnlyMark {
   name: string;
   is_headliner?: boolean;
   /** Curated bill role for this act. Overrides the command's --role flag. */
@@ -335,7 +336,10 @@ export async function addArtistsToShow(
     }));
   }
 
-  const settledProblem = artists.map((artist) => settledActProblem(artist)).find((problem) => problem !== null);
+  // This command adds artists. Taking a text-only name for one would make it a page.
+  const settledProblem = artists
+    .map((artist) => (artist.text_only ? `"${artist.name}" is text only, and this command adds artists. Use a changes file with ph venue apply` : settledActProblem(artist)))
+    .find((problem) => problem !== null);
   if (settledProblem) {
     display.error(settledProblem);
     return artists.map((artist) => ({ name: artist.name, action: "error" as const, error: settledProblem }));

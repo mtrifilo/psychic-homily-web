@@ -6,6 +6,8 @@ import { LabelRules } from "../lib/labels";
 import { rematchRadioPlaysChunked, rematchRadioPlays, dedupeArtistNames, aggregateRematchResults } from "../lib/radio";
 import { artistNamesIn, expandInlineRosters, type RosterItem } from "../lib/roster";
 import { green, yellow, gray, dim } from "../lib/ansi";
+import { normalizeForComparison } from "../lib/duplicates";
+import { printable } from "../lib/artistNameFlags";
 import type { PlannedVenue, SubmitShowsOptions } from "./submit-show";
 
 // -- Types --
@@ -145,6 +147,20 @@ export function batchRematchNames(items: BatchItem[]): {
   };
 }
 
+/**
+ * The names a file bills as text only on a show and also lists as an artist
+ * item, which would create the page the mark is there to avoid.
+ */
+export function textOnlyNamesWithArtistItem(items: BatchItem[]): string[] {
+  const listed = items.filter((item) => item?.entity_type === "artist" && typeof item.name === "string");
+  const key = (name: unknown) => normalizeForComparison(String(name));
+  const textOnly = items
+    .filter((item) => item?.entity_type === "show" && Array.isArray(item.artists))
+    .flatMap((item) => item.artists as ({ name?: unknown; text_only?: unknown } | null)[])
+    .flatMap((act) => (act?.text_only && typeof act.name === "string" ? [key(act.name)] : []));
+  return listed.map((item) => String(item.name)).filter((name) => textOnly.includes(key(name)));
+}
+
 // -- Core batch logic --
 
 /**
@@ -184,6 +200,9 @@ export async function processBatch(
     for (const missing of [name, ...(Array.isArray(artists) ? artists : [])]) {
       failed.addNotCreated("artist", (missing as { name?: unknown } | null)?.name ?? missing);
     }
+  }
+  for (const name of textOnlyNamesWithArtistItem(items)) {
+    display.warn(`"${printable(name)}" is text only on a show in this file, and the file also has an artist item for it, which makes an artist page: drop one of the two`);
   }
   const plannedVenues: PlannedVenue[] = [];
   for (const type of PROCESSING_ORDER) {

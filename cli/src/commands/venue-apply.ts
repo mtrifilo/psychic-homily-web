@@ -1,7 +1,7 @@
 /**
  * `ph venue apply`: write a reviewed changes file onto shows that are already
- * stored. It adds acts, corrects start times and fills empty times, and
- * nothing else. A dry run unless --confirm.
+ * stored. It adds acts and text-only names, corrects start times, fills empty
+ * times and sets the marks of a party night, and nothing else. A dry run unless --confirm.
  *
  * Running a file twice changes nothing the second time: each step first reads
  * the show and leaves alone what is already so.
@@ -14,19 +14,22 @@ import { printable } from "../lib/radio";
 import { parseChanges, type ChangesFile, type ShowChange } from "../lib/refresh/changes";
 import { sameArtistName } from "../lib/refresh/names";
 import { dayInZone, resolveShowTimes, type ShowTimes } from "../lib/showTimes";
+import { textOnlyLabel } from "../lib/festivalLineup";
+import { artistsNamed, billOf, hasArtistPageWarning, textActsBody, type StoredBill } from "../lib/textActs";
 import { resolveVenueTimezone } from "../lib/timezone";
 import type { EnvironmentConfig } from "../lib/types";
 import { addArtistsToShow, getShow } from "./show";
 import { backfillShowTimes, describeShowTimeRefusal, timesToBackfill } from "./submit-show";
 
 /** The parts of GET /shows/{id} an edit is checked against. */
-interface ShowRow {
+interface ShowRow extends StoredBill {
   id: number;
   event_date: string;
   doors_at?: string | null;
   music_at?: string | null;
   is_cancelled?: boolean;
-  artists?: { id: number; name: string }[];
+  is_party_night?: boolean;
+  night_kind?: string | null;
   venues?: { id: number; state?: string | null; timezone?: string | null }[];
 }
 
@@ -77,6 +80,40 @@ async function correctStart(client: APIClient, show: ShowRow, times: ShowTimes, 
   return { doors: setsDoors };
 }
 
+/** What a change writes besides artists and times: text-only names the bill lacks, and night marks the show does not have. */
+function nightEdits(show: ShowRow, change: ShowChange) {
+  const bill = billOf(show);
+  return {
+    names: (change.add_artists ?? []).filter((act) => act.text_only && !bill.some((other) => sameArtistName(other.name, act.name))),
+    party: change.is_party_night === (show.is_party_night ?? false) ? undefined : change.is_party_night,
+    kind: change.night_kind === show.night_kind ? undefined : change.night_kind,
+  };
+}
+
+/** Writes nightEdits in one request. Returns whether anything was, or would be, written. */
+async function applyNight(client: APIClient, show: ShowRow, change: ShowChange, confirm: boolean): Promise<boolean> {
+  const { names, party, kind } = nightEdits(show, change);
+  if (names.length === 0 && party === undefined && kind === undefined) return false;
+  const pages = [];
+  for (const act of names) pages.push(await artistsNamed(client, act.name));
+  if (confirm) {
+    await client.put(`/shows/${show.id}`, {
+      // It replaces the stored names, so it is sent only when one is added, and then as the whole bill.
+      ...(names.length > 0 ? { text_acts: textActsBody([...billOf(show), ...names]) } : {}),
+      ...(party !== undefined ? { is_party_night: party } : {}),
+      ...(kind !== undefined ? { night_kind: kind } : {}),
+    });
+  }
+  const verb = confirm ? "" : "would be ";
+  for (const [index, act] of names.entries()) {
+    display.info(`  ${green("ADD")} "${printable(act.name)}" ${verb}added (${printable(textOnlyLabel(act))}); no artist page is made`);
+    if (pages[index].length > 0) display.warn(`  ${printable(hasArtistPageWarning(act.name, pages[index]))}`);
+  }
+  if (party !== undefined) display.info(`  ${green("PARTY NIGHT")} ${verb}${party ? "marked: it is then listed in the shows list and on the venue's page only" : "unmarked"}`);
+  if (kind !== undefined) display.info(`  ${green("KIND OF NIGHT")} ${verb}set to "${printable(kind)}"`);
+  return true;
+}
+
 /** Apply one show's change. Returns whether anything was, or in a dry run would be, written. Throws when it cannot be. */
 async function applyChange(client: APIClient, env: EnvironmentConfig, change: ShowChange, venueId: number, confirm: boolean): Promise<boolean> {
   const { show, venue } = await reviewedShow(client, change, venueId);
@@ -115,15 +152,23 @@ async function applyChange(client: APIClient, env: EnvironmentConfig, change: Sh
   } else checkStart(show, change);
 
   const billed = show.artists ?? [];
-  const absent = (change.add_artists ?? []).filter((act) => !billed.some((artist) => artist.id === act.id || sameArtistName(artist.name, act.name)));
-  if (change.add_artists?.length && absent.length === 0) display.info(`  ${gray("SKIP")} the acts are already on the bill`);
+  const absent = (change.add_artists ?? []).filter((act) => !act.text_only && !billed.some((artist) => artist.id === act.id || sameArtistName(artist.name, act.name)));
+  const asText = absent.find((act) => (show.text_acts ?? []).some((text) => sameArtistName(text.name, act.name)));
+  if (asText) throw new Error(`"${asText.name}" is on the bill as text only; make it an artist on the site`);
+  if (change.add_artists?.length && absent.length === 0 && nightEdits(show, change).names.length === 0) display.info(`  ${gray("SKIP")} the acts are already on the bill`);
   if (absent.length > 0) {
+    if (billed.length === 0 && (change.is_party_night ?? show.is_party_night)) display.warn("  with an artist on its bill, this party night is listed as a concert");
     const results = await addArtistsToShow(String(show.id), absent, env, confirm);
     const failure = results.find((r) => r.action === "error" || r.action === "not_found");
     if (failure) throw new Error(`"${failure.name}" was not added${failure.error ? `: ${failure.error}` : ""}${wrote && confirm ? " (its start or times were written)" : ""}`);
     // A dry run returns no results; its preview above says what it would add.
     if (!confirm || results.some((r) => r.action === "added")) wrote = true;
   }
+  if (!change.add_artists?.some((act) => act.text_only) && change.is_party_night === undefined && change.night_kind === undefined) return wrote;
+  // The artists just added moved the places of the text-only names.
+  const current = confirm && absent.length > 0 ? ((await lookup(`show ${show.id}`, () => getShow(client, String(show.id)))) as ShowRow | null) : show;
+  if (!current) throw new Error("the show is no longer stored");
+  if (await applyNight(client, current, change, confirm)) wrote = true;
   return wrote;
 }
 

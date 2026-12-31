@@ -5,10 +5,13 @@
  */
 import { isValidSetType } from "../setType";
 import { settledActProblem, isSettled, type SettledAct } from "../settledAct";
+import { TEXT_ACT_MAX_LENGTH } from "../festivalLineup";
 import { parseClockTime } from "../showTimes";
+import { textOnlyProblem, type TextOnlyMark } from "../textActs";
 import { isId, isObject, parseJSON, unknownKey } from "./json";
 
-export interface AddedAct extends SettledAct {
+/** An act to put on a bill: a settled artist, or a name marked text_only. */
+export interface AddedAct extends SettledAct, TextOnlyMark {
   set_type?: string;
 }
 
@@ -26,6 +29,9 @@ export interface ShowChange {
   start?: { from?: string; to: string; doors_at?: string };
   /** Clocks for fields that are empty; a stored one is never replaced. */
   fill_times?: { music_at: string; doors_at?: string };
+  /** The party night mark and the kind of night to store. */
+  is_party_night?: boolean;
+  night_kind?: string;
 }
 
 export interface ChangesFile {
@@ -35,7 +41,7 @@ export interface ChangesFile {
 
 const isClock = (value: unknown): boolean => parseClockTime(value) !== null;
 
-const CHANGE_KEYS = ["show_id", "date", "event_date", "listing", "bill", "add_artists", "start", "fill_times"];
+const CHANGE_KEYS = ["show_id", "date", "event_date", "listing", "bill", "add_artists", "start", "fill_times", "is_party_night", "night_kind"];
 
 function changeProblem(change: unknown): string | null {
   if (!isObject(change)) return "is not an object";
@@ -44,6 +50,10 @@ function changeProblem(change: unknown): string | null {
   if (!isId(change.show_id)) return "show_id must be a show id";
   if (typeof change.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(change.date)) return "date must be YYYY-MM-DD";
   if (typeof change.event_date !== "string" || Number.isNaN(Date.parse(change.event_date))) return "event_date must be the stored start";
+  if (change.is_party_night !== undefined && typeof change.is_party_night !== "boolean") return "is_party_night must be true or false";
+  if (change.night_kind !== undefined && !(typeof change.night_kind === "string" && change.night_kind.trim() !== "" && [...change.night_kind].length <= TEXT_ACT_MAX_LENGTH)) {
+    return `night_kind must be text of at most ${TEXT_ACT_MAX_LENGTH} characters`;
+  }
   if (change.start !== undefined && change.fill_times !== undefined) return "start already sets the times; drop fill_times";
   if (change.start !== undefined) {
     const start = change.start;
@@ -64,11 +74,11 @@ function changeProblem(change: unknown): string | null {
     if (!Array.isArray(change.add_artists)) return "add_artists must be a list";
     for (const act of change.add_artists) {
       if (!isObject(act) || typeof act.name !== "string" || act.name.trim() === "") return "each added act needs a name";
-      const unknownAct = unknownKey(act, ["name", "id", "new", "set_type"]);
+      const unknownAct = unknownKey(act, ["name", "id", "new", "set_type", "text_only", "act_kind"]);
       if (unknownAct) return `"${act.name}": ${unknownAct}`;
-      const problem = settledActProblem(act);
+      const problem = textOnlyProblem(act) ?? settledActProblem(act);
       if (problem) return `"${act.name}": ${problem}`;
-      if (!isSettled(act)) return `"${act.name}" needs the stored artist's id, or "new": true`;
+      if (!act.text_only && !isSettled(act)) return `"${act.name}" needs the stored artist's id, "new": true or "text_only": true`;
       if (act.set_type !== undefined && !(typeof act.set_type === "string" && isValidSetType(act.set_type))) return `"${act.name}": set_type is not a bill role`;
     }
   }
