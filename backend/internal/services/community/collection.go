@@ -114,8 +114,8 @@ func (s *CollectionService) renderNotes(notes *string) string {
 // loadUserRoleAndTier loads (User.IsAdmin, User.UserTier) for the given
 // userID. Returns (nil, nil) when the user is not found, which every caller
 // treats as "not admin, default tier": a limit check still runs, since letting
-// orphan creator IDs through would defeat the cap, and a show is seen as a
-// stranger sees it. Any other DB error is wrapped and returned. PSY-358.
+// orphan creator IDs through would defeat the cap. Any other DB error is wrapped
+// and returned. PSY-358.
 //
 // We deliberately re-query rather than relying on a cached User pulled from
 // JWT claims so a tier upgrade applied between login and Create takes effect
@@ -1221,29 +1221,14 @@ func (s *CollectionService) DeleteCollection(slug string, userID uint, isAdmin b
 // here they travel as an invalid request, or as a row error of a bulk add.
 const collectionShowNotFound = "Show not found"
 
-// callerViewer is userID as a viewer of shows, for a method that is not handed
-// the caller's role. Answers to one caller about a show they named take the REAL
-// viewer, unlike scopeToVisibleShows, which decides the contents of a shared
-// listing.
-func (s *CollectionService) callerViewer(userID uint) (contracts.ShowViewer, error) {
-	user, err := s.loadUserRoleAndTier(userID)
-	if err != nil {
-		return contracts.ShowViewer{}, err
-	}
-	return contracts.ShowViewer{UserID: userID, IsAdmin: user != nil && user.IsAdmin}, nil
-}
-
 // entityHiddenFrom reports whether an entity is a show that does not exist or
 // that viewer may not see. Every other entity type answers false.
 func (s *CollectionService) entityHiddenFrom(viewer contracts.ShowViewer, entityType string, entityID uint) (bool, error) {
 	if entityType != communitym.CollectionEntityShow {
 		return false, nil
 	}
-	visible, err := shared.VisibleShowIDs(s.db, []uint{entityID}, viewer)
-	if err != nil {
-		return false, err
-	}
-	return !visible[entityID], nil
+	visible, err := shared.ShowExistsAndVisible(s.db, entityID, viewer)
+	return !visible, err
 }
 
 // AddItem adds an entity to a collection.
@@ -1290,7 +1275,7 @@ func (s *CollectionService) AddItem(slug string, userID uint, req *contracts.Add
 		return nil, 0, fmt.Errorf("notes exceed maximum length of %d characters", contracts.MaxCollectionItemNotesLength)
 	}
 
-	viewer, err := s.callerViewer(userID)
+	viewer, err := shared.ShowViewerByUserID(s.db, userID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1423,7 +1408,7 @@ func (s *CollectionService) BulkAddItems(slug string, userID uint, req *contract
 			showIDs = append(showIDs, in.EntityID)
 		}
 	}
-	viewer, err := s.callerViewer(userID)
+	viewer, err := shared.ShowViewerByUserID(s.db, userID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -2384,7 +2369,7 @@ func (s *CollectionService) GetUserCollectionsContainingEntity(userID uint, enti
 	// does not exist gets. The caller's subscriptions are in scope here, so an
 	// item may be somebody else's. The cost is that an owner cannot find such an
 	// item in their own collection until the show is visible to them again.
-	viewer, err := s.callerViewer(userID)
+	viewer, err := shared.ShowViewerByUserID(s.db, userID)
 	if err != nil {
 		return nil, err
 	}

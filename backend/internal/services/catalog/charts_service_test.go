@@ -2707,6 +2707,84 @@ func (suite *ChartsServiceIntegrationTestSuite) TestGetPersonalChartsStats_TopVe
 	suite.Equal(2, stats.TopVenue.SavedShowCount)
 }
 
+// Every number and name drawn from saved shows leaves out a show the caller may
+// not see, as the saved-shows list does. The submitter and an admin keep it.
+func (suite *ChartsServiceIntegrationTestSuite) TestGetPersonalChartsStats_HiddenShowsFollowTheViewer() {
+	submitter := suite.createUser("personal-hidden-submitter@test.com")
+	stranger := suite.createUser("personal-hidden-stranger@test.com")
+	admin := suite.createUser("personal-hidden-admin@test.com")
+	suite.Require().NoError(suite.db.Model(admin).Update("is_admin", true).Error)
+
+	seenRoom := suite.createVenue("Seen Room", "Phoenix", "AZ")
+	suite.Require().NoError(suite.db.Model(seenRoom).Update("metro", "38060").Error)
+	unseenRoom := suite.createVenue("Unseen Room", "Chicago", "IL")
+	suite.Require().NoError(suite.db.Model(unseenRoom).Update("metro", "16980").Error)
+	seenBand, unseenBand := suite.createArtist("Seen Band"), suite.createArtist("Unseen Band")
+	seenTag := suite.createTag("Seen Tag", "seen-tag", catalogm.TagCategoryGenre)
+	unseenTag := suite.createTag("Unseen Tag", "unseen-tag", catalogm.TagCategoryGenre)
+	suite.applyArtistTag(seenTag.ID, seenBand.ID, submitter.ID)
+	suite.applyArtistTag(unseenTag.ID, unseenBand.ID, submitter.ID)
+
+	day := time.Now().UTC().AddDate(0, 0, 7)
+	shows := []*catalogm.Show{suite.createApprovedShow("Seen", seenRoom.ID, seenBand.ID, submitter.ID, day)}
+	for i, status := range []catalogm.ShowStatus{
+		catalogm.ShowStatusPending, catalogm.ShowStatusPrivate, catalogm.ShowStatusRejected,
+	} {
+		show := suite.createApprovedShow("Unseen "+string(status), unseenRoom.ID, unseenBand.ID, submitter.ID, day.AddDate(0, 0, i+1))
+		suite.Require().NoError(suite.db.Model(show).Update("status", status).Error)
+		shows = append(shows, show)
+	}
+
+	now := time.Now().UTC()
+	savedAt := func(i int) time.Time { return now.AddDate(0, 0, -i) }
+
+	onlyHidden := suite.createUser("personal-hidden-only@test.com")
+	suite.createBookmark(onlyHidden.ID, engagementm.BookmarkEntityShow, shows[1].ID, engagementm.BookmarkActionSave)
+	stats, err := suite.chartsService.GetPersonalChartsStats(onlyHidden.ID)
+	suite.Require().NoError(err)
+	suite.Zero(stats.SavedShows)
+	suite.Nil(stats.FirstActivityAt)
+
+	for _, tc := range []struct {
+		name                     string
+		userID                   uint
+		saved                    int
+		venue                    string
+		artists, tags, sceneKeys []string
+		firstSave                int
+	}{
+		{"stranger", stranger.ID, 1, "Seen Room", []string{"Seen Band"}, []string{"Seen Tag"}, []string{"38060"}, 0},
+		{"submitter", submitter.ID, 4, "Unseen Room", []string{"Unseen Band", "Seen Band"}, []string{"Unseen Tag", "Seen Tag"}, []string{"16980", "38060"}, 3},
+		{"admin", admin.ID, 4, "Unseen Room", []string{"Unseen Band", "Seen Band"}, []string{"Unseen Tag", "Seen Tag"}, []string{"16980", "38060"}, 3},
+	} {
+		// The hidden shows are saved before the visible one.
+		for i, show := range shows {
+			suite.createBookmarkAt(tc.userID, engagementm.BookmarkEntityShow, show.ID, engagementm.BookmarkActionSave, savedAt(i))
+		}
+		stats, err := suite.chartsService.GetPersonalChartsStats(tc.userID)
+		suite.Require().NoError(err, tc.name)
+
+		suite.Require().NotNil(stats.FirstActivityAt, tc.name)
+		suite.WithinDuration(savedAt(tc.firstSave), *stats.FirstActivityAt, time.Second, tc.name)
+		suite.Equal(tc.saved, stats.SavedShows, tc.name)
+		suite.Require().NotNil(stats.TopVenue, tc.name)
+		suite.Equal(tc.venue, stats.TopVenue.Name, tc.name)
+		var artists, tags, scenes []string
+		for _, a := range stats.TopArtists {
+			artists = append(artists, a.Name)
+		}
+		for _, t := range stats.TopTags {
+			tags = append(tags, t.Name)
+		}
+		for _, sc := range stats.TopScenes {
+			scenes = append(scenes, sc.Metro)
+		}
+		suite.Equal(tc.artists, artists, tc.name)
+		suite.Equal(tc.tags, tags, tc.name)
+		suite.Equal(tc.sceneKeys, scenes, tc.name)
+	}
+}
+
 // TestGetPersonalChartsStats_FirstActivitySpansAllActions: first activity is
 // the earliest bookmark row of ANY entity type/action, not just show saves.
 func (suite *ChartsServiceIntegrationTestSuite) TestGetPersonalChartsStats_FirstActivitySpansAllActions() {
