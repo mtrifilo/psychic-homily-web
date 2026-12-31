@@ -1119,7 +1119,7 @@ describe("a release credited only to placeholders", () => {
 
       const dry = await submit(SUFFER, false);
       expect(dry.output).toContain("CREATE: Suffer");
-      expect(dry.output).toContain('Same title by another artist, left alone: "Suffer" by Bad Religion (ID: 50)');
+      expect(dry.output).toContain('Title found by another artist, left alone: "Suffer" by Bad Religion (ID: 50)');
 
       const { result } = await submit(SUFFER);
       expect(result).toMatchObject({ created: 1, updated: 0, skipped: 0, errors: 0 });
@@ -1169,7 +1169,7 @@ describe("a release credited only to placeholders", () => {
 
       const { result, output } = await submit({ ...SUFFER, artists });
       expect(result).toMatchObject({ created: 0, updated: 0, skipped: 0, errors: 1 });
-      expect(output).toContain("is that artist is not certain");
+      expect(output).toContain("it is not certain that");
       expect(writes).toEqual([]);
     });
 
@@ -1187,6 +1187,40 @@ describe("a release credited only to placeholders", () => {
       const { result } = await submit(SUFFER);
       expect(result).toMatchObject({ created: 0, updated: 1, errors: 0 });
       expect(result.actions[0].dupCheck.existingId).toBe(70);
+    });
+
+    test("of two splits, the one with the most artists in common is matched", async () => {
+      store({ title: "Suffer", artists: BEAT_HAPPENING });
+      store({ title: "Suffer", artists: [...BEAT_HAPPENING, ...BAD_RELIGION] });
+
+      const { result } = await submit({ ...SUFFER, artists: ["Beat Happening", "Bad Religion"] });
+      expect(result.actions[0].dupCheck.existingId).toBe(51);
+      expect(writesTo(50)).toEqual([]);
+    });
+
+    test("a split with another partner is held, also beside a similar title by the artist", async () => {
+      store({ title: "Suffer", artists: [...BEAT_HAPPENING, { id: 9, name: "Screaming Trees" }] });
+      store({ title: "Suffer II", artists: BEAT_HAPPENING });
+
+      const { result } = await submit({ ...SUFFER, artists: ["Beat Happening", "Bad Religion"] });
+      expect(result).toMatchObject({ created: 0, updated: 0, errors: 1 });
+      expect(writes).toEqual([]);
+    });
+
+    test("a full search still compares with a release that has no artist", async () => {
+      for (let i = 0; i < 20; i++) store({ title: "Suffer", artists: BAD_RELIGION });
+      store({ title: "Suffer", release_year: 2001, labels: [{ name: "Sub Pop" }] });
+
+      expect((await submit(SUFFER)).result.actions[0].dupCheck.existingId).toBe(70);
+    });
+
+    test("a similar title by an uncertain artist is named on the new release", async () => {
+      store({ title: "Suffer EP", artists: [{ id: 9, name: "Beat Happening & Screaming Trees" }] });
+
+      const { result, output } = await submit(SUFFER);
+      expect(result).toMatchObject({ created: 1, errors: 0 });
+      expect(output).toContain('left alone: "Suffer EP" by Beat Happening & Screaming Trees (ID: 50)');
+      expect(writesTo(50)).toEqual([]);
     });
 
     test("the dry run lists a label a stored release would get, with the labels it has", async () => {

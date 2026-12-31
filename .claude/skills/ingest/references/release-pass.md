@@ -11,8 +11,8 @@ After roster ingest + Bandcamp links, pull each artist's Bandcamp discography in
 Adding tags with a `phk_` token skips the tag rate limit. **Running a release batch again** normally skips what we have. A stored release is a match only when its title is the same or similar **and** it credits one of the item's artists ([the rule](../../../../cli/README.md#release-matching)). Read the dry run for three things:
 
 - **A SKIP or UPDATE with a similar title.** It may be another release by the same artist ("Demo", "Demo II"). **A SKIP still writes:** its tags, label and catalog number go onto the matched release. Take a wrong match out of the batch before `--confirm`.
-- **A CREATE that says "Same title by another artist".** Nothing goes onto the other artist's release. If the two artists are one act under two names, take the item out and give it to the owner.
-- **"will not be created: … is that artist is not certain".** The artist name matched only in part, or one side is a joint name ("A & B"). Nothing is written for the item. If it is the same release, use the stored artist name in the batch. If not, take it out and add it by hand.
+- **A CREATE that says "Title found by another artist".** Nothing goes onto that release. If the two artists are one act under two names, take the item out and give it to the owner.
+- **"will not be created", with "it is not certain that".** The artist name matched only in part, one side is a joint name ("A & B"), or each side names an artist the other lacks. Nothing is written for the item. If it is the same release, use the stored artist names in the batch. If not, take it out and add it by hand.
 
 ## Per-artist extraction
 

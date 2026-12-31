@@ -27,14 +27,15 @@ export interface Credit {
 export type CreditedMatch =
   /** The stored release this is. */
   | { kind: "same"; match: DuplicateCheckResult }
-  /** Releases with this very title whose artist may be one of the credits, or another act. */
+  /** Releases with this very title whose artists may be the credited ones, or others. */
   | { kind: "unclear"; releases: ReleaseRow[] }
   /**
-   * No release by a credited artist. `byOthers` have this very title and are
-   * never written to. `uncreditedTitle` says that a release without a named
-   * artist has a title close enough to compare further.
+   * No release by a credited artist. `alike` are never written to: this very
+   * title by other artists, or a similar one by an artist who is not certain.
+   * `uncreditedTitle` says that a release without a named artist may have this
+   * title, so it must be compared further.
    */
-  | { kind: "none"; byOthers: ReleaseRow[]; uncreditedTitle: boolean };
+  | { kind: "none"; alike: ReleaseRow[]; uncreditedTitle: boolean };
 
 /** Reads every release of an artist. */
 export type ArtistReleases = (artistId: number) => Promise<ReleaseRow[]>;
@@ -58,11 +59,24 @@ function relate(credit: Credit, artist: { id: number; name: string }): Relation 
   return sameId || joint ? "unclear" : "other";
 }
 
+/** How many of the credits a stored release has. */
+function sharedCredits(credits: Credit[], row: ReleaseRow): number {
+  return credits.filter((credit) => (row.artists ?? []).some((artist) => relate(credit, artist) === "same")).length;
+}
+
+/**
+ * One artist in common is enough, as a source may leave an artist out. When
+ * each side also names an artist the other lacks, they may be two splits.
+ */
 function relateRelease(credits: Credit[], row: ReleaseRow): Relation | "uncredited" {
   if (!creditsNamedArtist(row)) return "uncredited";
-  const relations = credits.flatMap((credit) => (row.artists ?? []).map((artist) => relate(credit, artist)));
-  if (relations.includes("same")) return "same";
-  return relations.includes("unclear") ? "unclear" : "other";
+  const artists = (row.artists ?? []).filter((artist) => !isPlaceholderArtistName(artist.name));
+  const shared = sharedCredits(credits, row);
+  if (shared > 0) {
+    const storedHasMore = artists.some((artist) => credits.every((credit) => relate(credit, artist) !== "same"));
+    return shared < credits.length && storedHasMore ? "unclear" : "same";
+  }
+  return credits.some((credit) => artists.some((artist) => relate(credit, artist) === "unclear")) ? "unclear" : "other";
 }
 
 /**
@@ -74,15 +88,15 @@ async function candidateRows(
   title: string,
   credits: Credit[],
   artistReleases: ArtistReleases,
-): Promise<ReleaseRow[]> {
+): Promise<{ rows: ReleaseRow[]; searchWasFull: boolean }> {
   const found = await searchReleaseRows(client, title);
-  if (found.length < SEARCH_LIMIT) return found;
+  if (found.length < SEARCH_LIMIT) return { rows: found, searchWasFull: false };
 
   const rows = new Map(found.map((row) => [row.id, row]));
   for (const id of new Set(credits.flatMap((credit) => credit.artistId ?? []))) {
     for (const row of await artistReleases(id)) rows.set(row.id, row);
   }
-  return [...rows.values()];
+  return { rows: [...rows.values()], searchWasFull: true };
 }
 
 /**
@@ -96,7 +110,7 @@ export async function findCreditedMatch(
   artistReleases: ArtistReleases,
 ): Promise<CreditedMatch> {
   const credits = allCredits.filter((credit) => !isPlaceholderArtistName(credit.name));
-  const rows = await lookup(`release "${release.title}"`, () =>
+  const { rows, searchWasFull } = await lookup(`release "${release.title}"`, () =>
     candidateRows(client, release.title, credits, artistReleases),
   );
 
@@ -106,13 +120,18 @@ export async function findCreditedMatch(
     matchByName("release", release as unknown as Record<string, unknown>, among.map(releaseCandidate));
   const withThisTitle = (among: ReleaseRow[]) => among.filter((row) => sameTitle(release, row));
 
-  const match = closest(groups.same);
-  if (match.existingId) return { kind: "same", match };
+  // Of equally close titles the first wins, so the release with the most credits in common goes first.
+  const match = closest(groups.same.sort((a, b) => sharedCredits(credits, b) - sharedCredits(credits, a)));
   const releases = withThisTitle(groups.unclear);
+  const matchHasThisTitle = sameTitle(release, { title: match.existingName ?? "" });
+  if (match.existingId && (matchHasThisTitle || releases.length === 0)) return { kind: "same", match };
   if (releases.length > 0) return { kind: "unclear", releases };
+
+  const similar = closest(groups.unclear).existingId;
   return {
     kind: "none",
-    byOthers: withThisTitle(groups.other),
-    uncreditedTitle: closest(groups.uncredited).existingId !== undefined,
+    alike: [...withThisTitle(groups.other), ...groups.unclear.filter((row) => row.id === similar)],
+    // A full search may have left out a release without an artist.
+    uncreditedTitle: searchWasFull || closest(groups.uncredited).existingId !== undefined,
   };
 }

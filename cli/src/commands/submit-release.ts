@@ -81,8 +81,8 @@ interface ReleaseAction {
   labelNotes?: string[];
   /** The stored release this one matched, and the labels it does not have yet and would get. */
   labelsForStored?: { labels: string[]; stored: CatalogRelease };
-  /** Stored releases with the same title by other artists, which are left alone. */
-  sameTitleByOthers?: string[];
+  /** Stored releases with the title, by artists who are others or not certain. They are left alone. */
+  alike?: string[];
   validationErrors?: string[];
   /** Why a valid release is not submitted. Set only with action "skip". */
   refusal?: string;
@@ -178,7 +178,7 @@ function describeCatalogRelease(release: CatalogRelease): string {
   return `"${release.title}" (ID: ${release.id}; ${facts.join("; ")})`;
 }
 
-type Plan = Pick<ReleaseAction, "action" | "dupCheck" | "refusal" | "sameTitleByOthers">;
+type Plan = Pick<ReleaseAction, "action" | "dupCheck" | "refusal" | "alike">;
 
 /** A release this run already plans to create, which the catalog does not have yet. */
 interface PlannedCreate {
@@ -290,16 +290,16 @@ async function planCredited(
   if (found.kind === "same") return { action: found.match.action, dupCheck: found.match };
   if (found.kind === "unclear") {
     return refuse(
-      `the title matches ${found.releases.map(describeTitleAndArtists).join(", ")}, and whether ` +
-        `"${credits.map((credit) => credit.name).join(", ")}" is that artist is not certain. ` +
-        "If it is the same release, credit the artist by the stored name. If not, take it out of the file and add it by hand.",
+      `the title matches ${found.releases.map(describeTitleAndArtists).join(", ")}, and it is not certain that ` +
+        `"${credits.map((credit) => credit.name).join(", ")}" is the same credit. ` +
+        "If it is the same release, credit the artists by their stored names. If not, take it out of the file and add it by hand.",
     );
   }
 
   const plan: Plan = found.uncreditedTitle
     ? await planByLabelAndYear(client, release, identity, true)
     : { action: "create", dupCheck: noStoredMatch() };
-  return { ...plan, sameTitleByOthers: found.byOthers.map(describeTitleAndArtists) };
+  return { ...plan, alike: found.alike.map(describeTitleAndArtists) };
 }
 
 function describeTitleAndArtists({ title, id, artists }: ReleaseRow): string {
@@ -511,8 +511,8 @@ export function displayPreview(actions: ReleaseAction[], resolvedTags?: Resolved
             `Unresolved artists: ${action.unresolvedArtists.join(", ")}`,
           );
         }
-        if (action.sameTitleByOthers?.length) {
-          display.info(`Same title by another artist, left alone: ${action.sameTitleByOthers.join(", ")}`);
+        if (action.alike?.length) {
+          display.info(`Title found by another artist, left alone: ${action.alike.join(", ")}`);
         }
         if (action.release.external_links?.length) {
           display.kv(
