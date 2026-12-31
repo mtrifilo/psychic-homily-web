@@ -5,7 +5,11 @@ import Link from 'next/link'
 import { ChevronDown, Loader2, Radio } from 'lucide-react'
 import { focusListRow } from '@/components/shared/focusListRow'
 import { SectionHeader } from '@/components/shared/SectionHeader'
-import { PHONE_TAP_TARGET_CLASS, SHOW_ALL_LINK_CLASS } from '@/components/shared/showAllLink'
+import {
+  BRACKET_TAP_TARGET_CLASS,
+  PHONE_TAP_TARGET_CLASS,
+  SHOW_ALL_LINK_CLASS,
+} from '@/components/shared/showAllLink'
 import { ShowNextPage } from '@/components/shared/ShowNextPage'
 import { nextPageCount, pluralize, uniqueBy } from '@/lib/pagedList'
 import { cn } from '@/lib/utils'
@@ -205,7 +209,7 @@ export function AsHeardOn({ entityType, entitySlug, enabled = true }: AsHeardOnP
               onShowNext={showNext}
               isFetching={opened.isFetchingNextPage}
               isError={opened.isFetchNextPageError}
-              controlClassName="max-sm:min-h-11 max-sm:items-center"
+              controlClassName={BRACKET_TAP_TARGET_CLASS}
             />
           </div>
         )}

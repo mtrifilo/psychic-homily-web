@@ -39,7 +39,7 @@ import { BACKEND_BASE_URL } from '../backend-url'
  * breadcrumb "Radio" is a suffix of three seeded station names, and is the
  * sharpest case in the file because it clicks). The exception is the HEADING
  * locators below, which deliberately match a section-title prefix:
- * `SectionHeader` renders "Shows — active first, sorted by latest playlist",
+ * `SectionHeader` renders "Shows: active first, sorted by latest playlist",
  * so `heading { name: 'Shows' }` with `exact` would match nothing. Do not
  * sweep `exact: true` across this file mechanically.
  *
@@ -418,4 +418,173 @@ test.describe('Radio show archive at phone width', () => {
     )
     expect(pageOverflow).toBeLessThanOrEqual(0)
   })
+})
+
+// The station page's two tables stack below `sm`. Both requests are answered
+// here because the widths that matter come from names longer than any the seed
+// carries: one unbroken artist name, and a long show, host and schedule.
+test.describe('Radio station tables at phone width', () => {
+  const LONG_WORD = 'Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch'
+  const LONG_SHOW =
+    'The Slow Boat Shortwave Listening Hour, with Field Recordings and Friends'
+
+  for (const width of [390, 320]) {
+    test(`neither table widens a ${width}px page`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 })
+      await page.route(/\/radio-stations\/kexp\/episodes/, async route => {
+        const response = await route.fetch()
+        const body = await response.json()
+        const [row] = body.episodes
+        row.show_name = LONG_SHOW
+        row.play_count = 41
+        row.artist_preview = [
+          { artist_name: 'Calexico', artist_id: 1, artist_slug: 'calexico' },
+          { artist_name: LONG_WORD, artist_id: null, artist_slug: null },
+        ]
+        body.total = 1624
+        await route.fulfill({ response, json: body })
+      })
+      await page.route(/\/radio-shows\?/, async route => {
+        const response = await route.fetch()
+        const body = await response.json()
+        Object.assign(body.shows[0], {
+          name: LONG_SHOW,
+          host_name: `Ines Roca and ${LONG_WORD}`,
+          schedule_display: 'Saturdays 9-11 PM ET',
+          genre_tags: ['field recordings', 'musique concrète', 'radio art'],
+          episode_count: 12345,
+        })
+        await route.fulfill({ response, json: body })
+      })
+      await page.goto(`/radio/${KEXP_SLUG}`)
+
+      const main = page.getByRole('main')
+      const playlists = main.getByRole('region', { name: 'Latest playlists', exact: true })
+      const shows = main.getByRole('region', { name: SHOWS_REGION, exact: true })
+
+      await expect(playlists.getByText(LONG_WORD)).toBeVisible({ timeout: 10_000 })
+      await expect(playlists.getByText('41 tracks')).toBeVisible()
+      await expect(playlists.getByText('Showing 1 of 1,624 playlists')).toBeVisible()
+      await expect(shows.getByText('12345 episodes')).toBeVisible({ timeout: 10_000 })
+
+      // Assistive tech still gets a table with its column heads.
+      for (const [region, heads] of [
+        [playlists, ['Date', 'Show', 'Played', 'Tracks']],
+        [shows, ['Show', 'Host', 'Schedule', 'Genres', 'Last', 'Eps']],
+      ] as const) {
+        for (const name of heads) {
+          await expect(
+            region.getByRole('table').getByRole('columnheader', { name, exact: true })
+          ).toBeAttached()
+        }
+      }
+
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth
+      )
+      expect(overflow).toBeLessThanOrEqual(0)
+
+      const tap = await playlists
+        .getByRole('button', { name: 'More playlists' })
+        .boundingBox()
+      expect(tap!.height).toBeGreaterThanOrEqual(44)
+
+      // The left text may not run under the date and count at the right.
+      const row = shows.getByRole('row').nth(1)
+      const count = await shows.getByText('12345 episodes').boundingBox()
+      const host = await row.getByText(/^Ines Roca/).evaluate(cell => {
+        const range = document.createRange()
+        range.selectNodeContents(cell)
+        return Math.max(...[...range.getClientRects()].map(rect => rect.right))
+      })
+      expect(host).toBeLessThanOrEqual(count!.x)
+
+      // The whole row opens the show, the count at its right edge included.
+      const box = (await row.boundingBox())!
+      await row.click({
+        position: {
+          x: count!.x + count!.width / 2 - box.x,
+          y: count!.y + count!.height / 2 - box.y,
+        },
+      })
+      await page.waitForURL(new RegExp(`/radio/${KEXP_SLUG}/[^/]+$`), {
+        timeout: 10_000,
+      })
+    })
+  }
+})
+
+// A station with more than 12 shows has a search field over its directory. The
+// seed's stations are smaller, so the list is answered here.
+test.describe('Radio station show search', () => {
+  for (const { width, height } of [
+    { width: 1280, height: 800 },
+    { width: 390, height: 844 },
+    { width: 320, height: 568 },
+  ]) {
+    test(`finds a show outside the open rows and returns at ${width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height })
+      await page.route(/\/radio-shows\?/, async route => {
+        const response = await route.fetch()
+        const [seeded] = (await response.json()).shows
+        const shows = Array.from({ length: 100 }, (_, i) => ({
+          ...seeded,
+          id: 1000 + i,
+          name: i === 99 ? 'Overnight Freight' : `Signal ${i + 1}`,
+          slug: `signal-${i + 1}`,
+          host_name: i === 98 ? 'Dee Knight' : null,
+        }))
+        await route.fulfill({ response, json: { shows, count: shows.length } })
+      })
+      await page.goto(`/radio/${KEXP_SLUG}`)
+
+      const shows = page
+        .getByRole('main')
+        .getByRole('region', { name: SHOWS_REGION, exact: true })
+      const field = shows.getByRole('textbox', { name: 'Find a show or host' })
+      const rows = shows.getByRole('link')
+      await expect(rows).toHaveCount(10, { timeout: 10_000 })
+      if (width < 640) {
+        // iOS Safari zooms the page into a focused field with smaller text.
+        await expect(field).toHaveCSS('font-size', '16px')
+        const box = await field.locator('..').boundingBox()
+        expect(box!.height).toBeGreaterThanOrEqual(44)
+      }
+      await shows.getByRole('button', { name: 'Show next 50 →' }).click()
+      await expect(rows).toHaveCount(60)
+
+      await field.fill('NIGHT')
+      await expect(rows).toHaveText(['Signal 99', 'Overnight Freight'])
+      await expect(shows.getByRole('status')).toHaveText('2 shows match “NIGHT”')
+
+      // The message repeats the query, which may be one long word.
+      await field.fill('z'.repeat(120))
+      await expect(rows).toHaveCount(0)
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth
+      )
+      expect(overflow).toBeLessThanOrEqual(0)
+
+      // One in the field, one under the message.
+      await expect(shows.getByRole('button', { name: 'Clear search' })).toHaveCount(2)
+      await shows.getByRole('button', { name: 'Clear search' }).last().click()
+      await expect(rows).toHaveCount(60)
+      await expect(field).toBeFocused()
+
+      // The sticky top bar covers the field: clearing brings it out again.
+      await field.fill('signal 9')
+      await expect(rows).toHaveCount(11)
+      await field.evaluate(input =>
+        window.scrollBy({ top: input.getBoundingClientRect().top - 10, behavior: 'instant' })
+      )
+      await shows.getByRole('button', { name: 'Clear search' }).last().click()
+      await expect(field).toBeFocused()
+      const bar = await page.getByRole('banner').first().boundingBox()
+      const box = await field.boundingBox()
+      expect(box!.y).toBeGreaterThanOrEqual(bar!.y + bar!.height)
+      expect(box!.y + box!.height).toBeLessThanOrEqual(height)
+    })
+  }
 })

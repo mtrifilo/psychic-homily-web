@@ -1,3 +1,4 @@
+import { foldForSearch, foldLetters } from '@/lib/foldForSearch'
 import { cityKey, cityLabel } from './cityParamsFormat'
 import type { CityWithCount } from './CityFilters'
 
@@ -6,41 +7,18 @@ const ALPHABET = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ']
 /** The strip cell of the cities whose name does not start with a Latin letter. */
 export const OTHER_LETTER = '#'
 
-/**
- * Letters Unicode does not decompose into a base letter and an accent, so
- * stripping accents leaves them as they are.
- */
-const UNDECOMPOSED: Record<string, string> = {
-  æ: 'ae',
-  œ: 'oe',
-  ø: 'o',
-  ł: 'l',
-  đ: 'd',
-  ð: 'd',
-  ħ: 'h',
-  ı: 'i',
-  ß: 'ss',
-  þ: 'th',
-}
-
-/** Text as search and the letter strip compare it: no accents, no case. */
+/** Text as sorting and the letter strip compare it: no accents, no case. */
 export function foldCityText(text: string): string {
-  return text
-    .trim()
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '')
-    .replace(/[æœøłđðħıßþ]/g, letter => UNDECOMPOSED[letter])
+  return foldLetters(text.trim())
 }
 
 /**
- * The same, with punctuation evened out, so "portland or" finds
- * "Portland, OR", "winston salem" finds "Winston-Salem", and a phone's curly
- * apostrophe matches a straight one.
+ * The search fold, with the rest of the punctuation evened out too, so
+ * "portland or" finds "Portland, OR" and "winston salem" finds "Winston-Salem".
  */
-function foldForSearch(text: string): string {
-  return foldCityText(text)
-    .replace(/['’‘ʻʼ.]/g, '')
+function foldCityForSearch(text: string): string {
+  return foldForSearch(text)
+    .replace(/\./g, '')
     .replace(/[\s,\p{Pd}]+/gu, ' ')
     .trim()
 }
@@ -92,12 +70,12 @@ export function searchCities(
   cities: CityWithCount[],
   query: string
 ): CityWithCount[] {
-  const needle = foldForSearch(query)
+  const needle = foldCityForSearch(query)
   if (!needle) return []
   const starts: CityWithCount[] = []
   const contains: CityWithCount[] = []
   for (const city of cities) {
-    const at = foldForSearch(cityLabel(city)).indexOf(needle)
+    const at = foldCityForSearch(cityLabel(city)).indexOf(needle)
     if (at === 0) starts.push(city)
     else if (at > 0) contains.push(city)
   }
