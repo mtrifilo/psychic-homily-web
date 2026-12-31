@@ -67,6 +67,8 @@
 # touches nothing outside its own mktemp -d and needs no network and no
 # credential.
 
+# With pipefail, printf of several lines into grep -q fails at random: grep stops
+# at its match and printf gets a broken pipe. Give grep -q a here-string.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -403,22 +405,22 @@ expect_entry() {
   # expect_entry <regex>: the run's one entry line matches
   local first
   first="$(printf '%s\n' "$NEW_LOG" | grep -v '^    | ' | grep -v ' note: ' | head -n 1)"
-  printf '%s\n' "$first" | grep -Eq -- "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z $1\$" \
+  grep -Eq <<<"$first" -- "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z $1\$" \
     || fail "expected the log entry to match: $1
 got:
 $NEW_LOG"
   [ "$(printf '%s\n' "$NEW_LOG" | grep -v '^    | ' | grep -vc ' note: ')" -eq 1 ] \
     || fail "expected exactly one entry for the run, got:
 $NEW_LOG"
-  printf '%s\n' "$first" | grep -Eq ' share=([0-9]\.[0-9]{2}|-)( |$)' || fail "the entry has no share field: $first"
+  grep -Eq <<<"$first" ' share=([0-9]\.[0-9]{2}|-)( |$)' || fail "the entry has no share field: $first"
 }
 
 expect_log_text() {
-  printf '%s\n' "$NEW_LOG" | grep -Fq -- "$1" || fail "expected the log to contain: $1; got: $NEW_LOG"
+  grep -Fq <<<"$NEW_LOG" -- "$1" || fail "expected the log to contain: $1; got: $NEW_LOG"
 }
 
 expect_no_log_text() {
-  printf '%s\n' "$NEW_LOG" | grep -Fq -- "$1" && fail "expected the log not to contain: $1; got: $NEW_LOG"
+  grep -Fq <<<"$NEW_LOG" -- "$1" && fail "expected the log not to contain: $1; got: $NEW_LOG"
 }
 
 expect_quiet() {
@@ -429,7 +431,7 @@ expect_one_notification() {
   local lines
   lines="$(printf '%s' "$NEW_NOTIFY" | grep -c .)"
   [ "$lines" -eq 1 ] || fail "expected one notification, got $lines: $NEW_NOTIFY"
-  printf '%s\n' "$NEW_NOTIFY" | grep -Fq "display notification (item 1 of argv) with title \"Psychic Homily source refresh\" ¦ -e ¦ end run ¦ The scheduled source refresh failed. See $LOG ¦ " \
+  grep -Fq <<<"$NEW_NOTIFY" "display notification (item 1 of argv) with title \"Psychic Homily source refresh\" ¦ -e ¦ end run ¦ The scheduled source refresh failed. See $LOG ¦ " \
     || fail "expected the fixed sentence naming the log, got: $NEW_NOTIFY"
 }
 
@@ -465,8 +467,8 @@ expect_gone() {
 expect_clean_after_run() {
   local listed
   listed="$(git -C "$MAIN" worktree list --porcelain | grep '^worktree ')"
-  printf '%s\n' "$listed" | grep -Fq "worktree $STATE/" && fail "a job worktree is still registered: $listed"
-  printf '%s\n' "$listed" | grep -Fxq "worktree $FOREIGN" || fail "the foreign worktree is gone"
+  grep -Fq <<<"$listed" "worktree $STATE/" && fail "a job worktree is still registered: $listed"
+  grep -Fxq <<<"$listed" "worktree $FOREIGN" || fail "the foreign worktree is gone"
   [ -e "$STATE/lock" ] || [ -L "$STATE/lock" ] && fail "the run lock was left behind"
   [ -e "$STATE/job.sh" ] && fail "the extracted job script was left behind"
   [ -z "$(ls -A "$STATE/runs" 2>/dev/null)" ] || fail "a run directory was left behind"
@@ -528,9 +530,9 @@ plutil -lint "$PLIST" >/dev/null || fail "plutil -lint rejects the plist"
 cmp -s "$BOOTSTRAP_SOURCE" "$STATE/bootstrap.sh" || fail "the installed bootstrap is not a copy of the repo's"
 grep -Fq "psychic-homily/config" "$PLIST" && fail "the plist mentions the ph config"
 expect_no_secret_anywhere
-printf '%s\n' "$out_text" | grep -Fxq "  wrote $PLIST" || fail "install did not say it wrote the plist: $out_text"
-printf '%s\n' "$out_text" | grep -Fq "  wrote $STATE/bootstrap.sh" || fail "install did not say it wrote the bootstrap: $out_text"
-printf '%s\n' "$out_text" | grep -Fq "runs Monday and Thursday at 08:00 local time" || fail "install did not state the schedule: $out_text"
+grep -Fxq <<<"$out_text" "  wrote $PLIST" || fail "install did not say it wrote the plist: $out_text"
+grep -Fq <<<"$out_text" "  wrote $STATE/bootstrap.sh" || fail "install did not say it wrote the bootstrap: $out_text"
+grep -Fq <<<"$out_text" "runs Monday and Thursday at 08:00 local time" || fail "install did not state the schedule: $out_text"
 grep -Fxq "launchctl bootstrap gui/$(id -u) $PLIST" "$LAUNCHCTL_LOG" || fail "install did not bootstrap the plist: $(cat "$LAUNCHCTL_LOG")"
 
 CASE="install twice is the same as once"
@@ -946,7 +948,7 @@ expect_quiet
 touch "$CONTROL/release"
 wait "$first" || fail "the first run failed"
 collect
-printf '%s\n' "$NEW_LOG" | grep -Eq "commit=$C2 outcome=checked checked=1 " \
+grep -Eq <<<"$NEW_LOG" "commit=$C2 outcome=checked checked=1 " \
   || fail "the first run did not log its check: $NEW_LOG"
 expect_clean_after_run
 
@@ -1252,7 +1254,7 @@ CASE="status while loaded"
 out_text="$(bash "$JOB_SCRIPT" status 2>&1)"
 for want in "loaded: yes (gui/$(id -u)/$LABEL)" "launchd: state = not running" "schedule: Monday and Thursday at 08:00 local time" \
   "repo: $MAIN" "bootstrap: $STATE/bootstrap.sh" "log: $LOG" "last entries:" "$(grep -E '^[0-9TZ:-]+ commit=' "$LOG" | tail -n 1)"; do
-  printf '%s\n' "$out_text" | grep -Fq -- "$want" || fail "status lacks: $want
+  grep -Fq <<<"$out_text" -- "$want" || fail "status lacks: $want
 got:
 $out_text"
 done
@@ -1260,17 +1262,17 @@ done
 CASE="status when unloaded"
 rm -f "$LOADED_MARK"
 out_text="$(bash "$JOB_SCRIPT" status 2>&1)"
-printf '%s\n' "$out_text" | grep -Fq "loaded: NO" || fail "status did not say the job is not loaded: $out_text"
+grep -Fq <<<"$out_text" "loaded: NO" || fail "status did not say the job is not loaded: $out_text"
 touch "$LOADED_MARK"
 
 CASE="status when the installed bootstrap differs or is missing"
 cp "$STATE/bootstrap.sh" "$TMP/bootstrap.current"
 printf '# changed\n' >>"$STATE/bootstrap.sh"
 out_text="$(bash "$JOB_SCRIPT" status 2>&1)"
-printf '%s\n' "$out_text" | grep -Fq "bootstrap: differs from this checkout's copy" || fail "status missed a changed bootstrap: $out_text"
+grep -Fq <<<"$out_text" "bootstrap: differs from this checkout's copy" || fail "status missed a changed bootstrap: $out_text"
 rm -f "$STATE/bootstrap.sh"
 out_text="$(bash "$JOB_SCRIPT" status 2>&1)"
-printf '%s\n' "$out_text" | grep -Fq "bootstrap: MISSING" || fail "status missed a missing bootstrap: $out_text"
+grep -Fq <<<"$out_text" "bootstrap: MISSING" || fail "status missed a missing bootstrap: $out_text"
 cp "$TMP/bootstrap.current" "$STATE/bootstrap.sh"
 
 # ---------------------------------------------------------------- uninstall
@@ -1291,7 +1293,7 @@ bash "$JOB_SCRIPT" uninstall --repo "$MAIN" >"$TMP/out" 2>&1 || fail "the second
 
 CASE="status when not installed"
 out_text="$(bash "$JOB_SCRIPT" status 2>&1)"
-printf '%s\n' "$out_text" | grep -Fq "not installed" || fail "status did not say the job is not installed: $out_text"
+grep -Fq <<<"$out_text" "not installed" || fail "status did not say the job is not installed: $out_text"
 
 CASE="uninstall keeps a job worktree that will not come off, and says so"
 bash "$JOB_SCRIPT" install --repo "$MAIN" >/dev/null 2>&1 || fail "install failed"
