@@ -140,15 +140,13 @@ func (c correction) check() error {
 func planCorrections(replacements []replacement, now stored) plan {
 	p := plan{Kind: mbtool.KindCorrect}
 	g := geo.Default()
-	replaced := map[mbtool.Account][]uint{}
-	for _, r := range replacements {
-		if r.field == placeField {
-			continue
-		}
-		if page, ok := fills.PageAccount(shared.DerefOrEmpty(r.before[r.field])); ok {
-			replaced[page] = append(replaced[page], r.artistID)
-		}
+	// refused is a link that others have, with the index of its skip.
+	type refused struct {
+		skip   int
+		page   mbtool.Account
+		others []*storedArtist
 	}
+	var inUse []refused
 	for _, r := range replacements {
 		s := skip{ArtistID: r.artistID, Name: r.name, Field: r.field}
 		artist, exists := now.byID[r.artistID]
@@ -171,9 +169,7 @@ func planCorrections(replacements []replacement, now stored) plan {
 		default:
 			if others := now.othersHolding(r.account, r.artistID); len(others) > 0 && r.field != placeField {
 				s.Reason, s.Detail = skipInUse, fmt.Sprintf("%s: %s", after, others[0].describe())
-				if slices.Contains(replaced[r.account], others[0].ID) {
-					s.Detail += ", which this list gives another link; when that is written, run the list again"
-				}
+				inUse = append(inUse, refused{len(p.Skips), r.account, others})
 			}
 		}
 		if s.Reason != "" {
@@ -186,16 +182,29 @@ func planCorrections(replacements []replacement, now stored) plan {
 		}
 		p.Changes = append(p.Changes, c)
 	}
+	for _, r := range inUse {
+		if !slices.ContainsFunc(r.others, func(a *storedArtist) bool { return !p.takesFrom(a.ID, r.page) }) {
+			p.Skips[r.skip].Detail += "; this plan takes it from there, so run the list again afterwards"
+		}
+	}
 	return p
 }
 
-// leavesState reports whether the country is replaced while a state is stored
+// takesFrom reports whether the plan replaces the artist's link to the page.
+func (p plan) takesFrom(artistID uint, page mbtool.Account) bool {
+	return slices.ContainsFunc(p.Changes, func(c change) bool {
+		replaced, ok := c.replacedPage()
+		return c.ArtistID == artistID && ok && replaced == page
+	})
+}
+
+// leavesState reports whether the country changes while a state is stored
 // that the list does not name. It can be one of the old country, and we would go
 // on reading a country, and a metro, from it.
 func (r replacement) leavesState(stored values) bool {
-	_, country := r.after["country"]
+	country, listed := r.after["country"]
 	_, state := r.after["state"]
-	return country && !state && trimmed(stored["state"]) != ""
+	return listed && *country != shared.DerefOrEmpty(stored["country"]) && !state && trimmed(stored["state"]) != ""
 }
 
 // on gives the field's columns with the new values among the stored ones, and

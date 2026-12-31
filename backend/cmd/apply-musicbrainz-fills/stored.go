@@ -76,16 +76,24 @@ func (s stored) othersHolding(page mbtool.Account, artistID uint) []*storedArtis
 // holdingReplaced lists the other artists that have the link that a change
 // replaces.
 func (s stored) holdingReplaced(c change) []*storedArtist {
-	if c.Field == placeField {
+	page, ok := c.replacedPage()
+	if !ok {
 		return nil
 	}
-	var others []*storedArtist
+	return s.othersHolding(page, c.ArtistID)
+}
+
+// replacedPage is whose page the link was that a change replaces, if it was one.
+func (c change) replacedPage() (mbtool.Account, bool) {
+	if c.Field == placeField {
+		return mbtool.Account{}, false
+	}
 	for _, column := range mbtool.LinkColumns(socialOf(c.Before)) {
 		if page, ok := fills.PageAccount(column.URL); ok {
-			others = append(others, s.othersHolding(page, c.ArtistID)...)
+			return page, true
 		}
 	}
-	return others
+	return mbtool.Account{}, false
 }
 
 func socialOf(v values) catalogm.Social {

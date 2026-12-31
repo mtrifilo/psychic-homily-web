@@ -166,28 +166,41 @@ func (s *ApplySuite) TestCorrections_AStateThatStays() {
 	a := s.get(durham)
 	s.Equal([]string{"Durham", "NC", "United States"}, []string{*a.City, *a.State, *a.Country})
 	s.NotNil(a.Metro)
+
+	out, _ = s.dryRun(options{correctionsPath: writeJSON(s.T(), []correction{
+		{ArtistID: durham, Name: "Durham", Field: "city", Before: ptr("Durham"), After: "Raleigh"},
+		{ArtistID: durham, Name: "Durham", Field: "country", Before: ptr("United States"), After: "United States"},
+	})})
+	s.Contains(out, `"Durham, NC, United States" -> "Raleigh, NC, United States"`, "the country stays, and the state with it")
 }
 
 // One run takes the link from the artist that has it wrongly, the next gives it on.
 func (s *ApplySuite) TestCorrections_ALinkThatMovesOn() {
-	site := func(name string) *string { return ptr("https://" + name + ".example") }
-	website := func(name string) func(*catalogm.Artist) {
-		return func(a *catalogm.Artist) { a.Social.Website = site(name) }
+	link := func(name string) string { return "https://www.instagram.com/" + name }
+	insta := func(stored string) func(*catalogm.Artist) {
+		return func(a *catalogm.Artist) { a.Social.Instagram = &stored }
 	}
-	wrong, right := s.artist("Wrong", "", website("x")), s.artist("Right", "", website("w"))
+	wrong, right := s.artist("Wrong", "", insta("@x")), s.artist("Right", "", insta(link("w")))
 	opts := options{correctionsPath: writeJSON(s.T(), []correction{
-		{ArtistID: wrong, Name: "Wrong", Field: "website", Before: site("x"), After: *site("y")},
-		{ArtistID: right, Name: "Right", Field: "website", Before: site("w"), After: *site("x")},
+		{ArtistID: wrong, Name: "Wrong", Field: "instagram", Before: ptr("@x"), After: link("y")},
+		{ArtistID: right, Name: "Right", Field: "instagram", Before: ptr(link("w")), After: link("x")},
 	})}
 	out, digest := s.dryRun(opts)
 	s.True(strings.HasPrefix(digest, "correct1-skip1-"), digest)
-	s.Contains(out, fmt.Sprintf(`artist %d, "Wrong", which this list gives another link; when that is written, run the list again`, wrong))
+	s.Contains(out, fmt.Sprintf(`artist %d, "Wrong"; this plan takes it from there, so run the list again afterwards`, wrong))
 	_, err := s.run(s.confirmed(opts, digest))
 	s.Require().NoError(err)
 	_, digest = s.dryRun(opts)
 	_, err = s.run(s.confirmed(opts, digest))
 	s.Require().NoError(err)
-	s.Equal([]string{"https://y.example", "https://x.example"}, []string{*s.get(wrong).Social.Website, *s.get(right).Social.Website})
+	s.Equal([]string{link("y"), link("x")}, []string{*s.get(wrong).Social.Instagram, *s.get(right).Social.Instagram})
+
+	out, digest = s.dryRun(options{correctionsPath: writeJSON(s.T(), []correction{
+		{ArtistID: wrong, Name: "Wrong", Field: "instagram", Before: ptr(link("y")), After: link("x")},
+		{ArtistID: right, Name: "Right", Field: "instagram", Before: ptr(link("x")), After: link("y")},
+	})})
+	s.True(strings.HasPrefix(digest, "correct0-skip2-"), digest)
+	s.NotContains(out, "run the list again", "a swap is refused in every run")
 }
 
 // What keeps a report from ever replacing a value, whatever the plan says.
