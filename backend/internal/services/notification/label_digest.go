@@ -25,8 +25,8 @@ import (
 // (label_release_alert_enqueue.go), whether or not anybody follows the label.
 // The switch and the follows are read when the week is delivered, so the row of
 // someone who turned the roundup on, or followed a label, in the middle of a week
-// covers that whole week, and a week that was delivered before does not come back
-// for them.
+// covers that whole week. A week that was delivered comes back only with a late
+// member, and then only for the followers of that member's label.
 //
 // The week schedule, retries and retiring are weeklyBatch's.
 
@@ -86,8 +86,10 @@ func (s *NotificationFilterService) deliverLabelDigestWeek(
 		})
 }
 
-// loadLabelDigestWeek reads every member of the week, and the labels that have
-// something to report in it.
+// loadLabelDigestWeek reads every member of the week, and the labels with
+// something to report that no flush has delivered. A label whose members are all
+// dispatched is left out, or a week that comes back would reach readers who began
+// to follow it after its delivery.
 func (s *NotificationFilterService) loadLabelDigestWeek(week string) ([]weeklyBatchMember, []uint, error) {
 	var rows []struct {
 		LabelID     uint
@@ -95,12 +97,13 @@ func (s *NotificationFilterService) loadLabelDigestWeek(week string) ([]weeklyBa
 		ReleaseDate *string
 		ReleaseYear *int
 		AccruedAt   time.Time
+		Dispatched  bool
 		OnLabel     bool
 	}
 	err := s.db.Raw(`
 		SELECT b.label_id, b.release_id,
 		       to_char(r.release_date, 'YYYY-MM-DD') AS release_date, r.release_year,
-		       b.created_at AS accrued_at,
+		       b.created_at AS accrued_at, b.dispatched_at IS NOT NULL AS dispatched,
 		       -- A batch row outlives a label that was taken off the release, and
 		       -- must be read (and retired) all the same.
 		       EXISTS (SELECT 1 FROM release_labels rl
@@ -117,7 +120,7 @@ func (s *NotificationFilterService) loadLabelDigestWeek(week string) ([]weeklyBa
 	var labelIDs []uint
 	for _, row := range rows {
 		members = append(members, weeklyBatchMember{SubjectID: row.LabelID, ReleaseID: row.ReleaseID})
-		if row.OnLabel && announceableAsOf(row.AccruedAt, row.ReleaseDate, row.ReleaseYear) {
+		if !row.Dispatched && row.OnLabel && announceableAsOf(row.AccruedAt, row.ReleaseDate, row.ReleaseYear) {
 			labelIDs = append(labelIDs, row.LabelID)
 		}
 	}

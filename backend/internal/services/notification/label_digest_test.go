@@ -194,6 +194,14 @@ func (s *NotificationFilterSuite) TestLabelDigest_ADeliveredRowDoesNotGrow() {
 	s.Equal([]string{"sacred: One"}, lines)
 	s.Empty(s.labelDigestEntries(late), "a delivered week does not come back for a new reader")
 
+	// Not even when a late member of another label selects the week again.
+	other := s.label("other")
+	otherReader := s.labelReader(other)
+	s.labelNews("Straggler", 1, other)
+	s.Equal(1, s.flushLabelDigestsNow())
+	s.Empty(s.labelDigestEntries(late))
+	s.Len(s.labelDigestEntries(otherReader), 1, "the late member itself is delivered")
+
 	s.unfollowLabel(reader, sacred)
 	entry, lines := s.labelDigest(reader)
 	s.Empty(lines)
