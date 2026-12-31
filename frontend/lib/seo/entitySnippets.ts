@@ -12,7 +12,6 @@ import {
 import { splitBill } from '@/features/shows/utils'
 import { formatShowTime } from '@/lib/utils/formatters'
 import { formatCount } from '@/components/shared/paginationChrome'
-import { LABEL_STATUSES, type LabelStatus } from '@/features/labels/types'
 import type { FestivalStatus } from '@/features/festivals/types'
 
 /**
@@ -661,36 +660,15 @@ export interface LabelSnippetInput {
   city?: string | null
   state?: string | null
   foundedYear?: number | null
-  /** A `LabelStatus`; anything else reads as active. */
-  status?: string | null
   artistCount?: number | null
   releaseCount?: number | null
-}
-
-const LABEL_KIND: Readonly<Record<LabelStatus, string>> = {
-  active: 'a label',
-  inactive: 'an inactive label',
-  defunct: 'a defunct label',
-}
-
-/**
- * `a label`, or the not-active status the page's badge shows. A status outside
- * `LABEL_STATUSES` reads as `a label`.
- */
-function labelKind(status: string | null | undefined): string {
-  const key = status?.trim().toLowerCase()
-  return (LABEL_STATUSES as ReadonlyArray<string | undefined>).includes(key)
-    ? LABEL_KIND[key as LabelStatus]
-    : LABEL_KIND.active
 }
 
 /**
  * Description `{name} is a label from {city}, {ST}, founded in {Y}.`, then
  * `{A} artists and {R} releases on record.`. No location drops `from`, no
- * founding year drops `founded`, a label that is not active reads `is an
- * inactive label` or `is a defunct label`, and a zero count drops its half
- * (both zero drop the sentence). The counts sentence drops first to fit the
- * budget.
+ * founding year drops `founded`, and a zero count drops its half (both zero
+ * drop the sentence). The counts sentence drops first to fit the budget.
  */
 export function labelDescription(input: LabelSnippetInput): string {
   const place = snippetPlace(input.city, input.state)
@@ -704,7 +682,7 @@ export function labelDescription(input: LabelSnippetInput): string {
 
   return fitDescriptionSentences(
     sentence(
-      `${input.name} is ${labelKind(input.status)}${place ? ` from ${place}` : ''}${founded ? `, founded in ${founded}` : ''}`
+      `${input.name} is a label${place ? ` from ${place}` : ''}${founded ? `, founded in ${founded}` : ''}`
     ),
     [countPhrases.length > 0 ? `${countPhrases.join(' and ')} on record.` : null]
   )

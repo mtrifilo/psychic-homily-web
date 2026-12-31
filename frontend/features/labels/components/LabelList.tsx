@@ -11,7 +11,6 @@ import { formatCount, LIST_PAGE_SIZE } from '@/components/shared/paginationChrom
 import { useDensity } from '@/lib/hooks/common/useDensity'
 import { useLastPageRedirect, useListPage } from '@/lib/hooks/common/useListPage'
 import { Button } from '@/components/ui/button'
-import { LABEL_STATUSES, LABEL_STATUS_LABELS, parseLabelStatus } from '../types'
 import {
   TagFacetPanel,
   TagFacetSheet,
@@ -27,7 +26,6 @@ export function LabelList() {
 
   // Parse filters from URL. See LABEL_LIST_FIRST_SCREEN_DEFEATING_PARAMS
   // before adding a param here.
-  const statusParam = parseLabelStatus(searchParams.get('status'))
   const tagsParam = searchParams.get('tags')
   const tagMatchParam = searchParams.get('tag_match')
   const selectedTags = useMemo(() => parseTagsParam(tagsParam), [tagsParam])
@@ -36,7 +34,6 @@ export function LabelList() {
   const { page, offset, pageHref } = useListPage('/labels')
 
   const list = useLabels({
-    status: statusParam ?? undefined,
     tags: selectedTags.length > 0 ? selectedTags : undefined,
     tagMatch,
     limit: LIST_PAGE_SIZE,
@@ -48,12 +45,10 @@ export function LabelList() {
   // A filter change starts the list over, so no write carries `page`.
   const writeParams = useCallback(
     (
-      nextStatus: string | null = statusParam,
       nextTags: string[] = selectedTags,
       nextMatch: 'all' | 'any' = tagMatch
     ) => {
       const params = new URLSearchParams()
-      if (nextStatus) params.set('status', nextStatus)
       if (nextTags.length > 0) {
         params.set('tags', buildTagsParam(nextTags))
         if (nextMatch === 'any') params.set('tag_match', 'any')
@@ -65,21 +60,17 @@ export function LabelList() {
         })
       })
     },
-    [statusParam, selectedTags, tagMatch, router]
+    [selectedTags, tagMatch, router]
   )
 
-  const handleStatusChange = (status: string | null) => {
-    writeParams(status, selectedTags, tagMatch)
-  }
-
   const handleTagsChange = useCallback(
-    (nextTags: string[]) => writeParams(statusParam, nextTags, tagMatch),
-    [statusParam, tagMatch, writeParams]
+    (nextTags: string[]) => writeParams(nextTags, tagMatch),
+    [tagMatch, writeParams]
   )
 
   const handleTagsClear = useCallback(
-    () => writeParams(statusParam, [], tagMatch),
-    [statusParam, tagMatch, writeParams]
+    () => writeParams([], tagMatch),
+    [tagMatch, writeParams]
   )
 
   const clearFilters = () => {
@@ -119,48 +110,12 @@ export function LabelList() {
   // The site and the API deploy separately: an API without paging answers with
   // every label and no total.
   const total = data?.total ?? labels.length
-  const hasFilters = !!statusParam || selectedTags.length > 0
+  const hasFilters = selectedTags.length > 0
 
   return (
     <section className="w-full max-w-6xl">
-      {/* Filters */}
-      <div className="mb-6 space-y-4">
+      <div className="mb-6">
         <LabelSearch />
-        {/* Status Filter */}
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm text-muted-foreground mr-1">Status:</span>
-          <button
-            onClick={() => handleStatusChange(null)}
-            className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
-              !statusParam
-                ? 'bg-background text-foreground shadow-sm border border-border/50'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            All
-          </button>
-          {LABEL_STATUSES.map(status => (
-            <button
-              key={status}
-              onClick={() => handleStatusChange(status)}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
-                statusParam === status
-                  ? 'bg-background text-foreground shadow-sm border border-border/50'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {LABEL_STATUS_LABELS[status]}
-            </button>
-          ))}
-          {hasFilters && (
-            <button
-              onClick={clearFilters}
-              className="text-xs text-muted-foreground hover:text-foreground underline ml-2"
-            >
-              Clear filters
-            </button>
-          )}
-        </div>
       </div>
 
       {/* Mobile: Sheet trigger + density toggle. Desktop hides the Sheet (the

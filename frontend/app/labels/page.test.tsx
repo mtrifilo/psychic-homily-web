@@ -144,7 +144,6 @@ describe('/labels server-seeded first screen', () => {
 
   it.each([
     ['page', '2'],
-    ['status', 'active'],
     ['tags', 'shoegaze'],
     ['tag_match', 'any'],
   ])('skips the read when ?%s= is present', async (key, value) => {
@@ -216,22 +215,21 @@ describeCachedListFallback({
   otherQuery: {
     entry: [
       labelQueryKeys.list({
-        status: 'defunct',
         city: undefined,
         state: undefined,
-        tags: undefined,
+        tags: ['punk'],
         tagMatch: 'all',
         limit: LIST_PAGE_SIZE,
         offset: 0,
       }),
       {
-        labels: [{ ...labelsPayload.labels[0], id: 9, name: 'Gone', slug: 'gone-records', status: 'defunct' }],
+        labels: [{ ...labelsPayload.labels[0], id: 9, name: 'Gone', slug: 'gone-records' }],
         count: 1,
         total: 1,
       },
     ],
     row: 'href="/labels/gone-records"',
-    search: 'status=defunct',
+    search: 'tags=punk',
   },
   nav,
   apiRequest,

@@ -50,7 +50,11 @@ vi.mock('@/features/tags', () => ({
   TagFacetPanel: ({ layout }: { layout?: string }) => (
     <div data-testid="tag-facet-panel" data-layout={layout ?? 'rail'} />
   ),
-  TagFacetSheet: () => <div data-testid="tag-facet-sheet" />,
+  TagFacetSheet: ({ onToggle }: { onToggle: (slugs: string[]) => void }) => (
+    <div data-testid="tag-facet-sheet">
+      <button onClick={() => onToggle(['punk', 'noise'])}>Pick tags</button>
+    </div>
+  ),
   parseTagsParam: (s: string | null) => (s ? s.split(',').filter(Boolean) : []),
   buildTagsParam: (slugs: string[]) => slugs.join(','),
 }))
@@ -119,8 +123,8 @@ describe('LabelList', () => {
     ).toBeInTheDocument()
   })
 
-  it('renders the filtered empty state when a status filter is applied', () => {
-    setUrl('status=defunct')
+  it('renders the filtered empty state when a tag filter is applied', () => {
+    setUrl('tags=punk')
 
     renderWithProviders(<LabelList />)
     expect(
@@ -196,15 +200,6 @@ describe('LabelList', () => {
     expect(refetch).toHaveBeenCalledOnce()
   })
 
-  it('passes the status URL param through to useLabels', () => {
-    setUrl('status=inactive')
-
-    renderWithProviders(<LabelList />)
-    expect(mockUseLabels).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'inactive' })
-    )
-  })
-
   it('parses tags + tag_match from the URL and forwards them', () => {
     setUrl('tags=punk,noise&tag_match=any')
 
@@ -217,28 +212,13 @@ describe('LabelList', () => {
     )
   })
 
-  it.each([
-    ['bogus', undefined],
-    ['Active', undefined],
-    ['defunct', 'defunct'],
-  ])('reads ?status=%s as status %s', (raw, status) => {
-    setUrl(`status=${raw}`)
+  it('shows every label on an old ?status= address, with no status control', () => {
+    setUrl('status=defunct')
 
     renderWithProviders(<LabelList />)
-    expect(mockUseLabels).toHaveBeenLastCalledWith(
-      expect.objectContaining({ status })
-    )
-  })
-
-  it('navigates to a status-filtered URL when a status chip is clicked', async () => {
-    const user = userEvent.setup()
-    renderWithProviders(<LabelList />)
-
-    // The status row renders an "Active" chip among others.
-    await user.click(screen.getByRole('button', { name: 'Active' }))
-    expect(mockPush).toHaveBeenCalledWith('/labels?status=active', {
-      scroll: false,
-    })
+    expect(mockUseLabels.mock.lastCall?.[0]).not.toHaveProperty('status')
+    expect(screen.getByText('No labels available at this time.')).toBeInTheDocument()
+    expect(screen.queryByText(/status|active|defunct/i)).not.toBeInTheDocument()
   })
 })
 
@@ -392,13 +372,13 @@ describe('LabelList pages', () => {
   })
 
   it('links the other pages with the filters kept', () => {
-    setUrl('status=active&tags=punk&page=2')
+    setUrl('tags=punk&tag_match=any&page=2')
     answer(124)
     renderWithProviders(<LabelList />)
 
     const hrefs = [...pager()!.querySelectorAll('a')].map(a => a.getAttribute('href'))
-    expect(hrefs).toContain('/labels?status=active&tags=punk')
-    expect(hrefs).toContain('/labels?status=active&tags=punk&page=3')
+    expect(hrefs).toContain('/labels?tags=punk&tag_match=any')
+    expect(hrefs).toContain('/labels?tags=punk&tag_match=any&page=3')
   })
 
   it('goes back to page one when a filter changes', async () => {
@@ -407,18 +387,19 @@ describe('LabelList pages', () => {
     answer(124)
     renderWithProviders(<LabelList />)
 
-    await user.click(screen.getByRole('button', { name: 'Defunct' }))
-    expect(mockPush).toHaveBeenCalledWith('/labels?status=defunct&tags=punk', {
-      scroll: false,
-    })
+    await user.click(screen.getByRole('button', { name: 'Pick tags' }))
+    expect(mockPush).toHaveBeenCalledWith(
+      `/labels?${new URLSearchParams({ tags: 'punk,noise' })}`,
+      { scroll: false }
+    )
   })
 
   it('sends a page past the end to the last page, without an empty state', () => {
-    setUrl('status=active&page=9')
+    setUrl('tags=punk&page=9')
     answer(124, { data: { labels: [], count: 0, total: 124 } })
     renderWithProviders(<LabelList />)
 
-    expect(mockReplace).toHaveBeenCalledWith('/labels?status=active&page=3', {
+    expect(mockReplace).toHaveBeenCalledWith('/labels?tags=punk&page=3', {
       scroll: false,
     })
     expect(screen.getByTestId('loading-spinner')).toBeInTheDocument()
