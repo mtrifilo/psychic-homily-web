@@ -35,6 +35,7 @@ export {
   type ShowUpdate,
   type ShowUpdateResponse,
   useShowUpdate,
+  useRefreshAfterShowUpdate,
 } from './useShowUpdate'
 
 export {

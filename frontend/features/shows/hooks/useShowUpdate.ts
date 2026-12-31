@@ -133,6 +133,11 @@ export function useShowUpdate() {
   )
 
   return useMutation({
+    // Not in mutationFn: a save made offline runs that only once the connection
+    // is back, when the caller may be gone.
+    onMutate: () => {
+      callerCanAsk.current = true
+    },
     mutationFn: async ({
       showId,
       updates,
@@ -140,7 +145,6 @@ export function useShowUpdate() {
       showId: number
       updates: ShowUpdate
     }): Promise<ShowUpdateResponse> => {
-      callerCanAsk.current = true
       const updateFields = Object.keys(updates).filter(
         key => updates[key as keyof ShowUpdate] !== undefined
       )

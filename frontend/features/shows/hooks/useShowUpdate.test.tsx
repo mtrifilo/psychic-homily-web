@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { renderHook, waitFor, act } from '@testing-library/react'
+import { Activity } from 'react'
+import { onlineManager } from '@tanstack/react-query'
+import { fireEvent, render, renderHook, screen, waitFor, act } from '@testing-library/react'
 import { deferred } from '@/test/inflightOrdering'
 import { createWrapper } from '@/test/utils'
 
@@ -61,6 +63,16 @@ vi.mock('@/lib/errors', () => ({
 import { useRefreshAfterShowUpdate, useShowUpdate } from './useShowUpdate'
 import type { ShowUpdate } from './useShowUpdate'
 
+
+/** A component that saves, for what happens when it goes away meanwhile. */
+function Caller() {
+  const { mutate } = useShowUpdate()
+  return (
+    <button onClick={() => mutate({ showId: 1, updates: { artists: [] } })}>
+      Save
+    </button>
+  )
+}
 
 describe('useShowUpdate', () => {
   beforeEach(() => {
@@ -167,6 +179,45 @@ describe('useShowUpdate', () => {
       result.current.mutate({ showId: 1, updates: { artists: [] } })
     })
     unmount()
+    response.resolve({
+      id: 1,
+      orphaned_artists: [{ id: 12, name: 'Left Behind', slug: 'left-behind' }],
+    })
+    await waitFor(() => expect(mockInvalidateShows).toHaveBeenCalledTimes(1))
+  })
+
+  it('refetches itself when a save made offline runs after the caller is gone', async () => {
+    mockApiRequest.mockResolvedValueOnce({
+      id: 1,
+      orphaned_artists: [{ id: 12, name: 'Left Behind', slug: 'left-behind' }],
+    })
+    onlineManager.setOnline(false)
+    try {
+      const { rerender } = render(<Caller />, { wrapper: createWrapper() })
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      })
+      expect(mockApiRequest).not.toHaveBeenCalled()
+      // The query client stays mounted; it resumes the save.
+      rerender(<p />)
+    } finally {
+      onlineManager.setOnline(true)
+    }
+    await waitFor(() => expect(mockInvalidateShows).toHaveBeenCalledTimes(1))
+  })
+
+  it('refetches itself when the caller was hidden and shown again during the save', async () => {
+    const response = deferred<unknown>()
+    mockApiRequest.mockReturnValueOnce(response.promise)
+    const caller = <Caller />
+    const { rerender } = render(<Activity mode="visible">{caller}</Activity>, {
+      wrapper: createWrapper(),
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    })
+    rerender(<Activity mode="hidden">{caller}</Activity>)
+    rerender(<Activity mode="visible">{caller}</Activity>)
     response.resolve({
       id: 1,
       orphaned_artists: [{ id: 12, name: 'Left Behind', slug: 'left-behind' }],
