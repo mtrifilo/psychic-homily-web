@@ -12,10 +12,10 @@ import { artistNameFlags, catalogueArtistLookup, eventWording } from "../artistN
 import { SAME_SHOW_ACT_SCORE, searchArtistsByName } from "../duplicates";
 import { DATE_ONLY_CLOCK, SAME_SHOW_SPAN_MINUTES } from "../sameRoomOtherTime";
 import { lookup, LookupError, once } from "../lookup";
-import type { SettledAct } from "../settledAct";
 import { dayInZone, parseClockTime, resolveShowTimes, type ShowTimes } from "../showTimes";
-import type { AddedAct, ShowChange } from "./changes";
-import { clockText, listingActs, listingText, type Comparison, type GoneShow, type Listing, type Match, type StoredShow, type Unmatched } from "./compare";
+import { sameTitledNight } from "../textActs";
+import { marksNight, type AddedAct, type ShowChange } from "./changes";
+import { clockText, knownNames, listingActs, listingText, type Comparison, type GoneShow, type Listing, type Match, type StoredShow, type Unmatched } from "./compare";
 import type { VenueDecisions } from "./decisions";
 import { artistNameScore, initialsVariant, mayJoinActs, nameKey, nearName, plainName, sameArtistName, sameOnBill } from "./names";
 
@@ -32,6 +32,9 @@ export interface NewShow {
   acts: AddedAct[];
   /** Stored only when the reviewer gave one. */
   title?: string;
+  /** Both only as the reviewer stated them. */
+  isPartyNight?: boolean;
+  nightKind?: string;
   /** The feed's clocks, unless the reviewer said to ignore them. */
   musicAt?: string;
   doorsAt?: string;
@@ -106,7 +109,7 @@ interface Context extends PlanInput {
   isArtist: (name: string) => Promise<boolean>;
 }
 
-type Settled = { act: SettledAct; stored: boolean } | { question: string };
+type Settled = { act: AddedAct; stored: boolean } | { question: string };
 
 /** The parts of a stored show only its own page has. */
 interface StoredTimes {
@@ -155,7 +158,8 @@ export async function planRefresh(input: PlanInput): Promise<RefreshPlan> {
 /**
  * Settles which artist a feed name is: the stored artist of exactly that name,
  * the reviewer's answer, or a new artist when no stored name is close. A close
- * name is a question, because the closest name is so often another act.
+ * name is a question, because the closest name is so often another act. A name
+ * answered as text only is no artist, also when one of that name is stored.
  */
 function artistSettler({ client, decisions }: PlanInput): (name: string) => Promise<Settled> {
   const search = once((name: string) => lookup(`artist "${name}"`, () => searchArtistsByName(client, name)));
@@ -166,6 +170,7 @@ function artistSettler({ client, decisions }: PlanInput): (name: string) => Prom
   return async (raw) => {
     const name = plainName(raw);
     const decided = decisions.artists.get(nameKey(raw))?.answer;
+    if (typeof decided === "object") return { act: { name, ...decided }, stored: false };
     if (typeof decided === "number") {
       const artist = await lookup(`artist ${decided}`, () => client.get<{ id: number; name: string }>(`/artists/${decided}`));
       return { act: { name: artist.name, id: artist.id }, stored: true };
@@ -195,6 +200,16 @@ function artistSettler({ client, decisions }: PlanInput): (name: string) => Prom
     }
     return { act: { name, new: true }, stored: false };
   };
+}
+
+/** Whether the reviewer said that a feed name has no artist page. */
+function isTextOnly(name: string, decisions: VenueDecisions): boolean {
+  return typeof decisions.artists.get(nameKey(name))?.answer === "object";
+}
+
+/** An act with the role the feed states. A text-only name has none: roles belong to artists. */
+function billed(act: AddedAct, listing: Listing, name: string): AddedAct {
+  return act.text_only ? act : { ...act, ...statedRole(listing, name) };
 }
 
 /** Why a name that no artist has may not be an artist. Throws when a read the answer needs fails. */
@@ -272,21 +287,27 @@ async function planNew(unmatched: Unmatched, context: Context, plan: RefreshPlan
   const confirmed = decision?.acts !== undefined || decision?.show === "new";
   const names = decision?.acts ?? listingActs(event);
   const acts: AddedAct[] = [];
+  let unsettled = names.length === 0 && decision?.acts === undefined;
   for (const [index, name] of names.entries()) {
     const settled = await settle(name);
     // With no stored artist behind it, a listing's first act is as likely to be the event's name.
     const unknownLead = index === 0 && !confirmed && !decisions.artists.has(nameKey(name));
     if ("question" in settled) {
       reasons.push(settled.question);
+      unsettled = true;
       continue;
     }
     if (isBilled(settled.act, acts)) continue;
-    acts.push({ ...settled.act, ...statedRole(listing, name) });
+    acts.push(billed(settled.act, listing, name));
     if (settled.stored || decision?.acts !== undefined || decisions.artists.has(nameKey(name))) continue;
     if (unknownLead) reasons.push(`"${name}" is not a stored artist: is it an act, or the event's name?`);
     reasons.push(...(await doubtsAbout(name, context)));
   }
-  if (names.length === 0) reasons.push("the feed names no act");
+  if (names.length === 0 && decision?.acts === undefined) reasons.push("the feed names no act");
+  const artists = acts.filter((act) => !act.text_only);
+  if (artists.length === 0 && !unsettled && !decision?.title) {
+    reasons.push(`no artist is on the bill: give the night's own name as its title, and "is_party_night": true if it is a party`);
+  }
   const off = calledOff(listing, venue);
   if (off) reasons.push(`the listing says "${off}": if it is on all the same, add it on the site`);
 
@@ -298,20 +319,23 @@ async function planNew(unmatched: Unmatched, context: Context, plan: RefreshPlan
     if (secondOf) reasons.push(`it shares an act with #${secondOf.id}, which another listing that night stands for: a second show, or one show listed twice?`);
     else for (const other of others) reasons.push(`${describe(other)} is stored that night and not in the feed: is it this show?`);
     for (const gone of comparison.gone) {
-      if (gone.date !== date && names[0] && gone.show.artists.some((artist) => sameOnBill(artist.name, names[0]))) {
+      if (gone.date !== date && names[0] && knownNames(gone.show).some(({ name }) => sameOnBill(name, names[0]))) {
         reasons.push(`${describe(gone.show)} is stored on ${gone.date} and gone from the feed: did it move to this date?`);
       }
     }
   }
 
-  // ph batch reads a show that shares an act with a stored one that night as that show, and would put these times on it.
+  // ph batch reads a show that shares an artist with a stored one that night, or the title when one has no artist, as that show, and would put these times on it.
+  const artistNames = [...names.filter((name) => !isTextOnly(name, decisions)), ...artists.map((act) => act.name)];
   const sharesAct = (bill: { id?: number; name: string }[]) =>
-    bill.some((artist) => [...names, ...acts.map((act) => act.name)].some((name) => artistNameScore(artist.name, name) >= SAME_SHOW_ACT_SCORE) || (artist.id !== undefined && acts.some((act) => act.id === artist.id)));
-  const taken = stored.find((show) => dayInZone(Date.parse(show.event_date), zone) === date && sharesAct(show.artists));
+    bill.some((artist) => artistNames.some((name) => artistNameScore(artist.name, name) >= SAME_SHOW_ACT_SCORE) || (artist.id !== undefined && artists.some((act) => act.id === artist.id)));
+  const sameNight = (bill: { id?: number; name: string }[], title?: string) =>
+    sharesAct(bill) || sameTitledNight({ title: decision?.title, artists: artistNames }, { title, artists: bill.map((artist) => artist.name) });
+  const taken = stored.find((show) => dayInZone(Date.parse(show.event_date), zone) === date && sameNight(show.artists, show.title));
   if (taken && (confirmed || reasons.length === 0)) reasons.push(`ph batch would take it for ${describe(taken)}; if it is a second show, add it on the site and skip it here`);
   // For the same reason a night's second listing of an act cannot follow the first into the batch.
-  const twin = plan.newShows.find((n) => n.listing.date === date && sharesAct(n.acts));
-  if (twin) reasons.push(`it shares an act with the new show "${twin.listing.key}": one show listed twice, or a second show to add on the site?`);
+  const twin = plan.newShows.find((n) => n.listing.date === date && sameNight(n.acts.filter((act) => !act.text_only), n.title));
+  if (twin) reasons.push(`it shares ${sharesAct(twin.acts.filter((act) => !act.text_only)) ? "an act" : "its title"} with the new show "${twin.listing.key}": one show listed twice, or a second show to add on the site?`);
 
   if (reasons.length > 0) {
     plan.questions.push({ key: listing.key, date, text, reasons: [...new Set(reasons)] });
@@ -321,6 +345,8 @@ async function planNew(unmatched: Unmatched, context: Context, plan: RefreshPlan
     listing,
     acts,
     ...(decision?.title ? { title: decision.title } : {}),
+    ...(decision?.is_party_night ? { isPartyNight: true } : {}),
+    ...(decision?.night_kind ? { nightKind: decision.night_kind } : {}),
     ...(decisions.ignoreTimes ? {} : { musicAt: event.musicAt, doorsAt: event.doorsAt }),
   });
 }
@@ -343,6 +369,16 @@ function startObjection(match: Match, context: Context, times: StoredTimes | und
   return null;
 }
 
+/** Puts the reviewer's party mark and kind of night on a change where the show has others. Returns what to report. */
+function markNight(change: ShowChange, { listing, show }: Match, decisions: VenueDecisions): string[] {
+  const { is_party_night: party, night_kind: kind } = decisions.listings.get(listing.key) ?? {};
+  if (kind !== undefined && kind !== show.night_kind) change.night_kind = kind;
+  if (party === undefined || party === (show.is_party_night ?? false)) return [];
+  if (party && show.artists.length > 0) return ["the decisions file calls it a party night, and it has an artist on its bill, which makes it a concert"];
+  change.is_party_night = party;
+  return [];
+}
+
 async function planStored(match: Match, context: Context, plan: RefreshPlan): Promise<void> {
   const { listing, show, sure } = match;
   const { client, decisions, settle, venue } = context;
@@ -357,7 +393,7 @@ async function planStored(match: Match, context: Context, plan: RefreshPlan): Pr
 
   const notes = [...match.differs];
   const reasons: string[] = [];
-  const change: ShowChange = { show_id: show.id, date, event_date: show.event_date, listing: text, bill: show.artists.map((artist) => artist.name) };
+  const change: ShowChange = { show_id: show.id, date, event_date: show.event_date, listing: text, bill: knownNames(show).map(({ name }) => name) };
   if (show.is_cancelled) notes.unshift("it is marked cancelled here, and the feed still lists it");
 
   // Only a show known to be this listing takes anything from it. One of two copies does not: which one stays is a person's call.
@@ -372,12 +408,27 @@ async function planStored(match: Match, context: Context, plan: RefreshPlan): Pr
         reasons.push(settled.question);
         continue;
       }
-      if (isBilled(settled.act, [...show.artists, ...added])) continue;
+      if (isBilled(settled.act, [...show.artists, ...(show.text_acts ?? []), ...added])) continue;
+      // An artist on a bill that has none turns the night into a concert, so nobody but the reviewer puts one there.
+      if (show.artists.length === 0 && !settled.act.text_only && !decisions.artists.has(nameKey(name))) {
+        reasons.push(`"${name}" would be the first artist on the bill of ${describe(show)}: is it an artist with released music, or text only?`);
+        continue;
+      }
       if (!settled.stored && !decisions.artists.has(nameKey(name)) && !decisions.listings.get(key)?.acts) reasons.push(...(await doubtsAbout(name, context)));
-      added.push({ ...settled.act, ...statedRole(listing, name) });
+      added.push(billed(settled.act, listing, name));
     }
     // Acts are added at the end of the bill, so they wait for the unsettled one to keep the feed's order.
     if (added.length > 0 && reasons.length === 0) change.add_artists = added;
+    for (const artist of show.artists) {
+      if (isTextOnly(artist.name, decisions)) notes.push(`"${artist.name}" is text only by the decisions file, and artist #${artist.id} is on the show's bill`);
+    }
+    for (const { name, kind } of show.text_acts ?? []) {
+      const answer = decisions.artists.get(nameKey(name))?.answer;
+      if (typeof answer === "object" && answer.act_kind && answer.act_kind !== kind) {
+        notes.push(`"${name}" is "${answer.act_kind}" by the decisions file, and the show says ${kind ? `"${kind}"` : "nothing"}: change it on the site`);
+      }
+    }
+    notes.push(...markNight(change, match, decisions));
   } else {
     const more = [...match.joined, ...match.missing];
     if (more.length > 0) notes.push(`the feed also lists ${more.join(", ")}`);
@@ -409,10 +460,11 @@ async function planStored(match: Match, context: Context, plan: RefreshPlan): Pr
 
   if (reasons.length > 0) plan.questions.push({ key, date, text, showId: show.id, reasons });
   if (notes.length > 0) plan.differs.push({ key, date, show, notes });
-  if (change.add_artists || change.start || change.fill_times) plan.changes.push(change);
+  if (change.add_artists || change.start || change.fill_times || marksNight(change)) plan.changes.push(change);
 }
 
-/** A stored show as a report names it: "#18220 (Jim James)". */
+/** A stored show as a report names it: "#18220 (Jim James)", or by its title when it has no artist. */
 export function describe(show: StoredShow): string {
-  return `#${show.id} (${show.artists.map((artist) => artist.name).join(", ") || show.title || "no acts"})`;
+  const names = knownNames(show).map(({ name, as }) => (as === "text only" ? `${name}, text only` : name));
+  return `#${show.id} (${names.join(", ") || "no acts"})`;
 }
