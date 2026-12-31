@@ -57,6 +57,16 @@ func TestProfile(t *testing.T) {
 		{"twitter", "https://twitter.com/search?q=luna", ""},
 		{"soundcloud", "https://soundcloud.com/luna-band/", "https://soundcloud.com/luna-band"},
 		{"soundcloud", "https://soundcloud.com/luna/sets/one", ""},
+		{"soundcloud", "https://on.soundcloud.com/AbC12dEf", ""},
+		{"soundcloud", "https://soundcloud.com/logout", ""},
+		{"facebook", "https://de-de.facebook.com/luna", "https://facebook.com/luna"},
+		{"facebook", "https://developers.facebook.com/docs", ""},
+		{"facebook", "https://www.facebook.com/marketplace", ""},
+		{"facebook", "https://www.facebook.com/..", ""},
+		{"instagram", "https://help.instagram.com/x", ""},
+		{"instagram", "https://www.instagram.com/direct", ""},
+		{"twitter", "https://twitter.com/settings", ""},
+		{"spotify", "https://artists.spotify.com/artist/AAAAAAAAAAAAAAAAAAAAAA", ""},
 		{"youtube", "https://www.youtube.com/channel/" + channel, "https://www.youtube.com/channel/" + channel},
 		{"youtube", "https://www.youtube.com/@Luna", "https://www.youtube.com/@Luna"},
 		{"youtube", "https://www.youtube.com/user/luna", "https://www.youtube.com/user/luna"},
@@ -80,7 +90,6 @@ func TestHomepage(t *testing.T) {
 		"http://Luna.example/":                                  "http://luna.example",
 		"https://luna.example/Band/":                            "https://luna.example/Band/",
 		"https://luna.example/a%20b":                            "https://luna.example/a%20b",
-		"https://luna.example:8443/":                            "https://luna.example:8443",
 		"https://luna.example/?id=5":                            "",
 		"https://luna.example/#band":                            "",
 		"https://user:word@luna.example/":                       "",
@@ -105,13 +114,42 @@ func TestLinksByField(t *testing.T) {
 		{URL: "https://www.youtube.com/watch?v=abc", Relation: "interview"},
 		{URL: "https://" + strings.Repeat("a", 300) + ".example/", Relation: officialHomepage},
 	}})
-	require.Len(t, got, 2)
+	require.Len(t, got, 3)
 	require.Len(t, got["website"], 2)
+	require.Len(t, got["youtube"], 2)
+	for _, l := range got["youtube"] {
+		assert.True(t, l.otherKind, l.raw)
+		assert.Empty(t, l.value)
+	}
 	assert.Equal(t, "https://luna.example", got["website"][0].value)
 	assert.Empty(t, got["website"][1].value)
 	assert.Contains(t, got["website"][1].why, "more than 255")
-	require.Len(t, got["facebook"], 1, "a page of fans is not the artist's")
+	require.Len(t, got["facebook"], 2)
+	assert.True(t, got["facebook"][1].otherKind, "a page of fans is not the artist's")
+	assert.Equal(t, `MusicBrainz has it as "fanpage"`, got["facebook"][1].why)
 	assert.Equal(t, "https://facebook.com/luna", got["facebook"][0].value)
+}
+
+func TestLinksByField_KindsThatAreTheArtistsOwnPage(t *testing.T) {
+	for _, kind := range []string{"official homepage", "social network", "bandcamp", "soundcloud", "youtube", "video channel",
+		"free streaming", "streaming", "purchase for download", "download for free"} {
+		got := linksByField(&mbdump.Artist{URLs: []mbdump.ArtistURL{{URL: "https://luna.bandcamp.com/", Relation: kind}}})
+		require.Len(t, got["bandcamp"], 1, kind)
+		assert.Equal(t, "https://luna.bandcamp.com", got["bandcamp"][0].value, kind)
+	}
+}
+
+func TestCheckLink(t *testing.T) {
+	for _, bad := range []string{
+		"", "luna.example", "http://192.168.1.1/reboot", "http://127.0.0.1", "http://93.184.216.34", "http://[::1]/", "http://0x7f.1/", "http://router/",
+		"http://localhost", "http://printer.local/", "https://luna.example:8443", "https://www.facebook\u3002com/groups/x",
+		"http://luna\u202e.example", "https://EV\u0130L.example/", "https://user@luna.example", "javascript:alert(1)",
+	} {
+		assert.Error(t, fills.CheckLink("website", bad), bad)
+	}
+	assert.NoError(t, fills.CheckLink("website", "http://xn--mnchen-3ya.example/band"))
+	assert.Error(t, fills.CheckLink("spotify", "https://luna.example"))
+	assert.Error(t, fills.CheckLink("myspace", "https://luna.example"))
 }
 
 func TestDecideLink(t *testing.T) {
@@ -122,21 +160,26 @@ func TestDecideLink(t *testing.T) {
 		links []theirLink
 		want  fills.Status
 		value string
+		found int
 	}{
-		{"nothing", nil, fills.None, ""},
-		{"one", []theirLink{good(spotifyA, false)}, fills.Proposed, spotifyA},
-		{"one, spelled twice", []theirLink{good(spotifyA, false), {raw: spotifyA + "/", value: spotifyA}}, fills.Proposed, spotifyA},
-		{"one that ended", []theirLink{good(spotifyA, true)}, fills.EndedOnly, ""},
-		{"one, and another that ended", []theirLink{good(spotifyA, true), good(spotifyB, false)}, fills.Proposed, spotifyB},
-		{"one that also ended", []theirLink{good(spotifyA, true), good(spotifyA, false)}, fills.EndedOnly, ""},
-		{"several", []theirLink{good(spotifyA, false), good(spotifyB, false)}, fills.Several, ""},
-		{"one that is no profile", []theirLink{bad}, fills.Invalid, ""},
-		{"one, and one that is no profile", []theirLink{bad, good(spotifyA, false)}, fills.Proposed, spotifyA},
+		{"nothing", nil, fills.None, "", 0},
+		{"one", []theirLink{good(spotifyA, false)}, fills.Proposed, spotifyA, 1},
+		{"one, spelled twice", []theirLink{good(spotifyA, false), {raw: spotifyA + "/", value: spotifyA}}, fills.Proposed, spotifyA, 2},
+		{"one that ended", []theirLink{good(spotifyA, true)}, fills.EndedOnly, "", 1},
+		{"one, and another that ended", []theirLink{good(spotifyA, true), good(spotifyB, false)}, fills.Proposed, spotifyB, 1},
+		{"one that also ended", []theirLink{good(spotifyA, true), {raw: spotifyA + "/", value: spotifyA}}, fills.EndedOnly, "", 2},
+		{"several", []theirLink{good(spotifyA, false), good(spotifyB, false)}, fills.Several, "", 2},
+		{"one that is no profile", []theirLink{bad}, fills.Invalid, "", 1},
+		{"one, and one that may be another profile", []theirLink{bad, good(spotifyA, false)}, fills.Several, "", 2},
+		{"one, and a page below it", []theirLink{{raw: spotifyA + "/discography", why: notAProfile}, good(spotifyA, false)}, fills.Proposed, spotifyA, 1},
+		{"one of another kind", []theirLink{{raw: "x", why: "y", otherKind: true}}, fills.OtherKind, "", 1},
+		{"one, and one of another kind", []theirLink{{raw: "x", why: "y", otherKind: true}, good(spotifyA, false)}, fills.Proposed, spotifyA, 1},
+		{"one page as http and as https", []theirLink{good("http://www.luna.example", false), good("https://luna.example", false)}, fills.Proposed, "https://luna.example", 2},
 	} {
 		got := decideLink("spotify", tc.links)
 		assert.Equal(t, tc.want, got.Status, tc.name)
 		assert.Equal(t, tc.value, got.Value, tc.name)
-		assert.Equal(t, tc.want != fills.None, len(got.Found) > 0, tc.name)
+		assert.Len(t, got.Found, tc.found, "%s: every link that counted is shown", tc.name)
 	}
 }
 
@@ -163,9 +206,12 @@ func TestPlaceOf(t *testing.T) {
 		{"a region elsewhere with a US state's name", [][]mbdump.Area{{{Name: "Montana", Type: "City"}, {Name: "Montana", Type: "Subdivision"}, {Name: "Bulgaria", Type: "Country"}}},
 			fills.Proposed, mbtool.Place{City: "Montana", Country: "Bulgaria"}, false},
 		{"the city it began in, the state of that city", [][]mbdump.Area{portlandOR, seattle}, fills.Proposed, mbtool.Place{City: "Portland", State: "OR", Country: "United States"}, true},
+		{"the city it began in, the area is another state", [][]mbdump.Area{portlandOR, {{Name: "Texas", Type: "Subdivision"}, us}}, fills.Proposed, mbtool.Place{City: "Portland", State: "OR", Country: "United States"}, true},
+		{"the city it began in, the area is a town elsewhere", [][]mbdump.Area{leipzig, {{Name: "Kleinstadt", Type: "Municipality"}, germany}}, fills.Proposed, mbtool.Place{City: "Leipzig", Country: "Germany"}, true},
+		{"it began in a district of the city", [][]mbdump.Area{append([]mbdump.Area{{Name: "Plagwitz", Type: "District"}}, leipzig...), leipzig}, fills.Proposed, mbtool.Place{City: "Leipzig", Country: "Germany"}, false},
 		{"the city it began in, the area is around it", [][]mbdump.Area{portlandOR, {oregon, us}}, fills.Proposed, mbtool.Place{City: "Portland", State: "OR", Country: "United States"}, false},
 		{"it began in a country, the area is a city", [][]mbdump.Area{{us}, seattle}, fills.Proposed, mbtool.Place{City: "Seattle", State: "WA", Country: "United States"}, false},
-		{"it began in a state, the area is a city of another", [][]mbdump.Area{{oregon, us}, seattle}, fills.Proposed, mbtool.Place{City: "Seattle", State: "WA", Country: "United States"}, true},
+		{"it began in a state, the area is a city of another", [][]mbdump.Area{{oregon, us}, seattle}, fills.Several, mbtool.Place{}, false},
 		{"a country within another", [][]mbdump.Area{{{Name: "Utrecht", Type: "City"}, {Name: "Netherlands", Type: "Country"}, {Name: "Kingdom of the Netherlands", Type: "Country"}}},
 			fills.Proposed, mbtool.Place{City: "Utrecht", Country: "Netherlands"}, false},
 		{"a US territory", [][]mbdump.Area{{{Name: "Ponce", Type: "City"}, {Name: "Puerto Rico", Type: "Country"}, us}}, fills.Proposed, mbtool.Place{City: "Ponce", Country: "Puerto Rico"}, false},
@@ -175,8 +221,10 @@ func TestPlaceOf(t *testing.T) {
 		{"two states", [][]mbdump.Area{{oregon, us}, {{Name: "Texas", Type: "Subdivision"}, us}}, fills.Several, mbtool.Place{}, false},
 		{"a country alone", [][]mbdump.Area{{germany}}, fills.Proposed, mbtool.Place{Country: "Germany"}, false},
 		{"a region elsewhere", [][]mbdump.Area{{{Name: "Sachsen", Type: "Subdivision"}, germany}}, fills.Proposed, mbtool.Place{Country: "Germany"}, false},
-		{"the capital, which is no state", [][]mbdump.Area{{{Name: "Washington, D.C.", Type: "Subdivision"}, us}}, fills.Invalid, mbtool.Place{}, false},
-		{"a district", [][]mbdump.Area{{{Name: "Brooklyn", Type: "District"}, {Name: "New York", Type: "City"}, {Name: "New York", Type: "Subdivision"}, us}}, fills.Invalid, mbtool.Place{}, false},
+		{"the capital, which is no state", [][]mbdump.Area{{{Name: "Washington, D.C.", Type: "Subdivision"}, us}}, fills.UnreadArea, mbtool.Place{}, false},
+		{"a district, the area is a country", [][]mbdump.Area{{{Name: "Plagwitz", Type: "District"}, germany}, {germany}}, fills.UnreadArea, mbtool.Place{}, false},
+		{"a country that MusicBrainz writes otherwise", [][]mbdump.Area{{{Name: "Türkiye", Type: "Country"}}}, fills.Proposed, mbtool.Place{Country: "Turkey"}, false},
+		{"a district", [][]mbdump.Area{{{Name: "Brooklyn", Type: "District"}, {Name: "New York", Type: "City"}, {Name: "New York", Type: "Subdivision"}, us}}, fills.UnreadArea, mbtool.Place{}, false},
 		{"a US city in no state", [][]mbdump.Area{{{Name: "Nowhere", Type: "City"}, us}}, fills.Invalid, mbtool.Place{}, false},
 		{"a US city in two states", [][]mbdump.Area{{{Name: "Border", Type: "City"}, oregon, {Name: "Idaho", Type: "Subdivision"}, us}}, fills.Invalid, mbtool.Place{}, false},
 		{"no country", [][]mbdump.Area{{{Name: "Europe"}}}, fills.Invalid, mbtool.Place{}, false},
@@ -187,7 +235,7 @@ func TestPlaceOf(t *testing.T) {
 		assert.Equal(t, tc.status, got.Status, tc.name)
 		assert.Equal(t, tc.want, mbtool.Place{City: got.City, State: got.State, Country: got.Country}, tc.name)
 		assert.Equal(t, tc.moved, got.BeganElsewhere, tc.name)
-		assert.Equal(t, tc.status == fills.Several || tc.status == fills.Invalid, got.Why != "", tc.name)
+		assert.Equal(t, tc.status != fills.Proposed && tc.status != fills.None, got.Why != "", tc.name)
 	}
 }
 
@@ -252,6 +300,22 @@ func TestDecide(t *testing.T) {
 		assert.Empty(t, e.Contradictions)
 		assert.Equal(t, []string{"bandcamp"}, e.Agrees)
 	})
+	t.Run("an album of ours names its Bandcamp page", func(t *testing.T) {
+		assert.Equal(t, []string{"bandcamp"}, decide(artistOf(1, "a", map[string]string{"bandcamp": "https://luna.bandcamp.com/album/one"}), theirs).Agrees)
+		e := decide(artistOf(1, "a", map[string]string{"bandcamp": "https://alabel.bandcamp.com/album/one"}), theirs)
+		assert.Len(t, e.Contradictions, 1)
+		assert.False(t, e.HasProposal())
+	})
+	t.Run("a link of ours that cannot be read is marked", func(t *testing.T) {
+		e := decide(artistOf(1, "a", map[string]string{"spotify": "https://open.spotify.com/album/AAAAAAAAAAAAAAAAAAAAAA"}), theirs)
+		assert.Equal(t, []string{"spotify"}, e.NotCompared)
+		assert.Empty(t, e.Contradictions)
+	})
+	t.Run("a track on another account is not the artist's profile", func(t *testing.T) {
+		e := decide(artistOf(1, "a", map[string]string{"soundcloud": "https://soundcloud.com/luna"}), &mbdump.Artist{MBID: "a", Name: "Luna",
+			URLs: []mbdump.ArtistURL{{URL: "https://soundcloud.com/alabel/luna-one", Relation: "soundcloud"}}})
+		assert.Empty(t, e.Contradictions)
+	})
 	t.Run("a platform without a current link contradicts nothing", func(t *testing.T) {
 		assert.Empty(t, decide(artistOf(1, "a", map[string]string{"instagram": "luna"}), theirs).Contradictions)
 	})
@@ -266,22 +330,34 @@ func TestDecide(t *testing.T) {
 	t.Run("which countries contradict", func(t *testing.T) {
 		dutch := [][]mbdump.Area{{{Name: "Netherlands", Type: "Country"}, {Name: "Kingdom of the Netherlands", Type: "Country"}}}
 		ponce := [][]mbdump.Area{{{Name: "Puerto Rico", Type: "Country"}, us}}
+		canada := [][]mbdump.Area{{{Name: "Canada", Type: "Country"}}}
+		realm := [][]mbdump.Area{{{Name: "Old Realm", Type: "Country"}}}
 		for _, tc := range []struct {
 			home   mbtool.Place
 			places [][]mbdump.Area
-			want   bool
+			want   countryVerdict
 		}{
-			{mbtool.Place{Country: "Netherlands"}, dutch, false},
-			{mbtool.Place{Country: "Germany"}, dutch, true},
-			{mbtool.Place{City: "Ponce", Country: "United States"}, ponce, false},
-			{mbtool.Place{City: "Ponce", State: "PR"}, ponce, false},
-			{mbtool.Place{City: "Portland", State: "OR"}, ponce, true},
-			{mbtool.Place{City: "Portland", State: "OR"}, [][]mbdump.Area{leipzig, portlandOR}, false},
-			{mbtool.Place{City: "Portland"}, [][]mbdump.Area{leipzig}, false},
-			{mbtool.Place{Country: "Germany"}, [][]mbdump.Area{{{Name: "Old Realm", Type: "Country"}}}, false},
-			{mbtool.Place{Country: "Germany"}, nil, false},
+			{mbtool.Place{Country: "Netherlands"}, dutch, countryFits},
+			{mbtool.Place{Country: "Germany"}, dutch, countryDiffers},
+			{mbtool.Place{City: "Ponce", Country: "United States"}, ponce, countryFits},
+			{mbtool.Place{City: "Ponce", State: "PR"}, ponce, countryFits},
+			{mbtool.Place{City: "Ponce", State: "PR"}, [][]mbdump.Area{{us}}, countryFits},
+			{mbtool.Place{City: "Ponce", State: "PR"}, [][]mbdump.Area{portlandOR}, countryDiffers},
+			{mbtool.Place{City: "Portland", State: "OR"}, ponce, countryDiffers},
+			{mbtool.Place{City: "Portland", State: "OR"}, [][]mbdump.Area{leipzig, portlandOR}, countryFits},
+			{mbtool.Place{City: "Portland"}, [][]mbdump.Area{leipzig}, countryFits},
+			{mbtool.Place{City: "Saskatoon", State: "SK"}, canada, countryFits},
+			{mbtool.Place{City: "Whitehorse", State: "YT"}, canada, countryFits},
+			{mbtool.Place{City: "Saskatoon", State: "SK"}, [][]mbdump.Area{portlandOR}, countryDiffers},
+			{mbtool.Place{City: "Bratislava", State: "SK", Country: "Slovakia"}, canada, countryDiffers},
+			{mbtool.Place{Country: "Germany"}, realm, countryNotRead},
+			{mbtool.Place{Country: "Germany"}, append(realm, leipzig), countryFits},
+			{mbtool.Place{Country: "Germany"}, append([][]mbdump.Area{portlandOR}, realm...), countryNotRead},
+			{mbtool.Place{City: "Portland"}, realm, countryFits},
+			{mbtool.Place{Country: "Turkey"}, [][]mbdump.Area{{{Name: "Türkiye", Type: "Country"}}}, countryFits},
+			{mbtool.Place{Country: "Germany"}, nil, countryFits},
 		} {
-			assert.Equal(t, tc.want, countryContradicts(tc.home, tc.places), "%+v", tc)
+			assert.Equal(t, tc.want, compareCountry(tc.home, tc.places), "%+v", tc)
 		}
 	})
 	t.Run("a place with a part set is never completed", func(t *testing.T) {
@@ -339,7 +415,7 @@ func TestDecideAll_WithholdsALinkInUse(t *testing.T) {
 	entries, _ := decideAll([]*ourArtist{artistOf(1, "a", nil), artistOf(2, "b", nil), artistOf(3, "c", nil),
 		artistOf(4, "", map[string]string{"spotify": spotifyB})}, theirs)
 	require.Len(t, entries, 3)
-	for i, why := range []string{"our artist 2", "our artist 1", "our artist 4"} {
+	for i, why := range []string{"would also be proposed for our artist 2", "would also be proposed for our artist 1", "is the stored link of our artist 4"} {
 		l := linkOf(t, entries[i], "spotify")
 		assert.Equal(t, fills.InUse, l.Status)
 		assert.Empty(t, l.Value)

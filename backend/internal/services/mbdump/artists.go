@@ -155,8 +155,8 @@ func (d *Dump) LoadArtists(ctx context.Context, mbids []string) (*Artists, error
 	return out, nil
 }
 
-// keep reads artist into the row's fields and marks it as one whose web links
-// and places are loaded.
+// keep fills artist from the fields f of its row, and registers it under id as
+// one whose web links and places are loaded.
 func (l *artistLoad) keep(id int32, artist *Artist, f [][]byte, gid string) error {
 	artist.MBID, artist.Name, artist.Disambiguation = gid, parseText(f[artistName]), parseText(f[artistComment])
 	var err error

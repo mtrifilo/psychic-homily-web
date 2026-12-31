@@ -15,12 +15,18 @@ const (
 	Proposed Status = "proposed"
 	// None: MusicBrainz has nothing for it.
 	None Status = "none"
-	// Several: MusicBrainz has more than one that fits, and none is chosen.
+	// Several: MusicBrainz has more than one that may fit, and none is chosen.
 	Several Status = "several"
 	// EndedOnly: MusicBrainz has only links that it marks as ended.
 	EndedOnly Status = "ended_only"
 	// Invalid: MusicBrainz has something that we would not store as it is.
 	Invalid Status = "invalid"
+	// OtherKind: MusicBrainz has only links of a kind that does not say they are
+	// the artist's own page, such as "fanpage".
+	OtherKind Status = "other_kind"
+	// UnreadArea: MusicBrainz has an area that the artist location job does not
+	// read, such as a district.
+	UnreadArea Status = "unread_area"
 	// InUse: another of our artists has the link, or would get it.
 	InUse Status = "in_use"
 	// Contradicted: nothing is proposed for the artist, see Entry.Contradictions.
@@ -68,12 +74,16 @@ type Entry struct {
 	Name        string      `json:"name"`
 	Slug        string      `json:"slug"`
 	NextShow    *time.Time  `json:"next_show"`
+	OurPlace    string      `json:"our_place"`
 	MusicBrainz MusicBrainz `json:"musicbrainz"`
 	// Contradictions are what of ours MusicBrainz has otherwise. With any, the
 	// stored id may be wrong and nothing is proposed.
 	Contradictions []Contradiction `json:"contradictions"`
 	// Agrees names the link fields where MusicBrainz has our stored link.
 	Agrees []string `json:"agrees"`
+	// NotCompared names the fields, or CountryContradiction, where both sides have
+	// something and one of the two could not be read. The id is less certain.
+	NotCompared []string `json:"not_compared"`
 	// Links has one entry for each link field of ours that is empty.
 	Links []Link `json:"empty_links"`
 	Place Place  `json:"place"`
@@ -110,6 +120,7 @@ type Link struct {
 	// Value is what would be stored. It is empty unless the link is proposed.
 	Value string `json:"value,omitempty"`
 	// Found are the links of MusicBrainz that decided the status, as it has them.
+	// Several of a proposed link are spellings of one page.
 	Found []string `json:"found,omitempty"`
 	Why   string   `json:"why,omitempty"`
 }
@@ -122,7 +133,7 @@ type Place struct {
 	State   string `json:"state,omitempty"`
 	Country string `json:"country,omitempty"`
 	// BeganElsewhere is set when City is where the artist began and MusicBrainz
-	// has another city as its area.
+	// has an area for it that neither holds that city nor lies in it.
 	BeganElsewhere bool   `json:"began_elsewhere,omitempty"`
 	Why            string `json:"why,omitempty"`
 }
@@ -153,10 +164,13 @@ type Group struct {
 	// Contradicted counts artists, and ByKind them by kind; one can have several.
 	Contradicted int            `json:"contradicted"`
 	ByKind       map[string]int `json:"contradicted_by_kind"`
+	// NotCompared counts, by field, what could not be compared.
+	NotCompared map[string]int `json:"not_compared_by_kind"`
 	// Links counts, by field, the empty ones by what became of them.
 	Links map[string]map[Status]int `json:"empty_links"`
-	// Places counts every artist once.
-	Places map[Status]int `json:"places"`
+	// Places counts every artist once, PlacesEmpty those without any place.
+	Places      map[Status]int `json:"places"`
+	PlacesEmpty int            `json:"places_empty"`
 	// The proposed places by how much they say.
 	PlaceCities         int `json:"places_with_a_city"`
 	PlaceStateOnly      int `json:"places_state_only"`

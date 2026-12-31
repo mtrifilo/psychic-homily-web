@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/url"
 	"regexp"
 	"slices"
@@ -34,6 +35,9 @@ type theirLink struct {
 	ended bool
 	// value is what the column would hold, or empty with the reason in why.
 	value, why string
+	// otherKind is set when the kind of the link does not say that it leads to the
+	// artist's own page. Such a link has no value.
+	otherKind bool
 }
 
 // linksByField sorts a MusicBrainz artist's links into our columns. Links that
@@ -41,14 +45,17 @@ type theirLink struct {
 func linksByField(theirs *mbdump.Artist) map[string][]theirLink {
 	byField := map[string][]theirLink{}
 	for _, link := range theirs.URLs {
-		field := fieldOf(link)
+		field, own := fieldOf(link)
 		if field == "" {
 			continue
 		}
-		l := theirLink{raw: link.URL, ended: link.Ended}
-		if field == website {
+		l := theirLink{raw: link.URL, ended: link.Ended, otherKind: !own}
+		switch {
+		case !own:
+			l.why = fmt.Sprintf("MusicBrainz has it as %q", link.Relation)
+		case field == website:
 			l.value, l.why = homepage(link)
-		} else {
+		default:
 			l.value, l.why = profile(field, link.URL)
 		}
 		if l.value != "" {
@@ -61,34 +68,32 @@ func linksByField(theirs *mbdump.Artist) map[string][]theirLink {
 	return byField
 }
 
-// fieldOf names the column a link belongs in, or "" for none.
-func fieldOf(link mbdump.ArtistURL) string {
+// fieldOf names the column a link belongs in, or "" for none, and says whether
+// the kind of the link makes it the artist's own page.
+func fieldOf(link mbdump.ArtistURL) (field string, own bool) {
 	u, err := url.Parse(strings.TrimSpace(link.URL))
 	if err == nil && u.Hostname() != "" {
-		// YouTube Music makes a channel for every artist by itself.
-		if strings.EqualFold(u.Hostname(), "music.youtube.com") {
-			return ""
-		}
 		host := (&url.URL{Scheme: "https", Host: u.Host}).String()
 		for _, field := range platformFields {
 			if utils.ValidateSocialHost(field, field, host) == nil {
-				if ownPage[link.Relation] {
-					return field
-				}
-				return ""
+				// YouTube Music makes a channel for every artist by itself.
+				music := strings.HasSuffix("."+strings.ToLower(u.Hostname()), ".music.youtube.com")
+				return field, ownPage[link.Relation] && !music
 			}
 		}
 	}
 	if link.Relation == officialHomepage {
-		return website
+		return website, true
 	}
-	return ""
+	return "", false
 }
 
-// homepage reads an official homepage as the artist links job does, with two
-// differences. That job drops a query, which can lead to another page, so an
-// address with one is refused here. It also turns http into https, which a site
-// may not answer, so the address keeps the scheme that MusicBrainz has.
+// homepage reads an official homepage. It takes the addresses that the artist
+// links job takes, but stores them otherwise. That job made every address https,
+// which a site may not answer, and dropped a query, a port and a last slash,
+// which can lead to another page. Here the address stays as MusicBrainz has it.
+// One with a query, a fragment or a user name is refused, and so are an archived
+// copy and, by fills.CheckLink, a port and a host that is no public name.
 func homepage(link mbdump.ArtistURL) (value, why string) {
 	u, ok := enrich.OfficialHomepage(link.Relation, link.URL)
 	switch {
@@ -129,6 +134,27 @@ var (
 	youtubeName    = regexp.MustCompile(`^[0-9A-Za-z_-]+$`)
 )
 
+// profileHosts are the hosts that serve profiles. Another one of a platform can
+// give a path another meaning: on.soundcloud.com/x is a short link, not user x.
+var profileHosts = map[string]*regexp.Regexp{
+	"spotify":    regexp.MustCompile(`^open\.spotify\.com$`),
+	"bandcamp":   regexp.MustCompile(`^[^.]+\.bandcamp\.com$`),
+	"instagram":  regexp.MustCompile(`^(www\.|m\.)?instagram\.com$`),
+	"facebook":   regexp.MustCompile(`^((www|m|web|[a-z]{2}-[a-z]{2})\.)?facebook\.com$|^(www\.)?fb\.com$`),
+	"twitter":    regexp.MustCompile(`^(www\.|m\.|mobile\.)?(twitter|x)\.com$`),
+	"youtube":    regexp.MustCompile(`^(www\.|m\.)?youtube\.com$`),
+	"soundcloud": regexp.MustCompile(`^(www\.|m\.)?soundcloud\.com$`),
+}
+
+// platformPages are pages of a platform itself in the place of a name, besides
+// those that mbtool.AccountOf knows.
+var platformPages = map[string]bool{
+	"about": true, "ads": true, "business": true, "charts": true, "compose": true, "dialog": true, "direct": true, "download": true,
+	"gaming": true, "help": true, "hashtags": true, "jobs": true, "l.php": true, "legal": true, "logout": true, "marketplace": true,
+	"messages": true, "notifications": true, "plugins": true, "policies": true, "press": true, "privacy": true, "settings": true,
+	"signin": true, "signup": true, "stations": true, "stream": true, "tags": true, "terms": true, "tos": true, "upload": true, "web": true,
+}
+
 const notAProfile = "not the address of a profile, in a form that this command reads"
 
 // profile gives the plain address of the profile that a link leads to: https,
@@ -142,7 +168,7 @@ func profile(field, raw string) (value, why string) {
 		return "", "it carries a user name"
 	}
 	account, ok := mbtool.AccountOf(raw)
-	if !ok {
+	if !ok || !profileHosts[field].MatchString(strings.ToLower(u.Hostname())) {
 		return "", notAProfile
 	}
 	segments := strings.FieldsFunc(u.Path, func(r rune) bool { return r == '/' })
@@ -176,6 +202,9 @@ func profile(field, raw string) (value, why string) {
 			return "", notAProfile
 		}
 		last = strings.TrimPrefix(last, "@")
+		if platformPages[strings.ToLower(last)] || strings.Trim(last, "._-") == "" {
+			return "", notAProfile
+		}
 	}
 	if field == "instagram" {
 		if value, err = utils.NormalizeInstagramHandle(last); err != nil || value == "" {

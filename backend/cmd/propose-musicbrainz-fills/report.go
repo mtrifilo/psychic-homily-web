@@ -22,23 +22,25 @@ const (
 var rules = []string{
 	"Every proposal is as right as the stored MusicBrainz id. An artist whose links or country contradict MusicBrainz gets none.",
 	"No link was opened: a site may be gone, or a page may have changed hands since MusicBrainz recorded it.",
-	"Where MusicBrainz has several current links for one field, none is proposed. The artist links job took the first in the order of the live service, which the download does not hold.",
-	"A website keeps the http or https that MusicBrainz has. The artist links job stored https for every site.",
-	"The city is where the artist began, or else the city of its area, as in the artist location job. began_elsewhere marks those where the two are different cities.",
-	"An area that is a municipality, a district, a county or an island gives no place, as the location job does not read those. Neither does Washington, D.C., which MusicBrainz has as a subdivision.",
+	"Where MusicBrainz has several current links for one field, none is proposed, also when only one of them can be read. The artist links job took the first in the order of the live service, which the download does not hold.",
+	"other_kind: MusicBrainz has a link to the platform, but its kind does not say that it is the artist's own page, or it is a YouTube Music channel. The artist links job took a Spotify or Bandcamp link of any kind.",
+	"A website keeps the http or https that MusicBrainz has, and https where it has both. The artist links job stored https for every site.",
+	"The city is where the artist began, or else the city of its area, as in the artist location job. began_elsewhere marks a city where the artist began and that lies apart from its area.",
+	"unread_area: the area is a municipality, a district, a county or an island, or it is Washington, D.C., which MusicBrainz has as a subdivision. The location job would store its state or country alone. Here nothing is proposed, since more is known.",
+	"not_compared: we have a link or a country, and MusicBrainz too, but one of the two could not be read, so the id is less certain.",
 }
 
 var linkFields = append([]string{website}, platformFields...)
 
 // linkStatuses and placeStatuses are in the order of the printed columns.
 var (
-	linkStatuses  = []fills.Status{fills.Proposed, fills.Several, fills.EndedOnly, fills.Invalid, fills.InUse, fills.Contradicted, fills.None}
-	placeStatuses = []fills.Status{fills.Proposed, fills.Several, fills.Invalid, fills.None, fills.Contradicted, fills.PartlySet, fills.Set}
+	linkStatuses  = []fills.Status{fills.Proposed, fills.Several, fills.EndedOnly, fills.Invalid, fills.OtherKind, fills.InUse, fills.Contradicted, fills.None}
+	placeStatuses = []fills.Status{fills.Proposed, fills.Several, fills.Invalid, fills.UnreadArea, fills.None, fills.Contradicted, fills.PartlySet, fills.Set}
 )
 
 func count(entries []fills.Entry, leftOut []fills.LeftOut) fills.Counts {
 	newGroup := func() fills.Group {
-		g := fills.Group{ByKind: map[string]int{}, Links: map[string]map[fills.Status]int{}, Places: map[fills.Status]int{}}
+		g := fills.Group{ByKind: map[string]int{}, NotCompared: map[string]int{}, Links: map[string]map[fills.Status]int{}, Places: map[fills.Status]int{}}
 		for _, field := range linkFields {
 			g.Links[field] = map[fills.Status]int{}
 		}
@@ -66,10 +68,16 @@ func count(entries []fills.Entry, leftOut []fills.LeftOut) fills.Counts {
 		for _, contradiction := range e.Contradictions {
 			g.ByKind[contradiction.Kind]++
 		}
+		for _, field := range e.NotCompared {
+			g.NotCompared[field]++
+		}
 		for _, l := range e.Links {
 			g.Links[l.Field][l.Status]++
 		}
 		g.Places[e.Place.Status]++
+		if e.OurPlace == "" {
+			g.PlacesEmpty++
+		}
 		if e.Place.Status != fills.Proposed {
 			continue
 		}
@@ -150,6 +158,10 @@ func printGroup(w io.Writer, title string, g fills.Group) {
 	for _, kind := range mbtool.SortedKeys(g.ByKind) {
 		mbtool.Say(w, "  %s %d", kind, g.ByKind[kind])
 	}
+	mbtool.Say(w, "\n  not compared:")
+	for _, kind := range mbtool.SortedKeys(g.NotCompared) {
+		mbtool.Say(w, "  %s %d", kind, g.NotCompared[kind])
+	}
 	mbtool.Say(w, "\n  %-11s %7s", "link", "empty")
 	for _, status := range linkStatuses {
 		mbtool.Say(w, " %12s", status)
@@ -166,10 +178,10 @@ func printGroup(w io.Writer, title string, g fills.Group) {
 		}
 		mbtool.Say(w, "\n")
 	}
-	mbtool.Say(w, "  place:")
+	mbtool.Say(w, "  artists without any place: %d\n  place:", g.PlacesEmpty)
 	for _, status := range placeStatuses {
 		mbtool.Say(w, "  %s %d", status, g.Places[status])
 	}
-	mbtool.Say(w, "\n  proposed places: %d with a city (%d began in another city than their area), %d with a state only, %d with a country only\n\n",
+	mbtool.Say(w, "\n  proposed places: %d with a city (%d began apart from their area), %d with a state only, %d with a country only\n\n",
 		g.PlaceCities, g.PlaceBeganElsewhere, g.PlaceStateOnly, g.PlaceCountryOnly)
 }

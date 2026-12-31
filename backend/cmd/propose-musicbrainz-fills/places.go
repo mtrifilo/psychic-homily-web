@@ -19,11 +19,30 @@ const (
 	countryArea     = "Country"
 )
 
-// placeOf reads a MusicBrainz artist's places as the artist location job does:
-// the city it began in, or else the city of its area; a US state; a country. That
-// job sees only the two areas themselves and can join a city with a state or a
-// country of the other one. Here the areas around the city are known, so the
-// state and the country are the city's own, and two countries give nothing.
+// countryCodes has the names of today's countries that MusicBrainz writes
+// otherwise than our list. The artist location job got a code and no name.
+var countryCodes = map[string]string{
+	"Türkiye": "TR", "Côte d'Ivoire": "CI", "Cape Verde": "CV", "Congo": "CG", "Palestine": "PS", "Vatican City": "VA",
+	"Federated States of Micronesia": "FM",
+}
+
+func countryCode(name string) (string, bool) {
+	if iso, ok := countryCodes[name]; ok {
+		return iso, true
+	}
+	return geo.CountryToISO(name)
+}
+
+// placeOf reads a MusicBrainz artist's places in the order of the artist location
+// job: the city it began in, or else the city of its area; a US state; a country.
+// It is stricter than that job, which sees the two areas without those around
+// them and fills what it can from either:
+//
+//   - The state and the country are the city's own, never the other area's.
+//   - Two countries give nothing, and nor does a city outside the area that the
+//     artist began in.
+//   - An area that the job passes over, such as a district, gives nothing. The job
+//     would store the state or the country alone, though more is known.
 func placeOf(places [][]mbdump.Area) fills.Place {
 	refuse := func(status fills.Status, format string, args ...any) fills.Place {
 		return fills.Place{Status: status, Why: fmt.Sprintf(format, args...)}
@@ -45,7 +64,7 @@ func placeOf(places [][]mbdump.Area) fills.Place {
 	if len(countries) > 1 {
 		return refuse(fills.Several, "it names %s", strings.Join(countries, " and "))
 	}
-	iso, ok := geo.CountryToISO(countries[0])
+	iso, ok := countryCode(countries[0])
 	if !ok {
 		return refuse(fills.Invalid, "our list of countries does not have %s", countries[0])
 	}
@@ -69,10 +88,11 @@ func placeOf(places [][]mbdump.Area) fills.Place {
 		}
 		if len(near) > 1 {
 			other := near[1-from]
-			out.BeganElsewhere = other[0].Type == cityArea && !geo.SamePlaceName(other[0].Name, out.City)
-			if states := statesOf(other); inUS && len(states) > 0 && !slices.Contains(states, out.State) {
-				out.BeganElsewhere = true
+			apart := !liesIn(near[from], other[0]) && !liesIn(other, near[from][0])
+			if apart && from == 1 {
+				return refuse(fills.Several, "it began in %s, and its area is %s", other[0].Name, out.City)
 			}
+			out.BeganElsewhere = apart
 		}
 	} else {
 		var states []string
@@ -82,13 +102,13 @@ func placeOf(places [][]mbdump.Area) fills.Place {
 			case subdivisionArea:
 				here := statesOf(area)
 				if inUS && len(here) == 0 {
-					return refuse(fills.Invalid, "%s is no US state by our list", area[0].Name)
+					return refuse(fills.UnreadArea, "%s is no US state by our list", area[0].Name)
 				}
 				for _, state := range here {
 					states = appendNew(states, state)
 				}
 			default:
-				return refuse(fills.Invalid, "the location job does not read an area of type %q", area[0].Type)
+				return refuse(fills.UnreadArea, "%s is of type %q", area[0].Name, area[0].Type)
 			}
 		}
 		if inUS && len(states) > 1 {
@@ -102,6 +122,11 @@ func placeOf(places [][]mbdump.Area) fills.Place {
 		return refuse(fills.Invalid, "%s", err)
 	}
 	return out
+}
+
+// liesIn reports whether a place is area or lies in it.
+func liesIn(place []mbdump.Area, area mbdump.Area) bool {
+	return slices.ContainsFunc(place, func(a mbdump.Area) bool { return a.Type == area.Type && a.Name == area.Name })
 }
 
 // statesOf lists the US states of a place in the US, each once. The name of one
@@ -138,21 +163,45 @@ func decidePlace(home mbtool.Place, theirs fills.Place) fills.Place {
 		mbtool.Place{City: theirs.City, State: theirs.State, Country: theirs.Country})}
 }
 
-// countryContradicts reports whether our country is known and MusicBrainz names
-// only others.
-func countryContradicts(home mbtool.Place, places [][]mbdump.Area) bool {
-	contradicts := false
+type countryVerdict int
+
+const (
+	countryFits countryVerdict = iota
+	countryDiffers
+	// countryNotRead: we have a country, and MusicBrainz one that our list lacks.
+	countryNotRead
+)
+
+// provinceOrCountry are the codes of Canadian provinces that are also those of
+// countries. As our state they do not say which of the two is meant.
+var provinceOrCountry = map[string]bool{"NL": true, "PE": true, "SK": true, "YT": true, "NU": true}
+
+// compareCountry compares our country with MusicBrainz's. It differs when every
+// one of theirs does.
+func compareCountry(home mbtool.Place, places [][]mbdump.Area) countryVerdict {
+	ours := mbtool.CountryOf(home)
+	verdict := countryFits
 	for _, area := range places {
 		area = mbtool.ToNearestCountry(area)
 		country := area[len(area)-1]
-		if country.Type != countryArea {
+		if ours == "" || country.Type != countryArea {
 			continue
 		}
-		iso, ok := geo.CountryToISO(country.Name)
-		if !ok || !mbtool.CountryDiffers(home, iso) {
-			return false
+		iso, ok := countryCode(country.Name)
+		if !ok {
+			verdict = countryNotRead
+			continue
 		}
-		contradicts = true
+		_, countryGiven := geo.CountryToISO(home.Country)
+		province := !countryGiven && provinceOrCountry[strings.ToUpper(strings.TrimSpace(home.State))]
+		if !mbtool.CountryDiffers(home, iso) || province && iso == "CA" ||
+			// MusicBrainz can have an artist of a territory under the US alone.
+			mbtool.IsUSTerritory(ours) && iso == mbtool.UnitedStates && len(statesOf(area)) == 0 {
+			return countryFits
+		}
+		if verdict == countryFits {
+			verdict = countryDiffers
+		}
 	}
-	return contradicts
+	return verdict
 }

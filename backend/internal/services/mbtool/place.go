@@ -53,27 +53,17 @@ func CountryOf(p Place) string {
 	return geo.ResolveCountryISO(p.State, p.Country)
 }
 
-// provinceOrCountry are the codes of Canadian provinces that are also those of
-// countries: the Netherlands, Peru and Slovakia.
-var provinceOrCountry = map[string]bool{"NL": true, "PE": true, "SK": true}
+// IsUSTerritory reports whether iso is the code of a US territory.
+func IsUSTerritory(iso string) bool { return usTerritories[iso] }
 
-// CountryDiffers reports whether the country of one of our places is known for
-// certain and is another than iso.
+// CountryDiffers reports whether the country of one of our places is known and
+// is another than iso. A US address without a state can lie in a US territory.
 func CountryDiffers(ours Place, iso string) bool {
 	country := CountryOf(ours)
-	state := strings.ToUpper(strings.TrimSpace(ours.State))
-	_, countryGiven := geo.CountryToISO(ours.Country)
-	switch {
-	case country == "" || country == iso:
-		return false
-	case !countryGiven && provinceOrCountry[state]:
-		return false
-	// A US address without a state can lie in a territory, and a place in a
-	// territory can be given as the US alone.
-	case country == UnitedStates && usTerritories[iso] && state == "", usTerritories[country] && iso == UnitedStates:
+	if country == UnitedStates && usTerritories[iso] && strings.TrimSpace(ours.State) == "" {
 		return false
 	}
-	return true
+	return country != "" && country != iso
 }
 
 // ToNearestCountry ends an area, given with the areas around it, at the nearest

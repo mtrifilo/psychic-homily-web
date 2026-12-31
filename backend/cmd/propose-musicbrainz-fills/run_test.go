@@ -28,6 +28,7 @@ const (
 	starID  = "60000000-0000-4000-8000-000000000003"
 	cometID = "60000000-0000-4000-8000-000000000004"
 	twinID  = "60000000-0000-4000-8000-000000000005"
+	fullID  = "60000000-0000-4000-8000-000000000006"
 	goneID  = "60000000-0000-4000-8000-0000000000ff"
 )
 
@@ -81,8 +82,8 @@ func (s *RunSuite) show(days int, status catalogm.ShowStatus, cancelled bool, ar
 
 func (s *RunSuite) TestRun() {
 	dump := mbdumptest.Write(s.T(), mbdumptest.Dump{
-		Artists: map[int]string{1: sunID, 2: moonID, 3: starID, 4: cometID, 5: twinID},
-		Names:   map[int]string{1: "Sun", 2: "Moon", 3: "Star", 4: "Comet", 5: "Twin"},
+		Artists: map[int]string{1: sunID, 2: moonID, 3: starID, 4: cometID, 5: twinID, 6: fullID},
+		Names:   map[int]string{1: "Sun", 2: "Moon", 3: "Star", 4: "Comet", 5: "Twin", 6: "Full"},
 		Details: map[int]mbdumptest.Detail{1: {Area: 13, Comment: "the Oregon one"}, 2: {Area: 13}, 4: {Area: 11}},
 		Areas: []mbdumptest.Area{
 			{ID: 11, Name: "United States", Type: mbdumptest.Country},
@@ -109,6 +110,10 @@ func (s *RunSuite) TestRun() {
 	other := s.artist("Other Twin", twinID, nil)
 	gone := s.artist("Gone", goneID, nil)
 	noID := s.artist("No Id", "", nil)
+	full := s.artist("Full", fullID, func(a *catalogm.Artist) {
+		a.Social = catalogm.Social{Website: testutil.Ptr("w"), Bandcamp: testutil.Ptr("b"), Spotify: testutil.Ptr("s"), Instagram: testutil.Ptr("i"),
+			Facebook: testutil.Ptr("f"), Twitter: testutil.Ptr("t"), YouTube: testutil.Ptr("y"), SoundCloud: testutil.Ptr("c")}
+	})
 	s.show(9, approved, false, sun)
 	s.show(20, approved, false, sun)
 	s.show(3, approved, false, moon)
@@ -142,7 +147,8 @@ func (s *RunSuite) TestRun() {
 		order = append(order, e.ArtistID)
 		byID[e.ArtistID] = e
 	}
-	s.Equal([]uint{moon, sun, comet, star}, order, "the soonest show first, then the rest by id")
+	s.Empty(byID[full].Links, "no field with a value is listed, whichever it is")
+	s.Equal([]uint{moon, sun, comet, star, full}, order, "the soonest show first, then the rest by id")
 	s.Nil(byID[star].NextShow, "a past show and a cancelled one do not count")
 	s.Nil(byID[comet].NextShow, "a pending one does not count")
 
@@ -176,7 +182,9 @@ func (s *RunSuite) TestRun() {
 
 	upcoming, others := r.Counts.WithUpcomingShow, r.Counts.Others
 	s.Equal([]int{2, 1, 1}, []int{upcoming.Artists, upcoming.WithProposal, upcoming.Contradicted})
-	s.Equal([]int{2, 2, 0}, []int{others.Artists, others.WithProposal, others.Contradicted})
+	s.Equal([]int{2, 2}, []int{upcoming.PlacesEmpty, others.PlacesEmpty})
+	s.Equal("Austin, TX", byID[star].OurPlace)
+	s.Equal([]int{3, 2, 0}, []int{others.Artists, others.WithProposal, others.Contradicted})
 	s.Equal(map[fills.Status]int{fills.Proposed: 1, fills.Contradicted: 1}, upcoming.Links["instagram"])
 	s.Equal(map[fills.Status]int{fills.Contradicted: 1}, upcoming.Links["facebook"])
 	s.Equal(map[fills.Status]int{fills.Proposed: 1, fills.Contradicted: 1}, upcoming.Places)

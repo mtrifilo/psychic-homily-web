@@ -132,10 +132,8 @@ func TestCountryDiffers(t *testing.T) {
 		{Place{Country: "Germany"}, "US", true},
 		{Place{City: "Portland", State: "OR"}, "CA", true},
 		{Place{City: "Portland"}, "CA", false},
-		{Place{City: "Saskatoon", State: "sk"}, "CA", false},
-		{Place{City: "Bratislava", State: "SK", Country: "Slovakia"}, "CA", true},
 		{Place{City: "Ponce", Country: "US"}, "PR", false},
-		{Place{City: "Ponce", State: "PR", Country: "US"}, "US", false},
+		{Place{City: "Ponce", State: "PR", Country: "US"}, "US", true},
 		{Place{City: "Ponce", State: "PR"}, "DO", true},
 		{Place{City: "Portland", State: "OR", Country: "US"}, "PR", true},
 	} {
