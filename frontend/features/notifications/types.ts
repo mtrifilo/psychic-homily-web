@@ -175,39 +175,18 @@ export function isCommentNotification(entry: NotificationLogEntry): boolean {
 
 /** isRequestNotification returns true for the PSY-890 request-fulfillment row. */
 /**
- * Server-built deep links (`comment_url`, `request_url`, `alert_show_url`) are
- * ABSOLUTE URLs.
- * Rendered as-is in a <Link>, a same-origin absolute href triggers a full
- * browser navigation, which cancels the in-flight scoped mark-read POST
- * fired from the same click (read-on-click is load-bearing since the
- * PSY-1018 view-clears-count reversal). Rewriting same-origin URLs to
- * relative paths keeps navigation client-side so the mutation survives.
- * Cross-origin and malformed URLs pass through untouched. No-op during SSR
- * (notification queries only run client-side).
- */
-export function toRelativeIfSameOrigin(href: string): string {
-  if (!/^https?:\/\//.test(href)) return href
-  if (typeof window === 'undefined') return href
-  try {
-    const url = new URL(href)
-    if (url.origin === window.location.origin) {
-      return url.pathname + url.search + url.hash
-    }
-  } catch {
-    // Malformed URL — render it untouched.
-  }
-  return href
-}
-
-/**
- * The app path an alert URL names, for a caller that renders on the server.
+ * The app path of a link the backend built to a page of this site.
  *
- * The backend builds alert_show_url, alert_venue_url and alert_release_url from
- * FRONTEND_URL, so each always names a page of this app, and its path is that
- * page on whichever origin is serving (apex or www). Unlike
- * `toRelativeIfSameOrigin` it needs no `window`, so a server render and the
- * hydrating client produce the SAME href. Only for those server-built alert
- * URLs: a URL that may name another site must keep its origin.
+ * The backend builds comment_url, request_url and every alert_*_url from its
+ * FRONTEND_URL, which may name a different origin from the one serving the page
+ * (www where the site is served at the apex). Only the path is kept, so the
+ * link navigates inside the app: a full page load would cancel the scoped
+ * mark-read POST fired from the same click. Nothing is compared with the
+ * current origin, so the result is the same on every deployment, and in a
+ * server render and the hydrating client.
+ *
+ * Only for those server-built links: a URL that may name another site must keep
+ * its origin.
  */
 export function toAppPath(href: string): string {
   if (!/^https?:\/\//.test(href)) return href
@@ -276,7 +255,7 @@ function normalizeAlertShows(
   if (!shows) return shows
   let changed = false
   const normalized = shows.map(show => {
-    const url = show.url ? toRelativeIfSameOrigin(show.url) : show.url
+    const url = show.url ? toAppPath(show.url) : show.url
     if (url === show.url) return show
     changed = true
     return { ...show, url }
@@ -289,19 +268,19 @@ export function normalizeNotificationDeepLinks(
   entry: NotificationLogEntry
 ): NotificationLogEntry {
   const comment_url = entry.comment_url
-    ? toRelativeIfSameOrigin(entry.comment_url)
+    ? toAppPath(entry.comment_url)
     : entry.comment_url
   const request_url = entry.request_url
-    ? toRelativeIfSameOrigin(entry.request_url)
+    ? toAppPath(entry.request_url)
     : entry.request_url
   const alert_show_url = entry.alert_show_url
-    ? toRelativeIfSameOrigin(entry.alert_show_url)
+    ? toAppPath(entry.alert_show_url)
     : entry.alert_show_url
   const alert_venue_url = entry.alert_venue_url
-    ? toRelativeIfSameOrigin(entry.alert_venue_url)
+    ? toAppPath(entry.alert_venue_url)
     : entry.alert_venue_url
   const alert_release_url = entry.alert_release_url
-    ? toRelativeIfSameOrigin(entry.alert_release_url)
+    ? toAppPath(entry.alert_release_url)
     : entry.alert_release_url
   const alert_shows = normalizeAlertShows(entry.alert_shows)
   if (
