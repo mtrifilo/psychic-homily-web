@@ -60,7 +60,21 @@ test('labels list: A to Z is an address of its own', async ({ page }) => {
   await expect(page.getByRole('link', { name: 'A to Z' })).toHaveAttribute('aria-current', 'true')
 
   const names = page.getByRole('table', { name: 'Labels' }).getByRole('link')
-  await expect(names.first()).toBeVisible()
-  const shown = await names.allTextContents()
-  expect(shown).toEqual([...shown].sort((a, b) => a.localeCompare(b, 'en')))
+  // Polled: the other order's rows stay on screen until the new ones arrive.
+  await expect
+    .poll(async () => {
+      const shown = await names.allTextContents()
+      return shown.length > 1 && shown.join() === [...shown].sort((a, b) => a.localeCompare(b, 'en')).join()
+    })
+    .toBe(true)
+})
+
+test('labels list: search offers the label, or says that none matches', async ({ page }) => {
+  await page.goto('/labels')
+  const box = page.getByLabel('Search labels')
+  await box.fill('slumberland')
+  await expect(page.getByText('No label matches "slumberland".')).toBeVisible()
+  await box.fill('run for')
+  await page.getByRole('button', { name: 'Run For Cover Records' }).click()
+  await expect(page).toHaveURL('/labels/run-for-cover-records')
 })

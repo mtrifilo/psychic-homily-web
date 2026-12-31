@@ -21,16 +21,24 @@
     { "action": "click", "target": { "role": "link", "name": "A to Z", "exact": true } },
     { "action": "expect", "check": "attribute", "target": { "role": "link", "name": "A to Z", "exact": true }, "name": "aria-current", "matches": "^true$" },
     { "action": "expect", "check": "text", "target": { "css": "tbody tr:first-child a", "within": { "role": "table", "name": "Labels", "exact": true } }, "matches": "^12XU$" },
-    { "action": "screenshot", "name": "a-to-z" }
+    { "action": "screenshot", "name": "a-to-z" },
+    { "action": "type", "target": { "role": "textbox", "name": "Search labels", "exact": true }, "text": "zzqx" },
+    { "action": "expect", "check": "visible", "target": { "text": "No label matches \"zzqx\".", "exact": true } },
+    { "action": "screenshot", "name": "no-match" },
+    { "action": "type", "target": { "role": "textbox", "name": "Search labels", "exact": true }, "text": "matador" },
+    { "action": "expect", "check": "visible", "target": { "role": "button", "nameMatches": "^Matador Records", "nth": 0 } }
   ],
   "transitions": [
     {
       "name": "label-and-back",
       "steps": [
+        { "action": "click", "target": { "role": "link", "name": "A to Z", "exact": true } },
+        { "action": "expect", "check": "attribute", "target": { "role": "link", "name": "A to Z", "exact": true }, "name": "aria-current", "matches": "^true$" },
         { "action": "click", "target": { "role": "link", "name": "Matador Records", "exact": true } },
         { "action": "expect", "check": "url", "path": "/labels/matador-records" },
         { "action": "back" },
-        { "action": "expect", "check": "url", "path": "/labels?sort=name" },
+        { "action": "expect", "check": "url", "path": "/labels" },
+        { "action": "expect", "check": "attribute", "target": { "role": "link", "name": "A to Z", "exact": true }, "name": "aria-current", "matches": "^true$" },
         { "action": "expect", "check": "visible", "target": { "role": "link", "name": "Matador Records", "exact": true, "within": { "role": "table", "name": "Labels", "exact": true } } }
       ]
     }

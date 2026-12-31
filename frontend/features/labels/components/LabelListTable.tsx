@@ -13,7 +13,7 @@ import type { LabelListItem } from '../types'
  * move every row below.
  */
 const LAYOUT = stackedLayout(
-  'max-sm:relative max-sm:isolate max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_8.5rem] max-sm:items-start max-sm:gap-x-3 max-sm:gap-y-0.5'
+  'max-sm:relative max-sm:isolate max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_9.5rem] max-sm:items-start max-sm:gap-x-3 max-sm:gap-y-0.5'
 )
 
 interface LabelListTableProps {

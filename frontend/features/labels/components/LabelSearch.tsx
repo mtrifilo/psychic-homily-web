@@ -2,10 +2,12 @@
 
 import { useState, useRef, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
+import { useQueryClient } from '@tanstack/react-query'
 import { Search } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { useLabelSearch } from '../hooks/useLabelSearch'
-import { formatLabelLocation } from '../types'
+import { labelQueryKeys } from '../api'
+import { formatLabelLocation, type LabelSearchResponse } from '../types'
 
 /**
  * Label search with autocomplete dropdown.
@@ -24,6 +26,12 @@ export function LabelSearch() {
   const term = query.trim()
   const { data: searchResults } = useLabelSearch({ query: term })
   const labels = searchResults?.labels ?? []
+  // The search is debounced, so `searchResults` can still answer the text
+  // before the last keystroke. Only an answer for this exact term may say that
+  // nothing matches it.
+  const noMatch =
+    useQueryClient().getQueryData<LabelSearchResponse>(labelQueryKeys.search(term))
+      ?.labels.length === 0
 
   const handleSelect = (slug: string) => {
     setQuery('')
@@ -109,7 +117,7 @@ export function LabelSearch() {
         />
       </div>
 
-      {isOpen && searchResults && labels.length === 0 && (
+      {isOpen && labels.length === 0 && noMatch && (
         <p
           role="status"
           className="absolute top-full left-0 z-50 mt-1 w-full rounded-md border bg-popover px-3 py-2.5 text-sm wrap-anywhere text-muted-foreground shadow-md"

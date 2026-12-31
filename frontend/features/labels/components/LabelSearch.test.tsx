@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, screen, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { QueryClient } from '@tanstack/react-query'
 import { renderWithProviders } from '@/test/utils'
+import { labelQueryKeys } from '../api'
 
 // Mock next/navigation
 const mockPush = vi.fn()
@@ -170,17 +172,27 @@ describe('LabelSearch', () => {
 
   it('says that no label matches', async () => {
     mockSearchResults.mockReturnValue({ labels: [], count: 0 })
+    const queryClient = new QueryClient()
+    queryClient.setQueryData(labelQueryKeys.search('slumberland'), { labels: [], count: 0 })
 
-    renderWithProviders(<LabelSearch />)
+    renderWithProviders(<LabelSearch />, { queryClient })
     await userEvent.type(screen.getByPlaceholderText('Search labels...'), ' slumberland ')
 
     expect(screen.getByRole('status')).toHaveTextContent('No label matches "slumberland".')
   })
 
-  it('says nothing while the search has not answered', async () => {
-    renderWithProviders(<LabelSearch />)
-    await userEvent.type(screen.getByPlaceholderText('Search labels...'), 'slumberland')
+  it('claims no miss for a term whose own answer is not in', async () => {
+    // The empty answer on hand is for the text before the last keystroke.
+    mockSearchResults.mockReturnValue({ labels: [], count: 0 })
+    const queryClient = new QueryClient()
+    queryClient.setQueryData(labelQueryKeys.search('matadorx'), { labels: [], count: 0 })
 
+    renderWithProviders(<LabelSearch />, { queryClient })
+    const box = screen.getByPlaceholderText('Search labels...')
+    await userEvent.type(box, 'matadorx')
+    expect(screen.getByRole('status')).toBeInTheDocument()
+
+    await userEvent.type(box, '{Backspace}')
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 

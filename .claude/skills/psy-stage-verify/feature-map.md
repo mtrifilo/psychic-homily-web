@@ -257,14 +257,22 @@ Notes: Two catalogue labels on stage. Matador Records (271 artists, no releases)
 - `expect aria-current of role=link name="A to Z" ~/^true$/`
 - `expect text of within(role=table name="Labels") css="tbody tr:first-child a" ~/^12XU$/`
 - `screenshot a-to-z`
+- `type role=textbox name="Search labels"`
+- `expect visible text="No label matches \"zzqx\"."`
+- `screenshot no-match`
+- `type role=textbox name="Search labels"`
+- `expect visible role=button name~/^Matador Records/ nth=0`
 
 **Transition `label-and-back`** (after reaching it; once, first theme, first width)
 
-1. `click role=link name="Matador Records"`
-2. `expect url path=/labels/matador-records`
-3. `back`
-4. `expect url path=/labels?sort=name`
-5. `expect visible within(role=table name="Labels") role=link name="Matador Records"`
+1. `click role=link name="A to Z"`
+2. `expect aria-current of role=link name="A to Z" ~/^true$/`
+3. `click role=link name="Matador Records"`
+4. `expect url path=/labels/matador-records`
+5. `back`
+6. `expect url path=/labels`
+7. `expect aria-current of role=link name="A to Z" ~/^true$/`
+8. `expect visible within(role=table name="Labels") role=link name="Matador Records"`
 
 **Covers** `frontend/app/labels/page.tsx`, `frontend/features/labels/{api,labelList,listFirstScreen,types}.ts`, `frontend/features/labels/hooks/useLabels.ts`, `frontend/features/labels/components/Label{List,ListTable,Search}.tsx`, `backend/internal/api/handlers/catalog/{label,label_near_counts}.go`
 
