@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1011,6 +1011,25 @@ describe("party nights and text-only names", () => {
     await apply(true);
     expect(server.writes).toEqual([]);
     expect(process.exitCode).toBe(1);
+  });
+
+  test("apply warns when the party mark cannot count, and only then", async () => {
+    server.show(100, at(10), [], { title: "Emo Night", is_party_night: true });
+    server.show(101, at(11), [server.act(1, "Headliner")]);
+    server.show(102, at(12), [], { title: "Karaoke Hour" });
+    const warned = async (show_id: number, day: number, more: object) => {
+      const change = { show_id, date: `2027-01-${day}`, event_date: at(day), ...more };
+      await Bun.write(join(dir, "7.changes.json"), JSON.stringify({ venue: { id: 7, name: "The Hall" }, shows: [change] }));
+      const stderr = spyOn(process.stderr, "write").mockImplementation(() => true);
+      await apply(false);
+      const printed = stderr.mock.calls.map(([chunk]) => String(chunk)).join("");
+      stderr.mockRestore();
+      expect(printed).toContain("1 show(s) to change");
+      return printed.includes("listed as a concert");
+    };
+    expect(await warned(100, 10, { add_artists: [{ name: "Brand New", new: true }] })).toBe(true);
+    expect(await warned(101, 11, { is_party_night: true })).toBe(true);
+    expect(await warned(102, 12, { is_party_night: true })).toBe(false);
   });
 
   test("a party mark and its removal reach a stored show, and once", async () => {

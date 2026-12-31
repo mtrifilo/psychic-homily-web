@@ -199,7 +199,7 @@ describe("an artist-less show and the shows stored that night", () => {
     await run({ title: "Emo Night", is_party_night: true, night_kind: "dance party", artists: [{ name: "Moon Owls" }, { name: "DJ Example", text_only: true }] });
     expect(printed).toContain("Show 50 is taken for this one by its title");
     expect(printed).toContain("Not added to it: Moon Owls");
-    expect(printed).toContain('Not written to show 50, which is already stored: is_party_night, night_kind, "DJ Example"');
+    expect(printed).toContain('Not written to show 50, which is already stored: is_party_night: true, night_kind, "DJ Example"');
     expect(printed).not.toContain("Party night");
     expect(printed).not.toContain("TEXT ONLY");
   });

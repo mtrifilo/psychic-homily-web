@@ -1227,7 +1227,7 @@ function previewStoredNight(plan: ShowPlan, stored: ShowDuplicateResult): void {
     display.warn(printable(`Show ${stored.existingShowId} is taken for this one by its title, or by an artist of that name, that night at this venue${acts}`));
   }
   const left = [
-    plan.input.is_party_night === true && "is_party_night",
+    plan.input.is_party_night !== undefined && `is_party_night: ${plan.input.is_party_night}`,
     plan.input.night_kind?.trim() && "night_kind",
     ...(plan.textActs ?? []).map((act) => `"${act.name}"`),
   ].filter(Boolean);
