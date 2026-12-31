@@ -258,6 +258,139 @@ describe('StationShowsDirectory', () => {
     })
   })
 
+  describe('finding a show', () => {
+    const region = () => screen.getByRole('region', { name: 'Shows' })
+    const field = () => screen.getByRole('textbox', { name: 'Find a show or host' })
+    const type = (value: string) => fireEvent.change(field(), { target: { value } })
+    const names = () =>
+      within(region())
+        .queryAllByRole('link')
+        .map(link => link.textContent)
+    /** What the page shows, which is not the copy the status element announces. */
+    const seen = (text: string) => screen.getByText(text, { ignore: '[role="status"]' })
+    const links = () =>
+      within(region())
+        .getAllByRole('button')
+        .map(button => button.textContent)
+
+    // Sixty active "The Show n", then rows that only a search over every show,
+    // or over hosts, can reach.
+    const station = [
+      ...Array.from({ length: 60 }, (_, i) =>
+        makeShow({ id: i + 1, name: `The Show ${i + 1}`, slug: `show-${i + 1}`, host_name: null })
+      ),
+      makeShow({ id: 61, name: 'Second Shift', slug: 'second', host_name: 'Dee Knight' }),
+      makeShow({ id: 62, name: 'Overnight Freight', slug: 'over', host_name: null }),
+      makeShow({
+        id: 63,
+        name: 'Musique Concrète',
+        slug: 'musique',
+        host_name: 'Zoë',
+        lifecycle_state: 'dormant',
+      }),
+    ]
+
+    function renderStation(shows = station) {
+      setShows(shows)
+      return render(<StationShowsDirectory stationId={1} stationSlug="wfmu" />)
+    }
+
+    it('has the field from 13 shows up', () => {
+      const { unmount } = renderStation(station.slice(0, 12))
+      expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+      unmount()
+      renderStation(station.slice(0, 13))
+      expect(field()).toBeInTheDocument()
+    })
+
+    it('matches names and hosts over every show, in list order', () => {
+      renderStation()
+      type(' night ')
+      expect(names()).toEqual(['Second Shift', 'Overnight Freight'])
+      expect(screen.getByRole('status')).toHaveTextContent('2 shows match “night”')
+      expect(seen('2 shows match “night”')).toBeInTheDocument()
+      expect(region()).not.toHaveTextContent('active ·')
+      expect(region()).not.toHaveTextContent('inactive')
+    })
+
+    it('ignores case and accents, on either side', () => {
+      renderStation()
+      for (const query of ['CONCRETE', 'concrète', 'zoe']) {
+        type(query)
+        expect(names()).toEqual(['Musique Concrète'])
+      }
+      expect(screen.getByRole('status')).toHaveTextContent('1 show matches “zoe”')
+      expect(seen('1 show matches “zoe”')).toBeInTheDocument()
+      expect(screen.getAllByRole('row')[1]).toHaveClass('opacity-60')
+    })
+
+    it('opens 50 matches at once and the rest in steps, without "Show fewer"', () => {
+      renderStation()
+      type('the')
+      expect(names()).toHaveLength(50)
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Showing 50 of 60 shows that match “the”'
+      )
+      expect(seen('Showing 50 of 60 shows that match “the”')).toBeInTheDocument()
+      // The field's own clear button has no text.
+      expect(links()).toEqual(['', '[Show next 10 →]', '[Clear search]'])
+
+      fireEvent.click(screen.getByRole('button', { name: 'Show next 10 →' }))
+      expect(names()).toHaveLength(60)
+      expect(screen.getByRole('link', { name: 'The Show 51' })).toHaveFocus()
+      expect(screen.getByRole('status')).toHaveTextContent('60 shows match “the”')
+
+      // A new query starts at 50 again.
+      type('the ')
+      expect(names()).toHaveLength(50)
+    })
+
+    it('says so when nothing matches', () => {
+      renderStation()
+      type('zzyzx')
+      expect(screen.queryByRole('table')).not.toBeInTheDocument()
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'No shows match “zzyzx”. The search looks at show names and hosts.'
+      )
+      expect(seen('No shows match “zzyzx”.')).toBeInTheDocument()
+      expect(seen('The search looks at show names and hosts.')).toBeInTheDocument()
+
+      expect(links()).toEqual(['', '[Clear search]'])
+      fireEvent.click(screen.getAllByRole('button', { name: 'Clear search' })[1])
+      expect(names()).toHaveLength(10)
+      expect(field()).toHaveFocus()
+    })
+
+    it.each(['the field button', 'the link under the rows', 'deleting the text'])(
+      'returns to the rows that were open, by %s',
+      way => {
+        renderStation()
+        fireEvent.click(screen.getByRole('button', { name: 'Show next 50 →' }))
+        expect(names()).toHaveLength(60)
+        type('night')
+        expect(names()).toHaveLength(2)
+
+        const [inField, underRows] = screen.getAllByRole('button', { name: 'Clear search' })
+        if (way === 'the field button') fireEvent.click(inField)
+        else if (way === 'the link under the rows') fireEvent.click(underRows)
+        else type('')
+
+        expect(names()).toHaveLength(60)
+        expect(field()).toHaveValue('')
+        expect(screen.getByRole('status')).toBeEmptyDOMElement()
+        expect(region()).toHaveTextContent('Showing 60 of 63 shows · 62 active · 1 inactive')
+        if (way !== 'deleting the text') expect(field()).toHaveFocus()
+      }
+    )
+
+    it('treats spaces alone as no search', () => {
+      renderStation()
+      type('   ')
+      expect(names()).toHaveLength(10)
+      expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    })
+  })
+
   it('renders the empty state when a station has no shows', () => {
     setShows([])
     render(<StationShowsDirectory stationId={1} stationSlug="wfmu" />)
