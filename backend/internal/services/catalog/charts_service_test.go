@@ -2735,6 +2735,9 @@ func (suite *ChartsServiceIntegrationTestSuite) TestGetPersonalChartsStats_Hidde
 		shows = append(shows, show)
 	}
 
+	now := time.Now().UTC()
+	savedAt := func(i int) time.Time { return now.AddDate(0, 0, -i) }
+
 	onlyHidden := suite.createUser("personal-hidden-only@test.com")
 	suite.createBookmark(onlyHidden.ID, engagementm.BookmarkEntityShow, shows[1].ID, engagementm.BookmarkActionSave)
 	stats, err := suite.chartsService.GetPersonalChartsStats(onlyHidden.ID)
@@ -2748,17 +2751,21 @@ func (suite *ChartsServiceIntegrationTestSuite) TestGetPersonalChartsStats_Hidde
 		saved                    int
 		venue                    string
 		artists, tags, sceneKeys []string
+		firstSave                int
 	}{
-		{"stranger", stranger.ID, 1, "Seen Room", []string{"Seen Band"}, []string{"Seen Tag"}, []string{"38060"}},
-		{"submitter", submitter.ID, 4, "Unseen Room", []string{"Unseen Band", "Seen Band"}, []string{"Unseen Tag", "Seen Tag"}, []string{"16980", "38060"}},
-		{"admin", admin.ID, 4, "Unseen Room", []string{"Unseen Band", "Seen Band"}, []string{"Unseen Tag", "Seen Tag"}, []string{"16980", "38060"}},
+		{"stranger", stranger.ID, 1, "Seen Room", []string{"Seen Band"}, []string{"Seen Tag"}, []string{"38060"}, 0},
+		{"submitter", submitter.ID, 4, "Unseen Room", []string{"Unseen Band", "Seen Band"}, []string{"Unseen Tag", "Seen Tag"}, []string{"16980", "38060"}, 3},
+		{"admin", admin.ID, 4, "Unseen Room", []string{"Unseen Band", "Seen Band"}, []string{"Unseen Tag", "Seen Tag"}, []string{"16980", "38060"}, 3},
 	} {
-		for _, show := range shows {
-			suite.createBookmark(tc.userID, engagementm.BookmarkEntityShow, show.ID, engagementm.BookmarkActionSave)
+		// The hidden shows are saved before the visible one.
+		for i, show := range shows {
+			suite.createBookmarkAt(tc.userID, engagementm.BookmarkEntityShow, show.ID, engagementm.BookmarkActionSave, savedAt(i))
 		}
 		stats, err := suite.chartsService.GetPersonalChartsStats(tc.userID)
 		suite.Require().NoError(err, tc.name)
 
+		suite.Require().NotNil(stats.FirstActivityAt, tc.name)
+		suite.WithinDuration(savedAt(tc.firstSave), *stats.FirstActivityAt, time.Second, tc.name)
 		suite.Equal(tc.saved, stats.SavedShows, tc.name)
 		suite.Require().NotNil(stats.TopVenue, tc.name)
 		suite.Equal(tc.venue, stats.TopVenue.Name, tc.name)

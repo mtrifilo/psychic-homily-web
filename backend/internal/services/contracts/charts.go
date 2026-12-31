@@ -383,7 +383,8 @@ type PersonalTopArtist struct {
 // over the requesting user's own engagement rows. Zeros are a valid shape (a
 // new user sees zeros and the frontend renders a "start marking shows" nudge);
 // TopVenue is nil until the user has a saved show with a venue, and
-// FirstActivityAt is nil until they have any bookmark row at all.
+// FirstActivityAt is nil until they have a follow or other bookmark, or a saved
+// show they may see.
 //
 // TopScenes / TopTags / TopArtists are empty slices (never nil) when the user
 // has no qualifying activity. Follow counts cover every Library follow entity
