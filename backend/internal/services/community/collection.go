@@ -1216,18 +1216,13 @@ func (s *CollectionService) DeleteCollection(slug string, userID uint, isAdmin b
 const collectionShowNotFound = "Show not found"
 
 // entityHiddenFrom reports whether an entity is a show that does not exist or
-// that viewer may not see. Every other entity type answers false. Answers to one
-// caller about a show they named take the REAL viewer, unlike scopeToVisibleShows,
-// which decides the contents of a shared listing.
+// that viewer may not see. Every other entity type answers false.
 func (s *CollectionService) entityHiddenFrom(viewer contracts.ShowViewer, entityType string, entityID uint) (bool, error) {
 	if entityType != communitym.CollectionEntityShow {
 		return false, nil
 	}
-	visible, err := shared.VisibleShowIDs(s.db, []uint{entityID}, viewer)
-	if err != nil {
-		return false, err
-	}
-	return !visible[entityID], nil
+	visible, err := shared.ShowExistsAndVisible(s.db, entityID, viewer)
+	return !visible, err
 }
 
 // AddItem adds an entity to a collection.

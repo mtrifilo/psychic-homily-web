@@ -2285,10 +2285,9 @@ const (
 // composite-PK join-table conventions — aggregate queries, no counters).
 // Everything drawn from saved shows reads personalSavedShows, the rows of the
 // saved-shows page, so the count matches that page's total. A cancelled show
-// counts in both. First activity is the
-// MIN(created_at) across ALL the user's bookmark rows (any entity type or
-// action) — the day they first
-// engaged, not just their first show save.
+// counts in both. First activity is the MIN(created_at) across ALL the user's
+// bookmark rows (any entity type or action) — the day they first engaged, not
+// just their first show save.
 //
 // The top venue attributes each saved show to its primary venue — the
 // lowest-venue_id pick shared with the show page and most-anticipated
@@ -2328,10 +2327,11 @@ func (s *ChartsService) GetPersonalChartsStats(userID uint) (*contracts.Personal
 	if err != nil {
 		return nil, err
 	}
-	// The stats subquery is one pass over the user's bookmark rows (FILTER
-	// clauses share the single user_id predicate, so the counts can't
-	// desynchronize on a future filter edit); the LEFT JOIN LATERAL folds in
-	// the top venue, NULL columns when the user has no venue-linked saves.
+	// The saved count and the top venue read the same `saved` rows. The stats
+	// subquery is one pass over the user's bookmark rows (FILTER clauses share
+	// the single user_id predicate, so the follow counts can't desynchronize on
+	// a future filter edit); the LEFT JOIN LATERAL folds in the top venue, NULL
+	// columns when the user has no venue-linked saves.
 	var row personalRow
 	err = s.db.Raw(`
 		WITH saved AS (?)

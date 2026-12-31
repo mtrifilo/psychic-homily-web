@@ -37,7 +37,8 @@ import (
 //     one, through handlers/shared.ShowRowVisible.
 //   - ShowVisibleTo is that same predicate with a LOOKUP in front, for a caller
 //     holding only an id. It is not a second spelling of the rule.
-//   - VisibleShowIDs asks VisibleShowPredicateSQL about many ids at once.
+//   - VisibleShowIDs asks VisibleShowPredicateSQL about many ids at once, and
+//     ShowExistsAndVisible about one.
 //   - VisibleShowPredicateSQL is the same rule over a shows-table alias, for a
 //     query already reading shows.
 //   - VisibleShowExistsSQL wraps that in a correlated EXISTS, for a query
@@ -72,7 +73,8 @@ import (
 //
 // EVERY spelling fails closed on the SHOW. A missing show row, a nil db, a zero
 // id and a failed lookup all resolve to "not visible" for a non-admin, except
-// that VisibleShowIDs returns a failed lookup for its caller to refuse on.
+// that VisibleShowIDs and ShowExistsAndVisible return a failed lookup for their
+// caller to refuse on.
 // CollectionItemNotHiddenSQL passes a missing ITEM, as its comment says, and so
 // is never the only gate on a row. Withholding a
 // publishable show's field notes is recoverable; publishing an unpublished
@@ -220,6 +222,14 @@ func VisibleShowIDs(db *gorm.DB, showIDs []uint, viewer contracts.ShowViewer) (m
 		visible[id] = true
 	}
 	return visible, nil
+}
+
+// ShowExistsAndVisible is VisibleShowIDs for one show. Unlike ShowVisibleTo, it
+// answers false to an admin about a show that does not exist, and it returns a
+// failed lookup, so it is the form for a write.
+func ShowExistsAndVisible(db *gorm.DB, showID uint, viewer contracts.ShowViewer) (bool, error) {
+	visible, err := VisibleShowIDs(db, []uint{showID}, viewer)
+	return visible[showID], err
 }
 
 // ShowViewerByUserID returns the account userID as a viewer of shows, for a

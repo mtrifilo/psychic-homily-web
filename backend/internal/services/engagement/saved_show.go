@@ -64,11 +64,11 @@ func (s *SavedShowService) saveShow(userID, showID uint) error {
 	if err != nil {
 		return err
 	}
-	visible, err := shared.VisibleShowIDs(s.db, []uint{showID}, viewer)
+	visible, err := shared.ShowExistsAndVisible(s.db, showID, viewer)
 	if err != nil {
 		return fmt.Errorf("failed to verify show: %w", err)
 	}
-	if !visible[showID] {
+	if !visible {
 		return apperrors.ErrShowNotFound(showID)
 	}
 
@@ -97,8 +97,7 @@ func (s *SavedShowService) UnsaveShow(userID, showID uint) error {
 }
 
 // savedShowRef pairs a saved show's ID with when the user saved it. The slice
-// order is the response order, so each list path (saved-at vs event-date) picks
-// its ordering once, up front, and hydration stays order-agnostic.
+// order is the response order, so hydration stays order-agnostic.
 type savedShowRef struct {
 	ShowID  uint
 	SavedAt time.Time
@@ -372,15 +371,8 @@ func (s *SavedShowService) buildShowResponse(show *catalogm.Show, artistsByShow 
 // IsShowSaved checks if a show is saved by a user. A show the user may not see
 // answers false, as one that does not exist does.
 func (s *SavedShowService) IsShowSaved(userID, showID uint) (bool, error) {
-	if s.db == nil {
-		return false, fmt.Errorf("database not initialized")
-	}
-
 	saved, err := s.GetSavedShowIDs(userID, []uint{showID})
-	if err != nil {
-		return false, err
-	}
-	return saved[showID], nil
+	return saved[showID], err
 }
 
 // GetSavedShowIDs returns which of showIDs a user has saved and may see, as a

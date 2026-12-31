@@ -189,11 +189,7 @@ func (suite *SavedShowServiceIntegrationTestSuite) TestGetSaveCount_HiddenShowsR
 	approved := suite.createApprovedShow("Public Show", owner.ID)
 	suite.Require().NoError(suite.savedShowService.SaveShow(user.ID, approved.ID))
 
-	for _, status := range []catalogm.ShowStatus{
-		catalogm.ShowStatusPending,
-		catalogm.ShowStatusRejected,
-		catalogm.ShowStatusPrivate,
-	} {
+	for _, status := range hiddenShowStatuses {
 		hidden := suite.createApprovedShow("Hidden "+string(status), owner.ID)
 		// The show IS saved — only its visibility hides the count.
 		suite.Require().NoError(suite.savedShowService.SaveShow(user.ID, hidden.ID))

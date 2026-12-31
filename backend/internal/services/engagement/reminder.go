@@ -161,13 +161,13 @@ func (s *ReminderService) runReminderCycle() {
 	for _, row := range rows {
 		// Asked again for each email: a cycle sends one email at a time, and a
 		// show can be hidden after the query kept it. Its reminder stays due.
-		public, err := shared.VisibleShowIDs(s.db, []uint{row.ShowID}, contracts.ShowViewer{})
+		public, err := shared.ShowExistsAndVisible(s.db, row.ShowID, contracts.ShowViewer{})
 		if err != nil {
 			s.logger.Error("failed to check reminder show", "show_id", row.ShowID, "error", err)
 			errorCount++
 			continue
 		}
-		if !public[row.ShowID] {
+		if !public {
 			continue
 		}
 

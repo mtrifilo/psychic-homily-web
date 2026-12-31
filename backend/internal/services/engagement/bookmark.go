@@ -11,7 +11,9 @@ import (
 	engagementm "psychic-homily-backend/internal/models/engagement"
 )
 
-// BookmarkService handles generic bookmark operations for all entity types
+// BookmarkService handles generic bookmark operations for all entity types. It
+// knows nothing about who may see an entity: a person's saved shows are read
+// through shared.VisibleSavedShows.
 type BookmarkService struct {
 	db *gorm.DB
 }
