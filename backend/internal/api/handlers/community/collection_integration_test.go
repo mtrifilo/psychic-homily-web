@@ -633,7 +633,8 @@ func (s *CollectionHandlerIntegrationSuite) TestUpdateCollection_AdminCanUpdate(
 // The action a visibility change is logged under depends on who made it, and the
 // admin audit log lists it either way.
 func (s *CollectionHandlerIntegrationSuite) TestUpdateCollection_AuditAction() {
-	owner := testhelpers.CreateTestUser(s.deps.DB)
+	// A tier whose collection limit covers every case.
+	owner := testhelpers.CreateUserWithTier(s.deps.DB, "trusted_contributor")
 	admin := testhelpers.CreateAdminUser(s.deps.DB)
 	hidden, shown, title := false, true, "Renamed By Admin"
 
@@ -646,6 +647,7 @@ func (s *CollectionHandlerIntegrationSuite) TestUpdateCollection_AuditAction() {
 	}{
 		{"owner hides", owner, &hidden, nil, "update_collection"},
 		{"admin hides", admin, &hidden, nil, "moderate_collection_visibility"},
+		{"admin hides and renames", admin, &hidden, &title, "moderate_collection_visibility"},
 		{"admin renames", admin, &shown, &title, "update_collection"},
 	}
 	for _, tc := range cases {
@@ -657,23 +659,21 @@ func (s *CollectionHandlerIntegrationSuite) TestUpdateCollection_AuditAction() {
 			_, err := s.handler.UpdateCollectionHandler(testhelpers.CtxWithUser(tc.actor), req)
 			s.Require().NoError(err)
 
+			testhelpers.WaitForAuditWrites()
+			logs, _, err := s.deps.AuditLogService.GetAuditLogs(50, 0,
+				contracts.AuditLogFilters{EntityType: "collection", ActorID: &tc.actor.ID})
+			s.Require().NoError(err)
 			var logged []*contracts.AuditLogResponse
-			s.Require().Eventually(func() bool {
-				logs, _, err := s.deps.AuditLogService.GetAuditLogs(50, 0,
-					contracts.AuditLogFilters{EntityType: "collection", ActorID: &tc.actor.ID})
-				if err != nil {
-					return false
+			for _, entry := range logs {
+				if entry.EntityID == coll.ID {
+					logged = append(logged, entry)
 				}
-				logged = nil
-				for _, entry := range logs {
-					if entry.EntityID == coll.ID {
-						logged = append(logged, entry)
-					}
-				}
-				return len(logged) > 0
-			}, 5*time.Second, 20*time.Millisecond, "the audit row is written in the background")
+			}
 			s.Require().Len(logged, 1)
 			s.Equal(tc.want, logged[0].Action)
+			if tc.want == "moderate_collection_visibility" {
+				s.Equal(false, logged[0].Metadata["is_public"], "the row says which way it went")
+			}
 		})
 	}
 }

@@ -2855,6 +2855,7 @@ func profileViewersOf(actorID uint) map[string]contracts.ShowViewer {
 		"anonymous":      {},
 		"actor":          {UserID: actorID},
 		"actor as admin": {UserID: actorID, IsAdmin: true},
+		"another user":   {UserID: actorID + 1_000_000},
 		"another admin":  {UserID: actorID + 1_000_000, IsAdmin: true},
 	}
 }
@@ -2873,8 +2874,9 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_Wi
 	suite.assertProfileShowsOnlyTheApproval(moderator)
 }
 
-// Every reported entity is public here, so no entity gate withholds a row. The
-// decisions are written out rather than read from the list under test.
+// Decisions on reports and on the reported content. Every reported entity is
+// public here, so no entity gate withholds a row. The decisions are written out
+// rather than read from the list under test.
 func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_LeaveOutReportDecisions() {
 	moderator := suite.createTestUser("reportmod")
 	submitter := suite.createTestUser("reportsubmitter")
@@ -2882,7 +2884,10 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_Le
 	collection := suite.createCollectionForHistory(submitter.ID, "Reported Picks", "reported-picks", true)
 
 	suite.auditLog.LogAction(moderator.ID, "approve_show", "show", show.ID, nil)
-	decisions := []loggedDecision{
+	decisions := []struct {
+		action, entityType string
+		entityID           uint
+	}{
 		{"dismiss_report", "show_report", 1},
 		{"resolve_report", "show_report", 2},
 		{"resolve_report_with_flag", "show_report", 3},
@@ -2892,35 +2897,10 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_Le
 		{"resolve_entity_report", "show", show.ID},
 		{"dismiss_entity_report", "collection", collection.ID},
 		{"resolve_entity_report", "artist", 6},
-	}
-	suite.assertDecisionsAreLoggedOnly(moderator, decisions)
-}
-
-// The collection is public here, so its own gate passes every row.
-func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_LeaveOutReportedContentDecisions() {
-	moderator := suite.createTestUser("contentmod")
-	creator := suite.createTestUser("contentcreator")
-	show := suite.createShow(creator.ID, "Commented Public Show")
-	collection := suite.createCollectionForHistory(creator.ID, "Restored Picks", "restored-picks", true)
-
-	suite.auditLog.LogAction(moderator.ID, "approve_show", "show", show.ID, nil)
-	suite.assertDecisionsAreLoggedOnly(moderator, []loggedDecision{
-		{"hide_comment", "comment", 1},
-		{"restore_comment", "comment", 1},
+		{"hide_comment", "comment", 7},
+		{"restore_comment", "comment", 7},
 		{"moderate_collection_visibility", "collection", collection.ID},
-	})
-}
-
-type loggedDecision struct {
-	action, entityType string
-	entityID           uint
-}
-
-// assertDecisionsAreLoggedOnly writes the decisions beside the moderator's one
-// approve_show row and checks that the admin audit log alone lists them.
-func (suite *ContributorProfileServiceIntegrationTestSuite) assertDecisionsAreLoggedOnly(
-	moderator *authm.User, decisions []loggedDecision,
-) {
+	}
 	wantLogged := map[string]int{"approve_show": 1}
 	for _, d := range decisions {
 		suite.auditLog.LogAction(moderator.ID, d.action, d.entityType, d.entityID, nil)

@@ -362,14 +362,16 @@ func (h *CollectionHandler) UpdateCollectionHandler(ctx context.Context, req *Up
 	//
 	// A visibility change by somebody other than the creator is a moderation
 	// decision, which profiles leave out, so it has an action of its own. One row
-	// per request: other fields changed with it are covered by that row.
+	// per request, also when other fields changed with it.
 	action := "update_collection"
+	var metadata map[string]interface{}
 	if updated.VisibilityModerated {
 		action = "moderate_collection_visibility"
+		metadata = map[string]interface{}{"is_public": req.Body.IsPublic}
 	}
 	if h.auditLogService != nil {
 		servicesshared.SubmitAuditWrite("audit_log", func() {
-			h.auditLogService.LogAction(user.ID, action, "collection", updated.ID, nil)
+			h.auditLogService.LogAction(user.ID, action, "collection", updated.ID, metadata)
 		})
 	}
 

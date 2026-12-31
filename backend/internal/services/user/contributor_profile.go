@@ -860,7 +860,7 @@ var contributionMetadataKeys = map[string][]string{
 	"add_collection_item":       nil,
 	"update_collection_item":    nil,
 	"remove_collection_item":    nil,
-	// Its rows are not served at all, by contributionAdminHistoryOnlyActions.
+
 	"moderate_collection_visibility": nil,
 
 	// ---------------------------------------------------------------------
@@ -955,8 +955,7 @@ var contributionMetadataKeys = map[string][]string{
 	// handlers/engagement. The comment actions record the commented-on entity's
 	// id and the comment's own id; the entity id is the one the row's gate
 	// already decided, and the comment id names a comment whose own route
-	// decides who may read it. Rows of hide_comment and restore_comment are not
-	// served at all, by contributionAdminHistoryOnlyActions.
+	// decides who may read it.
 	"create_comment":          nil,
 	"edit_comment":            nil,
 	"delete_comment":          nil,
@@ -1075,7 +1074,8 @@ var contributionAdminHistoryOnlyActions = []string{
 	// Decisions on reported content: an admin hiding or restoring a comment, or
 	// changing the visibility of a collection somebody else created. A comment's
 	// row names the comment, which has no gate here, and the collection's gate
-	// reads its visibility NOW.
+	// reads its visibility NOW. approve_comment and reject_comment decide a
+	// PENDING comment, not a reported one, and are not in this group.
 	"hide_comment",
 	"restore_comment",
 	"moderate_collection_visibility",

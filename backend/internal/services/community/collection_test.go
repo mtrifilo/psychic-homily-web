@@ -948,37 +948,32 @@ func (suite *CollectionServiceIntegrationTestSuite) TestUpdateCollection_Reports
 	creator := suite.createTestUser("VisibilityOwner")
 	admin := suite.createTestUser("VisibilityAdmin")
 	shown, hidden, title := true, false, "Renamed"
+	public, private := suite.createPublicCollection, suite.createBasicCollection
 
 	cases := []struct {
 		name    string
+		create  func(*authm.User, string) *contracts.CollectionDetailResponse
 		userID  uint
 		isAdmin bool
 		req     contracts.UpdateCollectionRequest
 		want    bool
 	}{
-		{"admin hides", admin.ID, true, contracts.UpdateCollectionRequest{IsPublic: &hidden}, true},
-		{"admin hides and renames", admin.ID, true, contracts.UpdateCollectionRequest{IsPublic: &hidden, Title: &title}, true},
-		{"admin renames, same visibility sent", admin.ID, true, contracts.UpdateCollectionRequest{IsPublic: &shown, Title: &title}, false},
-		{"admin renames", admin.ID, true, contracts.UpdateCollectionRequest{Title: &title}, false},
-		{"creator hides", creator.ID, false, contracts.UpdateCollectionRequest{IsPublic: &hidden}, false},
-		{"creator who is an admin hides", creator.ID, true, contracts.UpdateCollectionRequest{IsPublic: &hidden}, false},
+		{"admin hides", public, admin.ID, true, contracts.UpdateCollectionRequest{IsPublic: &hidden}, true},
+		{"admin hides and renames", public, admin.ID, true, contracts.UpdateCollectionRequest{IsPublic: &hidden, Title: &title}, true},
+		{"admin renames, same visibility sent", public, admin.ID, true, contracts.UpdateCollectionRequest{IsPublic: &shown, Title: &title}, false},
+		{"admin renames", public, admin.ID, true, contracts.UpdateCollectionRequest{Title: &title}, false},
+		{"admin publishes", private, admin.ID, true, contracts.UpdateCollectionRequest{IsPublic: &shown}, true},
+		{"creator hides", public, creator.ID, false, contracts.UpdateCollectionRequest{IsPublic: &hidden}, false},
+		{"creator who is an admin hides", public, creator.ID, true, contracts.UpdateCollectionRequest{IsPublic: &hidden}, false},
 	}
 	for _, tc := range cases {
 		suite.Run(tc.name, func() {
-			c := suite.createPublicCollection(creator, "Visibility "+tc.name)
+			c := tc.create(creator, "Visibility "+tc.name)
 			_, updated, err := suite.collectionService.UpdateCollection(c.Slug, tc.userID, tc.isAdmin, &tc.req)
 			suite.Require().NoError(err)
 			suite.Equal(contracts.UpdatedCollection{ID: c.ID, VisibilityModerated: tc.want}, updated)
 		})
 	}
-
-	// An admin publishing a private collection is a change too.
-	private := suite.createPublicCollection(creator, "Visibility Restored")
-	_, _, err := suite.collectionService.UpdateCollection(private.Slug, admin.ID, true, &contracts.UpdateCollectionRequest{IsPublic: &hidden})
-	suite.Require().NoError(err)
-	_, updated, err := suite.collectionService.UpdateCollection(private.Slug, admin.ID, true, &contracts.UpdateCollectionRequest{IsPublic: &shown})
-	suite.Require().NoError(err)
-	suite.True(updated.VisibilityModerated)
 }
 
 func (suite *CollectionServiceIntegrationTestSuite) TestUpdateCollection_NoChanges() {

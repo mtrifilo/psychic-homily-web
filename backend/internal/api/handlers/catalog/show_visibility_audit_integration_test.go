@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sync"
 	"time"
 
 	"gorm.io/gorm/clause"
@@ -12,7 +11,6 @@ import (
 	"psychic-homily-backend/internal/api/handlers/shared/testhelpers"
 	adminm "psychic-homily-backend/internal/models/admin"
 	catalogm "psychic-homily-backend/internal/models/catalog"
-	servicesshared "psychic-homily-backend/internal/services/shared"
 )
 
 type showVisibilityAction struct {
@@ -39,19 +37,10 @@ func (s *ShowHandlerIntegrationSuite) showVisibilityActions() []showVisibilityAc
 }
 
 // writtenAuditRows returns every audit row once all writes queued so far are
-// done. The queue is first in, first out, so occupying every worker at the same
-// moment proves no earlier write is still waiting or running.
+// done.
 func (s *ShowHandlerIntegrationSuite) writtenAuditRows() []adminm.AuditLog {
 	s.T().Helper()
-	var barrier sync.WaitGroup
-	barrier.Add(servicesshared.AuditWriteWorkers)
-	for range servicesshared.AuditWriteWorkers {
-		servicesshared.SubmitAuditWrite("test_barrier", func() {
-			barrier.Done()
-			barrier.Wait()
-		})
-	}
-	barrier.Wait()
+	testhelpers.WaitForAuditWrites()
 
 	var rows []adminm.AuditLog
 	s.Require().NoError(s.deps.DB.Find(&rows).Error)
