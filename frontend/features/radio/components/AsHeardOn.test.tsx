@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { buttonsNamed } from '@/test/buttonsNamed'
 import { renderWithProviders } from '@/test/utils'
 import type { RadioAsHeardOnResponse } from '../types'
 
@@ -205,7 +206,13 @@ describe('AsHeardOn', () => {
       screen.getAllByText(/^Program \d+$/).map(name => name.textContent)
     const renderList = () =>
       renderWithProviders(<AsHeardOn entityType="artist" entitySlug="gatecreeper" />)
-    const control = (name: string) => screen.findByRole('button', { name })
+    /** Read off the elements, not by role: see buttonsNamed. */
+    const control = (name: string) =>
+      waitFor(() => {
+        const found = buttonsNamed(document, name)
+        expect(found).toHaveLength(1)
+        return found[0]
+      })
     const programLink = (n: number) => screen.getByText(`Program ${n}`).closest('a')
 
     it('shows ten rows and the server total, and no control when that is all', async () => {
@@ -220,7 +227,7 @@ describe('AsHeardOn', () => {
       const user = userEvent.setup()
       serve({ '10:0': radioShows(1, 10, 34), '100:0': radioShows(1, 34, 34) })
       renderList()
-      const showAll = await control('Show all 34 radio shows →')
+      const showAll = await screen.findByRole('button', { name: 'Show all 34 radio shows →' })
       expect(screen.getByRole('heading', { name: 'As heard on 34' })).toBeInTheDocument()
       expect(shownNames()).toHaveLength(10)
       expect(mockApiRequest).toHaveBeenCalledTimes(1)
@@ -246,7 +253,7 @@ describe('AsHeardOn', () => {
       await user.click(await control('Show next 43 →'))
       await screen.findByText('Program 142')
       expect(shownNames()).toHaveLength(142)
-      expect(screen.queryByRole('button', { name: /Show next/ })).toBeNull()
+      expect(screen.queryByText(/Show next/)).toBeNull()
       expect(programLink(101)).toHaveFocus()
     })
 
@@ -259,7 +266,7 @@ describe('AsHeardOn', () => {
       })
       renderList()
       await user.click(await control('Show all 34 radio shows →'))
-      const loading = await control('Loading radio shows')
+      const loading = await screen.findByRole('button', { name: 'Loading radio shows' })
       expect(loading).toHaveFocus()
       expect(loading.querySelector('.animate-spin')).not.toBeNull()
       expect(screen.queryByText(/Show all/)).toBeNull()
@@ -318,9 +325,9 @@ describe('AsHeardOn', () => {
       renderList()
       await user.click(await control('Show all 143 radio shows →'))
       await user.click(await control('Show next 43 →'))
-      await waitFor(() =>
-        expect(screen.getByRole('status')).toHaveTextContent("Couldn't load more radio shows. Try again.")
-      )
+      expect(
+        await screen.findByText("Couldn't load more radio shows. Try again.")
+      ).toHaveAttribute('role', 'status')
       expect(shownNames()).toHaveLength(100)
       expect(await control('Show next 43 →')).toHaveFocus()
     })
