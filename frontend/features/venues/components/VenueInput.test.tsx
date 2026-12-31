@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, fireEvent, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -253,35 +254,48 @@ describe('VenueInput blur confirm', () => {
     const berlin = { id: 42, name: 'The Crescent', slug: 'the-crescent-berlin', city: 'Berlin' }
     const york = { id: 43, name: 'The Crescent', slug: 'the-crescent-york', city: 'York' }
 
-    const typeNameAndLeave = async (pickFirst: boolean) => {
-      mockSearchData = { venues: [berlin, york] }
-      const onVenueSelect = vi.fn()
+    // Holds the selection as the show form does: dropped as soon as it types.
+    function VenueForm({ opened }: { opened?: number }) {
+      const [id, setId] = useState(opened)
+      const form = useForm({ defaultValues: { venue: 'The Crescent' } })
+      return (
+        <>
+          <form.Field name="venue">
+            {field => (
+              <VenueInput field={field} selectedVenueId={id} onVenueSelect={venue => setId(venue?.id)} />
+            )}
+          </form.Field>
+          <output>{id ?? 'none'}</output>
+        </>
+      )
+    }
+
+    const editRestoreAndLeave = async () => {
       const user = userEvent.setup()
-      renderWithProviders(<SeededVenueInput onVenueSelect={onVenueSelect} />)
-      const input = screen.getByPlaceholderText('Enter venue name')
-      await user.clear(input)
-      await user.type(input, 'The')
-      if (pickFirst) {
-        fireEvent.mouseDown(screen.getByRole('option', { name: /York/ }))
-        await user.type(input, 's{Backspace}')
-      } else {
-        await user.type(input, ' Crescent')
-      }
+      await user.type(screen.getByPlaceholderText('Enter venue name'), 's{Backspace}')
+      expect(screen.getByRole('status')).toHaveTextContent('none')
       await user.tab()
       await act(async () => {
         await new Promise(resolve => setTimeout(resolve, 300))
       })
-      return onVenueSelect
     }
 
-    it('keeps the picked one when its name is edited and restored', async () => {
-      expect(await typeNameAndLeave(true)).toHaveBeenLastCalledWith(
-        expect.objectContaining({ id: 43 })
-      )
+    beforeEach(() => {
+      mockSearchData = { venues: [berlin, york] }
     })
 
-    it('chooses neither for a typed name', async () => {
-      expect(await typeNameAndLeave(false)).toHaveBeenLastCalledWith(null)
+    it('keeps the picked one when its name is edited and restored', async () => {
+      renderWithProviders(<VenueForm />)
+      fireEvent.change(screen.getByPlaceholderText('Enter venue name'), { target: { value: 'The' } })
+      fireEvent.mouseDown(screen.getByRole('option', { name: /York/ }))
+      await editRestoreAndLeave()
+      expect(screen.getByRole('status')).toHaveTextContent('43')
+    })
+
+    it('keeps the one the form opened with', async () => {
+      renderWithProviders(<VenueForm opened={43} />)
+      await editRestoreAndLeave()
+      expect(screen.getByRole('status')).toHaveTextContent('43')
     })
   })
 

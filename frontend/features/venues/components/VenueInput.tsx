@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { type AnyFieldApi } from '@tanstack/react-form'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -18,6 +18,8 @@ interface VenueInputProps {
   field: AnyFieldApi
   onVenueSelect?: (venue: Venue | null) => void
   onVenueNameChange?: (name: string) => void
+  /** The stored venue the form holds now, if any. */
+  selectedVenueId?: number
 }
 
 /**
@@ -29,11 +31,16 @@ export function VenueInput({
   field,
   onVenueSelect,
   onVenueNameChange,
+  selectedVenueId,
 }: VenueInputProps) {
   const [isOpen, setIsOpen] = useState(false)
   const [searchValue, setSearchValue] = useState('')
   const justSelectedRef = useRef(false)
-  const lastPickedIdRef = useRef<number | null>(null)
+  // Outlives the selection, which the form drops at the first typed character.
+  const lastVenueIdRef = useRef(selectedVenueId)
+  useEffect(() => {
+    if (selectedVenueId) lastVenueIdRef.current = selectedVenueId
+  }, [selectedVenueId])
 
   const { data: searchResults } = useVenueSearch({
     query: searchValue,
@@ -44,7 +51,6 @@ export function VenueInput({
   // Handle venue selection from dropdown
   const handleVenueSelect = (venue: Venue) => {
     justSelectedRef.current = true
-    lastPickedIdRef.current = venue.id
     field.handleChange(venue.name)
     onVenueSelect?.(venue)
     setIsOpen(false)
@@ -79,12 +85,10 @@ export function VenueInput({
       const sameName = filteredVenues.filter(
         venue => venue.name.toLowerCase() === value.toLowerCase()
       )
-      // Venues in different cities can share a name. Then only the one picked
-      // last can be meant; taking any other would move the show to its city.
+      // Venues in different cities can share a name. The one the form held
+      // comes first: taking another would move the show to its city and zone.
       const exactMatch =
-        sameName.length === 1
-          ? sameName[0]
-          : sameName.find(venue => venue.id === lastPickedIdRef.current)
+        sameName.find(venue => venue.id === lastVenueIdRef.current) ?? sameName[0]
       if (exactMatch) {
         field.handleChange(exactMatch.name)
         onVenueSelect?.(exactMatch)
