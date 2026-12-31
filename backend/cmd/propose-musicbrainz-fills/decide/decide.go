@@ -1,24 +1,57 @@
-package main
+// Package decide compares our artists with MusicBrainz's: which of our empty
+// links and places could be filled from there, and what contradicts it.
+package decide
 
 import (
 	"cmp"
 	"fmt"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-fills/fills"
 	"psychic-homily-backend/internal/services/mbdump"
 	"psychic-homily-backend/internal/services/mbtool"
 	"psychic-homily-backend/internal/services/pipeline"
-	"psychic-homily-backend/internal/utils"
 )
 
-// decideAll gives one entry for each artist whose id names one MusicBrainz
+// Artist is one artist of ours. MBID is empty for one without a MusicBrainz id,
+// which is read only for the links it holds.
+type Artist struct {
+	ID         uint
+	Name, Slug string
+	NextShow   *time.Time
+	MBID       string
+	Home       mbtool.Place
+	Links      []mbtool.LinkColumn
+}
+
+// Contradictions says what of our links and place MusicBrainz has otherwise. With
+// any, our MusicBrainz id may be wrong, and then every value from there may be.
+func Contradictions(home mbtool.Place, links []mbtool.LinkColumn, their *mbdump.Artist) []fills.Contradiction {
+	var e fills.Entry
+	compare(&e, home, links, their, linksByField(their))
+	return e.Contradictions
+}
+
+// compare notes in e what of ours MusicBrainz has too, has otherwise, or has in a
+// form that cannot be compared.
+func compare(e *fills.Entry, home mbtool.Place, links []mbtool.LinkColumn, their *mbdump.Artist, byField map[string][]theirLink) {
+	compareLinks(e, links, their.URLs, byField)
+	switch compareCountry(home, their.Places) {
+	case countryNotRead:
+		e.NotCompared = append(e.NotCompared, fills.CountryContradiction)
+	case countryDiffers:
+		e.Contradictions = append(e.Contradictions, fills.Contradiction{Kind: fills.CountryContradiction,
+			Text: fmt.Sprintf("our place is %s, MusicBrainz has %s", home, mbtool.DescribePlaces(their.Places))})
+	}
+}
+
+// All gives one entry for each artist whose id names one MusicBrainz
 // artist and stands on no other artist of ours, in the order given, and says why
 // each other artist with an id is left out.
-func decideAll(ours []*ourArtist, theirs *mbdump.Artists) ([]fills.Entry, []fills.LeftOut) {
+func All(ours []*Artist, theirs *mbdump.Artists) ([]fills.Entry, []fills.LeftOut) {
 	// An old id and the id that replaced it are one MusicBrainz artist.
 	current := func(id string) string {
 		if now, merged := theirs.MergedInto[id]; merged {
@@ -26,7 +59,7 @@ func decideAll(ours []*ourArtist, theirs *mbdump.Artists) ([]fills.Entry, []fill
 		}
 		return id
 	}
-	holders := map[string][]*ourArtist{}
+	holders := map[string][]*Artist{}
 	for _, a := range ours {
 		if a.MBID != "" {
 			holders[current(a.MBID)] = append(holders[current(a.MBID)], a)
@@ -49,7 +82,7 @@ func decideAll(ours []*ourArtist, theirs *mbdump.Artists) ([]fills.Entry, []fill
 		case their == nil:
 			out.Reason = fills.UnknownID
 		default:
-			entries = append(entries, decide(a, their))
+			entries = append(entries, entryOf(a, their))
 			continue
 		}
 		leftOut = append(leftOut, out)
@@ -58,7 +91,7 @@ func decideAll(ours []*ourArtist, theirs *mbdump.Artists) ([]fills.Entry, []fill
 	return entries, leftOut
 }
 
-func describeArtists(artists []*ourArtist, but uint) string {
+func describeArtists(artists []*Artist, but uint) string {
 	var out []string
 	for _, a := range artists {
 		if a.ID != but {
@@ -68,19 +101,12 @@ func describeArtists(artists []*ourArtist, but uint) string {
 	return strings.Join(out, "; ")
 }
 
-func decide(a *ourArtist, their *mbdump.Artist) fills.Entry {
+func entryOf(a *Artist, their *mbdump.Artist) fills.Entry {
 	e := fills.Entry{ArtistID: a.ID, Name: a.Name, Slug: a.Slug, NextShow: a.NextShow, OurPlace: a.Home.String(), Links: []fills.Link{}}
 	e.MusicBrainz = fills.MusicBrainz{ID: their.MBID, Name: their.Name, NameDiffers: nameDiffers(a.Name, their.Name),
 		Disambiguation: their.Disambiguation, Place: mbtool.DescribePlaces(their.Places)}
 	byField := linksByField(their)
-	compareLinks(&e, a.Links, their.URLs, byField)
-	switch compareCountry(a.Home, their.Places) {
-	case countryNotRead:
-		e.NotCompared = append(e.NotCompared, fills.CountryContradiction)
-	case countryDiffers:
-		e.Contradictions = append(e.Contradictions, fills.Contradiction{Kind: fills.CountryContradiction,
-			Text: fmt.Sprintf("our place is %s, MusicBrainz has %s", a.Home, e.MusicBrainz.Place)})
-	}
+	compare(&e, a.Home, a.Links, their, byField)
 
 	for _, column := range a.Links {
 		if column.Value != "" {
@@ -109,33 +135,6 @@ func nameDiffers(ours, theirs string) bool {
 	return a != b
 }
 
-// pageAccount reads a link of ours or of theirs for whose page it is on, which
-// for Bandcamp an album says as well. ok is false for a page of a platform that
-// belongs to no account, such as a short link.
-func pageAccount(link string) (a mbtool.Account, ok bool) {
-	u, err := url.Parse(strings.TrimSpace(link))
-	if err != nil {
-		return a, false
-	}
-	host := strings.ToLower(u.Hostname())
-	if utils.IsBandcampArtistHost(host) {
-		link = "https://" + host
-	}
-	if a, ok = mbtool.AccountOf(link); !ok || a.Platform == "" {
-		return a, ok
-	}
-	if !slices.ContainsFunc(platformFields, func(field string) bool { return profileHosts[field].MatchString(host) }) {
-		return a, false
-	}
-	switch a.Platform {
-	case "Bandcamp":
-		return a, !bandcampOwn[a.ID]
-	case "Instagram", "Facebook", "Twitter", "SoundCloud":
-		return a, !platformPages[a.ID]
-	}
-	return a, true
-}
-
 // facebookPageID matches the Facebook names that hold the number of a page. The
 // same page can have a name without it.
 var facebookPageID = regexp.MustCompile(`(^|-)[0-9]{8,}$`)
@@ -153,7 +152,7 @@ func compareLinks(e *fills.Entry, ours []mbtool.LinkColumn, theirs []mbdump.Arti
 		}
 	}
 	current, pageIDs := map[string][]string{}, map[string]bool{}
-	for _, field := range platformFields {
+	for _, field := range fills.PlatformFields {
 		for _, l := range byField[field] {
 			account, ok := mbtool.AccountOf(l.page)
 			if !ok {
@@ -170,13 +169,13 @@ func compareLinks(e *fills.Entry, ours []mbtool.LinkColumn, theirs []mbdump.Arti
 	// as the website.
 	confirmed := map[string]bool{}
 	for _, column := range ours {
-		if account, ok := pageAccount(column.URL); ok && known[account] {
+		if account, ok := fills.PageAccount(column.URL); ok && known[account] {
 			e.Agrees = append(e.Agrees, column.Field)
 			confirmed[account.Platform] = true
 		}
 	}
 	for _, column := range ours {
-		account, ok := pageAccount(column.URL)
+		account, ok := fills.PageAccount(column.URL)
 		switch {
 		case column.Value == "" || ok && (account.Platform == "" || confirmed[account.Platform]):
 		case ok && len(current[account.Platform]) > 0:
@@ -225,7 +224,7 @@ func decideLink(field string, theirs []theirLink) fills.Link {
 	}
 	// A page below the profile that fits, such as one track, is no other profile.
 	unusable = slices.DeleteFunc(unusable, func(l theirLink) bool {
-		account, ok := pageAccount(l.raw)
+		account, ok := fills.PageAccount(l.raw)
 		return ok && accounts[account]
 	})
 	result := func(status fills.Status, why string, found []theirLink) fills.Link {
@@ -267,11 +266,11 @@ func preferred(a, b theirLink) int {
 // withholdInUse takes back each proposed link that another artist of ours has,
 // or that is proposed for another as well: one of the two would be wrong, or the
 // link is one of a group.
-func withholdInUse(entries []fills.Entry, ours []*ourArtist) {
+func withholdInUse(entries []fills.Entry, ours []*Artist) {
 	stored, proposed := map[mbtool.Account][]uint{}, map[mbtool.Account][]uint{}
 	for _, a := range ours {
 		for _, column := range a.Links {
-			if account, ok := pageAccount(column.URL); ok && !slices.Contains(stored[account], a.ID) {
+			if account, ok := fills.PageAccount(column.URL); ok && !slices.Contains(stored[account], a.ID) {
 				stored[account] = append(stored[account], a.ID)
 			}
 		}

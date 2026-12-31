@@ -49,7 +49,7 @@ import {
   SubmissionSuccessDialog,
 } from '@/components/shared'
 import { VenueDeniedDialog } from '@/features/venues/components/VenueDeniedDialog'
-import type { ShowResponse } from '../types'
+import type { ArtistResponse, ShowResponse } from '../types'
 import { canModerateShow, showTimingInput } from '../utils'
 import { useMySubmissions } from '../hooks'
 import { DeleteShowDialog } from './DeleteShowDialog'
@@ -58,6 +58,8 @@ import { PublishShowDialog } from './PublishShowDialog'
 import { ShowForm } from './ShowForm'
 import { UnpublishShowDialog } from './UnpublishShowDialog'
 import { SHOW_LIST_FEATURE_POLICY } from './showListFeaturePolicy'
+import { billView, flatBill } from '../billView'
+import { ActRun, PlainLedBill } from './PlainNames'
 
 const SHOW_SUBMISSIONS_PATH = '/contribute/submissions'
 const SUBMISSIONS_PAGE_SIZE = 50
@@ -68,6 +70,35 @@ interface SubmissionShowCardProps {
   isAdmin?: boolean
   onSubmissionChanged: () => void
   onSubmissionDeleted: () => void
+}
+
+const ACT_LINK_CLASS =
+  'underline decoration-border underline-offset-4 transition-colors hover:text-link hover:decoration-primary/50'
+
+function SubmissionArtist({ artist }: { artist: ArtistResponse }) {
+  if (artist.slug) {
+    return (
+      <Link href={`/artists/${artist.slug}`} className={ACT_LINK_CLASS}>
+        {artist.name}
+      </Link>
+    )
+  }
+  // An act with no page of its own falls back to its Instagram, through the
+  // shared gate rather than a hand-built URL. The column holds a full URL on
+  // every path that writes it today, so appending it to a base is wrong as
+  // well as ungated.
+  const instagramHref = socialLinkHref('instagram', artist.socials?.instagram)
+  if (!instagramHref) return <span>{artist.name}</span>
+  return (
+    <a
+      href={instagramHref}
+      className={ACT_LINK_CLASS}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      {artist.name}
+    </a>
+  )
 }
 
 function SubmissionShowCard({
@@ -86,7 +117,7 @@ function SubmissionShowCard({
   const setSoldOutMutation = useSetShowSoldOut()
   const setCancelledMutation = useSetShowCancelled()
   const venue = show.venues[0]
-  const artists = show.artists
+  const { plainLead, support } = billView(show)
   const canManage = canModerateShow({
     submittedBy: show.submitted_by,
     viewerId: currentUserId,
@@ -190,44 +221,19 @@ function SubmissionShowCard({
               id={headingId}
               className="flex-1 text-lg font-semibold leading-tight tracking-tight"
             >
-              {artists.map((artist, index) => {
-                // An act with no page of its own falls back to its Instagram,
-                // through the shared gate rather than a hand-built URL. The
-                // column holds a full URL on every path that writes it today,
-                // so appending it to a base is wrong as well as ungated.
-                const instagramHref = socialLinkHref(
-                  'instagram',
-                  artist.socials?.instagram
-                )
-                return (
-                  <span key={artist.id}>
-                    {index > 0 && (
-                      <span className="font-normal text-muted-foreground/60">
-                        &nbsp;•&nbsp;
-                      </span>
-                    )}
-                    {artist.slug ? (
-                      <Link
-                        href={`/artists/${artist.slug}`}
-                        className="underline decoration-border underline-offset-4 transition-colors hover:text-link hover:decoration-primary/50"
-                      >
-                        {artist.name}
-                      </Link>
-                    ) : instagramHref ? (
-                      <a
-                        href={instagramHref}
-                        className="underline decoration-border underline-offset-4 transition-colors hover:text-link hover:decoration-primary/50"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        {artist.name}
-                      </a>
-                    ) : (
-                      <span>{artist.name}</span>
-                    )}
-                  </span>
-                )
-              })}
+              {plainLead ? (
+                <PlainLedBill lead={plainLead} support={support} />
+              ) : (
+                <ActRun
+                  acts={flatBill(show)}
+                  separator={
+                    <span className="font-normal text-muted-foreground/60">
+                      &nbsp;•&nbsp;
+                    </span>
+                  }
+                  renderArtist={artist => <SubmissionArtist artist={artist} />}
+                />
+              )}
             </h2>
 
             <div className="flex shrink-0 items-center gap-1">

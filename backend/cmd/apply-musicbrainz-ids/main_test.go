@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"psychic-homily-backend/internal/services/mbtool"
 )
 
 func TestParseOptions(t *testing.T) {
@@ -39,10 +41,12 @@ func TestParseOptions(t *testing.T) {
 	}
 }
 
+type record = mbtool.Record[change]
+
 func TestReadSaved_RefusesWhatThisCommandDidNotSave(t *testing.T) {
 	id := mbid(1)
 	good := func() record {
-		return record{Kind: kindSave, Target: "a database", Plan: "x", Changes: []change{{ArtistID: 1, Name: "Sun", After: &id}}}
+		return record{Kind: mbtool.KindSave, Target: "a database", Plan: "x", Changes: []change{{ArtistID: 1, Name: "Sun", After: &id}}}
 	}
 	write := func(content string) string {
 		path := filepath.Join(t.TempDir(), "record.jsonl")
@@ -55,17 +59,17 @@ func TestReadSaved_RefusesWhatThisCommandDidNotSave(t *testing.T) {
 		return string(raw) + "\n"
 	}
 
-	_, applied, err := readSaved(write(encode(good()) + `{"applied":true}` + "\n"))
+	_, applied, err := mbtool.ReadSaved(write(encode(good())+`{"applied":true}`+"\n"), checkSaved)
 	require.NoError(t, err)
 	assert.True(t, applied)
 	for _, last := range []string{"", `{"appl`} {
-		_, applied, err = readSaved(write(encode(good()) + last))
+		_, applied, err = mbtool.ReadSaved(write(encode(good())+last), checkSaved)
 		require.NoError(t, err, "a last line that is missing or cut short")
 		assert.False(t, applied)
 	}
 
 	for name, change := range map[string]func(*record){
-		"an undo":                func(r *record) { r.Kind = kindUndo },
+		"an undo":                func(r *record) { r.Kind = mbtool.KindUndo },
 		"no database":            func(r *record) { r.Target = "" },
 		"no changes":             func(r *record) { r.Changes = nil },
 		"no artist":              func(r *record) { r.Changes[0].ArtistID = 0 },
@@ -84,7 +88,7 @@ func TestReadSaved_RefusesWhatThisCommandDidNotSave(t *testing.T) {
 	} {
 		r := good()
 		change(&r)
-		_, _, err := readSaved(write(encode(r)))
+		_, _, err := mbtool.ReadSaved(write(encode(r)), checkSaved)
 		require.ErrorContains(t, err, "cannot be undone", name)
 	}
 	for name, content := range map[string]string{
@@ -93,7 +97,7 @@ func TestReadSaved_RefusesWhatThisCommandDidNotSave(t *testing.T) {
 		"another last line":  encode(good()) + `{"done":true}` + "\n",
 		"more than one line": encode(good()) + `{"applied":true}` + "\n" + encode(good()),
 	} {
-		_, _, err := readSaved(write(content))
+		_, _, err := mbtool.ReadSaved(write(content), checkSaved)
 		require.ErrorContains(t, err, "is not a record of this command", name)
 	}
 }

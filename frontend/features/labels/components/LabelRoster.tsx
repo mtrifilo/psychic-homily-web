@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { Loader2 } from 'lucide-react'
 import { DenseTable } from '@/components/shared/DenseTable'
 import { SectionHeader } from '@/components/shared/SectionHeader'
-import { SHOW_ALL_LINK_CLASS } from '@/components/shared/showAllLink'
+import { ShowAllInPlace } from '@/components/shared/ShowAllInPlace'
 import { ShowNextPage } from '@/components/shared/ShowNextPage'
 import { ENTITY_LINK_CLASS } from '@/components/shared/entityLink'
 import { STACKED_OFF_LINE, stackedTableLayout } from '@/components/shared/stackedTable'
@@ -120,9 +120,11 @@ export function LabelRoster({ labelIdOrSlug, mapHref }: LabelRosterProps) {
   const total = summary.data.total
   if (total === 0) return null
 
-  const rows = expanded && openedRows ? openedRows : (summary.data.artists ?? [])
-  // A failed open puts "Show all" back, which retries.
-  const openFailed = expanded && !openedRows && opened.isError
+  const showingOpened = expanded && openedRows !== null
+  const rows = showingOpened ? openedRows : (summary.data.artists ?? [])
+  // Pending, not loading: offline, the read waits for the connection.
+  const isOpening = expanded && opened.isPending
+  const openFailed = expanded && opened.isLoadingError
   // Booked artists sort first, so a page whose rows have no next show is a
   // roster with nothing booked: the column would be empty all the way down.
   const anyBooked = rows.some(artist => artist.next_show)
@@ -165,21 +167,19 @@ export function LabelRoster({ labelIdOrSlug, mapHref }: LabelRosterProps) {
         </tbody>
       </DenseTable>
       <div className="mt-2 space-y-1">
-        {(!expanded || openFailed) && total > rows.length && (
-          <button
-            type="button"
-            onClick={() => (openFailed ? void opened.refetch() : setExpanded(true))}
-            className={SHOW_ALL_LINK_CLASS}
-          >
-            Show all {pluralize(total, 'artist', 'artists')} →
-          </button>
+        {!showingOpened && total > rows.length && (
+          <ShowAllInPlace
+            totalLabel={pluralize(total, 'artist', 'artists')}
+            noun="artists"
+            onOpen={() => (expanded ? void opened.refetch() : setExpanded(true))}
+            isOpening={isOpening}
+            openFailed={openFailed}
+          />
         )}
-        {expanded && !openedRows && !openFailed && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
-        {expanded && openedRows && opened.hasNextPage && (
+        {showingOpened && opened.hasNextPage && (
           <ShowNextPage
             shown={openedRows.length}
             totalLabel={pluralize(openedTotal, 'artist', 'artists')}
-            noun="artists"
             nextCount={nextCount}
             onShowNext={() => void opened.fetchNextPage()}
             isFetching={opened.isFetchingNextPage}

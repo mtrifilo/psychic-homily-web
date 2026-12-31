@@ -9,7 +9,6 @@ function renderPage(overrides: Partial<React.ComponentProps<typeof ShowNextPage>
     <ShowNextPage
       shown={1100}
       totalLabel="1,143 radio shows"
-      noun="radio shows"
       nextCount={43}
       onShowNext={onShowNext}
       isFetching={false}
@@ -39,7 +38,7 @@ describe('ShowNextPage', () => {
 
   it('says a page failed, but not while the next try is under way', () => {
     renderPage({ isError: true })
-    expect(screen.getByRole('status')).toHaveTextContent("Couldn't load more radio shows. Try again.")
+    expect(screen.getByRole('status')).toHaveTextContent("Couldn't load. Try again.")
   })
 
   it('drops the failure while trying again', () => {

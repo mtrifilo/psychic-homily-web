@@ -3,11 +3,10 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useQueryClient } from '@tanstack/react-query'
-import { Loader2 } from 'lucide-react'
 import { focusListRow } from '@/components/shared/focusListRow'
 import { formatCount } from '@/components/shared/paginationChrome'
 import { SectionHeader } from '@/components/shared/SectionHeader'
-import { PHONE_TAP_TARGET_CLASS, SHOW_ALL_LINK_CLASS } from '@/components/shared/showAllLink'
+import { ShowAllInPlace } from '@/components/shared/ShowAllInPlace'
 import { ShowNextPage } from '@/components/shared/ShowNextPage'
 import { ProfileEmptyPrompt } from './ProfileEmptyPrompt'
 import { ProfileSectionAction } from './ProfileSectionAction'
@@ -75,7 +74,6 @@ function FollowingTypeNames({
   const totalLabel = pluralize(total, type, plural)
   // Pending, not loading: offline, the read waits for the connection.
   const isOpening = expanded && opened.isPending
-  // A failed open puts "Show all" back, which retries.
   const openFailed = expanded && opened.isLoadingError
 
   const canOpen = !showingOpened && total > names.length
@@ -105,7 +103,6 @@ function FollowingTypeNames({
   }, [isWaiting, openFailed, names.length, hasControl, hrefs])
 
   const open = () => {
-    if (isOpening) return
     namesBeforeRequest.current = names.length
     if (expanded) {
       void opened.refetch()
@@ -154,35 +151,21 @@ function FollowingTypeNames({
         // Under the names: past the label column and its gap.
         <dd ref={controlsRef} className="basis-full pl-23">
           {canOpen && (
-            <>
-              {/* One button through the wait: the spinner takes the label's
-                  place and a keyboard user's focus stays on it. */}
-              <button
-                type="button"
-                onClick={open}
-                aria-disabled={isOpening || undefined}
-                aria-label={isOpening ? `Loading ${plural}` : undefined}
-                className={cn('sm:mt-0.5 sm:mb-1.5 sm:h-5', PHONE_TAP_TARGET_CLASS, SHOW_ALL_LINK_CLASS)}
-              >
-                {isOpening ? (
-                  <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin text-muted-foreground" />
-                ) : (
-                  <>Show all {totalLabel} →</>
-                )}
-              </button>
-              {/* Mounted before it has text: a live region that arrives with
-                  its message is not announced everywhere. */}
-              <p role="status" className="sr-only">
-                {openFailed ? `Couldn't load more ${plural}. Try again.` : null}
-              </p>
-            </>
+            <ShowAllInPlace
+              totalLabel={totalLabel}
+              noun={plural}
+              onOpen={open}
+              isOpening={isOpening}
+              openFailed={openFailed}
+              phoneTapTarget
+              className={cn('sm:pt-0.5 sm:pb-1.5', openFailed && 'max-sm:pb-1')}
+            />
           )}
           {hasNextPage && (
             <div className="pt-1 sm:space-y-1 sm:pb-1.5">
               <ShowNextPage
                 shown={names.length}
                 totalLabel={totalLabel}
-                noun={plural}
                 nextCount={nextPageCount(opened.data?.pages.length ?? 0, total)}
                 onShowNext={() => void showNext()}
                 isFetching={opened.isFetchingNextPage}

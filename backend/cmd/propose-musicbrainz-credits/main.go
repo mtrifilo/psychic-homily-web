@@ -56,6 +56,8 @@ import (
 	"gorm.io/gorm"
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-credits/credits"
+	"psychic-homily-backend/db"
+	"psychic-homily-backend/internal/config"
 	"psychic-homily-backend/internal/services/mbdump"
 	"psychic-homily-backend/internal/services/mbtool"
 )
@@ -109,13 +111,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	database, environment, err := mbtool.OpenReadOnly(opts.envFile)
-	if err != nil {
+	if err := mbtool.Connect(opts.envFile, db.ConnectReadOnly); err != nil {
 		log.Fatal(err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, database, environment, opts, os.Stdout); err != nil {
+	if err := run(ctx, db.GetDB(), os.Getenv(config.EnvEnvironment), opts, os.Stdout); err != nil {
 		log.Fatal(err)
 	}
 }

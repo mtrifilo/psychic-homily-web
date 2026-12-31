@@ -58,6 +58,13 @@ export type SetType = NonNullable<
  */
 export type ShowArtistLabel = components['schemas']['ShowArtistLabel']
 
+/**
+ * A performer on the bill that has no artist page. Render the name as plain
+ * text, with `kind` after it when stated. `position` is its 0-based place on
+ * the whole bill, artists included.
+ */
+export type ShowTextAct = components['schemas']['ShowTextActResponse']
+
 export interface ArtistResponse {
   id: number
   slug: string
@@ -166,6 +173,13 @@ export interface ShowResponse {
   rejection_category?: string | null
   venues: VenueResponse[]
   artists: ArtistResponse[]
+  /**
+   * How a show without an artist is named; read them through `billView`. A
+   * party night is a show with `is_party_night` set and no artist on the bill.
+   */
+  text_acts?: ShowTextAct[] | null
+  night_kind?: string | null
+  is_party_night?: boolean
   created_at: string
   updated_at: string
   // Status flags (admin-controlled)

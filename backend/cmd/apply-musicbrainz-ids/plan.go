@@ -1,8 +1,6 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 
@@ -11,11 +9,7 @@ import (
 	"psychic-homily-backend/cmd/propose-musicbrainz-ids/proposals"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/mbdump"
-)
-
-const (
-	kindSave = "save"
-	kindUndo = "undo"
+	"psychic-homily-backend/internal/services/mbtool"
 )
 
 // change is one write: the artist's MusicBrainz id goes from Before, exactly as
@@ -44,24 +38,17 @@ type plan struct {
 
 // mbid is the id a change is about: the one saved, or the one cleared.
 func (p plan) mbid(c change) string {
-	if p.Kind == kindUndo {
+	if p.Kind == mbtool.KindUndo {
 		return *c.Before
 	}
 	return *c.After
 }
 
-// digest names this plan against one database, so a plan reviewed on one cannot
-// authorize writes on another.
-func (p plan) digest(target string) (string, error) {
-	doc, err := json.Marshal(struct {
-		Target string
-		Plan   plan
-	}{target, p})
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(doc)
-	return fmt.Sprintf("%s%d-skip%d-%s", p.Kind, len(p.Changes), len(p.Skips), hex.EncodeToString(sum[:8])), nil
+func (p plan) PlanKind() string      { return p.Kind }
+func (p plan) PlanChanges() []change { return p.Changes }
+
+func (p plan) Digest(target string) (string, error) {
+	return mbtool.DigestOf(fmt.Sprintf("%s%d-skip%d", p.Kind, len(p.Changes), len(p.Skips)), target, p)
 }
 
 // mayBeSaved is the owner's rule: tiers 1 and 2, with nothing against them.
@@ -111,7 +98,7 @@ func loadStored(tx *gorm.DB, artistIDs []uint) (stored, error) {
 // planSave plans one save per entry, or a skip that says why not. merged gives
 // the old ids of each proposed one.
 func planSave(chosen []proposals.Entry, merged map[string][]string, now stored) plan {
-	p := plan{Kind: kindSave}
+	p := plan{Kind: mbtool.KindSave}
 	for _, e := range chosen {
 		id := e.Proposed.MBID
 		if reason := whyNotSaved(e, merged[id], now); reason != "" {
@@ -149,7 +136,7 @@ func whyNotSaved(e proposals.Entry, mergedIDs []string, now stored) string {
 // planUndo plans to put back what each saved change replaced, where the artist
 // still has exactly the id that was saved.
 func planUndo(saved []change, now stored) plan {
-	p := plan{Kind: kindUndo}
+	p := plan{Kind: mbtool.KindUndo}
 	for _, c := range saved {
 		artist, exists := now.byID[c.ArtistID]
 		reason := ""
@@ -173,13 +160,13 @@ func planUndo(saved []change, now stored) plan {
 	return p
 }
 
-// write makes exactly the plan's changes, or returns an error for the caller to
+// Write makes exactly the plan's changes, or returns an error for the caller to
 // roll back on.
 //
 // updated_at stays: no page shows the id, and that column is the sitemap's
 // lastmod, so moving it would announce hundreds of unchanged pages to search
 // engines.
-func (p plan) write(tx *gorm.DB) error {
+func (p plan) Write(tx *gorm.DB) error {
 	doc, err := json.Marshal(p.Changes)
 	if err != nil {
 		return err

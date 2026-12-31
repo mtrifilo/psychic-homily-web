@@ -29,7 +29,7 @@ Cards link to `/collections/<slug>` with **no external socials**:
 
 Collection pages rarely expose artist socials — don't bother scraping them.
 
-**Never call the MusicBrainz API** (owner, 2026-12-23), and don't run `sweep-link-suggestions`, which does. The project reads a downloaded copy instead; its own commands (`propose-musicbrainz-ids`, `apply-musicbrainz-ids`) write only what the owner has seen. If a link can only come from there, list the artist for that work.
+**Never call the MusicBrainz API** (owner, 2026-12-23), and don't run `sweep-link-suggestions`, which does. The project reads a downloaded copy instead; its own commands (`propose-musicbrainz-ids` and `apply-musicbrainz-ids`, then `propose-musicbrainz-fills` and `apply-musicbrainz-fills` for links and places) write only what the owner has seen. If a link can only come from there, list the artist for that work.
 
 **Skip ambiguous short names** (DIY, Coil, Prurient, Iceage, Link, RAC…) wherever you search, unless a second signal settles it.
 

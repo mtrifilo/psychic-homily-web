@@ -188,6 +188,9 @@ type Group struct {
 	PlaceBirthplaces    int `json:"places_birthplace_only"`
 }
 
+// SampleSize is how many artists a sample has, or all there are if fewer.
+const SampleSize = 50
+
 // Sample is for a check by hand, which fills in each verdict in a copy.
 type Sample struct {
 	Seed    uint64         `json:"seed"`

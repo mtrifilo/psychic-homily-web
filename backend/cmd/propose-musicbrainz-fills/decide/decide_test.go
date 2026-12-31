@@ -1,10 +1,9 @@
-package main
+package decide
 
 import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -200,6 +199,7 @@ var (
 	us         = mbdump.Area{Name: "United States", Type: "Country"}
 	oregon     = mbdump.Area{Name: "Oregon", Type: "Subdivision"}
 	portlandOR = []mbdump.Area{{Name: "Portland", Type: "City"}, {Name: "Multnomah County", Type: "County"}, oregon, us}
+	portlandME = []mbdump.Area{{Name: "Portland", Type: "City"}, {Name: "Maine", Type: "Subdivision"}, us}
 	seattle    = []mbdump.Area{{Name: "Seattle", Type: "City"}, {Name: "Washington", Type: "Subdivision"}, us}
 	china      = mbdump.Area{Name: "China", Type: "Country"}
 	germany    = mbdump.Area{Name: "Germany", Type: "Country"}
@@ -259,7 +259,7 @@ func TestPlaceOf(t *testing.T) {
 }
 
 // artistOf gives an artist of ours with the stored links given by field.
-func artistOf(id uint, mbid string, stored map[string]string) *ourArtist {
+func artistOf(id uint, mbid string, stored map[string]string) *Artist {
 	social := catalogm.Social{}
 	for field, column := range map[string]**string{"website": &social.Website, "bandcamp": &social.Bandcamp, "spotify": &social.Spotify,
 		"instagram": &social.Instagram, "facebook": &social.Facebook, "twitter": &social.Twitter, "youtube": &social.YouTube, "soundcloud": &social.SoundCloud} {
@@ -267,7 +267,7 @@ func artistOf(id uint, mbid string, stored map[string]string) *ourArtist {
 			*column = &value
 		}
 	}
-	return &ourArtist{ID: id, Name: "Luna", MBID: mbid, Links: mbtool.LinkColumns(social)}
+	return &Artist{ID: id, Name: "Luna", MBID: mbid, Links: mbtool.LinkColumns(social)}
 }
 
 func linkOf(t *testing.T, e fills.Entry, field string) fills.Link {
@@ -289,7 +289,7 @@ func TestDecide(t *testing.T) {
 	}}
 
 	t.Run("fills only what is empty", func(t *testing.T) {
-		e := decide(artistOf(1, "a", map[string]string{"bandcamp": "https://luna.bandcamp.com", "website": "https://luna.example", "youtube": "not an address"}), theirs)
+		e := entryOf(artistOf(1, "a", map[string]string{"bandcamp": "https://luna.bandcamp.com", "website": "https://luna.example", "youtube": "not an address"}), theirs)
 		assert.Empty(t, e.Contradictions)
 		assert.Equal(t, []string{"bandcamp"}, e.Agrees)
 		assert.False(t, e.MusicBrainz.NameDiffers)
@@ -299,10 +299,10 @@ func TestDecide(t *testing.T) {
 		assert.Equal(t, fills.Place{Status: fills.Proposed, City: "Portland", State: "OR", Country: "United States"}, e.Place)
 	})
 	t.Run("a blank value is empty", func(t *testing.T) {
-		assert.Equal(t, spotifyA, linkOf(t, decide(artistOf(1, "a", map[string]string{"spotify": " "}), theirs), "spotify").Value)
+		assert.Equal(t, spotifyA, linkOf(t, entryOf(artistOf(1, "a", map[string]string{"spotify": " "}), theirs), "spotify").Value)
 	})
 	t.Run("another profile on a platform contradicts", func(t *testing.T) {
-		e := decide(artistOf(1, "a", map[string]string{"bandcamp": "https://otherluna.bandcamp.com"}), theirs)
+		e := entryOf(artistOf(1, "a", map[string]string{"bandcamp": "https://otherluna.bandcamp.com"}), theirs)
 		require.Len(t, e.Contradictions, 1)
 		assert.Equal(t, "bandcamp", e.Contradictions[0].Kind)
 		assert.False(t, e.HasProposal())
@@ -310,73 +310,84 @@ func TestDecide(t *testing.T) {
 		assert.Equal(t, fills.Contradicted, e.Place.Status)
 	})
 	t.Run("an older page beside the one MusicBrainz has does not", func(t *testing.T) {
-		e := decide(artistOf(1, "a", map[string]string{"bandcamp": "https://luna.bandcamp.com", "website": "https://earlyluna.bandcamp.com"}), theirs)
+		e := entryOf(artistOf(1, "a", map[string]string{"bandcamp": "https://luna.bandcamp.com", "website": "https://earlyluna.bandcamp.com"}), theirs)
 		assert.Empty(t, e.Contradictions)
 		assert.Equal(t, []string{"bandcamp"}, e.Agrees)
 	})
 	t.Run("a link that ended is still the artist's", func(t *testing.T) {
-		e := decide(artistOf(1, "a", map[string]string{"bandcamp": "https://oldluna.bandcamp.com"}), theirs)
+		e := entryOf(artistOf(1, "a", map[string]string{"bandcamp": "https://oldluna.bandcamp.com"}), theirs)
 		assert.Empty(t, e.Contradictions)
 		assert.Equal(t, []string{"bandcamp"}, e.Agrees)
 	})
 	t.Run("an album of ours names its Bandcamp page", func(t *testing.T) {
-		assert.Equal(t, []string{"bandcamp"}, decide(artistOf(1, "a", map[string]string{"bandcamp": "https://luna.bandcamp.com/album/one"}), theirs).Agrees)
-		e := decide(artistOf(1, "a", map[string]string{"bandcamp": "https://alabel.bandcamp.com/album/one"}), theirs)
+		assert.Equal(t, []string{"bandcamp"}, entryOf(artistOf(1, "a", map[string]string{"bandcamp": "https://luna.bandcamp.com/album/one"}), theirs).Agrees)
+		e := entryOf(artistOf(1, "a", map[string]string{"bandcamp": "https://alabel.bandcamp.com/album/one"}), theirs)
 		assert.Len(t, e.Contradictions, 1)
 		assert.False(t, e.HasProposal())
 	})
 	t.Run("a link of ours that cannot be read is marked", func(t *testing.T) {
-		e := decide(artistOf(1, "a", map[string]string{"spotify": "https://open.spotify.com/album/AAAAAAAAAAAAAAAAAAAAAA"}), theirs)
+		e := entryOf(artistOf(1, "a", map[string]string{"spotify": "https://open.spotify.com/album/AAAAAAAAAAAAAAAAAAAAAA"}), theirs)
 		assert.Equal(t, []string{"spotify"}, e.NotCompared)
 		assert.Empty(t, e.Contradictions)
 	})
 	t.Run("a track on another account is not the artist's profile", func(t *testing.T) {
-		e := decide(artistOf(1, "a", map[string]string{"soundcloud": "https://soundcloud.com/luna"}), &mbdump.Artist{MBID: "a", Name: "Luna",
+		e := entryOf(artistOf(1, "a", map[string]string{"soundcloud": "https://soundcloud.com/luna"}), &mbdump.Artist{MBID: "a", Name: "Luna",
 			URLs: []mbdump.ArtistURL{{URL: "https://soundcloud.com/alabel/luna-one", Relation: "soundcloud"}}})
 		assert.Empty(t, e.Contradictions)
 		assert.Equal(t, []string{"soundcloud"}, e.NotCompared)
 	})
 	t.Run("nor does it confirm that account", func(t *testing.T) {
-		e := decide(artistOf(1, "a", map[string]string{"soundcloud": "https://soundcloud.com/alabel"}), &mbdump.Artist{MBID: "a", Name: "Luna",
+		e := entryOf(artistOf(1, "a", map[string]string{"soundcloud": "https://soundcloud.com/alabel"}), &mbdump.Artist{MBID: "a", Name: "Luna",
 			URLs: []mbdump.ArtistURL{{URL: "https://soundcloud.com/alabel/luna-one", Relation: "soundcloud"}, {URL: "https://soundcloud.com/luna", Relation: "soundcloud"}}})
 		assert.Len(t, e.Contradictions, 1)
 	})
 	t.Run("a short link of ours is not compared", func(t *testing.T) {
-		e := decide(artistOf(1, "a", map[string]string{"soundcloud": "https://on.soundcloud.com/AbC12"}), &mbdump.Artist{MBID: "a", Name: "Luna",
+		e := entryOf(artistOf(1, "a", map[string]string{"soundcloud": "https://on.soundcloud.com/AbC12"}), &mbdump.Artist{MBID: "a", Name: "Luna",
 			URLs: []mbdump.ArtistURL{{URL: "https://soundcloud.com/luna", Relation: "soundcloud"}}})
 		assert.Empty(t, e.Contradictions)
 		assert.Equal(t, []string{"soundcloud"}, e.NotCompared)
 	})
 	t.Run("a Facebook page can have a name and a number", func(t *testing.T) {
 		for _, theirs := range []string{"https://www.facebook.com/Luna-Band-124854007586346", "https://www.facebook.com/124854007586346", "https://www.facebook.com/pages/Luna/124854007586346"} {
-			e := decide(artistOf(1, "a", map[string]string{"facebook": "https://facebook.com/lunaband"}), &mbdump.Artist{MBID: "a", Name: "Luna",
+			e := entryOf(artistOf(1, "a", map[string]string{"facebook": "https://facebook.com/lunaband"}), &mbdump.Artist{MBID: "a", Name: "Luna",
 				URLs: []mbdump.ArtistURL{{URL: theirs, Relation: "social network"}}})
 			assert.Empty(t, e.Contradictions, theirs)
 			assert.Equal(t, []string{"facebook"}, e.NotCompared, theirs)
 		}
-		e := decide(artistOf(1, "a", map[string]string{"facebook": "https://facebook.com/Luna-Band-124854007586346"}), &mbdump.Artist{MBID: "a", Name: "Luna",
+		e := entryOf(artistOf(1, "a", map[string]string{"facebook": "https://facebook.com/Luna-Band-124854007586346"}), &mbdump.Artist{MBID: "a", Name: "Luna",
 			URLs: []mbdump.ArtistURL{{URL: "https://www.facebook.com/lunaband", Relation: "social network"}}})
 		assert.Empty(t, e.Contradictions)
 		assert.Equal(t, []string{"facebook"}, e.NotCompared)
 	})
 	t.Run("a YouTube handle and an id are not compared", func(t *testing.T) {
-		e := decide(artistOf(1, "a", map[string]string{"youtube": "https://www.youtube.com/@luna"}), &mbdump.Artist{MBID: "a", Name: "Luna",
+		e := entryOf(artistOf(1, "a", map[string]string{"youtube": "https://www.youtube.com/@luna"}), &mbdump.Artist{MBID: "a", Name: "Luna",
 			URLs: []mbdump.ArtistURL{{URL: "https://www.youtube.com/channel/" + channel, Relation: "youtube"}}})
 		assert.Empty(t, e.Contradictions)
 		assert.Equal(t, []string{"youtube"}, e.NotCompared)
 	})
+	t.Run("two YouTube channel ids are two channels", func(t *testing.T) {
+		theirs := &mbdump.Artist{MBID: "a", Name: "Luna", URLs: []mbdump.ArtistURL{{URL: "https://www.youtube.com/channel/" + channel, Relation: "youtube"}}}
+		other := "https://www.youtube.com/channel/UC" + strings.Repeat("b", 22)
+		e := entryOf(artistOf(1, "a", map[string]string{"youtube": other}), theirs)
+		require.Len(t, e.Contradictions, 1)
+		assert.Equal(t, "youtube", e.Contradictions[0].Kind)
+		assert.False(t, e.HasProposal())
+		theirs.URLs = append(theirs.URLs, mbdump.ArtistURL{URL: other, Relation: "youtube"})
+		got := linkOf(t, entryOf(artistOf(1, "a", nil), theirs), "youtube")
+		assert.Equal(t, fills.Several, got.Status)
+	})
 	t.Run("a Bandcamp page can have the name of a page of another platform", func(t *testing.T) {
-		e := decide(artistOf(1, "a", map[string]string{"bandcamp": "https://notes.bandcamp.com"}), &mbdump.Artist{MBID: "a", Name: "Luna",
+		e := entryOf(artistOf(1, "a", map[string]string{"bandcamp": "https://notes.bandcamp.com"}), &mbdump.Artist{MBID: "a", Name: "Luna",
 			URLs: []mbdump.ArtistURL{{URL: "https://notes.bandcamp.com/", Relation: "bandcamp"}}})
 		assert.Equal(t, []string{"bandcamp"}, e.Agrees)
 	})
 	t.Run("a platform without a current link contradicts nothing", func(t *testing.T) {
-		assert.Empty(t, decide(artistOf(1, "a", map[string]string{"instagram": "luna"}), theirs).Contradictions)
+		assert.Empty(t, entryOf(artistOf(1, "a", map[string]string{"instagram": "luna"}), theirs).Contradictions)
 	})
 	t.Run("another country contradicts", func(t *testing.T) {
 		a := artistOf(1, "a", nil)
 		a.Home = mbtool.Place{Country: "Germany"}
-		e := decide(a, theirs)
+		e := entryOf(a, theirs)
 		require.Len(t, e.Contradictions, 1)
 		assert.Equal(t, fills.CountryContradiction, e.Contradictions[0].Kind)
 		assert.False(t, e.HasProposal())
@@ -413,6 +424,12 @@ func TestDecide(t *testing.T) {
 			{mbtool.Place{City: "Hong Kong", Country: "China"}, [][]mbdump.Area{{{Name: "Hong Kong", Type: "Subdivision"}, china}}, countryFits},
 			{mbtool.Place{Country: "Hong Kong"}, [][]mbdump.Area{{china}}, countryDiffers},
 			{mbtool.Place{Country: "Serbia and Montenegro"}, [][]mbdump.Area{{{Name: "Serbia", Type: "Country"}}}, countryNotRead},
+			{mbtool.Place{Country: "Serbia and Montenegro"}, [][]mbdump.Area{leipzig}, countryDiffers},
+			{mbtool.Place{Country: "CS"}, canada, countryDiffers},
+			{mbtool.Place{Country: "Serbia and Montenegro"}, [][]mbdump.Area{{{Name: "Serbia and Montenegro", Type: "Country"}}}, countryNotRead},
+			{mbtool.Place{Country: "AN"}, [][]mbdump.Area{{{Name: "Curaçao", Type: "Country"}}}, countryNotRead},
+			{mbtool.Place{Country: "Netherlands Antilles"}, dutch, countryNotRead},
+			{mbtool.Place{Country: "Netherlands Antilles"}, [][]mbdump.Area{portlandOR}, countryDiffers},
 			{mbtool.Place{Country: "Serbia"}, [][]mbdump.Area{{{Name: "Serbia and Montenegro", Type: "Country"}}}, countryNotRead},
 			{mbtool.Place{Country: "Turkey"}, [][]mbdump.Area{{{Name: "Türkiye", Type: "Country"}}}, countryFits},
 			{mbtool.Place{Country: "Germany"}, nil, countryFits},
@@ -429,7 +446,7 @@ func TestDecide(t *testing.T) {
 		} {
 			a := artistOf(1, "a", nil)
 			a.Home = home
-			e := decide(a, theirs)
+			e := entryOf(a, theirs)
 			assert.Equal(t, want, e.Place.Status, home.String())
 			assert.Empty(t, e.Place.City+e.Place.State+e.Place.Country, home.String())
 			assert.Equal(t, spotifyA, linkOf(t, e, "spotify").Value, "the links are still proposed")
@@ -466,6 +483,11 @@ func TestDecide(t *testing.T) {
 			{"Person", true, [][]mbdump.Area{portlandOR}, true},
 			{"Person", true, [][]mbdump.Area{portlandOR, seattle}, true},
 			{"Person", true, [][]mbdump.Area{{oregon, us}, portlandOR}, false},
+			{"Person", true, [][]mbdump.Area{portlandOR, append([]mbdump.Area{{Name: "Kenton", Type: "District"}}, portlandOR...)}, false},
+			{"Person", true, [][]mbdump.Area{portlandOR, append([]mbdump.Area{{Name: "Deering", Type: "District"}}, portlandME...)}, true},
+			{"Person", true, [][]mbdump.Area{portlandOR, portlandME}, true},
+			{"Person", true, [][]mbdump.Area{leipzig, append([]mbdump.Area{{Name: "Connewitz", Type: "District"}}, leipzig...)}, false},
+			// One area for both.
 			{"Person", false, [][]mbdump.Area{portlandOR}, false},
 			{"Group", true, [][]mbdump.Area{portlandOR, {us}}, false},
 			{"", true, [][]mbdump.Area{portlandOR, {us}}, false},
@@ -476,7 +498,7 @@ func TestDecide(t *testing.T) {
 		}
 	})
 	t.Run("another name is marked", func(t *testing.T) {
-		assert.True(t, decide(artistOf(1, "a", nil), &mbdump.Artist{MBID: "a", Name: "Moon"}).MusicBrainz.NameDiffers)
+		assert.True(t, entryOf(artistOf(1, "a", nil), &mbdump.Artist{MBID: "a", Name: "Moon"}).MusicBrainz.NameDiffers)
 		assert.True(t, nameDiffers("\u6708", "\u65e5"))
 		assert.False(t, nameDiffers("\u6708", "\u6708"))
 	})
@@ -487,7 +509,7 @@ func TestDecideAll_LeavesOut(t *testing.T) {
 	for _, id := range []string{"a", "b", "c", "d"} {
 		theirs.ByID[id] = &mbdump.Artist{MBID: id, Name: "Luna"}
 	}
-	entries, leftOut := decideAll([]*ourArtist{
+	entries, leftOut := All([]*Artist{
 		artistOf(1, "a", nil), artistOf(2, "a", nil),
 		artistOf(3, "b", nil), artistOf(4, "old-b", nil),
 		artistOf(5, "old-c", nil),
@@ -512,7 +534,7 @@ func TestDecideAll_WithholdsALinkInUse(t *testing.T) {
 		return &mbdump.Artist{MBID: id, Name: "Luna", URLs: []mbdump.ArtistURL{{URL: link, Relation: "free streaming"}, {URL: "https://www.instagram.com/" + id + "/", Relation: "social network"}}}
 	}
 	theirs := &mbdump.Artists{ByID: map[string]*mbdump.Artist{"a": with("a", spotifyA), "b": with("b", spotifyA), "c": with("c", spotifyB)}}
-	entries, _ := decideAll([]*ourArtist{artistOf(1, "a", nil), artistOf(2, "b", nil), artistOf(3, "c", nil),
+	entries, _ := All([]*Artist{artistOf(1, "a", nil), artistOf(2, "b", nil), artistOf(3, "c", nil),
 		artistOf(4, "", map[string]string{"spotify": spotifyB})}, theirs)
 	require.Len(t, entries, 3)
 	for i, why := range []string{"would also be proposed for our artist 2", "would also be proposed for our artist 1", "is the stored link of our artist 4"} {
@@ -521,56 +543,5 @@ func TestDecideAll_WithholdsALinkInUse(t *testing.T) {
 		assert.Empty(t, l.Value)
 		assert.Contains(t, l.Why, why)
 		assert.Equal(t, fills.Proposed, linkOf(t, entries[i], "instagram").Status)
-	}
-}
-
-func TestDrawSample(t *testing.T) {
-	entriesOf := func(upcoming, others int) []fills.Entry {
-		var es []fills.Entry
-		at := time.Date(2027, 1, 5, 20, 0, 0, 0, time.UTC)
-		for i := range upcoming + others {
-			e := fills.Entry{ArtistID: uint(i + 1), Place: fills.Place{Status: fills.Proposed}}
-			if i < upcoming {
-				e.NextShow = &at
-			}
-			es = append(es, e)
-		}
-		return append(es, fills.Entry{ArtistID: 9999, Place: fills.Place{Status: fills.Set}})
-	}
-	for _, tc := range []struct{ upcoming, others, wantUpcoming, wantOthers int }{
-		{200, 200, 25, 25}, {10, 200, 10, 40}, {200, 0, 50, 0}, {200, 10, 40, 10}, {3, 4, 3, 4}, {0, 0, 0, 0},
-	} {
-		entries := entriesOf(tc.upcoming, tc.others)
-		s := drawSample(entries, sampleSize)
-		upcoming, seen := 0, map[uint]bool{}
-		for _, e := range s.Entries {
-			seen[e.ArtistID] = true
-			if e.NextShow != nil {
-				upcoming++
-			}
-		}
-		assert.Equal(t, tc.wantUpcoming, upcoming, "%+v", tc)
-		assert.Len(t, seen, tc.wantUpcoming+tc.wantOthers, "nobody is drawn twice")
-		assert.NotContains(t, seen, uint(9999), "an artist without a proposal is not drawn")
-		for i, j := 0, len(entries)-1; i < j; i, j = i+1, j-1 {
-			entries[i], entries[j] = entries[j], entries[i]
-		}
-		assert.Equal(t, s, drawSample(entries, sampleSize), "another order of shows is the same draw")
-	}
-}
-
-func TestParseOptions(t *testing.T) {
-	opts, err := parseOptions([]string{"--dump", "d", "--out", "o", "--env", "e"})
-	require.NoError(t, err)
-	assert.Equal(t, options{envFile: "e", dumpDir: "d", outPath: "o"}, opts)
-	for want, args := range map[string][]string{
-		"--env":               {"--dump", "d", "--out", "o"},
-		"--dump":              {"--env", "e", "--out", "o"},
-		"--out":               {"--env", "e", "--dump", "d"},
-		"unexpected argument": {"--env", "e", "--dump", "d", "stray", "--out", "o"},
-		"not defined":         {"--env", "e", "--dump", "d", "--out", "o", "--confirm"},
-	} {
-		_, err := parseOptions(args)
-		assert.ErrorContains(t, err, want)
 	}
 }

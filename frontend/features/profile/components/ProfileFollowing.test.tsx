@@ -288,7 +288,7 @@ describe('ProfileFollowing', () => {
     })
     renderWithProviders(<ProfileFollowing username="alice" />, { queryClient })
     fireEvent.click(await screen.findByRole('button', { name: 'Show all 14 artists →' }))
-    expect(await screen.findByText("Couldn't load more artists. Try again.")).toBeInTheDocument()
+    expect(await screen.findByText("Couldn't load. Try again.")).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Show all 14 artists →' })).toBeInTheDocument()
     expect(artistNames()).toHaveLength(10)
   })
@@ -300,7 +300,7 @@ describe('ProfileFollowing', () => {
     const button = await screen.findByRole('button', { name: 'Show all 12 artists →' })
     button.focus()
     fireEvent.click(button)
-    await screen.findByText("Couldn't load more artists. Try again.")
+    await screen.findByText("Couldn't load. Try again.")
 
     serve({ 'all:10:0': first, 'artist:100:0': visible(group('artist', 12, names('artist', 1, 12))) })
     try {
@@ -321,7 +321,7 @@ describe('ProfileFollowing', () => {
     const next = await screen.findByRole('button', { name: 'Show next 12 →' })
     next.focus()
     fireEvent.click(next)
-    expect(await screen.findByText("Couldn't load more artists. Try again.")).toBeInTheDocument()
+    expect(await screen.findByText("Couldn't load. Try again.")).toBeInTheDocument()
     expect(artistNames()).toHaveLength(100)
 
     serve({ 'all:10:0': first, 'artist:100:0': opened, 'artist:100:100': visible(group('artist', 112, names('artist', 101, 112))) })
@@ -388,15 +388,31 @@ describe('ProfileFollowing', () => {
     renderWithProviders(<ProfileFollowing username="alice" />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Show all 12 artists →' }))
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent("Couldn't load more artists. Try again.")
-    )
+    // One element is both what is seen and what is announced.
+    const line = await screen.findByText("Couldn't load. Try again.")
+    expect(line).toHaveRole('status')
+    expect(line).not.toHaveClass('sr-only')
     expect(artistNames()).toHaveLength(10)
 
     serve({ 'all:10:0': summary, 'artist:100:0': visible(group('artist', 12, names('artist', 1, 12))) })
     fireEvent.click(screen.getByRole('button', { name: 'Show all 12 artists →' }))
     await screen.findByRole('link', { name: 'artist 12' })
     expect(artistNames()).toHaveLength(12)
+    expect(screen.queryByText(/Couldn't load/)).toBeNull()
+  })
+
+  it('says a failed open under the type it belongs to', async () => {
+    serve({
+      'all:10:0': visible(group('artist', 12, names('artist', 1, 10)), group('venue', 14, names('venue', 1, 10))),
+      'artist:100:0': new Error('down'),
+    })
+    renderWithProviders(<ProfileFollowing username="alice" />)
+
+    const showArtists = await screen.findByRole('button', { name: 'Show all 12 artists →' })
+    fireEvent.click(showArtists)
+    const line = await screen.findByText("Couldn't load. Try again.")
+    expect(showArtists.closest('dd')).toContainElement(line)
+    expect(screen.getByRole('button', { name: 'Show all 14 venues →' })).toBeInTheDocument()
   })
 
   it('renders a count line and no names when the member hides them', async () => {
