@@ -14,6 +14,7 @@ import (
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	engagementm "psychic-homily-backend/internal/models/engagement"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/utils"
 )
 
@@ -90,17 +91,9 @@ func (s *seeder) printf(format string, args ...any) {
 // the day or the ids to check without parsing prose. In a dry run, ids of rows
 // not yet created are 0.
 func (s *seeder) result(scenario string, venue int64, fields ...string) error {
-	// The stored slug, not the one the naming rule would give: a venue's slug
-	// is never rewritten by the tool, so an older or edited one stays.
-	slug := s.in.venueSlug(mainVenue)
-	if venue != 0 {
-		var stored *string
-		if err := s.tx.Raw(`SELECT slug FROM venues WHERE id = ?`, venue).Scan(&stored).Error; err != nil {
-			return fmt.Errorf("read the slug of venue %d: %w", venue, err)
-		}
-		if stored != nil {
-			slug = *stored
-		}
+	slug, err := s.storedSlug("venues", venue, s.in.venueSlug(mainVenue))
+	if err != nil {
+		return err
 	}
 	line := fmt.Sprintf("result scenario=%s instance=%s dry_run=%t venue_id=%d venue_slug=%s",
 		scenario, s.in, s.dryRun, venue, slug)
@@ -109,6 +102,24 @@ func (s *seeder) result(scenario string, venue int64, fields ...string) error {
 	}
 	s.printf("%s\n", line)
 	return nil
+}
+
+// storedSlug is the slug a tool row of table has, not the one the naming rule
+// would give: the tool never rewrites a slug, so an older or edited one stays.
+// named is the rule's slug, for a row a dry run did not create (id 0).
+func (s *seeder) storedSlug(table string, id int64, named string) (string, error) {
+	if id == 0 {
+		return named, nil
+	}
+	var stored *string
+	// #nosec G201 -- table is a literal at every call.
+	if err := s.tx.Raw(fmt.Sprintf(`SELECT slug FROM %s WHERE id = ?`, table), id).Scan(&stored).Error; err != nil {
+		return "", fmt.Errorf("read the slug of %s %d: %w", table, id, err)
+	}
+	if stored == nil {
+		return named, nil
+	}
+	return *stored, nil
 }
 
 // change reports one write, made or planned.
@@ -365,14 +376,6 @@ func (spec showSpec) flags() string {
 	return text
 }
 
-// sameText reports whether a nullable column holds want, "" meaning NULL.
-func sameText(have *string, want string) bool {
-	if have == nil {
-		return want == ""
-	}
-	return want != "" && *have == want
-}
-
 type toolShow struct {
 	ID            int64
 	SourceEventID string
@@ -466,7 +469,7 @@ func (s *seeder) ensureShows(scenario string, specs []showSpec) ([]int64, error)
 			ids[i] = sh.ID
 			if sh.Title == nil || *sh.Title != title || !sh.EventDate.Equal(spec.eventDate) ||
 				sh.Status != string(catalogm.ShowStatusApproved) || sh.IsCancelled != spec.cancelled ||
-				sh.IsPartyNight != spec.partyNight || !sameText(sh.NightKind, spec.nightKind) ||
+				sh.IsPartyNight != spec.partyNight || shared.DerefOrEmpty(sh.NightKind) != spec.nightKind ||
 				sh.City == nil || *sh.City != venueCity || sh.State == nil || *sh.State != venueState {
 				if err := s.exec(fmt.Sprintf("restore show %d %s title=%q (%s, %s)", sh.ID, key, title, s.day(spec.eventDate), spec.flags()),
 					`UPDATE shows SET title = ?, event_date = ?, status = ?, is_cancelled = ?, is_party_night = ?, night_kind = ?,
@@ -543,8 +546,7 @@ type billRow struct {
 func (spec showSpec) onBill(bill []billRow) bool {
 	return slices.EqualFunc(bill, spec.billRows(), func(have, want billRow) bool {
 		return have.ArtistID == want.ArtistID && have.Position == want.Position &&
-			have.SetType != nil && *have.SetType == *want.SetType &&
-			have.EventDate != nil && have.EventDate.Equal(*want.EventDate) &&
+			shared.DerefOrEmpty(have.SetType) == *want.SetType && sameTime(have.EventDate, *want.EventDate) &&
 			have.VenueID != nil && *have.VenueID == *want.VenueID
 	})
 }
@@ -564,13 +566,6 @@ func (spec showSpec) billRows() []billRow {
 	return rows
 }
 
-type textActRow struct {
-	ShowID   int64
-	ActName  string
-	ActKind  *string
-	Position int
-}
-
 // ensureShowLinks makes each show play exactly its spec's venue with exactly
 // its spec's bill, text-only names included, with the denormalized date and
 // venue the product's own create path stamps on the artists. A show created in this run
@@ -586,7 +581,7 @@ func (s *seeder) ensureShowLinks(ids []int64, created []bool, redated []int64, s
 	}
 	venuesOf := map[int64][]int64{}
 	billOf := map[int64][]billRow{}
-	textActsOf := map[int64][]textActRow{}
+	textActsOf := map[int64][]catalogm.ShowTextAct{}
 	if len(kept) > 0 {
 		var links []struct{ ShowID, VenueID int64 }
 		if err := s.tx.Raw(`SELECT show_id, venue_id FROM show_venues WHERE show_id = ANY(?) ORDER BY show_id, venue_id`,
@@ -606,13 +601,14 @@ func (s *seeder) ensureShowLinks(ids []int64, created []bool, redated []int64, s
 				billOf[b.ShowID] = append(billOf[b.ShowID], b)
 			}
 		}
-		var acts []textActRow
+		var acts []catalogm.ShowTextAct
 		if err := s.tx.Raw(`SELECT show_id, act_name, act_kind, position
 			FROM show_text_acts WHERE show_id = ANY(?) ORDER BY show_id, position, id`, idArray(kept)).Scan(&acts).Error; err != nil {
 			return fmt.Errorf("read show text acts: %w", err)
 		}
 		for _, a := range acts {
-			textActsOf[a.ShowID] = append(textActsOf[a.ShowID], a)
+			show := int64(a.ShowID) // #nosec G115 -- a serial key
+			textActsOf[show] = append(textActsOf[show], a)
 		}
 	}
 
@@ -670,13 +666,15 @@ func (s *seeder) ensureShowLinks(ids []int64, created []bool, redated []int64, s
 // ensureTextActs makes the text-only names on a show's bill exactly specs, given
 // in bill order. have is what the show holds, in the same order, and
 // checkLinksOwned has shown every one of those names to be the tool's.
-func (s *seeder) ensureTextActs(show int64, have []textActRow, specs []textActSpec) error {
-	if slices.EqualFunc(have, specs, func(a textActRow, want textActSpec) bool {
-		return a.ActName == want.name && sameText(a.ActKind, want.kind) && a.Position == want.position
+func (s *seeder) ensureTextActs(show int64, have []catalogm.ShowTextAct, specs []textActSpec) error {
+	if slices.EqualFunc(have, specs, func(a catalogm.ShowTextAct, want textActSpec) bool {
+		return a.ActName == want.name && shared.DerefOrEmpty(a.ActKind) == want.kind && a.Position == want.position
 	}) {
 		return nil
 	}
 	if len(have) > 0 {
+		// The condition holds for each name in have; it is repeated so that one
+		// somebody adds meanwhile stays.
 		// #nosec G202 -- ownedTextActSQL is a literal condition.
 		if err := s.exec(fmt.Sprintf("clear the text-only names of show %d", show),
 			`DELETE FROM show_text_acts t WHERE t.show_id = ? AND `+ownedTextActSQL("t"), show); err != nil {
@@ -792,16 +790,8 @@ func (s *seeder) remove(doomed rowSet) error {
 	for _, ref := range userRefs(doomed) {
 		args := append(slices.Clone(ref.args), users)
 		// #nosec G201 -- table and where come from userRefs' literals.
-		n, err := count(s.tx, fmt.Sprintf("SELECT count(*) FROM %s WHERE %s AND user_id = ANY(?)", ref.table, ref.where), args...)
-		if err != nil {
-			return fmt.Errorf("count the test accounts' %s: %w", ref.label, err)
-		}
-		if n == 0 {
-			continue
-		}
-		// #nosec G201 -- as above.
-		if err := s.exec(fmt.Sprintf("remove %d of the test accounts' rows from %s", n, ref.label),
-			fmt.Sprintf("DELETE FROM %s WHERE %s AND user_id = ANY(?)", ref.table, ref.where), args...); err != nil {
+		if err := s.removeWhere("of the test accounts' rows from "+ref.label,
+			fmt.Sprintf("%s WHERE %s AND user_id = ANY(?)", ref.table, ref.where), args...); err != nil {
 			return err
 		}
 	}
@@ -811,17 +801,8 @@ func (s *seeder) remove(doomed rowSet) error {
 				continue
 			}
 			// #nosec G201 -- table is a literal of selfRefTables.
-			n, err := count(s.tx, fmt.Sprintf("SELECT count(*) FROM %s WHERE entity_type = ? AND entity_id = ANY(?)", table),
-				kind.entityType, idArray(kind.ids))
-			if err != nil {
-				return fmt.Errorf("count %s of %s: %w", table, kind.table, err)
-			}
-			if n == 0 {
-				continue
-			}
-			// #nosec G201 -- as above.
-			if err := s.exec(fmt.Sprintf("remove %d %s rows naming %s", n, table, kind.table),
-				fmt.Sprintf("DELETE FROM %s WHERE entity_type = ? AND entity_id = ANY(?)", table),
+			if err := s.removeWhere(fmt.Sprintf("%s rows naming %s", table, kind.table),
+				fmt.Sprintf("%s WHERE entity_type = ? AND entity_id = ANY(?)", table),
 				kind.entityType, idArray(kind.ids)); err != nil {
 				return err
 			}
@@ -887,16 +868,21 @@ func (s *seeder) removeArtistLinks(doomed, owned []int64) error {
 		return nil
 	}
 	own := ownedArtistLink("r", owned)
-	where := "(r.source_artist_id = ANY(?) OR r.target_artist_id = ANY(?)) AND " + own.sql
-	args := append([]any{idArray(doomed), idArray(doomed)}, own.args...)
-	// #nosec G202 -- where is built from literals; values are bound.
-	n, err := count(s.tx, "SELECT count(*) FROM artist_relationships r WHERE "+where, args...)
+	return s.removeWhere("links derived between test artists",
+		"artist_relationships r WHERE (r.source_artist_id = ANY(?) OR r.target_artist_id = ANY(?)) AND "+own.sql,
+		append([]any{idArray(doomed), idArray(doomed)}, own.args...)...)
+}
+
+// removeWhere deletes the rows of from, a table and its condition, and reports
+// how many; with none it reports no change. from is built from literals, and
+// its values are bound.
+func (s *seeder) removeWhere(what, from string, args ...any) error {
+	n, err := count(s.tx, "SELECT count(*) FROM "+from, args...)
 	if err != nil {
-		return fmt.Errorf("count the test artists' links: %w", err)
+		return fmt.Errorf("count %s: %w", what, err)
 	}
 	if n == 0 {
 		return nil
 	}
-	return s.exec(fmt.Sprintf("remove %d links derived between test artists", n),
-		"DELETE FROM artist_relationships r WHERE "+where, args...)
+	return s.exec(fmt.Sprintf("remove %d %s", n, what), "DELETE FROM "+from, args...)
 }

@@ -1,9 +1,6 @@
 package main
 
-import (
-	"flag"
-	"fmt"
-)
+import "flag"
 
 const (
 	partyNightsScenario = "party-nights"
@@ -78,21 +75,13 @@ func (*partyNights) apply(s *seeder) error {
 		"disco_slug="+slugs[0], "dj_night_slug="+slugs[1], "concert_slug="+slugs[2], "mixed_slug="+slugs[3])
 }
 
-// showSlugs is each show's stored slug, which the tool never rewrites, or for a
-// dry run's new show the one a confirmed run would give it.
+// showSlugs is each show's slug, in the order of specs.
 func (s *seeder) showSlugs(scenario string, specs []showSpec, ids []int64) ([]string, error) {
 	slugs := make([]string, len(specs))
 	for i, spec := range specs {
-		slugs[i] = s.in.showSlug(scenario, spec.key)
-		if ids[i] == 0 {
-			continue
-		}
-		var stored *string
-		if err := s.tx.Raw(`SELECT slug FROM shows WHERE id = ?`, ids[i]).Scan(&stored).Error; err != nil {
-			return nil, fmt.Errorf("read the slug of show %d: %w", ids[i], err)
-		}
-		if stored != nil {
-			slugs[i] = *stored
+		var err error
+		if slugs[i], err = s.storedSlug("shows", ids[i], s.in.showSlug(scenario, spec.key)); err != nil {
+			return nil, err
 		}
 	}
 	return slugs, nil
