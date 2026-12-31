@@ -29,13 +29,26 @@ type MusicBrainzAlbum struct {
 	LabelID *uint
 	// Announce puts it in the weekly roundup of the artists' followers.
 	Announce bool
+	// AnnounceToLabel puts it in the weekly roundup of the label's followers.
+	AnnounceToLabel bool
 }
 
-// Announceable reports whether the album is news at now, which it never is with the
-// release alerts switched off. Its day must be known: by a year alone,
-// ReleaseAnnounceable would call it new for all of that year.
+// Announceable reports whether the album is news at now for the followers of its
+// artists, which it never is with the release alerts switched off.
 func (a MusicBrainzAlbum) Announceable(now time.Time) bool {
-	if a.ReleaseDate == nil || !artistReleaseAlertsEnabled() {
+	return artistReleaseAlertsEnabled() && a.isNews(now)
+}
+
+// AnnounceableToLabel reports whether the album is news at now for the followers of
+// its label, which it never is with the label roundup switched off.
+func (a MusicBrainzAlbum) AnnounceableToLabel(now time.Time) bool {
+	return a.LabelID != nil && labelReleaseAlertsEnabled() && a.isNews(now)
+}
+
+// isNews needs the album's day: by a year alone, ReleaseAnnounceable would call it
+// new for all of that year.
+func (a MusicBrainzAlbum) isNews(now time.Time) bool {
+	if a.ReleaseDate == nil {
 		return false
 	}
 	is, _ := catalogm.ReleaseAnnounceable(&catalogm.Release{ReleaseDate: a.ReleaseDate, ReleaseYear: a.ReleaseYear}, now)
@@ -67,7 +80,7 @@ func CreateMusicBrainzAlbumsTx(tx *gorm.DB, albums []MusicBrainzAlbum) error {
 	}
 	var releases []*catalogm.Release
 	var credits, news []catalogm.ArtistRelease
-	var labels []catalogm.ReleaseLabel
+	var labels, labelNews []catalogm.ReleaseLabel
 	var sources []catalogm.ReleaseLabelAssertion
 	for i, album := range albums {
 		release := newRelease(&contracts.CreateReleaseRequest{Title: album.Title, ReleaseType: string(album.Type), ReleaseYear: album.ReleaseYear, ReleaseDate: album.ReleaseDate},
@@ -80,7 +93,11 @@ func CreateMusicBrainzAlbumsTx(tx *gorm.DB, albums []MusicBrainzAlbum) error {
 			news = append(news, by...)
 		}
 		if album.LabelID != nil {
-			labels = append(labels, catalogm.ReleaseLabel{ReleaseID: album.ReleaseID, LabelID: *album.LabelID})
+			link := catalogm.ReleaseLabel{ReleaseID: album.ReleaseID, LabelID: *album.LabelID}
+			labels = append(labels, link)
+			if album.AnnounceToLabel {
+				labelNews = append(labelNews, link)
+			}
 			sources = append(sources, catalogm.ReleaseLabelAssertion{ReleaseID: album.ReleaseID, LabelID: *album.LabelID, Source: catalogm.ConnectionFactSourceMusicBrainz})
 		}
 	}
@@ -103,6 +120,11 @@ func CreateMusicBrainzAlbumsTx(tx *gorm.DB, albums []MusicBrainzAlbum) error {
 			return fmt.Errorf("failed to put releases in the roundup: %w", err)
 		}
 	}
+	if len(labelNews) > 0 {
+		if err := accrueLabelReleases(tx, labelNews, time.Now()); err != nil {
+			return fmt.Errorf("failed to put releases in the label roundup: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -116,8 +138,10 @@ func (a MusicBrainzAlbum) validate() error {
 		return errors.New("release title is required")
 	case len(a.Artists) == 0:
 		return errors.New("the album has no artist")
-	case a.Announce && a.ReleaseDate == nil:
+	case (a.Announce || a.AnnounceToLabel) && a.ReleaseDate == nil:
 		return errors.New("an album is not announced without its day")
+	case a.AnnounceToLabel && a.LabelID == nil:
+		return errors.New("an album without a label is not announced to its followers")
 	}
 	return nil
 }

@@ -182,7 +182,7 @@ func newChange(a albums.Album, at time.Time) change {
 	for _, artist := range a.Artists {
 		c.Artists = append(c.Artists, credit{ArtistID: artist.ArtistID, Name: artist.Name, Role: artist.Role})
 	}
-	c.Roundup = c.album().Announceable(at)
+	c.Roundup, c.LabelRoundup = c.album().Announceable(at), c.album().AnnounceableToLabel(at)
 	return c
 }
 
@@ -340,7 +340,7 @@ func (p plan) create(tx *gorm.DB) error {
 }
 
 func (c change) album() catalog.MusicBrainzAlbum {
-	album := catalog.MusicBrainzAlbum{ReleaseID: c.ReleaseID, ReleaseGroupID: c.ReleaseGroupID, Title: c.Title, Type: catalogm.ReleaseType(c.Type), ReleaseDate: c.ReleaseDate, ReleaseYear: c.ReleaseYear, Announce: c.Roundup}
+	album := catalog.MusicBrainzAlbum{ReleaseID: c.ReleaseID, ReleaseGroupID: c.ReleaseGroupID, Title: c.Title, Type: catalogm.ReleaseType(c.Type), ReleaseDate: c.ReleaseDate, ReleaseYear: c.ReleaseYear, Announce: c.Roundup, AnnounceToLabel: c.LabelRoundup}
 	for _, a := range c.Artists {
 		album.Artists = append(album.Artists, contracts.CreateReleaseArtistEntry{ArtistID: a.ArtistID, Role: a.Role})
 	}

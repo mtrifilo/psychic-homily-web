@@ -197,7 +197,7 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 		return nil
 	}
 	var pages, places, otherPlaces, handLinked []uint
-	alerts, unmailed, noCity := 0, 0, 0
+	alerts, unmailed, labelAlerts, labelUnsent, noCity := 0, 0, 0, 0, 0
 	for _, c := range p.Changes {
 		if len(c.After) > 0 {
 			pages = append(pages, c.ArtistID)
@@ -211,7 +211,7 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 		}
 		for _, r := range c.Releases {
 			unknown := false
-			for _, table := range []string{"artist_release_alert_batch", "release_external_links", "release_label_assertions"} {
+			for _, table := range []string{"artist_release_alert_batch", "label_release_alert_batch", "release_external_links", "release_label_assertions"} {
 				for _, row := range r.Rows[table] {
 					var of struct {
 						Source     *string `json:"source"`
@@ -225,6 +225,11 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 						alerts++
 						if of.Dispatched == nil {
 							unmailed++
+						}
+					case table == "label_release_alert_batch":
+						labelAlerts++
+						if of.Dispatched == nil {
+							labelUnsent++
 						}
 					case of.Source == nil || *of.Source == catalogm.ConnectionFactSourceUnknown:
 						unknown = true
@@ -243,10 +248,12 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 `, len(pages))
 	if p.Kind == mbtool.KindUndo {
 		fmt.Fprintf(out, "  releases put back into the weekly release email: %d, not mailed yet: %d; the next one can name those\n", alerts, unmailed)
+		fmt.Fprintf(out, "  releases put back into the weekly label roundup: %d, not sent yet: %d; the next one can name those\n", labelAlerts, labelUnsent)
 		fmt.Fprint(out, "  The releases have their old addresses again. Something a job made since stays.\n\n")
 		return nil
 	}
 	fmt.Fprintf(out, "  releases that drop out of the weekly release email: %d, not mailed yet: %d\n", alerts, unmailed)
+	fmt.Fprintf(out, "  releases that drop out of the weekly label roundup: %d, not sent yet: %d\n", labelAlerts, labelUnsent)
 	fmt.Fprintln(out, "  The old address of a deleted release answers 404, as after any deletion.")
 	if len(handLinked) > 0 {
 		fmt.Fprintf(out, "  Releases to delete with a listening link or a label of no known source, so perhaps from a person or\n    from the artist's own page; look at them before --confirm: %d\n", handLinked)

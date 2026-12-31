@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -560,7 +559,7 @@ func (s *LabelService) GetLabelCatalog(labelID uint, page contracts.LabelCatalog
 	for i, row := range rows {
 		releaseIDs[i] = row.ID
 	}
-	artistsByRelease, err := s.creditedArtistsByRelease(releaseIDs)
+	artistsByRelease, err := shared.BatchResolveReleaseArtists(s.db, releaseIDs)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -589,66 +588,6 @@ func (s *LabelService) GetLabelCatalog(labelID uint, page contracts.LabelCatalog
 	}
 
 	return responses, total, nil
-}
-
-// creditedArtistsByRelease returns, per release, the artists it is "by", in
-// one query for all of them. The rule matches the release page's
-// creditedReleaseArtists (frontend/features/releases/releaseSearchFacts.ts):
-// the main credits in credit position order, or the first credited artist when
-// there is no main credit; blank names are skipped. Keep the two in step.
-//
-// Credit position order is artist_releases.position, as the release detail
-// payload sorts it. That payload leaves ties in position unordered; here they
-// break by artist id so the result is stable. A main credit is unique per
-// artist (the key is artist, release, role), so the main list cannot repeat an
-// artist.
-func (s *LabelService) creditedArtistsByRelease(releaseIDs []uint) (map[uint][]contracts.ReleaseListArtist, error) {
-	result := make(map[uint][]contracts.ReleaseListArtist, len(releaseIDs))
-	if len(releaseIDs) == 0 {
-		return result, nil
-	}
-
-	type creditRow struct {
-		ReleaseID uint
-		ArtistID  uint
-		Name      string
-		Slug      *string
-		Role      string
-	}
-	var rows []creditRow
-	err := s.db.Table("artist_releases").
-		Select("artist_releases.release_id, artist_releases.artist_id, artists.name, artists.slug, artist_releases.role").
-		Joins("JOIN artists ON artists.id = artist_releases.artist_id").
-		Where("artist_releases.release_id IN ?", releaseIDs).
-		Order("artist_releases.release_id, artist_releases.position, artist_releases.artist_id, artist_releases.role").
-		Scan(&rows).Error
-	if err != nil {
-		return nil, fmt.Errorf("failed to get release artists: %w", err)
-	}
-
-	firstCredit := make(map[uint]contracts.ReleaseListArtist, len(releaseIDs))
-	for _, row := range rows {
-		if strings.TrimSpace(row.Name) == "" {
-			continue
-		}
-		artist := contracts.ReleaseListArtist{ID: row.ArtistID, Name: row.Name}
-		if row.Slug != nil {
-			artist.Slug = *row.Slug
-		}
-		if _, seen := firstCredit[row.ReleaseID]; !seen {
-			firstCredit[row.ReleaseID] = artist
-		}
-		if row.Role == string(catalogm.ArtistReleaseRoleMain) {
-			result[row.ReleaseID] = append(result[row.ReleaseID], artist)
-		}
-	}
-	for releaseID, artist := range firstCredit {
-		if _, hasMain := result[releaseID]; !hasMain {
-			result[releaseID] = []contracts.ReleaseListArtist{artist}
-		}
-	}
-
-	return result, nil
 }
 
 // AddArtistToLabel creates an artist-label association asserted by the person
@@ -709,6 +648,9 @@ func (s *LabelService) AddArtistToLabel(labelID, artistID, assertedByUserID uint
 // naming assertedByUserID, in the same transaction, whether the album label is
 // new or already existed. An existing editor row is left as it is, and rows of
 // other sources stay beside it.
+//
+// A link that this call creates puts a new release in the weekly roundup of the
+// label's followers (enqueueLabelReleaseAlert). One that existed does not.
 func (s *LabelService) AddReleaseToLabel(labelID, releaseID uint, catalogNumber *string, overwriteCatalogNumber bool, assertedByUserID uint) error {
 	if s.db == nil {
 		return fmt.Errorf("database not initialized")
@@ -739,21 +681,11 @@ func (s *LabelService) AddReleaseToLabel(labelID, releaseID uint, catalogNumber 
 	// primary key is safe under concurrent calls where a SELECT-then-INSERT
 	// (FirstOrCreate) would let two callers both miss the row and trip the PK.
 	//
-	// By default the conflict is DO NOTHING, so an existing row's catalog_number
-	// is left untouched (write-once). When the caller explicitly asks to
-	// overwrite AND supplies a number, the conflict instead updates just the
-	// catalog_number column (PSY-1194). A nil number with overwrite stays
-	// DO NOTHING so we never clobber an existing number with NULL.
-	onConflict := clause.OnConflict{DoNothing: true}
-	if overwriteCatalogNumber && catalogNumber != nil {
-		onConflict = clause.OnConflict{
-			Columns: []clause.Column{{Name: "release_id"}, {Name: "label_id"}},
-			DoUpdates: clause.Assignments(map[string]interface{}{
-				"catalog_number": *catalogNumber,
-			}),
-		}
-	}
-
+	// The conflict is DO NOTHING, so an existing row's catalog_number is left
+	// untouched (write-once), and RowsAffected says whether the link is new. When
+	// the caller explicitly asks to overwrite AND supplies a number, a second
+	// statement updates just that column of the existing row. A nil number never
+	// clobbers an existing one.
 	rl := catalogm.ReleaseLabel{
 		ReleaseID:     releaseID,
 		LabelID:       labelID,
@@ -766,11 +698,23 @@ func (s *LabelService) AddReleaseToLabel(labelID, releaseID uint, catalogNumber 
 		AssertedByUserID: &assertedByUserID,
 	}
 	return s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(onConflict).Create(&rl).Error; err != nil {
-			return fmt.Errorf("failed to create release-label link: %w", err)
+		created := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rl)
+		if created.Error != nil {
+			return fmt.Errorf("failed to create release-label link: %w", created.Error)
+		}
+		isNew := created.RowsAffected > 0
+		if !isNew && overwriteCatalogNumber && catalogNumber != nil {
+			if err := tx.Model(&catalogm.ReleaseLabel{}).
+				Where("release_id = ? AND label_id = ?", releaseID, labelID).
+				Update("catalog_number", *catalogNumber).Error; err != nil {
+				return fmt.Errorf("failed to correct the catalog number: %w", err)
+			}
 		}
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&assertion).Error; err != nil {
 			return fmt.Errorf("failed to record release-label source: %w", err)
+		}
+		if isNew {
+			enqueueLabelReleaseAlert(tx, rl)
 		}
 		return nil
 	})

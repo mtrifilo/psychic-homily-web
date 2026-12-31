@@ -27,6 +27,8 @@ type change struct {
 	// Roundup is whether the album goes in the weekly roundup of the artists'
 	// followers.
 	Roundup bool `json:"roundup"`
+	// LabelRoundup is whether it goes in that of the label's followers.
+	LabelRoundup bool `json:"label_roundup,omitempty"`
 }
 
 type credit struct {
@@ -56,6 +58,9 @@ func (c change) String() string {
 	}
 	if c.Roundup {
 		out += ", in the roundup"
+	}
+	if c.LabelRoundup {
+		out += ", in the label roundup"
 	}
 	return out
 }
