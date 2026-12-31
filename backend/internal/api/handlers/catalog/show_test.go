@@ -1129,7 +1129,7 @@ func TestUpdateShowHandler_Unauthorized(t *testing.T) {
 	otherUser := uint(99)
 	showMock := &testhelpers.MockShowService{
 		GetShowFn: func(_ uint) (*contracts.ShowResponse, error) {
-			return &contracts.ShowResponse{ID: 1, SubmittedBy: &otherUser}, nil
+			return &contracts.ShowResponse{ID: 1, SubmittedBy: &otherUser, Status: "approved"}, nil
 		},
 	}
 	h := NewShowHandler(showMock, nil, nil, nil, nil, nil, nil, testhelpers.AllShowsVisible(), nil)
@@ -1369,7 +1369,7 @@ func TestDeleteShowHandler_AdminSuccess(t *testing.T) {
 	otherUser := uint(99)
 	showMock := &testhelpers.MockShowService{
 		GetShowFn: func(_ uint) (*contracts.ShowResponse, error) {
-			return &contracts.ShowResponse{ID: 1, SubmittedBy: &otherUser}, nil
+			return &contracts.ShowResponse{ID: 1, SubmittedBy: &otherUser, Status: "approved"}, nil
 		},
 		DeleteShowFn: func(_ uint) error { return nil },
 	}
@@ -1399,7 +1399,7 @@ func TestDeleteShowHandler_Unauthorized(t *testing.T) {
 	otherUser := uint(99)
 	showMock := &testhelpers.MockShowService{
 		GetShowFn: func(_ uint) (*contracts.ShowResponse, error) {
-			return &contracts.ShowResponse{ID: 1, SubmittedBy: &otherUser}, nil
+			return &contracts.ShowResponse{ID: 1, SubmittedBy: &otherUser, Status: "approved"}, nil
 		},
 	}
 	h := NewShowHandler(showMock, nil, nil, nil, nil, nil, nil, testhelpers.AllShowsVisible(), nil)
@@ -1605,7 +1605,7 @@ func TestSetShowSoldOutHandler_NotOwner(t *testing.T) {
 	otherUser := uint(99)
 	showMock := &testhelpers.MockShowService{
 		GetShowFn: func(_ uint) (*contracts.ShowResponse, error) {
-			return &contracts.ShowResponse{ID: 1, SubmittedBy: &otherUser}, nil
+			return &contracts.ShowResponse{ID: 1, SubmittedBy: &otherUser, Status: "approved"}, nil
 		},
 	}
 	h := NewShowHandler(showMock, nil, nil, nil, nil, nil, nil, testhelpers.AllShowsVisible(), nil)
@@ -1651,7 +1651,7 @@ func TestSetShowCancelledHandler_NotOwner(t *testing.T) {
 	otherUser := uint(99)
 	showMock := &testhelpers.MockShowService{
 		GetShowFn: func(_ uint) (*contracts.ShowResponse, error) {
-			return &contracts.ShowResponse{ID: 1, SubmittedBy: &otherUser}, nil
+			return &contracts.ShowResponse{ID: 1, SubmittedBy: &otherUser, Status: "approved"}, nil
 		},
 	}
 	h := NewShowHandler(showMock, nil, nil, nil, nil, nil, nil, testhelpers.AllShowsVisible(), nil)

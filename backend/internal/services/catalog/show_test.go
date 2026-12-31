@@ -2195,28 +2195,42 @@ func (suite *ShowServiceIntegrationTestSuite) TestPublishShow_Success() {
 	suite.Equal("approved", resp.Status)
 }
 
-func (suite *ShowServiceIntegrationTestSuite) TestPublishShow_Unauthorized() {
-	user := suite.createTestUser()
-	req := &contracts.CreateShowRequest{
-		Title:             "Unauth Publish",
-		EventDate:         time.Date(2026, 9, 2, 20, 0, 0, 0, time.UTC),
-		City:              "Phoenix",
-		State:             "AZ",
-		Venues:            []contracts.CreateShowVenue{{Name: "Unauth Pub Venue", City: "Phoenix", State: "AZ"}},
-		Artists:           []contracts.CreateShowArtist{{Name: "Unauth Pub Artist", IsHeadliner: boolPtr(true)}},
-		SubmittedByUserID: &user.ID,
-		IsPrivate:         true,
+// Whether a user may see the show comes before whether they may change it, and
+// both come before the status the change starts from.
+func (suite *ShowServiceIntegrationTestSuite) TestStatusChange_RefusesAStranger() {
+	stranger := suite.createTestUser()
+	changes := map[string]struct {
+		call         func(showID, userID uint, isAdmin bool) (*contracts.ShowResponse, error)
+		unauthorized string
+	}{
+		"unpublish":    {suite.showService.UnpublishShow, apperrors.CodeShowUnpublishUnauthorized},
+		"make private": {suite.showService.MakePrivateShow, apperrors.CodeShowMakePrivateUnauthorized},
+		"publish":      {suite.showService.PublishShow, apperrors.CodeShowPublishUnauthorized},
 	}
-	created, err := suite.showService.CreateShow(req)
-	suite.Require().NoError(err)
+	show := suite.createTestShow()
 
-	differentUser := suite.createTestUser()
-	_, err = suite.showService.PublishShow(created.ID, differentUser.ID, false)
+	for name, change := range changes {
+		for _, status := range []catalogm.ShowStatus{
+			catalogm.ShowStatusApproved, catalogm.ShowStatusPending, catalogm.ShowStatusPrivate, catalogm.ShowStatusRejected,
+		} {
+			msg := fmt.Sprintf("%s, %s", name, status)
+			suite.Require().NoError(suite.db.Model(&catalogm.Show{}).Where("id = ?", show.ID).Update("status", status).Error)
 
-	suite.Require().Error(err)
-	var showErr *apperrors.ShowError
-	suite.ErrorAs(err, &showErr)
-	suite.Equal(apperrors.CodeShowPublishUnauthorized, showErr.Code)
+			_, err := change.call(show.ID, stranger.ID, false)
+
+			want := apperrors.CodeShowNotFound
+			if status == catalogm.ShowStatusApproved {
+				want = change.unauthorized
+			}
+			var showErr *apperrors.ShowError
+			suite.Require().ErrorAs(err, &showErr, msg)
+			suite.Equal(want, showErr.Code, msg)
+
+			var stored catalogm.Show
+			suite.Require().NoError(suite.db.First(&stored, show.ID).Error)
+			suite.Equal(status, stored.Status, msg)
+		}
+	}
 }
 
 // =============================================================================

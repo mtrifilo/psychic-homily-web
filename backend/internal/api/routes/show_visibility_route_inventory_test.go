@@ -80,17 +80,6 @@ const (
 	// adminOnly: the route is registered on the admin group, which is allowed to
 	// see every show.
 	adminOnly
-	// writeOracleDeferred: an authenticated caller can still distinguish a gated
-	// show from a nonexistent one by whether the write succeeds. Deliberately
-	// open pending a product decision on the write policy for this family; see
-	// the ticket's scope-deviation note.
-	//
-	// This says NOTHING about what the surface discloses. The comment-
-	// subscription family carried this disposition while it DID publish a gated
-	// show's title and slug through the watching list, which was a known open
-	// leak recorded here rather than a claim of safety; PSY-1983 closed it and
-	// moved that family to `gated`. Read the remaining entries the same way.
-	writeOracleDeferred
 	// notShowAddressable: the route takes an {entity_type} segment but its
 	// allowlist does not accept a show, so no show id can reach it. Recorded
 	// rather than omitted so that widening the allowlist has to come here.
@@ -108,8 +97,6 @@ func (d showRouteDisposition) String() string {
 		return "selfScoped"
 	case adminOnly:
 		return "adminOnly"
-	case writeOracleDeferred:
-		return "writeOracleDeferred"
 	case notShowAddressable:
 		return "notShowAddressable"
 	}
@@ -176,19 +163,28 @@ var showAddressableRoutes = map[string]showRouteDisposition{
 	// ticket's list, which is the guard working.
 	"HEAD /venues/{venue_id}/shows/{year}/exists": gated,
 
+	// Reporting a show, and reading the caller's own report back: whoever may see
+	// a show may report it. show_write_visibility_test.go holds this group and the
+	// next one to it.
+	"POST /shows/{show_id}/report":          gated,
+	"POST /shows/{entity_id}/entity-report": gated,
+	"GET /shows/{show_id}/my-report":        gated,
+
+	// Changing a show: 404 for a caller who may not see it, 403 for one who may
+	// see it and is neither its submitter nor an admin.
+	"PUT /shows/{show_id}":               gated,
+	"DELETE /shows/{show_id}":            gated,
+	"POST /shows/{show_id}/unpublish":    gated,
+	"POST /shows/{show_id}/make-private": gated,
+	"POST /shows/{show_id}/publish":      gated,
+	"POST /shows/{show_id}/sold-out":     gated,
+	"POST /shows/{show_id}/cancelled":    gated,
+
 	// Self-scoped: authenticated, and only about the caller's own row.
 	// Unsaving works on a show the caller may no longer see. Only somebody who
 	// saved it can tell it from a missing one, which gating would not change
 	// without leaving them a save they cannot take back.
-	"DELETE /saved-shows/{show_id}":      selfScoped,
-	"GET /shows/{show_id}/my-report":     selfScoped,
-	"PUT /shows/{show_id}":               selfScoped,
-	"DELETE /shows/{show_id}":            selfScoped,
-	"POST /shows/{show_id}/unpublish":    selfScoped,
-	"POST /shows/{show_id}/make-private": selfScoped,
-	"POST /shows/{show_id}/publish":      selfScoped,
-	"POST /shows/{show_id}/sold-out":     selfScoped,
-	"POST /shows/{show_id}/cancelled":    selfScoped,
+	"DELETE /saved-shows/{show_id}": selfScoped,
 	// Deliberately NOT gated, and self-scoped is the honest reading: it deletes
 	// the caller's own row and answers identically whether one was there, so it
 	// publishes nothing and offers no oracle. Gating it would only remove the
@@ -218,13 +214,6 @@ var showAddressableRoutes = map[string]showRouteDisposition{
 	"GET /admin/pending-edits/entity/{entity_type}/{entity_id}": adminOnly,
 	// The source registry's read; its entity_type enum is venue and label.
 	"GET /admin/sources/{entity_type}/{entity_id}": adminOnly,
-
-	// Deferred write oracles. Each needs a product call, not a code call. Both
-	// are report routes: refusing a report on a gated show would remove the only
-	// way to report the show a submitter can still see, so the policy question is
-	// who may file one rather than how to spell the gate.
-	"POST /shows/{show_id}/report":          writeOracleDeferred,
-	"POST /shows/{entity_id}/entity-report": writeOracleDeferred,
 }
 
 // showAddressablePathPattern matches the path shapes a show id can travel in.
@@ -261,6 +250,7 @@ func TestEveryShowAddressableRouteHasADisposition(t *testing.T) {
 			"the disposition that is TRUE of it, and if that disposition is `gated`, add the "+
 			"behaviour assertion to the matching suite in this package as well: "+
 			"show_subresource_visibility_test.go for routes addressed by a show id, "+
+			"show_write_visibility_test.go for those that report or change a show, "+
 			"comment_subscription_visibility_test.go for the self-scoped /me/… family.",
 			len(undecided), undecided)
 	}

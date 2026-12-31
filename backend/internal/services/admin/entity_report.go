@@ -72,11 +72,8 @@ func (s *EntityReportService) CreateEntityReport(req *contracts.CreateEntityRepo
 	// (private, or its creator closed: shared.CollectionServedTo) answers
 	// exactly as one that does not exist.
 	//
-	// A COLLECTION is the only reportable type gated HERE. Shows have a read-time
-	// rule of their own and are deliberately not gated on this route: refusing a
-	// report on a gated show would remove the only way a submitter can report
-	// their own withdrawn show. That trade does not arise for collections, whose
-	// creator is the one person who can see them. Any OTHER reportable type that
+	// A SHOW follows the shared show visibility rule, so its submitter and an
+	// admin can report one that is not public. Any OTHER reportable type that
 	// gains a read-time rule needs a case here rather than the default branch,
 	// which probes existence and nothing else.
 	//
@@ -90,13 +87,25 @@ func (s *EntityReportService) CreateEntityReport(req *contracts.CreateEntityRepo
 		if !shared.CollectionServedTo(s.db, req.EntityID, viewer) {
 			return nil, apperrors.ErrEntityReportEntityNotFound(req.EntityType, req.EntityID)
 		}
+	case communitym.EntityReportEntityShow:
+		showViewer, err := shared.ShowViewerByUserID(s.db, req.UserID)
+		if err != nil {
+			return nil, apperrors.ErrEntityReportInternal(err)
+		}
+		visible, err := shared.ShowExistsAndVisible(s.db, req.EntityID, showViewer)
+		if err != nil {
+			return nil, apperrors.ErrEntityReportInternal(err)
+		}
+		if !visible {
+			return nil, apperrors.ErrEntityReportEntityNotFound(req.EntityType, req.EntityID)
+		}
 	case communitym.EntityReportEntityComment:
 		if !s.commentParentVisible(req.EntityID, viewer) {
 			return nil, apperrors.ErrEntityReportEntityNotFound(req.EntityType, req.EntityID)
 		}
 	default:
 		// Every type reaching here has a plural table name and no read-time rule.
-		// The two that do not are the cases above.
+		// Those with a rule are the cases above.
 		tableName := req.EntityType + "s"
 		var count int64
 		if err := s.db.Table(tableName).Where("id = ?", req.EntityID).Count(&count).Error; err != nil {

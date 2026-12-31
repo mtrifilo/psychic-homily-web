@@ -1118,6 +1118,20 @@ func (h *ShowHandler) GetUpcomingShowsHandler(ctx context.Context, req *GetUpcom
 	}, nil
 }
 
+// showForEdit loads the show a route is about to change. One the caller may not
+// see is returned as missing; whether they may edit it is for the route to decide.
+func (h *ShowHandler) showForEdit(ctx context.Context, showID uint) (*contracts.ShowResponse, error) {
+	show, err := h.showService.GetShow(showID)
+	if err != nil {
+		return nil, err
+	}
+	if !shared.ShowRowVisible(
+		catalogm.ShowStatus(show.Status), show.SubmittedBy, middleware.GetShowViewerFromContext(ctx)) {
+		return nil, apperrors.ErrShowNotFound(showID)
+	}
+	return show, nil
+}
+
 // UpdateShowHandler handles PUT /shows/{show_id}
 func (h *ShowHandler) UpdateShowHandler(ctx context.Context, req *UpdateShowRequest) (*UpdateShowResponse, error) {
 	requestID := logger.GetRequestID(ctx)
@@ -1173,7 +1187,7 @@ func (h *ShowHandler) UpdateShowHandler(ctx context.Context, req *UpdateShowRequ
 	}
 
 	// Fetch show to check ownership
-	existingShow, err := h.showService.GetShow(uint(showID))
+	existingShow, err := h.showForEdit(ctx, uint(showID))
 	if err != nil {
 		showErr := apperrors.ErrShowNotFound(uint(showID))
 		logger.FromContext(ctx).Warn("show_update_not_found",
@@ -1435,7 +1449,7 @@ func (h *ShowHandler) DeleteShowHandler(ctx context.Context, req *DeleteShowRequ
 	)
 
 	// Fetch show to check ownership
-	show, err := h.showService.GetShow(uint(showID))
+	show, err := h.showForEdit(ctx, uint(showID))
 	if err != nil {
 		showErr := apperrors.ErrShowNotFound(uint(showID))
 		logger.FromContext(ctx).Warn("show_delete_not_found",
@@ -1963,7 +1977,7 @@ func (h *ShowHandler) SetShowSoldOutHandler(ctx context.Context, req *SetShowSol
 	}
 
 	// Get the show to check ownership
-	show, err := h.showService.GetShow(uint(showID))
+	show, err := h.showForEdit(ctx, uint(showID))
 	if err != nil {
 		var showErr *apperrors.ShowError
 		if errors.As(err, &showErr) && showErr.Code == apperrors.CodeShowNotFound {
@@ -2046,7 +2060,7 @@ func (h *ShowHandler) SetShowCancelledHandler(ctx context.Context, req *SetShowC
 	}
 
 	// Get the show to check ownership
-	show, err := h.showService.GetShow(uint(showID))
+	show, err := h.showForEdit(ctx, uint(showID))
 	if err != nil {
 		var showErr *apperrors.ShowError
 		if errors.As(err, &showErr) && showErr.Code == apperrors.CodeShowNotFound {

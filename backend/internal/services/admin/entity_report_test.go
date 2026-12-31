@@ -894,10 +894,7 @@ func (s *EntityReportServiceIntegrationTestSuite) TestReviewerName_Included() {
 //
 // The report response carries the entity's resolved title and slug, so an
 // existence probe on its own would hand a private collection's identity to
-// whoever guesses its integer id. Collections are the only reportable type with
-// a read-time rule that this refusal costs nothing: their creator is the one
-// person who can see them, and they are the one person the refusal does not
-// apply to.
+// whoever guesses its integer id.
 func (s *EntityReportServiceIntegrationTestSuite) TestCreateEntityReport_PrivateCollectionAnswersLikeAMissingOne() {
 	creator := s.createTestUser()
 	stranger := s.createTestUser()
@@ -947,4 +944,43 @@ func (s *EntityReportServiceIntegrationTestSuite) TestCreateEntityReport_Private
 	s.Require().NoError(s.db.Create(open).Error)
 	_, err = report(stranger.ID, open.ID)
 	s.Require().NoError(err)
+}
+
+// The same rule for a show, whose submitter and admins may see one that is not
+// public. An earlier report of the caller's own changes nothing.
+func (s *EntityReportServiceIntegrationTestSuite) TestCreateEntityReport_ShowFollowsShowVisibility() {
+	submitter, stranger, reporter, admin := s.createTestUser(), s.createTestUser(), s.createTestUser(), s.createTestUser()
+	s.Require().NoError(s.db.Model(admin).Update("is_admin", true).Error)
+
+	report := func(userID, showID uint) (*contracts.EntityReportResponse, error) {
+		return s.svc.CreateEntityReport(&contracts.CreateEntityReportRequest{
+			EntityType: "show", EntityID: showID, UserID: userID, ReportType: "cancelled",
+		})
+	}
+
+	for _, status := range []catalogm.ShowStatus{
+		catalogm.ShowStatusPending, catalogm.ShowStatusPrivate, catalogm.ShowStatusRejected,
+	} {
+		show := s.createTestShow()
+		s.Require().NoError(s.db.Model(show).Update("submitted_by", submitter.ID).Error)
+		_, err := report(reporter.ID, show.ID)
+		s.Require().NoError(err, "%s: a public show is reportable by anyone", status)
+		s.Require().NoError(s.db.Model(show).Update("status", status).Error)
+
+		for who, userID := range map[string]uint{"stranger": stranger.ID, "earlier reporter": reporter.ID} {
+			resp, err := report(userID, show.ID)
+			s.Nil(resp, "%s, %s", status, who)
+			s.Equal(apperrors.ErrEntityReportEntityNotFound("show", show.ID), err, "%s, %s", status, who)
+		}
+		for who, userID := range map[string]uint{"submitter": submitter.ID, "admin": admin.ID} {
+			resp, err := report(userID, show.ID)
+			s.Require().NoError(err, "%s, %s", status, who)
+			s.Equal("Test Show", resp.EntityName)
+		}
+	}
+
+	for who, userID := range map[string]uint{"stranger": stranger.ID, "admin": admin.ID} {
+		_, err := report(userID, 99999999)
+		s.Equal(apperrors.ErrEntityReportEntityNotFound("show", 99999999), err, who)
+	}
 }
