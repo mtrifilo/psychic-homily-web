@@ -44,6 +44,15 @@ type stored struct {
 	holdingPage map[mbtool.Account][]*storedArtist
 }
 
+// holdingLink gives the artists with a link to the page that a change saved.
+func (s stored) holdingLink(c change) []*storedArtist {
+	if c.Field == placeField {
+		return nil
+	}
+	page, _ := mbtool.AccountOf(*c.After[c.Field])
+	return s.holdingPage[page]
+}
+
 // loadStored reads every artist, since any of them can hold a planned link.
 func loadStored(tx *gorm.DB) (stored, error) {
 	var rows []struct {

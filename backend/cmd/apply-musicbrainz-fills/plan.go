@@ -282,29 +282,27 @@ func whyNotTheValue(a fillsOf, f fill, before values, now stored) (reason, detai
 func planUndo(saved []change, now stored) plan {
 	p := plan{Kind: mbtool.KindUndo}
 	for _, c := range saved {
-		s := skip{ArtistID: c.ArtistID, Name: c.Name, Field: c.Field}
 		artist, exists := now.byID[c.ArtistID]
-		if !exists {
+		var before values
+		if exists {
+			before = artist.columns(c.Field)
+		}
+		s := skip{ArtistID: c.ArtistID, Name: c.Name, Field: c.Field}
+		switch {
+		case !exists:
 			s.Reason = skipGone
-			if c.Field != placeField {
-				account, _ := mbtool.AccountOf(*c.After[c.Field])
-				if held := now.holdingPage[account]; len(held) > 0 {
-					s.Detail = fmt.Sprintf("%s has %s now and keeps it", held[0].describe(), c.After)
-				}
+			if held := now.holdingLink(c); len(held) > 0 {
+				s.Detail = fmt.Sprintf("%s has %s now and keeps it", held[0].describe(), c.After)
 			}
-			p.Skips = append(p.Skips, s)
+		case before.same(c.After):
+			p.Changes = append(p.Changes, change{ArtistID: c.ArtistID, Name: artist.Name, Field: c.Field, Before: before, After: c.Before})
 			continue
-		}
-		before := artist.columns(c.Field)
-		if !before.same(c.After) {
+		case before.blank():
+			s.Reason = skipEmpty
+		default:
 			s.Reason, s.Detail = skipChanged, before.String()
-			if before.blank() {
-				s.Reason, s.Detail = skipEmpty, ""
-			}
-			p.Skips = append(p.Skips, s)
-			continue
 		}
-		p.Changes = append(p.Changes, change{ArtistID: c.ArtistID, Name: artist.Name, Field: c.Field, Before: before, After: c.Before})
+		p.Skips = append(p.Skips, s)
 	}
 	return p
 }
