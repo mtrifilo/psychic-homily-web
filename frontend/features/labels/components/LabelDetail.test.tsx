@@ -546,7 +546,7 @@ describe('LabelDetail', () => {
       expect(screen.queryByText('Heard on')).toBeNull()
     })
 
-    it('puts the phone copies of label mates and About between Catalog and Links', () => {
+    it('puts the phone copy of label mates between Catalog and Links, and the description in the header', () => {
       mockUseLabelProfile.mockReturnValue({ data: PROFILE })
       mockUseLabel.mockReturnValue({
         data: makeLabel({
@@ -558,12 +558,15 @@ describe('LabelDetail', () => {
       })
       renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
       const order = within(screen.getByTestId('content-slot'))
-        .getAllByTestId(/^(label-catalog|label-mates|label-about-phone|social-links)$/)
+        .getAllByTestId(/^(label-catalog|label-mates|social-links)$/)
         .map(node => node.getAttribute('data-testid'))
-      expect(order).toEqual(['label-catalog', 'label-mates', 'label-about-phone', 'social-links'])
+      expect(order).toEqual(['label-catalog', 'label-mates', 'social-links'])
+      expect(within(screen.getByTestId('subtitle')).getByTestId('label-description-phone')).toHaveTextContent(
+        'Seattle label since 1988.'
+      )
     })
 
-    it('prints the description under About on every width', () => {
+    it('prints the description under About on desktop and in the header on phones', () => {
       mockUseLabel.mockReturnValue({
         data: makeLabel({ description: 'Seattle label since 1988.' }),
         isLoading: false,
@@ -571,14 +574,14 @@ describe('LabelDetail', () => {
       })
       renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
       expect(screen.getByTestId('label-about')).toHaveClass('hidden', 'lg:block')
-      expect(screen.getByTestId('label-about-phone')).toHaveClass('lg:hidden')
-      for (const about of screen.getAllByTestId(/^label-about/)) {
+      expect(screen.getByTestId('label-description-phone')).toHaveClass('lg:hidden')
+      for (const about of screen.getAllByTestId(/^label-(about|description-phone)$/)) {
         expect(about).toHaveTextContent('Seattle label since 1988.')
         expect(within(about).queryByTestId('bracket-Suggest description')).toBeNull()
       }
     })
 
-    it.each(['label-about', 'label-about-phone'])(
+    it.each(['label-about', 'label-description-phone'])(
       'invites a signed-in visitor to write the missing description in %s', testId => {
       signedIn()
       mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })

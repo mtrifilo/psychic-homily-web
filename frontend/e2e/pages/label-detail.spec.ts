@@ -38,11 +38,11 @@ test('label detail: shows first, one player lookup, roster and catalog', async (
   const main = page.getByRole('main')
 
   await expect(main.getByRole('heading', { name: 'Run For Cover Records', level: 1 })).toBeVisible()
-  await expect(main.getByText('Alert me to shows').first()).toBeVisible()
+  await expect(main.getByText('Alert me to shows')).toHaveCount(1)
 
-  const upcoming = main.getByRole('table', { name: 'Upcoming shows' })
-  await expect(upcoming.getByRole('link', { name: 'Jimmy Eat World' }).first()).toBeVisible()
-  const roster = main.getByRole('table', { name: 'Roster' })
+  const upcoming = main.getByRole('table', { name: 'Upcoming shows by artist' })
+  await expect(upcoming.getByRole('link', { name: 'Jimmy Eat World' })).toHaveCount(1)
+  const roster = main.getByRole('list', { name: 'Roster' })
   await expect(roster.getByRole('link', { name: 'Jimmy Eat World' })).toHaveAttribute(
     'href',
     '/artists/jimmy-eat-world'

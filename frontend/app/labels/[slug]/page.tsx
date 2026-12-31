@@ -6,9 +6,9 @@ import { Loader2 } from 'lucide-react'
 import { HydrationBoundary } from '@tanstack/react-query'
 import { LabelDetail } from '@/features/labels/components'
 import { labelEndpoints } from '@/features/labels/api'
-import { fetchLabelShowsSeed } from '@/features/labels/fetchLabelShowsSeed'
 import { withoutPassedNextShows, withoutPassedUpcoming } from '@/features/labels/withoutPassedLabelShows'
 import {
+  LABEL_ROSTER_NAMES,
   LABEL_SUMMARY_ROWS,
   LABEL_UPCOMING_NEAR_LIMIT,
   NO_NEAR_CITIES,
@@ -18,6 +18,7 @@ import type {
   LabelDetail as LabelDetailData,
   LabelProfile,
   LabelRosterPage,
+  LabelTouring,
 } from '@/features/labels/types'
 import { API_BASE_URL } from '@/lib/api-base'
 import { fetchListPayload } from '@/lib/ssr/fetchListPayload'
@@ -130,8 +131,8 @@ export default async function LabelPage({ params }: LabelPageProps) {
   // lists are thrown away for a label that turns out not to exist, which the
   // proxy's existence check already filters before this route renders.
   //
-  // The list reads ask the URLs the page's summary hooks ask: the first ten
-  // roster artists, the newest ten releases, and Upcoming with no near city
+  // The list reads ask the URLs the page's summary hooks ask: the first
+  // roster names, the newest ten releases, and Upcoming with no near city
   // (the visitor's city is a browser-side answer; the section shows these rows
   // until it arrives). The profile's facts and label mates are optional: without
   // it the page renders whole, minus those lines. The slug is encoded because route params arrive
@@ -143,7 +144,7 @@ export default async function LabelPage({ params }: LabelPageProps) {
   const [labelData, roster, catalog, upcoming, profile] = await Promise.all([
     getLabel(slug),
     fetchListPayload<LabelRosterPage>({
-      url: labelEndpoints.ROSTER_PAGE(listSlug, LABEL_SUMMARY_ROWS),
+      url: labelEndpoints.ROSTER_PAGE(listSlug, LABEL_ROSTER_NAMES),
       collection: 'artists',
       service: 'label-page-roster',
       pathFamily: '/labels/{slug}/artists',
@@ -156,13 +157,17 @@ export default async function LabelPage({ params }: LabelPageProps) {
       pathFamily: '/labels/{slug}/releases',
       notFoundIsAnswer: true,
     }),
-    fetchLabelShowsSeed(
-      labelEndpoints.SHOWS(listSlug, {
+    fetchListPayload<LabelTouring>({
+      url: labelEndpoints.TOURING(listSlug, {
         cities: NO_NEAR_CITIES,
         nearLimit: LABEL_UPCOMING_NEAR_LIMIT,
         limit: LABEL_SUMMARY_ROWS,
-      })
-    ),
+      }),
+      collection: 'everywhere',
+      service: 'label-page-touring',
+      pathFamily: '/labels/{slug}/touring-artists',
+      notFoundIsAnswer: true,
+    }),
     fetchListPayload<LabelProfile>({
       url: labelEndpoints.PROFILE(listSlug),
       collection: 'label_mates',

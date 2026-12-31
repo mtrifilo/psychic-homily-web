@@ -41,6 +41,7 @@ import {
   missingFactsSentence,
   missingLabelFacts,
 } from '../labelPage'
+import { LabelDescription } from './LabelDescription'
 import { LabelPlayer } from './LabelPlayer'
 import { LabelUpcoming } from './LabelUpcoming'
 import { LabelRoster } from './LabelRoster'
@@ -203,22 +204,24 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
   }
 
   const showDescriptionPrompt = isAuthenticated && !hasDescription
-  const description = hasDescription ? (
-    <p className="text-sm leading-relaxed text-muted-foreground whitespace-pre-line">
-      {label.description}
-    </p>
-  ) : showDescriptionPrompt ? (
+  const descriptionPrompt = showDescriptionPrompt ? (
     <p className="text-sm text-muted-foreground">
       Nobody has written about {label.name} yet. Know the story?{' '}
       <BracketLink label="Suggest description" onClick={() => openEditor('description')} />
     </p>
   ) : null
+  const description = hasDescription ? (
+    <p className="text-sm leading-relaxed text-muted-foreground whitespace-pre-line">
+      {label.description}
+    </p>
+  ) : (
+    descriptionPrompt
+  )
 
-  // About and the label mates each have two places: the right column on desktop,
-  // and between Catalog and Links on phones, where the right column would put
-  // them below Links. The other copy is display:none, so one is ever read out.
-  // The phone's About holds only the description: its profile lines are the
-  // strip under the header.
+  // The description, the profile lines and the label mates each have two
+  // places: the right column on desktop; on phones, where that column would come
+  // below Links, the header for the first two and the row after Catalog for the
+  // mates. The other copy is display:none, so one is ever read out.
   const desktopAbout = (description || presentFacts(facts).length > 0) && (
     <section className="hidden lg:block" data-testid="label-about">
       <SectionHeader title="About" as="h2" size="md" />
@@ -228,11 +231,10 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
       </div>
     </section>
   )
-  const phoneAbout = description && (
-    <section className="lg:hidden" data-testid="label-about-phone">
-      <SectionHeader title="About" as="h2" size="md" />
-      {description}
-    </section>
+  const phoneDescription = (hasDescription || descriptionPrompt) && (
+    <div className="lg:hidden" data-testid="label-description-phone">
+      {hasDescription ? <LabelDescription key={label.id} text={label.description!.trim()} /> : descriptionPrompt}
+    </div>
   )
   const labelMates = (className: string) => (
     <LabelMates
@@ -262,7 +264,7 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
             title={label.name}
             actionsPlacement="below"
             subtitle={
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <IdentityLine label={label} />
                 {missingFacts.length > 0 && (
                   <p className="text-xs text-muted-foreground" data-testid="label-missing-facts">
@@ -273,6 +275,7 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
                     />
                   </p>
                 )}
+                {phoneDescription}
               </div>
             }
             actions={
@@ -329,13 +332,12 @@ export function LabelDetail({ idOrSlug }: LabelDetailProps) {
     >
       <div className="space-y-8">
         <div>
-          <LabelUpcoming labelIdOrSlug={idOrSlug} labelId={label.id} labelName={label.name} />
+          <LabelUpcoming labelIdOrSlug={idOrSlug} labelName={label.name} />
           <LabelPlayer key={label.id} labelIdOrSlug={idOrSlug} />
         </div>
         <LabelRoster labelIdOrSlug={idOrSlug} />
         <LabelCatalog labelIdOrSlug={idOrSlug} labelId={label.id} />
         {labelMates('lg:hidden')}
-        {phoneAbout}
         {hasSocialLinks && (
           <section>
             <SectionHeader title="Links" as="h2" size="md" />

@@ -162,31 +162,30 @@ const CATALOG = {
   total: 3,
 }
 
-const SHOW = {
-  id: 77,
-  slug: 'alvvays-2027-01-09',
-  title: '',
-  event_date: '2099-01-10T03:00:00Z',
-  city: 'Phoenix',
-  state: 'AZ',
-  status: 'approved',
-  is_cancelled: false,
-  is_sold_out: false,
-  artists: [
-    { id: 119, slug: 'alvvays', name: 'Alvvays', is_headliner: true, set_type: 'headliner', position: 0 },
-  ],
-  venues: [
-    { id: 4, slug: 'crescent-ballroom', name: 'Crescent Ballroom', city: 'Phoenix', state: 'AZ', timezone: null },
-  ],
+const TOURING_ARTIST = {
+  id: 119,
+  slug: 'alvvays',
+  name: 'Alvvays',
+  show: {
+    id: 77,
+    slug: 'alvvays-2027-01-09',
+    event_date: '2099-01-09',
+    venue_name: 'Crescent Ballroom',
+    venue_slug: 'crescent-ballroom',
+    venue_city: 'Phoenix',
+    venue_state: 'AZ',
+  },
+  other_show_count: 0,
+  label_mate_names: [],
+  label_mate_count: 0,
 }
 
-const SHOWS = {
-  near: { shows: [], total: 0 },
-  everywhere: { shows: [SHOW], total: 1 },
+const TOURING = {
+  near: { artists: [], total_artists: 0, total_shows: 0 },
+  everywhere: [TOURING_ARTIST],
+  total_artists: 1,
   total_shows: 1,
   total_cities: 1,
-  limit: 10,
-  offset: 0,
 }
 
 const PROFILE = {
@@ -202,7 +201,7 @@ const PROFILE = {
 const labelFetch = vi.fn()
 const rosterFetch = vi.fn()
 const catalogFetch = vi.fn()
-const showsFetch = vi.fn()
+const touringFetch = vi.fn()
 const profileFetch = vi.fn()
 
 beforeEach(() => {
@@ -210,13 +209,13 @@ beforeEach(() => {
   labelFetch.mockImplementation(async () => jsonBodyResponse(buildLabel()))
   rosterFetch.mockImplementation(async () => jsonBodyResponse(ROSTER))
   catalogFetch.mockImplementation(async () => jsonBodyResponse(CATALOG))
-  showsFetch.mockImplementation(async () => jsonBodyResponse(SHOWS))
+  touringFetch.mockImplementation(async () => jsonBodyResponse(TOURING))
   profileFetch.mockImplementation(async () => jsonBodyResponse(PROFILE))
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
     const path = new URL(String(url), 'http://test.local').pathname
     if (path.endsWith('/artists')) return rosterFetch(url, init)
     if (path.endsWith('/releases')) return catalogFetch(url, init)
-    if (path.endsWith('/shows')) return showsFetch(url, init)
+    if (path.endsWith('/touring-artists')) return touringFetch(url, init)
     if (path.endsWith('/profile')) return profileFetch(url, init)
     if (/\/labels\/[^/]+$/.test(path)) return labelFetch(url, init)
     throw new Error(`unexpected fetch in this suite: ${String(url)}`)
@@ -307,7 +306,7 @@ describe('labels/[slug] generateMetadata', () => {
     expect(labelFetch).toHaveBeenCalledTimes(1)
     expect(rosterFetch).not.toHaveBeenCalled()
     expect(catalogFetch).not.toHaveBeenCalled()
-    expect(showsFetch).not.toHaveBeenCalled()
+    expect(touringFetch).not.toHaveBeenCalled()
     expect(profileFetch).not.toHaveBeenCalled()
   })
 })
@@ -318,14 +317,14 @@ describe('labels/[slug] page body', () => {
     try {
       const tree = await renderPage()
       expect(serverRender(tree)).toContain('href="/shows/alvvays-2027-01-09"')
-      showsFetch.mockClear()
+      touringFetch.mockClear()
       rosterFetch.mockClear()
 
       render(detailUnder(tree, testClient()))
       expect(document.body.innerHTML).toContain('href="/shows/alvvays-2027-01-09"')
       expect(document.body.innerHTML).not.toContain(LOADER)
       await waitFor(() => expect(rosterFetch).toHaveBeenCalled())
-      expect(showsFetch).not.toHaveBeenCalled()
+      expect(touringFetch).not.toHaveBeenCalled()
     } finally {
       citySelection.isSettled = true
     }
@@ -345,15 +344,19 @@ describe('labels/[slug] page body', () => {
   })
 
   it('drops shows that have passed since a cached read, in Upcoming and on the roster', async () => {
-    const passed = { ...SHOW, id: 70, slug: 'alvvays-long-past', event_date: '2020-01-10T03:00:00Z' }
-    showsFetch.mockImplementation(async () =>
-      jsonBodyResponse({ ...SHOWS, everywhere: { shows: [passed, SHOW], total: 2 }, total_shows: 2 }),
+    const passed = {
+      ...TOURING_ARTIST,
+      id: 19,
+      show: { ...TOURING_ARTIST.show, id: 70, slug: 'pixies-long-past', event_date: '2020-01-09' },
+    }
+    touringFetch.mockImplementation(async () =>
+      jsonBodyResponse({ ...TOURING, everywhere: [passed, TOURING_ARTIST], total_shows: 2, total_artists: 2 }),
     )
     rosterFetch.mockImplementation(async () =>
       jsonBodyResponse({
         ...ROSTER,
         artists: [
-          { ...ROSTER.artists[0], next_show: { id: 70, slug: passed.slug, event_date: '2020-01-09' } },
+          { ...ROSTER.artists[0], next_show: passed.show },
           ROSTER.artists[1],
         ],
       }),
@@ -361,7 +364,7 @@ describe('labels/[slug] page body', () => {
     const html = serverRender(await renderPage())
 
     expect(html).toContain('href="/shows/alvvays-2027-01-09"')
-    expect(html).not.toContain('alvvays-long-past')
+    expect(html).not.toContain('pixies-long-past')
     expect(html).toContain('href="/artists/alvvays"')
   })
 
@@ -415,7 +418,7 @@ describe('labels/[slug] page body', () => {
     const tree = await renderPage()
     rosterFetch.mockClear()
     catalogFetch.mockClear()
-    showsFetch.mockClear()
+    touringFetch.mockClear()
 
     render(detailUnder(tree, testClient()))
 
@@ -426,7 +429,7 @@ describe('labels/[slug] page body', () => {
     await waitFor(() => {
       expect(rosterFetch).toHaveBeenCalledTimes(1)
       expect(catalogFetch).toHaveBeenCalledTimes(1)
-      expect(showsFetch).toHaveBeenCalledTimes(1)
+      expect(touringFetch).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -435,11 +438,11 @@ describe('labels/[slug] page body', () => {
     const serverUrls = [
       rosterFetch.mock.calls[0][0],
       catalogFetch.mock.calls[0][0],
-      showsFetch.mock.calls[0][0],
+      touringFetch.mock.calls[0][0],
     ].map(String)
     rosterFetch.mockClear()
     catalogFetch.mockClear()
-    showsFetch.mockClear()
+    touringFetch.mockClear()
 
     // The hooks mounted with only the label seeded, so they fetch for themselves.
     const client = testClient()
@@ -452,17 +455,17 @@ describe('labels/[slug] page body', () => {
     await waitFor(() => {
       expect(rosterFetch).toHaveBeenCalledTimes(1)
       expect(catalogFetch).toHaveBeenCalledTimes(1)
-      expect(showsFetch).toHaveBeenCalledTimes(1)
+      expect(touringFetch).toHaveBeenCalledTimes(1)
     })
 
     expect(serverUrls).toEqual([
       String(rosterFetch.mock.calls[0][0]),
       String(catalogFetch.mock.calls[0][0]),
-      String(showsFetch.mock.calls[0][0]),
+      String(touringFetch.mock.calls[0][0]),
     ])
-    expect(serverUrls[0]).toMatch(/\/labels\/4ad\/artists\?limit=10$/)
+    expect(serverUrls[0]).toMatch(/\/labels\/4ad\/artists\?sort=name&limit=12$/)
     expect(serverUrls[1]).toMatch(/\/labels\/4ad\/releases\?limit=10$/)
-    expect(serverUrls[2]).toMatch(/\/labels\/4ad\/shows\?near_limit=2&limit=10&offset=0$/)
+    expect(serverUrls[2]).toMatch(/\/labels\/4ad\/touring-artists\?near_limit=5&limit=10$/)
   })
 
   it('encodes the slug in the server-side read', async () => {
@@ -470,17 +473,17 @@ describe('labels/[slug] page body', () => {
 
     await renderPage('a/b')
 
-    expect(String(rosterFetch.mock.calls[0][0])).toBe(labelEndpoints.ROSTER_PAGE('a%2Fb', 10))
+    expect(String(rosterFetch.mock.calls[0][0])).toBe(labelEndpoints.ROSTER_PAGE('a%2Fb', 12))
     expect(String(catalogFetch.mock.calls[0][0])).toBe(labelEndpoints.CATALOG_PAGE('a%2Fb', 10))
-    expect(String(showsFetch.mock.calls[0][0])).toContain('/labels/a%2Fb/shows?')
+    expect(String(touringFetch.mock.calls[0][0])).toContain('/labels/a%2Fb/touring-artists?')
   })
 
   it('unpads a padded numeric id in the list reads and keys the seeds on the route slug', async () => {
     const tree = await renderPage('0012')
 
-    expect(String(rosterFetch.mock.calls[0][0])).toBe(labelEndpoints.ROSTER_PAGE('12', 10))
+    expect(String(rosterFetch.mock.calls[0][0])).toBe(labelEndpoints.ROSTER_PAGE('12', 12))
     expect(String(catalogFetch.mock.calls[0][0])).toBe(labelEndpoints.CATALOG_PAGE('12', 10))
-    expect(String(showsFetch.mock.calls[0][0])).toContain('/labels/12/shows?')
+    expect(String(touringFetch.mock.calls[0][0])).toContain('/labels/12/touring-artists?')
     expect(seededQueryHashes(tree)).toEqual(
       expect.arrayContaining([
         hashKey(queryKeys.labels.rosterSummary('0012')),
@@ -495,7 +498,7 @@ describe('labels/[slug] page body', () => {
 
     await renderPage()
 
-    for (const call of [rosterFetch.mock.calls[0], catalogFetch.mock.calls[0], showsFetch.mock.calls[0]]) {
+    for (const call of [rosterFetch.mock.calls[0], catalogFetch.mock.calls[0], touringFetch.mock.calls[0]]) {
       const headers = new Headers((call[1] as RequestInit | undefined)?.headers)
       expect(headers.get('X-Server-Read-Secret')).toBe('a'.repeat(40))
     }
@@ -504,8 +507,8 @@ describe('labels/[slug] page body', () => {
   it('renders an empty label server-side as one shows line, no other section and no loader', async () => {
     rosterFetch.mockImplementation(async () => jsonBodyResponse({ artists: [], count: 0, total: 0 }))
     catalogFetch.mockImplementation(async () => jsonBodyResponse({ releases: [], count: 0, total: 0 }))
-    showsFetch.mockImplementation(async () =>
-      jsonBodyResponse({ ...SHOWS, everywhere: { shows: [], total: 0 }, total_shows: 0, total_cities: 0 }),
+    touringFetch.mockImplementation(async () =>
+      jsonBodyResponse({ ...TOURING, everywhere: [], total_shows: 0, total_artists: 0, total_cities: 0 }),
     )
 
     const tree = await renderPage()
@@ -566,7 +569,7 @@ describe('labels/[slug] page body', () => {
   )
 
   it('still renders the label with every list loader when every seed read throws', async () => {
-    for (const read of [rosterFetch, catalogFetch, showsFetch, profileFetch]) {
+    for (const read of [rosterFetch, catalogFetch, touringFetch, profileFetch]) {
       read.mockImplementation(async () => {
         throw new TypeError('fetch failed')
       })
@@ -584,7 +587,7 @@ describe('labels/[slug] page body', () => {
     ['a failing read', async () => errorResponse(503)],
     ['a body without its groups', async () => jsonBodyResponse({ shows: [] })],
   ])('skips the Upcoming seed on %s and keeps the others', async (_name, answer) => {
-    showsFetch.mockImplementation(answer)
+    touringFetch.mockImplementation(answer)
 
     const tree = await renderPage()
 
@@ -663,7 +666,7 @@ describe('labels/[slug] page body', () => {
     await waitFor(() => {
       expect(rosterFetch).toHaveBeenCalledTimes(1)
       expect(catalogFetch).toHaveBeenCalledTimes(1)
-      expect(showsFetch).toHaveBeenCalledTimes(1)
+      expect(touringFetch).toHaveBeenCalledTimes(1)
       expect(profileFetch).toHaveBeenCalledTimes(1)
     })
     releaseLabel()

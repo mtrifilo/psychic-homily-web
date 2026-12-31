@@ -1,25 +1,30 @@
 import { describe, expect, it } from 'vitest'
-import type { LabelRosterPage, LabelShowsPage } from './types'
+import type { LabelRosterPage, LabelTouring } from './types'
 import { withoutPassedNextShows, withoutPassedUpcoming } from './withoutPassedLabelShows'
 
 const NOW = Date.parse('2026-12-23T12:00:00Z')
 
-const show = (id: number, event_date: string) => ({ id, event_date })
-
 describe('withoutPassedUpcoming', () => {
-  it('drops passed rows from both groups and from every show total', () => {
+  const artist = (id: number, showId: number, event_date: string, other_show_count = 0) => ({
+    id,
+    show: { id: showId, event_date },
+    other_show_count,
+  })
+
+  it('drops artists whose show has passed, and counts a shared passed show once', () => {
     const page = {
-      near: { shows: [show(1, '2026-12-10T03:00:00Z'), show(2, '2027-01-02T03:00:00Z')], total: 4 },
-      everywhere: { shows: [show(3, '2026-12-11T03:00:00Z'), show(4, '2026-12-23T03:00:00Z')], total: 20 },
+      near: { artists: [artist(1, 70, '2026-12-10', 3), artist(2, 71, '2027-01-02')], total_artists: 2, total_shows: 5 },
+      // Artist 3 is on the same passed show as artist 1 and has nothing else.
+      everywhere: [artist(3, 70, '2026-12-10'), artist(4, 72, '2026-12-22')],
+      total_artists: 20,
       total_shows: 24,
       total_cities: 9,
-      limit: 10,
-      offset: 0,
-    } as unknown as LabelShowsPage
+    } as unknown as LabelTouring
     const current = withoutPassedUpcoming(page, NOW)
-    expect(current.near).toMatchObject({ shows: [{ id: 2 }], total: 3 })
-    expect(current.everywhere).toMatchObject({ shows: [{ id: 4 }], total: 19 })
-    expect(current.total_shows).toBe(22)
+    expect(current.near.artists.map(row => row.id)).toEqual([2])
+    // Its local day may not be over.
+    expect(current.everywhere.map(row => row.id)).toEqual([4])
+    expect(current).toMatchObject({ total_shows: 23, total_artists: 19, total_cities: 9 })
   })
 })
 

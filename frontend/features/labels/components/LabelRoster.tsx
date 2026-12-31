@@ -13,7 +13,7 @@ import { formatLocation, LOCATION_UNKNOWN } from '@/lib/formatLocation'
 import { nextPageCount, pluralize, uniqueById } from '@/lib/pagedList'
 import { cn } from '@/lib/utils'
 import { useLabelRosterExpanded, useLabelRosterSummary } from '../hooks/useLabelPage'
-import { formatVenueDay } from '../labelPage'
+import { LABEL_ROSTER_NAMES, formatVenueDay } from '../labelPage'
 import type { LabelRosterArtist } from '../types'
 
 /** Below `sm` a row is the name and home city on one line, the next show under. */
@@ -66,7 +66,8 @@ function RosterRow({ artist, withNextShow }: { artist: LabelRosterArtist; withNe
         >
           {next && (
             <>
-              {'next: '}
+              {/* The column head says it from `sm` up. */}
+              <span className="sm:hidden">next: </span>
               <Link href={`/shows/${next.slug || next.id}`} className={ENTITY_LINK_CLASS.restrained}>
                 {nextDay ?? next.event_date}
               </Link>
@@ -76,6 +77,28 @@ function RosterRow({ artist, withNextShow }: { artist: LabelRosterArtist; withNe
         </td>
       )}
     </tr>
+  )
+}
+
+/** The short roster: a run of names. A name breaks across lines only when it is wider than one. */
+function RosterNames({ artists }: { artists: LabelRosterArtist[] }) {
+  return (
+    <ul className="text-sm leading-[22px]" aria-label="Roster">
+      {artists.map((artist, index) => (
+        <li key={artist.id} className="mr-1.5 inline-block max-w-full">
+          {artist.slug ? (
+            <Link href={`/artists/${artist.slug}`} className={ENTITY_LINK_CLASS.restrained}>
+              {artist.name}
+            </Link>
+          ) : (
+            artist.name
+          )}
+          {index < artists.length - 1 && (
+            <span aria-hidden="true" className="ml-1.5 text-muted-foreground">·</span>
+          )}
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -89,11 +112,12 @@ interface LabelRosterProps {
 }
 
 /**
- * The roster, artists with a show booked first (soonest first), then A to Z.
+ * The roster, A to Z.
  *
- * Ten rows, then "Show all N" opens the first 100 in place and "Show next 100"
- * pages on from there. The paged order moves as shows are booked, so a later
- * page can repeat an artist already on screen; repeats are dropped.
+ * A dozen names, then "Show all N" opens the first 100 in place as a table with
+ * each artist's home and next show, and "Show next 100" pages on from there. An
+ * artist added between two reads moves the pages, so a later one can repeat an
+ * artist already on screen; repeats are dropped.
  */
 export function LabelRoster({ labelIdOrSlug, mapHref }: LabelRosterProps) {
   const [expanded, setExpanded] = useState(false)
@@ -121,13 +145,12 @@ export function LabelRoster({ labelIdOrSlug, mapHref }: LabelRosterProps) {
   if (total === 0) return null
 
   const showingOpened = expanded && openedRows !== null
-  const rows = showingOpened ? openedRows : (summary.data.artists ?? [])
+  const names = (summary.data.artists ?? []).slice(0, LABEL_ROSTER_NAMES)
   // Pending, not loading: offline, the read waits for the connection.
   const isOpening = expanded && opened.isPending
   const openFailed = expanded && opened.isLoadingError
-  // Booked artists sort first, so a page whose rows have no next show is a
-  // roster with nothing booked: the column would be empty all the way down.
-  const anyBooked = rows.some(artist => artist.next_show)
+  // The column would otherwise be empty all the way down.
+  const anyBooked = showingOpened && openedRows.some(artist => artist.next_show)
 
   return (
     <section>
@@ -147,27 +170,29 @@ export function LabelRoster({ labelIdOrSlug, mapHref }: LabelRosterProps) {
           ) : undefined
         }
       />
-      {anyBooked && (
-        <p className="mb-2 text-xs text-muted-foreground">
-          Soonest first, then A to Z.
-        </p>
+      {showingOpened ? (
+        <DenseTable aria-label="Roster" {...LAYOUT.table}>
+          <thead {...LAYOUT.head}>
+            <tr {...LAYOUT.headRow}>
+              <th {...LAYOUT.columnHeader} className="sm:w-[250px]">Artist</th>
+              <th {...LAYOUT.columnHeader} className="sm:w-[190px]">Based in</th>
+              {anyBooked && <th {...LAYOUT.columnHeader}>Next show</th>}
+            </tr>
+          </thead>
+          <tbody {...LAYOUT.body}>
+            {openedRows.map(artist => (
+              <RosterRow key={artist.id} artist={artist} withNextShow={anyBooked} />
+            ))}
+          </tbody>
+        </DenseTable>
+      ) : (
+        <>
+          {total > names.length && <p className="mb-1 text-xs text-muted-foreground">A to Z.</p>}
+          <RosterNames artists={names} />
+        </>
       )}
-      <DenseTable aria-label="Roster" {...LAYOUT.table}>
-        <thead {...LAYOUT.head}>
-          <tr {...LAYOUT.headRow}>
-            <th {...LAYOUT.columnHeader} className="sm:w-[250px]">Artist</th>
-            <th {...LAYOUT.columnHeader} className="sm:w-[190px]">Based in</th>
-            {anyBooked && <th {...LAYOUT.columnHeader}>Next show</th>}
-          </tr>
-        </thead>
-        <tbody {...LAYOUT.body}>
-          {rows.map(artist => (
-            <RosterRow key={artist.id} artist={artist} withNextShow={anyBooked} />
-          ))}
-        </tbody>
-      </DenseTable>
       <div className="mt-2 space-y-1">
-        {!showingOpened && total > rows.length && (
+        {!showingOpened && total > names.length && (
           <ShowAllInPlace
             totalLabel={pluralize(total, 'artist', 'artists')}
             noun="artists"

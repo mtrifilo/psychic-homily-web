@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  LABEL_UPCOMING_NEAR_LIMIT,
+  LABEL_UPCOMING_PHONE_ROWS,
   basedInName,
   formatVenueDay,
+  labelMatesLine,
   catalogYear,
   missingFactsSentence,
   missingLabelFacts,
@@ -27,6 +30,22 @@ describe('sharedArtistsLine', () => {
     [[], 2, ''],
   ])('%j of %i reads "%s"', (names, count, line) => {
     expect(sharedArtistsLine(names, count)).toBe(line)
+  })
+})
+
+describe('labelMatesLine', () => {
+  it('is null when nobody else from the label is on the show', () => {
+    expect(labelMatesLine([], 0)).toBeNull()
+  })
+
+  it('names one', () => {
+    expect(labelMatesLine(['Swervedriver'], 1)).toBe('with Swervedriver')
+  })
+})
+
+describe('the Near cap', () => {
+  it('never exceeds the rows a phone shows', () => {
+    expect(LABEL_UPCOMING_NEAR_LIMIT).toBeLessThanOrEqual(LABEL_UPCOMING_PHONE_ROWS)
   })
 })
 

@@ -2,6 +2,7 @@ package routes
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services"
+	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/testutil"
 )
 
@@ -153,6 +155,58 @@ func TestLabelShowsEndToEnd(t *testing.T) {
 		}
 		b = get(t, "/labels/matador-test/shows?cities=Phoenix,AZ", http.StatusOK)
 		equal(t, "default near cap", ids(b.Near), []uint{phoenix1, phoenix2})
+	})
+
+	t.Run("one roster artist", func(t *testing.T) {
+		b := get(t, fmt.Sprintf("/labels/matador-test/shows?artist_id=%d", artist.ID), http.StatusOK)
+		equal(t, "everywhere", ids(b.Everywhere), []uint{phoenix1, chicago, phoenix2, phoenix3})
+		b = get(t, fmt.Sprintf("/labels/matador-test/shows?artist_id=%d", artist.ID+1000), http.StatusOK)
+		equal(t, "everywhere", ids(b.Everywhere), []uint{})
+		get(t, "/labels/matador-test/shows?artist_id=99999999999", http.StatusUnprocessableEntity)
+	})
+
+	t.Run("touring artists", func(t *testing.T) {
+		raw := func(path string, wantStatus int) string {
+			t.Helper()
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+			if w.Code != wantStatus {
+				t.Fatalf("GET %s = %d, want %d; body: %s", path, w.Code, wantStatus, w.Body.String())
+			}
+			return w.Body.String()
+		}
+		var b struct {
+			Near struct {
+				Artists      []contracts.LabelTouringArtist `json:"artists"`
+				TotalArtists int64                          `json:"total_artists"`
+				TotalShows   int64                          `json:"total_shows"`
+			} `json:"near"`
+			Everywhere   []contracts.LabelTouringArtist `json:"everywhere"`
+			TotalArtists int64                          `json:"total_artists"`
+			TotalShows   int64                          `json:"total_shows"`
+			TotalCities  int64                          `json:"total_cities"`
+		}
+		must(json.Unmarshal([]byte(raw("/labels/matador-test/touring-artists?cities=Chicago,IL", http.StatusOK)), &b))
+		if len(b.Near.Artists) != 1 || b.Near.Artists[0].Show.ID != chicago || b.Near.Artists[0].OtherShowCount != 3 || b.Everywhere == nil || len(b.Everywhere) != 0 {
+			t.Fatalf("touring artists = %+v", b)
+		}
+		if b.Near.TotalArtists != 1 || b.Near.TotalShows != 1 || b.TotalArtists != 1 || b.TotalShows != 4 || b.TotalCities != 2 {
+			t.Fatalf("totals = %+v", b)
+		}
+		raw("/labels/no-such-label/touring-artists", http.StatusNotFound)
+		raw("/labels/999999/touring-artists", http.StatusNotFound)
+		raw("/labels/matador-test/touring-artists?limit=0", http.StatusUnprocessableEntity)
+		raw("/labels/matador-test/touring-artists?near_limit=101", http.StatusUnprocessableEntity)
+	})
+
+	t.Run("roster order", func(t *testing.T) {
+		for path, want := range map[string]int{"sort=name": http.StatusOK, "sort=soonest": http.StatusOK, "sort=bogus": http.StatusUnprocessableEntity} {
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/labels/matador-test/artists?limit=10&"+path, nil))
+			if w.Code != want {
+				t.Fatalf("%s = %d, want %d", path, w.Code, want)
+			}
+		}
 	})
 
 	t.Run("missing label", func(t *testing.T) {

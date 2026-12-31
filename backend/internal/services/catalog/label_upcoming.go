@@ -27,6 +27,17 @@ const labelRosterBillSQL = `FROM show_artists label_sa
 // roster. Binds the label id.
 const labelRosterShowSQL = `EXISTS (SELECT 1 ` + labelRosterBillSQL + ` AND label_al.label_id = ?)`
 
+// labelRosterArtistShowSQL is labelRosterShowSQL for one named roster artist.
+// Binds the label id, then the artist id.
+const labelRosterArtistShowSQL = `EXISTS (SELECT 1 ` + labelRosterBillSQL + ` AND label_al.label_id = ? AND label_al.artist_id = ?)`
+
+// distinctCitiesSQL counts the places among a relation's city and state columns.
+// A row with no city names no place and is not counted. A NULL state and an
+// empty one are the same place, which COALESCE makes one pair.
+func distinctCitiesSQL(relation string) string {
+	return `COUNT(DISTINCT (` + relation + `.city, COALESCE(` + relation + `.state, ''))) FILTER (WHERE COALESCE(` + relation + `.city, '') <> '')`
+}
+
 // labelUpcomingShows narrows a shows query to the shows that count as upcoming
 // for a label, before any label is named: the upcoming list's own predicates
 // (approved, venue-local day not yet passed, the optional city filter), and not

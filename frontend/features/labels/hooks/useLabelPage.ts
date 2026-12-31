@@ -15,24 +15,25 @@ import { apiRequest } from '@/lib/api'
 import { EXPANDED_PAGE_SIZE, nextPageOffset } from '@/lib/pagedList'
 import { labelEndpoints, labelQueryKeys } from '../api'
 import {
+  LABEL_ROSTER_NAMES,
   LABEL_SUMMARY_ROWS,
   LABEL_UPCOMING_NEAR_LIMIT,
   NO_NEAR_CITIES,
 } from '../labelPage'
-import type { LabelCatalogPage, LabelProfile, LabelRosterPage, LabelShowsPage } from '../types'
+import type { LabelCatalogPage, LabelProfile, LabelRosterPage, LabelShowsPage, LabelTouring } from '../types'
 
 interface LabelReadOptions {
   labelIdOrSlug: string | number
   enabled?: boolean
 }
 
-/** The roster summary: the first `LABEL_SUMMARY_ROWS` artists and the total. */
+/** The roster summary: the first `LABEL_ROSTER_NAMES` artists A to Z, and the total. */
 export function useLabelRosterSummary({ labelIdOrSlug, enabled = true }: LabelReadOptions) {
   return useQuery({
     queryKey: labelQueryKeys.rosterSummary(labelIdOrSlug),
     queryFn: () =>
       apiRequest<LabelRosterPage>(
-        labelEndpoints.ROSTER_PAGE(labelIdOrSlug, LABEL_SUMMARY_ROWS)
+        labelEndpoints.ROSTER_PAGE(labelIdOrSlug, LABEL_ROSTER_NAMES)
       ),
     enabled,
   })
@@ -91,8 +92,8 @@ interface LabelUpcomingSummaryOptions extends LabelUpcomingOptions {
 }
 
 /**
- * The Upcoming summary: Near (at most `LABEL_UPCOMING_NEAR_LIMIT`) and the first
- * `LABEL_SUMMARY_ROWS` of Everywhere.
+ * The Upcoming summary, one row per artist: Near (at most
+ * `LABEL_UPCOMING_NEAR_LIMIT`) and the first `LABEL_SUMMARY_ROWS` of Everywhere.
  *
  * While a visitor's city answer moves the key, the rows already on screen stay
  * (the previous key's, else the server's no-city rows) rather than blanking the
@@ -113,8 +114,8 @@ export function useLabelUpcomingSummary({
   return useQuery({
     queryKey: labelQueryKeys.upcomingSummary(labelIdOrSlug, cities),
     queryFn: () =>
-      apiRequest<LabelShowsPage>(
-        labelEndpoints.SHOWS(labelIdOrSlug, {
+      apiRequest<LabelTouring>(
+        labelEndpoints.TOURING(labelIdOrSlug, {
           cities,
           nearLimit: LABEL_UPCOMING_NEAR_LIMIT,
           limit: LABEL_SUMMARY_ROWS,
@@ -122,7 +123,7 @@ export function useLabelUpcomingSummary({
       ),
     placeholderData: previous =>
       keepPreviousData(previous) ??
-      queryClient.getQueryData<LabelShowsPage>(
+      queryClient.getQueryData<LabelTouring>(
         labelQueryKeys.upcomingSummary(labelIdOrSlug, NO_NEAR_CITIES)
       ),
     enabled: query => enabled && (!cityPending || query.state.data === undefined),
@@ -130,7 +131,32 @@ export function useLabelUpcomingSummary({
 }
 
 /**
- * Upcoming opened in place: every Near show (up to a page), and Everywhere 100
+ * One roster artist's upcoming shows, soonest first. One page: the rare artist
+ * with more than `EXPANDED_PAGE_SIZE` has the rest in the list by date.
+ */
+export function useLabelArtistShows({
+  labelIdOrSlug,
+  artistId,
+  enabled = true,
+}: LabelReadOptions & { artistId: number }) {
+  return useQuery({
+    queryKey: labelQueryKeys.artistShows(labelIdOrSlug, artistId),
+    queryFn: () =>
+      apiRequest<LabelShowsPage>(
+        labelEndpoints.SHOWS(labelIdOrSlug, {
+          cities: NO_NEAR_CITIES,
+          artistId,
+          nearLimit: 0,
+          limit: EXPANDED_PAGE_SIZE,
+        })
+      ),
+    select: page => page.everywhere.shows ?? [],
+    enabled,
+  })
+}
+
+/**
+ * The list by date, opened in place: every Near show (up to a page), and Everywhere 100
  * rows a page. The Near cap is the same on every page of this list, which is
  * what keeps Everywhere's paging free of the Near rows.
  *

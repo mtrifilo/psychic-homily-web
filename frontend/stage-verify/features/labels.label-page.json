@@ -9,7 +9,7 @@
     "frontend/features/labels/labelPage.ts",
     "frontend/features/labels/types.ts",
     "frontend/features/labels/hooks/useLabelPage.ts",
-    "frontend/features/labels/components/Label{Detail,Profile,Roster,Catalog}.tsx",
+    "frontend/features/labels/components/Label{Detail,Description,Profile,Roster,Catalog}.tsx",
     "frontend/components/shared/{showAllLink.ts,LoadFailedStatus.tsx,LoadMoreBracket.tsx,ShowAllInPlace.tsx,ShowNextPage.tsx}",
     "frontend/lib/pagedList.ts",
     "backend/internal/api/handlers/catalog/label_profile.go",
@@ -29,7 +29,7 @@
     { "action": "expect", "check": "absent", "target": { "role": "link", "name": "London", "exact": true } },
     { "action": "expect", "check": "count", "target": { "css": "a[href*='/scenes/undefined']" }, "equals": 0 },
     { "action": "screenshot", "name": "top" },
-    { "action": "expect", "check": "count", "target": { "css": "tbody tr", "within": { "role": "table", "name": "Roster", "exact": true } }, "equals": 10 },
+    { "action": "expect", "check": "count", "target": { "css": "li", "within": { "role": "list", "name": "Roster", "exact": true } }, "equals": 12 },
     { "action": "scroll", "target": { "role": "button", "nameMatches": "^Show all \\d+ artists" } },
     { "action": "screenshot", "name": "roster-summary" },
     { "action": "click", "target": { "role": "button", "nameMatches": "^Show all \\d+ artists" } },
@@ -67,5 +67,5 @@
       ]
     }
   ],
-  "notes": "Two catalogue labels on stage. Matador Records (271 artists, no releases) has linked cities and one without a scene page (London), so the line shows both kinds, and its roster takes three pages. Dais Records (921 releases) has the catalog. If London gets a scene page, or a stage restore changes the rosters, pick another label. Upcoming is not checked, so its component is not in covers: which label has shows moves with the calendar. The Bandcamp player is not checked: Bandcamp challenges stage."
+  "notes": "Two catalogue labels on stage. Matador Records (271 artists, no releases) has linked cities and one without a scene page (London), so the line shows both kinds, and its roster takes three pages. Dais Records (921 releases) has the catalog. If London gets a scene page, or a stage restore changes the rosters, pick another label. Upcoming is not checked, so its components are not in covers: which label has shows moves with the calendar. The Bandcamp player is not checked: Bandcamp challenges stage."
 }

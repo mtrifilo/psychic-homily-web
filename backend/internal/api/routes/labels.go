@@ -22,6 +22,9 @@ func setupLabelRoutes(rc RouteContext) {
 	labelShowsHandler := catalogh.NewLabelShowsHandler(rc.SC.Label, rc.SC.Show)
 	huma.Get(rc.API, "/labels/{label_id}/shows", labelShowsHandler.GetLabelShowsHandler)
 
+	labelTouringArtistsHandler := catalogh.NewLabelTouringArtistsHandler(rc.SC.Label, rc.SC.Label)
+	huma.Get(rc.API, "/labels/{label_id}/touring-artists", labelTouringArtistsHandler.GetLabelTouringArtistsHandler)
+
 	labelProfileHandler := catalogh.NewLabelProfileHandler(rc.SC.Label, rc.SC.Label)
 	huma.Get(rc.API, "/labels/{label_id}/profile", labelProfileHandler.GetLabelProfileHandler)
 
