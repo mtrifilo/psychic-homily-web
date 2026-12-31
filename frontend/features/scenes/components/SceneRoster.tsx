@@ -183,7 +183,7 @@ export function SceneRoster({
   // came from the roster-wide fallback: a wider page can then answer for
   // itself and name someone else. Reading the player off the live response
   // would swap the iframe's src under a reader who had pressed play, purely
-  // because they asked for more names. Until the reader widens, this is the
+  // because they asked for more names. Until the reader opens it, this is the
   // same cache entry as the query above and costs no request; after, it is a
   // second entry with a live observer, so the page holds two.
   const { data: firstPage } = useSceneArtists({
@@ -242,6 +242,7 @@ export function SceneRoster({
     setExpanded(true)
     // After a failure `limit` already holds this value unless the roster has
     // changed size since, and setting it again would fetch nothing.
+    // A roster under a page keeps the first page's limit: only the dates are new.
     const nextLimit = Math.max(expandTo, ROSTER_PAGE_SIZE)
     if (openingFailed && limit === nextLimit) void refetch()
     else setLimit(nextLimit)
@@ -251,9 +252,9 @@ export function SceneRoster({
 
   // The control is offered until what it promises is on screen, and it names which of the
   // two things it will do. On a roster that overflows the first page it fetches
-  // the rest AND dates them; on one that already fits there is nothing to
-  // fetch, so it names the only thing that changes. Both set the same state, so
-  // there is one expanded shape and one way into it.
+  // the rest AND dates them; on one that already fits it fetches only the
+  // dates, so it names those. Both set the same state, so there is one expanded
+  // shape and one way into it.
   //
   // A read that FAILS leaves the reader in the shape they asked for over the
   // page already on screen, with any shortfall and this same control below,
