@@ -14,6 +14,7 @@
 export const SEED_KEYS: Readonly<Record<string, readonly string[]>> = {
   'venue-alert': ['instance', 'venue_id', 'venue_slug', 'day', 'listed'],
   'saved-shows': ['instance', 'venue_id', 'venue_slug', 'saved', 'other_saves'],
+  'party-nights': ['instance', 'venue_id', 'venue_slug', 'disco_slug', 'dj_night_slug', 'concert_slug', 'mixed_slug'],
 }
 
 const PLACEHOLDER = /\{seed\.([a-z_]+)\}/g
