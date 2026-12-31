@@ -25,12 +25,11 @@ func shortName(name string) string {
 // ourLabels finds which MusicBrainz labels are, or could be, ours. No label of
 // ours has a MusicBrainz id, so the name is all there is to go by.
 type ourLabels struct {
-	all            []albums.OurLabel
 	byKey, byShort map[string][]albums.OurLabel
 }
 
 func newOurLabels(all []albums.OurLabel) *ourLabels {
-	l := &ourLabels{all: all, byKey: map[string][]albums.OurLabel{}, byShort: map[string][]albums.OurLabel{}}
+	l := &ourLabels{byKey: map[string][]albums.OurLabel{}, byShort: map[string][]albums.OurLabel{}}
 	for _, label := range all {
 		l.byKey[mbtool.NameKey(label.Name)] = append(l.byKey[mbtool.NameKey(label.Name)], label)
 		l.byShort[shortName(label.Name)] = append(l.byShort[shortName(label.Name)], label)
@@ -81,7 +80,7 @@ var notRecordLabels = []string{"Distributor", "Holding", "Publisher", "Rights So
 // such as [no label], no company of another kind, and not an artist's own name on
 // a self-release.
 func isRealLabel(l mbdump.PressingLabel, isActName func(string) bool) bool {
-	return l.MBID != "" && !mbtool.IsLabelPlaceholder(l.Name) && !slices.Contains(notRecordLabels, l.Type) && !isActName(l.Name)
+	return l.MBID != "" && !mbtool.IsLabelPlaceholder(l.Name) && !mbtool.StandsForNoLabel(l.Name) && !mbtool.IsDistributorPlaceholder(l.Name) && !slices.Contains(notRecordLabels, l.Type) && !isActName(l.Name)
 }
 
 // labelOf reads the labels of an album's pressings that count.

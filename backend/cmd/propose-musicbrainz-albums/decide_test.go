@@ -62,7 +62,7 @@ func (c *catalog) album(title string, pressings []*mbdump.Pressing, credit ...st
 		}
 		their.Credits = append(their.Credits, credited)
 	}
-	c.found.Albums = append(c.found.Albums, mbdump.FoundAlbum{MBID: id, PrimaryType: "Album", ByArtist: true, ByLabel: true})
+	c.found.Albums = append(c.found.Albums, mbdump.FoundAlbum{MBID: id, PrimaryType: "Album", ByLabel: true})
 	c.theirs.Albums[id], c.pressings[id] = their, pressings
 	return their
 }
@@ -72,7 +72,7 @@ func official(date string) []*mbdump.Pressing { return []*mbdump.Pressing{pressi
 func (c *catalog) decide(t *testing.T) albums.Report {
 	t.Helper()
 	r := albums.Report{GeneratedAt: today, NewFromYear: 2026}
-	d := newDecider(&r, c.ours, &c.found, &c.theirs, c.excluded)
+	d := newDecider(&r, c.ours, newOurLabels(c.ours.labels), &c.found, &c.theirs, c.excluded)
 	require.NoError(t, d.decide(d.choose(c.found.Albums, &c.theirs), func(id string) ([]*mbdump.Pressing, error) { return c.pressings[id], nil }))
 	count(&r)
 	left := 0

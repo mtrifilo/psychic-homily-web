@@ -16,6 +16,10 @@ type ourArtist = mbtool.OurArtist
 type ourRelease struct {
 	albums.Release
 	artists []*ourArtist
+	// words are the titleWords of its title.
+	words []string
+	// unmatched is set when it has no release group id that the download has.
+	unmatched bool
 }
 
 // ours is our side of the comparison.

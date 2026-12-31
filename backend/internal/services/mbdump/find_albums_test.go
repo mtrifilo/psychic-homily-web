@@ -33,14 +33,14 @@ func TestFindAlbums(t *testing.T) {
 	got, err := findAlbums(t, dir, []string{strings.ToUpper(bandOldID), nobodyID}, "Tab\tand \\t")
 	require.NoError(t, err)
 	assert.Equal(t, []FoundAlbum{
-		{MBID: albumID, PrimaryType: "Album", ByArtist: true, ByLabel: true},
+		{MBID: albumID, PrimaryType: "Album", ByLabel: true},
 		{MBID: otherAlbum, ByLabel: true},
 	}, got.Albums, "a merged artist counts as the one it was merged into")
 	assert.Equal(t, []Label{{MBID: labelAID, Name: "Tab\tand \\t", Type: "Original Production", Disambiguation: "the US one"}}, got.Labels)
 
 	got, err = findAlbums(t, dir, []string{personID}, "none")
 	require.NoError(t, err)
-	assert.Equal(t, []FoundAlbum{{MBID: emptyID, PrimaryType: "Single", ByArtist: true}, {MBID: otherAlbum, ByArtist: true}}, got.Albums)
+	assert.Equal(t, []FoundAlbum{{MBID: emptyID, PrimaryType: "Single"}, {MBID: otherAlbum}}, got.Albums)
 	assert.Empty(t, got.Labels)
 }
 

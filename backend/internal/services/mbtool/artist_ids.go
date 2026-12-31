@@ -71,6 +71,14 @@ func (ids *ArtistIDs) Current(id string) string { return cmp.Or(ids.current[id],
 // Holders are our artists with a current id, whatever the doubts.
 func (ids *ArtistIDs) Holders(current string) []*OurArtist { return ids.holders[current] }
 
+// Safe is our artist who is the credited one for certain, or nil.
+func (ids *ArtistIDs) Safe(c mbdump.CreditedArtist) *OurArtist {
+	if holders := ids.holders[c.MBID]; len(holders) == 1 && len(ids.Doubts(holders[0])) == 0 && !c.IsSpecialPurpose() {
+		return holders[0]
+	}
+	return nil
+}
+
 // WrongAct says, by SharedID and Excluded, why the artist may carry the id of
 // another act. It is empty when nothing is known against the id.
 func (ids *ArtistIDs) WrongAct(a *OurArtist) map[IDDoubt]string {

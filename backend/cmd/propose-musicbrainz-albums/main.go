@@ -85,8 +85,8 @@ func parseOptions(args []string) (options, error) {
 		return options{}, errors.New("--dump <directory of an unpacked MusicBrainz download> is required")
 	case opts.outPath == "":
 		return options{}, errors.New("--out <new file> is required")
-	case opts.newFromYear < minYear || opts.newFromYear > maxYear:
-		return options{}, fmt.Errorf("--new-from-year is a year from %d to %d", minYear, maxYear)
+	case opts.newFromYear < mbtool.MinAlbumYear || opts.newFromYear > mbtool.MaxAlbumYear:
+		return options{}, fmt.Errorf("--new-from-year is a year from %d to %d", mbtool.MinAlbumYear, mbtool.MaxAlbumYear)
 	}
 	return opts, nil
 }
@@ -156,7 +156,8 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 		return errors.New("no artist in this database has a MusicBrainz id; nothing to report")
 	}
 
-	found, err := dump.FindAlbums(ctx, artistIDs, newOurLabels(from.labels).isLike)
+	labels := newOurLabels(from.labels)
+	found, err := dump.FindAlbums(ctx, artistIDs, labels.isLike)
 	if err != nil {
 		return err
 	}
@@ -173,11 +174,11 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	if err != nil {
 		return err
 	}
-	d := newDecider(&r, from, found, theirs, exclusions{artists: excluded.Artists, releases: excludedReleases})
+	d := newDecider(&r, from, labels, found, theirs, exclusions{artists: excluded.Artists, releases: excludedReleases})
 	candidates := d.choose(found.Albums, theirs)
 	groups = nil
 	for _, c := range candidates {
-		groups = append(groups, c.AlbumCredit.MBID)
+		groups = append(groups, c.MBID)
 	}
 	pressings, err := dump.LoadAlbumPressings(ctx, groups, nil)
 	if err != nil {

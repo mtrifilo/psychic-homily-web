@@ -25,6 +25,19 @@ type Pressing struct {
 	Credits []CreditedArtist
 }
 
+// The statuses with a meaning of their own here.
+const (
+	StatusOfficial      = "Official"
+	statusBootleg       = "Bootleg"
+	statusPseudoRelease = "Pseudo-Release"
+)
+
+// IsUnauthorized reports whether the pressing is a bootleg, or no pressing but a
+// translated track list.
+func (p *Pressing) IsUnauthorized() bool {
+	return p.Status == statusBootleg || p.Status == statusPseudoRelease
+}
+
 // PressingLabel is one label entry of a pressing. An entry that names no
 // label, such as a catalog number alone, has an empty MBID.
 type PressingLabel struct {
@@ -385,24 +398,13 @@ func (l *albumLoad) readLabels() error {
 	}
 	var all idSet
 	if err := l.read(labelTable, func(f [][]byte) error {
-		id, err := parseID(f[labelID])
+		id, label, err := parseLabel(f, types)
 		if err != nil {
 			return err
-		}
-		gid, err := parseGID(f[labelGID])
-		if err != nil {
-			return err
-		}
-		typ, err := parseOptionalID(f[labelType])
-		if err != nil {
-			return err
-		}
-		if _, ok := types[typ]; !ok && typ != 0 {
-			return missingFrom(labelTypeTable, typ)
 		}
 		all.add(id)
 		if _, ok := labels[id]; ok {
-			labels[id] = PressingLabel{MBID: gid, Name: parseText(f[labelName]), Type: types[typ], Disambiguation: parseText(f[labelComment])}
+			labels[id] = PressingLabel{MBID: label.MBID, Name: label.Name, Type: label.Type, Disambiguation: label.Disambiguation}
 		}
 		return nil
 	}); err != nil {
@@ -417,4 +419,24 @@ func (l *albumLoad) readLabels() error {
 		e.pressing.Labels = append(e.pressing.Labels, label)
 	}
 	return nil
+}
+
+// parseLabel reads a row of labelTable. types are the rows of labelTypeTable.
+func parseLabel(f [][]byte, types map[int32]string) (int32, Label, error) {
+	id, err := parseID(f[labelID])
+	if err != nil {
+		return 0, Label{}, err
+	}
+	gid, err := parseGID(f[labelGID])
+	if err != nil {
+		return 0, Label{}, err
+	}
+	kind, err := parseOptionalID(f[labelType])
+	if err != nil {
+		return 0, Label{}, err
+	}
+	if _, ok := types[kind]; !ok && kind != 0 {
+		return 0, Label{}, missingFrom(labelTypeTable, kind)
+	}
+	return id, Label{MBID: gid, Name: parseText(f[labelName]), Type: types[kind], Disambiguation: parseText(f[labelComment])}, nil
 }

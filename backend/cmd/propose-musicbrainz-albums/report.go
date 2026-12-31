@@ -1,9 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"slices"
-	"strings"
 	"time"
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-albums/albums"
@@ -143,21 +143,16 @@ func drawSample(proposed []albums.Album, size int) albums.Sample {
 func printReport(w io.Writer, r albums.Report) {
 	c := r.Counts
 	mbtool.Say(w, "Our artists: %d, with a safe MusicBrainz id: %d; passed over:", c.Artists, c.ArtistsSafe)
-	mbtool.SayCounts(w, plain(c.ArtistsDoubted))
+	mbtool.SayCounts(w, c.ArtistsDoubted)
 	mbtool.Say(w, "Our releases: %d (without a release group id: %d, with one that is not in the download: %d)\n", c.Releases, c.ReleasesWithoutID, c.ReleasesUnknownID)
 	mbtool.Say(w, "Excluded artists that this database does not have: %d, excluded releases: %d\n", len(r.ExcludedGone), len(r.ExcludedReleasesGone))
 	mbtool.Say(w, "Release groups of the safe artists: %d\n  neither album nor EP:", c.Credited)
 	mbtool.SayCounts(w, c.OtherTypes)
 	mbtool.Say(w, "  with a secondary type: %d, we have it: %d, no pressing: %d, only bootlegs: %d\n", c.SecondaryType, c.Had, c.NoPressing, c.NothingButBootlegs)
 	mbtool.Say(w, "  proposed: %d, held back: %d\n", len(r.Proposed), len(r.Held))
-	titles := map[albums.Era]string{albums.New: "dated %d or later", albums.Older: "dated before %d", albums.Undated: "without an official date"}
+	titles := map[albums.Era]string{albums.New: fmt.Sprintf("dated %d or later", r.NewFromYear), albums.Older: fmt.Sprintf("dated before %d", r.NewFromYear), albums.Undated: "without an official date"}
 	for _, era := range albums.Eras {
-		title := titles[era]
-		if strings.Contains(title, "%d") {
-			mbtool.Say(w, "\nProposed, "+title, r.NewFromYear)
-		} else {
-			mbtool.Say(w, "\nProposed, %s", title)
-		}
+		mbtool.Say(w, "\nProposed, %s", titles[era])
 		printGroup(w, c.Proposed[era])
 	}
 	mbtool.Say(w, "\nProposed by year:   year  with a show  others\n")
@@ -225,15 +220,7 @@ func printGroup(w io.Writer, g albums.Group) {
 	mbtool.Say(w, "    not announceable:")
 	mbtool.SayCounts(w, g.NotAnnounceable)
 	mbtool.Say(w, "    label:")
-	mbtool.SayCounts(w, plain(g.ByLabel))
+	mbtool.SayCounts(w, g.ByLabel)
 	mbtool.Say(w, "    a real label and none of ours: %d, also by an artist we lack: %d, by several of ours: %d, another name in MusicBrainz: %d, the title of another album here: %d, of another one in this report: %d\n",
 		g.WithoutPage, g.WithStranger, g.SeveralOfUs, g.NameDiffers, g.SameTitle, g.SameTitleListed)
-}
-
-func plain[K ~string](counts map[K]int) map[string]int {
-	out := map[string]int{}
-	for key, n := range counts {
-		out[string(key)] = n
-	}
-	return out
 }

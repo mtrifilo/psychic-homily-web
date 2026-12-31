@@ -6,13 +6,13 @@
 package labelreport
 
 import (
-	"regexp"
 	"sort"
 	"strings"
 	"time"
 
 	"golang.org/x/text/cases"
 
+	"psychic-homily-backend/internal/services/mbdump"
 	"psychic-homily-backend/internal/services/mbtool"
 )
 
@@ -59,7 +59,7 @@ const (
 	// TopLabelsByArtists is how many labels the top list holds.
 	TopLabelsByArtists = 100
 	// OfficialStatus is MusicBrainz's status for an official pressing.
-	OfficialStatus = "Official"
+	OfficialStatus = mbdump.StatusOfficial
 	// NoStatus and NoType name an empty status or label type in the counts.
 	NoStatus = "(no status)"
 	NoType   = "(no type)"
@@ -84,11 +84,6 @@ var ArtistBands = []ArtistBand{
 	{Name: "11 or more", Min: 11},
 }
 
-// distributorPlaceholderName is the distributor placeholder shape the ph CLI
-// warns about: five or more digits, then "Records", optionally a two-letter
-// suffix, on the trimmed name.
-var distributorPlaceholderName = regexp.MustCompile(`(?i)^\d{5,}\s+records(?:\s+[a-z]{2})?$`)
-
 // Odd-name rule names, as the report labels them.
 const (
 	OddEmpty                  = "empty name"
@@ -106,7 +101,7 @@ var oddNameRules = []struct {
 	{OddEmpty, func(_ *labelAgg, name string) bool { return name == "" }},
 	{OddBracketed, func(_ *labelAgg, name string) bool { return mbtool.IsLabelPlaceholder(name) }},
 	{OddArtistOwnName, func(l *labelAgg, _ string) bool { return l.artistOwnName }},
-	{OddDistributorPlaceholder, func(_ *labelAgg, name string) bool { return distributorPlaceholderName.MatchString(name) }},
+	{OddDistributorPlaceholder, func(_ *labelAgg, name string) bool { return mbtool.IsDistributorPlaceholder(name) }},
 }
 
 // OddNameRules lists the odd-name rule names in report order.

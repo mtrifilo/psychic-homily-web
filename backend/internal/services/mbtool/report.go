@@ -86,10 +86,10 @@ func Say(w io.Writer, format string, args ...any) {
 }
 
 // SayCounts writes counts on the rest of a line, the most frequent first.
-func SayCounts(w io.Writer, counts map[string]int) {
-	keys := slices.SortedFunc(maps.Keys(counts), func(a, b string) int { return cmp.Or(counts[b]-counts[a], strings.Compare(a, b)) })
+func SayCounts[K ~string](w io.Writer, counts map[K]int) {
+	keys := slices.SortedFunc(maps.Keys(counts), func(a, b K) int { return cmp.Or(counts[b]-counts[a], cmp.Compare(a, b)) })
 	for _, key := range keys {
-		Say(w, "  %q %d", Clean(key), counts[key])
+		Say(w, "  %q %d", Clean(string(key)), counts[key])
 	}
 	if len(keys) == 0 {
 		Say(w, "  none")

@@ -6,7 +6,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"time"
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-albums/albums"
 	catalogm "psychic-homily-backend/internal/models/catalog"
@@ -17,28 +16,27 @@ import (
 // typeOf is what we call the MusicBrainz primary types that are imported.
 var typeOf = map[string]catalogm.ReleaseType{"Album": catalogm.ReleaseTypeLP, "EP": catalogm.ReleaseTypeEP}
 
-const (
-	officialStatus = "Official"
-	bootleg        = "Bootleg"
-	pseudoRelease  = "Pseudo-Release"
-	// Years outside of these are mistakes.
-	minYear, maxYear = 1900, 2100
-)
-
 type exclusions struct{ artists, releases map[uint][]string }
 
-// candidate is a release group of the right type that we may lack.
+// candidate is an album or EP by an artist of ours, or on a label like ours.
 type candidate struct {
-	mbdump.FoundAlbum
 	*mbdump.AlbumCredit
+	kind catalogm.ReleaseType
+	// byUs is set when it credits an artist of ours with a safe id.
+	byUs bool
+	// had is our release with its id, or nil. here is set when that release is
+	// not excluded, so that we have the album.
+	had  *ourRelease
+	here bool
 }
+
+func (c candidate) isLacking() bool { return c.byUs && !c.here }
 
 // decider compares the download with our releases and collects the report.
 type decider struct {
 	ours     ours
 	ids      *mbtool.ArtistIDs
 	excluded exclusions
-	now      time.Time
 
 	// place is each artist's position in the order of the report, by id.
 	place map[uint]int
@@ -48,12 +46,8 @@ type decider struct {
 	// artists with a name, by mbtool.NameKey.
 	byArtist     map[uint][]*ourRelease
 	byArtistName map[string][]*ourRelease
-	// byNobody are the releases without an artist and without an id that the
-	// download has.
+	// byNobody are the unmatched releases without an artist.
 	byNobody []*ourRelease
-	// unknown are the releases without an id that the download has.
-	unknown map[*ourRelease]bool
-	titles  map[*ourRelease][]string
 	// artistNames has the mbtool.NameKey of every artist of ours.
 	artistNames map[string]bool
 	matches     map[string][]albums.LabelMatch
@@ -62,11 +56,10 @@ type decider struct {
 	report *albums.Report
 }
 
-func newDecider(r *albums.Report, from ours, found *mbdump.FoundAlbums, theirs *mbdump.AlbumCredits, excluded exclusions) *decider {
-	d := &decider{ours: from, ids: mbtool.NewArtistIDs(from.artists, theirs.Artists, excluded.artists), excluded: excluded, now: r.GeneratedAt,
+func newDecider(r *albums.Report, from ours, labels *ourLabels, found *mbdump.FoundAlbums, theirs *mbdump.AlbumCredits, excluded exclusions) *decider {
+	d := &decider{ours: from, ids: mbtool.NewArtistIDs(from.artists, theirs.Artists, excluded.artists), excluded: excluded,
 		place: map[uint]int{}, had: map[string]*ourRelease{}, byArtist: map[uint][]*ourRelease{}, byArtistName: map[string][]*ourRelease{},
-		unknown: map[*ourRelease]bool{}, titles: map[*ourRelease][]string{}, artistNames: map[string]bool{},
-		matches: newOurLabels(from.labels).match(found.Labels), rows: map[albums.LabelMatch]*albums.LabelRow{}, report: r}
+		artistNames: map[string]bool{}, matches: labels.match(found.Labels), rows: map[albums.LabelMatch]*albums.LabelRow{}, report: r}
 	r.Proposed, r.Held, r.ByStrangers, r.Labels, r.LabelsNotFound = []albums.Album{}, []albums.Album{}, []albums.StrangerAlbum{}, []albums.LabelRow{}, []albums.OurLabel{}
 	r.ExcludedGone = d.ids.ExcludedGone
 	c := &r.Counts
@@ -86,7 +79,7 @@ func newDecider(r *albums.Report, from ours, found *mbdump.FoundAlbums, theirs *
 	releasesGone := maps.Clone(excluded.releases)
 	for _, release := range from.releases {
 		delete(releasesGone, release.ReleaseID)
-		d.titles[release] = titleWords(release.Title)
+		release.words = titleWords(release.Title)
 		their := theirs.Albums[release.ReleaseGroupID]
 		switch {
 		case release.ReleaseGroupID == "":
@@ -97,7 +90,7 @@ func newDecider(r *albums.Report, from ours, found *mbdump.FoundAlbums, theirs *
 		if their != nil {
 			d.had[their.MBID] = release
 		} else {
-			d.unknown[release] = true
+			release.unmatched = true
 			if len(release.artists) == 0 {
 				d.byNobody = append(d.byNobody, release)
 			}
@@ -135,53 +128,31 @@ func (d *decider) labelRows(theirs []mbdump.Label) {
 // with a safe id and not here, or on a label like one of ours. It counts the
 // others that are by such an artist.
 func (d *decider) choose(found []mbdump.FoundAlbum, theirs *mbdump.AlbumCredits) []candidate {
-	c := &d.report.Counts
+	counts := &d.report.Counts
 	var out []candidate
 	for _, f := range found {
 		album := theirs.Albums[f.MBID]
-		byUs := d.isBySafeArtist(album)
-		if byUs {
-			c.Credited++
+		c := candidate{AlbumCredit: album, kind: typeOf[f.PrimaryType], had: d.had[album.MBID],
+			byUs: slices.ContainsFunc(album.Credits, func(a mbdump.CreditedArtist) bool { return d.ids.Safe(a) != nil })}
+		c.here = c.had != nil && len(d.excluded.releases[c.had.ReleaseID]) == 0
+		imported := c.kind != "" && len(album.SecondaryTypes) == 0
+		if imported && (c.isLacking() || f.ByLabel) {
+			out = append(out, c)
 		}
-		if !byUs && !f.ByLabel {
+		if !c.byUs {
 			continue
 		}
-		had := d.had[album.MBID]
-		if had != nil && len(d.excluded.releases[had.ReleaseID]) > 0 {
-			had = nil
-		}
+		counts.Credited++
 		switch {
-		case typeOf[f.PrimaryType] == "":
-			if byUs {
-				c.OtherTypes[cmp.Or(f.PrimaryType, "none")]++
-			}
-			continue
-		case len(album.SecondaryTypes) > 0:
-			if byUs {
-				c.SecondaryType++
-			}
-			continue
-		case byUs && had != nil:
-			c.Had++
-			if !f.ByLabel {
-				continue
-			}
+		case c.kind == "":
+			counts.OtherTypes[cmp.Or(f.PrimaryType, "none")]++
+		case !imported:
+			counts.SecondaryType++
+		case c.here:
+			counts.Had++
 		}
-		out = append(out, candidate{FoundAlbum: f, AlbumCredit: album})
 	}
 	return out
-}
-
-func (d *decider) isBySafeArtist(album *mbdump.AlbumCredit) bool {
-	return slices.ContainsFunc(album.Credits, func(c mbdump.CreditedArtist) bool { return d.safeHolder(c) != nil })
-}
-
-// safeHolder is our artist who is the credited one for certain, or nil.
-func (d *decider) safeHolder(c mbdump.CreditedArtist) *ourArtist {
-	if holders := d.ids.Holders(c.MBID); len(holders) == 1 && len(d.ids.Doubts(holders[0])) == 0 && !c.IsSpecialPurpose() {
-		return holders[0]
-	}
-	return nil
 }
 
 // decide sorts the candidates into the lists of the report. pressingsOf gives all
@@ -189,88 +160,33 @@ func (d *decider) safeHolder(c mbdump.CreditedArtist) *ourArtist {
 func (d *decider) decide(candidates []candidate, pressingsOf func(releaseGroup string) ([]*mbdump.Pressing, error)) error {
 	r := d.report
 	for _, c := range candidates {
-		all, err := pressingsOf(c.AlbumCredit.MBID)
+		all, err := pressingsOf(c.MBID)
 		if err != nil {
 			return err
 		}
-		counted := slices.DeleteFunc(slices.Clone(all), func(p *mbdump.Pressing) bool { return p.Status == bootleg || p.Status == pseudoRelease })
-		had := d.had[c.AlbumCredit.MBID]
-		here := had != nil && len(d.excluded.releases[had.ReleaseID]) == 0
-		byUs := d.isBySafeArtist(c.AlbumCredit)
-		lacking := byUs && !here
-		if len(counted) == 0 {
+		real := slices.DeleteFunc(slices.Clone(all), (*mbdump.Pressing).IsUnauthorized)
+		if len(real) == 0 {
 			switch {
-			case lacking && len(all) == 0:
+			case c.isLacking() && len(all) == 0:
 				r.Counts.NoPressing++
-			case lacking:
+			case c.isLacking():
 				r.Counts.NothingButBootlegs++
 			}
 			continue
 		}
-		first := firstOfficial(counted)
+		first := mbtool.ReadAlbumDate(all)
 		date := dateOf(first)
-		era := d.eraOf(date)
-		label := labelOf(counted, d.matches, func(name string) bool { return d.isActName(name, c.Credits) })
-		strangers := d.isByStrangers(c.Credits)
-		if era == albums.New {
-			for _, m := range label.Candidates {
-				row := d.rows[m]
-				row.New++
-				switch {
-				case here:
-					row.NewHere++
-				case strangers:
-					row.NewByStrangers++
-				case !byUs:
-					row.NewByDoubted++
-				}
-			}
-			if !here && strangers && len(label.Candidates) > 0 {
-				r.ByStrangers = append(r.ByStrangers, albums.StrangerAlbum{ReleaseGroupID: c.AlbumCredit.MBID, Title: c.Title, Type: string(typeOf[c.PrimaryType]),
-					Date: date, Credit: mbdump.CreditText(c.Credits), Labels: label.Candidates})
+		album := albums.Album{ReleaseGroupID: c.MBID, Title: c.Title, Type: string(c.kind), Era: d.eraOf(date), Date: date, Credit: mbdump.CreditText(c.Credits),
+			Pressings: countPressings(all, first), Label: labelOf(real, d.matches, func(name string) bool { return d.isActName(name, c.Credits) })}
+		if c.isLacking() {
+			d.judge(&album, c, first)
+			if len(album.Reasons) > 0 {
+				r.Held = append(r.Held, album)
+			} else {
+				r.Proposed = append(r.Proposed, album)
 			}
 		}
-		if !lacking {
-			continue
-		}
-		album := albums.Album{ReleaseGroupID: c.AlbumCredit.MBID, Title: c.Title, Type: string(typeOf[c.PrimaryType]), Era: era, Date: date,
-			Credit: mbdump.CreditText(c.Credits), Pressings: countPressings(all), Label: label}
-		album.Announceable, album.NotAnnounceable = catalogm.ReleaseAnnounceable(&catalogm.Release{ReleaseDate: date.ReleaseDate, ReleaseYear: date.ReleaseYear}, d.now)
-		held := d.readCredit(&album, c.Credits)
-		if had != nil {
-			held[albums.OnExcludedRelease] = fmt.Sprintf("release %d, %s, has its id and is excluded: %s", had.ReleaseID, had.Title, strings.Join(d.excluded.releases[had.ReleaseID], "; "))
-		}
-		if album.Pressings.Official == 0 {
-			held[albums.NoOfficialPressing] = fmt.Sprintf("its pressings are %s", describeCounts(album.Pressings.Other))
-		}
-		if why := mayBeOlder(album, first, counted); why != "" {
-			held[albums.UncertainDate] = why
-		}
-		if d.compareTitles(&album, c.Credits); len(album.PossibleMatches) > 0 {
-			var names []string
-			for _, m := range album.PossibleMatches {
-				names = append(names, fmt.Sprintf("release %d, %s", m.ReleaseID, m.Title))
-			}
-			held[albums.PossibleMatch] = "we have " + strings.Join(names, " and ") + ", without a MusicBrainz id to compare"
-		}
-		for _, reason := range albums.Reasons {
-			if why, ok := held[reason]; ok {
-				album.Reasons, album.Why = append(album.Reasons, reason), append(album.Why, why)
-			}
-		}
-		if len(album.Reasons) > 0 {
-			r.Held = append(r.Held, album)
-			if era == albums.New {
-				for _, m := range label.Candidates {
-					d.rows[m].NewHeld++
-				}
-			}
-			continue
-		}
-		r.Proposed = append(r.Proposed, album)
-		for _, m := range label.Candidates {
-			d.rows[m].Proposed[era]++
-		}
+		d.countOnLabels(album, c)
 	}
 	noteSameTitles(r.Proposed, r.Held)
 	d.sort(r.Proposed)
@@ -287,27 +203,68 @@ func (d *decider) decide(candidates []candidate, pressingsOf func(releaseGroup s
 	return nil
 }
 
-// firstOfficial is the earliest plausible date of the official pressings.
-func firstOfficial(pressings []*mbdump.Pressing) mbdump.Date {
-	var first mbdump.Date
-	for _, p := range pressings {
-		if p.Status == officialStatus && isPlausible(p.Date) && p.Date.Before(first) {
-			first = p.Date
+// judge fills in what depends on our side, for an album we lack: who of ours it
+// credits, whether it is announceable, and the reasons to hold it back.
+func (d *decider) judge(album *albums.Album, c candidate, first mbtool.AlbumDate) {
+	album.Announceable, album.NotAnnounceable = catalogm.ReleaseAnnounceable(
+		&catalogm.Release{ReleaseDate: album.Date.ReleaseDate, ReleaseYear: album.Date.ReleaseYear}, d.report.GeneratedAt)
+	held := d.readCredit(album, c.Credits)
+	if c.had != nil {
+		held[albums.OnExcludedRelease] = fmt.Sprintf("release %d, %s, has its id and is excluded: %s", c.had.ReleaseID, c.had.Title, strings.Join(d.excluded.releases[c.had.ReleaseID], "; "))
+	}
+	if album.Pressings.Official == 0 {
+		held[albums.NoOfficialPressing] = fmt.Sprintf("its pressings are %s", describeCounts(album.Pressings.Other))
+	}
+	if why := first.MayBeOlder(); why != "" && album.Era == albums.New {
+		held[albums.UncertainDate] = why
+	}
+	if d.compareTitles(album, c.Credits); len(album.PossibleMatches) > 0 {
+		var names []string
+		for _, m := range album.PossibleMatches {
+			names = append(names, fmt.Sprintf("release %d, %s", m.ReleaseID, m.Title))
+		}
+		held[albums.PossibleMatch] = "we have " + strings.Join(names, " and ") + ", without a MusicBrainz id to compare"
+	}
+	for _, reason := range albums.Reasons {
+		if why, ok := held[reason]; ok {
+			album.Reasons, album.Why = append(album.Reasons, reason), append(album.Why, why)
 		}
 	}
-	return first
 }
 
-func isPlausible(d mbdump.Date) bool { return d.Year >= minYear && d.Year <= maxYear }
+// countOnLabels counts an album in the rows of the labels like ours that it is on,
+// and lists a new one by artists we lack.
+func (d *decider) countOnLabels(album albums.Album, c candidate) {
+	strangers := !c.here && d.isByStrangers(c.Credits)
+	isNew := album.Era == albums.New
+	for _, m := range album.Label.Candidates {
+		row := d.rows[m]
+		if isNew {
+			row.New++
+		}
+		switch {
+		case c.isLacking() && len(album.Reasons) == 0:
+			row.Proposed[album.Era]++
+		case !isNew:
+		case c.here:
+			row.NewHere++
+		case strangers:
+			row.NewByStrangers++
+		case !c.byUs:
+			row.NewByDoubted++
+		default:
+			row.NewHeld++
+		}
+	}
+	if isNew && strangers && len(album.Label.Candidates) > 0 {
+		d.report.ByStrangers = append(d.report.ByStrangers, albums.StrangerAlbum{ReleaseGroupID: album.ReleaseGroupID, Title: album.Title, Type: album.Type,
+			Date: album.Date, Credit: album.Credit, Labels: album.Label.Candidates})
+	}
+}
 
-func dateOf(first mbdump.Date) albums.Date {
-	out := albums.Date{Value: first.String(), Precision: first.Precision()}
-	if first.Year != 0 {
-		out.ReleaseYear = &first.Year
-	}
-	if out.Precision == mbdump.FullDate {
-		out.ReleaseDate = &out.Value
-	}
+func dateOf(first mbtool.AlbumDate) albums.Date {
+	out := albums.Date{Value: first.First.String(), Precision: first.First.Precision()}
+	out.ReleaseDate, out.ReleaseYear = first.Stored()
 	return out
 }
 
@@ -321,23 +278,13 @@ func (d *decider) eraOf(date albums.Date) albums.Era {
 	return albums.Older
 }
 
-func countPressings(all []*mbdump.Pressing) albums.Pressings {
-	out := albums.Pressings{Other: map[string]int{}}
-	var other mbdump.Date
+func countPressings(all []*mbdump.Pressing, first mbtool.AlbumDate) albums.Pressings {
+	out := albums.Pressings{Official: first.Official, OfficialUndated: first.Undated, Other: map[string]int{}, EarliestOther: first.Other.String()}
 	for _, p := range all {
-		if p.Status == officialStatus {
-			out.Official++
-			if !isPlausible(p.Date) {
-				out.OfficialUndated++
-			}
-			continue
-		}
-		out.Other[cmp.Or(p.Status, "none")]++
-		if p.Status != bootleg && p.Status != pseudoRelease && isPlausible(p.Date) && p.Date.Before(other) {
-			other = p.Date
+		if p.Status != mbdump.StatusOfficial {
+			out.Other[cmp.Or(p.Status, "none")]++
 		}
 	}
-	out.EarliestOther = other.String()
 	return out
 }
 
@@ -347,23 +294,6 @@ func describeCounts(counts map[string]int) string {
 		out = append(out, fmt.Sprintf("%d of status %s", counts[name], name))
 	}
 	return strings.Join(out, ", ")
-}
-
-// mayBeOlder says why an album of the era New can be older than first, its first
-// official date. Else it is empty.
-func mayBeOlder(album albums.Album, first mbdump.Date, counted []*mbdump.Pressing) string {
-	if album.Era != albums.New {
-		return ""
-	}
-	if n := album.Pressings.OfficialUndated; n > 0 {
-		return fmt.Sprintf("%d of its %d official pressings have no date", n, album.Pressings.Official)
-	}
-	for _, p := range counted {
-		if isPlausible(p.Date) && p.Date.Year < first.Year {
-			return fmt.Sprintf("a pressing of status %s is dated %s", cmp.Or(p.Status, "none"), p.Date)
-		}
-	}
-	return ""
 }
 
 // isActName reports whether a label's name is that of an artist of ours or of one
@@ -415,7 +345,7 @@ func (d *decider) readCredit(album *albums.Album, credits []mbdump.CreditedArtis
 		}
 		seen[c.MBID] = true
 		role := string(roles[i].Role)
-		if a := d.safeHolder(c); a != nil {
+		if a := d.ids.Safe(c); a != nil {
 			album.Artists = append(album.Artists, albums.Artist{OurArtist: *a, Role: role, Position: i, CreditedAs: c.CreditedAs,
 				TheirID: c.MBID, TheirName: c.Name, Disambiguation: c.Disambiguation, NameDiffers: !a.IsNamed(c)})
 			onlyGuests = onlyGuests && role == string(catalogm.ArtistReleaseRoleFeatured)
@@ -456,9 +386,9 @@ func (d *decider) compareTitles(album *albums.Album, credits []mbdump.CreditedAr
 			}
 			seen[release] = true
 			switch {
-			case d.unknown[release] && nearTitle(title, d.titles[release]):
+			case release.unmatched && nearTitle(title, release.words):
 				album.PossibleMatches = append(album.PossibleMatches, release.Release)
-			case !d.unknown[release] && sameTitle(title, d.titles[release]):
+			case !release.unmatched && sameTitle(title, release.words):
 				album.SameTitle = append(album.SameTitle, release.Release)
 			}
 		}
@@ -476,7 +406,7 @@ func (d *decider) compareTitles(album *albums.Album, credits []mbdump.CreditedAr
 		compare(d.byArtistName[name])
 	}
 	for _, release := range d.byNobody {
-		if sameTitle(title, d.titles[release]) {
+		if sameTitle(title, release.words) {
 			album.PossibleMatches = append(album.PossibleMatches, release.Release)
 		}
 	}

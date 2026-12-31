@@ -13,9 +13,9 @@ type FoundAlbum struct {
 	// PrimaryType is "Album", "EP", "Single" and so on, or empty when MusicBrainz
 	// has none.
 	PrimaryType string
-	// ByArtist is set when it credits one of the artists, and ByLabel when one of
-	// its pressings has one of the labels.
-	ByArtist, ByLabel bool
+	// ByLabel is set when one of its pressings has one of the labels. An album
+	// without it credits one of the artists.
+	ByLabel bool
 }
 
 // Label is one MusicBrainz label. Its fields are those of PressingLabel.
@@ -74,8 +74,8 @@ func (d *Dump) FindAlbums(ctx context.Context, artists []string, isLabel func(na
 		if err != nil {
 			return err
 		}
-		found := FoundAlbum{ByArtist: credits.has(credit), ByLabel: onLabel.has(id)}
-		if !found.ByArtist && !found.ByLabel {
+		found := FoundAlbum{ByLabel: onLabel.has(id)}
+		if !found.ByLabel && !credits.has(credit) {
 			return nil
 		}
 		if found.MBID, err = parseGID(f[releaseGroupGID]); err != nil {
@@ -150,27 +150,14 @@ func releaseGroupsOn(read tableReader, isLabel func(name string) bool, labels *[
 	}
 	var wanted, releases, groups idSet
 	if err := read(labelTable, func(f [][]byte) error {
-		name := parseText(f[labelName])
-		if !isLabel(name) {
-			return nil
-		}
-		id, err := parseID(f[labelID])
+		id, label, err := parseLabel(f, types)
 		if err != nil {
 			return err
 		}
-		gid, err := parseGID(f[labelGID])
-		if err != nil {
-			return err
+		if isLabel(label.Name) {
+			wanted.add(id)
+			*labels = append(*labels, label)
 		}
-		kind, err := parseOptionalID(f[labelType])
-		if err != nil {
-			return err
-		}
-		if _, ok := types[kind]; !ok && kind != 0 {
-			return missingFrom(labelTypeTable, kind)
-		}
-		wanted.add(id)
-		*labels = append(*labels, Label{MBID: gid, Name: name, Type: types[kind], Disambiguation: parseText(f[labelComment])})
 		return nil
 	}); err != nil {
 		return nil, err
