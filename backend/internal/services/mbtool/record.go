@@ -55,7 +55,7 @@ func ReadSaved[C any](path string, check func(Record[C]) error) (Record[C], bool
 		}
 	}
 	switch {
-	case r.Kind != KindSave && r.Kind != KindCorrect:
+	case r.Kind != KindSave && r.Kind != KindCorrect && r.Kind != KindRepair:
 		err = fmt.Errorf("it records %q, not a save", r.Kind)
 	case r.Target == "" || len(r.Changes) == 0:
 		err = errors.New("it names no database or no artist")
