@@ -1,7 +1,9 @@
 package catalog
 
 import (
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/suite"
 	"gorm.io/gorm"
@@ -252,6 +254,35 @@ func (suite *ReleaseServiceIntegrationTestSuite) TestListReleases_All() {
 	suite.Equal("Album B", resp[0].Title) // 2023
 	suite.Equal("Album C", resp[1].Title) // 2021
 	suite.Equal("Album A", resp[2].Title) // 2020
+}
+
+func (suite *ReleaseServiceIntegrationTestSuite) TestListReleases_TiedRowsPageByID() {
+	year := 2024
+	createdAt := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var byID []uint
+	for i := 0; i < 5; i++ {
+		r := catalogm.Release{Title: "Self Titled", ReleaseType: "lp", ReleaseYear: &year, CreatedAt: createdAt}
+		suite.Require().NoError(suite.db.Create(&r).Error)
+		byID = append(byID, r.ID)
+	}
+	newestFirst := slices.Clone(byID)
+	slices.Reverse(newestFirst)
+
+	for sort, want := range map[string][]uint{
+		"": byID, "newest": byID, "oldest": byID, "title_asc": byID,
+		"title_desc": newestFirst, "recently_added": newestFirst,
+	} {
+		var got []uint
+		for offset := 0; offset < 6; offset += 2 {
+			page, total, err := suite.releaseService.ListReleases(contracts.ReleaseListFilters{Sort: sort, Limit: 2, Offset: offset})
+			suite.Require().NoError(err)
+			suite.Equal(int64(5), total)
+			for _, r := range page {
+				got = append(got, r.ID)
+			}
+		}
+		suite.Equal(want, got, "sort %q", sort)
+	}
 }
 
 func (suite *ReleaseServiceIntegrationTestSuite) TestListReleases_FilterByType() {

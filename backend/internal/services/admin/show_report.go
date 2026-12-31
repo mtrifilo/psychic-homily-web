@@ -124,7 +124,7 @@ func (s *ShowReportService) GetPendingReports(limit, offset int) ([]*contracts.S
 	var reports []communitym.ShowReport
 	err := s.db.Preload("Show").
 		Where("status = ?", communitym.ShowReportStatusPending).
-		Order("created_at DESC").
+		Order("created_at DESC, id DESC").
 		Limit(limit).
 		Offset(offset).
 		Find(&reports).Error

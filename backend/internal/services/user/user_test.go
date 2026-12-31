@@ -1687,6 +1687,31 @@ func (suite *UserServiceIntegrationTestSuite) TestListUsers_Success() {
 	suite.GreaterOrEqual(len(users), 3)
 }
 
+func (suite *UserServiceIntegrationTestSuite) TestListUsers_TiedRowsPageByID() {
+	createdAt := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var want []uint
+	for i := 0; i < 5; i++ {
+		u := authm.User{
+			Email:     stringPtr(fmt.Sprintf("tied%d@tiedlist.example.com", i)),
+			IsActive:  true,
+			CreatedAt: createdAt,
+		}
+		suite.Require().NoError(suite.db.Create(&u).Error)
+		want = append([]uint{u.ID}, want...)
+	}
+
+	var got []uint
+	for offset := 0; offset < 6; offset += 2 {
+		page, total, err := suite.userService.ListUsers(2, offset, contracts.AdminUserFilters{Search: "tiedlist.example.com"})
+		suite.Require().NoError(err)
+		suite.Equal(int64(5), total)
+		for _, u := range page {
+			got = append(got, u.ID)
+		}
+	}
+	suite.Equal(want, got)
+}
+
 func (suite *UserServiceIntegrationTestSuite) TestListUsers_WithSearch() {
 	suite.db.Create(&authm.User{
 		Email:    stringPtr("searchmatch@uniquesearch.example.com"),

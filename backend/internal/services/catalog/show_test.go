@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -3016,6 +3017,91 @@ func (suite *ShowServiceIntegrationTestSuite) TestGetPendingShows_Success() {
 	suite.Equal(int64(1), total)
 	suite.Len(shows, 1)
 	suite.Equal("Pending Show", shows[0].Title)
+}
+
+// seedQueueShows writes n shows that tie on every column the admin queues sort
+// by, each at venue, and returns their IDs in insertion order.
+func (suite *ShowServiceIntegrationTestSuite) seedQueueShows(n int, status catalogm.ShowStatus, source catalogm.ShowSource, venue catalogm.Venue) []uint {
+	at := time.Date(2027, 1, 9, 20, 0, 0, 0, time.UTC)
+	ids := make([]uint, 0, n)
+	for i := 0; i < n; i++ {
+		show := catalogm.Show{
+			Title: fmt.Sprintf("Queue %d", i), EventDate: at, Status: status, Source: source,
+			CreatedAt: at, UpdatedAt: at,
+		}
+		suite.Require().NoError(suite.db.Create(&show).Error)
+		suite.Require().NoError(suite.db.Create(&catalogm.ShowVenue{ShowID: show.ID, VenueID: venue.ID}).Error)
+		ids = append(ids, show.ID)
+	}
+	return ids
+}
+
+func (suite *ShowServiceIntegrationTestSuite) seedQueueVenue(name, city string) catalogm.Venue {
+	venue := catalogm.Venue{Name: name, City: city, State: "AZ"}
+	suite.Require().NoError(suite.db.Create(&venue).Error)
+	return venue
+}
+
+func (suite *ShowServiceIntegrationTestSuite) TestAdminShowQueues_TiedRowsPageByID() {
+	venue := suite.seedQueueVenue("Queue Hall", "Phoenix")
+	pending := suite.seedQueueShows(5, catalogm.ShowStatusPending, catalogm.ShowSourceUser, venue)
+	rejected := suite.seedQueueShows(5, catalogm.ShowStatusRejected, catalogm.ShowSourceUser, venue)
+	slices.Reverse(rejected)
+
+	venueFilter := &contracts.PendingShowsFilter{VenueID: &venue.ID}
+	for name, queue := range map[string]struct {
+		want []uint
+		list func(offset int) ([]*contracts.ShowResponse, int64, error)
+	}{
+		"pending": {pending, func(o int) ([]*contracts.ShowResponse, int64, error) {
+			return suite.showService.GetPendingShows(2, o, nil)
+		}},
+		"pending at venue": {pending, func(o int) ([]*contracts.ShowResponse, int64, error) {
+			return suite.showService.GetPendingShows(2, o, venueFilter)
+		}},
+		"rejected": {rejected, func(o int) ([]*contracts.ShowResponse, int64, error) {
+			return suite.showService.GetRejectedShows(2, o, "")
+		}},
+	} {
+		var got []uint
+		for offset := 0; offset < 6; offset += 2 {
+			page, total, err := queue.list(offset)
+			suite.Require().NoError(err, name)
+			suite.Equal(int64(5), total, name)
+			for _, show := range page {
+				got = append(got, show.ID)
+			}
+		}
+		suite.Equal(queue.want, got, name)
+	}
+}
+
+func (suite *ShowServiceIntegrationTestSuite) TestGetPendingShowFilterOptions() {
+	empty, err := suite.showService.GetPendingShowFilterOptions()
+	suite.Require().NoError(err)
+	suite.Equal([]string{}, empty.Sources)
+	suite.Equal([]contracts.PendingShowFilterVenue{}, empty.Venues)
+
+	tin := suite.seedQueueVenue("tin roof hall", "Phoenix")
+	lampTempe := suite.seedQueueVenue("The Lamp Room", "Tempe")
+	lampMesa := suite.seedQueueVenue("The Lamp Room", "Mesa")
+	valley := suite.seedQueueVenue("Valley Bar", "Phoenix")
+	elsewhere := suite.seedQueueVenue("Approved Only", "Phoenix")
+	suite.seedQueueShows(3, catalogm.ShowStatusPending, catalogm.ShowSourceDiscovery, valley)
+	suite.seedQueueShows(1, catalogm.ShowStatusPending, catalogm.ShowSourceDiscovery, lampTempe)
+	suite.seedQueueShows(1, catalogm.ShowStatusPending, catalogm.ShowSourceDiscovery, lampMesa)
+	suite.seedQueueShows(1, catalogm.ShowStatusPending, catalogm.ShowSourceDiscovery, tin)
+	suite.seedQueueShows(1, catalogm.ShowStatusApproved, catalogm.ShowSourceUser, elsewhere)
+
+	options, err := suite.showService.GetPendingShowFilterOptions()
+	suite.Require().NoError(err)
+	suite.Equal([]string{"discovery"}, options.Sources)
+	suite.Equal([]contracts.PendingShowFilterVenue{
+		{ID: lampTempe.ID, Name: "The Lamp Room", City: "Tempe", State: "AZ"},
+		{ID: lampMesa.ID, Name: "The Lamp Room", City: "Mesa", State: "AZ"},
+		{ID: tin.ID, Name: "tin roof hall", City: "Phoenix", State: "AZ"},
+		{ID: valley.ID, Name: "Valley Bar", City: "Phoenix", State: "AZ"},
+	}, options.Venues)
 }
 
 func (suite *ShowServiceIntegrationTestSuite) TestGetRejectedShows_Success() {

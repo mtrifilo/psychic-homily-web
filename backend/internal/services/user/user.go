@@ -58,7 +58,7 @@ func (s *UserService) ListUsers(limit, offset int, filters contracts.AdminUserFi
 	var users []authm.User
 	if err := query.
 		Preload("OAuthAccounts").
-		Order("created_at DESC").
+		Order("created_at DESC, id DESC").
 		Limit(limit).
 		Offset(offset).
 		Find(&users).Error; err != nil {

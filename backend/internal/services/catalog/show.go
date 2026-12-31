@@ -2063,7 +2063,7 @@ func (s *ShowService) GetPendingShows(limit, offset int, filters *contracts.Pend
 
 	var shows []catalogm.Show
 	err := findQuery.
-		Order("source_venue ASC NULLS LAST, event_date ASC").
+		Order("shows.source_venue ASC NULLS LAST, shows.event_date ASC, shows.id ASC").
 		Limit(limit).
 		Offset(offset).
 		Find(&shows).Error
@@ -2075,6 +2075,40 @@ func (s *ShowService) GetPendingShows(limit, offset int, filters *contracts.Pend
 	responses := s.buildShowResponses(shows)
 
 	return responses, total, nil
+}
+
+// GetPendingShowFilterOptions lists every source and venue that has a pending
+// show, so a choice made from it always matches at least one row of the queue.
+func (s *ShowService) GetPendingShowFilterOptions() (*contracts.PendingShowFilterOptions, error) {
+	if s.db == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+
+	options := &contracts.PendingShowFilterOptions{
+		Sources: []string{},
+		Venues:  []contracts.PendingShowFilterVenue{},
+	}
+	if err := s.db.Model(&catalogm.Show{}).
+		Where("status = ?", catalogm.ShowStatusPending).
+		Distinct().
+		Order("source").
+		Pluck("source", &options.Sources).Error; err != nil {
+		return nil, fmt.Errorf("failed to list pending show sources: %w", err)
+	}
+
+	pendingVenueIDs := s.db.Table("show_venues").
+		Select("show_venues.venue_id").
+		Joins("JOIN shows ON shows.id = show_venues.show_id").
+		Where("shows.status = ?", catalogm.ShowStatusPending)
+	if err := s.db.Model(&catalogm.Venue{}).
+		Select("id, name, city, state").
+		Where("id IN (?)", pendingVenueIDs).
+		Order("LOWER(name) ASC, id ASC").
+		Scan(&options.Venues).Error; err != nil {
+		return nil, fmt.Errorf("failed to list pending show venues: %w", err)
+	}
+
+	return options, nil
 }
 
 // GetRejectedShows retrieves shows with rejected status for admin reference.
@@ -2111,7 +2145,7 @@ func (s *ShowService) GetRejectedShows(limit, offset int, search string) ([]*con
 			}
 			return db
 		}).
-		Order("updated_at DESC").
+		Order("updated_at DESC, id DESC").
 		Limit(limit).
 		Offset(offset).
 		Find(&shows).Error
