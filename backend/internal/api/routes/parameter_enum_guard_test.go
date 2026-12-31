@@ -44,16 +44,17 @@ const (
 // parametersWithoutEnum is keyed by "METHOD path in name". Prefer an enum tag
 // on a new parameter to an entry here.
 var parametersWithoutEnum = map[string]string{
-	"GET /admin/export/shows query state":  openRegion,
-	"GET /admin/export/venues query state": openRegion,
-	"GET /artists query state":             openRegion,
-	"GET /festivals query state":           openRegion,
-	"GET /labels query state":              openRegion,
-	"GET /shows query state":               openRegion,
-	"GET /shows/calendar query state":      openRegion,
-	"GET /shows/months query state":        openRegion,
-	"GET /shows/upcoming query state":      openRegion,
-	"GET /venues query state":              openRegion,
+	"GET /admin/export/shows query state":    openRegion,
+	"GET /admin/export/venues query state":   openRegion,
+	"GET /admin/venues/timezone query state": openRegion,
+	"GET /artists query state":               openRegion,
+	"GET /festivals query state":             openRegion,
+	"GET /labels query state":                openRegion,
+	"GET /shows query state":                 openRegion,
+	"GET /shows/calendar query state":        openRegion,
+	"GET /shows/months query state":          openRegion,
+	"GET /shows/upcoming query state":        openRegion,
+	"GET /venues query state":                openRegion,
 
 	"GET /admin/audit-logs query entity_type":               openAuditType,
 	"GET /auth/profile/contributions query entity_type":     openContributionType,
