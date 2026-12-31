@@ -442,7 +442,7 @@ func (s *ApplySuite) TestWhatSomebodyDeletedStaysOut() {
 	s.Contains(out, reason)
 	s.NotContains(out, "NOTE:")
 	second := s.apply(opts)
-	s.release("Comet")
+	comet := s.release("Comet").ID
 
 	opts.limit, opts.earlierPaths = 0, []string{second}
 	out, _ = s.dryRun(opts)
@@ -454,6 +454,10 @@ func (s *ApplySuite) TestWhatSomebodyDeletedStaysOut() {
 	s.True(strings.HasPrefix(digest, "save2-skip1-"), digest)
 	s.Contains(out, reason)
 	s.Contains(out, `"Gnosis"`)
+
+	s.Require().NoError(s.db.Exec("UPDATE releases SET musicbrainz_release_group_id = ?, title = 'Halley' WHERE id = ?", groupID(900), comet).Error)
+	out, _ = s.dryRun(opts)
+	s.Contains(out, fmt.Sprintf(`"Comet": it was saved before, as release %d, which has another MusicBrainz id now, %q`, comet, groupID(900)))
 }
 
 // A lost connection can leave the record of a committed run without its last line.
@@ -478,9 +482,13 @@ func (s *ApplySuite) TestAnUnfinishedRecordIsJudgedByTheReleases() {
 
 	undone := unfinished(s.apply(options{undoPath: saved}))
 	_, err := s.run(opts)
-	s.ErrorContains(err, "does not say that its save was committed, and none of its releases is here")
-	opts.earlierPaths = []string{undone}
-	s.dryRun(opts)
+	s.ErrorContains(err, "does not say that its save was committed, and none of its releases is here or in the record of an undo")
+	for _, records := range [][]string{{saved, undone}, {undone, saved}} {
+		opts.earlierPaths = records
+		out, digest := s.dryRun(opts)
+		s.True(strings.HasPrefix(digest, "save1-skip1-"), digest)
+		s.Contains(out, `"Kite": it was saved before`, "the undo did not delete it, somebody did")
+	}
 	s.apply(opts)
 	raw, err := os.ReadFile(undone)
 	s.Require().NoError(err)

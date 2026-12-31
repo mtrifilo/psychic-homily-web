@@ -49,6 +49,9 @@
 // commit, with the ids of the new releases; its last line says "applied" once the
 // commit succeeded.
 //
+// Run one of the commands that apply MusicBrainz data at a time: two of them can
+// wait for each other's locks, and the database then ends one, which writes nothing.
+//
 // The undo deletes a release only while it is as the save made it: the same row,
 // credits and label, and in nobody's collection, saves, tags, comments, edits,
 // reports, requests, links or radio plays. The radio matcher links plays to

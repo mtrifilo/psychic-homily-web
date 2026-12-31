@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -46,41 +47,67 @@ type history struct {
 	recorded map[string]bool
 	// saved are the releases that they created and did not delete, by MusicBrainz id.
 	saved map[string]uint
+	// here are the MusicBrainz ids of all our releases, by release id.
+	here map[uint]string
 }
 
 // history reads the records given. Of one that does not say its run was committed,
 // the releases tell: a run is one transaction, so either all it did is there or
-// nothing.
+// nothing. An undo names only releases that it found, so its record tells of the
+// save too.
 func (s selection) history(ours albums.Ours) (history, error) {
-	h := history{recorded: map[string]bool{}, saved: map[string]uint{}}
-	here, undone := map[uint]string{}, map[uint]bool{}
+	h := history{recorded: map[string]bool{}, saved: map[string]uint{}, here: map[uint]string{}}
 	for _, r := range ours.Releases {
-		here[r.ReleaseID] = r.ReleaseGroupID
+		h.here[r.ReleaseID] = r.ReleaseGroupID
 	}
+	undone := map[uint]string{}
 	for _, run := range s.earlier {
-		some := slices.ContainsFunc(run.Changes, func(c change) bool { return here[c.ReleaseID] == c.ReleaseGroupID })
-		switch {
-		case run.applied:
-		case run.Kind == mbtool.KindSave && !some:
-			return h, fmt.Errorf("the record %s does not say that its save was committed, and none of its releases is here: leave it away", run.path)
-		case run.Kind == mbtool.KindUndo && some:
+		if run.Kind != mbtool.KindUndo {
+			continue
+		}
+		if !run.applied && run.names(h.here) {
 			return h, fmt.Errorf("the record %s does not say that its undo was committed, and releases of it are here: leave it away", run.path)
 		}
 		for _, c := range run.Changes {
 			h.recorded[c.ReleaseGroupID] = true
-			if run.Kind == mbtool.KindUndo {
-				undone[c.ReleaseID] = true
-			}
+			undone[c.ReleaseID] = c.ReleaseGroupID
 		}
 	}
 	for _, run := range s.earlier {
+		if run.Kind != mbtool.KindSave {
+			continue
+		}
+		if !run.applied && !run.names(h.here) && !run.names(undone) {
+			return h, fmt.Errorf("the record %s does not say that its save was committed, and none of its releases is here or in the record of an undo given: "+
+				"add the record of its undo, if there was one; leave it away only if the save failed, since albums that somebody deleted would be created again", run.path)
+		}
 		for _, c := range run.Changes {
-			if !undone[c.ReleaseID] {
+			h.recorded[c.ReleaseGroupID] = true
+			if undone[c.ReleaseID] != c.ReleaseGroupID {
 				h.saved[c.ReleaseGroupID] = c.ReleaseID
 			}
 		}
 	}
 	return h, nil
+}
+
+// names reports whether a release of the run is among releases, which has their
+// MusicBrainz ids by id.
+func (r earlierRun) names(releases map[uint]string) bool {
+	return slices.ContainsFunc(r.Changes, func(c change) bool { return releases[c.ReleaseID] == c.ReleaseGroupID })
+}
+
+// whyNot says why an album that no release has now is not saved a second time.
+// Else it is empty.
+func (h history) whyNot(releaseGroupID string) string {
+	id, saved := h.saved[releaseGroupID]
+	if !saved {
+		return ""
+	}
+	if other, here := h.here[id]; here {
+		return fmt.Sprintf("it was saved before, as release %d, which has another MusicBrainz id now, %q", id, other)
+	}
+	return fmt.Sprintf("it was saved before, as release %d, and is gone since", id)
 }
 
 // lock closes what a save is planned from, besides the artists table, to other
@@ -136,10 +163,7 @@ func (s selection) planSave(ours albums.Ours, at time.Time) (plan, error) {
 			}
 			continue
 		}
-		reason := check.whyNot(a)
-		if id, ok := before.saved[a.ReleaseGroupID]; ok {
-			reason = fmt.Sprintf("it was saved before, as release %d, and is gone since", id)
-		}
+		reason := cmp.Or(before.whyNot(a.ReleaseGroupID), check.whyNot(a))
 		switch {
 		case reason != "":
 			p.Skips = append(p.Skips, skip{ReleaseGroupID: a.ReleaseGroupID, Title: a.Title, Reason: reason})
