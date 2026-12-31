@@ -92,7 +92,7 @@ func TestLoadNamesakes(t *testing.T) {
 	state, country := Area{Name: "New York", Type: "Subdivision"}, Area{Name: "United States", Type: "Country"}
 	assert.Equal(t, [][]Area{{district, city, state, country}, {city, state, district, country}}, luna.Places,
 		"where it began, then its area, each with what contains it, and a circle ends")
-	assert.ElementsMatch(t, []ArtistURL{{URL: "https://luna.example/"}, {URL: "https://old.example/", Ended: true}}, luna.URLs)
+	assert.ElementsMatch(t, []ArtistURL{{URL: "https://luna.example/", Relation: "official homepage"}, {URL: "https://old.example/", Relation: "official homepage", Ended: true}}, luna.URLs)
 	assert.Equal(t, []NamesakePeer{{drummerID, "member of band"}, {splitOldID, CreditedTogether}}, luna.Peers,
 		"each relation once, and a merged peer by the id asked for")
 	assert.Equal(t, []NamesakeLabel{{Name: "First Label", SameName: 2}}, luna.Labels)

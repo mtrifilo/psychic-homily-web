@@ -1,17 +1,17 @@
-package main
+package mbtool
 
 import (
 	"net/url"
 	"strings"
 )
 
-// account is what a web link identifies. Two links with an equal account are
+// Account is what a web link identifies. Two links with an equal account are
 // the same page, however they are spelled.
-type account struct {
-	// platform is empty for a link to any other site. Accounts of one artist
+type Account struct {
+	// Platform is empty for a link to any other site. Accounts of one artist
 	// on one platform can be compared; other sites cannot.
-	platform string
-	id       string
+	Platform string
+	ID       string
 }
 
 // notAnAccount lists first path segments that name a page and no account.
@@ -23,12 +23,12 @@ var notAnAccount = map[string]bool{
 	"watch": true, "playlist": true, "results": true, "embed": true, "discover": true, "you": true,
 }
 
-// accountOf reads a web link. ok is false for one that identifies nobody: it is
+// AccountOf reads a web link. ok is false for one that identifies nobody: it is
 // no web address, or it leads to a post, an album or a platform's front page.
-func accountOf(raw string) (a account, ok bool) {
+func AccountOf(raw string) (a Account, ok bool) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !strings.Contains(u.Hostname(), ".") {
-		return account{}, false
+		return Account{}, false
 	}
 	host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
 	segments := strings.FieldsFunc(u.Path, func(r rune) bool { return r == '/' })
@@ -38,34 +38,34 @@ func accountOf(raw string) (a account, ok bool) {
 	case on("bandcamp.com"):
 		name := strings.TrimSuffix(host, ".bandcamp.com")
 		if host == "bandcamp.com" || len(segments) > 1 || (len(segments) == 1 && segments[0] != "music") {
-			return account{}, false
+			return Account{}, false
 		}
-		return account{platform: "Bandcamp", id: name}, true
+		return Account{Platform: "Bandcamp", ID: name}, true
 	case on("spotify.com"):
 		if len(segments) > 0 && (strings.HasPrefix(segments[0], "intl-") || segments[0] == "embed") {
 			segments = segments[1:]
 		}
 		if len(segments) < 2 || segments[0] != "artist" {
-			return account{}, false
+			return Account{}, false
 		}
 		// The id is case-sensitive.
-		return account{platform: "Spotify", id: segments[1]}, true
+		return Account{Platform: "Spotify", ID: segments[1]}, true
 	case on("youtube.com"), on("youtu.be"):
 		// A channel has an id, a handle and older names, and none of them shows
 		// that another is a different channel. YouTube Music makes channels itself.
 		if len(segments) == 0 || notAnAccount[strings.ToLower(segments[0])] || on("youtu.be") || on("music.youtube.com") {
-			return account{}, false
+			return Account{}, false
 		}
 		kind := strings.ToLower(segments[0])
 		switch {
 		case strings.HasPrefix(kind, "@"):
-			return account{platform: "YouTube handle", id: kind}, true
+			return Account{Platform: "YouTube handle", ID: kind}, true
 		case len(segments) > 1 && kind == "channel":
-			return account{platform: "YouTube channel", id: segments[1]}, true
+			return Account{Platform: "YouTube channel", ID: segments[1]}, true
 		case len(segments) > 1 && (kind == "user" || kind == "c"):
-			return account{platform: "YouTube " + kind, id: strings.ToLower(segments[1])}, true
+			return Account{Platform: "YouTube " + kind, ID: strings.ToLower(segments[1])}, true
 		}
-		return account{}, false
+		return Account{}, false
 	}
 	for platform, domains := range map[string][]string{
 		"Instagram": {"instagram.com"}, "Facebook": {"facebook.com", "fb.com"}, "Twitter": {"twitter.com", "x.com"}, "SoundCloud": {"soundcloud.com"},
@@ -78,9 +78,9 @@ func accountOf(raw string) (a account, ok bool) {
 				segments = segments[1:]
 			}
 			if len(segments) == 0 || notAnAccount[strings.ToLower(segments[0])] {
-				return account{}, false
+				return Account{}, false
 			}
-			return account{platform: platform, id: strings.ToLower(strings.TrimPrefix(segments[0], "@"))}, true
+			return Account{Platform: platform, ID: strings.ToLower(strings.TrimPrefix(segments[0], "@"))}, true
 		}
 	}
 	// The query can be what tells two pages of a site apart.
@@ -90,5 +90,5 @@ func accountOf(raw string) (a account, ok bool) {
 			query.Del(name)
 		}
 	}
-	return account{id: strings.ToLower(host+"/"+strings.Join(segments, "/")) + "?" + query.Encode()}, true
+	return Account{ID: strings.ToLower(host+"/"+strings.Join(segments, "/")) + "?" + query.Encode()}, true
 }

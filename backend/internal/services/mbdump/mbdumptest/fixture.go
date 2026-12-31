@@ -2,6 +2,7 @@
 package mbdumptest
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -50,8 +51,15 @@ const (
 	District    = 5
 )
 
+// Types of artist a fixture can hold, by row.
+const (
+	Person = 1
+	Group  = 2
+)
+
 // Detail is what else an artist's row holds; 0 is none.
 type Detail struct {
+	Type                     int
 	Comment                  string
 	Area, BeginArea, EndYear int
 	Ended                    bool
@@ -70,6 +78,8 @@ type URL struct {
 	Artist int
 	URL    string
 	Ended  bool
+	// Relation is the kind of link; empty is an official homepage.
+	Relation string
 }
 
 // Kinds of label and release status a fixture can hold, by row.
@@ -144,8 +154,11 @@ func Write(t testing.TB, d Dump) string {
 			name = n
 		}
 		detail := d.Details[id]
-		row("artist", 19, map[int]string{0: strconv.Itoa(id), 1: gid, 2: name, 7: optional(detail.EndYear), 11: optional(detail.Area),
+		row("artist", 19, map[int]string{0: strconv.Itoa(id), 1: gid, 2: name, 7: optional(detail.EndYear), 10: optional(detail.Type), 11: optional(detail.Area),
 			13: detail.Comment, 16: flag(detail.Ended), 17: optional(detail.BeginArea)})
+	}
+	for id, name := range map[int]string{Person: "Person", Group: "Group"} {
+		row("artist_type", 6, map[int]string{0: strconv.Itoa(id), 1: name})
 	}
 	// A merge into an artist no fixture asks for, so the table is never empty.
 	row("artist", 19, map[int]string{0: "900001", 1: "99999999-0000-4000-8000-000000000001", 16: "f"})
@@ -225,6 +238,9 @@ const (
 	areaLink     = 800001
 	urlLink      = 800002
 	urlLinkEnded = 800003
+	// Any other relation has a row of link_type and a row of link for each link.
+	otherRelation = 900
+	otherURLLink  = 800100
 )
 
 // writePlacesAndURLs writes the other names, areas and web links of a fixture
@@ -258,13 +274,23 @@ func writePlacesAndURLs(d Dump, row func(table string, columns int, set map[int]
 			row("l_area_area", 9, map[int]string{0: "1", 1: strconv.Itoa(areaLink), 2: strconv.Itoa(a.Within), 3: strconv.Itoa(a.ID)})
 		}
 	}
+	// One address is one row, whoever links to it.
+	urlRows := map[string]string{}
 	for i, u := range append([]URL{{Artist: 900001, URL: "https://stranger.example/"}}, d.URLs...) {
 		id, link := strconv.Itoa(i+1), urlLink
 		if u.Ended {
 			link = urlLinkEnded
 		}
-		row("url", 5, map[int]string{0: id, 2: u.URL})
-		row("l_artist_url", 9, map[int]string{0: id, 1: strconv.Itoa(link), 2: strconv.Itoa(u.Artist), 3: id})
+		if u.Relation != "" {
+			link = otherURLLink + i
+			row("link_type", 16, map[int]string{0: strconv.Itoa(otherRelation + i), 3: "00000000-0000-4000-8000-" + fmt.Sprintf("%012d", i), 6: u.Relation})
+			row("link", 11, map[int]string{0: strconv.Itoa(link), 1: strconv.Itoa(otherRelation + i), 10: flag(u.Ended)})
+		}
+		if urlRows[u.URL] == "" {
+			urlRows[u.URL] = id
+			row("url", 5, map[int]string{0: id, 2: u.URL})
+		}
+		row("l_artist_url", 9, map[int]string{0: id, 1: strconv.Itoa(link), 2: strconv.Itoa(u.Artist), 3: urlRows[u.URL]})
 	}
 }
 

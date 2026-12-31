@@ -5,27 +5,11 @@ import (
 
 	"psychic-homily-backend/internal/services/geo"
 	"psychic-homily-backend/internal/services/mbdump"
+	"psychic-homily-backend/internal/services/mbtool"
 	"psychic-homily-backend/internal/utils"
 )
 
-const unitedStates = "US"
-
-// place is a place as our data writes it. Empty fields are not known.
-type place struct {
-	City    string `gorm:"column:city"`
-	State   string `gorm:"column:state"`
-	Country string `gorm:"column:country"`
-}
-
-func (p place) String() string {
-	var parts []string
-	for _, s := range []string{p.City, p.State, p.Country} {
-		if s = strings.TrimSpace(s); s != "" {
-			parts = append(parts, s)
-		}
-	}
-	return strings.Join(parts, ", ")
-}
+type place = mbtool.Place
 
 type placeVerdict int
 
@@ -82,15 +66,15 @@ func comparePlace(ours place, area []mbdump.Area) placeVerdict {
 		}
 	}
 	onlyDistrict = onlyDistrict && !cityKnown
-	ourCountry := countryOf(ours)
+	ourCountry := mbtool.CountryOf(ours)
 	if ourCountry == "" || theirCountry == "" {
 		return placeUnknown
 	}
 	if ourCountry != theirCountry {
-		if ourCountry == unitedStates && usTerritories[theirCountry] && strings.TrimSpace(ours.State) == "" {
-			return placeUnknown
+		if mbtool.CountryDiffers(ours, theirCountry) {
+			return placeDiffers
 		}
-		return placeDiffers
+		return placeUnknown
 	}
 	inCity := func(names []string) bool {
 		for _, name := range names {
@@ -101,7 +85,7 @@ func comparePlace(ours place, area []mbdump.Area) placeVerdict {
 		return false
 	}
 	bothCities := strings.TrimSpace(ours.City) != "" && (cityKnown || onlyDistrict)
-	if ourCountry != unitedStates {
+	if ourCountry != mbtool.UnitedStates {
 		switch {
 		// A subdivision can be the city itself, as Berlin is, or a part of one, as
 		// Croydon is.
@@ -138,30 +122,6 @@ func withoutArticle(name string) string {
 	return name
 }
 
-// usTerritories have a country code of their own, which MusicBrainz files them
-// under, though an address there names the US.
-var usTerritories = map[string]bool{"PR": true, "VI": true, "GU": true, "AS": true, "MP": true}
-
-// countryOf reads the country of one of our places. The country field comes
-// first, since a state such as WA can lie outside the US.
-func countryOf(p place) string {
-	state := strings.ToUpper(strings.TrimSpace(p.State))
-	if iso, ok := geo.CountryToISO(p.State); ok && usTerritories[iso] {
-		state = iso
-	}
-	country, ok := geo.CountryToISO(p.Country)
-	switch {
-	case (!ok || country == unitedStates) && usTerritories[state]:
-		return state
-	case ok:
-		return country
-	}
-	if _, ok := utils.StateNameToAbbrev(p.State); ok {
-		return unitedStates
-	}
-	return geo.ResolveCountryISO(p.State, p.Country)
-}
-
 // compareHome compares a place with every place MusicBrainz has for an artist.
 // One that agrees outweighs one that differs, since people move; they differ
 // only when every one of them does.
@@ -176,23 +136,4 @@ func compareHome(ours place, theirs [][]mbdump.Area) placeVerdict {
 		return placeUnknown
 	}
 	return best
-}
-
-// describePlaces writes MusicBrainz's places for a person to read. Counties and
-// areas above the country say nothing that helps.
-func describePlaces(places [][]mbdump.Area) string {
-	var out []string
-	for _, area := range places {
-		var parts []string
-		for i, a := range area {
-			if i == 0 || (a.Type != "County" && a.Type != "") {
-				parts = append(parts, a.Name)
-			}
-			if a.Type == "Country" {
-				break
-			}
-		}
-		out = append(out, strings.Join(parts, ", "))
-	}
-	return strings.Join(out, "; ")
 }

@@ -205,33 +205,42 @@ func linksUpdateFromRels(a *catalogm.Artist, rels []pipeline.MBURLRelation) *con
 	return &req
 }
 
-// classifyOfficialHomepage accepts only MB "official homepage" url-rels whose host
-// is not a music-platform link (those belong in spotify/bandcamp fields).
+// classifyOfficialHomepage gives the form the sweep stores of an official
+// homepage: https, without a query.
 func classifyOfficialHomepage(rel pipeline.MBURLRelation) (string, bool) {
-	t := strings.ToLower(strings.TrimSpace(rel.Type))
-	if !strings.Contains(t, "official") || !strings.Contains(t, "homepage") {
+	u, ok := OfficialHomepage(rel.Type, rel.URL.Resource)
+	if !ok {
 		return "", false
 	}
-	raw := strings.TrimSpace(rel.URL.Resource)
+	return "https://" + strings.ToLower(u.Hostname()) + strings.TrimRight(u.Path, "/"), true
+}
+
+// OfficialHomepage accepts only MB "official homepage" url-rels whose host
+// is not a music-platform link (those belong in spotify/bandcamp fields).
+func OfficialHomepage(relationType, raw string) (*url.URL, bool) {
+	t := strings.ToLower(strings.TrimSpace(relationType))
+	if !strings.Contains(t, "official") || !strings.Contains(t, "homepage") {
+		return nil, false
+	}
+	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > websiteURLMaxLen {
-		return "", false
+		return nil, false
 	}
 	if err := utils.ValidateHTTPURL(raw, "Website URL"); err != nil {
-		return "", false
+		return nil, false
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" {
-		return "", false
+		return nil, false
 	}
 	host := strings.ToLower(u.Hostname())
 	if host == "open.spotify.com" || utils.IsBandcampArtistHost(host) {
-		return "", false
+		return nil, false
 	}
 	if _, _, ok := pipeline.ClassifyPlatformURL(raw); ok {
-		return "", false
+		return nil, false
 	}
-	path := strings.TrimRight(u.Path, "/")
-	return "https://" + host + path, true
+	return u, true
 }
 
 func recordLinksFills(report *LinksReport, artistID uint, req *contracts.UpdateArtistRequest) {

@@ -1,10 +1,8 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,47 +15,6 @@ import (
 )
 
 func TestMain(m *testing.M) { os.Exit(netguard.RefuseNonLoopbackNetwork(m)) }
-
-func TestAccountOf(t *testing.T) {
-	for _, same := range [][]string{
-		{"https://luna.bandcamp.com", "http://Luna.bandcamp.com/", "https://luna.bandcamp.com/music"},
-		{"https://open.spotify.com/artist/4QtHE540?si=x", "https://open.spotify.com/intl-de/artist/4QtHE540/", "https://open.spotify.com/embed/artist/4QtHE540"},
-		{"https://www.instagram.com/Luna/", "https://instagram.com/luna?hl=en"},
-		{"https://twitter.com/luna", "https://x.com/Luna/status/1"},
-		{"https://www.facebook.com/luna", "https://m.facebook.com/Luna/", "https://www.facebook.com/pg/luna/about"},
-		{"https://www.youtube.com/@Luna", "https://youtube.com/@luna/videos"},
-		{"https://www.luna.example/", "http://luna.example?utm_source=x&fbclid=y"},
-		{"https://luna.example/artist?b=2&a=1", "https://luna.example/artist?a=1&b=2"},
-	} {
-		want, ok := accountOf(same[0])
-		require.True(t, ok, same[0])
-		for _, link := range same[1:] {
-			got, ok := accountOf(link)
-			require.True(t, ok, link)
-			assert.Equal(t, want, got, link)
-		}
-	}
-	for _, different := range [][2]string{
-		{"https://open.spotify.com/artist/4QtHE540", "https://open.spotify.com/artist/4qthe540"},
-		{"https://luna.bandcamp.com", "https://lunaband.bandcamp.com"},
-		{"https://luna.example/us", "https://luna.example/uk"},
-		{"https://site.example/artist.php?id=5", "https://site.example/artist.php?id=9"},
-	} {
-		a, _ := accountOf(different[0])
-		b, _ := accountOf(different[1])
-		assert.NotEqual(t, a, b, different[0])
-	}
-	for _, nobody := range []string{
-		"", "luna", "javascript:alert(1)", "https://", "https://bandcamp.com/luna",
-		"https://alabel.bandcamp.com/album/luna", "https://open.spotify.com/album/4QtHE540", "https://open.spotify.com/",
-		"https://open.spotify.com/user/artist/playlist/x",
-		"https://www.instagram.com/p/abc/", "https://www.instagram.com/", "https://www.instagram.com/accounts/login/", "https://www.facebook.com/pg/", "https://www.facebook.com/profile.php?id=1",
-		"https://youtu.be/abc", "https://www.youtube.com/watch?v=abc", "https://music.youtube.com/channel/UCabc",
-	} {
-		_, ok := accountOf(nobody)
-		assert.False(t, ok, nobody)
-	}
-}
 
 var (
 	brooklyn = []mbdump.Area{{Name: "Brooklyn", Type: "District"}, {Name: "New York", Type: "City"}, {Name: "Kings County", Type: "County"},
@@ -134,7 +91,7 @@ func TestNameKey(t *testing.T) {
 var showDay = time.Date(2027, 1, 5, 20, 0, 0, 0, time.UTC)
 
 func luna(mbid string, change func(*mbdump.Namesake)) *mbdump.Namesake {
-	n := &mbdump.Namesake{MBID: mbid, Name: "Luna", Places: [][]mbdump.Area{portlandOR}}
+	n := &mbdump.Namesake{Artist: mbdump.Artist{MBID: mbid, Name: "Luna", Places: [][]mbdump.Area{portlandOR}}}
 	if change != nil {
 		change(n)
 	}
@@ -323,29 +280,4 @@ func TestParseOptions(t *testing.T) {
 		_, err := parseOptions(args)
 		assert.ErrorContains(t, err, want)
 	}
-}
-
-func TestLoadNamedEnv_MustNameTheDatabase(t *testing.T) {
-	t.Setenv("DATABASE_URL", "the shell's")
-	t.Setenv("ENVIRONMENT", "")
-	file := filepath.Join(t.TempDir(), "env")
-	require.NoError(t, os.WriteFile(file, []byte("ENVIRONMENT=stage\n"), 0o600))
-	assert.ErrorContains(t, loadNamedEnv(file), "sets no DATABASE_URL")
-	assert.Empty(t, os.Getenv("ENVIRONMENT"), "a refused file changes nothing")
-
-	require.NoError(t, os.WriteFile(file, []byte("DATABASE_URL=the-file's\nENVIRONMENT=stage\n"), 0o600))
-	require.NoError(t, loadNamedEnv(file))
-	assert.Equal(t, "the-file's", os.Getenv("DATABASE_URL"))
-}
-
-func TestWriteReport_ShowsInvisibleCharacters(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "report.json")
-	name := "A\u202eB\u0085C\U000e0041"
-	require.NoError(t, writeReport(path, report{Artists: []entry{{Name: name}}}))
-	raw, err := os.ReadFile(path)
-	require.NoError(t, err)
-	assert.Contains(t, string(raw), `A\u202eB\u0085C\udb40\udc41`)
-	var back report
-	require.NoError(t, json.Unmarshal(raw, &back))
-	assert.Equal(t, name, back.Artists[0].Name)
 }

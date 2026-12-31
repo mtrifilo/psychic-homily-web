@@ -62,7 +62,7 @@ type askedIDs struct {
 func askFor(mbids []string) askedIDs {
 	a := askedIDs{row: make(map[string]int32, len(mbids))}
 	for _, id := range mbids {
-		a.row[idKey(id)] = 0
+		a.row[IDKey(id)] = 0
 	}
 	return a
 }
@@ -99,7 +99,7 @@ func (p *AlbumPressings) MergedArtists() int { return p.artists.merged }
 // OfReleaseGroup returns the pressings of one of the release groups given to
 // LoadAlbumPressings, whoever they credit.
 func (p *AlbumPressings) OfReleaseGroup(mbid string) ([]*Pressing, error) {
-	row, loaded := p.groups.row[idKey(mbid)]
+	row, loaded := p.groups.row[IDKey(mbid)]
 	if !loaded {
 		return nil, fmt.Errorf("release group %s: %w", mbid, ErrNotLoaded)
 	}
@@ -112,7 +112,7 @@ func (p *AlbumPressings) OfReleaseGroup(mbid string) ([]*Pressing, error) {
 // OfArtist returns the pressings that credit one of the artists given to
 // LoadAlbumPressings, among those of the release groups given.
 func (p *AlbumPressings) OfArtist(mbid string) ([]*Pressing, error) {
-	row, loaded := p.artists.row[idKey(mbid)]
+	row, loaded := p.artists.row[IDKey(mbid)]
 	if !loaded {
 		return nil, fmt.Errorf("artist %s: %w", mbid, ErrNotLoaded)
 	}
@@ -122,8 +122,8 @@ func (p *AlbumPressings) OfArtist(mbid string) ([]*Pressing, error) {
 	return p.byArtist[row], nil
 }
 
-// idKey is the form the tables write ids in.
-func idKey(mbid string) string { return strings.ToLower(strings.TrimSpace(mbid)) }
+// IDKey is the form the tables write ids in.
+func IDKey(mbid string) string { return strings.ToLower(strings.TrimSpace(mbid)) }
 
 // pressingRow is a pressing while its references are still row ids.
 type pressingRow struct {
