@@ -26,11 +26,31 @@ var countryCodes = map[string]string{
 	"Federated States of Micronesia": "FM",
 }
 
+// pastCountries are the codes our list has for countries that are no more.
+var pastCountries = map[string]bool{"CS": true, "AN": true}
+
 func countryCode(name string) (string, bool) {
 	if iso, ok := countryCodes[name]; ok {
 		return iso, true
 	}
-	return geo.CountryToISO(name)
+	iso, ok := geo.CountryToISO(name)
+	return iso, ok && !pastCountries[iso]
+}
+
+// regionCountries are countries by our list that MusicBrainz has as a
+// subdivision of another.
+var regionCountries = map[string]bool{"Hong Kong": true, "Macao": true, "Mayotte": true}
+
+// toOwnCountry ends a place at its nearest country by our list.
+func toOwnCountry(place []mbdump.Area) []mbdump.Area {
+	place = slices.Clone(mbtool.ToNearestCountry(place))
+	for i := range place {
+		if place[i].Type == subdivisionArea && regionCountries[place[i].Name] {
+			place[i].Type = countryArea
+			return place[:i+1]
+		}
+	}
+	return place
 }
 
 // placeOf reads a MusicBrainz artist's places in the order of the artist location
@@ -41,8 +61,9 @@ func countryCode(name string) (string, bool) {
 //   - The state and the country are the city's own, never the other area's.
 //   - Two countries give nothing, and nor does a city outside the area that the
 //     artist began in.
-//   - An area that the job passes over, such as a district, gives nothing. The job
-//     would store the state or the country alone, though more is known.
+//   - An area that is no city, US state or country, such as a district or a
+//     region, gives nothing. The job would store the state or the country alone,
+//     though more is known.
 func placeOf(places [][]mbdump.Area) fills.Place {
 	refuse := func(status fills.Status, format string, args ...any) fills.Place {
 		return fills.Place{Status: status, Why: fmt.Sprintf(format, args...)}
@@ -53,7 +74,7 @@ func placeOf(places [][]mbdump.Area) fills.Place {
 	near := make([][]mbdump.Area, len(places))
 	var countries []string
 	for i, area := range places {
-		near[i] = mbtool.ToNearestCountry(area)
+		near[i] = toOwnCountry(area)
 		if last := near[i][len(near[i])-1]; last.Type == countryArea {
 			countries = appendNew(countries, last.Name)
 		}
@@ -89,6 +110,10 @@ func placeOf(places [][]mbdump.Area) fills.Place {
 		if len(near) > 1 {
 			other := near[1-from]
 			apart := !liesIn(near[from], other[0]) && !liesIn(other, near[from][0])
+			// Two cities of one name lie in one another by name alone.
+			if states := statesOf(other); inUS && len(states) > 0 && !slices.Contains(states, out.State) {
+				apart = true
+			}
 			if apart && from == 1 {
 				return refuse(fills.Several, "it began in %s, and its area is %s", other[0].Name, out.City)
 			}
@@ -97,24 +122,19 @@ func placeOf(places [][]mbdump.Area) fills.Place {
 	} else {
 		var states []string
 		for _, area := range near {
-			switch area[0].Type {
-			case countryArea:
-			case subdivisionArea:
-				here := statesOf(area)
-				if inUS && len(here) == 0 {
-					return refuse(fills.UnreadArea, "%s is no US state by our list", area[0].Name)
-				}
-				for _, state := range here {
-					states = appendNew(states, state)
-				}
+			state, isState := utils.StateNameToAbbrev(area[0].Name)
+			switch {
+			case area[0].Type == countryArea:
+			case area[0].Type == subdivisionArea && inUS && isState:
+				states = appendNew(states, state)
 			default:
 				return refuse(fills.UnreadArea, "%s is of type %q", area[0].Name, area[0].Type)
 			}
 		}
-		if inUS && len(states) > 1 {
+		if len(states) > 1 {
 			return refuse(fills.Several, "it names %s", strings.Join(states, " and "))
 		}
-		if inUS && len(states) == 1 {
+		if len(states) == 1 {
 			out.State = states[0]
 		}
 	}
@@ -168,7 +188,7 @@ type countryVerdict int
 const (
 	countryFits countryVerdict = iota
 	countryDiffers
-	// countryNotRead: we have a country, and MusicBrainz one that our list lacks.
+	// countryNotRead: we have a country and MusicBrainz too, and our list lacks one.
 	countryNotRead
 )
 
@@ -182,13 +202,13 @@ func compareCountry(home mbtool.Place, places [][]mbdump.Area) countryVerdict {
 	ours := mbtool.CountryOf(home)
 	verdict := countryFits
 	for _, area := range places {
-		area = mbtool.ToNearestCountry(area)
+		area = toOwnCountry(area)
 		country := area[len(area)-1]
-		if ours == "" || country.Type != countryArea {
+		if ours == "" && home.Country == "" || country.Type != countryArea {
 			continue
 		}
 		iso, ok := countryCode(country.Name)
-		if !ok {
+		if !ok || ours == "" {
 			verdict = countryNotRead
 			continue
 		}

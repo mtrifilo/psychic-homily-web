@@ -31,9 +31,12 @@ var ownPage = map[string]bool{
 
 // theirLink is one web link of a MusicBrainz artist that belongs in a column.
 type theirLink struct {
-	raw   string
-	ended bool
-	// value is what the column would hold, or empty with the reason in why.
+	raw           string
+	ended, shared bool
+	// page is the address of the page in our form, whatever the kind of the link,
+	// or empty when it cannot be read.
+	page string
+	// value is what the column could hold, or empty with the reason in why.
 	value, why string
 	// otherKind is set when the kind of the link does not say that it leads to the
 	// artist's own page. Such a link has no value.
@@ -45,47 +48,53 @@ type theirLink struct {
 func linksByField(theirs *mbdump.Artist) map[string][]theirLink {
 	byField := map[string][]theirLink{}
 	for _, link := range theirs.URLs {
-		field, own := fieldOf(link)
+		field, notOwn := fieldOf(link)
 		if field == "" {
 			continue
 		}
-		l := theirLink{raw: link.URL, ended: link.Ended, otherKind: !own}
-		switch {
-		case !own:
-			l.why = fmt.Sprintf("MusicBrainz has it as %q", link.Relation)
-		case field == website:
-			l.value, l.why = homepage(link)
-		default:
-			l.value, l.why = profile(field, link.URL)
+		l := theirLink{raw: link.URL, ended: link.Ended, shared: link.Shared, otherKind: notOwn != ""}
+		if field == website {
+			l.page, l.why = homepage(link)
+		} else {
+			l.page, l.why = profile(field, link.URL)
 		}
-		if l.value != "" {
-			if err := fills.CheckLink(field, l.value); err != nil {
-				l.value, l.why = "", err.Error()
+		if l.page != "" {
+			if err := fills.CheckLink(field, l.page); err != nil {
+				l.page, l.why = "", err.Error()
 			}
+		}
+		if l.otherKind {
+			l.why = notOwn
+		} else {
+			l.value = l.page
 		}
 		byField[field] = append(byField[field], l)
 	}
 	return byField
 }
 
-// fieldOf names the column a link belongs in, or "" for none, and says whether
-// the kind of the link makes it the artist's own page.
-func fieldOf(link mbdump.ArtistURL) (field string, own bool) {
+// fieldOf names the column a link belongs in, or "" for none. notOwn says why it
+// does not count as the artist's own page, or is empty.
+func fieldOf(link mbdump.ArtistURL) (field, notOwn string) {
 	u, err := url.Parse(strings.TrimSpace(link.URL))
 	if err == nil && u.Hostname() != "" {
 		host := (&url.URL{Scheme: "https", Host: u.Host}).String()
 		for _, field := range platformFields {
 			if utils.ValidateSocialHost(field, field, host) == nil {
-				// YouTube Music makes a channel for every artist by itself.
-				music := strings.HasSuffix("."+strings.ToLower(u.Hostname()), ".music.youtube.com")
-				return field, ownPage[link.Relation] && !music
+				switch {
+				case strings.HasSuffix("."+strings.ToLower(u.Hostname()), ".music.youtube.com"):
+					return field, "YouTube Music makes a channel for every artist by itself"
+				case !ownPage[link.Relation]:
+					return field, fmt.Sprintf("MusicBrainz has it as %q", link.Relation)
+				}
+				return field, ""
 			}
 		}
 	}
 	if link.Relation == officialHomepage {
-		return website, true
+		return website, ""
 	}
-	return "", false
+	return "", ""
 }
 
 // homepage reads an official homepage. It takes the addresses that the artist
@@ -146,13 +155,17 @@ var profileHosts = map[string]*regexp.Regexp{
 	"soundcloud": regexp.MustCompile(`^(www\.|m\.)?soundcloud\.com$`),
 }
 
+// facebookIDs are the parts of a query that say which photo, post or page a
+// Facebook address leads to. Without them it leads elsewhere.
+var facebookIDs = []string{"id", "fbid", "story_fbid", "v", "set", "gid", "q"}
+
 // platformPages are pages of a platform itself in the place of a name, besides
 // those that mbtool.AccountOf knows.
 var platformPages = map[string]bool{
 	"about": true, "ads": true, "business": true, "charts": true, "compose": true, "dialog": true, "direct": true, "download": true,
-	"gaming": true, "help": true, "hashtags": true, "jobs": true, "l.php": true, "legal": true, "logout": true, "marketplace": true,
-	"messages": true, "notifications": true, "plugins": true, "policies": true, "press": true, "privacy": true, "settings": true,
-	"signin": true, "signup": true, "stations": true, "stream": true, "tags": true, "terms": true, "tos": true, "upload": true, "web": true,
+	"gaming": true, "help": true, "hashtags": true, "jobs": true, "legal": true, "logout": true, "marketplace": true, "me": true, "media": true,
+	"messages": true, "notes": true, "notifications": true, "photo": true, "photos": true, "plugins": true, "popular": true, "profile": true, "policies": true, "press": true, "privacy": true, "settings": true,
+	"signin": true, "signup": true, "stations": true, "stream": true, "t": true, "tags": true, "terms": true, "topic": true, "tos": true, "upload": true, "video": true, "videos": true, "web": true,
 }
 
 const notAProfile = "not the address of a profile, in a form that this command reads"
@@ -202,6 +215,9 @@ func profile(field, raw string) (value, why string) {
 			return "", notAProfile
 		}
 		last = strings.TrimPrefix(last, "@")
+		if field == "facebook" && slices.ContainsFunc(facebookIDs, u.Query().Has) {
+			return "", notAProfile
+		}
 		if platformPages[strings.ToLower(last)] || strings.Trim(last, "._-") == "" {
 			return "", notAProfile
 		}

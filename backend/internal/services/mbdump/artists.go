@@ -36,6 +36,8 @@ type ArtistURL struct {
 	// Relation is what MusicBrainz calls the link, such as "official homepage".
 	Relation string
 	Ended    bool
+	// Shared is set when another artist has a current link to the same address.
+	Shared bool
 }
 
 // Artists holds the artists LoadArtists was asked for.
@@ -246,16 +248,33 @@ func (l *artistLoad) readPairs(t table, pair func(link linkRow, a, b int32) erro
 
 func (l *artistLoad) readURLs() error {
 	type use struct {
-		by   *Artist
-		link linkRow
+		by     *Artist
+		artist int32
+		link   linkRow
 	}
 	uses := map[int32][]use{}
+	// holders has, by url row, the only artist with a current link to it, or
+	// several. A slice, since the table has millions of rows.
+	const several = -1
+	var holders []int32
 	if err := l.readPairs(artistURLTable, func(link linkRow, artist, url int32) error {
 		if !l.artists.has(artist) {
 			return missingFrom(artistTable, artist)
 		}
 		if n := l.kept[artist]; n != nil {
-			uses[url] = append(uses[url], use{by: n, link: link})
+			uses[url] = append(uses[url], use{by: n, artist: artist, link: link})
+		}
+		if !link.ended {
+			if missing := int(url) + 1 - len(holders); missing > 0 {
+				holders = append(holders, make([]int32, missing)...)
+			}
+			switch holders[url] {
+			case 0:
+				holders[url] = artist
+			case artist:
+			default:
+				holders[url] = several
+			}
 		}
 		return nil
 	}); err != nil {
@@ -267,7 +286,8 @@ func (l *artistLoad) readURLs() error {
 			return err
 		}
 		for _, u := range uses[id] {
-			u.by.URLs = append(u.by.URLs, ArtistURL{URL: parseText(f[urlText]), Relation: l.linkNames[u.link.kind], Ended: u.link.ended})
+			shared := int(id) < len(holders) && holders[id] != 0 && holders[id] != u.artist
+			u.by.URLs = append(u.by.URLs, ArtistURL{URL: parseText(f[urlText]), Relation: l.linkNames[u.link.kind], Ended: u.link.ended, Shared: shared})
 		}
 		delete(uses, id)
 		return nil

@@ -264,6 +264,8 @@ func writePlacesAndURLs(d Dump, row func(table string, columns int, set map[int]
 			row("l_area_area", 9, map[int]string{0: "1", 1: strconv.Itoa(areaLink), 2: strconv.Itoa(a.Within), 3: strconv.Itoa(a.ID)})
 		}
 	}
+	// One address is one row, whoever links to it.
+	urlRows := map[string]string{}
 	for i, u := range append([]URL{{Artist: 900001, URL: "https://stranger.example/"}}, d.URLs...) {
 		id, link := strconv.Itoa(i+1), urlLink
 		if u.Ended {
@@ -274,8 +276,11 @@ func writePlacesAndURLs(d Dump, row func(table string, columns int, set map[int]
 			row("link_type", 16, map[int]string{0: strconv.Itoa(otherRelation + i), 3: "00000000-0000-4000-8000-" + fmt.Sprintf("%012d", i), 6: u.Relation})
 			row("link", 11, map[int]string{0: strconv.Itoa(link), 1: strconv.Itoa(otherRelation + i), 10: flag(u.Ended)})
 		}
-		row("url", 5, map[int]string{0: id, 2: u.URL})
-		row("l_artist_url", 9, map[int]string{0: id, 1: strconv.Itoa(link), 2: strconv.Itoa(u.Artist), 3: id})
+		if urlRows[u.URL] == "" {
+			urlRows[u.URL] = id
+			row("url", 5, map[int]string{0: id, 2: u.URL})
+		}
+		row("l_artist_url", 9, map[int]string{0: id, 1: strconv.Itoa(link), 2: strconv.Itoa(u.Artist), 3: urlRows[u.URL]})
 	}
 }
 

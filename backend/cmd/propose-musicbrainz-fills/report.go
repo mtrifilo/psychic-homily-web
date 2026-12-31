@@ -24,9 +24,10 @@ var rules = []string{
 	"No link was opened: a site may be gone, or a page may have changed hands since MusicBrainz recorded it.",
 	"Where MusicBrainz has several current links for one field, none is proposed, also when only one of them can be read. The artist links job took the first in the order of the live service, which the download does not hold.",
 	"other_kind: MusicBrainz has a link to the platform, but its kind does not say that it is the artist's own page, or it is a YouTube Music channel. The artist links job took a Spotify or Bandcamp link of any kind.",
+	"shared: MusicBrainz has the same address at another of its artists as well, so it may be the page of a label, a side project or a namesake. Other spellings of one address are not noticed.",
 	"A website keeps the http or https that MusicBrainz has, and https where it has both. The artist links job stored https for every site.",
 	"The city is where the artist began, or else the city of its area, as in the artist location job. began_elsewhere marks a city where the artist began and that lies apart from its area.",
-	"unread_area: the area is a municipality, a district, a county or an island, or it is Washington, D.C., which MusicBrainz has as a subdivision. The location job would store its state or country alone. Here nothing is proposed, since more is known.",
+	"unread_area: the area is no city, US state or country. It is a municipality, a district, a county, an island, a region outside the US (which is how MusicBrainz has Tokyo and Berlin), or Washington, D.C. The location job would store its state or country alone. Here nothing is proposed, since more is known.",
 	"not_compared: we have a link or a country, and MusicBrainz too, but one of the two could not be read, so the id is less certain.",
 }
 
@@ -34,7 +35,7 @@ var linkFields = append([]string{website}, platformFields...)
 
 // linkStatuses and placeStatuses are in the order of the printed columns.
 var (
-	linkStatuses  = []fills.Status{fills.Proposed, fills.Several, fills.EndedOnly, fills.Invalid, fills.OtherKind, fills.InUse, fills.Contradicted, fills.None}
+	linkStatuses  = []fills.Status{fills.Proposed, fills.Several, fills.EndedOnly, fills.Invalid, fills.OtherKind, fills.Shared, fills.InUse, fills.Contradicted, fills.None}
 	placeStatuses = []fills.Status{fills.Proposed, fills.Several, fills.Invalid, fills.UnreadArea, fills.None, fills.Contradicted, fills.PartlySet, fills.Set}
 )
 

@@ -22,7 +22,12 @@ func loadArtists(t *testing.T, dir string, ids ...string) (*Artists, error) {
 
 func TestLoadArtists(t *testing.T) {
 	d := namesakeDump()
-	d.URLs = append(d.URLs, mbdumptest.URL{Artist: 1, URL: "https://www.instagram.com/luna/", Relation: "social network"})
+	d.URLs = append(d.URLs, mbdumptest.URL{Artist: 1, URL: "https://www.instagram.com/luna/", Relation: "social network"},
+		mbdumptest.URL{Artist: 1, URL: "https://alabel.example/", Relation: "social network"},
+		mbdumptest.URL{Artist: 1, URL: "https://alabel.example/", Relation: "official homepage"},
+		mbdumptest.URL{Artist: 2, URL: "https://alabel.example/", Relation: "official homepage"},
+		mbdumptest.URL{Artist: 1, URL: "https://was.example/", Relation: "social network"},
+		mbdumptest.URL{Artist: 2, URL: "https://was.example/", Relation: "social network", Ended: true})
 	found, err := loadArtists(t, mbdumptest.Write(t, d), " "+strings.ToUpper(lunaID), moonID, splitOldID, unknownID)
 	require.NoError(t, err)
 
@@ -37,7 +42,10 @@ func TestLoadArtists(t *testing.T) {
 		{URL: "https://luna.example/", Relation: "official homepage"},
 		{URL: "https://old.example/", Relation: "official homepage", Ended: true},
 		{URL: "https://www.instagram.com/luna/", Relation: "social network"},
-	}, luna.URLs)
+		{URL: "https://alabel.example/", Relation: "social network", Shared: true},
+		{URL: "https://alabel.example/", Relation: "official homepage", Shared: true},
+		{URL: "https://was.example/", Relation: "social network"},
+	}, luna.URLs, "shared only with an artist that has the link now, asked for or not")
 	require.Len(t, luna.Places, 2)
 	assert.Equal(t, "Brooklyn", luna.Places[0][0].Name, "where it began comes first")
 	assert.Equal(t, "New York", luna.Places[1][0].Name)

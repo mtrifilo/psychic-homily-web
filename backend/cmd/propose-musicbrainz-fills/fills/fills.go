@@ -24,8 +24,10 @@ const (
 	// OtherKind: MusicBrainz has only links of a kind that does not say they are
 	// the artist's own page, such as "fanpage".
 	OtherKind Status = "other_kind"
-	// UnreadArea: MusicBrainz has an area that the artist location job does not
-	// read, such as a district.
+	// Shared: MusicBrainz has the link at another of its artists as well.
+	Shared Status = "shared"
+	// UnreadArea: MusicBrainz has an area that is no city, US state or country,
+	// such as a district or a region.
 	UnreadArea Status = "unread_area"
 	// InUse: another of our artists has the link, or would get it.
 	InUse Status = "in_use"

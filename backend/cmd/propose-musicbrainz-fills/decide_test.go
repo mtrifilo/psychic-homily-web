@@ -62,6 +62,12 @@ func TestProfile(t *testing.T) {
 		{"facebook", "https://de-de.facebook.com/luna", "https://facebook.com/luna"},
 		{"facebook", "https://developers.facebook.com/docs", ""},
 		{"facebook", "https://www.facebook.com/marketplace", ""},
+		{"facebook", "https://www.facebook.com/photo?fbid=1&set=a.2", ""},
+		{"facebook", "https://www.facebook.com/photo", ""},
+		{"facebook", "https://www.facebook.com/me", ""},
+		{"facebook", "https://www.facebook.com/luna?story_fbid=1", ""},
+		{"facebook", "https://www.facebook.com/luna?locale=de_DE", "https://facebook.com/luna"},
+		{"instagram", "https://www.instagram.com/popular/", ""},
 		{"facebook", "https://www.facebook.com/..", ""},
 		{"instagram", "https://help.instagram.com/x", ""},
 		{"instagram", "https://www.instagram.com/direct", ""},
@@ -127,6 +133,7 @@ func TestLinksByField(t *testing.T) {
 	require.Len(t, got["facebook"], 2)
 	assert.True(t, got["facebook"][1].otherKind, "a page of fans is not the artist's")
 	assert.Equal(t, `MusicBrainz has it as "fanpage"`, got["facebook"][1].why)
+	assert.Contains(t, got["youtube"][0].why, "YouTube Music")
 	assert.Equal(t, "https://facebook.com/luna", got["facebook"][0].value)
 }
 
@@ -172,6 +179,7 @@ func TestDecideLink(t *testing.T) {
 		{"one that is no profile", []theirLink{bad}, fills.Invalid, "", 1},
 		{"one, and one that may be another profile", []theirLink{bad, good(spotifyA, false)}, fills.Several, "", 2},
 		{"one, and a page below it", []theirLink{{raw: spotifyA + "/discography", why: notAProfile}, good(spotifyA, false)}, fills.Proposed, spotifyA, 1},
+		{"one that another artist has too", []theirLink{{raw: spotifyA, value: spotifyA, shared: true}}, fills.Shared, "", 1},
 		{"one of another kind", []theirLink{{raw: "x", why: "y", otherKind: true}}, fills.OtherKind, "", 1},
 		{"one, and one of another kind", []theirLink{{raw: "x", why: "y", otherKind: true}, good(spotifyA, false)}, fills.Proposed, spotifyA, 1},
 		{"one page as http and as https", []theirLink{good("http://www.luna.example", false), good("https://luna.example", false)}, fills.Proposed, "https://luna.example", 2},
@@ -188,6 +196,7 @@ var (
 	oregon     = mbdump.Area{Name: "Oregon", Type: "Subdivision"}
 	portlandOR = []mbdump.Area{{Name: "Portland", Type: "City"}, {Name: "Multnomah County", Type: "County"}, oregon, us}
 	seattle    = []mbdump.Area{{Name: "Seattle", Type: "City"}, {Name: "Washington", Type: "Subdivision"}, us}
+	china      = mbdump.Area{Name: "China", Type: "Country"}
 	germany    = mbdump.Area{Name: "Germany", Type: "Country"}
 	leipzig    = []mbdump.Area{{Name: "Leipzig", Type: "City"}, {Name: "Sachsen", Type: "Subdivision"}, germany}
 )
@@ -220,7 +229,10 @@ func TestPlaceOf(t *testing.T) {
 		{"a state alone", [][]mbdump.Area{{oregon, us}}, fills.Proposed, mbtool.Place{State: "OR", Country: "United States"}, false},
 		{"two states", [][]mbdump.Area{{oregon, us}, {{Name: "Texas", Type: "Subdivision"}, us}}, fills.Several, mbtool.Place{}, false},
 		{"a country alone", [][]mbdump.Area{{germany}}, fills.Proposed, mbtool.Place{Country: "Germany"}, false},
-		{"a region elsewhere", [][]mbdump.Area{{{Name: "Sachsen", Type: "Subdivision"}, germany}}, fills.Proposed, mbtool.Place{Country: "Germany"}, false},
+		{"a region elsewhere", [][]mbdump.Area{{{Name: "Sachsen", Type: "Subdivision"}, germany}}, fills.UnreadArea, mbtool.Place{}, false},
+		{"a region that is a country by our list", [][]mbdump.Area{{{Name: "Hong Kong", Type: "Subdivision"}, china}}, fills.Proposed, mbtool.Place{Country: "Hong Kong"}, false},
+		{"that region and the country around it", [][]mbdump.Area{{{Name: "Hong Kong", Type: "Subdivision"}, china}, {china}}, fills.Several, mbtool.Place{}, false},
+		{"two cities of one name", [][]mbdump.Area{portlandOR, {{Name: "Portland", Type: "City"}, {Name: "Maine", Type: "Subdivision"}, us}}, fills.Proposed, mbtool.Place{City: "Portland", State: "OR", Country: "United States"}, true},
 		{"the capital, which is no state", [][]mbdump.Area{{{Name: "Washington, D.C.", Type: "Subdivision"}, us}}, fills.UnreadArea, mbtool.Place{}, false},
 		{"a district, the area is a country", [][]mbdump.Area{{{Name: "Plagwitz", Type: "District"}, germany}, {germany}}, fills.UnreadArea, mbtool.Place{}, false},
 		{"a country that MusicBrainz writes otherwise", [][]mbdump.Area{{{Name: "Türkiye", Type: "Country"}}}, fills.Proposed, mbtool.Place{Country: "Turkey"}, false},
@@ -228,7 +240,8 @@ func TestPlaceOf(t *testing.T) {
 		{"a US city in no state", [][]mbdump.Area{{{Name: "Nowhere", Type: "City"}, us}}, fills.Invalid, mbtool.Place{}, false},
 		{"a US city in two states", [][]mbdump.Area{{{Name: "Border", Type: "City"}, oregon, {Name: "Idaho", Type: "Subdivision"}, us}}, fills.Invalid, mbtool.Place{}, false},
 		{"no country", [][]mbdump.Area{{{Name: "Europe"}}}, fills.Invalid, mbtool.Place{}, false},
-		{"a country that is no more", [][]mbdump.Area{{{Name: "Old Realm", Type: "Country"}}}, fills.Invalid, mbtool.Place{}, false},
+		{"a country that is no more", [][]mbdump.Area{{{Name: "Soviet Union", Type: "Country"}}}, fills.Invalid, mbtool.Place{}, false},
+		{"one that our list still has", [][]mbdump.Area{{{Name: "Serbia and Montenegro", Type: "Country"}}}, fills.Invalid, mbtool.Place{}, false},
 		{"a name too long to store", [][]mbdump.Area{{{Name: strings.Repeat("a", 101), Type: "City"}, germany}}, fills.Invalid, mbtool.Place{}, false},
 	} {
 		got := placeOf(tc.places)
@@ -315,6 +328,26 @@ func TestDecide(t *testing.T) {
 		e := decide(artistOf(1, "a", map[string]string{"soundcloud": "https://soundcloud.com/luna"}), &mbdump.Artist{MBID: "a", Name: "Luna",
 			URLs: []mbdump.ArtistURL{{URL: "https://soundcloud.com/alabel/luna-one", Relation: "soundcloud"}}})
 		assert.Empty(t, e.Contradictions)
+		assert.Equal(t, []string{"soundcloud"}, e.NotCompared)
+	})
+	t.Run("nor does it confirm that account", func(t *testing.T) {
+		e := decide(artistOf(1, "a", map[string]string{"soundcloud": "https://soundcloud.com/alabel"}), &mbdump.Artist{MBID: "a", Name: "Luna",
+			URLs: []mbdump.ArtistURL{{URL: "https://soundcloud.com/alabel/luna-one", Relation: "soundcloud"}, {URL: "https://soundcloud.com/luna", Relation: "soundcloud"}}})
+		assert.Len(t, e.Contradictions, 1)
+	})
+	t.Run("a short link of ours is not compared", func(t *testing.T) {
+		e := decide(artistOf(1, "a", map[string]string{"soundcloud": "https://on.soundcloud.com/AbC12"}), &mbdump.Artist{MBID: "a", Name: "Luna",
+			URLs: []mbdump.ArtistURL{{URL: "https://soundcloud.com/luna", Relation: "soundcloud"}}})
+		assert.Empty(t, e.Contradictions)
+		assert.Equal(t, []string{"soundcloud"}, e.NotCompared)
+	})
+	t.Run("a Facebook page can have a name and a number", func(t *testing.T) {
+		for _, theirs := range []string{"https://www.facebook.com/Luna-Band-124854007586346", "https://www.facebook.com/124854007586346", "https://www.facebook.com/pages/Luna/124854007586346"} {
+			e := decide(artistOf(1, "a", map[string]string{"facebook": "https://facebook.com/lunaband"}), &mbdump.Artist{MBID: "a", Name: "Luna",
+				URLs: []mbdump.ArtistURL{{URL: theirs, Relation: "social network"}}})
+			assert.Empty(t, e.Contradictions, theirs)
+			assert.Equal(t, []string{"facebook"}, e.NotCompared, theirs)
+		}
 	})
 	t.Run("a platform without a current link contradicts nothing", func(t *testing.T) {
 		assert.Empty(t, decide(artistOf(1, "a", map[string]string{"instagram": "luna"}), theirs).Contradictions)
@@ -354,6 +387,9 @@ func TestDecide(t *testing.T) {
 			{mbtool.Place{Country: "Germany"}, append(realm, leipzig), countryFits},
 			{mbtool.Place{Country: "Germany"}, append([][]mbdump.Area{portlandOR}, realm...), countryNotRead},
 			{mbtool.Place{City: "Portland"}, realm, countryFits},
+			{mbtool.Place{Country: "Northern Ireland"}, canada, countryNotRead},
+			{mbtool.Place{Country: "Hong Kong"}, [][]mbdump.Area{{{Name: "Hong Kong", Type: "Subdivision"}, china}}, countryFits},
+			{mbtool.Place{Country: "Serbia"}, [][]mbdump.Area{{{Name: "Serbia and Montenegro", Type: "Country"}}}, countryNotRead},
 			{mbtool.Place{Country: "Turkey"}, [][]mbdump.Area{{{Name: "Türkiye", Type: "Country"}}}, countryFits},
 			{mbtool.Place{Country: "Germany"}, nil, countryFits},
 		} {

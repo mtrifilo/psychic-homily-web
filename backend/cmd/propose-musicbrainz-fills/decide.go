@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -108,35 +109,52 @@ func nameDiffers(ours, theirs string) bool {
 	return a != b
 }
 
-// storedAccount reads one of our own links. Ours can be an album of a Bandcamp
-// page, which names the page as well.
-func storedAccount(link string) (mbtool.Account, bool) {
-	account, ok := mbtool.AccountOf(link)
-	if !ok {
-		if u, err := url.Parse(strings.TrimSpace(link)); err == nil && utils.IsBandcampArtistHost(strings.ToLower(u.Hostname())) {
-			return mbtool.AccountOf("https://" + u.Hostname())
-		}
+// pageAccount reads a link of ours or of theirs for whose page it is on, which
+// for Bandcamp an album says as well. ok is false for a page of a platform that
+// belongs to no account, such as a short link.
+func pageAccount(link string) (a mbtool.Account, ok bool) {
+	u, err := url.Parse(strings.TrimSpace(link))
+	if err != nil {
+		return a, false
 	}
-	return account, ok
+	host := strings.ToLower(u.Hostname())
+	if utils.IsBandcampArtistHost(host) {
+		link = "https://" + host
+	}
+	if a, ok = mbtool.AccountOf(link); !ok || a.Platform == "" {
+		return a, ok
+	}
+	onProfileHost := slices.ContainsFunc(platformFields, func(field string) bool { return profileHosts[field].MatchString(host) })
+	return a, onProfileHost && !platformPages[a.ID]
 }
+
+// facebookPageID matches the Facebook names that hold the number of a page. The
+// same page can have a name without it.
+var facebookPageID = regexp.MustCompile(`(^|-)[0-9]{8,}$`)
 
 // compareLinks notes in e which of our links MusicBrainz has, ended or not, and
 // which are on a platform where it has current profiles but none of ours. An
 // album of ours on a label's Bandcamp page counts as such, since nothing shows
-// whose page it is.
+// whose page it is. What cannot be told is noted as not compared.
 func compareLinks(e *fills.Entry, ours []mbtool.LinkColumn, theirs []mbdump.ArtistURL, byField map[string][]theirLink) {
 	e.Contradictions, e.Agrees, e.NotCompared = []fills.Contradiction{}, []string{}, []string{}
 	known := map[mbtool.Account]bool{}
 	for _, link := range theirs {
-		if account, ok := mbtool.AccountOf(link.URL); ok {
+		if account, ok := mbtool.AccountOf(link.URL); ok && account.Platform == "" {
 			known[account] = true
 		}
 	}
-	current := map[string][]string{}
+	current, pageIDs := map[string][]string{}, map[string]bool{}
 	for _, field := range platformFields {
 		for _, l := range byField[field] {
-			if account, ok := mbtool.AccountOf(l.value); ok && !l.ended {
+			account, ok := mbtool.AccountOf(l.page)
+			if !ok {
+				continue
+			}
+			known[account] = true
+			if l.value != "" && !l.ended {
 				current[account.Platform] = append(current[account.Platform], l.raw)
+				pageIDs[account.Platform] = pageIDs[account.Platform] || field == "facebook" && facebookPageID.MatchString(account.ID)
 			}
 		}
 	}
@@ -144,21 +162,24 @@ func compareLinks(e *fills.Entry, ours []mbtool.LinkColumn, theirs []mbdump.Arti
 	// as the website.
 	confirmed := map[string]bool{}
 	for _, column := range ours {
-		if account, ok := storedAccount(column.URL); ok && known[account] {
+		if account, ok := pageAccount(column.URL); ok && known[account] {
 			e.Agrees = append(e.Agrees, column.Field)
 			confirmed[account.Platform] = true
 		}
 	}
 	for _, column := range ours {
-		account, ok := storedAccount(column.URL)
+		account, ok := pageAccount(column.URL)
 		switch {
-		case !ok:
-			if column.Value != "" && len(byField[column.Field]) > 0 {
+		case column.Value == "" || ok && (account.Platform == "" || confirmed[account.Platform]):
+		case ok && len(current[account.Platform]) > 0:
+			if account.Platform == "Facebook" && (pageIDs[account.Platform] || facebookPageID.MatchString(account.ID)) {
 				e.NotCompared = append(e.NotCompared, column.Field)
+				continue
 			}
-		case !confirmed[account.Platform] && len(current[account.Platform]) > 0:
 			e.Contradictions = append(e.Contradictions, fills.Contradiction{Kind: column.Field,
 				Text: fmt.Sprintf("we have %s, MusicBrainz has %s", column.URL, strings.Join(current[account.Platform], " and "))})
+		case slices.ContainsFunc(byField[column.Field], func(l theirLink) bool { return !l.ended && !l.otherKind && (!ok || l.value == "") }):
+			e.NotCompared = append(e.NotCompared, column.Field)
 		}
 	}
 }
@@ -193,7 +214,7 @@ func decideLink(field string, theirs []theirLink) fills.Link {
 	}
 	// A page below the profile that fits, such as one track, is no other profile.
 	unusable = slices.DeleteFunc(unusable, func(l theirLink) bool {
-		account, ok := mbtool.AccountOf(l.raw)
+		account, ok := pageAccount(l.raw)
 		return ok && accounts[account]
 	})
 	result := func(status fills.Status, why string, found []theirLink) fills.Link {
@@ -204,6 +225,8 @@ func decideLink(field string, theirs []theirLink) fills.Link {
 		return result(fills.Several, "", slices.Concat(fits, unusable))
 	case len(accounts) == 1 && len(unusable) > 0:
 		return result(fills.Several, "one fits, and of another: "+unusable[0].why, slices.Concat(fits, unusable))
+	case len(accounts) == 1 && slices.ContainsFunc(fits, func(l theirLink) bool { return l.shared }):
+		return result(fills.Shared, "MusicBrainz has it at another artist too", fits)
 	case len(accounts) == 1:
 		out := result(fills.Proposed, "", fits)
 		out.Value = slices.MinFunc(fits, preferred).value
@@ -237,7 +260,7 @@ func withholdInUse(entries []fills.Entry, ours []*ourArtist) {
 	stored, proposed := map[mbtool.Account][]uint{}, map[mbtool.Account][]uint{}
 	for _, a := range ours {
 		for _, column := range a.Links {
-			if account, ok := storedAccount(column.URL); ok && !slices.Contains(stored[account], a.ID) {
+			if account, ok := pageAccount(column.URL); ok && !slices.Contains(stored[account], a.ID) {
 				stored[account] = append(stored[account], a.ID)
 			}
 		}

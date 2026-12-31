@@ -18,12 +18,15 @@
 //     whose kind says that they are the artist's own page.
 //   - The link must be a profile: no album, track, playlist, post or search.
 //   - One that fits is proposed. When there are several, none is.
-//   - One that another of our artists has, or would get, is not proposed.
+//   - One that another of our artists has, or would get, is not proposed, and
+//     nor is one that MusicBrainz has at another artist too.
 //
 // A place is proposed only for an artist without city, state and country: the
 // city where the artist began, or else the city of its area, with the state only
-// in the US. A state or a country alone is proposed where MusicBrainz has no
-// more. That is the order of the artist location job, read more strictly.
+// in the US. A US state or a country alone is proposed where MusicBrainz has no
+// more. That is the order of the artist location job, read more strictly: where
+// the area is a district or a region, that job would store the country alone, and
+// this lists the artist without a proposal.
 //
 // Nothing is proposed for an artist whose stored links or country contradict the
 // MusicBrainz artist, since the stored id may be wrong.
