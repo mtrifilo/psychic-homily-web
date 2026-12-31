@@ -10,6 +10,9 @@ import (
 // the rest 0. The zero Date is no date.
 type Date struct{ Year, Month, Day int }
 
+// Years outside of these are mistakes in the download.
+const MinYear, MaxYear = 1900, 2100
+
 // The values of Date.Precision.
 const (
 	FullDate  = "full"

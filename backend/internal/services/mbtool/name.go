@@ -26,3 +26,19 @@ func NameKey(name string) string {
 	s = plainPunctuation.Replace(strings.ToLower(s))
 	return strings.Join(strings.Fields(strings.ReplaceAll(s, " & ", " and ")), " ")
 }
+
+// LooseKey is wider than NameKey: accents, spaces and punctuation do not matter
+// either, since two entries of ours for one act often differ in those. A name
+// made of nothing else keeps its NameKey.
+func LooseKey(name string) string {
+	key := NameKey(name)
+	if bare := strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return r
+		}
+		return -1
+	}, norm.NFKD.String(key)); bare != "" {
+		return bare
+	}
+	return key
+}

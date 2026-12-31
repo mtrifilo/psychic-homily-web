@@ -41,17 +41,24 @@ func newOurLabels(all []albums.OurLabel) *ourLabels {
 // that is nearly it.
 func (l *ourLabels) isLike(name string) bool { return len(l.byShort[shortName(name)]) > 0 }
 
+// isRecordLabel reports whether a MusicBrainz label is no placeholder such as [no
+// label], and no company that releases nothing under its own name.
+func isRecordLabel(name, kind string) bool {
+	return !mbtool.IsLabelPlaceholder(name) && !mbtool.StandsForNoLabel(name) && !mbtool.IsDistributorPlaceholder(name) && !slices.Contains(notRecordLabels, kind)
+}
+
 // match gives the matches of each MusicBrainz label, by its id, out of all those
 // that isLike accepts. A label of ours whose whole name one MusicBrainz label has,
-// and no second label on either side, is that one. For any other, every label
-// with the whole or nearly the same name is a candidate.
+// and no second label on either side, is that one, and neither of the two matches
+// a nearly equal name. For any other, every label with the whole or nearly the
+// same name is a candidate.
 func (l *ourLabels) match(theirs []mbdump.Label) map[string][]albums.LabelMatch {
 	withKey := map[string]int{}
 	for _, t := range theirs {
 		withKey[mbtool.NameKey(t.Name)]++
 	}
-	settled := func(ours albums.OurLabel) bool {
-		key := mbtool.NameKey(ours.Name)
+	settled := func(name string) bool {
+		key := mbtool.NameKey(name)
 		return withKey[key] == 1 && len(l.byKey[key]) == 1
 	}
 	out := map[string][]albums.LabelMatch{}
@@ -59,9 +66,11 @@ func (l *ourLabels) match(theirs []mbdump.Label) map[string][]albums.LabelMatch 
 		for _, ours := range l.byShort[shortName(t.Name)] {
 			m := albums.LabelMatch{OurLabel: ours, MBID: t.MBID, Name: t.Name, Likeness: albums.NearName}
 			switch same := mbtool.NameKey(t.Name) == mbtool.NameKey(ours.Name); {
-			case settled(ours) && !same:
+			case !same && (settled(ours.Name) || settled(t.Name)):
 				continue
-			case settled(ours):
+			case settled(ours.Name) && !isRecordLabel(t.Name, t.Type):
+				m.Likeness = albums.OtherKind
+			case settled(ours.Name):
 				m.Likeness = albums.SameName
 			case same:
 				m.Likeness = albums.NameTwin
@@ -76,11 +85,10 @@ func (l *ourLabels) match(theirs []mbdump.Label) map[string][]albums.LabelMatch 
 // their own name.
 var notRecordLabels = []string{"Distributor", "Holding", "Publisher", "Rights Society", "Manufacturer", "Creative Agency", "Broadcaster", "Bootleg Production"}
 
-// isRealLabel reports whether a label could have a page: it is no placeholder
-// such as [no label], no company of another kind, and not an artist's own name on
-// a self-release.
+// isRealLabel reports whether a label could have a page: it is a record label, and
+// not an artist's own name on a self-release.
 func isRealLabel(l mbdump.PressingLabel, isActName func(string) bool) bool {
-	return l.MBID != "" && !mbtool.IsLabelPlaceholder(l.Name) && !mbtool.StandsForNoLabel(l.Name) && !mbtool.IsDistributorPlaceholder(l.Name) && !slices.Contains(notRecordLabels, l.Type) && !isActName(l.Name)
+	return l.MBID != "" && isRecordLabel(l.Name, l.Type) && !isActName(l.Name)
 }
 
 // labelOf reads the labels of an album's pressings that count.

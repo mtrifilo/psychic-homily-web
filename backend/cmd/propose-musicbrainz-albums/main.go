@@ -32,9 +32,12 @@
 //
 // --exclude names a JSON list of artists and --exclude-releases one of releases,
 // in the formats that mbtool.Exclusion and mbtool.ReleaseExclusion describe.
+// --exclude-albums names a list of mbtool.AlbumExclusion: albums that one artist of
+// ours must not get, and that stay allowed for any other.
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -60,12 +63,13 @@ type options struct {
 	newFromYear               int
 	excludePaths              []string
 	excludeReleasePaths       []string
+	excludeAlbumPaths         []string
 }
 
 // parseOptions refuses a stray argument: Go stops reading flags at the first,
 // so the flags after it would be dropped without a word.
 func parseOptions(args []string) (options, error) {
-	opts := options{excludePaths: []string{}, excludeReleasePaths: []string{}}
+	opts := options{excludePaths: []string{}, excludeReleasePaths: []string{}, excludeAlbumPaths: []string{}}
 	flags := flag.NewFlagSet("propose-musicbrainz-albums", flag.ContinueOnError)
 	flags.StringVar(&opts.envFile, "env", "", "Path to the .env file that names the database and its ENVIRONMENT; its values override the shell (required)")
 	flags.StringVar(&opts.dumpDir, "dump", "", "The unpacked MusicBrainz download: the directory that holds SCHEMA_SEQUENCE and mbdump/ (required)")
@@ -73,6 +77,7 @@ func parseOptions(args []string) (options, error) {
 	flags.IntVar(&opts.newFromYear, "new-from-year", 2026, "The first year of the albums listed as new, ahead of the older ones")
 	mbtool.FilesFlag(flags, &opts.excludePaths, "exclude", "JSON list of artists whose MusicBrainz id is not to be trusted")
 	mbtool.FilesFlag(flags, &opts.excludeReleasePaths, "exclude-releases", "JSON list of releases that may be there for the wrong artist")
+	mbtool.FilesFlag(flags, &opts.excludeAlbumPaths, "exclude-albums", "JSON list of albums (release groups), each with the artist who must not get it")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -85,8 +90,8 @@ func parseOptions(args []string) (options, error) {
 		return options{}, errors.New("--dump <directory of an unpacked MusicBrainz download> is required")
 	case opts.outPath == "":
 		return options{}, errors.New("--out <new file> is required")
-	case opts.newFromYear < mbtool.MinAlbumYear || opts.newFromYear > mbtool.MaxAlbumYear:
-		return options{}, fmt.Errorf("--new-from-year is a year from %d to %d", mbtool.MinAlbumYear, mbtool.MaxAlbumYear)
+	case opts.newFromYear < mbdump.MinYear || opts.newFromYear > mbdump.MaxYear:
+		return options{}, fmt.Errorf("--new-from-year is a year from %d to %d", mbdump.MinYear, mbdump.MaxYear)
 	}
 	return opts, nil
 }
@@ -121,12 +126,16 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	if err != nil {
 		return err
 	}
+	excludedAlbums, err := mbtool.ReadAlbumExclusions(opts.excludeAlbumPaths)
+	if err != nil {
+		return err
+	}
 	dump, err := mbdump.Open(opts.dumpDir)
 	if err != nil {
 		return err
 	}
 	r := albums.Report{DryRun: true, GeneratedAt: time.Now().UTC(), NewFromYear: opts.newFromYear, ExclusionFiles: opts.excludePaths,
-		ReleaseExclusionFiles: opts.excludeReleasePaths, Upcoming: mbtool.UpcomingRule, Rules: rules}
+		ReleaseExclusionFiles: opts.excludeReleasePaths, AlbumExclusionFiles: opts.excludeAlbumPaths, Upcoming: mbtool.UpcomingRule, Rules: rules}
 	r.Download.Directory, r.Download.ExportedAt = opts.dumpDir, dump.ExportedAt.UTC()
 	if r.Database, err = mbtool.Target(database, environment); err != nil {
 		return err
@@ -135,7 +144,8 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	mbtool.Say(w, "Target: %s\nDownload: %s, exported %s\n", r.Database, opts.dumpDir, r.Download.ExportedAt.Format(time.RFC3339))
 	mbtool.Say(w, "Excluded artists: %d, from %d files; entries on one field, which count for nothing here: %d\n",
 		len(excluded.Artists), len(opts.excludePaths), excluded.FieldEntries)
-	mbtool.Say(w, "Excluded releases: %d, from %d files\n\n", len(excludedReleases), len(opts.excludeReleasePaths))
+	mbtool.Say(w, "Excluded releases: %d, from %d files\n", len(excludedReleases), len(opts.excludeReleasePaths))
+	mbtool.Say(w, "Excluded albums, each for one artist: %d, from %d files\n\n", len(excludedAlbums), len(opts.excludeAlbumPaths))
 
 	from, err := loadOurs(database.WithContext(ctx))
 	if err != nil {
@@ -149,7 +159,7 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 			artistIDs = append(artistIDs, a.MBID)
 		}
 	}
-	if err := excluded.CheckNames(names); err != nil {
+	if err := cmp.Or(excluded.CheckNames(names), excludedAlbums.CheckNames(names)); err != nil {
 		return err
 	}
 	if len(artistIDs) == 0 {
@@ -170,11 +180,14 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 			groups = append(groups, release.ReleaseGroupID)
 		}
 	}
+	for _, e := range excludedAlbums {
+		groups = append(groups, e.ReleaseGroupID)
+	}
 	theirs, err := dump.LoadAlbumCredits(ctx, groups, artistIDs)
 	if err != nil {
 		return err
 	}
-	d := newDecider(&r, from, labels, found, theirs, exclusions{artists: excluded.Artists, releases: excludedReleases})
+	d := newDecider(&r, from, labels, found, theirs, exclusions{artists: excluded.Artists, releases: excludedReleases, albums: excludedAlbums})
 	candidates := d.choose(found.Albums, theirs)
 	groups = nil
 	for _, c := range candidates {

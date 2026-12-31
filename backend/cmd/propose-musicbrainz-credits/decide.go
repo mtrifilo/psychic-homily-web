@@ -5,9 +5,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"unicode"
-
-	"golang.org/x/text/unicode/norm"
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-credits/credits"
 	catalogm "psychic-homily-backend/internal/models/catalog"
@@ -162,21 +159,6 @@ func (d *decider) decideAlbum(album *ourAlbum) {
 	}
 }
 
-// looksLike is wider than mbtool.OurArtist.IsNamed: it also passes over accents, spaces and all
-// punctuation, since two entries of ours for one act often differ in those.
-func looksLike(a, b string) bool {
-	lettersAndDigits := func(name string) string {
-		return strings.Map(func(r rune) rune {
-			if unicode.IsLetter(r) || unicode.IsDigit(r) {
-				return r
-			}
-			return -1
-		}, norm.NFKD.String(mbtool.NameKey(name)))
-	}
-	bare := lettersAndDigits(a)
-	return mbtool.NameKey(a) == mbtool.NameKey(b) || bare != "" && bare == lettersAndDigits(b)
-}
-
 // creditedNow describes the artists the album has, notes the joint entries among
 // them, and says what about them or the album holds back everything else on it.
 func (d *decider) creditedNow(album *ourAlbum, their *mbdump.AlbumCredit) ([]credits.CreditedNow, holding) {
@@ -230,7 +212,7 @@ func (d *decider) creditedNow(album *ourAlbum, their *mbdump.AlbumCredit) ([]cre
 func (d *decider) holdArtist(a *ourArtist, c mbdump.CreditedArtist, album *ourAlbum) holding {
 	held := holdingOf(d.ids.Doubts(a))
 	for _, now := range album.credited {
-		if slices.ContainsFunc([]string{a.Name, c.Name, c.CreditedAs}, func(name string) bool { return looksLike(now.artist.Name, name) }) {
+		if slices.ContainsFunc([]string{a.Name, c.Name, c.CreditedAs}, func(name string) bool { return mbtool.LooseKey(now.artist.Name) == mbtool.LooseKey(name) }) {
 			held[credits.SameName] = fmt.Sprintf("the album has artist %d, %s", now.artist.ArtistID, now.artist.Name)
 		}
 	}

@@ -187,6 +187,14 @@ func TestDecide_HoldsBack(t *testing.T) {
 			c.release(10, "Gnosis", "", c.artist(3, "SUN", ""))
 			c.album("Gnosis", official("2026"), "Sun")
 		}, "Gnosis: 1 main [possible_match]"},
+		"one we have by a second entry with other marks in the name": {func(c *catalog, _ *ourArtist) {
+			c.release(10, "Gnosis", "", c.artist(3, "S\u00fan!", ""))
+			c.album("Gnosis", official("2026"), "Sun")
+		}, "Gnosis: 1 main [possible_match]"},
+		"one excluded for the artist, by its merged id": {func(c *catalog, _ *ourArtist) {
+			c.theirs.Albums["old"] = c.album("Gnosis", official("2026"), "Sun")
+			c.excluded.albums = mbtool.AlbumExclusions{{ArtistID: 1, ReleaseGroupID: "old"}, {ArtistID: 1, ReleaseGroupID: "gone"}}
+		}, "Gnosis: 1 main [album_excluded_for_the_artist]"},
 		"one we have by a joint entry": {func(c *catalog, _ *ourArtist) {
 			c.release(10, "Gnosis", "", c.artist(3, "Sun and Stranger", ""))
 			c.album("Gnosis", official("2026"), "Sun", " & ", "Stranger")
@@ -277,6 +285,32 @@ func TestDecide_AnotherAlbumOfTheTitleIsNoMatch(t *testing.T) {
 	assert.Equal(t, uint(10), r.Proposed[0].SameTitle[0].ReleaseID)
 }
 
+func TestDecide_AnAlbumExcludedForOneArtistIsProposedForAnother(t *testing.T) {
+	c := newCatalog()
+	c.artist(1, "Sun", "sun")
+	c.artist(3, "Sun", "")
+	c.album("Gnosis", official("2026"), "Sun")
+	c.excluded.albums = mbtool.AlbumExclusions{{ArtistID: 3, ReleaseGroupID: "gnosis"}}
+	r := c.decide(t)
+	assert.Equal(t, []string{"Gnosis: 1 main"}, lines(r.Proposed))
+	assert.Zero(t, r.Counts.HeldAny[albums.ArtistBlocked])
+}
+
+func TestDecide_OneReleaseThatIsNotExcludedIsEnoughToHaveAnAlbum(t *testing.T) {
+	for _, order := range [][]uint{{10, 20}, {20, 10}} {
+		c := newCatalog()
+		sun := c.artist(1, "Sun", "sun")
+		c.theirs.Albums["old"] = c.album("Gnosis", official("2026"), "Sun")
+		c.excluded.releases[20] = []string{"wrong match"}
+		for _, id := range order {
+			c.release(id, "Gnosis", map[uint]string{10: "gnosis", 20: "old"}[id], sun)
+		}
+		r := c.decide(t)
+		assert.Equal(t, 1, r.Counts.Had, order)
+		assert.Empty(t, r.Held)
+	}
+}
+
 func TestDecide_NotesTwoListedAlbumsOfOneTitle(t *testing.T) {
 	c := newCatalog()
 	c.artist(1, "Sun", "sun")
@@ -294,7 +328,7 @@ func TestDecide_NotesTwoListedAlbumsOfOneTitle(t *testing.T) {
 func TestDecide_TakesTheDateOfTheOfficialPressings(t *testing.T) {
 	c := newCatalog()
 	c.artist(1, "Sun", "sun")
-	c.album("Gnosis", []*mbdump.Pressing{pressing("Bootleg", "1990"), pressing("Official", "2001-05"), pressing("Official", "2001-05-09"), pressing("Official", "0001"), pressing("Promotion", "2001-04"),
+	c.album("Gnosis", []*mbdump.Pressing{pressing("Bootleg", "1990"), pressing("Official", "2001-05"), pressing("Official", "2001-05-09"), pressing("Official", ""), pressing("Promotion", "2001-04"),
 		pressing("Withdrawn", "2002")}, "Sun")
 	r := c.decide(t)
 	require.Len(t, r.Proposed, 1)
@@ -318,12 +352,14 @@ func TestDecide_CountsTheAlbumsOfALabel(t *testing.T) {
 	c.album("Debut", on("2026-04-01"), "Stranger")
 	c.album("Old debut", on("2025"), "Stranger")
 	c.album("By a name", on("2026"), "Moon")
+	sampler := c.album("Sampler", on("2026"), "Various Artists")
+	sampler.Credits[0].Disambiguation = "special purpose artist"
 	c.album("Mix", on("2026"), "Stranger").SecondaryTypes = []string{"Compilation"}
 	c.album("Bootleg", []*mbdump.Pressing{pressing("Bootleg", "2026", mbdump.PressingLabel{MBID: "sacred", Name: "Sacred"})}, "Stranger")
 	r := c.decide(t)
 
 	assert.Equal(t, []albums.LabelRow{{LabelMatch: albums.LabelMatch{OurLabel: c.ours.labels[0], MBID: "sacred", Name: "Sacred", Likeness: albums.SameName}, Type: "Imprint",
-		New: 4, NewHere: 1, NewByStrangers: 1, NewByDoubted: 1, Proposed: map[albums.Era]int{albums.New: 1, albums.Older: 1}}}, r.Labels)
+		New: 5, NewHere: 1, NewByStrangers: 1, NewByDoubted: 1, Proposed: map[albums.Era]int{albums.New: 1, albums.Older: 1}}}, r.Labels)
 	assert.Equal(t, []albums.OurLabel{{LabelID: 8, Name: "Nowhere"}}, r.LabelsNotFound)
 	c.album("Unclear", on("2026"), "Sun", " with ", "Stranger")
 	assert.Equal(t, 1, c.decide(t).Labels[0].NewHeld)
@@ -365,9 +401,9 @@ func TestDrawSample_TakesHalfFromTheNewOnesAndRepeats(t *testing.T) {
 }
 
 func TestParseOptions(t *testing.T) {
-	opts, err := parseOptions([]string{"--env", "e", "--dump", "d", "--out", "o", "--exclude", "a", "--exclude", "b", "--exclude-releases", "c", "--new-from-year", "2027"})
+	opts, err := parseOptions([]string{"--env", "e", "--dump", "d", "--out", "o", "--exclude", "a", "--exclude", "b", "--exclude-releases", "c", "--exclude-albums", "f", "--new-from-year", "2027"})
 	require.NoError(t, err)
-	assert.Equal(t, options{envFile: "e", dumpDir: "d", outPath: "o", newFromYear: 2027, excludePaths: []string{"a", "b"}, excludeReleasePaths: []string{"c"}}, opts)
+	assert.Equal(t, options{envFile: "e", dumpDir: "d", outPath: "o", newFromYear: 2027, excludePaths: []string{"a", "b"}, excludeReleasePaths: []string{"c"}, excludeAlbumPaths: []string{"f"}}, opts)
 	required := []string{"--env", "e", "--dump", "d", "--out", "o"}
 	for _, args := range [][]string{required[2:], required[:4], append(required[:2:2], required[4:]...),
 		append(required[:6:6], "--exclude", ""), append(required[:6:6], "stray", "--exclude", "a"), append(required[:6:6], "--new-from-year", "26")} {

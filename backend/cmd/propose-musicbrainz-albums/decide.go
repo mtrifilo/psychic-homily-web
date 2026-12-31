@@ -16,7 +16,16 @@ import (
 // typeOf is what we call the MusicBrainz primary types that are imported.
 var typeOf = map[string]catalogm.ReleaseType{"Album": catalogm.ReleaseTypeLP, "EP": catalogm.ReleaseTypeEP}
 
-type exclusions struct{ artists, releases map[uint][]string }
+type exclusions struct {
+	artists, releases map[uint][]string
+	albums            mbtool.AlbumExclusions
+}
+
+// credit is one artist of ours on one album, by the current id of the album.
+type credit struct {
+	artist       uint
+	releaseGroup string
+}
 
 // candidate is an album or EP by an artist of ours, or on a label like ours.
 type candidate struct {
@@ -24,8 +33,8 @@ type candidate struct {
 	kind catalogm.ReleaseType
 	// byUs is set when it credits an artist of ours with a safe id.
 	byUs bool
-	// had is our release with its id, or nil. here is set when that release is
-	// not excluded, so that we have the album.
+	// had is our release with its id, or nil. here is set when it is not excluded,
+	// so that we have the album.
 	had  *ourRelease
 	here bool
 }
@@ -40,10 +49,13 @@ type decider struct {
 
 	// place is each artist's position in the order of the report, by id.
 	place map[uint]int
-	// had gives our releases by the current id they have.
+	// had gives our releases by the current id they have. Where several have one,
+	// it is one that is not excluded, if there is any.
 	had map[string]*ourRelease
+	// blocked are the credits that a file of excluded albums forbids.
+	blocked map[credit]bool
 	// byArtist gives an artist's releases, and byArtistName those of all our
-	// artists with a name, by mbtool.NameKey.
+	// artists with a name, by mbtool.LooseKey.
 	byArtist     map[uint][]*ourRelease
 	byArtistName map[string][]*ourRelease
 	// byNobody are the unmatched releases without an artist.
@@ -58,7 +70,7 @@ type decider struct {
 
 func newDecider(r *albums.Report, from ours, labels *ourLabels, found *mbdump.FoundAlbums, theirs *mbdump.AlbumCredits, excluded exclusions) *decider {
 	d := &decider{ours: from, ids: mbtool.NewArtistIDs(from.artists, theirs.Artists, excluded.artists), excluded: excluded,
-		place: map[uint]int{}, had: map[string]*ourRelease{}, byArtist: map[uint][]*ourRelease{}, byArtistName: map[string][]*ourRelease{},
+		place: map[uint]int{}, had: map[string]*ourRelease{}, blocked: map[credit]bool{}, byArtist: map[uint][]*ourRelease{}, byArtistName: map[string][]*ourRelease{},
 		artistNames: map[string]bool{}, matches: labels.match(found.Labels), rows: map[albums.LabelMatch]*albums.LabelRow{}, report: r}
 	r.Proposed, r.Held, r.ByStrangers, r.Labels, r.LabelsNotFound = []albums.Album{}, []albums.Album{}, []albums.StrangerAlbum{}, []albums.LabelRow{}, []albums.OurLabel{}
 	r.ExcludedGone = d.ids.ExcludedGone
@@ -88,7 +100,9 @@ func newDecider(r *albums.Report, from ours, labels *ourLabels, found *mbdump.Fo
 			c.ReleasesUnknownID++
 		}
 		if their != nil {
-			d.had[their.MBID] = release
+			if had := d.had[their.MBID]; had == nil || d.isExcluded(had) {
+				d.had[their.MBID] = release
+			}
 		} else {
 			release.unmatched = true
 			if len(release.artists) == 0 {
@@ -98,15 +112,26 @@ func newDecider(r *albums.Report, from ours, labels *ourLabels, found *mbdump.Fo
 		names := map[string]bool{}
 		for _, a := range release.artists {
 			d.byArtist[a.ArtistID] = append(d.byArtist[a.ArtistID], release)
-			names[mbtool.NameKey(a.Name)] = true
+			names[mbtool.LooseKey(a.Name)] = true
 		}
 		for name := range names {
 			d.byArtistName[name] = append(d.byArtistName[name], release)
 		}
 	}
+	for _, e := range excluded.albums {
+		if their := theirs.Albums[e.ReleaseGroupID]; their != nil {
+			d.blocked[credit{e.ArtistID, their.MBID}] = true
+		} else {
+			c.ExcludedAlbumsUnknown++
+		}
+	}
 	r.ExcludedReleasesGone = append([]uint{}, slices.Sorted(maps.Keys(releasesGone))...)
 	d.labelRows(found.Labels)
 	return d
+}
+
+func (d *decider) isExcluded(release *ourRelease) bool {
+	return len(d.excluded.releases[release.ReleaseID]) > 0
 }
 
 func (d *decider) labelRows(theirs []mbdump.Label) {
@@ -134,7 +159,7 @@ func (d *decider) choose(found []mbdump.FoundAlbum, theirs *mbdump.AlbumCredits)
 		album := theirs.Albums[f.MBID]
 		c := candidate{AlbumCredit: album, kind: typeOf[f.PrimaryType], had: d.had[album.MBID],
 			byUs: slices.ContainsFunc(album.Credits, func(a mbdump.CreditedArtist) bool { return d.ids.Safe(a) != nil })}
-		c.here = c.had != nil && len(d.excluded.releases[c.had.ReleaseID]) == 0
+		c.here = c.had != nil && !d.isExcluded(c.had)
 		imported := c.kind != "" && len(album.SecondaryTypes) == 0
 		if imported && (c.isLacking() || f.ByLabel) {
 			out = append(out, c)
@@ -235,7 +260,8 @@ func (d *decider) judge(album *albums.Album, c candidate, first mbtool.AlbumDate
 // countOnLabels counts an album in the rows of the labels like ours that it is on,
 // and lists a new one by artists we lack.
 func (d *decider) countOnLabels(album albums.Album, c candidate) {
-	strangers := !c.here && d.isByStrangers(c.Credits)
+	somebody, ours := d.whoIsOn(c.Credits)
+	strangers := !c.here && somebody && !ours
 	isNew := album.Era == albums.New
 	for _, m := range album.Label.Candidates {
 		row := d.rows[m]
@@ -250,10 +276,10 @@ func (d *decider) countOnLabels(album albums.Album, c candidate) {
 			row.NewHere++
 		case strangers:
 			row.NewByStrangers++
-		case !c.byUs:
-			row.NewByDoubted++
-		default:
+		case c.byUs:
 			row.NewHeld++
+		case ours:
+			row.NewByDoubted++
 		}
 	}
 	if isNew && strangers && len(album.Label.Candidates) > 0 {
@@ -305,20 +331,17 @@ func (d *decider) isActName(label string, credits []mbdump.CreditedArtist) bool 
 	})
 }
 
-// isByStrangers reports whether the credit names somebody and none of ours, also
-// not one who can be told only by the name.
-func (d *decider) isByStrangers(credits []mbdump.CreditedArtist) bool {
-	somebody := false
+// whoIsOn reports whether the credit names somebody, which Various Artists is not,
+// and whether one of them is ours, if only by the name.
+func (d *decider) whoIsOn(credits []mbdump.CreditedArtist) (somebody, ours bool) {
 	for _, c := range credits {
 		if c.IsSpecialPurpose() {
 			continue
 		}
 		somebody = true
-		if len(d.ids.Holders(c.MBID)) > 0 || len(d.ids.Named(c)) > 0 {
-			return false
-		}
+		ours = ours || len(d.ids.Holders(c.MBID)) > 0 || len(d.ids.Named(c)) > 0
 	}
-	return somebody
+	return somebody, ours
 }
 
 // readCredit fills in who is credited, and says what about them holds the album
@@ -348,6 +371,9 @@ func (d *decider) readCredit(album *albums.Album, credits []mbdump.CreditedArtis
 		if a := d.ids.Safe(c); a != nil {
 			album.Artists = append(album.Artists, albums.Artist{OurArtist: *a, Role: role, Position: i, CreditedAs: c.CreditedAs,
 				TheirID: c.MBID, TheirName: c.Name, Disambiguation: c.Disambiguation, NameDiffers: !a.IsNamed(c)})
+			if d.blocked[credit{a.ArtistID, album.ReleaseGroupID}] {
+				held[albums.ArtistBlocked] = fmt.Sprintf("it is excluded for artist %d, %s", a.ArtistID, a.Name)
+			}
 			onlyGuests = onlyGuests && role == string(catalogm.ArtistReleaseRoleFeatured)
 			if why := d.ids.OtherWithName(a, c); why != "" {
 				held[albums.OtherHasName] = why
@@ -377,7 +403,7 @@ func (d *decider) readCredit(album *albums.Album, credits []mbdump.CreditedArtis
 // entry of ours with the name of one or of the whole credit, and by nobody.
 func (d *decider) compareTitles(album *albums.Album, credits []mbdump.CreditedArtist) {
 	title := titleWords(album.Title)
-	names := []string{mbtool.NameKey(album.Credit)}
+	names := []string{mbtool.LooseKey(album.Credit)}
 	seen := map[*ourRelease]bool{}
 	compare := func(releases []*ourRelease) {
 		for _, release := range releases {
@@ -400,7 +426,7 @@ func (d *decider) compareTitles(album *albums.Album, credits []mbdump.CreditedAr
 		for _, a := range d.ids.Holders(c.MBID) {
 			compare(d.byArtist[a.ArtistID])
 		}
-		names = append(names, mbtool.NameKey(c.Name), mbtool.NameKey(c.CreditedAs))
+		names = append(names, mbtool.LooseKey(c.Name), mbtool.LooseKey(c.CreditedAs))
 	}
 	for _, name := range names {
 		compare(d.byArtistName[name])

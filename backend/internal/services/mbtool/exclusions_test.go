@@ -61,3 +61,26 @@ func TestReadExclusions(t *testing.T) {
 	_, err = ReadExclusions([]string{filepath.Join(dir, "none")})
 	assert.Error(t, err)
 }
+
+func TestReadAlbumExclusions(t *testing.T) {
+	write := func(body string) string {
+		path := filepath.Join(t.TempDir(), "albums")
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		return path
+	}
+	const id = "1a1ad42d-7369-4371-99cf-a9bde5a4744e"
+	first := write(`[{"artist_id": 1, "name": "One", "release_id": 5, "wrong_artist_mbid": "x", "release_group_mbid": "1A1AD42D-7369-4371-99CF-A9BDE5A4744E"}]`)
+	got, err := ReadAlbumExclusions([]string{first, write(`[{"artist_id": 2, "release_group_mbid": "` + id + `"}]`)})
+	require.NoError(t, err)
+	assert.Equal(t, AlbumExclusions{{ArtistID: 1, ReleaseGroupID: id, Name: "One"}, {ArtistID: 2, ReleaseGroupID: id}}, got)
+	assert.NoError(t, got.CheckNames(map[uint]string{1: "ONE", 2: "Two"}))
+	assert.ErrorContains(t, got.CheckNames(map[uint]string{1: "Won"}), `artist 1 as "One", and we have it as "Won"`)
+
+	for name, body := range map[string]string{
+		"no artist": `[{"release_group_mbid": "` + id + `"}]`, "no album": `[{"artist_id": 1}]`, "no id": `[{"artist_id": 1, "release_group_mbid": "1a1ad42d"}]`,
+		"a list of artists": `[{"artist_id": 1, "field": "*"}]`, "a list of releases": `[{"release_id": 1, "reason": "wrong"}]`, "nothing": `[]`,
+	} {
+		_, err := ReadAlbumExclusions([]string{first, write(body)})
+		assert.Error(t, err, name)
+	}
+}

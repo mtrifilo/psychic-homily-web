@@ -320,13 +320,6 @@ func TestIsJointEntry_WithAGuestNamedLikeAJoiningWord(t *testing.T) {
 	assert.False(t, isJointEntry(&credits.Artist{Name: "Sun & Moon"}, album), "the band itself is credited")
 }
 
-func TestLooksLike(t *testing.T) {
-	assert.True(t, looksLike("P.O.S", "POS"))
-	assert.True(t, looksLike("Mini Skirt", "miniskirt"))
-	assert.False(t, looksLike("Trhä", "Trhä 東京"), "letters outside Latin count")
-	assert.False(t, looksLike("!!!", "???"))
-}
-
 func TestDecide_AnArtistWithoutAnIDNeedsTheSameName(t *testing.T) {
 	c := newCatalog()
 	c.artist(1, "Ni/Co", "")

@@ -22,7 +22,7 @@ func titleWords(title string) []string {
 	key := mbtool.NameKey(title)
 	short := formatWord.ReplaceAllString(strings.TrimSpace(inBrackets.ReplaceAllString(key, " ")), "")
 	words := bareWords(strings.TrimPrefix(short, "the "))
-	if len(words) == 0 {
+	if len(words) == 0 || len(words) == 1 && words[0] == "the" {
 		words = bareWords(key)
 	}
 	if len(words) == 0 {

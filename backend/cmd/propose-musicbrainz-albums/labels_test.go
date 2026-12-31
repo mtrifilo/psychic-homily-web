@@ -12,10 +12,12 @@ import (
 
 func TestOurLabels(t *testing.T) {
 	ours := []albums.OurLabel{{LabelID: 1, Name: "Sun Records"}, {LabelID: 2, Name: "Domino Recording Co."}, {LabelID: 3, Name: "4AD"}, {LabelID: 4, Name: "Warp Records"},
-		{LabelID: 5, Name: "Twin"}, {LabelID: 6, Name: "TWIN"}, {LabelID: 7, Name: "Lost Inc."}}
+		{LabelID: 5, Name: "Twin"}, {LabelID: 6, Name: "TWIN"}, {LabelID: 7, Name: "Lost Inc."},
+		{LabelID: 8, Name: "Moon Records"}, {LabelID: 9, Name: "Moon"}, {LabelID: 10, Name: "Bandcamp"}, {LabelID: 11, Name: "Post Haste"}}
 	l := newOurLabels(ours)
 	theirs := []mbdump.Label{{MBID: "a", Name: "Sun Records"}, {MBID: "b", Name: "Sun"}, {MBID: "c", Name: "Domino"}, {MBID: "d", Name: "Domino"},
-		{MBID: "e", Name: "4AD"}, {MBID: "f", Name: "4ad"}, {MBID: "g", Name: "Warp"}, {MBID: "h", Name: "WARP Records"}, {MBID: "i", Name: "Warp Records"}, {MBID: "j", Name: "Twin"}}
+		{MBID: "e", Name: "4AD"}, {MBID: "f", Name: "4ad"}, {MBID: "g", Name: "Warp"}, {MBID: "h", Name: "WARP Records"}, {MBID: "i", Name: "Warp Records"}, {MBID: "j", Name: "Twin"},
+		{MBID: "k", Name: "Moon Records"}, {MBID: "l", Name: "Bandcamp"}, {MBID: "m", Name: "Post Haste", Type: "Distributor"}}
 	for _, t2 := range theirs {
 		assert.True(t, l.isLike(t2.Name), t2.Name)
 	}
@@ -34,6 +36,7 @@ func TestOurLabels(t *testing.T) {
 		"e": {"3 name_twin"}, "f": {"3 name_twin"},
 		"g": {"4 near_name"}, "h": {"4 name_twin"}, "i": {"4 name_twin"},
 		"j": {"5 name_twin", "6 name_twin"},
+		"k": {"8 same_name"}, "l": {"10 other_kind"}, "m": {"11 other_kind"},
 	}, got)
 }
 

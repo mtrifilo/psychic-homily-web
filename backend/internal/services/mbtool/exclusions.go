@@ -9,7 +9,10 @@ import (
 	"os"
 	"slices"
 
+	"github.com/google/uuid"
+
 	catalogm "psychic-homily-backend/internal/models/catalog"
+	"psychic-homily-backend/internal/services/mbdump"
 )
 
 // WholeArtist is the field of an Exclusion that covers everything of the artist.
@@ -74,9 +77,11 @@ func ReadExclusions(paths []string) (Exclusions, error) {
 
 // CheckNames refuses exclusions that name one of our artists otherwise than ours
 // does, which gives our names by id. An id that ours lacks is passed over.
-func (e Exclusions) CheckNames(ours map[uint]string) error {
-	for _, id := range slices.Sorted(maps.Keys(e.Names)) {
-		for _, name := range e.Names[id] {
+func (e Exclusions) CheckNames(ours map[uint]string) error { return checkNames(e.Names, ours) }
+
+func checkNames(names map[uint][]string, ours map[uint]string) error {
+	for _, id := range slices.Sorted(maps.Keys(names)) {
+		for _, name := range names[id] {
 			if our, ok := ours[id]; ok && NameKey(our) != NameKey(name) {
 				return fmt.Errorf("an exclusion has artist %d as %q, and we have it as %q", id, Clean(name), Clean(our))
 			}
@@ -105,6 +110,48 @@ func ReadReleaseExclusions(paths []string) (map[uint][]string, error) {
 		return nil
 	})
 	return out, err
+}
+
+// AlbumExclusion is one entry of a file of albums that one artist of ours must
+// not be credited on, a JSON list too:
+//
+//	[{"artist_id": 12, "release_group_mbid": "1a1ad42d-7369-4371-99cf-a9bde5a4744e"}]
+//
+// The same album stays allowed for every other artist, such as the act whose it
+// is. Name is that of the artist and optional, as in Exclusion.
+type AlbumExclusion struct {
+	ArtistID       uint   `json:"artist_id"`
+	ReleaseGroupID string `json:"release_group_mbid"`
+	Name           string `json:"name"`
+}
+
+// AlbumExclusions are the entries of one or more files.
+type AlbumExclusions []AlbumExclusion
+
+// ReadAlbumExclusions reads files of AlbumExclusion. The ids come as the files
+// have them, in the form of mbdump.IDKey, so one of them can be a merged one.
+func ReadAlbumExclusions(paths []string) (AlbumExclusions, error) {
+	out := AlbumExclusions{}
+	err := readLists(paths, func(e AlbumExclusion) error {
+		if _, err := uuid.Parse(e.ReleaseGroupID); err != nil || e.ArtistID == 0 {
+			return errors.New("an excluded album needs an artist_id and a release_group_mbid")
+		}
+		e.ReleaseGroupID = mbdump.IDKey(e.ReleaseGroupID)
+		out = append(out, e)
+		return nil
+	})
+	return out, err
+}
+
+// CheckNames is Exclusions.CheckNames for these.
+func (e AlbumExclusions) CheckNames(ours map[uint]string) error {
+	names := map[uint][]string{}
+	for _, album := range e {
+		if album.Name != "" {
+			addOnce(names, album.ArtistID, album.Name)
+		}
+	}
+	return checkNames(names, ours)
 }
 
 func addOnce(to map[uint][]string, id uint, text string) {

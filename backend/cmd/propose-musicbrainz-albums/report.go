@@ -23,10 +23,11 @@ var rules = []string{
 	"Every proposal is as right as the stored MusicBrainz id of the artist. name_differs marks where the artist's name is not the one MusicBrainz has.",
 	"The date is the earliest one of the official pressings, as far as MusicBrainz knows it: a day, a month or a year. Of 2026-03 and 2026 it takes 2026-03. A month cannot be stored without its day, so release_year alone is given for it.",
 	"announceable is what catalog.ReleaseAnnounceable said at generated_at. The answer changes with the day: an album with a year alone is new until 31 December of that year (UTC), and one with a day for 180 days.",
+	"album_excluded_for_the_artist: a file says that the album is another act's. It holds back the album only where it would credit that artist of ours.",
 	"possible_match: a release of ours without a MusicBrainz id, by the same artist or by another entry of ours with the name, has the same title or nearly so, or one by nobody has the same title: without brackets, a subtitle or a final EP or LP, or with a letter or two changed. It can also be the single of the same name.",
 	"same_title_here: we have an album with that title and another MusicBrainz id. It can be an EP and an LP of one name, or one album twice in MusicBrainz.",
 	"may_be_older_than_its_date: an official pressing has no date, or a promotional or withdrawn one is from an earlier year. Only new albums are checked for it.",
-	"The label is the one on any pressing that is no bootleg, reissues included. Our labels have no MusicBrainz id, so a label is ours for certain only by a whole name that no other label has. Which label an album with several shows is not decided.",
+	"The label is the one on any pressing that is no bootleg, reissues included. Our labels have no MusicBrainz id, so a label is ours for certain only by a whole name that no other label has, and that is no distributor or other company (other_kind). Which label an album with several shows is not decided.",
 	"real_labels_without_a_page: labels that are no placeholder such as [no label], no distributor, publisher, holding or other company, and do not have an artist's name.",
 }
 
@@ -146,6 +147,7 @@ func printReport(w io.Writer, r albums.Report) {
 	mbtool.SayCounts(w, c.ArtistsDoubted)
 	mbtool.Say(w, "Our releases: %d (without a release group id: %d, with one that is not in the download: %d)\n", c.Releases, c.ReleasesWithoutID, c.ReleasesUnknownID)
 	mbtool.Say(w, "Excluded artists that this database does not have: %d, excluded releases: %d\n", len(r.ExcludedGone), len(r.ExcludedReleasesGone))
+	mbtool.Say(w, "Excluded albums that the download does not have: %d; albums held back by the others: %d\n", c.ExcludedAlbumsUnknown, c.HeldAny[albums.ArtistBlocked])
 	mbtool.Say(w, "Release groups of the safe artists: %d\n  neither album nor EP:", c.Credited)
 	mbtool.SayCounts(w, c.OtherTypes)
 	mbtool.Say(w, "  with a secondary type: %d, we have it: %d, no pressing: %d, only bootlegs: %d\n", c.SecondaryType, c.Had, c.NoPressing, c.NothingButBootlegs)

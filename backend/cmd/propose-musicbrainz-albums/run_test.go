@@ -28,12 +28,14 @@ const (
 	moonOldID = "60000000-0000-4000-8000-0000000000a2"
 	starID    = "60000000-0000-4000-8000-000000000003"
 
-	newAlbumID     = "70000000-0000-4000-8000-000000000001"
-	oldAlbumID     = "70000000-0000-4000-8000-000000000002"
-	haveAlbumID    = "70000000-0000-4000-8000-000000000003"
-	haveOldAlbumID = "70000000-0000-4000-8000-0000000000a3"
-	matchAlbumID   = "70000000-0000-4000-8000-000000000004"
-	starAlbumID    = "70000000-0000-4000-8000-000000000005"
+	newAlbumID        = "70000000-0000-4000-8000-000000000001"
+	oldAlbumID        = "70000000-0000-4000-8000-000000000002"
+	haveAlbumID       = "70000000-0000-4000-8000-000000000003"
+	haveOldAlbumID    = "70000000-0000-4000-8000-0000000000a3"
+	matchAlbumID      = "70000000-0000-4000-8000-000000000004"
+	starAlbumID       = "70000000-0000-4000-8000-000000000005"
+	blockedAlbumID    = "70000000-0000-4000-8000-000000000006"
+	blockedOldAlbumID = "70000000-0000-4000-8000-0000000000a6"
 
 	labelID = "90000000-0000-4000-8000-000000000001"
 )
@@ -114,13 +116,13 @@ func (s *RunSuite) TestRun() {
 		Artists:      map[int]string{1: sunID, 2: moonID, 3: starID},
 		Names:        map[int]string{1: "Sun", 2: "Moon", 3: "Star"},
 		Merged:       map[string]int{moonOldID: 2},
-		Albums:       map[int]string{1: newAlbumID, 2: oldAlbumID, 3: haveAlbumID, 4: matchAlbumID, 5: starAlbumID},
-		MergedAlbums: map[string]int{haveOldAlbumID: 3},
+		Albums:       map[int]string{1: newAlbumID, 2: oldAlbumID, 3: haveAlbumID, 4: matchAlbumID, 5: starAlbumID, 6: blockedAlbumID},
+		MergedAlbums: map[string]int{haveOldAlbumID: 3, blockedOldAlbumID: 6},
 		AlbumCredits: map[int]mbdumptest.AlbumCredit{1: by("New", mbdumptest.Album, 1, 2), 2: by("Old", mbdumptest.EP, 1), 3: by("Have", mbdumptest.Album, 1),
-			4: by("Match", mbdumptest.Album, 1), 5: by("Debut", mbdumptest.Album, 3)},
+			4: by("Match", mbdumptest.Album, 1), 5: by("Debut", mbdumptest.Album, 3), 6: by("Blocked", mbdumptest.Album, 1)},
 		Labels: []mbdumptest.Label{{ID: 21, MBID: labelID, Name: "Sacred"}},
 		Releases: []mbdumptest.Release{pressing(31, 1, "2026-05-08", mbdumptest.ReleaseLabel{Label: 21}), pressing(32, 2, "1999-10"), pressing(33, 3, "2020"),
-			pressing(34, 4, "2020"), pressing(35, 5, "2026-06", mbdumptest.ReleaseLabel{Label: 21})},
+			pressing(34, 4, "2020"), pressing(35, 5, "2026-06", mbdumptest.ReleaseLabel{Label: 21}), pressing(36, 6, "2021")},
 	})
 	sun, moon := s.artist("Sun", "6000000A-0000-4000-8000-000000000001"), s.artist("Moon", moonOldID)
 	s.release("Have", haveOldAlbumID, sun)
@@ -134,10 +136,13 @@ func (s *RunSuite) TestRun() {
 	excludeReleases := filepath.Join(s.T().TempDir(), "releases.json")
 	s.Require().NoError(os.WriteFile(excludeReleases, []byte(`[{"release_id": 888888, "reason": "gone"}]`), 0o600))
 
+	excludeAlbums := filepath.Join(s.T().TempDir(), "albums.json")
+	s.Require().NoError(os.WriteFile(excludeAlbums, fmt.Appendf(nil, `[{"artist_id": %d, "name": "Sun", "release_group_mbid": %q}, {"artist_id": %d, "release_group_mbid": %q}]`, sun, blockedOldAlbumID, moon, oldAlbumID), 0o600))
+
 	const state = `SELECT md5(string_agg(t::text, '|' ORDER BY t::text)) FROM (SELECT ar::text AS t FROM artist_releases ar UNION ALL SELECT r::text FROM releases r UNION ALL SELECT a::text FROM artists a UNION ALL SELECT l::text FROM labels l) all_rows`
 	var before, after string
 	s.Require().NoError(s.db.Raw(state).Scan(&before).Error)
-	opts := options{dumpDir: dump, outPath: filepath.Join(s.T().TempDir(), "report.json"), newFromYear: 2026, excludePaths: []string{exclude}, excludeReleasePaths: []string{excludeReleases}}
+	opts := options{dumpDir: dump, outPath: filepath.Join(s.T().TempDir(), "report.json"), newFromYear: 2026, excludePaths: []string{exclude}, excludeReleasePaths: []string{excludeReleases}, excludeAlbumPaths: []string{excludeAlbums}}
 	var printed bytes.Buffer
 	s.Require().NoError(run(context.Background(), s.readOnly, "test", opts, &printed))
 	s.Require().NoError(s.db.Raw(state).Scan(&after).Error)
@@ -159,8 +164,10 @@ func (s *RunSuite) TestRun() {
 	s.Equal(&albums.OurLabel{LabelID: sacred, Name: "SACRED"}, first.Label.Proposed)
 	s.Equal([]any{oldAlbumID, "ep", albums.Older, "1999-10", "month"}, []any{second.ReleaseGroupID, second.Type, second.Era, second.Date.Value, second.Date.Precision})
 	s.Equal(1, r.Counts.Had, "by the old id of a merged album")
-	s.Require().Len(r.Held, 1)
+	s.Require().Len(r.Held, 2)
 	s.Equal([]albums.Reason{albums.PossibleMatch}, r.Held[0].Reasons)
+	s.Equal([]string{blockedAlbumID, string(albums.ArtistBlocked)}, []string{r.Held[1].ReleaseGroupID, string(r.Held[1].Reasons[0])})
+	s.Equal([]int{1, 0}, []int{r.Counts.Held[albums.ArtistBlocked], r.Counts.ExcludedAlbumsUnknown}, "by the old id of a merged album, and for one artist only")
 	s.Equal([]albums.Release{{ReleaseID: match, Title: "Match EP", Slug: "Match EP-slug", Type: "lp"}}, r.Held[0].PossibleMatches)
 	s.Require().Len(r.ByStrangers, 1)
 	s.Equal(starAlbumID, r.ByStrangers[0].ReleaseGroupID)

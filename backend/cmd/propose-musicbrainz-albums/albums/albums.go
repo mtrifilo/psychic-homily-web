@@ -13,6 +13,9 @@ import (
 type Reason string
 
 const (
+	// ArtistBlocked: a file of excluded albums names it together with an artist of
+	// ours whom it credits.
+	ArtistBlocked Reason = "album_excluded_for_the_artist"
 	// PossibleMatch: we have an album without a MusicBrainz id, by the same artist
 	// and with the same or nearly the same title, or by nobody and with the same.
 	PossibleMatch Reason = "possible_match"
@@ -44,7 +47,7 @@ const (
 )
 
 // Reasons are in the order in which the first one of an album is chosen.
-var Reasons = []Reason{PossibleMatch, OnExcludedRelease, NoID, UnknownID, SharedID, Excluded, OtherHasName, OnlyFeatured, NoOfficialPressing, UncertainDate, UnclearWord, UnconfirmedWord}
+var Reasons = []Reason{ArtistBlocked, PossibleMatch, OnExcludedRelease, NoID, UnknownID, SharedID, Excluded, OtherHasName, OnlyFeatured, NoOfficialPressing, UncertainDate, UnclearWord, UnconfirmedWord}
 
 // Era is the part of the list an album is in.
 type Era string
@@ -72,6 +75,7 @@ type Report struct {
 	NewFromYear           int      `json:"new_from_year"`
 	ExclusionFiles        []string `json:"exclusion_files"`
 	ReleaseExclusionFiles []string `json:"release_exclusion_files"`
+	AlbumExclusionFiles   []string `json:"album_exclusion_files"`
 	// ExcludedGone are the excluded artists that this database does not have, and
 	// ExcludedReleasesGone the excluded releases.
 	ExcludedGone         []uint   `json:"excluded_artists_not_in_database"`
@@ -219,6 +223,9 @@ type Likeness string
 const (
 	// SameName: they are the same, and no other label on either side has it.
 	SameName Likeness = "same_name"
+	// OtherKind: they are the same, and no other label has it, but MusicBrainz's is
+	// a distributor, publisher or other company, or stands for no label.
+	OtherKind Likeness = "other_kind"
 	// NameTwin: they are the same, and another label has the name too.
 	NameTwin Likeness = "name_twin"
 	// NearName: they are the same without words such as "Records" at the end, and
@@ -242,7 +249,8 @@ type LabelRow struct {
 	Disambiguation string `json:"disambiguation"`
 	// New counts all albums and EPs of the era New on the label. The next ones are
 	// parts of it, which leave Proposed: those we have, those in Held, those of
-	// ByStrangers, and those of artists of ours of whom none has a safe id.
+	// ByStrangers, and those of artists of ours of whom none has a safe id. The rest
+	// credit nobody in particular, such as Various Artists.
 	New            int `json:"new_albums"`
 	NewHere        int `json:"new_albums_we_have"`
 	NewHeld        int `json:"new_albums_held"`
@@ -282,6 +290,8 @@ type Counts struct {
 	Releases          int `json:"our_releases"`
 	ReleasesWithoutID int `json:"our_releases_without_a_release_group_id"`
 	ReleasesUnknownID int `json:"our_releases_with_an_id_not_in_download"`
+	// ExcludedAlbumsUnknown counts the excluded albums that the download lacks.
+	ExcludedAlbumsUnknown int `json:"excluded_albums_not_in_download"`
 	// Credited counts the release groups that credit an artist with a safe id. The
 	// next ones, up to NothingButBootlegs, are left out of it one after the other,
 	// and what remains is Proposed and Held.

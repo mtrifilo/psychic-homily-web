@@ -19,7 +19,8 @@ type Pressing struct {
 	Title         string
 	// Status is empty when MusicBrainz has none.
 	Status string
-	// Date is the earliest one it was released on, in any country.
+	// Date is the earliest one it was released on, in any country. One with an
+	// impossible year does not count.
 	Date    Date
 	Labels  []PressingLabel
 	Credits []CreditedArtist
@@ -329,7 +330,7 @@ func (l *albumLoad) readDates() error {
 			if err != nil {
 				return err
 			}
-			if date.Before(p.Date) {
+			if date.Year >= MinYear && date.Year <= MaxYear && date.Before(p.Date) {
 				p.Date = date
 			}
 			return nil

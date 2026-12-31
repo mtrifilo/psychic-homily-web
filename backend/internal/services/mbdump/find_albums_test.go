@@ -17,7 +17,7 @@ func discographyDump() mbdumptest.Dump {
 		return mbdumptest.AlbumCredit{Title: "T", PrimaryType: kind, Names: []mbdumptest.CreditName{{Artist: artist, As: "x"}}}
 	}
 	d.AlbumCredits = map[int]mbdumptest.AlbumCredit{11: by(2, mbdumptest.Album), 12: by(1, mbdumptest.Single), 13: by(1, 0)}
-	d.Releases[0].Dates = []string{"2026-03", "2026-03-14", "2025"}
+	d.Releases[0].Dates = []string{"2026-03", "2026-03-14", "0206", "2025"}
 	return d
 }
 

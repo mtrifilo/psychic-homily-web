@@ -7,15 +7,11 @@ import (
 	"psychic-homily-backend/internal/services/mbdump"
 )
 
-// Years outside of these are mistakes in the download.
-const MinAlbumYear, MaxAlbumYear = 1900, 2100
-
 // AlbumDate is the date of an album: the first one of its official pressings.
 type AlbumDate struct {
-	// First is the zero Date when no official pressing has a plausible one.
+	// First is the zero Date when no official pressing has one.
 	First mbdump.Date
-	// Official counts the official pressings, and Undated those of them without a
-	// plausible date.
+	// Official counts the official pressings, and Undated those without a date.
 	Official, Undated int
 	// Other is the first date of the pressings of another status, and OtherStatus
 	// is theirs. Bootlegs and pseudo-releases do not count.
@@ -27,7 +23,7 @@ type AlbumDate struct {
 func ReadAlbumDate(pressings []*mbdump.Pressing) AlbumDate {
 	var out AlbumDate
 	for _, p := range pressings {
-		dated := p.Date.Year >= MinAlbumYear && p.Date.Year <= MaxAlbumYear
+		dated := p.Date.Year != 0
 		switch {
 		case p.Status == mbdump.StatusOfficial:
 			out.Official++
