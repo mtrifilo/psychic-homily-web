@@ -214,7 +214,7 @@ func (s *ApplySuite) TestSavesTheGroupsThatAreNamed() {
 	s.True(strings.HasPrefix(digest, "save5-skip0-"), digest)
 	for _, want := range []string{"To add: 5 album labels, of 2 labels on 4 albums\n", fmt.Sprintf(`release %d "Later" by ["Sun"] (no year): label %d "Warp", later_pressing_same_year`, later, warp),
 		fmt.Sprintf(`release %d "Both" by ["Sun"] (2026): label %d "Warp"`, both, warp),
-		"or in an unknown one: 2, never saved", "held back: 1, never saved", "Albums from 2026 or later: 1. None goes in the weekly roundup of followed artists.", "Weekly roundup of followed labels: 5 albums go in it. At most 0 followers", "Pages that are refreshed: 4 albums and 2 labels",
+		"or in an unknown one: 2, never saved", "held back: 1, never saved", "Albums from 2026 or later: 1. None goes in the weekly roundup of followed artists.", "Weekly roundup of followed labels: 5 album labels go in it. At most 0 followers", "Pages that are refreshed: 4 albums and 2 labels",
 		fmt.Sprintf("  %d \"Warp\": 0, then 4\n  %d \"Moon\": 1, then 2\n", warp, moon),
 		fmt.Sprintf("descriptions show can change: 1\n  %d \"Has\": has \"Moon\", gets \"Warp\"\n", has),
 		fmt.Sprintf("of which those show one: 1\n  %d \"Both\": gets \"Warp, Moon\"\n", both), "DRY RUN: nothing was written."} {
@@ -393,7 +393,7 @@ func (s *ApplySuite) TestOnlyAlbumsWithARecentDayAreNews() {
 	}
 	opts := s.saveOptions()
 	out, digest := s.dryRun(opts)
-	s.Contains(out, "2 albums go in it. At most 1 followers get them")
+	s.Contains(out, "2 album labels go in it. At most 1 followers get them")
 	s.Equal(2, strings.Count(out, ", in the label roundup\n"))
 	s.Empty(s.roundup(), "a dry run writes nothing")
 
@@ -425,7 +425,7 @@ func (s *ApplySuite) TestABulkSaveOfOldAlbumsReportsNothing() {
 	}
 	opts := s.saveOptions()
 	out, _ := s.dryRun(opts)
-	s.Contains(out, "0 albums go in it.")
+	s.Contains(out, "0 album labels go in it.")
 	s.save(opts)
 	s.Len(s.albumLabels(), 60)
 	s.Empty(s.roundup())
@@ -433,8 +433,8 @@ func (s *ApplySuite) TestABulkSaveOfOldAlbumsReportsNothing() {
 	s.Zero(rows)
 }
 
-// A label that was news once is not news again, and one that a roundup told of is
-// not told twice.
+// News that no roundup told goes with the label, and is news again when the label is
+// saved again. What a roundup told is never told twice.
 func (s *ApplySuite) TestUndoTakesTheNewsAlong() {
 	sun, warp, editor := s.artist("Sun"), s.label("Warp"), s.user("editor@example.com")
 	reader, labels := s.labelReader(warp), catalog.NewLabelService(s.db)
@@ -467,7 +467,7 @@ func (s *ApplySuite) TestUndoTakesTheNewsAlong() {
 	s.Empty(titles)
 
 	out, _ := s.dryRun(opts)
-	s.Contains(out, "0 albums go in it.", "it was told before")
+	s.Contains(out, "0 album labels go in it.", "it was told before")
 	s.Require().NoError(labels.AddReleaseToLabel(warp, waiting, nil, false, editor))
 	rows, _ = s.inbox(reader)
 	s.Equal(1, rows)

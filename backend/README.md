@@ -953,10 +953,11 @@ release whose date is filled in after its label was added is not reported.
 
 A record is a **new signing** instead of a release when it is the artist's first
 album or EP on the label, credited to nobody else, and the label has the day on
-which its back catalogue was found complete here. The flush decides this when it
-delivers the week (`decideLabelSignings`), so a day set before the delivery
-counts for the whole week, and one set later changes no delivered row. An admin
-sets it, and an empty string clears it:
+which its back catalogue was found complete here. An earlier single, remix or demo
+on the label does not stand in the way; an earlier record of any other type does.
+The flush decides this when it delivers the week (`decideLabelSignings`), so a day
+set before the delivery counts for the whole week, and one set later makes no
+signing in a delivered row. An admin sets it, and an empty string clears it:
 
 ```bash
 curl -X PUT "$API/labels/<id>" -H "Authorization: Bearer $TOKEN" \
@@ -964,7 +965,8 @@ curl -X PUT "$API/labels/<id>" -H "Authorization: Bearer $TOKEN" \
 ```
 
 The answer to that call shows the stored day; no public one does. Taking the day
-back turns the signings on that label into releases, in delivered rows too.
+back shows the signings on that label as releases, in delivered rows too, until it
+has a day again.
 
 `DISABLE_LABEL_RELEASE_ALERTS` gates both halves, like the flag above, and dispatched
 rows of `label_release_alert_batch` must stay for the same reason. The tuning

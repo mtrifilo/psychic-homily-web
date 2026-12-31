@@ -495,6 +495,9 @@ func (suite *LabelServiceIntegrationTestSuite) TestUpdateLabel_BackCatalogueChec
 	suite.Nil(bySlug.BackCatalogueCheckedOn)
 
 	suite.Equal(&day, set(contracts.UpdateLabelRequest{City: &city}), "another edit leaves it")
+	edited, err := suite.labelService.GetLabel(created.ID)
+	suite.Require().NoError(err)
+	suite.True(edited.UpdatedAt.After(before.UpdatedAt), "and moves the date of the page")
 	suite.Nil(set(contracts.UpdateLabelRequest{BackCatalogueCheckedOn: &none}))
 }
 

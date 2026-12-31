@@ -175,6 +175,9 @@ func (s *NotificationFilterSuite) TestLabelSigning_WhatCountsAsOne() {
 		{"after an album that may be from the same day", false, labelRecord{date: recent}, &labelRecord{date: recent}},
 		{"by its year, after a day in that year", false, labelRecord{year: &thisYear}, &labelRecord{date: testutil.Ptr(fmt.Sprintf("%d-06-01", thisYear))}},
 		{"after an old single", true, labelRecord{date: recent}, &labelRecord{date: releaseDayAgo(3000), kind: "single"}},
+		{"after an old remix", true, labelRecord{date: recent}, &labelRecord{date: releaseDayAgo(3000), kind: "remix"}},
+		{"after an old demo", true, labelRecord{date: recent}, &labelRecord{date: releaseDayAgo(3000), kind: "demo"}},
+		{"after an old compilation", false, labelRecord{date: recent}, &labelRecord{date: releaseDayAgo(3000), kind: "compilation"}},
 		{"before an album that is certainly later", true, labelRecord{date: recent}, &labelRecord{date: releaseDayAgo(2)}},
 	} {
 		label := s.checkedLabel(fmt.Sprintf("%02d", i))
@@ -201,7 +204,7 @@ func (s *NotificationFilterSuite) TestLabelSigning_WhatCountsAsOne() {
 	s.Equal(1, s.flushLabelDigestsNow())
 	s.Equal(want, s.signingsOf(reader))
 	entry, _ := s.labelDigest(reader)
-	s.Equal([]int{21, 21, len(want)}, []int{entry.AlertLabelCount, entry.AlertReleaseCount, entry.AlertSigningCount}, "the releases count the signings too")
+	s.Equal([]int{24, 24, len(want)}, []int{entry.AlertLabelCount, entry.AlertReleaseCount, entry.AlertSigningCount}, "the releases count the signings too")
 }
 
 // The day decides at delivery: set in the middle of the week it counts for all of
@@ -226,11 +229,13 @@ func (s *NotificationFilterSuite) TestLabelSigning_OnlyOnACheckedLabel() {
 	entry, lines := s.labelDigest(reader)
 	s.Len(lines, 3, "it is still reported, as a release")
 	s.Zero(entry.AlertSigningCount)
+	s.checkCatalogue(midWeek, "2026-12-31")
+	s.Equal(want, s.signingsOf(reader), "a new date brings back what was told")
 }
 
 func (s *NotificationFilterSuite) TestLabelSigning_TwoInOneWeek() {
-	dated, sameDay := s.checkedLabel("dated"), s.checkedLabel("same day")
-	reader := s.labelReader(dated, sameDay)
+	dated, sameDay, year := s.checkedLabel("dated"), s.checkedLabel("same day"), s.checkedLabel("year")
+	reader := s.labelReader(dated, sameDay, year)
 	first, second := s.createTestArtist("First"), s.createTestArtist("Second")
 	s.putOnLabel(s.record("Later", first, labelRecord{date: releaseDayAgo(-30)}), dated)
 	s.putOnLabel(s.record("Earlier", first, labelRecord{date: releaseDayAgo(10), kind: "ep"}), dated)
@@ -238,8 +243,12 @@ func (s *NotificationFilterSuite) TestLabelSigning_TwoInOneWeek() {
 	one, two := s.record("One", second, labelRecord{date: releaseDayAgo(10)}), s.record("Two", second, labelRecord{date: releaseDayAgo(10)})
 	s.putOnLabel(two, sameDay)
 	s.putOnLabel(one, sameDay)
+	third, thisYear := s.createTestArtist("Third"), time.Now().UTC().Year()
+	lastDay := fmt.Sprintf("%d-12-31", thisYear)
+	s.putOnLabel(s.record("Dated", third, labelRecord{date: &lastDay}), year)
+	s.putOnLabel(s.record("Year Alone", third, labelRecord{year: &thisYear}), year)
 	s.flushLabelDigestsNow()
-	s.Equal([]string{"dated: Earlier", "same day: One"}, s.signingsOf(reader))
+	s.Equal([]string{"dated: Earlier", "same day: One", "year: Year Alone"}, s.signingsOf(reader))
 }
 
 // Once an artist was told as a signing, no other record is, whatever its date, and
@@ -621,6 +630,27 @@ func (s *NotificationFilterSuite) TestLabelDigest_TheListIsCappedAndTheCountsAre
 	s.Len(lines, 1)
 	s.Len(entry.AlertLabels[0].Releases, labelDigestListLimit)
 	s.NotNil(entry.AlertLabels[0].Releases[0].Artists, "a release without credits has an empty list, not null")
+}
+
+// A list that is cut still has the signings that the count names.
+func (s *NotificationFilterSuite) TestLabelSigning_ACutListHasTheSignings() {
+	many, last := s.label("a"), s.checkedLabel("b")
+	reader := s.labelReader(many, last)
+	s.Require().NoError(s.db.Exec(`
+		WITH made AS (
+			INSERT INTO releases (title, slug, release_type, release_date)
+			SELECT 'R' || n, 'cut-' || n, 'lp', current_date FROM generate_series(1, ?) n RETURNING id
+		), linked AS (
+			INSERT INTO release_labels (release_id, label_id) SELECT id, ? FROM made
+		)
+		INSERT INTO label_release_alert_batch (label_id, release_id, alert_week) SELECT ?, id, ?::date FROM made`,
+		labelDigestListLimit+5, many, many, currentAlertWeek()).Error)
+	s.labelNews("Debut", 9, last)
+	s.flushLabelDigestsNow()
+	s.Equal([]string{"b: Debut"}, s.signingsOf(reader))
+	entry, _ := s.labelDigest(reader)
+	s.Require().Len(entry.AlertLabels, 2)
+	s.Len(entry.AlertLabels[0].Releases, labelDigestListLimit-1)
 }
 
 // The poller reads its switch on every tick, and only its own.

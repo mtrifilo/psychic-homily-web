@@ -178,7 +178,7 @@ func (s selection) planSave(ours albums.Ours, at time.Time) (plan, error) {
 }
 
 func newChange(a albums.Album, at time.Time) change {
-	c := change{ReleaseGroupID: a.ReleaseGroupID, Title: a.Title, Type: a.Type, ReleaseDate: a.Date.ReleaseDate, ReleaseYear: a.Date.ReleaseYear, Label: a.Label.Proposed}
+	c := change{ReleaseGroupID: a.ReleaseGroupID, Title: a.Title, Type: a.Type, ReleaseDate: a.Date.ReleaseDate, ReleaseYear: a.Date.ReleaseYear, OtherArtists: len(a.NotOurs) > 0, Label: a.Label.Proposed}
 	for _, artist := range a.Artists {
 		c.Artists = append(c.Artists, credit{ArtistID: artist.ArtistID, Name: artist.Name, Role: artist.Role})
 	}
@@ -340,7 +340,7 @@ func (p plan) create(tx *gorm.DB) error {
 }
 
 func (c change) album() catalog.MusicBrainzAlbum {
-	album := catalog.MusicBrainzAlbum{ReleaseID: c.ReleaseID, ReleaseGroupID: c.ReleaseGroupID, Title: c.Title, Type: catalogm.ReleaseType(c.Type), ReleaseDate: c.ReleaseDate, ReleaseYear: c.ReleaseYear, Announce: c.Roundup, AnnounceToLabel: c.LabelRoundup}
+	album := catalog.MusicBrainzAlbum{ReleaseID: c.ReleaseID, ReleaseGroupID: c.ReleaseGroupID, Title: c.Title, Type: catalogm.ReleaseType(c.Type), ReleaseDate: c.ReleaseDate, ReleaseYear: c.ReleaseYear, OtherArtists: c.OtherArtists, Announce: c.Roundup, AnnounceToLabel: c.LabelRoundup}
 	for _, a := range c.Artists {
 		album.Artists = append(album.Artists, contracts.CreateReleaseArtistEntry{ArtistID: a.ArtistID, Role: a.Role})
 	}

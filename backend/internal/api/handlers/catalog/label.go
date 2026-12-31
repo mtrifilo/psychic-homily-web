@@ -332,8 +332,8 @@ func (h *LabelHandler) UpdateLabelHandler(ctx context.Context, req *UpdateLabelR
 		return nil, err
 	}
 	if day := req.Body.BackCatalogueCheckedOn; day != nil && *day != "" {
-		// Canonical days order the same as the text that names them.
-		if _, err := shared.ParseDate(*day); err != nil || *day > time.Now().UTC().Format(time.DateOnly) {
+		// Postgres has no year 0.
+		if parsed, err := shared.ParseDate(*day); err != nil || parsed.Year() < 1 || parsed.After(time.Now()) {
 			return nil, huma.Error422UnprocessableEntity("back_catalogue_checked_on must be a day as YYYY-MM-DD, not in the future, or empty")
 		}
 	}
@@ -378,7 +378,13 @@ func (h *LabelHandler) UpdateLabelHandler(ctx context.Context, req *UpdateLabelR
 	// Audit log (fire and forget) — PSY-618: edits go to entity_edit_audit_logs
 	if h.auditLogService != nil {
 		servicesshared.SubmitAuditWrite("audit_log", func() {
-			h.auditLogService.LogEntityEdit(user.ID, "label", labelID, nil)
+			// Only here: a revision is public, and the date is not. The contributions
+			// timeline publishes no metadata of an edit.
+			var metadata map[string]any
+			if day := req.Body.BackCatalogueCheckedOn; day != nil {
+				metadata = map[string]any{"back_catalogue_checked_on": *day}
+			}
+			h.auditLogService.LogEntityEdit(user.ID, "label", labelID, metadata)
 		})
 	}
 

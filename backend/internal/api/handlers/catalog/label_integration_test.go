@@ -204,7 +204,7 @@ func (s *LabelHandlerIntegrationSuite) TestUpdateLabel_BackCatalogueCheckedOn() 
 		return s.handler.UpdateLabelHandler(ctx, req)
 	}
 	today := time.Now().UTC()
-	for _, bad := range []string{today.AddDate(0, 0, 1).Format(time.DateOnly), "2026-02-30", "2026-12", "yesterday", "2026-12-01T00:00:00Z"} {
+	for _, bad := range []string{today.AddDate(0, 0, 1).Format(time.DateOnly), "2026-02-30", "2026-12", "yesterday", "0000-01-01", "2026-12-01T00:00:00Z"} {
 		_, err := put(bad)
 		testhelpers.AssertHumaError(s.T(), err, 422)
 	}

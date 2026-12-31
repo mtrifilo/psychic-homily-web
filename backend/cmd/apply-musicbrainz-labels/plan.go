@@ -176,7 +176,7 @@ func planSave(wanted []change, now stored) plan {
 			p.Skips = append(p.Skips, skip{c, reason})
 			continue
 		}
-		// An album label is news once, ever.
+		// One that is in a roundup already, or was told by one, is not news again.
 		c.LabelRoundup = !now.accrued[pair{c.ReleaseID, c.LabelID}] && catalog.LabelIsNews(now.releases[c.ReleaseID].ReleaseDate, now.at)
 		p.Changes = append(p.Changes, c)
 	}

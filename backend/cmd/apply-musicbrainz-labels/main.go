@@ -53,8 +53,8 @@
 //   - The weekly roundup of followed labels gets the albums that
 //     catalog.ReleaseAnnounceable calls new and whose day is known, for the
 //     followers who turned it on. An album with a year or a month alone never goes
-//     in, nor an old one, however many are saved, nor one that was in it before. The
-//     plan names them. DISABLE_LABEL_RELEASE_ALERTS=1 in --env or the shell keeps
+//     in, nor an old one, however many are saved, nor one that a roundup told before.
+//     The plan names them. DISABLE_LABEL_RELEASE_ALERTS=1 in --env or the shell keeps
 //     all out; the digest tells the two plans apart. A label that was saved without
 //     being news then is not news when an editor adds it again.
 //   - An undo takes them out of the roundup that was not sent yet, and one that was

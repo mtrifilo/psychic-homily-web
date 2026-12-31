@@ -12,7 +12,11 @@
 -- delivers the week, so that a delivered row does not change its mind when more of
 -- the catalogue arrives. FALSE for every row delivered before.
 --
--- Both are changes of the catalog tables only, without a rewrite. Bounded so a
+-- label_release_alert_batch.credits_incomplete: the record is credited to artists
+-- whom we do not have too, so its credits here do not show that it is one artist's
+-- alone, and it is no signing. Written when the row accrues.
+--
+-- All are changes of the catalog tables only, without a rewrite. Bounded so a
 -- manual run outside the boot runner cannot queue every read of labels behind it.
 SET LOCAL lock_timeout = '5s';
 
@@ -20,4 +24,5 @@ ALTER TABLE labels
     ADD COLUMN back_catalogue_checked_on DATE;
 
 ALTER TABLE label_release_alert_batch
-    ADD COLUMN signing BOOLEAN NOT NULL DEFAULT FALSE;
+    ADD COLUMN signing BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN credits_incomplete BOOLEAN NOT NULL DEFAULT FALSE;

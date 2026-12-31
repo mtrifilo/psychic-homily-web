@@ -139,9 +139,10 @@ func (s *NotificationFilterService) loadLabelDigestWeek(week string) ([]weeklyBa
 // whose back catalogue was checked by now. Everything else is a release. It is
 // decided once: a delivered member keeps what it was told as.
 //
-// The artist's other records on the label are all but singles, so a live album or a
-// type that we do not know rules a signing out, and so does a record that the artist
-// made with others. Which one is first:
+// The artist's other records on the label are all but singles, remixes and demos,
+// which are no albums or EPs. So a live album, a compilation or a type that we do not
+// know rules a signing out, and so does a record that the artist made with others.
+// Which one is first:
 //
 //   - A record that is no news (it was here before, is too old or has no day) comes
 //     first unless its date is certainly later. One without a date always does.
@@ -169,6 +170,7 @@ func (s *NotificationFilterService) decideLabelSignings(week string) error {
 				COALESCE(to_char(r.release_date, 'YYYY-MM-DD'), lpad(r.release_year::text, 4, '0') || '-12-31') AS latest) d
 			WHERE l.id = b.label_id
 			  AND l.back_catalogue_checked_on IS NOT NULL
+			  AND NOT b.credits_incomplete
 			  AND r.release_type IN @firsts
 			  AND NOT EXISTS (SELECT 1 FROM artist_releases a
 			                  WHERE a.release_id = r.id AND a.artist_id <> mine.artist_id)
@@ -183,7 +185,7 @@ func (s *NotificationFilterService) decideLabelSignings(week string) error {
 				WHERE theirs.artist_id = mine.artist_id
 				  AND theirs.role = @main
 				  AND other.id <> r.id
-				  AND other.release_type <> @single
+				  AND other.release_type NOT IN @noAlbums
 				  AND CASE
 					WHEN news.release_id IS NULL THEN o.earliest IS NULL OR o.earliest <= d.latest
 					WHEN news.dispatched_at IS NOT NULL AND news.signing THEN TRUE
@@ -193,10 +195,10 @@ func (s *NotificationFilterService) decideLabelSignings(week string) error {
 		)
 		WHERE b.alert_week = CAST(@week AS date) AND b.dispatched_at IS NULL
 	`, map[string]any{
-		"week":   week,
-		"main":   catalogm.ArtistReleaseRoleMain,
-		"firsts": []catalogm.ReleaseType{catalogm.ReleaseTypeLP, catalogm.ReleaseTypeEP},
-		"single": catalogm.ReleaseTypeSingle,
+		"week":     week,
+		"main":     catalogm.ArtistReleaseRoleMain,
+		"firsts":   []catalogm.ReleaseType{catalogm.ReleaseTypeLP, catalogm.ReleaseTypeEP},
+		"noAlbums": []catalogm.ReleaseType{catalogm.ReleaseTypeSingle, catalogm.ReleaseTypeRemix, catalogm.ReleaseTypeDemo},
 	}).Error
 	if err != nil {
 		return fmt.Errorf("label digest signings of week %s: %w", week, err)
@@ -253,8 +255,9 @@ const labelDigestListLimit = 100
 // nothing to earlier weeks, while unfollowing one takes it out of them for good: a
 // new follow has a new date.
 //
-// What is a signing was decided at delivery (decideLabelSignings). Only a label that
-// lost its back catalogue date since shows them as releases again.
+// What is a signing was decided at delivery (decideLabelSignings). While the label
+// has no back catalogue date its signings show as releases, and a new date brings
+// back those that were decided, no others.
 //
 // The switch is not looked at: turning the roundup off stops new rows and leaves
 // the delivered ones as they were.
@@ -265,7 +268,9 @@ func (s *NotificationFilterService) enrichLabelDigestNotifications(
 	type weekRow struct {
 		entry                      *contracts.NotificationLogEntry
 		labels, releases, signings map[uint]struct{}
-		listed                     int
+		// How many entries of each kind the list still takes. Signings go before
+		// releases, so that the list names those that the count says are there.
+		signingRoom, releaseRoom int
 	}
 	// A reader has at most one row per week, by the unique index.
 	rows := map[string]*weekRow{}
@@ -273,7 +278,8 @@ func (s *NotificationFilterService) enrichLabelDigestNotifications(
 	for i := range entries {
 		e := &entries[i]
 		if e.EntityType == notificationm.NotificationEntityLabelDigest && e.AlertBucket != "" {
-			rows[e.AlertBucket] = &weekRow{entry: e, labels: map[uint]struct{}{}, releases: map[uint]struct{}{}, signings: map[uint]struct{}{}}
+			rows[e.AlertBucket] = &weekRow{entry: e, labels: map[uint]struct{}{}, releases: map[uint]struct{}{}, signings: map[uint]struct{}{},
+				signingRoom: labelDigestListLimit, releaseRoom: labelDigestListLimit}
 			weeks = append(weeks, e.AlertBucket)
 		}
 	}
@@ -281,7 +287,7 @@ func (s *NotificationFilterService) enrichLabelDigestNotifications(
 		return
 	}
 
-	var members []struct {
+	type member struct {
 		AlertWeek   string
 		LabelID     uint
 		LabelName   string
@@ -295,6 +301,7 @@ func (s *NotificationFilterService) enrichLabelDigestNotifications(
 		AccruedAt   time.Time
 		FollowedAt  time.Time
 	}
+	var members []member
 	if err := s.db.Raw(`
 		SELECT to_char(b.alert_week, 'YYYY-MM-DD') AS alert_week,
 		       b.label_id, l.name AS label_name, l.slug AS label_slug,
@@ -321,21 +328,29 @@ func (s *NotificationFilterService) enrichLabelDigestNotifications(
 		return
 	}
 
-	var listedReleases []uint
+	members = slices.DeleteFunc(members, func(m member) bool {
+		return m.FollowedAt.After(rows[m.AlertWeek].entry.SentAt) || !announceableAsOf(m.AccruedAt, m.ReleaseDate, m.ReleaseYear)
+	})
 	for _, m := range members {
 		row := rows[m.AlertWeek]
-		e := row.entry
-		if m.FollowedAt.After(e.SentAt) || !announceableAsOf(m.AccruedAt, m.ReleaseDate, m.ReleaseYear) {
-			continue
-		}
 		row.labels[m.LabelID], row.releases[m.ReleaseID] = struct{}{}, struct{}{}
 		if m.Signing {
 			row.signings[m.ReleaseID] = struct{}{}
+			row.releaseRoom--
 		}
-		if row.listed == labelDigestListLimit {
+	}
+
+	var listedReleases []uint
+	for _, m := range members {
+		row := rows[m.AlertWeek]
+		e, room := row.entry, &row.releaseRoom
+		if m.Signing {
+			room = &row.signingRoom
+		}
+		if *room <= 0 {
 			continue
 		}
-		row.listed++
+		*room--
 		listedReleases = append(listedReleases, m.ReleaseID)
 		if n := len(e.AlertLabels); n == 0 || e.AlertLabels[n-1].ID != m.LabelID {
 			e.AlertLabels = append(e.AlertLabels, contracts.AlertLabelItem{
