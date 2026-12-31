@@ -154,12 +154,14 @@ func (s *ArtistDeleteRefsSuite) countRows(column string, artistID uint) int64 {
 	return n
 }
 
-func (s *ArtistDeleteRefsSuite) requireRefusal(err error, code string) *apperrors.ArtistError {
+// requireRefusal checks that err is a refusal with this code and returns its
+// message.
+func (s *ArtistDeleteRefsSuite) requireRefusal(err error, code string) string {
 	s.Require().Error(err)
 	var artistErr *apperrors.ArtistError
 	s.Require().ErrorAs(err, &artistErr)
 	s.Equal(code, artistErr.Code)
-	return artistErr
+	return artistErr.Message
 }
 
 // Each refusing column refuses on its own, to an admin and to a caller who is
@@ -186,7 +188,7 @@ func (s *ArtistDeleteRefsSuite) TestDeleteArtist_RefusesOverEachForeignKey() {
 						want = adminOnlyRecords
 					}
 					s.Equal("Cannot delete artist: it still has "+want,
-						s.requireRefusal(err, apperrors.CodeArtistHasRecords).Message)
+						s.requireRefusal(err, apperrors.CodeArtistHasRecords))
 				}
 				s.Equal(int64(1), s.countRows(d.column, artist.ID), "the refused delete took the row")
 				s.Equal(int64(1), s.countRows("artists.id", artist.ID), "the refused delete took the artist")
@@ -206,11 +208,11 @@ func (s *ArtistDeleteRefsSuite) TestDeleteArtist_NamesEveryReason() {
 
 	err := s.svc.DeleteArtist(artist.ID, deleteAsAdmin())
 	s.Equal("Cannot delete artist: it still has releases, festival slots, reports and reviewed link suggestions",
-		s.requireRefusal(err, apperrors.CodeArtistHasRecords).Message)
+		s.requireRefusal(err, apperrors.CodeArtistHasRecords))
 
 	err = s.svc.DeleteArtist(artist.ID, deleteAsUser(s.seedUser("caller@test.com").ID))
 	s.Equal("Cannot delete artist: it still has releases and festival slots",
-		s.requireRefusal(err, apperrors.CodeArtistHasRecords).Message)
+		s.requireRefusal(err, apperrors.CodeArtistHasRecords))
 }
 
 // The rows that do not refuse go with the artist, on either side of a pair, and
