@@ -44,14 +44,6 @@ type (
 	entry     = proposals.Entry
 )
 
-// noLabel holds names that stand for no label, or for a service that anyone
-// can release through.
-var noLabel = map[string]bool{
-	"n/a": true, "none": true, "no label": true, "not on label": true, "independent": true, "unsigned": true,
-	"self-released": true, "self released": true, "self-release": true, "self release": true,
-	"distrokid": true, "tunecore": true, "cd baby": true, "cdbaby": true, "bandcamp": true,
-}
-
 // weigh gives what our data says for and against n being artist a.
 func weigh(a *ourArtist, n *mbdump.Namesake, idsInUse map[string]heldID) candidate {
 	c := candidate{MBID: n.MBID, Name: n.Name, Place: mbtool.DescribePlaces(n.Places), Disambiguation: n.Disambiguation,
@@ -150,7 +142,7 @@ func weigh(a *ourArtist, n *mbdump.Namesake, idsInUse map[string]heldID) candida
 		// MusicBrainz writes "[no label]" for a release without one.
 		key := mbtool.NameKey(label.Name)
 		sameName := theirLabels[key]
-		if sameName == 0 || key == mbtool.NameKey(a.Name) || strings.HasPrefix(key, "[") || noLabel[key] {
+		if sameName == 0 || key == mbtool.NameKey(a.Name) || strings.HasPrefix(key, "[") || mbtool.StandsForNoLabel(label.Name) {
 			continue
 		}
 		discount := circular(label.FromMusicBrainz, "our label came from MusicBrainz")

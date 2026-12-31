@@ -6,6 +6,7 @@ import { createInvalidateQueries } from '@/lib/queryClient'
 import { showEndpoints } from '@/features/shows/api'
 import { showLogger } from '@/lib/utils/showLogger'
 import { ShowError } from '@/lib/errors'
+import type { components } from '@/types/api'
 import type { SetType, ShowResponse } from '../types'
 
 /**
@@ -22,6 +23,12 @@ interface SubmitArtist {
   set_type?: SetType
   instagram_handle?: string
 }
+
+/**
+ * A performer with no artist page. `position` is its 0-based place on the whole
+ * bill; omit it to bill the performer after everyone else.
+ */
+export type SubmitTextAct = components['schemas']['ShowTextActInput']
 
 /**
  * Venue data for show submission
@@ -50,6 +57,9 @@ export interface ShowSubmission {
   description?: string
   venues: SubmitVenue[]
   artists: SubmitArtist[]
+  text_acts?: SubmitTextAct[]
+  night_kind?: string
+  is_party_night?: boolean
   is_private?: boolean // If true, show is private and only visible to submitter
 }
 

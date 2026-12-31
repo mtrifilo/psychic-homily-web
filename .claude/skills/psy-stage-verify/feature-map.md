@@ -2,7 +2,7 @@
 
 Generated from `frontend/stage-verify/features/*.json` by `cd frontend && bun stage-verify/cli.ts map`. Do not edit this page: change the entries and run `map` again (a unit test fails while the two differ). The manual is `SKILL.md` in this folder.
 
-19 features in 11 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
+20 features in 11 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
 
 Each step is written the way the driver reports it. `{seed.<key>}` is a value from the seed scenario's result line, filled in when the entry runs.
 
@@ -235,7 +235,7 @@ Notes: Phones only: from sm the bar is as shipped and the nameplate carries the 
 3. `expect visible text~/^Showing 200 of \d{3} artists$/`
 4. `expect count of within(role=table name="Roster") css="tbody tr" = 200`
 
-**Covers** `frontend/app/labels/**`, `frontend/features/labels/api.ts`, `frontend/features/labels/labelPage.ts`, `frontend/features/labels/types.ts`, `frontend/features/labels/hooks/useLabelPage.ts`, `frontend/features/labels/components/Label{Detail,Profile,Roster,Catalog}.tsx`, `frontend/components/shared/{showAllLink.ts,LoadFailedStatus.tsx,ShowAllInPlace.tsx,ShowNextPage.tsx}`, `frontend/lib/pagedList.ts`, `backend/internal/api/handlers/catalog/label_profile.go`, `backend/internal/api/routes/labels.go`, `backend/internal/services/contracts/label_profile.go`
+**Covers** `frontend/app/labels/**`, `frontend/features/labels/api.ts`, `frontend/features/labels/labelPage.ts`, `frontend/features/labels/types.ts`, `frontend/features/labels/hooks/useLabelPage.ts`, `frontend/features/labels/components/Label{Detail,Profile,Roster,Catalog}.tsx`, `frontend/components/shared/{showAllLink.ts,LoadFailedStatus.tsx,LoadMoreBracket.tsx,ShowAllInPlace.tsx,ShowNextPage.tsx}`, `frontend/lib/pagedList.ts`, `backend/internal/api/handlers/catalog/label_profile.go`, `backend/internal/api/routes/labels.go`, `backend/internal/services/contracts/label_profile.go`
 
 Notes: Two catalogue labels on stage. Matador Records (271 artists, no releases) has linked cities and one without a scene page (London), so the line shows both kinds, and its roster takes three pages. Dais Records (921 releases) has the catalog. If London gets a scene page, or a stage restore changes the rosters, pick another label. Upcoming is not checked, so its component is not in covers: which label has shows moves with the calendar. The Bandcamp player is not checked: Bandcamp challenges stage.
 
@@ -621,6 +621,77 @@ Notes: Checks the card of an account with no calendar link, which is the stage t
 Notes: Each switch is turned off and on again, and each change is read back by reloading the page. A switch repaints before its save answers, so a change is not proven until the card shows Saved, which only a save the account accepted can show (it clears on the next change and stays up for 3 s); each reload waits for it. The run leaves the account as it found it, both switches on, and starts by checking that. A run that stops part way can leave the account with motion off or the pause button hidden: the next run then fails its first check here, and home.nameplate-rig fails its first check (it expects Pause animation). To put it right, sign in as the user account on stage, open Settings, Appearance, and turn both Home page motion switches on (or press Play on the home nameplate for motion). A failed save keeps the switch where it was put, with the box Failed to save to your account under the switches; that state needs a blocked request and is covered by unit tests and the PR's screenshots, not here. The reduced-motion line is not emulated here either. The card is last on the page, after Top bar.
 
 ## shows
+
+### Party nights, text-only names and a titled concert: in the shows list, on the venue's page, on their own pages
+
+`shows.party-nights` · roles: visitor, user · seed: `party-nights` · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /shows?cities=Tucson%2CAZ`
+2. `expect visible role=article name="PSY Stage Test Show (party-nights {seed.instance}) disco"`
+
+**What is checked** (every role, theme and width)
+
+- `expect text of within(role=article name="PSY Stage Test Show (party-nights {seed.instance}) disco") testId="row-headliner" = "PSY Stage Test Show (party-nights {seed.instance}) disco"`
+- `expect visible within(role=article name="PSY Stage Test Show (party-nights {seed.instance}) disco") text="(dance party)"`
+- `expect absent within(role=article name="PSY Stage Test Show (party-nights {seed.instance}) disco") testId="row-support"`
+- `expect text of within(role=article name="PSY Stage Test Show (party-nights {seed.instance}) dj-night") testId="row-headliner" = "PSY Stage Test Show (party-nights {seed.instance}) dj-night"`
+- `expect text of within(role=article name="PSY Stage Test Show (party-nights {seed.instance}) dj-night") testId="row-support" = "w/ PSY Stage Test Act {seed.instance}-party-nights-1 (DJ set)"`
+- `expect absent within(role=article name="PSY Stage Test Show (party-nights {seed.instance}) dj-night") role=link name~/PSY Stage Test Act {seed.instance}-party-nights-1/`
+- `expect text of within(role=article name="PSY Stage Test Show (party-nights {seed.instance}) concert") testId="row-headliner" = "PSY Stage Test Show (party-nights {seed.instance}) concert"`
+- `expect text of within(role=article has(text="PSY Stage Test Act {seed.instance}-party-nights-2")) testId="row-headliner" = "PSY Stage Test Artist {seed.instance}-party-nights-1"`
+- `expect text of within(role=article has(text="PSY Stage Test Act {seed.instance}-party-nights-2")) testId="row-support" = "w/ PSY Stage Test Act {seed.instance}-party-nights-2 (comedy), PSY Stage Test Artist {seed.instance}-party-nights-2"`
+- `expect visible within(role=article has(text="PSY Stage Test Act {seed.instance}-party-nights-2")) role=link name="PSY Stage Test Artist {seed.instance}-party-nights-2"`
+- `expect absent within(role=article has(text="PSY Stage Test Act {seed.instance}-party-nights-2")) role=link name~/PSY Stage Test Act {seed.instance}-party-nights-2/`
+- `scroll role=article name="PSY Stage Test Show (party-nights {seed.instance}) dj-night"`
+- `screenshot list-party-nights`
+- `scroll role=article has(text="PSY Stage Test Act {seed.instance}-party-nights-2")`
+- `screenshot list-mixed-bill`
+- `goto /venues/{seed.venue_slug}`
+- `expect visible within(role=table name="Upcoming shows") role=row has(text="PSY Stage Test Show (party-nights {seed.instance}) disco (dance party)")`
+- `expect visible within(role=table name="Upcoming shows") role=row has(text="PSY Stage Test Show (party-nights {seed.instance}) dj-night")`
+- `expect visible within(within(role=table name="Upcoming shows") role=row has(text="PSY Stage Test Show (party-nights {seed.instance}) dj-night")) text="PSY Stage Test Act {seed.instance}-party-nights-1"`
+- `expect visible within(within(role=table name="Upcoming shows") role=row has(text="PSY Stage Test Show (party-nights {seed.instance}) dj-night")) text="(DJ set)"`
+- `expect absent within(within(role=table name="Upcoming shows") role=row has(text="PSY Stage Test Show (party-nights {seed.instance}) dj-night")) role=link name~/PSY Stage Test Act {seed.instance}-party-nights-1/`
+- `expect visible within(role=table name="Upcoming shows") role=row has(text="PSY Stage Test Show (party-nights {seed.instance}) concert")`
+- `expect visible within(within(role=table name="Upcoming shows") role=row has(text="PSY Stage Test Act {seed.instance}-party-nights-2")) role=link name="PSY Stage Test Artist {seed.instance}-party-nights-1"`
+- `expect visible within(within(role=table name="Upcoming shows") role=row has(text="PSY Stage Test Act {seed.instance}-party-nights-2")) role=link name="PSY Stage Test Artist {seed.instance}-party-nights-2"`
+- `expect visible within(within(role=table name="Upcoming shows") role=row has(text="PSY Stage Test Act {seed.instance}-party-nights-2")) text="PSY Stage Test Act {seed.instance}-party-nights-2"`
+- `expect visible within(within(role=table name="Upcoming shows") role=row has(text="PSY Stage Test Act {seed.instance}-party-nights-2")) text="(comedy)"`
+- `expect absent within(within(role=table name="Upcoming shows") role=row has(text="PSY Stage Test Act {seed.instance}-party-nights-2")) role=link name~/PSY Stage Test Act {seed.instance}-party-nights-2/`
+- `scroll within(role=table name="Upcoming shows") role=row has(text="PSY Stage Test Show (party-nights {seed.instance}) disco (dance party)")`
+- `screenshot venue-party-nights`
+- `scroll within(role=table name="Upcoming shows") role=row has(text="PSY Stage Test Act {seed.instance}-party-nights-2")`
+- `screenshot venue-mixed-bill`
+- `goto /shows/{seed.disco_slug}`
+- `expect visible role=heading name="PSY Stage Test Show (party-nights {seed.instance}) disco (dance party)"`
+- `screenshot party-page`
+- `goto /shows/{seed.dj_night_slug}`
+- `expect visible role=heading name="PSY Stage Test Show (party-nights {seed.instance}) dj-night"`
+- `expect visible within(testId="show-header-details") text="PSY Stage Test Act {seed.instance}-party-nights-1"`
+- `expect visible within(testId="show-header-details") text="(DJ set)"`
+- `expect absent within(testId="show-header-details") role=link name~/PSY Stage Test Act {seed.instance}-party-nights-1/`
+- `screenshot dj-night-page`
+- `goto /shows/{seed.concert_slug}`
+- `expect visible role=heading name="PSY Stage Test Show (party-nights {seed.instance}) concert"`
+- `screenshot concert-page`
+- `goto /shows/{seed.mixed_slug}`
+- `expect visible role=heading name="PSY Stage Test Artist {seed.instance}-party-nights-1"`
+- `expect visible within(testId="show-header-details") role=link name="PSY Stage Test Artist {seed.instance}-party-nights-2"`
+- `expect visible within(testId="show-header-details") text="PSY Stage Test Act {seed.instance}-party-nights-2"`
+- `expect visible within(testId="show-header-details") text="(comedy)"`
+- `expect absent within(testId="show-header-details") role=link name~/PSY Stage Test Act {seed.instance}-party-nights-2/`
+- `screenshot mixed-page`
+- `expect visible within(testId="more-at-venue-rail") text="PSY Stage Test Show (party-nights {seed.instance}) concert"`
+- `expect absent within(testId="more-at-venue-rail") text="PSY Stage Test Show (party-nights {seed.instance}) disco"`
+- `expect absent within(testId="more-at-venue-rail") text="PSY Stage Test Show (party-nights {seed.instance}) dj-night"`
+- `scroll testId="more-at-venue-rail"`
+- `screenshot rail-without-party-nights`
+
+**Covers** `frontend/features/shows/billView.ts`, `frontend/features/shows/components/PlainNames.tsx`, `frontend/features/shows/components/DayGroupedShowRow.tsx`, `frontend/features/shows/components/Show{Bill,Header,DiscoveryRails}.tsx`, `frontend/features/shows/showRails.ts`, `frontend/features/venues/components/VenueShowsTable.tsx`, `backend/internal/api/handlers/catalog/{show,venue}.go`, `backend/internal/services/contracts/catalog.go`
+
+Notes: The scenario's four nights fall on the three days after the seeding day, so seed on the day of the run. A row in the shows list is found by its label, which is the show's title, and its printed lead is then compared, so a row that prints TBA fails. The more-at rail lists the room in date order and draws three rows; both party nights are dated before the concert, so while the concert is drawn, a party night the rail did not filter would be drawn too. If the concert itself is missing there, count the venue's other test shows of today and the next two days: three of them fill the rail; or the rail was kept from before the seeding, since the server keeps a room's list for 15 minutes, so run again after that. For the same reason, trust the rail after a deploy only once those minutes are over. The rail checks prove the server's read; the browser's own read is held by ShowDiscoveryRails.test.tsx. The scene page would prove nothing: the test venue is unverified, so no show there is on it.
 
 ### A show's page: the header (time and venue line, action rows, history, players)
 

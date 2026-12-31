@@ -14,8 +14,8 @@ type tableCount struct {
 	total, scope int64
 }
 
-// countTables counts every table the tool writes, in one statement, so a
-// reader can see a seed add exactly its scope's rows and a clean take exactly
+// countTables counts every table the tool writes or deletes from, in one
+// statement, so a reader can see a seed add exactly its scope's rows and a clean take exactly
 // them away. The totals also move with anything else writing stage at the
 // same moment, which the scope column does not.
 func countTables(tx *gorm.DB, scope rowSet, testUsers []int64) ([]tableCount, error) {
@@ -30,7 +30,10 @@ func countTables(tx *gorm.DB, scope rowSet, testUsers []int64) ([]tableCount, er
 		{"shows", "id = ANY(?)", []any{s}},
 		{"show_venues", "show_id = ANY(?)", []any{s}},
 		{"show_artists", "show_id = ANY(?)", []any{s}},
+		{"show_text_acts", "show_id = ANY(?)", []any{s}},
 		{"show_dedup_keys", "show_id = ANY(?)", []any{s}},
+		{"artist_relationships", "source_artist_id = ANY(?) OR target_artist_id = ANY(?)", []any{a, a}},
+		{"artist_communities", "label_artist_id = ANY(?)", []any{a}},
 		{"venue_show_alert_batch", "venue_id = ANY(?)", []any{v}},
 		{"user_bookmarks", `user_id = ANY(?) AND ((entity_type = 'venue' AND entity_id = ANY(?))
 			OR (entity_type = 'artist' AND entity_id = ANY(?)) OR (entity_type = 'show' AND entity_id = ANY(?)))`,

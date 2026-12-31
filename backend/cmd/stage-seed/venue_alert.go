@@ -112,17 +112,17 @@ func (v *venueAlert) apply(s *seeder) error {
 			eventDate: venueLocalDay(day, firstUpcoming+upcomingEvery*i, s.loc),
 			untitled:  true,
 			venue:     main,
-			artist:    artists[i%len(artists)],
+			artists:   []int64{artists[i%len(artists)]},
 		})
 	}
 	if v.cancelled {
-		specs = append(specs, showSpec{key: "cancelled", eventDate: venueLocalDay(day, cancelledOffset, s.loc), cancelled: true, venue: main, artist: artists[0]})
+		specs = append(specs, showSpec{key: "cancelled", eventDate: venueLocalDay(day, cancelledOffset, s.loc), cancelled: true, venue: main, artists: artists[:1]})
 	}
 	if v.moved {
-		specs = append(specs, showSpec{key: movedKey, eventDate: venueLocalDay(day, movedOffset, s.loc), venue: annex, artist: artists[0]})
+		specs = append(specs, showSpec{key: movedKey, eventDate: venueLocalDay(day, movedOffset, s.loc), venue: annex, artists: artists[:1]})
 	}
 	if v.past {
-		specs = append(specs, showSpec{key: "past", eventDate: venueLocalDay(day, pastOffset, s.loc), venue: main, artist: artists[0]})
+		specs = append(specs, showSpec{key: "past", eventDate: venueLocalDay(day, pastOffset, s.loc), venue: main, artists: artists[:1]})
 	}
 	members, err := s.ensureShows(venueAlertScenario, specs)
 	if err != nil {

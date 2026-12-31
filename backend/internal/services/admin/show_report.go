@@ -14,6 +14,10 @@ import (
 	"psychic-homily-backend/internal/services/shared"
 )
 
+// errReportedShowNotFound answers for a missing show and for one the reporter
+// may not see, so the two cannot be told apart.
+var errReportedShowNotFound = errors.New("show not found")
+
 // ShowReportService handles show report business logic
 type ShowReportService struct {
 	db *gorm.DB
@@ -29,7 +33,8 @@ func NewShowReportService(database *gorm.DB) *ShowReportService {
 	}
 }
 
-// CreateReport creates a new show report
+// CreateReport creates a new show report. Whoever may see a show may report it;
+// for anyone else it does not exist, also when they reported it before.
 func (s *ShowReportService) CreateReport(userID, showID uint, reportType string, details *string) (*contracts.ShowReportResponse, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -42,13 +47,22 @@ func (s *ShowReportService) CreateReport(userID, showID uint, reportType string,
 		return nil, fmt.Errorf("invalid report type: %s", reportType)
 	}
 
-	// Verify show exists
+	viewer, err := shared.ShowViewerByUserID(s.db, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	// The response carries this row, so the rule decides on this row and not on
+	// a second read of it.
 	var show catalogm.Show
 	if err := s.db.First(&show, showID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("show not found")
+			return nil, errReportedShowNotFound
 		}
 		return nil, fmt.Errorf("failed to verify show: %w", err)
+	}
+	if !shared.LoadedShowVisibleTo(show.Status, show.SubmittedBy, viewer) {
+		return nil, errReportedShowNotFound
 	}
 
 	// Check for existing report from this user for this show
@@ -81,7 +95,8 @@ func (s *ShowReportService) CreateReport(userID, showID uint, reportType string,
 	return s.buildReportResponse(&report, &show), nil
 }
 
-// GetUserReportForShow returns the user's existing report for a show, if any
+// GetUserReportForShow returns the user's existing report for a show, if any.
+// While they may not see the show it answers as for a missing show, with none.
 func (s *ShowReportService) GetUserReportForShow(userID, showID uint) (*contracts.ShowReportResponse, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -98,11 +113,23 @@ func (s *ShowReportService) GetUserReportForShow(userID, showID uint) (*contract
 		return nil, fmt.Errorf("failed to get report: %w", err)
 	}
 
-	// The reporter reads this, not an admin, so the id of a reviewer whose
-	// account is closed is withheld.
+	viewer, err := shared.ShowViewerByUserID(s.db, userID)
+	if err != nil {
+		return nil, err
+	}
+	visible, err := shared.ShowExistsAndVisible(s.db, showID, viewer)
+	if err != nil {
+		return nil, err
+	}
+	if !visible {
+		return nil, nil
+	}
+
+	// The reporter reads this, not an admin, so the notes and the reviewer's id
+	// are left out.
 	resp := s.buildReportResponse(&report, nil)
-	reviewerID := shared.UserIDOrZero(report.ReviewedBy)
-	resp.ReviewedBy = shared.BatchPublicUserIDs(s.db, []uint{reviewerID})[reviewerID]
+	resp.AdminNotes = nil
+	resp.ReviewedBy = nil
 	return resp, nil
 }
 

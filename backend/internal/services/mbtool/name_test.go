@@ -14,3 +14,11 @@ func TestNameKey(t *testing.T) {
 		assert.NotEqual(t, NameKey(pair[0]), NameKey(pair[1]))
 	}
 }
+
+func TestLooseKey(t *testing.T) {
+	assert.Equal(t, LooseKey("P.O.S"), LooseKey("POS"))
+	assert.Equal(t, LooseKey("Mini Skirt"), LooseKey("miniskirt"))
+	assert.Equal(t, LooseKey("Sigur R\u00f3s"), LooseKey("Sigur Ros"))
+	assert.NotEqual(t, LooseKey("Trh\u00e4"), LooseKey("Trh\u00e4 \u6771\u4eac"), "letters outside Latin count")
+	assert.NotEqual(t, LooseKey("!!!"), LooseKey("???"))
+}

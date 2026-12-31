@@ -216,11 +216,13 @@ export default function StationDetail({ stationSlug }: StationDetailProps) {
             {/* id="recent-playlists": the deep-link target, single-sourced as
                 STATION_PLAYLISTS_ANCHOR. scroll-mt for the sticky header. */}
             <div id={STATION_PLAYLISTS_ANCHOR} className="scroll-mt-20">
-              <StationPlaylistsFeed station={station} />
+              {/* Keyed by slug so a sibling station, reached through
+                  NetworkTabBar, starts at the short list again and never shows
+                  the rows of the station before it. */}
+              <StationPlaylistsFeed key={station.slug} station={station} />
             </div>
-            {/* Keyed by slug so a sibling station, reached through NetworkTabBar,
-                starts at the short list again. The prefix keeps the key apart
-                from StationGraph's below. */}
+            {/* Keyed for the same reason. The prefix keeps the key apart from
+                StationGraph's below. */}
             <StationShowsDirectory
               key={`shows-${station.slug}`}
               stationId={station.id}

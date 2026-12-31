@@ -14,6 +14,9 @@ interface FormFieldProps {
   onEnterPress?: () => void
   onChange?: (value: string) => void
   disabled?: boolean
+  /** Help printed under the field and announced with it. */
+  description?: string
+  maxLength?: number
 }
 
 /**
@@ -48,7 +51,11 @@ export function FormField({
   onEnterPress,
   onChange,
   disabled,
+  description,
+  maxLength,
 }: Readonly<FormFieldProps>) {
+  const descriptionId = description ? `${field.name}-description` : undefined
+
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
   ) => {
@@ -88,6 +95,8 @@ export function FormField({
           placeholder={placeholder}
           aria-invalid={field.state.meta.errors.length > 0}
           disabled={disabled}
+          aria-describedby={descriptionId}
+          maxLength={maxLength}
         />
       ) : type === 'date' ? (
         <DateInput
@@ -100,6 +109,8 @@ export function FormField({
           placeholder={placeholder}
           aria-invalid={field.state.meta.errors.length > 0}
           disabled={disabled}
+          aria-describedby={descriptionId}
+          maxLength={maxLength}
         />
       ) : (
         <Input
@@ -113,7 +124,14 @@ export function FormField({
           placeholder={placeholder}
           aria-invalid={field.state.meta.errors.length > 0}
           disabled={disabled}
+          aria-describedby={descriptionId}
+          maxLength={maxLength}
         />
+      )}
+      {description && (
+        <p id={descriptionId} className="text-xs text-muted-foreground">
+          {description}
+        </p>
       )}
       <FieldInfo field={field} />
     </div>

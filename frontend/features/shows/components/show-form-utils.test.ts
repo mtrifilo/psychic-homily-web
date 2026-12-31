@@ -9,6 +9,11 @@ import {
   mergeExtraction,
   extractedVenueToSelected,
   toArtistPayloads,
+  toTextActPayloads,
+  nightCreateFields,
+  nightUpdateFields,
+  billHasArtist,
+  isNameOnly,
   toSetType,
   resolveFormSetType,
   resolveFormEventDate,
@@ -467,6 +472,18 @@ describe('removeArtistAtIndex', () => {
     const result = removeArtistAtIndex([headliner, opener], 1)!
     expect(result[0].set_type).toBe('headliner')
     expect(result[0].name).toBe('Head')
+  })
+
+  it('passes over a name-only row when promoting', () => {
+    const dj: FormArtist = { _clientId: 'cid-4', name: 'DJ', set_type: 'performer', name_only: true }
+    const result = removeArtistAtIndex([headliner, dj, opener], 0)!
+    expect(result.map(a => a.set_type)).toEqual(['performer', 'headliner'])
+    expect(removeArtistAtIndex([headliner, dj], 0)![0].set_type).toBe('performer')
+  })
+
+  it('promotes nobody when a name-only row leaves with a hidden headliner role', () => {
+    const host: FormArtist = { _clientId: 'cid-5', name: 'Host', set_type: 'headliner', name_only: true }
+    expect(removeArtistAtIndex([host, opener], 0)![0].set_type).toBe('opener')
   })
 
   it('does not mutate the original array', () => {
@@ -971,5 +988,186 @@ describe('resolveFormEventDate', () => {
     expect(resolveFormEventDate(at('2027-02-31', '20:00'), null)).toBeNull()
     expect(resolveFormEventDate(at('2027-13-01', '20:00'), null)).toBeNull()
     expect(resolveFormEventDate(at('2028-02-29', '20:00'), null)).not.toBeNull()
+  })
+})
+
+// --- Name-only acts and party nights ---
+
+describe('name-only acts and party nights', () => {
+  const band = (name: string, id?: number) =>
+    makeFormArtist({ name, set_type: 'performer', matched_id: id })
+  const plain = (name: string, extra: Partial<FormArtist> = {}) =>
+    makeFormArtist({ name, set_type: 'performer', name_only: true, ...extra })
+  const blank = () => makeFormArtist({ name: ' ', set_type: 'headliner' })
+  const values = (extra: Partial<typeof defaultFormValues>) => ({
+    ...defaultFormValues,
+    ...extra,
+  })
+  /** The payload as it goes on the wire, where undefined keys are gone. */
+  const wire = (payload: unknown) => JSON.parse(JSON.stringify(payload))
+
+  const [artistOne, artistTwo] = makeShowResponse().artists
+  const party = makeShowResponse({
+    title: 'Emo Night',
+    artists: [],
+    text_acts: [
+      { name: 'DJ Bemo Rouge', kind: 'DJ set', position: 0, stated_position: null },
+    ],
+    night_kind: 'dance party',
+    is_party_night: true,
+  })
+  const mixed = makeShowResponse({
+    artists: [artistOne, artistTwo],
+    text_acts: [
+      { name: 'Host', kind: null, position: 1, stated_position: 1 },
+      { name: 'Closer', kind: 'DJ set', position: 3, stated_position: null },
+    ],
+    night_kind: null,
+    is_party_night: false,
+  })
+
+  it('treats a matched row as an artist whatever the box says', () => {
+    expect(isNameOnly({ name_only: true, matched_id: 7 })).toBe(false)
+    expect(billHasArtist([{ name: 'A', name_only: true, matched_id: 7 }])).toBe(true)
+    expect(billHasArtist([{ name: 'A', name_only: true }, blank()])).toBe(false)
+  })
+
+  it('splits the rows into artists and text acts, without the blank ones', () => {
+    const rows = [band('Band A', 7), plain(' DJ ', { kind: ' DJ set ' })]
+    expect(toArtistPayloads(rows).map(a => a.name)).toEqual(['Band A'])
+    expect(wire(toTextActPayloads(rows))).toEqual([{ name: 'DJ', kind: 'DJ set' }])
+    expect(toArtistPayloads([blank()])).toEqual([])
+    expect(toTextActPayloads([blank()])).toEqual([])
+  })
+
+  it('states the place of a new name only when an artist follows it', () => {
+    const rows = [plain('Host'), band('Band A'), plain('DJ'), band('Band B'), plain('Closer')]
+    expect(wire(toTextActPayloads(rows))).toEqual([
+      { name: 'Host', position: 0 },
+      { name: 'DJ', position: 2 },
+      { name: 'Closer' },
+    ])
+  })
+
+  it('does not count an act that goes last in the place of a name under it', () => {
+    const show = makeShowResponse({
+      artists: [artistOne],
+      text_acts: [{ name: 'Closer', kind: null, position: 1, stated_position: null }],
+    })
+    const rows = [...showToFormValues(show).artists, plain('Host'), band('Band B')]
+    expect(wire(toTextActPayloads(rows))).toEqual([
+      { name: 'Closer' },
+      { name: 'Host', position: 1 },
+    ])
+  })
+
+  it('keeps the shown place of an act whose response does not say who placed it', () => {
+    const old = makeShowResponse({
+      artists: [artistOne],
+      text_acts: [{ name: 'Host', kind: null, position: 0 }],
+    })
+    expect(wire(toTextActPayloads(showToFormValues(old).artists))).toEqual([
+      { name: 'Host', position: 0 },
+    ])
+  })
+
+  it('leaves the bill out of an edit that opened and stayed without one', () => {
+    const show = makeShowResponse({ artists: [], text_acts: [] })
+    expect(wire(nightUpdateFields(showToFormValues(show)))).toEqual({})
+  })
+
+  it('opens a stored bill in running order, and an empty one on a blank row', () => {
+    const rows = showToFormValues(mixed).artists
+    expect(rows.map(r => r.name)).toEqual(['Artist One', 'Host', 'Artist Two', 'Closer'])
+    expect(rows.map(r => isNameOnly(r))).toEqual([false, true, false, true])
+    const empty = showToFormValues(makeShowResponse({ artists: [], text_acts: [] })).artists
+    expect(empty.map(r => r.name)).toEqual([''])
+  })
+
+  it('leaves an unchanged bill out of an edit', () => {
+    expect(wire(nightUpdateFields(showToFormValues(mixed)))).toEqual({})
+    expect(wire(nightUpdateFields(showToFormValues(party)))).toEqual({})
+  })
+
+  it('sends the stored places back beside a changed name', () => {
+    const form = showToFormValues(mixed)
+    form.artists[3] = { ...form.artists[3], name: 'Last DJ' }
+    expect(wire(nightUpdateFields(form))).toEqual({
+      text_acts: [{ name: 'Host', position: 1 }, { name: 'Last DJ', kind: 'DJ set' }],
+    })
+  })
+
+  it('sends the text acts, unchanged or none, when they or the last artist go', () => {
+    const form = showToFormValues(mixed)
+    const alone = { ...form, artists: form.artists.filter(row => isNameOnly(row)) }
+    expect(nightUpdateFields(alone).text_acts?.map(act => act.name)).toEqual(['Host', 'Closer'])
+    expect(
+      wire(nightUpdateFields({ ...form, artists: form.artists.filter(row => !isNameOnly(row)) }))
+    ).toEqual({ text_acts: [] })
+    expect(
+      wire(nightUpdateFields({ ...showToFormValues(party), artists: [blank()] }))
+    ).toEqual({ text_acts: [] })
+  })
+
+  it('keeps a place past the end of the bill while the row has not moved', () => {
+    const waiting = makeShowResponse({
+      artists: [],
+      text_acts: [{ name: 'DJ', kind: null, position: 0, stated_position: 5 }],
+    })
+    const form = showToFormValues(waiting)
+    form.artists.push(band('Band A'))
+    expect(wire(toTextActPayloads(form.artists))).toEqual([{ name: 'DJ', position: 5 }])
+  })
+
+  it('does not pin an unplaced act when an artist is added under it', () => {
+    const form = showToFormValues(party)
+    form.artists.push(band('Band A'))
+    expect(wire(toTextActPayloads(form.artists))).toEqual([
+      { name: 'DJ Bemo Rouge', kind: 'DJ set' },
+    ])
+    expect(wire(nightUpdateFields(form))).toEqual({ is_party_night: false })
+  })
+
+  it('moves a placed act up when an artist above it leaves', () => {
+    const show = makeShowResponse({
+      artists: [artistOne, artistTwo],
+      text_acts: [{ name: 'Host', kind: null, position: 1, stated_position: 1 }],
+    })
+    expect(
+      wire(toTextActPayloads(showToFormValues(show).artists.slice(1)))
+    ).toEqual([{ name: 'Host', position: 0 }])
+  })
+
+  it('says nothing extra about a show with only artists', () => {
+    const show = makeShowResponse({ text_acts: [], night_kind: null, is_party_night: false })
+    expect(wire(nightUpdateFields(showToFormValues(show)))).toEqual({})
+    // A payload from an API build that omits the fields.
+    const old = makeShowResponse()
+    expect(wire(nightUpdateFields(showToFormValues(old)))).toEqual({})
+    expect(wire(nightCreateFields(values({ artists: [band('Band A')] })))).toEqual({})
+  })
+
+  it('marks a party night only while no artist is on the bill', () => {
+    const create = (artists: FormArtist[]) =>
+      wire(nightCreateFields(values({ artists, is_party_night: true })))
+    expect(create([blank()])).toEqual({ is_party_night: true })
+    expect(create([plain('DJ')])).toEqual({
+      text_acts: [{ name: 'DJ' }],
+      is_party_night: true,
+    })
+    expect(create([band('Band A')])).toEqual({})
+  })
+
+  it('takes a leftover mark off a show that has an artist', () => {
+    const marked = makeShowResponse({ is_party_night: true })
+    const form = showToFormValues(marked)
+    expect(form.is_party_night).toBe(false)
+    expect(wire(nightUpdateFields(form))).toEqual({ is_party_night: false })
+  })
+
+  it('sends an empty text_acts beside an emptied bill, and clears the kind', () => {
+    const show = makeShowResponse({ night_kind: 'karaoke' })
+    const form = { ...showToFormValues(show), artists: [blank()], night_kind: ' ' }
+    expect(wire(nightUpdateFields(form))).toEqual({ text_acts: [], night_kind: '' })
   })
 })

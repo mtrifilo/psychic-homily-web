@@ -30,6 +30,8 @@ const testDay = "2026-12-12"
 
 func strPtr(s string) *string { return &s }
 
+func intPtr(n int) *int { return &n }
+
 // ─── Without a database ──────────────────────────────────────────────────────
 
 func TestParseJob(t *testing.T) {
@@ -151,10 +153,15 @@ func createUser(t *testing.T, db *gorm.DB, email string, admin bool) *authm.User
 // seed runs one confirmed (or dry) job and returns its output.
 func seed(t *testing.T, db *gorm.DB, args ...string) (string, error) {
 	t.Helper()
+	return seedAt(t, db, testNow, args...)
+}
+
+func seedAt(t *testing.T, db *gorm.DB, now time.Time, args ...string) (string, error) {
+	t.Helper()
 	j, err := parseJob(args, &bytes.Buffer{})
 	require.NoError(t, err)
 	var out bytes.Buffer
-	err = execute(db, &out, j, testNow)
+	err = execute(db, &out, j, now)
 	return out.String(), err
 }
 
@@ -176,6 +183,7 @@ func snapshot(t *testing.T, db *gorm.DB) string {
 		`SELECT json_agg(s ORDER BY s.id)::text FROM shows s WHERE source_venue = 'psy-stage-seed'`,
 		`SELECT json_agg(x ORDER BY x.show_id, x.venue_id)::text FROM show_venues x`,
 		`SELECT json_agg(x ORDER BY x.show_id, x.artist_id)::text FROM show_artists x`,
+		`SELECT json_agg(x ORDER BY x.id)::text FROM show_text_acts x`,
 		`SELECT json_agg(x ORDER BY x.show_id, x.artist_id)::text FROM show_dedup_keys x`,
 		`SELECT json_agg(x ORDER BY x.venue_id, x.alert_day, x.show_id)::text FROM venue_show_alert_batch x`,
 		`SELECT json_agg(x ORDER BY x.id)::text FROM notification_log x`,
@@ -382,6 +390,7 @@ func TestClean_RestoresEveryTableCount(t *testing.T) {
 
 	mustSeed(t, f.db, "venue-alert", "--instance", "b", "--cancelled", "--moved", "--past", "--confirm")
 	mustSeed(t, f.db, "saved-shows", "--instance", "b", "--confirm")
+	mustSeed(t, f.db, "party-nights", "--instance", "b", "--confirm")
 	assert.NotEqual(t, start, tableCounts(t, f.db))
 
 	dry := mustSeed(t, f.db, "clean", "--instance", "b")
@@ -622,6 +631,7 @@ func TestDryRun_PlansWhatTheConfirmedRunWrites(t *testing.T) {
 		{"venue-alert", "--cancelled", "--moved", "--past"},
 		{"venue-alert", "--day", "2026-12-08", "--shows", "5"},
 		{"saved-shows"},
+		{"party-nights"},
 	} {
 		dry := mustSeed(t, f.db, args...)
 		real := mustSeed(t, f.db, append(args, "--confirm")...)

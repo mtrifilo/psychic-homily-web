@@ -2136,18 +2136,6 @@ func (suite *ShowServiceIntegrationTestSuite) TestUnpublishShow_AsAdmin() {
 	suite.Equal("private", resp.Status)
 }
 
-func (suite *ShowServiceIntegrationTestSuite) TestUnpublishShow_Unauthorized() {
-	created := suite.createTestShow()
-	differentUser := suite.createTestUser()
-
-	_, err := suite.showService.UnpublishShow(created.ID, differentUser.ID, false)
-
-	suite.Require().Error(err)
-	var showErr *apperrors.ShowError
-	suite.ErrorAs(err, &showErr)
-	suite.Equal(apperrors.CodeShowUnpublishUnauthorized, showErr.Code)
-}
-
 func (suite *ShowServiceIntegrationTestSuite) TestMakePrivateShow_Success() {
 	created := suite.createTestShow()
 	suite.db.Model(&catalogm.Show{}).Where("id = ?", created.ID).Update("status", catalogm.ShowStatusPending)
@@ -2195,28 +2183,56 @@ func (suite *ShowServiceIntegrationTestSuite) TestPublishShow_Success() {
 	suite.Equal("approved", resp.Status)
 }
 
-func (suite *ShowServiceIntegrationTestSuite) TestPublishShow_Unauthorized() {
-	user := suite.createTestUser()
-	req := &contracts.CreateShowRequest{
-		Title:             "Unauth Publish",
-		EventDate:         time.Date(2026, 9, 2, 20, 0, 0, 0, time.UTC),
-		City:              "Phoenix",
-		State:             "AZ",
-		Venues:            []contracts.CreateShowVenue{{Name: "Unauth Pub Venue", City: "Phoenix", State: "AZ"}},
-		Artists:           []contracts.CreateShowArtist{{Name: "Unauth Pub Artist", IsHeadliner: boolPtr(true)}},
-		SubmittedByUserID: &user.ID,
-		IsPrivate:         true,
+// Whether a user may see the show comes before whether they may change it, and
+// both come before the status the change starts from.
+func (suite *ShowServiceIntegrationTestSuite) TestStatusChange_RefusesAStranger() {
+	stranger := suite.createTestUser()
+	changes := map[string]struct {
+		call         func(showID, userID uint, isAdmin bool) (*contracts.ShowResponse, error)
+		unauthorized string
+	}{
+		"unpublish":    {suite.showService.UnpublishShow, apperrors.CodeShowUnpublishUnauthorized},
+		"make private": {suite.showService.MakePrivateShow, apperrors.CodeShowMakePrivateUnauthorized},
+		"publish":      {suite.showService.PublishShow, apperrors.CodeShowPublishUnauthorized},
 	}
-	created, err := suite.showService.CreateShow(req)
-	suite.Require().NoError(err)
+	show := suite.createTestShow()
+	var submitted catalogm.Show
+	suite.Require().NoError(suite.db.First(&submitted, show.ID).Error)
+	suite.Require().NotNil(submitted.SubmittedBy)
 
-	differentUser := suite.createTestUser()
-	_, err = suite.showService.PublishShow(created.ID, differentUser.ID, false)
+	type start struct {
+		status      catalogm.ShowStatus
+		submittedBy *uint
+	}
+	var starts []start
+	for _, status := range []catalogm.ShowStatus{
+		catalogm.ShowStatusApproved, catalogm.ShowStatusPending, catalogm.ShowStatusPrivate, catalogm.ShowStatusRejected,
+	} {
+		starts = append(starts, start{status, submitted.SubmittedBy}, start{status, nil})
+	}
 
-	suite.Require().Error(err)
-	var showErr *apperrors.ShowError
-	suite.ErrorAs(err, &showErr)
-	suite.Equal(apperrors.CodeShowPublishUnauthorized, showErr.Code)
+	for name, change := range changes {
+		for _, from := range starts {
+			status := from.status
+			msg := fmt.Sprintf("%s, %s, has a submitter: %t", name, status, from.submittedBy != nil)
+			suite.Require().NoError(suite.db.Model(&catalogm.Show{}).Where("id = ?", show.ID).
+				Updates(map[string]any{"status": status, "submitted_by": from.submittedBy}).Error)
+
+			_, err := change.call(show.ID, stranger.ID, false)
+
+			want := apperrors.CodeShowNotFound
+			if status == catalogm.ShowStatusApproved {
+				want = change.unauthorized
+			}
+			var showErr *apperrors.ShowError
+			suite.Require().ErrorAs(err, &showErr, msg)
+			suite.Equal(want, showErr.Code, msg)
+
+			var stored catalogm.Show
+			suite.Require().NoError(suite.db.First(&stored, show.ID).Error)
+			suite.Equal(status, stored.Status, msg)
+		}
+	}
 }
 
 // =============================================================================

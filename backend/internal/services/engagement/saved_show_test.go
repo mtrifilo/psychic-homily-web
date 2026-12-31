@@ -862,7 +862,7 @@ func (suite *SavedShowServiceIntegrationTestSuite) TestGetUserSavedShows_PartyNi
 	suite.Require().Len(saved, 1)
 	suite.NotNil(saved[0].Artists, "an empty bill serializes as [], not null")
 	suite.Empty(saved[0].Artists)
-	suite.Equal([]contracts.ShowTextActResponse{{Name: "DJ Example", Kind: &kind}}, saved[0].TextActs)
+	suite.Equal([]contracts.ShowTextActResponse{{Name: "DJ Example", Kind: &kind, StatedPosition: new(int)}}, saved[0].TextActs)
 	suite.Require().NotNil(saved[0].NightKind)
 	suite.Equal("dance party", *saved[0].NightKind)
 	suite.True(saved[0].IsPartyNight)

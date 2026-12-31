@@ -186,6 +186,15 @@ describe('showSnippet', () => {
     )
   })
 
+  it('does not call a party night "live"', () => {
+    const party = { ...NIROSTA_AT_HIDEOUT, headliner: 'Gimme Gimme Disco', isPartyNight: true }
+    const { title, description } = showSnippet(party)
+    expect(title).toBe('Gimme Gimme Disco at Hideout, Chicago')
+    expect(description).toBe(
+      'Gimme Gimme Disco at Hideout in Chicago, IL on Saturday, September 19, 2026.'
+    )
+  })
+
   it('drops the date and then the city when the title is over budget (row 1b)', () => {
     const { title, description } = showSnippet(AFTERBIRTH_AT_YUCCA)
     // With the date: 70. Without the date: 61. Without the city too: 54.
