@@ -14,6 +14,7 @@ import {
   nightUpdateFields,
   billHasArtist,
   isNameOnly,
+  repeatedNameOnlyRows,
   toSetType,
   resolveFormSetType,
   resolveFormEventDate,
@@ -1024,6 +1025,19 @@ describe('name-only acts and party nights', () => {
     ],
     night_kind: null,
     is_party_night: false,
+  })
+
+  it('finds a repeated name-only name by the rule of the API', () => {
+    const repeated = (...rows: FormArtist[]) => repeatedNameOnlyRows(rows)
+    expect(repeated(plain('Host'), plain(' HOST '), plain('host'))).toEqual([1, 2])
+    expect(repeated(plain('Ödlan'), band('X'), plain('ödlan'))).toEqual([2])
+    expect(repeated(plain('Host'), plain('Host  DJ'), plain('Hóst'))).toEqual([])
+    // The API lowers a final sigma like any other one.
+    expect(repeated(plain('ΝΙΚΟΣ'), plain('Νίκος'), plain('Νικος'))).toEqual([])
+    // An artist of the same name, two artists, and blank rows are not its case.
+    expect(repeated(plain('Host'), band('Host'), band('Host'))).toEqual([])
+    expect(repeated(plain('Host'), plain('Host', { matched_id: 7 }))).toEqual([])
+    expect(repeated(plain(' '), plain(''), blank())).toEqual([])
   })
 
   it('treats a matched row as an artist whatever the box says', () => {

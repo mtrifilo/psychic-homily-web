@@ -39,6 +39,7 @@ interface OrphanedArtistsDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   artists: OrphanedArtist[]
+  /** Called once the dialog closes, however it was answered or dismissed. */
   onComplete?: () => void
 }
 
@@ -58,12 +59,19 @@ export function OrphanedArtistsDialog({
     () => new Set()
   )
 
-  // Closing discards the failure. The parent keeps this component mounted in
-  // edit mode, so an "ask an admin" message left in state would be waiting on
-  // screen the next time the dialog opens for a different set of orphans.
+  // Closing discards the failure. A parent can keep this component mounted, so
+  // an "ask an admin" message left in state would be waiting on screen the next
+  // time the dialog opens for a different set of orphans.
+  const close = () => {
+    setError(null)
+    onOpenChange(false)
+    onComplete?.()
+  }
+
+  // Dismissing leaves the artists as they are, like Keep All, and like that
+  // button it has to wait for a delete in flight, which may still be refused.
   const handleOpenChange = (nextOpen: boolean) => {
-    if (!nextOpen) setError(null)
-    onOpenChange(nextOpen)
+    if (!nextOpen && !isDeleting) close()
   }
 
   const handleDelete = async () => {
@@ -97,19 +105,13 @@ export function OrphanedArtistsDialog({
       }
 
       if (!firstFailure) {
-        handleOpenChange(false)
-        onComplete?.()
+        close()
         return
       }
       setError(deleteFailureMessage(firstFailure.reason))
     } finally {
       setIsDeleting(false)
     }
-  }
-
-  const handleKeep = () => {
-    handleOpenChange(false)
-    onComplete?.()
   }
 
   return (
@@ -148,7 +150,7 @@ export function OrphanedArtistsDialog({
         <DialogFooter className="gap-2 sm:gap-0">
           <Button
             variant="outline"
-            onClick={handleKeep}
+            onClick={close}
             disabled={isDeleting}
           >
             Keep All

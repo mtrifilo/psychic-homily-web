@@ -159,6 +159,28 @@ export function billHasArtist(rows: readonly BillRow[]): boolean {
   return rows.some(isArtistRow)
 }
 
+/**
+ * A name as the API compares name-only acts (NormalizeShowTextActs in the
+ * backend): trimmed, and lowered one character at a time. Lowering the whole
+ * string picks a letter by its place in the word, as for a final sigma, and
+ * would refuse two names the API tells apart.
+ */
+function nameOnlyKey(name: string): string {
+  return Array.from(name.trim(), char => char.toLowerCase()).join('')
+}
+
+/** The indexes of the name-only rows whose name an earlier one already has. */
+export function repeatedNameOnlyRows(rows: readonly BillRow[]): number[] {
+  const seen = new Set<string>()
+  return rows.flatMap((row, index) => {
+    if (isBlankRow(row) || !isNameOnly(row)) return []
+    const key = nameOnlyKey(row.name)
+    if (seen.has(key)) return [index]
+    seen.add(key)
+    return []
+  })
+}
+
 /** Artist entry as sent to the show create/update endpoints. */
 export interface ArtistPayload {
   id?: number

@@ -71,6 +71,7 @@ import {
   billHasArtist,
   isBlankRow,
   isNameOnly,
+  repeatedNameOnlyRows,
   nightCreateFields,
   nightUpdateFields,
   extractedVenueToSelected,
@@ -262,6 +263,13 @@ function makeShowFormSchema(
             path: ['artists', index, 'name'],
             message: 'Artist name is required',
           })
+        })
+      }
+      for (const index of repeatedNameOnlyRows(artists)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['artists', index, 'name'],
+          message: 'This name is on the bill twice.',
         })
       }
       if (!billHasArtist(artists) && title.trim() === '') {
@@ -730,6 +738,13 @@ export function ShowForm({
             : 'Your show has been added.'}
         </p>
         <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+        {/* While this is open nothing else finishes the form. */}
+        <OrphanedArtistsDialog
+          open={showOrphanDialog}
+          onOpenChange={setShowOrphanDialog}
+          artists={orphanedArtists}
+          onComplete={onSuccess}
+        />
       </div>
     )
   }
@@ -1215,17 +1230,6 @@ export function ShowForm({
           )}
         </form.Subscribe>
       </div>
-
-      {isEditMode && (
-        <OrphanedArtistsDialog
-          open={showOrphanDialog}
-          onOpenChange={setShowOrphanDialog}
-          artists={orphanedArtists}
-          onComplete={() => {
-            onSuccess?.()
-          }}
-        />
-      )}
     </form>
   )
 }

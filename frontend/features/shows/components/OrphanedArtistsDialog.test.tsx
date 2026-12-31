@@ -311,6 +311,36 @@ describe('OrphanedArtistsDialog', () => {
       )
     })
 
+    it('stays open while a delete is in flight, and completes once', async () => {
+      const user = userEvent.setup()
+      const onOpenChange = vi.fn()
+      const onComplete = vi.fn()
+      let resolveRequest: () => void = () => {}
+      mockApiRequest.mockImplementation(
+        () =>
+          new Promise<void>(resolve => {
+            resolveRequest = resolve
+          })
+      )
+      renderWithProviders(
+        <OrphanedArtistsDialog
+          open
+          onOpenChange={onOpenChange}
+          artists={[makeArtist()]}
+          onComplete={onComplete}
+        />
+      )
+
+      await user.click(screen.getByRole('button', { name: /Delete Artist/i }))
+      await user.keyboard('{Escape}')
+      expect(onOpenChange).not.toHaveBeenCalled()
+      expect(onComplete).not.toHaveBeenCalled()
+
+      resolveRequest()
+      await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1))
+      expect(onOpenChange).toHaveBeenCalledTimes(1)
+    })
+
     it('disables both buttons while a delete is in flight', async () => {
       const user = userEvent.setup()
       // Hold the request open so the pending UI is observable.
