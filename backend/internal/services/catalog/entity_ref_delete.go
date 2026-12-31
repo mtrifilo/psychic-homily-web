@@ -603,19 +603,14 @@ func releaseTagUsageCounts(tx *gorm.DB, entity polymorphicEntityType, entityID u
 				"usage_count would decrement a counter for rows that are staying", d)
 	}
 
-	return releaseTagUsage(tx, string(entity), []uint{entityID})
+	return AddTagUsage(tx, string(entity), []uint{entityID}, -1)
 }
 
-// releaseTagUsage is the counter half of dropping every tag application on the
-// entities named. The caller deletes the entity_tags rows next, in the same
+// AddTagUsage is the counter half of dropping every tag application on the
+// entities named, or of putting them back: it locks the tag rows, in ascending id
+// order, and adds the applications to their usage_count, times -1 or 1. The caller
+// deletes the entity_tags rows next, or has just inserted them, in the same
 // transaction.
-func releaseTagUsage(tx *gorm.DB, entityType string, entityIDs []uint) error {
-	return AddTagUsage(tx, entityType, entityIDs, -1)
-}
-
-// AddTagUsage locks the tags of the entities named, in ascending id order, and
-// adds times their applications there to usage_count: -1 before the entity_tags
-// rows are deleted, 1 after they were put back, in the same transaction.
 func AddTagUsage(tx *gorm.DB, entityType string, entityIDs []uint, times int) error {
 	// Lock the tag rows in ascending id order BEFORE updating them.
 	//
@@ -662,7 +657,7 @@ func DropCollectionTags(tx *gorm.DB, collectionIDs []uint) error {
 	if len(collectionIDs) == 0 {
 		return nil
 	}
-	if err := releaseTagUsage(tx, catalogm.TagEntityCollection, collectionIDs); err != nil {
+	if err := AddTagUsage(tx, catalogm.TagEntityCollection, collectionIDs, -1); err != nil {
 		return err
 	}
 	for _, rows := range []any{&catalogm.EntityTag{}, &catalogm.TagVote{}} {

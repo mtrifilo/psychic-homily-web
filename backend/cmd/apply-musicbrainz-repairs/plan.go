@@ -298,14 +298,11 @@ func planRepair(e entry, clear []string, now stored) (change, []skip) {
 	for _, id := range e.Releases {
 		what := fmt.Sprintf("release %d", id)
 		r := now.releases[id]
-		switch {
-		case r == nil:
+		if r == nil {
 			leave(what, skipDoneGone, "")
-		case len(r.credited) != 1 || r.credited[0] != e.ArtistID:
-			leave(what, skipCredits, fmt.Sprintf("%q, artists %d", r.Title, r.credited))
-		case len(r.traces) > 0:
-			leave(what, skipTouched, fmt.Sprintf("%q: %s", r.Title, textOf(r.traces)))
-		default:
+		} else if _, reason, detail := r.whyStays(e.ArtistID, false); reason != "" {
+			leave(what, reason, detail)
+		} else {
 			c.Releases = append(c.Releases, r.releaseCopy)
 		}
 	}
@@ -319,15 +316,20 @@ func planRepair(e entry, clear []string, now stored) (change, []skip) {
 		}
 	}
 	if slices.Contains(clear, clearPlayers) && now.wrongPlayer(e, c, artist) != "" {
-		player := values{"bandcamp_embed_url": nil, "bandcamp_embed_source": nil}
+		url, ok := now.nextPlayers[e.ArtistID]
 		// A release that the plan does not list can still be on the page it takes away.
-		if url, ok := now.nextPlayers[e.ArtistID]; ok && !c.isOnRemovedPage(e, artist, url) {
-			source := catalogm.BandcampEmbedSourceReleaseDerived
-			player = values{"bandcamp_embed_url": &url, "bandcamp_embed_source": &source}
-		}
-		c.set(artist.columns(playerField), player)
+		c.set(artist.columns(playerField), derivedPlayer(url, ok && !c.isOnRemovedPage(e, artist, url)))
 	}
 	return c, skips
+}
+
+// derivedPlayer is an album player that the catalog's rule gives, or none.
+func derivedPlayer(url string, ok bool) values {
+	if !ok {
+		return values{"bandcamp_embed_url": nil, "bandcamp_embed_source": nil}
+	}
+	source := catalogm.BandcampEmbedSourceReleaseDerived
+	return values{"bandcamp_embed_url": &url, "bandcamp_embed_source": &source}
 }
 
 // whyNotJudged says why the plan's judgement of an artist holds no longer. It

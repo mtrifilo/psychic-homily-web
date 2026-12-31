@@ -62,7 +62,7 @@ func printPlan(out *bytes.Buffer, p plan) {
 				fmt.Fprintf(out, ", links %q", r.addresses())
 			}
 			if len(r.Lifted) > 0 {
-				fmt.Fprintf(out, "; reviewed, though %s", strings.Join(r.Lifted, ", "))
+				fmt.Fprintf(out, "; reviewed, though %s", textOf(r.Lifted))
 			}
 			fmt.Fprintln(out)
 		}

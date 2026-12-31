@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -317,7 +316,7 @@ func (s *RepairSuite) TestUndoRefusesARemovalWithSomethingElse() {
 func TestReadRemovalsRefusesAnIncompleteList(t *testing.T) {
 	for name, c := range map[string]struct{ doc, reason string }{
 		"good":              {`{"players":[{"id":1,"name":"Cirrus","now":"x"}],"photos":[{"id":1,"name":"Cirrus","now":"x"}]}`, ""},
-		"release":           {`{"releases":[{"id":1,"title":"One","artist_id":2}]}`, ""},
+		"release":           {`{"releases":[{"id":1,"title":"One","artist_id":2,"reviewed":true}]}`, ""},
 		"nothing":           {`{"players":[]}`, "lists nothing"},
 		"unknown field":     {`{"releases":[{"id":1,"title":"One","artist_id":2,"review":true}]}`, "unknown field"},
 		"player twice":      {`{"players":[{"id":1,"name":"Cirrus","now":"x"},{"id":1,"name":"Cirrus","now":"y"}]}`, "players, artist 1"},
@@ -337,7 +336,4 @@ func TestReadRemovalsRefusesAnIncompleteList(t *testing.T) {
 			assert.ErrorContains(t, err, c.reason)
 		})
 	}
-	raw, err := json.Marshal(removals{Releases: []releaseRemoval{{1, "One", 2, false}}})
-	require.NoError(t, err)
-	assert.Contains(t, string(raw), `"reviewed":false`)
 }

@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
+	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/mbtool"
 )
@@ -76,18 +77,18 @@ WHERE p.id = v.id AND p.release_id = v.release_id`); err != nil {
 			return fmt.Errorf("deleting the waiting cover searches: %w", err)
 		}
 		if len(releases[tagTable]) > 0 {
-			if err := catalog.AddTagUsage(tx, "release", releaseIDs, -1); err != nil {
+			if err := catalog.AddTagUsage(tx, catalogm.TagEntityRelease, releaseIDs, -1); err != nil {
 				return err
 			}
 		}
-		for _, table := range []string{tagTable, voteTable} {
-			if len(releases[table]) == 0 {
+		for _, t := range copiedTables {
+			if !t.lateLock || len(releases[t.name]) == 0 {
 				continue
 			}
 			// Only the copied rows, so that a new one is still there to be found below.
-			if err := execOnAll(tx, releases[table], fmt.Sprintf(`
+			if err := execOnAll(tx, releases[t.name], fmt.Sprintf(`
 DELETE FROM %[1]s t USING jsonb_populate_recordset(NULL::%[1]s, CAST(? AS jsonb)) v
-WHERE t.entity_type = 'release' AND t.entity_id = v.entity_id AND to_jsonb(t) = to_jsonb(v)`, table)); err != nil {
+WHERE t.entity_type = 'release' AND t.entity_id = v.entity_id AND to_jsonb(t) = to_jsonb(v)`, t.name)); err != nil {
 				return fmt.Errorf("deleting the tags of the releases: %w", err)
 			}
 		}
@@ -103,7 +104,7 @@ WHERE t.entity_type = 'release' AND t.entity_id = v.entity_id AND to_jsonb(t) = 
 		}
 		for _, c := range p.Changes {
 			for _, r := range c.Releases {
-				if slices.ContainsFunc(traces[r.ID], func(t trace) bool { return t.kind != importLog || !slices.Contains(r.Lifted, t.text) }) {
+				if slices.ContainsFunc(traces[r.ID], func(t trace) bool { return t.Kind != importLog || !slices.Contains(r.Lifted, t) }) {
 					return fmt.Errorf("a person used release %d just now: %w", r.ID, errChanged)
 				}
 			}
@@ -127,7 +128,7 @@ func (p plan) putBack(tx *gorm.DB, releases, members rowsByTable, plays []stored
 		}
 	}
 	if len(releases[tagTable]) > 0 {
-		if err := catalog.AddTagUsage(tx, "release", p.releaseIDs(), 1); err != nil {
+		if err := catalog.AddTagUsage(tx, catalogm.TagEntityRelease, p.releaseIDs(), 1); err != nil {
 			return err
 		}
 	}

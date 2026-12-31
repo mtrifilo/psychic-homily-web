@@ -2,11 +2,8 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -47,20 +44,13 @@ type releaseRemoval struct {
 	Reviewed bool `json:"reviewed"`
 }
 
-func readRemovals(path string) (removals, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
+func readRemovals(path string) (in removals, err error) {
+	if in.digest, err = readStrict(path, "list of removals", &in); err != nil {
 		return removals{}, err
-	}
-	var in removals
-	if err := mbtool.DecodeStrict(bytes.NewReader(raw), &in); err != nil {
-		return removals{}, fmt.Errorf("%s is not a list of removals: %w", path, err)
 	}
 	if err := in.check(); err != nil {
 		return removals{}, fmt.Errorf("%s: %w", path, err)
 	}
-	sum := sha256.Sum256(raw)
-	in.digest = hex.EncodeToString(sum[:8])
 	return in, nil
 }
 
@@ -121,16 +111,11 @@ func openRemovals(opts options, _ string) (mbtool.ApplyRun[change, plan], error)
 				return plan{}, err
 			}
 			p = planRemovals(in, now)
-			// Only the plan says which releases go.
-			if now.nextPlayers, err = catalog.BandcampEmbedsWithoutReleases(tx, in.artistIDs(), p.releaseIDs()); err != nil {
-				return plan{}, err
-			}
-			p.replaceLostPlayers(now)
-			return p, nil
+			return p, p.replaceLostPlayers(tx, now)
 		},
 		Preview: func(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 			printPlan(out, p)
-			if err := printAfterRemovals(out, tx, p, now); err != nil {
+			if err := printAfterRemovals(out, tx, p, now.artists); err != nil {
 				return err
 			}
 			return printEffects(out, tx, p)
@@ -142,13 +127,10 @@ func loadForRemovals(tx *gorm.DB, in removals) (s stored, err error) {
 	if err := refuseUnknownReleaseTables(tx); err != nil {
 		return stored{}, err
 	}
-	if s.artists, err = loadArtists(tx); err != nil {
+	if s.artists, err = loadArtistsWhere(tx, `id IN ?`, in.artistIDs()); err != nil {
 		return stored{}, err
 	}
-	if s.releases, err = loadReleases(tx, in.releaseIDs()); err != nil {
-		return stored{}, err
-	}
-	s.releaseLinks, err = loadReleaseLinks(tx, in.artistIDs())
+	s.releases, err = loadReleases(tx, in.releaseIDs())
 	return s, err
 }
 
@@ -156,9 +138,6 @@ func loadForRemovals(tx *gorm.DB, in removals) (s stored, err error) {
 // something of it as it was reviewed.
 func planRemovals(in removals, now stored) plan {
 	p := plan{Kind: mbtool.KindRemoval, Source: in.digest}
-	leave := func(id uint, name, what, reason, detail string) {
-		p.Skips = append(p.Skips, skip{ArtistID: id, Name: name, What: what, Reason: reason, Detail: detail})
-	}
 	// of gives the change of an artist, the same one for all its entries.
 	of := func(artist *storedArtist) *change {
 		i := slices.IndexFunc(p.Changes, func(c change) bool { return c.ArtistID == artist.ID })
@@ -174,16 +153,19 @@ func planRemovals(in removals, now stored) plan {
 	}{{playerField, in.Players}, {photoField, in.Photos}} {
 		address := columnsOf(list.field)[0]
 		for _, v := range list.entries {
+			leave := func(reason, detail string) {
+				p.Skips = append(p.Skips, skip{ArtistID: v.ArtistID, Name: v.Name, What: list.field, Reason: reason, Detail: detail})
+			}
 			artist := now.byID[v.ArtistID]
 			switch {
 			case artist == nil:
-				leave(v.ArtistID, v.Name, list.field, skipGone, "")
+				leave(skipGone, "")
 			case artist.Name != v.Name:
-				leave(v.ArtistID, v.Name, list.field, skipRenamed, show(&artist.Name))
+				leave(skipRenamed, show(&artist.Name))
 			case trimmed(artist.all[address]) == "":
-				leave(v.ArtistID, v.Name, list.field, skipDone, "")
+				leave(skipDone, "")
 			case *artist.all[address] != v.Now:
-				leave(v.ArtistID, v.Name, list.field, skipNotJudged, show(artist.all[address]))
+				leave(skipNotJudged, show(artist.all[address]))
 			default:
 				empty := values{}
 				for _, column := range columnsOf(list.field) {
@@ -194,54 +176,54 @@ func planRemovals(in removals, now stored) plan {
 		}
 	}
 	for _, v := range in.Releases {
-		name, what := "", fmt.Sprintf("release %d", v.ID)
+		s := skip{ArtistID: v.ArtistID, What: fmt.Sprintf("release %d", v.ID)}
 		artist, r := now.byID[v.ArtistID], now.releases[v.ID]
 		if artist != nil {
-			name = artist.Name
+			s.Name = artist.Name
 		}
-		if r == nil {
-			leave(v.ArtistID, name, what, skipDoneGone, "")
+		var lifted []trace
+		switch {
+		case r == nil:
+			s.Reason = skipDoneGone
+		case r.Title != v.Title:
+			s.Reason, s.Detail = skipRetitled, show(&r.Title)
+		default:
+			lifted, s.Reason, s.Detail = r.whyStays(v.ArtistID, v.Reviewed)
+		}
+		if s.Reason != "" {
+			p.Skips = append(p.Skips, s)
 			continue
 		}
-		var holding, lifted []trace
-		for _, t := range r.traces {
-			if v.Reviewed && slices.Contains(liftable, t.kind) {
-				lifted = append(lifted, t)
-			} else {
-				holding = append(holding, t)
-			}
-		}
-		switch {
-		case r.Title != v.Title:
-			leave(v.ArtistID, name, what, skipRetitled, show(&r.Title))
-		case artist == nil || len(r.credited) != 1 || r.credited[0] != v.ArtistID:
-			leave(v.ArtistID, name, what, skipCredits, fmt.Sprintf("%q, artists %d", r.Title, r.credited))
-		case len(holding) > 0:
-			leave(v.ArtistID, name, what, skipTouched, fmt.Sprintf("%q: %s", r.Title, textOf(holding)))
-		default:
-			copied := r.releaseCopy
-			for _, t := range lifted {
-				copied.Lifted = append(copied.Lifted, t.text)
-			}
-			c := of(artist)
-			c.Releases = append(c.Releases, copied)
-		}
+		copied := r.releaseCopy
+		copied.Lifted = lifted
+		// It is credited to the artist, so the artist is there.
+		c := of(artist)
+		c.Releases = append(c.Releases, copied)
 	}
 	return p
-}
-
-func textOf(traces []trace) string {
-	var texts []string
-	for _, t := range traces {
-		texts = append(texts, t.text)
-	}
-	return strings.Join(texts, ", ")
 }
 
 // replaceLostPlayers gives an artist whose album player came from a deleted
 // release, and from none that stays, the next one by the catalog's rule or none,
 // as the API does when it deletes a release.
-func (p plan) replaceLostPlayers(now stored) {
+func (p plan) replaceLostPlayers(tx *gorm.DB, now stored) error {
+	var owners []uint
+	for _, c := range p.Changes {
+		if len(c.Releases) > 0 {
+			owners = append(owners, c.ArtistID)
+		}
+	}
+	if len(owners) == 0 {
+		return nil
+	}
+	releaseLinks, err := loadReleaseLinks(tx, owners)
+	if err != nil {
+		return err
+	}
+	nextPlayers, err := catalog.BandcampEmbedsWithoutReleases(tx, owners, p.releaseIDs())
+	if err != nil {
+		return err
+	}
 	for i := range p.Changes {
 		c := &p.Changes[i]
 		player := now.byID[c.ArtistID].columns(playerField)
@@ -249,7 +231,7 @@ func (p plan) replaceLostPlayers(now stored) {
 			continue
 		}
 		goes, stays := false, false
-		for release, links := range now.releaseLinks[c.ArtistID] {
+		for release, links := range releaseLinks[c.ArtistID] {
 			if slices.Contains(links, trimmed(player["bandcamp_embed_url"])) {
 				listed := slices.Contains(c.releaseIDs(), release)
 				goes, stays = goes || listed, stays || !listed
@@ -258,17 +240,15 @@ func (p plan) replaceLostPlayers(now stored) {
 		if !goes || stays {
 			continue
 		}
-		next := values{"bandcamp_embed_url": nil, "bandcamp_embed_source": nil}
-		if url, ok := now.nextPlayers[c.ArtistID]; ok {
-			next = values{"bandcamp_embed_url": &url, "bandcamp_embed_source": player["bandcamp_embed_source"]}
-		}
-		c.set(player, next)
+		url, ok := nextPlayers[c.ArtistID]
+		c.set(player, derivedPlayer(url, ok))
 	}
+	return nil
 }
 
 // printAfterRemovals says what goes with the releases, and what can bring back
 // what the plan empties: no column says that a player or a photo was refused.
-func printAfterRemovals(out *bytes.Buffer, tx *gorm.DB, p plan, now stored) error {
+func printAfterRemovals(out *bytes.Buffer, tx *gorm.DB, p plan, now artists) error {
 	var players, photos, releases []change
 	for _, c := range p.Changes {
 		if url, written := c.After["bandcamp_embed_url"]; written && url == nil {
@@ -281,21 +261,19 @@ func printAfterRemovals(out *bytes.Buffer, tx *gorm.DB, p plan, now stored) erro
 			releases = append(releases, c)
 		}
 	}
-	for _, part := range []struct {
-		changes []change
-		print   func(*bytes.Buffer, *gorm.DB, []change, stored) error
-	}{{releases, printWhatGoesAlong}, {players, printNextPlayers}, {photos, printNextPhotos}} {
-		if len(part.changes) == 0 {
-			continue
-		}
-		if err := part.print(out, tx, part.changes, now); err != nil {
-			return err
-		}
+	if err := printWhatGoesAlong(out, tx, releases); err != nil {
+		return err
 	}
-	return nil
+	if err := printNextPlayers(out, tx, players, p.releaseIDs(), now); err != nil {
+		return err
+	}
+	return printNextPhotos(out, tx, photos, now)
 }
 
-func printWhatGoesAlong(out *bytes.Buffer, tx *gorm.DB, changes []change, _ stored) error {
+func printWhatGoesAlong(out *bytes.Buffer, tx *gorm.DB, changes []change) error {
+	if len(changes) == 0 {
+		return nil
+	}
 	fmt.Fprintln(out, "What goes with the releases, and comes back with an undo:")
 	for _, c := range changes {
 		for _, r := range c.Releases {
@@ -317,7 +295,18 @@ func printWhatGoesAlong(out *bytes.Buffer, tx *gorm.DB, changes []change, _ stor
 
 // printNextPlayers lists the releases that a new player can come from. One that
 // does not belong to the artist gave the wrong player, and will again.
-func printNextPlayers(out *bytes.Buffer, tx *gorm.DB, changes []change, now stored) error {
+func printNextPlayers(out *bytes.Buffer, tx *gorm.DB, changes []change, gone []uint, now artists) error {
+	if len(changes) == 0 {
+		return nil
+	}
+	var ids []uint
+	for _, c := range changes {
+		ids = append(ids, c.ArtistID)
+	}
+	nextPlayers, err := catalog.BandcampEmbedsWithoutReleases(tx, ids, gone)
+	if err != nil {
+		return err
+	}
 	fmt.Fprint(out, `What can put in an album player again, since no column says that one was refused:
   The catalog fills an empty player from the artist's releases, by the rule named below, once a release of
     the artist is added or gets a listening link; and backfill-artist-bandcamp-embeds, which a person runs,
@@ -325,10 +314,8 @@ func printNextPlayers(out *bytes.Buffer, tx *gorm.DB, changes []change, now stor
   Saving or accepting the artist's Bandcamp page anew asks that page for an album.
 `)
 	for _, c := range changes {
-		artist, gone := now.byID[c.ArtistID], c.releaseIDs()
-		next, any := now.nextPlayers[c.ArtistID]
-		rule := "nothing now"
-		if any {
+		artist, rule := now.byID[c.ArtistID], "nothing now"
+		if next, ok := nextPlayers[c.ArtistID]; ok {
 			rule = show(&next)
 		}
 		fmt.Fprintf(out, "    artist %d %q, Bandcamp page %s: the rule gives %s\n", c.ArtistID, c.Name, show(artist.all["bandcamp"]), rule)
@@ -372,7 +359,10 @@ func printNextPlayers(out *bytes.Buffer, tx *gorm.DB, changes []change, now stor
 	return nil
 }
 
-func printNextPhotos(out *bytes.Buffer, tx *gorm.DB, changes []change, now stored) error {
+func printNextPhotos(out *bytes.Buffer, tx *gorm.DB, changes []change, now artists) error {
+	if len(changes) == 0 {
+		return nil
+	}
 	fmt.Fprint(out, `What can put in the same photo again, since no column says that one was refused:
   ENABLE_IMAGE_ENRICH_SWEEP=1 on the server, and backfill-commons-photos, which a person runs, look an artist
     without a photo up by NAME. Where MusicBrainz has one act of that name, its photo is taken unless our
