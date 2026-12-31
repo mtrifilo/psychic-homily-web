@@ -468,7 +468,7 @@ func (s *ApplySuite) TestConfirmGivesUpWhileAnotherWriterIsOpen() {
 		s.Require().NoError(writer.Exec(write, other).Error)
 		_, err := s.run(s.confirmed(opts, digest))
 		s.NoError(writer.Rollback().Error)
-		s.Require().ErrorContains(err, "not applied: another writer is at work on the albums, labels or artists; run the same command again: ERROR: "+want, write)
+		s.Require().ErrorContains(err, "not applied: another writer, or the database's own cleanup, is at work on the albums, labels or artists; run the same command again: ERROR: "+want, write)
 		s.Len(s.albumLabels(), 1)
 	}
 }

@@ -247,7 +247,7 @@ func lockCatalog(tx *gorm.DB) error {
 		`LOCK TABLE artist_releases, release_labels, release_label_assertions, artists IN SHARE ROW EXCLUSIVE MODE NOWAIT`,
 	} {
 		if err := tx.Exec(sql).Error; err != nil {
-			return fmt.Errorf("another writer is at work on the albums, labels or artists; run the same command again: %w", err)
+			return fmt.Errorf("another writer, or the database's own cleanup, is at work on the albums, labels or artists; run the same command again: %w", err)
 		}
 	}
 	return nil
