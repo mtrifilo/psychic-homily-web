@@ -340,7 +340,7 @@ func (h *CollectionHandler) UpdateCollectionHandler(ctx context.Context, req *Up
 		DisplayMode:   req.Body.DisplayMode,
 	}
 
-	collection, collectionID, err := h.collectionService.UpdateCollection(req.Slug, user.ID, user.IsAdmin, serviceReq)
+	collection, updated, err := h.collectionService.UpdateCollection(req.Slug, user.ID, user.IsAdmin, serviceReq)
 	if err != nil {
 		collErr := shared.MapCollectionError(err)
 		if collErr != nil {
@@ -359,9 +359,17 @@ func (h *CollectionHandler) UpdateCollectionHandler(ctx context.Context, req *Up
 	// Audit log (fire and forget). Stamped with the id the service resolved from
 	// the row it authorised the write against, which is the only id available on
 	// the 204 path.
+	//
+	// A visibility change by somebody other than the creator is a moderation
+	// decision, which profiles leave out, so it has an action of its own. One row
+	// per request: other fields changed with it are covered by that row.
+	action := "update_collection"
+	if updated.VisibilityModerated {
+		action = "moderate_collection_visibility"
+	}
 	if h.auditLogService != nil {
 		servicesshared.SubmitAuditWrite("audit_log", func() {
-			h.auditLogService.LogAction(user.ID, "update_collection", "collection", collectionID, nil)
+			h.auditLogService.LogAction(user.ID, action, "collection", updated.ID, nil)
 		})
 	}
 

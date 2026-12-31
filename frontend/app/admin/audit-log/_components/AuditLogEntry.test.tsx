@@ -25,4 +25,25 @@ describe('AuditLogEntry', () => {
     expect(screen.getByText(label)).toBeInTheDocument()
     expect(screen.getByText('Show #42')).toBeInTheDocument()
   })
+
+  it.each([
+    ['hide_comment', 'comment', 'Hid comment'],
+    ['restore_comment', 'comment', 'Restored comment'],
+    ['moderate_collection_visibility', 'collection', 'Changed collection visibility'],
+  ])('labels %s on a %s as "%s"', (action, entityType, label) => {
+    const entry: AuditLogEntryType = {
+      id: 1,
+      actor_id: 6,
+      action,
+      entity_type: entityType,
+      entity_id: 42,
+      actor_email: 'admin@example.com',
+      created_at: '2026-12-31T12:00:00Z',
+    }
+
+    render(<AuditLogEntry entry={entry} />)
+
+    expect(screen.getByText(label)).toBeInTheDocument()
+    expect(screen.getByText(`${entityType} #42`)).toBeInTheDocument()
+  })
 })

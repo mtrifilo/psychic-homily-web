@@ -515,6 +515,15 @@ type CollectionGraphLink struct {
 	Detail   any     `json:"detail,omitempty"`
 }
 
+// UpdatedCollection is what UpdateCollection tells the audit writer about the
+// row it changed.
+type UpdatedCollection struct {
+	ID uint
+	// VisibilityModerated: the update changed is_public, and the caller is not
+	// the collection's creator. Sending the stored value again is no change.
+	VisibilityModerated bool
+}
+
 // CollectionServiceInterface defines the contract for collection operations.
 type CollectionServiceInterface interface {
 	CreateCollection(creatorID uint, req *CreateCollectionRequest) (*CollectionDetailResponse, error)
@@ -544,9 +553,9 @@ type CollectionServiceInterface interface {
 	// without publishing it is the case this serves, and any caller whose
 	// collection stops being readable to them between the write and the read
 	// reaches it too. A request that updates nothing is not a write and gets the
-	// read's refusal instead. The id comes back on every path, and it is what the
-	// handler answers 204 on and what the audit row is stamped with.
-	UpdateCollection(slug string, userID uint, isAdmin bool, req *UpdateCollectionRequest) (*CollectionDetailResponse, uint, error)
+	// read's refusal instead. The UpdatedCollection comes back filled in whenever
+	// the error is nil, and it is what the audit row is written from.
+	UpdateCollection(slug string, userID uint, isAdmin bool, req *UpdateCollectionRequest) (*CollectionDetailResponse, UpdatedCollection, error)
 	DeleteCollection(slug string, userID uint, isAdmin bool) (uint, error)
 	AddItem(slug string, userID uint, req *AddCollectionItemRequest) (*CollectionItemResponse, uint, error)
 	// BulkAddItems commits a batch of items in one transaction with

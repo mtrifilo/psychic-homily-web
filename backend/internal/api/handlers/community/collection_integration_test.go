@@ -630,6 +630,54 @@ func (s *CollectionHandlerIntegrationSuite) TestUpdateCollection_AdminCanUpdate(
 	s.Equal("Admin Updated", resp.Body.Title)
 }
 
+// The action a visibility change is logged under depends on who made it, and the
+// admin audit log lists it either way.
+func (s *CollectionHandlerIntegrationSuite) TestUpdateCollection_AuditAction() {
+	owner := testhelpers.CreateTestUser(s.deps.DB)
+	admin := testhelpers.CreateAdminUser(s.deps.DB)
+	hidden, shown, title := false, true, "Renamed By Admin"
+
+	cases := []struct {
+		name     string
+		actor    *authm.User
+		isPublic *bool
+		title    *string
+		want     string
+	}{
+		{"owner hides", owner, &hidden, nil, "update_collection"},
+		{"admin hides", admin, &hidden, nil, "moderate_collection_visibility"},
+		{"admin renames", admin, &shown, &title, "update_collection"},
+	}
+	for _, tc := range cases {
+		s.Run(tc.name, func() {
+			coll := s.createCollectionViaService(owner, "Audited "+tc.name, true)
+			req := &UpdateCollectionHandlerRequest{Slug: coll.Slug}
+			req.Body.IsPublic = tc.isPublic
+			req.Body.Title = tc.title
+			_, err := s.handler.UpdateCollectionHandler(testhelpers.CtxWithUser(tc.actor), req)
+			s.Require().NoError(err)
+
+			var logged []*contracts.AuditLogResponse
+			s.Require().Eventually(func() bool {
+				logs, _, err := s.deps.AuditLogService.GetAuditLogs(50, 0,
+					contracts.AuditLogFilters{EntityType: "collection", ActorID: &tc.actor.ID})
+				if err != nil {
+					return false
+				}
+				logged = nil
+				for _, entry := range logs {
+					if entry.EntityID == coll.ID {
+						logged = append(logged, entry)
+					}
+				}
+				return len(logged) > 0
+			}, 5*time.Second, 20*time.Millisecond, "the audit row is written in the background")
+			s.Require().Len(logged, 1)
+			s.Equal(tc.want, logged[0].Action)
+		})
+	}
+}
+
 func (s *CollectionHandlerIntegrationSuite) TestUpdateCollection_NotFound() {
 	user := testhelpers.CreateTestUser(s.deps.DB)
 	ctx := testhelpers.CtxWithUser(user)

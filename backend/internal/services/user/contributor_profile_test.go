@@ -2882,10 +2882,7 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_Le
 	collection := suite.createCollectionForHistory(submitter.ID, "Reported Picks", "reported-picks", true)
 
 	suite.auditLog.LogAction(moderator.ID, "approve_show", "show", show.ID, nil)
-	decisions := []struct {
-		action, entityType string
-		entityID           uint
-	}{
+	decisions := []loggedDecision{
 		{"dismiss_report", "show_report", 1},
 		{"resolve_report", "show_report", 2},
 		{"resolve_report_with_flag", "show_report", 3},
@@ -2896,6 +2893,34 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_Le
 		{"dismiss_entity_report", "collection", collection.ID},
 		{"resolve_entity_report", "artist", 6},
 	}
+	suite.assertDecisionsAreLoggedOnly(moderator, decisions)
+}
+
+// The collection is public here, so its own gate passes every row.
+func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_LeaveOutReportedContentDecisions() {
+	moderator := suite.createTestUser("contentmod")
+	creator := suite.createTestUser("contentcreator")
+	show := suite.createShow(creator.ID, "Commented Public Show")
+	collection := suite.createCollectionForHistory(creator.ID, "Restored Picks", "restored-picks", true)
+
+	suite.auditLog.LogAction(moderator.ID, "approve_show", "show", show.ID, nil)
+	suite.assertDecisionsAreLoggedOnly(moderator, []loggedDecision{
+		{"hide_comment", "comment", 1},
+		{"restore_comment", "comment", 1},
+		{"moderate_collection_visibility", "collection", collection.ID},
+	})
+}
+
+type loggedDecision struct {
+	action, entityType string
+	entityID           uint
+}
+
+// assertDecisionsAreLoggedOnly writes the decisions beside the moderator's one
+// approve_show row and checks that the admin audit log alone lists them.
+func (suite *ContributorProfileServiceIntegrationTestSuite) assertDecisionsAreLoggedOnly(
+	moderator *authm.User, decisions []loggedDecision,
+) {
 	wantLogged := map[string]int{"approve_show": 1}
 	for _, d := range decisions {
 		suite.auditLog.LogAction(moderator.ID, d.action, d.entityType, d.entityID, nil)

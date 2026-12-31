@@ -217,11 +217,11 @@ func (suite *CollectionServiceIntegrationTestSuite) TestClosedCreator_AdminRemed
 			suite.Zero(snap.OpenRuns, "the open run is closed")
 
 			private := false
-			detail, id, err := suite.collectionService.UpdateCollection(c.Slug, admin.ID, true,
+			detail, updated, err := suite.collectionService.UpdateCollection(c.Slug, admin.ID, true,
 				&contracts.UpdateCollectionRequest{IsPublic: &private})
 			suite.Require().NoError(err, "an admin update is committed")
 			suite.Nil(detail, "and has nothing to show")
-			suite.Equal(c.ID, id)
+			suite.Equal(contracts.UpdatedCollection{ID: c.ID, VisibilityModerated: true}, updated)
 			var stored communitym.Collection
 			suite.Require().NoError(suite.db.First(&stored, c.ID).Error)
 			suite.False(stored.IsPublic)
