@@ -11,8 +11,12 @@ import (
 // (PSY-1892 decisions 2 and 4, locked 2026-08-22). They live in
 // user_preferences.alert_defaults as a nullable JSONB document:
 //
-//	{"shows":    {"in_app": true, "email": false},
-//	 "releases": {"in_app": true, "email": false}}
+//	{"shows":         {"in_app": true, "email": false},
+//	 "releases":      {"in_app": true, "email": false},
+//	 "label_roundup": {"in_app": false}}
+//
+// label_roundup is the one exception to the per-follow layer below: a single
+// switch covers every followed label, so no follow inherits or overrides it.
 //
 // Three layers resolve one effective value, each narrower than the last:
 //
@@ -39,9 +43,13 @@ import (
 // Shipped alert-channel defaults, the innermost layer. In-app alerts default
 // ON so a subscription is useful the moment it is made; email defaults OFF and
 // stays an intentional opt-in on every alert type (decision 4).
+//
+// The label roundup is the exception: following a label says nothing about
+// wanting its news, so its in-app alert is an opt-in too.
 const (
-	shippedAlertInAppDefault = true
-	shippedAlertEmailDefault = false
+	shippedAlertInAppDefault        = true
+	shippedAlertEmailDefault        = false
+	shippedLabelRoundupInAppDefault = false
 )
 
 // Storage keys for the alert_defaults document. They are deliberately equal to
@@ -53,6 +61,9 @@ const (
 const (
 	alertDefaultsKeyShows    = "shows"
 	alertDefaultsKeyReleases = "releases"
+	// alertDefaultsKeyLabelRoundup has no follow alert type: it is set for the
+	// account alone.
+	alertDefaultsKeyLabelRoundup = "label_roundup"
 )
 
 // AlertChannelDefaults is the RESOLVED per-channel default for one alert type:
@@ -63,10 +74,18 @@ type AlertChannelDefaults struct {
 	Email bool `json:"email"`
 }
 
+// InAppAlertDefault is the resolved setting of an alert type that has no email.
+type InAppAlertDefault struct {
+	InApp bool `json:"in_app"`
+}
+
 // AccountAlertDefaults is the resolved account-level alert matrix.
 type AccountAlertDefaults struct {
 	Shows    AlertChannelDefaults `json:"shows"`
 	Releases AlertChannelDefaults `json:"releases"`
+	// LabelRoundup is the one switch of the weekly roundup across every followed
+	// label.
+	LabelRoundup InAppAlertDefault `json:"label_roundup"`
 }
 
 // AlertPreferences is everything the account-level alerts surface reads: the
@@ -95,12 +114,14 @@ type AlertChannelDefaultsUpdate struct {
 type AccountAlertDefaultsUpdate struct {
 	Shows    *AlertChannelDefaultsUpdate
 	Releases *AlertChannelDefaultsUpdate
+	// LabelRoundup turns the label roundup on or off. Nil leaves it untouched.
+	LabelRoundup *bool
 }
 
 // SetsNothing reports whether the update would change no channel on any alert
 // type, i.e. whether applying it is a read.
 func (u AccountAlertDefaultsUpdate) SetsNothing() bool {
-	return u.Shows.setsNothing() && u.Releases.setsNothing()
+	return u.Shows.setsNothing() && u.Releases.setsNothing() && u.LabelRoundup == nil
 }
 
 // setsNothing reports whether one alert type's update is absent or present with
@@ -111,8 +132,8 @@ func (u *AlertChannelDefaultsUpdate) setsNothing() bool {
 	return u == nil || (u.InApp == nil && u.Email == nil)
 }
 
-// shippedAlertChannelDefaults returns the innermost layer for one alert type.
-// One function so the shipped values have exactly one home.
+// shippedAlertChannelDefaults returns the innermost layer of the alert types that
+// follows inherit. One function so the shipped values have exactly one home.
 func shippedAlertChannelDefaults() AlertChannelDefaults {
 	return AlertChannelDefaults{
 		InApp: shippedAlertInAppDefault,
@@ -136,8 +157,12 @@ func ResolveAccountAlertDefaults(raw *json.RawMessage) AccountAlertDefaults {
 		byType = nil
 	}
 	return AccountAlertDefaults{
-		Shows:    resolveAlertChannelDefaults(byType[alertDefaultsKeyShows]),
-		Releases: resolveAlertChannelDefaults(byType[alertDefaultsKeyReleases]),
+		Shows:    resolveAlertChannelDefaults(byType[alertDefaultsKeyShows], shippedAlertChannelDefaults()),
+		Releases: resolveAlertChannelDefaults(byType[alertDefaultsKeyReleases], shippedAlertChannelDefaults()),
+		LabelRoundup: InAppAlertDefault{InApp: resolveAlertChannelDefaults(
+			byType[alertDefaultsKeyLabelRoundup],
+			AlertChannelDefaults{InApp: shippedLabelRoundupInAppDefault},
+		).InApp},
 	}
 }
 
@@ -154,10 +179,10 @@ type storedAlertChannelDefaults struct {
 	Email *bool `json:"email,omitempty"`
 }
 
-// resolveAlertChannelDefaults overlays one alert type's stored overrides on the
+// resolveAlertChannelDefaults overlays one alert type's stored overrides on its
 // shipped defaults.
-func resolveAlertChannelDefaults(raw json.RawMessage) AlertChannelDefaults {
-	channels := shippedAlertChannelDefaults()
+func resolveAlertChannelDefaults(raw json.RawMessage, shipped AlertChannelDefaults) AlertChannelDefaults {
+	channels := shipped
 	if len(raw) == 0 {
 		return channels
 	}
@@ -198,8 +223,9 @@ func MergeAccountAlertDefaults(raw *json.RawMessage, update AccountAlertDefaults
 	}
 
 	for key, channels := range map[string]*AlertChannelDefaultsUpdate{
-		alertDefaultsKeyShows:    update.Shows,
-		alertDefaultsKeyReleases: update.Releases,
+		alertDefaultsKeyShows:        update.Shows,
+		alertDefaultsKeyReleases:     update.Releases,
+		alertDefaultsKeyLabelRoundup: {InApp: update.LabelRoundup},
 	} {
 		merged, err := mergeAlertChannelDefaults(byType[key], channels)
 		if err != nil {

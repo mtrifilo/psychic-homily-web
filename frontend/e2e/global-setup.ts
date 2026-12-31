@@ -258,6 +258,8 @@ function startBackend(): ChildProcess {
       // that creates a release for a followed artist would leave a batch row the
       // flush poller later turns into a notification_log row.
       DISABLE_ARTIST_RELEASE_ALERTS: '1',
+      // The same for a label put on a release.
+      DISABLE_LABEL_RELEASE_ALERTS: '1',
       // Default-ON and a writer of radio_tracks on a schedule.
       DISABLE_RADIO_TRACKS_REBUILD: '1',
       // Default-ON and deletes expired webauthn_challenges rows on a schedule.

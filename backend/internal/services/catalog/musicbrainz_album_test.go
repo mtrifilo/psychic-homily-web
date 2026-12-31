@@ -165,7 +165,7 @@ func (s *ArtistDeleteRefsSuite) TestEveryForeignKeyToReleasesIsKnown() {
 	var tables []string
 	s.Require().NoError(s.db.Raw("SELECT DISTINCT conrelid::regclass::text FROM pg_constraint WHERE contype = 'f' AND confrelid = 'releases'::regclass").Scan(&tables).Error)
 	slices.Sort(tables)
-	known := append([]string{"release_external_links", "radio_plays"}, "artist_releases", "release_labels", "artist_release_alert_batch")
+	known := append([]string{"release_external_links", "radio_plays"}, "artist_releases", "release_labels", "artist_release_alert_batch", "label_release_alert_batch")
 	slices.Sort(known)
 	s.Equal(known, tables)
 }

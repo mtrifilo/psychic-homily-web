@@ -65,10 +65,19 @@ export function onlyNames(text: string, names: string[]): boolean {
   return found && rest.replace(JOINING_WORDS, " ").trim() === "";
 }
 
+/** nameKey without a leading "the". */
+function keyWithoutThe(name: string): string {
+  return nameKey(name).replace(/^the (?=.)/, "");
+}
+
+/** Whether two credits are one name. A note in brackets counts: "Nirvana (UK)" is not "Nirvana". */
+export function sameCreditName(a: string, b: string): boolean {
+  return keyWithoutThe(a) === keyWithoutThe(b);
+}
+
 /** Whether two names on one night's bills are one act: a note in brackets and a leading "The" may differ too. */
 export function sameOnBill(a: string, b: string): boolean {
-  const key = (name: string) => nameKey(withoutNote(name)).replace(/^the (?=.)/, "");
-  return key(a) === key(b);
+  return sameCreditName(withoutNote(a), withoutNote(b));
 }
 
 /** What joins two acts in one string, and also stands in plenty of band names. */
@@ -85,7 +94,7 @@ export function joinsName(text: string, name: string): boolean {
 
 /** "The Owls" and "Owls", "M.I.A." and "MIA": one key once a leading "the" and all spaces are gone. */
 function tightKey(name: string): string {
-  return nameKey(withoutNote(name)).replace(/^the (?=.)/, "").replace(/ /g, "");
+  return keyWithoutThe(withoutNote(name)).replace(/ /g, "");
 }
 
 /**

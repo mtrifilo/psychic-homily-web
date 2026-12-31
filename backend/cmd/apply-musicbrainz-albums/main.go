@@ -68,6 +68,9 @@
 //     a save of hundreds makes it longer and sends no more messages. An album with
 //     a year or a month alone never goes in. With DISABLE_ARTIST_RELEASE_ALERTS=1
 //     in --env or the shell, none does; the digest tells the two plans apart.
+//   - The weekly roundup of followed labels gets the same albums, those with a label
+//     of ours, for the followers who turned it on. DISABLE_LABEL_RELEASE_ALERTS=1
+//     keeps them out of that one.
 //   - The personal Atom feed of a follower lists every release added in the last 90
 //     days, old ones too, up to 100 entries: many of them push shows out of it.
 //   - The new releases of the charts are ordered by day, and an album without one
@@ -349,6 +352,9 @@ JOIN users u ON u.id = b.user_id AND u.is_active AND u.deleted_at IS NULL`, stri
   Not in it: %d without a day, %d too old or too far ahead.
 `, catalog.AlertWeekStart(time.Now()).Format(time.DateOnly), fresh, reach.Told, reach.ToldFollowers, noDay, len(p.Changes)-fresh-noDay)
 	}
+	if err := printLabelReach(out, tx, p); err != nil {
+		return err
+	}
 	fmt.Fprintf(out, `Personal Atom feed: %d albums are by an artist somebody follows. At most %d followers have such a feed, and it holds 100 entries.
 Charts and releases page: all %d count as added on the day of the save; the %d without a day stand under it among the new releases too.
 
@@ -356,14 +362,42 @@ Charts and releases page: all %d count as added on the day of the save; the %d w
 	return nil
 }
 
-// printTold says how many of the albums to delete the roundup has.
-func printTold(out *bytes.Buffer, tx *gorm.DB, p plan) error {
-	var roundup struct{ Waiting, Told int }
-	if err := tx.Raw(`
-SELECT count(DISTINCT release_id) FILTER (WHERE dispatched_at IS NULL) AS waiting, count(DISTINCT release_id) FILTER (WHERE dispatched_at IS NOT NULL) AS told
-FROM artist_release_alert_batch WHERE release_id IN ?`, releaseIDs(p.Changes)).Scan(&roundup).Error; err != nil {
-		return fmt.Errorf("reading the roundup: %w", err)
+// printLabelReach says who hears of the new albums through their label.
+func printLabelReach(out *bytes.Buffer, tx *gorm.DB, p plan) error {
+	if shared.EnvServiceDisabled(notificationm.LabelReleaseAlertsDisableFlag) {
+		fmt.Fprintf(out, "Weekly roundup of followed labels: nothing goes in it, since %s=1 is set for this run.\n", notificationm.LabelReleaseAlertsDisableFlag)
+		return nil
 	}
-	fmt.Fprintf(out, "In a weekly roundup that was not sent yet, and leave it: %d. In one that was sent, and disappear from it: %d.\n\n", roundup.Waiting, roundup.Told)
+	// The label of each album that goes in, so one can be there twice.
+	labelOf := []uint{}
+	for _, c := range p.Changes {
+		if c.LabelRoundup {
+			labelOf = append(labelOf, c.Label.LabelID)
+		}
+	}
+	var followers int
+	if err := tx.Raw(`
+SELECT count(DISTINCT b.user_id) FROM user_bookmarks b JOIN users u ON u.id = b.user_id AND u.is_active AND u.deleted_at IS NULL
+WHERE b.entity_type = ? AND b.action = ? AND b.entity_id IN ?`, engagementm.BookmarkEntityLabel, engagementm.BookmarkActionFollow, labelOf).Scan(&followers).Error; err != nil {
+		return fmt.Errorf("counting the followers of the labels: %w", err)
+	}
+	fmt.Fprintf(out, "Weekly roundup of followed labels: %d albums go in it. At most %d followers get them: only those who turned that roundup on.\n", len(labelOf), followers)
+	return nil
+}
+
+// printTold says how many of the albums to delete the roundups have.
+func printTold(out *bytes.Buffer, tx *gorm.DB, p plan) error {
+	for _, roundup := range []struct{ table, text string }{
+		{"artist_release_alert_batch", "In a weekly roundup that was not sent yet, and leave it: %d. In one that was sent, and disappear from it: %d.\n"},
+		{"label_release_alert_batch", "The same for the roundup of followed labels: %d, and %d.\n\n"},
+	} {
+		var n struct{ Waiting, Told int }
+		if err := tx.Raw(`
+SELECT count(DISTINCT release_id) FILTER (WHERE dispatched_at IS NULL) AS waiting, count(DISTINCT release_id) FILTER (WHERE dispatched_at IS NOT NULL) AS told
+FROM `+roundup.table+` WHERE release_id IN ?`, releaseIDs(p.Changes)).Scan(&n).Error; err != nil {
+			return fmt.Errorf("reading %s: %w", roundup.table, err)
+		}
+		fmt.Fprintf(out, roundup.text, n.Waiting, n.Told)
+	}
 	return nil
 }

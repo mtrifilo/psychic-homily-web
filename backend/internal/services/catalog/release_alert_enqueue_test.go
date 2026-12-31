@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -36,14 +37,15 @@ func TestAlertWeekStart(t *testing.T) {
 // A release digest's entity_id is a USER id and its subject_entity_id is NULL,
 // so no merge or delete inventory that rewrites catalog ids may name it.
 func TestReleaseDigestIsInNoCatalogIDInventory(t *testing.T) {
+	digests := []string{notificationm.NotificationEntityArtistReleaseDigest, notificationm.NotificationEntityLabelDigest}
 	for _, typ := range artistSubjectAlertTypes {
-		if typ == notificationm.NotificationEntityArtistReleaseDigest {
+		if slices.Contains(digests, typ) {
 			t.Error("an artist merge would rewrite a reader's user id on their release digest rows")
 		}
 	}
 	for entity, types := range alertTypesKeyedOnEntity {
 		for _, typ := range types {
-			if typ == notificationm.NotificationEntityArtistReleaseDigest {
+			if slices.Contains(digests, typ) {
 				t.Errorf("deleting a %s would delete inbox rows keyed on a user id", entity)
 			}
 		}

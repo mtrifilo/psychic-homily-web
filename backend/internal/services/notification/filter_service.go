@@ -51,11 +51,8 @@ type NotificationFilterService struct {
 	venueAlertFailuresMu sync.Mutex
 	venueAlertFailures   map[venueAlertGroupKey]time.Time
 
-	// releaseDigestFailures is the same bound for the weekly release roundup,
-	// keyed on the week bucket. Separate from venueAlertFailures because the two
-	// loops retire independently.
-	releaseDigestFailuresMu sync.Mutex
-	releaseDigestFailures   map[string]time.Time
+	// weeklyBatchFailures is the same bound for the weekly roundups.
+	weeklyBatchFailures weeklyBatchFailures
 }
 
 // NewNotificationFilterService creates a new notification filter service.
@@ -1103,6 +1100,7 @@ func (s *NotificationFilterService) GetUserNotifications(viewer contracts.ShowVi
 	s.enrichArtistShowAlertNotifications(entries, viewer)
 	s.enrichVenueShowAlertNotifications(userID, entries)
 	s.enrichArtistReleaseDigestNotifications(userID, entries)
+	s.enrichLabelDigestNotifications(userID, entries)
 	return entries, nil
 }
 
@@ -1161,9 +1159,10 @@ var emailLaneAlertTypes = []string{
 // every user who follows that venue. TestShowAlertEntityTypesExcludeVenueAlerts
 // is what stops the well-meaning edit.
 //
-// NotificationEntityArtistReleaseDigest must never be added either: its
-// entity_id is a USER id, so user 42 would read as "already told about show 42".
-// TestShowAlertEntityTypesExcludeReleaseDigests guards it.
+// NotificationEntityArtistReleaseDigest and NotificationEntityLabelDigest must
+// never be added either: their entity_id is a USER id, so user 42 would read as
+// "already told about show 42". TestShowAlertEntityTypesExcludeReleaseDigests
+// guards them.
 var showAlertEntityTypes = []string{
 	notificationm.NotificationEntityShow,
 	notificationm.NotificationEntityArtistShowAlert,

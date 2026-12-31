@@ -98,11 +98,18 @@ type AlertChannelDefaultsInput struct {
 	Email *bool `json:"email,omitempty" required:"false" doc:"Deliver this alert type by email by default"`
 }
 
+// InAppAlertDefaultInput is the update of an alert type that has no email. The
+// API refuses an email key on it rather than storing a choice nothing reads.
+type InAppAlertDefaultInput struct {
+	InApp *bool `json:"in_app,omitempty" required:"false" doc:"Deliver this alert type in-app"`
+}
+
 // SetAlertDefaultsRequest is a partial update to the account alert matrix.
 type SetAlertDefaultsRequest struct {
 	Body struct {
-		Shows    *AlertChannelDefaultsInput `json:"shows,omitempty" required:"false" doc:"Default channels for new-show alerts"`
-		Releases *AlertChannelDefaultsInput `json:"releases,omitempty" required:"false" doc:"Default channels for new-release alerts"`
+		Shows        *AlertChannelDefaultsInput `json:"shows,omitempty" required:"false" doc:"Default channels for new-show alerts"`
+		Releases     *AlertChannelDefaultsInput `json:"releases,omitempty" required:"false" doc:"Default channels for new-release alerts"`
+		LabelRoundup *InAppAlertDefaultInput    `json:"label_roundup,omitempty" required:"false" doc:"The weekly roundup across every label the user follows, off until turned on"`
 	}
 }
 
@@ -116,6 +123,9 @@ func (h *UserPreferencesHandler) SetAlertDefaultsHandler(ctx context.Context, re
 	update := authm.AccountAlertDefaultsUpdate{
 		Shows:    alertChannelUpdate(req.Body.Shows),
 		Releases: alertChannelUpdate(req.Body.Releases),
+	}
+	if req.Body.LabelRoundup != nil {
+		update.LabelRoundup = req.Body.LabelRoundup.InApp
 	}
 	// A request that pins nothing is rejected rather than silently accepted, so
 	// a client that mis-serialised its body finds out. Matches the 422 the

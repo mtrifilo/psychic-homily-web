@@ -24,7 +24,16 @@ Flat **catalogue list** pages (often defunct labels) → label + artists + relea
 3. Dry-run → confirm → verify roster `count` + sample `GET /artists/{id}/releases`
 4. **Don't register defunct labels** for refresh (frozen catalog)
 
-**Running a release batch again** normally skips what we have. The duplicate check compares titles, among at most 20 that contain the words, and doesn't look at the artist. So read the dry run for a CREATE of something we hold, and for a SKIP or UPDATE that matches another act's release, above all with short or common titles ("Love", "Demo"). **A SKIP still writes:** its tags, label and catalog number go onto the matched release. Take a wrong match out of the batch before `--confirm`.
+**Running a release batch again** normally skips what we have. A stored release is a match only when its title is the same or similar **and** it credits one of the item's artists ([the rule](../../../../cli/README.md#release-matching)). Read the dry run for:
+
+- **A SKIP or UPDATE with a similar title.** It may be another release by the same artist ("Demo", "Demo II"). The line shows the artists of both sides. **A SKIP still writes:** its tags, label and catalog number go onto the matched release, and the release's artists are linked to the label. Take a wrong match out of the batch before `--confirm`.
+- **A CREATE of something we hold.** The search needs the title spelled as we store it: "Suffer EP" does not find "Suffer", and "Cafe" does not find "Café". Take it out of the batch.
+- **A CREATE that says "Left alone".** The named release has the title but another artist, or one who is not certain. Nothing goes onto it. If the two artists are one act under two names, take the item out and give it to the owner.
+- **"will not be created", with "it is not certain that".** The artist name matched only in part, one side is a joint name ("A & B"), or each side names an artist the other lacks. Nothing is written for the item. If it is the same release, use the stored artist names in the batch. If not, take it out and add it by hand.
+- **"will not be created", with "it fits several stored releases".** State the `release_year` and `release_type` of the one you mean. If they do not settle it, we may hold the release twice: take the item out and give it to the owner.
+- **"Is this the same release?".** The title and artist match, but the year or type differs. It may be a reissue, or another release with the same title. If it is another one, take it out.
+
+The dry run ends with "Labels to add to releases we already have". Compare that list with the catalogue page before `--confirm`.
 
 ## Label registry (discography pages)
 

@@ -28,16 +28,20 @@ export interface IdentifiedRelease extends ReleaseIdentity {
   unknownLabels: string[];
 }
 
-/** The fields of GET /releases/{id} the check reads. */
-export interface CatalogRelease {
+/** The fields of GET /releases and GET /releases/search the checks read. */
+export interface ReleaseRow {
   id: number;
   title: string;
   slug: string;
   release_type?: string;
   release_year?: number | null;
+  artists?: Array<{ id: number; name: string }> | null;
+}
+
+/** The fields of GET /releases/{id} the checks read. */
+export interface CatalogRelease extends ReleaseRow {
   release_date?: string | null;
   description?: string | null;
-  artists?: Array<{ name: string }> | null;
   labels?: Array<{ name: string }> | null;
 }
 
@@ -68,7 +72,7 @@ function labelKeys(release: ReleaseIdentity): Set<string> {
   return new Set((release.labels ?? []).map(normalizeForComparison));
 }
 
-function compareYears(a: ReleaseIdentity, b: ReleaseIdentity): FactComparison {
+export function compareYears(a: ReleaseIdentity, b: ReleaseIdentity): FactComparison {
   const [yearA, yearB] = [yearOf(a), yearOf(b)];
   if (yearA === null || yearB === null) return "unknown";
   return yearA === yearB ? "same" : "different";
@@ -81,7 +85,7 @@ function compareLabels(a: ReleaseIdentity, b: ReleaseIdentity): FactComparison {
   return [...labelsA].some((label) => labelsB.has(label)) ? "same" : "different";
 }
 
-function sameTitle(a: ReleaseIdentity, b: ReleaseIdentity): boolean {
+export function sameTitle(a: ReleaseIdentity, b: ReleaseIdentity): boolean {
   return normalizeForComparison(a.title) === normalizeForComparison(b.title);
 }
 
@@ -99,7 +103,7 @@ export function mayBeSameRelease(a: ReleaseIdentity, b: ReleaseIdentity): boolea
  * the whole title would miss a stored one that differs only in accents or
  * spacing. One plain word is less likely to differ; {@link sameTitle} decides.
  * A stored title that puts an accent in this very word is still missed here,
- * and is found only through a label (see {@link releaseIdsByTitle}).
+ * and is found only through a label (see {@link releasesByTitle}).
  */
 function titleSearchTerm(title: string): string {
   const words = title.split(/\s+/).filter((word) => /^[\x21-\x7e]{4,}$/.test(word));
@@ -107,7 +111,7 @@ function titleSearchTerm(title: string): string {
   return (longest || title.trim()).slice(0, MAX_SEARCH_LENGTH);
 }
 
-function creditsNamedArtist(release: CatalogRelease): boolean {
+export function creditsNamedArtist(release: ReleaseRow): boolean {
   return (release.artists ?? []).some((artist) => !isPlaceholderArtistName(artist.name));
 }
 
@@ -118,16 +122,17 @@ function identityOf(release: CatalogRelease): ReleaseIdentity {
 /**
  * Every release the filter selects. Reads the paged list, not /releases/search:
  * that returns at most 20 rows and does not say when it dropped some. Throws
- * rather than return an incomplete set.
+ * rather than return an incomplete set. Every page must add a row, so the read
+ * ends whatever the server answers.
  */
-async function listReleases(
+export async function listReleases(
   client: APIClient,
   filter: Record<string, string>,
-): Promise<Map<number, string>> {
-  const titles = new Map<number, string>();
+): Promise<ReleaseRow[]> {
+  const rows = new Map<number, ReleaseRow>();
   for (let offset = 0; ; offset += PAGE_SIZE) {
     const page = await client.get<{
-      releases: Array<{ id: number; title: string }>;
+      releases: ReleaseRow[];
       total: number;
     }>("/releases", {
       ...filter,
@@ -135,23 +140,23 @@ async function listReleases(
       limit: String(PAGE_SIZE),
       offset: String(offset),
     });
-    for (const row of page.releases) titles.set(row.id, row.title);
-    if (offset + PAGE_SIZE >= page.total) {
-      if (titles.size < page.total) throw new Error("the release list changed while it was read");
-      return titles;
+    if (typeof page.total !== "number") throw new Error("the release list did not say how many it has");
+    const before = rows.size;
+    for (const row of page.releases) rows.set(row.id, row);
+    if (rows.size === before || offset + PAGE_SIZE >= page.total) {
+      if (rows.size < page.total) throw new Error("the release list changed while it was read");
+      return [...rows.values()];
     }
   }
 }
 
-/** Ids of the releases with this title, searched by title and among its labels' releases. */
-async function releaseIdsByTitle(client: APIClient, release: IdentifiedRelease): Promise<number[]> {
-  const titles = await listReleases(client, { search: titleSearchTerm(release.title) });
+/** The releases with this title, searched by title and among its labels' releases. */
+async function releasesByTitle(client: APIClient, release: IdentifiedRelease): Promise<ReleaseRow[]> {
+  const rows = await listReleases(client, { search: titleSearchTerm(release.title) });
   for (const labelId of release.labelIds) {
-    for (const [id, title] of await listReleases(client, { label_id: String(labelId) })) {
-      titles.set(id, title);
-    }
+    rows.push(...(await listReleases(client, { label_id: String(labelId) })));
   }
-  return [...titles].filter(([, title]) => sameTitle(release, { title })).map(([id]) => id);
+  return [...new Map(rows.filter((row) => sameTitle(release, row)).map((row) => [row.id, row])).values()];
 }
 
 /** Look up a release's labels, so it can be compared with others. */
@@ -191,9 +196,9 @@ export async function findUncreditedMatch(
   among: "all" | "uncredited" = "all",
 ): Promise<UncreditedMatch> {
   const candidates: CatalogRelease[] = [];
-  for (const id of await releaseIdsByTitle(client, release)) {
-    const candidate = await client.get<CatalogRelease>(`/releases/${id}`);
-    if (among === "uncredited" && creditsNamedArtist(candidate)) continue;
+  for (const row of await releasesByTitle(client, release)) {
+    if (among === "uncredited" && creditsNamedArtist(row)) continue;
+    const candidate = await client.get<CatalogRelease>(`/releases/${row.id}`);
     if (mayBeSameRelease(release, identityOf(candidate))) candidates.push(candidate);
   }
   if (candidates.length === 0) return { kind: "none" };

@@ -796,17 +796,16 @@ describe("checkDuplicate — label socials + founded_year enrichment (PSY-1179)"
 // hardcoded — so adding a field to a *_FIELDS list without mapping it in searchX
 // makes this fail automatically. The existing entity sets each value at BOTH the
 // top level and under nested `social`, so whichever location the mapper reads
-// (links are nested; the rest are flat), it finds the value. Covers all five
-// non-`show` entity types so release/festival are guarded too.
+// (links are nested; the rest are flat), it finds the value. Covers every
+// type checkDuplicate matches.
 
 const ENTITY_SEARCH: Record<
-  Exclude<EntityType, "show">,
+  Exclude<EntityType, "show" | "release">,
   { path: string; key: string }
 > = {
   artist: { path: "/artists/search", key: "artists" },
   venue: { path: "/venues/search", key: "venues" },
   label: { path: "/labels", key: "labels" },
-  release: { path: "/releases/search", key: "releases" },
   festival: { path: "/festivals", key: "festivals" },
 };
 
@@ -836,7 +835,7 @@ describe("checkDuplicate — fully-populated re-ingest is a pure skip (field-lis
       for (const f of fields) proposed[f] = valueFor(f);
 
       const client = mockSearchClient(cfg.path, { [cfg.key]: [existing] });
-      const result = await checkDuplicate(client, type as EntityType, proposed);
+      const result = await checkDuplicate(client, type as keyof typeof ENTITY_SEARCH, proposed);
 
       expect(result.action).toBe("skip");
       expect(result.fields.filter((f) => f.status === "new_info")).toEqual([]);
