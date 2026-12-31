@@ -125,8 +125,8 @@ const (
 	skipHeld       = "another of our artists has the old value since"
 	skipBack       = "it exists again"
 	skipTaken      = "another release has its address, now or before, or its MusicBrainz id"
-	skipNoNamed    = "it no longer exists, so the release comes back without it"
-	skipNoRelease  = "it came from a release that does not come back"
+	skipNoNamed    = "it was deleted since, or a tag or label merged into another, so the release comes back without it"
+	skipNoRelease  = "it came from a release that does not come back, and no other release of the artist has it"
 	skipNoColumn   = "the record has a value for a column that no longer exists"
 	skipNoPartner  = "the other artist no longer exists"
 	skipPlay       = "the play is gone, or was matched again since"
@@ -429,8 +429,8 @@ func planUndo(saved []change, now storedForUndo) plan {
 			continue
 		}
 		back := change{ArtistID: c.ArtistID, Name: artist.Name, MBID: c.MBID, Before: values{}, After: values{}}
-		// away has the addresses of the releases that stay deleted.
-		var away []string
+		// away has the releases that stay deleted.
+		var away []releaseCopy
 		for _, r := range c.Releases {
 			what := fmt.Sprintf("release %d", r.ID)
 			rows, gone, lost := now.fit(r.Rows)
@@ -439,10 +439,10 @@ func planUndo(saved []change, now storedForUndo) plan {
 				leave(what, skipBack, "")
 			case taken != 0:
 				leave(what, skipTaken, fmt.Sprintf("%q: release %d", r.Title, taken))
-				away = append(away, r.addresses()...)
+				away = append(away, r)
 			case lost != "":
 				leave(what, skipNoColumn, fmt.Sprintf("%q: %s", r.Title, lost))
-				away = append(away, r.addresses()...)
+				away = append(away, r)
 			default:
 				for _, name := range gone {
 					leave(fmt.Sprintf("%s on release %d", name, r.ID), skipNoNamed, "")
@@ -478,7 +478,8 @@ func planUndo(saved []change, now storedForUndo) plan {
 			case len(held) > 0:
 				leave(field, skipHeld, fmt.Sprintf("%s: artist %d", old, held[0]))
 			// The page would play what the catalog does not have.
-			case field == playerField && trimmed(old["bandcamp_embed_source"]) == catalogm.BandcampEmbedSourceReleaseDerived && slices.Contains(away, trimmed(old["bandcamp_embed_url"])):
+			case field == playerField && trimmed(old["bandcamp_embed_source"]) == catalogm.BandcampEmbedSourceReleaseDerived &&
+				anyHasAddress(away, old["bandcamp_embed_url"]) && !anyHasAddress(back.Releases, old["bandcamp_embed_url"]) && !now.onRelease(artist.ID, old["bandcamp_embed_url"]):
 				leave(field, skipNoRelease, old.String())
 			default:
 				back.set(stored, old)

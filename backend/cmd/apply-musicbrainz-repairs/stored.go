@@ -244,6 +244,12 @@ func (r releaseCopy) addresses() []string {
 	return found
 }
 
+func anyHasAddress(releases []releaseCopy, address *string) bool {
+	return slices.ContainsFunc(releases, func(r releaseCopy) bool {
+		return slices.ContainsFunc(r.addresses(), func(a string) bool { return strings.TrimSpace(a) == trimmed(address) })
+	})
+}
+
 // check refuses a copy that is not the one release, with rows that are its own.
 func (r releaseCopy) check(artistID uint) error {
 	for _, t := range copiedTables {
@@ -440,6 +446,16 @@ func loadStored(tx *gorm.DB, entries []entry, clear []string) (stored, error) {
 		return stored{}, err
 	}
 	return s, nil
+}
+
+// onRelease reports whether a release of the artist that is there has the address.
+func (s storedForUndo) onRelease(artistID uint, address *string) bool {
+	for _, links := range s.releaseLinks[artistID] {
+		if slices.Contains(links, trimmed(address)) {
+			return true
+		}
+	}
+	return false
 }
 
 func loadReleaseLinks(tx *gorm.DB, artistIDs []uint) (map[uint]map[uint][]string, error) {
@@ -709,6 +725,9 @@ type storedForUndo struct {
 	freePlays map[uint]*uint
 	// members has the keys of the recorded links between artists that are there.
 	members map[string]bool
+	// releaseLinks has by artist and release the links of the releases that are
+	// there, for each artist that had a player from a recorded release.
+	releaseLinks map[uint]map[uint][]string
 	// live has by table the columns it has now.
 	live map[string][]string
 }
@@ -716,8 +735,9 @@ type storedForUndo struct {
 // fit gives copied rows as the database would hold them now. It leaves out the
 // columns that a table has lost since, or names one that a row has a value for.
 // Where a label, a tag or a person that a row names is gone since, gone lists it,
-// and the row is as if it had been there: without the person's name where the row
-// is not a vote, and else not there.
+// and the row is as a deletion would have left it: without the person's name where
+// the row is not a vote, and else not there. A tag that was merged into another
+// counts as gone, since the record does not know the other.
 func (s storedForUndo) fit(copied rowsByTable) (fitting rowsByTable, gone []string, lost string) {
 	fitting = rowsByTable{}
 	for _, table := range mbtool.SortedKeys(copied) {
@@ -761,8 +781,11 @@ func loadStoredForUndo(tx *gorm.DB, saved []change) (storedForUndo, error) {
 	s := storedForUndo{artists: all, exists: map[uint]bool{}, taken: map[uint]uint{}, named: map[string]map[uint]bool{}, freePlays: map[uint]*uint{}, members: map[string]bool{}, live: map[string][]string{}}
 	rows := []json.RawMessage{}
 	named := map[string][]uint{}
-	var plays, sources []uint
+	var plays, sources, derived []uint
 	for _, c := range saved {
+		if len(c.Releases) > 0 && trimmed(c.Before["bandcamp_embed_source"]) == catalogm.BandcampEmbedSourceReleaseDerived {
+			derived = append(derived, c.ArtistID)
+		}
 		for _, r := range c.Releases {
 			rows = append(rows, r.Rows["releases"]...)
 			for table, ids := range r.names() {
@@ -819,6 +842,11 @@ func loadStoredForUndo(tx *gorm.DB, saved []change) (storedForUndo, error) {
 		}
 		for _, r := range there {
 			s.named[r.Name][r.ID] = true
+		}
+	}
+	if len(derived) > 0 {
+		if s.releaseLinks, err = loadReleaseLinks(tx, derived); err != nil {
+			return storedForUndo{}, err
 		}
 	}
 	if len(plays) > 0 {

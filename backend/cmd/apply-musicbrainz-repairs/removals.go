@@ -278,7 +278,7 @@ func printWhatGoesAlong(out *bytes.Buffer, tx *gorm.DB, changes []change, now ar
 		return nil
 	}
 	fmt.Fprintln(out, "What goes with the releases, and comes back with an undo:")
-	fromID := []string{}
+	again := []string{}
 	for _, c := range changes {
 		artist := now.byID[c.ArtistID]
 		for _, r := range c.Releases {
@@ -288,8 +288,12 @@ func printWhatGoesAlong(out *bytes.Buffer, tx *gorm.DB, changes []change, now ar
 			if err := json.Unmarshal(r.Rows["releases"][0], &of); err != nil {
 				return err
 			}
-			if trimmed(of.Group) != "" && artist.mbid() != "" {
-				fromID = append(fromID, fmt.Sprintf("release %d, artist last read %s", r.ID, cmp.Or(shared.DerefOrEmpty(artist.all["discography_synced_at"]), "never")))
+			if artist.mbid() != "" {
+				line := fmt.Sprintf("release %d, artist last read %s", r.ID, cmp.Or(shared.DerefOrEmpty(artist.all["discography_synced_at"]), "never"))
+				if trimmed(of.Group) == "" {
+					line += ", only if MusicBrainz has an album of this title: the release has no MusicBrainz id"
+				}
+				again = append(again, line)
 			}
 			ids := r.names()
 			fmt.Fprintf(out, "    release %d %q, links %q", r.ID, r.Title, r.addresses())
@@ -306,9 +310,9 @@ func printWhatGoesAlong(out *bytes.Buffer, tx *gorm.DB, changes []change, now ar
 	fmt.Fprintf(out, `What can create a deleted release again, as a new one, after which the undo leaves the old one out:
   an admin's import of the page it came from, for any release;
   ENABLE_ARTIST_DISCOGRAPHY_SWEEP=1, 90 days after it last read the artist, and backfill-artist-discography,
-    which a person runs, for an album with a MusicBrainz id of an artist that keeps its own: %d
-`, len(fromID))
-	for _, line := range fromID {
+    which a person runs, for an album or EP of an artist that keeps its MusicBrainz id: %d
+`, len(again))
+	for _, line := range again {
 		fmt.Fprintf(out, "    %s\n", line)
 	}
 	fmt.Fprintln(out)
@@ -336,8 +340,8 @@ func printNextPlayers(out *bytes.Buffer, tx *gorm.DB, changes []change, gone []u
     can give a wrong player until it is gone.
   ENABLE_RELEASE_LINKS_SWEEP=1, and backfill-release-links, which a person runs, give a release that has a
     MusicBrainz id and no Bandcamp link one, also where a person took it away.
-  Saving or accepting the artist's Bandcamp page anew asks that page for an album. An artist without a page
-    can get one from ENABLE_ARTIST_LINKS_SWEEP=1.
+  Saving or accepting the artist's Bandcamp page anew asks that page for an album. An artist with a
+    MusicBrainz id and without a page can get one from ENABLE_ARTIST_LINKS_SWEEP=1.
 `)
 	for _, c := range changes {
 		artist, rule := now.byID[c.ArtistID], "nothing now"

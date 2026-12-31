@@ -328,6 +328,7 @@ func (s *RepairSuite) TestReplacesOnlyAPlayerThatIsLost() {
 		"Listed": {"release_derived", true, false, func(string) string { return "" }},
 		"Manual": {"manual", false, false, func(old string) string { return old }},
 		"Shared": {"release_derived", false, true, func(old string) string { return old }},
+		"Orphan": {"release_derived", false, false, func(old string) string { return old }},
 	}
 	var list removals
 	artists, players := map[string]uint{}, map[string]string{}
@@ -341,7 +342,11 @@ func (s *RepairSuite) TestReplacesOnlyAPlayerThatIsLost() {
 			s.exec(`UPDATE releases SET release_year = 2020 WHERE id = ?`, s.release("Newer", artist))
 		}
 		artists[name], players[name] = artist, albumOf(gone)
-		s.exec(`UPDATE artists SET bandcamp_embed_url = ?, bandcamp_embed_source = ? WHERE id = ?`, albumOf(gone), c.source, artist)
+		if name == "Orphan" {
+			// No release of the artist has it.
+			players[name] = "https://orphan.bandcamp.com/album/one"
+		}
+		s.exec(`UPDATE artists SET bandcamp_embed_url = ?, bandcamp_embed_source = ? WHERE id = ?`, players[name], c.source, artist)
 		list.Releases = append(list.Releases, releaseRemoval{gone, "Gone of " + name, artist, false})
 		if c.listed {
 			list.Players = append(list.Players, valueRemoval{artist, name, albumOf(gone)})
@@ -369,6 +374,35 @@ func (s *RepairSuite) TestReplacesOnlyAPlayerThatIsLost() {
 	s.Equal(start["artists"], s.everything()["artists"])
 }
 
+// A player comes back without the release it came from where another release of the
+// artist has the same address, be it put back with it or there all the time.
+func (s *RepairSuite) TestUndoKeepsAPlayerThatAnotherReleaseHas() {
+	for _, listed := range []bool{true, false} {
+		s.TearDownTest()
+		s.SetupTest()
+		artist := s.artist("Nimbus", "", nil)
+		first, second := s.release("First", artist), s.release("Second", artist)
+		album := albumOf(first)
+		s.exec(`UPDATE artists SET bandcamp_embed_url = ?, bandcamp_embed_source = 'release_derived' WHERE id = ?`, album, artist)
+		list := removals{Releases: []releaseRemoval{{first, "First", artist, false}}}
+		if listed {
+			s.exec(`UPDATE release_external_links SET url = ? WHERE release_id = ?`, album, second)
+			list.Releases = append(list.Releases, releaseRemoval{second, "Second", artist, false})
+		}
+		record := s.apply(s.removal(list))
+		s.Require().NotEqual(&album, s.of(artist, "bandcamp_embed_url"))
+		if !listed {
+			s.exec(`UPDATE release_external_links SET url = ? WHERE release_id = ?`, album, second)
+		}
+		s.exec(`UPDATE releases SET musicbrainz_release_group_id = ? WHERE id = ?`, s.groupIn(record, "First"), s.release("Taker", s.artist("Cirrus", "", nil)))
+		out, _ := s.dryRun(options{undoPath: record})
+		s.Contains(out, skipTaken+": 1\n")
+		s.NotContains(out, skipNoRelease)
+		s.apply(options{undoPath: record})
+		s.Equal(&album, s.of(artist, "bandcamp_embed_url"), listed)
+	}
+}
+
 // groupIn reads the MusicBrainz id of a release from a record.
 func (s *RepairSuite) groupIn(record, title string) string {
 	saved, _, err := mbtool.ReadSaved(record, checkSaved)
@@ -393,6 +427,8 @@ func (s *RepairSuite) TestSaysWhatCanComeBack() {
 	page, album := "https://cirrus.bandcamp.com", "https://cirrus.bandcamp.com/album/one"
 	artist := s.artist("Cirrus", mbid(1), func(a *catalogm.Artist) { a.Social.Bandcamp = &page })
 	gone, same, linkless := s.release("Gone", artist), s.release("Same", artist), s.release("Linkless", artist)
+	imported := s.release("Imported", artist)
+	s.exec(`UPDATE releases SET musicbrainz_release_group_id = NULL WHERE id = ?`, imported)
 	s.exec(`UPDATE release_external_links SET url = ? WHERE release_id = ?`, album, same)
 	s.exec(`DELETE FROM release_external_links WHERE release_id = ?`, linkless)
 	s.exec(`UPDATE artists SET bandcamp_embed_url = ?, bandcamp_embed_source = 'profile_resolved' WHERE id = ?`, album, artist)
@@ -400,10 +436,10 @@ func (s *RepairSuite) TestSaysWhatCanComeBack() {
 	other := s.release("Other", unmatched)
 	out, _ := s.dryRun(s.removal(removals{
 		Players:  []valueRemoval{{artist, "Cirrus", album}},
-		Releases: []releaseRemoval{{gone, "Gone", artist, false}, {other, "Other", unmatched, false}},
+		Releases: []releaseRemoval{{gone, "Gone", artist, false}, {imported, "Imported", artist, false}, {other, "Other", unmatched, false}},
 	}))
 	for _, want := range []string{
-		fmt.Sprintf("of an artist that keeps its own: 1\n    release %d, artist last read never\n", gone),
+		fmt.Sprintf("of an artist that keeps its MusicBrainz id: 2\n    release %d, artist last read never\n    release %d, artist last read never, only if", gone, imported),
 		`the player that goes is stored as "profile_resolved"`, "has the address of the player that goes\n",
 		"releases that can still get a Bandcamp link from MusicBrainz: 1\n",
 	} {
