@@ -179,6 +179,22 @@ describe('DeleteAccountDialog, no password, signed in recently', () => {
     ).toBeInTheDocument()
   })
 
+  it('sends an account that has no address to support on both steps', async () => {
+    summaryReply = () => Promise.resolve(summary({ email: undefined }))
+    renderPage()
+    expect(
+      await screen.findByText(/You can recover your account by contacting support during this period\./)
+    ).toBeInTheDocument()
+    await press('Continue')
+    await confirmAndDelete()
+
+    expect(
+      await screen.findByText(
+        'If you change your mind, contact support to recover your account before the deletion date.'
+      )
+    ).toBeInTheDocument()
+  })
+
   it('shows the outcome of a success that names no date', async () => {
     deleteReply = () => Promise.resolve({ success: true })
     await openForm()
