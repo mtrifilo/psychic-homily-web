@@ -146,10 +146,10 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 // query asks the download for every name of ours, and for the links to every
 // artist that shares a bill with one of them.
 func query(ours *snapshot) mbdump.NamesakeQuery {
-	q := mbdump.NamesakeQuery{Key: nameKey, Names: map[string]bool{}}
+	q := mbdump.NamesakeQuery{Key: mbtool.NameKey, Names: map[string]bool{}}
 	peers := map[string]bool{}
 	for _, a := range ours.Artists {
-		q.Names[nameKey(a.Name)] = true
+		q.Names[mbtool.NameKey(a.Name)] = true
 		for mbid := range a.Bills {
 			peers[mbid] = true
 		}

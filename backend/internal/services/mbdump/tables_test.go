@@ -2,6 +2,8 @@ package mbdump_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,8 +34,12 @@ func TestTables_HoldsEveryTableTheLoadersRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	credits, err := dump.LoadAlbumCredits(context.Background(), []string{album}, []string{artist})
+	if err != nil {
+		t.Fatal(err)
+	}
 	tables := mbdump.Tables()
-	for _, read := range append(slices.Clone(links.Rows), pressings.Rows...) {
+	for _, read := range slices.Concat(links.Rows, pressings.Rows, credits.Rows) {
 		if !slices.Contains(tables, read.Table) {
 			t.Errorf("a loader reads table %s, which Tables lacks", read.Table)
 		}
@@ -41,6 +47,16 @@ func TestTables_HoldsEveryTableTheLoadersRead(t *testing.T) {
 	slices.Sort(tables)
 	if unique := slices.Compact(slices.Clone(tables)); len(unique) != len(tables) {
 		t.Errorf("Tables names a table twice: %v", tables)
+	}
+}
+
+// A new sum here means that every copy counts as out of date and about 8 GB are
+// downloaded again. That is right for a table more, and wrong for a tidier order.
+func TestTables_KeepsTheVersionOfTheCopies(t *testing.T) {
+	const want = "40a165383b73292b"
+	sum := sha256.Sum256([]byte(strings.Join(mbdump.Tables(), " ")))
+	if got := hex.EncodeToString(sum[:8]); got != want {
+		t.Errorf("the names or their order changed: %s, want %s", got, want)
 	}
 }
 

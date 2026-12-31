@@ -30,6 +30,9 @@ type Dump struct {
 	Names map[int]string
 	// Albums maps a release group's row id to its MusicBrainz id.
 	Albums map[int]string
+	// AlbumCredits gives release groups a title, a credit of their own and
+	// secondary types, by row. One without has the credit of a stranger.
+	AlbumCredits map[int]AlbumCredit
 	// MergedAlbums maps an old release group id to the row that replaced it.
 	MergedAlbums map[string]int
 	Labels       []Label
@@ -56,6 +59,26 @@ const (
 	Person = 1
 	Group  = 2
 )
+
+// Secondary types of album a fixture can hold, by row.
+const (
+	Compilation = 1
+	Live        = 6
+)
+
+// AlbumCredit is what else a release group's row holds.
+type AlbumCredit struct {
+	Title          string
+	Names          []CreditName
+	SecondaryTypes []int
+}
+
+// CreditName is one artist of a credit. JoinPhrase is the text after the name,
+// as COPY writes it.
+type CreditName struct {
+	Artist         int
+	As, JoinPhrase string
+}
 
 // Detail is what else an artist's row holds; 0 is none.
 type Detail struct {
@@ -192,6 +215,9 @@ func Write(t testing.TB, d Dump) string {
 	return dir
 }
 
+// albumCredit is added to a release group's row to give the row of its credit.
+const albumCredit = 700000
+
 // writeAlbums writes the rows of the album tables. Row 900001 of each is there
 // so that no table is empty, and no fixture asks for it.
 func writeAlbums(d Dump, row func(table string, columns int, set map[int]string)) {
@@ -201,9 +227,27 @@ func writeAlbums(d Dump, row func(table string, columns int, set map[int]string)
 	for id, name := range map[int]string{Official: "Official", Promotion: "Promotion", Bootleg: "Bootleg"} {
 		row("release_status", 6, map[int]string{0: strconv.Itoa(id), 1: name})
 	}
-	row("release_group", 8, map[int]string{0: "900001", 1: "99999999-0000-4000-8000-000000000003"})
+	row("release_group", 8, map[int]string{0: "900001", 1: "99999999-0000-4000-8000-000000000003", 3: "900001"})
+	for id, name := range map[int]string{Compilation: "Compilation", Live: "Live"} {
+		row("release_group_secondary_type", 6, map[int]string{0: strconv.Itoa(id), 1: name})
+	}
+	row("release_group_secondary_type_join", 3, map[int]string{0: "900001", 1: strconv.Itoa(Live)})
 	for id, gid := range d.Albums {
-		row("release_group", 8, map[int]string{0: strconv.Itoa(id), 1: gid})
+		album, credited := d.AlbumCredits[id]
+		credit := "900001"
+		if credited {
+			credit = strconv.Itoa(albumCredit + id)
+			row("artist_credit", 7, map[int]string{0: credit, 1: "credit", 2: strconv.Itoa(len(album.Names))})
+			// Written last to first: the export keeps no order.
+			for i := len(album.Names) - 1; i >= 0; i-- {
+				n := album.Names[i]
+				row("artist_credit_name", 5, map[int]string{0: credit, 1: strconv.Itoa(i), 2: strconv.Itoa(n.Artist), 3: n.As, 4: n.JoinPhrase})
+			}
+		}
+		for _, kind := range album.SecondaryTypes {
+			row("release_group_secondary_type_join", 3, map[int]string{0: strconv.Itoa(id), 1: strconv.Itoa(kind)})
+		}
+		row("release_group", 8, map[int]string{0: strconv.Itoa(id), 1: gid, 2: album.Title, 3: credit})
 	}
 	row("release_group_gid_redirect", 3, map[int]string{0: "99999999-0000-4000-8000-000000000006", 1: "900001"})
 	for gid, id := range d.MergedAlbums {

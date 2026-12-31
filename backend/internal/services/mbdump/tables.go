@@ -12,8 +12,11 @@ import (
 const SchemaSequence = schemaSequence
 
 // Tables returns the names of the tables a local copy of the export holds: the
-// ones this package's loaders read, then the ones kept for reports to come. It
-// is the only such list; whatever unpacks an archive takes it from here.
+// ones this package's loaders read, and more for reports to come. It is the only
+// such list; whatever unpacks an archive takes it from here. The names and their
+// order are part of a copy's version: any change to either makes every copy out
+// of date, and the next refresh downloads the export again. So a table stays in
+// its place when it gets a loader.
 func Tables() []string {
 	var names []string
 	for _, t := range []table{
@@ -27,7 +30,7 @@ func Tables() []string {
 		names = append(names, t.name)
 	}
 	return append(names,
-		// No loader yet: web links, places and album facts.
+		// Web links, places and album facts, with or without a loader.
 		"area", "area_type", "l_area_area",
 		"artist_alias", "artist_type",
 		"label_gid_redirect", "l_artist_label",
