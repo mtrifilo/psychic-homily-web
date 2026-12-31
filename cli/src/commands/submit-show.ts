@@ -9,7 +9,7 @@ import { TagResolver, formatTagsPreview, formatFuzzyWarning } from "../lib/tags"
 import type { TagInput, ResolvedTag } from "../lib/tags";
 import * as display from "../lib/display";
 import { green, yellow, dim, gray } from "../lib/ansi";
-import { isShowTimezoneResolved, knownTimezone, resolveVenueTimezone, localTimeToUTC } from "../lib/timezone";
+import { knownTimezone, resolveVenueTimezone, localTimeToUTC } from "../lib/timezone";
 import { venueZones, type VenueZone, type ZoneOf, type ZonePlace } from "../lib/venueZone";
 import { isValidSetType, statedSlot } from "../lib/setType";
 import { readEventDate, resolveShowTimes } from "../lib/showTimes";
@@ -54,10 +54,10 @@ export function normalizeDate(
   state?: string,
   timezone?: string,
 ): string {
-  const zone = resolveVenueTimezone(state, timezone);
+  const zone = knownTimezone({ state, timezone });
+  if (zone === undefined) return date;
   const reading = readEventDate(date, zone);
   if (reading === null) return date;
-  if (reading.kind !== "instant" && !isShowTimezoneResolved(state, timezone)) return date;
 
   switch (reading.kind) {
     case "day":
@@ -462,9 +462,9 @@ export function firstVenuePlace(venues: ResolvedVenue[], input: { state: string;
   return { city: input.venues[0]?.city, state: input.venues[0]?.state || input.state };
 }
 
-/** The zone a built plan's clocks are read in. Empty when none is known. */
-function planVenueZone(plan: ShowPlan): { state?: string; timezone?: string } {
-  return { timezone: plan.zone ? plan.zone.timezone : knownTimezone(firstVenuePlace(plan.venues, plan.input)) };
+/** The zone a built plan's clocks are read in, undefined when none is known. */
+function planTimezone(plan: ShowPlan): string | undefined {
+  return plan.zone ? plan.zone.timezone : knownTimezone(firstVenuePlace(plan.venues, plan.input));
 }
 
 /** The first venue's zone. A venue item of the same run is placed by what the item states. */
@@ -487,13 +487,11 @@ function plannedItem(venue: ResolvedVenue, planned: PlannedVenue[]): PlannedVenu
  * than a second derivation of it.
  */
 export function planShowTimes(plan: ShowPlan): ShowTimes {
-  const zone = planVenueZone(plan);
   return resolveShowTimes({
     eventDate: plan.input.event_date,
     statedDoors: plan.input.doors_at,
     statedMusic: plan.input.music_at,
-    state: zone.state,
-    timezone: zone.timezone,
+    timezone: planTimezone(plan),
   });
 }
 
@@ -511,15 +509,12 @@ export function planShowTimes(plan: ShowPlan): ShowTimes {
  * caller stated both.
  */
 function showStartInstant(plan: ShowPlan, times: ShowTimes): string {
-  const zone = planVenueZone(plan);
-  const reading = readEventDate(
-    plan.input.event_date,
-    resolveVenueTimezone(zone.state, zone.timezone),
-  );
+  const timezone = planTimezone(plan);
+  const reading = readEventDate(plan.input.event_date, resolveVenueTimezone(undefined, timezone));
   if (times.musicAt !== undefined && reading?.kind === "day") {
     return times.musicAt;
   }
-  return normalizeDate(plan.input.event_date, zone.state, zone.timezone);
+  return normalizeDate(plan.input.event_date, undefined, timezone);
 }
 
 /** Build the API request body for creating a show. */
@@ -638,11 +633,8 @@ function venueKeyer(): (plan: ShowPlan) => string[] {
 
 /** The venue-local calendar day a plan's show lands on. */
 function planDay(plan: ShowPlan): string {
-  const zone = planVenueZone(plan);
-  const reading = readEventDate(
-    plan.input.event_date,
-    resolveVenueTimezone(zone.state, zone.timezone),
-  );
+  const timezone = planTimezone(plan);
+  const reading = readEventDate(plan.input.event_date, resolveVenueTimezone(undefined, timezone));
   return reading ? reading.day : String(plan.input.event_date).slice(0, 10);
 }
 
@@ -669,15 +661,14 @@ export async function flagTicketURLReuse(client: APIClient, plans: ShowPlan[]): 
   const cache: TicketURLLookupCache = new Map();
   for (const plan of creatable) {
     const venueIds = plan.venues.filter((v) => v.id !== undefined).map((v) => v.id!);
-    const zone = planVenueZone(plan);
     try {
       const { reuse, truncated, unsupported } = await findTicketURLReuse(
         client,
         plan.input.ticket_url ?? "",
         venueIds,
         plan.input.event_date,
-        zone.state,
-        zone.timezone,
+        undefined,
+        planTimezone(plan),
         cache,
       );
       if (reuse.length > 0) plan.ticketReuse = reuse;
@@ -828,9 +819,13 @@ function zoneRefusal(plan: ShowPlan, planned: PlannedVenue[]): string | undefine
   const venue = plan.venues[0];
   const item = plannedItem(venue, planned);
   const place = item ?? firstVenuePlace(plan.venues, plan.input);
-  const which = venue.id !== undefined ? ` (ID ${venue.id}, stored without one)` : item ? " (its venue item is still created)" : "";
-  const placed = "city, state and country; outside the US, use an empty state where it is also a US code";
-  const remedy = venue.id !== undefined ? `Correct the stored venue's ${placed}` : item ? `Correct the venue item's ${placed}` : "Add it as a venue item with its country, before the show or in the same batch file";
+  const correct = "city, state and country; outside the US, use an empty state where it is also a US code";
+  const [which, remedy] =
+    venue.id !== undefined
+      ? [` (ID ${venue.id}, stored without one)`, `Correct the stored venue's ${correct}`]
+      : item
+        ? [" (its venue item is still created)", `Correct the venue item's ${correct}`]
+        : ["", "Add it as a venue item with its country, before the show or in the same batch file"];
   return (
     `event_date: this show is left out, because no time zone is known for "${quoteLineValue(venue.name)}" in ${quoteLineValue(placeLabel(place))}${which}: ` +
     `${plan.zone.why}. ${remedy}. Or give the start with its UTC offset, as in 2026-06-01T20:00:00+01:00`
@@ -945,10 +940,11 @@ export async function submitShows(
   }
 
   // 3. Display preview
+  const zoneOfPlan = (plan: ShowPlan) => ({ timezone: planTimezone(plan) });
   displayPreview(plans, resolvedTags);
-  if (!confirm) await reportSameNightOtherRooms(client, plans, planVenueZone);
+  if (!confirm) await reportSameNightOtherRooms(client, plans, zoneOfPlan);
   if (!confirm) await reportArtistNameFlags(client, plans);
-  if (!confirm) await reportSameRoomOtherTime(client, plans, planVenueZone, (p) => { const b = buildShowPayload(p); return String(b.music_at ?? b.event_date); });
+  if (!confirm) await reportSameRoomOtherTime(client, plans, zoneOfPlan, (p) => { const b = buildShowPayload(p); return String(b.music_at ?? b.event_date); });
 
   // 4. Fill empty venue addresses the batch states. Duplicate shows count:
   // a calendar refresh whose shows all exist still carries the address.
