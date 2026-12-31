@@ -614,6 +614,7 @@ export const apiRequest = async <T = unknown>(
       reportNetworkFailure({
         endpointPath,
         method: config.method || 'GET',
+        isAuthEndpoint,
         error: networkError,
       })
     }
