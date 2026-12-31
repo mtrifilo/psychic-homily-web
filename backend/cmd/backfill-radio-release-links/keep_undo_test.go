@@ -59,32 +59,34 @@ func TestReadKeepList(t *testing.T) {
 }
 
 func TestParseAppliedChanges(t *testing.T) {
-	to := uint(12)
+	to, artistID := uint(12), uint(7)
 	want := []catalog.RadioReleaseLinkChange{
-		{PlayID: 1, Outcome: catalog.RadioReleaseLinkRemovedNotCredited, CurrentReleaseID: 10, CurrentReleaseLinkSource: "matcher"},
-		{PlayID: 2, Outcome: catalog.RadioReleaseLinkRelinkedCredited, CurrentReleaseID: 11, NewReleaseID: &to},
+		{PlayID: 1, EpisodeID: 3, ArtistID: &artistID, Outcome: catalog.RadioReleaseLinkRemovedNotCredited, CurrentReleaseID: 10, CurrentReleaseLinkSource: "matcher"},
+		{PlayID: 2, EpisodeID: 4, Outcome: catalog.RadioReleaseLinkRelinkedCredited, CurrentReleaseID: 11, NewReleaseID: &to},
 	}
 	changes, err := parseAppliedChanges(changeListRows(want))
 	require.NoError(t, err)
 	assert.Equal(t, []catalog.RadioReleaseLinkApplied{
-		{PlayID: 1, FromReleaseID: 10, FromSource: "matcher"},
-		{PlayID: 2, FromReleaseID: 11, ToReleaseID: &to},
+		{PlayID: 1, EpisodeID: 3, ArtistID: &artistID, FromReleaseID: 10, FromSource: "matcher"},
+		{PlayID: 2, EpisodeID: 4, FromReleaseID: 11, ToReleaseID: &to},
 	}, changes, "a written change list holds everything the undo needs")
 
-	valid := []string{"1", "removed_not_credited", "7", "10", "", "false", "matcher"}
+	valid := []string{"1", "removed_not_credited", "7", "10", "", "false", "matcher", "3"}
 	for _, tt := range []struct {
 		name    string
 		row     []string
 		wantErr string
 	}{
 		{"play listed twice", valid, "entry 2: play 1 is listed twice"},
-		{"bad play", []string{"x", "removed_not_credited", "", "10", "", "false", ""}, "play_id"},
-		{"no earlier release", []string{"2", "removed_not_credited", "", "", "", "false", ""}, "from_release_id"},
-		{"relink without a target", []string{"2", "relinked_credited", "", "10", "", "false", ""}, "to_release_id"},
-		{"removal with a target", []string{"2", "removed_not_credited", "", "10", "11", "false", ""}, "a removal with the to_release_id"},
-		{"kept link", []string{"2", "kept_credited", "", "10", "", "false", ""}, "is not an outcome that changes a link"},
-		{"admin source", []string{"2", "removed_not_credited", "", "10", "", "false", "admin"}, "is not a from_source"},
-		{"unknown source", []string{"2", "removed_not_credited", "", "10", "", "false", "someone"}, "is not a from_source"},
+		{"bad play", []string{"x", "removed_not_credited", "", "10", "", "false", "", "3"}, "play_id"},
+		{"no earlier release", []string{"2", "removed_not_credited", "", "", "", "false", "", "3"}, "from_release_id"},
+		{"relink without a target", []string{"2", "relinked_credited", "", "10", "", "false", "", "3"}, "to_release_id"},
+		{"removal with a target", []string{"2", "removed_not_credited", "", "10", "11", "false", "", "3"}, "a removal with the to_release_id"},
+		{"kept link", []string{"2", "kept_credited", "", "10", "", "false", "", "3"}, "is not an outcome that changes a link"},
+		{"admin source", []string{"2", "removed_not_credited", "", "10", "", "false", "admin", "3"}, "is not a from_source"},
+		{"no episode", []string{"2", "removed_not_credited", "", "10", "", "false", "", ""}, "episode_id"},
+		{"bad artist", []string{"2", "removed_not_credited", "x", "10", "", "false", "", "3"}, "artist_id"},
+		{"unknown source", []string{"2", "removed_not_credited", "", "10", "", "false", "someone", "3"}, "is not a from_source"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := parseAppliedChanges([][]string{changeListHeader, valid, tt.row})

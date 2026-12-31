@@ -183,9 +183,9 @@ func TestRun_DryRunThenConfirm(t *testing.T) {
 		assert.True(t, strings.HasPrefix(strings.ToUpper(stmt), "SELECT"), "dry run issued a non-SELECT statement: %s", stmt)
 	}
 	assert.Equal(t, mustReadChangeList(t, planPath), [][]string{
-		{"play_id", "outcome", "artist_id", "from_release_id", "to_release_id", "admin_set", "from_source"},
-		{fmt.Sprint(removed), "removed_not_credited", fmt.Sprint(tySegall.ID), fmt.Sprint(chrome), "", "false", catalogm.RadioPlayReleaseLinkSourceMatcher},
-		{fmt.Sprint(relinked), "relinked_credited", fmt.Sprint(tmbg.ID), fmt.Sprint(borisFlood), fmt.Sprint(tmbgFlood), "false", ""},
+		{"play_id", "outcome", "artist_id", "from_release_id", "to_release_id", "admin_set", "from_source", "episode_id"},
+		{fmt.Sprint(removed), "removed_not_credited", fmt.Sprint(tySegall.ID), fmt.Sprint(chrome), "", "false", catalogm.RadioPlayReleaseLinkSourceMatcher, fmt.Sprint(seed.episodeID)},
+		{fmt.Sprint(relinked), "relinked_credited", fmt.Sprint(tmbg.ID), fmt.Sprint(borisFlood), fmt.Sprint(tmbgFlood), "false", "", fmt.Sprint(seed.episodeID)},
 	})
 
 	out.Reset()

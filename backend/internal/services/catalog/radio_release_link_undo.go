@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/lib/pq"
@@ -12,7 +13,11 @@ import (
 // RadioReleaseLinkApplied is one change a live BackfillRadioReleaseLinks run
 // made: the link the play had, and the release the run gave it.
 type RadioReleaseLinkApplied struct {
-	PlayID        uint
+	PlayID uint
+	// EpisodeID is the play's episode, which no writer changes.
+	EpisodeID uint
+	// ArtistID is the play's linked artist at the run.
+	ArtistID      *uint
 	FromReleaseID uint
 	// FromSource is the release_link_source before the run, "" for NULL.
 	FromSource string
@@ -65,11 +70,22 @@ type RadioReleaseLinkUndoSkip struct {
 type RadioReleaseLinkUndoReport struct {
 	Restorable []RadioReleaseLinkApplied
 	Skipped    []RadioReleaseLinkUndoSkip
+	// ArtistChanged holds the Restorable changes whose play is linked to
+	// another artist, or none, since the run: the earlier release may not fit
+	// the new artist.
+	ArtistChanged []RadioReleaseLinkApplied
 }
+
+// ErrRadioReleaseLinkOtherDatabase: a play the undo was given has another
+// episode here, so the changes were made in another database.
+var ErrRadioReleaseLinkOtherDatabase = errors.New("the changes were made in another database")
 
 // UndoRadioReleaseLinks gives each play its FromReleaseID and FromSource back,
 // but only where the play still has the release and source the run left and
-// the earlier release exists. changes holds each play at most once.
+// the earlier release exists. changes holds each play at most once. A play
+// that has another episode than its change names refuses all of them with
+// ErrRadioReleaseLinkOtherDatabase: play ids mean other plays there, and one
+// without a release looks just like one whose link the run removed.
 //
 // It runs like BackfillRadioReleaseLinks: a dry run is READ ONLY, a live run
 // judges and writes in one REPEATABLE READ transaction that rolls back as a
@@ -100,12 +116,14 @@ func evaluateReleaseLinkUndo(tx *gorm.DB, changes []RadioReleaseLinkApplied) (*R
 	// One row per change, in the order given.
 	var current []struct {
 		PlayExists    bool
+		EpisodeID     uint
+		ArtistID      *uint
 		ReleaseID     *uint
 		Source        string
 		ReleaseExists bool
 	}
 	if err := tx.Raw(`
-SELECT p.id IS NOT NULL AS play_exists, p.release_id, COALESCE(p.release_link_source, '') AS source,
+SELECT p.id IS NOT NULL AS play_exists, COALESCE(p.episode_id, 0) AS episode_id, p.artist_id, p.release_id, COALESCE(p.release_link_source, '') AS source,
        r.id IS NOT NULL AS release_exists
 FROM unnest(?::bigint[], ?::bigint[]) WITH ORDINALITY AS v(play_id, from_release_id, n)
 LEFT JOIN radio_plays p ON p.id = v.play_id
@@ -117,6 +135,10 @@ ORDER BY v.n`, pq.Array(playIDs), pq.Array(fromIDs)).Scan(&current).Error; err !
 	report := &RadioReleaseLinkUndoReport{}
 	for i, c := range changes {
 		now := current[i]
+		if now.PlayExists && now.EpisodeID != c.EpisodeID {
+			return nil, fmt.Errorf("%w: play %d has episode %d here and episode %d in the change list",
+				ErrRadioReleaseLinkOtherDatabase, c.PlayID, now.EpisodeID, c.EpisodeID)
+		}
 		skip := RadioReleaseLinkUndoSkip{Change: c, CurrentReleaseID: now.ReleaseID, CurrentSource: now.Source}
 		switch {
 		case !now.PlayExists:
@@ -129,6 +151,9 @@ ORDER BY v.n`, pq.Array(playIDs), pq.Array(fromIDs)).Scan(&current).Error; err !
 			skip.Reason = RadioReleaseLinkUndoReleaseGone
 		default:
 			report.Restorable = append(report.Restorable, c)
+			if !uintPtrEq(now.ArtistID, c.ArtistID) {
+				report.ArtistChanged = append(report.ArtistChanged, c)
+			}
 			continue
 		}
 		report.Skipped = append(report.Skipped, skip)

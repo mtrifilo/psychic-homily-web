@@ -77,6 +77,16 @@ func parseAppliedChange(row []string) (catalog.RadioReleaseLinkApplied, error) {
 	if change.FromReleaseID, err = parseID(field("from_release_id")); err != nil {
 		return change, fmt.Errorf("from_release_id: %w", err)
 	}
+	if change.EpisodeID, err = parseID(field("episode_id")); err != nil {
+		return change, fmt.Errorf("episode_id: %w", err)
+	}
+	if artist := field("artist_id"); artist != "" {
+		artistID, err := parseID(artist)
+		if err != nil {
+			return change, fmt.Errorf("artist_id: %w", err)
+		}
+		change.ArtistID = &artistID
+	}
 	switch {
 	case outcome.IsRelink():
 		toID, err := parseID(to)
@@ -131,12 +141,11 @@ func formatUndoReport(r *catalog.RadioReleaseLinkUndoReport, opts runOptions) st
 		fmt.Fprintln(out)
 	}
 	fmt.Fprintln(out)
+	fmt.Fprintf(out, "--- Links that go back although the play has another linked artist since the run (%d) ---\n", len(r.ArtistChanged))
+	writeRestoredLinks(out, r.ArtistChanged)
 	if opts.verbose {
 		fmt.Fprintf(out, "--- Every restored link (%d) ---\n", len(r.Restorable))
-		for _, c := range r.Restorable {
-			fmt.Fprintf(out, "  play %d: %s -> %s\n", c.PlayID, formatLink(c.ToReleaseID, c.ToSource()), formatLink(&c.FromReleaseID, c.FromSource))
-		}
-		fmt.Fprintln(out)
+		writeRestoredLinks(out, r.Restorable)
 	}
 
 	if opts.confirm {
@@ -145,6 +154,13 @@ func formatUndoReport(r *catalog.RadioReleaseLinkUndoReport, opts runOptions) st
 		fmt.Fprintln(out, "DRY RUN: no DB writes. Re-run with --confirm to apply.")
 	}
 	return out.String()
+}
+
+func writeRestoredLinks(out *strings.Builder, changes []catalog.RadioReleaseLinkApplied) {
+	for _, c := range changes {
+		fmt.Fprintf(out, "  play %d: %s -> %s\n", c.PlayID, formatLink(c.ToReleaseID, c.ToSource()), formatLink(&c.FromReleaseID, c.FromSource))
+	}
+	fmt.Fprintln(out)
 }
 
 // formatLink renders a play's release and its source.

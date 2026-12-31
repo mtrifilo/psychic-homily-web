@@ -12,7 +12,8 @@ func applied(report *RadioReleaseLinkReport) []RadioReleaseLinkApplied {
 	changes := make([]RadioReleaseLinkApplied, len(report.Changes))
 	for i, c := range report.Changes {
 		changes[i] = RadioReleaseLinkApplied{
-			PlayID: c.PlayID, FromReleaseID: c.CurrentReleaseID, FromSource: c.CurrentReleaseLinkSource, ToReleaseID: c.NewReleaseID,
+			PlayID: c.PlayID, EpisodeID: c.EpisodeID, ArtistID: c.ArtistID,
+			FromReleaseID: c.CurrentReleaseID, FromSource: c.CurrentReleaseLinkSource, ToReleaseID: c.NewReleaseID,
 		}
 	}
 	return changes
@@ -80,6 +81,7 @@ func (suite *RadioMatchingIntegrationTestSuite) TestUndoReleaseLinks_GivesBackEv
 	suite.Require().NoError(err)
 	suite.Equal(applied(run), dry.Restorable)
 	suite.Empty(dry.Skipped)
+	suite.Empty(dry.ArtistChanged)
 	suite.Equal(afterRun, suite.releaseLinkState(), "a dry run changes no play")
 
 	undo, err := UndoRadioReleaseLinks(suite.db, applied(run), false)
@@ -164,5 +166,33 @@ func (suite *RadioMatchingIntegrationTestSuite) TestUndoReleaseLinks_ApplyRefuse
 		return applyReleaseLinkUndo(tx, []RadioReleaseLinkApplied{{PlayID: f.keptCredited, FromReleaseID: f.borisFlood}})
 	})
 	suite.Require().ErrorContains(err, "0 rows matched, expected 1")
+	suite.Equal(before, suite.releaseLinkState())
+}
+
+func (suite *RadioMatchingIntegrationTestSuite) TestUndoReleaseLinks_ListsRestoredPlaysWithAnotherArtist() {
+	f := suite.seedReleaseLinkFixture()
+	run, err := BackfillRadioReleaseLinks(suite.db, RadioReleaseLinkBackfillOptions{})
+	suite.Require().NoError(err)
+	suite.Require().NoError(suite.db.Exec("UPDATE radio_plays SET artist_id = ? WHERE id = ?", f.tySegall, f.removedUnlinked).Error)
+
+	report, err := UndoRadioReleaseLinks(suite.db, applied(run), false)
+	suite.Require().NoError(err)
+	suite.Len(report.Restorable, 7)
+	suite.Require().Len(report.ArtistChanged, 1)
+	suite.Equal(f.removedUnlinked, report.ArtistChanged[0].PlayID)
+	suite.Equal(&f.borisFlood, suite.reloadPlay(f.removedUnlinked).ReleaseID, "only release_id and its source decide whether a link goes back")
+}
+
+func (suite *RadioMatchingIntegrationTestSuite) TestUndoReleaseLinks_RefusesChangesOfAnotherDatabase() {
+	f := suite.seedReleaseLinkFixture()
+	before := suite.releaseLinkState()
+	episodeID := before[f.withoutRelease].EpisodeID
+
+	for _, dryRun := range []bool{true, false} {
+		_, err := UndoRadioReleaseLinks(suite.db, []RadioReleaseLinkApplied{
+			{PlayID: f.withoutRelease, EpisodeID: episodeID + 1, FromReleaseID: f.borisFlood},
+		}, dryRun)
+		suite.Require().ErrorIs(err, ErrRadioReleaseLinkOtherDatabase)
+	}
 	suite.Equal(before, suite.releaseLinkState())
 }

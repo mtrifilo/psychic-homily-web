@@ -83,6 +83,7 @@ func (o RadioReleaseLinkOutcome) ChangesLink() bool {
 // or replaces.
 type RadioReleaseLinkChange struct {
 	PlayID     uint
+	EpisodeID  uint
 	Outcome    RadioReleaseLinkOutcome
 	ArtistID   *uint
 	ArtistName string
@@ -225,6 +226,7 @@ func withReleaseLinkBackfillTx(db *gorm.DB, readOnly bool, fn func(tx *gorm.DB) 
 // playWithRelease is a radio play that carries a release_id.
 type playWithRelease struct {
 	ID                  uint
+	EpisodeID           uint
 	ArtistID            *uint
 	ArtistName          string
 	LinkedArtistName    string
@@ -238,7 +240,7 @@ type playWithRelease struct {
 func evaluateRadioReleaseLinks(tx *gorm.DB, limit int, reviewed map[uint]uint) (*RadioReleaseLinkReport, error) {
 	var plays []playWithRelease
 	q := tx.Table("radio_plays AS p").
-		Select(`p.id, p.artist_id, p.artist_name, COALESCE(a.name, '') AS linked_artist_name,
+		Select(`p.id, p.episode_id, p.artist_id, p.artist_name, COALESCE(a.name, '') AS linked_artist_name,
 			p.album_title, p.release_id, COALESCE(p.release_link_source, '') AS release_link_source,
 			COALESCE(r.title, '') AS current_release_title`).
 		Joins("LEFT JOIN artists a ON a.id = p.artist_id").
@@ -289,6 +291,7 @@ func evaluateRadioReleaseLinks(tx *gorm.DB, limit int, reviewed map[uint]uint) (
 		}
 		change := RadioReleaseLinkChange{
 			PlayID:                   p.ID,
+			EpisodeID:                p.EpisodeID,
 			Outcome:                  outcome,
 			ArtistID:                 p.ArtistID,
 			ArtistName:               p.ArtistName,

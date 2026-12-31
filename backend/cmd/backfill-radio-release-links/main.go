@@ -54,7 +54,10 @@
 // exactly what the run left: to_release_id with source 'backfill' after a
 // relink, no release and no source after a removal. A play that is gone, was
 // changed since, already has its earlier link, or whose earlier release no
-// longer exists is skipped and listed. The writes share one REPEATABLE READ
+// longer exists is skipped and listed. A restored play that has another linked
+// artist than at the run is listed too. If a play has another episode_id than
+// the list says, the list comes from another database and the undo refuses it
+// whole. The writes share one REPEATABLE READ
 // transaction, as in a live run.
 package main
 
@@ -275,7 +278,7 @@ func markNotApplied(path string, runErr error) error {
 	return fmt.Errorf("%w; none of the changes listed in %s were applied", runErr, renamed)
 }
 
-var changeListHeader = []string{"play_id", "outcome", "artist_id", "from_release_id", "to_release_id", "admin_set", "from_source"}
+var changeListHeader = []string{"play_id", "outcome", "artist_id", "from_release_id", "to_release_id", "admin_set", "from_source", "episode_id"}
 
 // changeListRows renders changes as CSV rows, header first.
 func changeListRows(changes []catalog.RadioReleaseLinkChange) [][]string {
@@ -291,7 +294,7 @@ func changeListRows(changes []catalog.RadioReleaseLinkChange) [][]string {
 		rows = append(rows, []string{
 			strconv.FormatUint(uint64(c.PlayID), 10), string(c.Outcome), artistID,
 			strconv.FormatUint(uint64(c.CurrentReleaseID), 10), toRelease, strconv.FormatBool(c.AdminSet),
-			c.CurrentReleaseLinkSource,
+			c.CurrentReleaseLinkSource, strconv.FormatUint(uint64(c.EpisodeID), 10),
 		})
 	}
 	return rows
