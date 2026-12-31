@@ -49,13 +49,14 @@ function ArtistLink({
   )
 }
 
+/**
+ * `title`, `night_kind` and `text_acts` name a show with no artist, and add the
+ * text-only names to a bill that has one. The artist and label tables omit
+ * them, since their payloads do not carry them: a text-only name is then
+ * missing from the row.
+ */
 export interface ShowBillProps
   extends Pick<NamedShow<ShowBillArtist>, 'title' | 'night_kind' | 'text_acts'> {
-  /**
-   * `title`, `night_kind` and `text_acts` name a show with no artist, and add
-   * the text-only names to a bill that has one. A caller whose payload does not
-   * carry them omits them.
-   */
   artists: ShowBillArtist[]
   /** Struck through, and suppresses the sold-out badge. */
   isCancelled: boolean

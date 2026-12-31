@@ -13,7 +13,9 @@ import {
   type ShowRelativeDay,
 } from '@/lib/utils/showDateBadge'
 import type { UnsaveSyncMode } from '../hooks/useSavedShows'
-import { showTitleText } from '../billView'
+import { UNTITLED_SHOW } from '@/lib/utils/showDisplayTitle'
+import { billView } from '../billView'
+import { ActRun, KindNote } from './PlainNames'
 import type { ShowResponse } from '../types'
 import { ShowStatusBadge } from './ShowStatusBadge'
 
@@ -86,9 +88,12 @@ export function ShowRow({
     : formatDateLabel(show.event_date, show.state, timezone)
   // Null on a guessed zone; the column then holds the date alone.
   const startTime = formatShowTime(show.event_date, show.state, timezone)
+  const { plainLead, support } = billView(show)
   const lineup =
     show.artists.map(a => a.name).join(' · ') ||
-    showTitleText(show)
+    plainLead?.name ||
+    UNTITLED_SHOW
+  const plainSupport = support.filter(act => act.plain)
 
   return (
     <article
@@ -122,6 +127,13 @@ export function ShowRow({
           >
             {lineup}
           </Link>
+          {/* Outside the link: these names have no page. */}
+          {plainLead && <KindNote kind={plainLead.kind} className="min-w-0" />}
+          {plainSupport.length > 0 && (
+            <span className="min-w-0 truncate text-xs leading-4 text-muted-foreground">
+              w/ <ActRun acts={plainSupport} renderArtist={() => null} />
+            </span>
+          )}
           <ShowStatusBadge
             show={show}
             cancelledVariant="default"

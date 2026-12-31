@@ -818,3 +818,17 @@ describe('ShowCard without an artist, and with text-only names', () => {
     expect(after.container.innerHTML).toBe(html)
   })
 })
+
+it('keeps the cancelled badge outside a truncated line when a title leads', () => {
+  render(
+    <ShowCard
+      show={makeShow({
+        title: 'An Evening of Stand-Up with Friends',
+        artists: [],
+        is_cancelled: true,
+      })}
+      isAdmin={false}
+    />
+  )
+  expect(screen.getByText('CANCELLED').closest('.truncate')).toBeNull()
+})

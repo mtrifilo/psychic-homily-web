@@ -91,6 +91,19 @@ describe('billView', () => {
     ).toEqual({ lead: [], support: [] })
   })
 
+  it('does not repeat a performer the night is titled by, and keeps the kind', () => {
+    expect(
+      read({
+        title: 'Sample Comedian',
+        artists: [],
+        text_acts: [dj, { ...comedian, name: 'sample comedian' }],
+      })
+    ).toEqual({
+      lead: { name: 'Sample Comedian', kind: 'comedy' },
+      support: [{ name: 'DJ Bemo Rouge', kind: null }],
+    })
+  })
+
   it('treats a blank kind as unstated', () => {
     expect(read({ title: 'Emo Night', night_kind: ' ', artists: [] }).lead).toEqual({
       name: 'Emo Night',
@@ -148,6 +161,7 @@ describe('the names other surfaces print', () => {
     ['Emo Night at The Rebel Lounge', 'The Rebel Lounge', 'Emo Night'],
     ['Emo Night @ Rebel Lounge', 'The Rebel Lounge', 'Emo Night'],
     ['Emo Night at the Valley Bar', 'Valley Bar', 'Emo Night'],
+    ['Gece at İstanbul Hall', 'İstanbul Hall', 'Gece'],
     ['Valley Bar Anniversary', 'Valley Bar', 'Valley Bar Anniversary'],
     ['Valley Bar', 'Valley Bar', 'Valley Bar'],
   ])('leads generated text with %s at %s as %s', (title, venue, lead) => {

@@ -162,3 +162,18 @@ describe('RejectedShowCard with text-only names', () => {
     expect(screen.getByText('• Sample Comedian (comedy)')).toBeInTheDocument()
   })
 })
+
+it('states the kind of night the rejected title carries', () => {
+  render(
+    <RejectedShowCard
+      show={makeShow({
+        title: 'Gimme Gimme Disco',
+        night_kind: 'dance party',
+        artists: [],
+      })}
+    />
+  )
+  expect(screen.getByRole('heading')).toHaveTextContent(
+    'Gimme Gimme Disco (dance party)'
+  )
+})

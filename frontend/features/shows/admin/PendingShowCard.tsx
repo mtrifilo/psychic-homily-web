@@ -23,7 +23,8 @@ import { hasStatedPrice } from '@/lib/utils/showPrice'
 import { ShowPrice } from '@/components/shared'
 import { ApproveShowDialog } from './ApproveShowDialog'
 import { RejectShowDialog } from './RejectShowDialog'
-import { plainNamesOf, plainNameText, showTitleText } from '../billView'
+import { billView, plainNamesOf, plainNameText, showTitleText } from '../billView'
+import { KindNote } from '../components/PlainNames'
 
 interface PendingShowCardProps {
   show: ShowResponse
@@ -66,6 +67,7 @@ export function PendingShowCard({
             <div className="flex-1 min-w-0">
               <h3 className="font-semibold text-lg truncate">
                 {showTitleText(show)}
+                <KindNote kind={billView(show).plainLead?.kind ?? null} />
               </h3>
               <div className="flex flex-wrap items-center gap-2 mt-1">
                 <Badge

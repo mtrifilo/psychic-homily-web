@@ -3,6 +3,12 @@
 import { useCallback, useState } from 'react'
 import Link from 'next/link'
 import type { SavedShowResponse } from '@/features/shows'
+import {
+  billNameTexts,
+  billView,
+  plainNameText,
+  showTitleText,
+} from '@/features/shows/billView'
 import { formatShowMonthDay } from '@/lib/utils/showDateBadge'
 // The hook FILE, not the `@/lib/hooks/common` barrel — see the note at the
 // bottom of that barrel.
@@ -10,13 +16,16 @@ import { usePreAttachImageFailureRef } from '@/lib/hooks/common/usePreAttachImag
 
 function displayName(show: SavedShowResponse): string {
   if (show.artists.length > 0) {
-    return show.artists.map(a => a.name).join(' · ')
+    return billNameTexts(show).join(' · ')
   }
-  return show.title
+  const { plainLead, support } = billView(show)
+  return [plainLead, ...support.map(act => act.plain)]
+    .flatMap(name => (name ? [plainNameText(name)] : []))
+    .join(' · ')
 }
 
 function primaryName(show: SavedShowResponse): string {
-  return show.artists[0]?.name ?? show.title
+  return show.artists[0]?.name ?? showTitleText(show)
 }
 
 function metaLine(show: SavedShowResponse): string {

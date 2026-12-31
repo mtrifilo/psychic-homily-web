@@ -221,3 +221,18 @@ describe('PendingShowCard with text-only names', () => {
     expect(screen.getByText('With: Sample Comedian (comedy)')).toBeInTheDocument()
   })
 })
+
+it('states the kind of night the pending title carries', () => {
+  render(
+    <PendingShowCard
+      show={makeShow({
+        title: 'Gimme Gimme Disco',
+        night_kind: 'dance party',
+        artists: [],
+      })}
+    />
+  )
+  expect(screen.getByRole('heading')).toHaveTextContent(
+    'Gimme Gimme Disco (dance party)'
+  )
+})

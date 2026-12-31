@@ -103,10 +103,19 @@ export function billView<
     }
   }
 
+  const lead = plainLeadOf(show)
+  if (!lead) return { headliners, plainLead: null, support: [] }
+  // A solo night is often titled by its only performer: that name is the lead,
+  // not also the support, and its kind stands in for an unstated night kind.
+  const isLead = (act: BillAct<T>) =>
+    act.plain?.name.toLowerCase() === lead.name.toLowerCase()
   return {
     headliners,
-    plainLead: plainLeadOf(show),
-    support: show.title?.trim() ? bill : bill.slice(1),
+    plainLead: {
+      name: lead.name,
+      kind: lead.kind ?? bill.find(isLead)?.plain?.kind ?? null,
+    },
+    support: bill.filter(act => !isLead(act)),
   }
 }
 
@@ -131,7 +140,7 @@ export function billNameTexts(show: NamedShow<{ name: string }>): string[] {
  * `showDisplayTitle` for a whole show. The names standing in for a missing
  * title are the artists, or the text-only names when no artist is on the bill:
  * on a mixed bill those are left out on purpose, as calendar entries, alerts
- * and emails leave them out.
+ * and emails leave them out. The kind of night is not part of it.
  */
 export function showTitleText(show: NamedShow<{ name: string }>): string {
   const artists = show.artists ?? []
@@ -149,11 +158,11 @@ type ShowVenues = { venues?: ReadonlyArray<{ name: string }> | null }
  * a title used as a lead in generated text, which adds the venue itself.
  */
 function withoutVenue(name: string, venueName: string | undefined): string {
-  const venue = venueName?.trim().toLowerCase().replace(/^the /, '')
+  const venue = venueName?.trim().replace(/^the /i, '')
   if (!venue) return name
-  const lower = name.toLowerCase()
   for (const suffix of [` at the ${venue}`, ` at ${venue}`, ` @ the ${venue}`, ` @ ${venue}`]) {
-    if (lower.endsWith(suffix)) {
+    const ending = name.slice(-suffix.length)
+    if (ending.toLowerCase() === suffix.toLowerCase()) {
       return name.slice(0, -suffix.length).trim() || name
     }
   }

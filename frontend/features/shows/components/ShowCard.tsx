@@ -100,6 +100,14 @@ function SetTypeLabel({ setType }: { setType: string }) {
   return null
 }
 
+/**
+ * A title is a sentence rather than a name, so it wraps: the kind of night and
+ * the CANCELLED badge follow it, and truncating would hide them.
+ */
+function billOverflowClass(plainLead: PlainName | null): string {
+  return plainLead ? '[overflow-wrap:anywhere]' : 'truncate'
+}
+
 function SupportLine({ acts }: { acts: BillAct<ArtistResponse>[] }) {
   if (acts.length === 0) return null
 
@@ -311,7 +319,12 @@ export function ShowCard({ show, isAdmin, userId, saveData, density = 'comfortab
             <div className="flex items-start justify-between gap-3">
               {/* Bill hierarchy */}
               <div className="flex-1 min-w-0">
-                <h2 className="font-bold leading-tight tracking-tight truncate text-lg sm:text-xl">
+                <h2
+                  className={cn(
+                    'font-bold leading-tight tracking-tight text-lg sm:text-xl',
+                    billOverflowClass(plainLead)
+                  )}
+                >
                   <HeadlinerLine artists={headliners} plainLead={plainLead} />
                   <ShowStatusBadge show={show} className="ml-2 inline-flex gap-1" />
                 </h2>
@@ -511,7 +524,12 @@ export function ShowCard({ show, isAdmin, userId, saveData, density = 'comfortab
           <div className="flex items-start justify-between gap-2">
             {/* Bill hierarchy */}
             <div className="flex-1 min-w-0">
-              <h2 className="font-bold leading-tight tracking-tight truncate text-base sm:text-lg">
+              <h2
+                  className={cn(
+                    'font-bold leading-tight tracking-tight text-base sm:text-lg',
+                    billOverflowClass(plainLead)
+                  )}
+                >
                 <HeadlinerLine artists={headliners} plainLead={plainLead} />
                 {/* Status badges inline with headliner */}
                 <ShowStatusBadge show={show} className="ml-2 inline-flex gap-1" />

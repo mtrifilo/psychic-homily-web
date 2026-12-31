@@ -16,7 +16,7 @@ export function KindNote({
       {' '}
       <span
         className={cn(
-          'text-xs font-normal tracking-normal text-muted-foreground',
+          'text-xs font-normal tracking-normal text-muted-foreground [overflow-wrap:anywhere]',
           className
         )}
       >

@@ -7,7 +7,8 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { formatShortDate, formatAdminTime } from '@/lib/utils/formatters'
 import { ApproveShowDialog } from './ApproveShowDialog'
-import { billNameTexts, showTitleText } from '../billView'
+import { billView, billNameTexts, showTitleText } from '../billView'
+import { KindNote } from '../components/PlainNames'
 
 interface RejectedShowCardProps {
   show: ShowResponse
@@ -36,6 +37,7 @@ export const RejectedShowCard = memo(function RejectedShowCard({ show }: Rejecte
           <div className="flex items-center gap-2">
             <h3 className="font-medium truncate">
               {showTitleText(show)}
+              <KindNote kind={billView(show).plainLead?.kind ?? null} />
             </h3>
             <Badge
               variant="outline"
