@@ -91,6 +91,7 @@ type fillsOf struct {
 	artistID   uint
 	name, mbid string
 	fills      []fill
+	theirs     evidence
 }
 
 // chosen is what of a report may be saved, and what is left out.
@@ -111,14 +112,18 @@ func choose(r *fills.Report, exclusions []exclusion) chosen {
 	var c chosen
 	g := geo.Default()
 	for _, e := range r.Artists {
+		exclusionOf := func(field string) int {
+			return slices.IndexFunc(exclusions, func(x exclusion) bool { return x.ArtistID == e.ArtistID && x.matches(field) })
+		}
 		excluded := func(field string) bool {
-			at := slices.IndexFunc(exclusions, func(x exclusion) bool { return x.ArtistID == e.ArtistID && x.matches(field) })
+			at := exclusionOf(field)
 			if at >= 0 {
 				c.excluded = append(c.excluded, fmt.Sprintf("artist %d %q, %s: %q", e.ArtistID, e.Name, field, exclusions[at].Reason))
 			}
 			return at >= 0
 		}
-		a := fillsOf{artistID: e.ArtistID, name: e.Name, mbid: e.MusicBrainz.ID}
+		a := fillsOf{artistID: e.ArtistID, name: e.Name, mbid: e.MusicBrainz.ID,
+			theirs: evidenceOf(e, func(field string) bool { return exclusionOf(field) >= 0 })}
 		for _, l := range e.Links {
 			if l.Status != fills.Proposed || excluded(l.Field) {
 				continue
@@ -241,23 +246,10 @@ func whyNotTheArtist(a fillsOf, mergedIDs []string, now stored) (reason, detail 
 			}
 		}
 	}
-	for _, f := range a.fills {
-		if contradicts(artist, f) {
-			return skipContradicted, fmt.Sprintf("%s is %s, not %s", f.field, artist.columns(f.field), f.after)
-		}
+	if conflict := a.theirs.conflict(artist); conflict != "" {
+		return skipContradicted, conflict
 	}
 	return "", ""
-}
-
-// contradicts reports whether the artist now has another account on the platform
-// of a link, or another country, than MusicBrainz has.
-func contradicts(artist *storedArtist, f fill) bool {
-	if f.field == placeField {
-		theirs := mbtool.CountryOf(f.after.place())
-		return theirs != "" && mbtool.CountryDiffers(artist.all.place(), theirs)
-	}
-	ours, ok := fills.PageAccount(artist.urls[f.field])
-	return ok && ours.Platform != "" && ours.Platform == f.account.Platform && ours.ID != f.account.ID
 }
 
 func whyNotTheValue(a fillsOf, f fill, before values, now stored) (reason, detail string) {
