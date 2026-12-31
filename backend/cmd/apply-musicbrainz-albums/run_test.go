@@ -532,18 +532,9 @@ func (s *ApplySuite) TestUndoWaitsForASaveOfTheRelease() {
 	defer saver.Rollback()
 	s.Require().NoError(saver.Exec("SELECT id FROM releases WHERE id = ? FOR SHARE", kite).Error)
 	s.Require().NoError(saver.Exec("INSERT INTO user_bookmarks (user_id, entity_type, entity_id, action) VALUES (?, 'release', ?, 'save')", fan, kite).Error)
-	done := make(chan error, 1)
-	go func() {
-		var out bytes.Buffer
-		done <- run(context.Background(), s.db, environment, opts, &out)
-	}()
-	s.Require().Eventually(func() bool {
-		var waiting bool
-		err := s.db.Raw("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted)").Scan(&waiting).Error
-		return err == nil && waiting
-	}, 10*time.Second, 20*time.Millisecond)
+	done := testutil.StartOnAnotherConnection(s.T(), s.db, func() error { _, err := s.run(opts); return err })
 	s.Require().NoError(saver.Commit().Error)
-	s.ErrorContains(<-done, "the plan is now undo0-skip1-")
+	s.ErrorContains(testutil.AwaitConcurrentWrite(s.T(), done), "the plan is now undo0-skip1-")
 	s.release("Kite")
 }
 

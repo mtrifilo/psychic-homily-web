@@ -32,9 +32,9 @@ func TestWholeTitle(t *testing.T) {
 }
 
 func TestShareTitle(t *testing.T) {
-	assert.True(t, shareTitle("Songs, Volume 2", "Songs (Vol. 2)"))
-	assert.True(t, shareTitle("Songs", "Songs (Deluxe)"))
-	assert.False(t, shareTitle("Songs (Vol. 1)", "Songs, Volume 2"))
+	assert.True(t, shareKey(TitleKeys("Songs, Volume 2"), TitleKeys("Songs (Vol. 2)")))
+	assert.True(t, shareKey(TitleKeys("Songs"), TitleKeys("Songs (Deluxe)")))
+	assert.False(t, shareKey(TitleKeys("Songs (Vol. 1)"), TitleKeys("Songs, Volume 2")))
 }
 
 func TestOfAct(t *testing.T) {

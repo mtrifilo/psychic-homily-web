@@ -12,7 +12,7 @@ import (
 )
 
 // createMusicBrainzAlbum creates one dated twenty days from now, by the artists.
-func (s *ArtistDeleteRefsSuite) createMusicBrainzAlbum(id uint, change func(*MusicBrainzAlbum), artists ...uint) (*catalogm.Release, error) {
+func (s *ArtistDeleteRefsSuite) createMusicBrainzAlbum(id uint, change func(*MusicBrainzAlbum), artists ...uint) (MusicBrainzAlbum, error) {
 	day := time.Now().UTC().AddDate(0, 0, 20)
 	date, year := day.Format(time.DateOnly), day.Year()
 	album := MusicBrainzAlbum{ReleaseID: id, ReleaseGroupID: fmt.Sprintf("70000000-0000-4000-8000-%012d", id), Title: fmt.Sprintf("Album %d", id),
@@ -27,12 +27,7 @@ func (s *ArtistDeleteRefsSuite) createMusicBrainzAlbum(id uint, change func(*Mus
 		s.db.Exec("DELETE FROM release_labels WHERE release_id = ?", id)
 		s.db.Exec("DELETE FROM releases WHERE id = ?", id)
 	})
-	var release *catalogm.Release
-	err := s.db.Transaction(func(tx *gorm.DB) (err error) {
-		release, err = CreateMusicBrainzAlbumTx(tx, album)
-		return err
-	})
-	return release, err
+	return album, s.db.Transaction(func(tx *gorm.DB) error { return CreateMusicBrainzAlbumTx(tx, album) })
 }
 
 func (s *ArtistDeleteRefsSuite) TestCreateMusicBrainzAlbum() {
@@ -47,7 +42,7 @@ func (s *ArtistDeleteRefsSuite) TestCreateMusicBrainzAlbum() {
 	s.Require().NoError(err)
 	var r catalogm.Release
 	s.Require().NoError(s.db.First(&r, 900001).Error)
-	s.Equal([]any{"Album 900001", "album-900001", catalogm.ReleaseTypeEP, *created.MusicBrainzReleaseGroupID, "musicbrainz"},
+	s.Equal([]any{"Album 900001", "album-900001", catalogm.ReleaseTypeEP, created.ReleaseGroupID, "musicbrainz"},
 		[]any{r.Title, *r.Slug, r.ReleaseType, *r.MusicBrainzReleaseGroupID, *r.DataSource})
 	s.True(r.CreatedAt.Equal(r.UpdatedAt), "an undo tells by it that nobody wrote the row since")
 	var said catalogm.ReleaseLabelAssertion
@@ -75,7 +70,7 @@ func (s *ArtistDeleteRefsSuite) TestCreateMusicBrainzAlbum() {
 		"no title":       func(a *MusicBrainzAlbum) { a.Title = " " },
 		"no artist":      func(a *MusicBrainzAlbum) { a.Artists = nil },
 		"a malformed id": func(a *MusicBrainzAlbum) { a.ReleaseGroupID = "x" },
-		"an id we have":  func(a *MusicBrainzAlbum) { a.ReleaseGroupID = *created.MusicBrainzReleaseGroupID },
+		"an id we have":  func(a *MusicBrainzAlbum) { a.ReleaseGroupID = created.ReleaseGroupID },
 	} {
 		_, err := s.createMusicBrainzAlbum(900004, change, sun.ID)
 		s.Error(err, name)
@@ -90,31 +85,31 @@ func (s *ArtistDeleteRefsSuite) TestReleaseReferencesFindsEveryInventoriedTable(
 	release, err := s.createMusicBrainzAlbum(900010, nil, s.seedArtist("Moon").ID)
 	s.Require().NoError(err)
 	refuses := func(table string) {
-		refs, err := ReleaseReferences(s.db, []uint{release.ID, 900011})
+		refs, err := ReleaseReferences(s.db, []uint{release.ReleaseID, 900011})
 		s.Require().NoError(err)
-		s.Equal(map[uint][]string{release.ID: {table}}, refs)
-		s.ErrorContains(DeleteUnreferencedReleases(s.db, []uint{release.ID}), table)
+		s.Equal(map[uint][]string{release.ReleaseID: {table}}, refs)
+		s.ErrorContains(DeleteUnreferencedReleases(s.db, []uint{release.ReleaseID}), table)
 	}
 	for _, ref := range entityRefsWalkedOnDelete() {
-		if isSystemWritten(ref.table) {
+		if goesWithTheEntity(ref.table) {
 			continue
 		}
 		s.Run(ref.table, func() {
 			artist := s.seedArtist("Refs " + ref.table)
 			s.seedArtistRefRow(ref.table, artist.ID, s.seedFixtures())
-			res := s.db.Exec(fmt.Sprintf("UPDATE %s SET entity_type = 'release', %s = ? WHERE entity_type = 'artist' AND %[2]s = ?", ref.table, ref.idCol), release.ID, artist.ID)
+			res := s.db.Exec(fmt.Sprintf("UPDATE %s SET entity_type = 'release', %s = ? WHERE entity_type = 'artist' AND %[2]s = ?", ref.table, ref.idCol), release.ReleaseID, artist.ID)
 			s.Require().NoError(res.Error)
 			s.Require().Equal(int64(1), res.RowsAffected)
 			refuses(ref.table)
 			s.Require().NoError(s.db.Exec(fmt.Sprintf("DELETE FROM %s WHERE entity_type = 'release'", ref.table)).Error)
 		})
 	}
-	s.Require().NoError(s.db.Exec("INSERT INTO release_external_links (release_id, platform, url) VALUES (?, 'bandcamp', 'https://moon.bandcamp.com/album/a')", release.ID).Error)
+	s.Require().NoError(s.db.Exec("INSERT INTO release_external_links (release_id, platform, url) VALUES (?, 'bandcamp', 'https://moon.bandcamp.com/album/a')", release.ReleaseID).Error)
 	refuses("release_external_links")
 	s.Require().NoError(s.db.Exec("DELETE FROM release_external_links").Error)
 
-	s.Require().NoError(s.db.Exec("INSERT INTO image_enrich_queue (entity_type, entity_id) VALUES ('release', ?)", release.ID).Error)
-	s.Require().ErrorContains(DeleteUnreferencedReleases(s.db, []uint{release.ID, 900011}), "1 releases deleted, not 2")
+	s.Require().NoError(s.db.Exec("INSERT INTO image_enrich_queue (entity_type, entity_id) VALUES ('release', ?)", release.ReleaseID).Error)
+	s.Require().ErrorContains(DeleteUnreferencedReleases(s.db, []uint{release.ReleaseID, 900011}), "1 releases deleted, not 2")
 }
 
 // A table that gets a foreign key to releases must be looked at by

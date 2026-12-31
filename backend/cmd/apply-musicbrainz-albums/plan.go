@@ -92,14 +92,14 @@ func (p plan) Digest(target string) (string, error) {
 // roll back on.
 func (p plan) Write(tx *gorm.DB) error {
 	if p.Kind == mbtool.KindUndo {
-		return catalog.DeleteUnreferencedReleases(tx, p.releaseIDs())
+		return catalog.DeleteUnreferencedReleases(tx, releaseIDs(p.Changes))
 	}
 	return p.create(tx)
 }
 
-func (p plan) releaseIDs() []uint {
-	ids := make([]uint, len(p.Changes))
-	for i, c := range p.Changes {
+func releaseIDs(changes []change) []uint {
+	ids := make([]uint, len(changes))
+	for i, c := range changes {
 		ids[i] = c.ReleaseID
 	}
 	return ids

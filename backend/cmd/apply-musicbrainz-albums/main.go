@@ -90,6 +90,7 @@ import (
 	"psychic-homily-backend/cmd/propose-musicbrainz-albums/albums"
 	"psychic-homily-backend/db"
 	"psychic-homily-backend/internal/config"
+	engagementm "psychic-homily-backend/internal/models/engagement"
 	notificationm "psychic-homily-backend/internal/models/notification"
 	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/mbtool"
@@ -163,6 +164,10 @@ type source struct {
 	intro string
 	lock  func(tx *gorm.DB) error
 	plan  func(tx *gorm.DB) (plan, error)
+	// effects prints what else a plan does.
+	effects func(out *bytes.Buffer, tx *gorm.DB, p plan) error
+	// prepare completes a confirmed plan before it is recorded, or is nil.
+	prepare func(tx *gorm.DB, p plan) (plan, error)
 }
 
 func openSource(opts options, target string) (source, error) {
@@ -198,6 +203,8 @@ func openSource(opts options, target string) (source, error) {
 			}
 			return s.planSave(ours, time.Now())
 		},
+		effects: printReach,
+		prepare: reserve,
 	}, nil
 }
 
@@ -210,9 +217,10 @@ func openSaved(path, target string) (source, error) {
 		return source{}, fmt.Errorf("the save was made on %q, not on this database, %q", record.Target, target)
 	}
 	s := source{
-		intro: fmt.Sprintf("Record: %s, plan %q, %d created\n", path, record.Plan, len(record.Changes)),
-		lock:  lockSaved(record.Changes),
-		plan:  func(tx *gorm.DB) (plan, error) { return planUndo(tx, record.Changes) },
+		intro:   fmt.Sprintf("Record: %s, plan %q, %d created\n", path, record.Plan, len(record.Changes)),
+		lock:    lockSaved(record.Changes),
+		plan:    func(tx *gorm.DB) (plan, error) { return planUndo(tx, record.Changes) },
+		effects: printTold,
 	}
 	if !applied {
 		s.intro += "NOTE: the record does not say that this save was committed.\n"
@@ -237,17 +245,9 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 		Lock: from.lock, Make: from.plan, Print: printPlan,
 		Preview: func(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 			printPlan(out, p)
-			if p.Kind == mbtool.KindUndo {
-				return printTold(out, tx, p)
-			}
-			return printReach(out, tx, p, time.Now())
+			return from.effects(out, tx, p)
 		},
-		Prepare: func(tx *gorm.DB, p plan) (plan, error) {
-			if p.Kind == mbtool.KindUndo {
-				return p, nil
-			}
-			return p.reserve(tx)
-		},
+		Prepare: from.prepare,
 	}.Run(database, opts.ApplyOptions, w)
 }
 
@@ -273,7 +273,7 @@ func printPlan(out *bytes.Buffer, p plan) {
 }
 
 // printReach says who hears of the new albums.
-func printReach(out *bytes.Buffer, tx *gorm.DB, p plan, now time.Time) error {
+func printReach(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 	type row struct {
 		Album    int  `json:"album"`
 		ArtistID uint `json:"artist_id"`
@@ -301,15 +301,15 @@ func printReach(out *bytes.Buffer, tx *gorm.DB, p plan, now time.Time) error {
 SELECT count(DISTINCT v.album) AS albums, count(DISTINCT b.user_id) AS followers,
        count(DISTINCT v.album) FILTER (WHERE v.roundup) AS told, count(DISTINCT b.user_id) FILTER (WHERE v.roundup) AS told_followers
 FROM jsonb_to_recordset(CAST(? AS jsonb)) AS v(album int, artist_id bigint, roundup boolean)
-JOIN user_bookmarks b ON b.entity_type = 'artist' AND b.action = 'follow' AND b.entity_id = v.artist_id
-JOIN users u ON u.id = b.user_id AND u.is_active AND u.deleted_at IS NULL`, string(doc)).Scan(&reach).Error; err != nil {
+JOIN user_bookmarks b ON b.entity_type = ? AND b.action = ? AND b.entity_id = v.artist_id
+JOIN users u ON u.id = b.user_id AND u.is_active AND u.deleted_at IS NULL`, string(doc), engagementm.BookmarkEntityArtist, engagementm.BookmarkActionFollow).Scan(&reach).Error; err != nil {
 		return fmt.Errorf("counting followers: %w", err)
 	}
 	fmt.Fprintf(out, `Weekly roundup of the week from Monday %s: %d albums are new and have their day; %d of them are by an artist somebody follows,
   and %d followers get them in their one message for that week. Not in it: %d without a day, %d too old or too far ahead.
 Personal Atom feed: %d albums are by an artist somebody follows, and go in the feeds of %d followers.
 New releases of the charts: the %d without a day stand there under the day of the save.
-`, catalog.AlertWeekStart(now).Format(time.DateOnly), fresh, reach.Told, reach.ToldFollowers, noDay, len(p.Changes)-fresh-noDay, reach.Albums, reach.Followers, noDay)
+`, catalog.AlertWeekStart(time.Now()).Format(time.DateOnly), fresh, reach.Told, reach.ToldFollowers, noDay, len(p.Changes)-fresh-noDay, reach.Albums, reach.Followers, noDay)
 	if shared.EnvServiceDisabled(notificationm.ArtistReleaseAlertsDisableFlag) {
 		fmt.Fprintf(out, "NOTE: %s=1 is set for this run, so nothing goes in the roundup.\n", notificationm.ArtistReleaseAlertsDisableFlag)
 	}
@@ -322,7 +322,7 @@ func printTold(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 	var roundup struct{ Waiting, Told int }
 	if err := tx.Raw(`
 SELECT count(DISTINCT release_id) FILTER (WHERE dispatched_at IS NULL) AS waiting, count(DISTINCT release_id) FILTER (WHERE dispatched_at IS NOT NULL) AS told
-FROM artist_release_alert_batch WHERE release_id IN ?`, p.releaseIDs()).Scan(&roundup).Error; err != nil {
+FROM artist_release_alert_batch WHERE release_id IN ?`, releaseIDs(p.Changes)).Scan(&roundup).Error; err != nil {
 		return fmt.Errorf("reading the roundup: %w", err)
 	}
 	fmt.Fprintf(out, "In a weekly roundup that was not sent yet, and leave it: %d. In one that was sent, and disappear from it: %d.\n\n", roundup.Waiting, roundup.Told)

@@ -24,8 +24,8 @@ type OurRelease struct {
 	// Current is the current release group id, or empty when it has none that is
 	// known to be MusicBrainz's.
 	Current string
-	// words are the titleWords of its title.
-	words []string
+	// words and keys are the titleWords and the TitleKeys of its title.
+	words, keys []string
 }
 
 const (
@@ -93,7 +93,7 @@ type Shelf struct {
 func NewShelf(releases []*OurRelease) *Shelf {
 	s := &Shelf{byArtist: map[uint][]*OurRelease{}, byArtistName: map[string][]*OurRelease{}}
 	for _, release := range releases {
-		release.words = titleWords(release.Title)
+		release.words, release.keys = titleWords(release.Title), TitleKeys(release.Title)
 		if len(release.By) == 0 && release.Current == "" {
 			s.byNobody = append(s.byNobody, release)
 		}
@@ -116,7 +116,7 @@ func NewShelf(releases []*OurRelease) *Shelf {
 // itself: they have no current id. same have the title and another current id.
 // A release with the album's own id is in neither. Both are in no order.
 func (s *Shelf) Find(title, releaseGroupID string, artists []*mbtool.OurArtist, names []string) (possible, same []Release) {
-	words := titleWords(title)
+	words, keys := titleWords(title), TitleKeys(title)
 	seen := map[*OurRelease]bool{}
 	// act are the words of the name under which the releases are looked up.
 	compare := func(releases []*OurRelease, act []string) {
@@ -127,7 +127,7 @@ func (s *Shelf) Find(title, releaseGroupID string, artists []*mbtool.OurArtist, 
 			switch {
 			case release.Current == "" && (nearTitle(words, release.words) || nearTitle(ofAct(words, act), ofAct(release.words, act))):
 				possible = append(possible, release.Release)
-			case release.Current != "" && shareTitle(title, release.Title):
+			case release.Current != "" && shareKey(keys, release.keys):
 				same = append(same, release.Release)
 			default:
 				continue

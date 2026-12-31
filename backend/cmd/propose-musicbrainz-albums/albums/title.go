@@ -112,8 +112,8 @@ func TitleKeys(title string) []string {
 	return slices.Compact([]string{strings.Join(titleWords(title), ""), WholeTitle(title)})
 }
 
-func shareTitle(a, b string) bool {
-	return slices.ContainsFunc(TitleKeys(a), func(key string) bool { return slices.Contains(TitleKeys(b), key) })
+func shareKey(a, b []string) bool {
+	return slices.ContainsFunc(a, func(key string) bool { return slices.Contains(b, key) })
 }
 
 // nearTitle reports whether two titles can name one album: they are the same, or

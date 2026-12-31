@@ -57,7 +57,7 @@ func (c change) labelText() string {
 // saving them, until the transaction ends.
 func lockSaved(changes []change) func(tx *gorm.DB) error {
 	return func(tx *gorm.DB) error {
-		if err := tx.Exec(`SELECT id FROM releases WHERE id IN ? ORDER BY id FOR UPDATE`, plan{Changes: changes}.releaseIDs()).Error; err != nil {
+		if err := tx.Exec(`SELECT id FROM releases WHERE id IN ? ORDER BY id FOR UPDATE`, releaseIDs(changes)).Error; err != nil {
 			return fmt.Errorf("locking the saved releases: %w", err)
 		}
 		return nil
@@ -67,7 +67,7 @@ func lockSaved(changes []change) func(tx *gorm.DB) error {
 // planUndo plans to delete each release that a save created and that nobody has
 // touched since.
 func planUndo(tx *gorm.DB, changes []change) (plan, error) {
-	ids := plan{Changes: changes}.releaseIDs()
+	ids := releaseIDs(changes)
 	var rows []saved
 	if err := tx.Raw(savedSQL, ids).Scan(&rows).Error; err != nil {
 		return plan{}, fmt.Errorf("reading the saved releases: %w", err)

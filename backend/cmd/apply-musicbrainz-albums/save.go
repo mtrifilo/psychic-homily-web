@@ -83,9 +83,7 @@ func newChange(a albums.Album, at time.Time) change {
 	for _, artist := range a.Artists {
 		c.Artists = append(c.Artists, credit{ArtistID: artist.ArtistID, Name: artist.Name, Role: artist.Role})
 	}
-	if c.ReleaseDate != nil {
-		c.Roundup, _ = catalogm.ReleaseAnnounceable(&catalogm.Release{ReleaseDate: c.ReleaseDate, ReleaseYear: c.ReleaseYear}, at)
-	}
+	c.Roundup = c.album().Announceable(at)
 	return c
 }
 
@@ -200,7 +198,8 @@ func (c *checker) whyNot(a albums.Album) string {
 	}
 	possible, same := c.shelf.Find(a.Title, a.ReleaseGroupID, artists, names)
 	same = slices.DeleteFunc(same, func(r albums.Release) bool { return c.listed[r.ReleaseGroupID] || wasSeen(a, r) })
-	for _, r := range append(possible, same...) {
+	if twins := append(possible, same...); len(twins) > 0 {
+		r := twins[0]
 		return fmt.Sprintf("release %d, %q, by %s, can be the same album", r.ReleaseID, r.Title, strings.Join(r.Artists, " and "))
 	}
 	return ""
@@ -236,7 +235,7 @@ func (c *checker) whyNotArtist(a albums.Artist) string {
 
 // reserve gives the plan's albums the ids they will have, so that the record can
 // name them before the commit.
-func (p plan) reserve(tx *gorm.DB) (plan, error) {
+func reserve(tx *gorm.DB, p plan) (plan, error) {
 	var ids []uint
 	if err := tx.Raw(`SELECT nextval(pg_get_serial_sequence('releases', 'id')) FROM generate_series(1, ?)`, len(p.Changes)).Scan(&ids).Error; err != nil {
 		return plan{}, fmt.Errorf("reserving release ids: %w", err)
@@ -252,19 +251,21 @@ func (p plan) reserve(tx *gorm.DB) (plan, error) {
 }
 
 func (p plan) create(tx *gorm.DB) error {
-	created := make([]uint, 0, len(p.Changes))
 	for _, c := range p.Changes {
-		album := catalog.MusicBrainzAlbum{ReleaseID: c.ReleaseID, ReleaseGroupID: c.ReleaseGroupID, Title: c.Title, Type: catalogm.ReleaseType(c.Type), ReleaseDate: c.ReleaseDate, ReleaseYear: c.ReleaseYear}
-		for _, a := range c.Artists {
-			album.Artists = append(album.Artists, contracts.CreateReleaseArtistEntry{ArtistID: a.ArtistID, Role: a.Role})
-		}
-		if c.Label != nil {
-			album.LabelID = &c.Label.LabelID
-		}
-		if _, err := catalog.CreateMusicBrainzAlbumTx(tx, album); err != nil {
+		if err := catalog.CreateMusicBrainzAlbumTx(tx, c.album()); err != nil {
 			return fmt.Errorf("album %s, %q: %w", c.ReleaseGroupID, c.Title, err)
 		}
-		created = append(created, c.ReleaseID)
 	}
-	return p.recheck(tx, created)
+	return p.recheck(tx, releaseIDs(p.Changes))
+}
+
+func (c change) album() catalog.MusicBrainzAlbum {
+	album := catalog.MusicBrainzAlbum{ReleaseID: c.ReleaseID, ReleaseGroupID: c.ReleaseGroupID, Title: c.Title, Type: catalogm.ReleaseType(c.Type), ReleaseDate: c.ReleaseDate, ReleaseYear: c.ReleaseYear}
+	for _, a := range c.Artists {
+		album.Artists = append(album.Artists, contracts.CreateReleaseArtistEntry{ArtistID: a.ArtistID, Role: a.Role})
+	}
+	if c.Label != nil {
+		album.LabelID = &c.Label.LabelID
+	}
+	return album
 }
