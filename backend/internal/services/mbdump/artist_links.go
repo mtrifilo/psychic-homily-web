@@ -57,6 +57,19 @@ type TableRows struct {
 	Rows  int
 }
 
+// DistinctRows gives each table of several reads once, in the order first read.
+func DistinctRows(reads ...[]TableRows) []TableRows {
+	out, seen := []TableRows{}, map[string]bool{}
+	for _, read := range reads {
+		for _, t := range read {
+			if !seen[t.Table] {
+				out, seen[t.Table] = append(out, t), true
+			}
+		}
+	}
+	return out
+}
+
 type rowLink struct {
 	peer  int32
 	kind  ArtistLinkKind

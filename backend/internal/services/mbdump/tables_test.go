@@ -22,6 +22,7 @@ func TestTables_HoldsEveryTableTheLoadersRead(t *testing.T) {
 		Artists:  map[int]string{1: artist},
 		Albums:   map[int]string{1: album},
 		Releases: []mbdumptest.Release{{ID: 1, MBID: "11111111-0000-4000-8000-000000000003", Album: 1, Credits: []int{1}}},
+		Areas:    []mbdumptest.Area{{ID: 1, Name: "Somewhere"}},
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -42,8 +43,12 @@ func TestTables_HoldsEveryTableTheLoadersRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	labels, err := dump.FindLabels(context.Background(), func(string) bool { return true }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	tables := mbdump.Tables()
-	for _, read := range slices.Concat(links.Rows, pressings.Rows, credits.Rows, found.Rows) {
+	for _, read := range slices.Concat(links.Rows, pressings.Rows, credits.Rows, found.Rows, labels.Rows) {
 		if !slices.Contains(tables, read.Table) {
 			t.Errorf("a loader reads table %s, which Tables lacks", read.Table)
 		}

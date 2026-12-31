@@ -28,6 +28,7 @@ const (
 	placeField  = "place"
 	playerField = "album player"
 	marksField  = "import marks"
+	photoField  = "photo"
 )
 
 var (
@@ -39,8 +40,9 @@ var (
 		playerField: {"bandcamp_embed_url", "bandcamp_embed_source"},
 		// Only jobs that look an artist up by its stored id write these two.
 		marksField: {"discography_synced_at", "links_enrich_attempted_at"},
+		photoField: {"image_url", "image_source", "image_source_url", "image_license", "image_author"},
 	}
-	allFields = slices.Concat([]string{idField}, fills.LinkFields, []string{placeField, playerField, marksField})
+	allFields = slices.Concat([]string{idField}, fills.LinkFields, []string{placeField, playerField, marksField, photoField})
 )
 
 // columnsOf gives the columns of a field, or nil for one that does not exist.
@@ -74,7 +76,9 @@ func (a *storedArtist) columns(field string) values { return a.all.of(field) }
 
 func trimmed(s *string) string { return strings.TrimSpace(shared.DerefOrEmpty(s)) }
 
-// artists is every artist, since any of them can hold a link of the plan.
+// artists is every artist, since any of them can hold a link of the plan. Only the
+// removals, which write no link and no id, load no more than the listed ones: there
+// holdingPage and holdingID say nothing.
 type artists struct {
 	byID map[uint]*storedArtist
 	// holdingPage lists, by account, the artists with a link to it, the lowest id
@@ -84,7 +88,9 @@ type artists struct {
 	holdingID map[string][]uint
 }
 
-func loadArtists(tx *gorm.DB) (artists, error) {
+func loadArtists(tx *gorm.DB) (artists, error) { return loadArtistsWhere(tx, "true") }
+
+func loadArtistsWhere(tx *gorm.DB, where string, args ...any) (artists, error) {
 	var pairs []string
 	for _, column := range writtenColumns {
 		pairs = append(pairs, fmt.Sprintf("'%[1]s', %[1]s", column))
@@ -93,7 +99,7 @@ func loadArtists(tx *gorm.DB) (artists, error) {
 		ID         uint
 		Name, Cols string
 	}
-	if err := tx.Raw(`SELECT id, name, jsonb_build_object(` + strings.Join(pairs, ", ") + `)::text AS cols FROM artists ORDER BY id`).Scan(&rows).Error; err != nil {
+	if err := tx.Raw(`SELECT id, name, jsonb_build_object(`+strings.Join(pairs, ", ")+`)::text AS cols FROM artists WHERE `+where+` ORDER BY id`, args...).Scan(&rows).Error; err != nil {
 		return artists{}, fmt.Errorf("reading artists: %w", err)
 	}
 	out := artists{byID: make(map[uint]*storedArtist, len(rows)), holdingPage: map[mbtool.Account][]*storedArtist{}, holdingID: map[string][]uint{}}
@@ -151,7 +157,8 @@ func (a artists) othersWithID(mbid string, artistID uint) []uint {
 type copiedTable struct{ name, key, where string }
 
 // copiedTables are in the order in which the rows can come back. A foreign key
-// removes the rows of all but the first and the last.
+// removes the rows of those between the releases and the queue, and Write those
+// from the queue on.
 var copiedTables = []copiedTable{
 	{"releases", "id", "true"},
 	{"artist_releases", "release_id", "true"},
@@ -160,10 +167,19 @@ var copiedTables = []copiedTable{
 	{"release_external_links", "release_id", "true"},
 	{"artist_release_alert_batch", "release_id", "true"},
 	{imageQueue, "entity_id", "entity_type = 'release'"},
+	{tagTable, "entity_id", "entity_type = 'release'"},
+	{voteTable, "entity_id", "entity_type = 'release'"},
 }
 
+// These hold the tags of every kind of entity, and what people think of them.
+const (
+	tagTable  = "entity_tags"
+	voteTable = "tag_votes"
+)
+
 // imageQueue holds the jobs that look for a cover. Of the tables that name a
-// release without a foreign key it is the only one that no person writes to.
+// release without a foreign key it is the only one that no person writes to, so
+// the only one that never keeps a release from being deleted.
 const imageQueue = "image_enrich_queue"
 
 // playLink is a radio play that was linked to a release. The matcher chose the
@@ -183,17 +199,29 @@ type releaseCopy struct {
 	Title string      `json:"title"`
 	Rows  rowsByTable `json:"rows"`
 	Plays []playLink  `json:"plays"`
+	// Lifted are the traces of a person that did not keep the release, since the
+	// list says that it was reviewed.
+	Lifted []trace `json:"lifted,omitempty"`
 }
 
-// labels gives the ids of the release's labels.
-func (r releaseCopy) labels() []uint {
-	var ids []uint
-	for _, row := range r.Rows["release_labels"] {
-		var of struct {
-			LabelID uint `json:"label_id"`
+// namedBy gives the table that a column of a copied row names, besides releases and
+// artists.
+var namedBy = map[string]string{"label_id": "labels", "tag_id": "tags", "user_id": "users", "added_by_user_id": "users", "asserted_by_user_id": "users"}
+
+// names gives by table the ids of the rows that the copy names.
+func (r releaseCopy) names() map[string][]uint {
+	ids := map[string][]uint{}
+	for _, table := range mbtool.SortedKeys(r.Rows) {
+		for _, row := range r.Rows[table] {
+			var of map[string]any
+			_ = json.Unmarshal(row, &of)
+			for _, column := range mbtool.SortedKeys(namedBy) {
+				table := namedBy[column]
+				if id, ok := of[column].(float64); ok && !slices.Contains(ids[table], uint(id)) {
+					ids[table] = append(ids[table], uint(id))
+				}
+			}
 		}
-		_ = json.Unmarshal(row, &of)
-		ids = append(ids, of.LabelID)
 	}
 	return ids
 }
@@ -216,6 +244,12 @@ func (r releaseCopy) addresses() []string {
 	return found
 }
 
+func anyHasAddress(releases []releaseCopy, address *string) bool {
+	return slices.ContainsFunc(releases, func(r releaseCopy) bool {
+		return slices.ContainsFunc(r.addresses(), func(a string) bool { return strings.TrimSpace(a) == trimmed(address) })
+	})
+}
+
 // check refuses a copy that is not the one release, with rows that are its own.
 func (r releaseCopy) check(artistID uint) error {
 	for _, t := range copiedTables {
@@ -224,7 +258,7 @@ func (r releaseCopy) check(artistID uint) error {
 			if err := json.Unmarshal(row, &of); err != nil {
 				return err
 			}
-			if of[t.key] != float64(r.ID) || t.name == "artist_releases" && of["artist_id"] != float64(artistID) || t.name == "releases" && of["title"] != r.Title {
+			if of[t.key] != float64(r.ID) || t.key == "entity_id" && of["entity_type"] != "release" || t.name == "artist_releases" && of["artist_id"] != float64(artistID) || t.name == "releases" && of["title"] != r.Title {
 				return fmt.Errorf("a row of %s belongs to another release or artist, or has another title", t.name)
 			}
 		}
@@ -251,7 +285,7 @@ type storedRelease struct {
 	credited []uint
 	links    []string
 	// traces are what a person did with it.
-	traces []string
+	traces []trace
 }
 
 // memberLink is a computed link between two artists, such as a band and a member.
@@ -323,6 +357,10 @@ FROM pg_constraint c JOIN gone ON gone.id = c.confrelid WHERE c.contype = 'f'`, 
 	return nil
 }
 
+func refuseUnknownReleaseTables(tx *gorm.DB) error {
+	return refuseUnknownTables(tx, "releases", copiedTableNames(), "radio_plays")
+}
+
 func copiedTableNames() []string {
 	var names []string
 	for _, t := range copiedTables {
@@ -335,13 +373,15 @@ func copiedTableNames() []string {
 // them and the computed links of the artists as they are until the transaction
 // ends. A row that would refer to one of those waits too; nothing that only reads
 // does.
-func lockStored(tx *gorm.DB, entries []entry) error {
-	artistIDs, releaseIDs := idsOf(entries)
+func lockStored(tx *gorm.DB, artistIDs, releaseIDs []uint) error {
 	// The releases first and alone: a row that refers to one can still be committed
 	// while this waits, and only a later statement sees it.
 	if len(releaseIDs) > 0 {
 		if err := tx.Exec(`SELECT 1 FROM releases WHERE id IN ? ORDER BY id FOR UPDATE`, releaseIDs).Error; err != nil {
 			return fmt.Errorf("locking the releases: %w", err)
+		}
+		if err := lockTags(tx, `id IN (SELECT tag_id FROM entity_tags WHERE entity_type = 'release' AND entity_id IN ?)`, releaseIDs); err != nil {
+			return err
 		}
 	}
 	locks := []string{`SELECT 1 FROM artist_relationships WHERE relationship_type IN @types AND (source_artist_id IN @artists OR target_artist_id IN @artists) ORDER BY ` + memberKey}
@@ -359,6 +399,16 @@ func lockStored(tx *gorm.DB, entries []entry) error {
 	return nil
 }
 
+// lockTags takes the tags whose usage count will change, before the artists and
+// before any row that names a tag: the API's deletions, a merge of tags and a
+// removed tag take them in that order, and the opposite one could deadlock.
+func lockTags(tx *gorm.DB, where string, ids []uint) error {
+	if err := tx.Exec(`SELECT 1 FROM tags WHERE `+where+` ORDER BY id FOR UPDATE`, ids).Error; err != nil {
+		return fmt.Errorf("locking the tags: %w", err)
+	}
+	return nil
+}
+
 func idsOf(entries []entry) (artistIDs, releaseIDs []uint) {
 	for _, e := range entries {
 		artistIDs = append(artistIDs, e.ArtistID)
@@ -368,24 +418,18 @@ func idsOf(entries []entry) (artistIDs, releaseIDs []uint) {
 }
 
 func loadStored(tx *gorm.DB, entries []entry, clear []string) (stored, error) {
-	for _, root := range []struct {
-		table  string
-		copied []string
-		stays  string
-	}{
-		{"releases", copiedTableNames(), "radio_plays"},
-		// A link with a vote is left alone, and a vote keeps its link from being deleted.
-		{memberTables[0], memberTables, "artist_relationship_votes"},
-	} {
-		if err := refuseUnknownTables(tx, root.table, root.copied, root.stays); err != nil {
-			return stored{}, err
-		}
+	if err := refuseUnknownReleaseTables(tx); err != nil {
+		return stored{}, err
+	}
+	// A link with a vote is left alone, and a vote keeps its link from being deleted.
+	if err := refuseUnknownTables(tx, memberTables[0], memberTables, "artist_relationship_votes"); err != nil {
+		return stored{}, err
 	}
 	all, err := loadArtists(tx)
 	if err != nil {
 		return stored{}, err
 	}
-	s := stored{artists: all, members: map[uint][]memberLink{}, releaseLinks: map[uint]map[uint][]string{}}
+	s := stored{artists: all, members: map[uint][]memberLink{}}
 	artistIDs, releaseIDs := idsOf(entries)
 	if slices.Contains(clear, clearPlayers) {
 		if s.nextPlayers, err = catalog.BandcampEmbedsWithoutReleases(tx, artistIDs, releaseIDs); err != nil {
@@ -398,21 +442,39 @@ func loadStored(tx *gorm.DB, entries []entry, clear []string) (stored, error) {
 	if err := s.loadMembers(tx, artistIDs); err != nil {
 		return stored{}, err
 	}
+	if s.releaseLinks, err = loadReleaseLinks(tx, artistIDs); err != nil {
+		return stored{}, err
+	}
+	return s, nil
+}
+
+// onRelease reports whether a release of the artist that is there has the address.
+func (s storedForUndo) onRelease(artistID uint, address *string) bool {
+	for _, links := range s.releaseLinks[artistID] {
+		if slices.Contains(links, trimmed(address)) {
+			return true
+		}
+	}
+	return false
+}
+
+func loadReleaseLinks(tx *gorm.DB, artistIDs []uint) (map[uint]map[uint][]string, error) {
 	var links []struct {
 		ArtistID, ReleaseID uint
 		URL                 string
 	}
 	if err := tx.Raw(`SELECT DISTINCT ar.artist_id, l.release_id, btrim(l.url) AS url
 		FROM artist_releases ar JOIN release_external_links l ON l.release_id = ar.release_id WHERE ar.artist_id IN ?`, artistIDs).Scan(&links).Error; err != nil {
-		return stored{}, fmt.Errorf("reading the links of the artists' releases: %w", err)
+		return nil, fmt.Errorf("reading the links of the artists' releases: %w", err)
 	}
+	byArtist := map[uint]map[uint][]string{}
 	for _, l := range links {
-		if s.releaseLinks[l.ArtistID] == nil {
-			s.releaseLinks[l.ArtistID] = map[uint][]string{}
+		if byArtist[l.ArtistID] == nil {
+			byArtist[l.ArtistID] = map[uint][]string{}
 		}
-		s.releaseLinks[l.ArtistID][l.ReleaseID] = append(s.releaseLinks[l.ArtistID][l.ReleaseID], l.URL)
+		byArtist[l.ArtistID][l.ReleaseID] = append(byArtist[l.ArtistID][l.ReleaseID], l.URL)
 	}
-	return s, nil
+	return byArtist, nil
 }
 
 func loadReleases(tx *gorm.DB, ids []uint) (map[uint]*storedRelease, error) {
@@ -437,7 +499,7 @@ func loadReleases(tx *gorm.DB, ids []uint) (map[uint]*storedRelease, error) {
 		if r.Position == 0 {
 			releases[r.ReleaseID] = &storedRelease{releaseCopy: releaseCopy{ID: r.ReleaseID, Rows: rowsByTable{}, Plays: []playLink{}}}
 		}
-		// Only the queue can name a release that is gone.
+		// A table without a foreign key can name a release that is gone.
 		release, table := releases[r.ReleaseID], copiedTables[r.Position].name
 		if release == nil {
 			continue
@@ -493,20 +555,85 @@ func (r *storedRelease) read(table, row string) error {
 	return nil
 }
 
-// traceMeaning says what a row of a table that names a release stands for. A
-// table that is missing here counts as a trace too, by its name.
+// trace is one kind of thing that a person did with a release.
+type trace struct {
+	Kind  string `json:"kind"`
+	Times int    `json:"times"`
+}
+
+func (t trace) String() string {
+	return fmt.Sprintf("%s (%d)", cmp.Or(traceMeaning[t.Kind], "named in "+t.Kind), t.Times)
+}
+
+func textOf(traces []trace) string {
+	var texts []string
+	for _, t := range traces {
+		texts = append(texts, t.String())
+	}
+	return strings.Join(texts, ", ")
+}
+
+// whyStays says why a release is not deleted, or gives what the review lifted.
+func (r *storedRelease) whyStays(artistID uint, reviewed bool) (lifted []trace, reason, detail string) {
+	var holding []trace
+	for _, t := range r.traces {
+		if reviewed && slices.Contains(liftable, t.Kind) {
+			lifted = append(lifted, t)
+		} else {
+			holding = append(holding, t)
+		}
+	}
+	switch {
+	case len(r.credited) != 1 || r.credited[0] != artistID:
+		return nil, skipCredits, fmt.Sprintf("%q, artists %d", r.Title, r.credited)
+	case len(holding) > 0:
+		return nil, skipTouched, fmt.Sprintf("%q: %s", r.Title, textOf(holding))
+	}
+	return lifted, "", ""
+}
+
+// Rows of a table that names a release and that stand for something else than the
+// others there.
+const (
+	importLog  = "audit_logs of the import"
+	importTag  = "entity_tags of the import"
+	importVote = "tag_votes of the import"
+)
+
+// importedBy is whoever imported the release that a row of the table names. Every
+// signed-in visitor can tag and vote.
+func importedBy(table string) string {
+	return `(SELECT l.actor_id FROM audit_logs l WHERE l.action = 'create_release' AND l.entity_type = 'release' AND l.entity_id = ` + table + `.entity_id)`
+}
+
+// traceKinds tells such rows apart.
+var traceKinds = map[string]string{
+	"audit_logs": `CASE WHEN action = 'create_release' THEN '` + importLog + `' ELSE 'audit_logs' END`,
+	tagTable:     `CASE WHEN added_by_user_id IN ` + importedBy(tagTable) + ` THEN '` + importTag + `' ELSE '` + tagTable + `' END`,
+	// The API gives a tag that it makes on the way the vote of whoever set it.
+	voteTable: `CASE WHEN user_id IN ` + importedBy(voteTable) + ` THEN '` + importVote + `' ELSE '` + voteTable + `' END`,
+}
+
+// liftable are the traces that an admin leaves who imports a release with its tags
+// and its label. They keep a release unless a person has reviewed it. Any label
+// counts, also one that another admin set: no visitor can set one.
+var liftable = []string{"releases", importLog, importTag, importVote, "release_label_assertions", "label by hand"}
+
+// traceMeaning says what a kind of trace stands for. A table that is missing here
+// counts as a trace too, by its name.
 var traceMeaning = map[string]string{
 	"user_bookmarks": "saved by a visitor", "collection_items": "in a collection", "comments": "commented on",
 	"comment_subscriptions": "comments followed", "comment_last_read": "comments read", "entity_tags": "tagged", "tag_votes": "tag voted on",
 	"entity_reports": "reported", "revisions": "edited", "pending_entity_edits": "edit suggested", "entity_edit_audit_logs": "edit decided",
 	"audit_logs": "in the admin log", "requests": "in a request", "entity_requests": "made from a request",
 	"entity_former_slugs": "had another address", "notification_log": "in a notification", "source_configs": "read from a source of its own",
+	importLog: "added by an admin", importTag: "tagged by that admin", importVote: "tag voted on by that admin",
 	"release_label_assertions": "label set by a person", "label by hand": "put on a label by an admin", "radio_plays": "linked to a play by an admin", "releases": "added by a person",
 }
 
 // loadTraces finds by release what a person did with it. The tables without a
 // foreign key come from the inventory that the release deletion of the API walks.
-func loadTraces(tx *gorm.DB, ids []uint) (map[uint][]string, error) {
+func loadTraces(tx *gorm.DB, ids []uint) (map[uint][]trace, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -522,7 +649,8 @@ func loadTraces(tx *gorm.DB, ids []uint) (map[uint][]string, error) {
 	}
 	for _, ref := range catalog.EntityRefColumns() {
 		if ref.Table != imageQueue {
-			parts = append(parts, fmt.Sprintf(`SELECT '%[1]s', %[2]s FROM %[1]s WHERE entity_type IN @types AND %[2]s IN @ids`, ref.Table, ref.IDColumn))
+			kind := cmp.Or(traceKinds[ref.Table], `'`+ref.Table+`'`)
+			parts = append(parts, fmt.Sprintf(`SELECT %[3]s, %[2]s FROM %[1]s WHERE entity_type IN @types AND %[2]s IN @ids`, ref.Table, ref.IDColumn, kind))
 		}
 	}
 	var rows []struct {
@@ -536,13 +664,9 @@ func loadTraces(tx *gorm.DB, ids []uint) (map[uint][]string, error) {
 	}).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("reading what people did with the releases: %w", err)
 	}
-	traces := map[uint][]string{}
+	traces := map[uint][]trace{}
 	for _, r := range rows {
-		meaning := traceMeaning[r.Name]
-		if meaning == "" {
-			meaning = "named in " + r.Name
-		}
-		traces[r.ReleaseID] = append(traces[r.ReleaseID], fmt.Sprintf("%s (%d)", meaning, r.Times))
+		traces[r.ReleaseID] = append(traces[r.ReleaseID], trace{Kind: r.Name, Times: r.Times})
 	}
 	return traces, nil
 }
@@ -595,37 +719,58 @@ type storedForUndo struct {
 	// reached by it, or has its MusicBrainz id.
 	exists map[uint]bool
 	taken  map[uint]uint
-	labels map[uint]bool
+	// named has by table the rows that the recorded ones name and that are there.
+	named map[string]map[uint]bool
 	// freePlays has by id the artist of each recorded play that has no release.
 	freePlays map[uint]*uint
 	// members has the keys of the recorded links between artists that are there.
 	members map[string]bool
+	// releaseLinks has by artist and release the links of the releases that are
+	// there, for each artist that had a player from a recorded release.
+	releaseLinks map[uint]map[uint][]string
 	// live has by table the columns it has now.
 	live map[string][]string
 }
 
-// fit leaves out of copied rows the columns that a table has lost since, or names
-// one that a row has a value for.
-func (s storedForUndo) fit(copied rowsByTable) (fitting rowsByTable, lost string) {
+// fit gives copied rows as the database would hold them now. It leaves out the
+// columns that a table has lost since, or names one that a row has a value for.
+// Where a label, a tag or a person that a row names is gone since, gone lists it,
+// and the row is as a deletion would have left it: without the person's name where
+// the row is not a vote, and else not there. A tag that was merged into another
+// counts as gone, since the record does not know the other.
+func (s storedForUndo) fit(copied rowsByTable) (fitting rowsByTable, gone []string, lost string) {
 	fitting = rowsByTable{}
 	for _, table := range mbtool.SortedKeys(copied) {
 		for _, row := range copied[table] {
 			var of map[string]json.RawMessage
 			_ = json.Unmarshal(row, &of)
+			stays := true
 			for _, column := range mbtool.SortedKeys(of) {
+				var id uint
+				named := namedBy[column]
+				if named != "" && json.Unmarshal(of[column], &id) == nil && id != 0 && !s.named[named][id] {
+					if what := fmt.Sprintf("%s %d", strings.TrimSuffix(named, "s"), id); !slices.Contains(gone, what) {
+						gone = append(gone, what)
+					}
+					stays = stays && named == "users" && table != voteTable
+					of[column] = json.RawMessage("null")
+					row, _ = json.Marshal(of)
+				}
 				if slices.Contains(s.live[table], column) {
 					continue
 				}
 				if string(of[column]) != "null" {
-					return nil, fmt.Sprintf("%s, column %q", table, column)
+					return nil, nil, fmt.Sprintf("%s, column %q", table, column)
 				}
 				delete(of, column)
 				row, _ = json.Marshal(of)
 			}
-			fitting[table] = append(fitting[table], row)
+			if stays {
+				fitting[table] = append(fitting[table], row)
+			}
 		}
 	}
-	return fitting, ""
+	return fitting, gone, ""
 }
 
 func loadStoredForUndo(tx *gorm.DB, saved []change) (storedForUndo, error) {
@@ -633,13 +778,19 @@ func loadStoredForUndo(tx *gorm.DB, saved []change) (storedForUndo, error) {
 	if err != nil {
 		return storedForUndo{}, err
 	}
-	s := storedForUndo{artists: all, exists: map[uint]bool{}, taken: map[uint]uint{}, labels: map[uint]bool{}, freePlays: map[uint]*uint{}, members: map[string]bool{}, live: map[string][]string{}}
+	s := storedForUndo{artists: all, exists: map[uint]bool{}, taken: map[uint]uint{}, named: map[string]map[uint]bool{}, freePlays: map[uint]*uint{}, members: map[string]bool{}, live: map[string][]string{}}
 	rows := []json.RawMessage{}
-	var labels, plays, sources []uint
+	named := map[string][]uint{}
+	var plays, sources, derived []uint
 	for _, c := range saved {
+		if len(c.Releases) > 0 && trimmed(c.Before["bandcamp_embed_source"]) == catalogm.BandcampEmbedSourceReleaseDerived {
+			derived = append(derived, c.ArtistID)
+		}
 		for _, r := range c.Releases {
 			rows = append(rows, r.Rows["releases"]...)
-			labels = append(labels, r.labels()...)
+			for table, ids := range r.names() {
+				named[table] = append(named[table], ids...)
+			}
 			for _, p := range r.Plays {
 				plays = append(plays, p.ID)
 			}
@@ -674,13 +825,28 @@ func loadStoredForUndo(tx *gorm.DB, saved []change) (storedForUndo, error) {
 			s.taken[f.ID] = f.Now
 		}
 	}
-	if len(labels) > 0 {
-		var there []uint
-		if err := tx.Raw(`SELECT id FROM labels WHERE id IN ?`, labels).Scan(&there).Error; err != nil {
-			return storedForUndo{}, fmt.Errorf("looking for the labels: %w", err)
+	if len(named) > 0 {
+		var parts []string
+		ids := map[string]any{}
+		for _, table := range mbtool.SortedKeys(named) {
+			s.named[table] = map[uint]bool{}
+			parts = append(parts, fmt.Sprintf(`SELECT '%[1]s' AS name, id FROM %[1]s WHERE id IN @%[1]s`, table))
+			ids[table] = named[table]
 		}
-		for _, id := range there {
-			s.labels[id] = true
+		var there []struct {
+			Name string
+			ID   uint
+		}
+		if err := tx.Raw(strings.Join(parts, ` UNION ALL `), ids).Scan(&there).Error; err != nil {
+			return storedForUndo{}, fmt.Errorf("looking for the labels, tags and people: %w", err)
+		}
+		for _, r := range there {
+			s.named[r.Name][r.ID] = true
+		}
+	}
+	if len(derived) > 0 {
+		if s.releaseLinks, err = loadReleaseLinks(tx, derived); err != nil {
+			return storedForUndo{}, err
 		}
 	}
 	if len(plays) > 0 {

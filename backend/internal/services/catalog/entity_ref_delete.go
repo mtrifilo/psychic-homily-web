@@ -603,14 +603,15 @@ func releaseTagUsageCounts(tx *gorm.DB, entity polymorphicEntityType, entityID u
 				"usage_count would decrement a counter for rows that are staying", d)
 	}
 
-	return releaseTagUsage(tx, string(entity), []uint{entityID})
+	return AddTagUsage(tx, string(entity), []uint{entityID}, -1)
 }
 
-// releaseTagUsage is the counter half of dropping every tag application on the
-// entities named: it locks the tag rows, in ascending id order, and takes the
-// applications out of their usage_count. The caller deletes the entity_tags
-// rows next, in the same transaction.
-func releaseTagUsage(tx *gorm.DB, entityType string, entityIDs []uint) error {
+// AddTagUsage is the counter half of dropping every tag application on the
+// entities named, or of putting them back: it locks the tag rows, in ascending id
+// order, and adds the applications to their usage_count, times -1 or 1. The caller
+// deletes the entity_tags rows next, or has just inserted them, in the same
+// transaction.
+func AddTagUsage(tx *gorm.DB, entityType string, entityIDs []uint, times int) error {
 	// Lock the tag rows in ascending id order BEFORE updating them.
 	//
 	// The UPDATE below joins a HashAggregate, so the order it takes row locks in
@@ -626,12 +627,12 @@ func releaseTagUsage(tx *gorm.DB, entityType string, entityIDs []uint) error {
 		 ORDER BY id
 		   FOR UPDATE
 	`, entityType, entityIDs).Error; err != nil {
-		return fmt.Errorf("failed to lock tags for usage-count release: %w", err)
+		return fmt.Errorf("failed to lock tags for their usage count: %w", err)
 	}
 
 	if err := tx.Exec(`
 		UPDATE tags t
-		   SET usage_count = GREATEST(t.usage_count - held.n, 0)
+		   SET usage_count = GREATEST(t.usage_count + held.n * ?, 0)
 		  FROM (
 		        SELECT tag_id, COUNT(*) AS n
 		          FROM entity_tags
@@ -639,8 +640,8 @@ func releaseTagUsage(tx *gorm.DB, entityType string, entityIDs []uint) error {
 		      GROUP BY tag_id
 		       ) held
 		 WHERE t.id = held.tag_id
-	`, entityType, entityIDs).Error; err != nil {
-		return fmt.Errorf("failed to release tag usage counts: %w", err)
+	`, times, entityType, entityIDs).Error; err != nil {
+		return fmt.Errorf("failed to update tag usage counts: %w", err)
 	}
 	return nil
 }
@@ -656,7 +657,7 @@ func DropCollectionTags(tx *gorm.DB, collectionIDs []uint) error {
 	if len(collectionIDs) == 0 {
 		return nil
 	}
-	if err := releaseTagUsage(tx, catalogm.TagEntityCollection, collectionIDs); err != nil {
+	if err := AddTagUsage(tx, catalogm.TagEntityCollection, collectionIDs, -1); err != nil {
 		return err
 	}
 	for _, rows := range []any{&catalogm.EntityTag{}, &catalogm.TagVote{}} {

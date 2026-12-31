@@ -22,6 +22,7 @@ var (
 	releaseLabelTable         = table{name: "release_label", columns: 5}
 	labelTable                = table{name: "label", columns: 16}
 	labelTypeTable            = table{name: "label_type", columns: 6}
+	labelRedirectTable        = table{name: "label_gid_redirect", columns: 3}
 	artistCreditTable         = table{name: "artist_credit", columns: 7}
 	artistCreditNameTable     = table{name: "artist_credit_name", columns: 5}
 
@@ -106,11 +107,18 @@ const (
 	releaseLabelLabel         = 2
 	releaseLabelCatalogNumber = 3
 
-	labelID      = 0
-	labelGID     = 1
-	labelName    = 2
-	labelType    = 10
-	labelComment = 12
+	labelID        = 0
+	labelGID       = 1
+	labelName      = 2
+	labelBeginYear = 3
+	labelEndYear   = 6
+	labelType      = 10
+	labelArea      = 11
+	labelComment   = 12
+	labelEnded     = 15
+
+	labelRedirectGID   = 0
+	labelRedirectNewID = 1
 
 	artistCreditID          = 0
 	artistCreditArtistCount = 2

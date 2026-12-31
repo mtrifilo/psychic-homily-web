@@ -29,6 +29,7 @@ type Pressing struct {
 // The statuses with a meaning of their own here.
 const (
 	StatusOfficial      = "Official"
+	StatusPromotion     = "Promotion"
 	statusBootleg       = "Bootleg"
 	statusPseudoRelease = "Pseudo-Release"
 )

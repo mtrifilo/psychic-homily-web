@@ -201,6 +201,18 @@ func parseOptionalID(field []byte) (int32, error) {
 	return parseID(field)
 }
 
+// parseOptionalYear reads a year that may be null, which it returns as 0.
+func parseOptionalYear(field []byte) (int, error) {
+	if string(field) == null {
+		return 0, nil
+	}
+	year, err := strconv.Atoi(string(field))
+	if err != nil {
+		return 0, fmt.Errorf("%q is not a year", field)
+	}
+	return year, nil
+}
+
 // null is how COPY writes a null value.
 const null = `\N`
 
