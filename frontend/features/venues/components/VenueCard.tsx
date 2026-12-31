@@ -58,6 +58,7 @@ export function VenueCard({ venue }: VenueCardProps) {
     venueId: venue.id,
     limit: VENUE_CARD_PREVIEW_LIMIT,
     enabled: isExpanded,
+    excludePartyNights: true,
   })
 
   const hasShows = venue.upcoming_show_count > 0

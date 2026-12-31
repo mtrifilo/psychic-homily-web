@@ -674,16 +674,14 @@ describe('VenuePanel', () => {
     expect(listed.map((s) => s.id)).toEqual([200, 201, 202, 203, 204])
   })
 
-  it('requests the same page the venue page does, so the two share one cache entry', () => {
-    // venueQueryKeys.showsPage() keys on the limit, so requesting the venue
-    // page's exact page is what puts this panel on the same cache entry instead
-    // of a redundant second one.
+  it("requests the venue page's upcoming page, without its party nights", () => {
     renderPanel()
     expect(mockUseVenueShows).toHaveBeenCalledWith(
       expect.objectContaining({
         venueId: 7,
         timeFilter: 'upcoming',
         limit: 50,
+        excludePartyNights: true,
       }),
     )
   })

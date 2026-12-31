@@ -194,6 +194,11 @@ interface UseVenueShowsOptions {
    */
   keepPreviousPage?: boolean
   /**
+   * Leave party nights out. The venue's own page lists them; every other
+   * surface that reads this list sets it.
+   */
+  excludePartyNights?: boolean
+  /**
    * Rows the SERVER already fetched for exactly this request, so the first
    * client render has them and the archive reaches the HTML (PSY-1756).
    *
@@ -225,6 +230,7 @@ export const useVenueShows = (options: UseVenueShowsOptions) => {
     offset = 0,
     year,
     keepPreviousPage = false,
+    excludePartyNights = false,
     initialData,
   } = options
 
@@ -263,6 +269,7 @@ export const useVenueShows = (options: UseVenueShowsOptions) => {
   if (sentOffset) params.set('offset', sentOffset.toString())
   if (sentYear) params.set('year', sentYear.toString())
   params.set('time_filter', sentTimeFilter)
+  if (excludePartyNights) params.set('exclude_party_nights', 'true')
 
   const endpoint = `${venueEndpoints.SHOWS(venueId)}?${params.toString()}`
 
@@ -275,6 +282,7 @@ export const useVenueShows = (options: UseVenueShowsOptions) => {
       limit: sentLimit,
       year: sentYear,
       offset: sentOffset,
+      excludePartyNights,
     }),
     queryFn: async (): Promise<VenueShowsResponse> => {
       return apiRequest<VenueShowsResponse>(endpoint, {

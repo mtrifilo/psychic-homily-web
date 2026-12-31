@@ -233,6 +233,7 @@ func printSummary(s *catalog.ShowDedupSummary) {
 	fmt.Printf("  show_venues:            moved=%d skipped=%d\n", s.ShowVenuesMoved, s.ShowVenuesSkipped)
 	fmt.Printf("  show_artists:           moved=%d skipped=%d\n", s.ShowArtistsMoved, s.ShowArtistsSkipped)
 	fmt.Printf("  show_reports:           moved=%d skipped=%d\n", s.ShowReportsMoved, s.ShowReportsSkipped)
+	fmt.Printf("  show_text_acts:         moved=%d skipped=%d\n", s.TextActsMoved, s.TextActsSkipped)
 	fmt.Printf("  enrichment_queue:       moved=%d\n", s.EnrichmentMoved)
 	fmt.Printf("  duplicate_of_show_id:   repointed=%d\n", s.DuplicateOfRepoint)
 	fmt.Printf("  show_notify_queue:      dropped=%d\n", s.NotifyJobsDropped)

@@ -33,8 +33,9 @@ const (
 	CodeShowValidationFailed = "SHOW_VALIDATION_FAILED"
 	// CodeVenueRequired indicates at least one venue is required
 	CodeVenueRequired = "VENUE_REQUIRED"
-	// CodeArtistRequired indicates at least one artist is required
-	CodeArtistRequired = "ARTIST_REQUIRED"
+	// CodeShowArtistOrTitleRequired indicates a show with neither an artist nor a
+	// title
+	CodeShowArtistOrTitleRequired = "SHOW_ARTIST_OR_TITLE_REQUIRED"
 	// CodeInvalidEventDate indicates an invalid event date
 	CodeInvalidEventDate = "INVALID_EVENT_DATE"
 	// CodeShowEventDateBeyondBound indicates a create dated past the far-future
@@ -189,9 +190,16 @@ func ErrVenueRequired() *ShowError {
 	return NewShowError(CodeVenueRequired, "At least one venue is required", nil)
 }
 
-// ErrArtistRequired creates an artist required error.
-func ErrArtistRequired() *ShowError {
-	return NewShowError(CodeArtistRequired, "At least one artist is required", nil)
+// ErrShowArtistOrTitleRequired creates the refusal for a show that would have
+// neither an artist nor a title, so nothing to be called by. The sentence is
+// approved copy.
+func ErrShowArtistOrTitleRequired() *ShowError {
+	return NewShowError(CodeShowArtistOrTitleRequired, "Add an artist or a show title.", nil)
+}
+
+// AsShowArtistOrTitleRequired returns the refusal inside err, if there is one.
+func AsShowArtistOrTitleRequired(err error) (*ShowError, bool) {
+	return asShowErrorCode(err, CodeShowArtistOrTitleRequired)
 }
 
 // ErrInvalidEventDate creates an invalid event date error.
@@ -298,8 +306,8 @@ func GetShowErrorMessage(code string) string {
 		return "Validation failed"
 	case CodeVenueRequired:
 		return "At least one venue is required"
-	case CodeArtistRequired:
-		return "At least one artist is required"
+	case CodeShowArtistOrTitleRequired:
+		return "Add an artist or a show title."
 	case CodeInvalidEventDate:
 		return "Invalid event date"
 	case CodeShowUnpublishUnauthorized:

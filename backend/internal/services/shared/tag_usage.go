@@ -68,8 +68,8 @@ func PublicEntityTagsSQL(alias string) string {
 // facet counts. A tag row on a collection counts only where the tag page lists
 // the collection (PublicListedEntityTypeArmsSQL), so a private-profile
 // creator's public collection, served at its slug and absent from the tag page,
-// leaves those counts with it and no count differs from its listing. It binds
-// nothing.
+// leaves those counts with it and no count differs from its listing. A party
+// night, public and absent from the tag page, does the same. It binds nothing.
 //
 // alias is the table alias the enclosing query binds entity_tags to and is a
 // literal in the calling code.

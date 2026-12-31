@@ -135,6 +135,27 @@ describe('venue-shows cache key isolates differently-parameterized callers', () 
     )
   })
 
+  it('asks for a list without party nights as a request of its own', async () => {
+    const queryClient = createTestQueryClient()
+    mockApiRequest.mockResolvedValue(fiftyShows())
+    const { result } = renderHook(
+      () => [
+        useVenueShows({ venueId: VENUE_ID }),
+        useVenueShows({ venueId: VENUE_ID, excludePartyNights: true }),
+      ],
+      { wrapper: createWrapperWithClient(queryClient) },
+    )
+    await waitFor(() =>
+      expect(result.current.every(query => query.isSuccess)).toBe(true),
+    )
+
+    expect(mockApiRequest.mock.calls.map(call => call[0])).toEqual([
+      expect.not.stringContaining('party'),
+      expect.stringContaining('&exclude_party_nights=true'),
+    ])
+    expect(queryClient.getQueryCache().getAll()).toHaveLength(2)
+  })
+
   it('still nests every page under the shows() invalidation prefix', async () => {
     const queryClient = createTestQueryClient()
     mockApiRequest.mockResolvedValue(fiftyShows())

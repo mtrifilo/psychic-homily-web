@@ -179,12 +179,14 @@ function mapShow(s: ShowSearchItem): EntitySearchResult {
   // Each segment is conditionally appended so a missing field (sparse data)
   // doesn't leak orphan separators into the label.
   const parts: string[] = []
-  if (s.headliner_name) parts.push(s.headliner_name)
+  // A show with no artist is known by its title.
+  const name = s.headliner_name || s.title
+  if (name) parts.push(name)
   if (s.venue_name) parts.push(`@ ${s.venue_name}`)
   // Join headliner + venue with a space so we get "Faetooth @ Valley Bar".
   const left = parts.join(' ')
   const label =
-    left && dateLabel ? `${left} · ${dateLabel}` : left || dateLabel || s.title
+    left && dateLabel ? `${left} · ${dateLabel}` : left || dateLabel
 
   return {
     id: s.id,

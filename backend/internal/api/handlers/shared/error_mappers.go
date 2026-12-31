@@ -86,16 +86,27 @@ func MapCollectionError(err error) error {
 	return nil
 }
 
-// ShowEventDateBoundHTTPError is the one HTTP shape of the far-future refusal:
-// a 422 whose detail is the refusal's sentence and nothing else, plus one
-// structured error whose value carries the code, so a client can recognise the
-// refusal without reading the sentence.
-func ShowEventDateBoundHTTPError(boundErr *apperrors.ShowError) error {
-	return huma.Error422UnprocessableEntity(boundErr.Message, &huma.ErrorDetail{
-		Message:  boundErr.Message,
-		Location: "body.event_date",
-		Value:    map[string]any{"code": boundErr.Code},
+// showRefusalHTTPError is the HTTP shape of a show refusal whose sentence is
+// written for the person: a 422 whose detail is that sentence and nothing else,
+// plus one structured error at the field, whose value carries the code, so a
+// client can recognise the refusal without reading the sentence.
+func showRefusalHTTPError(refusal *apperrors.ShowError, location string) error {
+	return huma.Error422UnprocessableEntity(refusal.Message, &huma.ErrorDetail{
+		Message:  refusal.Message,
+		Location: location,
+		Value:    map[string]any{"code": refusal.Code},
 	})
+}
+
+// ShowEventDateBoundHTTPError is the one HTTP shape of the far-future refusal.
+func ShowEventDateBoundHTTPError(boundErr *apperrors.ShowError) error {
+	return showRefusalHTTPError(boundErr, "body.event_date")
+}
+
+// ShowArtistOrTitleHTTPError is the one HTTP shape of the refusal of a show with
+// neither an artist nor a title.
+func ShowArtistOrTitleHTTPError(nameErr *apperrors.ShowError) error {
+	return showRefusalHTTPError(nameErr, "body.title")
 }
 
 // ShowDuplicateHTTPError is the one HTTP shape of the duplicate refusal: a 422
@@ -332,6 +343,9 @@ func MapShowError(err error) error {
 	// failure, whose message would hide the bound and the override.
 	if boundErr, ok := apperrors.AsShowEventDateBeyondBound(err); ok {
 		return ShowEventDateBoundHTTPError(boundErr)
+	}
+	if nameErr, ok := apperrors.AsShowArtistOrTitleRequired(err); ok {
+		return ShowArtistOrTitleHTTPError(nameErr)
 	}
 	if dupErr, ok := apperrors.AsShowDuplicate(err); ok {
 		return ShowDuplicateHTTPError(dupErr, dupErr.ShowID)

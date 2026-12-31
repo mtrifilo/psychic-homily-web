@@ -174,44 +174,112 @@ describe('useSavedShows', () => {
     mockApiRequest.mockReset()
   })
 
-  it('loads a four-row first page and advances through the remaining partition', async () => {
-    mockApiRequest
-      .mockResolvedValueOnce({
-        shows: [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }],
-        total: 6,
-        limit: 4,
-        offset: 0,
+  // A saved list held by the server, answering any offset and limit.
+  function serveSavedShows(ids: number[]) {
+    mockApiRequest.mockImplementation((url: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') {
+        const removed = Number(url.split('/').pop())
+        ids = ids.filter(id => id !== removed)
+        return Promise.resolve({ success: true })
+      }
+      const params = new URL(url, 'http://test').searchParams
+      const offset = Number(params.get('offset'))
+      const limit = Number(params.get('limit'))
+      return Promise.resolve({
+        shows: ids.slice(offset, offset + limit).map(id => ({ id })),
+        total: ids.length,
+        limit,
+        offset,
       })
-      .mockResolvedValueOnce({
-        shows: [{ id: 5 }, { id: 6 }],
-        total: 6,
-        limit: 100,
-        offset: 4,
-      })
-
-    const { result } = renderHook(() => useInfiniteSavedShows('upcoming', '1'), {
-      wrapper: createWrapper(),
     })
+  }
+  const range = (count: number) =>
+    Array.from({ length: count }, (_, index) => index + 1)
+  const listRequests = () =>
+    mockApiRequest.mock.calls
+      .map(([url]) => String(url))
+      .filter(url => url.startsWith('/saved-shows?'))
 
-    await waitFor(() => expect(result.current.isSuccess).toBe(true))
-    expect(mockApiRequest).toHaveBeenNthCalledWith(
-      1,
+  function renderLibraryList() {
+    return renderHook(
+      () => {
+        // Read during render: the hook re-renders only for fields read there.
+        const { data, hasNextPage, isSuccess, fetchNextPage } =
+          useInfiniteSavedShows('upcoming', '1')
+        return {
+          list: { data, hasNextPage, isSuccess, fetchNextPage },
+          unsave: useUnsaveShow({ syncMode: 'patch-infinite', userId: '1' }),
+        }
+      },
+      { wrapper: createWrapper() }
+    )
+  }
+
+  it('loads four rows, fills to fifty, then brings fifty at a time', async () => {
+    serveSavedShows(range(137))
+    const { result } = renderLibraryList()
+    await waitFor(() => expect(result.current.list.isSuccess).toBe(true))
+
+    for (let page = 0; page < 3; page++) {
+      await act(async () => {
+        await result.current.list.fetchNextPage()
+      })
+    }
+
+    expect(listRequests()).toEqual([
       '/saved-shows?limit=4&offset=0&time_filter=upcoming',
-      { method: 'GET' }
-    )
+      '/saved-shows?limit=46&offset=4&time_filter=upcoming',
+      '/saved-shows?limit=50&offset=50&time_filter=upcoming',
+      '/saved-shows?limit=50&offset=100&time_filter=upcoming',
+    ])
+    await waitFor(() => expect(result.current.list.hasNextPage).toBe(false))
+    expect(
+      result.current.list.data?.pages.flatMap(page => page.shows.map(s => s.id))
+    ).toEqual(range(137))
+  })
 
-    let fetchResult: Awaited<ReturnType<typeof result.current.fetchNextPage>>
+  it('neither skips nor repeats a row after unsaves from loaded pages', async () => {
+    serveSavedShows(range(137))
+    const { result } = renderLibraryList()
+    await waitFor(() => expect(result.current.list.isSuccess).toBe(true))
     await act(async () => {
-      fetchResult = await result.current.fetchNextPage()
+      await result.current.list.fetchNextPage()
+    })
+    await act(async () => {
+      await result.current.unsave.mutateAsync(2)
+      await result.current.unsave.mutateAsync(30)
+    })
+    for (let page = 0; page < 2; page++) {
+      await act(async () => {
+        await result.current.list.fetchNextPage()
+      })
+    }
+
+    await waitFor(() => expect(result.current.list.hasNextPage).toBe(false))
+    expect(
+      result.current.list.data?.pages.flatMap(page => page.shows.map(s => s.id))
+    ).toEqual(range(137).filter(id => id !== 2 && id !== 30))
+  })
+
+  it('still offers the rest once unsaves have emptied the loaded page', async () => {
+    serveSavedShows(range(10))
+    const { result } = renderLibraryList()
+    await waitFor(() => expect(result.current.list.isSuccess).toBe(true))
+    await act(async () => {
+      for (const id of [1, 2, 3, 4]) await result.current.unsave.mutateAsync(id)
+    })
+    await act(async () => {
+      await result.current.list.fetchNextPage()
     })
 
-    expect(mockApiRequest).toHaveBeenNthCalledWith(
-      2,
-      '/saved-shows?limit=100&offset=4&time_filter=upcoming',
-      { method: 'GET' }
+    expect(listRequests().at(-1)).toBe(
+      '/saved-shows?limit=50&offset=0&time_filter=upcoming'
     )
-    expect(fetchResult!.data?.pages.flatMap(page => page.shows)).toHaveLength(6)
-    expect(fetchResult!.hasNextPage).toBe(false)
+    await waitFor(() =>
+      expect(
+        result.current.list.data?.pages.flatMap(page => page.shows.map(s => s.id))
+      ).toEqual([5, 6, 7, 8, 9, 10])
+    )
   })
 
   it('isolates infinite saved-show caches by user identity', async () => {
@@ -333,7 +401,7 @@ describe('useSavedShows', () => {
     })
     expect(mockApiRequest).toHaveBeenNthCalledWith(
       2,
-      '/saved-shows?limit=100&offset=103&time_filter=upcoming',
+      '/saved-shows?limit=50&offset=103&time_filter=upcoming',
       { method: 'GET' }
     )
   })

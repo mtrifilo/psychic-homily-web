@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	"psychic-homily-backend/db"
+	apperrors "psychic-homily-backend/internal/errors"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/contracts"
@@ -152,6 +153,11 @@ func (s *DataSyncService) ExportShows(params contracts.ExportShowsParams) (*cont
 		showArtistMap[sa.ShowID] = append(showArtistMap[sa.ShowID], sa)
 	}
 
+	textActs, err := shared.BatchLoadShowTextActs(s.db, showIDs)
+	if err != nil {
+		return nil, err
+	}
+
 	// Convert to exported format
 	exported := make([]contracts.ExportedShow, len(shows))
 	for i, show := range shows {
@@ -169,6 +175,8 @@ func (s *DataSyncService) ExportShows(params contracts.ExportShowsParams) (*cont
 			Status:         string(show.Status),
 			IsSoldOut:      show.IsSoldOut,
 			IsCancelled:    show.IsCancelled,
+			NightKind:      show.NightKind,
+			IsPartyNight:   show.IsPartyNight,
 			Venues:         make([]contracts.ExportedVenue, len(show.Venues)),
 			Artists:        make([]contracts.ExportedShowArtist, 0),
 		}
@@ -210,6 +218,12 @@ func (s *DataSyncService) ExportShows(params contracts.ExportShowsParams) (*cont
 				Name:     artist.Name,
 				Position: position,
 				SetType:  setType,
+			})
+		}
+
+		for _, act := range textActs[show.ID] {
+			exported[i].TextActs = append(exported[i].TextActs, contracts.ExportedShowTextAct{
+				Name: act.ActName, Kind: act.ActKind, Position: act.StatedPosition(),
 			})
 		}
 	}
@@ -734,6 +748,35 @@ func (s *DataSyncService) importShow(show *contracts.ExportedShow, dryRun bool) 
 		}
 	}
 
+	// A show with no artist is known by its title, so the title names a duplicate
+	// for the whole venue-local day, not for one instant (catalog.FindDuplicateTitle).
+	if len(show.Artists) == 0 {
+		if strings.TrimSpace(show.Title) == "" {
+			return fmt.Sprintf("ERROR: Show at %s on %s: %s", venueName, eventDate.Format("2006-01-02"),
+				apperrors.ErrShowArtistOrTitleRequired().Message), "error"
+		}
+		venues := make([]contracts.CreateShowVenue, len(show.Venues))
+		for i, venue := range show.Venues {
+			venues[i] = contracts.CreateShowVenue{Name: venue.Name, City: venue.City}
+		}
+		message, existingID, err := catalog.FindDuplicateTitle(s.db, show.Title, eventDate, venues)
+		if err != nil {
+			return fmt.Sprintf("ERROR: Failed to check show '%s': %v", show.Title, err), "error"
+		}
+		if message != "" {
+			return fmt.Sprintf("DUPLICATE: %s (ID: %d)", message, existingID), "duplicate"
+		}
+	}
+
+	nightKind, err := catalog.NormalizeShowNightKind(shared.DerefOrEmpty(show.NightKind))
+	if err != nil {
+		return fmt.Sprintf("ERROR: Show '%s': %v", show.Title, err), "error"
+	}
+	textActs := importedTextActs(show.TextActs)
+	if _, err := catalog.NormalizeShowTextActs(textActs); err != nil {
+		return fmt.Sprintf("ERROR: Show '%s': %v", show.Title, err), "error"
+	}
+
 	if dryRun {
 		return fmt.Sprintf("WOULD IMPORT: Show '%s' at %s on %s", show.Title, venueName, eventDate.Format("2006-01-02")), "imported"
 	}
@@ -772,7 +815,7 @@ func (s *DataSyncService) importShow(show *contracts.ExportedShow, dryRun bool) 
 		if err != nil {
 			return err
 		}
-		baseShowSlug := utils.GenerateShowSlug(eventDate.UTC(), headlinerName, venueName,
+		baseShowSlug := utils.GenerateShowSlug(eventDate.UTC(), catalog.ShowSlugName(headlinerName, show.Title), venueName,
 			venueTZ, showState)
 		showSlug := utils.GenerateUniqueSlug(baseShowSlug, func(candidate string) bool {
 			var count int64
@@ -793,6 +836,8 @@ func (s *DataSyncService) importShow(show *contracts.ExportedShow, dryRun bool) 
 			AgeRequirement: show.AgeRequirement,
 			Description:    show.Description,
 			Status:         status,
+			NightKind:      nightKind,
+			IsPartyNight:   show.IsPartyNight,
 			Source:         catalogm.ShowSourceUser,
 			IsSoldOut:      show.IsSoldOut,
 			IsCancelled:    show.IsCancelled,
@@ -903,7 +948,7 @@ func (s *DataSyncService) importShow(show *contracts.ExportedShow, dryRun bool) 
 			}
 		}
 
-		return nil
+		return catalog.WriteShowTextActsTx(tx, newShow.ID, textActs)
 	})
 
 	if err != nil {
@@ -911,6 +956,17 @@ func (s *DataSyncService) importShow(show *contracts.ExportedShow, dryRun bool) 
 	}
 
 	return fmt.Sprintf("IMPORTED: Show '%s' at %s on %s", show.Title, venueName, eventDate.Format("2006-01-02")), "imported"
+}
+
+// importedTextActs maps an export payload's text-only names onto a create's.
+func importedTextActs(acts []contracts.ExportedShowTextAct) []contracts.CreateShowTextAct {
+	out := make([]contracts.CreateShowTextAct, len(acts))
+	for i, act := range acts {
+		out[i] = contracts.CreateShowTextAct{
+			Name: act.Name, Kind: shared.DerefOrEmpty(act.Kind), Position: act.Position,
+		}
+	}
+	return out
 }
 
 // exportedBillCandidates maps an export payload's bill onto the shape
@@ -940,7 +996,7 @@ func (s *DataSyncService) backfillShowSlugs(existingShow *catalogm.Show, show *c
 		} else if len(show.Venues) > 0 {
 			showState = show.Venues[0].State
 		}
-		baseSlug := utils.GenerateShowSlug(eventDate.UTC(), headlinerName, venueName,
+		baseSlug := utils.GenerateShowSlug(eventDate.UTC(), catalog.ShowSlugName(headlinerName, show.Title), venueName,
 			venueTimezoneForShowBestEffort(s.db, show.Venues), showState)
 		slug := utils.GenerateUniqueSlug(baseSlug, func(candidate string) bool {
 			var count int64

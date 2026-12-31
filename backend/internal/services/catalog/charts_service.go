@@ -87,6 +87,7 @@ func (s *ChartsService) GetTrendingShows(limit int) ([]contracts.TrendingShow, e
 			AND ub.entity_type = ?
 			AND ub.action = ?
 		WHERE s.status = ?
+			AND `+shared.NotPartyNightSQL("s")+`
 			AND s.event_date >= ?
 		GROUP BY s.id, v.name, v.slug, v.city
 		ORDER BY save_count DESC, s.event_date ASC
@@ -240,16 +241,21 @@ func (s *ChartsService) referencesByOwnerID(query string, ids []uint, what strin
 	return references, nil
 }
 
-// showArtistNames returns bill-ordered artist names for each show, in one
-// query. Shared by the show-row chart modules (trending / most-anticipated).
+// showArtistNames returns bill-ordered artist names for each show, or its
+// text-only names when it has no artist. Shared by the show-row chart modules
+// (trending / most-anticipated).
 func (s *ChartsService) showArtistNames(showIDs []uint) (map[uint][]string, error) {
-	return s.namesByOwnerID(`
+	names, err := s.namesByOwnerID(`
 		SELECT sa.show_id AS owner_id, a.name
 		FROM show_artists sa
 		JOIN artists a ON a.id = sa.artist_id
 		WHERE sa.show_id IN ?
 		ORDER BY sa.show_id, sa.position
 	`, showIDs, "show artists")
+	if err != nil || names == nil {
+		return names, err
+	}
+	return names, shared.AddTextOnlyBills(s.db, names, showIDs)
 }
 
 // mostAnticipatedSaveFloor is the minimum save count a show needs to appear
@@ -285,19 +291,23 @@ const (
 			COALESCE(v.name, '') AS venue_name,
 			COALESCE(v.slug, '') AS venue_slug,
 			COALESCE(v.city, '') AS city`
-
-	// Upcoming + approved + not cancelled: the same non-cancelled rule the
-	// past-window charts enforce via appendChartShowWindow — a cancelled show
-	// must never rank as "anticipated". Binds (status, start-of-today): event
-	// dates are midnight timestamps, so bounding against the current instant
-	// would drop tonight's shows the moment the day starts — the rows users
-	// are most likely to act on. Same start-of-today idea as
-	// GetUpcomingShows, but fixed to UTC (a public chart has no requester
-	// timezone to resolve against).
-	mostAnticipatedEligibilitySQL = `WHERE s.status = ?
-			AND s.is_cancelled = FALSE
-			AND s.event_date >= ?`
 )
+
+// Upcoming + approved + not cancelled: the same non-cancelled rule the
+// past-window charts enforce via appendChartShowWindow — a cancelled show
+// must never rank as "anticipated". Binds (status, start-of-today): event
+// dates are midnight timestamps, so bounding against the current instant
+// would drop tonight's shows the moment the day starts — the rows users
+// are most likely to act on. Same start-of-today idea as
+// GetUpcomingShows, but fixed to UTC (a public chart has no requester
+// timezone to resolve against).
+//
+// A party night is on no chart. A var only because a const cannot call the
+// fragment's helper.
+var mostAnticipatedEligibilitySQL = `WHERE s.status = ?
+			AND s.is_cancelled = FALSE
+			AND ` + shared.NotPartyNightSQL("s") + `
+			AND s.event_date >= ?`
 
 // primaryVenueLateralSQL renders the repo's primary-venue pick as a LATERAL
 // subquery: at most one deterministic venue per show, lowest venue_id first —
@@ -568,16 +578,17 @@ func chartWindowBounds(window contracts.ChartWindow, now time.Time) chartBounds 
 }
 
 // appendChartShowWindow appends the shared chart-eligibility fragment for
-// shows aliased `s` — non-cancelled, played on/before now (event dates are
-// midnight timestamps, so a show later today already counts as played), and
-// inside the optional window lower bound — plus the matching args. Every
-// windowed SHOW chart query in this file builds its WHERE clause through this
-// helper so eligibility rules can't drift between modules; radio-backed
+// shows aliased `s` — non-cancelled, not a party night, played on/before now
+// (event dates are midnight timestamps, so a show later today already counts as
+// played), and inside the optional window lower bound — plus the matching
+// args. Every windowed SHOW chart query in this file builds its WHERE clause
+// through this helper so eligibility rules can't drift between modules; radio-backed
 // modules (GetOnTheRadioArtists) window on radio_episodes.air_date instead
 // and pair it with the shared aired gate (airedEpisodeVisibleSQL).
 func appendChartShowWindow(query string, args []any, bounds chartBounds) (string, []any) {
 	query += `
-			AND s.is_cancelled = FALSE`
+			AND s.is_cancelled = FALSE
+			AND ` + shared.NotPartyNightSQL("s")
 	// The bounds themselves are the shared appendWindowBounds logic over a
 	// different column — one definition of "on/before now, inside the
 	// optional window" for every chart surface.
@@ -1373,6 +1384,7 @@ func (s *ChartsService) GetActiveVenues(limit int) ([]contracts.ActiveVenue, err
 			FROM show_venues sv
 			JOIN shows s ON s.id = sv.show_id
 			WHERE s.status = ? AND s.event_date >= ?
+			  AND `+shared.NotPartyNightSQL("s")+`
 			GROUP BY sv.venue_id
 		) show_counts ON show_counts.venue_id = v.id
 		LEFT JOIN (
@@ -1801,7 +1813,8 @@ func (s *ChartsService) getChartsSummaryUncached(window contracts.ChartWindow, s
 		(SELECT COUNT(*)
 			FROM shows s
 			WHERE s.status = ?
-				AND s.is_cancelled = FALSE`
+				AND s.is_cancelled = FALSE
+				AND ` + shared.NotPartyNightSQL("s")
 	args = append(args, catalogm.ShowStatusApproved)
 	query, args = appendWindowBounds(query, args, "s.created_at", bounds)
 	query, args = appendShowSceneScope(query, args, scene)
@@ -1986,13 +1999,14 @@ func (s *ChartsService) getCommunityPulseUncached() (*contracts.CommunityPulse, 
 				FROM shows s
 				WHERE s.status = ?
 					AND s.is_cancelled = FALSE
+					AND `+shared.NotPartyNightSQL("s")+`
 					AND s.event_date >= ?
 					AND s.event_date < ?
 			) AS shows_this_week,
 			(
 				(SELECT COUNT(*) FROM artists) +
 				(SELECT COUNT(*) FROM venues) +
-				(SELECT COUNT(*) FROM shows WHERE status = ?) +
+				(SELECT COUNT(*) FROM shows WHERE status = ? AND `+shared.NotPartyNightSQL("shows")+`) +
 				(SELECT COUNT(*) FROM releases) +
 				(SELECT COUNT(*) FROM labels) +
 				(SELECT COUNT(*) FROM festivals)

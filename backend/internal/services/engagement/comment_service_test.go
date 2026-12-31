@@ -2226,6 +2226,11 @@ func (suite *CommentServiceIntegrationTestSuite) TestListFieldNotesForVenue_Bill
 	suite.Require().Len(result.Notes, 1)
 	suite.NotNil(result.Notes[0].ShowArtists)
 	suite.Empty(result.Notes[0].ShowArtists)
+
+	suite.Require().NoError(suite.db.Create(&catalogm.ShowTextAct{ShowID: showID, ActName: "DJ Example"}).Error)
+	result, err = suite.commentService.ListFieldNotesForVenue(venueID, 25, 0)
+	suite.Require().NoError(err)
+	suite.Equal([]string{"DJ Example"}, result.Notes[0].ShowArtists)
 }
 
 // Ordering is most-upvoted first with no staleness cutoff (locked decision):

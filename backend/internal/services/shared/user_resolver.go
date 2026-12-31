@@ -279,6 +279,17 @@ func BatchResolveShowArtistNames(db *gorm.DB, showIDs []uint) (map[uint][]string
 	return byShowID, nil
 }
 
+// BatchResolveShowBillNames is BatchResolveShowArtistNames for a caller that
+// names or describes a show: a show with no artist gets the text-only names on
+// its bill instead (AddTextOnlyBills).
+func BatchResolveShowBillNames(db *gorm.DB, showIDs []uint) (map[uint][]string, error) {
+	names, err := BatchResolveShowArtistNames(db, showIDs)
+	if err != nil {
+		return nil, err
+	}
+	return names, AddTextOnlyBills(db, names, showIDs)
+}
+
 // IsSameUser reports whether a row's nullable user column names userID. A nil
 // column belongs to nobody, so it matches no user.
 func IsSameUser(stored *uint, userID uint) bool {

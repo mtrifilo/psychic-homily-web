@@ -103,8 +103,8 @@ describe('ShowError', () => {
       expect(error.isValidationError).toBe(true)
     })
 
-    it('returns true for ARTIST_REQUIRED', () => {
-      const error = new ShowError('Missing artist', ShowErrorCode.ARTIST_REQUIRED)
+    it('returns true for SHOW_ARTIST_OR_TITLE_REQUIRED', () => {
+      const error = new ShowError('Missing name', ShowErrorCode.SHOW_ARTIST_OR_TITLE_REQUIRED)
       expect(error.isValidationError).toBe(true)
     })
 
@@ -368,9 +368,9 @@ describe('getShowErrorMessage', () => {
     )
   })
 
-  it('returns correct message for ARTIST_REQUIRED', () => {
-    expect(getShowErrorMessage(ShowErrorCode.ARTIST_REQUIRED)).toBe(
-      'At least one artist is required'
+  it('returns correct message for SHOW_ARTIST_OR_TITLE_REQUIRED', () => {
+    expect(getShowErrorMessage(ShowErrorCode.SHOW_ARTIST_OR_TITLE_REQUIRED)).toBe(
+      'Add an artist or a show title.'
     )
   })
 

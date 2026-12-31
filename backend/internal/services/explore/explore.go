@@ -13,6 +13,7 @@ package explore
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -20,6 +21,7 @@ import (
 	"psychic-homily-backend/db"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/services/shared"
 )
 
 // Upper bound on the upcoming-shows page. Mirrors the bounds we use on
@@ -103,7 +105,8 @@ func (s *ExploreService) GetUpcomingShows(limit, offset int, cities []contracts.
 	var total int64
 	countQuery := s.applyUpcomingCityFilter(
 		s.db.Model(&catalogm.Show{}).
-			Where("event_date >= ? AND status = ?", now, catalogm.ShowStatusApproved),
+			Where("event_date >= ? AND status = ?", now, catalogm.ShowStatusApproved).
+			Where(shared.NotPartyNightSQL("shows")),
 		cities,
 	)
 	if err := countQuery.Count(&total).Error; err != nil {
@@ -112,7 +115,8 @@ func (s *ExploreService) GetUpcomingShows(limit, offset int, cities []contracts.
 
 	var shows []catalogm.Show
 	dataQuery := s.applyUpcomingCityFilter(
-		s.db.Where("event_date >= ? AND status = ?", now, catalogm.ShowStatusApproved),
+		s.db.Where("event_date >= ? AND status = ?", now, catalogm.ShowStatusApproved).
+			Where(shared.NotPartyNightSQL("shows")),
 		cities,
 	)
 	if err := dataQuery.
@@ -146,6 +150,21 @@ func (s *ExploreService) GetUpcomingShows(limit, offset int, cities []contracts.
 	// Batch-fetch headliner artist per show. Prefer the row with
 	// set_type='headliner'; fall back to position ASC if none.
 	headlinerByShow := s.headlinerNameByShow(showIDs)
+
+	// A show with neither an artist nor a title is known by its text-only names.
+	var nameless []uint
+	for _, sh := range shows {
+		if headlinerByShow[sh.ID] == "" && strings.TrimSpace(sh.Title) == "" {
+			nameless = append(nameless, sh.ID)
+		}
+	}
+	textNames := make(map[uint][]string, len(nameless))
+	if err := shared.AddTextOnlyBills(s.db, textNames, nameless); err != nil {
+		return nil, fmt.Errorf("failed to get text-only bills: %w", err)
+	}
+	for id, names := range textNames {
+		headlinerByShow[id] = names[0]
+	}
 
 	for _, sh := range shows {
 		item := contracts.ExploreUpcomingShowItem{

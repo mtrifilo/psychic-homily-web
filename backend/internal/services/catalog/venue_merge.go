@@ -241,6 +241,9 @@ func (s *VenueService) mergeVenues(canonicalID, mergeFromID uint, opts mergeOpti
 		if err := rescueSupportActs(tx, canonicalID, result); err != nil {
 			return err
 		}
+		if err := rescueTextActs(tx, result); err != nil {
+			return err
+		}
 		if err := deleteDuplicateShows(tx); err != nil {
 			return err
 		}
@@ -349,6 +352,11 @@ func lockMergeVenues(tx *gorm.DB, canonicalID, mergeFromID uint) (*catalogm.Venu
 // DISTINCT ON picks one winner deterministically when the canonical venue has
 // more than one show on the same date.
 //
+// A show with no artist holds no key, so it never maps: a night that both venues
+// list under one title stays twice on the canonical venue. Nothing forces a
+// choice there, and the delete below strands the bookmarks of the show it drops,
+// so somebody who saved that copy keeps it.
+//
 // The `w.show_id <> l.show_id` guard is load-bearing rather than defensive: a
 // show listed at BOTH venues holds a key row at each, so without it that show
 // maps as its own duplicate and is DELETED as the loser while also being treated
@@ -433,9 +441,34 @@ func rescueSupportActs(tx *gorm.DB, canonicalID uint, result *contracts.MergeVen
 	return nil
 }
 
+// rescueTextActs is rescueSupportActs for the text-only names on a doomed bill,
+// which cascade with the show as its artists do. It runs after it, so a name the
+// surviving show now bills as an artist is not billed twice.
+//
+// The names go to the end of the loser's chain (venueMergeSurvivorsCTE), because
+// a winner that is a loser itself is deleted with whatever it holds.
+func rescueTextActs(tx *gorm.DB, result *contracts.MergeVenueResult) error {
+	var pairs []struct {
+		LoserShow    uint
+		SurvivorShow uint
+	}
+	if err := tx.Raw(venueMergeSurvivorsCTE + " SELECT loser_show, survivor_show FROM survivor ORDER BY loser_show").
+		Scan(&pairs).Error; err != nil {
+		return fmt.Errorf("failed to read duplicate show map: %w", err)
+	}
+	for _, pair := range pairs {
+		moved, _, err := moveShowTextActs(tx, pair.SurvivorShow, pair.LoserShow)
+		if err != nil {
+			return fmt.Errorf("failed to rescue text acts: %w", err)
+		}
+		result.SupportActsRescued += moved
+	}
+	return nil
+}
+
 // deleteDuplicateShows removes the losing shows the map identified.
-// show_artists and show_venues both cascade on show_id, so their rows go too —
-// which is exactly why rescueSupportActs has to run first.
+// show_artists, show_text_acts and show_venues all cascade on show_id, so their
+// rows go too, which is why rescueSupportActs and rescueTextActs run first.
 func deleteDuplicateShows(tx *gorm.DB) error {
 	// venue_show_alert_batch memberships have to move off the losing shows FIRST.
 	//
