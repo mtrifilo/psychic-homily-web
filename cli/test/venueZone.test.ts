@@ -279,6 +279,24 @@ describe("ph batch with a venue item", () => {
     expect(sentShows()).toEqual([]);
   });
 
+  test.each([false, true])("a start in UTC is compared by its day at the venue (confirm %p)", async (confirm) => {
+    venues = [{ id: 8, name: "Toronto Room", city: "Toronto", state: "ON", timezone: null }];
+    Object.assign(zones, { "Toronto/ON/": "America/Toronto", "Toronto/ON/canada": "America/Toronto" });
+    shows = [{ id: 1, title: "", event_date: "2027-01-16T03:00:00Z", artists: [{ id: 2, name: "Act of Toronto" }], venues }];
+    expect(await submit([show("Toronto", "ON", { event_date: "2027-01-16T01:00:00Z" })], confirm)).toMatchObject({ created: 0, skipped: 1 });
+    expect(sentShows()).toEqual([]);
+  });
+
+  test("a show at a venue whose zone was known is not called a default one", async () => {
+    venues = [{ id: 8, name: "Chicago Room", city: "Chicago", state: "IL", timezone: "America/Chicago" }];
+    zones["Chicago/IL/USA"] = "America/Chicago";
+    shows = [{ id: 1, title: "", event_date: "2027-01-16T03:00:00Z", artists: [{ id: 2, name: "Act of Chicago" }], venues }];
+    const listed = { entity_type: "show", ...show("Chicago", "IL", { event_date: "2027-01-15", doors_at: "8:00 PM", music_at: "9:00 PM" }) };
+    await batch([{ ...item("Chicago", "USA"), state: "IL" }, listed]);
+    expect(stderr).not.toContain("America/Phoenix default");
+    expect(writes.at(-1)).toEqual({ path: "/shows/1", body: { doors_at: "2027-01-16T02:00:00Z", music_at: "2027-01-16T03:00:00Z" } });
+  });
+
   test("an API without the lookup is told apart from a place that is not found", async () => {
     zones["London//England"] = 404;
     await batch([item("London", "England"), night("London")], false);

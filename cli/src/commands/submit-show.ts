@@ -794,10 +794,10 @@ export async function backfillShowTimes(
   return { fill, startsDisagree };
 }
 
-/** Whether a stored start is the 20:00 the default zone gives a date-only show of another day than this one's. */
-function isOtherDefaultNight(storedStart: string, eventDate: string): boolean {
+/** Whether a stored start is the 20:00 the default zone gives a date-only show of another day than the given one. */
+function isOtherDefaultNight(storedStart: string, venueDay: string | undefined): boolean {
   const day = new Date(storedStart).toLocaleDateString("en-CA", { timeZone: resolveVenueTimezone() });
-  return Date.parse(storedStart) === Date.parse(normalizeDate(day, undefined, resolveVenueTimezone())) && day !== eventDate.slice(0, 10);
+  return Date.parse(storedStart) === Date.parse(normalizeDate(day, undefined, resolveVenueTimezone())) && day !== venueDay;
 }
 
 /**
@@ -829,17 +829,20 @@ async function planShow(client: APIClient, show: ShowInput, pagesNamed: ArtistsN
     }, sameNight);
   let duplicate: ShowDuplicateResult;
   let storedInDefaultZone = false;
-  if (venues[0].id !== undefined && zone.source === "lookup") {
-    // Until now this venue had no zone, or another place, so its earlier shows
-    // can be at the instant the default zone gives them. This very show is
+  const zoneIsNew = zone.source === "lookup" && !writtenVenue(venues[0], venueContext.written)?.zoneWasKnown;
+  if (venues[0].id !== undefined && zoneIsNew) {
+    // Until now this venue had no zone, so its earlier shows can be at the instant the default zone gives them. This very show is
     // looked for there first: in the venue's own zone such a start can fall on
     // the next day, where it must not be taken for that night's show.
     const instantIn = (timezone: string) => Date.parse(normalizeDate(show.event_date, undefined, timezone));
-    const [own, byDefault] = [instantIn(zone.timezone), instantIn(resolveVenueTimezone())];
+    const { musicAt } = resolveShowTimes({ eventDate: show.event_date, statedDoors: show.doors_at, statedMusic: show.music_at, timezone: zone.timezone });
+    const own = [instantIn(zone.timezone), ...(musicAt ? [Date.parse(musicAt)] : [])];
+    const byDefault = instantIn(resolveVenueTimezone());
+    const day = readEventDate(show.event_date, zone.timezone)?.day;
     duplicate = await storedOn(undefined, (start) => Date.parse(start) === byDefault);
-    storedInDefaultZone = duplicate.isDuplicate && own !== byDefault;
+    storedInDefaultZone = duplicate.isDuplicate && !own.includes(byDefault);
     if (!duplicate.isDuplicate) {
-      duplicate = await storedOn(zone.timezone, (start) => Date.parse(start) === own || !isOtherDefaultNight(start, show.event_date));
+      duplicate = await storedOn(zone.timezone, (start) => own.includes(Date.parse(start)) || !isOtherDefaultNight(start, day));
     }
   } else {
     duplicate = await storedOn(zone.timezone);
@@ -1373,7 +1376,7 @@ function zoneLabel(plan: ShowPlan): string {
   const source = {
     venue: "venue",
     state: isNew ? "from state, venue not created yet" : "from state",
-    lookup: `looked up from the city, ${isNew ? "venue not created yet" : "none stored on the venue"}`,
+    lookup: `looked up from the city${isNew ? ", venue not created yet" : ""}`,
   }[zone.source];
   return `${zone.timezone}, ${source}`;
 }

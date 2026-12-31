@@ -25,8 +25,8 @@ export interface DuplicateCheckResult {
   existingId?: number;
   existingSlug?: string;
   existingName?: string;
-  /** Where the stored entity is, when it has a place. */
-  existingPlace?: { city?: string; state?: string; country?: string };
+  /** Where the stored entity is, when it has a place, and a venue's stored zone. */
+  existingPlace?: { city?: string; state?: string; country?: string; timezone?: string };
   /** Set for a release match that credits no artist, so only the title matched. */
   creditsNoArtist?: boolean;
   fields: FieldComparison[];
@@ -773,7 +773,7 @@ function compareWithStored(
     existingId: best.entity.id,
     existingSlug: best.entity.slug,
     existingName: best.entity.name,
-    existingPlace: { city: text(best.entity.city), state: text(best.entity.state), country: text(best.entity.country) },
+    existingPlace: { city: text(best.entity.city), state: text(best.entity.state), country: text(best.entity.country), timezone: text(best.entity.timezone) },
     creditsNoArtist: best.entity.credits_no_artist === true,
     fields,
     confidence: best.confidence,

@@ -1,3 +1,4 @@
+import { knownTimezone } from "../lib/timezone";
 import { APIClient } from "../lib/api";
 import type { EnvironmentConfig } from "../lib/types";
 import { validateVenue } from "../lib/schemas";
@@ -75,13 +76,21 @@ export interface WrittenVenue {
   city?: string;
   state?: string;
   country?: string;
+  /** A zone was known for it before this run, or it is new: none of its shows were written in the default zone. */
+  zoneWasKnown: boolean;
 }
 
 /** The place an update leaves a stored venue with, when it writes any part of it. What the item leaves out stays. */
 function correctedVenue({ action, existingId, existingPlace, fields }: DuplicateCheckResult): WrittenVenue | undefined {
   const written = fields.filter((f) => ["city", "state", "country"].includes(f.field) && f.status === "new_info");
   if (action !== "update" || existingId === undefined || written.length === 0) return undefined;
-  return { id: existingId, ...existingPlace, ...Object.fromEntries(written.map((f) => [f.field, f.proposed])) };
+  const { timezone, ...place } = existingPlace ?? {};
+  return {
+    id: existingId,
+    ...place,
+    ...Object.fromEntries(written.map((f) => [f.field, f.proposed])),
+    zoneWasKnown: knownTimezone({ ...place, timezone }) !== undefined,
+  };
 }
 
 export interface SubmitVenuesResult {
@@ -354,7 +363,7 @@ export async function submitVenues(
           venue: venue as unknown as VenueInput,
           action: "create",
           message: "Created successfully",
-          ...(venueId ? { written: { id: venueId, city: text(venue.city), state: text(venue.state), country: text(venue.country) } } : {}),
+          ...(venueId ? { written: { id: venueId, city: text(venue.city), state: text(venue.state), country: text(venue.country), zoneWasKnown: true } } : {}),
         });
       } else if (dupResult.action === "update") {
         // Build update body with only new_info fields
