@@ -68,6 +68,16 @@ describe('dedupVenueShows', () => {
     expect(dedupVenueShows(shows)).toHaveLength(2)
   })
 
+  it('tells shows without an artist apart by title', () => {
+    const show = { event_date: '2026-06-01T00:00:00Z', artists: [] }
+    const shows = [
+      { ...show, id: 1, title: 'Variety Hour' },
+      { ...show, id: 2, title: 'Open Mic Finals' },
+      { ...show, id: 3, title: 'variety hour ' },
+    ]
+    expect(dedupVenueShows(shows).map(s => s.id)).toEqual([1, 2])
+  })
+
   it('falls back to position 0 when set_type is unset', () => {
     const eventDate = '2026-06-01T00:00:00Z'
     const shows = [

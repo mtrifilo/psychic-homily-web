@@ -104,6 +104,20 @@ describe('billView', () => {
     })
   })
 
+  it('keeps such a performer below when their kind differs from the night', () => {
+    expect(
+      read({
+        title: 'Sample Comedian',
+        night_kind: 'album taping',
+        artists: [],
+        text_acts: [comedian],
+      })
+    ).toEqual({
+      lead: { name: 'Sample Comedian', kind: 'album taping' },
+      support: [{ name: 'Sample Comedian', kind: 'comedy' }],
+    })
+  })
+
   it('treats a blank kind as unstated', () => {
     expect(read({ title: 'Emo Night', night_kind: ' ', artists: [] }).lead).toEqual({
       name: 'Emo Night',

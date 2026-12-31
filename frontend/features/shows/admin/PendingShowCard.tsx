@@ -44,6 +44,7 @@ export function PendingShowCard({
 
   const venue = show.venues[0]
   const hasUnverifiedVenue = show.venues.some(v => !v.verified)
+  const { plainLead } = billView(show)
   const headliner = show.artists.find(a => a.is_headliner)
   const others = [
     ...show.artists.filter(a => !a.is_headliner).map(a => a.name),
@@ -65,9 +66,9 @@ export function PendingShowCard({
               </div>
             )}
             <div className="flex-1 min-w-0">
-              <h3 className="font-semibold text-lg truncate">
+              <h3 className={`font-semibold text-lg ${plainLead ? 'min-w-0 break-words' : 'truncate'}`}>
                 {showTitleText(show)}
-                <KindNote kind={billView(show).plainLead?.kind ?? null} />
+                <KindNote kind={plainLead?.kind ?? null} />
               </h3>
               <div className="flex flex-wrap items-center gap-2 mt-1">
                 <Badge

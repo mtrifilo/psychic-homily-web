@@ -20,6 +20,7 @@ interface RejectedShowCardProps {
 export const RejectedShowCard = memo(function RejectedShowCard({ show }: RejectedShowCardProps) {
   const [showApproveDialog, setShowApproveDialog] = useState(false)
   const venue = show.venues[0]
+  const { plainLead } = billView(show)
   const artistNames = billNameTexts(show).join(', ')
 
   return (
@@ -35,9 +36,9 @@ export const RejectedShowCard = memo(function RejectedShowCard({ show }: Rejecte
         {/* Main content */}
         <div className="flex-1 min-w-0 space-y-1">
           <div className="flex items-center gap-2">
-            <h3 className="font-medium truncate">
+            <h3 className={`font-medium ${plainLead ? 'min-w-0 break-words' : 'truncate'}`}>
               {showTitleText(show)}
-              <KindNote kind={billView(show).plainLead?.kind ?? null} />
+              <KindNote kind={plainLead?.kind ?? null} />
             </h3>
             <Badge
               variant="outline"

@@ -107,15 +107,16 @@ export function billView<
   if (!lead) return { headliners, plainLead: null, support: [] }
   // A solo night is often titled by its only performer: that name is the lead,
   // not also the support, and its kind stands in for an unstated night kind.
-  const isLead = (act: BillAct<T>) =>
-    act.plain?.name.toLowerCase() === lead.name.toLowerCase()
+  // It stays in the support only to state a kind that differs from the night's.
+  const titled = bill.find(
+    act => act.plain?.name.toLowerCase() === lead.name.toLowerCase()
+  )
+  const kind = lead.kind ?? titled?.plain?.kind ?? null
+  const repeats = titled?.plain && (titled.plain.kind ?? kind) === kind
   return {
     headliners,
-    plainLead: {
-      name: lead.name,
-      kind: lead.kind ?? bill.find(isLead)?.plain?.kind ?? null,
-    },
-    support: bill.filter(act => !isLead(act)),
+    plainLead: { name: lead.name, kind },
+    support: repeats ? bill.filter(act => act !== titled) : bill,
   }
 }
 
