@@ -1,11 +1,8 @@
 package main
 
 import (
-	"encoding/csv"
 	"errors"
 	"fmt"
-	"os"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -18,17 +15,9 @@ var keepListHeader = []string{"play_id", "release_id"}
 // the whole file over one bad row, or when it lists nothing: a review that is
 // only partly read would let the run change links a person confirmed.
 func readKeepList(path string) (map[uint]uint, error) {
-	f, err := os.Open(path)
+	rows, err := readCSV(path, keepListHeader)
 	if err != nil {
-		return nil, fmt.Errorf("opening keep list: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	rows, err := csv.NewReader(f).ReadAll()
-	if err != nil {
-		return nil, fmt.Errorf("reading keep list %s: %w", path, err)
-	}
-	if len(rows) == 0 || !slices.Equal(rows[0], keepListHeader) {
-		return nil, fmt.Errorf("keep list %s must start with the header %s", path, strings.Join(keepListHeader, ","))
+		return nil, fmt.Errorf("keep list: %w", err)
 	}
 	if len(rows) == 1 {
 		return nil, fmt.Errorf("keep list %s lists no link", path)

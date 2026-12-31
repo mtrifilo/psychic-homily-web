@@ -39,7 +39,7 @@ func runUndo(database *gorm.DB, opts runOptions, out io.Writer) error {
 	}
 	if _, err := io.WriteString(out, formatUndoReport(report, opts)); err != nil {
 		if opts.confirm {
-			return fmt.Errorf("%d links are restored and committed; printing the report failed: %w", report.Restored, err)
+			return fmt.Errorf("%d links are restored and committed; printing the report failed: %w", len(report.Restorable), err)
 		}
 		return err
 	}
@@ -66,14 +66,15 @@ func parseAppliedChanges(rows [][]string) ([]catalog.RadioReleaseLinkApplied, er
 }
 
 func parseAppliedChange(row []string) (catalog.RadioReleaseLinkApplied, error) {
-	// Columns in changeListHeader order.
-	playID, outcome, from, to, fromSource := row[0], catalog.RadioReleaseLinkOutcome(row[1]), row[3], row[4], row[6]
+	field := func(name string) string { return row[slices.Index(changeListHeader, name)] }
+	outcome := catalog.RadioReleaseLinkOutcome(field("outcome"))
+	to, fromSource := field("to_release_id"), field("from_source")
 	var change catalog.RadioReleaseLinkApplied
 	var err error
-	if change.PlayID, err = parseID(playID); err != nil {
+	if change.PlayID, err = parseID(field("play_id")); err != nil {
 		return change, fmt.Errorf("play_id: %w", err)
 	}
-	if change.FromReleaseID, err = parseID(from); err != nil {
+	if change.FromReleaseID, err = parseID(field("from_release_id")); err != nil {
 		return change, fmt.Errorf("from_release_id: %w", err)
 	}
 	switch {
@@ -139,7 +140,7 @@ func formatUndoReport(r *catalog.RadioReleaseLinkUndoReport, opts runOptions) st
 	}
 
 	if opts.confirm {
-		fmt.Fprintf(out, "LIVE: %d release links restored.\n", r.Restored)
+		fmt.Fprintf(out, "LIVE: %d release links restored.\n", len(r.Restorable))
 	} else {
 		fmt.Fprintln(out, "DRY RUN: no DB writes. Re-run with --confirm to apply.")
 	}

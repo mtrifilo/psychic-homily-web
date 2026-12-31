@@ -33,7 +33,7 @@ func TestReadKeepList(t *testing.T) {
 	assert.Equal(t, map[uint]uint{12: 7, 13: 7}, reviewed)
 
 	_, err = readKeepList(filepath.Join(t.TempDir(), "missing.csv"))
-	require.ErrorContains(t, err, "opening keep list")
+	require.ErrorContains(t, err, "keep list: opening")
 
 	for _, tt := range []struct{ name, content, wantErr string }{
 		{"empty file", "", "must start with the header play_id,release_id"},
@@ -49,7 +49,7 @@ func TestReadKeepList(t *testing.T) {
 		{"beyond bigint", "play_id,release_id\n9223372036854775808,7\n", "is not an id"},
 		{"same entry twice", "play_id,release_id\n12,7\n12,7\n", "entry 2: play 12 is listed twice"},
 		{"one play with two releases", "play_id,release_id\n12,7\n12,8\n", "entry 2: play 12 is listed twice"},
-		{"broken quoting", "play_id,release_id\n\"12,7\n", "reading keep list"},
+		{"broken quoting", "play_id,release_id\n\"12,7\n", "keep list: reading"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := readKeepList(writeTestFile(t, tt.content))

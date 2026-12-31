@@ -281,12 +281,8 @@ func evaluateRadioReleaseLinks(tx *gorm.DB, limit int, reviewed map[uint]uint) (
 	}
 	for _, p := range plays {
 		report.SourceCounts[p.ReleaseLinkSource]++
-		if reviewed[p.ID] == p.ReleaseID {
-			report.Counts[RadioReleaseLinkKeptReviewed]++
-			continue
-		}
 		current := releaseLinkCandidate{ReleaseID: p.ReleaseID, Title: p.CurrentReleaseTitle, Credits: currentCredits[p.ReleaseID]}
-		outcome, picked := classifyReleaseLink(p, current, candidates[p.titleKey])
+		outcome, picked := classifyReleaseLink(p, reviewed[p.ID] == p.ReleaseID, current, candidates[p.titleKey])
 		report.Counts[outcome]++
 		if !outcome.ChangesLink() {
 			continue
@@ -316,9 +312,12 @@ func evaluateRadioReleaseLinks(tx *gorm.DB, limit int, reviewed map[uint]uint) (
 }
 
 // classifyReleaseLink returns the outcome for one play and, for a relink, the
-// release it moves to. An admin-chosen release is kept unjudged; a linked
-// artist keeps any release credited to it.
-func classifyReleaseLink(p playWithRelease, current releaseLinkCandidate, candidates []releaseLinkCandidate) (RadioReleaseLinkOutcome, *releaseLinkCandidate) {
+// release it moves to. A reviewed or admin-chosen release is kept unjudged; a
+// linked artist keeps any release credited to it.
+func classifyReleaseLink(p playWithRelease, reviewed bool, current releaseLinkCandidate, candidates []releaseLinkCandidate) (RadioReleaseLinkOutcome, *releaseLinkCandidate) {
+	if reviewed {
+		return RadioReleaseLinkKeptReviewed, nil
+	}
 	if p.ReleaseLinkSource == catalogm.RadioPlayReleaseLinkSourceAdmin {
 		return RadioReleaseLinkKeptAdmin, nil
 	}

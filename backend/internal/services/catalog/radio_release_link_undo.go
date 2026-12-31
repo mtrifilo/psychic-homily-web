@@ -60,12 +60,11 @@ type RadioReleaseLinkUndoSkip struct {
 }
 
 // RadioReleaseLinkUndoReport is the result of one undo; every change is in
-// exactly one of Restorable and Skipped, both in the order given.
+// exactly one of Restorable and Skipped, both in the order given. A live run
+// restored every Restorable change.
 type RadioReleaseLinkUndoReport struct {
 	Restorable []RadioReleaseLinkApplied
 	Skipped    []RadioReleaseLinkUndoSkip
-	// Restored counts rows written; it stays zero on a dry run.
-	Restored int64
 }
 
 // UndoRadioReleaseLinks gives each play its FromReleaseID and FromSource back,
@@ -84,8 +83,7 @@ func UndoRadioReleaseLinks(db *gorm.DB, changes []RadioReleaseLinkApplied, dryRu
 		if err != nil || dryRun {
 			return err
 		}
-		report.Restored, err = applyReleaseLinkUndo(tx, report.Restorable)
-		return err
+		return applyReleaseLinkUndo(tx, report.Restorable)
 	})
 	if err != nil {
 		return nil, err
@@ -99,44 +97,35 @@ func evaluateReleaseLinkUndo(tx *gorm.DB, changes []RadioReleaseLinkApplied) (*R
 	for i, c := range changes {
 		playIDs[i], fromIDs[i] = int64(c.PlayID), int64(c.FromReleaseID)
 	}
-	var plays []struct {
-		ID        uint
-		ReleaseID *uint
-		Source    string
+	// One row per change, in the order given.
+	var current []struct {
+		PlayExists    bool
+		ReleaseID     *uint
+		Source        string
+		ReleaseExists bool
 	}
 	if err := tx.Raw(`
-SELECT id, release_id, COALESCE(release_link_source, '') AS source
-FROM radio_plays WHERE id = ANY(?)`, pq.Array(playIDs)).Scan(&plays).Error; err != nil {
+SELECT p.id IS NOT NULL AS play_exists, p.release_id, COALESCE(p.release_link_source, '') AS source,
+       r.id IS NOT NULL AS release_exists
+FROM unnest(?::bigint[], ?::bigint[]) WITH ORDINALITY AS v(play_id, from_release_id, n)
+LEFT JOIN radio_plays p ON p.id = v.play_id
+LEFT JOIN releases r ON r.id = v.from_release_id
+ORDER BY v.n`, pq.Array(playIDs), pq.Array(fromIDs)).Scan(&current).Error; err != nil {
 		return nil, fmt.Errorf("loading the changed plays: %w", err)
-	}
-	var releaseIDs []uint
-	if err := tx.Raw(`SELECT id FROM releases WHERE id = ANY(?)`, pq.Array(fromIDs)).Scan(&releaseIDs).Error; err != nil {
-		return nil, fmt.Errorf("loading the earlier releases: %w", err)
-	}
-	playIndex := make(map[uint]int, len(plays))
-	for i, p := range plays {
-		playIndex[p.ID] = i
-	}
-	releaseExists := make(map[uint]bool, len(releaseIDs))
-	for _, id := range releaseIDs {
-		releaseExists[id] = true
 	}
 
 	report := &RadioReleaseLinkUndoReport{}
-	for _, c := range changes {
-		i, found := playIndex[c.PlayID]
-		if !found {
-			report.Skipped = append(report.Skipped, RadioReleaseLinkUndoSkip{Change: c, Reason: RadioReleaseLinkUndoPlayGone})
-			continue
-		}
-		play := plays[i]
-		skip := RadioReleaseLinkUndoSkip{Change: c, CurrentReleaseID: play.ReleaseID, CurrentSource: play.Source}
+	for i, c := range changes {
+		now := current[i]
+		skip := RadioReleaseLinkUndoSkip{Change: c, CurrentReleaseID: now.ReleaseID, CurrentSource: now.Source}
 		switch {
-		case sameRelease(play.ReleaseID, &c.FromReleaseID) && play.Source == c.FromSource:
+		case !now.PlayExists:
+			skip.Reason = RadioReleaseLinkUndoPlayGone
+		case uintPtrEq(now.ReleaseID, &c.FromReleaseID) && now.Source == c.FromSource:
 			skip.Reason = RadioReleaseLinkUndoAlreadyDone
-		case !sameRelease(play.ReleaseID, c.ToReleaseID) || play.Source != c.ToSource():
+		case !uintPtrEq(now.ReleaseID, c.ToReleaseID) || now.Source != c.ToSource():
 			skip.Reason = RadioReleaseLinkUndoPlayChanged
-		case !releaseExists[c.FromReleaseID]:
+		case !now.ReleaseExists:
 			skip.Reason = RadioReleaseLinkUndoReleaseGone
 		default:
 			report.Restorable = append(report.Restorable, c)
@@ -147,7 +136,7 @@ FROM radio_plays WHERE id = ANY(?)`, pq.Array(playIDs)).Scan(&plays).Error; err 
 	return report, nil
 }
 
-func sameRelease(a, b *uint) bool {
+func uintPtrEq(a, b *uint) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
@@ -158,9 +147,9 @@ func sameRelease(a, b *uint) bool {
 // last for a few round trips however many plays there are. The UPDATE checks
 // again that each play has what the run left, and a count that differs from
 // the evaluation is an error that rolls everything back.
-func applyReleaseLinkUndo(tx *gorm.DB, changes []RadioReleaseLinkApplied) (int64, error) {
+func applyReleaseLinkUndo(tx *gorm.DB, changes []RadioReleaseLinkApplied) error {
 	if len(changes) == 0 {
-		return 0, nil
+		return nil
 	}
 	playIDs := make([]int64, len(changes))
 	fromIDs := make([]int64, len(changes))
@@ -184,10 +173,10 @@ WHERE p.id = v.play_id
   AND p.release_link_source IS NOT DISTINCT FROM NULLIF(v.to_source, '')`,
 		pq.Array(playIDs), pq.Array(fromIDs), pq.Array(fromSources), pq.Array(toIDs), pq.Array(toSources))
 	if res.Error != nil {
-		return 0, fmt.Errorf("restoring release links: %w", res.Error)
+		return fmt.Errorf("restoring release links: %w", res.Error)
 	}
 	if res.RowsAffected != int64(len(changes)) {
-		return 0, fmt.Errorf("restoring release links: %d rows matched, expected %d", res.RowsAffected, len(changes))
+		return fmt.Errorf("restoring release links: %d rows matched, expected %d", res.RowsAffected, len(changes))
 	}
-	return res.RowsAffected, nil
+	return nil
 }

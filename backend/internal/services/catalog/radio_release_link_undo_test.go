@@ -80,12 +80,11 @@ func (suite *RadioMatchingIntegrationTestSuite) TestUndoReleaseLinks_GivesBackEv
 	suite.Require().NoError(err)
 	suite.Equal(applied(run), dry.Restorable)
 	suite.Empty(dry.Skipped)
-	suite.Zero(dry.Restored)
 	suite.Equal(afterRun, suite.releaseLinkState(), "a dry run changes no play")
 
 	undo, err := UndoRadioReleaseLinks(suite.db, applied(run), false)
 	suite.Require().NoError(err)
-	suite.Equal(int64(7), undo.Restored)
+	suite.Len(undo.Restorable, 7)
 	suite.Equal(before, suite.releaseLinkState(), "every column of every play is as before the run")
 }
 
@@ -125,7 +124,7 @@ func (suite *RadioMatchingIntegrationTestSuite) TestUndoReleaseLinks_SkipsWhatTh
 		f.notCredited:     RadioReleaseLinkUndoAlreadyDone,
 		f.removedUnlinked: RadioReleaseLinkUndoReleaseGone,
 	}, reasons)
-	suite.Equal(int64(1), report.Restored)
+	suite.Len(report.Restorable, 1)
 	after := suite.releaseLinkState()
 	suite.Equal(&f.niceNiceChrome, after[f.adminSetOtherRelease].ReleaseID)
 	for playID := range reasons {
@@ -148,7 +147,7 @@ func (suite *RadioMatchingIntegrationTestSuite) TestUndoReleaseLinks_ConcurrentC
 		if err := suite.db.Exec("UPDATE radio_plays SET release_id = ? WHERE id = ?", f.tySegallRemixes, f.notCredited).Error; err != nil {
 			return err
 		}
-		_, restoreErr = applyReleaseLinkUndo(tx, report.Restorable)
+		restoreErr = applyReleaseLinkUndo(tx, report.Restorable)
 		return restoreErr
 	})
 	suite.Require().Error(err)
@@ -162,8 +161,7 @@ func (suite *RadioMatchingIntegrationTestSuite) TestUndoReleaseLinks_ApplyRefuse
 	before := suite.releaseLinkState()
 
 	err := withReleaseLinkBackfillTx(suite.db, false, func(tx *gorm.DB) error {
-		_, err := applyReleaseLinkUndo(tx, []RadioReleaseLinkApplied{{PlayID: f.keptCredited, FromReleaseID: f.borisFlood}})
-		return err
+		return applyReleaseLinkUndo(tx, []RadioReleaseLinkApplied{{PlayID: f.keptCredited, FromReleaseID: f.borisFlood}})
 	})
 	suite.Require().ErrorContains(err, "0 rows matched, expected 1")
 	suite.Equal(before, suite.releaseLinkState())

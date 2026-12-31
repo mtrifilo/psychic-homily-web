@@ -15,7 +15,8 @@
 // releases are never deleted, and no column but release_id and
 // release_link_source changes: a relink is marked 'backfill' and a removal
 // clears the source. A change to a link that a link_radio_play audit row names
-// but that is not marked 'admin' is listed in full. The summary counts the scanned links by release_link_source.
+// but that is not marked 'admin' is listed in full. The summary counts the
+// scanned links by release_link_source.
 //
 // Usage:
 //
@@ -321,22 +322,32 @@ func diffChangeLists(plan, live [][]string) string {
 }
 
 // readChangeList reads a file writeChangeList wrote, header row included.
-func readChangeList(path string) (rows [][]string, err error) {
+func readChangeList(path string) ([][]string, error) {
+	rows, err := readCSV(path, changeListHeader)
+	if err != nil {
+		return nil, fmt.Errorf("change list: %w", err)
+	}
+	return rows, nil
+}
+
+// readCSV reads a whole CSV file whose first row must be header; the rows it
+// returns include that row.
+func readCSV(path string, header []string) (rows [][]string, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("opening change list: %w", err)
+		return nil, fmt.Errorf("opening: %w", err)
 	}
 	defer func() {
 		if closeErr := f.Close(); err == nil && closeErr != nil {
-			err = fmt.Errorf("closing change list: %w", closeErr)
+			err = fmt.Errorf("closing: %w", closeErr)
 		}
 	}()
 	rows, err = csv.NewReader(f).ReadAll()
 	if err != nil {
-		return nil, fmt.Errorf("reading change list %s: %w", path, err)
+		return nil, fmt.Errorf("reading %s: %w", path, err)
 	}
-	if len(rows) == 0 || strings.Join(rows[0], ",") != strings.Join(changeListHeader, ",") {
-		return nil, fmt.Errorf("%s is not a change list written by this command", path)
+	if len(rows) == 0 || !slices.Equal(rows[0], header) {
+		return nil, fmt.Errorf("%s must start with the header %s", path, strings.Join(header, ","))
 	}
 	return rows, nil
 }

@@ -329,7 +329,7 @@ func TestReadChangeListRejects(t *testing.T) {
 	require.NoError(t, writeChangeList(other, [][]string{{"id", "name"}, {"1", "x"}}))
 	_, err = readChangeList(other)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "is not a change list written by this command")
+	assert.Contains(t, err.Error(), "must start with the header play_id,outcome")
 
 	empty := filepath.Join(dir, "empty.csv")
 	require.NoError(t, writeChangeList(empty, nil))
