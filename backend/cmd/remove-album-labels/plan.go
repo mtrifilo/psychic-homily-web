@@ -245,6 +245,43 @@ WHERE rl.release_id = v.release_id AND rl.label_id = v.label_id AND `+originalSQ
 	return fmt.Errorf("no such plan: %q", p.Kind)
 }
 
+// checkCopies refuses rows that a removal cannot have copied: they are written as they
+// are, and the plan shows only the catalog number of them.
+func (c change) checkCopies() error {
+	var row struct {
+		ReleaseID     uint    `json:"release_id"`
+		LabelID       uint    `json:"label_id"`
+		CatalogNumber *string `json:"catalog_number"`
+	}
+	if err := json.Unmarshal(c.Row, &row); err != nil {
+		return fmt.Errorf("its copied row: %w", err)
+	}
+	if (pair{row.ReleaseID, row.LabelID}) != c.pair() {
+		return errors.New("its copied row belongs to another album label")
+	}
+	// The key of the table has the source, so a row with one source has one entry.
+	if len(c.Sources) != 1 {
+		return fmt.Errorf("it has %d sources, not one", len(c.Sources))
+	}
+	var source struct {
+		ReleaseID uint            `json:"release_id"`
+		LabelID   uint            `json:"label_id"`
+		Source    string          `json:"source"`
+		By        json.RawMessage `json:"asserted_by_user_id"`
+		At        json.RawMessage `json:"created_at"`
+	}
+	if err := json.Unmarshal(c.Sources[0], &source); err != nil {
+		return fmt.Errorf("its copied source: %w", err)
+	}
+	if (pair{source.ReleaseID, source.LabelID}) != c.pair() {
+		return errors.New("its copied source belongs to another album label")
+	}
+	if source.Source != catalogm.ConnectionFactSourceUnknown || string(source.By) != "null" || string(source.At) != "null" {
+		return errors.New("its copied source is not that of a row from before sources were kept")
+	}
+	return nil
+}
+
 // checkSaved refuses a record that this command cannot have written.
 func checkSaved(r mbtool.Record[change]) error {
 	if r.Kind != mbtool.KindRemoval {
@@ -253,17 +290,8 @@ func checkSaved(r mbtool.Record[change]) error {
 	list := make([]albumLabel, len(r.Changes))
 	for i, c := range r.Changes {
 		list[i] = c.albumLabel
-		if len(c.Sources) == 0 {
-			return fmt.Errorf("release %d, label %d: it has no source", c.ReleaseID, c.LabelID)
-		}
-		for _, row := range append([]json.RawMessage{c.Row}, c.Sources...) {
-			var of struct {
-				ReleaseID uint `json:"release_id"`
-				LabelID   uint `json:"label_id"`
-			}
-			if err := json.Unmarshal(row, &of); err != nil || pair(of) != c.pair() {
-				return fmt.Errorf("release %d, label %d: a copied row is missing or belongs to another album label", c.ReleaseID, c.LabelID)
-			}
+		if err := c.checkCopies(); err != nil {
+			return fmt.Errorf("release %d, label %d: %w", c.ReleaseID, c.LabelID, err)
 		}
 	}
 	return checkList(list)

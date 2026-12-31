@@ -321,6 +321,51 @@ func (s *RemoveSuite) TestNobodyIsToldOfALabelThatComesBack() {
 	s.EqualValues(1, told())
 }
 
+// A filter keeps matching an artist that is on the roster or has another album on the
+// label.
+func (s *RemoveSuite) TestCountsTheFiltersThatStopMatching() {
+	dais, kept := s.label("Dais"), s.label("Kept")
+	reader := s.user("reader@example.com")
+	for _, id := range []uint{dais, kept} {
+		s.exec("INSERT INTO notification_filters (user_id, name, label_ids) VALUES (?, ?, ARRAY[?]::bigint[])", reader, fmt.Sprintf("label %d", id), id)
+	}
+	s.wrong("First", dais)
+	s.wrong("Second", dais)
+	s.wrong("Third", kept)
+	s.link(s.album("Fourth"), kept, nil)
+	opts := s.listOptions()
+	out, _ := s.dryRun(opts)
+	s.Contains(out, "that no longer match later shows of artists they match through these album labels alone: 1 (1 artists)\n")
+	record := s.apply(opts)
+	out, _ = s.dryRun(options{undoPath: record})
+	s.Contains(out, "that match again later shows of artists they match through these album labels alone: 1 (1 artists)\n")
+
+	s.apply(options{undoPath: record})
+	s.exec("INSERT INTO artist_labels (artist_id, label_id) VALUES (?, ?)", s.sun, dais)
+	out, _ = s.dryRun(opts)
+	s.Contains(out, "through these album labels alone: 0 (0 artists)\n")
+}
+
+// A column that no removed row used can go without making the record useless.
+func (s *RemoveSuite) TestUndoAfterAColumnIsGone() {
+	dais := s.label("Dais")
+	s.wrong("Split", dais)
+	unused := s.apply(s.listOptions())
+	numbered := s.album("Numbered")
+	s.link(numbered, dais, testutil.Ptr("DAIS 1"))
+	s.list = nil
+	s.review(numbered, dais)
+	used := s.apply(s.listOptions())
+	s.exec("ALTER TABLE release_labels DROP COLUMN catalog_number")
+
+	s.apply(options{undoPath: unused})
+	s.Len(s.albumLabels(), 2)
+	_, digest := s.dryRun(options{undoPath: used})
+	_, err := s.run(s.confirmed(options{undoPath: used}, digest))
+	s.ErrorContains(err, `release_labels has no column "catalog_number" any more, and the record has values for it`)
+	s.Len(s.albumLabels(), 2)
+}
+
 func (s *RemoveSuite) TestConfirmRefusesAPlanThatChanged() {
 	dais := s.label("Dais")
 	s.wrong("First", dais)

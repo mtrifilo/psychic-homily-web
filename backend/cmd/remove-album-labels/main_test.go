@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -60,9 +61,13 @@ func TestOpenListRefusesAnUnclearList(t *testing.T) {
 }
 
 func TestCheckSaved(t *testing.T) {
+	const unknown = `{"release_id":1,"label_id":2,"source":"unknown","asserted_by_user_id":null,"created_at":null}`
+	source := func(from, to string) func(*change) {
+		return func(c *change) { c.Sources[0] = json.RawMessage(strings.Replace(unknown, from, to, 1)) }
+	}
 	good := func() change {
 		return change{albumLabel: albumLabel{ReleaseID: 1, Slug: "split", Title: "Split", LabelID: 2, Label: "Warp"},
-			Row: json.RawMessage(`{"release_id":1,"label_id":2,"catalog_number":null}`), Sources: []json.RawMessage{json.RawMessage(`{"release_id":1,"label_id":2,"source":"unknown"}`)}}
+			Row: json.RawMessage(`{"release_id":1,"label_id":2,"catalog_number":null}`), Sources: []json.RawMessage{json.RawMessage(unknown)}}
 	}
 	with := func(edit func(*change)) []change {
 		c := good()
@@ -76,7 +81,12 @@ func TestCheckSaved(t *testing.T) {
 		"no copy":                      {Kind: mbtool.KindRemoval, Changes: with(func(c *change) { c.Row = nil })},
 		"no source":                    {Kind: mbtool.KindRemoval, Changes: with(func(c *change) { c.Sources = nil })},
 		"a copy of another album":      {Kind: mbtool.KindRemoval, Changes: with(func(c *change) { c.ReleaseID = 9 })},
-		"a source of another label":    {Kind: mbtool.KindRemoval, Changes: with(func(c *change) { c.Sources[0] = json.RawMessage(`{"release_id":1,"label_id":9}`) })},
+		"a source of another label":    {Kind: mbtool.KindRemoval, Changes: with(source(`"label_id":2`, `"label_id":9`))},
+		"a source of an editor":        {Kind: mbtool.KindRemoval, Changes: with(source("unknown", "editor"))},
+		"a source with a person":       {Kind: mbtool.KindRemoval, Changes: with(source(`_user_id":null`, `_user_id":1`))},
+		"a source with a time":         {Kind: mbtool.KindRemoval, Changes: with(source(`created_at":null`, `created_at":"2026-12-30T00:00:00Z"`))},
+		"two sources":                  {Kind: mbtool.KindRemoval, Changes: with(func(c *change) { c.Sources = append(c.Sources, c.Sources[0]) })},
+		"a number that is not text":    {Kind: mbtool.KindRemoval, Changes: with(func(c *change) { c.Row = json.RawMessage(`{"release_id":1,"label_id":2,"catalog_number":7}`) })},
 		"a removal of another command": {Kind: mbtool.KindRemoval, Changes: []change{{}}},
 	} {
 		assert.Error(t, checkSaved(r), name)

@@ -59,7 +59,8 @@ func (c change) catalogNumber() string {
 	var of struct {
 		CatalogNumber *string `json:"catalog_number"`
 	}
-	if err := json.Unmarshal(c.Row, &of); err != nil || of.CatalogNumber == nil {
+	// checkSaved refuses a row that this cannot read.
+	if _ = json.Unmarshal(c.Row, &of); of.CatalogNumber == nil {
 		return ""
 	}
 	return fmt.Sprintf(", catalog number %q", *of.CatalogNumber)
@@ -84,6 +85,15 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 	if err != nil {
 		return err
 	}
+	filters, artists, err := mbtool.LabelFiltersThrough(tx, string(doc))
+	if err != nil {
+		return err
+	}
+	effect := "no longer match"
+	if p.Kind == mbtool.KindUndo {
+		effect = "match again"
+	}
+	fmt.Fprintf(out, "Notification filters on a label that %s later shows of artists they match through these album labels alone: %d (%d artists)\n", effect, filters, artists)
 	var others []struct {
 		ID           uint
 		Title, Names string

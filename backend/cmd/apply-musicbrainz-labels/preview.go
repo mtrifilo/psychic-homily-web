@@ -46,22 +46,13 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan, newFromYear int) error
 }
 
 // printFilters counts the notification filters on labels that match an artist only
-// with the new labels on their albums. A filter takes the labels of the albums of
-// an artist and the labels the artist is signed to, as gatherShowRelations of the
-// notification service reads them.
+// with the new labels on their albums.
 func printFilters(out *bytes.Buffer, tx *gorm.DB, changes string) error {
-	var n struct{ Filters, Artists int }
-	if err := tx.Raw(`
-SELECT count(DISTINCT f.id) AS filters, count(DISTINCT ar.artist_id) AS artists
-FROM `+rowsOfPlan+`
-JOIN artist_releases ar ON ar.release_id = v.release_id
-JOIN notification_filters f ON f.is_active AND v.label_id = ANY(f.label_ids)
-WHERE NOT EXISTS (SELECT 1 FROM artist_labels al WHERE al.artist_id = ar.artist_id AND al.label_id = ANY(f.label_ids))
-  AND NOT EXISTS (SELECT 1 FROM artist_releases other JOIN release_labels had ON had.release_id = other.release_id
-      WHERE other.artist_id = ar.artist_id AND had.label_id = ANY(f.label_ids))`, changes).Scan(&n).Error; err != nil {
-		return fmt.Errorf("counting the notification filters: %w", err)
+	filters, artists, err := mbtool.LabelFiltersThrough(tx, changes)
+	if err != nil {
+		return err
 	}
-	fmt.Fprintf(out, "Notification filters on a label that match later shows of more artists: %d (%d artists)\n", n.Filters, n.Artists)
+	fmt.Fprintf(out, "Notification filters on a label that match later shows of more artists: %d (%d artists)\n", filters, artists)
 	return nil
 }
 

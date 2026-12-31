@@ -14,7 +14,8 @@ import (
 var ErrChanged = errors.New("something changed while this ran; make a new dry run")
 
 // InsertCopies puts rows back with every value they had, ids and times included.
-// A column that the table got since takes its default.
+// A column that the table got since takes its default. One that it lost since is left
+// out while it is null in every copy, and refused when one has a value for it.
 func InsertCopies(tx *gorm.DB, table string, copies []json.RawMessage) error {
 	if len(copies) == 0 {
 		return nil
@@ -23,7 +24,7 @@ func InsertCopies(tx *gorm.DB, table string, copies []json.RawMessage) error {
 	if err := tx.Raw(`SELECT attname FROM pg_attribute WHERE attrelid = CAST(? AS regclass) AND attnum > 0 AND NOT attisdropped`, table).Scan(&live).Error; err != nil {
 		return fmt.Errorf("reading the columns of %s: %w", table, err)
 	}
-	var columns []string
+	var columns, lost []string
 	for i, row := range copies {
 		var of map[string]json.RawMessage
 		if err := json.Unmarshal(row, &of); err != nil {
@@ -32,7 +33,12 @@ func InsertCopies(tx *gorm.DB, table string, copies []json.RawMessage) error {
 		// These names go into the statement as they are.
 		names := SortedKeys(of)
 		for _, name := range names {
-			if !slices.Contains(live, name) {
+			if slices.Contains(live, name) {
+				continue
+			}
+			if string(of[name]) == "null" {
+				lost = append(lost, name)
+			} else {
 				return fmt.Errorf("%s has no column %q any more, and the record has values for it", table, name)
 			}
 		}
@@ -41,6 +47,7 @@ func InsertCopies(tx *gorm.DB, table string, copies []json.RawMessage) error {
 		}
 		columns = names
 	}
+	columns = slices.DeleteFunc(columns, func(name string) bool { return slices.Contains(lost, name) })
 	list := `"` + strings.Join(columns, `", "`) + `"`
 	if err := ExecOnAll(tx, copies, fmt.Sprintf(`INSERT INTO %[1]s (%[2]s) SELECT %[2]s FROM jsonb_populate_recordset(NULL::%[1]s, CAST(? AS jsonb))`, table, list)); err != nil {
 		return fmt.Errorf("putting back the rows of %s: %w", table, err)

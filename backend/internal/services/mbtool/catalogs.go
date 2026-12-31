@@ -48,3 +48,25 @@ FROM labels l WHERE l.id IN ? ORDER BY l.id`, SortedKeys(m.byLabel)).Scan(&label
 	}
 	return nil
 }
+
+// LabelFiltersThrough counts the notification filters on labels that match an artist
+// through the given album labels alone, stored or not, and those artists. A filter
+// takes the labels of the albums of an artist and the labels the artist is signed to,
+// as gatherShowRelations of the notification service reads them. albumLabels is a JSON
+// list with a release_id and a label_id in each entry.
+func LabelFiltersThrough(tx *gorm.DB, albumLabels string) (filters, artists int, err error) {
+	var n struct{ Filters, Artists int }
+	if err := tx.Raw(`
+WITH v AS (SELECT * FROM jsonb_to_recordset(CAST(? AS jsonb)) AS v(release_id bigint, label_id bigint))
+SELECT count(DISTINCT f.id) AS filters, count(DISTINCT ar.artist_id) AS artists
+FROM v
+JOIN artist_releases ar ON ar.release_id = v.release_id
+JOIN notification_filters f ON f.is_active AND v.label_id = ANY(f.label_ids)
+WHERE NOT EXISTS (SELECT 1 FROM artist_labels al WHERE al.artist_id = ar.artist_id AND al.label_id = ANY(f.label_ids))
+  AND NOT EXISTS (SELECT 1 FROM artist_releases other JOIN release_labels had ON had.release_id = other.release_id
+      WHERE other.artist_id = ar.artist_id AND had.label_id = ANY(f.label_ids)
+        AND NOT EXISTS (SELECT 1 FROM v WHERE v.release_id = had.release_id AND v.label_id = had.label_id))`, albumLabels).Scan(&n).Error; err != nil {
+		return 0, 0, fmt.Errorf("counting the notification filters: %w", err)
+	}
+	return n.Filters, n.Artists, nil
+}

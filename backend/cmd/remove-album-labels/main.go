@@ -23,7 +23,8 @@
 // later writer records itself as a source, so any other source means that the row was
 // added again or confirmed after it was reviewed, and it is skipped. So is one whose
 // album or label is gone or renamed, whose album has another address, or that is gone
-// already.
+// already. An undo puts the one source back as it was, so what it put back can be
+// removed again.
 //
 // --confirm plans again with the albums, the labels and what is between them closed
 // to other writers, and writes only when the digest equals --expect-plan, in one
@@ -48,12 +49,14 @@
 //   - The lists that show one label of an album show another one, or none. No read is
 //     ordered, so after an undo they can show another one than before.
 //   - A notification filter on a label matches a show when an artist on it has an
-//     album on the label or is on its roster. It matches fewer later shows.
+//     album on the label or is on its roster. It matches fewer later shows. The dry
+//     run counts those filters.
 //   - No revision and no audit entry is written, and updated_at does not move, as with
 //     the other commands that write a reviewed plan.
 //
-// Nothing stored says that a label was refused, so an import or a person can add it
-// again. That counts as a new label: on an album of these days it is in the roundup.
+// Nothing stored says that a label was refused, so it can be added again. By a person
+// or the ph CLI it counts as a new label, and on an album of these days it is in the
+// roundup. apply-musicbrainz-labels tells nobody.
 package main
 
 import (
