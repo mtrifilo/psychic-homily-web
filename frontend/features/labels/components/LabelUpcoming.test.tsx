@@ -283,6 +283,7 @@ describe('LabelUpcoming', () => {
   it('puts "Show all" back after a failed open, and clicking it asks again', async () => {
     settled([])
     let openAttempts = 0
+    let arrive = () => {}
     mockApiRequest.mockImplementation(async (url: string) => {
       const search = new URL(url, 'http://test.local').searchParams
       if (search.get('limit') === '10') {
@@ -290,6 +291,7 @@ describe('LabelUpcoming', () => {
       }
       openAttempts += 1
       if (openAttempts === 1) throw new Error('500')
+      await new Promise<void>(resolve => { arrive = resolve })
       return body([], 0, Array.from({ length: 12 }, (_, i) => show(i + 1)), 12, { shows: 12, cities: 1 })
     })
     renderWithProviders(<LabelUpcoming labelIdOrSlug="matador" labelId={1} labelName="Matador Records" />)
@@ -308,6 +310,7 @@ describe('LabelUpcoming', () => {
     fireEvent.click(retry)
     expect(await screen.findByRole('button', { name: 'Loading shows' })).toHaveFocus()
     expect(screen.queryByText(/Couldn't load/)).toBeNull()
+    arrive()
     await waitFor(() => expect(upcomingRows()).toHaveLength(12))
     expect(screen.queryByText(/Couldn't load/)).toBeNull()
     expect(openAttempts).toBe(2)

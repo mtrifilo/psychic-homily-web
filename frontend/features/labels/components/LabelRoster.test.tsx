@@ -164,10 +164,12 @@ describe('LabelRoster', () => {
     const ten = Array.from({ length: 10 }, (_, i) => artist(i + 1))
     const twelve = Array.from({ length: 12 }, (_, i) => artist(i + 1))
     let openAttempts = 0
+    let arrive = () => {}
     mockApiRequest.mockImplementation(async (url: string) => {
       if (new URL(url, 'http://test.local').searchParams.get('limit') === '10') return page(ten, 12)
       openAttempts += 1
       if (openAttempts === 1) throw new Error('500')
+      await new Promise<void>(resolve => { arrive = resolve })
       return page(twelve, 12)
     })
     const { container } = renderWithProviders(<LabelRoster labelIdOrSlug="matador" />)
@@ -186,6 +188,7 @@ describe('LabelRoster', () => {
     fireEvent.click(retry)
     expect(await screen.findByRole('button', { name: 'Loading artists' })).toHaveFocus()
     expect(screen.queryByText(/Couldn't load/)).toBeNull()
+    arrive()
     await waitFor(() => expect(rosterNames()).toHaveLength(12))
     expect(screen.queryByText(/Couldn't load/)).toBeNull()
     expect(openAttempts).toBe(2)
