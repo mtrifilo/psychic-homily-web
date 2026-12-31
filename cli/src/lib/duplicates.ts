@@ -3,7 +3,9 @@ import type { EntityType } from "./types";
 import { resolveVenueTimezone, localTimeToUTC } from "./timezone";
 import * as display from "./display";
 import { lookup } from "./lookup";
+import { nearName, sameOnBill } from "./refresh/names";
 import { readEventDate } from "./showTimes";
+import { sameTitledNight } from "./textActs";
 import { resolvableByName } from "./placeholderArtists";
 import { findVenue, nameTakenError, possibleVenueNotes, type WantedVenue } from "./venueMatch";
 
@@ -789,14 +791,27 @@ export interface ShowDuplicateResult {
   isDuplicate: boolean;
   existingShowId?: number;
   existingShowSlug?: string;
+  /** True when no artist matched and sameTitledNight did. */
+  byTitle?: boolean;
+  /** For a show that is no duplicate: shows of that night here that may still be it, by a similar title or a text-only name. */
+  possible?: string[];
 }
 
 interface ShowResponseForDedup {
   id: number;
   slug?: string;
   event_date: string;
+  title?: string | null;
   venues?: Array<{ id: number; name: string }>;
   artists?: Array<{ id: number; name: string }>;
+  text_acts?: Array<{ name: string }> | null;
+}
+
+/** What a show with no artist, or one whose night may be stored without one, is told by. */
+export interface NightTitle {
+  title?: string;
+  /** The text-only names on its bill. */
+  textOnly: string[];
 }
 
 /**
@@ -873,9 +888,10 @@ export const SAME_SHOW_ACT_SCORE = 0.7;
 
 /**
  * Check if a show is a duplicate by searching for existing shows on the same
- * date with the same venue and at least one overlapping artist.
+ * date with the same venue and at least one overlapping artist, or, when one of
+ * the two has no artist, the same title (sameTitledNight).
  *
- * Requires at least one resolved venue ID and one resolved artist ID/name to check.
+ * Requires at least one resolved venue ID, and an artist ID/name or a title to check.
  * `timezone` (the matched venue's IANA zone) and `state` (its fallback) align
  * the query window with the venue-timezone normalization applied when the show
  * is created. Pass the same pair the writer will. Throws a LookupError when a
@@ -889,14 +905,16 @@ export async function checkShowDuplicate(
   resolvedArtistNames: string[],
   state?: string,
   timezone?: string,
+  night: NightTitle = { textOnly: [] },
 ): Promise<ShowDuplicateResult> {
   const noMatch: ShowDuplicateResult = { isDuplicate: false };
 
   // Need at least one venue ID to check
   if (resolvedVenueIds.length === 0) return noMatch;
 
-  // Need at least one artist identifier to compare
-  if (resolvedArtistIds.length === 0 && resolvedArtistNames.length === 0) return noMatch;
+  // Need at least one artist identifier, or a title, to compare
+  const noArtist = resolvedArtistIds.length === 0 && resolvedArtistNames.length === 0;
+  if (noArtist && !night.title) return noMatch;
 
   // Query shows across the venue-local calendar day (converted to UTC) so the
   // window matches how event_date is stored. See showDedupWindow.
@@ -939,6 +957,7 @@ export async function checkShowDuplicate(
     );
   }
 
+  const possible: string[] = [];
   for (const show of shows) {
     // Check if any venue matches
     const showVenueIds = (show.venues || []).map((v) => v.id);
@@ -954,14 +973,31 @@ export async function checkShowDuplicate(
       showArtistNames.some((existingName) => similarityScore(name, existingName) >= SAME_SHOW_ACT_SCORE),
     );
 
-    if (artistIdOverlap || artistNameOverlap) {
+    const sameTitle = sameTitledNight({ title: night.title, artists: resolvedArtistNames }, { title: show.title, artists: showArtistNames });
+
+    if (artistIdOverlap || artistNameOverlap || sameTitle) {
       return {
         isDuplicate: true,
         existingShowId: show.id,
         existingShowSlug: show.slug,
+        ...(artistIdOverlap || artistNameOverlap ? {} : { byTitle: true }),
       };
+    }
+
+    const theirText = (show.text_acts ?? []).map((act) => act.name);
+    // Text on one bill or on both: two bills of artists were compared above.
+    const shares =
+      night.textOnly.some((name) => [...showArtistNames, ...theirText].some((other) => sameOnBill(name, other))) ||
+      resolvedArtistNames.some((name) => theirText.some((other) => sameOnBill(name, other)));
+    const known = (title: string | null | undefined, names: string[]) => [title ?? "", ...names].filter((name) => name !== "");
+    const alike =
+      (noArtist || showArtistNames.length === 0) &&
+      known(night.title, resolvedArtistNames).some((name) => known(show.title, showArtistNames).some((other) => nearName(name, other)));
+    if (shares || alike) {
+      const names = [show.title, ...showArtistNames, ...theirText].filter(Boolean).join(", ");
+      possible.push(`show ${show.id} (${names})`);
     }
   }
 
-  return noMatch;
+  return possible.length > 0 ? { isDuplicate: false, possible } : noMatch;
 }

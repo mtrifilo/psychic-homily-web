@@ -64,8 +64,8 @@ bun run src/entry.ts --env <env> sources run venue 34 --mark-refreshed <content_
 Per venue, `<dir>` gets:
 
 - `<id>.report.md`: every group, and the questions.
-- `<id>.batch.json`: new shows. Each act has the stored artist's `id`, or `"new": true`, so `ph batch` does not match its name again.
-- `<id>.changes.json`: for stored shows, acts to add, a corrected start, or empty times to fill. Delete any entry you do not want; `venue apply` refuses a show that moved, was cancelled or changed its start since the file was made, and changes nothing on a second run.
+- `<id>.batch.json`: new shows. Each act has the stored artist's `id`, `"new": true` or `"text_only": true`, so `ph batch` does not match its name again.
+- `<id>.changes.json`: for stored shows, acts to add (text-only names among them), a corrected start, empty times to fill, or the marks of a night (party, kind). Delete any entry you do not want; `venue apply` refuses a show that moved, was cancelled or changed its start since the file was made, and changes nothing on a second run.
 
 **Questions.** An act whose name is close to a stored artist but not the same (Rocco and Rocko), a listing whose first act is not stored, an event that may not be a concert, a second show of one act that night, an act whose stored show on another date is gone from the feed, and a listing that may or may not be a stored show are left out of the files until you answer. Read the event page, then answer in the decisions file, by the key the report prints:
 
@@ -75,15 +75,19 @@ Per venue, `<dir>` gets:
     "listings": {
       "2027-01-15 tm-event:elevated": { "skip": "drag show" },
       "2027-02-12 tm-event:flirt-season": { "acts": ["Cuuhraig", "Juno June"], "title": "Flirt Season" },
-      "2027-02-20 tm-event:jose-james": { "show": 18220 }
+      "2027-02-20 tm-event:jose-james": { "show": 18220 },
+      "2027-02-26 tm-event:emo-night": { "acts": ["DJ Example"], "title": "Emo Night", "is_party_night": true, "night_kind": "dance party" },
+      "2027-02-27 tm-event:karaoke": { "acts": [], "title": "Karaoke Hour", "is_party_night": true }
     },
-    "artists": { "Space Kid": "new", "tearyeyes": 16078 },
+    "artists": { "Space Kid": "new", "tearyeyes": 16078, "DJ Example": { "text_only": true, "act_kind": "DJ set" }, "MC Sample": "text_only" },
     "ignore_times": true
   }
 }
 ```
 
 `acts` replaces the feed's bill (for a stored show too), `title` gives a new show its own title (none is stored otherwise), `show` says which stored show a listing is, or `"new"` when it is none of them, and `ignore_times` is for a venue whose feed clock is not the start.
+
+**A party night, or a name without an artist page:** [the rules](screenshot-batch.md#party-nights-and-text-only-names) say which is which. Answer a name with `"text_only"`, or with `{"text_only": true, "act_kind": "<the source's words>"}` when the source says what the act is. In a listing, give the night's name as `title`, only the performers in `acts` (`[]` when nobody is named), and `is_party_night` when it is a party: the refresh never sets that by itself. For a stored show, `is_party_night` and `night_kind` go in the changes file. A stored show without an artist is recognised by its title, so keep the decisions file when you gave a title the calendar does not use. A name the feed adds to such a show is a question, because an artist on its bill makes the night a concert.
 
 **Only reported:** shows gone from the feed, moved or cancelled, stored twice, or with names that differ. Fix those by hand.
 

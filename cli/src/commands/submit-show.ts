@@ -1,5 +1,5 @@
 import { APIClient, APIError } from "../lib/api";
-import { lookup, lookupFailure } from "../lib/lookup";
+import { lookup, lookupFailure, once } from "../lib/lookup";
 import { findVenue, isSameNameElsewhere, nameTakenError, placeLabel, possibleVenueNotes, samePlace, sameRoom, takesName, type WantedVenue } from "../lib/venueMatch";
 import type { EnvironmentConfig } from "../lib/types";
 import { validateShow } from "../lib/schemas";
@@ -22,8 +22,9 @@ import {
 } from "../lib/dateBound";
 import { TICKET_REUSE_SCAN_CAP, batchTicketURLReuse, findTicketURLReuse } from "../lib/ticketReuse";
 import type { TicketURLLookupCache, TicketURLReuse } from "../lib/ticketReuse";
-import { reportArtistNameFlags } from "../lib/artistNameFlags";
+import { printable, reportArtistNameFlags } from "../lib/artistNameFlags";
 import { isSettled, resolveSettledAct } from "../lib/settledAct";
+import { artistsNamed, hasArtistPageWarning, textActsBody, type ArtistsNamed, type TextActBody, type TextOnlyMark } from "../lib/textActs";
 
 /**
  * Normalize a date string to an ISO 8601 UTC timestamp.
@@ -65,7 +66,7 @@ export function normalizeDate(
 
 // -- Types -------------------------------------------------------------------
 
-interface ShowArtistInput {
+interface ShowArtistInput extends TextOnlyMark {
   name: string;
   is_headliner?: boolean;
   /**
@@ -117,6 +118,11 @@ interface ShowInput {
    * flag alone never lifts the bound for a whole batch.
    */
   allow_far_future_date?: boolean;
+  /** Stated, never read off an empty bill or a kind: a concert can have no artist page too. */
+  is_party_night?: boolean;
+  /** The kind of night in the source's own words. */
+  night_kind?: string;
+  /** The whole bill, in order. An entry marked text_only gets no artist. */
   artists: ShowArtistInput[];
   venues: ShowVenueInput[];
   tags?: TagInput[];
@@ -228,9 +234,16 @@ export function planVenueAddress(
   }
 }
 
+/** A text-only name as it is sent, and the stored artists of that name. For the preview only. */
+interface PlannedTextAct extends TextActBody {
+  pages: { id: number; name: string }[];
+}
+
 export interface ShowPlan {
   input: ShowInput;
+  /** The artists on the bill. A text-only name is never among them. */
   artists: ResolvedArtist[];
+  textActs?: PlannedTextAct[];
   venues: ResolvedVenue[];
   valid: boolean;
   errors: string[];
@@ -305,7 +318,8 @@ export function parseShowInput(jsonStr: string): ShowInput[] {
 
 /**
  * Resolve artists against the API, returning resolved entries with IDs when
- * found. An act that is already settled is never matched to a similar name.
+ * found. An act that is already settled is never matched to a similar name, and
+ * a text-only name is left out: it is no artist.
  * Throws when a read fails or a stated id is another artist's.
  */
 export async function resolveArtists(
@@ -315,6 +329,7 @@ export async function resolveArtists(
   const resolved: ResolvedArtist[] = [];
 
   for (const artist of artists) {
+    if (artist.text_only) continue;
     if (isSettled(artist)) {
       const stored = await resolveSettledAct(client, artist);
       resolved.push({
@@ -538,6 +553,10 @@ export function buildShowPayload(plan: ShowPlan): Record<string, unknown> {
   if (plan.input.description) payload.description = plan.input.description;
   if (plan.input.ticket_url) payload.ticket_url = plan.input.ticket_url;
   if (plan.allowFarFuture) payload.allow_far_future_date = true;
+  const textActs = textActsBody(plan.input.artists);
+  if (textActs.length > 0) payload.text_acts = textActs;
+  if (plan.input.night_kind?.trim()) payload.night_kind = plan.input.night_kind.trim();
+  if (plan.input.is_party_night) payload.is_party_night = true;
 
   return payload;
 }
@@ -737,11 +756,13 @@ export async function backfillShowTimes(
  * Resolve a valid show's artists and venues and check whether it exists.
  * Throws a LookupError when any of those reads fails.
  */
-async function planShow(client: APIClient, show: ShowInput): Promise<ShowPlan> {
+async function planShow(client: APIClient, show: ShowInput, pagesNamed: ArtistsNamed): Promise<ShowPlan> {
   const artists = await resolveArtists(client, show.artists);
+  const textActs: PlannedTextAct[] = [];
+  for (const act of textActsBody(show.artists)) textActs.push({ ...act, pages: await pagesNamed(act.name) });
   const venues = await resolveVenues(client, show.venues);
 
-  // Check for duplicate shows (same date + venue + overlapping artist)
+  // Check for duplicate shows (same date + venue + overlapping artist, or title)
   const resolvedVenueIds = venues.filter((v) => v.id !== undefined).map((v) => v.id!);
   const resolvedArtistIds = artists.filter((a) => a.id !== undefined).map((a) => a.id!);
   const resolvedArtistNames = artists.map((a) => a.name);
@@ -760,11 +781,13 @@ async function planShow(client: APIClient, show: ShowInput): Promise<ShowPlan> {
     resolvedArtistNames,
     zone.state,
     zone.timezone,
+    { title: show.title, textOnly: textActs.map((act) => act.name) },
   );
 
   return {
     input: show,
     artists,
+    ...(textActs.length > 0 ? { textActs } : {}),
     venues,
     valid: true,
     errors: [],
@@ -827,6 +850,7 @@ export async function submitShows(
 
   // 2. Validate and resolve each show
   const plans: ShowPlan[] = [];
+  const pagesNamed = once((name) => artistsNamed(client, name));
 
   for (const show of shows) {
     const validation = validateShow(show);
@@ -842,7 +866,7 @@ export async function submitShows(
     }
 
     try {
-      plans.push(await planShow(client, show));
+      plans.push(await planShow(client, show, pagesNamed));
     } catch (err) {
       plans.push({
         input: show,
@@ -902,7 +926,7 @@ export async function submitShows(
   let backfillFailed = 0;
   if (duplicateCount > 0) {
     for (const plan of duplicatePlans) {
-      const label = plan.input.title || `${plan.input.event_date} show`;
+      const label = printable(plan.input.title ?? "") || `${plan.input.event_date} show`;
       const id = plan.duplicate!.existingShowId!;
       display.info(`EXISTING: ${label} (ID: ${id}) — skipping`);
 
@@ -970,7 +994,7 @@ export async function submitShows(
     try {
       const result = await client.post<{ id: number; slug?: string }>("/shows", payload);
       created++;
-      const label = plan.input.title || `${plan.input.event_date} show`;
+      const label = printable(plan.input.title ?? "") || `${plan.input.event_date} show`;
       display.success(`Created: ${label} (ID: ${result.id})`);
       // Apply tags if any
       const parsedTags = TagResolver.parseTags(plan.input.tags as TagInput[] | undefined);
@@ -982,7 +1006,7 @@ export async function submitShows(
       }
     } catch (err) {
       failed++;
-      const label = plan.input.title || `${plan.input.event_date} show`;
+      const label = printable(plan.input.title ?? "") || `${plan.input.event_date} show`;
       const message = err instanceof Error ? err.message : "Unknown error";
       display.error(`Failed to create ${label}: ${message}`);
       const hint = farFutureRefusalHint(err);
@@ -1196,6 +1220,51 @@ function placeLine(place: { city: string; state: string }): string {
   return [place.city, place.state].filter(Boolean).join(", ");
 }
 
+/** For a show that is already stored: that it was found by its title, and which of the file's marks and names are not written. */
+function previewStoredNight(plan: ShowPlan, stored: ShowDuplicateResult): void {
+  if (stored.byTitle) {
+    const acts = plan.artists.length > 0 ? `. Not added to it: ${plan.artists.map((artist) => artist.name).join(", ")}` : "";
+    display.warn(printable(`Show ${stored.existingShowId} is taken for this one by its title, or by an artist of that name, that night at this venue${acts}`));
+  }
+  const left = [
+    plan.input.is_party_night !== undefined && `is_party_night: ${plan.input.is_party_night}`,
+    plan.input.night_kind?.trim() && "night_kind",
+    ...(plan.textActs ?? []).map((act) => `"${act.name}"`),
+  ].filter(Boolean);
+  if (left.length > 0) {
+    display.warn(printable(`Not written to show ${stored.existingShowId}, which is already stored: ${left.join(", ")}. If it lacks them, use a changes file with ph venue apply`));
+  }
+}
+
+/** Says what kind of show one without an artist is: which of the two it is decides where the site lists it. */
+function previewNight(plan: ShowPlan): void {
+  if (plan.duplicate?.isDuplicate) return previewStoredNight(plan, plan.duplicate);
+  const party = plan.input.is_party_night === true;
+  const hasArtist = plan.artists.length > 0;
+  if (party && hasArtist) {
+    display.warn("is_party_night does not count while an artist is on the bill: this show is listed as a concert");
+  } else if (party) {
+    display.kv("Party night", "yes: listed in the shows list and on the venue's page only, by its title");
+  } else if (!hasArtist) {
+    display.kv("Party night", `no: a concert with no artist page, listed by its title. For a party, add "is_party_night": true`);
+  }
+  if (plan.input.night_kind?.trim()) display.kv("Kind of night", quoteLineValue(plan.input.night_kind.trim()));
+  for (const other of plan.duplicate?.possible ?? []) {
+    display.warn(`${printable(other)} is stored that night at this venue and may be this night; check before --confirm`);
+  }
+}
+
+/** Lists the text-only names, and warns about one that has an artist page all the same. */
+function previewTextActs(plan: ShowPlan): void {
+  if (!plan.textActs?.length || plan.duplicate?.isDuplicate) return;
+  process.stderr.write(`\n  ${gray("Text only (no artist page is made or linked):")}\n`);
+  for (const act of plan.textActs) {
+    const place = act.position === undefined ? "" : dim(` [place ${act.position + 1} on the bill]`);
+    process.stderr.write(`    ${quoteLineValue(act.name)} ${yellow("TEXT ONLY")}${act.kind ? ` (${quoteLineValue(act.kind)})` : ""}${place}\n`);
+    if (act.pages.length > 0) display.warn(`    ${printable(hasArtistPageWarning(act.name, act.pages))}`);
+  }
+}
+
 function displayPreview(plans: ShowPlan[], resolvedTags?: ResolvedTag[][]): void {
   for (let i = 0; i < plans.length; i++) {
     const plan = plans[i];
@@ -1204,12 +1273,12 @@ function displayPreview(plans: ShowPlan[], resolvedTags?: ResolvedTag[][]): void
     if (!plan.valid) {
       display.header(`Show${idx}: ${plan.lookupFailed ? "ERROR" : "INVALID"}`);
       for (const err of plan.errors) {
-        display.error(err);
+        display.error(printable(err));
       }
       continue;
     }
 
-    const label = plan.input.title || `${plan.input.event_date} in ${placeLine(plan.input)}`;
+    const label = printable(plan.input.title ?? "") || `${plan.input.event_date} in ${placeLine(plan.input)}`;
     const dupTag = plan.duplicate?.isDuplicate
       ? ` ${green(`DUPLICATE (ID: ${plan.duplicate.existingShowId})`)}`
       : "";
@@ -1312,8 +1381,10 @@ function displayPreview(plans: ShowPlan[], resolvedTags?: ResolvedTag[][]): void
       );
     }
 
+    previewNight(plan);
+
     // Artists
-    process.stderr.write(`\n  ${gray("Artists:")}\n`);
+    process.stderr.write(`\n  ${gray("Artists:")}${plan.artists.length === 0 ? " none" : ""}\n`);
     for (const artist of plan.artists) {
       const confidenceStr = artist.confidence !== undefined && artist.confidence < 1.0
         ? ` ${(artist.confidence * 100).toFixed(0)}%`
@@ -1323,6 +1394,8 @@ function displayPreview(plans: ShowPlan[], resolvedTags?: ResolvedTag[][]): void
         : yellow("NEW");
       process.stderr.write(`    ${artist.name} ${tag}${billRoleTag(artist)}\n`);
     }
+
+    previewTextActs(plan);
 
     // Venues
     process.stderr.write(`\n  ${gray("Venues:")}\n`);

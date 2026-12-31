@@ -7,6 +7,7 @@ import { showEndpoints } from '@/features/shows/api'
 import { showLogger } from '@/lib/utils/showLogger'
 import { ShowError } from '@/lib/errors'
 import type { SetType, ShowResponse, OrphanedArtist } from '../types'
+import type { SubmitTextAct } from './useShowSubmit'
 
 /**
  * Venue data for show update requests
@@ -79,7 +80,13 @@ export interface ShowUpdate {
   description?: string
   image_url?: string
   venues?: ShowUpdateVenue[]
+  /** An empty list removes the artists only when `text_acts` is sent too. */
   artists?: ShowUpdateArtist[]
+  /** Replaces the stored names; `[]` removes them. */
+  text_acts?: SubmitTextAct[]
+  /** `''` clears it. */
+  night_kind?: string
+  is_party_night?: boolean
 }
 
 /**

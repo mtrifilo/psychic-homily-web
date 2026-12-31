@@ -47,19 +47,44 @@ function plainName(
 }
 
 /**
- * Artists and text-only names as one bill. A text act's `position` is its place
- * on the whole bill, so inserting them lowest first restores the running order.
+ * The running order: `artists` with each text act inserted. A text act's
+ * `position` is its place on the whole bill, so inserting them lowest first
+ * restores it. `toEntry` answers null for an act to leave out.
  */
-function wholeBill<T>(show: NamedShow<T>): BillAct<T>[] {
-  const bill: BillAct<T>[] = (show.artists ?? []).map(artist => ({ artist }))
-  const textActs = [...(show.text_acts ?? [])].sort(
-    (a, b) => a.position - b.position
-  )
-  for (const act of textActs) {
-    const plain = plainName(act.name, act.kind)
-    if (plain) bill.splice(act.position, 0, { plain })
+export function withTextActs<E>(
+  artists: readonly E[],
+  textActs: readonly ShowTextAct[] | null | undefined,
+  toEntry: (act: ShowTextAct) => E | null
+): E[] {
+  const bill = [...artists]
+  for (const act of [...(textActs ?? [])].sort((a, b) => a.position - b.position)) {
+    const entry = toEntry(act)
+    if (entry) bill.splice(act.position, 0, entry)
   }
   return bill
+}
+
+/** Artists and text-only names as one bill. */
+function wholeBill<T>(show: NamedShow<T>): BillAct<T>[] {
+  return withTextActs<BillAct<T>>(
+    (show.artists ?? []).map(artist => ({ artist })),
+    show.text_acts,
+    act => {
+      const plain = plainName(act.name, act.kind)
+      return plain && { plain }
+    }
+  )
+}
+
+/**
+ * Whether the show is a party night: marked as one, with no artist on the bill.
+ * The mark alone does not make one, and neither does a stated kind of night.
+ */
+export function isPartyNight(show: {
+  is_party_night?: boolean | null
+  artists?: readonly unknown[] | null
+}): boolean {
+  return Boolean(show.is_party_night) && !show.artists?.length
 }
 
 /** The title, or the first name on a bill that names no artist. */

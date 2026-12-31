@@ -214,6 +214,8 @@ export interface ShowSnippetInput {
   city?: string | null
   state?: string | null
   timing: ShowTimingInput
+  /** A party night is not a performance, so its sentence does not say "live". */
+  isPartyNight?: boolean
   /** The show's own prose. Follows the generated sentence, never replaces it. */
   authoredDescription?: string | null
 }
@@ -223,7 +225,8 @@ export interface ShowSnippetInput {
  * the city to fit the budget.
  *
  * Description `{headliner} live at {venue} in {city}, {ST} on {weekday, Month
- * D, YYYY}.`, followed by any authored description, cut to the budget. A
+ * D, YYYY}.`, without `live` for a party night, followed by any authored
+ * description, cut to the budget. A
  * missing place or date drops its clause. Support acts are not named.
  */
 export function showSnippet(input: ShowSnippetInput): EntitySnippet {
@@ -238,7 +241,7 @@ export function showSnippet(input: ShowSnippetInput): EntitySnippet {
   ])
 
   const generated = sentence(
-    `${input.headliner} live at ${input.venue}` +
+    `${input.headliner}${input.isPartyNight ? '' : ' live'} at ${input.venue}` +
       (place ? ` in ${place}` : '') +
       (longDate ? ` on ${longDate}` : '')
   )

@@ -137,6 +137,15 @@ func ErrShowDuplicate(existingShowID uint, internal error) *ShowError {
 	}
 }
 
+// ErrShowTitleDuplicate is ErrShowDuplicate for a show with no artist, which
+// repeats another by its title. The code is the same, and so are the rules for
+// ShowID.
+func ErrShowTitleDuplicate(existingShowID uint, internal error) *ShowError {
+	refusal := ErrShowDuplicate(existingShowID, internal)
+	refusal.Message = "This show is already listed at this venue on this date."
+	return refusal
+}
+
 // ErrShowUpdateFailed creates a show update failed error.
 func ErrShowUpdateFailed(showID uint, internal error) *ShowError {
 	return &ShowError{

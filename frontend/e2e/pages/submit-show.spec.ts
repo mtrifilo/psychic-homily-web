@@ -1,5 +1,36 @@
+import type { Page } from '@playwright/test'
 import { test, expect } from '../fixtures'
 import { test as unauthTest } from '../fixtures/error-detection'
+
+async function pickValleyBar(page: Page) {
+  // Fill venue — type to trigger autocomplete, then select from dropdown.
+  // The combobox input opens the dropdown when its value is non-empty
+  // (VenueInput.tsx:70 setIsOpen). Debounce is 50ms, so a single fill
+  // fires one search rather than the 10 pressSequentially fired.
+  const venueInput = page.locator('[id="venue.name"]')
+  await venueInput.focus()
+  await venueInput.fill('Valley Bar')
+
+  // Wait for the specific venue option to appear. The dropdown item
+  // has `role="option"` explicitly set on a <button>; match by role to
+  // stay aligned with the computed accessibility tree. Scope to the
+  // listbox so we don't collide with any "Add a show at Valley Bar"
+  // buttons elsewhere in the app.
+  const listbox = page.getByRole('listbox')
+  const valleyBarOption = listbox.getByRole('option', { name: /Valley Bar/ })
+  await expect(valleyBarOption).toBeVisible({ timeout: 10_000 })
+
+  // The option's onMouseDown directly calls handleVenueSelect(venue)
+  // with the full venue object (including city/state), bypassing the
+  // filteredVenues lookup in handleConfirm. It also sets justSelectedRef
+  // which prevents a duplicate handleConfirm call on blur.
+  await valleyBarOption.click()
+
+  // Verify city auto-filled from selected venue
+  await expect(
+    page.locator('[id="venue.city"]')
+  ).toHaveValue('Phoenix', { timeout: 10_000 })
+}
 
 test.describe('Submit a show', () => {
   // PSY-507: retries off. The mutating test below creates a real `shows`
@@ -62,33 +93,7 @@ test.describe('Submit a show', () => {
       .locator('[id="artists[0].name"]')
       .fill('E2E Submitted Artist')
 
-    // Fill venue — type to trigger autocomplete, then select from dropdown.
-    // The combobox input opens the dropdown when its value is non-empty
-    // (VenueInput.tsx:70 setIsOpen). Debounce is 50ms, so a single fill
-    // fires one search rather than the 10 pressSequentially fired.
-    const venueInput = authenticatedPage.locator('[id="venue.name"]')
-    await venueInput.focus()
-    await venueInput.fill('Valley Bar')
-
-    // Wait for the specific venue option to appear. The dropdown item
-    // has `role="option"` explicitly set on a <button>; match by role to
-    // stay aligned with the computed accessibility tree. Scope to the
-    // listbox so we don't collide with any "Add a show at Valley Bar"
-    // buttons elsewhere in the app.
-    const listbox = authenticatedPage.getByRole('listbox')
-    const valleyBarOption = listbox.getByRole('option', { name: /Valley Bar/ })
-    await expect(valleyBarOption).toBeVisible({ timeout: 10_000 })
-
-    // The option's onMouseDown directly calls handleVenueSelect(venue)
-    // with the full venue object (including city/state), bypassing the
-    // filteredVenues lookup in handleConfirm. It also sets justSelectedRef
-    // which prevents a duplicate handleConfirm call on blur.
-    await valleyBarOption.click()
-
-    // Verify city auto-filled from selected venue
-    await expect(
-      authenticatedPage.locator('[id="venue.city"]')
-    ).toHaveValue('Phoenix', { timeout: 10_000 })
+    await pickValleyBar(authenticatedPage)
 
     // Fill date with tomorrow's date
     const tomorrow = new Date()
@@ -123,6 +128,48 @@ test.describe('Submit a show', () => {
       authenticatedPage.getByRole('heading', {
         name: /^show submissions$/i,
       })
+    ).toBeVisible({ timeout: 10_000 })
+  })
+
+  test('can submit a party night that names nobody', async ({
+    authenticatedPage,
+    cleanBetweenRetries: _cleanup,
+  }) => {
+    test.slow()
+
+    await authenticatedPage.goto('/shows/submit')
+    await authenticatedPage
+      .getByLabel('Show Title (Optional)')
+      .fill('E2E Sample Disco')
+    await authenticatedPage
+      .getByLabel('Kind of night (optional)')
+      .fill('dance party')
+    await authenticatedPage
+      .getByRole('checkbox', { name: 'This is a party or dance night' })
+      .check()
+
+    await pickValleyBar(authenticatedPage)
+
+    const date = new Date()
+    date.setDate(date.getDate() + 2)
+    await authenticatedPage
+      .locator('#date')
+      .fill(date.toISOString().split('T')[0])
+
+    const [response] = await Promise.all([
+      authenticatedPage.waitForResponse(
+        res => res.url().endsWith('/shows') && res.request().method() === 'POST'
+      ),
+      authenticatedPage.getByRole('button', { name: 'Submit Show' }).click(),
+    ])
+    expect(response.status()).toBe(200)
+    const show = await response.json()
+    expect(show.is_party_night).toBe(true)
+    expect(show.artists).toEqual([])
+
+    await authenticatedPage.goto(`/shows/${show.slug}`)
+    await expect(
+      authenticatedPage.getByRole('heading', { level: 1, name: /E2E Sample Disco/ })
     ).toBeVisible({ timeout: 10_000 })
   })
 })

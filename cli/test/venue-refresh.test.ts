@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,8 +78,12 @@ class Server {
       const body = JSON.parse(String(init?.body ?? "{}"));
       this.writes.push({ method, path, body });
       if (method !== "PUT" || !show) return json({ detail: "refused" }, 422);
-      const { artists, ...rest } = body as { artists?: { id?: number; name?: string }[] };
+      const { artists, text_acts, ...rest } = body as { artists?: { id?: number; name?: string }[]; text_acts?: { name: string; kind?: string; position?: number }[] };
       Object.assign(show, rest);
+      // As the API does, a name after every artist stays there when artists are added.
+      const more = artists ? artists.length - show.artists.length : 0;
+      for (const act of show.text_acts ?? []) if (act.position >= show.artists.length) act.position += more;
+      if (text_acts) show.text_acts = text_acts.map((act, i) => ({ kind: null, ...act, position: act.position ?? show.artists.length + i }));
       if (artists) {
         show.artists = artists.map((a) => {
           const stored = this.artists.find((x) => (a.id ? x.id === a.id : x.name.toLowerCase() === a.name?.toLowerCase()));
@@ -846,6 +850,247 @@ describe("ph venue refresh --listings", () => {
     unread();
     expect((await refresh()).report).toContain("no script reads its calendar (kind: page-by-hand)");
     expect(process.exitCode).toBe(1);
+  });
+});
+
+describe("party nights and text-only names", () => {
+  const key = (n: number, day = 10) => `2027-01-${day} ${String(n).padStart(24, "a")}`;
+  const text = (name: string, position = 0, kind: string | null = null) => ({ name, kind, position });
+
+  test("a stored party is recognised by its title and not offered again", async () => {
+    server.show(100, at(10), [], { title: "Emo Night", is_party_night: true, music_at: at(10) });
+    server.list("EMO NIGHT!", at(10));
+    const { batch, changes, report } = await refresh();
+    expect(batch).toEqual([]);
+    expect(changes.shows).toEqual([]);
+    expect(report).toContain("- 1 already stored");
+    expect(report).not.toContain("Needs a decision (");
+    expect(report).not.toContain("Gone from the feed (");
+    expect(report).not.toContain("Names that differ (");
+  });
+
+  test("its text-only name is recognised, and not reported as an artist when the venue does not name it", async () => {
+    server.show(100, at(10), [], { title: "Emo Night", is_party_night: true, music_at: at(10), text_acts: [text("DJ Example")] });
+    server.show(101, at(11), [], { title: "Emo Night", is_party_night: true, music_at: at(11), text_acts: [text("DJ Example")] });
+    server.list("Emo Night w/ DJ Example", at(10));
+    server.list("Emo Night", at(11));
+    const { batch, changes, report } = await refresh();
+    expect(batch).toEqual([]);
+    expect(changes.shows).toEqual([]);
+    expect(report).toContain("- 2 already stored");
+    expect(report).toContain("Names that differ (1)");
+    expect(report).toContain('the show has the text-only name "DJ Example", the feed does not');
+  });
+
+  test("a text-only name on a bill with artists is on the bill", async () => {
+    server.show(100, at(10), [server.act(1, "Headliner")], { music_at: at(10), text_acts: [text("Opening Host")] });
+    server.list("Opening Host w/ Headliner", at(10));
+    const { changes, report } = await refresh();
+    expect(changes.shows).toEqual([]);
+    expect(report).not.toContain("Names that differ (");
+    expect(report).not.toContain("Needs a decision (");
+  });
+
+  test("a party gone from the feed is named by its title, with its other dates", async () => {
+    server.show(100, at(10), [], { title: "Emo Night", is_party_night: true });
+    server.list("Emo Night", at(12));
+    const { report } = await refresh();
+    expect(report).toContain("#100 (Emo Night); the feed lists it on 2027-01-12");
+    expect(report).toContain("did it move to this date?");
+  });
+
+  test("answers make a new party with a text-only name, and the batch file says so", async () => {
+    server.act(2, "DJ Example");
+    server.list("Emo Night w/ DJ Example", at(10));
+    server.list("Karaoke Hour", at(11));
+    const decisions = {
+      "7": {
+        listings: {
+          [key(1)]: { acts: ["DJ Example"], title: "Emo Night", is_party_night: true, night_kind: "dance party" },
+          [key(2, 11)]: { acts: [], title: "Karaoke Hour", is_party_night: true },
+        },
+        artists: { "DJ Example": { text_only: true, act_kind: "DJ set" } },
+      },
+    };
+    const { batch, report } = await refresh(decisions);
+    expect(batch).toEqual([
+      expect.objectContaining({ title: "Emo Night", is_party_night: true, night_kind: "dance party", artists: [{ name: "DJ Example", text_only: true, act_kind: "DJ set" }] }),
+      expect.objectContaining({ title: "Karaoke Hour", is_party_night: true, artists: [] }),
+    ]);
+    expect(batch.map((item: unknown) => validateShow(item).errors)).toEqual([[], []]);
+    expect(report).toContain('DJ Example (text only, DJ set); music 8:00 PM; title "Emo Night"; party night; kind "dance party"');
+    expect(report).toContain("nobody named");
+    expect(report).not.toContain("Decisions that matched nothing (");
+
+    // Stored, the same answers find them again although the title was the reviewer's.
+    server.show(100, at(10), [], { title: "Emo Night", is_party_night: true, night_kind: "dance party", music_at: at(10), text_acts: [text("DJ Example", 0, "DJ set")] });
+    server.show(101, at(11), [], { title: "Karaoke Hour", is_party_night: true, music_at: at(11) });
+    const again = await refresh(decisions);
+    expect(again.batch).toEqual([]);
+    expect(again.changes.shows).toEqual([]);
+    expect(again.report).toContain("- 2 already stored");
+  });
+
+  test("two listings answered with one title on one day are a question about the title", async () => {
+    server.list("Emo Night", at(10));
+    server.list("Emo Night Late", at(10));
+    const night = { acts: [], title: "Emo Night", is_party_night: true };
+    const { batch, report } = await refresh({ "7": { listings: { [key(1)]: night, [key(2)]: night } } });
+    expect(batch).toHaveLength(1);
+    expect(report).toContain("it shares its title with the new show");
+  });
+
+  test("only text-only names and no title is a question", async () => {
+    server.list("Emo Night", at(10));
+    const { batch, report } = await refresh({ "7": { listings: { [key(1)]: { show: "new" } }, artists: { "Emo Night": "text_only" } } });
+    expect(batch).toEqual([]);
+    expect(report).toContain("give the night's own name as its title");
+  });
+
+  test("a name the feed adds to a stored party waits for an answer, then is added as text and once", async () => {
+    server.show(100, at(10), [], { title: "Emo Night", is_party_night: true, music_at: at(10), text_acts: [text("Host Sample")] });
+    server.list("Emo Night w/ Host Sample w/ DJ Example", at(10));
+    const asked = await refresh();
+    expect(asked.changes.shows).toEqual([]);
+    expect(asked.report).toContain("is it an artist with released music, or text only?");
+
+    await refresh({ "7": { listings: { [key(1)]: { night_kind: "dance party" } }, artists: { "DJ Example": "text_only" } } });
+    await apply(false);
+    expect(server.writes).toEqual([]);
+    await apply(true);
+    expect(server.writes).toEqual([{ method: "PUT", path: "/shows/100", body: { text_acts: [{ name: "Host Sample" }, { name: "DJ Example" }], night_kind: "dance party" } }]);
+    await apply(true);
+    expect(server.writes).toHaveLength(1);
+    expect(process.exitCode).toBe(0);
+  });
+
+  test("other edits to a show with text-only names leave text_acts out of the request", async () => {
+    server.show(100, at(10), [server.act(1, "Headliner")], { text_acts: [text("Host Sample", 1)] });
+    server.act(2, "Opener Band");
+    server.list("Headliner w/ Host Sample w/ Opener Band", at(10));
+    await refresh();
+    await apply(true);
+    expect(server.writes.length).toBeGreaterThan(1);
+    for (const { body } of server.writes) expect(body).not.toHaveProperty("text_acts");
+  });
+
+  test("an artist and a text-only name in one change: the places are read after the artist is added", async () => {
+    server.show(100, at(10), [server.act(1, "Headliner")], { music_at: at(10), text_acts: [text("Host Sample", 0)] });
+    server.act(2, "Opener Band");
+    server.list("Host Sample w/ Headliner w/ Opener Band w/ DJ Example", at(10));
+    await refresh({ "7": { artists: { "DJ Example": "text_only" } } });
+    await apply(true);
+    expect(server.writes.map((w) => Object.keys(w.body))).toEqual([["artists"], ["text_acts"]]);
+    expect(server.writes[1].body.text_acts).toEqual([{ name: "Host Sample", position: 0 }, { name: "DJ Example" }]);
+  });
+
+  test("a text-only name keeps its place before an artist added with it", async () => {
+    server.show(100, at(10), [server.act(1, "Headliner")], { music_at: at(10), text_acts: [text("Closing Host", 1)] });
+    server.act(2, "Opener Band");
+    server.list("Headliner w/ DJ Example w/ Opener Band w/ Closing Host", at(10));
+    await refresh({ "7": { artists: { "DJ Example": "text_only" } } });
+    await apply(true);
+    expect(server.writes[1].body).toEqual({ text_acts: [{ name: "DJ Example", position: 1 }, { name: "Closing Host" }] });
+    await apply(true);
+    expect(server.writes).toHaveLength(2);
+  });
+
+  test("a conflict on the bill stops the change before its start is written", async () => {
+    server.show(100, at(10), [server.act(1, "Headliner")], { text_acts: [text("DJ Example", 1)] });
+    const change = { show_id: 100, date: "2027-01-10", event_date: at(10), start: { to: "7:00 PM" }, add_artists: [{ name: "DJ Example", new: true }] };
+    await Bun.write(join(dir, "7.changes.json"), JSON.stringify({ venue: { id: 7, name: "The Hall" }, shows: [change] }));
+    await apply(true);
+    expect(server.writes).toEqual([]);
+    expect(process.exitCode).toBe(1);
+  });
+
+  test("a change that would make a stored text-only name an artist fails", async () => {
+    server.show(100, at(10), [server.act(1, "Headliner")], { text_acts: [text("DJ Example", 1)] });
+    const change = { show_id: 100, date: "2027-01-10", event_date: at(10), add_artists: [{ name: "DJ Example", new: true }] };
+    await Bun.write(join(dir, "7.changes.json"), JSON.stringify({ venue: { id: 7, name: "The Hall" }, shows: [change] }));
+    await apply(true);
+    expect(server.writes).toEqual([]);
+    expect(process.exitCode).toBe(1);
+  });
+
+  test("apply warns when the party mark cannot count, and only then", async () => {
+    server.show(100, at(10), [], { title: "Emo Night", is_party_night: true });
+    server.show(101, at(11), [server.act(1, "Headliner")]);
+    server.show(102, at(12), [], { title: "Karaoke Hour" });
+    const warned = async (show_id: number, day: number, more: object) => {
+      const change = { show_id, date: `2027-01-${day}`, event_date: at(day), ...more };
+      await Bun.write(join(dir, "7.changes.json"), JSON.stringify({ venue: { id: 7, name: "The Hall" }, shows: [change] }));
+      const stderr = spyOn(process.stderr, "write").mockImplementation(() => true);
+      await apply(false);
+      const printed = stderr.mock.calls.map(([chunk]) => String(chunk)).join("");
+      stderr.mockRestore();
+      expect(printed).toContain("1 show(s) to change");
+      return printed.includes("listed as a concert");
+    };
+    expect(await warned(100, 10, { add_artists: [{ name: "Brand New", new: true }] })).toBe(true);
+    expect(await warned(101, 11, { is_party_night: true })).toBe(true);
+    expect(await warned(102, 12, { is_party_night: true })).toBe(false);
+  });
+
+  test("a party mark and its removal reach a stored show, and once", async () => {
+    server.show(100, at(10), [], { title: "Emo Night", is_party_night: false, music_at: at(10) });
+    server.show(101, at(11), [], { title: "Film Score", is_party_night: true, music_at: at(11) });
+    server.list("Emo Night", at(10));
+    server.list("Film Score", at(11));
+    const { report } = await refresh({ "7": { listings: { [key(1)]: { is_party_night: true }, [key(2, 11)]: { is_party_night: false } } } });
+    expect(report).toContain("Night marks to set (2)");
+    expect(report).toContain("#100 (Emo Night): a party night");
+    expect(report).toContain("#101 (Film Score): not a party night");
+    await apply(false);
+    expect(server.writes).toEqual([]);
+    await apply(true);
+    await apply(true);
+    expect(server.writes).toEqual([
+      { method: "PUT", path: "/shows/100", body: { is_party_night: true } },
+      { method: "PUT", path: "/shows/101", body: { is_party_night: false } },
+    ]);
+  });
+
+  test("a kind the decisions file gives a stored text-only name is reported", async () => {
+    server.show(100, at(10), [], { title: "Emo Night", is_party_night: true, music_at: at(10), text_acts: [text("DJ Example")] });
+    server.list("Emo Night w/ DJ Example", at(10));
+    const { changes, report } = await refresh({ "7": { artists: { "DJ Example": { text_only: true, act_kind: "DJ set" } } } });
+    expect(changes.shows).toEqual([]);
+    expect(report).toContain('"DJ Example" is "DJ set" by the decisions file, and the show says nothing');
+  });
+
+  test("a party mark on a show with an artist is reported, not written", async () => {
+    server.show(100, at(10), [server.act(1, "Emo Night")], { music_at: at(10) });
+    server.list("Emo Night", at(10));
+    const { changes, report } = await refresh({ "7": { listings: { [key(1)]: { is_party_night: true } }, artists: { "Emo Night": "text_only" } } });
+    expect(changes.shows).toEqual([]);
+    expect(report).toContain("which makes it a concert");
+    expect(report).toContain("artist #1 is on the show's bill");
+  });
+
+  test("answers that do not read are refused", () => {
+    const file = (venue: object) => JSON.stringify({ "7": venue });
+    for (const bad of [
+      { artists: { A: { text_only: false } } },
+      { artists: { A: { text_only: true, kind: "DJ" } } },
+      { artists: { A: { text_only: true, act_kind: "" } } },
+      { artists: { A: { text_only: true, act_kind: "x".repeat(256) } } },
+      { listings: { k: { title: "T", night_kind: "x".repeat(256) } } },
+      { listings: { k: { acts: [] } } },
+      { listings: { k: { title: "T", is_party_night: "yes" } } },
+      { listings: { k: { title: "T", night_kind: " " } } },
+    ]) {
+      expect(() => parseDecisions(file(bad))).toThrow(/venue 7/);
+    }
+    const change = (more: object) => JSON.stringify({ venue: { id: 7, name: "The Hall" }, shows: [{ show_id: 1, date: "2027-01-10", event_date: at(10), ...more }] });
+    expect(parseChanges(change({ add_artists: [{ name: "A", text_only: true, act_kind: "DJ" }], is_party_night: true })).shows).toHaveLength(1);
+    for (const bad of [
+      { add_artists: [{ name: "A", text_only: true }, { name: "a", new: true }] },
+      { add_artists: [{ name: "A", text_only: true }, { name: "a", text_only: true }] },
+      { add_artists: [{ name: "A", text_only: true, id: 3 }] },
+      { add_artists: [{ name: "A", id: 3, act_kind: "DJ" }] }, { is_party_night: "yes" }, { night_kind: "" }]) {
+      expect(() => parseChanges(change(bad))).toThrow(/shows\[0\]/);
+    }
   });
 });
 
