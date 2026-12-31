@@ -449,7 +449,7 @@ CREATE TRIGGER pass_over BEFORE INSERT ON release_label_assertions FOR EACH ROW 
 	_, digest := s.dryRun(opts)
 	opts = s.confirmed(opts, digest)
 	_, err := s.run(opts)
-	s.Require().ErrorContains(err, "not applied: writing the album labels: 1 changed, the plan has 2")
+	s.Require().ErrorContains(err, "not applied: writing the album labels: 1 rows changed, the plan has 2")
 	s.Empty(s.albumLabels())
 
 	out, digest := s.dryRun(options{undoPath: opts.RecordPath})

@@ -48,7 +48,7 @@ type releaseRemoval struct {
 }
 
 func readRemovals(path string) (in removals, err error) {
-	if in.digest, err = readStrict(path, "list of removals", &in); err != nil {
+	if in.digest, err = mbtool.ReadReviewed(path, "list of removals", &in); err != nil {
 		return removals{}, err
 	}
 	if err := in.check(); err != nil {

@@ -22,7 +22,7 @@ interface AuditLogEntryProps {
  * Audit-log action → icon color, bound to the DS palette (PSY-943). Semantics
  * drive the hue: approvals/resolutions = chart-2 (green), rejections =
  * destructive (red), verify = chart-6 (denim), flagged-resolution = chart-3
- * (gold, a warning tone), dismissals and hiding a show = muted. The token colors track
+ * (gold, a warning tone), dismissals and hiding something = muted. The token colors track
  * light/dark via the CSS cascade, so the prior hand-tuned `dark:` pairs are
  * gone. These are icon tints only (no badge background).
  */
@@ -85,9 +85,41 @@ const ACTION_CONFIG: Record<
     icon: <Flag className="h-4 w-4" />,
     color: 'text-chart-3',
   },
+  hide_comment: {
+    label: 'Hid comment',
+    icon: <EyeOff className="h-4 w-4" />,
+    color: 'text-muted-foreground',
+  },
+  restore_comment: {
+    label: 'Restored comment',
+    icon: <Eye className="h-4 w-4" />,
+    color: 'text-chart-2',
+  },
+  moderate_collection_visibility: {
+    label: 'Changed collection visibility',
+    icon: <Eye className="h-4 w-4" />,
+    color: 'text-muted-foreground',
+  },
 }
 
-function getActionConfig(action: string) {
+function getActionConfig({ action, metadata }: AuditLogEntryType) {
+  // One action covers both directions; the metadata says which.
+  if (action === 'moderate_collection_visibility') {
+    if (metadata?.is_public === false) {
+      return {
+        label: 'Made collection private',
+        icon: <EyeOff className="h-4 w-4" />,
+        color: 'text-muted-foreground',
+      }
+    }
+    if (metadata?.is_public === true) {
+      return {
+        label: 'Made collection public',
+        icon: <Eye className="h-4 w-4" />,
+        color: 'text-chart-2',
+      }
+    }
+  }
   return (
     ACTION_CONFIG[action] ?? {
       label: action,
@@ -113,7 +145,7 @@ function getEntityLabel(entityType: string): string {
 }
 
 export function AuditLogEntry({ entry }: AuditLogEntryProps) {
-  const config = getActionConfig(entry.action)
+  const config = getActionConfig(entry)
 
   return (
     <div className="flex items-start gap-3 rounded-lg border bg-card p-3">

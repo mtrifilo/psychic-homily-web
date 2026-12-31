@@ -273,7 +273,7 @@ func (s *RepairSuite) TestATraceDuringTheRunRollsARemovalBack() {
 		tx := s.db.Begin()
 		s.Require().NoError(tx.Error)
 		s.Require().NoError(tx.Exec(statement, map[string]any{"user": s.user, "release": release}).Error, statement)
-		s.ErrorIs(p.Write(tx), errChanged, statement)
+		s.ErrorIs(p.Write(tx), mbtool.ErrChanged, statement)
 		s.Require().NoError(tx.Rollback().Error)
 	}
 	s.Require().NoError(s.db.Transaction(p.Write), "and without it the plan goes through")

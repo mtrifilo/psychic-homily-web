@@ -1,10 +1,8 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 
 	"gorm.io/gorm"
 
@@ -66,7 +64,7 @@ func (p plan) takeAway(tx *gorm.DB, releases, members rowsByTable, plays []store
 	if len(plays) > 0 {
 		// The foreign key would empty release_id alone, and the matcher writes a
 		// source only with a release. artist_id and match_state are about the artist.
-		if err := execOnAll(tx, plays, `
+		if err := mbtool.ExecOnAll(tx, plays, `
 UPDATE radio_plays p SET release_id = NULL, release_link_source = NULL FROM `+playRows+`
 WHERE p.id = v.id AND p.release_id = v.release_id`); err != nil {
 			return fmt.Errorf("unlinking the plays: %w", err)
@@ -83,11 +81,11 @@ WHERE p.id = v.id AND p.release_id = v.release_id`); err != nil {
 			if table != imageQueue && len(releases[table]) == 0 {
 				continue
 			}
-			if err := expect(tx.Exec(`DELETE FROM `+table+` WHERE entity_type = 'release' AND entity_id IN ?`, releaseIDs), len(releases[table])); err != nil {
+			if err := mbtool.Expect(tx.Exec(`DELETE FROM `+table+` WHERE entity_type = 'release' AND entity_id IN ?`, releaseIDs), len(releases[table])); err != nil {
 				return fmt.Errorf("deleting the rows of %s: %w", table, err)
 			}
 		}
-		if err := expect(tx.Exec(`DELETE FROM releases WHERE id IN ?`, releaseIDs), len(releaseIDs)); err != nil {
+		if err := mbtool.Expect(tx.Exec(`DELETE FROM releases WHERE id IN ?`, releaseIDs), len(releaseIDs)); err != nil {
 			return fmt.Errorf("deleting the releases: %w", err)
 		}
 		// These tables have no foreign key, so the lock on the releases does not
@@ -100,14 +98,14 @@ WHERE p.id = v.id AND p.release_id = v.release_id`); err != nil {
 		for _, c := range p.Changes {
 			for _, r := range c.Releases {
 				if slices.ContainsFunc(traces[r.ID], func(t trace) bool { return t.Kind != importLog || !slices.Contains(r.Lifted, t) }) {
-					return fmt.Errorf("a person used release %d just now: %w", r.ID, errChanged)
+					return fmt.Errorf("a person used release %d just now: %w", r.ID, mbtool.ErrChanged)
 				}
 			}
 		}
 	}
 	if links := members[memberTables[0]]; len(links) > 0 {
 		// Its assertions go with a link.
-		if err := execOnAll(tx, links, `
+		if err := mbtool.ExecOnAll(tx, links, `
 DELETE FROM artist_relationships r USING jsonb_populate_recordset(NULL::artist_relationships, CAST(? AS jsonb)) v
 WHERE (r.source_artist_id, r.target_artist_id, r.relationship_type) = (v.source_artist_id, v.target_artist_id, v.relationship_type)`); err != nil {
 			return fmt.Errorf("deleting the computed links between artists: %w", err)
@@ -118,7 +116,7 @@ WHERE (r.source_artist_id, r.target_artist_id, r.relationship_type) = (v.source_
 
 func (p plan) putBack(tx *gorm.DB, releases, members rowsByTable, plays []storedPlay) error {
 	for _, t := range copiedTables {
-		if err := insertCopies(tx, t.name, releases[t.name]); err != nil {
+		if err := mbtool.InsertCopies(tx, t.name, releases[t.name]); err != nil {
 			return err
 		}
 	}
@@ -128,72 +126,17 @@ func (p plan) putBack(tx *gorm.DB, releases, members rowsByTable, plays []stored
 		}
 	}
 	for _, table := range memberTables {
-		if err := insertCopies(tx, table, members[table]); err != nil {
+		if err := mbtool.InsertCopies(tx, table, members[table]); err != nil {
 			return err
 		}
 	}
 	if len(plays) == 0 {
 		return nil
 	}
-	if err := execOnAll(tx, plays, `
+	if err := mbtool.ExecOnAll(tx, plays, `
 UPDATE radio_plays p SET release_id = v.release_id, release_link_source = v.release_link_source FROM `+playRows+`
 WHERE p.id = v.id AND p.release_id IS NULL AND p.artist_id IS NOT DISTINCT FROM v.artist_id`); err != nil {
 		return fmt.Errorf("linking the plays again: %w", err)
-	}
-	return nil
-}
-
-// insertCopies puts rows back with every value they had, ids and times included.
-// A column that the table got since takes its default.
-func insertCopies(tx *gorm.DB, table string, copies []json.RawMessage) error {
-	if len(copies) == 0 {
-		return nil
-	}
-	var live []string
-	if err := tx.Raw(`SELECT attname FROM pg_attribute WHERE attrelid = CAST(? AS regclass) AND attnum > 0 AND NOT attisdropped`, table).Scan(&live).Error; err != nil {
-		return fmt.Errorf("reading the columns of %s: %w", table, err)
-	}
-	var columns []string
-	for i, row := range copies {
-		var of map[string]json.RawMessage
-		if err := json.Unmarshal(row, &of); err != nil {
-			return fmt.Errorf("a copied row of %s: %w", table, err)
-		}
-		// These names go into the statement as they are.
-		names := mbtool.SortedKeys(of)
-		for _, name := range names {
-			if !slices.Contains(live, name) {
-				return fmt.Errorf("%s has no column %q any more, and the record has values for it", table, name)
-			}
-		}
-		if i > 0 && !slices.Equal(names, columns) {
-			return fmt.Errorf("the copied rows of %s have different columns", table)
-		}
-		columns = names
-	}
-	list := `"` + strings.Join(columns, `", "`) + `"`
-	if err := execOnAll(tx, copies, fmt.Sprintf(`INSERT INTO %[1]s (%[2]s) SELECT %[2]s FROM jsonb_populate_recordset(NULL::%[1]s, CAST(? AS jsonb))`, table, list)); err != nil {
-		return fmt.Errorf("putting back the rows of %s: %w", table, err)
-	}
-	return nil
-}
-
-// execOnAll runs a statement over rows, given to it as one JSON document, and
-// wants it to change as many.
-func execOnAll[T any](tx *gorm.DB, rows []T, statement string) error {
-	doc, err := json.Marshal(rows)
-	if err != nil {
-		return err
-	}
-	return expect(tx.Exec(statement, string(doc)), len(rows))
-}
-
-func expect(res *gorm.DB, want int) error {
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected != int64(want) {
-		return fmt.Errorf("%d rows changed, the plan has %d: %w", res.RowsAffected, want, errChanged)
 	}
 	return nil
 }

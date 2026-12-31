@@ -248,7 +248,7 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	}
 	return mbtool.ApplyRun[change, plan]{
 		Title: "MusicBrainz labels on our albums", Target: target, Intro: from.intro,
-		Lock: lockCatalog,
+		Lock: mbtool.LockAlbumLabels,
 		Make: func(tx *gorm.DB) (plan, error) {
 			now, err := loadStored(tx, from.changes)
 			if err != nil {

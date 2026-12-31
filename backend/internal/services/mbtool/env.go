@@ -1,6 +1,8 @@
 // Package mbtool holds what the commands that compare our artists with a
 // MusicBrainz download have in common: opening the right database, reading web
-// links and places in one form, and writing a report.
+// links and places in one form, and writing a report. ApplyRun, Record and what
+// goes with them serve any command that writes a reviewed plan, keeps a record and
+// can undo it.
 package mbtool
 
 import (

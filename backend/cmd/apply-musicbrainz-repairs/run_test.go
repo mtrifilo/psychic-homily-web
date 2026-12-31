@@ -589,7 +589,7 @@ func (s *RepairSuite) TestABookmarkDuringTheRunRollsItBack() {
 	p := planRepairs(in, nil, now)
 	s.bareRow("user_bookmarks", "entity_id", e.Releases[0])
 	before := s.everything()
-	s.ErrorIs(s.db.Transaction(p.Write), errChanged)
+	s.ErrorIs(s.db.Transaction(p.Write), mbtool.ErrChanged)
 	s.Equal(before, s.everything())
 }
 

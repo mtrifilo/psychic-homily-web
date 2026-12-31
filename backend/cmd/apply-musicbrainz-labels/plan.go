@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -230,29 +229,6 @@ func planUndo(saved []change, now stored) plan {
 	return p
 }
 
-// lockCatalog closes the albums, the labels, the credits, what is between them and the
-// artists to other writers. Plain reads go on.
-//
-// It waits for the first table only. The site writes these tables in more than one
-// order, so a wait for one while others are held could deadlock with a request; it
-// gives up instead, and can be run again.
-//
-// The site also takes an album or a label FOR UPDATE and writes it in a later
-// statement. Only the stronger mode keeps that out, and without it the insert could
-// wait for a request that waits for this lock.
-func lockCatalog(tx *gorm.DB) error {
-	for _, sql := range []string{
-		`LOCK TABLE releases IN EXCLUSIVE MODE`,
-		`LOCK TABLE labels IN EXCLUSIVE MODE NOWAIT`,
-		`LOCK TABLE artist_releases, release_labels, release_label_assertions, artists IN SHARE ROW EXCLUSIVE MODE NOWAIT`,
-	} {
-		if err := tx.Exec(sql).Error; err != nil {
-			return fmt.Errorf("another writer, or the database's own cleanup, is at work on the albums, labels or artists; run the same command again: %w", err)
-		}
-	}
-	return nil
-}
-
 const (
 	rowsOfPlan = `jsonb_to_recordset(CAST(? AS jsonb)) AS v(release_id bigint, label_id bigint)`
 
@@ -271,10 +247,6 @@ WHERE rl.release_id = v.release_id AND rl.label_id = v.label_id AND rl.catalog_n
 // roll back on. One statement for all rows of a table, so that the triggers on it
 // note each page to refresh once.
 func (p plan) Write(tx *gorm.DB) error {
-	doc, err := json.Marshal(p.Changes)
-	if err != nil {
-		return err
-	}
 	var statements []string
 	switch p.Kind {
 	case mbtool.KindSave:
@@ -285,12 +257,8 @@ func (p plan) Write(tx *gorm.DB) error {
 		return fmt.Errorf("no such plan: %q", p.Kind)
 	}
 	for _, sql := range statements {
-		res := tx.Exec(sql, string(doc))
-		if res.Error != nil {
-			return fmt.Errorf("writing the album labels: %w", res.Error)
-		}
-		if res.RowsAffected != int64(len(p.Changes)) {
-			return fmt.Errorf("writing the album labels: %d changed, the plan has %d", res.RowsAffected, len(p.Changes))
+		if err := mbtool.ExecOnAll(tx, p.Changes, sql); err != nil {
+			return fmt.Errorf("writing the album labels: %w", err)
 		}
 	}
 	return nil

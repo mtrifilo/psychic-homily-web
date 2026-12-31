@@ -246,6 +246,10 @@ func mapActionToEventType(action string) string {
 		"delete_artist_relationship": "artist_relationship_deleted",
 		"set_crate_featured":         "crate_featured",
 		"set_collection_featured":    "crate_featured",
+
+		"hide_comment":                   "comment_hidden",
+		"restore_comment":                "comment_restored",
+		"moderate_collection_visibility": "collection_visibility_changed",
 	}
 	if eventType, ok := mapping[action]; ok {
 		return eventType
@@ -301,6 +305,10 @@ func buildDescription(action, entityType string, entityID uint) string {
 		"delete_artist_relationship": "Artist relationship deleted for artist #%d",
 		"set_crate_featured":         "Collection featured status changed",
 		"set_collection_featured":    "Collection featured status changed",
+
+		"hide_comment":                   "Comment #%d was hidden",
+		"restore_comment":                "Comment #%d was restored",
+		"moderate_collection_visibility": "Collection #%d had its visibility changed",
 	}
 	if template, ok := actionDescriptions[action]; ok {
 		if strings.Contains(template, "%d") {

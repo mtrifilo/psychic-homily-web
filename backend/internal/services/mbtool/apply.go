@@ -250,6 +250,29 @@ func LockArtists(tx *gorm.DB) error {
 	return nil
 }
 
+// LockAlbumLabels closes the albums, the labels, the credits, what is between them and the
+// artists to other writers. Plain reads go on.
+//
+// It waits for the first table only. The site writes these tables in more than one
+// order, so a wait for one while others are held could deadlock with a request; it
+// gives up instead, and can be run again.
+//
+// The site also takes an album or a label FOR UPDATE and writes it in a later
+// statement. Only the stronger mode keeps that out, and without it the insert could
+// wait for a request that waits for this lock.
+func LockAlbumLabels(tx *gorm.DB) error {
+	for _, sql := range []string{
+		`LOCK TABLE releases IN EXCLUSIVE MODE`,
+		`LOCK TABLE labels IN EXCLUSIVE MODE NOWAIT`,
+		`LOCK TABLE artist_releases, release_labels, release_label_assertions, artists IN SHARE ROW EXCLUSIVE MODE NOWAIT`,
+	} {
+		if err := tx.Exec(sql).Error; err != nil {
+			return fmt.Errorf("another writer, or the database's own cleanup, is at work on the albums, labels or artists; run the same command again: %w", err)
+		}
+	}
+	return nil
+}
+
 // SetWriteTimeouts bounds how long the site's writers can be kept waiting: this
 // gives up when it cannot get the lock soon, and the server ends the transaction
 // when a statement runs away or this side stops talking.

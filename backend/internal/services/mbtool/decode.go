@@ -2,10 +2,13 @@ package mbtool
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 )
 
@@ -60,4 +63,18 @@ func refuseRepeatedKeys(from *json.Decoder) error {
 	}
 	_, err = from.Token()
 	return err
+}
+
+// ReadReviewed decodes a file that a person reviewed, and gives a digest that names
+// its content.
+func ReadReviewed(path, what string, into any) (digest string, err error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	if err := DecodeStrict(bytes.NewReader(raw), into); err != nil {
+		return "", fmt.Errorf("%s is not a %s: %w", path, what, err)
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:8]), nil
 }

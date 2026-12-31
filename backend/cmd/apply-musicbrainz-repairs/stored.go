@@ -710,8 +710,6 @@ ORDER BY 1, 2, 3`, map[string]any{"ids": artistIDs, "musicbrainz": catalogm.Conn
 	return nil
 }
 
-var errChanged = errors.New("something changed while this ran; make a new dry run")
-
 // storedForUndo is what a record of repairs is checked against.
 type storedForUndo struct {
 	artists

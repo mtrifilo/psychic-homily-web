@@ -21,7 +21,11 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan, newFromYear int) error
 	if err != nil {
 		return err
 	}
-	if err := printCatalogs(out, tx, p, string(doc)); err != nil {
+	var moves mbtool.CatalogMoves
+	for _, c := range p.Changes {
+		moves.Add(c.ReleaseID, c.LabelID, p.Kind == mbtool.KindUndo)
+	}
+	if err := moves.Say(out, tx); err != nil {
 		return err
 	}
 	if p.Kind == mbtool.KindUndo {
@@ -41,52 +45,14 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan, newFromYear int) error
 	return printFirstLabels(out, tx, string(doc))
 }
 
-// printCatalogs counts the albums on each label, now and afterwards.
-func printCatalogs(out *bytes.Buffer, tx *gorm.DB, p plan, changes string) error {
-	var labels []struct {
-		ID         uint
-		Name       string
-		Now, Moved int
-	}
-	if err := tx.Raw(`
-SELECT l.id, l.name, count(*) AS moved, (SELECT count(*) FROM release_labels rl WHERE rl.label_id = l.id) AS now
-FROM `+rowsOfPlan+`
-JOIN labels l ON l.id = v.label_id
-GROUP BY l.id, l.name ORDER BY l.id`, changes).Scan(&labels).Error; err != nil {
-		return fmt.Errorf("counting the albums of the labels: %w", err)
-	}
-	albums := map[uint]bool{}
-	for _, c := range p.Changes {
-		albums[c.ReleaseID] = true
-	}
-	fmt.Fprintf(out, "Pages that are refreshed: %d albums and %d labels\nAlbums on each label, now and afterwards:\n", len(albums), len(labels))
-	for _, l := range labels {
-		after := l.Now + l.Moved
-		if p.Kind == mbtool.KindUndo {
-			after = l.Now - l.Moved
-		}
-		fmt.Fprintf(out, "  %d %q: %d, then %d\n", l.ID, l.Name, l.Now, after)
-	}
-	return nil
-}
-
 // printFilters counts the notification filters on labels that match an artist only
-// with the new labels on their albums. A filter takes the labels of the albums of
-// an artist and the labels the artist is signed to, as gatherShowRelations of the
-// notification service reads them.
+// with the new labels on their albums.
 func printFilters(out *bytes.Buffer, tx *gorm.DB, changes string) error {
-	var n struct{ Filters, Artists int }
-	if err := tx.Raw(`
-SELECT count(DISTINCT f.id) AS filters, count(DISTINCT ar.artist_id) AS artists
-FROM `+rowsOfPlan+`
-JOIN artist_releases ar ON ar.release_id = v.release_id
-JOIN notification_filters f ON f.is_active AND v.label_id = ANY(f.label_ids)
-WHERE NOT EXISTS (SELECT 1 FROM artist_labels al WHERE al.artist_id = ar.artist_id AND al.label_id = ANY(f.label_ids))
-  AND NOT EXISTS (SELECT 1 FROM artist_releases other JOIN release_labels had ON had.release_id = other.release_id
-      WHERE other.artist_id = ar.artist_id AND had.label_id = ANY(f.label_ids))`, changes).Scan(&n).Error; err != nil {
-		return fmt.Errorf("counting the notification filters: %w", err)
+	filters, artists, err := mbtool.LabelFiltersThrough(tx, changes)
+	if err != nil {
+		return err
 	}
-	fmt.Fprintf(out, "Notification filters on a label that match later shows of more artists: %d (%d artists)\n", n.Filters, n.Artists)
+	fmt.Fprintf(out, "Notification filters on a label that match later shows of more artists: %d (%d artists)\n", filters, artists)
 	return nil
 }
 

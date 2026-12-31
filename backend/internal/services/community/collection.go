@@ -1049,9 +1049,9 @@ func applySearchRelevanceOrder(query *gorm.DB, pattern string) *gorm.DB {
 // so a stranger is answered as for an unused slug rather than forbidden. The
 // read-back below refuses such a collection to everyone, so the admin's update
 // is reported as committed with nothing to show and publishes nothing.
-func (s *CollectionService) UpdateCollection(slug string, userID uint, isAdmin bool, req *contracts.UpdateCollectionRequest) (*contracts.CollectionDetailResponse, uint, error) {
+func (s *CollectionService) UpdateCollection(slug string, userID uint, isAdmin bool, req *contracts.UpdateCollectionRequest) (*contracts.CollectionDetailResponse, contracts.UpdatedCollection, error) {
 	if s.db == nil {
-		return nil, 0, fmt.Errorf("database not initialized")
+		return nil, contracts.UpdatedCollection{}, fmt.Errorf("database not initialized")
 	}
 
 	load := s.loadLiveCreatorCollectionBySlug
@@ -1060,18 +1060,18 @@ func (s *CollectionService) UpdateCollection(slug string, userID uint, isAdmin b
 	}
 	collection, err := load(slug)
 	if err != nil {
-		return nil, 0, err
+		return nil, contracts.UpdatedCollection{}, err
 	}
 
 	// Invisible answers as missing, BEFORE ownership, so a caller who may not
 	// see the collection cannot tell a private slug from an unused one.
 	if !collection.IsPublic && collection.CreatorID != userID && !isAdmin {
-		return nil, 0, apperrors.ErrCollectionNotFound(slug)
+		return nil, contracts.UpdatedCollection{}, apperrors.ErrCollectionNotFound(slug)
 	}
 
 	// Check ownership
 	if collection.CreatorID != userID && !isAdmin {
-		return nil, 0, apperrors.ErrCollectionForbidden(slug)
+		return nil, contracts.UpdatedCollection{}, apperrors.ErrCollectionForbidden(slug)
 	}
 
 	updates := map[string]interface{}{}
@@ -1089,7 +1089,7 @@ func (s *CollectionService) UpdateCollection(slug string, userID uint, isAdmin b
 	}
 	if req.Description != nil {
 		if len(*req.Description) > contracts.MaxCollectionDescriptionLength {
-			return nil, 0, fmt.Errorf("description exceeds maximum length of %d characters", contracts.MaxCollectionDescriptionLength)
+			return nil, contracts.UpdatedCollection{}, fmt.Errorf("description exceeds maximum length of %d characters", contracts.MaxCollectionDescriptionLength)
 		}
 		updates["description"] = *req.Description
 	}
@@ -1104,7 +1104,7 @@ func (s *CollectionService) UpdateCollection(slug string, userID uint, isAdmin b
 	}
 	if req.DisplayMode != nil {
 		if !communitym.IsValidCollectionDisplayMode(*req.DisplayMode) {
-			return nil, 0, apperrors.ErrCollectionInvalidRequest(
+			return nil, contracts.UpdatedCollection{}, apperrors.ErrCollectionInvalidRequest(
 				fmt.Sprintf("display_mode must be 'ranked' or 'unranked', got %q", *req.DisplayMode),
 			)
 		}
@@ -1118,8 +1118,14 @@ func (s *CollectionService) UpdateCollection(slug string, userID uint, isAdmin b
 	if wrote {
 		err = s.db.Model(&communitym.Collection{}).Where("id = ?", collection.ID).Updates(updates).Error
 		if err != nil {
-			return nil, 0, fmt.Errorf("failed to update collection: %w", err)
+			return nil, contracts.UpdatedCollection{}, fmt.Errorf("failed to update collection: %w", err)
 		}
+	}
+
+	updated := contracts.UpdatedCollection{
+		ID: collection.ID,
+		VisibilityModerated: collection.CreatorID != userID &&
+			req.IsPublic != nil && (!*req.IsPublic || !collection.IsPublic),
 	}
 
 	// Determine the slug to use for retrieval (may have changed)
@@ -1160,11 +1166,11 @@ func (s *CollectionService) UpdateCollection(slug string, userID uint, isAdmin b
 	detail, err := s.GetBySlug(retrieveSlug, userID)
 	if err != nil {
 		if wrote && apperrors.IsCollectionNotFound(err) {
-			return nil, collection.ID, nil
+			return nil, updated, nil
 		}
-		return nil, collection.ID, err
+		return nil, updated, err
 	}
-	return detail, collection.ID, nil
+	return detail, updated, nil
 }
 
 // DeleteCollection deletes a collection.
