@@ -110,6 +110,14 @@ describe('/labels server-seeded first screen', () => {
     ])
   })
 
+  it('seeds an old ?status= address, which shows every label', async () => {
+    const state = stateOf(await renderBoundary({ status: 'defunct' }))
+
+    expect(state.queries.map(q => q.queryKey)).toEqual([
+      LABEL_LIST_FIRST_SCREEN_KEY,
+    ])
+  })
+
   // The real list over the seed: a key the hook does not register would leave
   // this on the loader.
   it('server-renders the labels as links, with no loader', async () => {

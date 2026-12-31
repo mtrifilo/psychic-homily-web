@@ -51,6 +51,22 @@ function FieldChangeDiff({ change }: { change: FieldChange }) {
   )
 }
 
+/**
+ * Fields a visitor never sees in the history, by entity type: the site does not
+ * state publicly whether a label is active, so its history must not either.
+ */
+const ADMIN_ONLY_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  label: ['status'],
+}
+
+/** The changes this viewer may read. */
+function visibleChanges(revision: RevisionItem, isAdmin: boolean): FieldChange[] {
+  const hidden = isAdmin ? undefined : ADMIN_ONLY_FIELDS[revision.entity_type]
+  return hidden
+    ? revision.changes.filter(change => !hidden.includes(change.field))
+    : revision.changes
+}
+
 /** No rollback has touched this row, shared so a render allocates nothing. */
 const NO_SKIPPED_FIELDS: readonly RollbackSkippedField[] = []
 
@@ -125,6 +141,7 @@ function RevisionEntry({
   rollback: RowRollbackState
 }) {
   const [expanded, setExpanded] = useState(false)
+  const changes = visibleChanges(revision, isAdmin)
 
   return (
     <div className="border-b border-border/50 last:border-b-0">
@@ -167,19 +184,25 @@ function RevisionEntry({
               {revision.summary}
             </p>
           )}
-          <p className="text-xs text-muted-foreground mt-0.5">
-            {revision.changes.length} field{revision.changes.length === 1 ? '' : 's'} changed
-          </p>
+          {/* A revision with nothing this viewer may read keeps its row, so the
+              edit stays on record, and claims no count. */}
+          {changes.length > 0 && (
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {changes.length} field{changes.length === 1 ? '' : 's'} changed
+            </p>
+          )}
         </div>
       </button>
 
       {expanded && (
         <div className="ml-9 pb-3 pr-2">
-          <div className="border-l-2 border-border pl-3">
-            {revision.changes.map((change, idx) => (
-              <FieldChangeDiff key={idx} change={change} />
-            ))}
-          </div>
+          {changes.length > 0 && (
+            <div className="border-l-2 border-border pl-3">
+              {changes.map((change, idx) => (
+                <FieldChangeDiff key={idx} change={change} />
+              ))}
+            </div>
+          )}
 
           {isAdmin && (
             <div className="mt-3">

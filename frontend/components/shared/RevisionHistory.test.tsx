@@ -276,6 +276,45 @@ describe('RevisionHistory', () => {
     expect(screen.getByText('1 field changed')).toBeInTheDocument()
   })
 
+  describe('a label whose status was edited', () => {
+    const labelRevision = (id: number, changes: RevisionItem['changes']): RevisionItem => ({
+      ...mockRevisions[1],
+      id,
+      entity_type: 'label',
+      user_name: `editor-${id}`,
+      changes,
+    })
+    const status = { field: 'status', old_value: 'active', new_value: 'defunct' }
+    const city = { field: 'city', old_value: null, new_value: 'London' }
+
+    const openAll = async (isAdmin: boolean) => {
+      const user = userEvent.setup()
+      const revisions = [labelRevision(1, [status, city]), labelRevision(2, [status])]
+      mockUseEntityRevisions.mockReturnValue({
+        data: { revisions, total: 2 },
+        isLoading: false,
+        error: null,
+      })
+      render(<RevisionHistory entityType="label" entityId={42} isAdmin={isAdmin} />)
+      await user.click(screen.getByText('History'))
+      await user.click(screen.getByText('editor-1').closest('button')!)
+      await user.click(screen.getByText('editor-2').closest('button')!)
+    }
+
+    it('keeps both edits listed for a visitor, without the status', async () => {
+      await openAll(false)
+      expect(screen.getByText('London')).toBeInTheDocument()
+      expect(screen.getByText('1 field changed')).toBeInTheDocument()
+      expect(screen.queryByText(/status|active|defunct|0 fields/i)).not.toBeInTheDocument()
+    })
+
+    it('shows an admin the whole edit', async () => {
+      await openAll(true)
+      expect(screen.getAllByText('defunct')).toHaveLength(2)
+      expect(screen.getByText('2 fields changed')).toBeInTheDocument()
+    })
+  })
+
   it('shows summary text when available', async () => {
     const user = userEvent.setup()
     mockUseEntityRevisions.mockReturnValue({

@@ -43,15 +43,12 @@ export function LabelList() {
   const pastTheEnd = useLastPageRedirect(page, list, pageHref)
 
   // A filter change starts the list over, so no write carries `page`.
-  const writeParams = useCallback(
-    (
-      nextTags: string[] = selectedTags,
-      nextMatch: 'all' | 'any' = tagMatch
-    ) => {
+  const writeTags = useCallback(
+    (nextTags: string[]) => {
       const params = new URLSearchParams()
       if (nextTags.length > 0) {
         params.set('tags', buildTagsParam(nextTags))
-        if (nextMatch === 'any') params.set('tag_match', 'any')
+        if (tagMatch === 'any') params.set('tag_match', 'any')
       }
       const queryString = params.toString()
       startTransition(() => {
@@ -60,18 +57,10 @@ export function LabelList() {
         })
       })
     },
-    [selectedTags, tagMatch, router]
+    [tagMatch, router]
   )
 
-  const handleTagsChange = useCallback(
-    (nextTags: string[]) => writeParams(nextTags, tagMatch),
-    [tagMatch, writeParams]
-  )
-
-  const handleTagsClear = useCallback(
-    () => writeParams([], tagMatch),
-    [tagMatch, writeParams]
-  )
+  const handleTagsClear = useCallback(() => writeTags([]), [writeTags])
 
   const clearFilters = () => {
     startTransition(() => {
@@ -123,7 +112,7 @@ export function LabelList() {
       <div className="flex flex-wrap items-center justify-between mb-4 gap-2">
         <TagFacetSheet
           selectedSlugs={selectedTags}
-          onToggle={handleTagsChange}
+          onToggle={writeTags}
           onClear={handleTagsClear}
           title="Filter labels by tag"
           entityType="label"
@@ -136,7 +125,7 @@ export function LabelList() {
       <div className="mb-4 hidden lg:block">
         <TagFacetPanel
           selectedSlugs={selectedTags}
-          onToggle={handleTagsChange}
+          onToggle={writeTags}
           onClear={handleTagsClear}
           heading="Filter labels by tag"
           entityType="label"
