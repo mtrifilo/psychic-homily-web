@@ -23,6 +23,8 @@ func Tables() []string {
 		// artistRedirectTable above.
 		releaseGroupTable, releaseGroupRedirectTable, releaseTable, releaseStatusTable, releaseLabelTable,
 		labelTable, labelTypeTable, artistCreditTable, artistCreditNameTable,
+		// LoadAlbumCredits: the credits of an album, with tables from above.
+		releaseGroupSecondaryTypeTable, releaseGroupSecondaryTypeJoinTable,
 	} {
 		names = append(names, t.name)
 	}
@@ -34,7 +36,7 @@ func Tables() []string {
 		"url", "l_artist_url", "l_release_group_url", "l_release_url",
 		"link_attribute", "link_attribute_type",
 		"release_country", "release_unknown_country",
-		"release_group_primary_type", "release_group_secondary_type", "release_group_secondary_type_join",
+		"release_group_primary_type",
 	)
 }
 

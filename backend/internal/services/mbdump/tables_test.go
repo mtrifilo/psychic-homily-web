@@ -32,8 +32,12 @@ func TestTables_HoldsEveryTableTheLoadersRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	credits, err := dump.LoadAlbumCredits(context.Background(), []string{album}, []string{artist})
+	if err != nil {
+		t.Fatal(err)
+	}
 	tables := mbdump.Tables()
-	for _, read := range append(slices.Clone(links.Rows), pressings.Rows...) {
+	for _, read := range slices.Concat(links.Rows, pressings.Rows, credits.Rows) {
 		if !slices.Contains(tables, read.Table) {
 			t.Errorf("a loader reads table %s, which Tables lacks", read.Table)
 		}

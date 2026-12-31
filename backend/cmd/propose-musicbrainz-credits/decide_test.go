@@ -1,0 +1,297 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"psychic-homily-backend/cmd/propose-musicbrainz-credits/credits"
+	"psychic-homily-backend/internal/services/mbdump"
+)
+
+// catalog is our side and theirs. An artist's MusicBrainz id is its name in
+// lower case unless a test says otherwise.
+type catalog struct {
+	artists  []*ourArtist
+	albums   []*ourAlbum
+	theirs   *mbdump.AlbumCredits
+	excluded map[uint][]string
+}
+
+func newCatalog() *catalog {
+	return &catalog{theirs: &mbdump.AlbumCredits{Albums: map[string]*mbdump.AlbumCredit{}, Artists: map[string]string{}}, excluded: map[uint][]string{}}
+}
+
+func (c *catalog) artist(id uint, name, mbid string) *ourArtist {
+	a := &ourArtist{Artist: credits.Artist{ArtistID: id, Name: name}, MBID: mbid, rank: len(c.artists)}
+	c.artists = append(c.artists, a)
+	if mbid != "" {
+		c.theirs.Artists[mbid] = mbid
+	}
+	return a
+}
+
+// album adds one of ours, credited to by, that MusicBrainz gives to names, a
+// list of name, joining text, name and so on.
+func (c *catalog) album(id uint, by []*ourArtist, names ...string) *mbdump.AlbumCredit {
+	group := fmt.Sprint("group-", id)
+	album := &ourAlbum{Album: credits.Album{ReleaseID: id, Title: "Album", Type: "lp", ReleaseGroupID: group}}
+	for _, a := range by {
+		album.credited = append(album.credited, ourCredit{artist: a, roles: []string{"main"}})
+	}
+	their := &mbdump.AlbumCredit{MBID: group, Title: "Album"}
+	for i := 0; i < len(names); i += 2 {
+		credited := mbdump.CreditedArtist{MBID: nameKey(names[i]), Name: names[i], CreditedAs: names[i]}
+		if i+1 < len(names) {
+			credited.JoinPhrase = names[i+1]
+		}
+		their.Credits = append(their.Credits, credited)
+	}
+	c.albums = append(c.albums, album)
+	c.theirs.Albums[group] = their
+	return their
+}
+
+func (c *catalog) decide() credits.Report {
+	var r credits.Report
+	decideAll(&r, c.artists, c.albums, c.theirs, c.excluded)
+	count(&r)
+	return r
+}
+
+// lines writes credits as "artist on album: role", with the reasons if any.
+func lines(found []credits.Credit) []string {
+	out := []string{}
+	for _, c := range found {
+		line := fmt.Sprintf("%d on %d: %s", c.Artist.ArtistID, c.Album.ReleaseID, c.Role)
+		if len(c.Reasons) > 0 {
+			line += fmt.Sprint(" ", c.Reasons)
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+func TestDecide_ProposesWhoIsMissing(t *testing.T) {
+	c := newCatalog()
+	sun, moon, star := c.artist(1, "Sun", "sun"), c.artist(2, "Moon", "moon"), c.artist(3, "Star", "star")
+	c.album(10, []*ourArtist{sun}, "Sun", " & ", "Moon", " feat. ", "Star", ", ", "Stranger")
+	c.album(11, []*ourArtist{moon}, "Sun", " / ", "Moon")
+	c.album(12, []*ourArtist{sun, moon, star}, "Sun", " & ", "Moon", " & ", "Star")
+	c.album(13, nil, "Star")
+	r := c.decide()
+
+	assert.Equal(t, []string{"1 on 11: main", "2 on 10: main", "3 on 10: featured", "3 on 13: main"}, lines(r.Proposed), "by artist, then by album")
+	assert.Empty(t, r.Held)
+	assert.Equal(t, credits.Credit{
+		Album: credits.Album{ReleaseID: 10, Title: "Album", Type: "lp", ReleaseGroupID: "group-10"}, Artist: credits.Artist{ArtistID: 3, Name: "Star"},
+		Role: "featured", Word: "feat.", Position: 2,
+		MusicBrainz: credits.MusicBrainz{ReleaseGroupID: "group-10", Title: "Album", SecondaryTypes: []string{}, Credit: "Sun & Moon feat. Star, Stranger",
+			ArtistID: "star", Name: "Star", CreditedAs: "Star"},
+		CreditedNow: []credits.CreditedNow{{ArtistID: 1, Name: "Sun", Roles: []string{"main"}, InCredit: true}},
+	}, r.Proposed[2])
+	assert.Equal(t, 1, r.Counts.NotOurs)
+	assert.Equal(t, 5, r.Counts.AlreadyCredited)
+	assert.Equal(t, 3, r.Counts.AlbumsBySeveral)
+	assert.Equal(t, map[string]int{"main": 3, "featured": 1}, r.Counts.Proposed.ByRole)
+	assert.Equal(t, map[string]int{"/": 1, "&": 1, "feat.": 1, "": 1}, r.Counts.Proposed.ByWord)
+	assert.Equal(t, []int{4, 3, 3}, []int{r.Counts.Proposed.Credits, r.Counts.Proposed.Artists, r.Counts.Proposed.Albums})
+}
+
+func TestDecide_FollowsMergedIDs(t *testing.T) {
+	c := newCatalog()
+	sun, _ := c.artist(1, "Sun", "sun"), c.artist(2, "Moon", "old-moon")
+	c.theirs.Artists["old-moon"] = "moon"
+	c.album(10, []*ourArtist{sun}, "Sun", " & ", "Moon").MBID = "group-now"
+	r := c.decide()
+	assert.Equal(t, []string{"2 on 10: main"}, lines(r.Proposed))
+	assert.Equal(t, "moon", r.Proposed[0].MusicBrainz.ArtistID)
+	assert.Equal(t, "group-now", r.Proposed[0].MusicBrainz.ReleaseGroupID)
+	assert.Equal(t, 1, r.Counts.AlbumsWithOldID)
+
+	c.artist(3, "Moon!", "moon")
+	assert.Equal(t, []string{"2 on 10: main [id_on_several_artists]", "3 on 10: main [id_on_several_artists]"}, lines(c.decide().Held),
+		"an old id and the current one are one id")
+}
+
+func TestDecide_HoldsBack(t *testing.T) {
+	for name, tc := range map[string]struct {
+		set  func(c *catalog, sun *ourArtist)
+		want []string
+	}{
+		"an excluded artist": {func(c *catalog, sun *ourArtist) {
+			c.excluded[2] = []string{"wrong act"}
+			c.album(10, []*ourArtist{sun}, "Sun", " & ", "Moon")
+		}, []string{"2 on 10: main [artist_excluded]"}},
+		"all else on an album of an excluded artist": {func(c *catalog, sun *ourArtist) {
+			c.excluded[1] = nil
+			c.album(10, []*ourArtist{sun}, "Sun", " & ", "Moon")
+		}, []string{"2 on 10: main [album_credits_an_unsafe_artist]"}},
+		"all else on an album of an artist with a shared id": {func(c *catalog, sun *ourArtist) {
+			c.artist(3, "Sun!", "sun")
+			c.album(10, []*ourArtist{sun}, "Sun", " & ", "Moon")
+		}, []string{"2 on 10: main [album_credits_an_unsafe_artist]"}},
+		"an album whose artist MusicBrainz does not credit": {func(c *catalog, sun *ourArtist) {
+			c.album(10, []*ourArtist{sun}, "Moon", " & ", "Star")
+		}, []string{"2 on 10: main [album_credits_differ]"}},
+		"an album whose artist has the name and another id": {func(c *catalog, _ *ourArtist) {
+			c.album(10, []*ourArtist{c.artist(3, "Star", "other-star")}, "Moon", " & ", "Star")
+		}, []string{"2 on 10: main [album_credits_differ]"}},
+		"one whose namesake the album credits": {func(c *catalog, sun *ourArtist) {
+			c.album(10, []*ourArtist{sun, c.artist(3, "MOON", "")}, "Sun", " & ", "Moon")
+		}, []string{"2 on 10: main [credited_under_the_same_name]"}},
+		"an artist without an id": {func(c *catalog, sun *ourArtist) {
+			c.artist(3, "Star", "")
+			c.album(10, []*ourArtist{sun}, "Sun", " & ", "Star")
+		}, []string{"3 on 10: main [our_artist_has_no_id]"}},
+		"a compilation of MusicBrainz": {func(c *catalog, sun *ourArtist) {
+			c.album(10, []*ourArtist{sun}, "Sun", " & ", "Moon").SecondaryTypes = []string{"Compilation", "Live"}
+		}, []string{"2 on 10: main [compilation]"}},
+		"a compilation of ours": {func(c *catalog, sun *ourArtist) {
+			c.album(10, []*ourArtist{sun}, "Sun", " & ", "Moon")
+			c.albums[0].Type = "compilation"
+		}, []string{"2 on 10: main [compilation]"}},
+		"an unclear word anywhere": {func(c *catalog, sun *ourArtist) {
+			c.album(10, []*ourArtist{sun}, "Sun", " & ", "Moon", " with ", "Stranger")
+		}, []string{"2 on 10:  [unclear_joining_word]"}},
+		"a word outside the rule": {func(c *catalog, sun *ourArtist) {
+			c.album(10, []*ourArtist{sun}, "Sun", " | ", "Moon")
+		}, []string{"2 on 10: main [unconfirmed_joining_word]"}},
+		"with every reason, the first first": {func(c *catalog, sun *ourArtist) {
+			c.excluded[2] = []string{"wrong act"}
+			c.album(10, []*ourArtist{sun}, "Moon", " with ", "Star").SecondaryTypes = []string{"Compilation"}
+		}, []string{"2 on 10:  [artist_excluded album_credits_differ compilation unclear_joining_word]"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCatalog()
+			sun := c.artist(1, "Sun", "sun")
+			c.artist(2, "Moon", "moon")
+			tc.set(c, sun)
+			r := c.decide()
+			assert.Empty(t, r.Proposed)
+			assert.Equal(t, tc.want, lines(r.Held))
+			require.Len(t, r.Held[0].Why, len(r.Held[0].Reasons))
+			assert.Equal(t, 1, r.Counts.Held[r.Held[0].Reasons[0]])
+		})
+	}
+}
+
+func TestDecide_AnAlbumCreditedByNameAloneIsNoMismatch(t *testing.T) {
+	c := newCatalog()
+	c.artist(2, "Moon", "moon")
+	c.album(10, []*ourArtist{c.artist(1, "The Sun", "")}, "the sun", " & ", "Moon")
+	r := c.decide()
+	assert.Equal(t, []string{"2 on 10: main"}, lines(r.Proposed))
+	assert.False(t, r.Proposed[0].CreditedNow[0].InCredit)
+}
+
+func TestDecide_JointEntry(t *testing.T) {
+	c := newCatalog()
+	joint := c.artist(1, "Sun and Moon", "")
+	c.artist(2, "Sun", "sun")
+	c.artist(3, "Moon", "moon")
+	c.album(10, []*ourArtist{joint}, "Sun", " & ", "Moon")
+	c.album(11, []*ourArtist{joint}, "Sun and Moon")
+	r := c.decide()
+	assert.Equal(t, []string{"2 on 10: main", "3 on 10: main"}, lines(r.Proposed), "both real artists")
+	require.Len(t, r.JointEntries, 1)
+	assert.Equal(t, uint(1), r.JointEntries[0].ArtistID)
+	assert.Len(t, r.JointEntries[0].Albums, 1, "a band with such a name is no joint entry")
+	assert.Equal(t, 1, r.Counts.AlbumsOfJointEntry)
+}
+
+func TestDecide_PassesOverSpecialPurposeArtists(t *testing.T) {
+	c := newCatalog()
+	sun := c.artist(1, "Sun", "sun")
+	c.artist(2, "Moon", "moon")
+	c.artist(3, "Anon", "anon")
+	c.album(10, []*ourArtist{sun}, "Sun", " & ", "Anon", " & ", "Moon").Credits[1].Disambiguation = "special purpose artist"
+	r := c.decide()
+	assert.Equal(t, []string{"2 on 10: main"}, lines(r.Proposed))
+	assert.Empty(t, r.Held)
+	assert.Equal(t, 1, r.Counts.AlbumsByVarious)
+}
+
+func TestDecide_AnExistingCreditKeepsItsRole(t *testing.T) {
+	c := newCatalog()
+	sun, moon := c.artist(1, "Sun", "sun"), c.artist(2, "Moon", "moon")
+	c.album(10, []*ourArtist{sun, moon}, "Sun", " feat. ", "Moon")
+	c.album(11, []*ourArtist{sun, moon}, "Sun", " with ", "Moon")
+	c.album(12, []*ourArtist{sun, moon}, "Sun", " feat. ", "Moon")
+	c.albums[2].credited[1].roles = []string{"featured", "producer"}
+	r := c.decide()
+	assert.Empty(t, r.Proposed)
+	assert.Empty(t, r.Held)
+	assert.Equal(t, map[string]int{"main, featured": 1}, r.Counts.RolesDiffer)
+}
+
+func TestDecide_AnArtistCreditedTwiceIsProposedOnce(t *testing.T) {
+	c := newCatalog()
+	sun := c.artist(1, "Sun", "sun")
+	c.artist(2, "Moon", "moon")
+	c.album(10, []*ourArtist{sun}, "Sun", " & ", "Moon", " feat. ", "Moon")
+	assert.Equal(t, []string{"2 on 10: main"}, lines(c.decide().Proposed))
+}
+
+func TestDecide_CountsWhatCannotBeRead(t *testing.T) {
+	c := newCatalog()
+	sun := c.artist(1, "Sun", "sun")
+	delete(c.theirs.Artists, "sun")
+	c.excluded[99], c.excluded[98], c.excluded[1] = []string{"joined into another"}, nil, nil
+	c.album(10, []*ourArtist{sun}, "Sun")
+	delete(c.theirs.Albums, "group-10")
+	r := c.decide()
+	assert.Equal(t, []uint{98, 99}, r.ExcludedGone)
+	assert.Equal(t, 1, r.Counts.ArtistIDsUnknown)
+	assert.Equal(t, 1, r.Counts.AlbumsNotInDownload)
+	assert.Equal(t, []credits.Album{c.albums[0].Album}, r.NotInDownload)
+}
+
+func TestDrawSample_TakesHalfFromEachRoleAndRepeats(t *testing.T) {
+	proposed := []credits.Credit{}
+	for i := range 40 {
+		role := "main"
+		if i%4 == 0 {
+			role = "featured"
+		}
+		proposed = append(proposed, credits.Credit{Artist: credits.Artist{ArtistID: 7}, Album: credits.Album{ReleaseID: uint(i)}, Role: role})
+	}
+	s := drawSample(proposed, 10)
+	featured := slices.DeleteFunc(slices.Clone(s.Credits), func(c credits.SampledCredit) bool { return c.Role == "main" })
+	assert.Len(t, s.Credits, 10)
+	assert.Len(t, featured, 5)
+	assert.Equal(t, s, drawSample(proposed, 10))
+}
+
+func TestCount_TellsUpcomingShowsApart(t *testing.T) {
+	show := time.Now()
+	r := credits.Report{
+		Proposed: []credits.Credit{{Artist: credits.Artist{ArtistID: 1, NextShow: &show}, Role: "main"}, {Artist: credits.Artist{ArtistID: 2}, Role: "main"}},
+		Held: []credits.Credit{{Artist: credits.Artist{ArtistID: 1, NextShow: &show}, Word: "with", Reasons: []credits.Reason{credits.UnclearWord}},
+			{Word: "with", Reasons: []credits.Reason{credits.Excluded, credits.UnclearWord}}},
+	}
+	count(&r)
+	assert.Equal(t, 2, r.Counts.Proposed.Credits)
+	assert.Equal(t, 1, r.Counts.ProposedUpcoming.Credits)
+	assert.Equal(t, 1, r.Counts.Held[credits.UnclearWord])
+	assert.Equal(t, 2, r.Counts.HeldAny[credits.UnclearWord])
+	assert.Equal(t, 1, r.Counts.HeldUpcoming[credits.UnclearWord])
+	assert.Equal(t, map[string]int{"with": 1}, r.Counts.HeldWords[credits.UnclearWord])
+}
+
+func TestParseOptions(t *testing.T) {
+	opts, err := parseOptions([]string{"--env", "e", "--dump", "d", "--out", "o", "--exclude", "a", "--exclude", "b"})
+	require.NoError(t, err)
+	assert.Equal(t, options{envFile: "e", dumpDir: "d", outPath: "o", excludePaths: []string{"a", "b"}}, opts)
+	for _, args := range [][]string{
+		{"--dump", "d", "--out", "o"}, {"--env", "e", "--out", "o"}, {"--env", "e", "--dump", "d"},
+		{"--env", "e", "--dump", "d", "--out", "o", "--exclude", ""}, {"--env", "e", "--dump", "d", "--out", "o", "stray", "--exclude", "a"},
+	} {
+		_, err := parseOptions(args)
+		assert.Error(t, err, args)
+	}
+}

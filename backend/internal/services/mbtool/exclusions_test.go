@@ -1,0 +1,41 @@
+package mbtool
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestReadExclusions(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		return path
+	}
+	first := write("first", `[{"artist_id": 1, "field": "*", "reason": "wrong act", "name": "One"}, {"artist_id": 2, "field": "twitter", "reason": "dead"}, {"artist_id": 3, "field": "*"}]`)
+	second := write("second", `[{"artist_id": 1, "field": "*", "reason": "unclear"}, {"artist_id": 1, "field": "*", "reason": "unclear"}]`)
+
+	got, err := ReadExclusions([]string{first, second})
+	require.NoError(t, err)
+	assert.Equal(t, Exclusions{Artists: map[uint][]string{1: {"wrong act", "unclear"}, 3: {""}}, LinkEntries: 1}, got)
+
+	none, err := ReadExclusions(nil)
+	require.NoError(t, err)
+	assert.Empty(t, none.Artists)
+
+	for name, body := range map[string]string{
+		"no field":     `[{"artist_id": 1, "match": {"verdict": "MATCH_WRONG"}}]`,
+		"no artist":    `[{"field": "*"}]`,
+		"empty":        `[]`,
+		"another kind": `{"artist_id": 1, "field": "*"}`,
+	} {
+		_, err := ReadExclusions([]string{first, write(name, body)})
+		assert.Error(t, err, name)
+	}
+	_, err = ReadExclusions([]string{filepath.Join(dir, "none")})
+	assert.Error(t, err)
+}

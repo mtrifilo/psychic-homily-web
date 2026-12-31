@@ -1,0 +1,191 @@
+// Package credits is the file propose-musicbrainz-credits writes: which artists
+// of ours the MusicBrainz download credits on an album of ours that lacks them.
+package credits
+
+import (
+	"time"
+
+	"psychic-homily-backend/internal/services/mbdump"
+)
+
+// Reason says why a missing credit is held back and not proposed.
+type Reason string
+
+const (
+	// NoID: an artist of ours has the name, and no MusicBrainz id to show that it
+	// is the same act.
+	NoID Reason = "our_artist_has_no_id"
+	// SharedID: several of our artists have the id.
+	SharedID Reason = "id_on_several_artists"
+	// Excluded: an exclusion file names the artist.
+	Excluded Reason = "artist_excluded"
+	// SameName: the album already credits another entry of ours with that name.
+	SameName Reason = "credited_under_the_same_name"
+	// AlbumUnsafe: an artist credited on the album now is SharedID or Excluded, so
+	// the album itself may be the wrong act's.
+	AlbumUnsafe Reason = "album_credits_an_unsafe_artist"
+	// AlbumMismatch: MusicBrainz credits none of the artists we credit on the
+	// album, so the album may be the wrong act's.
+	AlbumMismatch Reason = "album_credits_differ"
+	// Compilation: MusicBrainz or we call the album a compilation.
+	Compilation Reason = "compilation"
+	// UnclearWord: a joining word of the credit says nothing certain of the roles.
+	UnclearWord Reason = "unclear_joining_word"
+	// UnconfirmedWord: a joining word looks like one that joins equals, but is not
+	// part of the decided rule.
+	UnconfirmedWord Reason = "unconfirmed_joining_word"
+)
+
+// Reasons are in the order in which the first one of a credit is chosen.
+var Reasons = []Reason{NoID, SharedID, Excluded, SameName, AlbumUnsafe, AlbumMismatch, Compilation, UnclearWord, UnconfirmedWord}
+
+type Report struct {
+	DryRun      bool      `json:"dry_run"`
+	GeneratedAt time.Time `json:"generated_at"`
+	// Database is what mbtool.Target gave for the database that was read.
+	Database string `json:"database"`
+	Download struct {
+		Directory  string             `json:"directory"`
+		ExportedAt time.Time          `json:"exported_at"`
+		Rows       []mbdump.TableRows `json:"rows"`
+	} `json:"download"`
+	// ExclusionFiles are the paths given with --exclude. ExcludedGone are the
+	// excluded artists that this database does not have, such as one joined into
+	// its duplicate: they hold back nothing, and the entry may belong on another.
+	ExclusionFiles []string `json:"exclusion_files"`
+	ExcludedGone   []uint   `json:"excluded_artists_not_in_database"`
+	Upcoming       string   `json:"upcoming_rule"`
+	Rules          []string `json:"rules"`
+	Counts         Counts   `json:"counts"`
+	Sample         Sample   `json:"sample"`
+	// Proposed and Held are in one order: the artists with an upcoming show, the
+	// soonest first, then the others by id; the albums of one artist by id.
+	Proposed []Credit `json:"proposed"`
+	Held     []Credit `json:"held"`
+	// JointEntries are artists of ours that are the whole credit of an album
+	// which MusicBrainz gives to several artists.
+	JointEntries []JointEntry `json:"joint_entries"`
+	// NotInDownload are the albums whose release group id the download lacks.
+	NotInDownload []Album `json:"not_in_download"`
+}
+
+type Album struct {
+	ReleaseID uint   `json:"release_id"`
+	Title     string `json:"title"`
+	Slug      string `json:"slug"`
+	Type      string `json:"type"`
+	// ReleaseGroupID is the stored id, which can be an old one.
+	ReleaseGroupID string `json:"release_group_id"`
+}
+
+type Artist struct {
+	ArtistID uint       `json:"artist_id"`
+	Name     string     `json:"name"`
+	Slug     string     `json:"slug"`
+	NextShow *time.Time `json:"next_show"`
+}
+
+// Credit is one artist of ours that an album of ours lacks.
+type Credit struct {
+	Album  Album  `json:"album"`
+	Artist Artist `json:"artist"`
+	// Role is what would be stored: "main" or "featured". It is empty where the
+	// joining words give none.
+	Role string `json:"role,omitempty"`
+	// Word is the joining word that decided the role, or that is unclear.
+	Word string `json:"joining_word"`
+	// Position is the artist's place in MusicBrainz's credit, from 0.
+	Position    int         `json:"position"`
+	MusicBrainz MusicBrainz `json:"musicbrainz"`
+	// CreditedNow are the artists the album has.
+	CreditedNow []CreditedNow `json:"credited_now"`
+	// Reasons are why it is held back, in the order of Reasons, and Why says more
+	// in words. Both are empty for a proposal.
+	Reasons []Reason `json:"reasons,omitempty"`
+	Why     []string `json:"why,omitempty"`
+}
+
+// MusicBrainz is what the download has for a Credit.
+type MusicBrainz struct {
+	// ReleaseGroupID and ArtistID are current ids.
+	ReleaseGroupID string   `json:"release_group_id"`
+	Title          string   `json:"title"`
+	TitleDiffers   bool     `json:"title_differs"`
+	SecondaryTypes []string `json:"secondary_types"`
+	// Credit is the whole credit as it is printed.
+	Credit         string `json:"credit"`
+	ArtistID       string `json:"artist_id"`
+	Name           string `json:"name"`
+	CreditedAs     string `json:"credited_as"`
+	NameDiffers    bool   `json:"name_differs"`
+	Disambiguation string `json:"disambiguation"`
+}
+
+type CreditedNow struct {
+	ArtistID uint     `json:"artist_id"`
+	Name     string   `json:"name"`
+	Roles    []string `json:"roles"`
+	// InCredit is set when MusicBrainz credits the artist's id on the album.
+	InCredit bool `json:"in_musicbrainz_credit"`
+}
+
+type JointEntry struct {
+	ArtistID uint    `json:"artist_id"`
+	Name     string  `json:"name"`
+	Albums   []Album `json:"albums"`
+}
+
+type Counts struct {
+	// Albums counts our releases with a release group id, and the next ones
+	// parts of them.
+	Albums              int `json:"albums"`
+	AlbumsNotInDownload int `json:"albums_not_in_download"`
+	AlbumsWithOldID     int `json:"albums_with_an_old_release_group_id"`
+	AlbumsByVarious     int `json:"albums_with_a_special_purpose_artist"`
+	AlbumsBySeveral     int `json:"albums_with_several_artists"`
+	// AlbumsOfJointEntry counts those that one of JointEntries holds.
+	AlbumsOfJointEntry int `json:"albums_of_a_joint_entry"`
+	ArtistIDsUnknown   int `json:"our_artist_ids_not_in_download"`
+	// AlreadyCredited counts credits of MusicBrainz that the album has.
+	AlreadyCredited int `json:"already_credited"`
+	// NotOurs counts credits of MusicBrainz for artists we do not have.
+	NotOurs int `json:"not_our_artists"`
+	// RolesDiffer counts credits the album has in another role than the joining
+	// word gives, as "ours, theirs". They are left as they are.
+	RolesDiffer map[string]int `json:"roles_differ"`
+
+	Proposed         Group `json:"proposed"`
+	ProposedUpcoming Group `json:"proposed_with_upcoming_show"`
+	// Held counts held credits by their first reason, so they add up. HeldAny
+	// counts them by each reason they have.
+	Held         map[Reason]int `json:"held"`
+	HeldAny      map[Reason]int `json:"held_by_any_reason"`
+	HeldUpcoming map[Reason]int `json:"held_with_upcoming_show"`
+	// HeldWords counts the credits held by UnclearWord or UnconfirmedWord first,
+	// by the word.
+	HeldWords map[Reason]map[string]int `json:"held_joining_words"`
+}
+
+// Group counts proposed credits.
+type Group struct {
+	Credits int            `json:"credits"`
+	Artists int            `json:"artists"`
+	Albums  int            `json:"albums"`
+	ByRole  map[string]int `json:"by_role"`
+	// ByWord has the joining word that decided, "" for an album by one artist.
+	ByWord       map[string]int `json:"by_joining_word"`
+	NameDiffers  int            `json:"name_differs"`
+	TitleDiffers int            `json:"title_differs"`
+}
+
+// Sample is drawn from the proposals, half from each role.
+type Sample struct {
+	Seed    uint64          `json:"seed"`
+	Credits []SampledCredit `json:"credits"`
+}
+
+// SampledCredit has a Verdict for a person to fill in.
+type SampledCredit struct {
+	Credit
+	Verdict string `json:"verdict"`
+}
