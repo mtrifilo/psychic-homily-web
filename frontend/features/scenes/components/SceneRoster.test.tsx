@@ -88,7 +88,7 @@ function givenRoster(
 ) {
   mockUseSceneArtists.mockReturnValue({
     data: { artists, total, representative_embed: embed },
-    isLoading: false,
+    isLoadingError: false,
   })
 }
 
@@ -106,9 +106,9 @@ type RosterPage = {
 function givenRosterByLimit(byLimit: Record<number, RosterPage | 'error'>) {
   mockUseSceneArtists.mockImplementation((options: { limit: number }) => {
     const page = byLimit[options.limit]
-    if (!page) return { data: undefined, isLoading: true, isError: false }
+    if (!page) return { data: undefined, isPlaceholderData: false }
     if (page === 'error') {
-      return { data: undefined, isLoading: false, isError: true }
+      return { data: undefined, isLoadingError: true }
     }
     return {
       data: {
@@ -116,8 +116,7 @@ function givenRosterByLimit(byLimit: Record<number, RosterPage | 'error'>) {
         total: page.total,
         representative_embed: page.embed,
       },
-      isLoading: false,
-      isError: false,
+      isLoadingError: false,
     }
   })
 }
@@ -434,19 +433,6 @@ describe('SceneRoster', () => {
 
       expect(screen.getByTestId('embed-Gatecreeper')).toBeInTheDocument()
     })
-
-    // `limit` already holds the value the control would set, so a second press
-    // would change no state and fetch nothing.
-    it('withdraws the control rather than offering an inert one', async () => {
-      const user = userEvent.setup()
-      givenFailedExpansion()
-      const { container } = renderWithProviders(<SceneRoster scene={buildScene()} />)
-
-      await user.click(screen.getByRole('button', { name: 'Show 100 of 340 →' }))
-
-      expect(screen.queryByRole('button', { name: /Show/ })).toBeNull()
-      expect(container.textContent).not.toContain('…')
-    })
   })
 
   // The per-band line renders on the EXPANDED roster only; the preview stays an
@@ -665,8 +651,7 @@ describe('SceneRoster', () => {
           total: SMALL.length,
           representative_embed: null,
         },
-        isLoading: false,
-        isError: false,
+        isLoadingError: false,
       }))
     }
 
@@ -728,7 +713,7 @@ describe('SceneRoster', () => {
     })
 
     it('renders nothing while the first page is in flight', () => {
-      mockUseSceneArtists.mockReturnValue({ data: undefined, isLoading: true })
+      mockUseSceneArtists.mockReturnValue({ data: undefined, isLoadingError: false })
       const { container } = renderWithProviders(<SceneRoster scene={buildScene()} />)
       expect(container).toBeEmptyDOMElement()
     })

@@ -4,7 +4,9 @@ import { Fragment, useState } from 'react'
 import Link from 'next/link'
 import { Loader2 } from 'lucide-react'
 import { BracketLink, DenseTable, SectionHeader, formatCount } from '@/components/shared'
+import { LoadFailedStatus } from '@/components/shared/LoadFailedStatus'
 import { BRACKET_TAP_TARGET_CLASS } from '@/components/shared/showAllLink'
+import { useFocusNewRows } from '@/components/shared/useFocusNewRows'
 import { cn } from '@/lib/utils'
 import { useStationEpisodes } from '../hooks/useStationEpisodes'
 import { AirDateCellContent, airDateCellText } from './AirDateCell'
@@ -35,38 +37,91 @@ interface StationPlaylistsFeedProps {
  *
  * Pagination is in-place: start at 10 rows, "More playlists" grows the query
  * limit by 20 (keepPreviousData keeps the table stable while the larger page
- * loads) up to the API's limit cap of 100.
+ * loads) up to the API's limit cap of 100. If a larger page fails, the rows on
+ * screen stay and the same control asks for that page again.
+ *
+ * Key it by station: its page size and last loaded rows belong to one station.
  *
  * Below `sm` each row stacks, as in the show page's playlist archive.
  */
 export function StationPlaylistsFeed({ station }: StationPlaylistsFeedProps) {
   const [limit, setLimit] = useState(INITIAL_LIMIT)
-  const { data, isLoading, isFetching } = useStationEpisodes({
+  const [loadedLimit, setLoadedLimit] = useState(INITIAL_LIMIT)
+  const {
+    data: requested,
+    isPlaceholderData: isLoadingMore,
+    isLoadingError,
+    errorUpdateCount,
+    refetch,
+  } = useStationEpisodes({ stationSlug: station.slug, limit })
+  // The rows that were on screen before the last press, read from the cache
+  // only. A failed larger page has no data of its own to show.
+  const { data: loaded } = useStationEpisodes({
     stationSlug: station.slug,
-    limit,
+    limit: loadedLimit,
+    enabled: false,
   })
+  const data = requested ?? loaded
 
   const episodes = data?.episodes ?? []
   const total = data?.total ?? 0
+  const { listRef, controlsRef, markRequest } =
+    useFocusNewRows<HTMLTableSectionElement>(episodes.length)
 
-  const canLoadMore = episodes.length < total && limit < MAX_LIMIT
+  const canLoadMore =
+    episodes.length < total && (limit < MAX_LIMIT || isLoadingMore || isLoadingError)
   const stopsShort = episodes.length >= MAX_LIMIT && total > episodes.length
+
+  const retry = () => {
+    markRequest()
+    void refetch()
+  }
+  const loadMore = () => {
+    if (isLoadingMore) return
+    if (isLoadingError) {
+      retry()
+      return
+    }
+    markRequest()
+    setLoadedLimit(limit)
+    setLimit(Math.min(limit + LOAD_MORE_STEP, MAX_LIMIT))
+  }
 
   return (
     <section aria-label="Latest playlists">
       <SectionHeader title="Latest playlists" as="h2" size="md" />
 
-      {isLoading && (
-        <div className="flex justify-center py-6">
-          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+      {!data && (
+        <div
+          className={
+            isLoadingError ? 'flex items-baseline gap-2 sm:py-4' : 'flex justify-center py-6'
+          }
+        >
+          <LoadFailedStatus failed={isLoadingError} message="Couldn't load." />
+          {!isLoadingError && (
+            <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+          )}
+          {/* Once the first load has failed the control stays mounted through
+              the next try, unseen beside the spinner, so that a keyboard
+              user's focus is still on it if that fails too. */}
+          {errorUpdateCount > 0 && (
+            <BracketLink
+              label={isLoadingError ? 'Try again' : 'Loading…'}
+              onClick={() => {
+                if (isLoadingError) retry()
+              }}
+              aria-disabled={!isLoadingError || undefined}
+              className={isLoadingError ? BRACKET_TAP_TARGET_CLASS : 'sr-only'}
+            />
+          )}
         </div>
       )}
 
-      {!isLoading && episodes.length === 0 && (
+      {data && episodes.length === 0 && (
         <p className="py-4 text-sm text-muted-foreground">No playlists logged yet.</p>
       )}
 
-      {!isLoading && episodes.length > 0 && (
+      {episodes.length > 0 && (
         <>
           <DenseTable variant="bare" {...LAYOUT.table}>
             <thead {...LAYOUT.head}>
@@ -77,20 +132,21 @@ export function StationPlaylistsFeed({ station }: StationPlaylistsFeedProps) {
                 <th {...LAYOUT.columnHeader} className="text-right w-16">Tracks</th>
               </tr>
             </thead>
-            <tbody {...LAYOUT.body}>
+            <tbody ref={listRef} {...LAYOUT.body}>
               {episodes.map(row => (
                 <PlaylistRow key={row.id} row={row} />
               ))}
             </tbody>
           </DenseTable>
 
-          <div className="mt-2 flex items-baseline gap-2 max-sm:mt-0">
+          <div ref={controlsRef} className="mt-2 flex items-baseline gap-2 max-sm:mt-0">
             {canLoadMore && (
               <BracketLink
-                label={isFetching ? 'Loading…' : 'More playlists'}
-                onClick={() => setLimit(l => Math.min(l + LOAD_MORE_STEP, MAX_LIMIT))}
-                disabled={isFetching}
-                className={BRACKET_TAP_TARGET_CLASS}
+                label={isLoadingMore ? 'Loading…' : 'More playlists'}
+                onClick={loadMore}
+                // Not `disabled`, which would drop a keyboard user's focus.
+                aria-disabled={isLoadingMore || undefined}
+                className={cn(isLoadingMore && 'opacity-50', BRACKET_TAP_TARGET_CLASS)}
               />
             )}
             <span
@@ -106,6 +162,7 @@ export function StationPlaylistsFeed({ station }: StationPlaylistsFeedProps) {
                 : `Showing ${formatCount(episodes.length)} of ${formatCount(total)} playlists`}
             </span>
           </div>
+          <LoadFailedStatus failed={isLoadingError} className="mt-1 empty:mt-0" />
         </>
       )}
     </section>

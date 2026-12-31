@@ -1,0 +1,139 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { queryKeys } from '@/lib/queryClient'
+import { createTestQueryClient, renderWithProviders } from '@/test/utils'
+import type { SceneArtistsResponse, SceneDetail } from '../types'
+
+vi.mock('next/link', () => import('@/test/mocks/nextLink'))
+vi.mock('@/components/shared/MusicEmbed', () => ({
+  MusicEmbed: () => <div data-testid="player" />,
+}))
+
+const mockApiRequest = vi.fn()
+vi.mock('@/lib/api', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  apiRequest: (...args: unknown[]) => mockApiRequest(...args),
+}))
+
+import { SceneRoster } from './SceneRoster'
+
+const SCENE = { city: 'Phoenix', state: 'AZ', slug: 'phoenix-az' } as SceneDetail
+const FAILED = "Couldn't load. Try again."
+
+function roster(rows: number, total: number): SceneArtistsResponse {
+  return {
+    artists: Array.from({ length: rows }, (_, i) => ({
+      id: i + 1,
+      slug: `band-${i + 1}`,
+      name: `Band ${i + 1}`,
+      city: 'Phoenix',
+      state: 'AZ',
+      show_count: 1,
+      is_active: true,
+    })),
+    total,
+    representative_embed: {
+      embed_url: 'https://band.bandcamp.com/album/one',
+      artist_name: 'Band 1',
+      artist_slug: 'band-1',
+    },
+  } as SceneArtistsResponse
+}
+
+/** Leaves the next read waiting; the returned functions settle it. */
+function holdNextRead() {
+  let resolve!: (value: SceneArtistsResponse) => void
+  let reject!: (reason: Error) => void
+  mockApiRequest.mockImplementationOnce(
+    () =>
+      new Promise<SceneArtistsResponse>((res, rej) => {
+        resolve = res
+        reject = rej
+      })
+  )
+  return {
+    succeed: (value: SceneArtistsResponse) => resolve(value),
+    fail: () => reject(new Error('down')),
+  }
+}
+
+const showAll = () => screen.getByRole('button', { name: 'Show all 43 →' })
+
+describe('SceneRoster when "Show all" fails', () => {
+  beforeEach(() => {
+    mockApiRequest.mockReset()
+    mockApiRequest.mockResolvedValueOnce(roster(10, 43))
+  })
+
+  it('brings the control back with the message, and a second press loads the list', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<SceneRoster scene={SCENE} />)
+    await screen.findByText('Band 1', { selector: 'p.mt-2 a' })
+    const player = screen.getByTestId('player')
+
+    const first = holdNextRead()
+    await user.click(showAll())
+    const control = showAll()
+    const status = screen.getByRole('status')
+    expect(status).toBeEmptyDOMElement()
+    expect(control).toHaveFocus()
+    expect(control).toHaveAttribute('aria-disabled', 'true')
+    await user.click(control)
+    expect(mockApiRequest).toHaveBeenCalledTimes(2)
+
+    first.fail()
+    await waitFor(() => expect(status).toHaveTextContent(FAILED))
+    expect(screen.getAllByRole('listitem')).toHaveLength(10)
+    expect(screen.getByText('Showing 10 of 43 bands based in Phoenix')).toBeInTheDocument()
+    expect(showAll()).toBe(control)
+    expect(control).toHaveFocus()
+
+    const retry = holdNextRead()
+    await user.click(control)
+    await waitFor(() => expect(status).toBeEmptyDOMElement())
+    expect(screen.getAllByRole('listitem')).toHaveLength(10)
+    expect(control).toHaveFocus()
+    expect(mockApiRequest.mock.lastCall?.[0]).toContain('limit=43')
+
+    retry.succeed(roster(43, 43))
+    await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(43))
+    expect(screen.queryByText(FAILED)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Showing/)).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Band 11' })).toHaveFocus()
+    expect(screen.getByTestId('player')).toBe(player)
+  })
+
+  it('leaves the names line and its control alone when a background refresh fails', async () => {
+    const queryClient = createTestQueryClient()
+    renderWithProviders(<SceneRoster scene={SCENE} />, { queryClient })
+    await screen.findByRole('button', { name: 'Show all 43 →' })
+
+    mockApiRequest.mockRejectedValueOnce(new Error('down'))
+    const queryKey = queryKeys.scenes.artists('phoenix-az', undefined, 10, false)
+    await queryClient.refetchQueries({ queryKey })
+    expect(queryClient.getQueryState(queryKey)?.status).toBe('error')
+
+    await waitFor(() => expect(showAll()).toBeInTheDocument())
+    expect(screen.queryByText(FAILED)).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Showing/)).not.toBeInTheDocument()
+  })
+
+  it('keeps the whole roster when its background refresh fails', async () => {
+    const user = userEvent.setup()
+    const queryClient = createTestQueryClient()
+    renderWithProviders(<SceneRoster scene={SCENE} />, { queryClient })
+    mockApiRequest.mockResolvedValueOnce(roster(43, 43))
+    await user.click(await screen.findByRole('button', { name: 'Show all 43 →' }))
+    await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(43))
+
+    mockApiRequest.mockRejectedValueOnce(new Error('down'))
+    const queryKey = queryKeys.scenes.artists('phoenix-az', undefined, 43, true)
+    await queryClient.refetchQueries({ queryKey })
+    expect(queryClient.getQueryState(queryKey)?.status).toBe('error')
+
+    expect(screen.getAllByRole('listitem')).toHaveLength(43)
+    expect(screen.queryByText(FAILED)).not.toBeInTheDocument()
+  })
+})

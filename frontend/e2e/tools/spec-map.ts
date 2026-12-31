@@ -82,7 +82,7 @@ export const SPEC_MAP: Record<string, readonly string[]> = {
     'frontend/features/artists/components/RelatedArtists.tsx',
     'frontend/features/radio/{components/AsHeardOn,hooks/useAsHeardOn}*',
     'frontend/features/artists/components/ArtistDetail.tsx',
-    'frontend/components/shared/{LoadFailedStatus,ShowAllInPlace,ShowNextPage,focusListRow,showAllLink}*',
+    'frontend/components/shared/{LoadFailedStatus,ShowAllInPlace,ShowNextPage,focusListRow,showAllLink,useFocusNewRows}*',
     'frontend/lib/pagedList.ts',
   ],
   'pages/atlas-credit.spec.ts': ATLAS,
