@@ -62,18 +62,18 @@ var labelTouringArtistsSQL = `
 	SELECT totals.*, picks.in_near, picks.artist_id, picks.name, picks.slug, picks.show_count,
 	       picks.show_id, picks.show_slug, picks.local_date,
 	       pv.venue_name, pv.venue_slug, pv.venue_city, pv.venue_state,
-	       mates.names AS mate_names, COALESCE(mates.mate_count, 0) AS mate_count
+	       billed.names AS billed_names, COALESCE(billed.billed_count, 0) AS billed_count
 	FROM totals
 	LEFT JOIN picks ON true
 	LEFT JOIN LATERAL ` + shared.PrimaryVenueLateralSQL(labelRosterVenueCols, "picks.show_id") + ` pv ON true
 	LEFT JOIN LATERAL (
-		SELECT COUNT(*) AS mate_count,
+		SELECT COUNT(*) AS billed_count,
 		       to_json((array_agg(artists.name ORDER BY sa.position, artists.id))[1:2])::text AS names
 		FROM bills
 		JOIN show_artists sa ON sa.show_id = bills.show_id AND sa.artist_id = bills.artist_id
 		JOIN artists ON artists.id = bills.artist_id
 		WHERE bills.show_id = picks.show_id AND bills.artist_id <> picks.artist_id
-	) mates ON true
+	) billed ON true
 	ORDER BY picks.in_near DESC, picks.event_date ASC, picks.show_id ASC, picks.name ASC, picks.artist_id ASC`
 
 type labelTouringArtistRow struct {
@@ -94,15 +94,15 @@ type labelTouringArtistRow struct {
 	VenueSlug    *string `gorm:"column:venue_slug"`
 	VenueCity    *string `gorm:"column:venue_city"`
 	VenueState   *string `gorm:"column:venue_state"`
-	MateNames    *string `gorm:"column:mate_names"`
-	MateCount    int     `gorm:"column:mate_count"`
+	BilledNames  *string `gorm:"column:billed_names"`
+	BilledCount  int     `gorm:"column:billed_count"`
 }
 
 func (r labelTouringArtistRow) artist() (contracts.LabelTouringArtist, error) {
-	mates := []string{}
-	if r.MateNames != nil {
-		if err := json.Unmarshal([]byte(*r.MateNames), &mates); err != nil {
-			return contracts.LabelTouringArtist{}, fmt.Errorf("failed to read label mate names: %w", err)
+	billedWith := []string{}
+	if r.BilledNames != nil {
+		if err := json.Unmarshal([]byte(*r.BilledNames), &billedWith); err != nil {
+			return contracts.LabelTouringArtist{}, fmt.Errorf("failed to read billed-with names: %w", err)
 		}
 	}
 	return contracts.LabelTouringArtist{
@@ -118,9 +118,9 @@ func (r labelTouringArtistRow) artist() (contracts.LabelTouringArtist, error) {
 			VenueCity:  shared.DerefOrEmpty(r.VenueCity),
 			VenueState: shared.DerefOrEmpty(r.VenueState),
 		},
-		OtherShowCount: r.ShowCount - 1,
-		LabelMateNames: mates,
-		LabelMateCount: r.MateCount,
+		OtherShowCount:  r.ShowCount - 1,
+		BilledWithNames: billedWith,
+		BilledWithCount: r.BilledCount,
 	}, nil
 }
 

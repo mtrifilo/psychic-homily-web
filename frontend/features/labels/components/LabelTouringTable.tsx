@@ -13,7 +13,7 @@ import { pluralize } from '@/lib/pagedList'
 import { cn } from '@/lib/utils'
 import { formatShowDate } from '@/lib/utils/formatters'
 import { useLabelArtistShows } from '../hooks/useLabelPage'
-import { LABEL_UPCOMING_PHONE_ROWS, formatVenueDay, labelMatesLine } from '../labelPage'
+import { LABEL_UPCOMING_PHONE_ROWS, formatVenueDay, billedWithLine } from '../labelPage'
 import type { LabelShow, LabelTouringArtist } from '../types'
 import { placeOfShow } from './LabelShowTable'
 
@@ -29,7 +29,15 @@ const LAYOUT = stackedLayout(
 )
 
 /** One of an artist's other dates, under their row and in its columns. */
-function OtherShowRow({ show, isLast }: { show: LabelShow; isLast: boolean }) {
+function OtherShowRow({
+  show,
+  isLast,
+  hiddenOnPhone,
+}: {
+  show: LabelShow
+  isLast: boolean
+  hiddenOnPhone: boolean
+}) {
   const venue = show.venues?.[0]
   const place = placeOfShow(show)
   return (
@@ -37,7 +45,8 @@ function OtherShowRow({ show, isLast }: { show: LabelShow; isLast: boolean }) {
       role="row"
       className={cn(
         'max-sm:grid max-sm:grid-cols-[5.25rem_minmax(0,1fr)] max-sm:items-baseline max-sm:gap-x-2 max-sm:pl-4 max-sm:[&>td]:px-0 max-sm:[&>td]:py-1',
-        !isLast && 'border-b-0!'
+        !isLast && 'border-b-0!',
+        hiddenOnPhone && 'max-sm:hidden'
       )}
     >
       <td role="cell" className="max-sm:sr-only" />
@@ -90,7 +99,7 @@ function ArtistRow({
   const location = formatLocation({ city: show.venue_city, state: show.venue_state })
   const city = location === LOCATION_UNKNOWN ? null : location
   const venueName = show.venue_name || 'Venue TBA'
-  const mates = labelMatesLine(artist.label_mate_names, artist.label_mate_count)
+  const billedWith = billedWithLine(artist.billed_with_names, artist.billed_with_count)
   const count = pluralize(artist.other_show_count, 'more show', 'more shows')
   // Pending, not loading: offline, the read waits for the connection.
   const isOpening = open && others.isPending
@@ -112,9 +121,9 @@ function ArtistRow({
           ) : (
             artist.name
           )}
-          {mates && (
+          {billedWith && (
             <span className={cn('block text-[13px] font-normal text-muted-foreground', STACKED_OFF_LINE)}>
-              {mates}
+              {billedWith}
             </span>
           )}
         </td>
@@ -129,7 +138,7 @@ function ArtistRow({
               Artist, Venue and City cells. */}
           <span aria-hidden="true" className="font-sans text-muted-foreground sm:hidden">
             {` · ${placeOnPhone === 'city' && city ? city : venueName}`}
-            {mates && ` · ${mates}`}
+            {billedWith && ` · ${billedWith}`}
           </span>
         </td>
         <td {...LAYOUT.cell} className={STACKED_OFF_LINE}>
@@ -186,7 +195,12 @@ function ArtistRow({
         </td>
       </tr>
       {rows.map((other, index) => (
-        <OtherShowRow key={other.id} show={other} isLast={index === rows.length - 1} />
+        <OtherShowRow
+          key={other.id}
+          show={other}
+          isLast={index === rows.length - 1}
+          hiddenOnPhone={hiddenOnPhone}
+        />
       ))}
     </>
   )
@@ -215,6 +229,55 @@ export function LabelTouringTable({
   everywhereDetail: string
 }) {
   const everywherePhoneRows = Math.max(LABEL_UPCOMING_PHONE_ROWS - near.length, 0)
+  // One keyed list over both groups, so a row that moves between them when the
+  // visitor's city arrives stays open and keeps its focus.
+  const rows: React.ReactElement[] = []
+  if (near.length > 0) {
+    rows.push(
+      <DenseTableGroupHeader
+        key="near"
+        stacked
+        title={nearTitle}
+        colSpan={COLUMN_COUNT}
+        detail={pluralize(nearShows, 'show', 'shows')}
+      />
+    )
+  }
+  for (const artist of near) {
+    rows.push(
+      <ArtistRow
+        key={artist.id}
+        labelIdOrSlug={labelIdOrSlug}
+        artist={artist}
+        placeOnPhone="venue"
+        hiddenOnPhone={false}
+      />
+    )
+  }
+  if (everywhere.length > 0) {
+    rows.push(
+      <DenseTableGroupHeader
+        key="everywhere"
+        stacked
+        title="Everywhere"
+        colSpan={COLUMN_COUNT}
+        detail={everywhereDetail}
+        className={cn(everywherePhoneRows === 0 && 'max-sm:hidden')}
+      />
+    )
+  }
+  everywhere.forEach((artist, index) => {
+    rows.push(
+      <ArtistRow
+        key={artist.id}
+        labelIdOrSlug={labelIdOrSlug}
+        artist={artist}
+        placeOnPhone="city"
+        hiddenOnPhone={index >= everywherePhoneRows}
+      />
+    )
+  })
+
   return (
     <DenseTable aria-label="Upcoming shows by artist" {...LAYOUT.table}>
       <thead {...LAYOUT.head}>
@@ -228,43 +291,7 @@ export function LabelTouringTable({
           </th>
         </tr>
       </thead>
-      <tbody {...LAYOUT.body}>
-        {near.length > 0 && (
-          <DenseTableGroupHeader
-            stacked
-            title={nearTitle}
-            colSpan={COLUMN_COUNT}
-            detail={pluralize(nearShows, 'show', 'shows')}
-          />
-        )}
-        {near.map(artist => (
-          <ArtistRow
-            key={artist.id}
-            labelIdOrSlug={labelIdOrSlug}
-            artist={artist}
-            placeOnPhone="venue"
-            hiddenOnPhone={false}
-          />
-        ))}
-        {everywhere.length > 0 && (
-          <DenseTableGroupHeader
-            stacked
-            title="Everywhere"
-            colSpan={COLUMN_COUNT}
-            detail={everywhereDetail}
-            className={cn(everywherePhoneRows === 0 && 'max-sm:hidden')}
-          />
-        )}
-        {everywhere.map((artist, index) => (
-          <ArtistRow
-            key={artist.id}
-            labelIdOrSlug={labelIdOrSlug}
-            artist={artist}
-            placeOnPhone="city"
-            hiddenOnPhone={index >= everywherePhoneRows}
-          />
-        ))}
-      </tbody>
+      <tbody {...LAYOUT.body}>{rows}</tbody>
     </DenseTable>
   )
 }

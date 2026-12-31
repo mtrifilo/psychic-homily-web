@@ -196,8 +196,8 @@ type LabelArtistNextShow struct {
 }
 
 // LabelPlayerArtist is the one roster artist whose stored Bandcamp page the
-// label page plays: the first roster artist in the paged roster order (soonest
-// upcoming show first, then the rest by name) holding a URL the embed resolver
+// label page plays: the first roster artist in LabelRosterSortSoonest's order
+// (soonest upcoming show first, then the rest by name) holding a URL the embed resolver
 // will attempt.
 type LabelPlayerArtist struct {
 	ID   uint   `json:"id"`

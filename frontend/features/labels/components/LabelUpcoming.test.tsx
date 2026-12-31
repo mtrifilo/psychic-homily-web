@@ -104,8 +104,8 @@ function artist(id: number, { show: showOverrides, ...overrides }: ArtistOverrid
       ...showOverrides,
     },
     other_show_count: 0,
-    label_mate_names: [],
-    label_mate_count: 0,
+    billed_with_names: [],
+    billed_with_count: 0,
     ...overrides,
   }
 }
@@ -251,7 +251,7 @@ describe('LabelUpcoming', () => {
   ])('names the label mates on the same show: %j of %i', async (names, count, line) => {
     settled([])
     serve(
-      touring([], [artist(1, { label_mate_names: names, label_mate_count: count })], {
+      touring([], [artist(1, { billed_with_names: names, billed_with_count: count })], {
         artists: 1, shows: 1, cities: 1,
       })
     )
@@ -361,6 +361,8 @@ describe('LabelUpcoming', () => {
     await waitFor(() => expect(dateRows()).toHaveLength(17))
     expect(artistRows()).toHaveLength(0)
     const shows = dateRows().map(row => hrefs(row)[0])
+    // With the year, which the rows by artist leave out.
+    expect(within(dateRows()[0]).getAllByRole('link')[0]).toHaveTextContent('2027')
     expect(shows.slice(0, 3)).toEqual(['/shows/show-1', '/shows/show-2', '/shows/show-3'])
     expect(new Set(shows).size).toBe(17)
     expect(Object.fromEntries(searchOf(mockApiRequest.mock.calls.at(-1)?.[0]))).toMatchObject({
@@ -385,6 +387,16 @@ describe('LabelUpcoming', () => {
     renderWithProviders(view)
     const button = await screen.findByRole('button', { name: `Show all ${totals.shows} shows by date →` })
     expect(button.closest('.sm\\:hidden') !== null).toBe(width === 'phone')
+  })
+
+  it('offers the list by date at every width when the Near group counts more artists than it lists', async () => {
+    settled([{ city: 'Phoenix', state: 'AZ' }])
+    serve(
+      touring(range(1, 5, phoenix), [phoenix(6)], { artists: 6, shows: 6, cities: 1, nearArtists: 6, nearShows: 6 })
+    )
+    renderWithProviders(view)
+    const button = await screen.findByRole('button', { name: 'Show all 6 shows by date →' })
+    expect(button.closest('.sm\\:hidden')).toBeNull()
   })
 
   it('keeps the no-city list on screen when the read for the visitor city fails', async () => {
@@ -462,6 +474,42 @@ describe('LabelUpcoming', () => {
     await waitFor(() => expect(dateRows()).toHaveLength(130))
     expect(screen.queryByRole('button', { name: /Show next/ })).toBeNull()
     expect(offsets).toEqual(['100', '100'])
+  })
+
+  it("keeps an artist's other shows open when the visitor's city moves the row to Near", async () => {
+    mockSelection.mockReturnValue({ isSettled: false, effectiveCities: [] })
+    const others = body([], 0, [show(1), show(2)], 2, { shows: 2, cities: 1 })
+    const summary = (near: boolean) =>
+      near
+        ? touring([phoenix(1, { other_show_count: 1 })], [artist(3)], { artists: 2, shows: 3, cities: 2 })
+        : touring([], [artist(3), artist(1, { other_show_count: 1 })], { artists: 2, shows: 3, cities: 2 })
+    mockApiRequest.mockImplementation(async (url: string) =>
+      isTouring(url) ? summary(searchOf(url).has('cities')) : others
+    )
+    const { rerender } = renderWithProviders(view)
+    fireEvent.click(await screen.findByRole('button', { name: '1 more show by Artist 1' }))
+    const hide = await screen.findByRole('button', { name: 'Hide 1 show by Artist 1' })
+    hide.focus()
+
+    settled([{ city: 'Phoenix', state: 'AZ' }])
+    rerender(<LabelUpcoming labelIdOrSlug="matador" labelName="Matador Records" />)
+    expect(await screen.findByText('Near Phoenix')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Hide 1 show by Artist 1' })).toBe(hide)
+    expect(hide).toHaveFocus()
+    expect(artistRows()).toHaveLength(3)
+  })
+
+  it('hides the opened shows of a row that a phone does not show', async () => {
+    settled([])
+    serve(
+      touring([], [...range(1, 5), artist(6, { other_show_count: 1 })], { artists: 6, shows: 7, cities: 1 }),
+      () => body([], 0, [show(6), show(7)], 2, { shows: 2, cities: 1 })
+    )
+    renderWithProviders(view)
+    fireEvent.click(await screen.findByRole('button', { name: '1 more show by Artist 6' }))
+    await waitFor(() => expect(artistRows()).toHaveLength(7))
+    expect(artistRows()[5]).toHaveClass('max-sm:hidden')
+    expect(artistRows()[6]).toHaveClass('max-sm:hidden')
   })
 
   it('is left out when its read fails and no rows are held', async () => {

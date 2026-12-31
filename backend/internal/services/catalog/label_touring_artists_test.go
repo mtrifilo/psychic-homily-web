@@ -51,11 +51,11 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelTouringArtists_Groups
 	first := near.Near[0]
 	suite.Equal(shared.ID, first.Show.ID, "the near show, though a show elsewhere is sooner")
 	suite.Equal(2, first.OtherShowCount)
-	suite.Equal([]string{"Mate"}, first.LabelMateNames, "an act from outside the roster is not named")
-	suite.Equal(1, first.LabelMateCount)
-	suite.Equal([]string{"Busy"}, near.Near[1].LabelMateNames)
+	suite.Equal([]string{"Mate"}, first.BilledWithNames, "an act from outside the roster is not named")
+	suite.Equal(1, first.BilledWithCount)
+	suite.Equal([]string{"Busy"}, near.Near[1].BilledWithNames)
 	suite.Zero(near.Near[1].OtherShowCount)
-	suite.Equal([]string{}, near.Everywhere[0].LabelMateNames)
+	suite.Equal([]string{}, near.Everywhere[0].BilledWithNames)
 	suite.Equal("Touring Room", near.Everywhere[0].Show.VenueName)
 	suite.Equal(suite.rosterEvening(2).Format("2006-01-02"), near.Everywhere[0].Show.EventDate, "the venue's own day")
 
@@ -99,8 +99,8 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelTouringArtists_ManyLa
 	read, err := suite.labelService.GetLabelTouringArtists(label.ID, contracts.LabelTouringArtistsQuery{Limit: 10})
 	suite.Require().NoError(err)
 	suite.Equal([]string{"Head", "One", "Three", "Two"}, touringNames(read.Everywhere))
-	suite.Equal([]string{"One", "Two"}, read.Everywhere[0].LabelMateNames)
-	suite.Equal(3, read.Everywhere[0].LabelMateCount)
+	suite.Equal([]string{"One", "Two"}, read.Everywhere[0].BilledWithNames)
+	suite.Equal(3, read.Everywhere[0].BilledWithCount)
 	suite.EqualValues(1, read.TotalShows)
 }
 

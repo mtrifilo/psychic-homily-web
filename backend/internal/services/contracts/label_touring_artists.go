@@ -21,10 +21,10 @@ type LabelTouringArtist struct {
 	Show LabelArtistNextShow `json:"show" doc:"The show this row names: the artist's soonest upcoming show, or in the near group their soonest in the given cities"`
 	// OtherShowCount is the artist's upcoming shows, anywhere, without Show.
 	OtherShowCount int `json:"other_show_count" doc:"The artist's upcoming shows anywhere, the named one not counted"`
-	// LabelMateNames are up to two other roster artists on
-	// Show's bill, in bill order; LabelMateCount counts all of them.
-	LabelMateNames []string `json:"label_mate_names" nullable:"false" doc:"Up to two other roster artists billed on the named show, in bill order"`
-	LabelMateCount int      `json:"label_mate_count" doc:"How many other roster artists that show bills"`
+	// BilledWithNames are up to two other roster artists on
+	// Show's bill, in bill order; BilledWithCount counts all of them.
+	BilledWithNames []string `json:"billed_with_names" nullable:"false" doc:"Up to two other roster artists billed on the named show, in bill order"`
+	BilledWithCount int      `json:"billed_with_count" doc:"How many other roster artists that show bills"`
 }
 
 // LabelTouringArtistsResult is a label's artists with a show booked, one row

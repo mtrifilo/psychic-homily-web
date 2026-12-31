@@ -124,11 +124,12 @@ export function LabelUpcoming({ labelIdOrSlug, labelName }: LabelUpcomingProps) 
 
   const desktopArtists = near.length + everywhere.length
   const phoneArtists = Math.min(desktopArtists, LABEL_UPCOMING_PHONE_ROWS)
-  // With one show per artist and every artist on screen, the list by date would
-  // bring nothing new.
-  const hasOtherShows = [...near, ...everywhere].some(artist => artist.other_show_count > 0)
-  const moreOnDesktop = hasOtherShows || data.total_artists > desktopArtists
-  const moreOnPhone = hasOtherShows || data.total_artists > phoneArtists
+  // With one show per artist and every artist on screen in their own group, the
+  // list by date would bring nothing new.
+  const moreEverywhere =
+    data.near.total_artists > near.length || [...near, ...everywhere].some(artist => artist.other_show_count > 0)
+  const moreOnDesktop = moreEverywhere || data.total_artists > desktopArtists
+  const moreOnPhone = moreEverywhere || data.total_artists > phoneArtists
 
   const showing = byDate ? shows : null
   const everywhereDetail = `${pluralize(data.total_shows, 'show', 'shows')} in ${pluralize(data.total_cities, 'city', 'cities')}`

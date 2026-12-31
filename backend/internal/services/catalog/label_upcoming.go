@@ -72,8 +72,8 @@ const labelListArtistLimit = 3
 // labelListUpcomingSQL reads the upcoming show count and the named artists of a
 // set of labels in one statement, whatever the size of the set or its rosters.
 //
-// The artists are the head of the label page's own roster order
-// (labelRosterOrderBySoonest), which puts the playing ones first. A label with
+// The artists are the head of labelRosterOrderBySoonest, which puts the playing
+// ones first. A label with
 // upcoming shows names only the ones playing; one without names its first by
 // name. A label with an empty roster has no row.
 // Placeholders: labelUpcomingBills projected as label_id, artist_id, show_id and

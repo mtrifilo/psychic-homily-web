@@ -11,20 +11,41 @@ describe('withoutPassedUpcoming', () => {
     other_show_count,
   })
 
-  it('drops artists whose show has passed, and counts a shared passed show once', () => {
-    const page = {
-      near: { artists: [artist(1, 70, '2026-12-10', 3), artist(2, 71, '2027-01-02')], total_artists: 2, total_shows: 5 },
-      // Artist 3 is on the same passed show as artist 1 and has nothing else.
-      everywhere: [artist(3, 70, '2026-12-10'), artist(4, 72, '2026-12-22')],
-      total_artists: 20,
-      total_shows: 24,
+  const body = (everywhere: ReturnType<typeof artist>[], totals: { artists: number; shows: number }) =>
+    ({
+      near: { artists: [], total_artists: 0, total_shows: 0 },
+      everywhere,
+      total_artists: totals.artists,
+      total_shows: totals.shows,
       total_cities: 9,
-    } as unknown as LabelTouring
-    const current = withoutPassedUpcoming(page, NOW)
-    expect(current.near.artists.map(row => row.id)).toEqual([2])
-    // Its local day may not be over.
-    expect(current.everywhere.map(row => row.id)).toEqual([4])
+    }) as unknown as LabelTouring
+
+  it('drops artists whose show has passed, and counts a shared passed show once', () => {
+    const current = withoutPassedUpcoming(
+      body(
+        [
+          artist(1, 70, '2026-12-10', 3),
+          // On the same passed show, with nothing else.
+          artist(2, 70, '2026-12-10'),
+          // Its local day may not be over.
+          artist(3, 72, '2026-12-22'),
+        ],
+        { artists: 20, shows: 24 }
+      ),
+      NOW
+    )
+    expect(current?.everywhere.map(row => row.id)).toEqual([3])
     expect(current).toMatchObject({ total_shows: 23, total_artists: 19, total_cities: 9 })
+  })
+
+  it('is null when shows remain but no row does', () => {
+    expect(withoutPassedUpcoming(body([artist(1, 70, '2026-12-10', 2)], { artists: 1, shows: 3 }), NOW)).toBeNull()
+  })
+
+  it('is an empty body when nothing remains, or nothing was booked', () => {
+    const passed = withoutPassedUpcoming(body([artist(1, 70, '2026-12-10')], { artists: 1, shows: 1 }), NOW)
+    expect(passed).toMatchObject({ everywhere: [], total_shows: 0, total_artists: 0 })
+    expect(withoutPassedUpcoming(body([], { artists: 0, shows: 0 }), NOW)).toMatchObject({ total_shows: 0 })
   })
 })
 

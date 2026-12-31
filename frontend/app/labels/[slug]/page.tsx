@@ -197,8 +197,9 @@ export default async function LabelPage({ params }: LabelPageProps) {
   // lines are absent until that fetch answers. The Data Cache serves a stale entry
   // however old it is, so shows that have passed since the read are dropped.
   const listSeeds: QuerySeed[] = []
-  if (upcoming) {
-    listSeeds.push({ queryKey: queryKeys.labels.upcomingSummary(slug, NO_NEAR_CITIES), data: withoutPassedUpcoming(upcoming) })
+  const currentUpcoming = upcoming && withoutPassedUpcoming(upcoming)
+  if (currentUpcoming) {
+    listSeeds.push({ queryKey: queryKeys.labels.upcomingSummary(slug, NO_NEAR_CITIES), data: currentUpcoming })
   }
   if (roster) listSeeds.push({ queryKey: queryKeys.labels.rosterSummary(slug), data: withoutPassedNextShows(roster) })
   if (catalog) listSeeds.push({ queryKey: queryKeys.labels.catalogSummary(slug), data: catalog })

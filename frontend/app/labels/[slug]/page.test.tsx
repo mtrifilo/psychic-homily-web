@@ -176,8 +176,8 @@ const TOURING_ARTIST = {
     venue_state: 'AZ',
   },
   other_show_count: 0,
-  label_mate_names: [],
-  label_mate_count: 0,
+  billed_with_names: [],
+  billed_with_count: 0,
 }
 
 const TOURING = {

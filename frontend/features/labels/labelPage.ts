@@ -92,7 +92,7 @@ export function missingFactsSentence(facts: LabelMissingFact[]): string {
 }
 
 /** "with Swervedriver": the label's other artists on a row's show, or null for none. */
-export function labelMatesLine(names: readonly string[], count: number): string | null {
+export function billedWithLine(names: readonly string[], count: number): string | null {
   return names.length > 0 ? `with ${sharedArtistsLine(names, count)}` : null
 }
 

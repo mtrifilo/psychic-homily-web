@@ -12974,15 +12974,15 @@ export interface components {
             tag_id: number;
         };
         LabelTouringArtist: {
-            /** Format: int64 */
-            id: number;
             /**
              * Format: int64
              * @description How many other roster artists that show bills
              */
-            label_mate_count: number;
+            billed_with_count: number;
             /** @description Up to two other roster artists billed on the named show, in bill order */
-            label_mate_names: string[];
+            billed_with_names: string[];
+            /** Format: int64 */
+            id: number;
             name: string;
             /**
              * Format: int64

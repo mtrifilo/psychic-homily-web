@@ -4,7 +4,7 @@ import {
   LABEL_UPCOMING_PHONE_ROWS,
   basedInName,
   formatVenueDay,
-  labelMatesLine,
+  billedWithLine,
   catalogYear,
   missingFactsSentence,
   missingLabelFacts,
@@ -33,13 +33,13 @@ describe('sharedArtistsLine', () => {
   })
 })
 
-describe('labelMatesLine', () => {
+describe('billedWithLine', () => {
   it('is null when nobody else from the label is on the show', () => {
-    expect(labelMatesLine([], 0)).toBeNull()
+    expect(billedWithLine([], 0)).toBeNull()
   })
 
   it('names one', () => {
-    expect(labelMatesLine(['Swervedriver'], 1)).toBe('with Swervedriver')
+    expect(billedWithLine(['Swervedriver'], 1)).toBe('with Swervedriver')
   })
 })
 

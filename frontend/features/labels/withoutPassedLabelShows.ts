@@ -1,5 +1,5 @@
 import { PASSED_SHOW_GRACE_MS } from '@/lib/ssr/withoutPassedShows'
-import type { LabelRosterPage, LabelTouring, LabelTouringArtist } from './types'
+import type { LabelRosterPage, LabelTouring } from './types'
 
 /**
  * Whether a show's day is provably over in every zone. The date is the venue's
@@ -11,28 +11,27 @@ function hasPassed(eventDate: string, now: number): boolean {
 }
 
 /**
- * The cached Upcoming body without the rows whose show has provably passed since
- * it was read. A dropped artist may have later shows, which the body does not
- * hold; the browser's own read brings them back. The show total loses each
- * passed show once, and `total_cities` stays as read: the body does not say
- * whether a dropped show was its city's last.
+ * The cached no-city Upcoming body without the rows whose show has provably
+ * passed since it was read, or null when none of its rows is current though
+ * shows remain: a dropped artist's later shows are not in the body, so there
+ * would be a count over an empty table, and the browser's own read fills the
+ * section instead.
+ *
+ * The show total loses each passed show once, and `total_cities` stays as read:
+ * the body does not say whether a dropped show was its city's last. Near is
+ * empty in this body and passes through.
  */
-export function withoutPassedUpcoming(page: LabelTouring, now: number = Date.now()): LabelTouring {
-  const passed = new Set<number>()
-  let droppedArtists = 0
-  const current = (artists: LabelTouringArtist[]) =>
-    artists.filter(artist => {
-      if (!hasPassed(artist.show.event_date, now)) return true
-      passed.add(artist.show.id)
-      if (artist.other_show_count === 0) droppedArtists += 1
-      return false
-    })
+export function withoutPassedUpcoming(page: LabelTouring, now: number = Date.now()): LabelTouring | null {
+  const everywhere = page.everywhere.filter(artist => !hasPassed(artist.show.event_date, now))
+  const dropped = page.everywhere.filter(artist => hasPassed(artist.show.event_date, now))
+  const passedShows = new Set(dropped.map(artist => artist.show.id)).size
+  const total_shows = Math.max(0, page.total_shows - passedShows)
+  if (everywhere.length === 0 && total_shows > 0) return null
   return {
     ...page,
-    near: { ...page.near, artists: current(page.near.artists) },
-    everywhere: current(page.everywhere),
-    total_shows: Math.max(0, page.total_shows - passed.size),
-    total_artists: Math.max(0, page.total_artists - droppedArtists),
+    everywhere,
+    total_shows,
+    total_artists: Math.max(0, page.total_artists - dropped.filter(artist => artist.other_show_count === 0).length),
   }
 }
 
