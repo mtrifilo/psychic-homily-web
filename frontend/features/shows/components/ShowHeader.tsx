@@ -30,7 +30,7 @@ import {
   showTimingInput,
 } from '../utils'
 import { billView } from '../billView'
-import { KindNote } from './PlainNames'
+import { KindNote, PlainActName } from './PlainNames'
 import { UNTITLED_SHOW } from '@/lib/utils/showDisplayTitle'
 import type { ShowLifecycleState } from '@/lib/utils/showTiming'
 import type {
@@ -498,8 +498,7 @@ export function ShowHeader({
                 )}
                 {plain ? (
                   <div>
-                    <span>{plain.name}</span>
-                    <KindNote kind={plain.kind} className="text-sm" />
+                    <PlainActName act={plain} kindClassName="text-sm" />
                   </div>
                 ) : (
                   <div>

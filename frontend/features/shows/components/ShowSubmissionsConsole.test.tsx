@@ -577,11 +577,11 @@ describe('a submission without an artist, or with text-only names', () => {
     expect(card).toHaveAccessibleName('Emo Night (club night) w/ DJ Bemo Rouge')
   })
 
-  it('lists a text-only opener without a leading separator', () => {
+  it('keeps the artist first over a text-only opener', () => {
     renderSubmission({ text_acts })
     expect(screen.getByText('DJ Bemo Rouge').closest('a')).toBeNull()
     expect(screen.getByText('DJ Bemo Rouge').closest('h2')?.textContent).toMatch(
-      /^DJ Bemo Rouge.•.Artist 1$/
+      /^Artist 1.•.DJ Bemo Rouge$/
     )
   })
 })

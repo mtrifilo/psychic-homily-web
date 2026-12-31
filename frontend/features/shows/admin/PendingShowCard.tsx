@@ -23,8 +23,7 @@ import { hasStatedPrice } from '@/lib/utils/showPrice'
 import { ShowPrice } from '@/components/shared'
 import { ApproveShowDialog } from './ApproveShowDialog'
 import { RejectShowDialog } from './RejectShowDialog'
-import { plainNamesOf, plainNameText } from '../billView'
-import { showDisplayTitle } from '@/lib/utils/showDisplayTitle'
+import { plainNamesOf, plainNameText, showTitleText } from '../billView'
 
 interface PendingShowCardProps {
   show: ShowResponse
@@ -66,7 +65,7 @@ export function PendingShowCard({
             )}
             <div className="flex-1 min-w-0">
               <h3 className="font-semibold text-lg truncate">
-                {showDisplayTitle(show.title, show.artists.map(a => a.name))}
+                {showTitleText(show)}
               </h3>
               <div className="flex flex-wrap items-center gap-2 mt-1">
                 <Badge

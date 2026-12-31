@@ -5,7 +5,7 @@ import {
   sentenceBill,
   showHeadline,
   showLeadName,
-  titleFallbackNames,
+  showTitleText,
 } from './billView'
 import type { ArtistResponse } from './types'
 
@@ -110,17 +110,26 @@ describe('the names other surfaces print', () => {
     ])
   })
 
-  it('names an untitled mixed bill by its artists alone', () => {
-    expect(titleFallbackNames(mixed)).toEqual([
+  it('puts an artist first even under a text-only opener', () => {
+    expect(
+      billNameTexts({ artists: [one, two], text_acts: [dj, comedian] })
+    ).toEqual([
       'Sample Band One',
+      'DJ Bemo Rouge',
+      'Sample Comedian (comedy)',
       'Sample Band Two',
     ])
   })
 
-  it('names an untitled bill without artists by its text-only names', () => {
-    expect(titleFallbackNames({ artists: [], text_acts: [dj] })).toEqual([
-      'DJ Bemo Rouge',
-    ])
+  it('titles an untitled mixed bill by its artists alone', () => {
+    expect(showTitleText(mixed)).toBe('Sample Band One, Sample Band Two')
+  })
+
+  it('titles an untitled bill without artists by its text-only names', () => {
+    expect(showTitleText({ artists: [], text_acts: [comedian, dj] })).toBe(
+      'DJ Bemo Rouge, Sample Comedian'
+    )
+    expect(showTitleText({ title: 'Emo Night', text_acts: [dj] })).toBe('Emo Night')
   })
 
   it('gives a page title the headliner, else the show title', () => {

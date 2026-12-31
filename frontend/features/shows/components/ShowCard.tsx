@@ -37,7 +37,7 @@ import {
   type BillAct,
   type PlainName,
 } from '../billView'
-import { KindNote, PlainActName } from './PlainNames'
+import { ActRun, KindNote } from './PlainNames'
 import type { ShowResponse, ArtistResponse } from '../types'
 
 function ArtistLink({ artist, className }: { artist: ArtistResponse; className?: string }) {
@@ -106,21 +106,16 @@ function SupportLine({ acts }: { acts: BillAct<ArtistResponse>[] }) {
   return (
     <div className="text-sm text-muted-foreground mt-0.5">
       <span className="italic">w/</span>{' '}
-      {acts.map((act, index) => (
-        <span key={act.artist ? act.artist.id : `plain-${index}`}>
-          {index > 0 && (
-            <span className="text-muted-foreground/50">, </span>
-          )}
-          {act.artist ? (
-            <>
-              <ArtistLink artist={act.artist} className="text-muted-foreground hover:text-link" />
-              <SetTypeLabel setType={act.artist.set_type} />
-            </>
-          ) : (
-            <PlainActName act={act.plain} />
-          )}
-        </span>
-      ))}
+      <ActRun
+        acts={acts}
+        separator={<span className="text-muted-foreground/50">, </span>}
+        renderArtist={artist => (
+          <>
+            <ArtistLink artist={artist} className="text-muted-foreground hover:text-link" />
+            <SetTypeLabel setType={artist.set_type} />
+          </>
+        )}
+      />
     </div>
   )
 }

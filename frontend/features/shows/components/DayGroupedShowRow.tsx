@@ -40,7 +40,7 @@ import {
   type ActionsFootprint,
 } from './showListActionsFootprint'
 import { billView, type BillAct } from '../billView'
-import { KindNote, PlainActName } from './PlainNames'
+import { ActRun, KindNote } from './PlainNames'
 import type { ArtistResponse, ShowResponse } from '../types'
 
 /**
@@ -206,16 +206,10 @@ function SupportText({
       data-testid="row-support"
     >
       w/{' '}
-      {acts.map((act, index) => (
-        <span key={act.artist ? (act.artist.id ?? act.artist.name) : `plain-${index}`}>
-          {index > 0 ? ', ' : null}
-          {act.artist ? (
-            <ArtistLink artist={act.artist} />
-          ) : (
-            <PlainActName act={act.plain} />
-          )}
-        </span>
-      ))}
+      <ActRun
+        acts={acts}
+        renderArtist={artist => <ArtistLink artist={artist} />}
+      />
     </span>
   )
 }

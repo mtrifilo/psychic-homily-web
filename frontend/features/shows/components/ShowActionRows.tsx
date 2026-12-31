@@ -10,7 +10,6 @@ import {
 import { FollowButton } from '@/components/shared/FollowButton'
 import { cn } from '@/lib/utils'
 import { entityHref } from '@/lib/entity-slug'
-import { showDisplayTitle } from '@/lib/utils/showDisplayTitle'
 import { ShowAddToCalendar } from './ShowAddToCalendar'
 import { ShowHeaderGroup } from './ShowHeaderGroup'
 import {
@@ -20,7 +19,7 @@ import {
   type ShowActionId,
   type VenueActionId,
 } from './showHeaderRules'
-import { titleFallbackNames } from '../billView'
+import { showTitleText } from '../billView'
 import type { TicketOffer } from '@/lib/tickets/ticketVendors'
 import type { ShowLifecycleState } from '@/lib/utils/showTiming'
 import type { ShowResponse, VenueResponse } from '../types'
@@ -177,7 +176,7 @@ function ShowAction({
         <AddToCollectionButton
           entityType="show"
           entityId={show.id}
-          entityName={showDisplayTitle(show.title, titleFallbackNames(show))}
+          entityName={showTitleText(show)}
           variant="bracket"
           className={ACTION_TARGET_CLASS}
         />

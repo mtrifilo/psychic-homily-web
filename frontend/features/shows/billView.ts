@@ -1,3 +1,4 @@
+import { showDisplayTitle } from '@/lib/utils/showDisplayTitle'
 import { byBillPosition, splitBill } from './utils'
 import type { ArtistResponse, ShowTextAct } from './types'
 
@@ -49,7 +50,7 @@ function plainName(
  * Artists and text-only names as one bill. A text act's `position` is its place
  * on the whole bill, so inserting them lowest first restores the running order.
  */
-export function wholeBill<T>(show: NamedShow<T>): BillAct<T>[] {
+function wholeBill<T>(show: NamedShow<T>): BillAct<T>[] {
   const bill: BillAct<T>[] = (show.artists ?? []).map(artist => ({ artist }))
   const textActs = [...(show.text_acts ?? [])].sort(
     (a, b) => a.position - b.position
@@ -59,6 +60,25 @@ export function wholeBill<T>(show: NamedShow<T>): BillAct<T>[] {
     if (plain) bill.splice(act.position, 0, { plain })
   }
   return bill
+}
+
+/** The title, or the first name on a bill that names no artist. */
+function plainLeadOf(show: NamedShow<unknown>): PlainName | null {
+  return (
+    plainName(show.title, show.night_kind) ??
+    wholeBill({ text_acts: show.text_acts })[0]?.plain ??
+    null
+  )
+}
+
+/**
+ * Everyone on the bill as one run, for a surface that prints no `w/`. In bill
+ * order, except that an artist leads even under a text-only opener.
+ */
+export function flatBill<T>(show: NamedShow<T>): BillAct<T>[] {
+  const bill = wholeBill(show)
+  const lead = bill.find(act => act.artist)
+  return lead ? [lead, ...bill.filter(act => act !== lead)] : bill
 }
 
 /**
@@ -83,12 +103,10 @@ export function billView<
     }
   }
 
-  const title = plainName(show.title, show.night_kind)
-  if (title) return { headliners, plainLead: title, support: bill }
   return {
     headliners,
-    plainLead: bill[0]?.plain ?? null,
-    support: bill.slice(1),
+    plainLead: plainLeadOf(show),
+    support: show.title?.trim() ? bill : bill.slice(1),
   }
 }
 
@@ -102,22 +120,26 @@ export function plainNamesOf(show: NamedShow<unknown>): PlainName[] {
   return wholeBill(show).flatMap(act => (act.plain ? [act.plain] : []))
 }
 
-/** Everyone on the bill as strings, in bill order. */
+/** `flatBill` as strings. */
 export function billNameTexts(show: NamedShow<{ name: string }>): string[] {
-  return wholeBill(show).map(act =>
+  return flatBill(show).map(act =>
     act.plain ? plainNameText(act.plain) : act.artist.name
   )
 }
 
 /**
- * The names that stand in for a missing title: the artists, or the text-only
- * names when no artist is on the bill. On a mixed bill the text-only names are
- * left out on purpose, as calendar entries, alerts and emails leave them out.
+ * `showDisplayTitle` for a whole show. The names standing in for a missing
+ * title are the artists, or the text-only names when no artist is on the bill:
+ * on a mixed bill those are left out on purpose, as calendar entries, alerts
+ * and emails leave them out.
  */
-export function titleFallbackNames(show: NamedShow<{ name: string }>): string[] {
+export function showTitleText(show: NamedShow<{ name: string }>): string {
   const artists = show.artists ?? []
-  if (artists.length > 0) return artists.map(artist => artist.name)
-  return (show.text_acts ?? []).map(act => act.name)
+  const names = artists.length > 0 ? artists : plainNamesOf(show)
+  return showDisplayTitle(
+    show.title,
+    names.map(({ name }) => name)
+  )
 }
 
 /**
@@ -150,12 +172,15 @@ export function showLeadName(show: LeadNameShow): string {
   return (
     artists.find(artist => artist.is_headliner)?.name ||
     artists[0]?.name ||
-    billView({ ...show, artists: [] }).plainLead?.name ||
+    plainLeadOf(show)?.name ||
     'Live Music'
   )
 }
 
-/** The show's title, or `{lead} at {venue}` for a show without one. */
+/**
+ * The show's title, or `{lead} at {venue}` for a show without one: the form
+ * share cards and structured data use, where `showTitleText` lists every name.
+ */
 export function showHeadline(
   show: LeadNameShow & { venues?: ReadonlyArray<{ name: string }> | null }
 ): string {

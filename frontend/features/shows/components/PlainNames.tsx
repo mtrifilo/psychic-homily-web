@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import type { BillAct, PlainName } from '../billView'
 
@@ -26,11 +27,45 @@ export function KindNote({
 }
 
 /** A performer without an artist page: plain text, never a link. */
-export function PlainActName({ act }: { act: PlainName }) {
+export function PlainActName({
+  act,
+  kindClassName,
+}: {
+  act: PlainName
+  kindClassName?: string
+}) {
   return (
     <>
       <span>{act.name}</span>
-      <KindNote kind={act.kind} />
+      <KindNote kind={act.kind} className={kindClassName} />
+    </>
+  )
+}
+
+/** Acts in one run: artists as the caller draws them, text-only names plain. */
+export function ActRun<T extends { id?: number; name: string }>({
+  acts,
+  separator = ', ',
+  renderArtist,
+}: {
+  acts: BillAct<T>[]
+  separator?: ReactNode
+  renderArtist: (artist: T) => ReactNode
+}) {
+  return (
+    <>
+      {acts.map((act, index) => (
+        <span
+          key={act.artist ? (act.artist.id ?? act.artist.name) : `plain-${index}`}
+        >
+          {index > 0 && separator}
+          {act.artist ? (
+            renderArtist(act.artist)
+          ) : (
+            <PlainActName act={act.plain} />
+          )}
+        </span>
+      ))}
     </>
   )
 }

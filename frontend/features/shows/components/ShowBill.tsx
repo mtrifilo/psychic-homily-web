@@ -8,7 +8,7 @@ import {
 } from '@/components/shared/entityLink'
 import { EN_DASH } from '../showArchive'
 import { billView, type NamedShow } from '../billView'
-import { KindNote, PlainActName } from './PlainNames'
+import { ActRun, KindNote } from './PlainNames'
 
 /** Stands in for a bill nobody has recorded. */
 const ABSENT = EN_DASH
@@ -133,21 +133,17 @@ export function ShowBill({
           {support.length > 0 && (
             <span className="text-muted-foreground">
               w/{' '}
-              {support.map(({ artist, plain }, index) => (
-                <span key={artist ? artist.id : `plain-${index}`}>
-                  {index > 0 && ', '}
-                  {plain ? (
-                    <PlainActName act={plain} />
-                  ) : (
-                    <ArtistLink
-                      artist={artist}
-                      className={
-                        restrained ?? 'hover:text-foreground hover:underline'
-                      }
-                    />
-                  )}
-                </span>
-              ))}
+              <ActRun
+                acts={support}
+                renderArtist={artist => (
+                  <ArtistLink
+                    artist={artist}
+                    className={
+                      restrained ?? 'hover:text-foreground hover:underline'
+                    }
+                  />
+                )}
+              />
             </span>
           )}
         </>

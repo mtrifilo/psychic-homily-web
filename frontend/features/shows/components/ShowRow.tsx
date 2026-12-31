@@ -13,8 +13,7 @@ import {
   type ShowRelativeDay,
 } from '@/lib/utils/showDateBadge'
 import type { UnsaveSyncMode } from '../hooks/useSavedShows'
-import { showDisplayTitle } from '@/lib/utils/showDisplayTitle'
-import { titleFallbackNames } from '../billView'
+import { showTitleText } from '../billView'
 import type { ShowResponse } from '../types'
 import { ShowStatusBadge } from './ShowStatusBadge'
 
@@ -89,7 +88,7 @@ export function ShowRow({
   const startTime = formatShowTime(show.event_date, show.state, timezone)
   const lineup =
     show.artists.map(a => a.name).join(' · ') ||
-    showDisplayTitle(show.title, titleFallbackNames(show))
+    showTitleText(show)
 
   return (
     <article
