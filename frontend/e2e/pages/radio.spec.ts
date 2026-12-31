@@ -427,9 +427,11 @@ test.describe('Radio show archive at phone width', () => {
  */
 async function atBothTextWidths(page: Page, check: () => Promise<void>) {
   await check()
-  // Without the `transition` part a button's letters widen only after a while.
+  // The buttons have a `transition`: with it their letters would widen, and
+  // narrow again, only after a while, and move the page under a later check.
+  await page.addStyleTag({ content: '* { transition: none !important }' })
   const wider = await page.addStyleTag({
-    content: '* { letter-spacing: 0.05em !important; transition: none !important }',
+    content: '* { letter-spacing: 0.05em !important }',
   })
   await check()
   await wider.evaluate(style => (style as Element).remove())
