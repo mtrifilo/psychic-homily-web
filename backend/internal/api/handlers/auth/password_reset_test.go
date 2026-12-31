@@ -12,6 +12,7 @@ import (
 	autherrors "psychic-homily-backend/internal/errors"
 	authm "psychic-homily-backend/internal/models/auth"
 	"psychic-homily-backend/internal/services/contracts"
+	servicesshared "psychic-homily-backend/internal/services/shared"
 )
 
 // resetOutbox records what the reset handlers queue.
@@ -52,11 +53,14 @@ func requireAuthErrorCode(t *testing.T, err error, code string) {
 	}
 }
 
-// Every well-formed address gets the same answer; only an account that may
-// sign in gets a row queued.
+// Every well-formed address gets the same answer. An account that may sign in
+// gets a reset queued, a recoverable one with a verified address the recovery
+// email, and any other address nothing.
 func TestRequestPasswordResetHandler_SameAnswerWhateverTheAccount(t *testing.T) {
 	open := &authm.User{ID: 11, Email: strPtr("open@example.com"), IsActive: true}
 	closed := &authm.User{ID: 12, Email: strPtr("closed@example.com"), IsActive: false}
+	deletedAt := time.Now()
+	recoverable := &authm.User{ID: 13, Email: strPtr("deleted@example.com"), EmailVerified: true, IsActive: false, DeletedAt: &deletedAt}
 	cases := []struct {
 		name      string
 		email     string
@@ -67,7 +71,9 @@ func TestRequestPasswordResetHandler_SameAnswerWhateverTheAccount(t *testing.T) 
 	}{
 		{"an account that may sign in", "open@example.com", open, nil, nil, []uint{11}},
 		{"no account", "nobody@example.com", nil, nil, nil, nil},
-		{"a closed account", "closed@example.com", closed, nil, nil, nil},
+		{"a deactivated account", "closed@example.com", closed, nil, nil, nil},
+		{"a recoverable account", "deleted@example.com", recoverable, nil, nil, []uint{13}},
+		{"a failed enqueue for a recoverable account", "deleted@example.com", recoverable, nil, errors.New("outbox off"), []uint{13}},
 		{"a failed lookup", "open@example.com", nil, errors.New("db down"), nil, nil},
 		{"a failed enqueue", "open@example.com", open, nil, errors.New("outbox off"), []uint{11}},
 	}
@@ -78,7 +84,8 @@ func TestRequestPasswordResetHandler_SameAnswerWhateverTheAccount(t *testing.T) 
 				ah.emailService = configuredEmail()
 				ah.emailOutbox = outbox.mock()
 				ah.userService = &testhelpers.MockUserService{
-					GetUserByEmailFn: func(string) (*authm.User, error) { return tc.user, tc.lookupErr },
+					GetUserByEmailFn:       func(string) (*authm.User, error) { return tc.user, tc.lookupErr },
+					IsAccountRecoverableFn: servicesshared.IsAccountRecoverable,
 				}
 			})
 
@@ -92,9 +99,13 @@ func TestRequestPasswordResetHandler_SameAnswerWhateverTheAccount(t *testing.T) 
 			if fmt.Sprint(outbox.userIDs) != fmt.Sprint(tc.wantQueue) {
 				t.Errorf("queued for %v, want %v", outbox.userIDs, tc.wantQueue)
 			}
+			wantKind := authm.AuthEmailKindPasswordReset
+			if tc.user == recoverable {
+				wantKind = authm.AuthEmailKindAccountRecovery
+			}
 			for _, kind := range outbox.kinds {
-				if kind != authm.AuthEmailKindPasswordReset {
-					t.Errorf("queued kind %s, want %s", kind, authm.AuthEmailKindPasswordReset)
+				if kind != wantKind {
+					t.Errorf("queued kind %s, want %s", kind, wantKind)
 				}
 			}
 		})

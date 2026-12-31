@@ -2473,8 +2473,9 @@ type magicLinkAccountState struct {
 	user func(email string) (*authm.User, error)
 }
 
-// magicLinkAccountStates enumerates the three states whose responses must be
-// indistinguishable (PSY-749): unknown email, known-unverified, known-verified.
+// magicLinkAccountStates enumerates the states whose responses must be
+// indistinguishable: unknown email, known-unverified, known-verified, and the
+// closed ones.
 func magicLinkAccountStates(email string) []magicLinkAccountState {
 	return []magicLinkAccountState{
 		{name: "unknown_email", user: func(string) (*authm.User, error) { return nil, nil }},
@@ -2483,6 +2484,14 @@ func magicLinkAccountStates(email string) []magicLinkAccountState {
 		}},
 		{name: "known_verified", user: func(e string) (*authm.User, error) {
 			return &authm.User{ID: 1, Email: &e, EmailVerified: true}, nil
+		}},
+		{name: "deleted_recoverable", user: func(e string) (*authm.User, error) {
+			deletedAt := time.Now()
+			return &authm.User{ID: 1, Email: &e, EmailVerified: true, DeletedAt: &deletedAt}, nil
+		}},
+		{name: "deleted_past_window", user: func(e string) (*authm.User, error) {
+			deletedAt := time.Now().Add(-servicesshared.AccountRecoveryGracePeriod - time.Hour)
+			return &authm.User{ID: 1, Email: &e, EmailVerified: true, DeletedAt: &deletedAt}, nil
 		}},
 	}
 }
@@ -2501,7 +2510,10 @@ func TestSendMagicLinkHandler_ResponseIdenticalAcrossAccountStates(t *testing.T)
 				SendMagicLinkEmailFn:    func(string, string) error { return nil },
 				SendVerificationEmailFn: func(string, string) error { return nil },
 			}
-			ah.userService = &testhelpers.MockUserService{GetUserByEmailFn: state.user}
+			ah.userService = &testhelpers.MockUserService{
+				GetUserByEmailFn:       state.user,
+				IsAccountRecoverableFn: servicesshared.IsAccountRecoverable,
+			}
 			ah.jwtService = &testhelpers.MockJWTService{
 				CreateMagicLinkTokenFn:    func(uint, string, uint) (string, error) { return "magic-token", nil },
 				CreateVerificationTokenFn: func(uint, string) (string, error) { return "verify-token", nil },
@@ -2649,7 +2661,8 @@ func TestSendMagicLinkHandler_EnqueueFailureStaysGeneric(t *testing.T) {
 			ah.emailService = forbidSends(t)
 			ah.emailOutbox = recordingOutbox(&queued, errors.New("insert failed"))
 			ah.userService = &testhelpers.MockUserService{
-				GetUserByEmailFn: func(string) (*authm.User, error) { return user, nil },
+				GetUserByEmailFn:       func(string) (*authm.User, error) { return user, nil },
+				IsAccountRecoverableFn: servicesshared.IsAccountRecoverable,
 			}
 		})
 		input := &SendMagicLinkRequest{}
@@ -2662,10 +2675,12 @@ func TestSendMagicLinkHandler_EnqueueFailureStaysGeneric(t *testing.T) {
 	}
 
 	email := "verified@example.com"
+	deletedAt := time.Now()
 	unknown := respFor(nil)
 	for name, user := range map[string]*authm.User{
-		"verified":   {ID: 7, Email: &email, EmailVerified: true},
-		"unverified": {ID: 8, Email: &email, EmailVerified: false},
+		"verified":    {ID: 7, Email: &email, EmailVerified: true},
+		"unverified":  {ID: 8, Email: &email, EmailVerified: false},
+		"recoverable": {ID: 9, Email: &email, EmailVerified: true, DeletedAt: &deletedAt},
 	} {
 		if failed := respFor(user); failed.Body != unknown.Body {
 			t.Errorf("%s: enqueue failure body differs from unknown-email body:\n  got  %+v\n  want %+v", name, failed.Body, unknown.Body)
