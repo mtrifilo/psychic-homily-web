@@ -67,6 +67,22 @@ function usableCapacity(
   return undefined;
 }
 
+/** A stored venue and the place it has once this run's venue item is written. */
+export interface CorrectedVenue {
+  id: number;
+  city?: string;
+  state?: string;
+  country?: string;
+}
+
+/** The place an update leaves a stored venue with, when it writes any part of it. */
+function correctedVenue({ action, existingId, fields }: DuplicateCheckResult): CorrectedVenue | undefined {
+  const place = fields.filter((f) => ["city", "state", "country"].includes(f.field));
+  if (action !== "update" || existingId === undefined || !place.some((f) => f.status === "new_info")) return undefined;
+  const after = place.map((f) => [f.field, f.status === "new_info" ? f.proposed : f.existing]);
+  return { id: existingId, ...Object.fromEntries(after) };
+}
+
 export interface SubmitVenuesResult {
   creates: number;
   updates: number;
@@ -78,6 +94,8 @@ export interface SubmitVenuesResult {
     message: string;
     /** The error is a failed lookup, so whether the venue exists is unknown. */
     lookupFailed?: boolean;
+    /** Set when the update writes the stored venue's place, from which the API sets its zone anew. */
+    corrected?: CorrectedVenue;
   }>;
 }
 
@@ -275,6 +293,7 @@ export async function submitVenues(
         venue: venue as unknown as VenueInput,
         action: dupResult.action,
         message: `Dry run: would ${dupResult.action}`,
+        corrected: correctedVenue(dupResult),
       });
     }
 

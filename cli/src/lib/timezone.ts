@@ -79,12 +79,12 @@ const STATE_TIMEZONES: Record<string, string> = {
  * Defaults to America/Phoenix (Arizona, no DST) — same as frontend.
  */
 export function getTimezoneForState(state: string): string {
-  return STATE_TIMEZONES[state.toUpperCase()] || "America/Phoenix";
+  return STATE_TIMEZONES[state.trim().toUpperCase()] || "America/Phoenix";
 }
 
 /** Whether the state map covers this state, as opposed to handing back its America/Phoenix default. */
 export function hasTimezoneForState(state?: string): boolean {
-  return !!state && state.toUpperCase() in STATE_TIMEZONES;
+  return !!state && state.trim().toUpperCase() in STATE_TIMEZONES;
 }
 
 /**
@@ -119,7 +119,8 @@ export function isShowTimezoneResolved(
 
 /**
  * The zone to READ a stored show's day and clock in: the known one, else
- * America/Phoenix, which is what the site itself renders such a show in.
+ * America/Phoenix, the default the site has too. (The site does not look at the
+ * country, so beside a foreign one it still reads a US state code.)
  *
  * Mirrors the LOGIC of resolveShowTimezone in
  * frontend/lib/utils/formatters.ts. Never write a local date or clock in its
@@ -132,6 +133,11 @@ export function resolveVenueTimezone(
   timezone?: string,
 ): string {
   return knownTimezone({ state, timezone }) ?? getTimezoneForState("");
+}
+
+/** Whether a zone is one of the US states'. */
+export function isUSZone(zone: string): boolean {
+  return /^(America\/(New_York|Detroit|Chicago|Menominee|Denver|Boise|Phoenix|Los_Angeles|Anchorage|Juneau|Sitka|Metlakatla|Yakutat|Nome|Adak|(Indiana|Kentucky|North_Dakota)\/\w+)|Pacific\/Honolulu)$/.test(zone);
 }
 
 /** Whether an IANA zone name exists in this runtime's tz database. */

@@ -86,8 +86,8 @@ const STATE_TIMEZONES: Record<string, string> = {
  * the `||` default of `getTimezoneForState` in `cli/src/lib/timezone.ts` and of
  * `utils.GetTimezoneForState` in `backend/internal/utils/timezone.go` — the
  * DEFAULT, not an entry in the state map, so syncing "the map" does not touch
- * either. Both compose instants: `ph submit-show` through
- * `resolveVenueTimezone`, and the backend when it anchors a date-only show via
+ * either. The CLI writes nothing on it but reads older shows with it, and the
+ * backend composes instants on it when it anchors a date-only show via
  * `utils.EventLocation`. `catalog.backfillTimezones` uses it a third way, to
  * INFER the zone historical rows were written under. PSY-1915 tracks the
  * remaining state-map anchoring on the backend.

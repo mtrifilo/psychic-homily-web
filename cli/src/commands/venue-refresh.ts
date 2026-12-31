@@ -64,7 +64,8 @@ async function writeJSON(path: string, value: unknown): Promise<void> {
 async function refreshVenue(source: SourceDetail, deps: RunDeps, decisions: VenueDecisions, dir: string, prepared?: PreparedList): Promise<RefreshPlan> {
   const { report: check, read } = await readCheckedSource(source, deps, prepared?.events);
   if (!read || check.content_hash === null) throw new Error(check.reason ?? "the feed could not be checked");
-  const { venue, zone, window, roomNames } = read;
+  const { venue, zone, noZone, window, roomNames } = read;
+  if (noZone) throw new Error(`no time zone is known for the venue: ${noZone}. Correct its city, state and country on the site`);
   const stored = await storedShows(deps.client, venue.id);
 
   const comparison = compareNights({ upcoming: read.upcoming, all: read.events, stored, zone, window, roomNames }, decisions.listings);

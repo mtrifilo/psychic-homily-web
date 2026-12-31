@@ -793,6 +793,7 @@ export interface ShowDuplicateResult {
   existingShowSlug?: string;
   /** True when no artist matched and sameTitledNight did. */
   byTitle?: boolean;
+  existingEventDate?: string;
   /** For a show that is no duplicate: shows of that night here that may still be it, by a similar title or a text-only name. */
   possible?: string[];
 }
@@ -856,7 +857,7 @@ function extractCalendarDate(dateStr: string): string {
  * window and the row it is looking for drift apart. That is why this takes the
  * venue's timezone too (PSY-1873): once the writer anchors a Leeds show in
  * Europe/London, a Phoenix-derived window is seven hours off and a re-ingest
- * stops recognising its own rows. Both go through `resolveVenueTimezone`.
+ * stops recognising its own rows. Callers pass both the one zone they resolved.
  *
  * The DAY goes through `readEventDate` for the same reason, not through a
  * leading-ten-character slice. An `event_date` that states its own zone names a
@@ -980,6 +981,7 @@ export async function checkShowDuplicate(
         isDuplicate: true,
         existingShowId: show.id,
         existingShowSlug: show.slug,
+        existingEventDate: show.event_date,
         ...(artistIdOverlap || artistNameOverlap ? {} : { byTitle: true }),
       };
     }

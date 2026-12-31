@@ -807,7 +807,7 @@ func (h *VenueHandler) AdminCreateVenueHandler(ctx context.Context, req *AdminCr
 
 // VenueTimezoneRequest names the place of a venue that may not be stored yet.
 type VenueTimezoneRequest struct {
-	City    string `query:"city" required:"true" minLength:"1" maxLength:"100" doc:"Venue city" example:"London"`
+	City    string `query:"city" required:"true" minLength:"1" maxLength:"255" doc:"Venue city" example:"London"`
 	State   string `query:"state" maxLength:"100" doc:"Venue state as it is or would be stored; may be empty" example:"England"`
 	Country string `query:"country" maxLength:"100" doc:"Venue country; leave it out when the venue has none" example:"United Kingdom"`
 }

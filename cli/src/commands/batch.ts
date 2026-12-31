@@ -9,6 +9,7 @@ import { green, yellow, gray, dim } from "../lib/ansi";
 import { sameArtistName } from "../lib/refresh/names";
 import { printable } from "../lib/artistNameFlags";
 import type { PlannedVenue, SubmitShowsOptions } from "./submit-show";
+import type { CorrectedVenue } from "./submit-venue";
 
 // -- Types --
 
@@ -204,13 +205,14 @@ export async function processBatch(
     display.warn(`"${printable(name)}" is text only on a show in this file, and the file also has an artist item for it, which makes an artist page: drop one of the two`);
   }
   const plannedVenues: PlannedVenue[] = [];
+  const correctedVenues: CorrectedVenue[] = [];
   for (const type of PROCESSING_ORDER) {
     const groupItems = groups.get(type)!;
     if (groupItems.length === 0) continue;
 
     display.header(`Processing ${groupItems.length} ${type}(s)...`);
 
-    const groupResult = await processGroup(client, type, groupItems, env, confirm, showOptions, failed, plannedVenues, labelRules, runArtists);
+    const groupResult = await processGroup(client, type, groupItems, env, confirm, showOptions, failed, plannedVenues, correctedVenues, labelRules, runArtists);
     result.groups.push(groupResult);
     result.totalProcessed += groupResult.total;
     result.totalCreated += groupResult.created;
@@ -279,7 +281,8 @@ export async function processBatch(
 /**
  * Process a single entity type group using the corresponding submit module.
  * Items `failed` blocks are errors; the names that fail here are added to it.
- * Venues created here, or in a dry run to be created, are added to `plannedVenues`.
+ * Venues created here, or in a dry run to be created, are added to `plannedVenues`,
+ * and stored ones whose place a dry run would correct to `correctedVenues`.
  */
 async function processGroup(
   client: APIClient,
@@ -290,6 +293,7 @@ async function processGroup(
   showOptions: SubmitShowsOptions,
   failed: FailedItems,
   plannedVenues: PlannedVenue[],
+  correctedVenues: CorrectedVenue[],
   labelRules: LabelRules,
   runArtists: string[],
 ): Promise<BatchGroupResult> {
@@ -336,6 +340,7 @@ async function processGroup(
       for (const r of result.results) {
         if (r.lookupFailed) failed.addFailedVenue(r.venue);
         if (r.action === "create") plannedVenues.push(r.venue);
+        if (r.corrected) correctedVenues.push(r.corrected);
       }
       groupResult.created = result.creates;
       groupResult.updated = result.updates;
@@ -347,7 +352,7 @@ async function processGroup(
     case "show": {
       const { submitShows } = await import("./submit-show");
       const jsonStr = JSON.stringify(items);
-      const result = await submitShows(client, jsonStr, confirm, { ...showOptions, plannedVenues: confirm ? [] : plannedVenues });
+      const result = await submitShows(client, jsonStr, confirm, { ...showOptions, plannedVenues: confirm ? [] : plannedVenues, correctedVenues });
       groupResult.created = result.created;
       groupResult.skipped = result.skipped;
       groupResult.errors = result.failed;

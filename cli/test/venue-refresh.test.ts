@@ -1136,9 +1136,11 @@ describe("the files a person edits", () => {
   });
 });
 
-test("no time is proposed for a venue without a known zone, whatever its state code is in the US", async () => {
+test("a venue without a known zone stops, since its feed's clocks cannot be read", async () => {
   server.venue = { city: "Perth", state: "WA", country: "Australia", timezone: null };
-  server.show(100, "2027-01-11T12:00:00Z", [server.act(1, "Headliner")]);
-  server.list("Headliner", "2027-01-11T12:30:00Z");
-  expect((await refresh()).changes.shows).toEqual([]);
+  server.act(1, "Headliner");
+  server.list("Headliner", "2027-01-11T20:30:00Z");
+  const { batch, changes, report } = await refresh();
+  expect([batch, changes, process.exitCode]).toEqual([null, null, 1]);
+  expect(report).toContain("no time zone is known for the venue");
 });

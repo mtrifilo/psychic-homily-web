@@ -16,7 +16,7 @@ import { sameArtistName } from "../lib/refresh/names";
 import { dayInZone, resolveShowTimes, type ShowTimes } from "../lib/showTimes";
 import { textOnlyLabel } from "../lib/festivalLineup";
 import { artistsNamed, billOf, hasArtistPageWarning, textActsBody, type ArtistsNamed, type BillEntry, type StoredBill } from "../lib/textActs";
-import { knownTimezone, resolveVenueTimezone } from "../lib/timezone";
+import { resolveVenueTimezone } from "../lib/timezone";
 import { venueZones, type VenueZone, type ZonePlace } from "../lib/venueZone";
 import type { EnvironmentConfig } from "../lib/types";
 import { addArtistsToShow, getShow } from "./show";
@@ -31,7 +31,7 @@ interface ShowRow extends StoredBill {
   is_cancelled?: boolean;
   is_party_night?: boolean;
   night_kind?: string | null;
-  venues?: { id: number; timezone?: string | null }[];
+  venues?: { id: number }[];
 }
 
 export interface ApplyResult {
@@ -42,24 +42,20 @@ export interface ApplyResult {
 
 const sameInstant = (a: string | null | undefined, b: string | null | undefined): boolean => !!a && !!b && Date.parse(a) === Date.parse(b);
 
-/** The zone of the file's venue, by the show's copy of it or, when that has none, by the venue itself. */
-type VenueZoneOf = (venue: { id: number; timezone?: string | null }) => Promise<VenueZone>;
+/** The zone of a venue by its own row, read once: a show's copy of the venue does not say its country. */
+type ZoneOfVenue = (id: number) => Promise<VenueZone>;
 
-function fileVenueZone(client: APIClient): VenueZoneOf {
+function zonesOfVenues(client: APIClient): ZoneOfVenue {
   const zoneOf = venueZones(client);
-  const byRow = once(
-    async (id: number) => zoneOf(await lookup(`venue ${id}`, () => client.get<ZonePlace>(`/venues/${id}`))),
-  );
-  return (venue) => (knownTimezone({ timezone: venue.timezone }) ? zoneOf(venue) : byRow(venue.id));
+  return once(async (id: number) => zoneOf(await lookup(`venue ${id}`, () => client.get<ZonePlace>(`/venues/${id}`))));
 }
 
 /** The show a change is for, checked to still be the one that was reviewed. */
-async function reviewedShow(client: APIClient, change: ShowChange, venueId: number, zoneOf: VenueZoneOf): Promise<{ show: ShowRow; zone: VenueZone }> {
+async function reviewedShow(client: APIClient, change: ShowChange, venueId: number, zoneOf: ZoneOfVenue): Promise<{ show: ShowRow; zone: VenueZone }> {
   const show = (await lookup(`show ${change.show_id}`, () => getShow(client, String(change.show_id)))) as ShowRow | null;
   if (!show) throw new Error("the show is no longer stored");
-  const venue = show.venues?.find((v) => v.id === venueId);
-  if (!venue) throw new Error(`the show is not at venue ${venueId}`);
-  const zone = await zoneOf(venue);
+  if (!show.venues?.some((v) => v.id === venueId)) throw new Error(`the show is not at venue ${venueId}`);
+  const zone = await zoneOf(venueId);
   const day = dayInZone(Date.parse(show.event_date), zone.timezone ?? resolveVenueTimezone());
   if (day !== change.date) throw new Error(`the show is now on ${day}, not ${change.date}`);
   if (show.is_cancelled) throw new Error("the show is marked cancelled");
@@ -138,7 +134,7 @@ async function applyNight(client: APIClient, show: ShowRow, { names, ...marks }:
 }
 
 /** Apply one show's change. Returns whether anything was, or in a dry run would be, written. Throws when it cannot be. */
-async function applyChange(client: APIClient, env: EnvironmentConfig, change: ShowChange, venueId: number, zoneOf: VenueZoneOf, pagesNamed: ArtistsNamed, confirm: boolean): Promise<boolean> {
+async function applyChange(client: APIClient, env: EnvironmentConfig, change: ShowChange, venueId: number, zoneOf: ZoneOfVenue, pagesNamed: ArtistsNamed, confirm: boolean): Promise<boolean> {
   const { show, zone } = await reviewedShow(client, change, venueId, zoneOf);
   const verb = confirm ? "" : "would be ";
   let wrote = false;
@@ -210,7 +206,7 @@ async function applyChange(client: APIClient, env: EnvironmentConfig, change: Sh
 export async function applyChanges(file: ChangesFile, env: EnvironmentConfig, confirm: boolean): Promise<ApplyResult> {
   const client = new APIClient(env);
   const pagesNamed = once((name) => artistsNamed(client, name));
-  const zoneOf = fileVenueZone(client);
+  const zoneOf = zonesOfVenues(client);
   const result: ApplyResult = { changed: 0, unchanged: 0, failed: 0 };
   for (const [index, change] of file.shows.entries()) {
     display.header(`Show ${change.show_id} on ${change.date} [${index + 1}/${file.shows.length}]`);
