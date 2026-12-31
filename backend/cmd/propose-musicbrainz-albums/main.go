@@ -157,7 +157,7 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	}
 	names := map[uint]string{}
 	var artistIDs []string
-	for _, a := range from.artists {
+	for _, a := range from.Artists {
 		names[a.ArtistID] = a.Name
 		if a.MBID != "" {
 			artistIDs = append(artistIDs, a.MBID)
@@ -170,7 +170,7 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 		return errors.New("no artist in this database has a MusicBrainz id; nothing to report")
 	}
 
-	labels := newOurLabels(from.labels)
+	labels := newOurLabels(from.Labels)
 	found, err := dump.FindAlbums(ctx, artistIDs, labels.isLike)
 	if err != nil {
 		return err
@@ -179,7 +179,7 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	for _, f := range found.Albums {
 		groups = append(groups, f.MBID)
 	}
-	for _, release := range from.releases {
+	for _, release := range from.Releases {
 		if release.ReleaseGroupID != "" {
 			groups = append(groups, release.ReleaseGroupID)
 		}

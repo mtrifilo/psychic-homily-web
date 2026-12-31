@@ -32,6 +32,46 @@ import (
 // are seen — a deliberate change from the pre-refactor CreateRelease (which checked on
 // the base DB), matching the FindOrCreateArtistTx funnel.
 func createReleaseTx(tx *gorm.DB, req *contracts.CreateReleaseRequest, source string, apply func(*catalogm.Release)) (*catalogm.Release, error) {
+	release, err := insertReleaseTx(tx, req, source, apply)
+	if err != nil {
+		return nil, err
+	}
+
+	// Keep the artist Bandcamp embed fresh: if this release carries an
+	// embeddable /album|/track Bandcamp link and a credited artist's embed is still
+	// NULL, fill it (release_derived). Same tx, so a failure rolls the whole create
+	// back. No-op when there's no Bandcamp link or no empty artist.
+	if err := fillReleaseDerivedEmbedsForRelease(tx, release.ID); err != nil {
+		return nil, err
+	}
+
+	// Prompt on-create cover-art enrichment via the transactional outbox. Same tx as
+	// the release create (atomic), best-effort (never fails the create, see
+	// enqueueImageEnrich).
+	enqueueImageEnrich(tx, catalogm.ImageEnrichEntityRelease, release.ID)
+
+	// The release-alert accrual hook; see enqueueArtistReleaseAlerts.
+	enqueueArtistReleaseAlerts(tx, release, creditedArtistIDs(req))
+
+	return release, nil
+}
+
+// creditedArtistIDs are the artists of a request, each once: artist_releases is
+// keyed on (artist_id, release_id, role), so one artist can be credited in two
+// roles and must still be one accrual.
+func creditedArtistIDs(req *contracts.CreateReleaseRequest) []uint {
+	ids := make([]uint, 0, len(req.Artists))
+	for _, a := range req.Artists {
+		ids = append(ids, a.ArtistID)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
+// insertReleaseTx is the part of createReleaseTx that every new release needs: the
+// row with its slug, its credits and its links. It starts nothing that follows
+// from them, so a caller other than createReleaseTx has to decide on that.
+func insertReleaseTx(tx *gorm.DB, req *contracts.CreateReleaseRequest, source string, apply func(*catalogm.Release)) (*catalogm.Release, error) {
 	releaseType := catalogm.ReleaseType(req.ReleaseType)
 	if releaseType == "" {
 		releaseType = catalogm.ReleaseTypeLP
@@ -57,11 +97,6 @@ func createReleaseTx(tx *gorm.DB, req *contracts.CreateReleaseRequest, source st
 	}
 
 	// Create artist_releases entries
-	//
-	// The credited ids feed the release-alert accrual below, de-duplicated
-	// because artist_releases is keyed on (artist_id, release_id, role): one
-	// artist credited in two roles must still be one accrual.
-	creditedArtistIDs := make([]uint, 0, len(req.Artists))
 	for i, artistEntry := range req.Artists {
 		role := artistEntry.Role
 		if role == "" {
@@ -76,7 +111,6 @@ func createReleaseTx(tx *gorm.DB, req *contracts.CreateReleaseRequest, source st
 		if err := tx.Create(ar).Error; err != nil {
 			return nil, fmt.Errorf("failed to create artist-release link: %w", err)
 		}
-		creditedArtistIDs = append(creditedArtistIDs, ar.ArtistID)
 	}
 
 	// Create external links, refusing the whole release rather than dropping a
@@ -102,24 +136,6 @@ func createReleaseTx(tx *gorm.DB, req *contracts.CreateReleaseRequest, source st
 			return nil, fmt.Errorf("failed to create external link: %w", err)
 		}
 	}
-
-	// PSY-1189: keep the artist Bandcamp embed fresh — if this release carries an
-	// embeddable /album|/track Bandcamp link and a credited artist's embed is still
-	// NULL, fill it (release_derived). Same tx, so a failure rolls the whole create
-	// back. No-op when there's no Bandcamp link or no empty artist.
-	if err := fillReleaseDerivedEmbedsForRelease(tx, release.ID); err != nil {
-		return nil, err
-	}
-
-	// PSY-1247: prompt on-create cover-art enrichment via the transactional outbox.
-	// Same tx as the release create (atomic), best-effort (never fails the create —
-	// see enqueueImageEnrich).
-	enqueueImageEnrich(tx, catalogm.ImageEnrichEntityRelease, release.ID)
-
-	// The release-alert accrual hook; see enqueueArtistReleaseAlerts. A release
-	// created outside createReleaseTx never alerts.
-	slices.Sort(creditedArtistIDs)
-	enqueueArtistReleaseAlerts(tx, release, slices.Compact(creditedArtistIDs))
 
 	return release, nil
 }

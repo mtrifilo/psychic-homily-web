@@ -16,10 +16,11 @@ import (
 // Accrual for the artist new-release weekly roundup.
 //
 // Releases have no visibility transition (insert is publication), so the hook is
-// the insert itself, inside createReleaseTx. Its callers, CreateRelease and
-// FindOrCreateReleaseByReleaseGroupMBID, are the only service-layer release
-// creators; the seed commands and e2e fixtures bypass it and correctly accrue
-// nothing, so an integration test must go through the funnel.
+// the insert itself, inside createReleaseTx, which CreateRelease and
+// FindOrCreateReleaseByReleaseGroupMBID call, and CreateMusicBrainzAlbumTx, which
+// announces fewer. These are the only service-layer release creators; the seed
+// commands and e2e fixtures bypass them and correctly accrue nothing, so an
+// integration test must go through the funnel.
 //
 // No backfill: artist_release_alert_batch ships empty and only this function
 // writes to it. A merge can move rows but never manufacture one.

@@ -81,7 +81,7 @@ const (
 	KindUndo    = "undo"
 )
 
-// Plan is everything a confirmed run writes to the artists table.
+// Plan is everything a confirmed run writes.
 type Plan[C any] interface {
 	// PlanKind is one of the kinds above.
 	PlanKind() string
@@ -110,6 +110,9 @@ func DigestOf(label, target string, plan any) (string, error) {
 // ApplyRun is one run of a command that writes a reviewed plan.
 type ApplyRun[C any, P Plan[C]] struct {
 	Title, Target, Intro string
+	// Lock closes what the plan is checked against to other writers until the
+	// transaction ends. LockArtists when nil.
+	Lock func(tx *gorm.DB) error
 	// Make reads the database and plans. A confirmed run calls it again once it
 	// has the lock.
 	Make func(tx *gorm.DB) (P, error)
@@ -117,6 +120,10 @@ type ApplyRun[C any, P Plan[C]] struct {
 	Print func(out *bytes.Buffer, p P)
 	// Preview prints the plan and what else a dry run says about it.
 	Preview func(out *bytes.Buffer, tx *gorm.DB, p P) error
+	// Prepare, when set, fills in what only a confirmed run has, such as the ids of
+	// new rows. It runs after the digest was compared and before the record is
+	// written.
+	Prepare func(tx *gorm.DB, p P) (P, error)
 }
 
 // QuietSession gives a handle that logs nothing. The configured logger prints a
@@ -178,7 +185,11 @@ func (a ApplyRun[C, P]) confirm(database *gorm.DB, opts ApplyOptions, out *bytes
 		if err := SetWriteTimeouts(tx); err != nil {
 			return err
 		}
-		if err := LockArtists(tx); err != nil {
+		lock := a.Lock
+		if lock == nil {
+			lock = LockArtists
+		}
+		if err := lock(tx); err != nil {
 			return err
 		}
 		p, digest, err := a.plan(tx)
@@ -191,6 +202,11 @@ func (a ApplyRun[C, P]) confirm(database *gorm.DB, opts ApplyOptions, out *bytes
 		}
 		if len(p.PlanChanges()) == 0 {
 			return errors.New("the plan changes nothing")
+		}
+		if a.Prepare != nil {
+			if p, err = a.Prepare(tx, p); err != nil {
+				return err
+			}
 		}
 		if file, err = os.OpenFile(opts.RecordPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err != nil {
 			return fmt.Errorf("record file: %w", err)

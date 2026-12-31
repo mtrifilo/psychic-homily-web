@@ -309,7 +309,7 @@ type Release struct {
 	Year      *int   `json:"year"`
 	// Artists are the names of its artists here. Releases are also looked up by
 	// name, so none of them has to be an artist of the album.
-	Artists []string `json:"artists"`
+	Artists []string `json:"artists" gorm:"-"`
 	// ReleaseGroupID is the stored id, which can be an old one, or empty.
 	ReleaseGroupID string `json:"release_group_id"`
 }

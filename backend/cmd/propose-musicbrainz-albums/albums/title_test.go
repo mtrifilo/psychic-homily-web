@@ -1,4 +1,4 @@
-package main
+package albums
 
 import (
 	"strings"
@@ -26,9 +26,9 @@ func TestNearTitle(t *testing.T) {
 }
 
 func TestWholeTitle(t *testing.T) {
-	assert.Equal(t, wholeTitle("Dream Griever"), wholeTitle("DreamGriever EP"))
-	assert.Equal(t, wholeTitle("Southern Air (B-Sides)"), wholeTitle("Southern Air (b\u2010sides)"))
-	assert.NotEqual(t, wholeTitle("Southern Air"), wholeTitle("Southern Air (Deluxe)"))
+	assert.Equal(t, WholeTitle("Dream Griever"), WholeTitle("DreamGriever EP"))
+	assert.Equal(t, WholeTitle("Southern Air (B-Sides)"), WholeTitle("Southern Air (b\u2010sides)"))
+	assert.NotEqual(t, WholeTitle("Southern Air"), WholeTitle("Southern Air (Deluxe)"))
 }
 
 func TestShareTitle(t *testing.T) {
