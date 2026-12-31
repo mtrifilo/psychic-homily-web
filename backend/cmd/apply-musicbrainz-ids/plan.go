@@ -29,11 +29,21 @@ type skip struct {
 	Reason   string
 }
 
+// match is an artist of ours and the MusicBrainz id to save for it.
+type match struct {
+	ArtistID uint
+	Name     string
+	MBID     string
+}
+
 // plan is everything a confirmed run writes, and what it leaves out.
 type plan struct {
 	Kind    string
 	Changes []change
 	Skips   []skip
+	// Reviews has what a reviewed list says about each of its artists, by artist
+	// id. The digest covers it, so the reasons confirmed are the ones that were read.
+	Reviews map[uint]review `json:",omitempty"`
 }
 
 // mbid is the id a change is about: the one saved, or the one cleared.
@@ -95,34 +105,33 @@ func loadStored(tx *gorm.DB, artistIDs []uint) (stored, error) {
 	return s, nil
 }
 
-// planSave plans one save per entry, or a skip that says why not. merged gives
-// the old ids of each proposed one.
-func planSave(chosen []proposals.Entry, merged map[string][]string, now stored) plan {
+// planSave plans one save per match, or a skip that says why not. merged gives
+// the old ids of each new one.
+func planSave(matches []match, merged map[string][]string, now stored) plan {
 	p := plan{Kind: mbtool.KindSave}
-	for _, e := range chosen {
-		id := e.Proposed.MBID
-		if reason := whyNotSaved(e, merged[id], now); reason != "" {
-			p.Skips = append(p.Skips, skip{ArtistID: e.ArtistID, Name: e.Name, MBID: id, Reason: reason})
+	for _, m := range matches {
+		if reason := whyNotSaved(m, merged[m.MBID], now); reason != "" {
+			p.Skips = append(p.Skips, skip{ArtistID: m.ArtistID, Name: m.Name, MBID: m.MBID, Reason: reason})
 			continue
 		}
-		p.Changes = append(p.Changes, change{ArtistID: e.ArtistID, Name: e.Name, Before: now.byID[e.ArtistID].MBID, After: &id})
+		p.Changes = append(p.Changes, change{ArtistID: m.ArtistID, Name: m.Name, Before: now.byID[m.ArtistID].MBID, After: &m.MBID})
 	}
 	return p
 }
 
-func whyNotSaved(e proposals.Entry, mergedIDs []string, now stored) string {
-	artist, exists := now.byID[e.ArtistID]
+func whyNotSaved(m match, mergedIDs []string, now stored) string {
+	artist, exists := now.byID[m.ArtistID]
 	switch {
 	case !exists:
 		return "the artist no longer exists"
-	case artist.Name != e.Name:
+	case artist.Name != m.Name:
 		return fmt.Sprintf("the artist is now named %q", artist.Name)
-	case artist.idKey() == e.Proposed.MBID:
+	case artist.idKey() == m.MBID:
 		return "the artist already has this id"
 	case artist.idKey() != "":
 		return fmt.Sprintf("the artist already has another id, %q", *artist.MBID)
 	}
-	if held := now.holding[e.Proposed.MBID]; len(held) > 0 {
+	if held := now.holding[m.MBID]; len(held) > 0 {
 		return fmt.Sprintf("artist %d, %q, has this id", held[0].ID, held[0].Name)
 	}
 	for _, old := range mergedIDs {

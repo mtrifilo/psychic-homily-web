@@ -1,22 +1,41 @@
-// Command apply-musicbrainz-ids saves the MusicBrainz ids that a reviewed
-// report of propose-musicbrainz-ids proposes, and can undo that.
+// Command apply-musicbrainz-ids saves MusicBrainz ids for artists of ours: those
+// that a reviewed report of propose-musicbrainz-ids proposes, or those of a list
+// that a person checked by hand. It can undo either.
 //
 // Usage:
 //
 //	# Dry run (default): prints the plan and its digest.
 //	go run ./cmd/apply-musicbrainz-ids --env <file> --proposals <report.json> --dump <dir>
+//	go run ./cmd/apply-musicbrainz-ids --env <file> --reviewed <list.json> --dump <dir>
 //	go run ./cmd/apply-musicbrainz-ids --env <file> --undo <record.jsonl>
 //
 //	# Write exactly the reviewed plan: the same command, and
 //	    --confirm --expect-plan <digest> --record <new file.jsonl>
 //
-// It saves the proposals of tiers 1 and 2 with no evidence against them, and no
-// other. It writes artists.musicbrainz_artist_id alone, and only where it is
-// empty. An artist that is gone, renamed or has an id by now is skipped, and so
-// is one whose proposed id, or an old id merged into it, another artist of ours
-// has. --dump is the download the report was made from; it holds the old ids.
-// The report must be as it was written: one with a verdict in its sample is
-// refused, whatever the verdict says.
+// It writes artists.musicbrainz_artist_id alone, and only where it is empty. An
+// artist that is gone, renamed or has an id by now is skipped, and so is one
+// whose new id, or an old id merged into it, another artist of ours has. --dump
+// is an unpacked MusicBrainz download; it holds the old ids.
+//
+// Of a report it saves the proposals of tiers 1 and 2 with no evidence against
+// them, and no other. --dump is the download the report was made from. The report
+// must be as it was written: one with a verdict in its sample is refused, whatever
+// the verdict says.
+//
+// --reviewed takes a list of its own, and saves all of it:
+//
+//	{"database": "<the target that a dry run prints>",
+//	 "artists": [{"artist_id": 1, "name": "<the artist's name as we have it>",
+//	   "musicbrainz_id": "...", "musicbrainz_name": "<the name in the download>",
+//	   "reason": "<why this is the same act>", "reviewed": true}]}
+//
+// Every field is required, and "reviewed" says that a person checked the match.
+// The whole list is refused when an artist or an id is there twice, or when one of
+// the ids is not the current id of an artist in the download with exactly the
+// listed name. The list does not say which download it was made with: these checks
+// run against the one given, and the dry run prints when that was exported. Use the
+// newest, since it knows the most merged ids. The name cannot tell two acts of the
+// same name apart, so the dry run also prints what MusicBrainz writes to do that.
 //
 // The undo empties an id only where it is still the one saved.
 //
@@ -67,6 +86,7 @@ type options struct {
 	mbtool.ApplyOptions
 
 	proposalsPath string
+	reviewedPath  string
 	dumpDir       string
 	undoPath      string
 }
@@ -76,7 +96,8 @@ func parseOptions(args []string) (options, error) {
 	flags := flag.NewFlagSet("apply-musicbrainz-ids", flag.ContinueOnError)
 	o.AddFlags(flags)
 	flags.StringVar(&o.proposalsPath, "proposals", "", "The reviewed report of propose-musicbrainz-ids to save from")
-	flags.StringVar(&o.dumpDir, "dump", "", "With --proposals: the unpacked MusicBrainz download the report was made from")
+	flags.StringVar(&o.reviewedPath, "reviewed", "", "Instead of --proposals: a list of ids that a person checked by hand")
+	flags.StringVar(&o.dumpDir, "dump", "", "With --proposals: the unpacked MusicBrainz download the report was made from. With --reviewed: the newest one")
 	flags.StringVar(&o.undoPath, "undo", "", "Instead of --proposals: the record of the save to undo")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
@@ -84,11 +105,17 @@ func parseOptions(args []string) (options, error) {
 	if err := o.Check(flags); err != nil {
 		return options{}, err
 	}
+	sources := 0
+	for _, path := range []string{o.proposalsPath, o.reviewedPath, o.undoPath} {
+		if path != "" {
+			sources++
+		}
+	}
 	switch {
-	case (o.proposalsPath == "") == (o.undoPath == ""):
-		return options{}, errors.New("give either --proposals <report> or --undo <record>")
-	case (o.proposalsPath == "") != (o.dumpDir == ""):
-		return options{}, errors.New("--dump <directory> goes with --proposals, and --proposals needs it")
+	case sources != 1:
+		return options{}, errors.New("give exactly one of --proposals <report>, --reviewed <list> and --undo <record>")
+	case (o.undoPath == "") != (o.dumpDir != ""):
+		return options{}, errors.New("--dump <directory> goes with --proposals and --reviewed, and both need it")
 	}
 	return o, nil
 }
@@ -111,7 +138,7 @@ func main() {
 	}
 }
 
-// source is what a run plans from: a report to save, or a save to undo.
+// source is what a run plans from: a report or a list to save, or a save to undo.
 type source struct {
 	intro     string
 	artistIDs []uint
@@ -119,8 +146,11 @@ type source struct {
 }
 
 func openSource(ctx context.Context, opts options, target string) (source, error) {
-	if opts.undoPath != "" {
+	switch {
+	case opts.undoPath != "":
 		return openSaved(opts.undoPath, target)
+	case opts.reviewedPath != "":
+		return openReviewed(ctx, opts, target)
 	}
 	return openProposals(ctx, opts, target)
 }
@@ -150,18 +180,27 @@ func openProposals(ctx context.Context, opts options, target string) (source, er
 			r.Download.ExportedAt.UTC().Format(time.RFC3339), dump.ExportedAt.UTC().Format(time.RFC3339))
 	}
 	chosen, intro := choose(r)
-	artistIDs, mbids := make([]uint, len(chosen)), make([]string, len(chosen))
+	matches := make([]match, len(chosen))
 	for i, e := range chosen {
-		artistIDs[i], mbids[i] = e.ArtistID, e.Proposed.MBID
+		matches[i] = match{ArtistID: e.ArtistID, Name: e.Name, MBID: e.Proposed.MBID}
+	}
+	return saveSource(ctx, dump, matches, fmt.Sprintf("Report: %s, made %s\n%s", opts.proposalsPath, r.GeneratedAt.UTC().Format(time.RFC3339), intro))
+}
+
+// saveSource plans to save matches. The download gives the old ids of each.
+func saveSource(ctx context.Context, dump *mbdump.Dump, matches []match, intro string) (source, error) {
+	artistIDs, mbids := make([]uint, len(matches)), make([]string, len(matches))
+	for i, m := range matches {
+		artistIDs[i], mbids[i] = m.ArtistID, m.MBID
 	}
 	merged, err := dump.MergedArtistIDs(ctx, mbids)
 	if err != nil {
 		return source{}, err
 	}
 	return source{
-		intro:     fmt.Sprintf("Report: %s, made %s\n%s", opts.proposalsPath, r.GeneratedAt.UTC().Format(time.RFC3339), intro),
+		intro:     intro,
 		artistIDs: artistIDs,
-		plan:      func(now stored) plan { return planSave(chosen, merged, now) },
+		plan:      func(now stored) plan { return planSave(matches, merged, now) },
 	}, nil
 }
 
@@ -266,10 +305,12 @@ func printPlan(out *bytes.Buffer, p plan, perArtist map[uint]plays) {
 			fmt.Fprintf(out, "  (plays not linked to it: %d)", n.Waiting+n.SetAside+n.Elsewhere)
 		}
 		fmt.Fprintln(out)
+		p.printReview(out, c.ArtistID)
 	}
 	fmt.Fprintf(out, "\nSkipped: %d\n", len(p.Skips))
 	for _, s := range p.Skips {
 		fmt.Fprintf(out, "  artist %d %q, %s: %s\n", s.ArtistID, s.Name, s.MBID, s.Reason)
+		p.printReview(out, s.ArtistID)
 	}
 	fmt.Fprintln(out)
 }

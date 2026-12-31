@@ -63,7 +63,11 @@ func (s *ApplySuite) SetupTest() {
 		artists[n] = mbid(n)
 	}
 	// The old id 108 was merged into 8.
-	s.dump = mbdumptest.Write(s.T(), mbdumptest.Dump{Artists: artists, Merged: map[string]int{mbid(108): 8}})
+	s.dump = mbdumptest.Write(s.T(), mbdumptest.Dump{Artists: artists, Merged: map[string]int{mbid(108): 8},
+		Names:   map[int]string{1: "The Sun", 2: "Moon"},
+		Details: map[int]mbdumptest.Detail{1: {Comment: `the "bright" one`}},
+		// A download without any web link lacks the tables that hold them.
+		URLs: []mbdumptest.URL{{Artist: 1, URL: "https://sun.example/"}}})
 	dump, err := mbdump.Open(s.dump)
 	s.Require().NoError(err)
 	s.report = proposals.Report{DryRun: true, GeneratedAt: time.Now(), Database: s.target}
