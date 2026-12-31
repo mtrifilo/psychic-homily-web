@@ -266,7 +266,7 @@ Notes: Two catalogue labels on stage. Matador Records (271 artists, no releases)
 4. `expect url path=/labels?sort=name`
 5. `expect visible within(role=table name="Labels") role=link name="Matador Records"`
 
-**Covers** `frontend/app/labels/page.tsx`, `frontend/features/labels/{api,labelList,listFirstScreen,types}.ts`, `frontend/features/labels/hooks/useLabels.ts`, `frontend/features/labels/components/Label{List,ListTable,Search}.tsx`, `backend/internal/api/handlers/catalog/{label,label_near_counts}.go`, `backend/internal/services/catalog/{label,label_upcoming}.go`
+**Covers** `frontend/app/labels/page.tsx`, `frontend/features/labels/{api,labelList,listFirstScreen,types}.ts`, `frontend/features/labels/hooks/useLabels.ts`, `frontend/features/labels/components/Label{List,ListTable,Search}.tsx`, `backend/internal/api/handlers/catalog/{label,label_near_counts}.go`
 
 Notes: The show counts and near counts are not checked: which label has shows on stage moves with the calendar, and on 2026-12-31 none had any.
 

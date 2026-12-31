@@ -8,8 +8,7 @@
     "frontend/features/labels/{api,labelList,listFirstScreen,types}.ts",
     "frontend/features/labels/hooks/useLabels.ts",
     "frontend/features/labels/components/Label{List,ListTable,Search}.tsx",
-    "backend/internal/api/handlers/catalog/{label,label_near_counts}.go",
-    "backend/internal/services/catalog/{label,label_upcoming}.go"
+    "backend/internal/api/handlers/catalog/{label,label_near_counts}.go"
   ],
   "reach": [
     { "action": "goto", "path": "/labels" },
