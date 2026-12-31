@@ -51,12 +51,13 @@ const (
 	skipSaved        = "it already has this value"
 	skipFilled       = "it has another value now"
 	skipInUse        = "another of our artists has the link"
+	skipNotJudged    = "it no longer has the value that the list gives as the one before"
 	skipRemoved      = "somebody removed a value there by an edit"
 	skipChanged      = "it was changed since the save, and stays"
 	skipEmpty        = "it is empty now"
 )
 
-var skipReasons = []string{skipGone, skipRenamed, skipID, skipSharedID, skipContradicted, skipFilled, skipInUse, skipRemoved, skipChanged, skipEmpty, skipSaved}
+var skipReasons = []string{skipGone, skipRenamed, skipID, skipSharedID, skipContradicted, skipFilled, skipNotJudged, skipInUse, skipRemoved, skipChanged, skipEmpty, skipSaved}
 
 // skip is a value the source names that is not written.
 type skip struct {
@@ -304,10 +305,8 @@ func whyNotTheValue(a fillsOf, f fill, before values, now stored) (reason, detai
 	case f.field == placeField:
 		return "", ""
 	}
-	for _, other := range now.holdingPage[f.account] {
-		if other.ID != a.artistID {
-			return skipInUse, fmt.Sprintf("%s: %s", f.after, other.describe())
-		}
+	if other := now.otherHolding(f.account, a.artistID); other != nil {
+		return skipInUse, fmt.Sprintf("%s: %s", f.after, other.describe())
 	}
 	return "", ""
 }
@@ -324,14 +323,18 @@ func planUndo(saved []change, now stored) plan {
 		}
 		s := skip{ArtistID: c.ArtistID, Name: c.Name, Field: c.Field}
 		switch {
+		case exists && before.same(c.After):
+			if other := now.holdingReplaced(c); other != nil {
+				s.Reason, s.Detail = skipInUse, fmt.Sprintf("%s: %s", c.Before, other.describe())
+				break
+			}
+			p.Changes = append(p.Changes, change{ArtistID: c.ArtistID, Name: artist.Name, Field: c.Field, Before: before, After: c.Before})
+			continue
 		case !exists:
 			s.Reason = skipGone
 			if held := now.holdingLink(c); len(held) > 0 {
 				s.Detail = fmt.Sprintf("%s has %s now and keeps it", held[0].describe(), c.After)
 			}
-		case before.same(c.After):
-			p.Changes = append(p.Changes, change{ArtistID: c.ArtistID, Name: artist.Name, Field: c.Field, Before: before, After: c.Before})
-			continue
 		case before.blank():
 			s.Reason = skipEmpty
 		default:
@@ -342,14 +345,14 @@ func planUndo(saved []change, now stored) plan {
 	return p
 }
 
-// checkSaved refuses changes that this command cannot have saved.
-func checkSaved(changes []change) error {
+// checkSaved refuses a record that this command cannot have written.
+func checkSaved(r mbtool.Record[change]) error {
 	type key struct {
 		artist uint
 		field  string
 	}
 	seen := map[key]bool{}
-	for _, c := range changes {
+	for _, c := range r.Changes {
 		if c.ArtistID == 0 || c.Field != placeField && !slices.Contains(fills.LinkFields, c.Field) {
 			return fmt.Errorf("artist %d, field %q: no such artist or field", c.ArtistID, c.Field)
 		}
@@ -363,8 +366,8 @@ func checkSaved(changes []change) error {
 				}
 			}
 		}
-		if !c.Before.blank() || c.After.blank() {
-			return fmt.Errorf("artist %d, field %s: it did not go from empty to a value", c.ArtistID, c.Field)
+		if c.After.blank() || r.Kind == mbtool.KindSave && !c.Before.blank() || c.Before.same(c.After) {
+			return fmt.Errorf("artist %d, field %s: a %s does not make such a change", c.ArtistID, c.Field, r.Kind)
 		}
 		k := key{c.ArtistID, c.Field}
 		if seen[k] {
@@ -404,6 +407,9 @@ func (p plan) Write(tx *gorm.DB) error {
 	byArtist := map[uint]*row{}
 	var rows []*row
 	for _, c := range p.Changes {
+		if p.Kind == mbtool.KindSave && !c.Before.blank() {
+			return fmt.Errorf("artist %d, field %s has a value, and a save fills only what is empty", c.ArtistID, c.Field)
+		}
 		r := byArtist[c.ArtistID]
 		if r == nil {
 			r = &row{ArtistID: c.ArtistID, Before: values{}, After: values{}}

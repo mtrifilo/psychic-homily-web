@@ -1,0 +1,141 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+
+	catalogm "psychic-homily-backend/internal/models/catalog"
+	"psychic-homily-backend/internal/services/mbtool"
+)
+
+func TestReadCorrections_Refuses(t *testing.T) {
+	good := correction{ArtistID: 1, Name: "Sun", Field: "instagram", Before: ptr("https://instagram.com/moon"), After: "https://instagram.com/sun"}
+	with := func(change func(*correction)) []correction {
+		c := good
+		change(&c)
+		return []correction{c}
+	}
+	_, _, err := readCorrections(writeJSON(t, []correction{good}))
+	assert.NoError(t, err)
+
+	for want, list := range map[string][]correction{
+		"has no corrections":                 {},
+		"names no artist":                    with(func(c *correction) { c.Name = "" }),
+		"is empty or has space":              with(func(c *correction) { c.After = "" }),
+		"write null for an empty one":        with(func(c *correction) { c.Before = ptr("") }),
+		"the value stays the same":           with(func(c *correction) { c.Before = &c.After }),
+		"is no link field":                   with(func(c *correction) { c.Field = "name" }),
+		"a query or a fragment":              with(func(c *correction) { c.After += "?hl=en" }),
+		"is the page of nobody":              with(func(c *correction) { c.After = "https://instagram.com/p/abc" }),
+		"Instagram":                          with(func(c *correction) { c.After = "https://example.com/sun" }),
+		"too long to store":                  with(func(c *correction) { c.Field, c.After = "state", "Ile-de-France" }),
+		`does not have "Atlantis"`:           with(func(c *correction) { c.Field, c.After = "country", "Atlantis" }),
+		"it is there twice":                  {good, good},
+		`names the artist "Sun", not "Moon"`: {good, {ArtistID: 1, Name: "Moon", Field: "city", After: "Chicago"}},
+		"artist 1 would get the same link":   {good, {ArtistID: 2, Name: "Moon", Field: "instagram", After: "https://www.instagram.com/SUN"}},
+	} {
+		_, _, err := readCorrections(writeJSON(t, list))
+		assert.ErrorContains(t, err, want)
+	}
+}
+
+func (s *ApplySuite) TestCorrections() {
+	insta := func(name string) *string { return ptr("https://www.instagram.com/" + name) }
+	link := func(name string) func(*catalogm.Artist) {
+		return func(a *catalogm.Artist) { a.Social.Instagram = insta(name) }
+	}
+	place := func(city, state, country *string) func(*catalogm.Artist) {
+		return func(a *catalogm.Artist) { a.City, a.State, a.Country = city, state, country }
+	}
+	both := s.artist("Both", "", func(a *catalogm.Artist) {
+		a.Social.Bandcamp, a.Social.Spotify = ptr("https://wrong.bandcamp.com"), ptr("https://open.spotify.com/artist/AAAAAAAAAAAAAAAAAAAAAA")
+		a.BandcampEmbedURL = ptr("https://wrong.bandcamp.com/album/one")
+		a.ImageURL, a.ImageSource = ptr("https://i.scdn.co/image/1"), ptr("spotify")
+	})
+	moved := s.artist("Moved", "", place(ptr("Chicago"), ptr(" "), ptr("United Kingdom")))
+	halfChanged := s.artist("Half Changed", "", place(ptr("Tokyo"), nil, ptr("Germany")))
+	edited, renamed := s.artist("Edited", "", link("byhand")), s.artist("New Name", "", link("wrong2"))
+	taker, holder := s.artist("Taker", "", link("wrong3")), s.artist("Holder", "", func(a *catalogm.Artist) { a.Social.Instagram = ptr("@TAKEN") })
+	done := s.artist("Done", "", link("right"))
+	wasEmpty := s.artist("Was Empty", "", link("filledsince"))
+	bystander := s.artist("Bystander", "", link("bystander"))
+
+	entry := func(artist uint, name, field string, before *string, after string) correction {
+		return correction{ArtistID: artist, Name: name, Field: field, Before: before, After: after, Part: "fix"}
+	}
+	list := []correction{
+		entry(both, "Both", "bandcamp", ptr("https://wrong.bandcamp.com"), "https://right.bandcamp.com"),
+		entry(both, "Both", "spotify", ptr("https://open.spotify.com/artist/AAAAAAAAAAAAAAAAAAAAAA"), "https://open.spotify.com/artist/BBBBBBBBBBBBBBBBBBBBBB"),
+		entry(moved, "Moved", "state", nil, "IL"),
+		entry(moved, "Moved", "country", ptr("United Kingdom"), "United States"),
+		entry(halfChanged, "Half Changed", "city", ptr("Tokyo"), "New York"),
+		entry(halfChanged, "Half Changed", "state", nil, "NY"),
+		entry(halfChanged, "Half Changed", "country", ptr("Japan"), "United States"),
+		entry(edited, "Edited", "instagram", insta("wrong1"), *insta("right1")),
+		entry(renamed, "Old Name", "instagram", insta("wrong2"), *insta("right2")),
+		entry(taker, "Taker", "instagram", insta("wrong3"), *insta("taken")),
+		entry(done, "Done", "instagram", insta("wrong4"), *insta("right")),
+		entry(wasEmpty, "Was Empty", "instagram", nil, *insta("right5")),
+		entry(999999, "Gone", "instagram", insta("wrong6"), *insta("right6")),
+	}
+	before := s.all()
+	opts := options{correctionsPath: writeJSON(s.T(), list)}
+	out, digest := s.dryRun(opts)
+	s.True(strings.HasPrefix(digest, "correct3-skip7-"), digest)
+	for _, want := range []string{
+		"our artists: corrections (DRY RUN)", "13 entries, 10 changes with each place as one\n      13  \"fix\"\n", "To replace: 3 values of 2 artists\n",
+		`"Both", bandcamp: "https://wrong.bandcamp.com" -> "https://right.bandcamp.com"`,
+		`"Moved", place: "Chicago, United Kingdom" -> "Chicago, IL, United States"`,
+		skipNotJudged + ": 3\n", `"Half Changed", place ("Tokyo, Germany")`, `"Edited", instagram ("https://www.instagram.com/byhand")`, `"Was Empty", instagram`,
+		skipRenamed + ": 1\n", skipGone + ": 1\n", skipSaved + ": 1\n",
+		skipInUse + ": 1\n", fmt.Sprintf(`"Taker", instagram ("https://www.instagram.com/taken": artist %d, "Holder")`, holder),
+		"keep an album player, which the page goes on showing: 1\n", `"Both", "https://wrong.bandcamp.com/album/one"`, "keep a photo from Spotify: 1\n",
+	} {
+		s.Contains(out, want)
+	}
+	s.NotContains(out, "cleared with its button")
+	s.Equal(before, s.all())
+
+	opts = s.confirmed(opts, digest)
+	_, err := s.run(opts)
+	s.Require().NoError(err)
+	a := s.get(both)
+	s.Equal([]string{"https://right.bandcamp.com", "https://open.spotify.com/artist/BBBBBBBBBBBBBBBBBBBBBB"}, []string{*a.Social.Bandcamp, *a.Social.Spotify})
+	s.Equal("https://wrong.bandcamp.com/album/one", *a.BandcampEmbedURL)
+	s.WithinDuration(time.Now(), a.UpdatedAt, time.Minute)
+	a = s.get(moved)
+	s.Equal([]string{"Chicago", "IL", "United States", "16980"}, []string{*a.City, *a.State, *a.Country, *a.Metro})
+	after := s.all()
+	for _, id := range []uint{halfChanged, edited, renamed, taker, holder, done, wasEmpty, bystander} {
+		s.Equal(before[id], after[id])
+	}
+	_, again := s.dryRun(options{correctionsPath: opts.correctionsPath})
+	s.True(strings.HasPrefix(again, "correct0-skip10-"), again)
+
+	// The old link may since have gone to the artist it belongs to.
+	owner := s.artist("Owner", "", func(a *catalogm.Artist) { a.Social.Bandcamp = ptr("https://wrong.bandcamp.com") })
+	undo := options{undoPath: opts.RecordPath}
+	out, digest = s.dryRun(undo)
+	s.True(strings.HasPrefix(digest, "undo2-skip1-"), digest)
+	s.Contains(out, fmt.Sprintf(`"Both", bandcamp ("https://wrong.bandcamp.com": artist %d, "Owner")`, owner))
+	s.Contains(out, `"Moved", place: "Chicago, IL, United States" -> "Chicago, United Kingdom"`)
+	s.Require().NoError(s.db.Exec("DELETE FROM artists WHERE id = ?", owner).Error)
+	_, digest = s.dryRun(undo)
+	_, err = s.run(s.confirmed(undo, digest))
+	s.Require().NoError(err)
+	s.Equal(before, s.all(), "every value is as it was stored")
+}
+
+// What keeps a report from ever replacing a value, whatever the plan says.
+func (s *ApplySuite) TestASaveNeverWritesOverAValue() {
+	sun := s.artist("Sun", "", func(a *catalogm.Artist) { a.Social.Website = ptr("https://sun.example") })
+	c := change{ArtistID: sun, Field: "website", Before: values{"website": ptr("https://sun.example")}, After: values{"website": ptr("https://moon.example")}}
+	s.Require().ErrorContains(plan{Kind: mbtool.KindSave, Changes: []change{c}}.Write(s.db), "a save fills only what is empty")
+	s.Equal("https://sun.example", *s.get(sun).Social.Website)
+	s.Require().NoError(plan{Kind: mbtool.KindCorrect, Changes: []change{c}}.Write(s.db))
+	s.Equal("https://moon.example", *s.get(sun).Social.Website)
+}
