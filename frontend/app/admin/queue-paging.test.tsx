@@ -95,6 +95,32 @@ describe.each([
 })
 
 describe('users search', () => {
+  it('names only the term the rows on screen answer', () => {
+    vi.useFakeTimers()
+    try {
+      goTo('tab=users')
+      answer(2, 437)
+      const { rerender } = render(<AdminUsersPage />)
+      const pending = { ...useList(), isPlaceholderData: true }
+      useList.mockReturnValue(pending)
+      fireEvent.change(screen.getByPlaceholderText('Search by email or username...'), {
+        target: { value: 'marlow' },
+      })
+      act(() => vi.advanceTimersByTime(300))
+      expect(screen.getByText('437 users')).toBeInTheDocument()
+
+      useList.mockReturnValue({ ...pending, data: { users: [], total: 0 } })
+      rerender(<AdminUsersPage />)
+      expect(screen.queryByText('No Users Found')).not.toBeInTheDocument()
+
+      answer(2, 2)
+      rerender(<AdminUsersPage />)
+      expect(screen.getByText('2 users matching "marlow"')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('asks for page one of the new term before the address catches up', () => {
     vi.useFakeTimers()
     try {

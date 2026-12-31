@@ -1118,7 +1118,14 @@ export function ReleaseManagement() {
   })
   const { data: releasesData, isPlaceholderData, error } = list
   const pastTheEnd = useLastPageRedirect(page, list, pageHref)
-  const isLoading = list.isLoading || pastTheEnd
+  // An empty answer to the last filters says nothing about these.
+  const isLoading =
+    list.isLoading || pastTheEnd || (isPlaceholderData && releasesData?.total === 0)
+  // The search the rows on screen answer.
+  const [answeredSearch, setAnsweredSearch] = useState(search)
+  if (releasesData && !isPlaceholderData && answeredSearch !== search) {
+    setAnsweredSearch(search)
+  }
   const releases = releasesData?.releases ?? []
   const total = releasesData?.total ?? 0
 
@@ -1248,7 +1255,7 @@ export function ReleaseManagement() {
           <div className="mb-4 text-sm text-muted-foreground tabular-nums">
             {formatCount(total)} release
             {total !== 1 ? 's' : ''}
-            {search && ` matching "${search}"`}
+            {answeredSearch && ` matching "${answeredSearch}"`}
           </div>
 
           <div className="space-y-2">

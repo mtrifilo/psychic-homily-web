@@ -285,6 +285,40 @@ func (suite *ReleaseServiceIntegrationTestSuite) TestListReleases_TiedRowsPageBy
 	}
 }
 
+func (suite *ReleaseServiceIntegrationTestSuite) TestListReleases_SearchMatchesTitleOrArtist() {
+	artist := suite.createTestArtist("Glass Orchard")
+	create := func(title string, releaseType catalogm.ReleaseType, by *catalogm.Artist) uint {
+		r := catalogm.Release{Title: title, ReleaseType: releaseType}
+		suite.Require().NoError(suite.db.Create(&r).Error)
+		if by != nil {
+			suite.Require().NoError(suite.db.Create(&catalogm.ArtistRelease{ArtistID: by.ID, ReleaseID: r.ID}).Error)
+		}
+		return r.ID
+	}
+	for i := 0; i < 55; i++ {
+		create("Another Record", "lp", nil)
+	}
+	byTitle := create("Through the glass orchard", "ep", nil)
+	byArtistEP := create("Zebra", "ep", artist)
+	byArtistLP := create("Zither", "lp", artist)
+
+	for releaseType, want := range map[string][]uint{
+		"":   {byTitle, byArtistEP, byArtistLP},
+		"ep": {byTitle, byArtistEP},
+	} {
+		page, total, err := suite.releaseService.ListReleases(contracts.ReleaseListFilters{
+			Search: "glass orchard", ReleaseType: releaseType, Sort: "title_asc", Limit: 50,
+		})
+		suite.Require().NoError(err)
+		var got []uint
+		for _, r := range page {
+			got = append(got, r.ID)
+		}
+		suite.Equal(want, got, "type %q", releaseType)
+		suite.Equal(int64(len(want)), total)
+	}
+}
+
 func (suite *ReleaseServiceIntegrationTestSuite) TestListReleases_FilterByType() {
 	_, err := suite.releaseService.CreateRelease(&contracts.CreateReleaseRequest{Title: "LP Release", ReleaseType: "lp"})
 	suite.Require().NoError(err)

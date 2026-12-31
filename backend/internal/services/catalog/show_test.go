@@ -3076,6 +3076,34 @@ func (suite *ShowServiceIntegrationTestSuite) TestAdminShowQueues_TiedRowsPageBy
 	}
 }
 
+func (suite *ShowServiceIntegrationTestSuite) TestGetPendingShows_FiltersNarrowRowsAndTotal() {
+	here := suite.seedQueueVenue("Here Hall", "Phoenix")
+	there := suite.seedQueueVenue("There Hall", "Phoenix")
+	const user, discovery = catalogm.ShowSourceUser, catalogm.ShowSourceDiscovery
+	userHere := suite.seedQueueShows(1, catalogm.ShowStatusPending, user, here)
+	foundHere := suite.seedQueueShows(2, catalogm.ShowStatusPending, discovery, here)
+	foundThere := suite.seedQueueShows(3, catalogm.ShowStatusPending, discovery, there)
+
+	source := string(discovery)
+	for name, tc := range map[string]struct {
+		filter contracts.PendingShowsFilter
+		want   []uint
+	}{
+		"venue":            {contracts.PendingShowsFilter{VenueID: &here.ID}, slices.Concat(userHere, foundHere)},
+		"source":           {contracts.PendingShowsFilter{Source: &source}, slices.Concat(foundHere, foundThere)},
+		"venue and source": {contracts.PendingShowsFilter{VenueID: &here.ID, Source: &source}, foundHere},
+	} {
+		shows, total, err := suite.showService.GetPendingShows(50, 0, &tc.filter)
+		suite.Require().NoError(err, name)
+		var got []uint
+		for _, show := range shows {
+			got = append(got, show.ID)
+		}
+		suite.ElementsMatch(tc.want, got, name)
+		suite.Equal(int64(len(tc.want)), total, name)
+	}
+}
+
 func (suite *ShowServiceIntegrationTestSuite) TestGetPendingShowFilterOptions() {
 	empty, err := suite.showService.GetPendingShowFilterOptions()
 	suite.Require().NoError(err)

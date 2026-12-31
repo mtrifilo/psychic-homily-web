@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import PendingShowsPage from './page'
 
@@ -23,6 +23,7 @@ const goTo = (query: string) =>
 let mockPending: {
   data: { shows: { id: number; venues: { name: string }[]; source?: string }[]; total: number } | undefined
   isLoading: boolean
+  isPlaceholderData?: boolean
   error: unknown
 }
 let mockRejected: {
@@ -193,15 +194,14 @@ describe('PendingShowsPage (app/admin/pending-shows)', () => {
 
   it('keeps the chosen venue on the menu once its last show is handled', async () => {
     const user = userEvent.setup()
+    goTo('tab=pending-shows&venue=9')
     showPending(1, 2, 2)
     mockFilters.venues = [
       { id: 8, name: 'Tin Roof Hall', city: 'Tempe', state: 'AZ' },
       { id: 9, name: 'Valley Bar', city: 'Phoenix', state: 'AZ' },
     ]
     const { rerender } = render(<PendingShowsPage />)
-    await user.selectOptions(screen.getByRole('combobox'), 'Valley Bar')
 
-    goTo('tab=pending-shows&venue=9')
     showPending(1, 0, 0)
     mockQueueTotal = 1
     mockFilters = { sources: [], venues: mockFilters.venues.slice(0, 1) }
@@ -253,6 +253,28 @@ describe('PendingShowsPage (app/admin/pending-shows)', () => {
 
     fireEvent.keyDown(window, { key: 'a' })
     expect(mockBatchApprove).toHaveBeenCalledWith([2, 3], expect.anything())
+  })
+
+  it('keeps shows picked on the next page when the last approval lands', async () => {
+    const user = userEvent.setup()
+    showPending(1, 50, 134)
+    const { rerender } = render(<PendingShowsPage />)
+    await user.click(selectAll())
+    fireEvent.keyDown(window, { key: 'a' })
+
+    goTo('tab=pending-shows&page=2')
+    showPending(51, 50, 134)
+    rerender(<PendingShowsPage />)
+    await user.click(selectAll())
+    act(() => mockBatchApprove.mock.calls[0][1].onSuccess())
+    expect(screen.getByText('50 of 50 selected')).toBeInTheDocument()
+  })
+
+  it('does not call the queue empty while the rows for new filters are read', () => {
+    showPending(1, 0, 0)
+    mockPending.isPlaceholderData = true
+    render(<PendingShowsPage />)
+    expect(screen.queryByText(/No shows match|No Pending Shows/)).not.toBeInTheDocument()
   })
 
   it('lands on the new last page when the last row of the last page is handled', () => {

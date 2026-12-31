@@ -72,7 +72,14 @@ function PendingShowFilterBar({
   // Handling the last show at the chosen venue takes the venue off the menu
   // while it still filters the list, so the choice stays listed.
   const [chosenVenue, setChosenVenue] = useState({ value: '', label: '' })
-  if (venue && !venues.some(option => option.value === venue)) {
+  const listedVenue = venues.find(option => option.value === venue)
+  if (
+    listedVenue &&
+    (listedVenue.value !== chosenVenue.value || listedVenue.label !== chosenVenue.label)
+  ) {
+    setChosenVenue(listedVenue)
+  }
+  if (venue && !listedVenue) {
     venues.unshift({
       value: venue,
       label: chosenVenue.value === venue ? chosenVenue.label : venue,
@@ -108,11 +115,7 @@ function PendingShowFilterBar({
         <select
           aria-label="Filter by venue"
           value={venue}
-          onChange={e => {
-            const { value, selectedOptions } = e.target
-            setChosenVenue({ value, label: selectedOptions[0].text })
-            onChange({ venue: value })
-          }}
+          onChange={e => onChange({ venue: e.target.value })}
           className={FILTER_SELECT_CLASS}
         >
           <option value="">All venues</option>
@@ -194,8 +197,9 @@ export default function PendingShowsPage() {
 
   const shows = pendingData?.shows ?? []
   const pendingTotal = pendingData?.total ?? 0
-  const queueIsEmpty =
-    pendingTotal === 0 && (!hasFilters || queueData?.total === 0)
+  // While a filter change is read, the rows on screen still answer the last one.
+  const nothingFound = pendingTotal === 0 && !isUpdating
+  const queueIsEmpty = nothingFound && (!hasFilters || queueData?.total === 0)
 
   // Only a row on screen can be acted on: a refetch may have moved a picked
   // show off this page.
@@ -235,8 +239,15 @@ export default function PendingShowsPage() {
   // Batch approve
   const handleBatchApprove = useCallback(() => {
     if (selectedIds.size === 0) return
-    batchApproveMutation.mutate(Array.from(selectedIds), {
-      onSuccess: () => setPickedIds(new Set()),
+    const sentIds = Array.from(selectedIds)
+    batchApproveMutation.mutate(sentIds, {
+      // Only what was sent: the admin may have paged on and picked more.
+      onSuccess: () =>
+        setPickedIds(prev => {
+          const next = new Set(prev)
+          for (const id of sentIds) next.delete(id)
+          return next
+        }),
     })
   }, [selectedIds, batchApproveMutation])
 
@@ -410,7 +421,7 @@ export default function PendingShowsPage() {
                   />
                 ))}
 
-                {shows.length === 0 && (
+                {nothingFound && (
                   <div className="rounded-lg border border-border bg-card/50 p-6 text-center">
                     <p className="text-sm text-muted-foreground">
                       No shows match the current filters.

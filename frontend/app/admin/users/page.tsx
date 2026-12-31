@@ -52,7 +52,14 @@ export default function AdminUsersPage() {
     search: search.term,
     offset: (page - 1) * LIST_PAGE_SIZE,
   })
-  const { data, isLoading, isPlaceholderData, error } = list
+  const { data, isPlaceholderData, error } = list
+  // An empty answer to the last term says nothing about this one.
+  const isLoading = list.isLoading || (isPlaceholderData && data?.total === 0)
+  // The term the rows on screen answer.
+  const [answeredTerm, setAnsweredTerm] = useState('')
+  if (data && !isPlaceholderData && answeredTerm !== search.term) {
+    setAnsweredTerm(search.term)
+  }
   const pastTheEnd = useLastPageRedirect(page, list, pageHref)
 
   const searchBox = (
@@ -119,7 +126,7 @@ export default function AdminUsersPage() {
             <Users className="h-4 w-4" />
             <span className="tabular-nums">
               {formatCount(total)} user{total !== 1 ? 's' : ''}
-              {search.term && ` matching "${search.term}"`}
+              {answeredTerm && ` matching "${answeredTerm}"`}
             </span>
           </div>
 

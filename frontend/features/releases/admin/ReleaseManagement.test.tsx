@@ -224,6 +224,17 @@ describe('ReleaseManagement', () => {
     )
   })
 
+  it('does not say nothing was found while a new search is read', () => {
+    const empty = { data: { releases: [], total: 0 }, isLoading: false, error: null }
+    mockUseReleases.mockReturnValue({ ...empty, isPlaceholderData: true })
+    const { rerender } = renderWithProviders(<ReleaseManagement />)
+    expect(screen.queryByText('No Releases Found')).not.toBeInTheDocument()
+
+    mockUseReleases.mockReturnValue({ ...empty, isPlaceholderData: false })
+    rerender(<ReleaseManagement />)
+    expect(screen.getByText('No Releases Found')).toBeInTheDocument()
+  })
+
   it('keeps typing that is newer than the search arriving in the address', async () => {
     const user = userEvent.setup()
     const { rerender } = renderWithProviders(<ReleaseManagement />)
