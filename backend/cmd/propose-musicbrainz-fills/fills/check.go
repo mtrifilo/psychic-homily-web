@@ -56,6 +56,24 @@ func checkPublicName(label, value string) error {
 	return err
 }
 
+// CheckPageLink is CheckLink for a link that is about to be stored: it must also
+// lead to a page by itself, and in a platform's column to somebody's profile.
+func CheckPageLink(field, value string) error {
+	if strings.TrimSpace(value) != value {
+		return fmt.Errorf("the %s link has space around it", field)
+	}
+	if strings.ContainsAny(value, "?#") {
+		return fmt.Errorf("the %s link has a query or a fragment", field)
+	}
+	if err := CheckLink(field, value); err != nil {
+		return err
+	}
+	if account, ok := PageAccount(value); !ok || field != Website && account.Platform == "" {
+		return fmt.Errorf("%q is the page of nobody", value)
+	}
+	return nil
+}
+
 // CheckPlace refuses a place with a name that is too long to store.
 func CheckPlace(p Place) error {
 	if utf8.RuneCountInString(p.City) > maxCityLength || utf8.RuneCountInString(p.State) > maxStateLength ||

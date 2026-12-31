@@ -86,14 +86,15 @@ func TestParseOptions(t *testing.T) {
 	confirm := []string{"--confirm", "--expect-plan", "x", "--record", "n"}
 	with := func(a []string, b ...string) []string { return append(append([]string{}, a...), b...) }
 
-	for _, args := range [][]string{save, undo, with(save, confirm...), with(undo, confirm...), with(save, "--list")} {
+	for _, args := range [][]string{save, undo, {"--env", "e", "--corrections", "c"}, with(save, confirm...), with(undo, confirm...), with(save, "--list")} {
 		_, err := parseOptions(args)
 		require.NoError(t, err, args)
 	}
 	for want, args := range map[string][]string{
 		"--env is required":        {"--undo", "r"},
-		"give either --fills":      {"--env", "e"},
-		"or --undo":                with(save, "--undo", "r"),
+		"give one of --fills":      {"--env", "e"},
+		"and --undo":               with(save, "--undo", "r"),
+		"--corrections <list> and": with(save, "--corrections", "c"),
 		"--dump <directory>":       {"--env", "e", "--fills", "p", "--exclude", "x"},
 		"with [] to leave nothing": {"--env", "e", "--fills", "p", "--dump", "d"},
 		"--exclude <list> goes":    with(undo, "--exclude", "x"),
@@ -114,7 +115,15 @@ func TestCheckSaved_RefusesWhatThisCommandDidNotSave(t *testing.T) {
 		return change{ArtistID: 1, Name: "Sun", Field: "place", Before: values{"city": ptr(" "), "state": nil, "country": nil, "metro": ptr("16980")},
 			After: values{"city": nil, "state": nil, "country": ptr("Canada"), "metro": nil}}
 	}
-	require.NoError(t, checkSaved([]change{link(), place()}))
+	saved := func(kind string, changes ...change) error {
+		return checkSaved(mbtool.Record[change]{Kind: kind, Changes: changes})
+	}
+	require.NoError(t, saved(mbtool.KindSave, link(), place()))
+	replaced := link()
+	replaced.Before = values{"instagram": ptr("https://instagram.com/moon")}
+	require.NoError(t, saved(mbtool.KindCorrect, replaced, place()))
+	require.ErrorContains(t, saved(mbtool.KindSave, replaced), "a save does not make such a change")
+	require.Error(t, saved(mbtool.KindCorrect, change{ArtistID: 1, Field: "instagram", Before: link().After, After: link().After}), "no change")
 	for name, changes := range map[string][]change{
 		"no artist":              {{Field: "instagram", Before: link().Before, After: link().After}},
 		"an unknown field":       {{ArtistID: 1, Field: "name", Before: values{"name": nil}, After: values{"name": ptr("x")}}},
@@ -126,7 +135,7 @@ func TestCheckSaved_RefusesWhatThisCommandDidNotSave(t *testing.T) {
 		"a metro is no place":    {{ArtistID: 1, Field: "place", Before: place().Before, After: values{"city": nil, "state": nil, "country": nil, "metro": ptr("1")}}},
 		"a field is there twice": {link(), link()},
 	} {
-		require.Error(t, checkSaved(changes), name)
+		require.Error(t, saved(mbtool.KindSave, changes...), name)
 	}
 	path := writeJSON(t, mbtool.Record[change]{Kind: mbtool.KindUndo, Target: "a database", Changes: []change{link()}})
 	_, _, err := mbtool.ReadSaved(path, checkSaved)
@@ -135,4 +144,22 @@ func TestCheckSaved_RefusesWhatThisCommandDidNotSave(t *testing.T) {
 	path = writeJSON(t, map[string]any{"kind": "save", "target": "a database", "plan": "x", "changes": []map[string]any{{"artist_id": 1, "name": "Sun", "before": nil, "after": mbid(1)}}})
 	_, _, err = mbtool.ReadSaved(path, checkSaved)
 	require.ErrorContains(t, err, "is not a record of this command")
+}
+
+// A record is the only way back from a save, so one that is on somebody's disk
+// has to stay readable. Do not adapt this text to a new format.
+func TestReadSaved_ReadsTheFirstFormat(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "record.jsonl")
+	require.NoError(t, os.WriteFile(path, []byte(`{"kind":"save","target":"ENVIRONMENT=\"production\" db=x (oid 1), cluster 2","plan":"save2-skip0-ab","changes":[`+
+		`{"artist_id":1,"name":"Sun","field":"instagram","before":{"instagram":null},"after":{"instagram":"https://instagram.com/sun"}},`+
+		`{"artist_id":2,"name":"Moon","field":"place","before":{"city":null,"country":null,"metro":null,"state":null},"after":{"city":"Chicago","country":"United States","metro":"16980","state":"IL"}}]}`+
+		"\n{\"applied\":true}\n"), 0o600))
+	record, applied, err := mbtool.ReadSaved(path, checkSaved)
+	require.NoError(t, err)
+	require.True(t, applied)
+	require.Equal(t, []change{
+		{ArtistID: 1, Name: "Sun", Field: "instagram", Before: values{"instagram": nil}, After: values{"instagram": ptr("https://instagram.com/sun")}},
+		{ArtistID: 2, Name: "Moon", Field: "place", Before: values{"city": nil, "state": nil, "country": nil, "metro": nil},
+			After: values{"city": ptr("Chicago"), "state": ptr("IL"), "country": ptr("United States"), "metro": ptr("16980")}},
+	}, record.Changes)
 }

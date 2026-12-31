@@ -74,13 +74,16 @@ func (o ApplyOptions) Check(flags *flag.FlagSet) error {
 
 // The kinds of plan.
 const (
+	// KindSave fills what is empty.
 	KindSave = "save"
-	KindUndo = "undo"
+	// KindCorrect replaces values by a list.
+	KindCorrect = "correct"
+	KindUndo    = "undo"
 )
 
 // Plan is everything a confirmed run writes to the artists table.
 type Plan[C any] interface {
-	// PlanKind is KindSave or KindUndo.
+	// PlanKind is one of the kinds above.
 	PlanKind() string
 	// PlanChanges go into the record file.
 	PlanChanges() []C
