@@ -735,9 +735,12 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionS
 	suite.Equal(int64(2), stats.ReportsFiled)
 }
 
-func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionStats_ReportsResolved() {
+// Decided reports in all three tables, and one action that does count, so the
+// zeros are about the reports.
+func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionStats_LeavesOutDecidedReports() {
 	user := suite.createTestUser("resolver")
 	reporter := suite.createTestUser("filereporter")
+	suite.createVenue(user.ID, "Counted Venue")
 
 	// Resolved entity report
 	now := time.Now()
@@ -755,9 +758,22 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionS
 		ReviewedBy: &user.ID, ReviewedAt: &now,
 	}).Error)
 
-	stats, err := suite.profileService.GetContributionStats(user.ID, contracts.ShowViewer{UserID: user.ID})
-	suite.Require().NoError(err)
-	suite.Equal(int64(2), stats.ReportsResolved)
+	// Resolved artist report
+	artist := &catalogm.Artist{Name: "Reported Artist"}
+	suite.Require().NoError(suite.db.Create(artist).Error)
+	suite.Require().NoError(suite.db.Create(&communitym.ArtistReport{
+		ArtistID: artist.ID, ReportedBy: reporter.ID,
+		ReportType: communitym.ArtistReportTypeInaccurate, Status: communitym.ShowReportStatusResolved,
+		ReviewedBy: &user.ID, ReviewedAt: &now,
+	}).Error)
+
+	for name, viewer := range profileViewersOf(user.ID) {
+		stats, err := suite.profileService.GetContributionStats(user.ID, viewer)
+		suite.Require().NoError(err)
+		suite.Zero(stats.ReportsResolved, name)
+		suite.Zero(stats.ModerationActions, name)
+		suite.Equal(int64(1), stats.TotalContributions, name)
+	}
 }
 
 func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionStats_FollowingCount() {
@@ -2804,7 +2820,7 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionS
 	//
 	// The comparison is still like-for-like only while every moderation row this
 	// actor has is show-typed, which is what the fixture seeds. Asserted rather
-	// than assumed, so a later fixture that adds a venue or report action fails
+	// than assumed, so a later fixture that adds a venue action fails
 	// with a sentence saying why instead of an unexplained off-by-one.
 	var nonShowModeration int64
 	suite.Require().NoError(suite.db.Model(&adminm.AuditLog{}).
@@ -2833,6 +2849,16 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionS
 			"lists disagree, so one of them is counting a row the other withholds")
 }
 
+// profileViewersOf is every tier that can open one person's profile.
+func profileViewersOf(actorID uint) map[string]contracts.ShowViewer {
+	return map[string]contracts.ShowViewer{
+		"anonymous":      {},
+		"actor":          {UserID: actorID},
+		"actor as admin": {UserID: actorID, IsAdmin: true},
+		"another admin":  {UserID: actorID + 1_000_000, IsAdmin: true},
+	}
+}
+
 // The show is public again, so its own gate passes every row. Only the action
 // says that a row records the show having been hidden.
 func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_WithholdShowVisibilityChanges() {
@@ -2841,15 +2867,57 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_Wi
 	show := suite.createShow(submitter.ID, "Republished Show")
 
 	suite.auditLog.LogAction(moderator.ID, "approve_show", "show", show.ID, nil)
-	for _, action := range contributionAdminHistoryOnlyActions {
+	for _, action := range []string{"unpublish_show", "make_show_private", "publish_show"} {
 		suite.auditLog.LogAction(moderator.ID, action, "show", show.ID, nil)
 	}
+	suite.assertProfileShowsOnlyTheApproval(moderator)
+}
 
-	for name, viewer := range map[string]contracts.ShowViewer{
-		"anonymous": {},
-		"actor":     {UserID: moderator.ID},
-		"admin":     {UserID: moderator.ID, IsAdmin: true},
-	} {
+// Every reported entity is public here, so no entity gate withholds a row. The
+// decisions are written out rather than read from the list under test.
+func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_LeaveOutReportDecisions() {
+	moderator := suite.createTestUser("reportmod")
+	submitter := suite.createTestUser("reportsubmitter")
+	show := suite.createShow(submitter.ID, "Reported Public Show")
+	collection := suite.createCollectionForHistory(submitter.ID, "Reported Picks", "reported-picks", true)
+
+	suite.auditLog.LogAction(moderator.ID, "approve_show", "show", show.ID, nil)
+	decisions := []struct {
+		action, entityType string
+		entityID           uint
+	}{
+		{"dismiss_report", "show_report", 1},
+		{"resolve_report", "show_report", 2},
+		{"resolve_report_with_flag", "show_report", 3},
+		{"dismiss_artist_report", "artist_report", 4},
+		{"resolve_artist_report", "artist_report", 5},
+		{"dismiss_entity_report", "show", show.ID},
+		{"resolve_entity_report", "show", show.ID},
+		{"dismiss_entity_report", "collection", collection.ID},
+		{"resolve_entity_report", "artist", 6},
+	}
+	wantLogged := map[string]int{"approve_show": 1}
+	for _, d := range decisions {
+		suite.auditLog.LogAction(moderator.ID, d.action, d.entityType, d.entityID, nil)
+		wantLogged[d.action]++
+	}
+	suite.assertProfileShowsOnlyTheApproval(moderator)
+
+	// The admin audit log lists each of them.
+	logs, total, err := suite.auditLog.GetAuditLogs(50, 0, contracts.AuditLogFilters{})
+	suite.Require().NoError(err)
+	suite.Equal(int64(len(decisions)+1), total)
+	logged := map[string]int{}
+	for _, entry := range logs {
+		logged[entry.Action]++
+	}
+	suite.Equal(wantLogged, logged)
+}
+
+// assertProfileShowsOnlyTheApproval checks that one approve_show row is all that
+// the list, the calendar and the counts of a profile hold, for every viewer.
+func (suite *ContributorProfileServiceIntegrationTestSuite) assertProfileShowsOnlyTheApproval(moderator *authm.User) {
+	for name, viewer := range profileViewersOf(moderator.ID) {
 		entries, total, err := suite.profileService.GetContributionHistory(moderator.ID, 50, 0, "", viewer)
 		suite.Require().NoError(err)
 		suite.Equal(int64(1), total, name)
@@ -2860,7 +2928,28 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_Wi
 		suite.Require().NoError(err)
 		suite.Require().Len(heatmap.Days, 1, name)
 		suite.Equal(1, heatmap.Days[0].Count, name)
+
+		stats, err := suite.profileService.GetContributionStats(moderator.ID, viewer)
+		suite.Require().NoError(err)
+		suite.Equal(int64(1), stats.ModerationActions, name)
+		suite.Equal(int64(1), stats.TotalContributions, name)
+
+		profile, err := suite.profileService.GetPublicProfile(*moderator.Username, viewer)
+		suite.Require().NoError(err)
+		suite.Require().NotNil(profile, name)
+		suite.Require().NotNil(profile.Stats, name)
+		suite.Equal(int64(1), profile.Stats.TotalContributions, name)
 	}
+
+	// The count_only setting publishes the total alone.
+	settings := contracts.DefaultPrivacySettings()
+	settings.Contributions = contracts.PrivacyCountOnly
+	suite.setPrivacySettings(moderator.ID, settings)
+	profile, err := suite.profileService.GetPublicProfile(*moderator.Username, contracts.ShowViewer{})
+	suite.Require().NoError(err)
+	suite.Require().NotNil(profile)
+	suite.Require().NotNil(profile.StatsCount)
+	suite.Equal(int64(1), *profile.StatsCount)
 }
 
 // tags_applied IS THE PUBLIC-TIER COUNT, on the value as well as the position.
@@ -2978,11 +3067,10 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionH
 		"batch":    true,
 		"category": "spam",
 	})
-	// A report row: entity_type "show_report" passes every entity-type arm
-	// untouched, so nothing has decided the show_id it records.
-	suite.auditLog.LogAction(actor.ID, "dismiss_report", "show_report", 4242, map[string]interface{}{
-		"show_id": gated.ID,
-		"notes":   "reporter is a repeat offender",
+	// An audit row on another person's request: its entity type has no arm of
+	// its own, so nothing has decided the note it records.
+	suite.auditLog.LogAction(actor.ID, "reject_fulfillment", "request", 4242, map[string]interface{}{
+		"notes": "not the record that was asked for",
 	})
 	// The allowlisted control, plus two keys on the same row that are not:
 	// entity_type and entity_id name the item's own subject, which no arm on
@@ -3022,9 +3110,9 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestGetContributionH
 	suite.Nil(byAction["reject_show"].Metadata,
 		"an admin's rejection reason must not be published under the actor's username")
 
-	suite.Require().Contains(byAction, "dismiss_report")
-	suite.Nil(byAction["dismiss_report"].Metadata,
-		"a moderation note, and the id of the show it names, must not be published")
+	suite.Require().Contains(byAction, "reject_fulfillment")
+	suite.Nil(byAction["reject_fulfillment"].Metadata,
+		"a note about another person's submission must not be published")
 
 	suite.Require().Contains(byAction, "add_collection_item")
 	suite.Nil(byAction["add_collection_item"].Metadata,

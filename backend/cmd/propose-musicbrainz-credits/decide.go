@@ -12,9 +12,6 @@ import (
 	"psychic-homily-backend/internal/services/mbtool"
 )
 
-// compilationType is what MusicBrainz calls a compilation.
-const compilationType = "Compilation"
-
 // exclusions are the reasons not to trust an artist's id or a release, by our id.
 type exclusions struct{ artists, releases map[uint][]string }
 
@@ -183,7 +180,7 @@ func (d *decider) creditedNow(album *ourAlbum, their *mbdump.AlbumCredit) ([]cre
 		id := d.ids.Current(c.artist.MBID)
 		at := slices.IndexFunc(their.Credits, func(t mbdump.CreditedArtist) bool { return t.MBID == id })
 		inCredit := id != "" && at >= 0
-		now = append(now, credits.CreditedNow{ArtistID: c.artist.ArtistID, Name: c.artist.Name, Roles: c.roles, InCredit: inCredit})
+		now = append(now, credits.CreditedNow{ArtistID: c.artist.ArtistID, Name: c.artist.Name, MBID: c.artist.MBID, Roles: c.roles, InCredit: inCredit})
 		if inCredit {
 			if why := d.ids.OtherWithName(c.artist, their.Credits[at]); why != "" {
 				unsafe = append(unsafe, why)
@@ -216,7 +213,7 @@ func (d *decider) creditedNow(album *ourAlbum, their *mbdump.AlbumCredit) ([]cre
 	} else if len(unconfirmed) > 0 {
 		held[credits.AlbumUnconfirmed] = "MusicBrainz does not credit the id of " + strings.Join(unconfirmed, " and ") + ", whom the album has here"
 	}
-	if album.Type == string(catalogm.ReleaseTypeCompilation) || slices.Contains(their.SecondaryTypes, compilationType) {
+	if album.Type == string(catalogm.ReleaseTypeCompilation) || slices.Contains(their.SecondaryTypes, credits.CompilationType) {
 		held[credits.Compilation] = "the album is a compilation"
 	}
 	return now, held

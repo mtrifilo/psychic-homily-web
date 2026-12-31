@@ -26,9 +26,9 @@ const (
 // to extend: a word that is not here is for a person to read.
 var joinKinds = map[string]joinKind{
 	"&": joinEqual, ",": joinEqual, "/": joinEqual, "and": joinEqual, "vs.": joinEqual,
-	"x": joinEqual, "×": joinEqual, "+": joinEqual, "meets": joinEqual,
+	"x": joinEqual, "×": joinEqual, "+": joinEqual, "meets": joinEqual, "|": joinEqual,
 	"feat.": joinGuest, "featuring": joinGuest, "ft.": joinGuest,
-	"|": joinUnconfirmed, ";": joinUnconfirmed,
+	";": joinUnconfirmed,
 }
 
 // joinWord is a join phrase in lower case, without the space around it and with

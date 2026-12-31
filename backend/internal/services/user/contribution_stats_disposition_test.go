@@ -72,6 +72,9 @@ const (
 	// like a ratio of two others but issues its own queries is not this; it takes
 	// the disposition its queries earn.
 	statsDerived
+	// statsWithheld: the field is never filled in, for any viewer. Its rows are
+	// left out of the profile altogether, so there is nothing to narrow.
+	statsWithheld
 )
 
 // String names a disposition so a failure reads as a name rather than as an
@@ -86,6 +89,8 @@ func (d statsDisposition) String() string {
 		return "statsOpen"
 	case statsDerived:
 		return "statsDerived"
+	case statsWithheld:
+		return "statsWithheld"
 	}
 	return "unknown statsDisposition"
 }
@@ -96,9 +101,9 @@ func (d statsDisposition) String() string {
 var contributionStatDispositions = map[string]statsDisposition{
 	// Sourced from audit_logs through the timeline's own condition, so a row
 	// counted here is a row that timeline lists for the same actor. The reverse
-	// does not hold: the counters read 17 named actions and the timeline reads
-	// every row, so these are a subset of it, which is the direction that
-	// matters. moderation_actions is the one that needed the gate: approve_show
+	// does not hold: the counters read a list of actions and the timeline reads
+	// every row the condition passes, so these are a subset of it, which is the
+	// direction that matters. moderation_actions is the one that needed the gate: approve_show
 	// and reject_show name shows, and a rejected show is gated by definition.
 	//
 	// The last three are ALSO fed by a second query, the entity_edit_audit_logs
@@ -145,16 +150,18 @@ var contributionStatDispositions = map[string]statsDisposition{
 	// reject_show already exist, has to come back here.
 	"ApprovalRate": statsUngated,
 
-	// OPEN, and named rather than hidden. Both read the three report TABLES
-	// rather than audit_logs, so the timeline's condition does not reach them,
+	// OPEN, and named rather than hidden. It reads the three report TABLES
+	// rather than audit_logs, so the timeline's condition does not reach it,
 	// and entity_reports carries a polymorphic entity_type whose vocabulary is
 	// wider than the visibility registry's: a fail-closed gate there would drop
 	// the count for every type nobody has dispositioned, silently. What a
 	// report's existence may disclose, and to whom, is a product question.
 	// show_reports in particular counts a report the submitter filed on their
 	// own withdrawn show.
-	"ReportsFiled":    statsOpen,
-	"ReportsResolved": statsOpen,
+	"ReportsFiled": statsOpen,
+
+	// Profiles leave out decisions on reports, whoever is looking.
+	"ReportsResolved": statsWithheld,
 
 	// The one field genuinely computed from the others: a sum, with no query.
 	"TotalContributions": statsDerived,
@@ -191,8 +198,7 @@ func TestEveryContributionStatHasADisposition(t *testing.T) {
 // direction that matters is growth: narrowing one of these is a fix and only
 // needs this list shortened.
 var statsOpenCounters = map[string]bool{
-	"ReportsFiled":    true,
-	"ReportsResolved": true,
+	"ReportsFiled": true,
 }
 
 func TestNoNewOpenContributionStat(t *testing.T) {
@@ -206,6 +212,17 @@ func TestNoNewOpenContributionStat(t *testing.T) {
 		if disposition != statsOpen && statsOpenCounters[name] {
 			t.Errorf("%s is listed in statsOpenCounters but is recorded %s, so remove it from "+
 				"the list, the disclosure is closed", name, disposition)
+		}
+	}
+}
+
+// The query's visibility condition would drop these rows anyway; an entry here
+// would claim a count that the profile does not have.
+func TestContributionStatsCountNoAdminHistoryOnlyAction(t *testing.T) {
+	for _, action := range contributionAdminHistoryOnlyActions {
+		if _, counted := contributionStatActions[action]; counted {
+			t.Errorf("%q is in contributionStatActions and in "+
+				"contributionAdminHistoryOnlyActions, whose actions no count may include", action)
 		}
 	}
 }
