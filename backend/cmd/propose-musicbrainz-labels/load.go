@@ -114,13 +114,14 @@ func loadOurs(database *gorm.DB) (ours, error) {
 		artistByID[a.ArtistID] = a
 	}
 	for _, r := range releases {
-		r.ReleaseGroupID, r.Artists = mbdump.IDKey(r.ReleaseGroupID), []string{}
+		r.ReleaseGroupID, r.Artists, r.CreditedHere = mbdump.IDKey(r.ReleaseGroupID), []string{}, []albumlabels.CreditedArtist{}
 		release := &ourRelease{Release: r.Release, year: r.Year, stored: map[uint][]string{}}
 		out.releases, releaseByID[r.ReleaseID] = append(out.releases, release), release
 	}
 	for _, c := range credits {
 		release, artist := releaseByID[c.ReleaseID], artistByID[c.ArtistID]
 		release.artists, release.Artists = append(release.artists, artist), append(release.Artists, artist.Name)
+		release.CreditedHere = append(release.CreditedHere, albumlabels.CreditedArtist{ArtistID: artist.ArtistID, MBID: mbdump.IDKey(artist.MBID)})
 	}
 	for _, s := range stored {
 		release := releaseByID[s.ReleaseID]

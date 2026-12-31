@@ -16,15 +16,17 @@ import (
 )
 
 // change is one row of release_labels with its source, added by a save and removed
-// by an undo. What is not an id of ours is for a person to read, but for
-// ReleaseGroupID, which a save checks.
+// by an undo. A save checks the names, ReleaseGroupID and Artists, and an undo only
+// the ids of the album and the label. The rest is for a person to read.
 type change struct {
 	ReleaseID      uint   `json:"release_id"`
 	Title          string `json:"title"`
 	ReleaseGroupID string `json:"release_group_id"`
 	Year           *int   `json:"year"`
-	LabelID        uint   `json:"label_id"`
-	Name           string `json:"label"`
+	// Artists are those the album had when the label was found missing.
+	Artists []albumlabels.CreditedArtist `json:"artists"`
+	LabelID uint                         `json:"label_id"`
+	Name    string                       `json:"label"`
 	// Theirs are the MusicBrainz labels that put ours on the album.
 	Theirs []string          `json:"musicbrainz_label_ids"`
 	Group  albumlabels.Group `json:"group"`
@@ -59,7 +61,7 @@ func chosen(r *albumlabels.Report, groups []albumlabels.Group) ([]change, error)
 			if m.Decision != albumlabels.FromFile {
 				return nil, fmt.Errorf("the MusicBrainz label of label %d, %q, was not confirmed: it is %q. Make the report again with a mapping file that names it", m.Label.LabelID, m.Label.Name, m.Decision)
 			}
-			out = append(out, change{ReleaseID: m.ReleaseID, Title: m.Title, ReleaseGroupID: m.ReleaseGroupID, Year: m.Year, LabelID: m.Label.LabelID, Name: m.Label.Name, Theirs: m.Evidence.Labels, Group: g})
+			out = append(out, change{ReleaseID: m.ReleaseID, Title: m.Title, ReleaseGroupID: m.ReleaseGroupID, Year: m.Year, Artists: m.CreditedHere, LabelID: m.Label.LabelID, Name: m.Label.Name, Theirs: m.Evidence.Labels, Group: g})
 		}
 	}
 	if len(out) == 0 {
@@ -90,18 +92,24 @@ type storedLabel struct {
 type stored struct {
 	releases map[uint]storedRelease
 	// names are those of the labels, by id.
-	names  map[uint]string
-	labels map[pair]storedLabel
+	names map[uint]string
+	// artists are those of each album.
+	artists map[uint][]albumlabels.CreditedArtist
+	labels  map[pair]storedLabel
 }
 
 // loadStored reads the albums and labels that changes name, and every label on
 // those albums.
 func loadStored(tx *gorm.DB, changes []change) (stored, error) {
-	s := stored{releases: map[uint]storedRelease{}, names: map[uint]string{}, labels: map[pair]storedLabel{}}
+	s := stored{releases: map[uint]storedRelease{}, names: map[uint]string{}, artists: map[uint][]albumlabels.CreditedArtist{}, labels: map[pair]storedLabel{}}
 	var releases []storedRelease
 	var labels []struct {
 		ID   uint
 		Name string
+	}
+	var credits []struct {
+		ReleaseID, ArtistID uint
+		MBID                string `gorm:"column:mbid"`
 	}
 	var rows []storedLabel
 	var releaseIDs, labelIDs []uint
@@ -115,6 +123,8 @@ func loadStored(tx *gorm.DB, changes []change) (stored, error) {
 	}{
 		{`SELECT id, title, coalesce(musicbrainz_release_group_id, '') AS mbid FROM releases WHERE id IN @releases`, &releases},
 		{`SELECT id, name FROM labels WHERE id IN @labels`, &labels},
+		{`SELECT DISTINCT ar.release_id, ar.artist_id, coalesce(a.musicbrainz_artist_id, '') AS mbid FROM artist_releases ar JOIN artists a ON a.id = ar.artist_id
+WHERE ar.release_id IN @releases ORDER BY ar.release_id, ar.artist_id`, &credits},
 		{`SELECT rl.release_id, rl.label_id, rl.catalog_number, ` + mbtool.OnlyMusicBrainzSQL + ` AS ours FROM release_labels rl WHERE rl.release_id IN @releases`, &rows},
 	} {
 		if err := tx.Raw(q.sql, args).Scan(q.into).Error; err != nil {
@@ -127,6 +137,9 @@ func loadStored(tx *gorm.DB, changes []change) (stored, error) {
 	}
 	for _, l := range labels {
 		s.names[l.ID] = l.Name
+	}
+	for _, c := range credits {
+		s.artists[c.ReleaseID] = append(s.artists[c.ReleaseID], albumlabels.CreditedArtist{ArtistID: c.ArtistID, MBID: mbdump.IDKey(c.MBID)})
 	}
 	for _, l := range rows {
 		s.labels[pair{l.ReleaseID, l.LabelID}] = l
@@ -165,6 +178,16 @@ func whyNotSaved(c change, now stored) string {
 	case name != c.Name:
 		return fmt.Sprintf("the label is now named %q", name)
 	}
+	// An artist who was added since takes nothing away from what the others say.
+	for _, a := range c.Artists {
+		at := slices.IndexFunc(now.artists[c.ReleaseID], func(has albumlabels.CreditedArtist) bool { return has.ArtistID == a.ArtistID })
+		switch {
+		case at < 0:
+			return fmt.Sprintf("the album no longer has artist %d", a.ArtistID)
+		case now.artists[c.ReleaseID][at] != a:
+			return fmt.Sprintf("artist %d of the album now has the MusicBrainz id %q", a.ArtistID, now.artists[c.ReleaseID][at].MBID)
+		}
+	}
 	return ""
 }
 
@@ -201,12 +224,12 @@ func planUndo(saved []change, now stored) plan {
 	return p
 }
 
-// lockCatalog closes the albums, the labels and what is between them to other
-// writers; mbtool closes the artists after it. The order is the one in which the
+// lockCatalog closes the albums, the labels, the credits and what is between them to
+// other writers; mbtool closes the artists after it. The order is the one in which the
 // site writes: an album or a label before the rows that name it, and the artists
 // last.
 func lockCatalog(tx *gorm.DB) error {
-	if err := tx.Exec(`LOCK TABLE releases, labels, release_labels, release_label_assertions IN SHARE ROW EXCLUSIVE MODE`).Error; err != nil {
+	if err := tx.Exec(`LOCK TABLE releases, labels, artist_releases, release_labels, release_label_assertions IN SHARE ROW EXCLUSIVE MODE`).Error; err != nil {
 		return fmt.Errorf("locking the albums and labels: %w", err)
 	}
 	return nil

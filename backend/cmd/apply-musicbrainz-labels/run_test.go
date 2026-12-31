@@ -70,6 +70,7 @@ func (s *ApplySuite) exec(sql string, args ...any) {
 func (s *ApplySuite) artist(name string) uint {
 	a := catalogm.Artist{Name: name, Slug: testutil.Ptr(name)}
 	s.Require().NoError(s.db.Create(&a).Error)
+	s.exec("UPDATE artists SET musicbrainz_artist_id = ? WHERE id = ?", strings.ToUpper(albumMBID(a.ID)), a.ID)
 	return a.ID
 }
 
@@ -97,7 +98,7 @@ func (s *ApplySuite) album(title string, artist uint) uint {
 func (s *ApplySuite) missing(album, label uint, position albumlabels.Position, first, ours string) albumlabels.Missing {
 	now, err := loadStored(s.db, []change{{ReleaseID: album, LabelID: label}})
 	s.Require().NoError(err)
-	return albumlabels.Missing{Release: albumlabels.Release{ReleaseID: album, Title: now.releases[album].Title, ReleaseGroupID: now.releases[album].MBID},
+	return albumlabels.Missing{Release: albumlabels.Release{ReleaseID: album, Title: now.releases[album].Title, ReleaseGroupID: now.releases[album].MBID, CreditedHere: now.artists[album]},
 		Label: albumlabels.OurLabel{LabelID: label, Name: now.names[label]}, Decision: albumlabels.FromFile, Position: position,
 		Evidence: albumlabels.Evidence{ReleaseGroupID: now.releases[album].MBID, Labels: []string{labelMBID(label)}, Earliest: first, OnLabelFrom: ours, CatalogNumber: "CAT 1"}}
 }
@@ -238,7 +239,7 @@ func (s *ApplySuite) TestSavesTheGroupsThatAreNamed() {
 	var r mbtool.Record[change]
 	s.Require().NoError(json.Unmarshal([]byte(lines[0]), &r))
 	s.Require().Len(r.Changes, 5)
-	s.Equal(change{ReleaseID: both, Title: "Both", ReleaseGroupID: albumMBID(both), Year: testutil.Ptr(2026), LabelID: warp, Name: "Warp", Theirs: []string{labelMBID(warp)}, Group: albumlabels.EarliestPressing}, r.Changes[0])
+	s.Equal(change{ReleaseID: both, Title: "Both", ReleaseGroupID: albumMBID(both), Year: testutil.Ptr(2026), Artists: []albumlabels.CreditedArtist{{ArtistID: sun, MBID: albumMBID(sun)}}, LabelID: warp, Name: "Warp", Theirs: []string{labelMBID(warp)}, Group: albumlabels.EarliestPressing}, r.Changes[0])
 
 	_, again := s.dryRun(options{reportPath: opts.reportPath, groups: opts.groups})
 	s.True(strings.HasPrefix(again, "save0-skip5-"), again)
@@ -248,12 +249,14 @@ func (s *ApplySuite) TestSavesTheGroupsThatAreNamed() {
 }
 
 // What the site shows: the album's page every label, the label's catalog and the
-// filtered list the album.
+// filtered list the album. An artist who was added since the report is no reason to
+// skip a label.
 func (s *ApplySuite) TestTheSiteShowsTheLabels() {
 	album := s.album("Split", s.artist("Sun"))
 	first, second := s.label("First"), s.label("Second")
 	s.propose(album, second)
 	s.propose(album, first)
+	s.exec(`INSERT INTO artist_releases (artist_id, release_id, role, "position") VALUES (?, ?, 'main', 1)`, s.artist("Moon"), album)
 	s.save(s.saveOptions())
 
 	page, err := catalog.NewReleaseService(s.db).GetRelease(album)
@@ -291,6 +294,16 @@ func (s *ApplySuite) TestSkipsWhatIsNotAsInTheReport() {
 	add("Label Renamed", `the label is now named "New"`, func(_, label uint) { s.exec("UPDATE labels SET name = 'New' WHERE id = ?", label) })
 	add("Has It", "the album has the label by now", func(album, label uint) {
 		s.exec("INSERT INTO release_labels (release_id, label_id) VALUES (?, ?)", album, label)
+	})
+	stranger := s.artist("Stranger")
+	add("Other Artist", fmt.Sprintf("the album no longer has artist %d", sun), func(album, _ uint) {
+		s.exec("UPDATE artist_releases SET artist_id = ? WHERE release_id = ?", stranger, album)
+	})
+	star := s.artist("Star")
+	add("Artist Without Id", fmt.Sprintf(`artist %d of the album now has the MusicBrainz id ""`, star), func(album, label uint) {
+		s.exec("UPDATE artist_releases SET artist_id = ? WHERE release_id = ?", star, album)
+		s.report.Proposed[len(s.report.Proposed)-1] = s.missing(album, label, albumlabels.First, "2001", "2001")
+		s.exec("UPDATE artists SET musicbrainz_artist_id = NULL WHERE id = ?", star)
 	})
 	before := s.albumLabels()
 
@@ -438,7 +451,7 @@ func (s *ApplySuite) TestConfirmGivesUpWhileAnotherWriterIsOpen() {
 	s.propose(album, warp)
 	opts := s.saveOptions()
 	_, digest := s.dryRun(opts)
-	for _, write := range []string{"UPDATE releases SET title = title WHERE id = ?", "UPDATE labels SET name = name WHERE id <> ?", "DELETE FROM release_labels WHERE release_id = ?"} {
+	for _, write := range []string{"UPDATE releases SET title = title WHERE id = ?", "UPDATE labels SET name = name WHERE id <> ?", "DELETE FROM release_labels WHERE release_id = ?", "DELETE FROM artist_releases WHERE release_id = ?"} {
 		writer := s.db.Begin()
 		s.Require().NoError(writer.Error)
 		s.Require().NoError(writer.Exec(write, other).Error)

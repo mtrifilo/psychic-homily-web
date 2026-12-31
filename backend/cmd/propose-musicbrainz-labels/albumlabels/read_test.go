@@ -20,7 +20,7 @@ func report() *Report {
 	r.Labels = []Label{{OurLabel: OurLabel{LabelID: 1, Name: "Warp"}, Decision: FromFile, Theirs: []string{idA}, Counts: LabelCounts{Today: 3, Supported: 3}}}
 	r.Counts.Releases = 9
 	missing := func(id uint, position Position, first, ours string) Missing {
-		return Missing{Release: Release{ReleaseID: id, Title: "Split", ReleaseGroupID: albumA}, Label: r.Labels[0].OurLabel, Decision: FromFile, Position: position,
+		return Missing{Release: Release{ReleaseID: id, Title: "Split", ReleaseGroupID: albumA, CreditedHere: []CreditedArtist{{ArtistID: 7}}}, Label: r.Labels[0].OurLabel, Decision: FromFile, Position: position,
 			Evidence: Evidence{ReleaseGroupID: albumA, Labels: []string{idA}, Earliest: first, OnLabelFrom: ours}}
 	}
 	r.Proposed = []Missing{missing(1, First, "2001", "2001"), missing(2, First, "", "")}
@@ -74,6 +74,7 @@ func TestRead(t *testing.T) {
 		"names no album":                 first(func(m *Missing) { m.ReleaseID = 0 }),
 		"does not agree with the report": first(func(m *Missing) { m.Decision = OnlyCandidate }),
 		"reasons to be held back":        first(func(m *Missing) { m.Reasons = []Reason{NoSafeArtist} }),
+		"which artists the album has":    first(func(m *Missing) { m.CreditedHere = nil }),
 		"no MusicBrainz label puts it":   first(func(m *Missing) { m.Evidence.Labels = nil }),
 		"is not the one of ours":         first(func(m *Missing) { m.Evidence.Labels = []string{idB} }),
 		"is no MusicBrainz id":           first(func(m *Missing) { m.ReleaseGroupID = strings.ToUpper(albumA) }),

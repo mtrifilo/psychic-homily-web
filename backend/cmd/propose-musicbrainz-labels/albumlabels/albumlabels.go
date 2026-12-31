@@ -233,9 +233,19 @@ type Release struct {
 	Slug      string   `json:"slug"`
 	Type      string   `json:"type"`
 	Artists   []string `json:"artists" gorm:"-"`
+	// CreditedHere are the same artists by id. A missing label is held back or not by
+	// them, so it holds only as long as the album has them with these ids.
+	CreditedHere []CreditedArtist `json:"credited_here" gorm:"-"`
 	// ReleaseGroupID is the stored id, which can be an old one. A proposal holds only
 	// as long as the album has it.
 	ReleaseGroupID string `json:"release_group_id"`
+}
+
+// CreditedArtist is an artist that an album has here, with the stored MusicBrainz
+// id or none.
+type CreditedArtist struct {
+	ArtistID uint   `json:"artist_id"`
+	MBID     string `json:"musicbrainz_artist_id"`
 }
 
 // Evidence is what the pressings say.

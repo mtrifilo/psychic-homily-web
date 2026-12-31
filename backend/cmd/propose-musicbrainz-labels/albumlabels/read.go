@@ -146,6 +146,8 @@ func (m Missing) validate(l Label) error {
 		return errors.New("it does not agree with the report on the label")
 	case len(m.Reasons) > 0 || len(m.Why) > 0:
 		return errors.New("it has reasons to be held back")
+	case len(m.CreditedHere) == 0:
+		return errors.New("it does not say which artists the album has")
 	case len(m.Evidence.Labels) == 0:
 		return errors.New("no MusicBrainz label puts it there")
 	}

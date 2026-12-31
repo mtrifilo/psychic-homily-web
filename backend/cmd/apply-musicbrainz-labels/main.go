@@ -24,8 +24,10 @@
 //
 // It checks the report against the database again. A label is skipped, with the
 // reason, when the album or the label is gone or renamed, when the album has
-// another MusicBrainz id by now, and when the album has the label by now. The
-// report must be as it was written: one with a verdict in its sample is refused.
+// another MusicBrainz id by now, when an artist it had in the report is no longer on
+// it or has another MusicBrainz id, and when the album has the label by now. An
+// artist who was added to the album since changes nothing. The report must be as it
+// was written: one with a verdict in its sample is refused.
 //
 // The undo removes an album label only while it is as it was saved: without a
 // catalog number, and with MusicBrainz as its only source. When a person adds the

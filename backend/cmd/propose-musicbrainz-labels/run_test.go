@@ -244,6 +244,7 @@ func (s *RunSuite) TestRun() {
 	s.Empty(r.Mapping, "a choice of the rule is not the word of the file")
 	s.Equal([]string{"New on Sacred Records", "Undated here on Sacred Records", "Promo on Sacred Records"}, titles(r.Proposed))
 	s.Equal([]string{"Reissue on Sacred Records"}, titles(r.Reissues))
+	s.Equal([]albumlabels.CreditedArtist{{ArtistID: sun, MBID: sunID}}, r.Proposed[0].CreditedHere)
 	s.Equal([]string{"1990", "2012-05-01"}, []string{r.Reissues[0].Evidence.Earliest, r.Reissues[0].Evidence.OnLabelFrom}, "found by the old id of a merged album")
 	s.Equal([]string{"Unclear on Sacred Records"}, titles(r.Unclear))
 	held := map[string][]albumlabels.Reason{}
