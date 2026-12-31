@@ -172,8 +172,8 @@ describe('ShowCard', () => {
     expect(screen.getByText('Band B')).toBeInTheDocument()
   })
 
-  it('shows TBA when no artists', () => {
-    const show = makeShow({ artists: [] })
+  it('shows TBA when neither an artist nor a title names the show', () => {
+    const show = makeShow({ title: '', artists: [] })
     render(<ShowCard show={show} isAdmin={false} />)
     expect(screen.getByText('TBA')).toBeInTheDocument()
   })
@@ -742,5 +742,79 @@ describe('ShowCard', () => {
       render(<ShowCard show={show} isAdmin={false} />)
       expect(screen.queryByText('w/')).not.toBeInTheDocument()
     })
+  })
+})
+
+describe('ShowCard without an artist, and with text-only names', () => {
+  const card = (
+    over: Partial<ShowResponse>,
+    density: 'compact' | 'comfortable' | 'expanded' = 'comfortable'
+  ) => render(<ShowCard show={makeShow(over)} isAdmin={false} density={density} />)
+  const comedian = { name: 'Sample Comedian', kind: 'comedy', position: 9 }
+
+  it.each(['comfortable', 'expanded'] as const)(
+    'heads a %s party card with its title and kind, unlinked, with no player',
+    density => {
+      card(
+        { title: 'Gimme Gimme Disco', night_kind: 'dance party', artists: [] },
+        density
+      )
+      const heading = screen.getByRole('heading', {
+        name: 'Gimme Gimme Disco (dance party)',
+      })
+      expect(heading.querySelector('a')).toBeNull()
+      expect(screen.queryByText('TBA')).toBeNull()
+      expect(
+        screen.queryByRole('button', { name: /artist music/ })
+      ).toBeNull()
+    }
+  )
+
+  it('lists the text-only names under the title without links', () => {
+    card({
+      title: 'Emo Night',
+      artists: [],
+      text_acts: [{ name: 'DJ Bemo Rouge', kind: null, position: 0 }],
+    })
+    expect(screen.getByText('DJ Bemo Rouge').closest('a')).toBeNull()
+  })
+
+  it('leads a mixed bill with the artist and leaves the title out', () => {
+    card({
+      title: 'A Titled Concert',
+      artists: [makeArtist({ is_headliner: true })],
+      text_acts: [comedian],
+    })
+    expect(screen.getByRole('heading', { name: 'Artist One' })).toBeInTheDocument()
+    expect(screen.queryByText('A Titled Concert')).toBeNull()
+    expect(screen.getByText('Sample Comedian').closest('a')).toBeNull()
+    expect(screen.getByText('(comedy)')).toBeInTheDocument()
+  })
+
+  it('names a compact party by its title', () => {
+    card(
+      { title: 'Emo Night', night_kind: 'club night', artists: [], text_acts: [comedian] },
+      'compact'
+    )
+    expect(
+      screen.getByText('w/ Sample Comedian (comedy)').closest('a')
+    ).toHaveTextContent('Emo Night (club night) w/ Sample Comedian (comedy)')
+  })
+
+  it('renders an artists-only card the same whatever the new fields say', () => {
+    const artists = [
+      makeArtist({ is_headliner: true }),
+      makeArtist({ id: 2, name: 'Artist Two', slug: 'artist-two' }),
+    ]
+    const before = card({ artists })
+    const html = before.container.innerHTML
+    before.unmount()
+    const after = card({
+      artists,
+      text_acts: [],
+      night_kind: 'dance party',
+      is_party_night: true,
+    })
+    expect(after.container.innerHTML).toBe(html)
   })
 })

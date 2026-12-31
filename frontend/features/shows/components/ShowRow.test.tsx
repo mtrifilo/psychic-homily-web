@@ -232,3 +232,19 @@ describe('ShowRowSaveButton', () => {
     expect(props.className).toContain('h-11 w-11')
   })
 })
+
+describe('ShowRow without title or artist', () => {
+  it('names the show by its text-only names', () => {
+    render(
+      <ShowRow
+        show={show({
+          title: '',
+          artists: [],
+          text_acts: [{ name: 'DJ Bemo Rouge', kind: null, position: 0 }],
+        })}
+        trailing={null}
+      />
+    )
+    expect(screen.getByRole('link', { name: 'DJ Bemo Rouge' })).toBeInTheDocument()
+  })
+})

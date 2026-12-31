@@ -68,7 +68,7 @@ function HeadlinerLine({
         {/* A phone card is too narrow for both, so there the kind starts the
             heading's second line. */}
         {plainLead.kind && <br className="sm:hidden" />}
-        <KindNote kind={plainLead.kind} />
+        <KindNote kind={plainLead.kind} className="sm:ml-0.5" />
       </>
     )
   }

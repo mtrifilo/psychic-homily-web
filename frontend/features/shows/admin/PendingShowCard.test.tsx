@@ -210,3 +210,14 @@ describe('PendingShowCard', () => {
     expect(screen.getByText('Headliner Band, Opening Act')).toBeInTheDocument()
   })
 })
+
+describe('PendingShowCard with text-only names', () => {
+  it('shows the moderator the names and their kinds', () => {
+    render(
+      <PendingShowCard
+        show={makeShow({ artists: [], text_acts: [{ name: 'Sample Comedian', kind: 'comedy', position: 9 }] })}
+      />
+    )
+    expect(screen.getByText('With: Sample Comedian (comedy)')).toBeInTheDocument()
+  })
+})

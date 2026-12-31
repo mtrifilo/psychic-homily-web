@@ -48,16 +48,19 @@ export function PlainLedBill({
     <>
       <PlainActName act={lead} />
       {names.length > 0 && (
-        <span className="font-normal text-muted-foreground">
+        <>
+          {/* Outside the span: accessible-name computation trims each node. */}
           {' '}
-          w/{' '}
-          {names.map((act, index) => (
-            <span key={index}>
-              {index > 0 && ', '}
-              <PlainActName act={act} />
-            </span>
-          ))}
-        </span>
+          <span className="font-normal text-muted-foreground">
+            w/{' '}
+            {names.map((act, index) => (
+              <span key={index}>
+                {index > 0 && ', '}
+                <PlainActName act={act} />
+              </span>
+            ))}
+          </span>
+        </>
       )}
     </>
   )

@@ -96,6 +96,17 @@ describe('showGoogleCalendarUrl', () => {
     expect(url.searchParams.get('text')).toBe('AJJ, Calexico')
   })
 
+  it('names a party by its title, and an untitled mixed bill by its artists', () => {
+    const text = (show: ShowResponse) =>
+      new URL(showGoogleCalendarUrl(show)).searchParams.get('text')
+    const text_acts = [{ name: 'DJ Bemo Rouge', kind: null, position: 0 }]
+    expect(text(makeShow({ title: 'Emo Night', artists: [], text_acts }))).toBe(
+      'Emo Night'
+    )
+    expect(text(makeShow({ title: '', text_acts }))).not.toContain('DJ Bemo Rouge')
+    expect(text(makeShow({ title: '', artists: [], text_acts }))).toBe('DJ Bemo Rouge')
+  })
+
   it('carries cancellation into the title and details — Google has no STATUS field', () => {
     const url = new URL(showGoogleCalendarUrl(makeShow({ is_cancelled: true })))
     expect(url.searchParams.get('text')).toBe('CANCELLED: Desert Doom Night')
