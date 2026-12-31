@@ -132,6 +132,9 @@ describe('DeleteAccountDialog', () => {
 
     expect(screen.getByText('30-Day Grace Period')).toBeInTheDocument()
     expect(
+      screen.getByText(/You can recover your account from the sign-in page during this period\./)
+    ).toBeInTheDocument()
+    expect(
       screen.getByText(/Your account will be deactivated immediately/)
     ).toBeInTheDocument()
   })
@@ -351,6 +354,11 @@ describe('DeleteAccountDialog', () => {
 
     // Date displayed depends on local timezone; just check the year is present
     expect(screen.getByText(/2026/)).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'If you change your mind, you can recover your account from the sign-in page before that date.'
+      )
+    ).toBeInTheDocument()
     expect(screen.getByText('Redirecting to home page...')).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: 'Go to Home' })
