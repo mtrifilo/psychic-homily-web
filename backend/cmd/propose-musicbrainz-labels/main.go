@@ -12,8 +12,9 @@
 // First it finds which MusicBrainz labels are ours. No label of ours has a
 // MusicBrainz id, so every label with the name of one of ours, or nearly, is a
 // candidate. What we have on the label, our albums and the artists on its roster,
-// decides: at least three of those, or both of two, and one in ten must be on the
-// candidate, and five times those of any other record label among them. A company is
+// decides: at least three of those and one in ten must be on the candidate, and five
+// times those of any other record label among them. Both of two are enough for the
+// only record label. A company is
 // never taken, and one with more than the winner leaves the label undecided. Nothing
 // is proposed for a label that is not decided. The place and the years of both sides
 // are shown and not used.
