@@ -27,8 +27,6 @@ export interface DuplicateCheckResult {
   existingName?: string;
   /** Where the stored entity is, when it has a place, and a venue's stored zone. */
   existingPlace?: { city?: string; state?: string; country?: string; timezone?: string };
-  /** Set for a release match that credits no artist, so only the title matched. */
-  creditsNoArtist?: boolean;
   fields: FieldComparison[];
   confidence: number;
   /** For a venue without a match: stored venues that may still be it. */
@@ -484,44 +482,45 @@ export async function searchVenuesByName(
   }));
 }
 
-async function searchReleases(
-  client: APIClient,
-  title: string,
-): Promise<EntitySearchResult[]> {
+/** A release as GET /releases/search and GET /releases list it. */
+export interface ReleaseRow {
+  id: number;
+  title: string;
+  slug: string;
+  release_type?: string;
+  release_year?: number | null;
+  release_date?: string;
+  bandcamp_url?: string;
+  spotify_url?: string;
+  description?: string;
+  artists?: Array<{ id: number; name: string }>;
+}
+
+export async function searchReleaseRows(client: APIClient, title: string): Promise<ReleaseRow[]> {
   // PSY-1184: hit the dedicated /releases/search endpoint (searches the whole
   // dataset) instead of GET /releases (first page only) + a client-side filter.
   // The old approach silently missed any release past page 1, so re-running a
   // release batch at scale re-created existing releases as duplicates. Mirrors
   // searchArtists/searchVenuesByName. findBestMatch applies the fuzzy score, so no
   // client-side pre-filter is needed.
-  const result = await client.get<{
-    releases: Array<{
-      id: number;
-      title: string;
-      slug: string;
-      release_type?: string;
-      release_year?: number;
-      release_date?: string;
-      bandcamp_url?: string;
-      spotify_url?: string;
-      description?: string;
-      artists?: Array<{ name: string }>;
-    }>;
-  }>("/releases/search", { q: title });
+  const result = await client.get<{ releases: ReleaseRow[] }>("/releases/search", { q: title });
+  return result.releases || [];
+}
 
-  return (result.releases || []).map((r) => ({
+/** A release row in the form {@link matchByName} compares. */
+export function releaseCandidate(r: ReleaseRow): EntitySearchResult {
+  return {
     id: r.id,
     name: r.title,
     slug: r.slug,
     title: r.title,
-    credits_no_artist: r.artists?.length === 0,
     release_type: r.release_type || "",
     release_year: r.release_year ? String(r.release_year) : "",
     release_date: r.release_date || "",
     bandcamp_url: r.bandcamp_url || "",
     spotify_url: r.spotify_url || "",
     description: r.description || "",
-  }));
+  };
 }
 
 async function searchLabels(
@@ -683,21 +682,16 @@ function findStoredEdition(
  *    edition, a venue by findVenue: never one in another city)
  * 4. If a match is found, compares all fields to classify the action
  *
- * `accept` limits which search results may match. Throws a LookupError when the
- * search fails.
+ * A release is matched here by title alone, which does not make it the same
+ * release: use findCreditedMatch before writing to one. Throws a LookupError
+ * when the search fails.
  */
 export async function checkDuplicate(
   client: APIClient,
   entityType: EntityType,
   proposed: Record<string, unknown>,
-  accept: (result: EntitySearchResult) => boolean = () => true,
 ): Promise<DuplicateCheckResult> {
-  const noMatch: DuplicateCheckResult = {
-    action: "create",
-    match: "none",
-    fields: [],
-    confidence: 0,
-  };
+  const noMatch = noStoredMatch();
 
   // Shows use a simpler date+venue match — not implemented in v1
   if (entityType === "show") {
@@ -721,7 +715,7 @@ export async function checkDuplicate(
 
   const search = {
     artist: async (c: APIClient, n: string) => resolvableByName(n, await searchArtists(c, n)),
-    release: searchReleases,
+    release: async (c: APIClient, n: string) => (await searchReleaseRows(c, n)).map(releaseCandidate),
     label: searchLabels,
     festival: searchFestivals,
   }[entityType];
@@ -729,13 +723,23 @@ export async function checkDuplicate(
 
   const results = await lookup(`${entityType} "${name}"`, () => search(client, name));
 
-  const candidates = results.filter(accept);
-  const edition = entityType === "festival" ? findStoredEdition(proposed, candidates) : undefined;
-  const best =
-    entityType === "festival"
-      ? edition && { entity: edition, confidence: 1 }
-      : findBestMatch(entityType, proposed, candidates);
-  return best ? compareWithStored(entityType, proposed, best) : noMatch;
+  if (entityType !== "festival") return matchByName(entityType, proposed, results);
+  const edition = findStoredEdition(proposed, results);
+  return edition ? compareWithStored(entityType, proposed, { entity: edition, confidence: 1 }) : noMatch;
+}
+
+function noStoredMatch(): DuplicateCheckResult {
+  return { action: "create", match: "none", fields: [], confidence: 0 };
+}
+
+/** Match a proposed entity among stored ones by the closest name, and say what a run would do to it. */
+export function matchByName(
+  entityType: EntityType,
+  proposed: Record<string, unknown>,
+  stored: EntitySearchResult[],
+): DuplicateCheckResult {
+  const best = findBestMatch(entityType, proposed, stored);
+  return best ? compareWithStored(entityType, proposed, best) : noStoredMatch();
 }
 
 const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
@@ -774,7 +778,6 @@ function compareWithStored(
     existingSlug: best.entity.slug,
     existingName: best.entity.name,
     existingPlace: { city: text(best.entity.city), state: text(best.entity.state), country: text(best.entity.country), timezone: text(best.entity.timezone) },
-    creditsNoArtist: best.entity.credits_no_artist === true,
     fields,
     confidence: best.confidence,
   };

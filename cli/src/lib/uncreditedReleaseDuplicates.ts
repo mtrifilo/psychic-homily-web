@@ -1,5 +1,5 @@
 import type { APIClient } from "./api";
-import { normalizeForComparison } from "./duplicates";
+import { normalizeForComparison, type ReleaseRow } from "./duplicates";
 import { isPlaceholderArtistName } from "./placeholderArtists";
 
 /**
@@ -118,16 +118,17 @@ function identityOf(release: CatalogRelease): ReleaseIdentity {
 /**
  * Every release the filter selects. Reads the paged list, not /releases/search:
  * that returns at most 20 rows and does not say when it dropped some. Throws
- * rather than return an incomplete set.
+ * rather than return an incomplete set. Every page must add a row, so the read
+ * ends whatever the server answers.
  */
-async function listReleases(
+export async function listReleases(
   client: APIClient,
   filter: Record<string, string>,
-): Promise<Map<number, string>> {
-  const titles = new Map<number, string>();
+): Promise<ReleaseRow[]> {
+  const rows = new Map<number, ReleaseRow>();
   for (let offset = 0; ; offset += PAGE_SIZE) {
     const page = await client.get<{
-      releases: Array<{ id: number; title: string }>;
+      releases: ReleaseRow[];
       total: number;
     }>("/releases", {
       ...filter,
@@ -135,23 +136,23 @@ async function listReleases(
       limit: String(PAGE_SIZE),
       offset: String(offset),
     });
-    for (const row of page.releases) titles.set(row.id, row.title);
-    if (offset + PAGE_SIZE >= page.total) {
-      if (titles.size < page.total) throw new Error("the release list changed while it was read");
-      return titles;
+    if (typeof page.total !== "number") throw new Error("the release list did not say how many it has");
+    const before = rows.size;
+    for (const row of page.releases) rows.set(row.id, row);
+    if (rows.size === before || offset + PAGE_SIZE >= page.total) {
+      if (rows.size < page.total) throw new Error("the release list changed while it was read");
+      return [...rows.values()];
     }
   }
 }
 
 /** Ids of the releases with this title, searched by title and among its labels' releases. */
 async function releaseIdsByTitle(client: APIClient, release: IdentifiedRelease): Promise<number[]> {
-  const titles = await listReleases(client, { search: titleSearchTerm(release.title) });
+  const rows = await listReleases(client, { search: titleSearchTerm(release.title) });
   for (const labelId of release.labelIds) {
-    for (const [id, title] of await listReleases(client, { label_id: String(labelId) })) {
-      titles.set(id, title);
-    }
+    rows.push(...(await listReleases(client, { label_id: String(labelId) })));
   }
-  return [...titles].filter(([, title]) => sameTitle(release, { title })).map(([id]) => id);
+  return [...new Set(rows.filter((row) => sameTitle(release, row)).map((row) => row.id))];
 }
 
 /** Look up a release's labels, so it can be compared with others. */

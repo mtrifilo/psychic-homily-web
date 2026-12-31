@@ -8,7 +8,11 @@ After roster ingest + Bandcamp links, pull each artist's Bandcamp discography in
 
 **Proven:** 12XU (133), Feel It (407), Dais (927 / 501 new, 2026-07-03).
 
-Adding tags with a `phk_` token skips the tag rate limit. **Running a release batch again** normally skips what we have. The duplicate check compares titles, among at most 20 that contain the words, and doesn't look at the artist. So read the dry run for a CREATE of something we hold, and for a SKIP or UPDATE that matches another act's release, above all with short or common titles ("Love", "Demo"). **A SKIP still writes:** its tags, label and catalog number go onto the matched release. Take a wrong match out of the batch before `--confirm`.
+Adding tags with a `phk_` token skips the tag rate limit. **Running a release batch again** normally skips what we have. A stored release is a match only when its title is the same or similar **and** it credits one of the item's artists ([the rule](../../../../cli/README.md#release-matching)). Read the dry run for three things:
+
+- **A SKIP or UPDATE with a similar title.** It may be another release by the same artist ("Demo", "Demo II"). **A SKIP still writes:** its tags, label and catalog number go onto the matched release. Take a wrong match out of the batch before `--confirm`.
+- **A CREATE that says "Same title by another artist".** Nothing goes onto the other artist's release. If the two artists are one act under two names, take the item out and give it to the owner.
+- **"will not be created: … is that artist is not certain".** The artist name matched only in part, or one side is a joint name ("A & B"). Nothing is written for the item. If it is the same release, use the stored artist name in the batch. If not, take it out and add it by hand.
 
 ## Per-artist extraction
 
@@ -55,9 +59,13 @@ The command only reads our API and never requests Bandcamp. A page passes when a
 - A city we hold may itself have been copied from the same Bandcamp page, and the command cannot see that. The report prints both sides' titles for a page confirmed by city alone: compare them, and if they do not fit the artist, treat the artist as held.
 - "no link to show its source" on a title match means our release may have come from anywhere, this page included. Look at that release before importing.
 
-## Multi-label
+## Labels: leave them out
 
-Bandcamp release pages don't expose record label — don't try. Cross-label links happen at **artist level** via multiple roster ingests.
+Bandcamp does not say which label an album is on. An artist on a label's roster has albums on other labels and albums on none, so the roster is no evidence for any one album. **Do not write `labels` or `catalog_number` in a release-pass batch.** The artist's link to the label comes from the roster ingest.
+
+The one exception is an album that another source names for that label, such as the label's own catalogue page. Read that source for each album.
+
+The program cannot tell a label you read from one you assumed: `labels` holds names only. It checks the artist, not the label. When items do carry labels, the dry run ends with **"Labels to add to releases we already have"**: one line for each label a stored release would get, with the labels it has now. Check each line against a source, and take out every label you cannot support. A label on a CREATE is not in that list: look for "will be linked after create/resolve".
 
 ## Tags
 
@@ -69,7 +77,7 @@ Allowlist + promotion loop — see [tag-allowlist.md](tag-allowlist.md).
 2. **Sample 3–5 artists first** (single-release `*label` page + own-domain)
 3. Extract all → cache raw pages (with band name and place) + dropped-keyword report. **≥600ms between requests**, retry empty grids, **resume file** for interrupted runs
 4. **Band check** (above) → held list to the owner; everything below uses the confirmed pages only
-5. Promote tags, build the batch from the confirmed pages
+5. Promote tags, build the batch from the confirmed pages, without `labels` ([why](#labels-leave-them-out))
 6. Dry-run → fix unresolved → 0 unresolved
 7. Confirm
 8. Verify tags via `GET /entities/release/{id}/tags`; verify Bandcamp links + artist embeds via the checklist below (artist releases *list* omits `external_links`)

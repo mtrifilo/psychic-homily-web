@@ -310,7 +310,17 @@ The CLI searches for existing entities before creating. For each entity it class
 - **UPDATE** — match found, proposed data has new fields to add (never overwrites existing values)
 - **SKIP** — match found, no new information to add
 
-A release can also be refused as a possible duplicate, with the reason on its line. That happens when it, or the release it may duplicate, has no artist, and neither label nor year tells the two apart. A refusal counts as a skip in the dry run and as an error with `--confirm`.
+### Release matching
+
+A release that names an artist matches a stored one only when the title is the same or similar and the stored release credits one of its artists. Case, accents, punctuation and a leading "The" in the artist name make no difference.
+
+- The same title by other artists is another release. The item is a CREATE, the preview names the other release, and nothing is written to it.
+- When it is not certain that the artist is the same, the release is refused. That is so when the name matched a stored artist only in part, when one side is a joint name ("A & B") and the other a member, and when two stored artists share the name.
+- A release is also refused as a possible duplicate when it, or the release it may duplicate, has no artist, and neither label nor year tells the two apart.
+
+A refusal gives the reason on its line. It counts as a skip in the dry run and as an error with `--confirm`, and nothing is written for the item.
+
+A SKIP still adds the item's tags, labels and catalog number to the matched release. The preview ends with the labels that stored releases would get, each with the labels the release has now. The CLI cannot know whether a source names a label for a release, so check them.
 
 ### Show deduplication
 
