@@ -213,12 +213,10 @@ export function SceneRoster({
   const openingFailed = expanded && isLoadingError
   const showsControlBelow = isOpening || openingFailed
 
-  // Where focus goes once the control has done its work. A widening takes it to
-  // the first band it added. With every band already listed, none counts until
-  // the dates are in, so focus goes to the first band.
-  const hasDates = expanded && !showsControlBelow
+  // Only dated rows count: a first page that refreshes behind a waiting or
+  // failed read must not take focus from the control.
   const { listRef, controlsRef, markRequest } = useFocusNewRows<HTMLUListElement>(
-    canExpand || hasDates ? artists.length : 0
+    expanded && !showsControlBelow ? artists.length : 0
   )
   // Opening the roster moves the pressed control from the names line to under
   // the rows, which is a new element: a keyboard user's focus goes with it.
@@ -237,7 +235,9 @@ export function SceneRoster({
   if (artists.length === 0) return null
 
   const openRoster = () => {
-    markRequest()
+    // Focus goes to the first band the press adds, or to the first of all when
+    // it adds only dates.
+    markRequest(canExpand ? artists.length : 0)
     if (!expanded) pressedOnNamesLine.current = true
     setExpanded(true)
     // After a failure `limit` already holds this value unless the roster has

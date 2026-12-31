@@ -214,6 +214,23 @@ describe('SceneRoster when "Show upcoming" fails', () => {
     expect(screen.getAllByRole('link', { name: 'Band 1' })[0]).toHaveFocus()
   })
 
+  it('keeps focus on the control when the first page grows after the failure', async () => {
+    const user = userEvent.setup()
+    const queryClient = createTestQueryClient()
+    mockApiRequest.mockReset()
+    mockApiRequest.mockResolvedValueOnce(roster(10, 10))
+    renderWithProviders(<SceneRoster scene={SCENE} />, { queryClient })
+    mockApiRequest.mockRejectedValueOnce(new Error('down'))
+    await user.click(await screen.findByRole('button', { name: 'Show upcoming →' }))
+    await screen.findByText(FAILED)
+
+    mockApiRequest.mockResolvedValueOnce(roster(10, 11))
+    await queryClient.refetchQueries({
+      queryKey: queryKeys.scenes.artists('phoenix-az', undefined, 10, false),
+    })
+    expect(await screen.findByRole('button', { name: 'Show all 11 →' })).toHaveFocus()
+  })
+
   it('keeps the dates when their background refresh fails', async () => {
     const user = userEvent.setup()
     const queryClient = createTestQueryClient()
