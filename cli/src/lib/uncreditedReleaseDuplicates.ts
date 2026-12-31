@@ -103,7 +103,7 @@ export function mayBeSameRelease(a: ReleaseIdentity, b: ReleaseIdentity): boolea
  * the whole title would miss a stored one that differs only in accents or
  * spacing. One plain word is less likely to differ; {@link sameTitle} decides.
  * A stored title that puts an accent in this very word is still missed here,
- * and is found only through a label (see {@link releaseIdsByTitle}).
+ * and is found only through a label (see {@link releasesByTitle}).
  */
 function titleSearchTerm(title: string): string {
   const words = title.split(/\s+/).filter((word) => /^[\x21-\x7e]{4,}$/.test(word));
@@ -150,13 +150,13 @@ export async function listReleases(
   }
 }
 
-/** Ids of the releases with this title, searched by title and among its labels' releases. */
-async function releaseIdsByTitle(client: APIClient, release: IdentifiedRelease): Promise<number[]> {
+/** The releases with this title, searched by title and among its labels' releases. */
+async function releasesByTitle(client: APIClient, release: IdentifiedRelease): Promise<ReleaseRow[]> {
   const rows = await listReleases(client, { search: titleSearchTerm(release.title) });
   for (const labelId of release.labelIds) {
     rows.push(...(await listReleases(client, { label_id: String(labelId) })));
   }
-  return [...new Set(rows.filter((row) => sameTitle(release, row)).map((row) => row.id))];
+  return [...new Map(rows.filter((row) => sameTitle(release, row)).map((row) => [row.id, row])).values()];
 }
 
 /** Look up a release's labels, so it can be compared with others. */
@@ -196,9 +196,9 @@ export async function findUncreditedMatch(
   among: "all" | "uncredited" = "all",
 ): Promise<UncreditedMatch> {
   const candidates: CatalogRelease[] = [];
-  for (const id of await releaseIdsByTitle(client, release)) {
-    const candidate = await client.get<CatalogRelease>(`/releases/${id}`);
-    if (among === "uncredited" && creditsNamedArtist(candidate)) continue;
+  for (const row of await releasesByTitle(client, release)) {
+    if (among === "uncredited" && creditsNamedArtist(row)) continue;
+    const candidate = await client.get<CatalogRelease>(`/releases/${row.id}`);
     if (mayBeSameRelease(release, identityOf(candidate))) candidates.push(candidate);
   }
   if (candidates.length === 0) return { kind: "none" };

@@ -24,7 +24,7 @@ import {
   type IdentifiedRelease,
   type ReleaseRow,
 } from "../lib/uncreditedReleaseDuplicates";
-import { findCreditedMatch, type ArtistReleases, type Credit } from "../lib/creditedReleaseDuplicates";
+import { findCreditedMatch, type ArtistReleases, type Credit, type StoredMatch } from "../lib/creditedReleaseDuplicates";
 import * as display from "../lib/display";
 import { lookup, lookupFailure, once } from "../lib/lookup";
 import { dim } from "../lib/ansi";
@@ -293,14 +293,15 @@ async function planCredited(
   artistReleases: ArtistReleases,
 ): Promise<Plan> {
   const found = await findCreditedMatch(client, release, credits, artistReleases);
-  if (found.kind === "same") {
-    const stored = await lookup(`release ${found.id}`, () => client.get<CatalogRelease>(`/releases/${found.id}`));
-    return planForStored(release, stored, found.confidence);
-  }
+  const planForMatch = async ({ id, confidence }: StoredMatch) => {
+    const stored = await lookup(`release ${id}`, () => client.get<CatalogRelease>(`/releases/${id}`));
+    return planForStored(release, stored, confidence);
+  };
+  if (found.kind === "same") return planForMatch(found);
   if (found.kind === "several") {
     return refuse(
       `it fits several stored releases: ${found.releases.map(describeTitleAndArtists).join(", ")}. ` +
-        "State the release_year and release_type of the one you mean.",
+        "State the release_year and release_type of the one you mean. If they do not settle it, take the release out of the file.",
     );
   }
   if (found.kind === "unclear") {
@@ -311,9 +312,10 @@ async function planCredited(
     );
   }
 
-  const plan: Plan = found.uncreditedTitle
+  const plan: Plan = found.uncreditedPossible
     ? await planByLabelAndYear(client, release, identity, true)
     : { action: "create", dupCheck: noStoredMatch() };
+  if (plan.action === "create" && found.similar) return planForMatch(found.similar);
   return { ...plan, alike: found.alike.map(describeTitleAndArtists) };
 }
 
@@ -548,6 +550,11 @@ export function displayPreview(actions: ReleaseAction[], resolvedTags?: Resolved
       }
     }
 
+    for (const { field, existing, proposed, status } of action.dupCheck.fields) {
+      if (status === "already_set" && (field === "release_year" || field === "release_type")) {
+        display.warn(`Is this the same release? The input has ${field} ${proposed}, the stored release ${existing}`);
+      }
+    }
     showLabelNotes();
 
     // Catalog number applies on every action that links labels (create/update/

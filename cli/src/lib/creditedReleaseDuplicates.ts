@@ -26,20 +26,26 @@ export interface CreditedRelease {
   release_date?: string;
 }
 
+/** A stored release and how alike the titles are; 1 is the very same title. */
+export interface StoredMatch {
+  id: number;
+  confidence: number;
+}
+
 export type CreditedMatch =
-  /** The stored release this is. `confidence` is 1 for the very same title. */
-  | { kind: "same"; id: number; confidence: number }
+  /** The stored release this is. */
+  | ({ kind: "same" } & StoredMatch)
   /** Several stored releases fit equally well. */
   | { kind: "several"; releases: ReleaseRow[] }
   /** Releases with this very title whose artists may be the credited ones, or others. */
   | { kind: "unclear"; releases: ReleaseRow[] }
   /**
-   * No release by a credited artist. `alike` are never written to: this very
-   * title by other artists, or a similar one by an artist who is not certain.
-   * `uncreditedTitle` says that a release without a named artist may have this
-   * title, so it must be compared further.
+   * No release with this title by a credited artist. `alike` are never written
+   * to: this very title by other artists, or a similar one by an artist who is
+   * not certain. A release without a named artist may have this title: when
+   * that is ruled out, `similar`, by a credited artist, is the match.
    */
-  | { kind: "none"; alike: ReleaseRow[]; uncreditedTitle: boolean };
+  | { kind: "none"; alike: ReleaseRow[]; uncreditedPossible: boolean; similar?: StoredMatch };
 
 /** Reads every release of an artist. */
 export type ArtistReleases = (artistId: number) => Promise<ReleaseRow[]>;
@@ -156,15 +162,16 @@ export async function findCreditedMatch(
   if (unclear.length > 0) return { kind: "unclear", releases: unclear };
 
   const similar = mostSimilar(release.title, groups.same);
-  if (similar && withThisTitle(groups.uncredited).length === 0) {
-    return { kind: "same", id: similar.row.id, confidence: similar.score };
-  }
+  const match = similar && { id: similar.row.id, confidence: similar.score };
+  // A full search may have left out a release without an artist.
+  const uncreditedPossible = searchWasFull || withThisTitle(groups.uncredited).length > 0;
+  if (match && !uncreditedPossible) return { kind: "same", ...match };
 
   const uncertain = mostSimilar(release.title, groups.unclear);
   return {
     kind: "none",
     alike: [...withThisTitle(groups.other), ...(uncertain ? [uncertain.row] : [])],
-    // A full search may have left out a release without an artist.
-    uncreditedTitle: searchWasFull || withThisTitle(groups.uncredited).length > 0,
+    uncreditedPossible,
+    similar: match,
   };
 }

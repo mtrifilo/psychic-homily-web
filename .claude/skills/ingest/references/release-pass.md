@@ -14,7 +14,8 @@ Adding tags with a `phk_` token skips the tag rate limit. **Running a release ba
 - **A CREATE of something we hold.** The search needs the title spelled as we store it: "Suffer EP" does not find "Suffer", and "Cafe" does not find "Café". Take it out of the batch.
 - **A CREATE that says "Left alone".** The named release has the title but another artist, or one who is not certain. Nothing goes onto it. If the two artists are one act under two names, take the item out and give it to the owner.
 - **"will not be created", with "it is not certain that".** The artist name matched only in part, one side is a joint name ("A & B"), or each side names an artist the other lacks. Nothing is written for the item. If it is the same release, use the stored artist names in the batch. If not, take it out and add it by hand.
-- **"will not be created", with "it fits several stored releases".** State the `release_year` and `release_type` of the one you mean.
+- **"will not be created", with "it fits several stored releases".** State the `release_year` and `release_type` of the one you mean. If they do not settle it, we may hold the release twice: take the item out and give it to the owner.
+- **"Is this the same release?".** The title and artist match, but the year or type differs. It may be a reissue, or another release with the same title. If it is another one, take it out.
 
 ## Per-artist extraction
 

@@ -1240,6 +1240,29 @@ describe("a release credited only to placeholders", () => {
       expect(writesTo(50)).toEqual([]);
     });
 
+    test("a similar title by the artist is matched when the release without an artist is another one", async () => {
+      store({ title: "Suffer EP", artists: BEAT_HAPPENING });
+      store({ title: "Suffer", release_year: 1970, labels: [{ name: "K Records" }] });
+
+      expect((await submit(SUFFER, false)).result.actions[0].dupCheck.existingId).toBe(50);
+    });
+
+    test("a full search does not let a similar title win over a release without an artist", async () => {
+      store({ title: "A Suffer", artists: BEAT_HAPPENING });
+      for (let i = 0; i < 19; i++) store({ title: "Suffer", artists: BAD_RELIGION });
+      store({ title: "Suffer", release_year: 2001, labels: [{ name: "Sub Pop" }] });
+
+      expect((await submit(SUFFER, false)).result.actions[0].dupCheck.existingId).toBe(70);
+    });
+
+    test("a match with another year or type asks whether it is the same release", async () => {
+      store({ title: "Suffer", artists: BEAT_HAPPENING, release_year: 1994, release_type: "lp", description: "Old text" });
+
+      const { output } = await submit({ ...SUFFER, release_type: "single" }, false);
+      expect(output).toContain("Is this the same release? The input has release_year 2001, the stored release 1994");
+      expect(output).toContain("Is this the same release? The input has release_type single, the stored release lp");
+    });
+
     test("only an artist of the stored release joins the label", async () => {
       store({ title: "Suffer", artists: BEAT_HAPPENING });
 

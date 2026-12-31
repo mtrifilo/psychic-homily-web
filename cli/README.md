@@ -316,7 +316,7 @@ A release that names an artist matches a stored one only when the title is the s
 
 - The same title by other artists is another release. The item is a CREATE, the preview names the other release, and nothing is written to it.
 - When it is not certain that the artist is the same, the release is refused. That is so when the name matched a stored artist only in part, when one side is a joint name ("A & B") and the other a member, when two stored artists share the name, and when each side names an artist the other lacks. This holds for the very same title; for a similar one the item is a CREATE, and the preview names the stored release.
-- Of several stored releases with the title and the artist, the one with the most artists in common, then the same year, then the same type is the match. When that leaves more than one, the release is refused.
+- Of several stored releases with the title and the artist, the one with the most artists in common, then the same year, then the same type is the match. When that leaves more than one, the release is refused. A single one is a match also when its year or type differs, and the preview then asks whether it is the same release.
 - A release is also refused as a possible duplicate when it, or the release it may duplicate, has no artist, and neither label nor year tells the two apart.
 
 A refusal gives the reason on its line. It counts as a skip in the dry run and as an error with `--confirm`, and nothing is written for the item.
