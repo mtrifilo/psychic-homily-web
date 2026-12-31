@@ -364,6 +364,18 @@ func (s *NotificationFilterSuite) TestShowEmailContent_NamesTheTextOnlyBill() {
 	s.Equal("Tribute Band", s.svc.showEmailContent(&show).artistText)
 }
 
+// An inbox row links by path alone; a mail client needs the site in front.
+func (s *NotificationFilterSuite) TestShowEmailContent_LinksWithTheSiteAddress() {
+	showID := s.createTestShow("Film Music Live", nil, nil)
+	var show catalogm.Show
+	s.Require().NoError(s.db.First(&show, showID).Error)
+	slug := "film-music-live"
+	show.Slug = &slug
+	s.Equal("http://localhost:3000/shows/film-music-live", s.svc.showEmailContent(&show).showURL)
+	show.Slug = nil
+	s.Equal(fmt.Sprintf("http://localhost:3000/shows/%d", showID), s.svc.showEmailContent(&show).showURL)
+}
+
 // The price line in an ALERT EMAIL, which one function feeds to two of them:
 // the filter alert and the artist-follow alert.
 //
