@@ -211,8 +211,8 @@ func (s *EntityReportService) GetEntityReports(entityType string, entityID uint)
 //     CreateEntityReport only rejects a duplicate while a prior report is still
 //     pending. Returning a resolved or dismissed report would block a
 //     submission the API would actually accept.
-//   - Disclosure. This is the one report endpoint a non-admin can read, and it
-//     returns the full EntityReportResponse. A reviewed report carries
+//   - Disclosure. This is the one entity report endpoint a non-admin can read, and
+//     it returns the full EntityReportResponse. A reviewed report carries
 //     AdminNotes and the reviewing admin's name — moderator-internal fields.
 //     On a pending report both are still nil, so the response cannot carry
 //     them.
