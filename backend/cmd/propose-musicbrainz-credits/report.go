@@ -3,7 +3,6 @@ package main
 import (
 	"cmp"
 	"io"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -111,7 +110,7 @@ func printReport(w io.Writer, r credits.Report) {
 	mbtool.Say(w, "Artist ids of ours that the download lacks: %d\n", c.ArtistIDsUnknown)
 	mbtool.Say(w, "Excluded artists that this database does not have: %d, excluded albums not looked at: %d\n", len(r.ExcludedGone), len(r.ExcludedReleasesUnread))
 	mbtool.Say(w, "Credits we have in another role, left as they are (ours, theirs):")
-	printCounts(w, c.RolesDiffer)
+	mbtool.SayCounts(w, c.RolesDiffer)
 	printGroup(w, "Proposed", c.Proposed)
 	printGroup(w, "  of these, the artist has an upcoming show", c.ProposedUpcoming)
 
@@ -121,7 +120,7 @@ func printReport(w io.Writer, r credits.Report) {
 	}
 	for _, reason := range []credits.Reason{credits.UnclearWord, credits.UnconfirmedWord} {
 		mbtool.Say(w, "  %s:", reason)
-		printCounts(w, c.HeldWords[reason])
+		mbtool.SayCounts(w, c.HeldWords[reason])
 	}
 	mbtool.Say(w, "\nJoint entries of ours: %d\n", len(r.JointEntries))
 	for _, e := range r.JointEntries {
@@ -156,19 +155,7 @@ func printReport(w io.Writer, r credits.Report) {
 func printGroup(w io.Writer, title string, g credits.Group) {
 	mbtool.Say(w, "\n%s: %d credits, %d artists, %d albums; another name in MusicBrainz: %d, another title: %d, with a namesake of ours: %d\n    role:",
 		title, g.Credits, g.Artists, g.Albums, g.NameDiffers, g.TitleDiffers, g.WithNamesake)
-	printCounts(w, g.ByRole)
+	mbtool.SayCounts(w, g.ByRole)
 	mbtool.Say(w, "    joining word:")
-	printCounts(w, g.ByWord)
-}
-
-// printCounts prints the most frequent first.
-func printCounts(w io.Writer, counts map[string]int) {
-	keys := slices.SortedFunc(maps.Keys(counts), func(a, b string) int { return cmp.Or(counts[b]-counts[a], strings.Compare(a, b)) })
-	for _, key := range keys {
-		mbtool.Say(w, "  %q %d", mbtool.Clean(key), counts[key])
-	}
-	if len(keys) == 0 {
-		mbtool.Say(w, "  none")
-	}
-	mbtool.Say(w, "\n")
+	mbtool.SayCounts(w, g.ByWord)
 }

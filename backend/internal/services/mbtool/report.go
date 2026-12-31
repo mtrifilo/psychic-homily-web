@@ -1,6 +1,7 @@
 package mbtool
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -82,4 +83,16 @@ func Clean(s string) string {
 // stopping for: the file holds everything.
 func Say(w io.Writer, format string, args ...any) {
 	_, _ = fmt.Fprintf(w, format, args...)
+}
+
+// SayCounts writes counts on the rest of a line, the most frequent first.
+func SayCounts(w io.Writer, counts map[string]int) {
+	keys := slices.SortedFunc(maps.Keys(counts), func(a, b string) int { return cmp.Or(counts[b]-counts[a], strings.Compare(a, b)) })
+	for _, key := range keys {
+		Say(w, "  %q %d", Clean(key), counts[key])
+	}
+	if len(keys) == 0 {
+		Say(w, "  none")
+	}
+	Say(w, "\n")
 }

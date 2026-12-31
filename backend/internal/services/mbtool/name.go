@@ -26,3 +26,10 @@ func NameKey(name string) string {
 	s = plainPunctuation.Replace(strings.ToLower(s))
 	return strings.Join(strings.Fields(strings.ReplaceAll(s, " & ", " and ")), " ")
 }
+
+// IsLabelPlaceholder reports whether a label's name is in square brackets, as
+// MusicBrainz's [no label] is. Such an entry stands for no label.
+func IsLabelPlaceholder(name string) bool {
+	name = strings.TrimSpace(name)
+	return len(name) >= 2 && strings.HasPrefix(name, "[") && strings.HasSuffix(name, "]")
+}

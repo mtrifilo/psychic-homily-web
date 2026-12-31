@@ -3,6 +3,7 @@ package mbtool
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"maps"
 	"os"
@@ -133,4 +134,15 @@ func readLists[T any](paths []string, add func(T) error) error {
 		}
 	}
 	return nil
+}
+
+// FilesFlag adds a flag that names one file and can be given several times.
+func FilesFlag(flags *flag.FlagSet, into *[]string, name, usage string) {
+	flags.Func(name, usage+"; can be given several times", func(path string) error {
+		if path == "" {
+			return errors.New("it needs a file")
+		}
+		*into = append(*into, path)
+		return nil
+	})
 }
