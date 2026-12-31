@@ -9,8 +9,10 @@ import (
 
 	"gorm.io/gorm"
 
+	"psychic-homily-backend/cmd/propose-musicbrainz-fills/decide"
 	"psychic-homily-backend/cmd/propose-musicbrainz-fills/fills"
 	"psychic-homily-backend/internal/services/geo"
+	"psychic-homily-backend/internal/services/mbdump"
 	"psychic-homily-backend/internal/services/mbtool"
 	"psychic-homily-backend/internal/services/shared"
 )
@@ -45,15 +47,16 @@ const (
 	skipRenamed      = "the artist has another name now"
 	skipID           = "the artist has another MusicBrainz id now, or none"
 	skipSharedID     = "another of our artists has the MusicBrainz id too"
-	skipContradicted = "what was stored since contradicts MusicBrainz, so the artist gets nothing"
+	skipContradicted = "what we have now contradicts MusicBrainz, so the artist gets nothing"
 	skipSaved        = "it already has this value"
 	skipFilled       = "it has another value now"
 	skipInUse        = "another of our artists has the link"
+	skipRemoved      = "somebody removed a value there by an edit"
 	skipChanged      = "it was changed since the save, and stays"
 	skipEmpty        = "it is empty now"
 )
 
-var skipReasons = []string{skipGone, skipRenamed, skipID, skipSharedID, skipContradicted, skipFilled, skipInUse, skipChanged, skipEmpty, skipSaved}
+var skipReasons = []string{skipGone, skipRenamed, skipID, skipSharedID, skipContradicted, skipFilled, skipInUse, skipRemoved, skipChanged, skipEmpty, skipSaved}
 
 // skip is a value the source names that is not written.
 type skip struct {
@@ -66,9 +69,12 @@ type skip struct {
 
 // plan is everything a confirmed run writes, and what it leaves out.
 type plan struct {
-	Kind    string
-	Changes []change
-	Skips   []skip
+	Kind string
+	// Exclusions is the digest of the --exclude file, so that a plan reviewed with
+	// one cannot be written with another. An undo has none.
+	Exclusions string
+	Changes    []change
+	Skips      []skip
 }
 
 func (p plan) PlanKind() string      { return p.Kind }
@@ -91,39 +97,58 @@ type fillsOf struct {
 	artistID   uint
 	name, mbid string
 	fills      []fill
-	theirs     evidence
+	// judgedWrong are the fields that a person excluded. There MusicBrainz is
+	// wrong, so a value of ours that differs from it says nothing against the id.
+	judgedWrong []string
+	// their is the MusicBrainz artist, as the download has it.
+	their *mbdump.Artist
 }
 
 // chosen is what of a report may be saved, and what is left out.
 type chosen struct {
 	artists       []fillsOf
 	links, places int
-	// excluded and placesByRule name each value left out by a person and by the
-	// rule for places.
-	excluded, placesByRule []string
-	// birthplaces and apart count placesByRule by reason; both were counted twice.
+	// placesByRule are left out by the rule for places. birthplaces and apart
+	// count them by reason, and both those that have the two.
+	placesByRule             []string
 	birthplaces, apart, both int
+	// excluded are left out by a person.
+	excluded []excludedValue
 }
 
-// choose leaves out what a person excluded, and the places that rest on a
-// birthplace alone or lie apart from where the artist is now. The report has no
-// proposal for an artist it calls contradicted.
+type excludedValue struct {
+	artistID            uint
+	name, field, reason string
+}
+
+// choose leaves out the places that rest on a birthplace alone or lie apart from
+// where the artist is now, and what a person excluded. The report has no proposal
+// for an artist it calls contradicted.
 func choose(r *fills.Report, exclusions []exclusion) chosen {
 	var c chosen
 	g := geo.Default()
+	byArtist := map[uint][]exclusion{}
+	for _, x := range exclusions {
+		byArtist[x.ArtistID] = append(byArtist[x.ArtistID], x)
+	}
 	for _, e := range r.Artists {
-		exclusionOf := func(field string) int {
-			return slices.IndexFunc(exclusions, func(x exclusion) bool { return x.ArtistID == e.ArtistID && x.matches(field) })
+		a := fillsOf{artistID: e.ArtistID, name: e.Name, mbid: e.MusicBrainz.ID}
+		reasons := map[string]string{}
+		for _, x := range byArtist[e.ArtistID] {
+			for _, field := range allFields {
+				if x.matches(field) {
+					reasons[field] = x.Reason
+					a.judgedWrong = append(a.judgedWrong, field)
+				}
+			}
 		}
 		excluded := func(field string) bool {
-			at := exclusionOf(field)
-			if at >= 0 {
-				c.excluded = append(c.excluded, fmt.Sprintf("artist %d %q, %s: %q", e.ArtistID, e.Name, field, exclusions[at].Reason))
+			reason, is := reasons[field]
+			if is {
+				c.excluded = append(c.excluded, excludedValue{e.ArtistID, e.Name, field, reason})
 			}
-			return at >= 0
+			return is
 		}
-		a := fillsOf{artistID: e.ArtistID, name: e.Name, mbid: e.MusicBrainz.ID,
-			theirs: evidenceOf(e, func(field string) bool { return exclusionOf(field) >= 0 })}
 		for _, l := range e.Links {
 			if l.Status != fills.Proposed || excluded(l.Field) {
 				continue
@@ -133,7 +158,7 @@ func choose(r *fills.Report, exclusions []exclusion) chosen {
 			c.links++
 		}
 		switch p := e.Place; {
-		case p.Status != fills.Proposed || excluded(placeField):
+		case p.Status != fills.Proposed:
 		case p.Birthplace || p.BeganElsewhere:
 			c.placesByRule = append(c.placesByRule, fmt.Sprintf("artist %d %q", e.ArtistID, e.Name))
 			if p.Birthplace {
@@ -145,6 +170,7 @@ func choose(r *fills.Report, exclusions []exclusion) chosen {
 			if p.Birthplace && p.BeganElsewhere {
 				c.both++
 			}
+		case excluded(placeField):
 		default:
 			a.fills = append(a.fills, fill{field: placeField, after: placeValues(g, p)})
 			c.places++
@@ -197,6 +223,9 @@ func (v values) place() mbtool.Place {
 
 func (v values) String() string {
 	if _, isPlace := v["city"]; isPlace {
+		if metro := v["metro"]; metro != nil && v.blank() {
+			return fmt.Sprintf("%q with the metro %q", "", *metro)
+		}
 		return fmt.Sprintf("%q", v.place().String())
 	}
 	for _, value := range v {
@@ -246,8 +275,14 @@ func whyNotTheArtist(a fillsOf, mergedIDs []string, now stored) (reason, detail 
 			}
 		}
 	}
-	if conflict := a.theirs.conflict(artist); conflict != "" {
-		return skipContradicted, conflict
+	for _, c := range decide.Contradictions(artist.Home, artist.Links, a.their) {
+		field := c.Kind
+		if field == fills.CountryContradiction {
+			field = placeField
+		}
+		if !slices.Contains(a.judgedWrong, field) {
+			return skipContradicted, c.Text
+		}
 	}
 	return "", ""
 }
@@ -258,6 +293,10 @@ func whyNotTheValue(a fillsOf, f fill, before values, now stored) (reason, detai
 		return skipSaved, ""
 	case !before.blank():
 		return skipFilled, before.String()
+	// Anybody can edit MusicBrainz, so a value that an editor of ours took away
+	// may be the one that is still there.
+	case slices.ContainsFunc(columnsOf(f.field), func(column string) bool { return now.removed[columnOf{a.artistID, column}] }):
+		return skipRemoved, ""
 	case f.field == placeField:
 		return "", ""
 	}

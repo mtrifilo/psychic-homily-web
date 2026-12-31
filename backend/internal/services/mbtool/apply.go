@@ -40,7 +40,7 @@ func Connect(envFile string, open func(*config.Config) error) (environment strin
 	return os.Getenv(config.EnvEnvironment), nil
 }
 
-// ApplyOptions are the flags of every command that writes a reviewed plan.
+// ApplyOptions are the flags of a command that writes a reviewed plan with ApplyRun.
 type ApplyOptions struct {
 	EnvFile    string
 	Confirm    bool
@@ -175,10 +175,8 @@ func (a ApplyRun[C, P]) confirm(database *gorm.DB, opts ApplyOptions, out *bytes
 		if err := SetWriteTimeouts(tx); err != nil {
 			return err
 		}
-		// Row locks would not keep another writer from giving a planned value to
-		// an artist outside the plan. Reads go on, and writers wait.
-		if err := tx.Exec(`LOCK TABLE artists IN SHARE ROW EXCLUSIVE MODE`).Error; err != nil {
-			return fmt.Errorf("locking the artists: %w", err)
+		if err := LockArtists(tx); err != nil {
+			return err
 		}
 		p, digest, err := a.plan(tx)
 		if err != nil {
@@ -212,6 +210,16 @@ func (a ApplyRun[C, P]) confirm(database *gorm.DB, opts ApplyOptions, out *bytes
 	fmt.Fprintf(out, "LIVE: committed. The changes are in %s\n", opts.RecordPath)
 	if err := appendLine(file, completion{Applied: true}); err != nil {
 		return fmt.Errorf("the changes ARE committed, but the record's last line was not written: %w", err)
+	}
+	return nil
+}
+
+// LockArtists closes the artists table to other writers until the transaction
+// ends, while reads go on. Row locks would not keep another writer from giving a
+// planned value to an artist outside the plan.
+func LockArtists(tx *gorm.DB) error {
+	if err := tx.Exec(`LOCK TABLE artists IN SHARE ROW EXCLUSIVE MODE`).Error; err != nil {
+		return fmt.Errorf("locking the artists: %w", err)
 	}
 	return nil
 }

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -15,7 +18,7 @@ import (
 const (
 	placeField = "place"
 	// wholeArtist leaves out everything the report proposes for the artist.
-	wholeArtist = "all"
+	wholeArtist = "*"
 )
 
 // exclusion is one proposal that a person found wrong, or could not confirm.
@@ -25,7 +28,8 @@ type exclusion struct {
 	// artist unseen.
 	Name  string `json:"name"`
 	Field string `json:"field"`
-	// Reason says in a word why, such as "wrong" or "dead". Why has the detail.
+	// Reason says in a few words why, such as "dead"; the output counts by it. Why
+	// has the detail.
 	Reason string `json:"reason"`
 	Why    string `json:"why"`
 	// Proposal repeats what was judged. It is optional; what it proposes must be
@@ -35,22 +39,34 @@ type exclusion struct {
 
 func (x exclusion) matches(field string) bool { return x.Field == field || x.Field == wholeArtist }
 
-// readExclusions reads a list of exclusions, and refuses one that leaves out
-// nothing of the report: it is a typing error, or was made for another report.
-func readExclusions(path string, r *fills.Report) ([]exclusion, error) {
-	f, err := os.Open(path)
+// exclusionList is what a run leaves out by a person's word.
+type exclusionList struct {
+	entries []exclusion
+	// digest names the content of the file.
+	digest string
+}
+
+// readExclusions reads a list of exclusions. It refuses an entry that names an
+// artist the report does not have, or a field it proposes nothing for while it
+// does propose others: that is a typing error, or was made for another report.
+// For an artist without any proposal, an entry has nothing to leave out.
+func readExclusions(path string, r *fills.Report) (exclusionList, error) {
+	fail := func(err error) (exclusionList, error) { return exclusionList{}, err }
+	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return fail(err)
 	}
-	defer func() { _ = f.Close() }()
 	var list []exclusion
-	if err := mbtool.DecodeStrict(f, &list); err != nil {
-		return nil, fmt.Errorf("%s is not a list of exclusions: %w", path, err)
+	if err := mbtool.DecodeStrict(bytes.NewReader(raw), &list); err != nil {
+		return fail(fmt.Errorf("%s is not a list of exclusions: %w", path, err))
 	}
 	if list == nil {
-		return nil, fmt.Errorf("%s holds no list; write [] to leave nothing out", path)
+		return fail(fmt.Errorf("%s holds no list; write [] to leave nothing out", path))
 	}
 	entries := map[uint]fills.Entry{}
+	for _, l := range r.LeftOut {
+		entries[l.ArtistID] = fills.Entry{ArtistID: l.ArtistID, Name: l.Name}
+	}
 	for _, e := range r.Artists {
 		entries[e.ArtistID] = e
 	}
@@ -68,10 +84,11 @@ func readExclusions(path string, r *fills.Report) ([]exclusion, error) {
 			seen[k] = true
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%s, entry %d, artist %d, field %q: %w", path, i+1, x.ArtistID, x.Field, err)
+			return fail(fmt.Errorf("%s, entry %d, artist %d, field %q: %w", path, i+1, x.ArtistID, x.Field, err))
 		}
 	}
-	return list, nil
+	sum := sha256.Sum256(raw)
+	return exclusionList{entries: list, digest: hex.EncodeToString(sum[:8])}, nil
 }
 
 func (x exclusion) check(e fills.Entry, inReport bool) error {
@@ -85,19 +102,22 @@ func (x exclusion) check(e fills.Entry, inReport bool) error {
 	case x.Field != wholeArtist && x.Field != placeField && !slices.Contains(fills.LinkFields, x.Field):
 		return fmt.Errorf("no such field; use a link field, %q or %q", placeField, wholeArtist)
 	}
+	if !e.HasProposal() {
+		return nil
+	}
 	proposed := map[string]string{}
 	for _, l := range e.Links {
 		if l.Status == fills.Proposed {
 			proposed[l.Field] = l.Value
 		}
 	}
-	found := x.Field == wholeArtist && e.HasProposal() || x.Field == placeField && e.Place.Status == fills.Proposed || proposed[x.Field] != ""
+	found := x.Field == wholeArtist || x.Field == placeField && e.Place.Status == fills.Proposed || proposed[x.Field] != ""
 	if !found {
 		return errors.New("the report proposes nothing there")
 	}
 	for _, l := range x.Proposal {
 		if l.Value != "" && proposed[l.Field] != l.Value {
-			return fmt.Errorf("it was made for %s, which the report does not propose", l.Value)
+			return fmt.Errorf("it was made for %q, which the report does not propose", l.Value)
 		}
 	}
 	return nil

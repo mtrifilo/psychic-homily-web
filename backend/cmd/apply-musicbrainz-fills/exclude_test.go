@@ -43,27 +43,29 @@ func TestReadExclusions(t *testing.T) {
 	r := &fills.Report{Artists: []fills.Entry{
 		entryOf(1, "Sun", mbid(1), chicago, proposed("instagram", "https://instagram.com/sun"), fills.Link{Field: "twitter", Status: fills.None}),
 		entryOf(2, "Moon", mbid(2), fills.Place{}),
-	}}
+	}, LeftOut: []fills.LeftOut{{ArtistID: 3, Name: "Star"}}}
 	good := []exclusion{
 		{ArtistID: 1, Name: "Sun", Field: "instagram", Reason: "wrong", Why: "another band", Proposal: []fills.Link{proposed("instagram", "https://instagram.com/sun")}},
 		{ArtistID: 1, Name: "Sun", Field: "place", Reason: "wrong"},
-		{ArtistID: 1, Name: "Sun", Field: "all", Reason: "two bands"},
+		{ArtistID: 1, Name: "Sun", Field: "*", Reason: "two bands"},
 	}
 	list, err := readExclusions(writeJSON(t, good), r)
 	require.NoError(t, err)
-	assert.Equal(t, good, list)
+	assert.Equal(t, good, list.entries)
+	// Nothing is proposed for these two, so there is nothing to mistype.
+	_, err = readExclusions(writeJSON(t, []exclusion{{ArtistID: 2, Name: "Moon", Field: "*", Reason: "wrong"}, {ArtistID: 2, Name: "Moon", Field: "place", Reason: "wrong"},
+		{ArtistID: 3, Name: "Star", Field: "*", Reason: "wrong"}}), r)
+	require.NoError(t, err)
 	list, err = readExclusions(writeJSON(t, []exclusion{}), r)
 	require.NoError(t, err)
-	assert.Empty(t, list)
+	assert.Empty(t, list.entries)
 
 	for want, x := range map[string]exclusion{
-		"the report has no such artist":        {ArtistID: 9, Name: "Sun", Field: "instagram", Reason: "wrong"},
-		`the report has the artist as "Sun"`:   {ArtistID: 1, Name: "Moon", Field: "instagram", Reason: "wrong"},
-		"it gives no reason":                   {ArtistID: 1, Name: "Sun", Field: "instagram", Reason: " "},
-		"no such field":                        {ArtistID: 1, Name: "Sun", Field: "Instagram", Reason: "wrong"},
-		"the report proposes nothing there":    {ArtistID: 1, Name: "Sun", Field: "twitter", Reason: "wrong"},
-		`"place": the report proposes nothing`: {ArtistID: 2, Name: "Moon", Field: "place", Reason: "wrong"},
-		`"all": the report proposes nothing`:   {ArtistID: 2, Name: "Moon", Field: "all", Reason: "wrong"},
+		"the report has no such artist":      {ArtistID: 9, Name: "Sun", Field: "instagram", Reason: "wrong"},
+		`the report has the artist as "Sun"`: {ArtistID: 1, Name: "Moon", Field: "instagram", Reason: "wrong"},
+		"it gives no reason":                 {ArtistID: 1, Name: "Sun", Field: "instagram", Reason: " "},
+		"no such field":                      {ArtistID: 1, Name: "Sun", Field: "Instagram", Reason: "wrong"},
+		"the report proposes nothing there":  {ArtistID: 1, Name: "Sun", Field: "twitter", Reason: "wrong"},
 		"which the report does not propose": {ArtistID: 1, Name: "Sun", Field: "instagram", Reason: "wrong",
 			Proposal: []fills.Link{proposed("instagram", "https://instagram.com/oldsun")}},
 	} {

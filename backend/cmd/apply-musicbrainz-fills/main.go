@@ -4,7 +4,7 @@
 // Usage:
 //
 //	# Dry run (default): prints what it would write, and the plan's digest.
-//	# --list prints every value too.
+//	# --list prints every value, and what is left out, by artist.
 //	go run ./cmd/apply-musicbrainz-fills --env <file> --fills <report.json> --exclude <list.json> --dump <dir>
 //	go run ./cmd/apply-musicbrainz-fills --env <file> --undo <record.jsonl>
 //
@@ -14,22 +14,25 @@
 // It saves every link and place the report proposes, except
 //
 //   - what --exclude names: a JSON list of {"artist_id", "name", "field",
-//     "reason"}, where field is a link field, "place", or "all" for everything of
-//     the artist. An entry that matches no proposal is an error. The file is
-//     required, so that a forgotten one is noticed; [] leaves nothing out;
+//     "reason"}, where field is a link field, "place", or "*" for everything of
+//     the artist. An entry for an artist that is not in the report, or for a field
+//     without a proposal while others have one, is an error. The file is required,
+//     so that a forgotten one is noticed; [] leaves nothing out;
 //   - a place that rests on a person's birthplace alone, and one where the
 //     artist began and that lies apart from its area.
 //
 // It fills empty fields only, a place only when city, state and country are all
 // empty. It checks the report against the database again: an artist that is
 // gone, renamed, has another MusicBrainz id or shares it with another of our
-// artists gets nothing, and so does one that has since got another account or
-// country than MusicBrainz has. A link that another of our artists has by now is
-// skipped. --dump is the download the report was made from; it holds the old ids
-// of a MusicBrainz artist. The report must be as it was written: one with a
+// artists gets nothing, and so does one whose links or country, as they are now,
+// contradict MusicBrainz by the rules of the report. A link that another of our
+// artists has by now is skipped, and so is a field that an edit once emptied:
+// MusicBrainz may still have what an editor of ours took away. --dump is the
+// download the report was made from. The report must be as it was written: one with a
 // verdict in its sample is refused.
 //
-// The undo empties a field only where it still has the value saved.
+// The undo empties a field only where it still has the value saved. It leaves what
+// a job made from that value, such as a photo or a city.
 //
 // --confirm plans again with the artists table closed to other writers, and
 // writes only when the digest equals --expect-plan, in one transaction. Reads go
@@ -42,6 +45,9 @@
 //   - The metro that follows from the place is written here too, and updated_at
 //     moves. So the sitemap gives these pages a new date, and a server with an
 //     INDEXNOW_KEY sends their addresses to IndexNow within minutes.
+//   - No page is refreshed. Artist and scene pages show the change once their
+//     cached copy has expired, an hour at most, and a visit has made a new one.
+//     IndexNow can announce a page before that.
 //   - No revision and no audit entry is written: those belong to a user's edit.
 //     The record file is the history.
 //   - A new Bandcamp link makes the API ask Bandcamp for an album to play. This
@@ -52,23 +58,28 @@
 //   - The weekly scene email lists bands of a scene that were added to the site
 //     since a follower's last one. A place saved for a recent artist can put it
 //     there; the dry run counts them.
-//   - The image sweep asks Spotify for pictures of artists with a Spotify link,
-//     only with ENABLE_IMAGE_ENRICH_SWEEP=1. The location sweep reads the
-//     Bandcamp page of artists with a Bandcamp link and no city, only with
-//     ENABLE_ARTIST_LOCATION_SWEEP=1.
-//   - No job asks MusicBrainz because of these columns. With
-//     ENABLE_ARTIST_LINKS_SWEEP=1 one asks it about artists that lack a link, so
-//     this makes it ask less.
+//   - Only with ENABLE_IMAGE_ENRICH_SWEEP=1: the image sweep looks for a photo of
+//     artists without one, by name at MusicBrainz and then at Wikidata and
+//     Wikimedia Commons, whether they have links or not. It compares the links to
+//     tell namesakes apart, so a new link can give an artist a photo, or keep one
+//     away.
+//   - Only with ENABLE_ARTIST_LOCATION_SWEEP=1: the location sweep reads the
+//     Bandcamp page of artists with a Bandcamp link and no city.
+//   - Spotify is asked only by backfill-spotify-images, which a person runs.
+//   - Only with ENABLE_ARTIST_LINKS_SWEEP=1: the links sweep asks MusicBrainz
+//     about artists that lack a link, so this makes it ask less.
 package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"os/signal"
 	"slices"
@@ -102,7 +113,7 @@ func parseOptions(args []string) (options, error) {
 	flags.StringVar(&o.excludePath, "exclude", "", "With --fills: a JSON list of the proposals to leave out; [] for none")
 	flags.StringVar(&o.dumpDir, "dump", "", "With --fills: the unpacked MusicBrainz download the report was made from")
 	flags.StringVar(&o.undoPath, "undo", "", "Instead of --fills: the record of the save to undo")
-	flags.BoolVar(&o.list, "list", false, "Print every value of the plan, not the counts alone")
+	flags.BoolVar(&o.list, "list", false, "Print every value of the plan and every one left out, not the counts alone")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -172,7 +183,7 @@ func openFills(ctx context.Context, opts options, target string) (source, error)
 		return source{}, fmt.Errorf("the report was made from the download exported %s, not %s",
 			r.Download.ExportedAt.UTC().Format(time.RFC3339), dump.ExportedAt.UTC().Format(time.RFC3339))
 	}
-	c := choose(r, exclusions)
+	c := choose(r, exclusions.entries)
 	mbids := make([]string, len(c.artists))
 	for i, a := range c.artists {
 		mbids[i] = a.mbid
@@ -181,23 +192,63 @@ func openFills(ctx context.Context, opts options, target string) (source, error)
 	if err != nil {
 		return source{}, err
 	}
+	theirs, err := dump.LoadArtists(ctx, mbids)
+	if err != nil {
+		return source{}, err
+	}
+	for i := range c.artists {
+		a := &c.artists[i]
+		if a.their = theirs.ByID[a.mbid]; a.their == nil {
+			return source{}, fmt.Errorf("the download has no artist %s, which the report has for artist %d", a.mbid, a.artistID)
+		}
+	}
 	return source{
-		intro: fmt.Sprintf("Report: %s, made %s\n%s", opts.fillsPath, r.GeneratedAt.UTC().Format(time.RFC3339), c.describe()),
-		plan:  func(now stored) plan { return planSave(c.artists, merged, now) },
+		intro: fmt.Sprintf("Report: %s, made %s\n%s", opts.fillsPath, r.GeneratedAt.UTC().Format(time.RFC3339), c.describe(exclusions, opts.list)),
+		plan: func(now stored) plan {
+			p := planSave(c.artists, merged, now)
+			p.Exclusions = exclusions.digest
+			return p
+		},
 	}, nil
 }
 
-func (c chosen) describe() string {
+func (c chosen) describe(exclusions exclusionList, list bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "To save from it: %d links and %d places, of %d artists\n", c.links, c.places, len(c.artists))
-	fmt.Fprintf(&b, "Left out by --exclude: %d\n", len(c.excluded))
-	for _, line := range c.excluded {
-		fmt.Fprintf(&b, "  %s\n", line)
-	}
 	fmt.Fprintf(&b, "Places left out by rule: %d (birthplace only: %d, began elsewhere: %d, of these both: %d)\n",
 		len(c.placesByRule), c.birthplaces, c.apart, c.both)
-	for _, line := range c.placesByRule {
-		fmt.Fprintf(&b, "  %s\n", line)
+	if list {
+		for _, line := range c.placesByRule {
+			fmt.Fprintf(&b, "  %s\n", line)
+		}
+	}
+
+	byReason, artists := map[string][]excludedValue{}, map[uint]bool{}
+	for _, x := range c.excluded {
+		byReason[x.reason] = append(byReason[x.reason], x)
+		artists[x.artistID] = true
+	}
+	fmt.Fprintf(&b, "Left out by --exclude (%d entries, digest %s): %d values of %d artists\n",
+		len(exclusions.entries), exclusions.digest, len(c.excluded), len(artists))
+	reasons := slices.SortedFunc(maps.Keys(byReason), func(x, y string) int {
+		return cmp.Or(len(byReason[y])-len(byReason[x]), strings.Compare(x, y))
+	})
+	for _, reason := range reasons {
+		fmt.Fprintf(&b, "  %6d  %q\n", len(byReason[reason]), reason)
+		if list {
+			for _, x := range byReason[reason] {
+				fmt.Fprintf(&b, "            artist %d %q, %s\n", x.artistID, x.name, x.field)
+			}
+		}
+	}
+	var without []string
+	for _, x := range exclusions.entries {
+		if !artists[x.ArtistID] {
+			without = append(without, fmt.Sprintf("  artist %d %q, %s\n", x.ArtistID, x.Name, x.Field))
+		}
+	}
+	if len(without) > 0 {
+		fmt.Fprintf(&b, "Entries of it that leave out nothing, since the report has nothing to save for the artist: %d\n%s", len(without), strings.Join(without, ""))
 	}
 	return b.String()
 }
@@ -274,7 +325,13 @@ func printPlan(out *bytes.Buffer, p plan, list bool) {
 		}
 	}
 	fmt.Fprintf(out, "\nSkipped now: %d values\n", len(p.Skips))
-	for _, reason := range skipReasons {
+	reasons := slices.Clone(skipReasons)
+	for _, s := range p.Skips {
+		if !slices.Contains(reasons, s.Reason) {
+			reasons = append(reasons, s.Reason)
+		}
+	}
+	for _, reason := range reasons {
 		var found []skip
 		for _, s := range p.Skips {
 			if s.Reason == reason {
@@ -323,9 +380,10 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 	pages := artistsOf(p.Changes, func(change) bool { return true })
 	fmt.Fprintf(out, `What follows on the server:
   artist pages with a new date in the sitemap, sent to IndexNow where INDEXNOW_KEY is set: %d
+  No page is refreshed at once: each shows the change when its cached copy has expired, an hour at most.
 `, len(pages))
 	if p.Kind == mbtool.KindUndo {
-		fmt.Fprintln(out)
+		fmt.Fprint(out, "  A photo or a city that a job made from one of these values stays.\n\n")
 		return nil
 	}
 	places := artistsOf(p.Changes, func(c change) bool { return c.Field == placeField })
@@ -341,9 +399,9 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
   of those with a place, added to the site in the last %d days: %d. The next weekly scene email
     can name them as new bands, to followers of the scene who turned that email on.
     A follower who has had no such email yet, or an older one, can see more of them.
-Before --confirm, check the server's switches. With ENABLE_IMAGE_ENRICH_SWEEP=1 it asks Spotify for
-pictures of artists with a Spotify link, and with ENABLE_ARTIST_LOCATION_SWEEP=1 it reads the Bandcamp
-page of artists with a Bandcamp link and no city.
+Before --confirm, check the server's switches. With ENABLE_ARTIST_LOCATION_SWEEP=1 it reads the
+Bandcamp page of artists with a Bandcamp link and no city. With ENABLE_IMAGE_ENRICH_SWEEP=1 it looks
+for photos through MusicBrainz, Wikidata and Commons, and compares these links to tell namesakes apart.
 
 `, len(places), len(inMetro), recentDays, recent)
 	return nil

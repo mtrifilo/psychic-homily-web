@@ -49,6 +49,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"psychic-homily-backend/cmd/propose-musicbrainz-fills/decide"
 	"psychic-homily-backend/cmd/propose-musicbrainz-fills/fills"
 	"psychic-homily-backend/db"
 	"psychic-homily-backend/internal/services/mbdump"
@@ -134,7 +135,7 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 		return err
 	}
 	r.Download.Rows = theirs.Rows
-	r.Artists, r.LeftOut = decideAll(ours, theirs)
+	r.Artists, r.LeftOut = decide.All(ours, theirs)
 	r.Counts = fills.Count(r.Artists, r.LeftOut)
 	r.Sample = drawSample(r.Artists, sampleSize)
 	printReport(w, r)

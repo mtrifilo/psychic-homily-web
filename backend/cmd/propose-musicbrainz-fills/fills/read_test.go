@@ -92,17 +92,21 @@ func TestRead_RefusesAnEntry(t *testing.T) {
 		"a link with space around it":   {func(r *Report) { r.Artists[0].Links[0].Value += " " }, "space around it"},
 		"a link the API refuses":        {func(r *Report) { r.Artists[0].Links[0].Value = "javascript:alert(1)" }, ""},
 		"a link of another platform":    {func(r *Report) { r.Artists[0].Links[0].Value = "https://example.com/one" }, ""},
-		"one page for two artists":      {func(r *Report) { r.Artists[1].Links = []Link{link("instagram", "https://www.instagram.com/ONE/")} }, "is proposed for the artists 1 and 2"},
-		"a place that is not proposed":  {func(r *Report) { r.Artists[1].Place.Status = None }, `a place with status "none"`},
-		"a place without a country":     {func(r *Report) { r.Artists[1].Place.Country = "" }, "without a country"},
-		"a place with space around it":  {func(r *Report) { r.Artists[1].Place.City = "Paris " }, "space around it"},
-		"a state that is too long":      {func(r *Report) { r.Artists[1].Place.State = "Ile-de-France" }, "too long to store"},
+		"a link that leads elsewhere": {func(r *Report) {
+			r.Artists[0].Links[0] = link("facebook", "https://l.facebook.com/l.php?u=https%3A%2F%2Fluna.example")
+		}, "a query or a fragment"},
+		"a host without profiles":      {func(r *Report) { r.Artists[0].Links[0] = link("facebook", "https://l.facebook.com/luna") }, "the page of nobody"},
+		"one page for two artists":     {func(r *Report) { r.Artists[1].Links = []Link{link("instagram", "https://www.instagram.com/ONE/")} }, "is proposed for the artists 1 and 2"},
+		"a place that is not proposed": {func(r *Report) { r.Artists[1].Place.Status = None }, `a place with status "none"`},
+		"a place without a country":    {func(r *Report) { r.Artists[1].Place.Country = "" }, "without a country"},
+		"a place with space around it": {func(r *Report) { r.Artists[1].Place.City = "Paris " }, "space around it"},
+		"a state that is too long":     {func(r *Report) { r.Artists[1].Place.State = "Ile-de-France" }, "too long to store"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := valid()
 			tc.change(r)
-			if r.Artists[0].Links[0].Field == "instagram" {
-				seal(r)
+			if r.Artists[0].Links[0].Field != "website " {
+				seal(r) // which cannot count an unknown field
 			}
 			_, err := Read(write(t, encode(t, r)))
 			require.ErrorContains(t, err, "is not a report to trust")

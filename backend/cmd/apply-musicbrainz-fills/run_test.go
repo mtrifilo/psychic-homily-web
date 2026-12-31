@@ -63,7 +63,16 @@ func (s *ApplySuite) SetupTest() {
 		artists[n] = mbid(n)
 	}
 	// The old id 108 was merged into 8.
-	s.dump = mbdumptest.Write(s.T(), mbdumptest.Dump{Artists: artists, Merged: map[string]int{mbid(108): 8}})
+	s.dump = mbdumptest.Write(s.T(), mbdumptest.Dump{
+		Artists: artists, Merged: map[string]int{mbid(108): 8},
+		Areas:   []mbdumptest.Area{{ID: 1, Name: "United States", Type: mbdumptest.Country}},
+		Details: map[int]mbdumptest.Detail{11: {Area: 1}, 13: {Area: 1}},
+		URLs: []mbdumptest.URL{
+			{Artist: 10, URL: "https://www.instagram.com/contradicted/", Relation: "social network"},
+			{Artist: 12, URL: "https://www.instagram.com/wronglink/", Relation: "social network"},
+			{Artist: 19, URL: "https://corrected.bandcamp.com/", Relation: "bandcamp"},
+		},
+	})
 	dump, err := mbdump.Open(s.dump)
 	s.Require().NoError(err)
 	s.report = fills.Report{DryRun: true, GeneratedAt: time.Now(), Database: s.target}
@@ -170,7 +179,13 @@ func (s *ApplySuite) TestSavesOnlyWhatIsReviewedAndStillTrue() {
 	holder := s.artist("Holder", "", func(a *catalogm.Artist) { a.Social.Instagram = ptr("@TAKEN") })
 	contradicted := s.artist("Contradicted", mbid(10), func(a *catalogm.Artist) { a.Social.Instagram = ptr("https://instagram.com/somebodyelse") })
 	abroad := s.artist("Abroad", mbid(11), func(a *catalogm.Artist) { a.Country = ptr("Germany") })
-	excludedLink, excludedAll := s.artist("Excluded Link", mbid(12), nil), s.artist("Excluded All", mbid(13), nil)
+	corrected := s.artist("Corrected", mbid(19), func(a *catalogm.Artist) { a.Social.Website = ptr("https://otherband.bandcamp.com") })
+	removed := s.artist("Removed", mbid(20), nil)
+	s.Require().NoError(s.db.Exec(`INSERT INTO revisions (entity_type, entity_id, field_changes) VALUES
+		('artist', @id, '[{"field": "website", "old_value": "https://removed.example", "new_value": ""}, {"field": "state", "old_value": "IL", "new_value": null}]'),
+		('artist', @id, '[{"field": "twitter", "old_value": "", "new_value": "https://twitter.com/removed"}]'),
+		('venue', @id, '[{"field": "twitter", "old_value": "https://twitter.com/removed", "new_value": ""}]')`, map[string]any{"id": removed}).Error)
+	excludedLink, excludedAll := s.artist("Excluded Link", mbid(12), func(a *catalogm.Artist) { a.Social.Instagram = ptr("https://instagram.com/rightone") }), s.artist("Excluded All", mbid(13), nil)
 	born, apart, both := s.artist("Born", mbid(14), nil), s.artist("Apart", mbid(15), nil), s.artist("Both", mbid(16), nil)
 	reportContradicted := s.artist("Report Contradicted", mbid(17), nil)
 
@@ -185,6 +200,12 @@ func (s *ApplySuite) TestSavesOnlyWhatIsReviewedAndStillTrue() {
 	s.propose(entryOf(taken, "Taken", mbid(9), fills.Place{}, insta("taken"), link("youtube", "https://www.youtube.com/@taken")))
 	s.propose(entryOf(contradicted, "Contradicted", mbid(10), fills.Place{}, insta("contradicted"), link("soundcloud", "https://soundcloud.com/contradicted")))
 	s.propose(entryOf(abroad, "Abroad", mbid(11), chicago, insta("abroad")))
+	// The report found our Bandcamp link at MusicBrainz too. Since then it was
+	// corrected, in another column at that.
+	correctedEntry := entryOf(corrected, "Corrected", mbid(19), fills.Place{}, insta("corrected"))
+	correctedEntry.Agrees = []string{"bandcamp"}
+	s.propose(correctedEntry)
+	s.propose(entryOf(removed, "Removed", mbid(20), chicago, link("website", "https://removed.example"), link("twitter", "https://twitter.com/removed")))
 	s.propose(entryOf(excludedLink, "Excluded Link", mbid(12), fills.Place{}, insta("wronglink"), link("twitter", "https://twitter.com/rightlink")))
 	s.propose(entryOf(excludedAll, "Excluded All", mbid(13), chicago, insta("wrongband"), link("twitter", "https://twitter.com/wrongband")))
 	marked := func(born, apart bool) fills.Place {
@@ -200,25 +221,29 @@ func (s *ApplySuite) TestSavesOnlyWhatIsReviewedAndStillTrue() {
 	s.propose(e)
 	s.propose(entryOf(999999, "Gone", mbid(18), fills.Place{}, insta("gone")))
 	s.exclusions = []exclusion{{ArtistID: excludedLink, Name: "Excluded Link", Field: "instagram", Reason: "dead"},
-		{ArtistID: excludedAll, Name: "Excluded All", Field: "all", Reason: "two bands"}}
+		{ArtistID: excludedAll, Name: "Excluded All", Field: "*", Reason: "two bands"},
+		{ArtistID: reportContradicted, Name: "Report Contradicted", Field: "*", Reason: "another act"}}
 
 	before := s.all()
 	opts := s.saveOptions()
 	out, digest := s.dryRun(opts)
-	s.True(strings.HasPrefix(digest, "save9-skip12-"), digest)
+	s.True(strings.HasPrefix(digest, "save10-skip15-"), digest)
 	for _, want := range []string{
-		"To save from it: 17 links and 4 places, of 13 artists\n",
-		"Left out by --exclude: 4\n", fmt.Sprintf(`artist %d "Excluded All", place: "two bands"`, excludedAll),
+		"To save from it: 20 links and 5 places, of 15 artists\n",
+		"Left out by --exclude (3 entries, digest ", "): 4 values of 2 artists\n       3  \"two bands\"\n       1  \"dead\"\n",
+		"nothing to save for the artist: 1\n  artist " + fmt.Sprint(reportContradicted),
 		"Places left out by rule: 3 (birthplace only: 2, began elsewhere: 2, of these both: 1)\n",
-		"To save: 9 values of 6 artists\n", "Skipped now: 12 values\n",
+		"To save: 10 values of 7 artists\n", "Skipped now: 15 values\n",
 		skipGone + ": 1\n", skipRenamed + ": 1\n", `"Old Name", instagram ("New Name")`,
 		skipID + ": 1\n", skipSharedID + ": 2\n", fmt.Sprintf(`"Twin", instagram (artist %d, "Twin Too")`, twinToo),
 		fmt.Sprintf(`"Old Twin", instagram (artist %d, "Old Holder")`, oldHolder),
-		skipContradicted + ": 4\n", `"Contradicted", soundcloud (instagram is "https://instagram.com/somebodyelse", MusicBrainz has the Instagram account "contradicted")`,
-		`"Abroad", instagram (the place is "Germany", MusicBrainz has the country US)`,
+		skipContradicted + ": 5\n", `"Contradicted", soundcloud (we have https://instagram.com/somebodyelse, MusicBrainz has https://www.instagram.com/contradicted/)`,
+		`"Corrected", instagram (we have https://otherband.bandcamp.com, MusicBrainz has https://corrected.bandcamp.com/)`,
+		skipRemoved + ": 2\n", `"Removed", website`, `"Removed", place`,
+		`"Abroad", instagram (our place is Germany, MusicBrainz has United States)`,
 		skipFilled + ": 2\n", `"Filled", website ("https://hand.example")`, `"Filled", place ("IL")`,
 		skipInUse + ": 1\n", fmt.Sprintf(`"Taken", instagram ("https://instagram.com/taken": artist %d, "Holder")`, holder),
-		"in the sitemap, sent to IndexNow where INDEXNOW_KEY is set: 6\n",
+		"in the sitemap, sent to IndexNow where INDEXNOW_KEY is set: 7\n",
 		"artists that get a place: 2, of them in a US metro, so on its scene page: 1\n", "in the last 7 days: 0.",
 		"DRY RUN: nothing was written.",
 	} {
@@ -229,10 +254,16 @@ func (s *ApplySuite) TestSavesOnlyWhatIsReviewedAndStillTrue() {
 	listing.list = true
 	out, listed := s.dryRun(listing)
 	s.Equal(digest, listed)
+	s.Contains(out, fmt.Sprintf(`artist %d "Excluded All", place`, excludedAll))
 	s.Contains(out, fmt.Sprintf(`artist %d "Sun", instagram: "" -> "https://instagram.com/sun"`, sun))
 
+	otherList := s.confirmed(opts, digest)
+	otherList.excludePath = writeJSON(s.T(), append([]exclusion{{ArtistID: reportContradicted, Name: "Report Contradicted", Field: "place", Reason: "x"}}, s.exclusions...))
+	_, err := s.run(otherList)
+	s.Require().ErrorContains(err, "the plan is now save10-skip15-", "the same changes, by another list")
+
 	opts = s.confirmed(opts, digest)
-	out, err := s.run(opts)
+	out, err = s.run(opts)
 	s.Require().NoError(err)
 	s.Contains(out, "LIVE: committed.")
 
@@ -253,20 +284,25 @@ func (s *ApplySuite) TestSavesOnlyWhatIsReviewedAndStillTrue() {
 	s.Nil(a.BandcampEmbedURL)
 	s.Equal("https://www.youtube.com/@taken", *s.get(taken).Social.YouTube)
 	s.Equal("https://twitter.com/rightlink", *s.get(excludedLink).Social.Twitter)
-	s.Nil(s.get(excludedLink).Social.Instagram)
+	s.Equal("https://instagram.com/rightone", *s.get(excludedLink).Social.Instagram)
+	s.Equal("https://twitter.com/removed", *s.get(removed).Social.Twitter)
 	s.Equal("https://instagram.com/born", *s.get(born).Social.Instagram)
 	s.Nil(s.get(born).City)
 	after := s.all()
-	for _, id := range []uint{renamed, otherID, twin, twinToo, oldTwin, oldHolder, holder, contradicted, abroad, excludedAll, apart, both, reportContradicted} {
+	for _, id := range []uint{renamed, otherID, twin, twinToo, oldTwin, oldHolder, holder, contradicted, abroad, corrected, excludedAll, apart, both, reportContradicted} {
 		s.Equal(before[id], after[id])
 		s.Equal(longAgo, s.get(id).UpdatedAt.UTC(), "an artist that gets nothing is not touched")
 	}
 
-	for _, table := range []string{"revisions", "audit_logs", "entity_edit_audit_logs", "notification_log", "page_refresh_queue"} {
+	for _, table := range []string{"audit_logs", "entity_edit_audit_logs", "notification_log", "page_refresh_queue"} {
 		var n int64
 		s.Require().NoError(s.db.Table(table).Count(&n).Error)
 		s.Zero(n, table)
 	}
+
+	var revisions int64
+	s.Require().NoError(s.db.Table("revisions").Count(&revisions).Error)
+	s.EqualValues(3, revisions, "those from before")
 
 	raw, err := os.ReadFile(opts.RecordPath)
 	s.Require().NoError(err)
@@ -275,13 +311,13 @@ func (s *ApplySuite) TestSavesOnlyWhatIsReviewedAndStillTrue() {
 	s.JSONEq(`{"applied": true}`, lines[1])
 	var r mbtool.Record[change]
 	s.Require().NoError(json.Unmarshal([]byte(lines[0]), &r))
-	s.Len(r.Changes, 9, "one for each field")
+	s.Len(r.Changes, 10, "one for each field")
 	s.Contains(r.Changes, change{ArtistID: sun, Name: "Sun", Field: "spotify", Before: values{"spotify": ptr(" ")}, After: values{"spotify": ptr("https://open.spotify.com/artist/AAAAAAAAAAAAAAAAAAAAAA")}})
 
 	again := options{fillsPath: opts.fillsPath, excludePath: opts.excludePath, dumpDir: opts.dumpDir}
 	out, digest = s.dryRun(again)
-	s.True(strings.HasPrefix(digest, "save0-skip21-"), digest)
-	s.Contains(out, skipSaved+": 9\n")
+	s.True(strings.HasPrefix(digest, "save0-skip25-"), digest)
+	s.Contains(out, skipSaved+": 10\n")
 	_, err = s.run(s.confirmed(again, digest))
 	s.ErrorContains(err, "the plan changes nothing")
 	s.Equal(after, s.all())
@@ -393,7 +429,7 @@ func (s *ApplySuite) TestReadsGoOnWhileTheTableIsClosedToWriters() {
 	s.Require().NoError(writer.Error)
 	defer writer.Rollback()
 	s.Require().NoError(mbtool.SetWriteTimeouts(writer))
-	s.Require().NoError(writer.Exec(`LOCK TABLE artists IN SHARE ROW EXCLUSIVE MODE`).Error)
+	s.Require().NoError(mbtool.LockArtists(writer))
 	s.Require().NoError(plan{Kind: mbtool.KindSave, Changes: []change{{ArtistID: sun, Field: "instagram", Before: values{"instagram": nil},
 		After: values{"instagram": ptr("https://instagram.com/sun")}}}}.Write(writer))
 

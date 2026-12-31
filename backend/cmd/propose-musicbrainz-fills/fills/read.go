@@ -60,8 +60,8 @@ func (r *Report) validate() error {
 			if l.Status != Proposed {
 				continue
 			}
-			account, ok := mbtool.AccountOf(l.Value)
-			if !ok {
+			account, ok := PageAccount(l.Value)
+			if !ok || l.Field != Website && account.Platform == "" {
 				return fmt.Errorf("artist %d: %s is the page of nobody", e.ArtistID, l.Value)
 			}
 			if other, twice := byAccount[account]; twice && other != e.ArtistID {
@@ -127,6 +127,9 @@ func (e Entry) validate() error {
 		}
 		if strings.TrimSpace(l.Value) != l.Value {
 			return fmt.Errorf("the %s link has space around it", l.Field)
+		}
+		if strings.ContainsAny(l.Value, "?#") {
+			return fmt.Errorf("the %s link has a query or a fragment", l.Field)
 		}
 		if err := CheckLink(l.Field, l.Value); err != nil {
 			return err
