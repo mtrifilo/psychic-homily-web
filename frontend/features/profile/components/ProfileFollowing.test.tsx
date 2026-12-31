@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
-import { QueryClient } from '@tanstack/react-query'
+import { onlineManager, QueryClient } from '@tanstack/react-query'
 import { queryKeys } from '@/lib/queryClient'
 import { renderWithProviders } from '@/test/utils'
 import type {
@@ -274,6 +274,42 @@ describe('ProfileFollowing', () => {
     renderWithProviders(<ProfileFollowing username="alice" />, { queryClient })
     fireEvent.click(await screen.findByRole('button', { name: 'Show all 14 artists →' }))
     expect(await screen.findByRole('link', { name: 'artist 14' })).toBeInTheDocument()
+  })
+
+  it('offers "Show all" again when the read fails over a list kept from an earlier visit', async () => {
+    const queryClient = cachingQueryClient()
+    queryClient.setQueryData(queryKeys.contributor.followingExpanded('alice', 'artist'), {
+      pages: [{ following: names('artist', 1, 11), total: 11 }],
+      pageParams: [0],
+    })
+    serve({
+      'all:10:0': visible(group('artist', 14, names('artist', 1, 10))),
+      'artist:100:0': new Error('down'),
+    })
+    renderWithProviders(<ProfileFollowing username="alice" />, { queryClient })
+    fireEvent.click(await screen.findByRole('button', { name: 'Show all 14 artists →' }))
+    expect(await screen.findByText("Couldn't load more artists. Try again.")).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Show all 14 artists →' })).toBeInTheDocument()
+    expect(artistNames()).toHaveLength(10)
+  })
+
+  it('moves focus to the first new name when a failed open recovers on reconnect', async () => {
+    const first = visible(group('artist', 12, names('artist', 1, 10)))
+    serve({ 'all:10:0': first, 'artist:100:0': new Error('down') })
+    renderWithProviders(<ProfileFollowing username="alice" />)
+    const button = await screen.findByRole('button', { name: 'Show all 12 artists →' })
+    button.focus()
+    fireEvent.click(button)
+    await screen.findByText("Couldn't load more artists. Try again.")
+
+    serve({ 'all:10:0': first, 'artist:100:0': visible(group('artist', 12, names('artist', 1, 12))) })
+    try {
+      act(() => onlineManager.setOnline(false))
+      act(() => onlineManager.setOnline(true))
+      expect(await screen.findByRole('link', { name: 'artist 11' })).toHaveFocus()
+    } finally {
+      onlineManager.setOnline(true)
+    }
   })
 
   it('leaves no control or count line once a list of 100 or fewer is open', async () => {

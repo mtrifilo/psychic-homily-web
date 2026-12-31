@@ -183,9 +183,7 @@ export function useUserFollowingExpanded(
 ) {
   const queryClient = useQueryClient()
   const refreshSummary = () =>
-    void queryClient.invalidateQueries({
-      queryKey: queryKeys.contributor.followingSummary(username),
-    })
+    void refetchAfterMutation(queryClient, queryKeys.contributor.followingSummary(username))
 
   return useInfiniteQuery({
     queryKey: queryKeys.contributor.followingExpanded(username, type),

@@ -2,6 +2,7 @@
 
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 import { focusListRow } from '@/components/shared/focusListRow'
 import { formatCount } from '@/components/shared/paginationChrome'
@@ -14,6 +15,7 @@ import { useUserFollowingExpanded, useUserFollowingSummary } from '@/features/au
 import type { FollowingTypeGroup, ProfileFollowingType } from '@/features/auth'
 import { entityHref } from '@/lib/entity-slug'
 import { getErrorStatus } from '@/lib/errors'
+import { queryKeys } from '@/lib/queryClient'
 import { nextPageCount, pluralize, uniqueBy } from '@/lib/pagedList'
 import { cn } from '@/lib/utils'
 
@@ -56,6 +58,7 @@ function FollowingTypeNames({
   group: FollowingTypeGroup
 }) {
   const { label, plural } = TYPE_ROWS[type]
+  const queryClient = useQueryClient()
   const [expanded, setExpanded] = useState(false)
   const opened = useUserFollowingExpanded(username, type, expanded)
 
@@ -89,7 +92,8 @@ function FollowingTypeNames({
   // and takes the control away leaves them at the last one instead.
   useLayoutEffect(() => {
     const firstNew = namesBeforeRequest.current
-    if (firstNew === null || isWaiting) return
+    // After a failed open the request stands: a reconnect can still answer it.
+    if (firstNew === null || isWaiting || openFailed) return
     namesBeforeRequest.current = null
     if (names.length <= firstNew && hasControl) return
     // A visitor who moved on while the names loaded keeps their place.
@@ -98,13 +102,22 @@ function FollowingTypeNames({
     // A name without a page of its own cannot take the focus.
     const next = hrefs.findIndex((href, i) => i >= firstNew && href !== null)
     focusListRow(namesRef.current, next >= 0 ? next : hrefs.findLastIndex(href => href !== null))
-  }, [isWaiting, names.length, hasControl, hrefs])
+  }, [isWaiting, openFailed, names.length, hasControl, hrefs])
 
   const open = () => {
     if (isOpening) return
     namesBeforeRequest.current = names.length
-    if (expanded) void opened.refetch()
-    else setExpanded(true)
+    if (expanded) {
+      void opened.refetch()
+      return
+    }
+    // A list kept from an earlier visit would stand in for the answer, and
+    // hide a failed read behind older names.
+    void queryClient.resetQueries({
+      queryKey: queryKeys.contributor.followingExpanded(username, type),
+      exact: true,
+    })
+    setExpanded(true)
   }
   const showNext = async () => {
     namesBeforeRequest.current = names.length
