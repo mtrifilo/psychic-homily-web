@@ -12,6 +12,7 @@ import (
 	"psychic-homily-backend/internal/services/mbdump"
 	"psychic-homily-backend/internal/services/mbtool"
 	"psychic-homily-backend/internal/services/shared"
+	"psychic-homily-backend/internal/utils"
 )
 
 // change is everything one run does to one artist. A repair takes Releases and
@@ -69,7 +70,7 @@ func (v values) same(other values) bool {
 func (v values) String() string {
 	if _, isPlace := v["city"]; isPlace {
 		place := mbtool.Place{City: shared.DerefOrEmpty(v["city"]), State: shared.DerefOrEmpty(v["state"]), Country: shared.DerefOrEmpty(v["country"])}
-		text := show(ptrUnlessEmpty(place.String()))
+		text := show(utils.NilIfEmpty(place.String()))
 		if v["metro"] != nil {
 			text += fmt.Sprintf(" (metro %s)", *v["metro"])
 		}
@@ -80,13 +81,6 @@ func (v values) String() string {
 		parts = append(parts, show(v[column]))
 	}
 	return strings.Join(parts, " ")
-}
-
-func ptrUnlessEmpty(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
 }
 
 // show quotes a value, which also escapes characters that could rewrite or
@@ -153,9 +147,7 @@ func (p plan) Digest(target string) (string, error) {
 func (p plan) releaseIDs() []uint {
 	var ids []uint
 	for _, c := range p.Changes {
-		for _, r := range c.Releases {
-			ids = append(ids, r.ID)
-		}
+		ids = append(ids, c.releaseIDs()...)
 	}
 	return ids
 }
@@ -208,20 +200,11 @@ func planRepair(e entry, clear []string, now stored) (change, []skip, error) {
 	leave := func(what, reason, detail string) {
 		skips = append(skips, skip{ArtistID: e.ArtistID, Name: e.Name, What: what, Reason: reason, Detail: detail})
 	}
-	artist := now.byID[e.ArtistID]
-	// Each judgement in the plan rests on the wrong match. Where somebody has
-	// matched the artist anew, or made another act of it, none of them holds.
-	switch {
-	case artist == nil:
-		leave("everything", skipGone, "")
-		return c, skips, nil
-	case artist.Name != e.Name:
-		leave("everything", skipRenamed, show(&artist.Name))
-		return c, skips, nil
-	case artist.mbid() != "" && artist.mbid() != e.MBID:
-		leave("everything", skipOtherID, show(artist.all["musicbrainz_artist_id"]))
+	if reason, detail := now.whyNotJudged(e); reason != "" {
+		leave("everything", reason, detail)
 		return c, skips, nil
 	}
+	artist := now.byID[e.ArtistID]
 
 	if before := artist.columns(idField); before["musicbrainz_artist_id"] != nil {
 		c.set(before, values{"musicbrainz_artist_id": nil})
@@ -236,7 +219,7 @@ func planRepair(e entry, clear []string, now stored) (change, []skip, error) {
 			continue
 		}
 		stored, after := artist.all[field], pair[1]
-		switch others := now.othersHolding(after, artist.ID); {
+		switch others := now.othersHolding(field, after, artist.ID); {
 		case equal(stored, after):
 			leave(field, skipDone, "")
 		case !equal(stored, pair[0]):
@@ -245,7 +228,7 @@ func planRepair(e entry, clear []string, now stored) (change, []skip, error) {
 			leave(field, skipInUse, fmt.Sprintf("%s: artist %d", show(after), others[0]))
 		default:
 			c.set(values{field: stored}, values{field: after})
-			remember(field, now.othersHolding(stored, artist.ID))
+			remember(field, now.othersHolding(field, stored, artist.ID))
 		}
 	}
 
@@ -291,7 +274,7 @@ func planRepair(e entry, clear []string, now stored) (change, []skip, error) {
 		}
 	}
 	if slices.Contains(clear, clearPlayers) && now.wrongPlayer(e, c, artist) != "" {
-		url, err := now.playerWithout(e.ArtistID, deletedBy(c))
+		url, err := now.playerWithout(e.ArtistID, c.releaseIDs())
 		if err != nil {
 			return change{}, nil, err
 		}
@@ -307,9 +290,25 @@ func planRepair(e entry, clear []string, now stored) (change, []skip, error) {
 	return c, skips, nil
 }
 
+// whyNotJudged says why the plan's judgement of an artist holds no longer. It
+// rests on the wrong match, so where somebody has matched the artist anew, or made
+// another act of it, no part of it holds.
+func (s stored) whyNotJudged(e entry) (reason, detail string) {
+	artist := s.byID[e.ArtistID]
+	switch {
+	case artist == nil:
+		return skipGone, ""
+	case artist.Name != e.Name:
+		return skipRenamed, show(&artist.Name)
+	case artist.mbid() != "" && artist.mbid() != e.MBID:
+		return skipOtherID, show(artist.all["musicbrainz_artist_id"])
+	}
+	return "", ""
+}
+
 var noMarks = values{"discography_synced_at": nil, "links_enrich_attempted_at": nil}
 
-func deletedBy(c change) []uint {
+func (c change) releaseIDs() []uint {
 	var ids []uint
 	for _, r := range c.Releases {
 		ids = append(ids, r.ID)
@@ -317,16 +316,30 @@ func deletedBy(c change) []uint {
 	return ids
 }
 
+// pageAfter gives the artist's Bandcamp page once the change is made.
+func (c change) pageAfter(artist *storedArtist) (page mbtool.Account, ok bool) {
+	link := artist.all["bandcamp"]
+	if after, changes := c.After["bandcamp"]; changes {
+		link = after
+	}
+	return pageOfStored("bandcamp", link)
+}
+
 // wrongPlayer says how the stored data proves that the artist's album player is
 // the other act's, or nothing. It holds after the repair too, when the releases
-// and the link are gone. A player that a person chose is never wrong here.
+// and the link are gone. A player that a person chose, or that is on the page the
+// artist keeps, is never wrong here.
 func (s stored) wrongPlayer(e entry, c change, artist *storedArtist) string {
 	player, source := trimmed(artist.all["bandcamp_embed_url"]), trimmed(artist.all["bandcamp_embed_source"])
 	if player == "" || source != catalogm.BandcampEmbedSourceReleaseDerived && source != catalogm.BandcampEmbedSourceProfileResolved {
 		return ""
 	}
+	page, onPage := pageOf(player)
+	if ours, ok := c.pageAfter(artist); ok && onPage && ours == page {
+		return ""
+	}
 	if source == catalogm.BandcampEmbedSourceReleaseDerived && len(e.Releases) > 0 {
-		deleted, onOther := deletedBy(c), false
+		deleted, onOther := c.releaseIDs(), false
 		for release, links := range s.releaseLinks[e.ArtistID] {
 			onOther = onOther || !slices.Contains(deleted, release) && slices.Contains(links, player)
 		}
@@ -334,24 +347,14 @@ func (s stored) wrongPlayer(e entry, c change, artist *storedArtist) string {
 			return "it came from a release, and from none that stays"
 		}
 	}
-	page := artist.all["bandcamp"]
-	if after, changes := c.After["bandcamp"]; changes {
-		page = after
-	}
 	pair, listed := e.Links["bandcamp"]
-	if !listed || pair[0] == nil || !equal(page, pair[1]) {
+	if !listed || pair[0] == nil {
 		return ""
 	}
-	theirs, ok := pageOf(*pair[0])
-	if on, known := pageOf(player); !ok || !known || on != theirs {
-		return ""
+	if theirs, ok := pageOf(*pair[0]); ok && onPage && theirs == page {
+		return "it is on the Bandcamp page that the plan takes away"
 	}
-	if page != nil {
-		if ours, known := pageOf(*page); known && ours == theirs {
-			return ""
-		}
-	}
-	return "it is on the Bandcamp page that the plan takes away"
+	return ""
 }
 
 // planUndo plans to put back what a repair took, where the artist still has
@@ -375,7 +378,7 @@ func planUndo(saved []change, now storedForUndo) plan {
 			case field == idField:
 				held = now.othersWithID(mbdump.IDKey(trimmed(old["musicbrainz_artist_id"])), artist.ID)
 			case slices.Contains(fills.LinkFields, field):
-				held = now.othersHolding(old[field], artist.ID)
+				held = now.othersHolding(field, old[field], artist.ID)
 			}
 			held = slices.DeleteFunc(held, func(id uint) bool { return slices.Contains(c.HeldBy[field], id) })
 			switch {
@@ -401,7 +404,7 @@ func planUndo(saved []change, now storedForUndo) plan {
 			default:
 				plays := []playLink{}
 				for _, play := range r.Plays {
-					if stored, found := now.freePlays[play.ID]; found && equalID(stored, play.ArtistID) {
+					if stored, found := now.freePlays[play.ID]; found && equal(stored, play.ArtistID) {
 						plays = append(plays, play)
 						continue
 					}
@@ -428,8 +431,6 @@ func planUndo(saved []change, now storedForUndo) plan {
 	}
 	return p
 }
-
-func equalID(a, b *uint) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
 
 // checkSaved refuses a record that this command cannot have written.
 func checkSaved(r mbtool.Record[change]) error {

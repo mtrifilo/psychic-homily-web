@@ -15,6 +15,7 @@ import (
 	"psychic-homily-backend/internal/services/mbdump"
 	"psychic-homily-backend/internal/services/mbtool"
 	"psychic-homily-backend/internal/services/shared"
+	"psychic-homily-backend/internal/utils"
 )
 
 // values are columns of one artist, with nil for NULL.
@@ -68,13 +69,7 @@ type storedArtist struct {
 func (a *storedArtist) mbid() string { return mbdump.IDKey(trimmed(a.all["musicbrainz_artist_id"])) }
 
 // columns gives the columns of a field, exactly as stored.
-func (a *storedArtist) columns(field string) values {
-	v := values{}
-	for _, column := range columnsOf(field) {
-		v[column] = a.all[column]
-	}
-	return v
-}
+func (a *storedArtist) columns(field string) values { return a.all.of(field) }
 
 func trimmed(s *string) string { return strings.TrimSpace(shared.DerefOrEmpty(s)) }
 
@@ -121,12 +116,9 @@ func loadArtists(tx *gorm.DB) (artists, error) {
 }
 
 // othersHolding lists the artists besides this one with a link to the page that
-// a link leads to.
-func (a artists) othersHolding(link *string, artistID uint) []uint {
-	if link == nil {
-		return nil
-	}
-	page, ok := pageOf(*link)
+// the value of a link field leads to.
+func (a artists) othersHolding(field string, link *string, artistID uint) []uint {
+	page, ok := pageOfStored(field, link)
 	if !ok {
 		return nil
 	}
@@ -137,6 +129,15 @@ func (a artists) othersHolding(link *string, artistID uint) []uint {
 		}
 	}
 	return others
+}
+
+// pageOfStored is pageOf for the value of a link field, which can be a bare handle.
+func pageOfStored(field string, value *string) (mbtool.Account, bool) {
+	link, ok := utils.ResolveStoredSocialValue(field, trimmed(value))
+	if !ok {
+		return mbtool.Account{}, false
+	}
+	return pageOf(link)
 }
 
 // othersWithID lists the artists besides this one that have a MusicBrainz id.
@@ -286,17 +287,24 @@ FROM pg_constraint c JOIN gone ON gone.id = c.confrelid WHERE c.contype = 'f'`).
 // does.
 func lockStored(tx *gorm.DB, entries []entry) error {
 	artistIDs, releaseIDs := idsOf(entries)
-	if err := tx.Exec(`SELECT 1 FROM artist_relationships WHERE relationship_type IN ? AND (source_artist_id IN ? OR target_artist_id IN ?)
-		ORDER BY `+memberKey+` FOR UPDATE`, memberTypes, artistIDs, artistIDs).Error; err != nil {
-		return fmt.Errorf("locking the links between artists: %w", err)
-	}
-	if len(releaseIDs) == 0 {
-		return nil
-	}
-	for _, t := range append(slices.Clone(copiedTables), copiedTable{"radio_plays", "release_id", "true"}) {
-		if err := tx.Exec(fmt.Sprintf(`SELECT 1 FROM %[1]s WHERE %[2]s AND %[3]s IN ? ORDER BY %[3]s FOR UPDATE`, t.name, t.where, t.key), releaseIDs).Error; err != nil {
-			return fmt.Errorf("locking the rows of %s: %w", t.name, err)
+	// The releases first and alone: a row that refers to one can still be committed
+	// while this waits, and only a later statement sees it.
+	if len(releaseIDs) > 0 {
+		if err := tx.Exec(`SELECT 1 FROM releases WHERE id IN ? ORDER BY id FOR UPDATE`, releaseIDs).Error; err != nil {
+			return fmt.Errorf("locking the releases: %w", err)
 		}
+	}
+	locks := []string{`SELECT 1 FROM artist_relationships WHERE relationship_type IN @types AND (source_artist_id IN @artists OR target_artist_id IN @artists) ORDER BY ` + memberKey}
+	if len(releaseIDs) > 0 {
+		for _, t := range append(slices.Clone(copiedTables[1:]), copiedTable{"radio_plays", "release_id", "true"}) {
+			locks = append(locks, fmt.Sprintf(`SELECT 1 FROM %[1]s WHERE %[2]s AND %[3]s IN @releases ORDER BY %[3]s`, t.name, t.where, t.key))
+		}
+	}
+	for i, lock := range locks {
+		locks[i] = fmt.Sprintf(`SELECT count(*) FROM (%s FOR UPDATE) t`, lock)
+	}
+	if err := tx.Exec(strings.Join(locks, ` UNION ALL `), map[string]any{"types": memberTypes, "artists": artistIDs, "releases": releaseIDs}).Error; err != nil {
+		return fmt.Errorf("locking what hangs from the releases and the links between artists: %w", err)
 	}
 	return nil
 }
@@ -350,26 +358,31 @@ func loadReleases(tx *gorm.DB, ids []uint) (map[uint]*storedRelease, error) {
 	if len(ids) == 0 {
 		return releases, nil
 	}
-	for _, t := range copiedTables {
-		var rows []struct {
-			ReleaseID uint
-			Copy      string
+	var copies []string
+	for i, t := range copiedTables {
+		copies = append(copies, fmt.Sprintf(`SELECT %d, t.%s, to_jsonb(t)::text FROM %s t WHERE %s AND t.%s IN @ids`, i, t.key, t.name, t.where, t.key))
+	}
+	var rows []struct {
+		Position  int
+		ReleaseID uint
+		Copy      string
+	}
+	if err := tx.Raw(`SELECT * FROM (`+strings.Join(copies, ` UNION ALL `)+`) AS c("position", release_id, copy) ORDER BY 1, 2, 3`, map[string]any{"ids": ids}).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("copying the releases: %w", err)
+	}
+	for _, r := range rows {
+		// The first table is the releases themselves.
+		if r.Position == 0 {
+			releases[r.ReleaseID] = &storedRelease{releaseCopy: releaseCopy{ID: r.ReleaseID, Rows: rowsByTable{}, Plays: []playLink{}}}
 		}
-		if err := tx.Raw(fmt.Sprintf(`SELECT t.%s AS release_id, to_jsonb(t)::text AS copy FROM %s t WHERE %s AND t.%s IN ? ORDER BY 1, 2`, t.key, t.name, t.where, t.key), ids).Scan(&rows).Error; err != nil {
-			return nil, fmt.Errorf("copying the rows of %s: %w", t.name, err)
+		// Only the queue can name a release that is gone.
+		release, table := releases[r.ReleaseID], copiedTables[r.Position].name
+		if release == nil {
+			continue
 		}
-		for _, r := range rows {
-			if releases[r.ReleaseID] == nil {
-				if t.name != "releases" {
-					continue
-				}
-				releases[r.ReleaseID] = &storedRelease{releaseCopy: releaseCopy{ID: r.ReleaseID, Rows: rowsByTable{}, Plays: []playLink{}}}
-			}
-			release := releases[r.ReleaseID]
-			release.Rows[t.name] = append(release.Rows[t.name], json.RawMessage(r.Copy))
-			if err := release.read(t.name, r.Copy); err != nil {
-				return nil, fmt.Errorf("reading release %d: %w", r.ReleaseID, err)
-			}
+		release.Rows[table] = append(release.Rows[table], json.RawMessage(r.Copy))
+		if err := release.read(table, r.Copy); err != nil {
+			return nil, fmt.Errorf("reading release %d: %w", r.ReleaseID, err)
 		}
 	}
 	var plays []struct {

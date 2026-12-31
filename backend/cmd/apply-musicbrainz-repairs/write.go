@@ -62,7 +62,7 @@ func takeAway(tx *gorm.DB, releaseIDs []uint, releases, members rowsByTable, pla
 	if len(plays) > 0 {
 		// The foreign key would empty release_id alone, and the matcher writes a
 		// source only with a release. artist_id and match_state are about the artist.
-		if err := execOnAll(tx, len(plays), plays, `
+		if err := execOnAll(tx, plays, `
 UPDATE radio_plays p SET release_id = NULL, release_link_source = NULL FROM `+playRows+`
 WHERE p.id = v.id AND p.release_id = v.release_id`); err != nil {
 			return fmt.Errorf("unlinking the plays: %w", err)
@@ -87,7 +87,7 @@ WHERE p.id = v.id AND p.release_id = v.release_id`); err != nil {
 	}
 	if links := members[memberTables[0]]; len(links) > 0 {
 		// Its assertions go with a link.
-		if err := execOnAll(tx, len(links), links, `
+		if err := execOnAll(tx, links, `
 DELETE FROM artist_relationships r USING jsonb_populate_recordset(NULL::artist_relationships, CAST(? AS jsonb)) v
 WHERE (r.source_artist_id, r.target_artist_id, r.relationship_type) = (v.source_artist_id, v.target_artist_id, v.relationship_type)`); err != nil {
 			return fmt.Errorf("deleting the computed links between artists: %w", err)
@@ -110,7 +110,7 @@ func putBack(tx *gorm.DB, releases, members rowsByTable, plays []storedPlay) err
 	if len(plays) == 0 {
 		return nil
 	}
-	if err := execOnAll(tx, len(plays), plays, `
+	if err := execOnAll(tx, plays, `
 UPDATE radio_plays p SET release_id = v.release_id, release_link_source = v.release_link_source FROM `+playRows+`
 WHERE p.id = v.id AND p.release_id IS NULL AND p.artist_id IS NOT DISTINCT FROM v.artist_id`); err != nil {
 		return fmt.Errorf("linking the plays again: %w", err)
@@ -147,7 +147,7 @@ func insertCopies(tx *gorm.DB, table string, copies []json.RawMessage) error {
 		columns = names
 	}
 	list := `"` + strings.Join(columns, `", "`) + `"`
-	if err := execOnAll(tx, len(copies), copies, fmt.Sprintf(`INSERT INTO %[1]s (%[2]s) SELECT %[2]s FROM jsonb_populate_recordset(NULL::%[1]s, CAST(? AS jsonb))`, table, list)); err != nil {
+	if err := execOnAll(tx, copies, fmt.Sprintf(`INSERT INTO %[1]s (%[2]s) SELECT %[2]s FROM jsonb_populate_recordset(NULL::%[1]s, CAST(? AS jsonb))`, table, list)); err != nil {
 		return fmt.Errorf("putting back the rows of %s: %w", table, err)
 	}
 	return nil
@@ -155,12 +155,12 @@ func insertCopies(tx *gorm.DB, table string, copies []json.RawMessage) error {
 
 // execOnAll runs a statement over rows, given to it as one JSON document, and
 // wants it to change as many.
-func execOnAll(tx *gorm.DB, want int, rows any, statement string) error {
+func execOnAll[T any](tx *gorm.DB, rows []T, statement string) error {
 	doc, err := json.Marshal(rows)
 	if err != nil {
 		return err
 	}
-	return expect(tx.Exec(statement, string(doc)), want)
+	return expect(tx.Exec(statement, string(doc)), len(rows))
 }
 
 func expect(res *gorm.DB, want int) error {

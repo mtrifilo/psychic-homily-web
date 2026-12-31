@@ -27,8 +27,6 @@ func TestMain(m *testing.M) { os.Exit(netguard.RefuseNonLoopbackNetwork(m)) }
 // mbid gives a well-formed id with letters in it, so that letter case matters.
 func mbid(n int) string { return fmt.Sprintf("abcdef00-0000-4000-8000-%012d", n) }
 
-func ptr[T any](v T) *T { return &v }
-
 const environment = "test"
 
 var longAgo = time.Date(2025, 1, 2, 3, 4, 5, 678901000, time.UTC)
@@ -71,7 +69,7 @@ func (s *RepairSuite) id(statement string, args ...any) (id uint) {
 // artist stores an artist, last changed long ago.
 func (s *RepairSuite) artist(name, id string, change func(*catalogm.Artist)) uint {
 	source := "musicbrainz"
-	a := catalogm.Artist{Name: name, Slug: ptr(strings.ToLower(name)), DataSource: &source, CreatedAt: longAgo, UpdatedAt: longAgo}
+	a := catalogm.Artist{Name: name, Slug: testutil.Ptr(strings.ToLower(name)), DataSource: &source, CreatedAt: longAgo, UpdatedAt: longAgo}
 	if id != "" {
 		a.MusicBrainzArtistID = &id
 	}
@@ -190,9 +188,9 @@ func (s *RepairSuite) count(table, where string, args ...any) (n int) {
 func (s *RepairSuite) full() (entry, uint) {
 	theirs := "https://othernimbus.bandcamp.com"
 	nimbus := s.artist("Nimbus", strings.ToUpper(mbid(1)), func(a *catalogm.Artist) {
-		a.Social.Spotify, a.Social.Bandcamp = ptr("https://open.spotify.com/artist/AAAAAAAAAAAAAAAAAAAAAA"), &theirs
-		a.Social.Website = ptr("https://right.example")
-		a.City, a.Country = ptr("Hamburg"), ptr("Germany")
+		a.Social.Spotify, a.Social.Bandcamp = testutil.Ptr("https://open.spotify.com/artist/AAAAAAAAAAAAAAAAAAAAAA"), &theirs
+		a.Social.Website = testutil.Ptr("https://right.example")
+		a.City, a.Country = testutil.Ptr("Hamburg"), testutil.Ptr("Germany")
 	})
 	first, second, own := s.release("First", nimbus), s.release("Second", nimbus), s.release("Own", nimbus)
 	label := s.id(`INSERT INTO labels (name, slug) VALUES ('Label', 'label') RETURNING id`)
@@ -213,11 +211,11 @@ func (s *RepairSuite) full() (entry, uint) {
 		min(nimbus, mate), max(nimbus, mate), longAgo)
 
 	e := wrong(nimbus, "Nimbus", mbid(1), first, second)
-	e.Links["spotify"] = []*string{ptr("https://open.spotify.com/artist/AAAAAAAAAAAAAAAAAAAAAA"), nil}
-	e.Links["bandcamp"] = []*string{&theirs, ptr("https://nimbus.bandcamp.com")}
-	e.Links["facebook"] = []*string{nil, ptr("https://www.facebook.com/profile.php?id=61570000000000")}
-	e.PlaceBefore = []*string{ptr("Hamburg"), nil, ptr("Germany")}
-	e.PlaceAfter = []*string{ptr("Chicago"), ptr("IL"), ptr("United States")}
+	e.Links["spotify"] = []*string{testutil.Ptr("https://open.spotify.com/artist/AAAAAAAAAAAAAAAAAAAAAA"), nil}
+	e.Links["bandcamp"] = []*string{&theirs, testutil.Ptr("https://nimbus.bandcamp.com")}
+	e.Links["facebook"] = []*string{nil, testutil.Ptr("https://www.facebook.com/profile.php?id=61570000000000")}
+	e.PlaceBefore = []*string{testutil.Ptr("Hamburg"), nil, testutil.Ptr("Germany")}
+	e.PlaceAfter = []*string{testutil.Ptr("Chicago"), testutil.Ptr("IL"), testutil.Ptr("United States")}
 	return e, own
 }
 
@@ -288,10 +286,10 @@ func (s *RepairSuite) TestLeavesWhatIsNoLongerAsJudged() {
 	link := "https://instagram.com/old"
 	renamed, matched := s.artist("New", mbid(1), nil), s.artist("Matched", mbid(20), nil)
 	drift := s.artist("Drift", mbid(3), func(a *catalogm.Artist) {
-		a.Social.Instagram, a.City = ptr("https://instagram.com/mine"), ptr("Oslo")
+		a.Social.Instagram, a.City = testutil.Ptr("https://instagram.com/mine"), testutil.Ptr("Oslo")
 	})
 	taken := s.artist("Taken", mbid(4), func(a *catalogm.Artist) { a.Social.Instagram = &link })
-	holder := s.artist("Holder", "", func(a *catalogm.Artist) { a.Social.Instagram = ptr("@NEW") })
+	holder := s.artist("Holder", "", func(a *catalogm.Artist) { a.Social.Instagram = testutil.Ptr("@NEW") })
 	bySomebody := s.artist("Emptied", "", func(a *catalogm.Artist) { a.Social.Instagram = &link })
 	kept := s.release("Of the renamed", renamed)
 	of := func(id uint, name string, n int, after *string, releases ...uint) entry {
@@ -300,10 +298,10 @@ func (s *RepairSuite) TestLeavesWhatIsNoLongerAsJudged() {
 		return e
 	}
 	driftEntry := of(drift, "Drift", 3, nil)
-	driftEntry.PlaceBefore, driftEntry.PlaceAfter = []*string{ptr("Paris"), nil, nil}, []*string{nil, nil, nil}
+	driftEntry.PlaceBefore, driftEntry.PlaceAfter = []*string{testutil.Ptr("Paris"), nil, nil}, []*string{nil, nil, nil}
 
 	out, _ := s.dryRun(options{repairsPath: s.file([]entry{of(renamed, "Old", 1, nil, kept), of(matched, "Matched", 2, nil), driftEntry,
-		of(taken, "Taken", 4, ptr("https://instagram.com/new")), of(bySomebody, "Emptied", 5, nil), of(999999, "Gone", 6, nil)})})
+		of(taken, "Taken", 4, testutil.Ptr("https://instagram.com/new")), of(bySomebody, "Emptied", 5, nil), of(999999, "Gone", 6, nil)})})
 	for _, want := range []string{
 		"To repair: 3 artists\n",
 		skipGone + ": 1\n", skipRenamed + ": 1\n", `"Old", everything ("New")`, skipOtherID + ": 1\n",
@@ -411,7 +409,7 @@ func (s *RepairSuite) TestUndoLeavesWhatChangedSince() {
 
 	s.exec(`UPDATE artists SET city = 'Oslo' WHERE id = ?`, e.ArtistID)
 	thief := s.artist("Thief", "", func(a *catalogm.Artist) {
-		a.Social.Spotify = ptr("https://open.spotify.com/artist/AAAAAAAAAAAAAAAAAAAAAA")
+		a.Social.Spotify = testutil.Ptr("https://open.spotify.com/artist/AAAAAAAAAAAAAAAAAAAAAA")
 	})
 	s.exec(`UPDATE releases SET musicbrainz_release_group_id = ? WHERE id = ?`, mbid(group-1), own)
 	s.exec(`UPDATE radio_plays SET artist_id = ? WHERE track_title = ?`, thief, fmt.Sprint(first, "backfill"))
@@ -548,9 +546,19 @@ func (s *RepairSuite) TestClearsOnlyAPlayerThatIsProven() {
 		e.Links["bandcamp"] = []*string{&page, nil}
 		return e
 	}
-	entries := []entry{player("Resolved", theirs, "profile_resolved", 1), player("Elsewhere", "https://ours.bandcamp.com/album/x", "profile_resolved", 2),
+	// Its release goes, but the player is on the page that the artist keeps.
+	keeps := player("Keeps", theirs, "release_derived", 4)
+	keeps.Links = map[string][]*string{}
+	keeps.Releases = []uint{s.release("Own page", keeps.ArtistID)}
+	s.exec(`UPDATE release_external_links SET url = ? WHERE release_id = ?`, theirs, keeps.Releases[0])
+	entries := []entry{keeps, player("Resolved", theirs, "profile_resolved", 1), player("Elsewhere", "https://ours.bandcamp.com/album/x", "profile_resolved", 2),
 		player("Manual", theirs, "manual", 3)}
-	s.apply(options{repairsPath: s.file(entries), clear: []string{clearPlayers}})
+	opts := options{repairsPath: s.file(entries), clear: []string{clearPlayers}}
+	out, _ := s.dryRun(opts)
+	s.Contains(out, fmt.Sprintf("look at them before --confirm: 1\n    artist %d \"Keeps\": release %d", keeps.ArtistID, keeps.Releases[0]))
+	s.apply(opts)
+	s.NotNil(s.of(keeps.ArtistID, "bandcamp_embed_url"))
+	entries = entries[1:]
 	s.Nil(s.of(entries[0].ArtistID, "bandcamp_embed_url"))
 	s.Nil(s.of(entries[0].ArtistID, "bandcamp_embed_source"))
 	s.NotNil(s.of(entries[1].ArtistID, "bandcamp_embed_url"))

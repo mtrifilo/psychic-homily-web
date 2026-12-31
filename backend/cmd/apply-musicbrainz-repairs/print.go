@@ -84,7 +84,7 @@ func printDerived(out *bytes.Buffer, tx *gorm.DB, entries []entry, p plan, now s
 	}
 	judged := map[uint]entry{}
 	for _, e := range entries {
-		if a := now.byID[e.ArtistID]; a != nil && a.Name == e.Name && (a.mbid() == "" || a.mbid() == e.MBID) {
+		if reason, _ := now.whyNotJudged(e); reason == "" {
 			judged[e.ArtistID] = e
 		}
 	}
@@ -104,7 +104,7 @@ SELECT a.id, CASE WHEN coalesce(btrim(a.image_url), '') <> '' THEN coalesce(a.im
 FROM artists a WHERE a.id IN ? ORDER BY a.id`, artistIDs).Scan(&rows).Error; err != nil {
 		return fmt.Errorf("reading what jobs made: %w", err)
 	}
-	var proven, open bytes.Buffer
+	var proven, open, doubtful bytes.Buffer
 	counts := map[string]int{}
 	for _, r := range rows {
 		e, ok := judged[r.ID]
@@ -131,6 +131,16 @@ FROM artists a WHERE a.id IN ? ORDER BY a.id`, artistIDs).Scan(&rows).Error; err
 				say(&proven, clearMembers, "computed link %s of %d and %d", m.Type, m.Source, m.Target)
 			}
 		}
+		if ours, known := c.pageAfter(artist); known {
+			for _, release := range c.Releases {
+				for _, link := range now.releases[release.ID].links {
+					if page, ok := pageOf(link); ok && page == ours {
+						say(&doubtful, "doubtful", "release %d %q, %q", release.ID, release.Title, link)
+						break
+					}
+				}
+			}
+		}
 		if r.Photo != nil {
 			say(&open, "photo", "photo, source %q", *r.Photo)
 		}
@@ -146,6 +156,7 @@ FROM artists a WHERE a.id IN ? ORDER BY a.id`, artistIDs).Scan(&rows).Error; err
 			counts["last answers"]++
 		}
 	}
+	fmt.Fprintf(out, "To delete, and yet on the Bandcamp page that the artist keeps; look at them before --confirm: %d\n%s", counts["doubtful"], doubtful.String())
 	fmt.Fprintf(out, "Made by jobs from the wrong match, and left unless --clear-derived names it: %s %d, %s %d, %s %d\n%s",
 		clearPlayers, counts[clearPlayers], clearMarks, counts[clearMarks], clearMembers, counts[clearMembers], proven.String())
 	fmt.Fprintf(out, "Left, and nothing stored proves where it came from: photos %d, album players %d, artists with roster labels %d, tags %d, aliases %d, pending link suggestions %d\n%s",

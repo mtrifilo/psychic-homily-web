@@ -152,7 +152,7 @@ func checkPair(before, after *string) error {
 }
 
 // equal compares two values, where nil is NULL.
-func equal(a, b *string) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
+func equal[T comparable](a, b *T) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
 
 // numberedProfile is the address of a Facebook page without a name. A person who
 // reviewed the plan has opened it; the reports, which nobody opens link by link,
