@@ -35,7 +35,7 @@ describe('useFilterNavigation', () => {
       result.current.navigate({ city: 'Phoenix', state: 'AZ' })
     })
 
-    expect(mockPush).toHaveBeenCalledWith('/shows?city=Phoenix&state=AZ', { scroll: false })
+    expect(mockPush).toHaveBeenCalledWith('/shows?city=Phoenix&state=AZ')
   })
 
   it('navigates to base path when all params are null', () => {
@@ -45,7 +45,7 @@ describe('useFilterNavigation', () => {
       result.current.navigate({ city: null, state: null })
     })
 
-    expect(mockPush).toHaveBeenCalledWith('/artists', { scroll: false })
+    expect(mockPush).toHaveBeenCalledWith('/artists')
   })
 
   it('omits null values from query string', () => {
@@ -55,7 +55,7 @@ describe('useFilterNavigation', () => {
       result.current.navigate({ city: 'Phoenix', state: null, genre: 'rock' })
     })
 
-    expect(mockPush).toHaveBeenCalledWith('/shows?city=Phoenix&genre=rock', { scroll: false })
+    expect(mockPush).toHaveBeenCalledWith('/shows?city=Phoenix&genre=rock')
   })
 
   it('uses the provided basePath', () => {
@@ -65,6 +65,6 @@ describe('useFilterNavigation', () => {
       result.current.navigate({ filter: 'value' })
     })
 
-    expect(mockPush).toHaveBeenCalledWith('/custom/path?filter=value', { scroll: false })
+    expect(mockPush).toHaveBeenCalledWith('/custom/path?filter=value')
   })
 })

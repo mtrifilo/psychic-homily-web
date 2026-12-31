@@ -10,6 +10,7 @@ const { push, replace, nav } = vi.hoisted(() => ({
 }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push, replace }),
+  usePathname: () => '/admin',
   useSearchParams: () => nav.params,
 }))
 
@@ -76,7 +77,7 @@ vi.mock('@/features/shows/admin', () => ({
 describe('PendingShowsPage (app/admin/pending-shows)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    nav.params = new URLSearchParams()
+    nav.params = new URLSearchParams('tab=pending-shows')
     mockQueueTotal = undefined
     mockFilters = { sources: [], venues: [] }
     mockPending = { data: undefined, isLoading: false, error: null }
@@ -123,7 +124,7 @@ describe('PendingShowsPage (app/admin/pending-shows)', () => {
   const selectAll = () => screen.getByRole('checkbox', { name: 'Select all shows' })
 
   it('asks for the page in the address and gives the true total', () => {
-    nav.params = new URLSearchParams('source=discovery&venue=12&page=2')
+    nav.params = new URLSearchParams('tab=pending-shows&source=discovery&venue=12&page=2')
     showPending(51, 50, 134)
     mockQueueTotal = 400
     render(<PendingShowsPage />)
@@ -139,12 +140,12 @@ describe('PendingShowsPage (app/admin/pending-shows)', () => {
     const pager = screen.getByRole('navigation', { name: 'Pending shows pagination' })
     expect(within(pager).getAllByRole('link', { name: 'Next' })[0]).toHaveAttribute(
       'href',
-      '/admin/pending-shows?source=discovery&venue=12&page=3'
+      '/admin?tab=pending-shows&source=discovery&venue=12&page=3'
     )
   })
 
   it('ignores filters the queue does not have', () => {
-    nav.params = new URLSearchParams('source=bogus&venue=abc')
+    nav.params = new URLSearchParams('tab=pending-shows&source=bogus&venue=abc')
     showPending(1, 1, 1)
     render(<PendingShowsPage />)
 
@@ -156,7 +157,7 @@ describe('PendingShowsPage (app/admin/pending-shows)', () => {
 
   it('builds the menus from the whole queue and starts a filter on page one', async () => {
     const user = userEvent.setup()
-    nav.params = new URLSearchParams('page=2')
+    nav.params = new URLSearchParams('tab=pending-shows&page=2')
     showPending(51, 50, 134)
     mockFilters = {
       sources: ['discovery', 'user'],
@@ -184,7 +185,7 @@ describe('PendingShowsPage (app/admin/pending-shows)', () => {
       screen.getByRole('combobox', { name: 'Filter by venue' }),
       'Valley Bar'
     )
-    expect(push).toHaveBeenCalledExactlyOnceWith('/admin/pending-shows?venue=9', {
+    expect(push).toHaveBeenCalledExactlyOnceWith('/admin?tab=pending-shows&venue=9', {
       scroll: false,
     })
   })
@@ -199,7 +200,7 @@ describe('PendingShowsPage (app/admin/pending-shows)', () => {
     const { rerender } = render(<PendingShowsPage />)
     await user.selectOptions(screen.getByRole('combobox'), 'Valley Bar')
 
-    nav.params = new URLSearchParams('venue=9')
+    nav.params = new URLSearchParams('tab=pending-shows&venue=9')
     showPending(1, 0, 0)
     mockQueueTotal = 1
     mockFilters = { sources: [], venues: mockFilters.venues.slice(0, 1) }
@@ -208,11 +209,11 @@ describe('PendingShowsPage (app/admin/pending-shows)', () => {
     expect(screen.getByRole('combobox')).toHaveDisplayValue('Valley Bar')
     expect(screen.getByText('No shows match the current filters.')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Clear filters' }))
-    expect(push).toHaveBeenLastCalledWith('/admin/pending-shows', { scroll: false })
+    expect(push).toHaveBeenLastCalledWith('/admin?tab=pending-shows', { scroll: false })
   })
 
   it('says the queue is empty when a filter hides nothing', () => {
-    nav.params = new URLSearchParams('source=user')
+    nav.params = new URLSearchParams('tab=pending-shows&source=user')
     showPending(1, 0, 0)
     mockQueueTotal = 0
     render(<PendingShowsPage />)
@@ -227,12 +228,12 @@ describe('PendingShowsPage (app/admin/pending-shows)', () => {
     await user.click(selectAll())
     expect(screen.getByText('50 of 50 selected')).toBeInTheDocument()
 
-    nav.params = new URLSearchParams('page=2')
+    nav.params = new URLSearchParams('tab=pending-shows&page=2')
     showPending(51, 50, 134)
     rerender(<PendingShowsPage />)
     expect(screen.getByText('134 pending shows')).toBeInTheDocument()
 
-    nav.params = new URLSearchParams()
+    nav.params = new URLSearchParams('tab=pending-shows')
     showPending(1, 50, 134)
     rerender(<PendingShowsPage />)
     expect(screen.getByText('134 pending shows')).toBeInTheDocument()
@@ -254,11 +255,11 @@ describe('PendingShowsPage (app/admin/pending-shows)', () => {
   })
 
   it('lands on the new last page when the last row of the last page is handled', () => {
-    nav.params = new URLSearchParams('page=3')
+    nav.params = new URLSearchParams('tab=pending-shows&page=3')
     showPending(101, 0, 100)
     render(<PendingShowsPage />)
 
-    expect(replace).toHaveBeenCalledExactlyOnceWith('/admin/pending-shows?page=2', {
+    expect(replace).toHaveBeenCalledExactlyOnceWith('/admin?tab=pending-shows&page=2', {
       scroll: false,
     })
     expect(screen.queryByText(/No shows match|No Pending Shows/)).not.toBeInTheDocument()
@@ -267,7 +268,7 @@ describe('PendingShowsPage (app/admin/pending-shows)', () => {
   it('pages the rejected tab on its own', async () => {
     const user = userEvent.setup()
     showPending(1, 1, 1)
-    nav.params = new URLSearchParams('view=rejected&page=2')
+    nav.params = new URLSearchParams('tab=pending-shows&view=rejected&page=2')
     mockRejected = { data: { shows: rows(51, 50), total: 212 }, isLoading: false, error: null }
     render(<PendingShowsPage />)
 
@@ -279,6 +280,6 @@ describe('PendingShowsPage (app/admin/pending-shows)', () => {
     ).toHaveTextContent('Showing 51–100 of 212 · Page 2 of 5')
 
     await user.click(screen.getByRole('button', { name: /Pending/ }))
-    expect(push).toHaveBeenLastCalledWith('/admin/pending-shows', { scroll: false })
+    expect(push).toHaveBeenLastCalledWith('/admin?tab=pending-shows', { scroll: false })
   })
 })

@@ -1,7 +1,6 @@
 'use client'
 
 import { useState, useCallback, useEffect, useMemo } from 'react'
-import { useSearchParams } from 'next/navigation'
 import { Clock, Loader2, Inbox, XCircle, CheckCircle, Filter } from 'lucide-react'
 import {
   usePendingShows,
@@ -20,13 +19,11 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { ListPagination } from '@/components/shared/ListPagination'
 import { formatCount } from '@/components/shared/paginationChrome'
-import { useFilterNavigation } from '@/lib/hooks/common/useFilterNavigation'
-import { useLastPageRedirect, useListPage } from '@/lib/hooks/common/useListPage'
+import { useAdminListAddress } from '@/lib/hooks/admin/useAdminListAddress'
+import { useLastPageRedirect } from '@/lib/hooks/common/useListPage'
 import type { PendingShowFilterOptions } from '@/features/shows'
 
 type ShowView = 'pending' | 'rejected'
-
-const BASE_PATH = '/admin/pending-shows'
 
 const SETTLED_CLASS = 'transition-opacity duration-75'
 const UPDATING_CLASS = `opacity-60 ${SETTLED_CLASS}`
@@ -135,7 +132,8 @@ function PendingShowFilterBar({
 }
 
 export default function PendingShowsPage() {
-  const searchParams = useSearchParams()
+  const { page, offset, pageHref, searchParams, setFilters, isNavigating } =
+    useAdminListAddress()
   const view: ShowView =
     searchParams.get('view') === 'rejected' ? 'rejected' : 'pending'
   const sourceParam = searchParams.get('source')
@@ -144,14 +142,8 @@ export default function PendingShowsPage() {
   const venueFilter = /^[1-9]\d{0,8}$/.test(venueParam) ? venueParam : ''
   const hasFilters = !!sourceFilter || !!venueFilter
 
-  const { page, offset, pageHref } = useListPage(BASE_PATH)
-  const { navigate, isPending: isNavigating } = useFilterNavigation(BASE_PATH)
   const showView = (next: ShowView) =>
-    navigate({
-      view: next === 'rejected' ? next : null,
-      source: sourceFilter ?? null,
-      venue: venueFilter,
-    })
+    setFilters({ view: next === 'rejected' ? next : '' })
 
   const [pickedIds, setPickedIds] = useState<Set<number>>(new Set())
   const [showBatchRejectDialog, setShowBatchRejectDialog] = useState(false)
@@ -348,7 +340,7 @@ export default function PendingShowsPage() {
                   options={filterOptions}
                   source={sourceFilter}
                   venue={venueFilter}
-                  onChange={navigate}
+                  onChange={setFilters}
                 />
 
                 {/* Batch action bar */}

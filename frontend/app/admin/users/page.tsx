@@ -9,7 +9,8 @@ import { AdminEmptyState } from '@/components/admin'
 import { Input } from '@/components/ui/input'
 import { ListPagination } from '@/components/shared/ListPagination'
 import { formatCount, LIST_PAGE_SIZE } from '@/components/shared/paginationChrome'
-import { useLastPageRedirect, useListPage } from '@/lib/hooks/common/useListPage'
+import { useAdminListAddress } from '@/lib/hooks/admin/useAdminListAddress'
+import { useLastPageRedirect } from '@/lib/hooks/common/useListPage'
 import { useDismissTimer } from '@/lib/hooks/common/useDismissTimer'
 
 const SEARCH_DEBOUNCE_MS = 300
@@ -17,7 +18,7 @@ const SEARCH_DEBOUNCE_MS = 300
 export default function AdminUsersPage() {
   const [searchInput, setSearchInput] = useState('')
   const router = useRouter()
-  const { page: addressPage, pageHref } = useListPage('/admin/users')
+  const { page: addressPage, pageHref } = useAdminListAddress()
 
   // The term stays out of the address: it is often an email address. The page
   // is in the address, so a new term lands a moment before the address is back

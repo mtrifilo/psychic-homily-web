@@ -17,7 +17,8 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { AdminEmptyState } from '@/components/admin'
 import { ListPagination } from '@/components/shared/ListPagination'
 import { formatCount } from '@/components/shared/paginationChrome'
-import { useLastPageRedirect, useListPage } from '@/lib/hooks/common/useListPage'
+import { useAdminListAddress } from '@/lib/hooks/admin/useAdminListAddress'
+import { useLastPageRedirect } from '@/lib/hooks/common/useListPage'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { formatShortDate } from '@/lib/utils/formatters'
@@ -205,7 +206,7 @@ function UnverifiedVenueCard({ venue }: UnverifiedVenueCardProps) {
 
 export default function UnverifiedVenuesPage() {
   const { user } = useAuthContext()
-  const { page, offset, pageHref } = useListPage('/admin/unverified-venues')
+  const { page, offset, pageHref } = useAdminListAddress()
   const list = useUnverifiedVenues({ offset, enabled: !!user?.is_admin })
   const { data, isPlaceholderData, error } = list
   const pastTheEnd = useLastPageRedirect(page, list, pageHref)

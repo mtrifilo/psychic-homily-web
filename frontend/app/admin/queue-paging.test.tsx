@@ -12,6 +12,7 @@ const { replace, nav, useList } = vi.hoisted(() => ({
 }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace }),
+  usePathname: () => '/admin',
   useSearchParams: () => nav.params,
 }))
 vi.mock('@/lib/context/AuthContext', () => ({
@@ -48,14 +49,14 @@ const answer = (rowCount: number, total: number) => {
 }
 
 describe.each([
-  ['/admin/audit-log', AdminAuditLogPage, 'Audit log pagination', '1,124 audit log entries'],
-  ['/admin/reports', AdminReportsPage, 'Pending reports pagination', '1,124 pending reports requiring review'],
-  ['/admin/unverified-venues', UnverifiedVenuesPage, 'Unverified venues pagination', '1,124 unverified venues awaiting review'],
-  ['/admin/users', AdminUsersPage, 'Users pagination', '1,124 users'],
-])('%s', (path, Page, pagerName, countLine) => {
+  ['audit-log', AdminAuditLogPage, 'Audit log pagination', '1,124 audit log entries'],
+  ['reports', AdminReportsPage, 'Pending reports pagination', '1,124 pending reports requiring review'],
+  ['unverified-venues', UnverifiedVenuesPage, 'Unverified venues pagination', '1,124 unverified venues awaiting review'],
+  ['users', AdminUsersPage, 'Users pagination', '1,124 users'],
+])('%s', (tab, Page, pagerName, countLine) => {
   beforeEach(() => {
     vi.clearAllMocks()
-    nav.params = new URLSearchParams('page=2')
+    nav.params = new URLSearchParams(`tab=${tab}&page=2`)
   })
 
   it('shows the page in the address, the true total and the way to the rest', () => {
@@ -67,23 +68,23 @@ describe.each([
     const pager = screen.getByRole('navigation', { name: pagerName })
     expect(within(pager).getAllByRole('link', { name: 'Next' })[0]).toHaveAttribute(
       'href',
-      `${path}?page=3`
+      `/admin?tab=${tab}&page=3`
     )
     expect(within(pager).getAllByRole('link', { name: 'Previous' })[0]).toHaveAttribute(
       'href',
-      path
+      `/admin?tab=${tab}`
     )
   })
 
   it('lands on the new last page when its own page is gone', () => {
     answer(0, 50)
     render(<Page />)
-    expect(replace).toHaveBeenCalledExactlyOnceWith(path, { scroll: false })
+    expect(replace).toHaveBeenCalledExactlyOnceWith(`/admin?tab=${tab}`, { scroll: false })
     expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument()
   })
 
   it('shows no control when everything fits on one page', () => {
-    nav.params = new URLSearchParams()
+    nav.params = new URLSearchParams(`tab=${tab}`)
     answer(2, 50)
     render(<Page />)
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
@@ -95,7 +96,7 @@ describe('users search', () => {
     vi.useFakeTimers()
     try {
       vi.clearAllMocks()
-      nav.params = new URLSearchParams('page=3')
+      nav.params = new URLSearchParams('tab=users&page=3')
       answer(2, 437)
       const { rerender } = render(<AdminUsersPage />)
       const box = screen.getByPlaceholderText('Search by email or username...')
@@ -106,11 +107,11 @@ describe('users search', () => {
       expect(useList).toHaveBeenLastCalledWith({ search: 'marlow', offset: 0 })
       expect(useList).not.toHaveBeenCalledWith({ search: 'marlow', offset: 100 })
       // The term is often an email address, so it never reaches the address.
-      expect(replace).toHaveBeenCalledExactlyOnceWith('/admin/users', { scroll: false })
+      expect(replace).toHaveBeenCalledExactlyOnceWith('/admin?tab=users', { scroll: false })
 
-      nav.params = new URLSearchParams()
+      nav.params = new URLSearchParams('tab=users')
       rerender(<AdminUsersPage />)
-      nav.params = new URLSearchParams('page=3')
+      nav.params = new URLSearchParams('tab=users&page=3')
       rerender(<AdminUsersPage />)
       expect(useList).toHaveBeenLastCalledWith({ search: 'marlow', offset: 100 })
     } finally {

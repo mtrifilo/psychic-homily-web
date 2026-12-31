@@ -6,7 +6,8 @@ import { AdminEmptyState } from '@/components/admin'
 import { ShowReportCard } from '@/features/shows/admin'
 import { ListPagination } from '@/components/shared/ListPagination'
 import { formatCount } from '@/components/shared/paginationChrome'
-import { useLastPageRedirect, useListPage } from '@/lib/hooks/common/useListPage'
+import { useAdminListAddress } from '@/lib/hooks/admin/useAdminListAddress'
+import { useLastPageRedirect } from '@/lib/hooks/common/useListPage'
 
 /**
  * Pending SHOW reports.
@@ -18,7 +19,7 @@ import { useLastPageRedirect, useListPage } from '@/lib/hooks/common/useListPage
  * of.
  */
 export default function AdminReportsPage() {
-  const { page, offset, pageHref } = useListPage('/admin/reports')
+  const { page, offset, pageHref } = useAdminListAddress()
   const list = usePendingReports({ offset })
   const { data, isLoading, isPlaceholderData, error } = list
   const pastTheEnd = useLastPageRedirect(page, list, pageHref)

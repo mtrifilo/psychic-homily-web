@@ -8,6 +8,7 @@ import AdminAuditLogPage from './page'
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: vi.fn() }),
+  usePathname: () => '/admin',
   useSearchParams: () => new URLSearchParams(),
 }))
 

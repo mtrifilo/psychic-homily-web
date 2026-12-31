@@ -6,10 +6,11 @@ import { AuditLogEntry } from '@/app/admin/audit-log/_components/AuditLogEntry'
 import { AdminEmptyState } from '@/components/admin'
 import { ListPagination } from '@/components/shared/ListPagination'
 import { formatCount } from '@/components/shared/paginationChrome'
-import { useLastPageRedirect, useListPage } from '@/lib/hooks/common/useListPage'
+import { useAdminListAddress } from '@/lib/hooks/admin/useAdminListAddress'
+import { useLastPageRedirect } from '@/lib/hooks/common/useListPage'
 
 export default function AdminAuditLogPage() {
-  const { page, offset, pageHref } = useListPage('/admin/audit-log')
+  const { page, offset, pageHref } = useAdminListAddress()
   const list = useAuditLogs({ offset })
   const { data, isLoading, isPlaceholderData, error } = list
   const pastTheEnd = useLastPageRedirect(page, list, pageHref)

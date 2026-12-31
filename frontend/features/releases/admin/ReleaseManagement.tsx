@@ -1,7 +1,6 @@
 'use client'
 
 import { useState, useCallback } from 'react'
-import { useSearchParams } from 'next/navigation'
 import {
   Loader2,
   Plus,
@@ -35,8 +34,8 @@ import { InlineErrorBanner } from '@/components/shared'
 import { ListPagination } from '@/components/shared/ListPagination'
 import { formatCount, LIST_PAGE_SIZE } from '@/components/shared/paginationChrome'
 import { useDismissTimer } from '@/lib/hooks/common/useDismissTimer'
-import { useFilterNavigation } from '@/lib/hooks/common/useFilterNavigation'
-import { useLastPageRedirect, useListPage } from '@/lib/hooks/common/useListPage'
+import { useAdminListAddress } from '@/lib/hooks/admin/useAdminListAddress'
+import { useLastPageRedirect } from '@/lib/hooks/common/useListPage'
 import {
   FILTER_SELECT_ALL,
   toFilterSelectValue,
@@ -1077,12 +1076,11 @@ function DeleteConfirmation({
 // ============================================================================
 
 export function ReleaseManagement() {
-  const searchParams = useSearchParams()
+  const { page, offset, pageHref, searchParams, setFilters, isNavigating } =
+    useAdminListAddress()
   const search = searchParams.get('search') ?? ''
   const typeParam = searchParams.get('type')
   const typeFilter = RELEASE_TYPES.find(type => type === typeParam) ?? ''
-  const { page, offset, pageHref } = useListPage('/admin/releases')
-  const { navigate, isPending } = useFilterNavigation('/admin/releases')
 
   // The box follows the address, so Back and Forward never leave it naming a
   // search the list does not answer. `sentSearch` is the term this component is
@@ -1104,7 +1102,7 @@ export function ReleaseManagement() {
 
   const applyFilters = (type: string) => {
     if (searchInput !== search) setSentSearch(searchInput)
-    navigate({ search: searchInput, type })
+    setFilters({ search: searchInput, type })
   }
   const { schedule: scheduleSearch, cancel: cancelSearch } = useDismissTimer(() => {
     if (searchInput !== (sentSearch ?? search)) applyFilters(typeFilter)
@@ -1237,7 +1235,7 @@ export function ReleaseManagement() {
       {!isLoading && !error && releases.length > 0 && (
         <div
           className={
-            isPlaceholderData || isPending
+            isPlaceholderData || isNavigating
               ? 'opacity-60 transition-opacity duration-75'
               : 'transition-opacity duration-75'
           }
