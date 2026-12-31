@@ -35,6 +35,7 @@ var closedProfileReads = []string{
 	"/users/%s/activity-heatmap",
 	"/users/%s/rankings",
 	"/users/%s/following",
+	"/users/%s/following/by-type",
 	"/users/%s/field-notes",
 	"/users/%s/followers",
 }

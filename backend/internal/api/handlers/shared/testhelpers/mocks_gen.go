@@ -2241,6 +2241,8 @@ type MockFollowService struct {
 	GetBatchFollowerCountsFn    func(string, []uint) (map[uint]int64, error)
 	GetBatchUserFollowingFn     func(uint, string, []uint) (map[uint]bool, error)
 	GetUserFollowingFn          func(uint, string, int, int) ([]*contracts.FollowingEntityResponse, int64, error)
+	CountUserFollowingFn        func(uint) (int64, error)
+	GetFollowingByTypeFn        func(uint, string, int, int) ([]*contracts.FollowingTypeGroup, error)
 	GetLibraryFollowingCountsFn func(uint) (*contracts.LibraryFollowingCounts, error)
 	GetLibraryFollowingFn       func(uint, string, int, *contracts.LibraryFollowingCursor) ([]*contracts.LibraryFollowingEntityResponse, *contracts.LibraryFollowingCursor, error)
 	GetFollowersFn              func(string, uint, int, int) ([]*contracts.FollowerResponse, int64, error)
@@ -2315,6 +2317,18 @@ func (m *MockFollowService) GetUserFollowing(userID uint, entityType string, lim
 		return m.GetUserFollowingFn(userID, entityType, limit, offset)
 	}
 	return nil, 0, nil
+}
+func (m *MockFollowService) CountUserFollowing(userID uint) (int64, error) {
+	if m.CountUserFollowingFn != nil {
+		return m.CountUserFollowingFn(userID)
+	}
+	return 0, nil
+}
+func (m *MockFollowService) GetFollowingByType(userID uint, entityType string, limit int, offset int) ([]*contracts.FollowingTypeGroup, error) {
+	if m.GetFollowingByTypeFn != nil {
+		return m.GetFollowingByTypeFn(userID, entityType, limit, offset)
+	}
+	return nil, nil
 }
 func (m *MockFollowService) GetLibraryFollowingCounts(userID uint) (*contracts.LibraryFollowingCounts, error) {
 	if m.GetLibraryFollowingCountsFn != nil {

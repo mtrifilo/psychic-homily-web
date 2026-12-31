@@ -154,6 +154,14 @@ type FollowingEntityResponse struct {
 	LastEpisodeDate *string `json:"last_episode_date,omitempty"`
 }
 
+// FollowingTypeGroup is one entity type's share of what a user follows: how
+// many still exist, and one page of them, most recently followed first.
+type FollowingTypeGroup struct {
+	EntityType string                     `json:"entity_type"`
+	Total      int64                      `json:"total" doc:"Follows of this type whose entity still exists"`
+	Following  []*FollowingEntityResponse `json:"following"`
+}
+
 // LibraryFollowingCounts contains the follow totals surfaced by Library tabs.
 // Radio shows are intentionally excluded because they are managed in Radio.
 type LibraryFollowingCounts struct {
@@ -329,6 +337,11 @@ type FollowServiceInterface interface {
 	GetBatchFollowerCounts(entityType string, entityIDs []uint) (map[uint]int64, error)
 	GetBatchUserFollowing(userID uint, entityType string, entityIDs []uint) (map[uint]bool, error)
 	GetUserFollowing(userID uint, entityType string, limit, offset int) ([]*FollowingEntityResponse, int64, error)
+	CountUserFollowing(userID uint) (int64, error)
+	// GetFollowingByType returns one page of follows per entity type with each
+	// type's true total. An empty entityType means every type a profile lists.
+	// Types with nothing followed are left out.
+	GetFollowingByType(userID uint, entityType string, limit, offset int) ([]*FollowingTypeGroup, error)
 	GetLibraryFollowingCounts(userID uint) (*LibraryFollowingCounts, error)
 	GetLibraryFollowing(userID uint, entityType string, limit int, cursor *LibraryFollowingCursor) ([]*LibraryFollowingEntityResponse, *LibraryFollowingCursor, error)
 	GetFollowers(entityType string, entityID uint, limit, offset int) ([]*FollowerResponse, int64, error)

@@ -57,4 +57,13 @@ func TestParameterEnumTagsMatchAcceptedValues(t *testing.T) {
 		string(engagementm.BookmarkEntityScene),
 		"all",
 	})
+	testhelpers.AssertEnumTag(t, GetUserFollowingByTypeRequest{}, "Type", []string{
+		string(engagementm.BookmarkEntityArtist),
+		string(engagementm.BookmarkEntityVenue),
+		string(engagementm.BookmarkEntityLabel),
+		string(engagementm.BookmarkEntityFestival),
+		string(engagementm.BookmarkEntityTag),
+		string(engagementm.BookmarkEntityScene),
+		"all",
+	})
 }
