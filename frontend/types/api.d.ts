@@ -5419,6 +5419,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/labels/{label_id}/touring-artists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get labels by label ID touring artists */
+        get: operations["get-labels-by-label-id-touring-artists"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/legal/versions": {
         parameters: {
             query?: never;
@@ -12012,6 +12029,26 @@ export interface components {
              */
             total_shows: number;
         };
+        GetLabelTouringArtistsResponseBody: {
+            /** @description The soonest-playing artists not returned in near, each with their soonest show anywhere */
+            everywhere: components["schemas"]["LabelTouringArtist"][];
+            near: components["schemas"]["LabelTouringNear"];
+            /**
+             * Format: int64
+             * @description Every roster artist with an upcoming show, near included
+             */
+            total_artists: number;
+            /**
+             * Format: int64
+             * @description Distinct cities among those shows
+             */
+            total_cities: number;
+            /**
+             * Format: int64
+             * @description Every upcoming show by a roster artist, near included
+             */
+            total_shows: number;
+        };
         GetLeaderboardResponseBody: {
             dimension: string;
             entries: components["schemas"]["LeaderboardEntryResponse"][] | null;
@@ -12935,6 +12972,40 @@ export interface components {
             slug: string;
             /** Format: int64 */
             tag_id: number;
+        };
+        LabelTouringArtist: {
+            /**
+             * Format: int64
+             * @description How many other roster artists that show bills
+             */
+            billed_with_count: number;
+            /** @description Up to two other roster artists billed on the named show, in bill order */
+            billed_with_names: string[];
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /**
+             * Format: int64
+             * @description The artist's upcoming shows anywhere, the named one not counted
+             */
+            other_show_count: number;
+            /** @description The show this row names: the artist's soonest upcoming show, or in the near group their soonest in the given cities */
+            show: components["schemas"]["LabelArtistNextShow"];
+            slug: string;
+        };
+        LabelTouringNear: {
+            /** @description The soonest-playing near_limit artists with a show in the given cities, each with their soonest show there */
+            artists: components["schemas"]["LabelTouringArtist"][];
+            /**
+             * Format: int64
+             * @description Every artist with a show in those cities
+             */
+            total_artists: number;
+            /**
+             * Format: int64
+             * @description Every upcoming show in those cities
+             */
+            total_shows: number;
         };
         LeaderboardEntryResponse: {
             avatar_url?: string;
@@ -30941,10 +31012,12 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description Page size (max 100). Omit for the whole roster in name order; when set, artists with an upcoming show come first (soonest first), then the rest by name.
+                 * @description Page size (max 100). Omit for the whole roster in name order.
                  * @example 10
                  */
                 limit?: number;
+                /** @description Order of a paged read: soonest puts artists with an upcoming show first (soonest first), then the rest by name; name is alphabetical. Without limit the roster is always in name order. */
+                sort?: "soonest" | "name";
                 /**
                  * @description Rows to skip; only valid with limit. The paged order moves as shows are added and dates pass, so a client appending pages should drop ids it already holds.
                  * @example 0
@@ -31072,6 +31145,8 @@ export interface operations {
                  * @example Phoenix,AZ|Mesa,AZ
                  */
                 cities?: string;
+                /** @description Only the shows billing this roster artist; every total counts them alone. An artist who is not on the roster has none. */
+                artist_id?: number;
                 /** @description Most Near rows to return. near.total still counts every near show. */
                 near_limit?: number;
                 /** @description Everywhere rows per page. */
@@ -31098,6 +31173,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GetLabelShowsResponseBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-labels-by-label-id-touring-artists": {
+        parameters: {
+            query?: {
+                /**
+                 * @description The visitor's near cities, in the upcoming shows list's format: pipe-delimited City,ST pairs, max 10, matched exactly on the show's city and state. Omit for no Near group.
+                 * @example Phoenix,AZ|Mesa,AZ
+                 */
+                cities?: string;
+                /** @description Most Near artists to return. */
+                near_limit?: number;
+                /** @description Most Everywhere artists to return. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description Label ID or slug
+                 * @example sub-pop
+                 */
+                label_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetLabelTouringArtistsResponseBody"];
                 };
             };
             /** @description Error */

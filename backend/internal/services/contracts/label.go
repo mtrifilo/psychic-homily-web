@@ -147,6 +147,15 @@ type LabelNearShowCountsReader interface {
 	GetLabelNearShowCounts(labelIDs []uint, cities []CityStateFilter) ([]LabelNearShowCount, error)
 }
 
+// LabelRosterSort is a row order of a label's paged roster. Every order ends on
+// the artist id, so pages never split or repeat a row on unchanged data.
+type LabelRosterSort string
+
+const (
+	LabelRosterSortSoonest LabelRosterSort = "soonest" // artists with an upcoming show first, soonest first, then by name; the default
+	LabelRosterSortName    LabelRosterSort = "name"    // alphabetical
+)
+
 // LabelArtistResponse represents an artist on a label's roster (artist_labels).
 //
 // UpcomingShowCount and NextShow come from one row set, so
@@ -155,12 +164,12 @@ type LabelNearShowCountsReader interface {
 // narrowed to shows that are not cancelled: the row names a night the reader
 // can go to.
 type LabelArtistResponse struct {
-	ID                uint                 `json:"id"`
-	Slug              string               `json:"slug"`
-	Name              string               `json:"name"`
-	City              *string              `json:"city"`
-	State             *string              `json:"state"`
-	UpcomingShowCount int                  `json:"upcoming_show_count"`
+	ID                uint    `json:"id"`
+	Slug              string  `json:"slug"`
+	Name              string  `json:"name"`
+	City              *string `json:"city"`
+	State             *string `json:"state"`
+	UpcomingShowCount int     `json:"upcoming_show_count"`
 	// omitempty rather than an explicit null: huma refuses nullable on a struct
 	// field at registration, and without omitempty it publishes this pointer as
 	// a required, non-nullable $ref. The published contract for "no upcoming
@@ -187,8 +196,8 @@ type LabelArtistNextShow struct {
 }
 
 // LabelPlayerArtist is the one roster artist whose stored Bandcamp page the
-// label page plays: the first roster artist in the paged roster order (soonest
-// upcoming show first, then the rest by name) holding a URL the embed resolver
+// label page plays: the first roster artist in LabelRosterSortSoonest's order
+// (soonest upcoming show first, then the rest by name) holding a URL the embed resolver
 // will attempt.
 type LabelPlayerArtist struct {
 	ID   uint   `json:"id"`
@@ -243,7 +252,7 @@ type LabelServiceInterface interface {
 	UpdateLabel(labelID uint, req *UpdateLabelRequest) (*LabelDetailResponse, error)
 	DeleteLabel(labelID uint) error
 	GetLabelRoster(labelID uint) ([]*LabelArtistResponse, error)
-	GetLabelRosterPage(labelID uint, limit, offset int) ([]*LabelArtistResponse, int64, error)
+	GetLabelRosterPage(labelID uint, sort LabelRosterSort, limit, offset int) ([]*LabelArtistResponse, int64, error)
 	// GetLabelPlayerArtist returns the roster artist the label page plays, or
 	// nil when it finds no playable Bandcamp URL.
 	GetLabelPlayerArtist(labelID uint) (*LabelPlayerArtist, error)

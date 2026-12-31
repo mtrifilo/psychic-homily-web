@@ -1,34 +1,48 @@
-import { PASSED_SHOW_GRACE_MS, withoutPassedShows } from '@/lib/ssr/withoutPassedShows'
-import type { LabelRosterPage, LabelShowsPage } from './types'
-
-type ShowGroup = LabelShowsPage['near']
+import { PASSED_SHOW_GRACE_MS } from '@/lib/ssr/withoutPassedShows'
+import type { LabelRosterPage, LabelTouring } from './types'
 
 /**
- * The label page's cached Upcoming body without the shows that have provably
- * passed since it was read, by the rule of `withoutPassedShows`. The label-wide
- * total loses the same rows. `total_cities` stays as read: the body does not
- * say whether a dropped show was its city's last.
+ * Whether a show's day is provably over in every zone. The date is the venue's
+ * own calendar day, read as UTC midnight: that day ends at most 35 hours later
+ * in any US zone, inside the grace.
  */
-export function withoutPassedUpcoming(page: LabelShowsPage, now: number = Date.now()): LabelShowsPage {
-  const current = (group: ShowGroup): ShowGroup =>
-    withoutPassedShows({ ...group, shows: group.shows ?? [] }, now)
-  const near = current(page.near)
-  const everywhere = current(page.everywhere)
-  const dropped =
-    page.near.total - near.total + (page.everywhere.total - everywhere.total)
-  return { ...page, near, everywhere, total_shows: Math.max(0, page.total_shows - dropped) }
+function hasPassed(eventDate: string, now: number): boolean {
+  return Date.parse(eventDate) < now - PASSED_SHOW_GRACE_MS
+}
+
+/**
+ * The cached no-city Upcoming body without the rows whose show has provably
+ * passed since it was read, or null when none of its rows is current though
+ * shows remain: a dropped artist's later shows are not in the body, so there
+ * would be a count over an empty table, and the browser's own read fills the
+ * section instead.
+ *
+ * The show total loses each passed show once, and `total_cities` stays as read:
+ * the body does not say whether a dropped show was its city's last. Near is
+ * empty in this body and passes through.
+ */
+export function withoutPassedUpcoming(page: LabelTouring, now: number = Date.now()): LabelTouring | null {
+  const everywhere = page.everywhere.filter(artist => !hasPassed(artist.show.event_date, now))
+  const dropped = page.everywhere.filter(artist => hasPassed(artist.show.event_date, now))
+  const passedShows = new Set(dropped.map(artist => artist.show.id)).size
+  const total_shows = Math.max(0, page.total_shows - passedShows)
+  if (everywhere.length === 0 && total_shows > 0) return null
+  return {
+    ...page,
+    everywhere,
+    total_shows,
+    total_artists: Math.max(0, page.total_artists - dropped.filter(artist => artist.other_show_count === 0).length),
+  }
 }
 
 /**
  * The cached roster body with any next show that has provably passed removed,
- * from its rows and from the player pick. `event_date` here is the venue's own
- * calendar day, read as UTC midnight: that day ends at most 35 hours later in
- * any US zone, inside the same grace. The rows keep the order they were read in.
+ * from its rows and from the player pick. The rows keep the order they were read
+ * in.
  */
 export function withoutPassedNextShows(page: LabelRosterPage, now: number = Date.now()): LabelRosterPage {
-  const cutoff = now - PASSED_SHOW_GRACE_MS
   const current = <T extends { next_show?: { event_date: string } }>(artist: T): T =>
-    artist.next_show && Date.parse(artist.next_show.event_date) < cutoff
+    artist.next_show && hasPassed(artist.next_show.event_date, now)
       ? { ...artist, next_show: undefined }
       : artist
   return {

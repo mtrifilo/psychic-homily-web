@@ -2490,7 +2490,7 @@ type MockLabelService struct {
 	UpdateLabelFn          func(uint, *contracts.UpdateLabelRequest) (*contracts.LabelDetailResponse, error)
 	DeleteLabelFn          func(uint) error
 	GetLabelRosterFn       func(uint) ([]*contracts.LabelArtistResponse, error)
-	GetLabelRosterPageFn   func(uint, int, int) ([]*contracts.LabelArtistResponse, int64, error)
+	GetLabelRosterPageFn   func(uint, contracts.LabelRosterSort, int, int) ([]*contracts.LabelArtistResponse, int64, error)
 	GetLabelPlayerArtistFn func(uint) (*contracts.LabelPlayerArtist, error)
 	GetLabelCatalogFn      func(uint, contracts.LabelCatalogPage) ([]*contracts.LabelReleaseResponse, int64, error)
 	AddArtistToLabelFn     func(uint, uint, uint) error
@@ -2545,9 +2545,9 @@ func (m *MockLabelService) GetLabelRoster(labelID uint) ([]*contracts.LabelArtis
 	}
 	return nil, nil
 }
-func (m *MockLabelService) GetLabelRosterPage(labelID uint, limit int, offset int) ([]*contracts.LabelArtistResponse, int64, error) {
+func (m *MockLabelService) GetLabelRosterPage(labelID uint, sort contracts.LabelRosterSort, limit int, offset int) ([]*contracts.LabelArtistResponse, int64, error) {
 	if m.GetLabelRosterPageFn != nil {
-		return m.GetLabelRosterPageFn(labelID, limit, offset)
+		return m.GetLabelRosterPageFn(labelID, sort, limit, offset)
 	}
 	return nil, 0, nil
 }

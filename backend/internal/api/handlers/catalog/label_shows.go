@@ -30,6 +30,7 @@ func NewLabelShowsHandler(labelService contracts.LabelServiceInterface, showRead
 type GetLabelShowsRequest struct {
 	LabelID   string `path:"label_id" doc:"Label ID or slug" example:"sub-pop"`
 	Cities    string `query:"cities" maxLength:"1024" doc:"The visitor's near cities, in the upcoming shows list's format: pipe-delimited City,ST pairs, max 10, matched exactly on the show's city and state. Omit for no Near group." example:"Phoenix,AZ|Mesa,AZ"`
+	ArtistID  uint   `query:"artist_id" maximum:"2147483647" doc:"Only the shows billing this roster artist; every total counts them alone. An artist who is not on the roster has none."`
 	NearLimit int    `query:"near_limit" default:"2" minimum:"0" maximum:"100" doc:"Most Near rows to return. near.total still counts every near show."`
 	Limit     int    `query:"limit" default:"10" minimum:"1" maximum:"100" doc:"Everywhere rows per page."`
 	Offset    int    `query:"offset" default:"0" minimum:"0" doc:"Everywhere rows to skip. Everywhere excludes the Near rows of the same request, so every page must send the same cities and near_limit."`
@@ -68,6 +69,7 @@ func (h *LabelShowsHandler) GetLabelShowsHandler(ctx context.Context, req *GetLa
 
 	result, err := h.showReader.GetLabelUpcomingShows(labelID, contracts.LabelUpcomingShowsQuery{
 		NearCities: parseCityStateFilters(req.Cities),
+		ArtistID:   req.ArtistID,
 		NearLimit:  req.NearLimit,
 		Limit:      req.Limit,
 		Offset:     req.Offset,

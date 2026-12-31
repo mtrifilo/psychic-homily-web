@@ -134,13 +134,21 @@ func (s *LabelService) GetLabelRoster(labelID uint) ([]*contracts.LabelArtistRes
 	return s.queryRoster(labelID, labelRosterOrderByName, 0, 0)
 }
 
-// GetLabelRosterPage returns one page of the label's roster, artists with an
-// upcoming show first (soonest first), then the rest by name, plus the roster's
-// total size. limit must be positive; an offset past the end yields an empty
+// GetLabelRosterPage returns one page of the label's roster in the given order
+// (empty is LabelRosterSortSoonest), plus the roster's total size. limit must be positive; an offset past the end yields an empty
 // page with the true total.
-func (s *LabelService) GetLabelRosterPage(labelID uint, limit, offset int) ([]*contracts.LabelArtistResponse, int64, error) {
+func (s *LabelService) GetLabelRosterPage(labelID uint, sort contracts.LabelRosterSort, limit, offset int) ([]*contracts.LabelArtistResponse, int64, error) {
 	if s.db == nil {
 		return nil, 0, fmt.Errorf("database not initialized")
+	}
+	var order labelRosterOrder
+	switch sort {
+	case contracts.LabelRosterSortSoonest, "":
+		order = labelRosterOrderBySoonest
+	case contracts.LabelRosterSortName:
+		order = labelRosterOrderByName
+	default:
+		return nil, 0, fmt.Errorf("unknown roster sort %q", sort)
 	}
 	if limit <= 0 {
 		return nil, 0, fmt.Errorf("roster page limit must be positive, got %d", limit)
@@ -157,7 +165,7 @@ func (s *LabelService) GetLabelRosterPage(labelID uint, limit, offset int) ([]*c
 		return nil, 0, fmt.Errorf("failed to count label roster: %w", err)
 	}
 
-	page, err := s.queryRoster(labelID, labelRosterOrderBySoonest, limit, offset)
+	page, err := s.queryRoster(labelID, order, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}

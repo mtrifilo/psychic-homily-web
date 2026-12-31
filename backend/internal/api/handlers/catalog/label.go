@@ -460,8 +460,9 @@ func (h *LabelHandler) DeleteLabelHandler(ctx context.Context, req *DeleteLabelR
 type GetLabelRosterRequest struct {
 	LabelID string `path:"label_id" doc:"Label ID or slug" example:"sub-pop"`
 	// Limit 0 (omitted) is the unpaged read: the whole roster, by name.
-	Limit  int `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Page size (max 100). Omit for the whole roster in name order; when set, artists with an upcoming show come first (soonest first), then the rest by name." example:"10"`
-	Offset int `query:"offset" required:"false" default:"0" minimum:"0" doc:"Rows to skip; only valid with limit. The paged order moves as shows are added and dates pass, so a client appending pages should drop ids it already holds." example:"0"`
+	Limit  int                       `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Page size (max 100). Omit for the whole roster in name order." example:"10"`
+	Sort   contracts.LabelRosterSort `query:"sort" required:"false" default:"soonest" enum:"soonest,name" doc:"Order of a paged read: soonest puts artists with an upcoming show first (soonest first), then the rest by name; name is alphabetical. Without limit the roster is always in name order."`
+	Offset int                       `query:"offset" required:"false" default:"0" minimum:"0" doc:"Rows to skip; only valid with limit. The paged order moves as shows are added and dates pass, so a client appending pages should drop ids it already holds." example:"0"`
 }
 
 // GetLabelRosterResponse represents the response for the label roster endpoint
@@ -498,7 +499,7 @@ func (h *LabelHandler) GetLabelRosterHandler(ctx context.Context, req *GetLabelR
 		artists, err = h.labelService.GetLabelRoster(labelID)
 		total = int64(len(artists))
 	} else {
-		artists, total, err = h.labelService.GetLabelRosterPage(labelID, req.Limit, req.Offset)
+		artists, total, err = h.labelService.GetLabelRosterPage(labelID, req.Sort, req.Limit, req.Offset)
 	}
 	if err != nil {
 		var labelErr *apperrors.LabelError

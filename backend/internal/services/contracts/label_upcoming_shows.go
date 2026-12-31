@@ -7,6 +7,9 @@ type LabelUpcomingShowsQuery struct {
 	// the show's city and state as the upcoming list's `cities` filter matches
 	// them. Empty means no Near group.
 	NearCities []CityStateFilter
+	// ArtistID, when set, narrows every group and total to the shows billing that
+	// roster artist. An artist who is not on the roster has none.
+	ArtistID uint
 	// NearLimit caps the Near rows returned. The Near total is unaffected.
 	NearLimit int
 	// Limit and Offset page the Everywhere group.
