@@ -94,7 +94,7 @@ func (s *RunSuite) TestRun() {
 			2: {Title: "Guest", Names: []mbdumptest.CreditName{{Artist: 2, As: "Moon", JoinPhrase: " feat. "}, {Artist: 3, As: "Star"}}},
 		},
 	})
-	sun, moon, star := s.artist("Sun", " 6000000A-0000-4000-8000-000000000001"), s.artist("Moon", moonOldID), s.artist("Star", starID)
+	sun, moon, star := s.artist("Sun", "6000000A-0000-4000-8000-000000000001"), s.artist("Moon", moonOldID), s.artist("Star", starID)
 	joint := s.release("Joint", jointAlbumID, sun)
 	guest := s.release("Guest", guestAlbumID, moon)
 	gone := s.release("Gone", goneAlbumID, sun)
