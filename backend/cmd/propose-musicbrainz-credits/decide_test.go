@@ -28,7 +28,7 @@ func newCatalog() *catalog {
 }
 
 func (c *catalog) artist(id uint, name, mbid string) *ourArtist {
-	a := &ourArtist{Artist: credits.Artist{ArtistID: id, Name: name}, MBID: mbid, rank: len(c.artists)}
+	a := &ourArtist{Artist: credits.Artist{ArtistID: id, Name: name}, MBID: mbid}
 	c.artists = append(c.artists, a)
 	if mbid != "" {
 		c.theirs.Artists[mbid] = mbid
@@ -216,6 +216,21 @@ func TestIsJointEntry(t *testing.T) {
 	} {
 		assert.Equal(t, want, isJointEntry(&ourArtist{Artist: credits.Artist{Name: name}}, album), name)
 	}
+}
+
+// The other artist's name has no Latin letter, so a form of the credit that
+// keeps only those reads like the first artist alone.
+func TestDecide_AnAlbumWithANameOutsideLatinIsNotOneArtists(t *testing.T) {
+	c := newCatalog()
+	trha := c.artist(1, "Trhä", "trhä")
+	c.artist(2, "Μνήμα", "μνήμα")
+	c.artist(3, "Trh", "")
+	c.album(10, []*ourArtist{trha}, "Trhä", " // ", "Μνήμα")
+	c.album(11, []*ourArtist{trha}, "Trhä", " / ", "Μνήμα")
+	r := c.decide()
+	assert.Empty(t, r.JointEntries)
+	assert.Equal(t, []string{"2 on 11: main"}, lines(r.Proposed))
+	assert.Equal(t, []string{"2 on 10:  [unclear_joining_word]"}, lines(r.Held))
 }
 
 func TestDecide_AnArtistWithoutAnIDNeedsTheSameName(t *testing.T) {

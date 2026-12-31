@@ -22,7 +22,7 @@ const (
 	JoinUnconfirmed
 )
 
-// joinKinds is a product decision, by the form JoinWord gives, and not a guess
+// joinKinds is a product decision, by the form joinWord gives, and not a guess
 // to extend: a word that is not here is for a person to read.
 var joinKinds = map[string]JoinKind{
 	"&": JoinEqual, ",": JoinEqual, "/": JoinEqual, "and": JoinEqual, "vs.": JoinEqual,
@@ -31,14 +31,18 @@ var joinKinds = map[string]JoinKind{
 	"|": JoinUnconfirmed, ";": JoinUnconfirmed,
 }
 
-// JoinWord is a join phrase in lower case, without the space around it and with
+// joinWord is a join phrase in lower case, without the space around it and with
 // single spaces inside.
-func JoinWord(phrase string) string {
+func joinWord(phrase string) string {
 	return strings.ToLower(strings.Join(strings.Fields(phrase), " "))
 }
 
-// KindOfJoin reads a word as JoinWord gives it.
-func KindOfJoin(word string) JoinKind { return joinKinds[word] }
+// JoinsNames reports whether text can stand between two names, whatever roles it
+// gives them. That is wider than the rule, which leaves "with" to a person.
+func JoinsNames(text string) bool {
+	word := joinWord(text)
+	return word == "with" || joinKinds[word] != JoinUnclear
+}
 
 // CreditRole is what a credit says of one of its artists.
 type CreditRole struct {
@@ -51,44 +55,50 @@ type CreditRole struct {
 
 // CreditReading is a credit read by the joining words.
 type CreditReading struct {
-	// Roles has one entry for each name, and is nil when Unclear is set.
+	// Roles has one entry for each name. It is nil when a word of the credit is
+	// not JoinEqual or JoinGuest: then the credit gives nobody a role, since one
+	// such word can change what the names around it mean.
 	Roles []CreditRole
-	// Unclear is set when a joining word is unclear: then the credit gives nobody
-	// a role, since one unclear word can change what the names around it mean.
-	Unclear     bool
-	UnclearWord string
-	// Unconfirmed is the first JoinUnconfirmed word, if any. Roles then reads it
-	// as joining equals.
-	Unconfirmed string
+	// RolesIfConfirmed are the roles if the JoinUnconfirmed words of the credit
+	// joined equals. It is nil when Roles is not, and when a word is unclear.
+	RolesIfConfirmed []CreditRole
+	// HeldWord is the first unclear word, or else the first unconfirmed one, and
+	// is empty when Roles is set.
+	HeldWord string
 }
 
 // ReadCredit gives each artist of a credit a role. Text after the last name is
 // a joining word without a second name, and makes the credit unclear.
 func ReadCredit(credits []mbdump.CreditedArtist) CreditReading {
-	var r CreditReading
-	guest := ""
+	roles := make([]CreditRole, len(credits))
+	guest, unconfirmed := "", ""
+	before := ""
 	for i, c := range credits {
-		word, last := JoinWord(c.JoinPhrase), i == len(credits)-1
-		role := CreditRole{Role: catalogm.ArtistReleaseRoleMain, Word: word}
+		word, last := joinWord(c.JoinPhrase), i == len(credits)-1
 		switch {
 		case guest != "":
-			role = CreditRole{Role: catalogm.ArtistReleaseRoleFeatured, Word: guest}
-		case i > 0:
-			role.Word = JoinWord(credits[i-1].JoinPhrase)
+			roles[i] = CreditRole{Role: catalogm.ArtistReleaseRoleFeatured, Word: guest}
+		case i == 0:
+			roles[i] = CreditRole{Role: catalogm.ArtistReleaseRoleMain, Word: word}
+		default:
+			roles[i] = CreditRole{Role: catalogm.ArtistReleaseRoleMain, Word: before}
 		}
-		r.Roles = append(r.Roles, role)
 		if last && word == "" {
 			break
 		}
-		kind := KindOfJoin(word)
+		kind := joinKinds[word]
 		switch {
 		case last || kind == JoinUnclear:
-			return CreditReading{Unclear: true, UnclearWord: word}
+			return CreditReading{HeldWord: word}
 		case kind == JoinGuest && guest == "":
 			guest = word
-		case kind == JoinUnconfirmed && r.Unconfirmed == "":
-			r.Unconfirmed = word
+		case kind == JoinUnconfirmed && unconfirmed == "":
+			unconfirmed = word
 		}
+		before = word
 	}
-	return r
+	if unconfirmed != "" {
+		return CreditReading{RolesIfConfirmed: roles, HeldWord: unconfirmed}
+	}
+	return CreditReading{Roles: roles}
 }

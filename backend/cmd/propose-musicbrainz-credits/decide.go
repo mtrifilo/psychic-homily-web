@@ -25,23 +25,19 @@ type decider struct {
 	// without an id, by mbtool.NameKey.
 	holders, namedOnly map[string][]*ourArtist
 
-	found  []foundCredit
-	joint  map[uint]*credits.JointEntry
+	found  map[*ourArtist][]credits.Credit
+	joint  map[*ourArtist][]credits.Album
 	report *credits.Report
-}
-
-type foundCredit struct {
-	credits.Credit
-	rank int
 }
 
 // holding is why a credit is held back, in words.
 type holding map[credits.Reason]string
 
-// decideAll fills in the lists of r and the counts of what it passes over.
+// decideAll fills in the lists of r and the counts of what it passes over. The
+// lists keep the order of artists, and for one artist that of albums.
 func decideAll(r *credits.Report, artists []*ourArtist, albums []*ourAlbum, theirs *mbdump.AlbumCredits, excluded map[uint][]string) {
 	d := decider{theirs: theirs, excluded: excluded, holders: map[string][]*ourArtist{}, namedOnly: map[string][]*ourArtist{},
-		joint: map[uint]*credits.JointEntry{}, report: r}
+		found: map[*ourArtist][]credits.Credit{}, joint: map[*ourArtist][]credits.Album{}, report: r}
 	r.Proposed, r.Held, r.NotInDownload, r.JointEntries = []credits.Credit{}, []credits.Credit{}, []credits.Album{}, []credits.JointEntry{}
 	r.Counts.RolesDiffer = map[string]int{}
 	gone := maps.Clone(excluded)
@@ -60,20 +56,18 @@ func decideAll(r *credits.Report, artists []*ourArtist, albums []*ourAlbum, thei
 	for _, album := range albums {
 		d.decideAlbum(album)
 	}
-	slices.SortStableFunc(d.found, func(a, b foundCredit) int {
-		return cmp.Or(cmp.Compare(a.rank, b.rank), cmp.Compare(a.Album.ReleaseID, b.Album.ReleaseID))
-	})
-	for _, c := range d.found {
-		if len(c.Reasons) == 0 {
-			r.Proposed = append(r.Proposed, c.Credit)
-		} else {
-			r.Held = append(r.Held, c.Credit)
+	for _, a := range artists {
+		for _, c := range d.found[a] {
+			if len(c.Reasons) == 0 {
+				r.Proposed = append(r.Proposed, c)
+			} else {
+				r.Held = append(r.Held, c)
+			}
+		}
+		if held := d.joint[a]; len(held) > 0 {
+			r.JointEntries = append(r.JointEntries, credits.JointEntry{ArtistID: a.ArtistID, Name: a.Name, Albums: held})
 		}
 	}
-	for _, entry := range d.joint {
-		r.JointEntries = append(r.JointEntries, *entry)
-	}
-	slices.SortFunc(r.JointEntries, func(a, b credits.JointEntry) int { return cmp.Compare(a.ArtistID, b.ArtistID) })
 }
 
 // current is the id that replaced a merged one. One that the download lacks
@@ -123,14 +117,14 @@ func (d *decider) decideAlbum(album *ourAlbum) {
 	if slices.ContainsFunc(their.Credits, mbdump.CreditedArtist.IsSpecialPurpose) {
 		r.Counts.AlbumsByVarious++
 	}
-	d.noteJointEntries(album, their)
 	reading := mbtool.ReadCredit(their.Credits)
 	now, albumHeld := d.creditedNow(album, their)
 	switch {
-	case reading.Unclear:
-		albumHeld[credits.UnclearWord] = fmt.Sprintf("the joining word %q is not in the rule", reading.UnclearWord)
-	case reading.Unconfirmed != "":
-		albumHeld[credits.UnconfirmedWord] = fmt.Sprintf("the joining word %q is not in the rule, and is read here as joining equals", reading.Unconfirmed)
+	case reading.Roles != nil:
+	case reading.RolesIfConfirmed != nil:
+		albumHeld[credits.UnconfirmedWord] = fmt.Sprintf("the joining word %q is not in the rule, and is read here as joining equals", reading.HeldWord)
+	default:
+		albumHeld[credits.UnclearWord] = fmt.Sprintf("the joining word %q is not in the rule", reading.HeldWord)
 	}
 
 	seen := map[string]bool{}
@@ -139,9 +133,11 @@ func (d *decider) decideAlbum(album *ourAlbum) {
 			continue
 		}
 		seen[c.MBID] = true
-		role := mbtool.CreditRole{Word: reading.UnclearWord}
-		if !reading.Unclear {
+		role := mbtool.CreditRole{Word: reading.HeldWord}
+		if reading.Roles != nil {
 			role = reading.Roles[i]
+		} else if reading.RolesIfConfirmed != nil {
+			role.Role = reading.RolesIfConfirmed[i].Role
 		}
 		holders := d.holders[c.MBID]
 		if len(holders) == 0 {
@@ -153,7 +149,7 @@ func (d *decider) decideAlbum(album *ourAlbum) {
 		}
 		if has := slices.IndexFunc(album.credited, func(now ourCredit) bool { return slices.Contains(holders, now.artist) }); has >= 0 {
 			r.Counts.AlreadyCredited++
-			if roles := album.credited[has].roles; role.Role != "" && reading.Unconfirmed == "" && !slices.Contains(roles, string(role.Role)) {
+			if roles := album.credited[has].roles; reading.Roles != nil && !slices.Contains(roles, string(role.Role)) {
 				r.Counts.RolesDiffer[strings.Join(roles, "+")+", "+string(role.Role)]++
 			}
 			continue
@@ -164,9 +160,6 @@ func (d *decider) decideAlbum(album *ourAlbum) {
 					SecondaryTypes: append([]string{}, their.SecondaryTypes...), Credit: mbdump.CreditText(their.Credits),
 					ArtistID: c.MBID, Name: c.Name, CreditedAs: c.CreditedAs, Disambiguation: c.Disambiguation,
 					NameDiffers: !isNamed(a, c)}}
-			if reading.Unconfirmed != "" {
-				missing.Word = reading.Unconfirmed
-			}
 			held := d.holdArtist(a, c, album)
 			for _, reason := range credits.Reasons {
 				why, ok := held[reason]
@@ -177,7 +170,7 @@ func (d *decider) decideAlbum(album *ourAlbum) {
 					missing.Reasons, missing.Why = append(missing.Reasons, reason), append(missing.Why, why)
 				}
 			}
-			d.found = append(d.found, foundCredit{Credit: missing, rank: a.rank})
+			d.found[a] = append(d.found[a], missing)
 		}
 	}
 }
@@ -202,22 +195,29 @@ func (d *decider) artistsWithoutID(c mbdump.CreditedArtist) []*ourArtist {
 	return found
 }
 
-// creditedNow describes the artists the album has, and says what about them or
-// the album holds back everything else on it.
+// creditedNow describes the artists the album has, notes the joint entries among
+// them, and says what about them or the album holds back everything else on it.
 func (d *decider) creditedNow(album *ourAlbum, their *mbdump.AlbumCredit) ([]credits.CreditedNow, holding) {
 	now, held := []credits.CreditedNow{}, holding{}
-	known := len(album.credited) == 0
+	known, byJointEntry := len(album.credited) == 0, false
 	var unsafe []string
 	for _, c := range album.credited {
 		inCredit := c.artist.MBID != "" && slices.ContainsFunc(their.Credits, func(t mbdump.CreditedArtist) bool { return t.MBID == d.current(c.artist.MBID) })
 		now = append(now, credits.CreditedNow{ArtistID: c.artist.ArtistID, Name: c.artist.Name, Roles: c.roles, InCredit: inCredit})
+		if isJointEntry(c.artist, their) {
+			d.joint[c.artist] = append(d.joint[c.artist], album.Album)
+			byJointEntry = true
+		}
 		// Without an id, the name is all there is to tell the act by.
-		known = known || inCredit || isJointEntry(c.artist, their) ||
+		known = known || inCredit || byJointEntry ||
 			c.artist.MBID == "" && slices.ContainsFunc(their.Credits, func(t mbdump.CreditedArtist) bool { return isNamed(c.artist, t) })
 		against := d.unsafe(c.artist)
 		for _, reason := range slices.Sorted(maps.Keys(against)) {
 			unsafe = append(unsafe, against[reason])
 		}
+	}
+	if byJointEntry {
+		d.report.Counts.AlbumsOfJointEntry++
 	}
 	if len(unsafe) > 0 {
 		held[credits.AlbumUnsafe] = strings.Join(unsafe, "; ")
@@ -271,27 +271,5 @@ func isJointEntry(a *ourArtist, their *mbdump.AlbumCredit) bool {
 	if between[0] != "" || between[len(between)-1] != "" {
 		return false
 	}
-	return !slices.ContainsFunc(between[1:len(between)-1], func(text string) bool {
-		word := mbtool.JoinWord(text)
-		return word != "with" && mbtool.KindOfJoin(word) == mbtool.JoinUnclear
-	})
-}
-
-func (d *decider) noteJointEntries(album *ourAlbum, their *mbdump.AlbumCredit) {
-	held := false
-	for _, c := range album.credited {
-		if !isJointEntry(c.artist, their) {
-			continue
-		}
-		held = true
-		entry := d.joint[c.artist.ArtistID]
-		if entry == nil {
-			entry = &credits.JointEntry{ArtistID: c.artist.ArtistID, Name: c.artist.Name}
-			d.joint[c.artist.ArtistID] = entry
-		}
-		entry.Albums = append(entry.Albums, album.Album)
-	}
-	if held {
-		d.report.Counts.AlbumsOfJointEntry++
-	}
+	return !slices.ContainsFunc(between[1:len(between)-1], func(text string) bool { return !mbtool.JoinsNames(text) })
 }

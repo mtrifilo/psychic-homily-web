@@ -16,8 +16,6 @@ import (
 type ourArtist struct {
 	credits.Artist
 	MBID string
-	// rank is the artist's place in the order of the report.
-	rank int
 }
 
 // ourAlbum is one release of ours with the artists it credits.
@@ -80,7 +78,7 @@ func loadOurs(database *gorm.DB) ([]*ourArtist, []*ourAlbum, error) {
 			at := r.NextShow.UTC()
 			r.NextShow = &at
 		}
-		artists[i] = &ourArtist{Artist: r.Artist, MBID: mbdump.IDKey(r.MBID), rank: i}
+		artists[i] = &ourArtist{Artist: r.Artist, MBID: mbdump.IDKey(r.MBID)}
 		artistByID[r.ArtistID] = artists[i]
 	}
 	albums, albumByID := make([]*ourAlbum, len(albumRows)), map[uint]*ourAlbum{}

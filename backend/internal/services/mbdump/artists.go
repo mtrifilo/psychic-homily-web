@@ -106,29 +106,11 @@ func (d *Dump) LoadArtists(ctx context.Context, mbids []string) (*Artists, error
 	}
 	out := &Artists{ByID: map[string]*Artist{}, MergedInto: map[string]string{}}
 	l := d.newArtistLoad(ctx, &out.Rows)
-	asked := map[string]bool{}
-	for _, id := range mbids {
-		asked[IDKey(id)] = true
-	}
+	asked := askFor(mbids)
 	// The old ids come first, so that one read of the artists finds the ids that
 	// replaced them.
-	var replacements idSet
-	oldIDs := map[int32][]string{}
-	if err := l.read(artistRedirectTable, func(f [][]byte) error {
-		gid, err := parseGID(f[artistRedirectGID])
-		if err != nil {
-			return err
-		}
-		id, err := parseID(f[artistRedirectNewID])
-		if err != nil {
-			return err
-		}
-		replacements.add(id)
-		if asked[gid] {
-			oldIDs[id] = append(oldIDs[id], gid)
-		}
-		return nil
-	}); err != nil {
+	oldIDs, replacements, err := readOldIDs(l.read, artistRedirectTable, artistRedirectGID, artistRedirectNewID, asked)
+	if err != nil {
 		return nil, err
 	}
 	if err := l.read(artistTable, func(f [][]byte) error {
@@ -144,7 +126,7 @@ func (d *Dump) LoadArtists(ctx context.Context, mbids []string) (*Artists, error
 		for _, old := range oldIDs[id] {
 			out.MergedInto[old] = gid
 		}
-		if !asked[gid] {
+		if !asked.found(gid, id) {
 			return nil
 		}
 		artist := &Artist{}
