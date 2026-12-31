@@ -112,7 +112,7 @@ func TestHomepage(t *testing.T) {
 
 func TestLinksByField(t *testing.T) {
 	got := linksByField(&mbdump.Artist{URLs: []mbdump.ArtistURL{
-		{URL: "https://luna.example/", Relation: officialHomepage},
+		{URL: "https://luna.example/", Relation: officialHomepage, Shared: true},
 		{URL: "https://luna.example/blog", Relation: "blog"},
 		{URL: "https://www.facebook.com/luna", Relation: officialHomepage},
 		{URL: "https://www.facebook.com/lunafans", Relation: "fanpage"},
@@ -128,6 +128,7 @@ func TestLinksByField(t *testing.T) {
 		assert.Empty(t, l.value)
 	}
 	assert.Equal(t, "https://luna.example", got["website"][0].value)
+	assert.True(t, got["website"][0].shared)
 	assert.Empty(t, got["website"][1].value)
 	assert.Contains(t, got["website"][1].why, "more than 255")
 	require.Len(t, got["facebook"], 2)
@@ -160,7 +161,9 @@ func TestCheckLink(t *testing.T) {
 }
 
 func TestDecideLink(t *testing.T) {
-	good := func(value string, ended bool) theirLink { return theirLink{raw: value, value: value, ended: ended} }
+	good := func(value string, ended bool) theirLink {
+		return theirLink{raw: value, page: value, value: value, ended: ended}
+	}
 	bad := theirLink{raw: "https://open.spotify.com/album/x", why: notAProfile}
 	for _, tc := range []struct {
 		name  string
@@ -179,6 +182,8 @@ func TestDecideLink(t *testing.T) {
 		{"one that is no profile", []theirLink{bad}, fills.Invalid, "", 1},
 		{"one, and one that may be another profile", []theirLink{bad, good(spotifyA, false)}, fills.Several, "", 2},
 		{"one, and a page below it", []theirLink{{raw: spotifyA + "/discography", why: notAProfile}, good(spotifyA, false)}, fills.Proposed, spotifyA, 1},
+		{"one, and a track of it that ended", []theirLink{{raw: spotifyA + "/discography", ended: true}, good(spotifyA, false)}, fills.Proposed, spotifyA, 1},
+		{"one, and an album on it", []theirLink{{raw: "https://notes.bandcamp.com/album/one", why: notAProfile}, good("https://notes.bandcamp.com", false)}, fills.Proposed, "https://notes.bandcamp.com", 1},
 		{"one that another artist has too", []theirLink{{raw: spotifyA, value: spotifyA, shared: true}}, fills.Shared, "", 1},
 		{"one of another kind", []theirLink{{raw: "x", why: "y", otherKind: true}}, fills.OtherKind, "", 1},
 		{"one, and one of another kind", []theirLink{{raw: "x", why: "y", otherKind: true}, good(spotifyA, false)}, fills.Proposed, spotifyA, 1},
@@ -242,6 +247,7 @@ func TestPlaceOf(t *testing.T) {
 		{"no country", [][]mbdump.Area{{{Name: "Europe"}}}, fills.Invalid, mbtool.Place{}, false},
 		{"a country that is no more", [][]mbdump.Area{{{Name: "Soviet Union", Type: "Country"}}}, fills.Invalid, mbtool.Place{}, false},
 		{"one that our list still has", [][]mbdump.Area{{{Name: "Serbia and Montenegro", Type: "Country"}}}, fills.Invalid, mbtool.Place{}, false},
+		{"another of those", [][]mbdump.Area{{{Name: "Netherlands Antilles", Type: "Country"}}}, fills.Invalid, mbtool.Place{}, false},
 		{"a name too long to store", [][]mbdump.Area{{{Name: strings.Repeat("a", 101), Type: "City"}, germany}}, fills.Invalid, mbtool.Place{}, false},
 	} {
 		got := placeOf(tc.places)
@@ -348,6 +354,21 @@ func TestDecide(t *testing.T) {
 			assert.Empty(t, e.Contradictions, theirs)
 			assert.Equal(t, []string{"facebook"}, e.NotCompared, theirs)
 		}
+		e := decide(artistOf(1, "a", map[string]string{"facebook": "https://facebook.com/Luna-Band-124854007586346"}), &mbdump.Artist{MBID: "a", Name: "Luna",
+			URLs: []mbdump.ArtistURL{{URL: "https://www.facebook.com/lunaband", Relation: "social network"}}})
+		assert.Empty(t, e.Contradictions)
+		assert.Equal(t, []string{"facebook"}, e.NotCompared)
+	})
+	t.Run("a YouTube handle and an id are not compared", func(t *testing.T) {
+		e := decide(artistOf(1, "a", map[string]string{"youtube": "https://www.youtube.com/@luna"}), &mbdump.Artist{MBID: "a", Name: "Luna",
+			URLs: []mbdump.ArtistURL{{URL: "https://www.youtube.com/channel/" + channel, Relation: "youtube"}}})
+		assert.Empty(t, e.Contradictions)
+		assert.Equal(t, []string{"youtube"}, e.NotCompared)
+	})
+	t.Run("a Bandcamp page can have the name of a page of another platform", func(t *testing.T) {
+		e := decide(artistOf(1, "a", map[string]string{"bandcamp": "https://notes.bandcamp.com"}), &mbdump.Artist{MBID: "a", Name: "Luna",
+			URLs: []mbdump.ArtistURL{{URL: "https://notes.bandcamp.com/", Relation: "bandcamp"}}})
+		assert.Equal(t, []string{"bandcamp"}, e.Agrees)
 	})
 	t.Run("a platform without a current link contradicts nothing", func(t *testing.T) {
 		assert.Empty(t, decide(artistOf(1, "a", map[string]string{"instagram": "luna"}), theirs).Contradictions)
@@ -389,6 +410,9 @@ func TestDecide(t *testing.T) {
 			{mbtool.Place{City: "Portland"}, realm, countryFits},
 			{mbtool.Place{Country: "Northern Ireland"}, canada, countryNotRead},
 			{mbtool.Place{Country: "Hong Kong"}, [][]mbdump.Area{{{Name: "Hong Kong", Type: "Subdivision"}, china}}, countryFits},
+			{mbtool.Place{City: "Hong Kong", Country: "China"}, [][]mbdump.Area{{{Name: "Hong Kong", Type: "Subdivision"}, china}}, countryFits},
+			{mbtool.Place{Country: "Hong Kong"}, [][]mbdump.Area{{china}}, countryDiffers},
+			{mbtool.Place{Country: "Serbia and Montenegro"}, [][]mbdump.Area{{{Name: "Serbia", Type: "Country"}}}, countryNotRead},
 			{mbtool.Place{Country: "Serbia"}, [][]mbdump.Area{{{Name: "Serbia and Montenegro", Type: "Country"}}}, countryNotRead},
 			{mbtool.Place{Country: "Turkey"}, [][]mbdump.Area{{{Name: "Türkiye", Type: "Country"}}}, countryFits},
 			{mbtool.Place{Country: "Germany"}, nil, countryFits},
@@ -409,6 +433,46 @@ func TestDecide(t *testing.T) {
 			assert.Equal(t, want, e.Place.Status, home.String())
 			assert.Empty(t, e.Place.City+e.Place.State+e.Place.Country, home.String())
 			assert.Equal(t, spotifyA, linkOf(t, e, "spotify").Value, "the links are still proposed")
+		}
+	})
+	t.Run("a part we lack is not hidden by a place that gives no proposal", func(t *testing.T) {
+		brooklyn := [][]mbdump.Area{{{Name: "Brooklyn", Type: "District"}, us}}
+		began := [][]mbdump.Area{{oregon, us}, seattle}
+		for _, tc := range []struct {
+			home   mbtool.Place
+			places [][]mbdump.Area
+			want   fills.Status
+		}{
+			{mbtool.Place{Country: "United States"}, brooklyn, fills.PartlySet},
+			{mbtool.Place{City: "New York", Country: "United States"}, brooklyn, fills.PartlySet},
+			{mbtool.Place{City: "New York", State: "NY", Country: "United States"}, brooklyn, fills.Set},
+			{mbtool.Place{Country: "United States"}, began, fills.PartlySet},
+			{mbtool.Place{City: "Tokyo", Country: "Japan"}, [][]mbdump.Area{{{Name: "Tokyo", Type: "Subdivision"}, {Name: "Japan", Type: "Country"}}}, fills.Set},
+			{mbtool.Place{Country: "United States"}, nil, fills.Set},
+		} {
+			got := decidePlace(tc.home, placeOf(tc.places))
+			assert.Equal(t, tc.want, got.Status, "%+v", tc)
+			assert.Equal(t, tc.want == fills.PartlySet, got.Why != "", "%+v", tc)
+		}
+	})
+	t.Run("a place that is only a birthplace is marked", func(t *testing.T) {
+		for _, tc := range []struct {
+			kind   string
+			apart  bool
+			places [][]mbdump.Area
+			want   bool
+		}{
+			{"Person", true, [][]mbdump.Area{portlandOR, {us}}, true},
+			{"Person", true, [][]mbdump.Area{portlandOR}, true},
+			{"Person", true, [][]mbdump.Area{portlandOR, seattle}, true},
+			{"Person", true, [][]mbdump.Area{{oregon, us}, portlandOR}, false},
+			{"Person", false, [][]mbdump.Area{portlandOR}, false},
+			{"Group", true, [][]mbdump.Area{portlandOR, {us}}, false},
+			{"", true, [][]mbdump.Area{portlandOR, {us}}, false},
+		} {
+			got := placeOfArtist(&mbdump.Artist{Type: tc.kind, BeganApart: tc.apart, Places: tc.places})
+			assert.Equal(t, fills.Proposed, got.Status, "%+v", tc)
+			assert.Equal(t, tc.want, got.Birthplace, "%+v", tc)
 		}
 	})
 	t.Run("another name is marked", func(t *testing.T) {

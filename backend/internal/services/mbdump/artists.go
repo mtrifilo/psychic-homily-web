@@ -11,15 +11,22 @@ import (
 // Artist is one MusicBrainz artist with its places and web links.
 type Artist struct {
 	MBID, Name, Disambiguation string
+	// Type is "Person", "Group" and so on, or empty when MusicBrainz has none.
+	// Only LoadArtists fills it.
+	Type string
 	// Ended is set for an artist that died or broke up; EndYear may still be 0.
 	Ended   bool
 	EndYear int
 	// Places holds the area the artist began in and then its area, those it has
 	// and each once: as the area itself followed by the areas that contain it.
 	Places [][]Area
-	URLs   []ArtistURL
+	// BeganApart is set when the first of Places is where the artist began, which
+	// for a person is the place of birth, and MusicBrainz has no area or another.
+	BeganApart bool
+	URLs       []ArtistURL
 
 	areas []int32
+	kind  int32
 }
 
 // Area is one place. Type is empty when MusicBrainz has none. Districts names
@@ -91,9 +98,9 @@ func (d *Dump) newArtistLoad(ctx context.Context, rows *[]TableRows) artistLoad 
 // It fails when a table is missing, malformed or ends inside a row, and when a
 // row it uses names a row that its table lacks. A table cut off between two
 // rows can otherwise show only in Rows: an id then looks unknown, or an artist
-// has fewer links.
+// has fewer links, so that one of two links can look like the only one.
 func (d *Dump) LoadArtists(ctx context.Context, mbids []string) (*Artists, error) {
-	if err := d.requireTables(artistTable, artistRedirectTable, linkTypeTable, linkTable, artistURLTable, urlTable,
+	if err := d.requireTables(artistTable, artistTypeTable, artistRedirectTable, linkTypeTable, linkTable, artistURLTable, urlTable,
 		areaTypeTable, areaTable, areaAreaTable); err != nil {
 		return nil, err
 	}
@@ -149,7 +156,7 @@ func (d *Dump) LoadArtists(ctx context.Context, mbids []string) (*Artists, error
 	if id := replacements.firstMissing(l.artists); id != 0 {
 		return nil, fmt.Errorf("table %s: %w", artistRedirectTable.name, missingFrom(artistTable, id))
 	}
-	for _, step := range []func() error{l.readLinks, l.readURLs, l.readAreas} {
+	for _, step := range []func() error{l.readTypes, l.readLinks, l.readURLs, l.readAreas} {
 		if err := step(); err != nil {
 			return nil, err
 		}
@@ -170,6 +177,10 @@ func (l *artistLoad) keep(id int32, artist *Artist, f [][]byte, gid string) erro
 			return fmt.Errorf("%q is not a year", f[artistEndYear])
 		}
 	}
+	if artist.kind, err = parseOptionalID(f[artistType]); err != nil {
+		return err
+	}
+	artist.BeganApart = string(f[artistBeginArea]) != null && string(f[artistBeginArea]) != string(f[artistArea])
 	for _, column := range []int{artistBeginArea, artistArea} {
 		area, err := parseOptionalID(f[column])
 		if err != nil {
@@ -180,6 +191,23 @@ func (l *artistLoad) keep(id int32, artist *Artist, f [][]byte, gid string) erro
 		}
 	}
 	l.kept[id] = artist
+	return nil
+}
+
+func (l *artistLoad) readTypes() error {
+	types, err := readKinds(l.read, artistTypeTable)
+	if err != nil {
+		return err
+	}
+	for _, artist := range l.kept {
+		if artist.kind == 0 {
+			continue
+		}
+		var ok bool
+		if artist.Type, ok = types[artist.kind]; !ok {
+			return fmt.Errorf("table %s: %w", artistTable.name, missingFrom(artistTypeTable, artist.kind))
+		}
+	}
 	return nil
 }
 

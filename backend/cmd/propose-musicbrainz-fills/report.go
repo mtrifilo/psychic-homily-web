@@ -26,9 +26,9 @@ var rules = []string{
 	"other_kind: MusicBrainz has a link to the platform, but its kind does not say that it is the artist's own page, or it is a YouTube Music channel. The artist links job took a Spotify or Bandcamp link of any kind.",
 	"shared: MusicBrainz has the same address at another of its artists as well, so it may be the page of a label, a side project or a namesake. Other spellings of one address are not noticed.",
 	"A website keeps the http or https that MusicBrainz has, and https where it has both. The artist links job stored https for every site.",
-	"The city is where the artist began, or else the city of its area, as in the artist location job. began_elsewhere marks a city where the artist began and that lies apart from its area.",
+	"The city is where the artist began, or else the city of its area, as in the artist location job. began_elsewhere marks a city where the artist began and that lies apart from its area. For a person that is where they were born: birthplace marks a place that MusicBrainz has for no other reason.",
 	"unread_area: the area is no city, US state or country. It is a municipality, a district, a county, an island, a region outside the US (which is how MusicBrainz has Tokyo and Berlin), or Washington, D.C. The location job would store its state or country alone. Here nothing is proposed, since more is known.",
-	"not_compared: we have a link or a country, and MusicBrainz too, but one of the two could not be read, so the id is less certain.",
+	"not_compared: we have a link or a country, and MusicBrainz too, but one of the two could not be read, or their forms do not show whether they are the same, such as a YouTube handle and a channel id. The id is less certain.",
 }
 
 var linkFields = append([]string{website}, platformFields...)
@@ -47,9 +47,12 @@ func count(entries []fills.Entry, leftOut []fills.LeftOut) fills.Counts {
 		}
 		return g
 	}
-	c := fills.Counts{WithUpcomingShow: newGroup(), Others: newGroup(), LeftOut: map[string]int{fills.SharedID: 0, fills.UnknownID: 0, fills.MergedID: 0}}
+	c := fills.Counts{WithUpcomingShow: newGroup(), Others: newGroup(), LeftOut: map[string]int{fills.SharedID: 0, fills.UnknownID: 0, fills.MergedID: 0}, LeftOutUpcoming: map[string]int{}}
 	for _, l := range leftOut {
 		c.LeftOut[l.Reason]++
+		if l.NextShow != nil {
+			c.LeftOutUpcoming[l.Reason]++
+		}
 	}
 	for _, e := range entries {
 		g := &c.Others
@@ -93,6 +96,9 @@ func count(entries []fills.Entry, leftOut []fills.LeftOut) fills.Counts {
 		if e.Place.BeganElsewhere {
 			g.PlaceBeganElsewhere++
 		}
+		if e.Place.Birthplace {
+			g.PlaceBirthplaces++
+		}
 	}
 	return c
 }
@@ -117,7 +123,7 @@ func printReport(w io.Writer, r fills.Report) {
 	printGroup(w, "Artists without an upcoming show", r.Counts.Others)
 	mbtool.Say(w, "Artists with an id that were left out:\n")
 	for _, reason := range mbtool.SortedKeys(r.Counts.LeftOut) {
-		mbtool.Say(w, "  %-24s %6d\n", reason, r.Counts.LeftOut[reason])
+		mbtool.Say(w, "  %-24s %6d, with an upcoming show %d\n", reason, r.Counts.LeftOut[reason], r.Counts.LeftOutUpcoming[reason])
 	}
 	mbtool.Say(w, "\nUpcoming: %s\n", r.Upcoming)
 
@@ -143,13 +149,22 @@ func printReport(w io.Writer, r fills.Report) {
 			}
 		}
 		if e.Place.Status == fills.Proposed {
-			mbtool.Say(w, "      %-10s %s\n", "place", mbtool.Clean(mbtool.Place{City: e.Place.City, State: e.Place.State, Country: e.Place.Country}.String()))
+			place := mbtool.Clean(mbtool.Place{City: e.Place.City, State: e.Place.State, Country: e.Place.Country}.String())
+			if e.Place.Birthplace {
+				place += " (birthplace)"
+			}
+			mbtool.Say(w, "      %-10s %s\n", "place", place)
 		}
 	}
 	mbtool.Say(w, "\n")
 	for _, rule := range r.Rules {
 		mbtool.Say(w, "Note: %s\n", rule)
 	}
+	mbtool.Say(w, "Note: a copy of the download that lacks rows can make one of two links look like the only one. Rows read:")
+	for _, t := range r.Download.Rows {
+		mbtool.Say(w, " %s %d", t.Table, t.Rows)
+	}
+	mbtool.Say(w, "\n")
 	mbtool.Say(w, "\nSample for a check by hand: %d artists with a proposal, seed %d\n", len(r.Sample.Entries), r.Sample.Seed)
 }
 
@@ -183,6 +198,6 @@ func printGroup(w io.Writer, title string, g fills.Group) {
 	for _, status := range placeStatuses {
 		mbtool.Say(w, "  %s %d", status, g.Places[status])
 	}
-	mbtool.Say(w, "\n  proposed places: %d with a city (%d began apart from their area), %d with a state only, %d with a country only\n\n",
-		g.PlaceCities, g.PlaceBeganElsewhere, g.PlaceStateOnly, g.PlaceCountryOnly)
+	mbtool.Say(w, "\n  proposed places: %d with a city (%d began apart from their area), %d with a state only, %d with a country only; %d are only the birthplace of a person\n\n",
+		g.PlaceCities, g.PlaceBeganElsewhere, g.PlaceStateOnly, g.PlaceCountryOnly, g.PlaceBirthplaces)
 }

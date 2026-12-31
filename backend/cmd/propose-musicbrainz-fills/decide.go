@@ -37,7 +37,7 @@ func decideAll(ours []*ourArtist, theirs *mbdump.Artists) ([]fills.Entry, []fill
 		if a.MBID == "" {
 			continue
 		}
-		out := fills.LeftOut{ArtistID: a.ID, Name: a.Name, ID: a.MBID}
+		out := fills.LeftOut{ArtistID: a.ID, Name: a.Name, ID: a.MBID, NextShow: a.NextShow}
 		now := current(a.MBID)
 		their := theirs.ByID[a.MBID]
 		switch {
@@ -92,7 +92,7 @@ func decide(a *ourArtist, their *mbdump.Artist) fills.Entry {
 		}
 		e.Links = append(e.Links, decideLink(column.Field, byField[column.Field]))
 	}
-	e.Place = decidePlace(a.Home, placeOf(their.Places))
+	e.Place = decidePlace(a.Home, placeOfArtist(their))
 	if len(e.Contradictions) > 0 && a.Home == (mbtool.Place{}) {
 		e.Place = fills.Place{Status: fills.Contradicted}
 	}
@@ -124,8 +124,16 @@ func pageAccount(link string) (a mbtool.Account, ok bool) {
 	if a, ok = mbtool.AccountOf(link); !ok || a.Platform == "" {
 		return a, ok
 	}
-	onProfileHost := slices.ContainsFunc(platformFields, func(field string) bool { return profileHosts[field].MatchString(host) })
-	return a, onProfileHost && !platformPages[a.ID]
+	if !slices.ContainsFunc(platformFields, func(field string) bool { return profileHosts[field].MatchString(host) }) {
+		return a, false
+	}
+	switch a.Platform {
+	case "Bandcamp":
+		return a, !bandcampOwn[a.ID]
+	case "Instagram", "Facebook", "Twitter", "SoundCloud":
+		return a, !platformPages[a.ID]
+	}
+	return a, true
 }
 
 // facebookPageID matches the Facebook names that hold the number of a page. The
@@ -178,7 +186,10 @@ func compareLinks(e *fills.Entry, ours []mbtool.LinkColumn, theirs []mbdump.Arti
 			}
 			e.Contradictions = append(e.Contradictions, fills.Contradiction{Kind: column.Field,
 				Text: fmt.Sprintf("we have %s, MusicBrainz has %s", column.URL, strings.Join(current[account.Platform], " and "))})
-		case slices.ContainsFunc(byField[column.Field], func(l theirLink) bool { return !l.ended && !l.otherKind && (!ok || l.value == "") }):
+		case slices.ContainsFunc(byField[column.Field], func(l theirLink) bool {
+			// A YouTube handle, id and name of one channel do not show that they are one.
+			return !l.ended && !l.otherKind && (!ok || l.value == "" || column.Field == "youtube")
+		}):
 			e.NotCompared = append(e.NotCompared, column.Field)
 		}
 	}
@@ -191,7 +202,7 @@ func compareLinks(e *fills.Entry, ours []mbtool.LinkColumn, theirs []mbdump.Arti
 func decideLink(field string, theirs []theirLink) fills.Link {
 	endedAccounts := map[mbtool.Account]bool{}
 	for _, l := range theirs {
-		if account, ok := mbtool.AccountOf(l.raw); ok && l.ended {
+		if account, ok := mbtool.AccountOf(l.page); ok && l.ended {
 			endedAccounts[account] = true
 		}
 	}

@@ -26,7 +26,8 @@
 // in the US. A US state or a country alone is proposed where MusicBrainz has no
 // more. That is the order of the artist location job, read more strictly: where
 // the area is a district or a region, that job would store the country alone, and
-// this lists the artist without a proposal.
+// this lists the artist without a proposal. For a person, where the artist began
+// is the place of birth, and a place that rests on nothing else is marked.
 //
 // Nothing is proposed for an artist whose stored links or country contradict the
 // MusicBrainz artist, since the stored id may be wrong.

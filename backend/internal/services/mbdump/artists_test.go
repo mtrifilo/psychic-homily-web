@@ -20,8 +20,17 @@ func loadArtists(t *testing.T, dir string, ids ...string) (*Artists, error) {
 	return dump.LoadArtists(context.Background(), ids)
 }
 
-func TestLoadArtists(t *testing.T) {
+// artistsDump is namesakeDump with Luna as a person.
+func artistsDump() mbdumptest.Dump {
 	d := namesakeDump()
+	luna := d.Details[1]
+	luna.Type = mbdumptest.Person
+	d.Details[1] = luna
+	return d
+}
+
+func TestLoadArtists(t *testing.T) {
+	d := artistsDump()
 	d.URLs = append(d.URLs, mbdumptest.URL{Artist: 1, URL: "https://www.instagram.com/luna/", Relation: "social network"},
 		mbdumptest.URL{Artist: 1, URL: "https://alabel.example/", Relation: "social network"},
 		mbdumptest.URL{Artist: 1, URL: "https://alabel.example/", Relation: "official homepage"},
@@ -46,6 +55,8 @@ func TestLoadArtists(t *testing.T) {
 		{URL: "https://alabel.example/", Relation: "official homepage", Shared: true},
 		{URL: "https://was.example/", Relation: "social network"},
 	}, luna.URLs, "shared only with an artist that has the link now, asked for or not")
+	assert.Equal(t, "Person", luna.Type)
+	assert.True(t, luna.BeganApart)
 	require.Len(t, luna.Places, 2)
 	assert.Equal(t, "Brooklyn", luna.Places[0][0].Name, "where it began comes first")
 	assert.Equal(t, "New York", luna.Places[1][0].Name)
@@ -55,18 +66,21 @@ func TestLoadArtists(t *testing.T) {
 	require.NotNil(t, moon)
 	assert.Empty(t, moon.URLs)
 	assert.Empty(t, moon.Places)
+	assert.Empty(t, moon.Type)
+	assert.False(t, moon.BeganApart)
 	assert.NotEmpty(t, found.Rows)
 }
 
 func TestLoadArtists_RefusesBrokenTables(t *testing.T) {
 	for _, tc := range []struct{ table, prefix, wantErr string }{
+		{"artist_type", "1\t", "names row 1 of table artist_type"},
 		{"artist", "5\t", "table artist_gid_redirect: it names row 5 of table artist"},
 		{"link", "800002\t", "names row 800002 of table link"},
 		{"url", "2\t", "table l_artist_url: it names row 2 of table url"},
 		{"area", "14\t", "names row 14 of table area"},
 	} {
 		t.Run(tc.table, func(t *testing.T) {
-			dir := mbdumptest.Write(t, namesakeDump())
+			dir := mbdumptest.Write(t, artistsDump())
 			kept := ""
 			for _, r := range strings.SplitAfter(mbdumptest.ReadTable(t, dir, tc.table), "\n") {
 				if !strings.HasPrefix(r, tc.prefix) {

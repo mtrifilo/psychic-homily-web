@@ -9,6 +9,7 @@ const stampLayout = "2006-01-02 15:04:05.999999999-07"
 
 var (
 	artistTable         = table{name: "artist", columns: 19}
+	artistTypeTable     = table{name: "artist_type", columns: 6}
 	artistRedirectTable = table{name: "artist_gid_redirect", columns: 3}
 	artistArtistTable   = table{name: "l_artist_artist", columns: 9}
 	linkTable           = table{name: "link", columns: 11}
@@ -37,6 +38,7 @@ const (
 	artistGID       = 1
 	artistName      = 2
 	artistEndYear   = 7
+	artistType      = 10
 	artistArea      = 11
 	artistComment   = 13
 	artistEnded     = 16

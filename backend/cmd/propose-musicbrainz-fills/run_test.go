@@ -84,7 +84,7 @@ func (s *RunSuite) TestRun() {
 	dump := mbdumptest.Write(s.T(), mbdumptest.Dump{
 		Artists: map[int]string{1: sunID, 2: moonID, 3: starID, 4: cometID, 5: twinID, 6: fullID},
 		Names:   map[int]string{1: "Sun", 2: "Moon", 3: "Star", 4: "Comet", 5: "Twin", 6: "Full"},
-		Details: map[int]mbdumptest.Detail{1: {Area: 13, Comment: "the Oregon one"}, 2: {Area: 13}, 4: {Area: 11}},
+		Details: map[int]mbdumptest.Detail{1: {Area: 13, Comment: "the Oregon one"}, 2: {Area: 13}, 4: {BeginArea: 11, Type: mbdumptest.Person}},
 		Areas: []mbdumptest.Area{
 			{ID: 11, Name: "United States", Type: mbdumptest.Country},
 			{ID: 12, Name: "Oregon", Type: mbdumptest.Subdivision, Within: 11},
@@ -118,6 +118,7 @@ func (s *RunSuite) TestRun() {
 	s.show(20, approved, false, sun)
 	s.show(3, approved, false, moon)
 	s.show(1, approved, false, noID)
+	s.show(2, approved, false, twin)
 	s.show(-1, approved, false, star)
 	s.show(1, approved, true, star)
 	s.show(1, catalogm.ShowStatusPending, false, comet)
@@ -170,7 +171,8 @@ func (s *RunSuite) TestRun() {
 
 	s.Len(byID[moon].Contradictions, 1)
 	s.False(byID[moon].HasProposal())
-	s.Equal(fills.Place{Status: fills.Proposed, Country: "United States"}, byID[comet].Place)
+	s.Equal(fills.Place{Status: fills.Proposed, Country: "United States", Birthplace: true}, byID[comet].Place)
+	s.Equal(1, r.Counts.Others.PlaceBirthplaces)
 	s.Equal(fills.Set, byID[star].Place.Status)
 
 	reasons := map[uint]string{}
@@ -179,6 +181,7 @@ func (s *RunSuite) TestRun() {
 	}
 	s.Equal(map[uint]string{twin: fills.SharedID, other: fills.SharedID, gone: fills.UnknownID}, reasons)
 	s.Equal(map[string]int{fills.SharedID: 2, fills.UnknownID: 1, fills.MergedID: 0}, r.Counts.LeftOut)
+	s.Equal(map[string]int{fills.SharedID: 1}, r.Counts.LeftOutUpcoming)
 
 	upcoming, others := r.Counts.WithUpcomingShow, r.Counts.Others
 	s.Equal([]int{2, 1, 1}, []int{upcoming.Artists, upcoming.WithProposal, upcoming.Contradicted})

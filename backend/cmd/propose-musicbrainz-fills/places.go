@@ -19,6 +19,9 @@ const (
 	countryArea     = "Country"
 )
 
+// personType is the type of artist whose beginning is a birth.
+const personType = "Person"
+
 // countryCodes has the names of today's countries that MusicBrainz writes
 // otherwise than our list. The artist location job got a code and no name.
 var countryCodes = map[string]string{
@@ -144,6 +147,17 @@ func placeOf(places [][]mbdump.Area) fills.Place {
 	return out
 }
 
+// placeOfArtist marks a place that MusicBrainz has only as the birthplace of a
+// person, who may never have played there.
+func placeOfArtist(their *mbdump.Artist) fills.Place {
+	out := placeOf(their.Places)
+	if out.Status == fills.Proposed && their.BeganApart && their.Type == personType {
+		area := placeOf(their.Places[1:])
+		out.Birthplace = area.City != out.City || area.State != out.State || area.Country != out.Country
+	}
+	return out
+}
+
 // liesIn reports whether a place is area or lies in it.
 func liesIn(place []mbdump.Area, area mbdump.Area) bool {
 	return slices.ContainsFunc(place, func(a mbdump.Area) bool { return a.Type == area.Type && a.Name == area.Name })
@@ -174,6 +188,13 @@ func decidePlace(home mbtool.Place, theirs fills.Place) fills.Place {
 	if home == (mbtool.Place{}) {
 		return theirs
 	}
+	switch theirs.Status {
+	case fills.UnreadArea, fills.Several, fills.Invalid:
+		// Only a place in the US has a state with us.
+		if home.City == "" || home.Country == "" || home.State == "" && mbtool.CountryOf(home) == mbtool.UnitedStates {
+			return fills.Place{Status: fills.PartlySet, Why: fmt.Sprintf("we have %s; of MusicBrainz's place %s", home, theirs.Why)}
+		}
+	}
 	adds := theirs.Status == fills.Proposed &&
 		(home.City == "" && theirs.City != "" || home.State == "" && theirs.State != "" || home.Country == "" && theirs.Country != "")
 	if !adds {
@@ -200,8 +221,16 @@ var provinceOrCountry = map[string]bool{"NL": true, "PE": true, "SK": true, "YT"
 // one of theirs does.
 func compareCountry(home mbtool.Place, places [][]mbdump.Area) countryVerdict {
 	ours := mbtool.CountryOf(home)
+	if pastCountries[ours] {
+		ours = ""
+	}
 	verdict := countryFits
 	for _, area := range places {
+		// Hong Kong is in China too.
+		around := mbtool.ToNearestCountry(area)
+		if iso, ok := countryCode(around[len(around)-1].Name); ok && ours == iso {
+			return countryFits
+		}
 		area = toOwnCountry(area)
 		country := area[len(area)-1]
 		if ours == "" && home.Country == "" || country.Type != countryArea {

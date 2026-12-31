@@ -51,8 +51,15 @@ const (
 	District    = 5
 )
 
+// Types of artist a fixture can hold, by row.
+const (
+	Person = 1
+	Group  = 2
+)
+
 // Detail is what else an artist's row holds; 0 is none.
 type Detail struct {
+	Type                     int
 	Comment                  string
 	Area, BeginArea, EndYear int
 	Ended                    bool
@@ -147,8 +154,11 @@ func Write(t testing.TB, d Dump) string {
 			name = n
 		}
 		detail := d.Details[id]
-		row("artist", 19, map[int]string{0: strconv.Itoa(id), 1: gid, 2: name, 7: optional(detail.EndYear), 11: optional(detail.Area),
+		row("artist", 19, map[int]string{0: strconv.Itoa(id), 1: gid, 2: name, 7: optional(detail.EndYear), 10: optional(detail.Type), 11: optional(detail.Area),
 			13: detail.Comment, 16: flag(detail.Ended), 17: optional(detail.BeginArea)})
+	}
+	for id, name := range map[int]string{Person: "Person", Group: "Group"} {
+		row("artist_type", 6, map[int]string{0: strconv.Itoa(id), 1: name})
 	}
 	// A merge into an artist no fixture asks for, so the table is never empty.
 	row("artist", 19, map[int]string{0: "900001", 1: "99999999-0000-4000-8000-000000000001", 16: "f"})

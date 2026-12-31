@@ -33,7 +33,8 @@ const (
 	InUse Status = "in_use"
 	// Contradicted: nothing is proposed for the artist, see Entry.Contradictions.
 	Contradicted Status = "contradicted"
-	// PartlySet is a place of which we have a part and MusicBrainz another.
+	// PartlySet is a place of which we lack a part, and MusicBrainz has that part
+	// or an area that gives no proposal.
 	PartlySet Status = "partly_set"
 	// Set is a place to which MusicBrainz adds nothing.
 	Set Status = "set"
@@ -84,7 +85,7 @@ type Entry struct {
 	// Agrees names the link fields where MusicBrainz has our stored link.
 	Agrees []string `json:"agrees"`
 	// NotCompared names the fields, or CountryContradiction, where both sides have
-	// something and one of the two could not be read. The id is less certain.
+	// something that could not be read or compared. The id is less certain.
 	NotCompared []string `json:"not_compared"`
 	// Links has one entry for each link field of ours that is empty.
 	Links []Link `json:"empty_links"`
@@ -136,16 +137,20 @@ type Place struct {
 	Country string `json:"country,omitempty"`
 	// BeganElsewhere is set when City is where the artist began and MusicBrainz
 	// has an area for it that neither holds that city nor lies in it.
-	BeganElsewhere bool   `json:"began_elsewhere,omitempty"`
-	Why            string `json:"why,omitempty"`
+	BeganElsewhere bool `json:"began_elsewhere,omitempty"`
+	// Birthplace is set when MusicBrainz has the place only as where a person was
+	// born.
+	Birthplace bool   `json:"birthplace,omitempty"`
+	Why        string `json:"why,omitempty"`
 }
 
 // LeftOut is an artist with an id that says nothing certain.
 type LeftOut struct {
-	ArtistID uint   `json:"artist_id"`
-	Name     string `json:"name"`
-	ID       string `json:"musicbrainz_id"`
-	Reason   string `json:"reason"`
+	ArtistID uint       `json:"artist_id"`
+	Name     string     `json:"name"`
+	ID       string     `json:"musicbrainz_id"`
+	NextShow *time.Time `json:"next_show"`
+	Reason   string     `json:"reason"`
 	// Also names the other artists of ours with a shared id, or the current id
 	// of a merged one.
 	Also string `json:"also,omitempty"`
@@ -156,6 +161,8 @@ type Counts struct {
 	Others           Group `json:"others"`
 	// LeftOut counts artists by reason.
 	LeftOut map[string]int `json:"left_out"`
+	// LeftOutUpcoming counts those of them with an upcoming show.
+	LeftOutUpcoming map[string]int `json:"left_out_with_upcoming_show"`
 }
 
 // Group counts the artists considered of one kind.
@@ -178,6 +185,7 @@ type Group struct {
 	PlaceStateOnly      int `json:"places_state_only"`
 	PlaceCountryOnly    int `json:"places_country_only"`
 	PlaceBeganElsewhere int `json:"places_began_elsewhere"`
+	PlaceBirthplaces    int `json:"places_birthplace_only"`
 }
 
 // Sample is for a check by hand, which fills in each verdict in a copy.
