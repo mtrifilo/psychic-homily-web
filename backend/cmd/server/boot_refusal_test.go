@@ -98,13 +98,14 @@ func TestBootRefusal(t *testing.T) {
 		}
 	})
 
-	// A DATABASE_URL the driver cannot parse comes back in its error with the
-	// password in it, in shapes the Sentry scrub does not match. The database
-	// connect stage captures only its stage, so neither shape reaches Sentry;
-	// the refusal is still one ERROR line.
+	// The driver masks the password in most connect errors, but not in these
+	// shapes, and the Sentry scrub does not match them either. The database
+	// connect stage captures only its stage, so neither reaches Sentry;
+	// the refusal is still one ERROR line. A shape the driver starts to mask
+	// fails here: replace it with one that still carries the password.
 	for _, tc := range []struct{ name, dsn, password string }{
-		{name: "space in the password", dsn: "postgres://app:pa ss-probe-secret@db.internal:5432/ph", password: "ss-probe-secret"},
-		{name: "hash in the password", dsn: "postgres://app:probesecret#tail@db.internal:5432/ph", password: "probesecret"},
+		{name: "at sign in the password", dsn: "postgres://app:pa@probesecret@db.internal:5432/ph", password: "probesecret"},
+		{name: "space in a keyword password", dsn: "host=db.internal user=app password=pa probesecret dbname=ph", password: "probesecret"},
 	} {
 		t.Run("database connect captures only the stage: "+tc.name, func(t *testing.T) {
 			connectErr := db.Connect(&config.Config{Database: config.DatabaseConfig{URL: tc.dsn}})

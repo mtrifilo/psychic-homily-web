@@ -357,7 +357,7 @@ interface Venue {
 
 - Node.js 20+ or Bun
 - Docker & Docker Compose
-- Go 1.24+ (for backend development)
+- Go 1.27.5+ (for backend development)
 
 ### Starting Development
 
