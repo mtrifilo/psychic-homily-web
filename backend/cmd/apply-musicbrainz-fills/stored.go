@@ -62,14 +62,15 @@ func (s stored) holdingLink(c change) []*storedArtist {
 	return s.holdingPage[page]
 }
 
-// otherHolding gives an artist besides this one with a link to the page, or nil.
-func (s stored) otherHolding(page mbtool.Account, artistID uint) *storedArtist {
+// othersHolding lists the artists besides this one with a link to the page.
+func (s stored) othersHolding(page mbtool.Account, artistID uint) []*storedArtist {
+	var others []*storedArtist
 	for _, other := range s.holdingPage[page] {
 		if other.ID != artistID {
-			return other
+			others = append(others, other)
 		}
 	}
-	return nil
+	return others
 }
 
 // holdingReplaced lists the other artists that have the link that a change
@@ -80,14 +81,8 @@ func (s stored) holdingReplaced(c change) []*storedArtist {
 	}
 	var others []*storedArtist
 	for _, column := range mbtool.LinkColumns(socialOf(c.Before)) {
-		page, ok := fills.PageAccount(column.URL)
-		if !ok {
-			continue
-		}
-		for _, a := range s.holdingPage[page] {
-			if a.ID != c.ArtistID {
-				others = append(others, a)
-			}
+		if page, ok := fills.PageAccount(column.URL); ok {
+			others = append(others, s.othersHolding(page, c.ArtistID)...)
 		}
 	}
 	return others

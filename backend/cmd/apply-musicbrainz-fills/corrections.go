@@ -156,8 +156,8 @@ func planCorrections(replacements []replacement, now stored) plan {
 		case r.leavesState(before):
 			s.Reason, s.Detail = skipOldState, before.String()
 		default:
-			if other := now.otherHolding(r.account, r.artistID); other != nil && r.field != placeField {
-				s.Reason, s.Detail = skipInUse, fmt.Sprintf("%s: %s", after, other.describe())
+			if others := now.othersHolding(r.account, r.artistID); len(others) > 0 && r.field != placeField {
+				s.Reason, s.Detail = skipInUse, fmt.Sprintf("%s: %s", after, others[0].describe())
 			}
 		}
 		if s.Reason != "" {
@@ -179,7 +179,7 @@ func planCorrections(replacements []replacement, now stored) plan {
 func (r replacement) leavesState(stored values) bool {
 	_, country := r.after["country"]
 	_, state := r.after["state"]
-	return country && !state && strings.TrimSpace(shared.DerefOrEmpty(stored["state"])) != ""
+	return country && !state && trimmed(stored["state"]) != ""
 }
 
 // on gives the field's columns with the new values among the stored ones, and
@@ -204,7 +204,7 @@ func (r replacement) stillStored(stored values) bool {
 	for column, judged := range r.before {
 		value := stored[column]
 		if judged == nil {
-			if strings.TrimSpace(shared.DerefOrEmpty(value)) != "" {
+			if trimmed(value) != "" {
 				return false
 			}
 		} else if value == nil || *value != *judged {

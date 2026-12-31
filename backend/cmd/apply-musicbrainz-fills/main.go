@@ -45,8 +45,9 @@
 // artists has is refused. No report and no download is read. An album player and a
 // photo that came from the old link stay; the dry run names those artists.
 //
-// The undo puts back what was there, only where the value is still the one saved. It leaves what
-// a job made from that value, such as a photo or a city.
+// The undo puts back what was there, only where the value is still the one saved,
+// and not a link that another of our artists has got since. It leaves what a job
+// made from that value, such as a photo or a city.
 //
 // --confirm plans again with the artists table closed to other writers, and
 // writes only when the digest equals --expect-plan, in one transaction. Reads go

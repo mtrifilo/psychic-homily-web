@@ -309,8 +309,8 @@ func whyNotTheValue(a fillsOf, f fill, before values, now stored) (reason, detai
 	case f.field == placeField:
 		return "", ""
 	}
-	if other := now.otherHolding(f.account, a.artistID); other != nil {
-		return skipInUse, fmt.Sprintf("%s: %s", f.after, other.describe())
+	if others := now.othersHolding(f.account, a.artistID); len(others) > 0 {
+		return skipInUse, fmt.Sprintf("%s: %s", f.after, others[0].describe())
 	}
 	return "", ""
 }
