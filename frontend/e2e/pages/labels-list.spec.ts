@@ -13,7 +13,7 @@ test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 }
 
 test('labels list: near counts fill in without moving a row, and the whole row opens the label', async ({ page }) => {
   await page.route('**/api/geo', route =>
-    route.fulfill({ json: { geo: { city: 'Phoenix', region: 'AZ', country: 'US' } } })
+    route.fulfill({ json: { geo: { city: 'Phoenix', state: 'AZ' } } })
   )
   let release = () => {}
   const held = new Promise<void>(resolve => (release = resolve))

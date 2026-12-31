@@ -24,7 +24,7 @@ interface LabelListTableProps {
   nearCities: CityState[]
 }
 
-/** The labels as a table, each row three stacked lines below `sm`. */
+/** The labels as a table, each row up to three stacked lines below `sm`. */
 export function LabelListTable({ labels, nearCounts, nearCities }: LabelListTableProps) {
   return (
     <DenseTable
@@ -100,7 +100,11 @@ function LabelRow({ label, near }: { label: LabelListItem; near: string | null }
       <td
         {...LAYOUT.cell}
         className={cn(
-          'wrap-anywhere max-sm:col-span-2 max-sm:row-start-3 max-sm:text-[13px] max-sm:leading-[18px]',
+          'wrap-anywhere max-sm:text-[13px] max-sm:leading-[18px]',
+          // Without a place the artists take its line, beside the near text.
+          place
+            ? 'max-sm:col-span-2 max-sm:row-start-3'
+            : 'max-sm:col-start-1 max-sm:row-start-2',
           artists.length === 0 && STACKED_OFF_LINE
         )}
       >
