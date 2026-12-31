@@ -43,9 +43,10 @@ const ALERTS_SCROLL_MT = SETTINGS_ANCHOR_SCROLL_MT
 /**
  * Width of one channel column. On a phone it is 56px at the default text size.
  * With larger text it grows to fit the widest word a cell shows, "Unknown"
- * (`em`), but never past 22% of the screen, which leaves the titles beside it
- * most of the row. The `em` resolves where the variable is used, so the column
- * heads and the descriptions have to keep the same font size.
+ * (`em`), but never past 22% of the screen, to limit what it takes from the
+ * titles, whose long words can still break. The `em` resolves where the
+ * variable is used, so the column heads and the descriptions have to keep the
+ * same font size.
  */
 const CHANNEL_WIDTH =
   '[--channel-width:min(max(56px,4.6em),22vw)] sm:[--channel-width:90px]'
@@ -68,10 +69,11 @@ const DESCRIPTION_SPAN =
  * equal, or the description, which starts below the title, runs into the boxes
  * and their tap areas when a title fits on one line.
  *
- * The tap area is centred on the box and paints nothing.
+ * The tap area is centred on the box and paints nothing. Its largest width is
+ * the column's, so two neighbours never overlap with larger text.
  */
 const BOX_TAP_AREA =
-  'max-sm:relative max-sm:after:absolute max-sm:after:top-1/2 max-sm:after:left-1/2 max-sm:after:size-10 max-sm:after:-translate-1/2'
+  'max-sm:relative max-sm:after:absolute max-sm:after:top-1/2 max-sm:after:left-1/2 max-sm:after:size-10 max-sm:after:max-w-[22vw] max-sm:after:-translate-1/2'
 const CHANNEL_BAND =
   'max-sm:flex max-sm:h-10 max-sm:items-center max-sm:justify-center'
 const TITLE_BAND = 'max-sm:min-h-10 max-sm:pt-2.5 max-sm:pr-[12px] max-sm:break-words'
