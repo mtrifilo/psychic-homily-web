@@ -43,7 +43,10 @@
 // updates, nothing is applied and the run can be repeated. When a live run
 // fails before COMMIT, --out is renamed <out>.NOT-APPLIED; when COMMIT itself
 // fails, the outcome is unknown, --out keeps its name, and a dry run shows
-// what is now on the rows.
+// what is now on the rows. The changes go to the server in two UPDATE
+// statements whatever their number, so the changed rows stay locked for a few
+// round trips; meanwhile a radio job can add new plays, and waits only if it
+// writes a play the run changes, also when it imports that play again.
 //
 // --undo takes the --out file of a live run and gives each listed play its
 // from_release_id and from_source back, but only while the play still has
