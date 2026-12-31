@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"psychic-homily-backend/internal/services/mbdump"
+	"psychic-homily-backend/internal/services/mbtool"
 )
 
 // Reason says why a missing credit is held back and not proposed.
@@ -14,13 +15,13 @@ type Reason string
 const (
 	// NoID: an artist of ours has the name, and no MusicBrainz id to show that it
 	// is the same act.
-	NoID Reason = "our_artist_has_no_id"
+	NoID = Reason(mbtool.NoID)
 	// SharedID: several of our artists have the id.
-	SharedID Reason = "id_on_several_artists"
+	SharedID = Reason(mbtool.SharedID)
 	// UnknownID: the download lacks the id that our artist with the name has.
-	UnknownID Reason = "artist_id_not_in_download"
+	UnknownID = Reason(mbtool.UnknownID)
 	// Excluded: an exclusion file names the artist.
-	Excluded Reason = "artist_excluded"
+	Excluded = Reason(mbtool.Excluded)
 	// SameName: the album already credits another entry of ours with that name, or
 	// with one that differs only in accents, spaces or punctuation.
 	SameName Reason = "credited_under_the_same_name"
@@ -29,8 +30,8 @@ const (
 	// AlbumUnsafe: an artist credited on the album now is SharedID, Excluded or
 	// OtherHasName, so the album itself may be the wrong act's.
 	AlbumUnsafe Reason = "album_credits_an_unsafe_artist"
-	// OtherHasName: another artist of ours, with no id to trust, has the credited
-	// name, and the one with the id does not, so the id may be on the wrong one.
+	// OtherHasName: another artist of ours has the credited name, and the one with
+	// the id does not, so the id may be on the wrong one.
 	OtherHasName Reason = "another_artist_has_the_name"
 	// AlbumUnconfirmed: the album has no artist, or one that MusicBrainz credits
 	// neither by id nor as a part of a joint entry. The album may be the wrong
@@ -65,15 +66,15 @@ type Report struct {
 	// FieldExclusions counts the entries on one field, which hold back nothing here.
 	FieldExclusions int `json:"exclusions_on_one_field"`
 	// ExcludedGone are the excluded artists that this database does not have, such
-	// as one joined into its duplicate: they hold back nothing, and the entry may
-	// belong on another. ExcludedReleasesUnread are the excluded releases that
-	// were not looked at: gone, or without a release group id.
-	ExcludedGone           []uint   `json:"excluded_artists_not_in_database"`
-	ExcludedReleasesUnread []uint   `json:"excluded_releases_not_looked_at"`
-	Upcoming               string   `json:"upcoming_rule"`
-	Rules                  []string `json:"rules"`
-	Counts                 Counts   `json:"counts"`
-	Sample                 Sample   `json:"sample"`
+	// as one joined into its duplicate, and whom of ours the exclusion counts for
+	// instead. ExcludedReleasesUnread are the excluded releases that were not looked
+	// at: gone, or without a release group id.
+	ExcludedGone           []mbtool.GoneArtist `json:"excluded_artists_not_in_database"`
+	ExcludedReleasesUnread []uint              `json:"excluded_releases_not_looked_at"`
+	Upcoming               string              `json:"upcoming_rule"`
+	Rules                  []string            `json:"rules"`
+	Counts                 Counts              `json:"counts"`
+	Sample                 Sample              `json:"sample"`
 	// Proposed and Held are in one order: the artists with an upcoming show, the
 	// soonest first, then the others by id; the albums of one artist by id.
 	Proposed []Credit `json:"proposed"`
@@ -94,15 +95,7 @@ type Album struct {
 	ReleaseGroupID string `json:"release_group_id"`
 }
 
-type Artist struct {
-	ArtistID uint       `json:"artist_id"`
-	Name     string     `json:"name"`
-	Slug     string     `json:"slug"`
-	NextShow *time.Time `json:"next_show"`
-	// MBID is the stored MusicBrainz id in lower case, which can be an old one, and
-	// is empty without one. A proposal holds only as long as the artist has it.
-	MBID string `json:"musicbrainz_id"`
-}
+type Artist = mbtool.OurArtist
 
 // Credit is one artist of ours that an album of ours lacks.
 type Credit struct {
@@ -139,11 +132,13 @@ type MusicBrainz struct {
 	Credit string `json:"credit"`
 	// Position is the artist's place in Credit, from 0. It is no place among the
 	// artists that our album has.
-	Position    int    `json:"position_in_credit"`
-	ArtistID    string `json:"artist_id"`
-	Name        string `json:"name"`
-	CreditedAs  string `json:"credited_as"`
-	NameDiffers bool   `json:"name_differs"`
+	Position   int    `json:"position_in_credit"`
+	ArtistID   string `json:"artist_id"`
+	Name       string `json:"name"`
+	CreditedAs string `json:"credited_as"`
+	// NameDiffers is set when our artist has neither Name nor CreditedAs. In the
+	// report of propose-musicbrainz-albums, Name alone counts.
+	NameDiffers bool `json:"name_differs"`
 	// ByNameOnly is set when our artist does not have ArtistID, only the name.
 	ByNameOnly     bool   `json:"matched_by_name_only"`
 	Disambiguation string `json:"disambiguation"`

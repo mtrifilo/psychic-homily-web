@@ -1,6 +1,7 @@
 package mbtool
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -82,4 +83,32 @@ func Clean(s string) string {
 // stopping for: the file holds everything.
 func Say(w io.Writer, format string, args ...any) {
 	_, _ = fmt.Fprintf(w, format, args...)
+}
+
+// SayCounts writes counts on the rest of a line, the most frequent first.
+func SayCounts[K ~string](w io.Writer, counts map[K]int) {
+	keys := slices.SortedFunc(maps.Keys(counts), func(a, b K) int { return cmp.Or(counts[b]-counts[a], cmp.Compare(a, b)) })
+	for _, key := range keys {
+		Say(w, "  %q %d", Clean(string(key)), counts[key])
+	}
+	if len(keys) == 0 {
+		Say(w, "  none")
+	}
+	Say(w, "\n")
+}
+
+// SayGone prints the excluded artists that this database does not have, and what
+// became of the exclusion of each.
+func SayGone(w io.Writer, who string, gone []GoneArtist) {
+	Say(w, "%s that this database does not have: %d\n", who, len(gone))
+	for _, g := range gone {
+		switch name := Clean(strings.Join(g.Names, " or ")); {
+		case len(g.Names) == 0:
+			Say(w, "  artist %d: THE FILE GIVES NO NAME to look for, so the exclusion does nothing: add the name\n", g.ArtistID)
+		case len(g.AppliesTo) == 0:
+			Say(w, "  artist %d, %s: NOBODY has the name, so the exclusion does nothing: look for the entry it was joined into\n", g.ArtistID, name)
+		default:
+			Say(w, "  artist %d, %s: counts for ours with the name: %v\n", g.ArtistID, name, g.AppliesTo)
+		}
+	}
 }

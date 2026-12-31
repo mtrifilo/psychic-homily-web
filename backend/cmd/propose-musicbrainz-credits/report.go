@@ -3,7 +3,6 @@ package main
 import (
 	"cmp"
 	"io"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -23,7 +22,7 @@ const (
 
 // rules are what a reader must know before trusting a proposal.
 var rules = []string{
-	"Every proposal is as right as the stored MusicBrainz ids of the artist and of the album. name_differs and title_differs mark where a name or title is not the one MusicBrainz has.",
+	"Every proposal is as right as the stored MusicBrainz ids of the artist and of the album. name_differs marks an artist who has neither the name MusicBrainz has nor the credited one, and title_differs a title that is not the one MusicBrainz has.",
 	"The credit is the one of the release group. A single pressing can credit others.",
 	"A credit with one unclear joining word gives nobody a role, also not the names joined by a clear word: \"A & B with C\" is held back whole. A word that is in no list is unclear, and so is one that joins two listed words, such as \", and\".",
 	"| and ; are not part of the decided rule. The credits with one are held as unconfirmed_joining_word, with the role they would get if these joined equals.",
@@ -31,7 +30,7 @@ var rules = []string{
 	"A joint entry of ours, such as one named \"A & B\", is left as it is. The real artists are proposed beside it.",
 	"our_artist_has_no_id: the name alone does not show that it is the same act. Nothing is said about artists that we have under another name, or with the name and the id of another act.",
 	"namesakes are our other artists with the name and no id to trust. One can be a second entry for the act, to be joined first.",
-	"another_artist_has_the_name: the artist with the MusicBrainz id does not have the credited name, and another of ours with no id to trust does, so the id may be on the wrong one. One with the id of another act is not reported.",
+	"another_artist_has_the_name: the artist with the MusicBrainz id does not have the credited name, and another of ours does, with or without an id, so the id may be on the wrong one.",
 	"album_artists_not_confirmed: every artist that the album has here must be in MusicBrainz's credit by id, or be a joint entry. Else the album may be another act's, or the artist a second entry for the missing one.",
 }
 
@@ -109,9 +108,10 @@ func printReport(w io.Writer, r credits.Report) {
 		c.AlbumsBySeveral, c.AlbumsByVarious, c.AlbumsOfJointEntry)
 	mbtool.Say(w, "Credits of MusicBrainz that the album has: %d, for artists we do not have: %d\n", c.AlreadyCredited, c.NotOurs)
 	mbtool.Say(w, "Artist ids of ours that the download lacks: %d\n", c.ArtistIDsUnknown)
-	mbtool.Say(w, "Excluded artists that this database does not have: %d, excluded albums not looked at: %d\n", len(r.ExcludedGone), len(r.ExcludedReleasesUnread))
+	mbtool.Say(w, "Excluded albums not looked at: %d\n", len(r.ExcludedReleasesUnread))
+	mbtool.SayGone(w, "Excluded artists", r.ExcludedGone)
 	mbtool.Say(w, "Credits we have in another role, left as they are (ours, theirs):")
-	printCounts(w, c.RolesDiffer)
+	mbtool.SayCounts(w, c.RolesDiffer)
 	printGroup(w, "Proposed", c.Proposed)
 	printGroup(w, "  of these, the artist has an upcoming show", c.ProposedUpcoming)
 
@@ -121,7 +121,7 @@ func printReport(w io.Writer, r credits.Report) {
 	}
 	for _, reason := range []credits.Reason{credits.UnclearWord, credits.UnconfirmedWord} {
 		mbtool.Say(w, "  %s:", reason)
-		printCounts(w, c.HeldWords[reason])
+		mbtool.SayCounts(w, c.HeldWords[reason])
 	}
 	mbtool.Say(w, "\nJoint entries of ours: %d\n", len(r.JointEntries))
 	for _, e := range r.JointEntries {
@@ -154,21 +154,9 @@ func printReport(w io.Writer, r credits.Report) {
 }
 
 func printGroup(w io.Writer, title string, g credits.Group) {
-	mbtool.Say(w, "\n%s: %d credits, %d artists, %d albums; another name in MusicBrainz: %d, another title: %d, with a namesake of ours: %d\n    role:",
+	mbtool.Say(w, "\n%s: %d credits, %d artists, %d albums; neither the credited name nor the one in MusicBrainz: %d, another title: %d, with a namesake of ours: %d\n    role:",
 		title, g.Credits, g.Artists, g.Albums, g.NameDiffers, g.TitleDiffers, g.WithNamesake)
-	printCounts(w, g.ByRole)
+	mbtool.SayCounts(w, g.ByRole)
 	mbtool.Say(w, "    joining word:")
-	printCounts(w, g.ByWord)
-}
-
-// printCounts prints the most frequent first.
-func printCounts(w io.Writer, counts map[string]int) {
-	keys := slices.SortedFunc(maps.Keys(counts), func(a, b string) int { return cmp.Or(counts[b]-counts[a], strings.Compare(a, b)) })
-	for _, key := range keys {
-		mbtool.Say(w, "  %q %d", mbtool.Clean(key), counts[key])
-	}
-	if len(keys) == 0 {
-		mbtool.Say(w, "  none")
-	}
-	mbtool.Say(w, "\n")
+	mbtool.SayCounts(w, g.ByWord)
 }
