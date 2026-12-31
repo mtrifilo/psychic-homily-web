@@ -512,10 +512,11 @@ export async function planReleases(
       }
       if (plan.stored) {
         const { stored } = plan;
-        const links = linksOf.get(stored.id) ?? (stored.labels ?? []).map((label) => ({ ...label }));
-        linksOf.set(stored.id, links);
+        const links = (linksOf.get(stored.id) ?? stored.labels ?? []).map((label) => ({ ...label }));
         const overwrite = shouldOverwriteCatalog(release, overwriteAll);
         plan = { ...plan, ...(await applySourceRule(release, stored, links, findLabel, overwrite)) };
+        // Only now: an item whose lookup failed writes nothing.
+        linksOf.set(stored.id, links);
       }
     } catch (err) {
       actions.push({

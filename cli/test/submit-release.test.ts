@@ -1448,6 +1448,20 @@ describe("a release credited only to placeholders", () => {
         expect(output).not.toMatch(/Catalog:\s+SP2/);
       });
 
+      test("an item whose lookup fails does not count for the next one", async () => {
+        store({ title: "Suffer", artists: BEAT_HAPPENING, labels: [{ name: "Björk Recs" }] });
+        const serve = globalThis.fetch;
+        globalThis.fetch = ((input: string, init?: RequestInit) =>
+          new URL(input).searchParams.get("q") === "Björk Recs"
+            ? Promise.resolve(Response.json({ title: "bad" }, { status: 400 }))
+            : serve(input, init)) as unknown as typeof fetch;
+        const failing = { ...SUFFER, labels: [...SOURCED, { name: "Bjork Recs", source_url: SOURCE }] };
+
+        const { result, output } = await submit([failing, { ...SUFFER, labels: SOURCED }], false);
+        expect(result.errors).toBe(1);
+        expect(output).toContain('Catalog number "SP1" at Sub Pop: on "Suffer"');
+      });
+
       test("a label name cannot rewrite the lists", async () => {
         store({ title: "Suffer", artists: BEAT_HAPPENING });
         const name = "Nope\u001b[1A\u202e";
