@@ -153,7 +153,7 @@ func (s *ApplySuite) dryRun(opts options) (out, digest string) {
 
 // confirmed fills in what a confirmed run of the plan needs.
 func (s *ApplySuite) confirmed(opts options, digest string) options {
-	opts.confirm, opts.expectPlan, opts.recordPath = true, digest, filepath.Join(s.T().TempDir(), "record.jsonl")
+	opts.Confirm, opts.ExpectPlan, opts.RecordPath = true, digest, filepath.Join(s.T().TempDir(), "record.jsonl")
 	return opts
 }
 
@@ -163,7 +163,7 @@ func (s *ApplySuite) save(opts options) string {
 	opts = s.confirmed(opts, digest)
 	_, err := s.run(opts)
 	s.Require().NoError(err)
-	return opts.recordPath
+	return opts.RecordPath
 }
 
 func (s *ApplySuite) idOf(artist uint) *string {
@@ -236,14 +236,14 @@ func (s *ApplySuite) TestSavesOnlyWhatIsReviewedAndStillTrue() {
 	}
 	s.Equal(before, s.rest(), "no other column changes, updated_at included")
 
-	raw, err := os.ReadFile(opts.recordPath)
+	raw, err := os.ReadFile(opts.RecordPath)
 	s.Require().NoError(err)
 	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
 	s.Require().Len(lines, 2)
 	s.JSONEq(`{"applied": true}`, lines[1])
 	var r record
 	s.Require().NoError(json.Unmarshal([]byte(lines[0]), &r))
-	s.Equal(record{Kind: kindSave, Target: s.target, Plan: digest, Changes: []change{
+	s.Equal(record{Kind: mbtool.KindSave, Target: s.target, Plan: digest, Changes: []change{
 		{ArtistID: sun, Name: "Sun", After: ptr(mbid(1))}, {ArtistID: moon, Name: "Moon", Before: ptr(" "), After: ptr(mbid(2))}}}, r)
 
 	_, again := s.dryRun(options{proposalsPath: opts.proposalsPath, dumpDir: opts.dumpDir})
@@ -294,7 +294,7 @@ func (s *ApplySuite) TestUndoRestoresAndLeavesWhatChangedSince() {
 	s.Equal(mbid(200), *s.idOf(outsider))
 	s.Equal(before, s.rest())
 
-	_, err = s.run(options{undoPath: opts.recordPath})
+	_, err = s.run(options{undoPath: opts.RecordPath})
 	s.ErrorContains(err, `it records "undo", not a save`)
 }
 
@@ -309,7 +309,7 @@ func (s *ApplySuite) TestConfirmRefusesAPlanThatChanged() {
 	opts = s.confirmed(opts, digest)
 	_, err := s.run(opts)
 	s.Require().ErrorContains(err, "the plan is now save1-skip1-")
-	s.NoFileExists(opts.recordPath)
+	s.NoFileExists(opts.RecordPath)
 	s.Nil(s.idOf(sun))
 }
 
@@ -319,12 +319,12 @@ func (s *ApplySuite) TestConfirmKeepsAnExistingRecordFile() {
 	opts := s.saveOptions()
 	_, digest := s.dryRun(opts)
 	opts = s.confirmed(opts, digest)
-	s.Require().NoError(os.WriteFile(opts.recordPath, []byte("earlier run"), 0o600))
+	s.Require().NoError(os.WriteFile(opts.RecordPath, []byte("earlier run"), 0o600))
 
 	_, err := s.run(opts)
 	s.Require().ErrorContains(err, "not applied: record file")
 	s.Nil(s.idOf(sun))
-	raw, err := os.ReadFile(opts.recordPath)
+	raw, err := os.ReadFile(opts.RecordPath)
 	s.Require().NoError(err)
 	s.Equal("earlier run", string(raw))
 }
@@ -346,7 +346,7 @@ CREATE TRIGGER pass_over BEFORE UPDATE ON artists FOR EACH ROW WHEN (OLD.id = %d
 	s.Nil(s.idOf(sun))
 	s.Nil(s.idOf(moon))
 
-	out, digest := s.dryRun(options{undoPath: opts.recordPath})
+	out, digest := s.dryRun(options{undoPath: opts.RecordPath})
 	s.Contains(out, "NOTE: the record does not say that this save was committed.")
 	s.True(strings.HasPrefix(digest, "undo0-skip2-"), digest)
 }
@@ -364,7 +364,7 @@ FOR EACH ROW EXECUTE FUNCTION refuse_commit()`).Error)
 	opts = s.confirmed(opts, digest)
 	_, err := s.run(opts)
 	s.Require().ErrorContains(err, "may or may not have been applied")
-	raw, err := os.ReadFile(opts.recordPath)
+	raw, err := os.ReadFile(opts.RecordPath)
 	s.Require().NoError(err)
 	s.NotContains(string(raw), "applied")
 }
@@ -372,8 +372,8 @@ FOR EACH ROW EXECUTE FUNCTION refuse_commit()`).Error)
 // The count check is what stands between a wrong plan and a commit.
 func (s *ApplySuite) TestWriteFailsWhenAnArtistIsNotAsPlanned() {
 	sun, moon := s.artist("Sun", nil), s.artist("Moon", ptr(mbid(200)))
-	p := plan{Kind: kindSave, Changes: []change{{ArtistID: sun, After: ptr(mbid(1))}, {ArtistID: moon, After: ptr(mbid(2))}}}
-	err := s.db.Transaction(func(tx *gorm.DB) error { return p.write(tx) })
+	p := plan{Kind: mbtool.KindSave, Changes: []change{{ArtistID: sun, After: ptr(mbid(1))}, {ArtistID: moon, After: ptr(mbid(2))}}}
+	err := s.db.Transaction(func(tx *gorm.DB) error { return p.Write(tx) })
 	s.Require().ErrorContains(err, "1 artists changed, the plan has 2")
 	s.Nil(s.idOf(sun))
 	s.Equal(mbid(200), *s.idOf(moon))
@@ -423,7 +423,7 @@ func (s *ApplySuite) TestConfirmPlansOnlyOnceItHasTheLock() {
 
 	s.Require().ErrorContains(<-confirmed, "the plan is now save0-skip1-")
 	s.Nil(s.idOf(sun))
-	s.NoFileExists(opts.recordPath)
+	s.NoFileExists(opts.RecordPath)
 }
 
 func (s *ApplySuite) TestTimeoutsLastForTheTransaction() {
@@ -436,7 +436,7 @@ func (s *ApplySuite) TestTimeoutsLastForTheTransaction() {
 		}
 		before := timeouts(conn)
 		s.Require().NoError(conn.Transaction(func(tx *gorm.DB) error {
-			s.Require().NoError(setTimeouts(tx))
+			s.Require().NoError(mbtool.SetWriteTimeouts(tx))
 			s.Equal([3]string{"5s", "15s", "15s"}, timeouts(tx))
 			return nil
 		}))
@@ -505,7 +505,7 @@ Already linked to its artist: 1
 		s.Require().NoError(s.db.First(&p, ids[play]).Error)
 		s.Equal(want, p.ArtistID, play)
 	}
-	out, _ = s.dryRun(options{undoPath: opts.recordPath})
+	out, _ = s.dryRun(options{undoPath: opts.RecordPath})
 	s.Contains(out, "are linked to its artist: 3. The undo leaves the links.")
 }
 
