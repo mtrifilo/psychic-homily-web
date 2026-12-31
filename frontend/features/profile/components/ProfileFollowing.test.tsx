@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
-import { renderWithProviders } from '@/test/utils'
+import { queryKeys } from '@/lib/queryClient'
+import { createTestQueryClient, renderWithProviders } from '@/test/utils'
 import type {
   FollowingEntity,
   FollowingTypeGroup,
@@ -160,6 +161,115 @@ describe('ProfileFollowing', () => {
     await waitFor(() => expect(screen.queryByText('Following')).toBeNull())
   })
 
+  const countOnly: UserFollowingByType = { names_hidden: true, total: 212, types: [] }
+
+  it.each([
+    ['only a count', countOnly, countOnly, /lists hidden by this member/],
+    ['nothing', Object.assign(new Error('Not found'), { status: 404 }), Object.assign(new Error('Not found'), { status: 404 }), null],
+  ])('redraws the section when the member has since chosen to show %s', async (_case, opened, summary, line) => {
+    const first = visible(group('artist', 212, names('artist', 1, 10)))
+    serve({ 'all:10:0': first })
+    renderWithProviders(<ProfileFollowing username="alice" />)
+    const button = await screen.findByRole('button', { name: 'Show all 212 artists →' })
+
+    serve({ 'all:10:0': summary, 'artist:100:0': opened })
+    fireEvent.click(button)
+    await waitFor(() => expect(screen.queryByText('Artists')).toBeNull())
+    if (line) expect(screen.getByText(line)).toBeInTheDocument()
+    else expect(screen.queryByText('Following')).toBeNull()
+  })
+
+  it('redraws the section when the names are hidden between two pages', async () => {
+    serve({
+      'all:10:0': visible(group('artist', 212, names('artist', 1, 10))),
+      'artist:100:0': visible(group('artist', 212, names('artist', 1, 100))),
+    })
+    renderWithProviders(<ProfileFollowing username="alice" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Show all 212 artists →' }))
+    const next = await screen.findByRole('button', { name: 'Show next 100 →' })
+
+    serve({ 'all:10:0': countOnly, 'artist:100:100': countOnly })
+    fireEvent.click(next)
+    expect(await screen.findByText(/lists hidden by this member/)).toBeInTheDocument()
+    expect(screen.queryByRole('link')).toBeNull()
+  })
+
+  it('drops a type whose last name was unfollowed before it was opened', async () => {
+    serve({
+      'all:10:0': visible(group('artist', 11, names('artist', 1, 10)), group('venue', 1, names('venue', 1, 1))),
+    })
+    renderWithProviders(<ProfileFollowing username="alice" />)
+    const button = await screen.findByRole('button', { name: 'Show all 11 artists →' })
+
+    const left = visible(group('venue', 1, names('venue', 1, 1)))
+    serve({ 'all:10:0': left, 'artist:100:0': visible() })
+    fireEvent.click(button)
+    await waitFor(() => expect(screen.queryByText('Artists')).toBeNull())
+    expect(screen.getByRole('link', { name: 'venue 1' })).toBeInTheDocument()
+  })
+
+  it('leaves focus on the last name when opening brings no more', async () => {
+    serve({
+      'all:10:0': visible(group('artist', 11, names('artist', 1, 10))),
+      'artist:100:0': visible(group('artist', 10, names('artist', 1, 10))),
+    })
+    renderWithProviders(<ProfileFollowing username="alice" />)
+    const button = await screen.findByRole('button', { name: 'Show all 11 artists →' })
+    button.focus()
+    fireEvent.click(button)
+    await waitFor(() => expect(screen.queryByRole('button')).toBeNull())
+    expect(screen.getByRole('link', { name: 'artist 10' })).toHaveFocus()
+  })
+
+  it('passes over a new name that has no page when it moves focus', async () => {
+    const opened = names('artist', 1, 12)
+    opened[10] = { ...opened[10], slug: '' }
+    serve({
+      'all:10:0': visible(group('artist', 12, opened.slice(0, 10))),
+      'artist:100:0': visible(group('artist', 12, opened)),
+    })
+    renderWithProviders(<ProfileFollowing username="alice" />)
+    const button = await screen.findByRole('button', { name: 'Show all 12 artists →' })
+    button.focus()
+    fireEvent.click(button)
+    expect(await screen.findByText('artist 11')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'artist 12' })).toHaveFocus()
+  })
+
+  it('starts closed on the next profile, also when that one is already loaded', async () => {
+    const queryClient = createTestQueryClient()
+    queryClient.setQueryData(
+      queryKeys.contributor.followingSummary('bob'),
+      visible(group('artist', 20, names('artist', 201, 210)))
+    )
+    serve({
+      'all:10:0': visible(group('artist', 12, names('artist', 1, 10))),
+      'artist:100:0': visible(group('artist', 12, names('artist', 1, 12))),
+    })
+    const { rerender } = renderWithProviders(<ProfileFollowing username="alice" />, { queryClient })
+    fireEvent.click(await screen.findByRole('button', { name: 'Show all 12 artists →' }))
+    await screen.findByRole('link', { name: 'artist 12' })
+
+    rerender(<ProfileFollowing username="bob" />)
+    expect(screen.getByRole('link', { name: 'artist 201' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Show all 20 artists →' })).toBeInTheDocument()
+  })
+
+  it('reads a list again on opening, however fresh the cached one is', async () => {
+    const queryClient = createTestQueryClient()
+    queryClient.setQueryData(queryKeys.contributor.followingExpanded('alice', 'artist'), {
+      pages: [{ following: names('artist', 1, 11), total: 11 }],
+      pageParams: [0],
+    })
+    serve({
+      'all:10:0': visible(group('artist', 14, names('artist', 1, 10))),
+      'artist:100:0': visible(group('artist', 14, names('artist', 1, 14))),
+    })
+    renderWithProviders(<ProfileFollowing username="alice" />, { queryClient })
+    fireEvent.click(await screen.findByRole('button', { name: 'Show all 14 artists →' }))
+    expect(await screen.findByRole('link', { name: 'artist 14' })).toBeInTheDocument()
+  })
+
   it('leaves no control or count line once a list of 100 or fewer is open', async () => {
     serve({
       'all:10:0': visible(group('tag', 14, names('tag', 1, 10))),
@@ -250,8 +360,11 @@ describe('ProfileFollowing', () => {
     expect(screen.queryByRole('link', { name: /manage who you follow/i })).toBeNull()
   })
 
-  it('prompts an owner who follows nothing to browse', async () => {
-    serve({ 'all:10:0': visible() })
+  it.each([
+    ['nothing', visible()],
+    ['only radio shows', { names_hidden: false, total: 3, types: [] }],
+  ])('prompts an owner who follows %s to browse', async (_case, answer) => {
+    serve({ 'all:10:0': answer })
     renderWithProviders(<ProfileFollowing username="alice" isOwner />)
     expect(await screen.findByText(/Shape your taste graph and get show alerts/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /^browse$/i })).toHaveAttribute('href', '/artists')

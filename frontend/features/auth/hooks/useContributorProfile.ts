@@ -16,6 +16,7 @@ import {
 } from '@tanstack/react-query'
 import { apiRequest, API_ENDPOINTS } from '@/lib/api'
 import { queryKeys } from '@/lib/queryClient'
+import { getErrorStatus } from '@/lib/errors'
 import { EXPANDED_PAGE_SIZE, nextPageOffset } from '@/lib/pagedList'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
 import type {
@@ -168,29 +169,52 @@ export function useUserFollowingSummary(username: string) {
   })
 }
 
-/** One entity type opened in place, `EXPANDED_PAGE_SIZE` names a page. */
+/**
+ * One entity type opened in place, `EXPANDED_PAGE_SIZE` names a page.
+ *
+ * An answer without the type means the summary on screen is out of date: the
+ * member has since hidden the names, or unfollowed the last of them. The read
+ * then fails rather than showing an empty list, and the summary is read again.
+ */
 export function useUserFollowingExpanded(
   username: string,
   type: ProfileFollowingType,
   enabled: boolean
 ) {
+  const queryClient = useQueryClient()
+  const refreshSummary = () =>
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.contributor.followingSummary(username),
+    })
+
   return useInfiniteQuery({
     queryKey: queryKeys.contributor.followingExpanded(username, type),
     queryFn: async ({ pageParam }) => {
-      const body = await fetchFollowingByType(username, {
-        type,
-        limit: EXPANDED_PAGE_SIZE,
-        offset: pageParam,
-      })
-      // No group: the last follow of this type is gone.
+      let body: UserFollowingByType
+      try {
+        body = await fetchFollowingByType(username, {
+          type,
+          limit: EXPANDED_PAGE_SIZE,
+          offset: pageParam,
+        })
+      } catch (error) {
+        if (getErrorStatus(error) === 404) refreshSummary()
+        throw error
+      }
       const group = body.types?.[0]
-      return { following: group?.following ?? [], total: group?.total ?? 0 }
+      if (!group) {
+        refreshSummary()
+        throw new Error(`No ${type} names to open`)
+      }
+      return { following: group.following ?? [], total: group.total }
     },
     initialPageParam: 0,
     getNextPageParam: (lastPage, _pages, lastOffset) =>
       nextPageOffset(lastOffset, lastPage.total),
     enabled: enabled && Boolean(username),
-    staleTime: 5 * 60 * 1000,
+    // Always read again on opening: a cached list may be older than the
+    // summary it takes the place of.
+    staleTime: 0,
     retry: false,
   })
 }

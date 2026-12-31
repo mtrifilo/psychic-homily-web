@@ -23,23 +23,21 @@ interface ProfileFollowingProps {
   isOwner?: boolean
 }
 
-interface FollowingTypeRow {
-  type: ProfileFollowingType
-  label: string
-  /** The plural in a sentence, and the first segment of the type's pages. */
-  plural: string
-}
-
 // Following lists artists/venues/labels/festivals/scenes/tags. Shows use the
-// save action rather than follow, so they do not appear here.
-const TYPE_ROWS: FollowingTypeRow[] = [
-  { type: 'artist', label: 'Artists', plural: 'artists' },
-  { type: 'venue', label: 'Venues', plural: 'venues' },
-  { type: 'label', label: 'Labels', plural: 'labels' },
-  { type: 'festival', label: 'Festivals', plural: 'festivals' },
-  { type: 'scene', label: 'Scenes', plural: 'scenes' },
-  { type: 'tag', label: 'Tags', plural: 'tags' },
-]
+// save action rather than follow, so they do not appear here. The plural is
+// also the first segment of the type's pages.
+const TYPE_ROWS = {
+  artist: { label: 'Artists', plural: 'artists' },
+  venue: { label: 'Venues', plural: 'venues' },
+  label: { label: 'Labels', plural: 'labels' },
+  festival: { label: 'Festivals', plural: 'festivals' },
+  scene: { label: 'Scenes', plural: 'scenes' },
+  tag: { label: 'Tags', plural: 'tags' },
+} satisfies Record<ProfileFollowingType, { label: string; plural: string }>
+
+function isListedType(type: string): type is ProfileFollowingType {
+  return Object.hasOwn(TYPE_ROWS, type)
+}
 
 /**
  * One entity type: its label, the names as a wrapping run, and the true total.
@@ -50,15 +48,16 @@ const TYPE_ROWS: FollowingTypeRow[] = [
  */
 function FollowingTypeNames({
   username,
-  row,
+  type,
   group,
 }: {
   username: string
-  row: FollowingTypeRow
+  type: ProfileFollowingType
   group: FollowingTypeGroup
 }) {
+  const { label, plural } = TYPE_ROWS[type]
   const [expanded, setExpanded] = useState(false)
-  const opened = useUserFollowingExpanded(username, row.type, expanded)
+  const opened = useUserFollowingExpanded(username, type, expanded)
 
   const openedNames = useMemo(
     () =>
@@ -70,25 +69,36 @@ function FollowingTypeNames({
   const showingOpened = expanded && openedNames !== null
   const names = showingOpened ? openedNames : (group.following ?? [])
   const total = (showingOpened ? opened.data?.pages.at(-1)?.total : undefined) ?? group.total
-  const totalLabel = pluralize(total, row.type, row.plural)
+  const totalLabel = pluralize(total, type, plural)
   // Pending, not loading: offline, the read waits for the connection.
   const isOpening = expanded && opened.isPending
   // A failed open puts "Show all" back, which retries.
   const openFailed = expanded && opened.isLoadingError
 
+  const canOpen = !showingOpened && total > names.length
+  const hasNextPage = showingOpened && opened.hasNextPage
+  const hasControl = canOpen || hasNextPage
+  const isWaiting = isOpening || opened.isFetchingNextPage
+
+  const hrefs = names.map(entity => entityHref(`/${plural}`, entity.slug))
   const namesRef = useRef<HTMLElement>(null)
   const controlsRef = useRef<HTMLElement>(null)
-  // The name count when the visitor asked for more, until they arrive.
+  // The name count when the visitor asked for more, until the answer is in.
   const namesBeforeRequest = useRef<number | null>(null)
+  // A keyboard user goes on at the first new name. An answer that brings none
+  // and takes the control away leaves them at the last one instead.
   useLayoutEffect(() => {
     const firstNew = namesBeforeRequest.current
-    if (firstNew === null || names.length <= firstNew) return
+    if (firstNew === null || isWaiting) return
     namesBeforeRequest.current = null
+    if (names.length <= firstNew && hasControl) return
     // A visitor who moved on while the names loaded keeps their place.
     const active = document.activeElement
     if (active && active !== document.body && !controlsRef.current?.contains(active)) return
-    focusListRow(namesRef.current, firstNew)
-  }, [names.length])
+    // A name without a page of its own cannot take the focus.
+    const next = hrefs.findIndex((href, i) => i >= firstNew && href !== null)
+    focusListRow(namesRef.current, next >= 0 ? next : hrefs.findLastIndex(href => href !== null))
+  }, [isWaiting, names.length, hasControl, hrefs])
 
   const open = () => {
     if (isOpening) return
@@ -106,15 +116,12 @@ function FollowingTypeNames({
     if (!result.isError && totals.size > 1) void opened.refetch()
   }
 
-  const canOpen = !showingOpened && total > names.length
-  const hasNextPage = showingOpened && opened.hasNextPage
-
   return (
     <div className="flex flex-wrap items-baseline gap-x-3 text-sm">
-      <dt className="w-20 shrink-0 text-xs text-muted-foreground">{row.label}</dt>
+      <dt className="w-20 shrink-0 text-xs text-muted-foreground">{label}</dt>
       <dd ref={namesRef} className="min-w-0 flex-1 leading-relaxed">
         {names.map((entity, i) => {
-          const href = entityHref(`/${row.plural}`, entity.slug)
+          const href = hrefs[i]
           return (
             <span key={entity.entity_id}>
               {i > 0 && <span className="text-muted-foreground"> · </span>}
@@ -130,7 +137,7 @@ function FollowingTypeNames({
         })}
       </dd>
       <dd className="shrink-0 text-xs text-muted-foreground tabular-nums">{formatCount(total)}</dd>
-      {(canOpen || hasNextPage) && (
+      {hasControl && (
         // Under the names: past the label column and its gap.
         <dd ref={controlsRef} className="basis-full pl-23">
           {canOpen && (
@@ -141,7 +148,7 @@ function FollowingTypeNames({
                 type="button"
                 onClick={open}
                 aria-disabled={isOpening || undefined}
-                aria-label={isOpening ? `Loading ${row.plural}` : undefined}
+                aria-label={isOpening ? `Loading ${plural}` : undefined}
                 className={cn('sm:mt-0.5 sm:mb-1.5 sm:h-5', PHONE_TAP_TARGET_CLASS, SHOW_ALL_LINK_CLASS)}
               >
                 {isOpening ? (
@@ -153,7 +160,7 @@ function FollowingTypeNames({
               {/* Mounted before it has text: a live region that arrives with
                   its message is not announced everywhere. */}
               <p role="status" className="sr-only">
-                {openFailed ? `Couldn't load more ${row.plural}. Try again.` : null}
+                {openFailed ? `Couldn't load more ${plural}. Try again.` : null}
               </p>
             </>
           )}
@@ -162,7 +169,7 @@ function FollowingTypeNames({
               <ShowNextPage
                 shown={names.length}
                 totalLabel={totalLabel}
-                noun={row.plural}
+                noun={plural}
                 nextCount={nextPageCount(opened.data?.pages.length ?? 0, total)}
                 onShowNext={() => void showNext()}
                 isFetching={opened.isFetchingNextPage}
@@ -197,8 +204,10 @@ export function ProfileFollowing({
   if (!data || getErrorStatus(error) === 404) return null
 
   const isCountOnly = data.names_hidden && data.total > 0
-  const groups = new Map((data.types ?? []).map(group => [group.entity_type, group]))
-  const isEmpty = !isCountOnly && groups.size === 0
+  const groups = (data.types ?? []).flatMap(group =>
+    isListedType(group.entity_type) ? [{ type: group.entity_type, group }] : []
+  )
+  const isEmpty = !isCountOnly && groups.length === 0
   // Visitors with zero follows: omit. Owners get an empty CTA.
   if (isEmpty && !isOwner) return null
 
@@ -236,11 +245,9 @@ export function ProfileFollowing({
         </p>
       ) : (
         <dl className="mt-2 space-y-1.5">
-          {TYPE_ROWS.map(row => {
-            const group = groups.get(row.type)
-            if (!group) return null
-            return <FollowingTypeNames key={row.type} username={username} row={row} group={group} />
-          })}
+          {groups.map(({ type, group }) => (
+            <FollowingTypeNames key={`${username}-${type}`} username={username} type={type} group={group} />
+          ))}
         </dl>
       )}
     </section>

@@ -17,7 +17,6 @@ import (
 	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	communitym "psychic-homily-backend/internal/models/community"
-	engagementm "psychic-homily-backend/internal/models/engagement"
 	"psychic-homily-backend/internal/services/contracts"
 	svcsengagement "psychic-homily-backend/internal/services/engagement"
 	"psychic-homily-backend/internal/services/shared"
@@ -541,17 +540,15 @@ func (s *ContributorProfileService) GetContributionStats(userID uint, viewer con
 
 	// Social: followers and following via user_bookmarks with action = 'follow'
 	// (PSY-1496). Followers = other users who follow this user (entity_type=user).
-	// Following = catalog entities this user follows — exclude entity_type=user
-	// so the count stays "entities I follow" (aligned with ProfileFollowing / Library).
-	s.db.Model(&engagementm.UserBookmark{}).
-		Where("user_id = ? AND action = ? AND entity_type <> ?",
-			userID, engagementm.BookmarkActionFollow, svcsengagement.FollowEntityUser).
-		Count(&stats.FollowingCount)
-	// Followers are counted by the follow service, so this count and the follow
-	// route's count are one query: live accounts only. A failed count leaves
-	// zero, as every count here does.
-	if followers, err := svcsengagement.NewFollowService(s.db).
-		GetFollowerCount(svcsengagement.FollowEntityUser, userID); err == nil {
+	// Following = catalog entities this user follows, not people.
+	// Both are counted by the follow service, so these counts and the follow
+	// routes' are one query each; followers are live accounts only. A failed
+	// count leaves zero, as every count here does.
+	follows := svcsengagement.NewFollowService(s.db)
+	if following, err := follows.CountUserFollowing(userID); err == nil {
+		stats.FollowingCount = following
+	}
+	if followers, err := follows.GetFollowerCount(svcsengagement.FollowEntityUser, userID); err == nil {
 		stats.FollowersCount = followers
 	}
 

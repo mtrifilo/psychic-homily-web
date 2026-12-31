@@ -558,7 +558,8 @@ func (s *FollowService) GetLibraryFollowingCounts(userID uint) (*contracts.Libra
 }
 
 // CountUserFollowing returns how many entities a user follows, over every type
-// GetUserFollowing lists: the same number as its unfiltered total.
+// GetUserFollowing lists: the same number as its unfiltered total. Radio shows
+// and deleted entities count; people do not.
 func (s *FollowService) CountUserFollowing(userID uint) (int64, error) {
 	if s.db == nil {
 		return 0, fmt.Errorf("database not initialized")

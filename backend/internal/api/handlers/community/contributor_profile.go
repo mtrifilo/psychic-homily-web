@@ -204,7 +204,7 @@ type GetUserFollowingByTypeRequest struct {
 type GetUserFollowingByTypeResponse struct {
 	Body struct {
 		NamesHidden bool                            `json:"names_hidden" doc:"The member shows only how many they follow: types is empty"`
-		Total       int64                           `json:"total" doc:"Everything followed, the same number as the profile's following_count"`
+		Total       int64                           `json:"total" doc:"Everything followed, whatever the type filter: the profile's following_count. It includes radio shows and deleted entities, so it can exceed the sum of the types' totals"`
 		Types       []*contracts.FollowingTypeGroup `json:"types" doc:"Each type with at least one follow, most recently followed first"`
 	}
 }

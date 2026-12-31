@@ -12376,7 +12376,7 @@ export interface components {
             names_hidden: boolean;
             /**
              * Format: int64
-             * @description Everything followed, the same number as the profile's following_count
+             * @description Everything followed, whatever the type filter: the profile's following_count. It includes radio shows and deleted entities, so it can exceed the sum of the types' totals
              */
             total: number;
             /** @description Each type with at least one follow, most recently followed first */
