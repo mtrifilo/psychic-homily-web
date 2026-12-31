@@ -1125,7 +1125,7 @@ func (s *CollectionService) UpdateCollection(slug string, userID uint, isAdmin b
 	updated := contracts.UpdatedCollection{
 		ID: collection.ID,
 		VisibilityModerated: collection.CreatorID != userID &&
-			req.IsPublic != nil && *req.IsPublic != collection.IsPublic,
+			req.IsPublic != nil && (!*req.IsPublic || !collection.IsPublic),
 	}
 
 	// Determine the slug to use for retrieval (may have changed)

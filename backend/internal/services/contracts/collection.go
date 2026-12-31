@@ -519,8 +519,10 @@ type CollectionGraphLink struct {
 // row it changed.
 type UpdatedCollection struct {
 	ID uint
-	// VisibilityModerated: the update changed is_public, and the caller is not
-	// the collection's creator. Sending the stored value again is no change.
+	// VisibilityModerated: a caller who is not the creator hid the collection or
+	// published it. HIDING ONE THAT IS ALREADY PRIVATE COUNTS: a collection with
+	// two reports is hidden once per report, and the second is a decision too.
+	// Sending true for a public collection does not count.
 	VisibilityModerated bool
 }
 

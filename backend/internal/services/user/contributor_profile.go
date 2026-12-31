@@ -1075,7 +1075,9 @@ var contributionAdminHistoryOnlyActions = []string{
 	// changing the visibility of a collection somebody else created. A comment's
 	// row names the comment, which has no gate here, and the collection's gate
 	// reads its visibility NOW. approve_comment and reject_comment decide a
-	// PENDING comment, not a reported one, and are not in this group.
+	// PENDING comment, not a reported one, and are not in this group. Older rows
+	// of such a visibility change carry update_collection, which cannot be told
+	// apart from an ordinary edit.
 	"hide_comment",
 	"restore_comment",
 	"moderate_collection_visibility",

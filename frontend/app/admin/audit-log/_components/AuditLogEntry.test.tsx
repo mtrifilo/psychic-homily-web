@@ -33,4 +33,24 @@ describe('AuditLogEntry', () => {
     expect(screen.getByText(label)).toBeInTheDocument()
     expect(screen.getByText(entityLabel)).toBeInTheDocument()
   })
+
+  it.each([
+    [false, 'Made collection private'],
+    [true, 'Made collection public'],
+  ])('says which way a collection went for is_public=%s', (isPublic, label) => {
+    const entry: AuditLogEntryType = {
+      id: 1,
+      actor_id: 6,
+      action: 'moderate_collection_visibility',
+      entity_type: 'collection',
+      entity_id: 42,
+      actor_email: 'admin@example.com',
+      created_at: '2026-12-31T12:00:00Z',
+      metadata: { is_public: isPublic },
+    }
+
+    render(<AuditLogEntry entry={entry} />)
+
+    expect(screen.getByText(label)).toBeInTheDocument()
+  })
 })

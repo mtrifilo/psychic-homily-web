@@ -102,7 +102,24 @@ const ACTION_CONFIG: Record<
   },
 }
 
-function getActionConfig(action: string) {
+function getActionConfig({ action, metadata }: AuditLogEntryType) {
+  // One action covers both directions; the metadata says which.
+  if (action === 'moderate_collection_visibility') {
+    if (metadata?.is_public === false) {
+      return {
+        label: 'Made collection private',
+        icon: <EyeOff className="h-4 w-4" />,
+        color: 'text-muted-foreground',
+      }
+    }
+    if (metadata?.is_public === true) {
+      return {
+        label: 'Made collection public',
+        icon: <Eye className="h-4 w-4" />,
+        color: 'text-chart-2',
+      }
+    }
+  }
   return (
     ACTION_CONFIG[action] ?? {
       label: action,
@@ -128,7 +145,7 @@ function getEntityLabel(entityType: string): string {
 }
 
 export function AuditLogEntry({ entry }: AuditLogEntryProps) {
-  const config = getActionConfig(entry.action)
+  const config = getActionConfig(entry)
 
   return (
     <div className="flex items-start gap-3 rounded-lg border bg-card p-3">

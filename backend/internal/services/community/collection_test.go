@@ -942,8 +942,8 @@ func (suite *CollectionServiceIntegrationTestSuite) TestUpdateCollection_AdminCa
 	suite.Equal("Admin Updated", resp.Title)
 }
 
-// Only a real change of is_public by somebody other than the creator counts as
-// moderation. The edit form sends is_public with every save.
+// Hiding or publishing somebody else's collection counts as moderation, and so
+// does hiding one that is already private. Other edits do not.
 func (suite *CollectionServiceIntegrationTestSuite) TestUpdateCollection_ReportsModeratedVisibility() {
 	creator := suite.createTestUser("VisibilityOwner")
 	admin := suite.createTestUser("VisibilityAdmin")
@@ -962,6 +962,8 @@ func (suite *CollectionServiceIntegrationTestSuite) TestUpdateCollection_Reports
 		{"admin hides and renames", public, admin.ID, true, contracts.UpdateCollectionRequest{IsPublic: &hidden, Title: &title}, true},
 		{"admin renames, same visibility sent", public, admin.ID, true, contracts.UpdateCollectionRequest{IsPublic: &shown, Title: &title}, false},
 		{"admin renames", public, admin.ID, true, contracts.UpdateCollectionRequest{Title: &title}, false},
+		{"admin hides a private one", private, admin.ID, true, contracts.UpdateCollectionRequest{IsPublic: &hidden}, true},
+		{"admin renames a private one", private, admin.ID, true, contracts.UpdateCollectionRequest{Title: &title}, false},
 		{"admin publishes", private, admin.ID, true, contracts.UpdateCollectionRequest{IsPublic: &shown}, true},
 		{"creator hides", public, creator.ID, false, contracts.UpdateCollectionRequest{IsPublic: &hidden}, false},
 		{"creator who is an admin hides", public, creator.ID, true, contracts.UpdateCollectionRequest{IsPublic: &hidden}, false},
