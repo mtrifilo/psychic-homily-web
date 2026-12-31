@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -32,6 +31,17 @@ type selection struct {
 	excluded mbtool.Exclusions
 }
 
+// lockOurs closes what a save is planned from to other writers until the
+// transaction ends, while reads go on. The order is that of a release being
+// created: two transactions that each hold one of these and want the next would
+// wait for each other.
+func lockOurs(tx *gorm.DB) error {
+	if err := tx.Exec(`LOCK TABLE releases, artist_releases, labels, artists IN SHARE ROW EXCLUSIVE MODE`).Error; err != nil {
+		return fmt.Errorf("locking the releases, labels and artists: %w", err)
+	}
+	return nil
+}
+
 // planSave plans the albums of the selection in the order of the report, each with
 // what is true of our side now. at is the time that decides which are new.
 func (s selection) planSave(ours albums.Ours, at time.Time) (plan, error) {
@@ -58,23 +68,6 @@ func (s selection) planSave(ours albums.Ours, at time.Time) (plan, error) {
 		}
 		p.Changes = append(p.Changes, newChange(a, at))
 	}
-	p.recheck = func(tx *gorm.DB, created []uint) error {
-		// Two transactions that each hold one of these and want the next would wait
-		// for each other, so the order is that of a release being created.
-		if err := tx.Exec(`LOCK TABLE releases, artist_releases, labels, artists IN SHARE ROW EXCLUSIVE MODE`).Error; err != nil {
-			return fmt.Errorf("locking the releases, labels and artists: %w", err)
-		}
-		now, err := albums.ReadOurs(tx)
-		if err != nil {
-			return err
-		}
-		now.Releases = slices.DeleteFunc(now.Releases, func(r *albums.OurRelease) bool { return slices.Contains(created, r.ReleaseID) })
-		again, err := s.planSave(now, at)
-		if err != nil {
-			return err
-		}
-		return p.sameAs(again)
-	}
 	return p, nil
 }
 
@@ -85,27 +78,6 @@ func newChange(a albums.Album, at time.Time) change {
 	}
 	c.Roundup = c.album().Announceable(at)
 	return c
-}
-
-// sameAs refuses a plan that is no longer the one that was written.
-func (p plan) sameAs(again plan) error {
-	for _, s := range again.Skips {
-		if !slices.Contains(p.Skips, s) {
-			return fmt.Errorf("the site changed while the albums were written; album %s, %q: %s", s.ReleaseGroupID, s.Title, s.Reason)
-		}
-	}
-	before, err := p.Digest("")
-	if err != nil {
-		return err
-	}
-	after, err := again.Digest("")
-	if err != nil {
-		return err
-	}
-	if before != after {
-		return errors.New("the site changed while the albums were written; run the dry run again")
-	}
-	return nil
 }
 
 // checker compares proposals with our side as it is now. The report was compared
@@ -251,12 +223,11 @@ func reserve(tx *gorm.DB, p plan) (plan, error) {
 }
 
 func (p plan) create(tx *gorm.DB) error {
-	for _, c := range p.Changes {
-		if err := catalog.CreateMusicBrainzAlbumTx(tx, c.album()); err != nil {
-			return fmt.Errorf("album %s, %q: %w", c.ReleaseGroupID, c.Title, err)
-		}
+	list := make([]catalog.MusicBrainzAlbum, len(p.Changes))
+	for i, c := range p.Changes {
+		list[i] = c.album()
 	}
-	return p.recheck(tx, releaseIDs(p.Changes))
+	return catalog.CreateMusicBrainzAlbumsTx(tx, list)
 }
 
 func (c change) album() catalog.MusicBrainzAlbum {

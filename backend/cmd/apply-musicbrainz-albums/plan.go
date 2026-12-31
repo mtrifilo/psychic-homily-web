@@ -75,10 +75,6 @@ type plan struct {
 	// Here counts the albums that we have by now, and Later those that --limit
 	// leaves for another run.
 	Here, Later int
-
-	// recheck, of a save, closes our side to other writers and fails when the plan
-	// without the created releases is another one now.
-	recheck func(tx *gorm.DB, created []uint) error
 }
 
 func (p plan) PlanKind() string      { return p.Kind }

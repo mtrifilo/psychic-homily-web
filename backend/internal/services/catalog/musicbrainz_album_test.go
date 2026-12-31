@@ -27,7 +27,7 @@ func (s *ArtistDeleteRefsSuite) createMusicBrainzAlbum(id uint, change func(*Mus
 		s.db.Exec("DELETE FROM release_labels WHERE release_id = ?", id)
 		s.db.Exec("DELETE FROM releases WHERE id = ?", id)
 	})
-	return album, s.db.Transaction(func(tx *gorm.DB) error { return CreateMusicBrainzAlbumTx(tx, album) })
+	return album, s.db.Transaction(func(tx *gorm.DB) error { return CreateMusicBrainzAlbumsTx(tx, []MusicBrainzAlbum{album}) })
 }
 
 func (s *ArtistDeleteRefsSuite) TestCreateMusicBrainzAlbum() {
@@ -78,6 +78,39 @@ func (s *ArtistDeleteRefsSuite) TestCreateMusicBrainzAlbum() {
 }
 
 func ptrTo[T any](v T) *T { return &v }
+
+// The slugs of one call are those that a release by release create would give.
+func (s *ArtistDeleteRefsSuite) TestCreateMusicBrainzAlbumsGivesEachItsOwnSlug() {
+	sun := s.seedArtist("Sun")
+	for i, slug := range []string{"kite", "kite-3", "kitesurf"} {
+		s.Require().NoError(s.db.Create(&catalogm.Release{ID: uint(900020 + i), Title: slug, Slug: &slug}).Error)
+	}
+	defer s.db.Exec("DELETE FROM releases WHERE id BETWEEN 900020 AND 900040")
+	var albums []MusicBrainzAlbum
+	for i, title := range []string{"Kite", "KITE!", "Kite 2", "Gnosis", "Gnosis"} {
+		id := uint(900030 + i)
+		albums = append(albums, MusicBrainzAlbum{ReleaseID: id, ReleaseGroupID: fmt.Sprintf("70000000-0000-4000-8000-%012d", id), Title: title, Type: catalogm.ReleaseTypeLP,
+			Artists: []contracts.CreateReleaseArtistEntry{{ArtistID: sun.ID}}})
+	}
+	s.Require().NoError(s.db.Transaction(func(tx *gorm.DB) error { return CreateMusicBrainzAlbumsTx(tx, albums) }))
+	var slugs []string
+	s.Require().NoError(s.db.Raw("SELECT slug FROM releases WHERE id >= 900030 ORDER BY id").Scan(&slugs).Error)
+	s.Equal([]string{"kite-2", "kite-4", "kite-2-2", "gnosis", "gnosis-2"}, slugs)
+}
+
+// A trigger stands in for a person who saves the release while it is deleted.
+func (s *ArtistDeleteRefsSuite) TestDeleteUnreferencedReleasesLooksAgainAfterTheDelete() {
+	release, err := s.createMusicBrainzAlbum(900050, nil, s.seedArtist("Moon").ID)
+	s.Require().NoError(err)
+	s.Require().NoError(s.db.Exec(fmt.Sprintf(`
+CREATE FUNCTION save_deleted() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+INSERT INTO user_bookmarks (user_id, entity_type, entity_id, action) VALUES (%d, 'release', OLD.id, 'save'); RETURN NULL; END $$;
+CREATE TRIGGER save_deleted AFTER DELETE ON releases FOR EACH ROW EXECUTE FUNCTION save_deleted()`, s.seedUser("saver@test.com").ID)).Error)
+	defer s.db.Exec("DROP TRIGGER save_deleted ON releases; DROP FUNCTION save_deleted")
+	err = s.db.Transaction(func(tx *gorm.DB) error { return DeleteUnreferencedReleases(tx, []uint{release.ReleaseID}) })
+	s.ErrorContains(err, "release 900050 has rows in user_bookmarks by now")
+	s.NoError(s.db.First(&catalogm.Release{}, release.ReleaseID).Error)
+}
 
 // Every table of the inventory that a person writes to keeps an undo away from the
 // release, and so do a link and a play.

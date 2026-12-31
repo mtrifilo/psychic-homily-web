@@ -37,18 +37,19 @@
 // MusicBrainz as the source of that. Of a date without its day only the year is
 // stored, as the database has no place for a month.
 //
-// --confirm plans again, and writes only when the digest equals --expect-plan, in
-// one transaction. A round trip or more per album goes to the database, so
-// hundreds of them take minutes. The site can write in that time: only before the
-// commit are its releases, labels and artists closed to other writers, for the
-// seconds that it takes to plan once more. If the plan is another one then,
-// nothing is written. The changes go to --record before the commit, with the ids of
-// the new releases; its last line says "applied" once the commit succeeded.
+// --confirm closes the site's releases, labels and artists to other writers, plans
+// again, and writes only when the digest equals --expect-plan. All of it is one
+// transaction with a few statements for any number of albums, so an editor who
+// saves meanwhile waits for some seconds. The changes go to --record before the
+// commit, with the ids of the new releases; its last line says "applied" once the
+// commit succeeded.
 //
 // The undo deletes a release only while it is as the save made it: the same row,
 // credits and label, and in nobody's collection, saves, tags, comments, edits,
 // reports, requests, links or radio plays. The radio matcher links plays to
-// releases by itself, so an undo reaches fewer albums the later it comes.
+// releases by itself, so an undo reaches fewer albums the later it comes. Something
+// put on a release in the moment of the undo's commit can be left without it, as
+// when an editor deletes a release.
 //
 // It opens no connection but to the database, looks for no cover and queues no
 // search for one. What the site does with the new releases:
@@ -194,8 +195,7 @@ func openSource(opts options, target string) (source, error) {
 		intro: fmt.Sprintf("Report: %s, made %s, from the download exported %s\nProposed albums of the era %s: %d; limit of this run: %s\nExcluded artists: %d, from %d files\n",
 			opts.albumsPath, r.GeneratedAt.UTC().Format(time.RFC3339), r.Download.ExportedAt.UTC().Format(time.RFC3339),
 			opts.era, r.Counts.Proposed[opts.era].Albums, limit, len(excluded.Artists), len(opts.excludePaths)),
-		// The plan's own recheck locks, once the albums are written.
-		lock: func(*gorm.DB) error { return nil },
+		lock: lockOurs,
 		plan: func(tx *gorm.DB) (plan, error) {
 			ours, err := albums.ReadOurs(tx)
 			if err != nil {

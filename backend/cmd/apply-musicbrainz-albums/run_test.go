@@ -254,7 +254,7 @@ func (s *ApplySuite) flush(user uint) []int {
 func (s *ApplySuite) TestManyAlbumsAreOneMessageAndOldOnesNone() {
 	sun, moon, star := s.artist("Sun", 1), s.artist("Moon", 2), s.artist("Star", 3)
 	fan, oldFan := s.follower(sun, moon), s.follower(star)
-	for i := range 60 {
+	for i := range 520 { // more than one insert takes
 		s.propose(fmt.Sprintf("Sunlight %c%c", 'a'+i/26, 'a'+i%26), soon(), sun)
 	}
 	s.propose("Moonlight", soon(), moon)
@@ -267,15 +267,15 @@ func (s *ApplySuite) TestManyAlbumsAreOneMessageAndOldOnesNone() {
 
 	opts := s.options()
 	out, _ := s.dryRun(opts)
-	s.Contains(out, "61 albums are new and have their day; 61 of them are by an artist somebody follows")
+	s.Contains(out, "521 albums are new and have their day; 521 of them are by an artist somebody follows")
 	s.Contains(out, "and 1 followers get them in their one message for that week. Not in it: 3 without a day, 1 too old or too far ahead.")
-	s.Contains(out, "Personal Atom feed: 65 albums are by an artist somebody follows, and go in the feeds of 2 followers.")
+	s.Contains(out, "Personal Atom feed: 525 albums are by an artist somebody follows, and go in the feeds of 2 followers.")
 	s.apply(opts)
 	opts.era = albums.Older
 	s.apply(opts)
-	s.Len(s.releases(), 67)
+	s.Len(s.releases(), 527)
 
-	s.Equal([]int{61}, s.flush(fan), "one message for the week, without the year, the month and the old one")
+	s.Equal([]int{521}, s.flush(fan), "one message for the week, without the year, the month and the old one")
 	s.Empty(s.flush(oldFan), "back catalogue and a year alone are no news")
 
 	var all []string
@@ -481,21 +481,20 @@ func (s *ApplySuite) TestConfirmRefusesAPlanThatChanged() {
 	s.Empty(s.releases())
 }
 
-// What the site commits while the albums are written is seen before the commit. A
-// trigger stands in for the other writer: it renames the artist with the first
-// album, after the plan was compared.
-func (s *ApplySuite) TestAChangeWhileWritingRollsBack() {
+// A run that fails after the record was written leaves nothing, and its record
+// undoes nothing.
+func (s *ApplySuite) TestAFailedWriteLeavesNothing() {
 	sun := s.artist("Sun", 1)
 	s.propose("Kite", soon(), sun)
 	s.propose("Gnosis", soon(), sun)
 	opts := s.options()
 	_, digest := s.dryRun(opts)
-	s.Require().NoError(s.db.Exec(fmt.Sprintf(`
-CREATE FUNCTION rename_artist() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE artists SET name = 'Eclipse' WHERE id = %d; RETURN NULL; END $$;
-CREATE TRIGGER rename_artist AFTER INSERT ON artist_releases FOR EACH ROW EXECUTE FUNCTION rename_artist()`, sun.ArtistID)).Error)
+	s.Require().NoError(s.db.Exec(`
+CREATE FUNCTION refuse_credit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+CREATE TRIGGER refuse_credit BEFORE INSERT ON artist_releases FOR EACH ROW EXECUTE FUNCTION refuse_credit()`).Error)
 	opts = s.confirmed(opts, digest)
 	_, err := s.run(opts)
-	s.Require().ErrorContains(err, `not applied: the site changed while the albums were written; album `+groupID(1)+`, "Kite": artist `)
+	s.Require().ErrorContains(err, "not applied: failed to create artist-release links")
 	s.Empty(s.releases())
 
 	out, digest := s.dryRun(options{undoPath: opts.RecordPath})
@@ -503,8 +502,7 @@ CREATE TRIGGER rename_artist AFTER INSERT ON artist_releases FOR EACH ROW EXECUT
 	s.True(strings.HasPrefix(digest, "undo0-skip2-"), digest)
 }
 
-// The site's writers wait only before the commit, and a run that cannot have the
-// lock then gives up.
+// A release that is being created could be one of the albums.
 func (s *ApplySuite) TestGivesUpWhileAnotherWriterIsOpen() {
 	sun := s.artist("Sun", 1)
 	s.propose("Kite", soon(), sun)

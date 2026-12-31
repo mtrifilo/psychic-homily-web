@@ -58,13 +58,14 @@ func goesWithTheEntity(table string) bool {
 // about, in a few statements however many they are, and refuses all of them when it
 // has. The caller holds a lock on their rows, which keeps new links, plays and
 // saves away.
+//
+// The other tables have no foreign key, and most of their writers take no lock on
+// the release. So it looks again after the delete, and the caller commits at once:
+// what is written between the two stays behind without its release, as with every
+// delete of an entity.
 func DeleteUnreferencedReleases(tx *gorm.DB, releaseIDs []uint) error {
-	refs, err := ReleaseReferences(tx, releaseIDs)
-	if err != nil {
+	if err := refuseReferences(tx, releaseIDs); err != nil {
 		return err
-	}
-	for id, tables := range refs {
-		return fmt.Errorf("release %d has rows in %s by now", id, strings.Join(tables, ", "))
 	}
 	for _, ref := range entityRefsWalkedOnDelete() {
 		if !goesWithTheEntity(ref.table) {
@@ -81,6 +82,17 @@ func DeleteUnreferencedReleases(tx *gorm.DB, releaseIDs []uint) error {
 	}
 	if res.RowsAffected != int64(len(releaseIDs)) {
 		return fmt.Errorf("%d releases deleted, not %d", res.RowsAffected, len(releaseIDs))
+	}
+	return refuseReferences(tx, releaseIDs)
+}
+
+func refuseReferences(tx *gorm.DB, releaseIDs []uint) error {
+	refs, err := ReleaseReferences(tx, releaseIDs)
+	if err != nil {
+		return err
+	}
+	for id, tables := range refs {
+		return fmt.Errorf("release %d has rows in %s by now", id, strings.Join(tables, ", "))
 	}
 	return nil
 }

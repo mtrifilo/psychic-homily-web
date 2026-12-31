@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lib/pq"
 	"gorm.io/gorm"
 
 	apperrors "psychic-homily-backend/internal/errors"
@@ -32,62 +33,7 @@ import (
 // are seen — a deliberate change from the pre-refactor CreateRelease (which checked on
 // the base DB), matching the FindOrCreateArtistTx funnel.
 func createReleaseTx(tx *gorm.DB, req *contracts.CreateReleaseRequest, source string, apply func(*catalogm.Release)) (*catalogm.Release, error) {
-	release, err := insertReleaseTx(tx, req, source, apply)
-	if err != nil {
-		return nil, err
-	}
-
-	// Keep the artist Bandcamp embed fresh: if this release carries an
-	// embeddable /album|/track Bandcamp link and a credited artist's embed is still
-	// NULL, fill it (release_derived). Same tx, so a failure rolls the whole create
-	// back. No-op when there's no Bandcamp link or no empty artist.
-	if err := fillReleaseDerivedEmbedsForRelease(tx, release.ID); err != nil {
-		return nil, err
-	}
-
-	// Prompt on-create cover-art enrichment via the transactional outbox. Same tx as
-	// the release create (atomic), best-effort (never fails the create, see
-	// enqueueImageEnrich).
-	enqueueImageEnrich(tx, catalogm.ImageEnrichEntityRelease, release.ID)
-
-	// The release-alert accrual hook; see enqueueArtistReleaseAlerts.
-	enqueueArtistReleaseAlerts(tx, release, creditedArtistIDs(req))
-
-	return release, nil
-}
-
-// creditedArtistIDs are the artists of a request, each once: artist_releases is
-// keyed on (artist_id, release_id, role), so one artist can be credited in two
-// roles and must still be one accrual.
-func creditedArtistIDs(req *contracts.CreateReleaseRequest) []uint {
-	ids := make([]uint, 0, len(req.Artists))
-	for _, a := range req.Artists {
-		ids = append(ids, a.ArtistID)
-	}
-	slices.Sort(ids)
-	return slices.Compact(ids)
-}
-
-// insertReleaseTx is the part of createReleaseTx that every new release needs: the
-// row with its slug, its credits and its links. It starts nothing that follows
-// from them, so a caller other than createReleaseTx has to decide on that.
-func insertReleaseTx(tx *gorm.DB, req *contracts.CreateReleaseRequest, source string, apply func(*catalogm.Release)) (*catalogm.Release, error) {
-	releaseType := catalogm.ReleaseType(req.ReleaseType)
-	if releaseType == "" {
-		releaseType = catalogm.ReleaseTypeLP
-	}
-
-	slug := uniqueReleaseSlugTx(tx, req.Title)
-	release := &catalogm.Release{
-		Title:       req.Title,
-		Slug:        &slug,
-		ReleaseType: releaseType,
-		ReleaseYear: req.ReleaseYear,
-		ReleaseDate: req.ReleaseDate,
-		CoverArtURL: req.CoverArtURL,
-		Description: req.Description,
-		DataSource:  &source,
-	}
+	release := newRelease(req, uniqueReleaseSlugTx(tx, req.Title), source)
 	if apply != nil {
 		apply(release)
 	}
@@ -97,20 +43,16 @@ func insertReleaseTx(tx *gorm.DB, req *contracts.CreateReleaseRequest, source st
 	}
 
 	// Create artist_releases entries
-	for i, artistEntry := range req.Artists {
-		role := artistEntry.Role
-		if role == "" {
-			role = string(catalogm.ArtistReleaseRoleMain)
-		}
-		ar := &catalogm.ArtistRelease{
-			ArtistID:  artistEntry.ArtistID,
-			ReleaseID: release.ID,
-			Role:      catalogm.ArtistReleaseRole(role),
-			Position:  i,
-		}
-		if err := tx.Create(ar).Error; err != nil {
+	//
+	// The credited ids feed the release-alert accrual below, de-duplicated
+	// because artist_releases is keyed on (artist_id, release_id, role): one
+	// artist credited in two roles must still be one accrual.
+	creditedArtistIDs := make([]uint, 0, len(req.Artists))
+	for _, ar := range newReleaseCredits(release.ID, req.Artists) {
+		if err := tx.Create(&ar).Error; err != nil {
 			return nil, fmt.Errorf("failed to create artist-release link: %w", err)
 		}
+		creditedArtistIDs = append(creditedArtistIDs, ar.ArtistID)
 	}
 
 	// Create external links, refusing the whole release rather than dropping a
@@ -137,7 +79,57 @@ func insertReleaseTx(tx *gorm.DB, req *contracts.CreateReleaseRequest, source st
 		}
 	}
 
+	// PSY-1189: keep the artist Bandcamp embed fresh — if this release carries an
+	// embeddable /album|/track Bandcamp link and a credited artist's embed is still
+	// NULL, fill it (release_derived). Same tx, so a failure rolls the whole create
+	// back. No-op when there's no Bandcamp link or no empty artist.
+	if err := fillReleaseDerivedEmbedsForRelease(tx, release.ID); err != nil {
+		return nil, err
+	}
+
+	// PSY-1247: prompt on-create cover-art enrichment via the transactional outbox.
+	// Same tx as the release create (atomic), best-effort (never fails the create —
+	// see enqueueImageEnrich).
+	enqueueImageEnrich(tx, catalogm.ImageEnrichEntityRelease, release.ID)
+
+	// The release-alert accrual hook; see enqueueArtistReleaseAlerts. A release
+	// created outside createReleaseTx never alerts.
+	slices.Sort(creditedArtistIDs)
+	enqueueArtistReleaseAlerts(tx, release, slices.Compact(creditedArtistIDs))
+
 	return release, nil
+}
+
+// newRelease is the row for a request, not yet inserted.
+func newRelease(req *contracts.CreateReleaseRequest, slug, source string) *catalogm.Release {
+	releaseType := catalogm.ReleaseType(req.ReleaseType)
+	if releaseType == "" {
+		releaseType = catalogm.ReleaseTypeLP
+	}
+	return &catalogm.Release{
+		Title:       req.Title,
+		Slug:        &slug,
+		ReleaseType: releaseType,
+		ReleaseYear: req.ReleaseYear,
+		ReleaseDate: req.ReleaseDate,
+		CoverArtURL: req.CoverArtURL,
+		Description: req.Description,
+		DataSource:  &source,
+	}
+}
+
+// newReleaseCredits are the credits of a release in the order of the request, not
+// yet inserted.
+func newReleaseCredits(releaseID uint, artists []contracts.CreateReleaseArtistEntry) []catalogm.ArtistRelease {
+	credits := make([]catalogm.ArtistRelease, 0, len(artists))
+	for i, entry := range artists {
+		role := catalogm.ArtistReleaseRole(entry.Role)
+		if role == "" {
+			role = catalogm.ArtistReleaseRoleMain
+		}
+		credits = append(credits, catalogm.ArtistRelease{ArtistID: entry.ArtistID, ReleaseID: releaseID, Role: role, Position: i})
+	}
+	return credits
 }
 
 // uniqueReleaseSlugTx generates a slug unique among releases, scoped to tx.
@@ -148,6 +140,30 @@ func uniqueReleaseSlugTx(tx *gorm.DB, title string) string {
 		tx.Model(&catalogm.Release{}).Where("slug = ?", candidate).Count(&count)
 		return count > 0
 	})
+}
+
+// uniqueReleaseSlugsTx generates a slug for each title as uniqueReleaseSlugTx does,
+// different from each other too, with one statement for all of them. The caller
+// keeps other writers from releases until it has inserted them.
+func uniqueReleaseSlugsTx(tx *gorm.DB, titles []string) ([]string, error) {
+	slugs := make([]string, len(titles))
+	for i, title := range titles {
+		slugs[i] = utils.GenerateArtistSlug(title)
+	}
+	var stored []string
+	if err := tx.Raw(`SELECT slug FROM releases WHERE slug = ANY(?) OR regexp_replace(slug, '-[0-9]+$', '') = ANY(?)`,
+		pq.Array(slugs), pq.Array(slugs)).Scan(&stored).Error; err != nil {
+		return nil, fmt.Errorf("reading the slugs of releases: %w", err)
+	}
+	taken := make(map[string]bool, len(stored)+len(slugs))
+	for _, slug := range stored {
+		taken[slug] = true
+	}
+	for i, slug := range slugs {
+		slugs[i] = utils.GenerateUniqueSlug(slug, func(candidate string) bool { return taken[candidate] })
+		taken[slugs[i]] = true
+	}
+	return slugs, nil
 }
 
 // FindOrCreateReleaseByReleaseGroupMBID is the exact, artist-anchored release dedup

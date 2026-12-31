@@ -39,43 +39,82 @@ func (a MusicBrainzAlbum) Announceable(now time.Time) bool {
 	return is
 }
 
-// CreateMusicBrainzAlbumTx creates a release from a copy of MusicBrainz, with
-// MusicBrainz as the source of the release and of its label. Finding out whether
-// we have the album is the caller's: a second release with the release group id is
-// refused by the unique index.
+// insertBatch is how many rows one statement inserts.
+const insertBatch = 500
+
+// CreateMusicBrainzAlbumsTx creates releases from a copy of MusicBrainz, with
+// MusicBrainz as the source of each release and of its label. It takes a few
+// statements however many they are. Finding out whether we have an album is the
+// caller's: a second release with a release group id is refused by the unique
+// index. The caller also keeps other writers from releases.
 //
 // Unlike createReleaseTx it queues no cover search, since a copy is read so that
-// nothing is asked outside, and only an Announceable album goes in the weekly
+// nothing is asked outside, and only the Announceable albums go in the weekly
 // roundup of the artists' followers.
-func CreateMusicBrainzAlbumTx(tx *gorm.DB, album MusicBrainzAlbum) error {
-	switch {
-	case album.ReleaseID == 0:
-		return errors.New("the release id is required")
-	case !utils.IsValidMBID(album.ReleaseGroupID):
-		return fmt.Errorf("invalid release-group MBID %q", album.ReleaseGroupID)
-	case strings.TrimSpace(album.Title) == "":
-		return errors.New("release title is required")
-	case len(album.Artists) == 0:
-		return errors.New("the album has no artist")
+func CreateMusicBrainzAlbumsTx(tx *gorm.DB, albums []MusicBrainzAlbum) error {
+	titles := make([]string, len(albums))
+	for i, album := range albums {
+		if err := album.validate(); err != nil {
+			return fmt.Errorf("album %q, %q: %w", album.ReleaseGroupID, album.Title, err)
+		}
+		titles[i] = album.Title
 	}
-	req := &contracts.CreateReleaseRequest{Title: album.Title, ReleaseType: string(album.Type), ReleaseYear: album.ReleaseYear, ReleaseDate: album.ReleaseDate, Artists: album.Artists}
-	release, err := insertReleaseTx(tx, req, catalogm.ConnectionFactSourceMusicBrainz, func(r *catalogm.Release) {
-		r.ID = album.ReleaseID
-		r.MusicBrainzReleaseGroupID = &album.ReleaseGroupID
-	})
+	slugs, err := uniqueReleaseSlugsTx(tx, titles)
 	if err != nil {
 		return err
 	}
-	if album.LabelID != nil {
-		if err := tx.Create(&catalogm.ReleaseLabel{ReleaseID: release.ID, LabelID: *album.LabelID}).Error; err != nil {
-			return fmt.Errorf("failed to create release-label link: %w", err)
+	now := time.Now()
+	var releases []*catalogm.Release
+	var credits, news []catalogm.ArtistRelease
+	var labels []catalogm.ReleaseLabel
+	var sources []catalogm.ReleaseLabelAssertion
+	for i, album := range albums {
+		release := newRelease(&contracts.CreateReleaseRequest{Title: album.Title, ReleaseType: string(album.Type), ReleaseYear: album.ReleaseYear, ReleaseDate: album.ReleaseDate},
+			slugs[i], catalogm.ConnectionFactSourceMusicBrainz)
+		release.ID, release.MusicBrainzReleaseGroupID = album.ReleaseID, &album.ReleaseGroupID
+		releases = append(releases, release)
+		by := newReleaseCredits(album.ReleaseID, album.Artists)
+		credits = append(credits, by...)
+		if album.Announceable(now) {
+			news = append(news, by...)
 		}
-		if err := tx.Create(&catalogm.ReleaseLabelAssertion{ReleaseID: release.ID, LabelID: *album.LabelID, Source: catalogm.ConnectionFactSourceMusicBrainz}).Error; err != nil {
-			return fmt.Errorf("failed to record release-label source: %w", err)
+		if album.LabelID != nil {
+			labels = append(labels, catalogm.ReleaseLabel{ReleaseID: album.ReleaseID, LabelID: *album.LabelID})
+			sources = append(sources, catalogm.ReleaseLabelAssertion{ReleaseID: album.ReleaseID, LabelID: *album.LabelID, Source: catalogm.ConnectionFactSourceMusicBrainz})
 		}
 	}
-	if album.Announceable(time.Now()) {
-		enqueueArtistReleaseAlerts(tx, release, creditedArtistIDs(req))
+	if err := tx.CreateInBatches(releases, insertBatch).Error; err != nil {
+		return fmt.Errorf("failed to create releases: %w", err)
+	}
+	if err := tx.CreateInBatches(credits, insertBatch).Error; err != nil {
+		return fmt.Errorf("failed to create artist-release links: %w", err)
+	}
+	if len(labels) > 0 {
+		if err := tx.CreateInBatches(labels, insertBatch).Error; err != nil {
+			return fmt.Errorf("failed to create release-label links: %w", err)
+		}
+		if err := tx.CreateInBatches(sources, insertBatch).Error; err != nil {
+			return fmt.Errorf("failed to record release-label sources: %w", err)
+		}
+	}
+	if len(news) > 0 && artistReleaseAlertsEnabled() {
+		if err := accrueReleaseAlerts(tx, news, now); err != nil {
+			return fmt.Errorf("failed to put releases in the roundup: %w", err)
+		}
+	}
+	return nil
+}
+
+func (a MusicBrainzAlbum) validate() error {
+	switch {
+	case a.ReleaseID == 0:
+		return errors.New("the release id is required")
+	case !utils.IsValidMBID(a.ReleaseGroupID):
+		return errors.New("the release-group MBID is not valid")
+	case strings.TrimSpace(a.Title) == "":
+		return errors.New("release title is required")
+	case len(a.Artists) == 0:
+		return errors.New("the album has no artist")
 	}
 	return nil
 }
