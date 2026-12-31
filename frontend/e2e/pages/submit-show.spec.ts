@@ -125,6 +125,55 @@ test.describe('Submit a show', () => {
       })
     ).toBeVisible({ timeout: 10_000 })
   })
+
+  test('can submit a party night that names nobody', async ({
+    authenticatedPage,
+    cleanBetweenRetries: _cleanup,
+  }) => {
+    test.slow()
+
+    await authenticatedPage.goto('/shows/submit')
+    await authenticatedPage
+      .getByLabel('Show Title (Optional)')
+      .fill('E2E Sample Disco')
+    await authenticatedPage
+      .getByLabel('Kind of night (optional)')
+      .fill('dance party')
+    await authenticatedPage
+      .getByRole('checkbox', { name: 'This is a party or dance night' })
+      .check()
+
+    await authenticatedPage.locator('[id="venue.name"]').fill('Valley Bar')
+    await authenticatedPage
+      .getByRole('listbox')
+      .getByRole('option', { name: /Valley Bar/ })
+      .click()
+    await expect(
+      authenticatedPage.locator('[id="venue.city"]')
+    ).toHaveValue('Phoenix', { timeout: 10_000 })
+
+    const date = new Date()
+    date.setDate(date.getDate() + 2)
+    await authenticatedPage
+      .locator('#date')
+      .fill(date.toISOString().split('T')[0])
+
+    const [response] = await Promise.all([
+      authenticatedPage.waitForResponse(
+        res => res.url().endsWith('/shows') && res.request().method() === 'POST'
+      ),
+      authenticatedPage.getByRole('button', { name: 'Submit Show' }).click(),
+    ])
+    expect(response.status()).toBe(200)
+    const show = await response.json()
+    expect(show.is_party_night).toBe(true)
+    expect(show.artists).toEqual([])
+
+    await authenticatedPage.goto(`/shows/${show.slug}`)
+    await expect(
+      authenticatedPage.getByRole('heading', { level: 1, name: /E2E Sample Disco/ })
+    ).toBeVisible({ timeout: 10_000 })
+  })
 })
 
 unauthTest.describe('Submit show — unauthenticated', () => {
