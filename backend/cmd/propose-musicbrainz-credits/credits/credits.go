@@ -29,8 +29,12 @@ const (
 	// AlbumUnsafe: an artist credited on the album now is SharedID or Excluded, so
 	// the album itself may be the wrong act's.
 	AlbumUnsafe Reason = "album_credits_an_unsafe_artist"
-	// AlbumUnconfirmed: no artist we credit on the album is one that MusicBrainz
-	// credits, by id or as a joint entry, so the album may be the wrong act's.
+	// OtherHasName: another artist of ours has the credited name, and the one with
+	// the id does not, so the id may be on the wrong one.
+	OtherHasName Reason = "another_artist_has_the_name"
+	// AlbumUnconfirmed: the album has no artist, or one that MusicBrainz credits
+	// neither by id nor as a part of a joint entry. The album may be the wrong
+	// act's, or that artist a second entry for the missing one.
 	AlbumUnconfirmed Reason = "album_artists_not_confirmed"
 	// Compilation: MusicBrainz or we call the album a compilation.
 	Compilation Reason = "compilation"
@@ -42,7 +46,7 @@ const (
 )
 
 // Reasons are in the order in which the first one of a credit is chosen.
-var Reasons = []Reason{NoID, UnknownID, SharedID, Excluded, SameName, AlbumExcluded, AlbumUnsafe, AlbumUnconfirmed, Compilation, UnclearWord, UnconfirmedWord}
+var Reasons = []Reason{NoID, UnknownID, SharedID, Excluded, SameName, OtherHasName, AlbumExcluded, AlbumUnsafe, AlbumUnconfirmed, Compilation, UnclearWord, UnconfirmedWord}
 
 type Report struct {
 	DryRun      bool      `json:"dry_run"`
@@ -58,8 +62,8 @@ type Report struct {
 	// and --exclude-releases.
 	ExclusionFiles        []string `json:"exclusion_files"`
 	ReleaseExclusionFiles []string `json:"release_exclusion_files"`
-	// LinkExclusions counts the entries on one link, which hold back nothing here.
-	LinkExclusions int `json:"exclusions_on_one_link"`
+	// FieldExclusions counts the entries on one field, which hold back nothing here.
+	FieldExclusions int `json:"exclusions_on_one_field"`
 	// ExcludedGone are the excluded artists that this database does not have, such
 	// as one joined into its duplicate: they hold back nothing, and the entry may
 	// belong on another. ExcludedReleasesUnread are the excluded releases that
@@ -74,8 +78,8 @@ type Report struct {
 	// soonest first, then the others by id; the albums of one artist by id.
 	Proposed []Credit `json:"proposed"`
 	Held     []Credit `json:"held"`
-	// JointEntries are artists of ours that stand for two or more of the artists of
-	// an album under one name.
+	// JointEntries are artists of ours without a MusicBrainz id that stand for two
+	// or more of the artists of an album under one name.
 	JointEntries []JointEntry `json:"joint_entries"`
 	// NotInDownload are the albums whose release group id the download lacks.
 	NotInDownload []Album `json:"not_in_download"`
@@ -135,11 +139,13 @@ type MusicBrainz struct {
 	Credit string `json:"credit"`
 	// Position is the artist's place in Credit, from 0. It is no place among the
 	// artists that our album has.
-	Position       int    `json:"position_in_credit"`
-	ArtistID       string `json:"artist_id"`
-	Name           string `json:"name"`
-	CreditedAs     string `json:"credited_as"`
-	NameDiffers    bool   `json:"name_differs"`
+	Position    int    `json:"position_in_credit"`
+	ArtistID    string `json:"artist_id"`
+	Name        string `json:"name"`
+	CreditedAs  string `json:"credited_as"`
+	NameDiffers bool   `json:"name_differs"`
+	// ByNameOnly is set when our artist does not have ArtistID, only the name.
+	ByNameOnly     bool   `json:"matched_by_name_only"`
 	Disambiguation string `json:"disambiguation"`
 }
 
@@ -173,7 +179,8 @@ type Counts struct {
 	// AlbumsOfJointEntry counts those that one of JointEntries holds.
 	AlbumsOfJointEntry int `json:"albums_of_a_joint_entry"`
 	ArtistIDsUnknown   int `json:"our_artist_ids_not_in_download"`
-	// AlreadyCredited counts credits of MusicBrainz that the album has.
+	// AlreadyCredited counts credits of MusicBrainz that the album has, by an artist
+	// whose id is safe or when no other artist of ours could be meant.
 	AlreadyCredited int `json:"already_credited"`
 	// NotOurs counts credits of MusicBrainz for artists we do not have, by id or,
 	// where our artist has no id to trust, by name.

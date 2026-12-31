@@ -24,9 +24,9 @@
 //
 // A missing credit is also held back when the id of the artist is on several of
 // our artists, when the artist or the album is excluded, when the album credits
-// another entry with the same name, when an artist the album has now is unsafe in
-// that way or none of them is confirmed by MusicBrainz's credit, and when the
-// album is a compilation.
+// another entry with the same name, when only another artist of ours has the
+// credited name, when an artist the album has now is unsafe in that way or is not
+// in MusicBrainz's credit, and when the album is a compilation.
 // An artist of ours with a credited name but no id, or an id that is not to be
 // trusted, is listed and never proposed: as held back, or beside the proposal when
 // another artist of ours has the credited id.
@@ -35,7 +35,7 @@
 //
 // --exclude names a JSON list of {"artist_id": 12, "field": "*", "reason": "..."},
 // the format mbtool.Exclusion describes. An entry on another field than "*" is
-// about one link and holds back nothing here. --exclude-releases names a list of
+// about that field and holds back nothing here. --exclude-releases names a list of
 // {"release_id": 34, "reason": "..."}, and holds back every credit on them.
 //
 // The JSON also holds a random sample of the proposals to check by hand.
@@ -138,15 +138,15 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 		return err
 	}
 	r := credits.Report{DryRun: true, GeneratedAt: time.Now().UTC(), ExclusionFiles: opts.excludePaths, ReleaseExclusionFiles: opts.excludeReleasePaths,
-		LinkExclusions: excluded.LinkEntries, Upcoming: mbtool.UpcomingRule, Rules: rules}
+		FieldExclusions: excluded.FieldEntries, Upcoming: mbtool.UpcomingRule, Rules: rules}
 	r.Download.Directory, r.Download.ExportedAt = opts.dumpDir, dump.ExportedAt.UTC()
 	if r.Database, err = mbtool.Target(database, environment); err != nil {
 		return err
 	}
 	mbtool.Say(w, "=== Credits missing on our albums, from MusicBrainz: PROPOSALS (no database writes) ===\n")
 	mbtool.Say(w, "Target: %s\nDownload: %s, exported %s\n", r.Database, opts.dumpDir, r.Download.ExportedAt.Format(time.RFC3339))
-	mbtool.Say(w, "Excluded artists: %d, from %d files; entries on one link, which count for nothing here: %d\n",
-		len(excluded.Artists), len(opts.excludePaths), excluded.LinkEntries)
+	mbtool.Say(w, "Excluded artists: %d, from %d files; entries on one field, which count for nothing here: %d\n",
+		len(excluded.Artists), len(opts.excludePaths), excluded.FieldEntries)
 	mbtool.Say(w, "Excluded albums: %d, from %d files\n\n", len(excludedReleases), len(opts.excludeReleasePaths))
 
 	artists, albums, err := loadOurs(database.WithContext(ctx))

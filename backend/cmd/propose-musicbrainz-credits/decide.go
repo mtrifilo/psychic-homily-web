@@ -174,22 +174,32 @@ func (d *decider) decideAlbum(album *ourAlbum) {
 			continue
 		}
 		if has := slices.IndexFunc(album.credited, func(now ourCredit) bool { return slices.Contains(holders, now.artist) }); has >= 0 {
-			r.Counts.AlreadyCredited++
-			if roles := album.credited[has].roles; reading.Roles != nil && !slices.Contains(roles, string(role.Role)) {
-				r.Counts.RolesDiffer[strings.Join(roles, "+")+", "+string(role.Role)]++
+			// The id or name of an unsafe artist can be another of ours, who is missing.
+			others := slices.DeleteFunc(slices.Concat(holders, namesakes), func(a *ourArtist) bool {
+				return slices.ContainsFunc(album.credited, func(now ourCredit) bool { return now.artist == a })
+			})
+			if len(others) == 0 || len(d.unsafe(album.credited[has].artist)) == 0 {
+				r.Counts.AlreadyCredited++
+				if roles := album.credited[has].roles; reading.Roles != nil && !slices.Contains(roles, string(role.Role)) {
+					r.Counts.RolesDiffer[strings.Join(roles, "+")+", "+string(role.Role)]++
+				}
+				continue
 			}
-			continue
+			holders, namesakes = others, nil
 		}
 		for _, a := range holders {
 			missing := credits.Credit{Album: album.Album, Artist: *a, Role: string(role.Role), Word: role.Word, HeldWord: reading.HeldWord, CreditedNow: now,
 				MusicBrainz: credits.MusicBrainz{ReleaseGroupID: their.MBID, Title: their.Title, TitleDiffers: mbtool.NameKey(album.Title) != mbtool.NameKey(their.Title),
 					SecondaryTypes: append([]string{}, their.SecondaryTypes...), Credit: mbdump.CreditText(their.Credits), Position: i,
 					ArtistID: c.MBID, Name: c.Name, CreditedAs: c.CreditedAs, Disambiguation: c.Disambiguation,
-					NameDiffers: !isNamed(a, c)}}
+					NameDiffers: !isNamed(a, c), ByNameOnly: d.current(a.MBID) != c.MBID}}
 			for _, other := range namesakes {
 				missing.Namesakes = append(missing.Namesakes, credits.Namesake{ArtistID: other.ArtistID, Name: other.Name})
 			}
 			held := d.holdArtist(a, c, album)
+			if len(namesakes) > 0 && !isNamed(a, c) {
+				held[credits.OtherHasName] = "the credited name is that of " + describe(namesakes, a)
+			}
 			for _, reason := range credits.Reasons {
 				why, ok := held[reason]
 				if !ok {
@@ -236,17 +246,20 @@ func (d *decider) named(c mbdump.CreditedArtist) []*ourArtist {
 // them, and says what about them or the album holds back everything else on it.
 func (d *decider) creditedNow(album *ourAlbum, their *mbdump.AlbumCredit) ([]credits.CreditedNow, holding) {
 	now, held := []credits.CreditedNow{}, holding{}
-	confirmed, byJointEntry, byName := false, false, false
-	var unsafe []string
+	byJointEntry := false
+	var unsafe, unconfirmed []string
 	for _, c := range album.credited {
-		inCredit := c.artist.MBID != "" && slices.ContainsFunc(their.Credits, func(t mbdump.CreditedArtist) bool { return t.MBID == d.current(c.artist.MBID) })
+		id := d.current(c.artist.MBID)
+		inCredit := id != "" && slices.ContainsFunc(their.Credits, func(t mbdump.CreditedArtist) bool { return t.MBID == id })
 		now = append(now, credits.CreditedNow{ArtistID: c.artist.ArtistID, Name: c.artist.Name, Roles: c.roles, InCredit: inCredit})
-		if isJointEntry(c.artist, their) {
+		// One with an id of its own that MusicBrainz knows is an act, not a joint entry.
+		switch joint := d.theirs.Artists[c.artist.MBID] == "" && isJointEntry(c.artist, their); {
+		case joint:
 			d.joint[c.artist] = append(d.joint[c.artist], album.Album)
 			byJointEntry = true
+		case !inCredit:
+			unconfirmed = append(unconfirmed, fmt.Sprintf("artist %d, %s", c.artist.ArtistID, c.artist.Name))
 		}
-		confirmed = confirmed || inCredit || byJointEntry
-		byName = byName || slices.ContainsFunc(their.Credits, func(t mbdump.CreditedArtist) bool { return isNamed(c.artist, t) })
 		against := d.unsafe(c.artist)
 		for _, reason := range slices.Sorted(maps.Keys(against)) {
 			unsafe = append(unsafe, against[reason])
@@ -261,14 +274,10 @@ func (d *decider) creditedNow(album *ourAlbum, their *mbdump.AlbumCredit) ([]cre
 	if len(unsafe) > 0 {
 		held[credits.AlbumUnsafe] = strings.Join(unsafe, "; ")
 	}
-	switch {
-	case confirmed:
-	case len(album.credited) == 0:
+	if len(album.credited) == 0 {
 		held[credits.AlbumUnconfirmed] = "the album has no artist here"
-	case byName:
-		held[credits.AlbumUnconfirmed] = "an artist that the album has here has only the name of one that MusicBrainz credits, not the id"
-	default:
-		held[credits.AlbumUnconfirmed] = "MusicBrainz credits none of the artists that the album has here"
+	} else if len(unconfirmed) > 0 {
+		held[credits.AlbumUnconfirmed] = "MusicBrainz does not credit the id of " + strings.Join(unconfirmed, " and ") + ", whom the album has here"
 	}
 	if album.Type == string(catalogm.ReleaseTypeCompilation) || slices.Contains(their.SecondaryTypes, compilationType) {
 		held[credits.Compilation] = "the album is a compilation"
@@ -296,22 +305,28 @@ func isJointEntry(a *ourArtist, their *mbdump.AlbumCredit) bool {
 	for _, c := range their.Credits {
 		credited, own = append(credited, mbtool.NameKey(c.CreditedAs)), append(own, mbtool.NameKey(c.Name))
 	}
-	return joins(mbtool.NameKey(a.Name), credited) || joins(mbtool.NameKey(a.Name), own)
+	name := mbtool.NameKey(a.Name)
+	// A band whose whole name is credited is itself.
+	return !slices.Contains(slices.Concat(credited, own), name) && (joins(name, credited) || joins(name, own))
 }
 
-// joins reports whether name is made of two or more of parts and words that join.
-func joins(name string, parts []string) bool {
-	// A part can hold another, so the longest is taken out first.
-	slices.SortStableFunc(parts, func(a, b string) int { return len(b) - len(a) })
-	const taken = "\x00"
-	for _, part := range parts {
-		if part != "" {
-			name = strings.Replace(name, part, taken, 1)
+// joins reports whether name is one of names, a text that joins, another of names
+// and so on. A name of its own is not enough for isJointEntry, which rules it out.
+func joins(name string, names []string) bool {
+	for i, first := range names {
+		rest, found := strings.CutPrefix(name, first)
+		if !found || first == "" {
+			continue
+		}
+		if rest == "" {
+			return true
+		}
+		others := slices.Delete(slices.Clone(names), i, i+1)
+		for end := range rest {
+			if mbtool.JoinsNames(rest[:end]) && joins(rest[end:], others) {
+				return true
+			}
 		}
 	}
-	between := strings.Split(name, taken)
-	if len(between) < 3 || between[0] != "" || between[len(between)-1] != "" {
-		return false
-	}
-	return !slices.ContainsFunc(between[1:len(between)-1], func(text string) bool { return !mbtool.JoinsNames(text) })
+	return false
 }

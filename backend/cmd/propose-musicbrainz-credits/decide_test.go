@@ -139,7 +139,7 @@ func TestDecide_HoldsBack(t *testing.T) {
 		"all else on an album of an artist with a shared id": {func(c *catalog, sun *ourArtist) {
 			c.artist(3, "Sun!", "sun")
 			c.album(10, []*ourArtist{sun}, "Sun", " & ", "Moon")
-		}, []string{"2 on 10: main [album_credits_an_unsafe_artist]"}},
+		}, []string{"2 on 10: main [album_credits_an_unsafe_artist]", "3 on 10: main [id_on_several_artists credited_under_the_same_name album_credits_an_unsafe_artist]"}},
 		"an album whose artist MusicBrainz does not credit": {func(c *catalog, sun *ourArtist) {
 			c.album(10, []*ourArtist{sun}, "Moon", " & ", "Star")
 		}, []string{"2 on 10: main [album_artists_not_confirmed]"}},
@@ -148,6 +148,25 @@ func TestDecide_HoldsBack(t *testing.T) {
 		}, []string{"2 on 10: main [album_artists_not_confirmed]"}},
 		"an album known by a name alone": {func(c *catalog, _ *ourArtist) {
 			c.album(10, []*ourArtist{c.artist(3, "The Star", "")}, "the star", " & ", "Moon")
+		}, []string{"2 on 10: main [album_artists_not_confirmed]"}},
+		"an album with another artist besides": {func(c *catalog, sun *ourArtist) {
+			c.album(10, []*ourArtist{sun, c.artist(3, "Moon Trio", "")}, "Sun", " & ", "Moon")
+		}, []string{"2 on 10: main [album_artists_not_confirmed]"}},
+		"one whose id an excluded artist on the album has": {func(c *catalog, sun *ourArtist) {
+			c.artist(3, "Star", "")
+			c.excluded.artists[4] = []string{"the id is another act's"}
+			c.album(10, []*ourArtist{sun, c.artist(4, "Stern", "star")}, "Sun", " & ", "Star")
+		}, []string{"3 on 10: main [our_artist_has_no_id album_credits_an_unsafe_artist]"}},
+		"one whose id another artist on the album has too": {func(c *catalog, sun *ourArtist) {
+			c.album(10, []*ourArtist{sun, c.artist(4, "Mond", "moon")}, "Sun", " & ", "Moon")
+		}, []string{"2 on 10: main [id_on_several_artists album_credits_an_unsafe_artist]"}},
+		"one with another name than the credit and a namesake": {func(c *catalog, sun *ourArtist) {
+			c.artist(3, "Star & Friends", "star")
+			c.artist(4, "Star", "")
+			c.album(10, []*ourArtist{sun}, "Sun", " & ", "Star")
+		}, []string{"3 on 10: main [another_artist_has_the_name]"}},
+		"an album whose joint name is an act with an id": {func(c *catalog, _ *ourArtist) {
+			c.album(10, []*ourArtist{c.artist(3, "Star & Moon", "duo")}, "Star", " & ", "Moon")
 		}, []string{"2 on 10: main [album_artists_not_confirmed]"}},
 		"an album that credits nobody": {func(c *catalog, _ *ourArtist) {
 			c.album(10, nil, "Moon")
@@ -164,14 +183,14 @@ func TestDecide_HoldsBack(t *testing.T) {
 		}, []string{"3 on 10: main [artist_id_not_in_download]"}},
 		"one whose namesake the album credits": {func(c *catalog, sun *ourArtist) {
 			c.album(10, []*ourArtist{sun, c.artist(3, "MOON", "")}, "Sun", " & ", "Moon")
-		}, []string{"2 on 10: main [credited_under_the_same_name]"}},
+		}, []string{"2 on 10: main [credited_under_the_same_name album_artists_not_confirmed]"}},
 		"one whose namesake there is spelled otherwise": {func(c *catalog, sun *ourArtist) {
 			c.album(10, []*ourArtist{sun, c.artist(3, "M.O.O.N.", "")}, "Sun", " & ", "Moon")
-		}, []string{"2 on 10: main [credited_under_the_same_name]"}},
+		}, []string{"2 on 10: main [credited_under_the_same_name album_artists_not_confirmed]"}},
 		"one whose namesake there lacks the accent": {func(c *catalog, sun *ourArtist) {
 			c.artist(4, "Björk", "björk")
 			c.album(10, []*ourArtist{sun, c.artist(3, "Bjork", "")}, "Sun", " & ", "Björk")
-		}, []string{"4 on 10: main [credited_under_the_same_name]"}},
+		}, []string{"4 on 10: main [credited_under_the_same_name album_artists_not_confirmed]"}},
 		"an artist without an id": {func(c *catalog, sun *ourArtist) {
 			c.artist(3, "Star", "")
 			c.album(10, []*ourArtist{sun}, "Sun", " & ", "Star")
@@ -202,6 +221,7 @@ func TestDecide_HoldsBack(t *testing.T) {
 			r := c.decide()
 			assert.Empty(t, r.Proposed)
 			assert.Equal(t, tc.want, lines(r.Held))
+			assert.Equal(t, r.Held[0].Artist.MBID != r.Held[0].MusicBrainz.ArtistID, r.Held[0].MusicBrainz.ByNameOnly)
 			require.Len(t, r.Held[0].Why, len(r.Held[0].Reasons))
 			assert.Equal(t, 1, r.Counts.Held[r.Held[0].Reasons[0]])
 		})
@@ -219,6 +239,7 @@ func TestDecide_NamesASecondEntryBesideTheProposal(t *testing.T) {
 	assert.Equal(t, []string{"2 on 10: main"}, lines(r.Proposed))
 	assert.Equal(t, []credits.Namesake{{ArtistID: 3, Name: "MOON"}}, r.Proposed[0].Namesakes, "one with the id of another act is another act")
 	assert.Equal(t, 1, r.Counts.Proposed.WithNamesake)
+	assert.False(t, r.Proposed[0].MusicBrainz.ByNameOnly)
 	assert.Empty(t, r.Held)
 }
 
@@ -281,6 +302,13 @@ func TestIsJointEntry_ByCreditedNamesOfAnotherLength(t *testing.T) {
 	for _, name := range []string{"Sun Moon & Sun", "Sun Moon and Sun Ra Arkestra"} {
 		assert.True(t, isJointEntry(&credits.Artist{Name: name}, album), name)
 	}
+}
+
+func TestIsJointEntry_WithAGuestNamedLikeAJoiningWord(t *testing.T) {
+	album := newCatalog().album(10, nil, "Sun", " x ", "Moon", " feat. ", "X")
+	assert.True(t, isJointEntry(&credits.Artist{Name: "Sun x Moon"}, album))
+	album = newCatalog().album(10, nil, "Sun & Moon", " with ", "Sun", " & ", "Moon")
+	assert.False(t, isJointEntry(&credits.Artist{Name: "Sun & Moon"}, album), "the band itself is credited")
 }
 
 func TestLooksLike(t *testing.T) {

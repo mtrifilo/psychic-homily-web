@@ -33,12 +33,12 @@ func TestReadExclusions(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 		return path
 	}
-	first := write("first", `[{"artist_id": 1, "field": "*", "reason": "wrong act", "name": "One"}, {"artist_id": 2, "field": "twitter", "reason": "dead"}, {"artist_id": 3, "field": "*"}]`)
+	first := write("first", `[{"artist_id": 1, "field": "*", "reason": "wrong act", "name": "One"}, {"artist_id": 2, "field": "twitter", "reason": "dead"}, {"artist_id": 2, "field": "place"}, {"artist_id": 3, "field": "*"}]`)
 	second := write("second", `[{"artist_id": 1, "field": "*", "reason": "unclear"}, {"artist_id": 1, "field": "*", "reason": "unclear"}]`)
 
 	got, err := ReadExclusions([]string{first, second})
 	require.NoError(t, err)
-	assert.Equal(t, Exclusions{Artists: map[uint][]string{1: {"wrong act", "unclear"}, 3: {""}}, LinkEntries: 1}, got)
+	assert.Equal(t, Exclusions{Artists: map[uint][]string{1: {"wrong act", "unclear"}, 3: {""}}, FieldEntries: 2}, got)
 
 	none, err := ReadExclusions(nil)
 	require.NoError(t, err)

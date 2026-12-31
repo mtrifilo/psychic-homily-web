@@ -17,8 +17,8 @@ const WholeArtist = "*"
 //
 //	[{"artist_id": 12, "field": "*", "reason": "the id is another act's"}]
 //
-// Field is WholeArtist, or a link field when only that link of MusicBrainz is
-// wrong. Other keys are ignored.
+// Field is WholeArtist, or a link field or "place" when only that is wrong in
+// MusicBrainz. Other keys are ignored.
 type Exclusion struct {
 	ArtistID uint   `json:"artist_id"`
 	Field    string `json:"field"`
@@ -27,7 +27,7 @@ type Exclusion struct {
 
 // excludable are the values of Exclusion.Field.
 var excludable = func() []string {
-	fields := []string{WholeArtist}
+	fields := []string{WholeArtist, "place"}
 	for _, link := range LinkColumns(catalogm.Social{}) {
 		fields = append(fields, link.Field)
 	}
@@ -39,8 +39,8 @@ type Exclusions struct {
 	// Artists gives the reasons by artist, each once, for the entries on a whole
 	// artist.
 	Artists map[uint][]string
-	// LinkEntries counts the entries on one link, which say nothing about the id.
-	LinkEntries int
+	// FieldEntries counts the entries on one field, which say nothing about the id.
+	FieldEntries int
 }
 
 // ReadExclusions reads files of Exclusion. An entry without an artist or with an
@@ -53,7 +53,7 @@ func ReadExclusions(paths []string) (Exclusions, error) {
 		case e.ArtistID == 0 || !slices.Contains(excludable, e.Field):
 			return fmt.Errorf("an exclusion needs an artist_id, and a field that is one of %q", excludable)
 		case e.Field != WholeArtist:
-			out.LinkEntries++
+			out.FieldEntries++
 		default:
 			addReason(out.Artists, e.ArtistID, e.Reason)
 		}
