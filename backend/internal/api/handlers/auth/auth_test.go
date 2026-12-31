@@ -3171,6 +3171,9 @@ func TestDeleteAccountHandler_Success(t *testing.T) {
 	if !resp.Body.Success {
 		t.Errorf("expected success=true, got message=%q", resp.Body.Message)
 	}
+	if want := "Your account has been scheduled for deletion. You have 30 days to recover it."; resp.Body.Message != want {
+		t.Errorf("message = %q, want %q", resp.Body.Message, want)
+	}
 	if resp.SetCookie.MaxAge != -1 {
 		t.Errorf("expected cleared cookie (MaxAge=-1), got %d", resp.SetCookie.MaxAge)
 	}

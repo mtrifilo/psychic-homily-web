@@ -131,6 +131,9 @@ export function DeleteAccountDialog({
   const [reason, setReason] = useState('')
   const [confirmed, setConfirmed] = useState(false)
   const [deletionDate, setDeletionDate] = useState<string | null>(null)
+  // Kept here because a finished delete clears the cached summary. Recovery
+  // works by email, so without an address only support can restore an account.
+  const [closedWithoutEmail, setClosedWithoutEmail] = useState(false)
   const [lostReply, setLostReply] = useState(false)
 
   const [accountClosed, setAccountClosed] = useState(false)
@@ -165,6 +168,7 @@ export function DeleteAccountDialog({
     setReason('')
     setConfirmed(false)
     setDeletionDate(null)
+    setClosedWithoutEmail(false)
     deleteAccount.reset()
   }
 
@@ -226,6 +230,7 @@ export function DeleteAccountDialog({
         reason: reason || undefined,
       })
       setDeletionDate(result.deletion_date ?? null)
+      setClosedWithoutEmail(!summary.email)
       setDeleted(true)
       if (pageShown.current) setAccountClosed(true)
       else forgetSession()
@@ -416,8 +421,10 @@ export function DeleteAccountDialog({
                     title="30-Day Grace Period"
                   >
                     Your account will be deactivated immediately, but not
-                    permanently deleted for 30 days. You can recover your
-                    account by contacting support during this period.
+                    permanently deleted for 30 days.{' '}
+                    {summary?.email
+                      ? 'You can recover your account from the sign-in page during this period.'
+                      : 'You can recover your account by contacting support during this period.'}
                   </DeleteAccountNotice>
                 </>
               )}
@@ -469,8 +476,9 @@ export function DeleteAccountDialog({
                   .
                 </p>
                 <p className="mt-2 text-sm text-muted-foreground">
-                  If you change your mind, contact support to recover your
-                  account before the deletion date.
+                  {closedWithoutEmail
+                    ? 'If you change your mind, contact support to recover your account before the deletion date.'
+                    : 'If you change your mind, you can recover your account from the sign-in page before that date.'}
                 </p>
               </div>
 
