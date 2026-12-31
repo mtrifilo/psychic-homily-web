@@ -3,7 +3,6 @@ import { expect, type Page } from '@playwright/test'
 import { runE2ESql } from '../e2e-db'
 import { fillDateOfBirth } from '../helpers/date-of-birth'
 import { createSessionToken } from '../helpers/jwt'
-import { BACKEND_FRONTEND_URL } from '../site-address'
 
 // Every account here is made by its own test, so nothing touches the seeded users.
 
@@ -49,13 +48,16 @@ async function ageTheSignIn(page: Page, userId: number, email: string) {
  * The backend deletes an account without a password only for a request from our
  * own site. On production it knows both addresses of the site
  * (backend/internal/config/backend_origin.go, checked by the Go tests); here it
- * knows only its FRONTEND_URL, so the request names that one.
+ * knows only its FRONTEND_URL, so the request names that one. A stack that
+ * global setup did not start gets the browser's own request.
  */
 async function deleteFromTheBackendsAddress(page: Page) {
+  const origin = process.env.E2E_BACKEND_FRONTEND_URL
+  if (!origin) return
   // Sent from here, because the browser puts back its own Origin on `continue`.
   await page.route('**/auth/account/delete', async route => {
     const response = await route.fetch({
-      headers: { ...route.request().headers(), origin: BACKEND_FRONTEND_URL },
+      headers: { ...route.request().headers(), origin },
     })
     await route.fulfill({ response })
   })

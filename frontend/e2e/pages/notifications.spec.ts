@@ -1,7 +1,7 @@
 import { test, expect } from '../fixtures'
-import { workerStorageState } from '../fixtures/auth'
+import { workerAuthFile, workerStorageState } from '../fixtures/auth'
+import { lookupWorkerUserId } from '../fixtures/test-fixtures-reset'
 import { runE2ESql } from '../e2e-db'
-import { USER_COUNT, userEmailForWorker } from '../global-setup'
 import {
   CLIENT_NAVIGATION_TIMEOUT_MS,
   SEEDED_DETAIL_PATHS,
@@ -79,23 +79,24 @@ test.describe('Notifications inbox', () => {
     expect(markReadBodies).toEqual([{ ids: [ALERT_ID] }])
   })
 
-  // Nothing stubbed: the backend builds the link, from an address that is not
-  // the page's (../site-address.ts).
+  // Nothing stubbed: the link is the backend's own, whose site address is not
+  // the page's (../site-address.ts), and the database shows the row read.
   test('a real alert opens its show without a page load', async ({
     authenticatedPage: page,
   }, testInfo) => {
-    const email = userEmailForWorker(testInfo.workerIndex % USER_COUNT)
+    const userId = await lookupWorkerUserId(workerAuthFile(testInfo.workerIndex))
     const slug = SEEDED_DETAIL_PATHS.show.split('/').pop()
     const alertId = Number(
       runE2ESql(
         `INSERT INTO notification_log
            (user_id, entity_type, entity_id, subject_entity_id, channel, sent_at)
-         SELECT u.id, 'artist_show_alert', s.id, a.id, 'in_app', NOW()
-         FROM users u, shows s, artists a
-         WHERE u.email = '${email}' AND s.slug = '${slug}' AND a.slug = 'calexico'
+         SELECT ${userId}, 'artist_show_alert', s.id, a.id, 'in_app', NOW()
+         FROM shows s, artists a
+         WHERE s.slug = '${slug}' AND a.slug = 'calexico'
          RETURNING id`
       ).split('\n')[0]
     )
+    expect(alertId, 'the seeded show and artist exist').toBeGreaterThan(0)
     try {
       await page.goto('/notifications')
       const row = page.getByRole('main').getByRole('link', { name: /Calexico/ })

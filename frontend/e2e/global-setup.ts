@@ -486,7 +486,9 @@ export default async function globalSetup() {
         `See e2e/playwright.external.config.ts.`
     )
   }
-  await startSiteRedirect()
+  const stopSiteRedirect = await startSiteRedirect()
+  // For the specs: unset when they run against a stack this setup did not start.
+  process.env.E2E_BACKEND_FRONTEND_URL = BACKEND_FRONTEND_URL
   startBackend()
 
   // 4. Wait for backend health
@@ -503,4 +505,5 @@ export default async function globalSetup() {
   await captureAuthState()
 
   log('Global setup complete!')
+  return stopSiteRedirect
 }

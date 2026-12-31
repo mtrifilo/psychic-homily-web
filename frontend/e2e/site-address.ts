@@ -20,11 +20,8 @@ const REDIRECT_PORT = 3010
 /** The backend's FRONTEND_URL: redirects to PAGE_ORIGIN, keeping the path. */
 export const BACKEND_FRONTEND_URL = `http://localhost:${REDIRECT_PORT}`
 
-/**
- * Serve BACKEND_FRONTEND_URL until this process ends. Global setup runs in the
- * Playwright process, so it lasts for the whole run and needs no teardown.
- */
-export function startSiteRedirect(): Promise<void> {
+/** Serve BACKEND_FRONTEND_URL. Resolves to the function that stops it. */
+export function startSiteRedirect(): Promise<() => Promise<void>> {
   const server = http.createServer((req, res) => {
     res.writeHead(308, { Location: `${PAGE_ORIGIN}${req.url ?? '/'}` })
     res.end()
@@ -33,7 +30,13 @@ export function startSiteRedirect(): Promise<void> {
     server.once('error', reject)
     server.listen(REDIRECT_PORT, 'localhost', () => {
       server.unref()
-      resolve()
+      resolve(
+        () =>
+          new Promise(stopped => {
+            server.close(() => stopped())
+            server.closeAllConnections()
+          })
+      )
     })
   })
 }
