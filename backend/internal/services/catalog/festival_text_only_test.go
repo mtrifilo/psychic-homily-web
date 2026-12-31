@@ -160,7 +160,7 @@ func (s *FestivalMultiDaySuite) TestTextOnly_LeftOutOfCountsScoringSeriesAndGrap
 	s.Require().NoError(err)
 	s.Require().Len(found, 1)
 	s.Equal(4, found[0].ArtistCount)
-	listed, err := s.svc.ListFestivals(map[string]interface{}{})
+	listed, _, err := s.svc.ListFestivals(map[string]interface{}{}, 0, 0)
 	s.Require().NoError(err)
 	counts := map[uint]int{}
 	for _, f := range listed {

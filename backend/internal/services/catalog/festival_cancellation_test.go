@@ -308,7 +308,7 @@ func (s *FestivalMultiDaySuite) TestFestivalReads_ArtistCountIsTheAnnouncedLineu
 	s.Require().NoError(err)
 	s.Equal(2, detail.ArtistCount)
 	s.Equal(1, detail.CancelledArtistCount)
-	list, err := s.svc.ListFestivals(map[string]interface{}{})
+	list, _, err := s.svc.ListFestivals(map[string]interface{}{}, 0, 0)
 	s.Require().NoError(err)
 	s.Equal(2, list[0].ArtistCount)
 	tagged := (&TagService{db: s.db}).enrichFestivals([]uint{fest})

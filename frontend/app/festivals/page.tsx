@@ -12,14 +12,14 @@ import {
   dehydrateListFirstScreen,
   type FirstScreenRead,
 } from '@/lib/ssr/firstScreenSeed'
+import { listRootCanonical } from '@/lib/seo/siteMetadata'
 import type { RouteSearchParams } from '@/lib/ssr/firstScreenParams'
 
 export const metadata = {
   title: 'Festivals',
   description: 'Browse music festivals, lineups, and schedules.',
-  alternates: {
-    canonical: 'https://psychichomily.com/festivals',
-  },
+  // Every `?page=` is a slice of one list: see `listRootCanonical`.
+  alternates: { canonical: listRootCanonical('/festivals') },
   openGraph: {
     title: 'Festivals | Psychic Homily',
     description: 'Browse music festivals, lineups, and schedules.',
@@ -42,8 +42,8 @@ const FIRST_SCREEN_READS: readonly FirstScreenRead[] = [
 const FIRST_SCREEN_KEYS = FIRST_SCREEN_READS.map(read => read.queryKey)
 
 /**
- * `FestivalList` under a boundary seeded with the festivals on a bare
- * `/festivals`, so the rows are in the server HTML.
+ * `FestivalList` under a boundary seeded with the first page of festivals on a
+ * bare `/festivals`, so the rows and the page links are in the server HTML.
  *
  * Only the rows are seeded because only the rows gate the first paint; the tag
  * facet fills in after hydration.

@@ -73,17 +73,6 @@ func (s *FestivalHandlerIntegrationSuite) createVenueViaDB(name, city, state str
 
 // --- ListFestivalsHandler ---
 
-func (s *FestivalHandlerIntegrationSuite) TestListFestivals_Success() {
-	s.createFestivalViaService("Festival A")
-	s.createFestivalViaService("Festival B")
-
-	req := &ListFestivalsRequest{}
-	resp, err := s.handler.ListFestivalsHandler(s.deps.Ctx, req)
-	s.NoError(err)
-	s.NotNil(resp)
-	s.GreaterOrEqual(resp.Body.Count, 2)
-}
-
 func (s *FestivalHandlerIntegrationSuite) TestListFestivals_Empty() {
 	req := &ListFestivalsRequest{}
 	resp, err := s.handler.ListFestivalsHandler(s.deps.Ctx, req)
@@ -109,6 +98,26 @@ func (s *FestivalHandlerIntegrationSuite) TestListFestivals_FilterByStatus() {
 	s.NoError(err)
 	s.Equal(1, resp.Body.Count)
 	s.Equal("Confirmed Fest", resp.Body.Festivals[0].Name)
+}
+
+// No limit is the whole list, which a festival page's year strip and the ph CLI
+// read.
+func (s *FestivalHandlerIntegrationSuite) TestListFestivals_LimitIsOptional() {
+	for _, name := range []string{"Festival A", "Festival B", "Festival C"} {
+		s.createFestivalViaService(name)
+	}
+
+	whole, err := s.handler.ListFestivalsHandler(s.deps.Ctx, &ListFestivalsRequest{})
+	s.Require().NoError(err)
+	s.Equal(3, whole.Body.Count)
+	s.EqualValues(3, whole.Body.Total)
+
+	page, err := s.handler.ListFestivalsHandler(s.deps.Ctx, &ListFestivalsRequest{Limit: 2, Offset: 2})
+	s.Require().NoError(err)
+	s.Require().Len(page.Body.Festivals, 1)
+	s.Equal("Festival C", page.Body.Festivals[0].Name)
+	s.Equal(1, page.Body.Count)
+	s.EqualValues(3, page.Body.Total)
 }
 
 // --- GetFestivalHandler ---

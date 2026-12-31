@@ -2063,7 +2063,7 @@ type MockFestivalService struct {
 	CreateFestivalFn        func(*contracts.CreateFestivalRequest) (*contracts.FestivalDetailResponse, error)
 	GetFestivalFn           func(uint) (*contracts.FestivalDetailResponse, error)
 	GetFestivalBySlugFn     func(string) (*contracts.FestivalDetailResponse, error)
-	ListFestivalsFn         func(map[string]interface{}) ([]*contracts.FestivalListResponse, error)
+	ListFestivalsFn         func(map[string]interface{}, int, int) ([]*contracts.FestivalListResponse, int64, error)
 	SearchFestivalsFn       func(string) ([]*contracts.FestivalListResponse, error)
 	UpdateFestivalFn        func(uint, *contracts.UpdateFestivalRequest) (*contracts.FestivalDetailResponse, error)
 	DeleteFestivalFn        func(uint) error
@@ -2098,11 +2098,11 @@ func (m *MockFestivalService) GetFestivalBySlug(slug string) (*contracts.Festiva
 	}
 	return nil, nil
 }
-func (m *MockFestivalService) ListFestivals(filters map[string]interface{}) ([]*contracts.FestivalListResponse, error) {
+func (m *MockFestivalService) ListFestivals(filters map[string]interface{}, limit int, offset int) ([]*contracts.FestivalListResponse, int64, error) {
 	if m.ListFestivalsFn != nil {
-		return m.ListFestivalsFn(filters)
+		return m.ListFestivalsFn(filters, limit, offset)
 	}
-	return nil, nil
+	return nil, 0, nil
 }
 func (m *MockFestivalService) SearchFestivals(query string) ([]*contracts.FestivalListResponse, error) {
 	if m.SearchFestivalsFn != nil {

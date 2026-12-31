@@ -593,12 +593,13 @@ func (s *TagFilterIntegrationTestSuite) TestFestivals_AND_Transitive() {
 	s.tag("artist", aPhx, "phoenix")
 	s.tag("artist", aElecOnly, "electronic")
 
-	out, err := s.festivalService.ListFestivals(map[string]interface{}{
+	out, total, err := s.festivalService.ListFestivals(map[string]interface{}{
 		"tag_filter": TagFilter{TagSlugs: []string{"electronic", "phoenix"}},
-	})
+	}, 1, 0)
 	s.Require().NoError(err)
 	s.Require().Len(out, 1)
 	s.Equal("Fest1", out[0].Name)
+	s.EqualValues(1, total)
 }
 
 func (s *TagFilterIntegrationTestSuite) TestFestivals_OR_Transitive() {
@@ -614,11 +615,12 @@ func (s *TagFilterIntegrationTestSuite) TestFestivals_OR_Transitive() {
 	s.tag("artist", aElec, "electronic")
 	s.tag("artist", aSG, "shoegaze")
 
-	out, err := s.festivalService.ListFestivals(map[string]interface{}{
+	out, total, err := s.festivalService.ListFestivals(map[string]interface{}{
 		"tag_filter": TagFilter{TagSlugs: []string{"electronic", "shoegaze"}, MatchAny: true},
-	})
+	}, 1, 0)
 	s.Require().NoError(err)
-	s.Len(out, 2)
+	s.Len(out, 1)
+	s.EqualValues(2, total, "the total counts every match, not the page")
 }
 
 // TestFestivals_SingleTag_Transitive is the canonical PSY-499 scenario for
@@ -635,9 +637,9 @@ func (s *TagFilterIntegrationTestSuite) TestFestivals_SingleTag_Transitive() {
 	s.addArtistToFestival(f3, other)
 	s.tag("artist", headliner, "shoegaze")
 
-	out, err := s.festivalService.ListFestivals(map[string]interface{}{
+	out, _, err := s.festivalService.ListFestivals(map[string]interface{}{
 		"tag_filter": TagFilter{TagSlugs: []string{"shoegaze"}},
-	})
+	}, 0, 0)
 	s.Require().NoError(err)
 	s.Require().Len(out, 2)
 }

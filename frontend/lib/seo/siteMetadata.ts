@@ -72,6 +72,8 @@ export const SITE_URL = 'https://psychichomily.com'
  * list on the site, see the note below. Add to it when a list adopts the
  * helper:
  *   - `/releases` plus `?page=` and every filter param (app/releases/page.tsx).
+ *   - `/labels` and `/festivals`, the same way (app/labels/page.tsx,
+ *     app/festivals/page.tsx).
  *   - `/charts/{module}` drilldowns plus `?page=`, `?window=`, `?scene=`. This
  *     was the one real outlier: it declared no canonical at all until
  *     PSY-1767, so every slice was offered as its own document.

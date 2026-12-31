@@ -271,7 +271,9 @@ type FestivalServiceInterface interface {
 	CreateFestival(req *CreateFestivalRequest) (*FestivalDetailResponse, error)
 	GetFestival(festivalID uint) (*FestivalDetailResponse, error)
 	GetFestivalBySlug(slug string) (*FestivalDetailResponse, error)
-	ListFestivals(filters map[string]interface{}) ([]*FestivalListResponse, error)
+	// ListFestivals returns the matching festivals, latest start date first, and
+	// how many match in all. A limit of zero returns every row from offset on.
+	ListFestivals(filters map[string]interface{}, limit, offset int) ([]*FestivalListResponse, int64, error)
 	SearchFestivals(query string) ([]*FestivalListResponse, error)
 	UpdateFestival(festivalID uint, req *UpdateFestivalRequest) (*FestivalDetailResponse, error)
 	DeleteFestival(festivalID uint) error

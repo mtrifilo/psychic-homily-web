@@ -13056,11 +13056,16 @@ export interface components {
         ListFestivalsResponseBody: {
             /**
              * Format: int64
-             * @description Number of festivals
+             * @description Number of festivals in this response
              */
             count: number;
-            /** @description List of festivals */
+            /** @description List of festivals, latest start date first */
             festivals: components["schemas"]["FestivalListResponse"][] | null;
+            /**
+             * Format: int64
+             * @description Number of festivals matching the filters, across every page
+             */
+            total: number;
         };
         ListFiltersResponseBody: {
             filters: components["schemas"]["NotificationFilterResponse"][] | null;
@@ -29323,6 +29328,16 @@ export interface operations {
                  * @example all
                  */
                 tag_match?: "all" | "any";
+                /**
+                 * @description Page size (max 100). Omit to get every festival from offset on, the whole list when offset is also omitted.
+                 * @example 50
+                 */
+                limit?: number;
+                /**
+                 * @description Number of festivals to skip
+                 * @example 0
+                 */
+                offset?: number;
             };
             header?: never;
             path?: never;
