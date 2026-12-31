@@ -21,18 +21,17 @@ const GENERIC_DELETE_FAILURE =
 /**
  * Explain a failed delete.
  *
- * The generic line is a guess, and for one refusal it is the WRONG guess: the
- * API refuses a non-admin delete of an artist other people have engaged with,
- * and answers 403 with a message naming that reason and the remedy (ask an
- * admin). Overwriting it with "may have been associated with other shows" sends
- * the reader to look at a bill that has nothing to do with it. Only 403 is
- * passed through, because it is the one status whose body is written for this
- * reader rather than for an operator.
+ * The generic line is a guess. The API names its reason for the two refusals it
+ * can give: 403 when other people have engaged with the artist and the caller is
+ * not an admin, 409 when the artist still has records such as shows or releases.
+ * Only those messages are passed through, because only their bodies are written
+ * for this reader rather than for an operator.
  */
 function deleteFailureMessage(err: unknown): string {
   const status = getErrorStatus(err)
   const message = err instanceof Error ? err.message.trim() : ''
-  return status === 403 && message ? message : GENERIC_DELETE_FAILURE
+  const isRefusal = status === 403 || status === 409
+  return isRefusal && message ? message : GENERIC_DELETE_FAILURE
 }
 
 interface OrphanedArtistsDialogProps {

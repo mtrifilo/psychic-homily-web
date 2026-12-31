@@ -195,10 +195,35 @@ describe('OrphanedArtistsDialog', () => {
       ).not.toBeInTheDocument()
     })
 
+    it('shows the API reason when the artist has records by now', async () => {
+      const user = userEvent.setup()
+      const reason = 'Cannot delete artist: it still has releases and labels'
+      mockApiRequest.mockRejectedValue(
+        Object.assign(new Error(reason), { status: 409 })
+      )
+      const onClose = vi.fn()
+
+      renderWithProviders(
+        <OrphanedArtistsDialog
+          open
+          onClose={onClose}
+          artists={[makeArtist()]}
+        />
+      )
+
+      await user.click(screen.getByRole('button', { name: /Delete Artist/i }))
+
+      expect(await screen.findByText(reason)).toBeInTheDocument()
+      expect(
+        screen.queryByText(/Failed to delete some artists/i)
+      ).not.toBeInTheDocument()
+      expect(onClose).not.toHaveBeenCalled()
+    })
+
     // Every other failure keeps the generic line: those bodies are written for
     // an operator (they carry request ids and internal detail), not for the
     // person looking at this dialog.
-    it('keeps the generic message for a non-403 failure', async () => {
+    it('keeps the generic message for a failure that is no refusal', async () => {
       const user = userEvent.setup()
       const serverError = Object.assign(
         new Error('Failed to delete artist (request_id: abc123)'),
