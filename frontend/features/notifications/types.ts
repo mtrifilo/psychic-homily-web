@@ -261,14 +261,20 @@ function normalizeAlertShows(
   return changed ? normalized : shows
 }
 
-/** The fields of a log entry that hold a link the backend built. */
-const DEEP_LINK_FIELDS = [
-  'comment_url',
-  'request_url',
-  'alert_show_url',
-  'alert_venue_url',
-  'alert_release_url',
-] as const satisfies readonly (keyof NotificationLogEntry)[]
+type DeepLinkField = Extract<keyof NotificationLogEntry, `${string}_url`>
+
+/**
+ * The link fields of a log entry. Every `_url` field must be listed (the
+ * compiler checks), and each must name a page of this site: only its path is
+ * kept.
+ */
+const DEEP_LINK_FIELDS = Object.keys({
+  comment_url: true,
+  request_url: true,
+  alert_show_url: true,
+  alert_venue_url: true,
+  alert_release_url: true,
+} satisfies Record<DeepLinkField, true>) as DeepLinkField[]
 
 /**
  * Normalize one log entry's deep links for client-side navigation. Returns the

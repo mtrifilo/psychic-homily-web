@@ -167,6 +167,7 @@ export const SPEC_MAP: Record<string, readonly string[]> = {
     'frontend/components/layout/{AppDocument,SiteFrame,NotFoundSlot,PrerenderedPathname}.tsx',
     'frontend/app/{artists,collections,festivals,labels,radio,releases,scenes,shows,tags,venues}/**',
   ],
+  'pages/notifications.spec.ts': ['frontend/app/notifications/**', 'frontend/features/notifications/**'],
   'pages/private-collection-owner.spec.ts': [...COLLECTIONS, 'frontend/proxy.ts', `${SERVICES}/catalog/entity_existence.go`],
   'pages/profile.spec.ts': [...PROFILE_SETTINGS, 'frontend/features/profile/**'],
   'pages/protected-routes.spec.ts': [
