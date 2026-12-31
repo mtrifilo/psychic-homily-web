@@ -469,8 +469,8 @@ export function DeleteAccountDialog({
                   .
                 </p>
                 <p className="mt-2 text-sm text-muted-foreground">
-                  If you change your mind, contact support to recover your
-                  account before the deletion date.
+                  If you change your mind, sign in before that date to recover
+                  your account.
                 </p>
               </div>
 

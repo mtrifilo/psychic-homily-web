@@ -351,6 +351,11 @@ describe('DeleteAccountDialog', () => {
 
     // Date displayed depends on local timezone; just check the year is present
     expect(screen.getByText(/2026/)).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'If you change your mind, sign in before that date to recover your account.'
+      )
+    ).toBeInTheDocument()
     expect(screen.getByText('Redirecting to home page...')).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: 'Go to Home' })
