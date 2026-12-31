@@ -20,11 +20,11 @@ type catalog struct {
 	artists  []*ourArtist
 	albums   []*ourAlbum
 	theirs   *mbdump.AlbumCredits
-	excluded map[uint][]string
+	excluded exclusions
 }
 
 func newCatalog() *catalog {
-	return &catalog{theirs: &mbdump.AlbumCredits{Albums: map[string]*mbdump.AlbumCredit{}, Artists: map[string]string{}}, excluded: map[uint][]string{}}
+	return &catalog{theirs: &mbdump.AlbumCredits{Albums: map[string]*mbdump.AlbumCredit{}, Artists: map[string]string{}}, excluded: exclusions{artists: map[uint][]string{}, releases: map[uint][]string{}}}
 }
 
 func (c *catalog) artist(id uint, name, mbid string) *ourArtist {
@@ -125,11 +125,15 @@ func TestDecide_HoldsBack(t *testing.T) {
 		want []string
 	}{
 		"an excluded artist": {func(c *catalog, sun *ourArtist) {
-			c.excluded[2] = []string{"wrong act"}
+			c.excluded.artists[2] = []string{"wrong act"}
 			c.album(10, []*ourArtist{sun}, "Sun", " & ", "Moon")
 		}, []string{"2 on 10: main [artist_excluded]"}},
+		"everybody on an excluded album": {func(c *catalog, sun *ourArtist) {
+			c.excluded.releases[10] = []string{"from a wrong match"}
+			c.album(10, []*ourArtist{sun}, "Sun", " & ", "Moon")
+		}, []string{"2 on 10: main [album_excluded]"}},
 		"all else on an album of an excluded artist": {func(c *catalog, sun *ourArtist) {
-			c.excluded[1] = nil
+			c.excluded.artists[1] = nil
 			c.album(10, []*ourArtist{sun}, "Sun", " & ", "Moon")
 		}, []string{"2 on 10: main [album_credits_an_unsafe_artist]"}},
 		"all else on an album of an artist with a shared id": {func(c *catalog, sun *ourArtist) {
@@ -166,7 +170,7 @@ func TestDecide_HoldsBack(t *testing.T) {
 			c.album(10, []*ourArtist{sun}, "Sun", " | ", "Moon")
 		}, []string{"2 on 10: main [unconfirmed_joining_word]"}},
 		"with every reason, the first first": {func(c *catalog, sun *ourArtist) {
-			c.excluded[2] = []string{"wrong act"}
+			c.excluded.artists[2] = []string{"wrong act"}
 			c.album(10, []*ourArtist{sun}, "Moon", " with ", "Star").SecondaryTypes = []string{"Compilation"}
 		}, []string{"2 on 10:  [artist_excluded album_credits_differ compilation unclear_joining_word]"}},
 	} {
@@ -280,11 +284,13 @@ func TestDecide_CountsWhatCannotBeRead(t *testing.T) {
 	c := newCatalog()
 	sun := c.artist(1, "Sun", "sun")
 	delete(c.theirs.Artists, "sun")
-	c.excluded[99], c.excluded[98], c.excluded[1] = []string{"joined into another"}, nil, nil
+	c.excluded.artists[99], c.excluded.artists[98], c.excluded.artists[1] = []string{"joined into another"}, nil, nil
+	c.excluded.releases[10], c.excluded.releases[77] = nil, nil
 	c.album(10, []*ourArtist{sun}, "Sun")
 	delete(c.theirs.Albums, "group-10")
 	r := c.decide()
 	assert.Equal(t, []uint{98, 99}, r.ExcludedGone)
+	assert.Equal(t, []uint{77}, r.ExcludedReleasesGone)
 	assert.Equal(t, 1, r.Counts.ArtistIDsUnknown)
 	assert.Equal(t, 1, r.Counts.AlbumsNotInDownload)
 	assert.Equal(t, []credits.Album{c.albums[0].Album}, r.NotInDownload)
@@ -323,9 +329,9 @@ func TestCount_TellsUpcomingShowsApart(t *testing.T) {
 }
 
 func TestParseOptions(t *testing.T) {
-	opts, err := parseOptions([]string{"--env", "e", "--dump", "d", "--out", "o", "--exclude", "a", "--exclude", "b"})
+	opts, err := parseOptions([]string{"--env", "e", "--dump", "d", "--out", "o", "--exclude", "a", "--exclude", "b", "--exclude-releases", "c"})
 	require.NoError(t, err)
-	assert.Equal(t, options{envFile: "e", dumpDir: "d", outPath: "o", excludePaths: []string{"a", "b"}}, opts)
+	assert.Equal(t, options{envFile: "e", dumpDir: "d", outPath: "o", excludePaths: []string{"a", "b"}, excludeReleasePaths: []string{"c"}}, opts)
 	for _, args := range [][]string{
 		{"--dump", "d", "--out", "o"}, {"--env", "e", "--out", "o"}, {"--env", "e", "--dump", "d"},
 		{"--env", "e", "--dump", "d", "--out", "o", "--exclude", ""}, {"--env", "e", "--dump", "d", "--out", "o", "stray", "--exclude", "a"},

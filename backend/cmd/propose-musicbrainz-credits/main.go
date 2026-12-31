@@ -6,7 +6,7 @@
 // Usage:
 //
 //	go run ./cmd/propose-musicbrainz-credits --env <file> --dump <dir> --out credits.json \
-//	    [--exclude <file.json>]...
+//	    [--exclude <file.json>]... [--exclude-releases <file.json>]...
 //
 // It looks at the releases with a release group id, and takes the credit of the
 // release group, not of single pressings. An artist of ours is the credited one
@@ -23,16 +23,18 @@
 //     the credits that have one are held back in a group of their own.
 //
 // A missing credit is also held back when the id of the artist is on several of
-// our artists or the artist is excluded, when the album credits another entry
-// with the same name, when an artist the album has now is unsafe in that way or
-// none of them is in MusicBrainz's credit, and when the album is a compilation.
+// our artists, when the artist or the album is excluded, when the album credits
+// another entry with the same name, when an artist the album has now is unsafe in
+// that way or none of them is in MusicBrainz's credit, and when the album is a
+// compilation.
 // An artist of ours with a credited name and no id is listed, never proposed.
 // Various Artists and MusicBrainz's other special-purpose artists are passed
 // over. A credit the album has keeps its role.
 //
 // --exclude names a JSON list of {"artist_id": 12, "field": "*", "reason": "..."},
 // the format mbtool.Exclusion describes. An entry on another field than "*" is
-// about one link and holds back nothing here.
+// about one link and holds back nothing here. --exclude-releases names a list of
+// {"release_id": 34, "reason": "..."}, and holds back every credit on them.
 //
 // The JSON also holds a random sample of the proposals to check by hand.
 package main
@@ -59,23 +61,28 @@ import (
 type options struct {
 	envFile, dumpDir, outPath string
 	excludePaths              []string
+	excludeReleasePaths       []string
 }
 
 // parseOptions refuses a stray argument: Go stops reading flags at the first,
 // so the flags after it would be dropped without a word.
 func parseOptions(args []string) (options, error) {
-	opts := options{excludePaths: []string{}}
+	opts := options{excludePaths: []string{}, excludeReleasePaths: []string{}}
 	flags := flag.NewFlagSet("propose-musicbrainz-credits", flag.ContinueOnError)
 	flags.StringVar(&opts.envFile, "env", "", "Path to the .env file that names the database and its ENVIRONMENT; its values override the shell (required)")
 	flags.StringVar(&opts.dumpDir, "dump", "", "The unpacked MusicBrainz download: the directory that holds SCHEMA_SEQUENCE and mbdump/ (required)")
 	flags.StringVar(&opts.outPath, "out", "", "New file to receive the report as JSON (required; never overwritten)")
-	flags.Func("exclude", "JSON list of artists whose MusicBrainz id is not to be trusted; can be given several times", func(path string) error {
-		if path == "" {
-			return errors.New("it needs a file")
-		}
-		opts.excludePaths = append(opts.excludePaths, path)
-		return nil
-	})
+	files := func(name, usage string, into *[]string) {
+		flags.Func(name, usage+"; can be given several times", func(path string) error {
+			if path == "" {
+				return errors.New("it needs a file")
+			}
+			*into = append(*into, path)
+			return nil
+		})
+	}
+	files("exclude", "JSON list of artists whose MusicBrainz id is not to be trusted", &opts.excludePaths)
+	files("exclude-releases", "JSON list of releases that get no credit", &opts.excludeReleasePaths)
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -119,19 +126,24 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	if err != nil {
 		return err
 	}
+	excludedReleases, err := mbtool.ReadReleaseExclusions(opts.excludeReleasePaths)
+	if err != nil {
+		return err
+	}
 	dump, err := mbdump.Open(opts.dumpDir)
 	if err != nil {
 		return err
 	}
-	r := credits.Report{DryRun: true, GeneratedAt: time.Now().UTC(), ExclusionFiles: opts.excludePaths, Upcoming: mbtool.UpcomingRule, Rules: rules}
+	r := credits.Report{DryRun: true, GeneratedAt: time.Now().UTC(), ExclusionFiles: opts.excludePaths, ReleaseExclusionFiles: opts.excludeReleasePaths, Upcoming: mbtool.UpcomingRule, Rules: rules}
 	r.Download.Directory, r.Download.ExportedAt = opts.dumpDir, dump.ExportedAt.UTC()
 	if r.Database, err = mbtool.Target(database, environment); err != nil {
 		return err
 	}
 	mbtool.Say(w, "=== Credits missing on our albums, from MusicBrainz: PROPOSALS (no database writes) ===\n")
 	mbtool.Say(w, "Target: %s\nDownload: %s, exported %s\n", r.Database, opts.dumpDir, r.Download.ExportedAt.Format(time.RFC3339))
-	mbtool.Say(w, "Excluded artists: %d, from %d files; entries on one link, which count for nothing here: %d\n\n",
+	mbtool.Say(w, "Excluded artists: %d, from %d files; entries on one link, which count for nothing here: %d\n",
 		len(excluded.Artists), len(opts.excludePaths), excluded.LinkEntries)
+	mbtool.Say(w, "Excluded albums: %d, from %d files\n\n", len(excludedReleases), len(opts.excludeReleasePaths))
 
 	artists, albums, err := loadOurs(database.WithContext(ctx))
 	if err != nil {
@@ -154,7 +166,7 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 		return err
 	}
 	r.Download.Rows = theirs.Rows
-	decideAll(&r, artists, albums, theirs, excluded.Artists)
+	decideAll(&r, artists, albums, theirs, exclusions{artists: excluded.Artists, releases: excludedReleases})
 	count(&r)
 	r.Sample = drawSample(r.Proposed, sampleSize)
 	printReport(w, r)

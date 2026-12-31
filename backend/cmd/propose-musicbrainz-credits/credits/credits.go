@@ -22,6 +22,8 @@ const (
 	// SameName: the album already credits another entry of ours with that name, or
 	// with one that differs only in accents, spaces or punctuation.
 	SameName Reason = "credited_under_the_same_name"
+	// AlbumExcluded: a file of excluded releases names the album.
+	AlbumExcluded Reason = "album_excluded"
 	// AlbumUnsafe: an artist credited on the album now is SharedID or Excluded, so
 	// the album itself may be the wrong act's.
 	AlbumUnsafe Reason = "album_credits_an_unsafe_artist"
@@ -38,7 +40,7 @@ const (
 )
 
 // Reasons are in the order in which the first one of a credit is chosen.
-var Reasons = []Reason{NoID, SharedID, Excluded, SameName, AlbumUnsafe, AlbumMismatch, Compilation, UnclearWord, UnconfirmedWord}
+var Reasons = []Reason{NoID, SharedID, Excluded, SameName, AlbumExcluded, AlbumUnsafe, AlbumMismatch, Compilation, UnclearWord, UnconfirmedWord}
 
 type Report struct {
 	DryRun      bool      `json:"dry_run"`
@@ -50,15 +52,20 @@ type Report struct {
 		ExportedAt time.Time          `json:"exported_at"`
 		Rows       []mbdump.TableRows `json:"rows"`
 	} `json:"download"`
-	// ExclusionFiles are the paths given with --exclude. ExcludedGone are the
-	// excluded artists that this database does not have, such as one joined into
-	// its duplicate: they hold back nothing, and the entry may belong on another.
-	ExclusionFiles []string `json:"exclusion_files"`
-	ExcludedGone   []uint   `json:"excluded_artists_not_in_database"`
-	Upcoming       string   `json:"upcoming_rule"`
-	Rules          []string `json:"rules"`
-	Counts         Counts   `json:"counts"`
-	Sample         Sample   `json:"sample"`
+	// ExclusionFiles and ReleaseExclusionFiles are the paths given with --exclude
+	// and --exclude-releases.
+	ExclusionFiles        []string `json:"exclusion_files"`
+	ReleaseExclusionFiles []string `json:"release_exclusion_files"`
+	// ExcludedGone are the excluded artists that this database does not have, such
+	// as one joined into its duplicate: they hold back nothing, and the entry may
+	// belong on another. ExcludedReleasesGone are the excluded releases that it
+	// does not have with a release group id.
+	ExcludedGone         []uint   `json:"excluded_artists_not_in_database"`
+	ExcludedReleasesGone []uint   `json:"excluded_releases_not_in_database"`
+	Upcoming             string   `json:"upcoming_rule"`
+	Rules                []string `json:"rules"`
+	Counts               Counts   `json:"counts"`
+	Sample               Sample   `json:"sample"`
 	// Proposed and Held are in one order: the artists with an upcoming show, the
 	// soonest first, then the others by id; the albums of one artist by id.
 	Proposed []Credit `json:"proposed"`

@@ -9,6 +9,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestReadReleaseExclusions(t *testing.T) {
+	write := func(body string) string {
+		path := filepath.Join(t.TempDir(), "releases")
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		return path
+	}
+	first := write(`[{"release_id": 1, "reason": "wrong act"}, {"release_id": 2}]`)
+	got, err := ReadReleaseExclusions([]string{first, write(`[{"release_id": 1, "reason": "wrong act"}, {"release_id": 1, "reason": "unclear"}]`)})
+	require.NoError(t, err)
+	assert.Equal(t, map[uint][]string{1: {"wrong act", "unclear"}, 2: {""}}, got)
+
+	_, err = ReadReleaseExclusions([]string{first, write(`[{"artist_id": 1, "field": "*"}]`)})
+	assert.ErrorContains(t, err, "entry 1: an exclusion needs a release_id")
+	_, err = ReadExclusions([]string{first})
+	assert.ErrorContains(t, err, "needs an artist_id", "a file given to the wrong flag is refused")
+}
+
 func TestReadExclusions(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, body string) string {

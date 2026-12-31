@@ -103,7 +103,7 @@ func printReport(w io.Writer, r credits.Report) {
 		c.AlbumsBySeveral, c.AlbumsByVarious, c.AlbumsOfJointEntry)
 	mbtool.Say(w, "Credits of MusicBrainz that the album has: %d, for artists we do not have: %d\n", c.AlreadyCredited, c.NotOurs)
 	mbtool.Say(w, "Artist ids of ours that the download lacks: %d\n", c.ArtistIDsUnknown)
-	mbtool.Say(w, "Excluded artists that this database does not have: %d\n", len(r.ExcludedGone))
+	mbtool.Say(w, "Excluded artists that this database does not have: %d, excluded albums that it does not have with an id: %d\n", len(r.ExcludedGone), len(r.ExcludedReleasesGone))
 	mbtool.Say(w, "Credits we have in another role, left as they are (ours, theirs):")
 	printCounts(w, c.RolesDiffer)
 	printGroup(w, "Proposed", c.Proposed)

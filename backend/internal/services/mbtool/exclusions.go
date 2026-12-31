@@ -2,6 +2,7 @@ package mbtool
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -31,33 +32,72 @@ type Exclusions struct {
 	LinkEntries int
 }
 
-// ReadExclusions reads exclusion files. An entry without an artist or a field is
-// refused: it is likely from a file of another shape, whose artists would be
+// ReadExclusions reads files of Exclusion. An entry without an artist or a field
+// is refused: it is likely from a file of another shape, whose artists would be
 // dropped without a word.
 func ReadExclusions(paths []string) (Exclusions, error) {
 	out := Exclusions{Artists: map[uint][]string{}}
+	err := readLists(paths, func(e Exclusion) error {
+		switch {
+		case e.ArtistID == 0 || e.Field == "":
+			return fmt.Errorf("an exclusion needs an artist_id and a field, %q for the whole artist", WholeArtist)
+		case e.Field != WholeArtist:
+			out.LinkEntries++
+		default:
+			addReason(out.Artists, e.ArtistID, e.Reason)
+		}
+		return nil
+	})
+	return out, err
+}
+
+// ReleaseExclusion is one entry of a file of excluded releases, a JSON list too:
+//
+//	[{"release_id": 34, "reason": "it is another act's album"}]
+type ReleaseExclusion struct {
+	ReleaseID uint   `json:"release_id"`
+	Reason    string `json:"reason"`
+}
+
+// ReadReleaseExclusions reads files of ReleaseExclusion and gives the reasons by
+// release, each once.
+func ReadReleaseExclusions(paths []string) (map[uint][]string, error) {
+	out := map[uint][]string{}
+	err := readLists(paths, func(e ReleaseExclusion) error {
+		if e.ReleaseID == 0 {
+			return errors.New("an exclusion needs a release_id")
+		}
+		addReason(out, e.ReleaseID, e.Reason)
+		return nil
+	})
+	return out, err
+}
+
+func addReason(reasons map[uint][]string, id uint, reason string) {
+	if !slices.Contains(reasons[id], reason) {
+		reasons[id] = append(reasons[id], reason)
+	}
+}
+
+// readLists calls add for each entry of files that hold a JSON list.
+func readLists[T any](paths []string, add func(T) error) error {
 	for _, path := range paths {
 		raw, err := os.ReadFile(path)
 		if err != nil {
-			return Exclusions{}, fmt.Errorf("reading the exclusions: %w", err)
+			return fmt.Errorf("reading the exclusions: %w", err)
 		}
-		var entries []Exclusion
+		var entries []T
 		if err := json.Unmarshal(raw, &entries); err != nil {
-			return Exclusions{}, fmt.Errorf("%s is no list of exclusions: %w", path, err)
+			return fmt.Errorf("%s is no list of exclusions: %w", path, err)
 		}
 		if len(entries) == 0 {
-			return Exclusions{}, fmt.Errorf("%s excludes nothing", path)
+			return fmt.Errorf("%s excludes nothing", path)
 		}
 		for i, e := range entries {
-			switch {
-			case e.ArtistID == 0 || e.Field == "":
-				return Exclusions{}, fmt.Errorf("%s, entry %d: an exclusion needs an artist_id and a field, %q for the whole artist", path, i+1, WholeArtist)
-			case e.Field != WholeArtist:
-				out.LinkEntries++
-			case !slices.Contains(out.Artists[e.ArtistID], e.Reason):
-				out.Artists[e.ArtistID] = append(out.Artists[e.ArtistID], e.Reason)
+			if err := add(e); err != nil {
+				return fmt.Errorf("%s, entry %d: %w", path, i+1, err)
 			}
 		}
 	}
-	return out, nil
+	return nil
 }

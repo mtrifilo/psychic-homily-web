@@ -17,10 +17,13 @@ import (
 // compilationType is what MusicBrainz calls a compilation.
 const compilationType = "Compilation"
 
+// exclusions are the reasons not to trust an artist's id or a release, by our id.
+type exclusions struct{ artists, releases map[uint][]string }
+
 // decider compares our albums with the download and collects the report.
 type decider struct {
 	theirs   *mbdump.AlbumCredits
-	excluded map[uint][]string
+	excluded exclusions
 	// holders lists our artists by the current id they have, and namedOnly those
 	// without an id, by mbtool.NameKey.
 	holders, namedOnly map[string][]*ourArtist
@@ -35,12 +38,12 @@ type holding map[credits.Reason]string
 
 // decideAll fills in the lists of r and the counts of what it passes over. The
 // lists keep the order of artists, and for one artist that of albums.
-func decideAll(r *credits.Report, artists []*ourArtist, albums []*ourAlbum, theirs *mbdump.AlbumCredits, excluded map[uint][]string) {
+func decideAll(r *credits.Report, artists []*ourArtist, albums []*ourAlbum, theirs *mbdump.AlbumCredits, excluded exclusions) {
 	d := decider{theirs: theirs, excluded: excluded, holders: map[string][]*ourArtist{}, namedOnly: map[string][]*ourArtist{},
 		found: map[*ourArtist][]credits.Credit{}, joint: map[*ourArtist][]credits.Album{}, report: r}
 	r.Proposed, r.Held, r.NotInDownload, r.JointEntries = []credits.Credit{}, []credits.Credit{}, []credits.Album{}, []credits.JointEntry{}
 	r.Counts.RolesDiffer = map[string]int{}
-	gone := maps.Clone(excluded)
+	gone, releasesGone := maps.Clone(excluded.artists), maps.Clone(excluded.releases)
 	for _, a := range artists {
 		delete(gone, a.ArtistID)
 		if a.MBID == "" {
@@ -54,8 +57,10 @@ func decideAll(r *credits.Report, artists []*ourArtist, albums []*ourAlbum, thei
 	}
 	r.ExcludedGone = append([]uint{}, slices.Sorted(maps.Keys(gone))...)
 	for _, album := range albums {
+		delete(releasesGone, album.ReleaseID)
 		d.decideAlbum(album)
 	}
+	r.ExcludedReleasesGone = append([]uint{}, slices.Sorted(maps.Keys(releasesGone))...)
 	for _, a := range artists {
 		for _, c := range d.found[a] {
 			if len(c.Reasons) == 0 {
@@ -83,7 +88,7 @@ func (d *decider) unsafe(a *ourArtist) holding {
 			held[credits.SharedID] = fmt.Sprintf("the id of artist %d, %s, is also on %s", a.ArtistID, a.Name, describe(holders, a))
 		}
 	}
-	if reasons, ok := d.excluded[a.ArtistID]; ok {
+	if reasons, ok := d.excluded.artists[a.ArtistID]; ok {
 		held[credits.Excluded] = fmt.Sprintf("artist %d, %s, is excluded: %s", a.ArtistID, a.Name, strings.Join(reasons, "; "))
 	}
 	return held
@@ -218,6 +223,9 @@ func (d *decider) creditedNow(album *ourAlbum, their *mbdump.AlbumCredit) ([]cre
 	}
 	if byJointEntry {
 		d.report.Counts.AlbumsOfJointEntry++
+	}
+	if reasons, ok := d.excluded.releases[album.ReleaseID]; ok {
+		held[credits.AlbumExcluded] = "the album is excluded: " + strings.Join(reasons, "; ")
 	}
 	if len(unsafe) > 0 {
 		held[credits.AlbumUnsafe] = strings.Join(unsafe, "; ")
