@@ -177,15 +177,19 @@ type Candidate struct {
 // Evidence is what on our side speaks for the candidate.
 func (c Candidate) Evidence() int { return c.AlbumsAgree + c.Roster }
 
-// LabelCounts counts albums, by our releases.
-type LabelCounts struct {
+// LabelLookedAt counts what the report does not list, so Report.Count keeps it.
+type LabelLookedAt struct {
 	// Today counts the albums that have the label, and the next three are parts of
 	// it. Unchecked have no id to look up or are held back, or the label is not decided.
 	Today       int `json:"albums_today"`
 	Supported   int `json:"today_and_in_download"`
 	Unsupported int `json:"today_and_not_in_download"`
 	Unchecked   int `json:"today_and_not_checked"`
+}
 
+// LabelCounts counts albums, by our releases.
+type LabelCounts struct {
+	LabelLookedAt
 	Proposed int `json:"proposed"`
 	// New, Oldest and Newest are of the proposed ones, by Missing.Year.
 	New    int  `json:"proposed_new"`
@@ -233,9 +237,19 @@ type Release struct {
 	Slug      string   `json:"slug"`
 	Type      string   `json:"type"`
 	Artists   []string `json:"artists" gorm:"-"`
+	// CreditedHere are the same artists by id. A missing label is held back or not by
+	// them, so it holds only as long as the album has them with these ids.
+	CreditedHere []CreditedArtist `json:"credited_here" gorm:"-"`
 	// ReleaseGroupID is the stored id, which can be an old one. A proposal holds only
 	// as long as the album has it.
 	ReleaseGroupID string `json:"release_group_id"`
+}
+
+// CreditedArtist is an artist that an album has here, with the stored MusicBrainz
+// id or none.
+type CreditedArtist struct {
+	ArtistID uint   `json:"artist_id"`
+	MBID     string `json:"musicbrainz_artist_id"`
 }
 
 // Evidence is what the pressings say.
@@ -288,13 +302,21 @@ type SampledMissing struct {
 	Verdict string `json:"verdict"`
 }
 
-type Counts struct {
+// LookedAt counts what the report does not list, so Report.Count keeps it.
+type LookedAt struct {
 	Releases int `json:"our_releases"`
 	// WithoutID and UnknownID are not looked at.
 	WithoutID int `json:"our_releases_without_a_release_group_id"`
 	UnknownID int `json:"our_releases_with_an_id_not_in_download"`
 	// ExcludedAlbumsUnknown counts the excluded albums that the download lacks.
 	ExcludedAlbumsUnknown int `json:"excluded_albums_not_in_download"`
+	// OtherStatus counts the missing labels that only pressings of another status
+	// have, such as withdrawn ones or bootlegs. They are in no list.
+	OtherStatus int `json:"only_on_pressings_that_do_not_count"`
+}
+
+type Counts struct {
+	LookedAt
 
 	// The next ones count rows, one for each album and label, and Albums the
 	// different albums among the proposed.
@@ -311,9 +333,6 @@ type Counts struct {
 	Unsupported     int `json:"stored_and_not_in_download"`
 	// OnOtherCandidate counts those of Unsupported with OtherCandidates.
 	OnOtherCandidate int `json:"stored_and_on_a_candidate_not_chosen"`
-	// OtherStatus counts the missing labels that only pressings of another status
-	// have, such as withdrawn ones or bootlegs. They are in no list.
-	OtherStatus int `json:"only_on_pressings_that_do_not_count"`
 	// Held counts by the first reason, and HeldAny by every reason.
 	Held    map[Reason]int `json:"held"`
 	HeldAny map[Reason]int `json:"held_by_any_reason"`

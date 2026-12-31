@@ -100,9 +100,7 @@ ORDER BY sa.artist_id, a.id, s.event_date DESC`
 WITH upcoming AS (` + upcomingSQL + `), held AS (
 	SELECT al.artist_id, al.label_id, al.source = 'musicbrainz' AS from_musicbrainz FROM artist_labels al
 	UNION ALL
-	SELECT ar.artist_id, rl.label_id, coalesce((
-		SELECT bool_and(said.source = 'musicbrainz') FROM release_label_assertions said
-		WHERE said.release_id = rl.release_id AND said.label_id = rl.label_id), false)
+	SELECT ar.artist_id, rl.label_id, ` + mbtool.OnlyMusicBrainzSQL + `
 	FROM artist_releases ar JOIN release_labels rl ON rl.release_id = ar.release_id
 )
 SELECT held.artist_id, l.name, bool_and(held.from_musicbrainz) AS from_musicbrainz
