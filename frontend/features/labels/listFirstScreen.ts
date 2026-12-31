@@ -1,5 +1,6 @@
 import { LIST_PAGE_SIZE } from '@/components/shared/paginationChrome'
 import { labelEndpoints, labelQueryKeys } from './api'
+import { DEFAULT_LABEL_SORT } from './labelList'
 
 /**
  * The exact request `LabelList` issues on its first render of a bare `/labels`,
@@ -11,18 +12,18 @@ import { labelEndpoints, labelQueryKeys } from './api'
  * passes on the loader, so `app/labels/page.test.tsx` renders the real list
  * over the seed.
  *
- * `offset` and `tagMatch` are in the KEY but not the URL: `useLabels` keys on
- * every option it is handed, and omits a zero offset and the default tag
- * semantics from the request.
+ * `offset` is in the KEY but not the URL: `useLabels` keys on every option it is
+ * handed, and omits a zero offset from the request.
  *
  * No directive: the server page imports this module, and a value from a
  * `'use client'` module reaches a server module as a client reference rather
  * than as the value.
  */
-export const LABEL_LIST_FIRST_SCREEN_URL = `${labelEndpoints.LIST}?limit=${LIST_PAGE_SIZE}`
+export const LABEL_LIST_FIRST_SCREEN_URL = `${labelEndpoints.LIST}?sort=${DEFAULT_LABEL_SORT}&include_upcoming=true&limit=${LIST_PAGE_SIZE}`
 
 export const LABEL_LIST_FIRST_SCREEN_KEY = labelQueryKeys.list({
-  tagMatch: 'all',
+  sort: DEFAULT_LABEL_SORT,
+  includeUpcoming: true,
   limit: LIST_PAGE_SIZE,
   offset: 0,
 })
@@ -38,6 +39,5 @@ export const LABEL_LIST_FIRST_SCREEN_KEY = labelQueryKeys.list({
  */
 export const LABEL_LIST_FIRST_SCREEN_DEFEATING_PARAMS = [
   'page',
-  'tags',
-  'tag_match',
+  'sort',
 ] as const

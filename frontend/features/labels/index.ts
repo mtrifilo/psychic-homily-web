@@ -45,4 +45,4 @@ export {
 } from './hooks'
 
 // Components
-export { LabelCard, LabelDetail, LabelList, LabelSearch } from './components'
+export { LabelDetail, LabelList, LabelSearch } from './components'

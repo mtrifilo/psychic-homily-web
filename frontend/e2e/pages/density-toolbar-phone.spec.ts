@@ -37,7 +37,7 @@ async function expectToolbarFitsPhones(page: Page, path: string) {
   }
 }
 
-for (const path of ['/releases', '/shows', '/artists', '/labels', '/festivals']) {
+for (const path of ['/releases', '/shows', '/artists', '/festivals']) {
   test(`the toolbar on ${path} fits a phone`, async ({ page }) => {
     await expectToolbarFitsPhones(page, path)
   })

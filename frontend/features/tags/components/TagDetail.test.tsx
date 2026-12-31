@@ -731,6 +731,40 @@ describe('TagDetail', () => {
     ).toHaveAttribute('href', '/artists?tags=shoegaze%2Cambient&tag_match=all')
   })
 
+  it('links labels one by one, with no "Show all": their list has no tag filter', () => {
+    mockUseTagDetail.mockReturnValue({
+      data: makeTagDetail({ usage_count: 1 }),
+      isLoading: false,
+      error: null,
+    })
+    mockUseTagIntersection.mockReturnValue({
+      data: makeIntersection({
+        groups: [
+          {
+            entity_type: 'label',
+            count: 1,
+            preview: [
+              {
+                entity_type: 'label',
+                entity_id: 1,
+                name: 'Sub Pop',
+                slug: 'sub-pop',
+                upcoming_show_count: 0,
+              },
+            ],
+          },
+        ],
+      }),
+      isLoading: false,
+      error: null,
+    })
+
+    renderWithProviders(<TagDetail slug="shoegaze" />)
+
+    expect(screen.getByRole('link', { name: /Sub Pop/ })).toHaveAttribute('href', '/labels/sub-pop')
+    expect(screen.queryByTestId('tag-section-showall-label')).not.toBeInTheDocument()
+  })
+
   it('does not fire the intersection query for a tag with zero usage', () => {
     mockUseTagDetail.mockReturnValue({
       data: makeTagDetail({ usage_count: 0 }),

@@ -349,11 +349,10 @@ export function getTagSectionLabel(entityType: string): string {
 
 /**
  * Build the "show all" deep-link for a section: the existing per-type browse
- * filtered by the active tag(s). The six entity browse pages
- * (artists/releases/shows/venues/labels/festivals) already support `?tags=` +
- * `tag_match=` (PSY-993 decision #1); multiple slugs join with `tag_match=all`.
- * Collections have no tag-filtered browse, so this returns null for them and
- * the collection section omits its "show all" link.
+ * filtered by the active tag(s). The browse pages of artists, releases, shows,
+ * venues and festivals support `?tags=` + `tag_match=`; multiple slugs join with
+ * `tag_match=all`. Collections and labels have no tag-filtered browse, so this
+ * returns null for them and their sections omit the "show all" link.
  */
 export function getTagSectionBrowseUrl(
   entityType: string,
@@ -364,7 +363,6 @@ export function getTagSectionBrowseUrl(
     release: '/releases',
     show: '/shows',
     venue: '/venues',
-    label: '/labels',
     festival: '/festivals',
   }
   const path = base[entityType]
