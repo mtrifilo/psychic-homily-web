@@ -131,6 +131,9 @@ export function DeleteAccountDialog({
   const [reason, setReason] = useState('')
   const [confirmed, setConfirmed] = useState(false)
   const [deletionDate, setDeletionDate] = useState<string | null>(null)
+  // Kept here because a finished delete clears the cached summary. Recovery
+  // works by email, so without an address only support can restore an account.
+  const [closedWithoutEmail, setClosedWithoutEmail] = useState(false)
   const [lostReply, setLostReply] = useState(false)
 
   const [accountClosed, setAccountClosed] = useState(false)
@@ -165,6 +168,7 @@ export function DeleteAccountDialog({
     setReason('')
     setConfirmed(false)
     setDeletionDate(null)
+    setClosedWithoutEmail(false)
     deleteAccount.reset()
   }
 
@@ -172,9 +176,6 @@ export function DeleteAccountDialog({
     resetDialogState()
     onOpenChange(false)
   }
-
-  // Recovery finds an account by its email address and mails it there.
-  const onlySupportCanRecover = summary != null && !summary.email
 
   const goHome = () => {
     close()
@@ -229,6 +230,7 @@ export function DeleteAccountDialog({
         reason: reason || undefined,
       })
       setDeletionDate(result.deletion_date ?? null)
+      setClosedWithoutEmail(!summary.email)
       setDeleted(true)
       if (pageShown.current) setAccountClosed(true)
       else forgetSession()
@@ -420,9 +422,9 @@ export function DeleteAccountDialog({
                   >
                     Your account will be deactivated immediately, but not
                     permanently deleted for 30 days.{' '}
-                    {onlySupportCanRecover
-                      ? 'You can recover your account by contacting support during this period.'
-                      : 'You can recover your account from the sign-in page during this period.'}
+                    {summary?.email
+                      ? 'You can recover your account from the sign-in page during this period.'
+                      : 'You can recover your account by contacting support during this period.'}
                   </DeleteAccountNotice>
                 </>
               )}
@@ -474,7 +476,7 @@ export function DeleteAccountDialog({
                   .
                 </p>
                 <p className="mt-2 text-sm text-muted-foreground">
-                  {onlySupportCanRecover
+                  {closedWithoutEmail
                     ? 'If you change your mind, contact support to recover your account before the deletion date.'
                     : 'If you change your mind, you can recover your account from the sign-in page before that date.'}
                 </p>
