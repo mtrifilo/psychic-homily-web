@@ -169,6 +169,7 @@ func TestPlaceOf(t *testing.T) {
 		{"a country within another", [][]mbdump.Area{{{Name: "Utrecht", Type: "City"}, {Name: "Netherlands", Type: "Country"}, {Name: "Kingdom of the Netherlands", Type: "Country"}}},
 			fills.Proposed, mbtool.Place{City: "Utrecht", Country: "Netherlands"}, false},
 		{"a US territory", [][]mbdump.Area{{{Name: "Ponce", Type: "City"}, {Name: "Puerto Rico", Type: "Country"}, us}}, fills.Proposed, mbtool.Place{City: "Ponce", Country: "Puerto Rico"}, false},
+		{"a city in no country, the area is one", [][]mbdump.Area{{{Name: "Border", Type: "City"}}, {germany}}, fills.Invalid, mbtool.Place{}, false},
 		{"two countries", [][]mbdump.Area{portlandOR, leipzig}, fills.Several, mbtool.Place{}, false},
 		{"a state alone", [][]mbdump.Area{{oregon, us}}, fills.Proposed, mbtool.Place{State: "OR", Country: "United States"}, false},
 		{"two states", [][]mbdump.Area{{oregon, us}, {{Name: "Texas", Type: "Subdivision"}, us}}, fills.Several, mbtool.Place{}, false},
@@ -240,6 +241,11 @@ func TestDecide(t *testing.T) {
 		assert.False(t, e.HasProposal())
 		assert.Equal(t, fills.Contradicted, linkOf(t, e, "spotify").Status)
 		assert.Equal(t, fills.Contradicted, e.Place.Status)
+	})
+	t.Run("an older page beside the one MusicBrainz has does not", func(t *testing.T) {
+		e := decide(artistOf(1, "a", map[string]string{"bandcamp": "https://luna.bandcamp.com", "website": "https://earlyluna.bandcamp.com"}), theirs)
+		assert.Empty(t, e.Contradictions)
+		assert.Equal(t, []string{"bandcamp"}, e.Agrees)
 	})
 	t.Run("a link that ended is still the artist's", func(t *testing.T) {
 		e := decide(artistOf(1, "a", map[string]string{"bandcamp": "https://oldluna.bandcamp.com"}), theirs)

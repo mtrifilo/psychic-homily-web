@@ -122,6 +122,27 @@ func TestCheckOutPath(t *testing.T) {
 	assert.ErrorContains(t, CheckOutPath(filepath.Join(dir, "none", "new.json")), "does not exist")
 }
 
+func TestCountryDiffers(t *testing.T) {
+	for _, tc := range []struct {
+		ours Place
+		iso  string
+		want bool
+	}{
+		{Place{Country: "Germany"}, "DE", false},
+		{Place{Country: "Germany"}, "US", true},
+		{Place{City: "Portland", State: "OR"}, "CA", true},
+		{Place{City: "Portland"}, "CA", false},
+		{Place{City: "Saskatoon", State: "sk"}, "CA", false},
+		{Place{City: "Bratislava", State: "SK", Country: "Slovakia"}, "CA", true},
+		{Place{City: "Ponce", Country: "US"}, "PR", false},
+		{Place{City: "Ponce", State: "PR", Country: "US"}, "US", false},
+		{Place{City: "Ponce", State: "PR"}, "DO", true},
+		{Place{City: "Portland", State: "OR", Country: "US"}, "PR", true},
+	} {
+		assert.Equal(t, tc.want, CountryDiffers(tc.ours, tc.iso), "%+v", tc)
+	}
+}
+
 func TestLinkColumns(t *testing.T) {
 	handle, blank, broken := " @luna ", "  ", "no address"
 	columns := map[string]LinkColumn{}

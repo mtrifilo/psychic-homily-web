@@ -102,8 +102,8 @@ func nameDiffers(ours, theirs string) bool {
 	return a != b
 }
 
-// compareLinks finds our links that MusicBrainz has, ended or not, and the
-// platforms where its current links are all other accounts than ours.
+// compareLinks finds our links that MusicBrainz has, ended or not, and those on
+// a platform where it has current links but none of ours.
 func compareLinks(ours []mbtool.LinkColumn, theirs []mbdump.ArtistURL) ([]fills.Contradiction, []string) {
 	known := map[mbtool.Account]bool{}
 	current := map[string][]string{}
@@ -118,13 +118,18 @@ func compareLinks(ours []mbtool.LinkColumn, theirs []mbdump.ArtistURL) ([]fills.
 		}
 	}
 	contradictions, agrees := []fills.Contradiction{}, []string{}
+	// Two of our fields can hold accounts on one platform, such as an older page
+	// as the website.
+	confirmed := map[string]bool{}
+	for _, column := range ours {
+		if account, ok := mbtool.AccountOf(column.URL); ok && known[account] {
+			agrees = append(agrees, column.Field)
+			confirmed[account.Platform] = true
+		}
+	}
 	for _, column := range ours {
 		account, ok := mbtool.AccountOf(column.URL)
-		switch {
-		case !ok:
-		case known[account]:
-			agrees = append(agrees, column.Field)
-		case len(current[account.Platform]) > 0:
+		if ok && !confirmed[account.Platform] && len(current[account.Platform]) > 0 {
 			contradictions = append(contradictions, fills.Contradiction{Kind: column.Field,
 				Text: fmt.Sprintf("we have %s, MusicBrainz has %s", column.URL, strings.Join(current[account.Platform], " and "))})
 		}

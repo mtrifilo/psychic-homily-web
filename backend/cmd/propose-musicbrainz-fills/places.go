@@ -56,6 +56,9 @@ func placeOf(places [][]mbdump.Area) fills.Place {
 
 	inUS := iso == mbtool.UnitedStates
 	if from := slices.IndexFunc(near, func(area []mbdump.Area) bool { return area[0].Type == cityArea }); from >= 0 {
+		if near[from][len(near[from])-1].Type != countryArea {
+			return refuse(fills.Invalid, "it does not say in which country %s lies", near[from][0].Name)
+		}
 		out.City = strings.TrimSpace(near[from][0].Name)
 		if inUS {
 			states := statesOf(near[from])
