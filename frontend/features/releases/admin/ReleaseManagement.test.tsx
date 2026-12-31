@@ -4,6 +4,16 @@ import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
 import type { ReleaseListItem, ReleaseDetail } from '../types'
 
+const { push, replace, nav } = vi.hoisted(() => ({
+  push: vi.fn(),
+  replace: vi.fn(),
+  nav: { params: new URLSearchParams() },
+}))
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push, replace }),
+  useSearchParams: () => nav.params,
+}))
+
 // Data hooks: useReleases drives the admin list; useRelease backs the edit form.
 const mockUseReleases = vi.fn()
 const mockUseRelease = vi.fn()
@@ -80,6 +90,7 @@ function makeDetail(overrides: Partial<ReleaseDetail> = {}): ReleaseDetail {
 describe('ReleaseManagement', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    nav.params = new URLSearchParams()
     mockUseReleases.mockReturnValue({
       data: { releases: [], total: 0, limit: 50, offset: 0 },
       isLoading: false,
@@ -167,31 +178,64 @@ describe('ReleaseManagement', () => {
     expect(img).toHaveAttribute('loading', 'lazy')
   })
 
-  it('filters the list client-side by the debounced search input', async () => {
+  it('sends the settled search and the type to the server, from page one', async () => {
+    nav.params = new URLSearchParams('type=lp&page=3')
     const user = userEvent.setup()
+    renderWithProviders(<ReleaseManagement />)
+    expect(mockUseReleases).toHaveBeenLastCalledWith({
+      releaseType: 'lp',
+      search: undefined,
+      limit: 50,
+      offset: 100,
+    })
+
+    await user.type(screen.getByPlaceholderText('Search releases...'), 'kid')
+
+    await waitFor(() =>
+      expect(push).toHaveBeenCalledExactlyOnceWith(
+        '/admin/releases?search=kid&type=lp',
+        { scroll: false }
+      )
+    )
+  })
+
+  it('reads the search from the address and reports the total of every page', () => {
+    nav.params = new URLSearchParams('search=night&page=2')
     mockUseReleases.mockReturnValue({
-      data: {
-        releases: [
-          makeListItem({ id: 1, title: 'In Rainbows' }),
-          makeListItem({ id: 2, title: 'Kid A', slug: 'kid-a' }),
-        ],
-        total: 2,
-        limit: 50,
-        offset: 0,
-      },
+      data: { releases: [makeListItem()], total: 1968, limit: 50, offset: 50 },
       isLoading: false,
       error: null,
     })
     renderWithProviders(<ReleaseManagement />)
 
-    await user.type(screen.getByPlaceholderText('Search releases...'), 'kid')
-
-    // Filtering is gated behind a 300ms debounce; poll until the non-matching
-    // row drops out (real timers — waitFor's default 1s window covers it).
-    await waitFor(() =>
-      expect(screen.queryByText('In Rainbows')).not.toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Search releases...')).toHaveValue('night')
+    expect(mockUseReleases).toHaveBeenLastCalledWith(
+      expect.objectContaining({ search: 'night', offset: 50 })
     )
-    expect(screen.getByText('Kid A')).toBeInTheDocument()
+    expect(screen.getByText('1,968 releases matching "night"')).toBeInTheDocument()
+    const pager = screen.getByRole('navigation', { name: 'Releases pagination' })
+    expect(within(pager).getAllByRole('link', { name: 'Next' })[0]).toHaveAttribute(
+      'href',
+      '/admin/releases?search=night&page=3'
+    )
+  })
+
+  it('keeps typing that is newer than the search arriving in the address', async () => {
+    const user = userEvent.setup()
+    const { rerender } = renderWithProviders(<ReleaseManagement />)
+    const box = screen.getByPlaceholderText('Search releases...')
+
+    await user.type(box, 'ni')
+    await waitFor(() => expect(push).toHaveBeenCalled())
+    await user.type(box, 'ght')
+    nav.params = new URLSearchParams('search=ni')
+    rerender(<ReleaseManagement />)
+    expect(box).toHaveValue('night')
+
+    // Back: the address changes to a search this box did not send.
+    nav.params = new URLSearchParams('search=older')
+    rerender(<ReleaseManagement />)
+    expect(box).toHaveValue('older')
   })
 
   it('renders the type filter as the DS Select with the All sentinel', () => {
@@ -203,33 +247,31 @@ describe('ReleaseManagement', () => {
     expect(typeSelect).toHaveTextContent('All Types')
   })
 
-  it('passes the type filter through to useReleases', async () => {
+  it('writes the chosen type to the address, and All Types back to none', async () => {
     const user = userEvent.setup()
-    renderWithProviders(<ReleaseManagement />)
-
-    // DS Select (Radix) interaction: open the combobox, pick an option.
-    await user.click(screen.getByRole('combobox', { name: 'Filter by type' }))
-    await user.click(await screen.findByRole('option', { name: 'EP' }))
-
-    expect(mockUseReleases).toHaveBeenLastCalledWith(
-      expect.objectContaining({ releaseType: 'ep' })
-    )
-  })
-
-  it('round-trips the All sentinel back to no type filter', async () => {
-    // Guards the sentinel: selecting "All Types" must clear releaseType (''
-    // → undefined), not pass the literal 'all' to the backend query.
-    const user = userEvent.setup()
-    renderWithProviders(<ReleaseManagement />)
+    nav.params = new URLSearchParams('search=night&page=2')
+    const { rerender } = renderWithProviders(<ReleaseManagement />)
 
     await user.click(screen.getByRole('combobox', { name: 'Filter by type' }))
     await user.click(await screen.findByRole('option', { name: 'EP' }))
+    expect(push).toHaveBeenLastCalledWith('/admin/releases?search=night&type=ep', {
+      scroll: false,
+    })
+
+    nav.params = new URLSearchParams('search=night&type=ep')
+    rerender(<ReleaseManagement />)
     expect(mockUseReleases).toHaveBeenLastCalledWith(
-      expect.objectContaining({ releaseType: 'ep' })
+      expect.objectContaining({ releaseType: 'ep', offset: 0 })
     )
 
     await user.click(screen.getByRole('combobox', { name: 'Filter by type' }))
     await user.click(await screen.findByRole('option', { name: 'All Types' }))
+    expect(push).toHaveBeenLastCalledWith('/admin/releases?search=night', { scroll: false })
+  })
+
+  it('leaves a type the list does not know unfiltered', () => {
+    nav.params = new URLSearchParams('type=bogus')
+    renderWithProviders(<ReleaseManagement />)
     expect(mockUseReleases).toHaveBeenLastCalledWith(
       expect.objectContaining({ releaseType: undefined })
     )
