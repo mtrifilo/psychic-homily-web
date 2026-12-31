@@ -71,6 +71,17 @@ func TestLoadArtists(t *testing.T) {
 	assert.NotEmpty(t, found.Rows)
 }
 
+func TestLoadArtists_OneAreaForBothIsNotApart(t *testing.T) {
+	d := artistsDump()
+	luna := d.Details[1]
+	luna.BeginArea = luna.Area
+	d.Details[1] = luna
+	found, err := loadArtists(t, mbdumptest.Write(t, d), lunaID)
+	require.NoError(t, err)
+	assert.False(t, found.ByID[lunaID].BeganApart)
+	assert.Len(t, found.ByID[lunaID].Places, 1, "the area is given once")
+}
+
 func TestLoadArtists_RefusesBrokenTables(t *testing.T) {
 	for _, tc := range []struct{ table, prefix, wantErr string }{
 		{"artist_type", "1\t", "names row 1 of table artist_type"},

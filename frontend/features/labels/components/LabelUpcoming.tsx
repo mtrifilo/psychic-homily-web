@@ -8,7 +8,7 @@ import { useQueryClient } from '@tanstack/react-query'
 // pull every shared component and the show mutation graph into this route.
 import { DenseTable, DenseTableGroupHeader } from '@/components/shared/DenseTable'
 import { SectionHeader } from '@/components/shared/SectionHeader'
-import { SHOW_ALL_LINK_CLASS } from '@/components/shared/showAllLink'
+import { ShowAllInPlace } from '@/components/shared/ShowAllInPlace'
 import { ShowNextPage } from '@/components/shared/ShowNextPage'
 import { ENTITY_LINK_CLASS } from '@/components/shared/entityLink'
 import { STACKED_OFF_LINE } from '@/components/shared/stackedTable'
@@ -263,8 +263,9 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
     Math.max(LABEL_SUMMARY_ROWS - summaryNear.length, 0)
   )
   const showingExpanded = expanded && expandedRows !== null
-  // A failed open puts the summary and its "Show all" back, which retries.
-  const openFailed = expanded && !showingExpanded && opened.isError
+  // Pending, not loading: offline, the read waits for the connection.
+  const isOpening = expanded && opened.isPending
+  const openFailed = expanded && opened.isLoadingError
   const near = showingExpanded ? expandedRows.near : summaryNear
   const everywhere = showingExpanded ? expandedRows.everywhere : summaryEverywhere
 
@@ -293,26 +294,21 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
         everywhereDetail={`${pluralize(data.total_shows, 'show', 'shows')} in ${pluralize(data.total_cities, 'city', 'cities')}`}
         phoneRows={showingExpanded ? null : LABEL_UPCOMING_PHONE_ROWS}
       />
-      {(!expanded || openFailed) && moreOnPhone && (
-        <button
-          type="button"
-          onClick={() => (openFailed ? void opened.refetch() : setExpanded(true))}
-          className={cn('mt-2', SHOW_ALL_LINK_CLASS, !moreOnDesktop && 'sm:hidden')}
-        >
-          Show all {pluralize(data.total_shows, 'show', 'shows')} →
-        </button>
-      )}
-      {expanded && !showingExpanded && !openFailed && (
-        <div className="flex justify-center py-3">
-          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-        </div>
+      {!showingExpanded && moreOnPhone && (
+        <ShowAllInPlace
+          totalLabel={pluralize(data.total_shows, 'show', 'shows')}
+          noun="shows"
+          onOpen={() => (expanded ? void opened.refetch() : setExpanded(true))}
+          isOpening={isOpening}
+          openFailed={openFailed}
+          className={cn('mt-2', !moreOnDesktop && 'sm:hidden')}
+        />
       )}
       {showingExpanded && opened.hasNextPage && (
         <div className="mt-2 space-y-1">
           <ShowNextPage
             shown={shownCount}
             totalLabel={pluralize(expandedRows.totalShows, 'show', 'shows')}
-            noun="shows"
             nextCount={expandedRows.nextCount}
             onShowNext={() => void opened.fetchNextPage()}
             isFetching={opened.isFetchingNextPage}
