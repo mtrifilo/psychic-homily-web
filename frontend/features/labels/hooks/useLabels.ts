@@ -12,6 +12,8 @@ import { createDetailHook, createNamedDetailHook } from '@/lib/hooks/factories'
 import { labelEndpoints, labelQueryKeys } from '@/features/labels/api'
 import { artistEndpoints, artistQueryKeys } from '@/features/artists/api'
 import type {
+  LabelNearCounts,
+  LabelSort,
   LabelStatus,
   LabelsListResponse,
   LabelDetail,
@@ -24,10 +26,10 @@ interface UseLabelsOptions {
   status?: LabelStatus
   city?: string
   state?: string
-  /** Multi-tag filter (PSY-309). Slugs applied with AND by default. */
-  tags?: string[]
-  /** Set to 'any' to switch the tag filter to OR semantics. */
-  tagMatch?: 'all' | 'any'
+  /** Omit for the API's default, by name. */
+  sort?: LabelSort
+  /** Add `upcoming_show_count` and `artists` to each row. */
+  includeUpcoming?: boolean
   /** Rows per page, at most 100. Omit for every label. */
   limit?: number
   offset?: number
@@ -37,16 +39,14 @@ interface UseLabelsOptions {
  * Hook to fetch the labels, all of them or one page, with optional filtering
  */
 export function useLabels(options: UseLabelsOptions = {}) {
-  const { status, city, state, tags, tagMatch, limit, offset } = options
+  const { status, city, state, sort, includeUpcoming, limit, offset } = options
 
   const params = new URLSearchParams()
   if (status) params.set('status', status)
   if (city) params.set('city', city)
   if (state) params.set('state', state)
-  if (tags && tags.length > 0) {
-    params.set('tags', tags.join(','))
-    if (tagMatch === 'any') params.set('tag_match', 'any')
-  }
+  if (sort) params.set('sort', sort)
+  if (includeUpcoming) params.set('include_upcoming', 'true')
   if (limit) params.set('limit', String(limit))
   if (offset) params.set('offset', String(offset))
 
@@ -58,7 +58,7 @@ export function useLabels(options: UseLabelsOptions = {}) {
   return useQuery({
     queryKey: labelQueryKeys.list(
       queryString
-        ? { status, city, state, tags, tagMatch, limit, offset }
+        ? { status, city, state, sort, includeUpcoming, limit, offset }
         : undefined
     ),
     queryFn: async (): Promise<LabelsListResponse> => {
@@ -68,6 +68,27 @@ export function useLabels(options: UseLabelsOptions = {}) {
     },
     staleTime: 5 * 60 * 1000,
     placeholderData: keepPreviousData,
+  })
+}
+
+/**
+ * How many upcoming shows each label has in `cities` (the `?cities=` wire
+ * format). Labels with none are absent. Reads nothing without a city or a label.
+ */
+export function useLabelNearCounts({
+  labelIds,
+  cities,
+}: {
+  labelIds: readonly number[]
+  cities: string
+}) {
+  // By id, so another order of the same labels is the same read.
+  const ids = [...labelIds].sort((a, b) => a - b)
+  return useQuery({
+    queryKey: labelQueryKeys.nearCounts(ids, cities),
+    queryFn: () => apiRequest<LabelNearCounts>(labelEndpoints.NEAR_COUNTS(ids, cities)),
+    enabled: ids.length > 0 && cities !== '',
+    staleTime: 5 * 60 * 1000,
   })
 }
 

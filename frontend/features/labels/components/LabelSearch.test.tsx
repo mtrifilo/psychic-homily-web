@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, fireEvent } from '@testing-library/react'
+import { act, screen, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
 
@@ -163,6 +163,41 @@ describe('LabelSearch', () => {
 
       unmount()
       expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('says that no label matches', async () => {
+    mockSearchResults.mockReturnValue({ labels: [], count: 0 })
+
+    renderWithProviders(<LabelSearch />)
+    await userEvent.type(screen.getByPlaceholderText('Search labels...'), ' slumberland ')
+
+    expect(screen.getByRole('status')).toHaveTextContent('No label matches "slumberland".')
+  })
+
+  it('says nothing while the search has not answered', async () => {
+    renderWithProviders(<LabelSearch />)
+    await userEvent.type(screen.getByPlaceholderText('Search labels...'), 'slumberland')
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('keeps the suggestions for someone who comes straight back to the box', () => {
+    vi.useFakeTimers()
+    try {
+      mockSearchResults.mockReturnValue({ labels: [SUB_POP], count: 1 })
+      renderWithProviders(<LabelSearch />)
+      const box = screen.getByPlaceholderText('Search labels...')
+      fireEvent.change(box, { target: { value: 'sub' } })
+      fireEvent.blur(box)
+      fireEvent.focus(box)
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+
+      expect(screen.getByText('Sub Pop')).toBeInTheDocument()
     } finally {
       vi.useRealTimers()
     }

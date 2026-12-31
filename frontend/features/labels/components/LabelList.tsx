@@ -1,72 +1,57 @@
 'use client'
 
-import { useCallback, useMemo, useTransition } from 'react'
-import { useSearchParams, useRouter } from 'next/navigation'
-import { useLabels } from '../hooks/useLabels'
-import { LabelCard } from './LabelCard'
-import { LabelSearch } from './LabelSearch'
-import { LoadingSpinner, DensityToggle } from '@/components/shared'
+import { useMemo } from 'react'
+import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
+import { buildCitiesParam } from '@/components/filters/cityParamsFormat'
+import { LoadingSpinner } from '@/components/shared'
 import { ListPagination } from '@/components/shared/ListPagination'
-import { formatCount, LIST_PAGE_SIZE } from '@/components/shared/paginationChrome'
-import { useDensity } from '@/lib/hooks/common/useDensity'
-import { useLastPageRedirect, useListPage } from '@/lib/hooks/common/useListPage'
+import { LIST_PAGE_SIZE, navCurrentClass, navLinkClass } from '@/components/shared/paginationChrome'
 import { Button } from '@/components/ui/button'
-import {
-  TagFacetPanel,
-  TagFacetSheet,
-  parseTagsParam,
-  buildTagsParam,
-} from '@/features/tags'
+import { useHomeShowCitySelection } from '@/features/shows/hooks/useHomeShowCitySelection'
+import { useLastPageRedirect, useListPage } from '@/lib/hooks/common/useListPage'
+import { pluralize } from '@/lib/pagedList'
+import { cn } from '@/lib/utils'
+import { useLabelNearCounts, useLabels } from '../hooks/useLabels'
+import { LABEL_ORDERS, labelOrderHref, parseLabelSort } from '../labelList'
+import type { LabelListItem, LabelSort } from '../types'
+import { LabelListTable } from './LabelListTable'
+import { LabelSearch } from './LabelSearch'
 
+const NO_LABELS: LabelListItem[] = []
+
+/**
+ * The labels, most upcoming shows first, 50 to a page.
+ *
+ * The rows come from the server render. How many of a label's shows are near
+ * the visitor is known only in the browser, so it is a second read that fills
+ * in; until it answers, or when it fails, the rows say nothing about it.
+ */
 export function LabelList() {
-  const router = useRouter()
-  const searchParams = useSearchParams()
-  const [isPending, startTransition] = useTransition()
-  const { density, setDensity } = useDensity('labels')
-
-  // Parse filters from URL. See LABEL_LIST_FIRST_SCREEN_DEFEATING_PARAMS
-  // before adding a param here.
-  const tagsParam = searchParams.get('tags')
-  const tagMatchParam = searchParams.get('tag_match')
-  const selectedTags = useMemo(() => parseTagsParam(tagsParam), [tagsParam])
-  const tagMatch: 'all' | 'any' = tagMatchParam === 'any' ? 'any' : 'all'
-
+  // See LABEL_LIST_FIRST_SCREEN_DEFEATING_PARAMS before reading another param.
+  const sort = parseLabelSort(useSearchParams().get('sort'))
   const { page, offset, pageHref } = useListPage('/labels')
 
   const list = useLabels({
-    tags: selectedTags.length > 0 ? selectedTags : undefined,
-    tagMatch,
+    sort,
+    includeUpcoming: true,
     limit: LIST_PAGE_SIZE,
     offset,
   })
   const { data, isLoading, isFetching, isPlaceholderData, error, refetch } = list
   const pastTheEnd = useLastPageRedirect(page, list, pageHref)
+  const labels = data?.labels ?? NO_LABELS
 
-  // A filter change starts the list over, so no write carries `page`.
-  const writeTags = useCallback(
-    (nextTags: string[]) => {
-      const params = new URLSearchParams()
-      if (nextTags.length > 0) {
-        params.set('tags', buildTagsParam(nextTags))
-        if (tagMatch === 'any') params.set('tag_match', 'any')
-      }
-      const queryString = params.toString()
-      startTransition(() => {
-        router.push(queryString ? `/labels?${queryString}` : '/labels', {
-          scroll: false,
-        })
-      })
-    },
-    [tagMatch, router]
+  const selection = useHomeShowCitySelection({ geoForSignedIn: true })
+  const nearCities = selection.isSettled ? selection.effectiveCities : []
+  const near = useLabelNearCounts({
+    labelIds: labels.map(label => label.id),
+    cities: buildCitiesParam(nearCities),
+  })
+  const nearCounts = useMemo(
+    () => new Map(near.data?.counts.map(row => [row.label_id, row.show_count])),
+    [near.data]
   )
-
-  const handleTagsClear = useCallback(() => writeTags([]), [writeTags])
-
-  const clearFilters = () => {
-    startTransition(() => {
-      router.push('/labels')
-    })
-  }
 
   if ((isLoading && !data) || pastTheEnd) {
     return (
@@ -75,12 +60,6 @@ export function LabelList() {
       </div>
     )
   }
-
-  // Dim only while the rows on screen answer a DIFFERENT query than the one
-  // being awaited (`keepPreviousData` holding the previous filter's rows).
-  // A server-seeded first screen is stale by construction, so raw `isFetching`
-  // is true on the first client commit and would dim rows that are current.
-  const isUpdating = (isFetching && isPlaceholderData) || isPending
 
   // An error replaces the list only when nothing on screen answers the current
   // query: a failed revalidation of rows already shown keeps them.
@@ -95,82 +74,35 @@ export function LabelList() {
     )
   }
 
-  const labels = data?.labels ?? []
   // The site and the API deploy separately: an API without paging answers with
   // every label and no total.
   const total = data?.total ?? labels.length
-  const hasFilters = selectedTags.length > 0
 
   return (
-    <section className="w-full max-w-6xl">
-      <div className="mb-6">
+    <section>
+      <div className="flex flex-wrap items-center gap-x-4 text-[13px] leading-[18px] sm:mb-4">
         <LabelSearch />
-      </div>
-
-      {/* Mobile: Sheet trigger + density toggle. Desktop hides the Sheet (the
-          bar below takes over) but keeps the density toggle on this row. */}
-      <div className="flex flex-wrap items-center justify-between mb-4 gap-2">
-        <TagFacetSheet
-          selectedSlugs={selectedTags}
-          onToggle={writeTags}
-          onClear={handleTagsClear}
-          title="Filter labels by tag"
-          entityType="label"
-        />
-        <DensityToggle density={density} onDensityChange={setDensity} />
-      </div>
-
-      {/* PSY-1004: full-width top-bar tag filter above a full-width list (no
-          left rail). Desktop only — mobile uses the Sheet trigger above. */}
-      <div className="mb-4 hidden lg:block">
-        <TagFacetPanel
-          selectedSlugs={selectedTags}
-          onToggle={writeTags}
-          onClear={handleTagsClear}
-          heading="Filter labels by tag"
-          entityType="label"
-          layout="bar"
-        />
-      </div>
-
-      <div className={`min-w-0 ${isUpdating ? 'opacity-60 transition-opacity duration-75' : 'transition-opacity duration-75'}`}>
-        <p className="mb-3 text-sm text-muted-foreground" data-testid="label-count">
-          <span className="tabular-nums">{formatCount(total)}</span>{' '}
-          {total === 1 ? 'label' : 'labels'}
-          {selectedTags.length > 0 && ` matching ${selectedTags.join(', ')}`}
+        <p className="py-[13px] text-muted-foreground sm:py-0" data-testid="label-count">
+          {pluralize(total, 'label', 'labels')}
         </p>
+        <LabelOrder current={sort} />
+      </div>
+
+      {/* Dim only while the rows answer a different query than the one awaited.
+          Server-seeded rows revalidate on the first commit and are current. */}
+      <div
+        data-testid="label-rows"
+        className={cn(
+          'transition-opacity duration-75',
+          isFetching && isPlaceholderData && 'opacity-60'
+        )}
+      >
         {labels.length === 0 ? (
-          <div className="text-center py-12 text-muted-foreground">
-            <p>
-              {hasFilters
-                ? 'No labels found matching your filters.'
-                : 'No labels available at this time.'}
-            </p>
-            {hasFilters && (
-              <button
-                onClick={clearFilters}
-                className="mt-4 text-link hover:underline"
-              >
-                View all labels
-              </button>
-            )}
-          </div>
+          <p className="py-12 text-center text-muted-foreground">
+            No labels available at this time.
+          </p>
         ) : (
-          <div className="@container">
-            <div
-              className={
-                density === 'compact'
-                  ? 'flex flex-col gap-px'
-                  : density === 'expanded'
-                    ? 'grid grid-cols-1 gap-5'
-                    : 'grid grid-cols-1 @sm:grid-cols-2 @2xl:grid-cols-3 gap-3'
-              }
-            >
-              {labels.map(label => (
-                <LabelCard key={label.id} label={label} density={density} />
-              ))}
-            </div>
-          </div>
+          <LabelListTable labels={labels} nearCounts={nearCounts} nearCities={nearCities} />
         )}
         <ListPagination
           page={page}
@@ -182,5 +114,31 @@ export function LabelList() {
         />
       </div>
     </section>
+  )
+}
+
+/** Two links rather than a menu, so each order has an address of its own. */
+function LabelOrder({ current }: { current: LabelSort }) {
+  return (
+    <nav aria-label="Label order" className="ml-auto flex items-baseline gap-1.5 whitespace-nowrap">
+      <span className="text-muted-foreground">Order:</span>
+      {LABEL_ORDERS.map(({ sort, text }, i) => (
+        <span key={sort} className="flex items-baseline gap-1.5">
+          {i > 0 && (
+            <span aria-hidden="true" className="text-muted-foreground">
+              ·
+            </span>
+          )}
+          <Link
+            href={labelOrderHref(sort)}
+            scroll={false}
+            aria-current={sort === current ? 'true' : undefined}
+            className={cn(navLinkClass, 'py-[13px] sm:py-0', sort === current && navCurrentClass)}
+          >
+            {text}
+          </Link>
+        </span>
+      ))}
+    </nav>
   )
 }

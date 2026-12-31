@@ -64,6 +64,7 @@ function makeLabel(overrides: Partial<LabelListItem> = {}): LabelListItem {
     slug: 'sub-pop',
     city: 'Seattle',
     state: 'WA',
+    founded_year: 1988,
     status: 'active',
     artist_count: 12,
     release_count: 340,

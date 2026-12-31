@@ -21,7 +21,8 @@ export function LabelSearch() {
 
   useEffect(() => () => clearTimeout(blurTimer.current), [])
 
-  const { data: searchResults } = useLabelSearch({ query })
+  const term = query.trim()
+  const { data: searchResults } = useLabelSearch({ query: term })
   const labels = searchResults?.labels ?? []
 
   const handleSelect = (slug: string) => {
@@ -34,7 +35,7 @@ export function LabelSearch() {
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value
     setQuery(value)
-    setIsOpen(value.length > 0)
+    setIsOpen(value.trim().length > 0)
     setActiveIndex(-1)
   }
 
@@ -90,9 +91,9 @@ export function LabelSearch() {
   }
 
   return (
-    <div className="relative w-full max-w-sm">
+    <div className="relative w-full sm:w-auto sm:max-w-sm sm:flex-1">
       <div className="relative">
-        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
         <Input
           ref={inputRef}
           type="text"
@@ -100,11 +101,22 @@ export function LabelSearch() {
           onChange={handleChange}
           onKeyDown={handleKeyDown}
           onBlur={handleBlur}
+          onFocus={() => clearTimeout(blurTimer.current)}
+          aria-label="Search labels"
           placeholder="Search labels..."
           autoComplete="off"
-          className="pl-8"
+          className="pl-9 max-sm:h-10"
         />
       </div>
+
+      {isOpen && searchResults && labels.length === 0 && (
+        <p
+          role="status"
+          className="absolute top-full left-0 z-50 mt-1 w-full rounded-md border bg-popover px-3 py-2.5 text-sm wrap-anywhere text-muted-foreground shadow-md"
+        >
+          No label matches &quot;{term}&quot;.
+        </p>
+      )}
 
       {isOpen && labels.length > 0 && (
         <div className="absolute top-full left-0 w-full z-50 mt-1 rounded-md border bg-popover text-popover-foreground shadow-md">

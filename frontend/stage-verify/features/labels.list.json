@@ -1,0 +1,40 @@
+{
+  "name": "labels.list",
+  "title": "The labels list: rows, order, search",
+  "roles": ["visitor", "user"],
+  "seed": null,
+  "covers": [
+    "frontend/app/labels/page.tsx",
+    "frontend/features/labels/{api,labelList,listFirstScreen,types}.ts",
+    "frontend/features/labels/hooks/useLabels.ts",
+    "frontend/features/labels/components/Label{List,ListTable,Search}.tsx",
+    "backend/internal/api/handlers/catalog/{label,label_near_counts}.go",
+    "backend/internal/services/catalog/{label,label_upcoming}.go"
+  ],
+  "reach": [
+    { "action": "goto", "path": "/labels" },
+    { "action": "expect", "check": "visible", "target": { "role": "heading", "name": "Labels", "exact": true } }
+  ],
+  "checks": [
+    { "action": "expect", "check": "visible", "target": { "role": "link", "name": "Matador Records", "exact": true, "within": { "role": "table", "name": "Labels", "exact": true } } },
+    { "action": "expect", "check": "attribute", "target": { "role": "link", "name": "Most upcoming shows", "exact": true }, "name": "aria-current", "matches": "^true$" },
+    { "action": "screenshot", "name": "most-shows" },
+    { "action": "click", "target": { "role": "link", "name": "A to Z", "exact": true } },
+    { "action": "expect", "check": "attribute", "target": { "role": "link", "name": "A to Z", "exact": true }, "name": "aria-current", "matches": "^true$" },
+    { "action": "expect", "check": "text", "target": { "css": "tbody tr:first-child a", "within": { "role": "table", "name": "Labels", "exact": true } }, "matches": "^12XU$" },
+    { "action": "screenshot", "name": "a-to-z" }
+  ],
+  "transitions": [
+    {
+      "name": "label-and-back",
+      "steps": [
+        { "action": "click", "target": { "role": "link", "name": "Matador Records", "exact": true } },
+        { "action": "expect", "check": "url", "path": "/labels/matador-records" },
+        { "action": "back" },
+        { "action": "expect", "check": "url", "path": "/labels?sort=name" },
+        { "action": "expect", "check": "visible", "target": { "role": "link", "name": "Matador Records", "exact": true, "within": { "role": "table", "name": "Labels", "exact": true } } }
+      ]
+    }
+  ],
+  "notes": "The show counts and near counts are not checked: which label has shows on stage moves with the calendar, and on 2026-12-31 none had any."
+}

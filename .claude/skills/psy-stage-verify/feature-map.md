@@ -2,7 +2,7 @@
 
 Generated from `frontend/stage-verify/features/*.json` by `cd frontend && bun stage-verify/cli.ts map`. Do not edit this page: change the entries and run `map` again (a unit test fails while the two differ). The manual is `SKILL.md` in this folder.
 
-20 features in 11 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
+21 features in 11 areas. Run one with `bun stage-verify/cli.ts entry <name> --target stage --out <dir>`; `affected` lists the entries a set of changed paths calls for.
 
 Each step is written the way the driver reports it. `{seed.<key>}` is a value from the seed scenario's result line, filled in when the entry runs.
 
@@ -238,6 +238,37 @@ Notes: Phones only: from sm the bar is as shipped and the nameplate carries the 
 **Covers** `frontend/app/labels/**`, `frontend/features/labels/api.ts`, `frontend/features/labels/labelPage.ts`, `frontend/features/labels/types.ts`, `frontend/features/labels/hooks/useLabelPage.ts`, `frontend/features/labels/components/Label{Detail,Profile,Roster,Catalog}.tsx`, `frontend/components/shared/{showAllLink.ts,LoadFailedStatus.tsx,LoadMoreBracket.tsx,ShowAllInPlace.tsx,ShowNextPage.tsx}`, `frontend/lib/pagedList.ts`, `backend/internal/api/handlers/catalog/label_profile.go`, `backend/internal/api/routes/labels.go`, `backend/internal/services/contracts/label_profile.go`
 
 Notes: Two catalogue labels on stage. Matador Records (271 artists, no releases) has linked cities and one without a scene page (London), so the line shows both kinds, and its roster takes three pages. Dais Records (921 releases) has the catalog. If London gets a scene page, or a stage restore changes the rosters, pick another label. Upcoming is not checked, so its component is not in covers: which label has shows moves with the calendar. The Bandcamp player is not checked: Bandcamp challenges stage.
+
+### The labels list: rows, order, search
+
+`labels.list` · roles: visitor, user · seed: none · widths: 1440, 390
+
+**How to reach it**
+
+1. `goto /labels`
+2. `expect visible role=heading name="Labels"`
+
+**What is checked** (every role, theme and width)
+
+- `expect visible within(role=table name="Labels") role=link name="Matador Records"`
+- `expect aria-current of role=link name="Most upcoming shows" ~/^true$/`
+- `screenshot most-shows`
+- `click role=link name="A to Z"`
+- `expect aria-current of role=link name="A to Z" ~/^true$/`
+- `expect text of within(role=table name="Labels") css="tbody tr:first-child a" ~/^12XU$/`
+- `screenshot a-to-z`
+
+**Transition `label-and-back`** (after reaching it; once, first theme, first width)
+
+1. `click role=link name="Matador Records"`
+2. `expect url path=/labels/matador-records`
+3. `back`
+4. `expect url path=/labels?sort=name`
+5. `expect visible within(role=table name="Labels") role=link name="Matador Records"`
+
+**Covers** `frontend/app/labels/page.tsx`, `frontend/features/labels/{api,labelList,listFirstScreen,types}.ts`, `frontend/features/labels/hooks/useLabels.ts`, `frontend/features/labels/components/Label{List,ListTable,Search}.tsx`, `backend/internal/api/handlers/catalog/{label,label_near_counts}.go`, `backend/internal/services/catalog/{label,label_upcoming}.go`
+
+Notes: The show counts and near counts are not checked: which label has shows on stage moves with the calendar, and on 2026-12-31 none had any.
 
 ## library
 

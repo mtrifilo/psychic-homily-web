@@ -45,8 +45,8 @@ const FIRST_SCREEN_KEYS = FIRST_SCREEN_READS.map(read => read.queryKey)
  * `LabelList` under a boundary seeded with the first page of labels on a bare
  * `/labels`, so the rows and the page links are in the server HTML.
  *
- * Only the rows are seeded because only the rows gate the first paint; the tag
- * facet fills in after hydration.
+ * Only the rows are seeded: how many shows are near the visitor depends on who
+ * asks, and fills in after hydration.
  *
  * The element is a `HydrationBoundary` on every path, seeded or not: a
  * different element type here would remount the list on the first navigation
@@ -77,27 +77,27 @@ export default function LabelsPage({
   searchParams: Promise<RouteSearchParams>
 }) {
   return (
-    <div className="flex min-h-screen items-start justify-center">
-      <main className="w-full max-w-6xl px-4 py-8 md:px-8">
-        <h1 className="text-3xl font-bold text-center mb-8">Labels</h1>
-        <Suspense
-          fallback={
-            <CachedListFallback
-              seededKeys={FIRST_SCREEN_KEYS}
-              defeatingParams={LABEL_LIST_FIRST_SCREEN_DEFEATING_PARAMS}
-              loader={
-                <div className="flex justify-center items-center py-12">
-                  <LoadingSpinner />
-                </div>
-              }
-            >
-              <LabelList />
-            </CachedListFallback>
-          }
-        >
-          <HydratedLabelList searchParams={searchParams} />
-        </Suspense>
-      </main>
+    <div className="mx-auto min-h-screen w-full max-w-6xl px-4 pt-4 pb-6 md:px-8 md:pt-8 md:pb-12">
+      <h1 className="mb-3 font-display text-[28px] leading-9 font-semibold tracking-[-0.01em] sm:mb-4">
+        Labels
+      </h1>
+      <Suspense
+        fallback={
+          <CachedListFallback
+            seededKeys={FIRST_SCREEN_KEYS}
+            defeatingParams={LABEL_LIST_FIRST_SCREEN_DEFEATING_PARAMS}
+            loader={
+              <div className="flex justify-center items-center py-12">
+                <LoadingSpinner />
+              </div>
+            }
+          >
+            <LabelList />
+          </CachedListFallback>
+        }
+      >
+        <HydratedLabelList searchParams={searchParams} />
+      </Suspense>
     </div>
   )
 }
