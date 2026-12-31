@@ -1359,10 +1359,10 @@ func (h *AuthHandler) SendMagicLinkHandler(ctx context.Context, input *SendMagic
 	}
 
 	// Enumeration-safe response: callers always get the same body regardless
-	// of whether the email is registered, unregistered, registered but
-	// unverified, or a closed account's. Any per-user-state branch — including a token or send
-	// failure for a known account — must surface only in server logs, or the
-	// response becomes an account-existence/verification oracle.
+	// of whether the email is unregistered, or its account is verified,
+	// unverified or closed. Any per-user-state branch, a token or send
+	// failure for a known account included, must surface only in server logs,
+	// or the response becomes an account-existence/verification oracle.
 	resp.Body.Success = true
 	resp.Body.Message = "If an account exists with this email, a magic link has been sent."
 
@@ -1385,7 +1385,7 @@ func (h *AuthHandler) SendMagicLinkHandler(ctx context.Context, input *SendMagic
 	// A deleted account can't sign in, so while it is recoverable it gets the
 	// recovery email instead. This comes before the unverified branch: the
 	// outbox sends a closed account no verification email either.
-	if h.queueRecoveryEmailIfRecoverable(ctx, "magic_link_recovery", user, input.Body.Email) {
+	if h.queueRecoveryEmailIfRecoverable(ctx, "magic_link_recovery", user) {
 		return resp, nil
 	}
 
@@ -2414,7 +2414,7 @@ func (h *AuthHandler) RequestAccountRecoveryHandler(ctx context.Context, input *
 		return resp, nil
 	}
 
-	if !h.queueRecoveryEmailIfRecoverable(ctx, "request_recovery", user, input.Body.Email) {
+	if !h.queueRecoveryEmailIfRecoverable(ctx, "request_recovery", user) {
 		logger.AuthWarn(ctx, "request_recovery_expired",
 			"user_id", user.ID,
 		)
@@ -2433,7 +2433,7 @@ func (h *AuthHandler) RequestAccountRecoveryHandler(ctx context.Context, input *
 // token, computes the days remaining at send time, and sends. A failure to
 // queue is only logged, under event, because the caller's answer must not
 // depend on the account.
-func (h *AuthHandler) queueRecoveryEmailIfRecoverable(ctx context.Context, event string, user *authm.User, requestedEmail string) bool {
+func (h *AuthHandler) queueRecoveryEmailIfRecoverable(ctx context.Context, event string, user *authm.User) bool {
 	if !h.userService.IsAccountRecoverable(user) {
 		return false
 	}
@@ -2441,10 +2441,7 @@ func (h *AuthHandler) queueRecoveryEmailIfRecoverable(ctx context.Context, event
 		logger.AuthError(ctx, event+"_enqueue_failed", err, "user_id", user.ID)
 		return true
 	}
-	logger.AuthInfo(ctx, event+"_email_queued",
-		"user_id", user.ID,
-		"email_hash", logger.HashEmail(requestedEmail),
-	)
+	logger.AuthInfo(ctx, event+"_email_queued", "user_id", user.ID)
 	return true
 }
 
