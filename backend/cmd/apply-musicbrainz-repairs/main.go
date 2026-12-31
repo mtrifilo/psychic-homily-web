@@ -57,10 +57,10 @@
 // while the address is the one of the list. The match, the links and the place of
 // the artist stay. A release goes as above. "reviewed" lifts what an admin's import
 // of it leaves: its entry in the admin log, the tags and votes of that same admin,
-// and its labels. Whatever else a person did with it, or a second credited
+// and every label. Whatever else a person did with it, or a second credited
 // artist, keeps it all the same. An album player that came from a deleted release is
 // replaced by the next one by the catalog's rule, or emptied. The dry run says what
-// could put a player or a photo in again.
+// could put a player or a photo in again, or create a release again.
 //
 // --confirm plans again with the artists table and the releases closed to other
 // writers, and writes only when the digest equals --expect-plan, in one
@@ -71,7 +71,8 @@
 //
 // The undo puts back a value only where the one from the repair is still stored,
 // and each release with its old id, address, times, credits, labels, tags and links,
-// unless another release has the address or the MusicBrainz id by now. Each record
+// unless another release has the address or the MusicBrainz id by now. A label or a
+// tag that is gone since stays off, and so does the name of a closed account. Each record
 // is undone by itself, in any order; where two runs wrote the same field, undo the
 // later one first, since the earlier one no longer finds its own value.
 //

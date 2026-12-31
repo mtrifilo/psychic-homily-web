@@ -59,7 +59,7 @@ func printPlan(out *bytes.Buffer, p plan) {
 			}
 			if p.Kind == mbtool.KindUndo {
 				// What visitors can open again.
-				fmt.Fprintf(out, ", links %q", r.addresses())
+				fmt.Fprintf(out, ", links %q, labels %d, tags %d, votes %d", r.addresses(), len(r.Rows["release_labels"]), len(r.Rows[tagTable]), len(r.Rows[voteTable]))
 			}
 			if len(r.Lifted) > 0 {
 				fmt.Fprintf(out, "; reviewed, though %s", textOf(r.Lifted))

@@ -125,7 +125,8 @@ const (
 	skipHeld       = "another of our artists has the old value since"
 	skipBack       = "it exists again"
 	skipTaken      = "another release has its address, now or before, or its MusicBrainz id"
-	skipNoNamed    = "a label or a tag of the release no longer exists"
+	skipNoNamed    = "it no longer exists, so the release comes back without it"
+	skipNoRelease  = "it came from a release that does not come back"
 	skipNoColumn   = "the record has a value for a column that no longer exists"
 	skipNoPartner  = "the other artist no longer exists"
 	skipPlay       = "the play is gone, or was matched again since"
@@ -135,7 +136,7 @@ const (
 )
 
 var skipReasons = []string{skipGone, skipRenamed, skipOtherID, skipNotJudged, skipEmptied, skipInUse, skipRetitled, skipCredits, skipTouched, skipMatched, skipChanged, skipHeld,
-	skipBack, skipTaken, skipNoNamed, skipNoColumn, skipNoPartner, skipPlay, skipDone, skipDoneGone, skipDoneBefore}
+	skipBack, skipTaken, skipNoNamed, skipNoRelease, skipNoColumn, skipNoPartner, skipPlay, skipDone, skipDoneGone, skipDoneBefore}
 
 // skip is a part of the source that is not written.
 type skip struct {
@@ -428,6 +429,37 @@ func planUndo(saved []change, now storedForUndo) plan {
 			continue
 		}
 		back := change{ArtistID: c.ArtistID, Name: artist.Name, MBID: c.MBID, Before: values{}, After: values{}}
+		// away has the addresses of the releases that stay deleted.
+		var away []string
+		for _, r := range c.Releases {
+			what := fmt.Sprintf("release %d", r.ID)
+			rows, gone, lost := now.fit(r.Rows)
+			switch taken := now.taken[r.ID]; {
+			case now.exists[r.ID]:
+				leave(what, skipBack, "")
+			case taken != 0:
+				leave(what, skipTaken, fmt.Sprintf("%q: release %d", r.Title, taken))
+				away = append(away, r.addresses()...)
+			case lost != "":
+				leave(what, skipNoColumn, fmt.Sprintf("%q: %s", r.Title, lost))
+				away = append(away, r.addresses()...)
+			default:
+				for _, name := range gone {
+					leave(fmt.Sprintf("%s on release %d", name, r.ID), skipNoNamed, "")
+				}
+				r.Rows = rows
+				plays := []playLink{}
+				for _, play := range r.Plays {
+					if stored, found := now.freePlays[play.ID]; found && equal(stored, play.ArtistID) {
+						plays = append(plays, play)
+						continue
+					}
+					leave(fmt.Sprintf("the link of play %d to release %d", play.ID, r.ID), skipPlay, "")
+				}
+				r.Plays = plays
+				back.Releases = append(back.Releases, r)
+			}
+		}
 		for _, field := range c.fields() {
 			stored, old := artist.columns(field), c.Before.of(field)
 			var held []uint
@@ -445,40 +477,16 @@ func planUndo(saved []change, now storedForUndo) plan {
 				leave(field, skipChanged, stored.String())
 			case len(held) > 0:
 				leave(field, skipHeld, fmt.Sprintf("%s: artist %d", old, held[0]))
+			// The page would play what the catalog does not have.
+			case field == playerField && trimmed(old["bandcamp_embed_source"]) == catalogm.BandcampEmbedSourceReleaseDerived && slices.Contains(away, trimmed(old["bandcamp_embed_url"])):
+				leave(field, skipNoRelease, old.String())
 			default:
 				back.set(stored, old)
 			}
 		}
-		for _, r := range c.Releases {
-			what := fmt.Sprintf("release %d", r.ID)
-			rows, lost := now.fit(r.Rows)
-			missing := now.missing(r)
-			switch taken := now.taken[r.ID]; {
-			case now.exists[r.ID]:
-				leave(what, skipBack, "")
-			case taken != 0:
-				leave(what, skipTaken, fmt.Sprintf("%q: release %d", r.Title, taken))
-			case missing != "":
-				leave(what, skipNoNamed, fmt.Sprintf("%q: %s", r.Title, missing))
-			case lost != "":
-				leave(what, skipNoColumn, fmt.Sprintf("%q: %s", r.Title, lost))
-			default:
-				r.Rows = rows
-				plays := []playLink{}
-				for _, play := range r.Plays {
-					if stored, found := now.freePlays[play.ID]; found && equal(stored, play.ArtistID) {
-						plays = append(plays, play)
-						continue
-					}
-					leave(fmt.Sprintf("the link of play %d to release %d", play.ID, r.ID), skipPlay, "")
-				}
-				r.Plays = plays
-				back.Releases = append(back.Releases, r)
-			}
-		}
 		for _, m := range c.Members {
 			what := fmt.Sprintf("the link %q of %d and %d", m.Type, m.Source, m.Target)
-			rows, lost := now.fit(m.Rows)
+			rows, _, lost := now.fit(m.Rows)
 			switch {
 			case now.members[m.key()]:
 				leave(what, skipBack, "")
@@ -536,6 +544,9 @@ func checkSaved(r mbtool.Record[change]) error {
 			releases[release.ID] = true
 			if err := release.check(c.ArtistID); err != nil {
 				return fmt.Errorf("release %d: %w", release.ID, err)
+			}
+			if slices.ContainsFunc(release.Lifted, func(t trace) bool { return r.Kind != mbtool.KindRemoval || !slices.Contains(liftable, t.Kind) }) {
+				return fmt.Errorf("release %d: it was held back, and no review lifts that", release.ID)
 			}
 		}
 		for _, m := range c.Members {

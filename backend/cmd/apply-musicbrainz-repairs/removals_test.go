@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -84,7 +85,7 @@ func (s *RepairSuite) TestRemovesWhatWasReviewedAndPutsItBack() {
 		`photo: "Somebody" "CC BY 4.0" "commons" "https://commons.wikimedia.org/wiki/File:X.jpg" "` + photoOf + `" -> empty empty empty empty empty`,
 		fmt.Sprintf(`delete release %d "Imported", 1 plays; reviewed, though `+importedTraces, release),
 		`labels ["label of Imported"], tags ["lathe" "noise"]`,
-		fmt.Sprintf(`"Cirrus", Bandcamp page "https://cirrus.bandcamp.com": the rule gives %q`, list.Players[0].Now),
+		fmt.Sprintf(`"Cirrus", Bandcamp page "https://cirrus.bandcamp.com": the player that goes is stored as "release_derived", the rule gives %q`, list.Players[0].Now),
 		`"Of another act", no year,`, "without a MusicBrainz id, GAVE THE PLAYER THAT GOES\n",
 		`"Stratus": last looked up by the sweep 2025-01-02, links that can keep out the photo of a namesake ["https://open.spotify.com/artist/BBBBBBBBBBBBBBBBBBBBBB"]`,
 		"The admin log keeps its entries about a deleted release",
@@ -178,6 +179,8 @@ func (s *RepairSuite) TestReviewedLiftsTheImportAlone() {
 	}
 	s.Greater(len(kept), 12)
 	free := s.imported("Free", nimbus)
+	// Another admin's label is still a label.
+	s.exec(`UPDATE release_label_assertions SET asserted_by_user_id = ? WHERE release_id = ?`, stranger, free)
 
 	var list removals
 	for meaning, id := range kept {
@@ -276,30 +279,137 @@ func (s *RepairSuite) TestATraceDuringTheRunRollsARemovalBack() {
 	s.Require().NoError(s.db.Transaction(p.Write), "and without it the plan goes through")
 }
 
-// An account that is closed in between leaves what it would have left without the
-// removal: the tags and the label without a name, and no vote.
-func (s *RepairSuite) TestUndoOfARemovalAfterAnAccountIsClosed() {
-	closeAccount := func() {
-		s.exec(`UPDATE audit_logs SET actor_id = NULL`)
-		s.exec(`DELETE FROM users WHERE id = ?`, s.user)
+// What is gone in between leaves the release as if it had never been away: a closed
+// account its tags and label without a name, and a tag or a label nothing.
+func (s *RepairSuite) TestUndoOfARemovalAfterSomethingItNamesIsGone() {
+	for what, statement := range map[string]string{
+		"user": `UPDATE audit_logs SET actor_id = NULL; DELETE FROM users WHERE username = 'reader'`,
+		"tag":  `DELETE FROM tags WHERE name = 'noise'`, "label": `DELETE FROM labels`,
+	} {
+		state := func(removed bool) map[string][]string {
+			s.TearDownTest()
+			s.SetupTest()
+			group = 8000
+			list := s.reviewed()
+			record := ""
+			if removed {
+				record = s.apply(s.removal(list))
+			}
+			s.exec(statement)
+			if removed {
+				out, _ := s.dryRun(options{undoPath: record})
+				s.Regexp(skipNoNamed+`: 1\n    artist \d+ "Cumulus", `+what+` \d+ on release `, out)
+				s.apply(options{undoPath: record})
+			}
+			all, some := s.everything(), map[string][]string{}
+			for _, table := range []string{"tags", tagTable, voteTable, "release_labels", "release_label_assertions", "releases", "radio_plays"} {
+				some[table] = all[table]
+			}
+			s.Len(some["releases"], 2)
+			// The time of a play is the time of the test.
+			some["radio_plays"] = some["radio_plays"][:0]
+			s.Equal(1, s.count("radio_plays", "release_id IS NOT NULL"))
+			return some
+		}
+		s.Equal(state(false), state(true), what)
 	}
-	state := func(between func(removals)) map[string][]string {
-		s.TearDownTest()
-		s.SetupTest()
-		group = 8000
-		between(s.reviewed())
-		all := s.everything()
-		return map[string][]string{"tags": all["tags"], "entity_tags": all["entity_tags"], "tag_votes": all["tag_votes"],
-			"assertions": all["release_label_assertions"], "releases": all["releases"]}
+}
+
+// Only a player that came from a deleted release, and from none that stays, is
+// replaced, and one that is on the list is emptied for good.
+func (s *RepairSuite) TestReplacesOnlyAPlayerThatIsLost() {
+	next := albumOf(0)
+	cases := map[string]struct {
+		source         string
+		listed, shared bool
+		want           func(old string) string
+	}{
+		"Lost":   {"release_derived", false, false, func(string) string { return next }},
+		"Listed": {"release_derived", true, false, func(string) string { return "" }},
+		"Manual": {"manual", false, false, func(old string) string { return old }},
+		"Shared": {"release_derived", false, true, func(old string) string { return old }},
 	}
-	want := state(func(removals) { closeAccount() })
-	s.Len(want["entity_tags"], 2)
-	s.Empty(want["tag_votes"])
-	s.Equal(want, state(func(list removals) {
-		record := s.apply(s.removal(list))
-		closeAccount()
-		s.apply(options{undoPath: record})
+	var list removals
+	artists, players := map[string]uint{}, map[string]string{}
+	for name, c := range cases {
+		artist := s.artist(name, "", nil)
+		gone, stays := s.release("Gone of "+name, artist), s.release("Stays of "+name, artist)
+		s.exec(`UPDATE release_external_links SET url = ? WHERE release_id = ?`, next, stays)
+		if c.shared {
+			s.exec(`UPDATE release_external_links SET url = ? WHERE release_id = ?`, albumOf(gone), stays)
+			// The catalog's rule would take this one.
+			s.exec(`UPDATE releases SET release_year = 2020 WHERE id = ?`, s.release("Newer", artist))
+		}
+		artists[name], players[name] = artist, albumOf(gone)
+		s.exec(`UPDATE artists SET bandcamp_embed_url = ?, bandcamp_embed_source = ? WHERE id = ?`, albumOf(gone), c.source, artist)
+		list.Releases = append(list.Releases, releaseRemoval{gone, "Gone of " + name, artist, false})
+		if c.listed {
+			list.Players = append(list.Players, valueRemoval{artist, name, albumOf(gone)})
+		}
+	}
+	start := s.everything()
+	out, _ := s.dryRun(s.removal(list))
+	s.Contains(out, fmt.Sprintf("artist %d \"Lost\", Bandcamp page empty: the player that goes is stored as \"release_derived\", the rule gives %q\n", artists["Lost"], next))
+	record := s.apply(s.removal(list))
+	for name, c := range cases {
+		got := ""
+		if player := s.of(artists[name], "bandcamp_embed_url"); player != nil {
+			got = *player
+		}
+		s.Equal(c.want(players[name]), got, name)
+	}
+	// A player comes back with its release alone.
+	s.exec(`UPDATE releases SET musicbrainz_release_group_id = ? WHERE title = 'Stays of Lost'`, s.groupIn(record, "Gone of Lost"))
+	out, _ = s.dryRun(options{undoPath: record})
+	s.Contains(out, skipNoRelease+": 1\n")
+	s.Contains(out, `"Lost", album player (`)
+	s.exec(`UPDATE releases SET musicbrainz_release_group_id = NULL WHERE title = 'Stays of Lost'`)
+	s.apply(options{undoPath: record})
+	s.Len(s.everything()["releases"], len(start["releases"]))
+	s.Equal(start["artists"], s.everything()["artists"])
+}
+
+// groupIn reads the MusicBrainz id of a release from a record.
+func (s *RepairSuite) groupIn(record, title string) string {
+	saved, _, err := mbtool.ReadSaved(record, checkSaved)
+	s.Require().NoError(err)
+	for _, c := range saved.Changes {
+		for _, r := range c.Releases {
+			if r.Title == title {
+				var of struct {
+					Group string `json:"musicbrainz_release_group_id"`
+				}
+				s.Require().NoError(json.Unmarshal(r.Rows["releases"][0], &of))
+				return of.Group
+			}
+		}
+	}
+	s.FailNow("no such release")
+	return ""
+}
+
+// The dry run names what can create a release again, and give a player again.
+func (s *RepairSuite) TestSaysWhatCanComeBack() {
+	page, album := "https://cirrus.bandcamp.com", "https://cirrus.bandcamp.com/album/one"
+	artist := s.artist("Cirrus", mbid(1), func(a *catalogm.Artist) { a.Social.Bandcamp = &page })
+	gone, same, linkless := s.release("Gone", artist), s.release("Same", artist), s.release("Linkless", artist)
+	s.exec(`UPDATE release_external_links SET url = ? WHERE release_id = ?`, album, same)
+	s.exec(`DELETE FROM release_external_links WHERE release_id = ?`, linkless)
+	s.exec(`UPDATE artists SET bandcamp_embed_url = ?, bandcamp_embed_source = 'profile_resolved' WHERE id = ?`, album, artist)
+	unmatched := s.artist("Stratus", "", nil)
+	other := s.release("Other", unmatched)
+	out, _ := s.dryRun(s.removal(removals{
+		Players:  []valueRemoval{{artist, "Cirrus", album}},
+		Releases: []releaseRemoval{{gone, "Gone", artist, false}, {other, "Other", unmatched, false}},
 	}))
+	for _, want := range []string{
+		fmt.Sprintf("of an artist that keeps its own: 1\n    release %d, artist last read never\n", gone),
+		`the player that goes is stored as "profile_resolved"`, "has the address of the player that goes\n",
+		"releases that can still get a Bandcamp link from MusicBrainz: 1\n",
+	} {
+		s.Contains(out, want)
+	}
+	s.NotContains(out, "GAVE THE PLAYER")
 }
 
 // Whoever deletes something with the same tag holds the tag and then waits for the
@@ -327,44 +437,25 @@ func (s *RepairSuite) TestWaitsForATagBeforeItClosesTheArtists() {
 	s.Equal(1, s.count("releases", "id = ?", list.Releases[0].ID))
 }
 
-func (s *RepairSuite) TestUndoOfARemovalNeedsTheTagsAndLabels() {
-	list := s.reviewed()
-	record := s.apply(s.removal(list))
-	for table, statement := range map[string]string{
-		"tags": `DELETE FROM tags WHERE name = 'noise'`, "labels": `DELETE FROM labels`,
-	} {
-		tx := s.db.Begin()
-		s.Require().NoError(tx.Error)
-		s.Require().NoError(tx.Exec(statement).Error)
-		saved, _, err := mbtool.ReadSaved(record, checkSaved)
-		s.Require().NoError(err)
-		now, err := loadStoredForUndo(tx, saved.Changes)
-		s.Require().NoError(err)
-		p := planUndo(saved.Changes, now)
-		s.Require().Len(p.Skips, 1, table)
-		s.Equal(skipNoNamed, p.Skips[0].Reason)
-		s.Contains(p.Skips[0].Detail, table+", id ")
-		s.Len(p.Changes, 2, "the player and the photo come back")
-		s.Require().NoError(tx.Rollback().Error)
-	}
-}
-
 func (s *RepairSuite) TestUndoRefusesARemovalWithSomethingElse() {
 	raw, err := os.ReadFile(s.apply(s.removal(s.reviewed())))
 	s.Require().NoError(err)
-	for old, changed := range map[string]string{
-		`"mbid":""`: `"mbid":"` + mbid(1) + `"`,
-		`"after":{`: `"after":{"website":null,`,
+	for _, c := range []struct{ old, changed, reason string }{
+		{`"mbid":""`, `"mbid":"` + mbid(1) + `"`, "it has something that no removal takes away"},
+		{`"before":{"bandcamp_embed_source":"release_derived",`, `"before":{"website":null,"bandcamp_embed_source":"release_derived",`, "it has something that no removal takes away"},
+		{`"entity_type":"release"`, `"entity_type":"artist"`, "a row of entity_tags belongs to another release or artist"},
+		{`"lifted":[{"kind":"`, `"lifted":[{"kind":"x`, "no review lifts that"},
+		{`"kind":"removal"`, `"kind":"save"`, "not a repair or a removal"},
 	} {
-		doc := strings.Replace(string(raw), old, changed, 1)
-		if old != `"mbid":""` {
-			doc = strings.Replace(doc, `"before":{`, `"before":{"website":null,`, 1)
+		doc := strings.Replace(string(raw), c.old, c.changed, 1)
+		if strings.Contains(c.changed, "website") {
+			doc = strings.Replace(doc, `"after":{`, `"after":{"website":null,`, 1)
 		}
-		s.NotEqual(string(raw), doc)
+		s.Require().NotEqual(string(raw), doc, c.old)
 		path := filepath.Join(s.T().TempDir(), "record.jsonl")
 		s.Require().NoError(os.WriteFile(path, []byte(doc), 0o600))
 		_, err := s.run(options{undoPath: path})
-		s.ErrorContains(err, "it has something that no removal takes away")
+		s.ErrorContains(err, c.reason, c.old)
 	}
 }
 

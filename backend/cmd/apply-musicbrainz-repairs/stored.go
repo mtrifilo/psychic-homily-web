@@ -76,7 +76,9 @@ func (a *storedArtist) columns(field string) values { return a.all.of(field) }
 
 func trimmed(s *string) string { return strings.TrimSpace(shared.DerefOrEmpty(s)) }
 
-// artists is every artist, since any of them can hold a link of the plan.
+// artists is every artist, since any of them can hold a link of the plan. Only the
+// removals, which write no link and no id, load no more than the listed ones: there
+// holdingPage and holdingID say nothing.
 type artists struct {
 	byID map[uint]*storedArtist
 	// holdingPage lists, by account, the artists with a link to it, the lowest id
@@ -203,7 +205,7 @@ type releaseCopy struct {
 }
 
 // namedBy gives the table that a column of a copied row names, besides releases and
-// artists. Without a label or a tag the copy cannot come back.
+// artists.
 var namedBy = map[string]string{"label_id": "labels", "tag_id": "tags", "user_id": "users", "added_by_user_id": "users", "asserted_by_user_id": "users"}
 
 // names gives by table the ids of the rows that the copy names.
@@ -250,7 +252,7 @@ func (r releaseCopy) check(artistID uint) error {
 			if err := json.Unmarshal(row, &of); err != nil {
 				return err
 			}
-			if of[t.key] != float64(r.ID) || t.name == "artist_releases" && of["artist_id"] != float64(artistID) || t.name == "releases" && of["title"] != r.Title {
+			if of[t.key] != float64(r.ID) || t.key == "entity_id" && of["entity_type"] != "release" || t.name == "artist_releases" && of["artist_id"] != float64(artistID) || t.name == "releases" && of["title"] != r.Title {
 				return fmt.Errorf("a row of %s belongs to another release or artist, or has another title", t.name)
 			}
 		}
@@ -481,7 +483,7 @@ func loadReleases(tx *gorm.DB, ids []uint) (map[uint]*storedRelease, error) {
 		if r.Position == 0 {
 			releases[r.ReleaseID] = &storedRelease{releaseCopy: releaseCopy{ID: r.ReleaseID, Rows: rowsByTable{}, Plays: []playLink{}}}
 		}
-		// Only the queue can name a release that is gone.
+		// A table without a foreign key can name a release that is gone.
 		release, table := releases[r.ReleaseID], copiedTables[r.Position].name
 		if release == nil {
 			continue
@@ -597,8 +599,8 @@ var traceKinds = map[string]string{
 }
 
 // liftable are the traces that an admin leaves who imports a release with its tags
-// and its label. They keep a release unless a person has reviewed it. Only an admin
-// can set a label.
+// and its label. They keep a release unless a person has reviewed it. Any label
+// counts, also one that another admin set: no visitor can set one.
 var liftable = []string{"releases", importLog, importTag, importVote, "release_label_assertions", "label by hand"}
 
 // traceMeaning says what a kind of trace stands for. A table that is missing here
@@ -713,49 +715,42 @@ type storedForUndo struct {
 
 // fit gives copied rows as the database would hold them now. It leaves out the
 // columns that a table has lost since, or names one that a row has a value for.
-// What belonged to a person whose account is gone goes as it does with the account:
-// a vote with its row, everything else with the name alone.
-func (s storedForUndo) fit(copied rowsByTable) (fitting rowsByTable, lost string) {
+// Where a label, a tag or a person that a row names is gone since, gone lists it,
+// and the row is as if it had been there: without the person's name where the row
+// is not a vote, and else not there.
+func (s storedForUndo) fit(copied rowsByTable) (fitting rowsByTable, gone []string, lost string) {
 	fitting = rowsByTable{}
 	for _, table := range mbtool.SortedKeys(copied) {
 		for _, row := range copied[table] {
 			var of map[string]json.RawMessage
 			_ = json.Unmarshal(row, &of)
-			anonymous := false
+			stays := true
 			for _, column := range mbtool.SortedKeys(of) {
-				var person uint
-				if namedBy[column] == "users" && json.Unmarshal(of[column], &person) == nil && person != 0 && !s.named["users"][person] {
-					of[column], anonymous = json.RawMessage("null"), true
+				var id uint
+				named := namedBy[column]
+				if named != "" && json.Unmarshal(of[column], &id) == nil && id != 0 && !s.named[named][id] {
+					if what := fmt.Sprintf("%s %d", strings.TrimSuffix(named, "s"), id); !slices.Contains(gone, what) {
+						gone = append(gone, what)
+					}
+					stays = stays && named == "users" && table != voteTable
+					of[column] = json.RawMessage("null")
 					row, _ = json.Marshal(of)
 				}
 				if slices.Contains(s.live[table], column) {
 					continue
 				}
 				if string(of[column]) != "null" {
-					return nil, fmt.Sprintf("%s, column %q", table, column)
+					return nil, nil, fmt.Sprintf("%s, column %q", table, column)
 				}
 				delete(of, column)
 				row, _ = json.Marshal(of)
 			}
-			if table != voteTable || !anonymous {
+			if stays {
 				fitting[table] = append(fitting[table], row)
 			}
 		}
 	}
-	return fitting, ""
-}
-
-// missing names a label or a tag that a copy needs and that is gone, or nothing.
-func (s storedForUndo) missing(r releaseCopy) string {
-	names := r.names()
-	for _, table := range []string{"labels", "tags"} {
-		for _, id := range names[table] {
-			if !s.named[table][id] {
-				return fmt.Sprintf("%s, id %d", table, id)
-			}
-		}
-	}
-	return ""
+	return fitting, gone, ""
 }
 
 func loadStoredForUndo(tx *gorm.DB, saved []change) (storedForUndo, error) {

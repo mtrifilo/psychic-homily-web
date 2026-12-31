@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -12,6 +14,7 @@ import (
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/mbtool"
+	"psychic-homily-backend/internal/services/shared"
 	"psychic-homily-backend/internal/utils"
 )
 
@@ -39,8 +42,8 @@ type releaseRemoval struct {
 	ID       uint   `json:"id"`
 	Title    string `json:"title"`
 	ArtistID uint   `json:"artist_id"`
-	// Reviewed lifts what the admin left who imported the release, and nothing that
-	// anybody else did with it.
+	// Reviewed lifts the import's entry in the admin log, the tags and votes of the
+	// admin who imported it, and every label, whoever set it.
 	Reviewed bool `json:"reviewed"`
 }
 
@@ -251,7 +254,7 @@ func (p plan) replaceLostPlayers(tx *gorm.DB, now stored) error {
 func printAfterRemovals(out *bytes.Buffer, tx *gorm.DB, p plan, now artists) error {
 	var players, photos, releases []change
 	for _, c := range p.Changes {
-		if url, written := c.After["bandcamp_embed_url"]; written && url == nil {
+		if slices.Contains(c.fields(), playerField) {
 			players = append(players, c)
 		}
 		if slices.Contains(c.fields(), photoField) {
@@ -261,7 +264,7 @@ func printAfterRemovals(out *bytes.Buffer, tx *gorm.DB, p plan, now artists) err
 			releases = append(releases, c)
 		}
 	}
-	if err := printWhatGoesAlong(out, tx, releases); err != nil {
+	if err := printWhatGoesAlong(out, tx, releases, now); err != nil {
 		return err
 	}
 	if err := printNextPlayers(out, tx, players, p.releaseIDs(), now); err != nil {
@@ -270,13 +273,24 @@ func printAfterRemovals(out *bytes.Buffer, tx *gorm.DB, p plan, now artists) err
 	return printNextPhotos(out, tx, photos, now)
 }
 
-func printWhatGoesAlong(out *bytes.Buffer, tx *gorm.DB, changes []change) error {
+func printWhatGoesAlong(out *bytes.Buffer, tx *gorm.DB, changes []change, now artists) error {
 	if len(changes) == 0 {
 		return nil
 	}
 	fmt.Fprintln(out, "What goes with the releases, and comes back with an undo:")
+	fromID := []string{}
 	for _, c := range changes {
+		artist := now.byID[c.ArtistID]
 		for _, r := range c.Releases {
+			var of struct {
+				Group *string `json:"musicbrainz_release_group_id"`
+			}
+			if err := json.Unmarshal(r.Rows["releases"][0], &of); err != nil {
+				return err
+			}
+			if trimmed(of.Group) != "" && artist.mbid() != "" {
+				fromID = append(fromID, fmt.Sprintf("release %d, artist last read %s", r.ID, cmp.Or(shared.DerefOrEmpty(artist.all["discography_synced_at"]), "never")))
+			}
 			ids := r.names()
 			fmt.Fprintf(out, "    release %d %q, links %q", r.ID, r.Title, r.addresses())
 			for _, table := range []string{"labels", "tags"} {
@@ -288,6 +302,14 @@ func printWhatGoesAlong(out *bytes.Buffer, tx *gorm.DB, changes []change) error 
 			}
 			fmt.Fprintln(out)
 		}
+	}
+	fmt.Fprintf(out, `What can create a deleted release again, as a new one, after which the undo leaves the old one out:
+  an admin's import of the page it came from, for any release;
+  ENABLE_ARTIST_DISCOGRAPHY_SWEEP=1, 90 days after it last read the artist, and backfill-artist-discography,
+    which a person runs, for an album with a MusicBrainz id of an artist that keeps its own: %d
+`, len(fromID))
+	for _, line := range fromID {
+		fmt.Fprintf(out, "    %s\n", line)
 	}
 	fmt.Fprintln(out)
 	return nil
@@ -308,17 +330,22 @@ func printNextPlayers(out *bytes.Buffer, tx *gorm.DB, changes []change, gone []u
 		return err
 	}
 	fmt.Fprint(out, `What can put in an album player again, since no column says that one was refused:
-  The catalog fills an empty player from the artist's releases, by the rule named below, once a release of
-    the artist is added or gets a listening link; and backfill-artist-bandcamp-embeds, which a person runs,
-    does so at once. A wrong release keeps giving a wrong player until it, or its link, is gone.
-  Saving or accepting the artist's Bandcamp page anew asks that page for an album.
+  The catalog fills an empty player from the artist's releases once one is added or gets a listening link,
+    and backfill-artist-bandcamp-embeds, which a person runs, does so at once. Its rule takes the latest year,
+    then an album before a track, then the lowest id; a release without a year comes last. A wrong release
+    can give a wrong player until it is gone.
+  ENABLE_RELEASE_LINKS_SWEEP=1, and backfill-release-links, which a person runs, give a release that has a
+    MusicBrainz id and no Bandcamp link one, also where a person took it away.
+  Saving or accepting the artist's Bandcamp page anew asks that page for an album. An artist without a page
+    can get one from ENABLE_ARTIST_LINKS_SWEEP=1.
 `)
 	for _, c := range changes {
 		artist, rule := now.byID[c.ArtistID], "nothing now"
 		if next, ok := nextPlayers[c.ArtistID]; ok {
 			rule = show(&next)
 		}
-		fmt.Fprintf(out, "    artist %d %q, Bandcamp page %s: the rule gives %s\n", c.ArtistID, c.Name, show(artist.all["bandcamp"]), rule)
+		fmt.Fprintf(out, "    artist %d %q, Bandcamp page %s: the player that goes is stored as %s, the rule gives %s\n",
+			c.ArtistID, c.Name, show(artist.all["bandcamp"]), show(c.Before["bandcamp_embed_source"]), rule)
 		var rows []struct {
 			ID         uint
 			Title, URL string
@@ -346,14 +373,27 @@ func printNextPlayers(out *bytes.Buffer, tx *gorm.DB, changes []change, gone []u
 				fmt.Fprint(out, ", without a MusicBrainz id")
 			}
 			if r.URL == trimmed(c.Before["bandcamp_embed_url"]) {
-				fmt.Fprint(out, ", GAVE THE PLAYER THAT GOES")
 				found = true
+				// The same album can have come from the artist's page or from a person.
+				if trimmed(c.Before["bandcamp_embed_source"]) == catalogm.BandcampEmbedSourceReleaseDerived {
+					fmt.Fprint(out, ", GAVE THE PLAYER THAT GOES")
+				} else {
+					fmt.Fprint(out, ", has the address of the player that goes")
+				}
 			}
 			fmt.Fprintln(out)
 		}
 		if !found {
-			fmt.Fprintf(out, "        no release that stays has the player that goes; it is stored as %s\n", show(c.Before["bandcamp_embed_source"]))
+			fmt.Fprintln(out, "        no release that stays has the player that goes")
 		}
+		var linkless int64
+		if err := tx.Raw(`SELECT count(*) FROM releases r WHERE id IN (SELECT release_id FROM artist_releases WHERE artist_id = ?) AND id NOT IN ?
+				AND btrim(coalesce(musicbrainz_release_group_id, '')) <> ''
+				AND NOT EXISTS (SELECT 1 FROM release_external_links l WHERE l.release_id = r.id AND lower(l.platform) = 'bandcamp')`,
+			c.ArtistID, append([]uint{0}, gone...)).Scan(&linkless).Error; err != nil {
+			return fmt.Errorf("counting the releases without a link: %w", err)
+		}
+		fmt.Fprintf(out, "        releases that can still get a Bandcamp link from MusicBrainz: %d\n", linkless)
 	}
 	fmt.Fprintln(out)
 	return nil
