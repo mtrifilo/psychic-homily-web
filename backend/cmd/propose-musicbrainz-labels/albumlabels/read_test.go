@@ -79,6 +79,7 @@ func TestRead(t *testing.T) {
 		"is no MusicBrainz id":           first(func(m *Missing) { m.ReleaseGroupID = strings.ToUpper(albumA) }),
 		`its position is "unclear"`:      first(func(m *Missing) { m.Position = Unclear }),
 		"held back without a reason":     after(func(r *Report) { r.Held = []Missing{{Label: r.Labels[0].OurLabel}} }),
+		"its mapping is not that":        after(func(r *Report) { r.Mapping = nil }),
 		"its sample has a verdict":       after(func(r *Report) { r.Sample.Rows[1].Verdict = "wrong" }),
 		"its sample is not the one":      after(func(r *Report) { r.Sample.Rows = r.Sample.Rows[:1] }),
 		"its counts do not match":        after(func(r *Report) { r.Counts.SameYear++ }),

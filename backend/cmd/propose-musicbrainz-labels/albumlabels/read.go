@@ -67,6 +67,9 @@ func (r *Report) validate() error {
 	if !r.DryRun || r.GeneratedAt.IsZero() || r.Database == "" || r.Download.ExportedAt.IsZero() {
 		return errors.New("it does not say when, from which database and from which download it was made")
 	}
+	if !r.mappingMatches() {
+		return errors.New("its mapping is not that of the labels it says a file decided")
+	}
 	labels := map[uint]Label{}
 	for _, l := range r.Labels {
 		labels[l.LabelID] = l
@@ -112,19 +115,26 @@ func (r *Report) validate() error {
 	return nil
 }
 
-// countsMatch compares the counts that Count makes. The others, such as those of
-// the albums looked at, have no list to compare with.
+// countsMatch reports whether Count gives the counts that r has.
 func (r *Report) countsMatch() bool {
 	again := *r
-	c := r.Counts
-	again.Counts = Counts{Releases: c.Releases, WithoutID: c.WithoutID, UnknownID: c.UnknownID, ExcludedAlbumsUnknown: c.ExcludedAlbumsUnknown, OtherStatus: c.OtherStatus}
 	again.Labels = slices.Clone(r.Labels)
-	for i := range again.Labels {
-		n := again.Labels[i].Counts
-		again.Labels[i].Counts = LabelCounts{Today: n.Today, Supported: n.Supported, Unsupported: n.Unsupported, Unchecked: n.Unchecked}
-	}
 	again.Count()
 	return reflect.DeepEqual(again.Counts, r.Counts) && reflect.DeepEqual(again.Labels, r.Labels)
+}
+
+// mappingMatches reports whether Mapping has the labels that were decided by the
+// file, with their ids, and no other.
+func (r *Report) mappingMatches() bool {
+	named := []Mapping{}
+	for _, l := range r.Labels {
+		if l.Decision == FromFile {
+			named = append(named, Mapping{LabelID: l.LabelID, Name: l.Name, IDs: l.Theirs})
+		}
+	}
+	return slices.EqualFunc(named, r.Mapping, func(a, b Mapping) bool {
+		return a.LabelID == b.LabelID && a.Name == b.Name && slices.Equal(a.IDs, b.IDs)
+	})
 }
 
 // validate checks a label that is not held back. l is the label in the report.

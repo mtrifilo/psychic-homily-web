@@ -95,7 +95,7 @@ func (s *ApplySuite) album(title string, artist uint) uint {
 
 // missing makes an entry of a report, as the database is now.
 func (s *ApplySuite) missing(album, label uint, position albumlabels.Position, first, ours string) albumlabels.Missing {
-	now, err := loadStored(s.db, []uint{album}, []uint{label})
+	now, err := loadStored(s.db, []change{{ReleaseID: album, LabelID: label}})
 	s.Require().NoError(err)
 	return albumlabels.Missing{Release: albumlabels.Release{ReleaseID: album, Title: now.releases[album].Title, ReleaseGroupID: now.releases[album].MBID},
 		Label: albumlabels.OurLabel{LabelID: label, Name: now.names[label]}, Decision: albumlabels.FromFile, Position: position,
@@ -108,10 +108,6 @@ func (s *ApplySuite) propose(album, label uint) *albumlabels.Missing {
 }
 
 func (s *ApplySuite) saveOptions(groups ...albumlabels.Group) options {
-	for i := range s.report.Labels {
-		s.report.Labels[i].Counts = albumlabels.LabelCounts{}
-	}
-	s.report.Counts = albumlabels.Counts{}
 	s.report.Count()
 	s.report.Sample = albumlabels.DrawSample(s.report.Proposed, s.report.NewFromYear)
 	raw, err := json.Marshal(s.report)

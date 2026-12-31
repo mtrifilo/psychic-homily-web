@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"psychic-homily-backend/cmd/propose-musicbrainz-labels/albumlabels"
 	"psychic-homily-backend/internal/services/mbtool"
 )
 
@@ -28,7 +29,7 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan, newFromYear int) error
 	}
 	fresh := map[uint]bool{}
 	for _, c := range p.Changes {
-		if c.Year != nil && *c.Year >= newFromYear {
+		if albumlabels.IsNew(c.Year, newFromYear) {
 			fresh[c.ReleaseID] = true
 		}
 	}

@@ -12,23 +12,27 @@ const (
 	sampleSize = 50
 )
 
-// Count fills in the counts of what r lists.
+// Count works out the counts of what r lists. It keeps those that no list gives,
+// such as the albums that were looked at.
 func (r *Report) Count() {
 	c := &r.Counts
+	*c = Counts{Releases: c.Releases, WithoutID: c.WithoutID, UnknownID: c.UnknownID, ExcludedAlbumsUnknown: c.ExcludedAlbumsUnknown, OtherStatus: c.OtherStatus}
 	of := map[uint]*LabelCounts{}
 	for i := range r.Labels {
-		of[r.Labels[i].LabelID] = &r.Labels[i].Counts
+		n := &r.Labels[i].Counts
+		*n = LabelCounts{Today: n.Today, Supported: n.Supported, Unsupported: n.Unsupported, Unchecked: n.Unchecked}
+		of[r.Labels[i].LabelID] = n
 	}
 	albums, fresh, several := map[uint]bool{}, map[uint]bool{}, map[uint]bool{}
 	for _, m := range r.Proposed {
 		l := of[m.Label.LabelID]
 		l.Proposed++
 		albums[m.ReleaseID] = true
+		if IsNew(m.Year, r.NewFromYear) {
+			l.New++
+			fresh[m.ReleaseID] = true
+		}
 		if m.Year != nil {
-			if *m.Year >= r.NewFromYear {
-				l.New++
-				fresh[m.ReleaseID] = true
-			}
 			if l.Oldest == nil || *m.Year < *l.Oldest {
 				l.Oldest = m.Year
 			}
@@ -85,6 +89,9 @@ func (r *Report) Count() {
 	c.Reissues, c.Unclear, c.Unsupported = len(r.Reissues), len(r.Unclear), len(r.Unsupported)
 }
 
+// IsNew reports whether an album of the year counts as new.
+func IsNew(year *int, newFromYear int) bool { return year != nil && *year >= newFromYear }
+
 // SameYear reports whether our label has a pressing from the year of the earliest
 // one, as far as both have a date.
 func (e Evidence) SameYear() bool {
@@ -97,7 +104,7 @@ func (e Evidence) SameYear() bool {
 func DrawSample(proposed []Missing, newFromYear int) Sample {
 	var fresh, rest []uint
 	for i, m := range proposed {
-		if m.Year != nil && *m.Year >= newFromYear {
+		if IsNew(m.Year, newFromYear) {
 			fresh = append(fresh, uint(i))
 		} else {
 			rest = append(rest, uint(i))

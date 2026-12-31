@@ -37,17 +37,15 @@ func TestParseOptions(t *testing.T) {
 	assert.Equal(t, []albumlabels.Group{albumlabels.OrderUnclearSameYear, albumlabels.LaterPressingSameYear}, o.groups)
 }
 
-func TestGroupFlagsCoverEveryGroup(t *testing.T) {
-	var groups []albumlabels.Group
-	for _, g := range groupFlags {
-		groups = append(groups, g.group)
+func TestEveryGroupHasAUsage(t *testing.T) {
+	for _, g := range albumlabels.Groups {
+		assert.NotEmpty(t, usageOf[g], g)
 	}
-	assert.Equal(t, albumlabels.Groups, groups)
 }
 
 func TestChosenRefusesWhatNoFileNamed(t *testing.T) {
 	missing := albumlabels.Missing{Label: albumlabels.OurLabel{LabelID: 1, Name: "Warp"}, Decision: albumlabels.FromFile}
-	r := &albumlabels.Report{Mapping: []albumlabels.Mapping{{LabelID: 1, IDs: []string{"a"}}}, Proposed: []albumlabels.Missing{missing}}
+	r := &albumlabels.Report{Proposed: []albumlabels.Missing{missing}}
 	groups := []albumlabels.Group{albumlabels.EarliestPressing}
 	got, err := chosen(r, groups)
 	require.NoError(t, err)
@@ -58,9 +56,6 @@ func TestChosenRefusesWhatNoFileNamed(t *testing.T) {
 	r.Proposed[0].Decision = albumlabels.ByEvidence
 	_, err = chosen(r, groups)
 	assert.ErrorContains(t, err, `label 1, "Warp", was not confirmed: it is "by_evidence"`)
-	r.Proposed[0].Decision, r.Mapping = albumlabels.FromFile, nil
-	_, err = chosen(r, groups)
-	assert.ErrorContains(t, err, "was not confirmed")
 }
 
 func TestCheckSaved(t *testing.T) {

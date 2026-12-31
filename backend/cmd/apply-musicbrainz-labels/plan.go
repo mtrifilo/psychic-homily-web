@@ -32,15 +32,8 @@ type change struct {
 
 // skip is an album label the source names that is left as it is.
 type skip struct {
-	ReleaseID uint
-	Title     string
-	LabelID   uint
-	Name      string
-	Reason    string
-}
-
-func (c change) skip(reason string) skip {
-	return skip{ReleaseID: c.ReleaseID, Title: c.Title, LabelID: c.LabelID, Name: c.Name, Reason: reason}
+	change
+	Reason string
 }
 
 // plan is everything a confirmed run writes, and what it leaves out.
@@ -60,14 +53,10 @@ func (p plan) Digest(target string) (string, error) {
 // chosen gives the album labels of the groups, by album and then by label. It
 // refuses a label whose MusicBrainz labels no mapping file named.
 func chosen(r *albumlabels.Report, groups []albumlabels.Group) ([]change, error) {
-	confirmed := map[uint]bool{}
-	for _, m := range r.Mapping {
-		confirmed[m.LabelID] = len(m.IDs) > 0
-	}
 	var out []change
 	for _, g := range groups {
 		for _, m := range r.In(g) {
-			if m.Decision != albumlabels.FromFile || !confirmed[m.Label.LabelID] {
+			if m.Decision != albumlabels.FromFile {
 				return nil, fmt.Errorf("the MusicBrainz label of label %d, %q, was not confirmed: it is %q. Make the report again with a mapping file that names it", m.Label.LabelID, m.Label.Name, m.Decision)
 			}
 			out = append(out, change{ReleaseID: m.ReleaseID, Title: m.Title, ReleaseGroupID: m.ReleaseGroupID, Year: m.Year, LabelID: m.Label.LabelID, Name: m.Label.Name, Theirs: m.Evidence.Labels, Group: g})
@@ -105,11 +94,9 @@ type stored struct {
 	labels map[pair]storedLabel
 }
 
-const onlyMusicBrainzSQL = `(SELECT coalesce(bool_and(said.source = '` + catalogm.ConnectionFactSourceMusicBrainz + `'), false)
- FROM release_label_assertions said WHERE said.release_id = rl.release_id AND said.label_id = rl.label_id)`
-
-// loadStored reads the albums and labels named, and every label on those albums.
-func loadStored(tx *gorm.DB, releaseIDs, labelIDs []uint) (stored, error) {
+// loadStored reads the albums and labels that changes name, and every label on
+// those albums.
+func loadStored(tx *gorm.DB, changes []change) (stored, error) {
 	s := stored{releases: map[uint]storedRelease{}, names: map[uint]string{}, labels: map[pair]storedLabel{}}
 	var releases []storedRelease
 	var labels []struct {
@@ -117,6 +104,10 @@ func loadStored(tx *gorm.DB, releaseIDs, labelIDs []uint) (stored, error) {
 		Name string
 	}
 	var rows []storedLabel
+	var releaseIDs, labelIDs []uint
+	for _, c := range changes {
+		releaseIDs, labelIDs = append(releaseIDs, c.ReleaseID), append(labelIDs, c.LabelID)
+	}
 	args := map[string]any{"releases": releaseIDs, "labels": labelIDs}
 	for _, q := range []struct {
 		sql  string
@@ -124,7 +115,7 @@ func loadStored(tx *gorm.DB, releaseIDs, labelIDs []uint) (stored, error) {
 	}{
 		{`SELECT id, title, coalesce(musicbrainz_release_group_id, '') AS mbid FROM releases WHERE id IN @releases`, &releases},
 		{`SELECT id, name FROM labels WHERE id IN @labels`, &labels},
-		{`SELECT rl.release_id, rl.label_id, rl.catalog_number, ` + onlyMusicBrainzSQL + ` AS ours FROM release_labels rl WHERE rl.release_id IN @releases`, &rows},
+		{`SELECT rl.release_id, rl.label_id, rl.catalog_number, ` + mbtool.OnlyMusicBrainzSQL + ` AS ours FROM release_labels rl WHERE rl.release_id IN @releases`, &rows},
 	} {
 		if err := tx.Raw(q.sql, args).Scan(q.into).Error; err != nil {
 			return stored{}, fmt.Errorf("reading albums and labels: %w", err)
@@ -148,7 +139,7 @@ func planSave(wanted []change, now stored) plan {
 	p := plan{Kind: mbtool.KindSave}
 	for _, c := range wanted {
 		if reason := whyNotSaved(c, now); reason != "" {
-			p.Skips = append(p.Skips, c.skip(reason))
+			p.Skips = append(p.Skips, skip{c, reason})
 			continue
 		}
 		p.Changes = append(p.Changes, c)
@@ -202,7 +193,7 @@ func planUndo(saved []change, now stored) plan {
 			reason = "another source than MusicBrainz says so too by now"
 		}
 		if reason != "" {
-			p.Skips = append(p.Skips, c.skip(reason))
+			p.Skips = append(p.Skips, skip{c, reason})
 			continue
 		}
 		p.Changes = append(p.Changes, c)
@@ -232,7 +223,7 @@ const (
 
 	// deleteSQL takes the source along, by its foreign key.
 	deleteSQL = `DELETE FROM release_labels rl USING ` + rowsOfPlan + `
-WHERE rl.release_id = v.release_id AND rl.label_id = v.label_id AND rl.catalog_number IS NULL AND ` + onlyMusicBrainzSQL
+WHERE rl.release_id = v.release_id AND rl.label_id = v.label_id AND rl.catalog_number IS NULL AND ` + mbtool.OnlyMusicBrainzSQL
 )
 
 // Write makes exactly the plan's changes, or returns an error for the caller to

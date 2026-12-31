@@ -66,6 +66,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -86,14 +87,13 @@ type options struct {
 	undoPath   string
 }
 
-// groupFlags name the groups of a report on the command line.
-var groupFlags = []struct {
-	group       albumlabels.Group
-	name, usage string
-}{
-	{albumlabels.EarliestPressing, "earliest-pressing", "Save the labels that are on the earliest dated pressing: the proposals of the report"},
-	{albumlabels.OrderUnclearSameYear, "order-unclear-same-year", "Save the labels that have a pressing from the year of the earliest one, where the order within the year is not known"},
-	{albumlabels.LaterPressingSameYear, "later-pressing-same-year", "Save the labels whose first pressing is later than the earliest one, but from the same year"},
+// flagOf is the flag that saves a group.
+func flagOf(g albumlabels.Group) string { return strings.ReplaceAll(string(g), "_", "-") }
+
+var usageOf = map[albumlabels.Group]string{
+	albumlabels.EarliestPressing:      "Save the labels that are on the earliest dated pressing: the proposals of the report",
+	albumlabels.OrderUnclearSameYear:  "Save the labels that have a pressing from the year of the earliest one, where the order within the year is not known",
+	albumlabels.LaterPressingSameYear: "Save the labels whose first pressing is later than the earliest one, but from the same year",
 }
 
 func parseOptions(args []string) (options, error) {
@@ -102,9 +102,11 @@ func parseOptions(args []string) (options, error) {
 	o.AddFlags(flags)
 	flags.StringVar(&o.reportPath, "report", "", "The reviewed report of propose-musicbrainz-labels to save from")
 	flags.StringVar(&o.undoPath, "undo", "", "Instead of --report: the record of the save to undo")
-	chosen := make([]bool, len(groupFlags))
-	for i, g := range groupFlags {
-		flags.BoolVar(&chosen[i], g.name, false, g.usage)
+	named := make([]bool, len(albumlabels.Groups))
+	names := make([]string, len(albumlabels.Groups))
+	for i, g := range albumlabels.Groups {
+		names[i] = "--" + flagOf(g)
+		flags.BoolVar(&named[i], flagOf(g), false, usageOf[g])
 	}
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
@@ -112,16 +114,16 @@ func parseOptions(args []string) (options, error) {
 	if err := o.Check(flags); err != nil {
 		return options{}, err
 	}
-	for i, g := range groupFlags {
-		if chosen[i] {
-			o.groups = append(o.groups, g.group)
+	for i, g := range albumlabels.Groups {
+		if named[i] {
+			o.groups = append(o.groups, g)
 		}
 	}
 	switch {
 	case (o.reportPath == "") == (o.undoPath == ""):
 		return options{}, errors.New("give either --report <report> or --undo <record>")
 	case o.reportPath != "" && len(o.groups) == 0:
-		return options{}, errors.New("--report needs the groups to save: --earliest-pressing, --order-unclear-same-year, --later-pressing-same-year")
+		return options{}, fmt.Errorf("--report needs the groups to save: %s", strings.Join(names, ", "))
 	case o.undoPath != "" && len(o.groups) > 0:
 		return options{}, errors.New("--undo takes back the whole save; the groups go with --report")
 	}
@@ -149,10 +151,10 @@ func main() {
 // source is what a run plans from: a report to save, or a save to undo.
 type source struct {
 	intro string
-	// releaseIDs and labelIDs are the albums and labels it names.
-	releaseIDs, labelIDs []uint
-	newFromYear          int
-	plan                 func(stored) plan
+	// changes are what it names, before the database was looked at.
+	changes     []change
+	plan        func([]change, stored) plan
+	newFromYear int
 }
 
 func openSource(opts options, target string) (source, error) {
@@ -174,28 +176,19 @@ func openReport(opts options, target string) (source, error) {
 	if err != nil {
 		return source{}, err
 	}
-	s := source{newFromYear: r.NewFromYear, plan: func(now stored) plan { return planSave(wanted, now) }}
-	for _, c := range wanted {
-		s.releaseIDs, s.labelIDs = append(s.releaseIDs, c.ReleaseID), append(s.labelIDs, c.LabelID)
-	}
-	s.intro = introOf(opts.reportPath, r, opts.groups)
-	return s, nil
+	return source{intro: introOf(opts.reportPath, r, opts.groups), changes: wanted, plan: planSave, newFromYear: r.NewFromYear}, nil
 }
 
 // introOf says which report it is, what is taken from it and what is not.
 func introOf(path string, r *albumlabels.Report, groups []albumlabels.Group) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "Report: %s, made %s\n  mapping of the labels: %q\n", path, r.GeneratedAt.UTC().Format(time.RFC3339), r.MappingFile)
-	taken := map[albumlabels.Group]bool{}
-	for _, g := range groups {
-		taken[g] = true
-	}
 	rest := len(r.Proposed) + len(r.Unclear) + len(r.Reissues)
 	for _, g := range albumlabels.Groups {
 		n := len(r.In(g))
 		rest -= n
 		word := "left out, its flag was not given"
-		if taken[g] {
+		if slices.Contains(groups, g) {
 			word = "to save"
 		}
 		fmt.Fprintf(&out, "  %s: %d, %s\n", g, n, word)
@@ -222,17 +215,11 @@ func openSaved(path, target string) (source, error) {
 	if saved.Target != target {
 		return source{}, fmt.Errorf("the save was made on %q, not on this database, %q", saved.Target, target)
 	}
-	s := source{
-		intro: fmt.Sprintf("Record: %s, plan %q, %d saved\n", path, saved.Plan, len(saved.Changes)),
-		plan:  func(now stored) plan { return planUndo(saved.Changes, now) },
-	}
+	intro := fmt.Sprintf("Record: %s, plan %q, %d saved\n", path, saved.Plan, len(saved.Changes))
 	if !applied {
-		s.intro += "NOTE: the record does not say that this save was committed. An album label it lists may have come from another writer.\n"
+		intro += "NOTE: the record does not say that this save was committed. An album label it lists may have come from another writer.\n"
 	}
-	for _, c := range saved.Changes {
-		s.releaseIDs, s.labelIDs = append(s.releaseIDs, c.ReleaseID), append(s.labelIDs, c.LabelID)
-	}
-	return s, nil
+	return source{intro: intro, changes: saved.Changes, plan: planUndo}, nil
 }
 
 // run prints the plan and, on confirm, applies it. An error before the commit
@@ -251,11 +238,11 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 		Title: "MusicBrainz labels on our albums", Target: target, Intro: from.intro,
 		Lock: lockCatalog,
 		Make: func(tx *gorm.DB) (plan, error) {
-			now, err := loadStored(tx, from.releaseIDs, from.labelIDs)
+			now, err := loadStored(tx, from.changes)
 			if err != nil {
 				return plan{}, err
 			}
-			return from.plan(now), nil
+			return from.plan(from.changes, now), nil
 		},
 		Print: printPlan,
 		Preview: func(out *bytes.Buffer, tx *gorm.DB, p plan) error {
