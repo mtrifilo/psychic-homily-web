@@ -51,11 +51,8 @@ type NotificationFilterService struct {
 	venueAlertFailuresMu sync.Mutex
 	venueAlertFailures   map[venueAlertGroupKey]time.Time
 
-	// releaseDigestFailures is the same bound for the weekly release roundup,
-	// keyed on the week bucket. Separate from venueAlertFailures because the two
-	// loops retire independently.
-	releaseDigestFailuresMu sync.Mutex
-	releaseDigestFailures   map[string]time.Time
+	// weeklyBatchFailures is the same bound for the weekly roundups.
+	weeklyBatchFailures weeklyBatchFailures
 }
 
 // NewNotificationFilterService creates a new notification filter service.

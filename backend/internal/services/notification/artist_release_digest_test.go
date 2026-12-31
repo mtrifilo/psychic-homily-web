@@ -259,7 +259,7 @@ func (s *NotificationFilterSuite) TestReleaseDigest_OpenWeekIsHeld() {
 	s.followArtistWithAlerts(userID, artistID, `{}`)
 	s.createRelease("Gnosis", releaseDayAgo(1), nil, artistID)
 
-	s.Equal(0, s.svc.FlushArtistReleaseDigests(context.Background(), 50, defaultReleaseDigestWeekHold, 0),
+	s.Equal(0, s.svc.FlushArtistReleaseDigests(context.Background(), 50, defaultWeeklyDigestWeekHold, 0),
 		"the current week has not closed")
 	s.Equal(int64(0), s.releaseDigestRows(userID, notificationm.NotificationChannelInApp))
 }
@@ -441,7 +441,7 @@ func (s *NotificationFilterSuite) TestReleaseDigest_OnlyResolvedMembersAreRetire
 	s.Regexp("^http://localhost:3000/releases/.", batch.releases[0].URL, "an email link names the site")
 
 	s.createRelease("Tenkiller", releaseDayAgo(2), nil, b)
-	s.svc.markReleaseDigestMembersDispatched(week, batch.resolved)
+	artistReleaseBatch.markDispatched(s.db, week, batch.resolved)
 
 	var pending int64
 	s.Require().NoError(s.db.Table("artist_release_alert_batch").

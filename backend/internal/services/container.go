@@ -142,7 +142,7 @@ type ServiceContainer struct {
 	// Delivers the weekly per-user artist new-release roundup once a week bucket
 	// has closed. Accrual happens inside the release create funnel in
 	// services/catalog; this is the half that resolves followers and delivers.
-	ReleaseDigestFlush *notification.ReleaseDigestFlushPoller
+	ReleaseDigestFlush *notification.WeeklyDigestFlushPoller
 	AutoPromotion      *adminsvc.AutoPromotionService
 	// PSY-350: weekly collection-subscription digest emails (opt-IN).
 	CollectionDigest *engagement.CollectionDigestService

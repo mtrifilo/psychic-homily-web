@@ -12,7 +12,6 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	"github.com/lib/pq"
-	"gorm.io/gorm"
 
 	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
@@ -74,22 +73,13 @@ type releaseDigestRelease struct {
 	URL         string
 }
 
-// releaseDigestMember identifies one accrued pair. The dispatch stamp is bounded
-// by the exact set of these that a flush read.
-type releaseDigestMember struct {
-	ArtistID  uint
-	ReleaseID uint
-}
-
 // releaseDigestWeek is one resolved week: its bucket and the members still worth
 // announcing.
 type releaseDigestWeek struct {
 	week     string
 	releases []releaseDigestRelease
-	// resolved is the exact set of member pairs this flush read. The dispatch
-	// stamp is bounded by it, so a row that became visible after the read cannot
-	// be retired without ever having been considered.
-	resolved []releaseDigestMember
+	// resolved is every member this flush read, announceable or not.
+	resolved []weeklyBatchMember
 }
 
 // artistIDs returns the distinct credited artists in this week's announceable
@@ -146,162 +136,29 @@ func groupReleasesByArtist(releases []releaseDigestRelease) []releaseDigestArtis
 // Flush
 // ──────────────────────────────────────────────
 
+// artistReleaseBatch is where the followed artists' releases accrue.
+var artistReleaseBatch = weeklyBatch{
+	table:         "artist_release_alert_batch",
+	subjectColumn: "artist_id",
+	name:          "release-digest",
+	audience:      "its followers",
+}
+
 // FlushArtistReleaseDigests resolves and delivers every week that has closed,
 // returning how many weeks it retired.
-//
-// ctx is honoured between weeks: a week can be an unbounded number of
-// sequential sends and Stop() blocks on the in-flight tick. Bailing is free
-// because nothing is claimed at week level; the rows stay undispatched and the
-// next tick re-resolves them silently through the delivery claim.
 func (s *NotificationFilterService) FlushArtistReleaseDigests(
 	ctx context.Context,
 	limit int,
 	weekHold, maxAge time.Duration,
 ) int {
-	if s.db == nil {
-		return 0
-	}
-
-	weeks, err := s.releaseDigestWeeksReadyToFlush(limit, weekHold)
-	if err != nil {
-		log.Printf("release-digest flush: %v", err)
-		return 0
-	}
-
-	// retired counts weeks this tick resolved, including weeks that resolved to
-	// nothing to send.
-	retired, processed := 0, 0
-	for i, week := range weeks {
-		if ctx.Err() != nil {
-			log.Printf("release-digest flush: tick canceled, %d weeks left for the next tick",
-				len(weeks)-i)
-			break
-		}
-		processed++
-		if s.flushReleaseDigestWeek(ctx, week, maxAge) {
-			retired++
-		}
-	}
-	if processed > retired {
-		log.Printf("release-digest flush: %d of %d weeks left undispatched for the next tick",
-			processed-retired, processed)
-	}
-	return retired
-}
-
-// releaseDigestWeeksReadyToFlush finds the week buckets that have closed: a week
-// is ready when its Monday is at least weekHold old. The bound is on the
-// BUCKET, not on MAX(created_at), so a trickle cannot starve a week and no max
-// hold is needed. Oldest first, so a backlog drains in arrival order.
-func (s *NotificationFilterService) releaseDigestWeeksReadyToFlush(
-	limit int,
-	weekHold time.Duration,
-) ([]string, error) {
-	cutoff := time.Now().UTC().Add(-weekHold).Format(time.DateOnly)
-	var weeks []string
-	// alert_week comes back as TEXT: it is only ever used as a day, and a DATE
-	// scanned into time.Time carries a driver-dependent zone.
-	err := s.db.Raw(`
-		SELECT to_char(alert_week, 'YYYY-MM-DD') AS alert_week
-		FROM artist_release_alert_batch
-		WHERE dispatched_at IS NULL
-		  AND alert_week <= ?::date
-		GROUP BY alert_week
-		ORDER BY alert_week
-		LIMIT ?
-	`, cutoff, limit).Scan(&weeks).Error
-	if err != nil {
-		return nil, fmt.Errorf("release digest weeks ready to flush: %w", err)
-	}
-	return weeks, nil
-}
-
-// flushReleaseDigestWeek resolves and delivers one week, then marks the rows it
-// RESOLVED dispatched. Reports whether the week was retired.
-//
-// Rows are marked after delivery, never before: a crash in between costs a
-// silent re-run, whereas marking first would lose the roundup.
-func (s *NotificationFilterService) flushReleaseDigestWeek(
-	ctx context.Context,
-	week string,
-	maxAge time.Duration,
-) bool {
-	batch, err := s.loadReleaseDigestWeek(week)
-	if err != nil {
-		log.Printf("release-digest flush: %v", err)
-		s.noteReleaseDigestFailure(week, maxAge, err)
-		return false
-	}
-
-	if err := s.deliverReleaseDigestWeek(ctx, batch); err != nil {
-		// A cancelled tick is a deploy, not a failure, and must not advance the
-		// poison-pill bound.
-		if ctx.Err() != nil {
-			log.Printf("release-digest flush: canceled mid-week for %s, left for the next tick", week)
-			return false
-		}
-		// Leave the rows undispatched so the next tick retries; every step is
-		// idempotent.
-		log.Printf("release-digest flush: %v", err)
-		s.noteReleaseDigestFailure(week, maxAge, err)
-		return false
-	}
-
-	s.markReleaseDigestMembersDispatched(week, batch.resolved)
-	s.clearReleaseDigestFailure(week)
-	return true
-}
-
-// noteReleaseDigestFailure records that a week's flush failed, and abandons it
-// once it has been failing for longer than maxAge. Without a bound, a week that
-// fails deterministically sits at the head of the oldest-first selection and
-// re-occupies a slot every tick.
-//
-// It measures FAILURE DURATION, not bucket age: every eligible week is already
-// at least seven days old, so a bucket-age bound would abandon every roundup on
-// its first transient error. State is in memory, so a restart errs toward
-// retrying; entries are removed on success or retirement.
-func (s *NotificationFilterService) noteReleaseDigestFailure(
-	week string,
-	maxAge time.Duration,
-	cause error,
-) {
-	if maxAge <= 0 {
-		return
-	}
-
-	s.releaseDigestFailuresMu.Lock()
-	if s.releaseDigestFailures == nil {
-		s.releaseDigestFailures = make(map[string]time.Time)
-	}
-	first, seen := s.releaseDigestFailures[week]
-	if !seen {
-		first = time.Now()
-		s.releaseDigestFailures[week] = first
-	}
-	s.releaseDigestFailuresMu.Unlock()
-
-	failingFor := time.Since(first)
-	if failingFor <= maxAge {
-		return
-	}
-
-	// Loud, and per-week: this is a silent user-visible loss otherwise.
-	log.Printf("release-digest flush: ABANDONING week %s after %s of continuous failures; "+
-		"its followers will not be told about that week's releases. last error: %v",
-		week, failingFor.Round(time.Second), cause)
-
-	// Stamps the whole week (nil member set) so it stops being selected at all.
-	s.retireReleaseDigestWeek(week)
-	s.clearReleaseDigestFailure(week)
-}
-
-// clearReleaseDigestFailure forgets a week's failure history, so a week that
-// recovers gets the full bound again next time it breaks.
-func (s *NotificationFilterService) clearReleaseDigestFailure(week string) {
-	s.releaseDigestFailuresMu.Lock()
-	delete(s.releaseDigestFailures, week)
-	s.releaseDigestFailuresMu.Unlock()
+	return s.flushWeeklyBatch(ctx, artistReleaseBatch, limit, weekHold, maxAge,
+		func(ctx context.Context, week string) ([]weeklyBatchMember, error) {
+			batch, err := s.loadReleaseDigestWeek(week)
+			if err != nil {
+				return nil, err
+			}
+			return batch.resolved, s.deliverReleaseDigestWeek(ctx, batch)
+		})
 }
 
 // loadReleaseDigestWeek reads a week's members and the ones still worth
@@ -348,9 +205,9 @@ func (s *NotificationFilterService) loadReleaseDigestWeek(week string) (*release
 	members := make([]releaseDigestRelease, 0, len(rows))
 	// resolved is every member row read, delivered or not; leaving a rejected
 	// row undispatched would re-select the week forever.
-	resolved := make([]releaseDigestMember, 0, len(rows))
+	resolved := make([]weeklyBatchMember, 0, len(rows))
 	for _, row := range rows {
-		resolved = append(resolved, releaseDigestMember{ArtistID: row.ArtistID, ReleaseID: row.ReleaseID})
+		resolved = append(resolved, weeklyBatchMember{SubjectID: row.ArtistID, ReleaseID: row.ReleaseID})
 		if !row.Credited {
 			continue
 		}
@@ -618,46 +475,6 @@ func (s *NotificationFilterService) claimReleaseDigestRow(
 ) (bool, error) {
 	return s.claimCoalescedAlertRow(userID,
 		notificationm.NotificationEntityArtistReleaseDigest, userID, week, channel, now)
-}
-
-// markReleaseDigestMembersDispatched stamps the member rows this flush read, so
-// the week stops being selected until a new member joins it.
-//
-// Bounded by the exact (artist, release) pairs that were read, never by a
-// clock: a row that became visible after the read keeps dispatched_at NULL and
-// re-selects the week, where the claim makes the re-run silent. Pairs, not two
-// id lists, which would stamp their cross product.
-func (s *NotificationFilterService) markReleaseDigestMembersDispatched(
-	week string,
-	members []releaseDigestMember,
-) {
-	if len(members) == 0 {
-		return
-	}
-	artistIDs := make([]uint, 0, len(members))
-	releaseIDs := make([]uint, 0, len(members))
-	for _, m := range members {
-		artistIDs = append(artistIDs, m.ArtistID)
-		releaseIDs = append(releaseIDs, m.ReleaseID)
-	}
-	if err := s.db.Table("artist_release_alert_batch").
-		Where("alert_week = ?::date AND dispatched_at IS NULL", week).
-		Where("(artist_id, release_id) IN (SELECT * FROM UNNEST(?::bigint[], ?::bigint[]))",
-			pq.Array(artistIDs), pq.Array(releaseIDs)).
-		UpdateColumn("dispatched_at", gorm.Expr("NOW()")).Error; err != nil {
-		log.Printf("release-digest flush: marking week %s dispatched: %v", week, err)
-	}
-}
-
-// retireReleaseDigestWeek stamps every pending row of the week, including rows
-// no flush has read. Only the poison-pill bound uses it: its point is that the
-// week stops being selected at all.
-func (s *NotificationFilterService) retireReleaseDigestWeek(week string) {
-	if err := s.db.Table("artist_release_alert_batch").
-		Where("alert_week = ?::date AND dispatched_at IS NULL", week).
-		UpdateColumn("dispatched_at", gorm.Expr("NOW()")).Error; err != nil {
-		log.Printf("release-digest flush: retiring week %s: %v", week, err)
-	}
 }
 
 // ──────────────────────────────────────────────
