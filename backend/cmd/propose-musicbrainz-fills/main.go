@@ -47,12 +47,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-fills/fills"
 	"psychic-homily-backend/db"
-	"psychic-homily-backend/internal/config"
 	"psychic-homily-backend/internal/services/mbdump"
 	"psychic-homily-backend/internal/services/mbtool"
 )
@@ -91,23 +89,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := mbtool.LoadNamedEnv(opts.envFile, config.EnvDatabaseURL, config.EnvEnvironment); err != nil {
-		log.Fatal(err)
-	}
-	cfg, err := config.Load()
+	environment, err := mbtool.Connect(opts.envFile, db.ConnectReadOnly)
 	if err != nil {
-		log.Fatalf("load config: %v", err)
-	}
-	// Before connecting, whose error quotes a string it cannot parse.
-	if _, err := pgconn.ParseConfig(cfg.Database.URL); err != nil {
-		log.Fatalf("%s cannot be parsed", config.EnvDatabaseURL)
-	}
-	if err := db.ConnectReadOnly(cfg); err != nil {
-		log.Fatalf("connect db: %v", err)
+		log.Fatal(err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, db.GetDB(), os.Getenv(config.EnvEnvironment), opts, os.Stdout); err != nil {
+	if err := run(ctx, db.GetDB(), environment, opts, os.Stdout); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -147,7 +135,7 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	}
 	r.Download.Rows = theirs.Rows
 	r.Artists, r.LeftOut = decideAll(ours, theirs)
-	r.Counts = count(r.Artists, r.LeftOut)
+	r.Counts = fills.Count(r.Artists, r.LeftOut)
 	r.Sample = drawSample(r.Artists, sampleSize)
 	printReport(w, r)
 	if err := mbtool.WriteReport(opts.outPath, r); err != nil {

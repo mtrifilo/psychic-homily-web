@@ -13,7 +13,7 @@ import (
 const (
 	// sampleSeed is fixed so that the same proposals give the same sample.
 	sampleSeed = 1
-	sampleSize = 50
+	sampleSize = fills.SampleSize
 	// printedProposals is how many artists the summary prints.
 	printedProposals = 20
 )
@@ -31,77 +31,11 @@ var rules = []string{
 	"not_compared: we have a link or a country, and MusicBrainz too, but one of the two could not be read, or their forms do not show whether they are the same, such as a YouTube handle and a channel id. The id is less certain.",
 }
 
-var linkFields = append([]string{website}, platformFields...)
-
 // linkStatuses and placeStatuses are in the order of the printed columns.
 var (
 	linkStatuses  = []fills.Status{fills.Proposed, fills.Several, fills.EndedOnly, fills.Invalid, fills.OtherKind, fills.Shared, fills.InUse, fills.Contradicted, fills.None}
 	placeStatuses = []fills.Status{fills.Proposed, fills.Several, fills.Invalid, fills.UnreadArea, fills.None, fills.Contradicted, fills.PartlySet, fills.Set}
 )
-
-func count(entries []fills.Entry, leftOut []fills.LeftOut) fills.Counts {
-	newGroup := func() fills.Group {
-		g := fills.Group{ByKind: map[string]int{}, NotCompared: map[string]int{}, Links: map[string]map[fills.Status]int{}, Places: map[fills.Status]int{}}
-		for _, field := range linkFields {
-			g.Links[field] = map[fills.Status]int{}
-		}
-		return g
-	}
-	c := fills.Counts{WithUpcomingShow: newGroup(), Others: newGroup(), LeftOut: map[string]int{fills.SharedID: 0, fills.UnknownID: 0, fills.MergedID: 0}, LeftOutUpcoming: map[string]int{}}
-	for _, l := range leftOut {
-		c.LeftOut[l.Reason]++
-		if l.NextShow != nil {
-			c.LeftOutUpcoming[l.Reason]++
-		}
-	}
-	for _, e := range entries {
-		g := &c.Others
-		if e.NextShow != nil {
-			g = &c.WithUpcomingShow
-		}
-		g.Artists++
-		if e.HasProposal() {
-			g.WithProposal++
-		}
-		if e.MusicBrainz.NameDiffers {
-			g.NameDiffers++
-		}
-		if len(e.Contradictions) > 0 {
-			g.Contradicted++
-		}
-		for _, contradiction := range e.Contradictions {
-			g.ByKind[contradiction.Kind]++
-		}
-		for _, field := range e.NotCompared {
-			g.NotCompared[field]++
-		}
-		for _, l := range e.Links {
-			g.Links[l.Field][l.Status]++
-		}
-		g.Places[e.Place.Status]++
-		if e.OurPlace == "" {
-			g.PlacesEmpty++
-		}
-		if e.Place.Status != fills.Proposed {
-			continue
-		}
-		switch {
-		case e.Place.City != "":
-			g.PlaceCities++
-		case e.Place.State != "":
-			g.PlaceStateOnly++
-		default:
-			g.PlaceCountryOnly++
-		}
-		if e.Place.BeganElsewhere {
-			g.PlaceBeganElsewhere++
-		}
-		if e.Place.Birthplace {
-			g.PlaceBirthplaces++
-		}
-	}
-	return c
-}
 
 // drawSample takes half of the sample from the artists with an upcoming show and
 // half from the others.
@@ -183,7 +117,7 @@ func printGroup(w io.Writer, title string, g fills.Group) {
 		mbtool.Say(w, " %12s", status)
 	}
 	mbtool.Say(w, "\n")
-	for _, field := range linkFields {
+	for _, field := range fills.LinkFields {
 		empty := 0
 		for _, n := range g.Links[field] {
 			empty += n
