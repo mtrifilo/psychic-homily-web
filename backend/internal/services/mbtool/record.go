@@ -36,8 +36,8 @@ func appendLine(f *os.File, doc any) error {
 // ReadSaved reads the record of a save, and whether it says the save was
 // committed. One whose commit failed does not say so, nor does one whose last
 // line was cut short; the first line, on disk before the commit, has it all.
-// check refuses changes that the command cannot have saved.
-func ReadSaved[C any](path string, check func([]C) error) (Record[C], bool, error) {
+// check refuses a record that the command cannot have written.
+func ReadSaved[C any](path string, check func(Record[C]) error) (Record[C], bool, error) {
 	fail := func(err error) (Record[C], bool, error) { return Record[C]{}, false, err }
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -55,12 +55,12 @@ func ReadSaved[C any](path string, check func([]C) error) (Record[C], bool, erro
 		}
 	}
 	switch {
-	case r.Kind != KindSave:
+	case r.Kind != KindSave && r.Kind != KindCorrect:
 		err = fmt.Errorf("it records %q, not a save", r.Kind)
 	case r.Target == "" || len(r.Changes) == 0:
 		err = errors.New("it names no database or no artist")
 	default:
-		err = check(r.Changes)
+		err = check(r)
 	}
 	if err != nil {
 		return fail(fmt.Errorf("%s cannot be undone: %w", path, err))

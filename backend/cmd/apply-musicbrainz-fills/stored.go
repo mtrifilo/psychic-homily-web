@@ -62,6 +62,45 @@ func (s stored) holdingLink(c change) []*storedArtist {
 	return s.holdingPage[page]
 }
 
+// othersHolding lists the artists besides this one with a link to the page.
+func (s stored) othersHolding(page mbtool.Account, artistID uint) []*storedArtist {
+	var others []*storedArtist
+	for _, other := range s.holdingPage[page] {
+		if other.ID != artistID {
+			others = append(others, other)
+		}
+	}
+	return others
+}
+
+// holdingReplaced lists the other artists that have the link that a change
+// replaces.
+func (s stored) holdingReplaced(c change) []*storedArtist {
+	page, ok := c.replacedPage()
+	if !ok {
+		return nil
+	}
+	return s.othersHolding(page, c.ArtistID)
+}
+
+// replacedPage is whose page the link was that a change replaces, if it was one.
+func (c change) replacedPage() (mbtool.Account, bool) {
+	if c.Field == placeField {
+		return mbtool.Account{}, false
+	}
+	for _, column := range mbtool.LinkColumns(socialOf(c.Before)) {
+		if page, ok := fills.PageAccount(column.URL); ok {
+			return page, true
+		}
+	}
+	return mbtool.Account{}, false
+}
+
+func socialOf(v values) catalogm.Social {
+	return catalogm.Social{Website: v["website"], Bandcamp: v["bandcamp"], Spotify: v["spotify"], Instagram: v["instagram"],
+		Facebook: v["facebook"], Twitter: v["twitter"], YouTube: v["youtube"], SoundCloud: v["soundcloud"]}
+}
+
 // loadStored reads every artist, since any of them can hold a planned link.
 func loadStored(tx *gorm.DB) (stored, error) {
 	var rows []struct {
