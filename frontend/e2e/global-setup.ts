@@ -210,8 +210,9 @@ function startBackend(): ChildProcess {
       BACKEND_PUBLIC_URL: BACKEND_BASE_URL,
       JWT_SECRET_KEY: 'e2e-jwt-secret-key-for-testing-only',
       OAUTH_SECRET_KEY: 'e2e-oauth-secret-key-for-testing-only',
-      // Not the page's own origin, as on production (./site-address.ts). The
-      // two lists below name the page's origin because they default to this.
+      // Not the page's own origin, as on production (./site-address.ts).
+      // Without the two lists below, passkeys would accept only this address,
+      // and CORS would accept it too.
       FRONTEND_URL: BACKEND_FRONTEND_URL,
       CORS_ALLOWED_ORIGINS: PAGE_ORIGIN,
       WEBAUTHN_RP_ORIGINS: PAGE_ORIGIN,

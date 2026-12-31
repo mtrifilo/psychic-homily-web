@@ -56,6 +56,10 @@ async function deleteFromTheBackendsAddress(page: Page) {
   if (!origin) return
   // Sent from here, because the browser puts back its own Origin on `continue`.
   await page.route('**/auth/account/delete', async route => {
+    // The backend refuses a request that names no origin.
+    expect(await route.request().headerValue('origin')).toBe(
+      new URL(page.url()).origin
+    )
     const response = await route.fetch({
       headers: { ...route.request().headers(), origin },
     })
