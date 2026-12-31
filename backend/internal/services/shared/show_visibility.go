@@ -128,8 +128,8 @@ const visibleShowsAlias = "visible_show"
 // submitter are ALREADY IN HAND.
 //
 // The rule as a pure function of the two facts it decides on, for a caller
-// holding the row: the detail route, which has just loaded the show it is about
-// to serve, and ShowVisibleTo, which loads those two columns and asks this.
+// holding the row, such as the detail route, which has just loaded the show it
+// is about to serve. ShowVisibleTo loads those two columns and asks this.
 //
 // submittedBy is a pointer because the column is nullable, and a NULL submitter
 // matches nobody: an anonymous submission is not the caller's own, whoever the

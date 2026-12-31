@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"psychic-homily-backend/internal/config"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/mbdump/mbdumptest"
+	"psychic-homily-backend/internal/services/mbtool"
 	"psychic-homily-backend/internal/testutil"
 )
 
@@ -129,7 +131,7 @@ func (s *RunSuite) TestRun() {
 	s.Require().NoError(json.Unmarshal(raw, &r))
 	s.True(r.DryRun)
 	s.Contains(r.Database, `ENVIRONMENT="test"`)
-	s.Equal([]uint{999999}, r.ExcludedGone)
+	s.Equal([]mbtool.GoneArtist{{ArtistID: 999999, Names: []string{}, AppliesTo: []uint{}}}, r.ExcludedGone)
 	s.Require().Len(r.Proposed, 2)
 	first, second := r.Proposed[0], r.Proposed[1]
 	s.Equal([]any{star, guest, "featured", "feat.", 1}, []any{first.Artist.ArtistID, first.Album.ReleaseID, first.Role, first.Word, first.MusicBrainz.Position}, "an upcoming show comes first")
@@ -147,6 +149,18 @@ func (s *RunSuite) TestRun() {
 	s.Len(r.Sample.Credits, 2)
 	s.Contains(printed.String(), "Moon (artist ")
 	s.Contains(printed.String(), "Nothing was written to the database.")
+
+	s.Require().NoError(os.WriteFile(exclude, []byte(`[{"artist_id": 999999, "field": "*", "name": "S.T.A.R.", "reason": "wrong act"}]`), 0o600))
+	opts.outPath = filepath.Join(s.T().TempDir(), "again.json")
+	s.Require().NoError(run(context.Background(), s.readOnly, "test", opts, &printed))
+	raw, err = os.ReadFile(opts.outPath)
+	s.Require().NoError(err)
+	r = credits.Report{}
+	s.Require().NoError(json.Unmarshal(raw, &r))
+	s.Equal([]mbtool.GoneArtist{{ArtistID: 999999, Names: []string{"S.T.A.R."}, AppliesTo: []uint{star}}}, r.ExcludedGone)
+	held := slices.IndexFunc(r.Held, func(c credits.Credit) bool { return c.Artist.ArtistID == star })
+	s.Require().GreaterOrEqual(held, 0, "the exclusion of an artist who is gone counts for ours with the name")
+	s.Equal([]credits.Reason{credits.Excluded}, r.Held[held].Reasons)
 
 	s.ErrorContains(run(context.Background(), s.readOnly, "test", opts, &printed), "already exists")
 }

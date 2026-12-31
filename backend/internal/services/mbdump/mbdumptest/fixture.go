@@ -60,6 +60,13 @@ const (
 	Group  = 2
 )
 
+// Primary types of album a fixture can hold, by row.
+const (
+	Album  = 1
+	Single = 2
+	EP     = 3
+)
+
 // Secondary types of album a fixture can hold, by row.
 const (
 	Compilation = 1
@@ -71,6 +78,8 @@ type AlbumCredit struct {
 	Title          string
 	Names          []CreditName
 	SecondaryTypes []int
+	// PrimaryType 0 is none.
+	PrimaryType int
 }
 
 // CreditName is one artist of a credit. JoinPhrase is the text after the name,
@@ -113,6 +122,7 @@ const (
 	Official  = 1
 	Promotion = 2
 	Bootleg   = 3
+	Cancelled = 6
 )
 
 // Label is one label; Type 0 is none. Name is as COPY writes it.
@@ -133,6 +143,9 @@ type Release struct {
 	// "credited <row>".
 	Credits []int
 	Labels  []ReleaseLabel
+	// Dates are written as "2026-03-14", "2026-03" or "2026". The first is one
+	// without a country, and the others each have one.
+	Dates []string
 }
 
 // ReleaseLabel is one label entry; Label 0 is an entry without a label.
@@ -224,10 +237,13 @@ func writeAlbums(d Dump, row func(table string, columns int, set map[int]string)
 	for id, name := range map[int]string{OriginalProduction: "Original Production", BootlegProduction: "Bootleg Production"} {
 		row("label_type", 6, map[int]string{0: strconv.Itoa(id), 1: name})
 	}
-	for id, name := range map[int]string{Official: "Official", Promotion: "Promotion", Bootleg: "Bootleg"} {
+	for id, name := range map[int]string{Official: "Official", Promotion: "Promotion", Bootleg: "Bootleg", Cancelled: "Cancelled"} {
 		row("release_status", 6, map[int]string{0: strconv.Itoa(id), 1: name})
 	}
 	row("release_group", 8, map[int]string{0: "900001", 1: "99999999-0000-4000-8000-000000000003", 3: "900001"})
+	for id, name := range map[int]string{Album: "Album", Single: "Single", EP: "EP"} {
+		row("release_group_primary_type", 6, map[int]string{0: strconv.Itoa(id), 1: name})
+	}
 	for id, name := range map[int]string{Compilation: "Compilation", Live: "Live"} {
 		row("release_group_secondary_type", 6, map[int]string{0: strconv.Itoa(id), 1: name})
 	}
@@ -247,7 +263,7 @@ func writeAlbums(d Dump, row func(table string, columns int, set map[int]string)
 		for _, kind := range album.SecondaryTypes {
 			row("release_group_secondary_type_join", 3, map[int]string{0: strconv.Itoa(id), 1: strconv.Itoa(kind)})
 		}
-		row("release_group", 8, map[int]string{0: strconv.Itoa(id), 1: gid, 2: album.Title, 3: credit})
+		row("release_group", 8, map[int]string{0: strconv.Itoa(id), 1: gid, 2: album.Title, 3: credit, 4: optional(album.PrimaryType)})
 	}
 	row("release_group_gid_redirect", 3, map[int]string{0: "99999999-0000-4000-8000-000000000006", 1: "900001"})
 	for gid, id := range d.MergedAlbums {
@@ -257,6 +273,8 @@ func writeAlbums(d Dump, row func(table string, columns int, set map[int]string)
 		row("label", 16, map[int]string{0: strconv.Itoa(l.ID), 1: l.MBID, 2: l.Name, 10: optional(l.Type), 12: l.Comment})
 	}
 	stranger := Release{ID: 900001, MBID: "99999999-0000-4000-8000-000000000005", Album: 900001, Credits: []int{900001}, Labels: []ReleaseLabel{{Label: 900001}}}
+	row("release_country", 5, map[int]string{0: "900001", 1: "900001"})
+	row("release_unknown_country", 4, map[int]string{0: "900001"})
 	entries := 0
 	for _, r := range append([]Release{stranger}, d.Releases...) {
 		id := strconv.Itoa(r.ID)
@@ -268,11 +286,28 @@ func writeAlbums(d Dump, row func(table string, columns int, set map[int]string)
 			artist := strconv.Itoa(r.Credits[i])
 			row("artist_credit_name", 5, map[int]string{0: id, 1: strconv.Itoa(i), 2: artist, 3: "credited " + artist})
 		}
+		for i, date := range r.Dates {
+			parts := strings.Split(date, "-")
+			if i == 0 {
+				row("release_unknown_country", 4, dateFields(map[int]string{0: id}, 1, parts))
+			} else {
+				row("release_country", 5, dateFields(map[int]string{0: id, 1: strconv.Itoa(i)}, 2, parts))
+			}
+		}
 		for _, l := range r.Labels {
 			entries++
 			row("release_label", 5, map[int]string{0: strconv.Itoa(entries), 1: id, 2: optional(l.Label), 3: l.CatalogNumber})
 		}
 	}
+}
+
+// dateFields adds the parts of a date to set, from column year on, as COPY writes
+// numbers.
+func dateFields(set map[int]string, year int, parts []string) map[int]string {
+	for i, part := range parts {
+		set[year+i] = strings.TrimLeft(part, "0")
+	}
+	return set
 }
 
 // Rows of link and link_type that a fixture with places or web links has.

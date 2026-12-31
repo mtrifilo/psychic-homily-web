@@ -48,8 +48,8 @@ func ShowSubResourceVisible(checker contracts.ShowVisibilityInterface, showID ui
 // ShowRowVisible is ShowSubResourceVisible for a route that has ALREADY LOADED
 // the show it is deciding about.
 //
-// The detail route is the one caller: it has the row in hand, so asking the
-// checker by id would re-read the two columns it is already holding. It takes no
+// The detail route and the routes that edit a show call it: they have the row in
+// hand, so asking the checker by id would re-read two columns of it. It takes no
 // checker for the same reason, and so there is no nil-checker tier to fail
 // closed on; what makes it safe is that it cannot answer from a row it does not
 // have.

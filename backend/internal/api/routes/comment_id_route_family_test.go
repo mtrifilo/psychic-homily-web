@@ -28,8 +28,8 @@ import (
 // calls in handlers/engagement. The report route is gated in the SERVICE
 // (services/admin/entity_report.go resolves the parent and asks the registry),
 // which is why it is listed rather than assumed: reading its handler alone would
-// say it is open. Its `/shows/{show_id}/report` sibling is deliberately NOT
-// gated, and carries its own disposition in the show inventory.
+// say it is open. The report routes of a show are gated in their services too,
+// and are listed in the show inventory.
 var commentIDGatedRoutes = []string{
 	"GET /comments/{comment_id}",
 	"GET /comments/{comment_id}/thread",

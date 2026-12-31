@@ -76,17 +76,8 @@ func parseOptions(args []string) (options, error) {
 	flags.StringVar(&opts.envFile, "env", "", "Path to the .env file that names the database and its ENVIRONMENT; its values override the shell (required)")
 	flags.StringVar(&opts.dumpDir, "dump", "", "The unpacked MusicBrainz download: the directory that holds SCHEMA_SEQUENCE and mbdump/ (required)")
 	flags.StringVar(&opts.outPath, "out", "", "New file to receive the report as JSON (required; never overwritten)")
-	files := func(name, usage string, into *[]string) {
-		flags.Func(name, usage+"; can be given several times", func(path string) error {
-			if path == "" {
-				return errors.New("it needs a file")
-			}
-			*into = append(*into, path)
-			return nil
-		})
-	}
-	files("exclude", "JSON list of artists whose MusicBrainz id is not to be trusted", &opts.excludePaths)
-	files("exclude-releases", "JSON list of releases that get no credit", &opts.excludeReleasePaths)
+	mbtool.FilesFlag(flags, &opts.excludePaths, "exclude", "JSON list of artists whose MusicBrainz id is not to be trusted")
+	mbtool.FilesFlag(flags, &opts.excludeReleasePaths, "exclude-releases", "JSON list of releases that get no credit")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -177,7 +168,11 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 		return err
 	}
 	r.Download.Rows = theirs.Rows
-	decideAll(&r, artists, albums, theirs, exclusions{artists: excluded.Artists, releases: excludedReleases})
+	var excludedArtists map[uint][]string
+	excludedArtists, r.ExcludedGone = excluded.ForArtists(artists)
+	if err := decideAll(&r, artists, albums, theirs, exclusions{artists: excludedArtists, releases: excludedReleases}); err != nil {
+		return err
+	}
 	count(&r)
 	r.Sample = drawSample(r.Proposed, sampleSize)
 	printReport(w, r)

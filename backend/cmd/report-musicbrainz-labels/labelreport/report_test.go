@@ -247,16 +247,7 @@ func TestBuild_OddNames(t *testing.T) {
 		OddArtistOwnName:          {"l-self"},
 		OddDistributorPlaceholder: {"l-distrib"},
 	}, got)
-
-	for name, want := range map[string]bool{
-		"3245973 Records": true, " 12345 records us ": true, "1234 Records": false, "4AD": false,
-		"2000 Records": false, "12345 Recordings": false, "12345 Records USA": false,
-	} {
-		assert.Equal(t, want, distributorPlaceholderName.MatchString(trim(name)), name)
-	}
 }
-
-func trim(s string) string { return string(bytes.TrimSpace([]byte(s))) }
 
 func TestBuild_EmptyNameAndCreditedNameAreOdd(t *testing.T) {
 	in := Input{

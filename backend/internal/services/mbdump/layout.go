@@ -25,6 +25,10 @@ var (
 	artistCreditTable         = table{name: "artist_credit", columns: 7}
 	artistCreditNameTable     = table{name: "artist_credit_name", columns: 5}
 
+	releaseCountryTable        = table{name: "release_country", columns: 5}
+	releaseUnknownCountryTable = table{name: "release_unknown_country", columns: 4}
+
+	releaseGroupPrimaryTypeTable       = table{name: "release_group_primary_type", columns: 6}
 	releaseGroupSecondaryTypeTable     = table{name: "release_group_secondary_type", columns: 6}
 	releaseGroupSecondaryTypeJoinTable = table{name: "release_group_secondary_type_join", columns: 3}
 
@@ -77,6 +81,7 @@ const (
 	releaseGroupGID          = 1
 	releaseGroupName         = 2
 	releaseGroupArtistCredit = 3
+	releaseGroupPrimaryType  = 4
 
 	secondaryTypeJoinReleaseGroup = 0
 	secondaryTypeJoinType         = 1
@@ -90,6 +95,12 @@ const (
 	releaseArtistCredit = 3
 	releaseReleaseGroup = 4
 	releaseStatus       = 5
+
+	releaseCountryRelease = 0
+	releaseCountryYear    = 2
+
+	releaseUnknownCountryRelease = 0
+	releaseUnknownCountryYear    = 1
 
 	releaseLabelRelease       = 1
 	releaseLabelLabel         = 2

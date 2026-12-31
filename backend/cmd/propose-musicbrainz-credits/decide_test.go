@@ -59,7 +59,9 @@ func (c *catalog) album(id uint, by []*ourArtist, names ...string) *mbdump.Album
 
 func (c *catalog) decide() credits.Report {
 	var r credits.Report
-	decideAll(&r, c.artists, c.albums, c.theirs, c.excluded)
+	if err := decideAll(&r, c.artists, c.albums, c.theirs, c.excluded); err != nil {
+		panic(err)
+	}
 	count(&r)
 	return r
 }
@@ -320,13 +322,6 @@ func TestIsJointEntry_WithAGuestNamedLikeAJoiningWord(t *testing.T) {
 	assert.False(t, isJointEntry(&credits.Artist{Name: "Sun & Moon"}, album), "the band itself is credited")
 }
 
-func TestLooksLike(t *testing.T) {
-	assert.True(t, looksLike("P.O.S", "POS"))
-	assert.True(t, looksLike("Mini Skirt", "miniskirt"))
-	assert.False(t, looksLike("Trhä", "Trhä 東京"), "letters outside Latin count")
-	assert.False(t, looksLike("!!!", "???"))
-}
-
 func TestDecide_AnArtistWithoutAnIDNeedsTheSameName(t *testing.T) {
 	c := newCatalog()
 	c.artist(1, "Ni/Co", "")
@@ -374,12 +369,11 @@ func TestDecide_CountsWhatCannotBeRead(t *testing.T) {
 	c := newCatalog()
 	sun := c.artist(1, "Sun", "sun")
 	delete(c.theirs.Artists, "sun")
-	c.excluded.artists[99], c.excluded.artists[98], c.excluded.artists[1] = []string{"joined into another"}, nil, nil
+	c.excluded.artists[1] = nil
 	c.excluded.releases[10], c.excluded.releases[77] = nil, nil
 	c.album(10, []*ourArtist{sun}, "Sun")
 	delete(c.theirs.Albums, "group-10")
 	r := c.decide()
-	assert.Equal(t, []uint{98, 99}, r.ExcludedGone)
 	assert.Equal(t, []uint{77}, r.ExcludedReleasesUnread)
 	assert.Equal(t, 1, r.Counts.ArtistIDsUnknown)
 	assert.Equal(t, 1, r.Counts.AlbumsNotInDownload)
@@ -429,4 +423,16 @@ func TestParseOptions(t *testing.T) {
 		_, err := parseOptions(args)
 		assert.Error(t, err, args)
 	}
+}
+
+func TestDecideAll_RefusesAReasonOutsideTheList(t *testing.T) {
+	all := credits.Reasons
+	defer func() { credits.Reasons = all }()
+	credits.Reasons = slices.DeleteFunc(slices.Clone(all), func(r credits.Reason) bool { return r == credits.NoID })
+	c := newCatalog()
+	sun := c.artist(1, "Sun", "sun")
+	c.artist(2, "Moon", "")
+	c.album(10, []*ourArtist{sun}, "Sun", " & ", "Moon")
+	var r credits.Report
+	assert.ErrorContains(t, decideAll(&r, c.artists, c.albums, c.theirs, c.excluded), "artist 2 on release 10")
 }

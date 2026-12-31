@@ -18,9 +18,25 @@ type Pressing struct {
 	ReleaseGroups []string
 	Title         string
 	// Status is empty when MusicBrainz has none.
-	Status  string
+	Status string
+	// Date is the earliest one it was released on, in any country. One with an
+	// impossible year does not count.
+	Date    Date
 	Labels  []PressingLabel
 	Credits []CreditedArtist
+}
+
+// The statuses with a meaning of their own here.
+const (
+	StatusOfficial      = "Official"
+	statusBootleg       = "Bootleg"
+	statusPseudoRelease = "Pseudo-Release"
+)
+
+// IsUnauthorized reports whether the pressing is a bootleg, or no pressing but a
+// translated track list.
+func (p *Pressing) IsUnauthorized() bool {
+	return p.Status == statusBootleg || p.Status == statusPseudoRelease
 }
 
 // PressingLabel is one label entry of a pressing. An entry that names no
@@ -155,12 +171,13 @@ type albumLoad struct {
 // row of any table read here names a row that its table lacks or a credit has
 // fewer artists than it should, each of which means that a table lost rows.
 //
-// Three losses stay unseen; Rows is there to compare with another export. A
-// pressing whose release_label rows are lost has fewer labels. A lost release
+// Some losses stay unseen; Rows is there to compare with another export. A
+// pressing whose release_label rows are lost has fewer labels, and one whose
+// dates are lost has a later date or none. A lost release
 // that no label entry names is missing. A lost redirect, or a lost artist or
 // release group that no other row names, makes an id read as not found.
 func (d *Dump) LoadAlbumPressings(ctx context.Context, releaseGroups, artists []string) (*AlbumPressings, error) {
-	if err := d.requireTables(releaseGroupTable, releaseGroupRedirectTable, releaseStatusTable, releaseTable, artistCreditTable, artistCreditNameTable,
+	if err := d.requireTables(releaseGroupTable, releaseGroupRedirectTable, releaseStatusTable, releaseTable, releaseCountryTable, releaseUnknownCountryTable, artistCreditTable, artistCreditNameTable,
 		artistTable, artistRedirectTable, releaseLabelTable, labelTypeTable, labelTable); err != nil {
 		return nil, err
 	}
@@ -171,7 +188,7 @@ func (d *Dump) LoadAlbumPressings(ctx context.Context, releaseGroups, artists []
 		},
 		pressings: map[int32]pressingRow{}, creditNames: map[int32][]creditRow{},
 	}
-	for _, step := range []func() error{l.readReleases, l.readCredits, l.readLabels} {
+	for _, step := range []func() error{l.readReleases, l.readDates, l.readCredits, l.readLabels} {
 		if err := step(); err != nil {
 			return nil, err
 		}
@@ -289,6 +306,41 @@ func (l *albumLoad) readReleases() error {
 	})
 }
 
+func (l *albumLoad) readDates() error {
+	for _, dates := range []struct {
+		table         table
+		release, year int
+	}{
+		{releaseCountryTable, releaseCountryRelease, releaseCountryYear},
+		{releaseUnknownCountryTable, releaseUnknownCountryRelease, releaseUnknownCountryYear},
+	} {
+		if err := l.read(dates.table, func(f [][]byte) error {
+			release, err := parseID(f[dates.release])
+			if err != nil {
+				return err
+			}
+			if !l.releases.has(release) {
+				return missingFrom(releaseTable, release)
+			}
+			p, ok := l.pressings[release]
+			if !ok {
+				return nil
+			}
+			date, err := parseDate(f[dates.year : dates.year+3])
+			if err != nil {
+				return err
+			}
+			if date.Year >= MinYear && date.Year <= MaxYear && date.Before(p.Date) {
+				p.Date = date
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (l *albumLoad) readCredits() error {
 	credits, artists, err := readCredits(l.read, l.creditNames, l.namedCredits, releaseTable, func(row int32, gid string) { l.out.artists.found(gid, row) })
 	if err != nil {
@@ -347,24 +399,13 @@ func (l *albumLoad) readLabels() error {
 	}
 	var all idSet
 	if err := l.read(labelTable, func(f [][]byte) error {
-		id, err := parseID(f[labelID])
+		id, label, err := parseLabel(f, types)
 		if err != nil {
 			return err
-		}
-		gid, err := parseGID(f[labelGID])
-		if err != nil {
-			return err
-		}
-		typ, err := parseOptionalID(f[labelType])
-		if err != nil {
-			return err
-		}
-		if _, ok := types[typ]; !ok && typ != 0 {
-			return missingFrom(labelTypeTable, typ)
 		}
 		all.add(id)
 		if _, ok := labels[id]; ok {
-			labels[id] = PressingLabel{MBID: gid, Name: parseText(f[labelName]), Type: types[typ], Disambiguation: parseText(f[labelComment])}
+			labels[id] = PressingLabel{MBID: label.MBID, Name: label.Name, Type: label.Type, Disambiguation: label.Disambiguation}
 		}
 		return nil
 	}); err != nil {
@@ -379,4 +420,24 @@ func (l *albumLoad) readLabels() error {
 		e.pressing.Labels = append(e.pressing.Labels, label)
 	}
 	return nil
+}
+
+// parseLabel reads a row of labelTable. types are the rows of labelTypeTable.
+func parseLabel(f [][]byte, types map[int32]string) (int32, Label, error) {
+	id, err := parseID(f[labelID])
+	if err != nil {
+		return 0, Label{}, err
+	}
+	gid, err := parseGID(f[labelGID])
+	if err != nil {
+		return 0, Label{}, err
+	}
+	kind, err := parseOptionalID(f[labelType])
+	if err != nil {
+		return 0, Label{}, err
+	}
+	if _, ok := types[kind]; !ok && kind != 0 {
+		return 0, Label{}, missingFrom(labelTypeTable, kind)
+	}
+	return id, Label{MBID: gid, Name: parseText(f[labelName]), Type: types[kind], Disambiguation: parseText(f[labelComment])}, nil
 }
