@@ -36,6 +36,7 @@ import {
   useUserNotifications,
   useNotificationInbox,
   useUnreadNotificationCount,
+  useMarkNotificationsRead,
   NOTIFICATION_LOG_SHARED_LIMIT,
 } from './index'
 
@@ -520,6 +521,23 @@ describe('notification links', () => {
       expect(result.current.data?.notifications[0].alert_show_url).toBe(
         '/shows/oneida'
       )
+    )
+  })
+})
+
+describe('useMarkNotificationsRead', () => {
+  it('sends a request that outlives the page', async () => {
+    mockApiRequest.mockReset()
+    mockApiRequest.mockResolvedValue({ updated_count: 1, unread_count: 0 })
+    const { result } = renderHook(() => useMarkNotificationsRead(), {
+      wrapper: createWrapper(),
+    })
+
+    await result.current.mutateAsync([7])
+
+    expect(mockApiRequest).toHaveBeenCalledWith(
+      expect.stringMatching(/\/me\/notifications\/mark-read$/),
+      { method: 'POST', body: JSON.stringify({ ids: [7] }), keepalive: true }
     )
   })
 })
