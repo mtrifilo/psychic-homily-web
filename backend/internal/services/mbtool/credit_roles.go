@@ -7,28 +7,28 @@ import (
 	"psychic-homily-backend/internal/services/mbdump"
 )
 
-// JoinKind says what the text between two names of a credit makes of the second.
-type JoinKind int
+// joinKind says what the text between two names of a credit makes of the second.
+type joinKind int
 
 const (
-	// JoinUnclear is any text that is in none of the lists.
-	JoinUnclear JoinKind = iota
-	// JoinEqual joins equals.
-	JoinEqual
-	// JoinGuest makes everybody after it a guest.
-	JoinGuest
-	// JoinUnconfirmed looks like one that joins equals, but is not part of the
+	// joinUnclear is any text that is in none of the lists.
+	joinUnclear joinKind = iota
+	// joinEqual joins equals.
+	joinEqual
+	// joinGuest makes everybody after it a guest.
+	joinGuest
+	// joinUnconfirmed looks like one that joins equals, but is not part of the
 	// decided rule. It gives no credit until it is.
-	JoinUnconfirmed
+	joinUnconfirmed
 )
 
 // joinKinds is a product decision, by the form joinWord gives, and not a guess
 // to extend: a word that is not here is for a person to read.
-var joinKinds = map[string]JoinKind{
-	"&": JoinEqual, ",": JoinEqual, "/": JoinEqual, "and": JoinEqual, "vs.": JoinEqual,
-	"x": JoinEqual, "×": JoinEqual, "+": JoinEqual, "meets": JoinEqual,
-	"feat.": JoinGuest, "featuring": JoinGuest, "ft.": JoinGuest,
-	"|": JoinUnconfirmed, ";": JoinUnconfirmed,
+var joinKinds = map[string]joinKind{
+	"&": joinEqual, ",": joinEqual, "/": joinEqual, "and": joinEqual, "vs.": joinEqual,
+	"x": joinEqual, "×": joinEqual, "+": joinEqual, "meets": joinEqual,
+	"feat.": joinGuest, "featuring": joinGuest, "ft.": joinGuest,
+	"|": joinUnconfirmed, ";": joinUnconfirmed,
 }
 
 // joinWord is a join phrase in lower case, without the space around it and with
@@ -41,7 +41,7 @@ func joinWord(phrase string) string {
 // gives them. That is wider than the rule, which leaves "with" to a person.
 func JoinsNames(text string) bool {
 	word := joinWord(text)
-	return word == "with" || joinKinds[word] != JoinUnclear
+	return word == "with" || joinKinds[word] != joinUnclear
 }
 
 // CreditRole is what a credit says of one of its artists.
@@ -56,10 +56,10 @@ type CreditRole struct {
 // CreditReading is a credit read by the joining words.
 type CreditReading struct {
 	// Roles has one entry for each name. It is nil when a word of the credit is
-	// not JoinEqual or JoinGuest: then the credit gives nobody a role, since one
+	// not joinEqual or joinGuest: then the credit gives nobody a role, since one
 	// such word can change what the names around it mean.
 	Roles []CreditRole
-	// RolesIfConfirmed are the roles if the JoinUnconfirmed words of the credit
+	// RolesIfConfirmed are the roles if the joinUnconfirmed words of the credit
 	// joined equals. It is nil when Roles is not, and when a word is unclear.
 	RolesIfConfirmed []CreditRole
 	// HeldWord is the first unclear word, or else the first unconfirmed one, and
@@ -88,11 +88,11 @@ func ReadCredit(credits []mbdump.CreditedArtist) CreditReading {
 		}
 		kind := joinKinds[word]
 		switch {
-		case last || kind == JoinUnclear:
+		case last || kind == joinUnclear:
 			return CreditReading{HeldWord: word}
-		case kind == JoinGuest && guest == "":
+		case kind == joinGuest && guest == "":
 			guest = word
-		case kind == JoinUnconfirmed && unconfirmed == "":
+		case kind == joinUnconfirmed && unconfirmed == "":
 			unconfirmed = word
 		}
 		before = word
