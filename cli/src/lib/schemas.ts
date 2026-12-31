@@ -1,6 +1,7 @@
 import type { EntityType } from "./types";
 import { settledActProblem } from "./settledAct";
 import { isValidSetType, SET_TYPE_VOCABULARY_CSV } from "./setType";
+import { isUnitedStates } from "./regions";
 import { readEventDate } from "./showTimes";
 import { ARTIST_OR_TITLE, nightMarksProblem, textOnlyProblem, textOnlyTwin } from "./textActs";
 
@@ -167,8 +168,6 @@ function requireState(data: Record<string, unknown>, errors: ValidationError[], 
   errors.push({ field: `${prefix}state`, message: `state is required. ${STATE_RULE}` });
 }
 
-const US_COUNTRY = /^(us|usa|u\.s\.(a\.)?|(the )?united states( of america)?)$/i;
-
 /** Each entry of a list of artists must be a name or an object with one, never blank. */
 function checkArtistNames(list: unknown[], errors: ValidationError[], message: string): void {
   list.forEach((entry, index) => {
@@ -212,7 +211,7 @@ export function validateVenue(data: unknown): ValidationResult {
   requireField(d, "name", errors);
   requireField(d, "city", errors);
   requireState(d, errors);
-  if (d.state === "" && (!isNonEmptyString(d.country) || US_COUNTRY.test(d.country.trim()))) {
+  if (d.state === "" && (!isNonEmptyString(d.country) || isUnitedStates(d.country))) {
     errors.push({ field: "state", message: `state is empty and country names no place outside the US. ${STATE_RULE}` });
   }
   checkTextLimits(d, VENUE_LIMITS, errors);

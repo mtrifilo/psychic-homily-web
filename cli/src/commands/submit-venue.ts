@@ -1,3 +1,4 @@
+import { knownTimezone } from "../lib/timezone";
 import { APIClient } from "../lib/api";
 import type { EnvironmentConfig } from "../lib/types";
 import { validateVenue } from "../lib/schemas";
@@ -67,6 +68,31 @@ function usableCapacity(
   return undefined;
 }
 
+const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+
+/** A stored venue whose place this run's venue item writes, with the place it then has. */
+export interface WrittenVenue {
+  id: number;
+  city?: string;
+  state?: string;
+  country?: string;
+  /** A zone was known for it before this run, or it is new: none of its shows were written in the default zone. */
+  zoneWasKnown: boolean;
+}
+
+/** The place an update leaves a stored venue with, when it writes any part of it. What the item leaves out stays. */
+function correctedVenue({ action, existingId, existingPlace, fields }: DuplicateCheckResult): WrittenVenue | undefined {
+  const written = fields.filter((f) => ["city", "state", "country"].includes(f.field) && f.status === "new_info");
+  if (action !== "update" || existingId === undefined || written.length === 0) return undefined;
+  const { timezone, ...place } = existingPlace ?? {};
+  return {
+    id: existingId,
+    ...place,
+    ...Object.fromEntries(written.map((f) => [f.field, f.proposed])),
+    zoneWasKnown: knownTimezone({ ...place, timezone }) !== undefined,
+  };
+}
+
 export interface SubmitVenuesResult {
   creates: number;
   updates: number;
@@ -78,6 +104,8 @@ export interface SubmitVenuesResult {
     message: string;
     /** The error is a failed lookup, so whether the venue exists is unknown. */
     lookupFailed?: boolean;
+    /** Set when the item writes the place of a venue that has an ID, from which the API sets its zone. */
+    written?: WrittenVenue;
   }>;
 }
 
@@ -275,6 +303,7 @@ export async function submitVenues(
         venue: venue as unknown as VenueInput,
         action: dupResult.action,
         message: `Dry run: would ${dupResult.action}`,
+        written: correctedVenue(dupResult),
       });
     }
 
@@ -334,6 +363,7 @@ export async function submitVenues(
           venue: venue as unknown as VenueInput,
           action: "create",
           message: "Created successfully",
+          ...(venueId ? { written: { id: venueId, city: text(venue.city), state: text(venue.state), country: text(venue.country), zoneWasKnown: true } } : {}),
         });
       } else if (dupResult.action === "update") {
         // Build update body with only new_info fields
@@ -375,6 +405,7 @@ export async function submitVenues(
           venue: venue as unknown as VenueInput,
           action: "update",
           message: `Updated (ID ${dupResult.existingId})`,
+          written: correctedVenue(dupResult),
         });
       } else {
         display.info(`Skipped venue: ${venueName} (already exists)`);

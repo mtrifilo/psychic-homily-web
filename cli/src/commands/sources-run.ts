@@ -23,6 +23,7 @@ import { findVenue } from "../lib/venueMatch";
 import { printable, printableJSON } from "../lib/radio";
 import { dayInZone } from "../lib/showTimes";
 import { resolveVenueTimezone } from "../lib/timezone";
+import { venueZones } from "../lib/venueZone";
 import { adapterFor, parseRecipe, readFeed, recipeRoomNames, scriptedKinds, FeedError, type ContextFeedAdapter, type FeedEvent, type FeedFetcher, type FeedRun } from "../lib/feeds";
 import { contentHash } from "../lib/feeds/contentHash";
 import { compareEvents, eventEntries, hasChanges, MAX_STORED_EVENTS, type EventChanges } from "../lib/feeds/eventList";
@@ -199,6 +200,7 @@ export interface VenueRow {
   name: string;
   city: string;
   state: string;
+  country?: string;
   timezone?: string | null;
 }
 
@@ -326,7 +328,10 @@ function preparedEvents(source: SourceConfigInfo, events: FeedEvent[]): EventOri
 /** The events a check read, and what it read them for. */
 export interface SourceRead {
   venue: VenueRow;
+  /** The zone the events were read in: the America/Phoenix default when `noZone` is set. */
   zone: string;
+  /** Why no zone is known for the venue. A clock read from an instant is then no clock of the venue's. */
+  noZone?: string;
   window: DateWindow;
   roomNames?: string[];
   /** Every event the feed gave. */
@@ -374,9 +379,14 @@ async function checkAndRead(
 
   try {
     const { roomNames, read } = origin.open();
-    const venue = await getVenue(deps.client, source.entity_id);
-    report.venue_name = venue.name;
-    const zone = resolveVenueTimezone(venue.state, venue.timezone ?? undefined);
+    const row = await getVenue(deps.client, source.entity_id);
+    report.venue_name = row.name;
+    // The feed is read in the zone `ph batch` and `ph venue apply` write its
+    // shows in. Without a known one the default dates the events for the checks,
+    // and no import is made of them (noZone).
+    const known = await venueZones(deps.client)(row);
+    const venue = { ...row, timezone: known.timezone };
+    const zone = known.timezone ?? resolveVenueTimezone();
     const today = dayInZone(deps.now.getTime(), zone);
     const boundDay = dayInZone(showEventDateBound(deps.now).getTime(), zone);
     const window = { today, boundDay };
@@ -386,7 +396,7 @@ async function checkAndRead(
     report.checks.push({ name: "fetch", passed: true, measured });
 
     const { upcoming, otherRoomUpcoming, dropped, checks } = screenEvents(events, roomNames, zone, window);
-    onRead({ venue, zone, window, roomNames, events, upcoming });
+    onRead({ venue, zone, ...(known.timezone === undefined ? { noZone: known.why } : {}), window, roomNames, events, upcoming });
     report.dropped = dropped;
     report.events_kept = upcoming.length;
     report.checks.push(...checks);

@@ -42,7 +42,7 @@ export interface Reading {
 
 /** Country names in use that differ from the ones Intl gives. */
 const COUNTRY_ALIASES: Record<string, string> = {
-  usa: "US", "united states of america": "US", "great britain": "GB", "the netherlands": "NL",
+  usa: "US", "united states of america": "US", "the united states": "US", "the united states of america": "US", "great britain": "GB", "the netherlands": "NL",
   holland: "NL", "czech republic": "CZ", turkey: "TR", "hong kong": "HK", macau: "MO",
   myanmar: "MM", burma: "MM", palestine: "PS", "ivory coast": "CI", "republic of ireland": "IE", korea: "KR",
   "viet nam": "VN", "the bahamas": "BS", bosnia: "BA", macedonia: "MK", china: "CN", swaziland: "SZ",
@@ -89,4 +89,10 @@ for (const [countryCode, states] of Object.entries(STATES)) {
     addReading(STATE_READINGS, code, reading);
     addReading(STATE_READINGS, reading.state, reading);
   }
+}
+
+/** Whether a stated country is the United States. */
+export function isUnitedStates(country: string): boolean {
+  const us = COUNTRY_READINGS.get("us")![0].country;
+  return (COUNTRY_READINGS.get(regionName(country)) ?? []).some((reading) => reading.country === us);
 }

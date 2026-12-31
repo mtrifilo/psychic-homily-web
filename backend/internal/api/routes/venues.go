@@ -78,6 +78,7 @@ func setupVenueRoutes(rc RouteContext) {
 
 	// Admin venue endpoints (PSY-423: rc.Admin enforces auth + IsAdmin)
 	huma.Post(rc.Admin, "/admin/venues", venueHandler.AdminCreateVenueHandler)
+	huma.Get(rc.Admin, "/admin/venues/timezone", venueHandler.VenueTimezoneHandler)
 	huma.Put(rc.Admin, "/venues/{venue_id}", venueHandler.UpdateVenueHandler)
 
 	// Protected venue endpoint: admin can delete any venue, non-admin can

@@ -100,6 +100,14 @@ func (s *VenueService) applyGeocoding(db *gorm.DB, v *catalogm.Venue) {
 		ApplyTo(v)
 }
 
+// TimezoneForPlace answers with the derivation every venue write path runs, so
+// a writer that anchors a show before its venue exists reads the zone the venue
+// will be stored with.
+func (s *VenueService) TimezoneForPlace(city, state, country string) *string {
+	loc := shared.Location{City: city, State: state, Country: country}
+	return shared.DeriveVenueLocation(s.db, s.geocoder, loc, "city", city, "state", state, "country", country).Timezone
+}
+
 // streetGeocodeTimeout caps ONE inline street-geocode for a venue, including
 // time waiting on the shared 1 req/s Nominatim limiter and retries, across
 // every rung of geocodeStreetAddress's ladder (at most three lookups).

@@ -24,6 +24,7 @@ export interface RefreshVenue {
   name: string;
   city: string;
   state: string;
+  /** The zone known for the venue, stored or looked up. Without one no time is proposed. */
   timezone?: string | null;
 }
 
@@ -439,7 +440,7 @@ async function planStored(match: Match, context: Context, plan: RefreshPlan): Pr
   let stated: ShowTimes = { refusals: [] };
   if (open && musicAt !== undefined && !decisions.ignoreTimes) {
     times = await lookup(`show ${show.id}`, () => client.get<StoredTimes>(`/shows/${show.id}`));
-    stated = resolveShowTimes({ eventDate: date, statedDoors: doorsAt, statedMusic: musicAt, state: venue.state, timezone: venue.timezone ?? undefined });
+    stated = resolveShowTimes({ eventDate: date, statedDoors: doorsAt, statedMusic: musicAt, timezone: venue.timezone ?? undefined });
   }
   const setsDoors = !times?.doors_at && stated.doorsAt !== undefined ? { doors_at: doorsAt } : {};
 

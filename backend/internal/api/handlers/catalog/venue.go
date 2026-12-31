@@ -805,6 +805,30 @@ func (h *VenueHandler) AdminCreateVenueHandler(ctx context.Context, req *AdminCr
 	return &AdminCreateVenueResponse{Body: venue}, nil
 }
 
+// VenueTimezoneRequest names the place of a venue that may not be stored yet.
+type VenueTimezoneRequest struct {
+	City    string `query:"city" required:"true" minLength:"1" maxLength:"255" doc:"Venue city" example:"London"`
+	State   string `query:"state" maxLength:"100" doc:"Venue state as it is or would be stored; may be empty" example:"England"`
+	Country string `query:"country" maxLength:"100" doc:"Venue country; leave it out when the venue has none" example:"United Kingdom"`
+}
+
+// VenueTimezoneResponse carries the zone of a place.
+type VenueTimezoneResponse struct {
+	Body struct {
+		Timezone *string `json:"timezone" doc:"IANA timezone a venue at this place is stored with, null when the place is not found"`
+	}
+}
+
+// VenueTimezoneHandler handles GET /admin/venues/timezone: the zone a venue at
+// this place would be stored with. A writer needs it before the venue exists,
+// to anchor a date-only show in the zone the show's page will be read in. A
+// place that is not found is an answer, not an error.
+func (h *VenueHandler) VenueTimezoneHandler(_ context.Context, req *VenueTimezoneRequest) (*VenueTimezoneResponse, error) {
+	resp := &VenueTimezoneResponse{}
+	resp.Body.Timezone = h.venueService.TimezoneForPlace(req.City, req.State, req.Country)
+	return resp, nil
+}
+
 // ============================================================================
 // Venue Editing Handlers
 // ============================================================================
