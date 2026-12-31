@@ -15,6 +15,9 @@ import { useAuthContext } from '@/lib/context/AuthContext'
 import type { UnverifiedVenue } from '@/features/venues'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { AdminEmptyState } from '@/components/admin'
+import { ListPagination } from '@/components/shared/ListPagination'
+import { formatCount } from '@/components/shared/paginationChrome'
+import { useLastPageRedirect, useListPage } from '@/lib/hooks/common/useListPage'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { formatShortDate } from '@/lib/utils/formatters'
@@ -202,11 +205,16 @@ function UnverifiedVenueCard({ venue }: UnverifiedVenueCardProps) {
 
 export default function UnverifiedVenuesPage() {
   const { user } = useAuthContext()
-  const { data, isLoading, error } = useUnverifiedVenues({ enabled: !!user?.is_admin })
+  const { page, offset, pageHref } = useListPage('/admin/unverified-venues')
+  const list = useUnverifiedVenues({ offset, enabled: !!user?.is_admin })
+  const { data, isPlaceholderData, error } = list
+  const pastTheEnd = useLastPageRedirect(page, list, pageHref)
+  const isLoading = list.isLoading || pastTheEnd
   // `venues` is nullable on the wire (Go slice, no `omitempty`). The service
   // always builds a `make`d slice today, so null is not reachable — this is
   // the same defensive guard the contract now requires everywhere else.
   const venues = data?.venues ?? []
+  const total = data?.total ?? 0
 
   return (
     <div className="space-y-4">
@@ -242,14 +250,24 @@ export default function UnverifiedVenuesPage() {
       )}
 
       {!isLoading && !error && venues.length > 0 && (
-        <div className="space-y-4">
-          <p className="text-sm text-muted-foreground">
-            {data?.total} unverified{' '}
-            {data?.total === 1 ? 'venue' : 'venues'} awaiting review
-          </p>
-          {venues.map(venue => (
-            <UnverifiedVenueCard key={venue.id} venue={venue} />
-          ))}
+        <div className={isPlaceholderData ? 'opacity-60 transition-opacity duration-75' : 'transition-opacity duration-75'}>
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground tabular-nums">
+              {formatCount(total)} unverified{' '}
+              {total === 1 ? 'venue' : 'venues'} awaiting review
+            </p>
+            {venues.map(venue => (
+              <UnverifiedVenueCard key={venue.id} venue={venue} />
+            ))}
+          </div>
+          <ListPagination
+            page={page}
+            total={total}
+            pageHref={pageHref}
+            ariaLabel="Unverified venues pagination"
+            previousLabel="Previous"
+            nextLabel="Next"
+          />
         </div>
       )}
     </div>

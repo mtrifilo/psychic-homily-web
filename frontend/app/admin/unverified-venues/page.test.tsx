@@ -6,6 +6,11 @@ import UnverifiedVenuesPage from './page'
 // card/dialog subcomponents live in the same file, so we drive the empty and
 // populated branches via the hook mock rather than stubbing children.
 
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}))
+
 let mockVenues: {
   data: { venues: { id: number; name: string; city: string; state: string; show_count: number; created_at: string }[]; total: number } | undefined
   isLoading: boolean

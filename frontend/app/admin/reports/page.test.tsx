@@ -7,6 +7,11 @@ import AdminReportsPage from './page'
 // branches. PSY-1633 removed the artist half: artist reports are entity
 // reports now and are reviewed in /admin/moderation.
 
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}))
+
 let mockShowReports: {
   data: { reports: { id: number; created_at: string }[]; total: number } | undefined
   isLoading: boolean

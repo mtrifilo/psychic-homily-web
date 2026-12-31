@@ -24,6 +24,7 @@ export {
 export {
   adminQueryKeys,
   usePendingShows,
+  usePendingShowFilters,
   useRejectedShows,
   useApproveShow,
   useRejectShow,

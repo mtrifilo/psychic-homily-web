@@ -1,6 +1,6 @@
 'use client'
 
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiRequest, API_ENDPOINTS } from '../../api'
 import { queryKeys } from '../../queryClient'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
@@ -31,6 +31,7 @@ export function useUnverifiedVenues(options?: {
     },
     enabled,
     staleTime: 30 * 1000, // 30 seconds - shorter for admin data
+    placeholderData: keepPreviousData,
   })
 }
 

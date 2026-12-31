@@ -1,0 +1,120 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import AdminAuditLogPage from './audit-log/page'
+import AdminReportsPage from './reports/page'
+import UnverifiedVenuesPage from './unverified-venues/page'
+import AdminUsersPage from './users/page'
+
+const { replace, nav, useList } = vi.hoisted(() => ({
+  replace: vi.fn(),
+  nav: { params: new URLSearchParams() },
+  useList: vi.fn(),
+}))
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace }),
+  useSearchParams: () => nav.params,
+}))
+vi.mock('@/lib/context/AuthContext', () => ({
+  useAuthContext: () => ({ user: { is_admin: true } }),
+}))
+vi.mock('@/lib/hooks/admin/useAdminAuditLogs', () => ({ useAuditLogs: useList }))
+vi.mock('@/lib/hooks/admin/useAdminReports', () => ({ usePendingReports: useList }))
+vi.mock('@/lib/hooks/admin/useAdminUsers', () => ({ useAdminUsers: useList }))
+vi.mock('@/lib/hooks/admin/useAdminVenues', () => ({
+  useUnverifiedVenues: useList,
+  useVerifyVenue: () => ({ mutate: vi.fn(), isPending: false }),
+}))
+vi.mock('@/features/shows/admin', () => ({ ShowReportCard: (): null => null }))
+vi.mock('@/app/admin/audit-log/_components/AuditLogEntry', () => ({
+  AuditLogEntry: (): null => null,
+}))
+vi.mock('@/app/admin/users/_components/AdminUserCard', () => ({
+  AdminUserCard: (): null => null,
+}))
+
+/** One answer that fits every queue: each page reads its own row field. */
+const answer = (rowCount: number, total: number) => {
+  const rows = Array.from({ length: rowCount }, (_, id) => ({
+    id,
+    name: `Row ${id}`,
+    created_at: '2026-12-12T00:00:00Z',
+  }))
+  useList.mockReturnValue({
+    data: { logs: rows, reports: rows, users: rows, venues: rows, total },
+    isLoading: false,
+    isPlaceholderData: false,
+    error: null,
+  })
+}
+
+describe.each([
+  ['/admin/audit-log', AdminAuditLogPage, 'Audit log pagination', '1,124 audit log entries'],
+  ['/admin/reports', AdminReportsPage, 'Pending reports pagination', '1,124 pending reports requiring review'],
+  ['/admin/unverified-venues', UnverifiedVenuesPage, 'Unverified venues pagination', '1,124 unverified venues awaiting review'],
+  ['/admin/users', AdminUsersPage, 'Users pagination', '1,124 users'],
+])('%s', (path, Page, pagerName, countLine) => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    nav.params = new URLSearchParams('page=2')
+  })
+
+  it('shows the page in the address, the true total and the way to the rest', () => {
+    answer(2, 1124)
+    render(<Page />)
+
+    expect(useList).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 50 }))
+    expect(screen.getByText(countLine)).toBeInTheDocument()
+    const pager = screen.getByRole('navigation', { name: pagerName })
+    expect(within(pager).getAllByRole('link', { name: 'Next' })[0]).toHaveAttribute(
+      'href',
+      `${path}?page=3`
+    )
+    expect(within(pager).getAllByRole('link', { name: 'Previous' })[0]).toHaveAttribute(
+      'href',
+      path
+    )
+  })
+
+  it('lands on the new last page when its own page is gone', () => {
+    answer(0, 50)
+    render(<Page />)
+    expect(replace).toHaveBeenCalledExactlyOnceWith(path, { scroll: false })
+    expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument()
+  })
+
+  it('shows no control when everything fits on one page', () => {
+    nav.params = new URLSearchParams()
+    answer(2, 50)
+    render(<Page />)
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+  })
+})
+
+describe('users search', () => {
+  it('asks for page one of the new term before the address catches up', () => {
+    vi.useFakeTimers()
+    try {
+      vi.clearAllMocks()
+      nav.params = new URLSearchParams('page=3')
+      answer(2, 437)
+      const { rerender } = render(<AdminUsersPage />)
+      const box = screen.getByPlaceholderText('Search by email or username...')
+
+      fireEvent.change(box, { target: { value: 'marlow' } })
+      act(() => vi.advanceTimersByTime(300))
+
+      expect(useList).toHaveBeenLastCalledWith({ search: 'marlow', offset: 0 })
+      expect(useList).not.toHaveBeenCalledWith({ search: 'marlow', offset: 100 })
+      // The term is often an email address, so it never reaches the address.
+      expect(replace).toHaveBeenCalledExactlyOnceWith('/admin/users', { scroll: false })
+
+      nav.params = new URLSearchParams()
+      rerender(<AdminUsersPage />)
+      nav.params = new URLSearchParams('page=3')
+      rerender(<AdminUsersPage />)
+      expect(useList).toHaveBeenLastCalledWith({ search: 'marlow', offset: 100 })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
