@@ -515,13 +515,17 @@ func (s *ApplySuite) TestConfirmGivesUpWhileAnotherWriterIsOpen() {
 	opts := s.saveOptions()
 	_, digest := s.dryRun(opts)
 
-	for _, write := range []string{"UPDATE releases SET title = title WHERE id = ?", "DELETE FROM artist_releases WHERE release_id = ?", "UPDATE artists SET name = name WHERE id <> ?"} {
+	for write, locking := range map[string]string{
+		"UPDATE releases SET title = title WHERE id = ?":   "locking the albums and credits",
+		"DELETE FROM artist_releases WHERE release_id = ?": "locking the albums and credits",
+		"UPDATE artists SET name = name WHERE id <> ?":     "locking the artists",
+	} {
 		writer := s.db.Begin()
 		s.Require().NoError(writer.Error)
 		s.Require().NoError(writer.Exec(write, other).Error)
 		_, err := s.run(s.confirmed(opts, digest))
 		s.NoError(writer.Rollback().Error)
-		s.Require().ErrorContains(err, "not applied: locking the artists, albums and credits", write)
+		s.Require().ErrorContains(err, "not applied: "+locking+": ERROR: canceling statement due to lock timeout", write)
 		s.Len(s.creditsOf(album), 1)
 	}
 }

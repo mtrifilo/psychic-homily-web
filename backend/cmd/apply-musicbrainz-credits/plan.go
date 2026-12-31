@@ -309,14 +309,14 @@ func missing(rows []storedCredit, wanted []creditKey) (creditKey, bool) {
 	return creditKey{}, false
 }
 
-// lockCatalog closes the tables that a plan reads to other writers. A new album
-// with its place in a roundup needs the releases table, so that is closed too.
-// The order is the one in which the site writes an album and joins artists: the
-// artists last. Deleting or joining an artist at the same moment can still
+// lockCatalog closes the albums and their credits to other writers; mbtool closes
+// the artists after it. A new album with its place in a roundup needs the releases
+// table, so that is closed too. The order is the one in which the site writes an
+// album and joins artists: the artists last. Deleting or joining an artist at the same moment can still
 // deadlock; Postgres then ends one of the two, which may be the editor's request.
 func lockCatalog(tx *gorm.DB) error {
-	if err := tx.Exec(`LOCK TABLE releases, artist_releases, artists IN SHARE ROW EXCLUSIVE MODE`).Error; err != nil {
-		return fmt.Errorf("locking the artists, albums and credits: %w", err)
+	if err := tx.Exec(`LOCK TABLE releases, artist_releases IN SHARE ROW EXCLUSIVE MODE`).Error; err != nil {
+		return fmt.Errorf("locking the albums and credits: %w", err)
 	}
 	return nil
 }

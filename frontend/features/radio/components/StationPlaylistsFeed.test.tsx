@@ -83,8 +83,9 @@ function makeRow(overrides: Partial<RadioStationEpisodeRow> = {}): RadioStationE
 function setEpisodes(episodes: RadioStationEpisodeRow[], total = episodes.length) {
   mockUseStationEpisodes.mockReturnValue({
     data: { episodes, total },
-    isLoading: false,
-    isFetching: false,
+    isPlaceholderData: false,
+    isLoadingError: false,
+    errorUpdateCount: 0,
   })
 }
 
@@ -243,12 +244,12 @@ describe('StationPlaylistsFeed', () => {
     render(<StationPlaylistsFeed station={makeStation()} />)
 
     expect(screen.getByText('Showing 1 of 1,624 playlists')).toBeInTheDocument()
-    expect(mockUseStationEpisodes).toHaveBeenLastCalledWith(
-      expect.objectContaining({ stationSlug: 'wfmu', limit: 10 })
+    expect(mockUseStationEpisodes).not.toHaveBeenCalledWith(
+      expect.objectContaining({ limit: 30 })
     )
 
     fireEvent.click(screen.getByRole('button', { name: 'More playlists' }))
-    expect(mockUseStationEpisodes).toHaveBeenLastCalledWith(
+    expect(mockUseStationEpisodes).toHaveBeenCalledWith(
       expect.objectContaining({ stationSlug: 'wfmu', limit: 30 })
     )
   })

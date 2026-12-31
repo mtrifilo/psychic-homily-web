@@ -1,13 +1,13 @@
 'use client'
 
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { ChevronDown, Radio } from 'lucide-react'
-import { focusListRow } from '@/components/shared/focusListRow'
 import { SectionHeader } from '@/components/shared/SectionHeader'
 import { BRACKET_TAP_TARGET_CLASS } from '@/components/shared/showAllLink'
 import { ShowAllInPlace } from '@/components/shared/ShowAllInPlace'
 import { ShowNextPage } from '@/components/shared/ShowNextPage'
+import { useFocusNewRows } from '@/components/shared/useFocusNewRows'
 import { nextPageCount, pluralize, uniqueBy } from '@/lib/pagedList'
 import { cn } from '@/lib/utils'
 import { useAsHeardOnExpanded, useAsHeardOnSummary } from '../hooks/useAsHeardOn'
@@ -130,19 +130,7 @@ export function AsHeardOn({ entityType, entitySlug, enabled = true }: AsHeardOnP
   const showingOpened = expanded && openedRows !== null
   const rows = showingOpened ? openedRows : (summary.data?.stations ?? [])
 
-  const listRef = useRef<HTMLDivElement>(null)
-  const controlsRef = useRef<HTMLDivElement>(null)
-  // The row count when the visitor asked for more rows, until they arrive.
-  const rowsBeforeRequest = useRef<number | null>(null)
-  useLayoutEffect(() => {
-    const firstNew = rowsBeforeRequest.current
-    if (firstNew === null || rows.length <= firstNew) return
-    rowsBeforeRequest.current = null
-    // A visitor who moved on while the rows loaded keeps their place.
-    const active = document.activeElement
-    if (active && active !== document.body && !controlsRef.current?.contains(active)) return
-    focusListRow(listRef.current, firstNew)
-  }, [rows.length])
+  const { listRef, controlsRef, markRequest } = useFocusNewRows<HTMLDivElement>(rows.length)
 
   if (!summary.data || rows.length === 0) return null
 
@@ -153,12 +141,12 @@ export function AsHeardOn({ entityType, entitySlug, enabled = true }: AsHeardOnP
   const openFailed = expanded && opened.isLoadingError
 
   const open = () => {
-    rowsBeforeRequest.current = rows.length
+    markRequest()
     if (expanded) void opened.refetch()
     else setExpanded(true)
   }
   const showNext = () => {
-    rowsBeforeRequest.current = rows.length
+    markRequest()
     void opened.fetchNextPage()
   }
 
