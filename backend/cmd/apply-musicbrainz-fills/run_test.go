@@ -202,7 +202,7 @@ func (s *ApplySuite) TestSavesOnlyWhatIsReviewedAndStillTrue() {
 	s.propose(entryOf(abroad, "Abroad", mbid(11), chicago, insta("abroad")))
 	// The report found our Bandcamp link at MusicBrainz too. Since then it was
 	// corrected, in another column at that.
-	correctedEntry := entryOf(corrected, "Corrected", mbid(19), fills.Place{}, insta("corrected"))
+	correctedEntry := entryOf(corrected, "Corrected", mbid(19), fills.Place{}, insta("corrected"), link("website", "https://corrected.example"))
 	correctedEntry.Agrees = []string{"bandcamp"}
 	s.propose(correctedEntry)
 	s.propose(entryOf(removed, "Removed", mbid(20), chicago, link("website", "https://removed.example"), link("twitter", "https://twitter.com/removed")))
@@ -222,7 +222,10 @@ func (s *ApplySuite) TestSavesOnlyWhatIsReviewedAndStillTrue() {
 	s.propose(entryOf(999999, "Gone", mbid(18), fills.Place{}, insta("gone")))
 	s.exclusions = []exclusion{{ArtistID: excludedLink, Name: "Excluded Link", Field: "instagram", Reason: "dead"},
 		{ArtistID: excludedAll, Name: "Excluded All", Field: "*", Reason: "two bands"},
-		{ArtistID: reportContradicted, Name: "Report Contradicted", Field: "*", Reason: "another act"}}
+		{ArtistID: reportContradicted, Name: "Report Contradicted", Field: "*", Reason: "another act"},
+		// A homepage judged dead says nothing about an account stored as the website.
+		{ArtistID: corrected, Name: "Corrected", Field: "website", Reason: "dead"},
+		{ArtistID: born, Name: "Born", Field: "place", Reason: "wrong"}}
 
 	before := s.all()
 	opts := s.saveOptions()
@@ -230,8 +233,9 @@ func (s *ApplySuite) TestSavesOnlyWhatIsReviewedAndStillTrue() {
 	s.True(strings.HasPrefix(digest, "save10-skip15-"), digest)
 	for _, want := range []string{
 		"To save from it: 20 links and 5 places, of 15 artists\n",
-		"Left out by --exclude (3 entries, digest ", "): 4 values of 2 artists\n       3  \"two bands\"\n       1  \"dead\"\n",
-		"nothing to save for the artist: 1\n  artist " + fmt.Sprint(reportContradicted),
+		"Left out by --exclude (5 entries, digest ", "): 5 values of 3 artists\n       3  \"two bands\"\n       2  \"dead\"\n",
+		"or an artist without a proposal: 2\n  artist " + fmt.Sprint(reportContradicted), fmt.Sprintf(`  artist %d "Born", place`, born),
+		"cleared with its button comes back unless --exclude names it",
 		"Places left out by rule: 3 (birthplace only: 2, began elsewhere: 2, of these both: 1)\n",
 		"To save: 10 values of 7 artists\n", "Skipped now: 15 values\n",
 		skipGone + ": 1\n", skipRenamed + ": 1\n", `"Old Name", instagram ("New Name")`,

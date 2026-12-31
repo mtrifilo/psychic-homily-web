@@ -27,7 +27,9 @@
 // artists gets nothing, and so does one whose links or country, as they are now,
 // contradict MusicBrainz by the rules of the report. A link that another of our
 // artists has by now is skipped, and so is a field that an edit once emptied:
-// MusicBrainz may still have what an editor of ours took away. --dump is the
+// MusicBrainz may still have what an editor of ours took away. The buttons that
+// clear a Spotify or Bandcamp link write no history, so a link removed with one
+// comes back unless --exclude names it. --dump is the
 // download the report was made from. The report must be as it was written: one with a
 // verdict in its sample is refused.
 //
@@ -243,12 +245,12 @@ func (c chosen) describe(exclusions exclusionList, list bool) string {
 	}
 	var without []string
 	for _, x := range exclusions.entries {
-		if !artists[x.ArtistID] {
+		if !slices.ContainsFunc(c.excluded, func(v excludedValue) bool { return v.artistID == x.ArtistID && x.matches(v.field) }) {
 			without = append(without, fmt.Sprintf("  artist %d %q, %s\n", x.ArtistID, x.Name, x.Field))
 		}
 	}
 	if len(without) > 0 {
-		fmt.Fprintf(&b, "Entries of it that leave out nothing, since the report has nothing to save for the artist: %d\n%s", len(without), strings.Join(without, ""))
+		fmt.Fprintf(&b, "Entries of it that change nothing, for a place left out by rule or an artist without a proposal: %d\n%s", len(without), strings.Join(without, ""))
 	}
 	return b.String()
 }
@@ -380,6 +382,8 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 	pages := artistsOf(p.Changes, func(change) bool { return true })
 	fmt.Fprintf(out, `What follows on the server:
   artist pages with a new date in the sitemap, sent to IndexNow where INDEXNOW_KEY is set: %d
+  A Spotify or Bandcamp link that an admin cleared with its button comes back unless --exclude names it,
+    since that leaves no history.
   No page is refreshed at once: each shows the change when its cached copy has expired, an hour at most.
 `, len(pages))
 	if p.Kind == mbtool.KindUndo {

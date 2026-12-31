@@ -99,6 +99,8 @@ type fillsOf struct {
 	fills      []fill
 	// judgedWrong are the fields that a person excluded. There MusicBrainz is
 	// wrong, so a value of ours that differs from it says nothing against the id.
+	// The website is never one: only an account that we have there can contradict
+	// MusicBrainz, and that is not the homepage that was judged.
 	judgedWrong []string
 	// their is the MusicBrainz artist, as the download has it.
 	their *mbdump.Artist
@@ -138,7 +140,9 @@ func choose(r *fills.Report, exclusions []exclusion) chosen {
 			for _, field := range allFields {
 				if x.matches(field) {
 					reasons[field] = x.Reason
-					a.judgedWrong = append(a.judgedWrong, field)
+					if field != fills.Website {
+						a.judgedWrong = append(a.judgedWrong, field)
+					}
 				}
 			}
 		}
