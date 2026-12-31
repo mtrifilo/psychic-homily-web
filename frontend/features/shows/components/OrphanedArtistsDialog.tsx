@@ -1,8 +1,10 @@
 'use client'
 
 import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Loader2, Trash2, UserX } from 'lucide-react'
 import { apiRequest, API_ENDPOINTS } from '@/lib/api'
+import { createInvalidateQueries } from '@/lib/queryClient'
 import type { OrphanedArtist } from '../types'
 import {
   Dialog,
@@ -47,6 +49,7 @@ export function OrphanedArtistsDialog({
   artists,
   onClose,
 }: OrphanedArtistsDialogProps) {
+  const queryClient = useQueryClient()
   const [isDeleting, setIsDeleting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Which of these artists this dialog has already deleted. Needed because a
@@ -98,6 +101,8 @@ export function OrphanedArtistsDialog({
           for (const artist of deleted) next.add(artist.id)
           return next
         })
+        // A cached artist search would still offer the deleted id.
+        void createInvalidateQueries(queryClient).artists()
       }
 
       if (!firstFailure) {

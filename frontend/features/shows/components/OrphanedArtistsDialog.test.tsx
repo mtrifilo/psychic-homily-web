@@ -3,6 +3,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { deferred } from '@/test/inflightOrdering'
 import { renderWithProviders } from '@/test/utils'
+import { queryKeys } from '@/lib/queryClient'
 import { OrphanedArtistsDialog } from './OrphanedArtistsDialog'
 import type { OrphanedArtist } from '../types'
 
@@ -118,13 +119,14 @@ describe('OrphanedArtistsDialog', () => {
         makeArtist({ id: 1, name: 'Orphan A' }),
         makeArtist({ id: 2, name: 'Orphan B' }),
       ]
-      renderWithProviders(
+      const { queryClient } = renderWithProviders(
         <OrphanedArtistsDialog
           open
           onClose={onClose}
           artists={artists}
         />
       )
+      const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
 
       await user.click(screen.getByRole('button', { name: /Delete Artists/i }))
 
@@ -138,6 +140,11 @@ describe('OrphanedArtistsDialog', () => {
       expect(mockApiRequest).toHaveBeenCalledWith('/artists/2', {
         method: 'DELETE',
       })
+      await waitFor(() =>
+        expect(invalidate).toHaveBeenCalledWith({
+          queryKey: queryKeys.artists.all,
+        })
+      )
     })
 
     it('shows an error and stays open when a delete fails', async () => {
