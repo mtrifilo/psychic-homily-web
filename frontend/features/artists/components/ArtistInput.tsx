@@ -96,7 +96,9 @@ export function ArtistInput({
 
   // Delay closing so a click on a dropdown item registers first.
   // Timer must not outlive unmount, see useDismissTimer (PSY-1664).
-  const { schedule: handleBlur } = useDismissTimer(() => {
+  // `cancelBlur` runs on focus: a timer from the last visit would otherwise
+  // close the suggestions on somebody who came back and is typing.
+  const { schedule: handleBlur, cancel: cancelBlur } = useDismissTimer(() => {
     if (field.state.value?.trim()) {
       handleConfirm()
     } else {
@@ -135,6 +137,7 @@ export function ArtistInput({
             id={field.name}
             name={field.name}
             value={field.state.value}
+            onFocus={cancelBlur}
             onBlur={handleBlur}
             onChange={handleInputChange}
             onKeyDown={handleKeyDown}

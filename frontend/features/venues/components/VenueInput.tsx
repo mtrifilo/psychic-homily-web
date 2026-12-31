@@ -94,6 +94,8 @@ export function VenueInput({
     field.handleChange(value)
     setSearchValue(value)
     setIsOpen(value.length > 0)
+    // Typing after a pick is a new name, which leaving the box must settle.
+    justSelectedRef.current = false
     // Clear venue selection when typing
     onVenueSelect?.(null)
     // Notify parent of venue name change
@@ -102,7 +104,9 @@ export function VenueInput({
 
   // Delay closing so a click on a dropdown item registers first.
   // Timer must not outlive unmount, see useDismissTimer (PSY-1664).
-  const { schedule: handleBlur } = useDismissTimer(() => {
+  // `cancelBlur` runs on focus: a timer from the last visit would otherwise
+  // close the suggestions on somebody who came back and is typing.
+  const { schedule: handleBlur, cancel: cancelBlur } = useDismissTimer(() => {
     // Skip handleConfirm if a venue was just selected from dropdown —
     // otherwise handleConfirm may call onVenueSelect(null) and wipe city/state
     if (justSelectedRef.current) {
@@ -146,6 +150,7 @@ export function VenueInput({
           id={field.name}
           name={field.name}
           value={field.state.value}
+          onFocus={cancelBlur}
           onBlur={handleBlur}
           onChange={handleInputChange}
           onKeyDown={handleKeyDown}

@@ -125,6 +125,31 @@ describe('VenueInput ARIA combobox attributes', () => {
     expect(input).toHaveAttribute('aria-expanded', 'true')
   })
 
+  it('keeps its suggestions open when the box is left and entered again', () => {
+    mockSearchData = { venues: [{ id: 1, name: 'The Rebel Lounge', slug: 'the-rebel-lounge' }] }
+    vi.useFakeTimers()
+    try {
+      renderWithProviders(<TestVenueInput />)
+      const input = screen.getByPlaceholderText('Enter venue name')
+      fireEvent.change(input, { target: { value: 'The' } })
+      fireEvent.blur(input)
+      fireEvent.focus(input)
+      fireEvent.change(input, { target: { value: 'The R' } })
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(screen.getByRole('option', { name: /The Rebel/ })).toBeInTheDocument()
+
+      fireEvent.blur(input)
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(screen.queryByRole('option')).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   // The blur confirm delay used to be an untracked `setTimeout`, so it still
   // fired ~150ms after unmount and called `setState` into a torn-down React
   // DOM. Under vitest that lands after jsdom teardown and throws
@@ -198,6 +223,30 @@ describe('VenueInput blur confirm', () => {
     })
 
     expect(onVenueSelect).toHaveBeenCalledWith(null)
+  })
+
+  it('settles a name typed over a picked venue', async () => {
+    mockSearchData = {
+      venues: [
+        { id: 42, name: 'Hall Ohne Zone', slug: 'hall-ohne-zone' },
+        { id: 43, name: 'Hall Two', slug: 'hall-two' },
+      ],
+    }
+    const onVenueSelect = vi.fn()
+    const user = userEvent.setup()
+    renderWithProviders(<SeededVenueInput onVenueSelect={onVenueSelect} />)
+
+    const input = screen.getByPlaceholderText('Enter venue name')
+    await user.type(input, ' ')
+    fireEvent.mouseDown(screen.getByRole('option', { name: /Hall Ohne Zone/ }))
+    await user.clear(input)
+    await user.type(input, 'hall two')
+    await user.tab()
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 300))
+    })
+
+    expect(onVenueSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 43 }))
   })
 
   // The branch the early return sits directly on top of, and the only way a
