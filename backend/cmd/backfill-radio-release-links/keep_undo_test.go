@@ -95,6 +95,29 @@ func TestParseAppliedChanges(t *testing.T) {
 	}
 }
 
+// The file below is what a live run wrote; a change that breaks this test makes
+// the runs already made impossible to undo.
+func TestParseAppliedChanges_ReadsAStoredFile(t *testing.T) {
+	rows, err := readChangeList(writeTestFile(t, `play_id,outcome,artist_id,from_release_id,to_release_id,admin_set,from_source,episode_id
+1,removed_not_credited,7,10,,false,matcher,3
+2,removed_several_credited,7,10,,false,matcher,3
+3,removed_unlinked_artist,,10,,false,,3
+4,relinked_credited,7,10,11,true,backfill,3
+5,relinked_unique_title,,10,11,false,matcher,3
+`))
+	require.NoError(t, err)
+	changes, err := parseAppliedChanges(rows)
+	require.NoError(t, err)
+	to, artistID := uint(11), uint(7)
+	assert.Equal(t, []catalog.RadioReleaseLinkApplied{
+		{PlayID: 1, EpisodeID: 3, ArtistID: &artistID, FromReleaseID: 10, FromSource: "matcher"},
+		{PlayID: 2, EpisodeID: 3, ArtistID: &artistID, FromReleaseID: 10, FromSource: "matcher"},
+		{PlayID: 3, EpisodeID: 3, FromReleaseID: 10},
+		{PlayID: 4, EpisodeID: 3, ArtistID: &artistID, FromReleaseID: 10, FromSource: "backfill", ToReleaseID: &to},
+		{PlayID: 5, EpisodeID: 3, FromReleaseID: 10, FromSource: "matcher", ToReleaseID: &to},
+	}, changes)
+}
+
 func TestRunUndoRefusesARolledBackChangeList(t *testing.T) {
 	err := runUndo(nil, runOptions{undoPath: "changes.csv" + notAppliedSuffix}, nil)
 	require.ErrorContains(t, err, "rolled back")
@@ -186,6 +209,12 @@ func TestRun_KeepListThenUndo(t *testing.T) {
 		assert.True(t, strings.HasPrefix(strings.ToUpper(stmt), "SELECT"), "dry run issued a non-SELECT statement: %s", stmt)
 	}
 
+	require.NoError(t, runUndo(db, runOptions{undoPath: changesPath, confirm: true}, &out))
+	assert.Equal(t, before, linkState(t, db), "the file of a live run gives every link back")
+	changesPath = path("changes-again.csv")
+	require.NoError(t, run(db, runOptions{confirm: true, outPath: changesPath, planPath: path("plan.csv"), keepPath: keepPath}, &out))
+	require.Equal(t, after, linkState(t, db))
+
 	// An admin decides one link after the run; the undo leaves that one alone.
 	require.NoError(t, db.Exec("UPDATE radio_plays SET release_id = ?, release_link_source = ? WHERE id = ?",
 		tmbgFlood, catalogm.RadioPlayReleaseLinkSourceAdmin, relinked).Error)
@@ -208,4 +237,42 @@ func TestRun_KeepListThenUndo(t *testing.T) {
 	assert.Contains(t, out.String(), "LIVE: 0 release links restored.")
 	assert.Regexp(t, `(?m)^  Skipped: the play already has its earlier link: +1$`, out.String())
 	assert.Equal(t, want, linkState(t, db), "a repeated undo changes nothing")
+}
+
+// When COMMIT fails the server may have applied the run, so its change list
+// must stay usable for an undo.
+func TestRun_UnknownCommitKeepsTheChangeList(t *testing.T) {
+	testDB := testutil.SetupTestPostgres(t)
+	defer testDB.Cleanup()
+	db := testDB.DB
+	seed := newLinkSeeder(t, db)
+	tySegall := seed.artist("Ty Segall")
+	chrome := seed.release("Chrome", seed.artist("Nice Nice"))
+	seed.play(tySegall, "Chrome", chrome)
+	before := linkState(t, db)
+
+	dir := t.TempDir()
+	planPath, changesPath := filepath.Join(dir, "plan.csv"), filepath.Join(dir, "changes.csv")
+	var out bytes.Buffer
+	require.NoError(t, run(db, runOptions{outPath: planPath}, &out))
+	require.NoError(t, db.Exec(`
+		CREATE FUNCTION test_refuse_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused at commit'; END $$;
+		CREATE CONSTRAINT TRIGGER test_refuse_commit AFTER UPDATE ON radio_plays
+			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_refuse_commit()`).Error)
+
+	live := runOptions{confirm: true, planPath: planPath, outPath: changesPath}
+	err := run(db, live, &out)
+	require.ErrorIs(t, err, catalog.ErrRadioReleaseLinkCommitUnknown)
+	assert.ErrorContains(t, err, "--undo "+changesPath+" without --confirm")
+	assert.FileExists(t, changesPath)
+	assert.NoFileExists(t, changesPath+notAppliedSuffix)
+	assert.Equal(t, before, linkState(t, db))
+
+	require.NoError(t, db.Exec("ALTER TABLE radio_plays DISABLE TRIGGER test_refuse_commit").Error)
+	live.outPath = filepath.Join(dir, "changes-applied.csv")
+	require.NoError(t, run(db, live, &out))
+	require.NoError(t, db.Exec("ALTER TABLE radio_plays ENABLE TRIGGER test_refuse_commit").Error)
+	err = runUndo(db, runOptions{undoPath: live.outPath, confirm: true}, &out)
+	require.ErrorIs(t, err, catalog.ErrRadioReleaseLinkCommitUnknown)
+	assert.NotContains(t, err.Error(), "nothing was restored")
 }

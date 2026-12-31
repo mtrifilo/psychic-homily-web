@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"flag"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -189,7 +190,7 @@ func TestRun_DryRunThenConfirm(t *testing.T) {
 	})
 
 	out.Reset()
-	err := run(db, runOptions{confirm: true, outPath: planPath}, &out)
+	err := run(db, runOptions{confirm: true, outPath: planPath, planPath: planPath}, &out)
 	require.Error(t, err, "a live run never overwrites an existing change list")
 	assert.Equal(t, &chrome, releaseOf(removed), "a refused change list leaves every play unchanged")
 	assert.Equal(t, &borisFlood, releaseOf(relinked))
@@ -292,13 +293,13 @@ func TestValidateOptions(t *testing.T) {
 	}{
 		{"dry run", runOptions{}, ""},
 		{"dry run with --out", runOptions{outPath: "plan.csv"}, ""},
-		{"live run with --out", runOptions{confirm: true, outPath: "changes.csv"}, ""},
+		{"live run without --plan", runOptions{confirm: true, outPath: "changes.csv"}, "--confirm requires --plan"},
 		{"live run with --out and --plan", runOptions{confirm: true, outPath: "changes.csv", planPath: "plan.csv"}, ""},
 		{"live run without --out", runOptions{confirm: true}, "--confirm requires --out"},
 		{"--plan on a dry run", runOptions{planPath: "plan.csv"}, "--plan applies only with --confirm"},
 		{"dry run with --keep", runOptions{keepPath: "keep.csv"}, ""},
 		{"live run with --keep and --plan", runOptions{confirm: true, outPath: "changes.csv", planPath: "plan.csv", keepPath: "keep.csv"}, ""},
-		{"live run with --keep without --plan", runOptions{confirm: true, outPath: "changes.csv", keepPath: "keep.csv"}, "--keep with --confirm requires --plan"},
+		{"live run with --keep without --plan", runOptions{confirm: true, outPath: "changes.csv", keepPath: "keep.csv"}, "--confirm requires --plan"},
 		{"undo dry run", runOptions{undoPath: "changes.csv", verbose: true}, ""},
 		{"live undo needs no --out", runOptions{undoPath: "changes.csv", confirm: true}, ""},
 		{"undo with --out", runOptions{undoPath: "changes.csv", outPath: "x.csv"}, "--undo takes the whole change list"},
@@ -318,6 +319,48 @@ func TestValidateOptions(t *testing.T) {
 			assert.Contains(t, err.Error(), tt.wantErr)
 		})
 	}
+}
+
+func TestValidateArguments(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{"options", []string{"--confirm", "--keep", "keep.csv", "--limit", "0"}, ""},
+		{"none", nil, ""},
+		{"empty value", []string{"--keep", "", "--confirm"}, "--keep has an empty value"},
+		{"stray argument", []string{"--confirm", "links/changes.csv", "--keep", "keep.csv"}, `unexpected argument "links/changes.csv"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			flags := flag.NewFlagSet("test", flag.ContinueOnError)
+			flags.Bool("confirm", false, "")
+			flags.Int("limit", 0, "")
+			flags.String("keep", "", "")
+			require.NoError(t, flags.Parse(tt.args))
+			err := validateArguments(flags)
+			if tt.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestFormatReport_DryRunNamesTheLiveRunsFlags(t *testing.T) {
+	report := &catalog.RadioReleaseLinkReport{
+		Counts:       map[catalog.RadioReleaseLinkOutcome]int{catalog.RadioReleaseLinkKeptReviewed: 1},
+		StaleReviews: []catalog.RadioReleaseLinkStaleReview{{PlayID: 5, ReviewedReleaseID: 6}},
+	}
+	out := formatReport(report, 3, runOptions{outPath: "plan.csv", keepPath: "keep.csv", limit: 9})
+	assert.Contains(t, out, "run with --confirm --plan plan.csv --keep keep.csv --limit 9 --out <new file>.")
+	assert.Contains(t, out, "3 entries, 1 kept, 1 not applied")
+	assert.Contains(t, out, "1 entries still match but lie beyond --limit")
+	assert.Contains(t, out, "play 5 (reviewed with release 6) has no release now")
+
+	out = formatReport(report, 0, runOptions{})
+	assert.Contains(t, out, "first repeat this run with --out <new file>")
 }
 
 func TestReadChangeListRejects(t *testing.T) {

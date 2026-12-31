@@ -1,10 +1,13 @@
 package catalog
 
 import (
+	"strings"
+
 	"gorm.io/gorm"
 
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/shared"
+	"psychic-homily-backend/internal/testutil"
 )
 
 // applied turns a live run's report into the changes its undo takes.
@@ -84,9 +87,17 @@ func (suite *RadioMatchingIntegrationTestSuite) TestUndoReleaseLinks_GivesBackEv
 	suite.Empty(dry.ArtistChanged)
 	suite.Equal(afterRun, suite.releaseLinkState(), "a dry run changes no play")
 
-	undo, err := UndoRadioReleaseLinks(suite.db, applied(run), false)
+	recorder := testutil.NewSQLRecorder()
+	undo, err := UndoRadioReleaseLinks(suite.db.Session(&gorm.Session{Logger: recorder}), applied(run), false)
 	suite.Require().NoError(err)
 	suite.Len(undo.Restorable, 7)
+	updates := 0
+	for _, stmt := range recorder.Statements() {
+		if strings.HasPrefix(stmt, "UPDATE radio_plays") {
+			updates++
+		}
+	}
+	suite.Equal(1, updates, "one statement restores every play, so the row locks are short")
 	suite.Equal(before, suite.releaseLinkState(), "every column of every play is as before the run")
 }
 

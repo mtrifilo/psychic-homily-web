@@ -35,6 +35,9 @@ func runUndo(database *gorm.DB, opts runOptions, out io.Writer) error {
 		if errors.Is(err, catalog.ErrRadioReleaseLinkCommitUnknown) {
 			return fmt.Errorf("%w; repeat the undo as a dry run: links it already restored are listed as such", err)
 		}
+		if opts.confirm {
+			return fmt.Errorf("%w; nothing was restored", err)
+		}
 		return err
 	}
 	if _, err := io.WriteString(out, formatUndoReport(report, opts)); err != nil {
