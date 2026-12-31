@@ -28,6 +28,7 @@ func TestShowAlertEntityTypesExcludeReleaseDigests(t *testing.T) {
 	assert.NotContains(t, showAlertEntityTypes, notificationm.NotificationEntityArtistReleaseDigest,
 		"artist_release_digest's entity_id is a USER id, not a show id")
 	assert.NotContains(t, notifiedAboutShow("nl"), notificationm.NotificationEntityArtistReleaseDigest)
+	assert.NotContains(t, notifiedAboutShow("nl"), notificationm.NotificationEntityLabelDigest)
 }
 
 // An email-lane row of a two-lane type must never appear as a bell entry.

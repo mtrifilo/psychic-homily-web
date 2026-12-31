@@ -838,6 +838,7 @@ no nondeterministic DB state changes from ambient background jobs. A new
 | `DISABLE_SHOW_NOTIFY_OUTBOX`      | Follower notifications for ingest-created shows (PSY-1894). **The kill switch for outbound show email** |
 | `DISABLE_VENUE_SHOW_ALERTS`       | Coalesced venue new-show alerts (PSY-1895), BOTH accrual and the flush poller |
 | `DISABLE_ARTIST_RELEASE_ALERTS`   | Weekly new-release roundups for followed artists, BOTH accrual in the release create funnel and the flush poller |
+| `DISABLE_LABEL_RELEASE_ALERTS`    | Weekly roundups for followed labels, BOTH accrual where a label is put on a release and the flush poller |
 | `DISABLE_INDEXNOW_PINGS`          | IndexNow change pings. The loop is also off whenever `INDEXNOW_KEY` is unset or malformed. Watched by the sweep health check, so turning it off after it has run needs the retirement step under Overdue-sweep alerting |
 | `DISABLE_PAGE_REFRESH`            | The `page_refresh` loop entirely: no sends, no expiry, no pruning of `page_refresh_queue`. The triggers keep recording facts while it is set, so the table grows until it is cleared. Watched by the sweep health check, so turning it off after it has run needs the retirement step under Overdue-sweep alerting |
 
@@ -935,6 +936,23 @@ Tuning knobs: `RELEASE_DIGEST_FLUSH_INTERVAL_SECONDS` (default 15 minutes),
 it is held before delivery), `RELEASE_DIGEST_FLUSH_BATCH` (default `2` weeks per
 tick), `RELEASE_DIGEST_MAX_AGE_HOURS` (default `12`, how long a week may fail
 continuously before it is abandoned).
+
+#### Label roundups
+
+The same for followed labels, for the readers who turned it on: one in-app row
+per user per UTC week across every label they follow. One account setting
+(`alert_defaults.label_roundup.in_app`, off by default) covers all of them.
+
+What accrues is a label being put on an announceable release, once per (label,
+release): through `POST /admin/labels/{label_id}/releases`, which the `ph` CLI
+uses, or with a new album from `apply-musicbrainz-albums`.
+`apply-musicbrainz-labels` never accrues. Accrual does not look at who follows
+the label, so a reader who follows it or turns the roundup on in the middle of a
+week gets that whole week.
+
+`DISABLE_LABEL_RELEASE_ALERTS` gates both halves, like the flag above, and dispatched
+rows of `label_release_alert_batch` must stay for the same reason. The tuning
+knobs are those above with the prefix `LABEL_DIGEST_`.
 
 ### Background Service Scheduling (`background_service_runs`)
 

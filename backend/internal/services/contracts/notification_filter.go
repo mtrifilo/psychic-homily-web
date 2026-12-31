@@ -176,7 +176,7 @@ type NotificationLogEntry struct {
 	// preferences narrow it.
 	//
 	// AlertReleaseCount is the number of distinct releases in the roundup for
-	// this reader.
+	// this reader. A label_digest row carries it too.
 	AlertReleaseCount int `json:"alert_release_count,omitempty"`
 	// AlertReleaseArtistCount is the number of distinct followed artists those
 	// releases are credited to. A full count, unlike AlertReleaseArtists.
@@ -186,9 +186,46 @@ type NotificationLogEntry struct {
 	// ending in "and N more" when it names fewer than AlertReleaseArtistCount.
 	AlertReleaseArtists string `json:"alert_release_artists,omitempty"`
 	// AlertReleaseURL is where the row links, set ONLY when the roundup covers
-	// exactly one record. A multi-record roundup has no single page, so it is left empty and
+	// exactly one record; a label_digest row carries it too. A multi-record roundup has no single page, so it is left empty and
 	// the frontend uses its own fallback.
 	AlertReleaseURL string `json:"alert_release_url,omitempty" doc:"Root-relative path of the release, set only when the roundup covers one"`
+
+	// Label-digest enrichment fields, populated only for label_digest rows
+	// (entity_id holds the USER id). AlertBucket is the Monday of the week the row
+	// covers, which ends on the Sunday six days later, both in UTC.
+	//
+	// Resolved from label_release_alert_batch at read time: a release that was
+	// deleted or taken off the label, and a label the reader has unfollowed, drop
+	// out. A row that is left with nothing keeps its place without counts.
+	//
+	// AlertLabelCount is the number of followed labels with something new, in
+	// full, unlike AlertLabels.
+	AlertLabelCount int `json:"alert_label_count,omitempty"`
+	// AlertLabels lists those labels by name, each with its releases, newest
+	// first. A release on two followed labels is listed under both and counted
+	// once in AlertReleaseCount. The list ends after a fixed number of releases.
+	AlertLabels []AlertLabelItem `json:"alert_labels,omitempty"`
+}
+
+// AlertLabelItem is one label in a label digest.
+type AlertLabelItem struct {
+	ID       uint               `json:"id"`
+	Name     string             `json:"name"`
+	URL      string             `json:"url" doc:"Root-relative path of the label"`
+	Releases []AlertReleaseItem `json:"releases"`
+}
+
+// AlertReleaseItem is one release in a label digest.
+type AlertReleaseItem struct {
+	ID    uint   `json:"id"`
+	Title string `json:"title"`
+	// Artists are who the release is by, in credit order. Empty for a release
+	// without credits.
+	Artists []string `json:"artists"`
+	// ReleaseDate may lie ahead: an announced record is news before it is out.
+	ReleaseDate *string `json:"release_date,omitempty" doc:"YYYY-MM-DD, absent when only the year is known"`
+	ReleaseYear *int    `json:"release_year,omitempty"`
+	URL         string  `json:"url" doc:"Root-relative path of the release"`
 }
 
 // AlertShowItem is one show in a coalesced alert's list.

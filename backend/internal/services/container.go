@@ -143,6 +143,9 @@ type ServiceContainer struct {
 	// has closed. Accrual happens inside the release create funnel in
 	// services/catalog; this is the half that resolves followers and delivers.
 	ReleaseDigestFlush *notification.WeeklyDigestFlushPoller
+	// The same for the labels a user follows, for those who turned it on.
+	// Accrual happens where a label is put on a release.
+	LabelDigestFlush *notification.WeeklyDigestFlushPoller
 	AutoPromotion      *adminsvc.AutoPromotionService
 	// PSY-350: weekly collection-subscription digest emails (opt-IN).
 	CollectionDigest *engagement.CollectionDigestService
@@ -253,6 +256,7 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 	// The release-digest flush reads what the release create funnel accrues, and
 	// delivers through the same notificationFilter instance the inbox reads.
 	releaseDigestFlush := notification.NewReleaseDigestFlushPoller(notificationFilter)
+	labelDigestFlush := notification.NewLabelDigestFlushPoller(notificationFilter)
 
 	// PSY-1250: artist-location sweep (Phase A). Uses its own retrying view, so its MusicBrainz
 	// traffic stays under the one ~1 req/s throttle; a fresh Bandcamp resolver
@@ -463,6 +467,7 @@ func NewServiceContainer(database *gorm.DB, cfg *config.Config) *ServiceContaine
 		ShowNotifyOutbox:       showNotifyOutbox,
 		VenueAlertFlush:        venueAlertFlush,
 		ReleaseDigestFlush:     releaseDigestFlush,
+		LabelDigestFlush:       labelDigestFlush,
 		ArtistLocationSweep:    artistLocationSweep,
 		ArtistDiscographySweep: artistDiscographySweep,
 		ArtistLinksSweep:       artistLinksSweep,

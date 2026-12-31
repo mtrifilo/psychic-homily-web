@@ -7841,6 +7841,7 @@ export interface components {
             scope: string;
         };
         AccountAlertDefaults: {
+            label_roundup: components["schemas"]["InAppAlertDefault"];
             releases: components["schemas"]["AlertChannelDefaults"];
             shows: components["schemas"]["AlertChannelDefaults"];
         };
@@ -8600,12 +8601,32 @@ export interface components {
             /** @description Deliver this alert type in-app by default */
             in_app?: boolean;
         };
+        AlertLabelItem: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            releases: components["schemas"]["AlertReleaseItem"][] | null;
+            /** @description Root-relative path of the label */
+            url: string;
+        };
         AlertPreferencesResponseBody: {
             /** @description Resolved account-level alert defaults, per alert type and channel */
             alert_defaults: components["schemas"]["AccountAlertDefaults"];
             /** @description Home metro CBSA code, or null when no home area is set */
             home_metro: string | null;
             success: boolean;
+        };
+        AlertReleaseItem: {
+            artists: string[] | null;
+            /** Format: int64 */
+            id: number;
+            /** @description YYYY-MM-DD, absent when only the year is known */
+            release_date?: string;
+            /** Format: int64 */
+            release_year?: number;
+            title: string;
+            /** @description Root-relative path of the release */
+            url: string;
         };
         AlertShowItem: {
             /** Format: date-time */
@@ -12681,6 +12702,13 @@ export interface components {
             /** @description Base64-encoded markdown file content */
             content: string;
         };
+        InAppAlertDefault: {
+            in_app: boolean;
+        };
+        InAppAlertDefaultInput: {
+            /** @description Deliver this alert type in-app */
+            in_app?: boolean;
+        };
         LabelArtistNextShow: {
             event_date: string;
             /** Format: int64 */
@@ -13599,6 +13627,9 @@ export interface components {
         NotificationLogEntry: {
             alert_artist_name?: string;
             alert_bucket?: string;
+            /** Format: int64 */
+            alert_label_count?: number;
+            alert_labels?: components["schemas"]["AlertLabelItem"][] | null;
             /** Format: int64 */
             alert_release_artist_count?: number;
             alert_release_artists?: string;
@@ -16092,6 +16123,8 @@ export interface components {
             };
         };
         SetAlertDefaultsRequestBody: {
+            /** @description The weekly roundup across every label the user follows, off until turned on */
+            label_roundup?: components["schemas"]["InAppAlertDefaultInput"];
             /** @description Default channels for new-release alerts */
             releases?: components["schemas"]["AlertChannelDefaultsInput"];
             /** @description Default channels for new-show alerts */

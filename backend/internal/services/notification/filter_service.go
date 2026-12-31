@@ -1100,6 +1100,7 @@ func (s *NotificationFilterService) GetUserNotifications(viewer contracts.ShowVi
 	s.enrichArtistShowAlertNotifications(entries, viewer)
 	s.enrichVenueShowAlertNotifications(userID, entries)
 	s.enrichArtistReleaseDigestNotifications(userID, entries)
+	s.enrichLabelDigestNotifications(userID, entries)
 	return entries, nil
 }
 
@@ -1158,9 +1159,10 @@ var emailLaneAlertTypes = []string{
 // every user who follows that venue. TestShowAlertEntityTypesExcludeVenueAlerts
 // is what stops the well-meaning edit.
 //
-// NotificationEntityArtistReleaseDigest must never be added either: its
-// entity_id is a USER id, so user 42 would read as "already told about show 42".
-// TestShowAlertEntityTypesExcludeReleaseDigests guards it.
+// NotificationEntityArtistReleaseDigest and NotificationEntityLabelDigest must
+// never be added either: their entity_id is a USER id, so user 42 would read as
+// "already told about show 42". TestShowAlertEntityTypesExcludeReleaseDigests
+// guards them.
 var showAlertEntityTypes = []string{
 	notificationm.NotificationEntityShow,
 	notificationm.NotificationEntityArtistShowAlert,

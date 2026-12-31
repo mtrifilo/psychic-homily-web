@@ -20,6 +20,7 @@ var NotificationEntityTypes = []string{
 	NotificationEntityArtistShowAlert,
 	NotificationEntityVenueShowAlert,
 	NotificationEntityArtistReleaseDigest,
+	NotificationEntityLabelDigest,
 	NotificationEntityRequestFulfillmentProposed,
 	NotificationEntityCommentReply,
 	NotificationEntityCommentMention,

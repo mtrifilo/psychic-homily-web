@@ -201,6 +201,17 @@ const (
 	//     artist merge would rewrite a reader's user id.
 	NotificationEntityArtistReleaseDigest = "artist_release_digest"
 
+	// NotificationEntityLabelDigest marks the weekly roundup of what is new on
+	// the labels the user follows. Its ids and its bucket are those of
+	// NotificationEntityArtistReleaseDigest (entity_id = USER id,
+	// subject_entity_id = NULL, alert_bucket = the week's Monday), and so are the
+	// two lists it must never join. The records are read from
+	// label_release_alert_batch at read time.
+	//
+	// It has an in-app row only. An email lane would have to join
+	// emailLaneAlertTypes in services/notification first.
+	NotificationEntityLabelDigest = "label_digest"
+
 	// NotificationEntityRequestFulfillmentProposed marks a notification_log row
 	// created when someone proposes a fulfillment for a community request (the
 	// request enters pending_fulfillment). entity_id holds the request_id; the

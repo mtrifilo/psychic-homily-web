@@ -22,6 +22,7 @@ import (
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/mbtool"
 	"psychic-homily-backend/internal/services/notification"
+	"psychic-homily-backend/internal/services/user"
 	"psychic-homily-backend/internal/testutil"
 	"psychic-homily-backend/internal/testutil/netguard"
 )
@@ -206,7 +207,7 @@ func (s *ApplySuite) TestCreatesTheAlbumsAndASecondRunAddsNothing() {
 	out, digest := s.dryRun(opts)
 	s.True(strings.HasPrefix(digest, "save3-skip0-"), digest)
 	s.Contains(out, "To create: 3\n")
-	s.Contains(out, fmt.Sprintf(`%s "Full" (lp, %s) by artist %d "Sun" main, artist %d "Moon" featured, label %d "Sacred", in the roundup`, groupID(1), soon(), sun.ArtistID, moon.ArtistID, full.Label.Proposed.LabelID))
+	s.Contains(out, fmt.Sprintf(`%s "Full" (lp, %s) by artist %d "Sun" main, artist %d "Moon" featured, label %d "Sacred", in the roundup, in the label roundup`, groupID(1), soon(), sun.ArtistID, moon.ArtistID, full.Label.Proposed.LabelID))
 	s.Contains(out, fmt.Sprintf(`"Month" (lp, %s, no day)`, soon()[:4]))
 	s.Contains(out, "DRY RUN: nothing was written.")
 	s.Empty(s.releases())
@@ -299,6 +300,55 @@ func (s *ApplySuite) TestNothingIsAnnouncedWithTheAlertsOff() {
 	s.apply(opts)
 	s.Require().NoError(os.Unsetenv("DISABLE_ARTIST_RELEASE_ALERTS"))
 	s.Empty(s.flush(fan))
+}
+
+func (s *ApplySuite) TestLabelFollowersWhoTurnedItOnAreToldOfNewAlbums() {
+	sun, sacred := s.artist("Sun", 1), s.label("Sacred")
+	on := true
+	var readers []uint
+	for range 2 {
+		id := s.follower()
+		s.Require().NoError(s.db.Exec("INSERT INTO user_bookmarks (user_id, entity_type, entity_id, action) VALUES (?, 'label', ?, 'follow')", id, sacred.LabelID).Error)
+		readers = append(readers, id)
+	}
+	s.Require().NoError(user.NewUserService(s.db).SetAccountAlertDefaults(readers[0], authm.AccountAlertDefaultsUpdate{LabelRoundup: &on}))
+	for _, date := range []string{soon(), thisYear(), "1999-10-01"} {
+		s.propose("Of "+date, date, sun).Label = albums.Label{State: albums.OneLabel, Proposed: sacred}
+	}
+	s.propose("No Label", soon(), sun)
+
+	opts := s.options()
+	s.T().Setenv("DISABLE_LABEL_RELEASE_ALERTS", "1")
+	out, off := s.dryRun(opts)
+	s.Contains(out, "Weekly roundup of followed labels: nothing goes in it, since DISABLE_LABEL_RELEASE_ALERTS=1 is set for this run.")
+	s.NotContains(out, "in the label roundup")
+	s.Require().NoError(os.Unsetenv("DISABLE_LABEL_RELEASE_ALERTS"))
+	out, digest := s.dryRun(opts)
+	s.NotEqual(off, digest, "a plan reviewed with the label roundup off is another one")
+	s.Contains(out, "Weekly roundup of followed labels: 1 albums go in it. At most 2 followers get them: only those who turned that roundup on.")
+	record := s.apply(opts)
+	opts.era = albums.Older
+	s.apply(opts)
+
+	svc := notification.NewNotificationFilterService(s.db, nil, "secret", "http://localhost:3000", "http://localhost:8080")
+	inbox := func(reader uint) []contracts.NotificationLogEntry {
+		entries, err := svc.GetUserNotifications(contracts.ShowViewer{UserID: reader}, 50, 0)
+		s.Require().NoError(err)
+		return entries
+	}
+	undo := options{undoPath: record}
+	out, _ = s.dryRun(undo)
+	s.Contains(out, "The same for the roundup of followed labels: 1, and 0.")
+	svc.FlushLabelDigests(context.Background(), 10, 0, time.Hour)
+	s.Require().Len(inbox(readers[0]), 1)
+	s.Equal("Of "+soon(), inbox(readers[0])[0].AlertLabels[0].Releases[0].Title)
+	s.Equal(1, inbox(readers[0])[0].AlertReleaseCount)
+	s.Empty(inbox(readers[1]))
+
+	out, _ = s.dryRun(undo)
+	s.Contains(out, "The same for the roundup of followed labels: 0, and 1.")
+	s.apply(undo)
+	s.Zero(inbox(readers[0])[0].AlertReleaseCount, "an album that is gone is in no roundup")
 }
 
 func (s *ApplySuite) TestSkipsWhatIsNotAsInTheReport() {

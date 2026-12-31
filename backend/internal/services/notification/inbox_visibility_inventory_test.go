@@ -79,6 +79,8 @@ var inboxEntityTypeDispositions = map[string]inboxEntityDisposition{
 	// releases by artists they follow, and its enrichment reads releases only.
 	// Releases carry no visibility state, so there is nothing to gate.
 	notificationm.NotificationEntityArtistReleaseDigest: reachesNoShow,
+	// The same, by label.
+	notificationm.NotificationEntityLabelDigest: reachesNoShow,
 
 	// NO ENTITY TYPE HERE CARRIES A COLLECTION ID, which is why the direct arm
 	// stays show-only after PSY-1987. Collection activity reaches this table

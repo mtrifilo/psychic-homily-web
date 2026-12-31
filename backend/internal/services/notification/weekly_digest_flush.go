@@ -74,6 +74,13 @@ func NewReleaseDigestFlushPoller(service *NotificationFilterService) *WeeklyDige
 		ArtistReleaseAlertsEnabled, service.FlushArtistReleaseDigests)
 }
 
+// NewLabelDigestFlushPoller constructs the poller of the followed labels'
+// roundup, tuned by LABEL_DIGEST_* variables.
+func NewLabelDigestFlushPoller(service *NotificationFilterService) *WeeklyDigestFlushPoller {
+	return newWeeklyDigestFlushPoller("label_digest_flush", "LABEL_DIGEST",
+		LabelReleaseAlertsEnabled, service.FlushLabelDigests)
+}
+
 func newWeeklyDigestFlushPoller(
 	name, envPrefix string,
 	enabled func() bool,
