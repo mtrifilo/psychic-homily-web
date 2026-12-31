@@ -78,12 +78,15 @@ type ListLabelsRequest struct {
 	TagMatch string `query:"tag_match" required:"false" doc:"Tag matching mode: 'all' (default, AND) or 'any' (OR)" example:"all" enum:"all,any"`
 	Limit    int    `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Page size (max 100). Omit to get every label from offset on, the whole list when offset is also omitted." example:"50"`
 	Offset   int    `query:"offset" required:"false" minimum:"0" doc:"Number of labels to skip" example:"0"`
+	Sort     string `query:"sort" required:"false" default:"name" enum:"name,upcoming" doc:"Row order: 'name' (default) alphabetically, 'upcoming' by most upcoming shows, then by name."`
+	// Opt-in because the callers that read every label print none of it.
+	IncludeUpcoming bool `query:"include_upcoming" required:"false" doc:"Include upcoming_show_count and artists on every row"`
 }
 
 // ListLabelsResponse represents the response for listing labels
 type ListLabelsResponse struct {
 	Body struct {
-		Labels []*contracts.LabelListResponse `json:"labels" doc:"List of labels, by name"`
+		Labels []*contracts.LabelListResponse `json:"labels" doc:"List of labels, in the requested sort order"`
 		Count  int                            `json:"count" doc:"Number of labels in this response"`
 		Total  int64                          `json:"total" doc:"Number of labels matching the filters, across every page"`
 	}
@@ -106,9 +109,23 @@ func (h *LabelHandler) ListLabelsHandler(ctx context.Context, req *ListLabelsReq
 		filters["tag_filter"] = tf
 	}
 
-	labels, total, err := h.labelService.ListLabels(filters, req.Limit, req.Offset)
+	labels, total, err := h.labelService.ListLabels(filters, contracts.LabelListPage{
+		Sort:            contracts.LabelListSort(req.Sort),
+		IncludeUpcoming: req.IncludeUpcoming,
+		Limit:           req.Limit,
+		Offset:          req.Offset,
+	})
 	if err != nil {
-		return nil, huma.Error500InternalServerError("Failed to fetch labels", err)
+		// The error stays in the log: it can carry SQL text this anonymous route
+		// must not publish.
+		requestID := logger.GetRequestID(ctx)
+		logger.FromContext(ctx).Error("labels_list_failed",
+			"error", err.Error(),
+			"request_id", requestID,
+		)
+		return nil, huma.Error500InternalServerError(
+			fmt.Sprintf("Failed to fetch labels (request_id: %s)", requestID),
+		)
 	}
 
 	resp := &ListLabelsResponse{}

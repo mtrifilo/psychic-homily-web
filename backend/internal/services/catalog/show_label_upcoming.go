@@ -9,34 +9,18 @@ import (
 	apperrors "psychic-homily-backend/internal/errors"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
-	"psychic-homily-backend/internal/services/shared"
 )
-
-// labelRosterShowSQL keeps a show when any billed artist is on the label's
-// roster (artist_labels). Release credits do not count: a release on the label
-// does not put its artist on the roster. Binds the label id.
-const labelRosterShowSQL = `EXISTS (
-	SELECT 1
-	FROM show_artists label_sa
-	JOIN artist_labels label_al ON label_al.artist_id = label_sa.artist_id
-	WHERE label_sa.show_id = shows.id AND label_al.label_id = ?
-)`
 
 // labelUpcomingOrderSQL is the upcoming list's order: start instant, then id,
 // so paging is stable.
 const labelUpcomingOrderSQL = "shows.event_date ASC, shows.id ASC"
 
-// labelUpcomingScope narrows a shows query to the label's roster-artist shows
-// that are upcoming by the upcoming list's own predicates (approved, venue-local
-// day not yet passed, the optional city filter), not cancelled, and billing a
-// roster artist. Any other label-page figure about upcoming shows must be built
-// through this scope, or it will disagree with this list.
+// labelUpcomingScope narrows a shows query to one label's upcoming shows, by the
+// definition in label_upcoming.go.
 func (s *ShowService) labelUpcomingScope(labelID uint, filters *contracts.UpcomingShowsFilter) func(*gorm.DB) *gorm.DB {
-	upcoming := upcomingShowPredicates(s.db, false, filters, contracts.ShowCalendarWindow{})
+	upcoming := labelUpcomingShows(s.db, filters)
 	return func(query *gorm.DB) *gorm.DB {
-		return upcoming(query).
-			Where(shared.UncancelledShowPredicateSQL("shows")).
-			Where(labelRosterShowSQL, labelID)
+		return upcoming(query).Where(labelRosterShowSQL, labelID)
 	}
 }
 

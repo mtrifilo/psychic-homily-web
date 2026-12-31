@@ -17,6 +17,10 @@ func TestParameterEnumTagsMatchAcceptedValues(t *testing.T) {
 		string(catalogm.LabelStatusInactive),
 		string(catalogm.LabelStatusDefunct),
 	})
+	testhelpers.AssertEnumTag(t, ListLabelsRequest{}, "Sort", []string{
+		string(contracts.LabelListSortName),
+		string(contracts.LabelListSortUpcoming),
+	})
 	testhelpers.AssertEnumTag(t, ListFestivalsRequest{}, "Status", []string{
 		string(catalogm.FestivalStatusAnnounced),
 		string(catalogm.FestivalStatusConfirmed),
