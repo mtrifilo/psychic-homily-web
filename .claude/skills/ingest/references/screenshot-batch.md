@@ -65,7 +65,7 @@ Write `/tmp/ph-ingest.json`:
 
 **artist**: `name` (required), `city`, `state`, `country`, social fields, `website`, `description`, `tags`, `label` (name → linked after create)  
 **venue**: `name`, `city`, `state` (required; a region code of at most 10 characters, or `""` plus `country` for a non-US place that has none), `address`, `zipcode`, `country`, social fields, `website`, `description`, `tags`  
-**show**: `event_date`, `city`, `state`, `title`, `price`, `door_price`, `doors_at`, `music_at`, `ticket_url`, `artists`, `venues` — see [show prices](#show-prices) and [bill roles](#bill-roles). `doors_at`/`music_at` are venue-local wall clocks, and on THIS path only when the image LABELS which time it is. The venue-calendar transform path is looser, because a named source field states the role a rendered card does not: see the door/music rule in [venue-events.md](venue-events.md).  
+**show**: `event_date`, `city`, `state`, `title`, `price`, `door_price`, `doors_at`, `music_at`, `ticket_url`, `is_party_night`, `night_kind`, `artists`, `venues`; see [show prices](#show-prices), [bill roles](#bill-roles) and [party nights and text-only names](#party-nights-and-text-only-names). `doors_at`/`music_at` are venue-local wall clocks, and on THIS path only when the image LABELS which time it is. The venue-calendar transform path is looser, because a named source field states the role a rendered card does not: see the door/music rule in [venue-events.md](venue-events.md).  
 **release**: `title`, `release_type`, `release_year`, `artists`, `labels` (real record labels only; leave out for a self-release), `external_links`, `tags`  
 **label**: `name`, location fields, social fields, `founded_year`, `description`, `tags`, `artists` (inline roster — see [label-roster.md](label-roster.md))  
 **festival**: `name`, `series_slug`, `edition_year`, `start_date`, `end_date`, `city`, `state`, `lineup_order`, `artists`, `tags`, and for cancellations `status`, `cancelled_source_url`, `cancelled_days`; see [festival lineups](#festival-lineups)
@@ -120,6 +120,44 @@ headliner-less show, and put the bands in the order the source lists them.
 ```
 
 The third act states no role, so it carries no `set_type` key.
+
+### Party nights and text-only names
+
+**An artist page is only for a real musical artist who releases music and plays
+live** (owner, 2026-12-30). A show can be listed without one: it needs an artist
+or a `title`, and a name on its bill can be text only. Check for released music
+before the confirm; a name alone does not tell.
+
+| The source lists | Write |
+| --- | --- |
+| A party, karaoke, dance night or similar that names nobody | its name as `title`, `"is_party_night": true`, `"artists": []` |
+| The same night with a DJ or host who has no released music | the same, with that person in `artists` as `"text_only": true` |
+| The same night with an act that has released music | the act as a normal artist; the night's name stays the `title`, and the show is a concert |
+| A tribute or cover band with no released music of its own | a `text_only` name, and a `title`, without `is_party_night` |
+| Film or game music in concert, no orchestra named | the event's name as `title`, `"artists": []`, without `is_party_night` |
+| Drag or cabaret by a performer who has released their own music | a normal artist: it counts as a concert |
+| Stand-up comedy | nothing: leave it out |
+
+```json
+{"entity_type": "show", "event_date": "2026-04-17", "city": "Phoenix", "state": "AZ",
+ "title": "Emo Night", "is_party_night": true, "night_kind": "dance party",
+ "artists": [{"name": "DJ Example", "text_only": true, "act_kind": "DJ set"}],
+ "venues": [{"name": "Valley Bar", "city": "Phoenix", "state": "AZ"}]}
+```
+
+- **The party's name is the `title`, never an act.** `artists` holds only people
+  who perform, in bill order, text-only names in their place among the others.
+  Write `"artists": []` when nobody is named; without the key the show is refused.
+- **State `is_party_night` yourself.** Nothing works it out from an empty bill or
+  from a kind. A party night is listed only in the shows list and on the venue's
+  page, and alerts no follower. A concert without the mark is listed like any other.
+- `night_kind` (of the night) and `act_kind` (of a text-only name) are the
+  source's own words. Omit them when it states none.
+- A text-only name has no `set_type`, `is_headliner`, `id` or `new`.
+- **Never add a top-level `artist` item for a text-only name**: that makes the page.
+- The dry run lists these names under `Text only (no artist page is made or linked)`
+  and warns when one of them has an artist page. If it is that artist, take
+  `text_only` off.
 
 ### Festival lineups
 
@@ -257,7 +295,7 @@ CLI processes: labels → artists → releases → venues → festivals → show
 
 - Exact spelling from source; don't normalize artist names
 - Release types: `lp`, `ep`, `single`, `compilation`, `live`
-- Skip non-music: DJ interludes, commercials, trivia nights (a non-music person, a superjam, a talk or a film on a festival lineup is a [text row](#festival-lineups))
+- Skip non-music: DJ interludes, commercials, trivia nights, stand-up comedy (a party or dance night is [listed by its title](#party-nights-and-text-only-names); a non-music person, a superjam, a talk or a film on a festival lineup is a [text row](#festival-lineups))
 - Festival billing tiers: `headliner`, `dj`, `host` only as [stated](#festival-lineups); omit the key otherwise (`not_stated`)
 
 ## Steps 3–5: Dry-run, confirm, fix-ups
@@ -268,7 +306,7 @@ cd /Users/mtrifilo/dev/psychic-homily-web/cli && bun run src/entry.ts --env <env
 bun run src/entry.ts --env <env> batch --confirm /tmp/ph-ingest.json
 ```
 
-Present dry-run: counts per type, fuzzy tag matches, unresolved artists, validation errors, and every cancelled mark with its source URL.
+Present dry-run: counts per type, fuzzy tag matches, unresolved artists, party nights and text-only names, validation errors, and every cancelled mark with its source URL.
 
 Fix-ups: `submit artist --confirm`, then retry failed releases/shows.
 

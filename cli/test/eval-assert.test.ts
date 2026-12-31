@@ -1,8 +1,10 @@
 import { describe, test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import Ajv from "ajv";
 import assert from "../eval/assert";
 import type { BatchItem } from "../eval/scoring";
+import { validateShow } from "../src/lib/schemas";
 
 /**
  * The promptfoo assertion adapter, which is the layer that decides whether a
@@ -95,5 +97,27 @@ describe("eval assertion adapter", () => {
     const result = assert("[]", { vars: { expected_json: [] } });
     expect(result.pass).toBe(false);
     expect(result.reason).toContain("expected_json");
+  });
+});
+
+describe("the batch schema and ph batch agree on shows without an artist page", () => {
+  const schema = JSON.parse(readFileSync(join(import.meta.dir, "../eval/batch-schema.json"), "utf-8"));
+  const valid = new Ajv({ strict: false }).compile(schema);
+  const dj = { name: "DJ Example", text_only: true };
+
+  test.each([
+    ["a party that names nobody", { title: "Emo Night", is_party_night: true, artists: [] }, true],
+    ["a party that names a DJ", { title: "Emo Night", is_party_night: true, night_kind: "dance party", artists: [{ ...dj, act_kind: "DJ set" }] }, true],
+    ["an artist and a text-only name", { artists: [{ name: "Moon Owls" }, dj] }, true],
+    ["nobody and no title", { artists: [] }, false],
+    ["a blank title", { title: " ", artists: [] }, false],
+    ["only a text-only name and no title", { artists: [dj] }, false],
+    ["a title and no artists key", { title: "Emo Night" }, false],
+    ["a kind on an artist", { artists: [{ name: "Moon Owls", act_kind: "band" }] }, false],
+    ["a role on a text-only name", { title: "Emo Night", artists: [{ ...dj, set_type: "dj" }] }, false],
+  ])("%s", (_what: string, more: object, ok: boolean) => {
+    const show = { entity_type: "show", event_date: "2027-01-15", city: "Phoenix", state: "AZ", venues: [{ name: "The Hall", city: "Phoenix", state: "AZ" }], ...more };
+    expect(valid([show])).toBe(ok);
+    expect(validateShow(show).valid).toBe(ok);
   });
 });

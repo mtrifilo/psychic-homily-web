@@ -62,7 +62,7 @@ export function groupCounts(plan: RefreshPlan): [string, number][] {
     ["names that differ", plan.differs.length],
     ["skipped", plan.skipped.length],
     // Counted only when there are any, since few venues have party nights.
-    ...(plan.changes.some(marksNight) ? [["party marks to set", plan.changes.filter(marksNight).length] as [string, number]] : []),
+    ...(plan.changes.some(marksNight) ? [["night marks to set", plan.changes.filter(marksNight).length] as [string, number]] : []),
   ];
 }
 
@@ -134,7 +134,7 @@ export function report(plan: RefreshPlan, context: ReportContext): string {
     ),
   );
   section(
-    "Party marks to set",
+    "Night marks to set",
     `In \`${basename(files.changes)}\`.`,
     plan.changes.filter(marksNight).map((c) => {
       const marks = [c.is_party_night !== undefined && (c.is_party_night ? "a party night" : "not a party night"), c.night_kind !== undefined && `kind "${plain(c.night_kind)}"`];

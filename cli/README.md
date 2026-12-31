@@ -130,7 +130,7 @@ bun run src/entry.ts venue refresh 34 131 --out /tmp/refresh
 # The same for a venue whose calendar no script reads, from a file with its events
 bun run src/entry.ts venue refresh 34 --listings /tmp/listings/34.json --out /tmp/refresh
 
-# Add acts and correct or fill times from a reviewed file (dry run without --confirm)
+# Add acts and text-only names, correct or fill times and mark party nights from a reviewed file (dry run without --confirm)
 bun run src/entry.ts venue apply /tmp/refresh/34.changes.json --confirm
 ```
 
@@ -235,6 +235,15 @@ A dry run refuses these for artists, venues and shows, as the API would: text ov
 - `event_date` accepts `YYYY-MM-DD`, anchored at 20:00 in the venue's timezone unless `music_at` states a time, which anchors it instead
 - `doors_at` / `music_at` are the venue-LOCAL wall clock the source printed (`"7:30PM"`, `"19:00"`), not instants. They are stored only when the source states a readable music time, only when a timezone is known for the venue, and never as a pair whose music time precedes its doors. The dry run names every stated time it is not storing
 - Artists and venues are resolved by name search — existing entities use their ID, new ones are created automatically. A venue must also be in the same place: see [Venue matching](#venue-matching)
+- A show needs an artist or a `title`; `artists` may be `[]` when it has a title
+- `artists[].text_only`: `true` for a performer without an artist page (a DJ, a host or a tribute band with no released music). The name is sent as text, in its place on the bill: no artist is looked up for it to link, created or linked. It takes no `id`, `new`, `set_type` or `is_headliner`. The dry run lists it as `TEXT ONLY`, and warns when an artist page has that name
+- `artists[].act_kind`: what the source calls a `text_only` act, in its own words. Omit it when the source states none
+- `is_party_night`: `true` for a night known by its name, not by who performs. Always stated, never worked out. It does not count while an artist is on the bill, and the dry run says so
+- `night_kind`: the kind of night in the source's own words (`"dance party"`)
+
+```json
+{"event_date": "2026-04-17", "city": "Phoenix", "state": "AZ", "title": "Emo Night", "is_party_night": true, "night_kind": "dance party", "artists": [{"name": "DJ Example", "text_only": true, "act_kind": "DJ set"}], "venues": [{"name": "Valley Bar", "city": "Phoenix", "state": "AZ"}]}
+```
 - **Settled acts**: an artist entry may carry `id` (the stored artist, whose name must match) or `"new": true` (no similar name is this act). Either one turns off the closest-name match for that act.
 
 ### Release
@@ -305,6 +314,8 @@ A release can also be refused as a possible duplicate, with the reason on its li
 ### Show deduplication
 
 Before creating a show, the CLI checks if one already exists with the same date + venue + at least one overlapping artist. Duplicates show as `EXISTING (ID: N)` in preview and are skipped during creation. This prevents double-imports when ingesting the same flyer twice.
+
+When one of the two shows has no artist, they are the same show if the title of the one is the title, or an artist, of the other. Case and punctuation do not matter. A similar title, or a text-only name on both bills, is only a warning.
 
 ### Venue matching
 
