@@ -154,6 +154,8 @@ func TestDeclaredParameterValuesAreEnforced(t *testing.T) {
 		{"/collections/entity/bogus/1", "path.entity_type"},
 		{"/labels?status=bogus", "query.status"},
 		{"/labels?status=", ""},
+		{"/labels?sort=bogus", "query.sort"},
+		{"/labels?sort=", ""},
 		{"/festivals?status=bogus", "query.status"},
 		{"/festivals?status=", ""},
 		{"/requests?status=bogus", "query.status"},

@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -152,14 +153,37 @@ func buildLabelListResponse(label *catalogm.Label, artistCount, releaseCount int
 	}
 }
 
-// ListLabels returns the labels matching filters in name order, and how many
-// match across every page. A limit of zero returns every row from offset on.
-func (s *LabelService) ListLabels(filters map[string]interface{}, limit, offset int) ([]*contracts.LabelListResponse, int64, error) {
+// ListLabels returns one page of the labels matching filters, and how many match
+// across every page.
+//
+// The order by upcoming shows and the counts printed on the rows come from two
+// statements, so that sort reads in one read-only repeatable-read transaction:
+// one clock and one snapshot, or a row could print a count that contradicts its
+// place.
+func (s *LabelService) ListLabels(filters map[string]interface{}, page contracts.LabelListPage) ([]*contracts.LabelListResponse, int64, error) {
 	if s.db == nil {
 		return nil, 0, fmt.Errorf("database not initialized")
 	}
+	if page.Sort != contracts.LabelListSortUpcoming {
+		return listLabels(s.db, filters, page)
+	}
 
-	query := s.db.Model(&catalogm.Label{})
+	var rows []*contracts.LabelListResponse
+	var total int64
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		rows, total, err = listLabels(tx, filters, page)
+		return err
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, 0, err
+	}
+	return rows, total, nil
+}
+
+// listLabels is ListLabels on a given handle.
+func listLabels(db *gorm.DB, filters map[string]interface{}, page contracts.LabelListPage) ([]*contracts.LabelListResponse, int64, error) {
+	query := db.Model(&catalogm.Label{})
 
 	// Apply filters
 	if status, ok := filters["status"].(string); ok && status != "" {
@@ -172,7 +196,7 @@ func (s *LabelService) ListLabels(filters map[string]interface{}, limit, offset 
 		query = query.Where("state = ?", state)
 	}
 	if tf, ok := filters["tag_filter"].(TagFilter); ok {
-		query = ApplyTagFilter(query, s.db, catalogm.TagEntityLabel, "labels.id", tf)
+		query = ApplyTagFilter(query, db, catalogm.TagEntityLabel, "labels.id", tf)
 	}
 
 	var total int64
@@ -182,12 +206,21 @@ func (s *LabelService) ListLabels(filters map[string]interface{}, limit, offset 
 
 	// Names are not unique: the id makes the order total, so pages never
 	// overlap or skip a row.
-	query = query.Order("name ASC, id ASC")
-	if limit > 0 {
-		query = query.Limit(limit)
+	switch page.Sort {
+	case contracts.LabelListSortUpcoming:
+		query = query.
+			Joins("LEFT JOIN (?) AS upcoming ON upcoming.label_id = labels.id", labelUpcomingCounts(db, nil)).
+			Order("COALESCE(upcoming.show_count, 0) DESC, labels.name ASC, labels.id ASC")
+	case contracts.LabelListSortName, "":
+		query = query.Order("name ASC, id ASC")
+	default:
+		return nil, 0, fmt.Errorf("unknown label list sort %q", page.Sort)
 	}
-	if offset > 0 {
-		query = query.Offset(offset)
+	if page.Limit > 0 {
+		query = query.Limit(page.Limit)
+	}
+	if page.Offset > 0 {
+		query = query.Offset(page.Offset)
 	}
 
 	var labels []catalogm.Label
@@ -212,7 +245,7 @@ func (s *LabelService) ListLabels(filters map[string]interface{}, limit, offset 
 
 		// Artist counts
 		var aCounts []CountResult
-		s.db.Table("artist_labels").
+		db.Table("artist_labels").
 			Select("label_id, COUNT(DISTINCT artist_id) as count").
 			Where("label_id IN ?", labelIDs).
 			Group("label_id").
@@ -223,7 +256,7 @@ func (s *LabelService) ListLabels(filters map[string]interface{}, limit, offset 
 
 		// Release counts
 		var rCounts []CountResult
-		s.db.Table("release_labels").
+		db.Table("release_labels").
 			Select("label_id, COUNT(DISTINCT release_id) as count").
 			Where("label_id IN ?", labelIDs).
 			Group("label_id").
@@ -237,6 +270,12 @@ func (s *LabelService) ListLabels(filters map[string]interface{}, limit, offset 
 	responses := make([]*contracts.LabelListResponse, len(labels))
 	for i := range labels {
 		responses[i] = buildLabelListResponse(&labels[i], artistCounts[labels[i].ID], releaseCounts[labels[i].ID])
+	}
+
+	if page.IncludeUpcoming {
+		if err := fillLabelListUpcoming(db, responses); err != nil {
+			return nil, 0, err
+		}
 	}
 
 	return responses, total, nil
