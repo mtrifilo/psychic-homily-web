@@ -1428,7 +1428,6 @@ describe('labelDescription', () => {
     city: 'Brooklyn',
     state: 'NY',
     foundedYear: 2007,
-    status: 'active',
     artistCount: 89,
     releaseCount: 921,
   }
@@ -1461,22 +1460,6 @@ describe('labelDescription', () => {
     expect(labelDescription({ ...DAIS, artistCount: 0, releaseCount: 0 })).toBe(
       'Dais Records is a label from Brooklyn, NY, founded in 2007.'
     )
-  })
-
-  it('names a label that is not active', () => {
-    expect(labelDescription({ ...DAIS, status: 'defunct' })).toMatch(
-      /^Dais Records is a defunct label from Brooklyn, NY/
-    )
-    expect(labelDescription({ ...DAIS, status: 'inactive' })).toMatch(
-      /^Dais Records is an inactive label from Brooklyn, NY/
-    )
-    expect(labelDescription({ ...DAIS, status: ' Defunct ' })).toMatch(/is a defunct label/)
-  })
-
-  it('reads any other status as a label', () => {
-    for (const status of ['active', 'constructor', '__proto__', '', null]) {
-      expect(labelDescription({ ...DAIS, status })).toMatch(/^Dais Records is a label from/)
-    }
   })
 
   it('groups counts in en-US form', () => {

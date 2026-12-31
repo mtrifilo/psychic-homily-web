@@ -293,12 +293,12 @@ describe('labels/[slug] generateMetadata', () => {
     expect(meta.openGraph?.title).toBe('4AD - London, England')
   })
 
-  it('names a defunct label and drops a zero count', async () => {
+  it('says nothing about the status and drops a zero count', async () => {
     labelFetch.mockImplementation(async () =>
       jsonBodyResponse(buildLabel({ status: 'defunct', release_count: 0 })),
     )
     expect((await metadataFor()).description).toBe(
-      '4AD is a defunct label from London, founded in 1980. 2 artists on record.'
+      '4AD is a label from London, founded in 1980. 2 artists on record.'
     )
   })
 

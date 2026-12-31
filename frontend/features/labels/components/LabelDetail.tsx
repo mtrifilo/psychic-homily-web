@@ -30,7 +30,6 @@ import { queryKeys } from '@/lib/queryClient'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
 import { hasRenderableSocialLink } from '@/lib/socialLinks'
 import {
-  getLabelStatusLabel,
   formatLabelLocation,
   type LabelDetail as LabelDetailData,
 } from '../types'
@@ -56,17 +55,14 @@ interface LabelDetailProps {
 }
 
 /**
- * "City · est. 1994 · Defunct · 12 artists · 48 releases": each part only when
- * it has a value, the status only when it is not Active.
+ * "City · est. 1994 · 12 artists · 48 releases": each part only when it has a
+ * value.
  */
 function IdentityLine({ label }: { label: LabelDetailData }) {
   const location = formatLabelLocation(label)
   const parts: ReactNode[] = []
   if (location) parts.push(<span className="text-foreground">{location}</span>)
   if (label.founded_year != null) parts.push(<span>est. {label.founded_year}</span>)
-  if (label.status !== 'active') {
-    parts.push(<span className="font-medium text-foreground">{getLabelStatusLabel(label.status)}</span>)
-  }
   if (label.artist_count > 0) parts.push(<CountPart count={label.artist_count} one="artist" many="artists" />)
   if (label.release_count > 0) parts.push(<CountPart count={label.release_count} one="release" many="releases" />)
   if (parts.length === 0) return null
