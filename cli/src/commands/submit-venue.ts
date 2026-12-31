@@ -67,20 +67,21 @@ function usableCapacity(
   return undefined;
 }
 
-/** A stored venue and the place it has once this run's venue item is written. */
-export interface CorrectedVenue {
+const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+
+/** A stored venue whose place this run's venue item writes, with the place it then has. */
+export interface WrittenVenue {
   id: number;
   city?: string;
   state?: string;
   country?: string;
 }
 
-/** The place an update leaves a stored venue with, when it writes any part of it. */
-function correctedVenue({ action, existingId, fields }: DuplicateCheckResult): CorrectedVenue | undefined {
-  const place = fields.filter((f) => ["city", "state", "country"].includes(f.field));
-  if (action !== "update" || existingId === undefined || !place.some((f) => f.status === "new_info")) return undefined;
-  const after = place.map((f) => [f.field, f.status === "new_info" ? f.proposed : f.existing]);
-  return { id: existingId, ...Object.fromEntries(after) };
+/** The place an update leaves a stored venue with, when it writes any part of it. What the item leaves out stays. */
+function correctedVenue({ action, existingId, existingPlace, fields }: DuplicateCheckResult): WrittenVenue | undefined {
+  const written = fields.filter((f) => ["city", "state", "country"].includes(f.field) && f.status === "new_info");
+  if (action !== "update" || existingId === undefined || written.length === 0) return undefined;
+  return { id: existingId, ...existingPlace, ...Object.fromEntries(written.map((f) => [f.field, f.proposed])) };
 }
 
 export interface SubmitVenuesResult {
@@ -94,8 +95,8 @@ export interface SubmitVenuesResult {
     message: string;
     /** The error is a failed lookup, so whether the venue exists is unknown. */
     lookupFailed?: boolean;
-    /** Set when the update writes the stored venue's place, from which the API sets its zone anew. */
-    corrected?: CorrectedVenue;
+    /** Set when the item writes the place of a venue that has an ID, from which the API sets its zone. */
+    written?: WrittenVenue;
   }>;
 }
 
@@ -293,7 +294,7 @@ export async function submitVenues(
         venue: venue as unknown as VenueInput,
         action: dupResult.action,
         message: `Dry run: would ${dupResult.action}`,
-        corrected: correctedVenue(dupResult),
+        written: correctedVenue(dupResult),
       });
     }
 
@@ -353,6 +354,7 @@ export async function submitVenues(
           venue: venue as unknown as VenueInput,
           action: "create",
           message: "Created successfully",
+          ...(venueId ? { written: { id: venueId, city: text(venue.city), state: text(venue.state), country: text(venue.country) } } : {}),
         });
       } else if (dupResult.action === "update") {
         // Build update body with only new_info fields
@@ -394,6 +396,7 @@ export async function submitVenues(
           venue: venue as unknown as VenueInput,
           action: "update",
           message: `Updated (ID ${dupResult.existingId})`,
+          written: correctedVenue(dupResult),
         });
       } else {
         display.info(`Skipped venue: ${venueName} (already exists)`);

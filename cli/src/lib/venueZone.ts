@@ -5,7 +5,7 @@
  * answer says so and the caller leaves the show, or its times, out.
  */
 import { APIError, type APIClient } from "./api";
-import { isUnitedStates } from "./regions";
+import { isUnitedStates, regionName, STATE_READINGS } from "./regions";
 import { lookup, once } from "./lookup";
 import { hasTimezoneForState, isUSZone, knownTimezone } from "./timezone";
 import { placeLabel } from "./venueMatch";
@@ -15,6 +15,8 @@ export interface ZonePlace {
   city?: string;
   state?: string;
   country?: string;
+  /** A country the file states and the API is not given, so that its answer can be of another country's city. */
+  unsentCountry?: string;
   /** The zone stored on the venue, when it has one. */
   timezone?: string | null;
 }
@@ -30,6 +32,14 @@ export type VenueZone =
  * that venue, or its corrected place, zone and all, before its shows.
  */
 export type ZoneOf = (place: ZonePlace, savedFirst?: boolean) => Promise<VenueZone>;
+
+/** The country a place is in when the API is not told: the stated one, else the only one with such a state. */
+function untoldCountry({ state, country, unsentCountry }: ZonePlace): string | undefined {
+  if (country?.trim()) return undefined;
+  if (unsentCountry?.trim()) return unsentCountry;
+  const countries = new Set((STATE_READINGS.get(regionName(state)) ?? []).map((reading) => reading.country));
+  return countries.size === 1 ? [...countries][0] : undefined;
+}
 
 /** The answers of one run; each place is looked up once. Rejects with a LookupError when the lookup fails. */
 export function venueZones(client: APIClient): ZoneOf {
@@ -54,7 +64,8 @@ export function venueZones(client: APIClient): ZoneOf {
     const stored = knownTimezone({ timezone: place.timezone });
     // The API reads a US state code as the US whatever the country, for the zone
     // it stores and for its lookup: Milan, MI, Italy gets Milan in Michigan's.
-    const misread = !!place.country?.trim() && !isUnitedStates(place.country) && hasTimezoneForState(place.state);
+    const country = place.country?.trim() || place.unsentCountry?.trim();
+    const misread = !!country && !isUnitedStates(country) && hasTimezoneForState(place.state);
     if (misread && (!stored || isUSZone(stored))) {
       return { why: `its state "${place.state}" is a US state code, and its country is not the US` };
     }
@@ -62,6 +73,13 @@ export function venueZones(client: APIClient): ZoneOf {
     const byState = knownTimezone({ state: place.state, country: place.country });
     if (byState && !savedFirst) return { timezone: byState, source: "state" };
     const found = place.city ? await ask(place) : { why: "it has no city" };
-    return found.timezone === undefined && byState ? { timezone: byState, source: "state" } : found;
+    if (found.timezone === undefined) return byState ? { timezone: byState, source: "state" } : found;
+    // Without a country the API takes the largest city of the name in the world:
+    // Perth, Scotland gets the Australian one.
+    const untold = hasTimezoneForState(place.state) ? undefined : untoldCountry(place);
+    if (untold && (await ask({ ...place, country: untold })).timezone !== found.timezone) {
+      return { why: `without its country the API takes it for another city than the one in ${untold}` };
+    }
+    return found;
   };
 }

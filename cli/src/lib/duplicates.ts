@@ -25,6 +25,8 @@ export interface DuplicateCheckResult {
   existingId?: number;
   existingSlug?: string;
   existingName?: string;
+  /** Where the stored entity is, when it has a place. */
+  existingPlace?: { city?: string; state?: string; country?: string };
   /** Set for a release match that credits no artist, so only the title matched. */
   creditsNoArtist?: boolean;
   fields: FieldComparison[];
@@ -736,6 +738,8 @@ export async function checkDuplicate(
   return best ? compareWithStored(entityType, proposed, best) : noMatch;
 }
 
+const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+
 /** What a run would do to the stored entity a proposed one matched. */
 function compareWithStored(
   entityType: EntityType,
@@ -769,6 +773,7 @@ function compareWithStored(
     existingId: best.entity.id,
     existingSlug: best.entity.slug,
     existingName: best.entity.name,
+    existingPlace: { city: text(best.entity.city), state: text(best.entity.state), country: text(best.entity.country) },
     creditsNoArtist: best.entity.credits_no_artist === true,
     fields,
     confidence: best.confidence,
@@ -895,8 +900,8 @@ export const SAME_SHOW_ACT_SCORE = 0.7;
  * Requires at least one resolved venue ID, and an artist ID/name or a title to check.
  * `timezone` (the matched venue's IANA zone) and `state` (its fallback) align
  * the query window with the venue-timezone normalization applied when the show
- * is created. Pass the same pair the writer will. Throws a LookupError when a
- * read fails.
+ * is created. Pass the same pair the writer will. `sameNight` can turn down a
+ * stored start inside that window. Throws a LookupError when a read fails.
  */
 export async function checkShowDuplicate(
   client: APIClient,
@@ -907,6 +912,7 @@ export async function checkShowDuplicate(
   state?: string,
   timezone?: string,
   night: NightTitle = { textOnly: [] },
+  sameNight: (storedStart: string) => boolean = () => true,
 ): Promise<ShowDuplicateResult> {
   const noMatch: ShowDuplicateResult = { isDuplicate: false };
 
@@ -963,7 +969,7 @@ export async function checkShowDuplicate(
     // Check if any venue matches
     const showVenueIds = (show.venues || []).map((v) => v.id);
     const venueOverlap = resolvedVenueIds.some((vid) => showVenueIds.includes(vid));
-    if (!venueOverlap) continue;
+    if (!venueOverlap || !sameNight(show.event_date)) continue;
 
     // Check if any artist matches (by ID or fuzzy name)
     const showArtistIds = (show.artists || []).map((a) => a.id);

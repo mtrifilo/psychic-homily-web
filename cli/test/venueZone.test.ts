@@ -37,7 +37,7 @@ let zones: Record<string, string | null | number>;
 
 beforeEach(() => {
   [stderr, writes, lookups, windows, venues, shows] = ["", [], [], [], [], []];
-  zones = { "London/England/": "Europe/London", "London//England": "Europe/London", "El Paso/TX/": "America/Denver" };
+  zones = { "London/England/": "Europe/London", "London/England/united kingdom": "Europe/London", "London//England": "Europe/London", "El Paso/TX/": "America/Denver" };
   process.stderr.write = ((chunk: string | Uint8Array) => {
     stderr += String(chunk);
     return true;
@@ -145,6 +145,13 @@ describe("ph submit show at a new venue", () => {
     expect([writes, lookups]).toEqual([[], []]);
   });
 
+  test.each([undefined, "United Kingdom"])("a zone of the namesake in another country is not used (country %p)", async (country) => {
+    Object.assign(zones, { "Perth/Scotland/": "Australia/Perth", "Perth/Scotland/united kingdom": "Europe/London", "Perth/Scotland/United Kingdom": "Europe/London" });
+    const venue = { name: "Perth Room", city: "Perth", state: "Scotland", country };
+    expect(await submit([show("Perth", "Scotland", { venues: [venue] })])).toMatchObject({ created: 0, failed: 1 });
+    expect(stderr).toContain("Add it as a venue item with its country");
+  });
+
   test("a start with its own offset does not wait for a lookup that fails", async () => {
     zones["London/England/"] = 500;
     expect(await submit([show("London", "England", { event_date: "2026-10-23T20:00:00+01:00" })])).toMatchObject({ created: 1, failed: 0 });
@@ -152,7 +159,7 @@ describe("ph submit show at a new venue", () => {
 
   test("one place is looked up once", async () => {
     await submit([show("London", "England"), show("London", "England", { event_date: "2026-10-24" })]);
-    expect(lookups).toEqual(["London/England/"]);
+    expect(lookups).toEqual(["London/England/", "London/England/united kingdom"]);
   });
 
   test("a failed lookup is an error to run again, and an API without the lookup leaves the show out", async () => {
@@ -183,7 +190,7 @@ describe("a stored venue without a zone", () => {
     zones["Perth//Australia"] = "Australia/Perth";
     await submit([show("Perth", "")]);
     expect(sentShows()[0].event_date).toBe("2026-10-23T12:00:00Z");
-    expect(windows[0]).toBe("2026-10-22T16:00:00Z..2026-10-23T15:59:00Z");
+    expect(windows).toContain("2026-10-22T16:00:00Z..2026-10-23T15:59:00Z");
   });
 
   test("recognises a show an earlier run stored in the default zone", async () => {
@@ -192,6 +199,15 @@ describe("a stored venue without a zone", () => {
     expect(await submit([show("London", "England", { doors_at: "7:00 PM", music_at: "8:00 PM" })])).toMatchObject({ created: 0, failed: 0, skipped: 1 });
     expect(writes).toEqual([]);
     expect(stderr).toContain("show 1 is stored in the America/Phoenix default");
+  });
+
+  test.each([1, 2])("does not take the night before, stored in the default zone, for this one (%p stored)", async (count) => {
+    venues = [{ id: 8, name: "London Room", city: "London", state: "England", timezone: null }];
+    const night = (id: number, event_date: string) => ({ id, title: "", event_date, artists: [{ id: 2, name: "Act of London" }], venues });
+    shows = [night(1, "2026-10-23T03:00:00Z"), night(2, "2026-10-24T03:00:00Z")].slice(0, count);
+    expect(await submit([show("London", "England", { doors_at: "7:00 PM", music_at: "8:00 PM" })])).toMatchObject(count === 1 ? { created: 1, skipped: 0 } : { created: 0, skipped: 1 });
+    expect(writes.map((w) => w.path)).toEqual(count === 1 ? ["/shows"] : []);
+    if (count === 2) expect(stderr).toContain("show 2 is stored in the America/Phoenix default");
   });
 
   test("does not take the next night there for the same show", async () => {
@@ -247,6 +263,22 @@ describe("ph batch with a venue item", () => {
     expect(sentShows()[0].event_date).toBe("2026-10-23T19:00:00Z");
   });
 
+  test.each([false, true])("a corrected venue keeps what its item leaves out (confirm %p)", async (confirm) => {
+    venues = [{ id: 8, name: "Perth Room", city: "Perth", state: "", country: "United Kingdom", timezone: null }];
+    Object.assign(zones, { "Perth/Scotland/": "Australia/Perth", "Perth/Scotland/United Kingdom": "Europe/London" });
+    const { country: _, ...stated } = item("Perth", "");
+    expect(await batch([{ ...stated, state: "Scotland" }, { entity_type: "show", ...show("Perth", "Scotland") }], confirm)).toMatchObject({ totalCreated: 1, totalErrors: 0 });
+    expect(stderr).toContain("2026-10-23T19:00:00Z");
+  });
+
+  test.each([false, true])("a show stored in the default zone is found when its venue is corrected (confirm %p)", async (confirm) => {
+    venues = [{ id: 8, name: "London Room", city: "London", state: "", timezone: null }];
+    shows = [{ id: 1, title: "", event_date: "2026-10-24T03:00:00Z", artists: [{ id: 2, name: "Act of London" }], venues }];
+    expect(await batch([item("London", "England"), night("London")], confirm)).toMatchObject({ totalCreated: 0, totalErrors: 0 });
+    expect(stderr).toContain("show 1 is stored in the America/Phoenix default");
+    expect(sentShows()).toEqual([]);
+  });
+
   test("an API without the lookup is told apart from a place that is not found", async () => {
     zones["London//England"] = 404;
     await batch([item("London", "England"), night("London")], false);
@@ -256,7 +288,7 @@ describe("ph batch with a venue item", () => {
   test.each([false, true])("a show is left out and its venue item explained when no zone is found (confirm %p)", async (confirm) => {
     const items = [item("Atlantis", "Ocean"), night("Atlantis"), item("London", "England"), night("London")];
     expect(await batch(items, confirm)).toMatchObject({ totalCreated: 3, totalErrors: 1 });
-    expect(stderr).toContain(confirm ? "(ID 50, stored without one)" : "(its venue item is still created)");
+    expect(stderr).toContain(confirm ? "(ID 50, as its venue item places it)" : "(its venue item is still created)");
     expect(sentShows().map((s) => s.city)).toEqual(confirm ? ["London"] : []);
   });
 });

@@ -9,8 +9,8 @@ import { TagResolver, formatTagsPreview, formatFuzzyWarning } from "../lib/tags"
 import type { TagInput, ResolvedTag } from "../lib/tags";
 import * as display from "../lib/display";
 import { green, yellow, dim, gray } from "../lib/ansi";
-import { hasTimezoneForState, knownTimezone, resolveVenueTimezone, localTimeToUTC } from "../lib/timezone";
-import type { CorrectedVenue } from "./submit-venue";
+import { knownTimezone, resolveVenueTimezone, localTimeToUTC } from "../lib/timezone";
+import type { WrittenVenue } from "./submit-venue";
 import { venueZones, type VenueZone, type ZoneOf, type ZonePlace } from "../lib/venueZone";
 import { isValidSetType, statedSlot } from "../lib/setType";
 import { readEventDate, resolveShowTimes } from "../lib/showTimes";
@@ -293,8 +293,9 @@ export interface SubmitShowsOptions {
   allowFarFuture?: boolean;
   /** Venues a confirmed run creates before its shows; they answer no lookup in a dry run. */
   plannedVenues?: PlannedVenue[];
-  /** Stored venues whose place a confirmed run corrects before its shows, as it will be then. */
-  correctedVenues?: CorrectedVenue[];
+  /** Venues with an ID whose place this run writes before its shows, as it is then. In a
+   * confirmed run too, so that it decides by what the dry run decided by. */
+  writtenVenues?: WrittenVenue[];
   /** The instant the bound is measured from; tests pin it. */
   now?: Date;
 }
@@ -466,11 +467,9 @@ export function firstVenuePlace(venues: ResolvedVenue[], input: { state: string;
       timezone: matched.timezone,
     };
   }
-  // The API gets no country with a show, so it places the venue without one; a
-  // stated one only tells whose state code this is.
+  // The API gets no country with a show, so it places the venue without one.
   const stated = input.venues[0];
-  const state = stated?.state || input.state;
-  return { city: stated?.city, state, country: hasTimezoneForState(state) ? stated?.country : undefined };
+  return { city: stated?.city, state: stated?.state || input.state, unsentCountry: stated?.country };
 }
 
 /** The zone a built plan's clocks are read in, undefined when none is known. */
@@ -481,13 +480,13 @@ function planTimezone(plan: ShowPlan): string | undefined {
 /** The venues this run stores or corrects before its shows, and the zones it has read. */
 interface VenueContext {
   planned: PlannedVenue[];
-  corrected: CorrectedVenue[];
+  written: WrittenVenue[];
   zoneOf: ZoneOf;
 }
 
-/** The first venue's zone. A venue that an item of the same run stores or corrects is placed as the item leaves it. */
-async function firstVenueZone(venues: ResolvedVenue[], input: ShowInput, { planned, corrected, zoneOf }: VenueContext): Promise<VenueZone> {
-  const item = plannedItem(venues[0], planned) ?? corrected.find((v) => v.id === venues[0].id);
+/** The first venue's zone. A venue whose place an item of the same run writes is placed as the item leaves it. */
+async function firstVenueZone(venues: ResolvedVenue[], input: ShowInput, { planned, written, zoneOf }: VenueContext): Promise<VenueZone> {
+  const item = plannedItem(venues[0], planned) ?? writtenVenue(venues[0], written);
   try {
     if (item) return await zoneOf({ city: item.city, state: item.state, country: item.country }, true);
     return await zoneOf(firstVenuePlace(venues, input));
@@ -499,6 +498,11 @@ async function firstVenueZone(venues: ResolvedVenue[], input: ShowInput, { plann
 
 /** Whether event_date states its own offset, so that no zone is needed to store it. */
 const statesInstant = (input: ShowInput): boolean => readEventDate(input.event_date, "UTC")?.kind === "instant";
+
+/** The place an item of this run writes on a venue with an ID, if one does. */
+function writtenVenue(venue: ResolvedVenue, written: WrittenVenue[]): WrittenVenue | undefined {
+  return venue.id === undefined ? undefined : written.find((v) => v.id === venue.id);
+}
 
 /** The venue item of this run that creates the venue, if one does. */
 function plannedItem(venue: ResolvedVenue, planned: PlannedVenue[]): PlannedVenue | undefined {
@@ -790,6 +794,12 @@ export async function backfillShowTimes(
   return { fill, startsDisagree };
 }
 
+/** Whether a stored start is the 20:00 the default zone gives a date-only show of another day than this one's. */
+function isOtherDefaultNight(storedStart: string, eventDate: string): boolean {
+  const day = new Date(storedStart).toLocaleDateString("en-CA", { timeZone: resolveVenueTimezone() });
+  return Date.parse(storedStart) === Date.parse(normalizeDate(day, undefined, resolveVenueTimezone())) && day !== eventDate.slice(0, 10);
+}
+
 /**
  * Resolve a valid show's artists and venues and check whether it exists.
  * Throws a LookupError when any of those reads fails.
@@ -812,22 +822,27 @@ async function planShow(client: APIClient, show: ShowInput, pagesNamed: ArtistsN
   // in it now.
   const zone = await firstVenueZone(venues, show, venueContext);
 
-  const storedOn = (timezone?: string) =>
+  const storedOn = (timezone?: string, sameNight?: (storedStart: string) => boolean) =>
     checkShowDuplicate(client, show.event_date, resolvedVenueIds, resolvedArtistIds, resolvedArtistNames, undefined, timezone, {
       title: show.title,
       textOnly: textActs.map((act) => act.name),
-    });
-  let duplicate = await storedOn(zone.timezone);
-  // A venue stored without a zone may have this very show at the instant the
-  // default zone gives it. Another start in that window can be the next night.
+    }, sameNight);
+  let duplicate: ShowDuplicateResult;
   let storedInDefaultZone = false;
-  if (!duplicate.isDuplicate && venues[0].id !== undefined && zone.source === "lookup") {
-    const inDefault = await storedOn();
-    const instant = normalizeDate(show.event_date, undefined, resolveVenueTimezone());
-    if (inDefault.existingEventDate && Date.parse(inDefault.existingEventDate) === Date.parse(instant)) {
-      duplicate = inDefault;
-      storedInDefaultZone = !statesInstant(show);
+  if (venues[0].id !== undefined && zone.source === "lookup") {
+    // Until now this venue had no zone, or another place, so its earlier shows
+    // can be at the instant the default zone gives them. This very show is
+    // looked for there first: in the venue's own zone such a start can fall on
+    // the next day, where it must not be taken for that night's show.
+    const instantIn = (timezone: string) => Date.parse(normalizeDate(show.event_date, undefined, timezone));
+    const [own, byDefault] = [instantIn(zone.timezone), instantIn(resolveVenueTimezone())];
+    duplicate = await storedOn(undefined, (start) => Date.parse(start) === byDefault);
+    storedInDefaultZone = duplicate.isDuplicate && own !== byDefault;
+    if (!duplicate.isDuplicate) {
+      duplicate = await storedOn(zone.timezone, (start) => Date.parse(start) === own || !isOtherDefaultNight(start, show.event_date));
     }
+  } else {
+    duplicate = await storedOn(zone.timezone);
   }
 
   return {
@@ -847,18 +862,21 @@ async function planShow(client: APIClient, show: ShowInput, pagesNamed: ArtistsN
  * Why a show has to be left out for want of a time zone, if it has to. A date
  * that states its own offset needs none, and a stored show is not written again.
  */
-function zoneRefusal(plan: ShowPlan, planned: PlannedVenue[]): string | undefined {
+function zoneRefusal(plan: ShowPlan, { planned, written }: VenueContext): string | undefined {
   if (!plan.zone || plan.zone.timezone !== undefined || plan.duplicate?.isDuplicate) return undefined;
   if (statesInstant(plan.input)) return undefined;
   const venue = plan.venues[0];
-  const item = plannedItem(venue, planned);
+  const item = plannedItem(venue, planned) ?? writtenVenue(venue, written);
   const place = item ?? firstVenuePlace(plan.venues, plan.input);
   const correct = "city, state and country; outside the US, use an empty state where it is also a US code";
+  const itemRemedy = plan.zone.noLookup ? "Submit the venue item first and this show after it" : undefined;
   const [which, remedy] =
     venue.id !== undefined
-      ? [` (ID ${venue.id}, stored without one)`, `Correct the stored venue's ${correct}`]
+      ? item
+        ? [` (ID ${venue.id}, as its venue item places it)`, itemRemedy ?? `Correct the venue item and the stored venue: ${correct}`]
+        : [` (ID ${venue.id}, stored without one)`, `Correct the stored venue's ${correct}`]
       : item
-        ? [" (its venue item is still created)", plan.zone.noLookup ? "Submit the venue item first and this show after it" : `Correct the venue item's ${correct}`]
+        ? [" (its venue item is still created)", itemRemedy ?? `Correct the venue item's ${correct}`]
         : ["", "Add it as a venue item with its country, before the show or in the same batch file"];
   return (
     `event_date: this show is left out, because no time zone is known for "${quoteLineValue(venue.name)}" in ${quoteLineValue(placeLabel(place))}${which}: ` +
@@ -873,7 +891,8 @@ function zoneRefusal(plan: ShowPlan, planned: PlannedVenue[]): string | undefine
  * needs none. Refuse too a show without a known zone, whose venue is then not
  * created either.
  */
-function refuseUnstorableShows(plans: ShowPlan[], planned: PlannedVenue[]): void {
+function refuseUnstorableShows(plans: ShowPlan[], context: VenueContext): void {
+  const { planned } = context;
   const created: WantedVenue[] = [...planned];
   const refusal = (venue: ResolvedVenue): string | undefined => {
     if (venue.status !== "new") return undefined;
@@ -900,7 +919,7 @@ function refuseUnstorableShows(plans: ShowPlan[], planned: PlannedVenue[]): void
       const why = refusal(venue);
       return why ? [`venues[${index}]${why}`] : [];
     });
-    const noZone = errors.length === 0 ? zoneRefusal(plan, planned) : undefined;
+    const noZone = errors.length === 0 ? zoneRefusal(plan, context) : undefined;
     if (noZone) errors.push(noZone);
     if (errors.length === 0) {
       created.push(...plan.venues.filter((v) => v.status === "new"));
@@ -926,7 +945,7 @@ export async function submitShows(
   const pagesNamed = once((name) => artistsNamed(client, name));
   const zoneOf = venueZones(client);
   const plannedVenues = options.plannedVenues ?? [];
-  const venueContext = { planned: plannedVenues, corrected: options.correctedVenues ?? [], zoneOf };
+  const venueContext = { planned: plannedVenues, written: options.writtenVenues ?? [], zoneOf };
 
   for (const show of shows) {
     const validation = validateShow(show);
@@ -959,7 +978,7 @@ export async function submitShows(
   // ticket URL check only flags.
   applyEventDateBound(plans, options);
   // After it, since a show refused for its date creates no venue.
-  refuseUnstorableShows(plans, plannedVenues);
+  refuseUnstorableShows(plans, venueContext);
   await flagTicketURLReuse(client, plans);
 
   // 2b. Resolve tags for all shows
