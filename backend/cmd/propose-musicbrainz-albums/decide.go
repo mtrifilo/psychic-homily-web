@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-albums/albums"
@@ -73,7 +74,7 @@ func newDecider(r *albums.Report, from ours, labels *ourLabels, found *mbdump.Fo
 	d := &decider{ours: from, excluded: excluded,
 		place: map[uint]int{}, had: map[string]*ourRelease{}, blocked: map[credit]bool{}, byArtist: map[uint][]*ourRelease{}, byArtistName: map[string][]*ourRelease{},
 		artistNames: map[string]bool{}, matches: labels.match(found.Labels), rows: map[albums.LabelMatch]*albums.LabelRow{}, report: r}
-	r.Proposed, r.Held, r.ByStrangers, r.Labels, r.LabelsNotFound = []albums.Album{}, []albums.Album{}, []albums.StrangerAlbum{}, []albums.LabelRow{}, []albums.OurLabel{}
+	r.Proposed, r.Held, r.ByStrangers, r.Labels, r.LabelsUnmatched = []albums.Album{}, []albums.Album{}, []albums.StrangerAlbum{}, []albums.LabelRow{}, []albums.OurLabel{}
 	var excludedArtists map[uint][]string
 	excludedArtists, r.ExcludedGone = excluded.artists.ForArtists(from.artists)
 	d.ids = mbtool.NewArtistIDs(from.artists, theirs.Artists, excludedArtists)
@@ -123,13 +124,15 @@ func newDecider(r *albums.Report, from ours, labels *ourLabels, found *mbdump.Fo
 	}
 	var excludedAlbums mbtool.AlbumExclusions
 	excludedAlbums, r.ExcludedAlbumsGone = excluded.albums.ForArtists(from.artists)
+	unknownAlbums := map[string]bool{}
 	for _, e := range excludedAlbums {
 		if their := theirs.Albums[e.ReleaseGroupID]; their != nil {
 			d.blocked[credit{e.ArtistID, their.MBID}] = true
 		} else {
-			c.ExcludedAlbumsUnknown++
+			unknownAlbums[e.ReleaseGroupID] = true
 		}
 	}
+	c.ExcludedAlbumsUnknown = len(unknownAlbums)
 	r.ExcludedReleasesGone = append([]uint{}, slices.Sorted(maps.Keys(releasesGone))...)
 	d.labelRows(found.Labels)
 	return d
@@ -140,16 +143,16 @@ func (d *decider) isExcluded(release *ourRelease) bool {
 }
 
 func (d *decider) labelRows(theirs []mbdump.Label) {
-	inDownload := map[uint]bool{}
+	matched := map[uint]bool{}
 	for _, l := range theirs {
 		for _, m := range d.matches[l.MBID] {
-			inDownload[m.LabelID] = true
+			matched[m.LabelID] = true
 			d.rows[m] = &albums.LabelRow{LabelMatch: m, Type: l.Type, Disambiguation: l.Disambiguation, Proposed: map[albums.Era]int{}}
 		}
 	}
 	for _, l := range d.ours.labels {
-		if !inDownload[l.LabelID] {
-			d.report.LabelsNotFound = append(d.report.LabelsNotFound, l)
+		if !matched[l.LabelID] {
+			d.report.LabelsUnmatched = append(d.report.LabelsUnmatched, l)
 		}
 	}
 }
@@ -313,6 +316,8 @@ func (d *decider) countOnLabels(album *judged) {
 			row.NewHeld++
 		case ours:
 			row.NewByDoubted++
+		default:
+			row.NewByNobody++
 		}
 	}
 	if isNew && strangers && len(album.Label.Candidates) > 0 {
@@ -402,7 +407,7 @@ func (d *decider) readCredit(album *judged) {
 		role := string(roles[i].Role)
 		if a := d.ids.Safe(c); a != nil {
 			album.Artists = append(album.Artists, albums.Artist{OurArtist: *a, Role: role, Position: i, CreditedAs: c.CreditedAs,
-				TheirID: c.MBID, TheirName: c.Name, Disambiguation: c.Disambiguation, NameDiffers: !a.IsNamed(c)})
+				TheirID: c.MBID, TheirName: c.Name, Disambiguation: c.Disambiguation, NameDiffers: mbtool.NameKey(a.Name) != mbtool.NameKey(c.Name)})
 			if d.blocked[credit{a.ArtistID, album.ReleaseGroupID}] {
 				album.held.add(albums.ArtistBlocked, "it is excluded for artist %d, %s", a.ArtistID, a.Name)
 			}
@@ -462,13 +467,13 @@ func (d *decider) compareTitles(album *judged) {
 			continue
 		}
 		for _, a := range d.ids.Holders(c.MBID) {
-			compare(d.byArtist[a.ArtistID], bareWords(mbtool.NameKey(a.Name)))
+			compare(d.byArtist[a.ArtistID], titleWords(a.Name))
 			names = append(names, a.Name)
 		}
 		names = append(names, c.Name, c.CreditedAs)
 	}
 	for _, name := range names {
-		compare(d.byArtistName[mbtool.LooseKey(name)], bareWords(mbtool.NameKey(name)))
+		compare(d.byArtistName[mbtool.LooseKey(name)], titleWords(name))
 	}
 	for _, release := range d.byNobody {
 		if sameTitle(title, release.words) {
@@ -486,16 +491,21 @@ func (d *decider) compareTitles(album *judged) {
 		}
 	}
 	for _, r := range album.SameTitle {
-		if wholeTitle(r.Title) == wholeTitle(album.Title) && r.Type == album.Type && canBeSameYear(r.Year, album.Date.ReleaseYear) {
-			album.held.add(albums.SameAlbumHere, "release %d, %s, has the id %s", r.ReleaseID, r.Title, r.ReleaseGroupID)
+		if wholeTitle(r.Title) == wholeTitle(album.Title) && r.Type == album.Type {
+			album.held.add(albums.SameAlbumHere, "release %d, %s, of %s has the id %s", r.ReleaseID, r.Title, yearOf(r.Year), r.ReleaseGroupID)
 		}
 	}
 }
 
-func canBeSameYear(a, b *int) bool { return a == nil || b == nil || *a == *b }
+func yearOf(year *int) string {
+	if year == nil {
+		return "an unknown year"
+	}
+	return strconv.Itoa(*year)
+}
 
 // compareListed notes which albums of the report have one title and artist, and
-// holds back those that also have one type and year.
+// holds back those that also have one type.
 func compareListed(list []*judged) {
 	type work struct {
 		artist uint
@@ -515,8 +525,8 @@ func compareListed(list []*judged) {
 					continue
 				}
 				a.SameTitleListed = append(a.SameTitleListed, b.ReleaseGroupID)
-				if wholeTitle(a.Title) == wholeTitle(b.Title) && a.Type == b.Type && canBeSameYear(a.Date.ReleaseYear, b.Date.ReleaseYear) {
-					a.held.add(albums.SameAlbumListed, "%s, %s, is in this report too", b.ReleaseGroupID, b.Title)
+				if wholeTitle(a.Title) == wholeTitle(b.Title) && a.Type == b.Type {
+					a.held.add(albums.SameAlbumListed, "%s, %s, of %s is in this report too", b.ReleaseGroupID, b.Title, yearOf(b.Date.ReleaseYear))
 				}
 			}
 		}

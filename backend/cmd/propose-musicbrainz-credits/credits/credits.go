@@ -30,8 +30,8 @@ const (
 	// AlbumUnsafe: an artist credited on the album now is SharedID, Excluded or
 	// OtherHasName, so the album itself may be the wrong act's.
 	AlbumUnsafe Reason = "album_credits_an_unsafe_artist"
-	// OtherHasName: another artist of ours, with no id to trust, has the credited
-	// name, and the one with the id does not, so the id may be on the wrong one.
+	// OtherHasName: another artist of ours has the credited name, and the one with
+	// the id does not, so the id may be on the wrong one.
 	OtherHasName Reason = "another_artist_has_the_name"
 	// AlbumUnconfirmed: the album has no artist, or one that MusicBrainz credits
 	// neither by id nor as a part of a joint entry. The album may be the wrong
@@ -66,15 +66,15 @@ type Report struct {
 	// FieldExclusions counts the entries on one field, which hold back nothing here.
 	FieldExclusions int `json:"exclusions_on_one_field"`
 	// ExcludedGone are the excluded artists that this database does not have, such
-	// as one joined into its duplicate: they hold back nothing, and the entry may
-	// belong on another. ExcludedReleasesUnread are the excluded releases that
-	// were not looked at: gone, or without a release group id.
-	ExcludedGone           []uint   `json:"excluded_artists_not_in_database"`
-	ExcludedReleasesUnread []uint   `json:"excluded_releases_not_looked_at"`
-	Upcoming               string   `json:"upcoming_rule"`
-	Rules                  []string `json:"rules"`
-	Counts                 Counts   `json:"counts"`
-	Sample                 Sample   `json:"sample"`
+	// as one joined into its duplicate, and whom of ours the exclusion counts for
+	// instead. ExcludedReleasesUnread are the excluded releases that were not looked
+	// at: gone, or without a release group id.
+	ExcludedGone           []mbtool.GoneArtist `json:"excluded_artists_not_in_database"`
+	ExcludedReleasesUnread []uint              `json:"excluded_releases_not_looked_at"`
+	Upcoming               string              `json:"upcoming_rule"`
+	Rules                  []string            `json:"rules"`
+	Counts                 Counts              `json:"counts"`
+	Sample                 Sample              `json:"sample"`
 	// Proposed and Held are in one order: the artists with an upcoming show, the
 	// soonest first, then the others by id; the albums of one artist by id.
 	Proposed []Credit `json:"proposed"`

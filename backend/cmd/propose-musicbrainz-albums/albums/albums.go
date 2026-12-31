@@ -20,12 +20,13 @@ const (
 	// download lacks, by the same artist and with the same or nearly the same title,
 	// or by nobody and with the same.
 	PossibleMatch Reason = "possible_match"
-	// SameAlbumHere: we have an album of the artist with the title, type and year,
-	// under another id, so MusicBrainz may have the one album twice.
-	SameAlbumHere Reason = "same_title_type_and_year_here"
+	// SameAlbumHere: we have an album of the artist with the title and type under
+	// another id, so MusicBrainz may have the one album twice. The year does not
+	// matter: the second entry can be dated by a reissue.
+	SameAlbumHere Reason = "same_title_and_type_here"
 	// SameAlbumListed: the same of another album in this report. All of them are
 	// held back.
-	SameAlbumListed Reason = "same_title_type_and_year_in_this_report"
+	SameAlbumListed Reason = "same_title_and_type_in_this_report"
 	// OnExcludedRelease: a release of ours has the album's id, and a file of
 	// excluded releases names it, so it may be there for the wrong artist.
 	OnExcludedRelease Reason = "here_on_an_excluded_release"
@@ -98,9 +99,10 @@ type Report struct {
 	Counts               Counts              `json:"counts"`
 	// Labels has a row for each MusicBrainz label with a name like one of ours.
 	Labels []LabelRow `json:"labels"`
-	// LabelsNotFound are ours that no MusicBrainz label is named like.
-	LabelsNotFound []OurLabel `json:"our_labels_not_in_download"`
-	Sample         Sample     `json:"sample"`
+	// LabelsUnmatched are ours without a row: no MusicBrainz label is named like
+	// them, or it is certain to be another one of ours.
+	LabelsUnmatched []OurLabel `json:"our_labels_without_a_match"`
+	Sample          Sample     `json:"sample"`
 	// Proposed and Held are in one order: by era; then the artists with an upcoming
 	// show, the soonest first, then the others by id; then by date, and by title.
 	// An album by several artists of ours stands with the first of them.
@@ -177,7 +179,8 @@ type Artist struct {
 	TheirID        string `json:"musicbrainz_current_id"`
 	TheirName      string `json:"musicbrainz_name"`
 	Disambiguation string `json:"disambiguation"`
-	NameDiffers    bool   `json:"name_differs"`
+	// NameDiffers is set when Name is not TheirName, whatever the credit says.
+	NameDiffers bool `json:"name_differs"`
 }
 
 // Doubted is an artist of ours who may be the credited one.
@@ -272,14 +275,15 @@ type LabelRow struct {
 	Type           string `json:"musicbrainz_type"`
 	Disambiguation string `json:"disambiguation"`
 	// New counts all albums and EPs of the era New on the label. The next ones are
-	// parts of it, which leave Proposed: those we have, those in Held, those of
-	// ByStrangers, and those of artists of ours of whom none has a safe id. The rest
-	// credit nobody in particular, such as Various Artists.
+	// parts of it, which with Proposed add up to it: those we have, those in Held,
+	// those of ByStrangers, those of artists of ours of whom none has a safe id, and
+	// those that credit nobody in particular, such as Various Artists.
 	New            int `json:"new_albums"`
 	NewHere        int `json:"new_albums_we_have"`
 	NewHeld        int `json:"new_albums_held"`
 	NewByStrangers int `json:"new_albums_by_artists_we_lack"`
 	NewByDoubted   int `json:"new_albums_by_artists_without_a_safe_id"`
+	NewByNobody    int `json:"new_albums_by_nobody_in_particular"`
 	// Proposed counts proposals by era.
 	Proposed map[Era]int `json:"proposed"`
 }

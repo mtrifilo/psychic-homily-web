@@ -96,3 +96,16 @@ func SayCounts[K ~string](w io.Writer, counts map[K]int) {
 	}
 	Say(w, "\n")
 }
+
+// SayGone prints the excluded artists that this database does not have. One who
+// counts for nobody can have been joined into an entry of another name.
+func SayGone(w io.Writer, who string, gone []GoneArtist) {
+	Say(w, "%s that this database does not have: %d\n", who, len(gone))
+	for _, g := range gone {
+		to := "NOBODY has the name, so the exclusion does nothing: look for the entry it was joined into"
+		if len(g.AppliesTo) > 0 {
+			to = fmt.Sprintf("counts for ours with the name: %v", g.AppliesTo)
+		}
+		Say(w, "  artist %d, %s: %s\n", g.ArtistID, Clean(strings.Join(g.Names, " or ")), to)
+	}
+}

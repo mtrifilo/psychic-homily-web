@@ -26,9 +26,9 @@ var rules = []string{
 	"The date is the earliest one of the official pressings, as far as MusicBrainz knows it: a day, a month or a year. Of 2026-03 and 2026 it takes 2026-03. A month cannot be stored without its day, so release_year alone is given for it.",
 	"announceable is what catalog.ReleaseAnnounceable said at generated_at. The answer changes with the day: an album with a year alone is new until 31 December of that year (UTC), and one with a day for 180 days.",
 	"album_excluded_for_the_artist: a file says that the album is another act's. An album that credits this artist and another of ours is held back whole; whether the other should get it alone is not decided.",
-	"possible_match: a release of ours without a MusicBrainz id, or with one that the download lacks, by the same artist or by another entry of ours with the name, has the same title or nearly so, or one by nobody has the same title. Nearly the same: without brackets, a subtitle, the act's name or a final EP or LP; or one letter changed, or two from eight letters on, but no digit and nothing in a title of three letters. It can also be the single of the same name.",
-	"same_title_type_and_year: we have the album under another MusicBrainz id (here), or another album in this report has them (in_this_report). MusicBrainz may have one album twice, or the artist made two of one name. An unknown year counts as the same.",
-	"same_title_here and same_title_in_this_report: an album with that title and another MusicBrainz id. When its type or year is another one, or a note in brackets, it holds nothing back.",
+	"possible_match: a release of ours without a MusicBrainz id, or with one that the download lacks, by the same artist or by another entry of ours with the name, has the same title or nearly so, or one by nobody has the same title. Volume and part, and their numbers, count the same however they are written. Nearly the same: without brackets, a subtitle, the act's name or a final EP or LP; or one letter changed, or two from eight letters on, but no digit and nothing in a title of three letters. It can also be the single of the same name.",
+	"same_title_and_type: we have an album of the artist with both under another MusicBrainz id (here), or another album in this report has them (in_this_report). MusicBrainz may have one album twice, also with the year of a reissue, or the artist made two of one name.",
+	"same_title_here and same_title_in_this_report: an album with that title and another MusicBrainz id. When its type or a note in brackets is another one, it holds nothing back.",
 	"may_be_older_than_its_date: a promotional, withdrawn or other pressing is from an earlier year, or, of new albums, an official pressing has no date. An older album with such a pressing is proposed, with may_be_older_because.",
 	"new_albums_by_artists_we_lack: held back by nothing, so may_be_older_because can be there too.",
 	"The label is the one on any pressing that is no bootleg, reissues included. Our labels have no MusicBrainz id, so a label is ours for certain only by a whole name that no other label has, and that is no distributor or other company (other_kind). Which label an album with several shows is not decided.",
@@ -142,8 +142,10 @@ func group(proposed []albums.Album, era albums.Era) albums.Group {
 
 // drawSample takes half of the sample from the new albums.
 func drawSample(proposed []albums.Album, size int) albums.Sample {
-	// An album's place in the list, which is the same for the same proposals,
-	// stands for it.
+	// The place of an album among the ids stands for it: its place in the report
+	// changes with the shows.
+	proposed = slices.Clone(proposed)
+	slices.SortFunc(proposed, func(a, b albums.Album) int { return strings.Compare(a.ReleaseGroupID, b.ReleaseGroupID) })
 	var fresh, rest []uint
 	for i, a := range proposed {
 		if a.Era == albums.New {
@@ -165,8 +167,8 @@ func printReport(w io.Writer, r albums.Report) {
 	mbtool.SayCounts(w, c.ArtistsDoubted)
 	mbtool.Say(w, "Our releases: %d (without a release group id: %d, with one that is not in the download: %d)\n", c.Releases, c.ReleasesWithoutID, c.ReleasesUnknownID)
 	mbtool.Say(w, "Excluded releases that this database does not have: %d\n", len(r.ExcludedReleasesGone))
-	printGone(w, "Excluded artists", r.ExcludedGone)
-	printGone(w, "Artists with an excluded album", r.ExcludedAlbumsGone)
+	mbtool.SayGone(w, "Excluded artists", r.ExcludedGone)
+	mbtool.SayGone(w, "Artists with an excluded album", r.ExcludedAlbumsGone)
 	mbtool.Say(w, "Excluded albums that the download does not have: %d; albums held back by the others: %d\n", c.ExcludedAlbumsUnknown, c.HeldAny[albums.ArtistBlocked])
 	mbtool.Say(w, "Release groups of the safe artists: %d\n  neither album nor EP:", c.Credited)
 	mbtool.SayCounts(w, c.OtherTypes)
@@ -189,14 +191,14 @@ func printReport(w io.Writer, r albums.Report) {
 	mbtool.Say(w, "  joining words:")
 	mbtool.SayCounts(w, c.HeldWords)
 
-	mbtool.Say(w, "\nMusicBrainz labels named like ours, and their albums and EPs dated %d or later: all; those we have; proposed; held back; by artists we lack; by artists of ours without a safe id. Last, the older ones proposed.\n  %4s %5s %9s %5s %8s %8s %6s  label\n",
-		r.NewFromYear, "all", "have", "proposed", "held", "we lack", "no id", "older")
+	mbtool.Say(w, "\nMusicBrainz labels named like ours, and their albums and EPs dated %d or later: all; those we have; proposed; held back; by artists we lack; by artists of ours without a safe id; by nobody in particular, such as Various Artists. Last, the older ones proposed.\n  %4s %5s %9s %5s %8s %8s %7s %6s  label\n",
+		r.NewFromYear, "all", "have", "proposed", "held", "we lack", "no id", "nobody", "older")
 	for _, row := range r.Labels {
-		mbtool.Say(w, "  %4d %5d %9d %5d %8d %8d %6d  %s (label %d), %s of %s %s %q\n", row.New, row.NewHere, row.Proposed[albums.New], row.NewHeld, row.NewByStrangers, row.NewByDoubted, row.Proposed[albums.Older],
+		mbtool.Say(w, "  %4d %5d %9d %5d %8d %8d %7d %6d  %s (label %d), %s of %s %s %q\n", row.New, row.NewHere, row.Proposed[albums.New], row.NewHeld, row.NewByStrangers, row.NewByDoubted, row.NewByNobody, row.Proposed[albums.Older],
 			mbtool.Clean(row.OurLabel.Name), row.LabelID, row.Likeness, mbtool.Clean(row.Name), row.MBID, mbtool.Clean(row.Disambiguation))
 	}
-	for _, l := range r.LabelsNotFound {
-		mbtool.Say(w, "  no label like %s (label %d)\n", mbtool.Clean(l.Name), l.LabelID)
+	for _, l := range r.LabelsUnmatched {
+		mbtool.Say(w, "  no label like %s (label %d), or it is another one of ours\n", mbtool.Clean(l.Name), l.LabelID)
 	}
 	certain, doubted := 0, 0
 	for _, a := range r.ByStrangers {
@@ -238,13 +240,6 @@ func printReport(w io.Writer, r albums.Report) {
 		mbtool.Say(w, " %s %d", t.Table, t.Rows)
 	}
 	mbtool.Say(w, "\n\nSample for a check by hand: %d proposals, seed %d\n", len(r.Sample.Albums), r.Sample.Seed)
-}
-
-func printGone(w io.Writer, who string, gone []mbtool.GoneArtist) {
-	mbtool.Say(w, "%s that this database does not have: %d\n", who, len(gone))
-	for _, g := range gone {
-		mbtool.Say(w, "  artist %d, %s; counts for ours with the name: %v\n", g.ArtistID, mbtool.Clean(strings.Join(g.Names, " or ")), g.AppliesTo)
-	}
 }
 
 func printGroup(w io.Writer, g albums.Group) {

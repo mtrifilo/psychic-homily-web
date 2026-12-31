@@ -44,17 +44,21 @@ func wordsOf(key, short string) []string {
 	for i, word := range words {
 		if same, ok := sameWord[word]; ok {
 			words[i] = same
+		} else if same, ok := sameNumber[word]; ok && i > 0 && (words[i-1] == "vol" || words[i-1] == "pt") {
+			words[i] = same
 		}
 	}
 	return words
 }
 
 // sameWord gives one form to words that titles write in two ways. The Roman
-// numerals I, V and X are left out, since they are letters and words too.
+// numerals I, V and X are letters and words too, so they are in sameNumber, which
+// counts only after "vol" or "pt".
 var sameWord = map[string]string{"volume": "vol", "part": "pt", "ii": "2", "iii": "3", "iv": "4", "vi": "6", "vii": "7", "viii": "8", "ix": "9"}
+var sameNumber = map[string]string{"i": "1", "v": "5", "x": "10"}
 
-// ofAct are the words of a title without the act's name before them. A title that
-// says it has none is the name itself.
+// ofAct are the words of a title without the act's name before them, both from
+// titleWords. A title that says it has none is the name itself.
 func ofAct(words, act []string) []string {
 	switch joined := strings.Join(words, ""); {
 	case joined == "selftitled" || joined == "untitled" || joined == "st":

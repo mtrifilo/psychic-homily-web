@@ -32,18 +32,31 @@ type decider struct {
 // holding is why a credit is held back, in words.
 type holding map[credits.Reason]string
 
+// inOrder gives the reasons in the order of credits.Reasons, and the words of each.
+// One missing there is left out, which would turn a held credit into a proposal.
+func (h holding) inOrder() (reasons []credits.Reason, why []string) {
+	for _, reason := range credits.Reasons {
+		if text, ok := h[reason]; ok {
+			reasons, why = append(reasons, reason), append(why, text)
+		}
+	}
+	return reasons, why
+}
+
 // decideAll fills in the lists of r and the counts of what it passes over. The
 // lists keep the order of artists, and for one artist that of albums.
-func decideAll(r *credits.Report, artists []*ourArtist, albums []*ourAlbum, theirs *mbdump.AlbumCredits, excluded exclusions) {
+func decideAll(r *credits.Report, artists []*ourArtist, albums []*ourAlbum, theirs *mbdump.AlbumCredits, excluded exclusions) error {
 	d := decider{theirs: theirs, ids: mbtool.NewArtistIDs(artists, theirs.Artists, excluded.artists), excludedReleases: excluded.releases,
 		found: map[*ourArtist][]credits.Credit{}, joint: map[*ourArtist][]credits.Album{}, report: r}
 	r.Proposed, r.Held, r.NotInDownload, r.JointEntries = []credits.Credit{}, []credits.Credit{}, []credits.Album{}, []credits.JointEntry{}
 	r.Counts.RolesDiffer = map[string]int{}
-	r.Counts.ArtistIDsUnknown, r.ExcludedGone = d.ids.Unknown, d.ids.ExcludedGone
+	r.Counts.ArtistIDsUnknown = d.ids.Unknown
 	releasesUnread := maps.Clone(excluded.releases)
 	for _, album := range albums {
 		delete(releasesUnread, album.ReleaseID)
-		d.decideAlbum(album)
+		if err := d.decideAlbum(album); err != nil {
+			return err
+		}
 	}
 	r.ExcludedReleasesUnread = append([]uint{}, slices.Sorted(maps.Keys(releasesUnread))...)
 	for _, a := range artists {
@@ -58,6 +71,7 @@ func decideAll(r *credits.Report, artists []*ourArtist, albums []*ourAlbum, thei
 			r.JointEntries = append(r.JointEntries, credits.JointEntry{ArtistID: a.ArtistID, Name: a.Name, Albums: held})
 		}
 	}
+	return nil
 }
 
 // holdingOf is what is known against an id, as reasons to hold a credit back.
@@ -69,14 +83,14 @@ func holdingOf(doubts map[mbtool.IDDoubt]string) holding {
 	return held
 }
 
-func (d *decider) decideAlbum(album *ourAlbum) {
+func (d *decider) decideAlbum(album *ourAlbum) error {
 	r := d.report
 	r.Counts.Albums++
 	their := d.theirs.Albums[album.ReleaseGroupID]
 	if their == nil {
 		r.Counts.AlbumsNotInDownload++
 		r.NotInDownload = append(r.NotInDownload, album.Album)
-		return
+		return nil
 	}
 	if their.MBID != album.ReleaseGroupID {
 		r.Counts.AlbumsWithOldID++
@@ -145,18 +159,18 @@ func (d *decider) decideAlbum(album *ourAlbum) {
 			if why := d.ids.OtherWithName(a, c); why != "" {
 				held[credits.OtherHasName] = why
 			}
-			for _, reason := range credits.Reasons {
-				why, ok := held[reason]
-				if !ok {
-					why, ok = albumHeld[reason]
+			for reason, why := range albumHeld {
+				if _, ok := held[reason]; !ok {
+					held[reason] = why
 				}
-				if ok {
-					missing.Reasons, missing.Why = append(missing.Reasons, reason), append(missing.Why, why)
-				}
+			}
+			if missing.Reasons, missing.Why = held.inOrder(); len(missing.Reasons) != len(held) {
+				return fmt.Errorf("the credit of artist %d on release %d is held back for a reason that credits.Reasons lacks: %v", a.ArtistID, album.ReleaseID, held)
 			}
 			d.found[a] = append(d.found[a], missing)
 		}
 	}
+	return nil
 }
 
 // creditedNow describes the artists the album has, notes the joint entries among

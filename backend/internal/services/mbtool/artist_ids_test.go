@@ -32,7 +32,6 @@ func TestArtistIDs(t *testing.T) {
 	assert.Equal(t, "the id of artist 2, Moon, is also on artist 3, Luna", ids.Doubts(moon)[SharedID], "an old id and the current one are one id")
 	assert.Equal(t, []*OurArtist{moon, luna}, ids.Holders("moon"))
 	assert.Equal(t, 1, ids.Unknown)
-	assert.Equal(t, []uint{9}, ids.ExcludedGone)
 
 	assert.Equal(t, []*OurArtist{none}, ids.Named(mbdump.CreditedArtist{Name: "Sun", CreditedAs: "The Sun"}), "one with a safe id is not told by the name")
 	assert.Empty(t, ids.OtherWithName(sun, mbdump.CreditedArtist{Name: "Sun", CreditedAs: "Sun"}))

@@ -19,6 +19,7 @@ import (
 	"psychic-homily-backend/internal/config"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/mbdump/mbdumptest"
+	"psychic-homily-backend/internal/services/mbtool"
 	"psychic-homily-backend/internal/testutil"
 )
 
@@ -129,7 +130,7 @@ func (s *RunSuite) TestRun() {
 	s.Require().NoError(json.Unmarshal(raw, &r))
 	s.True(r.DryRun)
 	s.Contains(r.Database, `ENVIRONMENT="test"`)
-	s.Equal([]uint{999999}, r.ExcludedGone)
+	s.Equal([]mbtool.GoneArtist{{ArtistID: 999999, Names: []string{}, AppliesTo: []uint{}}}, r.ExcludedGone)
 	s.Require().Len(r.Proposed, 2)
 	first, second := r.Proposed[0], r.Proposed[1]
 	s.Equal([]any{star, guest, "featured", "feat.", 1}, []any{first.Artist.ArtistID, first.Album.ReleaseID, first.Role, first.Word, first.MusicBrainz.Position}, "an upcoming show comes first")

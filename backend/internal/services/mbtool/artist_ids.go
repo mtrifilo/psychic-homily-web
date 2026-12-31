@@ -3,7 +3,6 @@ package mbtool
 import (
 	"cmp"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
@@ -36,17 +35,13 @@ type ArtistIDs struct {
 
 	// Unknown counts the artists whose id the download lacks.
 	Unknown int
-	// ExcludedGone are the excluded artists that are not among ours, in order.
-	ExcludedGone []uint
 }
 
 // NewArtistIDs takes all our artists, the current id of each of their ids that the
 // download has (mbdump.AlbumCredits.Artists), and Exclusions.Artists.
 func NewArtistIDs(artists []*OurArtist, current map[string]string, excluded map[uint][]string) *ArtistIDs {
 	ids := &ArtistIDs{current: current, excluded: excluded, holders: map[string][]*OurArtist{}, byName: map[string][]*OurArtist{}, everyone: map[string][]*OurArtist{}}
-	gone := maps.Clone(excluded)
 	for _, a := range artists {
-		delete(gone, a.ArtistID)
 		if a.MBID == "" {
 			continue
 		}
@@ -61,7 +56,6 @@ func NewArtistIDs(artists []*OurArtist, current map[string]string, excluded map[
 			ids.byName[NameKey(a.Name)] = append(ids.byName[NameKey(a.Name)], a)
 		}
 	}
-	ids.ExcludedGone = append([]uint{}, slices.Sorted(maps.Keys(gone))...)
 	return ids
 }
 
