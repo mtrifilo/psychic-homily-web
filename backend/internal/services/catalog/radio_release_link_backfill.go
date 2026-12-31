@@ -17,6 +17,9 @@ import (
 type RadioReleaseLinkOutcome string
 
 const (
+	// RadioReleaseLinkKeptReviewed: a person reviewed this play's link to this
+	// release (RadioReleaseLinkBackfillOptions.Reviewed); no rule judges it.
+	RadioReleaseLinkKeptReviewed RadioReleaseLinkOutcome = "kept_reviewed"
 	// RadioReleaseLinkKeptAdmin: an admin chose the release
 	// (release_link_source 'admin'); the backfill never judges it.
 	RadioReleaseLinkKeptAdmin RadioReleaseLinkOutcome = "kept_admin"
@@ -46,6 +49,7 @@ const (
 
 // RadioReleaseLinkOutcomes lists every outcome in report order.
 var RadioReleaseLinkOutcomes = []RadioReleaseLinkOutcome{
+	RadioReleaseLinkKeptReviewed,
 	RadioReleaseLinkKeptAdmin,
 	RadioReleaseLinkKeptCredited,
 	RadioReleaseLinkKeptUniqueTitle,
@@ -110,9 +114,23 @@ type RadioReleaseLinkReport struct {
 	// key counts plays whose release link carries no source.
 	SourceCounts map[string]int
 	Changes      []RadioReleaseLinkChange
+	// StaleReviews holds every Reviewed entry that no longer describes its
+	// play, ordered by play id; such a play is judged as if it were not listed.
+	StaleReviews []RadioReleaseLinkStaleReview
 	// Cleared and Relinked count rows written; both stay zero on a dry run.
 	Cleared  int64
 	Relinked int64
+}
+
+// RadioReleaseLinkStaleReview is a Reviewed entry whose play is gone or no
+// longer has the reviewed release.
+type RadioReleaseLinkStaleReview struct {
+	PlayID            uint
+	ReviewedReleaseID uint
+	PlayGone          bool
+	// CurrentReleaseID is the play's release now, nil when it has none or the
+	// play is gone.
+	CurrentReleaseID *uint
 }
 
 // RadioReleaseLinkBackfillOptions controls BackfillRadioReleaseLinks.
@@ -121,6 +139,9 @@ type RadioReleaseLinkBackfillOptions struct {
 	DryRun bool
 	// Limit caps the plays scanned, lowest id first; 0 scans all.
 	Limit int
+	// Reviewed maps a play id to the release a person confirmed for it. A play
+	// that still has that release is kept before any rule judges it.
+	Reviewed map[uint]uint
 	// BeforeApply, when set on a live run, receives the evaluated report
 	// inside the transaction before any write; an error aborts the run with
 	// nothing written.
@@ -134,6 +155,8 @@ type RadioReleaseLinkBackfillOptions struct {
 // touching only release_id and release_link_source. Its judgement differs
 // from the matcher, which only chooses a release for a play it is matching:
 //
+//   - A play whose release is the one opts.Reviewed lists for it is kept and
+//     never judged.
 //   - A release an admin chose (release_link_source 'admin') is kept and
 //     never judged.
 //   - A play with a linked artist keeps any release credited to that artist,
@@ -151,7 +174,6 @@ type RadioReleaseLinkBackfillOptions struct {
 // applied the changes.
 func BackfillRadioReleaseLinks(db *gorm.DB, opts RadioReleaseLinkBackfillOptions) (*RadioReleaseLinkReport, error) {
 	var report *RadioReleaseLinkReport
-	bodySucceeded := false
 	err := withReleaseLinkBackfillTx(db, opts.DryRun, func(tx *gorm.DB) error {
 		if opts.txProbe != nil {
 			if err := opts.txProbe(tx); err != nil {
@@ -159,9 +181,8 @@ func BackfillRadioReleaseLinks(db *gorm.DB, opts RadioReleaseLinkBackfillOptions
 			}
 		}
 		var err error
-		report, err = evaluateRadioReleaseLinks(tx, opts.Limit)
+		report, err = evaluateRadioReleaseLinks(tx, opts.Limit, opts.Reviewed)
 		if err != nil || opts.DryRun {
-			bodySucceeded = err == nil
 			return err
 		}
 		if opts.BeforeApply != nil {
@@ -169,16 +190,9 @@ func BackfillRadioReleaseLinks(db *gorm.DB, opts RadioReleaseLinkBackfillOptions
 				return err
 			}
 		}
-		if err := applyRadioReleaseLinkChanges(tx, report); err != nil {
-			return err
-		}
-		bodySucceeded = true
-		return nil
+		return applyRadioReleaseLinkChanges(tx, report)
 	})
 	if err != nil {
-		if bodySucceeded && !opts.DryRun {
-			return nil, fmt.Errorf("%w: %w", ErrRadioReleaseLinkCommitUnknown, err)
-		}
 		return nil, err
 	}
 	return report, nil
@@ -191,8 +205,21 @@ var ErrRadioReleaseLinkCommitUnknown = errors.New("commit failed; whether the ch
 
 // withReleaseLinkBackfillTx runs fn in one REPEATABLE READ transaction. A
 // read-only run's transaction is READ ONLY: the server rejects any write in it.
+// When fn succeeded and a writing transaction still failed, the COMMIT did, and
+// the error wraps ErrRadioReleaseLinkCommitUnknown.
 func withReleaseLinkBackfillTx(db *gorm.DB, readOnly bool, fn func(tx *gorm.DB) error) error {
-	return db.Transaction(fn, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: readOnly})
+	fnSucceeded := false
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := fn(tx); err != nil {
+			return err
+		}
+		fnSucceeded = true
+		return nil
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: readOnly})
+	if err != nil && fnSucceeded && !readOnly {
+		return fmt.Errorf("%w: %w", ErrRadioReleaseLinkCommitUnknown, err)
+	}
+	return err
 }
 
 // playWithRelease is a radio play that carries a release_id.
@@ -208,7 +235,7 @@ type playWithRelease struct {
 	titleKey            string
 }
 
-func evaluateRadioReleaseLinks(tx *gorm.DB, limit int) (*RadioReleaseLinkReport, error) {
+func evaluateRadioReleaseLinks(tx *gorm.DB, limit int, reviewed map[uint]uint) (*RadioReleaseLinkReport, error) {
 	var plays []playWithRelease
 	q := tx.Table("radio_plays AS p").
 		Select(`p.id, p.artist_id, p.artist_name, COALESCE(a.name, '') AS linked_artist_name,
@@ -241,14 +268,23 @@ func evaluateRadioReleaseLinks(tx *gorm.DB, limit int) (*RadioReleaseLinkReport,
 	if err != nil {
 		return nil, err
 	}
+	staleReviews, err := loadStaleReviews(tx, reviewed)
+	if err != nil {
+		return nil, err
+	}
 
 	report := &RadioReleaseLinkReport{
 		Scanned:      len(plays),
 		Counts:       make(map[RadioReleaseLinkOutcome]int, len(RadioReleaseLinkOutcomes)),
 		SourceCounts: make(map[string]int),
+		StaleReviews: staleReviews,
 	}
 	for _, p := range plays {
 		report.SourceCounts[p.ReleaseLinkSource]++
+		if reviewed[p.ID] == p.ReleaseID {
+			report.Counts[RadioReleaseLinkKeptReviewed]++
+			continue
+		}
 		current := releaseLinkCandidate{ReleaseID: p.ReleaseID, Title: p.CurrentReleaseTitle, Credits: currentCredits[p.ReleaseID]}
 		outcome, picked := classifyReleaseLink(p, current, candidates[p.titleKey])
 		report.Counts[outcome]++
@@ -298,6 +334,33 @@ func classifyReleaseLink(p playWithRelease, current releaseLinkCandidate, candid
 	default:
 		return RadioReleaseLinkRelinkedUniqueTitle, picked
 	}
+}
+
+// loadStaleReviews returns the reviewed entries whose play is gone or no
+// longer has the reviewed release, ordered by play id. It reads the plays
+// itself because the scan leaves out plays without a release and those beyond
+// the limit.
+func loadStaleReviews(tx *gorm.DB, reviewed map[uint]uint) ([]RadioReleaseLinkStaleReview, error) {
+	if len(reviewed) == 0 {
+		return nil, nil
+	}
+	playIDs := make([]int64, 0, len(reviewed))
+	releaseIDs := make([]int64, 0, len(reviewed))
+	for playID, releaseID := range reviewed {
+		playIDs = append(playIDs, int64(playID))
+		releaseIDs = append(releaseIDs, int64(releaseID))
+	}
+	var stale []RadioReleaseLinkStaleReview
+	if err := tx.Raw(`
+SELECT v.play_id, v.release_id AS reviewed_release_id,
+       p.id IS NULL AS play_gone, p.release_id AS current_release_id
+FROM unnest(?::bigint[], ?::bigint[]) AS v(play_id, release_id)
+LEFT JOIN radio_plays p ON p.id = v.play_id
+WHERE p.release_id IS DISTINCT FROM v.release_id
+ORDER BY v.play_id`, pq.Array(playIDs), pq.Array(releaseIDs)).Scan(&stale).Error; err != nil {
+		return nil, fmt.Errorf("checking the reviewed links: %w", err)
+	}
+	return stale, nil
 }
 
 // loadAdminSetReleaseLinks returns, per play id, the release ids that

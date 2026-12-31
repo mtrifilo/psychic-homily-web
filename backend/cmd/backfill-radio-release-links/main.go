@@ -9,17 +9,23 @@
 // which links the lowest-id credited release and never re-judges a play that
 // keeps its artist (see catalog.BackfillRadioReleaseLinks). A release whose
 // release_link_source is 'admin' (set through the admin link-play endpoint)
-// is kept and never judged. Plays and releases are never deleted, and no
-// column but release_id and release_link_source changes: a relink is marked
-// 'backfill' and a removal clears the source. A change to a link that a
-// link_radio_play audit row names but that is not marked 'admin' is listed in
-// full. The summary counts the scanned links by release_link_source.
+// is kept and never judged. So is a link that --keep lists as reviewed by a
+// person, while the play still has that release; a listed play that is gone or
+// now has another release or none is reported and judged as usual. Plays and
+// releases are never deleted, and no column but release_id and
+// release_link_source changes: a relink is marked 'backfill' and a removal
+// clears the source. A change to a link that a link_radio_play audit row names
+// but that is not marked 'admin' is listed in full. The summary counts the scanned links by release_link_source.
 //
 // Usage:
 //
 //	go run ./cmd/backfill-radio-release-links                                # dry-run (default)
 //	go run ./cmd/backfill-radio-release-links --out plan.csv                 # dry-run, full change list to a file
 //	go run ./cmd/backfill-radio-release-links --confirm --plan plan.csv --out changes.csv  # apply the reviewed plan
+//	go run ./cmd/backfill-radio-release-links --keep keep.csv --out plan.csv # dry-run that keeps the reviewed links (play_id,release_id)
+//	go run ./cmd/backfill-radio-release-links --confirm --keep keep.csv --plan plan.csv --out changes.csv  # apply that plan
+//	go run ./cmd/backfill-radio-release-links --undo changes.csv             # dry-run of undoing a live run
+//	go run ./cmd/backfill-radio-release-links --undo changes.csv --confirm   # undo it
 //	go run ./cmd/backfill-radio-release-links --verbose                      # every change on stdout
 //	go run ./cmd/backfill-radio-release-links --limit 500                    # cap plays scanned
 //	go run ./cmd/backfill-radio-release-links --env .env.stage               # target a specific env
@@ -29,15 +35,23 @@
 // release it had, the release it gets) is written to that new file before any
 // UPDATE, and a failed write removes the file and aborts the run. With --plan,
 // the live run aborts unless its change list equals that reviewed dry-run plan
-// row for row. Evaluation and writes share one REPEATABLE READ transaction:
-// every play is judged as of one snapshot, and if another session changes a
-// play this run updates, nothing is applied and the run can be repeated. When
-// a live run fails before COMMIT, --out is renamed <out>.NOT-APPLIED; when
-// COMMIT itself fails, the outcome is unknown, --out keeps its name, and a dry
-// run shows what is now on the rows. To undo a run, set release_id back to
-// from_release_id and release_link_source back to from_source (NULL when
-// empty) only on rows whose release_id still equals to_release_id (NULL for a
-// removal).
+// row for row. A live run with --keep needs --plan, because that comparison is
+// what refuses a missing or different keep list; it lets one pass that differs
+// only in entries the rules keep anyway, since the changes are then the same.
+// Evaluation and writes share one REPEATABLE READ transaction: every play is
+// judged as of one snapshot, and if another session changes a play this run
+// updates, nothing is applied and the run can be repeated. When a live run
+// fails before COMMIT, --out is renamed <out>.NOT-APPLIED; when COMMIT itself
+// fails, the outcome is unknown, --out keeps its name, and a dry run shows
+// what is now on the rows.
+//
+// --undo takes the --out file of a live run and gives each listed play its
+// from_release_id and from_source back, but only while the play still has
+// exactly what the run left: to_release_id with source 'backfill' after a
+// relink, no release and no source after a removal. A play that is gone, was
+// changed since, already has its earlier link, or whose earlier release no
+// longer exists is skipped and listed. The writes share one REPEATABLE READ
+// transaction, as in a live run.
 package main
 
 import (
@@ -68,6 +82,8 @@ const (
 	// --verbose.
 	removalSampleSize = 50
 	relinkSampleSize  = 20
+	// notAppliedSuffix marks the change list of a live run that rolled back.
+	notAppliedSuffix = ".NOT-APPLIED"
 )
 
 // runOptions are the parsed command-line choices run acts on.
@@ -81,23 +97,30 @@ type runOptions struct {
 	// planPath, with confirm, names a reviewed dry-run change list the live
 	// change list must equal.
 	planPath string
+	// keepPath, when set, names a list of reviewed links the run keeps.
+	keepPath string
+	// undoPath, when set, names the change list of the live run to undo; the
+	// command then judges nothing.
+	undoPath string
 }
 
 func main() {
 	var opts runOptions
 	var envFile string
-	flag.BoolVar(&opts.confirm, "confirm", false, "Apply changes (default: dry-run only); requires --out")
-	flag.BoolVar(&opts.verbose, "verbose", false, "Print every removal and relink")
+	flag.BoolVar(&opts.confirm, "confirm", false, "Apply changes (default: dry-run only); requires --out, except with --undo")
+	flag.BoolVar(&opts.verbose, "verbose", false, "Print every removal and relink, or with --undo every restored link")
 	flag.IntVar(&opts.limit, "limit", 0, "Max plays scanned, lowest id first (0 = all)")
 	flag.StringVar(&opts.outPath, "out", "", "New file to receive every change as CSV (required with --confirm)")
 	flag.StringVar(&opts.planPath, "plan", "", "Reviewed dry-run --out file; with --confirm, abort unless the live change list equals it")
+	flag.StringVar(&opts.keepPath, "keep", "", "CSV with the header play_id,release_id: reviewed links to keep; with --confirm it needs --plan")
+	flag.StringVar(&opts.undoPath, "undo", "", "The --out file of a live run: give its plays their earlier links back (dry-run without --confirm)")
 	flag.StringVar(&envFile, "env", "", "Path to a .env file whose values override the shell; without it, .env.development or else .env fills only unset variables")
 	flag.Parse()
 
 	if err := validateOptions(opts); err != nil {
 		log.Fatal(err)
 	}
-	if opts.confirm && opts.planPath == "" {
+	if opts.confirm && opts.planPath == "" && opts.undoPath == "" {
 		log.Println("WARNING: --confirm without --plan applies whatever this run evaluates, unchecked against a reviewed dry run")
 	}
 
@@ -112,7 +135,11 @@ func main() {
 	if opts.confirm {
 		mode = "LIVE"
 	}
-	fmt.Printf("=== Radio Release Links Backfill (%s) ===\n", mode)
+	action := "Backfill"
+	if opts.undoPath != "" {
+		action = "Undo"
+	}
+	fmt.Printf("=== Radio Release Links %s (%s) ===\n", action, mode)
 	// The resolved target prints before connecting; check it before trusting
 	// a live run's output.
 	fmt.Printf("Target: ENVIRONMENT=%q  db=%s\n\n", os.Getenv(config.EnvEnvironment), redactDatabaseURL(cfg.Database.URL))
@@ -121,11 +148,15 @@ func main() {
 		log.Fatalf("connect db: %v", err)
 	}
 
-	if err := run(db.GetDB(), opts, os.Stdout); err != nil {
+	execute := run
+	if opts.undoPath != "" {
+		execute = runUndo
+	}
+	if err := execute(db.GetDB(), opts, os.Stdout); err != nil {
 		if shared.IsSerializationFailure(err) {
-			log.Fatalf("backfill: another session changed a play this run updates; nothing was applied; re-run (%v)", err)
+			log.Fatalf("%s: another session changed a play this run updates; nothing was applied; re-run (%v)", strings.ToLower(action), err)
 		}
-		log.Fatalf("backfill: %v", err)
+		log.Fatalf("%s: %v", strings.ToLower(action), err)
 	}
 }
 
@@ -151,10 +182,16 @@ func loadEnv(envFile string) {
 // validateOptions rejects flag combinations the command refuses to run.
 func validateOptions(opts runOptions) error {
 	switch {
+	case opts.undoPath != "":
+		if opts.outPath != "" || opts.planPath != "" || opts.keepPath != "" || opts.limit != 0 {
+			return errors.New("--undo takes the whole change list and goes only with --confirm, --verbose and --env")
+		}
 	case opts.confirm && opts.outPath == "":
 		return errors.New("--confirm requires --out <new file>: the change list is the record needed to undo the run")
 	case opts.planPath != "" && !opts.confirm:
 		return errors.New("--plan applies only with --confirm")
+	case opts.confirm && opts.keepPath != "" && opts.planPath == "":
+		return errors.New("--keep with --confirm requires --plan <dry-run file>: only that comparison shows that the dry run kept the same links")
 	case opts.limit < 0:
 		return errors.New("--limit must be 0 (all) or positive")
 	}
@@ -174,13 +211,19 @@ func run(database *gorm.DB, opts runOptions, out io.Writer) error {
 		}
 	}
 	backfill := catalog.RadioReleaseLinkBackfillOptions{DryRun: !opts.confirm, Limit: opts.limit}
+	if opts.keepPath != "" {
+		var err error
+		if backfill.Reviewed, err = readKeepList(opts.keepPath); err != nil {
+			return err
+		}
+	}
 	wroteChangeList := false
 	if opts.confirm {
 		backfill.BeforeApply = func(r *catalog.RadioReleaseLinkReport) error {
 			rows := changeListRows(r.Changes)
 			if plan != nil {
 				if diff := diffChangeLists(plan, rows); diff != "" {
-					return fmt.Errorf("the change list differs from the reviewed plan %s (%s); nothing was applied", opts.planPath, diff)
+					return fmt.Errorf("the change list differs from the reviewed plan %s (%s); nothing was applied; a live run needs the --keep list and the --limit of its dry run", opts.planPath, diff)
 				}
 			}
 			if err := writeChangeList(opts.outPath, rows); err != nil {
@@ -205,7 +248,7 @@ func run(database *gorm.DB, opts runOptions, out io.Writer) error {
 			return err
 		}
 	}
-	if _, err := io.WriteString(out, formatReport(report, opts)); err != nil {
+	if _, err := io.WriteString(out, formatReport(report, len(backfill.Reviewed), opts)); err != nil {
 		if opts.confirm {
 			return fmt.Errorf("changes are committed and listed in %s; printing the report failed: %w", opts.outPath, err)
 		}
@@ -218,7 +261,7 @@ func run(database *gorm.DB, opts runOptions, out io.Writer) error {
 // <path>.NOT-APPLIED, never over an existing file, and adds that to the run's
 // error.
 func markNotApplied(path string, runErr error) error {
-	renamed := path + ".NOT-APPLIED"
+	renamed := path + notAppliedSuffix
 	if _, err := os.Lstat(renamed); err == nil {
 		return fmt.Errorf("%w; none of the changes listed in %s were applied (not renamed: %s exists)", runErr, path, renamed)
 	}
@@ -274,22 +317,23 @@ func diffChangeLists(plan, live [][]string) string {
 	return fmt.Sprintf("%d planned rows absent, %d rows not in the plan", missing, unplanned)
 }
 
+// readChangeList reads a file writeChangeList wrote, header row included.
 func readChangeList(path string) (rows [][]string, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("opening plan: %w", err)
+		return nil, fmt.Errorf("opening change list: %w", err)
 	}
 	defer func() {
 		if closeErr := f.Close(); err == nil && closeErr != nil {
-			err = fmt.Errorf("closing plan: %w", closeErr)
+			err = fmt.Errorf("closing change list: %w", closeErr)
 		}
 	}()
 	rows, err = csv.NewReader(f).ReadAll()
 	if err != nil {
-		return nil, fmt.Errorf("reading plan: %w", err)
+		return nil, fmt.Errorf("reading change list %s: %w", path, err)
 	}
 	if len(rows) == 0 || strings.Join(rows[0], ",") != strings.Join(changeListHeader, ",") {
-		return nil, fmt.Errorf("plan %s is not a change list written by this command", path)
+		return nil, fmt.Errorf("%s is not a change list written by this command", path)
 	}
 	return rows, nil
 }
@@ -338,6 +382,7 @@ func syncDir(dir string) (err error) {
 }
 
 var outcomeLabels = map[catalog.RadioReleaseLinkOutcome]string{
+	catalog.RadioReleaseLinkKeptReviewed:           "Kept: on the reviewed list",
 	catalog.RadioReleaseLinkKeptAdmin:              "Kept: an admin chose the release (never judged)",
 	catalog.RadioReleaseLinkKeptCredited:           "Kept: release credited to the play's artist",
 	catalog.RadioReleaseLinkKeptUniqueTitle:        "Kept: no artist link, unique title, sole credit has the play's artist name",
@@ -352,7 +397,9 @@ var outcomeLabels = map[catalog.RadioReleaseLinkOutcome]string{
 // release link that carries no source.
 var sourceOrder = append(slices.Clone(catalogm.RadioPlayReleaseLinkSources), "")
 
-func formatReport(r *catalog.RadioReleaseLinkReport, opts runOptions) string {
+// formatReport renders the run's report; reviewed is the number of entries on
+// the keep list.
+func formatReport(r *catalog.RadioReleaseLinkReport, reviewed int, opts runOptions) string {
 	out := &strings.Builder{}
 	fmt.Fprintln(out, "=== Summary ===")
 	fmt.Fprintf(out, "Plays with a release link scanned: %d\n", r.Scanned)
@@ -368,6 +415,9 @@ func formatReport(r *catalog.RadioReleaseLinkReport, opts runOptions) string {
 		fmt.Fprintf(out, "  %-82s %d\n", label+":", r.SourceCounts[source])
 	}
 	fmt.Fprintln(out)
+	if opts.keepPath != "" {
+		writeKeepListReport(out, r, reviewed, opts.keepPath)
+	}
 
 	var adminSet []catalog.RadioReleaseLinkChange
 	for _, c := range r.Changes {

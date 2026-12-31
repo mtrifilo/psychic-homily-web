@@ -98,44 +98,66 @@ func firstNonEmpty(groups [][]catalog.RadioReleaseLinkChange) int {
 	return -1
 }
 
-func TestRun_DryRunThenConfirm(t *testing.T) {
-	testDB := testutil.SetupTestPostgres(t)
-	defer testDB.Cleanup()
-	db := testDB.DB
+// linkSeeder creates plays with release links on one episode.
+type linkSeeder struct {
+	t         *testing.T
+	db        *gorm.DB
+	episodeID uint
+	position  int
+}
 
-	tySegall := &catalogm.Artist{Name: "Ty Segall"}
-	niceNice := &catalogm.Artist{Name: "Nice Nice"}
-	boris := &catalogm.Artist{Name: "Boris"}
-	tmbg := &catalogm.Artist{Name: "They Might Be Giants"}
-	for _, a := range []*catalogm.Artist{tySegall, niceNice, boris, tmbg} {
-		require.NoError(t, db.Create(a).Error)
-	}
-	release := func(title string, artistID uint) uint {
-		r := &catalogm.Release{Title: title}
-		require.NoError(t, db.Create(r).Error)
-		require.NoError(t, db.Create(&catalogm.ArtistRelease{ArtistID: artistID, ReleaseID: r.ID, Role: catalogm.ArtistReleaseRoleMain}).Error)
-		return r.ID
-	}
-	chrome := release("Chrome", niceNice.ID)
-	borisFlood := release("Flood", boris.ID)
-	tmbgFlood := release("Flood", tmbg.ID)
-
+func newLinkSeeder(t *testing.T, db *gorm.DB) *linkSeeder {
+	t.Helper()
 	station := &catalogm.RadioStation{Name: "Test Station", Slug: "test-station", BroadcastType: catalogm.BroadcastTypeInternet}
 	require.NoError(t, db.Create(station).Error)
 	show := &catalogm.RadioShow{StationID: station.ID, Name: "Test Show", Slug: "test-show"}
 	require.NoError(t, db.Create(show).Error)
 	episode := &catalogm.RadioEpisode{ShowID: show.ID, AirDate: "2026-05-28"}
 	require.NoError(t, db.Create(episode).Error)
-	play := func(position int, artist *catalogm.Artist, album string, releaseID uint) uint {
-		p := &catalogm.RadioPlay{
-			EpisodeID: episode.ID, Position: position, ArtistName: artist.Name, AlbumTitle: &album,
-			ArtistID: &artist.ID, ReleaseID: &releaseID, MatchState: catalogm.RadioPlayMatchStateMatched,
-		}
-		require.NoError(t, db.Create(p).Error)
-		return p.ID
+	return &linkSeeder{t: t, db: db, episodeID: episode.ID}
+}
+
+func (s *linkSeeder) artist(name string) *catalogm.Artist {
+	s.t.Helper()
+	a := &catalogm.Artist{Name: name}
+	require.NoError(s.t, s.db.Create(a).Error)
+	return a
+}
+
+func (s *linkSeeder) release(title string, artist *catalogm.Artist) uint {
+	s.t.Helper()
+	r := &catalogm.Release{Title: title}
+	require.NoError(s.t, s.db.Create(r).Error)
+	require.NoError(s.t, s.db.Create(&catalogm.ArtistRelease{ArtistID: artist.ID, ReleaseID: r.ID, Role: catalogm.ArtistReleaseRoleMain}).Error)
+	return r.ID
+}
+
+// play creates a play linked to artist and to releaseID, with no
+// release_link_source.
+func (s *linkSeeder) play(artist *catalogm.Artist, album string, releaseID uint) uint {
+	s.t.Helper()
+	s.position++
+	p := &catalogm.RadioPlay{
+		EpisodeID: s.episodeID, Position: s.position, ArtistName: artist.Name, AlbumTitle: &album,
+		ArtistID: &artist.ID, ReleaseID: &releaseID, MatchState: catalogm.RadioPlayMatchStateMatched,
 	}
-	removed := play(1, tySegall, "Chrome", chrome)
-	relinked := play(2, tmbg, "Flood", borisFlood)
+	require.NoError(s.t, s.db.Create(p).Error)
+	return p.ID
+}
+
+func TestRun_DryRunThenConfirm(t *testing.T) {
+	testDB := testutil.SetupTestPostgres(t)
+	defer testDB.Cleanup()
+	db := testDB.DB
+
+	seed := newLinkSeeder(t, db)
+	tySegall, niceNice := seed.artist("Ty Segall"), seed.artist("Nice Nice")
+	boris, tmbg := seed.artist("Boris"), seed.artist("They Might Be Giants")
+	chrome := seed.release("Chrome", niceNice)
+	borisFlood := seed.release("Flood", boris)
+	tmbgFlood := seed.release("Flood", tmbg)
+	removed := seed.play(tySegall, "Chrome", chrome)
+	relinked := seed.play(tmbg, "Flood", borisFlood)
 	require.NoError(t, db.Exec("UPDATE radio_plays SET release_link_source = ? WHERE id = ?", catalogm.RadioPlayReleaseLinkSourceMatcher, removed).Error)
 	releaseOf := func(playID uint) *uint {
 		var p catalogm.RadioPlay
@@ -225,7 +247,7 @@ func TestFormatReport_CountsAdminLinksAndEverySource(t *testing.T) {
 			"":                                         1,
 		},
 	}
-	out := formatReport(report, runOptions{})
+	out := formatReport(report, 0, runOptions{})
 	assert.Regexp(t, `(?m)^  `+regexp.QuoteMeta("Kept: an admin chose the release (never judged):")+` +2$`, out)
 	assert.Regexp(t, `(?m)^By release_link_source \(who chose the release\):\n`+
 		`  matcher: +3\n`+
@@ -274,6 +296,15 @@ func TestValidateOptions(t *testing.T) {
 		{"live run with --out and --plan", runOptions{confirm: true, outPath: "changes.csv", planPath: "plan.csv"}, ""},
 		{"live run without --out", runOptions{confirm: true}, "--confirm requires --out"},
 		{"--plan on a dry run", runOptions{planPath: "plan.csv"}, "--plan applies only with --confirm"},
+		{"dry run with --keep", runOptions{keepPath: "keep.csv"}, ""},
+		{"live run with --keep and --plan", runOptions{confirm: true, outPath: "changes.csv", planPath: "plan.csv", keepPath: "keep.csv"}, ""},
+		{"live run with --keep without --plan", runOptions{confirm: true, outPath: "changes.csv", keepPath: "keep.csv"}, "--keep with --confirm requires --plan"},
+		{"undo dry run", runOptions{undoPath: "changes.csv", verbose: true}, ""},
+		{"live undo needs no --out", runOptions{undoPath: "changes.csv", confirm: true}, ""},
+		{"undo with --out", runOptions{undoPath: "changes.csv", outPath: "x.csv"}, "--undo takes the whole change list"},
+		{"undo with --plan", runOptions{undoPath: "changes.csv", confirm: true, planPath: "x.csv"}, "--undo takes the whole change list"},
+		{"undo with --keep", runOptions{undoPath: "changes.csv", keepPath: "x.csv"}, "--undo takes the whole change list"},
+		{"undo with --limit", runOptions{undoPath: "changes.csv", limit: 5}, "--undo takes the whole change list"},
 		{"negative --limit", runOptions{limit: -1}, "--limit must be 0 (all) or positive"},
 	}
 	for _, tt := range tests {
