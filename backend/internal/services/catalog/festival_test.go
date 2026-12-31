@@ -438,11 +438,12 @@ func (suite *FestivalServiceIntegrationTestSuite) TestListFestivals_FilterBySeri
 // Two editions share a start date and a name, so only the id tie-break keeps the
 // page boundary between them stable.
 func (suite *FestivalServiceIntegrationTestSuite) TestListFestivals_Pages() {
+	cancelledSource := "https://example.com/cancelled"
 	for _, req := range []contracts.CreateFestivalRequest{
 		{Name: "Earlier", SeriesSlug: "earlier", StartDate: "2026-03-01"},
 		{Name: "Same Fest", SeriesSlug: "same-a", StartDate: "2026-06-01"},
 		{Name: "Same Fest", SeriesSlug: "same-b", StartDate: "2026-06-01"},
-		{Name: "Called Off", SeriesSlug: "called-off", StartDate: "2026-06-01", Status: "cancelled"},
+		{Name: "Called Off", SeriesSlug: "called-off", StartDate: "2026-06-01", Status: "cancelled", CancelledSourceURL: &cancelledSource},
 		{Name: "Later", SeriesSlug: "later", StartDate: "2026-09-01"},
 	} {
 		req.EditionYear = 2026
