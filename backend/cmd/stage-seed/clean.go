@@ -2,8 +2,9 @@ package main
 
 // clean removes the tool rows of one instance, or of every instance, with
 // everything that hangs off them: the shows' venue and artist links, text-only
-// names and alert batch rows (by cascade), the links derived between two test
-// artists, and the test accounts' bookmarks and venue alerts.
+// names and alert batch rows (by cascade), the link and the community label
+// derived from a bill two test artists share, and the test accounts' bookmarks
+// and venue alerts.
 // It refuses, deleting nothing, when any row it did not create points at one
 // of them (see foreignRefs).
 func (s *seeder) clean(doomed rowSet) error {

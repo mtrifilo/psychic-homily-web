@@ -145,32 +145,36 @@ func TestPartyNights_MovesWithTheDay(t *testing.T) {
 	assert.Equal(t, "2026-12-17T03:00:00Z", last.UTC().Format(time.RFC3339), "three days after 2026-12-13, at 20:00 in Tucson")
 }
 
-// The nightly derivation links the two artists who share a bill. That link is a
-// fact about the tool's own show, so clean takes it, and a real pair's link
-// stays.
-func TestClean_TakesTheLinkDerivedFromATestBill(t *testing.T) {
+// The nightly jobs link the two artists who share a bill and give the pair a
+// community of its own. Both rows are facts about the tool's own show, so clean
+// takes them, and a real pair's rows stay.
+func TestClean_TakesTheRowsDerivedFromATestBill(t *testing.T) {
 	f := setup(t)
 	require.NoError(t, f.db.Exec(`WITH s AS (INSERT INTO shows (title, event_date, status, created_at, updated_at)
 			VALUES ('Real Show', NOW(), 'approved', NOW(), NOW()) RETURNING id),
 		a AS (INSERT INTO artists (name, created_at, updated_at) VALUES ('Real One', NOW(), NOW()), ('Real Two', NOW(), NOW()) RETURNING id, name)
 		INSERT INTO show_artists (show_id, artist_id, position) SELECT s.id, a.id, CASE a.name WHEN 'Real One' THEN 0 ELSE 1 END FROM s, a`).Error)
-	links := catalog.NewArtistRelationshipService(f.db)
-	_, err := links.DeriveSharedBills(1)
-	require.NoError(t, err)
+	// The rows of the real pair and of each seeded instance.
+	nightly := func(pairs int) {
+		t.Helper()
+		_, err := catalog.NewArtistRelationshipService(f.db).DeriveSharedBills(1)
+		require.NoError(t, err)
+		res, err := catalog.NewRadioService(f.db).ComputeArtistCommunities()
+		require.NoError(t, err)
+		require.Equal(t, pairs, res.Communities)
+		require.EqualValues(t, pairs, derivedLinks(t, f.db))
+	}
 	mustSeed(t, f.db, "party-nights", "--instance", "b", "--confirm")
+	nightly(2)
 	kept := snapshot(t, f.db)
 	start := tableCounts(t, f.db)
 
 	mustSeed(t, f.db, "party-nights", "--confirm")
-	_, err = links.DeriveSharedBills(1)
-	require.NoError(t, err)
-	require.EqualValues(t, 3, derivedLinks(t, f.db), "the real pair and one pair per instance")
+	nightly(3)
+	assert.Contains(t, mustSeed(t, f.db, "party-nights", "--confirm"), "No changes")
 
 	assert.Contains(t, mustSeed(t, f.db, "clean"), "would remove 1 links derived between test artists")
 	mustSeed(t, f.db, "clean", "--confirm")
-	assert.EqualValues(t, 2, derivedLinks(t, f.db))
-	require.NoError(t, f.db.Exec(`DELETE FROM artist_relationships WHERE source_artist_id IN
-		(SELECT id FROM artists WHERE name LIKE 'PSY Stage Test Artist b-%')`).Error)
 	assert.Equal(t, start, tableCounts(t, f.db))
 	assert.Equal(t, kept, snapshot(t, f.db), "instance b is untouched")
 
@@ -181,6 +185,9 @@ func TestClean_TakesTheLinkDerivedFromATestBill(t *testing.T) {
 		+ (SELECT count(*) FROM artists WHERE data_source = 'stage_seed')`).Scan(&left).Error)
 	assert.Zero(t, left)
 	assert.EqualValues(t, 1, derivedLinks(t, f.db), "the real pair's link stays")
+	var labels []string
+	require.NoError(t, f.db.Raw(`SELECT a.name FROM artist_communities c JOIN artists a ON a.id = c.label_artist_id`).Scan(&labels).Error)
+	assert.Equal(t, []string{"Real One"}, labels, "the real pair's community stays")
 }
 
 // A text-only name somebody else put on a test show, and a link between test

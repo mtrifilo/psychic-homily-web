@@ -813,7 +813,8 @@ func (s *seeder) remove(doomed rowSet) error {
 	}
 	// Shows first: their delete cascades to show_venues, show_artists,
 	// show_text_acts, show_dedup_keys, venue_show_alert_batch and
-	// venue_address_lookups, all proven to be tool rows.
+	// venue_address_lookups, and the artists' to artist_communities, all proven
+	// to be tool rows.
 	for _, kind := range slices.Backward(doomed.byKind()) {
 		if len(kind.ids) == 0 {
 			continue

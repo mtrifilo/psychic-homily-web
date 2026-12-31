@@ -130,9 +130,11 @@ func userRefs(doomed rowSet) []userRef {
 //
 // A referencing row counts as the tool's own only in the tables the tool
 // writes: show_venues, show_artists, show_text_acts, show_dedup_keys and
-// venue_show_alert_batch between tool rows, a link derived from a bill two test
-// artists share, and the test accounts' rows in userRefs. Anything else, including a test account's row in any other
-// table, is foreign, so a cleanup refuses rather than guess.
+// venue_show_alert_batch between tool rows, and the test accounts' rows in
+// userRefs; and in the tables nightly jobs derive from a bill two test artists
+// share: that pair's artist_relationships link and its artist_communities
+// label. Anything else, including a test account's row in any other table, is
+// foreign, so a cleanup refuses rather than guess.
 func foreignRefs(tx *gorm.DB, doomed, owned rowSet, testUsers []int64) ([]foreignRef, error) {
 	var refs []foreignRef
 	add := func(where string, n int64) {
@@ -325,6 +327,11 @@ func ownedChildPredicate(child string, owned rowSet) clause {
 		return clause{"c.show_id = ANY(?) AND " + ownedTextActSQL("c"), []any{s}}
 	case "artist_relationships":
 		return ownedArtistLink("c", owned.artists)
+	case "artist_communities":
+		// The nightly job rebuilds this table whole from the links, so a row
+		// labelled by a tool artist holds nobody's data. A community takes in a
+		// real artist only over a link that artist_relationships refuses on.
+		return clause{"c.label_artist_id = ANY(?)", []any{a}}
 	case "show_dedup_keys":
 		return clause{"c.show_id = ANY(?) AND c.artist_id = ANY(?) AND c.venue_id = ANY(?)", []any{s, a, v}}
 	case "venue_show_alert_batch":
