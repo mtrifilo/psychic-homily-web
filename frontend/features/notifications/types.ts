@@ -94,7 +94,7 @@ export interface AlertShowItem {
   id: number
   title: string
   event_date: string
-  /** Absolute from the server; same-origin relative after
+  /** Absolute from the server; an app path after
    *  `normalizeNotificationDeepLinks`. */
   url: string
 }
@@ -173,7 +173,6 @@ export function isCommentNotification(entry: NotificationLogEntry): boolean {
   )
 }
 
-/** isRequestNotification returns true for the PSY-890 request-fulfillment row. */
 /**
  * The app path of a link the backend built to a page of this site.
  *
@@ -181,9 +180,8 @@ export function isCommentNotification(entry: NotificationLogEntry): boolean {
  * FRONTEND_URL, which may name a different origin from the one serving the page
  * (www where the site is served at the apex). Only the path is kept, so the
  * link navigates inside the app: a full page load would cancel the scoped
- * mark-read POST fired from the same click. Nothing is compared with the
- * current origin, so the result is the same on every deployment, and in a
- * server render and the hydrating client.
+ * mark-read POST fired from the same click. It needs no `window`, so a server
+ * render and the hydrating client agree.
  *
  * Only for those server-built links: a URL that may name another site must keep
  * its origin.
@@ -263,47 +261,35 @@ function normalizeAlertShows(
   return changed ? normalized : shows
 }
 
-/** Normalize one log entry's deep links for client-side navigation. */
+/** The fields of a log entry that hold a link the backend built. */
+const DEEP_LINK_FIELDS = [
+  'comment_url',
+  'request_url',
+  'alert_show_url',
+  'alert_venue_url',
+  'alert_release_url',
+] as const satisfies readonly (keyof NotificationLogEntry)[]
+
+/**
+ * Normalize one log entry's deep links for client-side navigation. Returns the
+ * entry it was given when no link changes.
+ */
 export function normalizeNotificationDeepLinks(
   entry: NotificationLogEntry
 ): NotificationLogEntry {
-  const comment_url = entry.comment_url
-    ? toAppPath(entry.comment_url)
-    : entry.comment_url
-  const request_url = entry.request_url
-    ? toAppPath(entry.request_url)
-    : entry.request_url
-  const alert_show_url = entry.alert_show_url
-    ? toAppPath(entry.alert_show_url)
-    : entry.alert_show_url
-  const alert_venue_url = entry.alert_venue_url
-    ? toAppPath(entry.alert_venue_url)
-    : entry.alert_venue_url
-  const alert_release_url = entry.alert_release_url
-    ? toAppPath(entry.alert_release_url)
-    : entry.alert_release_url
+  const changes: Partial<NotificationLogEntry> = {}
+  for (const field of DEEP_LINK_FIELDS) {
+    const href = entry[field]
+    if (!href) continue
+    const path = toAppPath(href)
+    if (path !== href) changes[field] = path
+  }
   const alert_shows = normalizeAlertShows(entry.alert_shows)
-  if (
-    comment_url === entry.comment_url &&
-    request_url === entry.request_url &&
-    alert_show_url === entry.alert_show_url &&
-    alert_venue_url === entry.alert_venue_url &&
-    alert_release_url === entry.alert_release_url &&
-    alert_shows === entry.alert_shows
-  ) {
-    return entry
-  }
-  return {
-    ...entry,
-    comment_url,
-    request_url,
-    alert_show_url,
-    alert_venue_url,
-    alert_release_url,
-    alert_shows,
-  }
+  if (alert_shows !== entry.alert_shows) changes.alert_shows = alert_shows
+  return Object.keys(changes).length > 0 ? { ...entry, ...changes } : entry
 }
 
+/** isRequestNotification returns true for the PSY-890 request-fulfillment row. */
 export function isRequestNotification(entry: NotificationLogEntry): boolean {
   return entry.entity_type === NOTIFICATION_ENTITY_REQUEST_FULFILLMENT_PROPOSED
 }
