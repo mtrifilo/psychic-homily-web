@@ -52,11 +52,13 @@ async function ageTheSignIn(page: Page, userId: number, email: string) {
  * knows only its FRONTEND_URL, so the request names that one.
  */
 async function deleteFromTheBackendsAddress(page: Page) {
-  await page.route('**/auth/account/delete', route =>
-    route.continue({
+  // Sent from here, because the browser puts back its own Origin on `continue`.
+  await page.route('**/auth/account/delete', async route => {
+    const response = await route.fetch({
       headers: { ...route.request().headers(), origin: BACKEND_FRONTEND_URL },
     })
-  )
+    await route.fulfill({ response })
+  })
 }
 
 test('an account with no password signs in again and deletes itself', async ({ page }) => {

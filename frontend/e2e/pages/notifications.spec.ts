@@ -1,5 +1,7 @@
 import { test, expect } from '../fixtures'
 import { workerStorageState } from '../fixtures/auth'
+import { runE2ESql } from '../e2e-db'
+import { USER_COUNT, userEmailForWorker } from '../global-setup'
 import {
   CLIENT_NAVIGATION_TIMEOUT_MS,
   SEEDED_DETAIL_PATHS,
@@ -75,5 +77,50 @@ test.describe('Notifications inbox', () => {
 
     await markReadFinished
     expect(markReadBodies).toEqual([{ ids: [ALERT_ID] }])
+  })
+
+  // Nothing stubbed: the backend builds the link, from an address that is not
+  // the page's (../site-address.ts).
+  test('a real alert opens its show without a page load', async ({
+    authenticatedPage: page,
+  }, testInfo) => {
+    const email = userEmailForWorker(testInfo.workerIndex % USER_COUNT)
+    const slug = SEEDED_DETAIL_PATHS.show.split('/').pop()
+    const alertId = Number(
+      runE2ESql(
+        `INSERT INTO notification_log
+           (user_id, entity_type, entity_id, subject_entity_id, channel, sent_at)
+         SELECT u.id, 'artist_show_alert', s.id, a.id, 'in_app', NOW()
+         FROM users u, shows s, artists a
+         WHERE u.email = '${email}' AND s.slug = '${slug}' AND a.slug = 'calexico'
+         RETURNING id`
+      ).split('\n')[0]
+    )
+    try {
+      await page.goto('/notifications')
+      const row = page.getByRole('main').getByRole('link', { name: /Calexico/ })
+      await expect(row).toBeVisible({ timeout: 10_000 })
+
+      const pageLoads: string[] = []
+      page.on('request', request => {
+        if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+          pageLoads.push(request.url())
+        }
+      })
+      await row.click()
+      await expect(page).toHaveURL(new RegExp(`${SEEDED_DETAIL_PATHS.show}$`), {
+        timeout: CLIENT_NAVIGATION_TIMEOUT_MS,
+      })
+      expect(pageLoads).toEqual([])
+      await expect
+        .poll(() =>
+          runE2ESql(
+            `SELECT read_at IS NOT NULL FROM notification_log WHERE id = ${alertId}`
+          )
+        )
+        .toBe('t')
+    } finally {
+      runE2ESql(`DELETE FROM notification_log WHERE id = ${alertId}`)
+    }
   })
 })
