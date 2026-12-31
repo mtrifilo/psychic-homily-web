@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, fireEvent } from '@testing-library/react'
+import { screen, fireEvent, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
 import { useForm } from '@tanstack/react-form'
@@ -127,6 +127,31 @@ describe('ArtistInput ARIA combobox attributes', () => {
     await user.type(input, 'Radio')
 
     expect(input).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('keeps its suggestions open when the box is left and entered again', () => {
+    mockSearchData = { artists: [{ id: 1, name: 'The Rebels' }] }
+    vi.useFakeTimers()
+    try {
+      renderWithProviders(<TestArtistInput />)
+      const input = screen.getByPlaceholderText('Enter artist name')
+      fireEvent.change(input, { target: { value: 'The' } })
+      fireEvent.blur(input)
+      fireEvent.focus(input)
+      fireEvent.change(input, { target: { value: 'The R' } })
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(screen.getByRole('option', { name: /The Rebel/ })).toBeInTheDocument()
+
+      fireEvent.blur(input)
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(screen.queryByRole('option')).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   // The blur confirm delay used to be an untracked `setTimeout`, so it still

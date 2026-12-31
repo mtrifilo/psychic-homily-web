@@ -980,6 +980,7 @@ export function ShowForm({
                 field={field}
                 onVenueSelect={handleVenueSelect}
                 onVenueNameChange={setVenueName}
+                selectedVenueId={selectedVenue?.id}
               />
             )}
           </form.Field>
