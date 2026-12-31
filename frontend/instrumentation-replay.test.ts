@@ -29,4 +29,14 @@ describe('instrumentation-replay.ts', () => {
       expect.objectContaining({ name: 'Replay' })
     )
   })
+
+  it('records other errors, not requests that got no answer', () => {
+    attachReplay()
+    const { beforeErrorSampling } = replayIntegrationFn.mock.calls[0][0]
+
+    expect(beforeErrorSampling({})).toBe(true)
+    expect(
+      beforeErrorSampling({ tags: { error_type: 'network_failure' } })
+    ).toBe(false)
+  })
 })

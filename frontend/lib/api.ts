@@ -20,6 +20,7 @@ import {
   isAbortError,
 } from './errors'
 import * as Sentry from '@sentry/nextjs'
+import { reportNetworkFailure } from './network-failure-telemetry'
 import { recordRateLimitHit, toTelemetryPath } from './rate-limit-telemetry'
 import { artistEndpoints } from '@/features/artists/api'
 import { venueEndpoints } from '@/features/venues/api'
@@ -609,11 +610,12 @@ export const apiRequest = async <T = unknown>(
   } catch (networkError) {
     // Network failure (backend unreachable, DNS failure, etc.) or an abort;
     // only the former is an outage signal.
-    if (isAuthEndpoint && !isRequestAbort(networkError)) {
-      Sentry.captureException(networkError, {
-        level: 'error',
-        tags: { service: 'auth', error_type: 'network_failure' },
-        extra: { endpoint: telemetryPath },
+    if (!isRequestAbort(networkError)) {
+      reportNetworkFailure({
+        endpointPath,
+        method: config.method || 'GET',
+        isAuthEndpoint,
+        error: networkError,
       })
     }
     throw networkError

@@ -183,13 +183,13 @@ const runtimeTag = (): 'browser' | 'server' =>
 /**
  * Run a reporting call so that a failure inside it can never propagate.
  *
- * Both entry points are invoked from error paths, where a thrown telemetry
+ * Every caller reports from an error path, where a thrown telemetry
  * error would be mistaken for the application error it was reporting on.
  * Swallowing is the right call here: there is nowhere useful to report a
  * failure of the reporting system, and a lost 429 sample is not worth breaking
  * a request over.
  */
-function reportSafely(report: () => void): void {
+export function reportSafely(report: () => void): void {
   try {
     report()
   } catch {

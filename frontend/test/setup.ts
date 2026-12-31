@@ -15,6 +15,7 @@ import { server } from './mocks/server'
 // captureRouterTransitionStart / addIntegration; the rest are defensive stubs so
 // nothing throws if a consumer reaches for a common Sentry API.
 vi.mock('@sentry/nextjs', () => ({
+  getClient: vi.fn(() => undefined),
   captureException: vi.fn(),
   captureMessage: vi.fn(),
   captureEvent: vi.fn(),

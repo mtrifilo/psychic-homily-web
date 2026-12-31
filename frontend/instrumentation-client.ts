@@ -1,4 +1,5 @@
 import * as Sentry from '@sentry/nextjs'
+import { scrubNetworkFailurePage } from './lib/network-failure-telemetry'
 import { toTelemetryPath } from './lib/rate-limit-telemetry'
 import { browserSentryEnvironment } from './lib/sentry-environment'
 
@@ -29,12 +30,15 @@ const recordsReplays = browserSentryEnvironment() === 'production'
 function scrubBreadcrumbUrls(
   breadcrumb: Sentry.Breadcrumb
 ): Sentry.Breadcrumb {
-  const url = breadcrumb.data?.url
-  if (typeof url !== 'string') return breadcrumb
-  return {
-    ...breadcrumb,
-    data: { ...breadcrumb.data, url: toTelemetryPath(url) },
+  if (!breadcrumb.data) return breadcrumb
+  const data = { ...breadcrumb.data }
+  // `url` on requests, `from` and `to` on navigations.
+  for (const field of ['url', 'from', 'to']) {
+    if (typeof data[field] === 'string') {
+      data[field] = toTelemetryPath(data[field])
+    }
   }
+  return { ...breadcrumb, data }
 }
 
 Sentry.init({
@@ -44,6 +48,7 @@ Sentry.init({
   environment: browserSentryEnvironment(),
 
   beforeBreadcrumb: scrubBreadcrumbUrls,
+  beforeSend: scrubNetworkFailurePage,
 
   // Adjust tracing sample rate for production
   // Disable tracing in development to reduce noise
