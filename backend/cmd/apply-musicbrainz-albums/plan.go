@@ -29,6 +29,8 @@ type change struct {
 	Roundup bool `json:"roundup"`
 	// LabelRoundup is whether it goes in that of the label's followers.
 	LabelRoundup bool `json:"label_roundup,omitempty"`
+	// OtherArtists is whether MusicBrainz credits artists whom we lack too.
+	OtherArtists bool `json:"other_artists,omitempty"`
 }
 
 type credit struct {

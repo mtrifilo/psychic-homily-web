@@ -56,7 +56,7 @@
 //
 // Nothing stored says that a label was refused, so it can be added again. By a person
 // or the ph CLI it counts as a new label, and on an album of these days it is in the
-// roundup. apply-musicbrainz-labels tells nobody.
+// roundup, as it is by apply-musicbrainz-labels when the album has its exact day.
 package main
 
 import (

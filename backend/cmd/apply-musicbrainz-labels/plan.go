@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"gorm.io/gorm"
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-labels/albumlabels"
 	catalogm "psychic-homily-backend/internal/models/catalog"
+	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/mbdump"
 	"psychic-homily-backend/internal/services/mbtool"
 )
@@ -35,6 +37,9 @@ type change struct {
 	// Theirs are the MusicBrainz labels that put ours on the album.
 	Theirs []string          `json:"musicbrainz_label_ids"`
 	Group  albumlabels.Group `json:"group"`
+	// LabelRoundup is whether the save puts the album in the weekly roundup of the
+	// label's followers.
+	LabelRoundup bool `json:"label_roundup,omitempty"`
 }
 
 // skip is an album label the source names that is left as it is.
@@ -82,6 +87,8 @@ type storedRelease struct {
 	ID    uint
 	Title string
 	MBID  string `gorm:"column:mbid"`
+	// ReleaseDate is a whole day, or nil when only the year is known, or nothing.
+	ReleaseDate *string
 }
 
 type pair struct{ ReleaseID, LabelID uint }
@@ -95,18 +102,22 @@ type storedLabel struct {
 
 // stored is what a plan is checked against.
 type stored struct {
+	// at decides which albums are new.
+	at       time.Time
 	releases map[uint]storedRelease
 	// names are those of the labels, by id.
 	names map[uint]string
 	// artists are those of each album.
 	artists map[uint][]albumlabels.CreditedArtist
 	labels  map[pair]storedLabel
+	// accrued are the album labels that a roundup of followed labels has or had.
+	accrued map[pair]bool
 }
 
 // loadStored reads the albums and labels that changes name, and every label on
 // those albums.
 func loadStored(tx *gorm.DB, changes []change) (stored, error) {
-	s := stored{releases: map[uint]storedRelease{}, names: map[uint]string{}, artists: map[uint][]albumlabels.CreditedArtist{}, labels: map[pair]storedLabel{}}
+	s := stored{at: time.Now(), accrued: map[pair]bool{}, releases: map[uint]storedRelease{}, names: map[uint]string{}, artists: map[uint][]albumlabels.CreditedArtist{}, labels: map[pair]storedLabel{}}
 	var releases []storedRelease
 	var labels []struct {
 		ID   uint
@@ -117,6 +128,7 @@ func loadStored(tx *gorm.DB, changes []change) (stored, error) {
 		MBID                string `gorm:"column:mbid"`
 	}
 	var rows []storedLabel
+	var accrued []pair
 	var releaseIDs, labelIDs []uint
 	for _, c := range changes {
 		releaseIDs, labelIDs = append(releaseIDs, c.ReleaseID), append(labelIDs, c.LabelID)
@@ -126,11 +138,12 @@ func loadStored(tx *gorm.DB, changes []change) (stored, error) {
 		sql  string
 		into any
 	}{
-		{`SELECT id, title, coalesce(musicbrainz_release_group_id, '') AS mbid FROM releases WHERE id IN @releases`, &releases},
+		{`SELECT id, title, coalesce(musicbrainz_release_group_id, '') AS mbid, to_char(release_date, 'YYYY-MM-DD') AS release_date FROM releases WHERE id IN @releases`, &releases},
 		{`SELECT id, name FROM labels WHERE id IN @labels`, &labels},
 		{`SELECT DISTINCT ar.release_id, ar.artist_id, coalesce(a.musicbrainz_artist_id, '') AS mbid FROM artist_releases ar JOIN artists a ON a.id = ar.artist_id
 WHERE ar.release_id IN @releases ORDER BY ar.release_id, ar.artist_id`, &credits},
 		{`SELECT rl.release_id, rl.label_id, rl.catalog_number, ` + mbtool.OnlyMusicBrainzSQL + ` AS ours FROM release_labels rl WHERE rl.release_id IN @releases`, &rows},
+		{`SELECT release_id, label_id FROM label_release_alert_batch WHERE release_id IN @releases`, &accrued},
 	} {
 		if err := tx.Raw(q.sql, args).Scan(q.into).Error; err != nil {
 			return stored{}, fmt.Errorf("reading albums and labels: %w", err)
@@ -149,6 +162,9 @@ WHERE ar.release_id IN @releases ORDER BY ar.release_id, ar.artist_id`, &credits
 	for _, l := range rows {
 		s.labels[pair{l.ReleaseID, l.LabelID}] = l
 	}
+	for _, p := range accrued {
+		s.accrued[p] = true
+	}
 	return s, nil
 }
 
@@ -160,6 +176,8 @@ func planSave(wanted []change, now stored) plan {
 			p.Skips = append(p.Skips, skip{c, reason})
 			continue
 		}
+		// One that is in a roundup already, or was told by one, is not news again.
+		c.LabelRoundup = !now.accrued[pair{c.ReleaseID, c.LabelID}] && catalog.LabelIsNews(now.releases[c.ReleaseID].ReleaseDate, now.at)
 		p.Changes = append(p.Changes, c)
 	}
 	return p
@@ -248,11 +266,14 @@ WHERE rl.release_id = v.release_id AND rl.label_id = v.label_id AND rl.catalog_n
 // note each page to refresh once.
 func (p plan) Write(tx *gorm.DB) error {
 	var statements []string
+	var roundup func() error
 	switch p.Kind {
 	case mbtool.KindSave:
 		statements = []string{insertSQL, insertSourceSQL}
+		roundup = func() error { return catalog.AccrueLabelReleases(tx, linksOf(p.news()), time.Now()) }
 	case mbtool.KindUndo:
 		statements = []string{deleteSQL}
+		roundup = func() error { return catalog.RetractLabelReleases(tx, linksOf(p.Changes)) }
 	default:
 		return fmt.Errorf("no such plan: %q", p.Kind)
 	}
@@ -261,7 +282,23 @@ func (p plan) Write(tx *gorm.DB) error {
 			return fmt.Errorf("writing the album labels: %w", err)
 		}
 	}
+	if err := roundup(); err != nil {
+		return fmt.Errorf("changing the roundup of followed labels: %w", err)
+	}
 	return nil
+}
+
+// news are the changes that a save puts in the roundup of followed labels.
+func (p plan) news() []change {
+	return slices.DeleteFunc(slices.Clone(p.Changes), func(c change) bool { return !c.LabelRoundup })
+}
+
+func linksOf(changes []change) []catalogm.ReleaseLabel {
+	links := make([]catalogm.ReleaseLabel, len(changes))
+	for i, c := range changes {
+		links[i] = catalogm.ReleaseLabel{ReleaseID: c.ReleaseID, LabelID: c.LabelID}
+	}
+	return links
 }
 
 // checkSaved refuses a record that this command cannot have written. It leaves the

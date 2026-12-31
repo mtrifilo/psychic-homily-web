@@ -23,8 +23,9 @@ import (
 //     accrues when the row is new and the release is announceable;
 //   - CreateMusicBrainzAlbumsTx, new albums from a copy of MusicBrainz: accrues
 //     those its caller marks, which must have their day;
-//   - cmd/apply-musicbrainz-labels, labels for releases we have had for long:
-//     never accrues, and says so to whoever runs it;
+//   - cmd/apply-musicbrainz-labels, labels for releases we have: accrues those that
+//     are news by LabelIsNews, the rule for new albums too, and its undo retracts
+//     them;
 //   - cmd/apply-musicbrainz-repairs, which puts deleted rows back, batch rows
 //     included, and accrues nothing new;
 //   - cmd/remove-album-labels, whose undo puts removed labels back: never accrues;
@@ -61,7 +62,7 @@ func enqueueLabelReleaseAlert(tx *gorm.DB, labelID uint, release *catalogm.Relea
 		return
 	}
 	err := tx.Transaction(func(itx *gorm.DB) error {
-		return accrueLabelReleases(itx, []catalogm.ReleaseLabel{{ReleaseID: release.ID, LabelID: labelID}}, now)
+		return AccrueLabelReleases(itx, []catalogm.ReleaseLabel{{ReleaseID: release.ID, LabelID: labelID}}, now)
 	})
 	if err != nil {
 		slog.Default().Warn("label roundup accrual failed (label link unaffected)",
@@ -69,14 +70,28 @@ func enqueueLabelReleaseAlert(tx *gorm.DB, labelID uint, release *catalogm.Relea
 	}
 }
 
-// accrueLabelReleases puts announceable releases in their labels' roundups of
+// LabelIsNews reports whether a label that a bulk writer puts on a release of this
+// date is news at now for the label's followers, which it never is with the label
+// roundup switched off.
+func LabelIsNews(releaseDate *string, now time.Time) bool {
+	return labelReleaseAlertsEnabled() && dayIsNews(releaseDate, now)
+}
+
+// dayIsNews is ReleaseAnnounceable for a release that must have its day: by a year
+// alone, it would be new for all of that year.
+func dayIsNews(releaseDate *string, now time.Time) bool {
+	if releaseDate == nil {
+		return false
+	}
+	is, _ := catalogm.ReleaseAnnounceable(&catalogm.Release{ReleaseDate: releaseDate}, now)
+	return is
+}
+
+// AccrueLabelReleases puts announceable releases in their labels' roundups of
 // now's week, with one statement for all of them. A pair that accrued before, in
 // any week, stays as it was.
-func accrueLabelReleases(tx *gorm.DB, links []catalogm.ReleaseLabel, now time.Time) error {
-	labelIDs, releaseIDs := make([]uint, len(links)), make([]uint, len(links))
-	for i, l := range links {
-		labelIDs[i], releaseIDs[i] = l.LabelID, l.ReleaseID
-	}
+func AccrueLabelReleases(tx *gorm.DB, links []catalogm.ReleaseLabel, now time.Time) error {
+	labelIDs, releaseIDs := labelLinkIDs(links)
 	return tx.Exec(`
 		INSERT INTO label_release_alert_batch (label_id, release_id, alert_week, created_at)
 		SELECT l.label_id, l.release_id, ?::date, ?
@@ -86,4 +101,25 @@ func accrueLabelReleases(tx *gorm.DB, links []catalogm.ReleaseLabel, now time.Ti
 		AlertWeekStart(now).Format(time.DateOnly), now,
 		pq.Array(labelIDs), pq.Array(releaseIDs),
 	).Error
+}
+
+// RetractLabelReleases takes labels that were taken off their releases again out of
+// the roundups that were not sent. A pair that was sent stays: it keeps the label
+// from being news a second time when it comes back, and a sent roundup leaves out a
+// release that is off the label.
+func RetractLabelReleases(tx *gorm.DB, links []catalogm.ReleaseLabel) error {
+	labelIDs, releaseIDs := labelLinkIDs(links)
+	return tx.Exec(`
+		DELETE FROM label_release_alert_batch b
+		USING unnest(?::bigint[], ?::bigint[]) AS l(label_id, release_id)
+		WHERE b.label_id = l.label_id AND b.release_id = l.release_id AND b.dispatched_at IS NULL
+	`, pq.Array(labelIDs), pq.Array(releaseIDs)).Error
+}
+
+func labelLinkIDs(links []catalogm.ReleaseLabel) (labelIDs, releaseIDs []uint) {
+	labelIDs, releaseIDs = make([]uint, len(links)), make([]uint, len(links))
+	for i, l := range links {
+		labelIDs[i], releaseIDs[i] = l.LabelID, l.ReleaseID
+	}
+	return labelIDs, releaseIDs
 }

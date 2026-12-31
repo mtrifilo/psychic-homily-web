@@ -945,12 +945,28 @@ per user per UTC week across every label they follow. One account setting
 
 What accrues is a label being put on an announceable release, once per (label,
 release): through `POST /admin/labels/{label_id}/releases`, which the `ph` CLI
-uses, or with a new album from `apply-musicbrainz-albums`.
-`apply-musicbrainz-labels` never accrues, nor does the undo of
-`remove-album-labels`. Accrual does not look at who follows
-the label, so a reader who follows it or turns the roundup on in the middle of a
-week gets that whole week. A release whose date is filled in after its label was
-added is not reported.
+uses, or by `apply-musicbrainz-albums` and `apply-musicbrainz-labels`, which
+accrue only releases whose exact day is known. The undo of `remove-album-labels`
+never accrues. Accrual does not look at who follows the label, so a reader who
+follows it or turns the roundup on in the middle of a week gets that whole week. A
+release whose date is filled in after its label was added is not reported.
+
+A record is a **new signing** instead of a release when it is the artist's first
+album or EP on the label, credited to nobody else, and the label has the day on
+which its back catalogue was found complete here. An earlier single, remix or demo
+on the label does not stand in the way; an earlier record of any other type does.
+The flush decides this when it delivers the week (`decideLabelSignings`), so a day
+set before the delivery counts for the whole week, and one set later makes no
+signing in a delivered row. An admin sets it, and an empty string clears it:
+
+```bash
+curl -X PUT "$API/labels/<id>" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"back_catalogue_checked_on":"2026-12-31"}'
+```
+
+The answer to that call shows the stored day; no public one does. Taking the day
+back shows the signings on that label as releases, in delivered rows too, until it
+has a day again.
 
 `DISABLE_LABEL_RELEASE_ALERTS` gates both halves, like the flag above, and dispatched
 rows of `label_release_alert_batch` must stay for the same reason. The tuning

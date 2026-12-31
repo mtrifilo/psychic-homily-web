@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -361,7 +362,8 @@ func (s *LabelService) SearchLabels(query string) ([]*contracts.LabelListRespons
 	return responses, nil
 }
 
-// UpdateLabel updates an existing label
+// UpdateLabel updates an existing label. Its answer is the only one that carries
+// BackCatalogueCheckedOn.
 func (s *LabelService) UpdateLabel(labelID uint, req *contracts.UpdateLabelRequest) (*contracts.LabelDetailResponse, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -442,13 +444,30 @@ func (s *LabelService) UpdateLabel(labelID uint, req *contracts.UpdateLabelReque
 	}
 
 	if len(updates) > 0 {
-		err = s.db.Model(&catalogm.Label{}).Where("id = ?", labelID).Updates(updates).Error
+		updates["updated_at"] = time.Now()
+	}
+	checkedOn := formatOptionalDateString(label.BackCatalogueCheckedOn)
+	if req.BackCatalogueCheckedOn != nil {
+		// It moves no updated_at, which is the sitemap's date of the label's page: the
+		// page does not show it.
+		checkedOn = utils.NilIfEmpty(*req.BackCatalogueCheckedOn)
+		updates["back_catalogue_checked_on"] = checkedOn
+	}
+
+	if len(updates) > 0 {
+		// By table, because a model's update would set updated_at every time.
+		err = s.db.Table("labels").Where("id = ?", labelID).Updates(updates).Error
 		if err != nil {
 			return nil, fmt.Errorf("failed to update label: %w", err)
 		}
 	}
 
-	return s.GetLabel(labelID)
+	updated, err := s.GetLabel(labelID)
+	if err != nil {
+		return nil, err
+	}
+	updated.BackCatalogueCheckedOn = checkedOn
+	return updated, nil
 }
 
 // DeleteLabel deletes a label and sweeps the polymorphic references that

@@ -1,8 +1,11 @@
 package catalog
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/suite"
 
@@ -190,6 +193,35 @@ func (s *LabelHandlerIntegrationSuite) TestUpdateLabel_BySlug() {
 	s.NoError(err)
 	s.NotNil(resp)
 	s.Equal("inactive", resp.Body.Status)
+}
+
+func (s *LabelHandlerIntegrationSuite) TestUpdateLabel_BackCatalogueCheckedOn() {
+	ctx := testhelpers.CtxWithUser(testhelpers.CreateAdminUser(s.deps.DB))
+	label := s.createLabelViaService("Checked Label")
+	put := func(day string) (*UpdateLabelResponse, error) {
+		req := &UpdateLabelRequest{LabelID: fmt.Sprintf("%d", label.ID)}
+		req.Body.BackCatalogueCheckedOn = &day
+		return s.handler.UpdateLabelHandler(ctx, req)
+	}
+	today := time.Now().UTC()
+	for _, bad := range []string{today.AddDate(0, 0, 1).Format(time.DateOnly), "2026-02-30", "2026-12", "yesterday", "0000-01-01", "2026-12-01T00:00:00Z"} {
+		_, err := put(bad)
+		testhelpers.AssertHumaError(s.T(), err, 422)
+	}
+	day := today.Format(time.DateOnly)
+	resp, err := put(day)
+	s.Require().NoError(err)
+	s.Equal(&day, resp.Body.BackCatalogueCheckedOn)
+
+	public, err := s.handler.GetLabelHandler(context.Background(), &GetLabelRequest{LabelID: "checked-label"})
+	s.Require().NoError(err)
+	raw, err := json.Marshal(public.Body)
+	s.Require().NoError(err)
+	s.NotContains(string(raw), "back_catalogue")
+
+	resp, err = put("")
+	s.Require().NoError(err)
+	s.Nil(resp.Body.BackCatalogueCheckedOn)
 }
 
 func (s *LabelHandlerIntegrationSuite) TestUpdateLabel_NotFound() {
