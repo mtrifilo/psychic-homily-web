@@ -2235,11 +2235,41 @@ func (s *ArtistService) DeriveBandcampEmbedForArtist(artistID uint) (*string, er
 	return deriveBandcampEmbedForArtist(s.db, artistID)
 }
 
-// BandcampEmbedWithoutReleases gives the player that recomputeReleaseDerivedEmbeds
-// would write for the artist once the releases in without are deleted, for a
-// caller that has to know it before.
-func BandcampEmbedWithoutReleases(db *gorm.DB, artistID uint, without []uint) (*string, error) {
-	return deriveBandcampEmbedForArtist(db, artistID, without...)
+// BandcampEmbedsWithoutReleases gives by artist the player that
+// recomputeReleaseDerivedEmbeds would write once the releases in without are
+// deleted, for a caller that has to know it before. An artist that would have none
+// is missing.
+func BandcampEmbedsWithoutReleases(db *gorm.DB, artistIDs, without []uint) (map[uint]string, error) {
+	var credits []struct{ ArtistID, ReleaseID uint }
+	if err := db.Table("artist_releases").Distinct("artist_id", "release_id").Where("artist_id IN ?", artistIDs).Scan(&credits).Error; err != nil {
+		return nil, fmt.Errorf("failed to get the artists' release ids: %w", err)
+	}
+	creditedTo := map[uint][]uint{}
+	for _, c := range credits {
+		if !slices.Contains(without, c.ReleaseID) {
+			creditedTo[c.ReleaseID] = append(creditedTo[c.ReleaseID], c.ArtistID)
+		}
+	}
+	embeds := map[uint]string{}
+	if len(creditedTo) == 0 {
+		return embeds, nil
+	}
+	var releases []catalogm.Release
+	if err := db.Preload("ExternalLinks").Where("id IN ?", slices.Collect(maps.Keys(creditedTo))).Find(&releases).Error; err != nil {
+		return nil, fmt.Errorf("failed to load releases for embed derivation: %w", err)
+	}
+	byArtist := map[uint][]catalogm.Release{}
+	for _, release := range releases {
+		for _, artistID := range creditedTo[release.ID] {
+			byArtist[artistID] = append(byArtist[artistID], release)
+		}
+	}
+	for artistID, own := range byArtist {
+		if url := selectBandcampEmbedFromReleases(own); url != nil {
+			embeds[artistID] = *url
+		}
+	}
+	return embeds, nil
 }
 
 // deriveBandcampEmbedForArtist is the transaction-aware core of
@@ -2248,7 +2278,7 @@ func BandcampEmbedWithoutReleases(db *gorm.DB, artistID uint, without []uint) (*
 // embed inside the SAME transaction as the triggering release write (a failed
 // embed update then rolls back together with the release change). The exported
 // method delegates here with s.db; the hooks pass tx.
-func deriveBandcampEmbedForArtist(db *gorm.DB, artistID uint, without ...uint) (*string, error) {
+func deriveBandcampEmbedForArtist(db *gorm.DB, artistID uint) (*string, error) {
 	// Release IDs the artist is credited on (any role).
 	var releaseIDs []uint
 	if err := db.Table("artist_releases").
@@ -2257,7 +2287,6 @@ func deriveBandcampEmbedForArtist(db *gorm.DB, artistID uint, without ...uint) (
 		Pluck("release_id", &releaseIDs).Error; err != nil {
 		return nil, fmt.Errorf("failed to get artist release ids: %w", err)
 	}
-	releaseIDs = slices.DeleteFunc(releaseIDs, func(id uint) bool { return slices.Contains(without, id) })
 	if len(releaseIDs) == 0 {
 		return nil, nil
 	}

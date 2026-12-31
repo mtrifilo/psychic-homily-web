@@ -9,6 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
+	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/mbtool"
 )
 
@@ -46,12 +47,16 @@ func printPlan(out *bytes.Buffer, p plan) {
 			fmt.Fprintf(out, "    %s: %s -> %s\n", field, c.Before.of(field), c.After.of(field))
 		}
 		for _, m := range c.Members {
-			fmt.Fprintf(out, "    %s the link %s of %d and %d\n", what, m.Type, m.Source, m.Target)
+			fmt.Fprintf(out, "    %s the link %q of %d and %d\n", what, m.Type, m.Source, m.Target)
 		}
 		for _, r := range c.Releases {
 			fmt.Fprintf(out, "    %s release %d %q", what, r.ID, r.Title)
 			if len(r.Plays) > 0 {
 				fmt.Fprintf(out, ", %d plays", len(r.Plays))
+			}
+			if p.Kind == mbtool.KindUndo {
+				// What visitors can open again.
+				fmt.Fprintf(out, ", links %q", r.addresses())
 			}
 			fmt.Fprintln(out)
 		}
@@ -94,6 +99,7 @@ func printDerived(out *bytes.Buffer, tx *gorm.DB, entries []entry, p plan, now s
 		Photo                                           *string
 		LastAnswers, Suggestions, Labels, Tags, Aliases int
 		Plays                                           int
+		Wrong                                           string
 	}
 	wrongIDs, err := json.Marshal(judged)
 	if err != nil {
@@ -102,15 +108,16 @@ func printDerived(out *bytes.Buffer, tx *gorm.DB, entries []entry, p plan, now s
 	if err := tx.Raw(`
 SELECT a.id, CASE WHEN coalesce(btrim(a.image_url), '') <> '' THEN coalesce(a.image_source, 'unknown') END AS photo,
 	(SELECT count(*) FROM musicbrainz_artist_rels_last_answers x WHERE x.artist_id = a.id) AS last_answers,
-	(SELECT count(*) FROM artist_link_suggestions x WHERE x.artist_id = a.id AND x.status = 'pending') AS suggestions,
+	(SELECT count(*) FROM artist_link_suggestions x WHERE x.artist_id = a.id AND x.status = 'pending' AND lower(btrim(x.mb_artist_id)) IS DISTINCT FROM w.mbid) AS suggestions,
+	(SELECT coalesce(string_agg(x.url, ' ' ORDER BY x.id), '') FROM artist_link_suggestions x WHERE x.artist_id = a.id AND x.status = 'pending' AND lower(btrim(x.mb_artist_id)) = w.mbid) AS wrong,
 	(SELECT count(*) FROM artist_labels x WHERE x.artist_id = a.id) AS labels,
 	(SELECT count(*) FROM entity_tags x WHERE x.entity_type = 'artist' AND x.entity_id = a.id) AS tags,
 	(SELECT count(*) FROM artist_aliases x WHERE x.artist_id = a.id) AS aliases,
-	(SELECT count(*) FROM radio_plays x WHERE x.artist_id = a.id AND lower(btrim(x.musicbrainz_artist_id)) = CAST(? AS jsonb) -> a.id::text ->> 'mbid') AS plays
-FROM artists a WHERE a.id IN ? ORDER BY a.id`, string(wrongIDs), artistIDs).Scan(&rows).Error; err != nil {
+	(SELECT count(*) FROM radio_plays x WHERE x.artist_id = a.id AND lower(btrim(x.musicbrainz_artist_id)) = w.mbid) AS plays
+FROM artists a CROSS JOIN LATERAL (SELECT CAST(? AS jsonb) -> a.id::text ->> 'mbid' AS mbid) w WHERE a.id IN ? ORDER BY a.id`, string(wrongIDs), artistIDs).Scan(&rows).Error; err != nil {
 		return fmt.Errorf("reading what jobs made: %w", err)
 	}
-	var proven, open, doubtful, plays bytes.Buffer
+	var proven, open, doubtful, plays, waiting bytes.Buffer
 	counts := map[string]int{}
 	for _, r := range rows {
 		e, ok := judged[r.ID]
@@ -134,7 +141,7 @@ FROM artists a WHERE a.id IN ? ORDER BY a.id`, string(wrongIDs), artistIDs).Scan
 		}
 		if !slices.Contains(p.Clear, clearMembers) {
 			for _, m := range now.members[r.ID] {
-				say(&proven, clearMembers, "computed link %s of %d and %d", m.Type, m.Source, m.Target)
+				say(&proven, clearMembers, "computed link %q of %d and %d", m.Type, m.Source, m.Target)
 			}
 		}
 		if ours, known := c.pageAfter(artist); known {
@@ -158,6 +165,9 @@ FROM artists a WHERE a.id IN ? ORDER BY a.id`, string(wrongIDs), artistIDs).Scan
 				say(&open, k.kind, "%s: %d", k.kind, k.n)
 			}
 		}
+		if r.Wrong != "" {
+			say(&waiting, "waiting", "%q", r.Wrong)
+		}
 		if r.Plays > 0 {
 			say(&plays, "plays", "%d radio plays", r.Plays)
 		}
@@ -168,6 +178,7 @@ FROM artists a WHERE a.id IN ? ORDER BY a.id`, string(wrongIDs), artistIDs).Scan
 	fmt.Fprintf(out, "To delete, and yet on the Bandcamp page that the artist keeps; look at them before --confirm: %d\n%s", counts["doubtful"], doubtful.String())
 	fmt.Fprintf(out, "Made by jobs from the wrong match, and left unless --clear-derived names it: %s %d, %s %d, %s %d\n%s",
 		clearPlayers, counts[clearPlayers], clearMarks, counts[clearMarks], clearMembers, counts[clearMembers], proven.String())
+	fmt.Fprintf(out, "Left in the admin queue, and made from the wrong id: link suggestions of %d artists; reject them there, since accepting one brings the link back\n%s", counts["waiting"], waiting.String())
 	fmt.Fprintf(out, "Left with the artist, though the station gave the wrong MusicBrainz id with them, so perhaps the other act's: plays of %d artists\n%s", counts["plays"], plays.String())
 	fmt.Fprintf(out, "Left, and nothing stored proves where it came from: photos %d, album players %d, artists with roster labels %d, tags %d, aliases %d, pending link suggestions %d\n%s",
 		counts["photo"], counts["album player"], counts["roster labels"], counts["tags"], counts["aliases"], counts["pending link suggestions"], open.String())
@@ -185,7 +196,7 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 		return nil
 	}
 	var pages, places, otherPlaces, handLinked []uint
-	alerts, noCity := 0, 0
+	alerts, unmailed, noCity := 0, 0, 0
 	for _, c := range p.Changes {
 		if len(c.After) > 0 {
 			pages = append(pages, c.ArtistID)
@@ -198,18 +209,29 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 			otherPlaces = append(otherPlaces, c.ArtistID)
 		}
 		for _, r := range c.Releases {
-			alerts += len(r.Rows["artist_release_alert_batch"])
-			for _, row := range r.Rows["release_external_links"] {
-				var link struct {
-					Source *string `json:"source"`
+			unknown := false
+			for _, table := range []string{"artist_release_alert_batch", "release_external_links", "release_label_assertions"} {
+				for _, row := range r.Rows[table] {
+					var of struct {
+						Source     *string `json:"source"`
+						Dispatched *string `json:"dispatched_at"`
+					}
+					if err := json.Unmarshal(row, &of); err != nil {
+						return err
+					}
+					switch {
+					case table == "artist_release_alert_batch":
+						alerts++
+						if of.Dispatched == nil {
+							unmailed++
+						}
+					case of.Source == nil || *of.Source == catalogm.ConnectionFactSourceUnknown:
+						unknown = true
+					}
 				}
-				if err := json.Unmarshal(row, &link); err != nil {
-					return err
-				}
-				if link.Source == nil {
-					handLinked = append(handLinked, r.ID)
-					break
-				}
+			}
+			if unknown {
+				handLinked = append(handLinked, r.ID)
 			}
 		}
 	}
@@ -217,15 +239,16 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
   artist pages with a new date in the sitemap, sent to IndexNow where INDEXNOW_KEY is set: %d
   pages of the releases and of their artists are refreshed by triggers; the other artist pages show the
     change when their cached copy has expired, an hour at most.
-  rows of the weekly release email that go with the releases: %d
-`, len(pages), alerts)
+`, len(pages))
 	if p.Kind == mbtool.KindUndo {
+		fmt.Fprintf(out, "  releases put back into the weekly release email: %d, not mailed yet: %d; the next one can name those\n", alerts, unmailed)
 		fmt.Fprint(out, "  The releases have their old addresses again. Something a job made since the repair stays.\n\n")
 		return nil
 	}
+	fmt.Fprintf(out, "  releases that drop out of the weekly release email: %d, not mailed yet: %d\n", alerts, unmailed)
 	fmt.Fprintln(out, "  The old address of a deleted release answers 404, as after any deletion.")
 	if len(handLinked) > 0 {
-		fmt.Fprintf(out, "  Releases to delete with a listening link of no known source, so perhaps from a person or from the\n    artist's own page; look at them before --confirm: %d\n", handLinked)
+		fmt.Fprintf(out, "  Releases to delete with a listening link or a label of no known source, so perhaps from a person or\n    from the artist's own page; look at them before --confirm: %d\n", handLinked)
 	}
 	count := func(into *int64, query string, args ...any) error {
 		if err := tx.Raw(query, args...).Scan(into).Error; err != nil {
@@ -256,7 +279,9 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 What could bring the wrong match back by name:
   ENABLE_ARTIST_LOCATION_SWEEP=1, for the artists that end without a city: %d
   the enrichment of newly imported shows, for artists whose data source is not musicbrainz: %d
-  backfill-artist-location and propose-musicbrainz-ids, which a person runs.
+  backfill-artist-location, propose-musicbrainz-ids and sweep-link-suggestions, which a person runs.
+data_source, source_confidence and last_verified_at stay as the wrong match wrote them. A data source of
+  musicbrainz is what keeps the enrichment of newly imported shows from matching the artist by name again.
 
 `, recentDays, recent, noCity+int(stayEmpty), exposed)
 	return nil

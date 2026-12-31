@@ -230,11 +230,11 @@ func (s *RepairSuite) TestRepairsAndPutsEverythingBack() {
 	for _, want := range []string{
 		"releases to delete              2, linked to 2 radio plays",
 		`bandcamp: "https://othernimbus.bandcamp.com" -> "https://nimbus.bandcamp.com"`,
-		`place: "Hamburg, Germany" -> "Chicago, IL, United States" (metro 16980)`,
+		`place: "Hamburg, Germany" -> "Chicago, IL, United States" (metro "16980")`,
 		fmt.Sprintf(`delete release %d "First", 2 plays`, e.Releases[0]),
-		"players 1, marks 1, members 1\n", "it came from a release, and from none that the plan leaves to the artist", "computed link member_of of",
+		"players 1, marks 1, members 1\n", "it came from a release, and from none that the plan leaves to the artist", "computed link \"member_of\" of",
 		"plays of 1 artists\n", `"Nimbus": 1 radio plays`,
-		"rows of the weekly release email that go with the releases: 1\n",
+		"releases that drop out of the weekly release email: 1, not mailed yet: 1\n",
 	} {
 		s.Contains(out, want)
 	}
@@ -380,6 +380,9 @@ func (s *RepairSuite) TestKeepsAReleaseThatAPersonUsed() {
 		traceMeaning["releases"]:                 func(r uint) { s.exec(`UPDATE releases SET data_source = 'editor' WHERE id = ?`, r) },
 		traceMeaning["radio_plays"]:              func(r uint) { s.play(nimbus, r, "admin") },
 		traceMeaning["release_label_assertions"]: func(r uint) { s.labelByHand(r) },
+		traceMeaning["label by hand"]: func(r uint) {
+			s.exec(`INSERT INTO audit_logs (action, entity_type, entity_id, metadata) VALUES ('add_release_to_label', 'label', 1, jsonb_build_object('release_id', CAST(? AS int)))`, r)
+		},
 	}
 	inventory := 0
 	for _, ref := range catalog.EntityRefColumns() {
@@ -471,7 +474,7 @@ func (s *RepairSuite) TestUndoLeavesWhatChangedSince() {
 
 	out, _ := s.dryRun(options{undoPath: record})
 	for _, want := range []string{
-		skipChanged + ": 1\n", `"Nimbus", place ("Oslo, IL, United States" (metro 16980))`,
+		skipChanged + ": 1\n", `"Nimbus", place ("Oslo, IL, United States" (metro "16980"))`,
 		skipHeld + ": 1\n", fmt.Sprintf(`artist %d)`, thief),
 		skipTaken + ": 1\n", fmt.Sprintf(`release %d ("Second": release %d)`, second, own),
 		skipPlay + ": 1\n",
@@ -545,11 +548,9 @@ func (s *RepairSuite) TestConfirmRefusesAPlanThatChanged() {
 func (s *RepairSuite) TestABookmarkDuringTheRunRollsItBack() {
 	e, _ := s.full()
 	in := input{entries: []entry{e}}
-	var p plan
-	now, err := loadStored(s.db, in.entries)
+	now, err := loadStored(s.db, in.entries, nil)
 	s.Require().NoError(err)
-	p, err = planRepairs(in, nil, now)
-	s.Require().NoError(err)
+	p := planRepairs(in, nil, now)
 	s.bareRow("user_bookmarks", "entity_id", e.Releases[0])
 	before := s.everything()
 	s.ErrorIs(s.db.Transaction(p.Write), errChanged)
@@ -563,10 +564,9 @@ func (s *RepairSuite) TestReadsGoOnAndANewReferenceWaits() {
 	defer writer.Rollback()
 	s.Require().NoError(mbtool.LockArtists(writer))
 	s.Require().NoError(lockStored(writer, []entry{e}))
-	now, err := loadStored(writer, []entry{e})
+	now, err := loadStored(writer, []entry{e}, clearable)
 	s.Require().NoError(err)
-	p, err := planRepairs(input{entries: []entry{e}}, clearable, now)
-	s.Require().NoError(err)
+	p := planRepairs(input{entries: []entry{e}}, clearable, now)
 
 	quick := func(statement string, args ...any) error {
 		return s.db.Transaction(func(tx *gorm.DB) error {
@@ -583,11 +583,58 @@ func (s *RepairSuite) TestReadsGoOnAndANewReferenceWaits() {
 	s.NoError(quick(`INSERT INTO radio_plays (episode_id, artist_name, artist_id) VALUES (?, 'x', ?)`, s.episode, e.ArtistID), "nor does a play of the artist")
 }
 
+// The plan is made only once nobody can add to a listed release: a row that was on
+// its way when the run began is seen, and not lost with the release.
+func (s *RepairSuite) TestConfirmWaitsForARowOnItsWay() {
+	e, _ := s.full()
+	other := s.artist("Other", "", nil)
+	opts := options{repairsPath: s.file([]entry{e})}
+	_, digest := s.dryRun(opts)
+
+	writer := s.db.Begin()
+	s.Require().NoError(writer.Error)
+	defer writer.Rollback()
+	s.Require().NoError(writer.Exec(`INSERT INTO artist_releases (artist_id, release_id, role) VALUES (?, ?, 'featured')`, other, e.Releases[0]).Error)
+	done := testutil.StartOnAnotherConnection(s.T(), s.db, func() error {
+		_, err := s.run(s.confirmed(opts, digest))
+		return err
+	})
+	s.Require().NoError(writer.Commit().Error)
+	s.ErrorContains(testutil.AwaitConcurrentWrite(s.T(), done), "the plan is now repair1-releases1-skip1-")
+	s.Equal(1, s.count("releases", "id = ?", e.Releases[0]))
+}
+
+// What a person should look at before --confirm.
+func (s *RepairSuite) TestPointsOutWhatToLookAt() {
+	e, _ := s.full()
+	s.exec(`UPDATE release_external_links SET source = NULL WHERE release_id = ?`, e.Releases[1])
+	s.exec(`DELETE FROM release_labels`)
+	s.exec(`UPDATE artists SET created_at = now(), data_source = 'bandcamp' WHERE id = ?`, e.ArtistID)
+	s.exec(`INSERT INTO artist_link_suggestions (artist_id, platform, url, source, mb_artist_id, confidence) VALUES
+		(@id, 'spotify', 'https://open.spotify.com/artist/wrong', 'musicbrainz', @wrong, 'high'),
+		(@id, 'spotify', 'https://open.spotify.com/artist/other', 'musicbrainz', @other, 'high')`,
+		map[string]any{"id": e.ArtistID, "wrong": mbid(1), "other": mbid(9)})
+	homeless := s.artist("Homeless", mbid(3), nil)
+	out, _ := s.dryRun(options{repairsPath: s.file([]entry{e, wrong(homeless, "Homeless", mbid(3))})})
+	for _, want := range []string{
+		fmt.Sprintf("look at them before --confirm: [%d]\n", e.Releases[1]),
+		"name as new bands: 1\n", "for the artists that end without a city: 1\n", "whose data source is not musicbrainz: 1\n",
+		"link suggestions of 1 artists", `"Nimbus": "https://open.spotify.com/artist/wrong"`, "pending link suggestions 1\n",
+	} {
+		s.Contains(out, want)
+	}
+}
+
 func (s *RepairSuite) TestStopsAtATableItDoesNotCopy() {
 	e, _ := s.full()
 	s.exec(`CREATE TABLE release_notes (label_id integer, release_id integer, FOREIGN KEY (release_id, label_id) REFERENCES release_labels (release_id, label_id) ON DELETE CASCADE)`)
 	_, err := s.run(options{repairsPath: s.file([]entry{e})})
 	s.ErrorContains(err, "the table release_notes refers to releases")
+	s.exec(`DROP TABLE release_notes`)
+	s.exec(`CREATE TABLE bond_notes (source bigint, target bigint, kind varchar, FOREIGN KEY (source, target, kind)
+		REFERENCES artist_relationships (source_artist_id, target_artist_id, relationship_type) ON DELETE CASCADE)`)
+	_, err = s.run(options{repairsPath: s.file([]entry{e})})
+	s.ErrorContains(err, "the table bond_notes refers to artist_relationships")
 }
 
 // A player that a person chose, or that sits on a page the plan does not take
@@ -606,14 +653,18 @@ func (s *RepairSuite) TestClearsOnlyAPlayerThatIsProven() {
 	keeps.Links = map[string][]*string{}
 	keeps.Releases = []uint{s.release("Own page", keeps.ArtistID)}
 	s.exec(`UPDATE release_external_links SET url = ? WHERE release_id = ?`, theirs, keeps.Releases[0])
-	entries := []entry{keeps, player("Resolved", theirs, "profile_resolved", 1), player("Elsewhere", "https://ours.bandcamp.com/album/x", "profile_resolved", 2),
+	// A release that the plan does not list is on the page that goes.
+	unlisted := player("Unlisted", theirs, "release_derived", 5)
+	s.exec(`UPDATE release_external_links SET url = ? WHERE release_id = ?`, theirs, s.release("Theirs too", unlisted.ArtistID))
+	entries := []entry{unlisted, keeps, player("Resolved", theirs, "profile_resolved", 1), player("Elsewhere", "https://ours.bandcamp.com/album/x", "profile_resolved", 2),
 		player("Manual", theirs, "manual", 3)}
 	opts := options{repairsPath: s.file(entries), clear: []string{clearPlayers}}
 	out, _ := s.dryRun(opts)
 	s.Contains(out, fmt.Sprintf("look at them before --confirm: 1\n    artist %d \"Keeps\": release %d", keeps.ArtistID, keeps.Releases[0]))
 	s.apply(opts)
 	s.NotNil(s.of(keeps.ArtistID, "bandcamp_embed_url"))
-	entries = entries[1:]
+	s.Nil(s.of(unlisted.ArtistID, "bandcamp_embed_url"))
+	entries = entries[2:]
 	s.Nil(s.of(entries[0].ArtistID, "bandcamp_embed_url"))
 	s.Nil(s.of(entries[0].ArtistID, "bandcamp_embed_source"))
 	s.NotNil(s.of(entries[1].ArtistID, "bandcamp_embed_url"))
@@ -630,7 +681,7 @@ func (s *RepairSuite) TestUndoRefusesAForeignRecord() {
 	s.Require().NoError(err)
 	for old, reason := range map[string]string{
 		`"kind":"repair"`:          "not a repair",
-		`"release_id"`:             "belongs to another release or artist",
+		`"release_id"`:             "belongs to another release or artist, or has another title",
 		`"artist_releases":`:       "it has rows of users",
 		`"musicbrainz_artist_id":`: "no repair writes",
 	} {
@@ -641,6 +692,14 @@ func (s *RepairSuite) TestUndoRefusesAForeignRecord() {
 		_, err := s.run(options{undoPath: path})
 		s.ErrorContains(err, reason, old)
 	}
+	withMembers := s.apply(options{repairsPath: s.file([]entry{e}), clear: []string{clearMembers}})
+	saved, _, err := mbtool.ReadSaved(withMembers, checkSaved)
+	s.Require().NoError(err)
+	link := saved.Changes[0].Members[0].Rows[memberTables[0]]
+	link[0] = json.RawMessage(strings.Replace(string(link[0]), "member_of", "shared_bills", 1))
+	_, err = s.run(options{undoPath: s.file(saved)})
+	s.ErrorContains(err, "its row of artist_relationships is about another link", "the dry run would print another one")
+
 	forged := strings.Replace(string(raw), `"catalog_number"`, `"catalog_number) VALUES (1); --"`, 1)
 	path := filepath.Join(s.T().TempDir(), "record.jsonl")
 	s.Require().NoError(os.WriteFile(path, []byte(forged), 0o600))

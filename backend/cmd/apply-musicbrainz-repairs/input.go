@@ -68,6 +68,16 @@ func readInput(path string) (input, error) {
 			return input{}, fmt.Errorf("%s, entry %d, artist %d: %w", path, i+1, e.ArtistID, err)
 		}
 	}
+	// The link would be skipped, since the other artist still has it, and written by
+	// a second run of the same plan.
+	for i, e := range in.entries {
+		for _, field := range mbtool.SortedKeys(e.Links) {
+			page, ok := pageOfStored(field, e.Links[field][0])
+			if to := newLinks[page]; ok && to != 0 && to != e.ArtistID {
+				return input{}, fmt.Errorf("%s, entry %d, artist %d, %s: artist %d would get this link; move it in a second plan", path, i+1, e.ArtistID, field, to)
+			}
+		}
+	}
 	sum := sha256.Sum256(raw)
 	in.digest = hex.EncodeToString(sum[:8])
 	return in, nil

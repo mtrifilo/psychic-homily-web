@@ -89,7 +89,7 @@ func (v values) String() string {
 		place := mbtool.Place{City: shared.DerefOrEmpty(v["city"]), State: shared.DerefOrEmpty(v["state"]), Country: shared.DerefOrEmpty(v["country"])}
 		text := show(utils.NilIfEmpty(place.String()))
 		if v["metro"] != nil {
-			text += fmt.Sprintf(" (metro %s)", *v["metro"])
+			text += fmt.Sprintf(" (metro %q)", *v["metro"])
 		}
 		return text
 	}
@@ -180,14 +180,11 @@ const (
 var clearable = []string{clearPlayers, clearMarks, clearMembers}
 
 // planRepairs plans one change for each artist that has something left to repair.
-func planRepairs(in input, clear []string, now stored) (plan, error) {
+func planRepairs(in input, clear []string, now stored) plan {
 	p := plan{Kind: mbtool.KindRepair, Source: in.digest, Clear: clear}
 	seen := map[string]bool{}
 	for _, e := range in.entries {
-		c, skips, err := planRepair(e, clear, now)
-		if err != nil {
-			return plan{}, err
-		}
+		c, skips := planRepair(e, clear, now)
 		// A link between two artists of the plan goes with the first.
 		c.Members = slices.DeleteFunc(c.Members, func(m memberLink) bool {
 			twice := seen[m.key()]
@@ -199,12 +196,12 @@ func planRepairs(in input, clear []string, now stored) (plan, error) {
 			p.Changes = append(p.Changes, c)
 		}
 	}
-	return p, nil
+	return p
 }
 
 func (m memberLink) key() string { return fmt.Sprintf("%d-%d-%s", m.Source, m.Target, m.Type) }
 
-func planRepair(e entry, clear []string, now stored) (change, []skip, error) {
+func planRepair(e entry, clear []string, now stored) (change, []skip) {
 	c := change{ArtistID: e.ArtistID, Name: e.Name, MBID: e.MBID, Before: values{}, After: values{}}
 	remember := func(field string, others []uint) {
 		if len(others) > 0 {
@@ -220,7 +217,7 @@ func planRepair(e entry, clear []string, now stored) (change, []skip, error) {
 	}
 	if reason, detail := now.whyNotJudged(e); reason != "" {
 		leave("everything", reason, detail)
-		return c, skips, nil
+		return c, skips
 	}
 	artist := now.byID[e.ArtistID]
 
@@ -292,20 +289,15 @@ func planRepair(e entry, clear []string, now stored) (change, []skip, error) {
 		}
 	}
 	if slices.Contains(clear, clearPlayers) && now.wrongPlayer(e, c, artist) != "" {
-		url, err := now.playerWithout(e.ArtistID, e.Releases)
-		if err != nil {
-			return change{}, nil, err
-		}
-		player := values{"bandcamp_embed_url": url, "bandcamp_embed_source": nil}
-		if url != nil {
+		player := values{"bandcamp_embed_url": nil, "bandcamp_embed_source": nil}
+		// A release that the plan does not list can still be on the page it takes away.
+		if url, ok := now.nextPlayers[e.ArtistID]; ok && !c.isOnRemovedPage(e, artist, url) {
 			source := catalogm.BandcampEmbedSourceReleaseDerived
-			player["bandcamp_embed_source"] = &source
+			player = values{"bandcamp_embed_url": &url, "bandcamp_embed_source": &source}
 		}
-		if stored := artist.columns(playerField); !stored.same(player) {
-			c.set(stored, player)
-		}
+		c.set(artist.columns(playerField), player)
 	}
-	return c, skips, nil
+	return c, skips
 }
 
 // whyNotJudged says why the plan's judgement of an artist holds no longer. It
@@ -343,6 +335,19 @@ func (c change) pageAfter(artist *storedArtist) (page mbtool.Account, ok bool) {
 	return pageOfStored("bandcamp", link)
 }
 
+// isOnRemovedPage reports whether a link leads to the Bandcamp page that the plan
+// takes from the artist, and not to the one that the artist keeps.
+func (c change) isOnRemovedPage(e entry, artist *storedArtist, link string) bool {
+	pair, listed := e.Links["bandcamp"]
+	page, ok := pageOf(link)
+	if !listed || !ok {
+		return false
+	}
+	theirs, known := pageOfStored("bandcamp", pair[0])
+	ours, keeps := c.pageAfter(artist)
+	return known && theirs == page && !(keeps && ours == page)
+}
+
 // wrongPlayer says how the stored data proves that the artist's album player is
 // the other act's, or nothing. It holds after the repair too, when the releases
 // and the link are gone. A player that a person chose, or that is on the page the
@@ -365,11 +370,7 @@ func (s stored) wrongPlayer(e entry, c change, artist *storedArtist) string {
 			return "it came from a release, and from none that the plan leaves to the artist"
 		}
 	}
-	pair, listed := e.Links["bandcamp"]
-	if !listed || pair[0] == nil {
-		return ""
-	}
-	if theirs, ok := pageOf(*pair[0]); ok && onPage && theirs == page {
+	if c.isOnRemovedPage(e, artist, player) {
 		return "it is on the Bandcamp page that the plan takes away"
 	}
 	return ""
@@ -438,7 +439,7 @@ func planUndo(saved []change, now storedForUndo) plan {
 			}
 		}
 		for _, m := range c.Members {
-			what := fmt.Sprintf("the link %s of %d and %d", m.Type, m.Source, m.Target)
+			what := fmt.Sprintf("the link %q of %d and %d", m.Type, m.Source, m.Target)
 			switch {
 			case now.members[m.key()]:
 				leave(what, skipBack, "")
@@ -492,8 +493,8 @@ func checkSaved(r mbtool.Record[change]) error {
 			}
 		}
 		for _, m := range c.Members {
-			if err := m.Rows.checkTables(memberTables); err != nil || len(m.Rows[memberTables[0]]) != 1 {
-				return fmt.Errorf("the link %s: it is not copied whole", m.key())
+			if err := m.check(c.ArtistID); err != nil {
+				return fmt.Errorf("the link of artists %d and %d: %w", m.Source, m.Target, err)
 			}
 		}
 	}

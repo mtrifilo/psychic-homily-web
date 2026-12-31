@@ -113,7 +113,9 @@ func DigestOf(label, target string, plan any) (string, error) {
 type ApplyRun[C any, P Plan[C]] struct {
 	Title, Target, Intro string
 	// Lock keeps other writers from what the plan reads besides the artists table.
-	// Only a confirmed run calls it, after the artists are locked. It can be nil.
+	// Only a confirmed run calls it, before the artists are locked: the API locks a
+	// release before it writes to its artists, and the opposite order could
+	// deadlock with it. It can be nil.
 	Lock func(tx *gorm.DB) error
 	// Make reads the database and plans. A confirmed run calls it again once it
 	// has the lock.
@@ -183,13 +185,13 @@ func (a ApplyRun[C, P]) confirm(database *gorm.DB, opts ApplyOptions, out *bytes
 		if err := SetWriteTimeouts(tx); err != nil {
 			return err
 		}
-		if err := LockArtists(tx); err != nil {
-			return err
-		}
 		if a.Lock != nil {
 			if err := a.Lock(tx); err != nil {
 				return err
 			}
+		}
+		if err := LockArtists(tx); err != nil {
+			return err
 		}
 		p, digest, err := a.plan(tx)
 		if err != nil {

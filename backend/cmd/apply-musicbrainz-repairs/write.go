@@ -57,7 +57,8 @@ func (rows rowsByTable) add(more rowsByTable) {
 const playRows = `jsonb_to_recordset(CAST(? AS jsonb)) AS v(id bigint, artist_id bigint, release_id bigint, release_link_source text)`
 
 // takeAway deletes releases as ReleaseService.DeleteRelease does, all at once,
-// and the computed links between artists.
+// and the computed links between artists. The album player, which the API works out
+// anew each time, is a column of the plan here.
 func takeAway(tx *gorm.DB, releaseIDs []uint, releases, members rowsByTable, plays []storedPlay) error {
 	if len(plays) > 0 {
 		// The foreign key would empty release_id alone, and the matcher writes a

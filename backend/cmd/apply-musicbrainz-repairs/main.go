@@ -46,23 +46,31 @@
 // writers, and writes only when the digest equals --expect-plan, in one
 // transaction. Reads go on. The changes, with a full copy of each deleted row, go
 // to --record before the commit; its last line says "applied" once the commit
-// succeeded. That file is the only copy: keep it.
+// succeeded. That file is the only copy: keep it, outside the repository, which is
+// public.
 //
 // The undo puts back a value only where the one from the repair is still stored,
 // and each release with its old id, address, times, credits, labels and links,
 // unless another release has the address or the MusicBrainz id by now.
 //
 // It opens no connection but to the database. As with apply-musicbrainz-fills, no
-// revision and no audit entry is written, updated_at of each artist moves, and an
+// revision and no audit entry is written, updated_at moves for each artist with a
+// changed column, and an
 // artist page shows new links once its cached copy has expired, an hour at most.
 // The pages of deleted releases, and of their artists, are refreshed by the
 // triggers on those tables.
 //
+// data_source stays "musicbrainz" on these artists, on purpose: the enrichment of
+// newly imported shows passes such an artist over, and would else match it by name
+// again.
+//
 // The wrong match can come back by name, since an empty id says nothing about why:
 // with ENABLE_ARTIST_LOCATION_SWEEP=1 for an artist without a city, by the
 // enrichment of newly imported shows for an artist whose data source is not
-// musicbrainz, and by backfill-artist-location and propose-musicbrainz-ids, which a
-// person runs.
+// musicbrainz, by backfill-artist-location and propose-musicbrainz-ids, which a
+// person runs, and by an admin who accepts a waiting link suggestion, which
+// sweep-link-suggestions can make anew. The dry run lists the waiting ones that came
+// from the wrong id.
 package main
 
 import (
@@ -187,10 +195,10 @@ func openRepairs(opts options, _ string) (mbtool.ApplyRun[change, plan], error) 
 		Intro: fmt.Sprintf("Plan file: %s, digest %s, %d artists, %d releases\nDerived data to clear: %s\n", opts.repairsPath, in.digest, len(in.entries), len(releases), cleared),
 		Lock:  func(tx *gorm.DB) error { return lockStored(tx, in.entries) },
 		Make: func(tx *gorm.DB) (p plan, err error) {
-			if now, err = loadStored(tx, in.entries); err != nil {
+			if now, err = loadStored(tx, in.entries, opts.clear); err != nil {
 				return plan{}, err
 			}
-			return planRepairs(in, opts.clear, now)
+			return planRepairs(in, opts.clear, now), nil
 		},
 		Preview: func(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 			printPlan(out, p)

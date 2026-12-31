@@ -29,6 +29,7 @@ func TestReadInputRefusesWhatWeWouldNotStore(t *testing.T) {
 		"artist twice":            {good + "," + good, "the artist is there twice"},
 		"release twice":           {with(`[5]`, ``), "release 5 is already listed for artist 1"},
 		"same link for two":       {alone(`[null,null,"XE"]`, `"facebook":[null,"https://facebook.com/x"]`) + "," + fmt.Sprintf(second, 3, `[]`, `"facebook":[null,"https://www.facebook.com/x"]`), "artist 2 would get the same link"},
+		"link moves to another":   {alone(`[null,null,"XE"]`, `"facebook":["https://facebook.com/x",null]`) + "," + fmt.Sprintf(second, 3, `[]`, `"facebook":[null,"https://www.facebook.com/x"]`), "artist 3 would get this link"},
 		"no releases":             {with(`null`, ``), "it lacks"},
 		"no link field":           {with(`[]`, `"city":["a","b"]`), "no link field"},
 		"no change":               {with(`[]`, `"website":[null,null]`), "stays the same"},

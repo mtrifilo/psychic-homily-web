@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -197,25 +198,41 @@ func (r releaseCopy) labels() []uint {
 	return ids
 }
 
+// addresses are what a visitor can open from the release: its links and its cover.
+func (r releaseCopy) addresses() []string {
+	found := []string{}
+	for _, table := range []string{"release_external_links", "releases"} {
+		for _, row := range r.Rows[table] {
+			var of struct {
+				URL   string `json:"url"`
+				Cover string `json:"cover_art_url"`
+			}
+			_ = json.Unmarshal(row, &of)
+			if address := cmp.Or(of.URL, of.Cover); address != "" {
+				found = append(found, address)
+			}
+		}
+	}
+	return found
+}
+
 // check refuses a copy that is not the one release, with rows that are its own.
 func (r releaseCopy) check(artistID uint) error {
-	var tables []string
 	for _, t := range copiedTables {
-		tables = append(tables, t.name)
 		for _, row := range r.Rows[t.name] {
 			var of map[string]any
 			if err := json.Unmarshal(row, &of); err != nil {
 				return err
 			}
-			if of[t.key] != float64(r.ID) || t.name == "artist_releases" && of["artist_id"] != float64(artistID) {
-				return fmt.Errorf("a row of %s belongs to another release or artist", t.name)
+			if of[t.key] != float64(r.ID) || t.name == "artist_releases" && of["artist_id"] != float64(artistID) || t.name == "releases" && of["title"] != r.Title {
+				return fmt.Errorf("a row of %s belongs to another release or artist, or has another title", t.name)
 			}
 		}
 	}
 	if len(r.Rows["releases"]) != 1 {
 		return errors.New("its own row is not there once")
 	}
-	return r.Rows.checkTables(tables)
+	return r.Rows.checkTables(copiedTableNames())
 }
 
 func (rows rowsByTable) checkTables(known []string) error {
@@ -245,6 +262,32 @@ type memberLink struct {
 	Rows   rowsByTable `json:"rows"`
 }
 
+// check refuses a copy with rows of another link than the one it names, which is
+// what the dry run prints.
+func (m memberLink) check(artistID uint) error {
+	if m.Source != artistID && m.Target != artistID || !slices.Contains(memberTypes, m.Type) {
+		return errors.New("it is no link of the artist to a bandmate")
+	}
+	for _, table := range memberTables {
+		if len(m.Rows[table]) != 1 {
+			return fmt.Errorf("its row of %s is not there once", table)
+		}
+		var of struct {
+			Source uint   `json:"source_artist_id"`
+			Target uint   `json:"target_artist_id"`
+			Type   string `json:"relationship_type"`
+			SaidBy string `json:"source"`
+		}
+		if err := json.Unmarshal(m.Rows[table][0], &of); err != nil {
+			return err
+		}
+		if of.Source != m.Source || of.Target != m.Target || of.Type != m.Type || table == memberTables[1] && of.SaidBy != catalogm.ConnectionFactSourceMusicBrainz {
+			return fmt.Errorf("its row of %s is about another link", table)
+		}
+	}
+	return m.Rows.checkTables(memberTables)
+}
+
 // stored is what a plan of repairs is checked against.
 type stored struct {
 	artists
@@ -253,32 +296,39 @@ type stored struct {
 	members map[uint][]memberLink
 	// releaseLinks has by artist and release the addresses of its releases.
 	releaseLinks map[uint]map[uint][]string
-	// playerWithout gives the album player that would follow for an artist from
-	// its releases without the ones named.
-	playerWithout func(artistID uint, without []uint) (*string, error)
+	// nextPlayers has by artist the album player that follows from its releases
+	// without any listed one, where one does. It is read only to clear players.
+	nextPlayers map[uint]string
 }
 
-// refuseUnknownTables stops when rows would go that this command does not copy.
-func refuseUnknownTables(tx *gorm.DB) error {
+// refuseUnknownTables stops when rows would go with those of a table and are not
+// among the copied ones. Only the table that stays may refer to it another way.
+func refuseUnknownTables(tx *gorm.DB, root string, copied []string, stays string) error {
 	var rows []struct{ Name, Action string }
 	if err := tx.Raw(`
 WITH RECURSIVE gone AS (
-	SELECT 'releases'::regclass::oid AS id
+	SELECT CAST(@root AS regclass)::oid AS id
 	UNION
 	SELECT c.conrelid FROM pg_constraint c JOIN gone ON gone.id = c.confrelid WHERE c.contype = 'f' AND c.confdeltype = 'c'
 )
 SELECT DISTINCT c.conrelid::regclass::text AS name, c.confdeltype::text AS action
-FROM pg_constraint c JOIN gone ON gone.id = c.confrelid WHERE c.contype = 'f'`).Scan(&rows).Error; err != nil {
-		return fmt.Errorf("reading what refers to a release: %w", err)
+FROM pg_constraint c JOIN gone ON gone.id = c.confrelid WHERE c.contype = 'f'`, map[string]any{"root": root}).Scan(&rows).Error; err != nil {
+		return fmt.Errorf("reading what refers to %s: %w", root, err)
 	}
 	for _, r := range rows {
-		known := r.Name == "radio_plays" && r.Action == "n" ||
-			r.Action == "c" && slices.ContainsFunc(copiedTables, func(t copiedTable) bool { return t.name == r.Name })
-		if !known {
-			return fmt.Errorf("the table %s refers to releases, and this command does not copy its rows", r.Name)
+		if r.Name != stays && (r.Action != "c" || !slices.Contains(copied, r.Name)) {
+			return fmt.Errorf("the table %s refers to %s, and this command does not copy its rows", r.Name, root)
 		}
 	}
 	return nil
+}
+
+func copiedTableNames() []string {
+	var names []string
+	for _, t := range copiedTables {
+		names = append(names, t.name)
+	}
+	return names
 }
 
 // lockStored keeps the listed releases, what hangs from them, the plays linked to
@@ -317,19 +367,31 @@ func idsOf(entries []entry) (artistIDs, releaseIDs []uint) {
 	return artistIDs, releaseIDs
 }
 
-func loadStored(tx *gorm.DB, entries []entry) (stored, error) {
-	if err := refuseUnknownTables(tx); err != nil {
-		return stored{}, err
+func loadStored(tx *gorm.DB, entries []entry, clear []string) (stored, error) {
+	for _, root := range []struct {
+		table  string
+		copied []string
+		stays  string
+	}{
+		{"releases", copiedTableNames(), "radio_plays"},
+		// A link with a vote is left alone, and a vote keeps its link from being deleted.
+		{memberTables[0], memberTables, "artist_relationship_votes"},
+	} {
+		if err := refuseUnknownTables(tx, root.table, root.copied, root.stays); err != nil {
+			return stored{}, err
+		}
 	}
 	all, err := loadArtists(tx)
 	if err != nil {
 		return stored{}, err
 	}
-	s := stored{artists: all, members: map[uint][]memberLink{}, releaseLinks: map[uint]map[uint][]string{},
-		playerWithout: func(artistID uint, without []uint) (*string, error) {
-			return catalog.BandcampEmbedWithoutReleases(tx, artistID, without)
-		}}
+	s := stored{artists: all, members: map[uint][]memberLink{}, releaseLinks: map[uint]map[uint][]string{}}
 	artistIDs, releaseIDs := idsOf(entries)
+	if slices.Contains(clear, clearPlayers) {
+		if s.nextPlayers, err = catalog.BandcampEmbedsWithoutReleases(tx, artistIDs, releaseIDs); err != nil {
+			return stored{}, err
+		}
+	}
 	if s.releases, err = loadReleases(tx, releaseIDs); err != nil {
 		return stored{}, err
 	}
@@ -439,7 +501,7 @@ var traceMeaning = map[string]string{
 	"entity_reports": "reported", "revisions": "edited", "pending_entity_edits": "edit suggested", "entity_edit_audit_logs": "edit decided",
 	"audit_logs": "in the admin log", "requests": "in a request", "entity_requests": "made from a request",
 	"entity_former_slugs": "had another address", "notification_log": "in a notification", "source_configs": "read from a source of its own",
-	"release_label_assertions": "label set by a person", "radio_plays": "linked to a play by an admin", "releases": "added by a person",
+	"release_label_assertions": "label set by a person", "label by hand": "put on a label by an admin", "radio_plays": "linked to a play by an admin", "releases": "added by a person",
 }
 
 // loadTraces finds by release what a person did with it. The tables without a
@@ -452,6 +514,10 @@ func loadTraces(tx *gorm.DB, ids []uint) (map[uint][]string, error) {
 	parts := []string{
 		`SELECT 'releases', id FROM releases WHERE id IN @ids AND data_source = @editor`,
 		`SELECT 'release_label_assertions', release_id FROM release_label_assertions WHERE release_id IN @ids AND (source = @editor OR asserted_by_user_id IS NOT NULL)`,
+		// This entry is about the label, and names the release only inside. Links of
+		// a label made before assertions existed have no other sign of a person.
+		`SELECT 'label by hand', id FROM releases r WHERE id IN @ids AND EXISTS (SELECT 1 FROM audit_logs l
+			WHERE l.action = 'add_release_to_label' AND l.metadata ->> 'release_id' = r.id::text)`,
 		`SELECT 'radio_plays', release_id FROM radio_plays WHERE release_id IN @ids AND release_link_source = @admin`,
 	}
 	for _, ref := range catalog.EntityRefColumns() {
