@@ -1,0 +1,289 @@
+// Package albumlabels holds the JSON report of propose-musicbrainz-labels and the
+// file that says which MusicBrainz labels are ours.
+package albumlabels
+
+import (
+	"time"
+
+	"psychic-homily-backend/internal/services/mbdump"
+	"psychic-homily-backend/internal/services/mbtool"
+)
+
+// Mapping is one entry of the file that says which MusicBrainz labels one of our
+// labels is, a JSON list:
+//
+//	[{"label_id": 5, "name": "Warp Records", "musicbrainz_label_ids": ["46f0f4cd-8aab-4b33-b698-f459faf64190"]}]
+//
+// One of ours can be several of theirs, and an empty list says that it is none.
+type Mapping struct {
+	LabelID uint `json:"label_id"`
+	// Name must be ours, so that a wrong id does not map another label unseen.
+	Name string   `json:"name"`
+	IDs  []string `json:"musicbrainz_label_ids"`
+}
+
+// Decision says how the MusicBrainz labels of one of ours were decided.
+type Decision string
+
+const (
+	// FromFile: the mapping file names them, or says that there is none.
+	FromFile Decision = "from_file"
+	// OnlyCandidate: one record label has the name, or nearly, and nothing on our
+	// side speaks against it.
+	OnlyCandidate Decision = "only_candidate"
+	// ByEvidence: several have the name, and what we have on the label points to one.
+	ByEvidence Decision = "by_evidence"
+	// Undecided: there are candidates and none is a clear winner.
+	Undecided Decision = "undecided"
+	// NoCandidate: no MusicBrainz label has the name.
+	NoCandidate Decision = "no_candidate"
+)
+
+// Position says when, among the dated pressings that count, our label first put
+// the album out.
+type Position string
+
+const (
+	// First: on the earliest dated pressing, or on every pressing.
+	First Position = "earliest_pressing"
+	// Later: only on pressings that are later than the earliest one.
+	Later Position = "later_pressing"
+	// Unclear: a missing or a partial date does not show which.
+	Unclear Position = "unclear"
+)
+
+// Reason says why a missing label is held back.
+type Reason string
+
+const (
+	// ReleaseExcluded: a file excludes our release.
+	ReleaseExcluded Reason = "release_excluded"
+	// AlbumExcluded: a file says that the album is not that of an artist it has here.
+	AlbumExcluded Reason = "album_excluded_for_the_artist"
+	// ArtistExcluded: a file excludes an artist that the album has here.
+	ArtistExcluded Reason = "artist_excluded"
+	// NoSafeArtist: no artist that the album has here has a MusicBrainz id that is
+	// safe to act on.
+	NoSafeArtist Reason = "no_artist_with_a_safe_id"
+	// NotCredited: MusicBrainz credits none of the safe artists that the album has
+	// here, so its id can be that of another album.
+	NotCredited Reason = "safe_artists_not_in_the_credit"
+)
+
+// Reasons are all of them, the first being the one a held row counts for.
+var Reasons = []Reason{ReleaseExcluded, AlbumExcluded, ArtistExcluded, NoSafeArtist, NotCredited}
+
+// Report is the file the command writes.
+type Report struct {
+	DryRun      bool      `json:"dry_run"`
+	GeneratedAt time.Time `json:"generated_at"`
+	// Database names the environment, the database and its server.
+	Database string `json:"database"`
+	Download struct {
+		Directory  string             `json:"directory"`
+		ExportedAt time.Time          `json:"exported_at"`
+		Rows       []mbdump.TableRows `json:"rows"`
+	} `json:"download"`
+	NewFromYear           int      `json:"new_from_year"`
+	MappingFile           string   `json:"mapping_file"`
+	ExclusionFiles        []string `json:"exclusion_files"`
+	ReleaseExclusionFiles []string `json:"release_exclusion_files"`
+	AlbumExclusionFiles   []string `json:"album_exclusion_files"`
+	// FieldExclusions counts the entries on one field of an artist, which hold back
+	// nothing here.
+	FieldExclusions      int                 `json:"exclusions_on_one_field"`
+	ExcludedGone         []mbtool.GoneArtist `json:"excluded_artists_not_in_database"`
+	ExcludedAlbumsGone   []mbtool.GoneArtist `json:"artists_with_excluded_albums_not_in_database"`
+	ExcludedReleasesGone []uint              `json:"excluded_releases_not_in_database"`
+	Rules                []string            `json:"rules"`
+	Counts               Counts              `json:"counts"`
+	// Labels are ours, by id.
+	Labels []Label `json:"labels"`
+	// Mapping has the labels that are decided, in the form of the mapping file.
+	Mapping []Mapping `json:"mapping"`
+	Sample  Sample    `json:"sample"`
+
+	// The lists of missing labels are by label, then the newest album first.
+	Proposed []Missing `json:"proposed"`
+	// Reissues are on our label only through a later pressing, and Unclear may be.
+	Reissues []Missing `json:"later_pressing_only"`
+	Unclear  []Missing `json:"order_unclear"`
+	Held     []Missing `json:"held"`
+	// Unsupported are the labels stored on an album that the copy does not have on it.
+	Unsupported []Unsupported `json:"stored_and_not_in_download"`
+}
+
+type OurLabel struct {
+	LabelID uint   `json:"label_id"`
+	Name    string `json:"name"`
+}
+
+// Label is one of ours, with the MusicBrainz labels it is or could be.
+type Label struct {
+	OurLabel
+	Place    string   `json:"place"`
+	Founded  *int     `json:"founded_year"`
+	Decision Decision `json:"decision"`
+	// Theirs are the ids decided on. It is empty for Undecided and NoCandidate.
+	Theirs []string `json:"musicbrainz_label_ids"`
+	// Candidates are the strongest first.
+	Candidates []Candidate `json:"candidates"`
+	// Roster counts our artists on the label whose MusicBrainz id is safe.
+	Roster int         `json:"roster_artists_with_a_safe_id"`
+	Counts LabelCounts `json:"counts"`
+}
+
+// Candidate is a MusicBrainz label that has the name of one of ours, or nearly, or
+// that the mapping file names. Only official and promotional pressings count.
+type Candidate struct {
+	MBID           string `json:"musicbrainz_label_id"`
+	Name           string `json:"musicbrainz_name"`
+	Type           string `json:"musicbrainz_type"`
+	Disambiguation string `json:"disambiguation"`
+	Area           string `json:"area"`
+	BeginYear      int    `json:"begin_year,omitempty"`
+	EndYear        int    `json:"end_year,omitempty"`
+	Ended          bool   `json:"ended"`
+	// SameName is set when the whole name is ours, not only nearly.
+	SameName bool `json:"same_name"`
+	// RecordLabel is unset for a distributor, publisher or other company, which is
+	// never chosen by the rule.
+	RecordLabel bool `json:"record_label"`
+	// AlbumsAgree counts our albums on it that have our label here by another
+	// source than MusicBrainz, and Roster the artists of Label.Roster with a pressing.
+	AlbumsAgree int `json:"albums_with_our_label_here"`
+	Roster      int `json:"roster_artists_with_a_pressing"`
+	// AlbumsHere counts all our albums on it, AlbumsOnlyHere those of them that no
+	// candidate before it has, and Albums all in the download.
+	AlbumsHere     int `json:"our_albums"`
+	AlbumsOnlyHere int `json:"our_albums_on_no_stronger_candidate"`
+	Albums         int `json:"albums_in_download"`
+}
+
+// Evidence is what on our side speaks for the candidate.
+func (c Candidate) Evidence() int { return c.AlbumsAgree + c.Roster }
+
+// LabelCounts counts albums, by our releases.
+type LabelCounts struct {
+	// Today counts the albums that have the label, and the next three are parts of
+	// it. Unchecked have no id to look up, or the label is undecided.
+	Today       int `json:"albums_today"`
+	Supported   int `json:"today_and_in_download"`
+	Unsupported int `json:"today_and_not_in_download"`
+	Unchecked   int `json:"today_and_not_checked"`
+
+	Proposed int `json:"proposed"`
+	// New, Oldest and Newest are of the proposed ones, by Missing.Year.
+	New    int  `json:"proposed_new"`
+	Oldest *int `json:"proposed_oldest_year"`
+	Newest *int `json:"proposed_newest_year"`
+	// SameYear are those of Reissues whose first pressing on our label is from the
+	// year of the earliest one, such as an edition for another country.
+	Reissues int `json:"later_pressing_only"`
+	SameYear int `json:"later_pressing_same_year"`
+	Unclear  int `json:"order_unclear"`
+	Held     int `json:"held"`
+	// Several counts the proposed ones that name another label of ours too.
+	Several int `json:"proposed_with_another_of_ours"`
+}
+
+// Missing is one of our labels that the download has on an album of ours, and that
+// the album lacks here.
+type Missing struct {
+	Release
+	Label OurLabel `json:"label"`
+	// Decision is that of the label.
+	Decision Decision `json:"label_decision"`
+	// Year is ours, or the one of the earliest pressing when we have none.
+	Year     *int     `json:"year"`
+	Position Position `json:"position"`
+	// AlsoOn are our other labels that the download has on it, whatever the
+	// position, or that it has here.
+	AlsoOn   []OurLabel `json:"also_on_our_labels,omitempty"`
+	Evidence Evidence   `json:"evidence"`
+	// Reasons say why it is held back, and Why explains each of them.
+	Reasons []Reason `json:"reasons,omitempty"`
+	Why     []string `json:"why,omitempty"`
+}
+
+// Release is one of ours.
+type Release struct {
+	ReleaseID uint     `json:"release_id"`
+	Title     string   `json:"title"`
+	Slug      string   `json:"slug"`
+	Type      string   `json:"type"`
+	Artists   []string `json:"artists" gorm:"-"`
+	// ReleaseGroupID is the stored id, which can be an old one. A proposal holds only
+	// as long as the album has it.
+	ReleaseGroupID string `json:"release_group_id"`
+}
+
+// Evidence is what the pressings say.
+type Evidence struct {
+	ReleaseGroupID string `json:"musicbrainz_release_group_id"`
+	Title          string `json:"musicbrainz_title"`
+	Credit         string `json:"musicbrainz_credit"`
+	TitleDiffers   bool   `json:"title_differs"`
+	// Labels are the ids of the MusicBrainz labels that are ours and on it.
+	Labels []string `json:"musicbrainz_label_ids"`
+	// Pressings counts those that count, and OnLabel those of them on our label.
+	Pressings int `json:"pressings"`
+	OnLabel   int `json:"pressings_on_label"`
+	// Earliest is the date of the first pressing, and OnLabelFrom that of the first
+	// one on our label: a day, a month, a year, or empty.
+	Earliest    string `json:"earliest_date"`
+	OnLabelFrom string `json:"on_label_from"`
+	// EarliestLabels are the labels of the earliest pressings.
+	EarliestLabels []string `json:"earliest_pressing_labels"`
+	// PressingID and CatalogNumber are of the first pressing on our label.
+	PressingID    string `json:"musicbrainz_release_id"`
+	CatalogNumber string `json:"catalog_number"`
+}
+
+// Unsupported is a label stored on an album that no pressing that counts has.
+type Unsupported struct {
+	Release
+	Label OurLabel `json:"label"`
+	// Sources are who says so here.
+	Sources []string `json:"sources"`
+	// Theirs are the names of the labels the download has on it.
+	Theirs []string `json:"musicbrainz_labels"`
+}
+
+// Sample is a random part of Proposed to check by hand.
+type Sample struct {
+	Seed uint64           `json:"seed"`
+	Rows []SampledMissing `json:"rows"`
+}
+
+// SampledMissing leaves room for the outcome of the check.
+type SampledMissing struct {
+	Missing
+	Verdict string `json:"verdict"`
+}
+
+type Counts struct {
+	Releases int `json:"our_releases"`
+	// WithoutID and UnknownID are not looked at.
+	WithoutID int `json:"our_releases_without_a_release_group_id"`
+	UnknownID int `json:"our_releases_with_an_id_not_in_download"`
+	// ExcludedAlbumsUnknown counts the excluded albums that the download lacks.
+	ExcludedAlbumsUnknown int `json:"excluded_albums_not_in_download"`
+
+	// The next ones count rows, one for each album and label, and Albums the
+	// different albums among the proposed.
+	Proposed    int `json:"proposed"`
+	Albums      int `json:"proposed_albums"`
+	New         int `json:"proposed_new_albums"`
+	SeveralOurs int `json:"proposed_albums_with_several_of_ours"`
+	Reissues    int `json:"later_pressing_only"`
+	SameYear    int `json:"later_pressing_same_year"`
+	Unclear     int `json:"order_unclear"`
+	Unsupported int `json:"stored_and_not_in_download"`
+	// OtherStatus counts the missing labels that only pressings of another status
+	// have, such as withdrawn ones or bootlegs. They are in no list.
+	OtherStatus int `json:"only_on_pressings_that_do_not_count"`
+	// Held counts by the first reason, and HeldAny by every reason.
+	Held    map[Reason]int `json:"held"`
+	HeldAny map[Reason]int `json:"held_by_any_reason"`
+}
