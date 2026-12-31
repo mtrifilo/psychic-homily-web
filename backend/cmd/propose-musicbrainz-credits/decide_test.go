@@ -62,7 +62,7 @@ func (c *catalog) decide() credits.Report {
 	if err := decideAll(&r, c.artists, c.albums, c.theirs, c.excluded); err != nil {
 		panic(err)
 	}
-	count(&r)
+	credits.Count(&r)
 	return r
 }
 
@@ -217,7 +217,7 @@ func TestDecide_HoldsBack(t *testing.T) {
 			c.album(10, []*ourArtist{sun}, "Sun", " & ", "Moon", " with ", "Stranger")
 		}, []string{"2 on 10:  [unclear_joining_word]"}},
 		"a word outside the rule": {func(c *catalog, sun *ourArtist) {
-			c.album(10, []*ourArtist{sun}, "Sun", " | ", "Moon")
+			c.album(10, []*ourArtist{sun}, "Sun", "; ", "Moon")
 		}, []string{"2 on 10: main [unconfirmed_joining_word]"}},
 		"with every reason, the first first": {func(c *catalog, sun *ourArtist) {
 			c.excluded.artists[2] = []string{"wrong act"}
@@ -258,11 +258,11 @@ func TestDecide_AHeldWordIsNotTheOneThatGivesTheRole(t *testing.T) {
 	c := newCatalog()
 	sun := c.artist(1, "Sun", "sun")
 	c.artist(2, "Moon", "moon")
-	c.album(10, []*ourArtist{sun}, "Sun", " | ", "Star", " feat. ", "Moon")
+	c.album(10, []*ourArtist{sun}, "Sun", "; ", "Star", " feat. ", "Moon")
 	r := c.decide()
 	assert.Equal(t, []string{"2 on 10: featured [unconfirmed_joining_word]"}, lines(r.Held))
-	assert.Equal(t, []string{"feat.", "|"}, []string{r.Held[0].Word, r.Held[0].HeldWord})
-	assert.Equal(t, map[string]int{"|": 1}, r.Counts.HeldWords[credits.UnconfirmedWord])
+	assert.Equal(t, []string{"feat.", ";"}, []string{r.Held[0].Word, r.Held[0].HeldWord})
+	assert.Equal(t, map[string]int{";": 1}, r.Counts.HeldWords[credits.UnconfirmedWord])
 }
 
 func TestDecide_JointEntry(t *testing.T) {
@@ -389,11 +389,11 @@ func TestDrawSample_TakesHalfFromEachRoleAndRepeats(t *testing.T) {
 		}
 		proposed = append(proposed, credits.Credit{Artist: credits.Artist{ArtistID: 7}, Album: credits.Album{ReleaseID: uint(i)}, Role: role})
 	}
-	s := drawSample(proposed, 10)
+	s := credits.DrawSample(proposed, 10)
 	featured := slices.DeleteFunc(slices.Clone(s.Credits), func(c credits.SampledCredit) bool { return c.Role == "main" })
 	assert.Len(t, s.Credits, 10)
 	assert.Len(t, featured, 5)
-	assert.Equal(t, s, drawSample(proposed, 10))
+	assert.Equal(t, s, credits.DrawSample(proposed, 10))
 }
 
 func TestCount_TellsUpcomingShowsApart(t *testing.T) {
@@ -403,7 +403,7 @@ func TestCount_TellsUpcomingShowsApart(t *testing.T) {
 		Held: []credits.Credit{{Artist: credits.Artist{ArtistID: 1, NextShow: &show}, HeldWord: "with", Reasons: []credits.Reason{credits.UnclearWord}},
 			{HeldWord: "with", Reasons: []credits.Reason{credits.Excluded, credits.UnclearWord}}},
 	}
-	count(&r)
+	credits.Count(&r)
 	assert.Equal(t, 2, r.Counts.Proposed.Credits)
 	assert.Equal(t, 1, r.Counts.ProposedUpcoming.Credits)
 	assert.Equal(t, 1, r.Counts.Held[credits.UnclearWord])

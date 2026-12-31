@@ -14,13 +14,13 @@
 //
 // The text between the names decides the role:
 //
-//   - & , / and vs. x × + meets make the added artist main.
+//   - & , / | and vs. x × + meets make the added artist main.
 //   - feat. featuring ft. make everybody after the word featured.
 //   - Any other text, such as "with" and "presents", is unclear. One unclear word
 //     anywhere in a credit, or text after the last name, holds back everybody
 //     whom that credit names.
-//   - | and ; look like the first group but are not part of the decided rule, so
-//     the credits that have one are held back in a group of their own.
+//   - ; looks like the first group but is not part of the decided rule, so the
+//     credits that have one are held back in a group of their own.
 //
 // A missing credit is also held back when the id of the artist is on several of
 // our artists, when the artist or the album is excluded, when the album credits
@@ -173,8 +173,8 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	if err := decideAll(&r, artists, albums, theirs, exclusions{artists: excludedArtists, releases: excludedReleases}); err != nil {
 		return err
 	}
-	count(&r)
-	r.Sample = drawSample(r.Proposed, sampleSize)
+	credits.Count(&r)
+	r.Sample = credits.DrawSample(r.Proposed, credits.SampleSize)
 	printReport(w, r)
 	if err := mbtool.WriteReport(opts.outPath, r); err != nil {
 		return fmt.Errorf("writing the report: %w", err)

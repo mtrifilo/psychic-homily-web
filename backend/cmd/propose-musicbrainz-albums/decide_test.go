@@ -278,7 +278,7 @@ func TestDecide_HoldsBack(t *testing.T) {
 			c.album("Gnosis", official("2026"), "Sun", " with ", "Stranger")
 		}, "Gnosis: 1 [unclear_joining_word]"},
 		"a word outside the rule": {func(c *catalog, _ *ourArtist) {
-			c.album("Gnosis", official("2026"), "Sun", " | ", "Stranger")
+			c.album("Gnosis", official("2026"), "Sun", "; ", "Stranger")
 		}, "Gnosis: 1 main [unconfirmed_joining_word]"},
 		"with every reason, the first first": {func(c *catalog, sun *ourArtist) {
 			c.release(10, "Gnosis", "", sun)
