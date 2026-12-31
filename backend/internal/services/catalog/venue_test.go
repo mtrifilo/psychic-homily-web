@@ -1146,6 +1146,26 @@ func (suite *VenueServiceIntegrationTestSuite) TestGetUnverifiedVenues_Paginatio
 	suite.NotEqual(resp[0].ID, resp2[0].ID)
 }
 
+func (suite *VenueServiceIntegrationTestSuite) TestGetUnverifiedVenues_TiedRowsPageByID() {
+	var want []uint
+	for i := 0; i < 5; i++ {
+		want = append([]uint{suite.createTestVenue(fmt.Sprintf("Tied %d", i), "Phoenix", "AZ", false).ID}, want...)
+	}
+	suite.Require().NoError(suite.db.Model(&catalogm.Venue{}).Where("id IN ?", want).
+		Update("created_at", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)).Error)
+
+	var got []uint
+	for offset := 0; offset < 6; offset += 2 {
+		page, total, err := suite.venueService.GetUnverifiedVenues(2, offset)
+		suite.Require().NoError(err)
+		suite.Equal(int64(5), total)
+		for _, v := range page {
+			got = append(got, v.ID)
+		}
+	}
+	suite.Equal(want, got)
+}
+
 func (suite *VenueServiceIntegrationTestSuite) TestGetVenueModel_Success() {
 	created := suite.createTestVenue("Model Venue", "Phoenix", "AZ", true)
 

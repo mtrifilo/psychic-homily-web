@@ -4,6 +4,10 @@ import { Loader2, Flag, Inbox } from 'lucide-react'
 import { usePendingReports } from '@/lib/hooks/admin/useAdminReports'
 import { AdminEmptyState } from '@/components/admin'
 import { ShowReportCard } from '@/features/shows/admin'
+import { ListPagination } from '@/components/shared/ListPagination'
+import { formatCount } from '@/components/shared/paginationChrome'
+import { useAdminListAddress } from '@/lib/hooks/admin/useAdminListAddress'
+import { useLastPageRedirect } from '@/lib/hooks/common/useListPage'
 
 /**
  * Pending SHOW reports.
@@ -15,12 +19,15 @@ import { ShowReportCard } from '@/features/shows/admin'
  * of.
  */
 export default function AdminReportsPage() {
-  const { data, isLoading, error } = usePendingReports()
+  const { page, offset, pageHref } = useAdminListAddress()
+  const list = usePendingReports({ offset })
+  const { data, isLoading, isPlaceholderData, error } = list
+  const pastTheEnd = useLastPageRedirect(page, list, pageHref)
 
   const reports = data?.reports || []
   const totalCount = data?.total || 0
 
-  if (isLoading) {
+  if (isLoading || pastTheEnd) {
     return (
       <div className="flex items-center justify-center py-12">
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -51,12 +58,12 @@ export default function AdminReportsPage() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className={isPlaceholderData ? 'opacity-60 transition-opacity duration-75' : 'transition-opacity duration-75'}>
       {/* Header with count */}
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+      <div className="mb-4 flex items-center gap-2 text-sm text-muted-foreground">
         <Flag className="h-4 w-4" />
-        <span>
-          {totalCount} pending report{totalCount !== 1 ? 's' : ''} requiring
+        <span className="tabular-nums">
+          {formatCount(totalCount)} pending report{totalCount !== 1 ? 's' : ''} requiring
           review
         </span>
       </div>
@@ -67,6 +74,15 @@ export default function AdminReportsPage() {
           <ShowReportCard key={`show-${report.id}`} report={report} />
         ))}
       </div>
+
+      <ListPagination
+        page={page}
+        total={totalCount}
+        pageHref={pageHref}
+        ariaLabel="Pending reports pagination"
+        previousLabel="Previous"
+        nextLabel="Next"
+      />
     </div>
   )
 }

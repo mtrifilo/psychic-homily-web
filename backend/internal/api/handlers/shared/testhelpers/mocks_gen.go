@@ -3783,13 +3783,14 @@ func (m *MockSceneService) GetShowAlsoTonight(idOrSlug string) (*contracts.ShowA
 // ============================================================================
 
 type MockShowAdminService struct {
-	GetPendingShowsFn   func(int, int, *contracts.PendingShowsFilter) ([]*contracts.ShowResponse, int64, error)
-	GetRejectedShowsFn  func(int, int, string) ([]*contracts.ShowResponse, int64, error)
-	ApproveShowFn       func(uint, bool) (*contracts.ShowResponse, error)
-	RejectShowFn        func(uint, string) (*contracts.ShowResponse, error)
-	BatchApproveShowsFn func([]uint) (*contracts.BatchShowResult, error)
-	BatchRejectShowsFn  func([]uint, string, string) (*contracts.BatchShowResult, error)
-	GetAdminShowsFn     func(int, int, contracts.AdminShowFilters) ([]*contracts.ShowResponse, int64, error)
+	GetPendingShowsFn             func(int, int, *contracts.PendingShowsFilter) ([]*contracts.ShowResponse, int64, error)
+	GetPendingShowFilterOptionsFn func() (*contracts.PendingShowFilterOptions, error)
+	GetRejectedShowsFn            func(int, int, string) ([]*contracts.ShowResponse, int64, error)
+	ApproveShowFn                 func(uint, bool) (*contracts.ShowResponse, error)
+	RejectShowFn                  func(uint, string) (*contracts.ShowResponse, error)
+	BatchApproveShowsFn           func([]uint) (*contracts.BatchShowResult, error)
+	BatchRejectShowsFn            func([]uint, string, string) (*contracts.BatchShowResult, error)
+	GetAdminShowsFn               func(int, int, contracts.AdminShowFilters) ([]*contracts.ShowResponse, int64, error)
 }
 
 func (m *MockShowAdminService) GetPendingShows(limit int, offset int, filters *contracts.PendingShowsFilter) ([]*contracts.ShowResponse, int64, error) {
@@ -3797,6 +3798,12 @@ func (m *MockShowAdminService) GetPendingShows(limit int, offset int, filters *c
 		return m.GetPendingShowsFn(limit, offset, filters)
 	}
 	return nil, 0, nil
+}
+func (m *MockShowAdminService) GetPendingShowFilterOptions() (*contracts.PendingShowFilterOptions, error) {
+	if m.GetPendingShowFilterOptionsFn != nil {
+		return m.GetPendingShowFilterOptionsFn()
+	}
+	return nil, nil
 }
 func (m *MockShowAdminService) GetRejectedShows(limit int, offset int, search string) ([]*contracts.ShowResponse, int64, error) {
 	if m.GetRejectedShowsFn != nil {

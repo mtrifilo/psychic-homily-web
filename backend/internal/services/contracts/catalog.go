@@ -383,6 +383,22 @@ type PendingShowsFilter struct {
 	Source  *string // "discovery" or "user"
 }
 
+// PendingShowFilterOptions holds the filter choices for the pending queue,
+// taken from every pending show and not from one page of them.
+type PendingShowFilterOptions struct {
+	Sources []string                 `json:"sources" nullable:"false" doc:"Sources that have a pending show"`
+	Venues  []PendingShowFilterVenue `json:"venues" nullable:"false" doc:"Venues that have a pending show, by name"`
+}
+
+// PendingShowFilterVenue carries the city and state to tell apart venues that
+// share a name.
+type PendingShowFilterVenue struct {
+	ID    uint   `json:"id"`
+	Name  string `json:"name"`
+	City  string `json:"city"`
+	State string `json:"state"`
+}
+
 // CityStateFilter represents a city+state pair for multi-city filtering.
 type CityStateFilter struct {
 	City  string
@@ -2942,6 +2958,7 @@ type ShowServiceInterface interface {
 // including pending/rejected queries, approval flows, and batch operations.
 type ShowAdminServiceInterface interface {
 	GetPendingShows(limit, offset int, filters *PendingShowsFilter) ([]*ShowResponse, int64, error)
+	GetPendingShowFilterOptions() (*PendingShowFilterOptions, error)
 	GetRejectedShows(limit, offset int, search string) ([]*ShowResponse, int64, error)
 	ApproveShow(showID uint, verifyVenues bool) (*ShowResponse, error)
 	RejectShow(showID uint, reason string) (*ShowResponse, error)

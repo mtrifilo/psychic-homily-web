@@ -51,7 +51,7 @@ type GetPendingShowsRequest struct {
 	Limit   int    `query:"limit" default:"50" minimum:"1" maximum:"100" doc:"Number of shows to return (max 100)"`
 	Offset  int    `query:"offset" default:"0" minimum:"0" doc:"Offset for pagination"`
 	VenueID uint   `query:"venue_id" required:"false" doc:"Filter by venue ID (0 = no filter)"`
-	Source  string `query:"source" required:"false" doc:"Filter by source (discovery or user)"`
+	Source  string `query:"source" required:"false" enum:"discovery,user" doc:"Filter by source (discovery or user)"`
 }
 
 // GetPendingShowsResponse represents the HTTP response for listing pending shows
@@ -60,6 +60,12 @@ type GetPendingShowsResponse struct {
 		Shows []*contracts.ShowResponse `json:"shows"`
 		Total int64                     `json:"total"`
 	}
+}
+
+// GetPendingShowFilterOptionsResponse represents the HTTP response for the
+// pending queue's filter choices
+type GetPendingShowFilterOptionsResponse struct {
+	Body contracts.PendingShowFilterOptions
 }
 
 // GetRejectedShowsRequest represents the HTTP request for listing rejected shows
@@ -207,6 +213,22 @@ func (h *AdminShowHandler) GetPendingShowsHandler(ctx context.Context, req *GetP
 			Total: total,
 		},
 	}, nil
+}
+
+// GetPendingShowFilterOptionsHandler handles GET /admin/shows/pending/filters
+func (h *AdminShowHandler) GetPendingShowFilterOptionsHandler(ctx context.Context, _ *struct{}) (*GetPendingShowFilterOptionsResponse, error) {
+	options, err := h.showAdminService.GetPendingShowFilterOptions()
+	if err != nil {
+		requestID := logger.GetRequestID(ctx)
+		logger.FromContext(ctx).Error("admin_pending_show_filters_failed",
+			"error", err.Error(),
+			"request_id", requestID,
+		)
+		return nil, huma.Error500InternalServerError(
+			fmt.Sprintf("Failed to get pending show filters (request_id: %s)", requestID),
+		)
+	}
+	return &GetPendingShowFilterOptionsResponse{Body: *options}, nil
 }
 
 // GetRejectedShowsHandler handles GET /admin/shows/rejected

@@ -137,18 +137,19 @@ func (s *ReleaseService) ListReleases(filters contracts.ReleaseListFilters) ([]*
 		return nil, 0, fmt.Errorf("failed to count releases: %w", err)
 	}
 
-	// Apply sorting
+	// Apply sorting. Every order ends in the ID, so rows that tie keep one
+	// place and no page repeats or skips a release.
 	switch filters.Sort {
 	case "oldest":
-		query = query.Order("releases.release_year ASC NULLS LAST, releases.title ASC")
+		query = query.Order("releases.release_year ASC NULLS LAST, releases.title ASC, releases.id ASC")
 	case "title_asc":
-		query = query.Order("releases.title ASC")
+		query = query.Order("releases.title ASC, releases.id ASC")
 	case "title_desc":
-		query = query.Order("releases.title DESC")
+		query = query.Order("releases.title DESC, releases.id DESC")
 	case "recently_added":
-		query = query.Order("releases.created_at DESC")
+		query = query.Order("releases.created_at DESC, releases.id DESC")
 	default: // "newest" or empty
-		query = query.Order("releases.release_year DESC NULLS LAST, releases.title ASC")
+		query = query.Order("releases.release_year DESC NULLS LAST, releases.title ASC, releases.id ASC")
 	}
 
 	// Apply pagination

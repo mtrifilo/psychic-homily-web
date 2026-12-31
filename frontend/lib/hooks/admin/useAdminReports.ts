@@ -1,6 +1,6 @@
 'use client'
 
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiRequest, API_ENDPOINTS } from '../../api'
 import { queryKeys, createInvalidateQueries } from '../../queryClient'
 import type {
@@ -37,6 +37,7 @@ export const usePendingReports = (options: UsePendingReportsOptions = {}) => {
       })
     },
     staleTime: 30 * 1000, // 30 seconds
+    placeholderData: keepPreviousData,
     enabled,
   })
 }
