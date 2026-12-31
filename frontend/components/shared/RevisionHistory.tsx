@@ -161,8 +161,8 @@ function RevisionEntry({
             {/* The byline is dropped entirely, not replaced with "Anonymous",
                 when the backend will not name the author (hidden
                 contributions, or an email-only name — PSY-1940). The row still
-                carries its date, its summary and its field count, so the edit
-                remains auditable; only the person goes unnamed. */}
+                carries its date and its summary, so the edit remains
+                auditable; only the person goes unnamed. */}
             {revision.user_name && (
               /* Stop byline-link clicks from also toggling the surrounding
                  expand button (we're nested inside <button>; the link should
