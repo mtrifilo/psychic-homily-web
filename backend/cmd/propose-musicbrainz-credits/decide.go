@@ -183,7 +183,7 @@ func (d *decider) creditedNow(album *ourAlbum, their *mbdump.AlbumCredit) ([]cre
 		id := d.ids.Current(c.artist.MBID)
 		at := slices.IndexFunc(their.Credits, func(t mbdump.CreditedArtist) bool { return t.MBID == id })
 		inCredit := id != "" && at >= 0
-		now = append(now, credits.CreditedNow{ArtistID: c.artist.ArtistID, Name: c.artist.Name, Roles: c.roles, InCredit: inCredit})
+		now = append(now, credits.CreditedNow{ArtistID: c.artist.ArtistID, Name: c.artist.Name, MBID: c.artist.MBID, Roles: c.roles, InCredit: inCredit})
 		if inCredit {
 			if why := d.ids.OtherWithName(c.artist, their.Credits[at]); why != "" {
 				unsafe = append(unsafe, why)

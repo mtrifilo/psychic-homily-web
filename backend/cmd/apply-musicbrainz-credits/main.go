@@ -16,8 +16,9 @@
 //
 // It checks the report against the database again. A credit is skipped, with the
 // reason, when the album or the artist is gone, renamed or has another MusicBrainz
-// id by now, when another artist of ours has the artist's id, when the album's type
-// or credits are not those of the report, and when the artist is credited there by
+// id by now, when another artist of ours has the id of that artist or of one the
+// album credits, when the album's type, or its credits with the names and ids of
+// their artists, are not those of the report, and when the artist is credited there by
 // now in any role. The report must be as it was written: one with a verdict in its
 // sample is refused.
 //
@@ -51,10 +52,13 @@
 //   - people who follow the artist and use the private feed of followed artists see
 //     the album there if it was added to the site within the feed's window. The
 //     dry run counts those albums;
+//   - the list of releases says "Various Artists" in place of the names on an album
+//     with more than three artists. The dry run lists the albums that get there;
 //   - a notification filter on a label matches later shows of the artist, once an
 //     album of that label credits them;
-//   - radio plays of the artist can be linked to the album. The undo leaves those
-//     links.
+//   - radio plays of the artist can be linked to the album, and a Bandcamp link
+//     added to the album later can become the artist's player. The undo leaves
+//     both. Its dry run lists the players.
 //
 // The sitemap's date of the pages does not move.
 package main
@@ -211,10 +215,7 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 		Print: printPlan,
 		Preview: func(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 			printPlan(out, p)
-			if p.Kind == mbtool.KindUndo || len(p.Changes) == 0 {
-				return nil
-			}
-			return printFeeds(out, tx, p)
+			return printEffects(out, tx, p)
 		},
 	}.Run(database, opts.ApplyOptions, w)
 }

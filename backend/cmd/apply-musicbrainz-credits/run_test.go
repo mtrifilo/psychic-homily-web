@@ -102,7 +102,7 @@ func (s *ApplySuite) propose(album, artist uint, role string, place int) *credit
 	c.Artist = credits.Artist{ArtistID: artist, Name: now.artists[artist].Name, MBID: now.artists[artist].MBID}
 	c.MusicBrainz = credits.MusicBrainz{ReleaseGroupID: c.Album.ReleaseGroupID, ArtistID: c.Artist.MBID, Position: place, SecondaryTypes: []string{}}
 	for _, has := range now.credits[album] {
-		c.CreditedNow = append(c.CreditedNow, credits.CreditedNow{ArtistID: has.ArtistID, Name: has.Name, Roles: []string{has.Role}})
+		c.CreditedNow = append(c.CreditedNow, credits.CreditedNow{ArtistID: has.ArtistID, Name: has.Name, MBID: has.MBID, Roles: []string{has.Role}})
 	}
 	s.report.Proposed = append(s.report.Proposed, c)
 	return &s.report.Proposed[len(s.report.Proposed)-1]
@@ -190,6 +190,7 @@ func (s *ApplySuite) TestSavesAfterTheCreditsTheAlbumHas() {
 	s.True(strings.HasPrefix(digest, "save3-skip0-"), digest)
 	s.Contains(out, "To add: 3 credits, of 2 artists on 2 albums\n")
 	s.Contains(out, fmt.Sprintf(`release %d "Split": artist %d "Moon", main, place 8`, split, moon))
+	s.Contains(out, fmt.Sprintf("in place of their names: 1\n  %d \"Split\": 4 artists, now 2\n", split))
 	s.Contains(out, "DRY RUN: nothing was written.")
 	s.Len(s.creditsOf(split), 2, "a dry run writes nothing")
 
@@ -265,6 +266,21 @@ func (s *ApplySuite) TestSkipsWhatIsNotAsInTheReport() {
 	add("In A Roundup", "a roundup of new releases has the album for this artist", func(album, artist uint) {
 		s.exec("INSERT INTO artist_release_alert_batch (artist_id, release_id, alert_week) VALUES (?, ?, date_trunc('week', now()))", artist, album)
 	})
+	setCredited := func(value string) func(uint, uint) {
+		return func(album, _ uint) {
+			own := s.artist("Credited " + value)
+			s.exec("UPDATE artist_releases SET artist_id = ? WHERE release_id = ?", own, album)
+			c := &s.report.Proposed[len(s.report.Proposed)-1]
+			c.CreditedNow = []credits.CreditedNow{{ArtistID: own, Name: "Credited " + value, MBID: artistMBID(own), Roles: []string{mainRole}}}
+			if value == "" {
+				s.exec("UPDATE artists SET musicbrainz_artist_id = NULL WHERE id = ?", own)
+			} else {
+				s.exec("UPDATE artists SET musicbrainz_artist_id = ? WHERE id = ?", artistMBID(own), s.artist(value))
+			}
+		}
+	}
+	add("Credited Without Id", "the album's credits are not those of the report: ", setCredited(""))
+	add("Credited Shared Id", "artist ", setCredited("Double"))
 	add("Shared Id", "artist ", func(_, artist uint) {
 		s.exec("UPDATE artists SET musicbrainz_artist_id = ? WHERE id = ?", artistMBID(artist)+" ", stranger)
 	})
@@ -275,6 +291,7 @@ func (s *ApplySuite) TestSkipsWhatIsNotAsInTheReport() {
 		s.Contains(out, want)
 	}
 	s.Contains(out, fmt.Sprintf(`artist %d, "Stranger", has the MusicBrainz id too`, stranger))
+	s.Regexp(`artist \d+, "Double", has the MusicBrainz id of artist \d+, whom the album credits`, out)
 }
 
 // alertsOf runs the weekly roundup as if its week were over, and counts what the
@@ -333,9 +350,13 @@ func (s *ApplySuite) TestUndoRemovesOnlyWhatIsAsItWasSaved() {
 	s.exec("UPDATE artists SET name = 'Moon Renamed' WHERE id = ?", moon)
 	star := s.artist("Star")
 	s.exec(`INSERT INTO artist_releases (artist_id, release_id, role, "position") VALUES (?, ?, 'main', 2)`, star, albums["Kept"])
+	// A link added since the save gives the artist the album as a player.
+	_, err := catalog.NewReleaseService(s.db).AddExternalLink(albums["Kept"], "bandcamp", "https://sun.bandcamp.com/album/kept")
+	s.Require().NoError(err)
 	before := s.rest()
 
 	out, digest := s.dryRun(options{undoPath: record})
+	s.Contains(out, fmt.Sprintf("to be corrected by hand: 1\n  %d \"Moon Renamed\": release %d\n", moon, albums["Kept"]))
 	s.True(strings.HasPrefix(digest, "undo1-skip5-"), digest)
 	for _, want := range []string{"To remove: 1 credits", "the credit was moved since, to place 5", "the album does not have this credit now", "the album no longer exists", "it is the only credit the album has left"} {
 		s.Contains(out, want)
@@ -344,7 +365,7 @@ func (s *ApplySuite) TestUndoRemovesOnlyWhatIsAsItWasSaved() {
 	s.Len(s.creditsOf(albums["Kept"]), 3, "a dry run writes nothing")
 
 	opts := s.confirmed(options{undoPath: record}, digest)
-	_, err := s.run(opts)
+	_, err = s.run(opts)
 	s.Require().NoError(err)
 	s.Equal([]string{row(sun, mainRole, 0), row(star, mainRole, 2)}, s.creditsOf(albums["Kept"]))
 	s.Equal([]string{row(sun, mainRole, 0), row(moon, mainRole, 5)}, s.creditsOf(albums["Moved"]))
@@ -403,7 +424,7 @@ func (s *ApplySuite) TestConfirmGivesUpWhileAnotherWriterIsOpen() {
 	opts := s.saveOptions()
 	_, digest := s.dryRun(opts)
 
-	for _, write := range []string{"UPDATE releases SET title = title WHERE id = ?", "DELETE FROM artist_releases WHERE release_id = ?"} {
+	for _, write := range []string{"UPDATE releases SET title = title WHERE id = ?", "DELETE FROM artist_releases WHERE release_id = ?", "UPDATE artists SET name = name WHERE id <> ?"} {
 		writer := s.db.Begin()
 		s.Require().NoError(writer.Error)
 		s.Require().NoError(writer.Exec(write, other).Error)

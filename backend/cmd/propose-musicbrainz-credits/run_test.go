@@ -139,7 +139,7 @@ func (s *RunSuite) TestRun() {
 	s.Equal([]any{moon, joint, "main", "&", 1}, []any{second.Artist.ArtistID, second.Album.ReleaseID, second.Role, second.Word, second.MusicBrainz.Position})
 	s.Nil(second.Artist.NextShow, "a past show does not count")
 	s.Equal(credits.Album{ReleaseID: joint, Title: "Joint", Slug: "Joint-slug", Type: "lp", ReleaseGroupID: jointAlbumID}, second.Album)
-	s.Equal([]credits.CreditedNow{{ArtistID: sun, Name: "Sun", Roles: []string{"main"}, InCredit: true}}, second.CreditedNow)
+	s.Equal([]credits.CreditedNow{{ArtistID: sun, Name: "Sun", MBID: sunID, Roles: []string{"main"}, InCredit: true}}, second.CreditedNow)
 	s.Equal([]string{moonOldID, moonID}, []string{second.Artist.MBID, second.MusicBrainz.ArtistID}, "the stored id and the current one")
 	s.Require().Len(r.Held, 1)
 	s.Equal([]any{moon, excludedAlbum, []credits.Reason{credits.AlbumExcluded}}, []any{r.Held[0].Artist.ArtistID, r.Held[0].Album.ReleaseID, r.Held[0].Reasons})

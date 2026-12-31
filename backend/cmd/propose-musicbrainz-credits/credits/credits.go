@@ -150,9 +150,11 @@ type Namesake struct {
 }
 
 type CreditedNow struct {
-	ArtistID uint     `json:"artist_id"`
-	Name     string   `json:"name"`
-	Roles    []string `json:"roles"`
+	ArtistID uint   `json:"artist_id"`
+	Name     string `json:"name"`
+	// MBID is the stored MusicBrainz id, as Artist has it.
+	MBID  string   `json:"musicbrainz_id"`
+	Roles []string `json:"roles"`
 	// InCredit is set when MusicBrainz credits the artist's id on the album.
 	InCredit bool `json:"in_musicbrainz_credit"`
 }

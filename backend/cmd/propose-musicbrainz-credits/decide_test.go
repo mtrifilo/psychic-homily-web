@@ -95,7 +95,7 @@ func TestDecide_ProposesWhoIsMissing(t *testing.T) {
 		Role: "featured", Word: "feat.",
 		MusicBrainz: credits.MusicBrainz{ReleaseGroupID: "group-10", Title: "Album", SecondaryTypes: []string{}, Credit: "Sun & Moon feat. Star, Stranger", Position: 2,
 			ArtistID: "star", Name: "Star", CreditedAs: "Star"},
-		CreditedNow: []credits.CreditedNow{{ArtistID: 1, Name: "Sun", Roles: []string{"main"}, InCredit: true}},
+		CreditedNow: []credits.CreditedNow{{ArtistID: 1, Name: "Sun", MBID: "sun", Roles: []string{"main"}, InCredit: true}},
 	}, r.Proposed[2])
 	assert.Equal(t, 1, r.Counts.NotOurs)
 	assert.Equal(t, 6, r.Counts.AlreadyCredited)

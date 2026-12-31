@@ -1,20 +1,16 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"gorm.io/gorm"
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-credits/credits"
-	engagementm "psychic-homily-backend/internal/models/engagement"
-	"psychic-homily-backend/internal/services/engagement"
 	"psychic-homily-backend/internal/services/mbdump"
 	"psychic-homily-backend/internal/services/mbtool"
 )
@@ -56,7 +52,8 @@ func (p plan) Digest(target string) (string, error) {
 // subjects are the albums and artists that a source names.
 type subjects struct {
 	releaseIDs, artistIDs []uint
-	// mbids are the artists' MusicBrainz ids, the stored and the current ones.
+	// mbids are the MusicBrainz ids of the artists, the stored and the current
+	// ones, and of those the albums credit.
 	mbids []string
 }
 
@@ -66,6 +63,11 @@ func subjectsOf(proposed []credits.Credit) subjects {
 		of.releaseIDs = append(of.releaseIDs, c.Album.ReleaseID)
 		of.artistIDs = append(of.artistIDs, c.Artist.ArtistID)
 		of.mbids = append(of.mbids, c.Artist.MBID, c.MusicBrainz.ArtistID)
+		for _, now := range c.CreditedNow {
+			if now.MBID != "" {
+				of.mbids = append(of.mbids, now.MBID)
+			}
+		}
 	}
 	return of
 }
@@ -87,8 +89,9 @@ type storedCredit struct {
 	ReleaseID, ArtistID uint
 	Role                string
 	Position            int
-	// Name is the artist's.
+	// Name and MBID are the artist's.
 	Name string
+	MBID string `gorm:"column:mbid"`
 }
 
 type pair struct{ ReleaseID, ArtistID uint }
@@ -121,7 +124,7 @@ func loadStored(tx *gorm.DB, of subjects) (stored, error) {
 		{`SELECT id, title, release_type AS type, coalesce(musicbrainz_release_group_id, '') AS mbid FROM releases WHERE id IN @releases`, &releases},
 		{`SELECT id, name, coalesce(musicbrainz_artist_id, '') AS mbid FROM artists
 WHERE id IN @artists OR (musicbrainz_artist_id IS NOT NULL AND lower(btrim(musicbrainz_artist_id)) IN @mbids) ORDER BY id`, &artists},
-		{`SELECT ar.release_id, ar.artist_id, ar.role, ar.position, a.name FROM artist_releases ar JOIN artists a ON a.id = ar.artist_id
+		{`SELECT ar.release_id, ar.artist_id, ar.role, ar.position, a.name, coalesce(a.musicbrainz_artist_id, '') AS mbid FROM artist_releases ar JOIN artists a ON a.id = ar.artist_id
 WHERE ar.release_id IN @releases ORDER BY ar.release_id, ar.position, ar.artist_id, ar.role`, &rows},
 		{`SELECT release_id, artist_id FROM artist_release_alert_batch WHERE release_id IN @releases AND artist_id IN @artists`, &announced},
 	} {
@@ -141,6 +144,7 @@ WHERE ar.release_id IN @releases ORDER BY ar.release_id, ar.position, ar.artist_
 		}
 	}
 	for _, c := range rows {
+		c.MBID = mbdump.IDKey(c.MBID)
 		s.credits[c.ReleaseID] = append(s.credits[c.ReleaseID], c)
 	}
 	for _, p := range announced {
@@ -197,10 +201,13 @@ func whyNotSaved(c credits.Credit, now stored) string {
 		return fmt.Sprintf("the artist now has the MusicBrainz id %q", artist.MBID)
 	}
 	for _, id := range []string{c.Artist.MBID, c.MusicBrainz.ArtistID} {
-		for _, other := range now.holding[id] {
-			if other.ID != artist.ID {
-				return fmt.Sprintf("artist %d, %q, has the MusicBrainz id too", other.ID, other.Name)
-			}
+		if other, has := now.otherHolder(id, artist.ID); has {
+			return fmt.Sprintf("artist %d, %q, has the MusicBrainz id too", other.ID, other.Name)
+		}
+	}
+	for _, credited := range c.CreditedNow {
+		if other, has := now.otherHolder(credited.MBID, credited.ArtistID); has {
+			return fmt.Sprintf("artist %d, %q, has the MusicBrainz id of artist %d, whom the album credits", other.ID, other.Name, credited.ArtistID)
 		}
 	}
 	if !sameCredits(c.CreditedNow, now.credits[release.ID]) {
@@ -212,17 +219,27 @@ func whyNotSaved(c credits.Credit, now stored) string {
 	return ""
 }
 
-// sameCredits compares the artists of an album, their names and their roles. The
-// report judged the album by them.
+// otherHolder gives the first artist but artistID that has the MusicBrainz id.
+func (s stored) otherHolder(mbid string, artistID uint) (storedArtist, bool) {
+	for _, a := range s.holding[mbid] {
+		if a.ID != artistID {
+			return a, true
+		}
+	}
+	return storedArtist{}, false
+}
+
+// sameCredits compares the artists of an album, their names, MusicBrainz ids and
+// roles. The report took the album for the right one by them.
 func sameCredits(report []credits.CreditedNow, rows []storedCredit) bool {
 	var a, b []string
 	for _, c := range report {
 		for _, role := range c.Roles {
-			a = append(a, fmt.Sprintf("%d %q %q", c.ArtistID, c.Name, role))
+			a = append(a, fmt.Sprintf("%d %q %q %q", c.ArtistID, c.Name, c.MBID, role))
 		}
 	}
 	for _, c := range rows {
-		b = append(b, fmt.Sprintf("%d %q %q", c.ArtistID, c.Name, c.Role))
+		b = append(b, fmt.Sprintf("%d %q %q %q", c.ArtistID, c.Name, c.MBID, c.Role))
 	}
 	slices.Sort(a)
 	slices.Sort(b)
@@ -232,7 +249,7 @@ func sameCredits(report []credits.CreditedNow, rows []storedCredit) bool {
 func describeCredits(rows []storedCredit) string {
 	var out []string
 	for _, c := range rows {
-		out = append(out, fmt.Sprintf("artist %d %q, %s", c.ArtistID, c.Name, c.Role))
+		out = append(out, fmt.Sprintf("artist %d %q, %s, MusicBrainz id %q", c.ArtistID, c.Name, c.Role, c.MBID))
 	}
 	return cmp.Or(strings.Join(out, "; "), "none")
 }
@@ -270,8 +287,10 @@ func planUndo(saved []change, now stored) plan {
 
 // lockCatalog closes the tables that a plan reads to other writers. A new album
 // with its place in a roundup needs the releases table, so that is closed too.
+// The order is the one in which the site writes an album and joins artists: the
+// artists last. Another one could deadlock with an editor's request.
 func lockCatalog(tx *gorm.DB) error {
-	if err := tx.Exec(`LOCK TABLE artists, releases, artist_releases IN SHARE ROW EXCLUSIVE MODE`).Error; err != nil {
+	if err := tx.Exec(`LOCK TABLE releases, artist_releases, artists IN SHARE ROW EXCLUSIVE MODE`).Error; err != nil {
 		return fmt.Errorf("locking the artists, albums and credits: %w", err)
 	}
 	return nil
@@ -331,30 +350,5 @@ func checkSaved(r mbtool.Record[change]) error {
 		}
 		seen[k] = true
 	}
-	return nil
-}
-
-// printFeeds counts the albums that the credits bring into the private feeds of
-// people who follow the artists. A feed goes by when an album was added to the
-// site, so it needs no write to show one.
-func printFeeds(out *bytes.Buffer, tx *gorm.DB, p plan) error {
-	doc, err := json.Marshal(p.Changes)
-	if err != nil {
-		return err
-	}
-	var n struct{ Albums, Artists int }
-	if err := tx.Raw(`
-SELECT count(DISTINCT v.release_id) AS albums, count(DISTINCT v.artist_id) AS artists
-FROM `+rowsOfPlan+`
-JOIN releases r ON r.id = v.release_id AND r.created_at >= ?
-WHERE EXISTS (SELECT 1 FROM user_bookmarks b WHERE b.entity_id = v.artist_id AND b.entity_type = ? AND b.action = ?)`,
-		string(doc), time.Now().UTC().Add(-engagement.FollowsActivityWindow), engagementm.BookmarkEntityArtist, engagementm.BookmarkActionFollow).Scan(&n).Error; err != nil {
-		return fmt.Errorf("counting the feeds: %w", err)
-	}
-	fmt.Fprintf(out, `Release alerts: none. No credit is added to a roundup of new releases.
-Private feeds of followed artists that a reader opens: %d of these albums were added to the site within
-the feed's %d days and get a credit of an artist somebody follows (%d artists), so they can show there.
-
-`, n.Albums, int(engagement.FollowsActivityWindow.Hours()/24), n.Artists)
 	return nil
 }
