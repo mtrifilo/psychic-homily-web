@@ -80,7 +80,9 @@ const (
 	KindCorrect = "correct"
 	// KindRepair takes back what came from a wrong match.
 	KindRepair = "repair"
-	KindUndo   = "undo"
+	// KindRemoval removes what a person reviewed, piece by piece.
+	KindRemoval = "removal"
+	KindUndo    = "undo"
 )
 
 // Plan is everything a confirmed run writes.

@@ -8,6 +8,8 @@ import (
 
 	"gorm.io/gorm"
 
+	catalogm "psychic-homily-backend/internal/models/catalog"
+	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/mbtool"
 )
 
@@ -32,9 +34,9 @@ func (p plan) Write(tx *gorm.DB) error {
 	}
 	var err error
 	if p.Kind == mbtool.KindUndo {
-		err = putBack(tx, releases, members, plays)
+		err = p.putBack(tx, releases, members, plays)
 	} else {
-		err = takeAway(tx, p.releaseIDs(), releases, members, plays)
+		err = p.takeAway(tx, releases, members, plays)
 	}
 	if err != nil {
 		return err
@@ -59,7 +61,8 @@ const playRows = `jsonb_to_recordset(CAST(? AS jsonb)) AS v(id bigint, artist_id
 // takeAway deletes releases as ReleaseService.DeleteRelease does, all at once,
 // and the computed links between artists. The album player, which the API works out
 // anew each time, is a column of the plan here.
-func takeAway(tx *gorm.DB, releaseIDs []uint, releases, members rowsByTable, plays []storedPlay) error {
+func (p plan) takeAway(tx *gorm.DB, releases, members rowsByTable, plays []storedPlay) error {
+	releaseIDs := p.releaseIDs()
 	if len(plays) > 0 {
 		// The foreign key would empty release_id alone, and the matcher writes a
 		// source only with a release. artist_id and match_state are about the artist.
@@ -70,20 +73,36 @@ WHERE p.id = v.id AND p.release_id = v.release_id`); err != nil {
 		}
 	}
 	if len(releaseIDs) > 0 {
-		if err := expect(tx.Exec(`DELETE FROM `+imageQueue+` WHERE entity_type = 'release' AND entity_id IN ?`, releaseIDs), len(releases[imageQueue])); err != nil {
-			return fmt.Errorf("deleting the waiting cover searches: %w", err)
+		if len(releases[tagTable]) > 0 {
+			if err := catalog.AddTagUsage(tx, catalogm.TagEntityRelease, releaseIDs, -1); err != nil {
+				return err
+			}
+		}
+		for _, table := range []string{imageQueue, tagTable, voteTable} {
+			// A new tag or vote is found below, a new search is not.
+			if table != imageQueue && len(releases[table]) == 0 {
+				continue
+			}
+			if err := expect(tx.Exec(`DELETE FROM `+table+` WHERE entity_type = 'release' AND entity_id IN ?`, releaseIDs), len(releases[table])); err != nil {
+				return fmt.Errorf("deleting the rows of %s: %w", table, err)
+			}
 		}
 		if err := expect(tx.Exec(`DELETE FROM releases WHERE id IN ?`, releaseIDs), len(releaseIDs)); err != nil {
 			return fmt.Errorf("deleting the releases: %w", err)
 		}
 		// These tables have no foreign key, so the lock on the releases does not
-		// keep a visitor from saving one while this runs.
+		// keep a visitor from saving one while this runs. Of what a review lifted, only
+		// the admin log stays.
 		traces, err := loadTraces(tx, releaseIDs)
 		if err != nil {
 			return err
 		}
-		if len(traces) > 0 {
-			return fmt.Errorf("a person used a release of the plan just now: %w", errChanged)
+		for _, c := range p.Changes {
+			for _, r := range c.Releases {
+				if slices.ContainsFunc(traces[r.ID], func(t trace) bool { return t.Kind != importLog || !slices.Contains(r.Lifted, t) }) {
+					return fmt.Errorf("a person used release %d just now: %w", r.ID, errChanged)
+				}
+			}
 		}
 	}
 	if links := members[memberTables[0]]; len(links) > 0 {
@@ -97,9 +116,14 @@ WHERE (r.source_artist_id, r.target_artist_id, r.relationship_type) = (v.source_
 	return nil
 }
 
-func putBack(tx *gorm.DB, releases, members rowsByTable, plays []storedPlay) error {
+func (p plan) putBack(tx *gorm.DB, releases, members rowsByTable, plays []storedPlay) error {
 	for _, t := range copiedTables {
 		if err := insertCopies(tx, t.name, releases[t.name]); err != nil {
+			return err
+		}
+	}
+	if len(releases[tagTable]) > 0 {
+		if err := catalog.AddTagUsage(tx, catalogm.TagEntityRelease, p.releaseIDs(), 1); err != nil {
 			return err
 		}
 	}
