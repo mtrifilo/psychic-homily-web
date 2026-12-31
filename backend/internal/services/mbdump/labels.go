@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -105,14 +104,37 @@ func (d *Dump) FindLabels(ctx context.Context, isLabel func(name string) bool, m
 	return out, nil
 }
 
-// parseOptionalYear reads a year that may be null, which it returns as 0.
-func parseOptionalYear(field []byte) (int, error) {
-	if string(field) == null {
-		return 0, nil
+// ReleaseGroupsOnLabels gives the current ids, sorted, of the release groups with a
+// pressing on one of the labels that mbids name by their current ids. Like
+// FindAlbums it leaves it to the loaders that take the ids to check that the tables
+// are whole.
+func (d *Dump) ReleaseGroupsOnLabels(ctx context.Context, mbids []string) ([]string, []TableRows, error) {
+	if err := d.requireTables(labelTypeTable, labelTable, releaseLabelTable, releaseTable, releaseGroupTable); err != nil {
+		return nil, nil, err
 	}
-	year, err := strconv.Atoi(string(field))
+	var rows []TableRows
+	read := func(t table, row func([][]byte) error) error {
+		n, err := d.read(ctx, t, row)
+		rows = append(rows, TableRows{Table: t.name, Rows: n})
+		return err
+	}
+	asked := askFor(mbids)
+	on, _, err := releaseGroupsOn(read, func(l Label) bool { _, ok := asked.row[l.MBID]; return ok })
 	if err != nil {
-		return 0, fmt.Errorf("%q is not a year", field)
+		return nil, nil, err
 	}
-	return year, nil
+	groups := []string{}
+	if err := read(releaseGroupTable, func(f [][]byte) error {
+		id, err := parseID(f[releaseGroupID])
+		if err != nil || !on.has(id) {
+			return err
+		}
+		gid, err := parseGID(f[releaseGroupGID])
+		groups = append(groups, gid)
+		return err
+	}); err != nil {
+		return nil, nil, err
+	}
+	slices.Sort(groups)
+	return groups, rows, nil
 }

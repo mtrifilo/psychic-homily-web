@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -116,10 +117,8 @@ func printReport(w io.Writer, r albumlabels.Report) {
 		mbtool.Say(w, "  %s (label %d; %s; since %s): %s; roster with a safe id: %d\n", mbtool.Clean(l.Name), l.LabelID, mbtool.Clean(cmp.Or(l.Place, "no place")), year(l.Founded), l.Decision, l.Roster)
 		for _, candidate := range l.Candidates {
 			mark := " "
-			for _, id := range l.Theirs {
-				if id == candidate.MBID {
-					mark = "*"
-				}
+			if slices.Contains(l.Theirs, candidate.MBID) {
+				mark = "*"
 			}
 			mbtool.Say(w, "   %s %4d %4d %5d %5d %6d  %s %q, %s, %s, %s %q\n", mark, candidate.AlbumsAgree, candidate.Roster, candidate.AlbumsHere, candidate.AlbumsOnlyHere, candidate.Albums, candidate.MBID, mbtool.Clean(candidate.Name),
 				cmp.Or(candidate.Type, "no type"), mbtool.Clean(cmp.Or(candidate.Area, "no area")), life(candidate), mbtool.Clean(candidate.Disambiguation))

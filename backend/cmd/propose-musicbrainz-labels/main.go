@@ -50,6 +50,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -178,7 +179,7 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	case len(releaseGroupIDs) == 0:
 		return errors.New("no release in this database has a MusicBrainz release group id; nothing to report")
 	}
-	confirmed, err := readMapping(opts.mappingPath, from.labels)
+	confirmed, err := albumlabels.ReadMapping(opts.mappingPath, from.labelNames())
 	if err != nil {
 		return err
 	}
@@ -187,42 +188,36 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	for _, l := range from.labels {
 		ourNames[mbtool.ShortLabelName(l.Name)] = true
 	}
-	found, err := dump.FindLabels(ctx, func(name string) bool { return ourNames[mbtool.ShortLabelName(name)] }, confirmed.ids())
+	found, err := dump.FindLabels(ctx, func(name string) bool { return ourNames[mbtool.ShortLabelName(name)] }, confirmed.IDs())
 	if err != nil {
 		return err
 	}
-	if err := confirmed.toCurrent(found.Current); err != nil {
+	if err := confirmed.ToCurrent(found.Current); err != nil {
 		return err
 	}
-	theirNames := map[string]bool{}
+	var labelIDs, excludedIDs []string
 	for _, l := range found.Labels {
-		theirNames[l.Name] = true
+		labelIDs = append(labelIDs, l.MBID)
 	}
-	onLabels, err := dump.FindAlbums(ctx, nil, func(name string) bool { return theirNames[name] })
-	if err != nil {
-		return err
-	}
-	var groupsOnLabels []string
-	for _, f := range onLabels.Albums {
-		groupsOnLabels = append(groupsOnLabels, f.MBID)
-	}
-	asked := append(groupsOnLabels[:len(groupsOnLabels):len(groupsOnLabels)], releaseGroupIDs...)
 	for _, e := range excludedAlbums {
-		releaseGroupIDs = append(releaseGroupIDs, e.ReleaseGroupID)
+		excludedIDs = append(excludedIDs, e.ReleaseGroupID)
 	}
-	theirs, err := dump.LoadAlbumCredits(ctx, releaseGroupIDs, artistIDs)
+	onLabels, onLabelsRows, err := dump.ReleaseGroupsOnLabels(ctx, labelIDs)
 	if err != nil {
 		return err
 	}
-	pressings, err := dump.LoadAlbumPressings(ctx, asked, artistIDs)
+	theirs, err := dump.LoadAlbumCredits(ctx, slices.Concat(releaseGroupIDs, excludedIDs), artistIDs)
 	if err != nil {
 		return err
 	}
-	r.Download.Rows = mbdump.DistinctRows(found.Rows, onLabels.Rows, theirs.Rows, pressings.Rows)
+	pressings, err := dump.LoadAlbumPressings(ctx, slices.Concat(releaseGroupIDs, onLabels), artistIDs)
+	if err != nil {
+		return err
+	}
+	r.Download.Rows = mbdump.DistinctRows(found.Rows, onLabelsRows, theirs.Rows, pressings.Rows)
 
-	d := newDecider(&r, from, theirs, exclusions{artists: excluded, releases: excludedReleases, albums: excludedAlbums})
-	d.pressingsOf = pressings.OfReleaseGroup
-	if err := d.weigh(candidatesOf(from.labels, found.Labels, confirmed), groupsOnLabels, pressings.OfArtist, confirmed); err != nil {
+	d := newDecider(&r, from, theirs, pressings, exclusions{artists: excluded, releases: excludedReleases, albums: excludedAlbums})
+	if err := d.weigh(candidatesOf(from.labels, found.Labels, confirmed), onLabels, confirmed); err != nil {
 		return err
 	}
 	if err := d.decide(); err != nil {

@@ -58,3 +58,15 @@ func TestFindLabels_RefusesALostRow(t *testing.T) {
 	_, err = findLabels(t, dir, "Sun")
 	require.ErrorContains(t, err, "names row 77 of table label,")
 }
+
+func TestReleaseGroupsOnLabels(t *testing.T) {
+	dump, err := Open(mbdumptest.Write(t, albumDump()))
+	require.NoError(t, err)
+	groups, rows, err := dump.ReleaseGroupsOnLabels(context.Background(), []string{strings.ToUpper(labelAID)})
+	require.NoError(t, err)
+	assert.Equal(t, []string{albumID, otherAlbum}, groups, "whatever the status of the pressing")
+	assert.Len(t, rows, 5)
+	groups, _, err = dump.ReleaseGroupsOnLabels(context.Background(), nil)
+	require.NoError(t, err)
+	assert.Empty(t, groups)
+}

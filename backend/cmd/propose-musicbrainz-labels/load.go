@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"strings"
 
 	"gorm.io/gorm"
 
@@ -44,18 +43,8 @@ type ours struct {
 
 type ourLabel struct {
 	albumlabels.OurLabel
-	City, State, Country string
-	Founded              *int
-}
-
-func (l ourLabel) place() string {
-	var parts []string
-	for _, part := range []string{l.City, l.State, l.Country} {
-		if strings.TrimSpace(part) != "" {
-			parts = append(parts, strings.TrimSpace(part))
-		}
-	}
-	return strings.Join(parts, ", ")
+	mbtool.Place
+	Founded *int
 }
 
 const (
@@ -80,6 +69,15 @@ ORDER BY rl.release_id, rl.label_id, source`
 
 	rosterSQL = `SELECT label_id, artist_id FROM artist_labels WHERE source <> '` + catalogm.ConnectionFactSourceMusicBrainz + `' ORDER BY label_id, artist_id`
 )
+
+// labelNames are our labels without what a report adds to them.
+func (o ours) labelNames() []albumlabels.OurLabel {
+	out := make([]albumlabels.OurLabel, len(o.labels))
+	for i, l := range o.labels {
+		out[i] = l.OurLabel
+	}
+	return out
+}
 
 // loadOurs reads every artist, release and label from one state of the database.
 func loadOurs(database *gorm.DB) (ours, error) {
