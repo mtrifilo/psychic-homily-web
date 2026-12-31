@@ -34,6 +34,7 @@ set -euo pipefail
 KNOWN='
 CORS_ALLOWED_ORIGINS|addresses: 1 http local port, 2 https, 1 https www, 1 other|addresses: 1 http local port, 2 https, 2 https www|each site names its own addresses; stage also lists a pattern, which the code ignores
 DISABLE_RADIO_FETCH|switch 1|not set|only production polls the radio stations
+PAGE_REFRESH_VERCEL_BYPASS|text|not set|only stage sits behind the deployment protection of Vercel
 RATE_LIMIT_TRUSTED_PROXY_HOPS|not set|number|stage uses the default in the code
 SENTRY_READ_TOKEN|not set|text|only production reads Sentry to send notices
 WEBAUTHN_RP_ORIGINS|addresses: 1 https|addresses: 1 https, 1 https www|only production has a www address
