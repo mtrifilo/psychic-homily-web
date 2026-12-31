@@ -100,6 +100,8 @@ func homepage(link mbdump.ArtistURL) (value, why string) {
 		return "", "not an address the artist links job takes as a homepage"
 	case u.User != nil:
 		return "", "it carries a user name"
+	case strings.HasSuffix("."+strings.ToLower(u.Hostname()), ".archive.org") && strings.HasPrefix(u.Path, "/web/"):
+		return "", "it is an archived copy of a page"
 	case u.RawQuery != "" || u.Fragment != "":
 		return "", "it has a query or a fragment"
 	}

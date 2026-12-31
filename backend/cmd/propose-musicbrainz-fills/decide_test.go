@@ -77,15 +77,17 @@ func TestProfile(t *testing.T) {
 
 func TestHomepage(t *testing.T) {
 	for link, want := range map[string]string{
-		"http://Luna.example/":             "http://luna.example",
-		"https://luna.example/Band/":       "https://luna.example/Band/",
-		"https://luna.example/a%20b":       "https://luna.example/a%20b",
-		"https://luna.example:8443/":       "https://luna.example:8443",
-		"https://luna.example/?id=5":       "",
-		"https://luna.example/#band":       "",
-		"https://user:word@luna.example/":  "",
-		"https://alabel.bandcamp.com/luna": "",
-		"ftp://luna.example/":              "",
+		"http://Luna.example/":                                  "http://luna.example",
+		"https://luna.example/Band/":                            "https://luna.example/Band/",
+		"https://luna.example/a%20b":                            "https://luna.example/a%20b",
+		"https://luna.example:8443/":                            "https://luna.example:8443",
+		"https://luna.example/?id=5":                            "",
+		"https://luna.example/#band":                            "",
+		"https://user:word@luna.example/":                       "",
+		"https://alabel.bandcamp.com/luna":                      "",
+		"https://web.archive.org/web/2020/http://luna.example/": "",
+		"https://archive.org/details/luna":                      "https://archive.org/details/luna",
+		"ftp://luna.example/":                                   "",
 	} {
 		value, why := homepage(mbdump.ArtistURL{URL: link, Relation: officialHomepage})
 		assert.Equal(t, want, value, link)
@@ -164,6 +166,9 @@ func TestPlaceOf(t *testing.T) {
 		{"the city it began in, the area is around it", [][]mbdump.Area{portlandOR, {oregon, us}}, fills.Proposed, mbtool.Place{City: "Portland", State: "OR", Country: "United States"}, false},
 		{"it began in a country, the area is a city", [][]mbdump.Area{{us}, seattle}, fills.Proposed, mbtool.Place{City: "Seattle", State: "WA", Country: "United States"}, false},
 		{"it began in a state, the area is a city of another", [][]mbdump.Area{{oregon, us}, seattle}, fills.Proposed, mbtool.Place{City: "Seattle", State: "WA", Country: "United States"}, true},
+		{"a country within another", [][]mbdump.Area{{{Name: "Utrecht", Type: "City"}, {Name: "Netherlands", Type: "Country"}, {Name: "Kingdom of the Netherlands", Type: "Country"}}},
+			fills.Proposed, mbtool.Place{City: "Utrecht", Country: "Netherlands"}, false},
+		{"a US territory", [][]mbdump.Area{{{Name: "Ponce", Type: "City"}, {Name: "Puerto Rico", Type: "Country"}, us}}, fills.Proposed, mbtool.Place{City: "Ponce", Country: "Puerto Rico"}, false},
 		{"two countries", [][]mbdump.Area{portlandOR, leipzig}, fills.Several, mbtool.Place{}, false},
 		{"a state alone", [][]mbdump.Area{{oregon, us}}, fills.Proposed, mbtool.Place{State: "OR", Country: "United States"}, false},
 		{"two states", [][]mbdump.Area{{oregon, us}, {{Name: "Texas", Type: "Subdivision"}, us}}, fills.Several, mbtool.Place{}, false},
@@ -251,6 +256,27 @@ func TestDecide(t *testing.T) {
 		require.Len(t, e.Contradictions, 1)
 		assert.Equal(t, fills.CountryContradiction, e.Contradictions[0].Kind)
 		assert.False(t, e.HasProposal())
+	})
+	t.Run("which countries contradict", func(t *testing.T) {
+		dutch := [][]mbdump.Area{{{Name: "Netherlands", Type: "Country"}, {Name: "Kingdom of the Netherlands", Type: "Country"}}}
+		ponce := [][]mbdump.Area{{{Name: "Puerto Rico", Type: "Country"}, us}}
+		for _, tc := range []struct {
+			home   mbtool.Place
+			places [][]mbdump.Area
+			want   bool
+		}{
+			{mbtool.Place{Country: "Netherlands"}, dutch, false},
+			{mbtool.Place{Country: "Germany"}, dutch, true},
+			{mbtool.Place{City: "Ponce", Country: "United States"}, ponce, false},
+			{mbtool.Place{City: "Ponce", State: "PR"}, ponce, false},
+			{mbtool.Place{City: "Portland", State: "OR"}, ponce, true},
+			{mbtool.Place{City: "Portland", State: "OR"}, [][]mbdump.Area{leipzig, portlandOR}, false},
+			{mbtool.Place{City: "Portland"}, [][]mbdump.Area{leipzig}, false},
+			{mbtool.Place{Country: "Germany"}, [][]mbdump.Area{{{Name: "Old Realm", Type: "Country"}}}, false},
+			{mbtool.Place{Country: "Germany"}, nil, false},
+		} {
+			assert.Equal(t, tc.want, countryContradicts(tc.home, tc.places), "%+v", tc)
+		}
 	})
 	t.Run("a place with a part set is never completed", func(t *testing.T) {
 		for home, want := range map[mbtool.Place]fills.Status{

@@ -41,6 +41,7 @@ func placeOf(places [][]mbdump.Area) fills.Place {
 	if len(places) == 0 {
 		return fills.Place{Status: fills.None}
 	}
+	places = toOwnCountry(places)
 	var countries []string
 	for _, area := range places {
 		countries = union(countries, namesOfType(area, countryArea))
@@ -112,6 +113,19 @@ func placeOf(places [][]mbdump.Area) fills.Place {
 	return out
 }
 
+// toOwnCountry ends each place at its nearest country. MusicBrainz has countries
+// within others: the Netherlands lie in the Kingdom of the Netherlands.
+func toOwnCountry(places [][]mbdump.Area) [][]mbdump.Area {
+	out := make([][]mbdump.Area, len(places))
+	for i, area := range places {
+		out[i] = area
+		if at := slices.IndexFunc(area, func(a mbdump.Area) bool { return a.Type == countryArea }); at >= 0 {
+			out[i] = area[:at+1]
+		}
+	}
+	return out
+}
+
 // namesOfType lists the areas of one type in a place, each once.
 func namesOfType(area []mbdump.Area, kind string) []string {
 	var out []string
@@ -164,7 +178,7 @@ func decidePlace(home mbtool.Place, theirs fills.Place) fills.Place {
 func countryContradicts(home mbtool.Place, places [][]mbdump.Area) bool {
 	ours := mbtool.CountryOf(home)
 	var theirs []string
-	for _, area := range places {
+	for _, area := range toOwnCountry(places) {
 		for _, name := range namesOfType(area, countryArea) {
 			iso, ok := geo.CountryToISO(name)
 			if !ok {

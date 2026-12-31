@@ -26,7 +26,7 @@ var rules = []string{
 	"Where MusicBrainz has several current links for one field, none is proposed. The artist links job took the first in the order of the live service, which the download does not hold.",
 	"A website keeps the http or https that MusicBrainz has. The artist links job stored https for every site.",
 	"The city is where the artist began, or else the city of its area, as in the artist location job. began_elsewhere marks those where the two are different cities.",
-	"A district, a county or an island alone gives no place, as the location job does not read those. Neither does Washington, D.C., which MusicBrainz has as a subdivision.",
+	"An area that is a municipality, a district, a county or an island gives no place, as the location job does not read those. Neither does Washington, D.C., which MusicBrainz has as a subdivision.",
 }
 
 var linkFields = append([]string{website}, platformFields...)
