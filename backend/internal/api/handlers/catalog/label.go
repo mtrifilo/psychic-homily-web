@@ -116,7 +116,16 @@ func (h *LabelHandler) ListLabelsHandler(ctx context.Context, req *ListLabelsReq
 		Offset:          req.Offset,
 	})
 	if err != nil {
-		return nil, huma.Error500InternalServerError("Failed to fetch labels", err)
+		// The error stays in the log: it can carry SQL text this anonymous route
+		// must not publish.
+		requestID := logger.GetRequestID(ctx)
+		logger.FromContext(ctx).Error("labels_list_failed",
+			"error", err.Error(),
+			"request_id", requestID,
+		)
+		return nil, huma.Error500InternalServerError(
+			fmt.Sprintf("Failed to fetch labels (request_id: %s)", requestID),
+		)
 	}
 
 	resp := &ListLabelsResponse{}

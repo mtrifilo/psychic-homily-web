@@ -1,7 +1,10 @@
 package catalog
 
 import (
+	"context"
 	"fmt"
+	"strings"
+	"time"
 
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -253,4 +256,92 @@ func (suite *LabelServiceIntegrationTestSuite) TestListLabels_UpcomingStatements
 	add(12)
 	suite.Equal(small, count(full), "statements for 1 label and for 13 must match")
 	suite.Equal(count(contracts.LabelListPage{})+1, small, "the figures cost one statement")
+}
+
+func (suite *LabelServiceIntegrationTestSuite) TestListLabels_SortUpcomingPagesAFilteredList() {
+	venue := suite.createRosterVenue("Filter Room", "Honolulu", "HI")
+	editor := suite.createTestEditor()
+	tag := &catalogm.Tag{Name: "filter-noise", Slug: "filter-noise", Category: catalogm.TagCategoryGenre}
+	suite.Require().NoError(suite.db.Create(tag).Error)
+	defer func() {
+		suite.NoError(suite.db.Exec("DELETE FROM entity_tags WHERE tag_id = ?", tag.ID).Error)
+		suite.NoError(suite.db.Exec("DELETE FROM tags WHERE id = ?", tag.ID).Error)
+	}()
+
+	label := func(name, city string, tagged bool, shows int) uint {
+		l, err := suite.labelService.CreateLabel(&contracts.CreateLabelRequest{Name: name, City: &city})
+		suite.Require().NoError(err)
+		artist := suite.createRosterArtist(name+" Band", l.ID)
+		for i := 0; i < shows; i++ {
+			suite.createRosterShow(artist.ID, venue.ID, suite.rosterEvening(i+1), catalogm.ShowStatusApproved)
+		}
+		if tagged {
+			suite.Require().NoError(suite.db.Create(&catalogm.EntityTag{
+				TagID: tag.ID, EntityType: catalogm.TagEntityLabel, EntityID: l.ID, AddedByUserID: &editor,
+			}).Error)
+		}
+		return l.ID
+	}
+	quiet := label("Alpha", "Chicago", true, 0)
+	one := label("Bravo", "Chicago", true, 1)
+	three := label("Charlie", "Chicago", true, 3)
+	label("Untagged", "Chicago", false, 4)
+	label("Elsewhere", "Seattle", true, 5)
+
+	filters := map[string]interface{}{"city": "Chicago", "tag_filter": TagFilter{TagSlugs: []string{tag.Slug}}}
+	ids, counts := []uint{}, []int{}
+	for offset := 0; offset < 4; offset++ {
+		rows, total, err := suite.labelService.ListLabels(filters, contracts.LabelListPage{
+			Sort: contracts.LabelListSortUpcoming, IncludeUpcoming: true, Limit: 1, Offset: offset,
+		})
+		suite.Require().NoError(err)
+		suite.EqualValues(3, total, "offset %d", offset)
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+			counts = append(counts, *row.UpcomingShowCount)
+		}
+	}
+	suite.Equal([]uint{three, one, quiet}, ids)
+	suite.Equal([]int{3, 1, 0}, counts)
+}
+
+// afterStatement runs do once, right after the first statement containing match.
+type afterStatement struct {
+	gormlogger.Interface
+	match string
+	do    func()
+	ran   bool
+}
+
+func (a *afterStatement) Trace(_ context.Context, _ time.Time, fc func() (string, int64), _ error) {
+	if query, _ := fc(); !a.ran && strings.Contains(query, a.match) {
+		a.ran = true
+		a.do()
+	}
+}
+
+// A show approved between the statement that orders the labels and the one that
+// counts their shows must not print a count that contradicts the row's place.
+func (suite *LabelServiceIntegrationTestSuite) TestListLabels_SortUpcomingReadsOneSnapshot() {
+	venue := suite.createRosterVenue("Snapshot Room", "Honolulu", "HI")
+	leader, chaser := suite.createTestLabel("Leader"), suite.createTestLabel("Chaser")
+	leading, chasing := suite.createRosterArtist("Leading", leader.ID), suite.createRosterArtist("Chasing", chaser.ID)
+	suite.createRosterShow(leading.ID, venue.ID, suite.rosterEvening(1), catalogm.ShowStatusApproved)
+
+	hook := &afterStatement{Interface: gormlogger.Discard, match: "ORDER BY COALESCE(upcoming.show_count", do: func() {
+		// suite.db takes another connection from the pool, so these commit while
+		// the read is open.
+		for day := 2; day < 5; day++ {
+			suite.createRosterShow(chasing.ID, venue.ID, suite.rosterEvening(day), catalogm.ShowStatusApproved)
+		}
+	}}
+	svc := NewLabelService(suite.db.Session(&gorm.Session{Logger: hook}))
+	rows, _, err := svc.ListLabels(map[string]interface{}{}, contracts.LabelListPage{
+		Sort: contracts.LabelListSortUpcoming, IncludeUpcoming: true,
+	})
+	suite.Require().NoError(err)
+	suite.Require().True(hook.ran, "the shows were added mid-read")
+	suite.Require().Len(rows, 2)
+	suite.Equal([]uint{leader.ID, chaser.ID}, []uint{rows[0].ID, rows[1].ID})
+	suite.Equal([]int{1, 0}, []int{*rows[0].UpcomingShowCount, *rows[1].UpcomingShowCount})
 }

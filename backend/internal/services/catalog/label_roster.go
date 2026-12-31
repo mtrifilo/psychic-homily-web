@@ -26,14 +26,22 @@ const (
 	// soonest start instant first, then everyone else by name. Ordering on the
 	// instant matches the artist page's show list; across zones two adjacent
 	// rows can therefore print venue-local dates one day out of order.
+	// The query must expose u.next_show_at, the artist's soonest upcoming start,
+	// NULL when it has none.
 	labelRosterOrderBySoonest labelRosterOrder = `u.next_show_at ASC NULLS LAST, artists.name ASC, artists.id ASC`
 )
 
-// labelRosterFromSQL and labelRosterWhereSQL together are THE definition of a
-// label's roster: its artist_labels rows. The page rows, the upcoming CTE's
-// artist set and the total all build from the pair, so total always counts
-// exactly the rows a caller can page through. They are split only so the page
-// query can put its LEFT JOINs between them. The WHERE binds the label id.
+// labelRosterFromSQL and labelRosterWhereSQL together select one label's
+// roster: its artist_labels rows. The page rows, the upcoming CTE's artist set
+// and the total all build from the pair, so total always counts exactly the
+// rows a caller can page through. They are split only so the page query can put
+// its LEFT JOINs between them. The WHERE binds the label id.
+//
+// Two reads in label_upcoming.go cannot take the pair whole and restate the
+// rule: labelListUpcomingSQL has this FROM with a WHERE over many labels, and
+// labelRosterBillSQL starts from a show's bill. The artist counts in listLabels,
+// SearchLabels and buildDetailResponse read artist_labels directly. A change to
+// who is on a roster changes all of them.
 const (
 	labelRosterFromSQL  = `FROM artist_labels al JOIN artists ON artists.id = al.artist_id`
 	labelRosterWhereSQL = `WHERE al.label_id = ?`
