@@ -347,7 +347,7 @@ describe("planReleases", () => {
       const { result } = await captureStderr(() =>
         plan({ labels: ["Some Artist", "Sub Pop"], catalog_number: "SP1" }),
       );
-      expect(result[0].release.labels).toEqual(["Sub Pop"]);
+      expect(result[0].release.labels).toEqual([{ name: "Sub Pop", source_url: "" }]);
       expect(result[0].release.catalog_number).toBeUndefined();
       expect(result[0].labelNotes?.[1]).toContain('Catalog number "SP1" left off');
     });

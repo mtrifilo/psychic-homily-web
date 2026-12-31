@@ -46,6 +46,12 @@ interface ReleaseLinkInput {
  */
 type ReleaseLabelInput = string | { name: string; source_url?: string | null };
 
+/** A label as the code reads it; see {@link distinctLabels}. `source_url` is "" when the input gives none. */
+interface ReleaseLabel {
+  name: string;
+  source_url: string;
+}
+
 interface ReleaseInput {
   title: string;
   release_type?: string;
@@ -89,7 +95,7 @@ interface ReleaseAction {
   /** The stored release this one matched. */
   stored?: CatalogRelease;
   /** Labels with a source that the stored release does not have. */
-  labelsToAdd?: ReleaseLabelInput[];
+  labelsToAdd?: ReleaseLabel[];
   /** What the stored release does not get, because the input gives no source for the label. */
   unsourced?: string[];
   /** Labels the catalog does not have. They are linked only if the same batch creates them first. */
@@ -188,7 +194,7 @@ function describeCatalogRelease(release: CatalogRelease): string {
   return `"${release.title}" (ID: ${release.id}; ${facts.join("; ")})`;
 }
 
-type Plan = Pick<ReleaseAction, "action" | "dupCheck" | "refusal" | "alike" | "stored">;
+type Plan = Pick<ReleaseAction, "action" | "dupCheck" | "refusal" | "alike" | "stored" | "labelsToAdd" | "unsourced">;
 
 /** A release this run already plans to create, which the catalog does not have yet. */
 interface PlannedCreate {
@@ -224,7 +230,7 @@ function refuse(refusal: string): Plan {
 function dropFalseLabels(release: ReleaseInput, artistNames: string[], rules: LabelRules): string[] {
   const notes: string[] = [];
   const kept = distinctLabels(release.labels).filter((label) => {
-    const reason = rules.dropReason(labelName(label), artistNames);
+    const reason = rules.dropReason(label.name, artistNames);
     if (reason) notes.push(reason);
     return !reason;
   });
@@ -250,20 +256,20 @@ async function keepSourcedLabels(
   release: ReleaseInput,
   stored: CatalogRelease,
   findLabel: LabelFinder,
-): Promise<Pick<ReleaseAction, "labelsToAdd" | "unsourced">> {
+): Promise<Partial<Plan>> {
   const labels = distinctLabels(release.labels);
-  const labelsToAdd: ReleaseLabelInput[] = [];
+  const labelsToAdd: ReleaseLabel[] = [];
   const unsourced: string[] = [];
   let storedNumber: string | null | undefined;
   for (const label of labels) {
-    const known = await findLabel(labelName(label));
+    const known = await findLabel(label.name);
     const link = known && stored.labels?.find(({ id }) => id === known.id);
     if (link) storedNumber = link.catalog_number;
-    else if (labelSource(label)) labelsToAdd.push(label);
-    else unsourced.push(`label "${labelName(label)}"`);
+    else if (label.source_url) labelsToAdd.push(label);
+    else unsourced.push(`label "${label.name}"`);
   }
 
-  release.labels = labels.filter(labelSource);
+  release.labels = labels.filter((label) => label.source_url);
   if (release.labels.length < labels.length && isNonEmptyString(release.catalog_number)) {
     const number = release.catalog_number.trim();
     if (number !== storedNumber) unsourced.push(`catalog number "${number}"`);
@@ -404,7 +410,6 @@ export async function planReleases(
     const labelNotes = dropFalseLabels(release, release.artists.map((artist) => artist.name), rules);
 
     let plan: Plan;
-    let labelPlan: Pick<ReleaseAction, "labelsToAdd" | "unsourced"> = {};
     let unknownLabels: string[];
     const credits: Credit[] = [];
     const resolvedArtists: ResolvedArtist[] = [];
@@ -426,7 +431,7 @@ export async function planReleases(
       }
 
       const placeholdersOnly = creditsOnlyPlaceholders({ resolvedArtists, unresolvedArtists });
-      const identity = await identifyRelease({ ...release, labels: release.labels?.map(labelName) }, findLabel);
+      const identity = await identifyRelease({ ...release, labels: distinctLabels(release.labels).map((label) => label.name) }, findLabel);
       unknownLabels = identity.unknownLabels;
       const inThisRun = plannedCreates.some(
         (other) =>
@@ -442,7 +447,7 @@ export async function planReleases(
       if (plan.action === "create" && (placeholdersOnly || resolvedArtists.length > 0)) {
         plannedCreates.push({ identity, credited: !placeholdersOnly });
       }
-      if (plan.stored) labelPlan = await keepSourcedLabels(release, plan.stored, findLabel);
+      if (plan.stored) plan = { ...plan, ...(await keepSourcedLabels(release, plan.stored, findLabel)) };
     } catch (err) {
       actions.push({
         release,
@@ -459,7 +464,6 @@ export async function planReleases(
     actions.push({
       release,
       ...plan,
-      ...labelPlan,
       resolvedArtists,
       unresolvedArtists,
       labelNotes,
@@ -637,17 +641,7 @@ function describeMatch({ stored, dupCheck }: ReleaseAction): string {
   return stored ? describeCatalogRelease(stored) : `"${dupCheck.existingName}", ID: ${dupCheck.existingId}`;
 }
 
-function labelName(label: ReleaseLabelInput): string {
-  return typeof label === "string" ? label : label.name;
-}
-
-/** The address of the page that names the label for the release, or "" when the input gives none. */
-function labelSource(label: ReleaseLabelInput): string {
-  return typeof label === "string" ? "" : (label.source_url ?? "").trim();
-}
-
-function describeLabel(label: ReleaseLabelInput, { unknownLabels }: ReleaseAction): string {
-  const name = labelName(label);
+function describeLabel({ name }: ReleaseLabel, { unknownLabels }: ReleaseAction): string {
   return unknownLabels?.includes(name) ? `${name} (not in the catalog yet)` : name;
 }
 
@@ -657,14 +651,12 @@ function displayLabelsForStored(actions: ReleaseAction[]): void {
     const { labelsToAdd, stored } = action;
     if (!stored) return [];
     return (labelsToAdd ?? []).map(
-      (label) => `Label ${describeLabel(label, action)}: on ${describeCatalogRelease(stored)}, source ${labelSource(label)}`,
+      (label) => `Label ${describeLabel(label, action)}: on ${describeCatalogRelease(stored)}, source ${label.source_url}`,
     );
   });
-  if (lines.length === 0) return;
-
-  display.header("Labels to add to releases we already have");
-  for (const line of lines) display.warn(line);
-  display.info(
+  displayWarnings(
+    "Labels to add to releases we already have",
+    lines,
     "Keep a label only when the page at its address names it for that release. A page about the label or the artist alone is not a source.",
   );
 }
@@ -674,25 +666,32 @@ function displayUnsourced(actions: ReleaseAction[]): void {
   const lines = actions.flatMap(({ stored, unsourced }) =>
     stored && unsourced?.length ? [`Without ${unsourced.join(" and ")}: ${describeCatalogRelease(stored)}`] : [],
   );
-  if (lines.length === 0) return;
-
-  display.header("Left off releases we already have, because no source is given");
-  for (const line of lines) display.warn(line);
-  display.info(
+  displayWarnings(
+    "Left off releases we already have, because no source is given",
+    lines,
     'To add one, give the label as {"name": "...", "source_url": "https://..."}, with the address of the page that names it for that release.',
   );
+}
+
+function displayWarnings(heading: string, lines: string[], advice: string): void {
+  if (lines.length === 0) return;
+  display.header(heading);
+  for (const line of lines) display.warn(line);
+  display.info(advice);
 }
 
 /**
  * Labels once each, ignoring case and surrounding space, blanks dropped. Of two
  * entries for one label, the one with a source stays.
  */
-function distinctLabels(labels: ReleaseLabelInput[] | undefined): ReleaseLabelInput[] {
-  const distinct = new Map<string, ReleaseLabelInput>();
+function distinctLabels(labels: ReleaseLabelInput[] | undefined): ReleaseLabel[] {
+  const distinct = new Map<string, ReleaseLabel>();
   for (const label of labels ?? []) {
-    const key = labelName(label).trim().toLowerCase();
+    const { name, source_url } = typeof label === "string" ? { name: label, source_url: "" } : label;
+    const key = name.trim().toLowerCase();
+    const source = source_url?.trim() ?? "";
     const earlier = distinct.get(key);
-    if (key && (!earlier || (!labelSource(earlier) && labelSource(label)))) distinct.set(key, label);
+    if (key && (!earlier || (!earlier.source_url && source))) distinct.set(key, { name, source_url: source });
   }
   return [...distinct.values()];
 }
@@ -740,7 +739,7 @@ export async function linkReleaseLabels(
   for (const label of uniqueLabels) {
     await resolveAndLinkReleaseLabel(
       client,
-      labelName(label),
+      label.name,
       releaseId,
       artistIds,
       catalogForLink,
