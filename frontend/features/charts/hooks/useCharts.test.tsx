@@ -20,6 +20,7 @@ import {
   useOnTheRadio,
   useOpenersToWatch,
   usePersonalChartsStats,
+  usePreviousFeaturedCollections,
   useTopTags,
 } from './useCharts'
 
@@ -54,6 +55,20 @@ describe('chart hooks', () => {
     expect(mockApiRequest).toHaveBeenCalledWith(
       expect.stringMatching(
         /\/charts\/most-active-artists\?window=quarter&limit=50&offset=100$/
+      ),
+      { method: 'GET' }
+    )
+  })
+
+  it('asks for the featured ledger alone, a page at a time', async () => {
+    mockApiRequest.mockResolvedValueOnce({ runs: [], total: 0 })
+    const { result } = renderHook(() => usePreviousFeaturedCollections(50, 100), {
+      wrapper: createWrapper(),
+    })
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(mockApiRequest).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /\/charts\/featured-collection\/history\?previous=true&limit=50&offset=100$/
       ),
       { method: 'GET' }
     )

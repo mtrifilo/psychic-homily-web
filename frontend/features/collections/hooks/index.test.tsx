@@ -123,6 +123,15 @@ describe('Collection query hooks', () => {
       expect(result.current.data?.total).toBe(1)
     })
 
+    it('asks for one page of the list', async () => {
+      mockApiRequest.mockResolvedValueOnce({ collections: [], total: 0 })
+      const { result } = renderHook(() => useCollections({ limit: 50, offset: 100 }), {
+        wrapper: createWrapper(),
+      })
+      await waitFor(() => expect(result.current.isSuccess).toBe(true))
+      expect(mockApiRequest).toHaveBeenCalledWith('/collections?limit=50&offset=100')
+    })
+
     it('handles empty collections list', async () => {
       mockApiRequest.mockResolvedValueOnce({ collections: [], total: 0 })
 

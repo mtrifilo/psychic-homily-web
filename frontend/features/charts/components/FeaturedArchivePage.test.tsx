@@ -5,9 +5,29 @@ import type { FeaturedCollectionRun } from '../types'
 
 const mockHistory = vi.fn()
 
+const mockPrevious = vi.fn()
 vi.mock('../hooks', () => ({
-  useFeaturedCollectionHistory: () => mockHistory(),
+  useFeaturedCollectionHistory: (...args: unknown[]) => mockHistory(...args),
+  usePreviousFeaturedCollections: (...args: unknown[]) => mockPrevious(...args),
 }))
+
+const { replace, nav } = vi.hoisted(() => ({
+  replace: vi.fn(),
+  nav: { params: new URLSearchParams() },
+}))
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace }),
+  useSearchParams: () => nav.params,
+}))
+
+/** What the endpoint answers over `runs`: the newest, and the closed ones before it. */
+function archive(runs: FeaturedCollectionRun[], previousTotal?: number) {
+  mockHistory.mockReturnValue(success(runs.slice(0, 1)))
+  const closed = runs.slice(1).filter(r => r.unfeatured_at !== null)
+  const answer = success(closed)
+  answer.data.total = previousTotal ?? closed.length
+  mockPrevious.mockReturnValue(answer)
+}
 
 function run(overrides: Partial<FeaturedCollectionRun> = {}): FeaturedCollectionRun {
   return {
@@ -40,6 +60,55 @@ function success(runs: FeaturedCollectionRun[]) {
 describe('FeaturedArchivePage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    nav.params = new URLSearchParams()
+    archive([])
+  })
+
+  describe('pages', () => {
+    const closed = (id: number) =>
+      run({ run_id: id, title: `Pick ${id}`, unfeatured_at: '2026-06-06T00:00:00Z' })
+
+    it('reads the newest run and 50 ledger rows, counts the whole ledger and links its pages', () => {
+      archive([run({ title: 'Live pick' }), closed(2)], 132)
+      render(<FeaturedArchivePage />)
+
+      expect(mockHistory).toHaveBeenCalledWith(1, 0, { enabled: true })
+      expect(mockPrevious).toHaveBeenCalledWith(50, 0)
+      expect(screen.getByText('132 closed runs')).toBeInTheDocument()
+      expect(screen.getByText('Showing 1–50 of 132 · Page 1 of 3')).toBeInTheDocument()
+      expect(screen.getAllByRole('link', { name: 'Next' })[0]).toHaveAttribute(
+        'href',
+        '/charts/featured?page=2'
+      )
+    })
+
+    it('keeps the ledger and its pager while the lead card is still read', () => {
+      archive([run({ title: 'Live pick' }), closed(2)], 132)
+      mockHistory.mockReturnValue({ data: undefined, isLoading: true, isError: false })
+      render(<FeaturedArchivePage />)
+      expect(screen.getByRole('link', { name: 'Pick 2' })).toBeInTheDocument()
+      expect(screen.getAllByRole('link', { name: 'Next' }).length).toBeGreaterThan(0)
+    })
+
+    it('shows the ledger alone on a later page', () => {
+      nav.params = new URLSearchParams('page=3')
+      archive([run({ title: 'Live pick' }), closed(2)], 132)
+      render(<FeaturedArchivePage />)
+
+      expect(mockPrevious).toHaveBeenCalledWith(50, 100)
+      expect(mockHistory).toHaveBeenCalledWith(1, 0, { enabled: false })
+      expect(screen.getByRole('link', { name: 'Pick 2' })).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'Live pick' })).not.toBeInTheDocument()
+    })
+
+    it('sends a page past the end to the last page, within the offsets the API takes', () => {
+      nav.params = new URLSearchParams('page=99999')
+      archive([run()], 132)
+      render(<FeaturedArchivePage />)
+
+      expect(mockPrevious).toHaveBeenCalledWith(50, 10_000)
+      expect(replace).toHaveBeenCalledWith('/charts/featured?page=3', { scroll: false })
+    })
   })
 
   it('always renders the header + back link, even while loading', () => {
@@ -61,7 +130,7 @@ describe('FeaturedArchivePage', () => {
   })
 
   it('peels the newest run into the lead card with a "still live" label', () => {
-    mockHistory.mockReturnValue(success([run()]))
+    archive([run()])
 
     render(<FeaturedArchivePage />)
 
@@ -83,8 +152,7 @@ describe('FeaturedArchivePage', () => {
   it('leaves out every discuss → while discussions are switched off', () => {
     vi.stubEnv('NEXT_PUBLIC_DISCUSSIONS_ENABLED', '')
     try {
-      mockHistory.mockReturnValue(
-        success([
+      archive([
           run(),
           run({
             run_id: 2,
@@ -95,7 +163,6 @@ describe('FeaturedArchivePage', () => {
             unfeatured_at: '2026-05-30T00:00:00Z',
           }),
         ])
-      )
 
       render(<FeaturedArchivePage />)
 
@@ -107,8 +174,7 @@ describe('FeaturedArchivePage', () => {
   })
 
   it('renders closed runs as a newest-first ledger with a run count', () => {
-    mockHistory.mockReturnValue(
-      success([
+    archive([
         run(),
         run({
           run_id: 2,
@@ -131,7 +197,6 @@ describe('FeaturedArchivePage', () => {
           unfeatured_at: '2026-03-04T00:00:00Z',
         }),
       ])
-    )
 
     render(<FeaturedArchivePage />)
 
@@ -150,8 +215,7 @@ describe('FeaturedArchivePage', () => {
   })
 
   it('keeps secondary still-open picks out of the previously-featured ledger', () => {
-    mockHistory.mockReturnValue(
-      success([
+    archive([
         run({ title: 'Newest Open', slug: 'newest-open' }),
         run({
           run_id: 2,
@@ -170,7 +234,6 @@ describe('FeaturedArchivePage', () => {
           unfeatured_at: '2026-03-04T00:00:00Z',
         }),
       ])
-    )
 
     render(<FeaturedArchivePage />)
 
@@ -181,8 +244,7 @@ describe('FeaturedArchivePage', () => {
   })
 
   it('renders an estimated start as "before <date>", never a fabricated date', () => {
-    mockHistory.mockReturnValue(
-      success([
+    archive([
         run(),
         run({
           run_id: 9,
@@ -194,7 +256,6 @@ describe('FeaturedArchivePage', () => {
           featured_at_estimated: true,
         }),
       ])
-    )
 
     render(<FeaturedArchivePage />)
 
@@ -207,7 +268,7 @@ describe('FeaturedArchivePage', () => {
   })
 
   it('shows the single-line empty state (and does not throw / 404) with no picks', () => {
-    mockHistory.mockReturnValue(success([]))
+    archive([])
 
     render(<FeaturedArchivePage />)
 

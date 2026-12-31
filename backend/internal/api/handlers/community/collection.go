@@ -75,9 +75,9 @@ type ListCollectionsHandlerRequest struct {
 	// queries short-circuit before hitting the DB. Title-tier matches rank
 	// above body-tier matches when the default sort is in effect.
 	Search string `query:"search" required:"false" maxLength:"200" doc:"Search across collection title, description, item notes, and tag names/aliases (case-insensitive substring)"`
-	// PSY-352: sort=popular orders by HN gravity (likes / age^1.8). Empty
-	// or omitted defaults to updated_at DESC.
-	Sort string `query:"sort" required:"false" doc:"Sort order: 'popular' for HN-gravity ranking. Defaults to recently-updated." enum:"popular"`
+	// PSY-352: sort=popular orders by HN gravity (likes / age^1.8), sort=recent
+	// by creation. Empty or omitted defaults to updated_at DESC.
+	Sort string `query:"sort" required:"false" doc:"Sort order: 'popular' for HN-gravity ranking, 'recent' for newest created first. Defaults to recently-updated." enum:"popular,recent"`
 	// PSY-354: filter the listing to collections tagged with the given slug.
 	// Single-tag for the MVP — multi-tag intersection is out of scope.
 	Tag    string `query:"tag" required:"false" doc:"Filter to collections tagged with this slug" example:"phoenix"`
@@ -98,7 +98,9 @@ func (h *CollectionHandler) ListCollectionsHandler(ctx context.Context, req *Lis
 	// Validate sort. Empty (default) is always allowed; explicit values must
 	// be in the recognized set so unknown sorts produce a clean 400 rather
 	// than silently falling back to the default. PSY-352.
-	if req.Sort != "" && req.Sort != contracts.CollectionSortPopular {
+	switch req.Sort {
+	case contracts.CollectionSortDefault, contracts.CollectionSortPopular, contracts.CollectionSortRecent:
+	default:
 		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("Unsupported sort value: %q", req.Sort))
 	}
 

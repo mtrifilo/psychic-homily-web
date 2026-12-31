@@ -793,26 +793,27 @@ func (m *MockCalendarService) RetiredFollowsNotice(plainToken string) (*contract
 // ============================================================================
 
 type MockChartsService struct {
-	GetTrendingShowsFn             func(int) ([]contracts.TrendingShow, error)
-	GetMostAnticipatedShowsFn      func(contracts.ChartWindow, string, int, int) (*contracts.MostAnticipatedShows, error)
-	GetMostActiveArtistsFn         func(contracts.ChartWindow, string, int, int) ([]contracts.MostActiveArtist, int, error)
-	GetBusiestVenuesFn             func(contracts.ChartWindow, string, int, int) ([]contracts.BusiestVenue, int, error)
-	GetOpenersToWatchFn            func(contracts.ChartWindow, string, int, int) ([]contracts.OpenerToWatch, int, error)
-	GetOnTheRadioArtistsFn         func(contracts.ChartWindow, string, int, int) ([]contracts.OnTheRadioArtist, int, error)
-	GetNewReleasesFn               func(contracts.ChartWindow, string, int, int) ([]contracts.NewRelease, int, error)
-	GetChartEntityRankFn           func(contracts.ChartRankEntityType, uint, contracts.ChartWindow) (*contracts.ChartEntityRank, error)
-	GetTopTagsFn                   func(contracts.ChartWindow, string, int, int) ([]contracts.TopTag, int, error)
-	GetChartsSummaryFn             func(contracts.ChartWindow, string) (*contracts.ChartsSummary, error)
-	GetCommunityPulseFn            func() (*contracts.CommunityPulse, error)
-	GetFreshlyAddedFn              func(string, int) ([]contracts.FreshlyAddedItem, error)
-	GetChartScenesFn               func(contracts.ChartWindow) ([]contracts.ChartScene, error)
-	GetPersonalChartsStatsFn       func(uint) (*contracts.PersonalChartsStats, error)
-	GetPopularArtistsFn            func(int) ([]contracts.PopularArtist, error)
-	GetActiveVenuesFn              func(int) ([]contracts.ActiveVenue, error)
-	GetHotReleasesFn               func(int) ([]contracts.HotRelease, error)
-	GetChartsOverviewFn            func() (*contracts.ChartsOverview, error)
-	GetFeaturedCollectionFn        func() (*contracts.FeaturedCollectionRun, error)
-	GetFeaturedCollectionHistoryFn func(int, int) ([]contracts.FeaturedCollectionRun, int, error)
+	GetTrendingShowsFn               func(int) ([]contracts.TrendingShow, error)
+	GetMostAnticipatedShowsFn        func(contracts.ChartWindow, string, int, int) (*contracts.MostAnticipatedShows, error)
+	GetMostActiveArtistsFn           func(contracts.ChartWindow, string, int, int) ([]contracts.MostActiveArtist, int, error)
+	GetBusiestVenuesFn               func(contracts.ChartWindow, string, int, int) ([]contracts.BusiestVenue, int, error)
+	GetOpenersToWatchFn              func(contracts.ChartWindow, string, int, int) ([]contracts.OpenerToWatch, int, error)
+	GetOnTheRadioArtistsFn           func(contracts.ChartWindow, string, int, int) ([]contracts.OnTheRadioArtist, int, error)
+	GetNewReleasesFn                 func(contracts.ChartWindow, string, int, int) ([]contracts.NewRelease, int, error)
+	GetChartEntityRankFn             func(contracts.ChartRankEntityType, uint, contracts.ChartWindow) (*contracts.ChartEntityRank, error)
+	GetTopTagsFn                     func(contracts.ChartWindow, string, int, int) ([]contracts.TopTag, int, error)
+	GetChartsSummaryFn               func(contracts.ChartWindow, string) (*contracts.ChartsSummary, error)
+	GetCommunityPulseFn              func() (*contracts.CommunityPulse, error)
+	GetFreshlyAddedFn                func(string, int) ([]contracts.FreshlyAddedItem, error)
+	GetChartScenesFn                 func(contracts.ChartWindow) ([]contracts.ChartScene, error)
+	GetPersonalChartsStatsFn         func(uint) (*contracts.PersonalChartsStats, error)
+	GetPopularArtistsFn              func(int) ([]contracts.PopularArtist, error)
+	GetActiveVenuesFn                func(int) ([]contracts.ActiveVenue, error)
+	GetHotReleasesFn                 func(int) ([]contracts.HotRelease, error)
+	GetChartsOverviewFn              func() (*contracts.ChartsOverview, error)
+	GetFeaturedCollectionFn          func() (*contracts.FeaturedCollectionRun, error)
+	GetFeaturedCollectionHistoryFn   func(int, int) ([]contracts.FeaturedCollectionRun, int, error)
+	GetPreviousFeaturedCollectionsFn func(int, int) ([]contracts.FeaturedCollectionRun, int, error)
 }
 
 func (m *MockChartsService) GetTrendingShows(limit int) ([]contracts.TrendingShow, error) {
@@ -946,6 +947,12 @@ func (m *MockChartsService) GetFeaturedCollection() (*contracts.FeaturedCollecti
 func (m *MockChartsService) GetFeaturedCollectionHistory(limit int, offset int) ([]contracts.FeaturedCollectionRun, int, error) {
 	if m.GetFeaturedCollectionHistoryFn != nil {
 		return m.GetFeaturedCollectionHistoryFn(limit, offset)
+	}
+	return nil, 0, nil
+}
+func (m *MockChartsService) GetPreviousFeaturedCollections(limit int, offset int) ([]contracts.FeaturedCollectionRun, int, error) {
+	if m.GetPreviousFeaturedCollectionsFn != nil {
+		return m.GetPreviousFeaturedCollectionsFn(limit, offset)
 	}
 	return nil, 0, nil
 }

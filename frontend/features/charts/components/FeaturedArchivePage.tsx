@@ -8,9 +8,10 @@
  * closed runs. Layout + copy locked by PSY-1493 board B (light node 1076:15,
  * dark node 1077:46).
  *
- * Single source of truth is GET /charts/featured-collection/history, which
- * returns every stint newest-first (open + closed). The newest run peels off as
- * the lead card; the remainder become ledger rows. A run carrying
+ * Both halves come from GET /charts/featured-collection/history: the newest
+ * stint, open or closed, is the lead card, and the closed stints before it are
+ * the ledger, 50 to a `?page=`. The lead card is on page one only; the later
+ * pages are the rest of the ledger. A run carrying
  * `featured_at_estimated` has no trustworthy start — the migration reconstructed
  * it — so it renders "before <date>" in muted, never a fabricated precise date.
  *
@@ -19,11 +20,16 @@
 
 import Link from 'next/link'
 import { Library } from 'lucide-react'
+import { pluralize } from '@/lib/pagedList'
 import { cn } from '@/lib/utils'
 import { discussionsEnabled } from '@/lib/featureSwitches'
 import { UserAttribution } from '@/components/shared'
+import { ListPagination } from '@/components/shared/ListPagination'
+import { LIST_PAGE_SIZE } from '@/components/shared/paginationChrome'
+import { useLastPageRedirect, useListPage } from '@/lib/hooks/common/useListPage'
 import { CollectionCoverImage } from '@/features/collections/components/CollectionCoverImage'
-import { useFeaturedCollectionHistory } from '../hooks'
+import { CHART_MAX_PAGE } from '../api'
+import { useFeaturedCollectionHistory, usePreviousFeaturedCollections } from '../hooks'
 import type { FeaturedCollectionRun } from '../types'
 
 const linkClass =
@@ -210,22 +216,27 @@ function PageHeader() {
 }
 
 export function FeaturedArchivePage() {
-  const history = useFeaturedCollectionHistory()
+  const { page, offset, pageHref } = useListPage('/charts/featured', CHART_MAX_PAGE)
+  const needsLead = page === 1
+  const newest = useFeaturedCollectionHistory(1, 0, { enabled: needsLead })
+  const previous = usePreviousFeaturedCollections(LIST_PAGE_SIZE, offset)
 
-  const runs = history.data?.runs ?? []
-  // Newest stint (open or closed) is the lead editorial card. The ledger is
-  // closed runs only — multi-open featuring (lock 1B) must not put a still-live
-  // secondary pick under the "PREVIOUSLY FEATURED" heading.
-  const lead = runs[0]
-  const ledger = runs
-    .slice(1)
-    .filter((run) => run.unfeatured_at !== null)
+  const lead = newest.data?.runs?.[0]
+  const ledger = previous.data?.runs ?? []
+  const total = previous.data?.total ?? 0
+  const pastTheEnd = useLastPageRedirect(page, previous, pageHref)
+  // The ledger does not wait for the lead card: its pager keeps the focus of
+  // whoever paged back to page one.
+  const isLeadLoading = needsLead && newest.isLoading
+  const isLoading = previous.isLoading || pastTheEnd
+  // A failed re-read of the runs on screen keeps them.
+  const isError = (needsLead && !isLeadLoading && !newest.data) || !previous.data
 
   return (
     <div className="space-y-[26px]">
       <PageHeader />
 
-      {history.isLoading ? (
+      {isLoading ? (
         <div className="space-y-4" aria-hidden="true">
           <div className="h-[140px] w-full animate-pulse rounded bg-muted" />
           <div className="space-y-2">
@@ -237,11 +248,11 @@ export function FeaturedArchivePage() {
             ))}
           </div>
         </div>
-      ) : history.isError ? (
+      ) : isError ? (
         <p className="border-y border-border py-4 text-[13px] text-destructive">
           Unable to load the featured-collection archive.
         </p>
-      ) : !lead ? (
+      ) : !isLeadLoading && !lead && ledger.length === 0 ? (
         // Charts empty-state convention: one factual line, no illustration. The
         // route stays valid — it is early, not broken.
         <div className="border-y border-border py-4">
@@ -251,23 +262,38 @@ export function FeaturedArchivePage() {
         </div>
       ) : (
         <>
-          <LeadCard run={lead} />
+          {isLeadLoading ? (
+            <div aria-hidden="true" className="h-[140px] w-full animate-pulse rounded bg-muted" />
+          ) : null}
+          {needsLead && lead ? <LeadCard run={lead} /> : null}
 
           {ledger.length > 0 ? (
-            <section>
+            <section
+              className={cn(
+                'transition-opacity duration-75',
+                previous.isPlaceholderData && 'opacity-60'
+              )}
+            >
               <div className="flex items-center gap-2 border-b-2 border-foreground pb-2">
                 <p className="text-xs font-bold text-foreground">
                   Previously featured
                 </p>
                 <span className="h-px flex-1" />
-                <p className="font-data text-xs text-muted-foreground">
-                  {ledger.length}{' '}
-                  {ledger.length === 1 ? 'closed run' : 'closed runs'}
+                <p className="font-data text-xs tabular-nums text-muted-foreground">
+                  {pluralize(total, 'closed run', 'closed runs')}
                 </p>
               </div>
               {ledger.map((run) => (
                 <LedgerRow key={run.run_id} run={run} />
               ))}
+              <ListPagination
+                page={page}
+                total={total}
+                pageHref={pageHref}
+                ariaLabel="Previously featured pagination"
+                previousLabel="Previous"
+                nextLabel="Next"
+              />
             </section>
           ) : null}
         </>

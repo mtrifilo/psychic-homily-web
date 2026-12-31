@@ -162,6 +162,45 @@ func (suite *ChartsServiceIntegrationTestSuite) TestGetFeaturedCollectionHistory
 	suite.True(page2[0].FeaturedAtEstimated)
 }
 
+// The ledger is the closed runs without the archive's newest run, with a total
+// of its own, whether or not that newest run is still open.
+func (suite *ChartsServiceIntegrationTestSuite) TestGetPreviousFeaturedCollections() {
+	user := suite.createUser("ledger@test.com")
+	now := time.Now().UTC()
+	closed := func(slug string, hoursAgo int) uint {
+		c := suite.createCollection(user.ID, slug, slug)
+		suite.insertRun(c.ID, now.Add(-time.Duration(hoursAgo)*time.Hour), featTimePtr(now.Add(-time.Duration(hoursAgo-1)*time.Hour)), false)
+		return c.ID
+	}
+	oldest := closed("ledger-oldest", 100)
+	middle := closed("ledger-middle", 50)
+	newest := closed("ledger-newest", 20)
+
+	runs, total, err := suite.chartsService.GetPreviousFeaturedCollections(50, 0)
+	suite.Require().NoError(err)
+	suite.Equal(2, total, "the newest closed run is the lead card, not a ledger row")
+	suite.Require().Len(runs, 2)
+	suite.Equal(middle, runs[0].CollectionID)
+	suite.Equal(oldest, runs[1].CollectionID)
+
+	// Two open runs: the newest is the lead, and the other one is no closed run.
+	for i, slug := range []string{"ledger-open-old", "ledger-open-new"} {
+		c := suite.createCollection(user.ID, slug, slug)
+		suite.insertRun(c.ID, now.Add(-time.Duration(3-i)*time.Hour), nil, false)
+	}
+	// A page size of its own, because the first read is cached.
+	page1, total, err := suite.chartsService.GetPreviousFeaturedCollections(2, 0)
+	suite.Require().NoError(err)
+	suite.Equal(3, total)
+	suite.Require().Len(page1, 2)
+	suite.Equal(newest, page1[0].CollectionID)
+	page2, total, err := suite.chartsService.GetPreviousFeaturedCollections(2, 2)
+	suite.Require().NoError(err)
+	suite.Equal(3, total)
+	suite.Require().Len(page2, 1)
+	suite.Equal(oldest, page2[0].CollectionID)
+}
+
 // A private collection that gets featured must NEVER leak through the public
 // reads — neither the live pick nor the archive (nor the archive total).
 func (suite *ChartsServiceIntegrationTestSuite) TestFeaturedReads_ExcludePrivateCollections() {

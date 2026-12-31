@@ -923,13 +923,16 @@ func (s *CollectionService) batchOpenFeatureRuns(collectionIDs []uint) map[uint]
 //	(like count) / POWER(age_in_hours + 2, 1.8) DESC, with updated_at DESC
 //	as a tiebreaker for collections at equal gravity (rare but real).
 //
+// "recent" is created_at DESC. Every order ends on the id, so pages of one
+// list do not repeat or drop collections that tie on the keys before it.
+//
 // Unknown sort values fall back to the default — the handler validates
 // recognized values and rejects unknowns before reaching this point.
 // PSY-352.
 //
 // Note: when ?search is active and ?sort is unset, ListCollections calls
 // applySearchRelevanceOrder instead — relevance ranks title > description >
-// notes > tag matches. An explicit ?sort=popular still wins over relevance.
+// notes > tag matches. An explicit ?sort still wins over relevance.
 func applyCollectionSort(query *gorm.DB, sort string) *gorm.DB {
 	if sort == contracts.CollectionSortPopular {
 		return query.Order(`(
@@ -937,9 +940,12 @@ func applyCollectionSort(query *gorm.DB, sort string) *gorm.DB {
 			WHERE cl.collection_id = collections.id
 		)::float / POWER(
 			EXTRACT(EPOCH FROM (NOW() - collections.created_at))/3600 + 2, 1.8
-		) DESC`).Order("collections.updated_at DESC")
+		) DESC`).Order("collections.updated_at DESC, collections.id DESC")
 	}
-	return query.Order("updated_at DESC")
+	if sort == contracts.CollectionSortRecent {
+		return query.Order("collections.created_at DESC, collections.id DESC")
+	}
+	return query.Order("collections.updated_at DESC, collections.id DESC")
 }
 
 // collectionSearchBinds returns what the four search tiers share between the
@@ -1027,7 +1033,7 @@ func applySearchRelevanceOrder(query *gorm.DB, pattern string) *gorm.DB {
 			ELSE 5
 		END ASC
 	`, args...)).
-		Order("collections.updated_at DESC")
+		Order("collections.updated_at DESC, collections.id DESC")
 }
 
 // UpdateCollection updates an existing collection.

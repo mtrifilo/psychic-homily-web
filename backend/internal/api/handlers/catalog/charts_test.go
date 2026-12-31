@@ -1603,3 +1603,29 @@ func TestChartsHandler_ChartEntityRank_InvalidParams422(t *testing.T) {
 		t.Errorf("expected 422 for window=bogus, got %d", resp.Code)
 	}
 }
+
+// `previous` selects the ledger read, with its own rows and total.
+func TestChartsHandler_FeaturedCollectionHistory_Previous(t *testing.T) {
+	answer := func(total int) func(int, int) ([]contracts.FeaturedCollectionRun, int, error) {
+		return func(limit, offset int) ([]contracts.FeaturedCollectionRun, int, error) {
+			if limit != 50 || offset != 100 {
+				t.Errorf("got limit %d offset %d", limit, offset)
+			}
+			return nil, total, nil
+		}
+	}
+	h := NewChartsHandler(&testhelpers.MockChartsService{
+		GetFeaturedCollectionHistoryFn:   answer(9),
+		GetPreviousFeaturedCollectionsFn: answer(7),
+	})
+	for previous, want := range map[bool]int{false: 9, true: 7} {
+		resp, err := h.GetFeaturedCollectionHistoryHandler(context.Background(),
+			&GetFeaturedCollectionHistoryRequest{Limit: 50, Offset: 100, Previous: previous})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.Body.Total != want {
+			t.Errorf("previous=%v: total %d, want %d", previous, resp.Body.Total, want)
+		}
+	}
+}

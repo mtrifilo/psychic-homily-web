@@ -1265,8 +1265,9 @@ func (h *ChartsHandler) GetFeaturedCollectionHandler(ctx context.Context, _ *Get
 
 // GetFeaturedCollectionHistoryRequest is the Huma request for the archive.
 type GetFeaturedCollectionHistoryRequest struct {
-	Limit  int `query:"limit" required:"false" default:"20" minimum:"1" maximum:"100" doc:"Page size (default 20, max 100)"`
-	Offset int `query:"offset" required:"false" default:"0" minimum:"0" maximum:"10000" doc:"Offset into the full archive (default 0)"`
+	Limit    int  `query:"limit" required:"false" default:"20" minimum:"1" maximum:"100" doc:"Page size (default 20, max 100)"`
+	Offset   int  `query:"offset" required:"false" default:"0" minimum:"0" maximum:"10000" doc:"Offset into the full archive (default 0)"`
+	Previous bool `query:"previous" required:"false" default:"false" doc:"Only the closed runs, without the newest run of the archive. total, limit and offset then count these runs alone."`
 }
 
 // GetFeaturedCollectionHistoryResponse is the Huma response for GET
@@ -1275,7 +1276,7 @@ type GetFeaturedCollectionHistoryResponse struct {
 	// CacheControl: public, viewer-independent, stale-tolerant module payload.
 	CacheControl string `header:"Cache-Control"`
 	Body         struct {
-		Total int                             `json:"total" doc:"Total count of feature runs (full archive size)"`
+		Total int                             `json:"total" doc:"Total count of feature runs (full archive size, or the closed runs before the newest one when previous is set)"`
 		Runs  []FeaturedCollectionRunResponse `json:"runs"`
 	}
 }
@@ -1285,7 +1286,11 @@ type GetFeaturedCollectionHistoryResponse struct {
 func (h *ChartsHandler) GetFeaturedCollectionHistoryHandler(ctx context.Context, req *GetFeaturedCollectionHistoryRequest) (*GetFeaturedCollectionHistoryResponse, error) {
 	// limit/offset defaults and bounds are owned by the huma tags — the
 	// request never reaches here outside [1,100]/[0,10000].
-	data, total, err := h.chartsService.GetFeaturedCollectionHistory(req.Limit, req.Offset)
+	read := h.chartsService.GetFeaturedCollectionHistory
+	if req.Previous {
+		read = h.chartsService.GetPreviousFeaturedCollections
+	}
+	data, total, err := read(req.Limit, req.Offset)
 	if err != nil {
 		logger.FromContext(ctx).Error("charts_featured_collection_history_failed", "error", err.Error())
 		return nil, huma.Error500InternalServerError("Failed to get featured collection history")
