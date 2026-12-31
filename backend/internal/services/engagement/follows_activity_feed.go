@@ -12,10 +12,10 @@ import (
 )
 
 const (
-	// followsActivityWindow bounds how far back announced shows/releases appear
+	// FollowsActivityWindow bounds how far back announced shows/releases appear
 	// in the personal Atom feed. RSS readers poll periodically; an unbounded
 	// all-time dump would grow without limit for power followers.
-	followsActivityWindow = 90 * 24 * time.Hour
+	FollowsActivityWindow = 90 * 24 * time.Hour
 
 	// followsActivityMaxItems caps merged show+release entries per response.
 	followsActivityMaxItems = 100
@@ -99,7 +99,7 @@ func (s *CalendarService) GenerateFollowsActivityFeed(userID uint, frontendURL s
 	}
 
 	frontendURL = strings.TrimRight(frontendURL, "/")
-	cutoff := time.Now().UTC().Add(-followsActivityWindow)
+	cutoff := time.Now().UTC().Add(-FollowsActivityWindow)
 
 	shows, err := s.followedArtistShows(userID, cutoff)
 	if err != nil {
