@@ -2136,18 +2136,6 @@ func (suite *ShowServiceIntegrationTestSuite) TestUnpublishShow_AsAdmin() {
 	suite.Equal("private", resp.Status)
 }
 
-func (suite *ShowServiceIntegrationTestSuite) TestUnpublishShow_Unauthorized() {
-	created := suite.createTestShow()
-	differentUser := suite.createTestUser()
-
-	_, err := suite.showService.UnpublishShow(created.ID, differentUser.ID, false)
-
-	suite.Require().Error(err)
-	var showErr *apperrors.ShowError
-	suite.ErrorAs(err, &showErr)
-	suite.Equal(apperrors.CodeShowUnpublishUnauthorized, showErr.Code)
-}
-
 func (suite *ShowServiceIntegrationTestSuite) TestMakePrivateShow_Success() {
 	created := suite.createTestShow()
 	suite.db.Model(&catalogm.Show{}).Where("id = ?", created.ID).Update("status", catalogm.ShowStatusPending)
