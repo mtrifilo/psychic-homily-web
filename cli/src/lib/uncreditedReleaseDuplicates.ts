@@ -42,7 +42,7 @@ export interface ReleaseRow {
 export interface CatalogRelease extends ReleaseRow {
   release_date?: string | null;
   description?: string | null;
-  labels?: Array<{ name: string }> | null;
+  labels?: Array<{ id: number; name: string; catalog_number?: string | null }> | null;
 }
 
 export type UncreditedMatch =

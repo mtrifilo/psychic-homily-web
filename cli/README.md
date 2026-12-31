@@ -252,6 +252,13 @@ A dry run refuses these for artists, venues and shows, as the API would: text ov
 {"title": "Required", "release_type": "lp", "release_year": 2025, "artists": [{"name": "Artist"}], "external_links": [{"platform": "bandcamp", "url": "https://..."}], "tags": ["genre"]}
 ```
 - `release_type`: `lp`, `ep`, `single`, `compilation`, `live`, `remix`, `demo`
+- `labels`: each entry is a name, or `{"name": "Sub Pop", "source_url": "https://..."}`. `source_url` is the address of the page that names the label for this very release: the label's catalogue page or the release's own page, not a roster or a home page. It must be a full `http` or `https` URL, or the release is an error. The CLI does not request the page.
+- A release we already have gets a label only when its `source_url` is given. Without one, the label and the `catalog_number` are left off, the dry run and the result say so, and the rest of the item goes ahead: it is not an error. Nothing is needed for a label the stored release has already; without an address, nothing is written for it either. A new release takes labels with or without an address.
+- `catalog_number`: the release's number at its label. It is written only when the release has exactly one label. On a stored release, that label needs its `source_url`, also to replace a number with `"overwrite_catalog_number": true`.
+
+```json
+{"title": "Album", "artists": ["Artist"], "labels": [{"name": "Label Name", "source_url": "https://label.example/releases/album"}], "catalog_number": "LN001"}
+```
 - A release credited only to a placeholder ("Various Artists", "V/A", "Unknown") is created with no artist. Give its `labels` and `release_year`: without an artist, they are what tells it from another release with the same title, and the CLI refuses to create a possible duplicate. A label the catalog does not have yet does not count. A credit that also names real artists keeps those.
 
 ### Label
@@ -323,7 +330,7 @@ A refusal gives the reason on its line. It counts as a skip in the dry run and a
 
 The search finds stored titles that contain the item's title as it is spelled. A stored title that is shorter, or differs in an accent, is not found, and the item is a CREATE.
 
-A SKIP still adds the item's tags, labels and catalog number to the matched release, and links the release's artists to the labels. The preview ends with the labels that stored releases would get, each with the labels the release has now. The CLI cannot know whether a source names a label for a release, so check them.
+A SKIP still adds the item's tags to the matched release, and its labels and catalog number when the labels have a [`source_url`](#release), and links the release's artists to those labels. The preview ends with the labels that stored releases would get, each with its source and the labels the release has now, and then with what is left off for want of a source. The CLI does not read the page at the address, so check them.
 
 ### Show deduplication
 
@@ -454,6 +461,7 @@ cli/
 │       ├── ansi.ts           # ANSI color helpers (NO_COLOR aware)
 │       ├── duplicates.ts     # Duplicate detection engine
 │       ├── schemas.ts        # Entity validation
+│       ├── sourceUrl.ts      # Check of a source page's address
 │       └── tags.ts           # Tag resolution (search, create, apply)
 └── test/                     # 280 tests across 16 files
 ```

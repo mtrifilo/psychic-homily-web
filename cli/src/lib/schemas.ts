@@ -3,6 +3,7 @@ import { settledActProblem } from "./settledAct";
 import { isValidSetType, SET_TYPE_VOCABULARY_CSV } from "./setType";
 import { isUnitedStates } from "./regions";
 import { readEventDate } from "./showTimes";
+import { sourceUrlProblem } from "./sourceUrl";
 import { ARTIST_OR_TITLE, nightMarksProblem, textOnlyProblem, textOnlyTwin } from "./textActs";
 
 /**
@@ -360,12 +361,31 @@ export function validateRelease(data: unknown): ValidationResult {
     errors.push({ field: "external_links", message: "external_links must be an array of objects with a platform and a url" });
   }
 
-  const { labels } = d;
-  if (labels != null && !(Array.isArray(labels) && labels.every((l) => typeof l === "string"))) {
-    errors.push({ field: "labels", message: "labels must be an array of names" });
-  }
+  checkReleaseLabels(d.labels, errors);
 
   return { valid: errors.length === 0, errors };
+}
+
+/**
+ * A label is a name, or a name with the address of the page that names it for
+ * the release. An empty address counts as none, which is not an error.
+ */
+function checkReleaseLabels(labels: unknown, errors: ValidationError[]): void {
+  if (labels === undefined || labels === null) return;
+  const isLabel = (label: unknown) =>
+    typeof label === "string" || isNonEmptyString((label as Record<string, unknown> | null)?.name);
+  if (!Array.isArray(labels) || !labels.every(isLabel)) {
+    errors.push({ field: "labels", message: "labels must be an array of names, or of objects with a name and a source_url" });
+    return;
+  }
+  labels.forEach((label, index) => {
+    const source = typeof label === "string" ? undefined : label.source_url;
+    if (source === undefined || source === null) return;
+    const problem = typeof source === "string"
+      ? source.trim() && sourceUrlProblem(source, "a label's source_url")
+      : "a label's source_url must be text";
+    if (problem) errors.push({ field: `labels[${index}].source_url`, message: problem });
+  });
 }
 
 /** Validate label data. Required: name. Optional inline `artists` roster. */
