@@ -321,6 +321,24 @@ func TestDecide_AnAlbumExcludedForOneArtistIsProposedForAnother(t *testing.T) {
 	assert.Zero(t, r.Counts.HeldAny[albums.ArtistBlocked])
 }
 
+// Two acts whose names differ only by punctuation: a title can hold an album back
+// for comparison, and never moves it to the other act.
+func TestDecide_KeepsNamesApartThatDifferByPunctuation(t *testing.T) {
+	c := newCatalog()
+	c.artist(1, "S.P.Y", "s.p.y")
+	band := c.artist(2, "Spy", "")
+	c.excluded.artists.Artists[2] = []string{"another act"}
+	c.album("Alone", official("2026"), "S.P.Y")
+	c.album("Twice", official("2026"), "S.P.Y")
+	c.album("Habitual", official("2026"), "SPY")
+	c.release(20, "Twice", "", band)
+	r := c.decide(t)
+	assert.Equal(t, []string{"Alone: 1 main"}, lines(r.Proposed))
+	assert.Equal(t, []string{"Twice: 1 main [possible_match]"}, lines(r.Held))
+	assert.Empty(t, r.Held[0].InDoubt)
+	require.Len(t, r.ByStrangers, 0)
+}
+
 func TestDecide_OneReleaseThatIsNotExcludedIsEnoughToHaveAnAlbum(t *testing.T) {
 	for _, order := range [][]uint{{10, 20}, {20, 10}} {
 		c := newCatalog()

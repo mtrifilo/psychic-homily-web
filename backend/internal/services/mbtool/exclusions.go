@@ -166,7 +166,8 @@ func ReadReleaseExclusions(paths []string) (map[uint][]string, error) {
 //
 //	[{"artist_id": 12, "release_group_mbid": "1a1ad42d-7369-4371-99cf-a9bde5a4744e"}]
 //
-// It says nothing about any other artist, such as the act whose album it is. Name is that of the artist and optional, as in Exclusion.
+// It says nothing about any other artist, such as the act whose album it is. Name
+// is that of the artist and optional, as in Exclusion.
 type AlbumExclusion struct {
 	ArtistID       uint   `json:"artist_id"`
 	ReleaseGroupID string `json:"release_group_mbid"`
