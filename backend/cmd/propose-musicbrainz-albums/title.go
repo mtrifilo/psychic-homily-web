@@ -3,6 +3,7 @@ package main
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -14,6 +15,8 @@ import (
 var (
 	inBrackets = regexp.MustCompile(`[(\[][^()\[\]]*[)\]]`)
 	formatWord = regexp.MustCompile(`[\s:,-]+(ep|e\.p\.|lp|l\.p\.|album|single)$`)
+	// partDot is the dot in "vol.2", which has no space after it.
+	partDot = regexp.MustCompile(`\b(vol|pt)\.`)
 )
 
 // titleWords are the words of a title without what one entry of an album has and
@@ -33,6 +36,7 @@ func wholeTitle(title string) string {
 
 // wordsOf gives the words of short, or of all of key when short leaves none.
 func wordsOf(key, short string) []string {
+	key, short = partDot.ReplaceAllString(key, "$1 "), partDot.ReplaceAllString(short, "$1 ")
 	short = formatWord.ReplaceAllString(strings.TrimSpace(short), "")
 	words := bareWords(strings.TrimPrefix(short, "the "))
 	if len(words) == 0 || len(words) == 1 && words[0] == "the" {
@@ -44,7 +48,7 @@ func wordsOf(key, short string) []string {
 	for i, word := range words {
 		if same, ok := sameWord[word]; ok {
 			words[i] = same
-		} else if same, ok := sameNumber[word]; ok && i > 0 && (words[i-1] == "vol" || words[i-1] == "pt") {
+		} else if same, ok := partNumber[word]; ok && i > 0 && (words[i-1] == "vol" || words[i-1] == "pt") {
 			words[i] = same
 		}
 	}
@@ -52,10 +56,22 @@ func wordsOf(key, short string) []string {
 }
 
 // sameWord gives one form to words that titles write in two ways. The Roman
-// numerals I, V and X are letters and words too, so they are in sameNumber, which
-// counts only after "vol" or "pt".
+// numerals I, V and X are letters and words too, so they and other ways to write a
+// number are in partNumber, which counts only after "vol" or "pt".
 var sameWord = map[string]string{"volume": "vol", "part": "pt", "ii": "2", "iii": "3", "iv": "4", "vi": "6", "vii": "7", "viii": "8", "ix": "9"}
-var sameNumber = map[string]string{"i": "1", "v": "5", "x": "10"}
+
+var partNumber = func() map[string]string {
+	numbers := map[string]string{}
+	for _, written := range []string{
+		"i ii iii iv v vi vii viii ix x xi xii xiii xiv xv xvi xvii xviii xix xx",
+		"one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty",
+	} {
+		for i, word := range strings.Fields(written) {
+			numbers[word] = strconv.Itoa(i + 1)
+		}
+	}
+	return numbers
+}()
 
 // ofAct are the words of a title without the act's name before them, both from
 // titleWords. A title that says it has none is the name itself.
@@ -89,6 +105,16 @@ const (
 )
 
 func sameTitle(a, b []string) bool { return strings.Join(a, "") == strings.Join(b, "") }
+
+// titleKeys are the texts of which two titles of one album share at least one: the
+// title without its brackets, and with them, since a volume can stand in them.
+func titleKeys(title string) []string {
+	return slices.Compact([]string{strings.Join(titleWords(title), ""), wholeTitle(title)})
+}
+
+func shareTitle(a, b string) bool {
+	return slices.ContainsFunc(titleKeys(a), func(key string) bool { return slices.Contains(titleKeys(b), key) })
+}
 
 // nearTitle reports whether two titles can name one album: they are the same, or
 // one is the beginning of the other, as without its subtitle, or they differ in a

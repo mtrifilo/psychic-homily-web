@@ -132,11 +132,13 @@ type MusicBrainz struct {
 	Credit string `json:"credit"`
 	// Position is the artist's place in Credit, from 0. It is no place among the
 	// artists that our album has.
-	Position    int    `json:"position_in_credit"`
-	ArtistID    string `json:"artist_id"`
-	Name        string `json:"name"`
-	CreditedAs  string `json:"credited_as"`
-	NameDiffers bool   `json:"name_differs"`
+	Position   int    `json:"position_in_credit"`
+	ArtistID   string `json:"artist_id"`
+	Name       string `json:"name"`
+	CreditedAs string `json:"credited_as"`
+	// NameDiffers is set when our artist has neither Name nor CreditedAs. In the
+	// report of propose-musicbrainz-albums, Name alone counts.
+	NameDiffers bool `json:"name_differs"`
 	// ByNameOnly is set when our artist does not have ArtistID, only the name.
 	ByNameOnly     bool   `json:"matched_by_name_only"`
 	Disambiguation string `json:"disambiguation"`

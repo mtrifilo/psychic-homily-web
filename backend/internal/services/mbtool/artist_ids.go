@@ -38,7 +38,9 @@ type ArtistIDs struct {
 }
 
 // NewArtistIDs takes all our artists, the current id of each of their ids that the
-// download has (mbdump.AlbumCredits.Artists), and Exclusions.Artists.
+// download has (mbdump.AlbumCredits.Artists), and the exclusions that
+// Exclusions.ForArtists gives. Exclusions.Artists lacks those that count for an
+// artist of ours in place of one who is gone, whose id would be trusted.
 func NewArtistIDs(artists []*OurArtist, current map[string]string, excluded map[uint][]string) *ArtistIDs {
 	ids := &ArtistIDs{current: current, excluded: excluded, holders: map[string][]*OurArtist{}, byName: map[string][]*OurArtist{}, everyone: map[string][]*OurArtist{}}
 	for _, a := range artists {

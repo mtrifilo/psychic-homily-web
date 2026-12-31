@@ -337,11 +337,16 @@ func TestDecide_KeepsNamesApartThatDifferByPunctuation(t *testing.T) {
 	c.album("Twice", official("2026"), "S.P.Y")
 	c.album("Habitual", official("2026"), "SPY")
 	c.release(20, "Twice", "", band)
+	c.release(21, "Again", "the band's", band)
+	c.theirs.Albums["the band's"] = &mbdump.AlbumCredit{MBID: "the band's"}
+	c.ours.releases[1].Type = "lp"
+	c.album("Again", official("2026"), "S.P.Y")
 	r := c.decide(t)
 	assert.Equal(t, []string{"Alone: 1 main"}, lines(r.Proposed))
-	assert.Equal(t, []string{"Twice: 1 main [possible_match]"}, lines(r.Held))
-	assert.Empty(t, r.Held[0].InDoubt)
-	require.Len(t, r.ByStrangers, 0)
+	assert.Equal(t, []string{"Again: 1 main [same_title_and_type_here]", "Twice: 1 main [possible_match]"}, lines(r.Held))
+	assert.Equal(t, []string{"release 21, Again by Spy, of an unknown year, has the id the band's"}, r.Held[0].Why, "it shows whose release it is")
+	assert.Empty(t, r.Held[1].InDoubt)
+	assert.Empty(t, r.ByStrangers)
 }
 
 func TestDecide_OneReleaseThatIsNotExcludedIsEnoughToHaveAnAlbum(t *testing.T) {
@@ -374,9 +379,24 @@ func TestDecide_HoldsBackAllOfOneTitleAndType(t *testing.T) {
 	assert.Equal(t, []string{"Gnosis (Deluxe): 1 main"}, lines(r.Proposed), "nothing holds an edition back")
 	both := ": 1 main [same_title_and_type_here same_title_and_type_in_this_report]"
 	assert.Equal(t, []string{"Gnosis" + both, "Gnosis LP" + both, "The Gnosis" + both}, lines(r.Held), "whatever the year")
-	assert.Equal(t, []string{"release 10, Gnosis, of 1999 has the id first",
+	assert.Equal(t, []string{"release 10, Gnosis by Sun, of 1999, has the id first",
 		"gnosis lp, Gnosis LP, of 2021 is in this report too; the gnosis, The Gnosis, of an unknown year is in this report too"}, r.Held[0].Why)
 	assert.Equal(t, []string{"gnosis (deluxe)", "gnosis lp", "the gnosis"}, r.Held[0].SameTitleListed)
+}
+
+func TestDecide_SeesOneTitleWithAndWithoutBrackets(t *testing.T) {
+	c := newCatalog()
+	sun := c.artist(1, "Sun", "sun")
+	c.release(10, "Gnosis (Volume 2)", "first", sun)
+	c.theirs.Albums["first"] = &mbdump.AlbumCredit{MBID: "first"}
+	c.ours.releases[0].Type = "lp"
+	c.album("Gnosis, Vol. II", official("2020"), "Sun")
+	c.album("Demo 2020", official("2020"), "Sun")
+	c.album("Demo (2020)", official("2020"), "Sun")
+	r := c.decide(t)
+	assert.Empty(t, r.Proposed)
+	listed := ": 1 main [same_title_and_type_in_this_report]"
+	assert.Equal(t, []string{"Demo (2020)" + listed, "Demo 2020" + listed, "Gnosis, Vol. II: 1 main [same_title_and_type_here]"}, lines(r.Held))
 }
 
 func TestDecide_NamesEveryArtistInDoubt(t *testing.T) {

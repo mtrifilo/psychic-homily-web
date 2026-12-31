@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -148,6 +149,18 @@ func (s *RunSuite) TestRun() {
 	s.Len(r.Sample.Credits, 2)
 	s.Contains(printed.String(), "Moon (artist ")
 	s.Contains(printed.String(), "Nothing was written to the database.")
+
+	s.Require().NoError(os.WriteFile(exclude, []byte(`[{"artist_id": 999999, "field": "*", "name": "S.T.A.R.", "reason": "wrong act"}]`), 0o600))
+	opts.outPath = filepath.Join(s.T().TempDir(), "again.json")
+	s.Require().NoError(run(context.Background(), s.readOnly, "test", opts, &printed))
+	raw, err = os.ReadFile(opts.outPath)
+	s.Require().NoError(err)
+	r = credits.Report{}
+	s.Require().NoError(json.Unmarshal(raw, &r))
+	s.Equal([]mbtool.GoneArtist{{ArtistID: 999999, Names: []string{"S.T.A.R."}, AppliesTo: []uint{star}}}, r.ExcludedGone)
+	held := slices.IndexFunc(r.Held, func(c credits.Credit) bool { return c.Artist.ArtistID == star })
+	s.Require().GreaterOrEqual(held, 0, "the exclusion of an artist who is gone counts for ours with the name")
+	s.Equal([]credits.Reason{credits.Excluded}, r.Held[held].Reasons)
 
 	s.ErrorContains(run(context.Background(), s.readOnly, "test", opts, &printed), "already exists")
 }

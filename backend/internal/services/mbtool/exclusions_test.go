@@ -3,6 +3,7 @@ package mbtool
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -100,4 +101,14 @@ func TestForArtists_AGoneArtistCountsForThoseWithTheName(t *testing.T) {
 	assert.Equal(t, append(albums[:3:3], AlbumExclusion{ArtistID: 1, ReleaseGroupID: "x"}, AlbumExclusion{ArtistID: 3, ReleaseGroupID: "x"},
 		AlbumExclusion{ArtistID: 1, ReleaseGroupID: "y"}, AlbumExclusion{ArtistID: 3, ReleaseGroupID: "y"}), more)
 	assert.Equal(t, want[1:], gone)
+}
+
+func TestSayGone(t *testing.T) {
+	var out strings.Builder
+	SayGone(&out, "Excluded artists", []GoneArtist{{ArtistID: 7}, {ArtistID: 8, Names: []string{"Sun"}}, {ArtistID: 9, Names: []string{"Moon", "Luna"}, AppliesTo: []uint{2, 3}}})
+	assert.Equal(t, `Excluded artists that this database does not have: 3
+  artist 7: THE FILE GIVES NO NAME to look for, so the exclusion does nothing: add the name
+  artist 8, Sun: NOBODY has the name, so the exclusion does nothing: look for the entry it was joined into
+  artist 9, Moon or Luna: counts for ours with the name: [2 3]
+`, out.String())
 }

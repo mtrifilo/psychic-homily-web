@@ -114,7 +114,9 @@ func newDecider(r *albums.Report, from ours, labels *ourLabels, found *mbdump.Fo
 			}
 		}
 		names := map[string]bool{}
+		release.Artists = []string{}
 		for _, a := range release.artists {
+			release.Artists = append(release.Artists, a.Name)
 			d.byArtist[a.ArtistID] = append(d.byArtist[a.ArtistID], release)
 			names[mbtool.LooseKey(a.Name)] = true
 		}
@@ -454,7 +456,7 @@ func (d *decider) compareTitles(album *judged) {
 			switch {
 			case release.current == "" && (nearTitle(title, release.words) || nearTitle(ofAct(title, act), ofAct(release.words, act))):
 				album.PossibleMatches = append(album.PossibleMatches, release.Release)
-			case release.current != "" && sameTitle(title, release.words):
+			case release.current != "" && shareTitle(album.Title, release.Title):
 				album.SameTitle = append(album.SameTitle, release.Release)
 			default:
 				continue
@@ -485,16 +487,24 @@ func (d *decider) compareTitles(album *judged) {
 	slices.SortFunc(album.SameTitle, byID)
 	for _, r := range album.PossibleMatches {
 		if r.ReleaseGroupID == "" {
-			album.held.add(albums.PossibleMatch, "release %d, %s, has no MusicBrainz id to compare", r.ReleaseID, r.Title)
+			album.held.add(albums.PossibleMatch, "%s has no MusicBrainz id to compare", describe(r))
 		} else {
-			album.held.add(albums.PossibleMatch, "release %d, %s, has the id %s, which the download lacks", r.ReleaseID, r.Title, r.ReleaseGroupID)
+			album.held.add(albums.PossibleMatch, "%s has the id %s, which the download lacks", describe(r), r.ReleaseGroupID)
 		}
 	}
 	for _, r := range album.SameTitle {
 		if wholeTitle(r.Title) == wholeTitle(album.Title) && r.Type == album.Type {
-			album.held.add(albums.SameAlbumHere, "release %d, %s, of %s has the id %s", r.ReleaseID, r.Title, yearOf(r.Year), r.ReleaseGroupID)
+			album.held.add(albums.SameAlbumHere, "%s has the id %s", describe(r), r.ReleaseGroupID)
 		}
 	}
+}
+
+func describe(r albums.Release) string {
+	by := "nobody"
+	if len(r.Artists) > 0 {
+		by = strings.Join(r.Artists, " and ")
+	}
+	return fmt.Sprintf("release %d, %s by %s, of %s,", r.ReleaseID, r.Title, by, yearOf(r.Year))
 }
 
 func yearOf(year *int) string {
@@ -513,9 +523,10 @@ func compareListed(list []*judged) {
 	}
 	of := map[work][]*judged{}
 	for _, album := range list {
-		title := strings.Join(titleWords(album.Title), "")
-		for _, a := range album.Artists {
-			of[work{a.ArtistID, title}] = append(of[work{a.ArtistID, title}], album)
+		for _, title := range titleKeys(album.Title) {
+			for _, a := range album.Artists {
+				of[work{a.ArtistID, title}] = append(of[work{a.ArtistID, title}], album)
+			}
 		}
 	}
 	for _, same := range of {

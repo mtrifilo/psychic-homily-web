@@ -18,8 +18,8 @@
 // An album is held back, with the reasons, when it is excluded for an artist it
 // credits, when a release of ours without an id that can be compared has nearly the
 // same title and the same artist, when one with another id or another album of the
-// report has the title, artist, type and year, when a release that has its id is
-// excluded, when the credit names another artist of ours whose id is not safe,
+// report has the title, artist and type, whatever the year, when a release that has
+// its id is excluded, when the credit names another artist of ours whose id is not safe,
 // when an artist of ours does not have the credited name and another one does,
 // when all of ours on it are guests, when it has no official pressing, when it
 // may be older than its date, and when a joining word of the credit is

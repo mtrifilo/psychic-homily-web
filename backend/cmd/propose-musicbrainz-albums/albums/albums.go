@@ -20,8 +20,9 @@ const (
 	// download lacks, by the same artist and with the same or nearly the same title,
 	// or by nobody and with the same.
 	PossibleMatch Reason = "possible_match"
-	// SameAlbumHere: we have an album of the artist with the title and type under
-	// another id, so MusicBrainz may have the one album twice. The year does not
+	// SameAlbumHere: we have an album with the title and type under another id, by
+	// the artist or by another of ours with nearly the name, so MusicBrainz may have
+	// the one album twice. The year does not
 	// matter: the second entry can be dated by a reissue.
 	SameAlbumHere Reason = "same_title_and_type_here"
 	// SameAlbumListed: the same of another album in this report. All of them are
@@ -306,6 +307,9 @@ type Release struct {
 	Slug      string `json:"slug"`
 	Type      string `json:"type"`
 	Year      *int   `json:"year"`
+	// Artists are the names of its artists here. Releases are also looked up by
+	// name, so none of them has to be an artist of the album.
+	Artists []string `json:"artists"`
 	// ReleaseGroupID is the stored id, which can be an old one, or empty.
 	ReleaseGroupID string `json:"release_group_id"`
 }

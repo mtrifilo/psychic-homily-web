@@ -170,7 +170,7 @@ func (s *RunSuite) TestRun() {
 	s.Equal([]albums.Reason{albums.PossibleMatch}, r.Held[0].Reasons)
 	s.Equal([]string{blockedAlbumID, string(albums.ArtistBlocked)}, []string{r.Held[1].ReleaseGroupID, string(r.Held[1].Reasons[0])})
 	s.Equal([]int{1, 0}, []int{r.Counts.Held[albums.ArtistBlocked], r.Counts.ExcludedAlbumsUnknown}, "by the old id of a merged album, and for one artist only")
-	s.Equal([]albums.Release{{ReleaseID: match, Title: "Match EP", Slug: "Match EP-slug", Type: "lp"}}, r.Held[0].PossibleMatches)
+	s.Equal([]albums.Release{{ReleaseID: match, Title: "Match EP", Slug: "Match EP-slug", Type: "lp", Artists: []string{"Sun"}}}, r.Held[0].PossibleMatches)
 	s.Require().Len(r.ByStrangers, 1)
 	s.Equal(starAlbumID, r.ByStrangers[0].ReleaseGroupID)
 	s.Len(r.Sample.Albums, 2)

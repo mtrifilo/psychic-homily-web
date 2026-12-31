@@ -154,7 +154,7 @@ func printReport(w io.Writer, r credits.Report) {
 }
 
 func printGroup(w io.Writer, title string, g credits.Group) {
-	mbtool.Say(w, "\n%s: %d credits, %d artists, %d albums; another name in MusicBrainz: %d, another title: %d, with a namesake of ours: %d\n    role:",
+	mbtool.Say(w, "\n%s: %d credits, %d artists, %d albums; neither the credited name nor the one in MusicBrainz: %d, another title: %d, with a namesake of ours: %d\n    role:",
 		title, g.Credits, g.Artists, g.Albums, g.NameDiffers, g.TitleDiffers, g.WithNamesake)
 	mbtool.SayCounts(w, g.ByRole)
 	mbtool.Say(w, "    joining word:")
