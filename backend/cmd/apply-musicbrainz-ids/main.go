@@ -22,7 +22,7 @@
 // must be as it was written: one with a verdict in its sample is refused, whatever
 // the verdict says.
 //
-// --reviewed takes a list of its own, and saves all of it:
+// --reviewed takes a list of its own:
 //
 //	{"database": "<the target that a dry run prints>",
 //	 "artists": [{"artist_id": 1, "name": "<the artist's name as we have it>",
