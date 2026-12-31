@@ -11,7 +11,6 @@ import (
 	"psychic-homily-backend/internal/services/geo"
 	"psychic-homily-backend/internal/services/mbtool"
 	"psychic-homily-backend/internal/services/shared"
-	"psychic-homily-backend/internal/utils"
 )
 
 // correction is one stored value that a person found wrong, with the right one.
@@ -116,22 +115,8 @@ func (c correction) check() error {
 	case c.Before != nil && strings.TrimSpace(*c.Before) == "":
 		return errors.New("the value before is blank; write null for an empty one")
 	}
-	switch c.Field {
-	case "city":
-		return fills.CheckPlace(fills.Place{City: c.After})
-	case "state":
-		if code, isName := utils.StateNameToAbbrev(c.After); isName && code != c.After {
-			return fmt.Errorf("we store the state %q as %s", c.After, code)
-		}
-		return fills.CheckPlace(fills.Place{State: c.After})
-	case "country":
-		iso, _ := geo.CountryToISO(c.After)
-		if name, known := geo.CanonicalCountryName(iso); !known {
-			return fmt.Errorf("our list of countries does not have %q", c.After)
-		} else if name != c.After {
-			return fmt.Errorf("we store the country %q as %q", c.After, name)
-		}
-		return fills.CheckPlace(fills.Place{Country: c.After})
+	if slices.Contains(placeParts, c.Field) {
+		return fills.CheckPlacePart(c.Field, c.After)
 	}
 	return fills.CheckPageLink(c.Field, c.After)
 }

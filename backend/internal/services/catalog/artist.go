@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -2234,13 +2235,20 @@ func (s *ArtistService) DeriveBandcampEmbedForArtist(artistID uint) (*string, er
 	return deriveBandcampEmbedForArtist(s.db, artistID)
 }
 
+// BandcampEmbedWithoutReleases gives the player that recomputeReleaseDerivedEmbeds
+// would write for the artist once the releases in without are deleted, for a
+// caller that has to know it before.
+func BandcampEmbedWithoutReleases(db *gorm.DB, artistID uint, without []uint) (*string, error) {
+	return deriveBandcampEmbedForArtist(db, artistID, without...)
+}
+
 // deriveBandcampEmbedForArtist is the transaction-aware core of
 // DeriveBandcampEmbedForArtist: it runs the same release-load + selection rule
 // against an explicit *gorm.DB so the PSY-1189 keep-fresh hooks can derive an
 // embed inside the SAME transaction as the triggering release write (a failed
 // embed update then rolls back together with the release change). The exported
 // method delegates here with s.db; the hooks pass tx.
-func deriveBandcampEmbedForArtist(db *gorm.DB, artistID uint) (*string, error) {
+func deriveBandcampEmbedForArtist(db *gorm.DB, artistID uint, without ...uint) (*string, error) {
 	// Release IDs the artist is credited on (any role).
 	var releaseIDs []uint
 	if err := db.Table("artist_releases").
@@ -2249,6 +2257,7 @@ func deriveBandcampEmbedForArtist(db *gorm.DB, artistID uint) (*string, error) {
 		Pluck("release_id", &releaseIDs).Error; err != nil {
 		return nil, fmt.Errorf("failed to get artist release ids: %w", err)
 	}
+	releaseIDs = slices.DeleteFunc(releaseIDs, func(id uint) bool { return slices.Contains(without, id) })
 	if len(releaseIDs) == 0 {
 		return nil, nil
 	}
