@@ -1,24 +1,15 @@
 'use client'
 
-import { Fragment, useMemo, useState } from 'react'
-import Link from 'next/link'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
-// Deep imports, not the barrels: `@/components/shared` and `@/features/shows`
-// pull every shared component and the show mutation graph into this route.
-import { DenseTable, DenseTableGroupHeader } from '@/components/shared/DenseTable'
 import { SectionHeader } from '@/components/shared/SectionHeader'
 import { ShowAllInPlace } from '@/components/shared/ShowAllInPlace'
 import { ShowNextPage } from '@/components/shared/ShowNextPage'
-import { ENTITY_LINK_CLASS } from '@/components/shared/entityLink'
-import { STACKED_OFF_LINE } from '@/components/shared/stackedTable'
+import { SHOW_ALL_LINK_CLASS } from '@/components/shared/showAllLink'
 import { buildCitiesParam } from '@/components/filters/cityParamsFormat'
-import { ShowBill } from '@/features/shows/components/ShowBill'
 import { useHomeShowCitySelection } from '@/features/shows/hooks/useHomeShowCitySelection'
-import { NotifyMeButton } from '@/features/notifications'
-import { formatLocation, LOCATION_UNKNOWN } from '@/lib/formatLocation'
 import { nextPageCount, pluralize, uniqueById } from '@/lib/pagedList'
-import { formatShowDate, formatShowMonthParts } from '@/lib/utils/formatters'
 import { cn } from '@/lib/utils'
 import { labelQueryKeys } from '../api'
 import {
@@ -26,152 +17,23 @@ import {
   useLabelUpcomingSummary,
 } from '../hooks/useLabelPage'
 import {
-  LABEL_ALERT_ACTIVE_LABEL,
-  LABEL_ALERT_LABEL,
-  LABEL_ALERT_NOUN,
   LABEL_SUMMARY_ROWS,
   LABEL_UPCOMING_PHONE_ROWS,
   NO_NEAR_CITIES,
   nearGroupTitle,
 } from '../labelPage'
-import type { LabelShow, LabelShowsPage } from '../types'
-
-/** Date, Artist, Venue, City. Group headings span all four. */
-const COLUMN_COUNT = 4
+import type { LabelShowsPage, LabelTouring } from '../types'
+import { LabelShowTable } from './LabelShowTable'
+import { LabelTouringTable } from './LabelTouringTable'
 
 interface LabelUpcomingProps {
   labelIdOrSlug: string | number
-  labelId: number
   labelName: string
 }
 
-function placeOf(show: LabelShow): string | null {
-  const venue = show.venues?.[0]
-  const place = formatLocation({
-    city: venue?.city ?? show.city,
-    state: venue?.state ?? show.state,
-  })
-  return place === LOCATION_UNKNOWN ? null : place
-}
-
 /**
- * One show. A real table row at every width: on a phone the venue and city
- * cells are visually hidden (still read by assistive tech) and the artist cell
- * carries them as a second line, so the row reads date, then who, then where.
- */
-function ShowRow({ show, hiddenOnPhone }: { show: LabelShow; hiddenOnPhone: boolean }) {
-  const venue = show.venues?.[0]
-  const timezone = venue?.timezone ?? null
-  const day = formatShowDate(show.event_date, show.state, false, timezone)
-  const { year } = formatShowMonthParts(show.event_date, show.state, timezone)
-  const place = placeOf(show)
-  const venueName = venue ? (
-    venue.slug ? (
-      <Link href={`/venues/${venue.slug}`} className={ENTITY_LINK_CLASS.restrained}>
-        {venue.name}
-      </Link>
-    ) : (
-      venue.name
-    )
-  ) : (
-    'Venue TBA'
-  )
-
-  return (
-    <tr className={cn(hiddenOnPhone && 'max-sm:hidden')}>
-      <td className="whitespace-nowrap font-data text-[13px]">
-        <Link href={`/shows/${show.slug || show.id}`} className={ENTITY_LINK_CLASS.restrained}>
-          {day}
-          <span className="max-sm:block">
-            <span className="max-sm:hidden">, </span>
-            {year}
-          </span>
-        </Link>
-      </td>
-      <td>
-        <ShowBill
-          artists={show.artists ?? []}
-          isCancelled={show.is_cancelled}
-          isSoldOut={show.is_sold_out}
-          linkTreatment="restrained"
-        />
-        {/* The phone's second line. Hidden from assistive tech, which reads the
-            same facts from the Venue and City cells. */}
-        <span aria-hidden="true" className="mt-0.5 block text-[13px] text-muted-foreground sm:hidden">
-          {venue?.name ?? 'Venue TBA'}
-          {place && ` · ${place}`}
-        </span>
-      </td>
-      <td className={STACKED_OFF_LINE}>{venueName}</td>
-      <td className={cn('whitespace-nowrap text-muted-foreground', STACKED_OFF_LINE)}>{place ?? ''}</td>
-    </tr>
-  )
-}
-
-function UpcomingTable({
-  near,
-  nearTitle,
-  nearTotal,
-  everywhere,
-  everywhereDetail,
-  phoneRows,
-}: {
-  near: LabelShow[]
-  nearTitle: string
-  nearTotal: number
-  everywhere: LabelShow[]
-  everywhereDetail: string
-  /** Rows shown on a phone, counted across both groups; null shows them all. */
-  phoneRows: number | null
-}) {
-  const everywherePhoneRows = phoneRows === null ? null : Math.max(phoneRows - near.length, 0)
-  return (
-    <DenseTable aria-label="Upcoming shows">
-      <thead className="max-sm:sr-only">
-        <tr>
-          <th className="sm:w-[150px]">Date</th>
-          <th className="sm:w-[210px]">Artist</th>
-          <th className={STACKED_OFF_LINE}>Venue</th>
-          <th className={cn('sm:w-[170px]', STACKED_OFF_LINE)}>City</th>
-        </tr>
-      </thead>
-      <tbody>
-        {near.length > 0 && (
-          <>
-            <DenseTableGroupHeader
-              title={nearTitle}
-              colSpan={COLUMN_COUNT}
-              detail={pluralize(nearTotal, 'show', 'shows')}
-            />
-            {near.map(show => (
-              <ShowRow key={show.id} show={show} hiddenOnPhone={false} />
-            ))}
-          </>
-        )}
-        {everywhere.length > 0 && (
-          <Fragment>
-            <DenseTableGroupHeader
-              title="Everywhere"
-              colSpan={COLUMN_COUNT}
-              detail={everywhereDetail}
-            />
-            {everywhere.map((show, index) => (
-              <ShowRow
-                key={show.id}
-                show={show}
-                hiddenOnPhone={everywherePhoneRows !== null && index >= everywherePhoneRows}
-              />
-            ))}
-          </Fragment>
-        )}
-      </tbody>
-    </DenseTable>
-  )
-}
-
-/**
- * "Upcoming from {label}": the roster's upcoming shows, the visitor's own
- * cities first.
+ * "Upcoming from {label}": one row per touring artist, the visitor's own cities
+ * first, and the same shows by date one press away.
  *
  * The visitor's cities are favourites, else the approximate IP-geo city for
  * signed-in and signed-out visitors alike. Never the liveliest city: "near you"
@@ -179,19 +41,28 @@ function UpcomingTable({
  * no-city list stands in unrefreshed, and one read then follows, for the
  * settled cities.
  *
- * One summary response serves both widths: a phone shows its first
- * `LABEL_UPCOMING_PHONE_ROWS` rows and a desktop all `LABEL_SUMMARY_ROWS`, by
- * CSS, so the server HTML is the same for every viewport. "Show all" then opens
- * the list in place, a page of 100 at a time: there is no label-filtered shows
- * list to link to.
+ * "Show all ... by date" opens the list of shows in place, a page of 100 at a
+ * time: there is no label-filtered shows list to link to.
  *
  * With no shows at all the section is one line, not a titled empty box.
  */
-export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomingProps) {
+export function LabelUpcoming({ labelIdOrSlug, labelName }: LabelUpcomingProps) {
   const selection = useHomeShowCitySelection({ geoForSignedIn: true })
   const nearCities = selection.isSettled ? selection.effectiveCities : []
   const cities = nearCities.length > 0 ? buildCitiesParam(nearCities) : NO_NEAR_CITIES
-  const [expanded, setExpanded] = useState(false)
+  const [byDate, setByDate] = useState(false)
+
+  // Each of the two controls removes itself, which would drop a keyboard
+  // user's focus; it moves to the other one as that mounts. The press asks for
+  // the move and the mount uses the request up, since a page kept mounted
+  // attaches its refs again on each visit and must not take focus then.
+  const focusRequested = useRef(false)
+  const focusOtherControl = useCallback((node: HTMLElement | null) => {
+    if (!node || !focusRequested.current) return
+    focusRequested.current = false
+    if (document.activeElement && document.activeElement !== document.body) return
+    node.querySelector('button')?.focus({ preventScroll: true })
+  }, [])
 
   const queryClient = useQueryClient()
   const summary = useLabelUpcomingSummary({
@@ -199,9 +70,9 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
     cities,
     cityPending: !selection.isSettled,
   })
-  const opened = useLabelUpcomingExpanded({ labelIdOrSlug, cities, enabled: expanded })
+  const opened = useLabelUpcomingExpanded({ labelIdOrSlug, cities, enabled: byDate })
 
-  const expandedRows = useMemo(() => {
+  const shows = useMemo(() => {
     const pages: LabelShowsPage[] = opened.data?.pages ?? []
     if (pages.length === 0) return null
     const near = pages[0].near.shows ?? []
@@ -224,7 +95,7 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
   const data =
     summary.data ??
     (summary.isError
-      ? queryClient.getQueryData<LabelShowsPage>(
+      ? queryClient.getQueryData<LabelTouring>(
           labelQueryKeys.upcomingSummary(labelIdOrSlug, NO_NEAR_CITIES)
         )
       : undefined)
@@ -237,46 +108,31 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
     )
   }
 
-  const alert = (
-    <NotifyMeButton
-      entityType="label"
-      entityId={labelId}
-      entityName={labelName}
-      variant="bracket"
-      bracketLabel={LABEL_ALERT_LABEL}
-      bracketActiveLabel={LABEL_ALERT_ACTIVE_LABEL}
-      noun={LABEL_ALERT_NOUN}
-    />
-  )
-
   if (data.total_shows === 0) {
     return (
       <p className="text-sm text-muted-foreground" data-testid="label-upcoming-empty">
-        No {labelName} artists have shows booked. {alert}
+        No {labelName} artists have shows booked.
       </p>
     )
   }
 
-  const summaryNear = data.near.shows ?? []
-  const summaryEverywhere = (data.everywhere.shows ?? []).slice(
-    0,
-    Math.max(LABEL_SUMMARY_ROWS - summaryNear.length, 0)
-  )
-  const showingExpanded = expanded && expandedRows !== null
+  const near = data.near.artists
+  const everywhere = data.everywhere.slice(0, Math.max(LABEL_SUMMARY_ROWS - near.length, 0))
   // Pending, not loading: offline, the read waits for the connection.
-  const isOpening = expanded && opened.isPending
-  const openFailed = expanded && opened.isLoadingError
-  const near = showingExpanded ? expandedRows.near : summaryNear
-  const everywhere = showingExpanded ? expandedRows.everywhere : summaryEverywhere
+  const isOpening = byDate && opened.isPending
+  const openFailed = byDate && opened.isLoadingError
 
-  const desktopShown = summaryNear.length + summaryEverywhere.length
-  const phoneShown = Math.min(desktopShown, LABEL_UPCOMING_PHONE_ROWS)
-  // The Near heading counts every near show, so a Near group cut by its cap
-  // needs a way to open even when every show is on screen under Everywhere.
-  const nearCut = data.near.total > summaryNear.length
-  const moreOnDesktop = nearCut || data.total_shows > desktopShown
-  const moreOnPhone = nearCut || data.total_shows > phoneShown
-  const shownCount = near.length + everywhere.length
+  const desktopArtists = near.length + everywhere.length
+  const phoneArtists = Math.min(desktopArtists, LABEL_UPCOMING_PHONE_ROWS)
+  // With one show per artist and every artist on screen in their own group, the
+  // list by date would bring nothing new.
+  const moreEverywhere =
+    data.near.total_artists > near.length || [...near, ...everywhere].some(artist => artist.other_show_count > 0)
+  const moreOnDesktop = moreEverywhere || data.total_artists > desktopArtists
+  const moreOnPhone = moreEverywhere || data.total_artists > phoneArtists
+
+  const showing = byDate ? shows : null
+  const everywhereDetail = `${pluralize(data.total_shows, 'show', 'shows')} in ${pluralize(data.total_cities, 'city', 'cities')}`
 
   return (
     <div>
@@ -285,40 +141,68 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
         count={data.total_shows}
         as="h2"
         size="md"
+        action={
+          showing ? (
+            <div ref={focusOtherControl}>
+              <button
+                type="button"
+                onClick={() => {
+                  focusRequested.current = true
+                  setByDate(false)
+                }}
+                className={cn(SHOW_ALL_LINK_CLASS, 'text-[13px]')}
+              >
+                Show by artist
+              </button>
+            </div>
+          ) : undefined
+        }
       />
-      <UpcomingTable
-        near={near}
-        nearTitle={nearGroupTitle(nearCities)}
-        nearTotal={showingExpanded ? expandedRows.nearTotal : data.near.total}
-        everywhere={everywhere}
-        everywhereDetail={`${pluralize(data.total_shows, 'show', 'shows')} in ${pluralize(data.total_cities, 'city', 'cities')}`}
-        phoneRows={showingExpanded ? null : LABEL_UPCOMING_PHONE_ROWS}
-      />
-      {!showingExpanded && moreOnPhone && (
-        <ShowAllInPlace
-          totalLabel={pluralize(data.total_shows, 'show', 'shows')}
-          noun="shows"
-          onOpen={() => (expanded ? void opened.refetch() : setExpanded(true))}
-          isOpening={isOpening}
-          openFailed={openFailed}
-          className={cn('mt-2', !moreOnDesktop && 'sm:hidden')}
+      {showing ? (
+        <LabelShowTable
+          near={showing.near}
+          nearTitle={nearGroupTitle(nearCities)}
+          nearTotal={showing.nearTotal}
+          everywhere={showing.everywhere}
+          everywhereDetail={everywhereDetail}
+        />
+      ) : (
+        <LabelTouringTable
+          labelIdOrSlug={labelIdOrSlug}
+          near={near}
+          nearTitle={nearGroupTitle(nearCities)}
+          nearShows={data.near.total_shows}
+          everywhere={everywhere}
+          everywhereDetail={everywhereDetail}
         />
       )}
-      {showingExpanded && opened.hasNextPage && (
+      {!showing && moreOnPhone && (
+        <div ref={focusOtherControl} className={cn('mt-2', !moreOnDesktop && 'sm:hidden')}>
+          <ShowAllInPlace
+            totalLabel={`${pluralize(data.total_shows, 'show', 'shows')} by date`}
+            noun="shows"
+            onOpen={() => {
+              focusRequested.current = true
+              if (byDate) void opened.refetch()
+              else setByDate(true)
+            }}
+            isOpening={isOpening}
+            openFailed={openFailed}
+          />
+        </div>
+      )}
+      {showing && opened.hasNextPage && (
         <div className="mt-2 space-y-1">
           <ShowNextPage
-            shown={shownCount}
-            totalLabel={pluralize(expandedRows.totalShows, 'show', 'shows')}
-            nextCount={expandedRows.nextCount}
+            shown={showing.near.length + showing.everywhere.length}
+            totalLabel={pluralize(showing.totalShows, 'show', 'shows')}
+            nextCount={showing.nextCount}
             onShowNext={() => void opened.fetchNextPage()}
             isFetching={opened.isFetchingNextPage}
             isError={opened.isFetchNextPageError}
           />
         </div>
       )}
-      <p className="mt-2 text-xs text-muted-foreground">
-        Get an alert when an artist on {labelName} books a show. {alert}
-      </p>
     </div>
   )
 }

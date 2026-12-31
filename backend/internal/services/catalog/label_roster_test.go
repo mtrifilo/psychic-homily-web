@@ -103,7 +103,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRosterPage_SoonestSho
 	suite.createRosterShow(tieA.ID, venue.ID, suite.rosterEvening(5), catalogm.ShowStatusApproved)
 	suite.createRosterShow(pastOnly.ID, venue.ID, suite.rosterEvening(-30), catalogm.ShowStatusApproved)
 
-	page, total, err := suite.labelService.GetLabelRosterPage(label.ID, 100, 0)
+	page, total, err := suite.labelService.GetLabelRosterPage(label.ID, contracts.LabelRosterSortSoonest, 100, 0)
 	suite.Require().NoError(err)
 	suite.Equal(int64(7), total)
 	suite.Equal([]string{
@@ -123,7 +123,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRosterPage_PagesWithT
 
 	var walked []string
 	for _, offset := range []int{0, 2, 4} {
-		page, total, err := suite.labelService.GetLabelRosterPage(label.ID, 2, offset)
+		page, total, err := suite.labelService.GetLabelRosterPage(label.ID, contracts.LabelRosterSortSoonest, 2, offset)
 		suite.Require().NoError(err)
 		suite.Equal(int64(5), total, "total is the whole roster on every page")
 		walked = append(walked, rosterNames(page)...)
@@ -131,7 +131,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRosterPage_PagesWithT
 	suite.Equal([]string{"Echo Booked", "Alpha", "Bravo", "Charlie", "Delta"}, walked,
 		"pages tile the roster in order with no gap or repeat")
 
-	page, total, err := suite.labelService.GetLabelRosterPage(label.ID, 2, 10)
+	page, total, err := suite.labelService.GetLabelRosterPage(label.ID, contracts.LabelRosterSortSoonest, 2, 10)
 	suite.Require().NoError(err)
 	suite.Empty(page)
 	suite.NotNil(page, "an empty page serializes as [] rather than null")
@@ -155,7 +155,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRosterPage_RowFields(
 	soonest := suite.createRosterShow(booked.ID, venue.ID, day2.Add(20*time.Hour), catalogm.ShowStatusApproved)
 	suite.Require().NoError(suite.db.Model(soonest).Update("slug", "the-soonest-show").Error)
 
-	page, _, err := suite.labelService.GetLabelRosterPage(label.ID, 10, 0)
+	page, _, err := suite.labelService.GetLabelRosterPage(label.ID, contracts.LabelRosterSortSoonest, 10, 0)
 	suite.Require().NoError(err)
 
 	got := suite.rosterArtist(page, "Booked")
@@ -191,7 +191,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRosterPage_VenuelessS
 	suite.Require().NoError(suite.db.Create(show).Error)
 	suite.Require().NoError(suite.db.Create(&catalogm.ShowArtist{ShowID: show.ID, ArtistID: band.ID}).Error)
 
-	page, _, err := suite.labelService.GetLabelRosterPage(label.ID, 10, 0)
+	page, _, err := suite.labelService.GetLabelRosterPage(label.ID, contracts.LabelRosterSortSoonest, 10, 0)
 	suite.Require().NoError(err)
 	got := suite.rosterArtist(page, "Band")
 	suite.Equal(1, got.UpcomingShowCount)
@@ -222,7 +222,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRosterPage_ExcludesCa
 	suite.Require().NoError(suite.db.Model(refused).Update("is_cancelled", true).Error)
 	suite.createRosterShow(onlyRefused.ID, venue.ID, suite.rosterEvening(2), catalogm.ShowStatusPending)
 
-	page, _, err := suite.labelService.GetLabelRosterPage(label.ID, 10, 0)
+	page, _, err := suite.labelService.GetLabelRosterPage(label.ID, contracts.LabelRosterSortSoonest, 10, 0)
 	suite.Require().NoError(err)
 
 	got := suite.rosterArtist(page, "Band")
@@ -282,7 +282,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRosterPage_UpcomingIs
 	today := suite.createRosterShow(band.ID, venue.ID, localMidnight.Add(30*time.Second), catalogm.ShowStatusApproved)
 	suite.createRosterShow(band.ID, venue.ID, localMidnight.Add(-30*time.Minute), catalogm.ShowStatusApproved)
 
-	page, _, err := suite.labelService.GetLabelRosterPage(label.ID, 10, 0)
+	page, _, err := suite.labelService.GetLabelRosterPage(label.ID, contracts.LabelRosterSortSoonest, 10, 0)
 	suite.Require().NoError(err)
 	got := suite.rosterArtist(page, "Band")
 	suite.Equal(1, got.UpcomingShowCount,
@@ -312,14 +312,14 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRosterPage_RosterIsAr
 		"INSERT INTO release_labels (release_id, label_id) VALUES (?, ?)", release.ID, label.ID).Error)
 	suite.createRosterShow(releaseOnly.ID, venue.ID, suite.rosterEvening(1), catalogm.ShowStatusApproved)
 
-	page, total, err := suite.labelService.GetLabelRosterPage(label.ID, 10, 0)
+	page, total, err := suite.labelService.GetLabelRosterPage(label.ID, contracts.LabelRosterSortSoonest, 10, 0)
 	suite.Require().NoError(err)
 	suite.Equal(int64(1), total)
 	suite.Equal([]string{"Signed"}, rosterNames(page))
 }
 
 func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRosterPage_LabelNotFound() {
-	page, total, err := suite.labelService.GetLabelRosterPage(99999, 10, 0)
+	page, total, err := suite.labelService.GetLabelRosterPage(99999, contracts.LabelRosterSortSoonest, 10, 0)
 	suite.Require().Error(err)
 	suite.Nil(page)
 	suite.Zero(total)
@@ -330,9 +330,9 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRosterPage_LabelNotFo
 
 func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRosterPage_RejectsBadBounds() {
 	label := suite.createTestLabel("Bounds Label")
-	_, _, err := suite.labelService.GetLabelRosterPage(label.ID, 0, 0)
+	_, _, err := suite.labelService.GetLabelRosterPage(label.ID, contracts.LabelRosterSortSoonest, 0, 0)
 	suite.Error(err)
-	_, _, err = suite.labelService.GetLabelRosterPage(label.ID, 10, -1)
+	_, _, err = suite.labelService.GetLabelRosterPage(label.ID, contracts.LabelRosterSortSoonest, 10, -1)
 	suite.Error(err)
 }
 
@@ -366,7 +366,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestGetLabelRoster_QueryCountIsIn
 
 	measure := func(labelID uint) (paged, unpaged int) {
 		n = 0
-		_, _, err := svc.GetLabelRosterPage(labelID, 100, 0)
+		_, _, err := svc.GetLabelRosterPage(labelID, contracts.LabelRosterSortSoonest, 100, 0)
 		suite.Require().NoError(err)
 		paged = n
 		n = 0

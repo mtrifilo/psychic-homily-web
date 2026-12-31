@@ -1,25 +1,51 @@
 import { describe, expect, it } from 'vitest'
-import type { LabelRosterPage, LabelShowsPage } from './types'
+import type { LabelRosterPage, LabelTouring } from './types'
 import { withoutPassedNextShows, withoutPassedUpcoming } from './withoutPassedLabelShows'
 
 const NOW = Date.parse('2026-12-23T12:00:00Z')
 
-const show = (id: number, event_date: string) => ({ id, event_date })
-
 describe('withoutPassedUpcoming', () => {
-  it('drops passed rows from both groups and from every show total', () => {
-    const page = {
-      near: { shows: [show(1, '2026-12-10T03:00:00Z'), show(2, '2027-01-02T03:00:00Z')], total: 4 },
-      everywhere: { shows: [show(3, '2026-12-11T03:00:00Z'), show(4, '2026-12-23T03:00:00Z')], total: 20 },
-      total_shows: 24,
+  const artist = (id: number, showId: number, event_date: string, other_show_count = 0) => ({
+    id,
+    show: { id: showId, event_date },
+    other_show_count,
+  })
+
+  const body = (everywhere: ReturnType<typeof artist>[], totals: { artists: number; shows: number }) =>
+    ({
+      near: { artists: [], total_artists: 0, total_shows: 0 },
+      everywhere,
+      total_artists: totals.artists,
+      total_shows: totals.shows,
       total_cities: 9,
-      limit: 10,
-      offset: 0,
-    } as unknown as LabelShowsPage
-    const current = withoutPassedUpcoming(page, NOW)
-    expect(current.near).toMatchObject({ shows: [{ id: 2 }], total: 3 })
-    expect(current.everywhere).toMatchObject({ shows: [{ id: 4 }], total: 19 })
-    expect(current.total_shows).toBe(22)
+    }) as unknown as LabelTouring
+
+  it('drops artists whose show has passed, and counts a shared passed show once', () => {
+    const current = withoutPassedUpcoming(
+      body(
+        [
+          artist(1, 70, '2026-12-10', 3),
+          // On the same passed show, with nothing else.
+          artist(2, 70, '2026-12-10'),
+          // Its local day may not be over.
+          artist(3, 72, '2026-12-22'),
+        ],
+        { artists: 20, shows: 24 }
+      ),
+      NOW
+    )
+    expect(current?.everywhere.map(row => row.id)).toEqual([3])
+    expect(current).toMatchObject({ total_shows: 23, total_artists: 19, total_cities: 9 })
+  })
+
+  it('is null when shows remain but no row does', () => {
+    expect(withoutPassedUpcoming(body([artist(1, 70, '2026-12-10', 2)], { artists: 1, shows: 3 }), NOW)).toBeNull()
+  })
+
+  it('is an empty body when nothing remains, or nothing was booked', () => {
+    const passed = withoutPassedUpcoming(body([artist(1, 70, '2026-12-10')], { artists: 1, shows: 1 }), NOW)
+    expect(passed).toMatchObject({ everywhere: [], total_shows: 0, total_artists: 0 })
+    expect(withoutPassedUpcoming(body([], { artists: 0, shows: 0 }), NOW)).toMatchObject({ total_shows: 0 })
   })
 })
 

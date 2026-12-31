@@ -38,11 +38,18 @@ export interface ReleaseRow {
   artists?: Array<{ id: number; name: string }> | null;
 }
 
+/** A label of a stored release, with the release's number at that label. */
+export interface StoredLabel {
+  id: number;
+  name: string;
+  catalog_number?: string | null;
+}
+
 /** The fields of GET /releases/{id} the checks read. */
 export interface CatalogRelease extends ReleaseRow {
   release_date?: string | null;
   description?: string | null;
-  labels?: Array<{ name: string }> | null;
+  labels?: StoredLabel[] | null;
 }
 
 export type UncreditedMatch =

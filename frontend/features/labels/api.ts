@@ -26,14 +26,22 @@ export const labelEndpoints = {
     `${API_BASE_URL}/labels/${idOrSlug}/artists`,
   RELEASES: (idOrSlug: string | number) =>
     `${API_BASE_URL}/labels/${idOrSlug}/releases`,
-  /** One page of the roster, artists with an upcoming show first. */
+  /** One page of the roster, A to Z. */
   ROSTER_PAGE: (idOrSlug: string | number, limit: number, offset = 0) =>
-    `${API_BASE_URL}/labels/${idOrSlug}/artists?${pageParams(limit, offset)}`,
+    `${API_BASE_URL}/labels/${idOrSlug}/artists?sort=name&${pageParams(limit, offset)}`,
   /** The newest `limit` releases, by release date then year. */
   CATALOG_PAGE: (idOrSlug: string | number, limit: number, offset = 0) =>
     `${API_BASE_URL}/labels/${idOrSlug}/releases?${pageParams(limit, offset)}`,
   /** Roster-derived sound, home metros and stations, and the label's mates. */
   PROFILE: (idOrSlug: string | number) => `${API_BASE_URL}/labels/${idOrSlug}/profile`,
+  /** The roster's artists with a show booked, one row each, split like `SHOWS`. */
+  TOURING: (idOrSlug: string | number, params: LabelTouringParams) => {
+    const search = new URLSearchParams()
+    if (params.cities) search.set('cities', params.cities)
+    search.set('near_limit', String(params.nearLimit))
+    search.set('limit', String(params.limit))
+    return `${API_BASE_URL}/labels/${idOrSlug}/touring-artists?${search.toString()}`
+  },
   /**
    * The roster's upcoming shows, split into Near (the given cities) and
    * Everywhere. Every page of one list must send the same `cities` and
@@ -42,6 +50,7 @@ export const labelEndpoints = {
   SHOWS: (idOrSlug: string | number, params: LabelShowsParams) => {
     const search = new URLSearchParams()
     if (params.cities) search.set('cities', params.cities)
+    if (params.artistId !== undefined) search.set('artist_id', String(params.artistId))
     search.set('near_limit', String(params.nearLimit))
     search.set('limit', String(params.limit))
     search.set('offset', String(params.offset ?? 0))
@@ -49,12 +58,18 @@ export const labelEndpoints = {
   },
 } as const
 
-/** The query of one `GET /labels/{id}/shows` page. */
-export interface LabelShowsParams {
+/** The query of `GET /labels/{id}/touring-artists`. */
+export interface LabelTouringParams {
   /** The near cities in the `?cities=` wire format; empty for no Near group. */
   cities: string
   nearLimit: number
   limit: number
+}
+
+/** The query of one `GET /labels/{id}/shows` page. */
+export interface LabelShowsParams extends LabelTouringParams {
+  /** Only this roster artist's shows. */
+  artistId?: number
   offset?: number
 }
 
@@ -88,6 +103,8 @@ export const labelQueryKeys = {
     ['labels', 'catalog-summary', String(idOrSlug)] as const,
   upcomingSummary: (idOrSlug: string | number, cities: string) =>
     ['labels', 'upcoming-summary', String(idOrSlug), cities] as const,
+  artistShows: (idOrSlug: string | number, artistId: number) =>
+    ['labels', 'artist-shows', String(idOrSlug), artistId] as const,
   upcomingExpanded: (idOrSlug: string | number, cities: string) =>
     ['labels', 'upcoming-expanded', String(idOrSlug), cities] as const,
   profile: (idOrSlug: string | number) => ['labels', 'profile', String(idOrSlug)] as const,

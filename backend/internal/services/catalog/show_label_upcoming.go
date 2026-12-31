@@ -16,10 +16,13 @@ import (
 const labelUpcomingOrderSQL = "shows.event_date ASC, shows.id ASC"
 
 // labelUpcomingScope narrows a shows query to one label's upcoming shows, by the
-// definition in label_upcoming.go.
-func (s *ShowService) labelUpcomingScope(labelID uint, filters *contracts.UpcomingShowsFilter) func(*gorm.DB) *gorm.DB {
+// definition in label_upcoming.go, and to one roster artist's when artistID is set.
+func (s *ShowService) labelUpcomingScope(labelID, artistID uint, filters *contracts.UpcomingShowsFilter) func(*gorm.DB) *gorm.DB {
 	upcoming := labelUpcomingShows(s.db, filters)
 	return func(query *gorm.DB) *gorm.DB {
+		if artistID != 0 {
+			return upcoming(query).Where(labelRosterArtistShowSQL, labelID, artistID)
+		}
 		return upcoming(query).Where(labelRosterShowSQL, labelID)
 	}
 }
@@ -43,7 +46,7 @@ func (s *ShowService) GetLabelUpcomingShows(labelID uint, q contracts.LabelUpcom
 	result := &contracts.LabelUpcomingShowsResult{}
 	var near, everywhere []catalogm.Show
 
-	all := s.labelUpcomingScope(labelID, nil)
+	all := s.labelUpcomingScope(labelID, q.ArtistID, nil)
 
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var labelCount int64
@@ -54,16 +57,12 @@ func (s *ShowService) GetLabelUpcomingShows(labelID uint, q contracts.LabelUpcom
 			return apperrors.ErrLabelNotFound(labelID)
 		}
 
-		// A show with no city names no place, so it adds to the show count and
-		// not to the city count. A NULL state and an empty one are the same
-		// place, which COALESCE makes one pair.
 		var totals struct {
 			TotalShows  int64 `gorm:"column:total_shows"`
 			TotalCities int64 `gorm:"column:total_cities"`
 		}
 		if err := all(tx.Model(&catalogm.Show{})).
-			Select(`COUNT(*) AS total_shows,
-				COUNT(DISTINCT (shows.city, COALESCE(shows.state, ''))) FILTER (WHERE COALESCE(shows.city, '') <> '') AS total_cities`).
+			Select(`COUNT(*) AS total_shows, ` + distinctCitiesSQL("shows") + ` AS total_cities`).
 			Scan(&totals).Error; err != nil {
 			return fmt.Errorf("failed to count label upcoming shows: %w", err)
 		}
@@ -71,7 +70,7 @@ func (s *ShowService) GetLabelUpcomingShows(labelID uint, q contracts.LabelUpcom
 		result.TotalCities = totals.TotalCities
 
 		if len(q.NearCities) > 0 {
-			inNear := s.labelUpcomingScope(labelID, &contracts.UpcomingShowsFilter{Cities: q.NearCities})
+			inNear := s.labelUpcomingScope(labelID, q.ArtistID, &contracts.UpcomingShowsFilter{Cities: q.NearCities})
 			if err := inNear(tx.Model(&catalogm.Show{})).Count(&result.Near.Total).Error; err != nil {
 				return fmt.Errorf("failed to count label near shows: %w", err)
 			}

@@ -86,6 +86,8 @@ export interface DenseTableGroupHeaderProps {
   colSpan: number
   /** A short fact about the group (its count), set at the row's right edge. */
   detail?: ReactNode
+  /** For a table that stacks below `sm`: the heading keeps the full width there. */
+  stacked?: boolean
   /** Additional CSS classes on the wrapping `<tr>`. */
   className?: string
 }
@@ -99,14 +101,21 @@ export function DenseTableGroupHeader({
   title,
   colSpan,
   detail,
+  stacked = false,
   className,
 }: DenseTableGroupHeaderProps) {
   return (
-    <tr className={cn('bg-muted/40', className)}>
+    // Changing an element's display strips its table semantics, so a stacked
+    // heading states its roles.
+    <tr
+      role={stacked ? 'row' : undefined}
+      className={cn('bg-muted/40', stacked && 'max-sm:block', className)}
+    >
       <th
+        role={stacked ? 'rowheader' : undefined}
         scope="rowgroup"
         colSpan={colSpan}
-        className="text-xs font-semibold text-muted-foreground"
+        className={cn('text-xs font-semibold text-muted-foreground', stacked && 'max-sm:block')}
       >
         {detail === undefined ? (
           title

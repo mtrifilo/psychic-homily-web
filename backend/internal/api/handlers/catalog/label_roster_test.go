@@ -59,7 +59,7 @@ func TestGetLabelRoster_NoParamsIsTheUnpagedReadWithTodaysFields(t *testing.T) {
 			}
 			return labelRosterFixture(), nil
 		},
-		GetLabelRosterPageFn: func(uint, int, int) ([]*contracts.LabelArtistResponse, int64, error) {
+		GetLabelRosterPageFn: func(uint, contracts.LabelRosterSort, int, int) ([]*contracts.LabelArtistResponse, int64, error) {
 			pageCalled = true
 			return nil, 0, nil
 		},
@@ -121,7 +121,7 @@ func TestGetLabelRoster_LimitTakesThePagedRead(t *testing.T) {
 			t.Error("a request with limit must not take the unpaged read")
 			return nil, nil
 		},
-		GetLabelRosterPageFn: func(labelID uint, limit, offset int) ([]*contracts.LabelArtistResponse, int64, error) {
+		GetLabelRosterPageFn: func(labelID uint, _ contracts.LabelRosterSort, limit, offset int) ([]*contracts.LabelArtistResponse, int64, error) {
 			gotLabel, gotLimit, gotOffset = labelID, limit, offset
 			return labelRosterFixture()[:1], 273, nil
 		},
@@ -161,7 +161,7 @@ func TestGetLabelRoster_RejectsBadPaging(t *testing.T) {
 			t.Error("a rejected request must not reach the service")
 			return nil, nil
 		},
-		GetLabelRosterPageFn: func(uint, int, int) ([]*contracts.LabelArtistResponse, int64, error) {
+		GetLabelRosterPageFn: func(uint, contracts.LabelRosterSort, int, int) ([]*contracts.LabelArtistResponse, int64, error) {
 			t.Error("a rejected request must not reach the service")
 			return nil, 0, nil
 		},
@@ -208,7 +208,7 @@ func TestGetLabelRoster_PlayerArtistOnTheFirstPagedPageOnly(t *testing.T) {
 		GetLabelRosterFn: func(uint) ([]*contracts.LabelArtistResponse, error) {
 			return labelRosterFixture(), nil
 		},
-		GetLabelRosterPageFn: func(uint, int, int) ([]*contracts.LabelArtistResponse, int64, error) {
+		GetLabelRosterPageFn: func(uint, contracts.LabelRosterSort, int, int) ([]*contracts.LabelArtistResponse, int64, error) {
 			return labelRosterFixture(), 2, nil
 		},
 		GetLabelPlayerArtistFn: func(labelID uint) (*contracts.LabelPlayerArtist, error) {
@@ -259,7 +259,7 @@ func TestGetLabelRoster_PlayerArtistAbsentWhenNoneOrFailed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			api := labelRosterAPI(t, &testhelpers.MockLabelService{
-				GetLabelRosterPageFn: func(uint, int, int) ([]*contracts.LabelArtistResponse, int64, error) {
+				GetLabelRosterPageFn: func(uint, contracts.LabelRosterSort, int, int) ([]*contracts.LabelArtistResponse, int64, error) {
 					return labelRosterFixture(), 2, nil
 				},
 				GetLabelPlayerArtistFn: pick,

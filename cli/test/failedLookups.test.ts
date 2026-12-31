@@ -205,7 +205,7 @@ describe("submit commands fail only the item whose lookup failed", () => {
     let labelReads = 0;
     reads["/labels/search"] = () =>
       labelReads++ === 0 ? { labels: [{ id: 3, name: "Good Label", slug: "g" }] } : broken;
-    const item = { title: "Known Release", artists: ["A"], labels: ["Good Label"], ...extra };
+    const item = { title: "Known Release", artists: ["A"], labels: [{ name: "Good Label", source_url: "https://label.test/r" }], ...extra };
     expect(await submitReleases(JSON.stringify(item), ENV, true)).toMatchObject({ errors: 0 });
     expect(writes).toEqual([...first, "POST /admin/labels/3/releases", "POST /admin/labels/3/artists"]);
   });
@@ -295,7 +295,7 @@ describe("submit commands fail only the item whose lookup failed", () => {
   test.each(shakyItems)("batch writes no later item that names a %s whose lookup failed", async (type, path, item, blocked) => {
     const dependents: Record<string, object> = {
       artist: { name: "Roster Act", label: "Shaky" },
-      release: { title: "Split", artists: ["Known", type === "artist" ? "shaky" : "Known Two"], labels: type === "label" ? ["Shaky"] : [] },
+      release: { title: "Split", artists: ["Known", type === "artist" ? "shaky" : "Known Two"], labels: type === "label" ? [{ name: "Shaky", source_url: "https://label.test/r" }] : [] },
       festival: festival({ artists: [{ name: type === "artist" ? "Shaky" : "Known" }], venues: [{ name: type === "venue" ? "Shaky" : "Room" }] }),
       show: show(type === "artist" ? "Shaky" : "Known", type === "venue" ? "Shaky" : "Room"),
     };

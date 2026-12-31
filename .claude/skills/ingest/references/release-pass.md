@@ -10,7 +10,7 @@ After roster ingest + Bandcamp links, pull each artist's Bandcamp discography in
 
 Adding tags with a `phk_` token skips the tag rate limit. **Running a release batch again** normally skips what we have. A stored release is a match only when its title is the same or similar **and** it credits one of the item's artists ([the rule](../../../../cli/README.md#release-matching)). Read the dry run for:
 
-- **A SKIP or UPDATE with a similar title.** It may be another release by the same artist ("Demo", "Demo II"). The line shows the artists of both sides. **A SKIP still writes:** its tags, label and catalog number go onto the matched release, and the release's artists are linked to the label. Take a wrong match out of the batch before `--confirm`.
+- **A SKIP or UPDATE with a similar title.** It may be another release by the same artist ("Demo", "Demo II"). The line shows the artists of both sides. **A SKIP still writes:** its tags go onto the matched release, and so do a label that has a `source_url` and its catalog number; the release's artists are linked to that label. Take a wrong match out of the batch before `--confirm`.
 - **A CREATE of something we hold.** The search needs the title spelled as we store it: "Suffer EP" does not find "Suffer", and "Cafe" does not find "Café". Take it out of the batch.
 - **A CREATE that says "Left alone".** The named release has the title but another artist, or one who is not certain. Nothing goes onto it. If the two artists are one act under two names, take the item out and give it to the owner.
 - **"will not be created", with "it is not certain that".** The artist name matched only in part, one side is a joint name ("A & B"), or each side names an artist the other lacks. Nothing is written for the item. If it is the same release, use the stored artist names in the batch. If not, take it out and add it by hand.
@@ -66,9 +66,9 @@ The command only reads our API and never requests Bandcamp. A page passes when a
 
 Bandcamp does not say which label an album is on. An artist on a label's roster has albums on other labels and albums on none, so the roster is no evidence for any one album. **Do not write `labels` or `catalog_number` in a release-pass batch.** The artist's link to the label comes from the roster ingest.
 
-The one exception is an album that another source names for that label, such as the label's own catalogue page. Read that source for each album.
+The one exception is an album that another source names for that label, such as the label's own catalogue page. Read that source for each album, and give its address: `"labels": [{"name": "Dais Records", "source_url": "https://..."}]`. The artist's Bandcamp page, a roster page and the label's home page are not such a source.
 
-The program cannot tell a label you read from one you assumed: `labels` holds names only. It checks the artist, not the label. When items do carry labels, the dry run ends with **"Labels to add to releases we already have"**: one line for each label a stored release would get, with the labels it has now. Check each line against a source, and take out every label you cannot support. A label of a new release is not in that list: it is on the `Labels` line of the CREATE.
+A release we already have gets a label and its `catalog_number` only with that address; without it both are left off, the dry run and the result say so, and the rest of the item goes ahead. The program does not open the address, so it cannot tell a page you read from one you assumed. When items do carry labels with an address, the dry run ends with **"Labels to add to releases we already have"**: one line for each label a stored release would get, with the labels it has now and the address. Check each line against its page, and take out every label you cannot support. A label of a new release is not in that list: it is on the `Labels` line of the CREATE.
 
 ## Tags
 

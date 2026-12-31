@@ -166,7 +166,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestListLabels_UpcomingArtists() 
 	suite.Equal([]contracts.LabelListArtist{}, rows[empty.ID].Artists)
 	suite.Equal(booked.ID, rows[oneBooked.ID].Artists[0].ID)
 
-	head, _, err := suite.labelService.GetLabelRosterPage(busy.ID, 3, 0)
+	head, _, err := suite.labelService.GetLabelRosterPage(busy.ID, contracts.LabelRosterSortSoonest, 3, 0)
 	suite.Require().NoError(err)
 	suite.Equal(rosterNames(head), listArtistNames(rows[busy.ID]), "the head of the label page's roster")
 }
