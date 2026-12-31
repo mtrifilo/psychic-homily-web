@@ -598,7 +598,7 @@ describe('API Module', () => {
       expect(Sentry.captureException).toHaveBeenCalledExactlyOnceWith(
         networkError,
         expect.objectContaining({
-          fingerprint: ['network-failure', 'POST', '/shows/:id/report'],
+          fingerprint: expect.arrayContaining(['POST', '/shows/:id/report']),
         })
       )
     })

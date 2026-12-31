@@ -1,4 +1,5 @@
 import { addIntegration, replayIntegration } from '@sentry/nextjs'
+import { isNetworkFailure } from './lib/network-failure-telemetry'
 
 // Self-hosted, lazily-attached Sentry Session Replay (PSY-1091). This module is
 // dynamic-import()ed from instrumentation-client.ts after interactivity, so the
@@ -22,6 +23,9 @@ export function attachReplay(): void {
       maskAllText: true,
       // Block all media for privacy
       blockAllMedia: true,
+      // A request that got no answer shows nothing on screen worth one of the
+      // plan's few recordings.
+      beforeErrorSampling: event => !isNetworkFailure(event),
     })
   )
 }

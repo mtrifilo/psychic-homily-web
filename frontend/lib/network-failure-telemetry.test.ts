@@ -1,8 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Sentry from '@sentry/nextjs'
-import { reportNetworkFailure } from './network-failure-telemetry'
+import {
+  reportNetworkFailure,
+  scrubNetworkFailurePage,
+} from './network-failure-telemetry'
 
-vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn() }))
+let release: string | undefined = 'release-1'
+vi.mock('@sentry/nextjs', () => ({
+  captureException: vi.fn(),
+  getClient: () => ({ getOptions: () => ({ release }) }),
+}))
 
 const error = new TypeError('Load failed')
 const report = (method: string, endpointPath: string) =>
@@ -37,6 +44,7 @@ describe('reportNetworkFailure', () => {
           extra: { endpoint: '/me/notifications/mark-read' },
           fingerprint: [
             'network-failure',
+            'release-1',
             method.toUpperCase(),
             '/me/notifications/mark-read',
           ],
@@ -81,10 +89,25 @@ describe('reportNetworkFailure', () => {
     ['/scenes/phoenix-az/follow', '/scenes/:slug/follow'],
     ['/users/oneida/follow', '/users/:slug/follow'],
     ['/admin/scenes/oneida/tagline', '/admin/scenes/:slug/tagline'],
+    [`/collections/oneida-${'x'.repeat(130)}/like`, '/collections/:slug/like'],
+    ['/collections/oneida?q=oneida', '/collections/:slug'],
+    [
+      '/festivals/3/cancelled-days/2026-07-04',
+      '/festivals/:id/cancelled-days/:date',
+    ],
   ])('sends %s as %s', (path, route) => {
     report('POST', path)
     expect(sent()[0][1]).toMatchObject({ extra: { endpoint: route } })
     expect(JSON.stringify(sent()[0][1])).not.toContain('oneida')
+  })
+
+  it('makes a new issue for a new release', () => {
+    report('POST', '/shows/12/report')
+    release = 'release-2'
+    report('POST', '/shows/12/report')
+    release = 'release-1'
+    const [before, after] = fingerprints()
+    expect(after).not.toEqual(before)
   })
 
   it('keeps a route that only looks like a slug', () => {
@@ -106,5 +129,29 @@ describe('reportNetworkFailure', () => {
   it('sends no query string', () => {
     report('POST', '/auth/verify-email/confirm?token=secret')
     expect(JSON.stringify(sent()[0][1])).not.toContain('secret')
+  })
+})
+
+describe('scrubNetworkFailurePage', () => {
+  const event = (error_type: string) =>
+    ({
+      type: undefined,
+      tags: { error_type },
+      request: {
+        url: 'https://site.test/collections/oneida-live?search=oneida#x',
+        headers: { Referer: 'https://site.test/users/oneida', 'User-Agent': 'UA' },
+      },
+    }) as const
+
+  it('leaves the page as a route, without its referrer', () => {
+    expect(scrubNetworkFailurePage(event('network_failure')).request).toEqual({
+      url: '/collections/:slug',
+      headers: { 'User-Agent': 'UA' },
+    })
+  })
+
+  it('leaves other events alone', () => {
+    const other = event('rate_limited')
+    expect(scrubNetworkFailurePage(other)).toBe(other)
   })
 })
