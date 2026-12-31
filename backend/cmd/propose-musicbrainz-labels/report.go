@@ -12,13 +12,8 @@ import (
 	"psychic-homily-backend/internal/services/mbtool"
 )
 
-const (
-	// sampleSeed is fixed so that the same proposals give the same sample.
-	sampleSeed = 1
-	sampleSize = 50
-	// printedRows is how many proposals the summary prints for each label.
-	printedRows = 5
-)
+// printedRows is how many proposals the summary prints for each label.
+const printedRows = 5
 
 // rules are what a reader must know before trusting a proposal.
 var rules = []string{
@@ -34,102 +29,6 @@ var rules = []string{
 	"The year is ours, and that of the earliest pressing that counts when we have none.",
 	"stored_and_not_in_download: MusicBrainz may lack the pressing, or the album has another act's id, or it is on another MusicBrainz label with the name of ours, which on_candidates_not_chosen shows and which can belong in the mapping. It is no proposal to remove the label. Albums that are held back are not checked.",
 	"The evidence for a MusicBrainz label counts our albums with our label, and the artists on its roster, unless the source is known to be MusicBrainz, the artist is there by the labels of their releases, or the album or artist is held back. The source of what was stored before sources were kept is unknown, and such rows count. The rosters are read only, and nothing is proposed for them.",
-}
-
-// count fills in the counts of what r lists.
-func count(r *albumlabels.Report) {
-	c := &r.Counts
-	of := map[uint]*albumlabels.LabelCounts{}
-	for i := range r.Labels {
-		of[r.Labels[i].LabelID] = &r.Labels[i].Counts
-	}
-	albums, fresh, several := map[uint]bool{}, map[uint]bool{}, map[uint]bool{}
-	for _, m := range r.Proposed {
-		l := of[m.Label.LabelID]
-		l.Proposed++
-		albums[m.ReleaseID] = true
-		if m.Year != nil {
-			if *m.Year >= r.NewFromYear {
-				l.New++
-				fresh[m.ReleaseID] = true
-			}
-			if l.Oldest == nil || *m.Year < *l.Oldest {
-				l.Oldest = m.Year
-			}
-			if l.Newest == nil || *m.Year > *l.Newest {
-				l.Newest = m.Year
-			}
-		}
-		if m.Evidence.TitleDiffers {
-			l.TitleDiffers++
-			c.TitleDiffers++
-		}
-		if m.Evidence.UndatedOthers > 0 {
-			l.Undated++
-			c.Undated++
-		}
-		if len(m.AlsoOn) > 0 {
-			l.Several++
-			several[m.ReleaseID] = true
-		}
-	}
-	for _, m := range r.Reissues {
-		l := of[m.Label.LabelID]
-		l.Reissues++
-		if isSameYear(m.Evidence) {
-			l.SameYear++
-			c.SameYear++
-		}
-	}
-	for _, m := range r.Unclear {
-		l := of[m.Label.LabelID]
-		l.Unclear++
-		if isSameYear(m.Evidence) {
-			l.UnclearSameYear++
-			c.UnclearSameYear++
-		}
-	}
-	c.Held, c.HeldAny = map[albumlabels.Reason]int{}, map[albumlabels.Reason]int{}
-	for _, reason := range albumlabels.Reasons {
-		c.Held[reason], c.HeldAny[reason] = 0, 0
-	}
-	for _, m := range r.Held {
-		of[m.Label.LabelID].Held++
-		c.Held[m.Reasons[0]]++
-		for _, reason := range m.Reasons {
-			c.HeldAny[reason]++
-		}
-	}
-	for _, u := range r.Unsupported {
-		if len(u.OtherCandidates) > 0 {
-			c.OnOtherCandidate++
-		}
-	}
-	c.Proposed, c.Albums, c.New, c.SeveralOurs = len(r.Proposed), len(albums), len(fresh), len(several)
-	c.Reissues, c.Unclear, c.Unsupported = len(r.Reissues), len(r.Unclear), len(r.Unsupported)
-}
-
-// isSameYear reports whether our label has a pressing from the year of the earliest
-// one, as far as both have a date.
-func isSameYear(e albumlabels.Evidence) bool {
-	return e.Earliest != "" && e.OnLabelFrom != "" && e.Earliest[:4] == e.OnLabelFrom[:4]
-}
-
-// drawSample takes half of the sample from the new albums.
-func drawSample(proposed []albumlabels.Missing, newFromYear, size int) albumlabels.Sample {
-	var fresh, rest []uint
-	for i, m := range proposed {
-		if yearOf(m) >= newFromYear {
-			fresh = append(fresh, uint(i))
-		} else {
-			rest = append(rest, uint(i))
-		}
-	}
-	s := albumlabels.Sample{Seed: sampleSeed, Rows: []albumlabels.SampledMissing{}}
-	for _, i := range mbtool.DrawSample(fresh, rest, func(i uint) uint { return i }, sampleSeed, size) {
-		s.Rows = append(s.Rows, albumlabels.SampledMissing{Missing: proposed[i]})
-	}
-	return s
 }
 
 func printReport(w io.Writer, r albumlabels.Report) {

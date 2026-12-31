@@ -227,8 +227,8 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	if err := d.decide(); err != nil {
 		return err
 	}
-	count(&r)
-	r.Sample = drawSample(r.Proposed, r.NewFromYear, sampleSize)
+	r.Count()
+	r.Sample = albumlabels.DrawSample(r.Proposed, r.NewFromYear)
 	printReport(w, r)
 	if err := mbtool.WriteReport(opts.outPath, r); err != nil {
 		return fmt.Errorf("writing the report: %w", err)
