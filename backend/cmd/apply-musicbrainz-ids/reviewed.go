@@ -18,8 +18,10 @@ import (
 type reviewedList struct {
 	// Database is what mbtool.Target gives for the database that the artist ids
 	// are from.
-	Database string          `json:"database"`
-	Artists  []reviewedMatch `json:"artists"`
+	Database string `json:"database"`
+	// ExportedAt is the export time of the download that the list was made with.
+	ExportedAt time.Time       `json:"download_exported_at"`
+	Artists    []reviewedMatch `json:"artists"`
 }
 
 type reviewedMatch struct {
@@ -39,7 +41,8 @@ type review struct {
 	MBName string
 	// Disambiguation is what MusicBrainz writes to tell acts of one name apart.
 	Disambiguation string
-	Reason         string
+	// WhySameAct is the reason that the list gives for the match.
+	WhySameAct string
 }
 
 func (p plan) printReview(out *bytes.Buffer, artistID uint) {
@@ -51,7 +54,7 @@ func (p plan) printReview(out *bytes.Buffer, artistID uint) {
 	if r.Disambiguation != "" {
 		fmt.Fprintf(out, " (%q)", r.Disambiguation)
 	}
-	fmt.Fprintf(out, ", reason: %q\n", r.Reason)
+	fmt.Fprintf(out, ", the same act because: %q\n", r.WhySameAct)
 }
 
 func readReviewed(path string) (reviewedList, error) {
@@ -73,7 +76,9 @@ func readReviewed(path string) (reviewedList, error) {
 func (l reviewedList) check() error {
 	switch {
 	case l.Database == "":
-		return errors.New(`it lacks "database", the target that a dry run prints`)
+		return errors.New(`it lacks "database"; put any text there, and the refusal gives the right one`)
+	case l.ExportedAt.IsZero():
+		return errors.New(`it lacks "download_exported_at", when the download it was made with was exported`)
 	case len(l.Artists) == 0:
 		return errors.New("it lists no artist")
 	}
@@ -124,6 +129,10 @@ func openReviewed(ctx context.Context, opts options, target string) (source, err
 	if err != nil {
 		return source{}, err
 	}
+	if dump.ExportedAt.Before(list.ExportedAt) {
+		return source{}, fmt.Errorf("the list was made with the download exported %s, and this one is older, exported %s",
+			list.ExportedAt.UTC().Format(time.RFC3339), dump.ExportedAt.UTC().Format(time.RFC3339))
+	}
 	reviews, err := list.lookUp(ctx, dump)
 	if err != nil {
 		return source{}, err
@@ -170,7 +179,7 @@ func (l reviewedList) lookUp(ctx context.Context, dump *mbdump.Dump) (map[uint]r
 		case their.Name != m.MBName:
 			wrong = append(wrong, fmt.Errorf("  artist %d %q: %s is named %q there, not %q", m.ArtistID, m.Name, m.MBID, their.Name, m.MBName))
 		default:
-			reviews[m.ArtistID] = review{MBName: their.Name, Disambiguation: their.Disambiguation, Reason: m.Reason}
+			reviews[m.ArtistID] = review{MBName: their.Name, Disambiguation: their.Disambiguation, WhySameAct: m.Reason}
 		}
 	}
 	if len(wrong) > 0 {

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -32,12 +33,12 @@ func TestReadReviewed(t *testing.T) {
 		return fmt.Sprintf(`{"artist_id": %d, "name": "Sun", "musicbrainz_id": %q, "musicbrainz_name": "The Sun", "reason": "same members", "reviewed": true}`, id, mbid)
 	}
 	list := func(entries ...string) string {
-		return `{"database": "a database", "artists": [` + strings.Join(entries, ", ") + `]}`
+		return `{"database": "a database", "download_exported_at": "2026-12-16T00:28:11Z", "artists": [` + strings.Join(entries, ", ") + `]}`
 	}
 	good := list(entry(1, mbid(1)), entry(2, mbid(2)))
 	got, err := readReviewed(writeList(t, good))
 	require.NoError(t, err)
-	require.Equal(t, reviewedList{Database: "a database", Artists: []reviewedMatch{
+	require.Equal(t, reviewedList{Database: "a database", ExportedAt: time.Date(2026, 12, 16, 0, 28, 11, 0, time.UTC), Artists: []reviewedMatch{
 		{ArtistID: 1, Name: "Sun", MBID: mbid(1), MBName: "The Sun", Reason: "same members", Reviewed: true},
 		{ArtistID: 2, Name: "Sun", MBID: mbid(2), MBName: "The Sun", Reason: "same members", Reviewed: true}}}, got)
 
@@ -64,6 +65,8 @@ func TestReadReviewed(t *testing.T) {
 		"a field twice":           {swap(`"reviewed": true`, `"reviewed": false, "reviewed": true`), `field "reviewed" is there twice`},
 		"more after it":           {good + good, "more follows"},
 		"no database":             {swap(`"a database"`, `""`), `lacks "database"`},
+		"no export time":          {swap(`"download_exported_at": "2026-12-16T00:28:11Z", `, ""), `lacks "download_exported_at"`},
+		"an export time in words": {swap("2026-12-16T00:28:11Z", "December"), "is not a list of reviewed ids"},
 		"no entries":              {list(), "it lists no artist"},
 		"null":                    {"null", `lacks "database"`},
 		"no artist id":            {without("artist_id"), `lacks "artist_id"`},
@@ -90,7 +93,12 @@ func (s *ApplySuite) review(artist uint, name string, n int, mbName string) revi
 }
 
 func (s *ApplySuite) reviewedOptions(matches ...reviewedMatch) options {
-	return options{reviewedPath: writeList(s.T(), encodeList(s.T(), reviewedList{Database: s.target, Artists: matches})), dumpDir: s.dump}
+	return s.reviewedOptionsMadeAt(s.report.Download.ExportedAt, matches...)
+}
+
+func (s *ApplySuite) reviewedOptionsMadeAt(exported time.Time, matches ...reviewedMatch) options {
+	list := reviewedList{Database: s.target, ExportedAt: exported, Artists: matches}
+	return options{reviewedPath: writeList(s.T(), encodeList(s.T(), list)), dumpDir: s.dump}
 }
 
 // unnamed is the name a fixture's artist has by default.
@@ -116,9 +124,9 @@ func (s *ApplySuite) TestSavesAReviewedListAndUndoesIt() {
 	s.True(strings.HasPrefix(digest, "save2-skip6-"), digest)
 	for _, want := range []string{
 		"8 artists that a person reviewed\nDownload: exported 2026-12-16T00:28:11Z\n",
-		fmt.Sprintf("  artist %d \"Sun\" -> %s\n      MusicBrainz: \"The Sun\" (\"the \\\"bright\\\" one\"), reason: \"line one\\nline \\u202etwo\"\n", sun, mbid(1)),
-		fmt.Sprintf("  artist %d \"Moon\" -> %s\n      MusicBrainz: \"Moon\", reason: \"same label as Moon\"\n", moon, mbid(2)),
-		`the artist is now named "New Name"` + "\n" + `      MusicBrainz: "A\tname\nwith \\ in it", reason: "same label as Old Name"`,
+		fmt.Sprintf("  artist %d \"Sun\" -> %s\n      MusicBrainz: \"The Sun\" (\"the \\\"bright\\\" one\"), the same act because: \"line one\\nline \\u202etwo\"\n", sun, mbid(1)),
+		fmt.Sprintf("  artist %d \"Moon\" -> %s\n      MusicBrainz: \"Moon\", the same act because: \"same label as Moon\"\n", moon, mbid(2)),
+		`the artist is now named "New Name"` + "\n" + `      MusicBrainz: "A\tname\nwith \\ in it", the same act because: "same label as Old Name"`,
 		"the artist already has this id",
 		fmt.Sprintf("the artist already has another id, %q", mbid(200)),
 		fmt.Sprintf(`artist %d, "Holder", has this id`, holder),
@@ -134,7 +142,7 @@ func (s *ApplySuite) TestSavesAReviewedListAndUndoesIt() {
 	out, err := s.run(opts)
 	s.Require().NoError(err)
 	s.Contains(out, "LIVE: committed.")
-	s.Contains(out, `reason: "same label as Moon"`)
+	s.Contains(out, `the same act because: "same label as Moon"`)
 	s.Equal(mbid(1), *s.idOf(sun))
 	s.Equal(mbid(2), *s.idOf(moon))
 	for id, was := range untouched {
@@ -182,6 +190,12 @@ func (s *ApplySuite) TestRefusesAReviewedListThatDoesNotFit() {
 
 	var out bytes.Buffer
 	s.ErrorContains(run(context.Background(), s.db, "production", s.reviewedOptions(good), &out), "the list was made for")
+
+	exported := s.report.Download.ExportedAt
+	_, err = s.run(s.reviewedOptionsMadeAt(exported.Add(time.Second), good))
+	s.ErrorContains(err, "and this one is older")
+	_, err = s.run(s.reviewedOptionsMadeAt(exported.Add(-24*time.Hour), good))
+	s.NoError(err, "a newer download knows every merge that the older one did")
 
 	_, err = s.run(options{proposalsPath: s.reviewedOptions(good).reviewedPath, dumpDir: s.dump})
 	s.ErrorContains(err, "is not a proposals file")

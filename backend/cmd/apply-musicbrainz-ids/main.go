@@ -24,18 +24,22 @@
 //
 // --reviewed takes a list of its own:
 //
-//	{"database": "<the target that a dry run prints>",
+//	{"database": "<the target of the database that the artist ids are from>",
+//	 "download_exported_at": "2026-01-31T00:00:00Z",
 //	 "artists": [{"artist_id": 1, "name": "<the artist's name as we have it>",
 //	   "musicbrainz_id": "...", "musicbrainz_name": "<the name in the download>",
 //	   "reason": "<why this is the same act>", "reviewed": true}]}
 //
 // Every field is required, and "reviewed" says that a person checked the match.
+// With any other text as "database", the refusal gives the right one, quoted as
+// JSON needs it. "download_exported_at" is when the download that the list was made
+// with was exported. --dump can be a newer one, and an older one is refused, since
+// it can lack a merge that shows an id to be on another artist of ours.
+//
 // The whole list is refused when an artist or an id is there twice, or when one of
 // the ids is not the current id of an artist in the download with exactly the
-// listed name. The list does not say which download it was made with: these checks
-// run against the one given, and the dry run prints when that was exported. Use the
-// newest, since it knows the most merged ids. The name cannot tell two acts of the
-// same name apart, so the dry run also prints what MusicBrainz writes to do that.
+// listed name. The name cannot tell two acts of the same name apart, so the dry run
+// also prints what MusicBrainz writes to do that.
 //
 // The undo empties an id only where it is still the one saved.
 //
@@ -97,7 +101,7 @@ func parseOptions(args []string) (options, error) {
 	o.AddFlags(flags)
 	flags.StringVar(&o.proposalsPath, "proposals", "", "The reviewed report of propose-musicbrainz-ids to save from")
 	flags.StringVar(&o.reviewedPath, "reviewed", "", "Instead of --proposals: a list of ids that a person checked by hand")
-	flags.StringVar(&o.dumpDir, "dump", "", "With --proposals: the unpacked MusicBrainz download the report was made from. With --reviewed: the newest one")
+	flags.StringVar(&o.dumpDir, "dump", "", "With --proposals: the unpacked MusicBrainz download the report was made from. With --reviewed: that one or a newer one")
 	flags.StringVar(&o.undoPath, "undo", "", "Instead of --proposals: the record of the save to undo")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
