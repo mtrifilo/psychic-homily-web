@@ -117,7 +117,13 @@ export function ShowRow({
       </div>
 
       <div className="min-w-0">
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div
+          className={cn(
+            'flex min-w-0 items-center gap-1.5',
+            // Wrapped, so on a phone what follows the name does not cut it.
+            (plainLead || plainSupport.length > 0) && 'flex-wrap gap-y-0'
+          )}
+        >
           <Link
             href={`/shows/${show.slug || show.id}`}
             className={cn(
