@@ -191,6 +191,11 @@ func TestDecide_HoldsBack(t *testing.T) {
 			c.release(10, "Gnosis", "", c.artist(3, "Sun and Stranger", ""))
 			c.album("Gnosis", official("2026"), "Sun", " & ", "Stranger")
 		}, "Gnosis: 1 main [possible_match]"},
+		"one we have by nobody": {func(c *catalog, _ *ourArtist) {
+			c.release(10, "Gnosis", "")
+			c.release(11, "Gnosis II", "")
+			c.album("Gnosis", official("2026"), "Sun")
+		}, "Gnosis: 1 main [possible_match]"},
 		"one on an excluded release": {func(c *catalog, sun *ourArtist) {
 			c.excluded.releases[10] = []string{"wrong match"}
 			c.release(10, "Gnosis", "gnosis", sun)
@@ -268,7 +273,22 @@ func TestDecide_AnotherAlbumOfTheTitleIsNoMatch(t *testing.T) {
 	r := c.decide(t)
 	assert.Equal(t, []string{"Sun EP: 1 main"}, lines(r.Proposed))
 	require.Len(t, r.Proposed[0].SameTitle, 1, "an album of another artist does not count")
+	assert.Empty(t, r.Proposed[0].SameTitleListed)
 	assert.Equal(t, uint(10), r.Proposed[0].SameTitle[0].ReleaseID)
+}
+
+func TestDecide_NotesTwoListedAlbumsOfOneTitle(t *testing.T) {
+	c := newCatalog()
+	c.artist(1, "Sun", "sun")
+	c.artist(2, "Star", "star")
+	c.album("Gnosis", official("2020"), "Sun")
+	c.album("Gnosis EP", official("2021"), "Sun", " with ", "Stranger")
+	c.album("The Gnosis", official("2021"), "Star")
+	r := c.decide(t)
+	assert.Equal(t, []string{"gnosis ep"}, r.Proposed[0].SameTitleListed)
+	assert.Empty(t, r.Proposed[1].SameTitleListed)
+	assert.Equal(t, []string{"gnosis"}, r.Held[0].SameTitleListed)
+	assert.Equal(t, 1, r.Counts.Proposed[albums.Older].SameTitleListed)
 }
 
 func TestDecide_TakesTheDateOfTheOfficialPressings(t *testing.T) {
@@ -303,8 +323,10 @@ func TestDecide_CountsTheAlbumsOfALabel(t *testing.T) {
 	r := c.decide(t)
 
 	assert.Equal(t, []albums.LabelRow{{LabelMatch: albums.LabelMatch{OurLabel: c.ours.labels[0], MBID: "sacred", Name: "Sacred", Likeness: albums.SameName}, Type: "Imprint",
-		New: 4, NewByStrangers: 1, Proposed: map[albums.Era]int{albums.New: 1, albums.Older: 1}}}, r.Labels)
+		New: 4, NewHere: 1, NewByStrangers: 1, NewByDoubted: 1, Proposed: map[albums.Era]int{albums.New: 1, albums.Older: 1}}}, r.Labels)
 	assert.Equal(t, []albums.OurLabel{{LabelID: 8, Name: "Nowhere"}}, r.LabelsNotFound)
+	c.album("Unclear", on("2026"), "Sun", " with ", "Stranger")
+	assert.Equal(t, 1, c.decide(t).Labels[0].NewHeld)
 	require.Len(t, r.ByStrangers, 1)
 	assert.Equal(t, "Debut", r.ByStrangers[0].Title)
 	assert.Equal(t, &c.ours.labels[0], r.Proposed[0].Label.Proposed)

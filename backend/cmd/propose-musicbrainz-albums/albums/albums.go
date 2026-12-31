@@ -13,8 +13,8 @@ import (
 type Reason string
 
 const (
-	// PossibleMatch: we have an album without a MusicBrainz id by the same artist
-	// and with the same or nearly the same title.
+	// PossibleMatch: we have an album without a MusicBrainz id, by the same artist
+	// and with the same or nearly the same title, or by nobody and with the same.
 	PossibleMatch Reason = "possible_match"
 	// OnExcludedRelease: a release of ours has the album's id, and a file of
 	// excluded releases names it, so it may be there for the wrong artist.
@@ -121,6 +121,9 @@ type Album struct {
 	// SameTitle are releases of ours by one of the artists that have the title and
 	// the id of another album, such as an EP named like the LP.
 	SameTitle []Release `json:"same_title_here,omitempty"`
+	// SameTitleListed are the ids of the other albums in this report by one of the
+	// artists and with the title: an EP and an LP, or one album twice in MusicBrainz.
+	SameTitleListed []string `json:"same_title_in_this_report,omitempty"`
 	// PossibleMatches are the releases behind PossibleMatch.
 	PossibleMatches []Release `json:"possible_matches,omitempty"`
 	// Reasons are why it is held back, in the order of Reasons, and Why says more
@@ -237,10 +240,14 @@ type LabelRow struct {
 	LabelMatch
 	Type           string `json:"musicbrainz_type"`
 	Disambiguation string `json:"disambiguation"`
-	// New counts all albums and EPs of the era New on the label, ours or not, and
-	// NewByStrangers those of ByStrangers.
+	// New counts all albums and EPs of the era New on the label. The next ones are
+	// parts of it, which leave Proposed: those we have, those in Held, those of
+	// ByStrangers, and those of artists of ours of whom none has a safe id.
 	New            int `json:"new_albums"`
+	NewHere        int `json:"new_albums_we_have"`
+	NewHeld        int `json:"new_albums_held"`
 	NewByStrangers int `json:"new_albums_by_artists_we_lack"`
+	NewByDoubted   int `json:"new_albums_by_artists_without_a_safe_id"`
 	// Proposed counts proposals by era.
 	Proposed map[Era]int `json:"proposed"`
 }
@@ -322,6 +329,8 @@ type Group struct {
 	SeveralOfUs  int `json:"with_several_artists_of_ours"`
 	NameDiffers  int `json:"with_an_artist_of_another_name"`
 	SameTitle    int `json:"with_the_title_of_another_album_here"`
+	// SameTitleListed counts those that have Album.SameTitleListed.
+	SameTitleListed int `json:"with_the_title_of_another_in_this_report"`
 }
 
 // Year counts the proposals of one year, 0 being no date.

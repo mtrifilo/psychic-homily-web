@@ -48,6 +48,9 @@ type decider struct {
 	// artists with a name, by mbtool.NameKey.
 	byArtist     map[uint][]*ourRelease
 	byArtistName map[string][]*ourRelease
+	// byNobody are the releases without an artist and without an id that the
+	// download has.
+	byNobody []*ourRelease
 	// unknown are the releases without an id that the download has.
 	unknown map[*ourRelease]bool
 	titles  map[*ourRelease][]string
@@ -95,6 +98,9 @@ func newDecider(r *albums.Report, from ours, found *mbdump.FoundAlbums, theirs *
 			d.had[their.MBID] = release
 		} else {
 			d.unknown[release] = true
+			if len(release.artists) == 0 {
+				d.byNobody = append(d.byNobody, release)
+			}
 		}
 		names := map[string]bool{}
 		for _, a := range release.artists {
@@ -189,7 +195,9 @@ func (d *decider) decide(candidates []candidate, pressingsOf func(releaseGroup s
 		}
 		counted := slices.DeleteFunc(slices.Clone(all), func(p *mbdump.Pressing) bool { return p.Status == bootleg || p.Status == pseudoRelease })
 		had := d.had[c.AlbumCredit.MBID]
-		lacking := d.isBySafeArtist(c.AlbumCredit) && (had == nil || len(d.excluded.releases[had.ReleaseID]) > 0)
+		here := had != nil && len(d.excluded.releases[had.ReleaseID]) == 0
+		byUs := d.isBySafeArtist(c.AlbumCredit)
+		lacking := byUs && !here
 		if len(counted) == 0 {
 			switch {
 			case lacking && len(all) == 0:
@@ -206,12 +214,18 @@ func (d *decider) decide(candidates []candidate, pressingsOf func(releaseGroup s
 		strangers := d.isByStrangers(c.Credits)
 		if era == albums.New {
 			for _, m := range label.Candidates {
-				d.rows[m].New++
-				if strangers {
-					d.rows[m].NewByStrangers++
+				row := d.rows[m]
+				row.New++
+				switch {
+				case here:
+					row.NewHere++
+				case strangers:
+					row.NewByStrangers++
+				case !byUs:
+					row.NewByDoubted++
 				}
 			}
-			if strangers && len(label.Candidates) > 0 {
+			if !here && strangers && len(label.Candidates) > 0 {
 				r.ByStrangers = append(r.ByStrangers, albums.StrangerAlbum{ReleaseGroupID: c.AlbumCredit.MBID, Title: c.Title, Type: string(typeOf[c.PrimaryType]),
 					Date: date, Credit: mbdump.CreditText(c.Credits), Labels: label.Candidates})
 			}
@@ -246,6 +260,11 @@ func (d *decider) decide(candidates []candidate, pressingsOf func(releaseGroup s
 		}
 		if len(album.Reasons) > 0 {
 			r.Held = append(r.Held, album)
+			if era == albums.New {
+				for _, m := range label.Candidates {
+					d.rows[m].NewHeld++
+				}
+			}
 			continue
 		}
 		r.Proposed = append(r.Proposed, album)
@@ -253,6 +272,7 @@ func (d *decider) decide(candidates []candidate, pressingsOf func(releaseGroup s
 			d.rows[m].Proposed[era]++
 		}
 	}
+	noteSameTitles(r.Proposed, r.Held)
 	d.sort(r.Proposed)
 	d.sort(r.Held)
 	slices.SortFunc(r.ByStrangers, func(a, b albums.StrangerAlbum) int {
@@ -423,8 +443,8 @@ func (d *decider) readCredit(album *albums.Album, credits []mbdump.CreditedArtis
 	return held
 }
 
-// compareTitles looks through our releases by the credited artists, or by a
-// second entry of ours with the name of one or of the whole credit.
+// compareTitles looks through our releases by the credited artists, by a second
+// entry of ours with the name of one or of the whole credit, and by nobody.
 func (d *decider) compareTitles(album *albums.Album, credits []mbdump.CreditedArtist) {
 	title := titleWords(album.Title)
 	names := []string{mbtool.NameKey(album.Credit)}
@@ -455,8 +475,40 @@ func (d *decider) compareTitles(album *albums.Album, credits []mbdump.CreditedAr
 	for _, name := range names {
 		compare(d.byArtistName[name])
 	}
+	for _, release := range d.byNobody {
+		if sameTitle(title, d.titles[release]) {
+			album.PossibleMatches = append(album.PossibleMatches, release.Release)
+		}
+	}
 	for _, list := range [][]albums.Release{album.PossibleMatches, album.SameTitle} {
 		slices.SortFunc(list, func(a, b albums.Release) int { return cmp.Compare(a.ReleaseID, b.ReleaseID) })
+	}
+}
+
+// noteSameTitles fills in SameTitleListed.
+func noteSameTitles(lists ...[]albums.Album) {
+	type work struct {
+		artist uint
+		title  string
+	}
+	of := map[work][]*albums.Album{}
+	for _, list := range lists {
+		for i := range list {
+			for _, a := range list[i].Artists {
+				w := work{a.ArtistID, strings.Join(titleWords(list[i].Title), "")}
+				of[w] = append(of[w], &list[i])
+			}
+		}
+	}
+	for _, same := range of {
+		for _, a := range same {
+			for _, other := range same {
+				if other != a && !slices.Contains(a.SameTitleListed, other.ReleaseGroupID) {
+					a.SameTitleListed = append(a.SameTitleListed, other.ReleaseGroupID)
+				}
+			}
+			slices.Sort(a.SameTitleListed)
+		}
 	}
 }
 

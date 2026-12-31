@@ -23,7 +23,7 @@ var rules = []string{
 	"Every proposal is as right as the stored MusicBrainz id of the artist. name_differs marks where the artist's name is not the one MusicBrainz has.",
 	"The date is the earliest one of the official pressings, as far as MusicBrainz knows it: a day, a month or a year. Of 2026-03 and 2026 it takes 2026-03. A month cannot be stored without its day, so release_year alone is given for it.",
 	"announceable is what catalog.ReleaseAnnounceable said at generated_at. The answer changes with the day: an album with a year alone is new until 31 December of that year (UTC), and one with a day for 180 days.",
-	"possible_match: a release of ours without a MusicBrainz id, by the same artist or by another entry of ours with the name, has the same title or nearly so: without brackets, a subtitle or a final EP or LP, or with a letter or two changed. It can also be the single of the same name.",
+	"possible_match: a release of ours without a MusicBrainz id, by the same artist or by another entry of ours with the name, has the same title or nearly so, or one by nobody has the same title: without brackets, a subtitle or a final EP or LP, or with a letter or two changed. It can also be the single of the same name.",
 	"same_title_here: we have an album with that title and another MusicBrainz id. It can be an EP and an LP of one name, or one album twice in MusicBrainz.",
 	"may_be_older_than_its_date: an official pressing has no date, or a promotional or withdrawn one is from an earlier year. Only new albums are checked for it.",
 	"The label is the one on any pressing that is no bootleg, reissues included. Our labels have no MusicBrainz id, so a label is ours for certain only by a whole name that no other label has. Which label an album with several shows is not decided.",
@@ -112,6 +112,7 @@ func group(proposed []albums.Album, era albums.Era) albums.Group {
 		add(&g.SeveralOfUs, len(a.Artists) > 1)
 		add(&g.NameDiffers, slices.ContainsFunc(a.Artists, func(artist albums.Artist) bool { return artist.NameDiffers }))
 		add(&g.SameTitle, len(a.SameTitle) > 0)
+		add(&g.SameTitleListed, len(a.SameTitleListed) > 0)
 	}
 	g.Artists = len(artists)
 	for _, upcoming := range artists {
@@ -171,10 +172,10 @@ func printReport(w io.Writer, r albums.Report) {
 	mbtool.Say(w, "  joining words:")
 	mbtool.SayCounts(w, c.HeldWords)
 
-	mbtool.Say(w, "\nMusicBrainz labels named like ours. New: albums and EPs dated %d or later, ours or not; strangers: those of artists we lack.\n  %6s %9s %14s %6s  label\n",
-		r.NewFromYear, "new", "strangers", "proposed: new", "older")
+	mbtool.Say(w, "\nMusicBrainz labels named like ours, and their albums and EPs dated %d or later: all; those we have; proposed; held back; by artists we lack; by artists of ours without a safe id. Last, the older ones proposed.\n  %4s %5s %9s %5s %8s %8s %6s  label\n",
+		r.NewFromYear, "all", "have", "proposed", "held", "we lack", "no id", "older")
 	for _, row := range r.Labels {
-		mbtool.Say(w, "  %6d %9d %14d %6d  %s (label %d), %s of %s %s %q\n", row.New, row.NewByStrangers, row.Proposed[albums.New], row.Proposed[albums.Older],
+		mbtool.Say(w, "  %4d %5d %9d %5d %8d %8d %6d  %s (label %d), %s of %s %s %q\n", row.New, row.NewHere, row.Proposed[albums.New], row.NewHeld, row.NewByStrangers, row.NewByDoubted, row.Proposed[albums.Older],
 			mbtool.Clean(row.OurLabel.Name), row.LabelID, row.Likeness, mbtool.Clean(row.Name), row.MBID, mbtool.Clean(row.Disambiguation))
 	}
 	for _, l := range r.LabelsNotFound {
@@ -225,8 +226,8 @@ func printGroup(w io.Writer, g albums.Group) {
 	mbtool.SayCounts(w, g.NotAnnounceable)
 	mbtool.Say(w, "    label:")
 	mbtool.SayCounts(w, plain(g.ByLabel))
-	mbtool.Say(w, "    a real label and none of ours: %d, also by an artist we lack: %d, by several of ours: %d, another name in MusicBrainz: %d, the title of another album here: %d\n",
-		g.WithoutPage, g.WithStranger, g.SeveralOfUs, g.NameDiffers, g.SameTitle)
+	mbtool.Say(w, "    a real label and none of ours: %d, also by an artist we lack: %d, by several of ours: %d, another name in MusicBrainz: %d, the title of another album here: %d, of another one in this report: %d\n",
+		g.WithoutPage, g.WithStranger, g.SeveralOfUs, g.NameDiffers, g.SameTitle, g.SameTitleListed)
 }
 
 func plain[K ~string](counts map[K]int) map[string]int {
