@@ -96,8 +96,12 @@ func (s *ShowHandlerIntegrationSuite) TestShowVisibilityChange_RefusedWritesNoAu
 			owner := testhelpers.CreateTestUser(s.deps.DB)
 			stranger := testhelpers.CreateTestUser(s.deps.DB)
 
+			strangerRefusal := 404
+			if tc.from == catalogm.ShowStatusApproved {
+				strangerRefusal = 403
+			}
 			err := tc.call(testhelpers.CtxWithUser(stranger), s.showWithStatus(owner.ID, tc.from))
-			testhelpers.AssertHumaError(s.T(), err, 403)
+			testhelpers.AssertHumaError(s.T(), err, strangerRefusal)
 
 			err = tc.call(testhelpers.CtxWithUser(owner), s.showWithStatus(owner.ID, catalogm.ShowStatusRejected))
 			testhelpers.AssertHumaError(s.T(), err, 422)

@@ -2321,6 +2321,23 @@ func (s *ShowService) BatchRejectShows(showIDs []uint, reason string, category s
 	return result, nil
 }
 
+// refuseStatusChange decides whether a user may change a show's status: nil for
+// its submitter and for an admin, unauthorized for anyone else who may see the
+// show, and the answer of a missing show for a user who may not see it. It runs
+// before the status is judged, because that refusal differs per status.
+func refuseStatusChange(show *catalogm.Show, userID uint, isAdmin bool, unauthorized *apperrors.ShowError) error {
+	viewer := contracts.ShowViewer{UserID: userID, IsAdmin: isAdmin}
+	if !shared.LoadedShowVisibleTo(show.Status, show.SubmittedBy, viewer) {
+		slog.Default().Warn("show_edit_not_visible",
+			"show_id", show.ID, "status", show.Status, "user_id", userID)
+		return apperrors.ErrShowNotFound(show.ID)
+	}
+	if !isAdmin && (show.SubmittedBy == nil || *show.SubmittedBy != userID) {
+		return unauthorized
+	}
+	return nil
+}
+
 // UnpublishShow changes an approved show's status to private.
 // Only the submitter or an admin can unpublish a show.
 func (s *ShowService) UnpublishShow(showID uint, userID uint, isAdmin bool) (*contracts.ShowResponse, error) {
@@ -2339,16 +2356,13 @@ func (s *ShowService) UnpublishShow(showID uint, userID uint, isAdmin bool) (*co
 			return fmt.Errorf("failed to get show: %w", err)
 		}
 
+		if err := refuseStatusChange(&show, userID, isAdmin, apperrors.ErrShowUnpublishUnauthorized(showID)); err != nil {
+			return err
+		}
+
 		// Verify the show is approved (can only unpublish approved shows)
 		if show.Status != catalogm.ShowStatusApproved {
 			return fmt.Errorf("can only unpublish approved shows (current status: %s)", show.Status)
-		}
-
-		// Check authorization: user must be the submitter or an admin
-		if !isAdmin {
-			if show.SubmittedBy == nil || *show.SubmittedBy != userID {
-				return apperrors.ErrShowUnpublishUnauthorized(showID)
-			}
 		}
 
 		// Update show status to private
@@ -2390,16 +2404,13 @@ func (s *ShowService) MakePrivateShow(showID uint, userID uint, isAdmin bool) (*
 			return fmt.Errorf("failed to get show: %w", err)
 		}
 
+		if err := refuseStatusChange(&show, userID, isAdmin, apperrors.ErrShowMakePrivateUnauthorized(showID)); err != nil {
+			return err
+		}
+
 		// Verify the show is pending (can only make private from pending status)
 		if show.Status != catalogm.ShowStatusPending {
 			return fmt.Errorf("can only make pending shows private (current status: %s)", show.Status)
-		}
-
-		// Check authorization: user must be the submitter or an admin
-		if !isAdmin {
-			if show.SubmittedBy == nil || *show.SubmittedBy != userID {
-				return apperrors.ErrShowMakePrivateUnauthorized(showID)
-			}
 		}
 
 		// Update show status to private
@@ -2443,16 +2454,13 @@ func (s *ShowService) PublishShow(showID uint, userID uint, isAdmin bool) (*cont
 			return fmt.Errorf("failed to get show: %w", err)
 		}
 
+		if err := refuseStatusChange(&show, userID, isAdmin, apperrors.ErrShowPublishUnauthorized(showID)); err != nil {
+			return err
+		}
+
 		// Verify the show is private (can only publish from private status)
 		if show.Status != catalogm.ShowStatusPrivate {
 			return fmt.Errorf("can only publish private shows (current status: %s)", show.Status)
-		}
-
-		// Check authorization: user must be the submitter or an admin
-		if !isAdmin {
-			if show.SubmittedBy == nil || *show.SubmittedBy != userID {
-				return apperrors.ErrShowPublishUnauthorized(showID)
-			}
 		}
 
 		// The duplicate rule for a show with no artist leaves private shows out.

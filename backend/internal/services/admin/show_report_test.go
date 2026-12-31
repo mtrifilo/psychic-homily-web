@@ -181,6 +181,52 @@ func (suite *ShowReportServiceIntegrationTestSuite) TestCreateReport_DifferentUs
 	suite.NotNil(resp)
 }
 
+// Whoever may see a show may report it, and for anyone else it does not exist:
+// also when they reported it while it was public.
+func (suite *ShowReportServiceIntegrationTestSuite) TestReport_FollowsShowVisibility() {
+	stranger, reporter, admin := suite.createTestUser(), suite.createTestUser(), suite.createTestUser()
+	suite.Require().NoError(suite.db.Model(admin).Update("is_admin", true).Error)
+	_, missing := suite.reportService.CreateReport(stranger.ID, 99999, "cancelled", nil)
+	suite.Require().Error(missing)
+
+	for _, status := range []catalogm.ShowStatus{
+		catalogm.ShowStatusPending, catalogm.ShowStatusPrivate, catalogm.ShowStatusRejected,
+	} {
+		show := suite.createApprovedShow(fmt.Sprintf("Report Show %s", status))
+		first, err := suite.reportService.CreateReport(reporter.ID, show.ID, "cancelled", nil)
+		suite.Require().NoError(err, status)
+		suite.Require().NoError(suite.db.Model(show).Update("status", status).Error)
+
+		for who, userID := range map[string]uint{"stranger": stranger.ID, "earlier reporter": reporter.ID} {
+			resp, err := suite.reportService.CreateReport(userID, show.ID, "cancelled", nil)
+			suite.Nil(resp, "%s, %s", status, who)
+			suite.Equal(missing, err, "%s, %s", status, who)
+
+			mine, err := suite.reportService.GetUserReportForShow(userID, show.ID)
+			suite.NoError(err, "%s, %s", status, who)
+			suite.Nil(mine, "%s, %s", status, who)
+		}
+
+		for who, userID := range map[string]uint{"submitter": *show.SubmittedBy, "admin": admin.ID} {
+			resp, err := suite.reportService.CreateReport(userID, show.ID, "cancelled", nil)
+			suite.Require().NoError(err, "%s, %s", status, who)
+			suite.Equal(show.Title, resp.Show.Title)
+
+			mine, err := suite.reportService.GetUserReportForShow(userID, show.ID)
+			suite.Require().NoError(err, "%s, %s", status, who)
+			suite.Require().NotNil(mine, "%s, %s", status, who)
+			suite.Equal(resp.ID, mine.ID)
+		}
+
+		// The report was withheld, not removed.
+		suite.Require().NoError(suite.db.Model(show).Update("status", catalogm.ShowStatusApproved).Error)
+		mine, err := suite.reportService.GetUserReportForShow(reporter.ID, show.ID)
+		suite.Require().NoError(err)
+		suite.Require().NotNil(mine)
+		suite.Equal(first.ID, mine.ID)
+	}
+}
+
 // =============================================================================
 // Group 2: GetUserReportForShow
 // =============================================================================
