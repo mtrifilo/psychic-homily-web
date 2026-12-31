@@ -320,10 +320,7 @@ export function ShowCard({ show, isAdmin, userId, saveData, density = 'comfortab
               {/* Bill hierarchy */}
               <div className="flex-1 min-w-0">
                 <h2
-                  className={cn(
-                    'font-bold leading-tight tracking-tight text-lg sm:text-xl',
-                    billOverflowClass(plainLead)
-                  )}
+                  className={`font-bold leading-tight tracking-tight ${billOverflowClass(plainLead)} text-lg sm:text-xl`}
                 >
                   <HeadlinerLine artists={headliners} plainLead={plainLead} />
                   <ShowStatusBadge show={show} className="ml-2 inline-flex gap-1" />
@@ -525,10 +522,7 @@ export function ShowCard({ show, isAdmin, userId, saveData, density = 'comfortab
             {/* Bill hierarchy */}
             <div className="flex-1 min-w-0">
               <h2
-                  className={cn(
-                    'font-bold leading-tight tracking-tight text-base sm:text-lg',
-                    billOverflowClass(plainLead)
-                  )}
+                  className={`font-bold leading-tight tracking-tight ${billOverflowClass(plainLead)} text-base sm:text-lg`}
                 >
                 <HeadlinerLine artists={headliners} plainLead={plainLead} />
                 {/* Status badges inline with headliner */}
