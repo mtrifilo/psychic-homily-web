@@ -305,14 +305,19 @@ describe('AsHeardOn', () => {
       })
       renderList()
       await user.click(await control('Show all 34 radio shows →'))
-      expect(await screen.findByRole('status')).toHaveTextContent("Couldn't load more radio shows. Try again.")
+      // One element is both what is seen and what is announced.
+      const line = await screen.findByText("Couldn't load. Try again.")
+      expect(line).toHaveRole('status')
+      expect(line).not.toHaveClass('sr-only')
       expect(shownNames()).toHaveLength(10)
 
       await user.click(await control('Show all 34 radio shows →'))
       await control('Loading radio shows')
+      expect(screen.getByRole('status')).toBeEmptyDOMElement()
       arrive(radioShows(1, 34, 34))
       await screen.findByText('Program 34')
       expect(programLink(11)).toHaveFocus()
+      expect(screen.queryByText(/Couldn't load/)).toBeNull()
     })
 
     it('says so when a next page fails, keeps the rows and the control', async () => {
@@ -326,7 +331,7 @@ describe('AsHeardOn', () => {
       await user.click(await control('Show all 143 radio shows →'))
       await user.click(await control('Show next 43 →'))
       expect(
-        await screen.findByText("Couldn't load more radio shows. Try again.")
+        await screen.findByText("Couldn't load. Try again.")
       ).toHaveAttribute('role', 'status')
       expect(shownNames()).toHaveLength(100)
       expect(await control('Show next 43 →')).toHaveFocus()
