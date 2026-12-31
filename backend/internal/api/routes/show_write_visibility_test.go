@@ -75,6 +75,13 @@ func TestShowWriteRoutesFollowShowVisibility(t *testing.T) {
 		assertShowStatus(t, td.DB, show.ID, status)
 		return show.ID
 	}
+	withoutSubmitter := func(t *testing.T, showID uint) uint {
+		t.Helper()
+		if err := td.DB.Model(&catalogm.Show{}).Where("id = ?", showID).Update("submitted_by", nil).Error; err != nil {
+			t.Fatalf("clear the submitter: %v", err)
+		}
+		return showID
+	}
 	reportCount := func(t *testing.T, showID uint) int64 {
 		t.Helper()
 		var shows, entities int64
@@ -136,11 +143,19 @@ func TestShowWriteRoutesFollowShowVisibility(t *testing.T) {
 			if code, body := call(newShow(t, catalogm.ShowStatusApproved), stranger); code != r.strangerOnPublic {
 				t.Errorf("a public show, as a stranger = %d, want %d; body: %s", code, r.strangerOnPublic, body)
 			}
+			if code, body := call(withoutSubmitter(t, newShow(t, catalogm.ShowStatusApproved)), stranger); code != r.strangerOnPublic {
+				t.Errorf("a public show nobody submitted, as a stranger = %d, want %d; body: %s", code, r.strangerOnPublic, body)
+			}
 
 			for _, status := range hiddenStatuses {
 				hidden := newShow(t, status)
 				if code, body := call(hidden, stranger); code != missingCode || body != missingBody {
 					t.Errorf("a %s show, as a stranger = %d %s, a missing one = %d %s",
+						status, code, body, missingCode, missingBody)
+				}
+				orphan := withoutSubmitter(t, newShow(t, status))
+				if code, body := call(orphan, stranger); code != missingCode || body != missingBody {
+					t.Errorf("a %s show nobody submitted, as a stranger = %d %s, a missing one = %d %s",
 						status, code, body, missingCode, missingBody)
 				}
 				assertShowStatus(t, td.DB, hidden, status)

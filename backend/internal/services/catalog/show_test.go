@@ -2196,13 +2196,27 @@ func (suite *ShowServiceIntegrationTestSuite) TestStatusChange_RefusesAStranger(
 		"publish":      {suite.showService.PublishShow, apperrors.CodeShowPublishUnauthorized},
 	}
 	show := suite.createTestShow()
+	var submitted catalogm.Show
+	suite.Require().NoError(suite.db.First(&submitted, show.ID).Error)
+	suite.Require().NotNil(submitted.SubmittedBy)
+
+	type start struct {
+		status      catalogm.ShowStatus
+		submittedBy *uint
+	}
+	var starts []start
+	for _, status := range []catalogm.ShowStatus{
+		catalogm.ShowStatusApproved, catalogm.ShowStatusPending, catalogm.ShowStatusPrivate, catalogm.ShowStatusRejected,
+	} {
+		starts = append(starts, start{status, submitted.SubmittedBy}, start{status, nil})
+	}
 
 	for name, change := range changes {
-		for _, status := range []catalogm.ShowStatus{
-			catalogm.ShowStatusApproved, catalogm.ShowStatusPending, catalogm.ShowStatusPrivate, catalogm.ShowStatusRejected,
-		} {
-			msg := fmt.Sprintf("%s, %s", name, status)
-			suite.Require().NoError(suite.db.Model(&catalogm.Show{}).Where("id = ?", show.ID).Update("status", status).Error)
+		for _, from := range starts {
+			status := from.status
+			msg := fmt.Sprintf("%s, %s, has a submitter: %t", name, status, from.submittedBy != nil)
+			suite.Require().NoError(suite.db.Model(&catalogm.Show{}).Where("id = ?", show.ID).
+				Updates(map[string]any{"status": status, "submitted_by": from.submittedBy}).Error)
 
 			_, err := change.call(show.ID, stranger.ID, false)
 

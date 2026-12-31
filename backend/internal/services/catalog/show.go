@@ -2328,6 +2328,8 @@ func (s *ShowService) BatchRejectShows(showIDs []uint, reason string, category s
 func refuseStatusChange(show *catalogm.Show, userID uint, isAdmin bool, unauthorized *apperrors.ShowError) error {
 	viewer := contracts.ShowViewer{UserID: userID, IsAdmin: isAdmin}
 	if !shared.LoadedShowVisibleTo(show.Status, show.SubmittedBy, viewer) {
+		slog.Default().Warn("show_edit_not_visible",
+			"show_id", show.ID, "status", show.Status, "user_id", userID)
 		return apperrors.ErrShowNotFound(show.ID)
 	}
 	if !isAdmin && (show.SubmittedBy == nil || *show.SubmittedBy != userID) {
