@@ -5,6 +5,8 @@ import { API_BASE_URL } from '@/lib/api-base'
 import { reportServerFetchFailure } from '@/lib/ssr/reportServerFetchFailure'
 import { serverReadHeaders } from '@/lib/ssr/serverReadHeaders'
 import { showPageDateLong } from '@/features/shows/showPageDate'
+import { showHeadline, showLeadName } from '@/features/shows/billView'
+import type { ShowTextAct } from '@/features/shows/types'
 import {
   OG_COLORS,
   OG_CONTENT_TYPE,
@@ -83,6 +85,7 @@ interface ShowData {
   image_url?: string | null
   venues: Array<{ name: string; city: string; state: string; timezone?: string | null }>
   artists: Array<{ name: string; is_headliner?: boolean | null }>
+  text_acts?: ShowTextAct[] | null
 }
 
 export default async function Image({ params }: { params: Promise<{ slug: string }> }) {
@@ -210,8 +213,7 @@ function buildCard(
   // flyer-less show renders exactly the card it rendered before.
   const textWidth = plate ? TEXT_WIDTH_WITH_PLATE : CONTENT_WIDTH
 
-  const headliner =
-    show.artists?.find(a => a.is_headliner)?.name || show.artists?.[0]?.name || 'Live Music'
+  const headliner = showLeadName(show)
   const venue = show.venues?.[0]
   const venueName = venue?.name || 'TBA'
   // Which calendar this show is on, derived ONCE and shared by the three
@@ -234,7 +236,7 @@ function buildCard(
     showTiming.timezone,
     Boolean(plate)
   )
-  const displayTitle = show.title || `${headliner} at ${venueName}`
+  const displayTitle = showHeadline(show)
   const otherArtists = show.artists?.filter(a => a.name !== headliner).map(a => a.name)
 
   // City folded into the venue line — the structural change. At 300px a

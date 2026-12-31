@@ -7,6 +7,8 @@ import { formatShowTime } from '@/lib/utils/formatters'
 // scene surfaces next door deep-import this same component for that reason.
 import { ShowPrice } from '@/components/shared/ShowPrice'
 import { formatShowDateBadge } from '@/lib/utils/showDateBadge'
+import { billView, flatBill, type BillAct, type NamedShow } from '../billView'
+import { ActRun, PlainLedBill } from './PlainNames'
 
 interface CompactShowArtist {
   id: number
@@ -14,7 +16,7 @@ interface CompactShowArtist {
   slug?: string | null
 }
 
-interface CompactShowData {
+interface CompactShowData extends NamedShow<CompactShowArtist> {
   id: number
   slug?: string | null
   event_date: string
@@ -47,34 +49,39 @@ interface CompactShowRowProps {
   secondaryArtistsPrefix?: string
 }
 
-function ArtistLinks({ artists }: { artists: CompactShowArtist[] }) {
-  if (artists.length === 0) {
+function BillNames({ show }: { show: CompactShowData }) {
+  const { plainLead, support } = billView(show)
+  if (plainLead) return <PlainLedBill lead={plainLead} support={support} />
+  return <CompactActs acts={flatBill(show)} />
+}
+
+function CompactActs({ acts }: { acts: BillAct<CompactShowArtist>[] }) {
+  if (acts.length === 0) {
     return <>TBA</>
   }
 
   return (
-    <>
-      {artists.map((artist, index) => (
-        <span key={artist.id}>
-          {index > 0 && (
-            <span className="text-muted-foreground/60 font-normal">
-              {' '}
-              &bull;{' '}
-            </span>
-          )}
-          {artist.slug ? (
-            <Link
-              href={`/artists/${artist.slug}`}
-              className="hover:text-link underline underline-offset-4 decoration-border hover:decoration-primary/50 transition-colors"
-            >
-              {artist.name}
-            </Link>
-          ) : (
-            <span>{artist.name}</span>
-          )}
+    <ActRun
+      acts={acts}
+      separator={
+        <span className="text-muted-foreground/60 font-normal">
+          {' '}
+          &bull;{' '}
         </span>
-      ))}
-    </>
+      }
+      renderArtist={artist =>
+        artist.slug ? (
+          <Link
+            href={`/artists/${artist.slug}`}
+            className="hover:text-link underline underline-offset-4 decoration-border hover:decoration-primary/50 transition-colors"
+          >
+            {artist.name}
+          </Link>
+        ) : (
+          <span>{artist.name}</span>
+        )
+      }
+    />
   )
 }
 
@@ -152,7 +159,7 @@ export function CompactShowRow({
             {primaryLine === 'artists' ? (
               <>
                 <div className="text-sm font-bold truncate">
-                  <ArtistLinks artists={show.artists} />
+                  <BillNames show={show} />
                 </div>
                 {showVenueLine && <VenueLine venue={venue} />}
               </>
@@ -186,7 +193,7 @@ export function CompactShowRow({
             {secondaryArtists.length > 0 && (
               <div className="text-xs text-muted-foreground mt-0.5">
                 <span className="italic">{secondaryArtistsPrefix}</span>{' '}
-                <ArtistLinks artists={secondaryArtists} />
+                <CompactActs acts={secondaryArtists.map(artist => ({ artist }))} />
               </div>
             )}
           </div>

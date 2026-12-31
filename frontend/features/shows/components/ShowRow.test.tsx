@@ -232,3 +232,47 @@ describe('ShowRowSaveButton', () => {
     expect(props.className).toContain('h-11 w-11')
   })
 })
+
+describe('ShowRow without an artist, and with text-only names', () => {
+  const comedian = { name: 'Sample Comedian', kind: 'comedy', position: 9 }
+
+  it('names a night by its title, with the kind and names outside the link', () => {
+    render(
+      <ShowRow
+        show={show({
+          title: 'Emo Night',
+          night_kind: 'club night',
+          artists: [],
+          text_acts: [comedian],
+        })}
+        trailing={null}
+      />
+    )
+    expect(screen.getByRole('link', { name: 'Emo Night' })).toBeInTheDocument()
+    expect(screen.getByText('(club night)').closest('a')).toBeNull()
+    expect(screen.getByText('Sample Comedian').closest('a')).toBeNull()
+  })
+
+  it('keeps the artists as the link of a mixed bill', () => {
+    render(<ShowRow show={show({ text_acts: [comedian] })} trailing={null} />)
+    expect(
+      screen.getByRole('link', { name: 'Playboy Manbaby · Dan Deacon' })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('article')).toHaveTextContent(
+      'w/ Sample Comedian (comedy)'
+    )
+  })
+
+  it('renders an artists-only row the same whatever the new fields say', () => {
+    const before = render(<ShowRow show={show()} trailing={null} />)
+    const html = before.container.innerHTML
+    before.unmount()
+    const after = render(
+      <ShowRow
+        show={show({ text_acts: [], night_kind: 'dance party' })}
+        trailing={null}
+      />
+    )
+    expect(after.container.innerHTML).toBe(html)
+  })
+})

@@ -85,6 +85,7 @@ interface ArtistInList {
 }
 
 interface ShowWithArtists extends ShowLike {
+  title?: string | null
   artists: ArtistInList[]
 }
 
@@ -130,10 +131,15 @@ function pickWinners<T extends ShowLike>(
 /**
  * Dedup shows on a VENUE detail page. The list is already scoped to
  * ONE venue, so the key is `(headliner_artist_id, event_date)`.
- * Shows without artists keep their own bucket (key uses 0).
+ * A show without an artist is known by its title instead.
  */
 export function dedupVenueShows<T extends ShowWithArtists>(shows: T[]): T[] {
-  return pickWinners(shows, show => `${headlinerArtistId(show) ?? 0}|${show.event_date}`)
+  return pickWinners(shows, show => {
+    const known =
+      headlinerArtistId(show) ??
+      `title:${show.title?.trim().toLowerCase() ?? ''}`
+    return `${known}|${show.event_date}`
+  })
 }
 
 /** The bill fields that decide who leads. */

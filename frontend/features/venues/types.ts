@@ -5,7 +5,7 @@
  * from backend/internal/services/venue.go
  */
 
-import type { ArtistResponse } from '@/features/shows'
+import type { ArtistResponse, ShowTextAct } from '@/features/shows'
 import type { components } from '@/types/api'
 import { formatLocation } from '@/lib/formatLocation'
 
@@ -262,6 +262,9 @@ export interface VenueShow {
   /** No tickets left. Renders as an outline badge on the bill. */
   is_sold_out: boolean
   artists: ArtistResponse[]
+  text_acts?: ShowTextAct[] | null
+  night_kind?: string | null
+  is_party_night?: boolean
 }
 
 /**

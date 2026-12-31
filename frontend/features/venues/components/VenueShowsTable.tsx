@@ -99,6 +99,9 @@ const ShowRow = memo(function ShowRow({
         }
       >
         <ShowBill
+          title={show.title}
+          night_kind={show.night_kind}
+          text_acts={show.text_acts}
           artists={show.artists}
           isCancelled={show.is_cancelled}
           isSoldOut={show.is_sold_out}

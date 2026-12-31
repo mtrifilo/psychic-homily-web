@@ -549,3 +549,39 @@ describe('ShowSubmissionsConsole', () => {
     expect(screen.queryByText('No show submissions yet.')).toBeNull()
   })
 })
+
+describe('a submission without an artist, or with text-only names', () => {
+  function renderSubmission(overrides: Partial<ShowResponse>) {
+    mockUseAuthContext.mockReturnValue({
+      authStatus: 'authenticated',
+      user: { id: '1', is_admin: false },
+    })
+    mockUseMySubmissions.mockReturnValue({
+      data: { shows: [{ ...makeShow(1, 'pending'), ...overrides }], total: 1 },
+      isLoading: false,
+      error: null,
+      refetch: mockRefetch,
+    })
+    renderWithProviders(<ShowSubmissionsConsole />)
+    return screen.getByRole('article')
+  }
+  const text_acts = [{ name: 'DJ Bemo Rouge', kind: null, position: 0 }]
+
+  it('is headed by its title, kind and names', () => {
+    const card = renderSubmission({
+      title: 'Emo Night',
+      night_kind: 'club night',
+      artists: [],
+      text_acts,
+    })
+    expect(card).toHaveAccessibleName('Emo Night (club night) w/ DJ Bemo Rouge')
+  })
+
+  it('keeps the artist first over a text-only opener', () => {
+    renderSubmission({ text_acts })
+    expect(screen.getByText('DJ Bemo Rouge').closest('a')).toBeNull()
+    expect(screen.getByText('DJ Bemo Rouge').closest('h2')?.textContent).toMatch(
+      /^Artist 1.•.DJ Bemo Rouge$/
+    )
+  })
+})

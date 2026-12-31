@@ -58,3 +58,71 @@ describe('ShowBill afterBill slot', () => {
     )
   })
 })
+
+describe('ShowBill without an artist, and with text-only names', () => {
+  const flags = { isCancelled: false, isSoldOut: false }
+
+  it('leads with the title and its kind, neither of them a link', () => {
+    const { container } = render(
+      <ShowBill
+        title="Gimme Gimme Disco"
+        night_kind="dance party"
+        artists={[]}
+        {...flags}
+      />
+    )
+    expect(container).toHaveTextContent('Gimme Gimme Disco (dance party)')
+    expect(screen.queryByRole('link')).toBeNull()
+  })
+
+  it('puts text-only names under the title', () => {
+    const { container } = render(
+      <ShowBill
+        title="Emo Night"
+        artists={[]}
+        text_acts={[{ name: 'DJ Bemo Rouge', kind: null, position: 0 }]}
+        {...flags}
+      />
+    )
+    expect(container.textContent).toMatch(/^Emo Night\s*w\/ DJ Bemo Rouge$/)
+    expect(screen.queryByRole('link')).toBeNull()
+  })
+
+  it('links only the artists of a mixed bill, and leaves its title off', () => {
+    const { container } = render(
+      <ShowBill
+        title="A Titled Concert"
+        artists={BILL}
+        text_acts={[{ name: 'Sample Comedian', kind: 'comedy', position: 9 }]}
+        {...flags}
+      />
+    )
+    expect(container).toHaveTextContent('w/ Opening Act, Sample Comedian (comedy)')
+    expect(container).not.toHaveTextContent('A Titled Concert')
+    expect(screen.getAllByRole('link').map(link => link.textContent)).toEqual([
+      'Lead Act',
+      'Opening Act',
+    ])
+  })
+
+  it('renders a bill of artists only the same with and without the new fields', () => {
+    const plain = render(<ShowBill artists={BILL} {...flags} />)
+    const html = plain.container.innerHTML
+    plain.unmount()
+    const full = render(
+      <ShowBill
+        title="A Titled Concert"
+        night_kind="dance party"
+        text_acts={[]}
+        artists={BILL}
+        {...flags}
+      />
+    )
+    expect(full.container.innerHTML).toBe(html)
+  })
+
+  it('keeps the dash for a show nothing names', () => {
+    const { container } = render(<ShowBill title="" artists={[]} {...flags} />)
+    expect(container).toHaveTextContent('–')
+  })
+})
