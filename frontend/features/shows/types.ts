@@ -63,7 +63,17 @@ export type ShowArtistLabel = components['schemas']['ShowArtistLabel']
  * text, with `kind` after it when stated. `position` is its 0-based place on
  * the whole bill, artists included.
  */
-export type ShowTextAct = components['schemas']['ShowTextActResponse']
+export type ShowTextAct = Omit<
+  components['schemas']['ShowTextActResponse'],
+  'stated_position'
+> & {
+  /**
+   * The place somebody gave the act, null when nobody did. An edit sends this
+   * back, never `position`, which would pin an act nobody placed. Optional
+   * because an API build that predates it omits it.
+   */
+  stated_position?: number | null
+}
 
 export interface ArtistResponse {
   id: number

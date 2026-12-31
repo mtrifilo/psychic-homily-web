@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -97,6 +98,16 @@ func billedText(name, kind string, position int) contracts.ShowTextActResponse {
 	return act
 }
 
+// resolvedBill leaves out the stated places, for a test about where each act
+// lands on the bill.
+func resolvedBill(acts []contracts.ShowTextActResponse) []contracts.ShowTextActResponse {
+	bill := slices.Clone(acts)
+	for i := range bill {
+		bill[i].StatedPosition = nil
+	}
+	return bill
+}
+
 // ── Create and read ─────────────────────────────────────────────────────────
 
 func (s *ShowTextActsTestSuite) TestCreate_TitleAndNoArtist() {
@@ -159,18 +170,21 @@ func (s *ShowTextActsTestSuite) TestCreate_TextNamesRoundTripInOrder() {
 	}
 
 	created := s.create(req)
-	s.Equal(want, created.TextActs)
+	s.Equal(want, resolvedBill(created.TextActs))
 
 	read, err := s.shows.GetShow(created.ID)
 	s.Require().NoError(err)
-	s.Equal(want, read.TextActs)
+	s.Equal(want, resolvedBill(read.TextActs))
+	s.Equal(0, *read.TextActs[0].StatedPosition)
+	s.Equal(2, *read.TextActs[1].StatedPosition)
+	s.Nil(read.TextActs[2].StatedPosition, "nobody placed the closing DJ")
 	s.Equal([]int{0, 1}, []int{read.Artists[0].Position, read.Artists[1].Position},
 		"an artist's position still counts artists only")
 
 	onVenue, _, err := s.venues.GetShowsForVenue(created.Venues[0].ID, "", contracts.VenueShowsQuery{TimeFilter: "all", Limit: 10})
 	s.Require().NoError(err)
 	s.Require().Len(onVenue, 1)
-	s.Equal(want, onVenue[0].TextActs)
+	s.Equal(want, resolvedBill(onVenue[0].TextActs))
 
 	s.EqualValues(2, s.count("artists"), "a text-only name creates no artist")
 }
@@ -183,8 +197,8 @@ func (s *ShowTextActsTestSuite) TestCreate_AnArtistIsNotAlsoATextName() {
 	s.Require().NoError(err)
 
 	want := []contracts.ShowTextActResponse{billedText("DJ Example", "DJ set", 1)}
-	s.Equal(want, created.TextActs)
-	s.Equal(want, read.TextActs)
+	s.Equal(want, resolvedBill(created.TextActs))
+	s.Equal(want, resolvedBill(read.TextActs))
 }
 
 // A title has no length limit, and the slug column does.
@@ -420,7 +434,7 @@ func (s *ShowTextActsTestSuite) TestBillRole_NoHeadlinerUnderATextAct() {
 // An act nobody placed closes the bill, artists added later included.
 func (s *ShowTextActsTestSuite) TestTextAct_UnplacedStaysLast() {
 	show := s.create(s.party("Mixed Bill", contracts.CreateShowTextAct{Name: "DJ Example"}))
-	s.Equal([]contracts.ShowTextActResponse{billedText("DJ Example", "", 0)}, show.TextActs)
+	s.Equal([]contracts.ShowTextActResponse{billedText("DJ Example", "", 0)}, resolvedBill(show.TextActs))
 	for count := 1; count <= 3; count++ {
 		bill := make([]contracts.CreateShowArtist, count)
 		for i := range bill {
@@ -428,7 +442,7 @@ func (s *ShowTextActsTestSuite) TestTextAct_UnplacedStaysLast() {
 		}
 		saved, _, err := s.shows.UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{}, nil, bill, true)
 		s.Require().NoError(err)
-		s.Equal([]contracts.ShowTextActResponse{billedText("DJ Example", "", count)}, saved.TextActs)
+		s.Equal([]contracts.ShowTextActResponse{billedText("DJ Example", "", count)}, resolvedBill(saved.TextActs))
 		s.Equal(contracts.SetTypeHeadliner, saved.Artists[0].SetType)
 	}
 }
@@ -436,11 +450,11 @@ func (s *ShowTextActsTestSuite) TestTextAct_UnplacedStaysLast() {
 // A stated place past the end of the bill waits for the artists that reach it.
 func (s *ShowTextActsTestSuite) TestTextAct_KeepsItsStatedPlace() {
 	show := s.create(s.party("Mixed Bill", textAct("DJ Example", "", 2)))
-	s.Equal([]contracts.ShowTextActResponse{billedText("DJ Example", "", 0)}, show.TextActs)
+	s.Equal([]contracts.ShowTextActResponse{billedText("DJ Example", "", 0)}, resolvedBill(show.TextActs))
 	bill := []contracts.CreateShowArtist{{Name: "Band A"}, {Name: "Band B"}, {Name: "Band C"}}
 	saved, _, err := s.shows.UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{}, nil, bill, true)
 	s.Require().NoError(err)
-	s.Equal([]contracts.ShowTextActResponse{billedText("DJ Example", "", 2)}, saved.TextActs)
+	s.Equal([]contracts.ShowTextActResponse{billedText("DJ Example", "", 2)}, resolvedBill(saved.TextActs))
 	s.Equal(contracts.SetTypeHeadliner, saved.Artists[0].SetType)
 }
 
@@ -514,7 +528,7 @@ func (s *ShowTextActsTestSuite) TestMergeArtists_TheArtistReplacesItsTextName() 
 	merged, err := s.shows.GetShow(show.ID)
 	s.Require().NoError(err)
 	s.Equal(canonical.ID, merged.Artists[0].ID)
-	s.Equal([]contracts.ShowTextActResponse{billedText("DJ Example", "", 1)}, merged.TextActs)
+	s.Equal([]contracts.ShowTextActResponse{billedText("DJ Example", "", 1)}, resolvedBill(merged.TextActs))
 }
 
 // A merge that turns the text-only opener into the first artist leaves the bill
@@ -589,7 +603,7 @@ func (s *ShowTextActsTestSuite) TestUpdate_TextActsChangeOnlyWhenNamed() {
 
 	resp = update(&contracts.UpdateShowRequest{
 		NightKind: strPtr(""), IsPartyNight: new(bool), TextActs: &[]contracts.CreateShowTextAct{textAct("New DJ", "", 0)}}, nil)
-	s.Equal([]contracts.ShowTextActResponse{billedText("New DJ", "", 0)}, resp.TextActs)
+	s.Equal([]contracts.ShowTextActResponse{billedText("New DJ", "", 0)}, resolvedBill(resp.TextActs))
 	s.Nil(resp.NightKind, "a blank kind of night clears it")
 	s.False(resp.IsPartyNight)
 	s.Len(resp.Artists, 2, "artists are untouched")
@@ -970,7 +984,7 @@ func (s *ShowTextActsTestSuite) TestMarkdown_CarriesTheStatedPlaces() {
 	saved, _, err := s.shows.UpdateShowWithRelations(copied.ID, &contracts.UpdateShowRequest{}, nil,
 		[]contracts.CreateShowArtist{{Name: "Band A"}, {Name: "Band B"}}, true)
 	s.Require().NoError(err)
-	s.Equal([]contracts.ShowTextActResponse{billedText("Opener", "", 0), billedText("Second", "", 1), billedText("Closer", "", 4)}, saved.TextActs)
+	s.Equal([]contracts.ShowTextActResponse{billedText("Opener", "", 0), billedText("Second", "", 1), billedText("Closer", "", 4)}, resolvedBill(saved.TextActs))
 }
 
 func (s *ShowTextActsTestSuite) TestMergeDuplicateShow_KeepsTheLosersTextNames() {
@@ -994,7 +1008,7 @@ func (s *ShowTextActsTestSuite) TestMergeDuplicateShow_KeepsTheLosersTextNames()
 	s.Len(merged.Artists, 2)
 	s.Equal([]contracts.ShowTextActResponse{
 		billedText("DJ Shared", "", 1), billedText("DJ Extra", "DJ set", 3),
-	}, merged.TextActs)
+	}, resolvedBill(merged.TextActs))
 }
 
 // The loser's artist reaches the winner's bill, which names the same performer
@@ -1038,7 +1052,7 @@ func (s *ShowTextActsTestSuite) TestRescueTextActs_FollowsAChainOfWinners() {
 
 	kept, err := s.shows.GetShow(last.ID)
 	s.Require().NoError(err)
-	s.Equal([]contracts.ShowTextActResponse{billedText("DJ First", "", 0), billedText("DJ Second", "", 1)}, kept.TextActs)
+	s.Equal([]contracts.ShowTextActResponse{billedText("DJ First", "", 0), billedText("DJ Second", "", 1)}, resolvedBill(kept.TextActs))
 }
 
 func (s *ShowTextActsTestSuite) TestMergeVenues_KeepsTheTextNamesOfADeletedDuplicate() {
@@ -1064,7 +1078,7 @@ func (s *ShowTextActsTestSuite) TestMergeVenues_KeepsTheTextNamesOfADeletedDupli
 	s.Require().NoError(err)
 	s.Equal([]contracts.ShowTextActResponse{
 		billedText("DJ Kept", "", 1), billedText("DJ Rescued", "DJ set", 2),
-	}, merged.TextActs)
+	}, resolvedBill(merged.TextActs))
 	moved, err := s.shows.GetShow(party.ID)
 	s.Require().NoError(err)
 	s.Equal(kept.Venues[0].ID, moved.Venues[0].ID)

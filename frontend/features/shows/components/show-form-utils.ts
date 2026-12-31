@@ -4,6 +4,8 @@ import {
 } from '@/lib/utils/timeUtils'
 import { resolveShowTimezone } from '@/lib/utils/formatters'
 import { showTimingInput } from '../utils'
+import { isPartyNight, withTextActs } from '../billView'
+import type { SubmitTextAct } from '../hooks/useShowSubmit'
 import type { SetType, ShowResponse, VenueResponse } from '../types'
 import type { ExtractedShowData } from '@/lib/types/extraction'
 
@@ -115,7 +117,46 @@ export interface FormArtist {
    */
   set_type: SetType
   matched_id?: number
+  /** The match is a typed name that equals an artist's, not a pick. */
+  matched_by_name?: boolean
   instagram_handle?: string
+  /**
+   * The name is stored as text, with no artist page. It means nothing beside a
+   * `matched_id`; read it through {@link isNameOnly}.
+   */
+  name_only?: boolean
+  /** What the source calls a name-only act. */
+  kind?: string
+  /**
+   * Where a stored name-only act was when the form opened: `row` is its place
+   * on the resolved bill, which is its index among the named rows, and `stated`
+   * the place somebody gave it, null when nobody did.
+   */
+  stored_place?: { row: number; stated: number | null }
+}
+
+/** A row nobody has typed a name in. */
+export function isBlankRow(row: Pick<FormArtist, 'name'>): boolean {
+  return row.name.trim() === ''
+}
+
+/** Whether the row is a name to store as text, not an artist. */
+export function isNameOnly(
+  row: Pick<FormArtist, 'name_only' | 'matched_id'>
+): boolean {
+  return Boolean(row.name_only) && !row.matched_id
+}
+
+type BillRow = Pick<FormArtist, 'name' | 'name_only' | 'matched_id'>
+
+/** Whether the row is an act that has, or will get, an artist page. */
+function isArtistRow(row: BillRow): boolean {
+  return !isBlankRow(row) && !isNameOnly(row)
+}
+
+/** Whether anyone on the bill has, or will get, an artist page. */
+export function billHasArtist(rows: readonly BillRow[]): boolean {
+  return rows.some(isArtistRow)
 }
 
 /** Artist entry as sent to the show create/update endpoints. */
@@ -128,14 +169,15 @@ export interface ArtistPayload {
 }
 
 /**
- * Map the form's artist rows onto the API payload.
+ * Map the form's artist rows onto the API payload, without the blank and the
+ * name-only ones.
  *
  * is_headliner is derived here rather than carried: the backend treats
  * set_type as authoritative and derives the flag the same way, and sending
  * both keeps older readers of the response working.
  */
 export function toArtistPayloads(artists: FormArtist[]): ArtistPayload[] {
-  return artists.map(artist => ({
+  return artists.filter(isArtistRow).map(artist => ({
     id: artist.matched_id,
     name: artist.name,
     is_headliner: artist.set_type === 'headliner',
@@ -144,6 +186,100 @@ export function toArtistPayloads(artists: FormArtist[]): ArtistPayload[] {
       ? undefined
       : artist.instagram_handle || undefined,
   }))
+}
+
+/**
+ * The name-only rows as the API's `text_acts`.
+ *
+ * A new name states its place only when an artist follows it, which is when its
+ * row says something: behind the last artist, "after everyone else" is the same
+ * place and stays right when the bill grows. That place counts only the acts
+ * the API will put above it (PlaceShowTextActs in the backend), so not one that
+ * goes last wherever its row is: an unplaced act, or one whose stated place is
+ * past the end of the bill so far. A stored
+ * act keeps the place it was given, or stays unplaced, unless a change to the
+ * rows above moved it.
+ */
+export function toTextActPayloads(rows: FormArtist[]): SubmitTextAct[] {
+  const billed = rows.filter(row => !isBlankRow(row))
+  let actsAbove = 0
+  return billed.flatMap((row, index) => {
+    if (!isNameOnly(row)) {
+      actsAbove += 1
+      return []
+    }
+    const stored = row.stored_place
+    const keepsPlace = stored && (stored.stated === null || stored.row === index)
+    const rowPlace = billHasArtist(billed.slice(index + 1)) ? actsAbove : undefined
+    const position = keepsPlace ? (stored.stated ?? undefined) : rowPlace
+    const billReachesPlace = position !== undefined && position <= actsAbove
+    if (billReachesPlace) actsAbove += 1
+    return [
+      {
+        name: row.name.trim(),
+        kind: row.kind?.trim() || undefined,
+        position,
+      },
+    ]
+  })
+}
+
+interface NightPayload {
+  text_acts?: SubmitTextAct[]
+  night_kind?: string
+  is_party_night?: boolean
+}
+
+/**
+ * What the form says beyond the artists. The party mark counts only while no
+ * artist is on the bill, whatever the form still remembers of the box.
+ */
+function nightValues(value: FormValues) {
+  const hasArtist = billHasArtist(value.artists)
+  return {
+    hasArtist,
+    textActs: toTextActPayloads(value.artists),
+    nightKind: value.night_kind.trim(),
+    party: value.is_party_night && !hasArtist,
+  }
+}
+
+/**
+ * {@link nightValues} for a create. A key with nothing to say is left out, so a
+ * show with only artists sends none of them.
+ */
+export function nightCreateFields(value: FormValues): NightPayload {
+  const { textActs, nightKind, party } = nightValues(value)
+  return {
+    text_acts: textActs.length > 0 ? textActs : undefined,
+    night_kind: nightKind || undefined,
+    is_party_night: party || undefined,
+  }
+}
+
+/**
+ * {@link nightValues} for an edit, where an omitted key leaves the stored value.
+ * The text acts are sent when they changed, and when the show's last artist was
+ * removed, since the API removes that one only beside them. Everything is
+ * compared with what these values were read from, so a change somebody else
+ * makes while the form is open is not undone by an edit that left the field
+ * alone. A mark on a show that now has an artist is taken off, so removing the
+ * artist later does not bring the party night back.
+ */
+export function nightUpdateFields(value: FormValues): NightPayload {
+  const stored = value.stored_night
+  const { hasArtist, textActs, nightKind, party } = nightValues(value)
+  return {
+    text_acts:
+      JSON.stringify(textActs) !== JSON.stringify(stored?.text_acts ?? []) ||
+      (!hasArtist && stored?.has_artists)
+        ? textActs
+        : undefined,
+    night_kind:
+      nightKind !== (stored?.night_kind ?? '') ? nightKind : undefined,
+    is_party_night:
+      party !== Boolean(stored?.is_party_night) ? party : undefined,
+  }
 }
 
 /**
@@ -160,6 +296,22 @@ export function makeFormArtist(
 export interface FormValues {
   title: string
   artists: FormArtist[]
+  /** What the source calls the night. It does not make the show a party night. */
+  night_kind: string
+  /** The party box. It holds its tick while an artist on the bill hides it. */
+  is_party_night: boolean
+  /**
+   * On an edit, what the show stored when these values were read from it. It
+   * lives here because the form takes new values from a refetched show until
+   * somebody edits a field, and the two have to stay from the same read.
+   */
+  stored_night?: {
+    has_artists: boolean
+    /** As {@link toTextActPayloads} would send them back unchanged. */
+    text_acts: SubmitTextAct[]
+    night_kind: string
+    is_party_night: boolean
+  }
   venue: {
     id?: number
     name: string
@@ -258,16 +410,21 @@ export function resolveFormEventDate(
   return { eventDate: utc, clockExists: exists }
 }
 
+/** The one row of a bill nobody is on yet. */
+function openingRow(): FormArtist {
+  return makeFormArtist({
+    name: '',
+    set_type: 'headliner',
+    matched_id: undefined,
+    instagram_handle: undefined,
+  })
+}
+
 export const defaultFormValues: FormValues = {
   title: '',
-  artists: [
-    makeFormArtist({
-      name: '',
-      set_type: 'headliner',
-      matched_id: undefined,
-      instagram_handle: undefined,
-    }),
-  ],
+  artists: [openingRow()],
+  night_kind: '',
+  is_party_night: false,
   venue: { id: undefined, name: '', city: '', state: '', address: '' },
   date: '',
   time: DEFAULT_EVENT_TIME,
@@ -276,6 +433,36 @@ export const defaultFormValues: FormValues = {
   ages: '',
   description: '',
   image_url: '',
+}
+
+/**
+ * A stored bill as form rows, in running order. The form always has a row to
+ * type in, so an empty bill opens on a blank one.
+ */
+function billToRows(show: ShowResponse): FormArtist[] {
+  const artists = show.artists.map(artist =>
+    makeFormArtist({
+      name: artist.name,
+      set_type: toSetType(artist.set_type),
+      matched_id: artist.id,
+      instagram_handle: undefined,
+    })
+  )
+  const rows = withTextActs(artists, show.text_acts, act =>
+    makeFormArtist({
+      name: act.name,
+      set_type: DEFAULT_SET_TYPE,
+      name_only: true,
+      kind: act.kind ?? '',
+      stored_place: {
+        row: act.position,
+        // A response from an API build without the key does not say who placed
+        // the act, so it keeps the place it is shown at.
+        stated: act.stated_position === undefined ? act.position : act.stated_position,
+      },
+    })
+  )
+  return rows.length > 0 ? rows : [openingRow()]
 }
 
 /**
@@ -300,16 +487,19 @@ export function showToFormValues(show: ShowResponse): FormValues {
   const venueTz = resolveShowTimezone(timing.state, timing.timezone)
   const { date, time } = parseISOToDateAndTime(show.event_date, venueTz)
 
+  const artists = billToRows(show)
   return {
     title: show.title || '',
-    artists: show.artists.map(artist =>
-      makeFormArtist({
-        name: artist.name,
-        set_type: toSetType(artist.set_type),
-        matched_id: artist.id,
-        instagram_handle: undefined,
-      })
-    ),
+    artists,
+    night_kind: show.night_kind || '',
+    is_party_night: isPartyNight(show),
+    stored_night: {
+      has_artists: show.artists.length > 0,
+      text_acts: toTextActPayloads(artists),
+      night_kind: show.night_kind?.trim() ?? '',
+      // The mark itself, which can be left over on a show with an artist.
+      is_party_night: Boolean(show.is_party_night),
+    },
     venue: {
       // The show's existing venue, addressed by id, which is what lets the
       // state field below be blank: `associateVenues` resolves a venue
@@ -420,7 +610,8 @@ export function priceUpdateValue(
 
 /**
  * Remove an artist at the given index. If the removed artist was the headliner,
- * promote the first remaining artist to headliner.
+ * promote the first remaining artist to headliner. A name-only row holds no
+ * bill role, so it is passed over.
  * Returns null if removal would leave zero artists.
  *
  * Promotion only ever assigns the HEADLINER slot. It never rewrites any other
@@ -433,11 +624,14 @@ export function removeArtistAtIndex(
 ): FormArtist[] | null {
   if (artists.length <= 1) return null
 
-  const wasHeadliner = artists[index]?.set_type === 'headliner'
+  const removed = artists[index]
+  const wasHeadliner =
+    removed?.set_type === 'headliner' && !isNameOnly(removed)
   const remaining = artists.filter((_, i) => i !== index)
 
-  if (wasHeadliner && remaining.length > 0) {
-    remaining[0] = { ...remaining[0], set_type: 'headliner' }
+  const promoted = remaining.findIndex(row => !isNameOnly(row))
+  if (wasHeadliner && promoted !== -1) {
+    remaining[promoted] = { ...remaining[promoted], set_type: 'headliner' }
   }
 
   return remaining

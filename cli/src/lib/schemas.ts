@@ -2,6 +2,7 @@ import type { EntityType } from "./types";
 import { settledActProblem } from "./settledAct";
 import { isValidSetType, SET_TYPE_VOCABULARY_CSV } from "./setType";
 import { readEventDate } from "./showTimes";
+import { ARTIST_OR_TITLE, nightMarksProblem, textOnlyProblem, textOnlyTwin } from "./textActs";
 
 /**
  * The most characters `state` holds on shows, venues and artists: the columns
@@ -220,7 +221,38 @@ export function validateVenue(data: unknown): ValidationResult {
   return { valid: errors.length === 0, errors };
 }
 
-/** Validate show data. Required: event_date, city, state, at least 1 artist and 1 venue. */
+/**
+ * A show is named by an artist or by its title; a text-only name does not name
+ * it. Without an artist the list still has to be there, so that a misspelled
+ * key does not become a night on which nobody plays.
+ */
+function checkShowIsNamed(d: Record<string, unknown>, errors: ValidationError[]): void {
+  const hasArtist = Array.isArray(d.artists) && d.artists.some((act) => (act as Record<string, unknown> | null)?.text_only !== true);
+  if (!hasArtist && !isNonEmptyString(d.title)) errors.push({ field: "artists", message: ARTIST_OR_TITLE });
+  else if (!Array.isArray(d.artists)) {
+    errors.push({ field: "artists", message: 'artists is required. Give "artists": [] when the source names nobody who performs' });
+  }
+}
+
+/**
+ * Refuses marks that would be read as something else: the API's own key for
+ * text-only names, which ph does not read, a mark that does not read, and one name on the bill as text and once more, of which the API keeps one
+ * or none.
+ */
+function checkTextOnlyNames(d: Record<string, unknown>, errors: ValidationError[]): void {
+  if (d.text_acts !== undefined) {
+    errors.push({ field: "text_acts", message: 'put these names in artists, in bill order, each with "text_only": true' });
+  }
+  const acts = listOfObjects(d.artists);
+  for (const [index, act] of acts) {
+    const problem = textOnlyProblem(act);
+    if (problem) errors.push({ field: `artists[${index}]`, message: problem });
+  }
+  const twin = textOnlyTwin(acts.map(([, act]) => act));
+  if (twin) errors.push({ field: "artists", message: twin });
+}
+
+/** Validate show data. Required: event_date, city, state, 1 venue, and an artist or a title. */
 export function validateShow(data: unknown): ValidationResult {
   const errors: ValidationError[] = [];
 
@@ -238,6 +270,10 @@ export function validateShow(data: unknown): ValidationResult {
   requireField(d, "city", errors);
   requireState(d, errors);
   checkTextLimits(d, SHOW_LIMITS, errors);
+  checkShowIsNamed(d, errors);
+  checkTextOnlyNames(d, errors);
+  const marks = nightMarksProblem(d);
+  if (marks) errors.push({ field: "night", message: marks });
   for (const field of ["price", "door_price"]) {
     const price = d[field];
     if (price === undefined || price === null) continue;
@@ -247,10 +283,6 @@ export function validateShow(data: unknown): ValidationResult {
         message: `must be a number from ${MIN_SHOW_PRICE} to ${MAX_SHOW_PRICE}, got ${JSON.stringify(price)}; leave it out when the source states none`,
       });
     }
-  }
-
-  if (!isNonEmptyArray(d.artists)) {
-    errors.push({ field: "artists", message: "At least one artist is required" });
   }
 
   if (!isNonEmptyArray(d.venues)) {
@@ -264,7 +296,9 @@ export function validateShow(data: unknown): ValidationResult {
       errors.push({ field, message: `${list.length} ${field}, the limit is ${max}` });
     }
   }
-  for (const [index, act] of listOfObjects(d.artists)) checkTextLimits(act, SHOW_ARTIST_LIMITS, errors, `artists[${index}].`);
+  for (const [index, act] of listOfObjects(d.artists)) {
+    if (act.text_only !== true) checkTextLimits(act, SHOW_ARTIST_LIMITS, errors, `artists[${index}].`);
+  }
   for (const [index, venue] of listOfObjects(d.venues)) {
     const prefix = `venues[${index}].`;
     if (!isNonEmptyString(venue.city)) errors.push({ field: `${prefix}city`, message: "city is required" });

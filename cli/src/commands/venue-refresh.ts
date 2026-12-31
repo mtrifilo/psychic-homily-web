@@ -43,7 +43,7 @@ async function storedShows(client: APIClient, venueId: number): Promise<StoredSh
       }),
     );
     if (!Array.isArray(page.shows) || typeof page.total !== "number") throw new Error(`GET /venues/${venueId}/shows gave no list of shows`);
-    for (const show of page.shows) byId.set(show.id, { ...show, artists: show.artists ?? [] });
+    for (const show of page.shows) byId.set(show.id, { ...show, artists: show.artists ?? [], text_acts: show.text_acts ?? [] });
     total = page.total;
     if (page.shows.length === 0) break;
   }
@@ -67,8 +67,7 @@ async function refreshVenue(source: SourceDetail, deps: RunDeps, decisions: Venu
   const { venue, zone, window, roomNames } = read;
   const stored = await storedShows(deps.client, venue.id);
 
-  const answers = new Map([...decisions.listings].map(([key, { skip, acts, show }]) => [key, { skip, acts, show }]));
-  const comparison = compareNights({ upcoming: read.upcoming, all: read.events, stored, zone, window, roomNames }, answers);
+  const comparison = compareNights({ upcoming: read.upcoming, all: read.events, stored, zone, window, roomNames }, decisions.listings);
   const plan = await planRefresh({ client: deps.client, venue, zone, stored, comparison, decisions });
 
   const paths = outputPaths(dir, venue.id);
