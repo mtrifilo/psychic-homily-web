@@ -197,7 +197,8 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 		return nil
 	}
 	var pages, places, otherPlaces, handLinked []uint
-	alerts, unmailed, labelAlerts, labelUnsent, noCity := 0, 0, 0, 0, 0
+	noCity := 0
+	var artistRoundup, labelRoundup struct{ all, unsent int }
 	for _, c := range p.Changes {
 		if len(c.After) > 0 {
 			pages = append(pages, c.ArtistID)
@@ -222,14 +223,14 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 					}
 					switch {
 					case table == "artist_release_alert_batch":
-						alerts++
+						artistRoundup.all++
 						if of.Dispatched == nil {
-							unmailed++
+							artistRoundup.unsent++
 						}
 					case table == "label_release_alert_batch":
-						labelAlerts++
+						labelRoundup.all++
 						if of.Dispatched == nil {
-							labelUnsent++
+							labelRoundup.unsent++
 						}
 					case of.Source == nil || *of.Source == catalogm.ConnectionFactSourceUnknown:
 						unknown = true
@@ -247,13 +248,13 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
     change when their cached copy has expired, an hour at most.
 `, len(pages))
 	if p.Kind == mbtool.KindUndo {
-		fmt.Fprintf(out, "  releases put back into the weekly release email: %d, not mailed yet: %d; the next one can name those\n", alerts, unmailed)
-		fmt.Fprintf(out, "  releases put back into the weekly label roundup: %d, not sent yet: %d; the next one can name those\n", labelAlerts, labelUnsent)
+		fmt.Fprintf(out, "  releases put back into the weekly release email: %d, not mailed yet: %d; the next one can name those\n", artistRoundup.all, artistRoundup.unsent)
+		fmt.Fprintf(out, "  releases put back into the weekly label roundup: %d, not sent yet: %d; the next one can name those\n", labelRoundup.all, labelRoundup.unsent)
 		fmt.Fprint(out, "  The releases have their old addresses again. Something a job made since stays.\n\n")
 		return nil
 	}
-	fmt.Fprintf(out, "  releases that drop out of the weekly release email: %d, not mailed yet: %d\n", alerts, unmailed)
-	fmt.Fprintf(out, "  releases that drop out of the weekly label roundup: %d, not sent yet: %d\n", labelAlerts, labelUnsent)
+	fmt.Fprintf(out, "  releases that drop out of the weekly release email: %d, not mailed yet: %d\n", artistRoundup.all, artistRoundup.unsent)
+	fmt.Fprintf(out, "  releases that drop out of the weekly label roundup: %d, not sent yet: %d\n", labelRoundup.all, labelRoundup.unsent)
 	fmt.Fprintln(out, "  The old address of a deleted release answers 404, as after any deletion.")
 	if len(handLinked) > 0 {
 		fmt.Fprintf(out, "  Releases to delete with a listening link or a label of no known source, so perhaps from a person or\n    from the artist's own page; look at them before --confirm: %d\n", handLinked)

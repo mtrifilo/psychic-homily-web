@@ -9,6 +9,8 @@ import (
 
 	"github.com/lib/pq"
 	"gorm.io/gorm"
+
+	catalogm "psychic-homily-backend/internal/models/catalog"
 )
 
 // weeklyBatch is one table of accrued releases that a weekly roundup delivers
@@ -126,6 +128,46 @@ func (s *NotificationFilterService) flushWeeklyBatch(
 			batch.name, processed-retired, processed)
 	}
 	return retired
+}
+
+// deliverToEach runs deliver for every recipient of a week. One recipient's
+// failure does not stop the others, and is returned at the end so the week stays
+// undispatched; deliver must be safe to repeat for those it reached.
+//
+// ctx is honoured between recipients too, since one week can be an unbounded
+// number of sends.
+func deliverToEach[T any](
+	ctx context.Context,
+	batch weeklyBatch,
+	week string,
+	recipients []T,
+	userID func(T) uint,
+	deliver func(T) error,
+) error {
+	failed := 0
+	for i, r := range recipients {
+		if ctx.Err() != nil {
+			return fmt.Errorf("%s delivery for week %s canceled after %d of %d recipients: %w",
+				batch.name, week, i, len(recipients), ctx.Err())
+		}
+		if err := deliver(r); err != nil {
+			log.Printf("%s notify: user %d, week %s: %v", batch.name, userID(r), week, err)
+			failed++
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%s delivery for week %s: %d of %d recipients failed",
+			batch.name, week, failed, len(recipients))
+	}
+	return nil
+}
+
+// announceableAsOf judges a release as of its accrual, so only an edit to its date
+// can drop it; the calendar moving on between accrual, delivery and reading
+// cannot.
+func announceableAsOf(accruedAt time.Time, day *string, year *int) bool {
+	ok, _ := catalogm.ReleaseAnnounceable(&catalogm.Release{ReleaseDate: day, ReleaseYear: year}, accruedAt)
+	return ok
 }
 
 // weeksReadyToFlush finds the week buckets that have closed: a week is ready

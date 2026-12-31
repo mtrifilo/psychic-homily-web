@@ -35,10 +35,15 @@ func ReleaseAnnounceable(release *Release, now time.Time) (bool, string) {
 
 	if release.ReleaseDate != nil && *release.ReleaseDate != "" {
 		// Stored as a DATE but modelled as a string (see Release.ReleaseDate), so
-		// it is parsed here rather than trusted. An unparseable value is treated
+		// it is parsed here rather than trusted. A release loaded through GORM has
+		// the day as a timestamp at midnight UTC. An unparseable value is treated
 		// as absent and falls through to the year branch, which is the same
 		// fail-closed direction the rest of this predicate takes.
-		if parsed, err := time.Parse(time.DateOnly, *release.ReleaseDate); err == nil {
+		parsed, err := time.Parse(time.DateOnly, *release.ReleaseDate)
+		if err != nil {
+			parsed, err = time.Parse(time.RFC3339, *release.ReleaseDate)
+		}
+		if err == nil {
 			// Canonical YYYY-MM-DD strings order the same as the days they name.
 			day := parsed.Format(time.DateOnly)
 			if day < oldest {

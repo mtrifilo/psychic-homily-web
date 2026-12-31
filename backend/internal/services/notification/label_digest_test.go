@@ -71,15 +71,7 @@ func (s *NotificationFilterSuite) flushLabelDigestsNow() int {
 }
 
 func (s *NotificationFilterSuite) labelDigestEntries(userID uint) []contracts.NotificationLogEntry {
-	entries, err := s.svc.GetUserNotifications(contracts.ShowViewer{UserID: userID}, 50, 0)
-	s.Require().NoError(err)
-	out := []contracts.NotificationLogEntry{}
-	for _, e := range entries {
-		if e.EntityType == notificationm.NotificationEntityLabelDigest {
-			out = append(out, e)
-		}
-	}
-	return out
+	return s.inboxRowsOf(userID, notificationm.NotificationEntityLabelDigest)
 }
 
 // labelDigest returns the reader's one row, read as "label: title, title".

@@ -1,7 +1,6 @@
 package catalog
 
 import (
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -44,32 +43,22 @@ func labelReleaseAlertsEnabled() bool {
 //
 // Best-effort: it runs in a SAVEPOINT, so a failure is logged and leaves the
 // caller's transaction, and the label link in it, intact.
-func enqueueLabelReleaseAlert(tx *gorm.DB, link catalogm.ReleaseLabel) {
+func enqueueLabelReleaseAlert(tx *gorm.DB, labelID uint, release *catalogm.Release) {
 	if !labelReleaseAlertsEnabled() {
 		return
 	}
 	now := time.Now()
+	if ok, reason := catalogm.ReleaseAnnounceable(release, now); !ok {
+		slog.Default().Debug("label roundup accrual skipped",
+			"release_id", release.ID, "label_id", labelID, "reason", reason)
+		return
+	}
 	err := tx.Transaction(func(itx *gorm.DB) error {
-		// release_date is read as YYYY-MM-DD text. Scanned into Release's string
-		// field a DATE arrives as a timestamp, which ReleaseAnnounceable cannot
-		// parse and would answer by the year alone.
-		var release catalogm.Release
-		if err := itx.Table("releases").
-			Select("id, to_char(release_date, 'YYYY-MM-DD') AS release_date, release_year").
-			Where("id = ?", link.ReleaseID).
-			Take(&release).Error; err != nil {
-			return fmt.Errorf("reading the release's date: %w", err)
-		}
-		if ok, reason := catalogm.ReleaseAnnounceable(&release, now); !ok {
-			slog.Default().Debug("label roundup accrual skipped",
-				"release_id", link.ReleaseID, "label_id", link.LabelID, "reason", reason)
-			return nil
-		}
-		return accrueLabelReleases(itx, []catalogm.ReleaseLabel{link}, now)
+		return accrueLabelReleases(itx, []catalogm.ReleaseLabel{{ReleaseID: release.ID, LabelID: labelID}}, now)
 	})
 	if err != nil {
 		slog.Default().Warn("label roundup accrual failed (label link unaffected)",
-			"release_id", link.ReleaseID, "label_id", link.LabelID, "error", err)
+			"release_id", release.ID, "label_id", labelID, "error", err)
 	}
 }
 

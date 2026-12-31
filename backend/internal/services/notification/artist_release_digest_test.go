@@ -220,11 +220,16 @@ func (s *NotificationFilterSuite) flushReleaseDigestsNow() int {
 }
 
 func (s *NotificationFilterSuite) releaseDigestEntries(userID uint) []contracts.NotificationLogEntry {
+	return s.inboxRowsOf(userID, notificationm.NotificationEntityArtistReleaseDigest)
+}
+
+// inboxRowsOf returns the reader's inbox rows of one type, enriched.
+func (s *NotificationFilterSuite) inboxRowsOf(userID uint, entityType string) []contracts.NotificationLogEntry {
 	entries, err := s.svc.GetUserNotifications(contracts.ShowViewer{UserID: userID}, 50, 0)
 	s.Require().NoError(err)
 	var out []contracts.NotificationLogEntry
 	for _, e := range entries {
-		if e.EntityType == notificationm.NotificationEntityArtistReleaseDigest {
+		if e.EntityType == entityType {
 			out = append(out, e)
 		}
 	}

@@ -714,7 +714,7 @@ func (s *LabelService) AddReleaseToLabel(labelID, releaseID uint, catalogNumber 
 			return fmt.Errorf("failed to record release-label source: %w", err)
 		}
 		if isNew {
-			enqueueLabelReleaseAlert(tx, rl)
+			enqueueLabelReleaseAlert(tx, labelID, &release)
 		}
 		return nil
 	})

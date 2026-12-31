@@ -46,6 +46,10 @@ func TestReleaseAnnounceable(t *testing.T) {
 		// back catalogue rather than slipping through on the coarser field.
 		{"a dated release ignores its year",
 			&Release{ReleaseDate: str("2001-01-01"), ReleaseYear: year(2026)}, false, NotAnnounceableBackCatalogue},
+		{"an old date as the database driver gives it",
+			&Release{ReleaseDate: str("2001-01-01T00:00:00Z"), ReleaseYear: year(2026)}, false, NotAnnounceableBackCatalogue},
+		{"a new date as the database driver gives it",
+			&Release{ReleaseDate: str(*day(now) + "T00:00:00Z"), ReleaseYear: year(1998)}, true, ""},
 	}
 
 	for _, tc := range cases {

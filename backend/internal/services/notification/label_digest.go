@@ -10,7 +10,6 @@ import (
 	"github.com/lib/pq"
 
 	authm "psychic-homily-backend/internal/models/auth"
-	catalogm "psychic-homily-backend/internal/models/catalog"
 	engagementm "psychic-homily-backend/internal/models/engagement"
 	notificationm "psychic-homily-backend/internal/models/notification"
 	"psychic-homily-backend/internal/services/contracts"
@@ -76,25 +75,15 @@ func (s *NotificationFilterService) deliverLabelDigestWeek(
 	}
 
 	now := time.Now().UTC()
-	failed := 0
-	for i, userID := range readers {
-		if ctx.Err() != nil {
-			return nil, fmt.Errorf("label digest delivery for week %s canceled after %d of %d readers: %w",
-				week, i, len(readers), ctx.Err())
-		}
-		// The claim is the delivery: a repeated or concurrent flush finds the row
-		// there and changes nothing.
-		if _, err := s.claimCoalescedAlertRow(userID, notificationm.NotificationEntityLabelDigest,
-			userID, week, notificationm.NotificationChannelInApp, now); err != nil {
-			log.Printf("label-digest notify: user %d, week %s: %v", userID, week, err)
-			failed++
-		}
-	}
-	if failed > 0 {
-		return nil, fmt.Errorf("label digest delivery for week %s: %d of %d readers failed",
-			week, failed, len(readers))
-	}
-	return members, nil
+	return members, deliverToEach(ctx, labelReleaseBatch, week, readers,
+		func(userID uint) uint { return userID },
+		func(userID uint) error {
+			// The claim is the delivery: a repeated or concurrent flush finds the
+			// row there and changes nothing.
+			_, err := s.claimCoalescedAlertRow(userID, notificationm.NotificationEntityLabelDigest,
+				userID, week, notificationm.NotificationChannelInApp, now)
+			return err
+		})
 }
 
 // loadLabelDigestWeek reads every member of the week, and the labels that have
@@ -134,14 +123,6 @@ func (s *NotificationFilterService) loadLabelDigestWeek(week string) ([]weeklyBa
 	}
 	slices.Sort(labelIDs)
 	return members, slices.Compact(labelIDs), nil
-}
-
-// announceableAsOf judges a release as of its accrual, so only an edit to its date
-// can drop it; the calendar moving on between accrual, delivery and reading
-// cannot. day is YYYY-MM-DD.
-func announceableAsOf(accruedAt time.Time, day *string, year *int) bool {
-	ok, _ := catalogm.ReleaseAnnounceable(&catalogm.Release{ReleaseDate: day, ReleaseYear: year}, accruedAt)
-	return ok
 }
 
 // labelDigestReaders returns the users who follow any of the labels and have the
@@ -197,13 +178,18 @@ func (s *NotificationFilterService) enrichLabelDigestNotifications(
 	userID uint,
 	entries []contracts.NotificationLogEntry,
 ) {
+	type weekRow struct {
+		entry            *contracts.NotificationLogEntry
+		labels, releases map[uint]struct{}
+		listed           int
+	}
 	// A reader has at most one row per week, by the unique index.
-	rowByWeek := map[string]*contracts.NotificationLogEntry{}
+	rows := map[string]*weekRow{}
 	weeks := []string{}
 	for i := range entries {
 		e := &entries[i]
 		if e.EntityType == notificationm.NotificationEntityLabelDigest && e.AlertBucket != "" {
-			rowByWeek[e.AlertBucket] = e
+			rows[e.AlertBucket] = &weekRow{entry: e, labels: map[uint]struct{}{}, releases: map[uint]struct{}{}}
 			weeks = append(weeks, e.AlertBucket)
 		}
 	}
@@ -249,24 +235,18 @@ func (s *NotificationFilterService) enrichLabelDigestNotifications(
 		return
 	}
 
-	releasesOf := map[string]map[uint]struct{}{}
-	labelsOf := map[string]map[uint]struct{}{}
-	listed := map[string]int{}
 	var listedReleases []uint
 	for _, m := range members {
-		e := rowByWeek[m.AlertWeek]
+		row := rows[m.AlertWeek]
+		e := row.entry
 		if m.FollowedAt.After(e.SentAt) || !announceableAsOf(m.AccruedAt, m.ReleaseDate, m.ReleaseYear) {
 			continue
 		}
-		if releasesOf[m.AlertWeek] == nil {
-			releasesOf[m.AlertWeek], labelsOf[m.AlertWeek] = map[uint]struct{}{}, map[uint]struct{}{}
-		}
-		releasesOf[m.AlertWeek][m.ReleaseID] = struct{}{}
-		labelsOf[m.AlertWeek][m.LabelID] = struct{}{}
-		if listed[m.AlertWeek] == labelDigestListLimit {
+		row.labels[m.LabelID], row.releases[m.ReleaseID] = struct{}{}, struct{}{}
+		if row.listed == labelDigestListLimit {
 			continue
 		}
-		listed[m.AlertWeek]++
+		row.listed++
 		listedReleases = append(listedReleases, m.ReleaseID)
 		if n := len(e.AlertLabels); n == 0 || e.AlertLabels[n-1].ID != m.LabelID {
 			e.AlertLabels = append(e.AlertLabels, contracts.AlertLabelItem{
@@ -286,8 +266,9 @@ func (s *NotificationFilterService) enrichLabelDigestNotifications(
 		// The row still lists the titles.
 		log.Printf("warning: failed to load release artists for inbox enrichment: %v", err)
 	}
-	for week, e := range rowByWeek {
-		e.AlertLabelCount, e.AlertReleaseCount = len(labelsOf[week]), len(releasesOf[week])
+	for _, row := range rows {
+		e := row.entry
+		e.AlertLabelCount, e.AlertReleaseCount = len(row.labels), len(row.releases)
 		for i := range e.AlertLabels {
 			for j := range e.AlertLabels[i].Releases {
 				release := &e.AlertLabels[i].Releases[j]

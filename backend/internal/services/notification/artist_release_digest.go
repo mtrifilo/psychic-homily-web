@@ -14,7 +14,6 @@ import (
 	"github.com/lib/pq"
 
 	authm "psychic-homily-backend/internal/models/auth"
-	catalogm "psychic-homily-backend/internal/models/catalog"
 	engagementm "psychic-homily-backend/internal/models/engagement"
 	notificationm "psychic-homily-backend/internal/models/notification"
 	"psychic-homily-backend/internal/services/contracts"
@@ -164,11 +163,7 @@ func (s *NotificationFilterService) FlushArtistReleaseDigests(
 // loadReleaseDigestWeek reads a week's members and the ones still worth
 // announcing.
 func (s *NotificationFilterService) loadReleaseDigestWeek(week string) (*releaseDigestWeek, error) {
-	// Every member row in the week, read without a time bound: the dispatch
-	// stamp is bounded by the resolved member set, never by a clock. Accrual
-	// stamps created_at before its INSERT commits, so a row can become visible
-	// after a watermark while carrying an earlier created_at, and a clock bound
-	// would retire it unread.
+	// Every member row in the week, without a time bound: see markDispatched.
 	var rows []struct {
 		ArtistID    uint      `gorm:"column:artist_id"`
 		ArtistName  string    `gorm:"column:artist_name"`
@@ -208,13 +203,7 @@ func (s *NotificationFilterService) loadReleaseDigestWeek(week string) (*release
 	resolved := make([]weeklyBatchMember, 0, len(rows))
 	for _, row := range rows {
 		resolved = append(resolved, weeklyBatchMember{SubjectID: row.ArtistID, ReleaseID: row.ReleaseID})
-		if !row.Credited {
-			continue
-		}
-		// Judged as of accrual, so only an edit to the release's date fields can
-		// drop it; the calendar moving on between accrual and flush cannot.
-		release := &catalogm.Release{ReleaseDate: row.ReleaseDate, ReleaseYear: row.ReleaseYear}
-		if ok, _ := catalogm.ReleaseAnnounceable(release, row.AccruedAt); !ok {
+		if !row.Credited || !announceableAsOf(row.AccruedAt, row.ReleaseDate, row.ReleaseYear) {
 			continue
 		}
 
@@ -263,25 +252,9 @@ func (s *NotificationFilterService) deliverReleaseDigestWeek(
 	recipients := resolveReleaseDigestRecipients(followers, prefs, batch.releases)
 
 	now := time.Now().UTC()
-	var failed int
-	for i, r := range recipients {
-		// ctx is honoured between recipients too, since one week can be an
-		// unbounded number of sends. The error leaves the week undispatched and
-		// the claim keeps already-delivered recipients silent on the next tick.
-		if ctx.Err() != nil {
-			return fmt.Errorf("release digest delivery for week %s canceled after %d of %d recipients: %w",
-				batch.week, i, len(recipients), ctx.Err())
-		}
-		if err := s.deliverReleaseDigest(r, batch, now); err != nil {
-			log.Printf("release-digest notify: user %d, week %s: %v", r.userID, batch.week, err)
-			failed++
-		}
-	}
-	if failed > 0 {
-		return fmt.Errorf("release digest delivery for week %s: %d of %d recipients failed",
-			batch.week, failed, len(recipients))
-	}
-	return nil
+	return deliverToEach(ctx, artistReleaseBatch, batch.week, recipients,
+		func(r releaseDigestRecipient) uint { return r.userID },
+		func(r releaseDigestRecipient) error { return s.deliverReleaseDigest(r, batch, now) })
 }
 
 // artistReleaseFollowers returns every follow of every artist in this week, in
@@ -764,11 +737,8 @@ func (s *NotificationFilterService) enrichArtistReleaseDigestNotifications(
 
 	byWeek := make(map[string]*weekSummary, len(buckets))
 	for _, m := range members {
-		// The predicate the flush applied, judged as of accrual, so the row does
-		// not empty out as the calendar moves on; a date corrected into back
-		// catalogue still leaves it.
-		release := &catalogm.Release{ReleaseDate: m.ReleaseDate, ReleaseYear: m.ReleaseYear}
-		if ok, _ := catalogm.ReleaseAnnounceable(release, m.AccruedAt); !ok {
+		// The predicate the flush applied.
+		if !announceableAsOf(m.AccruedAt, m.ReleaseDate, m.ReleaseYear) {
 			continue
 		}
 		// The reader's own in-app release alert for this artist, as the flush

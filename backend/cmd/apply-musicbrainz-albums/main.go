@@ -368,37 +368,36 @@ func printLabelReach(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 		fmt.Fprintf(out, "Weekly roundup of followed labels: nothing goes in it, since %s=1 is set for this run.\n", notificationm.LabelReleaseAlertsDisableFlag)
 		return nil
 	}
-	labels, fresh := []uint{}, 0
+	// The label of each album that goes in, so one can be there twice.
+	labelOf := []uint{}
 	for _, c := range p.Changes {
 		if c.LabelRoundup {
-			labels = append(labels, c.Label.LabelID)
-			fresh++
+			labelOf = append(labelOf, c.Label.LabelID)
 		}
 	}
 	var followers int
 	if err := tx.Raw(`
 SELECT count(DISTINCT b.user_id) FROM user_bookmarks b JOIN users u ON u.id = b.user_id AND u.is_active AND u.deleted_at IS NULL
-WHERE b.entity_type = ? AND b.action = ? AND b.entity_id IN ?`, engagementm.BookmarkEntityLabel, engagementm.BookmarkActionFollow, labels).Scan(&followers).Error; err != nil {
+WHERE b.entity_type = ? AND b.action = ? AND b.entity_id IN ?`, engagementm.BookmarkEntityLabel, engagementm.BookmarkActionFollow, labelOf).Scan(&followers).Error; err != nil {
 		return fmt.Errorf("counting the followers of the labels: %w", err)
 	}
-	fmt.Fprintf(out, "Weekly roundup of followed labels: %d albums go in it. At most %d followers get them: only those who turned that roundup on.\n", fresh, followers)
+	fmt.Fprintf(out, "Weekly roundup of followed labels: %d albums go in it. At most %d followers get them: only those who turned that roundup on.\n", len(labelOf), followers)
 	return nil
 }
 
 // printTold says how many of the albums to delete the roundups have.
 func printTold(out *bytes.Buffer, tx *gorm.DB, p plan) error {
-	var roundup struct{ Waiting, Told int }
-	if err := tx.Raw(`
+	for _, roundup := range []struct{ table, text string }{
+		{"artist_release_alert_batch", "In a weekly roundup that was not sent yet, and leave it: %d. In one that was sent, and disappear from it: %d.\n"},
+		{"label_release_alert_batch", "The same for the roundup of followed labels: %d, and %d.\n\n"},
+	} {
+		var n struct{ Waiting, Told int }
+		if err := tx.Raw(`
 SELECT count(DISTINCT release_id) FILTER (WHERE dispatched_at IS NULL) AS waiting, count(DISTINCT release_id) FILTER (WHERE dispatched_at IS NOT NULL) AS told
-FROM artist_release_alert_batch WHERE release_id IN ?`, releaseIDs(p.Changes)).Scan(&roundup).Error; err != nil {
-		return fmt.Errorf("reading the roundup: %w", err)
+FROM `+roundup.table+` WHERE release_id IN ?`, releaseIDs(p.Changes)).Scan(&n).Error; err != nil {
+			return fmt.Errorf("reading %s: %w", roundup.table, err)
+		}
+		fmt.Fprintf(out, roundup.text, n.Waiting, n.Told)
 	}
-	fmt.Fprintf(out, "In a weekly roundup that was not sent yet, and leave it: %d. In one that was sent, and disappear from it: %d.\n", roundup.Waiting, roundup.Told)
-	if err := tx.Raw(`
-SELECT count(DISTINCT release_id) FILTER (WHERE dispatched_at IS NULL) AS waiting, count(DISTINCT release_id) FILTER (WHERE dispatched_at IS NOT NULL) AS told
-FROM label_release_alert_batch WHERE release_id IN ?`, releaseIDs(p.Changes)).Scan(&roundup).Error; err != nil {
-		return fmt.Errorf("reading the label roundup: %w", err)
-	}
-	fmt.Fprintf(out, "The same for the roundup of followed labels: %d, and %d.\n\n", roundup.Waiting, roundup.Told)
 	return nil
 }
