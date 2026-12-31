@@ -249,6 +249,42 @@ describe('VenueInput blur confirm', () => {
     expect(onVenueSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 43 }))
   })
 
+  describe('two venues that share a name', () => {
+    const berlin = { id: 42, name: 'The Crescent', slug: 'the-crescent-berlin', city: 'Berlin' }
+    const york = { id: 43, name: 'The Crescent', slug: 'the-crescent-york', city: 'York' }
+
+    const typeNameAndLeave = async (pickFirst: boolean) => {
+      mockSearchData = { venues: [berlin, york] }
+      const onVenueSelect = vi.fn()
+      const user = userEvent.setup()
+      renderWithProviders(<SeededVenueInput onVenueSelect={onVenueSelect} />)
+      const input = screen.getByPlaceholderText('Enter venue name')
+      await user.clear(input)
+      await user.type(input, 'The')
+      if (pickFirst) {
+        fireEvent.mouseDown(screen.getByRole('option', { name: /York/ }))
+        await user.type(input, 's{Backspace}')
+      } else {
+        await user.type(input, ' Crescent')
+      }
+      await user.tab()
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 300))
+      })
+      return onVenueSelect
+    }
+
+    it('keeps the picked one when its name is edited and restored', async () => {
+      expect(await typeNameAndLeave(true)).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: 43 })
+      )
+    })
+
+    it('chooses neither for a typed name', async () => {
+      expect(await typeNameAndLeave(false)).toHaveBeenLastCalledWith(null)
+    })
+  })
+
   // The branch the early return sits directly on top of, and the only way a
   // cleared selection is ever restored: a typed name that matches a venue
   // exactly re-selects it rather than reporting a new one.

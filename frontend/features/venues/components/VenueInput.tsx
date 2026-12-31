@@ -33,6 +33,7 @@ export function VenueInput({
   const [isOpen, setIsOpen] = useState(false)
   const [searchValue, setSearchValue] = useState('')
   const justSelectedRef = useRef(false)
+  const lastPickedIdRef = useRef<number | null>(null)
 
   const { data: searchResults } = useVenueSearch({
     query: searchValue,
@@ -43,6 +44,7 @@ export function VenueInput({
   // Handle venue selection from dropdown
   const handleVenueSelect = (venue: Venue) => {
     justSelectedRef.current = true
+    lastPickedIdRef.current = venue.id
     field.handleChange(venue.name)
     onVenueSelect?.(venue)
     setIsOpen(false)
@@ -74,9 +76,15 @@ export function VenueInput({
     const value = field.state.value?.trim()
     if (value) {
       // Check for exact match and use proper casing
-      const exactMatch = filteredVenues.find(
+      const sameName = filteredVenues.filter(
         venue => venue.name.toLowerCase() === value.toLowerCase()
       )
+      // Venues in different cities can share a name. Then only the one picked
+      // last can be meant; taking any other would move the show to its city.
+      const exactMatch =
+        sameName.length === 1
+          ? sameName[0]
+          : sameName.find(venue => venue.id === lastPickedIdRef.current)
       if (exactMatch) {
         field.handleChange(exactMatch.name)
         onVenueSelect?.(exactMatch)
