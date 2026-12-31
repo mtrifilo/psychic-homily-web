@@ -183,6 +183,27 @@ describe("validateShow", () => {
 });
 
 describe("validateRelease", () => {
+  const errorsFor = (labels: unknown) =>
+    validateRelease({ title: "OK Computer", artists: ["Radiohead"], labels }).errors.map((e) => e.field);
+
+  test("accepts labels by name, and with the address of a page", () => {
+    for (const source_url of ["https://sub.pop/a?b=1#c", " http://sub.pop ", "https://-x.tumblr.com/a", "https://fa.wikipedia.org/wiki/می\u200cخواهم", "", null, undefined]) {
+      expect(errorsFor(["K Records", { name: "Sub Pop", source_url }])).toEqual([]);
+    }
+  });
+
+  test("refuses a label address that is not a full http or https one, and names the label", () => {
+    for (const source_url of ["sub.pop/a", "ftp://sub.pop/a", "https:sub.pop", "https://a b", "https://...", "https://a.com/\u202emoc", "https://a.com/\u009b", "https://a.com/\u180e", "https://a.com/\u{e0041}", "the label's site", 7, ["https://sub.pop"]]) {
+      expect(errorsFor(["K Records", { name: "Sub Pop", source_url }])).toEqual(["labels[1].source_url"]);
+    }
+  });
+
+  test("refuses a label without a name", () => {
+    for (const label of [null, 7, {}, { source_url: "https://sub.pop" }, { name: " " }]) {
+      expect(errorsFor([label])).toEqual(["labels"]);
+    }
+  });
+
   test("passes with valid data", () => {
     const result = validateRelease({ title: "OK Computer", artists: ["Radiohead"] });
     expect(result.valid).toBe(true);

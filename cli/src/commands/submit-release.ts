@@ -23,11 +23,13 @@ import {
   type CatalogRelease,
   type IdentifiedRelease,
   type ReleaseRow,
+  type StoredLabel,
 } from "../lib/uncreditedReleaseDuplicates";
 import { findCreditedMatch, type ArtistReleases, type Credit, type StoredMatch } from "../lib/creditedReleaseDuplicates";
 import * as display from "../lib/display";
 import { lookup, lookupFailure, once } from "../lib/lookup";
 import { dim } from "../lib/ansi";
+import { printable } from "../lib/radio";
 
 // -- Types --
 
@@ -41,6 +43,18 @@ interface ReleaseLinkInput {
   url: string;
 }
 
+/**
+ * A label name, or a name with the address of the page that names the label for
+ * this very release. A stored release gets only labels that have the address.
+ */
+type ReleaseLabelInput = string | { name: string; source_url?: string | null };
+
+/** A label as the code reads it; see {@link distinctLabels}. `source_url` is "" when the input gives none. */
+interface ReleaseLabel {
+  name: string;
+  source_url: string;
+}
+
 interface ReleaseInput {
   title: string;
   release_type?: string;
@@ -49,7 +63,7 @@ interface ReleaseInput {
   cover_art_url?: string;
   description?: string;
   artists: ReleaseArtistInput[];
-  labels?: string[];
+  labels?: ReleaseLabelInput[];
   /**
    * Catalogue number for this release within its label's catalogue (e.g.
    * "CRE001"). Stored on the release↔label association, so it only applies
@@ -83,6 +97,10 @@ interface ReleaseAction {
   labelNotes?: string[];
   /** The stored release this one matched. */
   stored?: CatalogRelease;
+  /** One line for each label and catalog number the stored release gets. */
+  additions?: string[];
+  /** One line for each label or catalog number the stored release does not get, and why. */
+  leftOff?: string[];
   /** Labels the catalog does not have. They are linked only if the same batch creates them first. */
   unknownLabels?: string[];
   /** Stored releases with the title, by artists who are others or not certain. They are left alone. */
@@ -179,7 +197,7 @@ function describeCatalogRelease(release: CatalogRelease): string {
   return `"${release.title}" (ID: ${release.id}; ${facts.join("; ")})`;
 }
 
-type Plan = Pick<ReleaseAction, "action" | "dupCheck" | "refusal" | "alike" | "stored">;
+type Plan = Pick<ReleaseAction, "action" | "dupCheck" | "refusal" | "alike" | "stored" | "additions" | "leftOff">;
 
 /** A release this run already plans to create, which the catalog does not have yet. */
 interface PlannedCreate {
@@ -215,7 +233,7 @@ function refuse(refusal: string): Plan {
 function dropFalseLabels(release: ReleaseInput, artistNames: string[], rules: LabelRules): string[] {
   const notes: string[] = [];
   const kept = distinctLabels(release.labels).filter((label) => {
-    const reason = rules.dropReason(label, artistNames);
+    const reason = rules.dropReason(label.name, artistNames);
     if (reason) notes.push(reason);
     return !reason;
   });
@@ -227,6 +245,96 @@ function dropFalseLabels(release: ReleaseInput, artistNames: string[], rules: La
     delete release.catalog_number;
   }
   return notes;
+}
+
+/** A label on a stored release, or one this run adds. No `id`: the catalog does not have the label yet. */
+type LabelLink = Omit<StoredLabel, "id"> & { id?: number };
+
+/**
+ * Reduce the input's labels and catalog number to what may be written to the
+ * stored release, and return a line for each change and for each thing left
+ * off. Only a label with a source may be written. One without is taken off even
+ * when the release has it, because linking it again records that a person
+ * asserted it.
+ *
+ * `links` holds the release's labels as the earlier items of this run leave
+ * them, and is brought up to date here: a second item for the release is
+ * compared with what the first one writes.
+ */
+async function applySourceRule(
+  release: ReleaseInput,
+  stored: CatalogRelease,
+  links: LabelLink[],
+  findLabel: LabelFinder,
+  overwriteCatalog: boolean,
+): Promise<Pick<Plan, "additions" | "leftOff">> {
+  const on = `on ${describeCatalogRelease(stored)}`;
+  const additions: string[] = [];
+  const leftOff: string[] = [];
+  const labels = distinctLabels(release.labels);
+  let link: LabelLink | undefined;
+  let isNew = false;
+  for (const label of labels) {
+    const known = await findLabel(label.name);
+    const existing = links.find(({ id, name }) =>
+      known ? id === known.id : normalizeForComparison(name) === normalizeForComparison(label.name),
+    );
+    if (existing) {
+      link = existing;
+      // The write finds a label by its exact name only.
+      label.name = existing.name;
+      if (!known && label.source_url) await findLabel(label.name);
+    } else if (label.source_url) {
+      link = { id: known?.id, name: label.name };
+      links.push(link);
+      isNew = true;
+      additions.push(`Label ${label.name}${known ? "" : " (not in the catalog yet)"}: ${on}, source ${label.source_url}`);
+    } else {
+      leftOff.push(`Label "${label.name}": it has no source_url; ${on}`);
+    }
+  }
+  release.labels = labels.filter((label) => label.source_url);
+
+  if (isNonEmptyString(release.catalog_number)) {
+    const number = release.catalog_number.trim();
+    const problem = catalogNumberProblem(number, labels, isNew ? undefined : link, overwriteCatalog);
+    if (link && problem === null) {
+      const before = isNew ? "" : ` instead of ${describeNumber(link)}`;
+      additions.push(`Catalog number "${number}"${before} at ${link.name}: ${on}, source ${labels[0].source_url}`);
+      link.catalog_number = number;
+    } else {
+      delete release.catalog_number;
+      if (problem) leftOff.push(`Catalog number "${number}": ${problem}; ${on}`);
+    }
+  }
+  return { additions, leftOff };
+}
+
+/**
+ * Why a catalog number is not written to a stored release, or null when it is.
+ * "" means the release has this very number. `link` is set when the release has
+ * the label already: the API changes its number, an empty one too, only
+ * when told to overwrite.
+ */
+function catalogNumberProblem(
+  number: string,
+  labels: ReleaseLabel[],
+  link: LabelLink | undefined,
+  overwrite: boolean,
+): string | null {
+  if (labels.length !== 1) return `it needs exactly one label, and the input names ${labels.length || "none"}`;
+  if (link?.catalog_number === number) return "";
+  const missing = [
+    labels[0].source_url ? "" : "a source_url on its label",
+    link && !overwrite ? '"overwrite_catalog_number": true' : "",
+  ].filter(Boolean);
+  if (missing.length === 0) return null;
+  const has = link ? `the release has ${describeNumber(link)} at ${link.name}, and ` : "";
+  return `${has}it needs ${missing.join(" and ")}`;
+}
+
+function describeNumber({ catalog_number }: LabelLink): string {
+  return catalog_number ? `"${catalog_number}"` : "no number";
 }
 
 /**
@@ -328,16 +436,20 @@ function describeTitleAndArtists({ title, id, artists, release_type, release_yea
  * Plan release actions: validate, resolve artists and labels, check duplicates.
  *
  * Pass the same `findLabel` to the writes: it remembers what was found here, so
- * a label lookup cannot fail once the release exists.
+ * a label lookup cannot fail once the release exists. `overwriteAll` is the
+ * batch-wide catalog number flag.
  */
 export async function planReleases(
   client: APIClient,
   releases: ReleaseInput[],
   findLabel: LabelFinder = once((name) => resolveLabelByName(client, name)),
   rules: LabelRules = new LabelRules(),
+  overwriteAll?: boolean,
 ): Promise<ReleaseAction[]> {
   const actions: ReleaseAction[] = [];
   const plannedCreates: PlannedCreate[] = [];
+  /** The labels of each stored release matched so far, as this run leaves them. */
+  const linksOf = new Map<number, LabelLink[]>();
   const artistReleases = once((id: number) => listReleases(client, { artist_id: String(id) }));
 
   for (const release of releases) {
@@ -382,7 +494,7 @@ export async function planReleases(
       }
 
       const placeholdersOnly = creditsOnlyPlaceholders({ resolvedArtists, unresolvedArtists });
-      const identity = await identifyRelease(release, findLabel);
+      const identity = await identifyRelease({ ...release, labels: distinctLabels(release.labels).map((label) => label.name) }, findLabel);
       unknownLabels = identity.unknownLabels;
       const inThisRun = plannedCreates.some(
         (other) =>
@@ -397,6 +509,14 @@ export async function planReleases(
       }
       if (plan.action === "create" && (placeholdersOnly || resolvedArtists.length > 0)) {
         plannedCreates.push({ identity, credited: !placeholdersOnly });
+      }
+      if (plan.stored) {
+        const { stored } = plan;
+        const links = (linksOf.get(stored.id) ?? stored.labels ?? []).map((label) => ({ ...label }));
+        const overwrite = shouldOverwriteCatalog(release, overwriteAll);
+        plan = { ...plan, ...(await applySourceRule(release, stored, links, findLabel, overwrite)) };
+        // Only now: an item whose lookup failed writes nothing.
+        linksOf.set(stored.id, links);
       }
     } catch (err) {
       actions.push({
@@ -590,42 +710,50 @@ function describeMatch({ stored, dupCheck }: ReleaseAction): string {
   return stored ? describeCatalogRelease(stored) : `"${dupCheck.existingName}", ID: ${dupCheck.existingId}`;
 }
 
-function describeLabel(label: string, { unknownLabels }: ReleaseAction): string {
-  return unknownLabels?.includes(label) ? `${label} (not in the catalog yet)` : label;
+function describeLabel({ name }: ReleaseLabel, { unknownLabels }: ReleaseAction): string {
+  return unknownLabels?.includes(name) ? `${name} (not in the catalog yet)` : name;
 }
 
-/** List every label the run would add to a release that is already stored. */
+/** List what the run would add to stored releases, and what it leaves off. */
 function displayLabelsForStored(actions: ReleaseAction[]): void {
-  const lines = actions.flatMap((action) => {
-    const { release, stored } = action;
-    if (!stored) return [];
-    const has = new Set((stored.labels ?? []).map((label) => normalizeForComparison(label.name)));
-    return distinctLabels(release.labels)
-      .filter((label) => !has.has(normalizeForComparison(label)))
-      .map((label) => `Label ${describeLabel(label, action)}: on ${describeCatalogRelease(stored)}`);
-  });
-  if (lines.length === 0) return;
-
-  display.header("Labels to add to releases we already have");
-  for (const line of lines) display.warn(line);
-  display.info(
-    "Keep a label only when a source names it for that release. The label of the artist, or of the page it came from, is not a source.",
+  displayWarnings(
+    "Labels to add to releases we already have",
+    actions.flatMap((action) => action.additions ?? []),
+    "Keep a label only when the page at its address names it for that release. A page about the label or the artist alone is not a source.",
+  );
+  displayWarnings(
+    "Left off releases we already have",
+    actions.flatMap((action) => action.leftOff ?? []),
+    'A label needs the address of the page that names it for that release: {"name": "...", "source_url": "..."}.',
   );
 }
 
-/** Label names once each, ignoring case and surrounding space, blanks dropped. */
-function distinctLabels(labels: string[] | undefined): string[] {
-  const seen = new Set<string>();
-  return (labels ?? []).filter((name) => {
-    const key = name.trim().toLowerCase();
-    if (!key || seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+function displayWarnings(heading: string, lines: string[], advice: string): void {
+  if (lines.length === 0) return;
+  display.header(heading);
+  for (const line of lines) display.warn(printable(line));
+  display.info(advice);
 }
 
 /**
- * Link a release (and its artists) to any labels specified in the release input.
+ * Labels once each, ignoring case and surrounding space, blanks dropped. Of two
+ * entries for one label, the one with a source stays.
+ */
+function distinctLabels(labels: ReleaseLabelInput[] | undefined): ReleaseLabel[] {
+  const distinct = new Map<string, ReleaseLabel>();
+  for (const label of labels ?? []) {
+    const { name, source_url } = typeof label === "string" ? { name: label, source_url: "" } : label;
+    const key = name.trim().toLowerCase();
+    const source = source_url?.trim() ?? "";
+    const earlier = distinct.get(key);
+    if (key && (!earlier || (!earlier.source_url && source))) distinct.set(key, { name: name.trim(), source_url: source });
+  }
+  return [...distinct.values()];
+}
+
+/**
+ * Link a release (and its artists) to the labels given. For a stored release,
+ * pass only what {@link applySourceRule} left.
  *
  * A catalogue number identifies a release *within one label's* catalogue
  * (`release_labels.catalog_number`), so it's only meaningful when the release
@@ -637,7 +765,7 @@ function distinctLabels(labels: string[] | undefined): string[] {
 export async function linkReleaseLabels(
   client: APIClient,
   releaseId: number,
-  labels: string[] | undefined,
+  labels: ReleaseLabelInput[] | undefined,
   artistIds: number[],
   catalogNumber?: string,
   overwrite?: boolean,
@@ -664,10 +792,10 @@ export async function linkReleaseLabels(
   }
   const catalogForLink = catalog && uniqueLabels.length === 1 ? catalog : undefined;
 
-  for (const labelName of uniqueLabels) {
+  for (const label of uniqueLabels) {
     await resolveAndLinkReleaseLabel(
       client,
-      labelName,
+      label.name,
       releaseId,
       artistIds,
       catalogForLink,
@@ -856,6 +984,11 @@ async function executeActions(
     }
   }
 
+  const incomplete = actions.filter((action) => action.leftOff?.length).length;
+  if (incomplete > 0) {
+    display.warn(`${incomplete} stored release(s) did not get a label or catalog number from the input. They are listed above, each with the reason`);
+  }
+
   return { created, updated, skipped, errors, actions };
 }
 
@@ -887,7 +1020,7 @@ export async function submitReleases(
 
   // Plan
   const findLabel: LabelFinder = once((name) => resolveLabelByName(client, name));
-  const actions = await planReleases(client, releases, findLabel, labelRules);
+  const actions = await planReleases(client, releases, findLabel, labelRules, overwriteCatalog);
 
   // Resolve tags for all releases
   const tagResolver = new TagResolver(client);
