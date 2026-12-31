@@ -673,12 +673,6 @@ func deleteArtist(tx *gorm.DB, p *rowPlan, actor uint, subject *catalogm.Artist)
 	if err != nil {
 		return nil, err
 	}
-	var edges int64
-	if err := tx.Model(&catalogm.ArtistRelationship{}).
-		Where("(source_artist_id = ? OR target_artist_id = ?) AND auto_derived", subject.ID, subject.ID).
-		Count(&edges).Error; err != nil {
-		return nil, fmt.Errorf("count the derived edges of artist %d: %w", subject.ID, err)
-	}
 	p.Record.ArtistDeleted = true
 	artists := catalog.NewArtistService(tx)
 	aliases, err := artists.GetArtistAliases(subject.ID)
@@ -693,7 +687,7 @@ func deleteArtist(tx *gorm.DB, p *rowPlan, actor uint, subject *catalogm.Artist)
 	if err := artists.DeleteArtist(subject.ID, contracts.EntityDeleteActor{UserID: actor, IsAdmin: true}); err != nil {
 		return nil, fmt.Errorf("delete artist: %w", err)
 	}
-	lines := []string{fmt.Sprintf("delete: %s; %d derived graph edge(s) deleted", collateral, edges)}
+	lines := []string{"delete: " + collateral}
 	lines = append(lines, warnings...)
 	return append(lines, fmt.Sprintf("after the delete /artists/%s answers 404", slugOf(subject))), nil
 }
@@ -711,7 +705,7 @@ type rewrittenShow struct {
 func rewriteBill(tx *gorm.DB, p *rowPlan, sh billedShow, before []billEntry,
 	req *contracts.UpdateShowRequest, newBill []contracts.CreateShowArtist) (rewrittenShow, string, error) {
 	slug := slugText(sh.Slug)
-	show, _, err := catalog.NewShowService(tx).UpdateShowWithRelations(sh.ID, req, nil, newBill, 0, true)
+	show, _, err := catalog.NewShowService(tx).UpdateShowWithRelations(sh.ID, req, nil, newBill, contracts.EntityDeleteActor{IsAdmin: true})
 	if err != nil {
 		return rewrittenShow{}, "", fmt.Errorf("update show %s: %w", slug, err)
 	}
@@ -959,6 +953,7 @@ var collateralCounts = []labeledCount{
 	{"tag(s)", "SELECT COUNT(*) FROM entity_tags WHERE entity_type = 'artist' AND entity_id = @id"},
 	{"crate item(s)", "SELECT COUNT(*) FROM collection_items WHERE entity_type = 'artist' AND entity_id = @id"},
 	{"alias(es)", "SELECT COUNT(*) FROM artist_aliases WHERE artist_id = @id"},
+	{"derived graph edge(s)", "SELECT COUNT(*) FROM artist_relationships WHERE (source_artist_id = @id OR target_artist_id = @id) AND auto_derived"},
 }
 
 // summaryCounts are the counts describeArtist prints.

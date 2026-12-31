@@ -168,7 +168,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_Unchan
 		TicketURL:      stringPtr("https://tickets.example.com/1"),
 		ImageURL:       stringPtr("https://example.com/flyer.jpg"),
 	}
-	resp, _, err := suite.showService.UpdateShowWithRelations(created.ID, restated, nil, nil, 1, true)
+	resp, _, err := suite.showService.UpdateShowWithRelations(created.ID, restated, nil, nil, deleteAsAdmin())
 	suite.Require().NoError(err)
 	suite.Equal(before.Title, resp.Title)
 	suite.True(pinned.Equal(suite.storedShowUpdatedAt(created.ID)), "a save that changes nothing must not move updated_at")
@@ -189,7 +189,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_Change
 	resp, _, err := suite.showService.UpdateShowWithRelations(created.ID, &contracts.UpdateShowRequest{
 		Title:   &before.Title, // restated, unchanged
 		MusicAt: contracts.NullableSet(music),
-	}, nil, nil, 1, true)
+	}, nil, nil, deleteAsAdmin())
 	suite.Require().NoError(err)
 	suite.Require().NotNil(resp.MusicAt)
 	suite.Equal(music.Unix(), resp.MusicAt.Unix())
@@ -206,7 +206,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_BillCh
 	pinned := suite.pinShowUpdatedAt(created.ID)
 
 	sameBill := []contracts.CreateShowArtist{{ID: &headlinerID, IsHeadliner: boolPtr(true)}}
-	_, _, err := suite.showService.UpdateShowWithRelations(created.ID, nil, nil, sameBill, 1, true)
+	_, _, err := suite.showService.UpdateShowWithRelations(created.ID, nil, nil, sameBill, deleteAsAdmin())
 	suite.Require().NoError(err)
 	suite.True(pinned.Equal(suite.storedShowUpdatedAt(created.ID)), "restating the stored bill must not move updated_at")
 
@@ -214,7 +214,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_BillCh
 		{ID: &headlinerID, IsHeadliner: boolPtr(true)},
 		{Name: "New Opener", IsHeadliner: boolPtr(false)},
 	}
-	resp, _, err := suite.showService.UpdateShowWithRelations(created.ID, nil, nil, withOpener, 1, true)
+	resp, _, err := suite.showService.UpdateShowWithRelations(created.ID, nil, nil, withOpener, deleteAsAdmin())
 	suite.Require().NoError(err)
 	suite.Len(resp.Artists, 2)
 	stamped := suite.storedShowUpdatedAt(created.ID)
@@ -228,7 +228,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_BillCh
 		{ID: &openerID, IsHeadliner: boolPtr(true)},
 		{ID: &headlinerID, IsHeadliner: boolPtr(false)},
 	}
-	_, _, err = suite.showService.UpdateShowWithRelations(created.ID, nil, nil, swapped, 1, true)
+	_, _, err = suite.showService.UpdateShowWithRelations(created.ID, nil, nil, swapped, deleteAsAdmin())
 	suite.Require().NoError(err)
 	suite.True(suite.storedShowUpdatedAt(created.ID).After(pinned), "a role or order change on the same artists must move updated_at")
 }
@@ -240,12 +240,12 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_VenueC
 	pinned := suite.pinShowUpdatedAt(created.ID)
 
 	sameVenue := []contracts.CreateShowVenue{{ID: &venueID}}
-	_, _, err := suite.showService.UpdateShowWithRelations(created.ID, nil, sameVenue, nil, 1, true)
+	_, _, err := suite.showService.UpdateShowWithRelations(created.ID, nil, sameVenue, nil, deleteAsAdmin())
 	suite.Require().NoError(err)
 	suite.True(pinned.Equal(suite.storedShowUpdatedAt(created.ID)), "restating the stored venue must not move updated_at")
 
 	other := suite.createTestVenue("Other Room", "Phoenix", "AZ", true)
-	_, _, err = suite.showService.UpdateShowWithRelations(created.ID, nil, []contracts.CreateShowVenue{{ID: &other.ID}}, nil, 1, true)
+	_, _, err = suite.showService.UpdateShowWithRelations(created.ID, nil, []contracts.CreateShowVenue{{ID: &other.ID}}, nil, deleteAsAdmin())
 	suite.Require().NoError(err)
 	suite.True(suite.storedShowUpdatedAt(created.ID).After(pinned), "a venue change must move updated_at")
 }

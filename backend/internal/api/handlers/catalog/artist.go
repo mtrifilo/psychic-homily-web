@@ -1044,8 +1044,7 @@ type DeleteArtistRequest struct {
 }
 
 // DeleteArtistHandler handles DELETE /artists/{artist_id}
-// Returns 409 Conflict, to admins too, while the artist has shows, releases,
-// labels, festival slots, radio plays or something a person recorded.
+// Returns 409 Conflict, to admins too, while a row in artistFKDecisions refuses.
 //
 // This route is authenticated but NOT admin-gated, unlike the five sibling
 // entity deletes, because the show form offers to clean up artists its own edit

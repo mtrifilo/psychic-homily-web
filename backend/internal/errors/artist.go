@@ -9,9 +9,8 @@ import (
 const (
 	CodeArtistNotFound = "ARTIST_NOT_FOUND"
 	CodeArtistHasShows = "ARTIST_HAS_SHOWS"
-	// CodeArtistHasRecords indicates a delete of an artist that releases, labels,
-	// festival slots, radio plays or something a person recorded still refer to.
-	// It refuses admins too.
+	// CodeArtistHasRecords indicates a delete of an artist that other records
+	// still refer to. It refuses admins too.
 	CodeArtistHasRecords = "ARTIST_HAS_RECORDS"
 	// CodeArtistHasOtherUsersEngagement indicates a NON-ADMIN tried to delete an
 	// artist that other people have followed, tagged, saved or subscribed to.

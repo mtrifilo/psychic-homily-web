@@ -21,21 +21,9 @@ import (
 // entityRefDeleteDispositions, and entity_delete_gate.go reads those for a
 // non-admin.
 
-// artistFKRemainder is what happens to the rows of one foreign key that do not
-// refuse the delete.
-type artistFKRemainder int
-
-const (
-	// artistFKRemainderUndecided is the zero value and never a legal entry.
-	artistFKRemainderUndecided artistFKRemainder = iota
-	// noRowRemains: every row refuses, so a delete that goes ahead finds none.
-	noRowRemains
-	// cascadesWithArtist: the foreign key's ON DELETE CASCADE removes them.
-	cascadesWithArtist
-	// clearedBeforeDelete: the foreign key has no ON DELETE clause, so
-	// DeleteArtist removes them itself.
-	clearedBeforeDelete
-)
+// showArtistsArtistID is the column checkArtistDelete reports as
+// ErrArtistHasShows.
+const showArtistsArtistID = "show_artists.artist_id"
 
 // everyRow is the refuseWhen of a column whose every row refuses.
 const everyRow = "TRUE"
@@ -45,7 +33,9 @@ type artistFKDecision struct {
 	// column is "table.column". A table with two artist columns has two entries.
 	column string
 	// refuseWhen is the SQL condition, over the row as r, under which a row
-	// refuses the delete. Empty when none does.
+	// refuses the delete. Empty when none does. The rows it does not match go with
+	// the artist: by the foreign key's ON DELETE CASCADE, or for
+	// artist_relationships, whose keys have none, by clearComputedArtistLinks.
 	refuseWhen string
 	// has completes "Cannot delete artist: it still has ...". Empty when no row
 	// refuses.
@@ -53,8 +43,6 @@ type artistFKDecision struct {
 	// adminOnly marks rows only admins can see. The refusal names them to an
 	// admin only.
 	adminOnly bool
-	// remainder is what happens to the rows refuseWhen does not match.
-	remainder artistFKRemainder
 }
 
 // artistLinkStatedOrVoted matches, over artist_relationships r, a link a person
@@ -77,49 +65,49 @@ const artistLinksHas = "links to other artists that people added or voted on"
 // stay. TestEveryArtistForeignKeyHasADeleteDecision compares this list with the
 // schema.
 var artistFKDecisions = []artistFKDecision{
-	// A bill. checkArtistDelete turns this one into ErrArtistHasShows.
-	{column: "show_artists.artist_id", refuseWhen: everyRow, has: "shows", remainder: noRowRemains},
+	// A bill.
+	{column: showArtistsArtistID, refuseWhen: everyRow, has: "shows"},
 	// A credit. The release would stay without its artist.
-	{column: "artist_releases.artist_id", refuseWhen: everyRow, has: "releases", remainder: noRowRemains},
+	{column: "artist_releases.artist_id", refuseWhen: everyRow, has: "releases"},
 	// A place on a label's roster.
-	{column: "artist_labels.artist_id", refuseWhen: everyRow, has: "labels", remainder: noRowRemains},
+	{column: "artist_labels.artist_id", refuseWhen: everyRow, has: "labels"},
 	// A day in a festival's lineup, with its billing and a cited cancellation.
-	{column: "festival_artists.artist_id", refuseWhen: everyRow, has: "festival slots", remainder: noRowRemains},
+	{column: "festival_artists.artist_id", refuseWhen: everyRow, has: "festival slots"},
 	// The key is SET NULL, which leaves a play marked matched with no artist, and
 	// no rematch looks at such a play again (scopePlaysForArtistRematch).
-	{column: "radio_plays.artist_id", refuseWhen: everyRow, has: "radio plays", remainder: noRowRemains},
+	{column: "radio_plays.artist_id", refuseWhen: everyRow, has: "radio plays"},
 	// Another name an admin added, or the name of an artist merged into this one,
 	// which is then the only trace of that artist's name.
-	{column: "artist_aliases.artist_id", refuseWhen: everyRow, has: "aliases", remainder: noRowRemains},
+	{column: "artist_aliases.artist_id", refuseWhen: everyRow, has: "aliases"},
 	// A person's fact about two artists, and other people's votes on it, belong to
 	// the other artist too. A link only jobs assert is cleared.
-	{column: "artist_relationships.source_artist_id", refuseWhen: artistLinkStatedOrVoted, has: artistLinksHas, remainder: clearedBeforeDelete},
-	{column: "artist_relationships.target_artist_id", refuseWhen: artistLinkStatedOrVoted, has: artistLinksHas, remainder: clearedBeforeDelete},
+	{column: "artist_relationships.source_artist_id", refuseWhen: artistLinkStatedOrVoted, has: artistLinksHas},
+	{column: "artist_relationships.target_artist_id", refuseWhen: artistLinkStatedOrVoted, has: artistLinksHas},
 	// A report a person filed, with the admin's notes. Contributor profiles count
 	// them by reporter and by reviewer.
-	{column: "artist_reports.artist_id", refuseWhen: everyRow, has: "reports", adminOnly: true, remainder: noRowRemains},
+	{column: "artist_reports.artist_id", refuseWhen: everyRow, has: "reports", adminOnly: true},
 	// An admin's verdict on a found link refuses. One nobody has reviewed is a
 	// job's guess about an artist that is going away.
 	{
 		column:     "artist_link_suggestions.artist_id",
 		refuseWhen: "r.status <> '" + catalogm.LinkSuggestionStatusPending + "'",
-		has:        "reviewed link suggestions", adminOnly: true, remainder: cascadesWithArtist,
+		has:        "reviewed link suggestions", adminOnly: true,
 	},
 
 	// Triggers derive it from show_artists, so an artist without shows has none.
-	{column: "show_dedup_keys.artist_id", remainder: cascadesWithArtist},
+	{column: "show_dedup_keys.artist_id"},
 	// How often two artists are played together, computed from radio_plays.
-	{column: "radio_artist_affinity.artist_a_id", remainder: cascadesWithArtist},
-	{column: "radio_artist_affinity.artist_b_id", remainder: cascadesWithArtist},
+	{column: "radio_artist_affinity.artist_a_id"},
+	{column: "radio_artist_affinity.artist_b_id"},
 	// The label of a computed community. Its members show without one until the
 	// next community run.
-	{column: "artist_communities.label_artist_id", remainder: cascadesWithArtist},
+	{column: "artist_communities.label_artist_id"},
 	// Which weekly roundup announces a release, accrued from a credit. A delivered
 	// roundup names the records that remain.
-	{column: "artist_release_alert_batch.artist_id", remainder: cascadesWithArtist},
+	{column: "artist_release_alert_batch.artist_id"},
 	// When the MusicBrainz pass last had an answer for this artist. Only that pass
 	// reads it, to choose its order.
-	{column: "musicbrainz_artist_rels_last_answers.artist_id", remainder: cascadesWithArtist},
+	{column: "musicbrainz_artist_rels_last_answers.artist_id"},
 }
 
 // adminOnlyRecords names adminOnly rows to a caller who is not an admin.
@@ -146,28 +134,7 @@ func checkArtistDelete(tx *gorm.DB, artistID uint, actor contracts.EntityDeleteA
 		return nil, err
 	}
 	if len(blocking) > 0 {
-		refusal := &artistDeleteRefusal{}
-		var has []string
-		for _, d := range blocking {
-			refusal.blockedBy = append(refusal.blockedBy, d.column)
-			name := d.has
-			if d.adminOnly && !actor.IsAdmin {
-				name = adminOnlyRecords
-			}
-			if !slices.Contains(has, name) {
-				has = append(has, name)
-			}
-		}
-		if slices.Contains(refusal.blockedBy, "show_artists.artist_id") {
-			var shows int64
-			if err := tx.Model(&catalogm.ShowArtist{}).Where("artist_id = ?", artistID).Count(&shows).Error; err != nil {
-				return nil, fmt.Errorf("failed to count the artist's shows: %w", err)
-			}
-			refusal.err = apperrors.ErrArtistHasShows(artistID, shows)
-		} else {
-			refusal.err = apperrors.ErrArtistHasRecords(artistID, has)
-		}
-		return refusal, nil
+		return refuseOverRecords(tx, artistID, blocking, actor)
 	}
 
 	if actor.IsAdmin {
@@ -184,6 +151,33 @@ func checkArtistDelete(tx *gorm.DB, artistID uint, actor contracts.EntityDeleteA
 		}, nil
 	}
 	return nil, nil
+}
+
+// refuseOverRecords words the refusal for the decisions that have a refusing row.
+// An artist on a bill gets ErrArtistHasShows, whatever else refuses.
+func refuseOverRecords(tx *gorm.DB, artistID uint, blocking []artistFKDecision, actor contracts.EntityDeleteActor) (*artistDeleteRefusal, error) {
+	refusal := &artistDeleteRefusal{}
+	var has []string
+	for _, d := range blocking {
+		refusal.blockedBy = append(refusal.blockedBy, d.column)
+		name := d.has
+		if d.adminOnly && !actor.IsAdmin {
+			name = adminOnlyRecords
+		}
+		if !slices.Contains(has, name) {
+			has = append(has, name)
+		}
+	}
+	if !slices.Contains(refusal.blockedBy, showArtistsArtistID) {
+		refusal.err = apperrors.ErrArtistHasRecords(artistID, has)
+		return refusal, nil
+	}
+	var shows int64
+	if err := tx.Model(&catalogm.ShowArtist{}).Where("artist_id = ?", artistID).Count(&shows).Error; err != nil {
+		return nil, fmt.Errorf("failed to count the artist's shows: %w", err)
+	}
+	refusal.err = apperrors.ErrArtistHasShows(artistID, shows)
+	return refusal, nil
 }
 
 // artistFKRowsRefusingDelete returns the decisions that have a refusing row for

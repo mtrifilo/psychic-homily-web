@@ -62,7 +62,7 @@ func TestUpdateShowHandler_RejectsSSRFImageURL(t *testing.T) {
 				GetShowFn: func(uint) (*contracts.ShowResponse, error) {
 					return &contracts.ShowResponse{ID: 1, SubmittedBy: &userID, Status: "pending"}, nil
 				},
-				UpdateShowWithRelationsFn: func(uint, *contracts.UpdateShowRequest, []contracts.CreateShowVenue, []contracts.CreateShowArtist, uint, bool) (*contracts.ShowResponse, []contracts.OrphanedArtist, error) {
+				UpdateShowWithRelationsFn: func(uint, *contracts.UpdateShowRequest, []contracts.CreateShowVenue, []contracts.CreateShowArtist, contracts.EntityDeleteActor) (*contracts.ShowResponse, []contracts.OrphanedArtist, error) {
 					t.Fatal("the show service must NOT be reached with an SSRF image_url")
 					return nil, nil, nil
 				},
@@ -87,7 +87,7 @@ func TestUpdateShowHandler_AcceptsPublicImageURL(t *testing.T) {
 		GetShowFn: func(uint) (*contracts.ShowResponse, error) {
 			return &contracts.ShowResponse{ID: 1, SubmittedBy: &userID, Status: "pending"}, nil
 		},
-		UpdateShowWithRelationsFn: func(showID uint, _ *contracts.UpdateShowRequest, _ []contracts.CreateShowVenue, _ []contracts.CreateShowArtist, _ uint, _ bool) (*contracts.ShowResponse, []contracts.OrphanedArtist, error) {
+		UpdateShowWithRelationsFn: func(showID uint, _ *contracts.UpdateShowRequest, _ []contracts.CreateShowVenue, _ []contracts.CreateShowArtist, _ contracts.EntityDeleteActor) (*contracts.ShowResponse, []contracts.OrphanedArtist, error) {
 			reached = true
 			return &contracts.ShowResponse{ID: showID}, nil, nil
 		},

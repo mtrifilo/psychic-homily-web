@@ -11,11 +11,12 @@ import (
 	apperrors "psychic-homily-backend/internal/errors"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/contracts"
+	"psychic-homily-backend/internal/testutil"
 )
 
-// Every column with a foreign key to artists has a decision, and the decision
-// says what the schema does: a row left to the cascade has one, and a row
-// DeleteArtist clears itself has no ON DELETE clause to do it.
+// Every column with a foreign key to artists has a decision, and the rows that do
+// not refuse really go with the artist: the key cascades, or DeleteArtist clears
+// them.
 func (s *ArtistDeleteRefsSuite) TestEveryArtistForeignKeyHasADeleteDecision() {
 	var keys []struct {
 		Col      string
@@ -46,16 +47,14 @@ func (s *ArtistDeleteRefsSuite) TestEveryArtistForeignKeyHasADeleteDecision() {
 
 	for _, d := range artistFKDecisions {
 		s.Equal(d.refuseWhen == "", d.has == "", "%s: a refusal needs a name for its rows", d.column)
-		switch d.remainder {
-		case noRowRemains:
-			s.Equal(everyRow, d.refuseWhen, "%s: only a column whose every row refuses leaves none", d.column)
-		case cascadesWithArtist:
-			s.Equal("c", onDelete[d.column], "%s is left to a cascade its foreign key does not have", d.column)
-		case clearedBeforeDelete:
-			s.Equal("a", onDelete[d.column], "%s is cleared by hand, but its foreign key has an ON DELETE clause", d.column)
-		default:
-			s.Failf("no decision", "%s says nothing about the rows that do not refuse", d.column)
+		if d.refuseWhen == everyRow {
+			continue
 		}
+		want := "c" // ON DELETE CASCADE
+		if strings.HasPrefix(d.column, "artist_relationships.") {
+			want = "a" // no ON DELETE clause: clearComputedArtistLinks removes them
+		}
+		s.Equal(want, onDelete[d.column], "%s: what takes the rows that do not refuse?", d.column)
 	}
 }
 
@@ -232,7 +231,7 @@ func (s *ArtistDeleteRefsSuite) TestDeleteArtist_TakesWhatJobsComputed() {
 		}).Error, seed)
 	}
 	for _, d := range artistFKDecisions {
-		if d.remainder != noRowRemains && d.column != "show_dedup_keys.artist_id" {
+		if d.refuseWhen != everyRow && d.column != "show_dedup_keys.artist_id" {
 			s.Require().Equal(int64(1), s.countRows(d.column, artist.ID), "%s was not seeded", d.column)
 		}
 	}
@@ -261,25 +260,22 @@ func (s *ArtistDeleteRefsSuite) TestDeleteArtist_RefusesOverAVoteOnAComputedLink
 	s.Equal(int64(1), s.countRows("artist_relationship_votes.source_artist_id", artist.ID))
 }
 
-// deleteBehind runs write in a transaction, starts the delete, waits until the
-// delete waits for that transaction, runs finish in it and commits. It returns
-// the delete's error.
+// deleteBehind runs write in a transaction, starts the delete, runs finish in the
+// transaction once the delete waits for it, and commits. It returns the delete's
+// error.
 func (s *ArtistDeleteRefsSuite) deleteBehind(artistID uint, write, finish func(tx *gorm.DB) error) error {
-	deleted := make(chan error, 1)
+	var deleted <-chan error
 	s.Require().NoError(s.db.Transaction(func(tx *gorm.DB) error {
 		if err := write(tx); err != nil {
 			return err
 		}
-		go func() { deleted <- s.svc.DeleteArtist(artistID, deleteAsAdmin()) }()
-		s.Require().Eventually(func() bool {
-			var waiting int64
-			err := s.db.Raw(`SELECT count(*) FROM pg_stat_activity
-				WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting).Error
-			return err == nil && waiting > 0
-		}, 10*time.Second, 20*time.Millisecond, "the delete did not wait for the open write")
+		deleted = testutil.StartOnAnotherConnection(s.T(), s.db, func() error {
+			return s.svc.DeleteArtist(artistID, deleteAsAdmin())
+		})
+		s.Require().Empty(deleted, "the delete did not wait for the open write")
 		return finish(tx)
 	}))
-	return <-deleted
+	return testutil.AwaitConcurrentWrite(s.T(), deleted)
 }
 
 // A credit that is being written when the delete starts is seen by it.
@@ -340,9 +336,10 @@ func (s *ArtistDeleteRefsSuite) TestShowEditOffersOnlyDeletableArtists() {
 				s.Require().NoError(s.db.Exec(`INSERT INTO show_artists (show_id, artist_id, position)
 					VALUES (?, ?, 0), (?, ?, 1)`, show.ID, artist.ID, show.ID, stays.ID).Error)
 				tc.seed(artist.ID)
+				actor := contracts.EntityDeleteActor{UserID: editor.ID, IsAdmin: asAdmin}
 
 				_, orphans, err := (&ShowService{db: s.db}).UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{}, nil,
-					[]contracts.CreateShowArtist{{ID: &stays.ID}}, editor.ID, asAdmin)
+					[]contracts.CreateShowArtist{{ID: &stays.ID}}, actor)
 				s.Require().NoError(err)
 
 				want := tc.toUser
@@ -355,7 +352,7 @@ func (s *ArtistDeleteRefsSuite) TestShowEditOffersOnlyDeletableArtists() {
 				} else {
 					s.Empty(orphans)
 				}
-				err = s.svc.DeleteArtist(artist.ID, contracts.EntityDeleteActor{UserID: editor.ID, IsAdmin: asAdmin})
+				err = s.svc.DeleteArtist(artist.ID, actor)
 				s.Equal(want, err == nil, "the edit and the delete disagree: %v", err)
 			})
 		}

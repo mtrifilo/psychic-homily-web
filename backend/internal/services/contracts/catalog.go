@@ -2899,7 +2899,7 @@ type ShowServiceInterface interface {
 	GetShows(filters map[string]interface{}, page ShowsQuery) ([]*ShowResponse, int64, error)
 	GetUserSubmissions(userID uint, limit, offset int) ([]ShowResponse, int, error)
 	UpdateShow(showID uint, req *UpdateShowRequest) (*ShowResponse, error)
-	UpdateShowWithRelations(showID uint, req *UpdateShowRequest, venues []CreateShowVenue, artists []CreateShowArtist, editorID uint, isAdmin bool) (*ShowResponse, []OrphanedArtist, error)
+	UpdateShowWithRelations(showID uint, req *UpdateShowRequest, venues []CreateShowVenue, artists []CreateShowArtist, editor EntityDeleteActor) (*ShowResponse, []OrphanedArtist, error)
 	// GetUpcomingShows returns one page of upcoming shows plus a next-page
 	// cursor and the filter-aware total matching set size (ignores cursor —
 	// total is always the full matching upcoming catalog for these filters).

@@ -349,7 +349,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestPlaceholderActsStayOnTheBill()
 	})
 	suite.Equal([]string{"TBA"}, names(only.Artists))
 
-	edited, _, err := suite.showService.UpdateShowWithRelations(only.ID, &contracts.UpdateShowRequest{}, nil, bill, 1, true)
+	edited, _, err := suite.showService.UpdateShowWithRelations(only.ID, &contracts.UpdateShowRequest{}, nil, bill, deleteAsAdmin())
 	suite.Require().NoError(err)
 	suite.Equal(want, names(edited.Artists))
 }

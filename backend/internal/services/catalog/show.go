@@ -1067,7 +1067,7 @@ func (s *ShowService) UpdateShow(showID uint, req *contracts.UpdateShowRequest) 
 		return nil, fmt.Errorf("database not initialized")
 	}
 
-	if _, _, err := s.UpdateShowWithRelations(showID, req, nil, nil, 0, false); err != nil {
+	if _, _, err := s.UpdateShowWithRelations(showID, req, nil, nil, contracts.EntityDeleteActor{}); err != nil {
 		return nil, err
 	}
 
@@ -1081,8 +1081,7 @@ func (s *ShowService) UpdateShow(showID uint, req *contracts.UpdateShowRequest) 
 // except a name that is now one of the artists (dropTextActsBilledAsArtists).
 // A request that changes the title or the artists must leave the show with one or
 // the other (checkShowIdentity).
-// If isAdmin is true, new venues created during update are automatically verified.
-// editorID is who edits the show; with isAdmin it decides which artists they may delete.
+// If editor is an admin, new venues created during update are automatically verified.
 // Returns the updated show response and the artists the edit left without a show
 // that the editor may delete.
 func (s *ShowService) UpdateShowWithRelations(
@@ -1090,8 +1089,7 @@ func (s *ShowService) UpdateShowWithRelations(
 	req *contracts.UpdateShowRequest,
 	venues []contracts.CreateShowVenue,
 	artists []contracts.CreateShowArtist,
-	editorID uint,
-	isAdmin bool,
+	editor contracts.EntityDeleteActor,
 ) (*contracts.ShowResponse, []contracts.OrphanedArtist, error) {
 	if s.db == nil {
 		return nil, nil, fmt.Errorf("database not initialized")
@@ -1144,7 +1142,7 @@ func (s *ShowService) UpdateShowWithRelations(
 			return err
 		}
 
-		venueResponses, err := s.replaceShowVenues(tx, showID, venues, isAdmin)
+		venueResponses, err := s.replaceShowVenues(tx, showID, venues, editor.IsAdmin)
 		if err != nil {
 			return err
 		}
@@ -1160,8 +1158,7 @@ func (s *ShowService) UpdateShowWithRelations(
 				return err
 			}
 		}
-		artistResponses, orphaned, err := s.replaceShowArtists(tx, showID, artists,
-			contracts.EntityDeleteActor{UserID: editorID, IsAdmin: isAdmin})
+		artistResponses, orphaned, err := s.replaceShowArtists(tx, showID, artists, editor)
 		if err != nil {
 			return err
 		}
@@ -1184,7 +1181,7 @@ func (s *ShowService) UpdateShowWithRelations(
 		nameChanged := changed["title"] != nil || !slices.Equal(before.bill, after.bill)
 		nightChanged := changed["event_date"] != nil || !slices.Equal(before.venueIDs, after.venueIDs)
 		edited := *show
-		if isAdmin {
+		if editor.IsAdmin {
 			edited.SubmittedBy = nil
 		}
 		if err := checkShowIdentity(tx, &edited, nameChanged, nightChanged); err != nil {
