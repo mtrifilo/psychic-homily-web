@@ -142,7 +142,7 @@ func (d *decider) weigh(candidates map[uint][]*albumlabels.Candidate, onLabels [
 			}
 		}
 		slices.SortFunc(of, stronger)
-		label := albumlabels.Label{OurLabel: l.OurLabel, Place: l.Place.String(), Founded: l.Founded, Roster: roster, Stored: stored[l.LabelID], Candidates: []albumlabels.Candidate{}}
+		label := albumlabels.Label{OurLabel: l.OurLabel, Place: l.String(), Founded: l.Founded, Roster: roster, Stored: stored[l.LabelID], Candidates: []albumlabels.Candidate{}}
 		seen := map[*ourRelease]bool{}
 		for _, c := range of {
 			for _, release := range releasesOn[c.MBID] {
