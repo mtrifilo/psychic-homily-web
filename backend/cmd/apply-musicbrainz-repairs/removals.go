@@ -39,8 +39,8 @@ type releaseRemoval struct {
 	ID       uint   `json:"id"`
 	Title    string `json:"title"`
 	ArtistID uint   `json:"artist_id"`
-	// Reviewed lifts what the import of the release by an admin left, and nothing
-	// that anybody did with it later.
+	// Reviewed lifts what the admin left who imported the release, and nothing that
+	// anybody else did with it.
 	Reviewed bool `json:"reviewed"`
 }
 
@@ -368,8 +368,9 @@ func printNextPhotos(out *bytes.Buffer, tx *gorm.DB, changes []change, now artis
     without a photo up by NAME. Where MusicBrainz has one act of that name, its photo is taken unless our
     artist has another Spotify, Bandcamp or SoundCloud link than that act. Of several, only a link that both
     have picks one.
+  backfill-spotify-images, which a person runs, takes the photo of the artist's own Spotify link.
   The sweep passes over an artist that it looked up in the last 90 days (IMAGE_ENRICH_SWEEP_REATTEMPT_DAYS).
-    Nothing holds it, or the command, back for good. This run does not touch that date.
+    Nothing holds it, or the commands, back for good. This run does not touch that date.
 `)
 	for _, c := range changes {
 		var looked string
@@ -382,7 +383,7 @@ func printNextPhotos(out *bytes.Buffer, tx *gorm.DB, changes []change, now artis
 				links = append(links, *link)
 			}
 		}
-		fmt.Fprintf(out, "    artist %d %q: last looked up by the sweep %s, links that can keep it out %q\n", c.ArtistID, c.Name, looked, links)
+		fmt.Fprintf(out, "    artist %d %q: last looked up by the sweep %s, links that can keep out the photo of a namesake %q\n", c.ArtistID, c.Name, looked, links)
 	}
 	fmt.Fprintln(out)
 	return nil

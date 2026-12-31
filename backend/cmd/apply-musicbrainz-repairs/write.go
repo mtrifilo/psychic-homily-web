@@ -73,23 +73,18 @@ WHERE p.id = v.id AND p.release_id = v.release_id`); err != nil {
 		}
 	}
 	if len(releaseIDs) > 0 {
-		if err := expect(tx.Exec(`DELETE FROM `+imageQueue+` WHERE entity_type = 'release' AND entity_id IN ?`, releaseIDs), len(releases[imageQueue])); err != nil {
-			return fmt.Errorf("deleting the waiting cover searches: %w", err)
-		}
 		if len(releases[tagTable]) > 0 {
 			if err := catalog.AddTagUsage(tx, catalogm.TagEntityRelease, releaseIDs, -1); err != nil {
 				return err
 			}
 		}
-		for _, t := range copiedTables {
-			if !t.lateLock || len(releases[t.name]) == 0 {
+		for _, table := range []string{imageQueue, tagTable, voteTable} {
+			// A new tag or vote is found below, a new search is not.
+			if table != imageQueue && len(releases[table]) == 0 {
 				continue
 			}
-			// Only the copied rows, so that a new one is still there to be found below.
-			if err := execOnAll(tx, releases[t.name], fmt.Sprintf(`
-DELETE FROM %[1]s t USING jsonb_populate_recordset(NULL::%[1]s, CAST(? AS jsonb)) v
-WHERE t.entity_type = 'release' AND t.entity_id = v.entity_id AND to_jsonb(t) = to_jsonb(v)`, t.name)); err != nil {
-				return fmt.Errorf("deleting the tags of the releases: %w", err)
+			if err := expect(tx.Exec(`DELETE FROM `+table+` WHERE entity_type = 'release' AND entity_id IN ?`, releaseIDs), len(releases[table])); err != nil {
+				return fmt.Errorf("deleting the rows of %s: %w", table, err)
 			}
 		}
 		if err := expect(tx.Exec(`DELETE FROM releases WHERE id IN ?`, releaseIDs), len(releaseIDs)); err != nil {

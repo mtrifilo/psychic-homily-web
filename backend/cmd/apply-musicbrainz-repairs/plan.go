@@ -125,7 +125,7 @@ const (
 	skipHeld       = "another of our artists has the old value since"
 	skipBack       = "it exists again"
 	skipTaken      = "another release has its address, now or before, or its MusicBrainz id"
-	skipNoNamed    = "something that its rows name no longer exists"
+	skipNoNamed    = "a label or a tag of the release no longer exists"
 	skipNoColumn   = "the record has a value for a column that no longer exists"
 	skipNoPartner  = "the other artist no longer exists"
 	skipPlay       = "the play is gone, or was matched again since"

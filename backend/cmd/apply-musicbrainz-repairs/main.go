@@ -56,8 +56,8 @@
 // A player and a photo go with every column that says where they came from, only
 // while the address is the one of the list. The match, the links and the place of
 // the artist stay. A release goes as above. "reviewed" lifts what an admin's import
-// of it leaves: its entry in the admin log, its tags with the vote of whoever set
-// them, and its labels. Whatever else a person did with it, or a second credited
+// of it leaves: its entry in the admin log, the tags and votes of that same admin,
+// and its labels. Whatever else a person did with it, or a second credited
 // artist, keeps it all the same. An album player that came from a deleted release is
 // replaced by the next one by the catalog's rule, or emptied. The dry run says what
 // could put a player or a photo in again.
@@ -70,7 +70,7 @@
 // public.
 //
 // The undo puts back a value only where the one from the repair is still stored,
-// and each release with its old id, address, times, credits, labels and links,
+// and each release with its old id, address, times, credits, labels, tags and links,
 // unless another release has the address or the MusicBrainz id by now. Each record
 // is undone by itself, in any order; where two runs wrote the same field, undo the
 // later one first, since the earlier one no longer finds its own value.
@@ -258,6 +258,18 @@ func openSaved(opts options, target string) (mbtool.ApplyRun[change, plan], erro
 	}
 	return mbtool.ApplyRun[change, plan]{
 		Title: fmt.Sprintf("Undo of a %s", saved.Kind), Intro: intro,
+		Lock: func(tx *gorm.DB) error {
+			var tags []uint
+			for _, c := range saved.Changes {
+				for _, r := range c.Releases {
+					tags = append(tags, r.names()["tags"]...)
+				}
+			}
+			if len(tags) == 0 {
+				return nil
+			}
+			return lockTags(tx, `id IN ?`, tags)
+		},
 		Make: func(tx *gorm.DB) (plan, error) {
 			now, err := loadStoredForUndo(tx, saved.Changes)
 			if err != nil {

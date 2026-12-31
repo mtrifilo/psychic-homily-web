@@ -152,25 +152,21 @@ func (a artists) othersWithID(mbid string, artistID uint) []uint {
 
 // copiedTable is a table with rows that go when a release goes. key is the
 // column that holds the release's id, and where narrows the rows to releases.
-type copiedTable struct {
-	name, key, where string
-	// lateLock is for a table that whoever tags a release writes to after it has
-	// locked the tag. Write takes both in that order, and looks for a new row after.
-	lateLock bool
-}
+type copiedTable struct{ name, key, where string }
 
 // copiedTables are in the order in which the rows can come back. A foreign key
-// removes the rows of those between the releases and the queue.
+// removes the rows of those between the releases and the queue, and Write those
+// from the queue on.
 var copiedTables = []copiedTable{
-	{name: "releases", key: "id", where: "true"},
-	{name: "artist_releases", key: "release_id", where: "true"},
-	{name: "release_labels", key: "release_id", where: "true"},
-	{name: "release_label_assertions", key: "release_id", where: "true"},
-	{name: "release_external_links", key: "release_id", where: "true"},
-	{name: "artist_release_alert_batch", key: "release_id", where: "true"},
-	{name: imageQueue, key: "entity_id", where: "entity_type = 'release'"},
-	{name: tagTable, key: "entity_id", where: "entity_type = 'release'", lateLock: true},
-	{name: voteTable, key: "entity_id", where: "entity_type = 'release'", lateLock: true},
+	{"releases", "id", "true"},
+	{"artist_releases", "release_id", "true"},
+	{"release_labels", "release_id", "true"},
+	{"release_label_assertions", "release_id", "true"},
+	{"release_external_links", "release_id", "true"},
+	{"artist_release_alert_batch", "release_id", "true"},
+	{imageQueue, "entity_id", "entity_type = 'release'"},
+	{tagTable, "entity_id", "entity_type = 'release'"},
+	{voteTable, "entity_id", "entity_type = 'release'"},
 }
 
 // These hold the tags of every kind of entity, and what people think of them.
@@ -207,7 +203,7 @@ type releaseCopy struct {
 }
 
 // namedBy gives the table that a column of a copied row names, besides releases and
-// artists. Without that row the copy cannot come back.
+// artists. Without a label or a tag the copy cannot come back.
 var namedBy = map[string]string{"label_id": "labels", "tag_id": "tags", "user_id": "users", "added_by_user_id": "users", "asserted_by_user_id": "users"}
 
 // names gives by table the ids of the rows that the copy names.
@@ -376,13 +372,13 @@ func lockStored(tx *gorm.DB, artistIDs, releaseIDs []uint) error {
 		if err := tx.Exec(`SELECT 1 FROM releases WHERE id IN ? ORDER BY id FOR UPDATE`, releaseIDs).Error; err != nil {
 			return fmt.Errorf("locking the releases: %w", err)
 		}
+		if err := lockTags(tx, `id IN (SELECT tag_id FROM entity_tags WHERE entity_type = 'release' AND entity_id IN ?)`, releaseIDs); err != nil {
+			return err
+		}
 	}
 	locks := []string{`SELECT 1 FROM artist_relationships WHERE relationship_type IN @types AND (source_artist_id IN @artists OR target_artist_id IN @artists) ORDER BY ` + memberKey}
 	if len(releaseIDs) > 0 {
-		for _, t := range append(slices.Clone(copiedTables[1:]), copiedTable{name: "radio_plays", key: "release_id", where: "true"}) {
-			if t.lateLock {
-				continue
-			}
+		for _, t := range append(slices.Clone(copiedTables[1:]), copiedTable{"radio_plays", "release_id", "true"}) {
 			locks = append(locks, fmt.Sprintf(`SELECT 1 FROM %[1]s WHERE %[2]s AND %[3]s IN @releases ORDER BY %[3]s`, t.name, t.where, t.key))
 		}
 	}
@@ -391,6 +387,16 @@ func lockStored(tx *gorm.DB, artistIDs, releaseIDs []uint) error {
 	}
 	if err := tx.Exec(strings.Join(locks, ` UNION ALL `), map[string]any{"types": memberTypes, "artists": artistIDs, "releases": releaseIDs}).Error; err != nil {
 		return fmt.Errorf("locking what hangs from the releases and the links between artists: %w", err)
+	}
+	return nil
+}
+
+// lockTags takes the tags whose usage count will change, before the artists and
+// before any row that names a tag: the API's deletions, a merge of tags and a
+// removed tag take them in that order, and the opposite one could deadlock.
+func lockTags(tx *gorm.DB, where string, ids []uint) error {
+	if err := tx.Exec(`SELECT 1 FROM tags WHERE `+where+` ORDER BY id FOR UPDATE`, ids).Error; err != nil {
+		return fmt.Errorf("locking the tags: %w", err)
 	}
 	return nil
 }
@@ -571,21 +577,29 @@ func (r *storedRelease) whyStays(artistID uint, reviewed bool) (lifted []trace, 
 // Rows of a table that names a release and that stand for something else than the
 // others there.
 const (
-	importLog = "audit_logs of the import"
-	ownVote   = "tag_votes of the tagger"
+	importLog  = "audit_logs of the import"
+	importTag  = "entity_tags of the import"
+	importVote = "tag_votes of the import"
 )
+
+// importedBy is whoever imported the release that a row of the table names. Every
+// signed-in visitor can tag and vote.
+func importedBy(table string) string {
+	return `(SELECT l.actor_id FROM audit_logs l WHERE l.action = 'create_release' AND l.entity_type = 'release' AND l.entity_id = ` + table + `.entity_id)`
+}
 
 // traceKinds tells such rows apart.
 var traceKinds = map[string]string{
 	"audit_logs": `CASE WHEN action = 'create_release' THEN '` + importLog + `' ELSE 'audit_logs' END`,
+	tagTable:     `CASE WHEN added_by_user_id IN ` + importedBy(tagTable) + ` THEN '` + importTag + `' ELSE '` + tagTable + `' END`,
 	// The API gives a tag that it makes on the way the vote of whoever set it.
-	voteTable: `CASE WHEN EXISTS (SELECT 1 FROM ` + tagTable + ` e WHERE (e.tag_id, e.entity_type, e.entity_id, e.added_by_user_id)
-		= (tag_votes.tag_id, tag_votes.entity_type, tag_votes.entity_id, tag_votes.user_id)) THEN '` + ownVote + `' ELSE '` + voteTable + `' END`,
+	voteTable: `CASE WHEN user_id IN ` + importedBy(voteTable) + ` THEN '` + importVote + `' ELSE '` + voteTable + `' END`,
 }
 
 // liftable are the traces that an admin leaves who imports a release with its tags
-// and its label. They keep a release unless a person has reviewed it.
-var liftable = []string{"releases", importLog, tagTable, ownVote, "release_label_assertions", "label by hand"}
+// and its label. They keep a release unless a person has reviewed it. Only an admin
+// can set a label.
+var liftable = []string{"releases", importLog, importTag, importVote, "release_label_assertions", "label by hand"}
 
 // traceMeaning says what a kind of trace stands for. A table that is missing here
 // counts as a trace too, by its name.
@@ -595,7 +609,7 @@ var traceMeaning = map[string]string{
 	"entity_reports": "reported", "revisions": "edited", "pending_entity_edits": "edit suggested", "entity_edit_audit_logs": "edit decided",
 	"audit_logs": "in the admin log", "requests": "in a request", "entity_requests": "made from a request",
 	"entity_former_slugs": "had another address", "notification_log": "in a notification", "source_configs": "read from a source of its own",
-	importLog: "added by an admin", ownVote: "tag voted on by who set it",
+	importLog: "added by an admin", importTag: "tagged by that admin", importVote: "tag voted on by that admin",
 	"release_label_assertions": "label set by a person", "label by hand": "put on a label by an admin", "radio_plays": "linked to a play by an admin", "releases": "added by a person",
 }
 
@@ -697,15 +711,23 @@ type storedForUndo struct {
 	live map[string][]string
 }
 
-// fit leaves out of copied rows the columns that a table has lost since, or names
-// one that a row has a value for.
+// fit gives copied rows as the database would hold them now. It leaves out the
+// columns that a table has lost since, or names one that a row has a value for.
+// What belonged to a person whose account is gone goes as it does with the account:
+// a vote with its row, everything else with the name alone.
 func (s storedForUndo) fit(copied rowsByTable) (fitting rowsByTable, lost string) {
 	fitting = rowsByTable{}
 	for _, table := range mbtool.SortedKeys(copied) {
 		for _, row := range copied[table] {
 			var of map[string]json.RawMessage
 			_ = json.Unmarshal(row, &of)
+			anonymous := false
 			for _, column := range mbtool.SortedKeys(of) {
+				var person uint
+				if namedBy[column] == "users" && json.Unmarshal(of[column], &person) == nil && person != 0 && !s.named["users"][person] {
+					of[column], anonymous = json.RawMessage("null"), true
+					row, _ = json.Marshal(of)
+				}
 				if slices.Contains(s.live[table], column) {
 					continue
 				}
@@ -715,16 +737,18 @@ func (s storedForUndo) fit(copied rowsByTable) (fitting rowsByTable, lost string
 				delete(of, column)
 				row, _ = json.Marshal(of)
 			}
-			fitting[table] = append(fitting[table], row)
+			if table != voteTable || !anonymous {
+				fitting[table] = append(fitting[table], row)
+			}
 		}
 	}
 	return fitting, ""
 }
 
-// missing names a row that a copy needs and that is gone, or nothing.
+// missing names a label or a tag that a copy needs and that is gone, or nothing.
 func (s storedForUndo) missing(r releaseCopy) string {
 	names := r.names()
-	for _, table := range mbtool.SortedKeys(names) {
+	for _, table := range []string{"labels", "tags"} {
 		for _, id := range names[table] {
 			if !s.named[table][id] {
 				return fmt.Sprintf("%s, id %d", table, id)

@@ -19,6 +19,9 @@ import (
 
 const photoOf = "https://upload.wikimedia.org/x.jpg"
 
+// importedTraces are what keeps an imported release that nobody has reviewed.
+const importedTraces = "added by an admin (1), tagged by that admin (2), put on a label by an admin (1), label set by a person (1), added by a person (1), tag voted on by that admin (1)"
+
 func (s *RepairSuite) removal(list removals) options { return options{removalsPath: s.file(list)} }
 
 // photo gives an artist a photo with everything that belongs to it.
@@ -79,11 +82,11 @@ func (s *RepairSuite) TestRemovesWhatWasReviewedAndPutsItBack() {
 		"To change: 3 artists\n", "releases to delete              1, linked to 1 radio plays",
 		fmt.Sprintf(`album player: "release_derived" %q -> empty empty`, list.Players[0].Now),
 		`photo: "Somebody" "CC BY 4.0" "commons" "https://commons.wikimedia.org/wiki/File:X.jpg" "` + photoOf + `" -> empty empty empty empty empty`,
-		fmt.Sprintf(`delete release %d "Imported", 1 plays; reviewed, though added by an admin (1), tagged (2), put on a label by an admin (1), label set by a person (1), added by a person (1), tag voted on by who set it (1)`, release),
+		fmt.Sprintf(`delete release %d "Imported", 1 plays; reviewed, though `+importedTraces, release),
 		`labels ["label of Imported"], tags ["lathe" "noise"]`,
 		fmt.Sprintf(`"Cirrus", Bandcamp page "https://cirrus.bandcamp.com": the rule gives %q`, list.Players[0].Now),
 		`"Of another act", no year,`, "without a MusicBrainz id, GAVE THE PLAYER THAT GOES\n",
-		`"Stratus": last looked up by the sweep 2025-01-02, links that can keep it out ["https://open.spotify.com/artist/BBBBBBBBBBBBBBBBBBBBBB"]`,
+		`"Stratus": last looked up by the sweep 2025-01-02, links that can keep out the photo of a namesake ["https://open.spotify.com/artist/BBBBBBBBBBBBBBBBBBBBBB"]`,
 		"The admin log keeps its entries about a deleted release",
 	} {
 		s.Contains(out, want)
@@ -161,6 +164,9 @@ func (s *RepairSuite) TestReviewedLiftsTheImportAlone() {
 		s.exec(`INSERT INTO artist_releases (artist_id, release_id, role) VALUES (?, ?, 'featured')`, other, r)
 	})
 	keep(traceMeaning["radio_plays"], func(r uint) { s.play(nimbus, r, "admin") })
+	keep(traceMeaning[tagTable], func(r uint) {
+		s.exec(`UPDATE entity_tags SET added_by_user_id = ? WHERE entity_id = ? AND tag_id = (SELECT id FROM tags WHERE name = 'noise')`, stranger, r)
+	})
 	keep(traceMeaning[voteTable], func(r uint) {
 		s.exec(`INSERT INTO tag_votes (tag_id, entity_type, entity_id, user_id, vote) SELECT id, 'release', ?, ?, -1 FROM tags WHERE name = 'lathe'`, r, stranger)
 	})
@@ -194,7 +200,7 @@ func (s *RepairSuite) TestReviewedLiftsTheImportAlone() {
 	unreviewed := s.imported("Unreviewed", nimbus)
 	out, _ = s.dryRun(s.removal(removals{Releases: []releaseRemoval{{unreviewed, "Unreviewed", nimbus, false}}}))
 	s.Contains(out, skipTouched+": 1\n")
-	s.Contains(out, `"Unreviewed": added by an admin (1), tagged (2), put on a label by an admin (1), label set by a person (1), added by a person (1), tag voted on by who set it (1)`)
+	s.Contains(out, `"Unreviewed": `+importedTraces)
 }
 
 func (s *RepairSuite) TestRemovesOnlyWhatIsStillAsReviewed() {
@@ -259,7 +265,6 @@ func (s *RepairSuite) TestATraceDuringTheRunRollsARemovalBack() {
 		`INSERT INTO user_bookmarks (user_id, entity_type, entity_id, action) VALUES (@user, 'release', @release, 'save')`,
 		`INSERT INTO audit_logs (action, entity_type, entity_id) VALUES ('create_release', 'release', @release)`,
 		`WITH t AS (INSERT INTO tags (name, slug, category) VALUES ('new', 'new', 'genre') RETURNING id) INSERT INTO entity_tags (tag_id, entity_type, entity_id, added_by_user_id) SELECT id, 'release', @release, @user FROM t`,
-		`UPDATE tag_votes SET vote = -1 WHERE entity_id = @release`,
 		`DELETE FROM entity_tags WHERE entity_id = @release`,
 	} {
 		tx := s.db.Begin()
@@ -271,15 +276,65 @@ func (s *RepairSuite) TestATraceDuringTheRunRollsARemovalBack() {
 	s.Require().NoError(s.db.Transaction(p.Write), "and without it the plan goes through")
 }
 
-func (s *RepairSuite) TestUndoOfARemovalNeedsTheTagsAndPeople() {
+// An account that is closed in between leaves what it would have left without the
+// removal: the tags and the label without a name, and no vote.
+func (s *RepairSuite) TestUndoOfARemovalAfterAnAccountIsClosed() {
+	closeAccount := func() {
+		s.exec(`UPDATE audit_logs SET actor_id = NULL`)
+		s.exec(`DELETE FROM users WHERE id = ?`, s.user)
+	}
+	state := func(between func(removals)) map[string][]string {
+		s.TearDownTest()
+		s.SetupTest()
+		group = 8000
+		between(s.reviewed())
+		all := s.everything()
+		return map[string][]string{"tags": all["tags"], "entity_tags": all["entity_tags"], "tag_votes": all["tag_votes"],
+			"assertions": all["release_label_assertions"], "releases": all["releases"]}
+	}
+	want := state(func(removals) { closeAccount() })
+	s.Len(want["entity_tags"], 2)
+	s.Empty(want["tag_votes"])
+	s.Equal(want, state(func(list removals) {
+		record := s.apply(s.removal(list))
+		closeAccount()
+		s.apply(options{undoPath: record})
+	}))
+}
+
+// Whoever deletes something with the same tag holds the tag and then waits for the
+// artists, so both runs take the tag before they close the artists.
+func (s *RepairSuite) TestWaitsForATagBeforeItClosesTheArtists() {
+	list := s.reviewed()
+	run := func(opts options) options {
+		_, digest := s.dryRun(opts)
+		opts = s.confirmed(opts, digest)
+		writer := s.db.Begin()
+		s.Require().NoError(writer.Error)
+		defer writer.Rollback()
+		s.Require().NoError(writer.Exec(`SELECT 1 FROM tags WHERE name = 'noise' FOR UPDATE`).Error)
+		done := testutil.StartOnAnotherConnection(s.T(), s.db, func() error {
+			_, err := s.run(opts)
+			return err
+		})
+		s.Require().NoError(writer.Exec(`SET LOCAL lock_timeout = '1s'`).Error)
+		s.Require().NoError(writer.Exec(`UPDATE artists SET updated_at = now() WHERE id = ?`, list.Photos[0].ArtistID).Error)
+		s.Require().NoError(writer.Commit().Error)
+		s.Require().NoError(testutil.AwaitConcurrentWrite(s.T(), done))
+		return opts
+	}
+	run(options{undoPath: run(s.removal(list)).RecordPath})
+	s.Equal(1, s.count("releases", "id = ?", list.Releases[0].ID))
+}
+
+func (s *RepairSuite) TestUndoOfARemovalNeedsTheTagsAndLabels() {
 	list := s.reviewed()
 	record := s.apply(s.removal(list))
 	for table, statement := range map[string]string{
-		"tags": `DELETE FROM tags WHERE name = 'noise'`, "users": `DELETE FROM users WHERE username = 'reader'`, "labels": `DELETE FROM labels`,
+		"tags": `DELETE FROM tags WHERE name = 'noise'`, "labels": `DELETE FROM labels`,
 	} {
 		tx := s.db.Begin()
 		s.Require().NoError(tx.Error)
-		s.Require().NoError(tx.Exec(`UPDATE audit_logs SET actor_id = NULL`).Error)
 		s.Require().NoError(tx.Exec(statement).Error)
 		saved, _, err := mbtool.ReadSaved(record, checkSaved)
 		s.Require().NoError(err)
