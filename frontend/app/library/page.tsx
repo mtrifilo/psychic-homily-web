@@ -1,6 +1,7 @@
 'use client'
 
-import { Suspense, useEffect, useState } from 'react'
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { redirect } from 'next/navigation'
@@ -10,6 +11,7 @@ import { useAuthContext } from '@/lib/context/AuthContext'
 import { useAuthRouteGuard } from '@/lib/hooks/common/useAuthRouteGuard'
 import {
   SAVED_SHOWS_COLLAPSED_COUNT,
+  SAVED_SHOWS_PAGE_SIZE,
   useInfiniteSavedShows,
   useUnsaveShow,
 } from '@/features/shows'
@@ -29,6 +31,7 @@ import { formatRelativeTime } from '@/lib/formatRelativeTime'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsTrigger } from '@/components/ui/tabs'
 import { BracketLink, ReleaseSaveButton } from '@/components/shared'
+import { focusListRow } from '@/components/shared/focusListRow'
 import { ScrollingTabsList } from '@/components/shared/ScrollingTabsList'
 import { FollowAlertsMenu } from '@/components/shared/FollowAlertsMenu'
 import { LibraryAlertsBar } from '@/components/shared/LibraryAlertsBar'
@@ -49,6 +52,8 @@ import {
 } from '@/features/library'
 import { SavedShowRow } from '@/features/shows/components/SavedShowRow'
 import { unsaveShowMutationKey } from '@/features/shows/hooks/useSavedShows'
+import { uniqueById } from '@/lib/pagedList'
+import { cn } from '@/lib/utils'
 
 // ---------------------------------------------------------------------------
 // Tab definitions
@@ -115,6 +120,15 @@ function EmptyState({
 // Shows tab — the user's saved shows
 // ---------------------------------------------------------------------------
 
+/** A footer control: a 44px tall tap target on phones. */
+const FOOTER_LINK_CLASS = 'min-h-11 items-center md:min-h-0'
+
+/**
+ * One date bucket of saved shows, as rows or as the wall. It opens on a few
+ * rows; "Load more" fills it to one page, then adds a page at a time, and
+ * "Show fewer" closes it again. Rows already loaded are shown without a
+ * request.
+ */
 function SavedShowsSection({
   title,
   shows,
@@ -123,9 +137,8 @@ function SavedShowsSection({
   view,
   onViewChange,
   showHeaderControls,
-  hasNextPage,
-  isFetchingNextPage,
-  onExpand,
+  query,
+  onLoadNextPage,
   onRemove,
   removingShowId,
   isRemovalPending,
@@ -138,27 +151,92 @@ function SavedShowsSection({
   onViewChange: (view: LibraryView) => void
   /** The view toggle and the calendar link, which govern the whole tab. */
   showHeaderControls: boolean
-  hasNextPage: boolean
-  isFetchingNextPage: boolean
-  onExpand: () => Promise<void>
+  /** The state of the bucket's paging. */
+  query: Pick<
+    ReturnType<typeof useInfiniteSavedShows>,
+    'hasNextPage' | 'isFetchingNextPage' | 'isFetchNextPageError'
+  >
+  /** Fetches one more page; resolves to whether it arrived. */
+  onLoadNextPage: () => Promise<boolean>
   onRemove: (showId: number) => void
   removingShowId?: number
   isRemovalPending: boolean
 }) {
-  const [expanded, setExpanded] = useState(false)
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError } = query
+  const [rowLimit, setRowLimit] = useState(SAVED_SHOWS_COLLAPSED_COUNT)
   const wallMode = view === 'wall'
-  // Wall shows the full fetched list; table keeps the compact collapse.
-  const visibleShows =
-    wallMode || expanded
-      ? shows
-      : shows.slice(0, SAVED_SHOWS_COLLAPSED_COUNT)
-  const hasExpandableRows = !wallMode && shows.length > SAVED_SHOWS_COLLAPSED_COUNT
+  const visibleShows = shows.slice(0, rowLimit)
+  const hasMoreRows = visibleShows.length < shows.length || hasNextPage
+  const canCollapse = visibleShows.length > SAVED_SHOWS_COLLAPSED_COUNT
+  const isLoadMoreError = isFetchNextPageError && !isFetchingNextPage
   const countLabel = `${total} ${total === 1 ? 'show' : 'shows'}`
   const orderLabel = isPast ? 'most recent first' : 'soonest first'
   const headingId = `saved-shows-${title.toLowerCase()}`
 
+  const sectionRef = useRef<HTMLElement>(null)
+  const footerRef = useRef<HTMLDivElement>(null)
+  const loadMoreRef = useRef<HTMLButtonElement>(null)
+  // The row count when more rows were asked for, until they are on screen.
+  const rowsBeforeLoad = useRef<number | null>(null)
+
+  // A keyboard user goes on at the first new row: "Load more" has moved below
+  // all of them, or is gone.
+  useLayoutEffect(() => {
+    const firstNew = rowsBeforeLoad.current
+    if (firstNew === null || visibleShows.length <= firstNew) return
+    rowsBeforeLoad.current = null
+    // A visitor who moved on while the rows loaded keeps their place.
+    const active = document.activeElement
+    if (
+      active &&
+      active !== document.body &&
+      !footerRef.current?.contains(active)
+    ) {
+      return
+    }
+    // The rows and the wall's tiles are both articles, siblings in one list.
+    const list = sectionRef.current?.querySelector('article')?.parentElement
+    focusListRow(list ?? null, firstNew)
+  }, [visibleShows.length])
+
+  // Unsaving can leave fewer rows than the first view holds while the server
+  // still has more: refill it, so the list never looks shorter than it is.
+  const needsRefill =
+    shows.length < SAVED_SHOWS_COLLAPSED_COUNT &&
+    hasNextPage &&
+    !isFetchNextPageError &&
+    !isRemovalPending
+  // Once per total, which every unsave lowers, so an answer that brings no
+  // rows cannot make this ask again and again.
+  const refilledAtTotal = useRef<number | null>(null)
+  useEffect(() => {
+    if (!needsRefill || refilledAtTotal.current === total) return
+    refilledAtTotal.current = total
+    void onLoadNextPage()
+  }, [needsRefill, total, onLoadNextPage])
+
+  const loadMore = async () => {
+    if (isRemovalPending) return
+    const nextLimit =
+      rowLimit < SAVED_SHOWS_PAGE_SIZE
+        ? SAVED_SHOWS_PAGE_SIZE
+        : rowLimit + SAVED_SHOWS_PAGE_SIZE
+    rowsBeforeLoad.current = visibleShows.length
+    if (visibleShows.length < shows.length) {
+      setRowLimit(nextLimit)
+      return
+    }
+    if (await onLoadNextPage()) setRowLimit(nextLimit)
+    else rowsBeforeLoad.current = null
+  }
+
+  const showFewer = () => {
+    flushSync(() => setRowLimit(SAVED_SHOWS_COLLAPSED_COUNT))
+    loadMoreRef.current?.focus()
+  }
+
   return (
-    <section aria-labelledby={headingId}>
+    <section ref={sectionRef} aria-labelledby={headingId}>
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-border pb-2">
         <h2 id={headingId} className="text-base font-semibold">
           {title}
@@ -189,7 +267,7 @@ function SavedShowsSection({
         )}
       </div>
 
-      {shows.length === 0 ? (
+      {total === 0 ? (
         <p className="py-4 text-sm text-muted-foreground">
           No {title.toLowerCase()} saved shows.
         </p>
@@ -215,33 +293,47 @@ function SavedShowsSection({
         </div>
       )}
 
-      {(hasExpandableRows || hasNextPage) && (
-        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-          <BracketLink
-            label={
-              isFetchingNextPage
-                ? 'Loading…'
-                : expanded && hasNextPage
-                  ? 'Retry loading'
-                  : expanded
-                    ? 'Show fewer'
-                    : `View all ${total}`
-            }
-            disabled={isFetchingNextPage || isRemovalPending}
-            onClick={async () => {
-              if (expanded && !hasNextPage) {
-                setExpanded(false)
-                return
-              }
-              setExpanded(true)
-              if (hasNextPage) await onExpand()
-            }}
-          />
-          {expanded && hasNextPage && !isFetchingNextPage && (
-            <span className="font-data text-xs text-muted-foreground">
-              Could not load every saved show. Retry when ready.
-            </span>
+      {(hasMoreRows || canCollapse) && (
+        <div
+          ref={footerRef}
+          className="flex min-h-11 flex-wrap items-center gap-x-3 md:mt-3 md:min-h-0"
+        >
+          {hasMoreRows && (
+            <BracketLink
+              ref={loadMoreRef}
+              label={isFetchingNextPage ? 'Loading…' : 'Load more'}
+              // Held, not `disabled`: it stays focusable, so a keyboard user's
+              // place survives a load, a failure and a refetch.
+              aria-disabled={isRemovalPending || undefined}
+              onClick={loadMore}
+              className={cn(
+                FOOTER_LINK_CLASS,
+                isRemovalPending && 'opacity-50'
+              )}
+            />
           )}
+          {canCollapse && !isFetchingNextPage && !isLoadMoreError && (
+            <BracketLink
+              label="Show fewer"
+              onClick={showFewer}
+              className={FOOTER_LINK_CLASS}
+            />
+          )}
+          {/* Mounted for as long as the footer is, so a new count or a failure
+              is announced. */}
+          <span
+            role="status"
+            className={cn(
+              'font-data text-xs tabular-nums',
+              isLoadMoreError ? 'text-destructive' : 'text-muted-foreground'
+            )}
+          >
+            {isLoadMoreError
+              ? "Couldn't load more. Try again."
+              : hasMoreRows
+                ? `Showing ${visibleShows.length} of ${total}`
+                : null}
+          </span>
         </div>
       )}
     </section>
@@ -269,13 +361,20 @@ function ShowsTab({ currentUserId }: { currentUserId?: string }) {
     userId: currentUserId,
   })
 
-  const upcomingShows = upcoming.data?.pages.flatMap(page => page.shows) ?? []
-  const pastShows = past.data?.pages.flatMap(page => page.shows) ?? []
-  const upcomingTotal = upcoming.data?.pages[0]?.total ?? 0
-  const pastTotal = past.data?.pages[0]?.total ?? 0
+  // Each show once: the list can move between two requests (a date passes, a
+  // save in another tab), so a later page can repeat a row.
+  const upcomingShows = uniqueById(
+    upcoming.data?.pages.map(page => page.shows) ?? []
+  )
+  const pastShows = uniqueById(past.data?.pages.map(page => page.shows) ?? [])
+  const upcomingTotal = upcoming.data?.pages.at(-1)?.total ?? 0
+  const pastTotal = past.data?.pages.at(-1)?.total ?? 0
   const isInitialLoading =
     (upcoming.isLoading && !upcoming.data) || (past.isLoading && !past.data)
-  const error = upcoming.error ?? past.error
+  // A failed later page or refetch leaves the loaded rows on screen; only a
+  // list that never loaded has nothing to show.
+  const error =
+    (upcoming.data ? null : upcoming.error) ?? (past.data ? null : past.error)
   const isEmpty = upcomingTotal + pastTotal === 0
   // Every unsave, the wall's and each table row's heart alike, serializes with
   // every read of these lists: a next page AND a refetch of the loaded ones,
@@ -287,13 +386,21 @@ function ShowsTab({ currentUserId }: { currentUserId?: string }) {
   const isSavedShowActionPending =
     isUnsavePending || upcoming.isFetching || past.isFetching
 
-  const fetchAllPages = async (
+  const loadNextPage = async (
     query: typeof upcoming | typeof past
-  ): Promise<void> => {
-    let result = await query.fetchNextPage()
-    while (result.hasNextPage && !result.isFetchNextPageError) {
-      result = await query.fetchNextPage()
+  ): Promise<boolean> => {
+    const result = await query.fetchNextPage()
+    if (result.isFetchNextPageError) return false
+    // An unsave here patches every page's total alike, so totals that differ
+    // mean the list changed elsewhere between two requests and the offset may
+    // have passed over a row. Reading the pages again closes the gap; both
+    // lists, because a show whose date passed left one for the other.
+    const totals = new Set(result.data?.pages.map(page => page.total))
+    if (totals.size > 1) {
+      void upcoming.refetch()
+      void past.refetch()
     }
+    return true
   }
 
   return (
@@ -307,9 +414,8 @@ function ShowsTab({ currentUserId }: { currentUserId?: string }) {
           view={view}
           onViewChange={setView}
           showHeaderControls
-          hasNextPage={upcoming.hasNextPage}
-          isFetchingNextPage={upcoming.isFetchingNextPage}
-          onExpand={() => fetchAllPages(upcoming)}
+          query={upcoming}
+          onLoadNextPage={() => loadNextPage(upcoming)}
           onRemove={unsaveShow.mutate}
           removingShowId={
             unsaveShow.isPending ? unsaveShow.variables : undefined
@@ -347,9 +453,8 @@ function ShowsTab({ currentUserId }: { currentUserId?: string }) {
           view={view}
           onViewChange={setView}
           showHeaderControls={false}
-          hasNextPage={past.hasNextPage}
-          isFetchingNextPage={past.isFetchingNextPage}
-          onExpand={() => fetchAllPages(past)}
+          query={past}
+          onLoadNextPage={() => loadNextPage(past)}
           onRemove={unsaveShow.mutate}
           removingShowId={
             unsaveShow.isPending ? unsaveShow.variables : undefined
