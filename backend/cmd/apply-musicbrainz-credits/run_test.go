@@ -67,15 +67,13 @@ func (s *ApplySuite) SetupTest() {
 
 func (s *ApplySuite) TearDownTest() { s.testDB.Cleanup() }
 
-func ptr[T any](v T) *T { return &v }
-
 func (s *ApplySuite) exec(sql string, args ...any) {
 	s.Require().NoError(s.db.Exec(sql, args...).Error)
 }
 
 // artist makes an artist whose stored MusicBrainz id is in capitals.
 func (s *ApplySuite) artist(name string) uint {
-	a := catalogm.Artist{Name: name, Slug: ptr(name)}
+	a := catalogm.Artist{Name: name, Slug: testutil.Ptr(name)}
 	s.Require().NoError(s.db.Create(&a).Error)
 	s.exec("UPDATE artists SET musicbrainz_artist_id = ? WHERE id = ?", strings.ToUpper(artistMBID(a.ID)), a.ID)
 	return a.ID
@@ -84,7 +82,7 @@ func (s *ApplySuite) artist(name string) uint {
 // album makes an album through the service that the API uses.
 func (s *ApplySuite) album(title string, artists ...contracts.CreateReleaseArtistEntry) uint {
 	r, err := catalog.NewReleaseService(s.db).CreateRelease(&contracts.CreateReleaseRequest{Title: title, ReleaseType: "lp",
-		ReleaseDate: ptr(time.Now().UTC().AddDate(0, 0, -3).Format(time.DateOnly)), Artists: artists})
+		ReleaseDate: testutil.Ptr(time.Now().UTC().AddDate(0, 0, -3).Format(time.DateOnly)), Artists: artists})
 	s.Require().NoError(err)
 	s.exec("UPDATE releases SET musicbrainz_release_group_id = ? WHERE id = ?", albumMBID(r.ID), r.ID)
 	return r.ID
@@ -291,7 +289,7 @@ func (s *ApplySuite) alertsOf(reader uint) int64 {
 
 func (s *ApplySuite) TestNobodyGetsAReleaseAlert() {
 	sun, moon := s.artist("Sun"), s.artist("Moon")
-	reader := authm.User{Email: ptr("reader@example.com")}
+	reader := authm.User{Email: testutil.Ptr("reader@example.com")}
 	s.Require().NoError(s.db.Create(&reader).Error)
 	s.exec(`INSERT INTO user_bookmarks (user_id, entity_type, entity_id, action, created_at, settings) VALUES (?, 'artist', ?, 'follow', now(), '{}')`, reader.ID, moon)
 	// An album of this week, by nobody the reader follows until the save.

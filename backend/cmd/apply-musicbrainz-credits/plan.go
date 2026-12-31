@@ -13,7 +13,6 @@ import (
 	"gorm.io/gorm"
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-credits/credits"
-	catalogm "psychic-homily-backend/internal/models/catalog"
 	engagementm "psychic-homily-backend/internal/models/engagement"
 	"psychic-homily-backend/internal/services/engagement"
 	"psychic-homily-backend/internal/services/mbdump"
@@ -325,7 +324,7 @@ func checkSaved(r mbtool.Record[change]) error {
 		switch {
 		case c.ReleaseID == 0 || c.ArtistID == 0 || c.Position < 0:
 			return errors.New("it has a credit without an album, an artist or a place")
-		case c.Role != string(catalogm.ArtistReleaseRoleMain) && c.Role != string(catalogm.ArtistReleaseRoleFeatured):
+		case !credits.ProposesRole(c.Role):
 			return fmt.Errorf("artist %d on release %d has the role %q, which is never saved", c.ArtistID, c.ReleaseID, c.Role)
 		case seen[k]:
 			return fmt.Errorf("artist %d on release %d is there twice", c.ArtistID, c.ReleaseID)

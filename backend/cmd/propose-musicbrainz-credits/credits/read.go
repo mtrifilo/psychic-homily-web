@@ -41,12 +41,12 @@ func (r *Report) validate() error {
 	type key struct{ release, artist uint }
 	seen := map[key]bool{}
 	for _, c := range r.Proposed {
+		k := key{c.Album.ReleaseID, c.Artist.ArtistID}
 		err := c.validate()
-		if k := (key{c.Album.ReleaseID, c.Artist.ArtistID}); err == nil && seen[k] {
+		if err == nil && seen[k] {
 			err = errors.New("it is proposed twice")
-		} else {
-			seen[k] = true
 		}
+		seen[k] = true
 		if err != nil {
 			return fmt.Errorf("artist %d on release %d: %w", c.Artist.ArtistID, c.Album.ReleaseID, err)
 		}
@@ -68,13 +68,18 @@ func (r *Report) validate() error {
 	return nil
 }
 
+// ProposesRole reports whether role is one that a proposal can have.
+func ProposesRole(role string) bool {
+	return role == string(catalogm.ArtistReleaseRoleMain) || role == string(catalogm.ArtistReleaseRoleFeatured)
+}
+
 func (c Credit) validate() error {
 	switch {
 	case c.Album.ReleaseID == 0 || c.Artist.ArtistID == 0:
 		return errors.New("it names no album or no artist")
 	case len(c.Reasons) > 0 || len(c.Why) > 0:
 		return errors.New("it has reasons to be held back")
-	case c.Role != string(catalogm.ArtistReleaseRoleMain) && c.Role != string(catalogm.ArtistReleaseRoleFeatured):
+	case !ProposesRole(c.Role):
 		return fmt.Errorf("the role %q is never proposed", c.Role)
 	case c.HeldWord != "" || c.MusicBrainz.ByNameOnly:
 		return errors.New("such a credit is never proposed")
