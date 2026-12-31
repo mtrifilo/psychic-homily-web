@@ -34,6 +34,11 @@ type Label struct {
 	SourceConfidence *float64   `json:"source_confidence,omitempty" gorm:"column:source_confidence;type:numeric(3,2)"`
 	LastVerifiedAt   *time.Time `json:"last_verified_at,omitempty" gorm:"column:last_verified_at"`
 
+	// BackCatalogueCheckedOn is the day we last found the label's back catalogue
+	// complete here, or nil. Only with it can a record be a new signing in the
+	// followed-label roundup. A DATE, never served to the public.
+	BackCatalogueCheckedOn *string `json:"-" gorm:"column:back_catalogue_checked_on;type:date"`
+
 	CreatedAt time.Time `gorm:"not null"`
 	UpdatedAt time.Time `gorm:"not null"`
 

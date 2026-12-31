@@ -36,23 +36,13 @@ type MusicBrainzAlbum struct {
 // Announceable reports whether the album is news at now for the followers of its
 // artists, which it never is with the release alerts switched off.
 func (a MusicBrainzAlbum) Announceable(now time.Time) bool {
-	return artistReleaseAlertsEnabled() && a.isNews(now)
+	return artistReleaseAlertsEnabled() && dayIsNews(a.ReleaseDate, now)
 }
 
 // AnnounceableToLabel reports whether the album is news at now for the followers of
 // its label, which it never is with the label roundup switched off.
 func (a MusicBrainzAlbum) AnnounceableToLabel(now time.Time) bool {
-	return a.LabelID != nil && labelReleaseAlertsEnabled() && a.isNews(now)
-}
-
-// isNews needs the album's day: by a year alone, ReleaseAnnounceable would call it
-// new for all of that year.
-func (a MusicBrainzAlbum) isNews(now time.Time) bool {
-	if a.ReleaseDate == nil {
-		return false
-	}
-	is, _ := catalogm.ReleaseAnnounceable(&catalogm.Release{ReleaseDate: a.ReleaseDate, ReleaseYear: a.ReleaseYear}, now)
-	return is
+	return a.LabelID != nil && LabelIsNews(a.ReleaseDate, now)
 }
 
 // insertBatch is how many rows one statement inserts.
@@ -121,7 +111,7 @@ func CreateMusicBrainzAlbumsTx(tx *gorm.DB, albums []MusicBrainzAlbum) error {
 		}
 	}
 	if len(labelNews) > 0 {
-		if err := accrueLabelReleases(tx, labelNews, time.Now()); err != nil {
+		if err := AccrueLabelReleases(tx, labelNews, time.Now()); err != nil {
 			return fmt.Errorf("failed to put releases in the label roundup: %w", err)
 		}
 	}

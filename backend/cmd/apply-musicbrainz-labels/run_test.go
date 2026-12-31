@@ -214,7 +214,7 @@ func (s *ApplySuite) TestSavesTheGroupsThatAreNamed() {
 	s.True(strings.HasPrefix(digest, "save5-skip0-"), digest)
 	for _, want := range []string{"To add: 5 album labels, of 2 labels on 4 albums\n", fmt.Sprintf(`release %d "Later" by ["Sun"] (no year): label %d "Warp", later_pressing_same_year`, later, warp),
 		fmt.Sprintf(`release %d "Both" by ["Sun"] (2026): label %d "Warp"`, both, warp),
-		"or in an unknown one: 2, never saved", "held back: 1, never saved", "also not for the 1 albums from 2026 or later", "Pages that are refreshed: 4 albums and 2 labels",
+		"or in an unknown one: 2, never saved", "held back: 1, never saved", "Albums from 2026 or later: 1. None goes in the weekly roundup of followed artists.", "Weekly roundup of followed labels: 5 albums go in it. At most 0 followers", "Pages that are refreshed: 4 albums and 2 labels",
 		fmt.Sprintf("  %d \"Warp\": 0, then 4\n  %d \"Moon\": 1, then 2\n", warp, moon),
 		fmt.Sprintf("descriptions show can change: 1\n  %d \"Has\": has \"Moon\", gets \"Warp\"\n", has),
 		fmt.Sprintf("of which those show one: 1\n  %d \"Both\": gets \"Warp, Moon\"\n", both), "DRY RUN: nothing was written."} {
@@ -241,7 +241,7 @@ func (s *ApplySuite) TestSavesTheGroupsThatAreNamed() {
 	var r mbtool.Record[change]
 	s.Require().NoError(json.Unmarshal([]byte(lines[0]), &r))
 	s.Require().Len(r.Changes, 5)
-	s.Equal(change{ReleaseID: both, Title: "Both", ReleaseGroupID: albumMBID(both), Year: testutil.Ptr(2026), Artists: []albumlabels.CreditedArtist{{ArtistID: sun, MBID: albumMBID(sun)}}, ArtistNames: []string{"Sun"}, LabelID: warp, Name: "Warp", Theirs: []string{labelMBID(warp)}, Group: albumlabels.EarliestPressing}, r.Changes[0])
+	s.Equal(change{ReleaseID: both, Title: "Both", ReleaseGroupID: albumMBID(both), Year: testutil.Ptr(2026), Artists: []albumlabels.CreditedArtist{{ArtistID: sun, MBID: albumMBID(sun)}}, ArtistNames: []string{"Sun"}, LabelID: warp, Name: "Warp", Theirs: []string{labelMBID(warp)}, Group: albumlabels.EarliestPressing, LabelRoundup: true}, r.Changes[0])
 
 	_, again := s.dryRun(options{reportPath: opts.reportPath, groups: opts.groups})
 	s.True(strings.HasPrefix(again, "save0-skip5-"), again)
@@ -327,9 +327,152 @@ func (s *ApplySuite) TestRefusesALabelThatNobodyConfirmed() {
 	s.Empty(s.albumLabels())
 }
 
+// dated gives an album a day, or a year alone, or neither.
+func (s *ApplySuite) dated(album uint, day *string, year *int) {
+	s.exec("UPDATE releases SET release_date = ?, release_year = ? WHERE id = ?", day, year, album)
+}
+
+func daysAgo(n int) *string {
+	return testutil.Ptr(time.Now().UTC().AddDate(0, 0, -n).Format(time.DateOnly))
+}
+
+func (s *ApplySuite) roundup() []string {
+	rows := []string{}
+	s.Require().NoError(s.db.Raw(`SELECT r.title FROM label_release_alert_batch b JOIN releases r ON r.id = b.release_id ORDER BY r.title`).Scan(&rows).Error)
+	return rows
+}
+
+// labelReader is somebody who has the label roundup on and follows the label.
+func (s *ApplySuite) labelReader(label uint) uint {
+	reader, on := s.user(fmt.Sprintf("reader-%d@example.com", label)), true
+	s.exec(`INSERT INTO user_bookmarks (user_id, entity_type, entity_id, action, created_at, settings) VALUES (?, 'label', ?, 'follow', now(), '{}')`, reader, label)
+	s.Require().NoError(user.NewUserService(s.db).SetAccountAlertDefaults(reader, authm.AccountAlertDefaultsUpdate{LabelRoundup: &on}))
+	return reader
+}
+
+// inbox flushes the label roundup and gives the titles in the reader's rows.
+func (s *ApplySuite) inbox(reader uint) (rows int, titles []string) {
+	svc := notification.NewNotificationFilterService(s.db, nil, "test-secret", "http://localhost:3000", "http://localhost:8080")
+	svc.FlushLabelDigests(context.Background(), 50, 0, 0)
+	entries, err := svc.GetUserNotifications(contracts.ShowViewer{UserID: reader}, 50, 0)
+	s.Require().NoError(err)
+	for _, e := range entries {
+		for _, l := range e.AlertLabels {
+			for _, r := range l.Releases {
+				titles = append(titles, r.Title)
+			}
+		}
+	}
+	return len(entries), titles
+}
+
+// Only an album with its day, recent or announced, is news.
+func (s *ApplySuite) TestOnlyAlbumsWithARecentDayAreNews() {
+	sun, warp := s.artist("Sun"), s.label("Warp")
+	reader, thisYear := s.labelReader(warp), time.Now().UTC().Year()
+	for _, c := range []struct {
+		title string
+		day   *string
+		year  *int
+	}{
+		{"Recent", daysAgo(20), nil},
+		{"Announced", daysAgo(-40), nil},
+		{"Year Alone", nil, &thisYear},
+		{"Nothing", nil, nil},
+		{"Too Old", daysAgo(200), &thisYear},
+		{"Too Far", daysAgo(-500), nil},
+		{"Ancient", daysAgo(9000), nil},
+	} {
+		album := s.album(c.title, sun)
+		s.dated(album, c.day, c.year)
+		s.propose(album, warp)
+	}
+	opts := s.saveOptions()
+	out, digest := s.dryRun(opts)
+	s.Contains(out, "2 albums go in it. At most 1 followers get them")
+	s.Equal(2, strings.Count(out, ", in the label roundup\n"))
+	s.Empty(s.roundup(), "a dry run writes nothing")
+
+	s.T().Setenv("DISABLE_LABEL_RELEASE_ALERTS", "1")
+	out, off := s.dryRun(opts)
+	s.NotEqual(digest, off)
+	s.Contains(out, "nothing goes in it, since DISABLE_LABEL_RELEASE_ALERTS=1 is set")
+	s.T().Setenv("DISABLE_LABEL_RELEASE_ALERTS", "")
+
+	s.save(opts)
+	s.Equal([]string{"Announced", "Recent"}, s.roundup())
+	rows, titles := s.inbox(reader)
+	s.Equal(1, rows)
+	s.ElementsMatch([]string{"Announced", "Recent"}, titles)
+	s.Len(s.albumLabels(), 7)
+}
+
+func (s *ApplySuite) TestABulkSaveOfOldAlbumsReportsNothing() {
+	sun, warp := s.artist("Sun"), s.label("Warp")
+	reader := s.labelReader(warp)
+	for i := range 60 {
+		album := s.album(fmt.Sprintf("Old %d", i), sun)
+		if i%3 == 0 {
+			s.dated(album, nil, testutil.Ptr(time.Now().UTC().Year()-i%2))
+		} else {
+			s.dated(album, daysAgo(181+i*100), nil)
+		}
+		s.propose(album, warp)
+	}
+	opts := s.saveOptions()
+	out, _ := s.dryRun(opts)
+	s.Contains(out, "0 albums go in it.")
+	s.save(opts)
+	s.Len(s.albumLabels(), 60)
+	s.Empty(s.roundup())
+	rows, _ := s.inbox(reader)
+	s.Zero(rows)
+}
+
+// A label that was news once is not news again, and one that a roundup told of is
+// not told twice.
+func (s *ApplySuite) TestUndoTakesTheNewsAlong() {
+	sun, warp, editor := s.artist("Sun"), s.label("Warp"), s.user("editor@example.com")
+	reader, labels := s.labelReader(warp), catalog.NewLabelService(s.db)
+	waiting := s.album("Waiting", sun)
+	s.propose(waiting, warp)
+	opts := s.saveOptions()
+	record := s.save(opts)
+	s.Equal([]string{"Waiting"}, s.roundup())
+
+	undo := func(record, says string) {
+		out, digest := s.dryRun(options{undoPath: record})
+		s.Contains(out, says)
+		s.NotContains(out, "in the label roundup")
+		_, err := s.run(s.confirmed(options{undoPath: record}, digest))
+		s.Require().NoError(err)
+		s.Empty(s.albumLabels())
+	}
+	undo(record, "not sent yet, and leave it: 1. In one that was sent, and disappear from it: 0.")
+	s.Empty(s.roundup())
+	rows, _ := s.inbox(reader)
+	s.Zero(rows)
+
+	// Saved and told, then undone: the row names it no longer.
+	record = s.save(opts)
+	_, titles := s.inbox(reader)
+	s.Equal([]string{"Waiting"}, titles)
+	undo(record, "not sent yet, and leave it: 0. In one that was sent, and disappear from it: 1.")
+	rows, titles = s.inbox(reader)
+	s.Equal(1, rows)
+	s.Empty(titles)
+
+	out, _ := s.dryRun(opts)
+	s.Contains(out, "0 albums go in it.", "it was told before")
+	s.Require().NoError(labels.AddReleaseToLabel(warp, waiting, nil, false, editor))
+	rows, _ = s.inbox(reader)
+	s.Equal(1, rows)
+}
+
 // Somebody follows the artist and the label and has a filter on the label, and the
-// album is of this week.
-func (s *ApplySuite) TestNobodyIsToldOfTheAlbum() {
+// albums are of this week. Only the label roundup tells of a new label, and only
+// those who turned it on.
+func (s *ApplySuite) TestWhoIsToldOfANewLabel() {
 	sun, moon := s.artist("Sun"), s.artist("Moon")
 	warp, other := s.label("Warp"), s.label("Other")
 	reader := s.user("reader@example.com")
@@ -345,6 +488,8 @@ func (s *ApplySuite) TestNobodyIsToldOfTheAlbum() {
 	s.propose(onRoster, warp)
 	on := true
 	s.Require().NoError(user.NewUserService(s.db).SetAccountAlertDefaults(reader, authm.AccountAlertDefaultsUpdate{LabelRoundup: &on}))
+	bystander := s.user("bystander@example.com")
+	s.exec(`INSERT INTO user_bookmarks (user_id, entity_type, entity_id, action, created_at, settings) VALUES (?, 'label', ?, 'follow', now(), '{}')`, bystander, warp)
 	told := func() (n int64) {
 		svc := notification.NewNotificationFilterService(s.db, nil, "test-secret", "http://localhost:3000", "http://localhost:8080")
 		svc.FlushArtistReleaseDigests(context.Background(), 50, 0, 0)
@@ -358,19 +503,15 @@ func (s *ApplySuite) TestNobodyIsToldOfTheAlbum() {
 	out, _ := s.dryRun(opts)
 	s.Contains(out, "match later shows of more artists: 1 (1 artists)\n")
 	s.save(opts)
-	s.Zero(told())
-	// The same reader is told of an album that is made after the follow, so the zero
-	// is not that of a roundup that never sends.
-	newer := s.album("Newer", sun)
 	s.EqualValues(1, told())
+	var kinds []string
+	s.Require().NoError(s.db.Raw("SELECT entity_type || ' ' || user_id FROM notification_log").Scan(&kinds).Error)
+	s.Equal([]string{fmt.Sprintf("label_digest %d", reader)}, kinds, "not the roundup of followed artists, and not who left this one off")
 
-	// The same for the label: adding one that this command saved is no news, and
-	// adding it to another album is.
-	labels := catalog.NewLabelService(s.db)
-	s.Require().NoError(labels.AddReleaseToLabel(warp, album, nil, false, reader))
+	// An editor who adds the same label makes no news of it.
+	s.Require().NoError(catalog.NewLabelService(s.db).AddReleaseToLabel(warp, album, nil, false, reader))
+	s.ElementsMatch([]string{"New", "Of Moon"}, s.roundup())
 	s.EqualValues(1, told())
-	s.Require().NoError(labels.AddReleaseToLabel(warp, newer, nil, false, reader))
-	s.EqualValues(2, told())
 }
 
 func (s *ApplySuite) TestUndoRemovesOnlyWhatIsAsItWasSaved() {

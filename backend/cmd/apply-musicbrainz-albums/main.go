@@ -352,36 +352,19 @@ JOIN users u ON u.id = b.user_id AND u.is_active AND u.deleted_at IS NULL`, stri
   Not in it: %d without a day, %d too old or too far ahead.
 `, catalog.AlertWeekStart(time.Now()).Format(time.DateOnly), fresh, reach.Told, reach.ToldFollowers, noDay, len(p.Changes)-fresh-noDay)
 	}
-	if err := printLabelReach(out, tx, p); err != nil {
-		return err
-	}
-	fmt.Fprintf(out, `Personal Atom feed: %d albums are by an artist somebody follows. At most %d followers have such a feed, and it holds 100 entries.
-Charts and releases page: all %d count as added on the day of the save; the %d without a day stand under it among the new releases too.
-
-`, reach.Albums, reach.Followers, len(p.Changes), noDay)
-	return nil
-}
-
-// printLabelReach says who hears of the new albums through their label.
-func printLabelReach(out *bytes.Buffer, tx *gorm.DB, p plan) error {
-	if shared.EnvServiceDisabled(notificationm.LabelReleaseAlertsDisableFlag) {
-		fmt.Fprintf(out, "Weekly roundup of followed labels: nothing goes in it, since %s=1 is set for this run.\n", notificationm.LabelReleaseAlertsDisableFlag)
-		return nil
-	}
-	// The label of each album that goes in, so one can be there twice.
 	labelOf := []uint{}
 	for _, c := range p.Changes {
 		if c.LabelRoundup {
 			labelOf = append(labelOf, c.Label.LabelID)
 		}
 	}
-	var followers int
-	if err := tx.Raw(`
-SELECT count(DISTINCT b.user_id) FROM user_bookmarks b JOIN users u ON u.id = b.user_id AND u.is_active AND u.deleted_at IS NULL
-WHERE b.entity_type = ? AND b.action = ? AND b.entity_id IN ?`, engagementm.BookmarkEntityLabel, engagementm.BookmarkActionFollow, labelOf).Scan(&followers).Error; err != nil {
-		return fmt.Errorf("counting the followers of the labels: %w", err)
+	if err := mbtool.PrintLabelReach(out, tx, labelOf); err != nil {
+		return err
 	}
-	fmt.Fprintf(out, "Weekly roundup of followed labels: %d albums go in it. At most %d followers get them: only those who turned that roundup on.\n", len(labelOf), followers)
+	fmt.Fprintf(out, `Personal Atom feed: %d albums are by an artist somebody follows. At most %d followers have such a feed, and it holds 100 entries.
+Charts and releases page: all %d count as added on the day of the save; the %d without a day stand under it among the new releases too.
+
+`, reach.Albums, reach.Followers, len(p.Changes), noDay)
 	return nil
 }
 

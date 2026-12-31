@@ -14,6 +14,7 @@ import (
 	"psychic-homily-backend/internal/services/catalog"
 	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/services/user"
+	"psychic-homily-backend/internal/testutil"
 )
 
 func (s *NotificationFilterSuite) label(name string) uint {
@@ -87,6 +88,226 @@ func (s *NotificationFilterSuite) labelDigest(userID uint) (contracts.Notificati
 		lines = append(lines, line)
 	}
 	return entries[0], lines
+}
+
+// checkCatalogue sets the day on which the label's back catalogue was checked, or
+// takes it back, as the admin endpoint does.
+func (s *NotificationFilterSuite) checkCatalogue(labelID uint, day string) {
+	_, err := catalog.NewLabelService(s.db).UpdateLabel(labelID, &contracts.UpdateLabelRequest{BackCatalogueCheckedOn: &day})
+	s.Require().NoError(err)
+}
+
+func (s *NotificationFilterSuite) checkedLabel(name string) uint {
+	id := s.label(name)
+	s.checkCatalogue(id, "2026-12-31")
+	return id
+}
+
+// signingsOf lists the titles of the reader's one row that are signings, as
+// "label: title".
+func (s *NotificationFilterSuite) signingsOf(userID uint) []string {
+	entry, _ := s.labelDigest(userID)
+	out := []string{}
+	for _, l := range entry.AlertLabels {
+		for _, r := range l.Releases {
+			if r.Signing {
+				out = append(out, l.Name+": "+r.Title)
+			}
+		}
+	}
+	return out
+}
+
+type labelRecord struct {
+	date *string
+	year *int
+	kind catalogm.ReleaseType
+	// also is another artist on it, with this role.
+	also uint
+	role catalogm.ArtistReleaseRole
+}
+
+// record makes a release by the artist.
+func (s *NotificationFilterSuite) record(title string, artist uint, r labelRecord) uint {
+	req := contracts.CreateReleaseRequest{Title: title, ReleaseType: string(r.kind), ReleaseDate: r.date, ReleaseYear: r.year,
+		Artists: []contracts.CreateReleaseArtistEntry{{ArtistID: artist, Role: "main"}}}
+	if r.also != 0 {
+		req.Artists = append(req.Artists, contracts.CreateReleaseArtistEntry{ArtistID: r.also, Role: string(r.role)})
+	}
+	created, err := catalog.NewReleaseService(s.db).CreateRelease(&req)
+	s.Require().NoError(err)
+	return created.ID
+}
+
+// storedOnLabel puts a release on a label without news, as a label that was saved
+// before the roundup existed.
+func (s *NotificationFilterSuite) storedOnLabel(releaseID, labelID uint) {
+	s.Require().NoError(s.db.Create(&catalogm.ReleaseLabel{ReleaseID: releaseID, LabelID: labelID}).Error)
+}
+
+func (s *NotificationFilterSuite) TestLabelSigning_WhatCountsAsOne() {
+	other := s.createTestArtist("Other")
+	recent, thisYear := releaseDayAgo(5), time.Now().UTC().Year()
+	const main, featured, producer = catalogm.ArtistReleaseRoleMain, catalogm.ArtistReleaseRoleFeatured, catalogm.ArtistReleaseRoleProducer
+	reader := s.labelReader()
+	want := []string{}
+	for i, c := range []struct {
+		name    string
+		signing bool
+		record  labelRecord
+		// before is what the label has of the artist already, without news.
+		before *labelRecord
+	}{
+		{"first album", true, labelRecord{date: recent, kind: "lp"}, nil},
+		{"first EP", true, labelRecord{date: recent, kind: "ep"}, nil},
+		{"announced album", true, labelRecord{date: releaseDayAgo(-60), kind: "lp"}, nil},
+		{"album by its year", true, labelRecord{year: &thisYear, kind: "lp"}, nil},
+		{"no type given, which is stored as an album", true, labelRecord{date: recent}, nil},
+		{"single", false, labelRecord{date: recent, kind: "single"}, nil},
+		{"live album", false, labelRecord{date: recent, kind: "live"}, nil},
+		{"unknown type", false, labelRecord{date: recent, kind: "mixtape"}, nil},
+		{"with another artist", false, labelRecord{date: recent, also: other, role: main}, nil},
+		{"with a guest", false, labelRecord{date: recent, also: other, role: featured}, nil},
+		{"with a producer", false, labelRecord{date: recent, also: other, role: producer}, nil},
+		{"after an old album", false, labelRecord{date: recent}, &labelRecord{date: releaseDayAgo(3000)}},
+		{"after an album without a date", false, labelRecord{date: recent}, &labelRecord{}},
+		{"after an old live album", false, labelRecord{date: recent}, &labelRecord{date: releaseDayAgo(3000), kind: "live"}},
+		{"after an old record of unknown type", false, labelRecord{date: recent}, &labelRecord{date: releaseDayAgo(3000), kind: "mixtape"}},
+		{"after an old record with another artist", false, labelRecord{date: recent}, &labelRecord{date: releaseDayAgo(3000), also: other, role: main}},
+		{"after an album that may be from the same day", false, labelRecord{date: recent}, &labelRecord{date: recent}},
+		{"by its year, after a day in that year", false, labelRecord{year: &thisYear}, &labelRecord{date: testutil.Ptr(fmt.Sprintf("%d-06-01", thisYear))}},
+		{"after an old single", true, labelRecord{date: recent}, &labelRecord{date: releaseDayAgo(3000), kind: "single"}},
+		{"before an album that is certainly later", true, labelRecord{date: recent}, &labelRecord{date: releaseDayAgo(2)}},
+	} {
+		label := s.checkedLabel(fmt.Sprintf("%02d", i))
+		s.followLabels(reader, label)
+		artist := s.createTestArtist("Artist of " + c.name)
+		if c.before != nil {
+			s.storedOnLabel(s.record("Before "+c.name, artist, *c.before), label)
+		}
+		s.putOnLabel(s.record(c.name, artist, c.record), label)
+		if c.signing {
+			want = append(want, fmt.Sprintf("%02d: %s", i, c.name))
+		}
+	}
+
+	// Neither an old album on another label nor a guest part on an old one of this
+	// label makes the artist known here.
+	label, artist := s.checkedLabel("99"), s.createTestArtist("Guest")
+	s.followLabels(reader, label)
+	s.storedOnLabel(s.record("Elsewhere", artist, labelRecord{date: releaseDayAgo(3000)}), s.checkedLabel("elsewhere"))
+	s.storedOnLabel(s.record("Guest Part", other, labelRecord{date: releaseDayAgo(3000), also: artist, role: featured}), label)
+	s.putOnLabel(s.record("Own", artist, labelRecord{date: recent}), label)
+	want = append(want, "99: Own")
+
+	s.Equal(1, s.flushLabelDigestsNow())
+	s.Equal(want, s.signingsOf(reader))
+	entry, _ := s.labelDigest(reader)
+	s.Equal([]int{21, 21, len(want)}, []int{entry.AlertLabelCount, entry.AlertReleaseCount, entry.AlertSigningCount}, "the releases count the signings too")
+}
+
+// The day decides at delivery: set in the middle of the week it counts for all of
+// it, set afterwards it changes nothing, and taken back there are no signings.
+func (s *NotificationFilterSuite) TestLabelSigning_OnlyOnACheckedLabel() {
+	never, midWeek, late := s.label("never"), s.label("mid-week"), s.label("late")
+	reader := s.labelReader(never, midWeek, late)
+	for _, label := range []uint{never, midWeek, late} {
+		s.labelNews(fmt.Sprintf("Debut %d", label), 3, label)
+	}
+	s.checkCatalogue(midWeek, "2026-12-31")
+	s.flushLabelDigestsNow()
+	want := []string{fmt.Sprintf("mid-week: Debut %d", midWeek)}
+	s.Equal(want, s.signingsOf(reader))
+
+	s.checkCatalogue(late, "2026-12-31")
+	s.Zero(s.flushLabelDigestsNow())
+	s.Equal(want, s.signingsOf(reader))
+
+	s.checkCatalogue(midWeek, "")
+	s.Empty(s.signingsOf(reader))
+	entry, lines := s.labelDigest(reader)
+	s.Len(lines, 3, "it is still reported, as a release")
+	s.Zero(entry.AlertSigningCount)
+}
+
+func (s *NotificationFilterSuite) TestLabelSigning_TwoInOneWeek() {
+	dated, sameDay := s.checkedLabel("dated"), s.checkedLabel("same day")
+	reader := s.labelReader(dated, sameDay)
+	first, second := s.createTestArtist("First"), s.createTestArtist("Second")
+	s.putOnLabel(s.record("Later", first, labelRecord{date: releaseDayAgo(-30)}), dated)
+	s.putOnLabel(s.record("Earlier", first, labelRecord{date: releaseDayAgo(10), kind: "ep"}), dated)
+	s.putOnLabel(s.record("Single", first, labelRecord{date: releaseDayAgo(20), kind: "single"}), dated)
+	one, two := s.record("One", second, labelRecord{date: releaseDayAgo(10)}), s.record("Two", second, labelRecord{date: releaseDayAgo(10)})
+	s.putOnLabel(two, sameDay)
+	s.putOnLabel(one, sameDay)
+	s.flushLabelDigestsNow()
+	s.Equal([]string{"dated: Earlier", "same day: One"}, s.signingsOf(reader))
+}
+
+// Once an artist was told as a signing, no other record is, whatever its date, and
+// the first one stays what it was.
+func (s *NotificationFilterSuite) TestLabelSigning_OnceForAnArtistAndLabel() {
+	label := s.checkedLabel("sacred")
+	reader, artist := s.labelReader(label), s.createTestArtist("Sun")
+	s.putOnLabel(s.record("Told", artist, labelRecord{date: releaseDayAgo(5)}), label)
+	s.flushLabelDigestsNow()
+	s.putOnLabel(s.record("Straggler", artist, labelRecord{date: releaseDayAgo(50)}), label)
+	s.Equal(1, s.flushLabelDigestsNow())
+	s.Equal([]string{"sacred: Told"}, s.signingsOf(reader))
+
+	// The week after, and an old album that was found meanwhile.
+	s.storedOnLabel(s.record("Old", artist, labelRecord{date: releaseDayAgo(3000)}), label)
+	s.Require().NoError(s.db.Exec("UPDATE label_release_alert_batch SET alert_week = alert_week - 7").Error)
+	s.Require().NoError(s.db.Exec("UPDATE notification_log SET alert_bucket = alert_bucket - 7 WHERE entity_type = 'label_digest'").Error)
+	s.putOnLabel(s.record("Next Week", artist, labelRecord{date: releaseDayAgo(60)}), label)
+	s.Equal(1, s.flushLabelDigestsNow())
+	told := map[string]int{}
+	for _, e := range s.labelDigestEntries(reader) {
+		for _, r := range e.AlertLabels[0].Releases {
+			told[r.Title] = map[bool]int{true: 1, false: 0}[r.Signing]
+		}
+	}
+	s.Equal(map[string]int{"Told": 1, "Straggler": 0, "Next Week": 0}, told)
+}
+
+// Two weeks that wait together are told apart as if each had gone out in time.
+func (s *NotificationFilterSuite) TestLabelSigning_ABacklogOfWeeks() {
+	label := s.checkedLabel("sacred")
+	reader, artist := s.labelReader(label), s.createTestArtist("Sun")
+	s.putOnLabel(s.record("Week One", artist, labelRecord{date: releaseDayAgo(5)}), label)
+	s.Require().NoError(s.db.Exec("UPDATE label_release_alert_batch SET alert_week = alert_week - 7").Error)
+	s.putOnLabel(s.record("Week Two", artist, labelRecord{date: releaseDayAgo(50)}), label)
+	s.Equal(2, s.flushLabelDigestsNow())
+	entries := s.labelDigestEntries(reader)
+	s.Require().Len(entries, 2)
+	for _, e := range entries {
+		r := e.AlertLabels[0].Releases[0]
+		s.Equal(r.Title == "Week One", r.Signing, r.Title)
+	}
+}
+
+// A record on two labels can be a signing on one of them. It counts once.
+func (s *NotificationFilterSuite) TestLabelSigning_IsAboutTheLabel() {
+	known, fresh := s.checkedLabel("known"), s.checkedLabel("new")
+	reader, artist := s.labelReader(known, fresh), s.createTestArtist("Sun")
+	s.storedOnLabel(s.record("Old", artist, labelRecord{date: releaseDayAgo(3000)}), known)
+	s.putOnLabel(s.record("Shared", artist, labelRecord{date: releaseDayAgo(5)}), known, fresh)
+	s.flushLabelDigestsNow()
+	s.Equal([]string{"new: Shared"}, s.signingsOf(reader))
+	entry, lines := s.labelDigest(reader)
+	s.Equal([]string{"known: Shared", "new: Shared"}, lines)
+	s.Equal([]int{1, 1}, []int{entry.AlertReleaseCount, entry.AlertSigningCount})
+}
+
+// A year that no date can have must not hold up the week.
+func (s *NotificationFilterSuite) TestLabelSigning_AnImpossibleYearIsAnOldOne() {
+	label := s.checkedLabel("sacred")
+	reader, artist := s.labelReader(label), s.createTestArtist("Sun")
+	zero := 0
+	s.storedOnLabel(s.record("Zero", artist, labelRecord{year: &zero}), label)
+	s.putOnLabel(s.record("New", artist, labelRecord{date: releaseDayAgo(5)}), label)
+	s.Equal(1, s.flushLabelDigestsNow())
+	s.Empty(s.signingsOf(reader))
 }
 
 func (s *NotificationFilterSuite) TestLabelDigest_OneRowForAllLabels() {

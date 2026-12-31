@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -290,6 +291,8 @@ type UpdateLabelRequest struct {
 		Website     *string `json:"website,omitempty" required:"false" doc:"Website URL"`
 		ImageURL    *string `json:"image_url,omitempty" required:"false" doc:"Label logo URL (max 2048 chars)"`
 		Summary     *string `json:"summary,omitempty" required:"false" doc:"Revision summary describing the change"`
+
+		BackCatalogueCheckedOn *string `json:"back_catalogue_checked_on,omitempty" required:"false" doc:"Day the label's back catalogue was found complete here, YYYY-MM-DD and not in the future; empty to clear. Only with it can the followed-label roundup call a record a new signing."`
 	}
 }
 
@@ -328,6 +331,12 @@ func (h *LabelHandler) UpdateLabelHandler(ctx context.Context, req *UpdateLabelR
 		req.Body.YouTube, req.Body.Spotify, req.Body.SoundCloud, req.Body.Bandcamp, req.Body.Website); err != nil {
 		return nil, err
 	}
+	if day := req.Body.BackCatalogueCheckedOn; day != nil && *day != "" {
+		// Canonical days order the same as the text that names them.
+		if _, err := time.Parse(time.DateOnly, *day); err != nil || *day > time.Now().UTC().Format(time.DateOnly) {
+			return nil, huma.Error422UnprocessableEntity("back_catalogue_checked_on must be a day as YYYY-MM-DD, not in the future, or empty")
+		}
+	}
 
 	serviceReq := &contracts.UpdateLabelRequest{
 		Name:        req.Body.Name,
@@ -346,6 +355,8 @@ func (h *LabelHandler) UpdateLabelHandler(ctx context.Context, req *UpdateLabelR
 		SoundCloud:  req.Body.SoundCloud,
 		Bandcamp:    req.Body.Bandcamp,
 		Website:     req.Body.Website,
+
+		BackCatalogueCheckedOn: req.Body.BackCatalogueCheckedOn,
 	}
 
 	label, err := h.labelService.UpdateLabel(labelID, serviceReq)

@@ -361,7 +361,8 @@ func (s *LabelService) SearchLabels(query string) ([]*contracts.LabelListRespons
 	return responses, nil
 }
 
-// UpdateLabel updates an existing label
+// UpdateLabel updates an existing label. Its answer is the only one that carries
+// BackCatalogueCheckedOn.
 func (s *LabelService) UpdateLabel(labelID uint, req *contracts.UpdateLabelRequest) (*contracts.LabelDetailResponse, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -441,14 +442,33 @@ func (s *LabelService) UpdateLabel(labelID uint, req *contracts.UpdateLabelReque
 		updates["website"] = utils.NilIfEmpty(*req.Website)
 	}
 
-	if len(updates) > 0 {
-		err = s.db.Model(&catalogm.Label{}).Where("id = ?", labelID).Updates(updates).Error
-		if err != nil {
-			return nil, fmt.Errorf("failed to update label: %w", err)
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		if len(updates) > 0 {
+			if err := tx.Model(&catalogm.Label{}).Where("id = ?", labelID).Updates(updates).Error; err != nil {
+				return err
+			}
 		}
+		if req.BackCatalogueCheckedOn == nil {
+			return nil
+		}
+		// By table, not model, so that updated_at stays: it is the sitemap's date of
+		// the label's page, and the page does not show this.
+		return tx.Table("labels").Where("id = ?", labelID).
+			Update("back_catalogue_checked_on", utils.NilIfEmpty(*req.BackCatalogueCheckedOn)).Error
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to update label: %w", err)
 	}
 
-	return s.GetLabel(labelID)
+	updated, err := s.GetLabel(labelID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.db.Raw("SELECT to_char(back_catalogue_checked_on, 'YYYY-MM-DD') FROM labels WHERE id = ?", labelID).
+		Scan(&updated.BackCatalogueCheckedOn).Error; err != nil {
+		return nil, fmt.Errorf("failed to read the label's back catalogue date: %w", err)
+	}
+	return updated, nil
 }
 
 // DeleteLabel deletes a label and sweeps the polymorphic references that

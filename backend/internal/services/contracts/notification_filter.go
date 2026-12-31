@@ -176,7 +176,7 @@ type NotificationLogEntry struct {
 	// preferences narrow it.
 	//
 	// AlertReleaseCount is the number of distinct releases in the roundup for
-	// this reader. A label_digest row carries it too.
+	// this reader. A label_digest row carries it too, its signings included.
 	AlertReleaseCount int `json:"alert_release_count,omitempty"`
 	// AlertReleaseArtistCount is the number of distinct followed artists those
 	// releases are credited to. A full count, unlike AlertReleaseArtists.
@@ -204,6 +204,9 @@ type NotificationLogEntry struct {
 	// AlertLabelCount is the number of followed labels with something new, in
 	// full, unlike AlertLabels.
 	AlertLabelCount int `json:"alert_label_count,omitempty"`
+	// AlertSigningCount is how many of the releases in AlertReleaseCount are a new
+	// signing on one of those labels. In full too, and absent for none.
+	AlertSigningCount int `json:"alert_signing_count,omitempty" doc:"How many of alert_release_count are new signings"`
 	// AlertLabels lists those labels by name, each with its releases, newest
 	// first. A release on two followed labels is listed under both and counted
 	// once in AlertReleaseCount. The list ends after a fixed number of releases.
@@ -229,6 +232,10 @@ type AlertReleaseItem struct {
 	ReleaseDate *string `json:"release_date,omitempty" doc:"YYYY-MM-DD, absent when only the year is known"`
 	ReleaseYear *int    `json:"release_year,omitempty"`
 	URL         string  `json:"url" doc:"Root-relative path of the release"`
+	// Signing tells a new signing, the artist's first album or EP on this label,
+	// from any other release. It is about the label it is listed under: a release on
+	// two labels can be a signing on one of them.
+	Signing bool `json:"signing" doc:"True for a new signing: the artist's first album or EP on this label"`
 }
 
 // AlertShowItem is one show in a coalesced alert's list.

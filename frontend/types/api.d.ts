@@ -8641,6 +8641,8 @@ export interface components {
             release_date?: string;
             /** Format: int64 */
             release_year?: number;
+            /** @description True for a new signing: the artist's first album or EP on this label */
+            signing: boolean;
             title: string;
             /** @description Root-relative path of the release */
             url: string;
@@ -12772,6 +12774,8 @@ export interface components {
         LabelDetailResponse: {
             /** Format: int64 */
             artist_count: number;
+            /** @description YYYY-MM-DD. Only in the answer to an admin's update of the label, and absent while it is not set. */
+            back_catalogue_checked_on?: string;
             city: string | null;
             country: string | null;
             /** Format: date-time */
@@ -13669,6 +13673,11 @@ export interface components {
             alert_show_url?: string;
             alert_show_venue_name?: string;
             alert_shows?: components["schemas"]["AlertShowItem"][] | null;
+            /**
+             * Format: int64
+             * @description How many of alert_release_count are new signings
+             */
+            alert_signing_count?: number;
             alert_venue_name?: string;
             /** @description Root-relative path of the venue, ending in the alert day's fragment */
             alert_venue_url?: string;
@@ -17124,6 +17133,8 @@ export interface components {
             notes?: string | null;
         };
         UpdateLabelRequestBody: {
+            /** @description Day the label's back catalogue was found complete here, YYYY-MM-DD and not in the future; empty to clear. Only with it can the followed-label roundup call a record a new signing. */
+            back_catalogue_checked_on?: string;
             /** @description Bandcamp URL */
             bandcamp?: string;
             /** @description City */
