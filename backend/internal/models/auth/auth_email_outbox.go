@@ -7,7 +7,11 @@ import "time"
 type AuthEmailKind string
 
 const (
-	AuthEmailKindMagicLink       AuthEmailKind = "magic_link"
+	AuthEmailKindMagicLink AuthEmailKind = "magic_link"
+	// AuthEmailKindAccountRecovery is the link that restores a deleted account
+	// inside its recovery window. A recovery request sends it, and so does a
+	// magic-link or password reset request for such an account, in place of
+	// the email it asked for.
 	AuthEmailKindAccountRecovery AuthEmailKind = "account_recovery"
 	// AuthEmailKindVerification is the email-verification link a magic-link
 	// request sends instead when the account is not yet verified.
