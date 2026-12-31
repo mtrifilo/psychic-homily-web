@@ -132,7 +132,7 @@ describe('DeleteAccountDialog', () => {
 
     expect(screen.getByText('30-Day Grace Period')).toBeInTheDocument()
     expect(
-      screen.getByText(/You can recover your account by signing in during this period\./)
+      screen.getByText(/You can recover your account from the sign-in page during this period\./)
     ).toBeInTheDocument()
     expect(
       screen.getByText(/Your account will be deactivated immediately/)
@@ -329,6 +329,30 @@ describe('DeleteAccountDialog', () => {
     })
   })
 
+  it('sends an account without an email address to support on both steps', async () => {
+    mockDeletionSummaryState.data!.email = undefined
+    mockDeleteMutateAsync.mockResolvedValue({
+      success: true,
+      deletion_date: '2026-04-06T00:00:00Z',
+    })
+    const { user } = renderDialog()
+
+    expect(
+      screen.getByText(/You can recover your account by contacting support during this period\./)
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Continue/ }))
+    await user.type(screen.getByLabelText('Password'), 'mypassword123')
+    await user.click(screen.getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: 'Delete My Account' }))
+
+    expect(
+      await screen.findByText(
+        'If you change your mind, contact support to recover your account before the deletion date.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/sign-in page/)).not.toBeInTheDocument()
+  })
+
   it('shows success step after successful deletion', async () => {
     mockDeleteMutateAsync.mockResolvedValue({
       success: true,
@@ -356,7 +380,7 @@ describe('DeleteAccountDialog', () => {
     expect(screen.getByText(/2026/)).toBeInTheDocument()
     expect(
       screen.getByText(
-        'If you change your mind, sign in before that date to recover your account.'
+        'If you change your mind, you can recover your account from the sign-in page before that date.'
       )
     ).toBeInTheDocument()
     expect(screen.getByText('Redirecting to home page...')).toBeInTheDocument()
