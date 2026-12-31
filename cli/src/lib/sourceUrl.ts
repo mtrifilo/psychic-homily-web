@@ -1,3 +1,5 @@
+import { printable } from "./radio";
+
 /** The most characters the API takes for a source URL. */
 const SOURCE_MAX_LENGTH = 2048;
 
@@ -17,13 +19,14 @@ export function sourceUrlProblem(value: string, what: string): string | null {
   const fragment = source.slice(beforeFragment.length);
   if (
     // As written, because URL would also read "https:example.com". A name and a
-    // port at most: no user or password, which can dress up another site.
-    !/^https?:\/\/[\p{L}\p{M}\p{N}._-]+(:\d+)?([/?#]|$)/iu.test(source) ||
-    /[\s\\\u0000-\u001f\u007f-\u009f]/.test(source) ||
+    // port at most: no user or password, which can dress up another site. Dots
+    // alone ("https://...") are a placeholder.
+    !/^https?:\/\/(?=\.*[\p{L}\p{N}])[\p{L}\p{M}\p{N}._-]+(:\d+)?([/?#]|$)/iu.test(source) ||
+    /[\s\\\p{Cc}\p{Cf}]/u.test(source) ||
     /%(?![0-9a-f]{2})/i.test(path + fragment) ||
     !URL.canParse(source)
   ) {
-    return `${what} must be a full http or https URL, got ${JSON.stringify(source)}`;
+    return `${what} must be a full http or https URL, got ${printable(JSON.stringify(source))}`;
   }
   return null;
 }

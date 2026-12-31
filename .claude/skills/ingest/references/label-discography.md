@@ -33,7 +33,7 @@ Flat **catalogue list** pages (often defunct labels) → label + artists + relea
 - **"will not be created", with "it fits several stored releases".** State the `release_year` and `release_type` of the one you mean. If they do not settle it, we may hold the release twice: take the item out and give it to the owner.
 - **"Is this the same release?".** The title and artist match, but the year or type differs. It may be a reissue, or another release with the same title. If it is another one, take it out.
 
-The dry run ends with "Labels to add to releases we already have". Compare that list with the catalogue page before `--confirm`. A second list, "Left off releases we already have, because no source is given", means that rows lack their `source_url`: fix the script and run it again.
+The dry run ends with "Labels to add to releases we already have". Compare that list with the catalogue page before `--confirm`. A second list, "Left off releases we already have", names each label and number that is not written, with the reason. "It has no source_url" means that the script did not write the address: fix it and run it again.
 
 ## Label registry (discography pages)
 

@@ -193,7 +193,7 @@ describe("validateRelease", () => {
   });
 
   test("refuses a label address that is not a full http or https one, and names the label", () => {
-    for (const source_url of ["sub.pop/a", "ftp://sub.pop/a", "https:sub.pop", "https://a b", "the label's site", 7, ["https://sub.pop"]]) {
+    for (const source_url of ["sub.pop/a", "ftp://sub.pop/a", "https:sub.pop", "https://a b", "https://...", "https://a.com/\u202emoc", "https://a.com/\u009b", "the label's site", 7, ["https://sub.pop"]]) {
       expect(errorsFor(["K Records", { name: "Sub Pop", source_url }])).toEqual(["labels[1].source_url"]);
     }
   });

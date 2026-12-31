@@ -1305,7 +1305,7 @@ describe("a release credited only to placeholders", () => {
     });
 
     describe("when a label has no source", () => {
-      const UNSOURCED_HEADING = "Left off releases we already have, because no source is given";
+      const UNSOURCED_HEADING = "Left off releases we already have";
       const NOT_ADDED = "1 stored release(s) did not get a label or catalog number";
       const labelWrites = () => writes.filter((w) => w.path.startsWith("/admin/labels/"));
 
@@ -1319,7 +1319,9 @@ describe("a release credited only to placeholders", () => {
 
         const dry = await submit(item, false);
         expect(dry.output).toContain(UNSOURCED_HEADING);
-        expect(dry.output).toContain('Without label "Sub Pop" and catalog number "SP1": "Suffer" (ID: 50; by Beat Happening; no label; no year)');
+        const on = 'on "Suffer" (ID: 50; by Beat Happening; no label; no year)';
+        expect(dry.output).toContain(`Label "Sub Pop": it has no source_url; ${on}`);
+        expect(dry.output).toContain(`Catalog number "SP1": it needs a source_url on its label; ${on}`);
         expect(dry.output).not.toContain(LABELS_HEADING);
         expect(dry.output).not.toContain("Catalog:");
         expect(dry.result.errors).toBe(0);
@@ -1352,7 +1354,8 @@ describe("a release credited only to placeholders", () => {
         store({ title: "Suffer", artists: BEAT_HAPPENING });
 
         const { output } = await submit({ ...SUFFER, labels: [{ name: "Sub Pop", source_url: SOURCE }, "K Records"] });
-        expect(output).toContain('Without label "K Records" and catalog number "SP1"');
+        expect(output).toContain('Label "K Records": it has no source_url');
+        expect(output).toContain('Catalog number "SP1": it needs exactly one label, and the input names 2');
         expect(labelWrites()).toEqual([
           { method: "POST", path: "/admin/labels/0/releases", body: { release_id: 50 } },
           { method: "POST", path: "/admin/labels/0/artists", body: { artist_id: 7 } },
@@ -1375,12 +1378,62 @@ describe("a release credited only to placeholders", () => {
         expect(labelWrites()).toEqual([]);
       });
 
-      test("another number for a label the release has is left off, also when it should overwrite", async () => {
-        store({ title: "Suffer", artists: BEAT_HAPPENING, labels: [{ name: "Sub Pop", catalog_number: "SP9" }] });
+      const linked = (number?: string) =>
+        store({ title: "Suffer", artists: BEAT_HAPPENING, labels: [{ name: "Sub Pop", catalog_number: number }] });
+      const SOURCED = [{ name: "Sub Pop", source_url: SOURCE }];
+      const OVERWRITE = { overwrite_catalog_number: true };
 
-        const { output } = await submit({ ...SUFFER, labels: ["Sub Pop"], overwrite_catalog_number: true });
-        expect(output).toContain('Without catalog number "SP1": "Suffer"');
-        expect(labelWrites()).toEqual([]);
+      test.each([
+        ["no source", "SP9", { labels: ["Sub Pop"], ...OVERWRITE }, 'the release has "SP9" at Sub Pop, and it needs a source_url on its label;'],
+        ["no overwrite", "SP9", { labels: SOURCED }, 'the release has "SP9" at Sub Pop, and it needs "overwrite_catalog_number": true;'],
+        ["neither, over an empty number", undefined, { labels: ["Sub Pop"] }, 'the release has no number at Sub Pop, and it needs a source_url on its label and "overwrite_catalog_number": true;'],
+      ])("another number for a label the release has is left off with %s", async (_what: string, number: string | undefined, extra: object, reason: string) => {
+        linked(number);
+        const { output } = await submit({ ...SUFFER, ...extra });
+        expect(output).toContain(`Catalog number "SP1": ${reason}`);
+        expect(output).not.toContain("Catalog:");
+        expect(output).toContain(NOT_ADDED);
+        for (const { body } of labelWrites()) expect(body).not.toHaveProperty("catalog_number");
+      });
+
+      test("a sourced overwrite is listed with both numbers and written", async () => {
+        linked("SP9");
+        const { output } = await submit({ ...SUFFER, labels: SOURCED, ...OVERWRITE });
+        expect(output).toContain('Catalog number "SP1" instead of "SP9" at Sub Pop: on "Suffer"');
+        expect(output).toContain(`source ${SOURCE}`);
+        expect(output).not.toContain(UNSOURCED_HEADING);
+        expect(labelWrites()[0].body).toEqual({ release_id: 50, catalog_number: "SP1", overwrite_catalog_number: true });
+      });
+
+      test("the batch-wide overwrite flag counts as the item's own", async () => {
+        linked("SP9");
+        const item = JSON.stringify({ ...SUFFER, labels: SOURCED });
+        const { output } = await captureStderr(() => submitReleases(item, env, true, true));
+        expect(output).toContain('Catalog number "SP1" instead of "SP9"');
+        expect(labelWrites()[0].body).toMatchObject({ overwrite_catalog_number: true });
+      });
+
+      test("a number without any label is reported, not previewed", async () => {
+        store({ title: "Suffer", artists: BEAT_HAPPENING });
+        const { output } = await submit({ ...SUFFER, labels: [] }, false);
+        expect(output).toContain('Catalog number "SP1": it needs exactly one label, and the input names none');
+        expect(output).not.toContain("Catalog:");
+      });
+
+      test("a label the release has under another accent or spacing is not reported", async () => {
+        store({ title: "Suffer", artists: BEAT_HAPPENING, labels: [{ name: "Björk Recs" }] });
+        const { output } = await submit({ ...SUFFER, labels: [" Bjork  Recs "], catalog_number: undefined }, false);
+        expect(output).not.toContain(UNSOURCED_HEADING);
+      });
+
+      test("a label name cannot rewrite the lists", async () => {
+        store({ title: "Suffer", artists: BEAT_HAPPENING });
+        const name = "Nope\u001b[1A\u202e";
+        const { output } = await submit({ ...SUFFER, labels: [name, { name: `${name}2`, source_url: SOURCE }] }, false);
+        const lists = output.slice(output.indexOf(LABELS_HEADING));
+        expect(lists).toContain("Nope\ufffd[1A\ufffd");
+        expect(lists).not.toContain("\u001b[1A");
+        expect(lists).not.toContain("\u202e");
       });
 
       test("a number does not move to a sourced label from one the release has", async () => {
