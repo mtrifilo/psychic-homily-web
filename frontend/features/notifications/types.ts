@@ -94,8 +94,7 @@ export interface AlertShowItem {
   id: number
   title: string
   event_date: string
-  /** Absolute from the server; an app path after
-   *  `normalizeNotificationDeepLinks`. */
+  /** An app path (see `toAppPath`). */
   url: string
 }
 
@@ -176,12 +175,12 @@ export function isCommentNotification(entry: NotificationLogEntry): boolean {
 /**
  * The app path of a link the backend built to a page of this site.
  *
- * The backend builds comment_url, request_url and every alert_*_url from its
- * FRONTEND_URL, which may name a different origin from the one serving the page
- * (www where the site is served at the apex). Only the path is kept, so the
- * link navigates inside the app: a full page load would cancel the scoped
- * mark-read POST fired from the same click. It needs no `window`, so a server
- * render and the hydrating client agree.
+ * The backend sends paths. This keeps the links inside the app when it does
+ * not: during a deploy, or after a rollback, the page can be newer than a
+ * backend that still sent full addresses, whose origin need not be the page's.
+ * A full page load would cancel the scoped mark-read POST fired from the same
+ * click. It needs no `window`, so a server render and the hydrating client
+ * agree.
  *
  * Only for those server-built links: a URL that may name another site must keep
  * its origin.

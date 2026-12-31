@@ -2,13 +2,8 @@
 
 import Link from 'next/link'
 import { Tag, MapPin, Users, Disc3 } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
 import { EntityCardTitle } from '@/components/shared'
-import {
-  getLabelStatusLabel,
-  getLabelStatusVariant,
-  formatLabelLocation,
-} from '../types'
+import { formatLabelLocation } from '../types'
 import type { LabelListItem } from '../types'
 
 export type LabelCardDensity = 'compact' | 'comfortable' | 'expanded'
@@ -21,8 +16,6 @@ interface LabelCardProps {
 export function LabelCard({ label, density = 'comfortable' }: LabelCardProps) {
   const location = formatLabelLocation(label)
   const labelUrl = `/labels/${label.slug}`
-  const statusLabel = getLabelStatusLabel(label.status)
-  const statusVariant = getLabelStatusVariant(label.status)
 
   const artistText =
     label.artist_count === 1 ? '1 artist' : `${label.artist_count} artists`
@@ -38,9 +31,6 @@ export function LabelCard({ label, density = 'comfortable' }: LabelCardProps) {
         >
           {label.name}
         </Link>
-        <Badge variant={statusVariant} className="shrink-0">
-          {statusLabel}
-        </Badge>
         {location && (
           <span className="text-xs text-muted-foreground shrink-0">
             {location}
@@ -68,20 +58,12 @@ export function LabelCard({ label, density = 'comfortable' }: LabelCardProps) {
               density="expanded"
             />
 
-            <div className="flex items-center gap-3 flex-wrap mt-2">
-              <Badge
-                variant={statusVariant}
-                className="text-xs px-2 py-0.5"
-              >
-                {statusLabel}
-              </Badge>
-              {location && (
-                <span className="flex items-center gap-1 text-sm text-muted-foreground">
-                  <MapPin className="h-3.5 w-3.5" />
-                  {location}
-                </span>
-              )}
-            </div>
+            {location && (
+              <p className="mt-2 flex items-center gap-1 text-sm text-muted-foreground">
+                <MapPin className="h-3.5 w-3.5" />
+                {location}
+              </p>
+            )}
 
             <div className="mt-3 flex items-center gap-4 text-sm text-muted-foreground">
               <span className="flex items-center gap-1.5">
@@ -114,20 +96,12 @@ export function LabelCard({ label, density = 'comfortable' }: LabelCardProps) {
             density="comfortable"
           />
 
-          <div className="flex items-center gap-2 flex-wrap mt-1">
-            <Badge
-              variant={statusVariant}
-              className="px-1.5 py-0"
-            >
-              {statusLabel}
-            </Badge>
-            {location && (
-              <span className="flex items-center gap-1 text-sm text-muted-foreground">
-                <MapPin className="h-3 w-3" />
-                {location}
-              </span>
-            )}
-          </div>
+          {location && (
+            <p className="mt-1 flex items-center gap-1 text-sm text-muted-foreground">
+              <MapPin className="h-3 w-3" />
+              {location}
+            </p>
+          )}
 
           <div className="mt-1 flex items-center gap-3 text-sm text-muted-foreground">
             <span className="flex items-center gap-1">

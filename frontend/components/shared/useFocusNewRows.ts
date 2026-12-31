@@ -4,12 +4,13 @@ import { focusListRow } from './focusListRow'
 /**
  * Takes a keyboard user from the control that asked for more rows to the first
  * row it brought. Call `markRequest` on the press, put `listRef` on the element
- * whose children are the rows and `controlsRef` around the control.
+ * whose children are the rows and `controlsRef` around the control. The first
+ * new row is the one after those counted now, unless the press names another.
  */
 export function useFocusNewRows<List extends HTMLElement>(rowCount: number) {
   const listRef = useRef<List>(null)
   const controlsRef = useRef<HTMLDivElement>(null)
-  // The row count when the visitor asked for more rows, until they arrive.
+  // Where the rows the visitor asked for will start, until they arrive.
   const rowsBeforeRequest = useRef<number | null>(null)
 
   useLayoutEffect(() => {
@@ -22,8 +23,8 @@ export function useFocusNewRows<List extends HTMLElement>(rowCount: number) {
     focusListRow(listRef.current, firstNew)
   }, [rowCount])
 
-  const markRequest = () => {
-    rowsBeforeRequest.current = rowCount
+  const markRequest = (firstNew: number = rowCount) => {
+    rowsBeforeRequest.current = firstNew
   }
 
   return { listRef, controlsRef, markRequest }

@@ -265,8 +265,8 @@ export function useUserNotifications(params?: { limit?: number; offset?: number 
   return useQuery({
     queryKey: [...NOTIFICATION_LOG_KEY, { limit, offset }] as const,
     queryFn: () => apiRequest<NotificationListResponse>(url),
-    // Deep links arrive as absolute URLs; reduce them to app paths so row
-    // clicks stay client-side navigations (see normalizeNotificationDeepLinks).
+    // Keeps row clicks client-side navigations whatever the backend's version
+    // sends (see toAppPath).
     // Module-scope fn = stable select ref.
     select: selectNormalizedNotifications,
     enabled: isAuthenticated,

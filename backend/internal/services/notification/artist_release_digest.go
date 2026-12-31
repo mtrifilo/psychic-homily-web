@@ -369,7 +369,7 @@ func (s *NotificationFilterService) loadReleaseDigestWeek(week string) (*release
 			ReleaseType: row.ReleaseType,
 			ReleaseDate: row.ReleaseDate,
 			ReleaseYear: row.ReleaseYear,
-			URL:         entityURL(s.frontendURL, "releases", row.Slug, row.ReleaseID),
+			URL:         s.frontendURL + entityPath("releases", row.Slug, row.ReleaseID),
 		})
 	}
 
@@ -936,7 +936,7 @@ func (s *NotificationFilterService) enrichArtistReleaseDigestNotifications(
 		releases map[uint]struct{}
 		artists  map[uint]struct{}
 		names    []string
-		soleURL  string
+		solePath string
 	}
 	prefs, err := s.alertPrefsForUserIDs([]uint{userID})
 	if err != nil {
@@ -969,7 +969,7 @@ func (s *NotificationFilterService) enrichArtistReleaseDigestNotifications(
 		}
 		if _, seen := w.releases[m.ReleaseID]; !seen {
 			w.releases[m.ReleaseID] = struct{}{}
-			w.soleURL = entityURL(s.frontendURL, "releases", m.Slug, m.ReleaseID)
+			w.solePath = entityPath("releases", m.Slug, m.ReleaseID)
 		}
 		if _, seen := w.artists[m.ArtistID]; !seen {
 			w.artists[m.ArtistID] = struct{}{}
@@ -991,7 +991,7 @@ func (s *NotificationFilterService) enrichArtistReleaseDigestNotifications(
 		e.AlertReleaseArtists = releaseDigestArtistList(w.names)
 		// Only a one-release week has an honest single destination.
 		if len(w.releases) == 1 {
-			e.AlertReleaseURL = w.soleURL
+			e.AlertReleaseURL = w.solePath
 		}
 	}
 }
