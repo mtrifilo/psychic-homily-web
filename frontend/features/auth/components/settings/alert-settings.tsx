@@ -41,6 +41,44 @@ import { cn } from '@/lib/utils'
 const ALERTS_SCROLL_MT = SETTINGS_ANCHOR_SCROLL_MT
 
 /**
+ * Width of one channel column. On a phone it is 56px at the default text size.
+ * With larger text it grows to fit the widest word a cell shows, "Unknown"
+ * (`em`), but never past 22% of the screen, to limit what it takes from the
+ * titles, whose long words can still break. The `em` resolves where the
+ * variable is used, so the column heads and the descriptions have to keep the
+ * same font size.
+ */
+const CHANNEL_WIDTH =
+  '[--channel-width:min(max(56px,4.6em),22vw)] sm:[--channel-width:90px]'
+
+/** The table layout is fixed, so the cells below take their head's width. */
+const CHANNEL_HEAD =
+  'w-(--channel-width) pb-2 text-center font-data text-xs font-normal uppercase tracking-[0.08em] text-muted-foreground'
+
+/**
+ * On a phone the description runs out of its cell and under both channel
+ * columns, by a negative margin. `relative` puts it above the empty part of the
+ * channel cells, which would otherwise take the taps meant for a link in it.
+ */
+const DESCRIPTION_SPAN =
+  'max-sm:relative max-sm:mr-[calc(-2*var(--channel-width))]'
+
+/**
+ * On a phone the first line of a row is a 40px band: the box's tap area, the
+ * channel cell's content and the title's minimum height. They have to stay
+ * equal, or the description, which starts below the title, runs into the boxes
+ * and their tap areas when a title fits on one line.
+ *
+ * The tap area is centred on the box and paints nothing. Its largest width is
+ * the column's, so two neighbours never overlap with larger text.
+ */
+const BOX_TAP_AREA =
+  'max-sm:relative max-sm:after:absolute max-sm:after:top-1/2 max-sm:after:left-1/2 max-sm:after:size-10 max-sm:after:max-w-[22vw] max-sm:after:-translate-1/2'
+const CHANNEL_BAND =
+  'max-sm:flex max-sm:h-10 max-sm:items-center max-sm:justify-center'
+const TITLE_BAND = 'max-sm:min-h-10 max-sm:pt-2.5 max-sm:pr-[12px] max-sm:break-words'
+
+/**
  * One channel cell. Six shapes, and the differences all matter, because a
  * checkbox is the only one of them that means "you can set this, and here is
  * what it is set to". Rendering any of the other five as a disabled checkbox
@@ -154,13 +192,26 @@ function ChannelCellView({
           if (cell.pending) return
           cell.onChange(next === true)
         }}
-        className={cn(cell.pending && 'cursor-not-allowed opacity-60')}
+        className={cn(
+          BOX_TAP_AREA,
+          cell.pending && 'cursor-not-allowed opacity-60'
+        )}
         aria-label={label}
       />
       {cell.pending && (
         <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" aria-hidden />
       )}
     </span>
+  )
+}
+
+function ChannelTableCell(props: { cell: ChannelCell; label: string }) {
+  return (
+    <td className="pt-1 pb-3 text-center align-top sm:py-3 sm:align-middle">
+      <span className={CHANNEL_BAND}>
+        <ChannelCellView {...props} />
+      </span>
+    </td>
   )
 }
 
@@ -422,8 +473,13 @@ export function AlertSettings() {
       <AlertsCard anchorRef={alertsAnchorRef}>
           {/* A real table, not a grid of role="…" divs: the browser cannot
               get row/cell nesting wrong, and the row title becomes a genuine
-              row header rather than a cell that happens to be first. */}
-            <table className="w-full table-fixed border-collapse">
+              row header rather than a cell that happens to be first. The phone
+              layout sets no `display` on its parts, since some browsers then
+              drop the table roles. `stackedTable` does set it, and hides the
+              column heads, which the boxes here need. */}
+            <table
+              className={cn('w-full table-fixed border-collapse', CHANNEL_WIDTH)}
+            >
               <caption className="sr-only">
                 Alert types and the channels each one reaches you on
               </caption>
@@ -432,16 +488,10 @@ export function AlertSettings() {
                   <th scope="col" className="sr-only">
                     Alert
                   </th>
-                  <th
-                    scope="col"
-                    className="w-[90px] pb-2 text-center font-data text-xs font-normal uppercase tracking-[0.08em] text-muted-foreground"
-                  >
+                  <th scope="col" className={CHANNEL_HEAD}>
                     In-app
                   </th>
-                  <th
-                    scope="col"
-                    className="w-[90px] pb-2 text-center font-data text-xs font-normal uppercase tracking-[0.08em] text-muted-foreground"
-                  >
+                  <th scope="col" className={CHANNEL_HEAD}>
                     Email
                   </th>
                 </tr>
@@ -456,27 +506,28 @@ export function AlertSettings() {
                   >
                     <th
                       scope="row"
-                      className="py-3 pr-6 text-left align-middle font-normal"
+                      className="pt-1 pb-3 text-left align-top font-normal sm:py-3 sm:pr-6 sm:align-middle"
                     >
-                      <span className="block text-sm font-medium">
+                      <span className={cn('block text-sm font-medium', TITLE_BAND)}>
                         {row.title}
                       </span>
-                      <span className="mt-0.5 block text-xs text-muted-foreground">
+                      <span
+                        className={cn(
+                          'mt-0.5 block text-xs text-muted-foreground',
+                          DESCRIPTION_SPAN
+                        )}
+                      >
                         {row.description}
                       </span>
                     </th>
-                    <td className="w-[90px] py-3 text-center align-middle">
-                      <ChannelCellView
-                        cell={row.inApp}
-                        label={`In-app: ${row.title}`}
-                      />
-                    </td>
-                    <td className="w-[90px] py-3 text-center align-middle">
-                      <ChannelCellView
-                        cell={row.email}
-                        label={`Email: ${row.title}`}
-                      />
-                    </td>
+                    <ChannelTableCell
+                      cell={row.inApp}
+                      label={`In-app: ${row.title}`}
+                    />
+                    <ChannelTableCell
+                      cell={row.email}
+                      label={`Email: ${row.title}`}
+                    />
                   </tr>
                 ))}
               </tbody>

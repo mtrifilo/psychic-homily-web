@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
 import { AlertSettings } from './alert-settings'
@@ -258,6 +258,82 @@ describe('AlertSettings', () => {
       'Custom alerts you built',
     ]) {
       expect(screen.getByText(row)).toBeInTheDocument()
+    }
+  })
+
+  it('exposes each alert as one table row: its header, then in-app, then email', () => {
+    renderWithProviders(<AlertSettings />)
+
+    const table = screen.getByRole('table', {
+      name: 'Alert types and the channels each one reaches you on',
+    })
+    const row = within(table)
+      .getByRole('rowheader', { name: new RegExp(`^${RELEASES_ROW}`) })
+      .closest('tr')!
+
+    expect(within(row).getByRole('rowheader')).toHaveTextContent(
+      'A record has no location, so this is never geography-scoped.'
+    )
+    const [inApp, email] = within(row).getAllByRole('cell')
+    expect(
+      within(inApp).getByRole('checkbox', { name: `In-app: ${RELEASES_ROW}` })
+    ).toBeInTheDocument()
+    expect(
+      within(email).getByRole('checkbox', { name: `Email: ${RELEASES_ROW}` })
+    ).toBeInTheDocument()
+  })
+
+  // Another `display` on a table part makes some browsers drop its row, header
+  // or cell role, and positioning one changes its `display` too. jsdom does no
+  // layout and would still report the roles, so the classes are what a test can
+  // hold. The first column head is for screen readers only.
+  it('puts no display or positioning utility on a table part, at any width', () => {
+    renderWithProviders(<AlertSettings />)
+
+    const table = screen.getByRole('table')
+    const parts = [
+      table,
+      ...table.querySelectorAll('thead, tbody, tr, th, td'),
+    ].filter(part => part !== screen.getByRole('columnheader', { name: 'Alert' }))
+    const layout =
+      /^(?:\S+:)?!?(?:block|inline|inline-block|flex|inline-flex|grid|inline-grid|contents|flow-root|hidden|list-item|sr-only|absolute|fixed|float-\S+|\[display:\S+\])!?$/
+
+    expect(parts.length).toBeGreaterThan(20)
+    for (const part of parts) {
+      expect([...part.classList].filter(name => layout.test(name))).toEqual([])
+    }
+  })
+
+  it('gives every box the enlarged tap area on phones', () => {
+    renderWithProviders(<AlertSettings />)
+
+    const boxes = screen.getAllByRole('checkbox')
+    expect(boxes).toHaveLength(7)
+    for (const box of boxes) {
+      expect(box).toHaveClass(
+        'max-sm:relative',
+        'max-sm:after:absolute',
+        'max-sm:after:size-10'
+      )
+    }
+  })
+
+  // The description reaches under both box columns only while its margin and
+  // the column heads read the same width.
+  it('takes the column width and the description margin from one variable', () => {
+    renderWithProviders(<AlertSettings />)
+
+    const table = screen.getByRole('table')
+    expect(table.className).toContain('[--channel-width:')
+    for (const name of ['In-app', 'Email']) {
+      expect(screen.getByRole('columnheader', { name })).toHaveClass(
+        'w-(--channel-width)'
+      )
+    }
+    for (const header of within(table).getAllByRole('rowheader')) {
+      expect(header.lastElementChild).toHaveClass(
+        'max-sm:mr-[calc(-2*var(--channel-width))]'
+      )
     }
   })
 
