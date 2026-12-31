@@ -37,17 +37,15 @@ function deleteFailureMessage(err: unknown): string {
 
 interface OrphanedArtistsDialogProps {
   open: boolean
-  onOpenChange: (open: boolean) => void
   artists: OrphanedArtist[]
-  /** Called once the dialog closes, however it was answered or dismissed. */
-  onComplete?: () => void
+  /** The question is settled: the artists are deleted, or stay as they are. */
+  onClose: () => void
 }
 
 export function OrphanedArtistsDialog({
   open,
-  onOpenChange,
   artists,
-  onComplete,
+  onClose,
 }: OrphanedArtistsDialogProps) {
   const [isDeleting, setIsDeleting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -59,13 +57,11 @@ export function OrphanedArtistsDialog({
     () => new Set()
   )
 
-  // Closing discards the failure. A parent can keep this component mounted, so
-  // an "ask an admin" message left in state would be waiting on screen the next
-  // time the dialog opens for a different set of orphans.
+  // Closing discards the failure, or it would still be on screen if this
+  // instance opens again for other artists.
   const close = () => {
     setError(null)
-    onOpenChange(false)
-    onComplete?.()
+    onClose()
   }
 
   // Dismissing leaves the artists as they are, like Keep All, and like that

@@ -741,9 +741,11 @@ export function ShowForm({
         {/* While this is open nothing else finishes the form. */}
         <OrphanedArtistsDialog
           open={showOrphanDialog}
-          onOpenChange={setShowOrphanDialog}
           artists={orphanedArtists}
-          onComplete={onSuccess}
+          onClose={() => {
+            setShowOrphanDialog(false)
+            onSuccess?.()
+          }}
         />
       </div>
     )
