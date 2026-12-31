@@ -67,8 +67,7 @@ async function refreshVenue(source: SourceDetail, deps: RunDeps, decisions: Venu
   const { venue, zone, window, roomNames } = read;
   const stored = await storedShows(deps.client, venue.id);
 
-  const answers = new Map([...decisions.listings].map(([key, { skip, acts, show, title }]) => [key, { skip, acts, show, title }]));
-  const comparison = compareNights({ upcoming: read.upcoming, all: read.events, stored, zone, window, roomNames }, answers);
+  const comparison = compareNights({ upcoming: read.upcoming, all: read.events, stored, zone, window, roomNames }, decisions.listings);
   const plan = await planRefresh({ client: deps.client, venue, zone, stored, comparison, decisions });
 
   const paths = outputPaths(dir, venue.id);

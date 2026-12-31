@@ -121,6 +121,12 @@ describe("a text-only name", () => {
     expect(printed).not.toContain('"MC Sample" is text only in this file, and');
   });
 
+  test("on many shows is looked up once", async () => {
+    const nights = ["2027-01-15", "2027-01-16"].map((event_date) => show({ event_date, title: "Emo Night", artists: [{ name: "DJ Example", text_only: true }] }));
+    await batch(nights, false);
+    expect(requests.filter((r) => r.path === "/artists/search")).toHaveLength(1);
+  });
+
   test("with an artist item of the same name in the file gets a warning", async () => {
     const items = [{ entity_type: "artist", name: "dj example" }, show({ title: "Emo Night", artists: [{ name: "DJ Example", text_only: true }] })];
     expect(textOnlyNamesWithArtistItem(items)).toEqual(["dj example"]);
@@ -141,9 +147,9 @@ describe("what a file is refused for, before any request", () => {
     ["a text-only name and no title", { artists: [{ name: "DJ Example", text_only: true }] }, "Add an artist or a show title."],
     ["a title and no artists key", { title: "Emo Night" }, '"artists": []'],
     ["the API's own key", { title: "Emo Night", artists: [], text_acts: [] }, "in artists, in bill order"],
-    ["a mark that is not true or false", { artists: [{ name: "DJ Example", text_only: "yes" }] }, "text_only must be true or false"],
+    ["a mark that is not true or false", { artists: [{ name: "DJ Example", text_only: "yes" }] }, "invalid text_only"],
     ["a party mark that is not true or false", { title: "Emo Night", artists: [], is_party_night: "yes" }, "is_party_night: must be true or false"],
-    ["a kind on an artist", { artists: [{ name: "DJ Example", act_kind: "DJ" }] }, "only a text-only name has a kind"],
+    ["a kind on an artist", { artists: [{ name: "DJ Example", act_kind: "DJ" }] }, "Only a text-only name has a kind"],
     ["a text-only name with an id", { title: "Emo Night", artists: [{ name: "DJ Example", text_only: true, id: 4 }] }, "leave out one of the two"],
     ["a text-only name with a role", { title: "Emo Night", artists: [{ name: "DJ Example", text_only: true, set_type: "dj" }] }, "leave out one of the two"],
     ["a name on the bill as both", { artists: [{ name: "Moon Owls" }, { name: "MOON OWLS", text_only: true }] }, "is on the bill twice"],

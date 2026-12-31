@@ -1,6 +1,6 @@
 /** What a refresh leaves behind for one venue: the batch file, the changes file and the report. */
 import { basename } from "node:path";
-import type { AddedAct, ChangesFile, ShowChange } from "./changes";
+import { marksNight, type AddedAct, type ChangesFile } from "./changes";
 import type { DroppedCounts } from "../feeds/screen";
 import { listingText, storedClock, type StoredShow } from "./compare";
 import { textOnlyLabel } from "../festivalLineup";
@@ -44,8 +44,6 @@ export function batchItem({ listing, acts, title, isPartyNight, nightKind, music
 export function changesFile(plan: RefreshPlan, venue: RefreshVenue): ChangesFile {
   return { venue: { id: venue.id, name: venue.name }, shows: plan.changes };
 }
-
-const marksNight = (change: ShowChange) => change.is_party_night !== undefined || change.night_kind !== undefined;
 
 /** The report's groups and how many each holds, in the report's order. */
 export function groupCounts(plan: RefreshPlan): [string, number][] {

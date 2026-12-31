@@ -6,7 +6,7 @@ import { LabelRules } from "../lib/labels";
 import { rematchRadioPlaysChunked, rematchRadioPlays, dedupeArtistNames, aggregateRematchResults } from "../lib/radio";
 import { artistNamesIn, expandInlineRosters, type RosterItem } from "../lib/roster";
 import { green, yellow, gray, dim } from "../lib/ansi";
-import { normalizeForComparison } from "../lib/duplicates";
+import { sameArtistName } from "../lib/refresh/names";
 import { printable } from "../lib/artistNameFlags";
 import type { PlannedVenue, SubmitShowsOptions } from "./submit-show";
 
@@ -153,12 +153,11 @@ export function batchRematchNames(items: BatchItem[]): {
  */
 export function textOnlyNamesWithArtistItem(items: BatchItem[]): string[] {
   const listed = items.filter((item) => item?.entity_type === "artist" && typeof item.name === "string");
-  const key = (name: unknown) => normalizeForComparison(String(name));
   const textOnly = items
     .filter((item) => item?.entity_type === "show" && Array.isArray(item.artists))
     .flatMap((item) => item.artists as ({ name?: unknown; text_only?: unknown } | null)[])
-    .flatMap((act) => (act?.text_only && typeof act.name === "string" ? [key(act.name)] : []));
-  return listed.map((item) => String(item.name)).filter((name) => textOnly.includes(key(name)));
+    .flatMap((act) => (act?.text_only && typeof act.name === "string" ? [act.name] : []));
+  return listed.map((item) => String(item.name)).filter((name) => textOnly.some((other) => sameArtistName(other, name)));
 }
 
 // -- Core batch logic --

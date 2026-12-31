@@ -14,7 +14,7 @@ import { DATE_ONLY_CLOCK, SAME_SHOW_SPAN_MINUTES } from "../sameRoomOtherTime";
 import { lookup, LookupError, once } from "../lookup";
 import { dayInZone, parseClockTime, resolveShowTimes, type ShowTimes } from "../showTimes";
 import { sameTitledNight } from "../textActs";
-import type { AddedAct, ShowChange } from "./changes";
+import { marksNight, type AddedAct, type ShowChange } from "./changes";
 import { clockText, knownNames, listingActs, listingText, type Comparison, type GoneShow, type Listing, type Match, type StoredShow, type Unmatched } from "./compare";
 import type { VenueDecisions } from "./decisions";
 import { artistNameScore, initialsVariant, mayJoinActs, nameKey, nearName, plainName, sameArtistName, sameOnBill } from "./names";
@@ -454,7 +454,7 @@ async function planStored(match: Match, context: Context, plan: RefreshPlan): Pr
 
   if (reasons.length > 0) plan.questions.push({ key, date, text, showId: show.id, reasons });
   if (notes.length > 0) plan.differs.push({ key, date, show, notes });
-  if (change.add_artists || change.start || change.fill_times || change.is_party_night !== undefined || change.night_kind !== undefined) plan.changes.push(change);
+  if (change.add_artists || change.start || change.fill_times || marksNight(change)) plan.changes.push(change);
 }
 
 /** A stored show as a report names it: "#18220 (Jim James)", or by its title when it has no artist. */

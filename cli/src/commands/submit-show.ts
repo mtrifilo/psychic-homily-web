@@ -1,5 +1,5 @@
 import { APIClient, APIError } from "../lib/api";
-import { lookup, lookupFailure } from "../lib/lookup";
+import { lookup, lookupFailure, once } from "../lib/lookup";
 import { findVenue, isSameNameElsewhere, nameTakenError, placeLabel, possibleVenueNotes, samePlace, sameRoom, takesName, type WantedVenue } from "../lib/venueMatch";
 import type { EnvironmentConfig } from "../lib/types";
 import { validateShow } from "../lib/schemas";
@@ -24,7 +24,7 @@ import { TICKET_REUSE_SCAN_CAP, batchTicketURLReuse, findTicketURLReuse } from "
 import type { TicketURLLookupCache, TicketURLReuse } from "../lib/ticketReuse";
 import { printable, reportArtistNameFlags } from "../lib/artistNameFlags";
 import { isSettled, resolveSettledAct } from "../lib/settledAct";
-import { artistsNamed, hasArtistPageWarning, textActsBody, type TextActBody, type TextOnlyMark } from "../lib/textActs";
+import { artistsNamed, hasArtistPageWarning, textActsBody, type ArtistsNamed, type TextActBody, type TextOnlyMark } from "../lib/textActs";
 
 /**
  * Normalize a date string to an ISO 8601 UTC timestamp.
@@ -234,7 +234,7 @@ export function planVenueAddress(
   }
 }
 
-/** A text-only name as it is sent, and the stored artists of that name, for the preview. */
+/** A text-only name as it is sent, and the stored artists of that name. For the preview only. */
 interface PlannedTextAct extends TextActBody {
   pages: { id: number; name: string }[];
 }
@@ -553,7 +553,8 @@ export function buildShowPayload(plan: ShowPlan): Record<string, unknown> {
   if (plan.input.description) payload.description = plan.input.description;
   if (plan.input.ticket_url) payload.ticket_url = plan.input.ticket_url;
   if (plan.allowFarFuture) payload.allow_far_future_date = true;
-  if (plan.textActs?.length) payload.text_acts = plan.textActs.map(({ pages: _pages, ...act }) => act);
+  const textActs = textActsBody(plan.input.artists);
+  if (textActs.length > 0) payload.text_acts = textActs;
   if (plan.input.night_kind?.trim()) payload.night_kind = plan.input.night_kind.trim();
   if (plan.input.is_party_night) payload.is_party_night = true;
 
@@ -755,10 +756,10 @@ export async function backfillShowTimes(
  * Resolve a valid show's artists and venues and check whether it exists.
  * Throws a LookupError when any of those reads fails.
  */
-async function planShow(client: APIClient, show: ShowInput): Promise<ShowPlan> {
+async function planShow(client: APIClient, show: ShowInput, pagesNamed: ArtistsNamed): Promise<ShowPlan> {
   const artists = await resolveArtists(client, show.artists);
   const textActs: PlannedTextAct[] = [];
-  for (const act of textActsBody(show.artists)) textActs.push({ ...act, pages: await artistsNamed(client, act.name) });
+  for (const act of textActsBody(show.artists)) textActs.push({ ...act, pages: await pagesNamed(act.name) });
   const venues = await resolveVenues(client, show.venues);
 
   // Check for duplicate shows (same date + venue + overlapping artist, or title)
@@ -849,6 +850,7 @@ export async function submitShows(
 
   // 2. Validate and resolve each show
   const plans: ShowPlan[] = [];
+  const pagesNamed = once((name) => artistsNamed(client, name));
 
   for (const show of shows) {
     const validation = validateShow(show);
@@ -864,7 +866,7 @@ export async function submitShows(
     }
 
     try {
-      plans.push(await planShow(client, show));
+      plans.push(await planShow(client, show, pagesNamed));
     } catch (err) {
       plans.push({
         input: show,

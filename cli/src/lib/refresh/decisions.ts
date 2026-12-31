@@ -15,6 +15,8 @@
  * the name the feed gives. "text_only" alone answers for a name whose kind the
  * source does not state.
  */
+import { textMarkProblem } from "../festivalLineup";
+import { nightMarksProblem } from "../textActs";
 import { isId, isObject, object, onlyKeys, venueEntries } from "./json";
 import { nameKey } from "./names";
 
@@ -62,6 +64,8 @@ function artistDecision(value: unknown, where: string): ArtistDecision {
   if (!isObject(value)) throw new Error(`${where}: say "new", the stored artist's id, or "text_only"`);
   onlyKeys(value, ["text_only", "act_kind"], where);
   if (value.text_only !== true) throw new Error(`${where}: text_only must be true`);
+  const problem = textMarkProblem(value);
+  if (problem) throw new Error(`${where}: ${problem}`);
   if (value.act_kind === undefined) return { text_only: true };
   if (!isText(value.act_kind)) throw new Error(`${where}: act_kind must be the source's words; leave it out when it states none`);
   return { text_only: true, act_kind: value.act_kind.trim() };
@@ -90,14 +94,10 @@ function listingDecision(value: unknown, where: string): ListingDecision {
     if (!isText(d.title)) throw new Error(`${where}: title must be text`);
     decision.title = d.title.trim();
   }
-  if (d.is_party_night !== undefined) {
-    if (typeof d.is_party_night !== "boolean") throw new Error(`${where}: is_party_night must be true or false`);
-    decision.is_party_night = d.is_party_night;
-  }
-  if (d.night_kind !== undefined) {
-    if (!isText(d.night_kind)) throw new Error(`${where}: night_kind must be the source's words; leave it out when it states none`);
-    decision.night_kind = d.night_kind.trim();
-  }
+  const problem = nightMarksProblem(d);
+  if (problem) throw new Error(`${where}: ${problem}`);
+  if (d.is_party_night !== undefined) decision.is_party_night = d.is_party_night as boolean;
+  if (d.night_kind !== undefined) decision.night_kind = (d.night_kind as string).trim();
   if (Object.keys(decision).length === 0) throw new Error(`${where} needs skip, acts, show, title, is_party_night or night_kind`);
   return decision;
 }

@@ -203,6 +203,20 @@ export function cancellationSourceProblem(value: unknown): string | null {
   return null;
 }
 
+/** What is wrong with the text-only marks of an act, on a festival or a show, or null. The act is unchecked JSON. */
+export function textMarkProblem(act: { name?: unknown; text_only?: unknown; act_kind?: unknown }): string | null {
+  // A mark that is not a real boolean would silently pick artist or text.
+  if (act.text_only !== undefined && typeof act.text_only !== "boolean") {
+    return `invalid text_only ${JSON.stringify(act.text_only)}. Must be true or false`;
+  }
+  if (act.act_kind !== undefined && typeof act.act_kind !== "string") return "act_kind must be text";
+  if (!act.text_only) return act.act_kind ? 'act_kind needs "text_only": true. Only a text-only name has a kind' : null;
+  for (const text of [act.name, act.act_kind]) {
+    if ([...String(text ?? "")].length > TEXT_ACT_MAX_LENGTH) return `the name or act_kind of a text-only act is over ${TEXT_ACT_MAX_LENGTH} characters`;
+  }
+  return null;
+}
+
 /**
  * What is wrong with the names, text-only marks, days or cancelled marks in an
  * input lineup, or null. Checked before any request, because the API refuses such an entry only
@@ -218,23 +232,8 @@ export function lineupInputProblem(
     if (typeof artist?.name !== "string" || !artist.name.trim()) {
       return "every entry in artists needs a name";
     }
-    // A mark that is not a real boolean would silently pick artist or text.
-    if (artist.text_only !== undefined && typeof artist.text_only !== "boolean") {
-      return `artist "${artist.name}" has invalid text_only ${JSON.stringify(artist.text_only)}. Must be true or false`;
-    }
-    if (artist.act_kind !== undefined && typeof artist.act_kind !== "string") {
-      return `artist "${artist.name}" has an act_kind that is not text`;
-    }
-    if (artist.act_kind && !artist.text_only) {
-      return `artist "${artist.name}" has an act_kind but not "text_only": true. Only a text-only act has a kind`;
-    }
-    if (artist.text_only) {
-      for (const text of [artist.name, artist.act_kind ?? ""]) {
-        if ([...text].length > TEXT_ACT_MAX_LENGTH) {
-          return `text-only act "${artist.name.slice(0, 60)}" has a name or act_kind over ${TEXT_ACT_MAX_LENGTH} characters`;
-        }
-      }
-    }
+    const marks = textMarkProblem(artist);
+    if (marks) return `artist "${artist.name.slice(0, 60)}": ${marks}`;
     if (artist.day_date && !isCalendarDate(artist.day_date)) {
       return `artist "${artist.name}" has invalid day_date "${artist.day_date}". Must be a date as YYYY-MM-DD`;
     }

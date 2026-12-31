@@ -6,7 +6,7 @@
  */
 import type { APIClient } from "./api";
 import { searchArtistsByName } from "./duplicates";
-import { TEXT_ACT_MAX_LENGTH } from "./festivalLineup";
+import { TEXT_ACT_MAX_LENGTH, textMarkProblem } from "./festivalLineup";
 import { lookup } from "./lookup";
 import { nameKey, sameArtistName, sameOnBill } from "./refresh/names";
 
@@ -35,16 +35,19 @@ export interface StoredBill {
 
 export type BillEntry = { name: string; id: number } | { name: string; text_only: true; act_kind?: string };
 
-/** What is wrong with an act's text-only marks, or null. */
+/** What is wrong with the text-only marks of an act on a show, or null. */
 export function textOnlyProblem(act: Record<string, unknown>): string | null {
-  // A mark that is not a real boolean would silently pick artist or text.
-  if (act.text_only !== undefined && typeof act.text_only !== "boolean") return `text_only must be true or false, got ${JSON.stringify(act.text_only)}`;
-  if (act.act_kind !== undefined && typeof act.act_kind !== "string") return "act_kind must be text";
-  if (act.text_only !== true) return act.act_kind ? `act_kind needs "text_only": true: only a text-only name has a kind` : null;
+  const problem = textMarkProblem(act);
+  if (problem || !act.text_only) return problem;
   const extra = ["id", "new", "set_type", "is_headliner"].find((key) => act[key] !== undefined && act[key] !== null);
-  if (extra) return `${extra} says something about an artist, and a text-only name is none: leave out one of the two`;
-  for (const key of ["name", "act_kind"]) {
-    if ([...String(act[key] ?? "")].length > TEXT_ACT_MAX_LENGTH) return `${key} is over ${TEXT_ACT_MAX_LENGTH} characters`;
+  return extra ? `${extra} says something about an artist, and a text-only name is none: leave out one of the two` : null;
+}
+
+/** What is wrong with the marks a reviewer puts on a night, or null. */
+export function nightMarksProblem({ is_party_night: party, night_kind: kind }: Record<string, unknown>): string | null {
+  if (party !== undefined && typeof party !== "boolean") return "is_party_night must be true or false";
+  if (kind !== undefined && (typeof kind !== "string" || kind.trim() === "" || [...kind].length > TEXT_ACT_MAX_LENGTH)) {
+    return `night_kind must be the source's words, at most ${TEXT_ACT_MAX_LENGTH} characters; leave it out when it states none`;
   }
   return null;
 }
@@ -96,6 +99,9 @@ export async function artistsNamed(client: APIClient, name: string): Promise<{ i
   const found = await lookup(`artist "${name}"`, () => searchArtistsByName(client, name));
   return found.filter((artist) => sameArtistName(artist.name, name) || sameOnBill(artist.name, name)).map(({ id, name: stored }) => ({ id, name: stored }));
 }
+
+/** artistsNamed with its client bound, for a caller that asks for a name on many shows. */
+export type ArtistsNamed = (name: string) => ReturnType<typeof artistsNamed>;
 
 /** The dry run's warning for a text-only name that has an artist page. */
 export function hasArtistPageWarning(name: string, artists: { id: number; name: string }[]): string {

@@ -996,6 +996,8 @@ describe("party nights and text-only names", () => {
       { artists: { A: { text_only: false } } },
       { artists: { A: { text_only: true, kind: "DJ" } } },
       { artists: { A: { text_only: true, act_kind: "" } } },
+      { artists: { A: { text_only: true, act_kind: "x".repeat(256) } } },
+      { listings: { k: { title: "T", night_kind: "x".repeat(256) } } },
       { listings: { k: { acts: [] } } },
       { listings: { k: { title: "T", is_party_night: "yes" } } },
       { listings: { k: { title: "T", night_kind: " " } } },
