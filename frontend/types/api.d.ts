@@ -16029,7 +16029,7 @@ export interface components {
              */
             email: string;
             /**
-             * @description Where the link returns to once followed, a path on the frontend. Checked with the rule Google sign-in applies to its destination, which also drops OAuth link result parameters; a refused value and the site root leave the link with no destination, and the value is dropped for an account that gets another email instead (a verification email while its address is unverified, a recovery email while it is deleted and still recoverable, if its address is verified).
+             * @description Where the link returns to once followed, a path on the frontend. Checked with the rule Google sign-in applies to its destination, which also drops OAuth link result parameters; a refused value and the site root leave the link with no destination, and the value is dropped for an account that gets another email instead (a verification email for an open account whose address is unverified, a recovery email for a deleted account that is still recoverable and whose address is verified).
              * @example /library
              */
             return_to?: string;

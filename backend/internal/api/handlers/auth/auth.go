@@ -1317,7 +1317,7 @@ func (h *AuthHandler) ConfirmVerificationHandler(ctx context.Context, input *Con
 type SendMagicLinkRequest struct {
 	Body struct {
 		Email    string `json:"email" example:"user@example.com" doc:"Email address to send magic link to"`
-		ReturnTo string `json:"return_to,omitempty" required:"false" example:"/library" doc:"Where the link returns to once followed, a path on the frontend. Checked with the rule Google sign-in applies to its destination, which also drops OAuth link result parameters; a refused value and the site root leave the link with no destination, and the value is dropped for an account that gets another email instead (a verification email while its address is unverified, a recovery email while it is deleted and still recoverable, if its address is verified)."`
+		ReturnTo string `json:"return_to,omitempty" required:"false" example:"/library" doc:"Where the link returns to once followed, a path on the frontend. Checked with the rule Google sign-in applies to its destination, which also drops OAuth link result parameters; a refused value and the site root leave the link with no destination, and the value is dropped for an account that gets another email instead (a verification email for an open account whose address is unverified, a recovery email for a deleted account that is still recoverable and whose address is verified)."`
 	}
 }
 
@@ -1383,8 +1383,10 @@ func (h *AuthHandler) SendMagicLinkHandler(ctx context.Context, input *SendMagic
 	}
 
 	// A deleted account can't sign in, so while it is recoverable it gets the
-	// recovery email instead.
-	if h.queueRecoveryEmailInstead(ctx, "magic_link_recovery", user) {
+	// recovery email instead. Any other closed account goes on to queue the
+	// row an open one would, which the outbox skips, so it is sent nothing and
+	// answered in the same time.
+	if h.queueRecoveryEmailInstead(ctx, "magic_link_recovery", user, input.Body.Email) {
 		return resp, nil
 	}
 
@@ -2413,7 +2415,7 @@ func (h *AuthHandler) RequestAccountRecoveryHandler(ctx context.Context, input *
 		return resp, nil
 	}
 
-	if !h.queueRecoveryEmailIfRecoverable(ctx, "request_recovery", user) {
+	if !h.queueRecoveryEmailIfRecoverable(ctx, "request_recovery", user, input.Body.Email) {
 		logger.AuthWarn(ctx, "request_recovery_expired",
 			"user_id", user.ID,
 		)
@@ -2430,8 +2432,9 @@ func (h *AuthHandler) RequestAccountRecoveryHandler(ctx context.Context, input *
 // Like the other request emails it is queued, not sent: the poller mints the
 // token, computes the days remaining at send time, and sends. A failure to
 // queue is only logged, under event, because the caller's answer must not
-// depend on the account.
-func (h *AuthHandler) queueRecoveryEmailIfRecoverable(ctx context.Context, event string, user *authm.User) bool {
+// depend on the account. requestedEmail is the address the request named, for
+// the log.
+func (h *AuthHandler) queueRecoveryEmailIfRecoverable(ctx context.Context, event string, user *authm.User, requestedEmail string) bool {
 	if !h.userService.IsAccountRecoverable(user) {
 		return false
 	}
@@ -2439,7 +2442,10 @@ func (h *AuthHandler) queueRecoveryEmailIfRecoverable(ctx context.Context, event
 		logger.AuthError(ctx, event+"_enqueue_failed", err, "user_id", user.ID)
 		return true
 	}
-	logger.AuthInfo(ctx, event+"_email_queued", "user_id", user.ID)
+	logger.AuthInfo(ctx, event+"_email_queued",
+		"user_id", user.ID,
+		"email_hash", logger.HashEmail(requestedEmail),
+	)
 	return true
 }
 
@@ -2451,11 +2457,11 @@ func (h *AuthHandler) queueRecoveryEmailIfRecoverable(ctx context.Context, event
 // An account that never verified its address may be a squat on the address of
 // the person asking, and recovery restores it with the squatter's password
 // still on it. Someone who asked for a sign-in or reset link has not said they
-// deleted an account, so they are not led there
-// (shared.AddressMatchIsRecoverable holds OAuth sign-in to the same
-// rule).
-func (h *AuthHandler) queueRecoveryEmailInstead(ctx context.Context, event string, user *authm.User) bool {
-	return user.EmailVerified && h.queueRecoveryEmailIfRecoverable(ctx, event, user)
+// deleted an account, so they are not led there.
+// servicesshared.AddressMatchIsRecoverable holds OAuth sign-in to the same
+// rule. The rule is applied only here: the outbox does not check it again.
+func (h *AuthHandler) queueRecoveryEmailInstead(ctx context.Context, event string, user *authm.User, requestedEmail string) bool {
+	return user.EmailVerified && h.queueRecoveryEmailIfRecoverable(ctx, event, user, requestedEmail)
 }
 
 // ConfirmAccountRecoveryHandler handles magic link account recovery confirmation

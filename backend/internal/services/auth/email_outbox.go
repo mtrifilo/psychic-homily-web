@@ -229,8 +229,9 @@ func asContextSender(sender authEmailSender) authEmailContextSender {
 //     delivers a link with its whole life;
 //   - the token carries the account's current address, which is the address
 //     the link verifies against, and the email goes to that address;
-//   - eligibility is checked again, with the rule the handler applied, so an
+//   - eligibility is checked again, with the kind's own rule (deliver), so an
 //     account restored, deleted or changed while queued gets no stale email.
+//     A condition a request sets on top of that rule is its own to check.
 //
 // Claiming uses SELECT ... FOR UPDATE SKIP LOCKED, and rows flip to
 // `processing` inside the claim's transaction; the sends run outside it, on
@@ -695,7 +696,10 @@ var (
 // verification email needs an address not yet verified; a password reset
 // needs nothing more; a recovery email
 // needs a soft-deleted account still inside its recovery window, the rule
-// the recovery request and confirm handlers apply; a pending-link email
+// the recovery request and confirm handlers apply (the magic-link and password
+// reset requests queue it only for a verified address, which is not checked
+// here, because a recovery request queues it for an unverified one too); a
+// pending-link email
 // needs a row that names a pending link; a calendar steps email needs a
 // verified address, the rule its request applied, and mints no token.
 //

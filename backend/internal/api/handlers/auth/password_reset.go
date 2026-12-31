@@ -96,7 +96,7 @@ func (h *AuthHandler) RequestPasswordResetHandler(ctx context.Context, input *Re
 		logger.AuthDebug(ctx, "password_reset_request_user_not_found", "email_hash", logger.HashEmail(email))
 		return resp, nil
 	}
-	if h.queueRecoveryEmailInstead(ctx, "password_reset_request_recovery", user) {
+	if h.queueRecoveryEmailInstead(ctx, "password_reset_request_recovery", user, email) {
 		return resp, nil
 	}
 	// The outbox checks again when it sends; this keeps a closed account from

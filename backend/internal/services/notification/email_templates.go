@@ -131,6 +131,9 @@ var magicLinkEmailTemplate = mustEmailTemplate("magic_link", `{{template "plainF
     </div>
 {{template "plainFrameClose"}}`)
 
+// accountRecoveryEmailData is the recovery email's data. Three requests send
+// the email to a deleted account: a recovery request, and a sign-in link or
+// password reset request, in place of the email it asked for.
 type accountRecoveryEmailData struct {
 	DaysRemaining int
 	RecoveryURL   string
