@@ -2485,7 +2485,7 @@ type MockLabelService struct {
 	CreateLabelFn          func(*contracts.CreateLabelRequest) (*contracts.LabelDetailResponse, error)
 	GetLabelFn             func(uint) (*contracts.LabelDetailResponse, error)
 	GetLabelBySlugFn       func(string) (*contracts.LabelDetailResponse, error)
-	ListLabelsFn           func(map[string]interface{}, int, int) ([]*contracts.LabelListResponse, int64, error)
+	ListLabelsFn           func(map[string]interface{}, contracts.LabelListPage) ([]*contracts.LabelListResponse, int64, error)
 	SearchLabelsFn         func(string) ([]*contracts.LabelListResponse, error)
 	UpdateLabelFn          func(uint, *contracts.UpdateLabelRequest) (*contracts.LabelDetailResponse, error)
 	DeleteLabelFn          func(uint) error
@@ -2515,9 +2515,9 @@ func (m *MockLabelService) GetLabelBySlug(slug string) (*contracts.LabelDetailRe
 	}
 	return nil, nil
 }
-func (m *MockLabelService) ListLabels(filters map[string]interface{}, limit int, offset int) ([]*contracts.LabelListResponse, int64, error) {
+func (m *MockLabelService) ListLabels(filters map[string]interface{}, page contracts.LabelListPage) ([]*contracts.LabelListResponse, int64, error) {
 	if m.ListLabelsFn != nil {
-		return m.ListLabelsFn(filters, limit, offset)
+		return m.ListLabelsFn(filters, page)
 	}
 	return nil, 0, nil
 }

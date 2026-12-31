@@ -5247,6 +5247,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/labels/near-show-counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get labels near show counts */
+        get: operations["get-labels-near-show-counts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/labels/search": {
         parameters: {
             query?: never;
@@ -11911,6 +11928,10 @@ export interface components {
              */
             total: number;
         };
+        GetLabelNearShowCountsResponseBody: {
+            /** @description One entry per asked label with at least one near show, by label ID. A label not listed has none. */
+            counts: components["schemas"]["LabelNearShowCount"][];
+        };
         GetLabelRosterResponseBody: {
             /** @description List of artists */
             artists: components["schemas"]["LabelArtistResponse"][] | null;
@@ -12743,9 +12764,17 @@ export interface components {
              */
             station_slug: string;
         };
+        LabelListArtist: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            slug: string;
+        };
         LabelListResponse: {
             /** Format: int64 */
             artist_count: number;
+            /** @description Up to three roster artists: the ones playing soonest, soonest first, or the first by name when upcoming_show_count is 0. Empty for an empty roster. Present only with include_upcoming. */
+            artists?: components["schemas"]["LabelListArtist"][];
             bandcamp: string | null;
             city: string | null;
             country: string | null;
@@ -12765,6 +12794,11 @@ export interface components {
             state: string | null;
             status: string;
             twitter: string | null;
+            /**
+             * Format: int64
+             * @description Upcoming shows by the label's roster artists, each show once: total_shows of GET /labels/{label_id}/shows. Present only with include_upcoming.
+             */
+            upcoming_show_count?: number;
             website: string | null;
             youtube: string | null;
         };
@@ -12783,6 +12817,15 @@ export interface components {
             shared_artist_names: string[] | null;
             /** @example sub-pop */
             slug: string;
+        };
+        LabelNearShowCount: {
+            /** Format: int64 */
+            label_id: number;
+            /**
+             * Format: int64
+             * @description Upcoming shows in the asked cities: near.total of GET /labels/{label_id}/shows
+             */
+            show_count: number;
         };
         LabelPlayerArtist: {
             bandcamp_embed_url: string;
@@ -13094,7 +13137,7 @@ export interface components {
              * @description Number of labels in this response
              */
             count: number;
-            /** @description List of labels, by name */
+            /** @description List of labels, in the requested sort order */
             labels: components["schemas"]["LabelListResponse"][] | null;
             /**
              * Format: int64
@@ -30474,6 +30517,10 @@ export interface operations {
                  * @example 0
                  */
                 offset?: number;
+                /** @description Row order: 'name' (default) alphabetically, 'upcoming' by most upcoming shows, then by name. */
+                sort?: "name" | "upcoming";
+                /** @description Include upcoming_show_count and artists on every row */
+                include_upcoming?: boolean;
             };
             header?: never;
             path?: never;
@@ -30521,6 +30568,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LabelDetailResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-labels-near-show-counts": {
+        parameters: {
+            query: {
+                /**
+                 * @description Comma-separated label IDs, max 100. An unknown ID is left out of the answer.
+                 * @example [
+                 *       12,
+                 *       40
+                 *     ]
+                 */
+                label_ids: number[];
+                /**
+                 * @description The visitor's near cities, in the upcoming shows list's format: pipe-delimited City,ST pairs, max 10, matched exactly on the show's city and state. Without a valid pair the answer is empty.
+                 * @example Phoenix,AZ|Mesa,AZ
+                 */
+                cities?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetLabelNearShowCountsResponseBody"];
                 };
             };
             /** @description Error */

@@ -97,6 +97,54 @@ type LabelListResponse struct {
 	Status       string  `json:"status"`
 	ArtistCount  int     `json:"artist_count"`
 	ReleaseCount int     `json:"release_count"`
+	// UpcomingShowCount and Artists are set together, and only when
+	// LabelListPage.IncludeUpcoming asked for them: absent means not asked, never
+	// zero or none.
+	UpcomingShowCount *int              `json:"upcoming_show_count,omitempty" doc:"Upcoming shows by the label's roster artists, each show once: total_shows of GET /labels/{label_id}/shows. Present only with include_upcoming."`
+	Artists           []LabelListArtist `json:"artists,omitzero" nullable:"false" doc:"Up to three roster artists: the ones playing soonest, soonest first, or the first by name when upcoming_show_count is 0. Empty for an empty roster. Present only with include_upcoming."`
+}
+
+// LabelListArtist is a roster artist named on a label's list row.
+type LabelListArtist struct {
+	ID   uint   `json:"id"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+}
+
+// LabelListSort is a row order of the labels list. Every order ends on the
+// label id, so pages never overlap or skip a row.
+type LabelListSort string
+
+const (
+	LabelListSortName     LabelListSort = "name"     // alphabetical; the default
+	LabelListSortUpcoming LabelListSort = "upcoming" // most upcoming shows first, then by name
+)
+
+// LabelListPage selects and orders a page of the labels list.
+type LabelListPage struct {
+	// Sort is LabelListSortName when empty.
+	Sort LabelListSort
+	// IncludeUpcoming fills UpcomingShowCount and Artists on every row. Off by
+	// default because it costs an aggregate over upcoming shows, which readers of
+	// the whole list do not print.
+	IncludeUpcoming bool
+	// Limit of zero returns every row from Offset on.
+	Limit  int
+	Offset int
+}
+
+// LabelNearShowCount is how many upcoming shows a label has in a set of cities.
+type LabelNearShowCount struct {
+	LabelID   uint  `json:"label_id"`
+	ShowCount int64 `json:"show_count" doc:"Upcoming shows in the asked cities: near.total of GET /labels/{label_id}/shows"`
+}
+
+// LabelNearShowCountsReader counts labels' upcoming shows in a visitor's cities.
+type LabelNearShowCountsReader interface {
+	// GetLabelNearShowCounts returns one entry, by label id, for each of labelIDs
+	// with an upcoming show in cities. Labels without one are left out, and so
+	// are unknown ids. No cities means no entries.
+	GetLabelNearShowCounts(labelIDs []uint, cities []CityStateFilter) ([]LabelNearShowCount, error)
 }
 
 // LabelArtistResponse represents an artist on a label's roster (artist_labels).
@@ -188,9 +236,9 @@ type LabelServiceInterface interface {
 	CreateLabel(req *CreateLabelRequest) (*LabelDetailResponse, error)
 	GetLabel(labelID uint) (*LabelDetailResponse, error)
 	GetLabelBySlug(slug string) (*LabelDetailResponse, error)
-	// ListLabels returns the matching labels in name order and how many match
-	// in all. A limit of zero returns every row from offset on.
-	ListLabels(filters map[string]interface{}, limit, offset int) ([]*LabelListResponse, int64, error)
+	// ListLabels returns one page of the matching labels and how many match in
+	// all.
+	ListLabels(filters map[string]interface{}, page LabelListPage) ([]*LabelListResponse, int64, error)
 	SearchLabels(query string) ([]*LabelListResponse, error)
 	UpdateLabel(labelID uint, req *UpdateLabelRequest) (*LabelDetailResponse, error)
 	DeleteLabel(labelID uint) error

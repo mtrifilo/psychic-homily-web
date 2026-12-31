@@ -258,7 +258,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestListLabels_All() {
 	_, err = suite.labelService.CreateLabel(&contracts.CreateLabelRequest{Name: "Charlie Records"})
 	suite.Require().NoError(err)
 
-	resp, _, err := suite.labelService.ListLabels(map[string]interface{}{}, 0, 0)
+	resp, _, err := suite.labelService.ListLabels(map[string]interface{}{}, contracts.LabelListPage{})
 
 	suite.Require().NoError(err)
 	suite.Require().Len(resp, 3)
@@ -282,7 +282,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestListLabels_IncludesDedupField
 	})
 	suite.Require().NoError(err)
 
-	resp, _, err := suite.labelService.ListLabels(map[string]interface{}{}, 0, 0)
+	resp, _, err := suite.labelService.ListLabels(map[string]interface{}{}, contracts.LabelListPage{})
 	suite.Require().NoError(err)
 	suite.Require().Len(resp, 1)
 	// PSY-1157: the dedup-relevant fields must round-trip through the list
@@ -314,7 +314,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestListLabels_IncludesWidenedSoc
 	})
 	suite.Require().NoError(err)
 
-	resp, _, err := suite.labelService.ListLabels(map[string]interface{}{}, 0, 0)
+	resp, _, err := suite.labelService.ListLabels(map[string]interface{}{}, contracts.LabelListPage{})
 	suite.Require().NoError(err)
 	suite.Require().Len(resp, 1)
 	suite.Require().NotNil(resp[0].FoundedYear)
@@ -331,7 +331,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestListLabels_FilterByStatus() {
 	_, err = suite.labelService.CreateLabel(&contracts.CreateLabelRequest{Name: "Defunct Label", Status: "defunct"})
 	suite.Require().NoError(err)
 
-	resp, _, err := suite.labelService.ListLabels(map[string]interface{}{"status": "defunct"}, 0, 0)
+	resp, _, err := suite.labelService.ListLabels(map[string]interface{}{"status": "defunct"}, contracts.LabelListPage{})
 
 	suite.Require().NoError(err)
 	suite.Require().Len(resp, 1)
@@ -346,7 +346,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestListLabels_FilterByCity() {
 	_, err = suite.labelService.CreateLabel(&contracts.CreateLabelRequest{Name: "Portland Label", City: &city2})
 	suite.Require().NoError(err)
 
-	resp, _, err := suite.labelService.ListLabels(map[string]interface{}{"city": "Seattle"}, 0, 0)
+	resp, _, err := suite.labelService.ListLabels(map[string]interface{}{"city": "Seattle"}, contracts.LabelListPage{})
 
 	suite.Require().NoError(err)
 	suite.Require().Len(resp, 1)
@@ -361,7 +361,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestListLabels_FilterByState() {
 	_, err = suite.labelService.CreateLabel(&contracts.CreateLabelRequest{Name: "OR Label", State: &state2})
 	suite.Require().NoError(err)
 
-	resp, _, err := suite.labelService.ListLabels(map[string]interface{}{"state": "WA"}, 0, 0)
+	resp, _, err := suite.labelService.ListLabels(map[string]interface{}{"state": "WA"}, contracts.LabelListPage{})
 
 	suite.Require().NoError(err)
 	suite.Require().Len(resp, 1)
@@ -377,7 +377,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestListLabels_ArtistAndReleaseCo
 	release := suite.createTestReleaseForLabel("Label Release")
 	suite.db.Exec("INSERT INTO release_labels (release_id, label_id) VALUES (?, ?)", release.ID, label.ID)
 
-	resp, _, err := suite.labelService.ListLabels(map[string]interface{}{}, 0, 0)
+	resp, _, err := suite.labelService.ListLabels(map[string]interface{}{}, contracts.LabelListPage{})
 
 	suite.Require().NoError(err)
 	suite.Require().Len(resp, 1)
@@ -396,7 +396,7 @@ func (suite *LabelServiceIntegrationTestSuite) TestListLabels_Pages() {
 		suite.Require().NoError(err)
 	}
 	ids := func(filters map[string]interface{}, limit, offset int) ([]uint, int64) {
-		rows, total, err := suite.labelService.ListLabels(filters, limit, offset)
+		rows, total, err := suite.labelService.ListLabels(filters, contracts.LabelListPage{Limit: limit, Offset: offset})
 		suite.Require().NoError(err)
 		out := make([]uint, len(rows))
 		for i, row := range rows {

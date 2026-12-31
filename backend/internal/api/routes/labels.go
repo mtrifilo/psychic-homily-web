@@ -13,6 +13,8 @@ func setupLabelRoutes(rc RouteContext) {
 	// Note: Static routes must come before parameterized routes
 	huma.Get(rc.API, "/labels", labelHandler.ListLabelsHandler)
 	huma.Get(rc.API, "/labels/search", labelHandler.SearchLabelsHandler)
+	labelNearShowCountsHandler := catalogh.NewLabelNearShowCountsHandler(rc.SC.Label)
+	huma.Get(rc.API, "/labels/near-show-counts", labelNearShowCountsHandler.GetLabelNearShowCountsHandler)
 	huma.Get(rc.API, "/labels/{label_id}", labelHandler.GetLabelHandler)
 	huma.Get(rc.API, "/labels/{label_id}/artists", labelHandler.GetLabelRosterHandler)
 	huma.Get(rc.API, "/labels/{label_id}/releases", labelHandler.GetLabelCatalogHandler)

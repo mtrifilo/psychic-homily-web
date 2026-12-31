@@ -526,7 +526,7 @@ func (s *TagFilterIntegrationTestSuite) TestLabels_AND() {
 
 	out, total, err := s.labelService.ListLabels(map[string]interface{}{
 		"tag_filter": TagFilter{TagSlugs: []string{"post-punk", "phoenix"}},
-	}, 1, 0)
+	}, contracts.LabelListPage{Limit: 1})
 	s.Require().NoError(err)
 	s.Require().Len(out, 1)
 	s.Equal("Lab1", out[0].Name)
@@ -543,7 +543,7 @@ func (s *TagFilterIntegrationTestSuite) TestLabels_OR() {
 
 	out, total, err := s.labelService.ListLabels(map[string]interface{}{
 		"tag_filter": TagFilter{TagSlugs: []string{"post-punk", "shoegaze"}, MatchAny: true},
-	}, 1, 0)
+	}, contracts.LabelListPage{Limit: 1})
 	s.Require().NoError(err)
 	s.Len(out, 1)
 	s.EqualValues(2, total, "the total counts every match, not the page")
