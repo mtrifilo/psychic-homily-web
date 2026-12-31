@@ -3804,11 +3804,11 @@ func (suite *CollectionServiceIntegrationTestSuite) createTestShowWithStatus(tit
 
 // A show whose status is not approved is not published by ANY collection
 // surface, and answers exactly as a show that does not exist: absent from the
-// resolver's Resolved partition, blank in the item response, no graph node,
-// "Unknown" from the single-row resolver, and an empty containing-collections
-// slice.
+// resolver's Resolved partition, absent from the item response, no graph node,
+// and "Unknown" from the single-row resolver. What adding it and asking for the
+// collections that hold it answer is in collection_show_visibility_test.go.
 //
-// The five hydration sites share one helper (scopeToVisibleShows), so they are
+// The four hydration sites share one helper (scopeToVisibleShows), so they are
 // pinned in one test: a regression that drops the helper from any one of them
 // fails here, beside the approved control that must still resolve on every
 // surface.
@@ -3872,50 +3872,26 @@ func (suite *CollectionServiceIntegrationTestSuite) TestCollectionShowHydration_
 		"the graph names only the shows the public tier may see")
 
 	// Site 4: resolveEntityNameAndSlug, through AddItem's response. The gated
-	// show takes the trailing ("Unknown", "") every unresolvable entity takes.
-	other := suite.createPublicCollection(user, "Show Gate Second")
-	addedApproved, _, err := suite.collectionService.AddItem(other.Slug, user.ID, &contracts.AddCollectionItemRequest{
+	// show's submitter may add it, and its name is still the ("Unknown", "")
+	// every unresolvable entity takes: the response is a collection item, on the
+	// collection's public tier.
+	submitter := suite.createTierUser("ShowGateSubmitter", "new_user")
+	suite.Require().NoError(suite.db.Model(gated).Update("submitted_by", submitter.ID).Error)
+	other := suite.createPublicCollection(submitter, "Show Gate Second")
+	addedApproved, _, err := suite.collectionService.AddItem(other.Slug, submitter.ID, &contracts.AddCollectionItemRequest{
 		EntityType: communitym.CollectionEntityShow,
 		EntityID:   approved.ID,
 	})
 	suite.Require().NoError(err)
 	suite.Equal("Approved Bill", addedApproved.EntityName)
 
-	addedGated, _, err := suite.collectionService.AddItem(other.Slug, user.ID, &contracts.AddCollectionItemRequest{
+	addedGated, _, err := suite.collectionService.AddItem(other.Slug, submitter.ID, &contracts.AddCollectionItemRequest{
 		EntityType: communitym.CollectionEntityShow,
 		EntityID:   gated.ID,
 	})
 	suite.Require().NoError(err)
 	suite.Equal("Unknown", addedGated.EntityName)
 	suite.Empty(addedGated.EntitySlug)
-
-	addedMissing, _, err := suite.collectionService.AddItem(other.Slug, user.ID, &contracts.AddCollectionItemRequest{
-		EntityType: communitym.CollectionEntityShow,
-		EntityID:   gated.ID + 100000,
-	})
-	suite.Require().NoError(err)
-	suite.Equal(addedMissing.EntityName, addedGated.EntityName,
-		"a gated show and a nonexistent one must read identically here")
-
-	// Site 5: GetUserCollectionsContainingEntity is deliberately NOT gated, and
-	// the gated show must still be found. This lookup is scoped to the CALLER's
-	// own collections, so everything it reports is something the caller put there
-	// themselves and it discloses nothing to anyone else.
-	//
-	// Asserted rather than left to the code, because gating it looks like the
-	// consistent thing to do and is a bug: the owner's popover would render the
-	// collection unchecked, clicking it would hit the uniqueness constraint, and
-	// the item could not be removed either.
-	containingApproved, err := suite.collectionService.GetUserCollectionsContainingEntity(
-		user.ID, communitym.CollectionEntityShow, approved.ID)
-	suite.Require().NoError(err)
-	suite.NotEmpty(containingApproved, "the approved show is still found in the caller's collections")
-
-	containingGated, err := suite.collectionService.GetUserCollectionsContainingEntity(
-		user.ID, communitym.CollectionEntityShow, gated.ID)
-	suite.Require().NoError(err)
-	suite.NotEmpty(containingGated,
-		"the owner must still see their own collection holding a gated show, or they cannot curate it")
 }
 
 // Tags name a collection with no foreign key, so deleting one releases them.

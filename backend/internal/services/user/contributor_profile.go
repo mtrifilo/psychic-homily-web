@@ -513,11 +513,16 @@ func (s *ContributorProfileService) GetContributionStats(userID uint, viewer con
 	// GET /auth/collections lists. A whole number differenced against a filtered
 	// one is a count of private collections published as arithmetic, which is the
 	// disclosure the timeline's gate exists to prevent.
+	//
+	// An added item whose show viewer may not see is left out of both the count
+	// and the timeline.
 	collectionsServed, collectionsServedArgs := shared.ServedCollectionPredicateSQL("collections", viewer)
+	itemsVisible, itemsVisibleArgs := shared.VisibleCollectionItemForViewerSQL("collection_items", viewer)
 	s.db.Model(&communitym.CollectionItem{}).
 		Joins("JOIN collections ON collections.id = collection_items.collection_id").
 		Where("collection_items.added_by_user_id = ?", userID).
 		Where(collectionsServed, collectionsServedArgs...).
+		Where(itemsVisible, itemsVisibleArgs...).
 		Count(&stats.CollectionItemsAdded)
 	s.db.Model(&communitym.CollectionSubscriber{}).
 		Joins("JOIN collections ON collections.id = collection_subscribers.collection_id").
@@ -655,13 +660,14 @@ const (
 // default the entity registry in services/shared uses. Adding a writer is one
 // line here plus the judgement it forces.
 //
-// A ROW WHOSE COLLECTION OR ITEM NO LONGER EXISTS is withheld from everyone,
-// including its own author. Collections and collection_items are both
-// hard-deleted and neither the id nor the recorded slug resolves afterwards, so
-// deleting your own collection erases its rows from your own timeline. That is
-// the same answer the show arm gives for a deleted show, and it is the
-// recoverable direction: the alternative reads a slug out of a private
-// collection.
+// A ROW WHOSE COLLECTION NO LONGER EXISTS is withheld from everyone, including
+// its own author. A removed item's row is decided by the parent id it recorded,
+// or by its slug when it recorded none, and is withheld when neither resolves.
+// Collections are hard-deleted and neither the id nor the recorded slug
+// resolves afterwards, so deleting your own collection erases its rows from your
+// own timeline. That is the same answer the show arm gives for a deleted show,
+// and it is the recoverable direction: the alternative reads a slug out of a
+// private collection.
 var contributionCollectionActions = map[string]contributionCollectionIDKind{
 	"create_collection":         collectionIDIsCollection,
 	"update_collection":         collectionIDIsCollection,
@@ -1093,6 +1099,13 @@ var contributionAdminHistoryOnlyActions = []string{
 // against the other's table, and an action with NO disposition answers FALSE
 // rather than falling into whichever branch is written last.
 //
+// An item row is also decided against the item's show, because the collection's
+// page leaves the item out and the row alone would report it. That holds while
+// the item exists. Once it is removed its rows are served again, whatever its
+// show's status: only the add row records the show, so gating that one would
+// leave the update and remove rows beside it. The timeline serves neither the
+// show's id nor its name.
+//
 // Parentheses written out rather than left to the driver: the binding this pins
 // is `IF a request THEN visible ELSE (not a show OR visible) AND (not a
 // collection OR visible)`, never a form where a trailing AND binds inside one of
@@ -1122,6 +1135,7 @@ func contributionVisibilitySQL(alias string, viewer contracts.ShowViewer) (strin
 		contributionEntityRequestMetadataID + "', ''), '0'), " + entityIDExpr + "::text)"
 
 	visibleShows, visibleShowsArgs := shared.VisibleShowExistsSQL(entityIDExpr, viewer)
+	itemNotHidden, itemNotHiddenArgs := shared.CollectionItemNotHiddenSQL(entityIDExpr, viewer)
 	servedItemParents, servedItemParentArgs := shared.ServedCollectionItemExistsSQL(entityIDExpr, viewer)
 	servedByParentID, servedByParentIDArgs := shared.ServedCollectionTextIDExistsSQL(parentIDExpr, viewer)
 	servedByLegacySlug, servedByLegacySlugArgs := shared.ServedCollectionSlugExistsSQL(legacySlugExpr, viewer)
@@ -1139,8 +1153,8 @@ func contributionVisibilitySQL(alias string, viewer contracts.ShowViewer) (strin
 		"(%s.action NOT IN ? AND CASE WHEN %s.action IN ? THEN %s ELSE ("+
 			"(%s.entity_type NOT IN ? OR %s)"+
 			" AND (%s.entity_type <> ?"+
-			" OR (CASE WHEN %s.action IN ? THEN (%s OR %s"+
-			" OR (%s AND %s))"+
+			" OR (CASE WHEN %s.action IN ? THEN (%s AND (%s OR %s"+
+			" OR (%s AND %s)))"+
 			" WHEN %s.action IN ? THEN %s"+
 			" ELSE FALSE END))"+
 			") END)",
@@ -1148,7 +1162,7 @@ func contributionVisibilitySQL(alias string, viewer contracts.ShowViewer) (strin
 		alias, visibleRequests,
 		alias, visibleShows,
 		alias,
-		alias, servedItemParents, servedByParentID,
+		alias, itemNotHidden, servedItemParents, servedByParentID,
 		parentIDAbsent, servedByLegacySlug,
 		alias, servedCollections)
 
@@ -1160,6 +1174,7 @@ func contributionVisibilitySQL(alias string, viewer contracts.ShowViewer) (strin
 	args = append(args, visibleShowsArgs...)
 	args = append(args, contributionCollectionEntityType)
 	args = append(args, contributionCollectionActionsOfKind(collectionIDIsItem))
+	args = append(args, itemNotHiddenArgs...)
 	args = append(args, servedItemParentArgs...)
 	args = append(args, servedByParentIDArgs...)
 	args = append(args, servedByLegacySlugArgs...)

@@ -2,6 +2,8 @@ package shared
 
 import (
 	"errors"
+	"fmt"
+	"math"
 
 	"gorm.io/gorm"
 
@@ -34,6 +36,7 @@ import (
 //     one, through handlers/shared.ShowRowVisible.
 //   - ShowVisibleTo is that same predicate with a LOOKUP in front, for a caller
 //     holding only an id. It is not a second spelling of the rule.
+//   - VisibleShowIDs asks VisibleShowPredicateSQL about many ids at once.
 //   - VisibleShowPredicateSQL is the same rule over a shows-table alias, for a
 //     query already reading shows.
 //   - VisibleShowExistsSQL wraps that in a correlated EXISTS, for a query
@@ -43,6 +46,11 @@ import (
 //     (entity_type, entity_id) predicate. It is not a gate on its own: it lets
 //     every non-show row through, and shared.VisibleCommentEntitySQL is what
 //     composes it with the other arms and the allowlist.
+//   - VisibleCollectionItemForViewerSQL is that show arm over collection_items,
+//     and VisibleCollectionItemSQL is its public tier, for what a collection's
+//     page shows and counts.
+//   - CollectionItemNotHiddenSQL is the same rule for a query holding only a
+//     collection item's id, such as an audit row.
 //   - VisibleShowRecipientsSQL decides ONE show for MANY viewers at once,
 //     reading the viewer id from a COLUMN, for a fan-out choosing recipients.
 //   - PublicShowPredicateSQL and PublicShowRevisionsSQL are the public tier of
@@ -57,8 +65,11 @@ import (
 // GET /shows/{id} is INSIDE that matrix rather than beside it, because the
 // handler evaluates one of the forms above instead of restating the rule.
 //
-// EVERY spelling fails closed. A missing show row, a nil db, a zero id and a
-// failed lookup all resolve to "not visible" for a non-admin. Withholding a
+// EVERY spelling fails closed on the SHOW. A missing show row, a nil db, a zero
+// id and a failed lookup all resolve to "not visible" for a non-admin, except
+// that VisibleShowIDs returns a failed lookup for its caller to refuse on.
+// CollectionItemNotHiddenSQL passes a missing ITEM, as its comment says, and so
+// is never the only gate on a row. Withholding a
 // publishable show's field notes is recoverable; publishing an unpublished
 // show's address is not.
 //
@@ -176,6 +187,36 @@ func ShowVisibleTo(db *gorm.DB, showID uint, viewer contracts.ShowViewer) bool {
 	return LoadedShowVisibleTo(row.Status, row.SubmittedBy, viewer)
 }
 
+// VisibleShowIDs returns which of showIDs exist and viewer may see, as a set. An
+// id that is not in it is hidden or missing, and a caller must not tell the two
+// apart. A failed lookup is returned, for the caller to refuse or withhold on.
+func VisibleShowIDs(db *gorm.DB, showIDs []uint, viewer contracts.ShowViewer) (map[uint]bool, error) {
+	visible := make(map[uint]bool, len(showIDs))
+	// shows.id is a 4 byte integer. The driver refuses the whole statement over a
+	// larger value, which names no show, so it is left out as missing.
+	lookup := make([]uint, 0, len(showIDs))
+	for _, id := range showIDs {
+		if id <= math.MaxInt32 {
+			lookup = append(lookup, id)
+		}
+	}
+	if len(lookup) == 0 {
+		return visible, nil
+	}
+	cond, args := VisibleShowPredicateSQL("shows", viewer)
+	var ids []uint
+	if err := db.Table("shows").
+		Where("id IN ?", lookup).
+		Where(cond, args...).
+		Pluck("id", &ids).Error; err != nil {
+		return nil, fmt.Errorf("failed to look up visible shows: %w", err)
+	}
+	for _, id := range ids {
+		visible[id] = true
+	}
+	return visible, nil
+}
+
 // VisibleShowPredicateSQL returns a SQL condition, true for the rows of a shows
 // table alias that viewer may see, plus its bind arguments.
 //
@@ -282,7 +323,37 @@ func VisibleShowCommentEntitySQL(entityTypeExpr, entityIDExpr string, viewer con
 //
 // alias is the collection_items alias the query uses, a literal in calling code.
 func VisibleCollectionItemSQL(alias string) (string, []interface{}) {
-	return VisibleShowCommentEntitySQL(alias+".entity_type", alias+".entity_id", contracts.ShowViewer{})
+	return VisibleCollectionItemForViewerSQL(alias, contracts.ShowViewer{})
+}
+
+// VisibleCollectionItemForViewerSQL is VisibleCollectionItemSQL for the real viewer, for
+// a surface that already varies by who reads it, such as a contributor's profile.
+func VisibleCollectionItemForViewerSQL(alias string, viewer contracts.ShowViewer) (string, []interface{}) {
+	return VisibleShowCommentEntitySQL(alias+".entity_type", alias+".entity_id", viewer)
+}
+
+// visibleCollectionItemByIDAlias is the alias CollectionItemNotHiddenSQL binds
+// collection_items to, distinct from an enclosing query's for the reason
+// visibleShowsAlias gives.
+const visibleCollectionItemByIDAlias = "gated_collection_item"
+
+// CollectionItemNotHiddenSQL returns a condition, false when itemIDExpr names a
+// live collection item whose show viewer may not see, plus its bind arguments.
+//
+// For a query holding a collection_items id, such as an audit row. It is not a
+// gate on its own: an item that no longer exists passes, because its show is
+// not known from the id alone.
+//
+// itemIDExpr is SQL the CALLER controls and must be a literal in the calling
+// code.
+func CollectionItemNotHiddenSQL(itemIDExpr string, viewer contracts.ShowViewer) (string, []interface{}) {
+	if viewer.IsAdmin {
+		return "TRUE", nil
+	}
+	visible, args := VisibleCollectionItemForViewerSQL(visibleCollectionItemByIDAlias, viewer)
+	return "NOT EXISTS (SELECT 1 FROM collection_items " + visibleCollectionItemByIDAlias +
+		" WHERE " + visibleCollectionItemByIDAlias + ".id = " + itemIDExpr +
+		" AND NOT " + visible + ")", args
 }
 
 // VisibleShowRecipientsSQL returns a condition, true for the rows whose

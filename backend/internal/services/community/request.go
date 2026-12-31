@@ -3,7 +3,6 @@ package community
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -415,15 +414,11 @@ func (s *RequestService) PublishableEntityIDs(requests []communitym.Request, vie
 			showIDs = append(showIDs, *r.RequestedEntityID)
 		}
 	}
-	var visibleShowIDs []uint
-	if len(showIDs) > 0 && s.db != nil {
-		visible, visibleArgs := shared.VisibleShowPredicateSQL("shows", viewer)
-		if err := s.db.Table("shows").
-			Where("id IN ?", showIDs).
-			Where(visible, visibleArgs...).
-			Pluck("id", &visibleShowIDs).Error; err != nil {
+	var visibleShowIDs map[uint]bool
+	if s.db != nil {
+		var err error
+		if visibleShowIDs, err = shared.VisibleShowIDs(s.db, showIDs, viewer); err != nil {
 			logger.Default().Error("request_show_visibility_lookup_failed", "error", err.Error())
-			visibleShowIDs = nil
 		}
 	}
 
@@ -432,7 +427,7 @@ func (s *RequestService) PublishableEntityIDs(requests []communitym.Request, vie
 		if r.RequestedEntityID == nil {
 			continue
 		}
-		if r.EntityType == communitym.RequestEntityShow && !slices.Contains(visibleShowIDs, *r.RequestedEntityID) {
+		if r.EntityType == communitym.RequestEntityShow && !visibleShowIDs[*r.RequestedEntityID] {
 			continue
 		}
 		publishable[r.ID] = r.RequestedEntityID
