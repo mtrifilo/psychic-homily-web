@@ -40,9 +40,10 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
   `zipcode`, `country`, `instagram`, `facebook`, `twitter`, `youtube`,
   `spotify`, `soundcloud`, `bandcamp`, `website`, `description`, `tags`.
 - **show**: `event_date` (`YYYY-MM-DD`), `city`, `state`, `artists`
-  (array of `{name, is_headliner?, set_type?}`, ≥1), `venues`
+  (array of `{name, is_headliner?, set_type?, text_only?, act_kind?}`; `[]` only
+  with a `title`, rule 18), `venues`
   (array of `{name, city, state}`, ≥1) — all required. Optional: `title`,
-  `price`, `door_price`, `ticket_url`, and `doors_at` / `music_at` (labelled
+  `is_party_night` and `night_kind` (rule 18), `price`, `door_price`, `ticket_url`, and `doors_at` / `music_at` (labelled
   clocks only, rule 6).
 - **release**: `title`, `artists` (≥1) required. Optional: `release_type`
   (`lp`/`ep`/`single`/`compilation`/`live`/`remix`/`demo`), `release_year`,
@@ -140,6 +141,7 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
     the source. String tags default to genre; locale/other use
     `{"name": ..., "category": ...}`. Do not guess.
 12. **Skip non-music entries**: DJ interludes, radio commercials, trivia nights,
+    stand-up comedy shows,
     "tickets on sale", sponsor logos, and other non-entity text. A non-music
     person, a superjam, a talk or a film on a festival lineup is not skipped: see
     rule 16.
@@ -200,5 +202,30 @@ field. Output ONLY the JSON array — no prose, no markdown fences, no commentar
     - The whole edition: `"status": "cancelled"` with `"cancelled_source_url"` on
       the festival. Never `"status": "cancelled"` without it.
     - An act that filled the place is listed as any other act.
+18. **Party nights and text-only names on a show.** An artist is only a musical
+    artist who releases music and plays live.
+    - A night known by its name and not by who performs (a party, a karaoke, a
+      dance night): its name is the show's `title`, with `"is_party_night": true`.
+      The name is never an act. `artists` holds only the people who perform, and
+      is `[]` when nobody is named.
+    - A DJ or host named on such a night, and an act the source itself calls a
+      tribute or cover band: keep them in the show's `artists`, in their place in
+      the order, with `"text_only": true`, and do NOT emit a top-level `artist`
+      item for them. The import then makes no artist page. A person checks for
+      released music and takes the mark off when there is some. Such an entry has
+      no `set_type` and no `is_headliner`.
+    - Performers on a drag or cabaret show: `text_only` as well, unless the source
+      names their own released music. A person checks each one; the show is left
+      out when none of them has released music.
+    - Film or game music in concert with no orchestra or act named: the event's
+      name is the `title`, and `artists` is `[]`. It is a concert: no
+      `is_party_night`.
+    - A show whose `artists` is empty or all `text_only` needs a `title`. When the
+      source gives the night no name of its own, the tribute act's name is the
+      title too.
+    - `night_kind` (on the show) and `act_kind` (on a `text_only` entry) only when
+      the source states what it is, in its own words (`"night_kind": "dance
+      party"`, `"act_kind": "DJ set"`). Never derive `is_party_night` from an empty
+      bill, or a kind from a name.
 
 Return the JSON array now.
