@@ -251,14 +251,13 @@ export function SceneRoster({
   // A widening that FAILS leaves the reader in the shape they asked for over
   // the page already on screen, with the shortfall and this same control below,
   // rather than snapping back to a preview they have already left.
-  const control = canExpand
-    ? {
-        label: expandTo === total ? `Show all ${total} →` : `Show ${expandTo} of ${total} →`,
-        onClick: widen,
-      }
+  const controlLabel = canExpand
+    ? expandTo === total
+      ? `Show all ${total} →`
+      : `Show ${expandTo} of ${total} →`
     : expanded
       ? null
-      : { label: 'Show upcoming →', onClick: () => setExpanded(true) }
+      : 'Show upcoming →'
 
   return (
     <section id={anchorId} className="scroll-mt-20 border-t border-border pt-4">
@@ -279,7 +278,7 @@ export function SceneRoster({
               control, and the line below names the shown count and the total
               instead. Decorative either way, so it is hidden from assistive
               tech, which reads the control's own label. */}
-          {control && (
+          {controlLabel && (
             <>
               {canExpand ? (
                 <span aria-hidden="true" className="text-muted-foreground">
@@ -288,7 +287,10 @@ export function SceneRoster({
               ) : (
                 ' '
               )}
-              <BracketLink label={control.label} onClick={control.onClick} />
+              <BracketLink
+                label={controlLabel}
+                onClick={canExpand ? widen : () => setExpanded(true)}
+              />
             </>
           )}
         </p>
@@ -303,11 +305,11 @@ export function SceneRoster({
         </p>
       )}
 
-      {showsWideningControl && control && (
+      {showsWideningControl && controlLabel && (
         <div ref={controlsRef} className="flex flex-col items-start sm:mt-2">
           <LoadMoreBracket
-            label={control.label}
-            onPress={control.onClick}
+            label={controlLabel}
+            onPress={widen}
             isLoading={isWidening}
             className={BRACKET_TAP_TARGET_CLASS}
           />
