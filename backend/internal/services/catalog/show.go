@@ -1321,7 +1321,11 @@ func (s *ShowService) replaceShowArtists(tx *gorm.DB, showID uint, artists []con
 			continue
 		}
 		var artist catalogm.Artist
-		if err := tx.First(&artist, old.ArtistID).Error; err != nil {
+		err = tx.First(&artist, old.ArtistID).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			continue // merged away or deleted since the old bill was read
+		}
+		if err != nil {
 			return nil, nil, fmt.Errorf("failed to load artist %d: %w", old.ArtistID, err)
 		}
 		slug := ""

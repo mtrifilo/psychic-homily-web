@@ -3196,7 +3196,9 @@ type EntityDeleteActor struct {
 	// definition of "inert".
 	UserID uint
 	// IsAdmin lets the caller delete an artist other people have engaged with. It
-	// lifts no other refusal.
+	// lifts no other refusal of a delete. UpdateShowWithRelations, which takes this
+	// type as the show's editor, also reads it to verify new venues and to choose
+	// the identity check.
 	IsAdmin bool
 }
 

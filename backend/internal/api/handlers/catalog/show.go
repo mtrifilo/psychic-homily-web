@@ -605,7 +605,7 @@ type UpdateShowRequest struct {
 // UpdateShowResponseBody represents the HTTP response body for updating a show
 type UpdateShowResponseBody struct {
 	contracts.ShowResponse
-	OrphanedArtists []contracts.OrphanedArtist `json:"orphaned_artists,omitempty" doc:"Artists that became orphaned (0 shows) after this update"`
+	OrphanedArtists []contracts.OrphanedArtist `json:"orphaned_artists,omitempty" doc:"Artists this update left without a show and that the caller may delete"`
 }
 
 // UpdateShowResponse represents the HTTP response for updating a show

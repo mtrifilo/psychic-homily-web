@@ -36,25 +36,32 @@ type artistFKDecision struct {
 	// refuses the delete. Empty when none does. The rows it does not match go with
 	// the artist: by the foreign key's ON DELETE CASCADE, or for
 	// artist_relationships, whose keys have none, by clearComputedArtistLinks.
+	//
+	// A condition on a column that an UPDATE can change needs its writers ordered
+	// against the delete by a lock; see the locks in DeleteArtist.
 	refuseWhen string
 	// has completes "Cannot delete artist: it still has ...". Empty when no row
 	// refuses.
 	has string
 	// adminOnly marks rows only admins can see. The refusal names them to an
-	// admin only.
+	// admin only; anybody else hears adminOnlyRecords when nothing else refuses.
 	adminOnly bool
 }
 
-// artistLinkStatedOrVoted matches, over artist_relationships r, a link a person
-// stated or voted on. auto_derived is false exactly when a source that is not a
-// job asserts the link; see joinComputedRelationship.
-const artistLinkStatedOrVoted = `NOT r.auto_derived OR EXISTS (
-	SELECT 1 FROM artist_relationship_votes v
-	WHERE v.source_artist_id = r.source_artist_id
-	  AND v.target_artist_id = r.target_artist_id
-	  AND v.relationship_type = r.relationship_type)`
+// artistLinkRefuses matches, over artist_relationships r, a link that refuses the
+// delete: one a person stated or voted on, or a band membership read from
+// MusicBrainz, which states a fact about both artists and which no pass can write
+// again once one of them is gone. auto_derived is false exactly when a source that
+// is not a job asserts the link; see joinComputedRelationship.
+const artistLinkRefuses = `NOT r.auto_derived
+	OR r.relationship_type IN ('` + catalogm.RelationshipTypeMemberOf + `', '` + catalogm.RelationshipTypeSideProject + `')
+	OR EXISTS (
+		SELECT 1 FROM artist_relationship_votes v
+		WHERE v.source_artist_id = r.source_artist_id
+		  AND v.target_artist_id = r.target_artist_id
+		  AND v.relationship_type = r.relationship_type)`
 
-const artistLinksHas = "links to other artists that people added or voted on"
+const artistLinksHas = "links to other artists"
 
 // artistFKDecisions holds one entry per column with a foreign key to artists, in
 // the order a refusal names them.
@@ -80,15 +87,16 @@ var artistFKDecisions = []artistFKDecision{
 	// which is then the only trace of that artist's name.
 	{column: "artist_aliases.artist_id", refuseWhen: everyRow, has: "aliases"},
 	// A person's fact about two artists, and other people's votes on it, belong to
-	// the other artist too. A link only jobs assert is cleared.
-	{column: "artist_relationships.source_artist_id", refuseWhen: artistLinkStatedOrVoted, has: artistLinksHas},
-	{column: "artist_relationships.target_artist_id", refuseWhen: artistLinkStatedOrVoted, has: artistLinksHas},
-	// A report a person filed, with the admin's notes. Contributor profiles count
-	// them by reporter and by reviewer. Nothing deletes one; a merge moves it.
+	// the other artist too. A link computed from shows, plays or rosters is cleared.
+	{column: "artist_relationships.source_artist_id", refuseWhen: artistLinkRefuses, has: artistLinksHas},
+	{column: "artist_relationships.target_artist_id", refuseWhen: artistLinkRefuses, has: artistLinksHas},
+	// Old reports people filed, with the admin's notes; contributor profiles count
+	// them. The table has no writer (community.ArtistReport): a new report goes to
+	// entity_reports, which does not refuse. No screen clears an old one.
 	{column: "artist_reports.artist_id", refuseWhen: everyRow, has: "reports", adminOnly: true},
 	// An admin's verdict on a found link refuses. One nobody has reviewed is a
-	// job's guess about an artist that is going away. Nothing deletes a reviewed
-	// one; a merge moves it.
+	// job's guess about an artist that is going away. No screen clears a
+	// reviewed one.
 	{
 		column:     "artist_link_suggestions.artist_id",
 		refuseWhen: "r.status <> '" + catalogm.LinkSuggestionStatusPending + "'",
@@ -111,7 +119,7 @@ var artistFKDecisions = []artistFKDecision{
 	{column: "musicbrainz_artist_rels_last_answers.artist_id"},
 }
 
-// adminOnlyRecords names adminOnly rows to a caller who is not an admin.
+// adminOnlyRecords stands for adminOnly rows to a caller who is not an admin.
 const adminOnlyRecords = "records only admins can see"
 
 // artistDeleteRefusal is why an artist may not be deleted.
@@ -161,13 +169,15 @@ func refuseOverRecords(tx *gorm.DB, artistID uint, blocking []artistFKDecision, 
 	var has []string
 	for _, d := range blocking {
 		refusal.blockedBy = append(refusal.blockedBy, d.column)
-		name := d.has
 		if d.adminOnly && !actor.IsAdmin {
-			name = adminOnlyRecords
+			continue
 		}
-		if !slices.Contains(has, name) {
-			has = append(has, name)
+		if !slices.Contains(has, d.has) {
+			has = append(has, d.has)
 		}
+	}
+	if len(has) == 0 {
+		has = []string{adminOnlyRecords}
 	}
 	if !slices.Contains(refusal.blockedBy, showArtistsArtistID) {
 		refusal.err = apperrors.ErrArtistHasRecords(artistID, has)
@@ -213,14 +223,26 @@ func artistFKRowsRefusingDelete(tx *gorm.DB, artistID uint) ([]artistFKDecision,
 	return blocking, nil
 }
 
-// clearComputedArtistLinks deletes the artist's links that only jobs assert;
-// their assertion rows cascade. It leaves a link that refuses the delete, and the
-// foreign key then fails the delete of the artist.
+// lockLinkSuggestions locks the artist's link suggestions until the transaction
+// ends. A verdict being written either comes first, and the check sees it, or
+// waits and finds the suggestion gone. Call it after locking the artist, the
+// order a merge uses.
+func lockLinkSuggestions(tx *gorm.DB, artistID uint) error {
+	if err := tx.Exec(`SELECT 1 FROM artist_link_suggestions WHERE artist_id = ? ORDER BY id FOR UPDATE`,
+		artistID).Error; err != nil {
+		return fmt.Errorf("failed to lock the artist's link suggestions: %w", err)
+	}
+	return nil
+}
+
+// clearComputedArtistLinks deletes the artist's links that do not refuse the
+// delete; their assertion rows cascade. It leaves one that does, and the foreign
+// key then fails the delete of the artist.
 func clearComputedArtistLinks(tx *gorm.DB, artistID uint) error {
 	if err := tx.Exec(`
 		DELETE FROM artist_relationships r
 		 WHERE (r.source_artist_id = @id OR r.target_artist_id = @id)
-		   AND NOT (`+artistLinkStatedOrVoted+`)`, map[string]any{"id": artistID}).Error; err != nil {
+		   AND NOT (`+artistLinkRefuses+`)`, map[string]any{"id": artistID}).Error; err != nil {
 		return fmt.Errorf("failed to clear the artist's computed links: %w", err)
 	}
 	return nil

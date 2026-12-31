@@ -195,7 +195,8 @@ func (s *ArtistDeleteRefsSuite) TestDeleteArtist_RefusesOverEachForeignKey() {
 	}
 }
 
-// Several reasons are named in one message, in list order, each once.
+// Several reasons are named in one message, in list order, each once. A caller who
+// is not an admin is not told that reports or verdicts exist.
 func (s *ArtistDeleteRefsSuite) TestDeleteArtist_NamesEveryReason() {
 	artist := s.seedArtist("Holds Much")
 	for _, column := range []string{"artist_reports.artist_id", "festival_artists.artist_id",
@@ -208,7 +209,7 @@ func (s *ArtistDeleteRefsSuite) TestDeleteArtist_NamesEveryReason() {
 		s.requireRefusal(err, apperrors.CodeArtistHasRecords).Message)
 
 	err = s.svc.DeleteArtist(artist.ID, deleteAsUser(s.seedUser("caller@test.com").ID))
-	s.Equal("Cannot delete artist: it still has releases, festival slots and records only admins can see",
+	s.Equal("Cannot delete artist: it still has releases and festival slots",
 		s.requireRefusal(err, apperrors.CodeArtistHasRecords).Message)
 }
 
@@ -303,6 +304,64 @@ func (s *ArtistDeleteRefsSuite) TestDeleteArtist_WaitsForAPersonJoiningAComputed
 
 	s.requireRefusal(testutil.AwaitConcurrentWrite(s.T(), deleted), apperrors.CodeArtistHasRecords)
 	s.Equal(int64(1), s.countRows("artist_relationships.source_artist_id", artist.ID))
+}
+
+// So is an admin's verdict on a link suggestion, which writes nothing that locks
+// the artist.
+func (s *ArtistDeleteRefsSuite) TestDeleteArtist_WaitsForAVerdictOnALinkSuggestion() {
+	artist := s.seedArtist("Being Reviewed")
+	s.linkSuggestion(artist.ID, catalogm.LinkSuggestionStatusPending)
+
+	var deleted <-chan error
+	s.Require().NoError(s.db.Transaction(func(tx *gorm.DB) error {
+		err := tx.Exec(`UPDATE artist_link_suggestions SET status = ? WHERE artist_id = ?`,
+			catalogm.LinkSuggestionStatusRejected, artist.ID).Error
+		deleted = s.startDelete(artist.ID)
+		return err
+	}))
+
+	s.requireRefusal(testutil.AwaitConcurrentWrite(s.T(), deleted), apperrors.CodeArtistHasRecords)
+	s.Equal(int64(1), s.countRows("artist_link_suggestions.artist_id", artist.ID))
+}
+
+// A band membership read from MusicBrainz refuses although a job wrote it.
+func (s *ArtistDeleteRefsSuite) TestDeleteArtist_RefusesOverABandMembership() {
+	for _, relType := range []string{catalogm.RelationshipTypeMemberOf, catalogm.RelationshipTypeSideProject} {
+		s.Run(relType, func() {
+			artist, other := s.seedArtist("Player "+relType), s.seedArtist("Band "+relType)
+			s.Require().NoError(s.db.Exec(`
+				INSERT INTO artist_relationships (source_artist_id, target_artist_id, relationship_type, auto_derived)
+				VALUES (?, ?, ?, true)`, artist.ID, other.ID, relType).Error)
+
+			for _, id := range []uint{artist.ID, other.ID} {
+				s.requireRefusal(s.svc.DeleteArtist(id, deleteAsAdmin()), apperrors.CodeArtistHasRecords)
+			}
+			s.Equal(int64(1), s.countRows("artist_relationships.source_artist_id", artist.ID))
+		})
+	}
+}
+
+// An artist that is merged away while a show is being saved is not offered, and
+// the save goes through.
+func (s *ArtistDeleteRefsSuite) TestShowEditSurvivesAnArtistGoneMeanwhile() {
+	gone, stays := s.seedArtist("Gone"), s.seedArtist("Still There")
+	show := &catalogm.Show{Title: "Night", EventDate: time.Date(2026, 9, 1, 3, 0, 0, 0, time.UTC)}
+	s.Require().NoError(s.db.Create(show).Error)
+	s.Require().NoError(s.db.Exec(`INSERT INTO show_artists (show_id, artist_id, position)
+		VALUES (?, ?, 0), (?, ?, 1)`, show.ID, gone.ID, show.ID, stays.ID).Error)
+
+	// The new bill is written after the old one was read.
+	hooked, started := testutil.WithWriteBeforeItsFirst(s.T(), s.db, func(inFlight *gorm.DB) {
+		s.Require().NoError(inFlight.Session(&gorm.Session{NewDB: true}).
+			Exec(`DELETE FROM artists WHERE id = ?`, gone.ID).Error)
+	}, testutil.BeforeCreate)
+	saved, orphans, err := (&ShowService{db: hooked}).UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{}, nil,
+		[]contracts.CreateShowArtist{{ID: &stays.ID}}, deleteAsAdmin())
+
+	s.Require().NoError(err)
+	s.Require().True(*started)
+	s.Empty(orphans)
+	s.Len(saved.Artists, 1)
 }
 
 // An edit of a show offers exactly the artists the delete would accept from that

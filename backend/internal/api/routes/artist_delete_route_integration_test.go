@@ -92,13 +92,13 @@ func TestDeleteArtistRoute(t *testing.T) {
 				SELECT id, 'Somebody', ?, 'matched' FROM ep`, slug(), slug(), slug(), id)
 		}, `SELECT count(*) FROM radio_plays WHERE artist_id = ?`, "Cannot delete artist: it still has radio plays"},
 		{"stated link", func(t *testing.T, id uint) { link(t, id, "similar", false) },
-			linkRows, "Cannot delete artist: it still has links to other artists that people added or voted on"},
+			linkRows, "Cannot delete artist: it still has links to other artists"},
 		{"link with a vote", func(t *testing.T, id uint) {
 			link(t, id, "shared_bills", true)
 			exec(t, `INSERT INTO artist_relationship_votes (source_artist_id, target_artist_id, relationship_type, user_id, direction)
 				SELECT source_artist_id, target_artist_id, relationship_type, ?, 1 FROM artist_relationships WHERE source_artist_id = ?`,
 				voter.ID, id)
-		}, linkRows, "Cannot delete artist: it still has links to other artists that people added or voted on"},
+		}, linkRows, "Cannot delete artist: it still has links to other artists"},
 		{"computed link", func(t *testing.T, id uint) { link(t, id, "shared_bills", true) }, linkRows, ""},
 		{"nothing", func(*testing.T, uint) {}, `SELECT count(*) FROM artist_releases WHERE artist_id = ?`, ""},
 	} {

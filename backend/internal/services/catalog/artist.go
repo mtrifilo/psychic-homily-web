@@ -593,12 +593,17 @@ func (s *ArtistService) DeleteArtist(artistID uint, actor contracts.EntityDelete
 		// takes the same lock) and against another concurrent delete of the same
 		// artist.
 		//
-		// It also orders it against every write of a row with a foreign key to
-		// artists, because Postgres takes a KEY SHARE lock on the artist for such a
-		// write. A credit being added either commits first, and the check below,
-		// which reads after this lock, refuses over it; or it waits for this delete
-		// and then fails on its foreign key. A person adding their fact to a computed
-		// link writes no such row, so CreateRelationship takes that lock itself.
+		// It also orders it against every insert of a row with a foreign key to
+		// artists, and every update that sets that key, because Postgres takes a
+		// KEY SHARE lock on the artist for those. A credit being added either commits
+		// first, and the check below, which reads after this lock, refuses over it;
+		// or it waits for this delete and then fails on its foreign key.
+		//
+		// An update of another column of such a row takes no lock on the artist. Two
+		// of those can turn a row that lets the delete through into one that refuses:
+		// a person joining a computed link, for which CreateRelationship locks the
+		// artists itself, and a verdict on a link suggestion, for which
+		// lockLinkSuggestions is called below.
 		//
 		// It does NOT close the race with writers of the polymorphic tables, which
 		// have no foreign key: FollowService.Follow, CreateBookmark and
@@ -615,14 +620,18 @@ func (s *ArtistService) DeleteArtist(artistID uint, actor contracts.EntityDelete
 			return fmt.Errorf("failed to get artist: %w", err)
 		}
 
+		if err := lockLinkSuggestions(tx, artistID); err != nil {
+			return err
+		}
+
 		// In this transaction and in front of the first write, so a refusal leaves
 		// everything as it was.
 		//
 		// The transaction runs at READ COMMITTED, so the check and the sweep read
-		// separate snapshots. For rows with a foreign key the locks above close that
-		// window. An engagement row committed inside it is destroyed by the sweep as
-		// if the check had passed on it, because its writers take no lock on the
-		// artist.
+		// separate snapshots. The locks above keep the rows in artistFKDecisions as
+		// the check saw them. An engagement row committed in between is destroyed by
+		// the sweep as if the check had passed on it, because its writers take no
+		// lock on the artist.
 		refusal, err := checkArtistDelete(tx, artistID, actor)
 		if err != nil {
 			return err
