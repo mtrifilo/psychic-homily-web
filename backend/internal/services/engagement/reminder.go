@@ -128,7 +128,7 @@ func (s *ReminderService) runReminderCycle() {
 		WHERE ub.entity_type = 'show'
 			AND ub.action = 'save'
 			AND s.event_date BETWEEN ? AND ?
-			AND s.status = 'approved'
+			AND `+shared.PublicShowPredicateSQL("s")+`
 			AND s.is_cancelled = false
 			AND up.show_reminders = true
 			AND `+authm.LiveAccountSQL("u")+`
@@ -159,6 +159,18 @@ func (s *ReminderService) runReminderCycle() {
 	errorCount := 0
 
 	for _, row := range rows {
+		// Asked again for each email: a cycle sends one email at a time, and a
+		// show can be hidden after the query kept it. Its reminder stays due.
+		public, err := shared.VisibleShowIDs(s.db, []uint{row.ShowID}, contracts.ShowViewer{})
+		if err != nil {
+			s.logger.Error("failed to check reminder show", "show_id", row.ShowID, "error", err)
+			errorCount++
+			continue
+		}
+		if !public[row.ShowID] {
+			continue
+		}
+
 		// Fetch venues if not cached
 		if _, ok := venueCache[row.ShowID]; !ok {
 			type vRow struct {
@@ -199,7 +211,7 @@ func (s *ReminderService) runReminderCycle() {
 		showURL := fmt.Sprintf("%s/shows/%s", s.frontendURL, row.ShowSlug)
 		unsubscribeURL := GenerateScopedUnsubscribeURL(s.backendURL, row.UserID, UnsubscribeScopeShowReminders, s.jwtSecret)
 
-		err := s.emailService.SendShowReminderEmail(
+		err = s.emailService.SendShowReminderEmail(
 			row.Email,
 			row.ShowTitle,
 			showURL,

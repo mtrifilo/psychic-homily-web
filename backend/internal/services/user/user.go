@@ -1169,8 +1169,12 @@ func (s *UserService) GetDeletionSummary(userID uint) (*contracts.DeletionSummar
 		return nil, fmt.Errorf("failed to count shows: %w", err)
 	}
 
-	// Count saved shows (bookmarks with entity_type='show' and action='save')
-	if err := s.db.Model(&engagementm.UserBookmark{}).Where("user_id = ? AND entity_type = ? AND action = ?", userID, engagementm.BookmarkEntityShow, engagementm.BookmarkActionSave).Count(&summary.SavedShowsCount).Error; err != nil {
+	// The saved shows the account's own list holds, so the two numbers agree.
+	viewer, err := shared.ShowViewerByUserID(s.db, userID)
+	if err != nil {
+		return nil, err
+	}
+	if err := shared.VisibleSavedShows(s.db, viewer).Count(&summary.SavedShowsCount).Error; err != nil {
 		return nil, fmt.Errorf("failed to count saved shows: %w", err)
 	}
 
@@ -1342,9 +1346,10 @@ func (s *UserService) ExportUserData(userID uint) (*contracts.UserDataExport, er
 		})
 	}
 
-	// Get saved shows with venue info (from user_bookmarks)
+	// Get saved shows with venue info, the ones the account may see
 	var savedBookmarks []engagementm.UserBookmark
-	if err := s.db.Where("user_id = ? AND entity_type = ? AND action = ?", userID, engagementm.BookmarkEntityShow, engagementm.BookmarkActionSave).Find(&savedBookmarks).Error; err != nil {
+	if err := shared.VisibleSavedShows(s.db, contracts.ShowViewer{UserID: user.ID, IsAdmin: user.IsAdmin}).
+		Select("user_bookmarks.*").Find(&savedBookmarks).Error; err != nil {
 		return nil, fmt.Errorf("failed to get saved shows: %w", err)
 	}
 

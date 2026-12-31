@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/suite"
+
+	authm "psychic-homily-backend/internal/models/auth"
 )
 
 type SavedShowHandlerIntegrationSuite struct {
@@ -74,6 +76,23 @@ func (s *SavedShowHandlerIntegrationSuite) TestSaveShow_ShowNotFound() {
 
 	_, err := s.handler.SaveShowHandler(ctx, req)
 	s.Error(err)
+}
+
+// The whole answer is the one a show that does not exist gets.
+func (s *SavedShowHandlerIntegrationSuite) TestSaveShow_HiddenShowAnswersLikeMissing() {
+	submitter := testhelpers.CreateTestUser(s.deps.DB)
+	show := testhelpers.CreatePendingShow(s.deps.DB, submitter.ID, "Unseen Show")
+	save := func(user *authm.User, showID string) error {
+		_, err := s.handler.SaveShowHandler(testhelpers.CtxWithUser(user), &SaveShowRequest{ShowID: showID})
+		return err
+	}
+
+	stranger := testhelpers.CreateTestUser(s.deps.DB)
+	missing := save(stranger, "99999")
+	s.Require().Error(missing)
+	s.Equal(missing, save(stranger, fmt.Sprint(show.ID)))
+	s.NoError(save(submitter, fmt.Sprint(show.ID)))
+	s.NoError(save(testhelpers.CreateAdminUser(s.deps.DB), fmt.Sprint(show.ID)))
 }
 
 // --- UnsaveShowHandler ---

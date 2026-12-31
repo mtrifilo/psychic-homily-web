@@ -28,6 +28,7 @@ const testSecret = "test-jwt-secret-key-for-hmac"
 type mockReminderEmailService struct {
 	calls       []reminderEmailCall
 	shouldError bool
+	onSend      func()
 }
 
 type reminderEmailCall struct {
@@ -66,6 +67,9 @@ func (m *mockReminderEmailService) SendShowReminderEmail(toEmail, showTitle, sho
 		ZoneResolved:   event.ZoneResolved,
 		Venues:         venues,
 	})
+	if m.onSend != nil {
+		m.onSend()
+	}
 	if m.shouldError {
 		return fmt.Errorf("mock email send error")
 	}
@@ -385,6 +389,26 @@ func (s *ReminderServiceIntegrationTestSuite) TestRunReminderCycle_PendingShow()
 	s.reminderService.RunReminderCycleNow()
 
 	s.Empty(s.emailMock.calls, "non-approved shows should not trigger reminders")
+}
+
+// A show hidden while a cycle is sending is not in the emails still to go out,
+// and its reminder stays due.
+func (s *ReminderServiceIntegrationTestSuite) TestRunReminderCycle_ShowHiddenMidCycle() {
+	show := s.createShowAt("Withdrawn Bill", time.Now().Add(24*time.Hour), s.createTestUserWithPrefs(true).ID)
+	for range 3 {
+		s.saveShow(s.createTestUserWithPrefs(true).ID, show.ID)
+	}
+	s.emailMock.onSend = func() {
+		s.Require().NoError(s.db.Model(show).Update("status", catalogm.ShowStatusPrivate).Error)
+	}
+
+	s.reminderService.RunReminderCycleNow()
+
+	s.Len(s.emailMock.calls, 1)
+	var due int64
+	s.Require().NoError(s.db.Model(&engagementm.UserBookmark{}).
+		Where("entity_id = ? AND reminder_sent_at IS NULL", show.ID).Count(&due).Error)
+	s.EqualValues(2, due)
 }
 
 func (s *ReminderServiceIntegrationTestSuite) TestRunReminderCycle_InactiveUser() {

@@ -145,6 +145,11 @@ var showAddressableRoutes = map[string]showRouteDisposition{
 	"POST /tags/{tag_id}/entities/{entity_type}/{entity_id}/votes":   gated,
 	"DELETE /tags/{tag_id}/entities/{entity_type}/{entity_id}/votes": gated,
 
+	// Saving a show and asking whether it is saved answer for the real viewer; a
+	// gated show is one that does not exist, and it is not saved.
+	"POST /saved-shows/{show_id}":      gated,
+	"GET /saved-shows/{show_id}/check": gated,
+
 	// The comment-subscription family (PSY-1983). Subscribing is a standing
 	// request for a show's activity, so it takes the same viewer its content
 	// does; the status route answers "not subscribed" rather than refusing,
@@ -172,9 +177,8 @@ var showAddressableRoutes = map[string]showRouteDisposition{
 	"HEAD /venues/{venue_id}/shows/{year}/exists": gated,
 
 	// Self-scoped: authenticated, and only about the caller's own row.
-	"POST /saved-shows/{show_id}":        selfScoped,
+	// Unsaving works on a show the caller may no longer see.
 	"DELETE /saved-shows/{show_id}":      selfScoped,
-	"GET /saved-shows/{show_id}/check":   selfScoped,
 	"GET /shows/{show_id}/my-report":     selfScoped,
 	"PUT /shows/{show_id}":               selfScoped,
 	"DELETE /shows/{show_id}":            selfScoped,
