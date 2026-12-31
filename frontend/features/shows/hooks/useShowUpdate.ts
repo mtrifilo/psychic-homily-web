@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from '@/lib/api'
 import { createInvalidateQueries } from '@/lib/queryClient'
@@ -117,10 +117,20 @@ export function useRefreshAfterShowUpdate() {
  * An update that leaves artists without shows does not refetch: the caller asks
  * about them first and then calls {@link useRefreshAfterShowUpdate}. A refetch
  * can move the edited row to another day or off the page, and the question
- * would go with it.
+ * would go with it. A caller that unmounted or was hidden during the save can
+ * no longer ask, since its `mutate` callbacks do not run, so then it refetches.
  */
 export function useShowUpdate() {
   const refresh = useRefreshAfterShowUpdate()
+  // Set by a save and never by a mount: a caller that is hidden and shown again
+  // stays detached from the save it had in flight.
+  const callerCanAsk = useRef(false)
+  useEffect(
+    () => () => {
+      callerCanAsk.current = false
+    },
+    []
+  )
 
   return useMutation({
     mutationFn: async ({
@@ -130,6 +140,7 @@ export function useShowUpdate() {
       showId: number
       updates: ShowUpdate
     }): Promise<ShowUpdateResponse> => {
+      callerCanAsk.current = true
       const updateFields = Object.keys(updates).filter(
         key => updates[key as keyof ShowUpdate] !== undefined
       )
@@ -153,7 +164,7 @@ export function useShowUpdate() {
         (data as ShowUpdateResponse).request_id
       )
 
-      if (!data.orphaned_artists?.length) refresh()
+      if (!data.orphaned_artists?.length || !callerCanAsk.current) refresh()
     },
     onError: (error, variables) => {
       const showError = ShowError.fromUnknown(error, variables.showId)

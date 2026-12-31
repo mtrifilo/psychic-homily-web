@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
+import { deferred } from '@/test/inflightOrdering'
 import { createWrapper } from '@/test/utils'
 
 // Create mocks
@@ -154,6 +155,23 @@ describe('useShowUpdate', () => {
     expect(mockInvalidateShows).toHaveBeenCalledTimes(1)
     expect(mockInvalidateArtists).toHaveBeenCalledTimes(1)
     expect(mockInvalidateVenues).toHaveBeenCalledTimes(1)
+  })
+
+  it('refetches itself when the caller is gone before the answer', async () => {
+    const response = deferred<unknown>()
+    mockApiRequest.mockReturnValueOnce(response.promise)
+    const { result, unmount } = renderHook(() => useShowUpdate(), {
+      wrapper: createWrapper(),
+    })
+    await act(async () => {
+      result.current.mutate({ showId: 1, updates: { artists: [] } })
+    })
+    unmount()
+    response.resolve({
+      id: 1,
+      orphaned_artists: [{ id: 12, name: 'Left Behind', slug: 'left-behind' }],
+    })
+    await waitFor(() => expect(mockInvalidateShows).toHaveBeenCalledTimes(1))
   })
 
   it('sends partial updates correctly', async () => {
