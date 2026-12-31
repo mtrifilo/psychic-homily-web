@@ -1,7 +1,6 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
 import { Loader2, Users, Inbox, Search } from 'lucide-react'
 import { useAdminUsers } from '@/lib/hooks/admin/useAdminUsers'
 import { AdminUserCard } from '@/app/admin/users/_components/AdminUserCard'
@@ -17,8 +16,7 @@ const SEARCH_DEBOUNCE_MS = 300
 
 export default function AdminUsersPage() {
   const [searchInput, setSearchInput] = useState('')
-  const router = useRouter()
-  const { page: addressPage, pageHref } = useAdminListAddress()
+  const { page: addressPage, pageHref, setFilters } = useAdminListAddress()
 
   // The term stays out of the address: it is often an email address. The page
   // is in the address, so a new term lands a moment before the address is back
@@ -32,14 +30,18 @@ export default function AdminUsersPage() {
   }
   const page = search.leavingPage === addressPage ? 1 : addressPage
 
-  const { schedule: scheduleSearch } = useDismissTimer(() => {
+  const applySearch = () => {
     if (searchInput === search.term) return
     setSearch({
       term: searchInput,
       leavingPage: addressPage > 1 ? addressPage : null,
     })
-    if (addressPage > 1) router.replace(pageHref(1), { scroll: false })
-  }, SEARCH_DEBOUNCE_MS)
+    setFilters({}, { replace: true })
+  }
+  const { schedule: scheduleSearch, cancel: cancelSearch } = useDismissTimer(
+    applySearch,
+    SEARCH_DEBOUNCE_MS
+  )
 
   const handleSearchChange = (value: string) => {
     setSearchInput(value)
@@ -60,6 +62,12 @@ export default function AdminUsersPage() {
         placeholder="Search by email or username..."
         value={searchInput}
         onChange={e => handleSearchChange(e.target.value)}
+        // Leaving the box ends the wait, so the address is written before
+        // whatever is clicked next navigates.
+        onBlur={() => {
+          cancelSearch()
+          applySearch()
+        }}
         className="pl-9"
       />
     </div>

@@ -65,7 +65,7 @@ function PendingShowFilterBar({
   source: ShowSource | undefined
   /** A venue id, or empty for every venue. */
   venue: string
-  onChange: (filters: { source: string; venue: string }) => void
+  onChange: (filters: { source?: string; venue?: string }) => void
 }) {
   const sources = options?.sources ?? []
   const venues = venueMenuOptions(options?.venues ?? [])
@@ -91,7 +91,7 @@ function PendingShowFilterBar({
         <select
           aria-label="Filter by source"
           value={source ?? ''}
-          onChange={e => onChange({ source: e.target.value, venue })}
+          onChange={e => onChange({ source: e.target.value })}
           className={FILTER_SELECT_CLASS}
         >
           <option value="">All sources</option>
@@ -111,7 +111,7 @@ function PendingShowFilterBar({
           onChange={e => {
             const { value, selectedOptions } = e.target
             setChosenVenue({ value, label: selectedOptions[0].text })
-            onChange({ source: source ?? '', venue: value })
+            onChange({ venue: value })
           }}
           className={FILTER_SELECT_CLASS}
         >
@@ -136,8 +136,7 @@ function PendingShowFilterBar({
 }
 
 export default function PendingShowsPage() {
-  const { page, offset, pageHref, searchParams, setFilters, isNavigating } =
-    useAdminListAddress()
+  const { page, offset, pageHref, searchParams, setFilters } = useAdminListAddress()
   const view: ShowView =
     searchParams.get('view') === 'rejected' ? 'rejected' : 'pending'
   const sourceParam = searchParams.get('source')
@@ -188,7 +187,7 @@ export default function PendingShowsPage() {
   const activeList = view === 'pending' ? pendingList : rejectedList
   const pastTheEnd = useLastPageRedirect(page, activeList, pageHref)
   const isLoading = activeList.isLoading || pastTheEnd
-  const isUpdating = activeList.isPlaceholderData || isNavigating
+  const isUpdating = activeList.isPlaceholderData
   const error = activeList.error
 
   const batchApproveMutation = useBatchApproveShows()

@@ -5,16 +5,19 @@ import AdminReportsPage from './reports/page'
 import UnverifiedVenuesPage from './unverified-venues/page'
 import AdminUsersPage from './users/page'
 
-const { replace, nav, useList } = vi.hoisted(() => ({
+const { replace, useList } = vi.hoisted(() => ({
   replace: vi.fn(),
-  nav: { params: new URLSearchParams() },
   useList: vi.fn(),
 }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace }),
   usePathname: () => '/admin',
-  useSearchParams: () => nav.params,
+  useSearchParams: () => new URLSearchParams(window.location.search),
 }))
+
+/** Moves the address without the spied history methods seeing it. */
+const goTo = (query: string) =>
+  History.prototype.replaceState.call(window.history, null, '', `/admin?${query}`)
 vi.mock('@/lib/context/AuthContext', () => ({
   useAuthContext: () => ({ user: { is_admin: true } }),
 }))
@@ -56,7 +59,7 @@ describe.each([
 ])('%s', (tab, Page, pagerName, countLine) => {
   beforeEach(() => {
     vi.clearAllMocks()
-    nav.params = new URLSearchParams(`tab=${tab}&page=2`)
+    goTo(`tab=${tab}&page=2`)
   })
 
   it('shows the page in the address, the true total and the way to the rest', () => {
@@ -84,7 +87,7 @@ describe.each([
   })
 
   it('shows no control when everything fits on one page', () => {
-    nav.params = new URLSearchParams(`tab=${tab}`)
+    goTo(`tab=${tab}`)
     answer(2, 50)
     render(<Page />)
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
@@ -96,7 +99,7 @@ describe('users search', () => {
     vi.useFakeTimers()
     try {
       vi.clearAllMocks()
-      nav.params = new URLSearchParams('tab=users&page=3')
+      goTo('tab=users&page=3')
       answer(2, 437)
       const { rerender } = render(<AdminUsersPage />)
       const box = screen.getByPlaceholderText('Search by email or username...')
@@ -107,11 +110,11 @@ describe('users search', () => {
       expect(useList).toHaveBeenLastCalledWith({ search: 'marlow', offset: 0 })
       expect(useList).not.toHaveBeenCalledWith({ search: 'marlow', offset: 100 })
       // The term is often an email address, so it never reaches the address.
-      expect(replace).toHaveBeenCalledExactlyOnceWith('/admin?tab=users', { scroll: false })
+      expect(window.location.search).toBe('?tab=users')
 
-      nav.params = new URLSearchParams('tab=users')
+      goTo('tab=users')
       rerender(<AdminUsersPage />)
-      nav.params = new URLSearchParams('tab=users&page=3')
+      goTo('tab=users&page=3')
       rerender(<AdminUsersPage />)
       expect(useList).toHaveBeenLastCalledWith({ search: 'marlow', offset: 100 })
     } finally {

@@ -1076,40 +1076,39 @@ function DeleteConfirmation({
 // ============================================================================
 
 export function ReleaseManagement() {
-  const { page, offset, pageHref, searchParams, setFilters, isNavigating } =
-    useAdminListAddress()
+  const { page, offset, pageHref, searchParams, setFilters } = useAdminListAddress()
   const search = searchParams.get('search') ?? ''
   const typeParam = searchParams.get('type')
   const typeFilter = RELEASE_TYPES.find(type => type === typeParam) ?? ''
 
-  // The box follows the address, so Back and Forward never leave it naming a
-  // search the list does not answer. `sentSearch` is the term this component is
-  // navigating to: when it arrives, the box may already hold newer typing.
+  // The box follows a search that came from elsewhere (Back, a link), not the
+  // one it wrote itself: the admin may have typed on by the time that lands.
   const [searchInput, setSearchInput] = useState(search)
-  const [sentSearch, setSentSearch] = useState<string | null>(null)
   const [prevSearch, setPrevSearch] = useState(search)
+  const [writtenSearch, setWrittenSearch] = useState(search)
   if (search !== prevSearch) {
     setPrevSearch(search)
-    if (search !== sentSearch) setSearchInput(search)
-    setSentSearch(null)
+    if (search !== writtenSearch) {
+      setWrittenSearch(search)
+      setSearchInput(search)
+    }
   }
+  const writeSearch = () => {
+    const term = searchInput.trim()
+    if (term === writtenSearch) return
+    setWrittenSearch(term)
+    setFilters({ search: term }, { replace: true })
+  }
+  const { schedule: scheduleSearch, cancel: cancelSearch } = useDismissTimer(
+    writeSearch,
+    SEARCH_DEBOUNCE_MS
+  )
 
   const [dialogMode, setDialogMode] = useState<DialogMode>(null)
   const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(
     null
   )
   const [selectedReleaseTitle, setSelectedReleaseTitle] = useState('')
-
-  const typedSearch = searchInput.trim()
-  const applyFilters = (type: string, options?: { replace: boolean }) => {
-    if (typedSearch !== search) setSentSearch(typedSearch)
-    setFilters({ search: typedSearch, type }, options)
-  }
-  const { schedule: scheduleSearch, cancel: cancelSearch } = useDismissTimer(() => {
-    if (typedSearch !== (sentSearch ?? search)) {
-      applyFilters(typeFilter, { replace: true })
-    }
-  }, SEARCH_DEBOUNCE_MS)
 
   const list = useReleases({
     releaseType: typeFilter || undefined,
@@ -1179,15 +1178,18 @@ export function ReleaseManagement() {
               setSearchInput(e.target.value)
               scheduleSearch()
             }}
+            // Leaving the box ends the wait, so the search is in the address
+            // before whatever is clicked next navigates.
+            onBlur={() => {
+              cancelSearch()
+              writeSearch()
+            }}
             className="pl-9"
           />
         </div>
         <Select
           value={toFilterSelectValue(typeFilter)}
-          onValueChange={(value) => {
-            cancelSearch()
-            applyFilters(fromFilterSelectValue(value))
-          }}
+          onValueChange={(value) => setFilters({ type: fromFilterSelectValue(value) })}
         >
           <SelectTrigger className="w-44" aria-label="Filter by type">
             <SelectValue />
@@ -1238,7 +1240,7 @@ export function ReleaseManagement() {
       {!isLoading && !error && releases.length > 0 && (
         <div
           className={
-            isPlaceholderData || isNavigating
+            isPlaceholderData
               ? 'opacity-60 transition-opacity duration-75'
               : 'transition-opacity duration-75'
           }

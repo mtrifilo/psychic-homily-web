@@ -4,16 +4,15 @@ import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '@/test/utils'
 import type { ReleaseListItem, ReleaseDetail } from '../types'
 
-const { push, replace, nav } = vi.hoisted(() => ({
-  push: vi.fn(),
-  replace: vi.fn(),
-  nav: { params: new URLSearchParams() },
-}))
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push, replace }),
+  useRouter: () => ({ replace: vi.fn() }),
   usePathname: () => '/admin',
-  useSearchParams: () => nav.params,
+  useSearchParams: () => new URLSearchParams(window.location.search),
 }))
+
+/** Moves the address without the spied history methods seeing it. */
+const goTo = (query: string) =>
+  History.prototype.replaceState.call(window.history, null, '', `/admin?${query}`)
 
 // Data hooks: useReleases drives the admin list; useRelease backs the edit form.
 const mockUseReleases = vi.fn()
@@ -91,7 +90,9 @@ function makeDetail(overrides: Partial<ReleaseDetail> = {}): ReleaseDetail {
 describe('ReleaseManagement', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    nav.params = new URLSearchParams('tab=releases')
+    vi.spyOn(window.history, 'pushState')
+    vi.spyOn(window.history, 'replaceState')
+    goTo('tab=releases')
     mockUseReleases.mockReturnValue({
       data: { releases: [], total: 0, limit: 50, offset: 0 },
       isLoading: false,
@@ -180,7 +181,12 @@ describe('ReleaseManagement', () => {
   })
 
   it('sends the settled search and the type to the server, from page one', async () => {
-    nav.params = new URLSearchParams('tab=releases&type=lp&page=3')
+    goTo('tab=releases&type=lp&page=3')
+    mockUseReleases.mockReturnValue({
+      data: { releases: [makeListItem()], total: 120, limit: 50, offset: 100 },
+      isLoading: false,
+      error: null,
+    })
     const user = userEvent.setup()
     renderWithProviders(<ReleaseManagement />)
     expect(mockUseReleases).toHaveBeenLastCalledWith({
@@ -193,15 +199,12 @@ describe('ReleaseManagement', () => {
     await user.type(screen.getByPlaceholderText('Search releases...'), 'kid')
 
     await waitFor(() =>
-      expect(replace).toHaveBeenCalledExactlyOnceWith(
-        '/admin?tab=releases&type=lp&search=kid',
-        { scroll: false }
-      )
+      expect(window.history.replaceState).toHaveBeenCalledExactlyOnceWith(null, '', '/admin?tab=releases&type=lp&search=kid')
     )
   })
 
   it('reads the search from the address and reports the total of every page', () => {
-    nav.params = new URLSearchParams('tab=releases&search=night&page=2')
+    goTo('tab=releases&search=night&page=2')
     mockUseReleases.mockReturnValue({
       data: { releases: [makeListItem()], total: 1968, limit: 50, offset: 50 },
       isLoading: false,
@@ -227,16 +230,30 @@ describe('ReleaseManagement', () => {
     const box = screen.getByPlaceholderText('Search releases...')
 
     await user.type(box, 'ni')
-    await waitFor(() => expect(replace).toHaveBeenCalled())
+    await waitFor(() => expect(window.history.replaceState).toHaveBeenCalled())
     await user.type(box, 'ght')
-    nav.params = new URLSearchParams('tab=releases&search=ni')
+    goTo('tab=releases&search=ni')
     rerender(<ReleaseManagement />)
     expect(box).toHaveValue('night')
 
     // Back: the address changes to a search this box did not send.
-    nav.params = new URLSearchParams('tab=releases&search=older')
+    goTo('tab=releases&search=older')
     rerender(<ReleaseManagement />)
     expect(box).toHaveValue('older')
+  })
+
+  it('writes the search as the box is left, and asks again for a term it went back on', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ReleaseManagement />)
+    const box = screen.getByPlaceholderText('Search releases...')
+
+    for (const term of ['kid', '', 'kid']) {
+      await user.clear(box)
+      if (term) await user.type(box, term)
+      await user.tab()
+      expect(new URLSearchParams(window.location.search).get('search') ?? '').toBe(term)
+    }
+    expect(window.history.pushState).not.toHaveBeenCalled()
   })
 
   it('renders the type filter as the DS Select with the All sentinel', () => {
@@ -250,16 +267,14 @@ describe('ReleaseManagement', () => {
 
   it('writes the chosen type to the address, and All Types back to none', async () => {
     const user = userEvent.setup()
-    nav.params = new URLSearchParams('tab=releases&search=night&page=2')
+    goTo('tab=releases&search=night&page=2')
     const { rerender } = renderWithProviders(<ReleaseManagement />)
 
     await user.click(screen.getByRole('combobox', { name: 'Filter by type' }))
     await user.click(await screen.findByRole('option', { name: 'EP' }))
-    expect(push).toHaveBeenLastCalledWith('/admin?tab=releases&search=night&type=ep', {
-      scroll: false,
-    })
+    expect(window.history.pushState).toHaveBeenLastCalledWith(null, '', '/admin?tab=releases&search=night&type=ep')
 
-    nav.params = new URLSearchParams('tab=releases&search=night&type=ep')
+    goTo('tab=releases&search=night&type=ep')
     rerender(<ReleaseManagement />)
     expect(mockUseReleases).toHaveBeenLastCalledWith(
       expect.objectContaining({ releaseType: 'ep', offset: 0 })
@@ -267,11 +282,11 @@ describe('ReleaseManagement', () => {
 
     await user.click(screen.getByRole('combobox', { name: 'Filter by type' }))
     await user.click(await screen.findByRole('option', { name: 'All Types' }))
-    expect(push).toHaveBeenLastCalledWith('/admin?tab=releases&search=night', { scroll: false })
+    expect(window.history.pushState).toHaveBeenLastCalledWith(null, '', '/admin?tab=releases&search=night')
   })
 
   it('leaves a type the list does not know unfiltered', () => {
-    nav.params = new URLSearchParams('tab=releases&type=bogus')
+    goTo('tab=releases&type=bogus')
     renderWithProviders(<ReleaseManagement />)
     expect(mockUseReleases).toHaveBeenLastCalledWith(
       expect.objectContaining({ releaseType: undefined })
