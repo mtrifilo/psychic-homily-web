@@ -11990,6 +11990,8 @@ export interface components {
             window: string;
         };
         GetNotificationsResponseBody: {
+            /** @description Whether rows follow this page, at offset + limit. */
+            has_more: boolean;
             notifications: components["schemas"]["NotificationLogEntry"][] | null;
             /** Format: int64 */
             unread_count: number;

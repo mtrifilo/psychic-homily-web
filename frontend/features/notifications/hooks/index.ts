@@ -6,10 +6,18 @@
  * TanStack Query hooks for notification filter CRUD, quick-create, and filter checking.
  */
 
-import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
+import {
+  useQuery,
+  useInfiniteQuery,
+  useMutation,
+  useQueryClient,
+  keepPreviousData,
+  type InfiniteData,
+} from '@tanstack/react-query'
 import { apiRequest, API_BASE_URL } from '@/lib/api'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { queryKeys } from '@/lib/queryClient'
+import { uniqueById } from '@/lib/pagedList'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
 import type {
   NotificationFilter,
@@ -245,9 +253,8 @@ function selectNormalizedNotifications(
  * `limit` DEFAULTS to the shared entry deliberately: the key is
  * parameterized by {limit, offset}, so a caller that just wants "the
  * notifications" lands on the entry the bell and the mobile badge already
- * subscribe to, instead of silently opening a second poll forever. Pass an
- * explicit limit only when you actually need a different page size (the
- * inbox page does, at 50).
+ * subscribe to, instead of silently opening a second poll forever. The inbox
+ * page reads its own paged entry, `useNotificationInbox`.
  */
 export function useUserNotifications(params?: { limit?: number; offset?: number }) {
   const { isAuthenticated } = useAuthContext()
@@ -267,6 +274,47 @@ export function useUserNotifications(params?: { limit?: number; offset?: number 
     refetchInterval: 60 * 1000,
     refetchOnWindowFocus: true,
     placeholderData: keepPreviousData,
+  })
+}
+
+/** Rows the inbox page opens with, and adds with each "Load more". */
+export const NOTIFICATION_INBOX_PAGE_SIZE = 50
+
+/**
+ * The loaded pages as one list. A row that arrives between two page reads
+ * moves the later ones down, so a page can repeat a row the one before it
+ * brought. The unread count is the whole inbox's; the last page was read last.
+ */
+function selectInbox({ pages }: InfiniteData<NotificationListResponse>): NotificationListResponse {
+  return {
+    notifications: uniqueById(pages.map(page => page.notifications)).map(normalizeNotificationDeepLinks),
+    unread_count: pages.at(-1)?.unread_count ?? 0,
+  }
+}
+
+/**
+ * The notification log a page at a time, for the inbox page. The poll and
+ * mark-read (which invalidates the log prefix this key sits under) read every
+ * loaded page again, so unread state stays right on the older rows too.
+ */
+export function useNotificationInbox() {
+  const { isAuthenticated } = useAuthContext()
+  const limit = NOTIFICATION_INBOX_PAGE_SIZE
+
+  return useInfiniteQuery({
+    queryKey: [...NOTIFICATION_LOG_KEY, 'inbox', { limit }] as const,
+    queryFn: ({ pageParam }) =>
+      apiRequest<NotificationListResponse>(
+        `${NOTIFICATION_ENDPOINTS.LIST}?limit=${limit}&offset=${pageParam}`
+      ),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, _pages, lastOffset) =>
+      lastPage.has_more ? lastOffset + limit : undefined,
+    select: selectInbox,
+    enabled: isAuthenticated,
+    staleTime: 60 * 1000,
+    refetchInterval: 60 * 1000,
+    refetchOnWindowFocus: true,
   })
 }
 

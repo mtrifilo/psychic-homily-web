@@ -19,8 +19,8 @@ import type { RadioStationDetail, RadioStationEpisodeRow } from '../types'
 
 const INITIAL_LIMIT = 10
 const LOAD_MORE_STEP = 20
-// The episodes endpoint caps limit at 100; past that the feed points readers
-// at the per-show episode pages instead of paginating further in place.
+// The most rows the feed shows (the endpoint's limit cap). A station with more
+// keeps the rest on its shows' own pages, and the line under the table says so.
 const MAX_LIMIT = 100
 
 interface StationPlaylistsFeedProps {
@@ -50,6 +50,7 @@ export function StationPlaylistsFeed({ station }: StationPlaylistsFeedProps) {
   const total = data?.total ?? 0
 
   const canLoadMore = episodes.length < total && limit < MAX_LIMIT
+  const stopsShort = episodes.length >= MAX_LIMIT && total > episodes.length
 
   return (
     <section aria-label="Latest playlists">
@@ -100,7 +101,9 @@ export function StationPlaylistsFeed({ station }: StationPlaylistsFeedProps) {
                 !canLoadMore && 'max-sm:mt-2'
               )}
             >
-              Showing {formatCount(episodes.length)} of {formatCount(total)} playlists
+              {stopsShort
+                ? `Showing the latest ${formatCount(episodes.length)} of ${formatCount(total)} playlists. Older playlists are on each show's page.`
+                : `Showing ${formatCount(episodes.length)} of ${formatCount(total)} playlists`}
             </span>
           </div>
         </>

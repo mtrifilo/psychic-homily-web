@@ -1,5 +1,7 @@
+import { Activity } from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { SeriesComparison } from '../types'
 
 const mockUseSeries = vi.fn()
@@ -83,6 +85,60 @@ describe('SeriesHistory', () => {
       />
     )
     expect(container.firstChild).toBeNull()
+  })
+
+  describe('returning artists', () => {
+    const editions = [{ year: 2023 }, { year: 2024 }]
+    const returning = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        artist: { id: i + 1, name: `Artist ${i + 1}`, slug: `artist-${i + 1}` },
+        years: [2023, 2024],
+        tiers: {},
+      }))
+
+    it('shows 20, then the rest in place with focus on the first new one', async () => {
+      mockUseSeries.mockReturnValue({
+        data: makeComparison({ returning_artists: returning(34) }),
+        isLoading: false,
+      })
+      render(<SeriesHistory seriesSlug="form-arcosanti" editions={editions} />)
+      expect(screen.getByText('Returning artists (34)')).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Artist 20' })).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'Artist 21' })).not.toBeInTheDocument()
+
+      await userEvent.click(screen.getByRole('button', { name: 'Show all 34 artists →' }))
+
+      expect(screen.getByRole('link', { name: 'Artist 34' })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Artist 21' })).toHaveFocus()
+      expect(screen.queryByRole('button', { name: /Show all/ })).not.toBeInTheDocument()
+    })
+
+    it('leaves focus alone when the reader comes back to the opened list', async () => {
+      mockUseSeries.mockReturnValue({
+        data: makeComparison({ returning_artists: returning(34) }),
+        isLoading: false,
+      })
+      const page = (mode: 'visible' | 'hidden') => (
+        <Activity mode={mode}>
+          <SeriesHistory seriesSlug="form-arcosanti" editions={editions} />
+        </Activity>
+      )
+      const { rerender } = render(page('visible'))
+      await userEvent.click(screen.getByRole('button', { name: 'Show all 34 artists →' }))
+      screen.getByRole('link', { name: 'Artist 3' }).focus()
+      rerender(page('hidden'))
+      rerender(page('visible'))
+      expect(screen.getByRole('link', { name: 'Artist 21' })).not.toHaveFocus()
+    })
+
+    it('has no control at 20', () => {
+      mockUseSeries.mockReturnValue({
+        data: makeComparison({ returning_artists: returning(20) }),
+        isLoading: false,
+      })
+      render(<SeriesHistory seriesSlug="form-arcosanti" editions={editions} />)
+      expect(screen.queryByRole('button', { name: /Show all/ })).not.toBeInTheDocument()
+    })
   })
 
   it('names the newcomers by the compared year, not by a later cancelled one', () => {

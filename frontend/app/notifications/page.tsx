@@ -4,11 +4,10 @@
  * /notifications — full inbox page (PSY-595).
  *
  * Sibling surface to the header bell popover (`NotificationBell`).
- * Reuses `useUserNotifications` and `NotificationList` so fetching and row
- * rendering stay identical. It does NOT share the bell's cache entry: the
- * query key is parameterized by {limit, offset} and this page deliberately
- * asks for 50 rows, so it is its own entry with its own poll. That is the
- * intended trade for a full inbox — see NOTIFICATION_LOG_SHARED_LIMIT, which
+ * Reuses `NotificationList`, so row rendering stays identical. It does NOT
+ * share the bell's cache entry: `useNotificationInbox` reads 50 rows and adds
+ * 50 with each [Load more], under its own key with its own poll. That is the
+ * intended trade for a full inbox. See NOTIFICATION_LOG_SHARED_LIMIT, which
  * every surface that only wants the COUNT must stay on.
  *
  * Mark-read policy (PSY-1513, reverses PSY-1018's view-clears-count):
@@ -30,7 +29,7 @@
  * server, so the server render is the same with or without it.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { useAuthRouteGuard } from '@/lib/hooks/common/useAuthRouteGuard'
 import { useUrlHash } from '@/lib/hooks/common/useUrlHash'
@@ -45,12 +44,16 @@ import {
   partitionNotificationsByRead,
   useMarkNotificationsRead,
   useShowListChoices,
-  useUserNotifications,
+  useNotificationInbox,
 } from '@/features/notifications'
 import type { NotificationLogEntry } from '@/features/notifications'
+import { focusListRow } from '@/components/shared/focusListRow'
 import { InlineErrorBanner } from '@/components/shared/InlineErrorBanner'
 
 type InboxView = 'unread' | 'all'
+
+/** Reads one press of [Load more] makes when mark-reads keep dropping them. */
+const LOAD_MORE_ATTEMPTS = 3
 
 // `overflow-clip`, not `overflow-hidden`: both clip the rows to the rounded
 // corners, but `hidden` makes the card a scroll container, and scrolling the
@@ -72,9 +75,18 @@ const currentHistoryEntryKey = (): string =>
 
 export default function NotificationInboxPage() {
   const gate = useAuthRouteGuard('redirect')
-  const { data, isLoading, isError, error, refetch } = useUserNotifications({
-    limit: 50,
-  })
+  const {
+    data,
+    isLoading,
+    isLoadingError,
+    error,
+    refetch,
+    isFetching,
+    hasNextPage,
+    fetchNextPage,
+    isFetchNextPageError,
+    errorUpdateCount,
+  } = useNotificationInbox()
   const markRead = useMarkNotificationsRead()
   const [view, setView] = useState<InboxView>('unread')
   const arrivalEntryId = arrivalNotificationId(useUrlHash())
@@ -141,6 +153,59 @@ export default function NotificationInboxPage() {
     // Joins a fetch already under way instead of restarting it.
     void refetch({ cancelRefetch: false })
   }, [arrivalRowMissing, arrivalEntryId, refetch])
+
+  // The last list on the page is the one [Load more] sits under.
+  const lastListEntries = view === 'all' ? entries : read.length > 0 ? read : unread
+  const lastListRef = useRef<HTMLDivElement>(null)
+  const loadMoreRef = useRef<HTMLDivElement>(null)
+  // The rows held when more were asked for, until the new ones are on screen.
+  const idsBeforeLoad = useRef<Set<number> | null>(null)
+  const [isLoadingMore, setIsLoadingMore] = useState(false)
+  // A mark-read reads the loaded pages again, and the log runs one read at a
+  // time: a load started over that read would drop it and leave read rows
+  // shown as unread, and a mark-read drops a load that is running. So a load
+  // lets the read finish first, and one that was dropped is asked for again.
+  const loadMore = async () => {
+    if (isLoadingMore) return
+    setIsLoadingMore(true)
+    let held = entries
+    let errorsSeen = errorUpdateCount
+    let readRunning = isFetching
+    for (let attempt = 0; attempt < LOAD_MORE_ATTEMPTS; attempt++) {
+      if (readRunning) {
+        const reread = await refetch({ cancelRefetch: false })
+        held = reread.data?.notifications ?? held
+        errorsSeen = reread.errorUpdateCount
+      }
+      idsBeforeLoad.current = new Set(held.map(entry => entry.id))
+      const result = await fetchNextPage()
+      if ((result.data?.notifications.length ?? 0) > held.length) break
+      // Rows the poll brings later are not the ones asked for here.
+      idsBeforeLoad.current = null
+      // A dropped load goes back to the state before it, which can be the
+      // error of an earlier one: only a new error is this load's own.
+      if (result.errorUpdateCount > errorsSeen || !result.hasNextPage) break
+      readRunning = true
+    }
+    setIsLoadingMore(false)
+  }
+  // A keyboard reader goes on at the first new row above the control, which
+  // has moved below all of them or is gone. In the unread view the new rows
+  // can all join the unread group further up; then focus stays on the control,
+  // or moves to the row above it when the control is gone.
+  useLayoutEffect(() => {
+    const before = idsBeforeLoad.current
+    if (before === null || entries.length <= before.size) return
+    idsBeforeLoad.current = null
+    // A reader who moved on while the rows loaded keeps their place.
+    const active = document.activeElement
+    if (active && active !== document.body && !loadMoreRef.current?.contains(active)) return
+    const list = lastListRef.current?.querySelector('ul') ?? null
+    const firstNew = lastListEntries.findIndex(entry => !before.has(entry.id))
+    if (firstNew !== -1) focusListRow(list, firstNew)
+    else if (!loadMoreRef.current) focusListRow(list, lastListEntries.length - 1)
+  })
+
   // An empty loaded list means nothing has ever arrived, which is a different
   // empty state from everything-read (rows exist, none unread).
   const neverReceived = data != null && entries.length === 0
@@ -225,7 +290,7 @@ export default function NotificationInboxPage() {
         </div>
       )}
 
-      {isError ? (
+      {isLoadingError ? (
         <InlineErrorBanner variant="queryFallback">
           Couldn&apos;t load your notifications.{' '}
           {error instanceof Error ? error.message : ''}
@@ -237,7 +302,7 @@ export default function NotificationInboxPage() {
       ) : neverReceived ? (
         <NoNotificationsYet variant="page" />
       ) : view === 'all' ? (
-        <div className={INBOX_CARD_CLASS}>
+        <div ref={lastListRef} className={INBOX_CARD_CLASS}>
           <NotificationList
             entries={entries}
             variant="page"
@@ -251,7 +316,10 @@ export default function NotificationInboxPage() {
       ) : (
         <>
           {unread.length > 0 ? (
-            <div className={INBOX_CARD_CLASS}>
+            <div
+              ref={read.length === 0 ? lastListRef : undefined}
+              className={INBOX_CARD_CLASS}
+            >
               <NotificationList
                 entries={unread}
                 variant="page"
@@ -263,14 +331,15 @@ export default function NotificationInboxPage() {
               />
             </div>
           ) : (
-            // The page-variant empty state carries its own dashed framing —
-            // render it outside the card so it isn't double-bordered.
-            <NotificationList entries={[]} variant="page" />
+            // Not while the unread rows are older than the loaded ones. The
+            // page-variant empty state carries its own dashed framing, so it
+            // renders outside the card and isn't double-bordered.
+            unreadCount === 0 && <NotificationList entries={[]} variant="page" />
           )}
           {read.length > 0 && (
             <>
               <EarlierDivider className="mb-2 mt-6" />
-              <div className={INBOX_CARD_CLASS}>
+              <div ref={lastListRef} className={INBOX_CARD_CLASS}>
                 <NotificationList
                   entries={read}
                   variant="page"
@@ -284,6 +353,30 @@ export default function NotificationInboxPage() {
             </>
           )}
         </>
+      )}
+
+      {hasNextPage && (
+        <div
+          ref={loadMoreRef}
+          className="mt-2 flex min-h-11 flex-wrap items-center gap-x-3 sm:mt-2.5 sm:min-h-0"
+        >
+          <BracketLink
+            label={isLoadingMore ? 'Loading…' : 'Load more'}
+            // Stays focusable through its own load, so a keyboard reader's
+            // place survives the wait and a failure.
+            aria-disabled={isLoadingMore || undefined}
+            onClick={loadMore}
+            className={cn(
+              'min-h-11 items-center sm:min-h-0',
+              isLoadingMore && 'opacity-50'
+            )}
+          />
+          <span role="status" className="font-data text-xs text-destructive">
+            {isFetchNextPageError && !isLoadingMore
+              ? "Couldn't load more. Try again."
+              : null}
+          </span>
+        </div>
       )}
     </div>
   )

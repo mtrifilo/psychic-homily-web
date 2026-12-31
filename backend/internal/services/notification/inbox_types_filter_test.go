@@ -116,3 +116,26 @@ func (s *NotificationFilterSuite) TestVenueAlert_InboxRowCarriesDateSpan() {
 	s.True(dates[0].Equal(*e.AlertShowLastDate), "last = latest event date, got %v", e.AlertShowLastDate)
 	s.Equal("America/Phoenix", e.AlertShowTimezone)
 }
+
+// TestGetUserNotifications_PagesShareNoRows: rows written at the same instant
+// keep one order across page reads, so each appears on exactly one page.
+func (s *NotificationFilterSuite) TestGetUserNotifications_PagesShareNoRows() {
+	userID := s.createTestUser()
+	s.Require().NoError(s.db.Exec(`
+		INSERT INTO notification_log (user_id, entity_type, entity_id, channel, sent_at)
+		SELECT ?, 'request_fulfillment_proposed', n, 'in_app', '2026-01-01T00:00:00Z'
+		FROM generate_series(1, 9) AS n`, userID).Error)
+
+	var ids []uint
+	for offset := 0; offset < 9; offset += 3 {
+		page, err := s.svc.GetUserNotifications(inboxViewer(userID), 3, offset)
+		s.Require().NoError(err)
+		for _, entry := range page {
+			ids = append(ids, entry.ID)
+		}
+	}
+	s.Require().Len(ids, 9)
+	for i := 1; i < len(ids); i++ {
+		s.Greater(ids[i-1], ids[i], "newest id first among rows sent at one instant")
+	}
+}
