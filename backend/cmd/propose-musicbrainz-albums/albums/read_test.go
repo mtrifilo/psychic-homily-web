@@ -69,16 +69,18 @@ func TestRead(t *testing.T) {
 		assert.ErrorContains(t, read(r), "is not a report to trust: album ", name)
 	}
 	for name, spoil := range map[string]func(*Report){
-		"no database":       func(r *Report) { r.Database = "" },
-		"an album twice":    func(r *Report) { r.Proposed = append(r.Proposed, r.Proposed[0]) },
-		"an album taken in": func(r *Report) { r.Counts.Proposed[New] = Group{} },
-		"no sample":         func(r *Report) { r.Sample.Albums = nil },
-		"a verdict":         func(r *Report) { r.Sample.Albums[0].Verdict = "wrong" },
-		"an edited sample":  func(r *Report) { r.Sample.Albums[0].Title = "Kites" },
-		"an edited list":    func(r *Report) { r.Proposed[0].Title = "Kites" },
+		"it does not say when, from which database": func(r *Report) { r.Database = "" },
+		"album 70000000-0000-4000-8000-000000000001 is proposed twice": func(r *Report) {
+			r.Proposed = append(r.Proposed, r.Proposed[0])
+			r.Counts.Proposed[New] = Group{Albums: 2}
+		},
+		"it proposes 1 albums of the era new and counts 0": func(r *Report) { r.Counts.Proposed[New] = Group{} },
+		"its sample is missing":                            func(r *Report) { r.Sample.Albums = nil },
+		"its sample has a verdict for album":               func(r *Report) { r.Sample.Albums[0].Verdict = "wrong" },
+		"album 70000000-0000-4000-8000-000000000001 is not the same in the sample and in the list": func(r *Report) { r.Proposed[0].Title = "Kites" },
 	} {
 		r := readable()
 		spoil(&r)
-		assert.ErrorContains(t, read(r), "is not a report to trust: ", name)
+		assert.ErrorContains(t, read(r), "is not a report to trust: "+name)
 	}
 }

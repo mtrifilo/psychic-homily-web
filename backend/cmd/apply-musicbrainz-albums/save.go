@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/lib/pq"
 	"gorm.io/gorm"
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-albums/albums"
@@ -29,13 +30,34 @@ type selection struct {
 	// limit is the most albums to save, or 0 for all.
 	limit    int
 	excluded mbtool.Exclusions
+	// saved are the releases that earlier runs created, by MusicBrainz id.
+	saved map[string]uint
 }
 
-// lockOurs closes what a save is planned from to other writers until the
-// transaction ends, while reads go on. The order is that of a release being
-// created: two transactions that each hold one of these and want the next would
-// wait for each other.
-func lockOurs(tx *gorm.DB) error {
+// lock closes what a save is planned from to other writers until the transaction
+// ends, while reads go on. The order is that of a release being created: two
+// transactions that each hold one of these and want the next would wait for each
+// other. A merge or a delete locks its artist or label first and the tables later,
+// so the rows that the new releases will refer to come before the tables.
+func (s selection) lock(tx *gorm.DB) error {
+	var artists, labels []uint
+	for _, a := range s.report.Proposed {
+		if a.Era != s.era {
+			continue
+		}
+		for _, artist := range a.Artists {
+			artists = append(artists, artist.ArtistID)
+		}
+		if a.Label.Proposed != nil {
+			labels = append(labels, a.Label.Proposed.LabelID)
+		}
+	}
+	if err := tx.Exec(`SELECT id FROM artists WHERE id = ANY(?) ORDER BY id FOR KEY SHARE`, pq.Array(artists)).Error; err != nil {
+		return fmt.Errorf("locking the albums' artists: %w", err)
+	}
+	if err := tx.Exec(`SELECT id FROM labels WHERE id = ANY(?) ORDER BY id FOR KEY SHARE`, pq.Array(labels)).Error; err != nil {
+		return fmt.Errorf("locking the albums' labels: %w", err)
+	}
 	if err := tx.Exec(`LOCK TABLE releases, artist_releases, labels, artists IN SHARE ROW EXCLUSIVE MODE`).Error; err != nil {
 		return fmt.Errorf("locking the releases, labels and artists: %w", err)
 	}
@@ -49,21 +71,25 @@ func (s selection) planSave(ours albums.Ours, at time.Time) (plan, error) {
 	if err != nil {
 		return plan{}, err
 	}
-	p := plan{Kind: mbtool.KindSave}
+	p := plan{Kind: mbtool.KindSave, ExcludedGone: check.excludedGone, SavedBefore: len(s.saved)}
 	for _, a := range s.report.Proposed {
 		if a.Era != s.era {
-			continue
-		}
-		if s.limit > 0 && len(p.Changes) == s.limit {
-			p.Later++
 			continue
 		}
 		if check.has[a.ReleaseGroupID] {
 			p.Here++
 			continue
 		}
-		if reason := check.whyNot(a); reason != "" {
+		reason := check.whyNot(a)
+		if id, ok := s.saved[a.ReleaseGroupID]; ok {
+			reason = fmt.Sprintf("it was saved before, as release %d, and is gone since", id)
+		}
+		switch {
+		case reason != "":
 			p.Skips = append(p.Skips, skip{ReleaseGroupID: a.ReleaseGroupID, Title: a.Title, Reason: reason})
+			continue
+		case s.limit > 0 && len(p.Changes) == s.limit:
+			p.Later++
 			continue
 		}
 		p.Changes = append(p.Changes, newChange(a, at))
@@ -94,6 +120,8 @@ type checker struct {
 	// listed are the ids of the report's proposals. One we have by now was compared
 	// with the others when the report was made.
 	listed map[string]bool
+	// excludedGone are the excluded artists that we do not have.
+	excludedGone []mbtool.GoneArtist
 }
 
 func (s selection) newChecker(ours albums.Ours) (*checker, error) {
@@ -114,7 +142,8 @@ func (s selection) newChecker(ours albums.Ours) (*checker, error) {
 	if err := s.excluded.CheckNames(names); err != nil {
 		return nil, err
 	}
-	excluded, _ := s.excluded.ForArtists(ours.Artists)
+	excluded, gone := s.excluded.ForArtists(ours.Artists)
+	c.excludedGone = gone
 	c.ids = mbtool.NewArtistIDs(ours.Artists, current, excluded)
 	for _, l := range ours.Labels {
 		c.labels[l.LabelID] = l.Name
@@ -231,7 +260,7 @@ func (p plan) create(tx *gorm.DB) error {
 }
 
 func (c change) album() catalog.MusicBrainzAlbum {
-	album := catalog.MusicBrainzAlbum{ReleaseID: c.ReleaseID, ReleaseGroupID: c.ReleaseGroupID, Title: c.Title, Type: catalogm.ReleaseType(c.Type), ReleaseDate: c.ReleaseDate, ReleaseYear: c.ReleaseYear}
+	album := catalog.MusicBrainzAlbum{ReleaseID: c.ReleaseID, ReleaseGroupID: c.ReleaseGroupID, Title: c.Title, Type: catalogm.ReleaseType(c.Type), ReleaseDate: c.ReleaseDate, ReleaseYear: c.ReleaseYear, Announce: c.Roundup}
 	for _, a := range c.Artists {
 		album.Artists = append(album.Artists, contracts.CreateReleaseArtistEntry{ArtistID: a.ArtistID, Role: a.Role})
 	}

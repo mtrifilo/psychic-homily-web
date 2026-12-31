@@ -15,7 +15,7 @@ import (
 func (s *ArtistDeleteRefsSuite) createMusicBrainzAlbum(id uint, change func(*MusicBrainzAlbum), artists ...uint) (MusicBrainzAlbum, error) {
 	day := time.Now().UTC().AddDate(0, 0, 20)
 	date, year := day.Format(time.DateOnly), day.Year()
-	album := MusicBrainzAlbum{ReleaseID: id, ReleaseGroupID: fmt.Sprintf("70000000-0000-4000-8000-%012d", id), Title: fmt.Sprintf("Album %d", id),
+	album := MusicBrainzAlbum{Announce: true, ReleaseID: id, ReleaseGroupID: fmt.Sprintf("70000000-0000-4000-8000-%012d", id), Title: fmt.Sprintf("Album %d", id),
 		Type: catalogm.ReleaseTypeEP, ReleaseDate: &date, ReleaseYear: &year}
 	for _, a := range artists {
 		album.Artists = append(album.Artists, contracts.CreateReleaseArtistEntry{ArtistID: a, Role: "main"})
@@ -52,10 +52,16 @@ func (s *ArtistDeleteRefsSuite) TestCreateMusicBrainzAlbum() {
 	s.NotNil(said.CreatedAt)
 
 	thisYear := time.Now().UTC().Year()
-	_, err = s.createMusicBrainzAlbum(900002, func(a *MusicBrainzAlbum) { a.ReleaseDate, a.ReleaseYear = nil, &thisYear }, sun.ID)
+	_, err = s.createMusicBrainzAlbum(900002, func(a *MusicBrainzAlbum) {
+		a.ReleaseDate, a.ReleaseYear = nil, &thisYear
+		a.Announce = a.Announceable(time.Now())
+	}, sun.ID)
 	s.Require().NoError(err)
 	long := time.Now().UTC().AddDate(-1, 0, 0).Format(time.DateOnly)
-	_, err = s.createMusicBrainzAlbum(900003, func(a *MusicBrainzAlbum) { a.ReleaseDate = &long }, sun.ID)
+	_, err = s.createMusicBrainzAlbum(900003, func(a *MusicBrainzAlbum) {
+		a.ReleaseDate = &long
+		a.Announce = a.Announceable(time.Now())
+	}, sun.ID)
 	s.Require().NoError(err)
 	var told []uint
 	s.Require().NoError(s.db.Raw("SELECT release_id FROM artist_release_alert_batch ORDER BY release_id").Scan(&told).Error)
@@ -70,6 +76,7 @@ func (s *ArtistDeleteRefsSuite) TestCreateMusicBrainzAlbum() {
 		"no title":       func(a *MusicBrainzAlbum) { a.Title = " " },
 		"no artist":      func(a *MusicBrainzAlbum) { a.Artists = nil },
 		"a malformed id": func(a *MusicBrainzAlbum) { a.ReleaseGroupID = "x" },
+		"news by a year": func(a *MusicBrainzAlbum) { a.ReleaseDate = nil },
 		"an id we have":  func(a *MusicBrainzAlbum) { a.ReleaseGroupID = created.ReleaseGroupID },
 	} {
 		_, err := s.createMusicBrainzAlbum(900004, change, sun.ID)
@@ -142,7 +149,14 @@ func (s *ArtistDeleteRefsSuite) TestReleaseReferencesFindsEveryInventoriedTable(
 	s.Require().NoError(s.db.Exec("DELETE FROM release_external_links").Error)
 
 	s.Require().NoError(s.db.Exec("INSERT INTO image_enrich_queue (entity_type, entity_id) VALUES ('release', ?)", release.ReleaseID).Error)
-	s.Require().ErrorContains(DeleteUnreferencedReleases(s.db, []uint{release.ReleaseID, 900011}), "1 releases deleted, not 2")
+	undo := func(ids ...uint) error {
+		return s.db.Transaction(func(tx *gorm.DB) error { return DeleteUnreferencedReleases(tx, ids) })
+	}
+	s.ErrorContains(undo(release.ReleaseID, 900011), "1 releases deleted, not 2")
+	s.Require().NoError(undo(release.ReleaseID))
+	var jobs int64
+	s.Require().NoError(s.db.Table("image_enrich_queue").Where("entity_type = 'release'").Count(&jobs).Error)
+	s.Zero(jobs, "our jobs' rows about a release go with it")
 }
 
 // A table that gets a foreign key to releases must be looked at by

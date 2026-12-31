@@ -15,7 +15,7 @@ func TestParseOptions(t *testing.T) {
 	confirm := []string{"--confirm", "--expect-plan", "x", "--record", "n"}
 	with := func(a []string, b ...string) []string { return append(append([]string{}, a...), b...) }
 
-	for _, args := range [][]string{save, undo, with(save, "--limit", "25"), with(save, "--exclude", "y"), with(save, confirm...), with(undo, confirm...)} {
+	for _, args := range [][]string{save, undo, with(save, "--limit", "25"), with(save, "--exclude", "y"), with(save, "--saved", "r", "--saved", "s"), with(save, confirm...), with(undo, confirm...)} {
 		_, err := parseOptions(args)
 		require.NoError(t, err, args)
 	}
@@ -31,6 +31,7 @@ func TestParseOptions(t *testing.T) {
 		"an undo with an era":  with(undo, "--era", "new"),
 		"an undo with a limit": with(undo, "--limit", "3"),
 		"an undo with a list":  with(undo, "--exclude", "x"),
+		"an undo of a second":  with(undo, "--saved", "x"),
 		"confirm alone":        with(save, "--confirm"),
 		"a stray argument":     with(save, "yes", "--confirm"),
 	} {

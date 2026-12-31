@@ -1,5 +1,7 @@
-// Package albums is the file propose-musicbrainz-albums writes: which albums and
-// EPs by artists of ours the MusicBrainz download has and we lack.
+// Package albums is what propose-musicbrainz-albums and apply-musicbrainz-albums
+// share: the report of the albums and EPs by artists of ours that the MusicBrainz
+// download has and we lack, its reader, and the rules by which a title is one that
+// we have.
 package albums
 
 import (

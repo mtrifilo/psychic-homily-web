@@ -75,6 +75,10 @@ type plan struct {
 	// Here counts the albums that we have by now, and Later those that --limit
 	// leaves for another run.
 	Here, Later int
+	// ExcludedGone, of a save, are the excluded artists that we do not have.
+	ExcludedGone []mbtool.GoneArtist
+	// SavedBefore counts the albums in the records of earlier saves.
+	SavedBefore int
 }
 
 func (p plan) PlanKind() string      { return p.Kind }

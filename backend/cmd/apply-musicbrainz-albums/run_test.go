@@ -268,8 +268,9 @@ func (s *ApplySuite) TestManyAlbumsAreOneMessageAndOldOnesNone() {
 	opts := s.options()
 	out, _ := s.dryRun(opts)
 	s.Contains(out, "521 albums are new and have their day; 521 of them are by an artist somebody follows")
-	s.Contains(out, "and 1 followers get them in their one message for that week. Not in it: 3 without a day, 1 too old or too far ahead.")
-	s.Contains(out, "Personal Atom feed: 525 albums are by an artist somebody follows, and go in the feeds of 2 followers.")
+	s.Contains(out, "and at most 1 followers get them, in their one message for that week: fewer when some have release alerts off.\n  Not in it: 3 without a day, 1 too old or too far ahead.")
+	s.Contains(out, "Personal Atom feed: 525 albums are by an artist somebody follows. At most 2 followers have such a feed, and it holds 100 entries.")
+	s.Contains(out, "all 525 count as added on the day of the save; the 3 without a day")
 	s.apply(opts)
 	opts.era = albums.Older
 	s.apply(opts)
@@ -284,13 +285,19 @@ func (s *ApplySuite) TestManyAlbumsAreOneMessageAndOldOnesNone() {
 }
 
 func (s *ApplySuite) TestNothingIsAnnouncedWithTheAlertsOff() {
-	s.T().Setenv("DISABLE_ARTIST_RELEASE_ALERTS", "1")
 	sun := s.artist("Sun", 1)
 	fan := s.follower(sun)
 	s.propose("Sunlight", soon(), sun)
-	out, _ := s.dryRun(s.options())
-	s.Contains(out, "NOTE: DISABLE_ARTIST_RELEASE_ALERTS=1 is set for this run")
-	s.apply(s.options())
+	opts := s.options()
+	_, on := s.dryRun(opts)
+	s.T().Setenv("DISABLE_ARTIST_RELEASE_ALERTS", "1")
+	out, off := s.dryRun(opts)
+	s.Contains(out, "Weekly roundup: nothing goes in it, since DISABLE_ARTIST_RELEASE_ALERTS=1 is set for this run.")
+	s.NotContains(out, "in the roundup")
+	_, err := s.run(s.confirmed(opts, on))
+	s.ErrorContains(err, "the plan is now "+off, "a plan reviewed with the alerts on is another one")
+	s.apply(opts)
+	s.Require().NoError(os.Unsetenv("DISABLE_ARTIST_RELEASE_ALERTS"))
 	s.Empty(s.flush(fan))
 }
 
@@ -338,6 +345,8 @@ func (s *ApplySuite) TestSkipsWhatIsNotAsInTheReport() {
 	credited := &skipped("Other Has The Name", misnamed, "does not have the credited name").Artists[0]
 	credited.TheirName, credited.CreditedAs = "Right Name", "Right Name"
 	next("Right Name")
+	merged := next("Merged Away")
+	skipped("Of A Merged Id", merged, "is also on artist").Artists[0].TheirID = next("Merged Into").MBID
 
 	stranger := skipped("With A Stranger", fine, `lack its artist "Newcomer"`)
 	stranger.NotOurs = []albums.Stranger{{MBID: artistID(600), Name: "Newcomer", CreditedAs: "Newcomer"}}
@@ -345,6 +354,11 @@ func (s *ApplySuite) TestSkipsWhatIsNotAsInTheReport() {
 
 	skipped("Came In", fine, `"Came in EP", by Fine, can be the same album`)
 	have("Came in EP", "", fine)
+	skipped("Joint Work", fine, `"Joint Work", by Fine & Stranger, can be the same album`).Credit = "Fine & Stranger"
+	have("Joint Work", "", s.artist("Fine & Stranger", 0))
+	alias := &skipped("Second Name", fine, `"Second Name", by Fine Alias, can be the same album`).Artists[0]
+	alias.CreditedAs = "Fine Alias"
+	have("Second Name", "", s.artist("Fine Alias", 0))
 	skipped("Came With Id", fine, `"Came With Id", by Fine, can be the same album`)
 	have("Came With Id", groupID(700), fine)
 	seen := s.propose("Seen", soon(), fine)
@@ -369,6 +383,7 @@ func (s *ApplySuite) TestSkipsWhatIsNotAsInTheReport() {
 	out, digest := s.dryRun(opts)
 	s.True(strings.HasPrefix(digest, fmt.Sprintf("save2-skip%d-", len(reasons))), digest)
 	s.Contains(out, "Here already: 1\n")
+	s.Contains(out, "artist 999999: THE FILE GIVES NO NAME to look for, so the exclusion does nothing")
 	for title, reason := range reasons {
 		line := ""
 		for l := range strings.SplitSeq(out, "\n") {
@@ -384,16 +399,20 @@ func (s *ApplySuite) TestSkipsWhatIsNotAsInTheReport() {
 
 func (s *ApplySuite) TestLimitGoesOnWhereTheLastRunStopped() {
 	sun := s.artist("Sun", 1)
-	for _, title := range []string{"A Side", "A Side Story", "B Side", "C Side", "D Side"} {
+	for _, title := range []string{"A Side", "A Side", "B Side", "C Side", "D Side"} {
 		s.propose(title, soon(), sun)
 	}
+	s.propose("1999", soon(), sun)
 	opts := s.options()
-	opts.limit = 2
+	opts.limit = 1
 	out, _ := s.dryRun(opts)
-	s.Contains(out, "Left for another run by --limit: 3\n")
+	s.Contains(out, "Skipped: 1\n")
+	s.Contains(out, "Left for another run by --limit: 4\n")
+	s.apply(opts)
 	s.apply(opts)
 	s.Len(s.releases(), 2)
-	s.release("A Side Story")
+	opts.limit = 2
+	s.Equal(s.releases()[0], s.releases()[1], "the report has two of one title, and the first being here does not hide the second")
 	s.apply(opts)
 	s.Len(s.releases(), 4)
 	opts.limit = 0
@@ -401,11 +420,45 @@ func (s *ApplySuite) TestLimitGoesOnWhereTheLastRunStopped() {
 	s.Len(s.releases(), 5)
 }
 
+// An album that a person deleted after a first batch was judged by them.
+func (s *ApplySuite) TestWhatWasDeletedSinceStaysOut() {
+	sun := s.artist("Sun", 1)
+	s.propose("Kite", soon(), sun)
+	s.propose("Gnosis", soon(), sun)
+	s.propose("Comet", soon(), sun)
+	opts := s.options()
+	opts.limit = 2
+	record := s.apply(opts)
+	kite := s.release("Kite").ID
+	s.Require().NoError(catalog.NewReleaseService(s.db).DeleteRelease(kite))
+
+	opts.limit = 0
+	out, _ := s.dryRun(opts)
+	s.Contains(out, "NOTE: some are here. If an earlier run saved them, give its record with --saved")
+	opts.savedPaths = []string{record}
+	out, digest := s.dryRun(opts)
+	s.True(strings.HasPrefix(digest, "save1-skip1-"), digest)
+	s.Contains(out, fmt.Sprintf(`"Kite": it was saved before, as release %d, and is gone since`, kite))
+	s.NotContains(out, "NOTE: some are here")
+	s.apply(opts)
+	s.Len(s.releases(), 2)
+	s.release("Comet")
+
+	raw, err := os.ReadFile(record)
+	s.Require().NoError(err)
+	first, _, _ := strings.Cut(string(raw), "\n")
+	unfinished := filepath.Join(s.T().TempDir(), "unfinished.jsonl")
+	s.Require().NoError(os.WriteFile(unfinished, []byte(first+"\n"), 0o600))
+	opts.savedPaths = []string{unfinished}
+	_, err = s.run(opts)
+	s.ErrorContains(err, "does not say that its save was committed")
+}
+
 func (s *ApplySuite) TestUndoDeletesOnlyWhatNobodyTouched() {
 	exec := func(sql string, args ...any) { s.Require().NoError(s.db.Exec(sql, args...).Error) }
 	sun, moon := s.artist("Sun", 1), s.artist("Moon", 2)
 	fan := s.follower(sun)
-	reasons := map[string]string{"Gone": "is gone already", "Renamed": "was changed since", "Covered": "was changed since", "Other Group": "has another MusicBrainz id now",
+	reasons := map[string]string{"Gone": "is gone already", "Renamed": "was changed since", "Edited And Back": "was changed since", "Covered": "was changed since", "Other Group": "has another MusicBrainz id now",
 		"Credited": "has other credits now", "Labelled": "has other labels now", "Confirmed Label": "has other labels now", "Saved": "is used in user_bookmarks", "Linked": "is used in release_external_links", "Played": "is used in radio_plays"}
 	label := s.label("Sacred")
 	s.propose("Untouched", soon(), sun, moon).Label = albums.Label{State: albums.OneLabel, Proposed: label}
@@ -424,7 +477,11 @@ func (s *ApplySuite) TestUndoDeletesOnlyWhatNobodyTouched() {
 	exec("DELETE FROM releases WHERE title = 'Gone'")
 	_, err = catalog.NewReleaseService(s.db).UpdateRelease(s.release("Renamed").ID, &contracts.UpdateReleaseRequest{Title: testutil.Ptr("New Title")})
 	s.Require().NoError(err)
-	reasons["Renamed"] = "was changed since"
+	back := s.release("Edited And Back").ID
+	for _, title := range []string{"Edited", "Edited And Back"} {
+		_, err = catalog.NewReleaseService(s.db).UpdateRelease(back, &contracts.UpdateReleaseRequest{Title: &title})
+		s.Require().NoError(err)
+	}
 	exec("UPDATE releases SET cover_art_url = 'https://example.com/a.jpg' WHERE title = 'Covered'")
 	exec("UPDATE releases SET musicbrainz_release_group_id = ? WHERE title = 'Other Group'", groupID(800))
 	exec("INSERT INTO artist_releases (artist_id, release_id, role) VALUES (?, ?, 'producer')", moon.ArtistID, s.release("Credited").ID)

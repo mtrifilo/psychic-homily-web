@@ -15,16 +15,21 @@
 // again goes on behind them, since what we have by now is passed over. A run that
 // finds everything here writes nothing.
 //
+// Give every later run the records of the earlier ones with --saved <record>, once
+// for each. An album in them that is gone was deleted by somebody, and stays out.
+// Without the record it would be created again. The record of a save that was
+// undone is left away.
+//
 // --exclude names artists whose albums stay out, in the format of
 // propose-musicbrainz-albums, and at least one file is required, so that a
-// forgotten one is noticed. An album that also credits another artist of ours
-// stays out whole.
+// forgotten one is noticed. An album by an excluded artist stays out whole, also
+// when it credits others of ours.
 //
-// Each album is compared with the database again. It is left out, with the
-// reason, when
+// Each album is compared with the database again. One whose MusicBrainz id a
+// release has by now is only counted. Any other is left out, with the reason, when
 //
-//   - a release has its MusicBrainz id, or one that the report did not know has
-//     nearly its title and can be the same album;
+//   - a release that the report did not know has nearly its title and can be the
+//     same album;
 //   - an artist of ours on it is gone, renamed, without an id or with another one,
 //     shares the id, or is excluded; or an artist whom the report says we lack can
 //     be one we have now;
@@ -59,16 +64,19 @@
 //     and whose day is known. It goes out after the week of the save has closed, so
 //     a save of hundreds makes it longer and sends no more messages. An album with
 //     a year or a month alone never goes in. With DISABLE_ARTIST_RELEASE_ALERTS=1
-//     in --env or the shell, none does.
+//     in --env or the shell, none does; the digest tells the two plans apart.
 //   - The personal Atom feed of a follower lists every release added in the last 90
 //     days, old ones too, up to 100 entries: many of them push shows out of it.
 //   - The new releases of the charts are ordered by day, and an album without one
-//     stands there under the day it was saved.
+//     stands there under the day it was saved. "Freshly added" and the number of
+//     releases on the charts, and the releases page sorted by recently added, go by
+//     the day of the save for all of them: a large save fills them.
 //   - The pages of the artists and labels are refreshed by the database's triggers,
 //     and the sitemap and IndexNow treat the releases like any other.
-//   - Only with ENABLE_IMAGE_ENRICH_SWEEP=1 and ENABLE_RELEASE_LINKS_SWEEP=1 on the
-//     server: its jobs look for covers and links of releases without them, at the
-//     Cover Art Archive and MusicBrainz.
+//   - With ENABLE_IMAGE_ENRICH_SWEEP=1 on the server, a job of its own looks for
+//     covers of releases without one, at MusicBrainz, the Cover Art Archive and, with
+//     a token, Discogs. With ENABLE_RELEASE_LINKS_SWEEP=1 another looks for links, at
+//     MusicBrainz. Both are off unless set.
 package main
 
 import (
@@ -105,6 +113,7 @@ type options struct {
 	era          albums.Era
 	limit        int
 	excludePaths []string
+	savedPaths   []string
 	undoPath     string
 }
 
@@ -116,6 +125,7 @@ func parseOptions(args []string) (options, error) {
 	flags.StringVar((*string)(&o.era), "era", "", `With --albums: which part of the report to save, "new", "older" or "undated"`)
 	flags.IntVar(&o.limit, "limit", 0, "With --albums: the most albums to save in this run (default: all of the era)")
 	mbtool.FilesFlag(flags, &o.excludePaths, "exclude", "With --albums, required: JSON list of artists whose albums stay out")
+	mbtool.FilesFlag(flags, &o.savedPaths, "saved", "With --albums: the record of an earlier save; what was deleted since stays out")
 	flags.StringVar(&o.undoPath, "undo", "", "Instead of --albums: the record of the save to undo")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
@@ -128,8 +138,8 @@ func parseOptions(args []string) (options, error) {
 	switch {
 	case (o.albumsPath == "") == (o.undoPath == ""):
 		return options{}, errors.New("give either --albums <report> or --undo <record>")
-	case o.undoPath != "" && (o.era != "" || limited || len(o.excludePaths) > 0):
-		return options{}, errors.New("--era, --limit and --exclude go with --albums; an undo takes the whole record")
+	case o.undoPath != "" && (o.era != "" || limited || len(o.excludePaths)+len(o.savedPaths) > 0):
+		return options{}, errors.New("--era, --limit, --exclude and --saved go with --albums; an undo takes the whole record")
 	case o.undoPath != "":
 		return o, nil
 	case !slices.Contains(albums.Eras, o.era):
@@ -186,7 +196,19 @@ func openSource(opts options, target string) (source, error) {
 	if err != nil {
 		return source{}, err
 	}
-	s := selection{report: r, era: opts.era, limit: opts.limit, excluded: excluded}
+	s := selection{report: r, era: opts.era, limit: opts.limit, excluded: excluded, saved: map[string]uint{}}
+	for _, path := range opts.savedPaths {
+		record, applied, err := readRecord(path, target)
+		if err != nil {
+			return source{}, err
+		}
+		if !applied {
+			return source{}, fmt.Errorf("the record %s does not say that its save was committed; when its albums are not on the site, leave it away", path)
+		}
+		for _, c := range record.Changes {
+			s.saved[c.ReleaseGroupID] = c.ReleaseID
+		}
+	}
 	limit := "none"
 	if opts.limit > 0 {
 		limit = fmt.Sprint(opts.limit)
@@ -195,7 +217,7 @@ func openSource(opts options, target string) (source, error) {
 		intro: fmt.Sprintf("Report: %s, made %s, from the download exported %s\nProposed albums of the era %s: %d; limit of this run: %s\nExcluded artists: %d, from %d files\n",
 			opts.albumsPath, r.GeneratedAt.UTC().Format(time.RFC3339), r.Download.ExportedAt.UTC().Format(time.RFC3339),
 			opts.era, r.Counts.Proposed[opts.era].Albums, limit, len(excluded.Artists), len(opts.excludePaths)),
-		lock: lockOurs,
+		lock: s.lock,
 		plan: func(tx *gorm.DB) (plan, error) {
 			ours, err := albums.ReadOurs(tx)
 			if err != nil {
@@ -208,13 +230,20 @@ func openSource(opts options, target string) (source, error) {
 	}, nil
 }
 
-func openSaved(path, target string) (source, error) {
-	record, applied, err := mbtool.ReadSaved(path, checkSaved)
-	if err != nil {
-		return source{}, err
+func readRecord(path, target string) (record mbtool.Record[change], applied bool, err error) {
+	if record, applied, err = mbtool.ReadSaved(path, checkSaved); err != nil {
+		return record, false, err
 	}
 	if record.Target != target {
-		return source{}, fmt.Errorf("the save was made on %q, not on this database, %q", record.Target, target)
+		return record, false, fmt.Errorf("the save of %s was made on %q, not on this database, %q", path, record.Target, target)
+	}
+	return record, applied, nil
+}
+
+func openSaved(path, target string) (source, error) {
+	record, applied, err := readRecord(path, target)
+	if err != nil {
+		return source{}, err
 	}
 	s := source{
 		intro:   fmt.Sprintf("Record: %s, plan %q, %d created\n", path, record.Plan, len(record.Changes)),
@@ -267,7 +296,11 @@ func printPlan(out *bytes.Buffer, p plan) {
 		fmt.Fprintf(out, "  %s %q: %s\n", s.ReleaseGroupID, s.Title, s.Reason)
 	}
 	if p.Kind == mbtool.KindSave {
-		fmt.Fprintf(out, "\nHere already: %d\nLeft for another run by --limit: %d\n", p.Here, p.Later)
+		fmt.Fprintf(out, "\nHere already: %d\nLeft for another run by --limit: %d\nIn the records of earlier saves: %d\n", p.Here, p.Later, p.SavedBefore)
+		if p.Here > 0 && p.SavedBefore == 0 {
+			fmt.Fprintln(out, "NOTE: some are here. If an earlier run saved them, give its record with --saved, or what was deleted since comes back.")
+		}
+		mbtool.SayGone(out, "Excluded artists", p.ExcludedGone)
 	}
 	fmt.Fprintln(out)
 }
@@ -305,15 +338,18 @@ JOIN user_bookmarks b ON b.entity_type = ? AND b.action = ? AND b.entity_id = v.
 JOIN users u ON u.id = b.user_id AND u.is_active AND u.deleted_at IS NULL`, string(doc), engagementm.BookmarkEntityArtist, engagementm.BookmarkActionFollow).Scan(&reach).Error; err != nil {
 		return fmt.Errorf("counting followers: %w", err)
 	}
-	fmt.Fprintf(out, `Weekly roundup of the week from Monday %s: %d albums are new and have their day; %d of them are by an artist somebody follows,
-  and %d followers get them in their one message for that week. Not in it: %d without a day, %d too old or too far ahead.
-Personal Atom feed: %d albums are by an artist somebody follows, and go in the feeds of %d followers.
-New releases of the charts: the %d without a day stand there under the day of the save.
-`, catalog.AlertWeekStart(time.Now()).Format(time.DateOnly), fresh, reach.Told, reach.ToldFollowers, noDay, len(p.Changes)-fresh-noDay, reach.Albums, reach.Followers, noDay)
 	if shared.EnvServiceDisabled(notificationm.ArtistReleaseAlertsDisableFlag) {
-		fmt.Fprintf(out, "NOTE: %s=1 is set for this run, so nothing goes in the roundup.\n", notificationm.ArtistReleaseAlertsDisableFlag)
+		fmt.Fprintf(out, "Weekly roundup: nothing goes in it, since %s=1 is set for this run.\n", notificationm.ArtistReleaseAlertsDisableFlag)
+	} else {
+		fmt.Fprintf(out, `Weekly roundup of the week from Monday %s: %d albums are new and have their day; %d of them are by an artist somebody follows,
+  and at most %d followers get them, in their one message for that week: fewer when some have release alerts off.
+  Not in it: %d without a day, %d too old or too far ahead.
+`, catalog.AlertWeekStart(time.Now()).Format(time.DateOnly), fresh, reach.Told, reach.ToldFollowers, noDay, len(p.Changes)-fresh-noDay)
 	}
-	fmt.Fprintln(out)
+	fmt.Fprintf(out, `Personal Atom feed: %d albums are by an artist somebody follows. At most %d followers have such a feed, and it holds 100 entries.
+Charts and releases page: all %d count as added on the day of the save; the %d without a day stand under it among the new releases too.
+
+`, reach.Albums, reach.Followers, len(p.Changes), noDay)
 	return nil
 }
 
