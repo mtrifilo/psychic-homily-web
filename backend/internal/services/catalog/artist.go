@@ -589,6 +589,10 @@ func (s *ArtistService) DeleteArtist(artistID uint, actor contracts.EntityDelete
 	// One transaction, because a sweep that commits without the delete strips a
 	// LIVE artist of its bookmarks, tags and crate memberships.
 	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := lockArtistLinks(tx, artistID); err != nil {
+			return err
+		}
+
 		// The row lock serializes this delete against the MERGES (lockMergeArtists
 		// takes the same lock) and against another concurrent delete of the same
 		// artist.
@@ -612,10 +616,6 @@ func (s *ArtistService) DeleteArtist(artistID uint, actor contracts.EntityDelete
 				return apperrors.ErrArtistNotFound(artistID)
 			}
 			return fmt.Errorf("failed to get artist: %w", err)
-		}
-
-		if err := lockArtistLinks(tx, artistID); err != nil {
-			return err
 		}
 
 		// In this transaction and in front of the first write, so a refusal leaves

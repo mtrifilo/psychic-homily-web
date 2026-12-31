@@ -3,6 +3,7 @@ package catalog
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"gorm.io/gorm"
@@ -94,9 +95,6 @@ func (s *ArtistDeleteRefsSuite) refusingRow(column string, artistID uint) {
 	case "artist_reports.artist_id":
 		exec(`INSERT INTO artist_reports (artist_id, reported_by, report_type) VALUES (?, ?, 'inaccurate')`,
 			artistID, s.seedUser("reporter@test.com").ID)
-	case "radio_play_match_suggestions.suggested_artist_id":
-		exec(`INSERT INTO radio_play_match_suggestions (play_id, suggested_artist_id, submitted_by) VALUES (?, ?, ?)`,
-			s.seedPlay(), artistID, s.seedUser("suggester@test.com").ID)
 	case "artist_link_suggestions.artist_id":
 		s.linkSuggestion(artistID, catalogm.LinkSuggestionStatusRejected)
 	default:
@@ -104,7 +102,9 @@ func (s *ArtistDeleteRefsSuite) refusingRow(column string, artistID uint) {
 	}
 }
 
-func uniqueSlug() string { return fmt.Sprintf("row-%d", time.Now().UnixNano()) }
+var slugSeq atomic.Int64
+
+func uniqueSlug() string { return fmt.Sprintf("row-%d", slugSeq.Add(1)) }
 
 func (s *ArtistDeleteRefsSuite) seedRelease() uint {
 	var id uint
@@ -117,11 +117,11 @@ func (s *ArtistDeleteRefsSuite) seedRelease() uint {
 func (s *ArtistDeleteRefsSuite) seedPlay() uint {
 	var id uint
 	s.Require().NoError(s.db.Raw(`
-		WITH st AS (INSERT INTO radio_stations (name, slug) VALUES ('Station', ?) RETURNING id),
+		WITH st AS (INSERT INTO radio_stations (name, slug) VALUES (?, ?) RETURNING id),
 		     sh AS (INSERT INTO radio_shows (station_id, name, slug) SELECT id, 'Hour', ? FROM st RETURNING id),
 		     ep AS (INSERT INTO radio_episodes (show_id, air_date) SELECT id, '2026-09-01' FROM sh RETURNING id)
 		INSERT INTO radio_plays (episode_id, artist_name) SELECT id, 'Somebody' FROM ep RETURNING id`,
-		uniqueSlug(), uniqueSlug()).Scan(&id).Error)
+		uniqueSlug(), uniqueSlug(), uniqueSlug()).Scan(&id).Error)
 	return id
 }
 
@@ -261,10 +261,10 @@ func (s *ArtistDeleteRefsSuite) TestDeleteArtist_RefusesOverAVoteOnAComputedLink
 	s.Equal(int64(1), s.countRows("artist_relationship_votes.source_artist_id", artist.ID))
 }
 
-// deleteBehind starts write in a transaction, starts the delete once write has
-// run, commits write once the delete waits for it, and returns the delete's
-// error.
-func (s *ArtistDeleteRefsSuite) deleteBehind(artistID uint, write func(tx *gorm.DB) error) error {
+// deleteBehind runs write in a transaction, starts the delete, waits until the
+// delete waits for that transaction, runs finish in it and commits. It returns
+// the delete's error.
+func (s *ArtistDeleteRefsSuite) deleteBehind(artistID uint, write, finish func(tx *gorm.DB) error) error {
 	deleted := make(chan error, 1)
 	s.Require().NoError(s.db.Transaction(func(tx *gorm.DB) error {
 		if err := write(tx); err != nil {
@@ -277,7 +277,7 @@ func (s *ArtistDeleteRefsSuite) deleteBehind(artistID uint, write func(tx *gorm.
 				WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting).Error
 			return err == nil && waiting > 0
 		}, 10*time.Second, 20*time.Millisecond, "the delete did not wait for the open write")
-		return nil
+		return finish(tx)
 	}))
 	return <-deleted
 }
@@ -289,25 +289,23 @@ func (s *ArtistDeleteRefsSuite) TestDeleteArtist_WaitsForACreditBeingAdded() {
 
 	err := s.deleteBehind(artist.ID, func(tx *gorm.DB) error {
 		return tx.Exec(`INSERT INTO artist_releases (artist_id, release_id) VALUES (?, ?)`, artist.ID, release).Error
-	})
+	}, func(*gorm.DB) error { return nil })
 
 	s.requireRefusal(err, apperrors.CodeArtistHasRecords)
 	s.Equal(int64(1), s.countRows("artist_releases.artist_id", artist.ID))
 }
 
-// So is a person adding their fact to a computed link, which writes no row with
-// a foreign key to artists.
+// So is a person's fact being added to a computed link. The delete starts
+// between the two updates joinComputedRelationship makes to the link, and the
+// second one locks the artist row.
 func (s *ArtistDeleteRefsSuite) TestDeleteArtist_WaitsForAPersonJoiningAComputedLink() {
 	artist, other := s.seedArtist("Being Linked"), s.seedArtist("Partner")
-	editor := s.seedUser("editor@test.com")
-	s.Require().NoError(s.db.Exec(`
-		INSERT INTO artist_relationships (source_artist_id, target_artist_id, relationship_type, auto_derived)
-		VALUES (?, ?, 'member_of', true)`, artist.ID, other.ID).Error)
+	s.link(artist.ID, other.ID, true)
 
 	err := s.deleteBehind(artist.ID, func(tx *gorm.DB) error {
-		_, err := NewArtistRelationshipService(tx).CreateRelationship(artist.ID, other.ID,
-			catalogm.RelationshipTypeMemberOf, editor.ID)
-		return err
+		return tx.Exec(`UPDATE artist_relationships SET auto_derived = false WHERE source_artist_id = ?`, artist.ID).Error
+	}, func(tx *gorm.DB) error {
+		return recalculateScore(tx, artist.ID, other.ID, catalogm.RelationshipTypeSharedBills)
 	})
 
 	s.requireRefusal(err, apperrors.CodeArtistHasRecords)
@@ -324,7 +322,7 @@ func (s *ArtistDeleteRefsSuite) TestShowEditOffersOnlyDeletableArtists() {
 		toUser, toAnAdmin bool
 	}{
 		{"nothing", func(uint) {}, true, true},
-		{"a computed link", func(id uint) { s.link(id, s.seedArtist("Billed With").ID, true) }, true, true},
+		{"a computed link", func(id uint) { s.link(id, s.seedArtist("Billed With "+uniqueSlug()).ID, true) }, true, true},
 		{"a release", func(id uint) { s.refusingRow("artist_releases.artist_id", id) }, false, false},
 		{"another show", func(id uint) { s.refusingRow("show_artists.artist_id", id) }, false, false},
 		{"a follow by the editor", func(id uint) {

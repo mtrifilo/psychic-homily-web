@@ -85,11 +85,11 @@ func TestDeleteArtistRoute(t *testing.T) {
 				INSERT INTO festival_artists (festival_id, artist_id) SELECT id, ? FROM f`, slug(), slug(), id)
 		}, `SELECT count(*) FROM festival_artists WHERE artist_id = ?`, "Cannot delete artist: it still has festival slots"},
 		{"radio play", func(t *testing.T, id uint) {
-			exec(t, `WITH st AS (INSERT INTO radio_stations (name, slug) VALUES ('Station', ?) RETURNING id),
+			exec(t, `WITH st AS (INSERT INTO radio_stations (name, slug) VALUES (?, ?) RETURNING id),
 				     sh AS (INSERT INTO radio_shows (station_id, name, slug) SELECT id, 'Hour', ? FROM st RETURNING id),
 				     ep AS (INSERT INTO radio_episodes (show_id, air_date) SELECT id, '2026-09-01' FROM sh RETURNING id)
 				INSERT INTO radio_plays (episode_id, artist_name, artist_id, match_state)
-				SELECT id, 'Somebody', ?, 'matched' FROM ep`, slug(), slug(), id)
+				SELECT id, 'Somebody', ?, 'matched' FROM ep`, slug(), slug(), slug(), id)
 		}, `SELECT count(*) FROM radio_plays WHERE artist_id = ?`, "Cannot delete artist: it still has radio plays"},
 		{"stated link", func(t *testing.T, id uint) { link(t, id, "similar", false) },
 			linkRows, "Cannot delete artist: it still has links to other artists that people added or voted on"},

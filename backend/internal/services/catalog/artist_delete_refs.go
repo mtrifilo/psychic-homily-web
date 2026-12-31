@@ -98,8 +98,6 @@ var artistFKDecisions = []artistFKDecision{
 	// A report a person filed, with the admin's notes. Contributor profiles count
 	// them by reporter and by reviewer.
 	{column: "artist_reports.artist_id", refuseWhen: everyRow, has: "reports", adminOnly: true, remainder: noRowRemains},
-	// A person's suggestion that a radio play is this artist, with their note.
-	{column: "radio_play_match_suggestions.suggested_artist_id", refuseWhen: everyRow, has: "suggested radio matches", adminOnly: true, remainder: noRowRemains},
 	// An admin's verdict on a found link refuses. One nobody has reviewed is a
 	// job's guess about an artist that is going away.
 	{
@@ -220,12 +218,13 @@ func artistFKRowsRefusingDelete(tx *gorm.DB, artistID uint) ([]artistFKDecision,
 	return blocking, nil
 }
 
-// lockArtistLinks locks the artist's links until the transaction ends.
+// lockArtistLinks locks the artist's links until the transaction ends. A person
+// adding their fact to a computed link (joinComputedRelationship) either comes
+// first, and the check sees their link, or waits and finds the link gone.
 //
-// The lock on the artist row does not cover them: a person adding their fact to
-// a computed link changes the link row and nothing else
-// (joinComputedRelationship). Behind this lock that person either comes first,
-// and the check sees their link, or waits and finds the link gone.
+// Call it before locking the artist row. That person and the jobs lock a link
+// first and may then need the artist row, for a foreign key check; in the other
+// order the two could wait on each other.
 func lockArtistLinks(tx *gorm.DB, artistID uint) error {
 	if err := tx.Exec(`
 		SELECT 1 FROM artist_relationships
