@@ -159,7 +159,7 @@ func (s *AuditLogService) GetAuditLogs(limit, offset int, filters contracts.Audi
 	// Get logs with actor preloaded
 	var logs []adminm.AuditLog
 	err := query.Preload("Actor").
-		Order("created_at DESC").
+		Order("created_at DESC, id DESC").
 		Limit(limit).
 		Offset(offset).
 		Find(&logs).Error

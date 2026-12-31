@@ -328,6 +328,9 @@ export interface ShowMonthsResponse {
 }
 
 // Admin response types
+export type PendingShowFilterOptions =
+  components['schemas']['PendingShowFilterOptions']
+
 export interface PendingShowsResponse {
   shows: ShowResponse[]
   total: number

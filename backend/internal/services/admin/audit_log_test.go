@@ -280,6 +280,28 @@ func (suite *AuditLogServiceIntegrationTestSuite) TestGetAuditLogs_Pagination() 
 	suite.NotEqual(resp1[0].ID, resp2[0].ID)
 }
 
+func (suite *AuditLogServiceIntegrationTestSuite) TestGetAuditLogs_TiedRowsPageByID() {
+	user := suite.createTestUser()
+	for i := 0; i < 5; i++ {
+		suite.auditLogService.LogAction(user.ID, "approve_show", "show", uint(i+1), nil)
+	}
+	suite.Require().NoError(suite.db.Model(&adminm.AuditLog{}).Where("actor_id = ?", user.ID).
+		Update("created_at", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)).Error)
+	var want []uint
+	suite.Require().NoError(suite.db.Model(&adminm.AuditLog{}).Order("id DESC").Pluck("id", &want).Error)
+
+	var got []uint
+	for offset := 0; offset < 6; offset += 2 {
+		page, total, err := suite.auditLogService.GetAuditLogs(2, offset, contracts.AuditLogFilters{})
+		suite.Require().NoError(err)
+		suite.Equal(int64(5), total)
+		for _, l := range page {
+			got = append(got, l.ID)
+		}
+	}
+	suite.Equal(want, got)
+}
+
 func (suite *AuditLogServiceIntegrationTestSuite) TestGetAuditLogs_Empty() {
 	resp, total, err := suite.auditLogService.GetAuditLogs(10, 0, contracts.AuditLogFilters{})
 

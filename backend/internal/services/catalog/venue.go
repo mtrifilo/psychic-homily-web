@@ -1973,7 +1973,7 @@ func (s *VenueService) GetUnverifiedVenues(limit, offset int) ([]*contracts.Unve
 		Select("venues.*, COALESCE(sc.show_count, 0) as show_count").
 		Joins("LEFT JOIN (?) as sc ON venues.id = sc.venue_id", subquery).
 		Where("venues.verified = ?", false).
-		Order("venues.created_at DESC").
+		Order("venues.created_at DESC, venues.id DESC").
 		Limit(limit).
 		Offset(offset).
 		Find(&results).Error

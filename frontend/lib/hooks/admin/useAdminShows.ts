@@ -1,11 +1,12 @@
 'use client'
 
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiRequest, API_ENDPOINTS } from '../../api'
 import { createInvalidateQueries, queryKeys } from '../../queryClient'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
 import type {
   ShowResponse,
+  PendingShowFilterOptions,
   PendingShowsResponse,
   RejectedShowsResponse,
   ApproveShowRequest,
@@ -21,6 +22,8 @@ import type {
 export const adminQueryKeys = {
   pendingShows: (limit: number, offset: number, venueId?: number, source?: string) =>
     ['admin', 'shows', 'pending', { limit, offset, venueId, source }] as const,
+  /** Under the pending prefix, so every write that refetches the queue refetches these too. */
+  pendingShowFilters: ['admin', 'shows', 'pending', 'filters'] as const,
   rejectedShows: (limit: number, offset: number, search?: string) =>
     ['admin', 'shows', 'rejected', { limit, offset, search }] as const,
 }
@@ -56,6 +59,20 @@ export function usePendingShows(options?: {
     },
     enabled,
     staleTime: 30 * 1000, // 30 seconds - shorter for admin data
+    placeholderData: keepPreviousData,
+  })
+}
+
+/**
+ * Hook for the sources and venues the whole pending queue holds (admin only)
+ */
+export function usePendingShowFilters({ enabled }: { enabled: boolean }) {
+  return useQuery({
+    queryKey: adminQueryKeys.pendingShowFilters,
+    queryFn: () =>
+      apiRequest<PendingShowFilterOptions>(API_ENDPOINTS.ADMIN.SHOWS.PENDING_FILTERS),
+    enabled,
+    staleTime: 30 * 1000, // 30 seconds - shorter for admin data
   })
 }
 
@@ -89,6 +106,7 @@ export function useRejectedShows(options?: {
     },
     enabled,
     staleTime: 30 * 1000, // 30 seconds - shorter for admin data
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -153,10 +171,11 @@ export function useRejectShow() {
       )
     },
     onSuccess: () => {
-      // The pending list and the dashboard counts
+      // Both lists and the dashboard counts
       void refetchAfterMutation(
         queryClient,
         ['admin', 'shows', 'pending'],
+        ['admin', 'shows', 'rejected'],
         queryKeys.admin.stats
       )
     },
@@ -318,6 +337,7 @@ export function useBatchRejectShows() {
       void refetchAfterMutation(
         queryClient,
         ['admin', 'shows', 'pending'],
+        ['admin', 'shows', 'rejected'],
         queryKeys.admin.stats
       )
     },

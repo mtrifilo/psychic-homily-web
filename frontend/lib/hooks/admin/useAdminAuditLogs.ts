@@ -1,6 +1,6 @@
 'use client'
 
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { apiRequest, API_ENDPOINTS } from '../../api'
 import { queryKeys } from '../../queryClient'
 import type { AuditLogsResponse } from '../../types/audit'
@@ -30,5 +30,6 @@ export const useAuditLogs = (options: UseAuditLogsOptions = {}) => {
       })
     },
     staleTime: 30 * 1000, // 30 seconds
+    placeholderData: keepPreviousData,
   })
 }

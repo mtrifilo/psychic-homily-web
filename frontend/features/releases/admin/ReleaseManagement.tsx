@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback } from 'react'
 import {
   Loader2,
   Plus,
@@ -31,6 +31,11 @@ import {
   AdminFormField,
 } from '@/components/admin/AdminFormLayout'
 import { InlineErrorBanner } from '@/components/shared'
+import { ListPagination } from '@/components/shared/ListPagination'
+import { formatCount, LIST_PAGE_SIZE } from '@/components/shared/paginationChrome'
+import { useDismissTimer } from '@/lib/hooks/common/useDismissTimer'
+import { useAdminListAddress } from '@/lib/hooks/admin/useAdminListAddress'
+import { useLastPageRedirect } from '@/lib/hooks/common/useListPage'
 import {
   FILTER_SELECT_ALL,
   toFilterSelectValue,
@@ -74,6 +79,9 @@ const ARTIST_ROLES = [
   { value: 'composer', label: 'Composer' },
   { value: 'dj', label: 'DJ' },
 ] as const
+
+/** How long typing settles before the search goes to the server. */
+const SEARCH_DEBOUNCE_MS = 300
 
 type DialogMode = 'create' | 'edit' | 'delete' | null
 
@@ -1068,39 +1076,58 @@ function DeleteConfirmation({
 // ============================================================================
 
 export function ReleaseManagement() {
-  const [searchInput, setSearchInput] = useState('')
-  const [debouncedSearch, setDebouncedSearch] = useState('')
-  const [typeFilter, setTypeFilter] = useState<string>('')
+  const { page, offset, pageHref, searchParams, setFilters } = useAdminListAddress()
+  const search = searchParams.get('search') ?? ''
+  const typeParam = searchParams.get('type')
+  const typeFilter = RELEASE_TYPES.find(type => type === typeParam) ?? ''
+
+  // The box follows a search that came from elsewhere (Back, a link), not the
+  // one it wrote itself: the admin may have typed on by the time that lands.
+  const [searchInput, setSearchInput] = useState(search)
+  const [prevSearch, setPrevSearch] = useState(search)
+  const [writtenSearch, setWrittenSearch] = useState(search)
+  if (search !== prevSearch) {
+    setPrevSearch(search)
+    if (search !== writtenSearch) {
+      setWrittenSearch(search)
+      setSearchInput(search)
+    }
+  }
+  const writeSearch = () => {
+    const term = searchInput.trim()
+    if (term === writtenSearch) return
+    setWrittenSearch(term)
+    setFilters({ search: term }, { replace: true })
+  }
+  const { schedule: scheduleSearch, cancel: cancelSearch } = useDismissTimer(
+    writeSearch,
+    SEARCH_DEBOUNCE_MS
+  )
+
   const [dialogMode, setDialogMode] = useState<DialogMode>(null)
   const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(
     null
   )
   const [selectedReleaseTitle, setSelectedReleaseTitle] = useState('')
 
-  // Debounce search
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedSearch(searchInput)
-    }, 300)
-    return () => clearTimeout(timer)
-  }, [searchInput])
-
-  const {
-    data: releasesData,
-    isLoading,
-    error,
-  } = useReleases({
+  const list = useReleases({
     releaseType: typeFilter || undefined,
+    search: search || undefined,
+    limit: LIST_PAGE_SIZE,
+    offset,
   })
-
-  // Client-side search filtering
-  const filteredReleases =
-    releasesData?.releases?.filter((release) => {
-      if (!debouncedSearch) return true
-      return release.title
-        .toLowerCase()
-        .includes(debouncedSearch.toLowerCase())
-    }) || []
+  const { data: releasesData, isPlaceholderData, error } = list
+  const pastTheEnd = useLastPageRedirect(page, list, pageHref)
+  // An empty answer to the last filters says nothing about these.
+  const isLoading =
+    list.isLoading || pastTheEnd || (isPlaceholderData && releasesData?.total === 0)
+  // The search the rows on screen answer.
+  const [answeredSearch, setAnsweredSearch] = useState(search)
+  if (releasesData && !isPlaceholderData && answeredSearch !== search) {
+    setAnsweredSearch(search)
+  }
+  const releases = releasesData?.releases ?? []
+  const total = releasesData?.total ?? 0
 
   const openCreate = useCallback(() => {
     setDialogMode('create')
@@ -1154,13 +1181,22 @@ export function ReleaseManagement() {
           <Input
             placeholder="Search releases..."
             value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
+            onChange={(e) => {
+              setSearchInput(e.target.value)
+              scheduleSearch()
+            }}
+            // Leaving the box ends the wait, so the search is in the address
+            // before whatever is clicked next navigates.
+            onBlur={() => {
+              cancelSearch()
+              writeSearch()
+            }}
             className="pl-9"
           />
         </div>
         <Select
           value={toFilterSelectValue(typeFilter)}
-          onValueChange={(value) => setTypeFilter(fromFilterSelectValue(value))}
+          onValueChange={(value) => setFilters({ type: fromFilterSelectValue(value) })}
         >
           <SelectTrigger className="w-44" aria-label="Filter by type">
             <SelectValue />
@@ -1193,14 +1229,14 @@ export function ReleaseManagement() {
       )}
 
       {/* Empty state */}
-      {!isLoading && !error && filteredReleases.length === 0 && (
+      {!isLoading && !error && releases.length === 0 && (
         <div className="flex flex-col items-center justify-center py-12 text-center">
           <div className="flex h-16 w-16 items-center justify-center rounded-full bg-muted mb-4">
             <Inbox className="h-8 w-8 text-muted-foreground" />
           </div>
           <h3 className="text-lg font-medium mb-1">No Releases Found</h3>
           <p className="text-sm text-muted-foreground max-w-sm">
-            {debouncedSearch || typeFilter
+            {search || typeFilter
               ? 'No releases match your filters. Try a different search.'
               : 'No releases yet. Create your first release to get started.'}
           </p>
@@ -1208,16 +1244,22 @@ export function ReleaseManagement() {
       )}
 
       {/* Release list */}
-      {!isLoading && !error && filteredReleases.length > 0 && (
-        <>
-          <div className="text-sm text-muted-foreground">
-            {filteredReleases.length} release
-            {filteredReleases.length !== 1 ? 's' : ''}
-            {debouncedSearch && ` matching "${debouncedSearch}"`}
+      {!isLoading && !error && releases.length > 0 && (
+        <div
+          className={
+            isPlaceholderData
+              ? 'opacity-60 transition-opacity duration-75'
+              : 'transition-opacity duration-75'
+          }
+        >
+          <div className="mb-4 text-sm text-muted-foreground tabular-nums">
+            {formatCount(total)} release
+            {total !== 1 ? 's' : ''}
+            {answeredSearch && ` matching "${answeredSearch}"`}
           </div>
 
           <div className="space-y-2">
-            {filteredReleases.map((release) => (
+            {releases.map((release) => (
               <div
                 key={release.id}
                 className="flex items-center gap-3 rounded-lg border p-3 hover:bg-muted/50 transition-colors"
@@ -1283,7 +1325,16 @@ export function ReleaseManagement() {
               </div>
             ))}
           </div>
-        </>
+
+          <ListPagination
+            page={page}
+            total={total}
+            pageHref={pageHref}
+            ariaLabel="Releases pagination"
+            previousLabel="Previous"
+            nextLabel="Next"
+          />
+        </div>
       )}
 
       {/* Create — right-anchored Sheet (PSY-930 AdminFormLayout) */}

@@ -16,6 +16,7 @@ export type {
   OrphanedArtist,
   CursorPaginationMeta,
   UpcomingShowsResponse,
+  PendingShowFilterOptions,
   PendingShowsResponse,
   RejectedShowsResponse,
   ApproveShowRequest,

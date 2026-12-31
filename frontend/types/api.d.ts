@@ -1451,6 +1451,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/shows/pending/filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get admin shows pending filters */
+        get: operations["get-admin-shows-pending-filters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/shows/rejected": {
         parameters: {
             query?: never;
@@ -13760,6 +13777,19 @@ export interface components {
              */
             status: "pending" | "expired" | "age_refused";
         };
+        PendingShowFilterOptions: {
+            /** @description Sources that have a pending show */
+            sources: string[];
+            /** @description Venues that have a pending show, by name */
+            venues: components["schemas"]["PendingShowFilterVenue"][];
+        };
+        PendingShowFilterVenue: {
+            city: string;
+            /** Format: int64 */
+            id: number;
+            name: string;
+            state: string;
+        };
         PercentileRanking: {
             dimension: string;
             label: string;
@@ -21025,7 +21055,7 @@ export interface operations {
                 /** @description Filter by venue ID (0 = no filter) */
                 venue_id?: number;
                 /** @description Filter by source (discovery or user) */
-                source?: string;
+                source?: "discovery" | "user";
             };
             header?: never;
             path?: never;
@@ -21040,6 +21070,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GetPendingShowsResponseBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-admin-shows-pending-filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingShowFilterOptions"];
                 };
             };
             /** @description Error */
