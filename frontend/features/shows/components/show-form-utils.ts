@@ -190,21 +190,29 @@ export function toArtistPayloads(artists: FormArtist[]): ArtistPayload[] {
  *
  * A new name states its place only when an artist follows it, which is when its
  * row says something: behind the last artist, "after everyone else" is the same
- * place and stays right when the bill grows. A stored act keeps the place it
- * was given, or stays unplaced, unless a change to the rows above moved it.
+ * place and stays right when the bill grows. That place counts only the acts
+ * that end up above it, so not one that goes last wherever its row is. A stored
+ * act keeps the place it was given, or stays unplaced, unless a change to the
+ * rows above moved it.
  */
 export function toTextActPayloads(rows: FormArtist[]): SubmitTextAct[] {
   const billed = rows.filter(row => !isBlankRow(row))
+  let actsAbove = 0
   return billed.flatMap((row, index) => {
-    if (!isNameOnly(row)) return []
+    if (!isNameOnly(row)) {
+      actsAbove += 1
+      return []
+    }
     const stored = row.stored_place
     const keepsPlace = stored && (stored.stated === null || stored.row === index)
-    const rowPlace = billHasArtist(billed.slice(index + 1)) ? index : undefined
+    const rowPlace = billHasArtist(billed.slice(index + 1)) ? actsAbove : undefined
+    const position = keepsPlace ? (stored.stated ?? undefined) : rowPlace
+    if (position !== undefined && position <= actsAbove) actsAbove += 1
     return [
       {
         name: row.name.trim(),
         kind: row.kind?.trim() || undefined,
-        position: keepsPlace ? (stored.stated ?? undefined) : rowPlace,
+        position,
       },
     ]
   })
@@ -244,9 +252,11 @@ export function nightCreateFields(value: FormValues): NightPayload {
 }
 
 /**
- * {@link nightValues} for an edit, where an omitted key leaves the stored value. The text
- * acts are sent when the show had or has some, and when no artist is left,
- * since the API removes the last artist only beside them. A mark on a show that
+ * {@link nightValues} for an edit, where an omitted key leaves the stored value.
+ * The text acts are sent when the show had or has some, and when its last artist
+ * was removed, since the API removes that one only beside them. A bill that
+ * opened empty and stayed so is left out: the copy it opened from may be older
+ * than the stored bill. A mark on a show that
  * now has an artist is taken off, so removing the artist later does not bring
  * the party night back.
  */
@@ -257,7 +267,9 @@ export function nightUpdateFields(
   const { hasArtist, textActs, nightKind, party } = nightValues(value)
   return {
     text_acts:
-      textActs.length > 0 || stored.text_acts?.length || !hasArtist
+      textActs.length > 0 ||
+      stored.text_acts?.length ||
+      (!hasArtist && stored.artists.length > 0)
         ? textActs
         : undefined,
     night_kind:
@@ -427,7 +439,12 @@ function billToRows(show: ShowResponse): FormArtist[] {
       set_type: DEFAULT_SET_TYPE,
       name_only: true,
       kind: act.kind ?? '',
-      stored_place: { row: act.position, stated: act.stated_position ?? null },
+      stored_place: {
+        row: act.position,
+        // A response from an API build without the key does not say who placed
+        // the act, so it keeps the place it is shown at.
+        stated: act.stated_position === undefined ? act.position : act.stated_position,
+      },
     })
   )
   return rows.length > 0 ? rows : [openingRow()]
@@ -584,7 +601,9 @@ export function removeArtistAtIndex(
 ): FormArtist[] | null {
   if (artists.length <= 1) return null
 
-  const wasHeadliner = artists[index]?.set_type === 'headliner'
+  const removed = artists[index]
+  const wasHeadliner =
+    removed?.set_type === 'headliner' && !isNameOnly(removed)
   const remaining = artists.filter((_, i) => i !== index)
 
   const promoted = remaining.findIndex(row => !isNameOnly(row))

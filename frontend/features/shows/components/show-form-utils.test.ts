@@ -481,6 +481,11 @@ describe('removeArtistAtIndex', () => {
     expect(removeArtistAtIndex([headliner, dj], 0)![0].set_type).toBe('performer')
   })
 
+  it('promotes nobody when a name-only row leaves with a hidden headliner role', () => {
+    const host: FormArtist = { _clientId: 'cid-5', name: 'Host', set_type: 'headliner', name_only: true }
+    expect(removeArtistAtIndex([host, opener], 0)![0].set_type).toBe('opener')
+  })
+
   it('does not mutate the original array', () => {
     const artists = [headliner, opener]
     removeArtistAtIndex(artists, 1)
@@ -1042,6 +1047,33 @@ describe('name-only acts and party nights', () => {
       { name: 'DJ', position: 2 },
       { name: 'Closer' },
     ])
+  })
+
+  it('does not count an act that goes last in the place of a name under it', () => {
+    const show = makeShowResponse({
+      artists: [artistOne],
+      text_acts: [{ name: 'Closer', kind: null, position: 1, stated_position: null }],
+    })
+    const rows = [...showToFormValues(show).artists, plain('Host'), band('Band B')]
+    expect(wire(toTextActPayloads(rows))).toEqual([
+      { name: 'Closer' },
+      { name: 'Host', position: 1 },
+    ])
+  })
+
+  it('keeps the shown place of an act whose response does not say who placed it', () => {
+    const old = makeShowResponse({
+      artists: [artistOne],
+      text_acts: [{ name: 'Host', kind: null, position: 0 }],
+    })
+    expect(wire(nightUpdateFields(showToFormValues(old), old))).toEqual({
+      text_acts: [{ name: 'Host', position: 0 }],
+    })
+  })
+
+  it('leaves the bill out of an edit that opened and stayed without one', () => {
+    const show = makeShowResponse({ artists: [], text_acts: [] })
+    expect(wire(nightUpdateFields(showToFormValues(show), show))).toEqual({})
   })
 
   it('opens a stored bill in running order, and an empty one on a blank row', () => {

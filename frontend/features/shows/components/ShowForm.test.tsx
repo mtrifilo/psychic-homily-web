@@ -2319,6 +2319,35 @@ describe('ShowForm: name-only acts and party nights', () => {
     expect(body).not.toHaveProperty('text_acts')
   })
 
+  it('keeps a ticked name as text when it equals an artist nobody picked', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" />)
+    await user.type(nameInput(), 'Matc')
+    await user.click(box(NAME_ONLY)!)
+    await user.type(nameInput(), 'h{Enter}')
+    expect(box(NAME_ONLY)).toBeChecked()
+    await setTitle(user, 'Emo Night')
+    await fillVenueAndDate(user)
+    const body = await submitted(user)
+    expect(body.artists).toEqual([])
+    expect(body.text_acts).toEqual([{ name: 'Match' }])
+  })
+
+  it('accepts a blank bill once the named row beside it is gone', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ShowForm mode="create" />)
+    await user.click(screen.getByRole('button', { name: /add another artist/i }))
+    await user.type(nameInput(1), 'New Band')
+    await setTitle(user, 'Gimme Gimme Disco')
+    await fillVenueAndDate(user)
+    await user.click(screen.getByRole('button', { name: /submit show/i }))
+    expect(await screen.findByText('Artist name is required')).toBeInTheDocument()
+
+    await user.click(screen.getAllByRole('button', { name: 'Remove artist' })[1])
+    expect(screen.queryByText('Artist name is required')).toBeNull()
+    expect((await submitted(user)).artists).toEqual([])
+  })
+
   it('does not send the party mark once an artist joins, and keeps the tick', async () => {
     const user = userEvent.setup()
     renderWithProviders(<ShowForm mode="create" />)

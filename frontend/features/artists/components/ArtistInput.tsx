@@ -22,6 +22,11 @@ interface ArtistInputProps {
   showRemoveButton?: boolean
   /** Called when the artist match status changes (id = matched existing artist, undefined = new artist) */
   onArtistMatch?: (artistId: number | undefined) => void
+  /**
+   * Leave the typed name as it is. Only a pick from the dropdown then matches
+   * an artist, not a typed name that happens to equal one.
+   */
+  keepTypedName?: boolean
 }
 
 /**
@@ -34,6 +39,7 @@ export function ArtistInput({
   onRemove,
   showRemoveButton,
   onArtistMatch,
+  keepTypedName = false,
 }: ArtistInputProps) {
   const [isOpen, setIsOpen] = useState(false)
   const [searchValue, setSearchValue] = useState('')
@@ -55,7 +61,7 @@ export function ArtistInput({
   // Handle confirming current input value
   const handleConfirm = () => {
     const value = field.state.value?.trim()
-    if (value) {
+    if (value && !keepTypedName) {
       // Check for exact match and use proper casing
       const exactMatch = filteredArtists.find(
         artist => artist.name.toLowerCase() === value.toLowerCase()

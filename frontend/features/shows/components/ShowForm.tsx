@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { useForm } from '@tanstack/react-form'
+import { useForm, type DeepKeys } from '@tanstack/react-form'
 import { z } from 'zod'
 import {
   AlertCircle,
@@ -283,6 +283,14 @@ function makeShowFormSchema(
           "This time does not exist on this date: the clocks in this venue's timezone move forward through it. Pick a different time.",
       })
     })
+}
+
+/** The form's name for the field a schema issue is on, as in `artists[0].name`. */
+function fieldNameOf(path: readonly PropertyKey[]): string {
+  return path.reduce<string>((name, key) => {
+    if (typeof key === 'number') return `${name}[${key}]`
+    return name ? `${name}.${String(key)}` : String(key)
+  }, '')
 }
 
 /** Pre-filled venue data for locking venue selection */
@@ -613,14 +621,20 @@ export function ShowForm({
       onSubmit: formSchema,
     },
     listeners: {
-      // A field's own edit clears its submit error. The title's one can also be
-      // answered on the bill, and would otherwise keep the button disabled.
+      // A field's own edit clears its submit error. A rule that reads several
+      // fields can also be answered on another one, and its error would then
+      // stay and keep the button disabled.
       onChange: ({ formApi }) => {
-        if (
-          formApi.getFieldMeta('title')?.errorMap.onSubmit &&
-          billHasArtist(formApi.state.values.artists)
-        ) {
-          formApi.setFieldMeta('title', meta => ({
+        const { fieldMeta, values } = formApi.state
+        const failed = (Object.keys(fieldMeta) as DeepKeys<FormValues>[]).filter(
+          name => fieldMeta[name]?.errorMap.onSubmit
+        )
+        if (failed.length === 0) return
+        const issues = formSchema.safeParse(values).error?.issues ?? []
+        const standing = new Set(issues.map(issue => fieldNameOf(issue.path)))
+        for (const name of failed) {
+          if (standing.has(name)) continue
+          formApi.setFieldMeta(name, meta => ({
             ...meta,
             errorMap: { ...meta.errorMap, onSubmit: undefined },
           }))
@@ -757,6 +771,7 @@ export function ShowForm({
                               index={index}
                               showRemoveButton={artistsField.state.value.length > 1}
                               onRemove={() => handleRemoveArtist(index)}
+                              keepTypedName={nameOnly}
                               onArtistMatch={(artistId) => {
                                 form.setFieldValue(`artists[${index}].matched_id`, artistId)
                                 if (artistId) {
