@@ -300,3 +300,109 @@ describe('buildSceneWindowMetadata', () => {
     expect(meta.robots).toEqual({ index: false, follow: false })
   })
 })
+
+describe('buildSceneWindowMetadata share image', () => {
+  /** The week payload the backend answers with, under the key it names. */
+  function payload(isoWeek: string, monday: string, over: Partial<SceneWeekResponse> = {}) {
+    return { ...week(monday), iso_week: isoWeek, ...over }
+  }
+
+  async function weekendShare(current: SceneWeekResponse, now: Date) {
+    fetchSceneWeekChain.mockResolvedValue([current])
+    const slug = current.slug
+    const meta = await buildSceneWindowMetadata(slug, 'this-weekend', now)
+    const data = await getSceneWindow(slug, 'this-weekend', now)
+    const images = meta.openGraph?.images
+    return {
+      meta,
+      shown: dates(data!.days),
+      image: (Array.isArray(images) ? images[0] : images) as { url: string } | undefined,
+    }
+  }
+
+  const cardUrl = (slug: string, isoWeek: string) =>
+    `https://psychichomily.com/scenes/${slug}/${isoWeek}/opengraph-image`
+
+  it('points the weekend at the dated card of its week, fully described', async () => {
+    const { meta, image } = await weekendShare(
+      payload('2026-W34', '2026-08-17'),
+      phoenixEvening('2026-08-19')
+    )
+
+    expect(image).toEqual({
+      url: cardUrl('phoenix-az', '2026-W34'),
+      width: 1200,
+      height: 630,
+      type: 'image/png',
+      alt: 'Weekly show listing: city, dates, show count, and the rooms we track',
+    })
+    // Next copies the openGraph image across only while Twitter has none.
+    expect(meta.twitter).not.toHaveProperty('images')
+    // The page's own URL: no dated page describes one weekend.
+    expect(meta.openGraph?.url).toBe('https://psychichomily.com/scenes/phoenix-az/this-weekend')
+  })
+
+  // Every case pins the nights the page LISTS beside the card's week, because
+  // the fault to catch is the two naming different weekends.
+  it.each([
+    {
+      name: 'late Sunday evening, still this week',
+      current: payload('2026-W34', '2026-08-17'),
+      now: '2026-08-23T23:30:00-07:00',
+      shown: ['2026-08-23'],
+      isoWeek: '2026-W34',
+    },
+    {
+      // The night boundary still says Sunday; the backend and the page do not.
+      name: 'Monday 01:30, already the new week',
+      current: payload('2026-W35', '2026-08-24'),
+      now: '2026-08-24T01:30:00-07:00',
+      shown: ['2026-08-28', '2026-08-29', '2026-08-30'],
+      isoWeek: '2026-W35',
+    },
+    {
+      // Jan 1 to 3 2027 closes week 53 of 2026.
+      name: 'a January weekend that belongs to the old ISO year',
+      current: payload('2026-W53', '2026-12-28'),
+      now: '2027-01-01T19:00:00-07:00',
+      shown: ['2027-01-01', '2027-01-02', '2027-01-03'],
+      isoWeek: '2026-W53',
+    },
+    {
+      name: 'the first Monday of the new ISO year',
+      current: payload('2027-W01', '2027-01-04'),
+      now: '2027-01-04T01:30:00-07:00',
+      shown: ['2027-01-08', '2027-01-09', '2027-01-10'],
+      isoWeek: '2027-W01',
+    },
+    {
+      // Monday morning in Sydney is still Sunday in UTC and in the Americas.
+      name: 'a scene east of UTC that has turned over first',
+      current: payload('2027-W01', '2027-01-04', {
+        slug: 'sydney-nsw',
+        city: 'Sydney',
+        state: 'NSW',
+        timezone: 'Australia/Sydney',
+      }),
+      now: '2027-01-04T08:00:00+11:00',
+      shown: ['2027-01-08', '2027-01-09', '2027-01-10'],
+      isoWeek: '2027-W01',
+    },
+  ])('$name', async ({ current, now, shown, isoWeek }) => {
+    const result = await weekendShare(current, new Date(now))
+
+    expect(result.shown).toEqual(shown)
+    expect(result.image?.url).toBe(cardUrl(current.slug, isoWeek))
+  })
+
+  // Four weeks span several cards, and any one of them would misdescribe it.
+  it('leaves the four-week window without a card', async () => {
+    fetchSceneWeekChain.mockResolvedValue([payload('2026-W34', '2026-08-17')])
+    const meta = await buildSceneWindowMetadata(
+      'phoenix-az',
+      'next-4-weeks',
+      phoenixEvening('2026-08-19')
+    )
+    expect(meta.openGraph).not.toHaveProperty('images')
+  })
+})

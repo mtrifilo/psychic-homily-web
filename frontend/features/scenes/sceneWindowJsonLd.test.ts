@@ -29,6 +29,7 @@ const windowData = (shows: SceneWeekShow[]): SceneWindowData => ({
   city: 'Phoenix',
   state: 'AZ',
   timezone: 'America/Phoenix',
+  isoWeek: null,
   days: [{ date: '2026-07-27', shows }],
   rendered: shows.length,
   truncated: false,
