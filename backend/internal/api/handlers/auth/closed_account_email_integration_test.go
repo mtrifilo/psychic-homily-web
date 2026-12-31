@@ -111,9 +111,10 @@ func (s *AuthHandlerIntegrationSuite) removePassword(userID uint) {
 }
 
 // A sign-in link request and a password reset request each send a deleted
-// account that is still recoverable the recovery email, whether or not its
-// address is verified and it has a password. Any other closed account is sent
-// nothing. Every answer is the unknown address's.
+// account that is still recoverable the recovery email if its address is
+// verified, with or without a password. Any other closed account is sent
+// nothing: one with an unverified address may be a squat on the address of
+// whoever is asking. Every answer is the unknown address's.
 func (s *AuthHandlerIntegrationSuite) TestEmailRequests_ByAccountState() {
 	recovery := []authm.AuthEmailKind{authm.AuthEmailKindAccountRecovery}
 	nothing := []authm.AuthEmailKind{}
@@ -125,7 +126,7 @@ func (s *AuthHandlerIntegrationSuite) TestEmailRequests_ByAccountState() {
 	}{
 		{"open", s.verifyEmail, nil},
 		{"recoverable", func(id uint) { s.verifyEmail(id); s.softDeleteUser(id) }, recovery},
-		{"recoverable-unverified", s.softDeleteUser, recovery},
+		{"recoverable-unverified", s.softDeleteUser, nothing},
 		{"recoverable-no-password", func(id uint) { s.verifyEmail(id); s.removePassword(id); s.softDeleteUser(id) }, recovery},
 		{"past-window", func(id uint) { s.verifyEmail(id); s.softDeleteUserExpired(id) }, nothing},
 		{"past-window-unverified", s.softDeleteUserExpired, nothing},

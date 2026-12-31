@@ -62,8 +62,8 @@ type RequestPasswordResetResponse struct {
 
 // RequestPasswordResetHandler queues the emailed password reset link for the
 // account using the address, when one does and it may sign in. A deleted
-// account that is still recoverable gets the recovery email instead, and any
-// other closed account gets nothing.
+// account that is still recoverable gets the recovery email instead if its
+// address is verified, and any other closed account gets nothing.
 //
 // Enumeration-safe: every path after the address check answers the same 202
 // body in about the same time (the email is queued, not sent). A malformed
@@ -96,7 +96,7 @@ func (h *AuthHandler) RequestPasswordResetHandler(ctx context.Context, input *Re
 		logger.AuthDebug(ctx, "password_reset_request_user_not_found", "email_hash", logger.HashEmail(email))
 		return resp, nil
 	}
-	if h.queueRecoveryEmailIfRecoverable(ctx, "password_reset_request_recovery", user) {
+	if h.queueRecoveryEmailInstead(ctx, "password_reset_request_recovery", user) {
 		return resp, nil
 	}
 	// The outbox checks again when it sends; this keeps a closed account from

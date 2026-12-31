@@ -54,13 +54,13 @@ func requireAuthErrorCode(t *testing.T, err error, code string) {
 }
 
 // Every well-formed address gets the same answer. An account that may sign in
-// gets a reset queued, a recoverable one the recovery email, and any other
-// address nothing.
+// gets a reset queued, a recoverable one with a verified address the recovery
+// email, and any other address nothing.
 func TestRequestPasswordResetHandler_SameAnswerWhateverTheAccount(t *testing.T) {
 	open := &authm.User{ID: 11, Email: strPtr("open@example.com"), IsActive: true}
 	closed := &authm.User{ID: 12, Email: strPtr("closed@example.com"), IsActive: false}
 	deletedAt := time.Now()
-	recoverable := &authm.User{ID: 13, Email: strPtr("deleted@example.com"), IsActive: false, DeletedAt: &deletedAt}
+	recoverable := &authm.User{ID: 13, Email: strPtr("deleted@example.com"), EmailVerified: true, IsActive: false, DeletedAt: &deletedAt}
 	cases := []struct {
 		name      string
 		email     string
