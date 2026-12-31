@@ -308,7 +308,7 @@ describe('LabelDetail', () => {
   })
 
   describe('header', () => {
-    it('prints the identity line, with the status only when the label is not active', () => {
+    it('prints the identity line without the status, whatever it is', () => {
       mockUseLabel.mockReturnValue({ data: makeLabel(), isLoading: false, error: null })
       const { unmount } = renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
       expect(screen.getByTestId('label-identity-line').textContent).toBe(
@@ -323,7 +323,7 @@ describe('LabelDetail', () => {
       })
       renderWithProviders(<LabelDetail idOrSlug="sub-pop" />)
       expect(screen.getByTestId('label-identity-line').textContent).toBe(
-        'Seattle, WA · Defunct · 12 artists'
+        'Seattle, WA · 12 artists'
       )
     })
 

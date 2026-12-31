@@ -75,6 +75,11 @@ type NotificationFilterResponse struct {
 // (CommentExcerpt). The frontend uses these to render a readable popover /
 // inbox row + link target (CommentURL).
 //
+// Every *_url field on this struct and on AlertShowItem is a root-relative path
+// to a page of this site ("/shows/x"), never an absolute address. The site
+// answers at more than one origin, and a link to another one is a full page
+// load, which cancels the mark-read request the same click sends.
+//
 // Enriched fields are JSON-omitempty so legacy clients receiving show-filter
 // rows see the same shape as before.
 type NotificationLogEntry struct {
@@ -97,7 +102,7 @@ type NotificationLogEntry struct {
 	CommenterName     string `json:"commenter_name,omitempty"`
 	CommenterUsername string `json:"commenter_username,omitempty"`
 	CommentExcerpt    string `json:"comment_excerpt,omitempty"`
-	CommentURL        string `json:"comment_url,omitempty"`
+	CommentURL        string `json:"comment_url,omitempty" doc:"Root-relative path of the comment, with its fragment"`
 	CommentEntityType string `json:"comment_entity_type,omitempty"`
 	CommentEntityID   uint   `json:"comment_entity_id,omitempty"`
 	CommentEntityName string `json:"comment_entity_name,omitempty"`
@@ -106,18 +111,14 @@ type NotificationLogEntry struct {
 	// request_fulfillment_proposed rows; entity_id holds the request_id). The
 	// requester is notified that a fulfillment awaits their approval. PSY-890.
 	RequestTitle string `json:"request_title,omitempty"`
-	RequestURL   string `json:"request_url,omitempty"`
+	RequestURL   string `json:"request_url,omitempty" doc:"Root-relative path of the request"`
 
 	// Artist show-alert enrichment fields (populated only for
 	// artist_show_alert rows; entity_id holds the show_id and
 	// subject_entity_id the followed artist). PSY-1896.
-	//
-	// AlertShowURL is absolute and same-origin-relativized by the frontend
-	// before use, like CommentURL and RequestURL: a full navigation would
-	// cancel the row's mark-read request.
 	AlertArtistName string `json:"alert_artist_name,omitempty"`
 	AlertShowTitle  string `json:"alert_show_title,omitempty"`
-	AlertShowURL    string `json:"alert_show_url,omitempty"`
+	AlertShowURL    string `json:"alert_show_url,omitempty" doc:"Root-relative path of the show"`
 	// AlertShowVenueName and AlertShowEventDate name where and when the
 	// announced show happens. A multi-venue show names its primary venue
 	// (shared.PrimaryVenueLateralSQL's pick).
@@ -142,13 +143,11 @@ type NotificationLogEntry struct {
 	// stamped on the row, which is what lets a show announced later the same day
 	// appear in a row that was already delivered. PSY-1895.
 	//
-	// AlertVenueURL is absolute and same-origin-relativized by the frontend
-	// before use, like CommentURL, RequestURL and AlertShowURL: a full
-	// navigation would cancel the row's mark-read request. It ends in a fragment
-	// naming the alert's day (`#added-YYYY-MM-DD`), which the venue page reads
-	// to mark the shows announced that day.
+	// AlertVenueURL ends in a fragment naming the alert's day
+	// (`#added-YYYY-MM-DD`), which the venue page reads to mark the shows
+	// announced that day.
 	AlertVenueName string `json:"alert_venue_name,omitempty"`
-	AlertVenueURL  string `json:"alert_venue_url,omitempty"`
+	AlertVenueURL  string `json:"alert_venue_url,omitempty" doc:"Root-relative path of the venue, ending in the alert day's fragment"`
 	// AlertShowCount is the batch's FULL size, which is not always the number of
 	// shows named in AlertShowSummary or listed in AlertShows: both are capped.
 	AlertShowCount int `json:"alert_show_count,omitempty"`
@@ -186,25 +185,21 @@ type NotificationLogEntry struct {
 	// ("Dan Deacon, Primitive Man, Russian Circles") and capped server-side,
 	// ending in "and N more" when it names fewer than AlertReleaseArtistCount.
 	AlertReleaseArtists string `json:"alert_release_artists,omitempty"`
-	// AlertReleaseURL is where the row links: absolute (the frontend relativizes
-	// same-origin links), and set ONLY when the roundup covers exactly one
-	// record. A multi-record roundup has no single page, so it is left empty and
+	// AlertReleaseURL is where the row links, set ONLY when the roundup covers
+	// exactly one record. A multi-record roundup has no single page, so it is left empty and
 	// the frontend uses its own fallback.
-	AlertReleaseURL string `json:"alert_release_url,omitempty"`
+	AlertReleaseURL string `json:"alert_release_url,omitempty" doc:"Root-relative path of the release, set only when the roundup covers one"`
 }
 
 // AlertShowItem is one show in a coalesced alert's list.
 //
 // Title is the name a reader knows the show by, never empty: its own title, or
 // for a show without one (nearly every show) the acts on its bill.
-//
-// URL is absolute and same-origin-relativized by the frontend before use, like
-// AlertShowURL: a full navigation would cancel the row's mark-read request.
 type AlertShowItem struct {
 	ID        uint      `json:"id"`
 	Title     string    `json:"title"`
 	EventDate time.Time `json:"event_date"`
-	URL       string    `json:"url"`
+	URL       string    `json:"url" doc:"Root-relative path of the show"`
 }
 
 // NotificationFilterServiceInterface defines the contract for notification filter operations.

@@ -87,7 +87,6 @@ export async function generateMetadata({
       city: label.city,
       state: label.state,
       foundedYear: label.founded_year,
-      status: label.status,
       artistCount: label.artist_count,
       releaseCount: label.release_count,
     })
