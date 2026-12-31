@@ -20,6 +20,8 @@ import (
 type change struct {
 	ArtistID uint   `json:"artist_id"`
 	Name     string `json:"name"`
+	// MBID is the wrong MusicBrainz id of the plan.
+	MBID string `json:"mbid"`
 	// Before and After have the columns that are written, whole fields at a time.
 	Before values `json:"before"`
 	After  values `json:"after"`
@@ -67,6 +69,21 @@ func (v values) same(other values) bool {
 	return true
 }
 
+// sameAsPlanned compares a stored value with one of the plan, which has null for an
+// empty one, however that is stored.
+func sameAsPlanned(stored, planned *string) bool {
+	return equal(stored, planned) || planned == nil && trimmed(stored) == ""
+}
+
+func (v values) asPlanned(place values) bool {
+	for column, planned := range place {
+		if !sameAsPlanned(v[column], planned) {
+			return false
+		}
+	}
+	return true
+}
+
 func (v values) String() string {
 	if _, isPlace := v["city"]; isPlace {
 		place := mbtool.Place{City: shared.DerefOrEmpty(v["city"]), State: shared.DerefOrEmpty(v["state"]), Country: shared.DerefOrEmpty(v["country"])}
@@ -101,6 +118,7 @@ const (
 	skipInUse      = "another of our artists has the link"
 	skipCredits    = "the release is credited to somebody else, or not to this artist"
 	skipTouched    = "a person did something with the release"
+	skipMatched    = "the artist has another MusicBrainz id since, so nothing of it is put back"
 	skipChanged    = "it was changed since the repair, and stays"
 	skipHeld       = "another of our artists has the old value since"
 	skipBack       = "it exists again"
@@ -113,7 +131,7 @@ const (
 	skipDoneBefore = "it is already as it was before the repair"
 )
 
-var skipReasons = []string{skipGone, skipRenamed, skipOtherID, skipNotJudged, skipInUse, skipCredits, skipTouched, skipChanged, skipHeld,
+var skipReasons = []string{skipGone, skipRenamed, skipOtherID, skipNotJudged, skipInUse, skipCredits, skipTouched, skipMatched, skipChanged, skipHeld,
 	skipBack, skipTaken, skipNoLabel, skipNoPartner, skipPlay, skipDone, skipDoneGone, skipDoneBefore}
 
 // skip is a part of the source that is not written.
@@ -187,7 +205,7 @@ func planRepairs(in input, clear []string, now stored) (plan, error) {
 func (m memberLink) key() string { return fmt.Sprintf("%d-%d-%s", m.Source, m.Target, m.Type) }
 
 func planRepair(e entry, clear []string, now stored) (change, []skip, error) {
-	c := change{ArtistID: e.ArtistID, Name: e.Name, Before: values{}, After: values{}}
+	c := change{ArtistID: e.ArtistID, Name: e.Name, MBID: e.MBID, Before: values{}, After: values{}}
 	remember := func(field string, others []uint) {
 		if len(others) > 0 {
 			if c.HeldBy == nil {
@@ -220,9 +238,9 @@ func planRepair(e entry, clear []string, now stored) (change, []skip, error) {
 		}
 		stored, after := artist.all[field], pair[1]
 		switch others := now.othersHolding(field, after, artist.ID); {
-		case equal(stored, after):
+		case sameAsPlanned(stored, after):
 			leave(field, skipDone, "")
-		case !equal(stored, pair[0]):
+		case !sameAsPlanned(stored, pair[0]):
 			leave(field, skipNotJudged, show(stored))
 		case len(others) > 0:
 			leave(field, skipInUse, fmt.Sprintf("%s: artist %d", show(after), others[0]))
@@ -238,11 +256,11 @@ func planRepair(e entry, clear []string, now stored) (change, []skip, error) {
 	}
 	switch {
 	case before.same(after):
-	case after.same(place):
+	case place.asPlanned(after):
 		leave(placeField, skipDone, "")
 	// City, state and country are judged together: a new state next to a city that
 	// somebody else wrote would name a place that nobody meant.
-	case !before.same(place):
+	case !place.asPlanned(before):
 		leave(placeField, skipNotJudged, place.String())
 	default:
 		after["metro"] = shared.DeriveMetro(geo.Default(), shared.Location{City: shared.DerefOrEmpty(after["city"]),
@@ -274,7 +292,7 @@ func planRepair(e entry, clear []string, now stored) (change, []skip, error) {
 		}
 	}
 	if slices.Contains(clear, clearPlayers) && now.wrongPlayer(e, c, artist) != "" {
-		url, err := now.playerWithout(e.ArtistID, c.releaseIDs())
+		url, err := now.playerWithout(e.ArtistID, e.Releases)
 		if err != nil {
 			return change{}, nil, err
 		}
@@ -339,12 +357,12 @@ func (s stored) wrongPlayer(e entry, c change, artist *storedArtist) string {
 		return ""
 	}
 	if source == catalogm.BandcampEmbedSourceReleaseDerived && len(e.Releases) > 0 {
-		deleted, onOther := c.releaseIDs(), false
+		onOther := false
 		for release, links := range s.releaseLinks[e.ArtistID] {
-			onOther = onOther || !slices.Contains(deleted, release) && slices.Contains(links, player)
+			onOther = onOther || !slices.Contains(e.Releases, release) && slices.Contains(links, player)
 		}
 		if !onOther {
-			return "it came from a release, and from none that stays"
+			return "it came from a release, and from none that the plan leaves to the artist"
 		}
 	}
 	pair, listed := e.Links["bandcamp"]
@@ -370,7 +388,12 @@ func planUndo(saved []change, now storedForUndo) plan {
 			leave("everything", skipGone, "")
 			continue
 		}
-		back := change{ArtistID: c.ArtistID, Name: artist.Name, Before: values{}, After: values{}}
+		// What the repair took belongs to the wrong match, not next to a new one.
+		if id := artist.mbid(); id != "" && id != c.MBID {
+			leave("everything", skipMatched, show(&id))
+			continue
+		}
+		back := change{ArtistID: c.ArtistID, Name: artist.Name, MBID: c.MBID, Before: values{}, After: values{}}
 		for _, field := range c.fields() {
 			stored, old := artist.columns(field), c.Before.of(field)
 			var held []uint
@@ -441,6 +464,9 @@ func checkSaved(r mbtool.Record[change]) error {
 	for _, c := range r.Changes {
 		if c.ArtistID == 0 || artists[c.ArtistID] || c.empty() {
 			return fmt.Errorf("artist %d: it is there twice, or without a change", c.ArtistID)
+		}
+		if !utils.IsValidMBID(c.MBID) {
+			return fmt.Errorf("artist %d: it lacks the MusicBrainz id", c.ArtistID)
 		}
 		artists[c.ArtistID] = true
 		columns := 0

@@ -54,6 +54,20 @@ func TestReadInputRefusesWhatWeWouldNotStore(t *testing.T) {
 	}
 }
 
+func TestPageOfKnowsANumberedFacebookPage(t *testing.T) {
+	want, ok := pageOf("https://www.facebook.com/profile.php?id=12")
+	require.True(t, ok)
+	for _, link := range []string{"https://facebook.com/profile.php?id=12", "http://m.facebook.com/profile.php?ref=x&id=12", "https://www.facebook.com/profile.php/?id=12"} {
+		got, ok := pageOf(link)
+		assert.True(t, ok, link)
+		assert.Equal(t, want, got, link)
+	}
+	for _, link := range []string{"https://www.facebook.com/profile.php", "https://www.facebook.com/profile.php?id=x", "https://example.com/profile.php?id=12"} {
+		got, _ := pageOf(link)
+		assert.NotEqual(t, want, got, link)
+	}
+}
+
 func TestParseOptions(t *testing.T) {
 	for _, c := range []struct {
 		args   []string

@@ -24,6 +24,9 @@ type ArtistRow struct {
 // It moves updated_at, as an edit through the API does: the artist's page shows
 // these columns, and updated_at is the sitemap's lastmod.
 func WriteArtists(tx *gorm.DB, columns []string, rows []ArtistRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
 	var set, unchanged []string
 	for _, column := range columns {
 		set = append(set, fmt.Sprintf(`%[1]s = CASE WHEN v."after" -> '%[1]s' IS NULL THEN a.%[1]s ELSE n.%[1]s END`, column))

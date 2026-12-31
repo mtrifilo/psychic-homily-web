@@ -93,6 +93,11 @@ func printDerived(out *bytes.Buffer, tx *gorm.DB, entries []entry, p plan, now s
 		ID                                              uint
 		Photo                                           *string
 		LastAnswers, Suggestions, Labels, Tags, Aliases int
+		Plays                                           int
+	}
+	wrongIDs, err := json.Marshal(judged)
+	if err != nil {
+		return err
 	}
 	if err := tx.Raw(`
 SELECT a.id, CASE WHEN coalesce(btrim(a.image_url), '') <> '' THEN coalesce(a.image_source, 'unknown') END AS photo,
@@ -100,11 +105,12 @@ SELECT a.id, CASE WHEN coalesce(btrim(a.image_url), '') <> '' THEN coalesce(a.im
 	(SELECT count(*) FROM artist_link_suggestions x WHERE x.artist_id = a.id AND x.status = 'pending') AS suggestions,
 	(SELECT count(*) FROM artist_labels x WHERE x.artist_id = a.id) AS labels,
 	(SELECT count(*) FROM entity_tags x WHERE x.entity_type = 'artist' AND x.entity_id = a.id) AS tags,
-	(SELECT count(*) FROM artist_aliases x WHERE x.artist_id = a.id) AS aliases
-FROM artists a WHERE a.id IN ? ORDER BY a.id`, artistIDs).Scan(&rows).Error; err != nil {
+	(SELECT count(*) FROM artist_aliases x WHERE x.artist_id = a.id) AS aliases,
+	(SELECT count(*) FROM radio_plays x WHERE x.artist_id = a.id AND lower(btrim(x.musicbrainz_artist_id)) = CAST(? AS jsonb) -> a.id::text ->> 'mbid') AS plays
+FROM artists a WHERE a.id IN ? ORDER BY a.id`, string(wrongIDs), artistIDs).Scan(&rows).Error; err != nil {
 		return fmt.Errorf("reading what jobs made: %w", err)
 	}
-	var proven, open, doubtful bytes.Buffer
+	var proven, open, doubtful, plays bytes.Buffer
 	counts := map[string]int{}
 	for _, r := range rows {
 		e, ok := judged[r.ID]
@@ -152,6 +158,9 @@ FROM artists a WHERE a.id IN ? ORDER BY a.id`, artistIDs).Scan(&rows).Error; err
 				say(&open, k.kind, "%s: %d", k.kind, k.n)
 			}
 		}
+		if r.Plays > 0 {
+			say(&plays, "plays", "%d radio plays", r.Plays)
+		}
 		if r.LastAnswers > 0 {
 			counts["last answers"]++
 		}
@@ -159,6 +168,7 @@ FROM artists a WHERE a.id IN ? ORDER BY a.id`, artistIDs).Scan(&rows).Error; err
 	fmt.Fprintf(out, "To delete, and yet on the Bandcamp page that the artist keeps; look at them before --confirm: %d\n%s", counts["doubtful"], doubtful.String())
 	fmt.Fprintf(out, "Made by jobs from the wrong match, and left unless --clear-derived names it: %s %d, %s %d, %s %d\n%s",
 		clearPlayers, counts[clearPlayers], clearMarks, counts[clearMarks], clearMembers, counts[clearMembers], proven.String())
+	fmt.Fprintf(out, "Left with the artist, though the station gave the wrong MusicBrainz id with them, so perhaps the other act's: plays of %d artists\n%s", counts["plays"], plays.String())
 	fmt.Fprintf(out, "Left, and nothing stored proves where it came from: photos %d, album players %d, artists with roster labels %d, tags %d, aliases %d, pending link suggestions %d\n%s",
 		counts["photo"], counts["album player"], counts["roster labels"], counts["tags"], counts["aliases"], counts["pending link suggestions"], open.String())
 	fmt.Fprintf(out, "Left, and counts for nothing without the id: the last MusicBrainz answer about members, of %d artists\n\n", counts["last answers"])

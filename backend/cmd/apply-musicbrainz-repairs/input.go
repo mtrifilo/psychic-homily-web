@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -154,15 +155,19 @@ func checkPair(before, after *string) error {
 // equal compares two values, where nil is NULL.
 func equal[T comparable](a, b *T) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
 
-// numberedProfile is the address of a Facebook page without a name. A person who
-// reviewed the plan has opened it; the reports, which nobody opens link by link,
-// refuse every address with a query.
-var numberedProfile = regexp.MustCompile(`^https://www\.facebook\.com/profile\.php\?id=([0-9]+)$`)
+// numberedProfile is the address of a Facebook page without a name, as a plan may
+// give it. A person who reviewed the plan has opened it; the reports, which nobody
+// opens link by link, refuse every address with a query.
+var numberedProfile = regexp.MustCompile(`^https://www\.facebook\.com/profile\.php\?id=[0-9]+$`)
 
-// pageOf is fills.PageAccount that knows a numbered Facebook page too.
+var onlyDigits = regexp.MustCompile(`^[0-9]+$`)
+
+// pageOf is fills.PageAccount that knows a numbered Facebook page too, however it
+// is spelled.
 func pageOf(link string) (mbtool.Account, bool) {
-	if m := numberedProfile.FindStringSubmatch(strings.TrimSpace(link)); m != nil {
-		return mbtool.Account{Platform: "Facebook", ID: "profile.php?id=" + m[1]}, true
+	if u, err := url.Parse(strings.TrimSpace(link)); err == nil && fills.ProfileHosts["facebook"].MatchString(strings.ToLower(u.Hostname())) &&
+		strings.EqualFold(strings.Trim(u.Path, "/"), "profile.php") && onlyDigits.MatchString(u.Query().Get("id")) {
+		return mbtool.Account{Platform: "Facebook", ID: "profile.php?id=" + u.Query().Get("id")}, true
 	}
 	return fills.PageAccount(link)
 }

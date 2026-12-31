@@ -221,6 +221,7 @@ func (s *RepairSuite) full() (entry, uint) {
 
 func (s *RepairSuite) TestRepairsAndPutsEverythingBack() {
 	e, own := s.full()
+	s.exec(`UPDATE radio_plays SET musicbrainz_artist_id = ? WHERE release_id = ?`, strings.ToUpper(mbid(1)), own)
 	start := s.everything()
 	opts := options{repairsPath: s.file([]entry{e})}
 
@@ -231,7 +232,8 @@ func (s *RepairSuite) TestRepairsAndPutsEverythingBack() {
 		`bandcamp: "https://othernimbus.bandcamp.com" -> "https://nimbus.bandcamp.com"`,
 		`place: "Hamburg, Germany" -> "Chicago, IL, United States" (metro 16980)`,
 		fmt.Sprintf(`delete release %d "First", 2 plays`, e.Releases[0]),
-		"players 1, marks 1, members 1\n", "it came from a release, and from none that stays", "computed link member_of of",
+		"players 1, marks 1, members 1\n", "it came from a release, and from none that the plan leaves to the artist", "computed link member_of of",
+		"plays of 1 artists\n", `"Nimbus": 1 radio plays`,
 		"rows of the weekly release email that go with the releases: 1\n",
 	} {
 		s.Contains(out, want)
@@ -280,6 +282,59 @@ func (s *RepairSuite) TestUndoesARunThatCleared() {
 	start := s.everything()
 	s.apply(options{undoPath: s.apply(options{repairsPath: s.file([]entry{e}), clear: clearable})})
 	s.Equal(start, s.everything())
+}
+
+// A run can have only releases to delete, or only links between artists.
+func (s *RepairSuite) TestARunWithoutAnArtistColumn() {
+	e, _ := s.full()
+	hidden := e.Releases[1]
+	s.exec(`UPDATE releases SET data_source = 'editor' WHERE id = ?`, hidden)
+	opts := options{repairsPath: s.file([]entry{e})}
+	s.apply(opts)
+	s.exec(`UPDATE releases SET data_source = 'unknown' WHERE id = ?`, hidden)
+
+	for _, clear := range [][]string{nil, {clearMembers}} {
+		opts.clear = clear
+		before := s.everything()
+		record := s.apply(opts)
+		s.NotEqual(before, s.everything())
+		s.apply(options{undoPath: record})
+		s.Equal(before, s.everything())
+		s.apply(opts)
+	}
+}
+
+func (s *RepairSuite) TestAnEmptyValueIsEmptyHoweverItIsStored() {
+	id := s.artist("Blank", mbid(1), func(a *catalogm.Artist) {
+		a.City, a.State, a.Country, a.Social.Website = testutil.Ptr("Hamburg"), testutil.Ptr(""), testutil.Ptr("Germany"), testutil.Ptr("")
+	})
+	start := s.everything()
+	e := wrong(id, "Blank", mbid(1))
+	e.PlaceBefore = []*string{testutil.Ptr("Hamburg"), nil, testutil.Ptr("Germany")}
+	e.Links["website"] = []*string{nil, testutil.Ptr("https://right.example")}
+	record := s.apply(options{repairsPath: s.file([]entry{e})})
+	s.Nil(s.of(id, "city"))
+	s.Equal("https://right.example", *s.of(id, "website"))
+	s.apply(options{undoPath: record})
+	s.Equal(start, s.everything())
+}
+
+// The player of a listed release that stays is the other act's too.
+func (s *RepairSuite) TestTheNextPlayerIsNotTheOtherActs() {
+	e, own := s.full()
+	s.exec(`UPDATE releases SET data_source = 'editor' WHERE id = ?`, e.Releases[0])
+	s.exec(`UPDATE releases SET release_year = 1990 WHERE id = ?`, own)
+	s.apply(options{repairsPath: s.file([]entry{e}), clear: []string{clearPlayers}})
+	s.Equal(albumOf(own), *s.of(e.ArtistID, "bandcamp_embed_url"))
+}
+
+func (s *RepairSuite) TestUndoLeavesAnArtistThatWasMatchedAnew() {
+	e, _ := s.full()
+	record := s.apply(options{repairsPath: s.file([]entry{e})})
+	s.exec(`UPDATE artists SET musicbrainz_artist_id = ? WHERE id = ?`, mbid(77), e.ArtistID)
+	out, _ := s.dryRun(options{undoPath: record})
+	s.Contains(out, "To put back: 0 artists\n")
+	s.Contains(out, skipMatched+": 1\n")
 }
 
 func (s *RepairSuite) TestLeavesWhatIsNoLongerAsJudged() {
