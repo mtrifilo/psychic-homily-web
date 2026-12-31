@@ -786,16 +786,18 @@ async function planShow(client: APIClient, show: ShowInput, pagesNamed: ArtistsN
   // is written in it.
   const zone = await firstVenueZone(venues, show, planned, zoneOf);
 
-  const duplicate = await checkShowDuplicate(
-    client,
-    show.event_date,
-    resolvedVenueIds,
-    resolvedArtistIds,
-    resolvedArtistNames,
-    undefined,
-    zone.timezone,
-    { title: show.title, textOnly: textActs.map((act) => act.name) },
-  );
+  const storedOn = (timezone?: string) =>
+    checkShowDuplicate(client, show.event_date, resolvedVenueIds, resolvedArtistIds, resolvedArtistNames, undefined, timezone, {
+      title: show.title,
+      textOnly: textActs.map((act) => act.name),
+    });
+  let duplicate = await storedOn(zone.timezone);
+  // A venue stored without a zone may have shows that were written in the
+  // default one, where this show's day can be another.
+  if (!duplicate.isDuplicate && venues[0].id !== undefined && zone.source === "lookup") {
+    const inDefault = await storedOn();
+    if (inDefault.isDuplicate) duplicate = inDefault;
+  }
 
   return {
     input: show,

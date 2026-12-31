@@ -382,7 +382,7 @@ async function checkAndRead(
     // shows in. Without a known one they write no times, and the default only
     // dates the events for the checks.
     const known = await venueZones(deps.client)(row);
-    const venue = known.timezone ? { ...row, timezone: known.timezone } : row;
+    const venue = { ...row, timezone: known.timezone };
     const zone = known.timezone ?? resolveVenueTimezone();
     const today = dayInZone(deps.now.getTime(), zone);
     const boundDay = dayInZone(showEventDateBound(deps.now).getTime(), zone);

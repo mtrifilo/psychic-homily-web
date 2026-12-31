@@ -157,16 +157,22 @@ describe("a stored venue without a zone", () => {
       await submit([show("Perth", "WA")]);
     }
     expect(sentShows().map((s) => s.event_date)).toEqual(["2026-10-24T03:00:00Z", "2026-10-24T03:00:00Z"]);
-    expect(lookups).toEqual(["Perth/WA/Australia"]);
+    expect(lookups).toEqual([]);
     expect(stderr).toContain('"Perth Room" in Perth, WA (ID 7, stored without one)');
   });
 
   test("is looked up by its own row, and duplicates are sought on that zone's day", async () => {
-    venues = [{ ...perth, country: "Australia" }];
-    zones["Perth/WA/Australia"] = "Australia/Perth";
-    await submit([show("Perth", "WA")]);
+    venues = [{ ...perth, state: "", country: "Australia" }];
+    zones["Perth//Australia"] = "Australia/Perth";
+    await submit([show("Perth", "")]);
     expect(sentShows()[0].event_date).toBe("2026-10-23T12:00:00Z");
-    expect(windows).toEqual(["2026-10-22T16:00:00Z..2026-10-23T15:59:00Z"]);
+    expect(windows[0]).toBe("2026-10-22T16:00:00Z..2026-10-23T15:59:00Z");
+  });
+
+  test("recognises a show an earlier run stored in the default zone", async () => {
+    venues = [{ id: 8, name: "London Room", city: "London", state: "England" }];
+    shows = [{ id: 1, title: "", event_date: "2026-10-24T03:00:00Z", artists: [{ id: 2, name: "Act of London" }], venues }];
+    expect(await submit([show("London", "England")])).toMatchObject({ created: 0, failed: 0, skipped: 1 });
   });
 
   test("still recognises the show it already has when no zone is known", async () => {
@@ -224,7 +230,7 @@ describe("ph venue apply", () => {
   test.each([{ start: { to: "9:00 PM" } }, { fill_times: { music_at: "12:00 PM" } }])("writes no time when no zone is known: %p", async (times) => {
     venues = [{ ...room, city: "Perth", state: "WA", country: "Australia" }];
     expect(await applyChanges(change(times), ENV, true)).toMatchObject({ changed: 0, failed: 1 });
-    expect(stderr).toContain("no time zone is known for the venue: the API does not find the city");
+    expect(stderr).toContain('no time zone is known for the venue: its state "WA" is a US state code');
     expect(writes).toEqual([]);
   });
 

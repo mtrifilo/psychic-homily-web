@@ -6,7 +6,7 @@
  */
 import { APIError, type APIClient } from "./api";
 import { lookup, once } from "./lookup";
-import { knownTimezone } from "./timezone";
+import { hasTimezoneForState, knownTimezone } from "./timezone";
 import { placeLabel } from "./venueMatch";
 
 /** A venue's place as its row holds it, or as it will when the venue is created. */
@@ -54,6 +54,9 @@ export function venueZones(client: APIClient): ZoneOf {
     if (stored) return { timezone: stored, source: "venue" };
     const byState = knownTimezone({ state: place.state, country: place.country });
     if (byState && !createdFirst) return { timezone: byState, source: "state" };
+    // The API reads such a state as the US one whatever the country, so its
+    // answer would be the zone of a town in the wrong country.
+    if (!byState && hasTimezoneForState(place.state)) return { why: `its state "${place.state}" is a US state code, and its country is not the US` };
     const found = place.city ? await ask(place) : { why: "it has no city" };
     return found.timezone === undefined && byState ? { timezone: byState, source: "state" } : found;
   };

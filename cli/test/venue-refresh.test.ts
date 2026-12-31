@@ -1135,3 +1135,10 @@ describe("the files a person edits", () => {
     expect(plainTicketUrl("https://t.example/e/1?a=b%20c")).toBe("https://t.example/e/1?a=b%20c");
   });
 });
+
+test("no time is proposed for a venue without a known zone, whatever its state code is in the US", async () => {
+  server.venue = { city: "Perth", state: "WA", country: "Australia", timezone: null };
+  server.show(100, "2027-01-11T12:00:00Z", [server.act(1, "Headliner")]);
+  server.list("Headliner", "2027-01-11T12:30:00Z");
+  expect((await refresh()).changes.shows).toEqual([]);
+});
