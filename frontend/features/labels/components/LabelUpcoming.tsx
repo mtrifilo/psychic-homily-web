@@ -263,8 +263,9 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
     Math.max(LABEL_SUMMARY_ROWS - summaryNear.length, 0)
   )
   const showingExpanded = expanded && expandedRows !== null
-  // A failed open puts the summary and its "Show all" back, which retries.
-  const openFailed = expanded && !showingExpanded && opened.isError
+  // Pending, not loading: offline, the read waits for the connection.
+  const isOpening = expanded && opened.isPending
+  const openFailed = expanded && opened.isLoadingError
   const near = showingExpanded ? expandedRows.near : summaryNear
   const everywhere = showingExpanded ? expandedRows.everywhere : summaryEverywhere
 
@@ -298,7 +299,7 @@ export function LabelUpcoming({ labelIdOrSlug, labelId, labelName }: LabelUpcomi
           totalLabel={pluralize(data.total_shows, 'show', 'shows')}
           noun="shows"
           onOpen={() => (expanded ? void opened.refetch() : setExpanded(true))}
-          isOpening={expanded && !openFailed}
+          isOpening={isOpening}
           openFailed={openFailed}
           className={cn('mt-2', !moreOnDesktop && 'sm:hidden')}
         />

@@ -74,7 +74,6 @@ function FollowingTypeNames({
   const totalLabel = pluralize(total, type, plural)
   // Pending, not loading: offline, the read waits for the connection.
   const isOpening = expanded && opened.isPending
-  // A failed open puts "Show all" back, which retries.
   const openFailed = expanded && opened.isLoadingError
 
   const canOpen = !showingOpened && total > names.length

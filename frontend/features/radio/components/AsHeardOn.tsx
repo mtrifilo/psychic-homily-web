@@ -150,7 +150,6 @@ export function AsHeardOn({ entityType, entitySlug, enabled = true }: AsHeardOnP
   const totalLabel = pluralize(total, 'radio show', 'radio shows')
   // Pending, not loading: offline, the read waits for the connection.
   const isOpening = expanded && opened.isPending
-  // A failed open puts "Show all" back, which retries.
   const openFailed = expanded && opened.isLoadingError
 
   const open = () => {

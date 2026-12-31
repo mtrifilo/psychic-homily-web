@@ -122,8 +122,9 @@ export function LabelRoster({ labelIdOrSlug, mapHref }: LabelRosterProps) {
 
   const showingOpened = expanded && openedRows !== null
   const rows = showingOpened ? openedRows : (summary.data.artists ?? [])
-  // A failed open puts "Show all" back, which retries.
-  const openFailed = expanded && !showingOpened && opened.isError
+  // Pending, not loading: offline, the read waits for the connection.
+  const isOpening = expanded && opened.isPending
+  const openFailed = expanded && opened.isLoadingError
   // Booked artists sort first, so a page whose rows have no next show is a
   // roster with nothing booked: the column would be empty all the way down.
   const anyBooked = rows.some(artist => artist.next_show)
@@ -171,7 +172,7 @@ export function LabelRoster({ labelIdOrSlug, mapHref }: LabelRosterProps) {
             totalLabel={pluralize(total, 'artist', 'artists')}
             noun="artists"
             onOpen={() => (expanded ? void opened.refetch() : setExpanded(true))}
-            isOpening={expanded && !openFailed}
+            isOpening={isOpening}
             openFailed={openFailed}
           />
         )}

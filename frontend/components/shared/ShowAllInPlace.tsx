@@ -3,7 +3,7 @@
 import { Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { LoadFailedStatus } from './LoadFailedStatus'
-import { SHOW_ALL_LINK_CLASS } from './showAllLink'
+import { PHONE_TAP_TARGET_CLASS, SHOW_ALL_LINK_CLASS } from './showAllLink'
 
 interface ShowAllInPlaceProps {
   /** The whole list, counted and named: "143 radio shows". */
@@ -46,8 +46,10 @@ export function ShowAllInPlace({
         aria-disabled={isOpening || undefined}
         aria-label={isOpening ? `Loading ${noun}` : undefined}
         className={cn(
-          'inline-flex min-h-5 items-center',
-          phoneTapTarget && 'max-sm:min-h-11',
+          'inline-flex items-center',
+          phoneTapTarget && PHONE_TAP_TARGET_CLASS,
+          // The spinner is shorter than the label it replaces.
+          phoneTapTarget ? 'sm:min-h-5' : 'min-h-5',
           SHOW_ALL_LINK_CLASS
         )}
       >
