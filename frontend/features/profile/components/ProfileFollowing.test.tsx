@@ -312,6 +312,41 @@ describe('ProfileFollowing', () => {
     }
   })
 
+  it('keeps the names when the next page fails, and goes on from there on a retry', async () => {
+    const first = visible(group('artist', 112, names('artist', 1, 10)))
+    const opened = visible(group('artist', 112, names('artist', 1, 100)))
+    serve({ 'all:10:0': first, 'artist:100:0': opened, 'artist:100:100': new Error('down') })
+    renderWithProviders(<ProfileFollowing username="alice" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Show all 112 artists →' }))
+    const next = await screen.findByRole('button', { name: 'Show next 12 →' })
+    next.focus()
+    fireEvent.click(next)
+    expect(await screen.findByText("Couldn't load more artists. Try again.")).toBeInTheDocument()
+    expect(artistNames()).toHaveLength(100)
+
+    serve({ 'all:10:0': first, 'artist:100:0': opened, 'artist:100:100': visible(group('artist', 112, names('artist', 101, 112))) })
+    fireEvent.click(screen.getByRole('button', { name: 'Show next 12 →' }))
+    expect(await screen.findByRole('link', { name: 'artist 101' })).toHaveFocus()
+    expect(artistNames()).toHaveLength(112)
+  })
+
+  it('leaves focus alone when the visitor moved on while the names loaded', async () => {
+    let answer: (body: UserFollowingByType) => void = () => {}
+    serve({
+      'all:10:0': visible(group('artist', 12, names('artist', 1, 10))),
+      'artist:100:0': new Promise<UserFollowingByType>(resolve => (answer = resolve)),
+    })
+    renderWithProviders(<ProfileFollowing username="alice" />)
+    const button = await screen.findByRole('button', { name: 'Show all 12 artists →' })
+    button.focus()
+    fireEvent.click(button)
+    const elsewhere = screen.getByRole('link', { name: 'artist 2' })
+    elsewhere.focus()
+    await act(async () => answer(visible(group('artist', 12, names('artist', 1, 12)))))
+    expect(await screen.findByRole('link', { name: 'artist 11' })).toBeInTheDocument()
+    expect(elsewhere).toHaveFocus()
+  })
+
   it('leaves no control or count line once a list of 100 or fewer is open', async () => {
     serve({
       'all:10:0': visible(group('tag', 14, names('tag', 1, 10))),
