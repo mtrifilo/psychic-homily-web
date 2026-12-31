@@ -676,16 +676,12 @@ func TestAdminHistoryOnlyActionsAreAllWritten(t *testing.T) {
 	}
 }
 
-// servedReportActions are the report-related actions a profile does list: the
-// person's own act of filing a report, never a decision on one. Keyed by the
-// swept string, so "report_" is the family built from the entity type and not
-// every action that starts with those letters.
-var servedReportActions = map[string]bool{
-	"report_": true,
-}
+// filedReportPrefix is the family of actions a person writes by filing a report,
+// "report_" + the reported entity's type. Profiles do list those.
+const filedReportPrefix = "report_"
 
 // unclassifiedReportActions returns the report-related write sites whose action
-// is neither withheld from profiles nor recorded as one they list.
+// is neither withheld from profiles nor the filing of a report.
 //
 // TWO SIGNALS, either of which is enough: the action's own name, and a file
 // named for reports. The second catches a decision whose name does not say
@@ -698,7 +694,7 @@ func unclassifiedReportActions(actions []writtenAction) []writtenAction {
 		if !strings.Contains(w.action, "report") && !strings.Contains(file, "report") {
 			continue
 		}
-		if w.isPrefix && servedReportActions[w.action] {
+		if w.isPrefix && w.action == filedReportPrefix {
 			continue
 		}
 		// The withheld list matches whole actions, so a family built at run
@@ -717,8 +713,8 @@ func TestEveryReportActionIsClassifiedForProfiles(t *testing.T) {
 	for _, w := range unclassifiedReportActions(auditActionsWritten(t)) {
 		t.Errorf("%s: %q concerns a report and nobody decided whether profiles may list it. "+
 			"A decision on a report goes in contributionAdminHistoryOnlyActions, spelled out "+
-			"as a whole literal; an action of the person who filed the report goes in "+
-			"servedReportActions.", w.position, w.action)
+			"as a whole literal; an action of the person who filed the report is admitted in "+
+			"unclassifiedReportActions.", w.position, w.action)
 	}
 }
 

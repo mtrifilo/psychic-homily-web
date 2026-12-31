@@ -2896,8 +2896,10 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_Le
 		{"dismiss_entity_report", "collection", collection.ID},
 		{"resolve_entity_report", "artist", 6},
 	}
+	wantLogged := map[string]int{"approve_show": 1}
 	for _, d := range decisions {
 		suite.auditLog.LogAction(moderator.ID, d.action, d.entityType, d.entityID, nil)
+		wantLogged[d.action]++
 	}
 	suite.assertProfileShowsOnlyTheApproval(moderator)
 
@@ -2909,16 +2911,7 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_Le
 	for _, entry := range logs {
 		logged[entry.Action]++
 	}
-	suite.Equal(map[string]int{
-		"approve_show":             1,
-		"dismiss_report":           1,
-		"resolve_report":           1,
-		"resolve_report_with_flag": 1,
-		"dismiss_artist_report":    1,
-		"resolve_artist_report":    1,
-		"dismiss_entity_report":    2,
-		"resolve_entity_report":    2,
-	}, logged)
+	suite.Equal(wantLogged, logged)
 }
 
 // assertProfileShowsOnlyTheApproval checks that one approve_show row is all that

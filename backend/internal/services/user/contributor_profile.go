@@ -669,10 +669,10 @@ var contributionCollectionActions = map[string]contributionCollectionIDKind{
 	"remove_collection_tag":     collectionIDIsCollection,
 
 	// handlers/community/entity_report.go. Each stores the REPORTED entity's
-	// type and id, so a reported collection produces a collection-typed row.
-	"report_collection":     collectionIDIsCollection,
-	"resolve_entity_report": collectionIDIsCollection,
-	"dismiss_entity_report": collectionIDIsCollection,
+	// type and id, so a reported collection produces a collection-typed row. The
+	// decisions on such a report have no entry: they are refused before this map
+	// is read, by contributionAdminHistoryOnlyActions.
+	"report_collection": collectionIDIsCollection,
 
 	// handlers/engagement. Both families store the COMMENTED-ON or SUBSCRIBED-TO
 	// entity's type and id, so a collection produces a collection-typed row.

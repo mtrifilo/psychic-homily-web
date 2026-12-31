@@ -203,7 +203,8 @@ type ContributionStats struct {
 
 	// Reports
 	ReportsFiled int64 `json:"reports_filed"`
-	// ReportsResolved is always 0: profiles leave out decisions on reports.
+	// ReportsResolved is always 0: profiles leave out decisions on reports. The
+	// field stays because the frontend reads it and hides a 0, not an absence.
 	ReportsResolved int64 `json:"reports_resolved"`
 
 	// Social
