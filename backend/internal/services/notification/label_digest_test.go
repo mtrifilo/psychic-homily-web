@@ -284,6 +284,46 @@ func (s *NotificationFilterSuite) TestLabelSigning_ABacklogOfWeeks() {
 	}
 }
 
+// tellOnly decides the week of a record and stamps that record alone, as a flush
+// does that did not read the others.
+func (s *NotificationFilterSuite) tellOnly(releaseID uint) {
+	var week string
+	s.Require().NoError(s.db.Raw("SELECT to_char(alert_week, 'YYYY-MM-DD') FROM label_release_alert_batch WHERE release_id = ?", releaseID).Scan(&week).Error)
+	s.Require().NoError(s.svc.decideLabelSignings(week))
+	s.Require().NoError(s.db.Exec("UPDATE label_release_alert_batch SET dispatched_at = now() WHERE release_id = ?", releaseID).Error)
+}
+
+func (s *NotificationFilterSuite) storedSignings() []string {
+	titles := []string{}
+	s.Require().NoError(s.db.Raw(`
+		SELECT r.title FROM label_release_alert_batch b JOIN releases r ON r.id = b.release_id
+		WHERE b.signing ORDER BY r.title`).Scan(&titles).Error)
+	return titles
+}
+
+// The second week goes out while the first is still retried.
+func (s *NotificationFilterSuite) TestLabelSigning_ALaterWeekThatGoesOutFirst() {
+	label, artist := s.checkedLabel("sacred"), s.createTestArtist("Sun")
+	s.putOnLabel(s.record("Debut", artist, labelRecord{date: releaseDayAgo(5)}), label)
+	s.Require().NoError(s.db.Exec("UPDATE label_release_alert_batch SET alert_week = alert_week - 7").Error)
+	second := s.record("Second", artist, labelRecord{date: releaseDayAgo(50)})
+	s.putOnLabel(second, label)
+	s.tellOnly(second)
+	s.Equal(1, s.flushLabelDigestsNow())
+	s.Equal([]string{"Debut"}, s.storedSignings())
+}
+
+// An earlier record joins the week after the flush read its members.
+func (s *NotificationFilterSuite) TestLabelSigning_ARecordThatJoinsDuringTheFlush() {
+	label, artist := s.checkedLabel("sacred"), s.createTestArtist("Sun")
+	read := s.record("Read", artist, labelRecord{date: releaseDayAgo(5)})
+	s.putOnLabel(read, label)
+	s.putOnLabel(s.record("Joined", artist, labelRecord{date: releaseDayAgo(50)}), label)
+	s.tellOnly(read)
+	s.Equal(1, s.flushLabelDigestsNow())
+	s.Equal([]string{"Joined"}, s.storedSignings())
+}
+
 // A record on two labels can be a signing on one of them. It counts once.
 func (s *NotificationFilterSuite) TestLabelSigning_IsAboutTheLabel() {
 	known, fresh := s.checkedLabel("known"), s.checkedLabel("new")

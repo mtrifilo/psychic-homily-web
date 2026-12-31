@@ -70,8 +70,8 @@ func (s *NotificationFilterService) deliverLabelDigestWeek(
 	if err != nil {
 		return nil, err
 	}
-	// After the members were read: one that joins the week in between is decided
-	// again by the flush that delivers it.
+	// After the members were read, so that every one of them is decided. One that
+	// joins the week in between is decided again by the flush that delivers it.
 	if err := s.decideLabelSignings(week); err != nil {
 		return nil, err
 	}
@@ -145,10 +145,15 @@ func (s *NotificationFilterService) loadLabelDigestWeek(week string) ([]weeklyBa
 //
 //   - A record that is no news (it was here before, is too old or has no day) comes
 //     first unless its date is certainly later. One without a date always does.
-//   - Of records that are news, one from a delivered or an earlier week comes first
-//     whatever its date, since the artist was new on the label then.
+//   - Of records that are news, one that was told as the signing comes first, and
+//     then one from an earlier week, whatever their dates, since the artist was new on
+//     the label then.
 //   - Within a week it goes by date, a year counting from its January 1, and then by
 //     id, so that exactly one of several is the signing.
+//
+// A delivered record that was told as a release does not come first by being
+// delivered: a week can go out before an earlier one that is retried, and a record
+// can join a week after its members were read. Either would leave no signing at all.
 //
 // Dates are compared as text, since a stored year can be one that no date has.
 func (s *NotificationFilterService) decideLabelSignings(week string) error {
@@ -181,8 +186,8 @@ func (s *NotificationFilterService) decideLabelSignings(week string) error {
 				  AND other.release_type <> @single
 				  AND CASE
 					WHEN news.release_id IS NULL THEN o.earliest IS NULL OR o.earliest <= d.latest
-					WHEN news.dispatched_at IS NOT NULL OR news.alert_week < b.alert_week THEN TRUE
-					WHEN news.alert_week > b.alert_week THEN FALSE
+					WHEN news.dispatched_at IS NOT NULL AND news.signing THEN TRUE
+					WHEN news.alert_week <> b.alert_week THEN news.alert_week < b.alert_week
 					ELSE o.earliest IS NULL OR (o.earliest, other.id) < (d.earliest, r.id)
 				  END)
 		)
