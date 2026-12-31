@@ -2,6 +2,7 @@
 
 import { useTransition } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+import { listPageHref } from '@/components/shared/paginationChrome'
 import { useListPage } from '../common/useListPage'
 
 /**
@@ -17,17 +18,23 @@ export function useAdminListAddress() {
   const searchParams = useSearchParams()
   const [isNavigating, startTransition] = useTransition()
 
-  /** Writes filters, an empty value removing its param, and starts on page one. */
-  const setFilters = (filters: Record<string, string>) => {
+  /**
+   * Writes filters, an empty value removing its param, and starts on page one.
+   * `replace` is for typing, where each pause must not add a step to Back.
+   */
+  const setFilters = (
+    filters: Record<string, string>,
+    { replace = false }: { replace?: boolean } = {}
+  ) => {
     const next = new URLSearchParams(searchParams.toString())
-    next.delete('page')
     for (const [name, value] of Object.entries(filters)) {
       if (value) next.set(name, value)
       else next.delete(name)
     }
-    const query = next.toString()
+    const href = listPageHref(next, 1, pathname)
     startTransition(() => {
-      router.push(query ? `${pathname}?${query}` : pathname, { scroll: false })
+      if (replace) router.replace(href, { scroll: false })
+      else router.push(href, { scroll: false })
     })
   }
 

@@ -53,18 +53,22 @@ export default function AdminUsersPage() {
   const { data, isLoading, isPlaceholderData, error } = list
   const pastTheEnd = useLastPageRedirect(page, list, pageHref)
 
+  const searchBox = (
+    <div className="relative">
+      <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+      <Input
+        placeholder="Search by email or username..."
+        value={searchInput}
+        onChange={e => handleSearchChange(e.target.value)}
+        className="pl-9"
+      />
+    </div>
+  )
+
   if (isLoading || pastTheEnd) {
     return (
       <div className="space-y-4">
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder="Search by email or username..."
-            value={searchInput}
-            onChange={e => handleSearchChange(e.target.value)}
-            className="pl-9"
-          />
-        </div>
+        {searchBox}
         <div className="flex items-center justify-center py-12">
           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
         </div>
@@ -89,16 +93,7 @@ export default function AdminUsersPage() {
 
   return (
     <div className="space-y-4">
-      {/* Search */}
-      <div className="relative">
-        <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          placeholder="Search by email or username..."
-          value={searchInput}
-          onChange={e => handleSearchChange(e.target.value)}
-          className="pl-9"
-        />
-      </div>
+      {searchBox}
 
       {users.length === 0 ? (
         <AdminEmptyState

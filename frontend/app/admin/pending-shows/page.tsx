@@ -21,6 +21,7 @@ import { ListPagination } from '@/components/shared/ListPagination'
 import { formatCount } from '@/components/shared/paginationChrome'
 import { useAdminListAddress } from '@/lib/hooks/admin/useAdminListAddress'
 import { useLastPageRedirect } from '@/lib/hooks/common/useListPage'
+import { formatLocation } from '@/lib/formatLocation'
 import type { PendingShowFilterOptions } from '@/features/shows'
 
 type ShowView = 'pending' | 'rejected'
@@ -43,7 +44,10 @@ function venueMenuOptions(venues: PendingShowFilterOptions['venues']) {
   }
   return venues.map(({ id, name, city, state }) => ({
     value: String(id),
-    label: uses.get(nameKey(name)) === 1 ? name : `${name} (${city}, ${state})`,
+    label:
+      uses.get(nameKey(name)) === 1
+        ? name
+        : `${name} (${formatLocation({ city, state })})`,
   }))
 }
 
@@ -162,8 +166,9 @@ export default function PendingShowsPage() {
 
   const { user } = useAuthContext()
   const isAdmin = !!user?.is_admin
+  const showsPending = isAdmin && view === 'pending'
   const pendingList = usePendingShows({
-    enabled: isAdmin,
+    enabled: showsPending,
     source: sourceFilter,
     venueId: venueFilter ? Number(venueFilter) : undefined,
     offset: view === 'pending' ? offset : 0,
@@ -178,7 +183,7 @@ export default function PendingShowsPage() {
   // The whole queue's first page, for the tab's count: the list's own total
   // follows the filters. The admin navigation already holds this query.
   const { data: queueData } = usePendingShows({ enabled: isAdmin })
-  const { data: filterOptions } = usePendingShowFilters({ enabled: isAdmin })
+  const { data: filterOptions } = usePendingShowFilters({ enabled: showsPending })
 
   const activeList = view === 'pending' ? pendingList : rejectedList
   const pastTheEnd = useLastPageRedirect(page, activeList, pageHref)

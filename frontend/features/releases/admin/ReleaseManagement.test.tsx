@@ -193,7 +193,7 @@ describe('ReleaseManagement', () => {
     await user.type(screen.getByPlaceholderText('Search releases...'), 'kid')
 
     await waitFor(() =>
-      expect(push).toHaveBeenCalledExactlyOnceWith(
+      expect(replace).toHaveBeenCalledExactlyOnceWith(
         '/admin?tab=releases&type=lp&search=kid',
         { scroll: false }
       )
@@ -227,7 +227,7 @@ describe('ReleaseManagement', () => {
     const box = screen.getByPlaceholderText('Search releases...')
 
     await user.type(box, 'ni')
-    await waitFor(() => expect(push).toHaveBeenCalled())
+    await waitFor(() => expect(replace).toHaveBeenCalled())
     await user.type(box, 'ght')
     nav.params = new URLSearchParams('tab=releases&search=ni')
     rerender(<ReleaseManagement />)

@@ -1100,12 +1100,15 @@ export function ReleaseManagement() {
   )
   const [selectedReleaseTitle, setSelectedReleaseTitle] = useState('')
 
-  const applyFilters = (type: string) => {
-    if (searchInput !== search) setSentSearch(searchInput)
-    setFilters({ search: searchInput, type })
+  const typedSearch = searchInput.trim()
+  const applyFilters = (type: string, options?: { replace: boolean }) => {
+    if (typedSearch !== search) setSentSearch(typedSearch)
+    setFilters({ search: typedSearch, type }, options)
   }
   const { schedule: scheduleSearch, cancel: cancelSearch } = useDismissTimer(() => {
-    if (searchInput !== (sentSearch ?? search)) applyFilters(typeFilter)
+    if (typedSearch !== (sentSearch ?? search)) {
+      applyFilters(typeFilter, { replace: true })
+    }
   }, SEARCH_DEBOUNCE_MS)
 
   const list = useReleases({
