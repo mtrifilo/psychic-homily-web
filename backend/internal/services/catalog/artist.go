@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -2232,6 +2233,43 @@ func (s *ArtistService) DeriveBandcampEmbedForArtist(artistID uint) (*string, er
 		return nil, fmt.Errorf("database not initialized")
 	}
 	return deriveBandcampEmbedForArtist(s.db, artistID)
+}
+
+// BandcampEmbedsWithoutReleases gives by artist the player that
+// recomputeReleaseDerivedEmbeds would write once the releases in without are
+// deleted, for a caller that has to know it before. An artist that would have none
+// is missing.
+func BandcampEmbedsWithoutReleases(db *gorm.DB, artistIDs, without []uint) (map[uint]string, error) {
+	var credits []struct{ ArtistID, ReleaseID uint }
+	if err := db.Table("artist_releases").Distinct("artist_id", "release_id").Where("artist_id IN ?", artistIDs).Scan(&credits).Error; err != nil {
+		return nil, fmt.Errorf("failed to get the artists' release ids: %w", err)
+	}
+	creditedTo := map[uint][]uint{}
+	for _, c := range credits {
+		if !slices.Contains(without, c.ReleaseID) {
+			creditedTo[c.ReleaseID] = append(creditedTo[c.ReleaseID], c.ArtistID)
+		}
+	}
+	embeds := map[uint]string{}
+	if len(creditedTo) == 0 {
+		return embeds, nil
+	}
+	var releases []catalogm.Release
+	if err := db.Preload("ExternalLinks").Where("id IN ?", slices.Collect(maps.Keys(creditedTo))).Find(&releases).Error; err != nil {
+		return nil, fmt.Errorf("failed to load releases for embed derivation: %w", err)
+	}
+	byArtist := map[uint][]catalogm.Release{}
+	for _, release := range releases {
+		for _, artistID := range creditedTo[release.ID] {
+			byArtist[artistID] = append(byArtist[artistID], release)
+		}
+	}
+	for artistID, own := range byArtist {
+		if url := selectBandcampEmbedFromReleases(own); url != nil {
+			embeds[artistID] = *url
+		}
+	}
+	return embeds, nil
 }
 
 // deriveBandcampEmbedForArtist is the transaction-aware core of

@@ -1,11 +1,9 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"gorm.io/gorm"
 
@@ -386,55 +384,24 @@ func checkSaved(r mbtool.Record[change]) error {
 // writtenColumns are all columns this command can write, besides updated_at.
 var writtenColumns = slices.Concat(fills.LinkFields, placeColumns)
 
-// writeSQL gives each artist the values in after, where the ones in before are
-// still stored. A column that they do not name keeps its value and is not
-// compared.
-var writeSQL = func() string {
-	var set, unchanged []string
-	for _, column := range writtenColumns {
-		set = append(set, fmt.Sprintf(`%[1]s = CASE WHEN v."after" -> '%[1]s' IS NULL THEN a.%[1]s ELSE v."after" ->> '%[1]s' END`, column))
-		unchanged = append(unchanged, fmt.Sprintf(`(v."before" -> '%[1]s' IS NULL OR a.%[1]s IS NOT DISTINCT FROM v."before" ->> '%[1]s')`, column))
-	}
-	return `
-UPDATE artists a SET updated_at = @now, ` + strings.Join(set, ", ") + `
-FROM jsonb_to_recordset(CAST(@rows AS jsonb)) AS v(artist_id bigint, "before" jsonb, "after" jsonb)
-WHERE a.id = v.artist_id AND ` + strings.Join(unchanged, " AND ")
-}()
-
-// Write moves updated_at, as an edit through the API does: the artist's page
-// shows the links and the place, and that column is the sitemap's lastmod.
+// Write makes exactly the plan's changes, or returns an error for the caller to
+// roll back on.
 func (p plan) Write(tx *gorm.DB) error {
-	type row struct {
-		ArtistID uint   `json:"artist_id"`
-		Before   values `json:"before"`
-		After    values `json:"after"`
-	}
-	byArtist := map[uint]*row{}
-	var rows []*row
+	at := map[uint]int{}
+	var rows []mbtool.ArtistRow
 	for _, c := range p.Changes {
 		if p.Kind == mbtool.KindSave && !c.Before.blank() {
 			return fmt.Errorf("artist %d, field %s has a value, and a save fills only what is empty", c.ArtistID, c.Field)
 		}
-		r := byArtist[c.ArtistID]
-		if r == nil {
-			r = &row{ArtistID: c.ArtistID, Before: values{}, After: values{}}
-			byArtist[c.ArtistID] = r
-			rows = append(rows, r)
+		i, seen := at[c.ArtistID]
+		if !seen {
+			i = len(rows)
+			at[c.ArtistID] = i
+			rows = append(rows, mbtool.ArtistRow{ArtistID: c.ArtistID, Before: values{}, After: values{}})
 		}
 		for _, column := range columnsOf(c.Field) {
-			r.Before[column], r.After[column] = c.Before[column], c.After[column]
+			rows[i].Before[column], rows[i].After[column] = c.Before[column], c.After[column]
 		}
 	}
-	doc, err := json.Marshal(rows)
-	if err != nil {
-		return err
-	}
-	res := tx.Exec(writeSQL, map[string]any{"rows": string(doc), "now": time.Now().UTC()})
-	if res.Error != nil {
-		return fmt.Errorf("writing the values: %w", res.Error)
-	}
-	if res.RowsAffected != int64(len(rows)) {
-		return fmt.Errorf("writing the values: %d artists changed, the plan has %d", res.RowsAffected, len(rows))
-	}
-	return nil
+	return mbtool.WriteArtists(tx, writtenColumns, rows)
 }

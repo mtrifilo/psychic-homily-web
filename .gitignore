@@ -119,6 +119,9 @@ postgres-data/
 *.crt
 *.csr
 
+# Record files of the backend commands that write reviewed plans
+backend/**/*.jsonl
+
 # Google Cloud credentials
 *.json
 !package.json

@@ -74,7 +74,7 @@ func TestPartyNights_ProductReadsSeeTheNights(t *testing.T) {
 	assert.True(t, dj.IsPartyNight)
 	assert.Nil(t, dj.NightKind)
 	assert.Empty(t, dj.Artists)
-	assert.Equal(t, []contracts.ShowTextActResponse{{Name: "PSY Stage Test Act a-party-nights-1", Kind: strPtr("DJ set")}}, dj.TextActs)
+	assert.Equal(t, []contracts.ShowTextActResponse{{Name: "PSY Stage Test Act a-party-nights-1", Kind: strPtr("DJ set"), StatedPosition: intPtr(0)}}, dj.TextActs)
 	concert := read(concertKey)
 	assert.False(t, concert.IsPartyNight)
 	assert.Equal(t, concertTitle, concert.Title)
@@ -86,7 +86,7 @@ func TestPartyNights_ProductReadsSeeTheNights(t *testing.T) {
 	require.Len(t, mixed.Artists, 2)
 	assert.Equal(t, contracts.SetTypeHeadliner, mixed.Artists[0].SetType)
 	assert.Equal(t, contracts.SetTypeDefault, mixed.Artists[1].SetType)
-	assert.Equal(t, []contracts.ShowTextActResponse{{Name: "PSY Stage Test Act a-party-nights-2", Kind: strPtr("comedy"), Position: 1}}, mixed.TextActs,
+	assert.Equal(t, []contracts.ShowTextActResponse{{Name: "PSY Stage Test Act a-party-nights-2", Kind: strPtr("comedy"), Position: 1, StatedPosition: intPtr(1)}}, mixed.TextActs,
 		"the text-only act plays between the two artists")
 }
 

@@ -2,6 +2,8 @@ import { cn } from '@/lib/utils'
 
 interface LoadFailedStatusProps {
   failed: boolean
+  /** The words, where the way to try again is a control beside the line. */
+  message?: string
   className?: string
 }
 
@@ -12,10 +14,14 @@ interface LoadFailedStatusProps {
  * Render it from the start, not on the failure: a live region that arrives
  * with its message is not announced everywhere.
  */
-export function LoadFailedStatus({ failed, className }: LoadFailedStatusProps) {
+export function LoadFailedStatus({
+  failed,
+  message = "Couldn't load. Try again.",
+  className,
+}: LoadFailedStatusProps) {
   return (
     <p role="status" className={cn('text-xs text-muted-foreground', className)}>
-      {failed ? "Couldn't load. Try again." : null}
+      {failed ? message : null}
     </p>
   )
 }

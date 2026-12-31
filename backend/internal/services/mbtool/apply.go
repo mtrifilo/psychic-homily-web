@@ -78,7 +78,9 @@ const (
 	KindSave = "save"
 	// KindCorrect replaces values by a list.
 	KindCorrect = "correct"
-	KindUndo    = "undo"
+	// KindRepair takes back what came from a wrong match.
+	KindRepair = "repair"
+	KindUndo   = "undo"
 )
 
 // Plan is everything a confirmed run writes.
@@ -110,8 +112,10 @@ func DigestOf(label, target string, plan any) (string, error) {
 // ApplyRun is one run of a command that writes a reviewed plan.
 type ApplyRun[C any, P Plan[C]] struct {
 	Title, Target, Intro string
-	// Lock closes what the plan is checked against to other writers until the
-	// transaction ends. LockArtists when nil.
+	// Lock keeps other writers from what the plan reads besides the artists table.
+	// Only a confirmed run calls it, before the artists are locked: the API locks a
+	// release before it writes to its artists, and the opposite order could
+	// deadlock with it. It can be nil.
 	Lock func(tx *gorm.DB) error
 	// Make reads the database and plans. A confirmed run calls it again once it
 	// has the lock.
@@ -185,11 +189,12 @@ func (a ApplyRun[C, P]) confirm(database *gorm.DB, opts ApplyOptions, out *bytes
 		if err := SetWriteTimeouts(tx); err != nil {
 			return err
 		}
-		lock := a.Lock
-		if lock == nil {
-			lock = LockArtists
+		if a.Lock != nil {
+			if err := a.Lock(tx); err != nil {
+				return err
+			}
 		}
-		if err := lock(tx); err != nil {
+		if err := LockArtists(tx); err != nil {
 			return err
 		}
 		p, digest, err := a.plan(tx)

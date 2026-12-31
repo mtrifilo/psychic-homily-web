@@ -83,10 +83,10 @@ func (s selection) history(ours albums.Ours) (history, error) {
 	return h, nil
 }
 
-// lock closes what a save is planned from to other writers until the transaction
-// ends, while reads go on. The order is that of a release being created: two
-// transactions that each hold one of these and want the next would wait for each
-// other. A merge or a delete locks its artist or label first and the tables later,
+// lock closes what a save is planned from, besides the artists table, to other
+// writers until the transaction ends, while reads go on. The order is that of a
+// release being created: two transactions that each hold one of these and want the
+// next would wait for each other. A merge or a delete locks its artist or label first and the tables later,
 // so the rows that the new releases will refer to come before the tables.
 func (s selection) lock(tx *gorm.DB) error {
 	var artists, labels []uint
@@ -107,8 +107,8 @@ func (s selection) lock(tx *gorm.DB) error {
 	if err := tx.Exec(`SELECT id FROM labels WHERE id = ANY(?) ORDER BY id FOR KEY SHARE`, pq.Array(labels)).Error; err != nil {
 		return fmt.Errorf("locking the albums' labels: %w", err)
 	}
-	if err := tx.Exec(`LOCK TABLE releases, artist_releases, labels, artists IN SHARE ROW EXCLUSIVE MODE`).Error; err != nil {
-		return fmt.Errorf("locking the releases, labels and artists: %w", err)
+	if err := tx.Exec(`LOCK TABLE releases, artist_releases, labels IN SHARE ROW EXCLUSIVE MODE`).Error; err != nil {
+		return fmt.Errorf("locking the releases and labels: %w", err)
 	}
 	return nil
 }

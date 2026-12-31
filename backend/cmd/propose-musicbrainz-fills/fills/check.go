@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"psychic-homily-backend/internal/services/geo"
 	"psychic-homily-backend/internal/utils"
 	"psychic-homily-backend/internal/utils/urlguard"
 )
@@ -81,4 +82,28 @@ func CheckPlace(p Place) error {
 		return errors.New("a name is too long to store")
 	}
 	return nil
+}
+
+// CheckPlacePart is CheckPlace for one of city, state and country that a person
+// wrote: a US state has to be given as its code and a country by the name we
+// store.
+func CheckPlacePart(column, value string) error {
+	switch column {
+	case "city":
+		return CheckPlace(Place{City: value})
+	case "state":
+		if code, isName := utils.StateNameToAbbrev(value); isName && code != value {
+			return fmt.Errorf("we store the state %q as %s", value, code)
+		}
+		return CheckPlace(Place{State: value})
+	case "country":
+		iso, _ := geo.CountryToISO(value)
+		if name, known := geo.CanonicalCountryName(iso); !known {
+			return fmt.Errorf("our list of countries does not have %q", value)
+		} else if name != value {
+			return fmt.Errorf("we store the country %q as %q", value, name)
+		}
+		return CheckPlace(Place{Country: value})
+	}
+	return fmt.Errorf("%q is no part of a place", column)
 }

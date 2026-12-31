@@ -608,7 +608,7 @@ func (s *ApplySuite) TestGivesUpWhileAnotherWriterIsOpen() {
 	defer writer.Rollback()
 	s.Require().NoError(writer.Exec("INSERT INTO releases (title, slug) VALUES ('Kite', 'kite-by-hand')").Error)
 	_, err := s.run(s.confirmed(opts, digest))
-	s.ErrorContains(err, "not applied: locking the releases, labels and artists")
+	s.ErrorContains(err, "not applied: locking the releases and labels")
 }
 
 func (s *ApplySuite) TestUndoWaitsForASaveOfTheRelease() {

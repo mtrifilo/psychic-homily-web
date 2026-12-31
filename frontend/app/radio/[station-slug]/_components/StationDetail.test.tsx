@@ -11,8 +11,12 @@ vi.mock('@/features/radio', () => ({
   NetworkTabBar: () => <div data-testid="network-tab-bar" />,
   StationOnAirBox: () => <div data-testid="on-air" />,
   StationGraph: () => <div data-testid="station-graph" />,
-  StationPlaylistsFeed: () => <div data-testid="station-playlists" />,
-  // Prints the slug it mounted with, so a test can see a remount.
+  // This and the directory print the slug they mounted with, so a test can see
+  // a remount.
+  StationPlaylistsFeed: function PlaylistsFeedStub({ station }: { station: { slug: string } }) {
+    const [mountedWith] = useState(station.slug)
+    return <div data-testid="station-playlists">{mountedWith}</div>
+  },
   StationShowsDirectory: function ShowsDirectoryStub({ stationSlug }: { stationSlug: string }) {
     const [mountedWith] = useState(stationSlug)
     return <div data-testid="station-shows">{mountedWith}</div>
@@ -96,7 +100,7 @@ describe('StationDetail (PSY-1472)', () => {
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(2)
   })
 
-  it('starts the shows directory afresh for a sibling station', () => {
+  it('starts the playlists and the shows directory afresh for a sibling station', () => {
     const { rerender } = render(<StationDetail stationSlug="kexp" />)
     mockUseRadioStation.mockReturnValue({
       data: makeStation({ slug: 'kexp-2', name: 'KEXP 2' }),
@@ -104,6 +108,7 @@ describe('StationDetail (PSY-1472)', () => {
       error: null,
     })
     rerender(<StationDetail stationSlug="kexp-2" />)
+    expect(screen.getByTestId('station-playlists')).toHaveTextContent('kexp-2')
     expect(screen.getByTestId('station-shows')).toHaveTextContent('kexp-2')
   })
 })
