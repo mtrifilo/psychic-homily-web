@@ -39,7 +39,9 @@
 // takes its place, and none where that one is on the same page), "marks" (when the discography and the links were last read
 // from MusicBrainz) and "members" (computed links to bandmates that no other
 // source gives). Without it the dry run lists them and they stay. It works in a
-// later run too, which fills nothing that is empty again. Photos and roster labels are listed and never cleared, since
+// later run too. A later run fills no link or place that was empty before the
+// first one, not even one the first left out: it cannot tell that from one a person
+// emptied since. Photos and roster labels are listed and never cleared, since
 // nothing stored tells which match they came from.
 //
 // --confirm plans again with the artists table and the releases closed to other
