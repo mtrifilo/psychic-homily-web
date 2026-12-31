@@ -15,10 +15,10 @@
 // again goes on behind them, since what we have by now is passed over. A run that
 // finds everything here writes nothing.
 //
-// Give every later run the records of the earlier ones with --saved <record>, once
-// for each. An album in them that is gone was deleted by somebody, and stays out.
-// Without the record it would be created again. The record of a save that was
-// undone is left away.
+// Give every later run the records of all earlier ones, of saves and of undos, with
+// --earlier <record>, once for each. An album that a save created, that no undo
+// deleted and that is gone was deleted by somebody on the site, and stays out.
+// Without the records it would be created again, also from a newer report.
 //
 // --exclude names artists whose albums stay out, in the format of
 // propose-musicbrainz-albums, and at least one file is required, so that a
@@ -113,7 +113,7 @@ type options struct {
 	era          albums.Era
 	limit        int
 	excludePaths []string
-	savedPaths   []string
+	earlierPaths []string
 	undoPath     string
 }
 
@@ -125,7 +125,7 @@ func parseOptions(args []string) (options, error) {
 	flags.StringVar((*string)(&o.era), "era", "", `With --albums: which part of the report to save, "new", "older" or "undated"`)
 	flags.IntVar(&o.limit, "limit", 0, "With --albums: the most albums to save in this run (default: all of the era)")
 	mbtool.FilesFlag(flags, &o.excludePaths, "exclude", "With --albums, required: JSON list of artists whose albums stay out")
-	mbtool.FilesFlag(flags, &o.savedPaths, "saved", "With --albums: the record of an earlier save; what was deleted since stays out")
+	mbtool.FilesFlag(flags, &o.earlierPaths, "earlier", "With --albums: the record of an earlier save or undo; what somebody deleted since stays out")
 	flags.StringVar(&o.undoPath, "undo", "", "Instead of --albums: the record of the save to undo")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
@@ -138,8 +138,8 @@ func parseOptions(args []string) (options, error) {
 	switch {
 	case (o.albumsPath == "") == (o.undoPath == ""):
 		return options{}, errors.New("give either --albums <report> or --undo <record>")
-	case o.undoPath != "" && (o.era != "" || limited || len(o.excludePaths)+len(o.savedPaths) > 0):
-		return options{}, errors.New("--era, --limit, --exclude and --saved go with --albums; an undo takes the whole record")
+	case o.undoPath != "" && (o.era != "" || limited || len(o.excludePaths)+len(o.earlierPaths) > 0):
+		return options{}, errors.New("--era, --limit, --exclude and --earlier go with --albums; an undo takes the whole record")
 	case o.undoPath != "":
 		return o, nil
 	case !slices.Contains(albums.Eras, o.era):
@@ -196,18 +196,16 @@ func openSource(opts options, target string) (source, error) {
 	if err != nil {
 		return source{}, err
 	}
-	s := selection{report: r, era: opts.era, limit: opts.limit, excluded: excluded, saved: map[string]uint{}}
-	for _, path := range opts.savedPaths {
-		record, applied, err := readRecord(path, target)
+	s := selection{report: r, era: opts.era, limit: opts.limit, excluded: excluded}
+	for _, path := range opts.earlierPaths {
+		record, applied, err := mbtool.ReadRecord(path, checkRecord)
 		if err != nil {
 			return source{}, err
 		}
-		if !applied {
-			return source{}, fmt.Errorf("the record %s does not say that its save was committed; when its albums are not on the site, leave it away", path)
+		if err := madeOn(record, target); err != nil {
+			return source{}, err
 		}
-		for _, c := range record.Changes {
-			s.saved[c.ReleaseGroupID] = c.ReleaseID
-		}
+		s.earlier = append(s.earlier, earlierRun{path: path, applied: applied, Record: record})
 	}
 	limit := "none"
 	if opts.limit > 0 {
@@ -230,19 +228,19 @@ func openSource(opts options, target string) (source, error) {
 	}, nil
 }
 
-func readRecord(path, target string) (record mbtool.Record[change], applied bool, err error) {
-	if record, applied, err = mbtool.ReadSaved(path, checkSaved); err != nil {
-		return record, false, err
-	}
+func madeOn(record mbtool.Record[change], target string) error {
 	if record.Target != target {
-		return record, false, fmt.Errorf("the save of %s was made on %q, not on this database, %q", path, record.Target, target)
+		return fmt.Errorf("the %s was made on %q, not on this database, %q", record.Kind, record.Target, target)
 	}
-	return record, applied, nil
+	return nil
 }
 
 func openSaved(path, target string) (source, error) {
-	record, applied, err := readRecord(path, target)
+	record, applied, err := mbtool.ReadSaved(path, checkRecord)
 	if err != nil {
+		return source{}, err
+	}
+	if err := madeOn(record, target); err != nil {
 		return source{}, err
 	}
 	s := source{
@@ -296,9 +294,11 @@ func printPlan(out *bytes.Buffer, p plan) {
 		fmt.Fprintf(out, "  %s %q: %s\n", s.ReleaseGroupID, s.Title, s.Reason)
 	}
 	if p.Kind == mbtool.KindSave {
-		fmt.Fprintf(out, "\nHere already: %d\nLeft for another run by --limit: %d\nIn the records of earlier saves: %d\n", p.Here, p.Later, p.SavedBefore)
-		if p.Here > 0 && p.SavedBefore == 0 {
-			fmt.Fprintln(out, "NOTE: some are here. If an earlier run saved them, give its record with --saved, or what was deleted since comes back.")
+		fmt.Fprintf(out, "\nHere already: %d\nLeft for another run by --limit: %d\nRecords of earlier runs given: %d\n", p.Here, p.Later, p.Records)
+		if p.Records == 0 {
+			fmt.Fprintln(out, "NOTE: if there was an earlier save, give its record with --earlier, or an album of it that somebody deleted is created again.")
+		} else if p.Unrecorded > 0 {
+			fmt.Fprintf(out, "NOTE: %d of those here are in no record given. If an earlier run saved them, give its record too, or an album of it that somebody deleted is created again.\n", p.Unrecorded)
 		}
 		mbtool.SayGone(out, "Excluded artists", p.ExcludedGone)
 	}

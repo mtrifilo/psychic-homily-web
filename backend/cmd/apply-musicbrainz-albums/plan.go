@@ -77,8 +77,9 @@ type plan struct {
 	Here, Later int
 	// ExcludedGone, of a save, are the excluded artists that we do not have.
 	ExcludedGone []mbtool.GoneArtist
-	// SavedBefore counts the albums in the records of earlier saves.
-	SavedBefore int
+	// Records counts the records of earlier runs that a save was given, and
+	// Unrecorded those of Here that are in none of them.
+	Records, Unrecorded int
 }
 
 func (p plan) PlanKind() string      { return p.Kind }
@@ -105,10 +106,10 @@ func releaseIDs(changes []change) []uint {
 	return ids
 }
 
-// checkSaved refuses a record that this command cannot have written.
-func checkSaved(r mbtool.Record[change]) error {
-	if r.Kind != mbtool.KindSave {
-		return fmt.Errorf("it records %q, not a save", r.Kind)
+// checkRecord refuses a record that this command cannot have written.
+func checkRecord(r mbtool.Record[change]) error {
+	if r.Kind != mbtool.KindSave && r.Kind != mbtool.KindUndo {
+		return fmt.Errorf("it records %q, neither a save nor an undo", r.Kind)
 	}
 	releases, groups := map[uint]bool{}, map[string]bool{}
 	for _, c := range r.Changes {

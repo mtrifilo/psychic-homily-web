@@ -33,11 +33,28 @@ func appendLine(f *os.File, doc any) error {
 	return f.Sync()
 }
 
-// ReadSaved reads the record of a save, and whether it says the save was
+// ReadSaved is ReadRecord for the record of a save that is to be undone.
+func ReadSaved[C any](path string, check func(Record[C]) error) (Record[C], bool, error) {
+	r, applied, err := ReadRecord(path, func(r Record[C]) error {
+		if r.Kind != KindSave && r.Kind != KindCorrect {
+			return fmt.Errorf("it records %q, not a save", r.Kind)
+		}
+		return check(r)
+	})
+	if errors.Is(err, errRefused) {
+		err = fmt.Errorf("%s cannot be undone: %w", path, err)
+	}
+	return r, applied, err
+}
+
+// errRefused is in the error for a file that is a record and cannot be used.
+var errRefused = errors.New("the record is refused")
+
+// ReadRecord reads the record of a run, and whether it says the run was
 // committed. One whose commit failed does not say so, nor does one whose last
 // line was cut short; the first line, on disk before the commit, has it all.
 // check refuses a record that the command cannot have written.
-func ReadSaved[C any](path string, check func(Record[C]) error) (Record[C], bool, error) {
+func ReadRecord[C any](path string, check func(Record[C]) error) (Record[C], bool, error) {
 	fail := func(err error) (Record[C], bool, error) { return Record[C]{}, false, err }
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -54,16 +71,13 @@ func ReadSaved[C any](path string, check func(Record[C]) error) (Record[C], bool
 			return fail(fmt.Errorf("%s is not a record of this command: line 2: %w", path, err))
 		}
 	}
-	switch {
-	case r.Kind != KindSave && r.Kind != KindCorrect:
-		err = fmt.Errorf("it records %q, not a save", r.Kind)
-	case r.Target == "" || len(r.Changes) == 0:
-		err = errors.New("it names no database or no artist")
-	default:
+	if r.Target == "" || len(r.Changes) == 0 {
+		err = errors.New("it names no database or no change")
+	} else {
 		err = check(r)
 	}
 	if err != nil {
-		return fail(fmt.Errorf("%s cannot be undone: %w", path, err))
+		return fail(fmt.Errorf("%w: %s: %w", errRefused, path, err))
 	}
 	return r, end.Applied, nil
 }

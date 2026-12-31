@@ -420,38 +420,76 @@ func (s *ApplySuite) TestLimitGoesOnWhereTheLastRunStopped() {
 	s.Len(s.releases(), 5)
 }
 
-// An album that a person deleted after a first batch was judged by them.
-func (s *ApplySuite) TestWhatWasDeletedSinceStaysOut() {
+// An album that a person deleted after a save was judged by them. One that an undo
+// deleted was not.
+func (s *ApplySuite) TestWhatSomebodyDeletedStaysOut() {
+	sun := s.artist("Sun", 1)
+	for _, title := range []string{"Kite", "Gnosis", "Comet", "Eclipse"} {
+		s.propose(title, soon(), sun)
+	}
+	opts := s.options()
+	opts.limit = 2
+	first := s.apply(opts)
+	kite := s.release("Kite").ID
+	s.Require().NoError(catalog.NewReleaseService(s.db).DeleteRelease(kite))
+	reason := fmt.Sprintf(`"Kite": it was saved before, as release %d, and is gone since`, kite)
+
+	out, _ := s.dryRun(opts)
+	s.Contains(out, "NOTE: if there was an earlier save, give its record with --earlier")
+	opts.limit, opts.earlierPaths = 1, []string{first}
+	out, digest := s.dryRun(opts)
+	s.True(strings.HasPrefix(digest, "save1-skip1-"), digest)
+	s.Contains(out, reason)
+	s.NotContains(out, "NOTE:")
+	second := s.apply(opts)
+	s.release("Comet")
+
+	opts.limit, opts.earlierPaths = 0, []string{second}
+	out, _ = s.dryRun(opts)
+	s.Contains(out, "NOTE: 1 of those here are in no record given.")
+
+	undo := s.apply(options{undoPath: first})
+	opts.earlierPaths = []string{undo, first, second}
+	out, digest = s.dryRun(opts)
+	s.True(strings.HasPrefix(digest, "save2-skip1-"), digest)
+	s.Contains(out, reason)
+	s.Contains(out, `"Gnosis"`)
+}
+
+// A lost connection can leave the record of a committed run without its last line.
+func (s *ApplySuite) TestAnUnfinishedRecordIsJudgedByTheReleases() {
 	sun := s.artist("Sun", 1)
 	s.propose("Kite", soon(), sun)
 	s.propose("Gnosis", soon(), sun)
-	s.propose("Comet", soon(), sun)
 	opts := s.options()
-	opts.limit = 2
-	record := s.apply(opts)
-	kite := s.release("Kite").ID
-	s.Require().NoError(catalog.NewReleaseService(s.db).DeleteRelease(kite))
-
-	opts.limit = 0
+	unfinished := func(record string) string {
+		raw, err := os.ReadFile(record)
+		s.Require().NoError(err)
+		first, _, _ := strings.Cut(string(raw), "\n")
+		path := filepath.Join(s.T().TempDir(), "unfinished.jsonl")
+		s.Require().NoError(os.WriteFile(path, []byte(first+"\n"), 0o600))
+		return path
+	}
+	saved := unfinished(s.apply(opts))
+	s.Require().NoError(catalog.NewReleaseService(s.db).DeleteRelease(s.release("Kite").ID))
+	opts.earlierPaths = []string{saved}
 	out, _ := s.dryRun(opts)
-	s.Contains(out, "NOTE: some are here. If an earlier run saved them, give its record with --saved")
-	opts.savedPaths = []string{record}
-	out, digest := s.dryRun(opts)
-	s.True(strings.HasPrefix(digest, "save1-skip1-"), digest)
-	s.Contains(out, fmt.Sprintf(`"Kite": it was saved before, as release %d, and is gone since`, kite))
-	s.NotContains(out, "NOTE: some are here")
-	s.apply(opts)
-	s.Len(s.releases(), 2)
-	s.release("Comet")
+	s.Contains(out, `"Kite": it was saved before`)
 
-	raw, err := os.ReadFile(record)
+	undone := unfinished(s.apply(options{undoPath: saved}))
+	_, err := s.run(opts)
+	s.ErrorContains(err, "does not say that its save was committed, and none of its releases is here")
+	opts.earlierPaths = []string{undone}
+	s.dryRun(opts)
+	s.apply(opts)
+	raw, err := os.ReadFile(undone)
 	s.Require().NoError(err)
-	first, _, _ := strings.Cut(string(raw), "\n")
-	unfinished := filepath.Join(s.T().TempDir(), "unfinished.jsonl")
-	s.Require().NoError(os.WriteFile(unfinished, []byte(first+"\n"), 0o600))
-	opts.savedPaths = []string{unfinished}
+	var record mbtool.Record[change]
+	s.Require().NoError(json.Unmarshal(raw, &record))
+	record.Changes[0].ReleaseID = s.release("Gnosis").ID
+	opts.earlierPaths = []string{s.write("undo.json", record)}
 	_, err = s.run(opts)
-	s.ErrorContains(err, "does not say that its save was committed")
+	s.ErrorContains(err, "does not say that its undo was committed, and releases of it are here")
 }
 
 func (s *ApplySuite) TestUndoDeletesOnlyWhatNobodyTouched() {

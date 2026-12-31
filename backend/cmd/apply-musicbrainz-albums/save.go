@@ -30,8 +30,57 @@ type selection struct {
 	// limit is the most albums to save, or 0 for all.
 	limit    int
 	excluded mbtool.Exclusions
-	// saved are the releases that earlier runs created, by MusicBrainz id.
+	earlier  []earlierRun
+}
+
+// earlierRun is the record of a save or an undo.
+type earlierRun struct {
+	path    string
+	applied bool
+	mbtool.Record[change]
+}
+
+// history is what the records of earlier runs say.
+type history struct {
+	// recorded are the MusicBrainz ids of all albums in them.
+	recorded map[string]bool
+	// saved are the releases that they created and did not delete, by MusicBrainz id.
 	saved map[string]uint
+}
+
+// history reads the records given. Of one that does not say its run was committed,
+// the releases tell: a run is one transaction, so either all it did is there or
+// nothing.
+func (s selection) history(ours albums.Ours) (history, error) {
+	h := history{recorded: map[string]bool{}, saved: map[string]uint{}}
+	here, undone := map[uint]string{}, map[uint]bool{}
+	for _, r := range ours.Releases {
+		here[r.ReleaseID] = r.ReleaseGroupID
+	}
+	for _, run := range s.earlier {
+		some := slices.ContainsFunc(run.Changes, func(c change) bool { return here[c.ReleaseID] == c.ReleaseGroupID })
+		switch {
+		case run.applied:
+		case run.Kind == mbtool.KindSave && !some:
+			return h, fmt.Errorf("the record %s does not say that its save was committed, and none of its releases is here: leave it away", run.path)
+		case run.Kind == mbtool.KindUndo && some:
+			return h, fmt.Errorf("the record %s does not say that its undo was committed, and releases of it are here: leave it away", run.path)
+		}
+		for _, c := range run.Changes {
+			h.recorded[c.ReleaseGroupID] = true
+			if run.Kind == mbtool.KindUndo {
+				undone[c.ReleaseID] = true
+			}
+		}
+	}
+	for _, run := range s.earlier {
+		for _, c := range run.Changes {
+			if !undone[c.ReleaseID] {
+				h.saved[c.ReleaseGroupID] = c.ReleaseID
+			}
+		}
+	}
+	return h, nil
 }
 
 // lock closes what a save is planned from to other writers until the transaction
@@ -71,17 +120,24 @@ func (s selection) planSave(ours albums.Ours, at time.Time) (plan, error) {
 	if err != nil {
 		return plan{}, err
 	}
-	p := plan{Kind: mbtool.KindSave, ExcludedGone: check.excludedGone, SavedBefore: len(s.saved)}
+	before, err := s.history(ours)
+	if err != nil {
+		return plan{}, err
+	}
+	p := plan{Kind: mbtool.KindSave, ExcludedGone: check.excludedGone, Records: len(s.earlier)}
 	for _, a := range s.report.Proposed {
 		if a.Era != s.era {
 			continue
 		}
 		if check.has[a.ReleaseGroupID] {
 			p.Here++
+			if !before.recorded[a.ReleaseGroupID] {
+				p.Unrecorded++
+			}
 			continue
 		}
 		reason := check.whyNot(a)
-		if id, ok := s.saved[a.ReleaseGroupID]; ok {
+		if id, ok := before.saved[a.ReleaseGroupID]; ok {
 			reason = fmt.Sprintf("it was saved before, as release %d, and is gone since", id)
 		}
 		switch {

@@ -15,7 +15,7 @@ func TestParseOptions(t *testing.T) {
 	confirm := []string{"--confirm", "--expect-plan", "x", "--record", "n"}
 	with := func(a []string, b ...string) []string { return append(append([]string{}, a...), b...) }
 
-	for _, args := range [][]string{save, undo, with(save, "--limit", "25"), with(save, "--exclude", "y"), with(save, "--saved", "r", "--saved", "s"), with(save, confirm...), with(undo, confirm...)} {
+	for _, args := range [][]string{save, undo, with(save, "--limit", "25"), with(save, "--exclude", "y"), with(save, "--earlier", "r", "--earlier", "s"), with(save, confirm...), with(undo, confirm...)} {
 		_, err := parseOptions(args)
 		require.NoError(t, err, args)
 	}
@@ -31,7 +31,7 @@ func TestParseOptions(t *testing.T) {
 		"an undo with an era":  with(undo, "--era", "new"),
 		"an undo with a limit": with(undo, "--limit", "3"),
 		"an undo with a list":  with(undo, "--exclude", "x"),
-		"an undo of a second":  with(undo, "--saved", "x"),
+		"an undo of a second":  with(undo, "--earlier", "x"),
 		"confirm alone":        with(save, "--confirm"),
 		"a stray argument":     with(save, "yes", "--confirm"),
 	} {
@@ -40,23 +40,25 @@ func TestParseOptions(t *testing.T) {
 	}
 }
 
-func TestCheckSaved(t *testing.T) {
+func TestCheckRecord(t *testing.T) {
 	good := func() change {
 		return change{ReleaseID: 5, ReleaseGroupID: groupID(1), Title: "Kite", Type: "lp", Artists: []credit{{ArtistID: 1, Name: "Sun", Role: "main"}}}
 	}
 	record := func(changes ...change) mbtool.Record[change] {
 		return mbtool.Record[change]{Kind: mbtool.KindSave, Target: "a database", Changes: changes}
 	}
-	require.NoError(t, checkSaved(record(good())))
+	require.NoError(t, checkRecord(record(good())))
 	other := good()
 	other.ReleaseGroupID = groupID(2)
-	assert.ErrorContains(t, checkSaved(record(good(), other)), "there twice")
+	assert.ErrorContains(t, checkRecord(record(good(), other)), "there twice")
 	other = good()
 	other.ReleaseID = 6
-	assert.ErrorContains(t, checkSaved(record(good(), other)), "there twice")
+	assert.ErrorContains(t, checkRecord(record(good(), other)), "there twice")
 	undo := record(good())
 	undo.Kind = mbtool.KindUndo
-	assert.ErrorContains(t, checkSaved(undo), "not a save")
+	require.NoError(t, checkRecord(undo))
+	undo.Kind = mbtool.KindCorrect
+	assert.ErrorContains(t, checkRecord(undo), "neither a save nor an undo")
 	for name, spoil := range map[string]func(*change){
 		"no release id": func(c *change) { c.ReleaseID = 0 },
 		"no group id":   func(c *change) { c.ReleaseGroupID = "x" },
@@ -65,6 +67,6 @@ func TestCheckSaved(t *testing.T) {
 	} {
 		c := good()
 		spoil(&c)
-		assert.Error(t, checkSaved(record(c)), name)
+		assert.Error(t, checkRecord(record(c)), name)
 	}
 }
