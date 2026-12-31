@@ -12,10 +12,10 @@ const (
 	mixedKey   = "mixed"
 
 	// Show dates, in days after today. The venue's page and the show page's
-	// "more at" rail list a room in date order and cut it short, so these sit
-	// ahead of the other scenarios' shows, and the party nights sit ahead of
-	// the concert: where the concert is listed, a missing party night was left
-	// out and not cut off.
+	// "more at" rail list a room in date order and cut it short, so these come
+	// early, and the party nights come before the concert: where the concert is
+	// listed, a missing party night was left out and not cut off. Another
+	// scenario's shows can fall on the same days and push the concert off.
 	partyOffset   = 1
 	concertOffset = 2
 	mixedOffset   = 3

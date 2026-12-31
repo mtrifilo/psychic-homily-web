@@ -8,7 +8,8 @@
 // text-only names they bill. A
 // scenario may store its shows untitled, as real listings are, so a show is
 // found by its marker or its bill, never by its title. clean removes exactly
-// those rows, and refuses if any row it did not create points at them. It
+// those rows, with the link and community label that nightly jobs derive from a
+// bill two test artists share, and refuses if any other row points at them. It
 // reads stage's database address from Railway at run time, keeps it in
 // memory, and refuses unless Railway describes stage and the database is not
 // production's (internal/stageguard).

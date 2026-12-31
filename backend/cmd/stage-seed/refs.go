@@ -163,6 +163,15 @@ func foreignRefs(tx *gorm.DB, doomed, owned rowSet, testUsers []int64) ([]foreig
 		}
 		add(k.child+"."+k.column+" -> "+k.parent, n)
 	}
+	for _, c := range linkClaims() {
+		// #nosec G201 -- table and condition are linkClaims' literals.
+		n, err := count(tx, fmt.Sprintf("SELECT count(*) FROM %s x WHERE (x.source_artist_id = ANY(?) OR x.target_artist_id = ANY(?)) AND %s",
+			c.table, c.claim.sql), append([]any{idArray(doomed.artists), idArray(doomed.artists)}, c.claim.args...)...)
+		if err != nil {
+			return nil, fmt.Errorf("references from %s: %w", c.table, err)
+		}
+		add(c.table+" -> artists", n)
+	}
 
 	poly, err := polymorphicRefs(tx, doomed, testUsers)
 	if err != nil {
@@ -326,7 +335,7 @@ func ownedChildPredicate(child string, owned rowSet) clause {
 	case "show_text_acts":
 		return clause{"c.show_id = ANY(?) AND " + ownedTextActSQL("c"), []any{s}}
 	case "artist_relationships":
-		return ownedArtistLink("c", owned.artists)
+		return derivedArtistLink("c", owned.artists)
 	case "artist_communities":
 		// The nightly job rebuilds this table whole from the links, so a row
 		// labelled by a tool artist holds nobody's data. A community takes in a
@@ -345,26 +354,51 @@ func ownedChildPredicate(child string, owned rowSet) clause {
 }
 
 // ownedTextActSQL is the condition under which a text-only name on a tool show
-// is the tool's own. A name anyone else added to that show is theirs.
+// is the tool's own: one textActName gives. Any other name on that show is
+// somebody else's.
 func ownedTextActSQL(alias string) string {
-	return "starts_with(" + alias + ".act_name, '" + textActPrefix + "')"
+	return alias + ".act_name ~ '^" + textActPrefix + "[a-z0-9]+-[a-z-]+-[0-9]+$'"
 }
 
-// ownedArtistLink is the condition under which an artist_relationships row is
-// only a fact about the tool's own bills: the nightly derivation computed it
-// from the shows two test artists share, no other source asserts it and nobody
-// voted on it. The votes and assertions hang off the link, not off a catalogue
-// row, so foreignKeysInto does not see them and this is where they are checked.
-func ownedArtistLink(alias string, artists []int64) clause {
-	source, _ := catalogm.ComputedRelationshipSource(catalogm.RelationshipTypeSharedBills)
-	const sameLink = `x.source_artist_id = %[1]s.source_artist_id
-		AND x.target_artist_id = %[1]s.target_artist_id AND x.relationship_type = %[1]s.relationship_type`
+// derivedArtistLink is the condition under which an artist_relationships row is
+// what the nightly derivation computes from the shows two test artists share.
+func derivedArtistLink(alias string, artists []int64) clause {
 	// #nosec G201 -- alias is a literal at every call; values are bound.
 	return clause{fmt.Sprintf(`%[1]s.relationship_type = ? AND %[1]s.auto_derived
-		AND %[1]s.source_artist_id = ANY(?) AND %[1]s.target_artist_id = ANY(?)
-		AND NOT EXISTS (SELECT 1 FROM artist_relationship_assertions x WHERE `+sameLink+` AND x.source <> ?)
-		AND NOT EXISTS (SELECT 1 FROM artist_relationship_votes x WHERE `+sameLink+`)`, alias),
-		[]any{catalogm.RelationshipTypeSharedBills, idArray(artists), idArray(artists), source}}
+		AND %[1]s.source_artist_id = ANY(?) AND %[1]s.target_artist_id = ANY(?)`, alias),
+		[]any{catalogm.RelationshipTypeSharedBills, idArray(artists), idArray(artists)}}
+}
+
+// linkClaim is a table whose rows (aliased x) hang off an artist_relationships
+// row by its three-column key, and the condition under which such a row is
+// somebody's own say about the link. No foreign key into a catalogue table
+// leads to them, so foreignKeysInto does not find these.
+type linkClaim struct {
+	table string
+	claim clause
+}
+
+func linkClaims() []linkClaim {
+	derivation, _ := catalogm.ComputedRelationshipSource(catalogm.RelationshipTypeSharedBills)
+	return []linkClaim{
+		{"artist_relationship_votes", clause{"TRUE", nil}},
+		{"artist_relationship_assertions", clause{"NOT (x.relationship_type = ? AND x.source = ?)",
+			[]any{catalogm.RelationshipTypeSharedBills, derivation}}},
+	}
+}
+
+// unclaimedDerivedLink is derivedArtistLink for a link that nobody has a
+// linkClaim on: the only links clean deletes.
+func unclaimedDerivedLink(alias string, artists []int64) clause {
+	own := derivedArtistLink(alias, artists)
+	for _, c := range linkClaims() {
+		// #nosec G201 -- alias and table are literals; values are bound.
+		own.sql += fmt.Sprintf(` AND NOT EXISTS (SELECT 1 FROM %[2]s x WHERE x.source_artist_id = %[1]s.source_artist_id
+			AND x.target_artist_id = %[1]s.target_artist_id AND x.relationship_type = %[1]s.relationship_type AND `,
+			alias, c.table) + c.claim.sql + ")"
+		own.args = append(own.args, c.claim.args...)
+	}
+	return own
 }
 
 // idArray binds ids as a Postgres array that is never NULL. A nil slice would

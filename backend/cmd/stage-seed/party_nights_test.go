@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -101,7 +102,7 @@ func TestPartyNights_ConvergesOnASecondRun(t *testing.T) {
 	for name, stmt := range map[string]string{
 		"kind and place of a name": `UPDATE show_text_acts SET act_kind = NULL, position = 0`,
 		"a name taken off":         `DELETE FROM show_text_acts`,
-		"a name added":             `INSERT INTO show_text_acts (show_id, act_name, position) SELECT id, 'PSY Stage Test Act x', 0 FROM shows WHERE source_event_id = 'a/party-nights/disco'`,
+		"a name added":             `INSERT INTO show_text_acts (show_id, act_name, position) SELECT id, 'PSY Stage Test Act a-party-nights-9', 0 FROM shows WHERE source_event_id = 'a/party-nights/disco'`,
 		"kind of night":            `UPDATE shows SET night_kind = 'karaoke' WHERE source_event_id LIKE 'a/party-nights/%'`,
 		"party night mark":         `UPDATE shows SET is_party_night = NOT is_party_night WHERE source_event_id LIKE 'a/party-nights/%'`,
 		"bill order":               `UPDATE show_artists SET position = 1 - position`,
@@ -174,7 +175,13 @@ func TestClean_TakesTheRowsDerivedFromATestBill(t *testing.T) {
 	assert.Contains(t, mustSeed(t, f.db, "party-nights", "--confirm"), "No changes")
 
 	assert.Contains(t, mustSeed(t, f.db, "clean"), "would remove 1 links derived between test artists")
-	mustSeed(t, f.db, "clean", "--confirm")
+	out := mustSeed(t, f.db, "clean", "--confirm")
+	_, after, found := strings.Cut(out, "After:")
+	require.True(t, found, out)
+	for table, inScope := range map[string]int{"show_text_acts": 2, "artist_relationships": 1, "artist_communities": 1} {
+		assert.Regexp(t, fmt.Sprintf(`(?m)^\s+%s +\d+ +%d$`, table, inScope), strings.TrimSuffix(out, after), "counted before")
+		assert.Regexp(t, fmt.Sprintf(`(?m)^\s+%s +\d+ +0$`, table), after, "gone after")
+	}
 	assert.Equal(t, start, tableCounts(t, f.db))
 	assert.Equal(t, kept, snapshot(t, f.db), "instance b is untouched")
 
@@ -197,19 +204,22 @@ func TestPartyNights_RefusesOverSomeoneElsesRows(t *testing.T) {
 	const testPair = `(SELECT min(id) AS a, max(id) AS b FROM artists WHERE data_source = 'stage_seed') p`
 	for name, tc := range map[string]struct {
 		stmt    string
+		table   string // the refusal names it
 		reseeds bool
 	}{
 		"a name added to a test show": {`INSERT INTO show_text_acts (show_id, act_name, position)
-			SELECT id, 'Somebody''s DJ', 5 FROM shows WHERE source_event_id = 'a/party-nights/disco'`, false},
+			SELECT id, 'Somebody''s DJ', 5 FROM shows WHERE source_event_id = 'a/party-nights/disco'`, "show_text_acts", false},
+		"a name that only starts like the tool's": {`INSERT INTO show_text_acts (show_id, act_name, position)
+			SELECT id, 'PSY Stage Test Act x', 5 FROM shows WHERE source_event_id = 'a/party-nights/disco'`, "show_text_acts", false},
 		"a vote on the test artists' link": {fmt.Sprintf(`INSERT INTO artist_relationship_votes (source_artist_id, target_artist_id, relationship_type, user_id, direction)
-			SELECT p.a, p.b, 'shared_bills', (SELECT id FROM users WHERE email = 'stranger@example.org'), 1 FROM %s`, testPair), true},
+			SELECT p.a, p.b, 'shared_bills', (SELECT id FROM users WHERE email = 'stranger@example.org'), 1 FROM %s`, testPair), "artist_relationship_votes", true},
 		"another source asserts the link": {fmt.Sprintf(`INSERT INTO artist_relationship_assertions (source_artist_id, target_artist_id, relationship_type, source)
-			SELECT p.a, p.b, 'shared_bills', 'editor' FROM %s`, testPair), true},
+			SELECT p.a, p.b, 'shared_bills', 'editor' FROM %s`, testPair), "artist_relationship_assertions", true},
 		"a link of another kind": {fmt.Sprintf(`INSERT INTO artist_relationships (source_artist_id, target_artist_id, relationship_type)
-			SELECT p.a, p.b, 'similar' FROM %s`, testPair), true},
+			SELECT p.a, p.b, 'similar' FROM %s`, testPair), "artist_relationships.", true},
 		"a link to a real artist": {`WITH real AS (INSERT INTO artists (name, created_at, updated_at) VALUES ('Real One', NOW(), NOW()) RETURNING id)
 			INSERT INTO artist_relationships (source_artist_id, target_artist_id, relationship_type, auto_derived)
-			SELECT min(a.id), real.id, 'shared_bills', true FROM artists a, real WHERE a.data_source = 'stage_seed' GROUP BY real.id`, true},
+			SELECT min(a.id), real.id, 'shared_bills', true FROM artists a, real WHERE a.data_source = 'stage_seed' GROUP BY real.id`, "artist_relationships.", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := setup(t)
@@ -226,6 +236,7 @@ func TestPartyNights_RefusesOverSomeoneElsesRows(t *testing.T) {
 				out, err := seed(t, f.db, args...)
 				require.Error(t, err, out)
 				assert.Contains(t, err.Error(), "did not create")
+				assert.Contains(t, err.Error(), "("+tc.table)
 			}
 			_, err = seed(t, f.db, "party-nights", "--confirm")
 			if tc.reseeds {

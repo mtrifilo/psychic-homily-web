@@ -861,14 +861,14 @@ func (s *seeder) remove(doomed rowSet) error {
 
 // removeArtistLinks deletes the derived links of doomed artists, whose foreign
 // key to artists has no cascade. foreignRefs has proven every link of theirs to
-// be one ownedArtistLink accepts; the delete repeats the condition, so a link
+// be derived and unclaimed; the delete repeats the condition, so a link
 // somebody claims meanwhile stays, and the artist delete then fails and rolls
 // the run back.
 func (s *seeder) removeArtistLinks(doomed, owned []int64) error {
 	if len(doomed) == 0 {
 		return nil
 	}
-	own := ownedArtistLink("r", owned)
+	own := unclaimedDerivedLink("r", owned)
 	return s.removeWhere("links derived between test artists",
 		"artist_relationships r WHERE (r.source_artist_id = ANY(?) OR r.target_artist_id = ANY(?)) AND "+own.sql,
 		append([]any{idArray(doomed), idArray(doomed)}, own.args...)...)
