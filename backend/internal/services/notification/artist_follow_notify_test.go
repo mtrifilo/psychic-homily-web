@@ -794,7 +794,7 @@ func (s *NotificationFilterSuite) TestArtistAlert_InboxRowNamesTheArtistAndLinks
 	s.Equal(artistID, *e.SubjectEntityID)
 	s.Equal("Oneida", e.AlertArtistName)
 	s.Equal("Oneida at Valley Bar", e.AlertShowTitle)
-	s.Contains(e.AlertShowURL, "/shows/Oneida at Valley Bar")
+	s.Equal("/shows/Oneida at Valley Bar", e.AlertShowURL)
 	s.Empty(e.FilterName,
 		"an artist alert must not inherit the scene label the show branch synthesizes for filter_id NULL rows")
 

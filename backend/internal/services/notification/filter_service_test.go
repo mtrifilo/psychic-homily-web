@@ -1279,7 +1279,7 @@ func (s *NotificationFilterSuite) TestGetUserNotifications_EnrichesRequestFulfil
 	e := entries[0]
 	s.Assert().Equal(notificationm.NotificationEntityRequestFulfillmentProposed, e.EntityType)
 	s.Assert().Equal("Add Local Band XYZ", e.RequestTitle)
-	s.Assert().Equal(fmt.Sprintf("http://localhost:3000/requests/%d", req.ID), e.RequestURL)
+	s.Assert().Equal(fmt.Sprintf("/requests/%d", req.ID), e.RequestURL)
 }
 
 // TestGetUserNotifications_RequestFulfillment_DeletedRequest verifies a
@@ -1496,4 +1496,5 @@ func (s *NotificationFilterSuite) TestGetUserNotifications_PurgedCommenter() {
 	s.Equal("[deleted]", entries[0].CommenterName)
 	s.Empty(entries[0].CommenterUsername)
 	s.Equal("hello", entries[0].CommentExcerpt)
+	s.Equal(fmt.Sprintf("/artists/%d#comment-%d", artist.ID, comment.ID), entries[0].CommentURL)
 }

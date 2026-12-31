@@ -1555,13 +1555,7 @@ func (s *NotificationFilterService) enrichArtistShowAlertNotifications(entries [
 			e.AlertShowVenueName = *show.VenueName
 		}
 		e.AlertShowTimezone = alertZoneName(show.VenueTimezone, derefString(show.VenueState))
-		// Same slug-then-id fallback showEmailContent uses: entity slugs are
-		// nullable, and "/shows/" with an empty slug resolves to the index.
-		if show.Slug != nil && *show.Slug != "" {
-			e.AlertShowURL = fmt.Sprintf("%s/shows/%s", s.frontendURL, *show.Slug)
-		} else {
-			e.AlertShowURL = fmt.Sprintf("%s/shows/%d", s.frontendURL, e.EntityID)
-		}
+		e.AlertShowURL = entityPath("shows", show.Slug, e.EntityID)
 	}
 }
 
@@ -1766,7 +1760,7 @@ func (s *NotificationFilterService) enrichVenueShowAlertNotifications(
 				ID:        m.ShowID,
 				Title:     m.Title,
 				EventDate: m.EventDate,
-				URL:       entityURL(s.frontendURL, "shows", m.Slug, m.ShowID),
+				URL:       entityPath("shows", m.Slug, m.ShowID),
 			})
 			if strings.TrimSpace(m.Title) == "" {
 				untitled = append(untitled, m.ShowID)
@@ -1823,7 +1817,7 @@ func (s *NotificationFilterService) enrichVenueShowAlertNotifications(
 			continue
 		}
 		e.AlertVenueName = v.Name
-		e.AlertVenueURL = venueAlertDayURL(s.frontendURL, v.Slug, v.ID, e.AlertBucket)
+		e.AlertVenueURL = venueAlertDayPath(v.Slug, v.ID, e.AlertBucket)
 		e.AlertShowTimezone = alertZoneName(v.Timezone, v.State)
 	}
 }
@@ -1891,7 +1885,7 @@ func (s *NotificationFilterService) enrichRequestNotifications(entries []contrac
 			continue // request deleted — leave fields empty; UI degrades gracefully
 		}
 		e.RequestTitle = title
-		e.RequestURL = fmt.Sprintf("%s/requests/%d", s.frontendURL, e.EntityID)
+		e.RequestURL = fmt.Sprintf("/requests/%d", e.EntityID)
 	}
 }
 
@@ -1985,10 +1979,10 @@ func (s *NotificationFilterService) enrichCommentNotifications(entries []contrac
 		e.CommentExcerpt = engagement.BuildExcerpt(c.Body, commentInboxExcerptMaxRunes)
 		e.CommentEntityType = c.EntityType
 		e.CommentEntityID = c.EntityID
-		entityURL, entityName := s.formatEntityURL(c.EntityType, c.EntityID, entitiesByTypeID)
+		path, entityName := formatEntityPath(c.EntityType, c.EntityID, entitiesByTypeID)
 		e.CommentEntityName = entityName
-		if entityURL != "" {
-			e.CommentURL = fmt.Sprintf("%s#comment-%d", entityURL, c.ID)
+		if path != "" {
+			e.CommentURL = fmt.Sprintf("%s#comment-%d", path, c.ID)
 		}
 	}
 }
@@ -2060,11 +2054,11 @@ func (s *NotificationFilterService) loadParentEntitiesByType(comments map[uint]c
 	return shared.LoadCommentEntityNames(s.db, idListByType, viewer)
 }
 
-// formatEntityURL builds the (URL, display-name) pair for a comment's
+// formatEntityPath builds the (root-relative path, display-name) pair for a comment's
 // parent entity from the pre-loaded per-type map. Falls back to "<type>
-// #<id>" + slug-less URL when the entity row wasn't pre-loaded (deleted
+// #<id>" + slug-less path when the entity row wasn't pre-loaded (deleted
 // since notification minted, or unknown entity_type).
-func (s *NotificationFilterService) formatEntityURL(entityType string, entityID uint, entitiesByTypeID map[string]map[uint]entityNameRow) (url, name string) {
+func formatEntityPath(entityType string, entityID uint, entitiesByTypeID map[string]map[uint]entityNameRow) (path, name string) {
 	pathSegment, _, _, ok := commentEntityPathAndTable(entityType)
 	if !ok {
 		return "", ""
@@ -2073,16 +2067,16 @@ func (s *NotificationFilterService) formatEntityURL(entityType string, entityID 
 	row, hasRow := byID[entityID]
 	switch {
 	case hasType && hasRow && row.Slug != "":
-		url = fmt.Sprintf("%s/%s/%s", s.frontendURL, pathSegment, row.Slug)
+		path = fmt.Sprintf("/%s/%s", pathSegment, row.Slug)
 	default:
-		url = fmt.Sprintf("%s/%s/%d", s.frontendURL, pathSegment, entityID)
+		path = fmt.Sprintf("/%s/%d", pathSegment, entityID)
 	}
 	if hasRow && row.Name != "" {
 		name = row.Name
 	} else {
 		name = fmt.Sprintf("%s #%d", entityType, entityID)
 	}
-	return url, name
+	return path, name
 }
 
 // GetUnreadCount returns the number of unread notifications for viewer.

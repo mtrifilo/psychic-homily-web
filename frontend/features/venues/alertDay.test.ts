@@ -17,8 +17,8 @@ describe('parseVenueAlertDay', () => {
   // backend/internal/services/notification assert, so a rename on one side
   // alone fails here or there.
   it('reads the address the backend builds for an alert link', () => {
-    const link = 'http://localhost:3000/venues/Valley Bar#added-2026-11-19'
-    expect(parseVenueAlertDay(new URL(link).hash)).toBe('2026-11-19')
+    const link = '/venues/Valley Bar#added-2026-11-19'
+    expect(parseVenueAlertDay(new URL(link, 'https://x.test').hash)).toBe('2026-11-19')
     expect(VENUE_ALERT_DAY_FRAGMENT_PREFIX).toBe('added-')
   })
 
