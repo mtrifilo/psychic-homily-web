@@ -3,6 +3,7 @@ import { expect, type Page } from '@playwright/test'
 import { runE2ESql } from '../e2e-db'
 import { fillDateOfBirth } from '../helpers/date-of-birth'
 import { createSessionToken } from '../helpers/jwt'
+import { BACKEND_FRONTEND_URL } from '../site-address'
 
 // Every account here is made by its own test, so nothing touches the seeded users.
 
@@ -44,9 +45,24 @@ async function ageTheSignIn(page: Page, userId: number, email: string) {
   await page.context().addCookies([{ ...cookie!, value }])
 }
 
+/**
+ * The backend deletes an account without a password only for a request from our
+ * own site. On production it knows both addresses of the site
+ * (backend/internal/config/backend_origin.go, checked by the Go tests); here it
+ * knows only its FRONTEND_URL, so the request names that one.
+ */
+async function deleteFromTheBackendsAddress(page: Page) {
+  await page.route('**/auth/account/delete', route =>
+    route.continue({
+      headers: { ...route.request().headers(), origin: BACKEND_FRONTEND_URL },
+    })
+  )
+}
+
 test('an account with no password signs in again and deletes itself', async ({ page }) => {
   const email = `e2e-delete-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@test.local`
   await addPlatformAuthenticator(page)
+  await deleteFromTheBackendsAddress(page)
   await signUpWithPasskey(page, email)
   const userId = Number(runE2ESql(`SELECT id FROM users WHERE email = '${email}'`))
   const isOpen = () => runE2ESql(`SELECT is_active AND deleted_at IS NULL FROM users WHERE id = ${userId}`)

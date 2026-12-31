@@ -10,6 +10,11 @@ import * as net from 'net'
 import * as http from 'http'
 import pLimit from 'p-limit'
 import { BACKEND_BASE_URL, BACKEND_PORT } from './backend-url'
+import {
+  BACKEND_FRONTEND_URL,
+  PAGE_ORIGIN,
+  startSiteRedirect,
+} from './site-address'
 // PSY-1663: shared with the seed-restore helper the admin specs use, so the
 // database this seeds and the one they restore rows in cannot drift apart.
 import { E2E_DATABASE_URL as E2E_DB_URL } from './e2e-db'
@@ -205,7 +210,11 @@ function startBackend(): ChildProcess {
       BACKEND_PUBLIC_URL: BACKEND_BASE_URL,
       JWT_SECRET_KEY: 'e2e-jwt-secret-key-for-testing-only',
       OAUTH_SECRET_KEY: 'e2e-oauth-secret-key-for-testing-only',
-      CORS_ALLOWED_ORIGINS: 'http://localhost:3000',
+      // Not the page's own origin, as on production (./site-address.ts). The
+      // two lists below name the page's origin because they default to this.
+      FRONTEND_URL: BACKEND_FRONTEND_URL,
+      CORS_ALLOWED_ORIGINS: PAGE_ORIGIN,
+      WEBAUTHN_RP_ORIGINS: PAGE_ORIGIN,
       SESSION_SECURE: 'false',
       SESSION_SAME_SITE: 'lax',
       DISCORD_NOTIFICATIONS_ENABLED: 'false',
@@ -477,6 +486,7 @@ export default async function globalSetup() {
         `See e2e/playwright.external.config.ts.`
     )
   }
+  await startSiteRedirect()
   startBackend()
 
   // 4. Wait for backend health
