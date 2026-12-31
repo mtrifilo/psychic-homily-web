@@ -1,7 +1,6 @@
 import type { APIClient } from "./api";
 import {
   matchByName,
-  normalizeForComparison,
   releaseCandidate,
   searchReleaseRows,
   type DuplicateCheckResult,
@@ -9,8 +8,8 @@ import {
 } from "./duplicates";
 import { lookup } from "./lookup";
 import { isPlaceholderArtistName } from "./placeholderArtists";
-import { joinsName, nameKey } from "./refresh/names";
-import { listReleases } from "./uncreditedReleaseDuplicates";
+import { joinsName, sameCreditName } from "./refresh/names";
+import { creditsNamedArtist, sameTitle } from "./uncreditedReleaseDuplicates";
 
 /**
  * Duplicate check for a release that names an artist. A stored release is the
@@ -25,27 +24,25 @@ export interface Credit {
   artistId?: number;
 }
 
-export interface CreditedMatch {
+export type CreditedMatch =
   /** The stored release this is. */
-  same?: DuplicateCheckResult;
-  /** Stored releases with this very title whose artist may be one of the credits, or another act. */
-  unclear: ReleaseRow[];
-  /** Stored releases with this very title by other artists. Never written to. */
-  byOthers: ReleaseRow[];
-  /** Whether the closest title among the releases that credit no named artist is close enough to compare further. */
-  uncreditedTitle: boolean;
-}
+  | { kind: "same"; match: DuplicateCheckResult }
+  /** Releases with this very title whose artist may be one of the credits, or another act. */
+  | { kind: "unclear"; releases: ReleaseRow[] }
+  /**
+   * No release by a credited artist. `byOthers` have this very title and are
+   * never written to. `uncreditedTitle` says that a release without a named
+   * artist has a title close enough to compare further.
+   */
+  | { kind: "none"; byOthers: ReleaseRow[]; uncreditedTitle: boolean };
+
+/** Reads every release of an artist. */
+export type ArtistReleases = (artistId: number) => Promise<ReleaseRow[]>;
 
 /** The rows GET /releases/search serves at most. It does not say when it dropped some. */
 const SEARCH_LIMIT = 20;
 
 type Relation = "same" | "unclear" | "other";
-
-/** One name up to case, accents, punctuation and a leading "The". */
-function sameCreditName(a: string, b: string): boolean {
-  const key = (name: string) => nameKey(name).replace(/^the (?=.)/, "");
-  return key(a) === key(b);
-}
 
 /**
  * Whether a credit is this stored artist. The name and the id must agree,
@@ -61,12 +58,9 @@ function relate(credit: Credit, artist: { id: number; name: string }): Relation 
   return sameId || joint ? "unclear" : "other";
 }
 
-function namedArtists(row: ReleaseRow): Array<{ id: number; name: string }> {
-  return (row.artists ?? []).filter((artist) => !isPlaceholderArtistName(artist.name));
-}
-
-function relateRelease(credits: Credit[], row: ReleaseRow): Relation {
-  const relations = credits.flatMap((credit) => namedArtists(row).map((artist) => relate(credit, artist)));
+function relateRelease(credits: Credit[], row: ReleaseRow): Relation | "uncredited" {
+  if (!creditsNamedArtist(row)) return "uncredited";
+  const relations = credits.flatMap((credit) => (row.artists ?? []).map((artist) => relate(credit, artist)));
   if (relations.includes("same")) return "same";
   return relations.includes("unclear") ? "unclear" : "other";
 }
@@ -75,13 +69,18 @@ function relateRelease(credits: Credit[], row: ReleaseRow): Relation {
  * Stored releases that may have this title. A full search may have left out the
  * artist's own release, so then all releases of the credited artists are read.
  */
-async function candidateRows(client: APIClient, title: string, credits: Credit[]): Promise<ReleaseRow[]> {
+async function candidateRows(
+  client: APIClient,
+  title: string,
+  credits: Credit[],
+  artistReleases: ArtistReleases,
+): Promise<ReleaseRow[]> {
   const found = await searchReleaseRows(client, title);
   if (found.length < SEARCH_LIMIT) return found;
 
   const rows = new Map(found.map((row) => [row.id, row]));
   for (const id of new Set(credits.flatMap((credit) => credit.artistId ?? []))) {
-    for (const row of await listReleases(client, { artist_id: String(id) })) rows.set(row.id, row);
+    for (const row of await artistReleases(id)) rows.set(row.id, row);
   }
   return [...rows.values()];
 }
@@ -94,21 +93,26 @@ export async function findCreditedMatch(
   client: APIClient,
   release: { title: string },
   allCredits: Credit[],
+  artistReleases: ArtistReleases,
 ): Promise<CreditedMatch> {
   const credits = allCredits.filter((credit) => !isPlaceholderArtistName(credit.name));
-  const rows = await lookup(`release "${release.title}"`, () => candidateRows(client, release.title, credits));
+  const rows = await lookup(`release "${release.title}"`, () =>
+    candidateRows(client, release.title, credits, artistReleases),
+  );
 
-  const credited = rows.filter((row) => namedArtists(row).length > 0);
-  const related = (relation: Relation) => credited.filter((row) => relateRelease(credits, row) === relation);
+  const groups = { same: [], unclear: [], other: [], uncredited: [] } as Record<Relation | "uncredited", ReleaseRow[]>;
+  for (const row of rows) groups[relateRelease(credits, row)].push(row);
   const closest = (among: ReleaseRow[]) =>
     matchByName("release", release as unknown as Record<string, unknown>, among.map(releaseCandidate));
-  const sameTitle = (row: ReleaseRow) => normalizeForComparison(row.title) === normalizeForComparison(release.title);
+  const withThisTitle = (among: ReleaseRow[]) => among.filter((row) => sameTitle(release, row));
 
-  const same = closest(related("same"));
+  const match = closest(groups.same);
+  if (match.existingId) return { kind: "same", match };
+  const releases = withThisTitle(groups.unclear);
+  if (releases.length > 0) return { kind: "unclear", releases };
   return {
-    same: same.existingId ? same : undefined,
-    unclear: related("unclear").filter(sameTitle),
-    byOthers: related("other").filter(sameTitle),
-    uncreditedTitle: closest(rows.filter((row) => namedArtists(row).length === 0)).existingId !== undefined,
+    kind: "none",
+    byOthers: withThisTitle(groups.other),
+    uncreditedTitle: closest(groups.uncredited).existingId !== undefined,
   };
 }

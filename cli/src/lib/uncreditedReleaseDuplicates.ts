@@ -81,7 +81,7 @@ function compareLabels(a: ReleaseIdentity, b: ReleaseIdentity): FactComparison {
   return [...labelsA].some((label) => labelsB.has(label)) ? "same" : "different";
 }
 
-function sameTitle(a: ReleaseIdentity, b: ReleaseIdentity): boolean {
+export function sameTitle(a: ReleaseIdentity, b: ReleaseIdentity): boolean {
   return normalizeForComparison(a.title) === normalizeForComparison(b.title);
 }
 
@@ -107,7 +107,7 @@ function titleSearchTerm(title: string): string {
   return (longest || title.trim()).slice(0, MAX_SEARCH_LENGTH);
 }
 
-function creditsNamedArtist(release: CatalogRelease): boolean {
+export function creditsNamedArtist(release: Pick<CatalogRelease, "artists">): boolean {
   return (release.artists ?? []).some((artist) => !isPlaceholderArtistName(artist.name));
 }
 

@@ -682,13 +682,12 @@ function findStoredEdition(
  *    edition, a venue by findVenue: never one in another city)
  * 4. If a match is found, compares all fields to classify the action
  *
- * A release is matched here by title alone, which does not make it the same
- * release: use findCreditedMatch before writing to one. Throws a LookupError
- * when the search fails.
+ * Not for a release: a title alone does not identify one, see
+ * findCreditedMatch. Throws a LookupError when the search fails.
  */
 export async function checkDuplicate(
   client: APIClient,
-  entityType: EntityType,
+  entityType: Exclude<EntityType, "release">,
   proposed: Record<string, unknown>,
 ): Promise<DuplicateCheckResult> {
   const noMatch = noStoredMatch();
@@ -715,7 +714,6 @@ export async function checkDuplicate(
 
   const search = {
     artist: async (c: APIClient, n: string) => resolvableByName(n, await searchArtists(c, n)),
-    release: async (c: APIClient, n: string) => (await searchReleaseRows(c, n)).map(releaseCandidate),
     label: searchLabels,
     festival: searchFestivals,
   }[entityType];
@@ -728,7 +726,8 @@ export async function checkDuplicate(
   return edition ? compareWithStored(entityType, proposed, { entity: edition, confidence: 1 }) : noMatch;
 }
 
-function noStoredMatch(): DuplicateCheckResult {
+/** The answer for an entity that no stored one matches. */
+export function noStoredMatch(): DuplicateCheckResult {
   return { action: "create", match: "none", fields: [], confidence: 0 };
 }
 

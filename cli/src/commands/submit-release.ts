@@ -4,6 +4,7 @@ import { validateRelease, isNonEmptyString } from "../lib/schemas";
 import {
   classifyAction,
   compareFields,
+  noStoredMatch,
   normalizeForComparison,
   type DuplicateCheckResult,
   type FieldComparison,
@@ -16,11 +17,12 @@ import { isPlaceholderArtistName, resolvableByName } from "../lib/placeholderArt
 import {
   findUncreditedMatch,
   identifyRelease,
+  listReleases,
   mayBeSameRelease,
   type CatalogRelease,
   type IdentifiedRelease,
 } from "../lib/uncreditedReleaseDuplicates";
-import { findCreditedMatch, type Credit } from "../lib/creditedReleaseDuplicates";
+import { findCreditedMatch, type ArtistReleases, type Credit } from "../lib/creditedReleaseDuplicates";
 import * as display from "../lib/display";
 import { lookup, lookupFailure, once } from "../lib/lookup";
 import { dim } from "../lib/ansi";
@@ -243,10 +245,7 @@ async function planByLabelAndYear(
 
   switch (match.kind) {
     case "none":
-      return {
-        action: "create",
-        dupCheck: { action: "create", match: "none", fields: [], confidence: 0 },
-      };
+      return { action: "create", dupCheck: noStoredMatch() };
     case "possible":
       return refuseAsPossibleDuplicate(
         match.releases.map(describeCatalogRelease).join(", "),
@@ -285,21 +284,22 @@ async function planCredited(
   release: ReleaseInput,
   identity: IdentifiedRelease,
   credits: Credit[],
+  artistReleases: ArtistReleases,
 ): Promise<Plan> {
-  const { same, unclear, byOthers, uncreditedTitle } = await findCreditedMatch(client, release, credits);
-  if (same) return { action: same.action, dupCheck: same };
-  if (unclear.length > 0) {
+  const found = await findCreditedMatch(client, release, credits, artistReleases);
+  if (found.kind === "same") return { action: found.match.action, dupCheck: found.match };
+  if (found.kind === "unclear") {
     return refuse(
-      `the title matches ${unclear.map(describeTitleAndArtists).join(", ")}, and whether ` +
+      `the title matches ${found.releases.map(describeTitleAndArtists).join(", ")}, and whether ` +
         `"${credits.map((credit) => credit.name).join(", ")}" is that artist is not certain. ` +
         "If it is the same release, credit the artist by the stored name. If not, take it out of the file and add it by hand.",
     );
   }
 
-  const plan: Plan = uncreditedTitle
+  const plan: Plan = found.uncreditedTitle
     ? await planByLabelAndYear(client, release, identity, true)
-    : { action: "create", dupCheck: { action: "create", match: "none", fields: [], confidence: 0 } };
-  return { ...plan, sameTitleByOthers: byOthers.map(describeTitleAndArtists) };
+    : { action: "create", dupCheck: noStoredMatch() };
+  return { ...plan, sameTitleByOthers: found.byOthers.map(describeTitleAndArtists) };
 }
 
 function describeTitleAndArtists({ title, id, artists }: ReleaseRow): string {
@@ -337,6 +337,7 @@ export async function planReleases(
 ): Promise<ReleaseAction[]> {
   const actions: ReleaseAction[] = [];
   const plannedCreates: PlannedCreate[] = [];
+  const artistReleases = once((id: number) => listReleases(client, { artist_id: String(id) }));
 
   for (const release of releases) {
     // Validate
@@ -390,7 +391,7 @@ export async function planReleases(
       } else if (placeholdersOnly) {
         plan = await planByLabelAndYear(client, release, identity, false);
       } else {
-        plan = await planCredited(client, release, identity, credits);
+        plan = await planCredited(client, release, identity, credits, artistReleases);
       }
       labelsForStored = await planLabelsForStored(client, release, plan.dupCheck);
       if (plan.action === "create" && (placeholdersOnly || resolvedArtists.length > 0)) {

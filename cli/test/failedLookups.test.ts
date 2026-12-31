@@ -89,7 +89,6 @@ describe("checkDuplicate", () => {
   test.each([
     ["artist", "/artists/search"],
     ["venue", "/venues/search"],
-    ["release", "/releases/search"],
     ["label", "/labels"],
     ["festival", "/festivals"],
   ] as const)("a failed %s search throws and an empty one plans a create", async (type, path) => {
