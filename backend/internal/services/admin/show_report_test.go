@@ -264,7 +264,7 @@ func (suite *ShowReportServiceIntegrationTestSuite) TestGetUserReportForShow_Wit
 	suite.Nil(resp.ReviewedBy)
 }
 
-func (suite *ShowReportServiceIntegrationTestSuite) TestGetUserReportForShow_LeavesOutFieldsMeantForAdmins() {
+func (suite *ShowReportServiceIntegrationTestSuite) TestGetUserReportForShow_LeavesOutAdminNotes() {
 	user, admin := suite.createTestUser(), suite.createTestUser()
 	notes := stringPtr("For the review queue")
 
