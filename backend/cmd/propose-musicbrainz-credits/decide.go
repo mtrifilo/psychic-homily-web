@@ -22,7 +22,7 @@ type decider struct {
 	theirs   *mbdump.AlbumCredits
 	excluded map[uint][]string
 	// holders lists our artists by the current id they have, and namedOnly those
-	// without an id, by nameKey.
+	// without an id, by mbtool.NameKey.
 	holders, namedOnly map[string][]*ourArtist
 
 	found  []foundCredit
@@ -48,7 +48,7 @@ func decideAll(r *credits.Report, artists []*ourArtist, albums []*ourAlbum, thei
 	for _, a := range artists {
 		delete(gone, a.ArtistID)
 		if a.MBID == "" {
-			d.namedOnly[nameKey(a.Name)] = append(d.namedOnly[nameKey(a.Name)], a)
+			d.namedOnly[mbtool.NameKey(a.Name)] = append(d.namedOnly[mbtool.NameKey(a.Name)], a)
 			continue
 		}
 		if theirs.Artists[a.MBID] == "" {
@@ -79,12 +79,6 @@ func decideAll(r *credits.Report, artists []*ourArtist, albums []*ourAlbum, thei
 // current is the id that replaced a merged one. One that the download lacks
 // stays as it is, so that two artists of ours with it still share it.
 func (d *decider) current(id string) string { return cmp.Or(d.theirs.Artists[id], id) }
-
-// nameKey is the form in which two names count as one. A name without a Latin
-// letter or a digit has no normalized form, so it is compared as it is.
-func nameKey(name string) string {
-	return cmp.Or(pipeline.NormalizeArtistName(name), strings.ToLower(strings.TrimSpace(name)))
-}
 
 // unsafe says why the MusicBrainz id of one of our artists proves nothing, by
 // SharedID and Excluded. It is empty when nothing is known against it.
@@ -166,7 +160,7 @@ func (d *decider) decideAlbum(album *ourAlbum) {
 		}
 		for _, a := range holders {
 			missing := credits.Credit{Album: album.Album, Artist: a.Artist, Role: string(role.Role), Word: role.Word, Position: i, CreditedNow: now,
-				MusicBrainz: credits.MusicBrainz{ReleaseGroupID: their.MBID, Title: their.Title, TitleDiffers: nameKey(album.Title) != nameKey(their.Title),
+				MusicBrainz: credits.MusicBrainz{ReleaseGroupID: their.MBID, Title: their.Title, TitleDiffers: mbtool.NameKey(album.Title) != mbtool.NameKey(their.Title),
 					SecondaryTypes: append([]string{}, their.SecondaryTypes...), Credit: mbdump.CreditText(their.Credits),
 					ArtistID: c.MBID, Name: c.Name, CreditedAs: c.CreditedAs, Disambiguation: c.Disambiguation,
 					NameDiffers: !isNamed(a, c)}}
@@ -189,14 +183,21 @@ func (d *decider) decideAlbum(album *ourAlbum) {
 }
 
 func isNamed(a *ourArtist, c mbdump.CreditedArtist) bool {
-	return nameKey(a.Name) == nameKey(c.Name) || nameKey(a.Name) == nameKey(c.CreditedAs)
+	return mbtool.NameKey(a.Name) == mbtool.NameKey(c.Name) || mbtool.NameKey(a.Name) == mbtool.NameKey(c.CreditedAs)
+}
+
+// looksLike is wider than isNamed: it also passes over accents, spaces and all
+// punctuation, since two entries of ours for one act often differ in those.
+func looksLike(a, b string) bool {
+	return mbtool.NameKey(a) == mbtool.NameKey(b) ||
+		pipeline.NormalizeArtistName(a) != "" && pipeline.NormalizeArtistName(a) == pipeline.NormalizeArtistName(b)
 }
 
 // artistsWithoutID are ours with the name of a credited artist and no id.
 func (d *decider) artistsWithoutID(c mbdump.CreditedArtist) []*ourArtist {
-	found := slices.Clone(d.namedOnly[nameKey(c.Name)])
-	if nameKey(c.CreditedAs) != nameKey(c.Name) {
-		found = append(found, d.namedOnly[nameKey(c.CreditedAs)]...)
+	found := slices.Clone(d.namedOnly[mbtool.NameKey(c.Name)])
+	if mbtool.NameKey(c.CreditedAs) != mbtool.NameKey(c.Name) {
+		found = append(found, d.namedOnly[mbtool.NameKey(c.CreditedAs)]...)
 	}
 	return found
 }
@@ -237,24 +238,43 @@ func (d *decider) holdArtist(a *ourArtist, c mbdump.CreditedArtist, album *ourAl
 		held[credits.NoID] = "our artist has the name, but no MusicBrainz id"
 	}
 	for _, now := range album.credited {
-		if isNamed(now.artist, c) || nameKey(now.artist.Name) == nameKey(a.Name) {
+		if slices.ContainsFunc([]string{a.Name, c.Name, c.CreditedAs}, func(name string) bool { return looksLike(now.artist.Name, name) }) {
 			held[credits.SameName] = fmt.Sprintf("the album has artist %d, %s", now.artist.ArtistID, now.artist.Name)
 		}
 	}
 	return held
 }
 
-// isJointEntry reports whether an artist of ours is the whole credit of an album
-// by several artists.
+// isJointEntry reports whether an artist of ours is all the artists of a credit
+// under one name: it has each of their names, in any order, and between them only
+// words that join.
 func isJointEntry(a *ourArtist, their *mbdump.AlbumCredit) bool {
 	if len(their.Credits) < 2 {
 		return false
 	}
-	own := slices.Clone(their.Credits)
-	for i := range own {
-		own[i].CreditedAs = own[i].Name
+	// A name can hold another, so the longest is taken out first.
+	names := slices.Clone(their.Credits)
+	slices.SortStableFunc(names, func(a, b mbdump.CreditedArtist) int { return len(b.Name) - len(a.Name) })
+	const taken = "\x00"
+	rest := mbtool.NameKey(a.Name)
+	for _, c := range names {
+		without := strings.Replace(rest, mbtool.NameKey(c.CreditedAs), taken, 1)
+		if without == rest {
+			without = strings.Replace(rest, mbtool.NameKey(c.Name), taken, 1)
+		}
+		if without == rest {
+			return false
+		}
+		rest = without
 	}
-	return nameKey(a.Name) == nameKey(mbdump.CreditText(their.Credits)) || nameKey(a.Name) == nameKey(mbdump.CreditText(own))
+	between := strings.Split(rest, taken)
+	if between[0] != "" || between[len(between)-1] != "" {
+		return false
+	}
+	return !slices.ContainsFunc(between[1:len(between)-1], func(text string) bool {
+		word := mbtool.JoinWord(text)
+		return word != "with" && mbtool.KindOfJoin(word) == mbtool.JoinUnclear
+	})
 }
 
 func (d *decider) noteJointEntries(album *ourAlbum, their *mbdump.AlbumCredit) {

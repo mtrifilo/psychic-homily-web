@@ -19,7 +19,8 @@ const (
 	SharedID Reason = "id_on_several_artists"
 	// Excluded: an exclusion file names the artist.
 	Excluded Reason = "artist_excluded"
-	// SameName: the album already credits another entry of ours with that name.
+	// SameName: the album already credits another entry of ours with that name, or
+	// with one that differs only in accents, spaces or punctuation.
 	SameName Reason = "credited_under_the_same_name"
 	// AlbumUnsafe: an artist credited on the album now is SharedID or Excluded, so
 	// the album itself may be the wrong act's.
@@ -62,8 +63,8 @@ type Report struct {
 	// soonest first, then the others by id; the albums of one artist by id.
 	Proposed []Credit `json:"proposed"`
 	Held     []Credit `json:"held"`
-	// JointEntries are artists of ours that are the whole credit of an album
-	// which MusicBrainz gives to several artists.
+	// JointEntries are artists of ours that stand for all the artists of an album
+	// under one name.
 	JointEntries []JointEntry `json:"joint_entries"`
 	// NotInDownload are the albums whose release group id the download lacks.
 	NotInDownload []Album `json:"not_in_download"`

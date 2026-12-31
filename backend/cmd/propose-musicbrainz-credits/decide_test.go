@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,7 +46,7 @@ func (c *catalog) album(id uint, by []*ourArtist, names ...string) *mbdump.Album
 	}
 	their := &mbdump.AlbumCredit{MBID: group, Title: "Album"}
 	for i := 0; i < len(names); i += 2 {
-		credited := mbdump.CreditedArtist{MBID: nameKey(names[i]), Name: names[i], CreditedAs: names[i]}
+		credited := mbdump.CreditedArtist{MBID: strings.ToLower(names[i]), Name: names[i], CreditedAs: names[i]}
 		if i+1 < len(names) {
 			credited.JoinPhrase = names[i+1]
 		}
@@ -144,6 +145,9 @@ func TestDecide_HoldsBack(t *testing.T) {
 		"one whose namesake the album credits": {func(c *catalog, sun *ourArtist) {
 			c.album(10, []*ourArtist{sun, c.artist(3, "MOON", "")}, "Sun", " & ", "Moon")
 		}, []string{"2 on 10: main [credited_under_the_same_name]"}},
+		"one whose namesake there is spelled otherwise": {func(c *catalog, sun *ourArtist) {
+			c.album(10, []*ourArtist{sun, c.artist(3, "M.O.O.N.", "")}, "Sun", " & ", "Moon")
+		}, []string{"2 on 10: main [credited_under_the_same_name]"}},
 		"an artist without an id": {func(c *catalog, sun *ourArtist) {
 			c.artist(3, "Star", "")
 			c.album(10, []*ourArtist{sun}, "Sun", " & ", "Star")
@@ -202,6 +206,26 @@ func TestDecide_JointEntry(t *testing.T) {
 	assert.Equal(t, uint(1), r.JointEntries[0].ArtistID)
 	assert.Len(t, r.JointEntries[0].Albums, 1, "a band with such a name is no joint entry")
 	assert.Equal(t, 1, r.Counts.AlbumsOfJointEntry)
+}
+
+func TestIsJointEntry(t *testing.T) {
+	album := newCatalog().album(10, nil, "Sun", " & ", "Sun Moon", " feat. ", "東京")
+	for name, want := range map[string]bool{
+		"Sun & Sun Moon & 東京": true, "Sun Moon, Sun feat. 東京": true, "Sun Moon with Sun/東京": true,
+		"Sun": false, "Sun & Sun Moon": false, "Sun & Sun Moon & 東京 Trio": false, "Sun Sun Moon 東京": false, "The Sun & Sun Moon & 東京": false,
+	} {
+		assert.Equal(t, want, isJointEntry(&ourArtist{Artist: credits.Artist{Name: name}}, album), name)
+	}
+}
+
+func TestDecide_AnArtistWithoutAnIDNeedsTheSameName(t *testing.T) {
+	c := newCatalog()
+	c.artist(1, "Ni/Co", "")
+	c.artist(2, "Trio", "")
+	c.album(10, nil, "Nico", " & ", "Trio 東京")
+	r := c.decide()
+	assert.Empty(t, r.Held)
+	assert.Equal(t, 2, r.Counts.NotOurs)
 }
 
 func TestDecide_PassesOverSpecialPurposeArtists(t *testing.T) {
