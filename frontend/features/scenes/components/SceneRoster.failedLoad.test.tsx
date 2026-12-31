@@ -1,3 +1,4 @@
+import { Activity } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -17,6 +18,7 @@ vi.mock('@/lib/api', async importOriginal => ({
   apiRequest: (...args: unknown[]) => mockApiRequest(...args),
 }))
 
+import { BRACKET_TAP_TARGET_CLASS } from '@/components/shared/showAllLink'
 import { SceneRoster } from './SceneRoster'
 
 const SCENE = { city: 'Phoenix', state: 'AZ', slug: 'phoenix-az' } as SceneDetail
@@ -78,6 +80,7 @@ describe('SceneRoster when "Show all" fails', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(10)
     expect(screen.getByText('Showing 10 of 43 bands based in Phoenix')).toBeInTheDocument()
     expect(showAll()).toBe(control)
+    expect(control).toHaveClass(BRACKET_TAP_TARGET_CLASS)
     expect(control).toHaveFocus()
 
     const retry = holdNextRead()
@@ -94,6 +97,25 @@ describe('SceneRoster when "Show all" fails', () => {
     expect(screen.queryByText(/^Showing/)).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Band 11' })).toHaveFocus()
     expect(screen.getByTestId('player')).toBe(player)
+  })
+
+  it('does not take focus when the page is hidden and shown again', async () => {
+    const user = userEvent.setup()
+    const page = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <SceneRoster scene={SCENE} />
+      </Activity>
+    )
+    const { rerender } = renderWithProviders(page('visible'))
+    mockApiRequest.mockRejectedValue(new Error('down'))
+    await user.click(await screen.findByRole('button', { name: 'Show all 43 →' }))
+    await screen.findByText(FAILED)
+    showAll().blur()
+
+    rerender(page('hidden'))
+    rerender(page('visible'))
+    await screen.findByText(FAILED)
+    expect(document.body).toHaveFocus()
   })
 
   it('leaves the names line and its control alone when a background refresh fails', async () => {

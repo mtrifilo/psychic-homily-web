@@ -1,6 +1,6 @@
 'use client'
 
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 // Deep-imported, not through `@/components/shared` — see the note in
 // SceneRooms.tsx and features/scenes/components/index.ts (PSY-1772).
@@ -202,8 +202,13 @@ export function SceneRoster({
   const { listRef, controlsRef, markRequest } = useFocusNewRows<HTMLUListElement>(artists.length)
   // Opening the roster moves the pressed control from the names line to under
   // the rows, which is a new element: a keyboard user's focus goes with it.
+  // Only after a press: this effect also runs when a page left behind is shown
+  // again, and nobody asked for focus then.
+  const pressedOnNamesLine = useRef(false)
   useLayoutEffect(() => {
-    if (expanded) controlsRef.current?.querySelector('button')?.focus({ preventScroll: true })
+    if (!expanded || !pressedOnNamesLine.current) return
+    pressedOnNamesLine.current = false
+    controlsRef.current?.querySelector('button')?.focus({ preventScroll: true })
   }, [expanded, controlsRef])
 
   // Loading and empty both render nothing. A heading that appears, empties and
@@ -227,6 +232,7 @@ export function SceneRoster({
 
   const widen = () => {
     markRequest()
+    if (!expanded) pressedOnNamesLine.current = true
     setExpanded(true)
     // After a failure `limit` already holds this value unless the roster has
     // changed size since, and setting it again would fetch nothing.

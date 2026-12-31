@@ -18,6 +18,7 @@ vi.mock('@/lib/api', async importOriginal => ({
   apiRequest: (...args: unknown[]) => mockApiRequest(...args),
 }))
 
+import { BRACKET_TAP_TARGET_CLASS } from '@/components/shared/showAllLink'
 import { StationPlaylistsFeed } from './StationPlaylistsFeed'
 
 const STATION = { id: 1, name: 'Harbor Radio', slug: 'harbor' } as RadioStationDetail
@@ -64,7 +65,9 @@ describe('StationPlaylistsFeed when a load fails', () => {
     renderWithProviders(<StationPlaylistsFeed station={STATION} />)
     expect(screen.getByRole('status')).toBeEmptyDOMElement()
 
-    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Try again' })).toHaveClass(
+      BRACKET_TAP_TARGET_CLASS
+    )
     expect(screen.getByRole('status')).toHaveTextContent(FAILED_FIRST)
     expect(screen.queryByText('No playlists logged yet.')).not.toBeInTheDocument()
   })
