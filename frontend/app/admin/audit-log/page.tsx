@@ -4,11 +4,18 @@ import { Loader2, ScrollText, Inbox } from 'lucide-react'
 import { useAuditLogs } from '@/lib/hooks/admin/useAdminAuditLogs'
 import { AuditLogEntry } from '@/app/admin/audit-log/_components/AuditLogEntry'
 import { AdminEmptyState } from '@/components/admin'
+import { ListPagination } from '@/components/shared/ListPagination'
+import { formatCount } from '@/components/shared/paginationChrome'
+import { useAdminListAddress } from '@/lib/hooks/admin/useAdminListAddress'
+import { useLastPageRedirect } from '@/lib/hooks/common/useListPage'
 
 export default function AdminAuditLogPage() {
-  const { data, isLoading, error } = useAuditLogs()
+  const { page, offset, pageHref } = useAdminListAddress()
+  const list = useAuditLogs({ offset })
+  const { data, isLoading, isPlaceholderData, error } = list
+  const pastTheEnd = useLastPageRedirect(page, list, pageHref)
 
-  if (isLoading) {
+  if (isLoading || pastTheEnd) {
     return (
       <div className="flex items-center justify-center py-12">
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -29,6 +36,7 @@ export default function AdminAuditLogPage() {
   }
 
   const logs = data?.logs || []
+  const total = data?.total ?? 0
 
   if (logs.length === 0) {
     return (
@@ -41,11 +49,11 @@ export default function AdminAuditLogPage() {
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+    <div className={isPlaceholderData ? 'opacity-60 transition-opacity duration-75' : 'transition-opacity duration-75'}>
+      <div className="mb-4 flex items-center gap-2 text-sm text-muted-foreground">
         <ScrollText className="h-4 w-4" />
-        <span>
-          {data?.total} audit log entr{data?.total !== 1 ? 'ies' : 'y'}
+        <span className="tabular-nums">
+          {formatCount(total)} audit log entr{total !== 1 ? 'ies' : 'y'}
         </span>
       </div>
 
@@ -54,6 +62,15 @@ export default function AdminAuditLogPage() {
           <AuditLogEntry key={entry.id} entry={entry} />
         ))}
       </div>
+
+      <ListPagination
+        page={page}
+        total={total}
+        pageHref={pageHref}
+        ariaLabel="Audit log pagination"
+        previousLabel="Previous"
+        nextLabel="Next"
+      />
     </div>
   )
 }

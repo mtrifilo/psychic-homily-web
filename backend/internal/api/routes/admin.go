@@ -41,6 +41,7 @@ func setupAdminRoutes(rc RouteContext) {
 
 	// Admin show management endpoints
 	huma.Get(rc.Admin, "/admin/shows/pending", showHandler.GetPendingShowsHandler)
+	huma.Get(rc.Admin, "/admin/shows/pending/filters", showHandler.GetPendingShowFilterOptionsHandler)
 	huma.Get(rc.Admin, "/admin/shows/rejected", showHandler.GetRejectedShowsHandler)
 	huma.Post(rc.Admin, "/admin/shows/{show_id}/approve", showHandler.ApproveShowHandler)
 	huma.Post(rc.Admin, "/admin/shows/{show_id}/reject", showHandler.RejectShowHandler)

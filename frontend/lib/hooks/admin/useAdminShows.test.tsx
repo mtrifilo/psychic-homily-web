@@ -13,6 +13,7 @@ vi.mock('../../api', () => ({
     ADMIN: {
       SHOWS: {
         PENDING: '/admin/shows/pending',
+        PENDING_FILTERS: '/admin/shows/pending/filters',
         REJECTED: '/admin/shows/rejected',
         APPROVE: (showId: number) => `/admin/shows/${showId}/approve`,
         REJECT: (showId: number) => `/admin/shows/${showId}/reject`,
@@ -40,6 +41,7 @@ vi.mock('../../queryClient', () => ({
 // Import hooks after mocks are set up
 import {
   usePendingShows,
+  usePendingShowFilters,
   useRejectedShows,
   useApproveShow,
   useRejectShow,
@@ -147,6 +149,26 @@ describe('useAdminShows', () => {
 
       expect(result.current.fetchStatus).toBe('idle')
       expect(mockApiRequest).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('usePendingShowFilters', () => {
+    it('refetches with the queue after a show is handled', async () => {
+      mockApiRequest.mockResolvedValue({ sources: ['user'], venues: [] })
+      const wrapper = createWrapperWithClient(createTestQueryClient())
+      const filters = renderHook(() => usePendingShowFilters({ enabled: true }), { wrapper })
+      await waitFor(() => expect(filters.result.current.isSuccess).toBe(true))
+      expect(mockApiRequest).toHaveBeenCalledExactlyOnceWith('/admin/shows/pending/filters')
+
+      const approve = renderHook(() => useApproveShow(), { wrapper })
+      await act(async () => {
+        await approve.result.current.mutateAsync({ showId: 1, verifyVenues: false })
+      })
+      await waitFor(() =>
+        expect(
+          mockApiRequest.mock.calls.filter(([url]) => url === '/admin/shows/pending/filters')
+        ).toHaveLength(2)
+      )
     })
   })
 
@@ -477,6 +499,9 @@ describe('useAdminShows', () => {
 
       expect(invalidateSpy).toHaveBeenCalledWith({
         queryKey: ['admin', 'shows', 'pending'],
+      })
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ['admin', 'shows', 'rejected'],
       })
       expect(invalidateSpy).toHaveBeenCalledWith({
         queryKey: ['admin', 'stats'],

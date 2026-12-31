@@ -278,6 +278,29 @@ func (suite *ShowReportServiceIntegrationTestSuite) TestGetPendingReports_Exclud
 	suite.Equal("inaccurate", resp[0].ReportType)
 }
 
+func (suite *ShowReportServiceIntegrationTestSuite) TestGetPendingReports_TiedRowsPageByID() {
+	var want []uint
+	for i := 0; i < 5; i++ {
+		show := suite.createApprovedShow(fmt.Sprintf("Tied Show %d", i))
+		report, err := suite.reportService.CreateReport(suite.createTestUser().ID, show.ID, "cancelled", nil)
+		suite.Require().NoError(err)
+		want = append([]uint{report.ID}, want...)
+	}
+	suite.Require().NoError(suite.db.Model(&communitym.ShowReport{}).Where("id IN ?", want).
+		Update("created_at", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)).Error)
+
+	var got []uint
+	for offset := 0; offset < 6; offset += 2 {
+		page, total, err := suite.reportService.GetPendingReports(2, offset)
+		suite.Require().NoError(err)
+		suite.Equal(int64(5), total)
+		for _, r := range page {
+			got = append(got, r.ID)
+		}
+	}
+	suite.Equal(want, got)
+}
+
 func (suite *ShowReportServiceIntegrationTestSuite) TestGetPendingReports_Pagination() {
 	// Create 5 pending reports
 	for i := 0; i < 5; i++ {

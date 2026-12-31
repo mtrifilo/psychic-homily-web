@@ -6,6 +6,12 @@ import AdminUsersPage from './page'
 // AdminUserCard child is mocked so this stays a page-level smoke test covering
 // the loading, empty, and populated branches.
 
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: vi.fn() }),
+  usePathname: () => '/admin',
+  useSearchParams: () => new URLSearchParams(),
+}))
+
 let mockUsers: {
   data: { users: { id: number }[]; total: number } | undefined
   isLoading: boolean

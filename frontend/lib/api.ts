@@ -168,6 +168,7 @@ export const API_ENDPOINTS = {
   ADMIN: {
     SHOWS: {
       PENDING: `${API_BASE_URL}/admin/shows/pending`,
+      PENDING_FILTERS: `${API_BASE_URL}/admin/shows/pending/filters`,
       REJECTED: `${API_BASE_URL}/admin/shows/rejected`,
       APPROVE: (showId: string | number) =>
         `${API_BASE_URL}/admin/shows/${showId}/approve`,

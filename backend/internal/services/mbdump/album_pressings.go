@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -30,12 +28,6 @@ type Pressing struct {
 type PressingLabel struct {
 	MBID, Name, Type, Disambiguation string
 	CatalogNumber                    string
-}
-
-// CreditedArtist is one artist of a pressing's credit.
-type CreditedArtist struct {
-	// CreditedAs is the name on the pressing; Name is the artist's own.
-	MBID, CreditedAs, Name string
 }
 
 // ErrReleaseGroupNotFound marks an id that is neither a release group's nor one
@@ -131,12 +123,6 @@ type pressingRow struct {
 	credit int32
 }
 
-type creditRow struct {
-	position   int
-	artist     int32
-	creditedAs string
-}
-
 type labelEntry struct {
 	pressing      *Pressing
 	label         int32
@@ -151,12 +137,12 @@ type albumLoad struct {
 	ctx context.Context
 	out *AlbumPressings
 
-	groups, releases, credits, artists idSet
-	namedCredits, namedArtists         idSet
-	namedLabels                        idSet
+	groups, releases          idSet
+	namedCredits, namedLabels idSet
 
-	pressings   map[int32]pressingRow
-	order       []int32
+	pressings map[int32]pressingRow
+	order     []int32
+	// creditNames has a key for each credit of a pressing kept.
 	creditNames map[int32][]creditRow
 	entries     []labelEntry
 }
@@ -304,102 +290,18 @@ func (l *albumLoad) readReleases() error {
 }
 
 func (l *albumLoad) readCredits() error {
-	// artistCounts holds how many artists each credit of a pressing kept has.
-	artistCounts := map[int32]int{}
-	if err := l.read(artistCreditTable, func(f [][]byte) error {
-		credit, err := parseID(f[artistCreditID])
-		if err != nil {
-			return err
-		}
-		if _, ok := l.creditNames[credit]; !ok {
-			return nil
-		}
-		count, err := strconv.Atoi(string(f[artistCreditArtistCount]))
-		if err != nil {
-			return fmt.Errorf("%q is not a count", f[artistCreditArtistCount])
-		}
-		artistCounts[credit] = count
-		return nil
-	}); err != nil {
+	credits, artists, err := readCredits(l.read, l.creditNames, l.namedCredits, releaseTable, func(row int32, gid string) { l.out.artists.found(gid, row) })
+	if err != nil {
 		return err
 	}
-	if err := l.read(artistCreditNameTable, func(f [][]byte) error {
-		credit, err := parseID(f[artistCreditNameCredit])
-		if err != nil {
-			return err
-		}
-		artist, err := parseID(f[artistCreditNameArtist])
-		if err != nil {
-			return err
-		}
-		l.credits.add(credit)
-		l.namedArtists.add(artist)
-		names, ok := l.creditNames[credit]
-		if !ok {
-			return nil
-		}
-		position, err := strconv.Atoi(string(f[artistCreditNamePosition]))
-		if err != nil {
-			return fmt.Errorf("%q is not a position", f[artistCreditNamePosition])
-		}
-		l.creditNames[credit] = append(names, creditRow{position: position, artist: artist, creditedAs: parseText(f[artistCreditNameName])})
-		return nil
-	}); err != nil {
-		return err
-	}
-	if id := l.namedCredits.firstMissing(l.credits); id != 0 {
-		return fmt.Errorf("table %s: %w", releaseTable.name, missingFrom(artistCreditNameTable, id))
-	}
-	for credit, names := range l.creditNames {
-		if want := artistCounts[credit]; len(names) != want {
-			return fmt.Errorf("table %s has %d artists of credit %d, and table %s says %d", artistCreditNameTable.name, len(names), credit, artistCreditTable.name, want)
-		}
-	}
-
-	type artistRow struct{ mbid, name string }
-	credited := map[int32]artistRow{}
-	for _, names := range l.creditNames {
-		for _, n := range names {
-			credited[n.artist] = artistRow{}
-		}
-	}
-	if err := l.read(artistTable, func(f [][]byte) error {
-		id, err := parseID(f[artistID])
-		if err != nil {
-			return err
-		}
-		gid, err := parseGID(f[artistGID])
-		if err != nil {
-			return err
-		}
-		l.artists.add(id)
-		l.out.artists.found(gid, id)
-		if _, ok := credited[id]; ok {
-			credited[id] = artistRow{mbid: gid, name: parseText(f[artistName])}
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	if id := l.namedArtists.firstMissing(l.artists); id != 0 {
-		return fmt.Errorf("table %s: %w", artistCreditNameTable.name, missingFrom(artistTable, id))
-	}
-	if err := readRedirects(l.read, artistRedirectTable, artistTable, artistRedirectGID, artistRedirectNewID, l.artists, func(gid string, id int32) {
+	if err := readRedirects(l.read, artistRedirectTable, artistTable, artistRedirectGID, artistRedirectNewID, artists, func(gid string, id int32) {
 		l.out.artists.foundMerged(gid, id)
 	}); err != nil {
 		return err
 	}
-
-	// Pressings with the same credit share one slice.
-	credits := make(map[int32][]CreditedArtist, len(l.creditNames))
-	for credit, names := range l.creditNames {
-		slices.SortFunc(names, func(a, b creditRow) int { return a.position - b.position })
-		for _, n := range names {
-			credits[credit] = append(credits[credit], CreditedArtist{MBID: credited[n.artist].mbid, CreditedAs: n.creditedAs, Name: credited[n.artist].name})
-		}
-	}
 	for _, id := range l.order {
 		p := l.pressings[id]
+		// Pressings with the same credit share one slice.
 		p.Credits = credits[p.credit]
 		seen := map[int32]bool{}
 		for _, n := range l.creditNames[p.credit] {

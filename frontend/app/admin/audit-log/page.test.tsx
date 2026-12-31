@@ -6,6 +6,12 @@ import AdminAuditLogPage from './page'
 // child is mocked so this stays a page-level smoke test (entry rendering is the
 // child's concern). We assert the loading, empty, and populated branches.
 
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: vi.fn() }),
+  usePathname: () => '/admin',
+  useSearchParams: () => new URLSearchParams(),
+}))
+
 let mockAuditLogs: {
   data: { logs: { id: number }[]; total: number } | undefined
   isLoading: boolean

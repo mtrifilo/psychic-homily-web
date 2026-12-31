@@ -25,6 +25,9 @@ var (
 	artistCreditTable         = table{name: "artist_credit", columns: 7}
 	artistCreditNameTable     = table{name: "artist_credit_name", columns: 5}
 
+	releaseGroupSecondaryTypeTable     = table{name: "release_group_secondary_type", columns: 6}
+	releaseGroupSecondaryTypeJoinTable = table{name: "release_group_secondary_type_join", columns: 3}
+
 	artistAliasTable = table{name: "artist_alias", columns: 16}
 	areaTable        = table{name: "area", columns: 14}
 	areaTypeTable    = table{name: "area_type", columns: 6}
@@ -70,8 +73,13 @@ const (
 	linkTypeGID  = 3
 	linkTypeName = 6
 
-	releaseGroupID  = 0
-	releaseGroupGID = 1
+	releaseGroupID           = 0
+	releaseGroupGID          = 1
+	releaseGroupName         = 2
+	releaseGroupArtistCredit = 3
+
+	secondaryTypeJoinReleaseGroup = 0
+	secondaryTypeJoinType         = 1
 
 	releaseGroupRedirectGID   = 0
 	releaseGroupRedirectNewID = 1
@@ -96,10 +104,11 @@ const (
 	artistCreditID          = 0
 	artistCreditArtistCount = 2
 
-	artistCreditNameCredit   = 0
-	artistCreditNamePosition = 1
-	artistCreditNameArtist   = 2
-	artistCreditNameName     = 3
+	artistCreditNameCredit     = 0
+	artistCreditNamePosition   = 1
+	artistCreditNameArtist     = 2
+	artistCreditNameName       = 3
+	artistCreditNameJoinPhrase = 4
 
 	// The tables that only name a status or a type have these in common.
 	kindID   = 0

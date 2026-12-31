@@ -79,15 +79,6 @@ func TestCompareHome(t *testing.T) {
 	}
 }
 
-func TestNameKey(t *testing.T) {
-	assert.Equal(t, nameKey("Sam  & The Band\u2019s"), nameKey("SAM and the band's"))
-	assert.Equal(t, nameKey("Jay-Z 'n' Co"), nameKey("Jay\u2010Z \u2018n\u2019 Co"))
-	assert.Equal(t, nameKey("Ayr"), nameKey("A\u202ay\u200br"))
-	for _, pair := range [][2]string{{"Bjork", "Björk"}, {"A.B.", "AB"}, {"坂本", "山本"}, {"The Moon", "Moon"}} {
-		assert.NotEqual(t, nameKey(pair[0]), nameKey(pair[1]))
-	}
-}
-
 var showDay = time.Date(2027, 1, 5, 20, 0, 0, 0, time.UTC)
 
 func luna(mbid string, change func(*mbdump.Namesake)) *mbdump.Namesake {

@@ -5,9 +5,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
-
-	"golang.org/x/text/unicode/norm"
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-ids/proposals"
 	"psychic-homily-backend/internal/services/mbdump"
@@ -46,26 +43,6 @@ type (
 	candidate = proposals.Candidate
 	entry     = proposals.Entry
 )
-
-// plainPunctuation writes the typographic marks MusicBrainz prefers as the ones
-// on a keyboard.
-var plainPunctuation = strings.NewReplacer(
-	"\u2010", "-", "\u2011", "-", "\u2012", "-", "\u2013", "-", "\u2014", "-", "\u2015", "-", "\u2212", "-",
-	"\u2018", "'", "\u2019", "'", "\u02bc", "'", "\u201c", `"`, "\u201d", `"`)
-
-// nameKey is the form names are compared in: letter case, the shape of a
-// quote or a hyphen, "&" for "and", spacing and invisible characters do not
-// matter. Accents and all other punctuation do.
-func nameKey(name string) string {
-	s := strings.Map(func(r rune) rune {
-		if unicode.Is(unicode.Cf, r) || (unicode.IsControl(r) && !unicode.IsSpace(r)) {
-			return -1
-		}
-		return r
-	}, norm.NFKC.String(name))
-	s = plainPunctuation.Replace(strings.ToLower(s))
-	return strings.Join(strings.Fields(strings.ReplaceAll(s, " & ", " and ")), " ")
-}
 
 // noLabel holds names that stand for no label, or for a service that anyone
 // can release through.
@@ -166,14 +143,14 @@ func weigh(a *ourArtist, n *mbdump.Namesake, idsInUse map[string]heldID) candida
 	}
 	theirLabels := map[string]int{}
 	for _, label := range n.Labels {
-		theirLabels[nameKey(label.Name)] = label.SameName
+		theirLabels[mbtool.NameKey(label.Name)] = label.SameName
 	}
 	for _, label := range a.Labels {
 		// A label named after the artist says no more than the name does, and
 		// MusicBrainz writes "[no label]" for a release without one.
-		key := nameKey(label.Name)
+		key := mbtool.NameKey(label.Name)
 		sameName := theirLabels[key]
-		if sameName == 0 || key == nameKey(a.Name) || strings.HasPrefix(key, "[") || noLabel[key] {
+		if sameName == 0 || key == mbtool.NameKey(a.Name) || strings.HasPrefix(key, "[") || noLabel[key] {
 			continue
 		}
 		discount := circular(label.FromMusicBrainz, "our label came from MusicBrainz")
@@ -204,7 +181,7 @@ func weigh(a *ourArtist, n *mbdump.Namesake, idsInUse map[string]heldID) candida
 // by the name only as another name fits too once any fact agrees with it.
 func decide(a *ourArtist, found *mbdump.Namesakes, idsInUse map[string]heldID) entry {
 	e := entry{ArtistID: a.ID, Name: a.Name, NextShow: a.NextShow.UTC(), SameName: []candidate{}, OtherName: []candidate{}}
-	key := nameKey(a.Name)
+	key := mbtool.NameKey(a.Name)
 	for _, n := range found.ByName[key] {
 		e.SameName = append(e.SameName, weigh(a, n, idsInUse))
 	}
