@@ -315,7 +315,7 @@ A release can also be refused as a possible duplicate, with the reason on its li
 
 Before creating a show, the CLI checks if one already exists with the same date + venue + at least one overlapping artist. Duplicates show as `EXISTING (ID: N)` in preview and are skipped during creation. This prevents double-imports when ingesting the same flyer twice.
 
-When one of the two shows has no artist, they are the same show if the title of the one is the title, or an artist, of the other. Case and punctuation do not matter. A similar title, or a text-only name on both bills, is only a warning.
+When one of the two shows has no artist, they are the same show if the title of the one is the title, or an artist, of the other. Case and punctuation do not matter. A similar title is only a warning, and so is a name that is on both bills and text only on one of them.
 
 ### Venue matching
 

@@ -15,7 +15,7 @@ import { marksNight, parseChanges, type AddedAct, type ChangesFile, type ShowCha
 import { sameArtistName } from "../lib/refresh/names";
 import { dayInZone, resolveShowTimes, type ShowTimes } from "../lib/showTimes";
 import { textOnlyLabel } from "../lib/festivalLineup";
-import { artistsNamed, billOf, hasArtistPageWarning, textActsBody, type ArtistsNamed, type StoredBill } from "../lib/textActs";
+import { artistsNamed, billOf, hasArtistPageWarning, textActsBody, type ArtistsNamed, type BillEntry, type StoredBill } from "../lib/textActs";
 import { resolveVenueTimezone } from "../lib/timezone";
 import type { EnvironmentConfig } from "../lib/types";
 import { addArtistsToShow, getShow } from "./show";
@@ -80,29 +80,43 @@ async function correctStart(client: APIClient, show: ShowRow, times: ShowTimes, 
   return { doors: setsDoors };
 }
 
-type NightEdits = Pick<ShowChange, "is_party_night" | "night_kind"> & { names: AddedAct[] };
+/** `names` are the text-only names to add, each with the artist that the change bills after it, if any. */
+type NightEdits = Pick<ShowChange, "is_party_night" | "night_kind"> & { names: (AddedAct & { before?: AddedAct })[] };
 
 /** What a change writes besides artists and times: text-only names the bill lacks, and night marks the show does not have. Null when there is nothing. */
 function nightEdits(show: ShowRow, change: ShowChange): NightEdits | null {
   const bill = billOf(show);
-  const edits: NightEdits = { names: (change.add_artists ?? []).filter((act) => act.text_only && !bill.some((other) => sameArtistName(other.name, act.name))) };
+  const names = (change.add_artists ?? []).flatMap((act, index, acts) => {
+    if (!act.text_only || bill.some((other) => sameArtistName(other.name, act.name))) return [];
+    return [{ ...act, before: acts.slice(index).find((later) => !later.text_only) }];
+  });
+  const edits: NightEdits = { names };
   if (change.is_party_night !== undefined && change.is_party_night !== (show.is_party_night ?? false)) edits.is_party_night = change.is_party_night;
   if (change.night_kind !== undefined && change.night_kind !== show.night_kind) edits.night_kind = change.night_kind;
   return edits.names.length > 0 || marksNight(edits) ? edits : null;
 }
 
+/** The show's whole bill with the new text-only names on it: each before the artist it precedes in the change, or last. */
+function billWith(show: ShowRow, names: NightEdits["names"]): BillEntry[] {
+  const bill = billOf(show);
+  for (const { name, act_kind, before } of names) {
+    const at = before ? bill.findIndex((act) => !("text_only" in act) && (act.id === before.id || sameArtistName(act.name, before.name))) : -1;
+    bill.splice(at === -1 ? bill.length : at, 0, { name, text_only: true, ...(act_kind ? { act_kind } : {}) });
+  }
+  return bill;
+}
+
 /** Writes nightEdits in one request, or in a dry run says what it would write. */
-async function applyNight(client: APIClient, show: ShowRow, { names, ...marks }: NightEdits, pagesNamed: ArtistsNamed, confirm: boolean): Promise<void> {
-  const pages = [];
-  for (const act of names) pages.push(await pagesNamed(act.name));
+async function applyNight(client: APIClient, show: ShowRow, { names, ...marks }: NightEdits, pages: Map<string, { id: number; name: string }[]>, confirm: boolean): Promise<void> {
   if (confirm) {
     // text_acts replaces the stored names, so it is sent only when one is added, and then as the whole bill.
-    await client.put(`/shows/${show.id}`, { ...(names.length > 0 ? { text_acts: textActsBody([...billOf(show), ...names]) } : {}), ...marks });
+    await client.put(`/shows/${show.id}`, { ...(names.length > 0 ? { text_acts: textActsBody(billWith(show, names)) } : {}), ...marks });
   }
   const verb = confirm ? "" : "would be ";
-  for (const [index, act] of names.entries()) {
+  for (const act of names) {
     display.info(`  ${green("ADD")} "${printable(act.name)}" ${verb}added (${printable(textOnlyLabel(act))}); no artist page is made`);
-    if (pages[index].length > 0) display.warn(`  ${printable(hasArtistPageWarning(act.name, pages[index]))}`);
+    const stored = pages.get(act.name) ?? [];
+    if (stored.length > 0) display.warn(`  ${printable(hasArtistPageWarning(act.name, stored))}`);
   }
   if (marks.is_party_night !== undefined) display.info(`  ${green("PARTY NIGHT")} ${verb}${marks.is_party_night ? "marked: it is then listed in the shows list and on the venue's page only" : "unmarked"}`);
   if (marks.night_kind !== undefined) display.info(`  ${green("KIND OF NIGHT")} ${verb}set to "${printable(marks.night_kind)}"`);
@@ -113,6 +127,15 @@ async function applyChange(client: APIClient, env: EnvironmentConfig, change: Sh
   const { show, venue } = await reviewedShow(client, change, venueId);
   const verb = confirm ? "" : "would be ";
   let wrote = false;
+
+  // All that can stop the change is read and checked before its first write.
+  const billed = show.artists ?? [];
+  const absent = (change.add_artists ?? []).filter((act) => !act.text_only && !billed.some((artist) => artist.id === act.id || sameArtistName(artist.name, act.name)));
+  const asText = absent.find((act) => (show.text_acts ?? []).some((text) => sameArtistName(text.name, act.name)));
+  if (asText) throw new Error(`"${asText.name}" is on the bill as text only; make it an artist on the site`);
+  const night = nightEdits(show, change);
+  const pages = new Map<string, Awaited<ReturnType<ArtistsNamed>>>();
+  for (const { name } of night?.names ?? []) pages.set(name, await pagesNamed(name));
 
   const clocks = change.start ? { music: change.start.to, doors: change.start.doors_at } : change.fill_times && { music: change.fill_times.music_at, doors: change.fill_times.doors_at };
   if (clocks) {
@@ -145,11 +168,6 @@ async function applyChange(client: APIClient, env: EnvironmentConfig, change: Sh
     }
   } else checkStart(show, change);
 
-  const billed = show.artists ?? [];
-  const absent = (change.add_artists ?? []).filter((act) => !act.text_only && !billed.some((artist) => artist.id === act.id || sameArtistName(artist.name, act.name)));
-  const asText = absent.find((act) => (show.text_acts ?? []).some((text) => sameArtistName(text.name, act.name)));
-  if (asText) throw new Error(`"${asText.name}" is on the bill as text only; make it an artist on the site`);
-  const night = nightEdits(show, change);
   if (change.add_artists?.length && absent.length === 0 && !night?.names.length) display.info(`  ${gray("SKIP")} the acts are already on the bill`);
   if (absent.length > 0) {
     if (billed.length === 0 && (change.is_party_night ?? show.is_party_night)) display.warn("  with an artist on its bill, this party night is listed as a concert");
@@ -160,10 +178,15 @@ async function applyChange(client: APIClient, env: EnvironmentConfig, change: Sh
     if (!confirm || results.some((r) => r.action === "added")) wrote = true;
   }
   if (!night) return wrote;
-  // The artists just added moved the places of the text-only names.
-  const current = confirm && absent.length > 0 && night.names.length > 0 ? ((await lookup(`show ${show.id}`, () => getShow(client, String(show.id)))) as ShowRow | null) : show;
-  if (!current) throw new Error("the show is no longer stored");
-  await applyNight(client, current, night, pagesNamed, confirm);
+  try {
+    // The artists just added moved the places of the text-only names.
+    const current = confirm && absent.length > 0 && night.names.length > 0 ? ((await lookup(`show ${show.id}`, () => getShow(client, String(show.id)))) as ShowRow | null) : show;
+    if (!current) throw new Error("the show is no longer stored");
+    await applyNight(client, current, night, pages, confirm);
+  } catch (err) {
+    if (!wrote || !confirm) throw err;
+    throw new Error(`${err instanceof Error ? err.message : String(err)} (its artists or times were written; its text-only names and night marks were not)`);
+  }
   return true;
 }
 

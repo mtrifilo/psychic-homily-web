@@ -791,7 +791,7 @@ export interface ShowDuplicateResult {
   isDuplicate: boolean;
   existingShowId?: number;
   existingShowSlug?: string;
-  /** For a show with no artist that is no duplicate: shows of that night here that may still be it. */
+  /** For a show that is no duplicate: shows of that night here that may still be it, by a similar title or a text-only name. */
   possible?: string[];
 }
 
@@ -981,11 +981,16 @@ export async function checkShowDuplicate(
       };
     }
 
-    if (!noArtist) continue;
     const theirText = (show.text_acts ?? []).map((act) => act.name);
-    const alike = [show.title ?? "", ...showArtistNames].filter((name) => name !== "" && nearName(night.title!, name));
-    const shared = night.textOnly.filter((name) => [...showArtistNames, ...theirText].some((other) => sameOnBill(name, other)));
-    if (alike.length + shared.length > 0) {
+    // Text on one bill or on both: two bills of artists were compared above.
+    const shares =
+      night.textOnly.some((name) => [...showArtistNames, ...theirText].some((other) => sameOnBill(name, other))) ||
+      resolvedArtistNames.some((name) => theirText.some((other) => sameOnBill(name, other)));
+    const known = (title: string | null | undefined, names: string[]) => [title ?? "", ...names].filter((name) => name !== "");
+    const alike =
+      (noArtist || showArtistNames.length === 0) &&
+      known(night.title, resolvedArtistNames).some((name) => known(show.title, showArtistNames).some((other) => nearName(name, other)));
+    if (shares || alike) {
       const names = [show.title, ...showArtistNames, ...theirText].filter(Boolean).join(", ");
       possible.push(`show ${show.id} (${names})`);
     }

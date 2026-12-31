@@ -80,6 +80,9 @@ class Server {
       if (method !== "PUT" || !show) return json({ detail: "refused" }, 422);
       const { artists, text_acts, ...rest } = body as { artists?: { id?: number; name?: string }[]; text_acts?: { name: string; kind?: string; position?: number }[] };
       Object.assign(show, rest);
+      // As the API does, a name after every artist stays there when artists are added.
+      const more = artists ? artists.length - show.artists.length : 0;
+      for (const act of show.text_acts ?? []) if (act.position >= show.artists.length) act.position += more;
       if (text_acts) show.text_acts = text_acts.map((act, i) => ({ kind: null, ...act, position: act.position ?? show.artists.length + i }));
       if (artists) {
         show.artists = artists.map((a) => {
@@ -970,6 +973,26 @@ describe("party nights and text-only names", () => {
     await apply(true);
     expect(server.writes.map((w) => Object.keys(w.body))).toEqual([["artists"], ["text_acts"]]);
     expect(server.writes[1].body.text_acts).toEqual([{ name: "Host Sample", position: 0 }, { name: "DJ Example" }]);
+  });
+
+  test("a text-only name keeps its place before an artist added with it", async () => {
+    server.show(100, at(10), [server.act(1, "Headliner")], { music_at: at(10), text_acts: [text("Closing Host", 1)] });
+    server.act(2, "Opener Band");
+    server.list("Headliner w/ DJ Example w/ Opener Band w/ Closing Host", at(10));
+    await refresh({ "7": { artists: { "DJ Example": "text_only" } } });
+    await apply(true);
+    expect(server.writes[1].body).toEqual({ text_acts: [{ name: "DJ Example", position: 1 }, { name: "Closing Host" }] });
+    await apply(true);
+    expect(server.writes).toHaveLength(2);
+  });
+
+  test("a conflict on the bill stops the change before its start is written", async () => {
+    server.show(100, at(10), [server.act(1, "Headliner")], { text_acts: [text("DJ Example", 1)] });
+    const change = { show_id: 100, date: "2027-01-10", event_date: at(10), start: { to: "7:00 PM" }, add_artists: [{ name: "DJ Example", new: true }] };
+    await Bun.write(join(dir, "7.changes.json"), JSON.stringify({ venue: { id: 7, name: "The Hall" }, shows: [change] }));
+    await apply(true);
+    expect(server.writes).toEqual([]);
+    expect(process.exitCode).toBe(1);
   });
 
   test("a change that would make a stored text-only name an artist fails", async () => {

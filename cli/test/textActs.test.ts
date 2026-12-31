@@ -188,6 +188,11 @@ describe("an artist-less show and the shows stored that night", () => {
     expect(printed).toContain("may be this night");
   });
 
+  test("an act stored as text only on that night is pointed out when the file bills it as an artist", async () => {
+    stored = [{ id: 50, title: "A Night of Songs", venues: [HALL], artists: [], text_acts: [{ name: "Moon Owls", position: 0 }] }];
+    expect(await run({ artists: [{ name: "Moon Owls" }] })).toEqual({ isDuplicate: false, possible: ["show 50 (A Night of Songs, Moon Owls)"] });
+  });
+
   test("two bills with artists are never one show by their title", () => {
     expect(sameTitledNight({ title: "Matinee", artists: ["A"] }, { title: "Matinee", artists: ["B"] })).toBe(false);
   });
