@@ -2023,7 +2023,7 @@ func (h *AuthHandler) DeleteAccountHandler(ctx context.Context, input *DeleteAcc
 	)
 
 	resp.Body.Success = true
-	resp.Body.Message = "Your account has been scheduled for deletion. You have 30 days to recover your account by contacting support."
+	resp.Body.Message = "Your account has been scheduled for deletion. You have 30 days to recover your account by signing in."
 	resp.Body.DeletionDate = deletionDate.Format(time.RFC3339)
 	resp.Body.GracePeriodDays = gracePeriodDays
 

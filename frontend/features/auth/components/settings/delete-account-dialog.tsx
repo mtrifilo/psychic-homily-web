@@ -417,7 +417,7 @@ export function DeleteAccountDialog({
                   >
                     Your account will be deactivated immediately, but not
                     permanently deleted for 30 days. You can recover your
-                    account by contacting support during this period.
+                    account by signing in during this period.
                   </DeleteAccountNotice>
                 </>
               )}

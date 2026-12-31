@@ -132,6 +132,9 @@ describe('DeleteAccountDialog', () => {
 
     expect(screen.getByText('30-Day Grace Period')).toBeInTheDocument()
     expect(
+      screen.getByText(/You can recover your account by signing in during this period\./)
+    ).toBeInTheDocument()
+    expect(
       screen.getByText(/Your account will be deactivated immediately/)
     ).toBeInTheDocument()
   })
