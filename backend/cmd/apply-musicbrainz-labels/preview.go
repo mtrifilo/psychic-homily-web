@@ -21,7 +21,11 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan, newFromYear int) error
 	if err != nil {
 		return err
 	}
-	if err := printCatalogs(out, tx, p, string(doc)); err != nil {
+	var moves mbtool.CatalogMoves
+	for _, c := range p.Changes {
+		moves.Add(c.ReleaseID, c.LabelID, p.Kind == mbtool.KindUndo)
+	}
+	if err := moves.Say(out, tx); err != nil {
 		return err
 	}
 	if p.Kind == mbtool.KindUndo {
@@ -39,35 +43,6 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan, newFromYear int) error
 		return err
 	}
 	return printFirstLabels(out, tx, string(doc))
-}
-
-// printCatalogs counts the albums on each label, now and afterwards.
-func printCatalogs(out *bytes.Buffer, tx *gorm.DB, p plan, changes string) error {
-	var labels []struct {
-		ID         uint
-		Name       string
-		Now, Moved int
-	}
-	if err := tx.Raw(`
-SELECT l.id, l.name, count(*) AS moved, (SELECT count(*) FROM release_labels rl WHERE rl.label_id = l.id) AS now
-FROM `+rowsOfPlan+`
-JOIN labels l ON l.id = v.label_id
-GROUP BY l.id, l.name ORDER BY l.id`, changes).Scan(&labels).Error; err != nil {
-		return fmt.Errorf("counting the albums of the labels: %w", err)
-	}
-	albums := map[uint]bool{}
-	for _, c := range p.Changes {
-		albums[c.ReleaseID] = true
-	}
-	fmt.Fprintf(out, "Pages that are refreshed: %d albums and %d labels\nAlbums on each label, now and afterwards:\n", len(albums), len(labels))
-	for _, l := range labels {
-		after := l.Now + l.Moved
-		if p.Kind == mbtool.KindUndo {
-			after = l.Now - l.Moved
-		}
-		fmt.Fprintf(out, "  %d %q: %d, then %d\n", l.ID, l.Name, l.Now, after)
-	}
-	return nil
 }
 
 // printFilters counts the notification filters on labels that match an artist only

@@ -71,49 +71,32 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 	if len(p.Changes) == 0 {
 		return nil
 	}
+	var moves mbtool.CatalogMoves
 	rows := make([]json.RawMessage, len(p.Changes))
-	albums := map[uint]bool{}
 	for i, c := range p.Changes {
+		moves.Add(c.ReleaseID, c.LabelID, p.Kind == mbtool.KindRemoval)
 		rows[i] = c.Row
-		albums[c.ReleaseID] = true
+	}
+	if err := moves.Say(out, tx); err != nil {
+		return err
 	}
 	doc, err := json.Marshal(rows)
 	if err != nil {
 		return err
-	}
-	const rowsOfPlan = `jsonb_populate_recordset(NULL::release_labels, CAST(? AS jsonb)) v`
-	var labels []struct {
-		ID         uint
-		Name       string
-		Now, Moved int
-	}
-	if err := tx.Raw(`
-SELECT l.id, l.name, count(*) AS moved, (SELECT count(*) FROM release_labels rl WHERE rl.label_id = l.id) AS now
-FROM `+rowsOfPlan+` JOIN labels l ON l.id = v.label_id
-GROUP BY l.id, l.name ORDER BY l.id`, string(doc)).Scan(&labels).Error; err != nil {
-		return fmt.Errorf("counting the albums of the labels: %w", err)
-	}
-	fmt.Fprintf(out, "Pages that are refreshed: %d albums and %d labels\nAlbums on each label, now and afterwards:\n", len(albums), len(labels))
-	for _, l := range labels {
-		after := l.Now - l.Moved
-		if p.Kind == mbtool.KindUndo {
-			after = l.Now + l.Moved
-		}
-		fmt.Fprintf(out, "  %d %q: %d, then %d\n", l.ID, l.Name, l.Now, after)
 	}
 	var others []struct {
 		ID           uint
 		Title, Names string
 	}
 	if err := tx.Raw(`
-WITH v AS (SELECT * FROM `+rowsOfPlan+`)
+WITH v AS (SELECT * FROM jsonb_populate_recordset(NULL::release_labels, CAST(? AS jsonb)))
 SELECT r.id, r.title, string_agg(l.name, ', ' ORDER BY l.id) AS names
 FROM releases r JOIN release_labels rl ON rl.release_id = r.id JOIN labels l ON l.id = rl.label_id
 WHERE r.id IN (SELECT v.release_id FROM v) AND NOT EXISTS (SELECT 1 FROM v WHERE v.release_id = rl.release_id AND v.label_id = rl.label_id)
 GROUP BY r.id, r.title ORDER BY r.id`, string(doc)).Scan(&others).Error; err != nil {
 		return fmt.Errorf("looking for the other labels of the albums: %w", err)
 	}
-	fmt.Fprintf(out, "Albums without any other label: %d\nAlbums with other labels, which stay: %d\n", len(albums)-len(others), len(others))
+	fmt.Fprintf(out, "Albums without any other label: %d\nAlbums with other labels, which stay: %d\n", moves.Albums()-len(others), len(others))
 	for _, a := range others {
 		fmt.Fprintf(out, "  %d %q: %q\n", a.ID, a.Title, a.Names)
 	}

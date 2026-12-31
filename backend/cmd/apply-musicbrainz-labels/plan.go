@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -248,10 +247,6 @@ WHERE rl.release_id = v.release_id AND rl.label_id = v.label_id AND rl.catalog_n
 // roll back on. One statement for all rows of a table, so that the triggers on it
 // note each page to refresh once.
 func (p plan) Write(tx *gorm.DB) error {
-	doc, err := json.Marshal(p.Changes)
-	if err != nil {
-		return err
-	}
 	var statements []string
 	switch p.Kind {
 	case mbtool.KindSave:
@@ -262,12 +257,8 @@ func (p plan) Write(tx *gorm.DB) error {
 		return fmt.Errorf("no such plan: %q", p.Kind)
 	}
 	for _, sql := range statements {
-		res := tx.Exec(sql, string(doc))
-		if res.Error != nil {
-			return fmt.Errorf("writing the album labels: %w", res.Error)
-		}
-		if res.RowsAffected != int64(len(p.Changes)) {
-			return fmt.Errorf("writing the album labels: %d changed, the plan has %d", res.RowsAffected, len(p.Changes))
+		if err := mbtool.ExecOnAll(tx, p.Changes, sql); err != nil {
+			return fmt.Errorf("writing the album labels: %w", err)
 		}
 	}
 	return nil

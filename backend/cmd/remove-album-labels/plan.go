@@ -82,10 +82,11 @@ type storedRelease struct {
 
 type storedLabel struct {
 	ReleaseID, LabelID uint
-	// Copy and Copies are the row and those of its sources, as JSON.
+	// Copy is the row, and Copies are the rows of its sources in one list, as JSON.
 	Copy, Copies string
-	// Sources are their names.
-	Sources string
+	// Sources are Copies as single rows, and SourceNames their names.
+	Sources     []json.RawMessage `gorm:"-"`
+	SourceNames string
 	// Original is set while its one source is that of a row from before sources were
 	// kept.
 	Original bool
@@ -123,9 +124,9 @@ func loadStored(tx *gorm.DB, named []albumLabel) (stored, error) {
 	}{
 		{`SELECT id, title, coalesce(slug, '') AS slug FROM releases WHERE id IN @releases`, &releases},
 		{`SELECT id, name FROM labels WHERE id IN @labels`, &labels},
-		{`SELECT rl.release_id, rl.label_id, to_jsonb(rl)::text AS copy, said.copies, said.sources, ` + originalSQL + ` AS original
+		{`SELECT rl.release_id, rl.label_id, to_jsonb(rl)::text AS copy, said.copies, said.source_names, ` + originalSQL + ` AS original
 FROM release_labels rl
-CROSS JOIN LATERAL (SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.source), '[]')::text AS copies, coalesce(string_agg(a.source, ', ' ORDER BY a.source), '') AS sources
+CROSS JOIN LATERAL (SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.source), '[]')::text AS copies, coalesce(string_agg(a.source, ', ' ORDER BY a.source), '') AS source_names
 	FROM release_label_assertions a WHERE a.release_id = rl.release_id AND a.label_id = rl.label_id) said
 WHERE rl.release_id IN @releases AND rl.label_id IN @labels`, &rows},
 	} {
@@ -140,6 +141,9 @@ WHERE rl.release_id IN @releases AND rl.label_id IN @labels`, &rows},
 		s.names[l.ID] = l.Name
 	}
 	for _, l := range rows {
+		if err := json.Unmarshal([]byte(l.Copies), &l.Sources); err != nil {
+			return stored{}, fmt.Errorf("reading the sources of the album labels: %w", err)
+		}
 		s.labels[pair{l.ReleaseID, l.LabelID}] = l
 	}
 	return s, nil
@@ -165,10 +169,7 @@ func planRemoval(list []albumLabel, now stored) plan {
 			continue
 		}
 		row := now.labels[a.pair()]
-		c := change{albumLabel: a, Row: json.RawMessage(row.Copy)}
-		// The database made this array.
-		_ = json.Unmarshal([]byte(row.Copies), &c.Sources)
-		p.Changes = append(p.Changes, c)
+		p.Changes = append(p.Changes, change{a, json.RawMessage(row.Copy), row.Sources})
 	}
 	return p
 }
@@ -189,7 +190,7 @@ func whyNotRemoved(a albumLabel, now stored) string {
 	case name != a.Label:
 		return fmt.Sprintf("the label is now named %q", name)
 	case !row.Original:
-		return fmt.Sprintf("it was added again or confirmed since sources are kept: its sources are %q", row.Sources)
+		return fmt.Sprintf("it was added again or confirmed since sources are kept: its sources are %q", row.SourceNames)
 	}
 	return ""
 }
