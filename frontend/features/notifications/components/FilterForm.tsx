@@ -18,6 +18,7 @@ import { useCreateFilter, useUpdateFilter } from '../hooks'
 import type { NotificationFilter, CreateFilterInput } from '../types'
 import { useArtistSearch } from '@/features/artists/hooks/useArtistSearch'
 import { useVenueSearch } from '@/features/venues/hooks/useVenueSearch'
+import { useLabelSearch } from '@/features/labels/hooks/useLabelSearch'
 import { useSearchTags } from '@/features/tags/hooks'
 import { apiRequest, API_ENDPOINTS } from '@/lib/api'
 import { useDismissTimer } from '@/lib/hooks/common'
@@ -225,15 +226,7 @@ function useTagSearchAdapter(query: string) {
 }
 
 function useLabelSearchAdapter(query: string) {
-  const { data, isLoading } = useQuery({
-    queryKey: ['labels', 'search', query.toLowerCase()],
-    queryFn: () =>
-      apiRequest<{ labels: Array<{ id: number; name: string; slug: string }> }>(
-        `${API_ENDPOINTS.LABELS.LIST}?search=${encodeURIComponent(query)}&limit=10`
-      ),
-    enabled: query.length > 0,
-    staleTime: 5 * 60 * 1000,
-  })
+  const { data, isLoading } = useLabelSearch({ query })
   return {
     data: data?.labels?.map(l => ({ id: l.id, name: l.name })),
     isLoading,

@@ -6,11 +6,15 @@ import type { LabelListItem } from '../types'
 
 // Mock next/navigation
 const mockPush = vi.fn()
-const mockGet = vi.fn()
+const mockReplace = vi.fn()
+const nav = vi.hoisted(() => ({ params: new URLSearchParams() }))
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: mockPush }),
-  useSearchParams: () => ({ get: mockGet }),
+  useRouter: () => ({ push: mockPush, replace: mockReplace }),
+  useSearchParams: () => nav.params,
 }))
+const setUrl = (query: string) => {
+  nav.params = new URLSearchParams(query)
+}
 
 // Mock data hook
 const mockUseLabels = vi.fn()
@@ -70,10 +74,10 @@ function makeLabel(overrides: Partial<LabelListItem> = {}): LabelListItem {
 describe('LabelList', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGet.mockReturnValue(null)
+    setUrl('')
     mockUseDensity.mockReturnValue({ density: 'comfortable', setDensity: vi.fn() })
     mockUseLabels.mockReturnValue({
-      data: { labels: [], count: 0 },
+      data: { labels: [], count: 0, total: 0 },
       isLoading: false,
       isFetching: false,
       error: null,
@@ -116,9 +120,7 @@ describe('LabelList', () => {
   })
 
   it('renders the filtered empty state when a status filter is applied', () => {
-    mockGet.mockImplementation((key: string) =>
-      key === 'status' ? 'defunct' : null
-    )
+    setUrl('status=defunct')
 
     renderWithProviders(<LabelList />)
     expect(
@@ -135,6 +137,7 @@ describe('LabelList', () => {
           makeLabel({ id: 2, name: 'Merge Records', slug: 'merge-records' }),
         ],
         count: 2,
+        total: 2,
       },
       isLoading: false,
       isFetching: false,
@@ -150,7 +153,7 @@ describe('LabelList', () => {
 
   it('uses the singular noun for a single label', () => {
     mockUseLabels.mockReturnValue({
-      data: { labels: [makeLabel()], count: 1 },
+      data: { labels: [makeLabel()], count: 1, total: 1 },
       isLoading: false,
       isFetching: false,
       error: null,
@@ -194,9 +197,7 @@ describe('LabelList', () => {
   })
 
   it('passes the status URL param through to useLabels', () => {
-    mockGet.mockImplementation((key: string) =>
-      key === 'status' ? 'inactive' : null
-    )
+    setUrl('status=inactive')
 
     renderWithProviders(<LabelList />)
     expect(mockUseLabels).toHaveBeenCalledWith(
@@ -205,11 +206,7 @@ describe('LabelList', () => {
   })
 
   it('parses tags + tag_match from the URL and forwards them', () => {
-    mockGet.mockImplementation((key: string) => {
-      if (key === 'tags') return 'punk,noise'
-      if (key === 'tag_match') return 'any'
-      return null
-    })
+    setUrl('tags=punk,noise&tag_match=any')
 
     renderWithProviders(<LabelList />)
     expect(mockUseLabels).toHaveBeenCalledWith(
@@ -225,7 +222,7 @@ describe('LabelList', () => {
     ['Active', undefined],
     ['defunct', 'defunct'],
   ])('reads ?status=%s as status %s', (raw, status) => {
-    mockGet.mockImplementation((key: string) => (key === 'status' ? raw : null))
+    setUrl(`status=${raw}`)
 
     renderWithProviders(<LabelList />)
     expect(mockUseLabels).toHaveBeenLastCalledWith(
@@ -254,11 +251,12 @@ describe('LabelList over rows that answer the current query', () => {
   const rows = {
     labels: [makeLabel({ id: 1, name: 'Sub Pop', slug: 'sub-pop' })],
     count: 1,
+    total: 1,
   }
 
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGet.mockReturnValue(null)
+    setUrl('')
     mockUseDensity.mockReturnValue({ density: 'comfortable', setDensity: vi.fn() })
   })
 
@@ -323,5 +321,99 @@ describe('LabelList over rows that answer the current query', () => {
     expect(
       screen.getByText('Failed to load labels. Please try again later.')
     ).toBeInTheDocument()
+  })
+})
+
+describe('LabelList pages', () => {
+  const answer = (total: number, overrides: Record<string, unknown> = {}) =>
+    mockUseLabels.mockReturnValue({
+      data: { labels: total > 0 ? [makeLabel()] : [], count: 1, total },
+      isLoading: false,
+      isFetching: false,
+      isPlaceholderData: false,
+      error: null,
+      refetch: vi.fn(),
+      ...overrides,
+    })
+  const pager = () =>
+    screen.queryByRole('navigation', { name: 'Labels pagination' })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setUrl('')
+    mockUseDensity.mockReturnValue({ density: 'comfortable', setDensity: vi.fn() })
+  })
+
+  it('asks for the page in the URL, 50 rows in every density', () => {
+    setUrl('page=3')
+    mockUseDensity.mockReturnValue({ density: 'compact', setDensity: vi.fn() })
+    answer(124)
+    renderWithProviders(<LabelList />)
+
+    expect(mockUseLabels).toHaveBeenLastCalledWith(
+      expect.objectContaining({ limit: 50, offset: 100 })
+    )
+  })
+
+  it('counts every label, not the rows on the page', () => {
+    answer(124)
+    renderWithProviders(<LabelList />)
+
+    expect(screen.getByTestId('label-count')).toHaveTextContent(/^124 labels$/)
+    expect(pager()).toHaveTextContent('Showing 1–50 of 124 · Page 1 of 3')
+  })
+
+  it('names the tag filter after the total', () => {
+    setUrl('tags=shoegaze')
+    answer(7)
+    renderWithProviders(<LabelList />)
+
+    expect(screen.getByTestId('label-count')).toHaveTextContent(
+      /^7 labels matching shoegaze$/
+    )
+  })
+
+  it.each([
+    [50, false],
+    [51, true],
+  ])('with %i labels, page links shown: %s', (total, shown) => {
+    answer(total)
+    renderWithProviders(<LabelList />)
+
+    expect(pager() !== null).toBe(shown)
+  })
+
+  it('links the other pages with the filters kept', () => {
+    setUrl('status=active&tags=punk&page=2')
+    answer(124)
+    renderWithProviders(<LabelList />)
+
+    const hrefs = [...pager()!.querySelectorAll('a')].map(a => a.getAttribute('href'))
+    expect(hrefs).toContain('/labels?status=active&tags=punk')
+    expect(hrefs).toContain('/labels?status=active&tags=punk&page=3')
+  })
+
+  it('goes back to page one when a filter changes', async () => {
+    const user = userEvent.setup()
+    setUrl('tags=punk&page=2')
+    answer(124)
+    renderWithProviders(<LabelList />)
+
+    await user.click(screen.getByRole('button', { name: 'Defunct' }))
+    expect(mockPush).toHaveBeenCalledWith('/labels?status=defunct&tags=punk', {
+      scroll: false,
+    })
+  })
+
+  it('sends a page past the end to the last page, without an empty state', () => {
+    setUrl('status=active&page=9')
+    answer(124, { data: { labels: [], count: 0, total: 124 } })
+    renderWithProviders(<LabelList />)
+
+    expect(mockReplace).toHaveBeenCalledWith('/labels?status=active&page=3', {
+      scroll: false,
+    })
+    expect(screen.getByTestId('loading-spinner')).toBeInTheDocument()
+    expect(screen.queryByTestId('label-count')).not.toBeInTheDocument()
   })
 })

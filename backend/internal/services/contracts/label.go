@@ -188,7 +188,9 @@ type LabelServiceInterface interface {
 	CreateLabel(req *CreateLabelRequest) (*LabelDetailResponse, error)
 	GetLabel(labelID uint) (*LabelDetailResponse, error)
 	GetLabelBySlug(slug string) (*LabelDetailResponse, error)
-	ListLabels(filters map[string]interface{}) ([]*LabelListResponse, error)
+	// ListLabels returns the matching labels in name order and how many match
+	// in all. A limit of zero returns every row from offset on.
+	ListLabels(filters map[string]interface{}, limit, offset int) ([]*LabelListResponse, int64, error)
 	SearchLabels(query string) ([]*LabelListResponse, error)
 	UpdateLabel(labelID uint, req *UpdateLabelRequest) (*LabelDetailResponse, error)
 	DeleteLabel(labelID uint) error

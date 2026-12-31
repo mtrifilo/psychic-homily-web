@@ -100,9 +100,15 @@ export interface LabelListItem {
   release_count: number
 }
 
-export interface LabelsListResponse {
+export interface LabelSearchResponse {
   labels: LabelListItem[]
+  /** Rows in this response. */
   count: number
+}
+
+export interface LabelsListResponse extends LabelSearchResponse {
+  /** Labels matching the filters, across every page. */
+  total: number
 }
 
 /** Simplified label info for artist labels endpoint */

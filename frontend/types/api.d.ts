@@ -13031,11 +13031,16 @@ export interface components {
         ListLabelsResponseBody: {
             /**
              * Format: int64
-             * @description Number of labels
+             * @description Number of labels in this response
              */
             count: number;
-            /** @description List of labels */
+            /** @description List of labels, by name */
             labels: components["schemas"]["LabelListResponse"][] | null;
+            /**
+             * Format: int64
+             * @description Number of labels matching the filters, across every page
+             */
+            total: number;
         };
         ListRadioShowsResponseBody: {
             /**
@@ -30337,6 +30342,16 @@ export interface operations {
                  * @example all
                  */
                 tag_match?: "all" | "any";
+                /**
+                 * @description Page size (max 100). Omit to get every label from offset on, the whole list when offset is also omitted.
+                 * @example 50
+                 */
+                limit?: number;
+                /**
+                 * @description Number of labels to skip
+                 * @example 0
+                 */
+                offset?: number;
             };
             header?: never;
             path?: never;

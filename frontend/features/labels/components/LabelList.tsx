@@ -6,7 +6,10 @@ import { useLabels } from '../hooks/useLabels'
 import { LabelCard } from './LabelCard'
 import { LabelSearch } from './LabelSearch'
 import { LoadingSpinner, DensityToggle } from '@/components/shared'
+import { ListPagination } from '@/components/shared/ListPagination'
+import { formatCount, LIST_PAGE_SIZE } from '@/components/shared/paginationChrome'
 import { useDensity } from '@/lib/hooks/common/useDensity'
+import { useLastPageRedirect, useListPage } from '@/lib/hooks/common/useListPage'
 import { Button } from '@/components/ui/button'
 import { LABEL_STATUSES, LABEL_STATUS_LABELS, parseLabelStatus } from '../types'
 import {
@@ -30,12 +33,19 @@ export function LabelList() {
   const selectedTags = useMemo(() => parseTagsParam(tagsParam), [tagsParam])
   const tagMatch: 'all' | 'any' = tagMatchParam === 'any' ? 'any' : 'all'
 
-  const { data, isLoading, isFetching, isPlaceholderData, error, refetch } = useLabels({
+  const { page, offset, pageHref } = useListPage('/labels')
+
+  const list = useLabels({
     status: statusParam ?? undefined,
     tags: selectedTags.length > 0 ? selectedTags : undefined,
     tagMatch,
+    limit: LIST_PAGE_SIZE,
+    offset,
   })
+  const { data, isLoading, isFetching, isPlaceholderData, error, refetch } = list
+  const pastTheEnd = useLastPageRedirect(page, list, pageHref)
 
+  // A filter change starts the list over, so no write carries `page`.
   const writeParams = useCallback(
     (
       nextStatus: string | null = statusParam,
@@ -78,7 +88,7 @@ export function LabelList() {
     })
   }
 
-  if (isLoading && !data) {
+  if ((isLoading && !data) || pastTheEnd) {
     return (
       <div className="flex justify-center items-center py-12">
         <LoadingSpinner />
@@ -106,6 +116,7 @@ export function LabelList() {
   }
 
   const labels = data?.labels ?? []
+  const total = data?.total ?? 0
   const hasFilters = !!statusParam || selectedTags.length > 0
 
   return (
@@ -178,7 +189,8 @@ export function LabelList() {
 
       <div className={`min-w-0 ${isUpdating ? 'opacity-60 transition-opacity duration-75' : 'transition-opacity duration-75'}`}>
         <p className="mb-3 text-sm text-muted-foreground" data-testid="label-count">
-          {labels.length} {labels.length === 1 ? 'label' : 'labels'}
+          <span className="tabular-nums">{formatCount(total)}</span>{' '}
+          {total === 1 ? 'label' : 'labels'}
           {selectedTags.length > 0 && ` matching ${selectedTags.join(', ')}`}
         </p>
         {labels.length === 0 ? (
@@ -214,6 +226,14 @@ export function LabelList() {
             </div>
           </div>
         )}
+        <ListPagination
+          page={page}
+          total={total}
+          pageHref={pageHref}
+          ariaLabel="Labels pagination"
+          previousLabel="Previous"
+          nextLabel="Next"
+        />
       </div>
     </section>
   )
