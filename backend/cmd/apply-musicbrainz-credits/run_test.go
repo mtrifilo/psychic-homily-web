@@ -190,7 +190,7 @@ func (s *ApplySuite) TestSavesAfterTheCreditsTheAlbumHas() {
 	s.True(strings.HasPrefix(digest, "save3-skip0-"), digest)
 	s.Contains(out, "To add: 3 credits, of 2 artists on 2 albums\n")
 	s.Contains(out, fmt.Sprintf(`release %d "Split": artist %d "Moon", main, place 8`, split, moon))
-	s.Contains(out, fmt.Sprintf("in place of their names: 1\n  %d \"Split\": 4 artists, now 2\n", split))
+	s.Contains(out, fmt.Sprintf("in place of their names: 1\n  %d \"Split\": 4 credits, now 2\n", split))
 	s.Contains(out, "DRY RUN: nothing was written.")
 	s.Len(s.creditsOf(split), 2, "a dry run writes nothing")
 
@@ -407,6 +407,32 @@ func (s *ApplySuite) TestUndoKeepsWhatStandsForAJoinedEntry() {
 	s.Contains(out, "a credit that the album had before the save is gone")
 }
 
+func (s *ApplySuite) TestUndoTakesTheLaterSaveFirst() {
+	sun, moon, star := s.artist("Sun"), s.artist("Moon"), s.artist("Star")
+	album := s.album("Split", by(sun, mainRole))
+	s.propose(album, moon, mainRole, 1)
+	first := s.save(s.saveOptions())
+	s.report.Proposed = nil
+	s.propose(album, star, mainRole, 2)
+	second := s.save(s.saveOptions())
+	undo := func(record string) string {
+		out, digest := s.dryRun(options{undoPath: record})
+		if strings.HasPrefix(digest, "undo1-") {
+			_, err := s.run(s.confirmed(options{undoPath: record}, digest))
+			s.Require().NoError(err)
+		}
+		return out
+	}
+
+	s.exec("DELETE FROM artist_releases WHERE release_id = ? AND artist_id = ?", album, moon)
+	s.Contains(undo(second), fmt.Sprintf(`is gone, artist %d as "main"`, moon))
+	s.exec(`INSERT INTO artist_releases (artist_id, release_id, role, "position") VALUES (?, ?, 'main', 1)`, moon, album)
+	undo(second)
+	s.Equal([]string{row(sun, mainRole, 0), row(moon, mainRole, 1)}, s.creditsOf(album))
+	undo(first)
+	s.Equal([]string{row(sun, mainRole, 0)}, s.creditsOf(album))
+}
+
 func (s *ApplySuite) TestCountsWhatFollowsLater() {
 	sun, moon := s.artist("Sun"), s.artist("Moon")
 	reader := authm.User{Email: testutil.Ptr("reader@example.com")}
@@ -418,6 +444,7 @@ func (s *ApplySuite) TestCountsWhatFollowsLater() {
 		labels[i] = label.ID
 		s.exec("INSERT INTO notification_filters (user_id, name, label_ids) VALUES (?, ?, ARRAY[?]::bigint[])", reader.ID, name, label.ID)
 	}
+	s.exec("INSERT INTO notification_filters (user_id, name, label_ids) VALUES (?, 'Both', ARRAY[?, ?]::bigint[])", reader.ID, labels[0], labels[1])
 	s.exec("INSERT INTO artist_labels (artist_id, label_id) VALUES (?, ?)", moon, labels[1])
 	album, two := s.album("One Artist", by(sun, mainRole)), s.album("Two Artists", by(sun, mainRole), by(s.artist("Star"), mainRole))
 	for _, id := range labels {

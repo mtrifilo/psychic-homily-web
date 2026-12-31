@@ -24,7 +24,8 @@
 //
 // The undo removes a credit only while it is as it was saved, with the same role
 // and place, and the album still has every credit it had before the save. One that
-// was removed and put back by hand in the same place cannot be told apart.
+// was removed and put back by hand in the same place cannot be told apart. Undo a
+// later save first: what an earlier one added is among the credits before it.
 //
 // --confirm plans again with the artists, the albums and their credits closed to
 // other writers, and writes only when the digest equals --expect-plan, in one
@@ -53,7 +54,7 @@
 //     the album there if it was added to the site within the feed's window. The
 //     dry run counts those albums;
 //   - the list of releases says "Various Artists" in place of the names on an album
-//     with more than three artists. The dry run lists the albums that get there;
+//     with more than three credits. The dry run lists the albums that get there;
 //   - a notification filter on a label matches later shows of the artist, once an
 //     album of that label credits them. The dry run counts those filters;
 //   - radio plays of the artist can be linked to the album. A play whose artist we

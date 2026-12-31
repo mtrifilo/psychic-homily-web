@@ -14,8 +14,9 @@ import (
 	"psychic-homily-backend/internal/services/mbtool"
 )
 
-// namesOnCard is how many artists the site's list of releases names on an album.
-// With more, ReleaseCard.tsx says "Various Artists" in their place.
+// namesOnCard is how many credits the site's list of releases names on an album,
+// an artist with two roles twice. With more, ReleaseCard.tsx says "Various
+// Artists" in their place.
 const namesOnCard = 3
 
 // printEffects tells what people would see besides the credits themselves.
@@ -58,8 +59,8 @@ the feed's %d days and get a credit of an artist somebody follows (%d artists), 
 	return nil
 }
 
-// printFilters counts the notification filters that name a label which an artist
-// gets only by the credits. A filter takes the labels of an artist's albums and
+// printFilters counts the notification filters on labels that match an artist only
+// with the credits. A filter takes the labels of an artist's albums and
 // the labels the artist is signed to.
 func printFilters(out *bytes.Buffer, tx *gorm.DB, changes string) error {
 	var n struct{ Filters, Artists int }
@@ -68,9 +69,9 @@ SELECT count(DISTINCT f.id) AS filters, count(DISTINCT v.artist_id) AS artists
 FROM `+rowsOfPlan+`
 JOIN release_labels rl ON rl.release_id = v.release_id
 JOIN notification_filters f ON f.is_active AND rl.label_id = ANY(f.label_ids)
-WHERE NOT EXISTS (SELECT 1 FROM artist_labels al WHERE al.artist_id = v.artist_id AND al.label_id = rl.label_id)
+WHERE NOT EXISTS (SELECT 1 FROM artist_labels al WHERE al.artist_id = v.artist_id AND al.label_id = ANY(f.label_ids))
   AND NOT EXISTS (SELECT 1 FROM artist_releases ar JOIN release_labels had ON had.release_id = ar.release_id
-      WHERE ar.artist_id = v.artist_id AND had.label_id = rl.label_id)`, changes).Scan(&n).Error; err != nil {
+      WHERE ar.artist_id = v.artist_id AND had.label_id = ANY(f.label_ids))`, changes).Scan(&n).Error; err != nil {
 		return fmt.Errorf("counting the notification filters: %w", err)
 	}
 	fmt.Fprintf(out, "Notification filters on a label that match later shows of more artists: %d (%d artists)\n", n.Filters, n.Artists)
@@ -98,20 +99,20 @@ func printUnnamed(out *bytes.Buffer, tx *gorm.DB, changes string) error {
 	var albums []struct {
 		ID           uint
 		Title        string
-		Had, Artists int
+		Had, Credits int
 	}
 	if err := tx.Raw(`
-SELECT r.id, r.title, had.n AS had, had.n + added.n AS artists
+SELECT r.id, r.title, had.n AS had, had.n + added.n AS credits
 FROM (SELECT v.release_id, count(*) AS n FROM `+rowsOfPlan+` GROUP BY v.release_id) added
 JOIN releases r ON r.id = added.release_id
-CROSS JOIN LATERAL (SELECT count(DISTINCT ar.artist_id) AS n FROM artist_releases ar WHERE ar.release_id = r.id) had
+CROSS JOIN LATERAL (SELECT count(*) AS n FROM artist_releases ar WHERE ar.release_id = r.id) had
 WHERE had.n <= ? AND had.n + added.n > ?
 ORDER BY r.id`, changes, namesOnCard, namesOnCard).Scan(&albums).Error; err != nil {
-		return fmt.Errorf("counting the artists of the albums: %w", err)
+		return fmt.Errorf("counting the credits of the albums: %w", err)
 	}
-	fmt.Fprintf(out, "Albums that get more than %d artists, so the list of releases says \"Various Artists\" in place of their names: %d\n", namesOnCard, len(albums))
+	fmt.Fprintf(out, "Albums that get more than %d credits, so the list of releases says \"Various Artists\" in place of their names: %d\n", namesOnCard, len(albums))
 	for _, a := range albums {
-		fmt.Fprintf(out, "  %d %q: %d artists, now %d\n", a.ID, a.Title, a.Artists, a.Had)
+		fmt.Fprintf(out, "  %d %q: %d credits, now %d\n", a.ID, a.Title, a.Credits, a.Had)
 	}
 	fmt.Fprintln(out)
 	return nil

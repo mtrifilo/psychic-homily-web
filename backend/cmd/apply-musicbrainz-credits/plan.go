@@ -269,6 +269,7 @@ func describeCredits(rows []storedCredit) string {
 func planUndo(saved []change, now stored) plan {
 	p := plan{Kind: mbtool.KindUndo}
 	for _, c := range saved {
+		lost, isLost := missing(now.credits[c.ReleaseID], c.Before)
 		release, exists := now.releases[c.ReleaseID]
 		// A person approves the names as they are now.
 		if exists {
@@ -286,8 +287,8 @@ func planUndo(saved []change, now stored) plan {
 			reason = "the album does not have this credit now: " + describeCredits(now.credits[c.ReleaseID])
 		case now.credits[c.ReleaseID][at].Position != c.Position:
 			reason = fmt.Sprintf("the credit was moved since, to place %d", now.credits[c.ReleaseID][at].Position)
-		case !hasAll(now.credits[c.ReleaseID], c.Before):
-			reason = "a credit that the album had before the save is gone: it has " + describeCredits(now.credits[c.ReleaseID])
+		case isLost:
+			reason = fmt.Sprintf("a credit that the album had before the save is gone, artist %d as %q: it has %s", lost.ArtistID, lost.Role, describeCredits(now.credits[c.ReleaseID]))
 		}
 		if reason != "" {
 			p.Skips = append(p.Skips, skip{ReleaseID: c.ReleaseID, Title: c.Title, ArtistID: c.ArtistID, Name: c.Name, Reason: reason})
@@ -298,13 +299,14 @@ func planUndo(saved []change, now stored) plan {
 	return p
 }
 
-func hasAll(rows []storedCredit, wanted []creditKey) bool {
+// missing gives the first of wanted that rows lack.
+func missing(rows []storedCredit, wanted []creditKey) (creditKey, bool) {
 	for _, w := range wanted {
 		if !slices.ContainsFunc(rows, func(has storedCredit) bool { return has.ArtistID == w.ArtistID && has.Role == w.Role }) {
-			return false
+			return w, true
 		}
 	}
-	return true
+	return creditKey{}, false
 }
 
 // lockCatalog closes the tables that a plan reads to other writers. A new album
