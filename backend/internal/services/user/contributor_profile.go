@@ -673,8 +673,9 @@ var contributionCollectionActions = map[string]contributionCollectionIDKind{
 
 	// handlers/community/entity_report.go. Each stores the REPORTED entity's
 	// type and id, so a reported collection produces a collection-typed row. The
-	// decisions on such a report have no entry: they are refused before this map
-	// is read, by contributionAdminHistoryOnlyActions.
+	// decisions on such a report have no entry, and neither does
+	// moderate_collection_visibility: they are refused before this map is read,
+	// by contributionAdminHistoryOnlyActions.
 	"report_collection": collectionIDIsCollection,
 
 	// handlers/engagement. Both families store the COMMENTED-ON or SUBSCRIBED-TO
@@ -859,6 +860,8 @@ var contributionMetadataKeys = map[string][]string{
 	"add_collection_item":       nil,
 	"update_collection_item":    nil,
 	"remove_collection_item":    nil,
+
+	"moderate_collection_visibility": nil,
 
 	// ---------------------------------------------------------------------
 	// Everything below publishes NO key. Grouped by writer, and each entry is
@@ -1067,6 +1070,17 @@ var contributionAdminHistoryOnlyActions = []string{
 	// No writer produces these two; stored rows can carry them.
 	"dismiss_artist_report",
 	"resolve_artist_report",
+
+	// Decisions on reported content: an admin hiding or restoring a comment, or
+	// changing the visibility of a collection somebody else created. A comment's
+	// row names the comment, which has no gate here, and the collection's gate
+	// reads its visibility NOW. approve_comment and reject_comment decide a
+	// PENDING comment, not a reported one, and are not in this group. Older rows
+	// of such a visibility change carry update_collection, which cannot be told
+	// apart from an ordinary edit.
+	"hide_comment",
+	"restore_comment",
+	"moderate_collection_visibility",
 }
 
 // contributionVisibilitySQL returns the condition that decides ONE row of an

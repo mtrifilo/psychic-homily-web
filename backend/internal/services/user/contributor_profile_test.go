@@ -2855,6 +2855,7 @@ func profileViewersOf(actorID uint) map[string]contracts.ShowViewer {
 		"anonymous":      {},
 		"actor":          {UserID: actorID},
 		"actor as admin": {UserID: actorID, IsAdmin: true},
+		"another user":   {UserID: actorID + 1_000_000},
 		"another admin":  {UserID: actorID + 1_000_000, IsAdmin: true},
 	}
 }
@@ -2873,8 +2874,9 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_Wi
 	suite.assertProfileShowsOnlyTheApproval(moderator)
 }
 
-// Every reported entity is public here, so no entity gate withholds a row. The
-// decisions are written out rather than read from the list under test.
+// Decisions on reports and on the reported content. Every reported entity is
+// public here, so no entity gate withholds a row. The decisions are written out
+// rather than read from the list under test.
 func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_LeaveOutReportDecisions() {
 	moderator := suite.createTestUser("reportmod")
 	submitter := suite.createTestUser("reportsubmitter")
@@ -2895,6 +2897,9 @@ func (suite *ContributorProfileServiceIntegrationTestSuite) TestContributions_Le
 		{"resolve_entity_report", "show", show.ID},
 		{"dismiss_entity_report", "collection", collection.ID},
 		{"resolve_entity_report", "artist", 6},
+		{"hide_comment", "comment", 7},
+		{"restore_comment", "comment", 7},
+		{"moderate_collection_visibility", "collection", collection.ID},
 	}
 	wantLogged := map[string]int{"approve_show": 1}
 	for _, d := range decisions {

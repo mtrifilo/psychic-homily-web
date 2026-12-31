@@ -942,6 +942,42 @@ func (suite *CollectionServiceIntegrationTestSuite) TestUpdateCollection_AdminCa
 	suite.Equal("Admin Updated", resp.Title)
 }
 
+// Hiding or publishing somebody else's collection counts as moderation, and so
+// does hiding one that is already private. Other edits do not.
+func (suite *CollectionServiceIntegrationTestSuite) TestUpdateCollection_ReportsModeratedVisibility() {
+	creator := suite.createTestUser("VisibilityOwner")
+	admin := suite.createTestUser("VisibilityAdmin")
+	shown, hidden, title := true, false, "Renamed"
+	public, private := suite.createPublicCollection, suite.createBasicCollection
+
+	cases := []struct {
+		name    string
+		create  func(*authm.User, string) *contracts.CollectionDetailResponse
+		userID  uint
+		isAdmin bool
+		req     contracts.UpdateCollectionRequest
+		want    bool
+	}{
+		{"admin hides", public, admin.ID, true, contracts.UpdateCollectionRequest{IsPublic: &hidden}, true},
+		{"admin hides and renames", public, admin.ID, true, contracts.UpdateCollectionRequest{IsPublic: &hidden, Title: &title}, true},
+		{"admin renames, same visibility sent", public, admin.ID, true, contracts.UpdateCollectionRequest{IsPublic: &shown, Title: &title}, false},
+		{"admin renames", public, admin.ID, true, contracts.UpdateCollectionRequest{Title: &title}, false},
+		{"admin hides a private one", private, admin.ID, true, contracts.UpdateCollectionRequest{IsPublic: &hidden}, true},
+		{"admin renames a private one", private, admin.ID, true, contracts.UpdateCollectionRequest{Title: &title}, false},
+		{"admin publishes", private, admin.ID, true, contracts.UpdateCollectionRequest{IsPublic: &shown}, true},
+		{"creator hides", public, creator.ID, false, contracts.UpdateCollectionRequest{IsPublic: &hidden}, false},
+		{"creator who is an admin hides", public, creator.ID, true, contracts.UpdateCollectionRequest{IsPublic: &hidden}, false},
+	}
+	for _, tc := range cases {
+		suite.Run(tc.name, func() {
+			c := tc.create(creator, "Visibility "+tc.name)
+			_, updated, err := suite.collectionService.UpdateCollection(c.Slug, tc.userID, tc.isAdmin, &tc.req)
+			suite.Require().NoError(err)
+			suite.Equal(contracts.UpdatedCollection{ID: c.ID, VisibilityModerated: tc.want}, updated)
+		})
+	}
+}
+
 func (suite *CollectionServiceIntegrationTestSuite) TestUpdateCollection_NoChanges() {
 	user := suite.createTestUser("NoopUpdater")
 	created := suite.createBasicCollection(user, "Stable Collection")
