@@ -13,7 +13,7 @@
 //
 // It saves the groups of the report that are named, and at least one must be. What
 // the report holds back, and what is on our label only in a later year than the
-// earliest pressing or without a known year, cannot be saved. The run is refused
+// earliest pressing, or in an order and a year that are not known, cannot be saved. The run is refused
 // when the groups have a label whose MusicBrainz labels the mapping file of the
 // report did not name: a choice of the rule is not enough.
 //
@@ -46,8 +46,9 @@
 //     table. The page of an artist shows a label for each album too, and follows when
 //     its stored copy runs out.
 //   - Search engines get another description of the album's page, which names one
-//     label. When it is too long then, it loses the sentence on where to listen. The
-//     search of the site goes by titles and artists.
+//     label. When it is too long then, it loses the sentence on where to listen. That
+//     of a label's page has its number of albums. The search of the site goes by
+//     titles and artists.
 //   - Nobody is told of the album. The weekly roundup goes by a new album and its
 //     artists, and following a label sends nothing.
 //   - A notification filter on a label matches a show when an artist on it has an
@@ -100,7 +101,7 @@ type options struct {
 func flagOf(g albumlabels.Group) string { return strings.ReplaceAll(string(g), "_", "-") }
 
 var usageOf = map[albumlabels.Group]string{
-	albumlabels.EarliestPressing:      "Save the labels that are on the earliest dated pressing: the proposals of the report",
+	albumlabels.EarliestPressing:      "Save the labels that are on the earliest dated pressing, or on every pressing, dated or not: the proposals of the report",
 	albumlabels.OrderUnclearSameYear:  "Save the labels that have a pressing from the year of the earliest one, where the order within the year is not known",
 	albumlabels.LaterPressingSameYear: "Save the labels whose first pressing is later than the earliest one, but from the same year",
 }

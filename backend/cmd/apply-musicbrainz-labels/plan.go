@@ -230,23 +230,24 @@ func planUndo(saved []change, now stored) plan {
 	return p
 }
 
-// lockCatalog closes the albums, the labels, the credits and what is between them to
-// other writers; mbtool closes the artists after it. The order is the one in which the
-// site writes: an album or a label before the rows that name it, and the artists
-// last.
+// lockCatalog closes the albums, the labels, the credits, what is between them and the
+// artists to other writers. Plain reads go on.
 //
-// The site takes an album or a label FOR UPDATE before it changes or deletes it. The
-// weaker mode lets that through, and the insert would then wait for a request that
-// waits for this lock, so those two tables get the stronger one. Plain reads pass
-// both. Deleting or joining an artist goes the other way round and can still
-// deadlock; Postgres then ends one of the two, which may be the editor's request.
+// It waits for the first table only. The site writes these tables in more than one
+// order, so a wait for one while others are held could deadlock with a request; it
+// gives up instead, and can be run again.
+//
+// The site also takes an album or a label FOR UPDATE and writes it in a later
+// statement. Only the stronger mode keeps that out, and without it the insert could
+// wait for a request that waits for this lock.
 func lockCatalog(tx *gorm.DB) error {
 	for _, sql := range []string{
-		`LOCK TABLE releases, labels IN EXCLUSIVE MODE`,
-		`LOCK TABLE artist_releases, release_labels, release_label_assertions IN SHARE ROW EXCLUSIVE MODE`,
+		`LOCK TABLE releases IN EXCLUSIVE MODE`,
+		`LOCK TABLE labels IN EXCLUSIVE MODE NOWAIT`,
+		`LOCK TABLE artist_releases, release_labels, release_label_assertions, artists IN SHARE ROW EXCLUSIVE MODE NOWAIT`,
 	} {
 		if err := tx.Exec(sql).Error; err != nil {
-			return fmt.Errorf("locking the albums and labels: %w", err)
+			return fmt.Errorf("another writer is at work on the albums, labels or artists; run the same command again: %w", err)
 		}
 	}
 	return nil

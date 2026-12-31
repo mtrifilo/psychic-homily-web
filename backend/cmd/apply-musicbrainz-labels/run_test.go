@@ -453,15 +453,58 @@ func (s *ApplySuite) TestConfirmGivesUpWhileAnotherWriterIsOpen() {
 	opts := s.saveOptions()
 	_, digest := s.dryRun(opts)
 	// The site takes a row FOR UPDATE and writes it in a later statement.
-	for _, write := range []string{"SELECT 1 FROM releases WHERE id = ? FOR UPDATE", "SELECT 1 FROM labels WHERE id <> ? FOR UPDATE", "UPDATE releases SET title = title WHERE id = ?", "UPDATE labels SET name = name WHERE id <> ?", "DELETE FROM release_labels WHERE release_id = ?", "DELETE FROM artist_releases WHERE release_id = ?"} {
+	const waited, gaveUp = "canceling statement due to lock timeout", "could not obtain lock on relation"
+	for write, want := range map[string]string{
+		"SELECT 1 FROM releases WHERE id = ? FOR UPDATE":            waited,
+		"UPDATE releases SET title = title WHERE id = ?":            waited,
+		"SELECT 1 FROM labels WHERE id <> ? FOR UPDATE":             gaveUp,
+		"DELETE FROM release_labels WHERE release_id = ?":           gaveUp,
+		"DELETE FROM release_label_assertions WHERE release_id = ?": gaveUp,
+		"DELETE FROM artist_releases WHERE release_id = ?":          gaveUp,
+		"UPDATE artists SET name = name WHERE id <> ?":              gaveUp,
+	} {
 		writer := s.db.Begin()
 		s.Require().NoError(writer.Error)
 		s.Require().NoError(writer.Exec(write, other).Error)
 		_, err := s.run(s.confirmed(opts, digest))
 		s.NoError(writer.Rollback().Error)
-		s.Require().ErrorContains(err, "not applied: locking the albums and labels: ERROR: canceling statement due to lock timeout", write)
+		s.Require().ErrorContains(err, "not applied: another writer is at work on the albums, labels or artists; run the same command again: ERROR: "+want, write)
 		s.Len(s.albumLabels(), 1)
 	}
+}
+
+// A request that adds an album to a label writes release_labels first and then looks
+// at the album, which waits for the save. The save must not wait for it in turn.
+func (s *ApplySuite) TestConfirmLetsARequestThatWaitsForItGoOn() {
+	album, warp := s.album("Split", s.artist("Sun")), s.label("Warp")
+	other := s.album("Other", s.artist("Moon"))
+	s.propose(album, warp)
+	opts := s.saveOptions()
+	_, digest := s.dryRun(opts)
+
+	first := s.db.Begin()
+	s.Require().NoError(first.Error)
+	s.Require().NoError(first.Exec("UPDATE releases SET title = title WHERE id = ?", other).Error)
+	saved := make(chan error, 1)
+	go func() { _, err := s.run(s.confirmed(opts, digest)); saved <- err }()
+	waiting := func(n int) func() bool {
+		return func() bool {
+			var got int
+			s.NoError(s.db.Raw("SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = 'releases'::regclass AND database = (SELECT oid FROM pg_database WHERE datname = current_database())").Scan(&got).Error)
+			return got == n
+		}
+	}
+	s.Require().Eventually(waiting(1), 4*time.Second, 10*time.Millisecond)
+	added := make(chan error, 1)
+	go func() {
+		added <- s.db.Exec("INSERT INTO release_labels (release_id, label_id) VALUES (?, ?)", other, warp).Error
+	}()
+	s.Require().Eventually(waiting(2), 4*time.Second, 10*time.Millisecond)
+	s.Require().NoError(first.Rollback().Error)
+
+	s.ErrorContains(<-saved, "could not obtain lock on relation")
+	s.NoError(<-added)
+	s.Equal([]string{row(other, warp, "- nobody")}, s.albumLabels())
 }
 
 func (s *ApplySuite) TestRefusesAFileFromAnotherDatabase() {

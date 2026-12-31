@@ -93,3 +93,30 @@ func TestReadsAnOldRecord(t *testing.T) {
 	assert.Equal(t, []change{{ReleaseID: 1, Title: "Split", ReleaseGroupID: "fedcba00-0000-4000-8000-000000000001", Year: testutil.Ptr(2001), Artists: []albumlabels.CreditedArtist{{ArtistID: 7}}, ArtistNames: []string{"Sun"},
 		LabelID: 2, Name: "Warp", Theirs: []string{"abcdef00-0000-4000-8000-000000000002"}, Group: "a group of then"}}, r.Changes)
 }
+
+// Plans of the same size differ by what is in them, and by the database.
+func TestDigestCoversThePlan(t *testing.T) {
+	plans := func() plan {
+		return plan{Kind: mbtool.KindSave, Changes: []change{{ReleaseID: 1, Title: "Split", LabelID: 2}}, Skips: []skip{{change{ReleaseID: 3, LabelID: 2}, "gone"}}}
+	}
+	digest := func(p plan, target string) string {
+		d, err := p.Digest(target)
+		require.NoError(t, err)
+		assert.Contains(t, d, "save1-skip1-")
+		return d
+	}
+	want := digest(plans(), "a database")
+	assert.Equal(t, want, digest(plans(), "a database"))
+	assert.NotEqual(t, want, digest(plans(), "another"))
+	for name, edit := range map[string]func(*plan){
+		"album":         func(p *plan) { p.Changes[0].ReleaseID = 9 },
+		"title":         func(p *plan) { p.Changes[0].Title = "Other" },
+		"label":         func(p *plan) { p.Changes[0].LabelID = 9 },
+		"skipped album": func(p *plan) { p.Skips[0].ReleaseID = 9 },
+		"reason":        func(p *plan) { p.Skips[0].Reason = "renamed" },
+	} {
+		p := plans()
+		edit(&p)
+		assert.NotEqual(t, want, digest(p, "a database"), name)
+	}
+}
