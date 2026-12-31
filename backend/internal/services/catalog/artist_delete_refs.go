@@ -84,10 +84,11 @@ var artistFKDecisions = []artistFKDecision{
 	{column: "artist_relationships.source_artist_id", refuseWhen: artistLinkStatedOrVoted, has: artistLinksHas},
 	{column: "artist_relationships.target_artist_id", refuseWhen: artistLinkStatedOrVoted, has: artistLinksHas},
 	// A report a person filed, with the admin's notes. Contributor profiles count
-	// them by reporter and by reviewer.
+	// them by reporter and by reviewer. Nothing deletes one; a merge moves it.
 	{column: "artist_reports.artist_id", refuseWhen: everyRow, has: "reports", adminOnly: true},
 	// An admin's verdict on a found link refuses. One nobody has reviewed is a
-	// job's guess about an artist that is going away.
+	// job's guess about an artist that is going away. Nothing deletes a reviewed
+	// one; a merge moves it.
 	{
 		column:     "artist_link_suggestions.artist_id",
 		refuseWhen: "r.status <> '" + catalogm.LinkSuggestionStatusPending + "'",
@@ -210,24 +211,6 @@ func artistFKRowsRefusingDelete(tx *gorm.DB, artistID uint) ([]artistFKDecision,
 		}
 	}
 	return blocking, nil
-}
-
-// lockArtistLinks locks the artist's links until the transaction ends. A person
-// adding their fact to a computed link (joinComputedRelationship) either comes
-// first, and the check sees their link, or waits and finds the link gone.
-//
-// Call it before locking the artist row. That person and the jobs lock a link
-// first and may then need the artist row, for a foreign key check; in the other
-// order the two could wait on each other.
-func lockArtistLinks(tx *gorm.DB, artistID uint) error {
-	if err := tx.Exec(`
-		SELECT 1 FROM artist_relationships
-		 WHERE source_artist_id = @id OR target_artist_id = @id
-		 ORDER BY source_artist_id, target_artist_id, relationship_type
-		   FOR UPDATE`, map[string]any{"id": artistID}).Error; err != nil {
-		return fmt.Errorf("failed to lock the artist's links: %w", err)
-	}
-	return nil
 }
 
 // clearComputedArtistLinks deletes the artist's links that only jobs assert;

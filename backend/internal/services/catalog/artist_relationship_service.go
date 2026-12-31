@@ -61,6 +61,9 @@ func (s *ArtistRelationshipService) CreateRelationship(sourceID, targetID uint, 
 
 	var rel catalogm.ArtistRelationship
 	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := holdLinkedArtists(tx, src, tgt); err != nil {
+			return err
+		}
 		if err := s.insertOrJoinRelationship(tx, src, tgt, relType); err != nil {
 			return err
 		}
@@ -81,6 +84,17 @@ func (s *ArtistRelationshipService) CreateRelationship(sourceID, targetID uint, 
 	}
 
 	return &rel, nil
+}
+
+// holdLinkedArtists keeps both artists from being deleted or merged until the
+// transaction ends. It takes the lock an insert of a link takes for its foreign
+// keys; joining an existing link needs it before the link row is locked, because
+// a delete and a merge lock the artist first and their links second.
+func holdLinkedArtists(tx *gorm.DB, src, tgt uint) error {
+	if err := tx.Exec(`SELECT 1 FROM artists WHERE id IN (?, ?) ORDER BY id FOR KEY SHARE`, src, tgt).Error; err != nil {
+		return fmt.Errorf("failed to lock the artists of the relationship: %w", err)
+	}
+	return nil
 }
 
 // errRelationshipRemovedMidAdd means the link an insert collided with was

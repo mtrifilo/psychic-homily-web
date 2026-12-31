@@ -589,10 +589,6 @@ func (s *ArtistService) DeleteArtist(artistID uint, actor contracts.EntityDelete
 	// One transaction, because a sweep that commits without the delete strips a
 	// LIVE artist of its bookmarks, tags and crate memberships.
 	return s.db.Transaction(func(tx *gorm.DB) error {
-		if err := lockArtistLinks(tx, artistID); err != nil {
-			return err
-		}
-
 		// The row lock serializes this delete against the MERGES (lockMergeArtists
 		// takes the same lock) and against another concurrent delete of the same
 		// artist.
@@ -601,7 +597,8 @@ func (s *ArtistService) DeleteArtist(artistID uint, actor contracts.EntityDelete
 		// artists, because Postgres takes a KEY SHARE lock on the artist for such a
 		// write. A credit being added either commits first, and the check below,
 		// which reads after this lock, refuses over it; or it waits for this delete
-		// and then fails on its foreign key.
+		// and then fails on its foreign key. A person adding their fact to a computed
+		// link writes no such row, so CreateRelationship takes that lock itself.
 		//
 		// It does NOT close the race with writers of the polymorphic tables, which
 		// have no foreign key: FollowService.Follow, CreateBookmark and

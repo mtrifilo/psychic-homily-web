@@ -260,22 +260,14 @@ func (s *ArtistDeleteRefsSuite) TestDeleteArtist_RefusesOverAVoteOnAComputedLink
 	s.Equal(int64(1), s.countRows("artist_relationship_votes.source_artist_id", artist.ID))
 }
 
-// deleteBehind runs write in a transaction, starts the delete, runs finish in the
-// transaction once the delete waits for it, and commits. It returns the delete's
-// error.
-func (s *ArtistDeleteRefsSuite) deleteBehind(artistID uint, write, finish func(tx *gorm.DB) error) error {
-	var deleted <-chan error
-	s.Require().NoError(s.db.Transaction(func(tx *gorm.DB) error {
-		if err := write(tx); err != nil {
-			return err
-		}
-		deleted = testutil.StartOnAnotherConnection(s.T(), s.db, func() error {
-			return s.svc.DeleteArtist(artistID, deleteAsAdmin())
-		})
-		s.Require().Empty(deleted, "the delete did not wait for the open write")
-		return finish(tx)
-	}))
-	return testutil.AwaitConcurrentWrite(s.T(), deleted)
+// startDelete starts an admin's delete of the artist, which must have to wait for
+// a transaction that is open.
+func (s *ArtistDeleteRefsSuite) startDelete(artistID uint) <-chan error {
+	deleted := testutil.StartOnAnotherConnection(s.T(), s.db, func() error {
+		return s.svc.DeleteArtist(artistID, deleteAsAdmin())
+	})
+	s.Require().Empty(deleted, "the delete did not wait for the open write")
+	return deleted
 }
 
 // A credit that is being written when the delete starts is seen by it.
@@ -283,28 +275,33 @@ func (s *ArtistDeleteRefsSuite) TestDeleteArtist_WaitsForACreditBeingAdded() {
 	artist := s.seedArtist("Being Credited")
 	release := s.seedRelease()
 
-	err := s.deleteBehind(artist.ID, func(tx *gorm.DB) error {
-		return tx.Exec(`INSERT INTO artist_releases (artist_id, release_id) VALUES (?, ?)`, artist.ID, release).Error
-	}, func(*gorm.DB) error { return nil })
+	var deleted <-chan error
+	s.Require().NoError(s.db.Transaction(func(tx *gorm.DB) error {
+		err := tx.Exec(`INSERT INTO artist_releases (artist_id, release_id) VALUES (?, ?)`, artist.ID, release).Error
+		deleted = s.startDelete(artist.ID)
+		return err
+	}))
 
-	s.requireRefusal(err, apperrors.CodeArtistHasRecords)
+	s.requireRefusal(testutil.AwaitConcurrentWrite(s.T(), deleted), apperrors.CodeArtistHasRecords)
 	s.Equal(int64(1), s.countRows("artist_releases.artist_id", artist.ID))
 }
 
-// So is a person's fact being added to a computed link. The delete starts
-// between the two updates joinComputedRelationship makes to the link, and the
-// second one locks the artist row.
+// So is a person's fact being added to a computed link. The delete starts once
+// the person's transaction holds the link and before it changes the link.
 func (s *ArtistDeleteRefsSuite) TestDeleteArtist_WaitsForAPersonJoiningAComputedLink() {
 	artist, other := s.seedArtist("Being Linked"), s.seedArtist("Partner")
 	s.link(artist.ID, other.ID, true)
 
-	err := s.deleteBehind(artist.ID, func(tx *gorm.DB) error {
-		return tx.Exec(`UPDATE artist_relationships SET auto_derived = false WHERE source_artist_id = ?`, artist.ID).Error
-	}, func(tx *gorm.DB) error {
-		return recalculateScore(tx, artist.ID, other.ID, catalogm.RelationshipTypeSharedBills)
-	})
+	var deleted <-chan error
+	hooked, started := testutil.WithWriteBeforeItsFirst(s.T(), s.db, func(*gorm.DB) {
+		deleted = s.startDelete(artist.ID)
+	}, testutil.BeforeUpdate)
+	_, err := NewArtistRelationshipService(hooked).CreateRelationship(artist.ID, other.ID,
+		catalogm.RelationshipTypeSharedBills, s.seedUser("linker@test.com").ID)
+	s.Require().NoError(err)
+	s.Require().True(*started)
 
-	s.requireRefusal(err, apperrors.CodeArtistHasRecords)
+	s.requireRefusal(testutil.AwaitConcurrentWrite(s.T(), deleted), apperrors.CodeArtistHasRecords)
 	s.Equal(int64(1), s.countRows("artist_relationships.source_artist_id", artist.ID))
 }
 
