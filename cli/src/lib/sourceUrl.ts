@@ -21,8 +21,9 @@ export function sourceUrlProblem(value: string, what: string): string | null {
     // As written, because URL would also read "https:example.com". A name and a
     // port at most: no user or password, which can dress up another site. Dots
     // alone ("https://...") are a placeholder.
-    !/^https?:\/\/(?=\.*[\p{L}\p{N}])[\p{L}\p{M}\p{N}._-]+(:\d+)?([/?#]|$)/iu.test(source) ||
-    /[\s\\\p{Cc}\p{Cf}]/u.test(source) ||
+    !/^https?:\/\/(?=[^/?#:]*[\p{L}\p{N}])[\p{L}\p{M}\p{N}._-]+(:\d+)?([/?#]|$)/iu.test(source) ||
+    /[\s\\]/.test(source) ||
+    printable(source) !== source ||
     /%(?![0-9a-f]{2})/i.test(path + fragment) ||
     !URL.canParse(source)
   ) {

@@ -187,7 +187,7 @@ describe("validateRelease", () => {
     validateRelease({ title: "OK Computer", artists: ["Radiohead"], labels }).errors.map((e) => e.field);
 
   test("accepts labels by name, and with the address of a page", () => {
-    for (const source_url of ["https://sub.pop/a?b=1#c", " http://sub.pop ", "", null, undefined]) {
+    for (const source_url of ["https://sub.pop/a?b=1#c", " http://sub.pop ", "https://-x.tumblr.com/a", "https://fa.wikipedia.org/wiki/می\u200cخواهم", "", null, undefined]) {
       expect(errorsFor(["K Records", { name: "Sub Pop", source_url }])).toEqual([]);
     }
   });

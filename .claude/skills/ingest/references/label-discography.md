@@ -12,7 +12,7 @@ Flat **catalogue list** pages (often defunct labels) → label + artists + relea
 
 - **`release_type`:** page framing (Creation `CRE` = singles → default `single`). Re-type `\bEP\b` titles → `ep` via `PUT /releases/{id}`.
 - **`catalog_number`:** set `"labels": [{"name": "<label>", "source_url": "<address>"}]` + `"catalog_number": "<CAT>"` on **every** row. `<address>` is the page the row was read from: the catalogue page, the page of the list when it has several, or the release's own page on the label's site. The script that parses the page writes it. Without it, a release we already have gets neither the label nor the number. Single-label only. A self-release has no label: leave `labels` out, never the band's own name.
-  - **Written only when the release is first linked to the label.** A release that is linked already keeps what it has, an empty number too, although the preview shows yours. To fill or correct it: `"overwrite_catalog_number": true` on the item in a batch, or `--overwrite-catalog` on `submit release` (a batch has no such flag). The label needs its `source_url` for this too.
+  - **Written only when the release is first linked to the label.** A release that is linked already keeps what it has, an empty number too, and the dry run lists yours under "Left off releases we already have". To fill or correct it: `"overwrite_catalog_number": true` on the item in a batch, or `--overwrite-catalog` on `submit release` (a batch has no such flag). The label needs its `source_url` for this too.
 - **No year** when page omits it.
 - **Label metadata** from known history (flag as such). Don't set `website` to fan-archive URL.
 - **Collaborations kept whole.** Same person different credit → keep both; flag for merge.

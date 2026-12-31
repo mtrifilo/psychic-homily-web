@@ -97,7 +97,7 @@ interface ReleaseAction {
   labelNotes?: string[];
   /** The stored release this one matched. */
   stored?: CatalogRelease;
-  /** One line for each label the stored release gets, and for a catalog number that changes. */
+  /** One line for each label and catalog number the stored release gets. */
   additions?: string[];
   /** One line for each label or catalog number the stored release does not get, and why. */
   leftOff?: string[];
@@ -247,16 +247,24 @@ function dropFalseLabels(release: ReleaseInput, artistNames: string[], rules: La
   return notes;
 }
 
+/** A label on a stored release, or one this run adds. No `id`: the catalog does not have the label yet. */
+type LabelLink = Omit<StoredLabel, "id"> & { id?: number };
+
 /**
  * Reduce the input's labels and catalog number to what may be written to the
  * stored release, and return a line for each change and for each thing left
  * off. Only a label with a source may be written. One without is taken off even
  * when the release has it, because linking it again records that a person
  * asserted it.
+ *
+ * `links` holds the release's labels as the earlier items of this run leave
+ * them, and is brought up to date here: a second item for the release is
+ * compared with what the first one writes.
  */
 async function applySourceRule(
   release: ReleaseInput,
   stored: CatalogRelease,
+  links: LabelLink[],
   findLabel: LabelFinder,
   overwriteCatalog: boolean,
 ): Promise<Pick<Plan, "additions" | "leftOff">> {
@@ -264,28 +272,39 @@ async function applySourceRule(
   const additions: string[] = [];
   const leftOff: string[] = [];
   const labels = distinctLabels(release.labels);
-  let storedLink: StoredLabel | undefined;
-  for (const { name, source_url } of labels) {
-    const known = await findLabel(name);
-    const link = stored.labels?.find((label) =>
-      known ? label.id === known.id : normalizeForComparison(label.name) === normalizeForComparison(name),
+  let link: LabelLink | undefined;
+  let isNew = false;
+  for (const label of labels) {
+    const known = await findLabel(label.name);
+    const existing = links.find(({ id, name }) =>
+      known ? id === known.id : normalizeForComparison(name) === normalizeForComparison(label.name),
     );
-    if (link) storedLink = link;
-    else if (source_url) additions.push(`Label ${name}${known ? "" : " (not in the catalog yet)"}: ${on}, source ${source_url}`);
-    else leftOff.push(`Label "${name}": it has no source_url; ${on}`);
+    if (existing) {
+      link = existing;
+      // The write finds a label by its exact name only.
+      label.name = existing.name;
+      if (!known && label.source_url) await findLabel(label.name);
+    } else if (label.source_url) {
+      link = { id: known?.id, name: label.name };
+      links.push(link);
+      isNew = true;
+      additions.push(`Label ${label.name}${known ? "" : " (not in the catalog yet)"}: ${on}, source ${label.source_url}`);
+    } else {
+      leftOff.push(`Label "${label.name}": it has no source_url; ${on}`);
+    }
   }
   release.labels = labels.filter((label) => label.source_url);
 
   if (isNonEmptyString(release.catalog_number)) {
     const number = release.catalog_number.trim();
-    const problem = catalogNumberProblem(number, labels, storedLink, overwriteCatalog);
-    if (problem !== null) {
+    const problem = catalogNumberProblem(number, labels, isNew ? undefined : link, overwriteCatalog);
+    if (link && problem === null) {
+      const before = isNew ? "" : ` instead of ${describeNumber(link)}`;
+      additions.push(`Catalog number "${number}"${before} at ${link.name}: ${on}, source ${labels[0].source_url}`);
+      link.catalog_number = number;
+    } else {
       delete release.catalog_number;
       if (problem) leftOff.push(`Catalog number "${number}": ${problem}; ${on}`);
-    } else if (storedLink) {
-      additions.push(
-        `Catalog number "${number}" instead of ${describeNumber(storedLink)} at ${storedLink.name}: ${on}, source ${labels[0].source_url}`,
-      );
     }
   }
   return { additions, leftOff };
@@ -293,14 +312,14 @@ async function applySourceRule(
 
 /**
  * Why a catalog number is not written to a stored release, or null when it is.
- * "" means the release has this very number. `link` is the stored release's
- * link to one of the labels: the API changes its number, an empty one too, only
+ * "" means the release has this very number. `link` is set when the release has
+ * the label already: the API changes its number, an empty one too, only
  * when told to overwrite.
  */
 function catalogNumberProblem(
   number: string,
   labels: ReleaseLabel[],
-  link: StoredLabel | undefined,
+  link: LabelLink | undefined,
   overwrite: boolean,
 ): string | null {
   if (labels.length !== 1) return `it needs exactly one label, and the input names ${labels.length || "none"}`;
@@ -314,7 +333,7 @@ function catalogNumberProblem(
   return `${has}it needs ${missing.join(" and ")}`;
 }
 
-function describeNumber({ catalog_number }: StoredLabel): string {
+function describeNumber({ catalog_number }: LabelLink): string {
   return catalog_number ? `"${catalog_number}"` : "no number";
 }
 
@@ -429,6 +448,8 @@ export async function planReleases(
 ): Promise<ReleaseAction[]> {
   const actions: ReleaseAction[] = [];
   const plannedCreates: PlannedCreate[] = [];
+  /** The labels of each stored release matched so far, as this run leaves them. */
+  const linksOf = new Map<number, LabelLink[]>();
   const artistReleases = once((id: number) => listReleases(client, { artist_id: String(id) }));
 
   for (const release of releases) {
@@ -490,7 +511,11 @@ export async function planReleases(
         plannedCreates.push({ identity, credited: !placeholdersOnly });
       }
       if (plan.stored) {
-        plan = { ...plan, ...(await applySourceRule(release, plan.stored, findLabel, shouldOverwriteCatalog(release, overwriteAll))) };
+        const { stored } = plan;
+        const links = linksOf.get(stored.id) ?? (stored.labels ?? []).map((label) => ({ ...label }));
+        linksOf.set(stored.id, links);
+        const overwrite = shouldOverwriteCatalog(release, overwriteAll);
+        plan = { ...plan, ...(await applySourceRule(release, stored, links, findLabel, overwrite)) };
       }
     } catch (err) {
       actions.push({

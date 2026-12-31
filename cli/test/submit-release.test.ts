@@ -1426,6 +1426,28 @@ describe("a release credited only to placeholders", () => {
         expect(output).not.toContain(UNSOURCED_HEADING);
       });
 
+      test("a label spelled another way is written under its stored name", async () => {
+        LABELS.push("Björk Recs");
+        try {
+          store({ title: "Suffer", artists: BEAT_HAPPENING, labels: [{ name: "Björk Recs", catalog_number: "SP9" }] });
+          const { output } = await submit({ ...SUFFER, labels: [{ name: "Bjork Recs", source_url: SOURCE }], ...OVERWRITE });
+          expect(output).toContain('Catalog number "SP1" instead of "SP9" at Björk Recs');
+          expect(labelWrites()[0]).toMatchObject({ path: "/admin/labels/2/releases", body: { catalog_number: "SP1" } });
+        } finally {
+          LABELS.pop();
+        }
+      });
+
+      test("a second item for the same release is compared with what the first writes", async () => {
+        store({ title: "Suffer", artists: BEAT_HAPPENING });
+        const item = { ...SUFFER, labels: SOURCED };
+        const { output } = await submit([item, { ...item, catalog_number: "SP2" }], false);
+        expect(output.split("Label Sub Pop: on")).toHaveLength(2);
+        expect(output).toContain('Catalog number "SP1" at Sub Pop: on "Suffer"');
+        expect(output).toContain('Catalog number "SP2": the release has "SP1" at Sub Pop, and it needs "overwrite_catalog_number": true;');
+        expect(output).not.toMatch(/Catalog:\s+SP2/);
+      });
+
       test("a label name cannot rewrite the lists", async () => {
         store({ title: "Suffer", artists: BEAT_HAPPENING });
         const name = "Nope\u001b[1A\u202e";
