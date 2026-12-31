@@ -151,3 +151,29 @@ describe('RejectedShowCard', () => {
     expect(screen.getByText('15')).toBeInTheDocument()
   })
 })
+
+describe('RejectedShowCard with text-only names', () => {
+  it('lists the names and their kinds', () => {
+    render(
+      <RejectedShowCard
+        show={makeShow({ artists: [], text_acts: [{ name: 'Sample Comedian', kind: 'comedy', position: 9 }] })}
+      />
+    )
+    expect(screen.getByText('• Sample Comedian (comedy)')).toBeInTheDocument()
+  })
+})
+
+it('states the kind of night the rejected title carries', () => {
+  render(
+    <RejectedShowCard
+      show={makeShow({
+        title: 'Gimme Gimme Disco',
+        night_kind: 'dance party',
+        artists: [],
+      })}
+    />
+  )
+  expect(screen.getByRole('heading')).toHaveTextContent(
+    'Gimme Gimme Disco (dance party)'
+  )
+})

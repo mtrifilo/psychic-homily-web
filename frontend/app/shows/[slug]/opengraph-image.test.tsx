@@ -165,6 +165,21 @@ describe('the show OG route', () => {
     expect(isPng(bytes)).toBe(true)
   }, 30000)
 
+  it('names a show without an artist by its title, then by its text-only names', async () => {
+    const text_acts = [{ name: 'DJ Bemo Rouge', kind: null, position: 0 }]
+    const bare = { ...BASE_SHOW, artists: [] }
+    const venue = BASE_SHOW.venues[0].name
+    const { bytes: untitled } = await render({ ...bare, title: '', text_acts })
+    const { bytes: named } = await render({
+      ...bare,
+      title: `DJ Bemo Rouge at ${venue}`,
+    })
+    const { bytes: party } = await render({ ...bare, title: 'Emo Night', text_acts })
+
+    expect(Buffer.from(untitled).equals(Buffer.from(named))).toBe(true)
+    expect(Buffer.from(party).equals(Buffer.from(named))).toBe(false)
+  }, 30000)
+
   // The marked STRING is asserted in `features/shows/showPageDate.test.ts`, and
   // its width budgets in `features/shows/showOgLayout.test.ts`. What only this
   // test can see is that the route still reaches that helper and still returns

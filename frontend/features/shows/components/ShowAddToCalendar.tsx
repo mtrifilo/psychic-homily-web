@@ -11,12 +11,12 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { BracketLink } from '@/components/shared/BracketLink'
 import { useAuthContext } from '@/lib/context/AuthContext'
 import { googleCalendarEventUrl } from '@/lib/utils/calendarFeedUrls'
-import { showDisplayTitle } from '@/lib/utils/showDisplayTitle'
 import { SITE_URL } from '@/lib/seo/siteMetadata'
 import { API_BASE_URL } from '@/lib/api-base'
 import { visitorActionAttr } from '@/lib/analytics/visitorActions'
 import { useSaveShow, useShowSaveCount } from '../hooks/useSavedShows'
 import type { ShowLifecycleState } from '@/lib/utils/showTiming'
+import { showTitleText } from '../billView'
 import type { ShowResponse } from '../types'
 
 /**
@@ -76,10 +76,7 @@ export function showGoogleCalendarUrl(show: ShowResponse): string {
       )
     : []
 
-  let title = showDisplayTitle(
-    show.title,
-    show.artists.map(a => a.name)
-  )
+  let title = showTitleText(show)
   if (show.is_cancelled) {
     title = `CANCELLED: ${title}`
   } else if (show.is_sold_out) {

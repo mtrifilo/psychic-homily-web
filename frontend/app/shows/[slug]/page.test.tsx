@@ -238,6 +238,24 @@ describe('generateMetadata', () => {
     )
   })
 
+  it('names a show without an artist by its title', async () => {
+    fetchMock.mockResolvedValueOnce(
+      okResponse(
+        buildShow({
+          title: 'Gimme Gimme Disco',
+          artists: [],
+          text_acts: [{ name: 'DJ Bemo Rouge', kind: null, position: 0 }],
+        })
+      )
+    )
+
+    const meta = await generateMetadata({ params: Promise.resolve({ slug: 'test-show' }) })
+
+    expect(meta.title).toMatch(/^Gimme Gimme Disco at The Rebel Lounge/)
+    expect(meta.openGraph?.title).toBe(meta.title)
+    expect(meta.description).not.toContain('Live Music')
+  })
+
   it('drops the date from a title that would pass the budget with it', async () => {
     fetchMock.mockResolvedValueOnce(okResponse(buildShow()))
 
@@ -770,6 +788,28 @@ describe('ShowPage MusicEvent description and door time', () => {
     )
     expect(schema.doorTime).toBe('2026-03-15T19:00:00-07:00')
     expect(schema.startDate).toBe('2026-03-15T20:00:00-07:00')
+  })
+
+  it('names a party by its title and publishes no performer for text-only names', async () => {
+    fetchMock.mockResolvedValueOnce(
+      okResponse(
+        buildShow({
+          title: 'Emo Night',
+          artists: [],
+          text_acts: [{ name: 'DJ Bemo Rouge', kind: null, position: 0 }],
+        })
+      )
+    )
+
+    const schema = musicEventSchemaFrom(
+      (await ShowPage({ params: Promise.resolve({ slug: 'test-show' }) })) as ReactElement
+    )
+
+    expect(schema.name).toBe('Emo Night')
+    expect(schema.performer).toBeUndefined()
+    expect(schema.description).toBe(
+      'Emo Night with DJ Bemo Rouge at The Rebel Lounge, Phoenix.'
+    )
   })
 
   it('keeps the authored description and states no time the show did not announce', async () => {

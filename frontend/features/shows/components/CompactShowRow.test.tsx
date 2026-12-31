@@ -255,3 +255,38 @@ describe('CompactShowRow', () => {
     })
   })
 })
+
+describe('CompactShowRow without an artist, and with text-only names', () => {
+  it('names the show by its title, kind and text-only names', () => {
+    const { container } = render(
+      <CompactShowRow
+        show={{
+          ...baseShow,
+          title: 'Emo Night',
+          night_kind: 'club night',
+          artists: [],
+          text_acts: [{ name: 'DJ Bemo Rouge', kind: null, position: 0 }],
+        }}
+        state="AZ"
+      />
+    )
+    expect(container).toHaveTextContent('Emo Night (club night) w/ DJ Bemo Rouge')
+    expect(screen.queryByText('TBA')).toBeNull()
+    expect(screen.getByText('DJ Bemo Rouge').closest('a')).toBeNull()
+  })
+
+  it('keeps a text-only name in the run of artists, without a link', () => {
+    render(
+      <CompactShowRow
+        show={{
+          ...baseShow,
+          title: 'A Titled Concert',
+          text_acts: [{ name: 'Sample Comedian', kind: 'comedy', position: 9 }],
+        }}
+        state="AZ"
+      />
+    )
+    expect(screen.getByText('Sample Comedian').closest('a')).toBeNull()
+    expect(screen.queryByText('A Titled Concert')).toBeNull()
+  })
+})

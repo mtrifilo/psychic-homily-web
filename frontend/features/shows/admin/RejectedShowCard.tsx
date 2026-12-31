@@ -7,7 +7,8 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { formatShortDate, formatAdminTime } from '@/lib/utils/formatters'
 import { ApproveShowDialog } from './ApproveShowDialog'
-import { showDisplayTitle } from '@/lib/utils/showDisplayTitle'
+import { billView, billNameTexts, showTitleText } from '../billView'
+import { KindNote } from '../components/PlainNames'
 
 interface RejectedShowCardProps {
   show: ShowResponse
@@ -19,7 +20,8 @@ interface RejectedShowCardProps {
 export const RejectedShowCard = memo(function RejectedShowCard({ show }: RejectedShowCardProps) {
   const [showApproveDialog, setShowApproveDialog] = useState(false)
   const venue = show.venues[0]
-  const artistNames = show.artists.map(a => a.name).join(', ')
+  const { plainLead } = billView(show)
+  const artistNames = billNameTexts(show).join(', ')
 
   return (
     <>
@@ -34,8 +36,9 @@ export const RejectedShowCard = memo(function RejectedShowCard({ show }: Rejecte
         {/* Main content */}
         <div className="flex-1 min-w-0 space-y-1">
           <div className="flex items-center gap-2">
-            <h3 className="font-medium truncate">
-              {showDisplayTitle(show.title, show.artists.map(a => a.name))}
+            <h3 className={`font-medium ${plainLead ? 'min-w-0 break-words' : 'truncate'}`}>
+              {showTitleText(show)}
+              <KindNote kind={plainLead?.kind ?? null} />
             </h3>
             <Badge
               variant="outline"

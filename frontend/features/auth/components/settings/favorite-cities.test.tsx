@@ -25,8 +25,12 @@ vi.mock('@/features/auth', () => ({
   useSetFavoriteCities: () => ({ mutateAsync: mockSave }),
 }))
 
+const mockUseShowCities = vi.fn()
 vi.mock('@/features/shows', () => ({
-  useShowCities: () => ({ data: mockCitiesData, isLoading: mockCitiesLoading }),
+  useShowCities: (options?: unknown) => {
+    mockUseShowCities(options)
+    return { data: mockCitiesData, isLoading: mockCitiesLoading }
+  },
 }))
 
 const PHOENIX = { city: 'Phoenix', state: 'AZ' }
@@ -477,5 +481,13 @@ describe('FavoriteCitiesSettings', () => {
 
       expect(pickedNames()).toEqual(['Tucson, AZ'])
     })
+  })
+})
+
+describe('the city counts', () => {
+  it('leave party nights out', () => {
+    favorites(PHOENIX)
+    renderWithProviders(<FavoriteCitiesSettings />)
+    expect(mockUseShowCities).toHaveBeenCalledWith({ excludePartyNights: true })
   })
 })

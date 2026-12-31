@@ -111,7 +111,9 @@ export function FavoriteCitiesSettings() {
 
 function FavoriteCitiesCard() {
   const { picked, isLoaded, status, change } = useFavoriteCityPicks()
-  const { data: citiesData, isLoading: citiesLoading } = useShowCities()
+  const { data: citiesData, isLoading: citiesLoading } = useShowCities({
+    excludePartyNights: true,
+  })
 
   // A letter or search text, never both: they fill the same results area.
   const [letter, setLetter] = useState<string | null>(null)

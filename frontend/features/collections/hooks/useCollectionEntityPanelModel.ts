@@ -23,6 +23,7 @@ import { formatShowDate } from '@/lib/utils/formatters'
 import { useVenueShows } from '@/features/venues/hooks/useVenues'
 import { useRelease } from '@/features/releases/hooks/useReleases'
 import { useShow } from '@/features/shows/hooks/useShows'
+import { billNameTexts, billView } from '@/features/shows/billView'
 import {
   useLabel,
   useLabelCatalog,
@@ -149,7 +150,7 @@ export function useCollectionEntityPanelModel(opts: {
                       .slice(0, 3)
                       .map(a => a.name)
                       .join(' + ')
-                  : null,
+                  : billView(next).plainLead?.name,
               ]
                 .filter(Boolean)
                 .join(' · '),
@@ -254,11 +255,9 @@ export function useCollectionEntityPanelModel(opts: {
 
       case 'show': {
         const graphBill = inGraphArtists(SHOW_ARTIST_EDGE_TYPES)
-        const showArtists = showQuery.data?.artists ?? []
+        const statedBill = showQuery.data ? billNameTexts(showQuery.data) : []
         const billNames =
-          showArtists.length > 0
-            ? showArtists.map(a => a.name)
-            : graphBill.map(a => a.name)
+          statedBill.length > 0 ? statedBill : graphBill.map(a => a.name)
         const primary: EntityPanelPrimary | null =
           billNames.length > 0
             ? {
