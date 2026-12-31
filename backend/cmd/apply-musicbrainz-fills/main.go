@@ -250,7 +250,7 @@ func (c chosen) describe(exclusions exclusionList, list bool) string {
 		}
 	}
 	if len(without) > 0 {
-		fmt.Fprintf(&b, "Entries of it that change nothing, for a place left out by rule or an artist without a proposal: %d\n%s", len(without), strings.Join(without, ""))
+		fmt.Fprintf(&b, "Entries of it that leave out no value, for a place left out by rule or an artist without a proposal: %d\n%s", len(without), strings.Join(without, ""))
 	}
 	return b.String()
 }
@@ -382,8 +382,6 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 	pages := artistsOf(p.Changes, func(change) bool { return true })
 	fmt.Fprintf(out, `What follows on the server:
   artist pages with a new date in the sitemap, sent to IndexNow where INDEXNOW_KEY is set: %d
-  A Spotify or Bandcamp link that an admin cleared with its button comes back unless --exclude names it,
-    since that leaves no history.
   No page is refreshed at once: each shows the change when its cached copy has expired, an hour at most.
 `, len(pages))
 	if p.Kind == mbtool.KindUndo {
@@ -403,6 +401,8 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
   of those with a place, added to the site in the last %d days: %d. The next weekly scene email
     can name them as new bands, to followers of the scene who turned that email on.
     A follower who has had no such email yet, or an older one, can see more of them.
+  A Spotify or Bandcamp link that an admin cleared with its button comes back unless --exclude names it,
+    since that leaves no history.
 Before --confirm, check the server's switches. With ENABLE_ARTIST_LOCATION_SWEEP=1 it reads the
 Bandcamp page of artists with a Bandcamp link and no city. With ENABLE_IMAGE_ENRICH_SWEEP=1 it looks
 for photos through MusicBrainz, Wikidata and Commons, and compares these links to tell namesakes apart.

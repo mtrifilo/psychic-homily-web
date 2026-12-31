@@ -357,6 +357,7 @@ func (s *ApplySuite) TestUndoLeavesWhatChangedSince() {
 	s.Contains(out, `"Moved", place ("Peoria, IL, United States")`)
 	s.Contains(out, fmt.Sprintf(`"Merged Away", instagram (artist %d, "Survivor" has "https://instagram.com/mergedaway" now and keeps it)`, survivor))
 	s.NotContains(out, "NOTE")
+	s.NotContains(out, "--exclude", "an undo brings no link back")
 
 	_, err := s.run(s.confirmed(opts, digest))
 	s.Require().NoError(err)
