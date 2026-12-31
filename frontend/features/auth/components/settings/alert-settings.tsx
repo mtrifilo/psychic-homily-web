@@ -41,29 +41,29 @@ import { cn } from '@/lib/utils'
 const ALERTS_SCROLL_MT = SETTINGS_ANCHOR_SCROLL_MT
 
 /**
- * Width of one channel column, set on its column head: the table layout is
- * fixed, so the cells below follow. On a phone it is 56px, and grows with the
- * text size (`em`) once the reader's larger text would no longer fit in that.
+ * Width of one channel column. On a phone it is 56px, and grows with the text
+ * size (`em`) once the reader's larger text would no longer fit in that. The
+ * `em` resolves where the variable is used, so the column heads and the
+ * descriptions have to keep the same font size.
  */
-const CHANNEL_COLUMN = 'w-[max(3.5rem,4em)] sm:w-[90px]'
+const CHANNEL_WIDTH =
+  '[--channel-width:max(3.5rem,4em)] sm:[--channel-width:90px]'
+
+/** The table layout is fixed, so the cells below take their head's width. */
+const CHANNEL_HEAD =
+  'w-(--channel-width) pb-2 text-center font-data text-xs font-normal uppercase tracking-[0.08em] text-muted-foreground'
 
 /**
  * On a phone the description runs out of its cell and under both channel
- * columns, by a negative margin of twice CHANNEL_COLUMN. The two agree only
- * while the column heads and the description have the same font size.
- *
- * No table part changes its `display`: that is what keeps the rows, headers and
- * cells exposed as a table in every browser. `relative` puts the text above the
- * empty part of the channel cells, which would otherwise take the taps meant
- * for a link in it.
+ * columns, by a negative margin. `relative` puts it above the empty part of the
+ * channel cells, which would otherwise take the taps meant for a link in it.
  */
-const DESCRIPTION_SPAN = 'max-sm:relative max-sm:-mr-[max(7rem,8em)]'
+const DESCRIPTION_SPAN =
+  'max-sm:relative max-sm:mr-[calc(-2*var(--channel-width))]'
 
-/**
- * A 40 by 40 tap area on phones around the 16px box. The offset is measured
- * from inside the box's 1px border: 14 + 2 * 13 = 40.
- */
-const BOX_TAP_AREA = 'max-sm:relative max-sm:after:absolute max-sm:after:-inset-[13px]'
+/** A 40 by 40 tap area on phones, centred on the box and painting nothing. */
+const BOX_TAP_AREA =
+  'max-sm:relative max-sm:after:absolute max-sm:after:top-1/2 max-sm:after:left-1/2 max-sm:after:size-10 max-sm:after:-translate-1/2'
 
 /**
  * One channel cell. Six shapes, and the differences all matter, because a
@@ -464,8 +464,13 @@ export function AlertSettings() {
       <AlertsCard anchorRef={alertsAnchorRef}>
           {/* A real table, not a grid of role="…" divs: the browser cannot
               get row/cell nesting wrong, and the row title becomes a genuine
-              row header rather than a cell that happens to be first. */}
-            <table className="w-full table-fixed border-collapse">
+              row header rather than a cell that happens to be first. The phone
+              layout sets no `display` on its parts, since some browsers then
+              drop the table roles. `stackedTable` does set it, and hides the
+              column heads, which the boxes here need. */}
+            <table
+              className={cn('w-full table-fixed border-collapse', CHANNEL_WIDTH)}
+            >
               <caption className="sr-only">
                 Alert types and the channels each one reaches you on
               </caption>
@@ -474,22 +479,10 @@ export function AlertSettings() {
                   <th scope="col" className="sr-only">
                     Alert
                   </th>
-                  <th
-                    scope="col"
-                    className={cn(
-                      CHANNEL_COLUMN,
-                      'pb-2 text-center font-data text-xs font-normal uppercase tracking-[0.08em] text-muted-foreground'
-                    )}
-                  >
+                  <th scope="col" className={CHANNEL_HEAD}>
                     In-app
                   </th>
-                  <th
-                    scope="col"
-                    className={cn(
-                      CHANNEL_COLUMN,
-                      'pb-2 text-center font-data text-xs font-normal uppercase tracking-[0.08em] text-muted-foreground'
-                    )}
-                  >
+                  <th scope="col" className={CHANNEL_HEAD}>
                     Email
                   </th>
                 </tr>

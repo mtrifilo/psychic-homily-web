@@ -286,7 +286,7 @@ describe('AlertSettings', () => {
   // Another `display` on a table part makes some browsers drop its row, header
   // or cell role. jsdom does no layout and would still report the roles, so the
   // classes are what a test can hold.
-  it('sets no display on any table part, at any width', () => {
+  it('puts no display utility on any table part, at any width', () => {
     renderWithProviders(<AlertSettings />)
 
     const table = screen.getByRole('table')
