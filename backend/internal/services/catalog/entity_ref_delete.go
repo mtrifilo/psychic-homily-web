@@ -607,10 +607,16 @@ func releaseTagUsageCounts(tx *gorm.DB, entity polymorphicEntityType, entityID u
 }
 
 // releaseTagUsage is the counter half of dropping every tag application on the
-// entities named: it locks the tag rows, in ascending id order, and takes the
-// applications out of their usage_count. The caller deletes the entity_tags
-// rows next, in the same transaction.
+// entities named. The caller deletes the entity_tags rows next, in the same
+// transaction.
 func releaseTagUsage(tx *gorm.DB, entityType string, entityIDs []uint) error {
+	return AddTagUsage(tx, entityType, entityIDs, -1)
+}
+
+// AddTagUsage locks the tags of the entities named, in ascending id order, and
+// adds times their applications there to usage_count: -1 before the entity_tags
+// rows are deleted, 1 after they were put back, in the same transaction.
+func AddTagUsage(tx *gorm.DB, entityType string, entityIDs []uint, times int) error {
 	// Lock the tag rows in ascending id order BEFORE updating them.
 	//
 	// The UPDATE below joins a HashAggregate, so the order it takes row locks in
@@ -626,12 +632,12 @@ func releaseTagUsage(tx *gorm.DB, entityType string, entityIDs []uint) error {
 		 ORDER BY id
 		   FOR UPDATE
 	`, entityType, entityIDs).Error; err != nil {
-		return fmt.Errorf("failed to lock tags for usage-count release: %w", err)
+		return fmt.Errorf("failed to lock tags for their usage count: %w", err)
 	}
 
 	if err := tx.Exec(`
 		UPDATE tags t
-		   SET usage_count = GREATEST(t.usage_count - held.n, 0)
+		   SET usage_count = GREATEST(t.usage_count + held.n * ?, 0)
 		  FROM (
 		        SELECT tag_id, COUNT(*) AS n
 		          FROM entity_tags
@@ -639,8 +645,8 @@ func releaseTagUsage(tx *gorm.DB, entityType string, entityIDs []uint) error {
 		      GROUP BY tag_id
 		       ) held
 		 WHERE t.id = held.tag_id
-	`, entityType, entityIDs).Error; err != nil {
-		return fmt.Errorf("failed to release tag usage counts: %w", err)
+	`, times, entityType, entityIDs).Error; err != nil {
+		return fmt.Errorf("failed to update tag usage counts: %w", err)
 	}
 	return nil
 }

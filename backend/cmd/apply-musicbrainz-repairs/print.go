@@ -18,7 +18,10 @@ import (
 // the line.
 func printPlan(out *bytes.Buffer, p plan) {
 	verb, what := "repair", "delete"
-	if p.Kind == mbtool.KindUndo {
+	switch p.Kind {
+	case mbtool.KindRemoval:
+		verb = "change"
+	case mbtool.KindUndo:
 		verb, what = "put back", "put back"
 	}
 	perField, plays, members := map[string]int{}, 0, 0
@@ -57,6 +60,9 @@ func printPlan(out *bytes.Buffer, p plan) {
 			if p.Kind == mbtool.KindUndo {
 				// What visitors can open again.
 				fmt.Fprintf(out, ", links %q", r.addresses())
+			}
+			if len(r.Lifted) > 0 {
+				fmt.Fprintf(out, "; reviewed, though %s", strings.Join(r.Lifted, ", "))
 			}
 			fmt.Fprintln(out)
 		}
@@ -237,13 +243,17 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan) error {
 `, len(pages))
 	if p.Kind == mbtool.KindUndo {
 		fmt.Fprintf(out, "  releases put back into the weekly release email: %d, not mailed yet: %d; the next one can name those\n", alerts, unmailed)
-		fmt.Fprint(out, "  The releases have their old addresses again. Something a job made since the repair stays.\n\n")
+		fmt.Fprint(out, "  The releases have their old addresses again. Something a job made since stays.\n\n")
 		return nil
 	}
 	fmt.Fprintf(out, "  releases that drop out of the weekly release email: %d, not mailed yet: %d\n", alerts, unmailed)
 	fmt.Fprintln(out, "  The old address of a deleted release answers 404, as after any deletion.")
 	if len(handLinked) > 0 {
 		fmt.Fprintf(out, "  Releases to delete with a listening link or a label of no known source, so perhaps from a person or\n    from the artist's own page; look at them before --confirm: %d\n", handLinked)
+	}
+	if p.Kind == mbtool.KindRemoval {
+		fmt.Fprint(out, "  The admin log keeps its entries about a deleted release, and gets none about the deletion.\n\n")
+		return nil
 	}
 	count := func(into *int64, query string, args ...any) error {
 		if err := tx.Raw(query, args...).Scan(into).Error; err != nil {
