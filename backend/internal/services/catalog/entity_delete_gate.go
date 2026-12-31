@@ -21,10 +21,10 @@ import (
 // offers to delete artists its own edit just orphaned (OrphanedArtistsDialog in
 // ShowForm.tsx), and that flow is the endpoint's only real caller.
 //
-// So the answer is ORPHAN-ONLY for non-admins: an admin deletes outright, and
-// everyone else may delete only an artist that is genuinely inert. A
-// just-orphaned artist is inert by definition, so the dialog keeps working; an
-// artist anyone has engaged with is refused with a 403.
+// So the answer is ORPHAN-ONLY for non-admins: they may delete only an artist
+// that is genuinely inert, and one anybody else has engaged with is refused with
+// a 403. The dialog offers only artists checkArtistDelete accepts, which asks
+// this gate. An admin is not asked about engagement.
 //
 // WHAT THIS GATE DOES NOT COVER, stated rather than implied:
 //
@@ -38,17 +38,9 @@ import (
 //     behaviour of an endpoint that has always been open, unchanged by
 //     PSY-1868, and widening the gate to cover it is a moderation-policy call
 //     rather than a fix for the destruction this ticket introduced.
-//   - The database's own foreign keys. This gate reads the polymorphic inventory
-//     only, because those are the tables the SWEEP destroys, and the sweep is
-//     what this ticket added. The FK cascades are not harmless, and two of them
-//     carry work a delete cannot give back: artist_reports (a moderation report
-//     filed by a user, reported_by) and artist_link_suggestions (a MusicBrainz
-//     match plus whatever admin review it has been through, reviewed_by_user_id)
-//     both CASCADE, so a non-admin delete takes them with the artist. Pre-existing
-//     behaviour of an endpoint that has always been open, unchanged by
-//     PSY-1868 in either direction, and it is written down here rather than
-//     implied because the presence of this gate would otherwise read as a
-//     promise that no non-admin delete can destroy a stranger's row.
+//   - The foreign keys to artists. artistFKDecisions (artist_delete_refs.go) says
+//     what each means for the delete, and checkArtistDelete refuses over them for
+//     everyone, admins too, before it asks this gate.
 
 // engagementActorCols names, for every table the sweep DROPS rows from, the
 // column that attributes a row to the person who created it.

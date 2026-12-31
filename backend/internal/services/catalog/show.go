@@ -1067,15 +1067,12 @@ func (s *ShowService) UpdateShow(showID uint, req *contracts.UpdateShowRequest) 
 		return nil, fmt.Errorf("database not initialized")
 	}
 
-	if _, _, err := s.UpdateShowWithRelations(showID, req, nil, nil, false); err != nil {
+	if _, _, err := s.UpdateShowWithRelations(showID, req, nil, nil, 0, false); err != nil {
 		return nil, err
 	}
 
 	return s.GetShow(showID)
 }
-
-// contracts.OrphanedArtist represents an artist that has no remaining show associations
-// after a show update replaced its artist list
 
 // UpdateShowWithRelations updates a show including its artist and venue associations.
 // If venues or artists slices are provided (non-nil), they replace the existing associations.
@@ -1085,12 +1082,15 @@ func (s *ShowService) UpdateShow(showID uint, req *contracts.UpdateShowRequest) 
 // A request that changes the title or the artists must leave the show with one or
 // the other (checkShowIdentity).
 // If isAdmin is true, new venues created during update are automatically verified.
-// Returns the updated show response and any artists that became orphaned (0 shows).
+// editorID is who edits the show; with isAdmin it decides which artists they may delete.
+// Returns the updated show response and the artists the edit left without a show
+// that the editor may delete.
 func (s *ShowService) UpdateShowWithRelations(
 	showID uint,
 	req *contracts.UpdateShowRequest,
 	venues []contracts.CreateShowVenue,
 	artists []contracts.CreateShowArtist,
+	editorID uint,
 	isAdmin bool,
 ) (*contracts.ShowResponse, []contracts.OrphanedArtist, error) {
 	if s.db == nil {
@@ -1160,7 +1160,8 @@ func (s *ShowService) UpdateShowWithRelations(
 				return err
 			}
 		}
-		artistResponses, orphaned, err := s.replaceShowArtists(tx, showID, artists)
+		artistResponses, orphaned, err := s.replaceShowArtists(tx, showID, artists,
+			contracts.EntityDeleteActor{UserID: editorID, IsAdmin: isAdmin})
 		if err != nil {
 			return err
 		}
@@ -1277,23 +1278,20 @@ func (s *ShowService) replaceShowVenues(tx *gorm.DB, showID uint, venues []contr
 }
 
 // replaceShowArtists teardown-and-rebuilds the show's artist associations when
-// artists is non-nil, returning the rebuilt artist responses plus any artists
-// that became orphaned (left with zero show associations). A nil artists slice
+// artists is non-nil, returning the rebuilt artist responses plus the artists
+// taken off the bill that editor may delete (checkArtistDelete), which leaves out
+// any that is on another show. A nil artists slice
 // means "leave associations untouched" and returns (nil, nil, nil) — the caller
 // lazy-loads the existing artists for the response in that case.
-func (s *ShowService) replaceShowArtists(tx *gorm.DB, showID uint, artists []contracts.CreateShowArtist) ([]contracts.ArtistResponse, []contracts.OrphanedArtist, error) {
+func (s *ShowService) replaceShowArtists(tx *gorm.DB, showID uint, artists []contracts.CreateShowArtist, editor contracts.EntityDeleteActor) ([]contracts.ArtistResponse, []contracts.OrphanedArtist, error) {
 	if artists == nil {
 		return nil, nil, nil
 	}
 
-	// Capture old artist IDs before deleting associations
+	// Read the old bill before deleting it
 	var oldShowArtists []catalogm.ShowArtist
 	if err := tx.Where("show_id = ?", showID).Find(&oldShowArtists).Error; err != nil {
 		return nil, nil, fmt.Errorf("failed to fetch old show artists: %w", err)
-	}
-	oldArtistIDs := make(map[uint]bool)
-	for _, sa := range oldShowArtists {
-		oldArtistIDs[sa.ArtistID] = true
 	}
 
 	// Delete existing show-artist associations
@@ -1313,30 +1311,31 @@ func (s *ShowService) replaceShowArtists(tx *gorm.DB, showID uint, artists []con
 		newArtistIDs[ar.ID] = true
 	}
 
-	// Check which old artists are no longer associated with ANY show
 	var orphanedArtists []contracts.OrphanedArtist
-	for oldID := range oldArtistIDs {
-		if newArtistIDs[oldID] {
+	for _, old := range oldShowArtists {
+		if newArtistIDs[old.ArtistID] {
 			continue // still associated with this show
 		}
-		var count int64
-		if err := tx.Model(&catalogm.ShowArtist{}).Where("artist_id = ?", oldID).Count(&count).Error; err != nil {
-			return nil, nil, fmt.Errorf("failed to count artist associations: %w", err)
+		refusal, err := checkArtistDelete(tx, old.ArtistID, editor)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to check whether artist %d may be deleted: %w", old.ArtistID, err)
 		}
-		if count == 0 {
-			var artist catalogm.Artist
-			if err := tx.First(&artist, oldID).Error; err == nil {
-				slug := ""
-				if artist.Slug != nil {
-					slug = *artist.Slug
-				}
-				orphanedArtists = append(orphanedArtists, contracts.OrphanedArtist{
-					ID:   artist.ID,
-					Name: artist.Name,
-					Slug: slug,
-				})
-			}
+		if refusal != nil {
+			continue
 		}
+		var artist catalogm.Artist
+		if err := tx.First(&artist, old.ArtistID).Error; err != nil {
+			return nil, nil, fmt.Errorf("failed to load artist %d: %w", old.ArtistID, err)
+		}
+		slug := ""
+		if artist.Slug != nil {
+			slug = *artist.Slug
+		}
+		orphanedArtists = append(orphanedArtists, contracts.OrphanedArtist{
+			ID:   artist.ID,
+			Name: artist.Name,
+			Slug: slug,
+		})
 	}
 
 	return artistResponses, orphanedArtists, nil

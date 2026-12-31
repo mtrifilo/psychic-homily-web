@@ -39,13 +39,10 @@ import (
 // rather than implied:
 //
 //   - Real foreign keys to the entity. Most of them CASCADE and a few SET NULL,
-//     so the database does clean up, but silently: radio_plays.artist_id is
-//     ON DELETE SET NULL, which leaves a play still marked match_state='matched'
-//     with no artist, and scopePlaysForArtistRematch will never revisit it.
-//     A merge rescues those rows (reassignArtistFKRefs); a delete cannot, since
-//     there is nothing to rescue them onto. They also never appear in
-//     logDeletedEntityRefs, so that log is a record of what the SWEEP removed,
-//     not of everything the deletion took.
+//     so the database cleans up without a word, and logDeletedEntityRefs does
+//     not list what it took: that log is a record of what the SWEEP removed. For
+//     an artist, artistFKDecisions (artist_delete_refs.go) decides each one, and
+//     most refuse the delete. The other five deletes leave them to the database.
 //   - Bare id columns with no foreign key and no discriminator. Chiefly
 //     notification_filters.artist_ids / venue_ids / label_ids (bigint[]). The
 //     merges rewrite these with array_replace; a delete would have to

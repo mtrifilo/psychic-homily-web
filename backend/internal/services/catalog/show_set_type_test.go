@@ -582,7 +582,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_Persis
 			{Name: "Edit Support", SetType: strPtr(contracts.SetTypeDirectSupport)},
 			{Name: "Edit Opener", SetType: strPtr(contracts.SetTypeOpener)},
 		},
-		true,
+		1, true,
 	)
 	suite.Require().NoError(err)
 
@@ -614,7 +614,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_Reject
 			{Name: "Preserved Headliner", SetType: strPtr(contracts.SetTypeHeadliner)},
 			{Name: "Preserved Support", SetType: strPtr("nonsense")},
 		},
-		true,
+		1, true,
 	)
 	suite.Require().Error(err)
 
@@ -647,7 +647,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_Stated
 			{Name: "Earth"},
 			{Name: "Boris", SetType: strPtr(contracts.SetTypeHeadliner)},
 		},
-		true,
+		1, true,
 	)
 	suite.Require().NoError(err)
 
@@ -677,7 +677,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_Legacy
 			{Name: "Flag Silent Act"},
 			{Name: "Flag Named Headliner", IsHeadliner: boolPtr(true)},
 		},
-		true,
+		1, true,
 	)
 	suite.Require().NoError(err)
 
@@ -704,7 +704,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_Uncura
 			{Name: "Undescribed Second"},
 			{Name: "Undescribed Third"},
 		},
-		true,
+		1, true,
 	)
 	suite.Require().NoError(err)
 
@@ -738,7 +738,7 @@ func (suite *ShowServiceIntegrationTestSuite) TestUpdateShowWithRelations_Descri
 			{Name: "No Named Top Act"},
 			{Name: "No Named Opener", SetType: strPtr(contracts.SetTypeOpener)},
 		},
-		true,
+		1, true,
 	)
 	suite.Require().NoError(err)
 

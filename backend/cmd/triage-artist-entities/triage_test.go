@@ -580,6 +580,20 @@ func (s *TriageSuite) TestRemoveOfAnArtistOnNoBillDeletesIt() {
 	s.Nil(s.artistByID(orphan.ID))
 }
 
+// The service refuses to delete an artist with an alias, so a remove takes the
+// alias away itself, and says so.
+func (s *TriageSuite) TestRemoveTakesTheAliasesToo() {
+	junk := s.artist("Memorial Concert")
+	s.Require().NoError(s.db.Exec(`INSERT INTO artist_aliases (artist_id, alias) VALUES (?, 'The Memorial')`, junk.ID).Error)
+
+	out, summary := s.run(csvOf(*junk.Slug+",remove,"), true)
+
+	s.False(summary.Refused(), out)
+	s.Contains(out, "1 alias(es)")
+	s.Nil(s.artistByID(junk.ID))
+	s.Equal(int64(0), s.count(`SELECT COUNT(*) FROM artist_aliases WHERE artist_id = ?`, junk.ID))
+}
+
 // Taking the first act off a bill that states no roles moves the headline slot
 // to the next act, and the dry run says so.
 func (s *TriageSuite) TestRemoveFromAnUncuratedBillNamesTheNewHeadliner() {

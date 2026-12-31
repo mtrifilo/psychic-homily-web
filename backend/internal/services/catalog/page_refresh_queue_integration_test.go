@@ -492,7 +492,8 @@ func (s *PageRefreshQueueSuite) TestArtistDelete_RecordsTheCascadedCredits() {
 	release := s.createRelease(artist)
 	s.clearFacts()
 
-	s.Require().NoError(s.artists.DeleteArtist(artist.ID, deleteAsAdmin()))
+	// DeleteArtist refuses an artist with a credit, so this is the row's own delete.
+	s.exec(`DELETE FROM artists WHERE id = ?`, artist.ID)
 
 	s.Equal(sortedStrings(
 		factWithFormer("artist", artist.ID, *artist.Slug),

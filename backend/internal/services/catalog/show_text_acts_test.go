@@ -270,10 +270,10 @@ func (s *ShowTextActsTestSuite) TestDuplicate_SameVenueNightAndTitle() {
 	s.create(withArtist)
 
 	// A rename onto a listed night is refused; saving a show as it is, is not.
-	_, _, err = s.shows.UpdateShowWithRelations(otherTitle.ID, &contracts.UpdateShowRequest{Title: strPtr("emo night")}, nil, nil, true)
+	_, _, err = s.shows.UpdateShowWithRelations(otherTitle.ID, &contracts.UpdateShowRequest{Title: strPtr("emo night")}, nil, nil, 1, true)
 	_, ok = apperrors.AsShowDuplicate(err)
 	s.True(ok, "got %v", err)
-	_, _, err = s.shows.UpdateShowWithRelations(existing.ID, &contracts.UpdateShowRequest{Title: strPtr("Emo Night"), Description: strPtr("Doors at nine")}, nil, nil, true)
+	_, _, err = s.shows.UpdateShowWithRelations(existing.ID, &contracts.UpdateShowRequest{Title: strPtr("Emo Night"), Description: strPtr("Doors at nine")}, nil, nil, 1, true)
 	s.NoError(err)
 
 	// Neither may a move to its night, or to its room.
@@ -285,7 +285,7 @@ func (s *ShowTextActsTestSuite) TestDuplicate_SameVenueNightAndTitle() {
 		move(elsewhere)
 		moved := s.create(elsewhere)
 		_, _, err = s.shows.UpdateShowWithRelations(moved.ID, &contracts.UpdateShowRequest{EventDate: &existing.EventDate},
-			[]contracts.CreateShowVenue{{ID: &existing.Venues[0].ID}}, nil, true)
+			[]contracts.CreateShowVenue{{ID: &existing.Venues[0].ID}}, nil, 1, true)
 		_, ok = apperrors.AsShowDuplicate(err)
 		s.True(ok, "got %v", err)
 	}
@@ -392,10 +392,10 @@ func (s *ShowTextActsTestSuite) TestDuplicate_PrivateCopyHoldsUpNothingPublic() 
 	rename := &contracts.UpdateShowRequest{Title: strPtr("Emo Night")}
 
 	listed := stored("Goth Night", false)
-	_, _, err := s.shows.UpdateShowWithRelations(listed, rename, nil, nil, false)
+	_, _, err := s.shows.UpdateShowWithRelations(listed, rename, nil, nil, 1, false)
 	_, repeated := apperrors.AsShowDuplicate(err)
 	s.True(repeated, "the submitter's own edit meets their private copy: %v", err)
-	_, _, err = s.shows.UpdateShowWithRelations(listed, rename, nil, nil, true)
+	_, _, err = s.shows.UpdateShowWithRelations(listed, rename, nil, nil, 1, true)
 	s.NoError(err)
 	s.Require().NoError(s.db.Exec("DELETE FROM shows WHERE id = ?", listed).Error)
 
@@ -420,7 +420,7 @@ func (s *ShowTextActsTestSuite) TestBillRole_NoHeadlinerUnderATextAct() {
 	s.Equal(contracts.SetTypeDefault, role(show))
 
 	save := func(acts *[]contracts.CreateShowTextAct) *contracts.ShowResponse {
-		resp, _, err := s.shows.UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{TextActs: acts}, nil, band, true)
+		resp, _, err := s.shows.UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{TextActs: acts}, nil, band, 1, true)
 		s.Require().NoError(err)
 		return resp
 	}
@@ -440,7 +440,7 @@ func (s *ShowTextActsTestSuite) TestTextAct_UnplacedStaysLast() {
 		for i := range bill {
 			bill[i].Name = fmt.Sprintf("Band %d", i)
 		}
-		saved, _, err := s.shows.UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{}, nil, bill, true)
+		saved, _, err := s.shows.UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{}, nil, bill, 1, true)
 		s.Require().NoError(err)
 		s.Equal([]contracts.ShowTextActResponse{billedText("DJ Example", "", count)}, resolvedBill(saved.TextActs))
 		s.Equal(contracts.SetTypeHeadliner, saved.Artists[0].SetType)
@@ -452,7 +452,7 @@ func (s *ShowTextActsTestSuite) TestTextAct_KeepsItsStatedPlace() {
 	show := s.create(s.party("Mixed Bill", textAct("DJ Example", "", 2)))
 	s.Equal([]contracts.ShowTextActResponse{billedText("DJ Example", "", 0)}, resolvedBill(show.TextActs))
 	bill := []contracts.CreateShowArtist{{Name: "Band A"}, {Name: "Band B"}, {Name: "Band C"}}
-	saved, _, err := s.shows.UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{}, nil, bill, true)
+	saved, _, err := s.shows.UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{}, nil, bill, 1, true)
 	s.Require().NoError(err)
 	s.Equal([]contracts.ShowTextActResponse{billedText("DJ Example", "", 2)}, resolvedBill(saved.TextActs))
 	s.Equal(contracts.SetTypeHeadliner, saved.Artists[0].SetType)
@@ -480,7 +480,7 @@ func (s *ShowTextActsTestSuite) TestBillRole_MatchesTheOpenerAsTheBillDoes() {
 		stored := s.party(title+" later", tc.acts...)
 		stored.EventDate = stored.EventDate.AddDate(0, 0, 1)
 		show := s.create(stored)
-		saved, _, err := s.shows.UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{}, nil, req.Artists, true)
+		saved, _, err := s.shows.UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{}, nil, req.Artists, 1, true)
 		s.Require().NoError(err)
 		s.Equal(tc.role, saved.Artists[0].SetType, title)
 		s.Len(saved.TextActs, tc.left, title)
@@ -510,7 +510,7 @@ func (s *ShowTextActsTestSuite) TestBillRole_AnOpenerThatIsAnArtistHeadlines() {
 		show := s.create(s.party(title, act))
 		bill := []contracts.CreateShowArtist{first, {Name: "Band C " + title}}
 		when := show.EventDate.AddDate(0, 0, len(title))
-		saved, _, err := s.shows.UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{EventDate: &when}, nil, bill, true)
+		saved, _, err := s.shows.UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{EventDate: &when}, nil, bill, 1, true)
 		s.Require().NoError(err)
 		s.Equal([]string{"band a"}, headliners(saved), title)
 	}
@@ -586,7 +586,7 @@ func (s *ShowTextActsTestSuite) TestUpdate_TextActsChangeOnlyWhenNamed() {
 	stored := show.TextActs
 
 	update := func(req *contracts.UpdateShowRequest, artists []contracts.CreateShowArtist) *contracts.ShowResponse {
-		resp, _, err := s.shows.UpdateShowWithRelations(show.ID, req, nil, artists, true)
+		resp, _, err := s.shows.UpdateShowWithRelations(show.ID, req, nil, artists, 1, true)
 		s.Require().NoError(err)
 		return resp
 	}
@@ -621,7 +621,7 @@ func (s *ShowTextActsTestSuite) TestUpdate_MustLeaveAnArtistOrATitle() {
 
 	for name, save := range map[string]func() error{
 		"clearing a party's title": func() error {
-			_, _, err := s.shows.UpdateShowWithRelations(party.ID, &contracts.UpdateShowRequest{Title: strPtr(" ")}, nil, nil, true)
+			_, _, err := s.shows.UpdateShowWithRelations(party.ID, &contracts.UpdateShowRequest{Title: strPtr(" ")}, nil, nil, 1, true)
 			return err
 		},
 		"clearing it on its own": func() error {
@@ -629,7 +629,7 @@ func (s *ShowTextActsTestSuite) TestUpdate_MustLeaveAnArtistOrATitle() {
 			return err
 		},
 		"taking the last artist off an untitled show": func() error {
-			_, _, err := s.shows.UpdateShowWithRelations(band.ID, &contracts.UpdateShowRequest{}, nil, []contracts.CreateShowArtist{}, true)
+			_, _, err := s.shows.UpdateShowWithRelations(band.ID, &contracts.UpdateShowRequest{}, nil, []contracts.CreateShowArtist{}, 1, true)
 			return err
 		},
 	} {
@@ -640,7 +640,7 @@ func (s *ShowTextActsTestSuite) TestUpdate_MustLeaveAnArtistOrATitle() {
 	// A stored show that already breaks the rule stays editable.
 	s.Require().NoError(s.db.Exec("UPDATE shows SET title = '' WHERE id = ?", party.ID).Error)
 	_, _, err := s.shows.UpdateShowWithRelations(party.ID, &contracts.UpdateShowRequest{
-		Title: strPtr(""), Description: strPtr("Free entry")}, nil, nil, true)
+		Title: strPtr(""), Description: strPtr("Free entry")}, nil, nil, 1, true)
 	s.NoError(err)
 }
 
@@ -649,7 +649,7 @@ func (s *ShowTextActsTestSuite) TestUpdate_ATextActChangeMovesUpdatedAt() {
 	s.Require().NoError(s.db.Exec("UPDATE shows SET updated_at = '2020-06-01' WHERE id = ?", show.ID).Error)
 	save := func(name string) time.Time {
 		resp, _, err := s.shows.UpdateShowWithRelations(show.ID, &contracts.UpdateShowRequest{
-			TextActs: &[]contracts.CreateShowTextAct{textAct(name, "", 0)}}, nil, nil, true)
+			TextActs: &[]contracts.CreateShowTextAct{textAct(name, "", 0)}}, nil, nil, 1, true)
 		s.Require().NoError(err)
 		return resp.UpdatedAt
 	}
@@ -824,7 +824,7 @@ func (s *ShowTextActsTestSuite) TestPartyNight_ListedOnTheShowsListAndItsVenueOn
 			for _, name := range artists {
 				bill = append(bill, contracts.CreateShowArtist{Name: fmt.Sprintf("%s %d", name, id)})
 			}
-			_, _, err := s.shows.UpdateShowWithRelations(id, &contracts.UpdateShowRequest{IsPartyNight: &marked}, nil, bill, true)
+			_, _, err := s.shows.UpdateShowWithRelations(id, &contracts.UpdateShowRequest{IsPartyNight: &marked}, nil, bill, 1, true)
 			s.Require().NoError(err)
 		}
 	}
@@ -982,7 +982,7 @@ func (s *ShowTextActsTestSuite) TestMarkdown_CarriesTheStatedPlaces() {
 	copied, err := s.shows.ConfirmShowImport(content, true)
 	s.Require().NoError(err)
 	saved, _, err := s.shows.UpdateShowWithRelations(copied.ID, &contracts.UpdateShowRequest{}, nil,
-		[]contracts.CreateShowArtist{{Name: "Band A"}, {Name: "Band B"}}, true)
+		[]contracts.CreateShowArtist{{Name: "Band A"}, {Name: "Band B"}}, 1, true)
 	s.Require().NoError(err)
 	s.Equal([]contracts.ShowTextActResponse{billedText("Opener", "", 0), billedText("Second", "", 1), billedText("Closer", "", 4)}, resolvedBill(saved.TextActs))
 }

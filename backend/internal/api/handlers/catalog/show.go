@@ -1362,7 +1362,7 @@ func (h *ShowHandler) UpdateShowHandler(ctx context.Context, req *UpdateShowRequ
 	)
 
 	// Update show using service with relations support (pass admin status for venue verification)
-	show, orphanedArtists, err := h.showService.UpdateShowWithRelations(uint(showID), serviceUpdates, serviceVenues, serviceArtists, isAdmin)
+	show, orphanedArtists, err := h.showService.UpdateShowWithRelations(uint(showID), serviceUpdates, serviceVenues, serviceArtists, user.ID, isAdmin)
 	if nameErr, ok := apperrors.AsShowArtistOrTitleRequired(err); ok {
 		return nil, shared.ShowArtistOrTitleHTTPError(nameErr)
 	}
