@@ -98,7 +98,7 @@ func (s *ApplySuite) album(title string, artist uint) uint {
 func (s *ApplySuite) missing(album, label uint, position albumlabels.Position, first, ours string) albumlabels.Missing {
 	now, err := loadStored(s.db, []change{{ReleaseID: album, LabelID: label}})
 	s.Require().NoError(err)
-	return albumlabels.Missing{Release: albumlabels.Release{ReleaseID: album, Title: now.releases[album].Title, ReleaseGroupID: now.releases[album].MBID, CreditedHere: now.artists[album]},
+	return albumlabels.Missing{Release: albumlabels.Release{ReleaseID: album, Title: now.releases[album].Title, Artists: []string{"Sun"}, ReleaseGroupID: now.releases[album].MBID, CreditedHere: now.artists[album]},
 		Label: albumlabels.OurLabel{LabelID: label, Name: now.names[label]}, Decision: albumlabels.FromFile, Position: position,
 		Evidence: albumlabels.Evidence{ReleaseGroupID: now.releases[album].MBID, Labels: []string{labelMBID(label)}, Earliest: first, OnLabelFrom: ours, CatalogNumber: "CAT 1"}}
 }
@@ -211,11 +211,12 @@ func (s *ApplySuite) TestSavesTheGroupsThatAreNamed() {
 	opts := s.saveOptions(albumlabels.Groups...)
 	out, digest = s.dryRun(opts)
 	s.True(strings.HasPrefix(digest, "save5-skip0-"), digest)
-	for _, want := range []string{"To add: 5 album labels, of 2 labels on 4 albums\n", fmt.Sprintf(`release %d "Later": label %d "Warp", later_pressing_same_year`, later, warp),
+	for _, want := range []string{"To add: 5 album labels, of 2 labels on 4 albums\n", fmt.Sprintf(`release %d "Later" by ["Sun"] (no year): label %d "Warp", later_pressing_same_year`, later, warp),
+		fmt.Sprintf(`release %d "Both" by ["Sun"] (2026): label %d "Warp"`, both, warp),
 		"or in an unknown one: 2, never saved", "held back: 1, never saved", "also not for the 1 albums from 2026 or later", "Pages that are refreshed: 4 albums and 2 labels",
 		fmt.Sprintf("  %d \"Warp\": 0, then 4\n  %d \"Moon\": 1, then 2\n", warp, moon),
-		fmt.Sprintf("shows can change: 1\n  %d \"Has\": has \"Moon\", gets \"Warp\"\n", has),
-		fmt.Sprintf("shows one: 1\n  %d \"Both\": gets \"Warp, Moon\"\n", both), "DRY RUN: nothing was written."} {
+		fmt.Sprintf("descriptions show can change: 1\n  %d \"Has\": has \"Moon\", gets \"Warp\"\n", has),
+		fmt.Sprintf("of which those show one: 1\n  %d \"Both\": gets \"Warp, Moon\"\n", both), "DRY RUN: nothing was written."} {
 		s.Contains(out, want)
 	}
 	s.Equal(labelsBefore, s.albumLabels(), "a dry run writes nothing")
@@ -239,7 +240,7 @@ func (s *ApplySuite) TestSavesTheGroupsThatAreNamed() {
 	var r mbtool.Record[change]
 	s.Require().NoError(json.Unmarshal([]byte(lines[0]), &r))
 	s.Require().Len(r.Changes, 5)
-	s.Equal(change{ReleaseID: both, Title: "Both", ReleaseGroupID: albumMBID(both), Year: testutil.Ptr(2026), Artists: []albumlabels.CreditedArtist{{ArtistID: sun, MBID: albumMBID(sun)}}, LabelID: warp, Name: "Warp", Theirs: []string{labelMBID(warp)}, Group: albumlabels.EarliestPressing}, r.Changes[0])
+	s.Equal(change{ReleaseID: both, Title: "Both", ReleaseGroupID: albumMBID(both), Year: testutil.Ptr(2026), Artists: []albumlabels.CreditedArtist{{ArtistID: sun, MBID: albumMBID(sun)}}, ArtistNames: []string{"Sun"}, LabelID: warp, Name: "Warp", Theirs: []string{labelMBID(warp)}, Group: albumlabels.EarliestPressing}, r.Changes[0])
 
 	_, again := s.dryRun(options{reportPath: opts.reportPath, groups: opts.groups})
 	s.True(strings.HasPrefix(again, "save0-skip5-"), again)
@@ -281,7 +282,7 @@ func (s *ApplySuite) TestSkipsWhatIsNotAsInTheReport() {
 		album, label := s.album(name, sun), s.label("Label "+name)
 		s.propose(album, label)
 		edit(album, label)
-		albums, wants = append(albums, album), append(wants, fmt.Sprintf(`release %d %q: label %d "Label %s": %s`, album, name, label, name, want))
+		albums, wants = append(albums, album), append(wants, fmt.Sprintf(`release %d %q by ["Sun"] (no year): label %d "Label %s": %s`, album, name, label, name, want))
 	}
 	setAlbum := func(column string, value any) func(uint, uint) {
 		return func(album, _ uint) { s.exec("UPDATE releases SET "+column+" = ? WHERE id = ?", value, album) }
@@ -385,7 +386,7 @@ func (s *ApplySuite) TestUndoRemovesOnlyWhatIsAsItWasSaved() {
 
 	out, digest := s.dryRun(options{undoPath: record})
 	s.True(strings.HasPrefix(digest, "undo1-skip6-"), out)
-	for _, want := range []string{"To remove: 1 album labels", `"Kept Renamed"`, `the album label got the catalog number "W1" since`, "another source than MusicBrainz says so too by now",
+	for _, want := range []string{"To remove: 1 album labels", `"Kept Renamed"`, `the album label got the catalog number "W1" since`, "MusicBrainz is not its only source by now; the label and all its sources stay", "Not listed for an undo",
 		"the album does not have the label now", "the album no longer exists", fmt.Sprintf("%d \"Warp\": 6, then 5\n", warp)} {
 		s.Contains(out, want)
 	}
@@ -451,7 +452,8 @@ func (s *ApplySuite) TestConfirmGivesUpWhileAnotherWriterIsOpen() {
 	s.propose(album, warp)
 	opts := s.saveOptions()
 	_, digest := s.dryRun(opts)
-	for _, write := range []string{"UPDATE releases SET title = title WHERE id = ?", "UPDATE labels SET name = name WHERE id <> ?", "DELETE FROM release_labels WHERE release_id = ?", "DELETE FROM artist_releases WHERE release_id = ?"} {
+	// The site takes a row FOR UPDATE and writes it in a later statement.
+	for _, write := range []string{"SELECT 1 FROM releases WHERE id = ? FOR UPDATE", "SELECT 1 FROM labels WHERE id <> ? FOR UPDATE", "UPDATE releases SET title = title WHERE id = ?", "UPDATE labels SET name = name WHERE id <> ?", "DELETE FROM release_labels WHERE release_id = ?", "DELETE FROM artist_releases WHERE release_id = ?"} {
 		writer := s.db.Begin()
 		s.Require().NoError(writer.Error)
 		s.Require().NoError(writer.Exec(write, other).Error)

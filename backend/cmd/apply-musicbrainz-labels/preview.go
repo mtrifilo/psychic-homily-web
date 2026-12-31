@@ -25,6 +25,7 @@ func printEffects(out *bytes.Buffer, tx *gorm.DB, p plan, newFromYear int) error
 		return err
 	}
 	if p.Kind == mbtool.KindUndo {
+		fmt.Fprint(out, "Not listed for an undo: the notification filters that match fewer artists again, and the albums where the one label that lists show changes or goes.\n\n")
 		return nil
 	}
 	fresh := map[uint]bool{}
@@ -71,7 +72,8 @@ GROUP BY l.id, l.name ORDER BY l.id`, changes).Scan(&labels).Error; err != nil {
 
 // printFilters counts the notification filters on labels that match an artist only
 // with the new labels on their albums. A filter takes the labels of the albums of
-// an artist and the labels the artist is signed to.
+// an artist and the labels the artist is signed to, as gatherShowRelations of the
+// notification service reads them.
 func printFilters(out *bytes.Buffer, tx *gorm.DB, changes string) error {
 	var n struct{ Filters, Artists int }
 	if err := tx.Raw(`
@@ -88,8 +90,8 @@ WHERE NOT EXISTS (SELECT 1 FROM artist_labels al WHERE al.artist_id = ar.artist_
 	return nil
 }
 
-// printFirstLabels lists the albums that would have several labels. The list of
-// releases shows one of them, and no order says which.
+// printFirstLabels lists the albums that would have several labels. Lists show one of
+// them, and no order says which.
 func printFirstLabels(out *bytes.Buffer, tx *gorm.DB, changes string) error {
 	var albums []struct {
 		ID         uint
@@ -117,7 +119,7 @@ ORDER BY had.names IS NULL, r.id`, changes).Scan(&albums).Error; err != nil {
 			fmt.Fprintf(&several, "  %d %q: gets %q\n", a.ID, a.Title, a.Added)
 		}
 	}
-	fmt.Fprintf(out, "Albums that have another label, so that the one the list of releases shows can change: %d\n%s", hadCount, had.String())
-	fmt.Fprintf(out, "Albums without a label that get several, of which the list of releases shows one: %d\n%s\n", len(albums)-hadCount, several.String())
+	fmt.Fprintf(out, "Albums that have another label, so that the one that lists, artist pages and search descriptions show can change: %d\n%s", hadCount, had.String())
+	fmt.Fprintf(out, "Albums without a label that get several, of which those show one: %d\n%s\n", len(albums)-hadCount, several.String())
 	return nil
 }

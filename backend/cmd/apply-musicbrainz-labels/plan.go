@@ -18,15 +18,21 @@ import (
 // change is one row of release_labels with its source, added by a save and removed
 // by an undo. A save checks the names, ReleaseGroupID and Artists, and an undo only
 // the ids of the album and the label. The rest is for a person to read.
+//
+// It is the form of the record files too, and an undo refuses a file with a field
+// that is not here. A field can be added, but not renamed or removed, also not one of
+// albumlabels.CreditedArtist.
 type change struct {
 	ReleaseID      uint   `json:"release_id"`
 	Title          string `json:"title"`
 	ReleaseGroupID string `json:"release_group_id"`
 	Year           *int   `json:"year"`
-	// Artists are those the album had when the label was found missing.
-	Artists []albumlabels.CreditedArtist `json:"artists"`
-	LabelID uint                         `json:"label_id"`
-	Name    string                       `json:"label"`
+	// Artists are those the album had when the label was found missing, and ArtistNames
+	// their names.
+	Artists     []albumlabels.CreditedArtist `json:"artists"`
+	ArtistNames []string                     `json:"artist_names"`
+	LabelID     uint                         `json:"label_id"`
+	Name        string                       `json:"label"`
 	// Theirs are the MusicBrainz labels that put ours on the album.
 	Theirs []string          `json:"musicbrainz_label_ids"`
 	Group  albumlabels.Group `json:"group"`
@@ -61,7 +67,7 @@ func chosen(r *albumlabels.Report, groups []albumlabels.Group) ([]change, error)
 			if m.Decision != albumlabels.FromFile {
 				return nil, fmt.Errorf("the MusicBrainz label of label %d, %q, was not confirmed: it is %q. Make the report again with a mapping file that names it", m.Label.LabelID, m.Label.Name, m.Decision)
 			}
-			out = append(out, change{ReleaseID: m.ReleaseID, Title: m.Title, ReleaseGroupID: m.ReleaseGroupID, Year: m.Year, Artists: m.CreditedHere, LabelID: m.Label.LabelID, Name: m.Label.Name, Theirs: m.Evidence.Labels, Group: g})
+			out = append(out, change{ReleaseID: m.ReleaseID, Title: m.Title, ReleaseGroupID: m.ReleaseGroupID, Year: m.Year, Artists: m.CreditedHere, ArtistNames: m.Artists, LabelID: m.Label.LabelID, Name: m.Label.Name, Theirs: m.Evidence.Labels, Group: g})
 		}
 	}
 	if len(out) == 0 {
@@ -213,7 +219,7 @@ func planUndo(saved []change, now stored) plan {
 		case l.CatalogNumber != nil:
 			reason = fmt.Sprintf("the album label got the catalog number %q since", *l.CatalogNumber)
 		case !l.Ours:
-			reason = "another source than MusicBrainz says so too by now"
+			reason = "MusicBrainz is not its only source by now; the label and all its sources stay"
 		}
 		if reason != "" {
 			p.Skips = append(p.Skips, skip{c, reason})
@@ -228,9 +234,20 @@ func planUndo(saved []change, now stored) plan {
 // other writers; mbtool closes the artists after it. The order is the one in which the
 // site writes: an album or a label before the rows that name it, and the artists
 // last.
+//
+// The site takes an album or a label FOR UPDATE before it changes or deletes it. The
+// weaker mode lets that through, and the insert would then wait for a request that
+// waits for this lock, so those two tables get the stronger one. Plain reads pass
+// both. Deleting or joining an artist goes the other way round and can still
+// deadlock; Postgres then ends one of the two, which may be the editor's request.
 func lockCatalog(tx *gorm.DB) error {
-	if err := tx.Exec(`LOCK TABLE releases, labels, artist_releases, release_labels, release_label_assertions IN SHARE ROW EXCLUSIVE MODE`).Error; err != nil {
-		return fmt.Errorf("locking the albums and labels: %w", err)
+	for _, sql := range []string{
+		`LOCK TABLE releases, labels IN EXCLUSIVE MODE`,
+		`LOCK TABLE artist_releases, release_labels, release_label_assertions IN SHARE ROW EXCLUSIVE MODE`,
+	} {
+		if err := tx.Exec(sql).Error; err != nil {
+			return fmt.Errorf("locking the albums and labels: %w", err)
+		}
 	}
 	return nil
 }
@@ -278,7 +295,8 @@ func (p plan) Write(tx *gorm.DB) error {
 	return nil
 }
 
-// checkSaved refuses a record that this command cannot have written.
+// checkSaved refuses a record that this command cannot have written. It leaves the
+// groups alone: a save stays undoable when the report has other groups later.
 func checkSaved(r mbtool.Record[change]) error {
 	if r.Kind != mbtool.KindSave {
 		return fmt.Errorf("it records %q, not a save", r.Kind)
@@ -289,8 +307,6 @@ func checkSaved(r mbtool.Record[change]) error {
 		switch {
 		case c.ReleaseID == 0 || c.LabelID == 0:
 			return errors.New("it has an album label without an album or a label")
-		case !slices.Contains(albumlabels.Groups, c.Group):
-			return fmt.Errorf("label %d on release %d is of the group %q, which is never saved", c.LabelID, c.ReleaseID, c.Group)
 		case seen[k]:
 			return fmt.Errorf("label %d on release %d is there twice", c.LabelID, c.ReleaseID)
 		}

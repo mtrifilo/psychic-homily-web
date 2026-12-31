@@ -12,15 +12,14 @@ const (
 	sampleSize = 50
 )
 
-// Count works out the counts of what r lists. It keeps those that no list gives,
-// such as the albums that were looked at.
+// Count works out the counts of what r lists. It keeps LookedAt, which no list gives.
 func (r *Report) Count() {
 	c := &r.Counts
-	*c = Counts{Releases: c.Releases, WithoutID: c.WithoutID, UnknownID: c.UnknownID, ExcludedAlbumsUnknown: c.ExcludedAlbumsUnknown, OtherStatus: c.OtherStatus}
+	*c = Counts{LookedAt: c.LookedAt}
 	of := map[uint]*LabelCounts{}
 	for i := range r.Labels {
 		n := &r.Labels[i].Counts
-		*n = LabelCounts{Today: n.Today, Supported: n.Supported, Unsupported: n.Unsupported, Unchecked: n.Unchecked}
+		*n = LabelCounts{LabelLookedAt: n.LabelLookedAt}
 		of[r.Labels[i].LabelID] = n
 	}
 	albums, fresh, several := map[uint]bool{}, map[uint]bool{}, map[uint]bool{}

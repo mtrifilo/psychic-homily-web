@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -8,6 +10,7 @@ import (
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-labels/albumlabels"
 	"psychic-homily-backend/internal/services/mbtool"
+	"psychic-homily-backend/internal/testutil"
 )
 
 func TestParseOptions(t *testing.T) {
@@ -67,12 +70,26 @@ func TestCheckSaved(t *testing.T) {
 	}
 	assert.NoError(t, checkSaved(mbtool.Record[change]{Kind: mbtool.KindSave, Changes: []change{good}}))
 	for name, r := range map[string]mbtool.Record[change]{
-		"a repair":      {Kind: mbtool.KindRepair, Changes: []change{good}},
-		"no album":      {Kind: mbtool.KindSave, Changes: with(func(c *change) { c.ReleaseID = 0 })},
-		"no label":      {Kind: mbtool.KindSave, Changes: with(func(c *change) { c.LabelID = 0 })},
-		"another group": {Kind: mbtool.KindSave, Changes: with(func(c *change) { c.Group = "later_pressing_only" })},
-		"twice":         {Kind: mbtool.KindSave, Changes: []change{good, good}},
+		"a repair": {Kind: mbtool.KindRepair, Changes: []change{good}},
+		"no album": {Kind: mbtool.KindSave, Changes: with(func(c *change) { c.ReleaseID = 0 })},
+		"no label": {Kind: mbtool.KindSave, Changes: with(func(c *change) { c.LabelID = 0 })},
+		"twice":    {Kind: mbtool.KindSave, Changes: []change{good, good}},
 	} {
 		assert.Error(t, checkSaved(r), name)
 	}
+}
+
+// A record that was written once stays readable, also when the report has other
+// groups by then. Do not change this record to make the test pass.
+func TestReadsAnOldRecord(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "record.jsonl")
+	require.NoError(t, os.WriteFile(path, []byte(`{"kind":"save","target":"a database","changes":[{"release_id":1,"title":"Split","release_group_id":"fedcba00-0000-4000-8000-000000000001","year":2001,`+
+		`"artists":[{"artist_id":7,"musicbrainz_artist_id":""}],"artist_names":["Sun"],"label_id":2,"label":"Warp","musicbrainz_label_ids":["abcdef00-0000-4000-8000-000000000002"],"group":"a group of then"}]}
+{"applied":true}
+`), 0o600))
+	r, applied, err := mbtool.ReadSaved(path, checkSaved)
+	require.NoError(t, err)
+	assert.True(t, applied)
+	assert.Equal(t, []change{{ReleaseID: 1, Title: "Split", ReleaseGroupID: "fedcba00-0000-4000-8000-000000000001", Year: testutil.Ptr(2001), Artists: []albumlabels.CreditedArtist{{ArtistID: 7}}, ArtistNames: []string{"Sun"},
+		LabelID: 2, Name: "Warp", Theirs: []string{"abcdef00-0000-4000-8000-000000000002"}, Group: "a group of then"}}, r.Changes)
 }

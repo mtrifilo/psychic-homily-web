@@ -13,9 +13,9 @@
 //
 // It saves the groups of the report that are named, and at least one must be. What
 // the report holds back, and what is on our label only in a later year than the
-// earliest pressing or without a known year, cannot be saved. A label is refused
-// when the mapping file of the report did not name its MusicBrainz labels: a choice
-// of the rule is not enough.
+// earliest pressing or without a known year, cannot be saved. The run is refused
+// when the groups have a label whose MusicBrainz labels the mapping file of the
+// report did not name: a choice of the rule is not enough.
 //
 // It adds rows to release_labels, each with a row in release_label_assertions that
 // names MusicBrainz as the source. It changes no other row and never writes to
@@ -31,8 +31,9 @@
 //
 // The undo removes an album label only while it is as it was saved: without a
 // catalog number, and with MusicBrainz as its only source. When a person adds the
-// same label to the album they become a source too, so it stays. One that was
-// removed and saved again by this command cannot be told apart.
+// same label to the album they become a source too, so it stays, and so does the row
+// that names MusicBrainz as a source. One that was removed and saved again by this
+// command is not told apart.
 //
 // --confirm plans again with the albums, the labels and what is between them closed
 // to other writers, and writes only when the digest equals --expect-plan, in one
@@ -42,7 +43,11 @@
 // It opens no connection but to the database. What follows from a new album label:
 //
 //   - The pages of the album and of the label are refreshed, by the triggers on the
-//     table.
+//     table. The page of an artist shows a label for each album too, and follows when
+//     its stored copy runs out.
+//   - Search engines get another description of the album's page, which names one
+//     label. When it is too long then, it loses the sentence on where to listen. The
+//     search of the site goes by titles and artists.
 //   - Nobody is told of the album. The weekly roundup goes by a new album and its
 //     artists, and following a label sends nothing.
 //   - A notification filter on a label matches a show when an artist on it has an
@@ -50,10 +55,11 @@
 //     counts those filters.
 //   - The album is in the label's catalog and count, and in the list of releases
 //     when it is filtered by the label. The charts show every label of an album.
-//   - The album's page shows all its labels, and the list of releases one. Neither
-//     read is ordered, so on an album with several labels the first one is not
-//     fixed: mostly it is the one that was added first. The dry run lists the albums
-//     that have another label already, whose first label can change.
+//   - The album's page shows all its labels. The lists of releases, the page of an
+//     artist, the panel of a collection and the description for search engines show
+//     one, the first that the database returns. No read is ordered, so on an album
+//     with several labels nothing says which that is. The dry run lists the albums
+//     that have another label already, where the one that is shown can change.
 //
 // The sitemap's date of the pages does not move.
 package main
@@ -69,6 +75,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -267,11 +274,19 @@ func printPlan(out *bytes.Buffer, p plan) {
 	}
 	fmt.Fprintf(out, "To %s: %d album labels, of %d labels on %d albums\n", verb, len(p.Changes), len(labels), len(albums))
 	for _, c := range p.Changes {
-		fmt.Fprintf(out, "  release %d %q: label %d %q, %s\n", c.ReleaseID, c.Title, c.LabelID, c.Name, c.Group)
+		fmt.Fprintf(out, "  %s, %s\n", c, c.Group)
 	}
 	fmt.Fprintf(out, "\nSkipped: %d\n", len(p.Skips))
 	for _, s := range p.Skips {
-		fmt.Fprintf(out, "  release %d %q: label %d %q: %s\n", s.ReleaseID, s.Title, s.LabelID, s.Name, s.Reason)
+		fmt.Fprintf(out, "  %s: %s\n", s.change, s.Reason)
 	}
 	fmt.Fprintln(out)
+}
+
+func (c change) String() string {
+	year := "no year"
+	if c.Year != nil {
+		year = strconv.Itoa(*c.Year)
+	}
+	return fmt.Sprintf("release %d %q by %q (%s): label %d %q", c.ReleaseID, c.Title, c.ArtistNames, year, c.LabelID, c.Name)
 }

@@ -17,7 +17,7 @@ const albumA = "fedcba00-0000-4000-8000-000000000001"
 func report() *Report {
 	r := &Report{DryRun: true, GeneratedAt: time.Now(), Database: "test", NewFromYear: 2026, Mapping: []Mapping{{LabelID: 1, Name: "Warp", IDs: []string{idA}}}}
 	r.Download.ExportedAt = time.Now()
-	r.Labels = []Label{{OurLabel: OurLabel{LabelID: 1, Name: "Warp"}, Decision: FromFile, Theirs: []string{idA}, Counts: LabelCounts{Today: 3, Supported: 3}}}
+	r.Labels = []Label{{OurLabel: OurLabel{LabelID: 1, Name: "Warp"}, Decision: FromFile, Theirs: []string{idA}, Counts: LabelCounts{LabelLookedAt: LabelLookedAt{Today: 3, Supported: 3}}}}
 	r.Counts.Releases = 9
 	missing := func(id uint, position Position, first, ours string) Missing {
 		return Missing{Release: Release{ReleaseID: id, Title: "Split", ReleaseGroupID: albumA, CreditedHere: []CreditedArtist{{ArtistID: 7}}}, Label: r.Labels[0].OurLabel, Decision: FromFile, Position: position,

@@ -12,6 +12,10 @@ import (
 	"psychic-homily-backend/internal/utils"
 )
 
+// olderReport ends the errors that a report of an earlier version of the command
+// gives as well as an edited one.
+const olderReport = ". If an older version of propose-musicbrainz-labels wrote it, make the report again and compare it with the reviewed one"
+
 // Group is a part of a report that can be saved.
 type Group string
 
@@ -110,7 +114,7 @@ func (r *Report) validate() error {
 		return errors.New("its sample is not the one its proposals give")
 	}
 	if !r.countsMatch() {
-		return errors.New("its counts do not match its entries")
+		return errors.New("its counts do not match its entries" + olderReport)
 	}
 	return nil
 }
@@ -147,7 +151,7 @@ func (m Missing) validate(l Label) error {
 	case len(m.Reasons) > 0 || len(m.Why) > 0:
 		return errors.New("it has reasons to be held back")
 	case len(m.CreditedHere) == 0:
-		return errors.New("it does not say which artists the album has")
+		return errors.New("it does not say which artists the album has" + olderReport)
 	case len(m.Evidence.Labels) == 0:
 		return errors.New("no MusicBrainz label puts it there")
 	}
