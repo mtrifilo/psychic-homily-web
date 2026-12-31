@@ -30,7 +30,7 @@ const SEARCH_THRESHOLD = 12
  * A stacked row is a block, not a grid, so that host and schedule flow as one
  * wrapping line of text. The date and the count are positioned against its
  * right edge: the right padding is their column, and the minimum height is
- * what their two lines need.
+ * what their two lines need. A count too wide for the column wraps inside it.
  */
 const LAYOUT = stackedLayout(
   'max-sm:relative max-sm:isolate max-sm:block max-sm:min-h-13 max-sm:pr-24 max-sm:leading-5 max-sm:wrap-anywhere'
@@ -367,7 +367,7 @@ function ShowRow({
       <td
         {...LAYOUT.cell}
         className={cn(
-          'text-right text-muted-foreground max-sm:absolute max-sm:right-0 max-sm:whitespace-nowrap max-sm:font-data max-sm:text-xs',
+          'text-right text-muted-foreground max-sm:absolute max-sm:right-0 max-sm:max-w-23 max-sm:font-data max-sm:text-xs',
           lastDate ? 'max-sm:top-7' : 'max-sm:top-2.5'
         )}
       >
