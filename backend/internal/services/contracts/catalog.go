@@ -3225,8 +3225,8 @@ type ArtistServiceInterface interface {
 	UpdateArtist(artistID uint, req *UpdateArtistRequest) (*ArtistDetailResponse, error)
 	// DeleteArtist removes an artist and the polymorphic references that would
 	// otherwise be stranded. It refuses everyone while the artist has shows,
-	// releases, labels, festival slots, radio plays or something a person
-	// recorded, and a non-admin also when another user has engaged with it.
+	// releases, labels, festival slots, radio plays, band memberships or something
+	// a person recorded, and a non-admin also when another user has engaged with it.
 	DeleteArtist(artistID uint, actor EntityDeleteActor) error
 	SearchArtists(query string) ([]*ArtistDetailResponse, error)
 	GetShowsForArtist(artistID uint, timezone string, query ArtistShowsQuery) ([]*ArtistShowResponse, int64, error)

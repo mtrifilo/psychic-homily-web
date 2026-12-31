@@ -577,8 +577,8 @@ func (s *ArtistService) UpdateArtist(artistID uint, req *contracts.UpdateArtistR
 // artist_delete_refs_test.go that fails by name when a new table has no answer.
 //
 // WHAT IT REFUSES. checkArtistDelete holds the rule. An artist with a show, a
-// release, a label, a festival slot, a radio play or something a person recorded
-// is refused to everyone, admins included. A caller who is not an admin is also
+// release, a label, a festival slot, a radio play, a band membership or something
+// a person recorded is refused to everyone, admins included. A caller who is not an admin is also
 // refused when the sweep would destroy other people's follows, crate items, tags,
 // tag votes or subscriptions (entity_delete_gate.go).
 func (s *ArtistService) DeleteArtist(artistID uint, actor contracts.EntityDeleteActor) error {
