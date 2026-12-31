@@ -38,7 +38,7 @@ func TestReadCredit(t *testing.T) {
 }
 
 func TestReadCredit_EveryListedWordInAnyCaseAndSpacing(t *testing.T) {
-	for _, join := range []string{"&", " & ", ",", ", ", "/", " / ", " and ", " AND ", " vs. ", " Vs. ", " x ", " X ", " × ", "+", " meets ", "\u00a0Meets  "} {
+	for _, join := range []string{"&", " & ", ",", ", ", "/", " / ", " and ", " AND ", " vs. ", " Vs. ", " x ", " X ", " × ", "+", " | ", "|", " meets ", "\u00a0Meets  "} {
 		r := ReadCredit(creditOf(join, ""))
 		require.Len(t, r.Roles, 2, join)
 		assert.Equal(t, catalogm.ArtistReleaseRoleMain, r.Roles[1].Role, join)
@@ -59,7 +59,7 @@ func TestReadCredit_AnUnclearWordAnywhereLeavesNobodyARole(t *testing.T) {
 		"no text":               {[]string{"", ""}, ""},
 		"two listed words":      {[]string{", and ", ""}, ", and"},
 		"a guest in brackets":   {[]string{" (feat. ", ")"}, "(feat."},
-		"after an unconfirmed":  {[]string{" | ", " with ", ""}, "with"},
+		"after an unconfirmed":  {[]string{"; ", " with ", ""}, "with"},
 		"after the last name":   {[]string{" & ", " & friends"}, "& friends"},
 		"listed, with no other": {[]string{" & "}, "&"},
 	} {
@@ -70,10 +70,10 @@ func TestReadCredit_AnUnclearWordAnywhereLeavesNobodyARole(t *testing.T) {
 }
 
 func TestReadCredit_UnconfirmedWords(t *testing.T) {
-	r := ReadCredit(creditOf(" | ", "; ", ""))
+	r := ReadCredit(creditOf("; ", " | ", ""))
 	assert.Nil(t, r.Roles, "who reads only the roles gives none")
-	assert.Equal(t, "|", r.HeldWord)
-	assert.Equal(t, CreditRole{catalogm.ArtistReleaseRoleMain, ";"}, r.RolesIfConfirmed[2])
+	assert.Equal(t, ";", r.HeldWord)
+	assert.Equal(t, CreditRole{catalogm.ArtistReleaseRoleMain, "|"}, r.RolesIfConfirmed[2])
 }
 
 func TestJoinsNames(t *testing.T) {
