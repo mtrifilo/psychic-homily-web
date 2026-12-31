@@ -21,32 +21,30 @@ const GENERIC_DELETE_FAILURE =
 /**
  * Explain a failed delete.
  *
- * The generic line is a guess, and for one refusal it is the WRONG guess: the
- * API refuses a non-admin delete of an artist other people have engaged with,
- * and answers 403 with a message naming that reason and the remedy (ask an
- * admin). Overwriting it with "may have been associated with other shows" sends
- * the reader to look at a bill that has nothing to do with it. Only 403 is
- * passed through, because it is the one status whose body is written for this
- * reader rather than for an operator.
+ * The generic line is a guess. The API names its reason for the two refusals it
+ * can give: 403 when other people have engaged with the artist and the caller is
+ * not an admin, 409 when the artist still has records such as shows or releases.
+ * Only those messages are passed through, because only their bodies are written
+ * for this reader rather than for an operator.
  */
 function deleteFailureMessage(err: unknown): string {
   const status = getErrorStatus(err)
   const message = err instanceof Error ? err.message.trim() : ''
-  return status === 403 && message ? message : GENERIC_DELETE_FAILURE
+  const isRefusal = status === 403 || status === 409
+  return isRefusal && message ? message : GENERIC_DELETE_FAILURE
 }
 
 interface OrphanedArtistsDialogProps {
   open: boolean
-  onOpenChange: (open: boolean) => void
   artists: OrphanedArtist[]
-  onComplete?: () => void
+  /** The question is settled: the artists are deleted, or stay as they are. */
+  onClose: () => void
 }
 
 export function OrphanedArtistsDialog({
   open,
-  onOpenChange,
   artists,
-  onComplete,
+  onClose,
 }: OrphanedArtistsDialogProps) {
   const [isDeleting, setIsDeleting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -58,12 +56,17 @@ export function OrphanedArtistsDialog({
     () => new Set()
   )
 
-  // Closing discards the failure. The parent keeps this component mounted in
-  // edit mode, so an "ask an admin" message left in state would be waiting on
-  // screen the next time the dialog opens for a different set of orphans.
+  // Closing discards the failure, or it would still be on screen if this
+  // instance opens again for other artists.
+  const close = () => {
+    setError(null)
+    onClose()
+  }
+
+  // Dismissing leaves the artists as they are, like Keep All, and like that
+  // button it has to wait for a delete in flight, which may still be refused.
   const handleOpenChange = (nextOpen: boolean) => {
-    if (!nextOpen) setError(null)
-    onOpenChange(nextOpen)
+    if (!nextOpen && !isDeleting) close()
   }
 
   const handleDelete = async () => {
@@ -97,19 +100,13 @@ export function OrphanedArtistsDialog({
       }
 
       if (!firstFailure) {
-        handleOpenChange(false)
-        onComplete?.()
+        close()
         return
       }
       setError(deleteFailureMessage(firstFailure.reason))
     } finally {
       setIsDeleting(false)
     }
-  }
-
-  const handleKeep = () => {
-    handleOpenChange(false)
-    onComplete?.()
   }
 
   return (
@@ -148,7 +145,7 @@ export function OrphanedArtistsDialog({
         <DialogFooter className="gap-2 sm:gap-0">
           <Button
             variant="outline"
-            onClick={handleKeep}
+            onClick={close}
             disabled={isDeleting}
           >
             Keep All

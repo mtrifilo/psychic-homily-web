@@ -159,6 +159,28 @@ export function billHasArtist(rows: readonly BillRow[]): boolean {
   return rows.some(isArtistRow)
 }
 
+/**
+ * A name as the API compares name-only acts (NormalizeShowTextActs in the
+ * backend): trimmed, and each character lowered to one character. Lowering the
+ * whole string picks a final sigma by its place in the word, and lowers "İ" to
+ * two characters; Go does neither.
+ */
+function nameOnlyKey(name: string): string {
+  return Array.from(name.trim(), char => Array.from(char.toLowerCase())[0]).join('')
+}
+
+/** The indexes of the name-only rows whose name an earlier one already has. */
+export function repeatedNameOnlyRows(rows: readonly BillRow[]): number[] {
+  const seen = new Set<string>()
+  return rows.flatMap((row, index) => {
+    if (isBlankRow(row) || !isNameOnly(row)) return []
+    const key = nameOnlyKey(row.name)
+    if (seen.has(key)) return [index]
+    seen.add(key)
+    return []
+  })
+}
+
 /** Artist entry as sent to the show create/update endpoints. */
 export interface ArtistPayload {
   id?: number

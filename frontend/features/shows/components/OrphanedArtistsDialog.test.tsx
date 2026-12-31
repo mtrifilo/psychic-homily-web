@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { deferred } from '@/test/inflightOrdering'
 import { renderWithProviders } from '@/test/utils'
 import { OrphanedArtistsDialog } from './OrphanedArtistsDialog'
 import type { OrphanedArtist } from '../types'
@@ -46,7 +47,7 @@ describe('OrphanedArtistsDialog', () => {
       renderWithProviders(
         <OrphanedArtistsDialog
           open
-          onOpenChange={vi.fn()}
+          onClose={vi.fn()}
           artists={artists}
         />
       )
@@ -58,7 +59,7 @@ describe('OrphanedArtistsDialog', () => {
     it('pluralizes the delete button label by artist count', () => {
       const one = [makeArtist({ id: 1 })]
       const { rerender } = renderWithProviders(
-        <OrphanedArtistsDialog open onOpenChange={vi.fn()} artists={one} />
+        <OrphanedArtistsDialog open onClose={vi.fn()} artists={one} />
       )
       expect(
         screen.getByRole('button', { name: /Delete Artist$/i })
@@ -67,7 +68,7 @@ describe('OrphanedArtistsDialog', () => {
       rerender(
         <OrphanedArtistsDialog
           open
-          onOpenChange={vi.fn()}
+          onClose={vi.fn()}
           artists={[makeArtist({ id: 1 }), makeArtist({ id: 2 })]}
         />
       )
@@ -80,7 +81,7 @@ describe('OrphanedArtistsDialog', () => {
       renderWithProviders(
         <OrphanedArtistsDialog
           open={false}
-          onOpenChange={vi.fn()}
+          onClose={vi.fn()}
           artists={[makeArtist()]}
         />
       )
@@ -89,32 +90,28 @@ describe('OrphanedArtistsDialog', () => {
   })
 
   describe('keep all', () => {
-    it('closes the dialog and fires onComplete without deleting', async () => {
+    it('closes the dialog and fires onClose without deleting', async () => {
       const user = userEvent.setup()
-      const onOpenChange = vi.fn()
-      const onComplete = vi.fn()
+      const onClose = vi.fn()
       renderWithProviders(
         <OrphanedArtistsDialog
           open
-          onOpenChange={onOpenChange}
+          onClose={onClose}
           artists={[makeArtist()]}
-          onComplete={onComplete}
         />
       )
 
       await user.click(screen.getByRole('button', { name: /Keep All/i }))
 
-      expect(onOpenChange).toHaveBeenCalledWith(false)
-      expect(onComplete).toHaveBeenCalledTimes(1)
+      expect(onClose).toHaveBeenCalledTimes(1)
       expect(mockApiRequest).not.toHaveBeenCalled()
     })
   })
 
   describe('delete', () => {
-    it('issues a DELETE per artist, then closes and fires onComplete', async () => {
+    it('issues a DELETE per artist, then closes and fires onClose', async () => {
       const user = userEvent.setup()
-      const onOpenChange = vi.fn()
-      const onComplete = vi.fn()
+      const onClose = vi.fn()
       mockApiRequest.mockResolvedValue(undefined)
 
       const artists = [
@@ -124,16 +121,15 @@ describe('OrphanedArtistsDialog', () => {
       renderWithProviders(
         <OrphanedArtistsDialog
           open
-          onOpenChange={onOpenChange}
+          onClose={onClose}
           artists={artists}
-          onComplete={onComplete}
         />
       )
 
       await user.click(screen.getByRole('button', { name: /Delete Artists/i }))
 
       await waitFor(() =>
-        expect(onComplete).toHaveBeenCalledTimes(1)
+        expect(onClose).toHaveBeenCalledTimes(1)
       )
       expect(mockApiRequest).toHaveBeenCalledTimes(2)
       expect(mockApiRequest).toHaveBeenCalledWith('/artists/1', {
@@ -142,21 +138,18 @@ describe('OrphanedArtistsDialog', () => {
       expect(mockApiRequest).toHaveBeenCalledWith('/artists/2', {
         method: 'DELETE',
       })
-      expect(onOpenChange).toHaveBeenCalledWith(false)
     })
 
     it('shows an error and stays open when a delete fails', async () => {
       const user = userEvent.setup()
-      const onOpenChange = vi.fn()
-      const onComplete = vi.fn()
+      const onClose = vi.fn()
       mockApiRequest.mockRejectedValue(new Error('still associated'))
 
       renderWithProviders(
         <OrphanedArtistsDialog
           open
-          onOpenChange={onOpenChange}
+          onClose={onClose}
           artists={[makeArtist()]}
-          onComplete={onComplete}
         />
       )
 
@@ -166,8 +159,7 @@ describe('OrphanedArtistsDialog', () => {
         await screen.findByText(/Failed to delete some artists/i)
       ).toBeInTheDocument()
       // On failure the dialog must not close or signal completion.
-      expect(onOpenChange).not.toHaveBeenCalled()
-      expect(onComplete).not.toHaveBeenCalled()
+      expect(onClose).not.toHaveBeenCalled()
     })
 
     // The API refuses a non-admin delete of an artist other people have engaged
@@ -188,7 +180,7 @@ describe('OrphanedArtistsDialog', () => {
       renderWithProviders(
         <OrphanedArtistsDialog
           open
-          onOpenChange={vi.fn()}
+          onClose={vi.fn()}
           artists={[makeArtist()]}
         />
       )
@@ -203,10 +195,35 @@ describe('OrphanedArtistsDialog', () => {
       ).not.toBeInTheDocument()
     })
 
+    it('shows the API reason when the artist has records by now', async () => {
+      const user = userEvent.setup()
+      const reason = 'Cannot delete artist: it still has releases and labels'
+      mockApiRequest.mockRejectedValue(
+        Object.assign(new Error(reason), { status: 409 })
+      )
+      const onClose = vi.fn()
+
+      renderWithProviders(
+        <OrphanedArtistsDialog
+          open
+          onClose={onClose}
+          artists={[makeArtist()]}
+        />
+      )
+
+      await user.click(screen.getByRole('button', { name: /Delete Artist/i }))
+
+      expect(await screen.findByText(reason)).toBeInTheDocument()
+      expect(
+        screen.queryByText(/Failed to delete some artists/i)
+      ).not.toBeInTheDocument()
+      expect(onClose).not.toHaveBeenCalled()
+    })
+
     // Every other failure keeps the generic line: those bodies are written for
     // an operator (they carry request ids and internal detail), not for the
     // person looking at this dialog.
-    it('keeps the generic message for a non-403 failure', async () => {
+    it('keeps the generic message for a failure that is no refusal', async () => {
       const user = userEvent.setup()
       const serverError = Object.assign(
         new Error('Failed to delete artist (request_id: abc123)'),
@@ -217,7 +234,7 @@ describe('OrphanedArtistsDialog', () => {
       renderWithProviders(
         <OrphanedArtistsDialog
           open
-          onOpenChange={vi.fn()}
+          onClose={vi.fn()}
           artists={[makeArtist()]}
         />
       )
@@ -236,8 +253,7 @@ describe('OrphanedArtistsDialog', () => {
     // 404 and the 404 would replace the real reason with the generic line.
     it('does not re-delete artists that already succeeded after a partial failure', async () => {
       const user = userEvent.setup()
-      const onOpenChange = vi.fn()
-      const onComplete = vi.fn()
+      const onClose = vi.fn()
       const refusal = Object.assign(
         new Error('Cannot delete artist: other people have engaged with it.'),
         { status: 403 }
@@ -251,12 +267,11 @@ describe('OrphanedArtistsDialog', () => {
       renderWithProviders(
         <OrphanedArtistsDialog
           open
-          onOpenChange={onOpenChange}
+          onClose={onClose}
           artists={[
             makeArtist({ id: 1, name: 'Orphan A' }),
             makeArtist({ id: 2, name: 'Orphan B' }),
           ]}
-          onComplete={onComplete}
         />
       )
 
@@ -266,8 +281,7 @@ describe('OrphanedArtistsDialog', () => {
         await screen.findByText(/other people have engaged with it/i)
       ).toBeInTheDocument()
       // The dialog stays open on a partial failure and does not claim completion.
-      expect(onOpenChange).not.toHaveBeenCalled()
-      expect(onComplete).not.toHaveBeenCalled()
+      expect(onClose).not.toHaveBeenCalled()
 
       mockApiRequest.mockClear()
       await user.click(screen.getByRole('button', { name: /Delete Artists/i }))
@@ -278,9 +292,8 @@ describe('OrphanedArtistsDialog', () => {
       })
     })
 
-    // The parent keeps this mounted in edit mode, so a refusal left in state
-    // would greet the user again the next time the dialog opens for a different
-    // set of orphans.
+    // A refusal left in state would greet the user again if the same instance
+    // opens for a different set of orphans.
     it('clears a previous failure when the dialog is closed', async () => {
       const user = userEvent.setup()
       const refusal = Object.assign(
@@ -292,7 +305,7 @@ describe('OrphanedArtistsDialog', () => {
       renderWithProviders(
         <OrphanedArtistsDialog
           open
-          onOpenChange={vi.fn()}
+          onClose={vi.fn()}
           artists={[makeArtist()]}
         />
       )
@@ -311,21 +324,36 @@ describe('OrphanedArtistsDialog', () => {
       )
     })
 
+    it('stays open while a delete is in flight, and completes once', async () => {
+      const user = userEvent.setup()
+      const onClose = vi.fn()
+      const request = deferred<void>()
+      mockApiRequest.mockReturnValue(request.promise)
+      renderWithProviders(
+        <OrphanedArtistsDialog
+          open
+          onClose={onClose}
+          artists={[makeArtist()]}
+        />
+      )
+
+      await user.click(screen.getByRole('button', { name: /Delete Artist/i }))
+      await user.keyboard('{Escape}')
+      expect(onClose).not.toHaveBeenCalled()
+
+      request.resolve()
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+    })
+
     it('disables both buttons while a delete is in flight', async () => {
       const user = userEvent.setup()
-      // Hold the request open so the pending UI is observable.
-      let resolveRequest: () => void = () => {}
-      mockApiRequest.mockImplementation(
-        () =>
-          new Promise<void>(resolve => {
-            resolveRequest = resolve
-          })
-      )
+      const request = deferred<void>()
+      mockApiRequest.mockReturnValue(request.promise)
 
       renderWithProviders(
         <OrphanedArtistsDialog
           open
-          onOpenChange={vi.fn()}
+          onClose={vi.fn()}
           artists={[makeArtist()]}
         />
       )
@@ -339,7 +367,7 @@ describe('OrphanedArtistsDialog', () => {
       )
       expect(screen.getByRole('button', { name: /Keep All/i })).toBeDisabled()
 
-      resolveRequest()
+      request.resolve()
     })
   })
 })
