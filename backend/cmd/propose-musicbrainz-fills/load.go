@@ -6,21 +6,11 @@ import (
 
 	"gorm.io/gorm"
 
+	"psychic-homily-backend/cmd/propose-musicbrainz-fills/decide"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	"psychic-homily-backend/internal/services/mbdump"
 	"psychic-homily-backend/internal/services/mbtool"
 )
-
-// ourArtist is one artist of ours. MBID is empty for one without a MusicBrainz
-// id, which is read only for the links it holds.
-type ourArtist struct {
-	ID         uint
-	Name, Slug string
-	NextShow   *time.Time
-	MBID       string
-	Home       mbtool.Place
-	Links      []mbtool.LinkColumn
-}
 
 var artistsSQL = `
 WITH upcoming AS (` + mbtool.UpcomingSQL(mbtool.HasIDSQL) + `)
@@ -32,7 +22,7 @@ ORDER BY u.next_show NULLS LAST, a.id`
 
 // loadArtists reads every artist: those with an id and an upcoming show, the
 // soonest first, then the rest by id.
-func loadArtists(database *gorm.DB) ([]*ourArtist, error) {
+func loadArtists(database *gorm.DB) ([]*decide.Artist, error) {
 	var rows []struct {
 		ID         uint
 		Name, Slug string
@@ -46,13 +36,13 @@ func loadArtists(database *gorm.DB) ([]*ourArtist, error) {
 	}); err != nil {
 		return nil, fmt.Errorf("reading the artists: %w", err)
 	}
-	artists := make([]*ourArtist, len(rows))
+	artists := make([]*decide.Artist, len(rows))
 	for i, r := range rows {
 		if r.NextShow != nil {
 			at := r.NextShow.UTC()
 			r.NextShow = &at
 		}
-		artists[i] = &ourArtist{ID: r.ID, Name: r.Name, Slug: r.Slug, NextShow: r.NextShow, MBID: mbdump.IDKey(r.MBID),
+		artists[i] = &decide.Artist{ID: r.ID, Name: r.Name, Slug: r.Slug, NextShow: r.NextShow, MBID: mbdump.IDKey(r.MBID),
 			Home: r.Home, Links: mbtool.LinkColumns(r.Social)}
 	}
 	return artists, nil

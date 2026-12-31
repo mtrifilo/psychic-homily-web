@@ -42,7 +42,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
@@ -54,9 +53,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
-	gormlogger "gorm.io/gorm/logger"
 
 	"psychic-homily-backend/cmd/propose-musicbrainz-ids/proposals"
 	"psychic-homily-backend/db"
@@ -67,43 +64,31 @@ import (
 )
 
 type options struct {
-	envFile string
+	mbtool.ApplyOptions
 
 	proposalsPath string
 	dumpDir       string
 	undoPath      string
-
-	confirm    bool
-	expectPlan string
-	recordPath string
 }
 
 func parseOptions(args []string) (options, error) {
 	var o options
 	flags := flag.NewFlagSet("apply-musicbrainz-ids", flag.ContinueOnError)
-	flags.StringVar(&o.envFile, "env", "", "Required, dry run included: the .env file that names the database")
+	o.AddFlags(flags)
 	flags.StringVar(&o.proposalsPath, "proposals", "", "The reviewed report of propose-musicbrainz-ids to save from")
 	flags.StringVar(&o.dumpDir, "dump", "", "With --proposals: the unpacked MusicBrainz download the report was made from")
 	flags.StringVar(&o.undoPath, "undo", "", "Instead of --proposals: the record of the save to undo")
-	flags.BoolVar(&o.confirm, "confirm", false, "Write the plan (default: dry run only)")
-	flags.StringVar(&o.expectPlan, "expect-plan", "", "With --confirm: the plan digest the reviewed dry run printed")
-	flags.StringVar(&o.recordPath, "record", "", "With --confirm: a NEW file that receives the changes")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
 	}
+	if err := o.Check(flags); err != nil {
+		return options{}, err
+	}
 	switch {
-	case flags.NArg() > 0:
-		return options{}, fmt.Errorf("unexpected argument %q; any flags after it were not read", flags.Arg(0))
-	case o.envFile == "":
-		return options{}, errors.New("--env is required, dry run included: the file that names the database")
 	case (o.proposalsPath == "") == (o.undoPath == ""):
 		return options{}, errors.New("give either --proposals <report> or --undo <record>")
 	case (o.proposalsPath == "") != (o.dumpDir == ""):
 		return options{}, errors.New("--dump <directory> goes with --proposals, and --proposals needs it")
-	case o.confirm && (o.expectPlan == "" || o.recordPath == ""):
-		return options{}, errors.New("--confirm needs --expect-plan <digest from the reviewed dry run> and --record <new file>")
-	case !o.confirm && (o.expectPlan != "" || o.recordPath != ""):
-		return options{}, errors.New("--expect-plan and --record go with --confirm; a dry run writes nothing")
 	}
 	return o, nil
 }
@@ -116,19 +101,8 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := mbtool.LoadNamedEnv(opts.envFile, config.EnvDatabaseURL, config.EnvEnvironment); err != nil {
+	if err := mbtool.Connect(opts.EnvFile, db.Connect); err != nil {
 		log.Fatal(err)
-	}
-	cfg, err := config.Load()
-	if err != nil {
-		log.Fatalf("load config: %v", err)
-	}
-	// Before db.Connect, whose error quotes a string it cannot parse.
-	if _, err := pgconn.ParseConfig(cfg.Database.URL); err != nil {
-		log.Fatalf("%s cannot be parsed", config.EnvDatabaseURL)
-	}
-	if err := db.Connect(cfg); err != nil {
-		log.Fatalf("connect db: %v", err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -224,7 +198,7 @@ func choose(r *proposals.Report) ([]proposals.Entry, string) {
 }
 
 func openSaved(path, target string) (source, error) {
-	saved, applied, err := readSaved(path)
+	saved, applied, err := mbtool.ReadSaved(path, checkSaved)
 	if err != nil {
 		return source{}, err
 	}
@@ -247,9 +221,7 @@ func openSaved(path, target string) (source, error) {
 // run prints the plan and, on confirm, applies it. An error before the commit
 // means nothing was written.
 func run(ctx context.Context, database *gorm.DB, environment string, opts options, w io.Writer) error {
-	// The configured logger prints a slow or failed statement whole, with every
-	// artist in it, and to the output, where a slow reader would hold it up.
-	database = database.WithContext(ctx).Session(&gorm.Session{Logger: gormlogger.Discard})
+	database = mbtool.QuietSession(ctx, database)
 	target, err := mbtool.Target(database, environment)
 	if err != nil {
 		return err
@@ -258,129 +230,39 @@ func run(ctx context.Context, database *gorm.DB, environment string, opts option
 	if err != nil {
 		return err
 	}
-
-	// The plan is printed after the transaction, so that a slow reader of the
-	// output cannot hold the lock.
-	var out bytes.Buffer
-	mode := "DRY RUN"
-	if opts.confirm {
-		mode = "LIVE"
-	}
-	fmt.Fprintf(&out, "=== MusicBrainz ids for our artists (%s) ===\nTarget: %s\n%s\n", mode, target, from.intro)
-
-	if opts.confirm {
-		err = confirm(database, from, target, opts, &out)
-	} else {
-		err = dryRun(database, from, target, &out)
-	}
-	_, printErr := w.Write(out.Bytes())
-	return errors.Join(err, printErr)
-}
-
-func dryRun(database *gorm.DB, from source, target string, out *bytes.Buffer) error {
-	return database.Transaction(func(tx *gorm.DB) error {
-		p, digest, err := makePlan(tx, from, target)
-		if err != nil {
-			return err
-		}
-		perArtist, err := p.loadPlays(tx)
-		if err != nil {
-			return err
-		}
-		printPlan(out, p, perArtist)
-		printPlays(out, p, perArtist)
-		fmt.Fprintf(out, "Plan digest: %s\n\nDRY RUN: nothing was written. To write exactly this plan, run the same command with\n  --confirm --expect-plan %s --record <new file>\n", digest, digest)
-		return nil
-	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-}
-
-func confirm(database *gorm.DB, from source, target string, opts options, out *bytes.Buffer) error {
-	var file *os.File
-	defer func() {
-		if file != nil {
-			_ = file.Close()
-		}
-	}()
-	// Set once every statement succeeded, so an error after it came from the
-	// COMMIT, whose outcome a lost connection leaves unknown.
-	committing := false
-	err := database.Transaction(func(tx *gorm.DB) error {
-		if err := setTimeouts(tx); err != nil {
-			return err
-		}
-		// Row locks would not keep another writer from giving a planned id to an
-		// artist outside the plan. Reads go on, and writers wait.
-		if err := tx.Exec(`LOCK TABLE artists IN SHARE ROW EXCLUSIVE MODE`).Error; err != nil {
-			return fmt.Errorf("locking the artists: %w", err)
-		}
-		p, digest, err := makePlan(tx, from, target)
-		if err != nil {
-			return err
-		}
-		printPlan(out, p, nil)
-		if digest != opts.expectPlan {
-			return fmt.Errorf("the plan is now %s, not the reviewed %s", digest, opts.expectPlan)
-		}
-		if len(p.Changes) == 0 {
-			return errors.New("the plan changes nothing")
-		}
-		if file, err = os.OpenFile(opts.recordPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err != nil {
-			return fmt.Errorf("record file: %w", err)
-		}
-		if err := appendLine(file, record{Kind: p.Kind, Target: target, Plan: digest, Changes: p.Changes}); err != nil {
-			return err
-		}
-		if err := p.write(tx); err != nil {
-			return err
-		}
-		committing = true
-		return nil
-	})
-	switch {
-	case err != nil && committing:
-		return fmt.Errorf("the commit failed and may or may not have been applied; a dry run shows which: %w", err)
-	case err != nil:
-		return fmt.Errorf("not applied: %w", err)
-	}
-	fmt.Fprintf(out, "LIVE: committed. The changes are in %s\n", opts.recordPath)
-	if err := appendLine(file, completion{Applied: true}); err != nil {
-		return fmt.Errorf("the changes ARE committed, but the record's last line was not written: %w", err)
-	}
-	return nil
-}
-
-// setTimeouts bounds how long the site's writers can be kept waiting: this gives
-// up when it cannot get the lock soon, and the server ends the transaction when
-// a statement runs away or this side stops talking.
-func setTimeouts(tx *gorm.DB) error {
-	if err := tx.Exec(`SELECT set_config('lock_timeout', '5s', true), set_config('statement_timeout', '15s', true),
-		set_config('idle_in_transaction_session_timeout', '15s', true)`).Error; err != nil {
-		return fmt.Errorf("setting the transaction's timeouts: %w", err)
-	}
-	return nil
-}
-
-func makePlan(tx *gorm.DB, from source, target string) (plan, string, error) {
-	now, err := loadStored(tx, from.artistIDs)
-	if err != nil {
-		return plan{}, "", err
-	}
-	p := from.plan(now)
-	digest, err := p.digest(target)
-	return p, digest, err
+	return mbtool.ApplyRun[change, plan]{
+		Title: "MusicBrainz ids for our artists", Target: target, Intro: from.intro,
+		Make: func(tx *gorm.DB) (plan, error) {
+			now, err := loadStored(tx, from.artistIDs)
+			if err != nil {
+				return plan{}, err
+			}
+			return from.plan(now), nil
+		},
+		Print: func(out *bytes.Buffer, p plan) { printPlan(out, p, nil) },
+		Preview: func(out *bytes.Buffer, tx *gorm.DB, p plan) error {
+			perArtist, err := p.loadPlays(tx)
+			if err != nil {
+				return err
+			}
+			printPlan(out, p, perArtist)
+			printPlays(out, p, perArtist)
+			return nil
+		},
+	}.Run(database, opts.ApplyOptions, w)
 }
 
 // printPlan lists every change and skip. Names are quoted, which also escapes
 // characters that could rewrite or reorder the line.
 func printPlan(out *bytes.Buffer, p plan, perArtist map[uint]plays) {
 	verb, arrow := "save", "->"
-	if p.Kind == kindUndo {
+	if p.Kind == mbtool.KindUndo {
 		verb, arrow = "clear", "loses"
 	}
 	fmt.Fprintf(out, "To %s: %d\n", verb, len(p.Changes))
 	for _, c := range p.Changes {
 		fmt.Fprintf(out, "  artist %d %q %s %s", c.ArtistID, c.Name, arrow, p.mbid(c))
-		if n := perArtist[c.ArtistID]; p.Kind == kindSave && n.Waiting+n.SetAside+n.Elsewhere > 0 {
+		if n := perArtist[c.ArtistID]; p.Kind == mbtool.KindSave && n.Waiting+n.SetAside+n.Elsewhere > 0 {
 			fmt.Fprintf(out, "  (plays not linked to it: %d)", n.Waiting+n.SetAside+n.Elsewhere)
 		}
 		fmt.Fprintln(out)
@@ -404,7 +286,7 @@ func printPlays(out *bytes.Buffer, p plan, perArtist map[uint]plays) {
 			artists++
 		}
 	}
-	if p.Kind == kindUndo {
+	if p.Kind == mbtool.KindUndo {
 		fmt.Fprintf(out, "Radio plays that carry one of these ids and are linked to its artist: %d. The undo leaves the links.\n\n", sum.Linked)
 		return
 	}

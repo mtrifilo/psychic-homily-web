@@ -1,4 +1,4 @@
-package main
+package decide
 
 import (
 	"fmt"
@@ -14,10 +14,7 @@ import (
 	"psychic-homily-backend/internal/utils"
 )
 
-const website = "website"
-
-// platformFields are the link columns that hold a page on one platform.
-var platformFields = []string{"spotify", "bandcamp", "instagram", "facebook", "twitter", "youtube", "soundcloud"}
+const website = fills.Website
 
 const officialHomepage = "official homepage"
 
@@ -79,7 +76,7 @@ func fieldOf(link mbdump.ArtistURL) (field, notOwn string) {
 	u, err := url.Parse(strings.TrimSpace(link.URL))
 	if err == nil && u.Hostname() != "" {
 		host := (&url.URL{Scheme: "https", Host: u.Host}).String()
-		for _, field := range platformFields {
+		for _, field := range fills.PlatformFields {
 			if utils.ValidateSocialHost(field, field, host) == nil {
 				switch {
 				case strings.HasSuffix("."+strings.ToLower(u.Hostname()), ".music.youtube.com"):
@@ -135,38 +132,15 @@ var names = map[string]struct {
 }
 
 var (
-	bandcampName = regexp.MustCompile(`^[0-9a-z][0-9a-z-]*$`)
-	// bandcampOwn are Bandcamp's own subdomains.
-	bandcampOwn    = map[string]bool{"daily": true, "blog": true, "get": true, "help": true, "status": true, "api": true}
+	bandcampName   = regexp.MustCompile(`^[0-9a-z][0-9a-z-]*$`)
 	youtubeHandle  = regexp.MustCompile(`^@[0-9A-Za-z._-]{3,30}$`)
 	youtubeChannel = regexp.MustCompile(`^UC[0-9A-Za-z_-]{22}$`)
 	youtubeName    = regexp.MustCompile(`^[0-9A-Za-z_-]+$`)
 )
 
-// profileHosts are the hosts that serve profiles. Another one of a platform can
-// give a path another meaning: on.soundcloud.com/x is a short link, not user x.
-var profileHosts = map[string]*regexp.Regexp{
-	"spotify":    regexp.MustCompile(`^open\.spotify\.com$`),
-	"bandcamp":   regexp.MustCompile(`^[^.]+\.bandcamp\.com$`),
-	"instagram":  regexp.MustCompile(`^(www\.|m\.)?instagram\.com$`),
-	"facebook":   regexp.MustCompile(`^((www|m|web|[a-z]{2}-[a-z]{2})\.)?facebook\.com$|^(www\.)?fb\.com$`),
-	"twitter":    regexp.MustCompile(`^(www\.|m\.|mobile\.)?(twitter|x)\.com$`),
-	"youtube":    regexp.MustCompile(`^(www\.|m\.)?youtube\.com$`),
-	"soundcloud": regexp.MustCompile(`^(www\.|m\.)?soundcloud\.com$`),
-}
-
 // facebookIDs are the parts of a query that say which photo, post or page a
 // Facebook address leads to. Without them it leads elsewhere.
 var facebookIDs = []string{"id", "fbid", "story_fbid", "v", "set", "gid", "q"}
-
-// platformPages are pages of a platform itself in the place of a name, besides
-// those that mbtool.AccountOf knows.
-var platformPages = map[string]bool{
-	"about": true, "ads": true, "business": true, "charts": true, "compose": true, "dialog": true, "direct": true, "download": true,
-	"gaming": true, "help": true, "hashtags": true, "jobs": true, "legal": true, "logout": true, "marketplace": true, "me": true, "media": true,
-	"messages": true, "notes": true, "notifications": true, "photo": true, "photos": true, "plugins": true, "popular": true, "profile": true, "policies": true, "press": true, "privacy": true, "settings": true,
-	"signin": true, "signup": true, "stations": true, "stream": true, "t": true, "tags": true, "terms": true, "topic": true, "tos": true, "upload": true, "video": true, "videos": true, "web": true,
-}
 
 const notAProfile = "not the address of a profile, in a form that this command reads"
 
@@ -181,7 +155,7 @@ func profile(field, raw string) (value, why string) {
 		return "", "it carries a user name"
 	}
 	account, ok := mbtool.AccountOf(raw)
-	if !ok || !profileHosts[field].MatchString(strings.ToLower(u.Hostname())) {
+	if !ok || !fills.ProfileHosts[field].MatchString(strings.ToLower(u.Hostname())) {
 		return "", notAProfile
 	}
 	segments := strings.FieldsFunc(u.Path, func(r rune) bool { return r == '/' })
@@ -191,7 +165,7 @@ func profile(field, raw string) (value, why string) {
 	}
 	switch field {
 	case "bandcamp":
-		if bandcampName.MatchString(account.ID) && !bandcampOwn[account.ID] {
+		if bandcampName.MatchString(account.ID) && !fills.BandcampOwn[account.ID] {
 			return "https://" + account.ID + ".bandcamp.com", ""
 		}
 		return "", notAProfile
@@ -218,7 +192,7 @@ func profile(field, raw string) (value, why string) {
 		if field == "facebook" && slices.ContainsFunc(facebookIDs, u.Query().Has) {
 			return "", notAProfile
 		}
-		if platformPages[strings.ToLower(last)] || strings.Trim(last, "._-") == "" {
+		if fills.PlatformPages[strings.ToLower(last)] || strings.Trim(last, "._-") == "" {
 			return "", notAProfile
 		}
 	}
