@@ -24,6 +24,16 @@ interface SubmitArtist {
 }
 
 /**
+ * A performer with no artist page. `position` is its 0-based place on the whole
+ * bill; omit it to bill the performer after everyone else.
+ */
+export interface SubmitTextAct {
+  name: string
+  kind?: string
+  position?: number
+}
+
+/**
  * Venue data for show submission
  */
 interface SubmitVenue {
@@ -50,6 +60,9 @@ export interface ShowSubmission {
   description?: string
   venues: SubmitVenue[]
   artists: SubmitArtist[]
+  text_acts?: SubmitTextAct[]
+  night_kind?: string
+  is_party_night?: boolean
   is_private?: boolean // If true, show is private and only visible to submitter
 }
 

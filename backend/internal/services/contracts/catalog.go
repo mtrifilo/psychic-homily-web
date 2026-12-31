@@ -165,6 +165,10 @@ type ShowTextActResponse struct {
 	Name     string  `json:"name" doc:"The performer's name, in the source's words. No artist page exists for it, so render it without a link."`
 	Kind     *string `json:"kind" doc:"What the source calls the act, in its words. Null when it does not say."`
 	Position int     `json:"position" doc:"0-based place on the whole bill, artists included. To build the bill, take artists in order and insert each text act at its position, lowest position first."`
+	// StatedPosition is what a client sends back as position to keep the act where
+	// it is. Position cannot serve for that: it is resolved against the bill as it
+	// stands, so sending it back pins an act nobody placed.
+	StatedPosition *int `json:"stated_position" doc:"The place somebody gave the act. Null when nobody did, which bills it after everyone else, also once the bill grows. To save a text act unchanged, send this as its position, or no position when it is null."`
 }
 
 // ShowResponse represents the show data returned to clients.

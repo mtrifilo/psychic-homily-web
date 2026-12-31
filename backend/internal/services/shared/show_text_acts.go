@@ -71,13 +71,15 @@ func PlaceShowTextActs(acts []catalogm.ShowTextAct, artistCount int) []catalogm.
 // order beside artistCount artists. Never nil, so a bill without any serializes
 // as [].
 func ShowTextActResponses(acts []catalogm.ShowTextAct, artistCount int) []contracts.ShowTextActResponse {
-	responses := make([]contracts.ShowTextActResponse, 0, len(acts))
-	for _, act := range PlaceShowTextActs(acts, artistCount) {
-		responses = append(responses, contracts.ShowTextActResponse{
-			Name:     act.ActName,
-			Kind:     act.ActKind,
-			Position: act.Position,
-		})
+	responses := make([]contracts.ShowTextActResponse, len(acts))
+	// Read before PlaceShowTextActs overwrites the stored positions.
+	for i, act := range acts {
+		responses[i].StatedPosition = act.StatedPosition()
+	}
+	for i, act := range PlaceShowTextActs(acts, artistCount) {
+		responses[i].Name = act.ActName
+		responses[i].Kind = act.ActKind
+		responses[i].Position = act.Position
 	}
 	return responses
 }

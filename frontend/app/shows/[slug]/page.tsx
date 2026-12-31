@@ -12,7 +12,7 @@ import { connection } from 'next/server'
 // eagerly reachable from this route and quietly undo the eviction below.
 // Neither module renders anything.
 import { showTimingInput } from '@/features/shows/utils'
-import { sentenceBill, showHeadline, showLeadName } from '@/features/shows/billView'
+import { isPartyNight, sentenceBill, showHeadline, showLeadName } from '@/features/shows/billView'
 // From the policy module, not the feature barrel, for the same eviction reason
 // the note above states: `showRails.ts` renders nothing.
 import { drawsNightRail, venueRailShowsUrl } from '@/features/shows/showRails'
@@ -158,6 +158,7 @@ export async function generateMetadata({ params }: ShowPageProps): Promise<Metad
       city: venue ? venue.city : show.city,
       state: venue ? venue.state : show.state,
       timing: showTimingInput(show),
+      isPartyNight: isPartyNight(show),
       authoredDescription: show.description,
     })
     const canonicalPath = showCanonicalPath(slug, show.slug)

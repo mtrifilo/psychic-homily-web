@@ -20,6 +20,8 @@ type textActShow struct {
 		Name     string  `json:"name"`
 		Kind     *string `json:"kind"`
 		Position int     `json:"position"`
+
+		StatedPosition *int `json:"stated_position"`
 	} `json:"text_acts"`
 	NightKind *string `json:"night_kind"`
 
@@ -96,6 +98,87 @@ func (s *ShowHandlerIntegrationSuite) TestTextActs_CreateAndUpdateOverHTTP() {
 	code, raw = put(party.ID, map[string]any{"title": "goth night"})
 	s.Equal(http.StatusUnprocessableEntity, code)
 	s.Contains(string(raw), "SHOW_DUPLICATE")
+	s.Contains(string(raw), `"detail":"This show is already listed at this venue on this date."`)
+
+	res = api.Post("/shows", partyBody("Emo Night"))
+	s.Equal(http.StatusUnprocessableEntity, res.Code)
+	s.Contains(res.Body.String(), `"detail":"This show is already listed at this venue on this date."`)
+}
+
+// A client that sends each text act back with its stated position leaves the bill
+// as it was, and an act nobody placed stays last when an artist joins.
+func (s *ShowHandlerIntegrationSuite) TestTextActs_ReadSaveReadKeepsTheBill() {
+	api := s.createErrorsAPI(testhelpers.CreateAdminUser(s.deps.DB))
+	decode := func(code int, raw []byte) textActShow {
+		s.Require().Equal(http.StatusOK, code, string(raw))
+		var show textActShow
+		s.Require().NoError(json.Unmarshal(raw, &show))
+		return show
+	}
+	unchanged := func(show textActShow) []map[string]any {
+		acts := make([]map[string]any, len(show.TextActs))
+		for i, act := range show.TextActs {
+			acts[i] = map[string]any{"name": act.Name}
+			if act.Kind != nil {
+				acts[i]["kind"] = *act.Kind
+			}
+			if act.StatedPosition != nil {
+				acts[i]["position"] = *act.StatedPosition
+			}
+		}
+		return acts
+	}
+	at := func(show textActShow) map[string]int {
+		places := map[string]int{}
+		for _, act := range show.TextActs {
+			places[act.Name] = act.Position
+		}
+		return places
+	}
+
+	for title, tc := range map[string]struct {
+		artists  []map[string]any
+		acts     []map[string]any
+		before   map[string]int
+		joined   []map[string]any
+		expected map[string]int
+	}{
+		"Nobody Placed": {
+			artists:  []map[string]any{},
+			acts:     []map[string]any{{"name": "DJ One", "kind": "DJ set"}, {"name": "DJ Two"}},
+			before:   map[string]int{"DJ One": 0, "DJ Two": 1},
+			joined:   []map[string]any{{"name": "Band A"}},
+			expected: map[string]int{"DJ One": 1, "DJ Two": 2},
+		},
+		"Placed First": {
+			artists:  []map[string]any{},
+			acts:     []map[string]any{{"name": "Host", "position": 0}, {"name": "DJ One"}},
+			before:   map[string]int{"Host": 0, "DJ One": 1},
+			joined:   []map[string]any{{"name": "Band A"}},
+			expected: map[string]int{"Host": 0, "DJ One": 2},
+		},
+		"Placed Past The End": {
+			artists:  []map[string]any{{"name": "Band A"}},
+			acts:     []map[string]any{{"name": "DJ One", "position": 2}},
+			before:   map[string]int{"DJ One": 1},
+			joined:   []map[string]any{{"name": "Band A"}, {"name": "Band B"}, {"name": "Band C"}},
+			expected: map[string]int{"DJ One": 2},
+		},
+	} {
+		body := partyBody(title)
+		body["venues"] = []map[string]any{{"name": title + " Room", "city": "Phoenix", "state": "AZ"}}
+		body["artists"], body["text_acts"] = tc.artists, tc.acts
+		res := api.Post("/shows", body)
+		created := decode(res.Code, res.Body.Bytes())
+		s.Equal(tc.before, at(created), title)
+
+		res = api.Put(fmt.Sprintf("/shows/%d", created.ID), map[string]any{"artists": tc.artists, "text_acts": unchanged(created)})
+		saved := decode(res.Code, res.Body.Bytes())
+		s.Equal(created.TextActs, saved.TextActs, title)
+
+		res = api.Put(fmt.Sprintf("/shows/%d", created.ID), map[string]any{"artists": tc.joined, "text_acts": unchanged(saved)})
+		s.Equal(tc.expected, at(decode(res.Code, res.Body.Bytes())), title)
+	}
 }
 
 // The artists and the text-only names share one cap, whichever of the two a

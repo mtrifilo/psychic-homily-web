@@ -319,7 +319,7 @@ func CheckDuplicateTitleAtVenues(tx *gorm.DB, show *catalogm.Show) error {
 		return err
 	}
 	if message != "" {
-		return apperrors.ErrShowDuplicate(existingShowID, errors.New(message))
+		return apperrors.ErrShowTitleDuplicate(existingShowID, errors.New(message))
 	}
 	return nil
 }

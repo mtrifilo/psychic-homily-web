@@ -67,8 +67,50 @@ import {
   makeFormArtist,
   mergeExtraction,
   toArtistPayloads,
+  billHasArtist,
+  isBlankRow,
+  isNameOnly,
+  nightCreateFields,
+  nightUpdateFields,
   extractedVenueToSelected,
 } from './show-form-utils'
+
+/** The API's limit on what a source calls a night or an act. */
+const KIND_MAX_LENGTH = 255
+
+/** A checkbox with its label and the help line under it. */
+function CheckboxField({
+  id,
+  checked,
+  onChange,
+  label,
+  description,
+}: {
+  id: string
+  checked: boolean
+  onChange: (checked: boolean) => void
+  label: string
+  description: string
+}) {
+  return (
+    <div className="flex items-start gap-2">
+      <Checkbox
+        id={id}
+        checked={checked}
+        onCheckedChange={value => onChange(value === true)}
+        aria-describedby={`${id}-description`}
+      />
+      <div className="space-y-1">
+        <Label htmlFor={id} className="leading-4">
+          {label}
+        </Label>
+        <p id={`${id}-description`} className="text-xs text-muted-foreground">
+          {description}
+        </p>
+      </div>
+    </div>
+  )
+}
 
 // Form validation schema
 // How long the success flash shows before the parent is notified.
@@ -95,13 +137,22 @@ const showFormFields = {
       z.object({
         // Transient UI-only identifier for stable React keys.
         _clientId: z.string(),
-        name: z.string().min(1, 'Artist name is required'),
+        // Whether a blank name is allowed depends on the other rows and the
+        // title, so makeShowFormSchema decides it.
+        name: z.string(),
         set_type: z.enum(SET_TYPE_VALUES),
         matched_id: z.number().optional(),
         instagram_handle: z.string().optional(),
+        name_only: z.boolean().optional(),
+        kind: z.string().optional(),
+        stored_place: z
+          .object({ row: z.number(), stated: z.number().nullable() })
+          .optional(),
       })
     )
     .min(1, 'At least one artist is required'),
+  night_kind: z.string(),
+  is_party_night: z.boolean(),
   date: z.string().min(1, 'Date is required').refine(
     (val) => {
       if (!val) return true
@@ -183,6 +234,28 @@ function makeShowFormSchema(
           (stateLessVenueId !== undefined && venue.id === stateLessVenueId),
         { message: 'State is required', path: ['state'] }
       ),
+    })
+    // The bill can be left blank for a night that names nobody. A blank row
+    // beside a named one is an unfinished entry. A name-only act does not name
+    // the show, so without an artist the title has to.
+    .superRefine(({ artists, title }, ctx) => {
+      if (!artists.every(isBlankRow)) {
+        artists.forEach((row, index) => {
+          if (!isBlankRow(row)) return
+          ctx.addIssue({
+            code: 'custom',
+            path: ['artists', index, 'name'],
+            message: 'Artist name is required',
+          })
+        })
+      }
+      if (!billHasArtist(artists) && title.trim() === '') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['title'],
+          message: 'Add an artist or a show title.',
+        })
+      }
     })
     // A wall clock inside the hour a spring-forward skips is not a time that
     // happened, and every instant available to stand for it is a clock the
@@ -462,6 +535,7 @@ export function ShowForm({
             },
           ],
           artists: toArtistPayloads(value.artists),
+          ...nightUpdateFields(value, initialData),
         }
 
         updateMutation.mutate(
@@ -509,6 +583,7 @@ export function ShowForm({
             },
           ],
           artists: toArtistPayloads(value.artists),
+          ...nightCreateFields(value),
           // Only include is_private for new/unverified venue submissions
           is_private: isPrivateShow || undefined,
         }
@@ -639,6 +714,10 @@ export function ShowForm({
           <Music className="h-4 w-4 text-muted-foreground" />
           <h3 className="font-medium">Artists</h3>
         </div>
+        <p className="text-xs text-muted-foreground">
+          No named acts, like a dance party? Leave this blank and put the
+          night&apos;s name in the show title.
+        </p>
 
         <form.Field name="artists" mode="array">
           {artistsField => (
@@ -657,16 +736,48 @@ export function ShowForm({
                           if (artistId) {
                             // Clear instagram for matched artists
                             form.setFieldValue(`artists[${index}].instagram_handle`, undefined)
+                            // A matched artist has a page, so it is never name only
+                            form.setFieldValue(`artists[${index}].name_only`, false)
+                            form.setFieldValue(`artists[${index}].kind`, '')
                           }
                         }}
                       />
                     )}
                   </form.Field>
+                  {!artist.matched_id && !isBlankRow(artist) && (
+                    <form.Field name={`artists[${index}].name_only`}>
+                      {field => (
+                        <CheckboxField
+                          id={field.name}
+                          checked={field.state.value ?? false}
+                          onChange={field.handleChange}
+                          label="Name only, no artist page"
+                          description="For a DJ, host, comedian or similar. An artist page is for a musical artist who releases music and plays live. The name shows as plain text, with no link."
+                        />
+                      )}
+                    </form.Field>
+                  )}
+                  {isNameOnly(artist) && !isBlankRow(artist) && (
+                    <form.Field name={`artists[${index}].kind`}>
+                      {field => (
+                        <FormField
+                          field={field}
+                          label="Kind (optional)"
+                          placeholder="DJ set, comedy, host"
+                          description="The source's own word. Leave blank if it gives none."
+                          maxLength={KIND_MAX_LENGTH}
+                        />
+                      )}
+                    </form.Field>
+                  )}
                   {/* Bill role. Shown for every artist, in every editor: the
                       slot an act played is a curated fact somebody has to
                       state, and it is never inferred from row order. Leaving
                       it on the default says "slot unknown", which is the
-                      honest answer when nobody knows. */}
+                      honest answer when nobody knows. A name-only act has no
+                      role to store, so it has no selector; its row keeps the
+                      value for when the box is unticked. */}
+                  {(!isNameOnly(artist) || isBlankRow(artist)) && (
                   <form.Field name={`artists[${index}].set_type`}>
                     {field => (
                       <div className="space-y-2">
@@ -697,8 +808,9 @@ export function ShowForm({
                       </div>
                     )}
                   </form.Field>
+                  )}
                   {/* Instagram handle input - only for new (unmatched) artists with a name */}
-                  {!artist.matched_id && artist.name?.trim() && (
+                  {!artist.matched_id && !artist.name_only && !isBlankRow(artist) && (
                     <form.Field name={`artists[${index}].instagram_handle`}>
                       {field => (
                         <FormField
@@ -732,9 +844,42 @@ export function ShowForm({
             field={field}
             label="Show Title (Optional)"
             placeholder="Leave blank to auto-generate from artists"
+            description="The night's own name. Needed when no artist is listed."
           />
         )}
       </form.Field>
+
+      <form.Field name="night_kind">
+        {field => (
+          <FormField
+            field={field}
+            label="Kind of night (optional)"
+            placeholder="dance party, karaoke"
+            description="The source's own words. Leave blank if it gives none."
+            maxLength={KIND_MAX_LENGTH}
+          />
+        )}
+      </form.Field>
+
+      {/* A show with an artist is a concert, so the box is there only without
+          one. */}
+      <form.Subscribe selector={state => billHasArtist(state.values.artists)}>
+        {hasArtist =>
+          !hasArtist && (
+            <form.Field name="is_party_night">
+              {field => (
+                <CheckboxField
+                  id={field.name}
+                  checked={field.state.value}
+                  onChange={field.handleChange}
+                  label="This is a party or dance night"
+                  description="A party night shows only in the shows list and on the venue's page. Leave this unticked for a concert with no lineup yet."
+                />
+              )}
+            </form.Field>
+          )
+        }
+      </form.Subscribe>
 
       {/* Venue Section */}
       <div className="space-y-4">
