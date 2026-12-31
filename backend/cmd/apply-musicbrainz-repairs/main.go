@@ -36,10 +36,10 @@
 // --clear-derived takes a list of what jobs made from the wrong match, each only
 // where the stored data proves it: "players" (an album player from a deleted
 // release or on the Bandcamp page that goes; the next one by the catalog's rule
-// takes its place), "marks" (when the discography and the links were last read
+// takes its place, and none where that one is on the same page), "marks" (when the discography and the links were last read
 // from MusicBrainz) and "members" (computed links to bandmates that no other
 // source gives). Without it the dry run lists them and they stay. It works in a
-// later run too. Photos and roster labels are listed and never cleared, since
+// later run too, which fills nothing that is empty again. Photos and roster labels are listed and never cleared, since
 // nothing stored tells which match they came from.
 //
 // --confirm plans again with the artists table and the releases closed to other

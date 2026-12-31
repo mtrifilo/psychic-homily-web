@@ -61,6 +61,12 @@ func printPlan(out *bytes.Buffer, p plan) {
 			fmt.Fprintln(out)
 		}
 	}
+	if p.Kind == mbtool.KindRepair {
+		fmt.Fprintf(out, "\nTo delete, and yet on the Bandcamp page that the artist keeps; look at them before --confirm: %d\n", len(p.Doubtful))
+		for _, line := range p.Doubtful {
+			fmt.Fprintf(out, "    %s\n", line)
+		}
+	}
 	fmt.Fprintf(out, "\nLeft out now: %d\n", len(p.Skips))
 	for _, reason := range skipReasons {
 		var lines []string
@@ -117,7 +123,7 @@ SELECT a.id, CASE WHEN coalesce(btrim(a.image_url), '') <> '' THEN coalesce(a.im
 FROM artists a CROSS JOIN LATERAL (SELECT CAST(? AS jsonb) -> a.id::text ->> 'mbid' AS mbid) w WHERE a.id IN ? ORDER BY a.id`, string(wrongIDs), artistIDs).Scan(&rows).Error; err != nil {
 		return fmt.Errorf("reading what jobs made: %w", err)
 	}
-	var proven, open, doubtful, plays, waiting bytes.Buffer
+	var proven, open, plays, waiting bytes.Buffer
 	counts := map[string]int{}
 	for _, r := range rows {
 		e, ok := judged[r.ID]
@@ -144,16 +150,6 @@ FROM artists a CROSS JOIN LATERAL (SELECT CAST(? AS jsonb) -> a.id::text ->> 'mb
 				say(&proven, clearMembers, "computed link %q of %d and %d", m.Type, m.Source, m.Target)
 			}
 		}
-		if ours, known := c.pageAfter(artist); known {
-			for _, release := range c.Releases {
-				for _, link := range now.releases[release.ID].links {
-					if page, ok := pageOf(link); ok && page == ours {
-						say(&doubtful, "doubtful", "release %d %q, %q", release.ID, release.Title, link)
-						break
-					}
-				}
-			}
-		}
 		if r.Photo != nil {
 			say(&open, "photo", "photo, source %q", *r.Photo)
 		}
@@ -175,7 +171,6 @@ FROM artists a CROSS JOIN LATERAL (SELECT CAST(? AS jsonb) -> a.id::text ->> 'mb
 			counts["last answers"]++
 		}
 	}
-	fmt.Fprintf(out, "To delete, and yet on the Bandcamp page that the artist keeps; look at them before --confirm: %d\n%s", counts["doubtful"], doubtful.String())
 	fmt.Fprintf(out, "Made by jobs from the wrong match, and left unless --clear-derived names it: %s %d, %s %d, %s %d\n%s",
 		clearPlayers, counts[clearPlayers], clearMarks, counts[clearMarks], clearMembers, counts[clearMembers], proven.String())
 	fmt.Fprintf(out, "Left in the admin queue, and made from the wrong id: link suggestions of %d artists; reject them there, since accepting one brings the link back\n%s", counts["waiting"], waiting.String())

@@ -328,6 +328,36 @@ func (s *RepairSuite) TestTheNextPlayerIsNotTheOtherActs() {
 	s.Equal(albumOf(own), *s.of(e.ArtistID, "bandcamp_embed_url"))
 }
 
+func (s *RepairSuite) TestALaterRunFillsNothingThatWasEmptiedSince() {
+	e, _ := s.full()
+	city := s.artist("City", mbid(8), nil)
+	c := wrong(city, "City", mbid(8))
+	c.PlaceAfter = []*string{testutil.Ptr("Oslo"), nil, testutil.Ptr("Norway")}
+	opts := options{repairsPath: s.file([]entry{e, c})}
+	s.apply(opts)
+	s.exec(`UPDATE artists SET facebook = NULL, city = NULL, country = NULL WHERE id IN ?`, []uint{e.ArtistID, city})
+	opts.clear = clearable
+	out, _ := s.dryRun(opts)
+	s.Contains(out, skipEmptied+": 2\n")
+	s.apply(opts)
+	s.Nil(s.of(e.ArtistID, "facebook"))
+	s.Nil(s.of(city, "city"))
+}
+
+// A column that nothing used can go without making the record useless.
+func (s *RepairSuite) TestUndoAfterAColumnIsGone() {
+	e, _ := s.full()
+	s.exec(`ALTER TABLE releases ADD COLUMN unused text, ADD COLUMN used text`)
+	s.exec(`UPDATE releases SET used = 'x' WHERE id = ?`, e.Releases[0])
+	record := s.apply(options{repairsPath: s.file([]entry{e})})
+	s.exec(`ALTER TABLE releases DROP COLUMN unused, DROP COLUMN used`)
+	out, _ := s.dryRun(options{undoPath: record})
+	s.Contains(out, skipNoColumn+": 1\n")
+	s.apply(options{undoPath: record})
+	s.Equal(0, s.count("releases", "id = ?", e.Releases[0]))
+	s.Equal(1, s.count("releases", "id = ?", e.Releases[1]))
+}
+
 func (s *RepairSuite) TestUndoLeavesAnArtistThatWasMatchedAnew() {
 	e, _ := s.full()
 	record := s.apply(options{repairsPath: s.file([]entry{e})})
@@ -490,6 +520,10 @@ func (s *RepairSuite) TestUndoLeavesWhatChangedSince() {
 	s.Equal("Oslo", *s.of(e.ArtistID, "city"))
 
 	s.exec(`DELETE FROM releases WHERE id = ?`, first)
+	s.exec(`INSERT INTO entity_former_slugs (entity_type, former_slug, entity_id) VALUES ('release', ?, ?)`, fmt.Sprintf("release-%d", group-2), own)
+	out, _ = s.dryRun(options{undoPath: record})
+	s.Contains(out, fmt.Sprintf(`release %d ("First": release %d)`, first, own), "its address leads to another release")
+	s.exec(`DELETE FROM entity_former_slugs`)
 	s.exec(`DELETE FROM labels`)
 	out, _ = s.dryRun(options{undoPath: record})
 	s.Contains(out, skipNoLabel+": 1\n")
@@ -703,7 +737,7 @@ func (s *RepairSuite) TestUndoRefusesAForeignRecord() {
 	forged := strings.Replace(string(raw), `"catalog_number"`, `"catalog_number) VALUES (1); --"`, 1)
 	path := filepath.Join(s.T().TempDir(), "record.jsonl")
 	s.Require().NoError(os.WriteFile(path, []byte(forged), 0o600))
-	_, digest := s.dryRun(options{undoPath: path})
-	_, err = s.run(s.confirmed(options{undoPath: path}, digest))
-	s.ErrorContains(err, "release_labels has no column")
+	forgedOut, _ := s.dryRun(options{undoPath: path})
+	s.Contains(forgedOut, skipNoColumn+": 1\n")
+	s.NotContains(forgedOut, fmt.Sprintf("put back release %d ", e.Releases[0]))
 }

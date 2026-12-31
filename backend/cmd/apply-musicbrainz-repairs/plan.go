@@ -115,6 +115,7 @@ const (
 	skipRenamed    = "the artist has another name now, so nothing of it is repaired"
 	skipOtherID    = "the artist has another MusicBrainz id now, so nothing of it is repaired"
 	skipNotJudged  = "it no longer has the value that the plan gives as the one before"
+	skipEmptied    = "it is empty and the wrong id is gone already, so perhaps an earlier run filled it and a person emptied it since"
 	skipInUse      = "another of our artists has the link"
 	skipCredits    = "the release is credited to somebody else, or not to this artist"
 	skipTouched    = "a person did something with the release"
@@ -122,8 +123,9 @@ const (
 	skipChanged    = "it was changed since the repair, and stays"
 	skipHeld       = "another of our artists has the old value since"
 	skipBack       = "it exists again"
-	skipTaken      = "another release has its address or its MusicBrainz id now"
+	skipTaken      = "another release has its address, now or before, or its MusicBrainz id"
 	skipNoLabel    = "a label of the release no longer exists"
+	skipNoColumn   = "the record has a value for a column that no longer exists"
 	skipNoPartner  = "the other artist no longer exists"
 	skipPlay       = "the play is gone, or was matched again since"
 	skipDone       = "it is already as the plan wants it"
@@ -131,8 +133,8 @@ const (
 	skipDoneBefore = "it is already as it was before the repair"
 )
 
-var skipReasons = []string{skipGone, skipRenamed, skipOtherID, skipNotJudged, skipInUse, skipCredits, skipTouched, skipMatched, skipChanged, skipHeld,
-	skipBack, skipTaken, skipNoLabel, skipNoPartner, skipPlay, skipDone, skipDoneGone, skipDoneBefore}
+var skipReasons = []string{skipGone, skipRenamed, skipOtherID, skipNotJudged, skipEmptied, skipInUse, skipCredits, skipTouched, skipMatched, skipChanged, skipHeld,
+	skipBack, skipTaken, skipNoLabel, skipNoColumn, skipNoPartner, skipPlay, skipDone, skipDoneGone, skipDoneBefore}
 
 // skip is a part of the source that is not written.
 type skip struct {
@@ -152,7 +154,10 @@ type plan struct {
 	Source  string
 	Clear   []string
 	Changes []change
-	Skips   []skip
+	// Doubtful are the releases to delete that are on the Bandcamp page that their
+	// artist keeps, so perhaps not the other act's.
+	Doubtful []string
+	Skips    []skip
 }
 
 func (p plan) PlanKind() string      { return p.Kind }
@@ -192,11 +197,29 @@ func planRepairs(in input, clear []string, now stored) plan {
 			return twice
 		})
 		p.Skips = append(p.Skips, skips...)
+		p.Doubtful = append(p.Doubtful, now.doubtful(c)...)
 		if !c.empty() {
 			p.Changes = append(p.Changes, c)
 		}
 	}
 	return p
+}
+
+func (s stored) doubtful(c change) []string {
+	if len(c.Releases) == 0 {
+		return nil
+	}
+	var found []string
+	ours, known := c.pageAfter(s.byID[c.ArtistID])
+	for _, r := range c.Releases {
+		for _, link := range s.releases[r.ID].links {
+			if page, ok := pageOf(link); known && ok && page == ours {
+				found = append(found, fmt.Sprintf("artist %d %q: release %d %q, %q", c.ArtistID, c.Name, r.ID, r.Title, link))
+				break
+			}
+		}
+	}
+	return found
 }
 
 func (m memberLink) key() string { return fmt.Sprintf("%d-%d-%s", m.Source, m.Target, m.Type) }
@@ -221,6 +244,8 @@ func planRepair(e entry, clear []string, now stored) (change, []skip) {
 	}
 	artist := now.byID[e.ArtistID]
 
+	// A run empties the id, so with an empty one this can be a later run.
+	repaired := artist.mbid() == ""
 	if before := artist.columns(idField); before["musicbrainz_artist_id"] != nil {
 		c.set(before, values{"musicbrainz_artist_id": nil})
 		remember(idField, now.othersWithID(artist.mbid(), artist.ID))
@@ -239,6 +264,8 @@ func planRepair(e entry, clear []string, now stored) (change, []skip) {
 			leave(field, skipDone, "")
 		case !sameAsPlanned(stored, pair[0]):
 			leave(field, skipNotJudged, show(stored))
+		case repaired && pair[0] == nil:
+			leave(field, skipEmptied, show(after))
 		case len(others) > 0:
 			leave(field, skipInUse, fmt.Sprintf("%s: artist %d", show(after), others[0]))
 		default:
@@ -259,6 +286,8 @@ func planRepair(e entry, clear []string, now stored) (change, []skip) {
 	// somebody else wrote would name a place that nobody meant.
 	case !place.asPlanned(before):
 		leave(placeField, skipNotJudged, place.String())
+	case repaired && before.asPlanned(values{"city": nil, "state": nil, "country": nil}):
+		leave(placeField, skipEmptied, after.String())
 	default:
 		after["metro"] = shared.DeriveMetro(geo.Default(), shared.Location{City: shared.DerefOrEmpty(after["city"]),
 			State: shared.DerefOrEmpty(after["state"]), Country: shared.DerefOrEmpty(after["country"])})
@@ -418,6 +447,7 @@ func planUndo(saved []change, now storedForUndo) plan {
 		}
 		for _, r := range c.Releases {
 			what := fmt.Sprintf("release %d", r.ID)
+			rows, lost := now.fit(r.Rows)
 			switch taken := now.taken[r.ID]; {
 			case now.exists[r.ID]:
 				leave(what, skipBack, "")
@@ -425,7 +455,10 @@ func planUndo(saved []change, now storedForUndo) plan {
 				leave(what, skipTaken, fmt.Sprintf("%q: release %d", r.Title, taken))
 			case slices.ContainsFunc(r.labels(), func(id uint) bool { return !now.labels[id] }):
 				leave(what, skipNoLabel, fmt.Sprintf("%q", r.Title))
+			case lost != "":
+				leave(what, skipNoColumn, fmt.Sprintf("%q: %s", r.Title, lost))
 			default:
+				r.Rows = rows
 				plays := []playLink{}
 				for _, play := range r.Plays {
 					if stored, found := now.freePlays[play.ID]; found && equal(stored, play.ArtistID) {
@@ -440,12 +473,16 @@ func planUndo(saved []change, now storedForUndo) plan {
 		}
 		for _, m := range c.Members {
 			what := fmt.Sprintf("the link %q of %d and %d", m.Type, m.Source, m.Target)
+			rows, lost := now.fit(m.Rows)
 			switch {
 			case now.members[m.key()]:
 				leave(what, skipBack, "")
 			case now.byID[m.Source] == nil || now.byID[m.Target] == nil:
 				leave(what, skipNoPartner, "")
+			case lost != "":
+				leave(what, skipNoColumn, lost)
 			default:
+				m.Rows = rows
 				back.Members = append(back.Members, m)
 			}
 		}

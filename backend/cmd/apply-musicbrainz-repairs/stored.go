@@ -591,7 +591,8 @@ var errChanged = errors.New("something changed while this ran; make a new dry ru
 type storedForUndo struct {
 	artists
 	// exists has the recorded releases that are there, and taken by recorded
-	// release another one that has its address or its MusicBrainz id.
+	// release another one that has its address, or had it since and is still
+	// reached by it, or has its MusicBrainz id.
 	exists map[uint]bool
 	taken  map[uint]uint
 	labels map[uint]bool
@@ -599,6 +600,32 @@ type storedForUndo struct {
 	freePlays map[uint]*uint
 	// members has the keys of the recorded links between artists that are there.
 	members map[string]bool
+	// live has by table the columns it has now.
+	live map[string][]string
+}
+
+// fit leaves out of copied rows the columns that a table has lost since, or names
+// one that a row has a value for.
+func (s storedForUndo) fit(copied rowsByTable) (fitting rowsByTable, lost string) {
+	fitting = rowsByTable{}
+	for _, table := range mbtool.SortedKeys(copied) {
+		for _, row := range copied[table] {
+			var of map[string]json.RawMessage
+			_ = json.Unmarshal(row, &of)
+			for _, column := range mbtool.SortedKeys(of) {
+				if slices.Contains(s.live[table], column) {
+					continue
+				}
+				if string(of[column]) != "null" {
+					return nil, fmt.Sprintf("%s, column %q", table, column)
+				}
+				delete(of, column)
+				row, _ = json.Marshal(of)
+			}
+			fitting[table] = append(fitting[table], row)
+		}
+	}
+	return fitting, ""
 }
 
 func loadStoredForUndo(tx *gorm.DB, saved []change) (storedForUndo, error) {
@@ -606,7 +633,7 @@ func loadStoredForUndo(tx *gorm.DB, saved []change) (storedForUndo, error) {
 	if err != nil {
 		return storedForUndo{}, err
 	}
-	s := storedForUndo{artists: all, exists: map[uint]bool{}, taken: map[uint]uint{}, labels: map[uint]bool{}, freePlays: map[uint]*uint{}, members: map[string]bool{}}
+	s := storedForUndo{artists: all, exists: map[uint]bool{}, taken: map[uint]uint{}, labels: map[uint]bool{}, freePlays: map[uint]*uint{}, members: map[string]bool{}, live: map[string][]string{}}
 	rows := []json.RawMessage{}
 	var labels, plays, sources []uint
 	for _, c := range saved {
@@ -621,13 +648,23 @@ func loadStoredForUndo(tx *gorm.DB, saved []change) (storedForUndo, error) {
 			sources = append(sources, m.Source)
 		}
 	}
+	var columns []struct{ Name, Attname string }
+	if err := tx.Raw(`SELECT c.relname AS name, a.attname FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+		WHERE c.relname IN ? AND pg_table_is_visible(c.oid) AND a.attnum > 0 AND NOT a.attisdropped`, append(copiedTableNames(), memberTables...)).Scan(&columns).Error; err != nil {
+		return storedForUndo{}, fmt.Errorf("reading the columns: %w", err)
+	}
+	for _, c := range columns {
+		s.live[c.Name] = append(s.live[c.Name], c.Attname)
+	}
 	doc, err := json.Marshal(rows)
 	if err != nil {
 		return storedForUndo{}, err
 	}
 	var found []struct{ ID, Now uint }
 	if err := tx.Raw(`SELECT v.id, r.id AS now FROM jsonb_populate_recordset(NULL::releases, CAST(? AS jsonb)) v
-		JOIN releases r ON r.id = v.id OR r.slug = v.slug OR r.musicbrainz_release_group_id = v.musicbrainz_release_group_id ORDER BY 1, 2`, string(doc)).Scan(&found).Error; err != nil {
+		JOIN releases r ON r.id = v.id OR r.slug = v.slug OR r.musicbrainz_release_group_id = v.musicbrainz_release_group_id
+		UNION SELECT v.id, f.entity_id FROM jsonb_populate_recordset(NULL::releases, CAST(? AS jsonb)) v
+		JOIN entity_former_slugs f ON f.entity_type = 'release' AND f.former_slug = v.slug AND f.entity_id <> v.id ORDER BY 1, 2`, string(doc), string(doc)).Scan(&found).Error; err != nil {
 		return storedForUndo{}, fmt.Errorf("looking for the releases: %w", err)
 	}
 	for _, f := range found {
