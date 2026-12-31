@@ -2,18 +2,21 @@
 
 import { useState, useMemo } from 'react'
 import { Plus, Search, Library, Star, Clock, TrendingUp, User, X } from 'lucide-react'
-import { useDebounce } from 'use-debounce'
 import { useCollections, useMyCollections } from '../hooks'
 import { CollectionCard } from './CollectionCard'
 import { useCreateCollectionDrawer } from './CreateCollectionDrawer'
 import { LoadingSpinner } from '@/components/shared'
+import { ListPagination } from '@/components/shared/ListPagination'
+import { LIST_PAGE_SIZE } from '@/components/shared/paginationChrome'
 import { ScrollingTabsList } from '@/components/shared/ScrollingTabsList'
 import { badgeVariants } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsTrigger } from '@/components/ui/tabs'
 import { useAuthContext } from '@/lib/context/AuthContext'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
+import { useDismissTimer } from '@/lib/hooks/common'
+import { useLastPageRedirect, useListPage } from '@/lib/hooks/common/useListPage'
 import {
   COLLECTION_ENTITY_TYPES,
   getEntityTypeLabel,
@@ -33,6 +36,13 @@ function isBrowseTab(value: string | null): value is BrowseTab {
   return value !== null && (BROWSE_TABS as readonly string[]).includes(value)
 }
 
+// How long typing settles before the search is written to the URL.
+const SEARCH_DEBOUNCE_MS = 300
+
+function isEntityType(value: string | null): value is CollectionEntityType {
+  return value !== null && (COLLECTION_ENTITY_TYPES as readonly string[]).includes(value)
+}
+
 function resolveActiveTab(
   rawTab: string | null,
   isAuthenticated: boolean
@@ -44,72 +54,115 @@ function resolveActiveTab(
 
 export function CollectionList() {
   const { isAuthenticated } = useAuthContext()
-  const router = useRouter()
   const searchParams = useSearchParams()
   const { openCreateDrawer } = useCreateCollectionDrawer()
 
   const activeTab = resolveActiveTab(searchParams.get('tab'), isAuthenticated)
 
+  const { page, offset, pageHref } = useListPage('/collections')
+
+  // Every filter lives in the URL, so a page link carries the list it pages
+  // through. Changing one starts that list over, so it drops `page`; every
+  // param this function is not asked about survives. The history API and the
+  // address bar, not the router and the rendered params: the write is done when
+  // this returns, so quick changes add up and none lands late over another.
+  const changeFilters = (
+    method: 'pushState' | 'replaceState',
+    changes: Record<string, string | null>
+  ) => {
+    const params = new URLSearchParams(window.location.search)
+    params.delete('page')
+    for (const [name, value] of Object.entries(changes)) {
+      if (value) params.set(name, value)
+      else params.delete(name)
+    }
+    const qs = params.toString()
+    const search = qs ? `?${qs}` : ''
+    // A tab reports one click twice, on press and on focus: one history entry.
+    if (search === window.location.search) return
+    window.history[method](null, '', `/collections${search}`)
+  }
+
   const handleTabChange = (next: string) => {
     if (!isBrowseTab(next)) return
     // PSY-586: push (not replace) so back/forward restores the previous
-    // tab. Preserve unrelated query params (e.g. PSY-354's `?tag=<slug>`).
-    // Omit `tab=all` from the URL since it's the default.
-    const params = new URLSearchParams(searchParams.toString())
-    if (next === 'all') {
-      params.delete('tab')
-    } else {
-      params.set('tab', next)
-    }
-    const qs = params.toString()
-    router.push(qs ? `/collections?${qs}` : '/collections', { scroll: false })
+    // tab. Omit `tab=all` from the URL since it's the default.
+    changeFilters('pushState', { tab: next === 'all' ? null : next })
   }
 
-  const [searchInput, setSearchInput] = useState('')
-  const [debouncedSearch] = useDebounce(searchInput, 300)
-  const [entityTypeFilter, setEntityTypeFilter] = useState<CollectionEntityType | 'all'>('all')
+  const searchTerm = (searchParams.get('search') ?? '').trim()
+  const [searchInput, setSearchInput] = useState(searchTerm)
+  // The box follows a search that came from elsewhere (Back, a link), not the
+  // one it wrote itself: the visitor may have typed on by the time that lands.
+  const [prevSearchTerm, setPrevSearchTerm] = useState(searchTerm)
+  const [writtenSearch, setWrittenSearch] = useState(searchTerm)
+  if (searchTerm !== prevSearchTerm) {
+    setPrevSearchTerm(searchTerm)
+    if (searchTerm !== writtenSearch) {
+      setWrittenSearch(searchTerm)
+      setSearchInput(searchTerm)
+    }
+  }
+  const writeSearch = () => {
+    // Back moves the address before this page is hidden, and hiding it can blur
+    // the box: the address is another page's by then.
+    if (window.location.pathname !== '/collections') return
+    const term = searchInput.trim()
+    const current = new URLSearchParams(window.location.search).get('search') ?? ''
+    if (term === current.trim()) return
+    setWrittenSearch(term)
+    // Replace: a history entry for every pause in typing helps nobody.
+    changeFilters('replaceState', { search: term })
+  }
+  const { schedule: scheduleSearch, cancel: cancelSearch } = useDismissTimer(
+    writeSearch,
+    SEARCH_DEBOUNCE_MS
+  )
+
+  const typeParam = searchParams.get('type')
+  const entityTypeFilter = isEntityType(typeParam) ? typeParam : 'all'
+  const setEntityTypeFilter = (type: CollectionEntityType | 'all') =>
+    changeFilters('pushState', { type: type === 'all' ? null : type })
 
   // Determine whether to filter featured on the backend
   const isFeaturedTab = activeTab === 'featured'
-  const searchTerm = debouncedSearch.trim()
-
-  // PSY-352: when the Popular tab is active, ask the server to sort by
-  // HN gravity (likes / age^1.8). The client-side `subscriber_count` sort
-  // we used to do here was an approximation; the server-side gravity sort
-  // is the canonical ranking and includes recency-bias.
-  const isPopularTab = activeTab === 'popular'
 
   // PSY-354: URL-driven tag filter. The chip on collection cards links to
   // `/collections?tag=<slug>`; reading from the URL keeps the filter
   // shareable + back-button-restorable. Single-tag for the MVP.
   const tagFilter = searchParams.get('tag') ?? ''
 
-  // Clear the active tag pill — pushes a URL without `tag=`. Use
-  // router.replace so the back button doesn't bounce back into the
+  // Clear the active tag pill: rewrite the URL without `tag=`. Replace, so
+  // the back button doesn't bounce back into the
   // filtered view (the filter clear is part of the same navigation
   // intent, not a separate history entry).
   const handleClearTag = () => {
-    const next = new URLSearchParams(searchParams.toString())
-    next.delete('tag')
-    const qs = next.toString()
-    router.replace(qs ? `/collections?${qs}` : '/collections', { scroll: false })
+    changeFilters('replaceState', { tag: null })
   }
 
   // Fetch public collections (with search + featured + entity-type filters)
+  const isYoursTab = activeTab === 'yours'
+  const publicList = useCollections({
+    search: searchTerm || undefined,
+    featured: isFeaturedTab || undefined,
+    entityType: entityTypeFilter === 'all' ? undefined : entityTypeFilter,
+    sort: activeTab === 'popular' || activeTab === 'recent' ? activeTab : undefined,
+    tag: tagFilter || undefined,
+    limit: LIST_PAGE_SIZE,
+    offset,
+  }, { enabled: !isYoursTab })
   const {
     data: publicData,
     isLoading: publicLoading,
     error: publicError,
     refetch: publicRefetch,
-  } = useCollections({
-    search: searchTerm || undefined,
-    featured: isFeaturedTab || undefined,
-    entityType: entityTypeFilter === 'all' ? undefined : entityTypeFilter,
-    sort: isPopularTab ? 'popular' : undefined,
-    tag: tagFilter || undefined,
-  })
+    isFetching: publicFetching,
+    isPlaceholderData: publicIsPlaceholder,
+  } = publicList
 
-  const isYoursTab = activeTab === 'yours'
+  // `?page=` pages the public tabs; the Yours tab does not read it.
+  const total = isYoursTab ? 0 : (publicData?.total ?? 0)
+  const pastTheEnd = useLastPageRedirect(page, isYoursTab ? null : publicList, pageHref)
 
   // Fetch the user's own collections. The hook self-gates on authentication,
   // so an anonymous visitor to this public page fires nothing (PSY-1779).
@@ -136,47 +189,34 @@ export function CollectionList() {
     error: myError,
     isFetching: myFetching,
     isPlaceholderData: myIsPlaceholder,
+    refetch: myRefetch,
   } = useMyCollections({
     search: isYoursTab ? searchTerm || undefined : undefined,
   })
 
   // Determine which data to use based on active tab
-  const isLoading = isYoursTab ? myLoading : publicLoading
+  const isLoading = isYoursTab ? myLoading : publicLoading || pastTheEnd
 
   // Dim only while the rows on screen belong to a DIFFERENT query than the one
   // being awaited — `isPlaceholderData` says exactly that, where raw
   // `isFetching` would also dim a same-key background revalidation. Mirrors
-  // ShowList / VenueList / ArtistList. Only the Yours tab has a placeholder
-  // window; the public tabs keep their own loading treatment.
-  const isUpdating = isYoursTab && myFetching && myIsPlaceholder
+  // ShowList / VenueList / ArtistList.
+  const isUpdating = isYoursTab
+    ? myFetching && myIsPlaceholder
+    : publicFetching && publicIsPlaceholder
   const error = isYoursTab ? myError : publicError
   const rawCollections = isYoursTab
     ? myData?.collections
     : publicData?.collections
 
-  // PSY-352: Popular tab now uses server-side ordering — the API returns
-  // results already sorted by HN gravity, so we render them as-is. The
-  // Recent tab still uses a client-side sort (newest created_at) since the
-  // backend default sort is updated_at; converting that is out of scope.
-  // The Yours tab applies an entity-type filter client-side.
+  // The server orders every public tab. The Yours tab applies an entity-type
+  // filter client-side.
   const collections = useMemo(() => {
-    let items = [...(rawCollections ?? [])]
-
-    if (isYoursTab && entityTypeFilter !== 'all') {
-      items = items.filter(
-        c => (c.entity_type_counts?.[entityTypeFilter] ?? 0) > 0
-      )
-    }
-
-    if (activeTab === 'recent') {
-      items.sort(
-        (a, b) =>
-          new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-      )
-    }
-
-    return items
-  }, [rawCollections, activeTab, isYoursTab, entityTypeFilter])
+    const items = rawCollections ?? []
+    return isYoursTab && entityTypeFilter !== 'all'
+      ? items.filter(c => (c.entity_type_counts?.[entityTypeFilter] ?? 0) > 0)
+      : items
+  }, [rawCollections, isYoursTab, entityTypeFilter])
 
   // Available tabs (Yours only for authenticated users)
   const tabs: { value: BrowseTab; label: string; icon: React.ReactNode }[] = [
@@ -205,7 +245,16 @@ export function CollectionList() {
           <Input
             placeholder="Search collections..."
             value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
+            onChange={(e) => {
+              setSearchInput(e.target.value)
+              scheduleSearch()
+            }}
+            // Leaving the box ends the wait, so the search is in the URL
+            // before whatever is clicked next navigates.
+            onBlur={() => {
+              cancelSearch()
+              writeSearch()
+            }}
             className="pl-9"
             aria-label="Search collections"
           />
@@ -323,7 +372,7 @@ export function CollectionList() {
                 collections={collections}
                 isLoading={isLoading}
                 error={error}
-                onRetry={() => publicRefetch()}
+                onRetry={() => (isYoursTab ? myRefetch() : publicRefetch())}
                 emptyState={
                   <EmptyState
                     tab={tab.value}
@@ -332,6 +381,14 @@ export function CollectionList() {
                     onCreateClick={() => openCreateDrawer()}
                   />
                 }
+              />
+              <ListPagination
+                page={page}
+                total={total}
+                pageHref={pageHref}
+                ariaLabel="Collections pagination"
+                previousLabel="Previous"
+                nextLabel="Next"
               />
             </div>
           </TabsContent>

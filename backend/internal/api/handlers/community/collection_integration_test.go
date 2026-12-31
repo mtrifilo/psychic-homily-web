@@ -317,13 +317,14 @@ func (s *CollectionHandlerIntegrationSuite) TestListCollections_OnlyPublic() {
 
 // PSY-352: sort=popular orders by HN gravity at the service layer; the
 // handler's job is just to forward the value and reject unknowns.
-func (s *CollectionHandlerIntegrationSuite) TestListCollections_PopularSort_Accepted() {
+func (s *CollectionHandlerIntegrationSuite) TestListCollections_KnownSorts_Accepted() {
 	user := testhelpers.CreateTestUser(s.deps.DB)
 	s.createCollectionViaService(user, "Popular Sort A", true)
 
-	req := &ListCollectionsHandlerRequest{Sort: "popular"}
-	_, err := s.handler.ListCollectionsHandler(context.Background(), req)
-	s.NoError(err)
+	for _, sort := range []string{"popular", "recent"} {
+		_, err := s.handler.ListCollectionsHandler(context.Background(), &ListCollectionsHandlerRequest{Sort: sort})
+		s.NoError(err, sort)
+	}
 }
 
 func (s *CollectionHandlerIntegrationSuite) TestListCollections_UnknownSort_Rejected() {

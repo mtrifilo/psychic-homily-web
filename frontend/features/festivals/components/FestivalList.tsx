@@ -5,7 +5,10 @@ import { useSearchParams, useRouter } from 'next/navigation'
 import { useFestivals } from '../hooks/useFestivals'
 import { FestivalCard } from './FestivalCard'
 import { LoadingSpinner, DensityToggle } from '@/components/shared'
+import { ListPagination } from '@/components/shared/ListPagination'
+import { formatCount, LIST_PAGE_SIZE } from '@/components/shared/paginationChrome'
 import { useDensity } from '@/lib/hooks/common/useDensity'
+import { useLastPageRedirect, useListPage } from '@/lib/hooks/common/useListPage'
 import { Button } from '@/components/ui/button'
 import { FESTIVAL_STATUSES, FESTIVAL_STATUS_LABELS, parseFestivalStatus } from '../types'
 import {
@@ -36,14 +39,21 @@ export function FestivalList() {
   const selectedTags = useMemo(() => parseTagsParam(tagsParam), [tagsParam])
   const tagMatch: 'all' | 'any' = tagMatchParam === 'any' ? 'any' : 'all'
 
-  const { data, isLoading, isFetching, isPlaceholderData, error, refetch } = useFestivals({
+  const { page, offset, pageHref } = useListPage('/festivals')
+
+  const list = useFestivals({
     status: statusParam ?? undefined,
     year: yearParam ? parseInt(yearParam, 10) : undefined,
     city: cityParam ?? undefined,
     tags: selectedTags.length > 0 ? selectedTags : undefined,
     tagMatch,
+    limit: LIST_PAGE_SIZE,
+    offset,
   })
+  const { data, isLoading, isFetching, isPlaceholderData, error, refetch } = list
+  const pastTheEnd = useLastPageRedirect(page, list, pageHref)
 
+  // A filter change starts the list over, so no write carries `page`.
   const updateFilters = (params: {
     status?: string | null
     year?: string | null
@@ -97,7 +107,7 @@ export function FestivalList() {
     })
   }
 
-  if (isLoading && !data) {
+  if ((isLoading && !data) || pastTheEnd) {
     return (
       <div className="flex justify-center items-center py-12">
         <LoadingSpinner />
@@ -125,6 +135,9 @@ export function FestivalList() {
   }
 
   const festivals = data?.festivals ?? []
+  // The site and the API deploy separately: an API without paging answers with
+  // every festival and no total.
+  const total = data?.total ?? festivals.length
   const hasFilters = !!statusParam || !!yearParam || !!cityParam || selectedTags.length > 0
 
   return (
@@ -197,7 +210,8 @@ export function FestivalList() {
 
       <div className={`min-w-0 ${isUpdating ? 'opacity-60 transition-opacity duration-75' : 'transition-opacity duration-75'}`}>
         <p className="mb-3 text-sm text-muted-foreground" data-testid="festival-count">
-          {festivals.length} {festivals.length === 1 ? 'festival' : 'festivals'}
+          <span className="tabular-nums">{formatCount(total)}</span>{' '}
+          {total === 1 ? 'festival' : 'festivals'}
           {selectedTags.length > 0 && ` matching ${selectedTags.join(', ')}`}
         </p>
         {festivals.length === 0 ? (
@@ -237,6 +251,14 @@ export function FestivalList() {
             </div>
           </div>
         )}
+        <ListPagination
+          page={page}
+          total={total}
+          pageHref={pageHref}
+          ariaLabel="Festivals pagination"
+          previousLabel="Previous"
+          nextLabel="Next"
+        />
       </div>
     </section>
   )

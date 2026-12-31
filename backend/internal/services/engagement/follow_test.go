@@ -712,6 +712,90 @@ func (suite *FollowServiceIntegrationTestSuite) TestGetUserFollowing_Empty() {
 	suite.Empty(following)
 }
 
+func (suite *FollowServiceIntegrationTestSuite) TestGetFollowingByType_TrueTotalsAndPages() {
+	user := suite.createTestUser()
+	other := suite.createTestUser()
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	follow := func(userID uint, entityType string, entityID uint, at time.Time) {
+		suite.Require().NoError(suite.db.Create(&engagementm.UserBookmark{
+			UserID: userID, EntityType: engagementm.BookmarkEntityType(entityType), EntityID: entityID,
+			Action: engagementm.BookmarkActionFollow, CreatedAt: at,
+		}).Error)
+	}
+	// 12 artists followed at the same moment: only the id can order them.
+	artistIDs := make([]uint, 12)
+	for i := range artistIDs {
+		artistIDs[i] = suite.createTestArtist(fmt.Sprintf("Group Artist %d", i))
+		follow(user.ID, "artist", artistIDs[i], base)
+	}
+	newest := suite.createTestArtist("Newest Artist")
+	follow(user.ID, "artist", newest, base.Add(time.Hour))
+	venueID := suite.createTestVenue("Group Venue")
+	follow(user.ID, "venue", venueID, base)
+	scene := &catalogm.Scene{City: "Phoenix", State: "AZ", Slug: "phoenix-az"}
+	suite.Require().NoError(suite.db.Create(scene).Error)
+	follow(user.ID, "scene", scene.ID, base)
+	// Not counted and not listed: a deleted artist, a saved artist, a
+	// followed person, a radio show, and somebody else's follow.
+	follow(user.ID, "artist", 999999, base.Add(2*time.Hour))
+	suite.Require().NoError(suite.db.Create(&engagementm.UserBookmark{
+		UserID: user.ID, EntityType: engagementm.BookmarkEntityVenue,
+		EntityID: suite.createTestVenue("Saved Venue"), Action: engagementm.BookmarkActionSave, CreatedAt: base,
+	}).Error)
+	follow(user.ID, FollowEntityUser, other.ID, base)
+	follow(user.ID, "radio_show", 1, base)
+	follow(other.ID, "label", suite.createTestLabel("Other Label"), base)
+
+	groups, err := suite.followService.GetFollowingByType(user.ID, "", 10, 0)
+	suite.Require().NoError(err)
+	suite.Require().Len(groups, 3)
+	suite.Equal([]string{"artist", "venue", "scene"},
+		[]string{groups[0].EntityType, groups[1].EntityType, groups[2].EntityType})
+	suite.Equal(int64(13), groups[0].Total)
+	suite.Require().Len(groups[0].Following, 10)
+	suite.Equal("Newest Artist", groups[0].Following[0].Name)
+	suite.True(base.Add(time.Hour).Equal(groups[0].Following[0].FollowedAt))
+	suite.Equal(int64(1), groups[1].Total)
+	suite.Equal("Group Venue", groups[1].Following[0].Name)
+	suite.Equal("Phoenix, AZ", groups[2].Following[0].Name)
+	suite.Equal("phoenix-az", groups[2].Following[0].Slug)
+
+	// The overall count is the flat list's: it has the deleted artist and the
+	// radio show, not the person.
+	count, err := suite.followService.CountUserFollowing(user.ID)
+	suite.Require().NoError(err)
+	_, flatTotal, err := suite.followService.GetUserFollowing(user.ID, "", 1, 0)
+	suite.Require().NoError(err)
+	suite.Equal(int64(17), count)
+	suite.Equal(flatTotal, count)
+
+	// Paging one type reaches every counted row once, in the summary's order.
+	seen := []uint{}
+	for offset := 0; offset < 15; offset += 5 {
+		page, err := suite.followService.GetFollowingByType(user.ID, "artist", 5, offset)
+		suite.Require().NoError(err)
+		suite.Require().Len(page, 1)
+		suite.Equal(int64(13), page[0].Total)
+		for _, f := range page[0].Following {
+			seen = append(seen, f.EntityID)
+		}
+	}
+	want := []uint{newest}
+	for i := len(artistIDs) - 1; i >= 0; i-- {
+		want = append(want, artistIDs[i])
+	}
+	suite.Equal(want, seen)
+
+	past, err := suite.followService.GetFollowingByType(user.ID, "artist", 5, 50)
+	suite.Require().NoError(err)
+	suite.Require().Len(past, 1)
+	suite.NotNil(past[0].Following)
+	suite.Empty(past[0].Following)
+
+	_, err = suite.followService.GetFollowingByType(user.ID, "radio_show", 5, 0)
+	suite.Error(err)
+}
+
 func (suite *FollowServiceIntegrationTestSuite) TestGetLibraryFollowingCounts_AllTypesInOneResult() {
 	user := suite.createTestUser()
 	artistID := suite.createTestArtist("Count Artist")

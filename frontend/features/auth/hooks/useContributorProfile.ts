@@ -8,9 +8,16 @@
  * and custom profile sections.
  */
 
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import {
+  useInfiniteQuery,
+  useQuery,
+  useMutation,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { apiRequest, API_ENDPOINTS } from '@/lib/api'
 import { queryKeys } from '@/lib/queryClient'
+import { getErrorStatus } from '@/lib/errors'
+import { EXPANDED_PAGE_SIZE, nextPageOffset } from '@/lib/pagedList'
 import { refetchAfterMutation } from '@/lib/refetchAfterMutation'
 import type {
   PublicProfileResponse,
@@ -23,7 +30,8 @@ import type {
   UpdatePrivacyInput,
   ActivityHeatmapResponse,
   PercentileRankings,
-  UserFollowingResponse,
+  ProfileFollowingType,
+  UserFollowingByType,
   UserFieldNotesResponse,
   AdvancementProgress,
 } from '../types'
@@ -124,38 +132,88 @@ export function usePercentileRankings(username: string) {
 // with an empty list, owner always gets the full list.
 // ============================================================================
 
-interface UseUserFollowingOptions {
-  type?: 'all' | 'artist' | 'venue' | 'label' | 'festival'
-  limit?: number
-  offset?: number
+/** Names per entity type before "Show all N". */
+const PROFILE_FOLLOWING_SUMMARY_NAMES = 10
+
+function fetchFollowingByType(
+  username: string,
+  query: { type: 'all' | ProfileFollowingType; limit: number; offset: number }
+): Promise<UserFollowingByType> {
+  const params = new URLSearchParams({
+    type: query.type,
+    limit: String(query.limit),
+    offset: String(query.offset),
+  })
+  return apiRequest<UserFollowingByType>(
+    `${API_ENDPOINTS.USERS.FOLLOWING_BY_TYPE(username)}?${params.toString()}`,
+    { method: 'GET' }
+  )
 }
 
 /**
- * Hook to fetch the entities a user follows (artists / venues / labels /
- * festivals), name+slug enriched.
+ * What a user follows, by entity type: the most recently followed
+ * `PROFILE_FOLLOWING_SUMMARY_NAMES` of each and each type's total.
  */
-export function useUserFollowing(
-  username: string,
-  options: UseUserFollowingOptions = {}
-) {
-  const { type = 'all', limit = 20, offset = 0 } = options
-
-  const params = new URLSearchParams()
-  params.set('type', type)
-  params.set('limit', String(limit))
-  params.set('offset', String(offset))
-
+export function useUserFollowingSummary(username: string) {
   return useQuery({
-    queryKey: queryKeys.contributor.following(username, type),
-    queryFn: async (): Promise<UserFollowingResponse> => {
-      return apiRequest<UserFollowingResponse>(
-        `${API_ENDPOINTS.USERS.FOLLOWING(username)}?${params.toString()}`,
-        { method: 'GET' }
-      )
-    },
+    queryKey: queryKeys.contributor.followingSummary(username),
+    queryFn: () =>
+      fetchFollowingByType(username, {
+        type: 'all',
+        limit: PROFILE_FOLLOWING_SUMMARY_NAMES,
+        offset: 0,
+      }),
     enabled: Boolean(username),
     staleTime: 5 * 60 * 1000,
     retry: false, // 404 = hidden by privacy settings — don't hammer it
+  })
+}
+
+/**
+ * One entity type opened in place, `EXPANDED_PAGE_SIZE` names a page.
+ *
+ * An answer without the type means the summary on screen is out of date: the
+ * member has since hidden the names, or unfollowed the last of them. The read
+ * then fails rather than showing an empty list, and the summary is read again.
+ */
+export function useUserFollowingExpanded(
+  username: string,
+  type: ProfileFollowingType,
+  enabled: boolean
+) {
+  const queryClient = useQueryClient()
+  const refreshSummary = () =>
+    void refetchAfterMutation(queryClient, queryKeys.contributor.followingSummary(username))
+
+  return useInfiniteQuery({
+    queryKey: queryKeys.contributor.followingExpanded(username, type),
+    queryFn: async ({ pageParam }) => {
+      let body: UserFollowingByType
+      try {
+        body = await fetchFollowingByType(username, {
+          type,
+          limit: EXPANDED_PAGE_SIZE,
+          offset: pageParam,
+        })
+      } catch (error) {
+        if (getErrorStatus(error) === 404) refreshSummary()
+        throw error
+      }
+      const group = body.types?.[0]
+      if (!group) {
+        refreshSummary()
+        throw new Error(`No ${type} names to open`)
+      }
+      return { following: group.following ?? [], total: group.total }
+    },
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, _pages, lastOffset) =>
+      nextPageOffset(lastOffset, lastPage.total),
+    enabled: enabled && Boolean(username),
+    // Always read again on opening: a cached list may be older than the
+    // summary it takes the place of.
+    staleTime: 0,
+    retry: false,
   })
 }
 

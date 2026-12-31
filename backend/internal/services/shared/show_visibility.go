@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	"psychic-homily-backend/internal/logger"
+	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	engagementm "psychic-homily-backend/internal/models/engagement"
 	"psychic-homily-backend/internal/services/contracts"
@@ -36,7 +37,8 @@ import (
 //     one, through handlers/shared.ShowRowVisible.
 //   - ShowVisibleTo is that same predicate with a LOOKUP in front, for a caller
 //     holding only an id. It is not a second spelling of the rule.
-//   - VisibleShowIDs asks VisibleShowPredicateSQL about many ids at once.
+//   - VisibleShowIDs asks VisibleShowPredicateSQL about many ids at once, and
+//     ShowExistsAndVisible about one.
 //   - VisibleShowPredicateSQL is the same rule over a shows-table alias, for a
 //     query already reading shows.
 //   - VisibleShowExistsSQL wraps that in a correlated EXISTS, for a query
@@ -57,6 +59,10 @@ import (
 //     the two predicates with the status inlined, for statement builders that
 //     return a bare string and have no argument list to bind into.
 //
+// VisibleSavedShows is no spelling of its own: it is the predicate over the shows
+// one person saved, so that every read of that list starts from the same rows.
+// ShowViewerByUserID builds the viewer for a caller that holds only a user id.
+//
 // They must all agree, and TestShowVisibilitySpellingsAgree in
 // show_visibility_test.go enumerates the whole viewer x status matrix against
 // every one of them, comparing each to a hand-written truth table rather than
@@ -67,7 +73,8 @@ import (
 //
 // EVERY spelling fails closed on the SHOW. A missing show row, a nil db, a zero
 // id and a failed lookup all resolve to "not visible" for a non-admin, except
-// that VisibleShowIDs returns a failed lookup for its caller to refuse on.
+// that VisibleShowIDs and ShowExistsAndVisible return a failed lookup for their
+// caller to refuse on.
 // CollectionItemNotHiddenSQL passes a missing ITEM, as its comment says, and so
 // is never the only gate on a row. Withholding a
 // publishable show's field notes is recoverable; publishing an unpublished
@@ -90,6 +97,11 @@ import (
 //     public tier, for every caller including admins. They are shared and
 //     cacheable, so their contents must not vary by credential, and every
 //     sibling listing in this codebase already reads approved-only.
+//   - One person's PRIVATE list, served to that person alone: their saved shows,
+//     the numbers drawn from those, their data export. These take the REAL
+//     viewer, so a submitter keeps their own unpublished show, and they must
+//     never be cached for anyone else. What leaves the site from such a list, a
+//     calendar file or a reminder email, carries public shows only.
 //
 // The second tier is why ShowViewer{} is spelled as a value rather than hidden
 // behind a PublicViewer() constructor: a caller passing it is making a choice,
@@ -215,6 +227,43 @@ func VisibleShowIDs(db *gorm.DB, showIDs []uint, viewer contracts.ShowViewer) (m
 		visible[id] = true
 	}
 	return visible, nil
+}
+
+// ShowExistsAndVisible is VisibleShowIDs for one show. Unlike ShowVisibleTo, it
+// answers false to an admin about a show that does not exist, and it returns a
+// failed lookup, for a caller that must not take one for a hidden show.
+func ShowExistsAndVisible(db *gorm.DB, showID uint, viewer contracts.ShowViewer) (bool, error) {
+	visible, err := VisibleShowIDs(db, []uint{showID}, viewer)
+	return visible[showID], err
+}
+
+// ShowViewerByUserID returns the account userID as a viewer of shows, for a
+// caller that is not handed the account's role. An account that does not exist is
+// no admin.
+func ShowViewerByUserID(db *gorm.DB, userID uint) (contracts.ShowViewer, error) {
+	var admins int64
+	if err := db.Model(&authm.User{}).Where("id = ? AND is_admin", userID).Count(&admins).Error; err != nil {
+		return contracts.ShowViewer{}, fmt.Errorf("failed to look up the viewer's role: %w", err)
+	}
+	return contracts.ShowViewer{UserID: userID, IsAdmin: admins > 0}, nil
+}
+
+// VisibleSavedShows starts a query over the user_bookmarks rows of the shows
+// viewer has saved and may see, joined to shows. Every list, count and answer
+// about a person's saved shows reads from it, because a show can be hidden after
+// it was saved, and a total that kept it would not match the rows.
+//
+// viewer.UserID also says WHOSE saves are read, so the zero viewer matches none.
+//
+// The save itself stays: it is back in all of them once the show is visible
+// again, and removing it does not go through here.
+func VisibleSavedShows(db *gorm.DB, viewer contracts.ShowViewer) *gorm.DB {
+	visible, args := VisibleShowPredicateSQL("shows", viewer)
+	return db.Table("user_bookmarks").
+		Joins("JOIN shows ON shows.id = user_bookmarks.entity_id").
+		Where("user_bookmarks.user_id = ? AND user_bookmarks.entity_type = ? AND user_bookmarks.action = ?",
+			viewer.UserID, engagementm.BookmarkEntityShow, engagementm.BookmarkActionSave).
+		Where(visible, args...)
 }
 
 // VisibleShowPredicateSQL returns a SQL condition, true for the rows of a shows

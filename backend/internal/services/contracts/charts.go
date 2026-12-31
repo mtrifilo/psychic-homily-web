@@ -383,7 +383,8 @@ type PersonalTopArtist struct {
 // over the requesting user's own engagement rows. Zeros are a valid shape (a
 // new user sees zeros and the frontend renders a "start marking shows" nudge);
 // TopVenue is nil until the user has a saved show with a venue, and
-// FirstActivityAt is nil until they have any bookmark row at all.
+// FirstActivityAt is nil until they have a follow or other bookmark, or a saved
+// show they may see.
 //
 // TopScenes / TopTags / TopArtists are empty slices (never nil) when the user
 // has no qualifying activity. Follow counts cover every Library follow entity
@@ -543,4 +544,8 @@ type ChartsServiceInterface interface {
 	// newest-first, paginated, for the /charts/featured-collection/history
 	// archive (PSY-1500). Returns the page plus the full-set total.
 	GetFeaturedCollectionHistory(limit, offset int) ([]FeaturedCollectionRun, int, error)
+	// GetPreviousFeaturedCollections returns the closed stints of that archive
+	// without its newest stint, newest-first and paginated, plus their total:
+	// the ledger under the archive page's lead card.
+	GetPreviousFeaturedCollections(limit, offset int) ([]FeaturedCollectionRun, int, error)
 }

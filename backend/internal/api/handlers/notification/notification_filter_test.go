@@ -391,6 +391,43 @@ func TestGetNotificationsHandler_Success(t *testing.T) {
 	}
 }
 
+func TestGetNotificationsHandler_HasMore(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		rows     int
+		wantRows int
+		wantMore bool
+	}{
+		{"short page", 1, 1, false},
+		{"exactly one page", 2, 2, false},
+		{"a row past the page", 3, 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := &testhelpers.MockNotificationFilterService{
+				GetUserNotificationsFn: func(_ contracts.ShowViewer, limit, offset int, _ ...string) ([]contracts.NotificationLogEntry, error) {
+					if offset != 4 {
+						t.Errorf("offset = %d, want 4", offset)
+					}
+					return make([]contracts.NotificationLogEntry, min(tc.rows, limit)), nil
+				},
+			}
+			h := NewNotificationFilterHandler(mock)
+			ctx := testhelpers.CtxWithUser(&authm.User{ID: 1})
+
+			resp, err := h.GetNotificationsHandler(ctx, &GetNotificationsRequest{Limit: 2, Offset: 4})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got := len(resp.Body.Notifications); got != tc.wantRows {
+				t.Errorf("rows = %d, want %d", got, tc.wantRows)
+			}
+			if resp.Body.HasMore != tc.wantMore {
+				t.Errorf("has_more = %v, want %v", resp.Body.HasMore, tc.wantMore)
+			}
+		})
+	}
+}
+
 func TestGetNotificationsHandler_TypesNarrowsListButNotUnreadCount(t *testing.T) {
 	var gotTypes []string
 	unreadCalls := 0

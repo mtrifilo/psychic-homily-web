@@ -2283,13 +2283,10 @@ const (
 // GetPersonalChartsStats returns the authed personal stats strip: all-time
 // aggregates over the requesting user's own user_bookmarks rows (PSY-352
 // composite-PK join-table conventions — aggregate queries, no counters).
-// Saved shows and the top venue count save rows uniformly, with no
-// status/cancellation gate: this is the user's own private list, and the
-// count matches the saved-shows page's total (both count bookmark rows;
-// DeleteShow removes those rows transactionally). First activity is the
-// MIN(created_at) across ALL the user's bookmark rows (any entity type or
-// action) — the day they first
-// engaged, not just their first show save.
+// Everything drawn from saved shows reads personalSavedShows, the rows of the
+// saved-shows page, so the count matches that page's total. A cancelled show
+// counts in both. First activity is the earliest save or follow of any kind,
+// not just their first show save, over the same rows.
 //
 // The top venue attributes each saved show to its primary venue — the
 // lowest-venue_id pick shared with the show page and most-anticipated
@@ -2325,14 +2322,20 @@ func (s *ChartsService) GetPersonalChartsStats(userID uint) (*contracts.Personal
 		VenueSlug         *string    `gorm:"column:venue_slug"`
 		SavedShowCount    *int       `gorm:"column:saved_show_count"`
 	}
-	// The stats subquery is one pass over the user's bookmark rows (FILTER
-	// clauses share the single user_id predicate, so the counts can't
-	// desynchronize on a future filter edit); the LEFT JOIN LATERAL folds in
-	// the top venue, NULL columns when the user has no venue-linked saves.
+	viewer, err := shared.ShowViewerByUserID(s.db, userID)
+	if err != nil {
+		return nil, err
+	}
+	// The saved count and the top venue read the same `saved` rows. The stats
+	// subquery is one pass over the user's bookmark rows (FILTER clauses share
+	// the single user_id predicate, so the follow counts can't desynchronize on
+	// a future filter edit); the LEFT JOIN LATERAL folds in the top venue, NULL
+	// columns when the user has no venue-linked saves.
 	var row personalRow
-	err := s.db.Raw(`
+	err = s.db.Raw(`
+		WITH saved AS (?)
 		SELECT
-			stats.saved_shows,
+			(SELECT COUNT(*) FROM saved) AS saved_shows,
 			stats.artists_followed,
 			stats.venues_followed,
 			stats.labels_followed,
@@ -2345,13 +2348,15 @@ func (s *ChartsService) GetPersonalChartsStats(userID uint) (*contracts.Personal
 			tv.saved_show_count
 		FROM (
 			SELECT
-				COUNT(*) FILTER (WHERE entity_type = ? AND action = ?) AS saved_shows,
 				COUNT(*) FILTER (WHERE entity_type = ? AND action = ?) AS artists_followed,
 				COUNT(*) FILTER (WHERE entity_type = ? AND action = ?) AS venues_followed,
 				COUNT(*) FILTER (WHERE entity_type = ? AND action = ?) AS labels_followed,
 				COUNT(*) FILTER (WHERE entity_type = ? AND action = ?) AS scenes_followed,
 				COUNT(*) FILTER (WHERE entity_type = ? AND action = ?) AS festivals_followed,
-				MIN(created_at) AS first_activity_at
+				LEAST(
+					MIN(created_at) FILTER (WHERE NOT (entity_type = ? AND action = ?)),
+					(SELECT MIN(saved_at) FROM saved)
+				) AS first_activity_at
 			FROM user_bookmarks
 			WHERE user_id = ?
 		) stats
@@ -2361,22 +2366,21 @@ func (s *ChartsService) GetPersonalChartsStats(userID uint) (*contracts.Personal
 				v.venue_name,
 				v.venue_slug,
 				COUNT(*) AS saved_show_count
-			FROM user_bookmarks ub
+			FROM saved
 			JOIN LATERAL `+primaryVenueLateralSQL(
-		"iv.id AS venue_id, iv.name AS venue_name, COALESCE(iv.slug, '') AS venue_slug", "ub.entity_id")+` v ON TRUE
-			WHERE ub.user_id = ? AND ub.entity_type = ? AND ub.action = ?
+		"iv.id AS venue_id, iv.name AS venue_name, COALESCE(iv.slug, '') AS venue_slug", "saved.show_id")+` v ON TRUE
 			GROUP BY v.venue_id, v.venue_name, v.venue_slug
 			ORDER BY saved_show_count DESC, v.venue_name ASC, v.venue_id ASC
 			LIMIT 1
 		) tv ON TRUE
-	`, engagementm.BookmarkEntityShow, engagementm.BookmarkActionSave,
+	`, s.personalSavedShows(viewer),
 		engagementm.BookmarkEntityArtist, engagementm.BookmarkActionFollow,
 		engagementm.BookmarkEntityVenue, engagementm.BookmarkActionFollow,
 		engagementm.BookmarkEntityLabel, engagementm.BookmarkActionFollow,
 		engagementm.BookmarkEntityScene, engagementm.BookmarkActionFollow,
 		engagementm.BookmarkEntityFestival, engagementm.BookmarkActionFollow,
-		userID,
-		userID, engagementm.BookmarkEntityShow, engagementm.BookmarkActionSave).Scan(&row).Error
+		engagementm.BookmarkEntityShow, engagementm.BookmarkActionSave,
+		userID).Scan(&row).Error
 	if err != nil {
 		return nil, fmt.Errorf("failed to get personal charts stats: %w", err)
 	}
@@ -2402,19 +2406,19 @@ func (s *ChartsService) GetPersonalChartsStats(userID uint) (*contracts.Personal
 		}
 	}
 
-	scenes, err := s.personalTopScenes(userID, personalTopScenesLimit)
+	scenes, err := s.personalTopScenes(viewer, personalTopScenesLimit)
 	if err != nil {
 		return nil, err
 	}
 	stats.TopScenes = scenes
 
-	tags, err := s.personalTopTags(userID, personalTopTagsLimit)
+	tags, err := s.personalTopTags(viewer, personalTopTagsLimit)
 	if err != nil {
 		return nil, err
 	}
 	stats.TopTags = tags
 
-	artists, err := s.personalTopArtists(userID, personalTopArtistsLimit)
+	artists, err := s.personalTopArtists(viewer, personalTopArtistsLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -2423,9 +2427,15 @@ func (s *ChartsService) GetPersonalChartsStats(userID uint) (*contracts.Personal
 	return stats, nil
 }
 
+// personalSavedShows is the subquery the personal stats read saved shows from:
+// one row, show_id and saved_at, for each show viewer saved and may see.
+func (s *ChartsService) personalSavedShows(viewer contracts.ShowViewer) *gorm.DB {
+	return shared.VisibleSavedShows(s.db, viewer).Select("user_bookmarks.entity_id AS show_id, user_bookmarks.created_at AS saved_at")
+}
+
 // personalTopScenes ranks metros (and city|state fallbacks from followed
 // scenes) by saved-show primary-venue metro hits plus scene follows.
-func (s *ChartsService) personalTopScenes(userID uint, limit int) ([]contracts.PersonalTopScene, error) {
+func (s *ChartsService) personalTopScenes(viewer contracts.ShowViewer, limit int) ([]contracts.PersonalTopScene, error) {
 	type sceneRow struct {
 		Metro    string  `gorm:"column:metro"`
 		City     string  `gorm:"column:city"`
@@ -2449,11 +2459,10 @@ func (s *ChartsService) personalTopScenes(userID uint, limit int) ([]contracts.P
 				''::text AS city,
 				''::text AS state,
 				COUNT(*)::int AS cnt
-			FROM user_bookmarks ub
+			FROM (?) saved
 			JOIN LATERAL `+primaryVenueLateralSQL(
-		"iv.metro, iv.city, iv.state", "ub.entity_id")+` v ON TRUE
-			WHERE ub.user_id = ? AND ub.entity_type = ? AND ub.action = ?
-			  AND v.metro IS NOT NULL AND v.metro <> ''
+		"iv.metro, iv.city, iv.state", "saved.show_id")+` v ON TRUE
+			WHERE v.metro IS NOT NULL AND v.metro <> ''
 			GROUP BY v.metro
 			UNION ALL
 			SELECT
@@ -2495,8 +2504,8 @@ func (s *ChartsService) personalTopScenes(userID uint, limit int) ([]contracts.P
 		         COALESCE(sc.state, r.state) ASC,
 		         r.metro ASC
 		LIMIT ?
-	`, userID, engagementm.BookmarkEntityShow, engagementm.BookmarkActionSave,
-		userID, engagementm.BookmarkEntityScene, engagementm.BookmarkActionFollow,
+	`, s.personalSavedShows(viewer),
+		viewer.UserID, engagementm.BookmarkEntityScene, engagementm.BookmarkActionFollow,
 		fetchLimit).Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("failed to get personal top scenes: %w", err)
@@ -2547,7 +2556,7 @@ func (s *ChartsService) personalTopScenes(userID uint, limit int) ([]contracts.P
 // show contributes once per distinct billed-artist tag (same transitive
 // model as GetTopTags / /shows?tags=), and each followed artist contributes
 // once per of their tags.
-func (s *ChartsService) personalTopTags(userID uint, limit int) ([]contracts.PersonalTopTag, error) {
+func (s *ChartsService) personalTopTags(viewer contracts.ShowViewer, limit int) ([]contracts.PersonalTopTag, error) {
 	type tagRow struct {
 		TagID    uint   `gorm:"column:tag_id"`
 		Name     string `gorm:"column:name"`
@@ -2558,11 +2567,10 @@ func (s *ChartsService) personalTopTags(userID uint, limit int) ([]contracts.Per
 	var rows []tagRow
 	err := s.db.Raw(`
 		WITH tagged AS (
-			SELECT et.tag_id, COUNT(DISTINCT ub.entity_id)::int AS cnt
-			FROM user_bookmarks ub
-			JOIN show_artists sa ON sa.show_id = ub.entity_id
+			SELECT et.tag_id, COUNT(DISTINCT saved.show_id)::int AS cnt
+			FROM (?) saved
+			JOIN show_artists sa ON sa.show_id = saved.show_id
 			JOIN entity_tags et ON et.entity_type = ? AND et.entity_id = sa.artist_id
-			WHERE ub.user_id = ? AND ub.entity_type = ? AND ub.action = ?
 			GROUP BY et.tag_id
 			UNION ALL
 			SELECT et.tag_id, COUNT(DISTINCT ub.entity_id)::int AS cnt
@@ -2583,10 +2591,10 @@ func (s *ChartsService) personalTopTags(userID uint, limit int) ([]contracts.Per
 		GROUP BY t.id, t.name, t.slug, t.category
 		ORDER BY count DESC, t.name ASC, t.id ASC
 		LIMIT ?
-	`, catalogm.TagEntityArtist,
-		userID, engagementm.BookmarkEntityShow, engagementm.BookmarkActionSave,
+	`, s.personalSavedShows(viewer),
 		catalogm.TagEntityArtist,
-		userID, engagementm.BookmarkEntityArtist, engagementm.BookmarkActionFollow,
+		catalogm.TagEntityArtist,
+		viewer.UserID, engagementm.BookmarkEntityArtist, engagementm.BookmarkActionFollow,
 		limit).Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("failed to get personal top tags: %w", err)
@@ -2607,7 +2615,7 @@ func (s *ChartsService) personalTopTags(userID uint, limit int) ([]contracts.Per
 
 // personalTopArtists ranks artists by combined all-time weight: one point per
 // saved show that bills them, plus one point if the user follows them.
-func (s *ChartsService) personalTopArtists(userID uint, limit int) ([]contracts.PersonalTopArtist, error) {
+func (s *ChartsService) personalTopArtists(viewer contracts.ShowViewer, limit int) ([]contracts.PersonalTopArtist, error) {
 	type artistRow struct {
 		ArtistID uint   `gorm:"column:artist_id"`
 		Name     string `gorm:"column:name"`
@@ -2618,9 +2626,8 @@ func (s *ChartsService) personalTopArtists(userID uint, limit int) ([]contracts.
 	err := s.db.Raw(`
 		WITH hits AS (
 			SELECT sa.artist_id, COUNT(*)::int AS cnt
-			FROM user_bookmarks ub
-			JOIN show_artists sa ON sa.show_id = ub.entity_id
-			WHERE ub.user_id = ? AND ub.entity_type = ? AND ub.action = ?
+			FROM (?) saved
+			JOIN show_artists sa ON sa.show_id = saved.show_id
 			GROUP BY sa.artist_id
 			UNION ALL
 			SELECT ub.entity_id AS artist_id, 1 AS cnt
@@ -2637,8 +2644,8 @@ func (s *ChartsService) personalTopArtists(userID uint, limit int) ([]contracts.
 		GROUP BY a.id, a.name, a.slug
 		ORDER BY count DESC, a.name ASC, a.id ASC
 		LIMIT ?
-	`, userID, engagementm.BookmarkEntityShow, engagementm.BookmarkActionSave,
-		userID, engagementm.BookmarkEntityArtist, engagementm.BookmarkActionFollow,
+	`, s.personalSavedShows(viewer),
+		viewer.UserID, engagementm.BookmarkEntityArtist, engagementm.BookmarkActionFollow,
 		limit).Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("failed to get personal top artists: %w", err)

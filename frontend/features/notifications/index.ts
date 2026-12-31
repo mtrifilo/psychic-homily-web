@@ -41,6 +41,7 @@ export {
   useDeleteFilter,
   useQuickCreateFilter,
   useUserNotifications,
+  useNotificationInbox,
   useUnreadNotificationCount,
   useMarkNotificationsRead,
 } from './hooks'

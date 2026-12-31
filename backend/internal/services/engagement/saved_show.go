@@ -1,7 +1,6 @@
 package engagement
 
 import (
-	"errors"
 	"fmt"
 	"time"
 
@@ -39,9 +38,9 @@ func NewSavedShowService(database *gorm.DB) *SavedShowService {
 // none is.
 func (s *SavedShowService) SetSignupSteps(recorder *signupsteps.Recorder) { s.signupSteps = recorder }
 
-// SaveShow saves a show to a user's list
-// Note: Unlike the original plan, this allows saving shows of any status (pending/approved/rejected)
-// as per user requirements
+// SaveShow saves a show to a user's list. A show the user may not see is refused
+// as one that does not exist, so a submitter can save their own unpublished show
+// and nobody else but an admin can.
 func (s *SavedShowService) SaveShow(userID, showID uint) error {
 	if err := s.saveShow(userID, showID); err != nil {
 		return err
@@ -61,13 +60,16 @@ func (s *SavedShowService) saveShow(userID, showID uint) error {
 		return fmt.Errorf("database not initialized")
 	}
 
-	// Check if show exists
-	var show catalogm.Show
-	if err := s.db.First(&show, showID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return apperrors.ErrShowNotFound(showID)
-		}
+	viewer, err := shared.ShowViewerByUserID(s.db, userID)
+	if err != nil {
+		return err
+	}
+	visible, err := shared.ShowExistsAndVisible(s.db, showID, viewer)
+	if err != nil {
 		return fmt.Errorf("failed to verify show: %w", err)
+	}
+	if !visible {
+		return apperrors.ErrShowNotFound(showID)
 	}
 
 	if err := s.bookmark.CreateBookmark(userID, engagementm.BookmarkEntityShow, showID, engagementm.BookmarkActionSave); err != nil {
@@ -76,7 +78,9 @@ func (s *SavedShowService) saveShow(userID, showID uint) error {
 	return nil
 }
 
-// UnsaveShow removes a show from a user's list
+// UnsaveShow removes a show from a user's list, also one the user may no longer
+// see, so a save can always be taken back. Success therefore tells whoever saved
+// it that the show was hidden, not deleted.
 func (s *SavedShowService) UnsaveShow(userID, showID uint) error {
 	if s.db == nil {
 		return fmt.Errorf("database not initialized")
@@ -94,18 +98,18 @@ func (s *SavedShowService) UnsaveShow(userID, showID uint) error {
 }
 
 // savedShowRef pairs a saved show's ID with when the user saved it. The slice
-// order is the response order, so each list path (saved-at vs event-date) picks
-// its ordering once, up front, and hydration stays order-agnostic.
+// order is the response order, so hydration stays order-agnostic.
 type savedShowRef struct {
 	ShowID  uint
 	SavedAt time.Time
 }
 
-// GetUserSavedShows retrieves shows saved by a user.
+// GetUserSavedShows retrieves the shows a user saved and may see
+// (shared.VisibleSavedShows). The total counts the same rows the pages hold.
 //
 // timeFilter selects the partition and ordering:
 //   - "" — every saved show, most recently saved first (the original
-//     behavior; the iOS app and the iCal calendar feed rely on it).
+//     behavior; the iOS app relies on it).
 //   - "upcoming" — shows whose venue-local event date is today or later,
 //     soonest first.
 //   - "past" — shows whose venue-local event date has passed, most recent
@@ -115,59 +119,41 @@ func (s *SavedShowService) GetUserSavedShows(userID uint, limit, offset int, tim
 		return nil, 0, fmt.Errorf("database not initialized")
 	}
 
-	var refs []savedShowRef
-	var total int64
-
-	switch timeFilter {
-	case "":
-		// Page over bookmarks (created_at DESC) exactly as before.
-		bookmarks, bookmarkTotal, err := s.bookmark.GetUserBookmarks(userID, engagementm.BookmarkEntityShow, engagementm.BookmarkActionSave, limit, offset)
-		if err != nil {
-			return nil, 0, fmt.Errorf("failed to get saved shows: %w", err)
-		}
-		total = bookmarkTotal
-		refs = make([]savedShowRef, len(bookmarks))
-		for i, b := range bookmarks {
-			refs[i] = savedShowRef{ShowID: b.EntityID, SavedAt: b.CreatedAt}
-		}
-	case "upcoming", "past":
-		var err error
-		refs, total, err = s.savedShowPageByEventDate(userID, limit, offset, timeFilter)
-		if err != nil {
-			return nil, 0, err
-		}
-	default:
-		return nil, 0, fmt.Errorf("invalid time filter: %q", timeFilter)
+	viewer, err := shared.ShowViewerByUserID(s.db, userID)
+	if err != nil {
+		return nil, 0, err
 	}
-
+	refs, total, err := s.savedShowPage(viewer, limit, offset, timeFilter)
+	if err != nil {
+		return nil, 0, err
+	}
 	return s.hydrateSavedShows(refs, total)
 }
 
-// savedShowPageByEventDate pages over a user's saved shows partitioned and
-// ordered by event date, venue-timezone-aware. Unlike the saved-at path (which
-// pages over bookmarks and then fetches shows), the date partition has to live
-// on the shows side of the join, so this pages over shows joined to bookmarks.
-func (s *SavedShowService) savedShowPageByEventDate(userID uint, limit, offset int, timeFilter string) ([]savedShowRef, int64, error) {
+// savedShowPage selects one page of a user's saved shows and counts them all,
+// ordered as GetUserSavedShows says.
+func (s *SavedShowService) savedShowPage(viewer contracts.ShowViewer, limit, offset int, timeFilter string) ([]savedShowRef, int64, error) {
 	// The venue-local boundary itself is shared.VenueLocalDateCondition, so this
 	// list, the artist page and the venue page cannot disagree about whether a
 	// given show is still upcoming.
-	dateCondition := shared.VenueLocalDateCondition(timeFilter)
-	order := "shows.event_date ASC, shows.id ASC"
-	if timeFilter == "past" {
+	var dateCondition, order string
+	switch timeFilter {
+	case "":
+		order = "user_bookmarks.created_at DESC, user_bookmarks.id DESC"
+	case "upcoming":
+		dateCondition = shared.VenueLocalDateCondition(timeFilter)
+		order = "shows.event_date ASC, shows.id ASC"
+	case "past":
+		dateCondition = shared.VenueLocalDateCondition(timeFilter)
 		order = "shows.event_date DESC, shows.id DESC"
+	default:
+		return nil, 0, fmt.Errorf("invalid time filter: %q", timeFilter)
 	}
 
 	// Fresh builder per query: GORM builders accumulate clauses, so Count and
 	// Find must not share one.
 	baseQuery := func() *gorm.DB {
-		q := s.db.Table("user_bookmarks").
-			Joins("JOIN shows ON shows.id = user_bookmarks.entity_id").
-			Where("user_bookmarks.user_id = ? AND user_bookmarks.entity_type = ? AND user_bookmarks.action = ?",
-				userID, engagementm.BookmarkEntityShow, engagementm.BookmarkActionSave)
-		// Guarded rather than applied unconditionally: GORM silently DROPS an
-		// empty Where, so routing "all" in here would return every saved show
-		// with no error and an unpartitioned total. Only the caller's upstream
-		// validation stops that today.
+		q := shared.VisibleSavedShows(s.db, viewer)
 		if dateCondition != "" {
 			q = q.Joins(shared.VenueTZJoin).Where(dateCondition)
 		}
@@ -205,7 +191,7 @@ func (s *SavedShowService) hydrateSavedShows(refs []savedShowRef, total int64) (
 		return []*contracts.SavedShowResponse{}, total, nil
 	}
 
-	// Fetch shows with associations (no status filter - user can save any show)
+	// No status filter: the refs are already the shows the user may see.
 	var shows []catalogm.Show
 	err := s.db.Preload("Venues").
 		Where("id IN ?", showIDs).
@@ -383,23 +369,38 @@ func (s *SavedShowService) buildShowResponse(show *catalogm.Show, artistsByShow 
 	}
 }
 
-// IsShowSaved checks if a show is saved by a user
+// IsShowSaved checks if a show is saved by a user. A show the user may not see
+// answers false, as one that does not exist does.
 func (s *SavedShowService) IsShowSaved(userID, showID uint) (bool, error) {
-	if s.db == nil {
-		return false, fmt.Errorf("database not initialized")
-	}
-
-	return s.bookmark.IsBookmarked(userID, engagementm.BookmarkEntityShow, showID, engagementm.BookmarkActionSave)
+	saved, err := s.GetSavedShowIDs(userID, []uint{showID})
+	return saved[showID], err
 }
 
-// GetSavedShowIDs returns a set of show IDs that a user has saved
-// Useful for batch checking (e.g., mark which shows in a list are saved)
+// GetSavedShowIDs returns which of showIDs a user has saved and may see, as a
+// set. Useful for batch checking (e.g., mark which shows in a list are saved).
 func (s *SavedShowService) GetSavedShowIDs(userID uint, showIDs []uint) (map[uint]bool, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not initialized")
 	}
 
-	return s.bookmark.GetBookmarkedEntityIDs(userID, engagementm.BookmarkEntityShow, engagementm.BookmarkActionSave, showIDs)
+	saved := make(map[uint]bool)
+	if len(showIDs) == 0 {
+		return saved, nil
+	}
+	viewer, err := shared.ShowViewerByUserID(s.db, userID)
+	if err != nil {
+		return nil, err
+	}
+	var ids []uint
+	if err := shared.VisibleSavedShows(s.db, viewer).
+		Where("user_bookmarks.entity_id IN ?", showIDs).
+		Pluck("user_bookmarks.entity_id", &ids).Error; err != nil {
+		return nil, fmt.Errorf("failed to get saved show IDs: %w", err)
+	}
+	for _, id := range ids {
+		saved[id] = true
+	}
+	return saved, nil
 }
 
 // GetSaveCount returns the public save count for a show. Delegates to
@@ -429,8 +430,8 @@ func (s *SavedShowService) GetSaveCount(showID uint) (int, error) {
 //   - Only APPROVED shows contribute a non-zero count (see below).
 //   - POST /shows/saves/batch shares the public-read rate-limit budget.
 //
-// Only APPROVED shows contribute a count. A show can be saved while it is
-// pending, rejected, or private (SaveShow deliberately allows any status), and
+// Only APPROVED shows contribute a count. A pending, rejected or private show can
+// hold saves, made by its submitter or before it was hidden, and
 // GET /shows/{id} already 404s those for anyone but the submitter and admins.
 // Without the status filter the public count would be a side channel revealing
 // that a hidden show exists and has engagement — enumerable across the whole
@@ -466,7 +467,7 @@ func (s *SavedShowService) GetBatchSaveCounts(showIDs []uint) (map[uint]int, err
 		Where("user_bookmarks.entity_type = ? AND user_bookmarks.entity_id IN ? AND user_bookmarks.action = ?",
 			engagementm.BookmarkEntityShow, showIDs, engagementm.BookmarkActionSave,
 		).
-		Where("shows.status = ?", catalogm.ShowStatusApproved).
+		Where(shared.PublicShowPredicateSQL("shows")).
 		Group("user_bookmarks.entity_id").
 		Find(&rows).Error
 	if err != nil {

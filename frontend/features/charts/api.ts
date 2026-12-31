@@ -18,6 +18,9 @@ export const chartEndpoints = {
   FEATURED_COLLECTION_HISTORY: `${API_BASE_URL}/charts/featured-collection/history`,
 } as const
 
+/** The last page of 50 rows the chart endpoints serve: they refuse offsets past 10,000. */
+export const CHART_MAX_PAGE = 201
+
 export const chartQueryKeys = {
   all: ['charts'] as const,
   mostActiveArtists: (
@@ -73,4 +76,6 @@ export const chartQueryKeys = {
   featuredCollection: ['charts', 'featured-collection'] as const,
   featuredCollectionHistory: (limit: number, offset = 0) =>
     ['charts', 'featured-collection', 'history', limit, offset] as const,
+  previousFeaturedCollections: (limit: number, offset = 0) =>
+    ['charts', 'featured-collection', 'previous', limit, offset] as const,
 } as const

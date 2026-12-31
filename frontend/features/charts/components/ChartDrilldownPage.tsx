@@ -33,6 +33,7 @@ import {
   useOnTheRadio,
   useOpenersToWatch,
 } from '../hooks'
+import { CHART_MAX_PAGE } from '../api'
 import {
   archiveHref,
   formatWindowContext,
@@ -55,7 +56,6 @@ import { SceneSwitcher } from './SceneSwitcher'
 import { ZeroResultSceneSuggestions } from './ZeroResultSceneSuggestions'
 
 const PAGE_SIZE = 50
-const MAX_PAGE = 201 // Backend offsets are capped at 10,000.
 const pageParser = parseAsInteger.withDefault(1)
 const WINDOW_LABELS: Record<RollingChartWindow, string> = {
   month: 'This Month',
@@ -178,7 +178,7 @@ export function ChartDrilldownPage({ module }: { module: ChartModuleSlug }) {
     'page',
     pageParser.withOptions({ history: 'replace', startTransition })
   )
-  const page = Math.min(MAX_PAGE, Math.max(1, rawPage))
+  const page = Math.min(CHART_MAX_PAGE, Math.max(1, rawPage))
   const offset = (page - 1) * PAGE_SIZE
   const { isAuthenticated, user } = useAuthContext()
 
@@ -204,12 +204,12 @@ export function ChartDrilldownPage({ module }: { module: ChartModuleSlug }) {
   useEffect(() => {
     if (
       rawPage < 1 ||
-      rawPage > MAX_PAGE ||
+      rawPage > CHART_MAX_PAGE ||
       (scene &&
         (!sceneHasValidShape || (sceneValidationComplete && !selectedScene)))
     ) {
       if (rawPage < 1) void setPage(null)
-      if (rawPage > MAX_PAGE) void setPage(MAX_PAGE)
+      if (rawPage > CHART_MAX_PAGE) void setPage(CHART_MAX_PAGE)
       if (scene) void setScene(null)
     }
   }, [
@@ -588,7 +588,7 @@ export function ChartDrilldownPage({ module }: { module: ChartModuleSlug }) {
       break
   }
 
-  const reachableTotal = Math.min(total, MAX_PAGE * PAGE_SIZE)
+  const reachableTotal = Math.min(total, CHART_MAX_PAGE * PAGE_SIZE)
   const totalPages = Math.max(1, Math.ceil(reachableTotal / PAGE_SIZE))
   const pageOutOfRange = !isLoading && total > 0 && page > totalPages
   useEffect(() => {
@@ -830,7 +830,7 @@ export function ChartDrilldownPage({ module }: { module: ChartModuleSlug }) {
             The row summary stays outside the pager rather than riding along as
             `captionRange`, which cannot express either half of it: the pager
             returns null at one page and would take the summary with it, and
-            the MAX_PAGE cap note has no slot in that prop.
+            the CHART_MAX_PAGE cap note has no slot in that prop.
           */}
           <p className="font-data text-xs text-muted-foreground">
             Showing {showingRange} of {total.toLocaleString()}

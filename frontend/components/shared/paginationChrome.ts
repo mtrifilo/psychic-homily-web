@@ -73,6 +73,9 @@ export function clampToPageCount(page: number, totalPages: number): number {
   return Math.min(toPageNumber(page, 1), toPageNumber(totalPages, 1))
 }
 
+/** Rows per page of a public list that pages by `?page=`. */
+export const LIST_PAGE_SIZE = 50
+
 /** A slot in the rendered page strip: a page number, or a collapsed gap. */
 export type PaginationWindowItem = number | 'ellipsis'
 

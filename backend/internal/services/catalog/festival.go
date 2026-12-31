@@ -173,10 +173,12 @@ func (s *FestivalService) GetFestivalBySlug(slug string) (*contracts.FestivalDet
 	return s.buildDetailResponse(&festival)
 }
 
-// ListFestivals retrieves festivals with optional filtering
-func (s *FestivalService) ListFestivals(filters map[string]interface{}) ([]*contracts.FestivalListResponse, error) {
+// ListFestivals returns the festivals matching filters, latest start date
+// first, and how many match across every page. A limit of zero returns every
+// row from offset on.
+func (s *FestivalService) ListFestivals(filters map[string]interface{}, limit, offset int) ([]*contracts.FestivalListResponse, int64, error) {
 	if s.db == nil {
-		return nil, fmt.Errorf("database not initialized")
+		return nil, 0, fmt.Errorf("database not initialized")
 	}
 
 	query := s.db.Model(&catalogm.Festival{})
@@ -210,13 +212,24 @@ func (s *FestivalService) ListFestivals(filters map[string]interface{}) ([]*cont
 		)
 	}
 
-	// Order by start_date DESC, name ASC
-	query = query.Order("start_date DESC, name ASC")
+	var total int64
+	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		return nil, 0, fmt.Errorf("failed to count festivals: %w", err)
+	}
+
+	// Two festivals can share a start date and a name: the id makes the order
+	// total, so pages never overlap or skip a row.
+	query = query.Order("start_date DESC, name ASC, id ASC")
+	if limit > 0 {
+		query = query.Limit(limit)
+	}
+	if offset > 0 {
+		query = query.Offset(offset)
+	}
 
 	var festivals []catalogm.Festival
-	err := query.Find(&festivals).Error
-	if err != nil {
-		return nil, fmt.Errorf("failed to list festivals: %w", err)
+	if err := query.Find(&festivals).Error; err != nil {
+		return nil, 0, fmt.Errorf("failed to list festivals: %w", err)
 	}
 
 	// Batch-load artist counts and venue counts
@@ -276,7 +289,7 @@ func (s *FestivalService) ListFestivals(filters map[string]interface{}) ([]*cont
 		}
 	}
 
-	return responses, nil
+	return responses, total, nil
 }
 
 // SearchFestivals searches for festivals by name using ILIKE matching

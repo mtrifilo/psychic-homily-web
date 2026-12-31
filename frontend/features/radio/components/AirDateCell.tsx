@@ -1,3 +1,4 @@
+import { useHydrated } from '@/lib/hooks/common/useHydrated'
 import {
   formatLocalAirDate,
   formatLocalTimeRange,
@@ -52,6 +53,9 @@ export function airDateCellText(
  * DATE td; the time line opts back out of the uppercase transform so any
  * future lowercase copy renders as designed. Windowless rows (null starts_at)
  * get the date line only.
+ *
+ * The server does not know the viewer's zone, so its HTML and the hydration
+ * render carry the station's own date, with the time line's space held.
  */
 export function AirDateCellContent({
   startsAt,
@@ -59,9 +63,14 @@ export function AirDateCellContent({
   airDate,
   withYear,
 }: AirDateCellContentProps) {
-  const { dateLine, timeBlock } = airDateCellText(startsAt, endsAt, airDate, {
-    withYear,
-  })
+  const hydrated = useHydrated()
+  const local = airDateCellText(startsAt, endsAt, airDate, { withYear })
+  const { dateLine, timeBlock } = hydrated
+    ? local
+    : {
+        ...airDateCellText(null, null, airDate, { withYear }),
+        timeBlock: local.timeBlock && '\u00a0',
+      }
   return (
     <>
       <span className="block">{dateLine}</span>

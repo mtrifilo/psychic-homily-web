@@ -102,7 +102,10 @@ export interface AlertShowItem {
 /** GET /me/notifications response shape */
 export interface NotificationListResponse {
   notifications: NotificationLogEntry[]
+  /** The whole inbox's unread rows, not this page's. */
   unread_count: number
+  /** Whether rows follow this page. Absent from a backend that predates it. */
+  has_more?: boolean
 }
 
 /** POST /me/notifications/mark-read response shape */

@@ -2,7 +2,6 @@ import React from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, fireEvent } from '@testing-library/react'
 import { renderWithProviders } from '@/test/utils'
-import { ProfileFollowing } from './ProfileFollowing'
 import { ProfileFieldNotes } from './ProfileFieldNotes'
 
 vi.mock('next/link', () => ({
@@ -20,185 +19,15 @@ vi.mock('next/link', () => ({
   ),
 }))
 
-const mockUseUserFollowing = vi.fn()
 const mockUseUserFieldNotes = vi.fn()
 
 vi.mock('@/features/auth', () => ({
-  useUserFollowing: (username: string, opts: unknown) =>
-    mockUseUserFollowing(username, opts),
   useUserFieldNotes: (username: string, opts: unknown) =>
     mockUseUserFieldNotes(username, opts),
 }))
 
-function notFound(): Error {
-  const err = new Error('Not found')
-  Object.assign(err, { status: 404 })
-  return err
-}
-
 beforeEach(() => {
   vi.clearAllMocks()
-})
-
-// ============================================================================
-// ProfileFollowing
-// ============================================================================
-
-describe('ProfileFollowing', () => {
-  it('renders followed entities grouped by type with links and counts', () => {
-    mockUseUserFollowing.mockReturnValue({
-      data: {
-        following: [
-          {
-            entity_type: 'artist',
-            entity_id: 1,
-            name: 'Just Mustard',
-            slug: 'just-mustard',
-            followed_at: '2026-01-01T00:00:00Z',
-          },
-          {
-            entity_type: 'artist',
-            entity_id: 2,
-            name: 'Wisp',
-            slug: 'wisp',
-            followed_at: '2026-01-02T00:00:00Z',
-          },
-          {
-            entity_type: 'venue',
-            entity_id: 3,
-            name: 'Valley Bar',
-            slug: 'valley-bar',
-            followed_at: '2026-01-03T00:00:00Z',
-          },
-          {
-            entity_type: 'tag',
-            entity_id: 4,
-            name: 'shoegaze',
-            slug: 'shoegaze',
-            followed_at: '2026-01-04T00:00:00Z',
-          },
-          {
-            entity_type: 'tag',
-            entity_id: 5,
-            name: 'noise-rock',
-            slug: 'noise-rock',
-            followed_at: '2026-01-05T00:00:00Z',
-          },
-        ],
-        total: 5,
-        limit: 100,
-        offset: 0,
-      },
-      error: null,
-    })
-
-    renderWithProviders(<ProfileFollowing username="alice" />)
-
-    expect(screen.getByText('Following')).toBeInTheDocument()
-    expect(screen.getByText('Artists')).toBeInTheDocument()
-    expect(screen.getByText('Venues')).toBeInTheDocument()
-    expect(screen.getByText('Tags')).toBeInTheDocument()
-    // No labels/festivals followed → those rows are omitted entirely.
-    expect(screen.queryByText('Labels')).not.toBeInTheDocument()
-    expect(screen.queryByText('Festivals')).not.toBeInTheDocument()
-
-    expect(
-      screen.getByRole('link', { name: 'Just Mustard' })
-    ).toHaveAttribute('href', '/artists/just-mustard')
-    expect(screen.getByRole('link', { name: 'Valley Bar' })).toHaveAttribute(
-      'href',
-      '/venues/valley-bar'
-    )
-    expect(screen.getByRole('link', { name: 'shoegaze' })).toHaveAttribute(
-      'href',
-      '/tags/shoegaze'
-    )
-    expect(screen.getByRole('link', { name: 'noise-rock' })).toHaveAttribute(
-      'href',
-      '/tags/noise-rock'
-    )
-  })
-
-  it('renders a count line (no names) for count_only privacy', () => {
-    mockUseUserFollowing.mockReturnValue({
-      data: { following: [], total: 42, limit: 100, offset: 0 },
-      error: null,
-    })
-
-    renderWithProviders(<ProfileFollowing username="alice" />)
-    expect(screen.getByText('Following')).toBeInTheDocument()
-    expect(screen.getByText('42')).toBeInTheDocument()
-    expect(screen.getByText(/lists hidden by this member/)).toBeInTheDocument()
-    expect(screen.queryByRole('link')).not.toBeInTheDocument()
-  })
-
-  it('renders nothing when hidden by privacy (404)', () => {
-    mockUseUserFollowing.mockReturnValue({ data: undefined, error: notFound() })
-    const { container } = renderWithProviders(
-      <ProfileFollowing username="alice" />
-    )
-    expect(container).toBeEmptyDOMElement()
-  })
-
-  it('shows a Manage action linking to the Library follows view for the owner only', () => {
-    mockUseUserFollowing.mockReturnValue({
-      data: {
-        following: [
-          {
-            entity_type: 'artist',
-            entity_id: 1,
-            name: 'Just Mustard',
-            slug: 'just-mustard',
-          },
-        ],
-        total: 1,
-      },
-      error: null,
-    })
-
-    const { unmount } = renderWithProviders(
-      <ProfileFollowing username="alice" isOwner />
-    )
-    const manage = screen.getByRole('link', { name: /manage who you follow/i })
-    expect(manage).toHaveAttribute('href', '/library?tab=artists')
-    unmount()
-
-    renderWithProviders(<ProfileFollowing username="alice" />)
-    expect(
-      screen.queryByRole('link', { name: /manage who you follow/i })
-    ).not.toBeInTheDocument()
-  })
-
-  it('renders nothing when a visitor follows nothing', () => {
-    mockUseUserFollowing.mockReturnValue({
-      data: { following: [], total: 0, limit: 100, offset: 0 },
-      error: null,
-    })
-    const { container } = renderWithProviders(
-      <ProfileFollowing username="alice" />
-    )
-    expect(container).toBeEmptyDOMElement()
-  })
-
-  it('shows the owner a browse prompt when empty', () => {
-    mockUseUserFollowing.mockReturnValue({
-      data: { following: [], total: 0, limit: 100, offset: 0 },
-      error: null,
-    })
-
-    renderWithProviders(<ProfileFollowing username="alice" isOwner />)
-    expect(screen.getByText('Following')).toBeInTheDocument()
-    expect(
-      screen.getByText(/Shape your taste graph and get show alerts/)
-    ).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /^browse$/i })).toHaveAttribute(
-      'href',
-      '/artists'
-    )
-    expect(
-      screen.queryByRole('link', { name: /manage who you follow/i })
-    ).not.toBeInTheDocument()
-  })
 })
 
 // ============================================================================

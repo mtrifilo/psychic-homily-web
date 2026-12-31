@@ -169,6 +169,9 @@ const CollectionSortDefault = ""
 // "popular" ordering. PSY-352.
 const CollectionSortPopular = "popular"
 
+// CollectionSortRecent orders by creation, newest first.
+const CollectionSortRecent = "recent"
+
 // CollectionDetailResponse represents the full collection data returned to clients.
 // Description is the raw markdown source; DescriptionHTML is rendered + sanitized
 // HTML produced on each read via utils.MarkdownRenderer (goldmark + bluemonday),

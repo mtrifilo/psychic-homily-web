@@ -756,6 +756,33 @@ func (suite *CollectionServiceIntegrationTestSuite) TestListCollections_FilterBy
 	suite.Equal(titleMatch.ID, resp[1].ID)
 }
 
+// TestListCollections_RecentSort: newest created first, whatever was updated
+// last or matches a search best, one collection per page row.
+func (suite *CollectionServiceIntegrationTestSuite) TestListCollections_RecentSort() {
+	creator := suite.createTestUser("RecentSortCreator")
+	older := suite.createPublicCollection(creator, "Indie Anthems")
+	newer := suite.createPublicCollection(creator, "Eclectic Mix")
+	suite.updateCollectionDescription(newer.Slug, creator.ID, "indie")
+	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	suite.Require().NoError(suite.db.Exec(
+		"UPDATE collections SET created_at = ?, updated_at = ? WHERE id = ?", created, created.AddDate(0, 6, 0), older.ID).Error)
+	suite.Require().NoError(suite.db.Exec(
+		"UPDATE collections SET created_at = ?, updated_at = ? WHERE id = ?", created.AddDate(0, 1, 0), created.AddDate(0, 1, 0), newer.ID).Error)
+
+	for _, search := range []string{"", "indie"} {
+		var ids []uint
+		for offset := range 2 {
+			page, total, err := suite.collectionService.ListCollections(
+				contracts.CollectionFilters{Sort: contracts.CollectionSortRecent, Search: search}, 1, offset)
+			suite.Require().NoError(err)
+			suite.Equal(int64(2), total)
+			suite.Require().Len(page, 1)
+			ids = append(ids, page[0].ID)
+		}
+		suite.Equal([]uint{newer.ID, older.ID}, ids, "search %q", search)
+	}
+}
+
 // TestListCollections_FilterBySearch_CaseInsensitive confirms ILIKE behavior:
 // searching for "PUNK" (uppercase) matches a collection titled "Phoenix punk
 // bands" (lowercase). Existing case test for the title only; this widens the

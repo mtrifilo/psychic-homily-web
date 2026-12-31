@@ -145,6 +145,31 @@ func TestGetUserFollowing_CountOnlyServiceError(t *testing.T) {
 	testhelpers.AssertHumaError(t, err, 500)
 }
 
+// --- GetUserFollowingByTypeHandler ---
+
+func TestGetUserFollowingByType_ServiceErrors(t *testing.T) {
+	broken := errors.New("query failed")
+	for name, follow := range map[string]*testhelpers.MockFollowService{
+		"total": {
+			CountUserFollowingFn: func(uint) (int64, error) { return 0, broken },
+		},
+		"groups": {
+			GetFollowingByTypeFn: func(uint, string, int, int) ([]*contracts.FollowingTypeGroup, error) {
+				return nil, broken
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := NewContributorProfileHandler(&testhelpers.MockContributorProfileService{},
+				listsMockUserService(t, 7, listsVisibleSettings()), follow, nil)
+			_, err := h.GetUserFollowingByTypeHandler(context.Background(), &GetUserFollowingByTypeRequest{
+				Username: "publicuser", Type: "all", Limit: 10,
+			})
+			testhelpers.AssertHumaError(t, err, 500)
+		})
+	}
+}
+
 // --- GetUserFieldNotesHandler ---
 
 func TestGetUserFieldNotes_ServiceError(t *testing.T) {

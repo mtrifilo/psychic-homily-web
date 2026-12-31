@@ -320,9 +320,9 @@ export function useFeaturedCollection(enabled = true) {
 
 /**
  * Featured-collection picks archive (PSY-1500 / PSY-1501). Returns every
- * featuring stint newest-first, so the archive page can peel the newest run
- * off as the lead editorial card and render closed runs as the ledger. The
- * Broadsheet card (PSY-1411) uses it only to decide whether a closed run
+ * featuring stint newest-first; the archive page reads only the newest, its
+ * lead card (the ledger is `usePreviousFeaturedCollections`). The Broadsheet
+ * card (PSY-1411) uses it only to decide whether a closed run
  * exists (gating "previously featured →"; limit 100). Optional `enabled` lets
  * the card skip the request when nothing is featured.
  */
@@ -342,6 +342,27 @@ export function useFeaturedCollectionHistory(
         { method: 'GET' }
       ),
     enabled,
+  })
+}
+
+/**
+ * One page of the featured archive's ledger: its closed runs without the
+ * newest run, newest first. `total` counts these runs alone.
+ */
+export function usePreviousFeaturedCollections(limit: number, offset = 0) {
+  const queryKey = chartQueryKeys.previousFeaturedCollections(limit, offset)
+  return useQuery({
+    queryKey,
+    placeholderData: keepPreviousChartPage<FeaturedCollectionHistoryResponse>(queryKey),
+    queryFn: () =>
+      apiRequest<FeaturedCollectionHistoryResponse>(
+        withParams(chartEndpoints.FEATURED_COLLECTION_HISTORY, {
+          previous: 'true',
+          limit,
+          offset: offset || undefined,
+        }),
+        { method: 'GET' }
+      ),
   })
 }
 

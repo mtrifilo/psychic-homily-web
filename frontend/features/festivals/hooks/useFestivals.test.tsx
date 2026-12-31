@@ -86,6 +86,17 @@ describe('useFestivals', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
     expect(mockApiRequest.mock.calls[0][0]).toContain('series_slug=coachella')
   })
+
+  it('asks for one page', async () => {
+    mockApiRequest.mockResolvedValueOnce({ festivals: [], count: 0, total: 0 })
+
+    const { result } = renderHook(() => useFestivals({ limit: 50, offset: 100 }), {
+      wrapper: createWrapper(),
+    })
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+    expect(mockApiRequest).toHaveBeenCalledWith('/festivals?limit=50&offset=100', { method: 'GET' })
+  })
 })
 
 describe('useFestival', () => {

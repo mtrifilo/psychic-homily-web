@@ -11,7 +11,9 @@ import (
 	engagementm "psychic-homily-backend/internal/models/engagement"
 )
 
-// BookmarkService handles generic bookmark operations for all entity types
+// BookmarkService handles generic bookmark operations for all entity types. It
+// knows nothing about who may see an entity: a person's saved shows are read
+// through shared.VisibleSavedShows.
 type BookmarkService struct {
 	db *gorm.DB
 }
@@ -77,83 +79,6 @@ func (s *BookmarkService) DeleteBookmark(userID uint, entityType engagementm.Boo
 	}
 
 	return nil
-}
-
-// IsBookmarked checks if a user has a specific bookmark on an entity.
-func (s *BookmarkService) IsBookmarked(userID uint, entityType engagementm.BookmarkEntityType, entityID uint, action engagementm.BookmarkAction) (bool, error) {
-	if s.db == nil {
-		return false, fmt.Errorf("database not initialized")
-	}
-
-	var count int64
-	err := s.db.Model(&engagementm.UserBookmark{}).
-		Where("user_id = ? AND entity_type = ? AND entity_id = ? AND action = ?",
-			userID, entityType, entityID, action).
-		Count(&count).Error
-
-	if err != nil {
-		return false, fmt.Errorf("failed to check bookmark: %w", err)
-	}
-
-	return count > 0, nil
-}
-
-// GetBookmarkedEntityIDs returns the set of entity IDs that a user has bookmarked
-// with the given entity type and action, filtered to the provided entity IDs.
-func (s *BookmarkService) GetBookmarkedEntityIDs(userID uint, entityType engagementm.BookmarkEntityType, action engagementm.BookmarkAction, entityIDs []uint) (map[uint]bool, error) {
-	if s.db == nil {
-		return nil, fmt.Errorf("database not initialized")
-	}
-
-	result := make(map[uint]bool)
-
-	if len(entityIDs) == 0 {
-		return result, nil
-	}
-
-	var bookmarks []engagementm.UserBookmark
-	err := s.db.Where(
-		"user_id = ? AND entity_type = ? AND action = ? AND entity_id IN ?",
-		userID, entityType, action, entityIDs,
-	).Find(&bookmarks).Error
-
-	if err != nil {
-		return nil, fmt.Errorf("failed to get bookmarked entity IDs: %w", err)
-	}
-
-	for _, b := range bookmarks {
-		result[b.EntityID] = true
-	}
-
-	return result, nil
-}
-
-// GetUserBookmarks retrieves bookmarks for a user filtered by entity type and action,
-// ordered by created_at DESC with pagination.
-func (s *BookmarkService) GetUserBookmarks(userID uint, entityType engagementm.BookmarkEntityType, action engagementm.BookmarkAction, limit, offset int) ([]engagementm.UserBookmark, int64, error) {
-	if s.db == nil {
-		return nil, 0, fmt.Errorf("database not initialized")
-	}
-
-	var total int64
-	if err := s.db.Model(&engagementm.UserBookmark{}).
-		Where("user_id = ? AND entity_type = ? AND action = ?", userID, entityType, action).
-		Count(&total).Error; err != nil {
-		return nil, 0, fmt.Errorf("failed to count bookmarks: %w", err)
-	}
-
-	var bookmarks []engagementm.UserBookmark
-	err := s.db.Where("user_id = ? AND entity_type = ? AND action = ?", userID, entityType, action).
-		Order("created_at DESC").
-		Limit(limit).
-		Offset(offset).
-		Find(&bookmarks).Error
-
-	if err != nil {
-		return nil, 0, fmt.Errorf("failed to get bookmarks: %w", err)
-	}
-
-	return bookmarks, total, nil
 }
 
 // GetUserBookmarksByEntityType retrieves all bookmarks for a user with a given entity type

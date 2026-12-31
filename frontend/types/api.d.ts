@@ -7383,6 +7383,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/users/{username}/following/by-type": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get users by username following by type */
+        get: operations["get-users-by-username-following-by-type"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/users/{username}/rankings": {
         parameters: {
             query?: never;
@@ -11473,6 +11490,15 @@ export interface components {
             station_name?: string;
             station_slug?: string;
         };
+        FollowingTypeGroup: {
+            entity_type: string;
+            following: components["schemas"]["FollowingEntityResponse"][] | null;
+            /**
+             * Format: int64
+             * @description Follows of this type whose entity still exists
+             */
+            total: number;
+        };
         ForgetCalendarFeedReadResponseBody: {
             message: string;
             success: boolean;
@@ -11791,7 +11817,7 @@ export interface components {
             runs: components["schemas"]["FeaturedCollectionRunResponse"][] | null;
             /**
              * Format: int64
-             * @description Total count of feature runs (full archive size)
+             * @description Total count of feature runs (full archive size, or the closed runs before the newest one when previous is set)
              */
             total: number;
         };
@@ -11990,6 +12016,8 @@ export interface components {
             window: string;
         };
         GetNotificationsResponseBody: {
+            /** @description Whether rows follow this page, at offset + limit. */
+            has_more: boolean;
             notifications: components["schemas"]["NotificationLogEntry"][] | null;
             /** Format: int64 */
             unread_count: number;
@@ -12361,6 +12389,17 @@ export interface components {
             offset: number;
             /** Format: int64 */
             total: number;
+        };
+        GetUserFollowingByTypeResponseBody: {
+            /** @description The member shows only how many they follow: types is empty */
+            names_hidden: boolean;
+            /**
+             * Format: int64
+             * @description Everything followed, whatever the type filter: the profile's following_count. It includes radio shows and deleted entities, so it can exceed the sum of the types' totals
+             */
+            total: number;
+            /** @description Each type with at least one follow, most recently followed first */
+            types: components["schemas"]["FollowingTypeGroup"][] | null;
         };
         GetUserFollowingResponseBody: {
             following: components["schemas"]["FollowingEntityResponse"][] | null;
@@ -13017,11 +13056,16 @@ export interface components {
         ListFestivalsResponseBody: {
             /**
              * Format: int64
-             * @description Number of festivals
+             * @description Number of festivals in this response
              */
             count: number;
-            /** @description List of festivals */
+            /** @description List of festivals, latest start date first */
             festivals: components["schemas"]["FestivalListResponse"][] | null;
+            /**
+             * Format: int64
+             * @description Number of festivals matching the filters, across every page
+             */
+            total: number;
         };
         ListFiltersResponseBody: {
             filters: components["schemas"]["NotificationFilterResponse"][] | null;
@@ -13029,11 +13073,16 @@ export interface components {
         ListLabelsResponseBody: {
             /**
              * Format: int64
-             * @description Number of labels
+             * @description Number of labels in this response
              */
             count: number;
-            /** @description List of labels */
+            /** @description List of labels, by name */
             labels: components["schemas"]["LabelListResponse"][] | null;
+            /**
+             * Format: int64
+             * @description Number of labels matching the filters, across every page
+             */
+            total: number;
         };
         ListRadioShowsResponseBody: {
             /**
@@ -25820,6 +25869,8 @@ export interface operations {
                 limit?: number;
                 /** @description Offset into the full archive (default 0) */
                 offset?: number;
+                /** @description Only the closed runs, without the newest run of the archive. total, limit and offset then count these runs alone. */
+                previous?: boolean;
             };
             header?: never;
             path?: never;
@@ -26389,8 +26440,8 @@ export interface operations {
                 featured?: number;
                 /** @description Search across collection title, description, item notes, and tag names/aliases (case-insensitive substring) */
                 search?: string;
-                /** @description Sort order: 'popular' for HN-gravity ranking. Defaults to recently-updated. */
-                sort?: "popular";
+                /** @description Sort order: 'popular' for HN-gravity ranking, 'recent' for newest created first. Defaults to recently-updated. */
+                sort?: "popular" | "recent";
                 /**
                  * @description Filter to collections tagged with this slug
                  * @example phoenix
@@ -27796,8 +27847,8 @@ export interface operations {
                 featured?: number;
                 /** @description Search across collection title, description, item notes, and tag names/aliases (case-insensitive substring) */
                 search?: string;
-                /** @description Sort order: 'popular' for HN-gravity ranking. Defaults to recently-updated. */
-                sort?: "popular";
+                /** @description Sort order: 'popular' for HN-gravity ranking, 'recent' for newest created first. Defaults to recently-updated. */
+                sort?: "popular" | "recent";
                 /**
                  * @description Filter to collections tagged with this slug
                  * @example phoenix
@@ -29277,6 +29328,16 @@ export interface operations {
                  * @example all
                  */
                 tag_match?: "all" | "any";
+                /**
+                 * @description Page size (max 100). Omit to get every festival from offset on, the whole list when offset is also omitted.
+                 * @example 50
+                 */
+                limit?: number;
+                /**
+                 * @description Number of festivals to skip
+                 * @example 0
+                 */
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -30333,6 +30394,16 @@ export interface operations {
                  * @example all
                  */
                 tag_match?: "all" | "any";
+                /**
+                 * @description Page size (max 100). Omit to get every label from offset on, the whole list when offset is also omitted.
+                 * @example 50
+                 */
+                limit?: number;
+                /**
+                 * @description Number of labels to skip
+                 * @example 0
+                 */
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -36164,6 +36235,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GetUserFollowingResponseBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-users-by-username-following-by-type": {
+        parameters: {
+            query?: {
+                /** @description One entity type to page through, or all */
+                type?: "artist" | "venue" | "label" | "festival" | "tag" | "scene" | "all";
+                /** @description Number of items per type (max 100) */
+                limit?: number;
+                /** @description Offset within each type */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Username of the contributor */
+                username: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetUserFollowingByTypeResponseBody"];
                 };
             };
             /** @description Error */

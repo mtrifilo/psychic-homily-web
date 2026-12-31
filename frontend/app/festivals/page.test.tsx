@@ -42,7 +42,7 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/festivals',
 }))
 
-import FestivalsPage, { HydratedFestivalList } from './page'
+import FestivalsPage, { HydratedFestivalList, metadata } from './page'
 import { FestivalList } from '@/features/festivals/components'
 import {
   FESTIVAL_LIST_FIRST_SCREEN_DEFEATING_PARAMS,
@@ -50,6 +50,7 @@ import {
   FESTIVAL_LIST_FIRST_SCREEN_URL,
 } from '@/features/festivals/listFirstScreen'
 import { festivalQueryKeys } from '@/features/festivals/api'
+import { LIST_PAGE_SIZE } from '@/components/shared/paginationChrome'
 
 const festivalsPayload = {
   festivals: [
@@ -83,6 +84,7 @@ const festivalsPayload = {
     },
   ],
   count: 2,
+  total: 124,
 }
 
 const renderBoundary = (
@@ -127,6 +129,18 @@ describe('/festivals server-seeded first screen', () => {
     expect(html).not.toContain('opacity-60')
   })
 
+  it('server-renders the total and the page links', async () => {
+    const html = serverRender(await renderBoundary())
+
+    expect(html).toContain('href="/festivals?page=2"')
+    expect(html).toContain('href="/festivals?page=3"')
+    expect(html).toContain('Showing 1–50 of 124')
+  })
+
+  it('declares the list root canonical', () => {
+    expect(metadata.alternates.canonical).toBe('https://psychichomily.com/festivals')
+  })
+
   it('renders the list with its loader when the read fails, rather than throwing', async () => {
     fetchListPayload.mockResolvedValue(null)
 
@@ -138,6 +152,7 @@ describe('/festivals server-seeded first screen', () => {
   })
 
   it.each([
+    ['page', '2'],
     ['status', 'confirmed'],
     ['year', '2026'],
     ['city', 'Phoenix'],
@@ -218,6 +233,8 @@ describeCachedListFallback({
         city: undefined,
         tags: undefined,
         tagMatch: 'all',
+        limit: LIST_PAGE_SIZE,
+        offset: 0,
       }),
       {
         festivals: [
@@ -230,6 +247,7 @@ describeCachedListFallback({
           },
         ],
         count: 1,
+        total: 1,
       },
     ],
     row: 'href="/festivals/called-off-fest-2026"',

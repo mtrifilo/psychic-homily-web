@@ -1146,6 +1146,100 @@ func (s *ContributorProfileHandlerIntegrationSuite) TestGetUserFollowing_Private
 	s.Require().NoError(err)
 }
 
+// Every privacy setting, as a visitor, another member and the owner see it.
+func (s *ContributorProfileHandlerIntegrationSuite) TestGetUserFollowingByType_Privacy() {
+	target := s.createUserWithUsername("bytypetarget")
+	other := s.createUserWithUsername("bytypeother")
+	for i := 0; i < 11; i++ {
+		artist := s.createArtistEntity(fmt.Sprintf("Secret Band %d", i), fmt.Sprintf("secret-band-%d", i))
+		s.bookmark(target.ID, engagementm.BookmarkEntityArtist, artist.ID, engagementm.BookmarkActionFollow)
+	}
+	venue := s.createVenueEntity("Secret Room", "secret-room")
+	s.bookmark(target.ID, engagementm.BookmarkEntityVenue, venue.ID, engagementm.BookmarkActionFollow)
+	// The caller's own follow must never answer for the profile's.
+	s.bookmark(other.ID, engagementm.BookmarkEntityLabel, 1, engagementm.BookmarkActionFollow)
+
+	outsiders := map[string]context.Context{
+		"visitor":        context.Background(),
+		"another member": testhelpers.CtxWithUser(other),
+	}
+	owner := testhelpers.CtxWithUser(target)
+	requests := []*GetUserFollowingByTypeRequest{
+		{Username: "bytypetarget", Type: "all", Limit: 10},
+		{Username: "bytypetarget", Type: "artist", Limit: 100},
+		{Username: "bytypetarget", Type: "artist", Limit: 100, Offset: 5},
+	}
+	set := func(level contracts.PrivacyLevel) {
+		settings := contracts.DefaultPrivacySettings()
+		settings.Following = level
+		s.setPrivacySettings(target, settings)
+	}
+	seesAll := func(who string, ctx context.Context) {
+		resp, err := s.handler.GetUserFollowingByTypeHandler(ctx, requests[0])
+		s.Require().NoError(err, who)
+		s.False(resp.Body.NamesHidden, who)
+		s.Equal(int64(12), resp.Body.Total, who)
+		s.Require().Len(resp.Body.Types, 2, who)
+		s.Equal(int64(11), resp.Body.Types[0].Total, who)
+		s.Len(resp.Body.Types[0].Following, 10, who)
+		s.Equal("Secret Room", resp.Body.Types[1].Following[0].Name, who)
+
+		resp, err = s.handler.GetUserFollowingByTypeHandler(ctx, requests[1])
+		s.Require().NoError(err, who)
+		s.Require().Len(resp.Body.Types, 1, who)
+		s.Len(resp.Body.Types[0].Following, 11, who)
+	}
+
+	set(contracts.PrivacyVisible)
+	for who, ctx := range outsiders {
+		seesAll(who, ctx)
+	}
+	seesAll("owner", owner)
+
+	set(contracts.PrivacyCountOnly)
+	for who, ctx := range outsiders {
+		for _, req := range requests {
+			resp, err := s.handler.GetUserFollowingByTypeHandler(ctx, req)
+			s.Require().NoError(err, who)
+			raw, err := json.Marshal(resp.Body)
+			s.Require().NoError(err)
+			// The whole body: no names, slugs or per-type totals anywhere.
+			s.JSONEq(`{"names_hidden":true,"total":12,"types":[]}`, string(raw), who)
+		}
+	}
+	seesAll("owner", owner)
+
+	set(contracts.PrivacyHidden)
+	for who, ctx := range outsiders {
+		for _, req := range requests {
+			resp, err := s.handler.GetUserFollowingByTypeHandler(ctx, req)
+			testhelpers.AssertHumaError(s.T(), err, 404)
+			s.Nil(resp, who)
+			// The same answer as for a member who does not exist.
+			_, missing := s.handler.GetUserFollowingByTypeHandler(ctx, &GetUserFollowingByTypeRequest{
+				Username: "nobody-here", Type: "all", Limit: 10,
+			})
+			s.Equal(missing.Error(), err.Error(), who)
+		}
+	}
+	seesAll("owner", owner)
+}
+
+func (s *ContributorProfileHandlerIntegrationSuite) TestGetUserFollowingByType_PrivateProfile() {
+	target := s.createPrivateUser("bytypeprivate")
+	other := s.createUserWithUsername("bytypeprivateother")
+	req := &GetUserFollowingByTypeRequest{Username: "bytypeprivate", Type: "all", Limit: 10}
+
+	for _, ctx := range []context.Context{context.Background(), testhelpers.CtxWithUser(other)} {
+		_, err := s.handler.GetUserFollowingByTypeHandler(ctx, req)
+		testhelpers.AssertHumaError(s.T(), err, 404)
+	}
+	resp, err := s.handler.GetUserFollowingByTypeHandler(testhelpers.CtxWithUser(target), req)
+	s.Require().NoError(err)
+	s.NotNil(resp.Body.Types)
+	s.Empty(resp.Body.Types)
+}
+
 func (s *ContributorProfileHandlerIntegrationSuite) TestGetUserFollowing_InvalidType() {
 	s.createUserWithUsername("followbadtype")
 	_, err := s.handler.GetUserFollowingHandler(context.Background(), &GetUserFollowingRequest{

@@ -793,26 +793,27 @@ func (m *MockCalendarService) RetiredFollowsNotice(plainToken string) (*contract
 // ============================================================================
 
 type MockChartsService struct {
-	GetTrendingShowsFn             func(int) ([]contracts.TrendingShow, error)
-	GetMostAnticipatedShowsFn      func(contracts.ChartWindow, string, int, int) (*contracts.MostAnticipatedShows, error)
-	GetMostActiveArtistsFn         func(contracts.ChartWindow, string, int, int) ([]contracts.MostActiveArtist, int, error)
-	GetBusiestVenuesFn             func(contracts.ChartWindow, string, int, int) ([]contracts.BusiestVenue, int, error)
-	GetOpenersToWatchFn            func(contracts.ChartWindow, string, int, int) ([]contracts.OpenerToWatch, int, error)
-	GetOnTheRadioArtistsFn         func(contracts.ChartWindow, string, int, int) ([]contracts.OnTheRadioArtist, int, error)
-	GetNewReleasesFn               func(contracts.ChartWindow, string, int, int) ([]contracts.NewRelease, int, error)
-	GetChartEntityRankFn           func(contracts.ChartRankEntityType, uint, contracts.ChartWindow) (*contracts.ChartEntityRank, error)
-	GetTopTagsFn                   func(contracts.ChartWindow, string, int, int) ([]contracts.TopTag, int, error)
-	GetChartsSummaryFn             func(contracts.ChartWindow, string) (*contracts.ChartsSummary, error)
-	GetCommunityPulseFn            func() (*contracts.CommunityPulse, error)
-	GetFreshlyAddedFn              func(string, int) ([]contracts.FreshlyAddedItem, error)
-	GetChartScenesFn               func(contracts.ChartWindow) ([]contracts.ChartScene, error)
-	GetPersonalChartsStatsFn       func(uint) (*contracts.PersonalChartsStats, error)
-	GetPopularArtistsFn            func(int) ([]contracts.PopularArtist, error)
-	GetActiveVenuesFn              func(int) ([]contracts.ActiveVenue, error)
-	GetHotReleasesFn               func(int) ([]contracts.HotRelease, error)
-	GetChartsOverviewFn            func() (*contracts.ChartsOverview, error)
-	GetFeaturedCollectionFn        func() (*contracts.FeaturedCollectionRun, error)
-	GetFeaturedCollectionHistoryFn func(int, int) ([]contracts.FeaturedCollectionRun, int, error)
+	GetTrendingShowsFn               func(int) ([]contracts.TrendingShow, error)
+	GetMostAnticipatedShowsFn        func(contracts.ChartWindow, string, int, int) (*contracts.MostAnticipatedShows, error)
+	GetMostActiveArtistsFn           func(contracts.ChartWindow, string, int, int) ([]contracts.MostActiveArtist, int, error)
+	GetBusiestVenuesFn               func(contracts.ChartWindow, string, int, int) ([]contracts.BusiestVenue, int, error)
+	GetOpenersToWatchFn              func(contracts.ChartWindow, string, int, int) ([]contracts.OpenerToWatch, int, error)
+	GetOnTheRadioArtistsFn           func(contracts.ChartWindow, string, int, int) ([]contracts.OnTheRadioArtist, int, error)
+	GetNewReleasesFn                 func(contracts.ChartWindow, string, int, int) ([]contracts.NewRelease, int, error)
+	GetChartEntityRankFn             func(contracts.ChartRankEntityType, uint, contracts.ChartWindow) (*contracts.ChartEntityRank, error)
+	GetTopTagsFn                     func(contracts.ChartWindow, string, int, int) ([]contracts.TopTag, int, error)
+	GetChartsSummaryFn               func(contracts.ChartWindow, string) (*contracts.ChartsSummary, error)
+	GetCommunityPulseFn              func() (*contracts.CommunityPulse, error)
+	GetFreshlyAddedFn                func(string, int) ([]contracts.FreshlyAddedItem, error)
+	GetChartScenesFn                 func(contracts.ChartWindow) ([]contracts.ChartScene, error)
+	GetPersonalChartsStatsFn         func(uint) (*contracts.PersonalChartsStats, error)
+	GetPopularArtistsFn              func(int) ([]contracts.PopularArtist, error)
+	GetActiveVenuesFn                func(int) ([]contracts.ActiveVenue, error)
+	GetHotReleasesFn                 func(int) ([]contracts.HotRelease, error)
+	GetChartsOverviewFn              func() (*contracts.ChartsOverview, error)
+	GetFeaturedCollectionFn          func() (*contracts.FeaturedCollectionRun, error)
+	GetFeaturedCollectionHistoryFn   func(int, int) ([]contracts.FeaturedCollectionRun, int, error)
+	GetPreviousFeaturedCollectionsFn func(int, int) ([]contracts.FeaturedCollectionRun, int, error)
 }
 
 func (m *MockChartsService) GetTrendingShows(limit int) ([]contracts.TrendingShow, error) {
@@ -946,6 +947,12 @@ func (m *MockChartsService) GetFeaturedCollection() (*contracts.FeaturedCollecti
 func (m *MockChartsService) GetFeaturedCollectionHistory(limit int, offset int) ([]contracts.FeaturedCollectionRun, int, error) {
 	if m.GetFeaturedCollectionHistoryFn != nil {
 		return m.GetFeaturedCollectionHistoryFn(limit, offset)
+	}
+	return nil, 0, nil
+}
+func (m *MockChartsService) GetPreviousFeaturedCollections(limit int, offset int) ([]contracts.FeaturedCollectionRun, int, error) {
+	if m.GetPreviousFeaturedCollectionsFn != nil {
+		return m.GetPreviousFeaturedCollectionsFn(limit, offset)
 	}
 	return nil, 0, nil
 }
@@ -2056,7 +2063,7 @@ type MockFestivalService struct {
 	CreateFestivalFn        func(*contracts.CreateFestivalRequest) (*contracts.FestivalDetailResponse, error)
 	GetFestivalFn           func(uint) (*contracts.FestivalDetailResponse, error)
 	GetFestivalBySlugFn     func(string) (*contracts.FestivalDetailResponse, error)
-	ListFestivalsFn         func(map[string]interface{}) ([]*contracts.FestivalListResponse, error)
+	ListFestivalsFn         func(map[string]interface{}, int, int) ([]*contracts.FestivalListResponse, int64, error)
 	SearchFestivalsFn       func(string) ([]*contracts.FestivalListResponse, error)
 	UpdateFestivalFn        func(uint, *contracts.UpdateFestivalRequest) (*contracts.FestivalDetailResponse, error)
 	DeleteFestivalFn        func(uint) error
@@ -2091,11 +2098,11 @@ func (m *MockFestivalService) GetFestivalBySlug(slug string) (*contracts.Festiva
 	}
 	return nil, nil
 }
-func (m *MockFestivalService) ListFestivals(filters map[string]interface{}) ([]*contracts.FestivalListResponse, error) {
+func (m *MockFestivalService) ListFestivals(filters map[string]interface{}, limit int, offset int) ([]*contracts.FestivalListResponse, int64, error) {
 	if m.ListFestivalsFn != nil {
-		return m.ListFestivalsFn(filters)
+		return m.ListFestivalsFn(filters, limit, offset)
 	}
-	return nil, nil
+	return nil, 0, nil
 }
 func (m *MockFestivalService) SearchFestivals(query string) ([]*contracts.FestivalListResponse, error) {
 	if m.SearchFestivalsFn != nil {
@@ -2234,6 +2241,8 @@ type MockFollowService struct {
 	GetBatchFollowerCountsFn    func(string, []uint) (map[uint]int64, error)
 	GetBatchUserFollowingFn     func(uint, string, []uint) (map[uint]bool, error)
 	GetUserFollowingFn          func(uint, string, int, int) ([]*contracts.FollowingEntityResponse, int64, error)
+	CountUserFollowingFn        func(uint) (int64, error)
+	GetFollowingByTypeFn        func(uint, string, int, int) ([]*contracts.FollowingTypeGroup, error)
 	GetLibraryFollowingCountsFn func(uint) (*contracts.LibraryFollowingCounts, error)
 	GetLibraryFollowingFn       func(uint, string, int, *contracts.LibraryFollowingCursor) ([]*contracts.LibraryFollowingEntityResponse, *contracts.LibraryFollowingCursor, error)
 	GetFollowersFn              func(string, uint, int, int) ([]*contracts.FollowerResponse, int64, error)
@@ -2308,6 +2317,18 @@ func (m *MockFollowService) GetUserFollowing(userID uint, entityType string, lim
 		return m.GetUserFollowingFn(userID, entityType, limit, offset)
 	}
 	return nil, 0, nil
+}
+func (m *MockFollowService) CountUserFollowing(userID uint) (int64, error) {
+	if m.CountUserFollowingFn != nil {
+		return m.CountUserFollowingFn(userID)
+	}
+	return 0, nil
+}
+func (m *MockFollowService) GetFollowingByType(userID uint, entityType string, limit int, offset int) ([]*contracts.FollowingTypeGroup, error) {
+	if m.GetFollowingByTypeFn != nil {
+		return m.GetFollowingByTypeFn(userID, entityType, limit, offset)
+	}
+	return nil, nil
 }
 func (m *MockFollowService) GetLibraryFollowingCounts(userID uint) (*contracts.LibraryFollowingCounts, error) {
 	if m.GetLibraryFollowingCountsFn != nil {
@@ -2464,7 +2485,7 @@ type MockLabelService struct {
 	CreateLabelFn          func(*contracts.CreateLabelRequest) (*contracts.LabelDetailResponse, error)
 	GetLabelFn             func(uint) (*contracts.LabelDetailResponse, error)
 	GetLabelBySlugFn       func(string) (*contracts.LabelDetailResponse, error)
-	ListLabelsFn           func(map[string]interface{}) ([]*contracts.LabelListResponse, error)
+	ListLabelsFn           func(map[string]interface{}, int, int) ([]*contracts.LabelListResponse, int64, error)
 	SearchLabelsFn         func(string) ([]*contracts.LabelListResponse, error)
 	UpdateLabelFn          func(uint, *contracts.UpdateLabelRequest) (*contracts.LabelDetailResponse, error)
 	DeleteLabelFn          func(uint) error
@@ -2494,11 +2515,11 @@ func (m *MockLabelService) GetLabelBySlug(slug string) (*contracts.LabelDetailRe
 	}
 	return nil, nil
 }
-func (m *MockLabelService) ListLabels(filters map[string]interface{}) ([]*contracts.LabelListResponse, error) {
+func (m *MockLabelService) ListLabels(filters map[string]interface{}, limit int, offset int) ([]*contracts.LabelListResponse, int64, error) {
 	if m.ListLabelsFn != nil {
-		return m.ListLabelsFn(filters)
+		return m.ListLabelsFn(filters, limit, offset)
 	}
-	return nil, nil
+	return nil, 0, nil
 }
 func (m *MockLabelService) SearchLabels(query string) ([]*contracts.LabelListResponse, error) {
 	if m.SearchLabelsFn != nil {
