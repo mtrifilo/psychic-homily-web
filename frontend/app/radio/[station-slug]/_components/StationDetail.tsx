@@ -159,10 +159,8 @@ export default function StationDetail({ stationSlug }: StationDetailProps) {
             </div>
 
             {/* Actions. They wrap when they do not fit one line, which depends
-                on the phone and on how wide its font is. The line may use the
-                page's right padding (`px-4` on main), where the last button's
-                own padding does not show. */}
-            <div className="flex flex-wrap items-center gap-2 max-md:-mr-4">
+                on the phone and on how wide its font is. */}
+            <div className="flex flex-wrap items-center gap-2">
               {station.slug === 'wfmu' ? (
                 <Button
                   size="sm"
@@ -194,7 +192,9 @@ export default function StationDetail({ stationSlug }: StationDetailProps) {
                 </Button>
               )}
               {websiteHref && (
-                <Button asChild variant="ghost" size="sm">
+                // On phones its own right padding, which nothing shows, hangs
+                // into the page's margin, so the line has the content's width.
+                <Button asChild variant="ghost" size="sm" className="max-md:-mr-2.5">
                   <a href={websiteHref} target="_blank" rel="noopener noreferrer">
                     <Globe className="h-4 w-4 mr-2" />
                     Website
