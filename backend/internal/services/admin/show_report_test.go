@@ -11,6 +11,7 @@ import (
 	authm "psychic-homily-backend/internal/models/auth"
 	catalogm "psychic-homily-backend/internal/models/catalog"
 	communitym "psychic-homily-backend/internal/models/community"
+	"psychic-homily-backend/internal/services/contracts"
 	"psychic-homily-backend/internal/testutil"
 )
 
@@ -263,6 +264,33 @@ func (suite *ShowReportServiceIntegrationTestSuite) TestGetUserReportForShow_Wit
 	suite.Nil(resp.ReviewedBy)
 }
 
+func (suite *ShowReportServiceIntegrationTestSuite) TestGetUserReportForShow_LeavesOutFieldsMeantForAdmins() {
+	user, admin := suite.createTestUser(), suite.createTestUser()
+	notes := stringPtr("For the review queue")
+
+	for status, review := range map[string]func(reportID, adminID uint, notes *string) (*contracts.ShowReportResponse, error){
+		"dismissed": suite.reportService.DismissReport,
+		"resolved":  suite.reportService.ResolveReport,
+	} {
+		show := suite.createApprovedShow("Reviewed " + status)
+		report := suite.createPendingReport(user.ID, show.ID, "cancelled")
+		reviewed, err := review(report.ID, admin.ID, notes)
+		suite.Require().NoError(err, status)
+		suite.Equal(notes, reviewed.AdminNotes, status)
+
+		mine, err := suite.reportService.GetUserReportForShow(user.ID, show.ID)
+		suite.Require().NoError(err, status)
+		suite.Require().NotNil(mine, status)
+		suite.Equal(status, mine.Status)
+		suite.NotNil(mine.ReviewedAt, status)
+		suite.Nil(mine.AdminNotes, status)
+
+		stored, err := suite.reportService.GetReportByID(report.ID)
+		suite.Require().NoError(err, status)
+		suite.Equal(notes, stored.AdminNotes, status)
+	}
+}
+
 func (suite *ShowReportServiceIntegrationTestSuite) TestGetUserReportForShow_NotFound() {
 	show := suite.createApprovedShow("No Report Show")
 	user := suite.createTestUser()
@@ -297,6 +325,20 @@ func (suite *ShowReportServiceIntegrationTestSuite) TestGetPendingReports_Succes
 	// Should include show info
 	suite.NotNil(resp[0].Show)
 	suite.NotNil(resp[1].Show)
+}
+
+// Reviewing a report is what writes its notes, so the row is given some
+// directly: the admin list carries whatever notes a listed report has.
+func (suite *ShowReportServiceIntegrationTestSuite) TestGetPendingReports_KeepsAdminNotes() {
+	user, show := suite.createTestUser(), suite.createApprovedShow("Listed With Notes")
+	report := suite.createPendingReport(user.ID, show.ID, "cancelled")
+	notes := stringPtr("For the review queue")
+	suite.Require().NoError(suite.db.Model(report).Update("admin_notes", notes).Error)
+
+	listed, _, err := suite.reportService.GetPendingReports(10, 0)
+	suite.Require().NoError(err)
+	suite.Require().Len(listed, 1)
+	suite.Equal(notes, listed[0].AdminNotes)
 }
 
 func (suite *ShowReportServiceIntegrationTestSuite) TestGetPendingReports_ExcludesReviewed() {
