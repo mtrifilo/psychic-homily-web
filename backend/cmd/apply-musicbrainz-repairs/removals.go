@@ -382,8 +382,8 @@ func printNextPhotos(out *bytes.Buffer, tx *gorm.DB, changes []change, now store
     Nothing holds it, or the command, back for good. This run does not touch that date.
 `)
 	for _, c := range changes {
-		var looked *string
-		if err := tx.Raw(`SELECT to_char(image_enrich_attempted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM artists WHERE id = ?`, c.ArtistID).Scan(&looked).Error; err != nil {
+		var looked string
+		if err := tx.Raw(`SELECT coalesce(to_char(image_enrich_attempted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), 'never') FROM artists WHERE id = ?`, c.ArtistID).Scan(&looked).Error; err != nil {
 			return fmt.Errorf("reading when the photo was looked for: %w", err)
 		}
 		var links []string
@@ -392,7 +392,7 @@ func printNextPhotos(out *bytes.Buffer, tx *gorm.DB, changes []change, now store
 				links = append(links, *link)
 			}
 		}
-		fmt.Fprintf(out, "    artist %d %q: last looked up by the sweep %s, links that can keep it out %q\n", c.ArtistID, c.Name, show(looked), links)
+		fmt.Fprintf(out, "    artist %d %q: last looked up by the sweep %s, links that can keep it out %q\n", c.ArtistID, c.Name, looked, links)
 	}
 	fmt.Fprintln(out)
 	return nil

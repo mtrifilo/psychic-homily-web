@@ -84,7 +84,7 @@ func (s *RepairSuite) TestRemovesWhatWasReviewedAndPutsItBack() {
 		`labels ["label of Imported"], tags ["lathe" "noise"]`,
 		fmt.Sprintf(`"Cirrus", Bandcamp page "https://cirrus.bandcamp.com": the rule gives %q`, list.Players[0].Now),
 		`"Of another act", no year,`, "without a MusicBrainz id, GAVE THE PLAYER THAT GOES\n",
-		`"Stratus": last looked up by the sweep "2025-01-02", links that can keep it out ["https://open.spotify.com/artist/BBBBBBBBBBBBBBBBBBBBBB"]`,
+		`"Stratus": last looked up by the sweep 2025-01-02, links that can keep it out ["https://open.spotify.com/artist/BBBBBBBBBBBBBBBBBBBBBB"]`,
 		"The admin log keeps its entries about a deleted release",
 	} {
 		s.Contains(out, want)
