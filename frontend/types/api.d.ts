@@ -8596,6 +8596,7 @@ export interface components {
             /** Format: int64 */
             id: number;
             title: string;
+            /** @description Root-relative path of the show */
             url: string;
         };
         AppleCallbackRequestBody: {
@@ -13560,6 +13561,7 @@ export interface components {
             alert_release_artists?: string;
             /** Format: int64 */
             alert_release_count?: number;
+            /** @description Root-relative path of the release, set only when the roundup covers one */
             alert_release_url?: string;
             /** Format: int64 */
             alert_show_count?: number;
@@ -13572,10 +13574,12 @@ export interface components {
             alert_show_summary?: string;
             alert_show_timezone?: string;
             alert_show_title?: string;
+            /** @description Root-relative path of the show */
             alert_show_url?: string;
             alert_show_venue_name?: string;
             alert_shows?: components["schemas"]["AlertShowItem"][] | null;
             alert_venue_name?: string;
+            /** @description Root-relative path of the venue, ending in the alert day's fragment */
             alert_venue_url?: string;
             channel: string;
             /** Format: int64 */
@@ -13583,6 +13587,7 @@ export interface components {
             comment_entity_name?: string;
             comment_entity_type?: string;
             comment_excerpt?: string;
+            /** @description Root-relative path of the comment, with its fragment */
             comment_url?: string;
             commenter_name?: string;
             commenter_username?: string;
@@ -13597,6 +13602,7 @@ export interface components {
             /** Format: date-time */
             read_at?: string;
             request_title?: string;
+            /** @description Root-relative path of the request */
             request_url?: string;
             /** Format: date-time */
             sent_at: string;

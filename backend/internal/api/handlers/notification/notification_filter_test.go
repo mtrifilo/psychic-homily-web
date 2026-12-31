@@ -477,7 +477,7 @@ func TestGetNotificationsHandler_VenueAlertCarriesItsShowListAndSummary(t *testi
 				AlertShowSummary: "Wed Jan 27 Oneida",
 				AlertShows: []contracts.AlertShowItem{{
 					ID: 42, Title: "Oneida", EventDate: eventDate,
-					URL: "https://psychichomily.com/shows/oneida",
+					URL: "/shows/oneida",
 				}},
 			}}, nil
 		},
@@ -520,7 +520,7 @@ func TestGetNotificationsHandler_VenueAlertCarriesItsShowListAndSummary(t *testi
 	}
 	got := n.AlertShows[0]
 	if got.ID != 42 || got.Title != "Oneida" || !got.EventDate.Equal(eventDate) ||
-		got.URL != "https://psychichomily.com/shows/oneida" {
+		got.URL != "/shows/oneida" {
 		t.Errorf("alert_shows[0] = %+v", got)
 	}
 }

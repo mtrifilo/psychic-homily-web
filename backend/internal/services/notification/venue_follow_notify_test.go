@@ -381,15 +381,15 @@ func TestFormatAlertBucket(t *testing.T) {
 
 // The venue alert's links name the venue by slug, by id when the slug is
 // absent or empty, and always end in the alert's day.
-func TestVenueAlertDayURL(t *testing.T) {
+func TestVenueAlertDayPath(t *testing.T) {
 	slug := "valley-bar"
 	empty := ""
-	assert.Equal(t, "https://example.com/venues/valley-bar#added-2026-11-19",
-		venueAlertDayURL("https://example.com", &slug, 7, "2026-11-19"))
-	assert.Equal(t, "https://example.com/venues/7#added-2026-11-19",
-		venueAlertDayURL("https://example.com", &empty, 7, "2026-11-19"))
-	assert.Equal(t, "https://example.com/venues/7#added-2026-11-19",
-		venueAlertDayURL("https://example.com", nil, 7, "2026-11-19"))
+	assert.Equal(t, "/venues/valley-bar#added-2026-11-19",
+		venueAlertDayPath(&slug, 7, "2026-11-19"))
+	assert.Equal(t, "/venues/7#added-2026-11-19",
+		venueAlertDayPath(&empty, 7, "2026-11-19"))
+	assert.Equal(t, "/venues/7#added-2026-11-19",
+		venueAlertDayPath(nil, 7, "2026-11-19"))
 }
 
 // TestBuildVenueShowAlertEmailHTML covers the digest's content and its escaping.
@@ -776,7 +776,7 @@ func emailButtonHref(t *testing.T, body, label string) string {
 
 // TestVenueAlert_EmailViewVenueButtonCarriesTheAlertDay pins the address behind
 // the email's "View venue" button: the venue page with the alert's day in the
-// fragment, the same link the inbox row's venue name uses.
+// fragment. The inbox row's venue name opens the same page by its path alone.
 func (s *NotificationFilterSuite) TestVenueAlert_EmailViewVenueButtonCarriesTheAlertDay() {
 	capture := s.withCapturedEmail()
 	userID := s.createTestUser()
@@ -791,8 +791,8 @@ func (s *NotificationFilterSuite) TestVenueAlert_EmailViewVenueButtonCarriesTheA
 	s.Require().NoError(s.db.Raw(`
 		SELECT to_char(alert_day, 'YYYY-MM-DD') FROM venue_show_alert_batch
 		WHERE venue_id = ?`, venueID).Scan(&day).Error)
-	want := "http://localhost:3000/venues/Valley Bar#added-" + day
-	s.Equal(want, emailButtonHref(s.T(), capture.sent[0].html, "View venue"))
+	want := "/venues/Valley Bar#added-" + day
+	s.Equal("http://localhost:3000"+want, emailButtonHref(s.T(), capture.sent[0].html, "View venue"))
 
 	inbox := s.venueAlertRow(userID)
 	s.Equal(want, inbox.AlertVenueURL, "the email and the inbox row link to the same place")
@@ -913,7 +913,7 @@ func (s *NotificationFilterSuite) TestVenueAlert_InboxRowNamesTheVenueAndItsShow
 	s.Nil(e.SubjectEntityID, "the followed entity and the subject are the same venue")
 	s.Equal(venueLocalToday(), e.AlertBucket)
 	s.Equal("Valley Bar", e.AlertVenueName)
-	s.Equal("http://localhost:3000/venues/Valley Bar#added-"+e.AlertBucket, e.AlertVenueURL,
+	s.Equal("/venues/Valley Bar#added-"+e.AlertBucket, e.AlertVenueURL,
 		"the venue link carries the alert's day, so the page can mark its shows")
 	s.Equal(5, e.AlertShowCount, "the count is the FULL batch size")
 	// ...while the summary is capped, and says so rather than under-reporting.
@@ -991,10 +991,10 @@ func (s *NotificationFilterSuite) TestVenueAlert_InboxRowListsItsShowsSoonestFir
 	s.Equal([]uint{early, middle, late},
 		[]uint{e.AlertShows[0].ID, e.AlertShows[1].ID, e.AlertShows[2].ID})
 	s.Equal("early-show", e.AlertShows[0].Title)
-	s.Equal("http://localhost:3000/shows/early-show", e.AlertShows[0].URL)
-	s.Equal(fmt.Sprintf("http://localhost:3000/shows/%d", middle), e.AlertShows[1].URL,
+	s.Equal("/shows/early-show", e.AlertShows[0].URL)
+	s.Equal(fmt.Sprintf("/shows/%d", middle), e.AlertShows[1].URL,
 		"a show with no slug links by id, never to the shows index")
-	s.Equal("http://localhost:3000/shows/late-show", e.AlertShows[2].URL)
+	s.Equal("/shows/late-show", e.AlertShows[2].URL)
 	s.assertListAgreesWithCount(e)
 	s.NotEmpty(e.AlertShowSummary, "the summary stays for clients that predate the list")
 }

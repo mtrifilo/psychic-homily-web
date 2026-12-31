@@ -400,7 +400,7 @@ func (s *NotificationFilterSuite) TestReleaseDigest_InboxRowCarriesTheWeeksRelea
 	solo := s.releaseDigestEntries(other)
 	s.Require().Len(solo, 1)
 	s.Equal(1, solo[0].AlertReleaseCount)
-	s.Contains(solo[0].AlertReleaseURL, "/releases/")
+	s.Regexp("^/releases/.", solo[0].AlertReleaseURL)
 }
 
 // A release credited to two artists the reader follows is one record, counted
@@ -437,6 +437,8 @@ func (s *NotificationFilterSuite) TestReleaseDigest_OnlyResolvedMembersAreRetire
 	batch, err := s.svc.loadReleaseDigestWeek(week)
 	s.Require().NoError(err)
 	s.Require().Len(batch.resolved, 1)
+	s.Require().Len(batch.releases, 1)
+	s.Regexp("^http://localhost:3000/releases/.", batch.releases[0].URL, "an email link names the site")
 
 	s.createRelease("Tenkiller", releaseDayAgo(2), nil, b)
 	s.svc.markReleaseDigestMembersDispatched(week, batch.resolved)
