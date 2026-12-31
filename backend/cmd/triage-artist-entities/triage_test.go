@@ -468,8 +468,7 @@ func (s *TriageSuite) TestRemoveTakesItOffTheBillAndDeletesIt() {
 
 	s.False(summary.Refused(), out)
 	s.Contains(out, `bill ["Ouija Macc" [headliner], "LIVE AT LAUNCHPAD" [performer], "Mikey Rotten" [opener]] -> ["Ouija Macc" [headliner], "Mikey Rotten" [opener]]`)
-	s.Contains(out, "drops, among others, 0 follow/save row(s), 1 tag(s), 0 crate item(s), 0 alias(es)")
-	s.Contains(out, "2 derived graph edge(s) deleted")
+	s.Contains(out, "drops, among others, 0 follow/save row(s), 1 tag(s), 0 crate item(s), 0 alias(es), 2 derived graph edge(s)")
 	s.Contains(out, "/artists/live-at-launchpad answers 404")
 	s.NotNil(s.artistByID(junk.ID), "the dry run deletes nothing")
 	s.Len(s.bill(sh.ID), 3)
@@ -578,6 +577,20 @@ func (s *TriageSuite) TestRemoveOfAnArtistOnNoBillDeletesIt() {
 
 	s.False(summary.Refused(), out)
 	s.Nil(s.artistByID(orphan.ID))
+}
+
+// The service refuses to delete an artist with an alias, so a remove takes the
+// alias away itself, and says so.
+func (s *TriageSuite) TestRemoveTakesTheAliasesToo() {
+	junk := s.artist("Memorial Concert")
+	s.Require().NoError(s.db.Exec(`INSERT INTO artist_aliases (artist_id, alias) VALUES (?, 'The Memorial')`, junk.ID).Error)
+
+	out, summary := s.run(csvOf(*junk.Slug+",remove,"), true)
+
+	s.False(summary.Refused(), out)
+	s.Contains(out, "1 alias(es)")
+	s.Nil(s.artistByID(junk.ID))
+	s.Equal(int64(0), s.count(`SELECT COUNT(*) FROM artist_aliases WHERE artist_id = ?`, junk.ID))
 }
 
 // Taking the first act off a bill that states no roles moves the headline slot

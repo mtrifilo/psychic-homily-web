@@ -3962,7 +3962,7 @@ type MockShowService struct {
 	GetShowsFn                      func(map[string]interface{}, contracts.ShowsQuery) ([]*contracts.ShowResponse, int64, error)
 	GetUserSubmissionsFn            func(uint, int, int) ([]contracts.ShowResponse, int, error)
 	UpdateShowFn                    func(uint, *contracts.UpdateShowRequest) (*contracts.ShowResponse, error)
-	UpdateShowWithRelationsFn       func(uint, *contracts.UpdateShowRequest, []contracts.CreateShowVenue, []contracts.CreateShowArtist, bool) (*contracts.ShowResponse, []contracts.OrphanedArtist, error)
+	UpdateShowWithRelationsFn       func(uint, *contracts.UpdateShowRequest, []contracts.CreateShowVenue, []contracts.CreateShowArtist, contracts.EntityDeleteActor) (*contracts.ShowResponse, []contracts.OrphanedArtist, error)
 	GetUpcomingShowsFn              func(string, string, int, bool, *contracts.UpcomingShowsFilter) ([]*contracts.ShowResponse, *string, int64, error)
 	GetUpcomingShowsPageFn          func(contracts.ShowCalendarQuery, bool, *contracts.UpcomingShowsFilter) ([]*contracts.ShowResponse, int64, error)
 	GetUpcomingShowMonthsFn         func(bool, *contracts.UpcomingShowsFilter) ([]contracts.ShowMonthCount, error)
@@ -4014,9 +4014,9 @@ func (m *MockShowService) UpdateShow(showID uint, req *contracts.UpdateShowReque
 	}
 	return nil, nil
 }
-func (m *MockShowService) UpdateShowWithRelations(showID uint, req *contracts.UpdateShowRequest, venues []contracts.CreateShowVenue, artists []contracts.CreateShowArtist, isAdmin bool) (*contracts.ShowResponse, []contracts.OrphanedArtist, error) {
+func (m *MockShowService) UpdateShowWithRelations(showID uint, req *contracts.UpdateShowRequest, venues []contracts.CreateShowVenue, artists []contracts.CreateShowArtist, editor contracts.EntityDeleteActor) (*contracts.ShowResponse, []contracts.OrphanedArtist, error) {
 	if m.UpdateShowWithRelationsFn != nil {
-		return m.UpdateShowWithRelationsFn(showID, req, venues, artists, isAdmin)
+		return m.UpdateShowWithRelationsFn(showID, req, venues, artists, editor)
 	}
 	return nil, nil, nil
 }

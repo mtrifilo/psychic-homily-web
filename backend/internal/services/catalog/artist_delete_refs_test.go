@@ -80,8 +80,7 @@ func (s *ArtistDeleteRefsSuite) SetupTest() {
 		// artist_relationship_votes carries a composite FK to artist_relationships,
 		// and artist_relationships is the ONE foreign key to artists with no
 		// ON DELETE clause. A row either table keeps makes the artists delete below
-		// fail rather than the test that left it behind, which is exactly what
-		// TestDeleteArtist_RollsBackTheSweepWhenTheDeleteIsRefused seeds on purpose.
+		// fail rather than the test that left it behind.
 		"DELETE FROM artist_relationship_votes",
 		"DELETE FROM artist_relationships",
 		"DELETE FROM show_artists",
@@ -533,37 +532,27 @@ func (s *ArtistDeleteRefsSuite) TestDeleteArtist_RefusedDeleteSweepsNothing() {
 }
 
 // The sweep must be undone when the DELETE itself is refused by the database,
-// not only when this package refuses it first.
-//
-// artist_relationships is the one foreign key to artists with NO ON DELETE
-// clause (see artistFKColumns), so an artist carrying a relationship row cannot
-// be deleted at all — Postgres rejects the DELETE. That is pre-existing
-// behaviour and PSY-1868 does not change it, but it becomes newly DANGEROUS with
-// a sweep in front of it: without one transaction around both, the sweep would
-// have already destroyed the artist's follows, tags and crate memberships before
-// the database refused to delete the artist they belonged to. This is the
-// partial-delete state the transaction exists to prevent, and it is reachable
-// today rather than hypothetically.
+// not only when this package refuses it first. A foreign key with no ON DELETE
+// clause that nobody has decided on yet is how the database comes to refuse; the
+// table below is one.
 func (s *ArtistDeleteRefsSuite) TestDeleteArtist_RollsBackTheSweepWhenTheDeleteIsRefused() {
 	artist := s.seedArtist("Related")
 	other := s.seedArtist("Partner")
 	f := s.seedFixtures()
 	s.seedArtistRefRow("user_bookmarks", artist.ID, f)
 	s.seedArtistRefRow("collection_items", artist.ID, f)
+	s.link(artist.ID, other.ID, true)
 
-	// The CHECK requires source < target.
-	src, tgt := artist.ID, other.ID
-	if tgt < src {
-		src, tgt = tgt, src
-	}
-	s.Require().NoError(s.db.Exec(`
-		INSERT INTO artist_relationships (source_artist_id, target_artist_id, relationship_type, auto_derived)
-		VALUES (?, ?, 'related', false)`, src, tgt).Error)
+	s.Require().NoError(s.db.Exec(
+		`CREATE TABLE undecided_artist_refs (artist_id BIGINT NOT NULL REFERENCES artists (id))`).Error)
+	defer func() { s.Require().NoError(s.db.Exec(`DROP TABLE undecided_artist_refs`).Error) }()
+	s.Require().NoError(s.db.Exec(`INSERT INTO undecided_artist_refs VALUES (?)`, artist.ID).Error)
 
 	err := s.svc.DeleteArtist(artist.ID, deleteAsAdmin())
-	s.Require().Error(err,
-		"artist_relationships has no ON DELETE clause, so the database refuses this delete")
+	s.Require().Error(err, "the foreign key has no ON DELETE clause, so the database refuses this delete")
 
+	s.Equal(int64(1), s.countRows("artist_relationships.source_artist_id", artist.ID),
+		"the computed link must come back with the refused delete")
 	s.Equal(int64(1), s.countRefRows("user_bookmarks", "entity_id", artist.ID),
 		"the sweep must roll back with the refused delete, not leave the artist stripped")
 	s.Equal(int64(1), s.countRefRows("collection_items", "entity_id", artist.ID),

@@ -198,7 +198,8 @@ func MapNotificationFilterError(err error) error {
 // to fall through to a generic 500.
 //
 // Not-found (artist, alias, relationship, or the caller's relationship vote)
-// → 404; name/alias collision and delete-blocked-by-shows → 409 conflict;
+// → 404; name/alias collision and a delete blocked by shows or other records → 409
+// conflict;
 // merge-into-self → 422 (semantic validation).
 // HasShows is 409 here — intentionally distinct from venue HasShows (422) —
 // to preserve each handler's pre-existing status contract.
@@ -219,7 +220,7 @@ func MapArtistError(err error) error {
 			apperrors.CodeArtistRelationshipNotFound, apperrors.CodeArtistRelationshipVoteNotFound:
 			return huma.Error404NotFound(artistErr.Message)
 		case apperrors.CodeArtistExists, apperrors.CodeArtistAliasExists, apperrors.CodeArtistHasShows,
-			apperrors.CodeArtistRelationshipExists:
+			apperrors.CodeArtistHasRecords, apperrors.CodeArtistRelationshipExists:
 			return huma.Error409Conflict(artistErr.Message)
 		case apperrors.CodeArtistMergeSelf, apperrors.CodeArtistInvalidField, apperrors.CodeArtistPlaceholderName,
 			apperrors.CodeArtistRelationshipComputed:

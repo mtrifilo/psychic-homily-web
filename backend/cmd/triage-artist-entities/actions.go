@@ -662,52 +662,32 @@ func (t *triage) split(tx *gorm.DB, p *rowPlan, subject *catalogm.Artist) ([]str
 	return append(detail, deleted...), err
 }
 
-// derivedEdge is one auto-derived relationship of an artist.
-type derivedEdge struct {
-	SourceArtistID   uint
-	TargetArtistID   uint
-	RelationshipType string
-}
-
-// derivedEdgesOf lists the artist's auto-derived relationships.
-func derivedEdgesOf(tx *gorm.DB, id uint) ([]derivedEdge, error) {
-	var edges []derivedEdge
-	if err := tx.Model(&catalogm.ArtistRelationship{}).
-		Select("source_artist_id, target_artist_id, relationship_type").
-		Where("(source_artist_id = ? OR target_artist_id = ?) AND auto_derived", id, id).
-		Order("source_artist_id, target_artist_id, relationship_type").Scan(&edges).Error; err != nil {
-		return nil, fmt.Errorf("load the derived edges of artist %d: %w", id, err)
-	}
-	return edges, nil
-}
-
 // deleteArtist deletes an artist that is on no bill through
-// ArtistService.DeleteArtist, as an admin. The artist's derived graph edges are
-// deleted first through ArtistRelationshipService.DeleteRelationship, because
-// artist_relationships references artists with no ON DELETE clause and the
-// database refuses the delete while any edge remains; refuseRealAct has already
-// refused an artist with a hand-made edge or a vote. It returns lines saying
-// what the delete takes with it.
+// ArtistService.DeleteArtist, as an admin. The service refuses an artist with
+// aliases, so they are removed first: the plan names their number, and the record
+// keeps the rows. The service clears the artist's derived graph edges;
+// refuseRealAct has already refused an artist with a hand-made edge or a vote. It
+// returns lines saying what the delete takes with it.
 func deleteArtist(tx *gorm.DB, p *rowPlan, actor uint, subject *catalogm.Artist) ([]string, error) {
 	collateral, warnings, err := deleteCollateral(tx, subject.ID)
 	if err != nil {
 		return nil, err
 	}
-	edges, err := derivedEdgesOf(tx, subject.ID)
-	if err != nil {
-		return nil, err
-	}
 	p.Record.ArtistDeleted = true
-	relationships := catalog.NewArtistRelationshipService(tx)
-	for _, e := range edges {
-		if err := relationships.DeleteRelationship(e.SourceArtistID, e.TargetArtistID, e.RelationshipType); err != nil {
-			return nil, fmt.Errorf("delete derived edge %d-%d %s: %w", e.SourceArtistID, e.TargetArtistID, e.RelationshipType, err)
+	artists := catalog.NewArtistService(tx)
+	aliases, err := artists.GetArtistAliases(subject.ID)
+	if err != nil {
+		return nil, fmt.Errorf("load the aliases of artist %d: %w", subject.ID, err)
+	}
+	for _, alias := range aliases {
+		if err := artists.RemoveArtistAlias(alias.ID); err != nil {
+			return nil, fmt.Errorf("delete alias %q: %w", alias.Alias, err)
 		}
 	}
-	if err := catalog.NewArtistService(tx).DeleteArtist(subject.ID, contracts.EntityDeleteActor{UserID: actor, IsAdmin: true}); err != nil {
+	if err := artists.DeleteArtist(subject.ID, contracts.EntityDeleteActor{UserID: actor, IsAdmin: true}); err != nil {
 		return nil, fmt.Errorf("delete artist: %w", err)
 	}
-	lines := []string{fmt.Sprintf("delete: %s; %d derived graph edge(s) deleted", collateral, len(edges))}
+	lines := []string{"delete: " + collateral}
 	lines = append(lines, warnings...)
 	return append(lines, fmt.Sprintf("after the delete /artists/%s answers 404", slugOf(subject))), nil
 }
@@ -725,7 +705,7 @@ type rewrittenShow struct {
 func rewriteBill(tx *gorm.DB, p *rowPlan, sh billedShow, before []billEntry,
 	req *contracts.UpdateShowRequest, newBill []contracts.CreateShowArtist) (rewrittenShow, string, error) {
 	slug := slugText(sh.Slug)
-	show, _, err := catalog.NewShowService(tx).UpdateShowWithRelations(sh.ID, req, nil, newBill, true)
+	show, _, err := catalog.NewShowService(tx).UpdateShowWithRelations(sh.ID, req, nil, newBill, contracts.EntityDeleteActor{IsAdmin: true})
 	if err != nil {
 		return rewrittenShow{}, "", fmt.Errorf("update show %s: %w", slug, err)
 	}
@@ -973,6 +953,7 @@ var collateralCounts = []labeledCount{
 	{"tag(s)", "SELECT COUNT(*) FROM entity_tags WHERE entity_type = 'artist' AND entity_id = @id"},
 	{"crate item(s)", "SELECT COUNT(*) FROM collection_items WHERE entity_type = 'artist' AND entity_id = @id"},
 	{"alias(es)", "SELECT COUNT(*) FROM artist_aliases WHERE artist_id = @id"},
+	{"derived graph edge(s)", "SELECT COUNT(*) FROM artist_relationships WHERE (source_artist_id = @id OR target_artist_id = @id) AND auto_derived"},
 }
 
 // summaryCounts are the counts describeArtist prints.
@@ -1014,8 +995,8 @@ var leftBehindCounts = []labeledCount{
 	{"community label(s) are deleted with it", "SELECT COUNT(*) FROM artist_communities WHERE label_artist_id = @id"},
 }
 
-// deleteCollateral describes rows DeleteArtist drops with the artist: follows
-// and saves, tags, crate items and aliases among them (its sweep also clears
+// deleteCollateral describes rows deleteArtist drops with the artist: follows
+// and saves, tags, crate items and aliases among them (the sweep also clears
 // comment subscriptions, tag votes and queued work). Comments, revisions and
 // audit rows stay as history. The warnings are the leftBehindCounts found.
 func deleteCollateral(tx *gorm.DB, id uint) (string, []string, error) {

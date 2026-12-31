@@ -2,12 +2,16 @@ package errors
 
 import (
 	"fmt"
+	"strings"
 )
 
 // Artist error codes
 const (
 	CodeArtistNotFound = "ARTIST_NOT_FOUND"
 	CodeArtistHasShows = "ARTIST_HAS_SHOWS"
+	// CodeArtistHasRecords indicates a delete of an artist that other records
+	// still refer to. It refuses admins too.
+	CodeArtistHasRecords = "ARTIST_HAS_RECORDS"
 	// CodeArtistHasOtherUsersEngagement indicates a NON-ADMIN tried to delete an
 	// artist that other people have followed, tagged, saved or subscribed to.
 	// Deleting it would destroy those rows, so only an admin may.
@@ -86,6 +90,21 @@ func ErrArtistHasShows(artistID uint, count int64) *ArtistError {
 	return &ArtistError{
 		Code:     CodeArtistHasShows,
 		Message:  fmt.Sprintf("Cannot delete artist: associated with %d shows", count),
+		ArtistID: artistID,
+	}
+}
+
+// ErrArtistHasRecords creates the refusal to delete an artist that still has the
+// records named in has, such as "releases" and "festival slots". has must not be
+// empty.
+func ErrArtistHasRecords(artistID uint, has []string) *ArtistError {
+	list := has[len(has)-1]
+	if len(has) > 1 {
+		list = strings.Join(has[:len(has)-1], ", ") + " and " + list
+	}
+	return &ArtistError{
+		Code:     CodeArtistHasRecords,
+		Message:  "Cannot delete artist: it still has " + list,
 		ArtistID: artistID,
 	}
 }

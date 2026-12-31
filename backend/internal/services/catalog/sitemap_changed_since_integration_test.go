@@ -141,7 +141,7 @@ func TestSitemapEntriesChangedSinceFollowsEachFamilyLastmod(t *testing.T) {
 	if _, _, err := f.shows.UpdateShowWithRelations(rebilled.ID, nil, nil, []contracts.CreateShowArtist{
 		{ID: &kept.ID, Name: kept.Name, IsHeadliner: boolPtr(true)},
 		{Name: "Fresh Opener", IsHeadliner: boolPtr(false)},
-	}, true); err != nil {
+	}, deleteAsAdmin()); err != nil {
 		t.Fatalf("rebill show: %v", err)
 	}
 	f.linkRelease(t, linkedLater, time.Now())
