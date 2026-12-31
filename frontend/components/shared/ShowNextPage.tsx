@@ -1,8 +1,7 @@
 'use client'
 
-import { cn } from '@/lib/utils'
-import { BracketLink } from './BracketLink'
 import { LoadFailedStatus } from './LoadFailedStatus'
+import { LoadMoreBracket } from './LoadMoreBracket'
 import { formatCount } from './paginationChrome'
 
 interface ShowNextPageProps {
@@ -22,9 +21,6 @@ interface ShowNextPageProps {
 /**
  * Under a list opened in place that still has rows on the server: how much of
  * it is on screen, and the control that brings the next page.
- *
- * The control stays focusable while its page loads, so a keyboard user's place
- * survives the wait and a failure; a press in that time does nothing.
  */
 export function ShowNextPage({
   shown,
@@ -40,13 +36,11 @@ export function ShowNextPage({
       <p className="font-data text-xs text-muted-foreground">
         Showing {formatCount(shown)} of {totalLabel}
       </p>
-      <BracketLink
+      <LoadMoreBracket
         label={`Show next ${nextCount} →`}
-        onClick={() => {
-          if (!isFetching) onShowNext()
-        }}
-        aria-disabled={isFetching || undefined}
-        className={cn(isFetching && 'opacity-50', controlClassName)}
+        onPress={onShowNext}
+        isLoading={isFetching}
+        className={controlClassName}
       />
       <LoadFailedStatus failed={isError && !isFetching} />
     </>

@@ -1,11 +1,15 @@
 'use client'
 
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 // Deep-imported, not through `@/components/shared` — see the note in
 // SceneRooms.tsx and features/scenes/components/index.ts (PSY-1772).
 import { BracketLink } from '@/components/shared/BracketLink'
+import { LoadFailedStatus } from '@/components/shared/LoadFailedStatus'
+import { LoadMoreBracket } from '@/components/shared/LoadMoreBracket'
 import { MusicEmbed } from '@/components/shared/MusicEmbed'
+import { BRACKET_TAP_TARGET_CLASS } from '@/components/shared/showAllLink'
+import { useFocusNewRows } from '@/components/shared/useFocusNewRows'
 import { hasRenderableMusic } from '@/lib/musicAvailability'
 import { useSceneArtists } from '../hooks'
 import { rosterUpcomingLine } from '../sceneRosterLine'
@@ -165,7 +169,7 @@ export function SceneRoster({
   //
   // The dated fields are asked for only once the reader has opened the roster:
   // they cost the backend a query, and the preview does not print them.
-  const { data, isLoading, isError } = useSceneArtists({
+  const { data, isPlaceholderData, isLoadingError, refetch } = useSceneArtists({
     slug: scene.slug,
     limit,
     includeUpcoming: expanded,
@@ -192,13 +196,25 @@ export function SceneRoster({
   // only while a query is pending, so an errored widening leaves `data`
   // undefined, and the guard below would unmount a section the reader is
   // reading, along with an embed that may be playing.
-  const page = data ?? (isError ? firstPage : undefined)
+  const page = data ?? firstPage
   const artists = page?.artists ?? []
+
+  const { listRef, controlsRef, markRequest } = useFocusNewRows<HTMLUListElement>(artists.length)
+  // Opening the roster moves the pressed control from the names line to under
+  // the rows, which is a new element: a keyboard user's focus goes with it.
+  // Only after a press: this effect also runs when a page left behind is shown
+  // again, and nobody asked for focus then.
+  const pressedOnNamesLine = useRef(false)
+  useLayoutEffect(() => {
+    if (!expanded || !pressedOnNamesLine.current) return
+    pressedOnNamesLine.current = false
+    controlsRef.current?.querySelector('button')?.focus({ preventScroll: true })
+  }, [expanded, controlsRef])
 
   // Loading and empty both render nothing. A heading that appears, empties and
   // disappears is worse than one that arrives once, and a scene with no
   // based-here bands has no section to draw.
-  if (isLoading || artists.length === 0) return null
+  if (artists.length === 0) return null
 
   const total = page?.total ?? artists.length
   const withheld = Math.max(total - artists.length, 0)
@@ -207,40 +223,48 @@ export function SceneRoster({
   // a 340-band roster offering "Show all 340" and then delivering 100 breaks
   // its promise on the click, which is worse than naming the ceiling up front.
   const expandTo = Math.min(total, ROSTER_MAX)
-  // Withdrawn while the widening is failing: `limit` already holds the value
-  // the control would set, so pressing it again would change no state and fetch
-  // nothing. The disclosure line below takes over and states the shortfall.
-  const canExpand = !isError && withheld > 0 && artists.length < expandTo
+  const canExpand = withheld > 0 && artists.length < expandTo
+  // Loading errors only: a failed background refresh keeps its rows, and the
+  // reader asked for nothing.
+  const isWidening = expanded && canExpand && isPlaceholderData
+  const wideningFailed = expanded && canExpand && isLoadingError
+  const showsWideningControl = isWidening || wideningFailed
+
+  const widen = () => {
+    markRequest()
+    if (!expanded) pressedOnNamesLine.current = true
+    setExpanded(true)
+    // After a failure `limit` already holds this value unless the roster has
+    // changed size since, and setting it again would fetch nothing.
+    if (wideningFailed && limit === expandTo) void refetch()
+    else setLimit(expandTo)
+  }
 
   const embed = firstPage?.representative_embed
 
-  // The control is offered until the reader takes it, and it names which of the
+  // The control is offered until what it promises is on screen, and it names which of the
   // two things it will do. On a roster that overflows the first page it fetches
   // the rest AND dates them; on one that already fits there is nothing to
   // fetch, so it names the only thing that changes. Both set the same state, so
   // there is one expanded shape and one way into it.
   //
   // A widening that FAILS leaves the reader in the shape they asked for over
-  // the page already on screen, with the shortfall stated below, rather than
-  // snapping back to a preview they have already left.
-  const control = canExpand
-    ? {
-        label: expandTo === total ? `Show all ${total} →` : `Show ${expandTo} of ${total} →`,
-        onClick: () => {
-          setLimit(expandTo)
-          setExpanded(true)
-        },
-      }
+  // the page already on screen, with the shortfall and this same control below,
+  // rather than snapping back to a preview they have already left.
+  const controlLabel = canExpand
+    ? expandTo === total
+      ? `Show all ${total} →`
+      : `Show ${expandTo} of ${total} →`
     : expanded
       ? null
-      : { label: 'Show upcoming →', onClick: () => setExpanded(true) }
+      : 'Show upcoming →'
 
   return (
     <section id={anchorId} className="scroll-mt-20 border-t border-border pt-4">
       <SceneSectionHeading title="Bands based here" note={total} />
 
       {expanded ? (
-        <ul className="mt-2">
+        <ul ref={listRef} className="mt-2">
           {artists.map(artist => (
             <RosterRow key={artist.id} artist={artist} />
           ))}
@@ -254,7 +278,7 @@ export function SceneRoster({
               control, and the line below names the shown count and the total
               instead. Decorative either way, so it is hidden from assistive
               tech, which reads the control's own label. */}
-          {control && (
+          {controlLabel && (
             <>
               {canExpand ? (
                 <span aria-hidden="true" className="text-muted-foreground">
@@ -263,18 +287,34 @@ export function SceneRoster({
               ) : (
                 ' '
               )}
-              <BracketLink label={control.label} onClick={control.onClick} />
+              <BracketLink
+                label={controlLabel}
+                onClick={canExpand ? widen : () => setExpanded(true)}
+              />
             </>
           )}
         </p>
       )}
 
-      {/* Only reachable once the ceiling is the thing withholding bands, so it
-          states that rather than offering a control that cannot deliver. */}
-      {withheld > 0 && !canExpand && (
+      {/* Either the ceiling is the thing withholding bands, and the line states
+          that without a control that could not deliver, or the rest is on its
+          way or has failed, and the control is right below. */}
+      {withheld > 0 && (!canExpand || showsWideningControl) && (
         <p className="mt-2 font-data text-xs text-muted-foreground">
           Showing {artists.length} of {total} bands based in {scene.city}
         </p>
+      )}
+
+      {showsWideningControl && controlLabel && (
+        <div ref={controlsRef} className="flex flex-col items-start sm:mt-2">
+          <LoadMoreBracket
+            label={controlLabel}
+            onPress={widen}
+            isLoading={isWidening}
+            className={BRACKET_TAP_TARGET_CLASS}
+          />
+          <LoadFailedStatus failed={wideningFailed} className="mt-1 empty:mt-0" />
+        </div>
       )}
 
       {/* One gate, so the caption and the player are never rendered apart.
